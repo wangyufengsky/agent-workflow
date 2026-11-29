@@ -14,7 +14,7 @@ import {
 } from '@aw/shared';
 import * as RadixTabs from '@radix-ui/react-tabs';
 import { useQuery } from '@tanstack/react-query';
-import { getRouteApi, Link } from '@tanstack/react-router';
+import { getRouteApi, Link, useRouterState } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { ProgressCanvas } from '../../canvas/progress-canvas.tsx';
@@ -211,7 +211,8 @@ export function TaskPage() {
   const [readFollowTask, setReadFollowTask] = useState<string>();
   const [siteTask, setSiteTask] = useState<string>();
   const [visitedCanvas, setVisitedCanvas] = useState<string>();
-  const { node, details, requirement, artifactVersion, testExecution } = route.useSearch();
+  const returnVisit = useRouterState({ select: (s) => s.location.state.assistantReturn });
+  const { node, details, requirement, artifactVersion, testExecution, testReport } = route.useSearch();
   const navigate = route.useNavigate();
   const task = useQuery({
     ...taskQuery(taskId),
@@ -321,10 +322,11 @@ export function TaskPage() {
   const resultPanel = (reading = false, frame?: BrowserFrame) =>
     functionalTest ? (
       <FunctionalTestWorkbench
-        key={`${taskId}:${testExecution ?? ''}`}
+        key={`${taskId}:${testExecution ?? ''}:${testReport ?? ''}:${returnVisit ?? ''}`}
         task={task.data}
         active={!canvas && !reading}
         linkedExecutionId={testExecution}
+        reportVersion={testReport}
       />
     ) : needsPlan && !hasViews && !workbench && !artifactOpen && !reviewOpen ? (
       <TaskMain task={task.data} selection={selection} pro={pro} />

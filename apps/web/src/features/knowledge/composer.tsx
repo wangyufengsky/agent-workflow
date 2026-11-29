@@ -1,11 +1,13 @@
-import { type KeyboardEvent, type ReactNode, useState } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { Button } from '../../components/button.tsx';
 import { KNOWLEDGE_COPY as C } from '../../copy/knowledge.ts';
+import { useTextDraft } from '../../state/use-text-draft.ts';
 import styles from './knowledge.module.css';
 
 /** The question box (18 §2.1): Enter sends, Shift+Enter breaks the line; while researching it offers to stop. */
 export function Composer({
   placeholder,
+  draftId,
   initialText = '',
   blockedReason,
   researching,
@@ -17,6 +19,7 @@ export function Composer({
 }: {
   placeholder: string;
   initialText?: string;
+  draftId?: string;
   /** Why sending is not possible now (no source selected, the previous question still researching). */
   blockedReason: string | undefined;
   researching: boolean;
@@ -28,7 +31,7 @@ export function Composer({
   /** Shown under the box: the sources. */
   children?: ReactNode;
 }) {
-  const [text, setText] = useState(initialText);
+  const [text, setText] = useTextDraft(draftId && 'knowledge:' + draftId, initialText);
   const question = text.trim();
   const canSend = question !== '' && blockedReason === undefined && !pending;
   const send = () => {

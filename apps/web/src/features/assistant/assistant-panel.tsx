@@ -16,6 +16,7 @@ import { Composer } from './composer.tsx';
 import { ConversationContinuation } from './conversation-continuation.tsx';
 import { ConversationMenu } from './conversation-menu.tsx';
 import { MessageList } from './message-list.tsx';
+import { SourceBar } from './source-bar.tsx';
 
 /** The panel's content: conversations, the message stream and the input; Esc closes it. */
 function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onClosed: () => void }) {
@@ -101,6 +102,7 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
           )}
           <IconButton icon="x" label={C.close} onClick={() => setOpen(false)} />
         </header>
+        {active && <SourceBar conversation={active} />}
         <div className={styles.messages} data-testid="assistant-messages">
           {conversations.isError && (
             <ErrorState error={conversations.error} onRetry={() => void conversations.refetch()} />

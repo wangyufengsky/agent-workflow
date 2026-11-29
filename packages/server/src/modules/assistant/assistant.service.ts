@@ -75,6 +75,7 @@ import { continuationContext } from './assistant.continuation-context.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
 import { recoveryContext } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
+import { createSourceRepo } from './assistant.sources.repo.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
 import { readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
@@ -156,6 +157,7 @@ const titleOf = (text: string) =>
 export function createAssistantService(deps: AssistantServiceDeps) {
   const { db, unit, events, clock, log, opencode, settings, attachments, context, slots, sessions: dispatch } = deps;
   const repo = createAssistantRepo(db);
+  const sources = createSourceRepo(db);
   // opencode 使用真实路径判断目录边界，macOS 的 /var 等别名也必须先规范化。
   const directory = join(realpathSync(deps.dataDir), ASSISTANT_DIR);
   const live = new Map<string, Live>();
@@ -221,11 +223,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   function toDto(
     c: Conversation,
     summary: AssistantUsageDTO = usage.get(c.id),
-    continuationInfo?: { continuation: ReturnType<typeof repo.findContinuation>; sourceAvailable: boolean },
+    continuationInfo?: {
+      sources: ReturnType<typeof sources.list>;
+      continuation: ReturnType<typeof repo.findContinuation>;
+      sourceAvailable: boolean;
+    },
   ): AssistantConversationDTO {
     const state = liveOf(c.id);
     const continuation = continuationInfo === undefined ? repo.findContinuation(c.id) : continuationInfo.continuation;
     return {
+      sources: (continuationInfo?.sources ?? sources.list(c.id))
+        .filter((row) => row.openedAt > 0)
+        .map(({ source, label, openedAt }) => ({ source, label, openedAt })),
       continuation:
         continuation === undefined
           ? null
@@ -257,7 +266,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   function publish(id: string): AssistantConversationDTO {
     const dto = toDto(get(id));
-    events.publish({ type: ServerEventType.AssistantUpdated, data: dto });
+    unit.publish({ type: ServerEventType.AssistantUpdated, data: dto });
     return dto;
   }
 
@@ -936,6 +945,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     list: (): AssistantConversationDTO[] => {
       const conversations = repo.listConversations();
       const summaries = usage.summaries(conversations.map((c) => c.id));
+      const byConversation = Map.groupBy(sources.list(), (row) => row.conversationId);
       const ids = new Set(conversations.map((c) => c.id));
       const continuations = new Map(repo.listContinuations().map((c) => [c.conversationId, c]));
       return conversations.map((c) => {
@@ -944,6 +954,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         const continuation = continuations.get(c.id);
         return toDto(c, summary, {
           continuation,
+          sources: byConversation.get(c.id) ?? [],
           sourceAvailable: continuation !== undefined && ids.has(continuation.sourceConversationId),
         });
       });
@@ -1275,6 +1286,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     /** 确认结果与待发消息由调用者在同一事务提交，提交后才能发送。 */
     queueMessage,
     flush,
+    flushLater,
+    publish,
 
     async abort(id: string): Promise<AssistantConversationDTO> {
       await stopTurn(id, AssistantTurnEvent.Abort);

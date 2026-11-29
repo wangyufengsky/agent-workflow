@@ -47,7 +47,7 @@ export function useAssistantHandoff(): void {
     const ui = useUiStore.getState();
     if (wasHome && !isHome) {
       const id = before.search.conversation;
-      if (id === undefined || ui.assistantOpen) return;
+      if (id === undefined || ui.assistantOpen || location.state.assistantReturn) return;
       const conversation = queryClient.getQueryData(conversationsQuery.queryKey)?.find((c) => c.id === id);
       if (panelFollowsUser(conversation, queryClient.getQueryData(confirmationsQuery(id).queryKey))) {
         useUiStore.setState({ assistantOpen: true, activeConversationId: id });

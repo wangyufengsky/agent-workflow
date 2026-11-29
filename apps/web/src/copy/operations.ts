@@ -209,6 +209,8 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.memory.create': '保存助手记忆',
   'op.memory.update': '修改助手记忆',
   'op.memory.delete': '删除助手记忆',
+  'op.assistant.readSource': '定位交接来源',
+  'op.assistant.openSource': '交给助手',
   'op.assistant.create': '新建助手对话',
   'op.assistant.continue': '续接助手对话',
   'op.assistant.continuationHistory': '查看续接来源历史',

@@ -16,6 +16,8 @@ import { Icon } from '../../components/icon.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { KNOWLEDGE_COPY as C } from '../../copy/knowledge.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
+import { SourceEntry } from '../assistant/source-entry.tsx';
+import { useSourceAnchor } from '../assistant/source-location.ts';
 import { attemptQuery, attemptTranscript, useTranscript } from '../attempts/attempt.queries.ts';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { projectQuery, projectsQuery } from '../projects/projects.queries.ts';
@@ -39,7 +41,17 @@ import { DEFAULT_SOURCES, hasSource, SourcesPicker } from './sources-picker.tsx'
 const welcomeRoute = getRouteApi(ROUTE_IDS.knowledge);
 const conversationRoute = getRouteApi(ROUTE_IDS.knowledgeConversation);
 
-function TopBar({ project, locked, conversationId }: { project?: string; locked: boolean; conversationId?: string }) {
+function TopBar({
+  project,
+  locked,
+  conversationId,
+  children,
+}: {
+  project?: string;
+  locked: boolean;
+  conversationId?: string;
+  children?: import('react').ReactNode;
+}) {
   return (
     <div className={styles.topBar}>
       {project !== undefined && (
@@ -49,6 +61,7 @@ function TopBar({ project, locked, conversationId }: { project?: string; locked:
         </span>
       )}
       <span className="grow" />
+      {children}
       {conversationId !== undefined && (
         // 23 §2.5: what was found, as a PPT.
         <Link to={ROUTES.pptNew} search={{ knowledgeConversationId: conversationId }} className="btn ghost sm">
@@ -198,6 +211,7 @@ function Turn({
   askAgainDisabled: boolean;
   onAskAgain(): void;
 }) {
+  const anchor = useSourceAnchor('knowledge-answer-' + turn.id);
   const ended = turn.status === KnowledgeTurnStatus.Stopped || turn.status === KnowledgeTurnStatus.Failed;
   const { entries } = useTranscript(attemptTranscript(turn.attempt.id));
   // Until the checked answer replaces it, the text being written is shown as a draft (18 §5.5).
@@ -205,6 +219,8 @@ function Turn({
   return (
     <article
       id={`knowledge-answer-${turn.id}`}
+      tabIndex={-1}
+      ref={anchor}
       className={styles.turn}
       aria-label={turn.question}
       data-testid="knowledge-turn"
@@ -222,6 +238,7 @@ function Turn({
       {turn.answer !== null && (
         <>
           <Answer answer={turn.answer} citations={turn.citations} active={activeCitation} onCite={onCite} />
+          <SourceEntry source={{ kind: 'knowledge', id: conversationId, turnId: turn.id, citation: activeCitation }} />
           <KnowledgeTaskAction id={conversationId} projectId={projectId} turn={turn} answer={turn.answer} />
         </>
       )}
@@ -251,6 +268,7 @@ function Conversation({ conversation }: { conversation: KnowledgeConversationDTO
   const stop = useStopKnowledge();
   const changeMode = useSetKnowledgePermissionMode();
   const trigger = useRef<HTMLElement | null>(null);
+  const scroll = useRef<HTMLDivElement>(null);
   const latest = conversation.turns.at(-1);
   const researching = latest?.status === KnowledgeTurnStatus.Researching;
   const cited = conversation.turns.find((t) => t.id === openTurn);
@@ -276,8 +294,33 @@ function Conversation({ conversation }: { conversation: KnowledgeConversationDTO
   return (
     <div className={styles.page}>
       <div className={styles.main}>
-        <TopBar project={conversation.project.name} locked conversationId={conversation.id} />
-        <div className={styles.scroll}>
+        <TopBar project={conversation.project.name} locked conversationId={conversation.id}>
+          {latest && (
+            <SourceEntry
+              source={{ kind: 'knowledge', id: conversation.id, turnId: latest.id }}
+              locate={() => {
+                const area = scroll.current;
+                const top = area?.getBoundingClientRect().top;
+                const visible =
+                  top === undefined
+                    ? undefined
+                    : conversation.turns.find((t) => {
+                        const rect = document.getElementById('knowledge-answer-' + t.id)?.getBoundingClientRect();
+                        return rect && rect.bottom > top + 1;
+                      });
+                const atEnd = area && area.scrollTop + area.clientHeight >= area.scrollHeight - 1;
+                const turnId = cite !== undefined && openTurn ? openTurn : (atEnd ? latest : (visible ?? latest)).id;
+                return {
+                  kind: 'knowledge',
+                  id: conversation.id,
+                  turnId,
+                  ...(cite !== undefined ? { citation: cite } : {}),
+                };
+              }}
+            />
+          )}
+        </TopBar>
+        <div className={styles.scroll} ref={scroll}>
           <div className={styles.axis}>
             {conversation.turns.map((turn) => (
               <Turn
@@ -300,6 +343,7 @@ function Conversation({ conversation }: { conversation: KnowledgeConversationDTO
           </div>
         </div>
         <Composer
+          draftId={conversation.id}
           placeholder={C.followUpPlaceholder}
           blockedReason={researching ? C.busyHint : undefined}
           researching={researching}

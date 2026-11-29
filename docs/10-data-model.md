@@ -951,3 +951,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 | upto_message_id | TEXT NOT NULL | 已摘要的最后一条闭合消息 |
 | summary_text | TEXT NOT NULL | 无工具 Worker 生成的历史摘要 |
 | updated_at | INTEGER NOT NULL | 最近一次发布的毫秒时间戳 |
+
+## 工作区交接来源
+
+`assistant_sources` 用稳定的来源键为主键，`conversation_id` 外键随助手会话级联删除。`location` 保存经 schema 校验的具体返回位置，`label` 用于显示，`cursor` 标记已带入的数据，`opened_at` 记录最近的交接。研究员由助手发起且尚未主动交接时该时间为 0。

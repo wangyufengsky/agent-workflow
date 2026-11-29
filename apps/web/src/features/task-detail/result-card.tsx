@@ -202,7 +202,7 @@ export function ResultCard({ task }: { task: TaskDetailDTO }) {
           </section>
         )}
         {task.browserCase !== undefined && caseReport !== undefined ? (
-          <BrowserCaseReport test={task.browserCase} report={caseReport} />
+          <BrowserCaseReport taskId={task.id} test={task.browserCase} report={caseReport} />
         ) : (
           task.browserTest !== undefined && <BrowserTestEvidence taskId={task.id} />
         )}

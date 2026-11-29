@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { getRouteApi } from '@tanstack/react-router';
+import { getRouteApi, useRouterState } from '@tanstack/react-router';
 import { ROUTE_IDS } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
@@ -16,7 +16,8 @@ const route = getRouteApi(ROUTE_IDS.designWorkbench);
 
 export function DesignWorkbenchPage() {
   const { designId } = route.useParams();
-  const { model: savedModel, targetKind, targetId } = route.useSearch();
+  const visit = useRouterState({ select: (s) => s.location.state.assistantReturn });
+  const { model: savedModel, targetKind, targetId, catalog } = route.useSearch();
   const settings = useSettings();
   const query = useQuery(designQuery(designId));
   const projectId = query.data?.projectId ?? null;
@@ -51,11 +52,12 @@ export function DesignWorkbenchPage() {
     <DesignOutline key={designId} design={design} model={model} />
   ) : (
     <DesignWorkbench
-      key={`${designId}:${initialTarget === undefined ? '' : targetKey(initialTarget)}`}
+      key={`${designId}:${initialTarget === undefined ? '' : targetKey(initialTarget)}:${visit ?? ''}`}
+      catalogId={catalog && targetKind === 'transaction' ? targetId : undefined}
       design={design}
       model={model}
       repoPath={project.data?.repoPath ?? null}
-      initialTarget={initialTarget}
+      initialTarget={catalog && initialTarget ? { kind: 'overview' } : initialTarget}
     />
   );
 }

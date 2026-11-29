@@ -22,6 +22,8 @@ import { ATTEMPT_KIND_LABEL } from '../../copy/attempts.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
 import { INBOX_COPY as C, TASK_COPY } from '../../copy/tasks.ts';
+import { useTextDraft } from '../../state/use-text-draft.ts';
+import { SourceEntry } from '../assistant/source-entry.tsx';
 import { attemptQuery } from '../attempts/attempt.queries.ts';
 import { RequirementsSection } from '../requirements/requirements-section.tsx';
 import { schedulesQuery } from '../schedules/schedules.queries.ts';
@@ -38,8 +40,13 @@ type CardProps<K extends InboxItemDTO['kind']> = {
   pending: boolean;
 };
 
-function QuestionCard({ item, resolve, pending }: CardProps<typeof InboxKind.Question>) {
-  const [answer, setAnswer] = useState('');
+function QuestionCard({
+  item,
+  resolve,
+  pending,
+  onHandoff,
+}: CardProps<typeof InboxKind.Question> & { onHandoff?: (() => void) | undefined }) {
+  const [answer, setAnswer] = useTextDraft('question:' + item.id);
   const { question, options } = 'question' in item.payload ? item.payload : C.designContinuation;
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -48,6 +55,12 @@ function QuestionCard({ item, resolve, pending }: CardProps<typeof InboxKind.Que
   return (
     <>
       <Markdown source={question} />
+      {item.taskId && item.nodeId && (
+        <SourceEntry
+          onOpened={onHandoff}
+          source={{ kind: 'question', id: item.taskId, nodeId: item.nodeId, questionId: item.id }}
+        />
+      )}
       {item.payload.blocking && <span className="hint">{C.blocking}</span>}
       {'defaultAssumption' in item.payload && item.payload.defaultAssumption !== undefined && (
         <span className="hint">
@@ -277,7 +290,15 @@ function useSource(item: InboxItemDTO, showTask: boolean): string | undefined {
 }
 
 /** One open item, handled where it is shown (14 §3.6); `showTask` is off where the list is already the task's. */
-export function InboxCard({ item, showTask = true }: { item: InboxItemDTO; showTask?: boolean }) {
+export function InboxCard({
+  item,
+  showTask = true,
+  onHandoff,
+}: {
+  item: InboxItemDTO;
+  showTask?: boolean;
+  onHandoff?: () => void;
+}) {
   const resolve = useResolveInbox();
   const dismiss = useDismissInbox();
   const label = useSource(item, showTask);
@@ -291,7 +312,7 @@ export function InboxCard({ item, showTask = true }: { item: InboxItemDTO; showT
         <span className={`chip ${styles.kind}`}>{C.kind[item.kind]}</span>
         {label !== undefined && <span className="ellipsis">{label}</span>}
       </header>
-      {item.kind === InboxKind.Question && <QuestionCard item={item} {...props} />}
+      {item.kind === InboxKind.Question && <QuestionCard item={item} onHandoff={onHandoff} {...props} />}
       {item.kind === InboxKind.Permission && <PermissionCard item={item} {...props} />}
       {item.kind === InboxKind.Acceptance && <AcceptanceCard item={item} {...props} />}
       {item.kind === InboxKind.Failure && <FailureCard item={item} {...props} />}

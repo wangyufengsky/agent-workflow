@@ -23,6 +23,7 @@ import { ConversationContinuation } from '../assistant/conversation-continuation
 import { ConversationMenu, titleOf } from '../assistant/conversation-menu.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
+import { SourceBar } from '../assistant/source-bar.tsx';
 import { UsageButton } from '../assistant/usage-line.tsx';
 import { useAsk } from '../assistant/use-ask.ts';
 import { attachmentQuery } from '../attachments/attachments.api.ts';
@@ -191,6 +192,7 @@ function HomeConversation({
               {C.newConversation}
             </Link>
           </header>
+          <SourceBar conversation={conversation} />
           <div className={styles.stream} data-testid="home-messages">
             <MessageList key={conversation.id} conversation={conversation} />
             <UsageButton conversationId={conversation.id} usage={conversation.usage} />

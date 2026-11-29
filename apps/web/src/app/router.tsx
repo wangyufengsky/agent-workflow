@@ -1,4 +1,10 @@
-import { COMPANION_PATH, ErrorCode, gitImpactTargetKindSchema, taskDisplayGroupSchema } from '@aw/shared';
+import {
+  COMPANION_PATH,
+  ErrorCode,
+  gitImpactTargetKindSchema,
+  sourceReviewTabSchema,
+  taskDisplayGroupSchema,
+} from '@aw/shared';
 import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, createRoute, createRouter, Link, Outlet, redirect } from '@tanstack/react-router';
 import { useEffect } from 'react';
@@ -244,6 +250,7 @@ const taskRoute = createRoute({
     delivery: z.boolean().optional(),
     artifactVersion: z.uuid().optional(),
     testExecution: z.string().max(160).optional(),
+    testReport: z.int().positive().optional(),
     // The preview tab (29 §8.1); the progress tab without it.
     view: z.enum(['preview', 'progress', 'result']).optional(),
   }),
@@ -253,7 +260,7 @@ const nodeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.node,
   // `?attempt=<id>` shows one attempt; the latest by default (M5-04).
-  validateSearch: z.object({ attempt: z.string().optional() }),
+  validateSearch: z.object({ attempt: z.string().optional(), question: z.string().optional() }),
   component: NodePage,
 });
 // Batches (20): a new batch keeps the project and workflow it was opened for (the home page's「批量」).
@@ -297,6 +304,7 @@ const gitProjectRoute = createRoute({
     side: z.enum(['new', 'old']).optional(),
     file: z.boolean().optional(),
     review: z.string().optional(),
+    reportTab: sourceReviewTabSchema.optional(),
   }),
   component: () => (
     <ProOnly>
@@ -385,6 +393,7 @@ const designWorkbenchRoute = createRoute({
       .string()
       .regex(/^(?:[^/]+\/.+)?$/)
       .optional(),
+    catalog: z.boolean().optional(),
     targetKind: gitImpactTargetKindSchema.optional(),
     targetId: z.string().optional(),
   }),

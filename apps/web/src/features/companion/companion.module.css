@@ -100,7 +100,8 @@
   left: var(--s-4);
   width: 340px;
   max-width: calc(100vw - 32px);
-  z-index: 100;
+  /* 提醒在工作区之上，助手与收件箱抽屉之下，避免挡住正在处理的提问。 */
+  z-index: 32;
   pointer-events: none;
 }
 .noticeHost > * {

@@ -142,13 +142,15 @@ export function FunctionalTestWorkbench({
   task,
   active,
   linkedExecutionId,
+  reportVersion,
 }: {
   task: TaskDetailDTO;
   active: boolean;
   linkedExecutionId: string | undefined;
+  reportVersion: number | undefined;
 }) {
   const [pickedPhase, setPickedPhase] = useState<FunctionalTestNode | undefined>(
-    linkedExecutionId === undefined ? undefined : N.Execute,
+    reportVersion !== undefined ? N.Report : linkedExecutionId === undefined ? undefined : N.Execute,
   );
   const [pickedRun, setPickedRun] = useState<string>();
   const [evidence, setEvidence] = useState<EvidenceSelection>();
@@ -302,6 +304,7 @@ export function FunctionalTestWorkbench({
             key={run?.id}
             task={task}
             events={snapshot.events}
+            initialVersion={reportVersion}
             reports={snapshot.reports.filter(({ runId }) => runId === run?.id)}
             onEvidence={(caseId, executionId) => {
               setEvidence({ caseId, executionId });

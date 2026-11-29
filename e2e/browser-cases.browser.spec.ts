@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { createProject } from './helpers.ts';
+import { sourceRoundtrip } from './source-roundtrip.ts';
 
 test('项目保存用例、确认后运行，并查看失败断言和相关请求', async ({ page, request }) => {
   const target = createServer((req, res) => {
@@ -49,6 +50,7 @@ test('项目保存用例、确认后运行，并查看失败断言和相关请�
     await expect(report.getByText(/POST .*\/api\/save · 201/)).toBeVisible();
     await expect(page.getByRole('button', { name: '复跑本次用例版本' })).toBeVisible();
 
+    const reportUrl = page.url();
     await page.goBack();
     await page.getByRole('button', { name: '编辑用例' }).click();
     const editing = page.getByRole('dialog', { name: '编辑用例' });
@@ -57,6 +59,9 @@ test('项目保存用例、确认后运行，并查看失败断言和相关请�
     await editing.getByRole('button', { name: '保存用例' }).click();
     await expect(editing).toBeHidden();
     await expect(page.getByText(`http://127.0.0.1:${address.port}/orders · 版本 2`, { exact: true })).toBeVisible();
+    await page.goto(reportUrl);
+    await sourceRoundtrip(page, request, failed, /返回测试 · 步骤 1/);
+    await expect(page).toHaveURL(/#case-.+-1$/);
   } finally {
     await new Promise<void>((resolve, reject) =>
       target.close((error) => (error === undefined ? resolve() : reject(error))),
