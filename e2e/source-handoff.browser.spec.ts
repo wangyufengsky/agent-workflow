@@ -96,42 +96,47 @@ test('阻塞提问从抽屉交接，可编辑助手草案，返回原节点及�
   await queueTurn(request, project, { title: '修复' }, [submitResult('已处理')]);
   await queueTurn(request, project, { agent: 'aw-reviewer' }, [passReview]);
   await startTask(page, project, '修 Bug', '修复批量退款');
-  await page.getByRole('button', { name: /需要你处理（[1-9]/ }).click();
-  const drawer = page.getByRole('dialog', { name: '需要你处理' });
-  await queueAssistantTurn(request, [{ type: 'text', text: '仅批量退款受影响。' }]);
-  await drawer
-    .getByTestId('inbox-question')
-    .filter({ hasText: '哪种退款受影响？' })
-    .getByRole('button', { name: '交给助手' })
-    .click();
-  const panel = page.getByRole('complementary', { name: '应用助手' });
-  await expect(drawer).toBeHidden();
-  await expect(panel).toContainText('仅批量退款受影响。');
-  await panel.getByRole('button', { name: '编辑节点答复' }).click();
-  const draft = panel.getByLabel('给节点的答复');
-  await expect(draft).toHaveValue('仅批量退款受影响。');
-  await draft.fill('仅部分撤销的批量退款受影响。');
-  await panel.getByRole('button', { name: '返回节点 · 定位根因' }).click();
-  const openQuestion = page.getByRole('region', { name: '原节点提问' });
-  await expect(openQuestion).toContainText('哪种退款受影响？');
-  await openQuestion.getByRole('button', { name: '继续和助手聊' }).click();
-  await expect(panel).toBeVisible();
-  const toggle = panel.getByRole('button', { name: /编辑节点答复|收起答复草稿/ });
-  await expect(toggle).toBeVisible();
-  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
-  await expect(draft).toHaveValue('仅部分撤销的批量退款受影响。');
-  await panel.getByRole('button', { name: '提交给节点' }).click();
-  await expect(panel.getByText('已答复', { exact: true })).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
-  await page
-    .getByRole('navigation', { name: 'Agent Workflow' })
-    .getByRole('link', { name: '设置', exact: true })
-    .click();
-  await panel.getByRole('button', { name: '返回节点 · 定位根因' }).click();
-  const source = page.getByRole('region', { name: '原节点提问' });
-  await expect(page).toHaveURL(/\/tasks\/[^/]+\/nodes\/[^/?]+\?question=/);
-  await expect(source).toContainText('哪种退款受影响？');
-  await expect(source).toContainText('仅部分撤销的批量退款受影响。');
-  await source.getByRole('button', { name: '继续和助手聊' }).click();
-  await expect(panel).toContainText('仅批量退款受影响。');
-  await patchSettings(request, { 'ai.askOnUncertainty': false });
+  const taskId = new URL(page.url()).pathname.split('/').at(-1);
+  try {
+    await page.getByRole('button', { name: /需要你处理（[1-9]/ }).click();
+    const drawer = page.getByRole('dialog', { name: '需要你处理' });
+    await queueAssistantTurn(request, [{ type: 'text', text: '仅批量退款受影响。' }]);
+    await drawer
+      .getByTestId('inbox-question')
+      .filter({ hasText: '哪种退款受影响？' })
+      .getByRole('button', { name: '交给助手' })
+      .click();
+    const panel = page.getByRole('complementary', { name: '应用助手' });
+    await expect(drawer).toBeHidden();
+    await expect(panel).toContainText('仅批量退款受影响。');
+    await panel.getByRole('button', { name: '编辑节点答复' }).click();
+    const draft = panel.getByLabel('给节点的答复');
+    await expect(draft).toHaveValue('仅批量退款受影响。');
+    await draft.fill('仅部分撤销的批量退款受影响。');
+    await panel.getByRole('button', { name: '返回节点 · 定位根因' }).click();
+    const openQuestion = page.getByRole('region', { name: '原节点提问' });
+    await expect(openQuestion).toContainText('哪种退款受影响？');
+    await openQuestion.getByRole('button', { name: '继续和助手聊' }).click();
+    await expect(panel).toBeVisible();
+    const toggle = panel.getByRole('button', { name: /编辑节点答复|收起答复草稿/ });
+    await expect(toggle).toBeVisible();
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+    await expect(draft).toHaveValue('仅部分撤销的批量退款受影响。');
+    await panel.getByRole('button', { name: '提交给节点' }).click();
+    await expect(panel.getByText('已答复', { exact: true })).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
+    await page
+      .getByRole('navigation', { name: 'Agent Workflow' })
+      .getByRole('link', { name: '设置', exact: true })
+      .click();
+    await panel.getByRole('button', { name: '返回节点 · 定位根因' }).click();
+    const source = page.getByRole('region', { name: '原节点提问' });
+    await expect(page).toHaveURL(/\/tasks\/[^/]+\/nodes\/[^/?]+\?question=/);
+    await expect(source).toContainText('哪种退款受影响？');
+    await expect(source).toContainText('仅部分撤销的批量退款受影响。');
+    await source.getByRole('button', { name: '继续和助手聊' }).click();
+    await expect(panel).toContainText('仅批量退款受影响。');
+  } finally {
+    await request.post(`${API_BASE}/tasks/${taskId}/cancel`, { headers: AUTH, data: {} });
+    await patchSettings(request, { 'ai.askOnUncertainty': false });
+  }
 });

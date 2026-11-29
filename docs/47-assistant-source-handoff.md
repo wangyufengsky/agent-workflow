@@ -15,3 +15,5 @@
 ## 验收
 
 用真实 SQLite、Git 仓库、应用后端和 Chromium 检查五处往返。脚本模型令回复和引用可重复。重点检查第一次与再次交接的会话 ID、旧消息和草稿、增量问答、精确滚动与焦点、编辑后提交的节点答案，以及切到另一页后原运行、审查问题与交易的定位。
+
+真实模型用临时项目完成一轮带引用的知识问答。交接并重新打开同一个助手会话后，只追问“刚才的评审代号是什么”，验证回答包含最初问题里的代号。界面示例见[亮色截图](assets/47-assistant-source-handoff/knowledge-handoff-light.png)与[暗色截图](assets/47-assistant-source-handoff/knowledge-handoff-dark.png)。
