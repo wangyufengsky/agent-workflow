@@ -29,6 +29,7 @@ export const PromptName = {
   AssistantCancelled: 'assistant-cancelled',
   AssistantTaskUpdated: 'assistant-task-updated',
   /** The outcome of a knowledge question the assistant asked, sent to its session (18 §4a). */
+  AssistantSourceHandoff: 'assistant-source-handoff',
   AssistantKnowledgeAnswered: 'assistant-knowledge-answered',
   AssistantKnowledgeFailed: 'assistant-knowledge-failed',
   /** A member analysis the assistant started has ended (33 §6). */
@@ -107,6 +108,7 @@ export function loadPrompts(dir: string): Prompts {
     [PromptName.AssistantConfirmed]: read(PromptName.AssistantConfirmed),
     [PromptName.AssistantCancelled]: read(PromptName.AssistantCancelled),
     [PromptName.AssistantTaskUpdated]: read(PromptName.AssistantTaskUpdated),
+    [PromptName.AssistantSourceHandoff]: read(PromptName.AssistantSourceHandoff),
     [PromptName.AssistantKnowledgeAnswered]: read(PromptName.AssistantKnowledgeAnswered),
     [PromptName.AssistantKnowledgeFailed]: read(PromptName.AssistantKnowledgeFailed),
     [PromptName.AssistantTeamAnalysis]: read(PromptName.AssistantTeamAnalysis),

@@ -14,6 +14,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { DESIGN_WORKBENCH_COPY as C } from '../../copy/design-workbench.ts';
 import { RUNTIME_STATUS_LABEL } from '../../copy/runtime.ts';
+import { SourceEntry } from '../assistant/source-entry.tsx';
 import { runtimeQuery } from '../runtime/runtime.queries.ts';
 import { DesignIncrementalDrawer } from './design-incremental-drawer.tsx';
 import { DEFAULT_NAV, DesignOutlineNav, OutlineResizer } from './design-outline-nav.tsx';
@@ -43,6 +44,7 @@ type Props = {
   design: DesignDTO;
   model: string | null;
   repoPath: string | null;
+  catalogId?: string | undefined;
   initialTarget?: ReadingTarget | undefined;
 };
 type EditableTarget = Exclude<ReadingTarget, { kind: 'overview' }>;
@@ -62,9 +64,9 @@ function failedSections(runs: readonly DesignRunDTO[]): Set<string> {
   return new Set([...pending].flatMap(([id, failed]) => (failed ? [id] : [])));
 }
 
-export function DesignWorkbench({ design, model, repoPath, initialTarget }: Props) {
+export function DesignWorkbench({ design, model, repoPath, initialTarget, catalogId }: Props) {
   const runtime = useQuery(runtimeQuery);
-  const catalog = useTransactionCatalog(design);
+  const catalog = useTransactionCatalog(design, catalogId);
   const generate = useGenerateDesign();
   const review = useReviewDesign();
   const stop = useStopDesign();
@@ -286,6 +288,22 @@ export function DesignWorkbench({ design, model, repoPath, initialTarget }: Prop
               if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) keepReading();
             }}
           >
+            {currentTarget.kind === 'section' && (
+              <SourceEntry
+                source={{ kind: 'design', id: design.id, targetKind: 'section', targetId: currentTarget.sectionId }}
+              />
+            )}
+            {currentTarget.kind === 'diagram' &&
+              design.diagrams.some((d) => d.id === currentTarget.diagramId && d.kind === 'business_flow') && (
+                <SourceEntry
+                  source={{
+                    kind: 'design',
+                    id: design.id,
+                    targetKind: 'transaction',
+                    targetId: currentTarget.diagramId,
+                  }}
+                />
+              )}
             {section === undefined || currentTarget.kind === 'overview' ? (
               <DesignOverview
                 design={design}

@@ -34,25 +34,33 @@ export function InboxButton() {
         }
       >
         {blocking.data !== undefined && deliveries.data !== undefined && (
-          <InboxGroups blocking={blocking.data} deliveries={deliveries.data} />
+          <InboxGroups onHandoff={() => setOpen(false)} blocking={blocking.data} deliveries={deliveries.data} />
         )}
       </Drawer>
     </>
   );
 }
 
-function InboxGroups({ blocking, deliveries }: { blocking: InboxItemDTO[]; deliveries: InboxItemDTO[] }) {
+function InboxGroups({
+  blocking,
+  deliveries,
+  onHandoff,
+}: {
+  onHandoff: () => void;
+  blocking: InboxItemDTO[];
+  deliveries: InboxItemDTO[];
+}) {
   return (
     <div className="col">
       {blocking.length === 0 && <p className="hint">{deliveries.length === 0 ? C.empty : C.noneWaiting}</p>}
       {blocking.map((item) => (
-        <InboxCard key={item.id} item={item} />
+        <InboxCard key={item.id} item={item} onHandoff={onHandoff} />
       ))}
       {deliveries.length > 0 && (
         <>
           <h3 className="sec-t">{C.toMerge}</h3>
           {deliveries.map((item) => (
-            <InboxCard key={item.id} item={item} />
+            <InboxCard key={item.id} item={item} onHandoff={onHandoff} />
           ))}
         </>
       )}

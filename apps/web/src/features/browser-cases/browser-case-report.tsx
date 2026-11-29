@@ -1,6 +1,8 @@
 import type { BrowserCase, BrowserCaseStepResult, BrowserCaseReport as Report } from '@aw/shared';
+import { BrowserCaseOutcome } from '@aw/shared';
 import { BROWSER_CASE_COPY as C } from '../../copy/browser-cases.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
+import { SourceEntry } from '../assistant/source-entry.tsx';
 import { attemptFileUrl, useImage } from '../preview/preview.queries.ts';
 import styles from './browser-case-report.module.css';
 
@@ -49,7 +51,7 @@ export function StepRequests({
   );
 }
 
-export function BrowserCaseReport({ test, report }: { test: BrowserCase; report: Report }) {
+export function BrowserCaseReport({ test, report, taskId }: { test: BrowserCase; report: Report; taskId: string }) {
   return (
     <section className="col" aria-label={C.title}>
       <h3 className="sec-t">
@@ -81,6 +83,12 @@ export function BrowserCaseReport({ test, report }: { test: BrowserCase; report:
                 <p>
                   {C.actual} · {typeof actual === 'boolean' ? (actual ? C.true : C.false) : (actual ?? C.missing)}
                 </p>
+              )}
+              {result?.outcome === BrowserCaseOutcome.Failed && (
+                <SourceEntry
+                  source={{ kind: 'test', id: taskId, attemptId: report.attemptId, step: result.step }}
+                  anchor={'case-' + report.attemptId + '-' + result.step}
+                />
               )}
               {result?.errorCode != null && <p className="hint">{ERROR_COPY[result.errorCode]}</p>}
               {result?.screenshot != null && <StepScreenshot attemptId={report.attemptId} file={result.screenshot} />}

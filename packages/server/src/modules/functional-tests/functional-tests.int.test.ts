@@ -19,6 +19,7 @@ import {
   getTaskOp,
   MCP_SESSION_ARG,
   McpToolName,
+  openAssistantSourceOp,
   ServerEventType,
   startTaskOp,
   TaskStatus,
@@ -346,6 +347,13 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     expect(written.markdown).not.toContain('fixture-secret');
     const published = await t.call(functionalTestReportReadOp, { taskId });
     expect(published.body.markdown).toBe(written.markdown);
+    const source = { kind: 'execution' as const, id: taskId, executionId: 'defect', reportVersion: 1 };
+    const handoff = await t.call(openAssistantSourceOp, { source });
+    expect(handoff.body.sources?.[0]?.source).toEqual(source);
+    const reopened = await t.call(openAssistantSourceOp, {
+      source: { kind: 'execution', id: taskId, executionId: 'defect' },
+    });
+    expect(reopened.body.id).toBe(handoff.body.id);
     const review = taskReaches(t, TaskStatus.Review);
     const linkedTaskUpdate = (kind: 'repair' | 'rerun') =>
       waitForEvent(

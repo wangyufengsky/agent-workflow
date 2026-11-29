@@ -35,6 +35,8 @@ const findingTitle = '折扣边界未覆盖';
 const regression = '验证半数边界金额的分录与对账单';
 const source = 'export const calculateFee = (amount: number) => Math.round(amount / 2);';
 
+import { sourceRoundtrip } from './source-roundtrip.ts';
+
 async function responseData(response: APIResponse): Promise<unknown> {
   expect(response.ok(), await response.text()).toBe(true);
   return response.status() === 204 ? undefined : response.json();
@@ -263,6 +265,8 @@ test('冻结的审查范围、设计下钻、人工处置与离线导出在亮�
   await page.reload();
   await page.getByRole('tab', { name: /代码问题/ }).click();
   await expect(status).toHaveValue('accepted');
+  await sourceRoundtrip(page, request, page.getByTestId('git-finding').filter({ hasText: findingTitle }), /返回审查/);
+  await expect(page.getByRole('tab', { name: /代码问题/ })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: `${feePath}:1`, exact: true }).click();
   await expect(page.locator('[data-focus]')).toContainText('Math.round');
   await page.getByRole('button', { name: moduleTitle, exact: true }).click();

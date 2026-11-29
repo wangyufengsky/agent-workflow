@@ -11,6 +11,7 @@ import {
 import type { Logger } from '../../core/logger.ts';
 import type { KnowledgeService, TurnEnded } from '../knowledge/index.ts';
 import type { AssistantService } from './assistant.service.ts';
+import type { SourceHandoff } from './assistant.sources.ts';
 
 /** What the model is told when its question went to the researcher (18 §4a). */
 export const RESEARCHING_INSTRUCTION =
@@ -42,6 +43,7 @@ function describeCitation(citation: CitationDTO): string {
 export function createKnowledgeRelay(deps: {
   knowledge: KnowledgeService;
   conversations: AssistantService;
+  handoff: SourceHandoff;
   prompts: Prompts;
   log: Logger;
 }) {
@@ -78,10 +80,16 @@ export function createKnowledgeRelay(deps: {
   }
 
   async function relay({ conversationId, turnId }: TurnEnded): Promise<void> {
-    const assistantId = waiting.get(turnId);
-    if (assistantId === undefined) return;
+    const conversation = knowledge.get(conversationId);
+    const recipients = new Set([waiting.get(turnId), deps.handoff.awaitingKnowledge(conversation, turnId)]);
     waiting.delete(turnId);
-    await conversations.deliver(assistantId, message(knowledge.get(conversationId), turnId));
+    const sends: Promise<void>[] = [];
+    for (const id of recipients) {
+      if (typeof id !== 'string') continue;
+      deps.handoff.deliverKnowledge(conversation, id, message(conversation, turnId));
+      sends.push(conversations.flush(id));
+    }
+    await Promise.all(sends);
   }
 
   // Nobody awaits the relay: a failure is logged (the knowledge page still shows the outcome).
@@ -97,6 +105,7 @@ export function createKnowledgeRelay(deps: {
       const turn = conversation.turns.at(-1);
       // ask and followUp return the conversation with the turn they started.
       if (turn === undefined) throw new Error(`Knowledge conversation ${conversation.id} has no turn`);
+      deps.handoff.rememberOrigin(conversation, assistantConversationId);
       waiting.set(turn.id, assistantConversationId);
       // The turn may have ended while the operation returned; the message then waits for the assistant's turn to end.
       const now = knowledge.get(conversation.id).turns.find((t) => t.id === turn.id);

@@ -11,9 +11,10 @@ import {
   type GitReviewDTO,
   GitReviewTarget,
   reviewRegressionChecks,
+  sourceReviewTabSchema,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
@@ -25,6 +26,7 @@ import { Tabs } from '../../components/tabs.tsx';
 import { GIT_COPY as C } from '../../copy/git.ts';
 import { GIT_REVIEW_COPY as R } from '../../copy/git-review.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
+import { SourceEntry } from '../assistant/source-entry.tsx';
 import { designQuery, designStalenessQuery } from '../designs/designs.queries.ts';
 import styles from './git.module.css';
 import { gitReviewQuery, useUpdateGitFindingStatus } from './git.queries.ts';
@@ -102,6 +104,7 @@ function Verdict({ review }: { review: GitReviewDTO }) {
 }
 
 function Finding({
+  reviewId,
   finding,
   chosen,
   onChoose,
@@ -112,6 +115,7 @@ function Finding({
   onImpact,
 }: {
   finding: GitFindingDTO;
+  reviewId: string;
   chosen: boolean;
   onChoose: (chosen: boolean) => void;
   onLocate: () => void;
@@ -154,6 +158,10 @@ function Finding({
               </option>
             ))}
           </select>
+          <SourceEntry
+            source={{ kind: 'review', id: reviewId, tab: 'findings', findingId: finding.id }}
+            anchor={'finding-' + finding.id}
+          />
           {impacts.map((impact) => (
             <button key={impact.id} type="button" className={report.impactLink} onClick={() => onImpact(impact.id)}>
               {impact.title}
@@ -228,7 +236,16 @@ export function ReviewResult({
   onLocate: ((finding: GitFindingDTO) => void) | undefined;
 }) {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<string>(Tab.Overview);
+  const { reportTab } = useSearch({ strict: false });
+  const tab = reportTab ?? Tab.Overview;
+  const setTab = (next: string) =>
+    void navigate({
+      from: ROUTES.gitProject,
+      to: ROUTES.gitProject,
+      params: { projectId },
+      search: (prev) => ({ ...prev, reportTab: sourceReviewTabSchema.parse(next) }),
+      replace: true,
+    });
   const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [impactId, setImpactId] = useState<string>();
   const [evidence, setEvidence] = useState<EvidenceLocation>();
@@ -283,6 +300,7 @@ export function ReviewResult({
   return (
     <>
       <div className={report.toolbar}>
+        <SourceEntry source={{ kind: 'review', id: review.id, tab }} />
         <Link
           to={ROUTES.deckNew}
           search={{ kind: DeckMaterialKind.GitReview, refId: review.id, projectId }}
@@ -358,6 +376,7 @@ export function ReviewResult({
                     {findings.map((finding) => (
                       <Finding
                         key={finding.id}
+                        reviewId={review.id}
                         finding={finding}
                         chosen={isChosen(finding)}
                         onChoose={(on) => setChoices((previous) => new Map(previous).set(finding.id, on))}

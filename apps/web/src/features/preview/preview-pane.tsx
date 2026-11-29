@@ -191,7 +191,7 @@ export function BrowserTestPane({ task, active }: { task: TaskDetailDTO; active:
                 <FramesViewer key={attempt.attemptId} attemptId={attempt.attemptId} />
               )}
               {task.browserCase !== undefined && report !== undefined && (
-                <BrowserCaseReport test={task.browserCase} report={report} />
+                <BrowserCaseReport taskId={task.id} test={task.browserCase} report={report} />
               )}
             </div>
           )}

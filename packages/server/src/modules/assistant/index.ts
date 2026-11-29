@@ -26,6 +26,8 @@ import {
   MCP_ASSISTANT_PATH,
   MCP_ASSISTANT_SERVER_NAME,
   McpToolName,
+  openAssistantSourceOp,
+  readAssistantSourceOp,
   recallInputSchema,
   recallOutputSchema,
   UiMode,
@@ -62,6 +64,7 @@ import { assistantOperations, confirmedBrowserOperation } from './assistant.oper
 import { registerAssistantRoutes } from './assistant.routes.ts';
 import { type AssistantServiceDeps, createAssistantService } from './assistant.service.ts';
 import { createAssistantSnapshots } from './assistant.snapshots.ts';
+import { createSourceHandoff } from './assistant.sources.ts';
 import { completeAssistantTaskInput } from './assistant.task-input.ts';
 import { createTaskRelay } from './assistant.tasks.ts';
 import { createAssistantToolRegistry, NEEDS_CONFIRMATION_INSTRUCTION, operationTools } from './assistant.tools.ts';
@@ -73,6 +76,9 @@ export type AssistantModuleDeps = Omit<AssistantServiceDeps, 'context' | 'memory
   /** Bearer token of `/mcp/assistant`, separate from the execution MCP's (D25). */
   token: string;
   prompts: Prompts;
+  functionalTests: import('../functional-tests/index.ts').FunctionalTestsService;
+  inbox: import('../inbox/index.ts').InboxService;
+  designs: import('../designs/index.ts').DesignsService;
   tasks: TasksService;
   projects: ProjectsService;
   workflows: WorkflowsService;
@@ -134,7 +140,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       [...deps.operations, ...memoryOperations, confirmedBrowserOperation].map((impl) => [impl.contract.id, impl]),
     ),
   });
-  const relay = createKnowledgeRelay({ ...deps, conversations });
+  const handoff = createSourceHandoff(deps, conversations);
+  const relay = createKnowledgeRelay({ ...deps, conversations, handoff });
   const projectStarts = [createTaskOp.id, createBatchOp.id, createInitiativeOp.id, createScheduleOp.id];
   const registry = createAssistantToolRegistry(
     [
@@ -282,6 +289,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         return { items: deps.databaseInvestigations.list({ owner: { kind, id }, projectId }) };
       }),
       ...memoryOperations,
+      implement(readAssistantSourceOp, ({ source }) => handoff.read(source)),
+      implement(openAssistantSourceOp, ({ source }) => handoff.open(source)),
       ...assistantOperations(
         conversations,
         confirmations,

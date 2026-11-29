@@ -117,6 +117,19 @@ svg.i.lg {
   width: 20px;
   height: 20px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  [data-assistant-return]:target:focus {
+    animation: assistant-return-focus 1.2s ease-out;
+  }
+}
+@keyframes assistant-return-focus {
+  from {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  to {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
 ::selection {
   background: var(--selection);
 }

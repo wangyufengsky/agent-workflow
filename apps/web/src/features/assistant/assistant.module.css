@@ -25,6 +25,12 @@
   transform-origin: calc(100% - 80px) -24px;
   animation: panel-in var(--t-drawer) var(--ease-spring) both;
 }
+@media (max-width: 720px) {
+  .panel:not([data-docked]) {
+    inset-inline: var(--s-2);
+    width: auto;
+  }
+}
 .panel[data-state="closed"] {
   animation: panel-out 0.24s var(--ease) both;
 }
@@ -83,6 +89,15 @@
   gap: var(--s-2);
   height: 52px;
   padding: 0 var(--s-2) 0 var(--s-4);
+}
+.sourceBar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  max-height: 45%;
+  overflow: auto;
+  border-block: 1px solid var(--hairline);
 }
 .headTitle {
   font-weight: 500;
@@ -524,6 +539,12 @@
 @media (prefers-reduced-motion: reduce) {
   .panel {
     animation: fade-in 0.14s linear both;
+  }
+  @media (max-width: 720px) {
+    .panel:not([data-docked]) {
+      inset-inline: var(--s-2);
+      width: auto;
+    }
   }
   .panel[data-state="closed"] {
     animation: fade-out 0.14s linear both;

@@ -21,6 +21,7 @@ import { type APIRequestContext, type Browser, expect, type Page, test } from '@
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, type E2EProject, type FakeStep, git, patchSettings } from './helpers.ts';
 import { createPptFromSource } from './ppt-source-journey.ts';
+import { sourceRoundtrip } from './source-roundtrip.ts';
 import { inspectPage, WALKTHROUGH_DIR } from './walkthrough.ts';
 
 const IMPLEMENTATION = 'src/refunds.ts';
@@ -759,6 +760,8 @@ test('架构探索从项目首页逐级进入子模块、文件和可校验的�
     .getByRole('button', { name: '退款处理' })
     .press('Enter');
   await expect(reader.getByRole('heading', { name: '退款处理' })).toBeVisible();
+  await sourceRoundtrip(page, request, reader, /返回章节 · 退款处理/);
+  await expect(reader.getByRole('heading', { name: '退款处理' })).toBeVisible();
   const internal = reader.getByRole('region', { name: '内部架构', exact: true });
   await internal.getByRole('button', { name: '退款指令' }).click();
   await expect(reader.getByRole('heading', { name: '退款指令' })).toBeVisible();
@@ -918,6 +921,10 @@ test('交易模板按渠道和版本筛选同码交易，在工作台和离线�
       await search.fill('RF01 移动端 v2');
       await expect(catalog.getByRole('button', { name: /RF01/ })).toHaveCount(1);
       await expect(flow.getByRole('heading', { name: '移动端退款处理' })).toBeVisible();
+      if (reader === page) {
+        await sourceRoundtrip(page, request, flow, /返回交易 · 移动端退款处理/);
+        await expect(flow.getByRole('heading', { name: '移动端退款处理' })).toBeVisible();
+      }
       const inspector = flow.getByLabel('处理步骤', { exact: true });
       await inspector.getByRole('button', { name: /拒绝空订单号/ }).click();
       await expect(inspector.getByRole('heading', { name: '拒绝空订单号' })).toBeVisible();

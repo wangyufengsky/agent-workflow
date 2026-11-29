@@ -1,4 +1,7 @@
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
+  askKnowledgeOp,
   createConversationOp,
   EntityKind,
   ErrorCode,
@@ -7,13 +10,15 @@ import {
   knowledgeLink,
   MCP_SESSION_ARG,
   OPENCODE_ASSISTANT_AGENT,
+  openAssistantSourceOp,
   ServerEventType,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
+  stopKnowledgeOp,
   type TranscriptPage,
 } from '@aw/shared';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -100,6 +105,10 @@ describe('应用助手调用知识问答（18 §4a）', () => {
       { kind: EntityKind.KnowledgeConversation, id: knowledgeId, title: 'Where is the refund rounded?' },
     ]);
 
+    const reopened = await t.call(openAssistantSourceOp, {
+      source: { kind: 'knowledge', id: knowledgeId, turnId, citation: 1 },
+    });
+    expect(reopened.body.id).toBe(conversationId);
     expect(knowledge.permissionMode).toBe('ask');
     await t.call(setConversationPermissionModeOp, { id: conversationId, permissionMode: 'full' });
     t.fake.enqueue(script().hang(), RESEARCHER);
@@ -123,6 +132,49 @@ describe('应用助手调用知识问答（18 §4a）', () => {
     expect(knowledge.turns[0]?.status).toBe(KnowledgeTurnStatus.Researching);
     expect(knowledge.permissionMode).toBe('full');
     expect(await entityRefs()).toEqual([{ kind: EntityKind.KnowledgeConversation, id: knowledge.id, title: 'q' }]);
+  });
+
+  it('旧问答只有导航卡时仍回到发起研究的助手会话', async () => {
+    t.fake.enqueue(script().hang(), { agent: OPENCODE_ASSISTANT_AGENT });
+    await t.call(sendAssistantMessageOp, {
+      id: conversationId,
+      text: '研究退款',
+      context: { page: 'home', params: {} },
+    });
+    t.fake.enqueue(script().hang(), RESEARCHER);
+    const asked = await callTool(mcp, 'knowledge_ask', { projectId, question: '旧问答', sources: SOURCES, ...session });
+    const { body: c } = await t.call(getKnowledgeOp, { id: String(asked.body.knowledge_conversation_id) });
+    const source = { kind: 'knowledge' as const, id: c.id, turnId: c.turns[0]?.id ?? '' };
+    const db = new DatabaseSync(join(t.dataDir, 'app.db'));
+    try {
+      db.prepare('DELETE FROM assistant_sources WHERE conversation_id = ?').run(conversationId);
+    } finally {
+      db.close();
+    }
+    expect((await t.call(openAssistantSourceOp, { source })).body.id).toBe(conversationId);
+  });
+
+  it('并发交接同一研究只开一个助手会话；研究结束只向它补发一次结果', async () => {
+    t.fake.enqueue(script().hang(), RESEARCHER);
+    const { body: c } = await t.call(askKnowledgeOp, { projectId, question: '必须保留折扣字段', sources: SOURCES });
+    const source = { kind: 'knowledge' as const, id: c.id, turnId: c.turns[0]?.id ?? '' };
+    const [a, b] = await Promise.all([
+      t.call(openAssistantSourceOp, { source }),
+      t.call(openAssistantSourceOp, { source }),
+    ]);
+    expect(a.body.id).toBeTruthy();
+    expect(b.body.id).toBe(a.body.id);
+    expect(a.body.id).not.toBe(conversationId);
+    await vi.waitFor(() =>
+      expect(
+        t.fake.prompts.filter((p) => p.text.includes('用户点击了「交给助手」') && p.text.includes('必须保留折扣字段')),
+      ).toHaveLength(1),
+    );
+    await t.call(stopKnowledgeOp, { id: c.id });
+    const outcome = () => t.fake.prompts.filter((p) => p.text.includes('did not answer') && p.text.includes(c.id));
+    await vi.waitFor(() => expect(outcome()).toHaveLength(1));
+    expect((await t.call(openAssistantSourceOp, { source })).body.id).toBe(a.body.id);
+    expect(outcome()).toHaveLength(1);
   });
 
   it('研究失败（停下没提交）时把错误码与原因发回助手会话', async () => {

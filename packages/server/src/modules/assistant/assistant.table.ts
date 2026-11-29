@@ -28,6 +28,22 @@ export const assistantConversationsTable = sqliteTable(
   ],
 );
 
+/** 持久化来源与会话的关联；同一来源的游标和待投递消息一起更新。 */
+export const assistantSourcesTable = sqliteTable(
+  'assistant_sources',
+  {
+    key: text('key').primaryKey(),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
+    location: text('location').notNull(),
+    label: text('label').notNull(),
+    cursor: text('cursor').notNull(),
+    openedAt: integer('opened_at').notNull(),
+  },
+  (t) => [index('assistant_sources_conversation_idx').on(t.conversationId, t.openedAt)],
+);
+
 /** 续接快照不依赖来源存活；交接只在首次用户消息被接受后消费。 */
 export const assistantContinuationsTable = sqliteTable(
   'assistant_continuations',

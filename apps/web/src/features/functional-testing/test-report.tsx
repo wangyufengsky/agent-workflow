@@ -18,6 +18,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { DELIVERY_COPY } from '../../copy/delivery.ts';
 import { FUNCTIONAL_TEST_COPY as C } from '../../copy/functional-testing.ts';
+import { SourceEntry } from '../assistant/source-entry.tsx';
 import { useDeliver } from '../tasks/tasks.queries.ts';
 import { failureServices } from './failure-services.tsx';
 import styles from './functional-test.module.css';
@@ -75,17 +76,19 @@ function RunComparison({
 }
 
 export function TestReport({
+  initialVersion,
   task,
   reports,
   events,
   onEvidence,
 }: {
   task: TaskDetailDTO;
+  initialVersion: number | undefined;
   reports: readonly FunctionalTestReport[];
   events: readonly FunctionalTestEvent[];
   onEvidence: (caseId: string, executionId: string) => void;
 }) {
-  const [version, setVersion] = useState<number>();
+  const [version, setVersion] = useState<number | undefined>(initialVersion);
   const finish = useDeliver();
   const [selected, setSelected] = useState<string[]>();
   const report = reports.find((item) => item.version === version) ?? reports.at(-1);
@@ -168,6 +171,12 @@ export function TestReport({
                     <small>
                       {C.failureService} · {failures.get(executionId)}
                     </small>
+                  )}
+                  {status === FunctionalTestStatus.Failed && (
+                    <SourceEntry
+                      source={{ kind: 'execution', id: task.id, executionId, reportVersion: report.version }}
+                      anchor={'execution-' + executionId}
+                    />
                   )}
                   <Button size="sm" onClick={() => onEvidence(caseId, executionId)}>
                     {C.evidence}

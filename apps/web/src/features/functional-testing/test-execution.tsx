@@ -6,6 +6,7 @@ import {
 } from '@aw/shared';
 import { useEffect, useRef, useState } from 'react';
 import { FUNCTIONAL_TEST_COPY as C } from '../../copy/functional-testing.ts';
+import { SourceEntry } from '../assistant/source-entry.tsx';
 import { CaseCarousel } from './case-carousel.tsx';
 import { CaseDefinition } from './case-definition.tsx';
 import { FailureServiceEvidence } from './failure-services.tsx';
@@ -204,6 +205,10 @@ export function TestExecution({
             </details>
             {execution?.status === FunctionalTestStatus.Failed && (
               <div className={styles.evidenceFoot}>
+                <SourceEntry
+                  source={{ kind: 'execution', id: task.id, executionId: execution.id }}
+                  anchor={'execution-' + execution.id}
+                />
                 <FailureServiceEvidence events={events} />
                 <TestFollowUp key={execution.id} task={task} executionIds={[execution.id]} />
               </div>

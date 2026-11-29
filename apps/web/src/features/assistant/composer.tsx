@@ -6,6 +6,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
+import { useTextDraft } from '../../state/use-text-draft.ts';
 import { useSetConversationPermission } from '../assistant/assistant.queries.ts';
 import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
 import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
@@ -39,7 +40,10 @@ export function Composer({
   onProjectChange: (id: string | null) => void;
 }) {
   const continuation = conversation?.continuation;
-  const [text, setText] = useState(continuation?.consumedAt === null ? (continuation.draftText ?? '') : '');
+  const [text, setText] = useTextDraft(
+    conversation && 'assistant:' + conversation.id,
+    continuation?.consumedAt === null ? (continuation.draftText ?? '') : '',
+  );
   const [draftMode, setDraftMode] = useState<PermissionMode>(PermissionMode.Ask);
   const changeMode = useSetConversationPermission();
   const chatMode = conversation?.permissionMode ?? draftMode;

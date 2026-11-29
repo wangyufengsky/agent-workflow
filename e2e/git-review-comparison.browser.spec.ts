@@ -14,6 +14,7 @@ import {
   TASK_RUN_TIMEOUT_MS,
 } from './helpers.ts';
 import { createPptFromSource } from './ppt-source-journey.ts';
+import { sourceRoundtrip } from './source-roundtrip.ts';
 
 const path = 'fee.ts';
 const compare = '直连双端点 · 非 merge-base';
@@ -98,6 +99,14 @@ test('从分支页打开分叉端点对比，查看冻结源码并离线阅读�
   await page.getByRole('tab', { name: /回归建议/ }).click();
   await expect(page.getByRole('tabpanel')).toContainText('验证跨版本退款读取原单的计费额度');
 
+  await sourceRoundtrip(
+    page,
+    request,
+    page.getByRole('button', { name: '导出离线对比 HTML', exact: true }).locator('..'),
+    /返回审查/,
+  );
+  await expect(page.getByRole('tab', { name: /回归建议/ })).toHaveAttribute('aria-selected', 'true');
+  expect(new URL(page.url()).searchParams.get('review')).toBe(id);
   const targetDir = mkdtempSync(join(tmpdir(), 'git-comparison-html-'));
   const offline = await browser.newContext({ offline: true });
   try {

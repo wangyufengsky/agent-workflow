@@ -32,6 +32,7 @@ import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
 import { BROWSER_TEST_COPY, HOME_TASK_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
+import { useTextDraft } from '../../state/use-text-draft.ts';
 import { AddMenu, type AddMenuItem } from '../assistant/add-menu.tsx';
 import { useAbortAssistant, useSetConversationPermission } from '../assistant/assistant.queries.ts';
 import { useContextAttachments } from '../assistant/context-attachments.tsx';
@@ -102,7 +103,10 @@ export function HomeComposer({
   const workflows = useQuery(workflowsQuery);
   const templates = useQuery(initiativeTemplatesQuery);
   const continuation = conversation?.continuation;
-  const [text, setText] = useState(
+  const [text, setText] = useTextDraft(
+    conversation && !initialWorkflowKey && initialRequirement === undefined
+      ? 'assistant:' + conversation.id
+      : undefined,
     initialRequirement ?? (continuation?.consumedAt === null ? continuation.draftText : null) ?? '',
   );
   const [workflowKey, setWorkflowKey] = useState(initialWorkflowKey);

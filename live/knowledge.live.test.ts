@@ -13,12 +13,15 @@ import {
   InboxStatus,
   KnowledgeTurnStatus,
   knowledgeCitationOp,
+  openAssistantSourceOp,
   resolveInboxOp,
   ServerEventType,
+  sendAssistantMessageOp,
   type TranscriptEntry,
+  type TranscriptPage,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
@@ -67,7 +70,7 @@ describe('@live 知识问答', () => {
     );
     const { body: asked0 } = await t.call(askKnowledgeOp, {
       projectId,
-      question: 'median 函数是怎样排序的？用的是哪种比较方式？',
+      question: '本次评审的代号是 MED-417。median 函数是怎样排序的？用的是哪种比较方式？',
       sources: { code: true, docs: true, database: false, web: false },
     });
     await ended;
@@ -128,6 +131,50 @@ describe('@live 知识问答', () => {
       (c) => c.path === 'src/stats.ts' && c.startLine <= MEDIAN_LINES.last && c.endLine >= MEDIAN_LINES.first,
     );
     expect(median.length).toBeGreaterThan(0);
+    // 交接和再次打开都走与页面一致的操作。追问只给指代，让真实模型从原问答取回约束。
+    const source = { kind: 'knowledge' as const, id: conversation.id, turnId: turn.id, citation: 1 };
+    const ready = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) =>
+        c.sources?.some((b) => b.source.id === conversation.id) === true && !c.busy && c.usage.latest?.endedAt != null,
+      TURN_TIMEOUT_MS,
+    );
+    const first = await t.call(openAssistantSourceOp, { source });
+    const firstTurn = (await ready).usage.latest;
+    expect(firstTurn?.status).toBe('completed');
+    const again = await t.call(openAssistantSourceOp, { source });
+    expect(again.body.id).toBe(first.body.id);
+    const from = t.app.services.assistant.history(first.body.id).lastSeq;
+    const answered = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === first.body.id && !c.busy && c.usage.latest?.source === 'user' && c.usage.latest.endedAt !== null,
+      TURN_TIMEOUT_MS,
+    );
+    const sent = await t.call(sendAssistantMessageOp, {
+      id: first.body.id,
+      text: '刚才那段问答里，我给这次评审起的代号是什么？只回复代号。',
+      context: { page: 'home', params: {} },
+    });
+    expect(sent.status).toBe(200);
+    const nextTurn = (await answered).usage.latest;
+    expect(nextTurn?.status).toBe('completed');
+    // OpenCode 的 idle 和最后一段文字经各自的事件写入。
+    await vi.waitFor(
+      async () => {
+        const response = await t.request({
+          method: 'GET',
+          url: `/assistant/conversations/${first.body.id}/transcript?afterSeq=${from}`,
+        });
+        const reply = response
+          .json<TranscriptPage>()
+          .entries.flatMap((e) => (e.kind === 'text' ? [e.data.text] : []))
+          .join('');
+        expect(reply).toContain('MED-417');
+      },
+      { timeout: 10000 },
+    );
     // Every citation opens: the backend checked it on submit and reads it again here.
     for (let index = 1; index <= turn.citations.length; index++) {
       expect((await t.call(knowledgeCitationOp, { turnId: turn.id, index })).status).toBe(200);

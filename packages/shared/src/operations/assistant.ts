@@ -11,6 +11,7 @@ import {
   sendAssistantMessageRequestSchema,
   snapshotAssistantContextRequestSchema,
 } from '../contracts/api/assistant.ts';
+import { assistantSourceSchema } from '../contracts/api/assistant-source.ts';
 import { attachmentIdsSchema, attachmentSchema, officeFilePreviewSchema } from '../contracts/api/attachments.ts';
 import { transcriptPageSchema, transcriptQuerySchema } from '../contracts/api/attempts.ts';
 import {
@@ -18,6 +19,7 @@ import {
   assistantBrowserControlSchema,
   assistantBrowserResultSchema,
 } from '../contracts/api/browser.ts';
+import { inboxItemSchema } from '../contracts/api/inbox.ts';
 import { OperationRisk, permissionModeSchema } from '../enums/system.ts';
 import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
@@ -69,6 +71,28 @@ export const createConversationOp = defineOperationContract({
   output: assistantConversationSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/assistant/conversations', status: 201 },
+});
+
+export const readAssistantSourceOp = defineOperationContract({
+  ...common,
+  id: 'assistant.readSource',
+  title: 'op.assistant.readSource',
+  description: 'Locate this handoff source, including the current node answer',
+  input: z.object({ source: assistantSourceSchema }),
+  output: z.object({ projectId: z.string().nullable(), question: inboxItemSchema.optional() }),
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/assistant/source-location' },
+});
+
+export const openAssistantSourceOp = defineOperationContract({
+  ...common,
+  id: 'assistant.openSource',
+  title: 'op.assistant.openSource',
+  description: 'Open the assistant conversation for the selected source and location',
+  input: z.object({ source: assistantSourceSchema }),
+  output: assistantConversationSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/assistant/source-handoff' },
 });
 
 export const createAssistantContinuationOp = defineOperationContract({

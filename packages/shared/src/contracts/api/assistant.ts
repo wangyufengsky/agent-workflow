@@ -11,6 +11,7 @@ import {
 import { permissionDecisionSchema } from '../../enums/inbox.ts';
 import { operationRiskSchema, permissionModeSchema } from '../../enums/system.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
+import { assistantSourceBindingSchema } from './assistant-source.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 import { transcriptEntrySchema } from './attempts.ts';
 import { bashGrantSchema } from './inbox.ts';
@@ -54,6 +55,7 @@ export type AssistantUsageDTO = z.infer<typeof assistantUsageSchema>;
 
 /** `AssistantConversationDTO` (11 §13): `busy` while the assistant works on a turn. */
 export const assistantConversationSchema = z.object({
+  sources: z.array(assistantSourceBindingSchema).optional(),
   permissionMode: permissionModeSchema.optional(),
   id: z.string(),
   title: z.string(),

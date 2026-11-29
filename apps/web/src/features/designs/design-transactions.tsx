@@ -10,6 +10,7 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { useMemo, useState } from 'react';
 import { Icon, type IconName } from '../../components/icon.tsx';
 import siteCopy from '../../copy/design-site.json';
+import { SourceEntry } from '../assistant/source-entry.tsx';
 import type { ContentContext } from './design-content.tsx';
 import { DiagramBoard, EdgeList, type GraphProps } from './design-diagram.tsx';
 import { basename, fileTarget, graphNodeTarget, type ReadingTarget } from './design-reading.ts';
@@ -206,7 +207,7 @@ export function TransactionFigure({
   );
 }
 
-export function useTransactionCatalog(design: DesignDTO) {
+export function useTransactionCatalog(design: DesignDTO, initialId = '') {
   const entries = useMemo(
     () =>
       design.sections
@@ -219,7 +220,7 @@ export function useTransactionCatalog(design: DesignDTO) {
     [design.sections],
   );
   const [query, setQuery] = useState('');
-  const [selected, select] = useState('');
+  const [selected, select] = useState(initialId);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/);
   const visible = entries.filter(({ title, code, channel, version, scenario }) => {
     const description = [title, code, channel, version, scenario].join(' ').toLocaleLowerCase();
@@ -339,6 +340,15 @@ export function TransactionReport({
           <header className="tx-heading">
             <div>
               <h2>{active.title}</h2>
+              <SourceEntry
+                source={{
+                  kind: 'design',
+                  id: design.id,
+                  targetKind: 'transaction',
+                  targetId: active.diagramId,
+                  catalog: true,
+                }}
+              />
               <small>{[active.code, active.channel, active.version].filter(Boolean).join(' · ')}</small>
               {active.scenario && <p>{active.scenario}</p>}
             </div>

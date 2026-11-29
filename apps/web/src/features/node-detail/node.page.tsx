@@ -9,7 +9,9 @@ import { Tabs } from '../../components/tabs.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { NODE_PAGE_COPY as C, NODE_COPY, TASK_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
+import { NodeSourceQuestion } from '../assistant/node-source-question.tsx';
 import { AttemptView } from '../attempts/attempt-view.tsx';
+import { InboxCard } from '../inbox/inbox-card.tsx';
 import { useSettings } from '../settings/settings.queries.ts';
 import { ClampedText } from '../stream/clamped-text.tsx';
 import { hasNodeActions, NodeActions } from '../task-detail/node-actions.tsx';
@@ -40,7 +42,7 @@ const INSTRUCTION_LINES = 9;
  */
 export function NodePage() {
   const { taskId, nodeId } = route.useParams();
-  const { attempt: attemptId } = route.useSearch();
+  const { attempt: attemptId, question } = route.useSearch();
   const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const task = useQuery(taskQuery(taskId));
   const node = useQuery(nodeQuery(taskId, nodeId));
@@ -78,6 +80,13 @@ export function NodePage() {
         </span>
       ) : (
         <span className="hint">{n.roleName}</span>
+      )}
+      {question ? (
+        <NodeSourceQuestion source={{ kind: 'question', id: taskId, nodeId, questionId: question }} />
+      ) : (
+        task.data.openInbox
+          .filter((i) => i.nodeId === nodeId && i.kind === 'question')
+          .map((i) => <InboxCard key={i.id} item={i} showTask={false} />)
       )}
     </header>
   );

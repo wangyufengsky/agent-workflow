@@ -959,6 +959,9 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   ];
   const activeTaskStatuses = TASK_STATUSES.filter((s) => !isTerminalState(taskMachine, s));
   const assistant = createAssistantModule({
+    functionalTests: functionalTests.service,
+    inbox: inbox.service,
+    designs: designs.service,
     permissionReviewer,
     databaseInvestigations,
     sessions,
