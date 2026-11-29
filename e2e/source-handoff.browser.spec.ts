@@ -84,6 +84,16 @@ test('问答交接跨页返回原轮次和引用，新增问答继续同一会�
   await patchSettings(request, { 'ui.theme': 'default' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'default');
   await page.screenshot({ path: info.outputPath('knowledge-handoff-dark.png'), animations: 'disabled' });
+  await input.fill('换到主页也要保留的草稿');
+  await page.getByRole('link', { name: '主页', exact: true }).click();
+  await expect(page.getByLabel('告诉助手，或开始任务')).toHaveValue('换到主页也要保留的草稿');
+  await expect(page.getByTestId('home-messages')).toContainText('第三轮补充了撤销条件。');
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /返回问答.*第 3 轮/ })
+    .click();
+  await expect(page.getByTestId('knowledge-turn').last()).toBeFocused();
+  await expect(panel).toHaveCount(0);
 });
 
 test('阻塞提问从抽屉交接，可编辑助手草案，返回原节点及已提交的答复', async ({ page, request }) => {
