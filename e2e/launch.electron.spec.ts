@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -117,9 +118,15 @@ test('退出时释放应用预连接，后端与桌面进程都能正常结束',
       session.defaultSession.preconnect({ url: `http://127.0.0.1:${port}`, numSockets: 1 });
     }, address.port);
     await connected.promise;
+    // 这个空连接由后端负责关闭；桌面默认 session 无法替它关闭。
+    const direct = createConnection(backendPort, '127.0.0.1');
+    sockets.add(direct);
+    await once(direct, 'connect');
+    const directClosed = once(direct, 'close');
     closing = closeApp();
     await expect.poll(() => closed).toBe(true);
     await closing;
+    await directClosed;
     expect(child.exitCode).toBe(0);
     expect(bytes).toBe(0);
     expect(errors).toEqual([]);

@@ -84,6 +84,9 @@
 .table tr:hover td {
   background: var(--fill-1);
 }
+.taskTitle {
+  overflow-wrap: anywhere;
+}
 .table .num {
   text-align: right;
   white-space: nowrap;

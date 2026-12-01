@@ -84,7 +84,7 @@ export function InsightsTaskTable({
             <tbody>
               {shown.map((row) => (
                 <tr key={row.task.id}>
-                  <td>
+                  <td className={styles.taskTitle}>
                     <Link to={ROUTES.task} params={{ taskId: row.task.id }} search={{}}>
                       <span className="mono hint">{row.task.key}</span> {row.task.title}
                     </Link>

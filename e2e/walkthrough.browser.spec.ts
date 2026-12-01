@@ -10,7 +10,16 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { API_PREFIX, GIT_INIT_LARGE_FILE_BYTES, THEME_IDS, type ThemeId, UiMode } from '@aw/shared';
+import {
+  API_PREFIX,
+  GIT_INIT_LARGE_FILE_BYTES,
+  TaskEvent,
+  type TaskSummaryDTO,
+  THEME_IDS,
+  type ThemeId,
+  taskMachine,
+  UiMode,
+} from '@aw/shared';
 import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import {
@@ -194,10 +203,15 @@ async function settledConversation(request: APIRequestContext, id: string) {
  */
 async function seedAssistant(
   request: APIRequestContext,
+  cleanup: AsyncDisposableStack,
   project: E2EProject,
   knowledge: { id: string; turnId: string },
 ): Promise<{ busy: string; conversation: string }> {
   const busy = await api<{ id: string }>(request, 'POST', '/assistant/conversations', { title: '失败任务排查' });
+  cleanup.defer(async () => {
+    const path = `/assistant/conversations/${busy.id}`;
+    if ((await api<{ busy: boolean }>(request, 'GET', path)).busy) await api(request, 'POST', `${path}/abort`);
+  });
   await queueAssistantTurn(request, [
     { type: 'tool', tool: 'read', input: { filePath: 'notes.md' } },
     { type: 'hang' },
@@ -327,11 +341,33 @@ async function seedCharts(request: APIRequestContext): Promise<string> {
 }
 
 /** One task per state the task page renders differently (14 §3.3), each in its own project so scripts stay apart. */
-async function seed(request: APIRequestContext): Promise<Seed> {
+async function seed(request: APIRequestContext, cleanup: AsyncDisposableStack): Promise<Seed> {
   const others = await api<{ items: { id: string }[] }>(request, 'GET', '/projects');
   // Several scenes keep an AI session working on purpose, and specs before this one may have left theirs: room for
   // the steps the seed needs finished, put back once it is done (03 §8, the scheduler's global limit).
   const settings = await api<Record<string, unknown>>(request, 'GET', '/settings');
+  cleanup.defer(() =>
+    patchSettings(request, {
+      'scheduler.maxConcurrentAttempts': settings['scheduler.maxConcurrentAttempts'],
+      'assistant.alwaysAllow': settings['assistant.alwaysAllow'],
+      'ui.theme': settings['ui.theme'],
+      'ui.mode': settings['ui.mode'],
+    }),
+  );
+  // 这次走查创建的项目每个最多几个任务，批次和定时运行创建的子任务也归该项目。
+  async function seedProject(checkCommand: string | null): Promise<E2EProject> {
+    const project = await createProject(request, checkCommand);
+    cleanup.defer(async () => {
+      const { items } = await api<{ items: TaskSummaryDTO[] }>(request, 'GET', `/tasks?projectId=${project.id}`);
+      for (const task of items) {
+        if (task.status !== 'failed' && taskMachine.table[task.status][TaskEvent.Cancel] !== undefined) {
+          const cancelled = await api<Task>(request, 'POST', `/tasks/${task.id}/cancel`);
+          expect(cancelled.status).toBe('cancelled');
+        }
+      }
+    });
+    return project;
+  }
   await patchSettings(request, { 'scheduler.maxConcurrentAttempts': 16 });
   const fixScripts = async (project: E2EProject, file: string) => {
     // Markdown as models write it (14 §2.2): a heading, emphasis, inline code and a code block with a long line.
@@ -369,15 +405,15 @@ async function seed(request: APIRequestContext): Promise<Seed> {
     await queueTurn(request, project, { agent: 'aw-reviewer' }, [passReview]);
   };
 
-  const reviewProject = await createProject(request, 'true');
+  const reviewProject = await seedProject('true');
   await fixScripts(reviewProject, 'src/time.ts');
   const review = await startWorkflow(request, reviewProject, 'bugfix', '订单时间显示错了\n下单时间比实际早 8 小时。');
 
-  const completedProject = await createProject(request, 'true');
+  const completedProject = await seedProject('true');
   await fixScripts(completedProject, 'src/refund.ts');
   const completed = await startWorkflow(request, completedProject, 'bugfix', '退款时间显示错了');
 
-  const runningProject = await createProject(request, null);
+  const runningProject = await seedProject(null);
   await queueTurn(request, runningProject, { title: '定位根因' }, [
     { type: 'text', text: '先看导出逻辑，确认最后一行是在哪里丢的。' },
     { type: 'think', text: 'The export drops the last row.\nThe loop bound in buildRows() looks off by one.' },
@@ -399,7 +435,7 @@ async function seed(request: APIRequestContext): Promise<Seed> {
   ]);
   const running = await startWorkflow(request, runningProject, 'bugfix', '导出的报表缺少最后一行');
 
-  const questionProject = await createProject(request, null);
+  const questionProject = await seedProject(null);
   await queueTurn(request, questionProject, { title: '定位根因' }, [
     {
       type: 'callTool',
@@ -409,7 +445,7 @@ async function seed(request: APIRequestContext): Promise<Seed> {
   ]);
   const question = await startWorkflow(request, questionProject, 'bugfix', '优惠券在某个环境下无法使用');
 
-  const planProject = await createProject(request, null);
+  const planProject = await seedProject(null);
   await queueTurn(request, planProject, { agent: 'aw-planner' }, [
     {
       type: 'callTool',
@@ -428,7 +464,7 @@ async function seed(request: APIRequestContext): Promise<Seed> {
   const planReview = await startWorkflow(request, planProject, 'feature', '退款单分页查询与导出', true);
 
   // No turns queued: every attempt ends without a result until the step's budget runs out.
-  const failedProject = await createProject(request, null);
+  const failedProject = await seedProject(null);
   const failed = await startWorkflow(request, failedProject, 'bugfix', '支付回调偶发超时');
 
   // Custom definitions open in the editors; a connection fills the databases page.
@@ -496,6 +532,11 @@ async function seed(request: APIRequestContext): Promise<Seed> {
     question: '手续费在哪里扣？',
     sources: { code: true, docs: true, database: false, web: false },
   });
+  cleanup.defer(async () => {
+    const path = `/knowledge/conversations/${draft.id}`;
+    const { turns } = await api<{ turns: KnowledgeTurn[] }>(request, 'GET', path);
+    if (turns.at(-1)?.status === 'researching') await api(request, 'POST', `${path}/stop`);
+  });
   await expect
     .poll(
       async () =>
@@ -534,7 +575,7 @@ async function seed(request: APIRequestContext): Promise<Seed> {
     .poll(async () => (await api<{ status: string }>(request, 'GET', `/git/reviews/${gitReview.id}`)).status)
     .toBe('succeeded');
 
-  const batchProject = await createProject(request, null);
+  const batchProject = await seedProject(null);
   await queueTurn(request, batchProject, { title: '代码审查' }, [submitResult('审查完成：发现 2 个问题。')]);
   await queueTurn(request, batchProject, { title: '代码审查' }, [{ type: 'hang' }]);
   const workflowList = await api<{ items: { id: string; key: string }[] }>(request, 'GET', '/workflows');
@@ -556,6 +597,9 @@ async function seed(request: APIRequestContext): Promise<Seed> {
     requirement: '每周审查订单模块的改动',
     frequency: { kind: 'weekly', weekdays: [1, 3, 5], time: '09:00' },
   });
+  cleanup.defer(async () => {
+    await api(request, 'POST', `/schedules/${schedule.id}/pause`);
+  });
   await api(request, 'POST', `/schedules/${schedule.id}/run`);
   const initiative = await api<{ id: string }>(request, 'POST', '/initiatives', {
     projectId: batchProject.id,
@@ -563,7 +607,7 @@ async function seed(request: APIRequestContext): Promise<Seed> {
     requirement: '订单支持按类别统计库存',
     review: true,
   });
-  const breakdownProject = await createProject(request, null);
+  const breakdownProject = await seedProject(null);
   const pkg = (key: string, title: string, phase: number, depends_on: string[] = []) => ({
     key,
     title,
@@ -610,10 +654,13 @@ async function seed(request: APIRequestContext): Promise<Seed> {
   await expect
     .poll(async () => (await api<{ status: string }>(request, 'GET', `/initiatives/${initiativeBreakdown.id}`)).status)
     .toBe('draft_ready');
-  const assistant = await seedAssistant(request, reviewProject, { id: knowledge.id, turnId: knowledgeTurn.id });
+  const assistant = await seedAssistant(request, cleanup, reviewProject, {
+    id: knowledge.id,
+    turnId: knowledgeTurn.id,
+  });
   const assistantCharts = await seedCharts(request);
 
-  const pptProject = await createProject(request, null);
+  const pptProject = await seedProject(null);
   type Deck = { id: string; status: string };
   const outline = (pages: Array<Record<string, unknown>>) => ({
     type: 'callTool' as const,
@@ -657,7 +704,7 @@ async function seed(request: APIRequestContext): Promise<Seed> {
   await deckReaches(deckMade.id, 'ready');
 
   // Last: its first browser action starts the browser host, which would slow the batch above.
-  const previewProject = await createProject(request, null);
+  const previewProject = await seedProject(null);
   writeFileSync(
     join(previewProject.repoPath, 'server.mjs'),
     `import { createServer } from 'node:http';
@@ -1449,22 +1496,16 @@ test.describe('J9 走查：两种模式下全部页面无报错、无对比度�
   test.describe.configure({ mode: 'parallel', timeout: 600_000 });
   let request: APIRequestContext;
   let s: Seed;
+  let cleanup: AsyncDisposableStack;
 
   test.beforeAll(async ({ playwright }) => {
     test.setTimeout(600_000);
+    cleanup = new AsyncDisposableStack();
     request = await playwright.request.newContext();
-    s = await seed(request);
+    cleanup.defer(() => request.dispose());
+    s = await seed(request, cleanup);
   });
-  test.afterAll(async () => {
-    // A failed seed is already reported by beforeAll; there is nothing running to stop then.
-    if (s !== undefined) {
-      await api(request, 'POST', `/tasks/${s.running.id}/cancel`);
-      await api(request, 'POST', `/tasks/${s.preview.id}/cancel`);
-      await api(request, 'POST', `/assistant/conversations/${s.assistantBusy}/abort`);
-    }
-    await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
-    await request.dispose();
-  });
+  test.afterAll(() => cleanup.disposeAsync());
 
   for (const theme of THEME_IDS) {
     test(theme, async ({ page }) => {

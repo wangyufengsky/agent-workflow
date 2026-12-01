@@ -31,6 +31,8 @@ const isDev = process.env.ELECTRON_RENDERER_URL !== undefined;
  */
 const themedTitleBar = process.platform !== 'darwin';
 let backend: Backend | undefined;
+let startingBackend: Promise<Backend> | undefined;
+let quitting = false;
 let companion: ReturnType<typeof createCompanionHost> | undefined;
 
 type Window = { win: BrowserWindow; webPreferences: WebPreferences };
@@ -160,41 +162,56 @@ app.whenReady().then(async () => {
   // `window.splash` (28 §5): `done` once the animation ended or was skipped.
   const animated = window.win
     .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(splashHtml(launch))}`)
-    .then(() => window.win.webContents.executeJavaScript('window.splash.done'));
+    .then(() => window.win.webContents.executeJavaScript('window.splash.done'))
+    .catch((error: unknown) => {
+      if (!quitting) throw error;
+    });
   try {
-    backend = await startBackend(isDev, apiToken, {
+    startingBackend = startBackend(isDev, apiToken, {
       window: () => window.win,
       // Only web addresses reach the system browser (29 §5.4).
       openExternal: (url) => void shell.openExternal(url),
       prompts,
     });
+    backend = await startingBackend;
   } catch (e) {
+    if (quitting) return;
     console.error('backend failed to start', e);
     await animated;
     await window.win.webContents.executeJavaScript('window.splash.fail()');
     return;
   }
   await animated;
+  if (quitting) return;
   await window.win.webContents.executeJavaScript('window.splash.leave()');
+  if (quitting) return;
   await openApp(window, backend, prompts);
 });
 
-async function finishQuit(running: Backend): Promise<void> {
-  // 窗口已关闭；先结束本应用默认会话的请求与预连接，避免后端等待 NetworkService 的空闲 socket。
-  await session.defaultSession.closeAllConnections();
-  await running.stop();
-  // The backend closed its own tabs as it stopped; what is left would keep Electron from exiting (B-04).
-  running.browser.closeAll();
+async function finishQuit(starting: Promise<Backend>): Promise<void> {
+  const running = await starting.catch(() => undefined);
+  if (running !== undefined) {
+    // 窗口已关闭；先结束本应用默认会话的请求与预连接，避免后端等待 NetworkService 的空闲 socket。
+    try {
+      await session.defaultSession.closeAllConnections();
+    } catch (error) {
+      console.warn('failed to close desktop connections', error);
+    }
+    await running.stop();
+    // The backend closed its own tabs as it stopped; what is left would keep Electron from exiting (B-04).
+    running.browser.closeAll();
+  }
+  startingBackend = undefined;
   app.quit();
 }
 
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => companion?.beforeQuit());
 app.on('will-quit', (event) => {
-  const running = backend;
-  if (running === undefined) return;
-  // Quit again once the backend has stopped opencode and exited (17 §3.5).
+  if (startingBackend === undefined) return;
   event.preventDefault();
-  backend = undefined;
-  void finishQuit(running);
+  // 启动过程中退出、或连续请求退出，都必须等同一个后端回收完它的子进程。
+  if (quitting) return;
+  quitting = true;
+  void finishQuit(startingBackend);
 });

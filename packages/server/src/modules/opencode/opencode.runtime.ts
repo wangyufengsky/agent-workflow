@@ -85,6 +85,8 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
   let state: RuntimeDTO | undefined;
   let proc: Process | undefined;
   let sdk: Sdk | undefined;
+  let booting: Promise<RuntimeDTO> | undefined;
+  let shutdown: Promise<void> | undefined;
   let autoRestartArmed = true;
   const lostListeners = new Set<() => void>();
   const eventListeners = new Set<(raw: unknown) => void>();
@@ -99,7 +101,10 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
   }
 
   async function snapshot(): Promise<RuntimeDTO> {
-    state ??= await detect();
+    if (state === undefined) {
+      const detected = await detect();
+      state ??= detected;
+    }
     return state;
   }
 
@@ -121,8 +126,8 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
     networkEnv: NodeJS.ProcessEnv,
     headerInput?: string,
   ): { launched: Process; address: Promise<string> } {
-    const child = spawnServe(path, { ...deps.env, ...networkEnv, ...launchEnv }, headerInput);
     const logFile = openLog();
+    const child = spawnServe(path, { ...deps.env, ...networkEnv, ...launchEnv }, headerInput);
     const launched: Process = {
       child,
       expectedExit: false,
@@ -170,7 +175,7 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
 
   function onExit(exited: Process, { code, signal }: Exit): void {
     exited.events.abort();
-    if (exited !== proc || exited.expectedExit) return;
+    if (exited !== proc || exited.expectedExit || shutdown !== undefined) return;
     proc = undefined;
     sdk = undefined;
     const current = state;
@@ -185,18 +190,31 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
     }
     autoRestartArmed = false;
     log.warn({ code, signal }, 'opencode exited; restarting once');
-    void boot(RuntimeEvent.Start);
+    // 启动阶段崩溃时，先等这次握手退出，再建立下一次启动的唯一所有权。
+    void Promise.resolve(booting).then(() => {
+      if (state?.status === RuntimeStatus.Crashed) return boot(RuntimeEvent.Start);
+    });
   }
 
   /** `start` / `restart` → starting → ready, or crashed through `onExit` when the process does not come up. */
-  async function boot(event: typeof RuntimeEvent.Start | typeof RuntimeEvent.Restart): Promise<RuntimeDTO> {
+  function boot(event: typeof RuntimeEvent.Start | typeof RuntimeEvent.Restart): Promise<RuntimeDTO> {
+    if (shutdown !== undefined) return snapshot();
+    booting ??= launchRuntime(event).finally(() => {
+      booting = undefined;
+    });
+    return booting;
+  }
+
+  async function launchRuntime(event: typeof RuntimeEvent.Start | typeof RuntimeEvent.Restart): Promise<RuntimeDTO> {
     const current = await snapshot();
+    if (shutdown !== undefined) return current;
     transition(runtimeMachine, current.status, event);
     const { path, version } = located(current);
     if (proc !== undefined) {
       // Restart: sessions on the old process are gone, so their attempts are interrupted first (09 §9).
       for (const listener of lostListeners) listener();
       await stopProcess();
+      if (shutdown !== undefined) return snapshot();
     }
     setState({ status: RuntimeStatus.Starting, path, version });
     let launchEnv: Awaited<ReturnType<OpencodeRuntimeDeps['launchEnv']>>;
@@ -212,13 +230,15 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
       setState({ status: RuntimeStatus.Crashed, path, version });
       return snapshot();
     }
+    if (shutdown !== undefined) return snapshot();
     const { launched, address } = launch(path, launchEnv.env, networkEnv, launchEnv.headerInput);
     proc = launched;
     void launched.exited.then((exit) => onExit(launched, exit));
     try {
       const url = await address;
       const client = createOpencodeClient({ baseUrl: url, throwOnError: true, fetch: fetchUnlimited });
-      await client.config.get();
+      await client.config.get(undefined, { signal: launched.events.signal });
+      if (shutdown !== undefined || proc !== launched) return snapshot();
       transition(runtimeMachine, RuntimeStatus.Starting, RuntimeEvent.Listening);
       sdk = client;
       void pumpEvents(client, launched);
@@ -233,8 +253,10 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
       log.info({ url, pid: launched.child.pid }, 'opencode ready');
     } catch (err) {
       // Recovery with a defined meaning: a launch that does not come up is killed and recorded as crashed by onExit.
-      log.warn({ err }, 'opencode failed to start');
-      launched.child.kill();
+      if (!launched.expectedExit) {
+        log.warn({ err }, 'opencode failed to start');
+        launched.child.kill();
+      }
       await launched.exited;
     }
     return snapshot();
@@ -270,6 +292,11 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
      * for a manual start. A no-op when opencode is not hostable or already running.
      */
     async startIfDown(): Promise<void> {
+      if (shutdown !== undefined) return;
+      if (booting !== undefined) {
+        await booting;
+        return;
+      }
       const { status } = await snapshot();
       if (status === RuntimeStatus.Crashed) autoRestartArmed = true;
       if (status === RuntimeStatus.Stopped || status === RuntimeStatus.Crashed) await boot(RuntimeEvent.Start);
@@ -302,9 +329,12 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
      * Backend shutdown (app quit): sessions of a ready runtime are lost first, as when it crashes or restarts, so
      * requests failing while the process tree ends do not fail their attempts; no state transition.
      */
-    async shutdown(): Promise<void> {
-      if (proc !== undefined && sdk !== undefined) for (const listener of lostListeners) listener();
-      await stopProcess();
+    shutdown(): Promise<void> {
+      shutdown ??= Promise.resolve().then(async () => {
+        if (sdk !== undefined) for (const listener of lostListeners) listener();
+        await Promise.all([stopProcess(), booting]);
+      });
+      return shutdown;
     },
     /** SDK client of the ready runtime. */
     sdk(): Sdk {

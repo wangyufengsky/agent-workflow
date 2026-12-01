@@ -65,6 +65,21 @@ beforeEach(async () => {
 afterEach(() => t.close());
 
 describe('opencode 运行时', () => {
+  it('准备运行环境时退出，不再启动子进程或触发自动重启', async () => {
+    const runtime = t.app.services.runtime;
+    const starting = waitForEvent(
+      t.app.events,
+      ServerEventType.RuntimeUpdated,
+      (r) => r.status === RuntimeStatus.Starting,
+    );
+    const boot = t.app.start(t.port);
+    await starting;
+    await Promise.all([runtime.shutdown(), boot]);
+    await runtime.startIfDown();
+    expect(runtime.processId()).toBeUndefined();
+    await expect(readFile(launches)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('启动后进程退出时自动重启一次，之后停在 crashed', async () => {
     // The second crash: the automatic restart has been used up.
     const settled = waitForEvent(t.app.events, ServerEventType.RuntimeUpdated, nthCrash(2));
