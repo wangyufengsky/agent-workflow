@@ -201,40 +201,60 @@ test('无法运行的命令跳过后，从结果卡读取当次检查证据', as
   await expect(evidence.getByText('已跳过本次检查，没有命令输出。')).toBeVisible();
 });
 
-test('J6 两个任务改同一文件 → 第二个合并冲突 → 交给 AI 解决 → 合并成功', async ({ page, request }) => {
-  const project = await createProject(request, null);
-  writeFileSync(join(project.repoPath, 'greet.ts'), 'export const greet = () => "hi";\n');
-  git(project.repoPath, 'add', '-A');
-  git(project.repoPath, 'commit', '-q', '-m', 'add greet');
+// Creating two independently reviewed Git worktrees is the precondition for J6.
+// Give setup its own deadline so a slow checkout cannot consume the time for resolving the conflict.
+const conflictTest = test.extend<{ conflictingFixes: { project: E2EProject; first: string; second: string } }>({
+  conflictingFixes: [
+    async ({ page, request }, use) => {
+      const project = await createProject(request, null);
+      writeFileSync(join(project.repoPath, 'greet.ts'), 'export const greet = () => "hi";\n');
+      git(project.repoPath, 'add', '-A');
+      git(project.repoPath, 'commit', '-q', '-m', 'add greet');
 
-  const first = await fixInReview(page, request, project, '改成你好', 'export const greet = () => "你好";\n');
-  const second = await fixInReview(page, request, project, '改成您好', 'export const greet = () => "您好";\n');
-
-  await page.goto(first);
-  await page.getByTestId('result-card').getByRole('button', { name: '合并到 main' }).click();
-  await expect(page.getByTestId('delivery-outcome')).toContainText('已合并到 main', { timeout: TASK_RUN_TIMEOUT_MS });
-
-  await page.goto(second);
-  const result = page.getByTestId('result-card');
-  await result.getByRole('button', { name: '合并到 main' }).click();
-  const conflict = result.getByTestId('delivery-conflict');
-  await expect(conflict).toContainText('合并到 main 时有冲突');
-  await expect(conflict).toContainText('greet.ts');
-  // main is untouched by the aborted merge.
-  expect(git(project.repoPath, 'status', '--porcelain')).toBe('');
-
-  const resolved = 'export const greet = () => "你好，您好";\n';
-  await queueTurn(request, project, { title: '解决合并冲突' }, [
-    { type: 'edit', file: 'greet.ts', content: resolved },
-    submitResult('保留了两边的改动'),
-  ]);
-  await result.getByRole('button', { name: '交给 AI 解决冲突' }).click();
-  await expect(result.getByRole('button', { name: '合并到 main' })).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
-  await expect(result).not.toContainText('时有冲突');
-  await result.getByRole('button', { name: '合并到 main' }).click();
-  await expect(result.getByTestId('delivery-outcome')).toContainText('已合并到 main', { timeout: TASK_RUN_TIMEOUT_MS });
-  expect(git(project.repoPath, 'show', 'main:greet.ts')).toBe(resolved.trimEnd());
+      const first = await fixInReview(page, request, project, '改成你好', 'export const greet = () => "你好";\n');
+      const second = await fixInReview(page, request, project, '改成您好', 'export const greet = () => "您好";\n');
+      await use({ project, first, second });
+    },
+    { timeout: 60_000 },
+  ],
 });
+
+conflictTest(
+  'J6 两个任务改同一文件 → 第二个合并冲突 → 交给 AI 解决 → 合并成功',
+  async ({ page, request, conflictingFixes }) => {
+    const { project, first, second } = conflictingFixes;
+    await page.goto(first);
+    await page.getByTestId('result-card').getByRole('button', { name: '合并到 main' }).click();
+    await expect(page.getByTestId('delivery-outcome')).toContainText('已合并到 main', { timeout: TASK_RUN_TIMEOUT_MS });
+
+    await page.goto(second);
+    const result = page.getByTestId('result-card');
+    await result.getByRole('button', { name: '合并到 main' }).click();
+    const conflict = result.getByTestId('delivery-conflict');
+    await expect(conflict).toContainText('合并到 main 时有冲突');
+    await expect(conflict).toContainText('greet.ts');
+    // main is untouched by the aborted merge.
+    expect(git(project.repoPath, 'status', '--porcelain')).toBe('');
+
+    const resolved = 'export const greet = () => "你好，您好";\n';
+    await queueTurn(request, project, { title: '解决合并冲突' }, [
+      { type: 'edit', file: 'greet.ts', content: resolved },
+      submitResult('保留了两边的改动'),
+    ]);
+    const [revision] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith('/request-changes') && r.request().method() === 'POST'),
+      result.getByRole('button', { name: '交给 AI 解决冲突' }).click(),
+    ]);
+    expect(revision.status()).toBe(200);
+    await expect(result.getByRole('button', { name: '合并到 main' })).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
+    await expect(result).not.toContainText('时有冲突');
+    await result.getByRole('button', { name: '合并到 main' }).click();
+    await expect(result.getByTestId('delivery-outcome')).toContainText('已合并到 main', {
+      timeout: TASK_RUN_TIMEOUT_MS,
+    });
+    expect(git(project.repoPath, 'show', 'main:greet.ts')).toBe(resolved.trimEnd());
+  },
+);
 
 test('三个任务同时运行改同一文件：各自分支与工作区互不阻塞；依次合并，第二、三个冲突交给 AI 解决（01 §5 第 3 条）', async ({
   page,

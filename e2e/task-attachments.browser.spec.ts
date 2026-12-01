@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { OFFICE_WORKER_TIMEOUT_MS } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { WHITE_PNG_BASE64 } from '../packages/server/test/fixtures/white-png.ts';
 import { AUTH } from './env.ts';
@@ -201,7 +202,9 @@ test('助手生成 Excel：消息里出现文件卡片，可以预览、下载',
   expect((await download).suggestedFilename()).toBe('区域汇总.xlsx');
 });
 
-test('助手修改 Excel：另存为新文件，卡片说明没有保留的内容', async ({ page, request }) => {
+test('助手修改 Excel：另存为新文件，卡片说明没有保留的内容', async ({ page, request }, info) => {
+  // Each of the two sequential Office jobs has its own worker and deadline.
+  info.setTimeout(info.timeout + 2 * OFFICE_WORKER_TIMEOUT_MS);
   await queueAssistantTurn(request, [
     appTool('create_xlsx', {
       file: '预算.xlsx',
@@ -230,12 +233,12 @@ test('助手修改 Excel：另存为新文件，卡片说明没有保留的内�
   await page.goto('/');
   await page.getByLabel('告诉助手，或开始任务').fill('预算表里加一行带宽');
   await page.getByRole('button', { name: '发送', exact: true }).click();
-  await expect(page.getByText('加好了。')).toBeVisible();
-
   const cards = page.getByRole('region', { name: '助手生成的文件' });
+  await expect(cards.nth(0)).toContainText('预算.xlsx', { timeout: OFFICE_WORKER_TIMEOUT_MS });
+  await expect(cards.nth(1)).toContainText('预算（加一行）.xlsx', { timeout: OFFICE_WORKER_TIMEOUT_MS });
+  await expect(page.getByText('加好了。')).toBeVisible();
   await expect(cards).toHaveCount(2);
   await expect(cards.nth(0)).not.toContainText('没有保留');
-  await expect(cards.nth(1)).toContainText('预算（加一行）.xlsx');
   await expect(cards.nth(1)).toContainText(
     '没有保留原文件的公式引用（插入或删除行列后，1 个公式没有跟着调整，请检查）',
   );
