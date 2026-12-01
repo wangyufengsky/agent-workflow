@@ -280,14 +280,14 @@ test('项目设计从项目页新建，逐章跟随与自由阅读，搜索下�
   await page.screenshot({ path: test.info().outputPath('design-permissions-create.png'), animations: 'disabled' });
   await page
     .getByRole('group', { name: '设计权限' })
-    .getByRole('button', { name: /^自动批准只读/ })
+    .getByRole('button', { name: /^完全访问/ })
     .click();
   await page.getByRole('button', { name: '扫描项目并拟定大纲' }).click();
   await expect(page).toHaveURL(/\/designs\/[0-9a-f-]+(?:\?|$)/);
   await expect(page.getByRole('heading', { name: '分析大纲' })).toBeVisible();
   const id = designId(page);
   expect((await design(request, id)).templateKey).toBe('general');
-  await page.getByRole('button', { name: '设计权限 · 自动批准只读' }).click();
+  await page.getByRole('button', { name: '设计权限 · 完全访问' }).click();
   await page
     .getByRole('group', { name: '设计权限' })
     .getByRole('button', { name: /^始终询问/ })
@@ -336,8 +336,8 @@ test('项目设计从项目页新建，逐章跟随与自由阅读，搜索下�
   });
   try {
     const menu = page.getByRole('group', { name: '设计权限' });
-    await menu.getByRole('button', { name: /^自动批准只读/ }).click();
-    const saved = page.getByRole('button', { name: '设计权限 · 自动批准只读' });
+    await menu.getByRole('button', { name: /^完全访问/ }).click();
+    const saved = page.getByRole('button', { name: '设计权限 · 完全访问' });
     await expect(saved).toBeEnabled();
     await saved.click();
     await menu.getByRole('button', { name: /^帮我批准/ }).click();

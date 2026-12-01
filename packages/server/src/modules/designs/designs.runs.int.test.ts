@@ -771,35 +771,29 @@ it('设计权限可在开始前选择、运行中收紧或放宽，按设计贯�
       DESIGNER,
     );
   }
+  const tightened = await t.call(updateDesignOp, { id, permissionMode: PermissionMode.Ask });
+  expect(tightened.body.permissionMode).toBe(PermissionMode.Ask);
   const blocked = inboxOpens(t, InboxKind.Permission);
   await t.call(generateDesignOp, { id });
   const { item: first } = await blocked;
-  expect(first.payload).toMatchObject({ patterns: [excluded.command] });
-  expect(t.fake.permissionReplies.map(({ reply }) => reply)).toEqual(['once']);
-
-  const tightened = await t.call(updateDesignOp, { id, permissionMode: PermissionMode.Ask });
-  expect(tightened.status).toBe(200);
-  expect(tightened.body.runs.at(-1)?.awaitingInput).toBe(true);
-  const nextCard = inboxOpens(t, InboxKind.Permission);
-  await t.call(resolveInboxOp, { id: first.id, response: { decision: 'once' } });
-  const { item: second } = await nextCard;
-  expect(second.payload).toMatchObject({ patterns: [safe.command] });
-  expect((await get(id)).doneSections).toBe(1);
+  expect(first.payload).toMatchObject({ patterns: [safe.command] });
   const changed = await t.call(updateDesignOp, { id, permissionMode: PermissionMode.Full });
   expect(changed.body.runs.at(-1)?.awaitingInput).toBe(true);
+  expect(t.fake.permissionReplies).toEqual([]);
   const finished = waitForEvent(
     t.app.events,
     ServerEventType.DesignUpdated,
     ({ designId }) => designId === id && t.app.services.designs.get(id).doneSections === 3,
   );
-  await t.call(resolveInboxOp, { id: second.id, response: { decision: 'once' } });
+  await t.call(resolveInboxOp, { id: first.id, response: { decision: 'once' } });
   await finished;
   expect((await get(id)).permissionMode).toBe(PermissionMode.Full);
   expect(t.fake.permissionReplies.map(({ reply }) => reply)).toEqual(['once', 'once', 'once', 'once']);
 });
 
-it('设计只读审批核验整条搜索管道及每个输入文件，即使原生审批摘要相同', async () => {
-  const { id } = await createDraft(false, PermissionMode.Full);
+it('设计的帮我批准核验整条搜索管道及每个输入文件，即使原生审批摘要相同', async () => {
+  const { id } = await createDraft(false, PermissionMode.Assisted);
+  t.fake.promptDocument = async () => JSON.stringify({ decision: 'once', reason: '已核对项目文件' });
   const searches = [
     String.raw`grep -rnoE "entry\.(READ|WRITE)" src/endpoint.ts | grep -oE '[A-Z]+' | sort -u | comm -23 - README.md`,
     String.raw`grep -no 'entry\.' src/endpoint.ts | sed 's/entry\.//' | tr -d '(' | sort | uniq`,

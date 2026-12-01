@@ -179,10 +179,11 @@ it.each(['部分勾选', '停止', '失败'])('%s只保留已成功章节与旧�
   expect(restored.body.sections[0]).toMatchObject({ summary: 'orders', hasPrevious: false });
 });
 
-it('增量运行在章节提交前自动批准本次扫描发现的新文件，清单外操作继续询问', async () => {
+it('增量运行的帮我批准核对本次扫描发现的新文件，清单外操作继续询问', async () => {
   const { id, repo, orders } = await fixture();
-  await t.call(updateDesignOp, { id, permissionMode: PermissionMode.Full });
+  await t.call(updateDesignOp, { id, permissionMode: PermissionMode.Assisted });
   await writeFile(join(repo.path, 'orders/new.ts'), 'export const added = true;\n');
+  t.fake.promptDocument = async () => JSON.stringify({ decision: 'once', reason: '已核对新增文件' });
   const scanned = 'cksum orders/new.ts';
   const outside = 'cksum orders/unscanned.ts';
   t.fake.enqueue(

@@ -289,7 +289,7 @@ describe('知识问答', () => {
     ]);
   });
 
-  it('研究中切档保留现有审批，只自动批准后续选中资料内的只读操作，追问沿用档位', async () => {
+  it('研究中切档保留现有审批，完全访问自动批准后续命令，追问沿用档位', async () => {
     const { project: p } = await addProject(t, {
       files: { 'src/退款规则.js': 'export const refund = 1;', 'docs/example.md': 'Example' },
     });
@@ -321,16 +321,8 @@ describe('知识问答', () => {
     expect(changed.turns[0]?.awaitingInput).toBe(true);
     expect(t.fake.permissionReplies).toEqual([]);
 
-    let pendingId = item.id;
-    for (const request of [unsafe, excluded]) {
-      const before = inboxOpens(t, 'permission');
-      await t.call(resolveInboxOp, { id: pendingId, response: { decision: PermissionDecision.Once } });
-      const pending = (await before).item;
-      pendingId = pending.id;
-      expect(pending.title).toContain(request.command);
-    }
     const ended = turnEnds();
-    await t.call(resolveInboxOp, { id: pendingId, response: { decision: PermissionDecision.Once } });
+    await t.call(resolveInboxOp, { id: item.id, response: { decision: PermissionDecision.Once } });
     await ended;
     await t.fake.settled();
     expect(t.fake.permissionReplies.map(({ reply }) => reply)).toEqual(['once', 'once', 'once', 'once']);

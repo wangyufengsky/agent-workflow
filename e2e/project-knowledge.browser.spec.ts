@@ -132,7 +132,7 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
   await page.getByRole('button', { name: '问答权限 · 帮我批准' }).click();
   const permissions = page.getByRole('group', { name: '问答权限' });
   const full = permissions.getByRole('button', { name: /完全访问/ });
-  await expect(full).toContainText('资料范围和网络检索设置继续生效');
+  await expect(full).toContainText('自动批准当前范围内所有新的权限请求');
   await full.click();
   await expect(page.getByRole('button', { name: '问答权限 · 完全访问' })).toBeEnabled();
   await expect(page.getByText(/将从 代码 · 文档 中查找依据 · 网络检索关闭/)).toBeVisible();

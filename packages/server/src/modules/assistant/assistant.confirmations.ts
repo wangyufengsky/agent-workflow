@@ -10,6 +10,7 @@ import {
   assistantToolName,
   createTaskOp,
   ErrorCode,
+  type NeedsConfirmationOutput,
   OperationRisk,
   ServerEventType,
   transition,
@@ -21,7 +22,7 @@ import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
 import type { SettingsService } from '../settings/index.ts';
-import { assistantOperationRisk } from './assistant.operation-risk.ts';
+import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { TaskRelay } from './assistant.tasks.ts';
@@ -57,7 +58,7 @@ export async function runOperation(
 }
 
 /**
- * Calls of write and critical risk wait for the user (15 §4, D27): the tool records a pending confirmation and the
+ * Calls requiring manual approval wait for the user (15 §4, D27): the tool records a pending confirmation and the
  * model ends its turn; the user's decision runs the operation here and goes back to the same session as a message.
  */
 export function createConfirmations(deps: ConfirmationsDeps) {
@@ -73,7 +74,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
 
   function toDto(c: Confirmation): AssistantConfirmationDTO {
     const { contract } = implOf(c.operationId);
-    return { ...c, title: contract.title, risk: assistantOperationRisk(contract, c.input) };
+    return { ...c, title: contract.title, risk: assistantOperationPolicy(contract, c.input).risk };
   }
 
   function get(id: string): Confirmation {
@@ -99,7 +100,19 @@ export function createConfirmations(deps: ConfirmationsDeps) {
   return {
     list: (conversationId: string): AssistantConfirmationDTO[] => repo.listConfirmations(conversationId).map(toDto),
 
-    request(conversationId: string, operationId: string, input: Record<string, unknown>): AssistantConfirmationDTO {
+    async dispatch(
+      conversationId: string,
+      operationId: string,
+      input: Record<string, unknown>,
+      deferred?: (conversationId: string, output: unknown) => unknown,
+    ) {
+      const impl = implOf(operationId);
+      const { risk, requiresGrant } = assistantOperationPolicy(impl.contract, input);
+      if (!requiresGrant && (await conversations.approveOperation(conversationId, operationId, risk, input))) {
+        const output = await deps.run(conversationId, impl, input);
+        conversations.recordProduced(conversationId, impl.contract, output);
+        return deferred ? deferred(conversationId, output) : output;
+      }
       const id = randomUUID();
       repo.insertConfirmation({
         id,
@@ -111,17 +124,23 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       });
       conversations.recordConfirmation(conversationId, id);
       log.info({ confirmationId: id, operationId, conversationId }, 'assistant confirmation requested');
-      return publish(id);
+      publish(id);
+      return {
+        status: 'needs_confirmation',
+        confirmation_id: id,
+        instruction:
+          'The user has to confirm this in the app. Tell them in one sentence what you asked for and end your turn now; the result will be sent to you as the next message.',
+      } satisfies NeedsConfirmationOutput;
     },
 
     /**
      * Confirmed before the operation runs, so a second click cannot run it twice; the result follows. `alwaysAllow`
-     * is for write risk only: critical calls are confirmed every time (D16, D27).
+     * is for write risk only; critical calls cannot create a persistent grant (D27).
      */
     async confirm(id: string, alwaysAllow: boolean): Promise<AssistantConfirmationDTO> {
       const c = get(id);
       const impl = implOf(c.operationId);
-      if (alwaysAllow && assistantOperationRisk(impl.contract, c.input) !== OperationRisk.Write) {
+      if (alwaysAllow && assistantOperationPolicy(impl.contract, c.input).risk !== OperationRisk.Write) {
         throw new AppError(ErrorCode.ValidationFailed, `${c.operationId} cannot be always allowed`, {
           issues: [{ path: ['alwaysAllow'], message: `only write operations can be always allowed` }],
         });

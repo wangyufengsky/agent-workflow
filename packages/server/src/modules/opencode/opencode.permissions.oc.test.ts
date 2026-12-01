@@ -13,6 +13,7 @@ import {
   BashPolicy,
   cancelTaskOp,
   createDesignOp,
+  createTaskOp,
   DesignSectionKind,
   ErrorCode,
   generateDesignOp,
@@ -20,6 +21,7 @@ import {
   getDesignOp,
   getKnowledgeOp,
   getNodeOp,
+  getTaskOp,
   InboxKind,
   listInboxOp,
   MCP_TOOL_PREFIX,
@@ -42,7 +44,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
-import { addProject, createTask, inboxOpens, nodeReaches, taskReaches } from '../../../test/helpers/tasks.ts';
+import {
+  addProject,
+  createTask,
+  inboxOpens,
+  nodeReaches,
+  taskReaches,
+  workflowId,
+} from '../../../test/helpers/tasks.ts';
 import { sessionPermissionRules } from './opencode.config.ts';
 import { OpencodeEventType, ToolCallStatus } from './opencode.events.ts';
 
@@ -72,6 +81,7 @@ const sentEfforts: Array<string | undefined> = [];
 const RUN = 'RUN: ';
 const RESEARCH_PERMISSION_PROBE = 'VERIFY_RESEARCH_PERMISSION';
 const RESEARCH_CHECKSUM = 'cksum README.md';
+const TASK_SHELL_PROBE = 'VERIFY_TASK_SHELL_APPROVAL';
 const DESIGN_SEARCH_PROBE = 'VERIFY_DESIGN_SEARCH_PIPELINE';
 const DESIGN_COMPACTION_PROBE = 'VERIFY_DESIGN_COMPACTION';
 let designNeedsCompaction = false;
@@ -178,6 +188,19 @@ function scriptedModel(): Server {
       let replyText = 'done';
       if (prompt.startsWith('{"userRequest":"VERIFY_RESEARCH_PERMISSION')) {
         replyText = JSON.stringify({ decision: 'once', reason: 'Verified repository checksum' });
+      } else if (hasProbe(TASK_SHELL_PROBE)) {
+        const output = messages.find((message) => message.role === 'tool');
+        calls = output
+          ? [operation(McpToolName.SubmitResult, { summary: textOf(output).trim() })]
+          : [
+              {
+                name: 'bash',
+                args: {
+                  command: 'bash -c "echo shell-ok" && python3 -c "print(6*7)"',
+                  description: 'Check interpreters',
+                },
+              },
+            ];
       } else if (hasProbe(DESIGN_SEARCH_PROBE)) {
         const output = messages.find((m) => m.role === 'tool');
         calls = output
@@ -487,6 +510,24 @@ async function decide(command: string): Promise<PermissionAction> {
     await reply;
   }
 }
+
+it('任务评审在完全访问下通过真实 Bash 运行 shell 和 Python', async () => {
+  const { project } = await addProject(t, { checkCommand: null });
+  await t.call(updateSettingsOp, { 'ai.defaultModel': `${PROVIDER}/${MODEL}` });
+  const finished = taskReaches(t, 'review');
+  const { body: task } = await t.call(createTaskOp, {
+    projectId: project.id,
+    workflowId: await workflowId(t, 'code_review'),
+    requirement: TASK_SHELL_PROBE,
+    permissionMode: PermissionMode.Full,
+  });
+  const result = await finished;
+  expect(result.id).toBe(task.id);
+  const [node] = (await t.call(getTaskOp, { id: task.id })).body.nodes;
+  if (!node) throw new Error('Expected a review node');
+  const detail = (await t.call(getNodeOp, { id: task.id, nodeId: node.id })).body;
+  expect(detail.result?.summary).toContain('shell-ok\n42');
+});
 
 it('知识研究的真实 Bash 询问按 Ask、Assisted、Full 独立审批', async () => {
   const { project } = await addProject(t, { files: { 'README.md': 'checksum fixture' } });

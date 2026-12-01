@@ -16,7 +16,7 @@ import { implement } from '../../core/operations/operations.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
-import { type AssistantTool, NEEDS_CONFIRMATION_INSTRUCTION } from './assistant.tools.ts';
+import type { AssistantTool } from './assistant.tools.ts';
 
 export function assistantMemoryOperations(memory: AssistantMemory) {
   return [
@@ -41,7 +41,7 @@ export function proposeMemoryTool(confirmations: Confirmations, projects: Projec
   return {
     name: assistantToolName(createAssistantMemoryOp.id),
     description:
-      'Propose saving a short, reusable memory the user asked to keep. Project scope uses this conversation’s bound project. Saving always requires confirmation.',
+      'Propose saving a short, reusable memory the user asked to keep. Project scope uses this conversation’s bound project. Saving follows the conversation approval mode.',
     input: proposalSchema,
     mode: UiMode.Simple,
     handler(input, { conversation }) {
@@ -52,12 +52,7 @@ export function proposeMemoryTool(confirmations: Confirmations, projects: Projec
           throw new AppError(ErrorCode.ValidationFailed, 'Project memory requires a project-bound conversation');
         projects.getRecord(projectId);
       }
-      const confirmation = confirmations.request(conversation.id, createAssistantMemoryOp.id, { projectId, content });
-      return {
-        status: 'needs_confirmation',
-        confirmation_id: confirmation.id,
-        instruction: NEEDS_CONFIRMATION_INSTRUCTION,
-      };
+      return confirmations.dispatch(conversation.id, createAssistantMemoryOp.id, { projectId, content });
     },
   };
 }

@@ -40,6 +40,7 @@ import {
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   startGitReviewOp,
+  stopGitReviewOp,
   type TranscriptPage,
   updateDesignOutlineOp,
   updateSettingsOp,
@@ -138,7 +139,7 @@ async function readyDesign(projectId: string, path: string) {
 
 describe('助手 MCP（/mcp/assistant，A-04）', () => {
   it.each([PermissionMode.Full, PermissionMode.Ask])(
-    '%s：设计快查直接执行，Git 审查与设计增量更新逐次确认',
+    '%s：设计快查直接执行，Git 审查与设计增量更新按对话权限处理',
     async (permissionMode) => {
       const path = 'src/orders.ts';
       const { project, repo } = await addProject(t, { files: { [path]: 'export const orders = 1;' } });
@@ -163,11 +164,24 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
       expect(impact.body).toMatchObject({ designId: design.id });
       expect((await t.call(listConfirmationsOp, { id: conversationId })).body.items).toHaveLength(0);
 
+      if (permissionMode === PermissionMode.Full)
+        t.fake.enqueue(script().hang(), { agent: OPENCODE_AGENT_NAME.code_reviewer });
       const calls = [
         await call('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Compare, from, to } }),
         await call('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Commit, sha: to } }),
         await call('designs_incrementalUpdate', { id: design.id, sectionIds: [design.section.id] }),
       ];
+      if (permissionMode === PermissionMode.Full) {
+        expect(calls.map(({ isError }) => isError)).toEqual([false, true, false]);
+        expect(calls[0]?.body).toMatchObject({ projectId: project.id });
+        expect(calls[1]?.body).toMatchObject({ code: ErrorCode.GitReviewRunning });
+        expect(calls[2]?.body).toMatchObject({ id: design.id });
+        expect((await t.call(listConfirmationsOp, { id: conversationId })).body.items).toEqual([]);
+        const review = startGitReviewOp.output.parse(calls[0]?.body);
+        expect((await t.call(stopGitReviewOp, { reviewId: review.id })).status).toBe(200);
+        await t.fake.settled();
+        return;
+      }
       expect(calls.map(({ body }) => body.status)).toEqual(Array(3).fill('needs_confirmation'));
       expect(t.fake.sessions).toHaveLength(sessionsBefore);
       const confirmations = await t.call(listConfirmationsOp, { id: conversationId });
@@ -177,6 +191,27 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
       expect((await t.call(confirmAssistantCallOp, { id: update.id, alwaysAllow: true })).status).toBe(400);
     },
   );
+
+  it('完全访问的助手处理另一任务的权限卡时，由用户授予该任务的权限', async () => {
+    const { project } = await addProject(t);
+    const waiting = waitForEvent(
+      t.app.events,
+      ServerEventType.InboxUpdated,
+      ({ item }) => item.kind === 'permission' && item.status === 'open',
+    );
+    t.fake.enqueue(script().requestPermission('bash', ['python --help']), { title: '定位根因' });
+    await t.call(createTaskOp, {
+      projectId: project.id,
+      workflowId: await workflowId(t, 'bugfix'),
+      requirement: '检查说明',
+      permissionMode: PermissionMode.Ask,
+    });
+    const { item } = await waiting;
+    await t.call(setConversationPermissionModeOp, { id: conversationId, permissionMode: PermissionMode.Full });
+    const result = await call('inbox_resolve', { id: item.id, response: { decision: 'once' } });
+    expect(result.body).toMatchObject({ status: 'needs_confirmation' });
+    expect(t.fake.permissionReplies).toEqual([]);
+  });
 
   it('令牌与执行 MCP 分开：执行 MCP 的令牌被拒绝（401）', async () => {
     await expect(connectMcp(t.assistantMcpUrl, t.app.mcpToken)).rejects.toMatchObject({ code: 401 });
@@ -279,7 +314,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
   });
 
   it.each([PermissionMode.Full, PermissionMode.Ask])(
-    '%s：含设计或审查资料的 PPT 逐次确认，普通资料仍可直接创建',
+    '%s：含设计或审查资料的 PPT 按对话权限处理，普通资料可直接创建',
     async (permissionMode) => {
       const path = 'src/orders.ts';
       const { project, repo } = await addProject(t, { files: { [path]: 'export const orders = 1;' } });
@@ -310,18 +345,24 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
           materials: [text, { kind: DeckMaterialKind.GitReview, refId: review.body.id }],
         }),
       ];
-      expect(calls.map(({ body }) => body.status)).toEqual(['needs_confirmation', 'needs_confirmation']);
-      expect(t.fake.sessions).toHaveLength(before);
       const cards = (await t.call(listConfirmationsOp, { id: conversationId })).body.items;
-      expect(cards.map(({ risk }) => risk)).toEqual([OperationRisk.Critical, OperationRisk.Critical]);
-      const [card] = cards;
-      if (card === undefined) throw new Error('Expected a confirmation');
-      expect((await t.call(confirmAssistantCallOp, { id: card.id, alwaysAllow: true })).status).toBe(400);
+      if (permissionMode === PermissionMode.Full) {
+        expect(calls.map(({ body }) => createDeckOp.output.parse(body).brief)).toEqual([request.brief, request.brief]);
+        expect(cards).toEqual([]);
+      } else {
+        expect(calls.map(({ body }) => body.status)).toEqual(['needs_confirmation', 'needs_confirmation']);
+        expect(t.fake.sessions).toHaveLength(before);
+        expect(cards.map(({ risk }) => risk)).toEqual([OperationRisk.Critical, OperationRisk.Critical]);
+        const [card] = cards;
+        if (card === undefined) throw new Error('Expected a confirmation');
+        expect((await t.call(confirmAssistantCallOp, { id: card.id, alwaysAllow: true })).status).toBe(400);
+      }
 
       const ordinary = await call('decks_create', { ...request, materials: [text] });
       expect(ordinary.isError).toBe(false);
       expect(createDeckOp.output.parse(ordinary.body)).toMatchObject({ brief: request.brief });
-      expect((await t.call(listConfirmationsOp, { id: conversationId })).body.items).toHaveLength(2);
+      expect((await t.call(listConfirmationsOp, { id: conversationId })).body.items).toHaveLength(cards.length);
+      await t.fake.settled();
     },
   );
 
@@ -470,6 +511,14 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     expect((await t.call(listConfirmationsOp, { id: conversationId })).body.items).toHaveLength(1);
     const changed = await call('tasks_create', { ...base, functionalTest: { ...functionalTest, target: '/returns' } });
     expect(changed.body).toMatchObject({ status: 'needs_confirmation' });
+    await t.call(setConversationPermissionModeOp, { id: conversationId, permissionMode: PermissionMode.Full });
+    const preview = await call('tasks_create', { ...base, functionalTest });
+    expect(preview.body).toMatchObject({ project: { id: project.id }, functionalTest });
+    const remote = await call('tasks_create', {
+      ...base,
+      functionalTest: { ...functionalTest, target: 'https://example.test/orders' },
+    });
+    expect(remote.body).toMatchObject({ status: 'needs_confirmation' });
   });
 
   it('功能测试确认前拒绝无效范围，确认后基线变化时回传该次参数', async () => {

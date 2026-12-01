@@ -18,6 +18,7 @@ import {
   listConfirmationsOp,
   MCP_SESSION_ARG,
   sendAssistantMessageOp,
+  setConversationPermissionModeOp,
   updateAssistantMemoryOp,
 } from '@aw/shared';
 import { afterEach, expect, it } from 'vitest';
@@ -98,11 +99,22 @@ it('项目提议需要逐条确认，保存范围取自会话而非当前页面�
       (await callTool(mcp, 'memory_create', { ...args, [MCP_SESSION_ARG]: generalPrompt.sessionId })).body,
     ).toMatchObject({ code: ErrorCode.ValidationFailed });
     expect((await t.call(listConfirmationsOp, { id: general.id })).body.items).toEqual([]);
+    await t.call(setConversationPermissionModeOp, { id: general.id, permissionMode: 'full' });
+    const saved = await callTool(mcp, 'memory_create', {
+      ...args,
+      scope: 'personal',
+      [MCP_SESSION_ARG]: generalPrompt.sessionId,
+    });
+    expect(saved.body).toMatchObject({ projectId: null, content: args.content, sourceConversationId: general.id });
+    expect((await t.call(listConfirmationsOp, { id: general.id })).body.items).toEqual([]);
 
     expect((await t.call(deleteConversationOp, { id: source.id })).status).toBe(204);
-    expect((await t.call(listAssistantMemoriesOp, {})).body.items).toEqual([
-      expect.objectContaining({ sourceConversationId: null, content: args.content }),
-    ]);
+    expect((await t.call(listAssistantMemoriesOp, {})).body.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceConversationId: null, content: args.content }),
+        expect.objectContaining({ sourceConversationId: general.id, content: args.content }),
+      ]),
+    );
   } finally {
     await Promise.all([mcp.close(), execution.close()]);
   }

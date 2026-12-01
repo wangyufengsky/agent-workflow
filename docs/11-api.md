@@ -789,7 +789,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | designs.incrementalUpdate | POST /designs/:id/incremental-update | write。显式启动勾选章节的增量更新，返回最新 `DesignDTO`。请求体为 `{ sectionIds: string[], instruction?: string }`，章节 ID 互异且至少一个，补充要求上限 8000 字 |
 | designs.reviseSection / restoreSection | POST /designs/:id/sections/:sectionId/revise 或 /restore | 重写前保存最近一版，恢复一次同时还原正文、文件和图 |
 | designs.review / stop | POST /designs/:id/review 或 /stop | 所有选中章节生成后可启动独立复审；停止可中止活动尝试或取消待交接，保留已提交内容 |
-| designs.export | POST /designs/:id/export | 已完成至少一章且无活动运行时导出。离线 HTML 只打包引用片段。非托管目录须显式确认覆盖；助手发起覆盖时逐次确认 |
+| designs.export | POST /designs/:id/export | 已完成至少一章且无活动运行时导出。离线 HTML 只打包引用片段。非托管目录须显式确认覆盖；助手发起覆盖时按当前对话的高风险操作规则审批 |
 | designs.delete | DELETE /designs/:id | critical，删除关联尝试、会话流及数据库内容，已导出的站点由用户保管 |
 
 增量更新要求大纲已确认。服务端在启动时重扫，按大纲顺序执行仍受影响且已勾选的章节。选区已失效返回 400 VALIDATION_FAILED，运行冲突返回 409 DESIGN_BUSY，大纲未确认返回 409 STATE_TRANSITION_INVALID。每章沿用现有会话流，`runs[].isIncremental` 标识增量分片，可通过 `designs.stop` 停止。停止或失败后，重新读取过期状态并确认仍需更新的章节。

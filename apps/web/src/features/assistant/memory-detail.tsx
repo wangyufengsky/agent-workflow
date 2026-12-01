@@ -69,7 +69,7 @@ export function MemoryDetail({
           {memory.sourceConversationId !== null && (
             <>
               <dt>{C.savedVia}</dt>
-              <dd>{C.confirmed}</dd>
+              <dd>{C.fromAssistant}</dd>
             </>
           )}
           <dt>{C.lastUpdated}</dt>

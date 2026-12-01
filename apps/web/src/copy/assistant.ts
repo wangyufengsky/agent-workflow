@@ -196,7 +196,7 @@ export const CONFIRMATION_COPY = {
   impact: {
     [OperationRisk.Read]: '',
     [OperationRisk.Write]: '会修改应用中的数据。可以选「总是允许」，以后同类操作不再询问（可在设置中撤销）。',
-    [OperationRisk.Critical]: '影响较大或不可撤销，每次都需要你确认，不能设为总是允许。',
+    [OperationRisk.Critical]: '这项操作影响较大，本次确认仅对这次调用有效。',
   } satisfies Record<OperationRisk, string>,
   requirementsLoading: '正在读取原验收条件…',
   requirementsStale: '验收清单已变化或原版本不可用，无法比较；提交时会被拒绝，请重新读取后再操作。',
@@ -214,7 +214,8 @@ export const CONFIRMATION_COPY = {
 export const ASSISTANT_SETTINGS_COPY = {
   title: '助手',
   alwaysAllow: '总是允许的操作',
-  alwaysAllowHint: '助手调用这些操作时不再弹出确认卡片。合并、取消、删除等关键操作每次都需要确认，不会出现在这里。',
+  alwaysAllowHint:
+    '在「始终询问」下，助手会直接执行这里记住的操作。合并、取消、删除等关键操作仅可逐次批准或使用「完全访问」。',
   none: '还没有总是允许的操作。在助手的确认卡片上选「确认并总是允许」即可加入。',
   revoke: '撤销',
   externalMcp: '你自己的 MCP 工具',
@@ -285,7 +286,7 @@ export const MEMORY_COPY = {
   everywhere: '所有助手对话',
   projectChat: (name: string) => `${name}的助手对话`,
   savedVia: '保存方式',
-  confirmed: '助手提议 · 用户确认',
+  fromAssistant: '通过助手对话保存',
   source: '来源对话',
   openSource: '查看原始对话',
   missingSource: '无可用来源对话',
@@ -312,7 +313,7 @@ export const ASSISTANT_BROWSER_COPY = {
   giveBack: '交回助手',
   history: '操作记录',
   empty: '这段对话还没有网页操作记录。',
-  enableHelp: '允许助手连续筛选和查看当前页签。提交、发送和删除仍逐次确认。启用时会重新加载当前页。',
+  enableHelp: '允许助手连续筛选和查看当前页签。提交、发送和删除按对话权限审批。启用时会重新加载当前页。',
   takeHelp: '暂停助手看页和操作。交回后仍使用当前页签和原授权。',
   kinds: {
     [AssistantBrowserActivityKind.Click]: '点击',
@@ -324,7 +325,7 @@ export const ASSISTANT_BROWSER_COPY = {
   },
   outcomes: {
     [AssistantBrowserActivityOutcome.Done]: '已执行',
-    [AssistantBrowserActivityOutcome.Confirmation]: '已发起确认',
+    [AssistantBrowserActivityOutcome.Confirmation]: '已请求授权',
     [AssistantBrowserActivityOutcome.Blocked]: '请求被拦截',
     [AssistantBrowserActivityOutcome.Failed]: '执行失败',
   },

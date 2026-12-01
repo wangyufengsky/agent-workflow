@@ -57,8 +57,6 @@ export function PermissionPicker({
   }, [open]);
   const readonlyCopy = scope === 'knowledge' || scope === 'design' ? C[scope] : undefined;
   const label = scope === 'task' || scope === 'conversation' ? C[scope] : C[scope].label;
-  const name = (mode: PermissionMode) =>
-    scope === 'design' && mode === PermissionMode.Full ? C.design.fullName : C[mode].name;
   return (
     <>
       <button
@@ -69,11 +67,11 @@ export function PermissionPicker({
         disabled={disabled}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        aria-label={`${label} · ${name(value)}`}
+        aria-label={`${label} · ${C[value].name}`}
         onClick={() => setOpen(!open)}
       >
         {scope === 'task' || scope === 'design' ? `${label} · ` : ''}
-        {name(value)}
+        {C[value].name}
       </button>
       {open &&
         createPortal(
@@ -94,8 +92,8 @@ export function PermissionPicker({
               >
                 <Icon name={m === PermissionMode.Full ? 'alert' : 'shield'} size="sm" />
                 <span>
-                  <strong>{name(m)}</strong>
-                  <small>{readonlyCopy ? readonlyCopy[m] : C[m].description}</small>
+                  <strong>{C[m].name}</strong>
+                  <small>{m !== PermissionMode.Full && readonlyCopy ? readonlyCopy[m] : C[m].description}</small>
                 </span>
                 {m === value && <Icon name="check" size="sm" />}
               </button>

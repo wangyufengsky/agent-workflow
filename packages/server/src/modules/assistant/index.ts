@@ -67,7 +67,7 @@ import { createAssistantSnapshots } from './assistant.snapshots.ts';
 import { createSourceHandoff } from './assistant.sources.ts';
 import { completeAssistantTaskInput } from './assistant.task-input.ts';
 import { createTaskRelay } from './assistant.tasks.ts';
-import { createAssistantToolRegistry, NEEDS_CONFIRMATION_INSTRUCTION, operationTools } from './assistant.tools.ts';
+import { createAssistantToolRegistry, operationTools } from './assistant.tools.ts';
 import { createWhisperService } from './assistant.whisper.ts';
 
 export type { AssistantService } from './assistant.service.ts';
@@ -146,10 +146,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const registry = createAssistantToolRegistry(
     [
       ...operationTools(deps.operations, {
-        approveWrite: conversations.approveWrite,
-        run,
-        requestConfirmation: confirmations.request,
-        recordProduced: conversations.recordProduced,
+        dispatch: confirmations.dispatch,
         deferred: new Map(KNOWLEDGE_QUESTION_OPS.map((id) => [id, relay.researching])),
         completions: new Map([
           [
@@ -241,7 +238,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         description:
           'Act on the user-selected preview after the user enables control. First call browser_read for refs. ' +
           'Filtering, viewing, same-origin links, typing and selecting may run under one grant with writes blocked. ' +
-          'Submitting, sending, deleting, unrecognized buttons, keystrokes and explicit writes require individual confirmation. ' +
+          'Submitting, sending, deleting, unrecognized buttons, keystrokes and explicit writes follow the conversation approval mode. ' +
           'If the user has taken control, let them finish. Use write only when the method and ' +
           'path are known. Never retry a blocked request on your own. The user handles credentials and verification codes.',
         input: assistantBrowserActionSchema,
@@ -252,12 +249,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
             assistantBrowserActionSchema.parse(input),
           );
           if ('output' in result) return result.output;
-          const confirmation = confirmations.request(conversation.id, actAssistantBrowserOp.id, result.confirmation);
-          return {
-            status: 'needs_confirmation',
-            confirmation_id: confirmation.id,
-            instruction: NEEDS_CONFIRMATION_INSTRUCTION,
-          };
+          return confirmations.dispatch(conversation.id, actAssistantBrowserOp.id, result.confirmation);
         },
       },
       {
