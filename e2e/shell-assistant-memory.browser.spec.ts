@@ -37,7 +37,7 @@ test('确认项目记忆后，在独立菜单筛选、回到来源并管理记�
   const detail = page.getByRole('complementary', { name: '记忆详情' });
   await list.getByRole('button', { name: new RegExp(content) }).click();
   await expect(detail).toContainText(`${project.name}的助手对话`);
-  await expect(detail).toContainText('助手提议 · 用户确认');
+  await expect(detail).toContainText('通过助手对话保存');
   await detail.getByRole('link', { name: '查看原始对话' }).click();
   await expect(page.getByTestId('home-messages')).toContainText(`记住，${content}`);
 

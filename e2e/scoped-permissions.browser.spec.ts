@@ -1,3 +1,4 @@
+import { ThemeId } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, patchSettings, pickWorkflow, queueAssistantTurn, queueTurn } from './helpers.ts';
@@ -20,10 +21,18 @@ test('对话与直接开始的任务分别保存权限，任务详情可以继�
   await page.goto('/?projectId=' + project.id);
   await pickWorkflow(page, '修 Bug');
   await page.getByRole('button', { name: '任务权限 · 始终询问' }).click();
-  await page
-    .getByRole('group', { name: '任务权限' })
-    .getByRole('button', { name: /完全访问/ })
-    .click();
+  const taskPermissions = page.getByRole('group', { name: '任务权限' });
+  const full = taskPermissions.getByRole('button', { name: /完全访问/ });
+  await expect(full).toContainText('自动批准当前范围内所有新的权限请求');
+  for (const theme of [ThemeId.Default, ThemeId.Codex]) {
+    await patchSettings(request, { 'ui.theme': theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await taskPermissions.screenshot({
+      path: test.info().outputPath(`task-permissions-${theme}.png`),
+      animations: 'disabled',
+    });
+  }
+  await full.click();
   await queueTurn(request, project, { title: '定位根因' }, [{ type: 'hang' }]);
   await page.getByLabel('需求').fill('检查这个项目的任务权限');
   await page.getByRole('button', { name: /^开始/ }).click();

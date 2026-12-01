@@ -27,7 +27,7 @@ Map the user's words onto one of them. When they ask for something none can expr
 
 **Requirement.** Each run starts a task from the same text, so it has to stand on its own: no "continue from last time"; name the scope ("the order module"), and say what a run with nothing to do should report.
 
-**Tools.** `agent-workflow-app_schedules_create` takes the workflow by `workflowKey` (each run uses its latest version). Change with `schedules_update`; stop and restart with `schedules_pause` and `schedules_resume`; `schedules_run` runs it once now (refused while the previous run's task has not ended); `schedules_get` shows the latest runs, including skipped and failed ones; `schedules_delete` asks for confirmation every time and keeps the tasks it started.
+**Tools.** `agent-workflow-app_schedules_create` takes the workflow by `workflowKey` (each run uses its latest version). Change with `schedules_update`; stop and restart with `schedules_pause` and `schedules_resume`; `schedules_run` runs it once now (refused while the previous run's task has not ended); `schedules_get` shows the latest runs, including skipped and failed ones; `schedules_delete` follows the conversation’s approval mode and keeps the tasks it started.
 
 ## Batches
 
@@ -35,4 +35,4 @@ Map the user's words onto one of them. When they ask for something none can expr
 
 **Running.** The tasks queue behind the app's limit on concurrent AI sessions, so a large batch takes a while; `agent-workflow-app_batches_get` shows each target's task and status.
 
-**Delivering.** `agent-workflow-app_batches_deliver` merges, one after another, every task waiting for review; a task that conflicts or fails stays in review. It asks for confirmation every time. Before you suggest it, look at the batch: name the targets that failed or are not verified, so the user knows what is not included.
+**Delivering.** `agent-workflow-app_batches_deliver` merges, one after another, every task waiting for review; a task that conflicts or fails stays in review. It follows the conversation’s approval mode. Before you suggest it, look at the batch: name the targets that failed or are not verified, so the user knows what is not included.

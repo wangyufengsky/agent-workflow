@@ -27,6 +27,7 @@ import {
   type OfficeLossItem,
   OPENCODE_ASSISTANT_AGENT,
   type OperationContract,
+  OperationRisk,
   PermissionDecision,
   PermissionMode,
   producedEntity,
@@ -66,7 +67,7 @@ import {
   SessionPurpose,
   ToolCallStatus,
 } from '../opencode/index.ts';
-import { grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
+import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { type SkillsService, withUserSkills } from '../skills/index.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
@@ -612,20 +613,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     }
     const run = async () => {
       const result = await deps.permissionReviewer.native({
-        owner: { conversationId: c.id },
-        sessionAllowed: state.grants.has(grantKey(event)),
         event,
-        call:
-          c.permissionMode === PermissionMode.Assisted ||
-          (event.permission === 'bash' && c.permissionMode === PermissionMode.Ask)
-            ? await state.view.permissionCall(event.callId, clock, signal)
-            : undefined,
+        loadCall: () => state.view.permissionCall(event.callId, clock, signal),
         directory: filesDir(c.id),
         intent: turn.intent,
         mode: c.permissionMode,
-        mutable: true,
+        policy: {
+          owner: { conversationId: c.id },
+          sessionAllowed: state.grants.has(grantKey(event)),
+          mutable: true,
+          baselineRules: assistantPermissionRules(),
+        },
         parentSignal: turn.delegation.signal,
-        baselineRules: assistantPermissionRules(),
         signal,
       });
       if (signal.aborted || state.turn !== turn) return;
@@ -854,28 +853,38 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
 
   return {
-    async approveWrite(id: string, operationId: string, input: Record<string, unknown>) {
+    async approveOperation(id: string, operationId: string, risk: OperationRisk, input: Record<string, unknown>) {
+      if (risk === OperationRisk.Read) return true;
       const c = get(id);
-      if (c.permissionMode === PermissionMode.Full) return true;
-      if (c.permissionMode === PermissionMode.Ask) return settings.get('assistant.alwaysAllow').includes(operationId);
-      const state = liveOf(id),
-        turn = state.turn;
-      if (c.permissionMode !== PermissionMode.Assisted || !turn?.intent) return false;
-      // 只允许创建可撤销的本地草稿进入自动审查。发布、删除、设置和未知写操作继续出确认卡。
-      if (operationId !== 'tasks.create' || input.start !== false || input.projectId !== c.projectId) return false;
-      const result = await deps.permissionReviewer.review(turn.intent, { operationId, input }, turn.delegation.signal);
-      if (state.turn !== turn || turn.delegation.signal.aborted || get(id).permissionMode !== PermissionMode.Assisted)
-        return false;
-      record(c, [
-        {
-          kind: TranscriptEntryKind.System,
-          data: {
-            event: TranscriptSystemEvent.PermissionReview,
-            detail: [operationId, result.decision === 'once' ? '批准本次' : '询问你', result.reason].join(' · '),
+      const decision = await decidePermission(c.permissionMode, async (mode) => {
+        if (risk === OperationRisk.Critical) return {};
+        if (mode === PermissionMode.Ask) {
+          return settings.get('assistant.alwaysAllow').includes(operationId) ? { reply: PermissionDecision.Once } : {};
+        }
+        const state = liveOf(id),
+          turn = state.turn;
+        if (!turn?.intent) return {};
+        // 只允许创建可撤销的本地草稿进入自动审查。发布、删除、设置和未知写操作继续出确认卡。
+        if (operationId !== 'tasks.create' || input.start !== false || input.projectId !== c.projectId) return {};
+        const result = await deps.permissionReviewer.review(
+          turn.intent,
+          { operationId, input },
+          turn.delegation.signal,
+        );
+        if (state.turn !== turn || turn.delegation.signal.aborted || get(id).permissionMode !== PermissionMode.Assisted)
+          return {};
+        record(c, [
+          {
+            kind: TranscriptEntryKind.System,
+            data: {
+              event: TranscriptSystemEvent.PermissionReview,
+              detail: [operationId, result.decision === 'once' ? '批准本次' : '询问你', result.reason].join(' · '),
+            },
           },
-        },
-      ]);
-      return result.decision === 'once';
+        ]);
+        return result.decision === 'once' ? { reply: PermissionDecision.Once } : {};
+      });
+      return decision.reply === PermissionDecision.Once && get(id).permissionMode === c.permissionMode;
     },
     delegationSignal(id: string, sessionId: string): AbortSignal | undefined {
       const state = live.get(id);

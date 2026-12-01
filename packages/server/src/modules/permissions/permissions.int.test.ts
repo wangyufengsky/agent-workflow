@@ -1,14 +1,46 @@
 import {
   createConversationOp,
+  createTaskOp,
   getConversationOp,
   listInboxOp,
   resolveInboxOp,
+  ServerEventType,
   setTaskPermissionModeOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
-import { addProject, createTask, inboxOpens, nodeReaches } from '../../../test/helpers/tasks.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject, createTask, inboxOpens, nodeReaches, workflowId } from '../../../test/helpers/tasks.ts';
+
+it.each([
+  ['feature', 'aw-planner'],
+  ['bugfix', 'aw-executor'],
+  ['code_review', 'aw-reviewer'],
+])('完全访问的 %s 工作流允许 %s 运行解释器命令', async (workflow, agent) => {
+  const t = await createTestApp();
+  try {
+    const { project } = await addProject(t, { checkCommand: null });
+    const turn = script();
+    for (const command of ['bash -c "echo ok"', 'python -c "print(1)"', 'python3 -c "print(1)"']) {
+      turn.requestPermission('bash', [command], { command });
+    }
+    t.fake.enqueue(turn.ask({ question: '下一步检查什么？', blocking: true }), { agent });
+    const opened = waitForEvent(t.app.events, ServerEventType.InboxUpdated, ({ item }) => item.status === 'open');
+    const task = await t.call(createTaskOp, {
+      projectId: project.id,
+      workflowId: await workflowId(t, workflow),
+      requirement: '检查项目',
+      permissionMode: 'full',
+    });
+    expect(task.status).toBe(201);
+    const { item } = await opened;
+    expect(item.kind, item.title).toBe('question');
+    expect(t.fake.permissionReplies.map((entry) => entry.reply)).toEqual(['once', 'once', 'once']);
+  } finally {
+    await t.close();
+  }
+});
 
 it('运行中的任务切档仅影响后续请求，保留当前审批卡和对话自己的模式', async () => {
   const t = await createTestApp();

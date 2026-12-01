@@ -1,6 +1,5 @@
 import {
   AppError,
-  type AssistantConfirmationDTO,
   assistantInputSchema,
   assistantToolName,
   createTaskOp,
@@ -8,8 +7,6 @@ import {
   type ErrorInfo,
   isAssistantCallable,
   MCP_SESSION_ARG,
-  type NeedsConfirmationOutput,
-  type OperationContract,
   OperationRisk,
   UiMode,
 } from '@aw/shared';
@@ -19,10 +16,10 @@ import type { McpTools } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
 import type { SettingsService } from '../settings/index.ts';
-import { assistantOperationRisk } from './assistant.operation-risk.ts';
+import type { Confirmations } from './assistant.confirmations.ts';
+import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import type { Conversation } from './assistant.repo.ts';
 import { assistantTaskInputSchema } from './assistant.task-input.ts';
-import type { TaskRelay } from './assistant.tasks.ts';
 
 export type AssistantToolContext = { conversation: Conversation; signal?: AbortSignal | undefined };
 
@@ -37,22 +34,14 @@ export type AssistantTool = {
   handler(input: Record<string, unknown>, ctx: AssistantToolContext): unknown | Promise<unknown>;
 };
 
-/** What the model is told to do when a write or critical call waits for the user (15 §4). */
-export const NEEDS_CONFIRMATION_INSTRUCTION =
-  'The user has to confirm this in the app. Tell them in one sentence what you asked for and end your turn now; ' +
-  'the result will be sent to you as the next message.';
-
 const RISK_NOTE: Record<OperationRisk, string> = {
   [OperationRisk.Read]: '',
   [OperationRisk.Write]: " Changes the app under the conversation's approval mode.",
-  [OperationRisk.Critical]: " Cannot be undone easily: needs the user's confirmation every time.",
+  [OperationRisk.Critical]: ' May be difficult to undo. Follows the approval mode within the authorized scope.',
 };
 
 export type OperationToolDeps = {
-  approveWrite(id: string, operationId: string, input: Record<string, unknown>): Promise<boolean>;
-  run: TaskRelay['run'];
-  /** Records the object an operation produced in the conversation (D66). */
-  recordProduced(conversationId: string, contract: OperationContract, output: unknown): void;
+  dispatch: Confirmations['dispatch'];
   /**
    * Operations whose outcome arrives later as a message (a knowledge question, 18 §4a): what the tool returns
    * instead of the output. Their navigation card is recorded at once, so the user can follow the work meanwhile.
@@ -69,18 +58,11 @@ export type OperationToolDeps = {
    * the user approved: the branch a task starts from (D215).
    */
   completions: ReadonlyMap<string, (input: Record<string, unknown>) => Record<string, unknown>>;
-  /** Records a pending confirmation for a call the user has to approve. */
-  requestConfirmation(
-    conversationId: string,
-    operationId: string,
-    input: Record<string, unknown>,
-  ): AssistantConfirmationDTO;
 };
 
 /**
  * Tools from the operation registry (15 §3): every operation exposed to the assistant whose required input it may
- * give, named `domain_action`, with its credential and omitted fields left out. Read calls run at once; write calls
- * run at once only when the user always allows them; everything else waits for a confirmation (D27).
+ * give, named `domain_action`, with its credential and omitted fields left out. Each call is dispatched under the current conversation’s approval mode.
  */
 export function operationTools(impls: readonly OperationImpl[], deps: OperationToolDeps): AssistantTool[] {
   return impls
@@ -90,32 +72,16 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
       return {
         name: assistantToolName(contract.id),
         description:
-          `${contract.description}.${RISK_NOTE[assistantOperationRisk(contract, {})]}` +
+          `${contract.description}.${RISK_NOTE[assistantOperationPolicy(contract, {}).risk]}` +
           (contract.id === createTaskOp.id
-            ? ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds. For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId. Omit workflowId to select the built-in functional test directly. Put expected behavior in requirement. Each test scope requires confirmation.'
+            ? ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds. For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId. Omit workflowId to select the built-in functional test directly. Put expected behavior in requirement. The conversation approval mode applies to each test scope.'
             : ''),
         input: contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract),
         mode: contract.mode,
         async handler(given, { conversation }) {
           const input = deps.completions.get(contract.id)?.(given) ?? given;
           await deps.prechecks.get(contract.id)?.(conversation.id, input);
-          const risk = assistantOperationRisk(contract, input);
-          const allowed =
-            risk === OperationRisk.Read ||
-            (risk === OperationRisk.Write && (await deps.approveWrite(conversation.id, contract.id, input)));
-          if (allowed) {
-            // A failing operation answers with its error code, like any tool (12 §5).
-            const output = await deps.run(conversation.id, impl, input);
-            deps.recordProduced(conversation.id, contract, output);
-            const deferred = deps.deferred.get(contract.id);
-            return deferred === undefined ? output : deferred(conversation.id, output);
-          }
-          const confirmation = deps.requestConfirmation(conversation.id, contract.id, input);
-          return {
-            status: 'needs_confirmation',
-            confirmation_id: confirmation.id,
-            instruction: NEEDS_CONFIRMATION_INSTRUCTION,
-          } satisfies NeedsConfirmationOutput;
+          return deps.dispatch(conversation.id, contract.id, input, deps.deferred.get(contract.id));
         },
       } satisfies AssistantTool;
     });

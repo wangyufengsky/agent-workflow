@@ -15,6 +15,7 @@ import {
   openUserTabOp,
   readWebsiteOp,
   sendAssistantMessageOp,
+  setConversationPermissionModeOp,
   startPreviewOp,
   updateProjectOp,
   updateSettingsOp,
@@ -309,12 +310,11 @@ describe('助手网页文字与任务预览', () => {
     await expect
       .poll(async () => (await t.call(controlAssistantBrowserOp, { id: conversationId, tabId, enabled: true })).status)
       .toBe(200);
+    await t.call(setConversationPermissionModeOp, { id: conversationId, permissionMode: 'full' });
     const last = await call('browser_read');
-    const third = await call('assistant_actBrowser', { action: { ...action, ref: refOf(last.body, '保存') } });
-    expect((await confirm(third.body)).body.result).toMatchObject({
-      ok: true,
-      output: { page: expect.stringContaining('已提交'), blockedWrites: [] },
-    });
+    const direct = await call('assistant_actBrowser', { action: { ...action, ref: refOf(last.body, '保存') } });
+    expect(direct.body).toMatchObject({ page: expect.stringContaining('已提交'), blockedWrites: [] });
+    expect((await t.call(listConfirmationsOp, { id: conversationId })).body.items).toHaveLength(2);
   });
 
   it('一次授权执行筛选和查看，拦截伪装的写入，接管时作废确认并保留同一个页签', async () => {

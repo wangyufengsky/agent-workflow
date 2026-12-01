@@ -76,3 +76,29 @@ it('已有项目设计升级后沿用始终询问，保留每份设计的进度'
     db.close();
   }
 });
+
+it('旧版问答和设计的只读授权不会升级为可写授权，任务与助手的完全访问继续生效', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const scopes = ['knowledge_conversations', 'project_designs', 'tasks', 'assistant_conversations'];
+    for (const table of scopes) {
+      db.exec(`CREATE TABLE ${table}(permission_mode TEXT);
+        INSERT INTO ${table} VALUES ('ask'), ('assisted'), ('full');`);
+    }
+    db.exec(readFileSync(new URL('../../../migrations/0065_readonly_approval_upgrade.sql', import.meta.url), 'utf8'));
+    const modes = scopes.map((table) =>
+      db
+        .prepare(`SELECT permission_mode FROM ${table} ORDER BY rowid`)
+        .all()
+        .map((row) => row.permission_mode),
+    );
+    expect(modes).toEqual([
+      ['ask', 'assisted', 'ask'],
+      ['ask', 'assisted', 'ask'],
+      ['ask', 'assisted', 'full'],
+      ['ask', 'assisted', 'full'],
+    ]);
+  } finally {
+    db.close();
+  }
+});

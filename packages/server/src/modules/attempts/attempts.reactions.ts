@@ -13,7 +13,6 @@ import {
   isDesignAttemptKind,
   MCP_TOOL_PREFIX,
   McpToolName,
-  PermissionMode,
   TranscriptSystemEvent,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
@@ -209,16 +208,10 @@ export function watchSessions(
     if (session.seenPermissions.has(event.permissionId)) return;
     session.seenPermissions.add(event.permissionId);
     const taskId = attempt.taskId;
-    const taskPolicy = taskId === null ? undefined : deps.taskPolicy(taskId);
-    const readonlyPolicy = taskId === null ? deps.readonlyPolicy(attempt.kind, attempt.id) : undefined;
     const currentPolicy = () =>
-      taskId === null ? deps.readonlyPolicy(attempt.kind, attempt.id) : deps.taskPolicy(taskId);
-    const policy = taskPolicy ?? readonlyPolicy;
-    if (
-      !policy ||
-      (taskId === null && (event.permission !== 'bash' || policy.mode === PermissionMode.Ask)) ||
-      (policy.mode === PermissionMode.Ask && attempt.permissionBaseline === null && event.permission !== 'bash')
-    ) {
+      taskId === null ? deps.readonlyPolicy(attempt.kind, attempt.id) : { ...deps.taskPolicy(taskId), taskId };
+    const policy = currentPolicy();
+    if (!policy) {
       onPermission(attempt, event);
       return;
     }
@@ -227,32 +220,25 @@ export function watchSessions(
     outstanding.set(event.permissionId, ticket);
     const signal = AbortSignal.any([ticket.signal, session.permissionStop.signal]);
     const decide = async () => {
-      const input = {
+      const result = await deps.permissionReviewer.native({
         event,
-        call:
-          taskId === null ||
-          policy.mode === PermissionMode.Assisted ||
-          (event.permission === 'bash' && policy.mode === PermissionMode.Ask)
-            ? await session.view.permissionCall(event.callId, deps.clock, signal)
-            : undefined,
+        loadCall: () => session.view.permissionCall(event.callId, deps.clock, signal),
         directory: session.directory,
         intent: policy.intent,
         mode: policy.mode,
         parentSignal: session.permissionStop.signal,
         signal,
-      };
-      const result = readonlyPolicy
-        ? await deps.permissionReviewer.readonlyNative({ ...input, canReadFile: readonlyPolicy.canReadFile })
-        : taskId === null
-          ? {}
-          : await deps.permissionReviewer.native({
-              ...input,
-              owner: { taskId, projectId: attempt.projectId },
-              sessionAllowed: session.grants.has(grantKey(event)),
-              checkCommand: taskPolicy?.checkCommand ?? null,
-              mutable: attempt.permissionBaseline !== null,
-              baselineRules: attempt.permissionBaseline ?? [],
-            });
+        policy:
+          'canReadFile' in policy
+            ? policy
+            : {
+                owner: { taskId: policy.taskId, projectId: attempt.projectId },
+                sessionAllowed: session.grants.has(grantKey(event)),
+                checkCommand: policy.checkCommand,
+                mutable: attempt.permissionBaseline !== null,
+                baselineRules: attempt.permissionBaseline ?? [],
+              },
+      });
       if (signal.aborted) return;
       if (result.reason)
         record(attempt, [

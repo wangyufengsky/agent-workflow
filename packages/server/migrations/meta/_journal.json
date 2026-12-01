@@ -456,6 +456,13 @@
       "when": 1795920053705,
       "tag": "0064_assistant_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1796089589406,
+      "tag": "0065_readonly_approval_upgrade",
+      "breakpoints": true
     }
   ]
 }
