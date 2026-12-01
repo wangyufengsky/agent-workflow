@@ -238,6 +238,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     socket.once('close', forget);
     socket.once('data', forget);
   });
+  // 已开始的响应继续发送。它完成后才变为空闲连接，此时 Node 首次 closeIdleConnections 已经返回。
+  server.addHook('onResponse', async () => {
+    if (closingListener) server.server.closeIdleConnections();
+  });
   server.addHook('onClose', async () => database.close());
   registerTokenAuth(server, config.apiToken);
   registerErrorHandling(server, { serveSpa: config.webDir !== undefined });
