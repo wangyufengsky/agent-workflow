@@ -108,6 +108,11 @@ test('J16 质量与用量：简单视图本周三个数，专业视图用量与�
   await expect(table.getByRole('link', { name: new RegExp(`${clean.key} `) })).toHaveCount(0);
   await table.getByRole('link', { name: new RegExp(retried.key) }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${retried.id}`));
+  await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.getByRole('listbox');
+  await expect(palette.getByRole('option').filter({ hasText: title })).toBeAttached();
+  expect(await palette.evaluate((list) => list.scrollWidth - list.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Escape');
 
   // Every theme renders the page; chart and bars take their colours from its tokens.
   for (const theme of THEME_IDS) {
