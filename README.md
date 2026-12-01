@@ -53,6 +53,10 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### 工作流权限与桌面稳定性（v1.8.6）
+
+任务选择「完全访问」后，规划、执行和评审沿用同一权限设置。桌面退出时会回收应用启动的 OpenCode 服务。首页选定流程后可直接点击「开始」，长任务标题会在列表中换行。
+
 ### 项目设计会话续作（v1.8.5）
 
 设计会话压缩后会收到当前章节和提交要求，能找回上次校验失败的字段并修正。如果模型只回复文字，系统会自动提醒一次。模型仍未提交时，可在工作台点「继续当前会话」或输入补充说明。刷新页面后仍可回答，章节保存后会接着生成后续章节。
@@ -262,16 +266,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v1.8.5** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v1.8.6** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-1.8.5-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_1.8.5_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_1.8.5_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-1.8.5-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-1.8.5-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-1.8.5-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-1.8.6-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_1.8.6_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_1.8.6_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-1.8.6-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-1.8.6-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-1.8.6-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -318,7 +322,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_1.8.5_amd64.deb
+sudo apt install ./agent-workflow_1.8.6_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -326,8 +330,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-1.8.5-x86_64.AppImage
-./agent-workflow-1.8.5-x86_64.AppImage
+chmod +x agent-workflow-1.8.6-x86_64.AppImage
+./agent-workflow-1.8.6-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。

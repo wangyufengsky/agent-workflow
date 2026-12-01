@@ -35,7 +35,19 @@ test('简单模式：侧栏 7 项、顶栏没有主题切换；「直接开始�
   await expect(more.getByRole('button')).toHaveCount(9);
   await expect(more.getByRole('button', { name: /^功能测试/ })).toBeVisible();
   await expect(more.getByRole('button', { name: /浏览器测试/ })).toBeVisible();
-  await more.getByRole('button', { name: /浏览器测试/ }).click();
+  // The next click can target the submit button as soon as task mode is shown.
+  const [closedHeight] = await Promise.all([
+    panel.evaluate(
+      (el) =>
+        new Promise<number>((resolve) => {
+          el.addEventListener('click', () => requestAnimationFrame(() => resolve(el.getBoundingClientRect().height)), {
+            once: true,
+          });
+        }),
+    ),
+    more.getByRole('button', { name: /浏览器测试/ }).click(),
+  ]);
+  expect(closedHeight).toBe(0);
   const submitBrowserTest = page.getByRole('main').getByRole('button', { name: /^开始(?:\s|$)/ });
   await page.getByRole('textbox', { name: '需求' }).fill('验证订单表单');
   await expect(submitBrowserTest).toBeDisabled();

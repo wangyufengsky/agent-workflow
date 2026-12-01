@@ -33,6 +33,10 @@ Each task gets its own branch and Git worktree. Tasks can run in parallel withou
 
 The app and its task data run locally. **Local-first does not mean offline inference:** model calls send relevant context to your configured provider. Optional hosting and network features contact their respective services.
 
+## Workflow permissions and desktop stability (v1.8.6)
+
+Tasks set to Full Access use that choice during planning, execution, and review. Quitting the desktop app stops its managed OpenCode servers. The Start button stays in place once a workflow is selected, and long task titles wrap in lists.
+
 ## Resume project design sessions (v1.8.5)
 
 After context compaction, the design session receives its chapter target and submission requirements again. It can retrieve the latest validation error and correct the chapter. If it still responds with text after one automatic reminder, the workbench lets you continue the same session or send more guidance. The choice survives a page refresh. Once the chapter is saved, generation moves on to the next chapter.
