@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import {
   BUILTIN_INITIATIVE_TEMPLATES,
@@ -219,6 +220,23 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   const server = Fastify({
     loggerInstance: fastifyLog,
     logController: new LogController({ disableRequestLogging: true }),
+  });
+  // Chromium 可能只建立 TCP 预连接。Node 的 HTTP 空闲连接回收不会关闭从未发出请求的连接。
+  const preconnections = new Set<Socket>();
+  let closingListener = false;
+  server.server.on('connection', (socket) => {
+    if (closingListener) {
+      socket.destroy();
+      return;
+    }
+    preconnections.add(socket);
+    const forget = () => {
+      preconnections.delete(socket);
+      socket.off('close', forget);
+      socket.off('data', forget);
+    };
+    socket.once('close', forget);
+    socket.once('data', forget);
   });
   server.addHook('onClose', async () => database.close());
   registerTokenAuth(server, config.apiToken);
@@ -1017,6 +1035,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   initiatives.service.recover();
 
   if (config.webDir !== undefined) await server.register(fastifyStatic, { root: config.webDir });
+  server.addHook('preClose', async () => {
+    closingListener = true;
+    for (const socket of preconnections) socket.destroy();
+  });
   return {
     server,
     events,

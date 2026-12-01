@@ -13,6 +13,30 @@ beforeEach(async () => {
 afterEach(() => t.close());
 
 describe('@opencode 运行时托管', () => {
+  it('同时重启只创建一个服务，关闭后这个 PID 已退出', async () => {
+    const runtime = t.app.services.runtime;
+    await t.app.start(t.port);
+    const readyPids: number[] = [];
+    const off = t.app.events.subscribe((event) => {
+      if (event.type === ServerEventType.RuntimeUpdated && event.data.status === RuntimeStatus.Ready) {
+        const pid = runtime.processId();
+        if (pid !== undefined) readyPids.push(pid);
+      }
+    });
+    try {
+      await Promise.all([runtime.restart(), runtime.restart()]);
+      const pid = runtime.processId();
+      expect(readyPids).toEqual([pid]);
+      if (pid === undefined) throw new Error('ready runtime has no process');
+      await Promise.all([runtime.shutdown(), runtime.shutdown()]);
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+      await runtime.startIfDown();
+      expect(runtime.processId()).toBeUndefined();
+    } finally {
+      off();
+    }
+  });
+
   it('启动到 ready；进程被杀后自动恢复', async () => {
     await t.app.start(t.port);
     const ready = await t.app.services.runtime.snapshot();
