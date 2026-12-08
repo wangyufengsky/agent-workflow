@@ -64,6 +64,7 @@ function ConnectionDialog({
   /** A port still at the old type's default follows the new type; one the user typed stays. */
   const changeType = (next: DbType) => {
     if (port === String(DB_DEFAULT_PORT[type])) setPort(String(DB_DEFAULT_PORT[next]));
+    if (next === DbType.Clickhouse && tlsMode === DbTlsMode.NoVerify) setTlsMode(DbTlsMode.Verify);
     setType(next);
   };
   const submit = (e: FormEvent) => {
@@ -187,12 +188,12 @@ function ConnectionDialog({
             onChange={(e) => setTlsMode(dbTlsModeSchema.parse(e.target.value))}
           >
             {dbTlsModeSchema.options.map((m) => (
-              <option key={m} value={m}>
+              <option key={m} value={m} disabled={type === DbType.Clickhouse && m === DbTlsMode.NoVerify}>
                 {C.tlsLabel[m]}
               </option>
             ))}
           </select>,
-          C.tlsHint[tlsMode],
+          type === DbType.Clickhouse && tlsMode === DbTlsMode.Verify ? C.clickhouseTlsVerify : C.tlsHint[tlsMode],
         )}
         {mutation.isError && <ErrorState error={mutation.error} />}
         <div className="row">

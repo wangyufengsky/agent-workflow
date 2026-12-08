@@ -33,7 +33,7 @@ export const createDbConnectionOp = defineOperationContract({
   id: 'databases.create',
   title: 'op.databases.create',
   description:
-    'Add a database connection (MySQL, PostgreSQL, openGauss / GaussDB, SQL Server, GoldenDB) that AI sessions of linked projects may query read-only',
+    'Add a database connection (MySQL, PostgreSQL, openGauss / GaussDB, SQL Server, GoldenDB, ClickHouse) that AI sessions of linked projects may query read-only',
   input: createDbConnectionRequestSchema,
   output: dbConnectionSchema,
   risk: OperationRisk.Write,

@@ -1,7 +1,7 @@
 import { AppError, DB_READ_ONLY_STATEMENTS, DbType, ErrorCode } from '@aw/shared';
 
 /** How a database family writes SQL: quoting, comments, and which statements are read-only (24 §4). */
-const SqlDialect = { Mysql: 'mysql', Postgres: 'postgres', Tsql: 'tsql' } as const;
+const SqlDialect = { Mysql: 'mysql', Postgres: 'postgres', Tsql: 'tsql', Clickhouse: 'clickhouse' } as const;
 type SqlDialect = (typeof SqlDialect)[keyof typeof SqlDialect];
 
 const SQL_DIALECT = {
@@ -10,6 +10,7 @@ const SQL_DIALECT = {
   [DbType.Postgresql]: SqlDialect.Postgres,
   [DbType.Opengauss]: SqlDialect.Postgres,
   [DbType.Sqlserver]: SqlDialect.Tsql,
+  [DbType.Clickhouse]: SqlDialect.Clickhouse,
 } as const satisfies Record<DbType, SqlDialect>;
 
 /**
@@ -83,6 +84,13 @@ type DialectRules = {
 };
 
 const RULES: Record<SqlDialect, DialectRules> = {
+  [SqlDialect.Clickhouse]: {
+    forbidden: [/\b(INTO|SETTINGS)\b/i],
+    quotes: { "'": "'", '"': '"', '`': '`' },
+    backslashQuotes: '\'"`',
+    nestedComments: true,
+    isLineComment: (sql, i) => sql[i] === '#' || sql.startsWith('--', i),
+  },
   [SqlDialect.Mysql]: {
     // `SELECT … INTO OUTFILE` writes a server file and `INTO` sets variables; locking reads hold row locks.
     forbidden: [/\bINTO\b/i, /\bFOR\s+(UPDATE|SHARE)\b/i, /\bLOCK\s+IN\s+SHARE\s+MODE\b/i],

@@ -31,6 +31,7 @@ export const DbType = {
   Opengauss: 'opengauss',
   Sqlserver: 'sqlserver',
   Goldendb: 'goldendb',
+  Clickhouse: 'clickhouse',
 } as const;
 export type DbType = (typeof DbType)[keyof typeof DbType];
 export const dbTypeSchema = z.enum(DbType);

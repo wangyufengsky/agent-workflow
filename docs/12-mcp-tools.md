@@ -357,7 +357,7 @@ type HandoffOutput = {
 ### 6.11 `db_query`
 
 输入：`{ connection: string; sql: string; limit?: number }`（limit ≤ `DB_QUERY_MAX_ROWS`，默认即上限）
-行为（只读的四道关，`modules/databases`；下面是 MySQL / GoldenDB 的做法，PostgreSQL / openGauss / SQL Server 的对应做法见 24 §4）：
+行为（只读的四道关，`modules/databases`；下面是 MySQL / GoldenDB 的做法，其他方言见 [24 · 数据库](24-databases.md)）：
 
 1. **单条语句**：`databases.sql.ts` 的 `assertReadOnlySql` 去掉字符串、引号标识符与注释后检查：只允许末尾一个分号；`/*! … */` 可执行注释直接拒绝。驱动连接关闭 `multipleStatements`。
 2. **首关键字白名单**：`SELECT` / `SHOW` / `DESCRIBE`（`DESC`）/ `EXPLAIN`（允许前导括号）；另拒绝仍会写入或加锁的子句：`INTO`（`INTO OUTFILE` 写服务器文件、`INTO @var`）、`FOR UPDATE` / `FOR SHARE`、`LOCK IN SHARE MODE`。不符合 → `DB_QUERY_REJECTED`。

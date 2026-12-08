@@ -2,7 +2,7 @@ import type { DbTlsMode, DbType } from '@aw/shared';
 
 export const DATABASES_COPY = {
   title: '数据库',
-  lede: '项目的 AI 会话可以只读查询关联的数据库：每次只允许一条只读查询，在只读事务中执行（SQL Server 为不提交的事务），限制行数与时间。密码加密保存，不会发给 AI。',
+  lede: '项目的 AI 会话可以查询关联的数据库。每次仅允许一条只读查询，并限制行数与时间。密码加密保存，不会发给 AI。',
   add: '添加连接',
   addTitle: '添加数据库连接',
   editTitle: (name: string) => `修改「${name}」`,
@@ -15,6 +15,7 @@ export const DATABASES_COPY = {
     opengauss: 'openGauss / GaussDB',
     sqlserver: 'SQL Server',
     goldendb: 'GoldenDB',
+    clickhouse: 'ClickHouse',
   } satisfies Record<DbType, string>,
   /** Below the type select: what differs for that database (24 §2). */
   typeHint: {
@@ -24,6 +25,8 @@ export const DATABASES_COPY = {
     sqlserver:
       '只支持 SQL Server 账号登录。SQL Server 没有只读事务：查询在不提交的事务中执行，并拒绝任何会写入的关键字；建议使用只有读取权限的账号（如 db_datareader）。浏览表结构时显示默认 schema（通常是 dbo）中的表。',
     goldendb: '按 MySQL 协议连接，端口填计算节点（DBProxy）的端口。',
+    clickhouse:
+      '使用 JDBC 0.9.8，需要 Java。请填写 HTTP(S) 端口（常见为 8123 / 8443），使用只读账号。启用 TLS 时使用 Java 信任库校验证书。',
   } satisfies Record<DbType, string>,
   name: '名称',
   nameHint: 'AI 按这个名称使用连接',
@@ -34,6 +37,7 @@ export const DATABASES_COPY = {
   password: '密码',
   passwordKeep: '留空表示不修改',
   tls: 'TLS 加密',
+  clickhouseTlsVerify: '使用 Java 信任库校验服务器证书和主机名。',
   tlsLabel: {
     off: '不加密',
     verify: '加密并校验证书',

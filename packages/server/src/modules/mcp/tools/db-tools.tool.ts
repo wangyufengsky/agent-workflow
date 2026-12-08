@@ -7,6 +7,7 @@ import {
   dbListConnectionsOutputSchema,
   dbQueryInputSchema,
   dbQueryOutputSchema,
+  dbTypeSchema,
   ErrorCode,
   isDesignAttemptKind,
   McpToolName,
@@ -27,8 +28,7 @@ const LOCKED_HINT =
 export const dbListConnectionsTool = (tasks: TasksService, knowledge: KnowledgeService, designs: DesignSubmissions) =>
   defineMcpTool({
     name: McpToolName.DbListConnections,
-    description:
-      'List the databases of the project that you may query read-only, with their type (mysql, goldendb, postgresql, opengauss, sqlserver): write SQL in that dialect.',
+    description: `List the databases of the project that you may query read-only, with their type (${dbTypeSchema.options.join(', ')}): write SQL in that dialect.`,
     allowedKinds: METADATA_KINDS,
     input: dbListConnectionsInputSchema,
     output: dbListConnectionsOutputSchema,

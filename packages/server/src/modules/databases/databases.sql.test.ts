@@ -4,6 +4,17 @@ import { assertReadOnlySql } from './databases.sql.ts';
 
 const rejected = { code: ErrorCode.DbQueryRejected };
 
+describe('assertReadOnlySql：ClickHouse', () => {
+  it.each(['SHOW TABLES', 'DESCRIBE items', "SELECT 'SETTINGS; INTO' AS value"])('放行 %s', (sql) => {
+    expect(() => assertReadOnlySql(sql, DbType.Clickhouse)).not.toThrow();
+  });
+
+  it.each(['SELECT 1 SETTINGS max_execution_time = 0', "SELECT 1 INTO OUTFILE 'result'", 'SELECT 1; SELECT 2'])(
+    '拒绝 %s',
+    (sql) => expect(() => assertReadOnlySql(sql, DbType.Clickhouse)).toThrow(expect.objectContaining(rejected)),
+  );
+});
+
 describe('assertReadOnlySql：MySQL / GoldenDB', () => {
   it.each([
     'SELECT * FROM orders WHERE id = 1',

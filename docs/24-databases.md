@@ -4,6 +4,15 @@
 
 决策：D97（驱动选择）、D98（SQL Server 的只读方式）、D99（表结构范围与值的表示），均按保守方案实现，用户 2026-10-22 确认。任务拆分见 [05 · v1.2 更多数据库](05-dev-plan.md#v12--更多数据库)。
 
+## ClickHouse
+
+在「数据库 → 添加连接」选择 ClickHouse。驱动固定使用 Maven Central 的 `com.clickhouse:clickhouse-jdbc:0.9.8:all`，在应用中保存为 `clickhouse-jdbc-all-0.9.8.jar`。源码运行前执行 `node scripts/prepare-clickhouse-jdbc.mjs` 下载、校验 JDBC 文件并编译桥接程序。桌面安装包在打包时准备并包含这些文件。准备文件需要 JDK 8 或更新版本，运行需要 Java 8 或更新版本，可通过 `JAVA_HOME` 或 `PATH` 定位。
+
+- 填写 ClickHouse HTTP(S) 端口，默认 8123，HTTPS 常用 8443。TLS 证书由 Java 信任库校验。
+- 支持连接测试、浏览所填数据库的表和列、查看主键表达式。ClickHouse 主键不保证唯一。
+- 允许单条 `SELECT`、`SHOW`、`DESCRIBE`、`DESC` 或 `EXPLAIN`，拒绝 `INTO` 和 SQL 内的 `SETTINGS`。JDBC 请求发送 `readonly=1` 和执行时限，结果按行数上限截断。请在服务器上为此连接配置只读账号，仅授予业务数据和所需元数据权限。
+- 大整数、定点数、日期时间和复杂值按 JDBC 文本返回，以保留数值精度。密码经子进程标准输入传递。
+
 ## 1. 类型与驱动
 
 `DbType`（08 §1）五个值，每个类型一个 `DbDriver`（03 §4.2 扩展点），由 `modules/databases/index.ts` 的 `DB_DRIVERS` 按类型组装；service 按连接的类型取驱动，按类型的 SQL 方言做语句检查（§4）。
