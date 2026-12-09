@@ -33,6 +33,10 @@ Each task gets its own branch and Git worktree. Tasks can run in parallel withou
 
 The app and its task data run locally. **Local-first does not mean offline inference:** model calls send relevant context to your configured provider. Optional hosting and network features contact their respective services.
 
+## ClickHouse data source (v1.8.7)
+
+Database connections now offer ClickHouse on the JDBC 0.9.8 driver. Fill in the HTTP(S) port (commonly 8123 / 8443); connection testing and table/column browsing are supported. Queries allow a single read-only statement with row and time limits. Java 8 or newer is required at runtime.
+
 ## Workflow permissions and desktop stability (v1.8.6)
 
 Tasks set to Full Access use that choice during planning, execution, and review. Quitting the desktop app stops its managed OpenCode servers. The Start button stays in place once a workflow is selected, and long task titles wrap in lists.
