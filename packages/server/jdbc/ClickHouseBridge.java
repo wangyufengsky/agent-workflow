@@ -48,12 +48,10 @@ public final class ClickHouseBridge {
         properties.setProperty("user", read(input));
         properties.setProperty("password", read(input));
         properties.setProperty("connection_timeout", read(input));
-        String timeout = read(input);
-        properties.setProperty("socket_timeout", timeout);
+        properties.setProperty("socket_timeout", read(input));
         properties.setProperty("compress", "false");
+        // readonly=1 的账号不能修改配置档中的执行时限。
         properties.setProperty("clickhouse_setting_readonly", "1");
-        properties.setProperty("clickhouse_setting_max_execution_time",
-            Double.toString(Integer.parseInt(timeout) / 1000.0));
         int maxRows = Integer.parseInt(read(input));
         String sql = read(input);
         boolean parameterized = Boolean.parseBoolean(read(input));
@@ -76,7 +74,8 @@ public final class ClickHouseBridge {
                     while (rows.next()) {
                         if (maxRows > 0 && emitted == maxRows) {
                             output.println("true");
-                            return;
+                            // JDBC 关闭结果集时会读完 HTTP 响应。由一次性桥接进程退出直接断开连接。
+                            System.exit(0);
                         }
                         StringBuilder row = new StringBuilder("[");
                         for (int column = 1; column <= count; column++) {

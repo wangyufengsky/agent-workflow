@@ -9,7 +9,8 @@ import {
   type DbQueryOutput,
   type DbSchemaDTO,
   type DbTestResultDTO,
-  type DbType,
+  DbTlsMode,
+  DbType,
   ErrorCode,
   type UpdateDbConnectionRequest,
 } from '@aw/shared';
@@ -33,6 +34,14 @@ export type DatabasesServiceDeps = {
 };
 
 const toDto = ({ credentialId: _credential, ...connection }: DbConnection): DbConnectionDTO => connection;
+
+function assertConnectionTls(type: DbType, tlsMode: DbTlsMode): void {
+  if (type === DbType.Clickhouse && tlsMode === DbTlsMode.NoVerify) {
+    throw new AppError(ErrorCode.ValidationFailed, 'ClickHouse requires certificate verification when TLS is enabled', {
+      issues: [{ path: ['tlsMode'], message: 'Use TLS with certificate verification or disable TLS' }],
+    });
+  }
+}
 
 /**
  * Project databases (D07, 11 §9): connections with their password in the credentials module, project links, schema
@@ -118,6 +127,7 @@ export function createDatabasesService({ db, clock, log, credentials, drivers, q
     get: (id: string): DbConnectionDTO => toDto(get(id)),
 
     async create({ password, ...fields }: CreateDbConnectionRequest): Promise<DbConnectionDTO> {
+      assertConnectionTls(fields.type, fields.tlsMode);
       assertNameFree(fields.name);
       const credentialId = await credentials.create(CredentialKind.DbPassword, password);
       const now = clock.now();
@@ -129,6 +139,7 @@ export function createDatabasesService({ db, clock, log, credentials, drivers, q
 
     async update({ id, password, ...changes }: UpdateDbConnectionRequest): Promise<DbConnectionDTO> {
       const connection = get(id);
+      assertConnectionTls(changes.type ?? connection.type, changes.tlsMode ?? connection.tlsMode);
       if (changes.name !== undefined) assertNameFree(changes.name, id);
       if (password !== undefined) await credentials.replace(connection.credentialId, password);
       repo.update(id, { ...changes, updatedAt: Math.max(clock.now(), connection.updatedAt + 1) });
