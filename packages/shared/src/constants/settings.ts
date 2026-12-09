@@ -88,6 +88,12 @@ export const settingsSchema = z.strictObject({
   'delivery.deleteBranchAfterMerge': z.boolean(),
   /** null looks the binary up on PATH and in `~/.opencode/bin`. */
   'opencode.binaryPath': z.string().min(1).nullable(),
+  /** null uses the user's Maven repository. */
+  'databases.clickhouseJdbcJar': z
+    .string()
+    .trim()
+    .regex(/\.jar$/i)
+    .nullable(),
   /** No internet here (intranet, D168): opencode starts without what needs it; applies at its next start. */
   'network.offline': z.boolean(),
   /** Operation ids the v1.1 assistant may run without confirmation (write risk only). */
@@ -143,6 +149,7 @@ export const SETTING_DEFAULTS: Settings = {
   'delivery.defaultStrategy': DeliveryStrategy.Squash,
   'delivery.deleteBranchAfterMerge': true,
   'opencode.binaryPath': null,
+  'databases.clickhouseJdbcJar': null,
   'network.offline': false,
   'assistant.alwaysAllow': [],
   'companion.enabled': false,
@@ -184,6 +191,7 @@ export const SETTING_MODE: Record<SettingKey, UiMode> = {
   'delivery.defaultStrategy': UiMode.Pro,
   'delivery.deleteBranchAfterMerge': UiMode.Pro,
   'opencode.binaryPath': UiMode.Pro,
+  'databases.clickhouseJdbcJar': UiMode.Pro,
   'network.offline': UiMode.Simple,
   'assistant.alwaysAllow': UiMode.Pro,
   'companion.enabled': UiMode.Simple,

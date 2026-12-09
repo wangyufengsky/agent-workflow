@@ -345,7 +345,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | GET | `/db-connections/:id/schema` | `{ tables: Array<{ name, comment?, rows?, columns: Array<{ name, type, nullable, key?, default?, comment? }> }> }`（只读浏览；范围与各类型的差异见 24 §3） |
 | POST | `/db-connections/:id/query` | `{ sql, limit? }` → `{ columns, rows, truncated, elapsedMs }`：与 AI 的 `db_query` 同样的只读四道关（12 §6.11），但可用于任意连接；供应用助手使用（v1.1，15 §3） |
 
-`type` 为 `DbType` 的五种之一（v1.2，24）。每次访问数据库都单独建立连接、用完关闭（连接超时 `DB_CONNECT_TIMEOUT_MS`）；连不上 502 `DB_CONNECTION_FAILED`（`details.driverMessage`）。
+`type` 为 `DbType` 的六种之一（24）。每次访问数据库都单独建立连接、用完关闭（连接超时 `DB_CONNECT_TIMEOUT_MS`）。连不上返回 502 `DB_CONNECTION_FAILED`（`details.driverMessage`）。ClickHouse 的本地 Java 或 JDBC 依赖不可用时，测试连接、查看表结构和查询返回 503 `DB_CLICKHOUSE_DRIVER_UNAVAILABLE`。
 
 ## 10. MCP 工具清单与操作清单
 

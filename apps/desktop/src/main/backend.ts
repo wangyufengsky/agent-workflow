@@ -37,8 +37,8 @@ export async function startBackend(
       AW_DATA_DIR: dataDir,
       AW_PORT: String(isDev ? devPorts(process.env).api : 0),
       AW_APP_VERSION: app.getVersion(),
-      AW_CLICKHOUSE_JDBC_DIR: app.isPackaged
-        ? join(process.resourcesPath, 'clickhouse-jdbc')
+      AW_CLICKHOUSE_BRIDGE_DIR: app.isPackaged
+        ? join(process.resourcesPath, 'clickhouse-bridge')
         : join(app.getAppPath(), '../../packages/server/jdbc/build'),
       AW_MIGRATIONS_DIR: app.isPackaged
         ? join(process.resourcesPath, 'migrations')

@@ -1,21 +1,30 @@
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
+import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import {
   createDbConnectionOp,
   DbTlsMode,
   DbType,
+  dbSchemaOp,
   ErrorCode,
   listDbConnectionsOp,
+  queryDbOp,
+  testDbConnectionOp,
   updateDbConnectionOp,
+  updateSettingsOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
+import artifacts from '../../../../jdbc/artifacts.json' with { type: 'json' };
 import { createTestApp } from '../../../../test/helpers/app.ts';
 import { testCipher } from '../../../../test/helpers/cipher.ts';
-import { clickhouseDriver } from './clickhouse.ts';
+import { createClickhouseDriver } from './clickhouse.ts';
+import { clickhouseJdbcJars } from './clickhouse-jdbc.ts';
 
-const bridge = new URL('../../../../jdbc/build/ClickHouseBridge.class', import.meta.url);
 const clickhousePort = process.env.AW_TEST_CLICKHOUSE_PORT;
+const hasJdbcFixtures = clickhousePort !== undefined || process.env.AW_TEST_CLICKHOUSE_JDBC === '1';
+const clickhouseDriver = createClickhouseDriver(() => null, process.env);
 const target = {
   host: '127.0.0.1',
   database: 'default',
@@ -29,7 +38,7 @@ function binaryString(value: string): Buffer {
   return Buffer.concat([Buffer.from([bytes.length]), bytes]);
 }
 
-it.runIf(clickhousePort !== undefined || existsSync(bridge))('JDBC 读满后立即关闭流，保留截断结果', async () => {
+it.runIf(hasJdbcFixtures)('从本机 Maven 仓库加载 JDBC，读满后立即关闭流并保留截断结果', async () => {
   const requests: Array<{ readonly: string | null; timeout: string | null; database: string | string[] | undefined }> =
     [];
   const disconnected = Promise.withResolvers<void>();
@@ -104,6 +113,61 @@ it.runIf(clickhousePort !== undefined)('ClickHouse 只读账号可读取版本�
   await expect(
     clickhouseDriver.readOnlyQuery(reader, 'SELECT id FROM aw_items ORDER BY id', { maxRows: 2, timeoutMs: 3000 }),
   ).resolves.toEqual({ columns: ['id'], rows: [[1], [2]], truncated: true });
+});
+
+const driverUnavailable = { error: { code: ErrorCode.DbClickhouseDriverUnavailable } };
+
+it('没有本地 JDBC 时阻止测试连接、表结构和查询', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'aw-clickhouse-no-driver-'));
+  const t = await createTestApp({ cipher: testCipher, env: { ...process.env, HOME: home, USERPROFILE: home } });
+  try {
+    const { body } = await t.call(createDbConnectionOp, { ...target, type: DbType.Clickhouse, name: 'ch', port: 8123 });
+    expect((await t.call(testDbConnectionOp, { id: body.id })).body).toMatchObject(driverUnavailable);
+    expect((await t.call(dbSchemaOp, { id: body.id })).body).toMatchObject(driverUnavailable);
+    expect((await t.call(queryDbOp, { id: body.id, sql: 'SELECT 1' })).body).toMatchObject(driverUnavailable);
+  } finally {
+    await t.close();
+  }
+});
+
+it.runIf(hasJdbcFixtures)('指定本机 JDBC JAR 后无需重启即可使用，清空设置后查找 Maven 仓库', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'aw-clickhouse-'));
+  const localRepo = join(home, 'local repo');
+  const [driver, ...dependencies] = await clickhouseJdbcJars(null, process.env);
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  const t = await createTestApp({ cipher: testCipher, env });
+  const port = Number(clickhousePort) || 8123;
+  try {
+    const { body } = await t.call(createDbConnectionOp, { ...target, type: DbType.Clickhouse, name: 'ch', port });
+    await mkdir(join(home, '.m2'));
+    await writeFile(
+      join(home, '.m2', 'settings.xml'),
+      `<settings><localRepository>\${user.home}/local repo</localRepository></settings>`,
+    );
+    const localDriver = join(localRepo, artifacts.driver.path);
+    await mkdir(dirname(localDriver), { recursive: true });
+    await copyFile(driver, localDriver);
+    const localDependencies = artifacts.dependencies.map((artifact) => join(localRepo, artifact.path));
+    for (const source of dependencies) {
+      const destination = localDependencies.find((file) => basename(file) === basename(source));
+      if (destination === undefined) throw new Error(`Unexpected test dependency ${source}`);
+      await mkdir(dirname(destination), { recursive: true });
+      await copyFile(source, destination);
+    }
+    expect(await clickhouseJdbcJars(null, env)).toEqual([localDriver, ...localDependencies]);
+
+    const custom = join(home, 'external driver.jar');
+    await copyFile(driver, custom);
+    await t.call(updateSettingsOp, { 'databases.clickhouseJdbcJar': custom });
+    expect(await clickhouseJdbcJars(custom, env)).toEqual([custom, ...localDependencies]);
+    if (clickhousePort !== undefined) expect((await t.call(testDbConnectionOp, { id: body.id })).body.ok).toBe(true);
+    await writeFile(custom, 'wrong driver');
+    expect((await t.call(testDbConnectionOp, { id: body.id })).body).toMatchObject(driverUnavailable);
+    await t.call(updateSettingsOp, { 'databases.clickhouseJdbcJar': null });
+    if (clickhousePort !== undefined) expect((await t.call(testDbConnectionOp, { id: body.id })).body.ok).toBe(true);
+  } finally {
+    await t.close();
+  }
 });
 
 it('创建和部分更新连接时拒绝 ClickHouse 的免校验 TLS', async () => {

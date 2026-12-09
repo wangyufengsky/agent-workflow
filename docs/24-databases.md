@@ -6,7 +6,17 @@
 
 ## ClickHouse
 
-在「数据库 → 添加连接」选择 ClickHouse。驱动固定使用 Maven Central 的 `com.clickhouse:clickhouse-jdbc:0.9.8:all`，在应用中保存为 `clickhouse-jdbc-all-0.9.8.jar`。源码运行前执行 `node scripts/prepare-clickhouse-jdbc.mjs` 下载、校验 JDBC 文件并编译桥接程序。桌面安装包在打包时准备并包含这些文件。准备文件需要 JDK 8 或更新版本，运行需要 Java 8 或更新版本，可通过 `JAVA_HOME` 或 `PATH` 定位。
+在「数据库 → 添加连接」选择 ClickHouse。用户需准备 Java 8 或更新版本、`clickhouse-jdbc-0.9.8-all.jar`、`slf4j-api-2.0.17.jar` 和 `slf4j-nop-2.0.17.jar`。Java 通过 `JAVA_HOME` 或 `PATH` 定位。桌面安装包只包含应用的 Java 桥接类，JAR 由用户提供。源码运行前可用 JDK 8 或更新版本执行 `node scripts/prepare-clickhouse-jdbc.mjs` 编译桥接类。
+
+在专业模式的「设置 → 数据库 → ClickHouse JDBC JAR」填写驱动的绝对路径，SLF4J 文件可放在同目录或本机 Maven 仓库。留空时，应用从 `~/.m2/settings.xml` 的 `localRepository` 或默认的 `~/.m2/repository` 查找全部三个文件。应用在连接前校验 JAR 的 SHA-256。缺少文件、文件不匹配或没有 Java 时，ClickHouse 连接测试、表结构浏览和查询会提示驱动不可用。
+
+也可用 Maven 将官方文件下载到本机仓库：
+
+```sh
+mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:0.9.8:jar:all
+mvn dependency:get -Dtransitive=false -Dartifact=org.slf4j:slf4j-api:2.0.17
+mvn dependency:get -Dtransitive=false -Dartifact=org.slf4j:slf4j-nop:2.0.17
+```
 
 - 填写 ClickHouse HTTP(S) 端口，默认 8123，HTTPS 常用 8443。TLS 证书由 Java 信任库校验，连接仅支持 `off` 或 `verify`。
 - 支持连接测试、浏览所填数据库的表和列、查看主键表达式。ClickHouse 主键不保证唯一。
@@ -24,7 +34,7 @@
 | `postgresql` | PostgreSQL | pg 8.23.1 + pg-cursor 2.22.1 | MIT | 0.8 MB、15 个包 / 约 0.2 MB | PostgreSQL |
 | `opengauss` | openGauss / GaussDB | gaussdb-node 0.2.2 + gaussdb-cursor 0.2.2（华为云 HuaweiCloudDeveloper 维护的 pg 分支） | MIT | 0.8 MB、15 个包 / 约 0.2 MB | PostgreSQL |
 | `sqlserver` | SQL Server | tedious 20.3.8 | MIT | 70 MB、70 个包（大部分是 Azure 认证用的 `@azure/identity`、`@azure/msal-*`）/ 约 3.1 MB | T-SQL |
-| `clickhouse` | ClickHouse | ClickHouse JDBC 0.9.8 + SLF4J 2.0.17 | Apache-2.0 / MIT | 约 12 MB（桌面资源） | ClickHouse |
+| `clickhouse` | ClickHouse | ClickHouse JDBC 0.9.8 + SLF4J 2.0.17 | Apache-2.0 / MIT | JAR 由用户提供，安装包仅含桥接类 | ClickHouse |
 
 后端由 electron-vite 打成一个文件（`out/main/server.js`），安装包里没有 `node_modules`：上表「打进后端包」是实际增加的体积，`server.js` 从约 3.6 MB 增到 7.1 MB。
 

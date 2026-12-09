@@ -34,6 +34,7 @@ export const updateSettingsOp = defineOperationContract({
   assistantOmit: [
     'assistant.alwaysAllow',
     'opencode.binaryPath',
+    'databases.clickhouseJdbcJar',
     'ai.bashPolicy',
     'ai.defaultModel',
     'ai.defaultEffort',

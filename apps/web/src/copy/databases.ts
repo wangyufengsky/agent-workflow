@@ -26,7 +26,7 @@ export const DATABASES_COPY = {
       '只支持 SQL Server 账号登录。SQL Server 没有只读事务：查询在不提交的事务中执行，并拒绝任何会写入的关键字；建议使用只有读取权限的账号（如 db_datareader）。浏览表结构时显示默认 schema（通常是 dbo）中的表。',
     goldendb: '按 MySQL 协议连接，端口填计算节点（DBProxy）的端口。',
     clickhouse:
-      '使用 JDBC 0.9.8，需要 Java。请填写 HTTP(S) 端口（常见为 8123 / 8443），使用只读账号。启用 TLS 时使用 Java 信任库校验证书。',
+      '需要本机安装 Java 和 JDBC 0.9.8。驱动可在「设置 → 数据库」指定，留空时查找本机 Maven 仓库。请使用 HTTP(S) 端口（常见为 8123 / 8443）和只读账号。',
   } satisfies Record<DbType, string>,
   name: '名称',
   nameHint: 'AI 按这个名称使用连接',

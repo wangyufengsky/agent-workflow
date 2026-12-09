@@ -76,6 +76,11 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: node scripts/prepare-clickhouse-jdbc.mjs
+      - name: 准备测试用 Maven 仓库
+        run: |
+          for artifact in com.clickhouse:clickhouse-jdbc:0.9.8:jar:all org.slf4j:slf4j-api:2.0.17 org.slf4j:slf4j-nop:2.0.17; do
+            mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get -Dtransitive=false "-Dartifact=$artifact"
+          done
       - run: pnpm test:int clickhouse.int.test.ts
         env:
           AW_TEST_CLICKHOUSE_PORT: ${{ job.services.clickhouse.ports[8123] }}

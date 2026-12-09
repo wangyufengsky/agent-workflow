@@ -406,6 +406,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `delivery.defaultStrategy` | `squash`（可选 `squash` / `merge` / `rebase`；PR 有单独按钮） | 专业 |
 | `delivery.deleteBranchAfterMerge` | `true` | 专业 |
 | `opencode.binaryPath` | `null`（从 PATH 与 `~/.opencode/bin` 查找；助手不能修改，D65） | 专业 |
+| `databases.clickhouseJdbcJar` | `null`（从本机 Maven 仓库查找；可指定 JAR 绝对路径，助手不能修改） | 专业 |
 | `network.offline` | `false`（离线环境，D168：opencode 不访问公网、隐藏自带的 Zen / Go provider、知识问答不能网络搜索；opencode 下一次启动时生效。打开时各处不显示费用、只显示 tokens，立即生效，D181） | 简单 |
 | `assistant.alwaysAllow` | `[]`（操作 id 列表；只有 write 级生效，critical 即使在列表中也每次确认；助手自己不能修改，D65；v1.1） | 专业（38 C5） |
 | `companion.appearance` | `orb`（`CompanionAppearance`：`orb` / `whale`，默认极光光球；32 §3） | 简单 |
@@ -579,6 +580,7 @@ class AppError extends Error {
 | `DB_CONNECTION_NOT_FOUND` | 404 | 不存在，或（MCP 工具）不是任务项目关联的连接 |
 | `DB_CONNECTION_ALREADY_EXISTS` | 409 | 连接名称已被使用（MCP 工具按名称找连接） |
 | `DB_CONNECTION_FAILED` | 502 | `details.driverMessage` |
+| `DB_CLICKHOUSE_DRIVER_UNAVAILABLE` | 503 | 本机的 Java、桥接类或匹配的 ClickHouse JDBC 依赖不可用 |
 | `DB_QUERY_REJECTED` | 400 | 非只读语句（按连接类型的方言检查，24 §4） |
 | `DB_QUERY_TIMEOUT` | 504 | |
 | `DB_QUERY_FAILED` | 400 | SQL 错误；`details.driverMessage` |

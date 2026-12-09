@@ -50,6 +50,7 @@ export const dbDescribeTool = (tasks: TasksService, knowledge: KnowledgeService,
       [ErrorCode.DbConnectionNotFound]: UNKNOWN_CONNECTION_HINT,
       [ErrorCode.ValidationFailed]: 'Call db_describe without table to list the tables, then pick one.',
       [ErrorCode.DbConnectionFailed]: 'The database cannot be reached; continue without it and say so in your result.',
+      [ErrorCode.DbClickhouseDriverUnavailable]: 'Ask the user to configure the local ClickHouse JDBC driver.',
       [ErrorCode.CredentialLocked]: LOCKED_HINT,
     },
     handler: ({ connection, table }, { attempt }) => {
@@ -75,6 +76,7 @@ export const dbQueryTool = (tasks: TasksService, knowledge: KnowledgeService) =>
       [ErrorCode.DbQueryTimeout]: 'Narrow the query (WHERE, LIMIT, indexed columns) and try again.',
       [ErrorCode.DbQueryFailed]: 'Fix the SQL using details.driverMessage; db_describe shows the table structure.',
       [ErrorCode.DbConnectionFailed]: 'The database cannot be reached; continue without it and say so in your result.',
+      [ErrorCode.DbClickhouseDriverUnavailable]: 'Ask the user to configure the local ClickHouse JDBC driver.',
       [ErrorCode.CredentialLocked]: LOCKED_HINT,
     },
     handler: (input, { attempt }) =>
