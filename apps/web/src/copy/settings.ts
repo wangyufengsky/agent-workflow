@@ -3,6 +3,10 @@ import { HostingProvider } from '@aw/shared';
 export const SETTINGS_COPY = {
   title: '设置',
   about: '关于',
+  databaseDrivers: '数据库',
+  clickhouseJdbcJar: 'ClickHouse JDBC JAR',
+  clickhouseJdbcJarHint:
+    '填写 clickhouse-jdbc-0.9.8-all.jar 的绝对路径。留空时自动检查本机 Maven 仓库。SLF4J 依赖可放在同一目录或 Maven 仓库。',
   version: '版本',
   opencodeVersion: '支持的 opencode',
   opencodeVersions: (range: string, tested: string) => `${range}（按 ${tested} 测试）`,

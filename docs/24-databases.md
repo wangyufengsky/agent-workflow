@@ -1,12 +1,31 @@
 # 24 · 更多数据库（v1.2）
 
-项目数据库在 MySQL 之外支持 PostgreSQL、openGauss / GaussDB、SQL Server 与 GoldenDB（[04 §5.2](04-project-plan.md#52-v12原-v12-与-v13-合并) 第 4 项）。连接管理、表结构浏览、AI 的只读查询工具（12 §6.9–6.11）与应用助手的 `databases.query` 对五种类型行为一致，全部只读（D07）。
+项目数据库支持 MySQL、PostgreSQL、openGauss / GaussDB、SQL Server、GoldenDB 与 ClickHouse。各类型均支持连接管理、表结构浏览、AI 的只读查询工具（12 §6.9–6.11）和应用助手的 `databases.query`（D07）。
 
 决策：D97（驱动选择）、D98（SQL Server 的只读方式）、D99（表结构范围与值的表示），均按保守方案实现，用户 2026-10-22 确认。任务拆分见 [05 · v1.2 更多数据库](05-dev-plan.md#v12--更多数据库)。
 
+## ClickHouse
+
+在「数据库 → 添加连接」选择 ClickHouse。用户需准备 Java 8 或更新版本、`clickhouse-jdbc-0.9.8-all.jar`、`slf4j-api-2.0.17.jar` 和 `slf4j-nop-2.0.17.jar`。Java 通过 `JAVA_HOME` 或 `PATH` 定位。桌面安装包只包含应用的 Java 桥接类，JAR 由用户提供。源码运行前可用 JDK 8 或更新版本执行 `node scripts/prepare-clickhouse-jdbc.mjs` 编译桥接类。
+
+在专业模式的「设置 → 数据库 → ClickHouse JDBC JAR」填写驱动的绝对路径，SLF4J 文件可放在同目录或本机 Maven 仓库。留空时，应用从 `~/.m2/settings.xml` 的 `localRepository` 或默认的 `~/.m2/repository` 查找全部三个文件。应用在连接前校验 JAR 的 SHA-256。缺少文件、文件不匹配或没有 Java 时，ClickHouse 连接测试、表结构浏览和查询会提示驱动不可用。
+
+也可用 Maven 将官方文件下载到本机仓库：
+
+```sh
+mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:0.9.8:jar:all
+mvn dependency:get -Dtransitive=false -Dartifact=org.slf4j:slf4j-api:2.0.17
+mvn dependency:get -Dtransitive=false -Dartifact=org.slf4j:slf4j-nop:2.0.17
+```
+
+- 填写 ClickHouse HTTP(S) 端口，默认 8123，HTTPS 常用 8443。TLS 证书由 Java 信任库校验，连接仅支持 `off` 或 `verify`。
+- 支持连接测试、浏览所填数据库的表和列、查看主键表达式。ClickHouse 主键不保证唯一。
+- 允许单条 `SELECT`、`SHOW`、`DESCRIBE`、`DESC` 或 `EXPLAIN`，拒绝 `INTO` 和 SQL 内的 `SETTINGS`。JDBC 请求发送 `readonly=1`，达到行数上限时关闭连接。应用限制套接字等待时间和桥接进程总运行时间。可在服务器的只读账号配置档中设置 `max_execution_time`，并仅授予业务数据和所需元数据权限。
+- 大整数、定点数、日期时间和复杂值按 JDBC 文本返回，以保留数值精度。密码经子进程标准输入传递。
+
 ## 1. 类型与驱动
 
-`DbType`（08 §1）五个值，每个类型一个 `DbDriver`（03 §4.2 扩展点），由 `modules/databases/index.ts` 的 `DB_DRIVERS` 按类型组装；service 按连接的类型取驱动，按类型的 SQL 方言做语句检查（§4）。
+`DbType`（08 §1）包含六个值，对应的 `DbDriver`（03 §4.2 扩展点）由 `modules/databases/index.ts` 的 `DB_DRIVERS` 注册。service 按连接类型取驱动，并按 SQL 方言做语句检查（§4）。
 
 | `DbType` | 界面名称 | 驱动 | 许可 | 体积（安装 / 打进后端包） | SQL 方言 |
 | --- | --- | --- | --- | --- | --- |
@@ -15,6 +34,7 @@
 | `postgresql` | PostgreSQL | pg 8.23.1 + pg-cursor 2.22.1 | MIT | 0.8 MB、15 个包 / 约 0.2 MB | PostgreSQL |
 | `opengauss` | openGauss / GaussDB | gaussdb-node 0.2.2 + gaussdb-cursor 0.2.2（华为云 HuaweiCloudDeveloper 维护的 pg 分支） | MIT | 0.8 MB、15 个包 / 约 0.2 MB | PostgreSQL |
 | `sqlserver` | SQL Server | tedious 20.3.8 | MIT | 70 MB、70 个包（大部分是 Azure 认证用的 `@azure/identity`、`@azure/msal-*`）/ 约 3.1 MB | T-SQL |
+| `clickhouse` | ClickHouse | ClickHouse JDBC 0.9.8 + SLF4J 2.0.17 | Apache-2.0 / MIT | JAR 由用户提供，安装包仅含桥接类 | ClickHouse |
 
 后端由 electron-vite 打成一个文件（`out/main/server.js`），安装包里没有 `node_modules`：上表「打进后端包」是实际增加的体积，`server.js` 从约 3.6 MB 增到 7.1 MB。
 
@@ -44,7 +64,7 @@
 | `verify` 加密并校验证书 | `ssl: {}` | `ssl: {}` | `encrypt: true` |
 | `no_verify` 加密但不校验证书 | `ssl: { rejectUnauthorized: false }` | `ssl: { rejectUnauthorized: false }` | `encrypt: true, trustServerCertificate: true` |
 
-`verify` 校验证书链与主机名，信任的是后端的默认 CA：内置根证书、`NODE_EXTRA_CA_CERTS`、系统证书库与设置 `network.extraCaCerts`（D164），企业 CA 签发、主机名正确的数据库证书这样就能校验。数据库自己生成的自签名证书（MySQL 默认证书没有主机名，PostgreSQL 镜像的 snakeoil、SQL Server 自动生成的证书）只能用 `no_verify`：传输加密，但不确认对方身份，界面写明可能被中间人冒充。不支持给单个连接附 CA 或只校验证书链、不校验主机名。
+上表中的驱动使用后端的默认 CA 校验证书链与主机名，包括内置根证书、`NODE_EXTRA_CA_CERTS`、系统证书库与设置 `network.extraCaCerts`（D164）。企业 CA 签发、主机名正确的数据库证书这样就能校验。数据库自己生成的自签名证书（MySQL 默认证书没有主机名，PostgreSQL 镜像的 snakeoil、SQL Server 自动生成的证书）只能用 `no_verify`：传输加密，但不确认对方身份，界面写明可能被中间人冒充。不支持给单个连接附 CA 或只校验证书链、不校验主机名。
 
 **不支持**：SQL Server 的 Windows / Azure AD 登录与命名实例（需 SQL Browser，请填端口）；PostgreSQL 的 Unix socket；按连接指定 schema（D99）。
 

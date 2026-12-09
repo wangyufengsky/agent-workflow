@@ -17,7 +17,7 @@ import { createFakeOpencode } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
-import { DB_DRIVERS, type DbDriver } from '../databases/index.ts';
+import { createDbDrivers, type DbDriver } from '../databases/index.ts';
 
 it('persists evidence and reuses the same restricted native session after restart, while confining DB access to the linked subject', async () => {
   const source = new DatabaseSync(':memory:');
@@ -39,7 +39,11 @@ it('persists evidence and reuses the same restricted native session after restar
     },
   };
   const fake = createFakeOpencode();
-  const options = { cipher: testCipher, fake, dbDrivers: { ...DB_DRIVERS, [DbType.Postgresql]: driver } };
+  const options = {
+    cipher: testCipher,
+    fake,
+    dbDrivers: { ...createDbDrivers(() => null, process.env), [DbType.Postgresql]: driver },
+  };
   let app = await createTestApp(options);
   const messages: Array<{ sessionId: string; directory: string; text: string }> = [];
   const responses = [

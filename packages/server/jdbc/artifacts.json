@@ -1,0 +1,19 @@
+{
+  "driver": {
+    "path": "com/clickhouse/clickhouse-jdbc/0.9.8/clickhouse-jdbc-0.9.8-all.jar",
+    "size": 12250391,
+    "sha256": "9dbe9fd70388b67429be7942f53b7984a4b71fd0f2f727f17339f20e27ecf564"
+  },
+  "dependencies": [
+    {
+      "path": "org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar",
+      "size": 69908,
+      "sha256": "7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832"
+    },
+    {
+      "path": "org/slf4j/slf4j-nop/2.0.17/slf4j-nop-2.0.17.jar",
+      "size": 4982,
+      "sha256": "3716f83649ec66161a2edefd4f49df34d1dd1c51cdcf941996c6987260f0a829"
+    }
+  ]
+}

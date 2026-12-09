@@ -114,7 +114,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `StorageKind` | `database` · `logs` · `transcripts` · `worktrees` · `assistant` · `attachments` · `other`（37 §2） |
 | `StorageCleanTarget` | `logs` · `transcripts`（37 §3） |
 | `Platform` | `darwin` · `win32` · `linux`（运行应用的操作系统，17 §1） |
-| `DbType` | `mysql` · `postgresql` · `opengauss`（openGauss / GaussDB）· `sqlserver` · `goldendb`（MySQL 协议）（v1.2，24 §1） |
+| `DbType` | `mysql` · `postgresql` · `opengauss`（openGauss / GaussDB）· `sqlserver` · `goldendb`（MySQL 协议）· `clickhouse`（24） |
 | `DbTlsMode` | `off`（不加密）· `verify`（加密并校验证书链与主机名，信任列表同 D164）· `no_verify`（加密但不校验证书）（D166，24 §2） |
 | `CredentialKind` | `git_token` · `db_password` · `startup_environment` · `opencode_header` |
 | `CredentialSeal` | `system` · `master_password` · `discarded` | 凭据由什么加密（D167）：系统密钥服务、主密码；`discarded` 为主密码重置后已清除、需要重新填写 |
@@ -266,8 +266,8 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `INITIATIVE_KEY_PREFIX` | `I-` | 需求计划编号 `I-<seq>` |
 | `INITIATIVE_TEMPLATE_PLACEHOLDER` | `{{requirement}}` | 组合模板工作包需求中唯一的占位符，替换为用户写的需求（`renderTemplateRequirement`，34 §15.2） |
 | `INITIATIVE_BACKGROUND_NAME` | `需求计划背景.md` | 每个工作包的任务开始时生成的背景附件名（34 §7） |
-| `DB_DEFAULT_PORT` | `mysql` 3306 · `postgresql` 5432 · `opengauss` 5432 · `sqlserver` 1433 · `goldendb` 3306 | 连接表单按类型预填的端口（24 §2） |
-| `DB_READ_ONLY_STATEMENTS` | `mysql` / `goldendb`：SELECT SHOW DESCRIBE DESC EXPLAIN · `postgresql` / `opengauss`：SELECT SHOW EXPLAIN · `sqlserver`：SELECT | `db_query` 按连接类型允许的首关键字（24 §4）；语句检查、MCP 工具说明与界面文案都从它生成（`readOnlyStatementGroups`） |
+| `DB_DEFAULT_PORT` | `mysql` 3306 · `postgresql` 5432 · `opengauss` 5432 · `sqlserver` 1433 · `goldendb` 3306 · `clickhouse` 8123 | 连接表单按类型预填的端口（24 §2） |
+| `DB_READ_ONLY_STATEMENTS` | `mysql` / `goldendb` / `clickhouse`：SELECT SHOW DESCRIBE DESC EXPLAIN · `postgresql` / `opengauss`：SELECT SHOW EXPLAIN · `sqlserver`：SELECT | `db_query` 按连接类型允许的首关键字（24 §4）；语句检查、MCP 工具说明与界面文案都从它生成（`readOnlyStatementGroups`） |
 | `BRANCH_PREFIX` | `aw/` | 分支名 `aw/<taskKey>-<slug>` |
 | `BRANCH_SLUG_MAX` | `40` | slug 由标题转写，只保留 `[a-z0-9-]`（`toSlug`，`shared/naming.ts`） |
 | `PROJECT_SLUG_MAX` | `40` | 项目 slug（worktree 目录名）由名称转写；无 ASCII 字符时为 `project`，重名追加 `-2`、`-3` |
@@ -406,6 +406,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `delivery.defaultStrategy` | `squash`（可选 `squash` / `merge` / `rebase`；PR 有单独按钮） | 专业 |
 | `delivery.deleteBranchAfterMerge` | `true` | 专业 |
 | `opencode.binaryPath` | `null`（从 PATH 与 `~/.opencode/bin` 查找；助手不能修改，D65） | 专业 |
+| `databases.clickhouseJdbcJar` | `null`（从本机 Maven 仓库查找；可指定 JAR 绝对路径，助手不能修改） | 专业 |
 | `network.offline` | `false`（离线环境，D168：opencode 不访问公网、隐藏自带的 Zen / Go provider、知识问答不能网络搜索；opencode 下一次启动时生效。打开时各处不显示费用、只显示 tokens，立即生效，D181） | 简单 |
 | `assistant.alwaysAllow` | `[]`（操作 id 列表；只有 write 级生效，critical 即使在列表中也每次确认；助手自己不能修改，D65；v1.1） | 专业（38 C5） |
 | `companion.appearance` | `orb`（`CompanionAppearance`：`orb` / `whale`，默认极光光球；32 §3） | 简单 |
@@ -579,6 +580,7 @@ class AppError extends Error {
 | `DB_CONNECTION_NOT_FOUND` | 404 | 不存在，或（MCP 工具）不是任务项目关联的连接 |
 | `DB_CONNECTION_ALREADY_EXISTS` | 409 | 连接名称已被使用（MCP 工具按名称找连接） |
 | `DB_CONNECTION_FAILED` | 502 | `details.driverMessage` |
+| `DB_CLICKHOUSE_DRIVER_UNAVAILABLE` | 503 | 本机的 Java、桥接类或匹配的 ClickHouse JDBC 依赖不可用 |
 | `DB_QUERY_REJECTED` | 400 | 非只读语句（按连接类型的方言检查，24 §4） |
 | `DB_QUERY_TIMEOUT` | 504 | |
 | `DB_QUERY_FAILED` | 400 | SQL 错误；`details.driverMessage` |

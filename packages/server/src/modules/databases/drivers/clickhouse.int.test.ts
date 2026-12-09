@@ -1,0 +1,191 @@
+import { once } from 'node:events';
+import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import {
+  createDbConnectionOp,
+  DbTlsMode,
+  DbType,
+  dbSchemaOp,
+  ErrorCode,
+  listDbConnectionsOp,
+  queryDbOp,
+  testDbConnectionOp,
+  updateDbConnectionOp,
+  updateSettingsOp,
+} from '@aw/shared';
+import { expect, it } from 'vitest';
+import artifacts from '../../../../jdbc/artifacts.json' with { type: 'json' };
+import { createTestApp } from '../../../../test/helpers/app.ts';
+import { testCipher } from '../../../../test/helpers/cipher.ts';
+import { createClickhouseDriver } from './clickhouse.ts';
+import { clickhouseJdbcJars } from './clickhouse-jdbc.ts';
+
+const clickhousePort = process.env.AW_TEST_CLICKHOUSE_PORT;
+const hasJdbcFixtures = clickhousePort !== undefined || process.env.AW_TEST_CLICKHOUSE_JDBC === '1';
+const clickhouseDriver = createClickhouseDriver(() => null, process.env);
+const target = {
+  host: '127.0.0.1',
+  database: 'default',
+  username: 'tester',
+  password: 'fixture',
+  tlsMode: DbTlsMode.Off,
+};
+
+function binaryString(value: string): Buffer {
+  const bytes = Buffer.from(value);
+  return Buffer.concat([Buffer.from([bytes.length]), bytes]);
+}
+
+it.runIf(hasJdbcFixtures)('从本机 Maven 仓库加载 JDBC，读满后立即关闭流并保留截断结果', async () => {
+  const requests: Array<{ readonly: string | null; timeout: string | null; database: string | string[] | undefined }> =
+    [];
+  const disconnected = Promise.withResolvers<void>();
+  const server = createServer((request, response) => {
+    const params = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams;
+    requests.push({
+      readonly: params.get('readonly'),
+      timeout: params.get('max_execution_time'),
+      database: request.headers['x-clickhouse-database'],
+    });
+    const rows = Buffer.concat([
+      Buffer.from([1]),
+      binaryString('label'),
+      binaryString('String'),
+      ...Array.from({ length: 128 }, () => binaryString('测试')),
+    ]);
+    response.once('close', disconnected.resolve);
+    response.writeHead(200, {
+      'x-clickhouse-format': 'RowBinaryWithNamesAndTypes',
+      'x-clickhouse-timezone': 'UTC',
+      'content-length': rows.byteLength + binaryString('额外行').byteLength,
+    });
+    // 服务端保留未发送的尾部，直到客户端关闭连接。
+    response.write(rows);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing test HTTP address');
+    const result = await clickhouseDriver.readOnlyQuery({ ...target, port: address.port }, "SELECT '测试' AS label", {
+      maxRows: 1,
+      timeoutMs: 3000,
+    });
+    expect(result).toEqual({ columns: ['label'], rows: [['测试']], truncated: true });
+    expect(requests).toEqual([{ readonly: '1', timeout: null, database: 'default' }]);
+    await disconnected.promise;
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    await once(server, 'close');
+  }
+});
+
+it.runIf(clickhousePort !== undefined)('ClickHouse 只读账号可读取版本、表结构和截断查询结果', async () => {
+  const port = Number(clickhousePort);
+  const url = `http://${target.host}:${port}`;
+  for (const sql of [
+    'CREATE TABLE aw_items (id Int32) ENGINE = MergeTree ORDER BY id',
+    'INSERT INTO aw_items VALUES (1), (2), (3)',
+    "CREATE USER aw_reader IDENTIFIED BY 'aw-reader-fixture' SETTINGS readonly = 1, max_execution_time = 5",
+    'GRANT SELECT ON default.aw_items TO aw_reader',
+    'GRANT SELECT ON system.tables TO aw_reader',
+    'GRANT SELECT ON system.columns TO aw_reader',
+  ]) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'x-clickhouse-user': target.username, 'x-clickhouse-key': target.password },
+      body: sql,
+    });
+    expect(response.status, await response.text()).toBe(200);
+  }
+  const reader = { ...target, port, username: 'aw_reader', password: 'aw-reader-fixture' };
+  expect(await clickhouseDriver.serverVersion(reader)).toMatch(/^\d+\.\d+\.\d+/);
+  expect(await clickhouseDriver.tables(reader)).toContainEqual({ name: 'aw_items', rows: 3 });
+  expect(await clickhouseDriver.columns(reader, 'aw_items')).toEqual([
+    { table: 'aw_items', name: 'id', type: 'Int32', nullable: false, key: 'PRI' },
+  ]);
+  expect(await clickhouseDriver.indexes(reader, 'aw_items')).toEqual([
+    { name: 'PRIMARY', columns: ['id'], unique: false },
+  ]);
+  await expect(
+    clickhouseDriver.readOnlyQuery(reader, 'SELECT id FROM aw_items ORDER BY id', { maxRows: 2, timeoutMs: 3000 }),
+  ).resolves.toEqual({ columns: ['id'], rows: [[1], [2]], truncated: true });
+});
+
+const driverUnavailable = { error: { code: ErrorCode.DbClickhouseDriverUnavailable } };
+
+it('没有本地 JDBC 时阻止测试连接、表结构和查询', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'aw-clickhouse-no-driver-'));
+  const t = await createTestApp({ cipher: testCipher, env: { ...process.env, HOME: home, USERPROFILE: home } });
+  try {
+    const { body } = await t.call(createDbConnectionOp, { ...target, type: DbType.Clickhouse, name: 'ch', port: 8123 });
+    expect((await t.call(testDbConnectionOp, { id: body.id })).body).toMatchObject(driverUnavailable);
+    expect((await t.call(dbSchemaOp, { id: body.id })).body).toMatchObject(driverUnavailable);
+    expect((await t.call(queryDbOp, { id: body.id, sql: 'SELECT 1' })).body).toMatchObject(driverUnavailable);
+  } finally {
+    await t.close();
+  }
+});
+
+it.runIf(hasJdbcFixtures)('指定本机 JDBC JAR 后无需重启即可使用，清空设置后查找 Maven 仓库', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'aw-clickhouse-'));
+  const localRepo = join(home, 'local repo');
+  const [driver, ...dependencies] = await clickhouseJdbcJars(null, process.env);
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  const t = await createTestApp({ cipher: testCipher, env });
+  const port = Number(clickhousePort) || 8123;
+  try {
+    const { body } = await t.call(createDbConnectionOp, { ...target, type: DbType.Clickhouse, name: 'ch', port });
+    await mkdir(join(home, '.m2'));
+    await writeFile(
+      join(home, '.m2', 'settings.xml'),
+      `<settings><localRepository>\${user.home}/local repo</localRepository></settings>`,
+    );
+    const localDriver = join(localRepo, artifacts.driver.path);
+    await mkdir(dirname(localDriver), { recursive: true });
+    await copyFile(driver, localDriver);
+    const localDependencies = artifacts.dependencies.map((artifact) => join(localRepo, artifact.path));
+    for (const source of dependencies) {
+      const destination = localDependencies.find((file) => basename(file) === basename(source));
+      if (destination === undefined) throw new Error(`Unexpected test dependency ${source}`);
+      await mkdir(dirname(destination), { recursive: true });
+      await copyFile(source, destination);
+    }
+    expect(await clickhouseJdbcJars(null, env)).toEqual([localDriver, ...localDependencies]);
+
+    const custom = join(home, 'external driver.jar');
+    await copyFile(driver, custom);
+    await t.call(updateSettingsOp, { 'databases.clickhouseJdbcJar': custom });
+    expect(await clickhouseJdbcJars(custom, env)).toEqual([custom, ...localDependencies]);
+    if (clickhousePort !== undefined) expect((await t.call(testDbConnectionOp, { id: body.id })).body.ok).toBe(true);
+    await writeFile(custom, 'wrong driver');
+    expect((await t.call(testDbConnectionOp, { id: body.id })).body).toMatchObject(driverUnavailable);
+    await t.call(updateSettingsOp, { 'databases.clickhouseJdbcJar': null });
+    if (clickhousePort !== undefined) expect((await t.call(testDbConnectionOp, { id: body.id })).body.ok).toBe(true);
+  } finally {
+    await t.close();
+  }
+});
+
+it('创建和部分更新连接时拒绝 ClickHouse 的免校验 TLS', async () => {
+  const t = await createTestApp({ cipher: testCipher });
+  const input = { ...target, name: 'db', port: 8123, type: DbType.Clickhouse, tlsMode: DbTlsMode.NoVerify };
+  const error = { error: { code: ErrorCode.ValidationFailed } };
+  try {
+    expect((await t.call(createDbConnectionOp, input)).body).toMatchObject(error);
+    const mysql = await t.call(createDbConnectionOp, { ...input, type: DbType.Mysql });
+    const clickhouse = await t.call(createDbConnectionOp, { ...input, name: 'ch', tlsMode: DbTlsMode.Verify });
+    expect((await t.call(updateDbConnectionOp, { id: mysql.body.id, type: DbType.Clickhouse })).body).toMatchObject(
+      error,
+    );
+    expect(
+      (await t.call(updateDbConnectionOp, { id: clickhouse.body.id, tlsMode: DbTlsMode.NoVerify })).body,
+    ).toMatchObject(error);
+    expect((await t.call(listDbConnectionsOp, {})).body.items).toEqual([mysql.body, clickhouse.body]);
+  } finally {
+    await t.close();
+  }
+});

@@ -7,6 +7,7 @@ import {
   dbListConnectionsOutputSchema,
   dbQueryInputSchema,
   dbQueryOutputSchema,
+  dbTypeSchema,
   ErrorCode,
   isDesignAttemptKind,
   McpToolName,
@@ -27,8 +28,7 @@ const LOCKED_HINT =
 export const dbListConnectionsTool = (tasks: TasksService, knowledge: KnowledgeService, designs: DesignSubmissions) =>
   defineMcpTool({
     name: McpToolName.DbListConnections,
-    description:
-      'List the databases of the project that you may query read-only, with their type (mysql, goldendb, postgresql, opengauss, sqlserver): write SQL in that dialect.',
+    description: `List the databases of the project that you may query read-only, with their type (${dbTypeSchema.options.join(', ')}): write SQL in that dialect.`,
     allowedKinds: METADATA_KINDS,
     input: dbListConnectionsInputSchema,
     output: dbListConnectionsOutputSchema,
@@ -50,6 +50,7 @@ export const dbDescribeTool = (tasks: TasksService, knowledge: KnowledgeService,
       [ErrorCode.DbConnectionNotFound]: UNKNOWN_CONNECTION_HINT,
       [ErrorCode.ValidationFailed]: 'Call db_describe without table to list the tables, then pick one.',
       [ErrorCode.DbConnectionFailed]: 'The database cannot be reached; continue without it and say so in your result.',
+      [ErrorCode.DbClickhouseDriverUnavailable]: 'Ask the user to configure the local ClickHouse JDBC driver.',
       [ErrorCode.CredentialLocked]: LOCKED_HINT,
     },
     handler: ({ connection, table }, { attempt }) => {
@@ -75,6 +76,7 @@ export const dbQueryTool = (tasks: TasksService, knowledge: KnowledgeService) =>
       [ErrorCode.DbQueryTimeout]: 'Narrow the query (WHERE, LIMIT, indexed columns) and try again.',
       [ErrorCode.DbQueryFailed]: 'Fix the SQL using details.driverMessage; db_describe shows the table structure.',
       [ErrorCode.DbConnectionFailed]: 'The database cannot be reached; continue without it and say so in your result.',
+      [ErrorCode.DbClickhouseDriverUnavailable]: 'Ask the user to configure the local ClickHouse JDBC driver.',
       [ErrorCode.CredentialLocked]: LOCKED_HINT,
     },
     handler: (input, { attempt }) =>

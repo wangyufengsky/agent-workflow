@@ -9,6 +9,10 @@ files:
   - package.json
   - build/icon.png
 extraResources:
+  - from: ../../packages/server/jdbc/build
+    to: clickhouse-bridge
+    filter:
+      - ClickHouseBridge.class
   # Built by `pnpm build:plugin` (M2-03).
   - from: ../../packages/opencode-plugin/dist
     to: opencode-plugin

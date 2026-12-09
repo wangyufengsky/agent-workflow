@@ -136,6 +136,22 @@ export function SettingsPage() {
         <CompanionSettings settings={settings} set={set} isPro={isPro} />
         {isPro && <WebsiteSettings settings={settings} set={set} />}
         <NetworkSettings settings={settings} set={set} isPro={isPro} />
+        {isPro && (
+          <Panel title={C.databaseDrivers}>
+            <div className="field">
+              <label className="label" htmlFor="clickhouse-jdbc-jar">
+                {C.clickhouseJdbcJar}
+              </label>
+              <TextSetting
+                key={settings['databases.clickhouseJdbcJar']}
+                id="clickhouse-jdbc-jar"
+                value={settings['databases.clickhouseJdbcJar']}
+                onCommit={(jar) => set({ 'databases.clickhouseJdbcJar': jar })}
+              />
+              <p className="hint">{C.clickhouseJdbcJarHint}</p>
+            </div>
+          </Panel>
+        )}
         {isPro && <ProSettings settings={settings} set={set} />}
         {isPro && <HostingAccountsSettings />}
         {update.isError && <ErrorState error={update.error} />}

@@ -13,6 +13,7 @@ import {
   AppError,
   AttemptKind,
   DB_QUERY_TIMEOUT_MS,
+  type DbType,
   ErrorCode,
   getAssistantContextOp,
   getAttemptContextOp,
@@ -63,7 +64,7 @@ import {
   unavailableCipher,
 } from './modules/credentials/index.ts';
 import { createDatabaseInvestigations, type DatabaseInvestigations } from './modules/database-investigations/index.ts';
-import { createDatabasesModule, DB_DRIVERS, type DbDriver } from './modules/databases/index.ts';
+import { createDatabasesModule, createDbDrivers, type DbDriver } from './modules/databases/index.ts';
 import { createDebugModule } from './modules/debug/index.ts';
 import { createDecksModule, type DecksService } from './modules/decks/index.ts';
 import { createDeliveryModule } from './modules/delivery/index.ts';
@@ -160,7 +161,7 @@ export type AppDeps = {
   hosting?: HostingEndpoints;
   /** Time limit of the AI's database queries; tests shorten `DB_QUERY_TIMEOUT_MS`. */
   dbQueryTimeoutMs?: number;
-  dbDrivers?: Readonly<Record<keyof typeof DB_DRIVERS, DbDriver>>;
+  dbDrivers?: Readonly<Record<DbType, DbDriver>>;
   /** IANA time zone the assistant tells the time in and insights count days in; the system's by default. */
   timeZone?: string;
   /** Where browser tabs live (29 §5.2): Electron main, or a Chromium in development and tests; none otherwise. */
@@ -363,7 +364,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     clock,
     log,
     credentials: credentials.service,
-    drivers: deps.dbDrivers ?? DB_DRIVERS,
+    drivers: deps.dbDrivers ?? createDbDrivers(() => settings.service.get('databases.clickhouseJdbcJar'), env),
     queryTimeoutMs: deps.dbQueryTimeoutMs ?? DB_QUERY_TIMEOUT_MS,
   });
   const hostingEndpoints = deps.hosting ?? PUBLIC_HOSTING;

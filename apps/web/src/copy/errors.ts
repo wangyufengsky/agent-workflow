@@ -112,6 +112,8 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.DbConnectionNotFound]: '这个数据库连接不存在。',
   [ErrorCode.DbConnectionAlreadyExists]: '已有同名的数据库连接，换一个名称再试。',
   [ErrorCode.DbConnectionFailed]: '连不上数据库，检查地址、端口、用户名和密码。',
+  [ErrorCode.DbClickhouseDriverUnavailable]:
+    'ClickHouse 驱动不可用。请准备 Java 8 或更新版本和 JDBC 依赖，或在「设置 → 数据库」指定驱动 JAR。',
   [ErrorCode.DbQueryRejected]: '只允许只读查询，这条语句被拒绝了。',
   [ErrorCode.DbQueryTimeout]: '查询超过了时限。',
   [ErrorCode.DbQueryFailed]: '查询执行失败，SQL 可能有误。',

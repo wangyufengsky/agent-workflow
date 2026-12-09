@@ -53,6 +53,10 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### ClickHouse 数据源（v1.8.7）
+
+「数据库 → 添加连接」新增 ClickHouse 类型。填写 HTTP(S) 端口（常见 8123 / 8443），支持连接测试、浏览表和列；查询仅允许单条只读语句并限制行数与时间。运行需要 Java 8 或更新版本及用户准备的 JDBC 0.9.8 依赖。可在「设置 → 数据库」指定 JAR，留空时查找本机 Maven 仓库。参见 [ClickHouse 驱动配置](docs/24-databases.md#clickhouse)。
+
 ### 工作流权限与桌面稳定性（v1.8.6）
 
 任务选择「完全访问」后，规划、执行和评审沿用同一权限设置。桌面退出时会回收应用启动的 OpenCode 服务。首页选定流程后可直接点击「开始」，长任务标题会在列表中换行。
@@ -266,16 +270,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v1.8.6** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v1.8.7** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-1.8.6-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_1.8.6_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_1.8.6_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-1.8.6-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-1.8.6-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-1.8.6-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-1.8.7-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_1.8.7_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_1.8.7_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-1.8.7-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-1.8.7-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-1.8.7-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 

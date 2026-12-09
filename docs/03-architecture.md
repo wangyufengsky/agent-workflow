@@ -107,6 +107,7 @@ opencode 全局事件 `permission.asked`（含 `id`、`sessionID`、`permission`
 | PostgreSQL（v1.2，24 §1） | pg + pg-cursor（类型 @types/pg、@types/pg-cursor） | 8.23.1 / 2.22.1 |
 | openGauss / GaussDB（D97） | gaussdb-node + gaussdb-cursor（华为云的 pg 分支，支持 sha256 认证；类型借用 pg 的，`drivers/gaussdb.d.ts`） | 0.2.2 / 0.2.2 |
 | SQL Server（D97） | tedious | 20.3.8 |
+| ClickHouse（24） | 用户提供的 ClickHouse JDBC `all` + SLF4J API / NOP，Java 桥接进程执行 HTTP(S) 只读查询 | 0.9.8 / 2.0.17 |
 | 子进程 | execa | 10.2.0 |
 | GitHub / GitLab | @octokit/rest / @gitbeaker/rest | 22.0.1 / 43.8.0 |
 | 日志 | pino | 10.4.0 |
