@@ -5,9 +5,16 @@ import { callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
-import { PERFORMANCE_COPY as C } from '../../copy/tasks.ts';
+import { FUNCTIONAL_TEST_COPY } from '../../copy/functional-testing.ts';
+import { PERFORMANCE_COPY as C, TASKS_COPY } from '../../copy/tasks.ts';
 import { TestFollowUpCheckbox } from '../functional-testing/test-follow-up.tsx';
 import { taskPagesQuery } from '../tasks/tasks.queries.ts';
+
+type SourceChoice = {
+  key: string;
+  title: string;
+  selection: PerformanceOptimizationInput['cases'][number];
+};
 
 export function PerformanceOptimizationFields({
   projectId,
@@ -19,8 +26,12 @@ export function PerformanceOptimizationFields({
   const [rounds, setRounds] = useState('');
   const [paths, setPaths] = useState('');
   const [source, setSource] = useState('');
-  const [selected, setSelected] = useState<(PerformanceOptimizationInput['cases'][number] & { title: string })[]>([]);
-  const tasks = useInfiniteQuery({ ...taskPagesQuery({ projectId }), enabled: projectId !== '' });
+  const [archived, setArchived] = useState(false);
+  const [selected, setSelected] = useState<SourceChoice[]>([]);
+  const tasks = useInfiniteQuery({
+    ...taskPagesQuery({ projectId, ...(archived ? { archived } : {}) }),
+    enabled: projectId !== '',
+  });
   const snapshot = useQuery({
     queryKey: ['performance-cases', source],
     queryFn: () => callOperation(functionalTestReadOp, { taskId: source }),
@@ -34,18 +45,38 @@ export function PerformanceOptimizationFields({
       .filter(Boolean);
     onChange(
       Number.isSafeInteger(count) && count > 0 && globs.length > 0
-        ? { rounds: count, paths: globs, cases: cases.map(({ taskId, executionId }) => ({ taskId, executionId })) }
+        ? { rounds: count, paths: globs, cases: cases.map(({ selection }) => selection) }
         : undefined,
     );
   }
-  function pick(taskId: string, executionId: string, title: string, checked: boolean) {
-    const next = checked
-      ? [...selected, { taskId, executionId, title }]
-      : selected.filter((item) => item.executionId !== executionId);
+  function pick(choice: SourceChoice, checked: boolean) {
+    const next = checked ? [...selected, choice] : selected.filter(({ key }) => key !== choice.key);
     setSelected(next);
     update(rounds, paths, next);
   }
-  const available = snapshot.data?.executions.filter(({ finishedAt }) => finishedAt !== null) ?? [];
+  const choices: SourceChoice[] = [];
+  const data = snapshot.data;
+  if (data !== undefined) {
+    const executed = data.executions.filter(({ finishedAt }) => finishedAt !== null);
+    executed.forEach(({ id, caseId, version, status }, index) => {
+      const definition = data.cases.find((item) => item.id === caseId && item.version === version);
+      if (definition === undefined) return;
+      const label = FUNCTIONAL_TEST_COPY.executionLabel(index + 1, version, FUNCTIONAL_TEST_COPY.status[status]);
+      choices.push({
+        key: `${source}:${id}`,
+        title: `${definition.title} · ${label}`,
+        selection: { taskId: source, executionId: id },
+      });
+    });
+    for (const { id, version, title } of data.cases) {
+      if (executed.some(({ caseId, version: revision }) => caseId === id && revision === version)) continue;
+      choices.push({
+        key: `${source}:${id}:${version}`,
+        title: C.savedVersion(title, version),
+        selection: { taskId: source, caseId: id, version },
+      });
+    }
+  }
   return (
     <div className="col">
       <label className="col">
@@ -79,14 +110,17 @@ export function PerformanceOptimizationFields({
           {C.cases} · {selected.length}
         </summary>
         <div className="col">
-          {selected.map(({ taskId, executionId, title }) => (
-            <TestFollowUpCheckbox
-              key={executionId}
-              label={title}
-              checked
-              onChange={() => pick(taskId, executionId, title, false)}
-            />
+          {selected.map((choice) => (
+            <TestFollowUpCheckbox key={choice.key} label={choice.title} checked onChange={() => pick(choice, false)} />
           ))}
+          <TestFollowUpCheckbox
+            label={TASKS_COPY.archivedFilter}
+            checked={archived}
+            onChange={(value) => {
+              setArchived(value);
+              setSource('');
+            }}
+          />
           <label className="col">
             <span className="label">{C.source}</span>
             <select className="input" value={source} onChange={(e) => setSource(e.target.value)}>
@@ -107,22 +141,17 @@ export function PerformanceOptimizationFields({
           )}
           {tasks.isError && <ErrorState error={tasks.error} />}
           {snapshot.isError && <ErrorState error={snapshot.error} />}
-          {snapshot.data !== undefined && available.length === 0 && <p className="hint">{C.noCases}</p>}
-          {available
-            .filter(({ id }) => !selected.some(({ executionId }) => executionId === id))
-            .map(({ id, caseId, version }) => {
-              const definition = snapshot.data?.cases.find((item) => item.id === caseId && item.version === version);
-              if (definition === undefined) return null;
-              const title = `${definition.title} · v${version}`;
-              return (
-                <TestFollowUpCheckbox
-                  key={id}
-                  label={title}
-                  checked={false}
-                  onChange={(checked) => pick(source, id, title, checked)}
-                />
-              );
-            })}
+          {data !== undefined && choices.length === 0 && <p className="hint">{C.noCases}</p>}
+          {choices
+            .filter((choice) => !selected.some(({ key }) => key === choice.key))
+            .map((choice) => (
+              <TestFollowUpCheckbox
+                key={choice.key}
+                label={choice.title}
+                checked={false}
+                onChange={(checked) => pick(choice, checked)}
+              />
+            ))}
         </div>
       </details>
     </div>

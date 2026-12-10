@@ -815,6 +815,6 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 ## 性能优化（48 §4.2）
 
-`POST /tasks` 选择 `perf_optimize` 时必须提交 `performanceOptimization: { rounds, paths, cases }`。轮数为正整数，`paths` 为非空 Git 相对路径 glob 列表，`cases` 为可空数组，元素有 `taskId` 和 `executionId`，指向同项目已经执行的功能用例版本。任务详情返回轮数、允许路径和选中的执行，结果附带基线和候选各轮的指标、退出码、归档名及行为结论。
+`POST /tasks` 选择 `perf_optimize` 时必须提交 `performanceOptimization: { rounds, paths, cases }`。轮数为正整数，`paths` 为非空 Git 相对路径 glob 列表，`cases` 为可空数组，每项用 `{taskId, executionId}` 指定一次已执行的修订和对应环境，或用 `{taskId, caseId, version}` 指定同项目已保存的修订。后一种沿用来源任务的测试目标和最近一次准备就绪的配置，首次运行按原有项目或模块配置准备。任务详情返回轮数、允许路径和选中的执行，结果附带基线和候选各轮的指标、退出码、归档名及行为结论。
 
 `POST /tasks/:id/reverify-performance` 从范围验收失败或待交付状态重新验证。请求可带 `paths`，平台将其追加到允许列表。范围不符时交付返回失败及 `outside`，候选提交与最近测量不符时也必须重新验证才能交付。

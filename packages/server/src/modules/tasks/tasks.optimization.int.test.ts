@@ -262,6 +262,21 @@ it('really executes the same saved functional case in each phase and blocks a ca
         ],
       }),
     );
+    const untried = functionalTestCaseSchema.parse(
+      await send(author, McpToolName.TestCaseSave, {
+        title: 'Saved without a run',
+        requirement: 'Returns HTTP 200',
+        steps: [
+          {
+            kind: 'http',
+            title: 'Read saved contract',
+            method: 'GET',
+            path: '/saved-only',
+            assertions: [{ field: 'status', equals: 200, basis: 'Fixture contract' }],
+          },
+        ],
+      }),
+    );
     const environment = phase(FUNCTIONAL_TEST_NODE.Environment);
     await send(author, McpToolName.SubmitResult, { summary: 'Saved case' });
     const run = functionalTestRunSchema.parse(await send(environment, McpToolName.TestEnvironmentPrepare));
@@ -282,7 +297,13 @@ it('really executes the same saved functional case in each phase and blocks a ca
       return true;
     });
     const failed = taskReaches(app, TaskStatus.Failed);
-    const id = await start(project.id, { cases: [{ taskId: sourceId, executionId: execution.id }] });
+    expect(requests).not.toContain('/saved-only');
+    const id = await start(project.id, {
+      cases: [
+        { taskId: sourceId, executionId: execution.id },
+        { taskId: sourceId, caseId: untried.id, version: untried.version },
+      ],
+    });
     await implementation;
     await failed;
     const task = await get(id);
@@ -292,10 +313,17 @@ it('really executes the same saved functional case in each phase and blocks a ca
     expect(
       reports.map((run) => run?.cases.map(({ caseId, version, status }) => ({ caseId, version, status }))),
     ).toEqual([
-      [{ caseId: definition.id, version: definition.version, status: 'passed' }],
-      [{ caseId: definition.id, version: definition.version, status: 'failed' }],
+      [
+        { caseId: definition.id, version: definition.version, status: 'passed' },
+        { caseId: untried.id, version: untried.version, status: 'passed' },
+      ],
+      [
+        { caseId: definition.id, version: definition.version, status: 'failed' },
+        { caseId: untried.id, version: untried.version, status: 'passed' },
+      ],
     ]);
     expect(requests.filter((path) => path === '/business')).toHaveLength(3);
+    expect(requests.filter((path) => path === '/saved-only')).toHaveLength(2);
     expect((await deliver(id)).status).not.toBe(200);
     businessStatus = 200;
     audit();

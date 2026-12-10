@@ -39,7 +39,12 @@ export const diffScopePathsSchema = z.array(z.string().trim().min(1)).min(1);
 export const performanceOptimizationInputSchema = z.object({
   rounds: z.int().positive(),
   paths: diffScopePathsSchema,
-  cases: z.array(z.object({ taskId: z.string().min(1), executionId: z.string().min(1) })),
+  cases: z.array(
+    z.union([
+      z.object({ taskId: z.string().min(1), executionId: z.string().min(1) }),
+      z.object({ taskId: z.string().min(1), caseId: z.string().min(1), version: z.int().positive() }),
+    ]),
+  ),
 });
 export type PerformanceOptimizationInput = z.infer<typeof performanceOptimizationInputSchema>;
 

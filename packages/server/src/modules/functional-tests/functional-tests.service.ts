@@ -797,32 +797,43 @@ export function createFunctionalTests({
       selections: PerformanceOptimization['cases'],
     ): PerformanceOptimization['behavior'] {
       const groups = new Map<string, PerformanceOptimization['behavior'][number]>();
-      for (const { taskId, executionId } of selections) {
+      for (const selection of selections) {
+        const { taskId } = selection;
         const { record, scope } = context(taskId);
         if (record.project.id !== projectId)
           throw new AppError(ErrorCode.ValidationFailed, 'Select behavior cases from this project');
         const snapshot = repo.get(taskId);
-        const execution = find(
-          snapshot.executions.find(({ id, finishedAt }) => id === executionId && finishedAt !== null),
-          'Saved behavior case execution not found',
-        );
-        const run = runOf(snapshot, execution.runId);
-        const definition = caseOf(snapshot, execution.caseId, execution.version);
-        const key = `${taskId}:${run.id}`;
+        const reference =
+          'executionId' in selection
+            ? find(
+                snapshot.executions.find(({ id, finishedAt }) => id === selection.executionId && finishedAt !== null),
+                'Saved behavior case execution not found',
+              )
+            : selection;
+        const definition = caseOf(snapshot, reference.caseId, reference.version);
+        const run =
+          'runId' in reference
+            ? runOf(snapshot, reference.runId)
+            : snapshot.runs.findLast(({ environment }) => environment.ready);
+        const key = `${taskId}:${run?.id ?? ''}`;
+        const environment = run?.environment;
         const group = groups.get(key) ?? {
           scope,
           definitions: [],
-          prepare: {
-            checks: run.environment.checks.map(({ key, path, expectedStatus, serviceId }) => ({
-              key,
-              path,
-              expectedStatus,
-              ...(serviceId === undefined ? {} : { serviceId }),
-            })),
-            ...(run.environment.launch === undefined || scope.moduleLaunch !== undefined
+          prepare:
+            environment === undefined
               ? {}
-              : { launch: run.environment.launch }),
-          },
+              : {
+                  checks: environment.checks.map(({ key, path, expectedStatus, serviceId }) => ({
+                    key,
+                    path,
+                    expectedStatus,
+                    ...(serviceId === undefined ? {} : { serviceId }),
+                  })),
+                  ...(environment.launch === undefined || scope.moduleLaunch !== undefined
+                    ? {}
+                    : { launch: environment.launch }),
+                },
         };
         if (!group.definitions.some(({ id, version }) => id === definition.id && version === definition.version))
           group.definitions.push(definition);
