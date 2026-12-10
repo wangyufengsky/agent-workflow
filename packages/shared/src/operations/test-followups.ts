@@ -39,6 +39,7 @@ const comparisonSelection = comparisonReport.extend({ selection: z.array(replayR
 
 export const comparisonReplayDispositionOp = defineOperationContract({
   ...common,
+  refs: { ...common.refs, nodeId: InputRef.Node },
   id: 'comparison.disposition',
   title: 'op.comparison.disposition',
   description: 'Record a user decision and its reason on the selected replay difference.',
@@ -48,6 +49,7 @@ export const comparisonReplayDispositionOp = defineOperationContract({
 });
 export const comparisonReplayRepairOp = defineOperationContract({
   ...common,
+  refs: { ...common.refs, nodeId: InputRef.Node },
   id: 'comparison.repair',
   title: 'op.comparison.repair',
   description: 'Create a linked bugfix task using the selected replay differences.',
@@ -56,6 +58,7 @@ export const comparisonReplayRepairOp = defineOperationContract({
 });
 export const comparisonReplayRetestOp = defineOperationContract({
   ...common,
+  refs: { ...common.refs, nodeId: InputRef.Node },
   id: 'comparison.retest',
   title: 'op.comparison.retest',
   description: 'Replay the selected source scenarios against an updated new-system commit.',

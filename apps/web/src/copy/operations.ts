@@ -351,6 +351,8 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   comparison: '新老系统比对设置',
   performanceOptimization: '性能优化设置',
   executionIds: FUNCTIONAL_TEST_COPY.execution,
+  disposition: '差异处置',
+  selection: '选择的回放场景和差异',
   proposal: FUNCTIONAL_TEST_COPY.revision,
   fields: '表单字段',
   write: '允许发送的请求',
