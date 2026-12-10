@@ -8,6 +8,7 @@ import {
   type ErrorInfo,
   errorInfoSchema,
   functionalTestScopeSchema,
+  performanceOptimizationSchema,
   type SkillSnapshot,
   skillSnapshotsSchema,
   type TaskResultDTO,
@@ -52,6 +53,7 @@ export type Task = Omit<TaskRow, 'failure' | 'checkpoints' | 'result'> & {
 export type TaskChanges = Partial<
   Pick<
     TaskRow,
+    | 'performanceOptimization'
     | 'permissionMode'
     | 'failedPhase'
     | 'baseCommit'
@@ -82,7 +84,12 @@ export type NewTask = Pick<
   | 'createdAt'
   | 'updatedAt'
 > &
-  Partial<Pick<TaskRow, 'permissionMode' | 'functionalTest' | 'testStartCommit' | 'oldProjectId' | 'oldRef'>> & {
+  Partial<
+    Pick<
+      TaskRow,
+      'permissionMode' | 'functionalTest' | 'performanceOptimization' | 'testStartCommit' | 'oldProjectId' | 'oldRef'
+    >
+  > & {
     checkpoints: Checkpoints;
     skills: SkillSnapshot[];
   };
@@ -93,6 +100,8 @@ function toTask(row: { tasks: TaskRow; projectName: string; workflowKey: string;
   return {
     ...t,
     ...names,
+    performanceOptimization:
+      t.performanceOptimization === null ? null : performanceOptimizationSchema.parse(t.performanceOptimization),
     functionalTest: t.functionalTest === null ? null : functionalTestScopeSchema.parse(t.functionalTest),
     browserCase: t.browserCase === null ? null : browserCaseSchema.parse(t.browserCase),
     failure: t.failure === null ? null : errorInfoSchema.parse(JSON.parse(t.failure)),

@@ -13,6 +13,7 @@ import {
 } from '../contracts/api/delivery.ts';
 import { localPreviewPathSchema } from '../contracts/api/frontend.ts';
 import { diffSchema, fileDiffSchema } from '../contracts/api/git.ts';
+import { diffScopePathsSchema } from '../contracts/api/performance.ts';
 import { comparisonAcceptanceSchema } from '../contracts/api/system-comparison.ts';
 import {
   checkResultSchema,
@@ -120,6 +121,19 @@ export const startTaskOp = defineOperationContract({
   output: taskDetailSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/tasks/:id/start' },
+});
+
+export const reverifyPerformanceOp = defineOperationContract({
+  ...common,
+  id: 'tasks.reverifyPerformance',
+  refs: { id: InputRef.Task },
+  title: 'op.tasks.reverifyPerformance',
+  description: 'Verify the performance changes again after restoring files or widening the allowed paths',
+  input: byId.extend({ paths: diffScopePathsSchema.optional() }),
+  output: taskDetailSchema,
+  risk: OperationRisk.Write,
+  expose: { palette: false, assistant: false },
+  http: { method: 'POST', path: '/tasks/:id/reverify-performance' },
 });
 
 export const retryTaskOp = defineOperationContract({

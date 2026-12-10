@@ -42,6 +42,7 @@ import {
   resumeTaskOp,
   retryNodeOp,
   retryTaskOp,
+  reverifyPerformanceOp,
   reviewCommentsOp,
   reviseFromReviewOp,
   reviseTaskArtifactOp,
@@ -297,6 +298,9 @@ export function useDeleteTask(onDeleted: () => void) {
 export async function removeTask(qc: QueryClient, id: string): Promise<void> {
   await Promise.all([refreshDetail(qc, queryKeys.task(id)), qc.invalidateQueries({ queryKey: queryKeys.taskLists })]);
 }
+export const useReverifyPerformance = () =>
+  useTaskMutation((input: { id: string; paths?: string[] }) => callOperation(reverifyPerformanceOp, input));
+
 export const useRetryTask = () =>
   useTaskMutation((input: { id: string; feedback?: string }) => callOperation(retryTaskOp, input));
 export const useSkipCheck = () => useTaskMutation((id: string) => callOperation(skipCheckOp, { id }));

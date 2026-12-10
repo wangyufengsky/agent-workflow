@@ -196,6 +196,7 @@ export const VIEWPORT_SIZES = {
 export const PAGE_CHECK_VIEWPORTS = [ViewportPreset.Desktop, ViewportPreset.Mobile] as const;
 /** Checks of a step run in this order (29 §7.2): no page check once a command failed, no review on a broken page. */
 export const CHECK_KIND_ORDER = [
+  AcceptanceCheckKind.DiffScope,
   AcceptanceCheckKind.Command,
   AcceptanceCheckKind.Browser,
   AcceptanceCheckKind.AiReview,

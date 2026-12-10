@@ -19,6 +19,7 @@ export {
   fileChangedBetween,
   limitDiff,
   parseNumstat,
+  pathsOutsideDiffScope,
 } from './git.diff.ts';
 export { initRepository, listUnignoredFiles } from './git.init.ts';
 export { createRepoLocks, type RepoLocks } from './git.lock.ts';

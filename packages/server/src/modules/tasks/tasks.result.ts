@@ -6,7 +6,9 @@ import {
   InboxKind,
   InboxStatus,
   isFrontendWorkflow,
+  isPerformanceVerifyNode,
   NodeStatus,
+  PERF_BASELINE_NODE_KEY,
   PERF_DIAGNOSE_WORKFLOW_KEY,
   TaskEvent,
   TaskFailedPhase,
@@ -40,7 +42,8 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
     if (worktree === undefined) throw new AppError(ErrorCode.NotFound, `Task ${task.key} has no worktree`);
     if (task.workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY) await assertCleanDiagnosis(worktree.path, worktree.baseCommit);
     const head = (await runGit(['rev-parse', 'HEAD'], { cwd: worktree.path })).stdout.trim();
-    const files = await diffCommits(worktree.path, await taskDiffBase(worktree, task.baseBranch), head);
+    const target = task.performanceOptimization === null ? task.baseBranch : state.performanceTargetBranch(task);
+    const files = await diffCommits(worktree.path, await taskDiffBase(worktree, target), head);
     const steps = nodes.listByTask(taskId);
     const done = steps.flatMap((node) =>
       node.status === NodeStatus.Done && node.result !== null ? [{ node, result: node.result }] : [],
@@ -62,7 +65,15 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
     const diagnosis = done.findLast(({ result }) => result.performanceDiagnosis !== undefined)?.result;
     if (task.workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY && diagnosis === undefined)
       throw new AppError(ErrorCode.PerformanceDiagnosisFailed, 'The performance diagnosis report is missing');
+    const baseline = done.find(({ node }) => node.key === PERF_BASELINE_NODE_KEY)?.result.performanceRun;
+    const verification = steps.findLast(({ key }) => isPerformanceVerifyNode(key));
+    const candidate = verification?.status === NodeStatus.Done ? verification.result?.performanceRun : undefined;
+    if (task.performanceOptimization !== null && (baseline === undefined || candidate === undefined))
+      throw new AppError(ErrorCode.PerformanceDiagnosisFailed, 'A verified optimization needs both measurement phases');
     return {
+      ...(baseline === undefined || candidate === undefined
+        ? {}
+        : { performanceOptimization: { baseline, candidate } }),
       ...(diagnosis?.performanceDiagnosis === undefined
         ? {}
         : { performanceDiagnosis: diagnosis.performanceDiagnosis }),
@@ -142,6 +153,15 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
       const step = { nodeKey: failed.key, nodeTitle: failed.title };
       const unrunnable = nodes.unrunnableCheck(failed);
       const failedCommand = nodes.failedCommand(failed);
+      const scope = nodes.failedDiffScope(failed);
+      if (scope !== null) {
+        fail(task, TaskFailedPhase.Running, {
+          code: ErrorCode.DiffScopeExceeded,
+          message: 'Changes are outside the allowed paths',
+          details: { ...step, outside: scope.outside },
+        });
+        return;
+      }
       fail(
         task,
         TaskFailedPhase.Running,

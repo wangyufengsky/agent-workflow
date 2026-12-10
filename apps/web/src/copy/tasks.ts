@@ -44,6 +44,14 @@ export const COMPARISON_COPY = {
   needsOldSystem: '先选择老系统项目',
 } as const;
 
+export const PERFORMANCE_METRICS_COPY = [
+  ['throughput', '吞吐量'],
+  ['p95', 'P95'],
+  ['p99', 'P99'],
+  ['errorRate', '错误率'],
+  ['backlogAfterDrain', '排空后积压'],
+] as const;
+
 export const PERFORMANCE_COPY = {
   attachmentSource: '本次将根据已上传的附件诊断。',
   commandSource: (command: string) => `本次将运行一次压测命令：${command}`,
@@ -54,6 +62,36 @@ export const PERFORMANCE_COPY = {
   additionalData: '需要补采的数据',
   experiments: '建议实验',
   noCandidates: '现有资料不足以确认候选原因。',
+  optimize: '据此优化',
+  experiment: '选择一个实验',
+  rounds: '每阶段压测轮数',
+  allowedPaths: '允许改动的路径（每行一个 glob）',
+  missingCommand: '请在项目设置中配置压测命令。',
+  missingScope: '请填写轮数和允许改动的路径。',
+  source: '功能测试来源',
+  noSource: '选择已有的功能测试任务',
+  cases: '行为用例（可选）',
+  noCases: '此任务还没有保存的功能用例。',
+  savedVersion: (title: string, version: number) => `${title} · v${version} · 尚未执行`,
+  baseline: '基线',
+  candidate: '候选',
+  thresholdMet: '达到压测阈值',
+  thresholdMissed: '未达到压测阈值',
+  averageAndDeviation: '均值 ± 标准差',
+  reverify: '重新验证性能改动',
+  widen: '增加允许改动的路径',
+  keptScope: '现有路径继续有效。撤回越界修改后可直接重新验证。',
+  scopeCheck: '改动范围',
+  currentPaths: '当前允许改动的路径',
+  metrics: '压测指标',
+  indicator: '指标',
+  commit: '提交',
+  round: (index: number) => `第 ${index} 轮`,
+  behaviorChecks: '行为验证',
+  passed: '通过',
+  failed: '未通过',
+  archived: '已归档',
+  gitChanges: '请先用 Git 提交要纳入候选验证的改动。',
 } as const;
 
 export const HOME_TASK_COPY = {

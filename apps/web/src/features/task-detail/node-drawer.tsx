@@ -4,6 +4,7 @@ import {
   type CheckResult,
   type NodeDetailDTO,
   NodeStatus,
+  PERF_BASELINE_NODE_KEY,
   type StatusTone,
 } from '@aw/shared';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
@@ -21,13 +22,13 @@ import { Tabs } from '../../components/tabs.tsx';
 import { ATTEMPT_KIND_LABEL, STREAM_COPY } from '../../copy/attempts.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { DIFF_COPY } from '../../copy/diff.ts';
-import { NODE_COPY as C, TASK_COPY } from '../../copy/tasks.ts';
+import { NODE_COPY as C, PERFORMANCE_COPY, TASK_COPY } from '../../copy/tasks.ts';
 import { PageCheckResultView } from '../preview/page-check-result.tsx';
 import { ConversationStream } from '../stream/conversation-stream.tsx';
 import { AutoAcceptanceEvidence, autoAcceptanceLabel } from '../tasks/auto-acceptance-evidence.tsx';
 import { noAutomaticCheck } from '../tasks/skipped-checks.ts';
 import { NodeBadge } from '../tasks/task-badge.tsx';
-import { nodeDiffFileQuery, nodeDiffQuery, nodeQuery } from '../tasks/tasks.queries.ts';
+import { nodeDiffFileQuery, nodeDiffQuery, nodeQuery, taskQuery } from '../tasks/tasks.queries.ts';
 import styles from './task-page.module.css';
 
 /** The tabs of a step's details (14 §3.4); the task page's `?tab=` opens the drawer on one. */
@@ -52,6 +53,8 @@ function checkKey(check: CheckResult): string {
       return check.command;
     case AcceptanceCheckKind.Browser:
       return check.pages.map((p) => `${p.path}@${p.viewport}`).join(',');
+    case AcceptanceCheckKind.DiffScope:
+      return check.outside.join(',');
     case AcceptanceCheckKind.AiReview:
       return check.attemptId;
   }
@@ -63,7 +66,9 @@ export function Check({ taskId, check }: { taskId: string; check: CheckResult })
       ? (autoAcceptanceLabel(check) ?? C.commandCheck(check.command))
       : check.kind === AcceptanceCheckKind.Browser
         ? C.pageCheck
-        : C.reviewCheck;
+        : check.kind === AcceptanceCheckKind.DiffScope
+          ? PERFORMANCE_COPY.scopeCheck
+          : C.reviewCheck;
   const badge = checkBadge(check);
   return (
     <details>
@@ -81,7 +86,7 @@ export function Check({ taskId, check }: { taskId: string; check: CheckResult })
         <PageCheckResultView taskId={taskId} check={check} />
       ) : (
         <>
-          <AutoAcceptanceEvidence check={check} />
+          {check.kind === AcceptanceCheckKind.Command && <AutoAcceptanceEvidence check={check} />}
           {check.output !== '' ? (
             <pre className={styles.output}>{check.output}</pre>
           ) : (
@@ -118,8 +123,15 @@ export function ReviewOutcome({
 /** A step's result, assumptions, notes and checks (14 §3.4「产出」). */
 export function Output({ node }: { node: NodeDetailDTO }) {
   const { result } = node;
+  const task = useQuery(taskQuery(node.taskId));
+  const paths = node.key === PERF_BASELINE_NODE_KEY ? undefined : task.data?.performanceOptimization?.paths;
   return (
     <div className="col">
+      {paths !== undefined && (
+        <p className="hint">
+          {PERFORMANCE_COPY.currentPaths} · <code>{paths.join(', ')}</code>
+        </p>
+      )}
       {result === null ? <p className="hint">{C.noResult}</p> : <Markdown source={result.summary} />}
       {result?.assumptions !== undefined && result.assumptions.length > 0 && (
         <>

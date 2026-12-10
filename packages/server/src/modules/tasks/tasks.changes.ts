@@ -24,6 +24,7 @@ import {
   NodeStatus,
   nodeAcceptanceSchema,
   PERF_DIAGNOSE_WORKFLOW_KEY,
+  PERF_VERIFY_NODE_KEY,
   type PlanNodeSpec,
   PlanSource,
   PREVIEW_PAGES_MAX,
@@ -313,6 +314,24 @@ export function createTaskChanges(
 
   return {
     reviseArtifact,
+    appendPerformanceVerification(task: Task): void {
+      const plan = plans.confirmed(task.id);
+      if (plan === undefined) throw new Error(`Task ${task.key} has no confirmed plan`);
+      const original = plan.graph.nodes.find(({ key }) => key === PERF_VERIFY_NODE_KEY);
+      if (original === undefined) throw new Error(`Task ${task.key} has no performance verification step`);
+      appendSteps(
+        task,
+        [
+          {
+            ...original,
+            key: nextKey(task.id, `${PERF_VERIFY_NODE_KEY}_`),
+            dependsOn: leafKeys(plan.graph.nodes),
+          },
+        ],
+        null,
+        TaskEvent.ChangesRequested,
+      );
+    },
     async finishFrontend(taskId: string, path?: string): Promise<void> {
       const { currentPlanId } = requireFrontendReview(taskId);
       if (frontendVerified(nodes.listByTask(taskId))) return;

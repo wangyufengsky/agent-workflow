@@ -62,6 +62,8 @@
 
 性能诊断项目设置 `projects.perf_command` 是可空 TEXT。诊断结果结构 `performanceDiagnosis` 保存到已有的 `nodes.result` 和 `tasks.result` JSON 列。压测原始输出按本轮保存到 `runs/<taskId>/perf-diagnose-*/`，随任务数据删除。
 
+性能优化的 `tasks.performance_optimization` 为可空 JSON。新任务保留创建时提交的轮数、初始路径、项目命令、选中的用例版本与运行配置。扩大范围时在同一字段增加 glob。每个采集节点在 `nodes.result.performanceRun` 保存提交、各轮退出码、指标、归档目录和行为结果。每轮原始文件与指标保存在该任务 `runs/<taskId>/` 的独立目录。结果卡使用 `tasks.result.performanceOptimization` 中首次基线和最近完成的候选验证。功能测试运行事件沿用 `functional_tests`。
+
 ### project_runtime_checks
 
 每个项目至多保存一条最近运行检查：`project_id` 为指向 projects 的主键（删除项目时级联删除），`result` 为按契约校验的 JSON，记录配置快照、时间、分支与分项结果。临时工作区清理日志独立保存在数据目录；项目删除不会删除仍需收尾的日志。

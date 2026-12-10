@@ -309,6 +309,8 @@ type HandoffOutput = {
 
 性能诊断步骤的 `submit_result` 必须带 `performanceDiagnosis`。其中 `candidates` 的每一项包含 `cause`、至少一项 `evidence` 和 `alternatives`。另含 `additionalData` 及可选的 `experiments`。诊断证据可以用 `read_attachment` 读取，JFR 附件返回 JDK 打印的文字。
 
+性能优化的改动节点使用常规 `submit_result`，提示中包含任务允许改动的路径。基线和验证节点由平台执行压测与所选行为用例，模型无需生成指标。整体验证的 `ai_review` 仍通过现有 `submit_review` 提交并发及异步审查结论。
+
 ### 6.6 `submit_review`
 
 输入：

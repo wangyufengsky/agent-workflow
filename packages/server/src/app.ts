@@ -135,6 +135,7 @@ import {
   findTestRerunOrigin,
   readTaskPermissionPolicy,
   readTaskSkills,
+  runPerformanceOptimization,
   type TasksService,
 } from './modules/tasks/index.ts';
 import { createTeamModule } from './modules/team/index.ts';
@@ -346,6 +347,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   }
   // Before the API and database close: opencode's last requests and events still reach a working backend.
   server.addHook('preClose', async () => {
+    await nodes.service.stopPerformanceRuns();
     // 临时碎碎念会话须在运行时关闭前取消并删除。
     await assistant.stopWhisper();
     assistant.service.dispose();
@@ -593,6 +595,14 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   const projectDesignContext = (projectId: string, targetSha: string | null) =>
     renderProjectDesignCatalog(readyDesignKnowledge.readyDesigns(projectId), targetSha);
   const nodes = createNodesModule({
+    runOptimization: (attempt, ctx, key, signal) =>
+      runPerformanceOptimization(ctx, key, {
+        dataDir: config.dataDir,
+        env,
+        signal,
+        check: acceptance.service.runCommand,
+        cases: (commit, behavior) => functionalTests.service.runOptimizationCases(attempt, commit, behavior, signal),
+      }),
     projectDesignContext,
     runIdeaCheck: (ctx, changedPaths, signal) =>
       runIdeaAcceptance({ worktreePath: ctx.directory, repoPath: ctx.repoPath, changedPaths, clock, env, signal }),
@@ -611,6 +621,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
         ),
       );
     },
+    isPerformanceTask: (id): boolean => tasks.service.isPerformanceTask(id),
     isBrowserTestTask: (id): boolean => tasks.service.browserTest(id) !== null,
     db: database.db,
     unit,
@@ -654,6 +665,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   const requirements = createRequirementsModule({ db: database.db, clock });
   const tasks = createTasksModule({
+    resolvePerformanceCases: (projectId, cases) => functionalTests.service.resolveOptimizationCases(projectId, cases),
     env,
     selectProjectModule: projectModules.select,
     selectProjectCompound: projectModules.selectCompound,
@@ -716,7 +728,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   server.addHook('preClose', () => testFollowups.close());
   server.addHook('preClose', () => functionalTests.service.stopAll());
-  worktrees.service.onBeforeRemove((worktree) => functionalTests.service.stop(worktree.taskId));
+  worktrees.service.onBeforeRemove(async (worktree) => {
+    await nodes.service.stopPerformanceRuns(worktree.taskId);
+    await functionalTests.service.stop(worktree.taskId);
+  });
   tasks.service.onProjectDeleted((id) => {
     projectRuntime.abortProject(id);
     projectModules.abortProject(id);

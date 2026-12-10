@@ -38,6 +38,7 @@ import {
   resumeTaskOp,
   retryNodeOp,
   retryTaskOp,
+  reverifyPerformanceOp,
   reverifyRequirementsOp,
   reviewCommentsOp,
   reviseFromReviewOp,
@@ -93,6 +94,7 @@ export function tasksOperations(tasks: TasksService) {
     ),
     implement(getTaskTimelineOp, ({ id, afterId }) => ({ items: tasks.timeline(id, afterId) })),
     implement(startTaskOp, ({ id }) => tasks.start(id)),
+    implement(reverifyPerformanceOp, ({ id, paths }) => tasks.reverifyPerformance(id, paths)),
     implement(retryTaskOp, ({ id, feedback }) => tasks.retry(id, feedback)),
     implement(updateCheckCommandOp, ({ id, command, updateProject, expectedCommand }) =>
       tasks.updateCheckCommand(id, command, updateProject, expectedCommand),

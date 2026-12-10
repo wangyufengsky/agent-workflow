@@ -22,6 +22,7 @@ const runningAttempt = (task: TaskDetailDTO, node: NodeSummaryDTO) =>
   );
 
 const canSkip = (task: TaskDetailDTO, node: NodeSummaryDTO) =>
+  task.performanceOptimization === undefined &&
   SKIPPABLE.includes(node.status) &&
   (task.comparison?.structured !== true || !COMPARISON_STEPS.some((step) => step === node.key));
 

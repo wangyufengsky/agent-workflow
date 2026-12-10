@@ -1,9 +1,20 @@
 import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { ACCEPTANCE_COMMAND_TIMEOUT_MS, AppError, ErrorCode, performanceMetricsSchema } from '@aw/shared';
+import { basename, join } from 'node:path';
+import {
+  ACCEPTANCE_COMMAND_TIMEOUT_MS,
+  AppError,
+  ErrorCode,
+  PERF_BASELINE_NODE_KEY,
+  type PerformanceOptimization,
+  type PerformanceRound,
+  type PerformanceRun,
+  performanceMetricsSchema,
+} from '@aw/shared';
 import { execa } from 'execa';
 import { locateRepoFile } from '../../core/repo-files.ts';
+import type { AcceptanceService } from '../acceptance/index.ts';
 import { locateShell, runGit } from '../git/index.ts';
+import type { NodeRunContext } from '../nodes/index.ts';
 
 const ARCHIVE_PREFIX = 'perf-diagnose-';
 
@@ -31,17 +42,36 @@ export async function collectPerformanceMetrics(
       'The last performance run was interrupted; retry explicitly',
     );
   }
+  const output = await collectPerformanceRound(runsPath, directory, commit, command, 1, signal, env, ARCHIVE_PREFIX);
+  return JSON.stringify(
+    { commit, round: output.round, reachedThreshold: output.exitCode === 0, metrics: output.metrics },
+    null,
+    2,
+  );
+}
+
+export async function collectPerformanceRound(
+  runsPath: string,
+  directory: string,
+  commit: string,
+  command: string,
+  round: number,
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv,
+  archivePrefix: string,
+): Promise<PerformanceRound> {
   await assertCleanDiagnosis(directory, commit);
+  await mkdir(runsPath, { recursive: true });
   const shell = await locateShell(env);
   signal.throwIfAborted();
-  const archive = await mkdtemp(join(runsPath, ARCHIVE_PREFIX));
+  const archive = await mkdtemp(join(runsPath, archivePrefix));
   const file = join(archive, 'metrics.json');
   try {
     signal.throwIfAborted();
     // 参数由 shell 的位置参数传入，路径和提交 ID 不参与解释。
     const result = await execa(
       shell,
-      ['-c', `${command} "$@"`, 'perf-diagnose', '--commit', commit, '--round', '1', '--out', file],
+      ['-c', `${command} "$@"`, 'performance', '--commit', commit, '--round', String(round), '--out', file],
       {
         cwd: directory,
         env,
@@ -74,7 +104,7 @@ export async function collectPerformanceMetrics(
         );
       }
     }
-    return JSON.stringify({ commit, round: 1, reachedThreshold: exitCode === 0, metrics }, null, 2);
+    return { round, archive: basename(archive), exitCode, metrics };
   } catch (error) {
     await rm(archive, { recursive: true, force: true });
     if (error instanceof AppError) throw error;
@@ -82,4 +112,42 @@ export async function collectPerformanceMetrics(
       reason: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+export async function runPerformanceOptimization(
+  ctx: NodeRunContext,
+  key: string,
+  args: {
+    dataDir: string;
+    env: NodeJS.ProcessEnv;
+    signal: AbortSignal;
+    check: AcceptanceService['runCommand'];
+    cases: (commit: string, behavior: PerformanceOptimization['behavior']) => Promise<PerformanceRun['cases']>;
+  },
+): Promise<PerformanceRun> {
+  const scope = ctx.performanceOptimization;
+  if (scope === undefined) throw new Error('Performance phase has no task configuration');
+  const commit = (await runGit(['rev-parse', 'HEAD'], { cwd: ctx.directory })).stdout.trim();
+  if (key === PERF_BASELINE_NODE_KEY && commit !== ctx.baseCommit)
+    throw new AppError(ErrorCode.PerformanceDiagnosisFailed, 'The baseline checkout changed');
+  const rounds: PerformanceRound[] = [];
+  for (let round = 1; round <= scope.rounds; round++) {
+    rounds.push(
+      await collectPerformanceRound(
+        join(args.dataDir, 'runs', ctx.taskId),
+        ctx.directory,
+        commit,
+        scope.perfCommand,
+        round,
+        args.signal,
+        args.env,
+        `${key}-round-${round}-`,
+      ),
+    );
+  }
+  const command = scope.checkCommand === null ? null : await args.check(ctx.directory, scope.checkCommand, args.signal);
+  await assertCleanDiagnosis(ctx.directory, commit);
+  const cases = await args.cases(commit, scope.behavior);
+  await assertCleanDiagnosis(ctx.directory, commit);
+  return { commit, rounds, command, cases };
 }

@@ -8,6 +8,7 @@ import { Markdown } from '../../components/markdown.tsx';
 import { Panel } from '../../components/panel.tsx';
 import { toast } from '../../components/toast.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { ERROR_COPY } from '../../copy/errors.ts';
 import { TASK_COPY as C } from '../../copy/tasks.ts';
 import { PageCheckResultView } from '../preview/page-check-result.tsx';
 import { RequirementsSection } from '../requirements/requirements-section.tsx';
@@ -17,6 +18,8 @@ import { checkUnrunnable, failedNodeKeyOf, failureText, pageUnrunnableDetails } 
 import { nodeQuery, useRetryTask } from '../tasks/tasks.queries.ts';
 import { type LastFailure, lastFailure, outputTail } from './last-failure.ts';
 import { NodeTab, ReviewOutcome } from './node-drawer.tsx';
+import { PerformanceBehavior } from './performance-report.tsx';
+import { PerformanceReverify } from './performance-reverify.tsx';
 import styles from './task-page.module.css';
 
 /** Lines of a failing command's output shown before「展开全部输出」. */
@@ -72,6 +75,9 @@ export function FailurePanel({
           {failedPhase === TaskFailedPhase.Running && !unrunnable && (
             <Button onClick={() => setNoting(true)}>{C.retryWithNote}</Button>
           )}
+          {failure.code === ErrorCode.DiffScopeExceeded && task.performanceOptimization !== undefined && (
+            <PerformanceReverify id={task.id} paths={task.performanceOptimization.paths} />
+          )}
           <CheckFailureActions taskId={task.id} error={failure} />
           {step !== undefined && (
             <Button variant="ghost" icon="chevRight" onClick={() => onOpenStep(step.id, NodeTab.Process)}>
@@ -99,7 +105,12 @@ function LastTry({ taskId, nodeId }: { taskId: string; nodeId: string }) {
   if (node.isError) return <ErrorState error={node.error} onRetry={() => void node.refetch()} />;
   if (node.data === undefined) return null;
   const last = lastFailure(node.data);
-  return last === null ? null : <LastFailureView taskId={taskId} last={last} />;
+  const run = node.data.result?.performanceRun;
+  return run !== undefined && last?.kind !== 'attempt' ? (
+    <PerformanceBehavior title={node.data.title} run={run} />
+  ) : last === null ? null : (
+    <LastFailureView taskId={taskId} last={last} />
+  );
 }
 
 function LastFailureView({ taskId, last }: { taskId: string; last: LastFailure }) {
@@ -133,6 +144,12 @@ function LastFailureView({ taskId, last }: { taskId: string; last: LastFailure }
           <PageCheckResultView taskId={taskId} check={last.check} />
         </div>
       );
+    case 'scope':
+      return (
+        <pre className={styles.output} data-testid="last-failure">
+          {last.paths.join('\n')}
+        </pre>
+      );
     case 'review':
       return (
         <div className="col" data-testid="last-failure">
@@ -141,6 +158,12 @@ function LastFailureView({ taskId, last }: { taskId: string; last: LastFailure }
         </div>
       );
     case 'attempt':
+      if (last.error?.code === ErrorCode.PerformancePreviewActive)
+        return (
+          <p className="hint" data-testid="last-failure">
+            {ERROR_COPY[last.error.code]}
+          </p>
+        );
       return (
         <p className="hint" data-testid="last-failure">
           {C.lastAttempt(last.aborted, last.error?.code)}
