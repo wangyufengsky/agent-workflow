@@ -33,9 +33,11 @@ export async function collectPerformanceMetrics(
   }
   await assertCleanDiagnosis(directory, commit);
   const shell = await locateShell(env);
+  signal.throwIfAborted();
   const archive = await mkdtemp(join(runsPath, ARCHIVE_PREFIX));
   const file = join(archive, 'metrics.json');
   try {
+    signal.throwIfAborted();
     // 参数由 shell 的位置参数传入，路径和提交 ID 不参与解释。
     const result = await execa(
       shell,
@@ -50,6 +52,7 @@ export async function collectPerformanceMetrics(
         reject: false,
       },
     );
+    signal.throwIfAborted();
     await assertCleanDiagnosis(directory, commit);
     const exitCode = result.exitCode;
     if (exitCode !== 0 && exitCode !== 1) {

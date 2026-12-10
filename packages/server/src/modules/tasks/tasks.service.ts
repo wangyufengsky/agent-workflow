@@ -754,6 +754,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     ...requirements,
     submitPlan: lifecycle.submitPlan,
     startPlanning: lifecycle.startPlanning,
+    stopPerformancePreparations: lifecycle.stopPerformancePreparations,
     finishRunning: results.finishRunning,
     failRunning: results.failRunning,
     runContext: (taskId: string) => state.runContext(state.get(taskId)),

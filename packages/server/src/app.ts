@@ -687,6 +687,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     locks,
     dataDir: config.dataDir,
   });
+  server.addHook('preClose', () => tasks.service.stopPerformancePreparations());
   const functionalTests = createFunctionalTestsModule({
     env,
     projectDirectory: (id) => projects.service.getRecord(id).repoPath,

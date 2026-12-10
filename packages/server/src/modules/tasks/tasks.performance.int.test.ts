@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import { readdir, readFile } from 'node:fs/promises';
+import { createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import {
   ATTACHMENT_NAME_HEADER,
@@ -178,6 +180,54 @@ describe('性能诊断', () => {
     expect((await runGit(['status', '--porcelain'], { cwd: directory })).stdout).toBe('?? dirty.txt');
     expect((await runGit(['rev-parse', 'HEAD'], { cwd: directory })).stdout.trim()).toBe(rejected.git.baseCommit);
     expect(await readFile(counter, 'utf8')).toBe('run\n');
+  });
+
+  it('退出应用等待挂起的真实压测退出，重开后显示失败并等待手动重试', async () => {
+    const server = createServer();
+    const started = new Promise<Socket>((resolve) => server.once('connection', resolve));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('Missing benchmark fixture address');
+    const counter = join(app.dataDir, 'hung-benchmark-count.txt');
+    let socket: Socket | undefined;
+    try {
+      const { project } = await addProject(app, {
+        files: {
+          'hang.mjs': `
+import { appendFileSync } from 'node:fs';
+import { connect } from 'node:net';
+appendFileSync(process.argv[2], 'run\\n');
+const socket = connect(Number(process.argv[3]), '127.0.0.1');
+socket.once('connect', () => socket.write(String(process.pid)));
+`,
+        },
+      });
+      await app.call(updateProjectOp, { id: project.id, perfCommand: `node hang.mjs '${counter}' ${address.port}` });
+      const id = await start(project.id);
+      const connection = await started;
+      socket = connection;
+      const pid = await new Promise<number>((resolve) => connection.once('data', (bytes) => resolve(Number(bytes))));
+      const dataDir = app.dataDir;
+      await app.close();
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+
+      app = await createTestApp({ dataDir });
+      const { body: reopened } = await app.call(getTaskOp, { id });
+      expect(reopened).toMatchObject({
+        status: TaskStatus.Failed,
+        failedPhase: 'preparing',
+        failure: {
+          code: ErrorCode.PerformanceDiagnosisFailed,
+          message: 'Performance diagnosis interrupted by app shutdown',
+        },
+      });
+      expect(await readFile(counter, 'utf8')).toBe('run\n');
+    } finally {
+      socket?.destroy();
+      server.close();
+      await once(server, 'close');
+    }
   });
 
   it('不接受声明在本轮目录之外的原始文件', async () => {
