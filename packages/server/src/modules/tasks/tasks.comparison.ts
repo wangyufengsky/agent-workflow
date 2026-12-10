@@ -237,6 +237,9 @@ export function validateComparisonSubmission(
       throw new AppError(ErrorCode.StateTransitionInvalid, 'The replay step is not finished');
     const complete = evidence?.filter(({ old, new: current }) => 'output' in old && 'output' in current);
     const measured = new Set(complete?.map(({ row }) => row));
+    const incomplete = new Set(
+      evidence?.filter(({ old, new: current }) => 'error' in old || 'error' in current).map(({ row }) => row),
+    );
     const changed = new Set(complete?.filter(({ differences }) => differences.length > 0).map(({ row }) => row));
     for (const { row, verdict, evidenceType } of comparison.rows) {
       if (evidenceType !== ComparisonEvidenceType.Replayed) continue;
@@ -245,6 +248,11 @@ export function validateComparisonSubmission(
       if (verdict === ComparisonVerdict.Same && changed.has(row))
         invalidComparison(
           `Transaction row ${row} has replay differences and cannot be marked as replayed and same`,
+          'rows',
+        );
+      if (verdict === ComparisonVerdict.Same && incomplete.has(row))
+        invalidComparison(
+          `Transaction row ${row} has incomplete replay scenarios and cannot be marked as replayed and same`,
           'rows',
         );
     }

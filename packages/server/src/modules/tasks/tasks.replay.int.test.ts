@@ -118,6 +118,7 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
     expect((await app.call(startTaskOp, { id: source.id })).status).toBe(200);
     // 版本 1 通过真实功能测试的保存工具产生。
     for (const mode of [...kinds, 'omitted']) await tool(author, McpToolName.TestCaseSave, definition(mode));
+    await tool(author, McpToolName.TestCaseSave, { ...definition('failed'), title: 'failed-mixed' });
     const saved = functionalTestSnapshotSchema.parse(
       (await app.call(functionalTestReadOp, { taskId: source.id })).body,
     ).cases;
@@ -164,7 +165,7 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
       const outputs = rows.map((row) => ({
         row,
         verdict:
-          !insufficient || row === 1 || row === 5
+          !insufficient || row === 5
             ? ComparisonVerdict.Same
             : row === 2
               ? ComparisonVerdict.ExpectedChange
@@ -191,7 +192,19 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
           summary: '试图把尚有差异的两笔交易算作实测一致',
           comparison: {
             stage: ComparisonStep.Report,
-            rows: outputs.map(({ expectedBy: _clause, ...row }) => ({ ...row, verdict: ComparisonVerdict.Same })),
+            rows: outputs.map(({ expectedBy, ...row }) =>
+              row.row === 2 || row.row === 3
+                ? { ...row, verdict: ComparisonVerdict.Same }
+                : { ...row, ...(expectedBy === undefined ? {} : { expectedBy }) },
+            ),
+          },
+        });
+      if (submitInvalid)
+        turn.callTool(McpToolName.SubmitResult, {
+          summary: '试图把一笔只完成部分场景的交易算作实测一致',
+          comparison: {
+            stage: ComparisonStep.Report,
+            rows: outputs.map((row) => (row.row === 1 ? { ...row, verdict: ComparisonVerdict.Same } : row)),
           },
         });
       app.fake.enqueue(
@@ -230,8 +243,8 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
           taskId: source.id,
           caseId,
           version: 1,
-          oldId: title === 'duplicate' ? null : `OLD-${title}`,
-          newId: `NEW-${title}`,
+          oldId: title === 'duplicate' ? null : `OLD-${title === 'failed-mixed' ? 'ignore' : title}`,
+          newId: `NEW-${title === 'failed-mixed' ? 'ignore' : title}`,
         })),
       },
     });
@@ -298,6 +311,12 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
           details: { issues: [{ message: expect.stringContaining('has replay differences') }] },
         },
       },
+      {
+        result: {
+          code: 'VALIDATION_FAILED',
+          details: { issues: [{ message: expect.stringContaining('has incomplete replay scenarios') }] },
+        },
+      },
     ]);
     expect(report.nodes.map(({ key }) => key)).toEqual([
       ComparisonStep.Inventory,
@@ -306,7 +325,7 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
       ComparisonStep.Report,
     ]);
     expect(report.comparisonReport?.rows.map(({ verdict, evidenceType }) => [verdict, evidenceType])).toEqual([
-      [ComparisonVerdict.Same, ComparisonEvidenceType.Replayed],
+      [ComparisonVerdict.InsufficientEvidence, ComparisonEvidenceType.Replayed],
       [ComparisonVerdict.ExpectedChange, ComparisonEvidenceType.Replayed],
       [ComparisonVerdict.SuspectedRegression, ComparisonEvidenceType.Replayed],
       [ComparisonVerdict.InsufficientEvidence, ComparisonEvidenceType.Static],
@@ -329,6 +348,7 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
         old: { error: expect.stringContaining('7') },
         new: { output: { build: 'new-build' } },
       },
+      { title: 'failed-mixed', row: 1, differences: [], old: { error: expect.stringContaining('7') } },
     ]);
     const repeated = replay.evidence.find(({ title }) => title === 'duplicate');
     if (repeated === undefined) throw new Error('Missing duplicate downstream calls');
