@@ -74,7 +74,8 @@ import {
   createReadyDesignKnowledgeReader,
   createReviewKnowledgeReader,
   type DesignsService,
-  renderProjectDesignContext,
+  renderBreakdownDesignSummary,
+  renderProjectDesignCatalog,
   syncBuiltinDesignTemplates,
 } from './modules/designs/index.ts';
 import { createDocumentProcessor } from './modules/document-processor/index.ts';
@@ -589,7 +590,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   server.addHook('preClose', () => projectModules.stopAll());
   const readyDesignKnowledge = createReadyDesignKnowledgeReader(designsRepo, attempts.service);
   const projectDesignContext = (projectId: string, targetSha: string | null) =>
-    renderProjectDesignContext(readyDesignKnowledge.read(projectId, targetSha), targetSha);
+    renderProjectDesignCatalog(readyDesignKnowledge.readyDesigns(projectId), targetSha);
   const nodes = createNodesModule({
     projectDesignContext,
     runIdeaCheck: (ctx, changedPaths, signal) =>
@@ -731,7 +732,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     tasks: tasks.service,
   });
   const initiatives = createInitiativesModule({
-    projectDesignContext,
+    projectDesignContext: (projectId, targetSha) =>
+      renderBreakdownDesignSummary(readyDesignKnowledge.read(projectId, targetSha), targetSha),
     hasReadyDesign: readyDesignKnowledge.hasReadyDesign,
     db: database.db,
     unit,
@@ -848,6 +850,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     knowledge: knowledge.service,
     decks: decks.service,
     designSubmissions: designs.submissions,
+    designs: designs.service,
     gitReviews: gitReviews.service,
     commitDrafts: gitReviews.drafts,
     team: team.service,

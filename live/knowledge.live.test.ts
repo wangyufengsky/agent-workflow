@@ -6,6 +6,7 @@ import {
   answerDraft,
   askKnowledgeOp,
   CitationType,
+  createDesignOp,
   createProjectOp,
   getKnowledgeOp,
   getRuntimeOp,
@@ -13,6 +14,8 @@ import {
   InboxStatus,
   KnowledgeTurnStatus,
   knowledgeCitationOp,
+  MCP_TOOL_PREFIX,
+  McpToolName,
   openAssistantSourceOp,
   resolveInboxOp,
   ServerEventType,
@@ -22,6 +25,8 @@ import {
   updateSettingsOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { DATABASE_FILE, openDatabase } from '../packages/server/src/core/db/database.ts';
+import { createDesignsRepo } from '../packages/server/src/modules/designs/index.ts';
 import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
@@ -61,6 +66,77 @@ beforeAll(async () => {
 afterAll(() => t.close());
 
 describe('@live 知识问答', () => {
+  it(
+    '项目设计问答从保存的交易和 SQL 章节查出实现细节',
+    async () => {
+      const evidence = '退款使用 REFUND-417；退款台账保存在 refund_ledger_417 表。';
+      const { body: design, status } = await t.call(createDesignOp, { projectId });
+      expect(status).toBe(201);
+      const db = openDatabase(
+        join(t.dataDir, DATABASE_FILE),
+        join(import.meta.dirname, '../packages/server/migrations'),
+      );
+      try {
+        const repo = createDesignsRepo(db.db);
+        repo.updateDesign(design.id, { outlineConfirmedAt: 1 });
+        for (const section of repo.listSections(design.id)) {
+          repo.updateSection({
+            ...section,
+            title: '退款交易与 SQL',
+            blocks: [{ type: 'markdown', markdown: evidence }],
+          });
+        }
+      } finally {
+        db.close();
+      }
+      const ended = waitForEvent(
+        t.app.events,
+        ServerEventType.AttemptUpdated,
+        (event) => event.attempt.kind === AttemptKind.Research && event.attempt.endedAt !== null,
+        TURN_TIMEOUT_MS,
+      );
+      const asked = await t.call(askKnowledgeOp, {
+        projectId,
+        question: '请只用已保存的项目设计查找退款。交易码是什么？退款台账写入哪张表？',
+        sources: { code: false, docs: false, database: false, web: false, design: true },
+      });
+      expect(asked.status).toBe(201);
+      await ended;
+      const { body: conversation } = await t.call(getKnowledgeOp, { id: asked.body.id });
+      const turn = conversation.turns[0];
+      if (turn === undefined) throw new Error('Missing design knowledge turn');
+      const transcript = join(t.dataDir, 'runs', 'knowledge', `${turn.attempt.id}.jsonl`);
+      const entries: TranscriptEntry[] = (await readFile(transcript, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      const tools = entries.flatMap((entry) =>
+        entry.kind === 'tool_result' ? [{ name: entry.data.tool, status: entry.data.status }] : [],
+      );
+      await mkdir(new URL('reports', import.meta.url), { recursive: true });
+      const report = new URL(
+        `reports/knowledge-design-${new Date().toISOString().replaceAll(':', '-')}.json`,
+        import.meta.url,
+      );
+      await writeFile(
+        report,
+        JSON.stringify(
+          { model: TEST_MODEL, status: turn.status, error: turn.attempt.error, tools, answer: turn.answer },
+          null,
+          2,
+        ),
+      );
+      for (const name of [McpToolName.SearchDesigns, McpToolName.ReadDesignSection]) {
+        expect(tools).toContainEqual({ name: MCP_TOOL_PREFIX + name, status: 'completed' });
+      }
+      expect(tools.map(({ name }) => name)).not.toContain('bash');
+      expect(turn.status).toBe(KnowledgeTurnStatus.Answered);
+      expect(turn.answer).toContain('REFUND-417');
+      expect(turn.answer).toContain('refund_ledger_417');
+    },
+    TURN_TIMEOUT_MS,
+  );
+
   it('回答带有效引用，且引用指向 median 的实现', async () => {
     const ended = waitForEvent(
       t.app.events,

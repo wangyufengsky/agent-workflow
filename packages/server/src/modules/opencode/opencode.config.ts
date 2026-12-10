@@ -360,6 +360,7 @@ export function sessionPermissionRules(
   {
     checkCommands = [],
     web = false,
+    restrictProjectFiles = false,
     browserTestSubmit,
     designKind,
     designDatabaseMetadata,
@@ -369,6 +370,7 @@ export function sessionPermissionRules(
   }: {
     checkCommands?: readonly string[] | undefined;
     web?: boolean | undefined;
+    restrictProjectFiles?: boolean | undefined;
     browserTestSubmit?: BrowserTestSubmitTool | undefined;
     designKind?: DesignAttemptKind | undefined;
     designDatabaseMetadata?: boolean | undefined;
@@ -444,7 +446,14 @@ export function sessionPermissionRules(
   }
   if (base === SessionAgent.Researcher) {
     const webRules = offline ? OFFLINE_WEB_RULES : WEB_RULES;
-    return [...readonlyBashRules([]), ...(web ? webRules : [])];
+    const fileRules = restrictProjectFiles
+      ? ['read', 'glob', 'grep', 'bash', MCP_TOOL_PREFIX + McpToolName.ReadOfficeFile].map((permission) => ({
+          permission,
+          action: 'deny' as const,
+          pattern: '*',
+        }))
+      : readonlyBashRules();
+    return [...fileRules, ...(web ? webRules : [])];
   }
   if (base === SessionAgent.SlidesWriter || base === SessionAgent.CodeReviewer)
     return readonlyBashRules([], allowedBash);

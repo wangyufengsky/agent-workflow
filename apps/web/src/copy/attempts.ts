@@ -103,6 +103,7 @@ const APP_TOOL_LABEL: Record<McpToolName, string> = {
   [McpToolName.SubmitOutline]: '提交大纲',
   [McpToolName.SubmitSlide]: '提交一页',
   [McpToolName.ListDesignFiles]: '查找设计文件',
+  [McpToolName.SearchDesigns]: '搜索项目设计',
   [McpToolName.ReadDesignSection]: '读取设计章节',
   [McpToolName.SubmitDesignOutline]: '提交设计大纲',
   [McpToolName.SubmitDesignSection]: '提交设计章节',

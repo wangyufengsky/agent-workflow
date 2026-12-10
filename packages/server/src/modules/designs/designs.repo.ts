@@ -101,6 +101,45 @@ export function createDesignsRepo(db: DbExecutor) {
     listKnowledgeDesigns(projectId: string, targetSha?: string): ProjectDesign[] {
       return knowledgeDesigns(db, projectId, targetSha).all().map(toDesign);
     },
+    projectDesigns(projectId: string, templateKey?: string, designId?: string): ProjectDesign[] {
+      return db
+        .select()
+        .from(designs)
+        .where(
+          and(
+            eq(designs.projectId, projectId),
+            templateKey === undefined ? undefined : eq(designs.templateKey, templateKey),
+            designId === undefined ? undefined : eq(designs.id, designId),
+          ),
+        )
+        .orderBy(desc(designs.updatedAt), desc(designs.id))
+        .all()
+        .map(toDesign);
+    },
+    searchSections(designIds: readonly string[]): DesignSection[] {
+      return db
+        .select()
+        .from(sections)
+        .where(inArray(sections.designId, designIds))
+        .orderBy(asc(sections.seq), asc(sections.id))
+        .all()
+        .map(toSection);
+    },
+    searchPaths(designIds: readonly string[]) {
+      return db
+        .select({ designId: files.designId, sectionId: files.sectionId, relPath: files.relPath })
+        .from(files)
+        .where(inArray(files.designId, designIds))
+        .all();
+    },
+    findSection(designId: string, sectionId: string): DesignSection | undefined {
+      const row = db
+        .select()
+        .from(sections)
+        .where(and(eq(sections.designId, designId), eq(sections.id, sectionId)))
+        .get();
+      return row === undefined ? undefined : toSection(row);
+    },
     page(
       filter: { projectId?: string | undefined; query?: string | undefined },
       after: { updatedAt: number; id: string } | undefined,

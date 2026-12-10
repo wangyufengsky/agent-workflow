@@ -88,7 +88,7 @@
 | id | TEXT PK | |
 | project_id | TEXT → projects，CASCADE | 对话开始后不可更换 |
 | title | TEXT | 第一次提问的首行（`KNOWLEDGE_TITLE_MAX_CHARS`） |
-| sources | TEXT(JSON) | `KnowledgeSources`：`{ code, docs, database, web }`，均为布尔；对话开始后固定（D67） |
+| sources | TEXT(JSON) | `KnowledgeSources`：`{ code, docs, database, web, design? }`，均为布尔；对话开始后固定（D67） |
 | permission_mode | TEXT NOT NULL DEFAULT `ask` | `PermissionMode`。新建和升级旧记录均默认 `ask`，助手发起的新对话在创建时写入继承的档位。 |
 | created_at / updated_at | INTEGER | `updated_at` 随每一轮的创建、结束及权限档位修改更新，列表按它倒序 |
 
@@ -131,7 +131,7 @@
 | `knowledge.citation` | `GET /knowledge/turns/:turnId/citations/:index` | read | 一处引用的原文（§6.3）；`index` 从 1 起 |
 
 ```ts
-type KnowledgeSources = { code: boolean; docs: boolean; database: boolean; web: boolean };   // code|docs|database 至少一项
+type KnowledgeSources = { code: boolean; docs: boolean; database: boolean; web: boolean; design?: boolean };   // code|docs|database|design 至少一项
 
 type KnowledgeTurnDTO = {
   id: string; seq: number; question: string;
@@ -215,7 +215,7 @@ type KnowledgeConversationSummaryDTO = {
 
 - `AttemptKind.Research`；提交工具 `ATTEMPT_SUBMIT_TOOL.research = submit_answer`；`nudge.md` 照常提醒；超时用 `attempt.timeoutMinutes`。
 - 模型：这一轮的 `model`（请求给出的，或 `ai.defaultModel`）记录在研究尝试上并随每条消息发送；续问可以换模型（`continueSession` 带新模型），同一 opencode 会话里前后轮可以是不同模型。
-- 勾选代码或文档且项目已有就绪设计时，首条消息附带设计目录，包括快照基线、覆盖章节、模块、交易与依赖。目录按 UTF-8 计量，上限 16 KiB。研究员按本次勾选的来源核验；只查数据库或网页时不附带目录。
+- 创建请求显式选择 design 后，研究员可用 search_designs 与 read_design_section。项目有就绪设计时，首轮附架构、交易链路、数据模型与 SQL 各类最近一份的标题和基线，以及同类其余已完成份数。旧会话缺少 design 时视为未授权。展开文件原文仍须选择代码或文档。选择设计且同时关闭代码和文档时，会话禁用原生仓库读取、搜索与 Bash，并由后端拒绝 read_office_file。
 - 首条消息 `start-research.md`：项目名、问题、本对话的资料范围（勾选项、关联数据库名称、网络开关）、引用规则（§6）；续问 `research-followup.md`：新问题，提醒仍需 `submit_answer`。
 - 不计入调度器的并发上限（D68：研究是用户当场发起、等着看的）。
 

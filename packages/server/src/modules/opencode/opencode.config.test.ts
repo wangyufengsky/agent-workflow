@@ -191,6 +191,8 @@ describe('opencode 配置生成', () => {
         McpToolName.DbDescribe,
         McpToolName.DbQuery,
         McpToolName.InvestigateDatabase,
+        McpToolName.SearchDesigns,
+        McpToolName.ReadDesignSection,
         McpToolName.Recall,
         McpToolName.ReadAttachment,
         McpToolName.AskUser,

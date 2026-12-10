@@ -11,7 +11,7 @@ import type { BrowserService } from '../browser/index.ts';
 import type { DatabaseInvestigations } from '../database-investigations/index.ts';
 import type { DebugService } from '../debug/index.ts';
 import type { DecksService } from '../decks/index.ts';
-import type { DesignSubmissions } from '../designs/index.ts';
+import type { DesignSubmissions, DesignsService } from '../designs/index.ts';
 import type { DocumentProcessor } from '../document-processor/index.ts';
 import type { FunctionalTestsService } from '../functional-tests/index.ts';
 import type { CommitDrafts, GitReviewsService } from '../git-reviews/index.ts';
@@ -64,6 +64,7 @@ export type McpModuleDeps = {
   knowledge: KnowledgeService;
   decks: DecksService;
   designSubmissions: DesignSubmissions;
+  designs: DesignsService;
   gitReviews: GitReviewsService;
   commitDrafts: CommitDrafts;
   team: TeamService;
@@ -90,6 +91,7 @@ export function createMcpModule({
   knowledge,
   decks,
   designSubmissions,
+  designs,
   gitReviews,
   commitDrafts,
   team,
@@ -114,7 +116,7 @@ export function createMcpModule({
     ...attachmentTools(tasks, initiatives, attachments),
     processDocumentTool(documentProcessor, tasks, initiatives, attempts),
     imageAnalysisTool({ imageAnalysis, attachments, attempts, browser, tasks, initiatives }),
-    readOfficeFileTool(office),
+    readOfficeFileTool(office, knowledge),
     ...taskArtifactTools(tasks, office, attachments),
     submitPlanTool(tasks),
     submitResultTool(tasks, debug, functionalTests.assertSubmission),
@@ -130,7 +132,7 @@ export function createMcpModule({
     submitAnswerTool(knowledge),
     submitOutlineTool(decks),
     submitSlideTool(decks),
-    ...createDesignSubmissionTools(designSubmissions),
+    ...createDesignSubmissionTools(designSubmissions, designs, tasks, knowledge),
     submitFindingsTool(gitReviews),
     submitCommitMessageTool(commitDrafts),
     submitMemberAnalysisTool(team),

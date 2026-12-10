@@ -12,10 +12,12 @@ import {
   listDesignsOp,
   listDesignTemplatesOp,
   lookupDesignImpactOp,
+  readProjectDesignSectionOp,
   restoreDesignSectionOp,
   reviewDesignOp,
   reviseDesignOutlineOp,
   reviseDesignSectionOp,
+  searchProjectDesignsOp,
   stopDesignOp,
   updateDesignOp,
   updateDesignOutlineOp,
@@ -27,6 +29,8 @@ import type { DesignsService } from './designs.service.ts';
 export function designsOperations(service: DesignsService) {
   return [
     implement(listDesignsOp, (input) => service.list(input)),
+    implement(searchProjectDesignsOp, ({ projectId, ...input }) => service.search(projectId, input)),
+    implement(readProjectDesignSectionOp, ({ projectId, ...input }) => service.readProjectSection(projectId, input)),
     implement(getDesignSourceOp, ({ id, fileId }) => service.source(id, fileId)),
     implement(getDesignStalenessOp, ({ id, commitSha }) => service.staleness(id, commitSha)),
     implement(lookupDesignImpactOp, (input) => service.lookupImpact(input)),

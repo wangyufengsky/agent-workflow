@@ -191,6 +191,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     return [
       `- Code (source files): ${yesNo(sources.code)}`,
       `- Documentation (Markdown and text files, docs directories): ${yesNo(sources.docs)}`,
+      `- Project design: ${sources.design === true ? 'yes, use search_designs and read_design_section' : 'no'}`,
       `- Databases: ${sources.database ? `yes, read-only (${connections.join(', ')})` : 'no'}`,
       `- Web: ${sources.web ? webAccess() : 'no, do not use the web'}`,
     ].join('\n');
@@ -212,7 +213,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     const turns = repo.listTurns(conversation.id);
     const previous = turns.at(-1);
     const attemptId = randomUUID();
-    const { code, docs } = conversation.sources;
+    const restrictProjectFiles = isDesignWithoutFiles(conversation.sources);
     const started = attempts.dispatchObjectAttempt({
       purpose: SessionPurpose.Knowledge,
       previousId: previous?.attemptId,
@@ -223,6 +224,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         agent: SessionAgent.Researcher,
         system: undefined,
         web: conversation.sources.web,
+        restrictProjectFiles,
       }),
       first: () => ({
         id: attemptId,
@@ -240,8 +242,10 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
             projectName: project.name,
             question,
             sources: describeSources(conversation),
-          }) + (previous === undefined && (code || docs) ? deps.projectDesignContext(project.id) : ''),
+          }) +
+          (previous === undefined && conversation.sources.design === true ? deps.projectDesignContext(project.id) : ''),
         web: conversation.sources.web,
+        restrictProjectFiles,
       }),
     });
     const now = clock.now();
@@ -266,6 +270,10 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         issues: [{ path: ['sources', 'database'], message: 'the project has no linked database' }],
       });
     }
+  }
+
+  function isDesignWithoutFiles(sources: KnowledgeSources): boolean {
+    return sources.design === true && !sources.code && !sources.docs;
   }
 
   /** Whether the question may use the web: then the researcher may also browse websites (29 §2.8). */
@@ -509,6 +517,16 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
       });
     },
 
+    assertProjectFilesAllowed(attempt: AttemptDTO): void {
+      if (isDesignWithoutFiles(turnOf(attempt).conversation.sources))
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'Code and documentation are not sources of this question');
+    },
+    designProject(attempt: AttemptDTO): string {
+      const { conversation } = turnOf(attempt);
+      if (conversation.sources.design !== true)
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'Project design is not a source of this question');
+      return conversation.projectId;
+    },
     /** `db_list_connections` for a research attempt (18 §5.4). */
     dbConnections(attempt: AttemptDTO) {
       const projectId = databaseProject(attempt);

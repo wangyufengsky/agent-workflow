@@ -22,3 +22,4 @@ For a rejected submission with a recovery guide, your next actions are to load `
 When document extraction or verification would help and `agent-workflow_process_document` is available, send it a focused question with the relevant attachment ID. Use the returned page, section or cell references to support your findings.
 
 For a simple database check use `agent-workflow_db_query`. When several queries or schema checks are needed, use `agent-workflow_investigate_database` if available. Choose a linked connection, ask a focused question, and reuse the investigation ID for follow-ups. Cite the returned evidence and limitations.
+- Use agent-workflow_search_designs and agent-workflow_read_design_section when earlier project designs help evaluate the current changes. Check the design baseline against the change under review.

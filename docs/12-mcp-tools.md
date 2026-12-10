@@ -191,7 +191,8 @@ Worker 在临时目录中使用本次请求实际选定的模型和对应项目 
 | `submit_answer` | research | 提交带引用的回答（v1.1 知识问答，18 §6） |
 | `submit_outline` | deck_outline | 提交 PPT 大纲与 AI 的理解（v1.2，23 §7.3） |
 | `submit_slide` | deck_slides | 按页码提交 PPT 的一页（v1.2，23 §7.3） |
-| `read_design_section` | 四种设计会话 | 按当前章节 ID、字段和偏移读取被首轮省略的范围、正文、文件说明或关系图；返回 JSON 文本及下一页偏移。 |
+| search_designs | 启用项目设计来源的研究员、专业模式项目助手、任务模型节点 | 按项目搜索设计与章节，可按模板、设计、页码筛选。 |
+| read_design_section | 四种设计会话；以及可用 search_designs 的会话 | 设计会话按当前章节 ID、字段和偏移读取。其他会话按设计与章节 ID、偏移读标题、正文、文件引用与关系图。 |
 | `list_design_files` | 四种设计会话 | 按路径子串搜索本次扫描且属于目标范围的文件；用 `nextOffset` 继续同一查询。大纲规划可查询整个扫描范围。 |
 | `submit_design_outline` | design_outline | 提交完整项目设计大纲及章节范围（44 §7.2） |
 | `submit_design_section` | design_generate · design_revise | 提交本轮一章的正文、子模块功能与证据、文件说明和图，返回剩余章节 ID（44 §7.2） |
@@ -623,6 +624,12 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 范围只能引用本次扫描得到的文件和目录。静态关系需提供文件及有效行号，推断关系需提供理由。
 业务流程中显式标记为 `kind: retry` 的边可以指向自身。无效提交返回 `VALIDATION_FAILED` 和
 `details.issues`，模型可在同一尝试中订正。设计尝试调用其他执行工具返回 `MCP_TOOL_NOT_ALLOWED`。
+
+### 项目内搜索与读取
+
+- search_designs 接收 { query?, templateKey?, designId?, page? }，首位页码为 1，每页最多 50 项。关键词忽略大小写，交易码、完整仓库相对路径和可识别的完整表名优先，随后是标题、正文命中，同一优先级内按设计最近更新时间排列。路径匹配覆盖章节的静态证据、代码块和关联文件；仅匹配未归属章节的扫描文件时返回设计条目。省略关键词按模板分组列设计。返回 { items, nextPage }，项目含设计 ID、可空章节 ID、标题、设计标题、模板键、可空的代码基线 SHA、设计状态、可空的章节生成状态和命中片段。
+- 普通会话调用 read_design_section 传 { designId, sectionId, offset? }，返回 { title, generated, contentVersion, content, nextOffset }。content 按 UTF-16 偏移分页，从 0 开始，按返回的 nextOffset 续读，拼接后解析为 { summary, blocks, files, diagrams }。未生成章节的 content 是 JSON null。contentVersion 为标题与未分页内容的 SHA-256，纯审查状态变化不影响版本。设计工作台的原有调用仍传 { sectionId, field, offset? }，返回 { content, nextOffset }。
+- 问答与助手使用会话所属项目，任务节点使用任务所属项目。外部项目和不属于该设计的章节统一返回 NOT_FOUND。问答缺少 design 授权及助手缺少项目归属返回 MCP_TOOL_NOT_ALLOWED。助手工具仅限专业模式。展开文件原文仍受代码和文档权限约束。
 
 应用助手通过既有 `open_page` 工具跳转到 `designs`（列表）、`design_new`（新建）或
 `design_workbench`（`params.designId` 必填）。使用与其他助手页面相同的 `assistant.navigate` 事件。

@@ -7,6 +7,7 @@ import {
   readOfficeFileOutputSchema,
 } from '@aw/shared';
 import { locateRepoFile } from '../../../core/repo-files.ts';
+import type { KnowledgeService } from '../../knowledge/index.ts';
 import type { Office } from '../../office/index.ts';
 import { defineMcpTool } from '../mcp.registry.ts';
 
@@ -15,7 +16,7 @@ import { defineMcpTool } from '../mcp.registry.ts';
  * is relative to the session's working directory (the task's worktree, the project), checked as a project file
  * snapshot is: inside it, not through a link out of it, not in `.git`.
  */
-export const readOfficeFileTool = (office: Office) =>
+export const readOfficeFileTool = (office: Office, knowledge: KnowledgeService) =>
   defineMcpTool({
     name: McpToolName.ReadOfficeFile,
     description:
@@ -30,6 +31,7 @@ export const readOfficeFileTool = (office: Office) =>
     input: readOfficeFileInputSchema,
     output: readOfficeFileOutputSchema,
     async handler(input, { attempt }) {
+      if (attempt.kind === AttemptKind.Research) knowledge.assertProjectFilesAllowed(attempt);
       const file = await locateRepoFile(attempt.directory, input.path);
       if (typeof file === 'string') {
         throw new AppError(ErrorCode.AttachmentSourceInvalid, `${input.path} cannot be read`, {

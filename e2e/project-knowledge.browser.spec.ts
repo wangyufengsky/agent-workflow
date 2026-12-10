@@ -93,9 +93,10 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
   const firstMessage = transcriptPageSchema
     .parse(await transcript.json())
     .entries.find(({ kind }) => kind === TranscriptEntryKind.UserMessage);
-  expect(firstMessage?.data.text).toContain('<project-design-context>');
-  expect(firstMessage?.data.text).toContain('退款清算模块');
-  expect(firstMessage?.data.text).toContain(git(project.repoPath, 'rev-parse', 'HEAD'));
+  expect(firstMessage?.data.text).toContain('- Project design: no');
+  expect(firstMessage?.data.text).not.toContain('<project-design-context>');
+  expect(firstMessage?.data.text).not.toContain('退款清算模块');
+  expect(firstMessage?.data.text).not.toContain(git(project.repoPath, 'rev-parse', 'HEAD'));
   // Folded once answered: one read; open shows what the researcher did, the calls in a row folded (25 §4.3).
   const process = turn.getByTestId('research-process');
   const toggle = process.getByRole('button', { name: /研究过程/ });

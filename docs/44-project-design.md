@@ -442,7 +442,7 @@
 
 | 工具 | 允许的 `AttemptKind` | 输入与校验行为 |
 | --- | --- | --- |
-| `read_design_section` | 四种设计会话 | 按当前章节 ID、字段和偏移读取被首轮省略的范围、正文、文件说明或关系图；返回 JSON 文本及下一页偏移。 |
+| read_design_section | 四种设计会话 | 按当前章节 ID、字段和偏移读取被首轮省略的范围、正文、文件说明或关系图；返回 JSON 文本及下一页偏移。问答、任务和专业助手的项目内读取参数见 [12](12-mcp-tools.md#项目内搜索与读取)。 |
 | `list_design_files` | 四种设计会话 | 按路径子串搜索本次扫描且属于目标范围的文件；用 `nextOffset` 继续同一查询。大纲规划可查询整个扫描范围。 |
 | `submit_design_outline` | `design_outline` | `{ title?, sections: [{ kind, title, scopePaths[] }] }`；校验所有 `scopePaths` 在项目授权范围内且至少 1 章；失败返回 `VALIDATION_FAILED` |
 | `submit_design_section` | `design_generate` · `design_revise` | `{ sectionId, summary, blocks[], files[], diagrams[] }`；校验 `sectionId` 属于本次目标、所有路径/行号合法、图边端点闭合、`static` 边带证据；通过后单事务写入 `design_sections`/`design_files`/`design_diagrams` 并推送 `design.updated`，返回 `{ remainingSectionIds }` |

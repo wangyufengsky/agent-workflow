@@ -1,7 +1,16 @@
 import { mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AttemptKind, ErrorCode, MCP_SESSION_ARG, McpToolName, RoleBaseAgent } from '@aw/shared';
+import {
+  AttemptKind,
+  askKnowledgeOp,
+  createProjectOp,
+  ErrorCode,
+  MCP_SESSION_ARG,
+  McpToolName,
+  OPENCODE_AGENT_NAME,
+  RoleBaseAgent,
+} from '@aw/shared';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -32,25 +41,41 @@ async function sessionIn(kind: AttemptKind) {
       'docs/notes.md': '# notes\n',
     },
   });
-  const attempt = await t.app.services.attempts.start({
-    kind,
-    agent: RoleBaseAgent.Executor,
-    taskId: null,
-    projectId: null,
-    nodeId: null,
-    roleId: null,
-    directory: repo.path,
-    title: 'T-1 · office',
-    model: null,
-    prompt: 'hello',
-  });
-  if (attempt.opencodeSessionId === null) throw new Error('attempt has no session');
-  const session = attempt.opencodeSessionId;
+  const session =
+    kind === AttemptKind.Research
+      ? await startResearch(repo.path)
+      : (
+          await t.app.services.attempts.start({
+            kind,
+            agent: RoleBaseAgent.Executor,
+            taskId: null,
+            projectId: null,
+            nodeId: null,
+            roleId: null,
+            directory: repo.path,
+            title: 'T-1 · office',
+            model: null,
+            prompt: 'hello',
+          })
+        ).opencodeSessionId;
+  if (session == null) throw new Error('Attempt has no session');
   return {
     repo,
     read: (args: Record<string, unknown>) =>
       callTool(mcp, McpToolName.ReadOfficeFile, { [MCP_SESSION_ARG]: session, ...args }),
   };
+}
+
+async function startResearch(repoPath: string) {
+  const project = await t.call(createProjectOp, { repoPath });
+  expect(project.status).toBe(201);
+  const started = await t.call(askKnowledgeOp, {
+    projectId: project.body.id,
+    question: '读取需求文档',
+    sources: { code: false, docs: true, database: false, web: false },
+  });
+  expect(started.status).toBe(201);
+  return t.fake.sessions.find(({ agent }) => agent === OPENCODE_AGENT_NAME.researcher)?.id;
 }
 
 describe('read_office_file（39 §7.3）', () => {

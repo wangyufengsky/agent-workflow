@@ -1,7 +1,8 @@
 import { FUNCTIONAL_TEST_NODE, type FunctionalTestNode } from '../../constants/functional-testing.ts';
-import { McpToolName } from './names.ts';
+import { McpToolName, PROJECT_DESIGN_TOOLS } from './names.ts';
 
 const COMMON_TOOLS = [
+  ...PROJECT_DESIGN_TOOLS,
   McpToolName.Recall,
   McpToolName.GetTaskContext,
   McpToolName.GetSubmissionGuide,

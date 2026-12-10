@@ -6,7 +6,7 @@ type Field = ReadDesignSectionInput['field'];
 const MATERIAL_BYTES = 16 * 1024;
 const PAGE_CHARS = 4096;
 
-function fieldValue(repo: Repo, section: DesignSection, field: Field) {
+export function designSectionField(repo: Repo, section: DesignSection, field: Field) {
   switch (field) {
     case 'files':
       return repo.sectionFiles(section.designId, section.id).map(({ relPath, responsibility, symbols }) => ({
@@ -33,7 +33,7 @@ export function promptSections(repo: Repo, sections: readonly DesignSection[]) {
     const material: Record<string, unknown> = {};
     for (const field of fields) {
       if (section.blocks === null && (field === 'files' || field === 'diagrams')) continue;
-      const value = fieldValue(repo, section, field);
+      const value = designSectionField(repo, section, field);
       const json = JSON.stringify(value);
       material[field] = Buffer.byteLength(json) <= budget ? value : { field, length: json.length };
     }
@@ -46,7 +46,11 @@ export function readDesignSectionPage(
   section: DesignSection,
   { field, offset = 0 }: ReadDesignSectionInput,
 ) {
-  const json = JSON.stringify(fieldValue(repo, section, field));
+  return designTextPage(designSectionField(repo, section, field), offset);
+}
+
+export function designTextPage(value: unknown, offset: number) {
+  const json = JSON.stringify(value);
   let end = Math.min(json.length, offset + PAGE_CHARS);
   // 保持非 BMP 字符完整，nextOffset 仍以原始 JSON 的 UTF-16 偏移计数。
   const lastUnit = json.charCodeAt(end - 1);
