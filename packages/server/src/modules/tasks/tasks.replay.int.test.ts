@@ -5,6 +5,7 @@ import {
   AttemptStatus,
   acceptNodeOp,
   COMPARISON_REPLAY_STEP,
+  ComparisonBasisKind,
   ComparisonEvidenceType,
   ComparisonSide,
   ComparisonStep,
@@ -162,7 +163,17 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
       const turn = script().callTool(McpToolName.GetTaskContext);
       const outputs = rows.map((row) => ({
         row,
-        verdict: insufficient && row === 4 ? ComparisonVerdict.InsufficientEvidence : ComparisonVerdict.Same,
+        verdict:
+          !insufficient || row === 1 || row === 5
+            ? ComparisonVerdict.Same
+            : row === 2
+              ? ComparisonVerdict.ExpectedChange
+              : row === 3
+                ? ComparisonVerdict.SuspectedRegression
+                : ComparisonVerdict.InsufficientEvidence,
+        ...(insufficient && row === 2
+          ? { expectedBy: { kind: ComparisonBasisKind.Clause, reference: '测试协议 §2 允许退款手续费调整' } }
+          : {}),
         evidenceType: insufficient && row >= 4 ? ComparisonEvidenceType.Static : ComparisonEvidenceType.Replayed,
         reason: '按回放证据交付',
         evidence: citations,
@@ -173,6 +184,14 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
           comparison: {
             stage: ComparisonStep.Report,
             rows: outputs.map((row) => ({ ...row, evidenceType: ComparisonEvidenceType.Replayed })),
+          },
+        });
+      if (submitInvalid)
+        turn.callTool(McpToolName.SubmitResult, {
+          summary: '试图把尚有差异的两笔交易算作实测一致',
+          comparison: {
+            stage: ComparisonStep.Report,
+            rows: outputs.map(({ expectedBy: _clause, ...row }) => ({ ...row, verdict: ComparisonVerdict.Same })),
           },
         });
       app.fake.enqueue(
@@ -273,6 +292,12 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
           details: { issues: [{ message: expect.stringContaining('completed replay on both sides') }] },
         },
       },
+      {
+        result: {
+          code: 'VALIDATION_FAILED',
+          details: { issues: [{ message: expect.stringContaining('has replay differences') }] },
+        },
+      },
     ]);
     expect(report.nodes.map(({ key }) => key)).toEqual([
       ComparisonStep.Inventory,
@@ -280,7 +305,13 @@ it('同一个新侧脚本回放两侧，保留差异处置，并以原场景版�
       COMPARISON_REPLAY_STEP,
       ComparisonStep.Report,
     ]);
-    expect(report.comparisonReport?.rows).toHaveLength(5);
+    expect(report.comparisonReport?.rows.map(({ verdict, evidenceType }) => [verdict, evidenceType])).toEqual([
+      [ComparisonVerdict.Same, ComparisonEvidenceType.Replayed],
+      [ComparisonVerdict.ExpectedChange, ComparisonEvidenceType.Replayed],
+      [ComparisonVerdict.SuspectedRegression, ComparisonEvidenceType.Replayed],
+      [ComparisonVerdict.InsufficientEvidence, ComparisonEvidenceType.Static],
+      [ComparisonVerdict.Same, ComparisonEvidenceType.Static],
+    ]);
     let replay = report.comparisonReplayReport;
     if (replay === undefined) throw new Error('Missing replay report');
     expect(replay.evidence).toMatchObject([

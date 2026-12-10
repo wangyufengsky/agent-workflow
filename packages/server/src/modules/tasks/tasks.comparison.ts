@@ -9,6 +9,7 @@ import {
   ComparisonSide,
   ComparisonStep,
   type ComparisonSubmission,
+  ComparisonVerdict,
   ErrorCode,
   lockedChanges,
   type NodeDetailDTO,
@@ -234,15 +235,19 @@ export function validateComparisonSubmission(
     const evidence = replayResult(nodes);
     if (evidence === undefined && replay !== null)
       throw new AppError(ErrorCode.StateTransitionInvalid, 'The replay step is not finished');
-    const measured = new Set(
-      evidence?.filter(({ old, new: current }) => 'output' in old && 'output' in current).map(({ row }) => row),
-    );
-    if (
-      comparison.rows.some(
-        ({ row, evidenceType }) => evidenceType === ComparisonEvidenceType.Replayed && !measured.has(row),
-      )
-    )
-      invalidComparison('Use replayed only for a row with a completed replay on both sides', 'rows');
+    const complete = evidence?.filter(({ old, new: current }) => 'output' in old && 'output' in current);
+    const measured = new Set(complete?.map(({ row }) => row));
+    const changed = new Set(complete?.filter(({ differences }) => differences.length > 0).map(({ row }) => row));
+    for (const { row, verdict, evidenceType } of comparison.rows) {
+      if (evidenceType !== ComparisonEvidenceType.Replayed) continue;
+      if (!measured.has(row))
+        invalidComparison('Use replayed only for a row with a completed replay on both sides', 'rows');
+      if (verdict === ComparisonVerdict.Same && changed.has(row))
+        invalidComparison(
+          `Transaction row ${row} has replay differences and cannot be marked as replayed and same`,
+          'rows',
+        );
+    }
   }
   const ids = new Set(comparison.rows.map(({ row }) => row));
   if (

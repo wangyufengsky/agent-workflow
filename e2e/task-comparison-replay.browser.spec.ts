@@ -155,6 +155,10 @@ test('项目配置一个回放脚本，按用例版本比对、处置差异并�
   await expect(page.getByRole('region', { name: '比对报告' }).getByText('NEW-PARTIAL', { exact: true })).toBeVisible({
     timeout: TASK_RUN_TIMEOUT_MS,
   });
+  const comparison = page.getByRole('region', { name: '比对报告' });
+  const compared = comparison.getByRole('row').filter({ has: page.getByText('NEW', { exact: true }) });
+  await expect(compared).toContainText('疑似回归');
+  await expect(compared).toContainText('实测');
   await expect(replay.getByText('/downstreamCalls/1', { exact: true })).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
   await replay.getByRole('combobox', { name: '处置' }).selectOption('fix');
   await replay.getByRole('textbox', { name: '处置理由' }).fill('防止重复转发');
@@ -180,6 +184,9 @@ test('项目配置一个回放脚本，按用例版本比对、处置差异并�
   await replay.getByRole('textbox', { name: '修复后的新系统提交或分支' }).fill(fixed);
   await replay.getByRole('button', { name: '复测', exact: true }).click();
   await expect(replay.getByText('重复转发 · v1 · 两侧回放一致')).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
+  await expect(compared).toContainText('一致');
+  await expect(compared).toContainText('实测');
+  await expect(replay.getByText('/downstreamCalls/1', { exact: true })).toHaveCount(0);
   await expect(replay.getByRole('link', { name: '来源报告' })).toBeVisible();
   await expect(replay.getByText(`静态规则引用提交 ${newSha}`)).toBeVisible();
   await expect(page.getByText(oldSha, { exact: true })).toBeVisible();
