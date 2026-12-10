@@ -1,5 +1,5 @@
 import type { DesignSourceHashes, DesignSourceSnapshot, DesignTemplate } from '@aw/shared';
-import { and, asc, desc, eq, exists, inArray, isNotNull, lt, notExists, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, exists, inArray, isNotNull, lt, notExists, or, type SQL, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
 import type { ReadonlyPermissionPolicy } from '../permissions/index.ts';
 import {
@@ -100,6 +100,11 @@ export function createDesignsRepo(db: DbExecutor) {
     },
     listKnowledgeDesigns(projectId: string, targetSha?: string): ProjectDesign[] {
       return knowledgeDesigns(db, projectId, targetSha).all().map(toDesign);
+    },
+    countProjectDesigns(projectId: string): number {
+      const row = db.select({ total: count() }).from(designs).where(eq(designs.projectId, projectId)).get();
+      if (row === undefined) throw new Error('Project design count returned no row');
+      return row.total;
     },
     projectDesigns(projectId: string, templateKey?: string, designId?: string): ProjectDesign[] {
       return db

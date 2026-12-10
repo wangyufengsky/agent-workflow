@@ -5,7 +5,7 @@ import type { ResearchStep } from '../features/knowledge/research-steps.ts';
 export const KNOWLEDGE_COPY = {
   researcher: '知识研究员',
   welcomeTitle: '关于这个项目，你想了解什么？',
-  welcomeBody: '从代码、文档和数据库中查找依据，每个结论都能回到原文。',
+  welcomeBody: '从代码、文档、项目设计和数据库中查找依据。',
   readOnly: '只读，不会修改项目里的任何内容',
   project: '项目',
   projectLocked: '对话开始后项目与资料范围不可更换，新建对话后可以切换。',
@@ -27,9 +27,12 @@ export const KNOWLEDGE_COPY = {
   sourceLabel: {
     [KnowledgeSourceKind.Code]: '代码',
     [KnowledgeSourceKind.Docs]: '文档',
+    [KnowledgeSourceKind.Design]: '项目设计',
     [KnowledgeSourceKind.Database]: '数据库',
     [KnowledgeSourceKind.Web]: '网络检索',
   } satisfies Record<KnowledgeSourceKind, string>,
+  sourceOptionsUnavailable: '无法读取资料来源',
+  designCount: (n: number) => `项目设计（${n}）`,
   databaseCount: (n: number) => `数据库（${n}）`,
   noDatabase: '这个项目没有关联数据库（在项目详情的专业模式中关联）',
   webHint: '打开后研究员可以访问公开网页，问题内容会发给搜索服务。',

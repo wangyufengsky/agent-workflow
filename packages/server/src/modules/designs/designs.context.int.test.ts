@@ -1,12 +1,17 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   askKnowledgeOp,
+  CitationProblemCode,
   createConversationOp,
+  createDbConnectionOp,
   createDesignOp,
   createInitiativeOp,
   createTaskOp,
   DATA_EXPLORER_KEY,
+  DbTlsMode,
+  DbType,
   type DesignBlock,
   DesignDiagramKind,
   DesignEvidenceClass,
@@ -17,6 +22,7 @@ import {
   GENERAL_DESIGN_TEMPLATE_KEY,
   getDesignOp,
   getKnowledgeOp,
+  getKnowledgeSourceOptionsOp,
   type KnowledgeSources,
   KnowledgeTurnStatus,
   MCP_TOOL_PREFIX,
@@ -27,6 +33,7 @@ import {
   reviseDesignSectionOp,
   searchProjectDesignsOp,
   sendAssistantMessageOp,
+  setProjectDbConnectionsOp,
   startTaskOp,
   TRANSACTION_EXPLORER_KEY,
   UiMode,
@@ -242,7 +249,12 @@ function researchPrompt(question: string) {
   return prompt;
 }
 
-async function askWithSources(projectId: string, question: string, sources: KnowledgeSources, turn = answer()) {
+async function askWithSources(
+  projectId: string,
+  question: string,
+  sources: KnowledgeSources | undefined,
+  turn = answer(),
+) {
   t.fake.enqueue(turn, researcher);
   const result = await t.call(askKnowledgeOp, { projectId, question, sources });
   expect(result.status, JSON.stringify(result.body)).toBe(201);
@@ -415,6 +427,65 @@ it('三类多版本设计按完整标识符、标题、正文排序并可读完�
   );
 });
 
+it('操作省略来源时保存项目默认值，显式关闭则拦截设计工具', async () => {
+  const { project } = await addProject(t, { files: { 'src/api.ts': 'export const version = 1;' } });
+  const design = await seedDesign(project.id, '项目退款设计', true, 5);
+  const { status, body } = await t.call(getKnowledgeSourceOptionsOp, { projectId: project.id });
+  expect(status).toBe(200);
+  expect(body).toEqual({
+    defaults: { code: true, docs: true, database: false, design: true, web: false },
+    designCount: 1,
+    databaseCount: 0,
+  });
+  const connection = await t.call(createDbConnectionOp, {
+    name: '退款查询库',
+    type: DbType.Mysql,
+    host: '127.0.0.1',
+    port: 3306,
+    database: 'refunds',
+    username: 'researcher',
+    password: '',
+    tlsMode: DbTlsMode.Off,
+  });
+  expect(connection.status).toBe(201);
+  expect(
+    (await t.call(setProjectDbConnectionsOp, { id: project.id, connectionIds: [connection.body.id] })).status,
+  ).toBe(200);
+  const ref = { designId: design.id, sectionId: firstSection(design).id };
+  const ask = (sources: KnowledgeSources | undefined) =>
+    askWithSources(
+      project.id,
+      sources === undefined ? '按默认来源问退款' : '只查代码的退款问答',
+      sources,
+      script()
+        .callTool(McpToolName.SearchDesigns, { query: '退款' })
+        .callTool(McpToolName.ReadDesignSection, ref)
+        .callTool(McpToolName.DbListConnections, {})
+        .callTool(McpToolName.SubmitAnswer, { answer: '已核对。', citations: [] }),
+    );
+  const linkedDefaults = (await t.call(getKnowledgeSourceOptionsOp, { projectId: project.id })).body.defaults;
+  expect(linkedDefaults).toEqual({ ...body.defaults, database: true });
+  const automatic = await ask(undefined);
+  const explicit = await ask({ ...codeOnly, design: false });
+  for (const [asked, expected] of [
+    [automatic, linkedDefaults],
+    [explicit, { ...codeOnly, design: false }],
+  ] as const) {
+    const stored = (await t.call(getKnowledgeOp, { id: asked.conversation.id })).body;
+    expect(stored.sources).toEqual(expected);
+    const calls = t.fake.toolCalls.filter(({ sessionId }) => sessionId === asked.prompt.sessionId);
+    for (const name of [McpToolName.SearchDesigns, McpToolName.ReadDesignSection]) {
+      expect(calls.find((call) => call.name === name)).toMatchObject(
+        expected.design ? { isError: false } : { isError: true, result: { code: ErrorCode.McpToolNotAllowed } },
+      );
+    }
+    expect(calls.find(({ name }) => name === McpToolName.DbListConnections)).toMatchObject({
+      isError: false,
+      result: { connections: expected.database ? [expect.objectContaining({ name: connection.body.name })] : [] },
+    });
+  }
+});
+
 it('问答、专业助手与开发节点经 MCP 查询和读取，旧问答续问和简单助手被拒绝', async () => {
   const { project } = await addProject(t, { files: { 'src/api.ts': 'export const version = 1;' } });
   const design = await seedDesign(project.id, '退款设计', true, 5);
@@ -425,9 +496,21 @@ it('问答、专业助手与开发节点经 MCP 查询和读取，旧问答续�
     script().callTool(McpToolName.SearchDesigns, search).callTool(McpToolName.ReadDesignSection, ref);
   const asks = queryDesign()
     .callTool(McpToolName.ReadOfficeFile, { path: 'report.docx' })
+    .callTool(McpToolName.SubmitAnswer, {
+      answer: '源码引用 [1]。',
+      citations: [{ type: 'file', path: 'src/not-found.ts', start_line: 1, end_line: 1 }],
+    })
     .callTool(McpToolName.SubmitAnswer, { answer: '已核对。', citations: [] });
   const { conversation, prompt } = await askWithSources(project.id, '第一次查设计', designOnly, asks);
   expect(prompt.text).toContain('<project-design-context>');
+  expect(conversation.sources).toEqual(designOnly);
+  expect(t.fake.toolCalls.find(({ name }) => name === McpToolName.SubmitAnswer)).toMatchObject({
+    isError: true,
+    result: {
+      code: ErrorCode.KnowledgeCitationInvalid,
+      details: { problems: [expect.objectContaining({ code: CitationProblemCode.SourceNotSelected })] },
+    },
+  });
   const researchSession = t.fake.sessions.find(({ id }) => id === prompt.sessionId);
   const deniedRules = ['read', 'glob', 'grep', 'bash', MCP_TOOL_PREFIX + McpToolName.ReadOfficeFile].map(
     (permission) => ({
@@ -456,6 +539,9 @@ it('问答、专业助手与开发节点经 MCP 查询和读取，旧问答续�
 
   const { conversation: old, prompt: oldPrompt } = await askWithSources(project.id, '旧问答', codeOnly);
   expect(oldPrompt.text).not.toContain('<project-design-context>');
+  using oldDb = new DatabaseSync(join(t.dataDir, DATABASE_FILE));
+  oldDb.prepare('UPDATE knowledge_conversations SET sources = ? WHERE id = ?').run(JSON.stringify(codeOnly), old.id);
+  expect((await t.call(getKnowledgeOp, { id: old.id })).body.sources).not.toHaveProperty('design');
   t.fake.enqueue(
     queryDesign().callTool(McpToolName.SubmitAnswer, { answer: '来源未授权。', citations: [] }),
     researcher,

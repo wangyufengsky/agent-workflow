@@ -19,6 +19,7 @@ import {
   KNOWLEDGE_TITLE_MAX_CHARS,
   type KnowledgeConversationDTO,
   type KnowledgeConversationSummaryDTO,
+  type KnowledgeSourceOptions,
   type KnowledgeSources,
   type KnowledgeTaskMaterialRequest,
   type KnowledgeTurnDTO,
@@ -57,6 +58,7 @@ export type KnowledgeServiceDeps = {
   settings: SettingsService;
   prompts: Prompts;
   projectDesignContext: (projectId: string) => string;
+  countProjectDesigns: (projectId: string) => number;
   /** What the researcher read with the browser, for its `web` citations' excerpts (29 §2.8). */
   browser: Pick<BrowserService, 'pageText'>;
 };
@@ -154,6 +156,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         name: project.name,
         repoPath: project.repoPath,
         databaseCount: databases.forProject(project.id).length,
+        designCount: deps.countProjectDesigns(project.id),
       },
       turns: turns.map((t) => toTurnDto(t, summaryOf(summaries, t))),
       createdAt: conversation.createdAt,
@@ -264,8 +267,12 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     await started;
   }
 
-  function assertDatabaseSelectable(projectId: string, sources: KnowledgeSources): void {
-    if (sources.database && databases.forProject(projectId).length === 0) {
+  function defaultSources(databaseCount: number): KnowledgeSources {
+    return { code: true, docs: true, database: databaseCount > 0, design: true, web: false };
+  }
+
+  function assertDatabaseSelectable(databaseCount: number, sources: KnowledgeSources): void {
+    if (sources.database && databaseCount === 0) {
       throw new AppError(ErrorCode.ValidationFailed, 'The project has no linked database', {
         issues: [{ path: ['sources', 'database'], message: 'the project has no linked database' }],
       });
@@ -355,16 +362,31 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
       return { items, nextCursor: rows.length > limit && last !== undefined ? `${last.updatedAt}.${last.id}` : null };
     },
 
+    sourceOptions(projectId: string): KnowledgeSourceOptions {
+      projects.getRecord(projectId);
+      const databaseCount = databases.forProject(projectId).length;
+      return {
+        defaults: defaultSources(databaseCount),
+        databaseCount,
+        designCount: deps.countProjectDesigns(projectId),
+      };
+    },
+
     /** A new conversation and its first question (`knowledge.ask`). */
     async ask({
       projectId,
       question,
-      sources,
+      sources: requestedSources,
       model,
       permissionMode = PermissionMode.Ask,
     }: AskKnowledgeRequest): Promise<KnowledgeConversationDTO> {
       projects.getRecord(projectId);
-      assertDatabaseSelectable(projectId, sources);
+      const databaseCount = databases.forProject(projectId).length;
+      const sources =
+        requestedSources === undefined
+          ? defaultSources(databaseCount)
+          : { ...requestedSources, design: requestedSources.design === true };
+      assertDatabaseSelectable(databaseCount, sources);
       attempts.requireReady();
       const now = clock.now();
       const conversation: Conversation = {

@@ -259,6 +259,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.schedules.delete': '删除定时任务',
   'op.knowledge.list': '知识问答对话记录',
   'op.knowledge.get': '查看知识问答对话',
+  'op.knowledge.sourceOptions': '查看问答资料来源',
   'op.knowledge.ask': '向项目提问',
   'op.knowledge.followUp': '继续追问',
   'op.knowledge.setPermissionMode': '修改问答权限',

@@ -6,6 +6,7 @@ import {
   followUpKnowledgeRequestSchema,
   knowledgeConversationSchema,
   knowledgeConversationSummarySchema,
+  knowledgeSourceOptionsSchema,
   knowledgeTaskMaterialRequestSchema,
   listKnowledgeQuerySchema,
 } from '../contracts/api/knowledge.ts';
@@ -40,11 +41,25 @@ export const getKnowledgeOp = defineOperationContract({
   http: { method: 'GET', path: '/knowledge/conversations/:id' },
 });
 
+export const getKnowledgeSourceOptionsOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: false },
+  id: 'knowledge.sourceOptions',
+  title: 'op.knowledge.sourceOptions',
+  description: 'Read the default knowledge sources and their available counts for a project',
+  input: z.object({ projectId: z.string().min(1) }),
+  output: knowledgeSourceOptionsSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/knowledge/projects/:projectId/sources' },
+  refs: { projectId: InputRef.Project },
+});
+
 export const askKnowledgeOp = defineOperationContract({
   ...common,
   id: 'knowledge.ask',
   title: 'op.knowledge.ask',
-  description: 'Ask a question about a project; a read-only researcher answers with citations',
+  description:
+    'Ask a question about a project. Omit sources to use the project defaults. A read-only researcher answers with citations',
   input: askKnowledgeRequestSchema,
   assistantOmit: ['permissionMode'],
   output: knowledgeConversationSchema,

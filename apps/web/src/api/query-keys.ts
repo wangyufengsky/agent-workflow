@@ -110,6 +110,8 @@ export const queryKeys = {
   ],
   /** Every knowledge query shares this prefix; `knowledge.updated` refreshes them all. */
   knowledge: ['knowledge'],
+  knowledgeSourceOptions: ['knowledge', 'sources'],
+  knowledgeSources: (projectId: string) => ['knowledge', 'sources', projectId],
   knowledgeConversation: (id: string) => ['knowledge', 'conversation', id],
   knowledgePages: (filter: Record<string, string | undefined>) => ['knowledge', 'list', filter],
   knowledgeCitation: (turnId: string, index: number) => ['knowledge', 'citation', turnId, index],

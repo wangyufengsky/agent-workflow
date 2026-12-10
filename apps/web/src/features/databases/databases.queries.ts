@@ -30,6 +30,7 @@ function useConnectionsMutation<I, O>(run: (input: I) => Promise<O>) {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.dbConnections }),
         queryClient.invalidateQueries({ queryKey: queryKeys.projects }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeSourceOptions }),
       ]),
   });
 }
@@ -49,6 +50,9 @@ export function useSetProjectDbConnections() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: { id: string; connectionIds: string[] }) => callOperation(setProjectDbConnectionsOp, input),
-    onSuccess: (project) => queryClient.setQueryData(queryKeys.project(project.id), project),
+    onSuccess: (project) => {
+      queryClient.setQueryData(queryKeys.project(project.id), project);
+      return queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeSources(project.id) });
+    },
   });
 }

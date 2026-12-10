@@ -109,7 +109,11 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.DeckUpdated:
       return refreshDecks(qc);
     case ServerEventType.DesignUpdated:
-      return qc.invalidateQueries({ queryKey: queryKeys.designs });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: queryKeys.designs }),
+        qc.invalidateQueries({ queryKey: queryKeys.knowledgeSourceOptions }),
+      ]);
+      return;
     case ServerEventType.GitReviewUpdated:
       return refreshGitReview(qc, event.data.projectId, event.data.reviewId);
     case ServerEventType.TeamAnalysisUpdated:

@@ -3,6 +3,7 @@ import {
   deleteKnowledgeOp,
   followUpKnowledgeOp,
   getKnowledgeOp,
+  getKnowledgeSourceOptionsOp,
   knowledgeCitationOp,
   listKnowledgeOp,
   setKnowledgePermissionModeOp,
@@ -16,6 +17,7 @@ export function knowledgeOperations(knowledge: KnowledgeService) {
   return [
     implement(listKnowledgeOp, (input) => knowledge.list(input)),
     implement(getKnowledgeOp, ({ id }) => knowledge.get(id)),
+    implement(getKnowledgeSourceOptionsOp, ({ projectId }) => knowledge.sourceOptions(projectId)),
     implement(askKnowledgeOp, (input) => knowledge.ask(input)),
     implement(followUpKnowledgeOp, ({ id, question, model }) => knowledge.followUp(id, question, model)),
     implement(setKnowledgePermissionModeOp, ({ id, permissionMode }) =>

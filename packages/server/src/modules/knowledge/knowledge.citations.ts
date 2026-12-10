@@ -65,6 +65,10 @@ async function checkCitation(
     report(CitationProblemCode.SourceNotSelected, `${kind} is not a source of this question`, { kind, allowed });
   switch (citation.type) {
     case CitationType.File: {
+      if (!scope.sources.code && !scope.sources.docs) {
+        notSelected(classifySource(citation.path));
+        return undefined;
+      }
       const file = await readRepoFile(scope.repoPath, citation.path);
       if (typeof file === 'string') {
         report(file, `${citation.path} is not a file inside the repository`, { path: citation.path });

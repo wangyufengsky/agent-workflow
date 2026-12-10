@@ -450,13 +450,14 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 13a. 知识问答（v1.1）
 
-见 [18-knowledge.md §4](18-knowledge.md#4-api操作清单)。全部 `mode = simple` 且不进命令面板。资料快照和权限档位管理由界面调用，其他操作开放给助手（D68）。助手新建知识对话由后端继承发起对话的权限；助手追问现有知识对话时沿用该知识对话已保存的档位。
+见 [18-knowledge.md §4](18-knowledge.md#4-api操作清单)。全部 `mode = simple` 且不进命令面板。资料来源选项、资料快照和权限档位管理由界面调用，其他操作开放给助手（D68）。助手新建知识对话由后端继承发起对话的权限；助手追问现有知识对话时沿用该知识对话已保存的档位。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
 | GET | `/knowledge/conversations?projectId&query&limit&cursor` | `knowledge.list` | read | `{ items: KnowledgeConversationSummaryDTO[], nextCursor }`，按 `updated_at` 倒序；`query` 匹配问题与回答 |
-| GET | `/knowledge/conversations/:id` | `knowledge.get` | read | `KnowledgeConversationDTO`（`permissionMode`、全部轮次、状态、回答、引用、`awaitingInput`） |
-| POST | `/knowledge/conversations` | `knowledge.ask` | read | `{ projectId, question, sources, model?, permissionMode? }`（界面省略权限时为 `ask`；`model`：`provider/model`；`null` 为 opencode 默认；省略为 `ai.defaultModel`，D67 ④） → 201 详情。显式传入 sources.design 为 true 时授权设计查询。项目有就绪设计时，首轮附三类设计目录与各自的基线。缺少该字段按关闭处理。追问沿用已有上下文。opencode 未就绪 503；项目无关联数据库却勾选数据库 400 |
+| GET | `/knowledge/conversations/:id` | `knowledge.get` | read | `KnowledgeConversationDTO`（`permissionMode`、项目关联数据库与设计数量、全部轮次、状态、回答、引用、`awaitingInput`） |
+| GET | `/knowledge/projects/:projectId/sources` | `knowledge.sourceOptions` | read | `{ defaults, databaseCount, designCount }`。设计数量是项目内已保存设计的总数，包含未完成设计。 |
+| POST | `/knowledge/conversations` | `knowledge.ask` | read | `{ projectId, question, sources?, model?, permissionMode? }`（界面省略权限时为 `ask`；`model`：`provider/model`；`null` 为 opencode 默认；省略为 `ai.defaultModel`，D67 ④） → 201 详情。省略整个 `sources` 时采用服务端默认值：代码、文档、项目设计开启，数据库仅在项目已关联连接时开启，网络检索关闭。显式选择优先，显式对象或历史记录缺少 `design` 时按关闭处理。启用设计且有就绪设计时，首轮附三类设计目录和基线。追问沿用已有上下文。opencode 未就绪 503；项目无关联数据库却勾选数据库 400 |
 | POST | `/knowledge/conversations/:id/turns` | `knowledge.followUp` | read | `{ question, model? }`（可换模型）；上一轮研究中 409 `KNOWLEDGE_CONVERSATION_BUSY` |
 | PATCH | `/knowledge/conversations/:id/permission-mode` | `knowledge.setPermissionMode` | critical | `{ permissionMode }` → 更新后的 `KnowledgeConversationDTO`；仅界面调用；可以在研究中修改，之后的新权限请求采用新档位，现有待审批项继续等待处理。研究员的只读限制与资料范围继续生效 |
 | POST | `/knowledge/conversations/:id/stop` | `knowledge.stop` | write | 中止研究中的一轮；已结束 409 `STATE_TRANSITION_INVALID` |

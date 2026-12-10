@@ -147,7 +147,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | 枚举 | 值 | 说明 |
 | --- | --- | --- |
 | `KnowledgeTurnStatus` | `researching` · `answered` · `stopped` · `failed` | 一轮的状态，由其 `research` 尝试的状态推导（`knowledgeTurnStatusOf`，18 §3），不存储 |
-| `KnowledgeSourceKind` | `code` · `docs` · `database` · `web` | 资料范围与引用的来源类别；文件按 `classifySource(path)` 分为代码或文档（`KNOWLEDGE_DOC_DIRS`、`KNOWLEDGE_DOC_EXTENSIONS`） |
+| `KnowledgeSourceKind` | `code` · `docs` · `design` · `database` · `web` | 资料范围与引用的来源类别；文件按 `classifySource(path)` 分为代码或文档（`KNOWLEDGE_DOC_DIRS`、`KNOWLEDGE_DOC_EXTENSIONS`） |
 | `CitationType` | `file` · `database` · `web` | `submit_answer` 的引用类型（18 §6.1） |
 | `SessionAgent` | `planner` · `executor` · `reviewer` · `database_analyst` · `researcher` · `slides_writer` · `designer` · `code_reviewer` · `delegate` | 会话以哪个 agent 运行（`enums/workflow.ts`）；角色的基础类型包括规划、执行、审查与数据库分析；`slides_writer` 为 PPT 写作者（23 §7.1）；`code_reviewer` 为 Git 工作台的只读审查与草拟提交信息（27 §4.3） |
 

@@ -631,7 +631,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 - search_designs 接收 { query?, templateKey?, designId?, page? }，首位页码为 1，每页最多 50 项。关键词忽略大小写，交易码、完整仓库相对路径和可识别的完整表名优先，随后是标题、正文命中，同一优先级内按设计最近更新时间排列。路径匹配覆盖章节的静态证据、代码块和关联文件；仅匹配未归属章节的扫描文件时返回设计条目。省略关键词按模板分组列设计。返回 { items, nextPage }，项目含设计 ID、可空章节 ID、标题、设计标题、模板键、可空的代码基线 SHA、设计状态、可空的章节生成状态和命中片段。
 - 普通会话调用 read_design_section 传 { designId, sectionId, offset? }，返回 { title, generated, contentVersion, content, nextOffset }。content 按 UTF-16 偏移分页，从 0 开始，按返回的 nextOffset 续读，拼接后解析为 { summary, blocks, files, diagrams }。未生成章节的 content 是 JSON null。contentVersion 为标题与未分页内容的 SHA-256，纯审查状态变化不影响版本。设计工作台的原有调用仍传 { sectionId, field, offset? }，返回 { content, nextOffset }。
-- 问答与助手使用会话所属项目，任务节点使用任务所属项目。外部项目和不属于该设计的章节统一返回 NOT_FOUND。问答缺少 design 授权及助手缺少项目归属返回 MCP_TOOL_NOT_ALLOWED。助手工具仅限专业模式。展开文件原文仍受代码和文档权限约束。
+- 问答与助手使用会话所属项目，任务节点使用任务所属项目。外部项目和不属于该设计的章节统一返回 NOT_FOUND。问答读取对话已保存的 design 授权，关闭时返回 MCP_TOOL_NOT_ALLOWED。省略整个来源对象创建时默认开启设计，已保存的旧记录缺字段时保持关闭。助手缺少项目归属时返回 MCP_TOOL_NOT_ALLOWED。助手工具仅限专业模式。展开文件原文仍受代码和文档权限约束。
 
 应用助手通过既有 `open_page` 工具跳转到 `designs`（列表）、`design_new`（新建）或
 `design_workbench`（`params.designId` 必填）。使用与其他助手页面相同的 `assistant.navigate` 事件。
