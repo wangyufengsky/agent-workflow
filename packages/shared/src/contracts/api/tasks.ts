@@ -41,6 +41,7 @@ import {
   browserCaseSchema,
   browserTestScopeSchema,
 } from './browser-cases.ts';
+import { replayDispositionSchema, replayEvidenceSchema, replaySelectionSchema } from './comparison-replay.ts';
 import { deliverySchema, taskPullRequestSchema } from './delivery.ts';
 import { designImpactLookupSchema } from './designs.ts';
 import { frontendRoundSchema } from './frontend.ts';
@@ -56,7 +57,7 @@ import { performanceDiagnosisSchema, performanceOptimizationInputSchema, perform
 import { projectModuleCompoundSelectionSchema } from './project-modules.ts';
 import { requirementItemsInputSchema } from './requirements.ts';
 import { skillRefSchema } from './skills.ts';
-import { comparisonReportSchema, transactionRowSchema } from './system-comparison.ts';
+import { comparisonReportSchema, replayBindingsSchema, transactionRowSchema } from './system-comparison.ts';
 import { taskCodeReviewReportSchema } from './task-code-review.ts';
 
 export const taskDesignImpactSchema = designImpactLookupSchema.extend({
@@ -139,6 +140,7 @@ export const createTaskRequestSchema = z.object({
     .object({
       oldProjectId: z.string().min(1),
       oldRef: z.string().trim().min(1).optional(),
+      replay: z.array(replaySelectionSchema).min(1).optional(),
     })
     .optional(),
   checkpoints: checkpointsSchema.partial().optional(),
@@ -157,6 +159,9 @@ export const nodeResultSchema = submitResultInputSchema.extend({
   browserCaseReport: browserCaseReportSchema.optional(),
   reviewReport: taskCodeReviewReportSchema.optional(),
   comparisonSelection: z.array(z.int().positive()).optional(),
+  comparisonReplayBindings: replayBindingsSchema.optional(),
+  replayEvidence: replayEvidenceSchema.optional(),
+  replayDispositions: z.array(replayDispositionSchema).optional(),
   handoffAttemptId: z.string().optional(),
   handoffCommitSha: z.string().optional(),
 });
@@ -358,9 +363,22 @@ export const taskDetailSchema = taskSummarySchema.extend({
   functionalTest: functionalTestScopeSchema.optional(),
   skills: z.array(skillRefSchema).optional(),
   comparisonReview: z
-    .object({ nodeId: z.string(), submittedAttempt: z.number(), rows: z.array(transactionRowSchema) })
+    .object({
+      nodeId: z.string(),
+      submittedAttempt: z.number(),
+      rows: z.array(transactionRowSchema),
+      replay: z.array(replaySelectionSchema.safeExtend({ title: z.string() })).optional(),
+    })
     .optional(),
   comparisonReport: comparisonReportSchema.optional(),
+  comparisonReplayReport: z
+    .object({
+      nodeId: z.string(),
+      evidence: replayEvidenceSchema,
+      dispositions: z.array(replayDispositionSchema),
+    })
+    .optional(),
+  comparisonSourceReport: z.object({ taskId: z.string(), nodeId: z.string(), staticCommit: z.string() }).optional(),
   requirement: z.string(),
   failedPhase: taskFailedPhaseSchema.nullable(),
   failure: errorInfoSchema.nullable(),

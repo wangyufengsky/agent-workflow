@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   AppError,
   type AttemptDTO,
+  type ComparisonReplay,
   ErrorCode,
   FUNCTIONAL_TEST_NODE,
   type FunctionalTestCase,
@@ -24,6 +25,7 @@ import {
   type PerformanceOptimization,
   type PerformanceRun,
   PreviewState,
+  type ReplaySelection,
   ServerEventType,
   type TaskDetailDTO,
   TaskStatus,
@@ -798,6 +800,25 @@ export function createFunctionalTests({
 
   const revisions = functionalTestRevisions({ repo, resolve, context });
   return {
+    resolveReplayCases(projectId: string, selections: ReplaySelection[]): ComparisonReplay['scenarios'] {
+      const selected = new Set<string>();
+      return selections.map((selection) => {
+        const { taskId, caseId, version } = selection;
+        const id = JSON.stringify([taskId, caseId, version]);
+        if (selected.has(id)) throw new AppError(ErrorCode.ValidationFailed, 'Select each replay case version once');
+        selected.add(id);
+        const { record } = context(taskId);
+        if (record.project.id !== projectId)
+          throw new AppError(ErrorCode.ValidationFailed, 'Select replay cases from the new project');
+        const { title, replayScenario } = caseOf(repo.get(taskId), caseId, version);
+        if (replayScenario === undefined)
+          throw new AppError(ErrorCode.ValidationFailed, 'The selected case version has no replay scenario', {
+            caseId,
+            version,
+          });
+        return { ...selection, title, scenario: replayScenario };
+      });
+    },
     resolveOptimizationCases(
       projectId: string,
       selections: PerformanceOptimization['cases'],

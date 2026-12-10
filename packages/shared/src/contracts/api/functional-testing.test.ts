@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FUNCTIONAL_TEST_JAVA_MAIN_SCRIPT } from '../../constants/functional-testing.ts';
+import { replayScenarioSchema } from './comparison-replay.ts';
 import {
   functionalTestCaseSaveSchema,
   functionalTestCaseSchema,
@@ -63,4 +64,27 @@ it('新功能用例仅接受精确探测键，并保留已有用例的读取兼�
   expect(functionalTestCaseSchema.parse({ ...legacy, id: 'case', number: 'FT-01', version: 1 }).requires).toEqual(
     legacy.requires,
   );
+});
+
+it('回放忽略和数值容差要求 JSON Pointer 与非空理由', () => {
+  const scenario = { input: null, old: { target: 'old-test' }, new: { target: 'new-test' } };
+  expect(replayScenarioSchema.safeParse({ ...scenario, ignore: [{ path: '/response/id' }] }).success).toBe(false);
+  expect(
+    replayScenarioSchema.safeParse({
+      ...scenario,
+      tolerances: [{ path: '/response/id', reason: ' ', maxDelta: 1 }],
+    }).success,
+  ).toBe(false);
+  expect(
+    replayScenarioSchema.safeParse({
+      ...scenario,
+      ignore: [{ path: '/response/~2', reason: '跟踪编号' }],
+    }).success,
+  ).toBe(false);
+  expect(
+    replayScenarioSchema.safeParse({
+      ...scenario,
+      ignore: [{ path: '/response/~0/~1/id', reason: '跟踪编号' }],
+    }).success,
+  ).toBe(true);
 });

@@ -7,6 +7,7 @@ import {
   ATTENTION_INBOX_KINDS,
   type AttachmentDTO,
   AttachmentOwnerKind,
+  type ComparisonReplay,
   ErrorCode,
   type ErrorInfo,
   InboxKind,
@@ -14,6 +15,7 @@ import {
   NodeStatus,
   PERF_DIAGNOSE_WORKFLOW_KEY,
   type PerformanceOptimization,
+  type ReplaySelection,
   resolveTaskDisplayGroup,
   ServerEventType,
   TaskEvent,
@@ -56,6 +58,7 @@ import { createTasksRepo, type Task, type TaskChanges } from './tasks.repo.ts';
 import { createVerifySteps } from './tasks.verify.ts';
 
 export type TasksServiceDeps = {
+  resolveReplayCases: (projectId: string, selections: ReplaySelection[]) => ComparisonReplay['scenarios'];
   resolvePerformanceCases: (
     projectId: string,
     selections: PerformanceOptimization['cases'],
@@ -249,6 +252,7 @@ export function createTaskState(deps: TasksServiceDeps) {
       taskKey: task.key,
       taskTitle: task.title,
       workflowKey: task.workflowKey,
+      ...(task.comparisonReplay === null ? {} : { comparisonReplay: task.comparisonReplay }),
       ...(task.performanceOptimization === null
         ? {}
         : {

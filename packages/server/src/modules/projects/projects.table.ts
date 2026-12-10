@@ -16,6 +16,7 @@ export const projectsTable = sqliteTable('projects', {
     .default(PROJECT_DEFAULT_ACCEPTANCE_MODE),
   checkCommand: text('check_command'),
   perfCommand: text('perf_command'),
+  replayCommand: text('replay_command'),
   /** `ProjectPreview` as JSON (29 §4.1); null when the project has no preview. */
   preview: text('preview'),
   hostingProvider: text('hosting_provider').$type<HostingProvider>(),

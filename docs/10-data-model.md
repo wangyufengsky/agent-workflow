@@ -60,6 +60,8 @@
 | hosting_credential_id | TEXT NULL → credentials | ON DELETE SET NULL |
 | created_at / updated_at | INTEGER | |
 
+项目回放设置 `projects.replay_command` 为可空 TEXT。用例场景存于 `functional_tests` 的原用例版本。每轮原始输出和输入位于 `runs/<taskId>/replay-*/`，程序比较及报告处置保存到 `nodes.result`；修复与复测沿用 `test_followups`。
+
 性能诊断项目设置 `projects.perf_command` 是可空 TEXT。诊断结果结构 `performanceDiagnosis` 保存到已有的 `nodes.result` 和 `tasks.result` JSON 列。压测原始输出按本轮保存到 `runs/<taskId>/perf-diagnose-*/`，随任务数据删除。
 
 性能优化的 `tasks.performance_optimization` 为可空 JSON。新任务保留创建时提交的轮数、初始路径、项目命令、选中的用例版本与运行配置。扩大范围时在同一字段增加 glob。每个采集节点在 `nodes.result.performanceRun` 保存提交、各轮退出码、指标、归档目录和行为结果。每轮原始文件与指标保存在该任务 `runs/<taskId>/` 的独立目录。结果卡使用 `tasks.result.performanceOptimization` 中首次基线和最近完成的候选验证。功能测试运行事件沿用 `functional_tests`。
@@ -209,6 +211,7 @@ type Acceptance = {
 | old_project_id | TEXT NULL → projects | 比对任务的老系统来源；引用它的任务删除后才可以删除该项目 |
 | old_ref | TEXT NULL | 比对任务创建时选择的老侧分支、标签或提交 |
 | old_commit | TEXT NULL | 比对任务准备时冻结的老侧提交 |
+| comparison_replay | TEXT(JSON) NULL | 已选场景的命令、功能用例来源及版本，固定场景 JSON。复测附上一份报告节点和静态证据提交 |
 | branch | TEXT NULL | |
 | merge_source | TEXT NULL | 合并任务的来源（27 §3.6，迁移 `0015_git_workbench`）：worktree 从它建出，准备阶段把 `base_branch` 合并进来 |
 | current_plan_id | TEXT NULL | 当前生效（confirmed）版本（无外键：plans 引用 tasks，两张表不能互相引用，D43） |
@@ -278,7 +281,7 @@ type Acceptance = {
 | status | TEXT | `NodeStatus` |
 | attempt_count | INTEGER | 消耗的预算 |
 | retry_feedback | TEXT NULL | 下次尝试附带 |
-| result | TEXT(JSON) NULL | 最近一次 `submit_result`，可附交接与服务端记录的尝试 ID 和提交。比对阶段将结构化结果保存在 `comparison`，确认清单同时保存编辑后的行及 `comparisonSelection`（从 1 开始的行号） |
+| result | TEXT(JSON) NULL | 最近一次 `submit_result`，可附交接与服务端记录的尝试 ID 和提交。比对阶段将结构化结果保存在 `comparison`，确认清单同时保存编辑后的行、`comparisonSelection` 与场景的 `comparisonReplayBindings`（从 1 开始的行号）；回放节点记录双方结果及人工处置 |
 | check_results | TEXT(JSON) NULL | 当前这份结果的检查结果；交了新结果或重新检查（D116）进入 `verifying` 时置空，检查全部跑完后写入，所以检查中为 NULL（上次没通过的原因在 `retry_feedback`）。`CheckResult[]`：命令检查 `{ kind: command, command, passed, output, exitCode, timedOut, unrunnable, skipped }`（输出保留末尾 `ACCEPTANCE_OUTPUT_MAX_CHARS`；`unrunnable: { program, reason } | null` 为应用环境无法运行，`skipped` 为用户跳过、未运行且不挡住步骤（`passed` 为 true），D116；之前写入的行没有这两项，读出为 `null` / `false`）；AI 评审 `{ kind: ai_review, focus, passed, output, attemptId, issues[] }`；页面体检 `{ kind: browser, passed, pages: [{ path, viewport, httpStatus, errors, warnings, screenshot }], output, unrunnable: { reason, logTail } \| null, skipped }`（v1.3，29 §7.4） |
 | commit_sha | TEXT NULL | |
 | position | INTEGER | 画布与列表排序 |

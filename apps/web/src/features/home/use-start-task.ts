@@ -34,7 +34,7 @@ export function useStartTask({
   projectId: string;
   permissionMode: import('@aw/shared').PermissionMode;
   workflowId: string | undefined;
-  comparison?: { newRef: string; input: CreateTaskRequest['comparison'] };
+  comparison?: { newRef: string; input: CreateTaskRequest['comparison']; blocked?: string };
   requirement: string;
   /** Files attached to the requirement (30 §2); none are still uploading or failed. */
   attachmentIds: readonly string[];
@@ -66,11 +66,12 @@ export function useStartTask({
     optimizationBlocked === undefined &&
     checklistReady &&
     !browserTestBlocked &&
-    (comparison === undefined || comparison.input !== undefined);
+    (comparison === undefined || (comparison.input !== undefined && comparison.blocked === undefined));
   // Why「开始」is unavailable, said next to it (only the requirement can be missing once projects and workflows load).
   const blocked = canStart
     ? undefined
     : (optimizationBlocked ??
+      comparison?.blocked ??
       (requirement.trim() === ''
         ? C.needsRequirement
         : attachmentsBlocked

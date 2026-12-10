@@ -173,7 +173,7 @@ function DesignRef({ id }: { id: string }) {
   return <Named ids={[id]} names={[query.data?.title]} query={query} />;
 }
 
-function RefValue({ kind, value, input }: { kind: InputRef; value: unknown; input: Input }) {
+function RefValue({ kind, value, taskId }: { kind: InputRef; value: unknown; taskId: unknown }) {
   const ids = idsSchema.safeParse(value).data;
   if (ids === undefined || ids.length === 0) return <pre className={styles.json}>{JSON.stringify(value, null, 2)}</pre>;
   const [first = ''] = ids;
@@ -181,8 +181,8 @@ function RefValue({ kind, value, input }: { kind: InputRef; value: unknown; inpu
     case InputRef.Task:
       return <TaskRef id={first} />;
     case InputRef.Node:
-      return typeof input.id === 'string' ? (
-        <NodeRef taskId={input.id} id={first} />
+      return typeof taskId === 'string' ? (
+        <NodeRef taskId={taskId} id={first} />
       ) : (
         <span className="mono">{first}</span>
       );
@@ -222,6 +222,8 @@ function RefValue({ kind, value, input }: { kind: InputRef; value: unknown; inpu
 export function InputSummary({ operation, input }: { operation: OperationContract; input: Input }) {
   const fields = Object.entries(input).filter(([field, value]) => value !== undefined && field !== MCP_SESSION_ARG);
   if (fields.length === 0) return null;
+  const taskField = Object.entries(operation.refs ?? {}).find(([, kind]) => kind === InputRef.Task)?.[0];
+  const taskId = taskField === undefined ? undefined : input[taskField];
   return (
     <dl className={styles.params} aria-label={CONFIRMATION_COPY.input}>
       {fields.map(([field, value]) => {
@@ -256,7 +258,7 @@ export function InputSummary({ operation, input }: { operation: OperationContrac
             </dt>
             <dd>
               {ref !== undefined ? (
-                <RefValue kind={ref} value={value} input={input} />
+                <RefValue kind={ref} value={value} taskId={taskId} />
               ) : text === undefined ? (
                 <pre className={styles.json}>{JSON.stringify(value, null, 2)}</pre>
               ) : (

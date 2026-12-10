@@ -132,6 +132,13 @@ export function createNodesRepo(db: DbExecutor) {
         .run();
     },
 
+    setResult(id: string, result: NodeResult, updatedAt: number): void {
+      db.update(t)
+        .set({ result: JSON.stringify(result), updatedAt })
+        .where(eq(t.id, id))
+        .run();
+    },
+
     setAcceptance(id: string, acceptance: NodeAcceptance, updatedAt: number): void {
       db.update(t)
         .set({ acceptance: JSON.stringify(acceptance), updatedAt })

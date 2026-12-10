@@ -211,7 +211,7 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
 
 ### 6.1 `get_task_context`
 
-比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。比对的只读权限也适用于文档处理员编写报告以及服务器重启后的会话。清单确认后，`comparisonInput` 提供总行数、缺口和已选交易的确认内容及行号；报告阶段还提供各行规则对照。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
+比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。比对的只读权限也适用于文档处理员编写报告以及服务器重启后的会话。清单确认后，`comparisonInput` 提供总行数、缺口和已选交易的确认内容及行号。报告阶段还提供各行规则对照及已运行的 `replayEvidence`。复测上下文通过 `comparisonStaticCommit` 标明沿用的静态证据。只有本交易至少有一个完整的双侧回放才接受 `replayed`。存在未忽略且超出容差的回放差异，或本交易有任何未完成的场景时，`replayed` 与 `same` 不能同时提交。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
 
 输入：`{}`
 

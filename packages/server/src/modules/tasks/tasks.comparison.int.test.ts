@@ -26,6 +26,7 @@ import {
   TaskStatus,
   TransactionMapping,
   type TransactionRow,
+  updateProjectOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -75,6 +76,7 @@ it('交易清单修正并确认子集后，规则和报告收到用户确认的�
   try {
     const current = await addProject(t);
     const old = await addProject(t);
+    await t.call(updateProjectOp, { id: current.project.id, replayCommand: 'must-not-run-without-a-scene' });
     const rows = [
       { oldId: 'OLD', newId: 'NEW', status: TransactionMapping.Mapped, evidence: [oldSource] },
       { oldId: null, newId: 'ADDED', status: TransactionMapping.Added, evidence: [newSource] },
@@ -233,6 +235,8 @@ it('交易清单修正并确认子集后，规则和报告收到用户确认的�
       { comparisonInput: { totalRows: 6, transactions: approved, rules } },
     ]);
     const detail = (await t.call(getTaskOp, { id })).body;
+    expect(detail.nodes.map(({ key }) => key)).toEqual(Object.values(ComparisonStep));
+    expect(detail.comparisonReplayReport).toBeUndefined();
     expect(detail.comparisonReport).toMatchObject({
       totalRows: 6,
       gaps: ['动态注册入口未完整覆盖'],

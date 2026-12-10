@@ -167,7 +167,13 @@ type CreateTaskRequest = {
 
 浏览器测试流程（`browser_test`）须携带 `browserTest: { target, writes: [{ method, path }] }`。`target` 是项目预览路径或不带凭据的 HTTP(S) 地址。写入方法为 POST、PUT、PATCH 或 DELETE，按完整路径匹配。任务详情返回同一份创建时冻结的授权。浏览器会话列表的 `attempts[].screenshots` 列出实际保存的截图文件。
 
-结构化比对在任务详情的 `comparison.structured` 标记三个固定步骤。跳过或调整任何一个固定步骤返回 409 `NODE_NOT_EDITABLE`。
+结构化比对在任务详情的 `comparison.structured` 标记固定步骤。项目可保存 `replayCommand`。创建比对时用 `comparison.replay` 选本项目功能用例 `taskId`、`caseId`、`version` 及至少一侧交易标识；根据交易确认表确定场景范围。歧义时在确认请求的 `comparison.replayBindings` 中指定该场景对应的行号或 `null`，保留原交易集合。任务详情的 `comparisonReplayReport` 提供场景证据和差异处置，复测另有 `comparisonSourceReport`。跳过或调整任何一个固定步骤返回 409 `NODE_NOT_EDITABLE`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/tasks/:taskId/comparison/disposition` | 以已完成报告节点 `nodeId`、场景 ID、差异路径、处置及理由保存。 |
+| POST | `/tasks/:taskId/comparison/repair` | 将所选差异交给新系统修复任务。 |
+| POST | `/tasks/:taskId/comparison/retest` | 解析新系统修复后的 `ref`，沿用老侧提交及所选用例版本，创建关联复测任务。 |
 
 比对流程（`system_compare`）须指定不同于新系统的 `comparison.oldProjectId`。新侧使用 `baseBranch`，老侧使用 `oldRef`，两处均接受分支、标签或提交。省略时使用各自项目的默认分支，启动时冻结两侧实际提交。其他流程提交 `comparison` 返回 400 `VALIDATION_FAILED`。任务详情在清单待确认时提供 `comparisonReview`（节点、尝试号和行）；完成报告后提供 `comparisonReport`（清单总行数、缺口和所选交易的确认内容、规则、结论与证据）。
 

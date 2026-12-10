@@ -8,7 +8,9 @@ import { tasksOperations } from './tasks.operations.ts';
 import { createTasksService } from './tasks.service.ts';
 import type { TasksServiceDeps } from './tasks.state.ts';
 
+export { replayScenarios } from './tasks.comparison.ts';
 export { runPerformanceOptimization } from './tasks.performance.ts';
+export { runComparisonReplay } from './tasks.replay.ts';
 export { readTaskPermissionPolicy, readTaskSkills, type Task } from './tasks.repo.ts';
 export type { TasksService } from './tasks.service.ts';
 export { tasksTable } from './tasks.table.ts';

@@ -249,6 +249,7 @@ export function createProjectsService({
       defaultBranch,
       checkCommand: await inferRepoCheckCommand(repoPath),
       perfCommand: null,
+      replayCommand: null,
       preview: await inferRepoPreview(repoPath),
       createdAt: now,
       updatedAt: now,

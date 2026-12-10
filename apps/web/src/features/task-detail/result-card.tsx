@@ -44,6 +44,7 @@ import { RemoteDeliveryStatus } from './remote-delivery-status.tsx';
 import { ReviewComments } from './review-comments.tsx';
 import { TaskComparisonReport } from './task-comparison.tsx';
 import styles from './task-page.module.css';
+import { TaskReplayReport } from './task-replay-report.tsx';
 
 const taskRoute = getRouteApi(ROUTE_IDS.task);
 
@@ -204,7 +205,12 @@ export function ResultCard({ task }: { task: TaskDetailDTO }) {
             )}
           </section>
         )}
-        {task.comparisonReport !== undefined && <TaskComparisonReport report={task.comparisonReport} />}
+        {task.comparisonReport !== undefined && (
+          <>
+            <TaskComparisonReport report={task.comparisonReport} />
+            <TaskReplayReport task={task} />
+          </>
+        )}
         {result.performanceDiagnosis !== undefined && (
           <PerformanceReport diagnosis={result.performanceDiagnosis} projectId={task.project.id} />
         )}

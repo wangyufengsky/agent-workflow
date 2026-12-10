@@ -29,6 +29,7 @@ import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { BATCHES_COPY } from '../../copy/batches.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { COMPARISON_REPLAY_COPY } from '../../copy/comparison-replay.ts';
 import { FUNCTIONAL_TEST_COPY } from '../../copy/functional-testing.ts';
 import { HOME_COPY as C } from '../../copy/home.ts';
 import { INITIATIVES_COPY } from '../../copy/initiatives.ts';
@@ -58,6 +59,7 @@ import { ChecklistField } from '../requirements/checklist-field.tsx';
 import { useSlashSkills } from '../skills/assistant-skill-picker.tsx';
 import { WorkflowSkillSummary } from '../skills/workflow-skill-summary.tsx';
 import { workflowsQuery } from '../tasks/tasks.queries.ts';
+import { ComparisonReplayFields, type ReplayChoice } from './comparison-replay-fields.tsx';
 import { FunctionalTestSource, useFunctionalTestSource } from './functional-test-source.tsx';
 import styles from './home.module.css';
 import { MoreOptionsFields } from './more-options.tsx';
@@ -148,6 +150,10 @@ export function HomeComposer({
   const [newRef, setNewRef] = useState('');
   const [oldRef, setOldRef] = useState('');
   const [oldProjectId, setOldProjectId] = useState('');
+  const [replay, setReplay] = useState<{ projectId: string; choices: ReplayChoice[] }>();
+  const hasReplay = project?.replayCommand != null;
+  const replayChoices = hasReplay && replay?.projectId === projectId ? replay.choices : [];
+  const replaySelection = replayChoices.map(({ selection }) => selection);
   const oldProject = projects.find((p) => p.id !== projectId && p.id === oldProjectId);
   const performanceDiagnosis = workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY;
   const optimizing = workflowKey === PERF_OPTIMIZE_WORKFLOW_KEY;
@@ -233,12 +239,16 @@ export function HomeComposer({
       ? {
           comparison: {
             newRef: newRef.trim(),
+            ...(replaySelection.some(({ oldId, newId }) => oldId === null && newId === null)
+              ? { blocked: COMPARISON_REPLAY_COPY.missingTransaction }
+              : {}),
             input:
               oldProject === undefined
                 ? undefined
                 : {
                     oldProjectId: oldProject.id,
                     ...(oldRef.trim() === '' ? {} : { oldRef: oldRef.trim() }),
+                    ...(replaySelection.length ? { replay: replaySelection } : {}),
                   },
           },
         }
@@ -271,6 +281,7 @@ export function HomeComposer({
       files.clear();
       setChecklist([]);
       setOptimization(undefined);
+      setReplay(undefined);
       setSelectedCaseIds([]);
       setPrefillIds([]);
       setApprovedFunctionalScope(undefined);
@@ -514,6 +525,18 @@ export function HomeComposer({
           onKeyDown={onKeyDown}
           onPaste={pasteFilesInto(files)}
         />
+        {comparing &&
+          project !== undefined &&
+          (hasReplay ? (
+            <ComparisonReplayFields
+              key={project.id}
+              projectId={project.id}
+              picked={replayChoices}
+              onChange={(choices) => setReplay({ projectId: project.id, choices })}
+            />
+          ) : (
+            <p className="hint">{COMPARISON_REPLAY_COPY.configure}</p>
+          ))}
         {optimizing && (
           <PerformanceOptimizationFields key={projectId} projectId={projectId} onChange={setOptimization} />
         )}

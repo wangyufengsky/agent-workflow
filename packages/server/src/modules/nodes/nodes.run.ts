@@ -9,6 +9,7 @@ import {
   CHECK_KIND_ORDER,
   type CheckResult,
   type CheckUnrunnableReason,
+  COMPARISON_REPLAY_STEP,
   ErrorCode,
   FunctionalTestStatus,
   InboxKind,
@@ -68,16 +69,18 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
   const { unit, clock, log, attempts, acceptance, inbox, roles, settings, prompts, locks } = deps;
   /** Verifications in progress, by node, so cancelling the task can stop them. */
   const verifications = new Map<string, AbortController>();
-  const performanceRuns = new Map<string, { controller: AbortController; settled: Promise<void> }>();
-  let performanceClosing = false;
-  const isPerformanceNode = (node: Node) => isPerformanceRunNode(node.key) && deps.isPerformanceTask(node.taskId);
+  const repositoryRuns = new Map<string, { controller: AbortController; settled: Promise<void> }>();
+  let repositoryRunsClosing = false;
+  const isRepositoryRunNode = (node: Node) =>
+    (node.key === COMPARISON_REPLAY_STEP && deps.isComparisonReplayTask(node.taskId)) ||
+    (isPerformanceRunNode(node.key) && deps.isPerformanceTask(node.taskId));
   /** Told, inside the transaction that finishes it, when a verify step is done and which commit it verified. */
   const verifiedListeners: Array<(node: Node, commitSha: string) => void> = [];
 
   /** Another attempt while budget remains, otherwise failed (09 §3). */
   function fail(node: Node, event: NodeEvent, feedback: string, changes: NodeChanges = {}): Node {
     const to =
-      deps.isBrowserTestTask?.(node.taskId) === true || isPerformanceNode(node)
+      deps.isBrowserTestTask?.(node.taskId) === true || isRepositoryRunNode(node)
         ? NodeStatus.Failed
         : nextAfterFailure(node.attemptCount, settings.get('node.maxAttempts'));
     return move(node, event, to, {
@@ -321,7 +324,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
     // Cancelled with its task, or already moved on.
     if (node.status !== NodeStatus.Running && node.status !== NodeStatus.WaitingInput) return;
     const browserTest = deps.isBrowserTestTask?.(node.taskId) === true;
-    if (attempt.status === AttemptStatus.Interrupted && !browserTest && !isPerformanceNode(node)) interrupt(node);
+    if (attempt.status === AttemptStatus.Interrupted && !browserTest && !isRepositoryRunNode(node)) interrupt(node);
     else if (attempt.error?.code === ErrorCode.AttemptContextBudget) {
       move(node, NodeEvent.AttemptFailed, NodeStatus.Failed, {
         finishedAt: clock.now(),
@@ -411,7 +414,9 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
     dispatch(nodeId: string, ctx: NodeRunContext): void {
       const node = get(nodeId);
       const performance = ctx.performanceOptimization !== undefined && isPerformanceRunNode(node.key);
-      if (performance && performanceClosing) return;
+      const replay = node.key === COMPARISON_REPLAY_STEP ? ctx.comparisonReplay : undefined;
+      const repositoryRun = performance || replay !== undefined;
+      if (repositoryRun && repositoryRunsClosing) return;
       const role = roles.get(node.roleId);
       move(node, NodeEvent.Dispatch, undefined, {
         attemptCount: node.attemptCount + 1,
@@ -419,7 +424,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
         finishedAt: null,
       });
       const test = ctx.browserCase;
-      if (test !== undefined || performance) {
+      if (test !== undefined || repositoryRun) {
         const controller = new AbortController();
         const run = () =>
           attempts.runLocal(
@@ -431,20 +436,25 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
               directory: ctx.directory,
             },
             async (attempt, attemptSignal) => {
-              const signal = performance ? AbortSignal.any([attemptSignal, controller.signal]) : attemptSignal;
+              const signal = repositoryRun ? AbortSignal.any([attemptSignal, controller.signal]) : attemptSignal;
               const result =
-                test === undefined
-                  ? { summary: node.title, performanceRun: await deps.runOptimization(attempt, ctx, node.key, signal) }
-                  : { summary: test.name, browserCaseReport: await deps.runBrowserCase(attempt, test, signal) };
+                replay !== undefined
+                  ? { summary: node.title, replayEvidence: await deps.runReplay(attempt, ctx, replay, signal) }
+                  : test === undefined
+                    ? {
+                        summary: node.title,
+                        performanceRun: await deps.runOptimization(attempt, ctx, node.key, signal),
+                      }
+                    : { summary: test.name, browserCaseReport: await deps.runBrowserCase(attempt, test, signal) };
               signal.throwIfAborted();
               await submitResult(attempt, result, ctx);
             },
           );
         inBackground(nodeId, () => {
           const pending = run();
-          if (!performance) return pending;
-          const settled = pending.finally(() => performanceRuns.delete(ctx.taskId));
-          performanceRuns.set(ctx.taskId, { controller, settled });
+          if (!repositoryRun) return pending;
+          const settled = pending.finally(() => repositoryRuns.delete(ctx.taskId));
+          repositoryRuns.set(ctx.taskId, { controller, settled });
           return settled;
         });
         return;
@@ -578,9 +588,9 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
         : { kind: check.kind, ...check.unrunnable };
     },
 
-    async stopPerformanceRuns(taskId?: string): Promise<void> {
-      if (taskId === undefined) performanceClosing = true;
-      const active = [...performanceRuns].filter(([id]) => taskId === undefined || id === taskId);
+    async stopRepositoryRuns(taskId?: string): Promise<void> {
+      if (taskId === undefined) repositoryRunsClosing = true;
+      const active = [...repositoryRuns].filter(([id]) => taskId === undefined || id === taskId);
       for (const [, { controller }] of active) controller.abort();
       await Promise.all(active.map(([, { settled }]) => settled));
     },
@@ -599,7 +609,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
           .listByNode(node.id)
           .some((a) => a.kind === AttemptKind.Execute && a.status === AttemptStatus.Running);
         if (node.status === NodeStatus.Verifying || !working) {
-          if (isPerformanceNode(node))
+          if (isRepositoryRunNode(node))
             fail(
               node,
               node.status === NodeStatus.Verifying ? NodeEvent.ChecksFailed : NodeEvent.AttemptFailed,

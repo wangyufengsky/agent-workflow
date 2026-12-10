@@ -72,8 +72,9 @@ export function createTaskActions(deps: TasksServiceDeps, state: TaskState, life
         'The transaction table has changed; review the latest submission',
       );
     }
-    const result = acceptedTransactions(node, edit);
-    return nodes.accept(nodeId, state.runContext(state.get(taskId)), result);
+    const task = state.get(taskId);
+    const result = acceptedTransactions(node, edit, task.comparisonReplay);
+    return nodes.accept(nodeId, state.runContext(task), result);
   }
 
   return {

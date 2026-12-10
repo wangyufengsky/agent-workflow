@@ -37,6 +37,7 @@ function ProjectForm({ project }: { project: ProjectDetailDTO }) {
   const [acceptanceMode, setAcceptanceMode] = useState(project.acceptanceMode);
   const [checkCommand, setCheckCommand] = useState(project.checkCommand ?? '');
   const [perfCommand, setPerfCommand] = useState(project.perfCommand ?? '');
+  const [replayCommand, setReplayCommand] = useState(project.replayCommand ?? '');
   const update = useUpdateProject(project.id);
 
   // Saving remounts this form (keyed by the project's update time): per-call callbacks of a mutation whose
@@ -50,6 +51,7 @@ function ProjectForm({ project }: { project: ProjectDetailDTO }) {
     e.preventDefault();
     const command = checkCommand.trim() || null;
     const performanceCommand = perfCommand.trim() || null;
+    const replay = replayCommand.trim() || null;
     // 只保存用户编辑的字段，避免把助手刚调整的其他设置改回旧值。
     void save({
       ...(name.trim() !== project.name ? { name: name.trim() } : {}),
@@ -57,6 +59,7 @@ function ProjectForm({ project }: { project: ProjectDetailDTO }) {
       ...(acceptanceMode !== project.acceptanceMode ? { acceptanceMode } : {}),
       ...(command !== project.checkCommand ? { checkCommand: command } : {}),
       ...(performanceCommand !== project.perfCommand ? { perfCommand: performanceCommand } : {}),
+      ...(replay !== project.replayCommand ? { replayCommand: replay } : {}),
     });
   };
   // Tasks start from the default branch, which is origin's when there is one: not where the user works (D216).
@@ -140,6 +143,21 @@ function ProjectForm({ project }: { project: ProjectDetailDTO }) {
         />
         <p id="project-perf-hint" className="hint">
           {C.perfCommandHint}
+        </p>
+      </div>
+      <div className="field">
+        <label className="label" htmlFor="project-replay">
+          {C.replayCommand}
+        </label>
+        <input
+          id="project-replay"
+          className="input mono"
+          value={replayCommand}
+          aria-describedby="project-replay-hint"
+          onChange={(e) => setReplayCommand(e.target.value)}
+        />
+        <p id="project-replay-hint" className="hint">
+          {C.replayCommandHint}
         </p>
       </div>
       {update.isError && <ErrorState error={update.error} />}

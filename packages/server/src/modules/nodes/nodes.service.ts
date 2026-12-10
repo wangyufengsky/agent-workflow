@@ -9,6 +9,7 @@ import {
   NodeEvent,
   NodeKind,
   type NodeOutput,
+  type NodeResult,
   NodeStatus,
   type NodeSummaryDTO,
   nodeMachine,
@@ -161,6 +162,15 @@ export function createNodesService(deps: NodesServiceDeps) {
     },
 
     handoff: handoffOf,
+    updateFinishedResult(id: string, result: NodeResult) {
+      const node = get(id);
+      if (node.status !== NodeStatus.Done)
+        throw new AppError(ErrorCode.StateTransitionInvalid, 'The report is not finished');
+      unit.transact(() => {
+        repo.setResult(id, result, clock.now());
+        publish(get(id));
+      });
+    },
 
     /** `get_node_output` (12 §6.2): the full result of a finished node. */
     output(taskId: string, key: string): NodeOutput {

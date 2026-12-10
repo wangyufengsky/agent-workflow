@@ -1,6 +1,7 @@
 import {
   type ComparisonReport,
   ComparisonSide,
+  replayScenarioKey,
   type TaskDetailDTO,
   TransactionMapping,
   type TransactionRow,
@@ -9,6 +10,7 @@ import { useRef, useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Panel } from '../../components/panel.tsx';
+import { COMPARISON_REPLAY_COPY } from '../../copy/comparison-replay.ts';
 import { SYSTEM_COMPARISON_COPY as C } from '../../copy/system-comparison.ts';
 import { useAcceptNode, useRejectNode } from '../tasks/tasks.queries.ts';
 import styles from './task-comparison.module.css';
@@ -55,14 +57,22 @@ function EvidenceEditor({ entry, onChange }: { entry: Evidence; onChange: (entry
 
 export function ComparisonReview({
   taskId: id,
-  review: { nodeId, submittedAttempt, rows: proposed },
+  review: { nodeId, submittedAttempt, rows: proposed, replay },
 }: {
   taskId: string;
   review: NonNullable<TaskDetailDTO['comparisonReview']>;
 }) {
   const [rows, setRows] = useState(() => proposed.map((row, key) => ({ row, key, included: true })));
   const nextRowKey = useRef(proposed.length);
-  const selectedRows = rows.flatMap(({ included }, index) => (included ? [index + 1] : []));
+  const available = rows.flatMap(({ included, key, row }, index) =>
+    included ? [{ key, row, number: index + 1 }] : [],
+  );
+  const selectedRows = available.map(({ number }) => number);
+  const [bindings, setBindings] = useState<Record<string, string>>({});
+  const binding = (sceneId: string) => {
+    const key = bindings[sceneId];
+    return key === 'omit' || available.some((row) => String(row.key) === key) ? key : 'auto';
+  };
   const [feedback, setFeedback] = useState('');
   const [rejecting, setRejecting] = useState(false);
   const accept = useAcceptNode();
@@ -80,6 +90,43 @@ export function ComparisonReview({
   return (
     <Panel solid>
       <h2 className="sec-t">{C.review}</h2>
+      {replay === undefined ? (
+        <p className="hint">{COMPARISON_REPLAY_COPY.notRun}</p>
+      ) : (
+        <details>
+          <summary>
+            {COMPARISON_REPLAY_COPY.scenes} · {replay.length}
+          </summary>
+          <p className="hint">{COMPARISON_REPLAY_COPY.matchHint}</p>
+          <div className="col">
+            {replay.map((scene) => {
+              const sceneId = replayScenarioKey(scene);
+              return (
+                <label className="col" key={sceneId}>
+                  {scene.title} · v{scene.version} · {scene.oldId ?? C.missing} → {scene.newId ?? C.missing}
+                  <select
+                    className="select"
+                    value={binding(sceneId)}
+                    onChange={({ target }) => setBindings((current) => ({ ...current, [sceneId]: target.value }))}
+                  >
+                    <option value="auto">{COMPARISON_REPLAY_COPY.automaticBinding}</option>
+                    <option value="omit">{COMPARISON_REPLAY_COPY.omitScene}</option>
+                    {available.map(({ key, row, number }) => (
+                      <option key={key} value={String(key)}>
+                        {COMPARISON_REPLAY_COPY.transactionBinding(
+                          number,
+                          row.oldId ?? C.missing,
+                          row.newId ?? C.missing,
+                        )}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
+          </div>
+        </details>
+      )}
       <form
         className="col"
         onSubmit={(event) => {
@@ -87,7 +134,22 @@ export function ComparisonReview({
           accept.mutate({
             id,
             nodeId,
-            comparison: { rows: rows.map(({ row }) => row), selectedRows, submittedAttempt },
+            comparison: {
+              rows: rows.map(({ row }) => row),
+              selectedRows,
+              submittedAttempt,
+              ...(replay === undefined
+                ? {}
+                : {
+                    replayBindings: replay.flatMap<{ sceneId: string; row: number | null }>((scene) => {
+                      const sceneId = replayScenarioKey(scene);
+                      const key = binding(sceneId);
+                      if (key === 'omit') return [{ sceneId, row: null }];
+                      const number = available.find((row) => String(row.key) === key)?.number;
+                      return number === undefined ? [] : [{ sceneId, row: number }];
+                    }),
+                  }),
+            },
           });
         }}
       >

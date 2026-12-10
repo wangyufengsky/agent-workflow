@@ -4,6 +4,7 @@ import {
   browserCaseSchema,
   type Checkpoints,
   checkpointsSchema,
+  comparisonReplaySchema,
   ErrorCode,
   type ErrorInfo,
   errorInfoSchema,
@@ -87,7 +88,13 @@ export type NewTask = Pick<
   Partial<
     Pick<
       TaskRow,
-      'permissionMode' | 'functionalTest' | 'performanceOptimization' | 'testStartCommit' | 'oldProjectId' | 'oldRef'
+      | 'permissionMode'
+      | 'functionalTest'
+      | 'performanceOptimization'
+      | 'testStartCommit'
+      | 'oldProjectId'
+      | 'oldRef'
+      | 'comparisonReplay'
     >
   > & {
     checkpoints: Checkpoints;
@@ -100,6 +107,7 @@ function toTask(row: { tasks: TaskRow; projectName: string; workflowKey: string;
   return {
     ...t,
     ...names,
+    comparisonReplay: t.comparisonReplay === null ? null : comparisonReplaySchema.parse(t.comparisonReplay),
     performanceOptimization:
       t.performanceOptimization === null ? null : performanceOptimizationSchema.parse(t.performanceOptimization),
     functionalTest: t.functionalTest === null ? null : functionalTestScopeSchema.parse(t.functionalTest),

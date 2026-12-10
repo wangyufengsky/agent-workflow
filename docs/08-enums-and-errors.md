@@ -759,6 +759,8 @@ class AppError extends Error {
 
 ## 新老系统业务比对
 
+回放差异处置为 `accepted`（已确认差异）或 `fix`（需修复），均须填写理由。场景没有唯一匹配行、跨项目用例、未完成双侧回放标为实测、有未忽略的回放差异或有未完成场景仍标为实测一致均返回 `VALIDATION_FAILED`。脚本非零退出、无有效输出或超时记录为该侧证据不足。
+
 - 交易映射状态为 `mapped`（已映射）、`added`（新增）、`retired`（退役）、`unmatched`（未匹配）和 `pending`（待确认）。
 - 结论为 `same`、`expected_change`、`suspected_regression` 或 `insufficient_evidence`。预期变更的依据类型为 `clause`（协议条款）或 `approver`（业务确认人）。
 - 证据类型为 `replayed`（两侧实测）、`historical`（历史证据）和 `static`（静态代码）。

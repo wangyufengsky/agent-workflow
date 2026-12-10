@@ -5,6 +5,7 @@ import { attemptKindSchema, nodeStatusSchema } from '../../enums/task.ts';
 import { workflowDeliverableSchema } from '../../enums/workflow.ts';
 import { nodeAcceptanceSchema, planNodeSpecSchema } from '../../workflow/plan-graph.ts';
 import { browserTestScopeSchema } from '../api/browser-cases.ts';
+import { replayEvidenceSchema } from '../api/comparison-replay.ts';
 import { comparisonInputSchema } from '../api/system-comparison.ts';
 import { functionalTestScopeSchema } from '../api/tasks.ts';
 import { McpToolName } from './names.ts';
@@ -41,6 +42,8 @@ export const getTaskContextOutputSchema = z.object({
   }),
   workspace: z.object({ path: z.string(), branch: z.string(), baseCommit: z.string() }),
   comparisonInput: comparisonInputSchema.optional(),
+  replayEvidence: replayEvidenceSchema.optional(),
+  comparisonStaticCommit: z.string().optional(),
   oldWorkspace: z.object({ path: z.string(), baseCommit: z.string() }).optional(),
   attempt: z.object({ kind: attemptKindSchema, seq: z.number(), retryFeedback: z.string().optional() }),
   askOnUncertainty: z.boolean(),

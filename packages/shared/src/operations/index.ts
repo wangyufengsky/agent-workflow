@@ -322,7 +322,13 @@ import {
   updateTeamIdentityOp,
   updateTeamSettingsOp,
 } from './team.ts';
-import { functionalTestRepairOp, functionalTestRerunOp } from './test-followups.ts';
+import {
+  comparisonReplayDispositionOp,
+  comparisonReplayRepairOp,
+  comparisonReplayRetestOp,
+  functionalTestRepairOp,
+  functionalTestRerunOp,
+} from './test-followups.ts';
 import {
   createRoleOp,
   createWorkflowOp,
@@ -387,6 +393,9 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   functionalTestReportReadOp,
   functionalTestRepairOp,
   functionalTestRerunOp,
+  comparisonReplayDispositionOp,
+  comparisonReplayRepairOp,
+  comparisonReplayRetestOp,
   listBrowserCasesOp,
   createBrowserCaseOp,
   updateBrowserCaseOp,

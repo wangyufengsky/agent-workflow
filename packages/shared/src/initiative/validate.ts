@@ -2,6 +2,7 @@ import { INITIATIVE_TEMPLATE_PLACEHOLDER } from '../constants/app.ts';
 import { BROWSER_TEST_WORKFLOW_KEY } from '../contracts/api/browser-cases.ts';
 import type { InitiativeDraft } from '../contracts/api/initiatives.ts';
 import { PERF_OPTIMIZE_WORKFLOW_KEY } from '../contracts/api/performance.ts';
+import { SYSTEM_COMPARE_WORKFLOW_KEY } from '../contracts/api/tasks.ts';
 import { WorkflowDeliverable, WorkflowKind } from '../enums/workflow.ts';
 import { type InitiativeProblem, InitiativeProblemCode } from '../errors/initiative-problems.ts';
 import { findCycles } from '../workflow/validate-plan-graph.ts';
@@ -10,7 +11,8 @@ import { findCycles } from '../workflow/validate-plan-graph.ts';
 export const canRunInInitiative = (workflow: { key: string; kind: WorkflowKind }) =>
   workflow.kind !== WorkflowKind.System &&
   workflow.key !== BROWSER_TEST_WORKFLOW_KEY &&
-  workflow.key !== PERF_OPTIMIZE_WORKFLOW_KEY;
+  workflow.key !== PERF_OPTIMIZE_WORKFLOW_KEY &&
+  workflow.key !== SYSTEM_COMPARE_WORKFLOW_KEY;
 
 /** The built-in workflows that a work package can run and that commit code or documents. */
 export const isDefaultInitiativeWorkflow = (workflow: {
