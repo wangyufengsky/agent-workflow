@@ -12,7 +12,16 @@ import {
 } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, git, patchSettings, queueTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
+import {
+  appTool,
+  createProject,
+  git,
+  newConversation,
+  patchSettings,
+  queueAssistantTurn,
+  queueTurn,
+  TASK_RUN_TIMEOUT_MS,
+} from './helpers.ts';
 
 test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' }));
 
@@ -174,6 +183,30 @@ test('项目配置一个回放脚本，按用例版本比对、处置差异并�
   await patchSettings(request, { 'ui.theme': ThemeId.Default });
   await expect(page.locator('html')).toHaveAttribute('data-theme', ThemeId.Default);
   await replay.screenshot({ animations: 'disabled', path: info.outputPath('b3-report-dark.png') });
+  const taskId = new URL(page.url()).pathname.split('/').at(-1);
+  const comparisonTask = await request.get(`${API_BASE}/tasks/${taskId}`, { headers: AUTH });
+  expect(comparisonTask.ok()).toBe(true);
+  const replayReport = (await comparisonTask.json()).comparisonReplayReport;
+  await queueAssistantTurn(request, [
+    appTool('comparison_repair', {
+      taskId,
+      nodeId: replayReport.nodeId,
+      selection: [{ sceneId: replayReport.evidence[0].id, path: '/downstreamCalls/1' }],
+    }),
+  ]);
+  await page.getByRole('button', { name: /打开助手/ }).click();
+  const assistant = page.getByRole('complementary', { name: '应用助手' });
+  await newConversation(assistant);
+  const message = assistant.getByLabel('发给助手的消息');
+  await message.fill('按此差异创建修复任务');
+  await message.press('ControlOrMeta+Enter');
+  const card = assistant.getByTestId('confirmation-card');
+  await expect(card).toContainText('按回放差异创建修复任务');
+  await expect(card).toContainText('核对重复转发');
+  await expect(card).toContainText('比对报告');
+  await expect(card).not.toContainText(replayReport.nodeId);
+  await card.getByRole('button', { name: '取消', exact: true }).click();
+  await page.keyboard.press('ControlOrMeta+j');
 
   writeFileSync(join(current.repoPath, 'repaired.txt'), 'fixed');
   git(current.repoPath, 'add', 'repaired.txt');
