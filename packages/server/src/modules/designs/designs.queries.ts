@@ -13,6 +13,8 @@ import {
   InboxKind,
   type ListDesignsQuery,
   type ListDesignsResponse,
+  type ReadProjectDesignSectionInput,
+  type SearchDesignsInput,
 } from '@aw/shared';
 import type { AttemptsService } from '../attempts/index.ts';
 import type { InboxService } from '../inbox/index.ts';
@@ -20,6 +22,7 @@ import type { ProjectsService } from '../projects/index.ts';
 import { type KnowledgeSelection, readProjectKnowledge } from './designs.knowledge.ts';
 import type { createDesignsRepo, DesignRun, ProjectDesign } from './designs.repo.ts';
 import type { DesignRuns } from './designs.runs.ts';
+import { readProjectDesignPage, searchDesignPages } from './designs.search.ts';
 
 type DesignRefs = Pick<DesignSummaryDTO, 'project' | 'totalSections' | 'doneSections' | 'analyzedCount'>;
 type SectionCounts = Pick<DesignRefs, 'totalSections' | 'doneSections'>;
@@ -77,24 +80,32 @@ function statusOf(design: ProjectDesign, counts: SectionCounts, latest: ReturnTy
   });
 }
 
+function designStatuses(
+  repo: DesignQueryDeps['repo'],
+  attempts: DesignQueryDeps['attempts'],
+  candidates: ProjectDesign[],
+) {
+  const ids = candidates.map(({ id }) => id);
+  const counts = new Map(repo.sectionCounts(ids).map((count) => [count.designId, count]));
+  const runs = new Map(repo.latestRuns(ids).map((run) => [run.designId, run]));
+  const summaries = attempts.summaries([...runs.values()].map(({ attemptId }) => attemptId));
+  return (design: ProjectDesign) => {
+    const count = counts.get(design.id) ?? { totalSections: 0, doneSections: 0 };
+    const run = runs.get(design.id);
+    return statusOf(design, count, run === undefined ? null : attemptOf(run, summaries));
+  };
+}
+
 /** 工作流和交付只使用当前为 ready 的设计。历史 Git 审查允许部分完成的参考设计。 */
 export function createReadyDesignKnowledgeReader(repo: DesignQueryDeps['repo'], attempts: DesignQueryDeps['attempts']) {
   function readyDesigns(projectId: string) {
     const candidates = repo.listKnowledgeDesigns(projectId);
-    if (candidates.length === 0) return [];
-    const ids = candidates.map(({ id }) => id);
-    const counts = new Map(repo.sectionCounts(ids).map((count) => [count.designId, count]));
-    const runs = new Map(repo.latestRuns(ids).map((run) => [run.designId, run]));
-    const summaries = attempts.summaries([...runs.values()].map(({ attemptId }) => attemptId));
-    return candidates.filter((design) => {
-      const count = counts.get(design.id);
-      if (count === undefined) throw new Error(`Design ${design.id} has no selected sections`);
-      const run = runs.get(design.id);
-      return statusOf(design, count, run === undefined ? null : attemptOf(run, summaries)) === DesignStatus.Ready;
-    });
+    const status = designStatuses(repo, attempts, candidates);
+    return candidates.filter((design) => status(design) === DesignStatus.Ready);
   }
 
   return {
+    readyDesigns,
     hasReadyDesign: (projectId: string) => readyDesigns(projectId).length > 0,
     read(projectId: string, targetSha: string | null): KnowledgeSelection {
       const ready = readyDesigns(projectId);
@@ -114,6 +125,16 @@ export function createReadyDesignKnowledgeReader(repo: DesignQueryDeps['repo'], 
 
 export function createDesignQueries({ repo, projects, attempts, inbox, runs: designRuns }: DesignQueryDeps) {
   return {
+    search(projectId: string, input: SearchDesignsInput) {
+      const { templateKey, designId } = input;
+      if (designId !== undefined && repo.findDesign(designId)?.projectId !== projectId)
+        throw new AppError(ErrorCode.NotFound, 'Project design not found');
+      const designs = repo.projectDesigns(projectId, templateKey, designId);
+      return searchDesignPages(repo, designs, designStatuses(repo, attempts, designs), input);
+    },
+    readProjectSection(projectId: string, input: ReadProjectDesignSectionInput) {
+      return readProjectDesignPage(repo, projectId, input);
+    },
     list({ projectId, query, limit, cursor }: ListDesignsQuery): ListDesignsResponse {
       const separator = cursor?.indexOf('.') ?? -1;
       const after =

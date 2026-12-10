@@ -34,6 +34,7 @@ export const McpToolName = {
   SubmitAnswer: 'submit_answer',
   SubmitOutline: 'submit_outline',
   SubmitSlide: 'submit_slide',
+  SearchDesigns: 'search_designs',
   ReadDesignSection: 'read_design_section',
   ListDesignFiles: 'list_design_files',
   SubmitDesignOutline: 'submit_design_outline',
@@ -65,9 +66,12 @@ export const McpToolName = {
 } as const;
 export type McpToolName = (typeof McpToolName)[keyof typeof McpToolName];
 
+export const PROJECT_DESIGN_TOOLS: readonly McpToolName[] = [McpToolName.SearchDesigns, McpToolName.ReadDesignSection];
+
 export const BROWSER_TEST_TOOLS = Object.values(McpToolName).filter(
   (name) =>
     (name.startsWith('browser_') && name !== McpToolName.BrowserSubmitReport) ||
+    PROJECT_DESIGN_TOOLS.includes(name) ||
     name === McpToolName.Recall ||
     name === McpToolName.AnalyzeImage ||
     name === McpToolName.GetSubmissionGuide ||

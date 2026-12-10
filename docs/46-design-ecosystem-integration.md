@@ -92,7 +92,7 @@ flowchart LR
 
 ### 4.2 需求计划（Initiatives）与详细设计（`detailed_design`）注入知识摘要
 
-- 在需求拆解（`initiatives`）或内置 `detailed_design` 流程启动时，若目标项目存在已就绪设计，按 16 KiB 预算注入精简 `ProjectKnowledgeIndex` 目录摘要（章节、子模块、交易清单与基线 SHA，标明 `exact`/`reference`），帮助 AI 更准确拆解工作包与识别已有交易边界；无设计时完全保持原行为。
+- 在需求拆解（`initiatives`）或内置 `detailed_design` 流程启动时，若目标项目存在就绪设计，首轮附架构、交易链路、数据模型与 SQL 每类最近一份的标题、快照基线及同类其余已完成份数。目录单独标明目标提交，模型可核对设计所依据的版本。
 
 ### 4.3 审查/对比回归建议 → 一键发起回归测试
 

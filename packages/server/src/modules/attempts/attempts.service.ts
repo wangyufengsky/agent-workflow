@@ -109,6 +109,7 @@ export type StartAttemptInput = {
   checkCommands?: readonly string[];
   /** The researcher may use the web (18 §5.1). */
   web?: boolean;
+  restrictProjectFiles?: boolean;
   browserTestSubmit?: BrowserTestSubmitTool;
   functionalTestNode?: FunctionalTestNode;
   designDatabaseMetadata?: boolean;
@@ -129,6 +130,7 @@ type ContinueInput = {
   model?: string | null;
   kind?: AttemptKind;
   web?: boolean;
+  restrictProjectFiles?: boolean;
 } & ResumeInput;
 
 /** Attempt lifecycle (09 §4) and the session protocol (12 §4); opencode-driven end conditions are in the reactions. */
@@ -330,6 +332,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     const baseRules = sessionPermissionRules(input.agent, settings.get('ai.bashPolicy'), {
       checkCommands: input.checkCommands,
       web: input.web,
+      restrictProjectFiles: input.restrictProjectFiles,
       browserTestSubmit: input.browserTestSubmit,
       designKind: isDesignAttemptKind(input.kind) ? input.kind : undefined,
       designDatabaseMetadata: input.designDatabaseMetadata,
@@ -441,6 +444,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
           directory: attempt.directory,
           permission: sessionPermissionRules(input.agent, settings.get('ai.bashPolicy'), {
             web: input.web,
+            restrictProjectFiles: input.restrictProjectFiles,
             offline: settings.get('network.offline'),
           }),
         });

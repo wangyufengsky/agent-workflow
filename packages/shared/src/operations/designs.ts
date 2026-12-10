@@ -24,6 +24,14 @@ import {
 } from '../contracts/api/designs.ts';
 import { fullGitCommitShaSchema } from '../contracts/api/git.ts';
 import { designTemplateSchema } from '../contracts/design/template.ts';
+import {
+  READ_PROJECT_DESIGN_SECTION_DESCRIPTION,
+  readProjectDesignSectionInputSchema,
+  readProjectDesignSectionOutputSchema,
+  SEARCH_DESIGNS_DESCRIPTION,
+  searchDesignsInputSchema,
+  searchDesignsOutputSchema,
+} from '../contracts/mcp/design-tools.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
 import { UiMode } from '../enums/ui.ts';
@@ -43,6 +51,35 @@ export const listDesignsOp = defineOperationContract({
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/designs' },
   refs: { projectId: InputRef.Project },
+});
+
+const projectDesignRead = {
+  ...common,
+  expose: { palette: false, assistant: false },
+  risk: OperationRisk.Read,
+} as const;
+const projectScope = { projectId: z.string().min(1) };
+
+export const searchProjectDesignsOp = defineOperationContract({
+  ...projectDesignRead,
+  id: 'designs.search',
+  title: 'op.designs.search',
+  description: SEARCH_DESIGNS_DESCRIPTION,
+  input: searchDesignsInputSchema.extend(projectScope),
+  output: searchDesignsOutputSchema,
+  http: { method: 'POST', path: '/designs/search' },
+  refs: { projectId: InputRef.Project },
+});
+
+export const readProjectDesignSectionOp = defineOperationContract({
+  ...projectDesignRead,
+  id: 'designs.readSection',
+  title: 'op.designs.readSection',
+  description: READ_PROJECT_DESIGN_SECTION_DESCRIPTION,
+  input: readProjectDesignSectionInputSchema.extend(projectScope),
+  output: readProjectDesignSectionOutputSchema,
+  http: { method: 'POST', path: '/designs/:designId/sections/:sectionId/read' },
+  refs: { projectId: InputRef.Project, designId: InputRef.Design },
 });
 
 export const getDesignOp = defineOperationContract({

@@ -302,6 +302,8 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.decks.stop': '停止制作 PPT',
   'op.decks.delete': '删除 PPT',
   'op.designs.list': '项目设计列表',
+  'op.designs.search': '搜索项目设计',
+  'op.designs.readSection': '读取设计章节',
   'op.designs.source': '阅读报告引用的本机源码',
   'op.designs.lookupImpact': '按路径查询设计影响',
   'op.designs.staleness': '检查项目设计是否过期',

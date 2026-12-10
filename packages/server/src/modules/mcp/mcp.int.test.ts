@@ -102,6 +102,7 @@ describe('执行 MCP（/mcp/exec）', () => {
       McpToolName.SubmitAnswer,
       McpToolName.SubmitOutline,
       McpToolName.SubmitSlide,
+      McpToolName.SearchDesigns,
       McpToolName.ListDesignFiles,
       McpToolName.ReadDesignSection,
       McpToolName.SubmitDesignOutline,

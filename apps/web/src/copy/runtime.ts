@@ -88,6 +88,7 @@ export const TOOLS_COPY = {
     [McpToolName.SubmitOutline]: 'PPT：提交大纲（每页的版式、标题与要点）以及 AI 对听众、时长的理解和假设。',
     [McpToolName.SubmitSlide]: 'PPT：按页码提交一页的内容与讲稿。字段超出版式的字数限制时返回问题，AI 精简后再提交。',
     [McpToolName.ListDesignFiles]: '在当前设计范围内按路径查找文件。',
+    [McpToolName.SearchDesigns]: '按关键词搜索项目设计与章节，或按模板列出设计。',
     [McpToolName.ReadDesignSection]: '分页读取设计章节的范围、内容与证据。',
     [McpToolName.SubmitDesignOutline]: '提交项目设计大纲与各章节的分析范围。',
     [McpToolName.SubmitDesignSection]: '逐章提交项目设计的正文、文件详情与关系图。',

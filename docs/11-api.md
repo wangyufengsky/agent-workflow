@@ -454,7 +454,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | --- | --- | --- | --- | --- |
 | GET | `/knowledge/conversations?projectId&query&limit&cursor` | `knowledge.list` | read | `{ items: KnowledgeConversationSummaryDTO[], nextCursor }`，按 `updated_at` 倒序；`query` 匹配问题与回答 |
 | GET | `/knowledge/conversations/:id` | `knowledge.get` | read | `KnowledgeConversationDTO`（`permissionMode`、全部轮次、状态、回答、引用、`awaitingInput`） |
-| POST | `/knowledge/conversations` | `knowledge.ask` | read | `{ projectId, question, sources, model?, permissionMode? }`（界面省略权限时为 `ask`；`model`：`provider/model`；`null` 为 opencode 默认；省略为 `ai.defaultModel`，D67 ④） → 201 详情。首轮在允许代码或文档来源且项目已有就绪设计时附带 16 KiB 以内的目录，并标明快照基线、覆盖及参考匹配。追问沿用已有上下文。opencode 未就绪 503；项目无关联数据库却勾选数据库 400 |
+| POST | `/knowledge/conversations` | `knowledge.ask` | read | `{ projectId, question, sources, model?, permissionMode? }`（界面省略权限时为 `ask`；`model`：`provider/model`；`null` 为 opencode 默认；省略为 `ai.defaultModel`，D67 ④） → 201 详情。显式传入 sources.design 为 true 时授权设计查询。项目有就绪设计时，首轮附三类设计目录与各自的基线。缺少该字段按关闭处理。追问沿用已有上下文。opencode 未就绪 503；项目无关联数据库却勾选数据库 400 |
 | POST | `/knowledge/conversations/:id/turns` | `knowledge.followUp` | read | `{ question, model? }`（可换模型）；上一轮研究中 409 `KNOWLEDGE_CONVERSATION_BUSY` |
 | PATCH | `/knowledge/conversations/:id/permission-mode` | `knowledge.setPermissionMode` | critical | `{ permissionMode }` → 更新后的 `KnowledgeConversationDTO`；仅界面调用；可以在研究中修改，之后的新权限请求采用新档位，现有待审批项继续等待处理。研究员的只读限制与资料范围继续生效 |
 | POST | `/knowledge/conversations/:id/stop` | `knowledge.stop` | write | 中止研究中的一轮；已结束 409 `STATE_TRANSITION_INVALID` |
@@ -785,6 +785,8 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | designs.lookupImpact | POST /designs/:id/lookup-impact | read，助手可直接调用。请求体 `{ paths: string[] }` 接受最多 50 条项目相对路径。按保存的设计索引返回 `designId`、`snapshotSha`、`dirty`、`coverage`、直接与间接 `candidates`、`uncoveredPaths` 和 `truncated`。结果仅表示快照中的静态关联，全程零模型调用 |
 | designs.staleness | GET /designs/:id/staleness | read，只读比较设计与当前工作区。可传 `commitSha`（完整提交 SHA）比较指定提交。返回 `state`、变更文件总数 `changedFilesCount`、按目录顺序排列的受影响已勾选章节 `affectedSectionIds` 与最多 20 条相对路径样例 `changedPathsSample`。基线或当前提交可用时附 `baseSha`、`headSha`。设计不存在返回 404 DESIGN_NOT_FOUND |
 | designs.list / get | GET /designs · GET /designs/:id | 列表按更新时间游标分页，详情含选中章节进度、已扫描文件、图和尝试。`continuationQuestion` 返回当前等待续作的收件箱提问（`payload: { continueDesign: true, blocking: true }`，标题为设计名称）或 `null`，通过现有收件箱回答接口继续原会话。`handoffPending` 表示正在等候衔接下一章或自动复审，其间 `activeRunId` 为空，仍可停止 |
+| designs.search | POST /designs/search | read。请求体为 { projectId, query?, templateKey?, designId?, page? }，返回 { items, nextPage }。排序及字段见 [12](12-mcp-tools.md#项目内搜索与读取)。 |
+| designs.readSection | POST /designs/:designId/sections/:sectionId/read | read。请求体为 { projectId, offset? }，按偏移返回标题、生成状态、内容版本和当前页。设计或章节不属于该项目时返回 404 NOT_FOUND。两条 HTTP 操作供应用 API 使用，助手的 MCP 工具范围由其会话确定。 |
 | designs.create / update | POST /designs · PATCH /designs/:id | 创建执行只读扫描并固定模板快照；更新标题、主题、阅读风格或复审选项。创建、更新均可传 `permissionMode`（`ask`、`assisted` 或 `full`），详情返回当前值，默认 `ask`。运行中可单独切档，此设计随后收到的权限请求使用新值，已打开的审批卡继续等待人工决定。助手工具不暴露此字段 |
 | designs.listTemplates | GET /designs/templates | 可传 projectId，仅探测根目录并返回技术栈和推荐模板 |
 | designs.createTemplate / updateTemplate / deleteTemplate | POST /designs/templates · PATCH 或 DELETE /designs/templates/:key | 复制或新建自定义模板，内置架构探索、交易链路探索及数据模型与 SQL 链路探索模板更新与删除均返回 DESIGN_TEMPLATE_READONLY |

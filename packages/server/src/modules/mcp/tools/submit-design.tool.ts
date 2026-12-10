@@ -1,11 +1,19 @@
 import {
+  AppError,
+  type AttemptDTO,
   AttemptKind,
   DESIGN_ATTEMPT_KINDS,
+  ErrorCode,
+  isDesignAttemptKind,
   listDesignFilesInputSchema,
   listDesignFilesOutputSchema,
   McpToolName,
-  readDesignSectionInputSchema,
-  readDesignSectionOutputSchema,
+  READ_PROJECT_DESIGN_SECTION_DESCRIPTION,
+  readSessionDesignSectionInputSchema,
+  readSessionDesignSectionOutputSchema,
+  SEARCH_DESIGNS_DESCRIPTION,
+  searchDesignsInputSchema,
+  searchDesignsOutputSchema,
   submitDesignOutlineInputSchema,
   submitDesignOutlineOutputSchema,
   submitDesignReviewInputSchema,
@@ -13,11 +21,35 @@ import {
   submitDesignSectionInputSchema,
   submitDesignSectionOutputSchema,
 } from '@aw/shared';
-import type { DesignSubmissions } from '../../designs/index.ts';
+import type { DesignSubmissions, DesignsService } from '../../designs/index.ts';
+import type { KnowledgeService } from '../../knowledge/index.ts';
+import type { TasksService } from '../../tasks/index.ts';
 import { defineMcpTool } from '../mcp.registry.ts';
 
-export function createDesignSubmissionTools(designs: DesignSubmissions) {
+const PROJECT_KINDS = [AttemptKind.Execute, AttemptKind.Review, AttemptKind.Research];
+
+export function createDesignSubmissionTools(
+  designs: DesignSubmissions,
+  queries: Pick<DesignsService, 'search' | 'readProjectSection'>,
+  tasks: TasksService,
+  knowledge: KnowledgeService,
+) {
+  function projectOf(attempt: AttemptDTO) {
+    if (attempt.kind === AttemptKind.Research) return knowledge.designProject(attempt);
+    if (attempt.taskId === null || attempt.nodeId === null)
+      throw new AppError(ErrorCode.McpToolNotAllowed, 'Project design tools require a project task node');
+    return tasks.projectIdOf(attempt.taskId);
+  }
+
   return [
+    defineMcpTool({
+      name: McpToolName.SearchDesigns,
+      description: SEARCH_DESIGNS_DESCRIPTION,
+      allowedKinds: PROJECT_KINDS,
+      input: searchDesignsInputSchema,
+      output: searchDesignsOutputSchema,
+      handler: (input, { attempt }) => queries.search(projectOf(attempt), input),
+    }),
     defineMcpTool({
       name: McpToolName.ListDesignFiles,
       description:
@@ -30,11 +62,20 @@ export function createDesignSubmissionTools(designs: DesignSubmissions) {
     defineMcpTool({
       name: McpToolName.ReadDesignSection,
       description:
-        'Read a saved design section field as paginated JSON text. Use the section ID and field from the prompt, then nextOffset if needed.',
-      allowedKinds: DESIGN_ATTEMPT_KINDS,
-      input: readDesignSectionInputSchema,
-      output: readDesignSectionOutputSchema,
-      handler: (input, { attempt }) => designs.readSection(attempt, input),
+        READ_PROJECT_DESIGN_SECTION_DESCRIPTION +
+        ' A design generation session instead supplies sectionId and the field named in its prompt.',
+      allowedKinds: [...DESIGN_ATTEMPT_KINDS, ...PROJECT_KINDS],
+      input: readSessionDesignSectionInputSchema,
+      output: readSessionDesignSectionOutputSchema,
+      handler: ({ designId, field, sectionId, offset }, { attempt }) => {
+        if (isDesignAttemptKind(attempt.kind)) {
+          if (field !== undefined) return designs.readSection(attempt, { field, sectionId, offset });
+          throw new AppError(ErrorCode.ValidationFailed, 'A design session requires a section field');
+        }
+        const projectId = projectOf(attempt);
+        if (designId !== undefined) return queries.readProjectSection(projectId, { designId, sectionId, offset });
+        throw new AppError(ErrorCode.ValidationFailed, 'A project design ID is required');
+      },
     }),
     defineMcpTool({
       name: McpToolName.SubmitDesignOutline,

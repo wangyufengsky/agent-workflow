@@ -2,27 +2,34 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   askKnowledgeOp,
-  createDbConnectionOp,
+  createConversationOp,
   createDesignOp,
   createInitiativeOp,
   createTaskOp,
-  DbTlsMode,
-  DbType,
-  DesignDiagramKind,
+  DATA_EXPLORER_KEY,
+  type DesignBlock,
   DesignEvidenceClass,
+  DesignReviewState,
   DesignStatus,
+  ErrorCode,
   followUpKnowledgeOp,
+  GENERAL_DESIGN_TEMPLATE_KEY,
   getDesignOp,
   getKnowledgeOp,
   type KnowledgeSources,
   KnowledgeTurnStatus,
+  MCP_TOOL_PREFIX,
   McpToolName,
   NodeStatus,
   OPENCODE_AGENT_NAME,
-  PROJECT_DESIGN_CONTEXT_MAX_BYTES,
+  readProjectDesignSectionOp,
   reviseDesignSectionOp,
-  setProjectDbConnectionsOp,
+  searchProjectDesignsOp,
+  sendAssistantMessageOp,
   startTaskOp,
+  TRANSACTION_EXPLORER_KEY,
+  UiMode,
+  updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -38,73 +45,34 @@ beforeEach(async () => {
 });
 afterEach(() => t.close());
 
-async function seedDesign(projectId: string, title: string, ready: boolean, updatedAt: number, graph = false) {
-  const { status, body } = await t.call(createDesignOp, { projectId });
-  expect(status).toBe(201);
+function withRepo<T>(action: (repo: ReturnType<typeof createDesignsRepo>) => T) {
   const db = openDatabase(join(t.dataDir, DATABASE_FILE), join(import.meta.dirname, '../../../migrations'));
   try {
-    const repo = createDesignsRepo(db.db);
-    const sections = repo.listSections(body.id);
-    expect(sections.length).toBeGreaterThan(1);
-    repo.updateDesign(body.id, { outlineConfirmedAt: 1, updatedAt });
-    sections.forEach((section, index) => {
-      if (ready || index === 0) {
-        const evidence = [{ evidenceClass: DesignEvidenceClass.Inferred, rationale: '内部关系推断细节' }];
-        const diagramId = `refund-${body.id}`;
-        repo.updateSection({
-          ...section,
-          title,
-          blocks: [
-            { type: 'markdown', markdown: '内部正文' },
-            ...(graph && index === 0
-              ? [
-                  {
-                    type: 'submodule' as const,
-                    id: 'settlement',
-                    title: '结算模块',
-                    summary: '内部模块说明',
-                    files: ['src/api.ts'],
-                    behaviors: [{ title: '计算', markdown: '内部行为说明', evidence }],
-                  },
-                  { type: 'transaction' as const, title: '退款交易', code: 'REFUND', diagramId, evidence },
-                ]
-              : []),
-          ],
-        });
-        if (graph && index === 0) {
-          repo.insertDiagrams([
-            {
-              id: diagramId,
-              designId: body.id,
-              sectionId: section.id,
-              updatedAt,
-              kind: DesignDiagramKind.BusinessFlow,
-              title: '退款调用',
-              nodes: [
-                { id: 'refund', label: '退款入口' },
-                { id: 'fee', label: '费率计算' },
-              ],
-              edges: Array.from({ length: 100 }, (_, edge) => ({
-                id: `edge-${edge}`,
-                from: 'refund',
-                to: 'fee',
-                kind: 'calls',
-                label: edge === 0 ? '退款调用费率' : '费率处理依赖关系'.repeat(19),
-                evidenceClass: DesignEvidenceClass.Inferred,
-                rationale: '内部关系推断细节',
-              })),
-            },
-          ]);
-        }
-      }
-    });
+    return action(createDesignsRepo(db.db));
   } finally {
     db.close();
   }
-  expect((await t.call(getDesignOp, { id: body.id })).body.status).toBe(
-    ready ? DesignStatus.Ready : DesignStatus.Incomplete,
-  );
-  return body.id;
+}
+
+async function seedDesign(
+  projectId: string,
+  title: string,
+  ready: boolean,
+  updatedAt: number,
+  templateKey = GENERAL_DESIGN_TEMPLATE_KEY,
+  blocks: DesignBlock[] = [{ type: 'markdown', markdown: '内部正文' }],
+) {
+  const { status, body } = await t.call(createDesignOp, { projectId, templateKey });
+  expect(status).toBe(201);
+  withRepo((repo) => {
+    repo.updateDesign(body.id, { title, outlineConfirmedAt: 1, updatedAt });
+    repo.listSections(body.id).forEach((section, index) => {
+      if (ready || index === 0) repo.updateSection({ ...section, blocks: index === 0 ? blocks : [] });
+    });
+  });
+  const design = (await t.call(getDesignOp, { id: body.id })).body;
+  expect(design.status).toBe(ready ? DesignStatus.Ready : DesignStatus.Incomplete);
+  return design;
 }
 
 async function firstBreakdown(projectId: string, requirement: string) {
@@ -117,7 +85,7 @@ async function firstBreakdown(projectId: string, requirement: string) {
   return prompt.text;
 }
 
-it('需求拆解选用实际基线分支的就绪设计，较新的未完成设计不覆盖精确匹配', async () => {
+it('需求拆解的目录列最近就绪设计和目标基线', async () => {
   const { project, repo } = await addProject(t, { files: { 'src/api.ts': 'export const version = 1;' } });
   const base = await repo.git('rev-parse', 'HEAD');
   await repo.git('branch', 'release');
@@ -125,11 +93,11 @@ it('需求拆解选用实际基线分支的就绪设计，较新的未完成设�
   expect(await firstBreakdown(project.id, '拆解没有就绪设计的需求')).not.toContain('<project-design-context>');
   const matching = await seedDesign(project.id, '发行分支已有交易章节', true, 10);
   const revising = await seedDesign(project.id, '正在修改的设计章节', true, 50);
-  const section = (await t.call(getDesignOp, { id: revising })).body.sections[0];
+  const section = revising.sections[0];
   if (section === undefined) throw new Error('Missing section');
   t.fake.enqueue(script().hang(), { agent: 'aw-designer' });
   const revise = await t.call(reviseDesignSectionOp, {
-    id: revising,
+    id: revising.id,
     sectionId: section.id,
     instruction: '补充接口关系',
   });
@@ -137,22 +105,34 @@ it('需求拆解选用实际基线分支的就绪设计，较新的未完成设�
   expect(revise.body.status).toBe(DesignStatus.Generating);
   await writeFile(join(repo.path, 'src/api.ts'), 'export const version = 2;');
   await repo.git('commit', '-am', 'Advance checkout');
-  await seedDesign(project.id, '其他版本就绪章节', true, 40);
+  const latest = await seedDesign(project.id, '其他版本就绪章节', true, 40);
   const prompt = await firstBreakdown(project.id, '拆解发行分支上的需求');
-  expect(prompt).toContain(`"designId":"${matching}","match":"exact","baselineSha":"${base}"`);
-  expect(prompt).toContain(`"targetSha":"${base}"`);
-  expect(prompt).toContain('git show <targetSha>:<仓库相对路径>');
-  expect(prompt).toContain('发行分支已有交易章节');
+  expect(prompt).toContain(
+    JSON.stringify({
+      targetSha: base,
+      entries: [
+        {
+          templateKey: GENERAL_DESIGN_TEMPLATE_KEY,
+          designId: latest.id,
+          title: latest.title,
+          baselineSha: latest.commitSha,
+          branch: latest.branch,
+          dirty: false,
+          otherVersions: 1,
+        },
+      ],
+    }),
+  );
+  expect(prompt).not.toContain(matching.title);
+  expect(prompt).not.toContain(revising.title);
   expect(prompt).not.toContain('未完成设计章节');
-  expect(prompt).not.toContain('正在修改的设计章节');
-  expect(prompt).not.toContain('其他版本就绪章节');
   expect(prompt).not.toContain('内部正文');
 });
 
 it('详细设计只在启动步骤注入相对任务基线的参考目录', async () => {
   const { project, repo } = await addProject(t, { files: { 'src/api.ts': 'export const version = 1;' } });
   const oldSha = await repo.git('rev-parse', 'HEAD');
-  const designId = await seedDesign(project.id, '旧版接口目录', true, 1);
+  const design = await seedDesign(project.id, '旧版接口目录', true, 1);
   await writeFile(join(repo.path, 'src/api.ts'), 'export const version = 2;');
   await repo.git('commit', '-am', 'Change the worktree baseline');
   const { body: task, status } = await t.call(createTaskOp, {
@@ -170,7 +150,7 @@ it('详细设计只在启动步骤注入相对任务基线的参考目录', asyn
   await t.call(startTaskOp, { id: task.id });
   await writing;
   const surveyPrompt = t.fake.prompts.find(({ text }) => text.includes('旧版接口目录'));
-  expect(surveyPrompt?.text).toContain(`"designId":"${designId}","match":"reference","baselineSha":"${oldSha}"`);
+  expect(surveyPrompt?.text).toContain(`"designId":"${design.id}","title":"旧版接口目录","baselineSha":"${oldSha}"`);
   expect(t.fake.prompts.filter(({ text }) => text.includes('<project-design-context>'))).toHaveLength(1);
 });
 
@@ -186,96 +166,273 @@ function researchPrompt(question: string) {
   return prompt;
 }
 
-async function askWithSources(projectId: string, question: string, sources = codeOnly) {
-  t.fake.enqueue(answer(), researcher);
+async function askWithSources(projectId: string, question: string, sources: KnowledgeSources, turn = answer()) {
+  t.fake.enqueue(turn, researcher);
   const result = await t.call(askKnowledgeOp, { projectId, question, sources });
   expect(result.status, JSON.stringify(result.body)).toBe(201);
   await t.fake.settled();
   return { conversation: result.body, prompt: researchPrompt(question) };
 }
 
-it('知识问答首轮注入包含交易与关系的限长参考目录，续问沿用研究员会话且不再注入', async () => {
-  const { project, repo } = await addProject(t, { files: { 'src/api.ts': 'export const version = 1;' } });
-  const baseline = await repo.git('rev-parse', 'HEAD');
-  const designId = await seedDesign(project.id, '支付项目设计章节', true, 10, true);
-  await seedDesign(project.id, '未就绪资料不能进入问答', false, 30);
-  const design = (await t.call(getDesignOp, { id: designId })).body;
-  const { conversation, prompt } = await askWithSources(project.id, '哪些交易会调用费率计算？');
+const designOnly: KnowledgeSources = { ...codeOnly, code: false, design: true };
+const longBody = '退款数据🎯，用于覆盖 Unicode 分页。'.repeat(470);
+
+function firstSection(design: Awaited<ReturnType<typeof seedDesign>>) {
+  const first = design.sections[0];
+  if (first === undefined) throw new Error('Missing design section');
+  return first;
+}
+
+it('三类多版本设计按完整标识符、标题、正文排序并可读完长章节', async () => {
+  const { project } = await addProject(t, {
+    files: {
+      'src/api.ts': 'export const version = 1;',
+      'src/data.ts': 'export const records = [];',
+      'src/unassigned.ts': 'export const unassigned = true;',
+    },
+  });
+  const staticEvidence = {
+    evidenceClass: DesignEvidenceClass.Static,
+    relPath: 'src/api.ts',
+    lineStart: 1,
+    lineEnd: 1,
+  };
+  const transaction = await seedDesign(project.id, '交易设计', true, 8, TRANSACTION_EXPLORER_KEY, [
+    {
+      type: 'transaction',
+      title: '退款交易',
+      code: 'REFUND',
+      diagramId: 'refund',
+      fields: [{ name: '对账字段名', steps: ['settle'], description: '字段路径', evidence: [staticEvidence] }],
+      boundaries: [{ name: '幂等边界名', steps: ['settle'], description: '边界详情', evidence: [staticEvidence] }],
+      evidence: [staticEvidence, { evidenceClass: DesignEvidenceClass.Inferred, rationale: '清算证据说明' }],
+    },
+  ]);
+  const oldTransaction = await seedDesign(project.id, '旧交易设计', true, 1, TRANSACTION_EXPLORER_KEY);
+  const sql = await seedDesign(project.id, 'SQL 设计', true, 7, DATA_EXPLORER_KEY, [
+    {
+      type: 'markdown',
+      markdown:
+        longBody +
+        ' SQL: SELECT id\nFROM refund_log\nJOIN refund_detail ON refund_log.id = refund_detail.id；普通正文词：费率',
+    },
+    {
+      type: 'code',
+      title: '数据处理片段',
+      language: 'typescript',
+      relPath: 'src/data.ts',
+      lineStart: 1,
+      lineEnd: 1,
+      code: 'export const records = [];',
+    },
+  ]);
+  const oldSql = await seedDesign(project.id, '旧 SQL 设计', true, 2, DATA_EXPLORER_KEY);
+  const architecture = await seedDesign(project.id, '架构设计', true, 9, GENERAL_DESIGN_TEMPLATE_KEY, [
+    { type: 'markdown', title: 'REFUND 与 refund_log、refund_detail 的费率说明', markdown: '见交易与数据设计' },
+  ]);
+  const oldArchitecture = await seedDesign(project.id, '旧架构设计', true, 3);
+
+  const [, secondTransactionSection] = transaction.sections;
+  if (secondTransactionSection === undefined) throw new Error('Missing transaction section');
+  withRepo((repo) => {
+    const path = repo.listFiles(transaction.id).find(({ relPath }) => relPath === 'src/api.ts');
+    if (path === undefined) throw new Error('Missing scanned file');
+    repo.updateFile({ ...path, sectionId: secondTransactionSection.id });
+  });
+
+  const designs = t.app.services.designs;
+  const result = designs.search(project.id, { query: '退款' });
+  expect(result.items.map(({ sectionId }) => sectionId)).toEqual([firstSection(transaction).id, firstSection(sql).id]);
+  expect(
+    designs
+      .search(project.id, { query: 'refund' })
+      .items.map(({ designId }) => designId)
+      .slice(0, 2),
+  ).toEqual([transaction.id, architecture.id]);
+  expect(designs.search(project.id, { query: 'refund_log' }).items.map(({ designId }) => designId)).toEqual([
+    sql.id,
+    architecture.id,
+  ]);
+  const joinResult = await t.call(searchProjectDesignsOp, { projectId: project.id, query: 'refund_detail' });
+  expect(joinResult.status).toBe(200);
+  expect(joinResult.body.items.map(({ designId }) => designId)).toEqual([sql.id, architecture.id]);
+  const pathsCases = [
+    { designId: transaction.id, query: 'src/unassigned.ts', sections: [null] },
+    {
+      designId: transaction.id,
+      query: 'src/api.ts',
+      sections: [firstSection(transaction).id, secondTransactionSection.id],
+    },
+    { designId: sql.id, query: 'src/data.ts', sections: [firstSection(sql).id] },
+  ];
+  for (const { designId, query, sections } of pathsCases) {
+    expect(designs.search(project.id, { designId, query }).items.map(({ sectionId }) => sectionId)).toEqual(sections);
+  }
+  for (const query of ['对账字段名', '幂等边界名', '清算证据说明']) {
+    expect(designs.search(project.id, { query }).items.map(({ sectionId }) => sectionId)).toEqual([
+      firstSection(transaction).id,
+    ]);
+  }
+  expect(designs.search(project.id, { query: '费率' }).items.map(({ designId }) => designId)).toEqual([
+    architecture.id,
+    sql.id,
+  ]);
+  expect(designs.search(project.id, {}).items.map(({ designId }) => designId)).toEqual([
+    sql.id,
+    oldSql.id,
+    architecture.id,
+    oldArchitecture.id,
+    transaction.id,
+    oldTransaction.id,
+  ]);
+
+  const ref = { designId: sql.id, sectionId: firstSection(sql).id };
+  const read = await t.call(readProjectDesignSectionOp, { projectId: project.id, ...ref });
+  expect(read.status).toBe(200);
+  const first = read.body;
+  const pages = [first.content];
+  let offset = first.nextOffset;
+  expect(offset).toBeGreaterThan(0);
+  while (offset !== null) {
+    const next = designs.readProjectSection(project.id, { ...ref, offset });
+    expect(next.contentVersion).toBe(first.contentVersion);
+    expect(next.content).not.toMatch(/[\uD800-\uDBFF]$/u);
+    pages.push(next.content);
+    offset = next.nextOffset;
+  }
+  expect(JSON.parse(pages.join(''))).toMatchObject({ blocks: firstSection(sql).blocks });
+
+  const section = withRepo((repo) => repo.findSection(sql.id, ref.sectionId));
+  if (section === undefined) throw new Error('Missing SQL section');
+  withRepo((repo) => repo.updateSection({ ...section, reviewState: DesignReviewState.Passed, updatedAt: 10 }));
+  expect(designs.readProjectSection(project.id, ref).contentVersion).toBe(first.contentVersion);
+  withRepo((repo) => repo.updateSection({ ...section, blocks: [{ type: 'markdown', markdown: '改写正文' }] }));
+  expect(designs.readProjectSection(project.id, ref).contentVersion).not.toBe(first.contentVersion);
+
+  const { project: other } = await addProject(t);
+  const foreignSearch = await t.call(searchProjectDesignsOp, { projectId: other.id, designId: sql.id });
+  expect(foreignSearch.status).toBe(404);
+  expect(foreignSearch.raw.json()).toMatchObject({ error: { code: ErrorCode.NotFound } });
+  const foreignRead = await t.call(readProjectDesignSectionOp, { projectId: other.id, ...ref });
+  expect(foreignRead.status).toBe(404);
+  expect(foreignRead.raw.json()).toMatchObject({ error: { code: ErrorCode.NotFound } });
+  expect(() =>
+    designs.readProjectSection(project.id, { designId: sql.id, sectionId: firstSection(transaction).id }),
+  ).toThrow(expect.objectContaining({ code: ErrorCode.NotFound }));
+
+  const { prompt } = await askWithSources(project.id, '已有系统设计有哪些？', designOnly);
   const context = /\n\n<project-design-context>[\s\S]+?<\/project-design-context>/.exec(prompt.text)?.[0];
   if (context === undefined) throw new Error('Missing project design context');
-  expect(Buffer.byteLength(context, 'utf8')).toBeLessThanOrEqual(PROJECT_DESIGN_CONTEXT_MAX_BYTES);
-  expect(context).toContain('目录摘要已截断。');
-  const entries = context
-    .split('\n')
-    .filter((line) => line.startsWith('{'))
-    .map((line) => JSON.parse(line));
-  expect(entries).toContainEqual(
-    expect.objectContaining({
-      designId,
-      match: 'reference',
-      baselineSha: baseline,
+  expect(context).toContain(
+    JSON.stringify({
       targetSha: null,
-      dirty: false,
-      coverage: { doneSections: design.doneSections, totalSections: design.totalSections },
+      entries: [architecture, transaction, sql].map((design) => ({
+        templateKey: design.templateKey,
+        designId: design.id,
+        title: design.title,
+        baselineSha: design.commitSha,
+        branch: design.branch,
+        dirty: false,
+        otherVersions: 1,
+      })),
     }),
   );
-  expect(entries).toContainEqual(expect.objectContaining({ title: '支付项目设计章节' }));
-  expect(entries).toContainEqual(expect.objectContaining({ module: '结算模块' }));
-  expect(entries).toContainEqual(expect.objectContaining({ transaction: '退款交易', code: 'REFUND' }));
-  expect(entries).toContainEqual(
-    expect.objectContaining({
-      dependency: '退款调用费率',
-      from: '退款入口',
-      to: '费率计算',
+});
+
+it('问答、专业助手与开发节点经 MCP 查询和读取，旧问答续问和简单助手被拒绝', async () => {
+  const { project } = await addProject(t, { files: { 'src/api.ts': 'export const version = 1;' } });
+  const design = await seedDesign(project.id, '退款设计', true, 5);
+  const section = firstSection(design);
+  const ref = { designId: design.id, sectionId: section.id };
+  const search = { query: '退款' };
+  const queryDesign = () =>
+    script().callTool(McpToolName.SearchDesigns, search).callTool(McpToolName.ReadDesignSection, ref);
+  const asks = queryDesign()
+    .callTool(McpToolName.ReadOfficeFile, { path: 'report.docx' })
+    .callTool(McpToolName.SubmitAnswer, { answer: '已核对。', citations: [] });
+  const { conversation, prompt } = await askWithSources(project.id, '第一次查设计', designOnly, asks);
+  expect(prompt.text).toContain('<project-design-context>');
+  const researchSession = t.fake.sessions.find(({ id }) => id === prompt.sessionId);
+  const deniedRules = ['read', 'glob', 'grep', 'bash', MCP_TOOL_PREFIX + McpToolName.ReadOfficeFile].map(
+    (permission) => ({
+      permission,
+      action: 'deny',
+      pattern: '*',
     }),
   );
-  expect(context).not.toMatch(/未就绪资料不能进入问答|内部正文|内部关系推断细节/);
+  expect(researchSession?.permission).toEqual(deniedRules);
+  expect(t.fake.toolCalls.find(({ name }) => name === McpToolName.ReadOfficeFile)).toMatchObject({
+    isError: true,
+    result: { code: ErrorCode.McpToolNotAllowed },
+  });
+  expect((await t.call(getKnowledgeOp, { id: conversation.id })).body.turns[0]?.status).toBe(
+    KnowledgeTurnStatus.Answered,
+  );
 
   t.fake.enqueue(answer(), researcher);
-  const followUp = '退款异常出口在哪里？';
+  const followUp = '续问已有设计';
   expect((await t.call(followUpKnowledgeOp, { id: conversation.id, question: followUp })).status).toBe(200);
   await t.fake.settled();
   const second = researchPrompt(followUp);
   expect(second.sessionId).toBe(prompt.sessionId);
   expect(second.text).not.toContain('<project-design-context>');
-  expect(t.fake.sessions).toMatchObject([{ id: prompt.sessionId, agent: researcher.agent, directory: repo.path }]);
-  expect((await t.call(getKnowledgeOp, { id: conversation.id })).body.turns.map(({ status }) => status)).toEqual([
-    KnowledgeTurnStatus.Answered,
-    KnowledgeTurnStatus.Answered,
-  ]);
-});
+  expect(t.fake.sessions.find(({ id }) => id === second.sessionId)?.permission).toEqual(deniedRules);
 
-it('无就绪设计时省略目录，有就绪设计时仍尊重文档与数据库的来源选择', async () => {
-  const { project } = await addProject(t, { files: { 'src/api.ts': 'export const version = 1;' } });
-  const without = await askWithSources(project.id, '没有设计时提问');
-  expect(without.prompt.text).not.toContain('<project-design-context>');
-  await seedDesign(project.id, '只有未完成的设计章节', false, 1);
-  const draftOnly = await askWithSources(project.id, '只有未完成设计时提问');
-  expect(draftOnly.prompt.text).not.toContain('<project-design-context>');
+  const { conversation: old, prompt: oldPrompt } = await askWithSources(project.id, '旧问答', codeOnly);
+  expect(oldPrompt.text).not.toContain('<project-design-context>');
+  t.fake.enqueue(
+    queryDesign().callTool(McpToolName.SubmitAnswer, { answer: '来源未授权。', citations: [] }),
+    researcher,
+  );
+  expect((await t.call(followUpKnowledgeOp, { id: old.id, question: '续问时查设计' })).status).toBe(200);
+  await t.fake.settled();
+  expect(researchPrompt('续问时查设计').sessionId).toBe(oldPrompt.sessionId);
 
-  await seedDesign(project.id, '就绪资料章节', true, 2);
-  const docs = await askWithSources(project.id, '只看文档里的说明', { ...codeOnly, code: false, docs: true });
-  expect(docs.prompt.text).toContain('<project-design-context>');
-  expect(docs.prompt.text).toContain('就绪资料章节');
-  expect(docs.prompt.text).toContain('- Code (source files): no');
-  expect(docs.prompt.text).not.toContain('git show');
+  const assistant = await t.call(createConversationOp, { projectId: project.id });
+  expect(assistant.status).toBe(201);
+  for (const mode of [UiMode.Pro, UiMode.Simple]) {
+    expect((await t.call(updateSettingsOp, { 'ui.mode': mode })).status).toBe(200);
+    t.fake.enqueue(
+      script().callAppTool(McpToolName.SearchDesigns, search).callAppTool(McpToolName.ReadDesignSection, ref),
+    );
+    const sent = await t.call(sendAssistantMessageOp, {
+      id: assistant.body.id,
+      text: '查询退款设计',
+      context: { page: 'home', params: {} },
+    });
+    expect(sent.status).toBe(200);
+    await t.fake.settled();
+  }
 
-  const connection = await t.call(createDbConnectionOp, {
-    name: 'source-scope-fixture',
-    type: DbType.Mysql,
-    host: '127.0.0.1',
-    port: 3306,
-    database: 'fixture',
-    username: 'read_only',
-    password: '',
-    tlsMode: DbTlsMode.Off,
+  const { body: task } = await t.call(createTaskOp, {
+    projectId: project.id,
+    workflowId: await workflowId(t, 'detailed_design'),
+    requirement: '梳理退款接口',
+    start: false,
   });
-  expect(connection.status).toBe(201);
-  expect(
-    (await t.call(setProjectDbConnectionsOp, { id: project.id, connectionIds: [connection.body.id] })).status,
-  ).toBe(200);
-  const database = await askWithSources(project.id, '只使用已关联数据库', { ...codeOnly, code: false, database: true });
-  expect(database.prompt.text).toContain('source-scope-fixture');
-  expect(database.prompt.text).not.toContain('<project-design-context>');
-  expect(t.fake.sessions.map(({ agent }) => agent)).toEqual(Array.from({ length: 4 }, () => researcher.agent));
+  t.fake.enqueue(queryDesign().callTool(McpToolName.SubmitResult, { summary: '已梳理退款接口' }), {
+    title: '· 梳理现状',
+  });
+  t.fake.enqueue(script().edit('api.md', '# 接口设计').callTool(McpToolName.SubmitResult, { summary: '设计已提交' }), {
+    title: '· 编写详细设计',
+  });
+  const completed = nodeReaches(t, 'write', NodeStatus.Verifying);
+  expect((await t.call(startTaskOp, { id: task.id })).status).toBe(200);
+  await completed;
+  await t.fake.settled();
+
+  for (const name of [McpToolName.SearchDesigns, McpToolName.ReadDesignSection]) {
+    const calls = t.fake.toolCalls.filter((call) => call.name === name);
+    const payload =
+      name === McpToolName.SearchDesigns
+        ? { items: [expect.objectContaining({ designId: design.id })], nextPage: null }
+        : { title: section.title, generated: true, nextOffset: null };
+    expect(calls.map(({ isError, result }) => ({ isError, result }))).toEqual([
+      { isError: false, result: expect.objectContaining(payload) },
+      { isError: true, result: expect.objectContaining({ code: ErrorCode.McpToolNotAllowed }) },
+      { isError: false, result: expect.objectContaining(payload) },
+      { isError: true, result: expect.objectContaining({ code: ErrorCode.McpToolNotAllowed }) },
+      { isError: false, result: expect.objectContaining(payload) },
+    ]);
+  }
 });

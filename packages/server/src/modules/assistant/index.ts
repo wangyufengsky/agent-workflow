@@ -27,9 +27,13 @@ import {
   MCP_ASSISTANT_SERVER_NAME,
   McpToolName,
   openAssistantSourceOp,
+  READ_PROJECT_DESIGN_SECTION_DESCRIPTION,
   readAssistantSourceOp,
+  readProjectDesignSectionInputSchema,
   recallInputSchema,
   recallOutputSchema,
+  SEARCH_DESIGNS_DESCRIPTION,
+  searchDesignsInputSchema,
   UiMode,
 } from '@aw/shared';
 import type { FastifyInstance } from 'fastify';
@@ -143,6 +147,12 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const handoff = createSourceHandoff(deps, conversations);
   const relay = createKnowledgeRelay({ ...deps, conversations, handoff });
   const projectStarts = [createTaskOp.id, createBatchOp.id, createInitiativeOp.id, createScheduleOp.id];
+  function designProject(projectId: string | null): string {
+    if (projectId === null)
+      throw new AppError(ErrorCode.McpToolNotAllowed, 'Project design tools require a project conversation');
+    return projectId;
+  }
+
   const registry = createAssistantToolRegistry(
     [
       ...operationTools(deps.operations, {
@@ -260,6 +270,25 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         input: recallInputSchema,
         handler: async (input, { conversation, signal }) =>
           recallOutputSchema.parse(await conversations.recall(conversation, recallInputSchema.parse(input), signal)),
+      },
+      {
+        name: McpToolName.SearchDesigns,
+        mode: UiMode.Pro,
+        description: SEARCH_DESIGNS_DESCRIPTION,
+        input: searchDesignsInputSchema,
+        handler: (input, { conversation }) =>
+          deps.designs.search(designProject(conversation.projectId), searchDesignsInputSchema.parse(input)),
+      },
+      {
+        name: McpToolName.ReadDesignSection,
+        mode: UiMode.Pro,
+        description: READ_PROJECT_DESIGN_SECTION_DESCRIPTION,
+        input: readProjectDesignSectionInputSchema,
+        handler: (input, { conversation }) =>
+          deps.designs.readProjectSection(
+            designProject(conversation.projectId),
+            readProjectDesignSectionInputSchema.parse(input),
+          ),
       },
       ...helperTools({ ...deps, conversations }),
       ...officeTools({ ...deps, conversations }),
