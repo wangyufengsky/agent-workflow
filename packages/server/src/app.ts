@@ -74,6 +74,7 @@ import {
   createReadyDesignKnowledgeReader,
   createReviewKnowledgeReader,
   type DesignsService,
+  renderBreakdownDesignSummary,
   renderProjectDesignCatalog,
   syncBuiltinDesignTemplates,
 } from './modules/designs/index.ts';
@@ -731,7 +732,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     tasks: tasks.service,
   });
   const initiatives = createInitiativesModule({
-    projectDesignContext,
+    projectDesignContext: (projectId, targetSha) =>
+      renderBreakdownDesignSummary(readyDesignKnowledge.read(projectId, targetSha), targetSha),
     hasReadyDesign: readyDesignKnowledge.hasReadyDesign,
     db: database.db,
     unit,

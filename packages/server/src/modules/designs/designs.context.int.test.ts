@@ -8,6 +8,7 @@ import {
   createTaskOp,
   DATA_EXPLORER_KEY,
   type DesignBlock,
+  DesignDiagramKind,
   DesignEvidenceClass,
   DesignReviewState,
   DesignStatus,
@@ -75,9 +76,9 @@ async function seedDesign(
   return design;
 }
 
-async function firstBreakdown(projectId: string, requirement: string) {
+async function firstBreakdown(projectId: string, requirement: string, baseBranch = 'release') {
   t.fake.enqueue(script().hang(), { agent: 'aw-code-reviewer' });
-  const result = await t.call(createInitiativeOp, { projectId, baseBranch: 'release', requirement });
+  const result = await t.call(createInitiativeOp, { projectId, baseBranch, requirement });
   expect(result.status).toBe(201);
   const prompt = t.fake.prompts.find(({ text }) => text.includes(requirement));
   if (prompt === undefined) throw new Error('Missing breakdown prompt');
@@ -85,13 +86,60 @@ async function firstBreakdown(projectId: string, requirement: string) {
   return prompt.text;
 }
 
-it('需求拆解的目录列最近就绪设计和目标基线', async () => {
+it('需求拆解从目标分支的设计快照保留章节、交易与依赖出处', async () => {
   const { project, repo } = await addProject(t, { files: { 'src/api.ts': 'export const version = 1;' } });
   const base = await repo.git('rev-parse', 'HEAD');
   await repo.git('branch', 'release');
   await seedDesign(project.id, '未完成设计章节', false, 30);
   expect(await firstBreakdown(project.id, '拆解没有就绪设计的需求')).not.toContain('<project-design-context>');
-  const matching = await seedDesign(project.id, '发行分支已有交易章节', true, 10);
+  const path = 'src/api.ts';
+  const diagramId = 'refund-flow';
+  const evidence = { evidenceClass: DesignEvidenceClass.Static, relPath: path, lineStart: 1, lineEnd: 1 };
+  const matching = await seedDesign(project.id, '发行分支已有交易章节', true, 10, GENERAL_DESIGN_TEMPLATE_KEY, [
+    {
+      type: 'submodule',
+      id: 'settlement',
+      title: '结算模块',
+      summary: '内部正文',
+      files: [path],
+      behaviors: [{ title: '核对手续费', markdown: '内部行为说明', evidence: [evidence] }],
+    },
+    { type: 'transaction', title: '退款交易', code: 'REFUND', diagramId, evidence: [evidence] },
+  ]);
+  const chapter = firstSection(matching);
+  const chapterTitle = '发行版退款链路';
+  withRepo((designRepo) => {
+    const saved = designRepo.findSection(matching.id, chapter.id);
+    if (saved === undefined) throw new Error('Missing matching section');
+    designRepo.updateSection({ ...saved, title: chapterTitle, scopePaths: [path] });
+    designRepo.insertDiagrams([
+      {
+        id: diagramId,
+        designId: matching.id,
+        sectionId: chapter.id,
+        kind: DesignDiagramKind.BusinessFlow,
+        title: '退款证据图',
+        updatedAt: 10,
+        nodes: [
+          { id: 'refund', label: '退款入口' },
+          { id: 'fee', label: '手续费计算' },
+        ],
+        edges: [
+          {
+            id: 'refund-fee',
+            from: 'refund',
+            to: 'fee',
+            kind: 'calls',
+            label: '退款调用手续费',
+            evidenceClass: DesignEvidenceClass.Static,
+            evidencePath: path,
+            lineStart: 1,
+            lineEnd: 1,
+          },
+        ],
+      },
+    ]);
+  });
   const revising = await seedDesign(project.id, '正在修改的设计章节', true, 50);
   const section = revising.sections[0];
   if (section === undefined) throw new Error('Missing section');
@@ -109,24 +157,52 @@ it('需求拆解的目录列最近就绪设计和目标基线', async () => {
   const prompt = await firstBreakdown(project.id, '拆解发行分支上的需求');
   expect(prompt).toContain(
     JSON.stringify({
+      designId: matching.id,
+      match: 'exact',
+      baselineSha: base,
       targetSha: base,
-      entries: [
-        {
-          templateKey: GENERAL_DESIGN_TEMPLATE_KEY,
-          designId: latest.id,
-          title: latest.title,
-          baselineSha: latest.commitSha,
-          branch: latest.branch,
-          dirty: false,
-          otherVersions: 1,
-        },
-      ],
+      branch: matching.branch,
+      dirty: false,
+      coverage: { doneSections: matching.doneSections, totalSections: matching.totalSections },
     }),
   );
-  expect(prompt).not.toContain(matching.title);
-  expect(prompt).not.toContain(revising.title);
-  expect(prompt).not.toContain('未完成设计章节');
+  expect(prompt).toContain(JSON.stringify({ section: chapter.id, title: chapterTitle, kind: chapter.kind, path }));
+  expect(prompt).toContain(JSON.stringify({ module: '结算模块', section: chapter.id, path }));
+  expect(prompt).toContain(
+    JSON.stringify({ transaction: '退款交易', section: chapter.id, code: 'REFUND', diagram: diagramId }),
+  );
+  expect(prompt).toContain(
+    JSON.stringify({
+      dependency: '退款调用手续费',
+      section: chapter.id,
+      from: '退款入口',
+      to: '手续费计算',
+      evidenceClass: DesignEvidenceClass.Static,
+      path,
+      line: 1,
+    }),
+  );
+  expect(prompt).toContain('git show <targetSha>:<仓库相对路径>');
+  expect(prompt).not.toContain(latest.id);
+  expect(prompt).not.toContain(revising.id);
   expect(prompt).not.toContain('内部正文');
+
+  await writeFile(join(repo.path, 'src/api.ts'), 'export const version = 3;');
+  await repo.git('commit', '-am', 'Advance past saved design');
+  const next = await repo.git('rev-parse', 'HEAD');
+  await repo.git('branch', 'next');
+  const reference = await firstBreakdown(project.id, '拆解没有精确快照的需求', 'next');
+  expect(reference).toContain(
+    JSON.stringify({
+      designId: latest.id,
+      match: 'reference',
+      baselineSha: latest.commitSha,
+      targetSha: next,
+      branch: latest.branch,
+      dirty: false,
+      coverage: { doneSections: latest.doneSections, totalSections: latest.totalSections },
+    }),
+  );
 });
 
 it('详细设计只在启动步骤注入相对任务基线的参考目录', async () => {

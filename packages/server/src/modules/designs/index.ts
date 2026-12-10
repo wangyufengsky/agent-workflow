@@ -43,7 +43,7 @@ export function createDesignsModule(deps: {
   };
 }
 
-export { renderProjectDesignCatalog } from './designs.context.ts';
+export { renderBreakdownDesignSummary, renderProjectDesignCatalog } from './designs.context.ts';
 export { designExclusion } from './designs.exclusions.ts';
 export { exportDesignSite } from './designs.exporter.ts';
 export { screenDesignImpact } from './designs.impact.ts';
