@@ -386,3 +386,35 @@ it('checks the previous path of a genuine Git rename when only the destination i
   await reviewedAgain;
   expect((await deliver(id)).status).toBe(200);
 });
+
+it('does not expose the task-level diff scope as an editable custom workflow check', async () => {
+  const response = await app.request({
+    method: 'POST',
+    url: '/workflows',
+    payload: {
+      key: 'custom_scope',
+      name: 'Custom scope',
+      planning: 'fixed',
+      deliverable: 'code_changes',
+      definition: {
+        allowedRoles: ['developer'],
+        checkpoints: { confirm_plan: false, accept_each_node: false },
+        defaultAcceptance: { checks: [{ kind: 'diff_scope', paths: ['hot.*'] }], manual: false },
+        template: {
+          nodes: [{ key: 'work', title: 'Work', roleKey: 'developer', instructions: 'Work', dependsOn: [] }],
+        },
+      },
+    },
+  });
+  expect(response.statusCode).toBe(400);
+  expect(response.json()).toMatchObject({
+    error: {
+      code: ErrorCode.ValidationFailed,
+      details: {
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: ['definition', 'defaultAcceptance', 'checks', 0, 'kind'] }),
+        ]),
+      },
+    },
+  });
+});

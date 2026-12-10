@@ -81,6 +81,7 @@ export const PERFORMANCE_COPY = {
   widen: '增加允许改动的路径',
   keptScope: '现有路径继续有效。撤回越界修改后可直接重新验证。',
   scopeCheck: '改动范围',
+  currentPaths: '当前允许改动的路径',
   metrics: '压测指标',
   indicator: '指标',
   commit: '提交',

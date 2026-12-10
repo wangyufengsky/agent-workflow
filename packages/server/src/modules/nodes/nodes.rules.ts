@@ -40,7 +40,6 @@ function resolveCheck(check: Acceptance['checks'][number], project: AcceptancePr
           viewports: check.viewports ?? [...PAGE_CHECK_VIEWPORTS],
         },
       ];
-    case AcceptanceCheckKind.DiffScope:
     case AcceptanceCheckKind.AiReview:
       return [check];
   }

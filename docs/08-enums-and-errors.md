@@ -765,4 +765,4 @@ class AppError extends Error {
 
 ## 性能优化（48 §4.2）
 
-`perf_optimize` 包含确定性采集节点 `perf_baseline` 和 `perf_verify`。验收类型 `diff_scope` 按 Git 相对路径 glob 匹配文件，失败时返回 `DIFF_SCOPE_EXCEEDED`（HTTP 422）及 `outside` 路径列表。`PERFORMANCE_VERIFICATION_REQUIRED`（HTTP 409）表示当前候选提交尚未完成验证。压测退出码 0 表示达标，1 表示未达标，其他退出码表示采集中断或失败。前两种都保存指标。行为验证失败会阻止交付。
+`perf_optimize` 包含确定性采集节点 `perf_baseline` 和 `perf_verify`。系统按该任务的 Git 相对路径 glob 执行 `diff_scope` 验收，失败时返回 `DIFF_SCOPE_EXCEEDED`（HTTP 422）及 `outside` 路径列表。`PERFORMANCE_VERIFICATION_REQUIRED`（HTTP 409）表示当前候选提交尚未完成验证。压测退出码 0 表示达标，1 表示未达标，其他退出码表示采集中断或失败。前两种都保存指标。行为验证失败会阻止交付。

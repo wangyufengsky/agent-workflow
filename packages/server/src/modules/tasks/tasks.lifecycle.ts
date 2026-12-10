@@ -4,7 +4,6 @@ import { Readable } from 'node:stream';
 import { createFunctionalTestTemplate, PromptName, renderTemplate } from '@aw/builtin';
 import {
   ACTIVE_ATTEMPT_STATUSES,
-  AcceptanceCheckKind,
   AppError,
   AttachmentOwnerKind,
   type AttemptDTO,
@@ -23,7 +22,6 @@ import {
   isFrontendWorkflow,
   lockedChanges,
   NodeStatus,
-  PERF_BASELINE_NODE_KEY,
   PERF_DIAGNOSE_WORKFLOW_KEY,
   PERF_OPTIMIZE_WORKFLOW_KEY,
   type PerformanceOptimization,
@@ -191,22 +189,6 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
           },
         ],
       });
-    }
-    if (task.performanceOptimization !== null) {
-      const paths = task.performanceOptimization.paths;
-      template = {
-        nodes: template.nodes.map((node) =>
-          node.key === PERF_BASELINE_NODE_KEY
-            ? node
-            : {
-                ...node,
-                acceptance: {
-                  checks: [{ kind: AcceptanceCheckKind.DiffScope, paths }, ...(node.acceptance?.checks ?? [])],
-                  manual: node.acceptance?.manual === true,
-                },
-              },
-        ),
-      };
     }
     const confirmFirst = task.checkpoints.confirm_plan;
     unit.transact(() => {

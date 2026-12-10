@@ -162,23 +162,16 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
         return;
       }
       // Cheap checks first: a page that does not load needs no review (29 §7.2).
-      const declared = node.acceptance.checks;
-      const paths = ctx.performanceOptimization?.paths;
+      const scope = ctx.performanceOptimization;
       const checks = [
-        ...declared,
-        ...(paths === undefined ||
-        node.key === PERF_BASELINE_NODE_KEY ||
-        declared.some((check) => check.kind === AcceptanceCheckKind.DiffScope)
+        ...node.acceptance.checks,
+        ...(scope === undefined || node.key === PERF_BASELINE_NODE_KEY
           ? []
-          : [{ kind: AcceptanceCheckKind.DiffScope, paths } as const]),
+          : [{ kind: AcceptanceCheckKind.DiffScope, paths: scope.paths } as const]),
       ].sort((a, b) => CHECK_KIND_ORDER.indexOf(a.kind) - CHECK_KIND_ORDER.indexOf(b.kind));
       for (const check of checks) {
         if (check.kind === AcceptanceCheckKind.DiffScope) {
-          const outside = await pathsOutsideDiffScope(
-            ctx.directory,
-            ctx.baseCommit,
-            ctx.performanceOptimization?.paths ?? check.paths,
-          );
+          const outside = await pathsOutsideDiffScope(ctx.directory, ctx.baseCommit, check.paths);
           results.push({
             kind: check.kind,
             passed: outside.length === 0,

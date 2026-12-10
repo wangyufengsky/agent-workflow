@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { PREVIEW_PAGES_MAX } from '../constants/limits.ts';
-import { diffScopePathsSchema } from '../contracts/api/performance.ts';
 import { viewportPresetSchema } from '../enums/browser.ts';
 import { AcceptanceCheckKind } from '../enums/task.ts';
 import { nodeKindSchema, requiredStepPositionSchema } from '../enums/workflow.ts';
@@ -13,10 +12,7 @@ const pageCheckViewportsSchema = z.array(viewportPresetSchema).min(1);
 /** `requirementItemId`: the checklist item a verify step's command check decides (31 §2.2). */
 const requirementItemId = z.string().optional();
 
-const diffScopeCheck = z.object({ kind: z.literal(AcceptanceCheckKind.DiffScope), paths: diffScopePathsSchema });
-
 export const acceptanceCheckSchema = z.discriminatedUnion('kind', [
-  diffScopeCheck,
   z.object({ kind: z.literal(AcceptanceCheckKind.Command), command: z.string().min(1), requirementItemId }),
   /** Without pages, the project's key pages; without viewports, PAGE_CHECK_VIEWPORTS (29 §7.1). */
   z.object({
@@ -42,7 +38,6 @@ export type Acceptance = z.infer<typeof acceptanceSchema>;
 export const nodeAcceptanceSchema = z.object({
   checks: z.array(
     z.discriminatedUnion('kind', [
-      diffScopeCheck,
       z.object({
         kind: z.literal(AcceptanceCheckKind.Command),
         command: z.string().min(1),

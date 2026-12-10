@@ -4,6 +4,7 @@ import {
   type CheckResult,
   type NodeDetailDTO,
   NodeStatus,
+  PERF_BASELINE_NODE_KEY,
   type StatusTone,
 } from '@aw/shared';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
@@ -27,7 +28,7 @@ import { ConversationStream } from '../stream/conversation-stream.tsx';
 import { AutoAcceptanceEvidence, autoAcceptanceLabel } from '../tasks/auto-acceptance-evidence.tsx';
 import { noAutomaticCheck } from '../tasks/skipped-checks.ts';
 import { NodeBadge } from '../tasks/task-badge.tsx';
-import { nodeDiffFileQuery, nodeDiffQuery, nodeQuery } from '../tasks/tasks.queries.ts';
+import { nodeDiffFileQuery, nodeDiffQuery, nodeQuery, taskQuery } from '../tasks/tasks.queries.ts';
 import styles from './task-page.module.css';
 
 /** The tabs of a step's details (14 §3.4); the task page's `?tab=` opens the drawer on one. */
@@ -122,8 +123,15 @@ export function ReviewOutcome({
 /** A step's result, assumptions, notes and checks (14 §3.4「产出」). */
 export function Output({ node }: { node: NodeDetailDTO }) {
   const { result } = node;
+  const task = useQuery(taskQuery(node.taskId));
+  const paths = node.key === PERF_BASELINE_NODE_KEY ? undefined : task.data?.performanceOptimization?.paths;
   return (
     <div className="col">
+      {paths !== undefined && (
+        <p className="hint">
+          {PERFORMANCE_COPY.currentPaths} · <code>{paths.join(', ')}</code>
+        </p>
+      )}
       {result === null ? <p className="hint">{C.noResult}</p> : <Markdown source={result.summary} />}
       {result?.assumptions !== undefined && result.assumptions.length > 0 && (
         <>
