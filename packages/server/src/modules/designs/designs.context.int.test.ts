@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   askKnowledgeOp,
   CitationProblemCode,
+  ComparisonSide,
+  ComparisonStep,
   createConversationOp,
   createDbConnectionOp,
   createDesignOp,
@@ -31,6 +33,7 @@ import {
   OPENCODE_AGENT_NAME,
   readProjectDesignSectionOp,
   reviseDesignSectionOp,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
   searchProjectDesignsOp,
   sendAssistantMessageOp,
   setProjectDbConnectionsOp,
@@ -597,4 +600,75 @@ it('问答、专业助手与开发节点经 MCP 查询和读取，旧问答续�
       { isError: false, result: expect.objectContaining(payload) },
     ]);
   }
+});
+
+it('比对节点按任务选择设计来源，普通节点和问答不能访问老侧', async () => {
+  const { project } = await addProject(t);
+  const { project: oldProject } = await addProject(t);
+  const current = await seedDesign(project.id, '同名退款设计', true, 5);
+  const old = await seedDesign(oldProject.id, '同名退款设计', true, 5);
+  const query = { query: '同名退款' };
+  t.fake.enqueue(
+    script()
+      .callTool(McpToolName.SearchDesigns, query)
+      .callTool(McpToolName.SearchDesigns, { ...query, side: ComparisonSide.Old })
+      .callTool(McpToolName.SearchDesigns, { designId: current.id, side: ComparisonSide.Old })
+      .callTool(McpToolName.ReadDesignSection, { designId: old.id, sectionId: firstSection(old).id })
+      .callTool(McpToolName.SubmitResult, {
+        summary: '已核对两侧',
+        comparison: { stage: ComparisonStep.Inventory, rows: [], gaps: [] },
+      }),
+    { title: '交易清单' },
+  );
+  const inventory = nodeReaches(t, ComparisonStep.Inventory, NodeStatus.AwaitingAcceptance);
+  expect(
+    (
+      await t.call(createTaskOp, {
+        projectId: project.id,
+        workflowId: await workflowId(t, SYSTEM_COMPARE_WORKFLOW_KEY),
+        requirement: '比对退款',
+        comparison: { oldProjectId: oldProject.id },
+      })
+    ).status,
+  ).toBe(201);
+  await inventory;
+  await t.fake.settled();
+  const waitingReview = nodeReaches(t, 'locate', NodeStatus.Done);
+  t.fake.enqueue(
+    script()
+      .callTool(McpToolName.SearchDesigns, { ...query, side: ComparisonSide.Old })
+      .callTool(McpToolName.SubmitResult, { summary: '定位完成' }),
+    { title: '定位根因' },
+  );
+  expect(
+    (
+      await t.call(createTaskOp, {
+        projectId: project.id,
+        workflowId: await workflowId(t, 'bugfix'),
+        requirement: '修改退款',
+      })
+    ).status,
+  ).toBe(201);
+  await waitingReview;
+  await t.fake.settled();
+  await askWithSources(
+    project.id,
+    '请从来源设计中查询退休交易的历史标识',
+    designOnly,
+    script()
+      .callTool(McpToolName.SearchDesigns, { ...query, side: ComparisonSide.Old })
+      .callTool(McpToolName.SubmitAnswer, { answer: '无老侧资料', citations: [] }),
+  );
+  expect(t.fake.toolCalls.filter(({ name }) => name === McpToolName.SearchDesigns).map(({ result }) => result)).toEqual(
+    [
+      expect.objectContaining({ items: [expect.objectContaining({ designId: current.id })] }),
+      expect.objectContaining({ items: [expect.objectContaining({ designId: old.id })] }),
+      expect.objectContaining({ code: ErrorCode.NotFound }),
+      expect.objectContaining({ code: ErrorCode.McpToolNotAllowed }),
+      expect.objectContaining({ code: ErrorCode.McpToolNotAllowed }),
+    ],
+  );
+  expect(t.fake.toolCalls.find(({ name }) => name === McpToolName.ReadDesignSection)?.result).toMatchObject({
+    code: ErrorCode.NotFound,
+  });
 });

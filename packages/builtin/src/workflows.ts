@@ -4,6 +4,7 @@ import {
   ARTIFACT_WORKFLOW_KEY,
   BROWSER_TEST_WORKFLOW_KEY,
   CODE_REVIEW_WORKFLOW_KEY,
+  ComparisonStep,
   DESIGN_PROPOSAL_WORKFLOW_KEY,
   FRONTEND_WORKFLOW_KEY,
   FUNCTIONAL_TEST_WORKFLOW_KEY,
@@ -289,11 +290,42 @@ export const BUILTIN_WORKFLOWS: readonly BuiltinWorkflow[] = [
     description: '根据两侧固定版本的源码梳理交易入口和映射',
     planning: WorkflowPlanning.Fixed,
     deliverable: WorkflowDeliverable.Report,
-    definition: reportOnly(
-      'transaction_inventory',
-      '交易清单',
-      '先调用 agent-workflow_get_task_context，读取新系统工作区与 oldWorkspace 指定的老系统快照。结合需求、交易目录和两侧代码梳理交易入口和映射。逐项标明系统、文件与行号，说明无法确认的范围，最后调用 agent-workflow_submit_result 提交清单。',
-    ),
+    definition: {
+      allowedRoles: [BuiltinRoleKey.Reviewer, BuiltinRoleKey.DocumentProcessor],
+      checkpoints: noCheckpoints,
+      defaultAcceptance: unchecked,
+      template: {
+        nodes: [
+          {
+            key: ComparisonStep.Inventory,
+            title: '交易清单',
+            roleKey: BuiltinRoleKey.Reviewer,
+            instructions:
+              '调用 get_task_context 查看两侧固定工作区，按路由、消息、代码和交易目录梳理映射。排查老侧设计时 search_designs 可传 side: old。用 submit_result 的 comparison 提交 stage `transaction_inventory`，每行填写 oldId、newId、status 和 evidence（side、path、line）。一对多拆行，新增或退役将缺席的 ID 写成 null。用 gaps 记录动态注册等导致的清点缺口，无缺口填空数组。',
+            dependsOn: [],
+            acceptance: { checks: [], manual: true },
+          },
+          {
+            key: ComparisonStep.Rules,
+            title: '规则对照',
+            roleKey: BuiltinRoleKey.Reviewer,
+            instructions:
+              '按 get_task_context.comparisonInput.transactions 中用户确认的行号，逐笔对照校验、路由、转换、内部转发、应答和落库。核对迁移后的 AOP 或注册机制、事务和异常边界。用 submit_result 的 comparison 提交 stage `rule_compare`，每行填写 row、comparison 和两侧代码的 evidence（side、path、line）。',
+            dependsOn: [ComparisonStep.Inventory],
+            acceptance: unchecked,
+          },
+          {
+            key: ComparisonStep.Report,
+            title: '比对报告',
+            roleKey: BuiltinRoleKey.DocumentProcessor,
+            instructions:
+              '根据 get_task_context.comparisonInput 的交易表和规则对照撰写报告。用 submit_result 的 comparison 提交 stage `compare_report`，每行填写 row、verdict、evidenceType、reason 和 evidence（side、path、line）。仅有可定位的实际协议条款或明确的业务确认人时，才能标 expected_change 并填写 expectedBy（kind 为 clause 或 approver，reference 写明条款或确认人）。普通任务描述与双方静态代码不能充当业务确认。发现差异又缺少确认依据时，有可见回归线索标 suspected_regression，其余标 insufficient_evidence。replayed 仅用于真实两侧回放，historical 用于老侧历史报文及新侧实测，只有代码证据用 static。',
+            dependsOn: [ComparisonStep.Inventory, ComparisonStep.Rules],
+            acceptance: unchecked,
+          },
+        ],
+      },
+    },
   },
   {
     key: BuiltinWorkflowKey.Refactor,

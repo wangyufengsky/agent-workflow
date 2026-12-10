@@ -30,7 +30,13 @@ import type { Attempt } from '../attempts/index.ts';
 import { backendCommitter, hasMergeHead, readConfiguredIdentity, runGit } from '../git/index.ts';
 import { runAutomaticCheck } from './nodes.project-check.ts';
 import type { createNodesRepo, Node, NodeChanges } from './nodes.repo.ts';
-import { feedbackFromAttempt, feedbackFromChecks, feedbackFromRejection, nextAfterFailure } from './nodes.rules.ts';
+import {
+  feedbackFromAttempt,
+  feedbackFromChecks,
+  feedbackFromRejection,
+  nextAfterFailure,
+  nodeSessionAgent,
+} from './nodes.rules.ts';
 import type { NodeRunContext, NodesServiceDeps } from './nodes.types.ts';
 
 /** A check the app's environment could not run, and why (D116): a command, or the page check's preview (29 §7.4). */
@@ -402,7 +408,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
         projectId: ctx.projectId,
         nodeId,
         roleId: role.id,
-        agent: role.baseAgent,
+        agent: nodeSessionAgent(ctx.workflowKey, role.baseAgent),
         directory: ctx.directory,
         ...(ctx.comparisonSnapshot === undefined ? {} : { comparisonSnapshot: ctx.comparisonSnapshot }),
         title: `${ctx.taskKey} · ${node.title}`,
@@ -429,12 +435,21 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
     submitResult,
 
     /** Manual acceptance passed (09 §3). */
-    async accept(nodeId: string, ctx: NodeRunContext): Promise<Node> {
+    async accept(nodeId: string, ctx: NodeRunContext, result?: NodeResult): Promise<Node> {
       const node = get(nodeId);
       transition(nodeMachine, node.status, NodeEvent.Accept);
       const sha = await commit(node, ctx);
       return unit.transact(() => {
-        const accepted = move(get(nodeId), NodeEvent.Accept, NodeStatus.Done, doneChanges(sha));
+        const current = get(nodeId);
+        if (result !== undefined && current.attemptCount !== node.attemptCount)
+          throw new AppError(
+            ErrorCode.StateTransitionInvalid,
+            'The transaction table has changed; review the latest submission',
+          );
+        const accepted = move(current, NodeEvent.Accept, NodeStatus.Done, {
+          ...doneChanges(sha),
+          ...(result === undefined ? {} : { result }),
+        });
         inbox.resolveOpen({ nodeId, kind: InboxKind.Acceptance }, { accepted: true });
         return accepted;
       });

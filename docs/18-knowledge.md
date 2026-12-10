@@ -216,7 +216,7 @@ type KnowledgeConversationSummaryDTO = {
 
 - `AttemptKind.Research`；提交工具 `ATTEMPT_SUBMIT_TOOL.research = submit_answer`；`nudge.md` 照常提醒；超时用 `attempt.timeoutMinutes`。
 - 模型：这一轮的 `model`（请求给出的，或 `ai.defaultModel`）记录在研究尝试上并随每条消息发送；续问可以换模型（`continueSession` 带新模型），同一 opencode 会话里前后轮可以是不同模型。
-- 保存的来源启用 design 时，研究员可用 search_designs 与 read_design_section。项目有就绪设计时，首轮附架构、交易链路、数据模型与 SQL 各类最近一份的标题和基线，以及同类其余已完成份数。旧会话缺少 design 时视为未授权。展开文件原文仍须选择代码或文档。选择设计且同时关闭代码和文档时，会话禁用原生仓库读取、搜索与 Bash，并由后端拒绝 read_office_file。
+- 保存的来源启用 design 时，研究员可用 search_designs 与 read_design_section 查询当前项目。问答会话传入 `side: old` 返回 `MCP_TOOL_NOT_ALLOWED`。项目有就绪设计时，首轮附架构、交易链路、数据模型与 SQL 各类最近一份的标题和基线，以及同类其余已完成份数。旧会话缺少 design 时视为未授权。展开文件原文仍须选择代码或文档。选择设计且同时关闭代码和文档时，会话禁用原生仓库读取、搜索与 Bash，并由后端拒绝 read_office_file。
 - 首条消息 `start-research.md`：项目名、问题、本对话的资料范围（勾选项、关联数据库名称、网络开关）、引用规则（§6）；续问 `research-followup.md`：新问题，提醒仍需 `submit_answer`。
 - 不计入调度器的并发上限（D68：研究是用户当场发起、等着看的）。
 

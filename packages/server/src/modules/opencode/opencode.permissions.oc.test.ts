@@ -11,6 +11,8 @@ import {
   AttemptStatus,
   askKnowledgeOp,
   BashPolicy,
+  ComparisonSide,
+  ComparisonStep,
   cancelTaskOp,
   confirmPlanOp,
   createDesignOp,
@@ -40,6 +42,7 @@ import {
   ServerEventType,
   SYSTEM_COMPARE_WORKFLOW_KEY,
   TaskStatus,
+  TransactionMapping,
   TranscriptSystemEvent,
   updateDesignOutlineOp,
   updateSettingsOp,
@@ -217,6 +220,18 @@ function scriptedModel(): Server {
             calls = [
               operation(McpToolName.SubmitResult, {
                 summary: outputs[1]?.includes(OLD_COMPARISON_CONTENT) ? OLD_COMPARISON_CONTENT : 'Missing legacy file',
+                comparison: {
+                  stage: ComparisonStep.Inventory,
+                  gaps: [],
+                  rows: [
+                    {
+                      oldId: 'OLD',
+                      newId: 'NEW',
+                      status: TransactionMapping.Mapped,
+                      evidence: [{ side: ComparisonSide.Old, path: 'README.md', line: 1 }],
+                    },
+                  ],
+                },
               }),
             ];
           }
@@ -1416,7 +1431,7 @@ it('@opencode 比对节点读取任务启动时固定的老版本，两侧主工
     );
     await current.repo.git('tag', '-f', 'comparison-baseline');
     await t.call(updateSettingsOp, { 'ai.defaultModel': `${PROVIDER}/${MODEL}` });
-    const done = nodeReaches(t, 'transaction_inventory', NodeStatus.Done, 25_000);
+    const done = nodeReaches(t, ComparisonStep.Inventory, NodeStatus.AwaitingAcceptance, 25_000);
     const confirmed = await t.call(confirmPlanOp, { id: created.body.id, version: 1 });
     expect(confirmed.status).toBe(200);
     await done;
@@ -1424,7 +1439,11 @@ it('@opencode 比对节点读取任务启动时固定的老版本，两侧主工
     expect(detail.git.baseCommit).toBe(newCommit);
     expect((await current.repo.git('rev-parse', detail.git.branch ?? '')).trim()).toBe(newCommit);
     expect(detail.comparison).toMatchObject({ oldProject: { id: legacy.project.id }, oldCommit });
-    expect(detail.nodes).toMatchObject([{ key: 'transaction_inventory', resultSummary: OLD_COMPARISON_CONTENT }]);
+    expect(detail.nodes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: ComparisonStep.Inventory, resultSummary: OLD_COMPARISON_CONTENT }),
+      ]),
+    );
     const context = getTaskContextOutputSchema.parse(JSON.parse(comparisonToolOutputs[0] ?? ''));
     if (context.oldWorkspace === undefined) throw new Error('Missing comparison context');
     expect(comparisonToolOutputs[2]).toContain('prevents you from using this specific tool call');

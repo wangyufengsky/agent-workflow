@@ -109,7 +109,7 @@ export function tasksOperations(tasks: TasksService) {
     implement(pauseTaskOp, ({ id }) => tasks.pause(id)),
     implement(resumeTaskOp, ({ id }) => tasks.resume(id)),
     implement(getNodeOp, ({ id, nodeId }) => tasks.node(id, nodeId)),
-    implement(acceptNodeOp, ({ id, nodeId }) => tasks.acceptNode(id, nodeId)),
+    implement(acceptNodeOp, ({ id, nodeId, comparison }) => tasks.acceptNode(id, nodeId, comparison)),
     implement(rejectNodeOp, ({ id, nodeId, feedback }) => tasks.rejectNode(id, nodeId, feedback)),
     implement(skipNodeOp, ({ id, nodeId }) => tasks.skipNode(id, nodeId)),
     implement(retryNodeOp, ({ id, nodeId, feedback }) => tasks.retryNode(id, nodeId, feedback)),

@@ -21,6 +21,7 @@ import {
 } from '@aw/shared';
 import { diffWorktree, diffWorktreeFile } from '../git/index.ts';
 import { comparisonSnapshotPath } from '../worktrees/index.ts';
+import { comparisonInput, comparisonStep } from './tasks.comparison.ts';
 import { taskDiffBase } from './tasks.diff.ts';
 import type { Task } from './tasks.repo.ts';
 import type { TaskState, TasksServiceDeps } from './tasks.state.ts';
@@ -94,6 +95,8 @@ export function createTaskContext(deps: TasksServiceDeps, state: TaskState) {
       const worktree = readyWorktree(task);
       const all = nodes.listByTask(task.id);
       const node = attempt.nodeId === null ? undefined : all.find((n) => n.id === attempt.nodeId);
+      const comparison =
+        node !== undefined && comparisonStep(workflow, node) !== undefined ? comparisonInput(all) : undefined;
       const plan = plans.confirmed(task.id);
       const isPlanning = attempt.kind === AttemptKind.Plan && workflow.planning === WorkflowPlanning.Ai;
       let remainingHandoffChars = UPSTREAM_HANDOFF_MAX_CHARS;
@@ -113,6 +116,7 @@ export function createTaskContext(deps: TasksServiceDeps, state: TaskState) {
           previewPages: project.preview?.pages ?? null,
         },
         workspace: { path: worktree.path, branch: worktree.branch, baseCommit: worktree.baseCommit },
+        ...(comparison === undefined ? {} : { comparisonInput: comparison }),
         ...(task.oldCommit === null
           ? {}
           : { oldWorkspace: { path: comparisonSnapshotPath(worktree), baseCommit: task.oldCommit } }),

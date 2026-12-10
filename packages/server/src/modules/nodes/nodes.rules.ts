@@ -11,6 +11,8 @@ import {
   NodeStatus,
   PAGE_CHECK_VIEWPORTS,
   PROJECT_CHECK_PLACEHOLDER,
+  RoleBaseAgent,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
 } from '@aw/shared';
 
 export type AcceptanceProject = {
@@ -111,3 +113,7 @@ export function feedbackFromChecks(results: readonly CheckResult[]): string {
 
 export const feedbackFromRejection = (feedback: string): string =>
   `The user reviewed your result and asked for changes:\n\n${feedback}`;
+
+export function nodeSessionAgent(workflowKey: string, agent: RoleBaseAgent): RoleBaseAgent {
+  return workflowKey === SYSTEM_COMPARE_WORKFLOW_KEY ? RoleBaseAgent.Reviewer : agent;
+}

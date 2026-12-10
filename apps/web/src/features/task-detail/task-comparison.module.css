@@ -1,0 +1,38 @@
+.scroll {
+  overflow-x: auto;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.table :is(th, td) {
+  border-bottom: 1px solid var(--line);
+  padding: var(--s-2);
+  text-align: left;
+  vertical-align: top;
+}
+.table th,
+.filters label {
+  white-space: nowrap;
+}
+.table input {
+  min-width: 7rem;
+}
+.table input[type="checkbox"] {
+  min-width: auto;
+}
+.mapping {
+  min-width: 6rem;
+}
+.evidence {
+  display: grid;
+  grid-template-columns: auto minmax(10rem, 1fr) 5rem;
+  gap: var(--s-1);
+  margin-block-end: var(--s-1);
+}
+.evidence input {
+  min-width: 0;
+}
+.sources {
+  overflow-wrap: anywhere;
+}

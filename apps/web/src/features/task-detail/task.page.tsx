@@ -53,6 +53,7 @@ import { ReviewComments } from './review-comments.tsx';
 import { stepsOfNodes } from './steps.ts';
 import { TaskCodeChanges } from './task-code-changes.tsx';
 import { TaskCodeReviewWorkbench } from './task-code-review.tsx';
+import { ComparisonReview } from './task-comparison.tsx';
 import { TaskHeader } from './task-header.tsx';
 import styles from './task-page.module.css';
 import { TaskPlanEditor } from './task-plan-editor.tsx';
@@ -123,6 +124,13 @@ function StepsMain(props: MainProps) {
     <div className="col">
       {paused && <PausedBanner task={task} pro={props.pro} onAdjust={() => setAdjusting(true)} />}
       {failed && <FailurePanel task={task} onOpenStep={props.selection.open} />}
+      {task.comparisonReview !== undefined && (
+        <ComparisonReview
+          key={`${task.comparisonReview.nodeId}:${task.comparisonReview.submittedAttempt}`}
+          taskId={task.id}
+          review={task.comparisonReview}
+        />
+      )}
       {(!failed || task.nodes.length > 0) && <StepsView {...props} />}
     </div>
   );

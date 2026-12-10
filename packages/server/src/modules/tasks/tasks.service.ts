@@ -9,6 +9,7 @@ import {
   BROWSER_TEST_WORKFLOW_KEY,
   type BrowserCase,
   browserTestSubmitTool,
+  type ComparisonAcceptance,
   type CreateTaskRequest,
   type DeliverRequest,
   DeliveryStatus,
@@ -37,6 +38,7 @@ import {
   ServerEventType,
   type StartAgentsMdTaskRequest,
   type SubmitResultInput,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
   TASK_CODE_REVIEW_NODE_KEY,
   TASK_STATUSES,
   type TaskCodeReviewInput,
@@ -57,6 +59,7 @@ import { createTaskArtifacts, isArtifactWritingStep } from './tasks.artifacts.ts
 import { createTaskChanges } from './tasks.changes.ts';
 import { createTaskChecks } from './tasks.checks.ts';
 import { isCodeReviewStep, latestFinishedCodeReview, resolveTaskCodeReview } from './tasks.code-review.ts';
+import { comparisonDetail, comparisonStep, validateComparisonSubmission } from './tasks.comparison.ts';
 import { createTaskContext } from './tasks.context.ts';
 import { createConventionEvidence } from './tasks.conventions.ts';
 import { createTaskDelegation } from './tasks.delegation.ts';
@@ -115,6 +118,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
 
   function resultSubmissionFields(workflow: ReturnType<typeof workflows.get>, node: ReturnType<typeof nodes.get>) {
     return {
+      comparison: comparisonStep(workflow, node),
       artifact: isArtifactWorkflow(workflow) && isArtifactWritingStep(node.key),
       verify: node.kind === NodeKind.Verify,
       review: isTaskCodeReview(workflow) && isCodeReviewStep(node),
@@ -181,6 +185,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     return {
       ...state.summary(task),
       permissionMode: task.permissionMode,
+      ...(task.oldProjectId === null ? {} : comparisonDetail(nodes.listByTask(id))),
       ...(links.length ? { testLinks: links } : {}),
       ...(proposal
         ? {
@@ -370,10 +375,16 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     },
     resultSubmissionFields(attempt: AttemptDTO) {
       if (attempt.taskId === null || attempt.nodeId === null)
-        return { verify: false, review: false, artifact: false, performance: false };
+        return { verify: false, review: false, artifact: false, performance: false, comparison: undefined };
       return resultSubmissionFields(workflows.get(state.get(attempt.taskId).workflowId), nodes.get(attempt.nodeId));
     },
     projectIdOf: (id: string) => state.get(id).projectId,
+    oldComparisonProject(id: string): string {
+      const task = state.get(id);
+      if (task.workflowKey !== SYSTEM_COMPARE_WORKFLOW_KEY || task.oldProjectId === null)
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'The old project is only available in comparison tasks');
+      return task.oldProjectId;
+    },
     detail,
     async workbenchDetail(id: string): Promise<TaskDetailDTO> {
       await documents.prepare(id);
@@ -675,8 +686,8 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     },
 
     node: (taskId: string, nodeId: string): NodeDetailDTO => nodes.detail(taskId, nodeId),
-    async acceptNode(taskId: string, nodeId: string): Promise<NodeDetailDTO> {
-      await actions.acceptNode(taskId, nodeId);
+    async acceptNode(taskId: string, nodeId: string, edit?: ComparisonAcceptance): Promise<NodeDetailDTO> {
+      await actions.acceptNode(taskId, nodeId, edit);
       return nodes.detail(taskId, nodeId);
     },
     rejectNode(taskId: string, nodeId: string, feedback: string): NodeDetailDTO {
@@ -709,6 +720,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       state.verify.checkResults(attempt.taskId, node, input.requirement_results);
       const { code_review, performanceDiagnosis, ...result } = input;
       const fields = resultSubmissionFields(workflow, node);
+      validateComparisonSubmission(fields.comparison, result.comparison, () => nodes.listByTask(task.id));
       if (code_review !== undefined && !fields.review)
         throw new AppError(ErrorCode.McpToolNotAllowed, 'Structured findings are for the code review step');
       if (fields.performance) {

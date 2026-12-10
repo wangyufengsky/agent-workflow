@@ -41,6 +41,7 @@ import { Check } from './node-drawer.tsx';
 import { PerformanceReport } from './performance-report.tsx';
 import { RemoteDeliveryStatus } from './remote-delivery-status.tsx';
 import { ReviewComments } from './review-comments.tsx';
+import { TaskComparisonReport } from './task-comparison.tsx';
 import styles from './task-page.module.css';
 
 const taskRoute = getRouteApi(ROUTE_IDS.task);
@@ -202,6 +203,7 @@ export function ResultCard({ task }: { task: TaskDetailDTO }) {
             )}
           </section>
         )}
+        {task.comparisonReport !== undefined && <TaskComparisonReport report={task.comparisonReport} />}
         {result.performanceDiagnosis !== undefined && <PerformanceReport diagnosis={result.performanceDiagnosis} />}
         {task.browserCase !== undefined && caseReport !== undefined ? (
           <BrowserCaseReport taskId={task.id} test={task.browserCase} report={caseReport} />

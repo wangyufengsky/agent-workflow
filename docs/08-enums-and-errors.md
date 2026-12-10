@@ -755,3 +755,10 @@ class AppError extends Error {
 
 标题 160 字，设计最多 64 章，补充要求与模板分析指引最多 8000 字，可分析文件最多 512 KiB。
 每张图最多 100 个节点和 250 条边。常量在 `shared/constants/limits.ts` 定义。
+
+## 新老系统业务比对
+
+- 交易映射状态为 `mapped`（已映射）、`added`（新增）、`retired`（退役）、`unmatched`（未匹配）和 `pending`（待确认）。
+- 结论为 `same`、`expected_change`、`suspected_regression` 或 `insufficient_evidence`。预期变更的依据类型为 `clause`（协议条款）或 `approver`（业务确认人）。
+- 证据类型为 `replayed`（两侧实测）、`historical`（历史证据）和 `static`（静态代码）。
+- 错误沿用 `VALIDATION_FAILED`（字段或范围无效）、`STATE_TRANSITION_INVALID`（清单尚未确认或已重新提交）和 `MCP_TOOL_NOT_ALLOWED`（当前节点无权使用此字段）。

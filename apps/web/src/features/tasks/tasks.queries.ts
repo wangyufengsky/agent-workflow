@@ -365,7 +365,7 @@ export const useRetryNode = () =>
 export function useAcceptNode() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { id: string; nodeId: string }) => callOperation(acceptNodeOp, input),
+    mutationFn: (input: import('zod').input<typeof acceptNodeOp.input>) => callOperation(acceptNodeOp, input),
     onSuccess: (node) => queryClient.setQueryData(queryKeys.node(node.taskId, node.id), node),
   });
 }

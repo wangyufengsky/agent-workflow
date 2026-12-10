@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DESIGN_MAX_SECTIONS } from '../../constants/limits.ts';
 import { DesignReviewState, designStatusSchema } from '../../enums/design.ts';
+import { ComparisonSide } from '../api/system-comparison.ts';
 import { designTitleSchema } from '../design/block.ts';
 import { designReviewNoteSchema, designSectionVersionSchema } from '../design/snapshot.ts';
 import { designProposedSectionSchema } from '../design/template.ts';
@@ -15,6 +16,9 @@ export const searchDesignsInputSchema = z.strictObject({
   templateKey: z.string().min(1).optional(),
   designId: z.string().min(1).optional(),
   page: z.int().positive().optional(),
+});
+export const searchTaskDesignsInputSchema = searchDesignsInputSchema.extend({
+  side: z.literal(ComparisonSide.Old).optional(),
 });
 export type SearchDesignsInput = z.infer<typeof searchDesignsInputSchema>;
 
