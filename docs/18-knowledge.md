@@ -41,7 +41,7 @@
   | 读取原文 | `read`、bash 的 `cat` `head` `tail` `git show`、`webfetch`、`db_query`：逐个列出文件 / 网址 / 查询 |
   | 组织回答 | 调用 `submit_answer` 之后；被拒绝时显示「引用有误，正在修正」 |
   `report_progress` 的最新一句（尝试的「当前进展」）显示在卡片标题旁。
-- **回答（流式，D67 ②）**：研究员查完资料后先把回答作为普通正文写出，界面边写边显示这份**草稿**；草稿中的引用编号渲染为灰色的「待核对」，不可点击（§5.5）。`submit_answer` 通过引用校验后，以提交的正文替换草稿，编号变为可点击的上标，回答下方列出引用卡（编号、文件路径与行号 / 连接与查询 / 网页标题，点击同样打开原文）。校验失败时草稿保持「待核对」，研究过程卡显示「引用有误，正在修正」，以修正后通过校验的版本为准；未经校验的编号永远不会变成可点击。
+- **回答（流式，D67 ②）**：研究员查完资料后先把回答作为普通正文写出，界面边写边显示这份**草稿**；草稿中的引用编号渲染为灰色的「待核对」，不可点击（§5.5）。`submit_answer` 通过引用校验后，以提交的正文替换草稿，编号变为可点击的上标，回答下方列出引用卡（编号、文件路径与行号 / 设计章节标题 / 连接与查询 / 网页标题，点击同样打开原文）。校验失败时草稿保持「待核对」，研究过程卡显示「引用有误，正在修正」，以修正后通过校验的版本为准；未经校验的编号永远不会变成可点击。
 - **模型（D67 ④）**：输入框角落有一个小的模型选择（简单与专业模式都显示），选项为 opencode 的 provider 列表（与角色页同源），默认 `ai.defaultModel`，未设置时为「默认模型」（opencode 自己的默认）。每一轮可以换模型，续问也可以；这一轮的模型显示在研究员一行与对话记录中。
 - **停止**：研究中输入框右侧的按钮变为「停止」，停止后这一轮显示「已停止」；已写出的草稿保留，标为「已停止，引用未核对」，可以「重新提问」（同一问题作为新一轮）。
 - **失败**（未提交、超时、会话出错、应用重启中断）：显示原因（按错误码的文案）与「重新提问」。
@@ -52,6 +52,7 @@
 
 - 点击引用编号或引用卡，右侧推入原文面板（宽 520，主区域收窄，不遮住回答）；回答中对应编号同步高亮。
 - 文件：路径、行号区间、原文窗口（引用区间前后各 `KNOWLEDGE_SOURCE_CONTEXT_LINES` 行，带行号），被引用的行高亮并滚动到可见；文件在回答之后被改过时显示「这段原文在回答之后有改动，以下为当前内容」。文件已删除或移出项目时显示错误态。
+- 项目设计：显示章节标题和回答时保存的原摘录。内容更新或章节被移除时分别显示「原文已更新」「原文已删除」。现有章节可通过「打开设计章节」跳转。
 - 数据库：连接名、SQL；打开时以只读方式重新执行（`KNOWLEDGE_QUERY_ROWS` 行），显示列与行；连接失败按错误码显示。
 - 网页：标题与网址，「在浏览器中打开」（`openExternal`）。
 - 「上一处 / 下一处」在这一轮的引用之间切换；`Esc` 或关闭按钮收起，焦点回到原编号。
@@ -73,7 +74,7 @@
 
 ### 2.4 据此开始任务
 
-已校验回答提供「据此开始任务」。用户选取原文与引用、修改需求并选择流程，再进入预填的主页任务表单。任务表单展示已保存的资料，可在来源项目内切换流程或移除资料。选择的引用按原编号保留。文件和网页使用回答时已存的摘录，数据库保留连接名及 SQL 作为出处。
+已校验回答提供「据此开始任务」。用户选取原文与引用、修改需求并选择流程，再进入预填的主页任务表单。任务表单展示已保存的资料，可在来源项目内切换流程或移除资料。选择的引用按原编号保留。文件、设计和网页使用回答时已存的摘录，数据库保留连接名及 SQL 作为出处。
 
 资料按已有附件机制绑定。任务页可以查看这份快照并打开来源问答的具体轮次。删除问答后，已经绑定的资料仍可查看。取消对话框时不会保存资料，进入表单后放弃的未绑定附件由现有清理任务回收。
 
@@ -312,7 +313,7 @@ type CitationSourceDTO =
 
 ## 7. 枚举、常量、错误码（08）
 
-- 枚举（`shared/enums/knowledge.ts`）：`KnowledgeTurnStatus`（`researching` `answered` `stopped` `failed`，`STATUS_TONE`：accent / ok / idle / fail）、`CitationType`（`file` `design` `database` `web`）、`DesignCitationState`、`KnowledgeSourceKind`（`code` `docs` `database` `web`）、`CitationProblemCode`；`AttemptKind` 加 `research`；`SessionAgent`；`McpToolName.SubmitAnswer`；`ServerEventType.KnowledgeUpdated`。
+- 枚举（`shared/enums/knowledge.ts`）：`KnowledgeTurnStatus`（`researching` `answered` `stopped` `failed`，`STATUS_TONE`：accent / ok / idle / fail）、`CitationType`（`file` `design` `database` `web`）、`DesignCitationState`、`KnowledgeSourceKind`（`code` `docs` `design` `database` `web`）、`CitationProblemCode`；`AttemptKind` 加 `research`；`SessionAgent`；`McpToolName.SubmitAnswer`；`ServerEventType.KnowledgeUpdated`。
 - 常量：`OPENCODE_AGENT_NAME.researcher = 'aw-researcher'`、`KNOWLEDGE_DOC_DIRS`、`KNOWLEDGE_DOC_EXTENSIONS`；限制值 `KNOWLEDGE_QUESTION_MAX_CHARS`（4000）、`KNOWLEDGE_TITLE_MAX_CHARS`（80）、`KNOWLEDGE_ANSWER_MAX_CHARS`（20000）、`KNOWLEDGE_MAX_CITATIONS`（20）、`KNOWLEDGE_CITATION_MAX_LINES`（200）、`KNOWLEDGE_EXCERPT_MAX_CHARS`（4000）、`KNOWLEDGE_SOURCE_CONTEXT_LINES`（40）、`KNOWLEDGE_QUERY_ROWS`（50）、`KNOWLEDGE_ANSWER_EXCERPT_CHARS`（160）；列表分页沿用 `LIST_PAGE_DEFAULT` / `LIST_PAGE_MAX`。详见 08。
 - 错误码：`KNOWLEDGE_CONVERSATION_NOT_FOUND`（404）、`KNOWLEDGE_CONVERSATION_BUSY`（409，研究中又发起续问 / 删除对话 / 删除项目）、`KNOWLEDGE_CITATION_INVALID`（MCP，`details.problems[]`）、`KNOWLEDGE_CITATION_NOT_FOUND`（404）、`KNOWLEDGE_SOURCE_UNAVAILABLE`（404）。
 - 没有新设置项。
