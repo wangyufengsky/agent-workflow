@@ -285,11 +285,11 @@ export function createPreviewsService({
     });
   }
 
-  function readyWorktree(taskId: string) {
+  function readyWorktree(taskId: string, baseline?: string) {
     const worktree = worktrees.findByTask(taskId);
     if (worktree?.status !== WorktreeStatus.Ready)
       throw new AppError(ErrorCode.StateTransitionInvalid, 'The task has no worktree to preview', { taskId });
-    return worktree;
+    return baseline === undefined ? worktree : { ...worktree, baseCommit: baseline };
   }
 
   async function configuration(taskId: string): Promise<ProjectPreview> {
@@ -311,8 +311,8 @@ export function createPreviewsService({
   return {
     configuration,
     isFrontend,
-    async resolveTestLaunch(taskId: string, launch: FunctionalTestLaunch) {
-      return (await resolveTestLaunch(readyWorktree(taskId), launch, env)).evidence;
+    async resolveTestLaunch(taskId: string, launch: FunctionalTestLaunch, baseline?: string) {
+      return (await resolveTestLaunch(readyWorktree(taskId, baseline), launch, env)).evidence;
     },
     launchDetails: (taskId: string): PreviewLaunchDetails | undefined => entries.get(taskId)?.launchDetails,
     leaseCount: (taskId: string): number => entries.get(taskId)?.leases ?? 0,
@@ -342,17 +342,19 @@ export function createPreviewsService({
         queue,
         filterLog,
         launch: proposed,
+        baseline,
       }: {
         queue?: AbortSignal;
         filterLog?: (text: string) => string;
         launch?: FunctionalTestLaunch;
+        baseline?: string;
       } = {},
     ): Promise<Preview> {
       if (proposed === undefined) {
         const prior = activePreview(taskId);
         if (prior !== undefined) return prior;
       }
-      const worktree = readyWorktree(taskId);
+      const worktree = readyWorktree(taskId, baseline);
       const preview =
         proposed === undefined
           ? await resolveConfiguration(taskId, worktree)

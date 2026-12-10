@@ -376,6 +376,7 @@ export function createFunctionalTests({
 
       const id = previous?.id ?? randomUUID();
       const baseline = record.git.baseCommit;
+      const measuredCommit = fixed === undefined ? undefined : (baseline ?? undefined);
       const launchFields = launchDetail(launch);
       let effectiveLaunch = launchDetail(previousLaunch);
       const probes: FunctionalTestRun['environment']['checks'] = [];
@@ -403,7 +404,7 @@ export function createFunctionalTests({
               ErrorCode.StateTransitionInvalid,
               'The test worktree differs from the selected baseline',
             );
-          if (launch !== undefined) launchEvidence = await previews.resolveTestLaunch(taskId, launch);
+          if (launch !== undefined) launchEvidence = await previews.resolveTestLaunch(taskId, launch, measuredCommit);
           effectiveLaunch = launchDetail(launchEvidence);
         }
         const launchChanged = previous !== undefined && !isDeepStrictEqual(previousLaunch, effectiveLaunch.launch);
@@ -504,6 +505,7 @@ export function createFunctionalTests({
             queue: signal,
             filterLog: redactText,
             ...(launch === undefined ? {} : { launch }),
+            ...(measuredCommit === undefined ? {} : { baseline: measuredCommit }),
           });
           runtimeDetails = find(previews.launchDetails(taskId), 'Preview has no launch details');
           signal.throwIfAborted();

@@ -13,6 +13,7 @@ import {
   FUNCTIONAL_TEST_WORKFLOW_KEY,
   functionalTestCaseSchema,
   functionalTestExecutionSchema,
+  functionalTestReadOp,
   functionalTestRunSchema,
   getTaskOp,
   MCP_SESSION_ARG,
@@ -58,9 +59,9 @@ beforeEach(async () => {
 });
 afterEach(() => app.close());
 
-async function projectFixture() {
+async function projectFixture(files: Record<string, string> = {}) {
   const { project, repo } = await addProject(app, {
-    files: { 'benchmark.mjs': benchmark, 'hot.txt': 'baseline\n', 'cold.txt': 'untouched\n' },
+    files: { 'benchmark.mjs': benchmark, 'hot.txt': 'baseline\n', 'cold.txt': 'untouched\n', ...files },
     checkCommand:
       "node -e \"require('node:fs').appendFileSync(process.argv[1], 'checked\\n')\" '" +
       join(app.dataDir, 'checked.txt') +
@@ -504,4 +505,91 @@ it('excludes upstream files from scope during normal conflict resolution against
   expect((await deliverToTarget()).status).toBe(200);
   expect(await readFile(join(repo.path, 'target-only.txt'), 'utf8')).toBe('already on target');
   expect(await readFile(join(repo.path, 'hot.txt'), 'utf8')).toBe('candidate resolved');
+});
+
+it('starts the same local service configuration for the baseline and the changed candidate', async () => {
+  const requests = join(app.dataDir, 'local-business.txt');
+  const { project } = await projectFixture({
+    'package.json': JSON.stringify({ name: 'fixture', scripts: { dev: 'node server.mjs' } }),
+    'server.mjs': `
+      import { createServer } from 'node:http';
+      import { appendFileSync, readFileSync } from 'node:fs';
+      createServer((request, response) => {
+        if (request.url === '/business') appendFileSync(${JSON.stringify(requests)}, readFileSync('hot.txt'));
+        response.writeHead(200).end('ok');
+      }).listen(Number(process.env.PORT), '127.0.0.1');
+    `,
+  });
+  const source = await app.call(createTaskOp, {
+    projectId: project.id,
+    workflowId: await workflowId(app, FUNCTIONAL_TEST_WORKFLOW_KEY),
+    requirement: 'Save a local service check',
+    functionalTest: { target: '/', writes: [], caseAttachmentIds: [] },
+    start: false,
+  });
+  expect(source.status).toBe(201);
+  const sourceId = source.body.id;
+  app.fake.enqueue(
+    script()
+      .callTool(McpToolName.TestCaseSave, {
+        title: 'Local business endpoint',
+        requirement: 'Returns HTTP 200',
+        steps: [
+          {
+            kind: 'http',
+            title: 'Read',
+            method: 'GET',
+            path: '/business',
+            assertions: [{ field: 'status', equals: 200, basis: 'Fixture contract' }],
+          },
+        ],
+      })
+      .callTool(McpToolName.SubmitResult, { summary: 'Saved local case' }),
+    { title: '编写案例' },
+  );
+  const environment = waitForEvent(
+    app.app.events,
+    ServerEventType.AttemptUpdated,
+    ({ attempt, nodeId, taskId }) =>
+      taskId === sourceId &&
+      attempt.status === AttemptStatus.Running &&
+      app.app.services.tasks
+        .detail(sourceId)
+        .nodes.some((node) => node.id === nodeId && node.key === FUNCTIONAL_TEST_NODE.Environment),
+  );
+  app.fake.enqueue(script().hang(), { title: '准备环境' });
+  await app.call(startTaskOp, { id: sourceId });
+  const { attempt } = await environment;
+  const mcp = await connectMcp(app.mcpUrl, app.app.mcpToken);
+  try {
+    const session = app.app.services.attempts.get(attempt.id).opencodeSessionId;
+    const prepared = await callTool(mcp, McpToolName.TestEnvironmentPrepare, {
+      [MCP_SESSION_ARG]: session,
+      launch: { directory: '.', source: 'package.json', script: 'dev', readyPath: '/' },
+    });
+    expect(prepared.isError, JSON.stringify(prepared.body)).toBe(false);
+    const { environment } = functionalTestRunSchema.parse(prepared.body);
+    expect(environment.ready, JSON.stringify(environment)).toBe(true);
+  } finally {
+    await mcp.close();
+  }
+  const saved = (await app.call(functionalTestReadOp, { taskId: sourceId })).body.cases[0];
+  if (saved === undefined) throw new Error('Missing saved local case');
+  audit();
+  const outcome = waitForEvent(
+    app.app.events,
+    ServerEventType.TaskUpdated,
+    ({ id, status }) => id !== sourceId && (status === TaskStatus.Review || status === TaskStatus.Failed),
+  );
+  const id = await start(project.id, { cases: [{ taskId: sourceId, caseId: saved.id, version: saved.version }] });
+  await outcome;
+  const task = await get(id);
+  expect(task.status, JSON.stringify(task.failure)).toBe(TaskStatus.Review);
+  const result = task.result?.performanceOptimization;
+  if (result === undefined) throw new Error('Missing performance result');
+  expect(result.baseline.commit).toBe(task.git.baseCommit);
+  expect(result.candidate.commit).not.toBe(task.git.baseCommit);
+  expect(result.baseline.cases[0]?.status).toBe('passed');
+  expect(result.candidate.cases[0]?.status).toBe('passed');
+  expect(await readFile(requests, 'utf8')).toBe('baseline\ncandidate\n');
 });
