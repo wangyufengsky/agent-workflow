@@ -9,6 +9,7 @@ import {
   type FunctionalTestScope,
   functionalTestScopeSchema,
   InitiativeTemplateKind,
+  PERF_DIAGNOSE_WORKFLOW_KEY,
   PermissionMode,
   type ProjectDTO,
   SYSTEM_COMPARE_WORKFLOW_KEY,
@@ -31,7 +32,7 @@ import { HOME_COPY as C } from '../../copy/home.ts';
 import { INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
-import { BROWSER_TEST_COPY, COMPARISON_COPY, HOME_TASK_COPY } from '../../copy/tasks.ts';
+import { BROWSER_TEST_COPY, COMPARISON_COPY, HOME_TASK_COPY, PERFORMANCE_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
 import { AddMenu, type AddMenuItem } from '../assistant/add-menu.tsx';
@@ -145,6 +146,10 @@ export function HomeComposer({
   const [oldRef, setOldRef] = useState('');
   const [oldProjectId, setOldProjectId] = useState('');
   const oldProject = projects.find((p) => p.id !== projectId && p.id === oldProjectId);
+  const performanceDiagnosis = workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY;
+  const attachmentIds = [...new Set([...(material === undefined ? [] : [material.id]), ...prefillIds, ...files.ids])];
+  const hasPerformanceCommand = project !== undefined && project.perfCommand !== null;
+  const performanceInputMissing = performanceDiagnosis && attachmentIds.length === 0 && !hasPerformanceCommand;
   const functionalSource = useFunctionalTestSource({
     project,
     prefill: {
@@ -234,7 +239,8 @@ export function HomeComposer({
         }
       : {}),
     requirement: text,
-    attachmentIds: [...new Set([...(material === undefined ? [] : [material.id]), ...prefillIds, ...files.ids])],
+    attachmentIds,
+    performanceInputMissing,
     attachmentsBlocked:
       files.blocked ||
       prefillAttachments.length !== prefillIds.length ||
@@ -493,6 +499,15 @@ export function HomeComposer({
           onKeyDown={onKeyDown}
           onPaste={pasteFilesInto(files)}
         />
+        {performanceDiagnosis && !performanceInputMissing && (
+          <p className="hint">
+            {attachmentIds.length > 0
+              ? PERFORMANCE_COPY.attachmentSource
+              : project !== undefined &&
+                project.perfCommand !== null &&
+                PERFORMANCE_COPY.commandSource(project.perfCommand)}
+          </p>
+        )}
         {knowledgeDraft !== undefined && (
           <div className="col">
             <div className="row wrap">

@@ -48,6 +48,8 @@ export const PROJECTS_COPY = {
   acceptanceModeHint: '自动验收会根据任务改动选择适用的检查。未能确定检查时，可使用下方配置的回退命令。',
   checkCommand: '检查命令',
   fallbackCommand: '回退命令',
+  perfCommand: '压测命令',
+  perfCommandHint: '性能诊断在没有附件时执行一次。脚本接收 --commit、--round 和 --out 参数。',
   checkCommandHint: '命令用于任务验收，例如 pnpm test。留空时没有可执行的检查命令。',
   fallbackCommandHint: '可选，例如 pnpm test。自动验收未能确定适用检查时使用。',
   acceptanceSummary: (mode: string) => `任务验收 · ${mode}`,

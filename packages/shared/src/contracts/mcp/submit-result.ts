@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { REQUIREMENT_NOTE_MAX_CHARS, RESULT_SUMMARY_MAX_CHARS } from '../../constants/limits.ts';
 import { RequirementConclusion } from '../../enums/requirement.ts';
+import { performanceDiagnosisSchema } from '../api/performance.ts';
 import { taskCodeReviewInputSchema } from '../api/task-code-review.ts';
 import { nodeHandoffSchema } from './node-handoff.ts';
 
@@ -17,6 +18,11 @@ export const submitResultInputSchema = z.object({
     .optional()
     .describe(
       'For built-in code, version and security review steps. Give the exact full Git commit IDs you reviewed and structured findings. Use an empty findings array when no issues were found.',
+    ),
+  performanceDiagnosis: performanceDiagnosisSchema
+    .optional()
+    .describe(
+      'Required for performance diagnosis. Cite input evidence, distinguish alternatives, list missing measurements, and optionally suggest independent experiments.',
     ),
   handoff: nodeHandoffSchema.optional().describe('Short, evidenced handoff for steps that depend on this result'),
   self_check: z

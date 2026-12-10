@@ -66,6 +66,7 @@ export const ErrorCode = {
   NodeNotEditable: 'NODE_NOT_EDITABLE',
   NodeAttemptsExhausted: 'NODE_ATTEMPTS_EXHAUSTED',
   CheckCommandUnrunnable: 'CHECK_COMMAND_UNRUNNABLE',
+  PerformanceDiagnosisFailed: 'PERFORMANCE_DIAGNOSIS_FAILED',
   // 尝试 / opencode
   AttemptNotFound: 'ATTEMPT_NOT_FOUND',
   AttemptContextBudget: 'ATTEMPT_CONTEXT_BUDGET',
@@ -246,6 +247,7 @@ export const ERROR_HTTP_STATUS = {
   [ErrorCode.NodeNotEditable]: 409,
   [ErrorCode.NodeAttemptsExhausted]: null,
   [ErrorCode.CheckCommandUnrunnable]: null,
+  [ErrorCode.PerformanceDiagnosisFailed]: 422,
   [ErrorCode.AttemptNotFound]: 404,
   [ErrorCode.AttemptContextBudget]: null,
   [ErrorCode.AttemptNoResult]: null,

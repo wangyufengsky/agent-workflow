@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { REQUIREMENTS_COPY } from '../../copy/requirements.ts';
-import { BROWSER_TEST_COPY, HOME_TASK_COPY as C, COMPARISON_COPY } from '../../copy/tasks.ts';
+import { BROWSER_TEST_COPY, HOME_TASK_COPY as C, COMPARISON_COPY, PERFORMANCE_COPY } from '../../copy/tasks.ts';
 import { type DraftRequirement, isComplete, toInputs } from '../requirements/checklist-editor.tsx';
 import { useSettings } from '../settings/settings.queries.ts';
 import { useCreateTask } from '../tasks/tasks.queries.ts';
@@ -22,6 +22,7 @@ export function useStartTask({
   requirement,
   attachmentIds,
   attachmentsBlocked,
+  performanceInputMissing,
   requirements,
   browserTest,
   browserTestBlocked,
@@ -37,6 +38,7 @@ export function useStartTask({
   attachmentIds: readonly string[];
   /** An attachment is uploading or failed: the task waits until it is removed (30 §2). */
   attachmentsBlocked: boolean;
+  performanceInputMissing: boolean;
   /** The acceptance checklist being written (31 §2.1); empty for none. */
   requirements: readonly DraftRequirement[];
   browserTest: BrowserTestScope | undefined;
@@ -56,6 +58,7 @@ export function useStartTask({
     projectId !== '' &&
     requirement.trim() !== '' &&
     !attachmentsBlocked &&
+    !performanceInputMissing &&
     checklistReady &&
     !browserTestBlocked &&
     (comparison === undefined || comparison.input !== undefined);
@@ -66,13 +69,15 @@ export function useStartTask({
       ? C.needsRequirement
       : attachmentsBlocked
         ? ATTACHMENTS_COPY.notReady
-        : !checklistReady
-          ? REQUIREMENTS_COPY.incomplete
-          : browserTestBlocked
-            ? BROWSER_TEST_COPY.invalidScope
-            : comparison !== undefined && comparison.input === undefined
-              ? COMPARISON_COPY.needsOldSystem
-              : C.needsWorkflow;
+        : performanceInputMissing
+          ? PERFORMANCE_COPY.missingSource
+          : !checklistReady
+            ? REQUIREMENTS_COPY.incomplete
+            : browserTestBlocked
+              ? BROWSER_TEST_COPY.invalidScope
+              : comparison !== undefined && comparison.input === undefined
+                ? COMPARISON_COPY.needsOldSystem
+                : C.needsWorkflow;
 
   const start = (asDraft = false) => {
     if (!canStart || submitting.current) return;

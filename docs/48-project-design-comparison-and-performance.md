@@ -149,7 +149,7 @@
 <cmd> --commit <sha> --round <n> --out <metrics.json>
 ```
 
-- **输出 JSON 的字段：** `throughput`（以完成量计）、`p95`、`p99`、`errorRate`、`backlogAfterDrain`（可选），另可附原始数据文件路径。
+- **输出 JSON 的字段：** `throughput`（以完成量计）、`p95`、`p99`、`errorRate`、`backlogAfterDrain`（可选），另可提供 `rawFiles` 字符串数组，路径相对于 `--out` 所在目录。平台核实文件确实位于本轮目录内，并随本轮原样归档。
 - **退出码：** 0 表示达到项目阈值；1 表示未达标；其他值表示执行失败。
 
 本团队先为 8583/JSON 项目写好这两个脚本，作为示例放入文档。

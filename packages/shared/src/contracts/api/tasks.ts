@@ -50,6 +50,7 @@ import {
   functionalTestServicePlanSchema,
 } from './functional-testing.ts';
 import { inboxItemSchema } from './inbox.ts';
+import { performanceDiagnosisSchema } from './performance.ts';
 import { projectModuleCompoundSelectionSchema } from './project-modules.ts';
 import { requirementItemsInputSchema } from './requirements.ts';
 import { skillRefSchema } from './skills.ts';
@@ -257,6 +258,7 @@ export type SaveDraftPlanRequest = z.infer<typeof saveDraftPlanRequestSchema>;
 
 /** Result card data, written when the task reaches review (M3-10). */
 export const taskResultSchema = z.object({
+  performanceDiagnosis: performanceDiagnosisSchema.optional(),
   browserCaseReport: browserCaseReportSchema.optional(),
   /** The current frontend result is an iteration until the final verification step passes. */
   frontendVerified: z.boolean().optional(),

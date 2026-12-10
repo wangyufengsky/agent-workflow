@@ -96,7 +96,7 @@ export const updateProjectOp = defineOperationContract({
   refs: { id: InputRef.Project },
   title: 'op.projects.update',
   description:
-    'Update project settings. For acceptance, set acceptanceMode to auto or command and set checkCommand only when the user requests changing it. Omitted fields are preserved.',
+    'Update project settings. For acceptance, set acceptanceMode to auto or command and set checkCommand only when the user requests changing it. Set perfCommand only when the user requests changing the performance command. Omitted fields are preserved.',
   input: updateProjectRequestSchema,
   output: projectDetailSchema,
   risk: OperationRisk.Write,

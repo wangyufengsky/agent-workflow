@@ -44,6 +44,18 @@ export const COMPARISON_COPY = {
   needsOldSystem: '先选择老系统项目',
 } as const;
 
+export const PERFORMANCE_COPY = {
+  attachmentSource: '本次将根据已上传的附件诊断。',
+  commandSource: (command: string) => `本次将运行一次压测命令：${command}`,
+  missingSource: '请添加诊断附件，或在项目设置中配置压测命令。',
+  causes: '候选原因',
+  evidence: '支持证据',
+  alternatives: '替代解释',
+  additionalData: '需要补采的数据',
+  experiments: '建议实验',
+  noCandidates: '现有资料不足以确认候选原因。',
+} as const;
+
 export const HOME_TASK_COPY = {
   project: '项目',
   workflow: '流程',

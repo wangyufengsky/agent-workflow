@@ -25,6 +25,7 @@ import {
   McpToolName,
   type NodeDetailDTO,
   NodeKind,
+  PERF_DIAGNOSE_WORKFLOW_KEY,
   type PermissionMode,
   type PlanDTO,
   type PlanGraph,
@@ -64,6 +65,7 @@ import { createTaskDiffs } from './tasks.diff.ts';
 import { createTaskDocuments } from './tasks.documents.ts';
 import { frontendVerified } from './tasks.frontend.ts';
 import { createTaskLifecycle } from './tasks.lifecycle.ts';
+import { assertCleanDiagnosis } from './tasks.performance.ts';
 import { readTaskSkills, type StatusMatch } from './tasks.repo.ts';
 import { createTaskRequirements } from './tasks.requirements.ts';
 import { createTaskResults } from './tasks.result.ts';
@@ -116,6 +118,9 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       artifact: isArtifactWorkflow(workflow) && isArtifactWritingStep(node.key),
       verify: node.kind === NodeKind.Verify,
       review: isTaskCodeReview(workflow) && isCodeReviewStep(node),
+      performance:
+        workflow.key === PERF_DIAGNOSE_WORKFLOW_KEY &&
+        (node.key === PERF_DIAGNOSE_WORKFLOW_KEY || node.kind === NodeKind.Revise),
     };
   }
 
@@ -364,7 +369,8 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       });
     },
     resultSubmissionFields(attempt: AttemptDTO) {
-      if (attempt.taskId === null || attempt.nodeId === null) return { verify: false, review: false, artifact: false };
+      if (attempt.taskId === null || attempt.nodeId === null)
+        return { verify: false, review: false, artifact: false, performance: false };
       return resultSubmissionFields(workflows.get(state.get(attempt.taskId).workflowId), nodes.get(attempt.nodeId));
     },
     projectIdOf: (id: string) => state.get(id).projectId,
@@ -701,11 +707,23 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       const node = nodes.get(attempt.nodeId);
       if (isArtifactWorkflow(workflow)) artifacts.assertPublished(attempt);
       state.verify.checkResults(attempt.taskId, node, input.requirement_results);
-      const { code_review, ...result } = input;
+      const { code_review, performanceDiagnosis, ...result } = input;
+      const fields = resultSubmissionFields(workflow, node);
+      if (code_review !== undefined && !fields.review)
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'Structured findings are for the code review step');
+      if (fields.performance) {
+        if (performanceDiagnosis === undefined) {
+          throw new AppError(ErrorCode.ValidationFailed, 'The diagnostic step requires performanceDiagnosis');
+        }
+        const context = state.runContext(task);
+        await assertCleanDiagnosis(context.directory, context.baseCommit);
+        return nodes.submitResult(attempt, { ...result, performanceDiagnosis }, context);
+      }
+      if (performanceDiagnosis !== undefined) {
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'Structured diagnosis is for the performance diagnosis step');
+      }
       // Older confirmed plans still submit a plain-text summary.
       if (code_review === undefined) return nodes.submitResult(attempt, result, state.runContext(task));
-      if (!resultSubmissionFields(workflow, node).review)
-        throw new AppError(ErrorCode.McpToolNotAllowed, 'Structured findings are for the code review step');
       const report = await resolveTaskCodeReview(deps.projects.getRecord(task.projectId).repoPath, code_review);
       return nodes.submitResult(attempt, { ...result, reviewReport: report }, state.runContext(task));
     },

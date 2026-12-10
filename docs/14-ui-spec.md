@@ -398,3 +398,9 @@ export type ThemeDefinition = {
 ## 上下文详情
 
 助手用量浮层底部和步骤 AI 会话顶栏可打开同一个右侧大抽屉。顶部显示水位、75% 软阈值、数据口径与分类组成。受管会话中部展示已折叠的读取结果与后台摘要。底部按状态筛选消息，可仅看最近请求实际投影的消息，展开查看截断的正文。原生归档只供查阅。打开抽屉时获取数据，刷新按钮更新当前快照。
+
+## 性能诊断（48 §4.1）
+
+项目设置可配置「压测命令」。主页「直接开始」展开「更多流程」后可选「性能诊断」。选中后，提示本次分析附件或展示即将执行一次的命令。两类输入均缺少时提示添加附件或设置命令，开始按钮保持禁用。结果卡展示候选原因、支持证据、替代解释、补采项和建议实验。打开已保存的报告只读取数据。
+
+[浅色报告](assets/48-project-design-comparison-and-performance/c1/performance-report-light.png) · [深色报告](assets/48-project-design-comparison-and-performance/c1/performance-report-dark.png)

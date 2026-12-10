@@ -515,6 +515,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   const office = createOffice({ clock, workerFile: config.officeWorkerFile });
   const attachments = createAttachmentsModule({
+    env,
     db: database.db,
     unit,
     clock,
@@ -652,6 +653,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   const requirements = createRequirementsModule({ db: database.db, clock });
   const tasks = createTasksModule({
+    env,
     selectProjectModule: projectModules.select,
     selectProjectCompound: projectModules.selectCompound,
     skills: skills.service,

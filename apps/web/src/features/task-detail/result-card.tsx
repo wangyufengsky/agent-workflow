@@ -38,6 +38,7 @@ import { taskDiffFileQuery, taskDiffQuery } from '../tasks/tasks.queries.ts';
 import { DeliveryActions } from './delivery-actions.tsx';
 import { DeliveryDesignNotice } from './delivery-design.tsx';
 import { Check } from './node-drawer.tsx';
+import { PerformanceReport } from './performance-report.tsx';
 import { RemoteDeliveryStatus } from './remote-delivery-status.tsx';
 import { ReviewComments } from './review-comments.tsx';
 import styles from './task-page.module.css';
@@ -201,6 +202,7 @@ export function ResultCard({ task }: { task: TaskDetailDTO }) {
             )}
           </section>
         )}
+        {result.performanceDiagnosis !== undefined && <PerformanceReport diagnosis={result.performanceDiagnosis} />}
         {task.browserCase !== undefined && caseReport !== undefined ? (
           <BrowserCaseReport taskId={task.id} test={task.browserCase} report={caseReport} />
         ) : (
