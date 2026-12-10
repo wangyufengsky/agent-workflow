@@ -1,15 +1,18 @@
 import {
   AppError,
+  COMPARISON_STEPS,
   type ComparisonAcceptance,
   type ComparisonReport,
   ComparisonSide,
   ComparisonStep,
   type ComparisonSubmission,
   ErrorCode,
+  lockedChanges,
   type NodeDetailDTO,
   NodeKind,
   type NodeResult,
   NodeStatus,
+  type PlanGraph,
   SYSTEM_COMPARE_WORKFLOW_KEY,
   type WorkflowDTO,
 } from '@aw/shared';
@@ -23,7 +26,15 @@ export function comparisonReportStep(workflow: WorkflowDTO) {
 export function comparisonStep(workflow: WorkflowDTO, node: Pick<Node, 'key' | 'kind'>): ComparisonStep | undefined {
   if (comparisonReportStep(workflow) === undefined) return undefined;
   if (node.kind === NodeKind.Revise) return ComparisonStep.Report;
-  return Object.values(ComparisonStep).find((step) => step === node.key);
+  return COMPARISON_STEPS.find((step) => step === node.key);
+}
+
+export function assertComparisonStepsKept(workflow: WorkflowDTO, graph: PlanGraph) {
+  const { template } = workflow.definition;
+  if (template === undefined || comparisonReportStep(workflow) === undefined) return;
+  const changed = lockedChanges(template, graph, new Set(COMPARISON_STEPS));
+  if (changed.length > 0)
+    throw new AppError(ErrorCode.NodeNotEditable, 'Required comparison steps cannot be changed', { nodes: changed });
 }
 
 export function latestComparisonReport(nodes: readonly Node[]) {
@@ -71,14 +82,16 @@ function comparisonInventory(nodes: readonly Node[]) {
   };
 }
 
+function comparisonRules(nodes: readonly Node[]) {
+  const result = nodes.find((node) => node.key === ComparisonStep.Rules && node.status === NodeStatus.Done)?.result;
+  if (result?.comparison?.stage === ComparisonStep.Rules) return result.comparison.rows;
+}
+
 export function comparisonInput(nodes: readonly Node[]) {
   const inventory = comparisonInventory(nodes);
   if (inventory === undefined) return undefined;
-  const rules = nodes.find((node) => node.key === ComparisonStep.Rules)?.result?.comparison;
-  return {
-    ...inventory,
-    ...(rules?.stage === ComparisonStep.Rules ? { rules: rules.rows } : {}),
-  };
+  const rules = comparisonRules(nodes);
+  return { ...inventory, ...(rules === undefined ? {} : { rules }) };
 }
 
 export function validateComparisonSubmission(
@@ -93,9 +106,12 @@ export function validateComparisonSubmission(
   }
   if (comparison?.stage !== expected) invalidComparison(`Submit comparison.stage ${expected}`, 'stage');
   if (comparison.stage === ComparisonStep.Inventory) return;
-  const inventory = comparisonInventory(siblings());
+  const nodes = siblings();
+  const inventory = comparisonInventory(nodes);
   if (inventory === undefined)
     throw new AppError(ErrorCode.StateTransitionInvalid, 'The transaction inventory is not confirmed');
+  if (comparison.stage === ComparisonStep.Report && comparisonRules(nodes) === undefined)
+    throw new AppError(ErrorCode.StateTransitionInvalid, 'The rules comparison is not finished');
   const ids = new Set(comparison.rows.map(({ row }) => row));
   if (
     comparison.rows.length !== inventory.transactions.length ||
@@ -120,7 +136,7 @@ export function comparisonDetail(nodes: readonly Node[]) {
   const proposed = inventory?.result?.comparison;
   const confirmed = comparisonInventory(nodes);
   const report = latestComparisonReport(nodes)?.result?.comparison;
-  const rules = nodes.find((node) => node.key === ComparisonStep.Rules)?.result?.comparison;
+  const rules = comparisonRules(nodes);
   const comparisonReport: ComparisonReport | undefined =
     confirmed === undefined || report?.stage !== ComparisonStep.Report
       ? undefined
@@ -129,8 +145,7 @@ export function comparisonDetail(nodes: readonly Node[]) {
           gaps: confirmed.gaps,
           rows: confirmed.transactions.map(({ row, ...transaction }) => {
             const item = report.rows.find((item) => item.row === row);
-            const rule =
-              rules?.stage === ComparisonStep.Rules ? rules.rows.find((item) => item.row === row) : undefined;
+            const rule = rules?.find((item) => item.row === row);
             if (item === undefined || rule === undefined)
               throw new AppError(ErrorCode.StateTransitionInvalid, 'Comparison report is missing a confirmed row', {
                 row,

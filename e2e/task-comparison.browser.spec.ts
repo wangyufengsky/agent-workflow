@@ -9,11 +9,11 @@ import {
 import { expect, test } from '@playwright/test';
 import { createProject, git, patchSettings, queueTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
 
-test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex }));
+test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' }));
 
 test('固定两侧提交、编辑交易清单并按确认范围查看和筛选比对报告', async ({ page, request }, info) => {
   await page.setViewportSize({ width: 1280, height: 980 });
-  await patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'pro' });
   const current = await createProject(request, null);
   const legacy = await createProject(request, null);
   const newCommit = git(current.repoPath, 'rev-parse', 'HEAD');
@@ -115,10 +115,28 @@ test('固定两侧提交、编辑交易清单并按确认范围查看和筛选�
     .click();
   await page.getByLabel('老系统版本').fill(oldCommit);
   await page.screenshot({ animations: 'disabled', path: info.outputPath('comparison-light.png') });
+  const options = page.getByRole('button', { name: '更多选项' });
+  await options.click();
+  await page.getByRole('switch', { name: '运行前让我确认计划' }).check();
+  await options.click();
   await start.click();
+
+  await page.getByRole('button', { name: '编辑计划' }).click();
+  const editor = page.getByTestId('plan-editor');
+  for (const stage of Object.values(ComparisonStep)) {
+    await editor.getByTestId(`step-${stage}`).click();
+    await expect(editor.getByText('这个步骤已锁定，只能查看。')).toBeVisible();
+  }
+  await editor.getByRole('button', { name: '放弃修改' }).click();
+  await page.getByRole('button', { name: '确认并开始' }).click();
 
   const review = page.getByRole('table', { name: '确认交易表' });
   await expect(review).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
+  await page.getByTestId(`step-${ComparisonStep.Rules}`).click();
+  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
+  await expect(page.getByTestId('task-side').getByRole('link', { name: '完整详情' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '跳过', exact: true })).toHaveCount(0);
+  await patchSettings(request, { 'ui.mode': 'simple' });
   const mapped = review.getByRole('row').nth(1);
   await mapped.getByRole('textbox', { name: '新交易标识' }).fill('NEW-REFUND');
   await mapped.getByRole('textbox', { name: '文件' }).first().fill('legacy/confirmed-refund.sql');

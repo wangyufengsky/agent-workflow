@@ -1,7 +1,7 @@
 import { PlanProblemCode, WorkflowProblemCode } from '@aw/shared';
 
 export const CANVAS_COPY = {
-  locked: '已开始，不能修改',
+  locked: '已锁定，不能修改',
   progressLabel: '任务进度画布',
   planLabel: '计划画布',
   workflowLabel: '流程画布',
@@ -55,12 +55,12 @@ export const PLAN_EDITOR_COPY = {
   reviewFocus: '评审重点（可选）',
   manual: '人工验收',
   removeStep: '删除步骤',
-  lockedNote: '这个步骤已经开始，只能查看。',
+  lockedNote: '这个步骤已锁定，只能查看。',
   problems: '校验结果',
   noProblems: '计划可以保存。',
   incomplete: (key: string) => `步骤 ${key} 的标题、指令与检查命令不能为空`,
   badPages: (key: string) => `步骤 ${key} 的页面路径要以 / 开头`,
-  lockedChanged: (keys: string[]) => `已开始的步骤不能修改或删除：${keys.join('、')}`,
+  lockedChanged: (keys: string[]) => `锁定的步骤不能修改或删除：${keys.join('、')}`,
 } as const;
 
 /** Plan problem sub-codes (08 §5.3) in the editor's words. */

@@ -9,6 +9,7 @@ import {
   ComparisonStep,
   ComparisonVerdict,
   cancelTaskOp,
+  confirmPlanOp,
   createTaskOp,
   deleteTaskOp,
   ErrorCode,
@@ -19,6 +20,8 @@ import {
   RoleBaseAgent,
   requestChangesOp,
   SYSTEM_COMPARE_WORKFLOW_KEY,
+  saveDraftPlanOp,
+  skipNodeOp,
   startTaskOp,
   TaskStatus,
   TransactionMapping,
@@ -323,6 +326,7 @@ it('已固定到 B1 单节点定义的比对任务继续接受文本结果', asy
     await done;
     const detail = (await t.call(getTaskOp, { id: legacy.body.id })).body;
     expect(detail.result?.summary).toBe('原文本结论');
+    expect(detail.comparison?.structured).toBeUndefined();
     expect(detail.comparisonReport).toBeUndefined();
     expect(detail.nodes.map(({ key }) => key)).toEqual([ComparisonStep.Inventory]);
 
@@ -337,6 +341,106 @@ it('已固定到 B1 单节点定义的比对任务继续接受文本结果', asy
     const revisedDetail = (await t.call(getTaskOp, { id: legacy.body.id })).body;
     expect(revisedDetail.result?.summary).toBe('修订后的原文本结论');
     expect(revisedDetail.comparisonReport).toBeUndefined();
+  } finally {
+    await t.close();
+  }
+});
+
+it('结构化比对的三步不能跳过或通过计划编辑移除，确认后按原依赖交付报告', async () => {
+  const t = await createTestApp();
+  try {
+    const current = await addProject(t);
+    const old = await addProject(t);
+    const evidence = [oldSource, newSource];
+    const inventory = { oldId: 'OLD', newId: 'NEW', status: TransactionMapping.Mapped, evidence };
+    t.fake.enqueue(
+      script().callTool(McpToolName.SubmitResult, {
+        summary: '交易清单',
+        comparison: { stage: ComparisonStep.Inventory, rows: [inventory], gaps: [] },
+      }),
+      { title: '交易清单' },
+    );
+    t.fake.enqueue(
+      script().callTool(McpToolName.SubmitResult, {
+        summary: '完成规则对照',
+        comparison: { stage: ComparisonStep.Rules, rows: [{ row: 1, comparison: '保持一致', evidence }] },
+      }),
+      { title: '规则对照' },
+    );
+    t.fake.enqueue(
+      script().callTool(McpToolName.SubmitResult, {
+        summary: '完成报告',
+        comparison: {
+          stage: ComparisonStep.Report,
+          rows: [
+            {
+              row: 1,
+              verdict: ComparisonVerdict.Same,
+              evidenceType: ComparisonEvidenceType.Static,
+              reason: '保持一致',
+              evidence,
+            },
+          ],
+        },
+      }),
+      { title: '比对报告' },
+    );
+    const planReview = taskReaches(t, TaskStatus.PlanReview);
+    const started = await t.call(createTaskOp, {
+      workflowId: await workflowId(t, SYSTEM_COMPARE_WORKFLOW_KEY),
+      projectId: current.project.id,
+      comparison: { oldProjectId: old.project.id },
+      checkpoints: { confirm_plan: true },
+      requirement: '比对一笔退款交易',
+    });
+    expect(started.status).toBe(201);
+    const { id } = started.body;
+    await planReview;
+    const { plan } = (await t.call(getTaskOp, { id })).body;
+    if (plan === null) throw new Error('Missing comparison plan');
+    const edit = await t.call(saveDraftPlanOp, {
+      id,
+      baseVersion: plan.version,
+      graph: {
+        nodes: plan.graph.nodes
+          .filter(({ key }) => key !== ComparisonStep.Rules)
+          .map((node) => ({
+            ...node,
+            dependsOn: node.dependsOn.filter((key) => key !== ComparisonStep.Rules),
+          })),
+      },
+    });
+    expect(edit.status).toBe(409);
+    expect(edit.body).toMatchObject({ error: { code: ErrorCode.NodeNotEditable } });
+    const bypassRules = await t.call(saveDraftPlanOp, {
+      id,
+      baseVersion: plan.version,
+      graph: {
+        nodes: plan.graph.nodes.map((step) =>
+          step.key === ComparisonStep.Report ? { ...step, dependsOn: [ComparisonStep.Inventory] } : step,
+        ),
+      },
+    });
+    expect(bypassRules.status).toBe(409);
+    expect(bypassRules.body).toMatchObject({ error: { code: ErrorCode.NodeNotEditable } });
+
+    const inventoryReady = nodeReaches(t, ComparisonStep.Inventory, NodeStatus.AwaitingAcceptance);
+    expect((await t.call(confirmPlanOp, { id, version: plan.version })).status).toBe(200);
+    const { node } = await inventoryReady;
+    const waiting = (await t.call(getTaskOp, { id })).body;
+    for (const { id: nodeId } of waiting.nodes) {
+      const skipped = await t.call(skipNodeOp, { id, nodeId });
+      expect(skipped.status).toBe(409);
+      expect(skipped.body).toMatchObject({ error: { code: ErrorCode.NodeNotEditable } });
+    }
+    const reportReady = taskReaches(t, TaskStatus.Review);
+    expect((await t.call(acceptNodeOp, { id, nodeId: node.id })).status).toBe(200);
+    await reportReady;
+    const result = await t.call(getTaskOp, { id });
+    expect(result.status).toBe(200);
+    expect(result.body.comparisonReport?.rows).toMatchObject([
+      { transaction: inventory, rule: { comparison: '保持一致', evidence } },
+    ]);
   } finally {
     await t.close();
   }

@@ -48,6 +48,7 @@ import { SessionPurpose } from '../opencode/index.ts';
 import { planGraphFromSubmission, validateSubmission } from '../plans/index.ts';
 import type { Worktree } from '../worktrees/index.ts';
 import { mergeIntoWorktree } from './tasks.changes.ts';
+import { assertComparisonStepsKept } from './tasks.comparison.ts';
 import { collectPerformanceMetrics } from './tasks.performance.ts';
 import type { Task } from './tasks.repo.ts';
 import type { TaskState, TasksServiceDeps } from './tasks.state.ts';
@@ -584,6 +585,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         });
       }
       const workflow = workflows.get(task.workflowId);
+      assertComparisonStepsKept(workflow, draft.graph);
       if (task.status === TaskStatus.Paused) {
         // Steps may have started finishing since the draft was saved; check again against what runs now.
         assertStartedStepsKept(task, draft.graph);
@@ -627,6 +629,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       }
       if (task.status === TaskStatus.Paused) assertStartedStepsKept(task, graph);
       const workflow = workflows.get(task.workflowId);
+      assertComparisonStepsKept(workflow, graph);
       const problems = validatePlanGraph(graph, planEditRules(workflow.definition, latest.graph));
       if (problems.length > 0) throw new AppError(ErrorCode.PlanInvalid, 'Plan graph is invalid', { problems });
       return plans.createDraft({

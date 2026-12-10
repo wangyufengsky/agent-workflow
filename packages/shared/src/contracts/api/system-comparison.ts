@@ -7,6 +7,8 @@ export const ComparisonStep = {
 } as const;
 export type ComparisonStep = (typeof ComparisonStep)[keyof typeof ComparisonStep];
 
+export const COMPARISON_STEPS: readonly ComparisonStep[] = Object.values(ComparisonStep);
+
 export const ComparisonSide = { Old: 'old', New: 'new' } as const;
 export const TransactionMapping = {
   Mapped: 'mapped',

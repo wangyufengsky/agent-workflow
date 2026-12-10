@@ -1,4 +1,11 @@
-import { AttemptKind, AttemptStatus, NodeStatus, type NodeSummaryDTO, type TaskDetailDTO } from '@aw/shared';
+import {
+  AttemptKind,
+  AttemptStatus,
+  COMPARISON_STEPS,
+  NodeStatus,
+  type NodeSummaryDTO,
+  type TaskDetailDTO,
+} from '@aw/shared';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { toast } from '../../components/toast.tsx';
@@ -14,9 +21,13 @@ const runningAttempt = (task: TaskDetailDTO, node: NodeSummaryDTO) =>
     (a) => a.nodeId === node.id && a.kind === AttemptKind.Execute && a.status === AttemptStatus.Running,
   );
 
+const canSkip = (task: TaskDetailDTO, node: NodeSummaryDTO) =>
+  SKIPPABLE.includes(node.status) &&
+  (task.comparison?.structured !== true || !COMPARISON_STEPS.some((step) => step === node.key));
+
 /** Whether the step has any action right now; a finished step has none. */
 export const hasNodeActions = (task: TaskDetailDTO, node: NodeSummaryDTO) =>
-  node.status === NodeStatus.Failed || SKIPPABLE.includes(node.status) || runningAttempt(task, node) !== undefined;
+  node.status === NodeStatus.Failed || canSkip(task, node) || runningAttempt(task, node) !== undefined;
 
 /** Pro step actions (M5-03): run a failed step again, skip it, or stop its running session. */
 export function NodeActions({ task, node }: { task: TaskDetailDTO; node: NodeSummaryDTO }) {
@@ -39,7 +50,7 @@ export function NodeActions({ task, node }: { task: TaskDetailDTO; node: NodeSum
             {C.retryNode}
           </Button>
         )}
-        {SKIPPABLE.includes(node.status) && (
+        {canSkip(task, node) && (
           <Button
             size="sm"
             icon="skip"

@@ -351,6 +351,7 @@ export const taskDetailSchema = taskSummarySchema.extend({
       oldProject: z.object({ id: z.string(), name: z.string() }),
       oldRef: z.string(),
       oldCommit: z.string().nullable(),
+      structured: z.literal(true).optional(),
     })
     .optional(),
   git: z.object({

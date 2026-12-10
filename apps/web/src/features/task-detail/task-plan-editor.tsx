@@ -1,4 +1,4 @@
-import { type NodeStatus, type PlanGraph, planEditRules, type TaskDetailDTO } from '@aw/shared';
+import { COMPARISON_STEPS, type NodeStatus, type PlanGraph, planEditRules, type TaskDetailDTO } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { EditTools } from '../../canvas/edit-tools.tsx';
 import { checkPlan, type PlanLock } from '../../canvas/plan-check.ts';
@@ -34,7 +34,11 @@ export function TaskPlanEditor({ task, base, lock, statuses, onDone }: Props) {
   if (roles.isError) return <ErrorState error={roles.error} onRetry={() => void roles.refetch()} />;
   if (workflow.data === undefined || roles.data === undefined) return <p className="hint">{COMMON_COPY.loading}</p>;
   const rules = planEditRules(workflow.data.definition, base.graph);
-  const problems = checkPlan(graph, rules, lock);
+  const planLock =
+    task.comparison?.structured === true
+      ? { base: lock?.base ?? base.graph, locked: new Set([...COMPARISON_STEPS, ...(lock?.locked ?? [])]) }
+      : lock;
+  const problems = checkPlan(graph, rules, planLock);
   return (
     <PlanEditor
       label={CANVAS_COPY.planLabel}
@@ -47,7 +51,7 @@ export function TaskPlanEditor({ task, base, lock, statuses, onDone }: Props) {
       )}
       rules={rules}
       roles={roles.data}
-      lock={lock}
+      lock={planLock}
       statuses={statuses}
       problems={problems}
       actions={

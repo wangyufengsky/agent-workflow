@@ -9,6 +9,7 @@ import {
   BROWSER_TEST_WORKFLOW_KEY,
   type BrowserCase,
   browserTestSubmitTool,
+  COMPARISON_STEPS,
   type ComparisonAcceptance,
   type CreateTaskRequest,
   type DeliverRequest,
@@ -59,7 +60,12 @@ import { createTaskArtifacts, isArtifactWritingStep } from './tasks.artifacts.ts
 import { createTaskChanges } from './tasks.changes.ts';
 import { createTaskChecks } from './tasks.checks.ts';
 import { isCodeReviewStep, latestFinishedCodeReview, resolveTaskCodeReview } from './tasks.code-review.ts';
-import { comparisonDetail, comparisonStep, validateComparisonSubmission } from './tasks.comparison.ts';
+import {
+  comparisonDetail,
+  comparisonReportStep,
+  comparisonStep,
+  validateComparisonSubmission,
+} from './tasks.comparison.ts';
 import { createTaskContext } from './tasks.context.ts';
 import { createConventionEvidence } from './tasks.conventions.ts';
 import { createTaskDelegation } from './tasks.delegation.ts';
@@ -210,6 +216,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
         : {
             comparison: {
               ...comparison,
+              ...(comparisonReportStep(workflow) === undefined ? {} : { structured: true as const }),
               oldProject: { id: comparison.oldProject.id, name: comparison.oldProject.name },
             },
           }),
@@ -696,9 +703,15 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       return nodes.detail(taskId, nodeId);
     },
     skipNode(taskId: string, nodeId: string): NodeDetailDTO {
-      nodes.detail(taskId, nodeId);
-      if (state.get(taskId).functionalTest !== null)
+      const node = nodes.detail(taskId, nodeId);
+      const task = state.get(taskId);
+      if (task.functionalTest !== null)
         throw new AppError(ErrorCode.NodeNotEditable, 'Functional testing stages must finish in order');
+      if (
+        COMPARISON_STEPS.some((step) => step === node.key) &&
+        comparisonReportStep(workflows.get(task.workflowId)) !== undefined
+      )
+        throw new AppError(ErrorCode.NodeNotEditable, 'Required comparison steps cannot be skipped');
       nodes.skip(nodeId);
       return nodes.detail(taskId, nodeId);
     },
