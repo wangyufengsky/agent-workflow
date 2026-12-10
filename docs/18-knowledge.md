@@ -6,7 +6,7 @@
 
 用户针对一个项目提问（「退款金额在哪里四舍五入？」），只读的**知识研究员**去查项目资料，给出**带引用的回答**：每个结论后面有引用编号，点开就是原文。
 
-- **资料来源**：代码、文档、数据库（项目关联的连接），提问时可以勾选范围；**网络检索**单独一个开关，默认关闭。
+- **资料来源**：代码、文档、项目设计、数据库（项目关联的连接），提问时可以勾选范围；**网络检索**单独一个开关，默认关闭。
 - **全程只读**：研究员不能改文件、不能写 Git、数据库只走只读查询；它在项目主仓库里工作，不建 worktree。
 - **研究过程可见**：理解问题 → 检索资料 → 读取原文 → 组织回答，默认折叠成一行。
 - **对话记录**：每次提问及其续问组成一个对话，可以回到任意对话继续追问。
@@ -22,10 +22,10 @@
 
 **首屏（没有对话时）**
 
-- 研究员图标 + 标题「关于这个项目，你想了解什么？」+ 一句说明「从代码、文档和数据库中查找依据，每个结论都能回到原文。」
+- 研究员图标 + 标题「关于这个项目，你想了解什么？」+ 一句说明「从代码、文档、项目设计和数据库中查找依据。」
 - 项目选择（只有一个项目时直接显示其名称）。
 - 输入框：`Enter` 发送、`Shift+Enter` 换行。
-- 输入框下方一行资料范围：「将从 代码 · 文档 · 数据库（2）中查找依据 · 网络检索关闭」，点击打开**资料来源**弹层：代码、文档、数据库三个勾选（项目没有关联数据库时「数据库」不可选并说明原因），另有独立的「网络检索」开关，说明「打开后研究员可以访问公开网页，问题内容会发给搜索服务」（离线环境下为「只能读内网网页（按完整地址打开），不能网络搜索」，D168）。三项都不勾时不能发送。
+- 输入框下方一行资料范围：「将从 代码 · 文档 · 项目设计（1） · 数据库（2）中查找依据 · 网络检索关闭」，点击打开**资料来源**弹层。项目设计显示当前项目已保存的设计数。没有关联数据库时「数据库」不可选并说明原因，另有独立的「网络检索」开关，说明「打开后研究员可以访问公开网页，问题内容会发给搜索服务」（离线环境下为「只能读内网网页（按完整地址打开），不能网络搜索」，D168）。四项均关闭时不能发送。代码、文档、项目设计默认开启，数据库有连接时开启，网络检索默认关闭。页面、助手和操作均采用服务端默认值。
 - 提问框可选择本次新建对话的「权限」。默认「始终询问」，也可选「帮我批准」或「完全访问」。
 - 三个示例问题（固定文案，点击填入输入框）。
 
@@ -123,7 +123,8 @@
 | --- | --- | --- | --- |
 | `knowledge.list` | `GET /knowledge/conversations?projectId&query&limit&cursor` | read | 对话列表（`KnowledgeConversationSummaryDTO`），按 `updated_at` 倒序，游标分页；`query` 匹配问题与回答 |
 | `knowledge.get` | `GET /knowledge/conversations/:id` | read | 对话详情：项目、范围、权限档位、全部轮次（`KnowledgeTurnDTO`） |
-| `knowledge.ask` | `POST /knowledge/conversations` `{ projectId, question, sources, model?, permissionMode? }` | read | 新建对话并开始第一轮，返回详情（201）；界面省略权限时使用 `ask` |
+| `knowledge.sourceOptions` | `GET /knowledge/projects/:projectId/sources` | read | 按项目返回 `{ defaults, databaseCount, designCount }`，用于首屏选择器 |
+| `knowledge.ask` | `POST /knowledge/conversations` `{ projectId, question, sources?, model?, permissionMode? }` | read | 新建对话并开始第一轮，返回详情（201）。省略整个 `sources` 时按项目计算默认值。界面省略权限时使用 `ask` |
 | `knowledge.followUp` | `POST /knowledge/conversations/:id/turns` `{ question, model? }` | read | 续问：同一会话的新一轮；上一轮还在研究 → `KNOWLEDGE_CONVERSATION_BUSY` |
 | `knowledge.setPermissionMode` | `PATCH /knowledge/conversations/:id/permission-mode` `{ permissionMode }` | critical | 修改该知识对话的权限档位并返回详情；仅界面调用，之后的新权限请求采用新设置，已挂起的权限卡继续等待用户 |
 | `knowledge.stop` | `POST /knowledge/conversations/:id/stop` | write | 中止研究中的一轮（尝试 `aborted`）；没有研究中的一轮 → `STATE_TRANSITION_INVALID` |
@@ -146,7 +147,7 @@ type KnowledgeTurnDTO = {
 
 type KnowledgeConversationDTO = {
   id: string; title: string; sources: KnowledgeSources; permissionMode: PermissionMode;
-  project: { id: string; name: string; repoPath: string; databaseCount: number };   // 研究过程中的文件路径相对 repoPath 显示
+  project: { id: string; name: string; repoPath: string; databaseCount: number; designCount: number };   // 研究过程中的文件路径相对 repoPath 显示
   turns: KnowledgeTurnDTO[];
   createdAt: number; updatedAt: number;
 };
@@ -215,7 +216,7 @@ type KnowledgeConversationSummaryDTO = {
 
 - `AttemptKind.Research`；提交工具 `ATTEMPT_SUBMIT_TOOL.research = submit_answer`；`nudge.md` 照常提醒；超时用 `attempt.timeoutMinutes`。
 - 模型：这一轮的 `model`（请求给出的，或 `ai.defaultModel`）记录在研究尝试上并随每条消息发送；续问可以换模型（`continueSession` 带新模型），同一 opencode 会话里前后轮可以是不同模型。
-- 创建请求显式选择 design 后，研究员可用 search_designs 与 read_design_section。项目有就绪设计时，首轮附架构、交易链路、数据模型与 SQL 各类最近一份的标题和基线，以及同类其余已完成份数。旧会话缺少 design 时视为未授权。展开文件原文仍须选择代码或文档。选择设计且同时关闭代码和文档时，会话禁用原生仓库读取、搜索与 Bash，并由后端拒绝 read_office_file。
+- 保存的来源启用 design 时，研究员可用 search_designs 与 read_design_section。项目有就绪设计时，首轮附架构、交易链路、数据模型与 SQL 各类最近一份的标题和基线，以及同类其余已完成份数。旧会话缺少 design 时视为未授权。展开文件原文仍须选择代码或文档。选择设计且同时关闭代码和文档时，会话禁用原生仓库读取、搜索与 Bash，并由后端拒绝 read_office_file。
 - 首条消息 `start-research.md`：项目名、问题、本对话的资料范围（勾选项、关联数据库名称、网络开关）、引用规则（§6）；续问 `research-followup.md`：新问题，提醒仍需 `submit_answer`。
 - 不计入调度器的并发上限（D68：研究是用户当场发起、等着看的）。
 

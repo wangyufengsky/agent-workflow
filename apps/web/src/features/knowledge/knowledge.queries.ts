@@ -4,6 +4,7 @@ import {
   deleteKnowledgeOp,
   followUpKnowledgeOp,
   getKnowledgeOp,
+  getKnowledgeSourceOptionsOp,
   type KnowledgeConversationDTO,
   knowledgeCitationOp,
   listKnowledgeOp,
@@ -22,6 +23,12 @@ import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
 
 const FIRST_PAGE = '';
+
+export const knowledgeSourceOptionsQuery = (projectId: string) =>
+  queryOptions({
+    queryKey: queryKeys.knowledgeSources(projectId),
+    queryFn: () => callOperation(getKnowledgeSourceOptionsOp, { projectId }),
+  });
 
 export const knowledgeConversationQuery = (id: string) =>
   queryOptions({

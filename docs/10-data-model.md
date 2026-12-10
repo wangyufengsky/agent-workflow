@@ -530,7 +530,7 @@ payload / response：
 | id | TEXT PK | |
 | project_id | TEXT → projects，CASCADE | |
 | title | TEXT | 第一次提问的首行（`KNOWLEDGE_TITLE_MAX_CHARS`） |
-| sources | TEXT(JSON) | `{ code, docs, database, web, design? }`，对话开始后固定（D67） |
+| sources | TEXT(JSON) | `{ code, docs, database, web, design? }`，创建时保存实际选择，对话开始后固定。旧记录缺少 `design` 按关闭处理（D67） |
 | permission_mode | TEXT NOT NULL DEFAULT `ask` | 对话独立保存权限档位，升级后现有记录默认为 `ask`。模型选择仍保存在每轮对应的尝试。 |
 | created_at / updated_at | INTEGER | `updated_at` 随每一轮的创建、结束及权限档位修改更新 |
 

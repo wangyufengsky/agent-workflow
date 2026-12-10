@@ -5,30 +5,40 @@ import { KNOWLEDGE_COPY as C } from '../../copy/knowledge.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import styles from './knowledge.module.css';
 
-const SELECTABLE = [KnowledgeSourceKind.Code, KnowledgeSourceKind.Docs, KnowledgeSourceKind.Database] as const;
+const SELECTABLE = [
+  KnowledgeSourceKind.Code,
+  KnowledgeSourceKind.Docs,
+  KnowledgeSourceKind.Design,
+  KnowledgeSourceKind.Database,
+] as const;
+type SelectableSource = (typeof SELECTABLE)[number];
 
-export const DEFAULT_SOURCES: KnowledgeSources = { code: true, docs: true, database: false, web: false };
+export const hasSource = (s: KnowledgeSources) => SELECTABLE.some((kind) => s[kind]);
 
-export const hasSource = (s: KnowledgeSources) => s.code || s.docs || s.database;
+function sourceLabel(kind: SelectableSource, designCount: number, databaseCount: number): string {
+  if (kind === KnowledgeSourceKind.Design) return C.designCount(designCount);
+  if (kind === KnowledgeSourceKind.Database) return C.databaseCount(databaseCount);
+  return C.sourceLabel[kind];
+}
 
-function summary(sources: KnowledgeSources, databaseCount: number): string {
-  const parts = SELECTABLE.filter((kind) => sources[kind]).map((kind) =>
-    kind === KnowledgeSourceKind.Database ? C.databaseCount(databaseCount) : C.sourceLabel[kind],
-  );
+function summary(sources: KnowledgeSources, designCount: number, databaseCount: number): string {
+  const parts = SELECTABLE.filter((kind) => sources[kind]).map((kind) => sourceLabel(kind, designCount, databaseCount));
   return C.sourcesSummary(parts, sources.web);
 }
 
 /**
- * What the researcher may draw on (18 §2.1): code, docs and databases, and the separate web switch. Once a
+ * What the researcher may draw on (18 §2.1): code, docs, designs and databases, and the separate web switch. Once a
  * conversation started it is shown, locked.
  */
 export function SourcesPicker({
   sources,
   databaseCount,
+  designCount,
   onChange,
 }: {
   sources: KnowledgeSources;
   databaseCount: number;
+  designCount: number;
   /** Absent: the conversation's sources, fixed (D67). */
   onChange?: (sources: KnowledgeSources) => void;
 }) {
@@ -38,7 +48,7 @@ export function SourcesPicker({
     return (
       <p className={styles.sourcesLine} title={C.projectLocked}>
         <Icon name="lock" size="sm" />
-        {summary(sources, databaseCount)}
+        {summary(sources, designCount, databaseCount)}
       </p>
     );
   }
@@ -46,7 +56,7 @@ export function SourcesPicker({
     <div className={styles.sources}>
       <button type="button" className={styles.sourcesToggle} aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon name="book" size="sm" />
-        {summary(sources, databaseCount)}
+        {summary(sources, designCount, databaseCount)}
       </button>
       {open && (
         <fieldset className={styles.sourcesBox}>
@@ -57,14 +67,12 @@ export function SourcesPicker({
               <label key={kind} className="check">
                 <input
                   type="checkbox"
-                  checked={sources[kind]}
+                  checked={sources[kind] === true}
                   disabled={unavailable}
                   onChange={(e) => onChange({ ...sources, [kind]: e.target.checked })}
                 />
                 <span className="col">
-                  <span>
-                    {kind === KnowledgeSourceKind.Database ? C.databaseCount(databaseCount) : C.sourceLabel[kind]}
-                  </span>
+                  <span>{sourceLabel(kind, designCount, databaseCount)}</span>
                   {unavailable && <span className="hint">{C.noDatabase}</span>}
                 </span>
               </label>

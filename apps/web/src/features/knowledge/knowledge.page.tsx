@@ -1,6 +1,7 @@
 import {
   answerDraft,
   type KnowledgeConversationDTO,
+  type KnowledgeSources,
   type KnowledgeTurnDTO,
   KnowledgeTurnStatus,
   PermissionMode,
@@ -20,13 +21,14 @@ import { SourceEntry } from '../assistant/source-entry.tsx';
 import { useSourceAnchor } from '../assistant/source-location.ts';
 import { attemptQuery, attemptTranscript, useTranscript } from '../attempts/attempt.queries.ts';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
-import { projectQuery, projectsQuery } from '../projects/projects.queries.ts';
+import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { Answer, DraftAnswer } from './answer.tsx';
 import { Composer } from './composer.tsx';
 import styles from './knowledge.module.css';
 import {
   knowledgeConversationQuery,
+  knowledgeSourceOptionsQuery,
   useAskKnowledge,
   useFollowUp,
   useSetKnowledgePermissionMode,
@@ -36,7 +38,7 @@ import { KnowledgeTaskAction } from './knowledge-task-action.tsx';
 import { ModelPicker } from './model-picker.tsx';
 import { ResearchCard } from './research-card.tsx';
 import { SourcePanel } from './source-panel.tsx';
-import { DEFAULT_SOURCES, hasSource, SourcesPicker } from './sources-picker.tsx';
+import { hasSource, SourcesPicker } from './sources-picker.tsx';
 
 const welcomeRoute = getRouteApi(ROUTE_IDS.knowledge);
 const conversationRoute = getRouteApi(ROUTE_IDS.knowledgeConversation);
@@ -89,11 +91,23 @@ export function KnowledgeWelcomePage() {
   const search = welcomeRoute.useSearch();
   const navigate = useNavigate();
   const projectId = projects.some((p) => p.id === search.projectId) ? search.projectId : projects[0]?.id;
-  const detail = useQuery({ ...projectQuery(projectId ?? ''), enabled: projectId !== undefined });
-  const databaseCount = detail.data?.dbConnectionIds.length ?? 0;
-  const [chosen, setSources] = useState(DEFAULT_SOURCES);
-  // A project without linked databases cannot have them as a source, whatever was ticked for another project.
-  const sources = { ...chosen, database: chosen.database && databaseCount > 0 };
+  const optionsQuery = useQuery({ ...knowledgeSourceOptionsQuery(projectId ?? ''), enabled: projectId !== undefined });
+  const options = optionsQuery.data;
+  const [selections, setSelections] = useState<Record<string, KnowledgeSources>>({});
+  const chosen = projectId === undefined ? undefined : selections[projectId];
+  const sources =
+    options === undefined
+      ? undefined
+      : chosen === undefined
+        ? options.defaults
+        : { ...chosen, database: chosen.database && options.databaseCount > 0 };
+  const blockedReason = optionsQuery.isError
+    ? C.sourceOptionsUnavailable
+    : sources === undefined
+      ? COMMON_COPY.loading
+      : hasSource(sources)
+        ? undefined
+        : C.needSource;
   const [example, setExample] = useState<string | undefined>(undefined);
   const [model, setModel] = useState(useSettings()['ai.defaultModel']);
   const ask = useAskKnowledge();
@@ -134,7 +148,7 @@ export function KnowledgeWelcomePage() {
             key={example}
             placeholder={C.inputPlaceholder}
             initialText={example ?? ''}
-            blockedReason={hasSource(sources) ? undefined : C.needSource}
+            blockedReason={blockedReason}
             researching={false}
             pending={ask.isPending}
             tools={
@@ -149,9 +163,9 @@ export function KnowledgeWelcomePage() {
               </>
             }
             onSend={(question) => {
-              if (projectId === undefined) return;
+              if (projectId === undefined || sources === undefined) return;
               ask.mutate(
-                { projectId, question, sources, model, permissionMode },
+                { projectId, question, model, permissionMode, ...(chosen === undefined ? {} : { sources }) },
                 {
                   onSuccess: (c) =>
                     void navigate({ to: ROUTES.knowledgeConversation, params: { conversationId: c.id } }),
@@ -159,8 +173,16 @@ export function KnowledgeWelcomePage() {
               );
             }}
           >
-            <SourcesPicker sources={sources} databaseCount={databaseCount} onChange={setSources} />
+            {projectId !== undefined && options !== undefined && sources !== undefined && (
+              <SourcesPicker
+                sources={sources}
+                databaseCount={options.databaseCount}
+                designCount={options.designCount}
+                onChange={(selection) => setSelections((previous) => ({ ...previous, [projectId]: selection }))}
+              />
+            )}
           </Composer>
+          {optionsQuery.isError && <ErrorState error={optionsQuery.error} />}
           {ask.isError && <ErrorState error={ask.error} />}
           <div className={styles.examples}>
             <span className="hint">{C.examplesTitle}</span>
@@ -362,7 +384,11 @@ function Conversation({ conversation }: { conversation: KnowledgeConversationDTO
             </>
           }
         >
-          <SourcesPicker sources={conversation.sources} databaseCount={conversation.project.databaseCount} />
+          <SourcesPicker
+            sources={conversation.sources}
+            databaseCount={conversation.project.databaseCount}
+            designCount={conversation.project.designCount}
+          />
         </Composer>
       </div>
       {cited !== undefined && cite !== undefined && (

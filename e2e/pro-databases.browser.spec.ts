@@ -81,8 +81,8 @@ test('J21 添加 PostgreSQL 连接 → 测试连接 → 浏览表结构 → 关�
     },
   ]);
   await page.goto(`/knowledge?projectId=${project.id}`);
-  await page.getByRole('button', { name: /将从 代码 · 文档 中查找依据/ }).click();
-  await page.getByLabel('数据库（1）').check();
+  await page.getByRole('button', { name: /将从 代码 · 文档 · 项目设计（0） · 数据库（1） 中查找依据/ }).click();
+  await expect(page.getByRole('checkbox', { name: '数据库（1）' })).toBeChecked();
   await page.getByLabel('向项目提问').fill('商品 a 多少钱？');
   await page.getByLabel('向项目提问').press('Enter');
 

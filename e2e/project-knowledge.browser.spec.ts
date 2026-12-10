@@ -1,7 +1,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { getKnowledgeOp, ThemeId, TranscriptEntryKind, transcriptPageSchema } from '@aw/shared';
+import {
+  getKnowledgeOp,
+  MCP_TOOL_PREFIX,
+  McpToolName,
+  ThemeId,
+  TranscriptEntryKind,
+  transcriptPageSchema,
+} from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import {
@@ -55,7 +62,8 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
     title: '退款清算模块',
     summary: '退款金额先扣除手续费，再按分取整。',
   });
-  const designRuns = (await design.read()).runs.map(({ id }) => id);
+  const savedDesign = await design.read();
+  const designRuns = savedDesign.runs.map(({ id }) => id);
   await queueResearchTurn(request, project, [
     { type: 'tool', tool: 'grep', input: { pattern: 'Math.round' } },
     { type: 'tool', tool: 'read', input: { filePath: join(project.repoPath, 'src/refund.ts') } },
@@ -68,7 +76,20 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto(`/knowledge?projectId=${project.id}`);
   await expect(page.getByRole('heading', { name: '关于这个项目，你想了解什么？' })).toBeVisible();
-  await expect(page.getByText(/将从 代码 · 文档 中查找依据 · 网络检索关闭/)).toBeVisible();
+  const sourceToggle = page.getByRole('button', { name: /将从 代码 · 文档 · 项目设计（1） 中查找依据 · 网络检索关闭/ });
+  await sourceToggle.click();
+  const sources = page.getByRole('group', { name: '资料来源' });
+  await expect(sources.getByRole('checkbox', { name: '项目设计（1）' })).toBeChecked();
+  await expect(sources.getByRole('checkbox', { name: /^数据库（0）/ })).toBeDisabled();
+  await expect(sources.getByText('这个项目没有关联数据库', { exact: false })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', ThemeId.Codex);
+  await sources.screenshot({ path: info.outputPath('knowledge-sources-codex.png'), animations: 'disabled' });
+  await patchSettings(request, { 'ui.theme': ThemeId.Dracula });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', ThemeId.Dracula);
+  await sources.screenshot({ path: info.outputPath('knowledge-sources-dracula.png'), animations: 'disabled' });
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', ThemeId.Codex);
+  await sourceToggle.click();
   await page.getByRole('button', { name: '问答权限 · 始终询问' }).click();
   await page
     .getByRole('group', { name: '问答权限' })
@@ -86,17 +107,20 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
   const conversationId = new URL(page.url()).pathname.split('/').at(-1);
   const detail = await request.get(`${API_BASE}/knowledge/conversations/${conversationId}`, { headers: AUTH });
   await expect(detail).toBeOK();
-  const [firstTurn] = getKnowledgeOp.output.parse(await detail.json()).turns;
+  const conversation = getKnowledgeOp.output.parse(await detail.json());
+  expect(conversation.sources).toEqual({ code: true, docs: true, design: true, database: false, web: false });
+  const [firstTurn] = conversation.turns;
   if (firstTurn === undefined) throw new Error('Missing first knowledge turn');
   const transcript = await request.get(`${API_BASE}/attempts/${firstTurn.attempt.id}/transcript`, { headers: AUTH });
   await expect(transcript).toBeOK();
   const firstMessage = transcriptPageSchema
     .parse(await transcript.json())
     .entries.find(({ kind }) => kind === TranscriptEntryKind.UserMessage);
-  expect(firstMessage?.data.text).toContain('- Project design: no');
-  expect(firstMessage?.data.text).not.toContain('<project-design-context>');
+  expect(firstMessage?.data.text).toContain('- Project design: yes');
+  expect(firstMessage?.data.text).toContain('<project-design-context>');
+  expect(firstMessage?.data.text).toContain(savedDesign.title);
+  expect(firstMessage?.data.text).toContain(savedDesign.commitSha);
   expect(firstMessage?.data.text).not.toContain('退款清算模块');
-  expect(firstMessage?.data.text).not.toContain(git(project.repoPath, 'rev-parse', 'HEAD'));
   // Folded once answered: one read; open shows what the researcher did, the calls in a row folded (25 §4.3).
   const process = turn.getByTestId('research-process');
   const toggle = process.getByRole('button', { name: /研究过程/ });
@@ -136,8 +160,8 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
   await expect(full).toContainText('自动批准当前范围内所有新的权限请求');
   await full.click();
   await expect(page.getByRole('button', { name: '问答权限 · 完全访问' })).toBeEnabled();
-  await expect(page.getByText(/将从 代码 · 文档 中查找依据 · 网络检索关闭/)).toBeVisible();
-  await expect(page.getByRole('button', { name: /将从 代码 · 文档 中查找依据/ })).toHaveCount(0);
+  await expect(page.getByText(/将从 代码 · 文档 · 项目设计（1） 中查找依据 · 网络检索关闭/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /将从 代码 · 文档 · 项目设计（1） 中查找依据/ })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('button', { name: '问答权限 · 完全访问' })).toBeEnabled();
 
@@ -148,7 +172,7 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
   await page.getByLabel('向项目提问').press('Enter');
   const second = page.getByTestId('knowledge-turn').nth(1);
   await expect(second).toContainText('手续费 fee 先从金额中扣除');
-  await expect(page.getByText(/将从 代码 · 文档 中查找依据/)).toBeVisible();
+  await expect(page.getByText(/将从 代码 · 文档 · 项目设计（1） 中查找依据/)).toBeVisible();
 
   await page.getByRole('link', { name: '对话记录' }).click();
   const row = page.getByTestId('knowledge-history-row').filter({ hasText: '退款金额在哪里四舍五入？' });
@@ -157,6 +181,39 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
   await row.click();
   await expect(page.getByTestId('knowledge-turn')).toHaveCount(2);
   expect((await design.read()).runs.map(({ id }) => id)).toEqual(designRuns);
+});
+
+test('只选项目设计也可提问，并保存页面的显式选择', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await queueResearchTurn(request, project, [
+    { type: 'callTool', name: McpToolName.SearchDesigns, args: {} },
+    answer('项目里暂无保存的设计。', []),
+  ]);
+
+  await page.goto('/knowledge?projectId=' + project.id);
+  await page.getByRole('button', { name: /将从 代码 · 文档 · 项目设计（0） 中查找依据/ }).click();
+  const sources = page.getByRole('group', { name: '资料来源' });
+  await sources.getByRole('checkbox', { name: '代码' }).uncheck();
+  await sources.getByRole('checkbox', { name: '文档' }).uncheck();
+  await page.getByLabel('向项目提问').fill('这个项目有哪些已保存的设计？');
+  await page.getByLabel('向项目提问').press('Enter');
+  await expect(page.getByTestId('knowledge-turn')).toContainText('项目里暂无保存的设计。');
+
+  const conversationId = new URL(page.url()).pathname.split('/').at(-1);
+  const detail = await request.get(API_BASE + '/knowledge/conversations/' + conversationId, { headers: AUTH });
+  await expect(detail).toBeOK();
+  const conversation = getKnowledgeOp.output.parse(await detail.json());
+  expect(conversation.sources).toEqual({ code: false, docs: false, design: true, database: false, web: false });
+  const [turn] = conversation.turns;
+  if (turn === undefined) throw new Error('Missing design-only research turn');
+  const transcript = await request.get(API_BASE + '/attempts/' + turn.attempt.id + '/transcript', { headers: AUTH });
+  await expect(transcript).toBeOK();
+  expect(transcriptPageSchema.parse(await transcript.json()).entries).toContainEqual(
+    expect.objectContaining({
+      kind: TranscriptEntryKind.ToolResult,
+      data: expect.objectContaining({ tool: MCP_TOOL_PREFIX + McpToolName.SearchDesigns, status: 'completed' }),
+    }),
+  );
 });
 
 test('J13 对助手提问 → 正在查资料 → 带引用的回答 → 点引用看原文 → 卡片打开知识问答对话', async ({ page, request }) => {

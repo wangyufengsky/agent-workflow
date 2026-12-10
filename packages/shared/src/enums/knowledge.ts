@@ -28,6 +28,7 @@ export const KnowledgeSourceKind = {
   Code: 'code',
   Docs: 'docs',
   Database: 'database',
+  Design: 'design',
   Web: 'web',
 } as const;
 export type KnowledgeSourceKind = (typeof KnowledgeSourceKind)[keyof typeof KnowledgeSourceKind];

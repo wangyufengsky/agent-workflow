@@ -9,6 +9,7 @@ import {
   KnowledgeTurnStatus,
   knowledgeLink,
   MCP_SESSION_ARG,
+  McpToolName,
   OPENCODE_ASSISTANT_AGENT,
   openAssistantSourceOp,
   ServerEventType,
@@ -68,10 +69,12 @@ async function entityRefs(): Promise<unknown[]> {
 describe('应用助手调用知识问答（18 §4a）', () => {
   it('提问不需要确认、立即返回 researching；研究完成后带引用的回答与导航卡片发回助手会话', async () => {
     t.fake.enqueue(
-      script().callTool('submit_answer', {
-        answer: 'Rounded in `refund()` [1].',
-        citations: [{ type: 'file', path: 'src/refund.ts', start_line: 2, end_line: 2 }],
-      }),
+      script()
+        .callTool(McpToolName.SearchDesigns, {})
+        .callTool('submit_answer', {
+          answer: 'Rounded in `refund()` [1].',
+          citations: [{ type: 'file', path: 'src/refund.ts', start_line: 2, end_line: 2 }],
+        }),
       RESEARCHER,
     );
     const { tools } = await mcp.listTools();
@@ -86,7 +89,6 @@ describe('应用助手调用知识问答（18 §4a）', () => {
     const result = await callTool(mcp, 'knowledge_ask', {
       projectId,
       question: 'Where is the refund rounded?',
-      sources: SOURCES,
       ...session,
     });
 
@@ -96,6 +98,11 @@ describe('应用助手调用知识问答（18 §4a）', () => {
     await delivered;
 
     const { body: knowledge } = await t.call(getKnowledgeOp, { id: knowledgeId });
+    expect(knowledge.sources).toEqual({ ...SOURCES, design: true });
+    expect(t.fake.toolCalls.find(({ name }) => name === McpToolName.SearchDesigns)).toMatchObject({
+      isError: false,
+      result: { items: [], nextPage: null },
+    });
     const turnId = knowledge.turns[0]?.id ?? '';
     const text = lastAssistantPrompt()?.text ?? '';
     expect(text).toContain('Rounded in `refund()` [1].');

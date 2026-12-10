@@ -91,7 +91,7 @@ export const knowledgeConversationSchema = z.object({
   sources: knowledgeSourcesSchema,
   permissionMode: permissionModeSchema.default(PermissionMode.Ask),
   /** `repoPath` is where the researcher works: its file paths are shown relative to it. */
-  project: projectRef.extend({ repoPath: z.string(), databaseCount: z.number() }),
+  project: projectRef.extend({ repoPath: z.string(), databaseCount: z.number(), designCount: z.number() }),
   turns: z.array(knowledgeTurnSchema),
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -128,10 +128,17 @@ export const listKnowledgeQuerySchema = z.object({
 });
 export type ListKnowledgeQuery = z.infer<typeof listKnowledgeQuerySchema>;
 
+export const knowledgeSourceOptionsSchema = z.object({
+  defaults: knowledgeSourcesSchema,
+  databaseCount: z.int().nonnegative(),
+  designCount: z.int().nonnegative(),
+});
+export type KnowledgeSourceOptions = z.infer<typeof knowledgeSourceOptionsSchema>;
+
 export const askKnowledgeRequestSchema = z.object({
   projectId: z.string(),
   question,
-  sources: knowledgeSourcesSchema,
+  sources: knowledgeSourcesSchema.optional(),
   permissionMode: permissionModeSchema.optional(),
   model,
 });
