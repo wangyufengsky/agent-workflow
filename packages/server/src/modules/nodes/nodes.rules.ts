@@ -40,6 +40,7 @@ function resolveCheck(check: Acceptance['checks'][number], project: AcceptancePr
           viewports: check.viewports ?? [...PAGE_CHECK_VIEWPORTS],
         },
       ];
+    case AcceptanceCheckKind.DiffScope:
     case AcceptanceCheckKind.AiReview:
       return [check];
   }
@@ -102,6 +103,7 @@ export function feedbackFromChecks(results: readonly CheckResult[]): string {
     if (r.kind === AcceptanceCheckKind.Browser) {
       return `The page check did not pass:\n\n${r.output.slice(-FEEDBACK_OUTPUT_CHARS)}`;
     }
+    if (r.kind === AcceptanceCheckKind.DiffScope) return `Changes outside the allowed paths:\n${r.output}`;
     const issues = r.issues.map(
       (i) =>
         `- [${i.severity}] ${i.path === undefined ? '' : `${i.path}${i.line === undefined ? '' : `:${i.line}`} `}${i.description}`,

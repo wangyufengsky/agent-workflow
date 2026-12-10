@@ -119,6 +119,7 @@ export const AcceptanceCheckKind = {
   /** The page check (29 §7): the task's key pages opened in the browser, judged by facts, without a model. */
   Browser: 'browser',
   AiReview: 'ai_review',
+  DiffScope: 'diff_scope',
 } as const;
 export type AcceptanceCheckKind = (typeof AcceptanceCheckKind)[keyof typeof AcceptanceCheckKind];
 export const acceptanceCheckKindSchema = z.enum(AcceptanceCheckKind);

@@ -20,7 +20,7 @@ import {
   withRequestedBy,
 } from '@aw/shared';
 import { checkDeliverable, type MergeOutcome, mergeLocally, pushBranch } from '../delivery/index.ts';
-import { readConfiguredIdentity } from '../git/index.ts';
+import { pathsOutsideDiffScope, readConfiguredIdentity, runGit } from '../git/index.ts';
 import type { GitHostingProvider } from '../hosting/index.ts';
 import { latestTaskEventId } from '../timeline/index.ts';
 import type { Worktree } from '../worktrees/index.ts';
@@ -232,6 +232,18 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
       const targetBranch = request.targetBranch ?? task.baseBranch;
       if (targetBranch === worktree.branch) {
         throw new AppError(ErrorCode.ValidationFailed, 'The delivery target must differ from the task branch');
+      }
+      const scope = task.performanceOptimization;
+      if (scope !== null) {
+        const outside = await pathsOutsideDiffScope(worktree.path, worktree.baseCommit, scope.paths);
+        if (outside.length > 0)
+          throw new AppError(ErrorCode.DiffScopeExceeded, 'Changes are outside the allowed paths', { outside });
+        const { stdout } = await runGit(['rev-parse', 'HEAD'], { cwd: worktree.path });
+        if (task.result?.performanceOptimization?.candidate.commit !== stdout.trim())
+          throw new AppError(
+            ErrorCode.PerformanceVerificationRequired,
+            'Verify the current performance candidate before delivering',
+          );
       }
       await checkDeliverable({
         repoPath,

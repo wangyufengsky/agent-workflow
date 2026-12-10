@@ -23,6 +23,8 @@ export function useStartTask({
   attachmentIds,
   attachmentsBlocked,
   performanceInputMissing,
+  performanceOptimization,
+  optimizationBlocked,
   requirements,
   browserTest,
   browserTestBlocked,
@@ -39,6 +41,8 @@ export function useStartTask({
   /** An attachment is uploading or failed: the task waits until it is removed (30 §2). */
   attachmentsBlocked: boolean;
   performanceInputMissing: boolean;
+  performanceOptimization: CreateTaskRequest['performanceOptimization'];
+  optimizationBlocked: string | undefined;
   /** The acceptance checklist being written (31 §2.1); empty for none. */
   requirements: readonly DraftRequirement[];
   browserTest: BrowserTestScope | undefined;
@@ -59,25 +63,27 @@ export function useStartTask({
     requirement.trim() !== '' &&
     !attachmentsBlocked &&
     !performanceInputMissing &&
+    optimizationBlocked === undefined &&
     checklistReady &&
     !browserTestBlocked &&
     (comparison === undefined || comparison.input !== undefined);
   // Why「开始」is unavailable, said next to it (only the requirement can be missing once projects and workflows load).
   const blocked = canStart
     ? undefined
-    : requirement.trim() === ''
-      ? C.needsRequirement
-      : attachmentsBlocked
-        ? ATTACHMENTS_COPY.notReady
-        : performanceInputMissing
-          ? PERFORMANCE_COPY.missingSource
-          : !checklistReady
-            ? REQUIREMENTS_COPY.incomplete
-            : browserTestBlocked
-              ? BROWSER_TEST_COPY.invalidScope
-              : comparison !== undefined && comparison.input === undefined
-                ? COMPARISON_COPY.needsOldSystem
-                : C.needsWorkflow;
+    : (optimizationBlocked ??
+      (requirement.trim() === ''
+        ? C.needsRequirement
+        : attachmentsBlocked
+          ? ATTACHMENTS_COPY.notReady
+          : performanceInputMissing
+            ? PERFORMANCE_COPY.missingSource
+            : !checklistReady
+              ? REQUIREMENTS_COPY.incomplete
+              : browserTestBlocked
+                ? BROWSER_TEST_COPY.invalidScope
+                : comparison !== undefined && comparison.input === undefined
+                  ? COMPARISON_COPY.needsOldSystem
+                  : C.needsWorkflow));
 
   const start = (asDraft = false) => {
     if (!canStart || submitting.current) return;
@@ -94,6 +100,7 @@ export function useStartTask({
         permissionMode,
         workflowId,
         requirement: requirement.trim(),
+        ...(performanceOptimization === undefined ? {} : { performanceOptimization }),
         ...(browserTest === undefined ? {} : { browserTest }),
         ...(functionalTest === undefined ? {} : { functionalTest }),
         ...(Object.keys(checkpoints).length === 0 ? {} : { checkpoints }),

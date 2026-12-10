@@ -130,6 +130,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.tasks.previewSessions': '任务预览里可看的会话',
   'op.tasks.timeline': '任务时间线',
   'op.tasks.start': '启动任务',
+  'op.tasks.reverifyPerformance': '重新验证性能改动',
   'op.tasks.retry': '重试任务',
   'op.tasks.updateCheckCommand': '修改检查命令并重新检查',
   'op.tasks.skipCheck': '跳过无法运行的检查',

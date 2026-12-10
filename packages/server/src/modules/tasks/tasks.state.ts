@@ -13,6 +13,7 @@ import {
   MCP_TOOL_PREFIX,
   NodeStatus,
   PERF_DIAGNOSE_WORKFLOW_KEY,
+  type PerformanceOptimization,
   resolveTaskDisplayGroup,
   ServerEventType,
   TaskEvent,
@@ -55,6 +56,10 @@ import { createTasksRepo, type Task, type TaskChanges } from './tasks.repo.ts';
 import { createVerifySteps } from './tasks.verify.ts';
 
 export type TasksServiceDeps = {
+  resolvePerformanceCases: (
+    projectId: string,
+    selections: PerformanceOptimization['cases'],
+  ) => PerformanceOptimization['behavior'];
   env: NodeJS.ProcessEnv;
   selectProjectCompound: ReturnType<
     typeof import('../project-modules/index.ts').createProjectModules
@@ -241,6 +246,7 @@ export function createTaskState(deps: TasksServiceDeps) {
       taskKey: task.key,
       taskTitle: task.title,
       workflowKey: task.workflowKey,
+      ...(task.performanceOptimization === null ? {} : { performanceOptimization: task.performanceOptimization }),
       browserTest: task.browserTest !== null,
       functionalTest: task.functionalTest !== null,
       ...(task.browserCase === null ? {} : { browserCase: task.browserCase }),

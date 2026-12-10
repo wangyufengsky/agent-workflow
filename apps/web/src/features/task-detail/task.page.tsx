@@ -101,7 +101,13 @@ function StepsMain(props: MainProps) {
   const [adjusting, setAdjusting] = useState(false);
   const paused = task.status === TaskStatus.Paused;
   const failed = task.status === TaskStatus.Failed;
-  if (paused && adjusting && task.plan !== null && task.functionalTest === undefined) {
+  if (
+    paused &&
+    adjusting &&
+    task.plan !== null &&
+    task.functionalTest === undefined &&
+    task.performanceOptimization === undefined
+  ) {
     const base = task.draftPlan ?? task.plan;
     const lock = {
       base: task.plan.graph,

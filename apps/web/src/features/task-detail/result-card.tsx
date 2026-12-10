@@ -38,7 +38,8 @@ import { taskDiffFileQuery, taskDiffQuery } from '../tasks/tasks.queries.ts';
 import { DeliveryActions } from './delivery-actions.tsx';
 import { DeliveryDesignNotice } from './delivery-design.tsx';
 import { Check } from './node-drawer.tsx';
-import { PerformanceReport } from './performance-report.tsx';
+import { PerformanceComparison, PerformanceReport } from './performance-report.tsx';
+import { PerformanceReverify } from './performance-reverify.tsx';
 import { RemoteDeliveryStatus } from './remote-delivery-status.tsx';
 import { ReviewComments } from './review-comments.tsx';
 import { TaskComparisonReport } from './task-comparison.tsx';
@@ -204,7 +205,13 @@ export function ResultCard({ task }: { task: TaskDetailDTO }) {
           </section>
         )}
         {task.comparisonReport !== undefined && <TaskComparisonReport report={task.comparisonReport} />}
-        {result.performanceDiagnosis !== undefined && <PerformanceReport diagnosis={result.performanceDiagnosis} />}
+        {result.performanceDiagnosis !== undefined && (
+          <PerformanceReport diagnosis={result.performanceDiagnosis} projectId={task.project.id} />
+        )}
+        {result.performanceOptimization !== undefined && <PerformanceComparison {...result.performanceOptimization} />}
+        {task.status === TaskStatus.Review && task.performanceOptimization !== undefined && (
+          <PerformanceReverify id={task.id} paths={task.performanceOptimization.paths} />
+        )}
         {task.browserCase !== undefined && caseReport !== undefined ? (
           <BrowserCaseReport taskId={task.id} test={task.browserCase} report={caseReport} />
         ) : (

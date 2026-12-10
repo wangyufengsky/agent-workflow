@@ -17,6 +17,8 @@ import { checkUnrunnable, failedNodeKeyOf, failureText, pageUnrunnableDetails } 
 import { nodeQuery, useRetryTask } from '../tasks/tasks.queries.ts';
 import { type LastFailure, lastFailure, outputTail } from './last-failure.ts';
 import { NodeTab, ReviewOutcome } from './node-drawer.tsx';
+import { PerformanceBehavior } from './performance-report.tsx';
+import { PerformanceReverify } from './performance-reverify.tsx';
 import styles from './task-page.module.css';
 
 /** Lines of a failing command's output shown before「展开全部输出」. */
@@ -72,6 +74,9 @@ export function FailurePanel({
           {failedPhase === TaskFailedPhase.Running && !unrunnable && (
             <Button onClick={() => setNoting(true)}>{C.retryWithNote}</Button>
           )}
+          {failure.code === ErrorCode.DiffScopeExceeded && task.performanceOptimization !== undefined && (
+            <PerformanceReverify id={task.id} paths={task.performanceOptimization.paths} />
+          )}
           <CheckFailureActions taskId={task.id} error={failure} />
           {step !== undefined && (
             <Button variant="ghost" icon="chevRight" onClick={() => onOpenStep(step.id, NodeTab.Process)}>
@@ -99,7 +104,12 @@ function LastTry({ taskId, nodeId }: { taskId: string; nodeId: string }) {
   if (node.isError) return <ErrorState error={node.error} onRetry={() => void node.refetch()} />;
   if (node.data === undefined) return null;
   const last = lastFailure(node.data);
-  return last === null ? null : <LastFailureView taskId={taskId} last={last} />;
+  const run = node.data.result?.performanceRun;
+  return run !== undefined ? (
+    <PerformanceBehavior title={node.data.title} run={run} />
+  ) : last === null ? null : (
+    <LastFailureView taskId={taskId} last={last} />
+  );
 }
 
 function LastFailureView({ taskId, last }: { taskId: string; last: LastFailure }) {
@@ -132,6 +142,12 @@ function LastFailureView({ taskId, last }: { taskId: string; last: LastFailure }
           <span>{C.lastPage}</span>
           <PageCheckResultView taskId={taskId} check={last.check} />
         </div>
+      );
+    case 'scope':
+      return (
+        <pre className={styles.output} data-testid="last-failure">
+          {last.paths.join('\n')}
+        </pre>
       );
     case 'review':
       return (

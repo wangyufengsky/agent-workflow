@@ -4,6 +4,7 @@ import { Readable } from 'node:stream';
 import { createFunctionalTestTemplate, PromptName, renderTemplate } from '@aw/builtin';
 import {
   ACTIVE_ATTEMPT_STATUSES,
+  AcceptanceCheckKind,
   AppError,
   AttachmentOwnerKind,
   type AttemptDTO,
@@ -22,7 +23,10 @@ import {
   isFrontendWorkflow,
   lockedChanges,
   NodeStatus,
+  PERF_BASELINE_NODE_KEY,
   PERF_DIAGNOSE_WORKFLOW_KEY,
+  PERF_OPTIMIZE_WORKFLOW_KEY,
+  type PerformanceOptimization,
   PLAN_PROBLEM_HINT,
   type PlanDTO,
   type PlanGraph,
@@ -187,6 +191,22 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
           },
         ],
       });
+    }
+    if (task.performanceOptimization !== null) {
+      const paths = task.performanceOptimization.paths;
+      template = {
+        nodes: template.nodes.map((node) =>
+          node.key === PERF_BASELINE_NODE_KEY
+            ? node
+            : {
+                ...node,
+                acceptance: {
+                  checks: [{ kind: AcceptanceCheckKind.DiffScope, paths }, ...(node.acceptance?.checks ?? [])],
+                  manual: node.acceptance?.manual === true,
+                },
+              },
+        ),
+      };
     }
     const confirmFirst = task.checkpoints.confirm_plan;
     unit.transact(() => {
@@ -411,7 +431,8 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
 
     /** Inserts a draft task whose project, workflow and base branch `checkCreate` accepted; returns its id. */
     insertDraft(
-      input: Omit<CreateTaskRequest, 'start'> & {
+      input: Omit<CreateTaskRequest, 'start' | 'performanceOptimization'> & {
+        performanceOptimization?: PerformanceOptimization;
         baseBranch: string;
         browserCase?: BrowserCase;
         testStartCommit?: string;
@@ -429,6 +450,8 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
           );
         }
       }
+      if ((workflow.key === PERF_OPTIMIZE_WORKFLOW_KEY) !== (input.performanceOptimization !== undefined))
+        throw new AppError(ErrorCode.ValidationFailed, 'Performance optimization requires an explicit task scope');
       if ((workflow.key === BROWSER_TEST_WORKFLOW_KEY) !== (input.browserTest !== undefined)) {
         throw new AppError(ErrorCode.ValidationFailed, 'The browser test needs an explicit target and write scope');
       }
@@ -465,6 +488,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
             requirement: input.requirement,
             browserTest: input.browserTest ?? null,
             functionalTest: input.functionalTest ?? null,
+            performanceOptimization: input.performanceOptimization ?? null,
             testStartCommit: input.testStartCommit ?? null,
             browserCase: input.browserCase ?? null,
             skills: deps.skills.forWorkflow(input.projectId, workflow.key),
@@ -613,6 +637,8 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       if (task.functionalTest !== null) {
         throw new AppError(ErrorCode.NodeNotEditable, 'The functional testing plan has fixed test phases');
       }
+      if (task.performanceOptimization !== null)
+        throw new AppError(ErrorCode.NodeNotEditable, 'The performance optimization plan has fixed phases');
       if (task.status !== TaskStatus.PlanReview && task.status !== TaskStatus.Paused) {
         throw new AppError(ErrorCode.StateTransitionInvalid, `The plan of task ${task.key} cannot be edited now`, {
           entity: 'task',
@@ -735,7 +761,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     retry(
       taskId: string,
       {
-        recheck = (node) => nodes.unrunnableCheck(node) !== null,
+        recheck = (node) => nodes.unrunnableCheck(node) !== null || nodes.failedDiffScope(node) !== null,
         feedback,
       }: { recheck?: (node: Node) => boolean; feedback?: string | undefined } = {},
     ): void {

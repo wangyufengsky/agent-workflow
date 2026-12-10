@@ -21,6 +21,8 @@ import {
   type functionalTestRunInputSchema,
   functionalTestTools,
   isFunctionalTestNode,
+  type PerformanceOptimization,
+  type PerformanceRun,
   PreviewState,
   ServerEventType,
   type TaskDetailDTO,
@@ -122,6 +124,7 @@ export function createFunctionalTests({
       throw new AppError(ErrorCode.McpToolNotAllowed, 'This functional tool is not available in the current step');
     return { ...context(attempt.taskId), taskId: attempt.taskId };
   }
+  type RunContext = ReturnType<typeof resolve>;
   const runOf = (snapshot: FunctionalTestSnapshot, id: string) =>
     find(
       snapshot.runs.find((run) => run.id === id),
@@ -312,11 +315,10 @@ export function createFunctionalTests({
     attempt: AttemptDTO,
     { checks, launch: requestedLaunch }: FunctionalTestPrepare,
     request: AbortSignal | undefined,
+    fixed?: RunContext,
   ): Promise<FunctionalTestRun> {
-    const { taskId, scope, record } = resolve(attempt, [
-      FUNCTIONAL_TEST_NODE.Environment,
-      FUNCTIONAL_TEST_NODE.Execute,
-    ]);
+    const { taskId, scope, record } =
+      fixed ?? resolve(attempt, [FUNCTIONAL_TEST_NODE.Environment, FUNCTIONAL_TEST_NODE.Execute]);
     const local = scope.target.startsWith('/');
     if (!local && requestedLaunch !== undefined)
       throw new AppError(ErrorCode.ValidationFailed, 'A launch configuration is only allowed for a local test');
@@ -324,11 +326,11 @@ export function createFunctionalTests({
       throw new AppError(ErrorCode.ValidationFailed, 'Readiness check keys must be unique');
     return perform(taskId, attempt, request, async (signal) => {
       const snapshot = repo.get(taskId);
-      const previous = snapshot.runs.at(-1);
+      const previous = fixed === undefined ? snapshot.runs.at(-1) : undefined;
       const hasEvidence = snapshot.executions.length > 0 || snapshot.reports.length > 0;
       const previousLaunch = previous?.environment.launch;
       const inheritedLaunch =
-        local && (previousLaunch === undefined || requestedLaunch !== undefined)
+        fixed === undefined && local && (previousLaunch === undefined || requestedLaunch !== undefined)
           ? inheritedLaunchFor(taskId)
           : undefined;
       const compound = scope.compoundLaunch?.plan;
@@ -348,7 +350,7 @@ export function createFunctionalTests({
       )
         throw new AppError(ErrorCode.ValidationFailed, 'Use the module launch configuration selected for this task');
       const launch = compound ? undefined : (requestedLaunch ?? previousLaunch ?? inheritedLaunch ?? pinned);
-      const inherited = inheritedChecksFor(taskId, snapshot);
+      const inherited = fixed === undefined ? inheritedChecksFor(taskId, snapshot) : [];
       const previousChecks = previous?.environment.checks ?? [];
       const definitions = new Map<string, FunctionalTestProbe>(previousChecks.map((check) => [check.key, check]));
       for (const check of checks ?? []) definitions.set(check.key, check);
@@ -644,8 +646,9 @@ export function createFunctionalTests({
     attempt: AttemptDTO,
     input: z.output<typeof functionalTestRunInputSchema>,
     request?: AbortSignal,
+    fixed?: RunContext & { definition: FunctionalTestCase },
   ): Promise<FunctionalTestExecution> {
-    const { taskId, record, scope } = resolve(attempt, [FUNCTIONAL_TEST_NODE.Execute]);
+    const { taskId, record, scope } = fixed ?? resolve(attempt, [FUNCTIONAL_TEST_NODE.Execute]);
     const initial = repo.get(taskId);
     const existing = initial.executions.find(({ id }) => id === input.executionId);
     if (existing !== undefined) {
@@ -664,8 +667,11 @@ export function createFunctionalTests({
       );
     return perform(taskId, attempt, request, async (signal) => {
       const run = runOf(initial, input.runId);
-      const definition = caseOf(initial, input.caseId, input.version);
-      if (latestCases(initial).some(({ id, version }) => id === input.caseId && version !== input.version))
+      const definition = fixed?.definition ?? caseOf(initial, input.caseId, input.version);
+      if (
+        fixed === undefined &&
+        latestCases(initial).some(({ id, version }) => id === input.caseId && version !== input.version)
+      )
         throw new AppError(ErrorCode.ValidationFailed, 'Read the latest case version before execution');
       if (initial.reports.some(({ runId }) => runId === input.runId))
         throw new AppError(ErrorCode.StateTransitionInvalid, 'The run has already published a report');
@@ -786,6 +792,80 @@ export function createFunctionalTests({
 
   const revisions = functionalTestRevisions({ repo, resolve, context });
   return {
+    resolveOptimizationCases(
+      projectId: string,
+      selections: PerformanceOptimization['cases'],
+    ): PerformanceOptimization['behavior'] {
+      const groups = new Map<string, PerformanceOptimization['behavior'][number]>();
+      for (const { taskId, executionId } of selections) {
+        const { record, scope } = context(taskId);
+        if (record.project.id !== projectId)
+          throw new AppError(ErrorCode.ValidationFailed, 'Select behavior cases from this project');
+        const snapshot = repo.get(taskId);
+        const execution = find(
+          snapshot.executions.find(({ id, finishedAt }) => id === executionId && finishedAt !== null),
+          'Saved behavior case execution not found',
+        );
+        const run = runOf(snapshot, execution.runId);
+        const definition = caseOf(snapshot, execution.caseId, execution.version);
+        const key = `${taskId}:${run.id}`;
+        const group = groups.get(key) ?? {
+          scope,
+          definitions: [],
+          prepare: {
+            checks: run.environment.checks.map(({ key, path, expectedStatus, serviceId }) => ({
+              key,
+              path,
+              expectedStatus,
+              ...(serviceId === undefined ? {} : { serviceId }),
+            })),
+            ...(run.environment.launch === undefined || scope.moduleLaunch !== undefined
+              ? {}
+              : { launch: run.environment.launch }),
+          },
+        };
+        if (!group.definitions.some(({ id, version }) => id === definition.id && version === definition.version))
+          group.definitions.push(definition);
+        groups.set(key, group);
+      }
+      return [...groups.values()];
+    },
+    async runOptimizationCases(
+      attempt: AttemptDTO,
+      commit: string,
+      behavior: PerformanceOptimization['behavior'],
+      signal: AbortSignal,
+    ): Promise<PerformanceRun['cases']> {
+      const taskId = find(attempt.taskId ?? undefined, 'Optimization task is unavailable');
+      const detail = task(taskId);
+      const record = { ...detail, git: { ...detail.git, baseCommit: commit } };
+      const outcomes: PerformanceRun['cases'] = [];
+      for (const group of behavior) {
+        const fixed = { taskId, record, scope: group.scope };
+        try {
+          signal.throwIfAborted();
+          const run = await prepare(attempt, group.prepare, signal, fixed);
+          for (const definition of group.definitions) {
+            signal.throwIfAborted();
+            const { id, caseId, version, status } = await execute(
+              attempt,
+              {
+                runId: run.id,
+                caseId: definition.id,
+                version: definition.version,
+                executionId: randomUUID(),
+              },
+              signal,
+              { ...fixed, definition },
+            );
+            outcomes.push({ id, caseId, version, title: definition.title, status });
+          }
+        } finally {
+          await release(taskId);
+        }
+      }
+      return outcomes;
+    },
     phase,
     async ideConfigurations(attempt: AttemptDTO) {
       const { record, scope } = resolve(attempt, [FUNCTIONAL_TEST_NODE.Environment]);

@@ -45,12 +45,14 @@ import { deliverySchema, taskPullRequestSchema } from './delivery.ts';
 import { designImpactLookupSchema } from './designs.ts';
 import { frontendRoundSchema } from './frontend.ts';
 import {
+  functionalTestCaseSchema,
   functionalTestLaunchSchema,
+  functionalTestPrepareSchema,
   functionalTestServiceIdSchema,
   functionalTestServicePlanSchema,
 } from './functional-testing.ts';
 import { inboxItemSchema } from './inbox.ts';
-import { performanceDiagnosisSchema } from './performance.ts';
+import { performanceDiagnosisSchema, performanceOptimizationInputSchema, performanceRunSchema } from './performance.ts';
 import { projectModuleCompoundSelectionSchema } from './project-modules.ts';
 import { requirementItemsInputSchema } from './requirements.ts';
 import { skillRefSchema } from './skills.ts';
@@ -107,7 +109,21 @@ export const functionalTestScopeSchema = browserTestScopeSchema.extend({
 });
 export type FunctionalTestScope = z.infer<typeof functionalTestScopeSchema>;
 
+export const performanceOptimizationSchema = performanceOptimizationInputSchema.extend({
+  behavior: z.array(
+    z.object({
+      scope: functionalTestScopeSchema,
+      definitions: z.array(functionalTestCaseSchema),
+      prepare: functionalTestPrepareSchema,
+    }),
+  ),
+  perfCommand: z.string(),
+  checkCommand: z.string().nullable(),
+});
+export type PerformanceOptimization = z.infer<typeof performanceOptimizationSchema>;
+
 export const createTaskRequestSchema = z.object({
+  performanceOptimization: performanceOptimizationInputSchema.optional(),
   permissionMode: permissionModeSchema.optional(),
   projectId: z.string(),
   /** A specific workflow version. */
@@ -137,6 +153,7 @@ export type CreateTaskRequest = z.infer<typeof createTaskRequestSchema>;
 
 /** A node's latest `submit_result` input as stored (10 §nodes `result`). */
 export const nodeResultSchema = submitResultInputSchema.extend({
+  performanceRun: performanceRunSchema.optional(),
   browserCaseReport: browserCaseReportSchema.optional(),
   reviewReport: taskCodeReviewReportSchema.optional(),
   comparisonSelection: z.array(z.int().positive()).optional(),
@@ -153,6 +170,14 @@ const autoSelectionSchema = z.object({
 
 /** One acceptance check of a node's latest verification (10 §nodes `check_results`). */
 export const checkResultSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal(AcceptanceCheckKind.DiffScope),
+    passed: z.boolean(),
+    outside: z.array(z.string()),
+    output: z.string(),
+    unrunnable: z.null(),
+    skipped: z.literal(false),
+  }),
   z.object({
     kind: z.literal(AcceptanceCheckKind.Command),
     command: z.string(),
@@ -261,6 +286,7 @@ export type SaveDraftPlanRequest = z.infer<typeof saveDraftPlanRequestSchema>;
 /** Result card data, written when the task reaches review (M3-10). */
 export const taskResultSchema = z.object({
   performanceDiagnosis: performanceDiagnosisSchema.optional(),
+  performanceOptimization: z.object({ baseline: performanceRunSchema, candidate: performanceRunSchema }).optional(),
   browserCaseReport: browserCaseReportSchema.optional(),
   /** The current frontend result is an iteration until the final verification step passes. */
   frontendVerified: z.boolean().optional(),
@@ -323,6 +349,7 @@ export const testLinkSchema = z.object({
   executionIds: z.array(z.string()),
 });
 export const taskDetailSchema = taskSummarySchema.extend({
+  performanceOptimization: performanceOptimizationInputSchema.optional(),
   permissionMode: permissionModeSchema.optional(),
   testLinks: z.array(testLinkSchema).optional(),
   browserCase: browserCaseSchema.optional(),

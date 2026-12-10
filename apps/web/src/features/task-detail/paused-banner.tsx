@@ -22,7 +22,7 @@ export function PausedBanner({ task, pro, onAdjust }: { task: TaskDetailDTO; pro
         )}
         {confirm.isError && <ErrorState error={confirm.error} />}
       </div>
-      {pro && task.functionalTest === undefined && (
+      {pro && task.functionalTest === undefined && task.performanceOptimization === undefined && (
         <div className="actions">
           {draft !== null && (
             <Button

@@ -14,6 +14,7 @@ type PageCheck = Extract<CheckResult, { kind: typeof AcceptanceCheckKind.Browser
 /** Why a failed step's last attempt did not get it done (D118). */
 export type LastFailure =
   | { kind: 'command'; check: CommandCheck }
+  | { kind: 'scope'; paths: string[] }
   | { kind: 'review'; check: ReviewCheck }
   | { kind: 'page'; check: PageCheck }
   | { kind: 'attempt'; aborted: boolean; error: ErrorInfo | null };
@@ -35,6 +36,8 @@ export function lastFailure(node: NodeDetailDTO): LastFailure | null {
       return { kind: 'command', check };
     case AcceptanceCheckKind.Browser:
       return { kind: 'page', check };
+    case AcceptanceCheckKind.DiffScope:
+      return { kind: 'scope', paths: check.outside };
     case AcceptanceCheckKind.AiReview:
       return { kind: 'review', check };
   }

@@ -21,7 +21,7 @@ import { Tabs } from '../../components/tabs.tsx';
 import { ATTEMPT_KIND_LABEL, STREAM_COPY } from '../../copy/attempts.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { DIFF_COPY } from '../../copy/diff.ts';
-import { NODE_COPY as C, TASK_COPY } from '../../copy/tasks.ts';
+import { NODE_COPY as C, PERFORMANCE_COPY, TASK_COPY } from '../../copy/tasks.ts';
 import { PageCheckResultView } from '../preview/page-check-result.tsx';
 import { ConversationStream } from '../stream/conversation-stream.tsx';
 import { AutoAcceptanceEvidence, autoAcceptanceLabel } from '../tasks/auto-acceptance-evidence.tsx';
@@ -52,6 +52,8 @@ function checkKey(check: CheckResult): string {
       return check.command;
     case AcceptanceCheckKind.Browser:
       return check.pages.map((p) => `${p.path}@${p.viewport}`).join(',');
+    case AcceptanceCheckKind.DiffScope:
+      return check.outside.join(',');
     case AcceptanceCheckKind.AiReview:
       return check.attemptId;
   }
@@ -63,7 +65,9 @@ export function Check({ taskId, check }: { taskId: string; check: CheckResult })
       ? (autoAcceptanceLabel(check) ?? C.commandCheck(check.command))
       : check.kind === AcceptanceCheckKind.Browser
         ? C.pageCheck
-        : C.reviewCheck;
+        : check.kind === AcceptanceCheckKind.DiffScope
+          ? PERFORMANCE_COPY.scopeCheck
+          : C.reviewCheck;
   const badge = checkBadge(check);
   return (
     <details>
@@ -81,7 +85,7 @@ export function Check({ taskId, check }: { taskId: string; check: CheckResult })
         <PageCheckResultView taskId={taskId} check={check} />
       ) : (
         <>
-          <AutoAcceptanceEvidence check={check} />
+          {check.kind === AcceptanceCheckKind.Command && <AutoAcceptanceEvidence check={check} />}
           {check.output !== '' ? (
             <pre className={styles.output}>{check.output}</pre>
           ) : (

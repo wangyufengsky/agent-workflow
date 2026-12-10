@@ -10,6 +10,8 @@ import {
   functionalTestScopeSchema,
   InitiativeTemplateKind,
   PERF_DIAGNOSE_WORKFLOW_KEY,
+  PERF_OPTIMIZE_WORKFLOW_KEY,
+  type PerformanceOptimizationInput,
   PermissionMode,
   type ProjectDTO,
   SYSTEM_COMPARE_WORKFLOW_KEY,
@@ -59,6 +61,7 @@ import { workflowsQuery } from '../tasks/tasks.queries.ts';
 import { FunctionalTestSource, useFunctionalTestSource } from './functional-test-source.tsx';
 import styles from './home.module.css';
 import { MoreOptionsFields } from './more-options.tsx';
+import { PerformanceOptimizationFields } from './performance-optimization-fields.tsx';
 import { useStartTask } from './use-start-task.ts';
 import { workflowIcon } from './workflow-icon.ts';
 import { WorkflowPicker } from './workflow-picker.tsx';
@@ -147,6 +150,8 @@ export function HomeComposer({
   const [oldProjectId, setOldProjectId] = useState('');
   const oldProject = projects.find((p) => p.id !== projectId && p.id === oldProjectId);
   const performanceDiagnosis = workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY;
+  const optimizing = workflowKey === PERF_OPTIMIZE_WORKFLOW_KEY;
+  const [optimization, setOptimization] = useState<PerformanceOptimizationInput>();
   const attachmentIds = [...new Set([...(material === undefined ? [] : [material.id]), ...prefillIds, ...files.ids])];
   const hasPerformanceCommand = project !== undefined && project.perfCommand !== null;
   const performanceInputMissing = performanceDiagnosis && attachmentIds.length === 0 && !hasPerformanceCommand;
@@ -241,6 +246,14 @@ export function HomeComposer({
     requirement: text,
     attachmentIds,
     performanceInputMissing,
+    performanceOptimization: optimizing ? optimization : undefined,
+    optimizationBlocked: optimizing
+      ? !hasPerformanceCommand
+        ? PERFORMANCE_COPY.missingCommand
+        : optimization === undefined
+          ? PERFORMANCE_COPY.missingScope
+          : undefined
+      : undefined,
     attachmentsBlocked:
       files.blocked ||
       prefillAttachments.length !== prefillIds.length ||
@@ -257,6 +270,7 @@ export function HomeComposer({
     onStarted: () => {
       files.clear();
       setChecklist([]);
+      setOptimization(undefined);
       setSelectedCaseIds([]);
       setPrefillIds([]);
       setApprovedFunctionalScope(undefined);
@@ -286,6 +300,7 @@ export function HomeComposer({
   // A base branch belongs to the project it was picked in.
   const changeProject = (id: string) => {
     task.setOptions({ ...task.options, baseBranch: null });
+    setOptimization(undefined);
     setNewRef('');
     if (id === oldProjectId) {
       setOldProjectId('');
@@ -499,6 +514,9 @@ export function HomeComposer({
           onKeyDown={onKeyDown}
           onPaste={pasteFilesInto(files)}
         />
+        {optimizing && (
+          <PerformanceOptimizationFields key={projectId} projectId={projectId} onChange={setOptimization} />
+        )}
         {performanceDiagnosis && !performanceInputMissing && (
           <p className="hint">
             {attachmentIds.length > 0
@@ -694,6 +712,7 @@ export function HomeComposer({
             pickedBreakdown={breakdown}
             opener={flowsOpener}
             onPick={(key) => {
+              if (key !== workflowKey) setOptimization(undefined);
               setWorkflowKey(key);
               setTestApproved(false);
               setApprovedFunctionalScope(undefined);

@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { DIFF_FILE_MAX_BYTES, type DiffFile, DiffFileStatus, type FileDiffDTO } from '@aw/shared';
 import { runGit } from './git.cli.ts';
 
@@ -201,4 +202,10 @@ export async function fileChangedBetween(repo: string, from: string, to: string,
     okExitCodes: [0, 1],
   });
   return exitCode === 1;
+}
+
+export async function pathsOutsideDiffScope(cwd: string, base: string, paths: readonly string[]): Promise<string[]> {
+  const files = await diffWorktree(cwd, base);
+  const changed = new Set(files.flatMap(({ path, oldPath }) => (oldPath === undefined ? [path] : [oldPath, path])));
+  return [...changed].filter((path) => !paths.some((glob) => posix.matchesGlob(path, glob)));
 }

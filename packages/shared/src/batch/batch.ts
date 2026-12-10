@@ -1,6 +1,7 @@
 import { BATCH_TARGET_PLACEHOLDER } from '../constants/app.ts';
 import { BROWSER_TEST_WORKFLOW_KEY } from '../contracts/api/browser-cases.ts';
 import type { DeliveryDTO } from '../contracts/api/delivery.ts';
+import { PERF_OPTIMIZE_WORKFLOW_KEY } from '../contracts/api/performance.ts';
 import { SYSTEM_COMPARE_WORKFLOW_KEY } from '../contracts/api/tasks.ts';
 import { DeliveryStatus } from '../enums/git.ts';
 import { TASK_DISPLAY_GROUPS, type TaskDisplayGroup, TaskStatus } from '../enums/task.ts';
@@ -10,6 +11,7 @@ import { WorkflowPlanning } from '../enums/workflow.ts';
 export const canRunInBatchOrSchedule = (workflow: { key: string; planning: WorkflowPlanning }) =>
   workflow.planning === WorkflowPlanning.Fixed &&
   workflow.key !== BROWSER_TEST_WORKFLOW_KEY &&
+  workflow.key !== PERF_OPTIMIZE_WORKFLOW_KEY &&
   workflow.key !== SYSTEM_COMPARE_WORKFLOW_KEY;
 
 /**

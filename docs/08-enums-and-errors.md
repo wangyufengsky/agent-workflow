@@ -762,3 +762,7 @@ class AppError extends Error {
 - 结论为 `same`、`expected_change`、`suspected_regression` 或 `insufficient_evidence`。预期变更的依据类型为 `clause`（协议条款）或 `approver`（业务确认人）。
 - 证据类型为 `replayed`（两侧实测）、`historical`（历史证据）和 `static`（静态代码）。
 - 错误沿用 `VALIDATION_FAILED`（字段或范围无效）、`STATE_TRANSITION_INVALID`（清单尚未确认或已重新提交）和 `MCP_TOOL_NOT_ALLOWED`（当前节点无权使用此字段）。
+
+## 性能优化（48 §4.2）
+
+`perf_optimize` 包含确定性采集节点 `perf_baseline` 和 `perf_verify`。验收类型 `diff_scope` 按 Git 相对路径 glob 匹配文件，失败时返回 `DIFF_SCOPE_EXCEEDED`（HTTP 422）及 `outside` 路径列表。`PERFORMANCE_VERIFICATION_REQUIRED`（HTTP 409）表示当前候选提交尚未完成验证。压测退出码 0 表示达标，1 表示未达标，其他退出码表示采集中断或失败。前两种都保存指标。行为验证失败会阻止交付。

@@ -66,6 +66,8 @@ export const ErrorCode = {
   NodeNotEditable: 'NODE_NOT_EDITABLE',
   NodeAttemptsExhausted: 'NODE_ATTEMPTS_EXHAUSTED',
   CheckCommandUnrunnable: 'CHECK_COMMAND_UNRUNNABLE',
+  PerformanceVerificationRequired: 'PERFORMANCE_VERIFICATION_REQUIRED',
+  DiffScopeExceeded: 'DIFF_SCOPE_EXCEEDED',
   PerformanceDiagnosisFailed: 'PERFORMANCE_DIAGNOSIS_FAILED',
   // 尝试 / opencode
   AttemptNotFound: 'ATTEMPT_NOT_FOUND',
@@ -247,6 +249,8 @@ export const ERROR_HTTP_STATUS = {
   [ErrorCode.NodeNotEditable]: 409,
   [ErrorCode.NodeAttemptsExhausted]: null,
   [ErrorCode.CheckCommandUnrunnable]: null,
+  [ErrorCode.PerformanceVerificationRequired]: 409,
+  [ErrorCode.DiffScopeExceeded]: 422,
   [ErrorCode.PerformanceDiagnosisFailed]: 422,
   [ErrorCode.AttemptNotFound]: 404,
   [ErrorCode.AttemptContextBudget]: null,

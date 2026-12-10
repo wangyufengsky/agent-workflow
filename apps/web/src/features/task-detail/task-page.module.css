@@ -414,3 +414,33 @@
   color: inherit;
   background: var(--accent-fill);
 }
+
+.performanceScroll {
+  overflow-x: auto;
+}
+
+.performanceTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.performanceTable caption {
+  text-align: left;
+}
+
+.performanceTable th,
+.performanceTable td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.performanceTable td {
+  width: 36%;
+}
+
+.performanceTable ul {
+  padding-inline-start: 16px;
+}

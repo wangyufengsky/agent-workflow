@@ -10,8 +10,10 @@ import {
   type CheckResult,
   type CheckUnrunnableReason,
   ErrorCode,
+  FunctionalTestStatus,
   InboxKind,
   isFunctionalTestNode,
+  isPerformanceRunNode,
   MCP_TOOL_PREFIX,
   McpToolName,
   NodeEvent,
@@ -20,6 +22,7 @@ import {
   NodeStatus,
   nodeMachine,
   type PageCheckUnrunnable,
+  PERF_BASELINE_NODE_KEY,
   PROJECT_CHECK_PLACEHOLDER,
   type ResultNext,
   transition,
@@ -27,7 +30,7 @@ import {
 } from '@aw/shared';
 import type { CommandCheckResult } from '../acceptance/index.ts';
 import type { Attempt } from '../attempts/index.ts';
-import { backendCommitter, hasMergeHead, readConfiguredIdentity, runGit } from '../git/index.ts';
+import { backendCommitter, hasMergeHead, pathsOutsideDiffScope, readConfiguredIdentity, runGit } from '../git/index.ts';
 import { runAutomaticCheck } from './nodes.project-check.ts';
 import type { createNodesRepo, Node, NodeChanges } from './nodes.repo.ts';
 import {
@@ -58,13 +61,16 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
   const { unit, clock, log, attempts, acceptance, inbox, roles, settings, prompts, locks } = deps;
   /** Verifications in progress, by node, so cancelling the task can stop them. */
   const verifications = new Map<string, AbortController>();
+  const performanceRuns = new Map<string, { controller: AbortController; settled: Promise<void> }>();
+  let performanceClosing = false;
+  const isPerformanceNode = (node: Node) => isPerformanceRunNode(node.key) && deps.isPerformanceTask(node.taskId);
   /** Told, inside the transaction that finishes it, when a verify step is done and which commit it verified. */
   const verifiedListeners: Array<(node: Node, commitSha: string) => void> = [];
 
   /** Another attempt while budget remains, otherwise failed (09 §3). */
   function fail(node: Node, event: NodeEvent, feedback: string, changes: NodeChanges = {}): Node {
     const to =
-      deps.isBrowserTestTask?.(node.taskId) === true
+      deps.isBrowserTestTask?.(node.taskId) === true || isPerformanceNode(node)
         ? NodeStatus.Failed
         : nextAfterFailure(node.attemptCount, settings.get('node.maxAttempts'));
     return move(node, event, to, {
@@ -84,7 +90,11 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
    * merged in for a conflict resolution, 13 §4) is concluded by this commit even when it brings no changes.
    */
   async function commit(node: Node, ctx: NodeRunContext): Promise<string | null> {
-    if (ctx.workflowKey === BuiltinWorkflowKey.PerformanceDiagnosis) return null;
+    if (
+      ctx.workflowKey === BuiltinWorkflowKey.PerformanceDiagnosis ||
+      (ctx.performanceOptimization !== undefined && isPerformanceRunNode(node.key))
+    )
+      return null;
     return locks.run(ctx.repoPath, async () => {
       const cwd = ctx.directory;
       const { stdout } = await runGit(['status', '--porcelain'], { cwd });
@@ -139,12 +149,45 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
       const node = get(nodeId);
       if (node.result === null) throw new Error(`Node ${nodeId} is verifying without a result`);
       const results: CheckResult[] = [];
+      const performance = node.result.performanceRun;
+      if (
+        performance !== undefined &&
+        (performance.command?.passed === false ||
+          performance.cases.some(({ status }) => status !== FunctionalTestStatus.Passed))
+      ) {
+        move(node, NodeEvent.ChecksFailed, NodeStatus.Failed, {
+          retryFeedback: 'A performance behavior check did not pass',
+          finishedAt: clock.now(),
+        });
+        return;
+      }
       // Cheap checks first: a page that does not load needs no review (29 §7.2).
-      const checks = [...node.acceptance.checks].sort(
-        (a, b) => CHECK_KIND_ORDER.indexOf(a.kind) - CHECK_KIND_ORDER.indexOf(b.kind),
-      );
+      const declared = node.acceptance.checks;
+      const paths = ctx.performanceOptimization?.paths;
+      const checks = [
+        ...declared,
+        ...(paths === undefined ||
+        node.key === PERF_BASELINE_NODE_KEY ||
+        declared.some((check) => check.kind === AcceptanceCheckKind.DiffScope)
+          ? []
+          : [{ kind: AcceptanceCheckKind.DiffScope, paths } as const]),
+      ].sort((a, b) => CHECK_KIND_ORDER.indexOf(a.kind) - CHECK_KIND_ORDER.indexOf(b.kind));
       for (const check of checks) {
-        if (check.kind === AcceptanceCheckKind.Command) {
+        if (check.kind === AcceptanceCheckKind.DiffScope) {
+          const outside = await pathsOutsideDiffScope(
+            ctx.directory,
+            ctx.baseCommit,
+            ctx.performanceOptimization?.paths ?? check.paths,
+          );
+          results.push({
+            kind: check.kind,
+            passed: outside.length === 0,
+            outside,
+            output: outside.join('\n'),
+            skipped: false,
+            unrunnable: null,
+          });
+        } else if (check.kind === AcceptanceCheckKind.Command) {
           if (check.skipped === true) {
             results.push(skippedResult(check.command));
           } else if (check.autoProject) {
@@ -212,6 +255,15 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
     const node = get(nodeId);
     // Cancelled (or otherwise moved on) while the checks ran.
     if (node.status !== NodeStatus.Verifying) return;
+    const scope = results.find((check) => check.kind === AcceptanceCheckKind.DiffScope && !check.passed);
+    if (scope !== undefined) {
+      move(node, NodeEvent.ChecksFailed, NodeStatus.Failed, {
+        checkResults: results,
+        retryFeedback: feedbackFromChecks(results),
+        finishedAt: clock.now(),
+      });
+      return;
+    }
     if (node.kind === NodeKind.Verify) {
       await finishVerifyStep(nodeId, results, ctx);
       return;
@@ -265,7 +317,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
     // Cancelled with its task, or already moved on.
     if (node.status !== NodeStatus.Running && node.status !== NodeStatus.WaitingInput) return;
     const browserTest = deps.isBrowserTestTask?.(node.taskId) === true;
-    if (attempt.status === AttemptStatus.Interrupted && !browserTest) interrupt(node);
+    if (attempt.status === AttemptStatus.Interrupted && !browserTest && !isPerformanceNode(node)) interrupt(node);
     else if (attempt.error?.code === ErrorCode.AttemptContextBudget) {
       move(node, NodeEvent.AttemptFailed, NodeStatus.Failed, {
         finishedAt: clock.now(),
@@ -313,7 +365,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
     const node = get(attempt.nodeId);
     const { checks, manual } = node.acceptance;
     const target =
-      node.kind === NodeKind.Verify || checks.length > 0
+      ctx.performanceOptimization !== undefined || node.kind === NodeKind.Verify || checks.length > 0
         ? NodeStatus.Verifying
         : manual
           ? NodeStatus.AwaitingAcceptance
@@ -354,15 +406,18 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
     /** Starts the node's execute attempt; the node is running before this returns (the scheduler counts on it). */
     dispatch(nodeId: string, ctx: NodeRunContext): void {
       const node = get(nodeId);
+      const performance = ctx.performanceOptimization !== undefined && isPerformanceRunNode(node.key);
+      if (performance && performanceClosing) return;
       const role = roles.get(node.roleId);
       move(node, NodeEvent.Dispatch, undefined, {
         attemptCount: node.attemptCount + 1,
         startedAt: clock.now(),
         finishedAt: null,
       });
-      if (ctx.browserCase !== undefined) {
-        const test = ctx.browserCase;
-        inBackground(nodeId, () =>
+      const test = ctx.browserCase;
+      if (test !== undefined || performance) {
+        const controller = new AbortController();
+        const run = () =>
           attempts.runLocal(
             {
               taskId: ctx.taskId,
@@ -371,15 +426,29 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
               roleId: role.id,
               directory: ctx.directory,
             },
-            async (attempt, signal) => {
-              const report = await deps.runBrowserCase(attempt, test, signal);
+            async (attempt, attemptSignal) => {
+              const signal = performance ? AbortSignal.any([attemptSignal, controller.signal]) : attemptSignal;
+              const result =
+                test === undefined
+                  ? { summary: node.title, performanceRun: await deps.runOptimization(attempt, ctx, node.key, signal) }
+                  : { summary: test.name, browserCaseReport: await deps.runBrowserCase(attempt, test, signal) };
               signal.throwIfAborted();
-              await submitResult(attempt, { summary: test.name, browserCaseReport: report }, ctx);
+              await submitResult(attempt, result, ctx);
             },
-          ),
-        );
+          );
+        inBackground(nodeId, () => {
+          const pending = run();
+          if (!performance) return pending;
+          const settled = pending.finally(() => performanceRuns.delete(ctx.taskId));
+          performanceRuns.set(ctx.taskId, { controller, settled });
+          return settled;
+        });
         return;
       }
+      const scope =
+        ctx.performanceOptimization === undefined
+          ? ''
+          : `\nAllowed changed paths (Git-relative globs): ${ctx.performanceOptimization.paths.join(', ')}`;
       const submitTool = ctx.browserTest === true ? browserTestSubmitTool(node.kind) : McpToolName.SubmitResult;
       const designContext =
         ctx.workflowKey === BuiltinWorkflowKey.DetailedDesign && node.dependsOn.length === 0
@@ -397,7 +466,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
                 `${MCP_TOOL_PREFIX}${McpToolName.SubmitResult}`,
                 `${MCP_TOOL_PREFIX}${submitTool}`,
               )
-            : node.instructions,
+            : node.instructions + scope,
         submitTool,
         retryFeedback: node.retryFeedback ?? EMPTY_SECTION,
         uncertaintyRule: prompts[ctx.askOnUncertainty ? PromptName.RuleAsk : PromptName.RuleAssume],
@@ -491,6 +560,10 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
     },
 
     failedCommand,
+    failedDiffScope(node: Node) {
+      const check = failedCheck(node);
+      return check?.kind === AcceptanceCheckKind.DiffScope ? check : null;
+    },
 
     /** The check a failed step stopped on because the environment could not run it (D116, 29 §7.4). */
     unrunnableCheck(node: Node): UnrunnableCheck | null {
@@ -499,6 +572,13 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
       return check.kind === AcceptanceCheckKind.Command
         ? { kind: check.kind, command: check.command, ...check.unrunnable }
         : { kind: check.kind, ...check.unrunnable };
+    },
+
+    async stopPerformanceRuns(taskId?: string): Promise<void> {
+      if (taskId === undefined) performanceClosing = true;
+      const active = [...performanceRuns].filter(([id]) => taskId === undefined || id === taskId);
+      for (const [, { controller }] of active) controller.abort();
+      await Promise.all(active.map(([, { settled }]) => settled));
     },
 
     stopVerification(nodeId: string): void {
@@ -515,7 +595,13 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
           .listByNode(node.id)
           .some((a) => a.kind === AttemptKind.Execute && a.status === AttemptStatus.Running);
         if (node.status === NodeStatus.Verifying || !working) {
-          if (node.status !== NodeStatus.Verifying && deps.isBrowserTestTask?.(node.taskId) === true)
+          if (isPerformanceNode(node))
+            fail(
+              node,
+              node.status === NodeStatus.Verifying ? NodeEvent.ChecksFailed : NodeEvent.AttemptFailed,
+              feedbackFromAttempt(AttemptStatus.Interrupted, null),
+            );
+          else if (node.status !== NodeStatus.Verifying && deps.isBrowserTestTask?.(node.taskId) === true)
             fail(node, NodeEvent.AttemptFailed, feedbackFromAttempt(AttemptStatus.Interrupted, null));
           else interrupt(node);
         }

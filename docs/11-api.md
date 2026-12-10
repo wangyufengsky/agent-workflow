@@ -812,3 +812,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 ## 助手来源交接
 
 `POST /assistant/source-handoff` 接受 `{source}`，按来源复用或建立助手会话，返回更新后的会话 DTO。`POST /assistant/source-location` 接受相同的稳定定位，读取当前项目及节点原提问。两者仅用于工作区界面。会话 DTO 的 `sources` 按最近交接排序。五种定位见 [47](47-assistant-source-handoff.md)。
+
+## 性能优化（48 §4.2）
+
+`POST /tasks` 选择 `perf_optimize` 时必须提交 `performanceOptimization: { rounds, paths, cases }`。轮数为正整数，`paths` 为非空 Git 相对路径 glob 列表，`cases` 为可空数组，元素有 `taskId` 和 `executionId`，指向同项目已经执行的功能用例版本。任务详情返回轮数、允许路径和选中的执行，结果附带基线和候选各轮的指标、退出码、归档名及行为结论。
+
+`POST /tasks/:id/reverify-performance` 从范围验收失败或待交付状态重新验证。请求可带 `paths`，平台将其追加到允许列表。范围不符时交付返回失败及 `outside`，候选提交与最近测量不符时也必须重新验证才能交付。

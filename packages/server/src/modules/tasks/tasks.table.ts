@@ -1,4 +1,11 @@
-import type { BrowserCase, BrowserTestScope, FunctionalTestScope, TaskFailedPhase, TaskStatus } from '@aw/shared';
+import type {
+  BrowserCase,
+  BrowserTestScope,
+  FunctionalTestScope,
+  PerformanceOptimization,
+  TaskFailedPhase,
+  TaskStatus,
+} from '@aw/shared';
 import { PermissionMode } from '@aw/shared';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { projectsTable } from '../projects/projects.table.ts';
@@ -25,6 +32,7 @@ export const tasksTable = sqliteTable(
     requirement: text('requirement').notNull(),
     browserTest: text('browser_test', { mode: 'json' }).$type<BrowserTestScope>(),
     functionalTest: text('functional_test', { mode: 'json' }).$type<FunctionalTestScope>(),
+    performanceOptimization: text('performance_optimization', { mode: 'json' }).$type<PerformanceOptimization>(),
     /** Follow-up tasks start at the exact revision selected from the functional test report. */
     testStartCommit: text('test_start_commit'),
     browserCase: text('browser_case', { mode: 'json' }).$type<BrowserCase>(),

@@ -224,6 +224,15 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       ...(browserCaseHandoff === undefined ? {} : { browserCaseHandoff }),
       ...(task.browserTest === null ? {} : { browserTest: task.browserTest }),
       ...(task.functionalTest === null ? {} : { functionalTest: task.functionalTest }),
+      ...(task.performanceOptimization === null
+        ? {}
+        : {
+            performanceOptimization: {
+              paths: task.performanceOptimization.paths,
+              rounds: task.performanceOptimization.rounds,
+              cases: task.performanceOptimization.cases,
+            },
+          }),
       ...(skills.length === 0 ? {} : { skills: skills.map(({ id, name, version }) => ({ id, name, version })) }),
       failedPhase: task.failedPhase,
       failure: task.failure,
@@ -537,10 +546,28 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
 
     async create(input: CreateTaskRequest, onCreated?: (taskId: string) => void): Promise<TaskDetailDTO> {
       const baseBranch = await lifecycle.checkCreate(input);
+      const { performanceOptimization: requested, ...taskInput } = input;
+      const project = deps.projects.getRecord(input.projectId);
+      if (requested !== undefined && project.perfCommand === null)
+        throw new AppError(ErrorCode.ValidationFailed, 'Configure a project performance command');
+      const performanceOptimization =
+        requested !== undefined && project.perfCommand !== null
+          ? {
+              ...requested,
+              perfCommand: project.perfCommand,
+              checkCommand: project.checkCommand,
+              behavior: deps.resolvePerformanceCases(project.id, requested.cases),
+            }
+          : undefined;
       const functionalTest = await resolveFunctionalTestScope(input, baseBranch);
       // 助手归属与任务同时提交，启动前已可跟进；登记失败时不留下无归属的任务。
       const id = deps.unit.transact(() => {
-        const created = lifecycle.insertDraft({ ...input, ...(functionalTest ? { functionalTest } : {}), baseBranch });
+        const created = lifecycle.insertDraft({
+          ...taskInput,
+          ...(functionalTest ? { functionalTest } : {}),
+          ...(performanceOptimization === undefined ? {} : { performanceOptimization }),
+          baseBranch,
+        });
         onCreated?.(created);
         return created;
       });
@@ -585,6 +612,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       const branch = await lifecycle.checkCreate(input);
       await resolveFunctionalTestScope(input, branch);
     },
+    isPerformanceTask: (id: string): boolean => state.get(id).performanceOptimization !== null,
     browserTest: (id: string) => state.get(id).browserTest,
     browserTestSubmit: (attempt: AttemptDTO) => {
       if (attempt.taskId === null || state.get(attempt.taskId).browserTest === null) return undefined;
@@ -596,6 +624,30 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       lifecycle.start(id);
       return detail(id);
     },
+    reverifyPerformance(id: string, paths?: string[]): TaskDetailDTO {
+      const task = state.get(id);
+      const options = task.performanceOptimization;
+      if (
+        options === null ||
+        (task.status !== TaskStatus.Review &&
+          !(
+            task.status === TaskStatus.Failed &&
+            deps.nodes.listByTask(id).some((node) => deps.nodes.failedDiffScope(node) !== null)
+          ))
+      )
+        throw new AppError(ErrorCode.StateTransitionInvalid, 'Performance verification is unavailable in this state');
+      deps.unit.transact(() => {
+        if (paths !== undefined)
+          state.repo.update(id, {
+            updatedAt: deps.clock.now(),
+            performanceOptimization: { ...options, paths: [...new Set([...options.paths, ...paths])] },
+          });
+        if (task.status === TaskStatus.Review) changes.appendPerformanceVerification(task);
+        else lifecycle.retry(id);
+      });
+      return detail(id);
+    },
+
     retry(id: string, feedback?: string): TaskDetailDTO {
       lifecycle.retry(id, { feedback });
       return detail(id);
@@ -712,6 +764,8 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
         comparisonReportStep(workflows.get(task.workflowId)) !== undefined
       )
         throw new AppError(ErrorCode.NodeNotEditable, 'Required comparison steps cannot be skipped');
+      if (task.performanceOptimization !== null)
+        throw new AppError(ErrorCode.NodeNotEditable, 'Performance optimization stages must finish in order');
       nodes.skip(nodeId);
       return nodes.detail(taskId, nodeId);
     },

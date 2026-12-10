@@ -8,7 +8,10 @@ import {
   DESIGN_PROPOSAL_WORKFLOW_KEY,
   FRONTEND_WORKFLOW_KEY,
   FUNCTIONAL_TEST_WORKFLOW_KEY,
+  PERF_BASELINE_NODE_KEY,
   PERF_DIAGNOSE_WORKFLOW_KEY,
+  PERF_OPTIMIZE_WORKFLOW_KEY,
+  PERF_VERIFY_NODE_KEY,
   PROJECT_CHECK_PLACEHOLDER,
   REPOSITORY_DOCUMENT_NODE_KEY,
   REPOSITORY_DOCUMENT_WORKFLOW,
@@ -46,6 +49,7 @@ export const BuiltinWorkflowKey = {
   CodeReview: CODE_REVIEW_WORKFLOW_KEY,
   SystemCompare: SYSTEM_COMPARE_WORKFLOW_KEY,
   PerformanceDiagnosis: PERF_DIAGNOSE_WORKFLOW_KEY,
+  PerformanceOptimization: PERF_OPTIMIZE_WORKFLOW_KEY,
   Refactor: 'refactor',
   VersionReview: VERSION_REVIEW_WORKFLOW_KEY,
   SecurityReview: SECURITY_REVIEW_WORKFLOW_KEY,
@@ -446,6 +450,53 @@ export const BUILTIN_WORKFLOWS: readonly BuiltinWorkflow[] = [
       '诊断性能瓶颈',
       '只读分析用户附带的材料或已采集的压测指标。不得执行压测或修改文件。使用 submit_result 的 performanceDiagnosis 提交候选原因、支持证据、替代解释、需要补采的数据和可选的单项实验。资料不足时说明缺少的证据。',
     ),
+  },
+  {
+    key: BuiltinWorkflowKey.PerformanceOptimization,
+    name: '性能优化',
+    description: '建立性能基线，实施单项实验并验证行为与性能',
+    planning: WorkflowPlanning.Fixed,
+    deliverable: WorkflowDeliverable.CodeChanges,
+    definition: {
+      allowedRoles: [BuiltinRoleKey.Developer, BuiltinRoleKey.Reviewer],
+      template: {
+        nodes: [
+          {
+            key: PERF_BASELINE_NODE_KEY,
+            title: '建立性能基线',
+            roleKey: BuiltinRoleKey.Reviewer,
+            instructions: '采集起始提交的指标，验证行为用例。',
+            dependsOn: [],
+            acceptance: unchecked,
+          },
+          {
+            key: 'perf_implement',
+            title: '实施优化实验',
+            roleKey: BuiltinRoleKey.Developer,
+            instructions: '根据需求实施所选单项实验，保持业务行为，限制在用户授权路径内。',
+            dependsOn: [PERF_BASELINE_NODE_KEY],
+            acceptance: unchecked,
+          },
+          {
+            key: PERF_VERIFY_NODE_KEY,
+            title: '整体验证',
+            roleKey: BuiltinRoleKey.Reviewer,
+            instructions: '在候选提交重新采集同样的轮次并核对行为用例。',
+            dependsOn: ['perf_implement'],
+            acceptance: {
+              checks: [
+                aiReview(
+                  '核对哪些请求可并行，同一个键是否保序；原协议何时认定成功，是否等下游成功才应答；谁负责重试，队满、重启后的行为；吞吐是否按实际完成量计算，压测结束有无积压。',
+                ),
+              ],
+              manual: false,
+            },
+          },
+        ],
+      },
+      checkpoints: noCheckpoints,
+      defaultAcceptance: unchecked,
+    },
   },
   {
     key: BuiltinWorkflowKey.DesignProposal,
