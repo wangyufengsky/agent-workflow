@@ -53,6 +53,14 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### 项目设计、业务比对与性能优化（v1.9.0）
+
+- **用项目设计回答问题。** 在知识问答的资料来源中勾选「项目设计」，可按交易、模块或表名找章节。回答中的设计引用可以跳转到原文，章节更新或删除后仍保留当时的摘录。
+- **逐笔核对新老系统。** 选择并固定两侧提交，确认交易清单后逐笔核对业务规则。报告标出比较范围，区分静态证据和回放结果。项目配置回放命令后，可用选定的功能用例比较两侧输出。
+- **先诊断，再验证优化。** 上传 JFR、线程栈或 GC 日志，也可以运行项目配置的压测命令。报告列出候选瓶颈、证据和建议实验。点「据此优化」后，按指定路径修改，用相同轮数和行为用例比较基线与候选，越界改动或行为失败会阻止交付。
+
+真实内网交易回放与性能数据由团队在自己的环境中验收。参见 [流程与脚本约定](docs/48-project-design-comparison-and-performance.md)。
+
 ### ClickHouse 数据源（v1.8.7）
 
 「数据库 → 添加连接」新增 ClickHouse 类型。填写 HTTP(S) 端口（常见 8123 / 8443），支持连接测试、浏览表和列；查询仅允许单条只读语句并限制行数与时间。运行需要 Java 8 或更新版本及用户准备的 JDBC 0.9.8 依赖。可在「设置 → 数据库」指定 JAR，留空时查找本机 Maven 仓库。参见 [ClickHouse 驱动配置](docs/24-databases.md#clickhouse)。
@@ -270,16 +278,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v1.8.7** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v1.9.0** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-1.8.7-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_1.8.7_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_1.8.7_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-1.8.7-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-1.8.7-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-1.8.7-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-1.9.0-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_1.9.0_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_1.9.0_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-1.9.0-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-1.9.0-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-1.9.0-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
