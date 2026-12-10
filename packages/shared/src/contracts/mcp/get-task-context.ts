@@ -39,6 +39,7 @@ export const getTaskContextOutputSchema = z.object({
     previewPages: z.array(z.string()).nullable(),
   }),
   workspace: z.object({ path: z.string(), branch: z.string(), baseCommit: z.string() }),
+  oldWorkspace: z.object({ path: z.string(), baseCommit: z.string() }).optional(),
   attempt: z.object({ kind: attemptKindSchema, seq: z.number(), retryFeedback: z.string().optional() }),
   askOnUncertainty: z.boolean(),
   plan: z

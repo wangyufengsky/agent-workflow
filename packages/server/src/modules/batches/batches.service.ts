@@ -17,6 +17,7 @@ import {
   type ListBatchesQuery,
   type LocalMergeStrategy,
   renderBatchRequirement,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
   TASK_TITLE_MAX_CHARS,
   type TaskSummaryDTO,
   taskMachine,
@@ -145,6 +146,9 @@ export function createBatchesService({ db, unit, clock, log, settings, workflows
      */
     async create(input: CreateBatchRequest): Promise<BatchDetailDTO> {
       const workflow = workflows.get(input.workflowId);
+      if (workflow.key === SYSTEM_COMPARE_WORKFLOW_KEY) {
+        throw new AppError(ErrorCode.ValidationFailed, 'Choose both comparison projects in the task form');
+      }
       if (workflow.key === BROWSER_TEST_WORKFLOW_KEY)
         throw new AppError(
           ErrorCode.ValidationFailed,

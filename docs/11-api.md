@@ -81,7 +81,7 @@ opencode 检测：设置 `opencode.binaryPath` 非空时只用该路径，否则
 | GET | `/projects/:id/runtime-check` | 最近一次项目运行检查及配置快照；没有记录时为 null |
 | POST | `/projects/:id/runtime-check` | `{ branch, configVersion, runCommand, runPreview }`：核对配置版本后在临时 worktree 异步检查；结果区分仓库、检查命令和预览；命令失败原因区分无法启动、超时、非零退出与执行错误，清理等基础设施错误单独返回诊断 |
 | POST | `/projects/:id/runtime-check/stop` | 中止正在运行的检查，清理进程及临时 worktree |
-| DELETE | `/projects/:id` | 有非终态任务时 409 `PROJECT_HAS_ACTIVE_TASKS` |
+| DELETE | `/projects/:id` | 有非终态任务或仍被用作比对任务的老系统来源时，返回 409 `PROJECT_HAS_ACTIVE_TASKS` |
 | GET | `/projects/:id/agents-md` | `projects.agentsMd`（read，助手可用，40 §6）→ `AgentsMdDTO { branch, file: GitFileDTO \| null, rules, task: TaskSummaryDTO \| null }`：默认分支名；该分支上已提交的根目录 `AGENTS.md`（没有为 null，过大或二进制同 Git 工作台，D203）；按项目检查命令渲染的「在 Agent Workflow 中工作」一节（D204）；本项目最近一个未结束的 `system.agents_md` 任务。默认分支不存在 → 400 `GIT_BASE_BRANCH_NOT_FOUND` |
 | POST | `/projects/:id/agents-md/task` | `projects.startAgentsMdTask`（write，助手可用，确认卡片）：`{ guidance?: string（补充说明，≤ AGENTS_MD_NOTES_MAX_CHARS）, includeRules: boolean, evidenceAttachmentId?: string }` → 201 `TaskDetailDTO`：开出系统流程 `system.agents_md` 的任务（13 §4a），默认分支上没有 `AGENTS.md` 时「生成 AGENTS.md」、有时「补充 AGENTS.md」（D202、D205）；需求按 40 §4 由后端写成；默认分支不存在 → 400 `GIT_BASE_BRANCH_NOT_FOUND`；证据附件必须为本项目的约定快照，且该字段对助手隐藏；所有附件绑定入口均禁止将该快照绑定到其他项目或通用会话 |
 | POST | `/projects/:id/convention-evidence` | `projects.previewConventionEvidence`（write，不暴露助手）：`{ failures: [{ taskId, eventId }], reviews: [{ taskId, commentId }] }` → `{ attachmentId, text, suggestions }`。至少选择一项，每类最多 30 条；后端验证来源任务属于目标项目，按事件 ID 读取失败并实时读取所选审查意见，生成项目归属的临时附件。每条资料最多 8000 字并隐藏常见凭据格式，预览即最终快照；旧事件未记录详情时明确说明。附件未绑定可删除或由孤儿清理机制移除。 |
@@ -157,12 +157,15 @@ type CreateTaskRequest = {
   requirement: string;          // 1..REQUIREMENT_MAX_CHARS
   title?: string;
   baseBranch?: string;          // 默认项目 defaultBranch
+  comparison?: { oldProjectId: string; oldRef?: string }; // 仅用于 system_compare
   checkpoints?: Partial<{ confirm_plan: boolean; accept_each_node: boolean; ask_on_uncertainty: boolean }>;
   start?: boolean;              // 默认 true；false 保存为 draft（专业模式）
 };
 ```
 
 浏览器测试流程（`browser_test`）须携带 `browserTest: { target, writes: [{ method, path }] }`。`target` 是项目预览路径或不带凭据的 HTTP(S) 地址。写入方法为 POST、PUT、PATCH 或 DELETE，按完整路径匹配。任务详情返回同一份创建时冻结的授权。浏览器会话列表的 `attempts[].screenshots` 列出实际保存的截图文件。
+
+比对流程（`system_compare`）须指定不同于新系统的 `comparison.oldProjectId`。新侧使用 `baseBranch`，老侧使用 `oldRef`，两处均接受分支、标签或提交。省略时使用各自项目的默认分支，启动时冻结两侧实际提交。其他流程提交 `comparison` 返回 400 `VALIDATION_FAILED`。
 
 检查点解析：请求值 > 流程 `definition.checkpoints` > 设置 `ai.askOnUncertainty`（仅 ask_on_uncertainty）。解析结果写入 `tasks.checkpoints`，之后不再变。
 
@@ -188,6 +191,7 @@ TaskSummaryDTO：`{ id, key, title, status, displayGroup, project: { id, name },
 type TaskDetailDTO = {
   id: string; key: string; title: string; requirement: string;
   status: TaskStatus; displayGroup: TaskDisplayGroup; failedPhase?: TaskFailedPhase; failure?: ErrorInfo;
+  comparison?: { oldProject: { id: string; name: string }; oldRef: string; oldCommit: string | null };
   project: { id: string; name: string };
   workflow: { id: string; key: string; name: string; version: number; deliverable: WorkflowDeliverable };
   checkpoints: Checkpoints;

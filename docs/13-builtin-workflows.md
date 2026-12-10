@@ -209,6 +209,10 @@ packages/builtin/
 
 > requiredSteps 的 `position`：`first` 要求其他所有节点（传递地）依赖它；`last` 要求它（传递地）依赖所有其他节点。违反时 `PLAN_INVALID` 子码 `REQUIRED_STEP_ORDER`。
 
+### `system_compare` · 新老系统业务比对
+
+固定流程，归属新系统。「交易清单」由评审者只读查看两侧固定提交的源文件，记录交易入口、映射和缺口，将文件与行号写入文本结果。以报告交付。版本与后续阶段见 [48 §3](48-project-design-comparison-and-performance.md#三新老系统业务比对)。
+
 ## 4. 系统生成的节点
 
 | 来源 | key | 标题 | 角色 | 指令模板 | 依赖 |

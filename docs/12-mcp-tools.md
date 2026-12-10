@@ -210,6 +210,8 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
 
 ### 6.1 `get_task_context`
 
+比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
+
 输入：`{}`
 
 输出：
@@ -219,6 +221,7 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
   task: { key: string; title: string; requirement: string; workflow: string; deliverable: 'code_changes' | 'report'; browserTest?: BrowserTestScope };
   project: { name: string; defaultBranch: string; previewPages: string[] | null };  // 页面预览的关键页面，没有预览为 null（v1.3，29 §4）
   workspace: { path: string; branch: string; baseCommit: string };
+  oldWorkspace?: { path: string; baseCommit: string }; // 仅比对任务，分离 HEAD 的老侧快照
   attempt: { kind: AttemptKind; seq: number; retryFeedback?: string };
   askOnUncertainty: boolean;
   plan?: { version: number; summary?: string; nodes: Array<{ key; title; role; status; dependsOn; resultSummary? }> };

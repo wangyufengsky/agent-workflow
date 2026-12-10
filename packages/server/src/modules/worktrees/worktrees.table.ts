@@ -15,6 +15,7 @@ export const worktreesTable = sqliteTable('worktrees', {
     .references(() => tasksTable.id, { onDelete: 'cascade' }),
   path: text('path').notNull().unique(),
   branch: text('branch').notNull(),
+  oldRepoPath: text('old_repo_path'),
   baseCommit: text('base_commit').notNull(),
   status: text('status').$type<WorktreeStatus>().notNull(),
   error: text('error'),

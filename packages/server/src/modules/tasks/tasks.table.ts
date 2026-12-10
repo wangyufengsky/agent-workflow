@@ -38,6 +38,9 @@ export const tasksTable = sqliteTable(
     checkpoints: text('checkpoints').notNull(),
     baseBranch: text('base_branch').notNull(),
     baseCommit: text('base_commit'),
+    oldProjectId: text('old_project_id').references(() => projectsTable.id, { onDelete: 'restrict' }),
+    oldRef: text('old_ref'),
+    oldCommit: text('old_commit'),
     branch: text('branch'),
     /** A merge task's source (27 §3.6): its worktree starts there and the base branch is merged in. */
     mergeSource: text('merge_source'),

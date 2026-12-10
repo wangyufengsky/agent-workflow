@@ -50,6 +50,12 @@ export async function readHead(repo: string): Promise<{ branch: string | undefin
   return { branch: branch.exitCode === 0 ? branch.stdout.trim() : undefined, commit: commit.stdout.trim() };
 }
 
+/** 解析分支、标签或提交。 */
+export async function resolveCommit(repo: string, ref: string): Promise<string> {
+  const { stdout } = await runGit(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], { cwd: repo });
+  return stdout.trim();
+}
+
 /** Whether a local branch exists. */
 export async function branchExists(repo: string, branch: string): Promise<boolean> {
   const { exitCode } = await runGit(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], {

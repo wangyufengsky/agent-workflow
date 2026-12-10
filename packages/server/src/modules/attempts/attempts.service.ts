@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { relative } from 'node:path';
 import type { Prompts } from '@aw/builtin';
 import {
   ACTIVE_ATTEMPT_STATUSES,
@@ -95,6 +96,7 @@ export type StartAttemptInput = {
   agent: SessionAgent;
   /** Session working directory: the task worktree. */
   directory: string;
+  comparisonSnapshot?: string;
   /** Session title, `<taskKey> · <node title>` (12 §4.1). */
   title: string;
   /** `provider/model`; null lets opencode pick its default. */
@@ -322,6 +324,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     const mutable =
       input.taskId !== null &&
       input.agent === RoleBaseAgent.Executor &&
+      input.comparisonSnapshot === undefined &&
       input.functionalTestNode === undefined &&
       input.browserTestSubmit === undefined;
     const baseRules = sessionPermissionRules(input.agent, settings.get('ai.bashPolicy'), {
@@ -334,6 +337,13 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       offline: settings.get('network.offline'),
       allowedBash: input.projectId === null ? [] : projects.allowedBash(input.projectId),
     });
+    if (input.comparisonSnapshot !== undefined) {
+      baseRules.push(
+        { permission: 'external_directory', pattern: `${input.comparisonSnapshot}/*`, action: 'allow' },
+        { permission: 'edit', pattern: `${relative(input.directory, input.comparisonSnapshot)}/*`, action: 'deny' },
+        { permission: 'bash', pattern: '*', action: 'deny' },
+      );
+    }
     let sessionId: string;
     try {
       sessionId = await sessions.bind({

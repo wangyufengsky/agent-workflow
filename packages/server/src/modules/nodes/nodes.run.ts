@@ -403,6 +403,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
         roleId: role.id,
         agent: role.baseAgent,
         directory: ctx.directory,
+        ...(ctx.comparisonSnapshot === undefined ? {} : { comparisonSnapshot: ctx.comparisonSnapshot }),
         title: `${ctx.taskKey} · ${node.title}`,
         model: role.model ?? settings.get('ai.defaultModel'),
         system: role.prompt,

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, realpath } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, realpath, rmdir } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import {
   AppError,
   BRANCH_PREFIX,
@@ -16,7 +16,7 @@ import {
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { Logger } from '../../core/logger.ts';
-import { branchExists, listWorktrees, type RepoLocks, runGit } from '../git/index.ts';
+import { branchExists, listWorktrees, type RepoLocks, resolveCommit, runGit } from '../git/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createWorktreesRepo, type Worktree } from './worktrees.repo.ts';
 
@@ -39,6 +39,7 @@ export type CreateWorktreeInput = {
   baseBranch: string;
   /** Where the branch starts when not at the base branch: a merge task's source (27 §3.6). */
   startPoint?: string;
+  snapshot?: { repoPath: string; commit: string };
 };
 
 /** `aw/<taskKey>-<slug>`; titles without ASCII letters or digits give just `aw/<taskKey>` (08 §4.1). */
@@ -46,6 +47,9 @@ export function branchName(taskKey: string, title: string): string {
   const slug = toSlug(title, BRANCH_SLUG_MAX);
   return `${BRANCH_PREFIX}${taskKey}${slug === '' ? '' : `-${slug}`}`;
 }
+
+export const comparisonSnapshotPath = (worktree: Pick<Worktree, 'path' | 'taskId'>) =>
+  `${worktree.path}-${worktree.taskId}-old`;
 
 const messageOf = (err: AppError) => {
   const stderr = err.details?.stderr;
@@ -71,14 +75,64 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
     return mustFind(worktree.id);
   }
 
+  async function removeCheckout(cwd: string, path: string): Promise<void> {
+    if (existsSync(path)) await runGit(['worktree', 'remove', '--force', path], { cwd });
+    else await runGit(['worktree', 'prune'], { cwd });
+  }
+
+  async function removeSnapshot(worktree: Worktree): Promise<void> {
+    const cwd = worktree.oldRepoPath;
+    if (cwd === null) return;
+    const path = comparisonSnapshotPath(worktree);
+    await locks.run(cwd, async () => {
+      if ((await listWorktrees(cwd)).some((entry) => entry.path === path)) {
+        await runGit(['worktree', 'remove', '--force', path], { cwd });
+      } else if (existsSync(path)) {
+        // 尚未完成 Git 注册的目录只应为空。保留后来写入的任何内容。
+        try {
+          await rmdir(path);
+        } catch (error) {
+          throw new AppError(ErrorCode.GitCommandFailed, 'Could not remove an incomplete comparison directory', {
+            path,
+            cause: String(error),
+          });
+        }
+      }
+    });
+  }
+
+  async function addSnapshot(
+    worktree: Worktree,
+    snapshot: NonNullable<CreateWorktreeInput['snapshot']>,
+  ): Promise<void> {
+    const { repoPath: cwd, commit } = snapshot;
+    const path = comparisonSnapshotPath(worktree);
+    await locks.run(cwd, async () => {
+      if ((await listWorktrees(cwd)).some((entry) => entry.path === path)) {
+        throw new AppError(ErrorCode.WorktreeCreateFailed, 'Comparison directory is already registered', { path });
+      }
+      try {
+        await mkdir(path);
+      } catch (error) {
+        throw new AppError(ErrorCode.WorktreeCreateFailed, 'Could not reserve the comparison directory', {
+          path,
+          cause: String(error),
+        });
+      }
+      // 清理由独占建立的目录授权；同一个提交或预先存在的路径都不证明归属。
+      repo.recordComparisonDirectory(worktree.id, cwd);
+      await runGit(['worktree', 'add', '--detach', path, commit], { cwd });
+    });
+  }
+
   async function remove(worktree: Worktree, options: { repoPath: string; deleteBranch: boolean }): Promise<void> {
     const removing = move(worktree, WorktreeEvent.Remove);
     try {
       for (const listener of beforeRemove) await listener(removing);
+      await removeSnapshot(removing);
       await locks.run(options.repoPath, async () => {
         const cwd = options.repoPath;
-        if (existsSync(removing.path)) await runGit(['worktree', 'remove', '--force', removing.path], { cwd });
-        else await runGit(['worktree', 'prune'], { cwd });
+        await removeCheckout(cwd, removing.path);
         if (options.deleteBranch && (await branchExists(cwd, removing.branch))) {
           await runGit(['branch', '-D', removing.branch], { cwd });
         }
@@ -110,39 +164,61 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
       const root = settings.get('worktree.rootDir') ?? join(dataDir, 'worktrees');
       const parent = join(root, input.projectSlug);
       const branch = branchName(input.taskKey, input.title);
-      return locks.run(input.repoPath, async () => {
-        const cwd = input.repoPath;
-        // Stored with symlinks resolved, as git reports it (`git worktree list`), so the two can be matched.
-        await mkdir(parent, { recursive: true });
-        const path = join(await realpath(parent), input.taskKey);
-        const start = input.startPoint ?? `refs/heads/${input.baseBranch}`;
-        const { stdout } = await runGit(['rev-parse', '--verify', '--end-of-options', `${start}^{commit}`], { cwd });
-        const id = randomUUID();
+      // Stored with symlinks resolved, as git reports it (`git worktree list`), so the two can be matched.
+      await mkdir(parent, { recursive: true });
+      const path = join(await realpath(parent), input.taskKey);
+      // OpenCode 将星号和问号作为通配符，并将反斜杠视为路径分隔符。
+      if (input.snapshot !== undefined && (/[*?]/.test(path) || (sep === '/' && path.includes('\\')))) {
+        throw new AppError(
+          ErrorCode.WorktreeCreateFailed,
+          'The snapshot path needs literal OpenCode permission matching',
+          {
+            path: comparisonSnapshotPath({ path, taskId: input.taskId }),
+          },
+        );
+      }
+      const cwd = input.repoPath;
+      const start = input.startPoint ?? `refs/heads/${input.baseBranch}`;
+      const id = randomUUID();
+      const register = async () => {
+        const commit = await resolveCommit(cwd, start);
         repo.insert({
           id,
           projectId: input.projectId,
           taskId: input.taskId,
           path,
           branch,
-          baseCommit: stdout.trim(),
+          oldRepoPath: null,
+          baseCommit: commit,
           status: WorktreeStatus.Creating,
           error: null,
           createdAt: clock.now(),
           removedAt: null,
         });
-        try {
-          await runGit(['worktree', 'add', '-b', branch, path, stdout.trim()], { cwd });
-        } catch (err) {
-          if (!(err instanceof AppError)) throw err;
-          move(mustFind(id), WorktreeEvent.CreateFailed, { error: messageOf(err) });
-          throw new AppError(ErrorCode.WorktreeCreateFailed, 'git worktree add failed', {
-            path,
-            branch,
-            ...err.details,
-          });
+        return commit;
+      };
+      const addPrimary = (commit: string) => runGit(['worktree', 'add', '-b', branch, path, commit], { cwd });
+      try {
+        if (input.snapshot === undefined) {
+          await locks.run(cwd, async () => addPrimary(await register()));
+        } else {
+          const commit = await locks.run(cwd, register);
+          await addSnapshot(mustFind(id), input.snapshot);
+          await locks.run(cwd, () => addPrimary(commit));
         }
-        return move(mustFind(id), WorktreeEvent.Created);
-      });
+      } catch (err) {
+        if (!(err instanceof AppError)) throw err;
+        const failed = repo.find(id);
+        if (failed === undefined) throw err;
+        move(failed, WorktreeEvent.CreateFailed, { error: messageOf(err) });
+        if (err.code === ErrorCode.WorktreeCreateFailed) throw err;
+        throw new AppError(ErrorCode.WorktreeCreateFailed, 'git worktree add failed', {
+          path,
+          branch,
+          ...err.details,
+        });
+      }
+      return move(mustFind(id), WorktreeEvent.Created);
     },
 
     remove,
@@ -172,19 +248,18 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
     /** 创建失败时记录的只是预定路径和分支。重试保留现场，由 git 自己检查名称占用。 */
     async recoverPreparation(worktree: Worktree, repoPath: string): Promise<Worktree | undefined> {
       if (worktree.status === WorktreeStatus.Ready) return worktree;
-      return locks.run(repoPath, async () => {
-        if (worktree.status === WorktreeStatus.Creating) {
+      if (worktree.status === WorktreeStatus.Creating) {
+        const ready = await locks.run(repoPath, async () => {
           const registered = (await listWorktrees(repoPath)).find((entry) => entry.path === worktree.path);
-          if (
-            registered?.branch === worktree.branch &&
-            !registered.prunable &&
-            registered.commit === worktree.baseCommit
-          )
-            return move(worktree, WorktreeEvent.Created);
-        }
-        repo.delete(worktree.id);
-        return undefined;
-      });
+          return (
+            registered?.branch === worktree.branch && !registered.prunable && registered.commit === worktree.baseCommit
+          );
+        });
+        if (ready) return move(worktree, WorktreeEvent.Created);
+      }
+      await removeSnapshot(worktree);
+      repo.delete(worktree.id);
+      return undefined;
     },
   };
 }

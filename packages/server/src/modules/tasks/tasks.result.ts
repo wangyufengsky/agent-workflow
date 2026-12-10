@@ -37,7 +37,7 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
     const worktree = worktrees.findByTask(taskId);
     if (worktree === undefined) throw new AppError(ErrorCode.NotFound, `Task ${task.key} has no worktree`);
     const head = (await runGit(['rev-parse', 'HEAD'], { cwd: worktree.path })).stdout.trim();
-    const files = await diffCommits(worktree.path, await taskDiffBase(worktree.path, task.baseBranch), head);
+    const files = await diffCommits(worktree.path, await taskDiffBase(worktree, task.baseBranch), head);
     const steps = nodes.listByTask(taskId);
     const done = steps.flatMap((node) =>
       node.status === NodeStatus.Done && node.result !== null ? [{ node, result: node.result }] : [],
