@@ -270,16 +270,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v1.8.7** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v1.9.0** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-1.8.7-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_1.8.7_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_1.8.7_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-1.8.7-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-1.8.7-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-1.8.7-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-1.9.0-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_1.9.0_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_1.9.0_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-1.9.0-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-1.9.0-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-1.9.0-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
