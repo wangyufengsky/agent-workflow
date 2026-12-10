@@ -213,8 +213,13 @@ test('无数据库连接时从迁移和 SQL 生成数据设计，审查追溯表
   const ready = await readDesign(request, id);
   expect(ready.sourceSnapshot).toMatchObject({ commitSha: from, dirty: false });
   expect(ready.diagrams.find(({ title }) => title === graphTitle)?.edges).toMatchObject(dependency.edges);
-  await page.getByRole('searchbox', { name: '搜索设计内容' }).fill(graphTitle);
-  await page.getByRole('button', { name: new RegExp(graphTitle) }).click();
+  await expect(page.getByRole('button', { name: '独立复审', exact: true })).toBeVisible();
+  const catalog = page.getByRole('complementary', { name: '交易目录', exact: true });
+  await expect(catalog).toBeVisible();
+  const search = catalog.getByRole('searchbox', { name: '搜索设计内容', exact: true });
+  if (!(await search.isVisible())) await catalog.getByText('章节目录', { exact: true }).click();
+  await search.fill(graphTitle);
+  await catalog.getByRole('button', { name: new RegExp(graphTitle) }).click();
   const reader = page.getByRole('region', { name: '设计正文' });
   await expect(reader.getByRole('region', { name: graphTitle, exact: true })).toBeVisible();
   await reader.getByText('文本边列表', { exact: true }).click();
