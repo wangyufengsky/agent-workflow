@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer, type Socket } from 'node:net';
 import { join } from 'node:path';
@@ -19,6 +19,7 @@ import {
   McpToolName,
   PERF_OPTIMIZE_WORKFLOW_KEY,
   type PerformanceOptimizationInput,
+  requestChangesOp,
   retryTaskOp,
   reverifyPerformanceOp,
   ServerEventType,
@@ -445,4 +446,62 @@ it('does not expose the task-level diff scope as an editable custom workflow che
       },
     },
   });
+});
+
+it('excludes upstream files from scope during normal conflict resolution against the chosen target', async () => {
+  const { project, repo } = await projectFixture();
+  audit();
+  const reviewed = taskReaches(app, TaskStatus.Review);
+  const id = await start(project.id);
+  await reviewed;
+  const initial = await get(id);
+  const cwd = initial.git.worktreePath;
+  if (cwd === null) throw new Error('Missing checkout');
+
+  const targetBranch = 'release-preview';
+  await runGit(['switch', '-c', targetBranch], { cwd: repo.path });
+  await writeFile(join(repo.path, 'hot.txt'), 'target change');
+  await writeFile(join(repo.path, 'target-only.txt'), 'already on target');
+  await runGit(['add', '-A'], { cwd: repo.path });
+  await runGit(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'Advance target'], {
+    cwd: repo.path,
+  });
+  const deliverToTarget = () => app.call(deliverTaskOp, { id, targetBranch, strategy: 'merge' });
+  const conflict = await deliverToTarget();
+  expect(conflict.status).toBe(200);
+  expect(conflict.body.lastDelivery).toMatchObject({ status: 'conflict', targetBranch });
+
+  app.fake.enqueue(
+    script()
+      .edit('hot.txt', 'candidate resolved')
+      .edit('out-of-scope.txt', 'unexpected')
+      .callTool(McpToolName.SubmitResult, { summary: 'Resolve the merge conflict.' }),
+    { title: '解决合并冲突' },
+  );
+  const failed = taskReaches(app, TaskStatus.Failed);
+  expect((await app.call(requestChangesOp, { id, reason: 'conflict' })).status).toBe(200);
+  await failed;
+  expect((await get(id)).failure).toMatchObject({
+    code: ErrorCode.DiffScopeExceeded,
+    details: { outside: ['out-of-scope.txt'] },
+  });
+  await unlink(join(cwd, 'out-of-scope.txt'));
+  const resolved = taskReaches(app, TaskStatus.Review);
+  expect((await app.call(reverifyPerformanceOp, { id })).status).toBe(200);
+  await resolved;
+  expect((await deliverToTarget()).status).toBe(409);
+
+  audit();
+  const reviewedAgain = taskReaches(app, TaskStatus.Review);
+  expect((await app.call(reverifyPerformanceOp, { id })).status).toBe(200);
+  await reviewedAgain;
+  const result = (await get(id)).result;
+  expect(result?.files.map(({ path }) => path)).toEqual(['hot.txt']);
+  expect(result?.performanceOptimization?.baseline).toEqual(initial.result?.performanceOptimization?.baseline);
+  expect(result?.performanceOptimization?.candidate.commit).not.toBe(
+    initial.result?.performanceOptimization?.candidate.commit,
+  );
+  expect((await deliverToTarget()).status).toBe(200);
+  expect(await readFile(join(repo.path, 'target-only.txt'), 'utf8')).toBe('already on target');
+  expect(await readFile(join(repo.path, 'hot.txt'), 'utf8')).toBe('candidate resolved');
 });

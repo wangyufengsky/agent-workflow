@@ -232,6 +232,9 @@ export function createTaskState(deps: TasksServiceDeps) {
     };
   }
 
+  const performanceTargetBranch = (task: Task): string =>
+    deps.deliveries.latest(task.id)?.targetBranch ?? task.baseBranch;
+
   function runContext(task: Task): NodeRunContext {
     const worktree = worktrees.findByTask(task.id);
     if (worktree?.status !== WorktreeStatus.Ready) {
@@ -246,7 +249,11 @@ export function createTaskState(deps: TasksServiceDeps) {
       taskKey: task.key,
       taskTitle: task.title,
       workflowKey: task.workflowKey,
-      ...(task.performanceOptimization === null ? {} : { performanceOptimization: task.performanceOptimization }),
+      ...(task.performanceOptimization === null
+        ? {}
+        : {
+            performanceOptimization: { ...task.performanceOptimization, targetBranch: performanceTargetBranch(task) },
+          }),
       browserTest: task.browserTest !== null,
       functionalTest: task.functionalTest !== null,
       ...(task.browserCase === null ? {} : { browserCase: task.browserCase }),
@@ -271,6 +278,7 @@ export function createTaskState(deps: TasksServiceDeps) {
     fail,
     attachmentsOf,
     promptRequirement,
+    performanceTargetBranch,
     runContext,
     acceptanceProject,
     verify: createVerifySteps(deps),

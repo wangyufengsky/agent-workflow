@@ -42,7 +42,8 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
     if (worktree === undefined) throw new AppError(ErrorCode.NotFound, `Task ${task.key} has no worktree`);
     if (task.workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY) await assertCleanDiagnosis(worktree.path, worktree.baseCommit);
     const head = (await runGit(['rev-parse', 'HEAD'], { cwd: worktree.path })).stdout.trim();
-    const files = await diffCommits(worktree.path, await taskDiffBase(worktree, task.baseBranch), head);
+    const target = task.performanceOptimization === null ? task.baseBranch : state.performanceTargetBranch(task);
+    const files = await diffCommits(worktree.path, await taskDiffBase(worktree, target), head);
     const steps = nodes.listByTask(taskId);
     const done = steps.flatMap((node) =>
       node.status === NodeStatus.Done && node.result !== null ? [{ node, result: node.result }] : [],

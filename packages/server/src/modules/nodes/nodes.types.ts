@@ -55,7 +55,7 @@ export type NodeRunContext = {
   taskKey: string;
   taskTitle: string;
   workflowKey: string;
-  performanceOptimization?: PerformanceOptimization;
+  performanceOptimization?: PerformanceOptimization & { targetBranch: string };
   browserTest?: boolean;
   functionalTest?: boolean;
   browserCase?: BrowserCase;

@@ -30,7 +30,14 @@ import {
 } from '@aw/shared';
 import type { CommandCheckResult } from '../acceptance/index.ts';
 import type { Attempt } from '../attempts/index.ts';
-import { backendCommitter, hasMergeHead, pathsOutsideDiffScope, readConfiguredIdentity, runGit } from '../git/index.ts';
+import {
+  backendCommitter,
+  hasMergeHead,
+  mergeBase,
+  pathsOutsideDiffScope,
+  readConfiguredIdentity,
+  runGit,
+} from '../git/index.ts';
 import { runAutomaticCheck } from './nodes.project-check.ts';
 import type { createNodesRepo, Node, NodeChanges } from './nodes.repo.ts';
 import {
@@ -167,11 +174,15 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
         ...node.acceptance.checks,
         ...(scope === undefined || node.key === PERF_BASELINE_NODE_KEY
           ? []
-          : [{ kind: AcceptanceCheckKind.DiffScope, paths: scope.paths } as const]),
+          : [{ kind: AcceptanceCheckKind.DiffScope, paths: scope.paths, branch: scope.targetBranch } as const]),
       ].sort((a, b) => CHECK_KIND_ORDER.indexOf(a.kind) - CHECK_KIND_ORDER.indexOf(b.kind));
       for (const check of checks) {
         if (check.kind === AcceptanceCheckKind.DiffScope) {
-          const outside = await pathsOutsideDiffScope(ctx.directory, ctx.baseCommit, check.paths);
+          // Compare against the part of the delivery target already included in this checkout.
+          // A conflict resolution writes the target into the index before it creates the merge commit.
+          const side = (await hasMergeHead(ctx.directory)) ? 'MERGE_HEAD' : 'HEAD';
+          const base = await mergeBase(ctx.directory, `refs/heads/${check.branch}`, side);
+          const outside = await pathsOutsideDiffScope(ctx.directory, base, check.paths);
           results.push({
             kind: check.kind,
             passed: outside.length === 0,
