@@ -44,6 +44,14 @@ export const COMPARISON_COPY = {
   needsOldSystem: '先选择老系统项目',
 } as const;
 
+export const PERFORMANCE_METRICS_COPY = [
+  ['throughput', '吞吐量'],
+  ['p95', 'P95'],
+  ['p99', 'P99'],
+  ['errorRate', '错误率'],
+  ['backlogAfterDrain', '排空后积压'],
+] as const;
+
 export const PERFORMANCE_COPY = {
   attachmentSource: '本次将根据已上传的附件诊断。',
   commandSource: (command: string) => `本次将运行一次压测命令：${command}`,

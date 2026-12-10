@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { FUNCTIONAL_TEST_COPY } from '../../copy/functional-testing.ts';
-import { PERFORMANCE_COPY as C } from '../../copy/tasks.ts';
+import { PERFORMANCE_COPY as C, PERFORMANCE_METRICS_COPY } from '../../copy/tasks.ts';
 import styles from './task-page.module.css';
 
 function Statements({ statements }: { statements: readonly string[] }) {
@@ -68,14 +68,6 @@ export function PerformanceReport({ diagnosis, projectId }: { diagnosis: Perform
   );
 }
 
-const METRICS = [
-  ['throughput', '吞吐量'],
-  ['p95', 'P95'],
-  ['p99', 'P99'],
-  ['errorRate', '错误率'],
-  ['backlogAfterDrain', '排空后积压'],
-] as const;
-
 const number = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 6 });
 function stats(values: number[]) {
   if (values.length === 0) return '—';
@@ -116,7 +108,7 @@ export function PerformanceComparison({
                 </td>
               ))}
             </tr>
-            {METRICS.map(([key, label]) => (
+            {PERFORMANCE_METRICS_COPY.map(([key, label]) => (
               <tr key={key}>
                 <th scope="row">
                   {label}
@@ -142,7 +134,7 @@ export function PerformanceComparison({
                     <td key={archive}>
                       <strong>{exitCode === 0 ? C.thresholdMet : C.thresholdMissed}</strong>
                       <ul>
-                        {METRICS.flatMap(([key, label]) =>
+                        {PERFORMANCE_METRICS_COPY.flatMap(([key, label]) =>
                           metrics[key] === undefined
                             ? []
                             : [
