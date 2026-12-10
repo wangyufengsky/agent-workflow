@@ -114,6 +114,7 @@ export const queryKeys = {
   knowledgeSources: (projectId: string) => ['knowledge', 'sources', projectId],
   knowledgeConversation: (id: string) => ['knowledge', 'conversation', id],
   knowledgePages: (filter: Record<string, string | undefined>) => ['knowledge', 'list', filter],
+  knowledgeCitations: ['knowledge', 'citation'],
   knowledgeCitation: (turnId: string, index: number) => ['knowledge', 'citation', turnId, index],
   /** Every PPT query shares this prefix; `deck.updated` refreshes them all. */
   decks: ['decks'],

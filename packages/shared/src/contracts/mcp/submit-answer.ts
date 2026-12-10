@@ -1,11 +1,17 @@
 import { z } from 'zod';
 import { KNOWLEDGE_ANSWER_MAX_CHARS, KNOWLEDGE_MAX_CITATIONS } from '../../constants/limits.ts';
 import { CitationType } from '../../enums/knowledge.ts';
+import { designCitationExcerptSchema, designCitationInputFields } from '../design/citation.ts';
 
 const line = z.number().int().min(1);
 
 /** One citation as the model gives it (18 §6.1). */
 export const submittedCitationSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal(CitationType.Design),
+    ...designCitationInputFields,
+    excerpt: designCitationExcerptSchema.describe('Exact text from a page returned by read_design_section'),
+  }),
   z.object({
     type: z.literal(CitationType.File),
     path: z.string().min(1).describe('Path relative to the repository root'),

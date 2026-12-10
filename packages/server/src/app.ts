@@ -636,6 +636,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     locks,
   });
   const knowledge = createKnowledgeModule({
+    readDesignSection: (projectId, input) => designs.service.readProjectSection(projectId, input),
     countProjectDesigns: designsRepo.countProjectDesigns,
     projectDesignContext: (projectId) => projectDesignContext(projectId, null),
     db: database.db,

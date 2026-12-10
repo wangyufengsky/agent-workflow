@@ -5,6 +5,8 @@ import {
   getKnowledgeOp,
   MCP_TOOL_PREFIX,
   McpToolName,
+  OPENCODE_AGENT_NAME,
+  readProjectDesignSectionOp,
   ThemeId,
   TranscriptEntryKind,
   transcriptPageSchema,
@@ -496,4 +498,74 @@ test('J31 读取和引用内网网页，选取网页与代码资料创建任务'
   } finally {
     site.close();
   }
+});
+
+test('项目设计引用保留原摘录并打开改写后的章节', async ({ page, request }, info) => {
+  const project = await createProject(request, null);
+  mkdirSync(join(project.repoPath, 'src'));
+  writeFileSync(join(project.repoPath, 'src/refund.ts'), REFUND);
+  git(project.repoPath, 'add', 'src/refund.ts');
+  git(project.repoPath, 'commit', '-m', 'Add refund implementation');
+  const title = '退款清算模块';
+  const excerpt = '退款金额先扣除手续费，再按分取整。';
+  const revised = '退款金额先扣除手续费，再按分取整，最后记录清算流水。';
+  const design = await readyModuleDesign(request, project, { path: 'src/refund.ts', title, summary: excerpt });
+  const savedDesign = await design.read();
+  const [section] = savedDesign.sections;
+  if (section === undefined) throw new Error('Missing design section');
+  const sectionUrl = `${API_BASE}/designs/${design.id}/sections/${section.id}`;
+  const initial = await request.post(`${sectionUrl}/read`, { headers: AUTH, data: { projectId: project.id } });
+  await expect(initial).toBeOK();
+  const { contentVersion } = readProjectDesignSectionOp.output.parse(await initial.json());
+  await queueResearchTurn(request, project, [
+    { type: 'callTool', name: McpToolName.ReadDesignSection, args: { designId: design.id, sectionId: section.id } },
+    answer('退款的金额口径见设计章节 [1]。', [
+      { type: 'design', designId: design.id, sectionId: section.id, contentVersion, excerpt },
+    ]),
+  ]);
+
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto(`/knowledge?projectId=${project.id}`);
+  await page.getByLabel('向项目提问').fill('设计中，退款金额如何确定？');
+  await page.getByLabel('向项目提问').press('Enter');
+  await page.getByRole('button', { name: '引用 1' }).click();
+  const panel = page.getByRole('complementary', { name: '引用原文' });
+  await expect(panel).toContainText(excerpt);
+
+  await expect(
+    await request.post(`${API_BASE}/dev/fake-opencode/scripts`, {
+      headers: AUTH,
+      data: {
+        match: { title: savedDesign.title, agent: OPENCODE_AGENT_NAME.designer },
+        steps: [
+          {
+            type: 'callTool',
+            name: McpToolName.SubmitDesignSection,
+            args: {
+              sectionId: section.id,
+              summary: revised,
+              blocks: [{ type: 'markdown', markdown: revised }],
+              files: [{ relPath: 'src/refund.ts', responsibility: revised, symbols: [] }],
+              diagrams: [],
+            },
+          },
+        ],
+      },
+    }),
+  ).toBeOK();
+  await expect(
+    await request.post(`${sectionUrl}/revise`, { headers: AUTH, data: { instruction: '补充清算流水' } }),
+  ).toBeOK();
+  await expect(panel).toContainText('原文已更新');
+  await expect(panel.getByText(excerpt, { exact: true })).toBeVisible();
+  await expect(panel.getByText(revised, { exact: true })).toHaveCount(0);
+  for (const theme of [ThemeId.Codex, ThemeId.Dracula]) {
+    await patchSettings(request, { 'ui.theme': theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await panel.screenshot({ path: info.outputPath(`design-citation-${theme}.png`), animations: 'disabled' });
+  }
+  await panel.getByRole('link', { name: '打开设计章节' }).click();
+  await expect(page).toHaveURL(new RegExp(`targetId=${section.id}`));
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+  await expect(page.getByText(revised, { exact: true }).first()).toBeVisible();
 });

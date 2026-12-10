@@ -4,6 +4,7 @@ import { TranscriptEntryKind, transcriptSystemEventSchema } from '../../enums/sy
 import { attemptKindSchema, attemptStatusSchema } from '../../enums/task.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
 import { chartSpecSchema } from '../chart.ts';
+import { designReadEvidenceSchema } from '../design/citation.ts';
 import { officeLossSchema } from '../mcp/office-write.ts';
 import { skillRefSchema } from './skills.ts';
 
@@ -70,6 +71,7 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
     kind: z.literal(TranscriptEntryKind.ToolCall),
     data: z.object({ tool: z.string(), callId: z.string(), input: z.record(z.string(), z.unknown()) }),
   }),
+  z.object({ ...entry, kind: z.literal(TranscriptEntryKind.DesignRead), data: designReadEvidenceSchema }),
   z.object({
     ...entry,
     kind: z.literal(TranscriptEntryKind.ToolResult),

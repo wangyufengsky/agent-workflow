@@ -22,7 +22,7 @@ import {
   submitDesignSectionInputSchema,
   submitDesignSectionOutputSchema,
 } from '@aw/shared';
-import type { DesignSubmissions, DesignsService } from '../../designs/index.ts';
+import { DESIGN_PAGE_BOUNDARIES, type DesignSubmissions, type DesignsService } from '../../designs/index.ts';
 import type { KnowledgeService } from '../../knowledge/index.ts';
 import type { TasksService } from '../../tasks/index.ts';
 import { defineMcpTool } from '../mcp.registry.ts';
@@ -79,8 +79,21 @@ export function createDesignSubmissionTools(
           throw new AppError(ErrorCode.ValidationFailed, 'A design session requires a section field');
         }
         const projectId = projectOf(attempt);
-        if (designId !== undefined) return queries.readProjectSection(projectId, { designId, sectionId, offset });
-        throw new AppError(ErrorCode.ValidationFailed, 'A project design ID is required');
+        if (designId === undefined) throw new AppError(ErrorCode.ValidationFailed, 'A project design ID is required');
+        const page = queries.readProjectSection(projectId, { designId, sectionId, offset });
+        if (attempt.kind === AttemptKind.Research && page.generated) {
+          const { title, contentVersion, content } = page;
+          knowledge.recordDesignRead(attempt, {
+            designId,
+            sectionId,
+            offset: offset ?? 0,
+            title,
+            contentVersion,
+            content,
+            ...page[DESIGN_PAGE_BOUNDARIES],
+          });
+        }
+        return page;
       },
     }),
     defineMcpTool({

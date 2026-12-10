@@ -7,6 +7,7 @@ export const CitationProblemCode = {
   LineOutOfRange: 'LINE_OUT_OF_RANGE',
   RangeTooLong: 'RANGE_TOO_LONG',
   SourceNotSelected: 'SOURCE_NOT_SELECTED',
+  DesignExcerptUnread: 'DESIGN_EXCERPT_UNREAD',
   UnknownConnection: 'UNKNOWN_CONNECTION',
   QueryNotReadonly: 'QUERY_NOT_READONLY',
   UnknownMarker: 'UNKNOWN_MARKER',
@@ -23,6 +24,8 @@ export const CITATION_PROBLEM_HINT = {
   [CitationProblemCode.LineOutOfRange]:
     'Use the line numbers the read tool shows; start_line <= end_line <= details.lineCount.',
   [CitationProblemCode.RangeTooLong]: 'Cite only the lines that support the statement.',
+  [CitationProblemCode.DesignExcerptUnread]:
+    'Read this section and version in this conversation, then quote the exact text returned.',
   [CitationProblemCode.SourceNotSelected]: 'Cite only sources this question may use (see details.allowed).',
   [CitationProblemCode.UnknownConnection]: 'Use a connection name returned by db_list_connections.',
   [CitationProblemCode.QueryNotReadonly]:

@@ -46,6 +46,8 @@ export function DraftAnswer({ draft, stopped }: { draft: string; stopped: boolea
 
 export function citationLabel(citation: CitationDTO): string {
   switch (citation.type) {
+    case CitationType.Design:
+      return citation.title;
     case CitationType.File:
       return `${citation.path} · ${C.lines(citation.startLine, citation.endLine)}`;
     case CitationType.Database:

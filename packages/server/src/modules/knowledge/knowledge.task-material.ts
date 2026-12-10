@@ -14,6 +14,8 @@ export function selectedAnswer(answer: string, from: number, to: number, citatio
 
 function citationText(citation: CitationDTO): string {
   switch (citation.type) {
+    case CitationType.Design:
+      return [citation.title, citation.excerpt.slice(0, CITATION_EXCERPT_CHARS)].join('\n');
     case CitationType.File:
       return `${citation.path}:${citation.startLine}-${citation.endLine}\n${citation.excerpt.slice(0, CITATION_EXCERPT_CHARS)}`;
     case CitationType.Web:

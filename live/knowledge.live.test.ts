@@ -8,6 +8,7 @@ import {
   CitationType,
   createDesignOp,
   createProjectOp,
+  DesignCitationState,
   getKnowledgeOp,
   getRuntimeOp,
   InboxKind,
@@ -67,7 +68,7 @@ afterAll(() => t.close());
 
 describe('@live 知识问答', () => {
   it(
-    '项目设计问答从保存的交易和 SQL 章节查出实现细节',
+    '项目设计问答读取并引用保存的交易和 SQL 章节',
     async () => {
       const evidence = '退款使用 REFUND-417；退款台账保存在 refund_ledger_417 表。';
       const { body: design, status } = await t.call(createDesignOp, { projectId });
@@ -97,7 +98,7 @@ describe('@live 知识问答', () => {
       );
       const asked = await t.call(askKnowledgeOp, {
         projectId,
-        question: '请只用已保存的项目设计查找退款。交易码是什么？退款台账写入哪张表？',
+        question: '请只用已保存的项目设计查找退款。交易码是什么？退款台账写入哪张表？请引用读到的设计章节原文。',
         sources: { code: false, docs: false, database: false, web: false, design: true },
       });
       expect(asked.status).toBe(201);
@@ -121,7 +122,14 @@ describe('@live 知识问答', () => {
       await writeFile(
         report,
         JSON.stringify(
-          { model: TEST_MODEL, status: turn.status, error: turn.attempt.error, tools, answer: turn.answer },
+          {
+            model: TEST_MODEL,
+            status: turn.status,
+            error: turn.attempt.error,
+            tools,
+            answer: turn.answer,
+            citations: turn.citations,
+          },
           null,
           2,
         ),
@@ -133,6 +141,15 @@ describe('@live 知识问答', () => {
       expect(turn.status).toBe(KnowledgeTurnStatus.Answered);
       expect(turn.answer).toContain('REFUND-417');
       expect(turn.answer).toContain('refund_ledger_417');
+      const at = turn.citations.findIndex(({ type }) => type === CitationType.Design);
+      expect(at).toBeGreaterThanOrEqual(0);
+      const cited = await t.call(knowledgeCitationOp, { turnId: turn.id, index: at + 1 });
+      expect(cited.status).toBe(200);
+      expect(cited.body).toMatchObject({
+        type: CitationType.Design,
+        designId: design.id,
+        state: DesignCitationState.Current,
+      });
     },
     TURN_TIMEOUT_MS,
   );

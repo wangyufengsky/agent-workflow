@@ -14,6 +14,7 @@ import {
   attemptMachine,
   BASH_PERMISSION,
   type BrowserTestSubmitTool,
+  type DesignReadEvidence,
   ErrorCode,
   type FunctionalTestNode,
   isDesignAttemptKind,
@@ -30,6 +31,7 @@ import {
   SessionAgent,
   type SkillSnapshot,
   TaskEventEntity,
+  TranscriptEntryKind,
   type TranscriptPage,
   TranscriptSystemEvent,
 } from '@aw/shared';
@@ -901,6 +903,16 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       }
       repo.deleteMany(ids);
       for (const attempt of attempts) transcripts.remove(attempt);
+    },
+
+    recordDesignRead(id: string, evidence: DesignReadEvidence): void {
+      record(mustFind(id), [{ kind: TranscriptEntryKind.DesignRead, data: evidence }]);
+    },
+
+    async *designReads(id: string): AsyncGenerator<DesignReadEvidence> {
+      for await (const entry of transcripts.snapshot(mustFind(id))) {
+        if (entry.kind === TranscriptEntryKind.DesignRead) yield entry.data;
+      }
     },
 
     transcript(id: string, afterSeq: number): TranscriptPage {

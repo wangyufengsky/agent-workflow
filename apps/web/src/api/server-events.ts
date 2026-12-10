@@ -110,6 +110,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       return refreshDecks(qc);
     case ServerEventType.DesignUpdated:
       await Promise.all([
+        qc.invalidateQueries({ queryKey: queryKeys.knowledgeCitations }),
         qc.invalidateQueries({ queryKey: queryKeys.designs }),
         qc.invalidateQueries({ queryKey: queryKeys.knowledgeSourceOptions }),
       ]);
