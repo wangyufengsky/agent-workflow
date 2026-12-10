@@ -29,7 +29,7 @@ afterEach(() => t.close());
 const promptsDir = loadConfig({ AW_API_TOKEN: 'x'.repeat(32), AW_DATA_DIR: '/tmp' }).promptsDir;
 
 describe('内置流程与角色', () => {
-  it('首次启动写入 8 个角色与 17 个流程，按内置顺序列出', async () => {
+  it('首次启动写入 8 个角色与 18 个流程，按内置顺序列出', async () => {
     const roles = (await t.call(listRolesOp, {})).body.items;
     expect(roles.map((r) => [r.key, r.kind, r.baseAgent])).toEqual([
       ['planner', 'builtin', 'planner'],
@@ -57,6 +57,7 @@ describe('内置流程与角色', () => {
       ['security_review', 1, 'fixed', 'report'],
       ['cleanup', 1, 'fixed', 'code_changes'],
       ['perf_diagnose', 1, 'fixed', 'report'],
+      ['perf_optimize', 1, 'fixed', 'code_changes'],
       ['design_proposal', 1, 'fixed', 'report'],
       ['detailed_design', 1, 'fixed', 'code_changes'],
       ['breakdown', 1, 'fixed', 'code_changes'],

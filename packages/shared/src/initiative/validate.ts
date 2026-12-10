@@ -1,20 +1,26 @@
 import { INITIATIVE_TEMPLATE_PLACEHOLDER } from '../constants/app.ts';
 import { BROWSER_TEST_WORKFLOW_KEY } from '../contracts/api/browser-cases.ts';
 import type { InitiativeDraft } from '../contracts/api/initiatives.ts';
+import { PERF_OPTIMIZE_WORKFLOW_KEY } from '../contracts/api/performance.ts';
 import { WorkflowDeliverable, WorkflowKind } from '../enums/workflow.ts';
 import { type InitiativeProblem, InitiativeProblemCode } from '../errors/initiative-problems.ts';
 import { findCycles } from '../workflow/validate-plan-graph.ts';
 
-/**
- * The workflows an AI breakdown may use when the user does not choose (34 §5.1): the built-in ones that change the
- * repository — the code workflows, and the design and breakdown documents they commit. Reports are left to the user.
- */
-export const isDefaultInitiativeWorkflow = (workflow: { kind: WorkflowKind; deliverable: WorkflowDeliverable }) =>
-  workflow.kind === WorkflowKind.Builtin && workflow.deliverable === WorkflowDeliverable.CodeChanges;
-
-/** 浏览器测试需要用户逐次指定范围，不能由工作包自动启动。 */
+/** 需要逐次指定运行参数的流程不能由工作包自动启动。 */
 export const canRunInInitiative = (workflow: { key: string; kind: WorkflowKind }) =>
-  workflow.kind !== WorkflowKind.System && workflow.key !== BROWSER_TEST_WORKFLOW_KEY;
+  workflow.kind !== WorkflowKind.System &&
+  workflow.key !== BROWSER_TEST_WORKFLOW_KEY &&
+  workflow.key !== PERF_OPTIMIZE_WORKFLOW_KEY;
+
+/** The built-in workflows that a work package can run and that commit code or documents. */
+export const isDefaultInitiativeWorkflow = (workflow: {
+  key: string;
+  kind: WorkflowKind;
+  deliverable: WorkflowDeliverable;
+}) =>
+  canRunInInitiative(workflow) &&
+  workflow.kind === WorkflowKind.Builtin &&
+  workflow.deliverable === WorkflowDeliverable.CodeChanges;
 
 export type InitiativeDraftRules = {
   /** Whether a workflow key names a workflow a work package may run (not a system one). */
