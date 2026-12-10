@@ -82,6 +82,7 @@ export const TranscriptEntryKind = {
   Reasoning: 'reasoning',
   ToolCall: 'tool_call',
   ToolResult: 'tool_result',
+  DesignRead: 'design_read',
   FileEdit: 'file_edit',
   Permission: 'permission',
   System: 'system',

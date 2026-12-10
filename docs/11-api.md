@@ -464,7 +464,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | PATCH | `/knowledge/conversations/:id/permission-mode` | `knowledge.setPermissionMode` | critical | `{ permissionMode }` → 更新后的 `KnowledgeConversationDTO`；仅界面调用；可以在研究中修改，之后的新权限请求采用新档位，现有待审批项继续等待处理。研究员的只读限制与资料范围继续生效 |
 | POST | `/knowledge/conversations/:id/stop` | `knowledge.stop` | write | 中止研究中的一轮；已结束 409 `STATE_TRANSITION_INVALID` |
 | DELETE | `/knowledge/conversations/:id` | `knowledge.delete` | critical | 204；研究中 409 |
-| GET | `/knowledge/turns/:turnId/citations/:index` | `knowledge.citation` | read | `CitationSourceDTO`（18 §6.3）；404 `KNOWLEDGE_CITATION_NOT_FOUND` / `KNOWLEDGE_SOURCE_UNAVAILABLE` |
+| GET | `/knowledge/turns/:turnId/citations/:index` | `knowledge.citation` | read | `CitationSourceDTO`（18 §6.3）；设计引用返回原摘录与 `current` / `updated` / `deleted`；404 `KNOWLEDGE_CITATION_NOT_FOUND` / `KNOWLEDGE_SOURCE_UNAVAILABLE` |
 | POST | `/knowledge/conversations/:id/task-material` | `knowledge.snapshotTaskMaterial` | write | `{ turnId, from, to, citations }`。原文按 UTF-16 半开区间定位，长度不超过 8000 字符。引用按原编号从 1 开始。读取指定已校验回答，返回 201 `AttachmentDTO`。来源或引用不存在返回 404，有效回答之外的范围返回 400。创建任务时以现有 `attachmentIds` 绑定，同一资料仅可在来源项目绑定。 |
 
 ## 13b. 质量与用量（v1.1）

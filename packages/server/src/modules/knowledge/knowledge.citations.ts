@@ -10,6 +10,7 @@ import {
   citationMarkers,
   classifySource,
   type DbType,
+  type DesignReadEvidence,
   ErrorCode,
   KNOWLEDGE_CITATION_MAX_LINES,
   KNOWLEDGE_EXCERPT_MAX_CHARS,
@@ -49,11 +50,69 @@ const excerptOf = (lines: readonly string[], start: number, end: number) =>
  * what a page the researcher read with the browser said (29 §2.8), null for a page it did not.
  */
 export type CitationScope = {
+  projectId: string;
   repoPath: string;
+  designReads: readonly DesignReadEvidence[];
   sources: KnowledgeSources;
   connections: ReadonlyMap<string, DbType>;
   pageText(url: string): string | null;
 };
+
+function readTextIncludes(text: string, start: DesignReadEvidence, endsInKey: boolean, excerpt: string): boolean {
+  // 页首若在字符串中，跳过未完整读到的转义。末尾截断的字符串只解码完整字符。
+  const json = start.inString ? '"' + text.slice(start.skip) : text;
+  const strings = /"((?:[^"\\]|\\(?:u[\da-f]{4}|["\\/bfnrt]))*)("|$|(?=\\(?:u[\da-f]{0,3})?$))/g;
+  for (const match of json.matchAll(strings)) {
+    const fragment = match[1];
+    const end = match.index + match[0].length;
+    if (
+      fragment === undefined ||
+      json[end] === ':' ||
+      (endsInKey && match[2] !== '"') ||
+      (endsInKey && end === json.length)
+    ) {
+      continue;
+    }
+    const decoded: string = JSON.parse('"' + fragment + '"');
+    if (decoded.includes(excerpt)) return true;
+  }
+  return false;
+}
+
+function citedDesignRead(
+  citation: Extract<SubmittedCitation, { type: typeof CitationType.Design }>,
+  reads: readonly DesignReadEvidence[],
+) {
+  const pages = reads
+    .filter(
+      ({ designId, sectionId, contentVersion }) =>
+        designId === citation.designId &&
+        sectionId === citation.sectionId &&
+        contentVersion === citation.contentVersion,
+    )
+    .toSorted((a, b) => a.offset - b.offset);
+  let start = pages[0];
+  if (start === undefined) return undefined;
+  let text = '';
+  let end = 0;
+  let endsInKey = false;
+  for (const page of pages) {
+    // 只拼接模型实际读过的连续页，不能从缺页两端拼出摘录。
+    if (page.offset > end) {
+      if (readTextIncludes(text, start, endsInKey, citation.excerpt)) return start;
+      start = page;
+      text = page.content;
+    } else {
+      text += page.content.slice(end - page.offset);
+    }
+    const pageEnd = page.offset + page.content.length;
+    if (pageEnd >= end) {
+      end = pageEnd;
+      endsInKey = page.endsInKey;
+    }
+  }
+  return readTextIncludes(text, start, endsInKey, citation.excerpt) ? start : undefined;
+}
 
 async function checkCitation(
   citation: SubmittedCitation,
@@ -64,6 +123,21 @@ async function checkCitation(
   const notSelected = (kind: KnowledgeSourceKind) =>
     report(CitationProblemCode.SourceNotSelected, `${kind} is not a source of this question`, { kind, allowed });
   switch (citation.type) {
+    case CitationType.Design: {
+      if (scope.sources.design !== true) {
+        notSelected(KnowledgeSourceKind.Design);
+        return undefined;
+      }
+      const read = citedDesignRead(citation, scope.designReads);
+      if (read === undefined) {
+        report(
+          CitationProblemCode.DesignExcerptUnread,
+          'Excerpt was not read from this section version in this conversation',
+        );
+        return undefined;
+      }
+      return { ...citation, projectId: scope.projectId, title: read.title };
+    }
     case CitationType.File: {
       if (!scope.sources.code && !scope.sources.docs) {
         notSelected(classifySource(citation.path));

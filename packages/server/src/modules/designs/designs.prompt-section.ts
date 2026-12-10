@@ -46,11 +46,10 @@ export function readDesignSectionPage(
   section: DesignSection,
   { field, offset = 0 }: ReadDesignSectionInput,
 ) {
-  return designTextPage(designSectionField(repo, section, field), offset);
+  return designTextPage(JSON.stringify(designSectionField(repo, section, field)), offset);
 }
 
-export function designTextPage(value: unknown, offset: number) {
-  const json = JSON.stringify(value);
+export function designTextPage(json: string, offset: number) {
   let end = Math.min(json.length, offset + PAGE_CHARS);
   // 保持非 BMP 字符完整，nextOffset 仍以原始 JSON 的 UTF-16 偏移计数。
   const lastUnit = json.charCodeAt(end - 1);

@@ -7,9 +7,10 @@ import {
   LIST_PAGE_DEFAULT,
   LIST_PAGE_MAX,
 } from '../../constants/limits.ts';
-import { CitationType, knowledgeTurnStatusSchema } from '../../enums/knowledge.ts';
+import { CitationType, designCitationStateSchema, knowledgeTurnStatusSchema } from '../../enums/knowledge.ts';
 import { PermissionMode, permissionModeSchema } from '../../enums/system.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
+import { designCitationExcerptSchema, designCitationInputFields } from '../design/citation.ts';
 import { dbQueryOutputSchema } from '../mcp/db-tools.ts';
 import { attemptSummarySchema } from './attempts.ts';
 
@@ -40,8 +41,17 @@ export const modelChoiceSchema = z
   .optional();
 const model = modelChoiceSchema;
 
+const designCitationSchema = z.object({
+  type: z.literal(CitationType.Design),
+  projectId: z.string(),
+  ...designCitationInputFields,
+  title: z.string(),
+  excerpt: designCitationExcerptSchema,
+});
+
 /** A stored citation (18 §6.1): numbered by its position in the turn, from 1. */
 export const citationSchema = z.discriminatedUnion('type', [
+  designCitationSchema,
   z.object({
     type: z.literal(CitationType.File),
     path: z.string(),
@@ -148,6 +158,7 @@ export const followUpKnowledgeRequestSchema = z.object({ id: z.string(), questio
 
 /** The original behind one citation (18 §6.3). */
 export const citationSourceSchema = z.discriminatedUnion('type', [
+  designCitationSchema.extend({ state: designCitationStateSchema }),
   z.object({
     type: z.literal(CitationType.File),
     path: z.string(),

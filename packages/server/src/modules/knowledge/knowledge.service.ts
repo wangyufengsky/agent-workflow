@@ -13,6 +13,8 @@ import {
   type DbDescribeOutput,
   type DbQueryInput,
   type DbQueryOutput,
+  DesignCitationState,
+  type DesignReadEvidence,
   ErrorCode,
   KNOWLEDGE_ANSWER_EXCERPT_CHARS,
   KNOWLEDGE_QUERY_ROWS,
@@ -38,6 +40,7 @@ import type { AttachmentsService } from '../attachments/index.ts';
 import type { AttemptsService } from '../attempts/index.ts';
 import type { BrowserService } from '../browser/index.ts';
 import type { DatabasesService } from '../databases/index.ts';
+import type { DesignsService } from '../designs/index.ts';
 import type { InboxService } from '../inbox/index.ts';
 import { SessionPurpose } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
@@ -59,6 +62,7 @@ export type KnowledgeServiceDeps = {
   prompts: Prompts;
   projectDesignContext: (projectId: string) => string;
   countProjectDesigns: (projectId: string) => number;
+  readDesignSection: DesignsService['readProjectSection'];
   /** What the researcher read with the browser, for its `web` citations' excerpts (29 §2.8). */
   browser: Pick<BrowserService, 'pageText'>;
 };
@@ -281,6 +285,14 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
 
   function isDesignWithoutFiles(sources: KnowledgeSources): boolean {
     return sources.design === true && !sources.code && !sources.docs;
+  }
+
+  async function designReads(conversationId: string): Promise<DesignReadEvidence[]> {
+    const reads: DesignReadEvidence[] = [];
+    for (const { attemptId } of repo.listTurns(conversationId)) {
+      for await (const read of attempts.designReads(attemptId)) reads.push(read);
+    }
+    return reads;
   }
 
   /** Whether the question may use the web: then the researcher may also browse websites (29 §2.8). */
@@ -511,6 +523,20 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
       }
       const { projectId } = mustFind(turn.conversationId);
       switch (citation.type) {
+        case CitationType.Design: {
+          const { designId, sectionId, contentVersion } = citation;
+          try {
+            const latest = deps.readDesignSection(projectId, { designId, sectionId });
+            return {
+              ...citation,
+              state:
+                latest.contentVersion === contentVersion ? DesignCitationState.Current : DesignCitationState.Updated,
+            };
+          } catch (error) {
+            if (!(error instanceof AppError) || error.code !== ErrorCode.NotFound) throw error;
+            return { ...citation, state: DesignCitationState.Deleted };
+          }
+        }
         case CitationType.File:
           return readCitedFile(projects.getRecord(projectId).repoPath, citation);
         case CitationType.Database:
@@ -527,7 +553,11 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     async submitAnswer(attempt: AttemptDTO, input: SubmitAnswerInput): Promise<void> {
       const { turn, conversation } = turnOf(attempt);
       const project = projects.getRecord(conversation.projectId);
+      const hasDesignCitations =
+        conversation.sources.design === true && input.citations.some(({ type }) => type === CitationType.Design);
       const citations = await validateCitations(input, {
+        projectId: project.id,
+        designReads: hasDesignCitations ? await designReads(conversation.id) : [],
         repoPath: project.repoPath,
         sources: conversation.sources,
         connections: new Map(databases.forProject(project.id).map((c) => [c.name, c.type])),
@@ -542,6 +572,9 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     assertProjectFilesAllowed(attempt: AttemptDTO): void {
       if (isDesignWithoutFiles(turnOf(attempt).conversation.sources))
         throw new AppError(ErrorCode.McpToolNotAllowed, 'Code and documentation are not sources of this question');
+    },
+    recordDesignRead(attempt: AttemptDTO, evidence: DesignReadEvidence): void {
+      attempts.recordDesignRead(attempt.id, evidence);
     },
     designProject(attempt: AttemptDTO): string {
       const { conversation } = turnOf(attempt);

@@ -382,8 +382,9 @@ type HandoffOutput = {
 
 ### 6.12 `submit_answer`（v1.1）
 
-只用于 `research` 尝试（知识问答，18 §5–§6）。输入：`{ answer: string; citations: Array<{ type: 'file'; path; start_line; end_line } | { type: 'database'; connection; sql } | { type: 'web'; url; title? }> }`（`answer` 为 Markdown，用 `[n]` 标注引用，n 为 citations 中的位置，从 1 起）。
-行为：后端校验每处引用与每个标注（18 §6.2）：通过 → 写入这一轮的回答与引用（文件引用另存被引用的行）并使尝试 `succeeded`；不通过 → `KNOWLEDGE_CITATION_INVALID`，`details.problems[]` 每项带子码、编号与 hint，什么都不写。
+只用于 `research` 尝试（知识问答，18 §5–§6）。输入：`{ answer: string; citations: Array<{ type: 'file'; path; start_line; end_line } | { type: 'design'; designId; sectionId; contentVersion; excerpt } | { type: 'database'; connection; sql } | { type: 'web'; url; title? }> }`（`answer` 为 Markdown，用 `[n]` 标注引用，n 为 citations 中的位置，从 1 起）。
+行为：后端校验每处引用与每个标注（18 §6.2）：通过 → 写入这一轮的回答与引用（文件和设计引用保存原摘录）并使尝试 `succeeded`；不通过 → `KNOWLEDGE_CITATION_INVALID`，`details.problems[]` 每项带子码、编号与 hint，什么都不写。
+设计引用须启用项目设计来源，且同一问答会话通过 `read_design_section` 读取过所引版本的完整摘录。
 输出：`{ accepted: true }`
 错误：`KNOWLEDGE_CITATION_INVALID`、`VALIDATION_FAILED`、`MCP_RESULT_ALREADY_SUBMITTED`。
 

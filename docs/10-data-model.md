@@ -548,7 +548,7 @@ payload / response：
 | question | TEXT | |
 | attempt_id | TEXT → attempts | 这一轮的 `research` 尝试；状态与模型（`model` 列，D67 ④）由它推导，不另存 |
 | answer | TEXT NULL | `submit_answer` 通过校验后写入 |
-| citations | TEXT(JSON) NULL | `CitationDTO[]` |
+| citations | TEXT(JSON) NULL | `CitationDTO[]`；设计引用包含项目、设计、章节、所读版本、标题与原摘录（18 §6） |
 | created_at / answered_at | INTEGER | |
 
 索引：`(conversation_id, seq)` 唯一、`(attempt_id)`。

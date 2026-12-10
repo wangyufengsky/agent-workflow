@@ -75,6 +75,8 @@ function taskSnapshot(task: TaskDetailDTO): string {
 /** The answered questions of a knowledge conversation, citations written out with the cited lines. */
 function citationLine(c: CitationDTO, i: number): string {
   switch (c.type) {
+    case CitationType.Design:
+      return ['[' + (i + 1) + '] ' + c.title, c.excerpt].join('\n\n');
     case CitationType.File:
       return `[${i + 1}] ${c.path} lines ${c.startLine}–${c.endLine}\n\n\`\`\`\n${c.excerpt}\n\`\`\``;
     case CitationType.Database:

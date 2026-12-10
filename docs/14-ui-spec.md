@@ -21,7 +21,7 @@
 | `/schedules`、`/schedules/new`、`/schedules/:scheduleId`、`/schedules/:scheduleId/edit` | 定时任务（v1.2）：列表、新建（`?projectId=&workflow=<key>` 预选项目与流程）、定时任务页（频率、下次运行、立即运行 / 暂停 / 恢复 / 修改 / 删除、运行记录）、修改，见 [22-scheduled-tasks.md §7](22-scheduled-tasks.md#7-页面) | 全部 | 新增（风格同批量任务） |
 | `/inbox` | 需要你处理 | 全部 | `inbox.html` |
 | `/projects`、`/projects/:projectId` | 项目 | 全部 | `projects.html` |
-| `/knowledge`、`/knowledge/:conversationId`、`/knowledge/history` | 知识问答（v1.1）：首屏（`?projectId=`）、对话（`?turn=&cite=` 打开某一轮的某处引用原文，`?details=true` 简单模式下的专业视图）、对话记录（`?q=&projectId=`） | 全部 | `knowledge.html`、`knowledge-history.html`，见 [18-knowledge.md §2](18-knowledge.md#2-页面与交互) |
+| `/knowledge`、`/knowledge/:conversationId`、`/knowledge/history` | 知识问答（v1.1）：首屏（`?projectId=`）、对话（`?turn=&cite=` 打开某一轮的某处引用原文，`?details=true` 简单模式下的专业视图）、对话记录（`?q=&projectId=`） | 全部 | `knowledge.html`、`knowledge-history.html`，见 [18-knowledge.md §2](18-knowledge.md#2-页面与交互)；设计引用的原摘录、原文状态与跳转见 [18 §6.3](18-knowledge.md#63-读取原文-knowledgecitation) |
 | `/assistant/memories` | 助手记忆（按范围、项目或关键词筛选，查看详情和来源，新增、修改与删除） | 全部 | [15-assistant.md](15-assistant.md#长期记忆) |
 | `/skills` | 我的 Skill（搜索、按来源和使用对象筛选、查看使用范围与正文、编辑自定义 Skill 与绑定） | 全部 | [41-skills.md §12](41-skills.md#12-我的-skill) |
 | `/ppt`、`/ppt/new`、`/ppt/:deckId` | PPT（v1.2）：列表（搜索、项目筛选）、新建（`?projectId=&taskId=&knowledgeConversationId=` 预选资料，「做成 PPT」入口用它）、工作台（`?slide=` 选中的页，`?details=true` 简单模式下的专业视图） | 全部 | `ppt-works.html`、`ppt.html`、`ppt-studio.html`，见 [23-ppt.md §2](23-ppt.md#2-页面与交互) |

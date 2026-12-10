@@ -41,7 +41,7 @@
   | 读取原文 | `read`、bash 的 `cat` `head` `tail` `git show`、`webfetch`、`db_query`：逐个列出文件 / 网址 / 查询 |
   | 组织回答 | 调用 `submit_answer` 之后；被拒绝时显示「引用有误，正在修正」 |
   `report_progress` 的最新一句（尝试的「当前进展」）显示在卡片标题旁。
-- **回答（流式，D67 ②）**：研究员查完资料后先把回答作为普通正文写出，界面边写边显示这份**草稿**；草稿中的引用编号渲染为灰色的「待核对」，不可点击（§5.5）。`submit_answer` 通过引用校验后，以提交的正文替换草稿，编号变为可点击的上标，回答下方列出引用卡（编号、文件路径与行号 / 连接与查询 / 网页标题，点击同样打开原文）。校验失败时草稿保持「待核对」，研究过程卡显示「引用有误，正在修正」，以修正后通过校验的版本为准；未经校验的编号永远不会变成可点击。
+- **回答（流式，D67 ②）**：研究员查完资料后先把回答作为普通正文写出，界面边写边显示这份**草稿**；草稿中的引用编号渲染为灰色的「待核对」，不可点击（§5.5）。`submit_answer` 通过引用校验后，以提交的正文替换草稿，编号变为可点击的上标，回答下方列出引用卡（编号、文件路径与行号 / 设计章节标题 / 连接与查询 / 网页标题，点击同样打开原文）。校验失败时草稿保持「待核对」，研究过程卡显示「引用有误，正在修正」，以修正后通过校验的版本为准；未经校验的编号永远不会变成可点击。
 - **模型（D67 ④）**：输入框角落有一个小的模型选择（简单与专业模式都显示），选项为 opencode 的 provider 列表（与角色页同源），默认 `ai.defaultModel`，未设置时为「默认模型」（opencode 自己的默认）。每一轮可以换模型，续问也可以；这一轮的模型显示在研究员一行与对话记录中。
 - **停止**：研究中输入框右侧的按钮变为「停止」，停止后这一轮显示「已停止」；已写出的草稿保留，标为「已停止，引用未核对」，可以「重新提问」（同一问题作为新一轮）。
 - **失败**（未提交、超时、会话出错、应用重启中断）：显示原因（按错误码的文案）与「重新提问」。
@@ -52,6 +52,7 @@
 
 - 点击引用编号或引用卡，右侧推入原文面板（宽 520，主区域收窄，不遮住回答）；回答中对应编号同步高亮。
 - 文件：路径、行号区间、原文窗口（引用区间前后各 `KNOWLEDGE_SOURCE_CONTEXT_LINES` 行，带行号），被引用的行高亮并滚动到可见；文件在回答之后被改过时显示「这段原文在回答之后有改动，以下为当前内容」。文件已删除或移出项目时显示错误态。
+- 项目设计：显示章节标题和回答时保存的原摘录。内容更新或章节被移除时分别显示「原文已更新」「原文已删除」。现有章节可通过「打开设计章节」跳转。
 - 数据库：连接名、SQL；打开时以只读方式重新执行（`KNOWLEDGE_QUERY_ROWS` 行），显示列与行；连接失败按错误码显示。
 - 网页：标题与网址，「在浏览器中打开」（`openExternal`）。
 - 「上一处 / 下一处」在这一轮的引用之间切换；`Esc` 或关闭按钮收起，焦点回到原编号。
@@ -73,7 +74,7 @@
 
 ### 2.4 据此开始任务
 
-已校验回答提供「据此开始任务」。用户选取原文与引用、修改需求并选择流程，再进入预填的主页任务表单。任务表单展示已保存的资料，可在来源项目内切换流程或移除资料。选择的引用按原编号保留。文件和网页使用回答时已存的摘录，数据库保留连接名及 SQL 作为出处。
+已校验回答提供「据此开始任务」。用户选取原文与引用、修改需求并选择流程，再进入预填的主页任务表单。任务表单展示已保存的资料，可在来源项目内切换流程或移除资料。选择的引用按原编号保留。文件、设计和网页使用回答时已存的摘录，数据库保留连接名及 SQL 作为出处。
 
 资料按已有附件机制绑定。任务页可以查看这份快照并打开来源问答的具体轮次。删除问答后，已经绑定的资料仍可查看。取消对话框时不会保存资料，进入表单后放弃的未绑定附件由现有清理任务回收。
 
@@ -256,6 +257,7 @@ type KnowledgeConversationSummaryDTO = {
   answer: string;                 // Markdown，1…KNOWLEDGE_ANSWER_MAX_CHARS；用 [1] [2] 标注引用，编号 = citations 中的位置（从 1 起）
   citations: Array<               // 0…KNOWLEDGE_MAX_CITATIONS
     | { type: 'file'; path: string; start_line: number; end_line: number }   // 代码与文档：相对仓库根的路径 + 行号区间（含两端，从 1 起）
+    | { type: 'design'; designId: string; sectionId: string; contentVersion: string; excerpt: string }
     | { type: 'database'; connection: string; sql: string }                 // 数据库：连接名称 + 只读查询
     | { type: 'web'; url: string; title?: string }                          // 网页（仅网络开关打开时）
   >;
@@ -264,6 +266,8 @@ type KnowledgeConversationSummaryDTO = {
 ```
 
 存储与 DTO（`CitationDTO`）：`file` 另存 `excerpt`（校验时读出的被引用行，截断到 `KNOWLEDGE_EXCERPT_MAX_CHARS`）与 `source: 'code' | 'docs'`（`classifySource(path)`：扩展名为 `.md .mdx .markdown .txt .rst .adoc`，或任一级目录名为 `docs` / `doc` 时为文档，其余为代码；`KNOWLEDGE_DOC_EXTENSIONS`、`KNOWLEDGE_DOC_DIRS`，不分大小写）；`database` 原样；`web` 另存 `excerpt`（v1.3 B3，29 §2.8）：研究员在这次尝试里用浏览器工具读过这个地址（忽略 `#` 片段；请求的地址与跳转后的最终地址都算）时为它最后读到的页面正文（页面结构文本，去掉表头行），截断到 `KNOWLEDGE_EXCERPT_MAX_CHARS`；只用 `webfetch` 读的、以及 v1.3 之前的为 `null`。
+
+设计引用保存项目、设计、章节、所读内容版本、章标题和原摘录。原摘录来自模型提交，须通过已读证据的逐字校验。
 
 引用标注 `[n]` 的识别（`citationMarkers(answer)`，`shared/knowledge/citations.ts`，后端校验与前端渲染共用）：`[` 数字 `]` 且后面不是 `(`（不是 Markdown 链接），跳过代码块与行内代码。
 
@@ -277,13 +281,15 @@ type KnowledgeConversationSummaryDTO = {
 | `FILE_NOT_FOUND` | 文件不存在或不是普通文件 | 用 glob / ls 确认路径后再引用 |
 | `LINE_OUT_OF_RANGE` | `start_line > end_line`，或 `end_line` 超过文件行数；`details.lineCount` | 按 read 工具显示的行号引用，不超过文件行数 |
 | `RANGE_TOO_LONG` | 区间超过 `KNOWLEDGE_CITATION_MAX_LINES` 行 | 只引用支撑结论的那几行 |
-| `SOURCE_NOT_SELECTED` | 引用的来源类别（代码 / 文档 / 数据库 / 网页）不在这次提问的范围内 | 只引用范围内的资料 |
+| `SOURCE_NOT_SELECTED` | 引用的来源类别（代码 / 文档 / 项目设计 / 数据库 / 网页）不在这次提问的范围内 | 只引用范围内的资料 |
+| `DESIGN_EXCERPT_UNREAD` | 本问答会话未读取所引章节及版本的连续原文 | 用 `read_design_section` 读取该章节，并逐字引用返回的原文 |
 | `UNKNOWN_CONNECTION` | 连接名称不是项目关联的连接 | 用 `db_list_connections` 返回的名称 |
 | `QUERY_NOT_READONLY` | SQL 不是单条只读语句（与 `db_query` 同一套检查，D58） | 只引用 SELECT / SHOW / DESCRIBE / EXPLAIN |
 | `UNKNOWN_MARKER` | 回答中的 `[n]` 没有对应的引用 | 编号从 1 起，对应 citations 的位置 |
 | `UNUSED_CITATION` | 某条引用在回答中没有被标注 | 在回答中标注它，或从 citations 中去掉 |
 
 - 路径检查：`realpath(join(repo, path))` 必须位于 `realpath(repo)` 之内（06 §11），不在 `.git` 下；在后端读取，不信任模型给出的内容。
+- `read_design_section` 在成功返回给研究会话前，将章节、内容版本和实际返回页同步写入该轮尝试的会话流。续问和重启后仍可核对同一问答会话的已读页。搜索结果、其他会话及未读页不能作为凭证，跨页摘录要求已读范围连续。
 - 数据库引用不在提交时执行查询（打开原文时才执行，§6.3），只检查连接与只读。
 - 无效引用从不静默丢弃：整次提交被拒绝，模型按 hint 修正后重提；同一尝试已成功提交后再调用 → `MCP_RESULT_ALREADY_SUBMITTED`。
 - 没有引用的回答是允许的（例如「项目中没有找到相关实现」）。
@@ -294,17 +300,20 @@ type KnowledgeConversationSummaryDTO = {
 type CitationSourceDTO =
   | { type: 'file'; path: string; startLine: number; endLine: number;
       firstLine: number; lines: string[]; lineCount: number; changed: boolean }   // 窗口：区间前后各 KNOWLEDGE_SOURCE_CONTEXT_LINES 行
+  | { type: 'design'; projectId: string; designId: string; sectionId: string; contentVersion: string;
+      title: string; excerpt: string; state: 'current' | 'updated' | 'deleted' }
   | { type: 'database'; connection: string; sql: string; result: DbQueryOutput }   // 只读重新执行，KNOWLEDGE_QUERY_ROWS 行
   | { type: 'web'; url: string; title: string | null; excerpt: string | null };   // excerpt 为回答时存下的正文摘录（v1.3）
 ```
 
 - 只能读取**被引用过**的原文：路径来自已存的引用，读取时再做一次 §6.2 的路径检查（文件可能已被替换为指向仓库外的符号链接）；文件已不存在 → `KNOWLEDGE_SOURCE_UNAVAILABLE`（404）。`changed` = 当前区间内容与存下的 `excerpt` 不同。
+- 设计引用始终展示回答时保存的摘录。当前内容版本不同时显示「原文已更新」，设计或章节移除时显示「原文已删除」。当前章节存在时可从引用原文跳转。
 - 编号超出这一轮的引用数，或轮次不存在 → `KNOWLEDGE_CITATION_NOT_FOUND`（404）。
 - 数据库连接已被取消关联或删除 → `DB_CONNECTION_NOT_FOUND`；查询失败按数据库错误码返回。
 
 ## 7. 枚举、常量、错误码（08）
 
-- 枚举（`shared/enums/knowledge.ts`）：`KnowledgeTurnStatus`（`researching` `answered` `stopped` `failed`，`STATUS_TONE`：accent / ok / idle / fail）、`CitationType`（`file` `database` `web`）、`KnowledgeSourceKind`（`code` `docs` `database` `web`）、`CitationProblemCode`；`AttemptKind` 加 `research`；`SessionAgent`；`McpToolName.SubmitAnswer`；`ServerEventType.KnowledgeUpdated`。
+- 枚举（`shared/enums/knowledge.ts`）：`KnowledgeTurnStatus`（`researching` `answered` `stopped` `failed`，`STATUS_TONE`：accent / ok / idle / fail）、`CitationType`（`file` `design` `database` `web`）、`DesignCitationState`、`KnowledgeSourceKind`（`code` `docs` `design` `database` `web`）、`CitationProblemCode`；`AttemptKind` 加 `research`；`SessionAgent`；`McpToolName.SubmitAnswer`；`ServerEventType.KnowledgeUpdated`。
 - 常量：`OPENCODE_AGENT_NAME.researcher = 'aw-researcher'`、`KNOWLEDGE_DOC_DIRS`、`KNOWLEDGE_DOC_EXTENSIONS`；限制值 `KNOWLEDGE_QUESTION_MAX_CHARS`（4000）、`KNOWLEDGE_TITLE_MAX_CHARS`（80）、`KNOWLEDGE_ANSWER_MAX_CHARS`（20000）、`KNOWLEDGE_MAX_CITATIONS`（20）、`KNOWLEDGE_CITATION_MAX_LINES`（200）、`KNOWLEDGE_EXCERPT_MAX_CHARS`（4000）、`KNOWLEDGE_SOURCE_CONTEXT_LINES`（40）、`KNOWLEDGE_QUERY_ROWS`（50）、`KNOWLEDGE_ANSWER_EXCERPT_CHARS`（160）；列表分页沿用 `LIST_PAGE_DEFAULT` / `LIST_PAGE_MAX`。详见 08。
 - 错误码：`KNOWLEDGE_CONVERSATION_NOT_FOUND`（404）、`KNOWLEDGE_CONVERSATION_BUSY`（409，研究中又发起续问 / 删除对话 / 删除项目）、`KNOWLEDGE_CITATION_INVALID`（MCP，`details.problems[]`）、`KNOWLEDGE_CITATION_NOT_FOUND`（404）、`KNOWLEDGE_SOURCE_UNAVAILABLE`（404）。
 - 没有新设置项。

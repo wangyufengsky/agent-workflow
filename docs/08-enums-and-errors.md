@@ -119,7 +119,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `CredentialKind` | `git_token` · `db_password` · `startup_environment` · `opencode_header` |
 | `CredentialSeal` | `system` · `master_password` · `discarded` | 凭据由什么加密（D167）：系统密钥服务、主密码；`discarded` 为主密码重置后已清除、需要重新填写 |
 | `MasterPasswordState` | `none` · `locked` · `unlocked` | 主密码（D167）：没设置、设置了但本次启动还没输入、已解锁 |
-| `TranscriptEntryKind` | `user_message` · `text` · `reasoning` · `tool_call` · `tool_result` · `file_edit` · `permission` · `system` · `error` · `confirmation` · `attachment` · `entity_ref` · `chart`（后四种仅助手对话，10 §3；`chart` 见 35 §4） |
+| `TranscriptEntryKind` | `user_message` · `text` · `reasoning` · `tool_call` · `tool_result` · `file_edit` · `permission` · `system` · `error` · `confirmation` · `attachment` · `entity_ref` · `chart`（后四种仅助手对话，10 §3；`chart` 见 35 §4）；`design_read` 为知识问答成功读取设计章节的服务端凭证（18 §6） |
 | `TranscriptSystemEvent` | `attempt_started` · `nudged` · `retrying` · `context_overflow`（等待 OpenCode 尝试压缩上下文）· `model_stalled`（模型服务长时间不返回数据，这次输出中断，D217）· `result_submitted` · `session_start_command_failed`（开始命令失败，任务继续）· `session_end_command_failed`（结束命令失败）· `awaiting_input`（等待用户回答或授权）· `timed_out` · `aborted` · `runtime_lost` · `assistant_isolated`（旧助手会话切换到独立目录；`system` 会话流条目记录的事件，文案在前端） |
 | `McpToolName` | 执行 MCP 工具名（12 §6）；`ATTEMPT_SUBMIT_TOOL` 为每种尝试的提交工具 |
 | `BashPolicy` | `auto`（默认放行，禁止 Git 写操作）· `ask`（只读命令放行，其余询问） |
@@ -148,7 +148,8 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | --- | --- | --- |
 | `KnowledgeTurnStatus` | `researching` · `answered` · `stopped` · `failed` | 一轮的状态，由其 `research` 尝试的状态推导（`knowledgeTurnStatusOf`，18 §3），不存储 |
 | `KnowledgeSourceKind` | `code` · `docs` · `design` · `database` · `web` | 资料范围与引用的来源类别；文件按 `classifySource(path)` 分为代码或文档（`KNOWLEDGE_DOC_DIRS`、`KNOWLEDGE_DOC_EXTENSIONS`） |
-| `CitationType` | `file` · `database` · `web` | `submit_answer` 的引用类型（18 §6.1） |
+| `CitationType` | `file` · `design` · `database` · `web` | `submit_answer` 的引用类型（18 §6.1） |
+| `DesignCitationState` | `current` · `updated` · `deleted` | 设计引用的当前原文状态（18 §6.3） |
 | `SessionAgent` | `planner` · `executor` · `reviewer` · `database_analyst` · `researcher` · `slides_writer` · `designer` · `code_reviewer` · `delegate` | 会话以哪个 agent 运行（`enums/workflow.ts`）；角色的基础类型包括规划、执行、审查与数据库分析；`slides_writer` 为 PPT 写作者（23 §7.1）；`code_reviewer` 为 Git 工作台的只读审查与草拟提交信息（27 §4.3） |
 
 ### 2.9 质量与用量（v1.1，`enums/insights.ts`）
@@ -635,7 +636,7 @@ class AppError extends Error {
 
 ### 5.5 引用校验子码（`KNOWLEDGE_CITATION_INVALID.details.problems[].code`）
 
-枚举 `CitationProblemCode`，hint 为常量 `CITATION_PROBLEM_HINT`（英文，给模型看），均在 `shared/errors/citation-problems.ts`；各子码的含义与 hint 见 [18 §6.2](18-knowledge.md#62-校验knowledge_citation_invaliddetailsproblems)：`OUTSIDE_PROJECT` · `FILE_NOT_FOUND` · `LINE_OUT_OF_RANGE` · `RANGE_TOO_LONG` · `SOURCE_NOT_SELECTED` · `UNKNOWN_CONNECTION` · `QUERY_NOT_READONLY` · `UNKNOWN_MARKER` · `UNUSED_CITATION`。
+枚举 `CitationProblemCode`，hint 为常量 `CITATION_PROBLEM_HINT`（英文，给模型看），均在 `shared/errors/citation-problems.ts`；各子码的含义与 hint 见 [18 §6.2](18-knowledge.md#62-校验knowledge_citation_invaliddetailsproblems)：`OUTSIDE_PROJECT` · `FILE_NOT_FOUND` · `LINE_OUT_OF_RANGE` · `RANGE_TOO_LONG` · `SOURCE_NOT_SELECTED` · `DESIGN_EXCERPT_UNREAD` · `UNKNOWN_CONNECTION` · `QUERY_NOT_READONLY` · `UNKNOWN_MARKER` · `UNUSED_CITATION`。
 
 ### 5.6 审查问题校验子码（`GIT_REVIEW_FINDINGS_INVALID.details.problems[].code`）
 

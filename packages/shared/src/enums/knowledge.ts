@@ -36,8 +36,16 @@ export const knowledgeSourceKindSchema = z.enum(KnowledgeSourceKind);
 
 /** `submit_answer` citation types (18 §6.1). */
 export const CitationType = {
+  Design: 'design',
   File: 'file',
   Database: 'database',
   Web: 'web',
 } as const;
 export type CitationType = (typeof CitationType)[keyof typeof CitationType];
+
+export const DesignCitationState = {
+  Current: 'current',
+  Updated: 'updated',
+  Deleted: 'deleted',
+} as const;
+export const designCitationStateSchema = z.enum(DesignCitationState);

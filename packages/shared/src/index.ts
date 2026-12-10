@@ -50,6 +50,7 @@ export * from './contracts/companion.ts';
 export * from './contracts/credential-port.ts';
 export * from './contracts/deck/slide.ts';
 export * from './contracts/design/block.ts';
+export * from './contracts/design/citation.ts';
 export * from './contracts/design/diagram.ts';
 export * from './contracts/design/file.ts';
 export * from './contracts/design/snapshot.ts';

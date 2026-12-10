@@ -181,6 +181,27 @@ function searchSections(
     .map(({ item, snippet }) => ({ ...item, snippet }));
 }
 
+export const DESIGN_PAGE_BOUNDARIES = Symbol('design page boundaries');
+
+function designPageBoundaries(json: string, offset: number, end: number) {
+  let inString = false;
+  let skip = 0;
+  for (const token of json.matchAll(/"(?:[^"\\]|\\[\s\S])*"/g)) {
+    if (token.index >= end) break;
+    const tokenEnd = token.index + token[0].length;
+    if (token.index < offset && offset < tokenEnd) {
+      inString = true;
+      for (const escaped of token[0].matchAll(/\\(?:u[\da-f]{4}|.)/g)) {
+        const start = token.index + escaped.index;
+        const escapeEnd = start + escaped[0].length;
+        if (start < offset && offset < escapeEnd) skip = escapeEnd - offset;
+      }
+    }
+    if (tokenEnd >= end) return { inString, skip, endsInKey: json[tokenEnd] === ':' };
+  }
+  return { inString, skip, endsInKey: false };
+}
+
 export function readProjectDesignPage(
   repo: Repo,
   projectId: string,
@@ -200,5 +221,15 @@ export function readProjectDesignPage(
       }
     : null;
   const contentVersion = createHash('sha256').update(JSON.stringify({ title, body })).digest('hex');
-  return { title, generated, contentVersion, ...designTextPage(body, offset) };
+  const json = JSON.stringify(body);
+  const page = designTextPage(json, offset);
+  return {
+    title,
+    generated,
+    contentVersion,
+    ...page,
+    get [DESIGN_PAGE_BOUNDARIES]() {
+      return designPageBoundaries(json, offset, offset + page.content.length);
+    },
+  };
 }

@@ -1,4 +1,4 @@
-import { KnowledgeSourceKind, KnowledgeTurnStatus } from '@aw/shared';
+import { DesignCitationState, KnowledgeSourceKind, KnowledgeTurnStatus } from '@aw/shared';
 import type { ResearchStep } from '../features/knowledge/research-steps.ts';
 
 /** Knowledge Q&A (18 §2). */
@@ -84,6 +84,11 @@ export const KNOWLEDGE_COPY = {
   openTaskSource: '查看来源问答',
   lines: (start: number, end: number) => (start === end ? `第 ${start} 行` : `第 ${start}–${end} 行`),
   source: '引用原文',
+  openDesignSection: '打开设计章节',
+  designCitationState: {
+    [DesignCitationState.Updated]: '原文已更新',
+    [DesignCitationState.Deleted]: '原文已删除',
+  },
   previous: '上一处',
   next: '下一处',
   closeSource: '关闭原文',

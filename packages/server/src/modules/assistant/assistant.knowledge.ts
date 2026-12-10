@@ -23,6 +23,8 @@ export const KNOWLEDGE_QUESTION_OPS = [askKnowledgeOp.id, followUpKnowledgeOp.id
 
 function describeCitation(citation: CitationDTO): string {
   switch (citation.type) {
+    case CitationType.Design:
+      return citation.title + ': ' + citation.excerpt;
     case CitationType.File:
       return citation.startLine === citation.endLine
         ? `${citation.path} line ${citation.startLine}`

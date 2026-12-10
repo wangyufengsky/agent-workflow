@@ -1,6 +1,8 @@
-import { type CitationDTO, type CitationSourceDTO, CitationType } from '@aw/shared';
+import { type CitationDTO, type CitationSourceDTO, CitationType, DesignCitationState } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
+import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ExternalLink } from '../../components/external-link.tsx';
@@ -42,6 +44,24 @@ function FileLines({ source }: { source: FileSource }) {
 
 function SourceBody({ source }: { source: CitationSourceDTO }) {
   switch (source.type) {
+    case CitationType.Design:
+      return (
+        <>
+          {source.state !== DesignCitationState.Current && (
+            <p className={styles.changed}>{C.designCitationState[source.state]}</p>
+          )}
+          <pre className={styles.excerpt}>{source.excerpt}</pre>
+          {source.state !== DesignCitationState.Deleted && (
+            <Link
+              to={ROUTES.designWorkbench}
+              params={{ designId: source.designId }}
+              search={{ targetKind: 'section', targetId: source.sectionId }}
+            >
+              {C.openDesignSection}
+            </Link>
+          )}
+        </>
+      );
     case CitationType.File:
       return (
         <>
