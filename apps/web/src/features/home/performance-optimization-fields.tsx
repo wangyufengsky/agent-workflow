@@ -2,6 +2,7 @@ import { FUNCTIONAL_TEST_WORKFLOW_KEY, functionalTestReadOp, type PerformanceOpt
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { callOperation } from '../../api/client.ts';
+import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
@@ -33,7 +34,7 @@ export function PerformanceOptimizationFields({
     enabled: projectId !== '',
   });
   const snapshot = useQuery({
-    queryKey: ['performance-cases', source],
+    queryKey: queryKeys.functionalTest(source),
     queryFn: () => callOperation(functionalTestReadOp, { taskId: source }),
     enabled: source !== '',
   });

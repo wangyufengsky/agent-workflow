@@ -1,7 +1,17 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PERF_DIAGNOSE_WORKFLOW_KEY, ThemeId } from '@aw/shared';
+import {
+  FUNCTIONAL_TEST_WORKFLOW_KEY,
+  functionalTestSnapshotSchema,
+  listWorkflowsOp,
+  McpToolName,
+  PERF_DIAGNOSE_WORKFLOW_KEY,
+  PERF_OPTIMIZE_WORKFLOW_KEY,
+  ThemeId,
+  taskDetailSchema,
+} from '@aw/shared';
 import { expect, test } from '@playwright/test';
+import { API_BASE, AUTH } from './env.ts';
 import {
   createProject,
   GIT_HEAVY_SPECS_SLOW,
@@ -13,7 +23,7 @@ import {
   TASK_RUN_TIMEOUT_MS,
 } from './helpers.ts';
 
-test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex }));
+test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' }));
 
 test('诊断启动说明随输入变化，已保存的结构化报告可重开', async ({ page, request }, info) => {
   await patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' });
@@ -168,4 +178,89 @@ process.exit(improved ? 0 : 1);
   });
   await merge.click();
   await expect(report.getByTestId('delivery-outcome')).toContainText('已合并到 main', { timeout: TASK_RUN_TIMEOUT_MS });
+});
+
+test('优化创建页可以选择真实保存但尚未执行的功能用例版本', async ({ page, request }) => {
+  await patchSettings(request, { 'ui.mode': 'pro' });
+  const project = await createProject(request, null);
+  await expect(
+    await request.patch(`${API_BASE}/projects/${project.id}`, {
+      headers: AUTH,
+      data: { perfCommand: 'node benchmark.mjs' },
+    }),
+  ).toBeOK();
+  const workflows = await request.get(`${API_BASE}/workflows`, { headers: AUTH });
+  await expect(workflows).toBeOK();
+  const workflow = listWorkflowsOp.output
+    .parse(await workflows.json())
+    .items.find(({ key }) => key === FUNCTIONAL_TEST_WORKFLOW_KEY);
+  if (workflow === undefined) throw new Error('Functional test workflow unavailable');
+
+  await queueTurn(request, project, { title: '编写案例' }, [
+    {
+      type: 'callTool',
+      name: McpToolName.TestCaseSave,
+      args: {
+        title: '尚未运行的订单查询',
+        requirement: '返回 HTTP 200',
+        steps: [
+          {
+            kind: 'http',
+            title: '查询订单',
+            method: 'GET',
+            path: '/orders',
+            assertions: [{ field: 'status', equals: 200, basis: '约定行为' }],
+          },
+        ],
+      },
+    },
+    { type: 'hang' },
+  ]);
+  const created = await request.post(`${API_BASE}/tasks`, {
+    headers: AUTH,
+    data: {
+      projectId: project.id,
+      workflowId: workflow.id,
+      requirement: '验证订单查询',
+      start: false,
+      functionalTest: { target: '/orders', writes: [], caseAttachmentIds: [] },
+    },
+  });
+  await expect(created).toBeOK();
+  const source = taskDetailSchema.parse(await created.json());
+
+  try {
+    await page.goto(`/?projectId=${project.id}&workflow=${PERF_OPTIMIZE_WORKFLOW_KEY}`);
+    await page.getByLabel('需求', { exact: true }).fill('优化订单查询');
+    await page.getByLabel('每阶段压测轮数').fill('2');
+    await page.getByLabel('允许改动的路径（每行一个 glob）').fill('orders/**');
+    await page.getByText('行为用例（可选）', { exact: false }).click();
+    await page.getByLabel('功能测试来源').selectOption(source.id);
+    await expect(page.getByText('此任务还没有保存的功能用例。')).toBeVisible();
+    await expect(await request.post(`${API_BASE}/tasks/${source.id}/start`, { headers: AUTH, data: {} })).toBeOK();
+    await page.getByRole('checkbox', { name: '尚未运行的订单查询 · v1 · 尚未执行' }).check({
+      timeout: TASK_RUN_TIMEOUT_MS,
+    });
+    const saved = await request.get(`${API_BASE}/tasks/${source.id}/functional-test`, { headers: AUTH });
+    await expect(saved).toBeOK();
+    const snapshot = functionalTestSnapshotSchema.parse(await saved.json());
+    expect(snapshot.executions).toEqual([]);
+    const draft = page.waitForResponse(
+      (response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/tasks',
+    );
+    await page.getByRole('button', { name: '保存草稿', exact: true }).click();
+    const response = await draft;
+    expect(response.status()).toBe(201);
+    const task = taskDetailSchema.parse(await response.json());
+    expect(task.performanceOptimization?.cases).toEqual([
+      { taskId: source.id, caseId: snapshot.cases[0]?.id, version: 1 },
+    ]);
+  } finally {
+    await expect(
+      await request.post(`${API_BASE}/tasks/${source.id}/cancel`, {
+        headers: AUTH,
+        data: {},
+      }),
+    ).toBeOK();
+  }
 });
