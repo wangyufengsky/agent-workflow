@@ -63,6 +63,7 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.NodeNotFound]: '这个步骤不存在。',
   [ErrorCode.NodeNotEditable]: '这个步骤已经开始，不能再修改或删除。',
   [ErrorCode.NodeAttemptsExhausted]: '有一个步骤多次尝试仍没有完成。',
+  [ErrorCode.PerformanceDiagnosisFailed]: '性能诊断无法继续。请检查压测命令、输出文件或 JDK 的 jfr 工具是否可用。',
   [ErrorCode.CheckCommandUnrunnable]: '有一个步骤的检查命令在应用环境里无法运行。',
   [ErrorCode.AttemptNotFound]: '这次尝试不存在。',
   [ErrorCode.AttemptContextBudget]: '上下文预算保护已停止本次尝试。请减少输入后重试。',
@@ -136,11 +137,11 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.BrowserCheckUnrunnable]: '有一个步骤的页面体检在应用环境里无法运行：页面预览没能启动。',
   [ErrorCode.AttachmentNotFound]: '这份资料不存在或已失效，请重新添加。',
   [ErrorCode.AttachmentInvalidType]:
-    '这个操作无法读取所选附件的格式。支持上传文本、PNG、JPEG、Word（.docx）和 Excel（.xlsx）。',
+    '这个操作无法读取所选附件的格式。支持上传文本、PNG、JPEG、Word（.docx）、Excel（.xlsx）和 JFR。',
   [ErrorCode.ImageAnalysisUnavailable]: '图像处理员不可用，请在角色页为图像处理员选择支持图片输入的模型。',
   [ErrorCode.ImageAnalysisFailed]: '图像处理员未能读图。可以查看原图，或稍后再试。',
   [ErrorCode.AttachmentTooLarge]:
-    '资料太大或太多了：每次最多 10 个；文本和图片不超过 5 MB，Word / Excel 不超过 20 MB。',
+    '资料太大或太多了：每次最多 10 个；文本、图片和 JFR 不超过 5 MB，Word / Excel 不超过 20 MB。',
   [ErrorCode.AttachmentParseFailed]: '文件已损坏或无法读取，可以在 Word / Excel 中打开后另存一份再试。',
   [ErrorCode.AttachmentSourceInvalid]: '读不了这个文件：它不在项目目录里、不是普通文件或已不存在。',
   [ErrorCode.RequirementsUnacknowledged]:

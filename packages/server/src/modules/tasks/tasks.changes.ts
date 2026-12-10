@@ -23,6 +23,7 @@ import {
   NodeKind,
   NodeStatus,
   nodeAcceptanceSchema,
+  PERF_DIAGNOSE_WORKFLOW_KEY,
   type PlanNodeSpec,
   PlanSource,
   PREVIEW_PAGES_MAX,
@@ -108,7 +109,10 @@ export function createTaskChanges(
     const system = SYSTEM_NODES[revision.reason];
     const workflow = workflows.get(task.workflowId);
     const revisingReview =
-      isTaskCodeReview(workflow) || isDesignProposalWorkflow(workflow) || workflow.key === SYSTEM_COMPARE_WORKFLOW_KEY;
+      isTaskCodeReview(workflow) ||
+      isDesignProposalWorkflow(workflow) ||
+      workflow.key === SYSTEM_COMPARE_WORKFLOW_KEY ||
+      workflow.key === PERF_DIAGNOSE_WORKFLOW_KEY;
     const spec: PlanNodeSpec = {
       key: nextKey(task.id, system.keyPrefix),
       title: system.title,
@@ -502,6 +506,12 @@ export function createTaskChanges(
             '用 read 阅读需要复核的行，确认问题后用 report_progress.code_review 更新当前完整问题清单。',
             '调用 agent-workflow_submit_result 提交修订后的总结和完整 code_review。若没有发现，提交空的 findings。',
             withPage,
+          ].join('\n\n');
+        } else if (workflow.key === PERF_DIAGNOSE_WORKFLOW_KEY) {
+          instructions = [
+            '只读复核上一版诊断和已采集的材料。依据反馈更新诊断，提交完整的 performanceDiagnosis。不得执行压测或修改仓库文件。',
+            withPage,
+            JSON.stringify(task.result?.performanceDiagnosis),
           ].join('\n\n');
         } else if (isDesignProposalWorkflow(workflow)) {
           instructions = [

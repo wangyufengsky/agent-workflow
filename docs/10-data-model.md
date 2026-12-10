@@ -60,6 +60,8 @@
 | hosting_credential_id | TEXT NULL → credentials | ON DELETE SET NULL |
 | created_at / updated_at | INTEGER | |
 
+性能诊断项目设置 `projects.perf_command` 是可空 TEXT。诊断结果结构 `performanceDiagnosis` 保存到已有的 `nodes.result` 和 `tasks.result` JSON 列。压测原始输出按本轮保存到 `runs/<taskId>/perf-diagnose-*/`，随任务数据删除。
+
 ### project_runtime_checks
 
 每个项目至多保存一条最近运行检查：`project_id` 为指向 projects 的主键（删除项目时级联删除），`result` 为按契约校验的 JSON，记录配置快照、时间、分支与分项结果。临时工作区清理日志独立保存在数据目录；项目删除不会删除仍需收尾的日志。

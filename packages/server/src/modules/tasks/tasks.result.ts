@@ -7,6 +7,7 @@ import {
   InboxStatus,
   isFrontendWorkflow,
   NodeStatus,
+  PERF_DIAGNOSE_WORKFLOW_KEY,
   TaskEvent,
   TaskFailedPhase,
   type TaskResultDTO,
@@ -17,6 +18,7 @@ import { diffCommits, runGit } from '../git/index.ts';
 import type { Node } from '../nodes/index.ts';
 import { taskDiffBase } from './tasks.diff.ts';
 import { frontendVerified } from './tasks.frontend.ts';
+import { assertCleanDiagnosis } from './tasks.performance.ts';
 import type { TaskState, TasksServiceDeps } from './tasks.state.ts';
 
 /** Leaf nodes: no other node depends on them; their summaries describe the outcome of a report workflow. */
@@ -36,6 +38,7 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
     const task = get(taskId);
     const worktree = worktrees.findByTask(taskId);
     if (worktree === undefined) throw new AppError(ErrorCode.NotFound, `Task ${task.key} has no worktree`);
+    if (task.workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY) await assertCleanDiagnosis(worktree.path, worktree.baseCommit);
     const head = (await runGit(['rev-parse', 'HEAD'], { cwd: worktree.path })).stdout.trim();
     const files = await diffCommits(worktree.path, await taskDiffBase(worktree, task.baseBranch), head);
     const steps = nodes.listByTask(taskId);
@@ -56,13 +59,21 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
       .flatMap((item) => (item.response !== null && 'assumed' in item.response ? [item.response.value] : []));
     const browserCaseReport = done.find(({ result }) => result.browserCaseReport !== undefined)?.result
       .browserCaseReport;
+    const diagnosis = done.findLast(({ result }) => result.performanceDiagnosis !== undefined)?.result;
+    if (task.workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY && diagnosis === undefined)
+      throw new AppError(ErrorCode.PerformanceDiagnosisFailed, 'The performance diagnosis report is missing');
     return {
+      ...(diagnosis?.performanceDiagnosis === undefined
+        ? {}
+        : { performanceDiagnosis: diagnosis.performanceDiagnosis }),
       ...(browserCaseReport === undefined ? {} : { browserCaseReport }),
       ...(isFrontendWorkflow(workflow) ? { frontendVerified: frontendVerified(steps) } : {}),
       summary:
-        summarized.length === 1
-          ? summarized.map((s) => s.summary).join('')
-          : summarized.map((s) => `**${s.title}**\n\n${s.summary}`).join('\n\n'),
+        diagnosis === undefined
+          ? summarized.length === 1
+            ? summarized.map((s) => s.summary).join('')
+            : summarized.map((s) => `**${s.title}**\n\n${s.summary}`).join('\n\n')
+          : diagnosis.summary,
       filesChanged: files.length,
       insertions: files.reduce((sum, f) => sum + (f.additions ?? 0), 0),
       deletions: files.reduce((sum, f) => sum + (f.deletions ?? 0), 0),
@@ -94,7 +105,15 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
   return {
     /** `all_nodes_finished` → review: the result card and a delivery item (09 §2). */
     async finishRunning(taskId: string): Promise<void> {
-      const result = await computeResult(taskId);
+      let result: TaskResultDTO;
+      try {
+        result = await computeResult(taskId);
+      } catch (error) {
+        if (!(error instanceof AppError && error.code === ErrorCode.PerformanceDiagnosisFailed)) throw error;
+        const task = get(taskId);
+        if (task.status === TaskStatus.Running) fail(task, TaskFailedPhase.Running, error.toInfo());
+        return;
+      }
       const task = get(taskId);
       // Cancelled while the result was computed.
       if (task.status !== TaskStatus.Running) return;

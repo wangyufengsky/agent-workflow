@@ -50,9 +50,11 @@ import {
 } from '../office/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { WorktreesService } from '../worktrees/index.ts';
+import { isJfr, JFR_TEXT_FILE, printJfr } from './attachments.jfr.ts';
 import { createAttachmentsRepo, type Owner } from './attachments.repo.ts';
 
 export type AttachmentsServiceDeps = {
+  env: NodeJS.ProcessEnv;
   db: Db;
   unit: UnitOfWork;
   clock: Clock;
@@ -65,6 +67,7 @@ export type AttachmentsServiceDeps = {
 };
 
 const ORIGINAL = 'original';
+const JFR_ORIGINAL = 'original.jfr';
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
 const JPEG_SIGNATURE = Buffer.from('ffd8ff', 'hex');
 
@@ -104,6 +107,7 @@ function asText(bytes: Uint8Array, name: string): string {
 
 /** Saves, references and cleans up attachments (30). Owners scope who may see them; this module only checks ids. */
 export function createAttachmentsService({
+  env,
   db,
   unit,
   clock,
@@ -139,7 +143,38 @@ export function createAttachmentsService({
   const originalPath = (id: string) => join(dirOf(id), ORIGINAL);
   /** 图片原件通过与文本相同的受认证附件路由读取。 */
   const contentPath = (attachment: AttachmentDTO) =>
-    attachment.meta === null ? originalPath(attachment.id) : join(dirOf(attachment.id), OFFICE_TEXT_FILE);
+    attachment.format === AttachmentFormat.Jfr
+      ? join(dirOf(attachment.id), JFR_TEXT_FILE)
+      : attachment.meta === null
+        ? originalPath(attachment.id)
+        : join(dirOf(attachment.id), OFFICE_TEXT_FILE);
+
+  async function saveJfr(name: string, bytes: Buffer): Promise<AttachmentDTO> {
+    const id = randomUUID();
+    const dir = dirOf(id);
+    await mkdir(dir, { recursive: true });
+    // JDK 的 jfr print 要求磁盘文件名使用 .jfr 后缀。
+    const original = join(dir, JFR_ORIGINAL);
+    await writeFile(original, bytes);
+    try {
+      await printJfr(original, join(dir, JFR_TEXT_FILE), env);
+    } catch (error) {
+      await rm(dir, { recursive: true, force: true });
+      throw error;
+    }
+    const attachment: AttachmentDTO = {
+      id,
+      name,
+      sizeBytes: bytes.length,
+      source: AttachmentSource.Upload,
+      origin: null,
+      format: AttachmentFormat.Jfr,
+      meta: null,
+      createdAt: clock.now(),
+    };
+    repo.insert(attachment);
+    return attachment;
+  }
 
   /**
    * Synchronous: prompts are rendered where a step is dispatched, which must not wait (the text of an attachment is
@@ -324,6 +359,10 @@ export function createAttachmentsService({
         chunks.push(chunk);
       }
       const bytes = Buffer.concat(chunks);
+      if (isJfr(bytes)) {
+        if (size > ATTACHMENT_BYTES_MAX) throw tooLarge(AttachmentLimit.Bytes, ATTACHMENT_BYTES_MAX);
+        return saveJfr(name, bytes);
+      }
       const image = imageFormat(bytes);
       if (image === undefined) {
         const format = detectFormat(bytes);
@@ -551,7 +590,9 @@ export function createAttachmentsService({
     readSheet: ({ attachment_id, ...request }: ReadSheetInput): Promise<ReadSheetOutput> =>
       office.readSheet(workbookOf(attachment_id), request).then((page) => ({ attachment_id, ...page })),
     /** Where an attachment's original is, for a Word or Excel file written from it (39 §7.2). */
-    originalPath: (id: string): string => originalPath(require(id).id),
+    originalPath(id: string): string {
+      return require(id).format === AttachmentFormat.Jfr ? join(dirOf(id), JFR_ORIGINAL) : originalPath(id);
+    },
     /** Where an Excel attachment's cells are, for work the office worker does on them (39 §7.2 `rows_from`). */
     workbookPath: workbookOf,
     /** The preview of one sheet of an Excel attachment (39 §8.1). */

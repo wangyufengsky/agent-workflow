@@ -26,13 +26,25 @@ test('简单模式：侧栏 7 项、顶栏没有主题切换；「直接开始�
 
   await page.getByRole('button', { name: '直接开始', exact: true }).click();
   const panel = page.getByRole('group', { name: '选择流程开始任务' });
-  for (const name of ['新功能开发', '前端开发', '修 Bug', '补单元测试', '代码审查', '重构']) {
-    await expect(panel.getByRole('button', { name, exact: true })).toBeVisible();
-  }
+  const primary = ['新功能开发', '前端开发', '修 Bug', '补单元测试', '代码审查', '重构'];
+  await expect(panel.getByRole('button', { name: new RegExp(`^(?:${primary.join('|')})$`) })).toHaveText(primary);
+  for (const name of primary) await expect(panel.getByRole('button', { name, exact: true })).toBeVisible();
   const more = page.getByRole('list', { name: '更多流程' });
   await expect(more).toBeHidden();
   await panel.getByRole('button', { name: /^更多流程/ }).click();
-  await expect(more.getByRole('button')).toHaveCount(10);
+  await expect(more.getByRole('button')).toHaveText([
+    /^文档与表格/,
+    /^功能测试/,
+    /^浏览器测试/,
+    /^新老系统业务比对/,
+    /^版本比对审查/,
+    /^安全审查/,
+    /^清理告警/,
+    /^性能诊断/,
+    /^方案设计/,
+    /^详细设计/,
+    /^需求拆解/,
+  ]);
   await expect(more.getByRole('button', { name: /^功能测试/ })).toBeVisible();
   await expect(more.getByRole('button', { name: /浏览器测试/ })).toBeVisible();
   // The next click can target the submit button as soon as task mode is shown.

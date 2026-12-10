@@ -5,6 +5,7 @@ import {
   LOCAL_MERGE_STRATEGIES,
   type LocalMergeStrategy,
   localMergeStrategySchema,
+  PERF_DIAGNOSE_WORKFLOW_KEY,
   type TaskDetailDTO,
   UiMode,
   WorkflowDeliverable,
@@ -219,20 +220,22 @@ export function DeliveryActions({
           >
             {C.complete}
           </Button>
-          <Button
-            onClick={() =>
-              void navigate({
-                to: ROUTES.home,
-                search: {
-                  projectId: task.project.id,
-                  workflow: followUp.workflow,
-                  requirement: followUp.requirement(task.result?.summary ?? ''),
-                },
-              })
-            }
-          >
-            {followUp.label}
-          </Button>
+          {task.workflow.key !== PERF_DIAGNOSE_WORKFLOW_KEY && (
+            <Button
+              onClick={() =>
+                void navigate({
+                  to: ROUTES.home,
+                  search: {
+                    projectId: task.project.id,
+                    workflow: followUp.workflow,
+                    requirement: followUp.requirement(task.result?.summary ?? ''),
+                  },
+                })
+              }
+            >
+              {followUp.label}
+            </Button>
+          )}
           {deliver.isError && <ErrorState error={deliver.error} />}
         </div>
       </div>

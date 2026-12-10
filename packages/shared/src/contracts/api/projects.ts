@@ -24,6 +24,7 @@ export const projectSchema = z.object({
   acceptanceMode: projectAcceptanceModeSchema.default(PROJECT_DEFAULT_ACCEPTANCE_MODE),
   /** `$PROJECT_CHECK` in acceptance checks (13 §1); null when the project has none. */
   checkCommand: z.string().nullable(),
+  perfCommand: z.string().nullable(),
   /** Bound remote (M4-05); only whether a token is stored is exposed. */
   hosting: hostingRefSchema.extend({ hasToken: z.boolean() }).nullable(),
   /** Page preview settings (29 §4.1); null when the project has no preview. */
@@ -80,6 +81,7 @@ export const updateProjectRequestSchema = z.object({
   defaultBranch: z.string().min(1).optional(),
   acceptanceMode: projectAcceptanceModeSchema.optional(),
   checkCommand: z.string().trim().min(1).nullable().optional(),
+  perfCommand: z.string().trim().min(1).nullable().optional(),
   preview: projectPreviewSchema.nullable().optional(),
 });
 export type UpdateProjectRequest = z.infer<typeof updateProjectRequestSchema>;

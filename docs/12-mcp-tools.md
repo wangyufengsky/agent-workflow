@@ -303,6 +303,8 @@ type HandoffOutput = {
 
 内置代码审查、版本比对审查和安全审查步骤可附带 `code_review: { scope, findings }`。`scope` 可以是 `{ kind: 'diff', from, to }` 或 `{ kind: 'files', commit, directory }`，提交均填写完整 Git SHA，整仓审查的目录用空串。发现沿用 Git 工作台的严重程度、分类、路径和行号协议。服务器验证每条发现归属审查范围及指定的文件版本，返回的任务报告含可跳转的位置。按反馈修订时沿用只读评审员，可通过 `get_node_output.reviewReport` 查看上轮报告，再提交完整的新报告。早期确认的流程仍可提交原有文字总结。
 
+性能诊断步骤的 `submit_result` 必须带 `performanceDiagnosis`。其中 `candidates` 的每一项包含 `cause`、至少一项 `evidence` 和 `alternatives`。另含 `additionalData` 及可选的 `experiments`。诊断证据可以用 `read_attachment` 读取，JFR 附件返回 JDK 打印的文字。
+
 ### 6.6 `submit_review`
 
 输入：

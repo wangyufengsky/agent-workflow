@@ -174,11 +174,21 @@ export function createSubmissionGuides(
     const omit = Object.keys(submitResultInputSchema.shape).filter((k) =>
       report
         ? !(k in submitBrowserReportInputSchema.shape)
-        : (k === 'code_review' && !fields.review) || (k === 'requirement_results' && !fields.verify),
+        : (k === 'code_review' && !fields.review) ||
+          (k === 'requirement_results' && !fields.verify) ||
+          (k === 'performanceDiagnosis' && !fields.performance),
     );
     const example: Record<string, unknown> = { summary: exampleSummary };
     let instructions =
       'Start with summary. Add valid changes, self_check or evidenced handoff when useful. Delete omitted keys entirely, including empty arrays and objects.';
+    if (fields.performance) {
+      example.performanceDiagnosis = {
+        candidates: [],
+        additionalData: ['<Name the missing measurement and why it matters>'],
+      };
+      instructions =
+        'Give a performance diagnosis with evidence and alternatives for every candidate, additional data needs, and optional independent experiments.';
+    }
     const phase = functionalPhase(attempt);
     if (phase === FUNCTIONAL_TEST_NODE.Author || phase === FUNCTIONAL_TEST_NODE.Import)
       instructions =

@@ -22,6 +22,7 @@ export const AttachmentFormat = {
   Xlsx: 'xlsx',
   Png: 'png',
   Jpeg: 'jpeg',
+  Jfr: 'jfr',
 } as const;
 export type AttachmentFormat = (typeof AttachmentFormat)[keyof typeof AttachmentFormat];
 export const imageMimeByFormat: Partial<Record<AttachmentFormat, 'image/png' | 'image/jpeg'>> = {

@@ -36,6 +36,7 @@ function ProjectForm({ project }: { project: ProjectDetailDTO }) {
   const [defaultBranch, setDefaultBranch] = useState(project.defaultBranch);
   const [acceptanceMode, setAcceptanceMode] = useState(project.acceptanceMode);
   const [checkCommand, setCheckCommand] = useState(project.checkCommand ?? '');
+  const [perfCommand, setPerfCommand] = useState(project.perfCommand ?? '');
   const update = useUpdateProject(project.id);
 
   // Saving remounts this form (keyed by the project's update time): per-call callbacks of a mutation whose
@@ -48,12 +49,14 @@ function ProjectForm({ project }: { project: ProjectDetailDTO }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const command = checkCommand.trim() || null;
+    const performanceCommand = perfCommand.trim() || null;
     // 只保存用户编辑的字段，避免把助手刚调整的其他设置改回旧值。
     void save({
       ...(name.trim() !== project.name ? { name: name.trim() } : {}),
       ...(defaultBranch.trim() !== project.defaultBranch ? { defaultBranch: defaultBranch.trim() } : {}),
       ...(acceptanceMode !== project.acceptanceMode ? { acceptanceMode } : {}),
       ...(command !== project.checkCommand ? { checkCommand: command } : {}),
+      ...(performanceCommand !== project.perfCommand ? { perfCommand: performanceCommand } : {}),
     });
   };
   // Tasks start from the default branch, which is origin's when there is one: not where the user works (D216).
@@ -122,6 +125,21 @@ function ProjectForm({ project }: { project: ProjectDetailDTO }) {
         />
         <p id="project-check-hint" className="hint">
           {acceptanceMode === 'auto' ? C.fallbackCommandHint : C.checkCommandHint}
+        </p>
+      </div>
+      <div className="field">
+        <label className="label" htmlFor="project-perf">
+          {C.perfCommand}
+        </label>
+        <input
+          id="project-perf"
+          className="input mono"
+          value={perfCommand}
+          aria-describedby="project-perf-hint"
+          onChange={(e) => setPerfCommand(e.target.value)}
+        />
+        <p id="project-perf-hint" className="hint">
+          {C.perfCommandHint}
         </p>
       </div>
       {update.isError && <ErrorState error={update.error} />}

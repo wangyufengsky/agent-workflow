@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { createFunctionalTestTemplate, PromptName, renderTemplate } from '@aw/builtin';
 import {
   ACTIVE_ATTEMPT_STATUSES,
@@ -20,6 +22,7 @@ import {
   isFrontendWorkflow,
   lockedChanges,
   NodeStatus,
+  PERF_DIAGNOSE_WORKFLOW_KEY,
   PLAN_PROBLEM_HINT,
   type PlanDTO,
   type PlanGraph,
@@ -45,6 +48,7 @@ import { SessionPurpose } from '../opencode/index.ts';
 import { planGraphFromSubmission, validateSubmission } from '../plans/index.ts';
 import type { Worktree } from '../worktrees/index.ts';
 import { mergeIntoWorktree } from './tasks.changes.ts';
+import { collectPerformanceMetrics } from './tasks.performance.ts';
 import type { Task } from './tasks.repo.ts';
 import type { TaskState, TasksServiceDeps } from './tasks.state.ts';
 
@@ -97,6 +101,8 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     locks,
   } = deps;
   const { repo, get, move, fail } = state;
+  const performancePreparations = new Map<string, { controller: AbortController; settled: Promise<void> }>();
+  let performanceClosing = false;
 
   /** Work started by a call that does not wait for it; an unexpected failure is logged with the task. */
   const inBackground = (taskId: string, work: () => Promise<void>): void => {
@@ -225,13 +231,42 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     return { startPoint: newSha, snapshot: { repoPath: oldProject.repoPath, commit: oldSha } };
   }
 
+  async function preparePerformance(
+    task: Task,
+    worktree: Worktree,
+    command: string | null,
+    recovering: boolean,
+    signal: AbortSignal,
+  ) {
+    const owner = { kind: AttachmentOwnerKind.TaskInput, id: task.id };
+    if (deps.attachments.listByOwner(owner).length > 0) return;
+    if (command === null) {
+      throw new AppError(ErrorCode.PerformanceDiagnosisFailed, 'Attach evidence or configure a performance command');
+    }
+    const output = await collectPerformanceMetrics(
+      join(deps.dataDir, 'runs', task.id),
+      worktree.path,
+      worktree.baseCommit,
+      command,
+      signal,
+      deps.env,
+      recovering,
+    );
+    signal.throwIfAborted();
+    const bytes = Buffer.from(output);
+    const attachment = await deps.attachments.upload('metrics.json', Readable.from([bytes]), bytes.length);
+    signal.throwIfAborted();
+    unit.transact(() => deps.attachments.bind(owner, [attachment.id], task.projectId));
+  }
+
   /** `preparing`: branch and worktree (09 §6), then the next phase. Also resumes a preparation cut short. */
-  async function prepare(taskId: string): Promise<void> {
+  async function prepare(taskId: string, recovering: boolean, performanceSignal?: AbortSignal): Promise<void> {
     const task = get(taskId);
     const project = projects.getRecord(task.projectId);
     let worktree: Worktree;
     try {
       const comparison = await resolveComparison(task, project.repoPath);
+      performanceSignal?.throwIfAborted();
       if (get(taskId).status !== TaskStatus.Preparing) return;
       const existing = worktrees.findByTask(taskId);
       const recovered =
@@ -255,6 +290,11 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
           ...(task.testStartCommit === null ? {} : { startPoint: task.testStartCommit }),
           ...comparison,
         }));
+      if (performanceSignal !== undefined) {
+        performanceSignal.throwIfAborted();
+        await preparePerformance(task, worktree, project.perfCommand, recovering, performanceSignal);
+        performanceSignal.throwIfAborted();
+      }
       // A merge task starts at its source with the base branch merged in, conflicts left for its step (27 §3.6). A
       // preparation resumed after a restart may find the merge already under way.
       if (task.mergeSource !== null && !(await hasMergeHead(worktree.path))) {
@@ -277,9 +317,32 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     }
   }
 
+  function shutdownReason(): AppError {
+    return new AppError(ErrorCode.PerformanceDiagnosisFailed, 'Performance diagnosis interrupted by app shutdown');
+  }
+
+  function schedulePreparation(taskId: string, recovering = false): void {
+    const task = get(taskId);
+    if (task.workflowKey !== PERF_DIAGNOSE_WORKFLOW_KEY) {
+      inBackground(taskId, () => prepare(taskId, recovering));
+      return;
+    }
+    if (performanceClosing) {
+      fail(task, TaskFailedPhase.Preparing, shutdownReason().toInfo());
+      return;
+    }
+    const controller = new AbortController();
+    // 关闭时也要等尚在创建工作树的诊断，防止关闭数据库之后启动压测。
+    const settled = prepare(taskId, recovering, controller.signal).finally(() => {
+      performancePreparations.delete(taskId);
+    });
+    performancePreparations.set(taskId, { controller, settled });
+    inBackground(taskId, () => settled);
+  }
+
   function start(taskId: string): void {
     move(get(taskId), TaskEvent.Start, undefined, { startedAt: clock.now() });
-    inBackground(taskId, () => prepare(taskId));
+    schedulePreparation(taskId);
   }
 
   /** The planner's feedback for the next draft: a re-planning request made since the newest plan version, if any. */
@@ -356,6 +419,15 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       },
     ): string {
       const workflow = workflows.get(input.workflowId);
+      if (workflow.key === PERF_DIAGNOSE_WORKFLOW_KEY) {
+        const hasAttachments = input.attachmentIds !== undefined && input.attachmentIds.length > 0;
+        if (!hasAttachments && projects.getRecord(input.projectId).perfCommand === null) {
+          throw new AppError(
+            ErrorCode.PerformanceDiagnosisFailed,
+            'Attach evidence or configure a performance command',
+          );
+        }
+      }
       if ((workflow.key === BROWSER_TEST_WORKFLOW_KEY) !== (input.browserTest !== undefined)) {
         throw new AppError(ErrorCode.ValidationFailed, 'The browser test needs an explicit target and write scope');
       }
@@ -630,6 +702,13 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         const { status } = attempts.get(attempt.id);
         if (ACTIVE_ATTEMPT_STATUSES.includes(status)) await attempts.abort(attempt.id);
       }
+      const performance = performancePreparations.get(taskId);
+      if (performance !== undefined) {
+        performance.controller.abort(
+          new AppError(ErrorCode.PerformanceDiagnosisFailed, 'Performance diagnosis cancelled'),
+        );
+        await performance.settled;
+      }
       const worktree = worktrees.findByTask(taskId);
       if (worktree?.status === WorktreeStatus.Ready) {
         const { repoPath } = projects.getRecord(task.projectId);
@@ -670,12 +749,21 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         }
         inbox.resolveOpen({ taskId, kind: InboxKind.Failure }, { action: FailureAction.Retry });
       });
-      if (target === TaskStatus.Preparing) inBackground(taskId, () => prepare(taskId));
+      if (target === TaskStatus.Preparing) schedulePreparation(taskId);
+    },
+
+    async stopPerformancePreparations(): Promise<void> {
+      performanceClosing = true;
+      const active = [...performancePreparations.values()];
+      for (const { controller } of active) controller.abort(shutdownReason());
+      for (const result of await Promise.allSettled(active.map(({ settled }) => settled))) {
+        if (result.status === 'rejected') throw result.reason;
+      }
     },
 
     /** Startup: preparations cut short by the previous run continue (planning restarts through the scheduler). */
     recover(): void {
-      for (const task of repo.list({ statuses: [TaskStatus.Preparing] })) inBackground(task.id, () => prepare(task.id));
+      for (const task of repo.list({ statuses: [TaskStatus.Preparing] })) schedulePreparation(task.id, true);
     },
   };
 }

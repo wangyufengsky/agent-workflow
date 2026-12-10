@@ -381,6 +381,7 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   defaultBranch: '默认分支',
   acceptanceMode: '任务验收方式',
   checkCommand: '检查命令',
+  perfCommand: '压测命令',
   preview: '页面预览设置',
   command: '新的检查命令',
   updateProject: '同时设为项目的检查命令',

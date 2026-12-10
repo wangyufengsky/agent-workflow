@@ -78,6 +78,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
    * merged in for a conflict resolution, 13 §4) is concluded by this commit even when it brings no changes.
    */
   async function commit(node: Node, ctx: NodeRunContext): Promise<string | null> {
+    if (ctx.workflowKey === BuiltinWorkflowKey.PerformanceDiagnosis) return null;
     return locks.run(ctx.repoPath, async () => {
       const cwd = ctx.directory;
       const { stdout } = await runGit(['status', '--porcelain'], { cwd });

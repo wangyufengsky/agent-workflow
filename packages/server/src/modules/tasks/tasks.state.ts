@@ -12,6 +12,7 @@ import {
   InboxKind,
   MCP_TOOL_PREFIX,
   NodeStatus,
+  PERF_DIAGNOSE_WORKFLOW_KEY,
   resolveTaskDisplayGroup,
   ServerEventType,
   TaskEvent,
@@ -54,6 +55,7 @@ import { createTasksRepo, type Task, type TaskChanges } from './tasks.repo.ts';
 import { createVerifySteps } from './tasks.verify.ts';
 
 export type TasksServiceDeps = {
+  env: NodeJS.ProcessEnv;
   selectProjectCompound: ReturnType<
     typeof import('../project-modules/index.ts').createProjectModules
   >['selectCompound'];
@@ -247,7 +249,7 @@ export function createTaskState(deps: TasksServiceDeps) {
       ...(worktree.oldRepoPath === null ? {} : { comparisonSnapshot: comparisonSnapshotPath(worktree) }),
       repoPath: project.repoPath,
       baseCommit: worktree.baseCommit,
-      checkCommand: project.checkCommand,
+      checkCommand: task.workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY ? null : project.checkCommand,
       askOnUncertainty: task.checkpoints.ask_on_uncertainty,
     };
   }

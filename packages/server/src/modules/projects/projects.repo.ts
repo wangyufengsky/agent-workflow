@@ -10,7 +10,7 @@ export type NewProject = Omit<
 >;
 /** Undefined fields are left unchanged. */
 export type ProjectChanges = {
-  [K in 'name' | 'defaultBranch' | 'acceptanceMode' | 'checkCommand']?: ProjectRow[K] | undefined;
+  [K in 'name' | 'defaultBranch' | 'acceptanceMode' | 'checkCommand' | 'perfCommand']?: ProjectRow[K] | undefined;
 } & {
   preview?: ProjectPreview | null | undefined;
   updatedAt: number;
@@ -37,6 +37,7 @@ function toProject(row: ProjectRow): ProjectDTO {
     defaultBranch: row.defaultBranch,
     acceptanceMode: row.acceptanceMode,
     checkCommand: row.checkCommand,
+    perfCommand: row.perfCommand,
     preview: previewOf(row.preview),
     hosting:
       row.hostingProvider === null || row.hostingRepo === null

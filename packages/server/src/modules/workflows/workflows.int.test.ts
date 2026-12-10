@@ -29,7 +29,7 @@ afterEach(() => t.close());
 const promptsDir = loadConfig({ AW_API_TOKEN: 'x'.repeat(32), AW_DATA_DIR: '/tmp' }).promptsDir;
 
 describe('内置流程与角色', () => {
-  it('首次启动写入 8 个角色与 16 个流程，按内置顺序列出', async () => {
+  it('首次启动写入 8 个角色与 17 个流程，按内置顺序列出', async () => {
     const roles = (await t.call(listRolesOp, {})).body.items;
     expect(roles.map((r) => [r.key, r.kind, r.baseAgent])).toEqual([
       ['planner', 'builtin', 'planner'],
@@ -56,6 +56,7 @@ describe('内置流程与角色', () => {
       ['version_review', 1, 'fixed', 'report'],
       ['security_review', 1, 'fixed', 'report'],
       ['cleanup', 1, 'fixed', 'code_changes'],
+      ['perf_diagnose', 1, 'fixed', 'report'],
       ['design_proposal', 1, 'fixed', 'report'],
       ['detailed_design', 1, 'fixed', 'code_changes'],
       ['breakdown', 1, 'fixed', 'code_changes'],
@@ -76,7 +77,8 @@ describe('内置流程与角色', () => {
     const { workflows } = t.app.services;
     const seeds = loadBuiltinWorkflows(promptsDir);
     workflows.syncBuiltin(seeds);
-    const before = workflows.list().find((w) => w.key === 'bugfix');
+    const originalWorkflows = workflows.list();
+    const before = originalWorkflows.find((w) => w.key === 'bugfix');
     expect(before?.version).toBe(1);
 
     workflows.syncBuiltin(seeds.map((s) => (s.key === 'bugfix' ? { ...s, description: '新的说明' } : s)));
@@ -84,7 +86,7 @@ describe('内置流程与角色', () => {
     expect(after).toMatchObject({ version: 2, description: '新的说明' });
     // Tasks keep referring to the version they started with.
     expect(workflows.get(before?.id ?? '')).toMatchObject({ version: 1, description: before?.description });
-    expect(workflows.list()).toHaveLength(16);
+    expect(workflows.list()).toHaveLength(originalWorkflows.length);
   });
 
   it('系统流程的 key 不占用户的命名空间：用户的 merge_branch 流程在同步内置流程后仍是最新版本并列出', async () => {
