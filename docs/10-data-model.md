@@ -200,8 +200,11 @@ type Acceptance = {
 | failed_phase | TEXT NULL | `TaskFailedPhase` |
 | failure | TEXT(JSON) NULL | `{ code, message, details? }` |
 | checkpoints | TEXT(JSON) | 启动时解析后的 `{ confirm_plan, accept_each_node, ask_on_uncertainty }` |
-| base_branch | TEXT | |
-| base_commit | TEXT NULL | worktree 创建时的基线 |
+| base_branch | TEXT | 比对任务中为新侧选择的分支、标签或提交 |
+| base_commit | TEXT NULL | 新侧基线；比对任务在准备时冻结 |
+| old_project_id | TEXT NULL → projects | 比对任务的老系统来源；引用它的任务删除后才可以删除该项目 |
+| old_ref | TEXT NULL | 比对任务创建时选择的老侧分支、标签或提交 |
+| old_commit | TEXT NULL | 比对任务准备时冻结的老侧提交 |
 | branch | TEXT NULL | |
 | merge_source | TEXT NULL | 合并任务的来源（27 §3.6，迁移 `0015_git_workbench`）：worktree 从它建出，准备阶段把 `base_branch` 合并进来 |
 | current_plan_id | TEXT NULL | 当前生效（confirmed）版本（无外键：plans 引用 tasks，两张表不能互相引用，D43） |
@@ -345,6 +348,7 @@ payload / response：
 | task_id | TEXT UNIQUE → tasks | |
 | path | TEXT UNIQUE | |
 | branch | TEXT | |
+| old_repo_path | TEXT NULL | 老侧专用目录预留成功后记入的仓库路径；只用于恢复或移除本任务的分离 HEAD 快照 |
 | base_commit | TEXT | |
 | status | TEXT | `WorktreeStatus` |
 | error | TEXT NULL | |

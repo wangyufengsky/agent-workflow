@@ -466,7 +466,7 @@ class AppError extends Error {
 | `PROJECT_PATH_NOT_GIT_REPO` | 400 | 选择的目录不是 Git 仓库根目录（仓库的子目录、不存在） |
 | `PROJECT_PATH_NO_GIT` | 400 | 选择的目录不在任何 Git 仓库里；添加项目对话框据此提出初始化 Git（D153） |
 | `PROJECT_ALREADY_EXISTS` | 409 | 同一仓库路径已添加 |
-| `PROJECT_HAS_ACTIVE_TASKS` | 409 | 删除项目时存在非终态任务 |
+| `PROJECT_HAS_ACTIVE_TASKS` | 409 | 删除项目时存在非终态任务，或项目仍是比对任务的老系统来源 |
 | **Git / worktree** | | |
 | `GIT_NOT_INSTALLED` | 500 | |
 | `GIT_COMMAND_FAILED` | 500 | `details: { args, exitCode, stderr }` |

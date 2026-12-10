@@ -32,8 +32,13 @@ import type { TaskState, TasksServiceDeps } from './tasks.state.ts';
  * What the task changed is compared with the merge base of its branch and the target branch (11 §5): the base
  * commit at first, the target's tip once a conflict resolution merged the target into the branch.
  */
-export function taskDiffBase(worktreePath: string, targetBranch: string): Promise<string> {
-  return mergeBase(worktreePath, `refs/heads/${targetBranch}`, 'HEAD');
+export function taskDiffBase(
+  worktree: Pick<Worktree, 'path' | 'baseCommit' | 'oldRepoPath'>,
+  targetBranch: string,
+): Promise<string> {
+  return worktree.oldRepoPath === null
+    ? mergeBase(worktree.path, `refs/heads/${targetBranch}`, 'HEAD')
+    : Promise.resolve(worktree.baseCommit);
 }
 
 /** Diffs of a task's worktree (11 §5) and of its nodes' commits (11 §6). */
@@ -80,8 +85,9 @@ export function createTaskDiffs(deps: TasksServiceDeps, state: TaskState) {
     const range = await deliveryRange(task);
     if (range !== null)
       return { base: range.base, files: await diffCommits(range.repo, range.base, range.head), worktreePath: null };
-    const { path } = readyWorktree(task);
-    const base = await taskDiffBase(path, task.baseBranch);
+    const worktree = readyWorktree(task);
+    const { path } = worktree;
+    const base = await taskDiffBase(worktree, task.baseBranch);
     return { base, files: await diffWorktree(path, base), worktreePath: path };
   }
 
@@ -149,7 +155,7 @@ export function createTaskDiffs(deps: TasksServiceDeps, state: TaskState) {
       const range = await deliveryRange(task);
       if (range !== null) return limitDiff(path, await diffCommitsFile(range.repo, range.base, range.head, path));
       const worktree = readyWorktree(task);
-      const base = await taskDiffBase(worktree.path, task.baseBranch);
+      const base = await taskDiffBase(worktree, task.baseBranch);
       return limitDiff(path, await diffWorktreeFile(worktree.path, base, path));
     },
 

@@ -10,6 +10,16 @@ export function createWorktreesRepo(db: DbExecutor) {
     insert(worktree: Worktree): void {
       db.insert(worktreesTable).values(worktree).run();
     },
+    recordComparisonDirectory(id: string, oldRepoPath: string): void {
+      const { changes } = db
+        .update(worktreesTable)
+        .set({ oldRepoPath })
+        .where(and(eq(worktreesTable.id, id), eq(worktreesTable.status, WorktreeStatus.Creating)))
+        .run();
+      if (changes === 0) {
+        throw new AppError(ErrorCode.StateTransitionInvalid, 'Comparison workspace is no longer being created', { id });
+      }
+    },
     find(id: string): Worktree | undefined {
       return db.select().from(worktreesTable).where(eq(worktreesTable.id, id)).get();
     },

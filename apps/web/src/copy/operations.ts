@@ -341,6 +341,7 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   page: '当前页面',
   browserTest: '浏览器测试授权',
   functionalTest: FUNCTIONAL_TEST_COPY.scope,
+  comparison: '新老系统比对设置',
   executionIds: FUNCTIONAL_TEST_COPY.execution,
   proposal: FUNCTIONAL_TEST_COPY.revision,
   fields: '表单字段',

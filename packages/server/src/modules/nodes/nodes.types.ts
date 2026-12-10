@@ -46,6 +46,7 @@ export type NodeRunContext = {
   requirement: string;
   /** The task worktree. */
   directory: string;
+  comparisonSnapshot?: string;
   /** The project repository, whose lock guards ref changes (D37). */
   repoPath: string;
   baseCommit: string;

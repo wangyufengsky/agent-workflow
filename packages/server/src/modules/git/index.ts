@@ -31,6 +31,7 @@ export {
   readHead,
   readOriginUrl,
   readRepoRoot,
+  resolveCommit,
 } from './git.queries.ts';
 export { distance, fetchAll, type GitRef, isAncestor, listBranches, mergeBase } from './git.refs.ts';
 export { fetchRemote, type GitNetwork, isPushRejected, originEnv, pushToOrigin } from './git.remote.ts';

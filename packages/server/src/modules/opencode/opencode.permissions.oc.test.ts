@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import {
   askKnowledgeOp,
   BashPolicy,
   cancelTaskOp,
+  confirmPlanOp,
   createDesignOp,
   createTaskOp,
   DesignSectionKind,
@@ -21,6 +22,7 @@ import {
   getDesignOp,
   getKnowledgeOp,
   getNodeOp,
+  getTaskContextOutputSchema,
   getTaskOp,
   InboxKind,
   listInboxOp,
@@ -36,6 +38,8 @@ import {
   reviseDesignOutlineOp,
   reviseDesignSectionOp,
   ServerEventType,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
+  TaskStatus,
   TranscriptSystemEvent,
   updateDesignOutlineOp,
   updateSettingsOp,
@@ -63,6 +67,9 @@ import { OpencodeEventType, ToolCallStatus } from './opencode.events.ts';
 const PROVIDER = 'aw-scripted';
 const PROJECT_PROVIDER = 'aw-project-scripted';
 const MODEL = 'scripted';
+const COMPARISON_PROBE = 'VERIFY_FIXED_COMPARISON';
+const OLD_COMPARISON_CONTENT = 'pinned-legacy-transaction';
+const COMPARISON_MUTATION = 'unexpected legacy mutation';
 const CONTEXT_PROBE = 'AW_CHECK_REQUEST_PROJECTION';
 const DISABLE_PROBE = 'AW_DISABLE_AFTER_PROJECTION';
 const SUMMARY_PROBE = 'AW_CHECK_BACKGROUND_SUMMARY';
@@ -75,6 +82,7 @@ const FOREIGN_PROBE = 'AW_CHECK_FOREIGN_RECALL';
 const coordinates = /messageId=(msg_\w+) partId=(prt_\w+)/;
 let overflowStage = 0;
 const contextRequests: ChatMessage[][] = [];
+let comparisonToolOutputs: string[] = [];
 let foregroundRequests = 0;
 const EFFORT_PROBE = 'VERIFY_MODEL_EFFORT';
 const sentEfforts: Array<string | undefined> = [];
@@ -188,6 +196,31 @@ function scriptedModel(): Server {
       let replyText = 'done';
       if (prompt.startsWith('{"userRequest":"VERIFY_RESEARCH_PERMISSION')) {
         replyText = JSON.stringify({ decision: 'once', reason: 'Verified repository checksum' });
+      } else if (hasProbe(COMPARISON_PROBE)) {
+        const outputs = messages.filter((message) => message.role === 'tool').map(textOf);
+        if (outputs.length === 0) {
+          calls = [operation(McpToolName.GetTaskContext, {})];
+        } else {
+          const context = getTaskContextOutputSchema.parse(JSON.parse(outputs[0] ?? ''));
+          if (context.oldWorkspace === undefined) throw new Error('Missing comparison context');
+          const filePath = join(context.oldWorkspace.path, 'README.md');
+          if (outputs.length === 1) {
+            calls = [{ name: 'read', args: { filePath } }];
+          } else if (outputs.length === 2) {
+            calls = [
+              { name: 'edit', args: { filePath, oldString: OLD_COMPARISON_CONTENT, newString: COMPARISON_MUTATION } },
+            ];
+          } else if (outputs.length === 3) {
+            calls = [{ name: 'write', args: { filePath, content: COMPARISON_MUTATION } }];
+          } else {
+            comparisonToolOutputs = outputs;
+            calls = [
+              operation(McpToolName.SubmitResult, {
+                summary: outputs[1]?.includes(OLD_COMPARISON_CONTENT) ? OLD_COMPARISON_CONTENT : 'Missing legacy file',
+              }),
+            ];
+          }
+        }
       } else if (hasProbe(TASK_SHELL_PROBE)) {
         const output = messages.find((message) => message.role === 'tool');
         calls = output
@@ -1351,3 +1384,59 @@ it('@opencode 设计的规划、生成、复审和重写分别通过用户的 MC
     await t.call(updateSettingsOp, { 'ai.sessionStartCommand': null, 'ai.sessionEndCommand': null });
   }
 }, 90_000);
+
+it('@opencode 比对节点读取任务启动时固定的老版本，两侧主工作区保持原分支', async () => {
+  const current = await addProject(t, { checkCommand: null });
+  const legacy = await addProject(t, {
+    checkCommand: null,
+    files: { 'README.md': OLD_COMPARISON_CONTENT },
+  });
+  const [newCommit, oldCommit] = await Promise.all(
+    [current, legacy].map(({ repo }) => repo.git('rev-parse', 'HEAD').then((sha) => sha.trim())),
+  );
+  await current.repo.git('tag', 'comparison-baseline');
+  const workflow = await workflowId(t, SYSTEM_COMPARE_WORKFLOW_KEY);
+  const awaitingPlan = taskReaches(t, TaskStatus.PlanReview, 25_000);
+  const created = await t.call(createTaskOp, {
+    projectId: current.project.id,
+    workflowId: workflow,
+    baseBranch: 'comparison-baseline',
+    comparison: { oldProjectId: legacy.project.id, oldRef: 'main' },
+    requirement: COMPARISON_PROBE,
+    checkpoints: { confirm_plan: true },
+  });
+  expect(created.status).toBe(201);
+  try {
+    await awaitingPlan;
+    await Promise.all(
+      [current, legacy].map(async ({ repo }) => {
+        await writeFile(join(repo.path, 'README.md'), 'moved-main');
+        await repo.git('commit', '-am', 'Move main after the task starts');
+      }),
+    );
+    await current.repo.git('tag', '-f', 'comparison-baseline');
+    await t.call(updateSettingsOp, { 'ai.defaultModel': `${PROVIDER}/${MODEL}` });
+    const done = nodeReaches(t, 'transaction_inventory', NodeStatus.Done, 25_000);
+    const confirmed = await t.call(confirmPlanOp, { id: created.body.id, version: 1 });
+    expect(confirmed.status).toBe(200);
+    await done;
+    const { body: detail } = await t.call(getTaskOp, { id: created.body.id });
+    expect(detail.git.baseCommit).toBe(newCommit);
+    expect((await current.repo.git('rev-parse', detail.git.branch ?? '')).trim()).toBe(newCommit);
+    expect(detail.comparison).toMatchObject({ oldProject: { id: legacy.project.id }, oldCommit });
+    expect(detail.nodes).toMatchObject([{ key: 'transaction_inventory', resultSummary: OLD_COMPARISON_CONTENT }]);
+    const context = getTaskContextOutputSchema.parse(JSON.parse(comparisonToolOutputs[0] ?? ''));
+    if (context.oldWorkspace === undefined) throw new Error('Missing comparison context');
+    expect(comparisonToolOutputs[2]).toContain('prevents you from using this specific tool call');
+    expect(comparisonToolOutputs[3]).toContain('prevents you from using this specific tool call');
+    expect(await readFile(join(context.oldWorkspace.path, 'README.md'), 'utf8')).toBe(OLD_COMPARISON_CONTENT);
+    for (const { repo } of [current, legacy]) {
+      expect((await repo.git('symbolic-ref', '--short', 'HEAD')).trim()).toBe('main');
+      expect(await readFile(join(repo.path, 'README.md'), 'utf8')).toBe('moved-main');
+    }
+    expect(await legacy.repo.git('worktree', 'list', '--porcelain')).toContain(`HEAD ${oldCommit}\ndetached`);
+  } finally {
+    await t.call(cancelTaskOp, { id: created.body.id });
+  }
+  expect(await legacy.repo.git('worktree', 'list', '--porcelain')).not.toContain('detached');
+}, 40_000);

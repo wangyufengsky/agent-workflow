@@ -21,7 +21,7 @@ import { formatDateTime } from '../../copy/common.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { SKILLS_COPY } from '../../copy/skills.ts';
 import { TASK_CODE_REVIEW_COPY } from '../../copy/task-code-review.ts';
-import { TASK_COPY as C } from '../../copy/tasks.ts';
+import { TASK_COPY as C, COMPARISON_COPY } from '../../copy/tasks.ts';
 import { useAsk } from '../assistant/use-ask.ts';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
@@ -156,6 +156,18 @@ export function TaskHeader({ task, pro, details, onDetailsChange }: Props) {
         {C.meta(task.key, task.project.name, task.workflow.name)}
         {task.archivedAt !== null && ` · ${C.archivedOn(formatDateTime(task.archivedAt))}`}
       </span>
+      {task.comparison !== undefined && (
+        <div className="col">
+          <span className="hint">
+            {COMPARISON_COPY.newSystem} · {task.project.name} ·{' '}
+            <code>{task.git.baseCommit ?? task.git.baseBranch}</code>
+          </span>
+          <span className="hint">
+            {COMPARISON_COPY.oldSystem} · {task.comparison.oldProject.name} ·{' '}
+            <code>{task.comparison.oldCommit ?? task.comparison.oldRef}</code>
+          </span>
+        </div>
+      )}
       {task.skills !== undefined && <UsedSkills skills={task.skills} />}
       {(task.result !== null || task.nodes.some((node) => node.status === NodeStatus.Done)) && (
         <div>
