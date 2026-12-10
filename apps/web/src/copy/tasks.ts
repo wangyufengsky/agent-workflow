@@ -35,6 +35,15 @@ export const NODE_STATUS_LABEL: Record<NodeStatus, string> = {
   [NodeStatus.Cancelled]: '已取消',
 };
 
+export const COMPARISON_COPY = {
+  newSystem: '新系统',
+  oldSystem: '老系统',
+  newRef: '新系统版本',
+  oldRef: '老系统版本',
+  refHint: (branch: string) => `分支、标签或提交，默认 ${branch}`,
+  needsOldSystem: '先选择老系统项目',
+} as const;
+
 export const HOME_TASK_COPY = {
   project: '项目',
   workflow: '流程',

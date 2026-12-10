@@ -236,6 +236,12 @@ export function createTaskActions(deps: TasksServiceDeps, state: TaskState, life
       projects.getRecord(projectId);
       deps.knowledge.assertProjectIdle(projectId);
       deps.gitReviews.assertProjectIdle(projectId);
+      const comparisonTasks = state.repo.comparisonTasks(projectId);
+      if (comparisonTasks.length > 0) {
+        throw new AppError(ErrorCode.ProjectHasActiveTasks, 'Delete the comparison tasks using this project first', {
+          tasks: comparisonTasks,
+        });
+      }
       const tasks = state.repo.list({ projectId });
       const active = tasks.filter((t) => !isTerminalState(taskMachine, t.status));
       if (active.length > 0) {

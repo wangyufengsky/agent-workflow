@@ -20,6 +20,7 @@ import {
   WorktreeStatus,
 } from '@aw/shared';
 import { diffWorktree, diffWorktreeFile } from '../git/index.ts';
+import { comparisonSnapshotPath } from '../worktrees/index.ts';
 import { taskDiffBase } from './tasks.diff.ts';
 import type { Task } from './tasks.repo.ts';
 import type { TaskState, TasksServiceDeps } from './tasks.state.ts';
@@ -112,6 +113,9 @@ export function createTaskContext(deps: TasksServiceDeps, state: TaskState) {
           previewPages: project.preview?.pages ?? null,
         },
         workspace: { path: worktree.path, branch: worktree.branch, baseCommit: worktree.baseCommit },
+        ...(task.oldCommit === null
+          ? {}
+          : { oldWorkspace: { path: comparisonSnapshotPath(worktree), baseCommit: task.oldCommit } }),
         attempt: {
           kind: attempt.kind,
           seq: attempt.seq,
@@ -221,7 +225,7 @@ export function createTaskContext(deps: TasksServiceDeps, state: TaskState) {
     async taskDiff(attempt: AttemptDTO, path: string | undefined): Promise<TaskDiffOutput> {
       const task = taskOf(attempt);
       const worktree = readyWorktree(task);
-      const base = await taskDiffBase(worktree.path, task.baseBranch);
+      const base = await taskDiffBase(worktree, task.baseBranch);
       const files = await diffWorktree(worktree.path, base);
       if (path === undefined || path === '') return { files };
       const file = files.find((f) => f.path === path);

@@ -26,6 +26,7 @@ import {
   PlanSource,
   planEditRules,
   type SubmitPlanInput,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
   TASK_KEY_PREFIX,
   TASK_TITLE_MAX_CHARS,
   TaskEvent,
@@ -38,7 +39,7 @@ import {
   WorkflowProblemCode,
   WorktreeStatus,
 } from '@aw/shared';
-import { branchExists, hasMergeHead } from '../git/index.ts';
+import { branchExists, hasMergeHead, resolveCommit } from '../git/index.ts';
 import type { Node } from '../nodes/index.ts';
 import { SessionPurpose } from '../opencode/index.ts';
 import { planGraphFromSubmission, validateSubmission } from '../plans/index.ts';
@@ -202,12 +203,36 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     });
   }
 
+  async function resolveComparison(task: Task, repoPath: string) {
+    if (task.oldProjectId === null) return {};
+    const oldProject = projects.getRecord(task.oldProjectId);
+    const { oldRef, baseCommit, oldCommit } = task;
+    if (baseCommit !== null && oldCommit !== null) {
+      return { startPoint: baseCommit, snapshot: { repoPath: oldProject.repoPath, commit: oldCommit } };
+    }
+    if (oldRef === null) {
+      throw new AppError(ErrorCode.StateTransitionInvalid, 'Comparison task is missing its old ref', {
+        taskId: task.id,
+      });
+    }
+    const [newSha, oldSha] = await Promise.all([
+      resolveCommit(repoPath, task.baseBranch),
+      resolveCommit(oldProject.repoPath, oldRef),
+    ]);
+    if (get(task.id).status === TaskStatus.Preparing) {
+      repo.update(task.id, { baseCommit: newSha, oldCommit: oldSha, updatedAt: clock.now() });
+    }
+    return { startPoint: newSha, snapshot: { repoPath: oldProject.repoPath, commit: oldSha } };
+  }
+
   /** `preparing`: branch and worktree (09 §6), then the next phase. Also resumes a preparation cut short. */
   async function prepare(taskId: string): Promise<void> {
     const task = get(taskId);
     const project = projects.getRecord(task.projectId);
     let worktree: Worktree;
     try {
+      const comparison = await resolveComparison(task, project.repoPath);
+      if (get(taskId).status !== TaskStatus.Preparing) return;
       const existing = worktrees.findByTask(taskId);
       const recovered =
         existing === undefined ? undefined : await worktrees.recoverPreparation(existing, project.repoPath);
@@ -228,6 +253,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
               ? { startPoint: task.functionalTest.moduleLaunch.baseline }
               : {}),
           ...(task.testStartCommit === null ? {} : { startPoint: task.testStartCommit }),
+          ...comparison,
         }));
       // A merge task starts at its source with the base branch merged in, conflicts left for its step (27 §3.6). A
       // preparation resumed after a restart may find the merge already under way.
@@ -288,17 +314,31 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
 
     /** What creating a task needs (11 §5.1): its project, workflow and base branch exist; resolves the branch. */
     async checkCreate(
-      input: Pick<CreateTaskRequest, 'projectId' | 'workflowId' | 'baseBranch' | 'browserTest' | 'functionalTest'>,
+      input: Pick<
+        CreateTaskRequest,
+        'projectId' | 'workflowId' | 'baseBranch' | 'browserTest' | 'functionalTest' | 'comparison'
+      >,
     ): Promise<string> {
       assertTestTarget(input);
       const project = projects.getRecord(input.projectId);
       // System workflows are started by the app only (27 §3.6).
-      if (workflows.get(input.workflowId).kind === WorkflowKind.System) {
+      const workflow = workflows.get(input.workflowId);
+      if (workflow.kind === WorkflowKind.System) {
         throw new AppError(ErrorCode.WorkflowNotFound, `Workflow ${input.workflowId} not found`, {
           id: input.workflowId,
         });
       }
       const baseBranch = input.baseBranch ?? project.defaultBranch;
+      if ((workflow.key === SYSTEM_COMPARE_WORKFLOW_KEY) !== (input.comparison !== undefined)) {
+        throw new AppError(ErrorCode.ValidationFailed, 'A comparison task needs an old project');
+      }
+      if (input.comparison !== undefined) {
+        const oldProject = projects.getRecord(input.comparison.oldProjectId);
+        if (oldProject.id === project.id) {
+          throw new AppError(ErrorCode.ValidationFailed, 'A comparison task needs two different projects');
+        }
+        return baseBranch;
+      }
       if (!(await branchExists(project.repoPath, baseBranch))) {
         throw new AppError(ErrorCode.GitBaseBranchNotFound, 'Base branch does not exist', { branch: baseBranch });
       }
@@ -338,6 +378,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         accept_each_node: input.checkpoints?.accept_each_node ?? workflow.definition.checkpoints.accept_each_node,
         ask_on_uncertainty: input.checkpoints?.ask_on_uncertainty ?? settings.get('ai.askOnUncertainty'),
       };
+      const oldProject = input.comparison === undefined ? null : projects.getRecord(input.comparison.oldProjectId);
       const id = randomUUID();
       const now = clock.now();
       unit.transact(() => {
@@ -356,6 +397,9 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
             skills: deps.skills.forWorkflow(input.projectId, workflow.key),
             status: TaskStatus.Draft,
             baseBranch: input.baseBranch,
+            ...(oldProject === null
+              ? {}
+              : { oldProjectId: oldProject.id, oldRef: input.comparison?.oldRef ?? oldProject.defaultBranch }),
             mergeSource: input.mergeSource ?? null,
             checkpoints,
             createdAt: now,

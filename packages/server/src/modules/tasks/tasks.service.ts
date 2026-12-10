@@ -73,7 +73,7 @@ import { testFollowupsTable } from './tasks.table.ts';
 
 /** Tasks (09 §2): lifecycle, the context their attempts read, decisions on their items, and their views. */
 export function createTasksService(deps: TasksServiceDeps & { events: EventBus }) {
-  const { db, plans, nodes, attempts, inbox, worktrees, workflows } = deps;
+  const { db, plans, nodes, attempts, inbox, projects, worktrees, workflows } = deps;
   const state = createTaskState(deps);
   const browserCases = createBrowserCases(deps.db, deps.projects);
   const delegation = createTaskDelegation(deps, state);
@@ -123,6 +123,14 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     const task = state.get(id);
     const workflow = workflows.get(task.workflowId);
     const worktree = worktrees.findByTask(id);
+    const comparison =
+      task.oldProjectId === null || task.oldRef === null
+        ? undefined
+        : {
+            oldProject: projects.getRecord(task.oldProjectId),
+            oldRef: task.oldRef,
+            oldCommit: task.oldCommit,
+          };
     const plan = task.status === TaskStatus.PlanReview ? plans.draft(id) : plans.confirmed(id);
     const summaries = nodes.summaries(id);
     const browserCaseHandoff = deps.browser.caseHandoffs.get(id);
@@ -187,6 +195,14 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
           }
         : {}),
       requirement: task.requirement,
+      ...(comparison === undefined
+        ? {}
+        : {
+            comparison: {
+              ...comparison,
+              oldProject: { id: comparison.oldProject.id, name: comparison.oldProject.name },
+            },
+          }),
       ...(task.browserCase === null ? {} : { browserCase: task.browserCase }),
       ...(browserCaseHandoff === undefined ? {} : { browserCaseHandoff }),
       ...(task.browserTest === null ? {} : { browserTest: task.browserTest }),

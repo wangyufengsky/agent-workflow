@@ -55,6 +55,7 @@ export type TaskChanges = Partial<
     | 'permissionMode'
     | 'failedPhase'
     | 'baseCommit'
+    | 'oldCommit'
     | 'branch'
     | 'currentPlanId'
     | 'startedAt'
@@ -81,7 +82,7 @@ export type NewTask = Pick<
   | 'createdAt'
   | 'updatedAt'
 > &
-  Partial<Pick<TaskRow, 'permissionMode' | 'functionalTest' | 'testStartCommit'>> & {
+  Partial<Pick<TaskRow, 'permissionMode' | 'functionalTest' | 'testStartCommit' | 'oldProjectId' | 'oldRef'>> & {
     checkpoints: Checkpoints;
     skills: SkillSnapshot[];
   };
@@ -189,6 +190,14 @@ export function createTasksRepo(db: DbExecutor) {
         .orderBy(desc(t.updatedAt), desc(t.seq))
         .all()
         .map(toTask);
+    },
+    comparisonTasks(projectId: string): string[] {
+      return db
+        .select({ key: t.key })
+        .from(t)
+        .where(eq(t.oldProjectId, projectId))
+        .all()
+        .map(({ key }) => key);
     },
     /** The workflow versions among `ids` that some task uses. */
     workflowsInUse(ids: readonly string[]): Set<string> {

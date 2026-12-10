@@ -11,6 +11,7 @@ import {
   InitiativeTemplateKind,
   PermissionMode,
   type ProjectDTO,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
   WorkflowKind,
 } from '@aw/shared';
 import { useQueries, useQuery } from '@tanstack/react-query';
@@ -30,7 +31,7 @@ import { HOME_COPY as C } from '../../copy/home.ts';
 import { INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
-import { BROWSER_TEST_COPY, HOME_TASK_COPY } from '../../copy/tasks.ts';
+import { BROWSER_TEST_COPY, COMPARISON_COPY, HOME_TASK_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
 import { AddMenu, type AddMenuItem } from '../assistant/add-menu.tsx';
@@ -139,6 +140,11 @@ export function HomeComposer({
   const browserTesting = workflowKey === BROWSER_TEST_WORKFLOW_KEY;
   const functionalTesting = workflowKey === FUNCTIONAL_TEST_WORKFLOW_KEY;
   const project = projects.find((p) => p.id === projectId);
+  const comparing = workflowKey === SYSTEM_COMPARE_WORKFLOW_KEY;
+  const [newRef, setNewRef] = useState('');
+  const [oldRef, setOldRef] = useState('');
+  const [oldProjectId, setOldProjectId] = useState('');
+  const oldProject = projects.find((p) => p.id !== projectId && p.id === oldProjectId);
   const functionalSource = useFunctionalTestSource({
     project,
     prefill: {
@@ -213,6 +219,20 @@ export function HomeComposer({
     permissionMode: taskMode,
     projectId,
     workflowId: workflows.data?.find((w) => w.key === workflowKey)?.id,
+    ...(comparing
+      ? {
+          comparison: {
+            newRef: newRef.trim(),
+            input:
+              oldProject === undefined
+                ? undefined
+                : {
+                    oldProjectId: oldProject.id,
+                    ...(oldRef.trim() === '' ? {} : { oldRef: oldRef.trim() }),
+                  },
+          },
+        }
+      : {}),
     requirement: text,
     attachmentIds: [...new Set([...(material === undefined ? [] : [material.id]), ...prefillIds, ...files.ids])],
     attachmentsBlocked:
@@ -260,6 +280,11 @@ export function HomeComposer({
   // A base branch belongs to the project it was picked in.
   const changeProject = (id: string) => {
     task.setOptions({ ...task.options, baseBranch: null });
+    setNewRef('');
+    if (id === oldProjectId) {
+      setOldProjectId('');
+      setOldRef('');
+    }
     setTestApproved(false);
     setApprovedFunctionalScope(undefined);
     functionalSource.reset();
@@ -402,10 +427,44 @@ export function HomeComposer({
                 projects={projects}
                 value={projectId}
                 disabled={knowledgeDraft !== undefined}
+                label={comparing ? COMPARISON_COPY.newSystem : undefined}
                 onChange={changeProject}
               />
             </div>
             <span className={styles.modeDescription}>{mode.description}</span>
+            {comparing && (
+              <div className="col">
+                <label className="col">
+                  {COMPARISON_COPY.newRef}
+                  <input
+                    className="input mono"
+                    value={newRef}
+                    onChange={(event) => setNewRef(event.target.value)}
+                    placeholder={project === undefined ? undefined : COMPARISON_COPY.refHint(project.defaultBranch)}
+                  />
+                </label>
+                <ProjectPicker
+                  projects={projects.filter((p) => p.id !== projectId)}
+                  value={oldProject?.id ?? ''}
+                  label={COMPARISON_COPY.oldSystem}
+                  onChange={(id) => {
+                    setOldProjectId(id);
+                    setOldRef('');
+                  }}
+                />
+                {oldProject !== undefined && (
+                  <label className="col">
+                    {COMPARISON_COPY.oldRef}
+                    <input
+                      className="input mono"
+                      value={oldRef}
+                      onChange={(event) => setOldRef(event.target.value)}
+                      placeholder={COMPARISON_COPY.refHint(oldProject.defaultBranch)}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
             {project !== undefined && workflow !== undefined && (
               <WorkflowSkillSummary projectId={project.id} workflowKey={workflow.key} />
             )}
@@ -594,6 +653,7 @@ export function HomeComposer({
           <MoreOptionsFields
             id={moreId}
             project={project}
+            showBranch={!comparing}
             value={task.options}
             onChange={(options) => {
               if (options.baseBranch !== task.options.baseBranch) setApprovedFunctionalScope(undefined);

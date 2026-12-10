@@ -53,18 +53,19 @@ export function ProjectPicker({
   onChange,
   conversation = false,
   disabled = false,
+  label = conversation ? A.sessionProject : HOME_TASK_COPY.project,
 }: {
   projects: readonly ProjectDTO[];
   value: string;
   onChange: (id: string) => void;
   conversation?: boolean;
   disabled?: boolean;
+  label?: string | undefined;
 }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const current = projects.find((project) => project.id === value);
   const isMissing = value !== '' && current === undefined;
-  const label = conversation ? A.sessionProject : HOME_TASK_COPY.project;
   const displayed =
     current?.name ?? (isMissing ? A.deletedProject : conversation ? A.generalConversation : C.chooseProject);
   const canOpen = !disabled && (conversation || projects.length > 0);

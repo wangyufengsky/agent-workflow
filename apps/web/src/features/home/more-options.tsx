@@ -42,6 +42,7 @@ function ConfirmationSwitch({
 export function MoreOptionsFields({
   id,
   project,
+  showBranch = true,
   value,
   onChange,
   confirmPlan,
@@ -49,6 +50,7 @@ export function MoreOptionsFields({
 }: {
   id: string;
   project: ProjectDTO;
+  showBranch?: boolean;
   value: MoreOptions;
   onChange: (value: MoreOptions) => void;
   confirmPlan: boolean;
@@ -77,24 +79,26 @@ export function MoreOptionsFields({
               onChange={(event) => onChange({ ...value, title: event.target.value })}
             />
           </label>
-          <label className={styles.field}>
-            <span>{C.baseBranch}</span>
-            <span className={styles.branch}>
-              <Icon name="branch" size="sm" />
-              <select
-                className="select"
-                value={value.baseBranch ?? ''}
-                onChange={(event) => onChange({ ...value, baseBranch: event.target.value || null })}
-              >
-                <option value="">{C.defaultBranch(project.defaultBranch)}</option>
-                {local.map((branch) => (
-                  <option key={branch.name} value={branch.name}>
-                    {branch.name}
-                  </option>
-                ))}
-              </select>
-            </span>
-          </label>
+          {showBranch && (
+            <label className={styles.field}>
+              <span>{C.baseBranch}</span>
+              <span className={styles.branch}>
+                <Icon name="branch" size="sm" />
+                <select
+                  className="select"
+                  value={value.baseBranch ?? ''}
+                  onChange={(event) => onChange({ ...value, baseBranch: event.target.value || null })}
+                >
+                  <option value="">{C.defaultBranch(project.defaultBranch)}</option>
+                  {local.map((branch) => (
+                    <option key={branch.name} value={branch.name}>
+                      {branch.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </label>
+          )}
         </section>
         <section className={styles.confirmation} aria-labelledby={`${fieldId}-confirmation`}>
           <h3 id={`${fieldId}-confirmation`} className={styles.heading}>

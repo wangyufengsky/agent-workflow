@@ -17,6 +17,7 @@ import {
   ScheduleRunTrigger,
   ScheduleStatus,
   ServerEventType,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
   scheduleMachine,
   TASK_TITLE_MAX_CHARS,
   type TaskSummaryDTO,
@@ -80,6 +81,9 @@ export function createSchedulesService({
   /** The latest version of a fixed workflow; AI-planned ones cannot run unattended (22 §1, D92). */
   function fixedWorkflow(key: string): WorkflowDTO {
     const workflow = workflows.latest(key);
+    if (workflow.key === SYSTEM_COMPARE_WORKFLOW_KEY) {
+      throw new AppError(ErrorCode.ValidationFailed, 'Choose both comparison projects in the task form');
+    }
     if (workflow.key === BROWSER_TEST_WORKFLOW_KEY)
       throw new AppError(
         ErrorCode.ValidationFailed,

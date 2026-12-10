@@ -253,6 +253,8 @@ stateDiagram-v2
 
 `restore`（21 §4.2）：以 PR 交付、worktree 已删除的任务按审查意见修改时，同一条记录回到 `creating`（`removed_at` 清空），在原路径上 `git worktree add <path> <branch>`（已有分支），成功 `created → ready`，失败 `create_failed → error`。
 
+比对任务准备时把两侧引用解析为固定提交。新侧任务工作区与老侧分离 HEAD 快照都准备完毕后才发 `workspace_ready`，取消或完成比对任务时移除两侧工作区。
+
 ## 7. 交付 Delivery
 
 每次「合并 / 建 PR」创建一条 delivery 记录，初始 `running`。

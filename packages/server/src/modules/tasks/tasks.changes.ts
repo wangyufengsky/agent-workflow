@@ -28,6 +28,7 @@ import {
   PREVIEW_PAGES_MAX,
   type RequestChangesRequest,
   type RequirementItemInput,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
   TaskEvent,
   TaskEventEntity,
   TaskFailedPhase,
@@ -106,7 +107,8 @@ export function createTaskChanges(
     if (confirmed === undefined) throw new Error(`Task ${task.key} has no confirmed plan`);
     const system = SYSTEM_NODES[revision.reason];
     const workflow = workflows.get(task.workflowId);
-    const revisingReview = isTaskCodeReview(workflow) || isDesignProposalWorkflow(workflow);
+    const revisingReview =
+      isTaskCodeReview(workflow) || isDesignProposalWorkflow(workflow) || workflow.key === SYSTEM_COMPARE_WORKFLOW_KEY;
     const spec: PlanNodeSpec = {
       key: nextKey(task.id, system.keyPrefix),
       title: system.title,

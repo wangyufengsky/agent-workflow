@@ -71,6 +71,7 @@ export const checkpointsSchema = z.object({
 });
 export type Checkpoints = z.infer<typeof checkpointsSchema>;
 
+export const SYSTEM_COMPARE_WORKFLOW_KEY = 'system_compare';
 export const FUNCTIONAL_TEST_WORKFLOW_KEY = 'functional_test';
 export const functionalTestScopeSchema = browserTestScopeSchema.extend({
   writes: z
@@ -116,6 +117,12 @@ export const createTaskRequestSchema = z.object({
   title: z.string().trim().min(1).max(TASK_TITLE_MAX_CHARS).optional(),
   /** Defaults to the project's default branch. */
   baseBranch: z.string().min(1).optional(),
+  comparison: z
+    .object({
+      oldProjectId: z.string().min(1),
+      oldRef: z.string().trim().min(1).optional(),
+    })
+    .optional(),
   checkpoints: checkpointsSchema.partial().optional(),
   /** Default true; false saves a draft (pro mode). */
   start: z.boolean().optional(),
@@ -331,6 +338,13 @@ export const taskDetailSchema = taskSummarySchema.extend({
     deliverable: workflowDeliverableSchema,
   }),
   checkpoints: checkpointsSchema,
+  comparison: z
+    .object({
+      oldProject: z.object({ id: z.string(), name: z.string() }),
+      oldRef: z.string(),
+      oldCommit: z.string().nullable(),
+    })
+    .optional(),
   git: z.object({
     baseBranch: z.string(),
     baseCommit: z.string().nullable(),

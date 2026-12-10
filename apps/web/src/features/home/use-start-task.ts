@@ -1,10 +1,10 @@
-import { type BrowserTestScope, type FunctionalTestScope, UiMode } from '@aw/shared';
+import { type BrowserTestScope, type CreateTaskRequest, type FunctionalTestScope, UiMode } from '@aw/shared';
 import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { REQUIREMENTS_COPY } from '../../copy/requirements.ts';
-import { BROWSER_TEST_COPY, HOME_TASK_COPY as C } from '../../copy/tasks.ts';
+import { BROWSER_TEST_COPY, HOME_TASK_COPY as C, COMPARISON_COPY } from '../../copy/tasks.ts';
 import { type DraftRequirement, isComplete, toInputs } from '../requirements/checklist-editor.tsx';
 import { useSettings } from '../settings/settings.queries.ts';
 import { useCreateTask } from '../tasks/tasks.queries.ts';
@@ -18,6 +18,7 @@ export function useStartTask({
   projectId,
   permissionMode,
   workflowId,
+  comparison,
   requirement,
   attachmentIds,
   attachmentsBlocked,
@@ -30,6 +31,7 @@ export function useStartTask({
   projectId: string;
   permissionMode: import('@aw/shared').PermissionMode;
   workflowId: string | undefined;
+  comparison?: { newRef: string; input: CreateTaskRequest['comparison'] };
   requirement: string;
   /** Files attached to the requirement (30 §2); none are still uploading or failed. */
   attachmentIds: readonly string[];
@@ -55,7 +57,8 @@ export function useStartTask({
     requirement.trim() !== '' &&
     !attachmentsBlocked &&
     checklistReady &&
-    !browserTestBlocked;
+    !browserTestBlocked &&
+    (comparison === undefined || comparison.input !== undefined);
   // Why「开始」is unavailable, said next to it (only the requirement can be missing once projects and workflows load).
   const blocked = canStart
     ? undefined
@@ -67,7 +70,9 @@ export function useStartTask({
           ? REQUIREMENTS_COPY.incomplete
           : browserTestBlocked
             ? BROWSER_TEST_COPY.invalidScope
-            : C.needsWorkflow;
+            : comparison !== undefined && comparison.input === undefined
+              ? COMPARISON_COPY.needsOldSystem
+              : C.needsWorkflow;
 
   const start = (asDraft = false) => {
     if (!canStart || submitting.current) return;
@@ -88,7 +93,14 @@ export function useStartTask({
         ...(functionalTest === undefined ? {} : { functionalTest }),
         ...(Object.keys(checkpoints).length === 0 ? {} : { checkpoints }),
         ...(more.title.trim() === '' ? {} : { title: more.title.trim() }),
-        ...(more.baseBranch === null ? {} : { baseBranch: more.baseBranch }),
+        ...(comparison === undefined
+          ? more.baseBranch === null
+            ? {}
+            : { baseBranch: more.baseBranch }
+          : {
+              comparison: comparison.input,
+              ...(comparison.newRef === '' ? {} : { baseBranch: comparison.newRef }),
+            }),
         ...(asDraft ? { start: false } : {}),
         ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
         ...(requirements.length === 0 ? {} : { requirements: toInputs(requirements) }),

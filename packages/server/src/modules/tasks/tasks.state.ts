@@ -49,7 +49,7 @@ import type { SettingsService } from '../settings/index.ts';
 import type { SkillsService } from '../skills/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
-import type { WorktreesService } from '../worktrees/index.ts';
+import { comparisonSnapshotPath, type WorktreesService } from '../worktrees/index.ts';
 import { createTasksRepo, type Task, type TaskChanges } from './tasks.repo.ts';
 import { createVerifySteps } from './tasks.verify.ts';
 
@@ -244,6 +244,7 @@ export function createTaskState(deps: TasksServiceDeps) {
       ...(task.browserCase === null ? {} : { browserCase: task.browserCase }),
       requirement: promptRequirement(task),
       directory: worktree.path,
+      ...(worktree.oldRepoPath === null ? {} : { comparisonSnapshot: comparisonSnapshotPath(worktree) }),
       repoPath: project.repoPath,
       baseCommit: worktree.baseCommit,
       checkCommand: project.checkCommand,
