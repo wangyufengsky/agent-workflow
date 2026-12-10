@@ -9,6 +9,7 @@ import {
   BROWSER_TEST_WORKFLOW_KEY,
   type BrowserCase,
   browserTestSubmitTool,
+  COMPARISON_REPLAY_STEP,
   COMPARISON_STEPS,
   type ComparisonAcceptance,
   type CreateTaskRequest,
@@ -75,6 +76,7 @@ import { createTaskDocuments } from './tasks.documents.ts';
 import { frontendVerified } from './tasks.frontend.ts';
 import { createTaskLifecycle } from './tasks.lifecycle.ts';
 import { assertCleanDiagnosis } from './tasks.performance.ts';
+import { createComparisonFollowups } from './tasks.replay-followups.ts';
 import { readTaskSkills, type StatusMatch } from './tasks.repo.ts';
 import { createTaskRequirements } from './tasks.requirements.ts';
 import { createTaskResults } from './tasks.result.ts';
@@ -95,6 +97,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
   const context = createTaskContext(deps, state);
   const requirements = createTaskRequirements(deps, state);
   const actions = createTaskActions(deps, state, lifecycle);
+  const comparisonFollowups = createComparisonFollowups(deps, state, lifecycle);
   const checks = createTaskChecks(deps, state, lifecycle);
   const diffs = createTaskDiffs(deps, state);
   const delivery = createTaskDelivery(deps, state);
@@ -191,8 +194,21 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     return {
       ...state.summary(task),
       permissionMode: task.permissionMode,
-      ...(task.oldProjectId === null ? {} : comparisonDetail(nodes.listByTask(id))),
+      ...(task.oldProjectId === null ? {} : comparisonDetail(nodes.listByTask(id), task.comparisonReplay)),
       ...(links.length ? { testLinks: links } : {}),
+      ...(() => {
+        const source = task.comparisonReplay?.source;
+        const link = links.find(({ kind, taskId }) => kind === 'rerun' && taskId === id);
+        return source === undefined || link === undefined
+          ? {}
+          : {
+              comparisonSourceReport: {
+                taskId: link.sourceId,
+                nodeId: source.nodeId,
+                staticCommit: source.staticCommit,
+              },
+            };
+      })(),
       ...(proposal
         ? {
             proposal: {
@@ -395,6 +411,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       return resultSubmissionFields(workflows.get(state.get(attempt.taskId).workflowId), nodes.get(attempt.nodeId));
     },
     projectIdOf: (id: string) => state.get(id).projectId,
+    isComparisonReplayTask: (id: string) => state.get(id).comparisonReplay !== null,
     oldComparisonProject(id: string): string {
       const task = state.get(id);
       if (task.workflowKey !== SYSTEM_COMPARE_WORKFLOW_KEY || task.oldProjectId === null)
@@ -559,6 +576,18 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
               behavior: deps.resolvePerformanceCases(project.id, requested.cases),
             }
           : undefined;
+      const selection = input.comparison?.replay;
+      if (selection !== undefined && project.replayCommand === null)
+        throw new AppError(ErrorCode.ValidationFailed, 'Configure a project replay command');
+      if (
+        selection !== undefined &&
+        !workflows.get(input.workflowId).definition.template?.nodes.some((node) => node.key === COMPARISON_REPLAY_STEP)
+      )
+        throw new AppError(ErrorCode.ValidationFailed, 'This workflow version does not support replay scenarios');
+      const comparisonReplay =
+        selection !== undefined && project.replayCommand !== null
+          ? { command: project.replayCommand, scenarios: deps.resolveReplayCases(project.id, selection) }
+          : undefined;
       const functionalTest = await resolveFunctionalTestScope(input, baseBranch);
       // 助手归属与任务同时提交，启动前已可跟进；登记失败时不留下无归属的任务。
       const id = deps.unit.transact(() => {
@@ -567,6 +596,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
           ...(functionalTest ? { functionalTest } : {}),
           ...(performanceOptimization === undefined ? {} : { performanceOptimization }),
           baseBranch,
+          ...(comparisonReplay === undefined ? {} : { comparisonReplay }),
         });
         onCreated?.(created);
         return created;
@@ -620,6 +650,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     },
     insertDraft: lifecycle.insertDraft,
     publishUpdate: state.publish,
+    comparisonFollowups,
     start(id: string): TaskDetailDTO {
       lifecycle.start(id);
       return detail(id);
@@ -760,7 +791,8 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       if (task.functionalTest !== null)
         throw new AppError(ErrorCode.NodeNotEditable, 'Functional testing stages must finish in order');
       if (
-        COMPARISON_STEPS.some((step) => step === node.key) &&
+        (COMPARISON_STEPS.some((step) => step === node.key) ||
+          (node.key === COMPARISON_REPLAY_STEP && task.comparisonReplay !== null)) &&
         comparisonReportStep(workflows.get(task.workflowId)) !== undefined
       )
         throw new AppError(ErrorCode.NodeNotEditable, 'Required comparison steps cannot be skipped');
@@ -787,7 +819,13 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       state.verify.checkResults(attempt.taskId, node, input.requirement_results);
       const { code_review, performanceDiagnosis, ...result } = input;
       const fields = resultSubmissionFields(workflow, node);
-      validateComparisonSubmission(fields.comparison, result.comparison, () => nodes.listByTask(task.id));
+      validateComparisonSubmission(
+        fields.comparison,
+        result.comparison,
+        () => nodes.listByTask(task.id),
+        task.comparisonReplay,
+        workflow.definition.template?.nodes.some(({ key }) => key === COMPARISON_REPLAY_STEP) === true,
+      );
       if (code_review !== undefined && !fields.review)
         throw new AppError(ErrorCode.McpToolNotAllowed, 'Structured findings are for the code review step');
       if (fields.performance) {

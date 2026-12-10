@@ -4,9 +4,11 @@ import type {
   AttemptDTO,
   BrowserCase,
   BrowserCaseReport,
+  ComparisonReplay,
   PerformanceOptimization,
   PerformanceRun,
   PlanGraph,
+  ReplayEvidence,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
@@ -44,6 +46,13 @@ export type NodesServiceDeps = {
     key: string,
     signal: AbortSignal,
   ) => Promise<PerformanceRun>;
+  runReplay: (
+    attempt: AttemptDTO,
+    ctx: NodeRunContext,
+    replay: ComparisonReplay,
+    signal: AbortSignal,
+  ) => Promise<ReplayEvidence>;
+  isComparisonReplayTask: (taskId: string) => boolean;
   isPerformanceTask: (taskId: string) => boolean;
   isBrowserTestTask?: (taskId: string) => boolean;
 };
@@ -63,6 +72,7 @@ export type NodeRunContext = {
   /** The task worktree. */
   directory: string;
   comparisonSnapshot?: string;
+  comparisonReplay?: ComparisonReplay;
   /** The project repository, whose lock guards ref changes (D37). */
   repoPath: string;
   baseCommit: string;

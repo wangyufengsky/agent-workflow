@@ -1,4 +1,11 @@
-import { COMPARISON_STEPS, type NodeStatus, type PlanGraph, planEditRules, type TaskDetailDTO } from '@aw/shared';
+import {
+  COMPARISON_REPLAY_STEP,
+  COMPARISON_STEPS,
+  type NodeStatus,
+  type PlanGraph,
+  planEditRules,
+  type TaskDetailDTO,
+} from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { EditTools } from '../../canvas/edit-tools.tsx';
 import { checkPlan, type PlanLock } from '../../canvas/plan-check.ts';
@@ -36,7 +43,10 @@ export function TaskPlanEditor({ task, base, lock, statuses, onDone }: Props) {
   const rules = planEditRules(workflow.data.definition, base.graph);
   const planLock =
     task.comparison?.structured === true
-      ? { base: lock?.base ?? base.graph, locked: new Set([...COMPARISON_STEPS, ...(lock?.locked ?? [])]) }
+      ? {
+          base: lock?.base ?? base.graph,
+          locked: new Set([...COMPARISON_STEPS, COMPARISON_REPLAY_STEP, ...(lock?.locked ?? [])]),
+        }
       : lock;
   const problems = checkPlan(graph, rules, planLock);
   return (

@@ -74,10 +74,13 @@ export const comparisonSubmissionSchema = z.discriminatedUnion('stage', [
 ]);
 export type ComparisonSubmission = z.infer<typeof comparisonSubmissionSchema>;
 
+export const replayBindingsSchema = z.array(z.object({ sceneId: text, row: rowNumber.nullable() }));
+
 export const comparisonAcceptanceSchema = z.object({
   rows: z.array(transactionRowSchema),
   selectedRows: z.array(rowNumber),
   submittedAttempt: z.int().nonnegative(),
+  replayBindings: replayBindingsSchema.optional(),
 });
 export type ComparisonAcceptance = z.infer<typeof comparisonAcceptanceSchema>;
 

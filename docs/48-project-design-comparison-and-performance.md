@@ -140,8 +140,11 @@
 <cmd> --side old|new --scenario <scenario.json> --target <环境名> --out <result.json>
 ```
 
+- **项目配置和目录。** 在新系统项目设置保存一个回放命令，例如 `node scripts/replay.mjs`。新旧两次调用均在任务固定的新侧检出目录执行同一命令。通过 `--side`、`--target` 选择目标测试环境，历史老侧提交只用于静态证据，老仓无需包含脚本。
+- **场景输入。** 功能测试的用例保存或修订可提供 `replayScenario`。建比对任务时选用例版本并绑定交易。脚本收到的 `--scenario` JSON 含 `input` 以及该侧可选的 `parameters`。如忽略 `/response/serial`，写成 `{"path":"/response/serial","reason":"两侧分别生成流水号"}`。数值容差再填 `maxDelta`，按绝对差值计算。
 - **输出 JSON 的字段：** `response`（规整后的应答字段）、`downstreamCalls`（可选，按顺序列出的下游调用）、`dbSnapshot`（可选）、`build`（实际部署的构建标识，可选）。
 - **退出码：** 0 表示执行完成；非 0 表示环境或脚本失败，记为「证据不足」，不算业务差异。
+- **接入验收。** 仓库内的 `e2e/fixtures/comparison-replay.mjs` 仅用合成输入检验参数和字段差异。团队接入时应将真实脚本放在新系统检出可用的位置，在测试环境准备合成交易和可记录下游次数的接收端，逐项核对两侧应答、下游调用和部署构建，脚本使用与所在系统一致的脱敏规则。
 
 ### 5.2 压测命令
 

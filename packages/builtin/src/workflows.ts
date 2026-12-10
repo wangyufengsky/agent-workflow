@@ -4,6 +4,7 @@ import {
   ARTIFACT_WORKFLOW_KEY,
   BROWSER_TEST_WORKFLOW_KEY,
   CODE_REVIEW_WORKFLOW_KEY,
+  COMPARISON_REPLAY_STEP,
   ComparisonStep,
   DESIGN_PROPOSAL_WORKFLOW_KEY,
   FRONTEND_WORKFLOW_KEY,
@@ -295,7 +296,7 @@ export const BUILTIN_WORKFLOWS: readonly BuiltinWorkflow[] = [
     planning: WorkflowPlanning.Fixed,
     deliverable: WorkflowDeliverable.Report,
     definition: {
-      allowedRoles: [BuiltinRoleKey.Reviewer, BuiltinRoleKey.DocumentProcessor],
+      allowedRoles: [BuiltinRoleKey.Reviewer, BuiltinRoleKey.Tester, BuiltinRoleKey.DocumentProcessor],
       checkpoints: noCheckpoints,
       defaultAcceptance: unchecked,
       template: {
@@ -319,12 +320,20 @@ export const BUILTIN_WORKFLOWS: readonly BuiltinWorkflow[] = [
             acceptance: unchecked,
           },
           {
+            key: COMPARISON_REPLAY_STEP,
+            title: '场景回放',
+            roleKey: BuiltinRoleKey.Tester,
+            instructions: '对确认范围的已选场景运行两侧回放命令，交付原始结果和差异。',
+            dependsOn: [ComparisonStep.Rules],
+            acceptance: unchecked,
+          },
+          {
             key: ComparisonStep.Report,
             title: '比对报告',
             roleKey: BuiltinRoleKey.DocumentProcessor,
             instructions:
-              '根据 get_task_context.comparisonInput 的交易表和规则对照撰写报告。用 submit_result 的 comparison 提交 stage `compare_report`，每行填写 row、verdict、evidenceType、reason 和 evidence（side、path、line）。仅有可定位的实际协议条款或明确的业务确认人时，才能标 expected_change 并填写 expectedBy（kind 为 clause 或 approver，reference 写明条款或确认人）。普通任务描述与双方静态代码不能充当业务确认。发现差异又缺少确认依据时，有可见回归线索标 suspected_regression，其余标 insufficient_evidence。replayed 仅用于真实两侧回放，historical 用于老侧历史报文及新侧实测，只有代码证据用 static。',
-            dependsOn: [ComparisonStep.Inventory, ComparisonStep.Rules],
+              '根据 get_task_context.comparisonInput 的交易表和规则对照撰写报告。用 submit_result 的 comparison 提交 stage `compare_report`，每行填写 row、verdict、evidenceType、reason 和 evidence（side、path、line）。仅有可定位的实际协议条款或明确的业务确认人时，才能标 expected_change 并填写 expectedBy（kind 为 clause 或 approver，reference 写明条款或确认人）。普通任务描述与双方静态代码不能充当业务确认。发现差异又缺少确认依据时，有可见回归线索标 suspected_regression，其余标 insufficient_evidence。读取 get_task_context.replayEvidence 时逐笔核对实际输出；复测沿用的静态对照必须注明 comparisonStaticCommit，禁止当作在本次提交重新核对的材料。回放失败为证据不足，不算业务差异。replayed 仅用于真实两侧回放，historical 用于老侧历史报文及新侧实测，只有代码证据用 static。',
+            dependsOn: [ComparisonStep.Inventory, ComparisonStep.Rules, COMPARISON_REPLAY_STEP],
             acceptance: unchecked,
           },
         ],

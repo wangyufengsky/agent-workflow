@@ -11,6 +11,7 @@ import {
   AttemptStatus,
   BROWSER_TEST_WORKFLOW_KEY,
   type BrowserCase,
+  type ComparisonReplay,
   type CreateTaskRequest,
   EDITABLE_NODE_STATUSES,
   ErrorCode,
@@ -50,7 +51,7 @@ import { SessionPurpose } from '../opencode/index.ts';
 import { planGraphFromSubmission, validateSubmission } from '../plans/index.ts';
 import type { Worktree } from '../worktrees/index.ts';
 import { mergeIntoWorktree } from './tasks.changes.ts';
-import { assertComparisonStepsKept } from './tasks.comparison.ts';
+import { assertComparisonStepsKept, comparisonPlan } from './tasks.comparison.ts';
 import { collectPerformanceMetrics } from './tasks.performance.ts';
 import type { Task } from './tasks.repo.ts';
 import type { TaskState, TasksServiceDeps } from './tasks.state.ts';
@@ -170,7 +171,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     }
     let template =
       task.functionalTest === null
-        ? workflow.definition.template
+        ? comparisonPlan(workflow, task.comparisonReplay)
         : createFunctionalTestTemplate(task.functionalTest.caseAttachmentIds.length > 0);
     if (template && task.functionalTest && task.testStartCommit) {
       // 复测在建任务的事务内已经绑定所选用例及版本，从环境准备开始。
@@ -415,6 +416,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     insertDraft(
       input: Omit<CreateTaskRequest, 'start' | 'performanceOptimization'> & {
         performanceOptimization?: PerformanceOptimization;
+        comparisonReplay?: ComparisonReplay;
         baseBranch: string;
         browserCase?: BrowserCase;
         testStartCommit?: string;
@@ -472,6 +474,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
             functionalTest: input.functionalTest ?? null,
             performanceOptimization: input.performanceOptimization ?? null,
             testStartCommit: input.testStartCommit ?? null,
+            comparisonReplay: input.comparisonReplay ?? null,
             browserCase: input.browserCase ?? null,
             skills: deps.skills.forWorkflow(input.projectId, workflow.key),
             status: TaskStatus.Draft,
@@ -591,7 +594,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         });
       }
       const workflow = workflows.get(task.workflowId);
-      assertComparisonStepsKept(workflow, draft.graph);
+      assertComparisonStepsKept(workflow, draft.graph, task.comparisonReplay);
       if (task.status === TaskStatus.Paused) {
         // Steps may have started finishing since the draft was saved; check again against what runs now.
         assertStartedStepsKept(task, draft.graph);
@@ -637,7 +640,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       }
       if (task.status === TaskStatus.Paused) assertStartedStepsKept(task, graph);
       const workflow = workflows.get(task.workflowId);
-      assertComparisonStepsKept(workflow, graph);
+      assertComparisonStepsKept(workflow, graph, task.comparisonReplay);
       const problems = validatePlanGraph(graph, planEditRules(workflow.definition, latest.graph));
       if (problems.length > 0) throw new AppError(ErrorCode.PlanInvalid, 'Plan graph is invalid', { problems });
       return plans.createDraft({

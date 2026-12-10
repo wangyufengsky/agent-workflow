@@ -49,6 +49,8 @@ export const PROJECTS_COPY = {
   checkCommand: '检查命令',
   fallbackCommand: '回退命令',
   perfCommand: '压测命令',
+  replayCommand: '回放命令',
+  replayCommandHint: '从新系统固定工作区执行。脚本接收 --side、--scenario、--target 和 --out 参数。',
   perfCommandHint: '性能诊断在没有附件时执行一次。脚本接收 --commit、--round 和 --out 参数。',
   checkCommandHint: '命令用于任务验收，例如 pnpm test。留空时没有可执行的检查命令。',
   fallbackCommandHint: '可选，例如 pnpm test。自动验收未能确定适用检查时使用。',

@@ -16,6 +16,7 @@ import {
   listInitiativeTemplatesOp,
   openInitiativePhaseOp,
   ServerEventType,
+  SYSTEM_COMPARE_WORKFLOW_KEY,
   saveInitiativeDraftOp,
   updateInitiativeTemplateOp,
   validateInitiativeDraft,
@@ -239,6 +240,33 @@ const unitTests = (key: string, phase: number, target: string, dependsOn: string
 });
 
 describe('阶段与解锁（34 §5.3–§5.4，D134）', () => {
+  it('工作包拒绝缺少第二项目的业务比对流程', async () => {
+    const { project } = await addProject(t, { checkCommand: null });
+    const created = await create({
+      projectId: project.id,
+      templateKey: 'tests_then_refactor',
+      requirement: '比较交易',
+      review: true,
+    });
+    const response = await t.call(saveInitiativeDraftOp, {
+      id: created.id,
+      phases: [{ title: '比对' }],
+      items: [
+        {
+          key: 'compare',
+          title: '退款',
+          phase: 1,
+          workflow: SYSTEM_COMPARE_WORKFLOW_KEY,
+          requirement: '比对退款',
+          dependsOn: [],
+        },
+      ],
+    });
+    expect(response.body).toMatchObject({
+      error: { code: ErrorCode.InitiativeBreakdownInvalid, details: { problems: [{ code: 'UNKNOWN_WORKFLOW' }] } },
+    });
+  });
+
   it('手动开启的阶段要等前面的工作包合入基础分支；开始后的工作包不能再改', async () => {
     const { repo, project } = await addProject(t, {
       files: { 'a/a.ts': 'export const a = 1;\n', 'b/b.ts': 'export const b = 2;\n' },

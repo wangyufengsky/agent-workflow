@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { FUNCTIONAL_TEST_JAVA_MAIN_SCRIPT } from '../../constants/functional-testing.ts';
 import { browserCaseActionSchema, browserCaseAssertionSchema } from './browser-cases.ts';
+import { replayScenarioSchema } from './comparison-replay.ts';
 
 const id = z.string().min(1).max(160);
 const note = z.string().trim().min(1).max(4000);
@@ -50,6 +51,7 @@ const caseDefinition = z.object({
   preconditions: z.array(note).max(20).default([]),
   requires: z.array(id).max(10).default([]),
   data: z.string().max(4000).default(''),
+  replayScenario: replayScenarioSchema.optional(),
   steps: z.array(z.discriminatedUnion('kind', [httpStep, browserStep])).max(40),
   cleanup: z.array(httpStep).max(10).default([]),
   source: z.object({ attachmentId: id, originalId: id.optional(), location: note }).optional(),

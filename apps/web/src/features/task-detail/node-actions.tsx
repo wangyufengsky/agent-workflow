@@ -1,6 +1,7 @@
 import {
   AttemptKind,
   AttemptStatus,
+  COMPARISON_REPLAY_STEP,
   COMPARISON_STEPS,
   NodeStatus,
   type NodeSummaryDTO,
@@ -24,7 +25,8 @@ const runningAttempt = (task: TaskDetailDTO, node: NodeSummaryDTO) =>
 const canSkip = (task: TaskDetailDTO, node: NodeSummaryDTO) =>
   task.performanceOptimization === undefined &&
   SKIPPABLE.includes(node.status) &&
-  (task.comparison?.structured !== true || !COMPARISON_STEPS.some((step) => step === node.key));
+  (task.comparison?.structured !== true ||
+    !(node.key === COMPARISON_REPLAY_STEP || COMPARISON_STEPS.some((step) => step === node.key)));
 
 /** Whether the step has any action right now; a finished step has none. */
 export const hasNodeActions = (task: TaskDetailDTO, node: NodeSummaryDTO) =>

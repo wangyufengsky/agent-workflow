@@ -1,6 +1,7 @@
 import type {
   BrowserCase,
   BrowserTestScope,
+  ComparisonReplay,
   FunctionalTestScope,
   PerformanceOptimization,
   TaskFailedPhase,
@@ -49,6 +50,7 @@ export const tasksTable = sqliteTable(
     oldProjectId: text('old_project_id').references(() => projectsTable.id, { onDelete: 'restrict' }),
     oldRef: text('old_ref'),
     oldCommit: text('old_commit'),
+    comparisonReplay: text('comparison_replay', { mode: 'json' }).$type<ComparisonReplay>(),
     branch: text('branch'),
     /** A merge task's source (27 §3.6): its worktree starts there and the base branch is merged in. */
     mergeSource: text('merge_source'),

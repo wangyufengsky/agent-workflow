@@ -13,6 +13,7 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { formatDateTime } from '../../copy/common.ts';
+import { COMPARISON_REPLAY_COPY } from '../../copy/comparison-replay.ts';
 import { FUNCTIONAL_TEST_COPY as C } from '../../copy/functional-testing.ts';
 import { AttachmentPreview } from '../attachments/attachment-preview.tsx';
 import styles from './functional-test.module.css';
@@ -126,6 +127,12 @@ export function CaseDefinition({
           <h4>{C.data}</h4>
           <pre>{item.data}</pre>
         </>
+      )}
+      {item.replayScenario !== undefined && (
+        <details>
+          <summary>{COMPARISON_REPLAY_COPY.scene}</summary>
+          <pre>{JSON.stringify(item.replayScenario, null, 2)}</pre>
+        </details>
       )}
       {item.steps.length > 0 && (
         <>
