@@ -2,6 +2,7 @@ import {
   AppError,
   type AttemptDTO,
   AttemptKind,
+  ComparisonSide,
   DESIGN_ATTEMPT_KINDS,
   ErrorCode,
   isDesignAttemptKind,
@@ -12,8 +13,8 @@ import {
   readSessionDesignSectionInputSchema,
   readSessionDesignSectionOutputSchema,
   SEARCH_DESIGNS_DESCRIPTION,
-  searchDesignsInputSchema,
   searchDesignsOutputSchema,
+  searchTaskDesignsInputSchema,
   submitDesignOutlineInputSchema,
   submitDesignOutlineOutputSchema,
   submitDesignReviewInputSchema,
@@ -44,11 +45,16 @@ export function createDesignSubmissionTools(
   return [
     defineMcpTool({
       name: McpToolName.SearchDesigns,
-      description: SEARCH_DESIGNS_DESCRIPTION,
+      description: `${SEARCH_DESIGNS_DESCRIPTION} In a comparison task node only, send side: old to search the source project.`,
       allowedKinds: PROJECT_KINDS,
-      input: searchDesignsInputSchema,
+      input: searchTaskDesignsInputSchema,
       output: searchDesignsOutputSchema,
-      handler: (input, { attempt }) => queries.search(projectOf(attempt), input),
+      handler: ({ side, ...input }, { attempt }) => {
+        if (side !== ComparisonSide.Old) return queries.search(projectOf(attempt), input);
+        if (attempt.taskId === null || attempt.nodeId === null)
+          throw new AppError(ErrorCode.McpToolNotAllowed, 'Old-side design search requires a comparison task node');
+        return queries.search(tasks.oldComparisonProject(attempt.taskId), input);
+      },
     }),
     defineMcpTool({
       name: McpToolName.ListDesignFiles,

@@ -211,7 +211,7 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
 
 ### 6.1 `get_task_context`
 
-比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
+比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。比对的只读权限也适用于文档处理员编写报告以及服务器重启后的会话。清单确认后，`comparisonInput` 提供总行数、缺口和已选交易的确认内容及行号；报告阶段还提供各行规则对照。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
 
 输入：`{}`
 
@@ -248,6 +248,8 @@ type HandoffOutput = {
 错误：`MCP_ATTEMPT_UNRESOLVED`。
 
 ### 6.2 `get_node_output`
+
+已完成的比对节点通过 `comparison` 返回结构化结果。报告修订节点可读取上一版报告，并通过任务上下文取得原确认范围。
 
 输入：`{ node_key: string }`
 输出：`{ key, title, summary, changes: Array<{ path; description }>, notes?, assumptions: string[], handoff?: HandoffOutput, reviewReport?, checkResults: Array<{ kind; passed; output }> }`
@@ -302,6 +304,8 @@ type HandoffOutput = {
 错误：`MCP_RESULT_ALREADY_SUBMITTED`、`VALIDATION_FAILED`。
 
 内置代码审查、版本比对审查和安全审查步骤可附带 `code_review: { scope, findings }`。`scope` 可以是 `{ kind: 'diff', from, to }` 或 `{ kind: 'files', commit, directory }`，提交均填写完整 Git SHA，整仓审查的目录用空串。发现沿用 Git 工作台的严重程度、分类、路径和行号协议。服务器验证每条发现归属审查范围及指定的文件版本，返回的任务报告含可跳转的位置。按反馈修订时沿用只读评审员，可通过 `get_node_output.reviewReport` 查看上轮报告，再提交完整的新报告。早期确认的流程仍可提交原有文字总结。
+
+新老系统业务比对的三个步骤要求提交 `comparison`。交易清单提交 `stage: transaction_inventory`、`rows` 和 `gaps`。规则对照和报告逐条提交确认范围内的 `row`，文件依据提供系统侧、仓库相对路径与正整数行号；两侧都有交易标识时，规则必须引用双方位置。报告记录判定、证据类型、说明和文件依据，预期变更须提供 `expectedBy` 的协议条款或业务确认人。
 
 性能诊断步骤的 `submit_result` 必须带 `performanceDiagnosis`。其中 `candidates` 的每一项包含 `cause`、至少一项 `evidence` 和 `alternatives`。另含 `additionalData` 及可选的 `experiments`。诊断证据可以用 `read_attachment` 读取，JFR 附件返回 JDK 打印的文字。
 
@@ -629,7 +633,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 ### 项目内搜索与读取
 
-- search_designs 接收 { query?, templateKey?, designId?, page? }，首位页码为 1，每页最多 50 项。关键词忽略大小写，交易码、完整仓库相对路径和可识别的完整表名优先，随后是标题、正文命中，同一优先级内按设计最近更新时间排列。路径匹配覆盖章节的静态证据、代码块和关联文件；仅匹配未归属章节的扫描文件时返回设计条目。省略关键词按模板分组列设计。返回 { items, nextPage }，项目含设计 ID、可空章节 ID、标题、设计标题、模板键、可空的代码基线 SHA、设计状态、可空的章节生成状态和命中片段。
+- search_designs 接收 { query?, templateKey?, designId?, page? }。比对任务节点还可传 `side: old` 搜索该任务的老项目；省略时仍查新项目。设计 ID 受查询项目约束。普通任务和问答传入 `side: old` 返回 `MCP_TOOL_NOT_ALLOWED`。普通助手的请求契约不含该字段。read_design_section 继续使用原项目范围。搜索从第 1 页开始，每页最多 50 项。关键词忽略大小写，交易码、完整仓库相对路径和可识别的完整表名优先，随后是标题、正文命中，同一优先级内按设计最近更新时间排列。路径匹配覆盖章节的静态证据、代码块和关联文件；仅匹配未归属章节的扫描文件时返回设计条目。省略关键词按模板分组列设计。返回 { items, nextPage }，项目含设计 ID、可空章节 ID、标题、设计标题、模板键、可空的代码基线 SHA、设计状态、可空的章节生成状态和命中片段。
 - 普通会话调用 read_design_section 传 { designId, sectionId, offset? }，返回 { title, generated, contentVersion, content, nextOffset }。content 按 UTF-16 偏移分页，从 0 开始，按返回的 nextOffset 续读，拼接后解析为 { summary, blocks, files, diagrams }。未生成章节的 content 是 JSON null。contentVersion 为标题与未分页内容的 SHA-256，纯审查状态变化不影响版本。设计工作台的原有调用仍传 { sectionId, field, offset? }，返回 { content, nextOffset }。
 - 问答与助手使用会话所属项目，任务节点使用任务所属项目。外部项目和不属于该设计的章节统一返回 NOT_FOUND。问答读取对话已保存的 design 授权，关闭时返回 MCP_TOOL_NOT_ALLOWED。省略整个来源对象创建时默认开启设计，已保存的旧记录缺字段时保持关闭。助手缺少项目归属时返回 MCP_TOOL_NOT_ALLOWED。助手工具仅限专业模式。展开文件原文仍受代码和文档权限约束。
 

@@ -54,6 +54,7 @@ import { performanceDiagnosisSchema } from './performance.ts';
 import { projectModuleCompoundSelectionSchema } from './project-modules.ts';
 import { requirementItemsInputSchema } from './requirements.ts';
 import { skillRefSchema } from './skills.ts';
+import { comparisonReportSchema, transactionRowSchema } from './system-comparison.ts';
 import { taskCodeReviewReportSchema } from './task-code-review.ts';
 
 export const taskDesignImpactSchema = designImpactLookupSchema.extend({
@@ -138,6 +139,7 @@ export type CreateTaskRequest = z.infer<typeof createTaskRequestSchema>;
 export const nodeResultSchema = submitResultInputSchema.extend({
   browserCaseReport: browserCaseReportSchema.optional(),
   reviewReport: taskCodeReviewReportSchema.optional(),
+  comparisonSelection: z.array(z.int().positive()).optional(),
   handoffAttemptId: z.string().optional(),
   handoffCommitSha: z.string().optional(),
 });
@@ -328,6 +330,10 @@ export const taskDetailSchema = taskSummarySchema.extend({
   browserTest: browserTestScopeSchema.optional(),
   functionalTest: functionalTestScopeSchema.optional(),
   skills: z.array(skillRefSchema).optional(),
+  comparisonReview: z
+    .object({ nodeId: z.string(), submittedAttempt: z.number(), rows: z.array(transactionRowSchema) })
+    .optional(),
+  comparisonReport: comparisonReportSchema.optional(),
   requirement: z.string(),
   failedPhase: taskFailedPhaseSchema.nullable(),
   failure: errorInfoSchema.nullable(),
@@ -345,6 +351,7 @@ export const taskDetailSchema = taskSummarySchema.extend({
       oldProject: z.object({ id: z.string(), name: z.string() }),
       oldRef: z.string(),
       oldCommit: z.string().nullable(),
+      structured: z.literal(true).optional(),
     })
     .optional(),
   git: z.object({

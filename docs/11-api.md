@@ -167,7 +167,9 @@ type CreateTaskRequest = {
 
 浏览器测试流程（`browser_test`）须携带 `browserTest: { target, writes: [{ method, path }] }`。`target` 是项目预览路径或不带凭据的 HTTP(S) 地址。写入方法为 POST、PUT、PATCH 或 DELETE，按完整路径匹配。任务详情返回同一份创建时冻结的授权。浏览器会话列表的 `attempts[].screenshots` 列出实际保存的截图文件。
 
-比对流程（`system_compare`）须指定不同于新系统的 `comparison.oldProjectId`。新侧使用 `baseBranch`，老侧使用 `oldRef`，两处均接受分支、标签或提交。省略时使用各自项目的默认分支，启动时冻结两侧实际提交。其他流程提交 `comparison` 返回 400 `VALIDATION_FAILED`。
+结构化比对在任务详情的 `comparison.structured` 标记三个固定步骤。跳过或调整任何一个固定步骤返回 409 `NODE_NOT_EDITABLE`。
+
+比对流程（`system_compare`）须指定不同于新系统的 `comparison.oldProjectId`。新侧使用 `baseBranch`，老侧使用 `oldRef`，两处均接受分支、标签或提交。省略时使用各自项目的默认分支，启动时冻结两侧实际提交。其他流程提交 `comparison` 返回 400 `VALIDATION_FAILED`。任务详情在清单待确认时提供 `comparisonReview`（节点、尝试号和行）；完成报告后提供 `comparisonReport`（清单总行数、缺口和所选交易的确认内容、规则、结论与证据）。
 
 检查点解析：请求值 > 流程 `definition.checkpoints` > 设置 `ai.askOnUncertainty`（仅 ask_on_uncertainty）。解析结果写入 `tasks.checkpoints`，之后不再变。
 
@@ -255,7 +257,7 @@ type ReviewCommentsDTO = {
 | GET | `/tasks/:id/nodes/:nodeId` | `NodeDetailDTO`：定义、状态、结果、检查结果、尝试列表、提交 sha、本节点 diff 统计 |
 | GET | `/tasks/:id/nodes/:nodeId/diff` | 本节点提交的 diff 文件列表 `DiffDTO`（`commit_sha^..commit_sha`，在项目仓库中读取，worktree 删除后仍可用）；没有提交的节点 `{ base: null, files: [] }` |
 | GET | `/tasks/:id/nodes/:nodeId/diff/file?path=` | 本节点提交中单文件的 unified diff `FileDiffDTO`；没有提交 → 404 `NOT_FOUND` |
-| POST | `/tasks/:id/nodes/:nodeId/accept` | `awaiting_acceptance → done` |
+| POST | `/tasks/:id/nodes/:nodeId/accept` | `awaiting_acceptance → done`。交易清单可提交 `comparison: { submittedAttempt, rows, selectedRows }`，省略时确认原表全部行；显式提交时按最终 `rows` 和对应行号确认 |
 | POST | `/tasks/:id/nodes/:nodeId/reject` | `{ feedback }`；→ `ready` |
 | POST | `/tasks/:id/nodes/:nodeId/retry` | `failed → ready`，`{ feedback? }` |
 | POST | `/tasks/:id/nodes/:nodeId/skip` 🅿 | `pending` / `ready` / `failed` → `skipped`，返回 `NodeDetailDTO`；其他状态 409 `STATE_TRANSITION_INVALID` |

@@ -5,6 +5,7 @@ import {
   AppError,
   AttachmentOwnerKind,
   acceptanceResponseSchema,
+  type ComparisonAcceptance,
   ErrorCode,
   FailureAction,
   failureResponseSchema,
@@ -20,6 +21,8 @@ import {
   WorktreeStatus,
 } from '@aw/shared';
 import { parseInput } from '../../core/http/errors.ts';
+import { nodeSessionAgent } from '../nodes/index.ts';
+import { acceptedTransactions } from './tasks.comparison.ts';
 import type { TaskLifecycle } from './tasks.lifecycle.ts';
 import type { Task } from './tasks.repo.ts';
 import type { TaskState, TasksServiceDeps } from './tasks.state.ts';
@@ -61,10 +64,16 @@ export function createTaskActions(deps: TasksServiceDeps, state: TaskState, life
     return item.taskId;
   }
 
-  async function acceptNode(taskId: string, nodeId: string) {
-    // The node must belong to the task whose worktree is committed (NODE_NOT_FOUND otherwise, before any change).
-    nodes.detail(taskId, nodeId);
-    return nodes.accept(nodeId, state.runContext(state.get(taskId)));
+  async function acceptNode(taskId: string, nodeId: string, edit?: ComparisonAcceptance) {
+    const node = nodes.detail(taskId, nodeId);
+    if (edit !== undefined && edit.submittedAttempt !== node.attemptCount) {
+      throw new AppError(
+        ErrorCode.StateTransitionInvalid,
+        'The transaction table has changed; review the latest submission',
+      );
+    }
+    const result = acceptedTransactions(node, edit);
+    return nodes.accept(nodeId, state.runContext(state.get(taskId)), result);
   }
 
   return {
@@ -88,10 +97,11 @@ export function createTaskActions(deps: TasksServiceDeps, state: TaskState, life
               const roleId = attempts.roleIdOf(attemptId);
               if (roleId === null) throw new Error(`Attempt ${attemptId} has no role`);
               const role = roles.get(roleId);
+              const task = state.get(taskOf(item));
               return {
-                agent: role.baseAgent,
+                agent: nodeSessionAgent(task.workflowKey, role.baseAgent),
                 system: role.prompt,
-                functionalTest: state.get(taskOf(item)).functionalTest !== null,
+                functionalTest: task.functionalTest !== null,
               };
             },
           );

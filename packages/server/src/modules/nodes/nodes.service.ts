@@ -176,6 +176,7 @@ export function createNodesService(deps: NodesServiceDeps) {
         summary: result.summary,
         changes: result.changes ?? [],
         ...(result.notes === undefined ? {} : { notes: result.notes }),
+        ...(result.comparison === undefined ? {} : { comparison: result.comparison }),
         ...(result.reviewReport === undefined ? {} : { reviewReport: result.reviewReport }),
         assumptions: result.assumptions ?? [],
         ...(handoff === undefined ? {} : { handoff }),

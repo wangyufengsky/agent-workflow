@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { acceptanceCheckKindSchema } from '../../enums/task.ts';
+import { comparisonSubmissionSchema } from '../api/system-comparison.ts';
 import { taskCodeReviewReportSchema } from '../api/task-code-review.ts';
 import { nodeHandoffOutputSchema } from './node-handoff.ts';
 
@@ -15,6 +16,7 @@ export const getNodeOutputOutputSchema = z.object({
   notes: z.string().optional(),
   assumptions: z.array(z.string()),
   handoff: nodeHandoffOutputSchema.optional(),
+  comparison: comparisonSubmissionSchema.optional(),
   reviewReport: taskCodeReviewReportSchema.optional(),
   checkResults: z.array(z.object({ kind: acceptanceCheckKindSchema, passed: z.boolean(), output: z.string() })),
 });

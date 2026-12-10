@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { REQUIREMENT_NOTE_MAX_CHARS, RESULT_SUMMARY_MAX_CHARS } from '../../constants/limits.ts';
 import { RequirementConclusion } from '../../enums/requirement.ts';
 import { performanceDiagnosisSchema } from '../api/performance.ts';
+import { comparisonSubmissionSchema } from '../api/system-comparison.ts';
 import { taskCodeReviewInputSchema } from '../api/task-code-review.ts';
 import { nodeHandoffSchema } from './node-handoff.ts';
 
@@ -24,6 +25,9 @@ export const submitResultInputSchema = z.object({
     .describe(
       'Required for performance diagnosis. Cite input evidence, distinguish alternatives, list missing measurements, and optionally suggest independent experiments.',
     ),
+  comparison: comparisonSubmissionSchema
+    .optional()
+    .describe('Required by structured system_compare steps. Use the stage named in the step instructions.'),
   handoff: nodeHandoffSchema.optional().describe('Short, evidenced handoff for steps that depend on this result'),
   self_check: z
     .object({ tests_run: z.boolean(), tests_passed: z.boolean().optional(), details: z.string().optional() })

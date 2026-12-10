@@ -43,6 +43,7 @@ import { frontendCheckCommands } from '../projects/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import { ARTIFACT_REVISION_PREFIX, ARTIFACT_ROUND_EVENT, type createTaskArtifacts } from './tasks.artifacts.ts';
 import { latestFinishedCodeReview } from './tasks.code-review.ts';
+import { comparisonReportStep, latestComparisonReport } from './tasks.comparison.ts';
 import { frontendVerified } from './tasks.frontend.ts';
 import type { Task } from './tasks.repo.ts';
 import type { TaskState, TasksServiceDeps } from './tasks.state.ts';
@@ -108,6 +109,7 @@ export function createTaskChanges(
     if (confirmed === undefined) throw new Error(`Task ${task.key} has no confirmed plan`);
     const system = SYSTEM_NODES[revision.reason];
     const workflow = workflows.get(task.workflowId);
+    const comparisonReport = comparisonReportStep(workflow);
     const revisingReview =
       isTaskCodeReview(workflow) ||
       isDesignProposalWorkflow(workflow) ||
@@ -116,7 +118,7 @@ export function createTaskChanges(
     const spec: PlanNodeSpec = {
       key: nextKey(task.id, system.keyPrefix),
       title: system.title,
-      roleKey: revisingReview ? BuiltinRoleKey.Reviewer : system.roleKey,
+      roleKey: comparisonReport?.roleKey ?? (revisingReview ? BuiltinRoleKey.Reviewer : system.roleKey),
       instructions: revision.instructions,
       dependsOn: leafKeys(confirmed.graph.nodes),
       acceptance: revisingReview ? { checks: [], manual: false } : system.acceptance,
@@ -494,7 +496,17 @@ export function createTaskChanges(
         if (isFrontendWorkflow(workflow)) return frontendRevision(taskId, feedback, attachmentIds, page);
         // The page the user looked at goes with the feedback, read from their own tab (29 §2.3).
         const withPage = page === undefined ? feedback : `${feedback}\n\n${browser.pageNote(taskId, page.tabId)}`;
-        if (isTaskCodeReview(workflow)) {
+        const comparisonReport = comparisonReportStep(workflow);
+        if (comparisonReport !== undefined) {
+          const previous = latestComparisonReport(nodes.listByTask(taskId));
+          if (previous === undefined)
+            throw new AppError(ErrorCode.StateTransitionInvalid, 'The task has no comparison report to revise');
+          instructions = [
+            `先用 agent-workflow_get_node_output 读取 ${previous.key} 的上一份报告。按用户反馈复核结论，并沿用两侧固定提交以及已确认交易和范围。`,
+            comparisonReport.instructions,
+            withPage,
+          ].join('\n\n');
+        } else if (isTaskCodeReview(workflow)) {
           const previous = latestFinishedCodeReview(nodes.listByTask(taskId));
           instructions = [
             '根据原需求和用户反馈重新核对审查报告。始终只读，不修改仓库文件。',

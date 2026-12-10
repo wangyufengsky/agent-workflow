@@ -13,6 +13,7 @@ import {
 } from '../contracts/api/delivery.ts';
 import { localPreviewPathSchema } from '../contracts/api/frontend.ts';
 import { diffSchema, fileDiffSchema } from '../contracts/api/git.ts';
+import { comparisonAcceptanceSchema } from '../contracts/api/system-comparison.ts';
 import {
   checkResultSchema,
   createTaskRequestSchema,
@@ -329,7 +330,9 @@ export const acceptNodeOp = defineOperationContract({
   refs: { id: InputRef.Task, nodeId: InputRef.Node },
   title: 'op.nodes.accept',
   description: 'Accept a step that waits for manual acceptance',
-  input: byNode,
+  input: byNode.extend({
+    comparison: comparisonAcceptanceSchema.optional(),
+  }),
   output: nodeDetailSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/tasks/:id/nodes/:nodeId/accept' },

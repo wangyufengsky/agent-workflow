@@ -4,6 +4,7 @@ import {
   ATTEMPT_SUBMIT_TOOL,
   type AttemptDTO,
   AttemptKind,
+  ComparisonStep,
   designSourceIssueSchema,
   ErrorCode,
   type ErrorInfo,
@@ -176,11 +177,21 @@ export function createSubmissionGuides(
         ? !(k in submitBrowserReportInputSchema.shape)
         : (k === 'code_review' && !fields.review) ||
           (k === 'requirement_results' && !fields.verify) ||
-          (k === 'performanceDiagnosis' && !fields.performance),
+          (k === 'performanceDiagnosis' && !fields.performance) ||
+          (k === 'comparison' && fields.comparison === undefined),
     );
     const example: Record<string, unknown> = { summary: exampleSummary };
     let instructions =
       'Start with summary. Add valid changes, self_check or evidenced handoff when useful. Delete omitted keys entirely, including empty arrays and objects.';
+    if (fields.comparison !== undefined) {
+      example.comparison = {
+        stage: fields.comparison,
+        rows: [],
+        ...(fields.comparison === ComparisonStep.Inventory ? { gaps: [] } : {}),
+      };
+      instructions =
+        'Follow the comparison fields in the step instructions. After the inventory, submit each confirmed row number from get_task_context.comparisonInput exactly once.';
+    }
     if (fields.performance) {
       example.performanceDiagnosis = {
         candidates: [],
