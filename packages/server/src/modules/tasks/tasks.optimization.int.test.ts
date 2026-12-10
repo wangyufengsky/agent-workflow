@@ -11,10 +11,12 @@ import {
   ErrorCode,
   FUNCTIONAL_TEST_NODE,
   FUNCTIONAL_TEST_WORKFLOW_KEY,
+  type FunctionalTestLaunch,
   functionalTestCaseSchema,
   functionalTestExecutionSchema,
   functionalTestReadOp,
   functionalTestRunSchema,
+  getPreviewOp,
   getTaskOp,
   MCP_SESSION_ARG,
   McpToolName,
@@ -25,7 +27,9 @@ import {
   reverifyPerformanceOp,
   ServerEventType,
   skipNodeOp,
+  startPreviewOp,
   startTaskOp,
+  stopPreviewOp,
   TaskStatus,
   updateProjectOp,
 } from '@aw/shared';
@@ -507,21 +511,9 @@ it('excludes upstream files from scope during normal conflict resolution against
   expect(await readFile(join(repo.path, 'hot.txt'), 'utf8')).toBe('candidate resolved');
 });
 
-it('starts the same local service configuration for the baseline and the changed candidate', async () => {
-  const requests = join(app.dataDir, 'local-business.txt');
-  const { project } = await projectFixture({
-    'package.json': JSON.stringify({ name: 'fixture', scripts: { dev: 'node server.mjs' } }),
-    'server.mjs': `
-      import { createServer } from 'node:http';
-      import { appendFileSync, readFileSync } from 'node:fs';
-      createServer((request, response) => {
-        if (request.url === '/business') appendFileSync(${JSON.stringify(requests)}, readFileSync('hot.txt'));
-        response.writeHead(200).end('ok');
-      }).listen(Number(process.env.PORT), '127.0.0.1');
-    `,
-  });
+async function localPerformanceCase(projectId: string, launch?: FunctionalTestLaunch) {
   const source = await app.call(createTaskOp, {
-    projectId: project.id,
+    projectId,
     workflowId: await workflowId(app, FUNCTIONAL_TEST_WORKFLOW_KEY),
     requirement: 'Save a local service check',
     functionalTest: { target: '/', writes: [], caseAttachmentIds: [] },
@@ -560,28 +552,52 @@ it('starts the same local service configuration for the baseline and the changed
   app.fake.enqueue(script().hang(), { title: '准备环境' });
   await app.call(startTaskOp, { id: sourceId });
   const { attempt } = await environment;
-  const mcp = await connectMcp(app.mcpUrl, app.app.mcpToken);
-  try {
-    const session = app.app.services.attempts.get(attempt.id).opencodeSessionId;
-    const prepared = await callTool(mcp, McpToolName.TestEnvironmentPrepare, {
-      [MCP_SESSION_ARG]: session,
-      launch: { directory: '.', source: 'package.json', script: 'dev', readyPath: '/' },
-    });
-    expect(prepared.isError, JSON.stringify(prepared.body)).toBe(false);
-    const { environment } = functionalTestRunSchema.parse(prepared.body);
-    expect(environment.ready, JSON.stringify(environment)).toBe(true);
-  } finally {
-    await mcp.close();
+  if (launch !== undefined) {
+    const mcp = await connectMcp(app.mcpUrl, app.app.mcpToken);
+    try {
+      const session = app.app.services.attempts.get(attempt.id).opencodeSessionId;
+      const prepared = await callTool(mcp, McpToolName.TestEnvironmentPrepare, {
+        [MCP_SESSION_ARG]: session,
+        launch,
+      });
+      expect(prepared.isError, JSON.stringify(prepared.body)).toBe(false);
+      const { environment } = functionalTestRunSchema.parse(prepared.body);
+      expect(environment.ready, JSON.stringify(environment)).toBe(true);
+    } finally {
+      await mcp.close();
+    }
   }
   const saved = (await app.call(functionalTestReadOp, { taskId: sourceId })).body.cases[0];
   if (saved === undefined) throw new Error('Missing saved local case');
+  return { taskId: sourceId, caseId: saved.id, version: saved.version };
+}
+
+it('starts the same local service configuration for the baseline and the changed candidate', async () => {
+  const requests = join(app.dataDir, 'local-business.txt');
+  const { project } = await projectFixture({
+    'package.json': JSON.stringify({ name: 'fixture', scripts: { dev: 'node server.mjs' } }),
+    'server.mjs': `
+      import { createServer } from 'node:http';
+      import { appendFileSync, readFileSync } from 'node:fs';
+      createServer((request, response) => {
+        if (request.url === '/business') appendFileSync(${JSON.stringify(requests)}, readFileSync('hot.txt'));
+        response.writeHead(200).end('ok');
+      }).listen(Number(process.env.PORT), '127.0.0.1');
+    `,
+  });
+  const selection = await localPerformanceCase(project.id, {
+    directory: '.',
+    source: 'package.json',
+    script: 'dev',
+    readyPath: '/',
+  });
   audit();
   const outcome = waitForEvent(
     app.app.events,
     ServerEventType.TaskUpdated,
-    ({ id, status }) => id !== sourceId && (status === TaskStatus.Review || status === TaskStatus.Failed),
+    ({ id, status }) => id !== selection.taskId && (status === TaskStatus.Review || status === TaskStatus.Failed),
   );
-  const id = await start(project.id, { cases: [{ taskId: sourceId, caseId: saved.id, version: saved.version }] });
+  const id = await start(project.id, { cases: [selection] });
   await outcome;
   const task = await get(id);
   expect(task.status, JSON.stringify(task.failure)).toBe(TaskStatus.Review);
@@ -592,4 +608,77 @@ it('starts the same local service configuration for the baseline and the changed
   expect(result.baseline.cases[0]?.status).toBe('passed');
   expect(result.candidate.cases[0]?.status).toBe('passed');
   expect(await readFile(requests, 'utf8')).toBe('baseline\ncandidate\n');
+});
+
+it('does not test a changed candidate through a manually started default preview', async () => {
+  const requests = join(app.dataDir, 'default-preview-business.txt');
+  const { project } = await projectFixture({
+    'server.mjs': `
+      import { createServer } from 'node:http';
+      import { appendFileSync, readFileSync } from 'node:fs';
+      const variant = readFileSync('hot.txt', 'utf8');
+      createServer((request, response) => {
+        if (request.url === '/business') appendFileSync(${JSON.stringify(requests)}, variant);
+        response.writeHead(request.url === '/business' && variant.startsWith('candidate') ? 503 : 200).end(variant);
+      }).listen(Number(process.env.PORT), '127.0.0.1');
+    `,
+  });
+  const configured = await app.call(updateProjectOp, {
+    id: project.id,
+    preview: { command: 'node server.mjs', setupCommand: null, readyPath: '/', pages: ['/'], extraOrigins: [] },
+  });
+  expect(configured.status).toBe(200);
+  const selection = await localPerformanceCase(project.id);
+  const implementation = waitForEvent(
+    app.app.events,
+    ServerEventType.AttemptUpdated,
+    ({ attempt, nodeId, taskId }) =>
+      taskId !== null &&
+      attempt.status === AttemptStatus.Running &&
+      app.app.services.tasks.detail(taskId).nodes.some((node) => node.id === nodeId && node.key === 'perf_implement'),
+  );
+  const id = await start(project.id, { cases: [selection] }, script().hang());
+  const { attempt } = await implementation;
+  const preview = await app.call(startPreviewOp, { taskId: id });
+  expect(preview.status).toBe(200);
+  if (preview.body.url === null) throw new Error('Manual preview did not start');
+  expect(await (await fetch(preview.body.url)).text()).toBe('baseline\n');
+  const directory = (await get(id)).git.worktreePath;
+  if (directory === null) throw new Error('Missing worktree');
+  await writeFile(join(directory, 'hot.txt'), 'candidate\n');
+  audit();
+  const outcome = waitForEvent(
+    app.app.events,
+    ServerEventType.TaskUpdated,
+    (task) => task.id === id && (task.status === TaskStatus.Review || task.status === TaskStatus.Failed),
+  );
+  const mcp = await connectMcp(app.mcpUrl, app.app.mcpToken);
+  try {
+    const { opencodeSessionId } = app.app.services.attempts.get(attempt.id);
+    const submitted = await callTool(mcp, McpToolName.SubmitResult, {
+      [MCP_SESSION_ARG]: opencodeSessionId,
+      summary: 'Changed service behavior',
+    });
+    expect(submitted.isError, JSON.stringify(submitted.body)).toBe(false);
+  } finally {
+    await mcp.close();
+  }
+  await outcome;
+  const observations = await readFile(requests, 'utf8');
+  const blocked = await get(id);
+  expect(blocked.status, observations).toBe(TaskStatus.Failed);
+  const verify = blocked.nodes.find(({ key }) => key === 'perf_verify');
+  if (verify === undefined) throw new Error('Missing verify step');
+  const blockedAttempt = app.app.services.tasks.node(id, verify.id).attempts.at(-1);
+  expect(blockedAttempt?.error?.code).toBe(ErrorCode.PerformancePreviewActive);
+  expect(observations).toBe('baseline\n');
+  expect((await app.call(getPreviewOp, { taskId: id })).body.url).toBe(preview.body.url);
+
+  expect((await app.call(stopPreviewOp, { taskId: id })).status).toBe(200);
+  const failed = taskReaches(app, TaskStatus.Failed);
+  expect((await app.call(retryTaskOp, { id })).status).toBe(200);
+  await failed;
+  expect(await readFile(requests, 'utf8')).toBe('baseline\ncandidate\n');
+  const checked = app.app.services.tasks.node(id, verify.id).result?.performanceRun;
+  expect(checked?.cases[0]?.status).toBe('failed');
 });

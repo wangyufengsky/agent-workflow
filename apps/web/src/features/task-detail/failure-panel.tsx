@@ -8,6 +8,7 @@ import { Markdown } from '../../components/markdown.tsx';
 import { Panel } from '../../components/panel.tsx';
 import { toast } from '../../components/toast.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { ERROR_COPY } from '../../copy/errors.ts';
 import { TASK_COPY as C } from '../../copy/tasks.ts';
 import { PageCheckResultView } from '../preview/page-check-result.tsx';
 import { RequirementsSection } from '../requirements/requirements-section.tsx';
@@ -105,7 +106,7 @@ function LastTry({ taskId, nodeId }: { taskId: string; nodeId: string }) {
   if (node.data === undefined) return null;
   const last = lastFailure(node.data);
   const run = node.data.result?.performanceRun;
-  return run !== undefined ? (
+  return run !== undefined && last?.kind !== 'attempt' ? (
     <PerformanceBehavior title={node.data.title} run={run} />
   ) : last === null ? null : (
     <LastFailureView taskId={taskId} last={last} />
@@ -157,6 +158,12 @@ function LastFailureView({ taskId, last }: { taskId: string; last: LastFailure }
         </div>
       );
     case 'attempt':
+      if (last.error?.code === ErrorCode.PerformancePreviewActive)
+        return (
+          <p className="hint" data-testid="last-failure">
+            {ERROR_COPY[last.error.code]}
+          </p>
+        );
       return (
         <p className="hint" data-testid="last-failure">
           {C.lastAttempt(last.aborted, last.error?.code)}

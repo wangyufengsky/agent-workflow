@@ -296,9 +296,17 @@ export function createPreviewsService({
     return (await resolveConfiguration(taskId, readyWorktree(taskId))).preview;
   }
 
-  function activePreview(taskId: string, expected?: TestLaunchEvidence): Promise<Preview> | undefined {
+  function activePreview(taskId: string, expected?: TestLaunchEvidence, fresh = false): Promise<Preview> | undefined {
     const entry = entries.get(taskId);
     if (entry === undefined || (!entry.starting && entry.state !== PreviewState.Running)) return undefined;
+    if (fresh)
+      throw new AppError(
+        ErrorCode.PerformancePreviewActive,
+        'Stop the active preview and retry performance verification',
+        {
+          taskId,
+        },
+      );
     if (expected !== undefined && !isDeepStrictEqual(expected, entry.evidence))
       throw new AppError(
         ErrorCode.StateTransitionInvalid,
@@ -350,8 +358,9 @@ export function createPreviewsService({
         baseline?: string;
       } = {},
     ): Promise<Preview> {
+      const fresh = baseline !== undefined && proposed === undefined;
       if (proposed === undefined) {
-        const prior = activePreview(taskId);
+        const prior = activePreview(taskId, undefined, fresh);
         if (prior !== undefined) return prior;
       }
       const worktree = readyWorktree(taskId, baseline);
@@ -360,12 +369,12 @@ export function createPreviewsService({
           ? await resolveConfiguration(taskId, worktree)
           : await resolveTestLaunch(worktree, proposed, env);
       const evidence = 'evidence' in preview ? preview.evidence : undefined;
-      const prior = activePreview(taskId, evidence);
+      const prior = activePreview(taskId, evidence, fresh);
       if (prior !== undefined) return prior;
       for (;;) {
         await makeRoom(taskId, queue);
         queue?.throwIfAborted();
-        const queued = activePreview(taskId, evidence);
+        const queued = activePreview(taskId, evidence, fresh);
         if (queued !== undefined) return queued;
         if (activeOthers(taskId).length < settings.get('preview.maxRunning')) break;
       }

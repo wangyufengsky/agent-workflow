@@ -63,6 +63,7 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.NodeNotFound]: '这个步骤不存在。',
   [ErrorCode.NodeNotEditable]: '这个步骤已经开始，不能再修改或删除。',
   [ErrorCode.NodeAttemptsExhausted]: '有一个步骤多次尝试仍没有完成。',
+  [ErrorCode.PerformancePreviewActive]: '请先停止此任务正在运行的页面预览，再重试性能验证。',
   [ErrorCode.PerformanceVerificationRequired]: '候选提交已改变，请重新验证性能改动后再交付。',
   [ErrorCode.DiffScopeExceeded]: '改动超出了允许的路径。撤回越界改动，或增加允许路径后重新验证。',
   [ErrorCode.PerformanceDiagnosisFailed]: '性能诊断无法继续。请检查压测命令、输出文件或 JDK 的 jfr 工具是否可用。',

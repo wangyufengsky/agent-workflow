@@ -565,6 +565,10 @@ export function createFunctionalTests({
         }
         if (compound !== undefined) serviceGroups.get(taskId)?.signal.throwIfAborted();
       } catch (error) {
+        if (error instanceof AppError && error.code === ErrorCode.PerformancePreviewActive) {
+          ownedPreviews.delete(taskId);
+          throw error;
+        }
         if (!(error instanceof AppError || error instanceof TypeError || error instanceof DOMException)) throw error;
         reason = redactText(error.message);
         if (local && startAttempted && compound === undefined) {
