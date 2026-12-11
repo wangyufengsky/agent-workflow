@@ -196,10 +196,13 @@ describe('性能诊断', () => {
         files: {
           'hang.mjs': `
 import { appendFileSync } from 'node:fs';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 appendFileSync(process.argv[2], 'run\\n');
-const socket = connect(Number(process.argv[3]), '127.0.0.1');
-socket.once('connect', () => socket.write(String(process.pid)));
+// Keep the benchmark alive without leaving the PID handshake socket open.
+createServer().listen(0, '127.0.0.1', () => {
+  const socket = connect(Number(process.argv[3]), '127.0.0.1');
+  socket.once('connect', () => socket.end(String(process.pid)));
+});
 `,
         },
       });
@@ -207,7 +210,15 @@ socket.once('connect', () => socket.write(String(process.pid)));
       const id = await start(project.id);
       const connection = await started;
       socket = connection;
-      const pid = await new Promise<number>((resolve) => connection.once('data', (bytes) => resolve(Number(bytes))));
+      let reportedPid = '';
+      connection.setEncoding('utf8');
+      connection.on('data', (chunk: string) => {
+        reportedPid += chunk;
+      });
+      await once(connection, 'close');
+      const pid = Number(reportedPid);
+      expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+      expect(process.kill(pid, 0)).toBe(true);
       const dataDir = app.dataDir;
       await app.close();
       expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));

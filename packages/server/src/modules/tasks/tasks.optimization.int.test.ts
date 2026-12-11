@@ -366,29 +366,46 @@ it('stops and settles a live measurement during application shutdown', async () 
   await once(endpoint, 'listening');
   const address = endpoint.address();
   if (address === null || typeof address === 'string') throw new Error('Missing cancellation fixture');
+  let socket: Socket | undefined;
   try {
     const { project } = await addProject(app, {
       files: {
-        'hang.mjs': "import { connect } from 'node:net'; connect(Number(process.argv[2]), '127.0.0.1');",
+        'hang.mjs': `
+import { connect, createServer } from 'node:net';
+// Keep the benchmark alive after the PID handshake has closed normally.
+createServer().listen(0, '127.0.0.1', () => {
+  const socket = connect(Number(process.argv[2]), '127.0.0.1');
+  socket.once('connect', () => socket.end(String(process.pid)));
+});
+`,
       },
     });
     await app.call(updateProjectOp, { id: project.id, perfCommand: `node hang.mjs ${address.port}` });
     const id = await start(project.id);
-    const socket = await started;
-    const disconnected = once(socket, 'close');
+    const connection = await started;
+    socket = connection;
+    let reportedPid = '';
+    connection.setEncoding('utf8');
+    connection.on('data', (chunk: string) => {
+      reportedPid += chunk;
+    });
+    await once(connection, 'close');
+    const pid = Number(reportedPid);
+    expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+    expect(process.kill(pid, 0)).toBe(true);
     const failedNode = waitForEvent(
       app.app.events,
       ServerEventType.NodeUpdated,
       ({ taskId, node }) => taskId === id && node.key === 'perf_baseline' && node.status === 'failed',
     );
-    await app.app.close();
-    await Promise.all([disconnected, failedNode]);
-    expect(socket.destroyed).toBe(true);
+    await Promise.all([app.app.close(), failedNode]);
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
     const replacement = await createTestApp({ dataDir: app.dataDir });
     app = replacement;
     const task = await get(id);
     expect(task.nodes.find(({ key }) => key === 'perf_baseline')?.status).toBe('failed');
   } finally {
+    socket?.destroy();
     endpoint.close();
     await once(endpoint, 'close');
   }
