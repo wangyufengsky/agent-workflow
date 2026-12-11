@@ -71,6 +71,8 @@
 }
 .markdown th,
 .markdown td {
+  overflow-wrap: normal;
+  word-break: normal;
   padding: var(--s-1) var(--s-3);
   border: 1px solid var(--line);
   text-align: left;

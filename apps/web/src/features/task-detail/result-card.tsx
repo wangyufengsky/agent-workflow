@@ -42,7 +42,7 @@ import { PerformanceComparison, PerformanceReport } from './performance-report.t
 import { PerformanceReverify } from './performance-reverify.tsx';
 import { RemoteDeliveryStatus } from './remote-delivery-status.tsx';
 import { ReviewComments } from './review-comments.tsx';
-import { TaskComparisonReport } from './task-comparison.tsx';
+import { TaskComparisonReport } from './task-comparison-report.tsx';
 import styles from './task-page.module.css';
 import { TaskReplayReport } from './task-replay-report.tsx';
 
@@ -188,7 +188,7 @@ export function ResultCard({ task }: { task: TaskDetailDTO }) {
             {PPT_COPY.makeDeck}
           </Link>
         </div>
-        {caseReport === undefined && (
+        {caseReport === undefined && task.comparisonReport === undefined && (
           <section className={styles.block}>
             <h3 className="sec-t">{report ? C.report : C.summary}</h3>
             {report ? (
@@ -207,7 +207,7 @@ export function ResultCard({ task }: { task: TaskDetailDTO }) {
         )}
         {task.comparisonReport !== undefined && (
           <>
-            <TaskComparisonReport report={task.comparisonReport} />
+            <TaskComparisonReport task={task} report={task.comparisonReport} />
             <TaskReplayReport task={task} />
           </>
         )}

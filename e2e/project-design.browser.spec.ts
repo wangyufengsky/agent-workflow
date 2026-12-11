@@ -798,6 +798,7 @@ test.afterAll(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Code
 test('交易模板按渠道和版本筛选同码交易，在工作台和离线报告查看处理步骤', async ({ page, request, browser }, info) => {
   const project = await fixtureProject(request);
   const routes = 'src/refund-routes.ts';
+  const rejectCondition = 'orderReferenceIdentifier 为空或 registeredRefundChannelIdentifier 未登记';
   writeFileSync(
     join(project.repoPath, routes),
     [
@@ -847,7 +848,7 @@ test('交易模板按渠道和版本筛选同码交易，在工作台和离线�
       edges: [
         ...graph.edges,
         { ...routeEdge, id: 'route', to: 'entry', kind: 'calls', label: '有效订单', lineStart: 8, lineEnd: 8 },
-        { ...routeEdge, id: 'reject', to: 'missing', kind: 'reject', label: '订单号为空', lineStart: 7, lineEnd: 7 },
+        { ...routeEdge, id: 'reject', to: 'missing', kind: 'reject', label: rejectCondition, lineStart: 7, lineEnd: 7 },
       ],
     };
   });
@@ -926,7 +927,12 @@ test('交易模板按渠道和版本筛选同码交易，在工作台和离线�
         await expect(flow.getByRole('heading', { name: '移动端退款处理' })).toBeVisible();
       }
       const inspector = flow.getByLabel('处理步骤', { exact: true });
-      await inspector.getByRole('button', { name: /拒绝空订单号/ }).click();
+      const destination = inspector.getByRole('button', { name: /拒绝空订单号/ });
+      const titleBox = await destination.getByText('拒绝空订单号', { exact: true }).boundingBox();
+      const conditionBox = await destination.getByText(rejectCondition, { exact: true }).boundingBox();
+      if (!titleBox || !conditionBox) throw new Error('Missing transaction destination');
+      expect(conditionBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
+      await destination.click();
       await expect(inspector.getByRole('heading', { name: '拒绝空订单号' })).toBeVisible();
       await flow.getByRole('button', { name: '事务边界', exact: true }).click();
       await expect(flow.getByText('本次分析未记录可证实的事务范围。')).toBeVisible();

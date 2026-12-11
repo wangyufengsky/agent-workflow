@@ -7,6 +7,10 @@
   align-content: start;
 }
 
+.report {
+  container: git-comparison / inline-size;
+}
+
 .endpoints,
 .sources {
   display: grid;
@@ -174,8 +178,15 @@ button.item:hover,
   cursor: pointer;
 }
 
-@media (max-width: 1024px) {
+@container git-comparison (max-width: 52rem) {
   .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container git-comparison (max-width: 36rem) {
+  .endpoints,
+  .sources {
     grid-template-columns: minmax(0, 1fr);
   }
 }

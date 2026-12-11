@@ -1,4 +1,6 @@
 .scroll {
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
 }
 .table {
@@ -35,4 +37,71 @@
 }
 .sources {
   overflow-wrap: anywhere;
+}
+
+.report {
+  min-width: 0;
+  container: comparison / inline-size;
+  overflow-wrap: anywhere;
+}
+.reportTable {
+  table-layout: fixed;
+}
+.reportTable :is(th, td):nth-child(n + 3) {
+  width: 6em;
+  white-space: nowrap;
+}
+.reportTable .detail {
+  background: var(--fill-3);
+  padding: var(--s-3);
+}
+.sources {
+  padding-inline-start: var(--s-5);
+  margin-block: var(--s-1) var(--s-3);
+}
+@container comparison (max-width: 48rem) {
+  .reportTable thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .reportTable,
+  .reportTable tbody {
+    display: block;
+  }
+  .reportTable tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: var(--s-2);
+    border-bottom: 1px solid var(--line);
+  }
+  .reportTable td,
+  .reportTable td:nth-child(n + 3) {
+    width: auto;
+    border: 0;
+  }
+  .reportTable td[data-label] {
+    display: grid;
+    grid-template-columns: 6em minmax(0, 1fr);
+    gap: var(--s-2);
+    padding-block: var(--s-1);
+  }
+  .reportTable td[data-label]::before {
+    content: attr(data-label);
+    color: var(--sub);
+  }
+}
+
+.replayTable {
+  min-width: 44rem;
+}
+.replayTable td {
+  overflow-wrap: anywhere;
+}
+.replayTable td:nth-child(2),
+.replayTable td:nth-child(3),
+.replayTable td:nth-child(4) {
+  min-width: 9rem;
 }
