@@ -134,6 +134,10 @@ test('阻塞提问从抽屉交接，可编辑助手草案，返回原节点及�
     await expect(draft).toHaveValue('仅部分撤销的批量退款受影响。');
     await panel.getByRole('button', { name: '提交给节点' }).click();
     await expect(panel.getByText('已答复', { exact: true })).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
+    const reviewNotice = page.getByRole('region', { name: '已经准备好，等你检查', exact: true }).filter({
+      has: page.locator(`a[href="/tasks/${taskId}"]`),
+    });
+    await reviewNotice.getByRole('button', { name: '知道了', exact: true }).click({ timeout: TASK_RUN_TIMEOUT_MS });
     await page
       .getByRole('navigation', { name: 'Agent Workflow' })
       .getByRole('link', { name: '设置', exact: true })
