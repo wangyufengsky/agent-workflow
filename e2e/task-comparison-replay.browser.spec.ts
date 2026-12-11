@@ -7,6 +7,7 @@ import {
   ComparisonVerdict,
   FUNCTIONAL_TEST_WORKFLOW_KEY,
   McpToolName,
+  TaskStatus,
   ThemeId,
   TransactionMapping,
 } from '@aw/shared';
@@ -76,13 +77,19 @@ test('项目配置一个回放脚本，按用例版本比对、处置差异并�
     },
     { type: 'hang' },
   ]);
-  expect((await request.post(`${API_BASE}/tasks/${sourceId}/start`, { headers: AUTH })).ok()).toBe(true);
-  await expect
-    .poll(async () => {
-      const result = await request.get(`${API_BASE}/tasks/${sourceId}/functional-test`, { headers: AUTH });
-      return result.ok() ? (await result.json()).cases.length : 0;
-    })
-    .toBe(1);
+  try {
+    expect((await request.post(`${API_BASE}/tasks/${sourceId}/start`, { headers: AUTH })).ok()).toBe(true);
+    await expect
+      .poll(async () => {
+        const result = await request.get(`${API_BASE}/tasks/${sourceId}/functional-test`, { headers: AUTH });
+        return result.ok() ? (await result.json()).cases.length : 0;
+      })
+      .toBe(1);
+  } finally {
+    const cancelled = await request.post(`${API_BASE}/tasks/${sourceId}/cancel`, { headers: AUTH, data: {} });
+    await expect(cancelled).toBeOK();
+    expect(await cancelled.json()).toMatchObject({ status: TaskStatus.Cancelled, activeAttempts: [] });
+  }
   await page.goto(`/projects/${current.id}`);
   await page.getByLabel('回放命令', { exact: true }).fill('node replay.mjs');
   await page.getByRole('button', { name: '保存修改' }).click();
