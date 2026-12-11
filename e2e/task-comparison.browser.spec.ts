@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import {
   ComparisonEvidenceType,
   ComparisonSide,
@@ -20,6 +21,7 @@ test('固定两侧提交、编辑交易清单并按确认范围查看和筛选�
   git(legacy.repoPath, 'commit', '--allow-empty', '-m', 'Legacy baseline');
   const oldCommit = git(legacy.repoPath, 'rev-parse', 'HEAD');
   git(current.repoPath, 'tag', 'comparison-baseline');
+  const confirmedPath = `legacy/${'nested-directory/'.repeat(12)}confirmed-refund.sql`;
   const evidence = [
     { side: ComparisonSide.Old, path: 'legacy/refund.sql', line: 12 },
     { side: ComparisonSide.New, path: 'src/refund.ts', line: 24 },
@@ -139,7 +141,7 @@ test('固定两侧提交、编辑交易清单并按确认范围查看和筛选�
   await patchSettings(request, { 'ui.mode': 'simple' });
   const mapped = review.getByRole('row').nth(1);
   await mapped.getByRole('textbox', { name: '新交易标识' }).fill('NEW-REFUND');
-  await mapped.getByRole('textbox', { name: '文件' }).first().fill('legacy/confirmed-refund.sql');
+  await mapped.getByRole('textbox', { name: '文件' }).first().fill(confirmedPath);
   await mapped.getByRole('spinbutton', { name: '行号' }).first().fill('39');
   await review.getByRole('row').nth(2).getByRole('checkbox', { name: '纳入比对' }).uncheck();
   const add = page.getByRole('button', { name: '添加交易' });
@@ -161,16 +163,48 @@ test('固定两侧提交、编辑交易清单并按确认范围查看和筛选�
   const report = page.getByRole('region', { name: '比对报告' });
   await expect(report).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
   await expect(report.getByText('NEW-REFUND', { exact: true })).toBeVisible();
-  await expect(report.getByText('legacy/confirmed-refund.sql:39', { exact: true })).toBeVisible();
+  const firstRow = report.getByRole('row').filter({ hasText: 'NEW-REFUND' });
+  await expect(firstRow.getByRole('cell', { name: '已映射', exact: true })).toBeVisible();
+  const mappingPath = report.getByText(`${confirmedPath}:39`, { exact: true });
+  await expect(mappingPath).toBeHidden();
+  await report.getByText('规则与依据', { exact: true }).first().click();
+  await expect(mappingPath).toBeVisible();
+  const sourceWidth = await mappingPath.evaluate((element) => element.parentElement?.clientWidth ?? 0);
+  expect(sourceWidth).toBeGreaterThan(300);
+  await page.setViewportSize({ width: 680, height: 900 });
+  await expect(mappingPath).toBeVisible();
+  expect(await report.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 980 });
   await expect(report.getByText('OLD02', { exact: true })).toHaveCount(0);
+  await report.getByText('清点缺口 · 1', { exact: true }).click();
   await expect(report.getByText('早期批次归档缺失')).toBeVisible();
   await expect(report.getByText('NEW-PARTIAL', { exact: true })).toBeVisible();
+  await report.getByText('规则与依据', { exact: true }).last().click();
   await expect(report.getByText('src/partial-refund.ts:54', { exact: true })).toBeVisible();
   const scope = report.getByText('范围：4 笔中的 3 笔已选交易');
   await expect(scope).toBeVisible();
+  await report.screenshot({ animations: 'disabled', path: info.outputPath('comparison-report-light.png') });
   await report.getByLabel('判定').selectOption(ComparisonVerdict.Same);
   await expect(report.getByText('NEW03', { exact: true })).toHaveCount(0);
   await expect(scope).toBeVisible();
+  const downloading = page.waitForEvent('download');
+  await report.getByRole('button', { name: '导出完整报告' }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/比对报告\.md$/);
+  const document = await readFile(await download.path(), 'utf8');
+  for (const text of [
+    newCommit,
+    oldCommit,
+    '业务规则比对完成',
+    '早期批次归档缺失',
+    'NEW-REFUND',
+    'NEW03',
+    '历史记录缺少完整响应',
+    '部分退款独立映射',
+    `${confirmedPath}:39`,
+  ])
+    expect(document).toContain(text);
+  expect(document).not.toContain('OLD02');
   await report.getByLabel('判定').selectOption('');
   await report.getByLabel('证据类型').selectOption(ComparisonEvidenceType.Historical);
   await expect(report.getByText('NEW03', { exact: true })).toBeVisible();

@@ -124,7 +124,7 @@ function ReplayEvidenceTable({ taskId, report }: { taskId: string; report: Repor
             </details>
             {differences.length > 0 && (
               <div className={styles.scroll}>
-                <table className={styles.table}>
+                <table className={`${styles.table} ${styles.replayTable}`}>
                   <thead>
                     <tr>
                       {[C.select, C.path, C.old, C.new, C.decision].map((label) => (
