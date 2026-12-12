@@ -83,7 +83,6 @@ export function FrontendRoundHistory({ task, onOpen }: { task: TaskDetailDTO; on
 
 export function FrontendWorkbench({
   task,
-  pro,
   hasConfiguredPreview,
   frame,
   active,
@@ -92,7 +91,6 @@ export function FrontendWorkbench({
   nodeDetails,
 }: {
   task: TaskDetailDTO;
-  pro: boolean;
   hasConfiguredPreview: boolean;
   frame?: BrowserFrame | undefined;
   active: boolean;
@@ -308,7 +306,7 @@ export function FrontendWorkbench({
             {showFrame && <FollowedBrowserFrame frame={frame} />}
             {preview.data !== undefined && worktreeReady ? (
               <div hidden={showFrame} className={styles.personalPreview}>
-                <MyPreview task={task} preview={preview.data} active={active && !showFrame} pro={pro} />
+                <MyPreview task={task} preview={preview.data} active={active && !showFrame} />
               </div>
             ) : preview.isError ? (
               <ErrorState error={preview.error} onRetry={() => void preview.refetch()} />

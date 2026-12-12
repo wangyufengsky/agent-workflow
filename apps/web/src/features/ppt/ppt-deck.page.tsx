@@ -1,4 +1,4 @@
-import { AttemptStatus, DeckMaterialKind, DeckRunKind, UiMode } from '@aw/shared';
+import { AttemptStatus, DeckMaterialKind, DeckRunKind } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -39,7 +39,7 @@ export function PptDeckPage() {
   }
   const d = deck.data;
   const artifactSources = d.materials.filter((material) => material.kind === DeckMaterialKind.Artifact);
-  const pro = settings['ui.mode'] === UiMode.Pro || details === true;
+  const detailed = details === true;
   // A new outline from the AI replaces the draft being edited.
   const outlineVersion = d.runs
     .filter((r) => r.kind === DeckRunKind.Outline && r.attempt.status === AttemptStatus.Succeeded)
@@ -77,7 +77,7 @@ export function PptDeckPage() {
       ) : (
         <OutlineEditor key={outlineVersion ?? 'none'} deck={d} model={model} />
       )}
-      {pro && <AiRecord deck={d} />}
+      {detailed && <AiRecord deck={d} />}
     </div>
   );
 }

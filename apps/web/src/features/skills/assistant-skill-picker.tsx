@@ -38,6 +38,7 @@ export function useSlashSkills(
   projectId?: string | null,
   commands?: Commands,
 ) {
+  const [manual, showSkills] = useState(false);
   const [cursor, setCursor] = useState<number | null>(null),
     [active, setActive] = useState(0);
   const listId = useId(),
@@ -45,8 +46,9 @@ export function useSlashSkills(
   const before = text.slice(0, cursor ?? 0);
   const inCode =
     before.split(/```|~~~/u).length % 2 === 0 || before.slice(before.lastIndexOf('\n') + 1).split('`').length % 2 === 0;
-  const fragment =
-    enabled && !inCode && cursor !== null && !/\S/u.test(text[cursor] ?? '')
+  const fragment = manual
+    ? ''
+    : enabled && !inCode && cursor !== null && !/\S/u.test(text[cursor] ?? '')
       ? text.slice(0, cursor).match(/(?:^|\s)(\/[^/\s]*)$/u)?.[1]
       : undefined;
   const open = fragment !== undefined;
@@ -66,7 +68,7 @@ export function useSlashSkills(
   const all = [...user, ...builtin];
   const search = fragment?.slice(1).toLowerCase() ?? '';
   const atLimit = selected.length >= SKILL_SELECTION_MAX;
-  const leading = commands && before.trimStart() === fragment ? commands : undefined;
+  const leading = !manual && commands && before.trimStart() === fragment ? commands : undefined;
   const skills: Choice[] = atLimit
     ? []
     : all.filter((s) => !selected.includes(s.id)).map((s) => ({ ...s, group: CMD.skill }));
@@ -124,6 +126,7 @@ export function useSlashSkills(
       restore.current = start;
     }
     if (!item.run || item.run(remaining)) setText(remaining);
+    showSkills(false);
     setCursor(null);
     setActive(0);
   }
@@ -131,6 +134,7 @@ export function useSlashSkills(
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return true;
     if (!open) return false;
     if (e.key === 'Escape') {
+      showSkills(false);
       setCursor(null);
       e.preventDefault();
       return true;
@@ -211,6 +215,14 @@ export function useSlashSkills(
   );
   return {
     panel,
+    openSkills() {
+      const el = input.current;
+      if (!el) return;
+      el.focus();
+      setCursor(el.selectionStart);
+      setActive(0);
+      showSkills(true);
+    },
     keyDown,
     sync,
     props: {
@@ -221,7 +233,10 @@ export function useSlashSkills(
       onKeyUp: (e: KeyboardEvent<HTMLTextAreaElement>) => {
         if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) sync(e.currentTarget);
       },
-      onBlur: () => setCursor(null),
+      onBlur: () => {
+        showSkills(false);
+        setCursor(null);
+      },
     },
   };
 }

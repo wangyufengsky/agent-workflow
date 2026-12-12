@@ -17,24 +17,18 @@ const STATE_ICON: Record<Exclude<RowState, 'running'>, IconName> = { done: 'chec
 const rawInput = (input: Record<string, unknown>) =>
   JSON.stringify(Object.fromEntries(Object.entries(input).filter(([key]) => key !== MCP_SESSION_ARG)), null, 2);
 
-/**
- * A tool call and its result as one compact action row (15 §6): status, what it does in words and what it works on.
- * It opens to the input in words for a write that ran without a card (always allowed); pro mode adds the tool's
- * internal name and raw input and output.
- */
+/** 工具默认折叠。展开可核对真实名称、输入与返回值。 */
 export function ToolRow({
   call,
   conversationId,
   result,
   busy,
-  pro,
 }: {
   call: ToolCall;
   conversationId?: string;
   result: ToolResult | undefined;
   /** The conversation is still working: a call without a result runs rather than was stopped. */
   busy: boolean;
-  pro: boolean;
 }) {
   const { tool, input } = call.data;
   const info = describeTool(tool, input);
@@ -57,13 +51,6 @@ export function ToolRow({
       {state === 'stopped' && <span className={styles.actionNote}>{C.toolStopped}</span>}
     </>
   );
-  if (!pro && summarized === undefined && !investigates) {
-    return (
-      <div className={styles.action} data-state={state} data-testid="assistant-action">
-        <div className={styles.actionHead}>{head}</div>
-      </div>
-    );
-  }
   return (
     <details className={styles.action} data-state={state} data-testid="assistant-action">
       <summary className={styles.actionHead}>
@@ -84,7 +71,7 @@ export function ToolRow({
             error={result?.data.status === 'error' ? result.data.error : undefined}
           />
         )}
-        {pro && !investigates && (
+        {!investigates && (
           <>
             <p className={styles.actionMeta}>
               {C.toolName} <span className="mono">{tool}</span>

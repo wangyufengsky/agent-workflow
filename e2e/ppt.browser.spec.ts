@@ -38,7 +38,7 @@ function zipEntries(bytes: Buffer): string[] {
   return names;
 }
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 让 AI 改 → 恢复上一版 → 换风格 → 导出 PowerPoint → 放映 → 让助手导出', async ({
   page,
@@ -200,7 +200,7 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   ]);
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: '应用助手' });
-  await newConversation(page, panel);
+  await newConversation(panel);
   const exported = page.waitForEvent('download');
   await panel.getByLabel('发给助手的消息').fill('把这份 PPT 导出成 PowerPoint');
   await panel.getByLabel('发给助手的消息').press('ControlOrMeta+Enter');

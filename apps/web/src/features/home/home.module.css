@@ -1,73 +1,3 @@
-/* The assistant-first home page (28 §2, D111). */
-
-/*
- * Idle (28 §2.1): the hero and the input fill the first screen with themselves in its middle, a little above it, so a
- * tall window has no empty half under them; a long work overview below pushes them back to the top.
- */
-.idle {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-}
-.welcome {
-  flex: 1 0 auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding-bottom: 6vh;
-}
-
-/* ---- hero ---- */
-.hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s-2);
-  padding: var(--s-6) 0 var(--s-5);
-  text-align: center;
-}
-.mark [data-part="line"] {
-  fill: none;
-  stroke: var(--line-3);
-  stroke-width: 2;
-}
-.mark [data-part="node"] {
-  fill: var(--panel);
-  stroke: var(--accent);
-  stroke-width: 2.2;
-}
-.mark [data-part="node"][data-filled] {
-  fill: var(--accent);
-}
-.wordmark {
-  margin: var(--s-1) 0 0;
-  font-family: var(--font-display);
-  font-size: clamp(34px, 1.4vw + 16px, 46px);
-  font-weight: 400;
-  letter-spacing: -1px;
-  line-height: 1.1;
-  color: var(--ink-strong);
-}
-.wordmark em {
-  font-family: Georgia, "Times New Roman", serif;
-  font-style: italic;
-  letter-spacing: -0.5px;
-  color: var(--accent);
-}
-.tagline {
-  margin: 0;
-  font-size: var(--fs-md);
-  color: var(--sub);
-}
-/* Wider on a large screen (28 §2.1), so the input does not look small in it. */
-.lead {
-  max-width: clamp(820px, 46vw, 1000px);
-  margin: 0 auto var(--s-8);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3);
-}
-
 /* ---- the one input ---- */
 .composerArea {
   display: flex;
@@ -75,6 +5,9 @@
   gap: var(--s-3);
 }
 .composerArea[data-docked] {
+  max-width: 840px;
+  width: 100%;
+  margin-inline: auto;
   gap: var(--s-2);
   padding: var(--s-2) var(--s-6) var(--s-4);
 }
@@ -135,14 +68,11 @@
 }
 .dockedProject {
   min-width: 0;
-  max-width: min(240px, 40%);
+  max-width: min(150px, 35%);
+  --project-label-display: none;
 }
-.boxFoot .check {
-  align-items: center;
-  color: var(--ink-2);
-}
-.boxFoot .check input {
-  margin: 0;
+.box[data-mode="ask"] .boxFoot > select {
+  field-sizing: content;
 }
 .hint {
   color: var(--muted);
@@ -271,24 +201,6 @@
   color: var(--accent-ink);
 }
 
-/* ---- strips: suggestions, recent conversations ---- */
-.strip {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-2);
-}
-.cap {
-  float: left;
-  width: 64px;
-  padding: 0;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
 .chip {
   display: inline-flex;
   align-items: center;
@@ -465,105 +377,10 @@
   background: var(--fill-3);
   color: var(--ink);
 }
-.recentStrip {
-  /* One row: the conversations give way (their titles are cut), 「全部对话」keeps its size at the end. */
-  flex-wrap: nowrap;
-}
-.recent {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-2);
-  min-width: 0;
-  max-width: 240px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--r-sm);
-  background: var(--fill-2);
-  color: var(--ink-2);
-  font-size: var(--fs-sm);
-  transition: background var(--t-fast);
-}
-.recent > span {
-  min-width: 0;
-}
-.recent:hover {
-  background: var(--fill-4);
-}
-.recent small,
-.menuItem small {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--fs-xs);
-}
-.allConversations {
-  flex: none;
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 8px 0 10px;
-  border-radius: var(--r-sm);
-  white-space: nowrap;
-  color: var(--sub);
-  font-size: var(--fs-sm);
-  transition:
-    background var(--t-fast),
-    color var(--t-fast);
-  anchor-name: --aw-home-conversations;
-}
-.allConversations:hover,
-.allConversations:focus-visible {
-  background: var(--fill-2);
-  color: var(--ink-2);
-}
-.count {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--r-pill);
-  background: var(--fill-3);
-  color: var(--ink-2);
-  font-size: var(--fs-xs);
-  line-height: 18px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-.menu {
-  position: fixed;
-  position-anchor: --aw-home-conversations;
-  inset: auto;
-  top: anchor(bottom);
-  right: anchor(right);
-  margin: 6px 0 0;
-  min-width: 280px;
-  max-height: 340px;
-  overflow-y: auto;
-  padding: var(--s-1);
-  border: 0;
-  border-radius: var(--r-md);
-  background: var(--overlay);
-  box-shadow:
-    0 0 0 1px var(--hairline),
-    var(--shadow-pop);
-  color: var(--ink);
-}
-.menuItem {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  height: 34px;
-  padding: 0 10px;
-  border-radius: var(--r-sm);
-  color: var(--ink-2);
-  font-size: var(--fs-sm);
-}
-.menuItem:hover {
-  background: var(--fill-3);
-}
 
 /* ---- a conversation on the page ---- */
 .conversation {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   height: 100%;
@@ -580,17 +397,6 @@
   max-width: clamp(768px, 46vw, 960px);
   margin-inline: auto;
 }
-.conversationHead > div {
-  flex: 1 1 12rem;
-  min-width: 0;
-}
-.conversationHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-2);
-  padding: var(--s-4) var(--s-6) 0;
-}
 /* Holds the shared stream, which scrolls itself and floats「回到最新」over its bottom (25 §4.1). */
 .stream {
   position: relative;
@@ -601,128 +407,24 @@
   padding: var(--s-2) var(--s-1) 0;
 }
 
-.preview {
-  display: flex;
-  width: min(42vw, 780px);
-  min-width: 0;
-  min-height: 0;
-  padding: var(--s-3);
-  border-left: 1px solid var(--line);
-}
-
-/* ---- the work rail beside it ---- */
-.rail {
-  position: relative;
-  max-width: 45cqw;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-4);
-  padding: var(--s-3) var(--s-3) var(--s-4);
-  border-left: 1px solid var(--line);
-  background: var(--bg-sunken);
-}
-.railCollapsed {
-  padding: var(--s-3) var(--s-2);
-  border-left: 1px solid var(--line);
-}
-.railHead {
-  display: flex;
-  align-items: center;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--sub);
-}
-.railGroup {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.railTitle {
-  margin: 0;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--sub);
-}
-.railCount {
-  font-weight: 400;
-  color: var(--muted);
-}
-.railItem {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--panel);
-  box-shadow: inset 0 0 0 1px var(--line);
-  font-size: var(--fs-sm);
-  color: var(--ink);
-  transition: box-shadow var(--t-fast);
-}
-.railItem:hover {
-  box-shadow: inset 0 0 0 1px var(--line-3);
-}
-.railItem small {
-  color: var(--muted);
-  font-size: var(--fs-xs);
-}
-.railRow {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  min-width: 0;
-}
-.railBar {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--fill-3);
-  overflow: hidden;
-}
-.railBar > span {
-  display: block;
-  height: 100%;
-  background: var(--run);
-}
-
-/* An initiative or batch on one line of「进行中」(38 C3) */
-.groupRow {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-}
-.groupTitle {
-  flex: 0 1 auto;
-  max-width: 45%;
-  font-weight: 500;
-}
-.groupBar {
-  flex: 0 0 96px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--fill-3);
-  overflow: hidden;
-}
-.groupBar > span {
-  display: block;
-  height: 100%;
-  background: var(--run);
-}
-
-.browserPane {
-  position: relative;
-  max-width: min(48vw, 54cqw);
-  min-height: 0;
-  border-left: 1px solid var(--line);
-}
-.conversation {
-  container-type: inline-size;
-}
 @container (max-width: 740px) {
-  .conversationMain > .conversationHead,
   .conversationMain > .composerArea {
     padding-inline: var(--s-2);
   }
+}
+
+.suggestions {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-2);
+}
+.box[data-mode="ask"] .boxFoot {
+  gap: var(--s-1);
+  border-top: 0;
+  padding-top: 0;
 }

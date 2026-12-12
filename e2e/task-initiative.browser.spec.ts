@@ -12,7 +12,7 @@ import {
 
 test.slow(GIT_HEAVY_SPECS_SLOW, 'two task runs (17 §4.1)');
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 test('J37 主页「直接开始」→「组合」的设计后开发 → 方案报告完成 → 第 2 阶段自动开始开发任务', async ({
   page,

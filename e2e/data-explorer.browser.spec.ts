@@ -189,7 +189,7 @@ test('无数据库连接时从迁移和 SQL 生成数据设计，审查追溯表
   await expect(projectResponse).toBeOK();
   expect(getProjectOp.output.parse(await projectResponse.json()).dbConnectionIds).toEqual([]);
 
-  await patchSettings(request, { 'ui.mode': 'pro', 'ui.theme': ThemeId.Codex });
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/designs/new?projectId=${project.id}`);
   const template = page.getByRole('radio', { name: /^数据模型与 SQL 链路探索/ });

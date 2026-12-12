@@ -47,11 +47,11 @@ function Prompt({ text }: { text: string }) {
 
 const Item = memo(function Item({
   item,
-  pro,
+  detailed,
   expandActions,
 }: {
   item: StreamItem;
-  pro: boolean;
+  detailed: boolean;
   expandActions: boolean;
 }) {
   switch (item.kind) {
@@ -64,9 +64,9 @@ const Item = memo(function Item({
     case 'thinking':
       return <ThinkingBlock text={item.text} seconds={item.seconds} writing={item.writing} />;
     case 'action':
-      return <ActionBar item={item} pro={pro || expandActions} />;
+      return <ActionBar item={item} detailed={detailed || expandActions} />;
     case 'group':
-      return <ActionGroup actions={item.actions} pro={pro || expandActions} />;
+      return <ActionGroup actions={item.actions} detailed={detailed || expandActions} />;
     case 'prompt':
       return <Prompt text={item.text} />;
     case 'wait':
@@ -112,7 +112,7 @@ const Item = memo(function Item({
           <Icon name="alert" size="sm" />
           <span className="grow">
             {ERROR_COPY[item.error.code]}
-            {pro ? (
+            {detailed ? (
               <span className="mono">
                 {' '}
                 · {item.error.code} · {item.error.message}
@@ -141,7 +141,7 @@ function Box({
   summary,
   meta,
   actions,
-  pro,
+  detailed,
   expandActions = false,
   size,
   testId,
@@ -160,8 +160,8 @@ function Box({
   const [openedRunning] = useState(initiallyExpanded === true || !ended);
   const open = stored ?? (foldOnEnd === true ? !ended : openedRunning);
   const items = useMemo(
-    () => streamItems(entries, { directory: attempt.directory, pro, ended }),
-    [entries, attempt.directory, pro, ended],
+    () => streamItems(entries, { directory: attempt.directory, detailed, ended }),
+    [entries, attempt.directory, detailed, ended],
   );
   // Items there when the box opened are shown at once; later ones fade in.
   const [initial] = useState(() => new Set(items.map((i) => i.key)));
@@ -211,7 +211,7 @@ function Box({
       {open && (
         <div className={styles.body} data-size={size}>
           <div className={styles.scroll} ref={stick.ref} onScroll={stick.onScroll} data-testid="stream-scroll">
-            {pro && attempt.error !== null && (
+            {detailed && attempt.error !== null && (
               <p className={styles.error}>
                 <Icon name="alert" size="sm" />
                 <span className="grow mono">
@@ -223,7 +223,7 @@ function Box({
             <StreamAttemptContext.Provider value={attempt}>
               {items.map((item) => (
                 <div key={item.key} className={styles.item} data-enter={!initial.has(item.key)}>
-                  <Item item={item} pro={pro} expandActions={expandActions} />
+                  <Item item={item} detailed={detailed} expandActions={expandActions} />
                 </div>
               ))}
             </StreamAttemptContext.Provider>
@@ -240,11 +240,11 @@ type StreamProps = {
   title: ReactNode;
   /** Replaces the default summary (the outcome, thinking and actions, duration once ended). */
   summary?: ReactNode;
-  /** Shown after the summary: the pro view's model, usage and nudges. */
+  /** Shown after the summary: the detailed view's model, usage and nudges. */
   meta?: ReactNode;
   /** Buttons beside the header (abort). */
   actions?: ReactNode;
-  pro: boolean;
+  detailed: boolean;
   expandActions?: boolean;
   size: StreamSize;
   testId?: string;

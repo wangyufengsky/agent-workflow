@@ -50,7 +50,7 @@
 4a. API 开始监听后（`app.start(port)`）调度器开始工作：重新派发 `ready` 节点、为规划中的任务启动规划会话。
 5. 后端经 `process.parentPort` 通知 main 监听端口；动画播完（或被跳过、关闭、reduced-motion）后 main 在同一窗口加载 `http://127.0.0.1:<port>/`，令牌经 `additionalArguments` 传给 preload。后端在就绪前退出时，动画页显示「后台服务没能启动」与「退出」。
 
-### 2.2 一个任务的生命周期（简单模式）
+### 2.2 一个任务的生命周期
 
 ```
 创建任务 → preparing：git worktree add -b aw/T-12-xxx <worktreesDir>/<project>/T-12 <base>
@@ -269,7 +269,6 @@ export const startTaskOp = defineOperationContract({
   // assistantOmit: [...],               // 可选：其他助手不能设置的字段（D65，如 settings.update 的 assistant.alwaysAllow）
   // produces: { kind: EntityKind.Task, ref: (t) => ({ id: t.id, title: t.title }) },  // 可选：产出的对象（D66，助手的导航卡片）
   // refs: { projectId: InputRef.Project, workflowId: InputRef.Workflow },  // 可选：指向对象的输入字段（D84，确认卡片显示名称而非 id）
-  mode: UiMode.Simple,                   // 最低可见界面模式
 });
 
 // server/modules/tasks/tasks.operations.ts —— 闭包持有本模块 service，由模块 index.ts 的工厂组装

@@ -209,7 +209,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
-  padding: var(--s-2) var(--s-5) var(--s-4);
+  padding: var(--s-2) max(var(--s-5), (100% - 792px) / 2) var(--s-4);
 }
 .message {
   display: flex;
@@ -429,10 +429,6 @@
   justify-content: space-between;
   gap: var(--s-2);
 }
-.inputHint {
-  font-size: var(--fs-xs);
-  color: var(--muted);
-}
 /* The foot's round icon buttons:「+」and usage (36 §2). */
 .footIcon {
   flex: none;
@@ -615,4 +611,26 @@
   outline: 2px solid var(--accent-line);
   outline-offset: var(--s-1);
   border-radius: var(--r-sm);
+}
+
+.usage {
+  position: relative;
+}
+.usage [role="tooltip"] {
+  position: absolute;
+  bottom: calc(100% + var(--s-1));
+  right: 0;
+  display: none;
+  min-width: min(260px, 60vw);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  background: var(--overlay);
+  box-shadow: var(--shadow-pop);
+  border-radius: var(--r-md);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+.usage:hover [role="tooltip"],
+.usage:focus-within [role="tooltip"] {
+  display: block;
 }

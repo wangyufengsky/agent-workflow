@@ -2,13 +2,12 @@ import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, patchSettings } from './helpers.ts';
 
-// Journey J40 (07 §5, 34 §15.6): custom composition templates in pro mode — saved from an initiative, copied from a
+// Journey J40 (07 §5, 34 §15.6): custom composition templates — saved from an initiative, copied from a
 // built-in one, deleted, and offered on the home page under「自定义」.
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'pro' }));
-test.afterAll(({ request }) => patchSettings(request, { 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
-test('J40 专业模式：需求计划「存为组合模板」（先改出 {{requirement}}）→ 复制内置模板 → 删除 → 主页「自定义」里有它', async ({
+test('J40 需求计划「存为组合模板」（先改出 {{requirement}}）→ 复制内置模板 → 删除 → 主页「自定义」里有它', async ({
   page,
   request,
 }) => {

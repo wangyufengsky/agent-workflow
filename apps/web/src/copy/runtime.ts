@@ -2,12 +2,12 @@ import { McpToolName, RuntimeStatus, readOnlyStatementGroups } from '@aw/shared'
 import { DATABASES_COPY } from './databases.ts';
 
 export const RUNTIME_STATUS_LABEL: Record<RuntimeStatus, string> = {
-  [RuntimeStatus.NotInstalled]: '未安装 opencode',
-  [RuntimeStatus.VersionMismatch]: 'opencode 版本不符',
-  [RuntimeStatus.Stopped]: 'opencode 未启动',
-  [RuntimeStatus.Starting]: 'opencode 启动中',
-  [RuntimeStatus.Ready]: 'opencode 运行中',
-  [RuntimeStatus.Crashed]: 'opencode 已退出',
+  [RuntimeStatus.NotInstalled]: 'OpenCode 未安装',
+  [RuntimeStatus.VersionMismatch]: 'OpenCode 版本不符',
+  [RuntimeStatus.Stopped]: 'OpenCode 未启动',
+  [RuntimeStatus.Starting]: 'OpenCode 启动中',
+  [RuntimeStatus.Ready]: 'OpenCode 运行中',
+  [RuntimeStatus.Crashed]: 'OpenCode 已退出',
 };
 
 export const RUNTIME_COPY = {

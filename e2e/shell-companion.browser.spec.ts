@@ -18,6 +18,10 @@ test('默认光球可预览工作与完成动画，切换鲸鱼会持久化并�
     'ui.theme': 'codex',
   });
   await page.goto('/settings');
+  await page
+    .locator('summary')
+    .filter({ hasText: /^角色助手与桌宠$/ })
+    .click();
   const shape = page.getByLabel('AI 助手形象', { exact: true });
   await expect(shape).toHaveValue('orb');
   const preview = page.locator('[data-size="lg"]');
@@ -39,6 +43,10 @@ test('默认光球可预览工作与完成动画，切换鲸鱼会持久化并�
     .poll(() => preview.locator('video').evaluate((video: HTMLVideoElement) => video.readyState))
     .toBeGreaterThanOrEqual(2);
   await page.reload();
+  await page
+    .locator('summary')
+    .filter({ hasText: /^角色助手与桌宠$/ })
+    .click();
   await expect(shape).toHaveValue('whale');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(preview.locator('video')).toHaveCount(0);
@@ -57,12 +65,9 @@ test('默认光球可预览工作与完成动画，切换鲸鱼会持久化并�
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(preview.locator('canvas')).toHaveAttribute('data-active', 'true');
   await page.screenshot({ path: 'screenshots/companion/aurora-dark.png' });
-  // The animation switch is a pro-mode setting (38 C5).
-  await patchSettings(request, { 'ui.mode': 'pro' });
   await page.getByRole('switch', { name: '播放角色动画', exact: true }).click();
   await expect(preview.locator('canvas')).toHaveAttribute('data-active', 'false');
   await expect(preview.locator('img')).toBeVisible();
-  await patchSettings(request, { 'ui.mode': 'simple' });
 });
 
 test('极光失去 GPU 上下文后保留静态形象', async ({ page, request }) => {

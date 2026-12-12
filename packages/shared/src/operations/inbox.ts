@@ -2,10 +2,9 @@ import { z } from 'zod';
 import { inboxItemSchema, inboxResolveResponseSchema, listInboxQuerySchema } from '../contracts/api/inbox.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 
 export const listInboxOp = defineOperationContract({
   ...common,

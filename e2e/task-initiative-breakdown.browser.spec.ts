@@ -4,7 +4,7 @@ import { createProject, type FakeStep, patchSettings, queueBreakdownTurn, TASK_R
 
 // Journey J38 (07 §5, 34 §5.1–§5.2, §8): the AI breaks a requirement down, the user asks for changes, then confirms.
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 const item = (key: string, title: string, phase: number, dependsOn: string[] = []) => ({
   key,
@@ -89,11 +89,7 @@ test('J38 主页「让 AI 拆解」→ 拆解草稿（理解与需求覆盖）�
   await expect(page.getByTestId('initiative-item').nth(1)).toContainText('阶段未开始');
 });
 
-test('J41 专业模式：「让 AI 拆解」时选可选流程，默认是改动仓库的内置流程；全不选不能开始', async ({
-  page,
-  request,
-}) => {
-  await patchSettings(request, { 'ui.mode': 'pro' });
+test('J41 「让 AI 拆解」时选可选流程，默认是改动仓库的内置流程；全不选不能开始', async ({ page, request }) => {
   const project = await createProject(request, null);
   await page.goto(`/?projectId=${project.id}`);
   await page.getByRole('button', { name: '直接开始', exact: true }).click();
@@ -123,5 +119,4 @@ test('J41 专业模式：「让 AI 拆解」时选可选流程，默认是改动
   const id = new URL(page.url()).pathname.split('/').at(-1);
   const initiative = await (await request.get(`${API_BASE}/initiatives/${id}`, { headers: AUTH })).json();
   expect(initiative.allowedWorkflows).toEqual(['unit_tests', 'code_review']);
-  await patchSettings(request, { 'ui.mode': 'simple' });
 });

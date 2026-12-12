@@ -1,4 +1,4 @@
-import { TASK_DISPLAY_GROUPS, type TaskDisplayGroup, taskDisplayGroupSchema, UiMode } from '@aw/shared';
+import { TASK_DISPLAY_GROUPS, type TaskDisplayGroup, taskDisplayGroupSchema } from '@aw/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -15,7 +15,6 @@ import { SCHEDULES_COPY } from '../../copy/schedules.ts';
 import { TASKS_COPY as C, TASK_DISPLAY_LABEL } from '../../copy/tasks.ts';
 import { WeekSummaryLine } from '../insights/week-summary-line.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
-import { useSettings } from '../settings/settings.queries.ts';
 import { TaskBadge } from './task-badge.tsx';
 import styles from './tasks.module.css';
 import { taskPagesQuery, useArchiveFinishedTasks } from './tasks.queries.ts';
@@ -31,7 +30,6 @@ export function TasksPage() {
   const [archiving, setArchiving] = useState(false);
   const archiveFinished = useArchiveFinishedTasks();
   const navigate = route.useNavigate();
-  const isSimple = useSettings()['ui.mode'] === UiMode.Simple;
   const projects = useQuery(projectsQuery);
   const pages = useInfiniteQuery(
     taskPagesQuery({
@@ -54,7 +52,7 @@ export function TasksPage() {
         <div className="grow">
           <h1 className="title">{C.title}</h1>
           <p className="lede">{C.lede}</p>
-          {isSimple && <WeekSummaryLine />}
+          <WeekSummaryLine />
         </div>
         <div className={styles.filters}>
           <Link to={ROUTES.initiatives} className="btn ghost">

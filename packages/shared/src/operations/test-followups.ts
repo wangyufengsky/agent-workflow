@@ -2,14 +2,12 @@ import { z } from 'zod';
 import { replayDispositionSchema, replayReportSelectionSchema } from '../contracts/api/comparison-replay.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const selection = z.object({ taskId: z.string(), executionIds: z.array(z.string().min(1)).min(1).max(100) });
 const common = {
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
   refs: { taskId: InputRef.Task },
   risk: OperationRisk.Write,
   output: z.object({ taskId: z.string() }),

@@ -21,7 +21,7 @@ import { EVIDENCE_COPY as C } from '../../copy/browser-evidence.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery, useCreateConversation } from '../assistant/assistant.queries.ts';
 import { titleOf } from '../assistant/conversation-menu.tsx';
-import { openFile, openPanel, useWorkbench } from '../assistant/workspace-state.ts';
+import { openFile, openWorkspaceTab, useWorkbench } from '../assistant/workspace-state.ts';
 import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import styles from './evidence.module.css';
 import { personalKey } from './personal-access.tsx';
@@ -85,8 +85,8 @@ export function EvidencePanel({ tabId, mode, close }: { tabId: string; mode: Mod
     useUiStore.setState({ activeConversationId: id });
     window.dispatchEvent(new Event('aw:personal-target'));
     if (home || path) {
-      if (path) openFile(id, path);
-      else openPanel(id, 'browser');
+      if (path && conversation?.workspace) openFile(id, path, undefined, conversation.workspace.id);
+      else openWorkspaceTab(id, { kind: 'browser', id: tabId });
       void navigate({ to: ROUTES.home, search: { conversation: id } });
     } else useUiStore.setState({ assistantOpen: true });
   };

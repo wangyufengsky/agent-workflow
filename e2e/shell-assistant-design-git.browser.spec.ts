@@ -78,7 +78,7 @@ async function prepareDesign(request: APIRequestContext) {
 }
 
 test('助手直接快查项目设计，版本对比和增量更新须确认，人工问题处置不可调用', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'pro', 'assistant.alwaysAllow': [] });
+  await patchSettings(request, { 'ui.theme': 'codex', 'assistant.alwaysAllow': [] });
   const { project, id, section, from, to, readDesign } = await prepareDesign(request);
   await page.goto(`/?projectId=${project.id}`);
   const input = page.getByRole('textbox', { name: '告诉助手，或开始任务' });

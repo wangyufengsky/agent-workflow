@@ -11,7 +11,7 @@ import { DATABASES_COPY as C } from '../../copy/databases.ts';
 import { NAV_COPY } from '../../copy/nav.ts';
 import { dbConnectionsQuery, useSetProjectDbConnections } from './databases.queries.ts';
 
-/** Pro section of a project (14 §3.7): the databases its AI sessions may query (M5-07). */
+/** Project settings (14 §3.7): the databases its AI sessions may query (M5-07). */
 export function ProjectDatabases({ project }: { project: ProjectDetailDTO }) {
   const connections = useQuery(dbConnectionsQuery);
   const save = useSetProjectDbConnections();

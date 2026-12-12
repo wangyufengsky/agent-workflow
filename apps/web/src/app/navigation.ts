@@ -1,4 +1,3 @@
-import { UiMode } from '@aw/shared';
 import type { IconName } from '../components/icon.tsx';
 import { MEMORY_COPY } from '../copy/assistant.ts';
 import { NAV_COPY } from '../copy/nav.ts';
@@ -11,46 +10,32 @@ export type NavItem = {
   route: RoutePath;
   label: string;
   icon: IconName;
-  /** Interface modes in which the item appears （简单模式展示常用页面，专业模式补充更多工具）. */
-  visibleIn: readonly UiMode[];
-  group?: 'pro';
-  position?: 'bottom';
-  /** A live number next to the label: the open「需要你处理」items. */
-  badge?: 'inboxOpen';
+  more?: boolean;
 };
 
-const BOTH = [UiMode.Simple, UiMode.Pro] as const;
-const PRO = [UiMode.Pro] as const;
-
 export const NAV_ITEMS: readonly NavItem[] = [
-  { id: 'home', route: ROUTES.home, label: NAV_COPY.home, icon: 'home', visibleIn: BOTH },
-  { id: 'tasks', route: ROUTES.tasks, label: NAV_COPY.tasks, icon: 'list', visibleIn: BOTH, badge: 'inboxOpen' },
-  { id: 'projects', route: ROUTES.projects, label: NAV_COPY.projects, icon: 'folder', visibleIn: BOTH },
-  { id: 'knowledge', route: ROUTES.knowledge, label: NAV_COPY.knowledge, icon: 'book', visibleIn: BOTH },
-  { id: 'assistantMemory', route: ROUTES.assistantMemory, label: MEMORY_COPY.title, icon: 'memory', visibleIn: BOTH },
-  { id: 'browser', route: ROUTES.browser, label: WORKBENCH_COPY.browser, icon: 'browser', visibleIn: BOTH },
-  { id: 'skills', route: ROUTES.skills, label: SKILLS_COPY.title, icon: 'sparkle', visibleIn: BOTH },
-  // PPT, insights and team are pro-only in the sidebar, their routes stay open to both (38 C1, D158).
-  { id: 'ppt', route: ROUTES.ppt, label: NAV_COPY.ppt, icon: 'slides', visibleIn: PRO, group: 'pro' },
-  { id: 'designs', route: ROUTES.designs, label: NAV_COPY.designs, icon: 'book', visibleIn: PRO, group: 'pro' },
-  { id: 'insights', route: ROUTES.insights, label: NAV_COPY.insights, icon: 'chart', visibleIn: PRO, group: 'pro' },
-  { id: 'team', route: ROUTES.teamIndex, label: NAV_COPY.team, icon: 'team', visibleIn: PRO, group: 'pro' },
-  { id: 'git', route: ROUTES.git, label: NAV_COPY.git, icon: 'git', visibleIn: PRO, group: 'pro' },
-  { id: 'workflows', route: ROUTES.workflows, label: NAV_COPY.workflows, icon: 'flow', visibleIn: PRO, group: 'pro' },
-  { id: 'roles', route: ROUTES.roles, label: NAV_COPY.roles, icon: 'users', visibleIn: PRO, group: 'pro' },
-  { id: 'databases', route: ROUTES.databases, label: NAV_COPY.databases, icon: 'db', visibleIn: PRO, group: 'pro' },
-  { id: 'tools', route: ROUTES.tools, label: NAV_COPY.tools, icon: 'tool', visibleIn: PRO, group: 'pro' },
-  { id: 'runtime', route: ROUTES.runtime, label: NAV_COPY.runtime, icon: 'server', visibleIn: PRO, group: 'pro' },
-  {
-    id: 'settings',
-    route: ROUTES.settings,
-    label: NAV_COPY.settings,
-    icon: 'settings',
-    visibleIn: BOTH,
-    position: 'bottom',
-  },
+  { id: 'home', route: ROUTES.home, label: NAV_COPY.home, icon: 'home' },
+  { id: 'tasks', route: ROUTES.tasks, label: NAV_COPY.tasks, icon: 'list' },
+  { id: 'projects', route: ROUTES.projects, label: NAV_COPY.projects, icon: 'folder', more: true },
+  { id: 'knowledge', route: ROUTES.knowledge, label: NAV_COPY.knowledge, icon: 'book', more: true },
+  { id: 'assistantMemory', route: ROUTES.assistantMemory, label: MEMORY_COPY.title, icon: 'memory', more: true },
+  { id: 'browser', route: ROUTES.browser, label: WORKBENCH_COPY.browser, icon: 'browser' },
+  { id: 'skills', route: ROUTES.skills, label: SKILLS_COPY.title, icon: 'sparkle', more: true },
+  { id: 'ppt', route: ROUTES.ppt, label: NAV_COPY.ppt, icon: 'slides', more: true },
+  { id: 'designs', route: ROUTES.designs, label: NAV_COPY.designs, icon: 'book', more: true },
+  { id: 'insights', route: ROUTES.insights, label: NAV_COPY.insights, icon: 'chart', more: true },
+  { id: 'team', route: ROUTES.teamIndex, label: NAV_COPY.team, icon: 'team', more: true },
+  { id: 'git', route: ROUTES.git, label: NAV_COPY.git, icon: 'git', more: true },
+  { id: 'workflows', route: ROUTES.workflows, label: NAV_COPY.workflows, icon: 'flow', more: true },
+  { id: 'roles', route: ROUTES.roles, label: NAV_COPY.roles, icon: 'users', more: true },
+  { id: 'databases', route: ROUTES.databases, label: NAV_COPY.databases, icon: 'db', more: true },
+  { id: 'tools', route: ROUTES.tools, label: NAV_COPY.tools, icon: 'tool', more: true },
+  { id: 'runtime', route: ROUTES.runtime, label: NAV_COPY.runtime, icon: 'server', more: true },
+  { id: 'settings', route: ROUTES.settings, label: NAV_COPY.settings, icon: 'settings' },
+  { id: 'inbox', route: ROUTES.inbox, label: NAV_COPY.inbox, icon: 'inbox' },
+  { id: 'templates', route: ROUTES.initiativeTemplates, label: NAV_COPY.templates, icon: 'layers', more: true },
+  { id: 'batches', route: ROUTES.batches, label: NAV_COPY.batches, icon: 'layers', more: true },
+  { id: 'initiatives', route: ROUTES.initiatives, label: NAV_COPY.initiatives, icon: 'target', more: true },
+  { id: 'schedules', route: ROUTES.schedules, label: NAV_COPY.schedules, icon: 'clock', more: true },
+  { id: 'environment', route: ROUTES.environment, label: NAV_COPY.environment, icon: 'server', more: true },
 ];
-
-export function navItemsFor(mode: UiMode): NavItem[] {
-  return NAV_ITEMS.filter((item) => item.visibleIn.includes(mode));
-}

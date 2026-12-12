@@ -12,9 +12,9 @@ import {
 
 // Journeys J1–J4 (07 §5): the AI sessions are played by FakeOpencode, scripted per step.
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
-test('J1 简单模式：选项目 → 新功能流程 → 输入需求 → 开始 → 结果卡显示改动与检查通过 → 步骤摘要与大视图 diff', async ({
+test('J1 选项目 → 新功能流程 → 输入需求 → 开始 → 结果卡显示改动与检查通过 → 步骤摘要与大视图 diff', async ({
   page,
   request,
 }) => {
@@ -65,24 +65,21 @@ test('J1 简单模式：选项目 → 新功能流程 → 输入需求 → 开�
   await page.reload();
   await expect(fold).toHaveAttribute('open', '');
 
-  for (const mode of ['simple', 'pro'] as const) {
-    await patchSettings(request, { 'ui.mode': mode });
-    for (const viewport of [
-      { width: 1024, height: 700 },
-      { width: 1280, height: 800 },
-    ]) {
-      await page.setViewportSize(viewport);
-      await page.reload();
-      await expect(fold).toHaveAttribute('open', '');
-      expect((await box(fold)).top).toBeLessThan((await box(result)).top);
-      await page.getByRole('link', { name: '查看验收结果' }).click();
-      const merge = result.getByRole('button', { name: '合并到 main' });
-      await merge.scrollIntoViewIfNeeded();
-      await expect(merge).toBeInViewport();
-      expect((await box(merge)).right).toBeLessThanOrEqual(viewport.width);
-    }
+  for (const viewport of [
+    { width: 1024, height: 700 },
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.reload();
+    await expect(fold).toHaveAttribute('open', '');
+    expect((await box(fold)).top).toBeLessThan((await box(result)).top);
+    await page.getByRole('link', { name: '查看验收结果' }).click();
+    const merge = result.getByRole('button', { name: '合并到 main' });
+    await merge.scrollIntoViewIfNeeded();
+    await expect(merge).toBeInViewport();
+    expect((await box(merge)).right).toBeLessThanOrEqual(viewport.width);
   }
-  await patchSettings(request, { 'ui.mode': 'simple' });
   await page.goto(taskUrl);
 
   // The step's summary in the side panel is Markdown, not its source (14 §2.2).
@@ -146,31 +143,29 @@ test('UX-02 长流程在待合并时可查看并交付', async ({ page, request 
   await expect(result).toBeVisible({ timeout: 60_000 });
   await page.getByRole('tab', { name: '流程画布' }).click();
   const fold = page.locator('details').filter({ has: page.getByText('查看步骤', { exact: true }) });
-  for (const mode of ['simple', 'pro'] as const) {
-    await patchSettings(request, { 'ui.mode': mode });
-    for (const viewport of [
-      { width: 1024, height: 700 },
-      { width: 1280, height: 800 },
-    ]) {
-      await page.setViewportSize(viewport);
-      await page.reload();
-      await expect(fold).toHaveAttribute('open', '');
-      const canvas = page.getByTestId('progress-canvas');
-      const lastStep = canvas.getByTestId('step-step_7');
-      // 画布平移才能让后面的步骤进入视口，React Flow 会复位浏览器自动滚动产生的偏移。
-      await canvas.hover();
-      await page.mouse.wheel(1600, 0);
-      await expect(lastStep).toBeInViewport({ ratio: 1 });
-      await lastStep.click();
-      await expect(page.getByRole('dialog')).toHaveAccessibleName('开发步骤 8');
-      await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
-      await expect(page.getByTestId('task-side')).toContainText('开发步骤 8');
-      await page.getByRole('link', { name: '查看验收结果' }).click();
-      const merge = result.getByRole('button', { name: '合并到 main' });
-      await merge.scrollIntoViewIfNeeded();
-      await expect(merge).toBeInViewport();
-      expect((await box(merge)).right).toBeLessThanOrEqual(viewport.width);
-    }
+  for (const viewport of [
+    { width: 1024, height: 700 },
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.reload();
+    await expect(fold).toHaveAttribute('open', '');
+    const canvas = page.getByTestId('progress-canvas');
+    const lastStep = canvas.getByTestId('step-step_7');
+    // 画布平移才能让后面的步骤进入视口，React Flow 会复位浏览器自动滚动产生的偏移。
+    await canvas.hover();
+    await page.mouse.wheel(1600, 0);
+    await expect(lastStep).toBeInViewport({ ratio: 1 });
+    await lastStep.click();
+    await expect(page.getByRole('dialog')).toHaveAccessibleName('开发步骤 8');
+    await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
+    await expect(page.getByTestId('task-side')).toContainText('开发步骤 8');
+    await page.getByRole('link', { name: '查看验收结果' }).click();
+    const merge = result.getByRole('button', { name: '合并到 main' });
+    await merge.scrollIntoViewIfNeeded();
+    await expect(merge).toBeInViewport();
+    expect((await box(merge)).right).toBeLessThanOrEqual(viewport.width);
   }
 });
 
@@ -197,8 +192,8 @@ test('J2 AI 阻塞提问 → 在需要你处理中作答 → 节点继续 → �
   await startTask(page, project, '修 Bug', '订单时间显示错了');
   await patchSettings(request, { 'ai.askOnUncertainty': false });
   await expect(page.getByText('需要你处理', { exact: true }).first()).toBeVisible();
-  await page.getByRole('button', { name: /需要你处理（\d+）/ }).click();
-  const drawer = page.getByRole('dialog', { name: '需要你处理' });
+  await page.getByRole('button', { name: /^待处理\s*[1-9]/ }).click();
+  const drawer = page.getByRole('dialog', { name: '待处理' });
   const question = drawer.getByTestId('inbox-question').filter({ hasText: '问题出现在哪个环境？' });
   // Everything the model wrote on the card is Markdown, not its source (14 §2.2).
   await expect(question.getByRole('button', { name: '预发 staging' }).locator('code')).toHaveText('staging');
@@ -211,10 +206,7 @@ test('J2 AI 阻塞提问 → 在需要你处理中作答 → 节点继续 → �
   await expect(page.getByTestId('result-card')).toContainText('已完成 2 个步骤', { timeout: TASK_RUN_TIMEOUT_MS });
 });
 
-test('J3 权限请求 → 允许一次 → 继续；总是允许 → 记到项目 → 专业模式的项目设置中撤销（D101）', async ({
-  page,
-  request,
-}) => {
+test('J3 权限请求 → 允许一次 → 继续；总是允许 → 记到项目 → 项目设置中撤销（D101）', async ({ page, request }) => {
   await patchSettings(request, { 'ai.bashPolicy': 'ask' });
   try {
     const project = await createProject(request, null);
@@ -248,7 +240,6 @@ test('J3 权限请求 → 允许一次 → 继续；总是允许 → 记到项�
     await expect(reminder).toHaveCount(0);
     await expect(page.getByTestId('result-card')).toContainText('已完成 2 个步骤', { timeout: TASK_RUN_TIMEOUT_MS });
 
-    await patchSettings(request, { 'ui.mode': 'pro' });
     await page.goto(`/projects/${project.id}`);
     const allowed = page.getByRole('list', { name: '总是允许的命令' });
     await expect(allowed).toContainText('./build.sh --clean');

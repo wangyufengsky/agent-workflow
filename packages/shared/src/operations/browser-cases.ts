@@ -6,13 +6,12 @@ import {
 } from '../contracts/api/browser-cases.ts';
 import { taskDetailSchema } from '../contracts/api/tasks.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const project = z.object({ projectId: z.string() });
 const revision = project.extend(browserCaseRevisionSchema.shape);
 const permitted = z.object({ approved: z.literal(true) });
-const common = { expose: { palette: false, assistant: false }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 
 export const listBrowserCasesOp = defineOperationContract({
   ...common,

@@ -3,14 +3,7 @@ import { integratedAuthServerSchema, siteRuleSchema } from '../browser/policy.ts
 import { SiteAccess } from '../enums/browser.ts';
 import { DeliveryStrategy, localMergeStrategySchema } from '../enums/git.ts';
 import { BashPolicy, bashPolicySchema } from '../enums/system.ts';
-import {
-  CompanionAppearance,
-  companionAppearanceSchema,
-  ThemePreference,
-  themePreferenceSchema,
-  UiMode,
-  uiModeSchema,
-} from '../enums/ui.ts';
+import { CompanionAppearance, companionAppearanceSchema, ThemePreference, themePreferenceSchema } from '../enums/ui.ts';
 
 /** One or more PEM certificates (D164); the backend parses each before saving (Node's X509 is not here). */
 const pemCertificatesSchema = z
@@ -61,7 +54,6 @@ export function modelEfforts(
 
 /** User settings (08 §4.3): key → value schema. Unknown keys are rejected. */
 export const settingsSchema = z.strictObject({
-  'ui.mode': uiModeSchema,
   'ui.theme': themePreferenceSchema,
   /** Play the opening animation when the app starts (28 §5, D113); takes effect at the next start. */
   'ui.introAnimation': z.boolean(),
@@ -129,7 +121,6 @@ export const settingsPatchSchema = settingsSchema.partial();
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 
 export const SETTING_DEFAULTS: Settings = {
-  'ui.mode': UiMode.Simple,
   'ui.theme': ThemePreference.System,
   'ui.introAnimation': true,
   'ai.contextEngine': true,
@@ -167,46 +158,4 @@ export const SETTING_DEFAULTS: Settings = {
   'network.extraCaCerts': null,
   'network.proxy': null,
   'network.noProxy': [],
-};
-
-/** Lowest UI mode in which the settings page shows each key. */
-export const SETTING_MODE: Record<SettingKey, UiMode> = {
-  'ui.mode': UiMode.Simple,
-  'ui.theme': UiMode.Simple,
-  'ui.introAnimation': UiMode.Simple,
-  'ai.contextEngine': UiMode.Pro,
-  'ai.askOnUncertainty': UiMode.Simple,
-  'ai.defaultModel': UiMode.Pro,
-  'ai.defaultEffort': UiMode.Pro,
-  'ai.bashPolicy': UiMode.Pro,
-  'ai.sessionStartCommand': UiMode.Pro,
-  'ai.sessionEndCommand': UiMode.Pro,
-  'scheduler.maxConcurrentAttempts': UiMode.Pro,
-  'scheduler.maxConcurrentNodesPerTask': UiMode.Pro,
-  'node.maxAttempts': UiMode.Pro,
-  'attempt.timeoutMinutes': UiMode.Pro,
-  'git.commitDraftTimeoutSeconds': UiMode.Pro,
-  'git.commitIdentity': UiMode.Pro,
-  'worktree.rootDir': UiMode.Pro,
-  'delivery.defaultStrategy': UiMode.Pro,
-  'delivery.deleteBranchAfterMerge': UiMode.Pro,
-  'opencode.binaryPath': UiMode.Pro,
-  'databases.clickhouseJdbcJar': UiMode.Pro,
-  'network.offline': UiMode.Simple,
-  'assistant.alwaysAllow': UiMode.Pro,
-  'companion.enabled': UiMode.Simple,
-  'companion.appearance': UiMode.Simple,
-  'companion.animations': UiMode.Pro,
-  'companion.size': UiMode.Pro,
-  'companion.whisper': UiMode.Pro,
-  'companion.whisperMinutes': UiMode.Pro,
-  'companion.notifications': UiMode.Simple,
-  'preview.maxRunning': UiMode.Pro,
-  'preview.idleMinutes': UiMode.Pro,
-  'browser.sites': UiMode.Pro,
-  'browser.loginUrlPatterns': UiMode.Pro,
-  'browser.integratedAuthServers': UiMode.Pro,
-  'network.extraCaCerts': UiMode.Pro,
-  'network.proxy': UiMode.Pro,
-  'network.noProxy': UiMode.Pro,
 };

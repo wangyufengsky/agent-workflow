@@ -6,7 +6,7 @@ import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, patchSettings } from './helpers.ts';
 
-test('工作概览定位目录占用、取消等待并从项目下释放空闲独立工作区', async ({ page, request }) => {
+test('从项目定位目录占用、取消等待并从项目下释放空闲独立工作区', async ({ page, request }) => {
   await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   const owned: string[] = [];
@@ -44,7 +44,11 @@ test('工作概览定位目录占用、取消等待并从项目下释放空闲�
     await send(second.id, '排队补充测试');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
-    await page.getByRole('button', { name: /^会话与工作区 · / }).click();
+    const overview = async () => {
+      await page.getByRole('button', { name: '项目信息与操作 · ' + project.name, exact: true }).click();
+      await page.getByRole('button', { name: project.name + ' · 会话与工作区', exact: true }).click();
+    };
+    await overview();
     const dialog = page.getByRole('dialog');
     const writer = dialog.getByRole('region', { name: '正在生成代码' });
     const queued = dialog.getByRole('region', { name: '排队补充测试' });
@@ -61,7 +65,7 @@ test('工作概览定位目录占用、取消等待并从项目下释放空闲�
     await expect(writer).toContainText('空闲');
     await writer.getByRole('link', { name: '正在生成代码' }).click();
     await expect(page).toHaveURL(new RegExp(first.id));
-    await page.getByRole('button', { name: `${project.name} · 会话与工作区` }).click();
+    await overview();
     await expect(dialog).toContainText(isolated.workspace.directory);
     await dialog.getByRole('button', { name: '检查与释放' }).click();
     await dialog.getByRole('button', { name: '释放工作区' }).click();

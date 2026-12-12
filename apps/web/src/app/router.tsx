@@ -49,7 +49,6 @@ import { PptListPage } from '../features/ppt/ppt-list.page.tsx';
 import { newDeckSearchSchema, PptNewPage } from '../features/ppt/ppt-new.page.tsx';
 import { PptPlayPage } from '../features/ppt/ppt-play.page.tsx';
 import { PptPrintPage } from '../features/ppt/ppt-print.page.tsx';
-import { ProOnly } from '../features/pro/pro-only.tsx';
 import { ProjectDetailPage } from '../features/projects/project-detail.page.tsx';
 import { ProjectsPage } from '../features/projects/projects.page.tsx';
 import { projectsQuery } from '../features/projects/projects.queries.ts';
@@ -98,7 +97,7 @@ function Root() {
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
-  // Theme and mode come from settings, so nothing renders before they are loaded.
+  // Wait for the saved theme before rendering the shell.
   loader: ({ context }) => context.queryClient.ensureQueryData(settingsQuery),
   component: Root,
   errorComponent: ({ error, reset }) => (
@@ -168,33 +167,24 @@ const shellRoute = createRoute({
 
 const page = <P extends string>(path: P, component: () => React.ReactNode) =>
   createRoute({ getParentRoute: () => shellRoute, path, component });
-/** A pro page (14 §1): in simple mode it explains itself and offers to switch. */
-const proOnlyPage = <P extends string>(path: P, Component: () => React.ReactNode) =>
-  page(path, () => (
-    <ProOnly>
-      <Component />
-    </ProOnly>
-  ));
 // 存为组合模板 opens it with the initiative (`?initiative=`), 复制 with the template copied (`?copy=`).
 const initiativeTemplateNewRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.initiativeTemplateNew,
   validateSearch: z.object({ copy: z.string().optional(), initiative: z.string().optional() }),
-  component: () => (
-    <ProOnly>
-      <NewInitiativeTemplatePage />
-    </ProOnly>
-  ),
+  component: NewInitiativeTemplatePage,
 });
 const workflowNewRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.workflowNew,
   validateSearch: z.object({ task: z.string(), version: z.coerce.number().int().min(1) }),
-  component: () => (
-    <ProOnly>
-      <NewWorkflowFromPlanPage />
-    </ProOnly>
-  ),
+  component: NewWorkflowFromPlanPage,
+});
+const databasesRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: ROUTES.databases,
+  component: DatabasesPage,
+  validateSearch: z.object({ projectId: z.string().optional() }),
 });
 const projectsRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -208,11 +198,7 @@ const runtimeRoute = createRoute({
   path: ROUTES.runtime,
   // `?attempt=<id>` shows a debug attempt started from this page (development builds, M2-09).
   validateSearch: z.object({ attempt: z.string().optional() }),
-  component: () => (
-    <ProOnly>
-      <RuntimePage />
-    </ProOnly>
-  ),
+  component: RuntimePage,
 });
 const homeRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -274,7 +260,11 @@ const nodeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.node,
   // `?attempt=<id>` shows one attempt; the latest by default (M5-04).
-  validateSearch: z.object({ attempt: z.string().optional(), question: z.string().optional() }),
+  validateSearch: z.object({
+    attempt: z.string().optional(),
+    question: z.string().optional(),
+    details: z.boolean().optional(),
+  }),
   component: NodePage,
 });
 // Batches (20): a new batch keeps the project and workflow it was opened for (the home page's「批量」).
@@ -294,11 +284,7 @@ const scheduleNewRoute = createRoute({
 const gitRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.git,
-  component: () => (
-    <ProOnly>
-      <GitConsolePage />
-    </ProOnly>
-  ),
+  component: GitConsolePage,
 });
 const gitProjectRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -320,26 +306,18 @@ const gitProjectRoute = createRoute({
     review: z.string().optional(),
     reportTab: sourceReviewTabSchema.optional(),
   }),
-  component: () => (
-    <ProOnly>
-      <GitProjectPage />
-    </ProOnly>
-  ),
+  component: GitProjectPage,
 });
 const gitReviewRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.gitReview,
   component: function GitReviewRoute() {
     const { reviewId } = gitReviewRoute.useParams();
-    return (
-      <ProOnly>
-        <GitReviewRedirect reviewId={reviewId} />
-      </ProOnly>
-    );
+    return <GitReviewRedirect reviewId={reviewId} />;
   },
 });
 // Knowledge Q&A (18 §2): the first screen keeps the chosen project in the address; a conversation keeps the open
-// citation (`turn` + `cite`) and the pro view of simple mode (`details`); the history keeps its filters.
+// citation (`turn` + `cite`) and local details (`details`); the history keeps its filters.
 const knowledgeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.knowledge,
@@ -415,7 +393,7 @@ const designWorkbenchRoute = createRoute({
 });
 
 // PPT (23 §2): a new PPT keeps the material it was opened with (「做成 PPT」); the workspace keeps the selected page
-// and the pro view of simple mode. The show and the print view are full pages outside the sidebar.
+// and local details. The show and the print view are full pages outside the sidebar.
 const pptNewRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.pptNew,
@@ -499,15 +477,15 @@ const routeTree = rootRoute.addChildren([
     gitRoute,
     gitReviewRoute,
     gitProjectRoute,
-    proOnlyPage(ROUTES.workflows, WorkflowsPage),
+    page(ROUTES.workflows, WorkflowsPage),
     workflowNewRoute,
-    proOnlyPage(ROUTES.workflow, WorkflowEditorPage),
-    proOnlyPage(ROUTES.initiativeTemplates, InitiativeTemplatesPage),
+    page(ROUTES.workflow, WorkflowEditorPage),
+    page(ROUTES.initiativeTemplates, InitiativeTemplatesPage),
     initiativeTemplateNewRoute,
-    proOnlyPage(ROUTES.initiativeTemplate, InitiativeTemplateEditorPage),
-    proOnlyPage(ROUTES.roles, RolesPage),
-    proOnlyPage(ROUTES.databases, DatabasesPage),
-    proOnlyPage(ROUTES.tools, ToolsPage),
+    page(ROUTES.initiativeTemplate, InitiativeTemplateEditorPage),
+    page(ROUTES.roles, RolesPage),
+    databasesRoute,
+    page(ROUTES.tools, ToolsPage),
     runtimeRoute,
   ]),
   ...(import.meta.env.DEV

@@ -8,6 +8,7 @@ import {
   ErrorCode,
   getConversationOp,
   DevelopmentWorkspaceKind as Kind,
+  listConversationsOp,
   listDelegationsOp,
   openDevelopmentConversationOp,
   PermissionMode,
@@ -82,6 +83,15 @@ it('额度为一时复用开发会话槽位，两个来源的结果各回传一�
   expect(app.fake.prompts[0]?.text).not.toContain('仅给乙');
   expect(app.fake.prompts[1]?.text).toContain('仅给乙');
   expect((await app.call(listDelegationsOp, { id: b.body.childId })).body.parentId).toBe(id);
+  const chats = (await app.call(listConversationsOp, {})).body.items;
+  expect(chats.find((c) => c.id === id)?.delegationParentId).toBeUndefined();
+  expect(
+    chats
+      .filter((c) => c.delegationParentId === id)
+      .map((c) => c.id)
+      .sort(),
+  ).toEqual([a.body.childId, b.body.childId].sort());
+  expect((await app.call(getConversationOp, { id: b.body.childId })).body.delegationParentId).toBe(id);
   await app.call(deleteConversationOp, { id: a.body.childId });
   expect((await list())[0]).toMatchObject({ removed: true, result: '证据 A：a.ts(3)' });
   app.fake.enqueue(script().text('汇总完成'));

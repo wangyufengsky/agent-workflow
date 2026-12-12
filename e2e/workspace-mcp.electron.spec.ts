@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ThemeId } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { createRepo } from './helpers.ts';
+import { createRepo, openWorkspaceTab } from './helpers.ts';
 
 // 先让 OpenCode 正常连接。仅在用户打开清单后制造错误，避免把初始化失败当成读取失败。
 const service = `
@@ -57,8 +57,8 @@ test('已连接的 MCP 在清单失败时提示重新检查，修正后可授权
     const { id } = await conversation.json();
     await page.goto(`${origin}/?conversation=${id}`);
     // 欢迎页出现时 OpenCode 可能仍在启动。读取工具清单前先等到运行实例就绪。
-    await expect(page.getByRole('link', { name: 'opencode 运行中', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: '工具', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'OpenCode 运行中', exact: true })).toBeVisible();
+    await openWorkspaceTab(page, '工具');
     const reports = page.getByRole('region', { name: 'reports', exact: true });
     const calendar = page.getByRole('region', { name: 'calendar', exact: true });
     await expect(reports).toContainText('已连接');

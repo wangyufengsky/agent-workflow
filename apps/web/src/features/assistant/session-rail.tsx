@@ -1,347 +1,288 @@
-import {
-  ASSISTANT_TITLE_MAX_CHARS,
-  type AssistantConversationDTO,
-  AssistantTurnStatus,
-  searchConversationsOp,
-} from '@aw/shared';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { type Ref, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { callOperation } from '../../api/client.ts';
+import type { AssistantConversationDTO, ProjectDTO } from '@aw/shared';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
-import { Button } from '../../components/button.tsx';
-import { Dialog } from '../../components/dialog.tsx';
 import { Drawer } from '../../components/drawer.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { ASSISTANT_COPY as A } from '../../copy/assistant.ts';
-import { COMMON_COPY } from '../../copy/common.ts';
-import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
+import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
-import { ACTIVITY_COPY as W } from '../../copy/workspace-activity.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
-import { conversationsQuery, useDeleteConversation, useUpdateConversation } from './assistant.queries.ts';
-import { titleOf } from './conversation-menu.tsx';
+import { conversationsQuery } from './assistant.queries.ts';
 import { WorkspaceDialog } from './development-workspaces.tsx';
-import { usePane, usePanelOpen, useWide } from './pane.tsx';
-import { locateMessage, waitingFor } from './reading-position.ts';
+import { waitingFor } from './reading-position.ts';
 import styles from './session-rail.module.css';
-import { WorkspaceOverview, waitingToWrite } from './workspace-activity.tsx';
+import { ProjectRow, SessionRow } from './session-rows.tsx';
+import { useVisitSession } from './session-search.ts';
+import { WorkspaceOverview } from './workspace-activity.tsx';
 
-function SessionActions({ conversation: c, removed }: { conversation: AssistantConversationDTO; removed: () => void }) {
-  const menu = useRef<HTMLDivElement>(null);
-  const id = useId();
-  const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null);
-  const [title, setTitle] = useState('');
-  const update = useUpdateConversation();
-  const remove = useDeleteConversation();
-  const close = () => setDialog(null);
-  const items = [
-    {
-      label: C.rename,
-      run: () => {
-        setTitle(c.title);
-        setDialog('rename');
-      },
+export { useSessionSearch } from './session-search.ts';
+
+const LIMIT = 5;
+
+function useProjectPins() {
+  const key = 'aw.projects.pinned';
+  const [pins, setPins] = useState(() => new Set((localStorage.getItem(key) ?? '').split(',').filter(Boolean)));
+  return {
+    pins,
+    toggle(id: string) {
+      const next = new Set(pins);
+      if (!next.delete(id)) next.add(id);
+      localStorage.setItem(key, [...next].join(','));
+      setPins(next);
     },
-    { label: c.pinned ? C.unpin : C.pin, run: () => update.mutate({ id: c.id, pinned: !c.pinned }) },
-    { label: c.archived ? C.restore : C.archive, run: () => update.mutate({ id: c.id, archived: !c.archived }) },
-    { label: A.deleteConversation, run: () => setDialog('delete') },
-  ];
-  return (
-    <>
-      <IconButton icon="more" label={C.more(titleOf(c))} popoverTarget={id} className={styles.options} />
-      <div ref={menu} id={id} popover="auto" className={styles.menu}>
-        {items.map((item) => (
-          <button
-            type="button"
-            key={item.label}
-            onClick={() => {
-              menu.current?.hidePopover();
-              item.run();
-            }}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-      {update.isError && !dialog && <ErrorState error={update.error} />}
-      {dialog === 'rename' && (
-        <Dialog open onOpenChange={close} title={C.rename}>
-          <form
-            className="col"
-            onSubmit={(e) => {
-              e.preventDefault();
-              update.mutate({ id: c.id, title }, { onSuccess: close });
-            }}
-          >
-            <input
-              className="input"
-              aria-label={C.rename}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              maxLength={ASSISTANT_TITLE_MAX_CHARS}
-            />
-            {update.isError && <ErrorState error={update.error} />}
-            <Button type="submit" variant="primary" pending={update.isPending} disabled={!title.trim()}>
-              {COMMON_COPY.save}
-            </Button>
-          </form>
-        </Dialog>
-      )}
-      {dialog === 'delete' && (
-        <Dialog
-          open
-          onOpenChange={close}
-          title={A.deleteConversation}
-          description={titleOf(c)}
-          footer={
-            <Button
-              variant="danger"
-              pending={remove.isPending}
-              onClick={() => remove.mutate(c.id, { onSuccess: removed })}
-            >
-              {A.deleteConversation}
-            </Button>
-          }
-        >
-          <p>{A.deleteConfirm}</p>
-          {remove.isError && <ErrorState error={remove.error} />}
-        </Dialog>
-      )}
-    </>
-  );
+  };
 }
 
-function status(c: AssistantConversationDTO) {
-  if (waitingFor(c)) return C.waiting;
-  if (waitingToWrite(c)) return W.waiting;
-  if (c.queuePosition !== null) return C.queued;
-  if (c.writeOwnerId) return W.writing;
-  if (c.busy) return C.running;
-  const state = c.usage.latest?.status;
-  if (
-    state === AssistantTurnStatus.Failed ||
-    state === AssistantTurnStatus.TimedOut ||
-    state === AssistantTurnStatus.Interrupted
-  )
-    return C.failed;
-  return null;
-}
-
-function Sessions({ onVisit, search }: { onVisit: () => void; search: Ref<HTMLInputElement> }) {
-  const [development, selectProject] = useState<string>();
+export function useSessionRail(onVisit: () => void) {
   const projects = useQuery(projectsQuery);
   const query = useQuery(conversationsQuery);
   const navigate = useNavigate();
-  const active = useRouterState({ select: (s) => s.location.search.conversation });
-  const [text, setText] = useState('');
-  const q = text.trim();
-  const results = useInfiniteQuery({
-    queryKey: ['assistant', 'search', q],
-    enabled: q !== '',
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => callOperation(searchConversationsOp, { q, offset: pageParam }),
-    getNextPageParam: (page) => page.nextOffset,
-  });
+  const visit = useVisitSession();
+  const location = useRouterState({ select: (s) => s.location });
+  const search = location.search;
+  const [development, selectProject] = useState<string>();
+  const [archived, setArchive] = useState(false);
+  const sortId = useId();
+  const sortMenu = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const [nameOrder, sort] = useState(() => localStorage.getItem('aw.projects.sort') === 'name');
+  const { pins, toggle } = useProjectPins();
+  const [closed, fold] = useState<Record<string, boolean>>({});
+  const [full, expand] = useState<string[]>([]);
   const all = query.data ?? [];
-  const byId = new Map(all.map((c) => [c.id, c]));
-  const chats = Map.groupBy(
-    all.filter((c) => !c.pinned && !c.archived),
+  const chats = new Map(all.map((c) => [c.id, c]));
+  const selected = search.conversation ? chats.get(search.conversation) : undefined;
+  let current = selected;
+  while (current?.delegationParentId) current = chats.get(current.delegationParentId);
+  const main = all.filter((c) => !c.delegationParentId && !c.archived);
+  const pinned = main.filter((c) => c.pinned);
+  const grouped = Map.groupBy(
+    main.filter((c) => !c.pinned),
     (c) => c.projectId,
   );
-  function start(projectId: string | null) {
+  const pinnedByProject = Map.groupBy(pinned, (c) => c.projectId);
+  const projectList = [...(projects.data ?? [])].sort(
+    (a, b) =>
+      Number(pins.has(b.id)) - Number(pins.has(a.id)) || (nameOrder ? a.name.localeCompare(b.name, 'zh-CN') : 0),
+  );
+  const owners = new Map(projectList.map((p) => [p.id, p.name]));
+  const names = Map.groupBy(projectList, (p) => p.name);
+  const deleted = [...grouped].flatMap(([id, rows]) => (id !== null && !owners.has(id) ? rows : []));
+  const archive = all.filter((c) => c.archived);
+  const projectId = current?.projectId;
+  const more = projectId != null && (grouped.get(projectId)?.findIndex((c) => c.id === current?.id) ?? -1) >= LIMIT;
+  // 只在定位的会话或归组变化时揭示目标。用户主动折叠后，后台更新不能把分组重新打开。
+  const target = current && !current.archived ? location : undefined;
+  const section = current?.pinned ? C.pinned : projectId ? S.project : S.ordinary;
+  useLayoutEffect(() => {
+    if (!target) return;
+    fold((ids) => ({ ...ids, [section]: false, ...(projectId && { [projectId]: false }) }));
+    if (projectId && more) expand((ids) => (ids.includes(projectId) ? ids : [...ids, projectId]));
+  }, [target, section, projectId, more]);
+  const visible =
+    target &&
+    projects.isSuccess &&
+    !closed[section] &&
+    !(projectId && closed[projectId]) &&
+    (!more || (projectId && full.includes(projectId)))
+      ? target
+      : undefined;
+  useLayoutEffect(() => {
+    if (visible) list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+  }, [visible]);
+  function start(id: string | null) {
     onVisit();
     void navigate({
       to: ROUTES.home,
-      search: { assistant: true, assistantProjectId: projectId ?? undefined, projectId: projectId ?? undefined },
+      search: { assistant: true, assistantProjectId: id ?? undefined, projectId: id ?? undefined },
     });
     useUiStore.getState().focusHomeInput();
   }
-  function select(id: string, key?: string) {
-    onVisit();
-    if (key) locateMessage(id, key);
-    void navigate({ to: ROUTES.home, search: { conversation: id } });
-  }
   function row(c: AssistantConversationDTO) {
-    const label = status(c);
     return (
-      <div key={c.id} className={styles.item} data-active={c.id === active || undefined}>
-        <button
-          type="button"
-          className={styles.select}
-          title={[
-            titleOf(c),
-            c.workspace?.branch && D.original(c.workspace.branch),
-            c.workspace?.directory,
-            c.usage.latest?.model,
-          ]
-            .filter(Boolean)
-            .join('\n')}
-          aria-current={c.id === active ? 'page' : undefined}
-          onClick={() => select(c.id, waitingFor(c))}
-        >
-          <span className="ellipsis">{titleOf(c)}</span>
-          {label && <small>{label}</small>}
-        </button>
-        <SessionActions
-          conversation={c}
-          removed={() => {
-            if (c.id === active) start(null);
-          }}
-        />
-      </div>
+      <SessionRow
+        key={c.id}
+        c={c}
+        selected={c.id === current?.id}
+        owner={
+          c.pinned || c.archived
+            ? c.projectId
+              ? (owners.get(c.projectId) ?? A.deletedProject)
+              : S.ordinary
+            : undefined
+        }
+        visit={() => {
+          setArchive(false);
+          onVisit();
+          visit(c.id, waitingFor(c));
+        }}
+      />
     );
   }
-  function group(label: string, items: AssistantConversationDTO[], projectId?: string | null) {
-    if (!items.length && projectId === undefined) return null;
+  const collapse = (id: string, expanded = !closed[id]) => fold((ids) => ({ ...ids, [id]: expanded }));
+  function group(label: string, body: ReactNode, extra?: ReactNode) {
     return (
-      <section key={projectId ?? label}>
+      <section key={label}>
         <div className={styles.group}>
-          <h3 className="ellipsis">{label}</h3>
-          {projectId !== undefined && <WorkspaceOverview project={{ id: projectId, label }} onVisit={onVisit} />}
-          {projectId && (
-            <IconButton icon="branch" label={D.developIn(label)} onClick={() => selectProject(projectId)} />
-          )}
-          {projectId !== undefined && (
-            <IconButton
-              icon="plus"
-              label={projectId === null ? C.newGeneral : C.newIn(label)}
-              onClick={() => start(projectId)}
-            />
-          )}
+          <h3>
+            <button type="button" onClick={() => collapse(label)} aria-expanded={!closed[label]}>
+              {label}
+              <Icon name={closed[label] ? 'chevRight' : 'chevDown'} size="sm" />
+            </button>
+          </h3>
+          {extra}
         </div>
-        {items.map(row)}
+        {!closed[label] && body}
       </section>
     );
   }
-  const archived = all.filter((c) => c.archived);
-  const known = new Set(projects.data?.map((p) => p.id));
-  const deleted = [...chats].flatMap(([id, items]) => (id !== null && !known.has(id) ? items : []));
-  const hits = results.data?.pages.flatMap((page) => page.items).filter((hit) => byId.has(hit.id)) ?? [];
-  return (
-    <div className={styles.list}>
-      {development && (
-        <WorkspaceDialog
-          initialProjectId={development}
-          close={() => {
-            selectProject(undefined);
-            onVisit();
-          }}
+  function project(p: ProjectDTO) {
+    const children = grouped.get(p.id) ?? [];
+    const expanded = !(closed[p.id] ?? children.length === 0);
+    const showAll = full.includes(p.id);
+    return (
+      <section key={p.id} aria-label={p.name}>
+        <ProjectRow
+          project={p}
+          duplicate={(names.get(p.name)?.length ?? 0) > 1}
+          count={children.length + (pinnedByProject.get(p.id)?.length ?? 0)}
+          expanded={expanded}
+          toggle={() => collapse(p.id, expanded)}
+          pinned={pins.has(p.id)}
+          pin={() => toggle(p.id)}
+          start={() => start(p.id)}
+          develop={() => selectProject(p.id)}
+          visit={onVisit}
         />
-      )}
-      <input
-        className="input"
-        ref={search}
-        type="search"
-        value={text}
-        placeholder={C.search}
-        aria-label={C.search}
-        onChange={(e) => setText(e.target.value)}
-      />
-      {query.isError && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
-      {projects.isError && <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />}
-      {q ? (
-        <>
-          {results.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
-          {results.isError && <ErrorState error={results.error} onRetry={() => void results.refetch()} />}
-          {results.isSuccess && !hits.length && <p className="hint">{C.noMatches}</p>}
-          {hits.map((hit) => {
-            const c = byId.get(hit.id);
-            return (
-              c && (
-                <button
-                  type="button"
-                  key={`${hit.id}:${hit.seq}`}
-                  className={styles.hit}
-                  onClick={() => select(hit.id, hit.seq === null ? undefined : (hit.partId ?? String(hit.seq)))}
-                >
-                  <span className="ellipsis">{titleOf(c)}</span>
-                  {hit.seq !== null && <small>{hit.snippet}</small>}
-                </button>
-              )
-            );
-          })}
-          {results.hasNextPage && (
-            <Button pending={results.isFetchingNextPage} onClick={() => void results.fetchNextPage()}>
-              {COMMON_COPY.loadMore}
-            </Button>
-          )}
-        </>
-      ) : (
-        <>
-          {group(
-            C.pinned,
-            all.filter((c) => c.pinned && !c.archived),
-          )}
-          {group(C.general, chats.get(null) ?? [], null)}
-          {projects.data?.map((p) => group(p.name, chats.get(p.id) ?? [], p.id))}
-          {projects.isSuccess && group(A.deletedProject, deleted)}
-          {archived.length > 0 && (
-            <details>
-              <summary>
-                {C.archived} · {archived.length}
-              </summary>
-              {archived.map(row)}
-            </details>
-          )}
-          {query.isSuccess && !all.length && <p className="hint">{C.noMessages}</p>}
-        </>
-      )}
-    </div>
-  );
-}
-
-export function useSessionRail() {
-  const wide = useWide(1100);
-  const [expanded, setExpanded] = usePanelOpen('aw.sessions.open', window.innerWidth >= 1400);
-  const [drawer, setDrawer] = useState(false);
-  const open = wide ? expanded : drawer;
-  const search = useRef<HTMLInputElement>(null);
-  const [focus, setFocus] = useState(false);
-  useEffect(() => {
-    const show = () => {
-      if (wide) setExpanded(true);
-      else setDrawer(true);
-      setFocus(true);
-    };
-    window.addEventListener('aw:show-sessions', show);
-    return () => window.removeEventListener('aw:show-sessions', show);
-  }, [wide, setExpanded]);
-  useLayoutEffect(() => {
-    if (open && focus) {
-      search.current?.focus();
-      setFocus(false);
-    }
-  }, [open, focus]);
-  const pane = usePane('sessions', 248, 192, 380);
+        {expanded && (
+          <>
+            {!children.length ? (
+              <button type="button" className={styles.more} onClick={() => start(p.id)}>
+                <Icon name="plus" size="sm" />
+                {S.new}
+              </button>
+            ) : (
+              children.slice(0, showAll ? undefined : LIMIT).map(row)
+            )}
+            {children.length > LIMIT && (
+              <button
+                type="button"
+                className={styles.more}
+                aria-expanded={showAll}
+                onClick={() => expand((ids) => (showAll ? ids.filter((k) => k !== p.id) : [...ids, p.id]))}
+              >
+                {showAll ? S.less : S.more(children.length - LIMIT)}
+              </button>
+            )}
+          </>
+        )}
+      </section>
+    );
+  }
+  const folded = projectList.length > 0 && projectList.every((p) => closed[p.id] ?? !grouped.has(p.id));
   return {
-    toggle: (
-      <Button
-        icon="list"
-        variant="ghost"
-        size="sm"
-        aria-expanded={open}
-        aria-label={open ? C.hideSessions : C.showSessions}
-        title={open ? C.hideSessions : C.showSessions}
-        onClick={() => (wide ? setExpanded(!expanded) : setDrawer(!drawer))}
-      >
-        {!open && C.sessions}
-      </Button>
+    newConversation: () =>
+      start(
+        selected
+          ? selected.projectId
+          : (search.assistantProjectId ?? (search.assistant ? null : (search.projectId ?? null))),
+      ),
+    archive: () => setArchive(true),
+    develop: () => {
+      const id = selected?.projectId ?? search.assistantProjectId ?? search.projectId ?? projectList[0]?.id;
+      if (id) selectProject(id);
+      else void navigate({ to: ROUTES.projects });
+    },
+    sort: (
+      <>
+        <IconButton icon="sliders" label={S.sort} popoverTarget={sortId} />
+        <div ref={sortMenu} id={sortId} popover="auto" className={styles.menu}>
+          {[false, true].map((byName) => (
+            <button
+              type="button"
+              key={String(byName)}
+              aria-pressed={byName === nameOrder}
+              onClick={() => {
+                sort(byName);
+                localStorage.setItem('aw.projects.sort', byName ? 'name' : 'original');
+                sortMenu.current?.hidePopover();
+              }}
+            >
+              {byName ? S.byName : S.original}
+              {byName === nameOrder && <Icon name="check" size="sm" />}
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled={!projectList.length}
+            onClick={() => {
+              fold((ids) => ({
+                ...ids,
+                [S.project]: false,
+                ...Object.fromEntries(projectList.map((p) => [p.id, !folded])),
+              }));
+              expand([]);
+              sortMenu.current?.hidePopover();
+            }}
+          >
+            {folded ? S.expandProjects : S.collapseProjects}
+          </button>
+        </div>
+      </>
     ),
-    rail: wide ? (
-      expanded && (
-        <aside className={styles.rail} style={{ width: pane.width }} aria-label={C.sessions}>
-          <h2>{C.sessions}</h2>
-          <Sessions search={search} onVisit={() => {}} />
-          {pane.handle}
-        </aside>
-      )
-    ) : (
-      <Drawer title={C.sessions} open={drawer} onOpenChange={setDrawer}>
-        <Sessions search={search} onVisit={() => setDrawer(false)} />
-      </Drawer>
+    rail: (
+      <aside ref={list} className={styles.list} aria-label={C.sessions}>
+        {query.isError && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
+        {projects.isError && <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />}
+        {!!pinned.length && group(C.pinned, pinned.map(row))}
+        {group(
+          S.project,
+          <>
+            {projectList.map(project)}
+            {projects.isSuccess && !projectList.length && (
+              <Link className={styles.more} to={ROUTES.projects} onClick={onVisit}>
+                {S.manage}
+              </Link>
+            )}
+          </>,
+          projectList.length > 0 && (
+            <Link to={ROUTES.projects} aria-label={S.manage} title={S.manage} onClick={onVisit}>
+              <Icon name="plus" size="sm" />
+            </Link>
+          ),
+        )}
+        {group(
+          S.ordinary,
+          grouped.get(null)?.map(row),
+          <>
+            <WorkspaceOverview project={{ id: null, label: C.general }} onVisit={onVisit} />
+            <IconButton icon="plus" label={C.newGeneral} onClick={() => start(null)} />
+          </>,
+        )}
+        {projects.isSuccess && !!deleted.length && group(A.deletedProject, deleted.map(row))}
+      </aside>
+    ),
+    dialogs: (
+      <>
+        {development && (
+          <WorkspaceDialog
+            initialProjectId={development}
+            close={() => {
+              selectProject(undefined);
+              onVisit();
+            }}
+          />
+        )}
+        <Drawer open={archived} onOpenChange={setArchive} title={S.archived}>
+          {!archive.length && query.isSuccess ? <p className="hint">{S.noArchives}</p> : archive.map(row)}
+          {query.isError && <ErrorState error={query.error} />}
+        </Drawer>
+      </>
     ),
   };
 }

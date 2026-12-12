@@ -3,10 +3,13 @@ import { useId, useRef } from 'react';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { ASSISTANT_CONTINUATION_COPY } from '../../copy/assistant-continuation.ts';
+import { TRANSFER_COPY } from '../../copy/task-transfer.ts';
 import { Character } from '../companion/character.tsx';
 import { SkillGenerator } from '../skills/skill-generator.tsx';
 import styles from './assistant.module.css';
 import { useContinueConversation } from './conversation-continuation.tsx';
+import { useSessionActions } from './session-actions.tsx';
+import { useOpenTransfer } from './transfer-request.ts';
 
 export const titleOf = (c: AssistantConversationDTO) => (c.title === '' ? C.untitled : c.title);
 
@@ -19,12 +22,16 @@ export function ConversationMenu({
   active,
   onSelect,
   draft = false,
+  home = false,
 }: {
   conversations: readonly AssistantConversationDTO[];
   active: AssistantConversationDTO;
   onSelect: (id: string) => void;
   draft?: boolean;
+  home?: boolean;
 }) {
+  const request = useOpenTransfer();
+  const { items, dialogs } = useSessionActions(active);
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const label = draft ? C.newConversation : titleOf(active);
@@ -44,34 +51,35 @@ export function ConversationMenu({
         </span>
       </button>
       <div ref={menu} id={id} popover="auto" className={styles.menu} role="menu" aria-label={C.conversations}>
-        {conversations.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            role="menuitemradio"
-            data-testid={`conversation-${c.id}`}
-            aria-checked={!draft && c.id === active.id}
-            title={titleOf(c)}
-            className={styles.menuItem}
-            onClick={() => {
-              onSelect(c.id);
-              menu.current?.hidePopover();
-            }}
-          >
-            {c.continuation !== null && (
-              <span
-                role="img"
-                aria-label={ASSISTANT_CONTINUATION_COPY.action}
-                title={ASSISTANT_CONTINUATION_COPY.action}
+        {home && (
+          <>
+            {items.map((item) => (
+              <button
+                type="button"
+                className={styles.menuItem}
+                role="menuitem"
+                key={item.label}
+                onClick={() => {
+                  menu.current?.hidePopover();
+                  item.run();
+                }}
               >
-                <Icon name="split" size="sm" />
-              </span>
-            )}
-            <span className="ellipsis grow">{titleOf(c)}</span>
-            {c.busy && <Character size="xs" mood="thinking" />}
-            {!draft && c.id === active.id && <Icon name="check" size="sm" />}
-          </button>
-        ))}
+                {item.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={styles.menuItem}
+              role="menuitem"
+              onClick={() => {
+                menu.current?.hidePopover();
+                request(active.id);
+              }}
+            >
+              {TRANSFER_COPY.action}
+            </button>
+          </>
+        )}
         {!draft && !active.busy && active.title !== '' && (
           <SkillGenerator conversation={active} menu={menu} menuClass={styles.menuItem} />
         )}
@@ -89,7 +97,38 @@ export function ConversationMenu({
             {ASSISTANT_CONTINUATION_COPY.action}
           </button>
         )}
+        {conversations
+          .filter((c) => !c.archived && !c.delegationParentId)
+          .map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="menuitemradio"
+              data-testid={`conversation-${c.id}`}
+              aria-checked={!draft && c.id === active.id}
+              title={titleOf(c)}
+              className={styles.menuItem}
+              onClick={() => {
+                onSelect(c.id);
+                menu.current?.hidePopover();
+              }}
+            >
+              {c.continuation !== null && (
+                <span
+                  role="img"
+                  aria-label={ASSISTANT_CONTINUATION_COPY.action}
+                  title={ASSISTANT_CONTINUATION_COPY.action}
+                >
+                  <Icon name="split" size="sm" />
+                </span>
+              )}
+              <span className="ellipsis grow">{titleOf(c)}</span>
+              {c.busy && <Character size="xs" mood="thinking" />}
+              {!draft && c.id === active.id && <Icon name="check" size="sm" />}
+            </button>
+          ))}
       </div>
+      {dialogs}
     </>
   );
 }

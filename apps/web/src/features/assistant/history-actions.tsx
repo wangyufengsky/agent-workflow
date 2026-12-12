@@ -18,12 +18,15 @@ import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { DiffView } from '../../components/diff/diff-view.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { toast } from '../../components/toast.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { HISTORY_COPY as C } from '../../copy/history-actions.ts';
+import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
 import { updateConversation, useAssistantHistory } from './assistant.queries.ts';
 import styles from './history-actions.module.css';
 import { locateMessage } from './reading-position.ts';
+import { StartCollaboration } from './session-start.tsx';
 
 type Props = { conversation: AssistantConversationDTO };
 type MessageProps = Props & { seq: number };
@@ -210,7 +213,14 @@ export function UndoneMessage({ conversation: c, seq, children }: MessageProps &
   );
 }
 
-export function MessageActions({ conversation: c, seq }: MessageProps) {
+export function MessageActions({
+  conversation: c,
+  seq,
+  text,
+  reply,
+}: MessageProps & { text: string; reply?: boolean }) {
+  const [start, show] = useState(false);
+  const copy = useMutation({ mutationFn: () => navigator.clipboard.writeText(text), onSuccess: () => toast(S.copied) });
   const [action, setAction] = useState<Action | null>(null);
   const { data } = useEdits(c.id);
   const turn = data?.turns.find((t) => t.startSeq === seq);
@@ -218,6 +228,16 @@ export function MessageActions({ conversation: c, seq }: MessageProps) {
   if (undone(data, seq)) return null;
   return (
     <div className={styles.row} data-source-seq={seq} tabIndex={-1}>
+      <button type="button" className={styles.action} onClick={() => copy.mutate()}>
+        {S.copy}
+      </button>
+      {copy.isError && <ErrorState error={copy.error} />}
+      {reply && (
+        <button type="button" className={styles.action} onClick={() => show(true)}>
+          {S.collaborate}
+        </button>
+      )}
+      {start && <StartCollaboration conversation={c} projectId={c.projectId} close={() => show(false)} />}
       <button type="button" className={styles.action} disabled={c.busy} onClick={() => setAction('fork')}>
         {C.fork}
       </button>

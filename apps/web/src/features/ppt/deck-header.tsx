@@ -6,7 +6,6 @@ import {
   StatusTone,
   THEME_IDS,
   themeIdSchema,
-  UiMode,
 } from '@aw/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -20,7 +19,6 @@ import { toast } from '../../components/toast.tsx';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import { THEME_LABEL } from '../../copy/themes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
-import { useSettings } from '../settings/settings.queries.ts';
 import { canExportPdf, exportPdf, exportPptx, type Saved } from './export/save.ts';
 import styles from './ppt.module.css';
 import { deckQuery, useDeleteDeck, useUpdateDeck } from './ppt.queries.ts';
@@ -73,7 +71,6 @@ function Title({ deck }: { deck: DeckDTO }) {
 /** Title, steps, theme, show, export and delete of one PPT (23 §2.4). */
 export function DeckHeader({ deck, details }: { deck: DeckDTO; details: boolean }) {
   const navigate = useNavigate();
-  const mode = useSettings()['ui.mode'];
   const update = useUpdateDeck();
   const remove = useDeleteDeck();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -147,16 +144,14 @@ export function DeckHeader({ deck, details }: { deck: DeckDTO; details: boolean 
           </select>
         </label>
         <span className="grow" />
-        {mode === UiMode.Simple && (
-          <Link
-            to={ROUTES.pptDeck}
-            params={{ deckId: deck.id }}
-            search={(prev) => ({ ...prev, details: !details || undefined })}
-            className="btn ghost sm"
-          >
-            {details ? C.hideDetails : C.showDetails}
-          </Link>
-        )}
+        <Link
+          to={ROUTES.pptDeck}
+          params={{ deckId: deck.id }}
+          search={(prev) => ({ ...prev, details: !details || undefined })}
+          className="btn ghost sm"
+        >
+          {details ? C.hideDetails : C.showDetails}
+        </Link>
         <Button size="sm" icon="play" disabled={!deck.slides.some((s) => s.content !== null)} onClick={play}>
           {C.play}
         </Button>

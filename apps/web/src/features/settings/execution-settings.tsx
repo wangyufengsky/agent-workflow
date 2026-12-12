@@ -9,14 +9,14 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, useState } from 'react';
 import { effortLabel, ModelEffortField, ModelFields } from '../../components/model-effort-field.tsx';
-import { Panel } from '../../components/panel.tsx';
 import { DELIVERY_COPY } from '../../copy/delivery.ts';
 import { SETTINGS_COPY as C } from '../../copy/settings.ts';
 import { environmentQuery } from '../onboarding/environment.queries.ts';
 import { usableModels } from '../onboarding/usable-models.ts';
 import { rolesQuery } from '../tasks/tasks.queries.ts';
-import styles from './pro-settings.module.css';
+import styles from './execution-settings.module.css';
 import { NumberSetting, Segmented, TextSetting } from './setting-inputs.tsx';
+import { SettingsGroup } from './settings-group.tsx';
 import { StartupEnvironmentSettings } from './startup-environment-settings.tsx';
 
 /**
@@ -74,8 +74,7 @@ function CommitIdentitySetting({
   );
 }
 
-/** Pro-mode settings (08 §4.3 `SETTING_MODE` = pro, M5-08). Inputs are keyed by the saved value to reset with it. */
-export function ProSettings({ settings, set }: { settings: Settings; set: (patch: Partial<Settings>) => void }) {
+export function ExecutionSettings({ settings, set }: { settings: Settings; set: (patch: Partial<Settings>) => void }) {
   // The default model applies to every project: only the global configuration's (D162).
   const roles = useQuery(rolesQuery);
   const environment = useQuery(environmentQuery);
@@ -83,7 +82,7 @@ export function ProSettings({ settings, set }: { settings: Settings; set: (patch
   const ids = models.map((m) => `${m.providerId}/${m.modelId}`);
   const model = settings['ai.defaultModel'];
   return (
-    <Panel title={C.pro}>
+    <SettingsGroup title={C.executionSettings}>
       <section className={styles.group}>
         <h3>{C.modelGroup}</h3>
         <ModelFields>
@@ -136,6 +135,43 @@ export function ProSettings({ settings, set }: { settings: Settings; set: (patch
             </dl>
           </details>
         )}
+        <div className="field">
+          <label className="label" htmlFor="concurrency">
+            {C.concurrency}
+          </label>
+          <NumberSetting
+            key={settings['scheduler.maxConcurrentAttempts']}
+            id="concurrency"
+            value={settings['scheduler.maxConcurrentAttempts']}
+            onCommit={(n) => set({ 'scheduler.maxConcurrentAttempts': n })}
+          />
+          <p className="hint">{C.concurrencyHint}</p>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="session-start-command">
+            {C.sessionStartCommand}
+          </label>
+          <TextSetting
+            key={settings['ai.sessionStartCommand']}
+            id="session-start-command"
+            value={settings['ai.sessionStartCommand']}
+            placeholder={C.sessionStartCommandExample}
+            onCommit={(command) => set({ 'ai.sessionStartCommand': command })}
+          />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="session-end-command">
+            {C.sessionEndCommand}
+          </label>
+          <TextSetting
+            key={settings['ai.sessionEndCommand']}
+            id="session-end-command"
+            value={settings['ai.sessionEndCommand']}
+            placeholder={C.sessionEndCommandExample}
+            onCommit={(command) => set({ 'ai.sessionEndCommand': command })}
+          />
+          <p className="hint">{C.sessionCommandsHint}</p>
+        </div>
       </section>
       <section className={styles.group}>
         <h3>{C.executionGroup}</h3>
@@ -258,6 +294,6 @@ export function ProSettings({ settings, set }: { settings: Settings; set: (patch
         </div>
         <StartupEnvironmentSettings />
       </section>
-    </Panel>
+    </SettingsGroup>
   );
 }

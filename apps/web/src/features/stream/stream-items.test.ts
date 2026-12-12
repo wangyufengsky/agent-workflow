@@ -50,8 +50,8 @@ const shown = (items: StreamItem[]) =>
         return i.kind;
     }
   });
-const items = (entries: TranscriptEntry[], opts: { pro?: boolean; ended?: boolean } = {}) =>
-  streamItems(entries, { directory: '/wt/T-1', pro: opts.pro ?? false, ended: opts.ended ?? false });
+const items = (entries: TranscriptEntry[], opts: { detailed?: boolean; ended?: boolean } = {}) =>
+  streamItems(entries, { directory: '/wt/T-1', detailed: opts.detailed ?? false, ended: opts.ended ?? false });
 
 describe('streamItems', () => {
   it('opencode 重试模型请求时，通知带上模型服务给出的原因（D163）', () => {
@@ -90,8 +90,8 @@ describe('streamItems', () => {
       'progress: 跑测试',
       '提交结果 [running]',
     ]);
-    // Pro mode adds what we sent the session.
-    expect(items(entries, { pro: true }).map((i) => i.kind)).toContain('prompt');
+    // The detailed view adds what we sent the session.
+    expect(items(entries, { detailed: true }).map((i) => i.kind)).toContain('prompt');
   });
 
   it('浏览器工具写成人话，带上打开的地址或输入的文字', () => {
@@ -166,7 +166,7 @@ describe('streamItems', () => {
   it('Windows 路径也去掉工作区前缀', () => {
     const lines = streamItems([call('c', 'read', { filePath: 'C:\\wt\\T-1\\src\\a.ts' })], {
       directory: 'C:\\wt\\T-1',
-      pro: false,
+      detailed: false,
       ended: false,
     });
     expect(shown(lines)).toEqual(['查看 src/a.ts [running]']);

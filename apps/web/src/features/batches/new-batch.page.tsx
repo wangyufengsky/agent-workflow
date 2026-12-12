@@ -3,8 +3,6 @@ import {
   BATCH_TARGETS_MAX,
   canRunInBatchOrSchedule,
   renderBatchRequirement,
-  UiMode,
-  WorkflowKind,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
@@ -16,7 +14,6 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { BATCH_DEFAULT_TEMPLATE, BATCHES_COPY as C } from '../../copy/batches.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
-import { useSettings } from '../settings/settings.queries.ts';
 import { workflowsQuery } from '../tasks/tasks.queries.ts';
 import styles from './batches.module.css';
 import { useCreateBatch } from './batches.queries.ts';
@@ -35,15 +32,13 @@ function problemOf(template: string, targets: readonly string[]): string | undef
 
 /**
  * 「新建批量任务」(20 §2): project, a fixed workflow, the requirement template and the targets; one task per target.
- * Simple mode lists the built-in fixed workflows, pro mode also custom ones (like the start form).
  */
 export function NewBatchPage() {
   const search = route.useSearch();
   const navigate = useNavigate();
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const projects = useQuery(projectsQuery).data ?? [];
   const workflows = useQuery(workflowsQuery);
-  const fixed = workflows.data?.filter((w) => canRunInBatchOrSchedule(w) && (pro || w.kind === WorkflowKind.Builtin));
+  const fixed = workflows.data?.filter((w) => canRunInBatchOrSchedule(w));
   const [projectId, setProjectId] = useState(
     projects.some((p) => p.id === search.projectId) ? search.projectId : projects[0]?.id,
   );

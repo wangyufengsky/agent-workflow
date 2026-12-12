@@ -1,6 +1,6 @@
 # 13 · 内置流程与角色
 
-内置流程的质量直接决定简单模式好不好用，按产品功能对待：提示词改动走代码评审，并有对应的 live 测试（见 07 §6）。
+内置流程的质量直接决定默认体验，按产品功能对待：提示词改动走代码评审，并有对应的 live 测试（见 07 §6）。
 
 数据位于 `packages/builtin/`：
 
@@ -163,7 +163,7 @@ packages/builtin/
 | acceptance | 无 |
 | 交付 | 同 §3.4（「据此修复」） |
 
-用到的 git 子命令（`log` / `diff`）都在只读白名单里（D63），不需要新权限。「同分支」即任务的基础分支（专业模式在开始任务页的更多选项里选）。
+用到的 git 子命令（`log` / `diff`）都在只读白名单里（D63），不需要新权限。「同分支」即任务的基础分支（在开始任务的更多选项里选择）。
 
 ### 3.7 `security_review` · 安全审查（只读，D126）
 
@@ -259,7 +259,7 @@ packages/builtin/
 
 `packages/builtin/src/initiative-templates.ts`（`BUILTIN_INITIATIVE_TEMPLATES`）：设计后开发 `design_then_build`、详细设计后开发 `detailed_design_then_build`、开发后审查 `build_then_review`、先补测试再重构 `tests_then_refactor`。每次启动按 key 就地写入 `initiative_templates`（不分版本：需求计划创建时已快照），已不在列表里的内置模板删除。工作包的需求是给模型看的中文，含 `{{requirement}}`；第 2 阶段都是 `autoOpen`。集成测试校验每个内置模板都通过 `validateInitiativeDraft`。
 
-## 5. 自定义流程（专业模式）
+## 5. 自定义流程
 
 - 从内置流程复制（内置流程只读，D57），或新建空白（选 fixed / ai；允许角色为现有的执行类角色，ai 流程的规划者为第一个 planner 角色，fixed 流程从一个步骤开始）。
 - 编辑器：fixed 流程编辑模板 DAG（同计划画布组件），可以「插入流程的步骤」——把另一个固定流程的步骤复制进来，之后与原流程无关（34 §15.7，D150）；ai 流程编辑规划指引、允许角色、必经步骤。
@@ -272,7 +272,7 @@ packages/builtin/
 
 30 / 31 实施后，任务的附件清单与验收清单经 `get_task_context` 对规划、执行、评审都可见。有清单的任务，物化计划时追加系统步骤「核验验收清单」（`NodeKind.Verify`，内置 reviewer 角色，提示词 `verify-requirements`），依赖所有其他叶节点；固定流程与规划流程相同，不改变内置流程的默认步骤。「再改改」、PR 意见回流、冲突修改追加的节点之后同样再追加一个核验节点。
 
-实现细节（Q-02）：核验步骤的键是 `verify_requirements`，「再改改」等追加的是 `verify_requirements_<n>`；起草计划（模板、AI 提交、用户编辑）与物化时都会补上或更新它（`tasks.verify.ts` 的 `withVerifyStep`），用户在专业模式删掉它，保存后会补回。指令模板是 `prompts/verify-requirements.md`，列出每项的 id、核验方式与预期；只读 reviewer 用 `submit_result` 结束，只对 `ai_review` 项给结论。
+实现细节（Q-02）：核验步骤的键是 `verify_requirements`，「再改改」等追加的是 `verify_requirements_<n>`；起草计划（模板、AI 提交、用户编辑）与物化时都会补上或更新它（`tasks.verify.ts` 的 `withVerifyStep`），用户在流程编辑器删掉它，保存后会补回。指令模板是 `prompts/verify-requirements.md`，列出每项的 id、核验方式与预期；只读 reviewer 用 `submit_result` 结束，只对 `ai_review` 项给结论。
 
 ## 7. 开发对话的自由委派（[50](50-agent-workbench-v2.md) §5，17）
 

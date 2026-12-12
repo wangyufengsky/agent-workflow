@@ -9,7 +9,7 @@ import {
   TranscriptEntryKind,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
@@ -17,11 +17,12 @@ import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
+import { SESSION_COPY } from '../../copy/sessions.ts';
 import { conversationsQuery, useAssistantHistory } from './assistant.queries.ts';
 import s from './development.module.css';
 import { useAsk } from './use-ask.ts';
 import type { DevelopmentConversation } from './workspace-state.ts';
-import { inWorkspace } from './workspace-state.ts';
+import { inWorkspace, openPanel } from './workspace-state.ts';
 
 function NewJob({
   conversation: c,
@@ -329,4 +330,39 @@ function Cards({ conversation: c }: { conversation: DevelopmentConversation }) {
 }
 export function Delegations({ conversation }: { conversation: AssistantConversationDTO }) {
   return inWorkspace(conversation) ? <Cards key={conversation.id} conversation={conversation} /> : null;
+}
+
+/** 老链接与命中正文的检索均保留子会话原消息，补上实际委派目标与父对话入口。 */
+export function DelegationSource({ childId, parentId }: { childId: string; parentId: string }) {
+  const list = useQuery({
+    queryKey: ['delegations', parentId],
+    queryFn: () => callOperation(listDelegationsOp, { id: parentId }),
+  });
+  const job = list.data?.items.find((job) => job.childId === childId);
+  return (
+    <section className={s.block} aria-label={SESSION_COPY.child}>
+      <div className={s.row}>
+        <strong>{SESSION_COPY.child}</strong>
+        {job && (
+          <span className="ellipsis" title={job.goal}>
+            {job.agent} · {job.goal}
+          </span>
+        )}
+        <Link to={ROUTES.home} search={{ conversation: parentId }} onClick={() => openPanel(parentId, 'collaboration')}>
+          {SESSION_COPY.parent}
+        </Link>
+      </div>
+      {job && (
+        <details>
+          <summary>
+            {C.expected} · {job.expected}
+          </summary>
+          <div className="hint">{job.directory}</div>
+          {job.problem && <p>{job.problem}</p>}
+          {job.result && <pre className={s.files}>{job.result}</pre>}
+        </details>
+      )}
+      {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
+    </section>
+  );
 }

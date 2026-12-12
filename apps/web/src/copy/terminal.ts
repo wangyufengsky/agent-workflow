@@ -1,4 +1,6 @@
 export const TERMINAL_COPY = {
+  unavailable: '此终端已关闭。',
+  loading: '正在读取终端…',
   title: '终端',
   launchDirectory: '启动目录',
   currentDirectory: '当前目录',

@@ -10,10 +10,9 @@ import {
   TASK_RUN_TIMEOUT_MS,
 } from './helpers.ts';
 
-// J7 and J23 (07 §5) and the step-operation smoke test of M5-03, in pro mode; AI sessions are played by FakeOpencode.
+// J7 and J23 (07 §5) and the step-operation smoke test of M5-03; AI sessions are played by FakeOpencode.
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'pro' }));
-test.afterAll(({ request }) => patchSettings(request, { 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 /** A bug-fix task (template plan: 定位根因 → 修复), optionally waiting for the plan to be confirmed. */
 async function startBugfix(page: Page, project: E2EProject, requirement: string, confirmPlan: boolean) {
@@ -32,7 +31,7 @@ async function startBugfix(page: Page, project: E2EProject, requirement: string,
   await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+/, { timeout: TASK_RUN_TIMEOUT_MS });
 }
 
-test('J7 专业模式：开启确认计划 → 编辑计划（在连线上加步骤）→ 确认 → 按新计划执行', async ({ page, request }) => {
+test('J7 开启确认计划 → 编辑计划（在连线上加步骤）→ 确认 → 按新计划执行', async ({ page, request }) => {
   const project = await createProject(request, null);
   await queueTurn(request, project, { title: '定位根因' }, [submitResult('找到了根因')]);
   await queueTurn(request, project, { title: '修复' }, [submitResult('修复了根因')]);

@@ -129,13 +129,12 @@ async function open(userDataDir: string): Promise<{ app: ElectronApplication; pa
 }
 
 /** A project, a master password and the given settings; the app started again, so the password is locked. */
-async function openLocked(prefix: string, settings: Record<string, unknown> = {}) {
+async function openLocked(prefix: string) {
   const userDataDir = mkdtempSync(join(tmpdir(), prefix));
   const first = await open(userDataDir);
   try {
     await send(first.page, 'POST', '/credentials/master-password', { password: 'correct horse' });
     await send(first.page, 'POST', '/projects', { repoPath: createRepo() });
-    await send(first.page, 'PATCH', '/settings', settings);
   } finally {
     await first.app.close();
   }
@@ -163,7 +162,7 @@ test('主密码锁定时每个页面顶部提示，就地解锁', async () => {
 // The unlock under an error often sits in the form that failed (a database connection, a token): unlocking must not
 // submit that form again. Saving answers CREDENTIAL_LOCKED here on every platform, as on a Linux without a key store.
 test('表单里的错误就地解锁，不会再次提交表单', async () => {
-  const { app, page } = await openLocked('aw-e2e-locked-form-', { 'ui.mode': 'pro' });
+  const { app, page } = await openLocked('aw-e2e-locked-form-');
   try {
     let saves = 0;
     await page.route('**/api/v1/db-connections', (route) => {

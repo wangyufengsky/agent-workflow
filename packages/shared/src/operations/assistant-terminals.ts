@@ -5,10 +5,9 @@ import {
   terminalUpdateSchema,
 } from '../contracts/api/assistant-terminals.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-const common = { expose: { palette: false, assistant: false }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 const path = '/assistant/conversations/:id/terminals';
 const ref = path + '/:terminalId';
 const conversation = terminalRefSchema.pick({ id: true });

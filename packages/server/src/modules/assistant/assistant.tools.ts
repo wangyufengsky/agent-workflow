@@ -8,14 +8,12 @@ import {
   isAssistantCallable,
   MCP_SESSION_ARG,
   OperationRisk,
-  UiMode,
 } from '@aw/shared';
 import { type CallToolResult, type Tool, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { McpTools } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
-import type { SettingsService } from '../settings/index.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import type { Conversation } from './assistant.repo.ts';
@@ -29,8 +27,6 @@ export type AssistantTool = {
   /** English, for the model. */
   description: string;
   input: z.ZodType<Record<string, unknown>>;
-  /** Lowest interface mode in which the assistant may use it (D65). */
-  mode: UiMode;
   handler(input: Record<string, unknown>, ctx: AssistantToolContext): unknown | Promise<unknown>;
 };
 
@@ -77,7 +73,6 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
             ? ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds. For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId. Omit workflowId to select the built-in functional test directly. Put expected behavior in requirement. The conversation approval mode applies to each test scope.'
             : ''),
         input: contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract),
-        mode: contract.mode,
         async handler(given, { conversation }) {
           const input = deps.completions.get(contract.id)?.(given) ?? given;
           await deps.prechecks.get(contract.id)?.(conversation.id, input);
@@ -92,15 +87,14 @@ const COMMON_HINTS: Partial<Record<ErrorCode, string>> = {
     'Ask the user to open their task preview in the desktop app. Do not substitute an AI-owned tab or the most recent task.',
   [ErrorCode.BrowserSiteNotAllowed]: 'The website rules do not allow this address. Do not bypass the rules.',
   [ErrorCode.BrowserLoginRequired]:
-    'Ask the user to log in under Settings > Websites (shown in pro mode), then read the address again. Never ask for or enter credentials.',
+    'Ask the user to log in under Settings > Websites, then read the address again. Never ask for or enter credentials.',
   [ErrorCode.BrowserReadFailed]: 'Explain the page load failure to the user using details.reason.',
   [ErrorCode.ProjectPathNoGit]:
     'The directory is not under Git yet. Offer to put it under Git and add it with projects_initGit (same repoPath); the confirmation card shows the user what the first commit takes. projects_previewGitInit tells you that beforehand, for example to warn about large files.',
   [ErrorCode.ValidationFailed]: 'Fix the arguments listed in details.issues and call the tool again.',
   [ErrorCode.McpConversationUnresolved]:
     'This session is not an assistant conversation of agent-workflow; do not call these tools.',
-  [ErrorCode.McpToolNotAllowed]:
-    'Respect the permission decision and available scope. If the error specifies pro mode, the user can switch to it in settings.',
+  [ErrorCode.McpToolNotAllowed]: 'Respect the permission decision and available scope.',
   [ErrorCode.CredentialLocked]:
     'Tokens and database passwords are protected by the master password, not entered since the app started. Tell the user to enter it in the bar at the top of the window, then try again.',
 };
@@ -124,19 +118,17 @@ function errorResult(info: ErrorInfo, hint: string | undefined): CallToolResult 
 
 /**
  * `tools/list` and `tools/call` of the assistant MCP: attribution to the calling conversation by the injected
- * session id (12 §3), the interface-mode check, input validation and error mapping (12 §5), in that order.
+ * session id (12 §3), the role check, input validation and error mapping (12 §5), in that order.
  */
 export function createAssistantToolRegistry(
   tools: readonly AssistantTool[],
   deps: {
-    settings: SettingsService;
     log: Logger;
     findBySession(sessionId: string): Conversation | undefined;
     mayUseTool(c: Conversation, name: string): boolean;
   },
 ): McpTools & { permits(name: string): boolean } {
-  const { settings, log } = deps;
-  const usable = (tool: AssistantTool) => tool.mode === UiMode.Simple || settings.get('ui.mode') === UiMode.Pro;
+  const { log } = deps;
 
   function resolveConversation(sessionId: unknown): Conversation {
     const conversation = typeof sessionId === 'string' ? deps.findBySession(sessionId) : undefined;
@@ -149,9 +141,9 @@ export function createAssistantToolRegistry(
   }
 
   return {
-    permits: (name) => tools.some((tool) => tool.name === name && usable(tool)),
+    permits: (name) => tools.some((tool) => tool.name === name),
     list: (): Tool[] =>
-      tools.filter(usable).map((t) =>
+      tools.map((t) =>
         ToolSchema.parse({
           name: t.name,
           description: t.description,
@@ -169,9 +161,6 @@ export function createAssistantToolRegistry(
         const conversation = resolveConversation(sessionId);
         if (!deps.mayUseTool(conversation, name))
           throw new AppError(ErrorCode.McpToolNotAllowed, 'This development role cannot call this tool', { name });
-        if (!usable(tool)) {
-          throw new AppError(ErrorCode.McpToolNotAllowed, `${name} needs pro mode`, { mode: settings.get('ui.mode') });
-        }
         const parsed = tool.input.safeParse(rest);
         if (!parsed.success) {
           throw new AppError(ErrorCode.ValidationFailed, 'Tool arguments are invalid', { issues: parsed.error.issues });

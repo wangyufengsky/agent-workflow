@@ -31,8 +31,6 @@ export const INSIGHTS_COPY = {
   completedHint: '本周完成并合并或交付的任务',
   usedHint: '本周 AI 读写的 tokens（输入与输出）',
   interruptedHint: 'AI 的提问与权限请求，不含按默认假设继续的提问',
-  proHint: '在专业模式下查看按项目、流程、角色、模型的 tokens 拆分，每天的趋势和任务明细。',
-  enablePro: '开启专业模式',
 
   periodLabel: '时间段',
   from: '开始日期',

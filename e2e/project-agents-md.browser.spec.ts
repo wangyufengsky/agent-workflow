@@ -13,7 +13,7 @@ test('J44 AGENTS.md：项目详情没有时预览规则、写补充说明后让 
   page,
   request,
 }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   await queueTurn(request, project, { title: '梳理项目约定' }, [submitResult('没有构建文件')]);
   await queueTurn(request, project, { title: '编写 AGENTS.md' }, [

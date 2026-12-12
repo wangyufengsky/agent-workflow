@@ -8,10 +8,9 @@ import {
   historySelectionSchema,
 } from '../contracts/api/assistant-history.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-const common = { expose: { palette: false, assistant: false }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 const path = '/assistant/conversations/:id/edits';
 const input = z.object({ id: z.string() });
 export const getAssistantHistoryOp = defineOperationContract({

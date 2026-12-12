@@ -26,6 +26,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { ExternalLink } from '../../components/external-link.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { PREVIEW_PANE_COPY as C } from '../../copy/browser.ts';
+import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { PreviewControl } from '../assistant/preview-binding.tsx';
 import { Segmented } from '../settings/setting-inputs.tsx';
@@ -185,12 +186,12 @@ export function MyPreview({
   task,
   preview,
   active,
-  pro,
+  closePage,
 }: {
   task: TaskDetailDTO;
   preview: Preview;
   active: boolean;
-  pro: boolean;
+  closePage?: () => void;
 }) {
   const qc = useQueryClient();
   const desktop = window.aw !== undefined;
@@ -220,17 +221,21 @@ export function MyPreview({
     setTabId(null);
     resetOpen();
   }, [stopped, resetOpen]);
-  // The tab goes with the task page; on another page nobody would place it again. While open, a change request may
-  // attach its page.
+  // 完整任务页沿用离开时释放。工作台视图可随时切换，显式关闭网页时才释放同一宿主。
   const setPreviewTab = useUiStore((s) => s.setPreviewTab);
+  const embedded = closePage !== undefined;
+  const close = useMutation({
+    mutationFn: (tabId: string) => callOperation(closeUserTabOp, { tabId }),
+    onSuccess: () => closePage?.(),
+  });
   useEffect(() => {
     if (tabId === null) return;
     setPreviewTab(task.id, tabId);
     return () => {
       setPreviewTab(task.id, null);
-      void callOperation(closeUserTabOp, { tabId });
+      if (!embedded) void callOperation(closeUserTabOp, { tabId });
     };
-  }, [tabId, task.id, setPreviewTab]);
+  }, [tabId, task.id, setPreviewTab, embedded]);
   const shown = active && running && desktop ? tabId : null;
   usePlacedTab(shown, area, true);
   // What the user is looking at is what the assistant may read (`browser_read`, 15); nothing on another tab.
@@ -271,6 +276,12 @@ export function MyPreview({
             <IconButton icon="refresh" label={C.reload} onClick={() => bridge.browser.reload(tabId)} />
           </>
         )}
+        {embedded && tabId && (
+          <Button size="sm" pending={close.isPending} onClick={() => close.mutate(tabId)}>
+            {TABS_COPY.closePage}
+          </Button>
+        )}
+        {close.isError && <ErrorState error={close.error} />}
         {shown !== null && <PreviewControl taskId={task.id} tabId={shown} />}
         <span className={styles.origin}>{C.origin(task.key)}</span>
         <input
@@ -320,23 +331,21 @@ export function MyPreview({
           {C.state[preview.state]}
         </span>
         {tab.data !== undefined && running && <TabErrors tab={tab.data} />}
-        {pro && (
-          <span className={styles.barActions}>
-            <Button size="sm" icon="terminal" onClick={() => setLogOpen(true)}>
-              {C.serviceLog}
+        <span className={styles.barActions}>
+          <Button size="sm" icon="terminal" onClick={() => setLogOpen(true)}>
+            {C.serviceLog}
+          </Button>
+          {bridge !== undefined && tabId !== null && (
+            <Button size="sm" icon="tool" onClick={() => bridge.browser.openDevTools(tabId)}>
+              {C.devTools}
             </Button>
-            {bridge !== undefined && tabId !== null && (
-              <Button size="sm" icon="tool" onClick={() => bridge.browser.openDevTools(tabId)}>
-                {C.devTools}
-              </Button>
-            )}
-            {running && (
-              <Button size="sm" icon="refresh" pending={restart.isPending} onClick={() => restart.mutate()}>
-                {C.restart}
-              </Button>
-            )}
-          </span>
-        )}
+          )}
+          {running && (
+            <Button size="sm" icon="refresh" pending={restart.isPending} onClick={() => restart.mutate()}>
+              {C.restart}
+            </Button>
+          )}
+        </span>
       </div>
       <Drawer open={logOpen} onOpenChange={setLogOpen} title={C.serviceLog}>
         <pre className={styles.log}>{preview.logTail === '' ? C.serviceLogEmpty : preview.logTail}</pre>

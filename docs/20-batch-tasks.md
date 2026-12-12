@@ -8,7 +8,7 @@
 
 - **每个目标就是一个普通任务**：各自的分支、worktree、计划（流程模板）、节点、尝试、「需要你处理」条目与交付，全部复用现有任务链路（09 §2）。批量不另起执行引擎，不改调度器。
 - **批次只负责两件事**：一次创建多个任务；集中查看与批量合并。
-- **只支持固定流程**（`planning = fixed`）：内置的 `unit_tests`、`code_review`、`bugfix`，以及专业模式下用户自定义的 fixed 流程。AI 规划流程不支持：每个目标都要规划、可能都要确认计划，批量没有意义。用 AI 规划流程创建批次返回 400 `VALIDATION_FAILED`（`issues[].path = ['workflowId']`）。
+- **只支持固定流程**（`planning = fixed`）：内置的 `unit_tests`、`code_review`、`bugfix`，以及用户自定义的 fixed 流程。AI 规划流程不支持：每个目标都要规划、可能都要确认计划，批量没有意义。用 AI 规划流程创建批次返回 400 `VALIDATION_FAILED`（`issues[].path = ['workflowId']`）。
 - **批次没有状态机**（06 §1.5 只约束有状态的实体）：批次表不存状态，进度由子任务的显示状态（08 §2.2 `TaskDisplayGroup`）汇总推导；「全部结束」= 所有子任务处于终态。
 - 一个批次属于一个项目、一个流程版本、一个基础分支；创建后不能增删目标（要补目标就再建一个批次）。
 
@@ -17,7 +17,7 @@
 入口（14 §1）：
 
 1. **主页流程卡片的「批量」**：固定流程的卡片右上角有「批量」按钮，进入「新建批量任务」页并预选项目与该流程。
-2. **流程页**（专业模式 `/workflows`）：固定流程的卡片有「批量运行」。
+2. **流程页**（`/workflows`）：固定流程的卡片有「批量运行」。
 3. **应用助手**：操作 `batches.create`（§7）。
 
 「新建批量任务」页 `/batches/new?projectId&workflow=<key>`：
@@ -127,7 +127,7 @@
 | GET | `/batches/:id` | `batches.get` | read | `BatchDetailDTO`；404 `BATCH_NOT_FOUND` |
 | POST | `/batches/:id/deliver` | `batches.deliver` | critical | `{ strategy? }`（本地合并策略）→ `{ batch, outcomes }` |
 
-全部 `mode = simple`、`expose.assistant = true`；`batches.create` 进命令面板（打开「新建批量任务」页）。
+全部 `expose.assistant = true`；`batches.create` 进命令面板（打开「新建批量任务」页）。
 
 ```ts
 type BatchSummaryDTO = {

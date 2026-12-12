@@ -6,13 +6,11 @@ import {
 } from '../contracts/api/project-modules.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const id = z.string().min(1);
 const project = z.object({ id });
 const common = {
-  mode: UiMode.Simple,
   refs: { id: InputRef.Project },
   credentialFields: [],
   expose: { palette: false, assistant: true },

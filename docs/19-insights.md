@@ -8,7 +8,7 @@
 
 - **只读展示**：不改变任何业务状态，不新增采集；所有数字由已有的表现算（§2.1）。
 - **如实显示**：没有数据时显示「—」与原因，不显示 0%。
-- **默认简单**：简单模式只有一行三个数（本周完成了几个任务、用了多少 tokens、打扰了你几次）；专业模式是完整的拆分、趋势、质量与钻取。
+- **默认简单**：摘要显示一行三个数（本周完成了几个任务、用了多少 tokens、打扰了你几次）；详情是完整的拆分、趋势、质量与钻取。
 - 应用助手可以调用同一组只读操作回答「这周用了多少」（§4）。
 
 ## 2. 指标口径
@@ -75,7 +75,7 @@
 | 人工打扰 | 这些任务的 `question` 与 `permission` 条目数，不含按默认假设直接记录的提问（`response.assumed = true`，它没有打扰用户）；另给平均每个任务几次 | 平均为空 |
 | 到待合并的耗时 | 已完成的任务：第一次进入 `review` 的事件时间 − `started_at`；取中位数（墙钟时间，含暂停与等你处理的时间） | 空 |
 
-### 2.5 简单模式的三个数（`attention` 与本周）
+### 2.5 摘要的三个数（`attention` 与本周）
 
 | 数 | 计算 |
 | --- | --- |
@@ -87,13 +87,13 @@
 
 路由 `/insights`，导航「质量与用量」（图标 `chart`），两种模式都显示。设计参考 `originals/main/pages/insights.html`（REVIEW 第 12 节），按「默认简单」收敛：去掉成本与币种（D79）、「已加载 / 未知记录」类说明（数字由后端一次算全，没有分页加载）、质量徽标与评审逐项（看评审到任务页）。
 
-### 3.1 简单模式
+### 3.1 摘要
 
 - 标题「质量与用量」+ 一句说明「本周 AI 帮你做了多少、用了多少。」
 - 三张卡（§2.5）：「完成了 N 个任务」「用了 N tokens」「打扰了你 N 次」。
-- 下方一行提示：「在专业模式下查看按项目、流程、角色、模型的 tokens 拆分、每天的趋势和任务明细」，附「开启专业模式」按钮（同 `ProOnly`）。
+- 「显示详细信息」在当前页面展开用量、趋势和任务明细。带时间段或钻取条件的旧链接直接显示详情。
 
-### 3.2 专业模式
+### 3.2 详情
 
 自上而下：
 
@@ -193,7 +193,7 @@ type InsightsTaskDTO = {
   - `insights.aggregate.ts`：由查出的行计算 §2 的全部数字（纯函数）；
   - `insights.repo.ts`：§5 的查询，只读，读取其他模块经其 `index.ts` 导出的表；
   - `insights.service.ts`、`insights.operations.ts`、`index.ts`。
-- `web/src/features/insights/`：页面（简单 / 专业两种视图）、趋势图用共用的 `components/charts/bar-chart.tsx`（自写的 HTML/CSS 柱状图，D80；35 §5.1 起与团队、助手共用）、`drill.ts`（钻取过滤）、查询；文案 `web/src/copy/insights.ts`。SSE `task.updated`、`attempt.updated`（含知识问答的尝试）与 `inbox.updated` 让这些查询重新读取。
+- `web/src/features/insights/`：页面（摘要与详细信息）、趋势图用共用的 `components/charts/bar-chart.tsx`（自写的 HTML/CSS 柱状图，D80；35 §5.1 起与团队、助手共用）、`drill.ts`（钻取过滤）、查询；文案 `web/src/copy/insights.ts`。SSE `task.updated`、`attempt.updated`（含知识问答的尝试）与 `inbox.updated` 让这些查询重新读取。
 
 ## 8. 测试
 
@@ -204,4 +204,4 @@ type InsightsTaskDTO = {
 | 单元 `drill.test.ts`（web） | 每个钻取键的过滤 |
 | 集成 `insights.int.test.ts` | 经 API：FakeOpencode（`usage` 步骤报告 tokens）跑完一个首次通过的任务、一个检查失败后重试通过且有一次提问的任务、一个取消的任务、一次知识问答；`insights.summary` 与 `insights.tasks` 的数字；`custom` 缺日期 400 |
 | 集成（助手） | 助手会话调用 `insights_summary`（read）直接返回本周的 tokens |
-| E2E `task-insights.browser.spec.ts`（J16） | 用 FakeOpencode 造两个任务后打开页面：简单模式三张卡的数字；专业模式的用量、完成率、首次通过率；点「失败原因」钻取到任务、点任务进入任务页；四套主题切换无报错（走查 J9 也覆盖该页） |
+| E2E `task-insights.browser.spec.ts`（J16） | 用 FakeOpencode 造两个任务后打开页面：摘要三张卡的数字；详情的用量、完成率、首次通过率；点「失败原因」钻取到任务、点任务进入任务页；四套主题切换无报错（走查 J9 也覆盖该页） |

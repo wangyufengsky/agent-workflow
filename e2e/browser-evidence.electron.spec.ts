@@ -6,15 +6,20 @@ import { ATTACHMENT_NAME_HEADER } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
 
 test('从个人页选择元素、截图和失败请求，定位开发源码，授权操作后可接管、交回与撤销', async ({ request }, info) => {
+  const showResults = Promise.withResolvers<void>();
   const site = createServer((req, res) => {
+    if (req.url === '/list') {
+      void showResults.promise.then(() => res.end('[]'));
+      return;
+    }
     if (req.url?.startsWith('/api/orders')) {
       res.writeHead(503, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ reason: 'timeout', token: 'fake-reply' }));
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(`<title>排查订单</title>
-      <button id="orders" onclick="this.textContent='筛选完成'">筛选</button>
-      <input value="fake-form" style="position:absolute;left:40px;top:60px;background:red;width:150px;height:32px"/>
+      <button id="orders" style="background:white;width:144px;text-align:left" onclick="fetch('/list').then(()=>this.textContent='筛选完成')">筛选</button>
+      <input aria-label="订单" value="fake-form" style="position:absolute;left:40px;top:60px;background:red;width:150px;height:32px"/>
       <p>Authorization: Bearer fake-text</p>
       <a id="popup" target="_blank" href="/popup">新窗口</a>
       <script>
@@ -139,6 +144,29 @@ test('从个人页选择元素、截图和失败请求，定位开发源码，�
     await page.getByRole('dialog').getByRole('button', { name: '允许操作' }).click();
     await expect(button('我来接管')).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByLabel('网页缩放').selectOption('125');
+    await expect.poll(() => run('document.querySelector("#orders").textContent')).toBe('筛选');
+    const indicator = () =>
+      app.evaluate(({ BrowserWindow }, id) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        const marker = win?.getChildWindows().find((w) => w.isVisible());
+        const view = win?.contentView.children.find(
+          (c) => 'webContents' in c && (c.webContents as Electron.WebContents).id === id,
+        );
+        if (!win || !marker || !view) return null;
+        const rect = marker.getBounds();
+        const origin = win.getContentBounds();
+        const slot = view.getBounds();
+        return {
+          left: rect.x - origin.x - slot.x,
+          top: rect.y - origin.y - slot.y,
+          width: rect.width,
+          height: rect.height,
+          layers: marker.contentView.children.length,
+          focused: marker.isFocused(),
+        };
+      }, guestId);
+    const target = await run('document.querySelector("#orders").getBoundingClientRect().toJSON()');
     await queue([
       { type: 'callTool', server: 'assistant', name: 'browser_read', args: {} },
       {
@@ -150,8 +178,48 @@ test('从个人页选择元素、截图和失败请求，定位开发源码，�
       { type: 'text', text: '已执行筛选' },
     ]);
     await send('筛选订单');
+    try {
+      await expect(page.getByText('助手正在控制 · 点击', { exact: true })).toBeVisible();
+      await expect.poll(indicator).toMatchObject({ layers: 5, focused: false });
+      const rect = await indicator();
+      if (!rect) throw new Error('Missing operation indicator');
+      for (const k of ['left', 'top', 'width', 'height'] as const)
+        expect(Math.abs(rect[k] - target[k] * 1.25)).toBeLessThanOrEqual(2);
+      // 在指针中心采样网站自己的截图，只有按钮的白色背景。
+      const shot = await app.evaluate(async ({ webContents }, id) => {
+        const view = webContents.fromId(id);
+        if (!view) throw new Error('Lost the original tab');
+        return (await view.capturePage()).toDataURL();
+      }, guestId);
+      const center = await page.evaluate(
+        async ({ shot, width, target }) => {
+          const image = new Image();
+          image.src = shot;
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Missing canvas');
+          const scale = image.width / width;
+          ctx.drawImage(image, -(target.left + target.width / 2) * scale, -(target.top + target.height / 2) * scale);
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        },
+        { shot, width: await run('innerWidth'), target },
+      );
+      expect(center).toEqual([255, 255, 255, 255]);
+      await button('收藏夹').click();
+      await expect.poll(guest).toBeUndefined();
+      await expect
+        .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getChildWindows().length))
+        .toBe(0);
+      await page.keyboard.press('Escape');
+      await expect.poll(guest).toBe(guestId);
+    } finally {
+      showResults.resolve();
+    }
     await expect(page.getByText('已执行筛选', { exact: true })).toBeVisible();
     await expect.poll(() => run('document.querySelector("#orders").textContent')).toBe('筛选完成');
+    await expect.poll(indicator).toBeNull();
+    await expect(page.getByText('助手正在控制 · 点击', { exact: true })).toHaveCount(0);
     await button('我来接管').click();
     await expect(button('交回助手')).toBeVisible();
     await button('交回助手').click();
@@ -169,6 +237,7 @@ test('从个人页选择元素、截图和失败请求，定位开发源码，�
       .click();
     await expect.poll(access).toBeNull();
   } finally {
+    showResults.resolve();
     await app.close();
     site.close();
   }

@@ -50,6 +50,12 @@ export const browserPortOpSchema = z.discriminatedUnion('kind', [
   /** The preview's origin changes when it restarts on another port. */
   z.object({ kind: z.literal('setPolicy'), tabId: tabIdSchema, policy: browserPolicySchema }),
   z.object({ kind: z.literal('close'), tabId: tabIdSchema }),
+  // 仅含当前可见的目标几何信息。与实际输入使用同一定位结果，不传表单值。
+  z.object({
+    kind: z.literal('indicate'),
+    tabId: tabIdSchema,
+    target: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).nullable(),
+  }),
   z.object({
     kind: z.literal('cdp'),
     tabId: tabIdSchema,

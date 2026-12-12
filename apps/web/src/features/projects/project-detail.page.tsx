@@ -1,4 +1,4 @@
-import { type ProjectDetailDTO, UiMode, type UpdateProjectRequest } from '@aw/shared';
+import type { ProjectDetailDTO, UpdateProjectRequest } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { type FormEvent, useState } from 'react';
@@ -18,7 +18,6 @@ import { AGENTS_MD_COPY, PROJECTS_COPY as C, PROJECT_RUNTIME_COPY } from '../../
 import { ProjectBrowserCases } from '../browser-cases/project-browser-cases.tsx';
 import { ProjectDatabases } from '../databases/project-databases.tsx';
 import { DEFAULT_START_WORKFLOW } from '../home/workflow-icon.ts';
-import { useSettings } from '../settings/settings.queries.ts';
 import { ProjectSkillBindings } from '../skills/project-skill-bindings.tsx';
 import { HostingPanel } from './hosting-form.tsx';
 import { ProjectModulesPanel } from './modules/project-modules.tsx';
@@ -175,7 +174,6 @@ export function ProjectDetailPage() {
   const remove = useDeleteProject();
   const navigate = useNavigate();
   const [confirming, setConfirming] = useState(false);
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
 
   if (project.isPending) return <p className="page hint">{COMMON_COPY.loading}</p>;
   if (project.isError) {
@@ -257,20 +255,16 @@ export function ProjectDetailPage() {
           <HostingPanel key={`${p.id}:${p.updatedAt}`} project={p} />
         </Panel>
       </section>
-      {pro && (
-        <section className="section">
-          <Panel title={DATABASES_COPY.projectSection}>
-            <ProjectDatabases key={`${p.id}:${p.dbConnectionIds.join(',')}`} project={p} />
-          </Panel>
-        </section>
-      )}
-      {pro && (
-        <section className="section">
-          <Panel title={C.allowedBash}>
-            <ProjectAllowedBash project={p} />
-          </Panel>
-        </section>
-      )}
+      <section className="section">
+        <Panel title={DATABASES_COPY.projectSection}>
+          <ProjectDatabases key={`${p.id}:${p.dbConnectionIds.join(',')}`} project={p} />
+        </Panel>
+      </section>
+      <section className="section">
+        <Panel title={C.allowedBash}>
+          <ProjectAllowedBash project={p} />
+        </Panel>
+      </section>
       <section className="section">
         <Button variant="danger" icon="trash" onClick={() => setConfirming(true)}>
           {C.delete}

@@ -34,7 +34,6 @@ import {
   recallOutputSchema,
   SEARCH_DESIGNS_DESCRIPTION,
   searchDesignsInputSchema,
-  UiMode,
   USER_SKILL_DESCRIPTION,
   type UserSkillInput,
   userSkillInputSchema,
@@ -264,7 +263,6 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
           'If the user has taken control, let them finish. Use write only when the method and ' +
           'path are known. Never retry a blocked request on your own. The user handles credentials and verification codes.',
         input: assistantBrowserActionSchema,
-        mode: UiMode.Simple,
         async handler(input, { conversation }) {
           const result = await deps.browser.prepareAssistantAction(
             conversation.id,
@@ -276,7 +274,6 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       },
       {
         name: McpToolName.UserSkill,
-        mode: UiMode.Simple,
         description: USER_SKILL_DESCRIPTION,
         input: userSkillInputSchema,
         handler(input: UserSkillInput, { conversation, signal }) {
@@ -285,7 +282,6 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       },
       {
         name: McpToolName.Recall,
-        mode: UiMode.Simple,
         description:
           'Read a page of original tool output from a folded reference in this conversation. Continue at nextOffset.',
         input: recallInputSchema,
@@ -294,7 +290,6 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       },
       {
         name: McpToolName.SearchDesigns,
-        mode: UiMode.Pro,
         description: SEARCH_DESIGNS_DESCRIPTION,
         input: searchDesignsInputSchema,
         handler: (input, { conversation }) =>
@@ -302,7 +297,6 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       },
       {
         name: McpToolName.ReadDesignSection,
-        mode: UiMode.Pro,
         description: READ_PROJECT_DESIGN_SECTION_DESCRIPTION,
         input: readProjectDesignSectionInputSchema,
         handler: (input, { conversation }) =>
@@ -315,7 +309,6 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       ...officeTools({ ...deps, conversations }),
     ],
     {
-      settings: deps.settings,
       log: deps.log,
       findBySession: conversations.findBySession,
       mayUseTool: conversations.mayUseTool,
@@ -334,8 +327,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       ...createTransferOperations(deps, conversations),
       implement(listDatabaseInvestigationsOp, ({ kind, id }) => {
         const projectId = kind === 'task' ? deps.tasks.projectIdOf(id) : conversations.get(id).projectId;
-        if (projectId === null || (kind === 'assistant' && deps.settings.get('ui.mode') !== UiMode.Pro))
-          return { items: [] };
+        if (projectId === null) return { items: [] };
         return { items: deps.databaseInvestigations.list({ owner: { kind, id }, projectId }) };
       }),
       ...memoryOperations,

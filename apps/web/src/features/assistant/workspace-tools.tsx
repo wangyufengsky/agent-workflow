@@ -7,7 +7,6 @@ import {
   workspaceToolsOp,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import type { z } from 'zod';
 import { ApiError, callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
@@ -22,25 +21,31 @@ import {
   openFile,
   openPanel,
   updateWorkbench,
+  useTabScroll,
   useWorkbench,
   workspaceKey,
 } from './workspace-state.ts';
 
 function Reports({ c, reports }: { c: DevelopmentConversation; reports: WorkspaceDiagnosticsDTO['reports'] }) {
-  const [filter, setFilter] = useState('');
-  const [severity, setSeverity] = useState('');
+  const { diagnosticPath, severity = '' } = useWorkbench(c.id);
   const client = useQueryClient();
   if (!reports.length) return <p className="hint">{C.noServer}</p>;
   const files = [...new Set(reports.map((row) => row.path))];
+  const filter = diagnosticPath && files.includes(diagnosticPath) ? diagnosticPath : '';
   const rows = reports.filter((r) => filter === '' || r.path === filter);
   const go = (path: string, line: number, column: number) => {
     void client.invalidateQueries({ queryKey: [...workspaceKey(c), 'file', path] });
-    openFile(c.id, path, { line, column });
+    openFile(c.id, path, { line, column }, c.workspace.id);
   };
   return (
     <>
       <div className={s.row}>
-        <select className="input" aria-label={C.filter} value={filter} onChange={(e) => setFilter(e.target.value)}>
+        <select
+          className="input"
+          aria-label={C.filter}
+          value={filter}
+          onChange={(e) => updateWorkbench(c.id, { diagnosticPath: e.target.value })}
+        >
           <option value="">
             {C.filter} · {C.all}
           </option>
@@ -54,7 +59,7 @@ function Reports({ c, reports }: { c: DevelopmentConversation; reports: Workspac
           className="input"
           aria-label={C.severity}
           value={severity}
-          onChange={(e) => setSeverity(e.target.value)}
+          onChange={(e) => updateWorkbench(c.id, { severity: e.target.value })}
         >
           <option value="">
             {C.severity} · {C.all}
@@ -96,7 +101,11 @@ function Reports({ c, reports }: { c: DevelopmentConversation; reports: Workspac
   );
 }
 function Diagnostics({ c }: { c: DevelopmentConversation }) {
-  const { path, diagnosticPaths } = useWorkbench(c.id);
+  const { tabs, diagnosticPaths } = useWorkbench(c.id);
+  const file = tabs
+    .filter((t) => t.kind === 'file' && t.workspaceId === c.workspace.id)
+    .sort((a, b) => (b.recent ?? 0) - (a.recent ?? 0))[0];
+  const path = file?.kind === 'file' ? file.path : undefined;
   const value = diagnosticPaths ?? path ?? '';
   const paths = value
     .split('\n')
@@ -153,6 +162,7 @@ function Diagnostics({ c }: { c: DevelopmentConversation }) {
 }
 export function WorkspaceToolsPane({ conversation: c }: { conversation: DevelopmentConversation }) {
   const client = useQueryClient();
+  const scroll = useTabScroll(c.id);
   const queryKey = [...workspaceKey(c), 'tools'];
   const state = useQuery({ queryKey, queryFn: () => callOperation(workspaceToolsOp, { id: c.id }) });
   const change = useMutation({
@@ -177,7 +187,7 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
       ? C.conflict(failedServer, details.other, details.tool)
       : undefined;
   return (
-    <div className={panel.scroll}>
+    <div className={panel.scroll} ref={scroll}>
       <div className={s.content}>
         <h3>{C.mcp}</h3>
         <span className="hint">{directory}</span>

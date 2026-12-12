@@ -12,7 +12,7 @@ createServer((req, res) => res.end('ok')).listen(Number(process.env.PORT), '127.
 `;
 
 test('J26 页面预览：保存设置、试运行成功与失败', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   writeFileSync(join(project.repoPath, 'server.mjs'), SERVER);
   await page.goto(`/projects/${project.id}`);
@@ -39,13 +39,15 @@ test('J26 页面预览：保存设置、试运行成功与失败', async ({ page
 });
 
 test('J26 网站规则：添加、改权限、排序后保存；浏览器版不显示登录窗口', async ({ page, request }) => {
-  // Website rules and logins are pro-mode settings (38 C5).
   await patchSettings(request, {
     'ui.theme': 'codex',
-    'ui.mode': 'pro',
     'browser.sites': [{ pattern: '*', access: 'read' }],
   });
   await page.goto('/settings');
+  await page
+    .locator('summary')
+    .filter({ hasText: /^网站$/ })
+    .click();
   const panel = page.getByRole('region', { name: '网站' });
   const rules = panel.getByRole('list', { name: '网站' }).getByRole('listitem');
   await expect(rules).toHaveCount(1);
@@ -59,6 +61,10 @@ test('J26 网站规则：添加、改权限、排序后保存；浏览器版不�
   await expect(page.getByText('网站规则已保存')).toBeVisible();
 
   await page.reload();
+  await page
+    .locator('summary')
+    .filter({ hasText: /^网站$/ })
+    .click();
   await expect(rules).toHaveCount(2);
   await expect(rules.first().getByLabel('地址')).toHaveValue('wiki.corp');
   await expect(rules.first().getByRole('button', { name: '可操作' })).toHaveAttribute('aria-pressed', 'true');

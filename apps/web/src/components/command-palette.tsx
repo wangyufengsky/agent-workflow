@@ -1,6 +1,7 @@
 import * as RadixDialog from '@radix-ui/react-dialog';
-import { type KeyboardEvent, useState } from 'react';
+import { type KeyboardEvent, useRef, useState } from 'react';
 import { PALETTE_COPY } from '../copy/palette.ts';
+import { useSessionSearch } from '../features/assistant/session-rail.tsx';
 import styles from './command-palette.module.css';
 import { Icon } from './icon.tsx';
 
@@ -11,6 +12,8 @@ export type PaletteItem = {
   hint?: string;
   keywords?: string;
   run(): void;
+  keepOpen?: boolean;
+  disabled?: boolean;
 };
 
 function matches(item: PaletteItem, query: string): boolean {
@@ -23,8 +26,10 @@ type CommandPaletteProps = { open: boolean; onOpenChange: (open: boolean) => voi
 /** ⌘K skeleton (14 §2.1): filter, arrow keys, Enter runs the item and closes. Item sources live in the app shell. */
 export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
+  const pending = useRef<PaletteItem | null>(null);
   const [active, setActive] = useState(0);
-  const visible = items.filter((item) => matches(item, query));
+  const results = useSessionSearch(query);
+  const visible: PaletteItem[] = [...items.filter((item) => matches(item, query)), ...results];
   const current = Math.min(active, Math.max(visible.length - 1, 0));
 
   const close = (next: boolean) => {
@@ -35,14 +40,23 @@ export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProp
     onOpenChange(next);
   };
   const run = (item: PaletteItem) => {
+    if (item.disabled) return;
+    if (item.keepOpen) {
+      item.run();
+      return;
+    }
+    pending.current = item;
     close(false);
-    item.run();
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const step = e.key === 'ArrowDown' ? 1 : -1;
-      setActive((current + step + visible.length) % Math.max(visible.length, 1));
+      const next = (current + step + visible.length) % Math.max(visible.length, 1);
+      setActive(next);
+      const item = visible[next];
+      if (item) document.getElementById(`palette-${item.id}`)?.scrollIntoView({ block: 'nearest' });
     } else if (e.key === 'Enter') {
       const item = visible[current];
       if (item !== undefined) run(item);
@@ -54,7 +68,18 @@ export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProp
     <RadixDialog.Root open={open} onOpenChange={close}>
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="scrim" />
-        <RadixDialog.Content className={styles.panel} aria-describedby={undefined}>
+        <RadixDialog.Content
+          className={styles.panel}
+          aria-describedby={undefined}
+          onCloseAutoFocus={(e) => {
+            // 等弹窗交还焦点后再定位消息或启动另一个对话框。
+            const item = pending.current;
+            if (!item) return;
+            pending.current = null;
+            if (item.id.startsWith('session-')) e.preventDefault();
+            item.run();
+          }}
+        >
           <RadixDialog.Title className="sr">{PALETTE_COPY.title}</RadixDialog.Title>
           <div className={styles.search}>
             <Icon name="search" />
@@ -86,6 +111,7 @@ export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProp
                     id={`palette-${item.id}`}
                     role="option"
                     aria-selected={index === current}
+                    disabled={item.disabled}
                     className={styles.item}
                     onMouseEnter={() => setActive(index)}
                     onClick={() => run(item)}

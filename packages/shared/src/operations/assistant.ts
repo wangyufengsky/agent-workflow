@@ -22,12 +22,11 @@ import {
 } from '../contracts/api/browser.ts';
 import { inboxItemSchema } from '../contracts/api/inbox.ts';
 import { OperationRisk, permissionModeSchema } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
 // The panel's own operations: never assistant tools (the assistant must not confirm its own calls) nor palette items.
-const common = { expose: { palette: false, assistant: false }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 
 export const snapshotAssistantContextOp = defineOperationContract({
   ...common,

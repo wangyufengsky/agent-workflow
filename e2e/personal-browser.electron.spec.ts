@@ -86,10 +86,10 @@ test('从空库浏览两个网站，切换和分屏沿用页面，个人登录�
   await expect(button('个人用户')).toBeVisible();
   const currentPage = () => app.evaluate(({ webContents }, id) => webContents.fromId(id)?.getURL(), original);
   await expect.poll(currentPage).toBe(`${a.origin}/profile`);
-  await button('后退').click();
+  await page.getByRole('region', { name: '个人浏览器' }).getByRole('button', { name: '后退' }).click();
   await expect.poll(currentPage).toBe(`${a.origin}/`);
   await expect(url).toHaveValue(`${a.origin}/`);
-  await button('前进').click();
+  await page.getByRole('region', { name: '个人浏览器' }).getByRole('button', { name: '前进' }).click();
   await expect(url).toHaveValue(`${a.origin}/profile`);
   await button('收藏此页').click();
   const drawer = page.getByRole('dialog');
@@ -165,9 +165,10 @@ test('从空库浏览两个网站，切换和分屏沿用页面，个人登录�
   await button('清除浏览历史').click();
   await expect(drawer).toContainText('还没有浏览记录');
   await page.keyboard.press('Escape');
-  await page.getByRole('link', { name: '我的 Skill' }).click();
+  await page.getByRole('navigation').getByRole('button', { name: '更多', exact: true }).click();
+  await page.getByRole('navigation').getByRole('link', { name: '我的 Skill' }).click();
   await expect.poll(attached).toBeNull();
-  await page.getByRole('link', { name: '浏览器', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: '浏览器', exact: true }).click();
   await expect.poll(attached).toBe(original);
 
   const base = await app.evaluate(async () => globalThis.previewHarness.ready);

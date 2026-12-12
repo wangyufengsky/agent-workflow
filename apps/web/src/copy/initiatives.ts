@@ -186,7 +186,7 @@ export const INITIATIVE_TEMPLATE_KIND_LABEL: Record<InitiativeTemplateKind, stri
   [InitiativeTemplateKind.Custom]: '自定义',
 };
 
-/** Custom composition templates (34 §15.6, pro mode). */
+/** Custom composition templates (34 §15.6). */
 export const INITIATIVE_TEMPLATES_COPY = {
   title: '组合模板',
   lede: '把几个流程按阶段排好，写一句需求就能开始。内置模板只读，复制后可以修改；改模板不影响已经开始的需求计划。',

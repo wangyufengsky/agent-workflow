@@ -8,11 +8,10 @@ import {
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { diffSideSchema, gitFindingStatusSchema } from '../enums/git.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 // AI reviews in the Git workbench (27 §4, D109): read-only, structured findings.
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Pro } as const;
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 
 export const startGitReviewOp = defineOperationContract({
   ...common,

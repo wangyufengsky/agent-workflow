@@ -27,7 +27,9 @@ export function createSettingsService({ db, events, clock, validate }: SettingsS
 
   function getAll(): Settings {
     // Stored JSON is a boundary: parse it with the same schema the API validates against.
-    return settingsSchema.parse({ ...SETTING_DEFAULTS, ...repo.readAll() });
+    // 旧库保留历史偏好供回退使用，其他未知键仍由严格契约拒绝。
+    const { 'ui.mode': _obsoleteMode, ...stored } = repo.readAll();
+    return settingsSchema.parse({ ...SETTING_DEFAULTS, ...stored });
   }
 
   return {

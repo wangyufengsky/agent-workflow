@@ -6,7 +6,6 @@ import {
   type OfficeFileWritten,
   type OfficeSource,
   reviseDocxInputSchema,
-  UiMode,
 } from '@aw/shared';
 import type { AttachmentsService } from '../attachments/index.ts';
 import type { Office } from '../office/index.ts';
@@ -47,7 +46,6 @@ export function officeTools({ conversations, attachments, office }: OfficeToolDe
       description:
         'Write a new Word document (.docx) into this conversation’s files directory from blocks: headings, paragraphs, lists, tables, page breaks. In text, **bold**, *italic* and [text](https://…) are kept. style_from takes the fonts and heading styles of a Word document. A taken name gets a number; the result says the file written. The user sees it as a card they can preview, save and open',
       input: createDocxInputSchema,
-      mode: UiMode.Simple,
       handler(input, { conversation }) {
         const docx = createDocxInputSchema.parse(input);
         const styleFrom = docx.style_from === undefined ? undefined : sourcePath(conversation.id, docx.style_from);
@@ -59,7 +57,6 @@ export function officeTools({ conversations, attachments, office }: OfficeToolDe
       description:
         'Write a new Excel workbook (.xlsx) into this conversation’s files directory: each sheet has a header row (columns) and rows of values, { date } or { formula } cells. To put an attached workbook’s rows in a sheet, give rows_from (a query_sheet over it) instead of rows: the app copies every matching row. Text is always written as text. A taken name gets a number; the result says the file written',
       input: createXlsxInputSchema,
-      mode: UiMode.Simple,
       handler(input, { conversation }) {
         const xlsx = createXlsxInputSchema.parse(input);
         const sources = xlsx.sheets.flatMap((sheet) =>
@@ -74,7 +71,6 @@ export function officeTools({ conversations, attachments, office }: OfficeToolDe
       name: AssistantToolName.EditXlsx,
       description: `Change an Excel workbook and save the result as a new file: set cells (values, { date }, { formula }), insert or delete rows and columns, add, rename or delete sheets, in order. Cell styles, column widths, merged cells and the other sheets are kept; charts and pivot tables are not, and formulas are not moved when rows or columns move. ${KEPT_AS_IS}`,
       input: editXlsxInputSchema,
-      mode: UiMode.Simple,
       handler(input, { conversation }) {
         const edit = editXlsxInputSchema.parse(input);
         const source = sourcePath(conversation.id, edit.source);
@@ -85,7 +81,6 @@ export function officeTools({ conversations, attachments, office }: OfficeToolDe
       name: AssistantToolName.ReviseDocx,
       description: `Rewrite a Word document as a new file from blocks (as create_docx), keeping its styles: its fonts, sizes and heading styles. Its pictures, headers and footers, comments and page setup are not carried over. ${KEPT_AS_IS}`,
       input: reviseDocxInputSchema,
-      mode: UiMode.Simple,
       handler(input, { conversation }) {
         const revise = reviseDocxInputSchema.parse(input);
         const source = sourcePath(conversation.id, revise.source);

@@ -16,10 +16,10 @@ import {
 } from './helpers.ts';
 
 test.slow(GIT_HEAVY_SPECS_SLOW, '同一旅程运行任务、两次重试、推送和合并');
-test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 test('UX-12 选择失败和审查意见，预览并通过任务合并约定', async ({ page, request }, testInfo) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'pro', 'node.maxAttempts': 3 });
+  await patchSettings(request, { 'ui.theme': 'codex', 'node.maxAttempts': 3 });
   const project = await createProject(request, 'git status --porcelain | grep -q .');
   const origin = mkdtempSync(join(tmpdir(), 'aw-convention-origin-'));
   git(origin, 'init', '-q', '--bare');
@@ -64,6 +64,7 @@ test('UX-12 选择失败和审查意见，预览并通过任务合并约定', as
     ).ok(),
   ).toBeTruthy();
   await page.goto('/insights');
+  await page.getByRole('button', { name: '显示详细信息', exact: true }).click();
   await page.getByRole('button', { name: '检查未通过' }).click();
   const row = page.getByTestId('insights-tasks').getByRole('row').filter({ hasText: '问候语修复' });
   await row.getByRole('button', { name: '整理为项目约定' }).click();

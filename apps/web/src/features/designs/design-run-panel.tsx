@@ -105,7 +105,7 @@ export function DesignRunPanel({
               key={shown.attempt.id}
               attemptId={shown.attempt.id}
               title={C.runLabel(shown.seq, ATTEMPT_STATUS_LABEL[shown.attempt.status])}
-              pro={false}
+              detailed={false}
               size="side"
               foldOnEnd
               initiallyExpanded

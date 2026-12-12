@@ -157,6 +157,8 @@ export const TASK_COPY = {
     if (minutes < 1) return '刚开始';
     return minutes < 60 ? `已用 ${minutes} 分钟` : `已用 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
   },
+  executionDetails: (created: string, updated: string, base: string, branch: string | null) =>
+    `创建于 ${created} · 更新于 ${updated} · 基础分支 ${base}${branch ? ` · 任务分支 ${branch}` : ''}`,
   sideCurrent: '当前步骤',
   showDetails: '显示详细信息',
   startDraft: '开始',

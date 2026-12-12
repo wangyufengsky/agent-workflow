@@ -17,9 +17,7 @@ import {
 
 test.slow(GIT_HEAVY_SPECS_SLOW, 'three task runs and merges (17 §4.1)');
 
-test.beforeEach(({ request }) =>
-  patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple', 'delivery.defaultStrategy': 'squash' }),
-);
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'delivery.defaultStrategy': 'squash' }));
 
 test('首次创建请求未结束时快捷键只启动一个任务', async ({ page, request }) => {
   const project = await createProject(request, null);

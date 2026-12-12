@@ -2,7 +2,7 @@ import { type APIRequestContext, expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, type E2EProject, patchSettings } from './helpers.ts';
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 /** A draft task of `project`, cancelled through the API: a finished task that never ran. */
 async function cancelledTask(request: APIRequestContext, project: E2EProject, requirement: string) {

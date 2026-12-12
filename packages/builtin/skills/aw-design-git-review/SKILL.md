@@ -5,7 +5,7 @@ description: Use when the user asks whether a project design is stale, what chan
 
 # Project design and Git review
 
-Resolve the project from the conversation or current page, or use `agent-workflow-app_projects_list` to find it by name. To find its design, call `agent-workflow-app_designs_list({projectId})`. Prefer the design the user named or opened. For impact lookup, use a design with completed sections. Ask which design to use if the choice of baseline is ambiguous. The design and Git review tools are available in pro mode.
+Resolve the project from the conversation or current page, or use `agent-workflow-app_projects_list` to find it by name. To find its design, call `agent-workflow-app_designs_list({projectId})`. Prefer the design the user named or opened. For impact lookup, use a design with completed sections. Ask which design to use if the choice of baseline is ambiguous.
 
 ## Check design freshness
 

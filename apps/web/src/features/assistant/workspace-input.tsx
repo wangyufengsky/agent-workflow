@@ -1,14 +1,24 @@
-import { type AssistantConversationDTO, ATTACHMENTS_PER_INPUT_MAX, type PermissionMode } from '@aw/shared';
+import {
+  type AssistantConversationDTO,
+  ATTACHMENTS_PER_INPUT_MAX,
+  DevelopmentRole,
+  type PermissionMode,
+} from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { type KeyboardEvent, type RefObject, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { SESSION_COPY } from '../../copy/sessions.ts';
+import type { AddMenuItem } from './add-menu.tsx';
+import { useUpdateConversation } from './assistant.queries.ts';
 import { DevelopmentControls } from './development-controls.tsx';
+import { WorkspaceDialog } from './development-workspaces.tsx';
 import { HistoryActions } from './history-actions.tsx';
+import { StartCollaboration } from './session-start.tsx';
 import { type CommandAction, useCommands } from './use-commands.tsx';
 import s from './workspace.module.css';
 import { useCompact } from './workspace-context.tsx';
@@ -33,8 +43,33 @@ export function useWorkspaceInput(
   projectId: string | null,
   attachments: { attachmentIds: string[]; clearAttachments: () => void; permissionMode: PermissionMode },
   model: RefObject<HTMLSelectElement | null>,
+  pickFile: () => void,
 ) {
   const navigate = useNavigate();
+  const changeAgent = useUpdateConversation();
+  const [dialog, show] = useState<'plan' | 'collaboration'>();
+  const close = () => show(undefined);
+  useEffect(() => {
+    const attach = () => {
+      if (input.current && !input.current.closest('[inert],[aria-hidden="true"]') && !input.current.disabled)
+        pickFile();
+    };
+    window.addEventListener('aw:attach', attach);
+    return () => window.removeEventListener('aw:attach', attach);
+  }, [input, pickFile]);
+  const items: AddMenuItem[] = [
+    { icon: 'sparkle', label: SESSION_COPY.skill, onSelect: () => slash.openSkills() },
+    {
+      icon: 'list',
+      label: SESSION_COPY.plan,
+      onSelect: () => {
+        if (!c?.workspace) show('plan');
+        else if (c.agent?.role === DevelopmentRole.Plan) controls.current?.openAgents();
+        else changeAgent.mutate({ id: c.id, agentId: DevelopmentRole.Plan });
+      },
+    },
+    { icon: 'users', label: SESSION_COPY.collaborate, onSelect: () => show('collaboration') },
+  ];
   const controls = useRef<{ openAgents(): void }>(null);
   const history = useRef<{ run(action: 'fork' | 'undo' | 'redo'): void }>(null);
   const compact = useCompact();
@@ -111,7 +146,7 @@ export function useWorkspaceInput(
   function action(kind: CommandAction) {
     say('');
     if (kind === 'new') {
-      void navigate({ to: ROUTES.home, search: { assistant: true } });
+      void navigate({ to: ROUTES.home, search: { assistant: true, assistantProjectId: projectId ?? undefined } });
       return;
     }
     if (kind === 'sessions') {
@@ -158,14 +193,15 @@ export function useWorkspaceInput(
       say(C.workspaceNeeded);
       return;
     }
-    if (kind === 'terminal') updateWorkbench(c.id, { terminal: true });
+    if (kind === 'terminal') openPanel(c.id, 'terminal');
     else openPanel(c.id, 'changes');
     home();
   }
   const slash = useCommands(input, text, setText, skillIds, setSkillIds, enabled, c, projectId, action, attachments);
   function keyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return true;
     if (mention === undefined) return slash.keyDown(e);
-    if (e.nativeEvent.isComposing) return false;
+
     if (e.key === 'Escape') at(null);
     else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       const next = (position + (e.key === 'ArrowUp' ? -1 : 1) + results.length) % Math.max(1, results.length);
@@ -178,6 +214,8 @@ export function useWorkspaceInput(
     return true;
   }
   return {
+    items,
+    start: () => show('collaboration'),
     keyDown,
     sync(el: HTMLTextAreaElement) {
       slash.sync(el);
@@ -204,6 +242,11 @@ export function useWorkspaceInput(
     panel: (
       <>
         {slash.panel}
+        {dialog === 'plan' && (
+          <WorkspaceDialog source={c} initialProjectId={projectId} agentId={DevelopmentRole.Plan} close={close} />
+        )}
+        {dialog === 'collaboration' && <StartCollaboration conversation={c} projectId={projectId} close={close} />}
+        {changeAgent.isError && <ErrorState error={changeAgent.error} />}
         {enabled && c && refs.length > 0 && (
           <fieldset className={s.tools} aria-label={C.ref}>
             {refs.map((ref, i) => {

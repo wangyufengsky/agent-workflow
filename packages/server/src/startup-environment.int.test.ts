@@ -13,7 +13,6 @@ import {
   setStartupEnvironmentOp,
   setupMasterPasswordOp,
   toOperationRequest,
-  UiMode,
   unlockCredentialsOp,
   updateSettingsOp,
 } from '@aw/shared';
@@ -52,7 +51,6 @@ it('sets a startup-only Node CA and a keychain secret before a real child initia
     if (ca === undefined) throw new Error('Test Node build has no bundled certificate');
     const caFile = join(backend.dataDir, 'extra.pem');
     await writeFile(caFile, ca);
-    await backend.call(updateSettingsOp, { 'ui.mode': UiMode.Pro });
     const saved = await backend.call(setStartupEnvironmentOp, {
       items: [
         { name: plainName, secret: false, value: 'saved' },
@@ -124,7 +122,7 @@ it('applies saved values after a real backend restart and supplies unlocked secr
   `,
   );
   try {
-    await setup.call(updateSettingsOp, { 'ui.mode': UiMode.Pro, 'opencode.binaryPath': executable });
+    await setup.call(updateSettingsOp, { 'opencode.binaryPath': executable });
     expect((await setup.call(setupMasterPasswordOp, { password })).status).toBe(200);
     expect(
       (

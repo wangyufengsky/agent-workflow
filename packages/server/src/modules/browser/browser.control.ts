@@ -44,7 +44,7 @@ type Grant = Target & {
   conversationId: string;
   state: 'starting' | 'ready' | 'taking' | 'manual' | 'returning' | 'revoked';
   work: Promise<unknown>;
-  busy: boolean;
+  action?: AssistantBrowserAction['action']['kind'];
   pending?: Pending;
   script?: string;
 };
@@ -140,7 +140,8 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
     const grant = [...grants.values()].find((item) => item.conversationId === conversationId && item.state === 'ready');
     if (grant === undefined) throw new AppError(ErrorCode.BrowserNotOpen, 'The user has not enabled preview control');
     check(grant);
-    if (grant.busy) throw new AppError(ErrorCode.BrowserActionFailed, 'Another action is running on this preview');
+    if (grant.action !== undefined)
+      throw new AppError(ErrorCode.BrowserActionFailed, 'Another action is running on this preview');
     return grant;
   }
 
@@ -213,10 +214,12 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
         }
         return await tab.result(await tab.settle());
       } finally {
+        tab.indicate(null);
         if (confirmed) await tab.setPolicy(restricted(grant));
       }
     })();
-    grant.busy = true;
+    grant.action = action.kind;
+    activity.updated(grant.conversationId);
     grant.work = work;
     const record = (outcome: AssistantBrowserActivityOutcome, requests: string[]) =>
       activity.record(grant.conversationId, {
@@ -244,7 +247,7 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       record(AssistantBrowserActivityOutcome.Failed, started ? blockedRequests(tab) : []);
       throw err;
     } finally {
-      grant.busy = false;
+      delete grant.action;
     }
   }
 
@@ -262,7 +265,11 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
             : grant.state === 'manual'
               ? AssistantBrowserMode.Manual
               : AssistantBrowserMode.Off;
-      return { mode, activity: activity.list(conversationId) };
+      return {
+        mode,
+        activity: activity.list(conversationId),
+        ...(mode === AssistantBrowserMode.Assistant && grant?.action && { action: grant.action }),
+      };
     },
 
     assertReadable(tabId: string): void {
@@ -316,7 +323,7 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
         throw new AppError(ErrorCode.BrowserActionFailed, 'Preview control is being released');
       if (urlAccess(tab.url(), restricted(target)) === null)
         throw new AppError(ErrorCode.BrowserNotOpen, 'Open a page on the project preview origin first');
-      const grant: Grant = { ...target, conversationId, state: 'starting', work: Promise.resolve(), busy: false };
+      const grant: Grant = { ...target, conversationId, state: 'starting', work: Promise.resolve() };
       grants.set(tab.tabId, grant);
       tab.changeOwnership();
       grant.work = (async () => {

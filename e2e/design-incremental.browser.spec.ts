@@ -94,7 +94,7 @@ async function designFixture(request: APIRequestContext) {
 test('增量更新可检查变更、局部提交、停止、重试并恢复上一版', async ({ page, request }, info) => {
   test.slow(GIT_HEAVY_SPECS_SLOW);
   const { id, fees, settlement, base, head } = await designFixture(request);
-  await patchSettings(request, { 'ui.mode': 'pro', 'ui.theme': ThemeId.Default });
+  await patchSettings(request, { 'ui.theme': ThemeId.Default });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/designs/${id}`);
   await page.getByRole('button', { name: '定位首个受影响章节' }).click();
@@ -171,4 +171,4 @@ test('增量更新可检查变更、局部提交、停止、重试并恢复上�
   await expect(update).toBeVisible();
 });
 
-test.afterAll(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' }));
+test.afterAll(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex }));

@@ -20,7 +20,6 @@ type Props = {
   project: string;
   position: ReviewPosition;
   report: TaskCodeReviewReport | null;
-  pro: boolean;
   active: boolean;
 };
 
@@ -84,7 +83,7 @@ function SourceLines({ project, position, report, active }: Props) {
 }
 
 export function ReviewSource(props: Props) {
-  const { position: p, report, project, pro } = props;
+  const { position: p, report, project } = props;
   const scope = report?.scope;
   const comparing = scope?.kind === 'diff';
   const found = report?.findings.find((f) => f.location.path === p.path && f.location.commit === p.commit);
@@ -111,7 +110,7 @@ export function ReviewSource(props: Props) {
       <div className={styles.fileHead}>
         <strong className="mono">{C.location(p.path, p.line, p.end)}</strong>
         {p.patch === undefined && <small className="mono hint">{p.commit.slice(0, 8)}</small>}
-        {pro && !p.patch && (
+        {!p.patch && (
           <Link
             className="btn ghost sm"
             to={ROUTES.gitProject}

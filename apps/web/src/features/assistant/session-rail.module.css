@@ -1,79 +1,103 @@
-.rail {
-  position: relative;
-  flex: none;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: var(--s-3);
-  background: var(--bg-sunken);
-  border-right: 1px solid var(--line);
-}
-.rail h2 {
-  margin: var(--s-1) var(--s-1) var(--s-3);
-  font-size: var(--fs-md);
-}
 .list {
-  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
-  font-size: var(--fs-sm);
-}
-.list > * {
+  min-width: 0;
   flex: none;
-}
-.list summary {
-  cursor: pointer;
-  padding: var(--s-2);
-  color: var(--sub);
+  font-size: var(--fs-sm);
 }
 .group,
 .item,
-.select {
+.select,
+.more,
+.project,
+.group button,
+.group a {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--s-1);
+  gap: var(--s-2);
+  min-width: 0;
+  border-radius: var(--r-sm);
+}
+.item {
+  position: relative;
+  gap: 0;
+  min-height: 34px;
+}
+.group {
+  color: var(--sub);
+  min-height: 32px;
 }
 .group h3 {
+  flex: 1;
   margin: 0;
   padding-inline-start: var(--s-2);
-  color: var(--sub);
   font-weight: 500;
   font-size: var(--fs-sm);
 }
-.item {
-  border-radius: var(--r-sm);
-  anchor-scope: --aw-manage-session;
-}
-.select {
-  flex: 1;
-  min-width: 0;
+.group a {
   padding: var(--s-2);
-  text-align: start;
-}
-.select small {
-  white-space: nowrap;
-  font-size: var(--fs-xs);
-  color: var(--sub);
 }
 .item[data-active] {
   background: var(--accent-fill);
+  color: var(--accent-ink);
 }
 .item:hover,
-.hit:hover,
-.menu button:hover {
+.more:hover,
+.group button:hover,
+.group a:hover,
+.menu :is(button, a):hover {
   background: var(--fill-2);
+  color: var(--ink);
+}
+.project,
+.select,
+.more {
+  flex: 1;
+  text-align: start;
+  padding: var(--s-2);
+}
+.project {
+  font-weight: 500;
+}
+.project small {
+  display: block;
+  direction: rtl;
+  text-align: left;
+  font-weight: 400;
+}
+.select,
+.more {
+  padding-inline-start: var(--s-8);
+  width: 100%;
+}
+.more,
+.info,
+.item small {
+  color: var(--sub);
+  font-size: var(--fs-xs);
+}
+.select small {
+  white-space: nowrap;
+  max-width: 40%;
+}
+.select span {
+  flex: 1;
 }
 .options {
-  anchor-name: --aw-manage-session;
   flex: none;
   color: var(--sub);
+  opacity: 0;
+  width: 26px;
+  height: 26px;
+}
+.item:where(:hover, :focus-within, :has(:popover-open)) .options {
+  opacity: 1;
 }
 .menu {
   position: fixed;
   inset: auto;
-  position-anchor: --aw-manage-session;
+  position-anchor: auto;
   position-area: bottom span-right;
   position-try-fallbacks: flip-block, flip-inline;
   margin: 0;
@@ -83,25 +107,33 @@
   background: var(--overlay);
   box-shadow: var(--shadow-pop);
   color: var(--ink);
+  max-height: min(80vh, 480px);
+  max-width: min(320px, 90vw);
+  min-width: 155px;
+  overflow-y: auto;
+  font-size: var(--fs-sm);
+}
+.info {
+  display: grid;
+  gap: var(--s-2);
+  overflow-wrap: anywhere;
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--s-1);
+}
+.info strong {
+  color: var(--ink);
+  font-size: var(--fs-md);
 }
 .menu button,
-.hit {
-  display: block;
+.menu a {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
   width: 100%;
   text-align: start;
   padding: var(--s-2) var(--s-3);
   border-radius: var(--r-sm);
-}
-.hit span {
-  display: block;
-  font-weight: 500;
-}
-.hit small {
-  display: block;
-  margin-top: var(--s-1);
-  font-size: var(--fs-sm);
-  overflow-wrap: anywhere;
-  color: var(--sub);
 }
 .resize {
   appearance: none;

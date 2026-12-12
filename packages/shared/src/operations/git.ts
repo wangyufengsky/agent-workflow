@@ -18,14 +18,13 @@ import {
 import { taskDetailSchema } from '../contracts/api/tasks.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-// The Git workbench (11 §8, 27, pro mode): reading the project repository, the user's own Git operations in its main
+// The Git workbench (11 §8, 27): reading the project repository, the user's own Git operations in its main
 // worktree (D108), and the worktree overview.
 
 const byProject = z.object({ id: z.string() });
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Pro } as const;
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 const ref = z.string().min(1);
 
 export const gitStatusOp = defineOperationContract({

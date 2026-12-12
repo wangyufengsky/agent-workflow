@@ -24,13 +24,12 @@ export function TaskSide({
   task,
   selectedId,
   onOpen,
-  pro = false,
+  details = false,
 }: {
   task: TaskDetailDTO;
   selectedId: string | undefined;
   onOpen: (nodeId: string) => void;
-  /** Step actions and the full step page (M5-03, M5-04). */
-  pro?: boolean;
+  details?: boolean;
 }) {
   const node = task.nodes.find((n) => n.id === selectedId);
   const current =
@@ -53,7 +52,7 @@ export function TaskSide({
         </Panel>
       )}
       {current !== undefined ? (
-        <CurrentStep task={task} node={current} onOpen={onOpen} />
+        <CurrentStep task={task} node={current} onOpen={onOpen} details={details} />
       ) : (
         <Panel title={C.sideNode}>
           {node === undefined ? (
@@ -65,25 +64,29 @@ export function TaskSide({
                 <NodeBadge status={node.status} />
               </span>
               <span className="hint">
-                {node.roleName} · {C.attempts(node.attemptCount)}
+                {node.roleName}
+                {details && (
+                  <>
+                    {' '}
+                    · {C.attempts(node.attemptCount)} · <span className="mono">{node.key}</span>
+                  </>
+                )}
               </span>
               {node.resultSummary !== null && <Markdown source={node.resultSummary} />}
               <div className="row">
                 <Button size="sm" icon="chevRight" onClick={() => onOpen(node.id)}>
                   {C.viewNode}
                 </Button>
-                {pro && (
-                  <Link
-                    to={ROUTES.node}
-                    params={{ taskId: task.id, nodeId: node.id }}
-                    search={{}}
-                    className="btn secondary sm"
-                  >
-                    {C.viewNodePage}
-                  </Link>
-                )}
+                <Link
+                  to={ROUTES.node}
+                  params={{ taskId: task.id, nodeId: node.id }}
+                  search={{}}
+                  className="btn secondary sm"
+                >
+                  {C.viewNodePage}
+                </Link>
               </div>
-              {pro && <NodeActions task={task} node={node} />}
+              <NodeActions task={task} node={node} />
             </div>
           )}
         </Panel>
@@ -96,10 +99,12 @@ export function TaskSide({
 function CurrentStep({
   task,
   node,
+  details,
   onOpen,
 }: {
   task: TaskDetailDTO;
   node: NodeSummaryDTO;
+  details: boolean;
   onOpen: (nodeId: string) => void;
 }) {
   const attempt =
@@ -126,7 +131,7 @@ function CurrentStep({
             key={attempt.id}
             attemptId={attempt.id}
             title={attempt.kind === AttemptKind.Review ? STREAM_COPY.reviewTitle : STREAM_COPY.processTitle}
-            pro={false}
+            detailed={details}
             size="side"
           />
         )}

@@ -47,6 +47,7 @@ function visibleRect(element: HTMLElement) {
     }
   }
   const bounds = {
+    accent: document.documentElement.style.getPropertyValue('--accent') || undefined,
     x: Math.ceil(left),
     y: Math.ceil(top),
     width: Math.floor(right) - Math.ceil(left),
@@ -74,9 +75,12 @@ export function usePlacedTab(
     place();
     const observer = new ResizeObserver(place);
     observer.observe(element);
+    const theme = new MutationObserver(place);
+    theme.observe(document.documentElement, { attributeFilter: ['data-theme'] });
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
     return () => {
+      theme.disconnect();
       observer.disconnect();
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);

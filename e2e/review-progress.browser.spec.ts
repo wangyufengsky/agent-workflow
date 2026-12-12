@@ -14,8 +14,7 @@ import {
   TASK_RUN_TIMEOUT_MS,
 } from './helpers.ts';
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'pro' }));
-test.afterEach(({ request }) => patchSettings(request, { 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 for (const target of ['worktree', 'commit', 'branch', 'range'] as const) {
   test(`J24 ${target} 审查入口：进度、思考、正文、工具详情，刷新与完成后保留过程`, async ({ page, request }) => {
@@ -127,7 +126,6 @@ for (const target of ['worktree', 'commit', 'branch', 'range'] as const) {
 }
 
 test('J22 任务 AI 评审：当前步骤与简单过程页显示评审会话，完成后保留', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'simple' });
   const project = await createProject(request, null);
   await queueTurn(request, project, { title: '定位根因' }, [submitResult('已定位')]);
   await queueTurn(request, project, { title: '修复' }, [submitResult('已修复')]);

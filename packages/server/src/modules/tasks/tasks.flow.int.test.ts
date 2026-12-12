@@ -172,7 +172,7 @@ it('前一节点的结束命令收尾后才发送下一节点的开始命令', a
   }
 });
 
-describe('任务主链路（新功能开发，简单模式）', () => {
+describe('任务主链路（新功能开发）', () => {
   it('规划 → 并行执行两个步骤 → 整体验证（命令 + AI 评审）→ 待合并，结果卡含改动、检查与摘要', async () => {
     const command = vi.spyOn(t.fake, 'runCommand');
     const { project } = await addProject(t, { checkCommand: 'test -f greet.ts' });

@@ -9,7 +9,7 @@ export const defaultAllowedWorkflows = (workflows: readonly WorkflowSummaryDTO[]
   workflows.filter(isDefaultInitiativeWorkflow).map((w) => w.key);
 
 /**
- * 「可选流程」for an AI breakdown (34 §5.1, pro mode): which workflows its work packages may use. Folded until asked
+ * 「可选流程」for an AI breakdown (34 §5.1): which workflows its work packages may use. Folded until asked
  * for; `value` is undefined while the user keeps the default, which the server applies too.
  */
 export function AllowedWorkflowsField({

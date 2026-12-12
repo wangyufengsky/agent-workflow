@@ -1,4 +1,4 @@
-import { type BrowserTestScope, type CreateTaskRequest, type FunctionalTestScope, UiMode } from '@aw/shared';
+import type { BrowserTestScope, CreateTaskRequest, FunctionalTestScope } from '@aw/shared';
 import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
@@ -7,7 +7,6 @@ import { REQUIREMENTS_COPY } from '../../copy/requirements.ts';
 import { TRANSFER_COPY } from '../../copy/task-transfer.ts';
 import { BROWSER_TEST_COPY, HOME_TASK_COPY as C, COMPARISON_COPY, PERFORMANCE_COPY } from '../../copy/tasks.ts';
 import { type DraftRequirement, isComplete, toInputs } from '../requirements/checklist-editor.tsx';
-import { useSettings } from '../settings/settings.queries.ts';
 import { useCreateTask } from '../tasks/tasks.queries.ts';
 import { type MoreOptions, NO_OPTIONS } from './more-options.tsx';
 
@@ -55,7 +54,6 @@ export function useStartTask({
   functionalTest: FunctionalTestScope | undefined;
   onStarted: () => void;
 }) {
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const [confirmPlan, setConfirmPlan] = useState(false);
   const [options, setOptions] = useState<MoreOptions>(NO_OPTIONS);
   const create = useCreateTask(transfer);
@@ -97,11 +95,10 @@ export function useStartTask({
   const start = (asDraft = false) => {
     if (!canStart || submitting.current) return;
     submitting.current = true;
-    const more = pro ? options : NO_OPTIONS;
     const checkpoints = {
       ...(confirmPlan ? { confirm_plan: true } : {}),
-      ...(more.acceptEachNode === null ? {} : { accept_each_node: more.acceptEachNode }),
-      ...(more.askOnUncertainty === null ? {} : { ask_on_uncertainty: more.askOnUncertainty }),
+      ...(options.acceptEachNode === null ? {} : { accept_each_node: options.acceptEachNode }),
+      ...(options.askOnUncertainty === null ? {} : { ask_on_uncertainty: options.askOnUncertainty }),
     };
     create.mutate(
       {
@@ -113,11 +110,11 @@ export function useStartTask({
         ...(browserTest === undefined ? {} : { browserTest }),
         ...(functionalTest === undefined ? {} : { functionalTest }),
         ...(Object.keys(checkpoints).length === 0 ? {} : { checkpoints }),
-        ...(more.title.trim() === '' ? {} : { title: more.title.trim() }),
+        ...(options.title.trim() === '' ? {} : { title: options.title.trim() }),
         ...(comparison === undefined
-          ? more.baseBranch === null
+          ? options.baseBranch === null
             ? {}
-            : { baseBranch: more.baseBranch }
+            : { baseBranch: options.baseBranch }
           : {
               comparison: comparison.input,
               ...(comparison.newRef === '' ? {} : { baseBranch: comparison.newRef }),
@@ -137,5 +134,5 @@ export function useStartTask({
       },
     );
   };
-  return { pro, confirmPlan, setConfirmPlan, options, setOptions, canStart, blocked, start, create };
+  return { confirmPlan, setConfirmPlan, options, setOptions, canStart, blocked, start, create };
 }

@@ -33,9 +33,11 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useRouter } from '@tanstack/react-router';
 import { useId, useMemo } from 'react';
 import { ApiError, apiToken, callOperation, getJson } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
+import { ROUTES } from '../../app/routes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { liveTranscriptQuery, type TranscriptSource, transcriptEntries } from '../attempts/attempt.queries.ts';
 
@@ -216,10 +218,16 @@ export const useReplyAssistantPermission = () =>
   });
 
 export function useDeleteConversation() {
+  const router = useRouter();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => callOperation(deleteConversationOp, { id }),
     onSuccess: (_void, id) => {
+      // 清缓存会卸载会话行。删除后的路由与当前选中项由本次请求处理。
+      if (useUiStore.getState().activeConversationId === id) useUiStore.getState().setActiveConversation(null);
+      const { pathname, search } = router.state.location;
+      if (pathname === ROUTES.home && search.conversation === id)
+        void router.navigate({ to: ROUTES.home, search: { assistant: true }, replace: true });
       queryClient.setQueryData<AssistantConversationDTO[]>(queryKeys.assistantConversations, (old) =>
         old?.filter((c) => c.id !== id),
       );

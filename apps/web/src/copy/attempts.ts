@@ -73,7 +73,7 @@ export const DEBUG_COPY = {
   start: '开始',
 } as const;
 
-/** Our execution MCP tools as the simple process view names them (14 §3.4). */
+/** Our execution MCP tools as the process summary names them (14 §3.4). */
 const APP_TOOL_LABEL: Record<McpToolName, string> = {
   [McpToolName.GetSubmissionGuide]: '查询提交指引',
   [McpToolName.GetTaskContext]: '读取任务背景',
@@ -213,7 +213,7 @@ export const STREAM_COPY = {
     const s = Math.max(1, Math.round(ms / 1000));
     return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`;
   },
-  pro: (model: string, tokens: string | null, nudges: number) =>
+  detailed: (model: string, tokens: string | null, nudges: number) =>
     [model, tokens ?? '', `提醒 ${nudges} 次`].filter((p) => p !== '').join(' · '),
   thinking: '正在思考',
   thought: (seconds: number) => `思考了 ${seconds} 秒`,

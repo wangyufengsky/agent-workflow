@@ -9,11 +9,10 @@ import {
 } from '../contracts/api/batches.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-// Batches are a simple-mode feature the assistant can use too (20 §8).
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+// Batches are a feature the assistant can use too (20 §8).
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 
 export const listBatchesOp = defineOperationContract({
   ...common,

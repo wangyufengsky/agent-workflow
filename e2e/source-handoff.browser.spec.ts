@@ -16,7 +16,7 @@ import {
 
 test('问答交接跨页返回原轮次和引用，新增问答继续同一会话，刷新保留聊天', async ({ page, request }, info) => {
   const project = await createProject(request, null);
-  await patchSettings(request, { 'ui.mode': 'simple', 'ui.theme': 'codex' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const ask = async (q: string, a: string) => {
     await queueResearchTurn(request, project, [
       {
@@ -98,7 +98,7 @@ test('问答交接跨页返回原轮次和引用，新增问答继续同一会�
 
 test('阻塞提问从抽屉交接，可编辑助手草案，返回原节点及已提交的答复', async ({ page, request }) => {
   const project = await createProject(request, null);
-  await patchSettings(request, { 'ui.mode': 'simple', 'ai.askOnUncertainty': true });
+  await patchSettings(request, { 'ai.askOnUncertainty': true });
   await queueTurn(request, project, { title: '定位根因' }, [
     { type: 'callTool', name: 'ask_user', args: { question: '哪种退款受影响？', blocking: true } },
   ]);
@@ -108,8 +108,8 @@ test('阻塞提问从抽屉交接，可编辑助手草案，返回原节点及�
   await startTask(page, project, '修 Bug', '修复批量退款');
   const taskId = new URL(page.url()).pathname.split('/').at(-1);
   try {
-    await page.getByRole('button', { name: /需要你处理（[1-9]/ }).click();
-    const drawer = page.getByRole('dialog', { name: '需要你处理' });
+    await page.getByRole('button', { name: /^待处理\s*[1-9]/ }).click();
+    const drawer = page.getByRole('dialog', { name: '待处理' });
     await queueAssistantTurn(request, [{ type: 'text', text: '仅批量退款受影响。' }]);
     await drawer
       .getByTestId('inbox-question')

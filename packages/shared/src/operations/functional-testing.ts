@@ -7,14 +7,12 @@ import {
 } from '../contracts/api/functional-testing.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const common = {
   expose: { palette: false, assistant: true },
   credentialFields: [],
   refs: { taskId: InputRef.Task },
-  mode: UiMode.Simple,
   risk: OperationRisk.Read,
 } as const;
 const taskId = z.string();

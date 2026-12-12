@@ -1,0 +1,9 @@
+.toggle {
+  padding: var(--s-4) var(--s-5);
+  font-weight: 600;
+  color: var(--ink-strong);
+  cursor: pointer;
+}
+.toggle:hover {
+  background: var(--fill-2);
+}

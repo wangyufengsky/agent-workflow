@@ -18,6 +18,7 @@ import {
 } from '@aw/shared';
 import {
   and,
+  count,
   desc,
   eq,
   getTableColumns,
@@ -173,6 +174,9 @@ export function createTasksRepo(db: DbExecutor) {
       .where(where);
 
   return {
+    countByStatus(statuses: TaskStatus[]) {
+      return db.select({ total: count() }).from(t).where(inArray(t.status, statuses)).get()?.total ?? 0;
+    },
     /** Numbers the task `T-<seq>` with a number never handed out before, deleted tasks' included (D223), and inserts it. */
     insert(task: NewTask, keyPrefix: string): void {
       const c = appCountersTable;

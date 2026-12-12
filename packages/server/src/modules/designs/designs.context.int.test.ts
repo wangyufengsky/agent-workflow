@@ -39,8 +39,6 @@ import {
   setProjectDbConnectionsOp,
   startTaskOp,
   TRANSACTION_EXPLORER_KEY,
-  UiMode,
-  updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -489,7 +487,7 @@ it('操作省略来源时保存项目默认值，显式关闭则拦截设计工�
   }
 });
 
-it('问答、专业助手与开发节点经 MCP 查询和读取，旧问答续问和简单助手被拒绝', async () => {
+it('问答、项目助手与开发节点经 MCP 查询和读取，未授权设计的旧问答续问被拒绝', async () => {
   const { project } = await addProject(t, { files: { 'src/api.ts': 'export const version = 1;' } });
   const design = await seedDesign(project.id, '退款设计', true, 5);
   const section = firstSection(design);
@@ -555,19 +553,16 @@ it('问答、专业助手与开发节点经 MCP 查询和读取，旧问答续�
 
   const assistant = await t.call(createConversationOp, { projectId: project.id });
   expect(assistant.status).toBe(201);
-  for (const mode of [UiMode.Pro, UiMode.Simple]) {
-    expect((await t.call(updateSettingsOp, { 'ui.mode': mode })).status).toBe(200);
-    t.fake.enqueue(
-      script().callAppTool(McpToolName.SearchDesigns, search).callAppTool(McpToolName.ReadDesignSection, ref),
-    );
-    const sent = await t.call(sendAssistantMessageOp, {
-      id: assistant.body.id,
-      text: '查询退款设计',
-      context: { page: 'home', params: {} },
-    });
-    expect(sent.status).toBe(200);
-    await t.fake.settled();
-  }
+  t.fake.enqueue(
+    script().callAppTool(McpToolName.SearchDesigns, search).callAppTool(McpToolName.ReadDesignSection, ref),
+  );
+  const sent = await t.call(sendAssistantMessageOp, {
+    id: assistant.body.id,
+    text: '查询退款设计',
+    context: { page: 'home', params: {} },
+  });
+  expect(sent.status).toBe(200);
+  await t.fake.settled();
 
   const { body: task } = await t.call(createTaskOp, {
     projectId: project.id,
@@ -596,7 +591,6 @@ it('问答、专业助手与开发节点经 MCP 查询和读取，旧问答续�
       { isError: false, result: expect.objectContaining(payload) },
       { isError: true, result: expect.objectContaining({ code: ErrorCode.McpToolNotAllowed }) },
       { isError: false, result: expect.objectContaining(payload) },
-      { isError: true, result: expect.objectContaining({ code: ErrorCode.McpToolNotAllowed }) },
       { isError: false, result: expect.objectContaining(payload) },
     ]);
   }

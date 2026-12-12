@@ -1,7 +1,7 @@
 import type { AssistantConversationDTO } from '@aw/shared';
 import { PermissionMode } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { type FormEvent, type KeyboardEvent, type RefObject, useState } from 'react';
+import type { FormEvent, KeyboardEvent, RefObject } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
@@ -22,10 +22,10 @@ import { useContextAttachments } from './context-attachments.tsx';
 import { useConversationModel } from './conversation-model.tsx';
 import { ConversationProjectSelect } from './conversation-project-select.tsx';
 import { UsageButton } from './usage-line.tsx';
-import { useAsk } from './use-ask.ts';
+import { useAsk, useDraftPermission } from './use-ask.ts';
 
 /**
- * The input at the bottom (15 §6): it grows with the text, ⌘↵ sends, and while the assistant works it can stop it.
+ * The input at the bottom (15 §6): it grows with the text, Enter sends, and while the assistant works it can stop it.
  * Two rows only — the text and a foot with「+」, usage and send (36 §2.3).
  */
 export function Composer({
@@ -44,18 +44,19 @@ export function Composer({
 }) {
   const model = useConversationModel(conversation, projectId);
   const continuation = conversation?.continuation;
+  const draftId = conversation?.id ?? `new:${projectId ?? ''}`;
   const [text, setText] = useTextDraft(
-    conversation && `assistant:${conversation.id}`,
+    `assistant:${draftId}`,
     continuation?.consumedAt === null ? (continuation.draftText ?? '') : '',
   );
   useBrowserShare(text, setText, !disabled);
-  const [draftMode, setDraftMode] = useState<PermissionMode>(PermissionMode.Ask);
+  const [draftMode, setDraftMode] = useDraftPermission(projectId);
   const changeMode = useSetConversationPermission();
-  const chatMode = conversation?.permissionMode ?? draftMode;
-  const [skillIds, setSkillIds] = useSkillDraft(conversation?.id);
+  const chatMode = conversation ? (conversation.permissionMode ?? PermissionMode.Ask) : draftMode;
+  const [skillIds, setSkillIds] = useSkillDraft(draftId);
   const projects = useQuery(projectsQuery).data ?? [];
   const reserved = useWorkbench(conversation?.id ?? '').refs?.length ?? 0;
-  const files = useAttachmentDraft(reserved, conversation?.id);
+  const files = useAttachmentDraft(reserved, draftId);
   const boundId = conversation === undefined ? projectId : conversation.projectId;
   const pickers = useAttachmentPickers(
     files,
@@ -76,6 +77,7 @@ export function Composer({
     boundId,
     { attachmentIds: files.ids, clearAttachments: files.clear, permissionMode: chatMode },
     model.ref,
+    pickers.pickFile,
   );
   const abort = useAbortAssistant();
   const busy = conversation?.busy === true;
@@ -100,7 +102,7 @@ export function Composer({
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.keyDown(e)) return;
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') submit(e);
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey) submit(e);
   };
 
   return (
@@ -140,11 +142,11 @@ export function Composer({
                     },
                   ]),
               ...context.items,
+              ...slash.items,
             ]}
             onOpen={context.capture}
           />
           {slash.controls}
-          {model.picker}
           <PermissionPicker
             value={chatMode}
             disabled={changeMode.isPending}
@@ -154,6 +156,8 @@ export function Composer({
           />
           {changeMode.isError && <ErrorState error={changeMode.error} />}
           <span className="grow" />
+          {conversation !== undefined && <UsageButton conversationId={conversation.id} usage={conversation.usage} />}
+          {model.picker}
 
           {busy && conversation !== undefined ? (
             <button
@@ -180,7 +184,6 @@ export function Composer({
           )}
         </div>
       </div>
-      {conversation !== undefined && <UsageButton conversationId={conversation.id} usage={conversation.usage} />}
       {pickers.elements}
       {context.elements}
     </form>

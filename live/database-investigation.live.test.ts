@@ -30,7 +30,6 @@ it('@live 项目助手在单槽下委派实际查询，追问沿用调查', asyn
       await t.app.start(t.port);
       await t.call(updateSettingsOp, {
         'ai.defaultModel': TEST_MODEL,
-        'ui.mode': 'pro',
         'scheduler.maxConcurrentAttempts': 1,
       });
       const { project } = await addProject(t);

@@ -11,11 +11,11 @@ import {
   TASK_RUN_TIMEOUT_MS,
 } from './helpers.ts';
 
-test.afterEach(({ request }) => patchSettings(request, { 'ui.mode': 'simple', 'ui.theme': 'codex' }));
+test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 test('工作流节点可查看交接事实和只读子代理的过程', async ({ page, request }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await patchSettings(request, { 'ui.mode': 'pro', 'ui.theme': 'codex' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
 
   const delegated = await request.post(`${API_BASE}/dev/fake-opencode/scripts`, {
@@ -62,6 +62,7 @@ test('工作流节点可查看交接事实和只读子代理的过程', async ({
 
   await page.goto(`${taskPath}/nodes/${locate.id}`);
   const step = page.getByTestId('node-page');
+  await step.getByRole('button', { name: '显示详细信息', exact: true }).click();
   await expect(step.getByRole('button', { name: /只读委派 #\d+/ })).toBeVisible();
   await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('workflow-delegation-light.png') });
   await step.getByRole('tab', { name: '产出', exact: true }).click();

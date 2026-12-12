@@ -1,4 +1,3 @@
-import { UiMode } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link } from '@tanstack/react-router';
 import { useEffect } from 'react';
@@ -12,7 +11,6 @@ import { useUiStore } from '../../state/ui.store.ts';
 import { NodeSourceQuestion } from '../assistant/node-source-question.tsx';
 import { AttemptView } from '../attempts/attempt-view.tsx';
 import { InboxCard } from '../inbox/inbox-card.tsx';
-import { useSettings } from '../settings/settings.queries.ts';
 import { ClampedText } from '../stream/clamped-text.tsx';
 import { hasNodeActions, NodeActions } from '../task-detail/node-actions.tsx';
 import { Changes, NodeTab, NodeTabs, Output } from '../task-detail/node-drawer.tsx';
@@ -36,17 +34,16 @@ const attemptAnchor = (id: string) => `attempt-${id}`;
 const INSTRUCTION_LINES = 9;
 
 /**
- * Full step page of the pro view (M5-04, 14 §3.4): every attempt (execute and review) with its usage, full tool input
- * and output and reasoning, plus the step's output, changes and actions. In simple mode the page shows what the drawer
- * does: output, changes and the process in the user's words.
+ * 默认显示步骤摘要。按尝试打开深链接时定位到该次执行及其用量和工具细节。
  */
 export function NodePage() {
   const { taskId, nodeId } = route.useParams();
-  const { attempt: attemptId, question } = route.useSearch();
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
+  const { attempt: attemptId, question, details } = route.useSearch();
+  const navigate = route.useNavigate();
+  const expanded = details ?? attemptId !== undefined;
   const task = useQuery(taskQuery(taskId));
   const node = useQuery(nodeQuery(taskId, nodeId));
-  useOpenAttempt(node.data === undefined ? undefined : attemptId);
+  useOpenAttempt(node.data === undefined || !expanded ? undefined : attemptId);
   if (task.isPending || node.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   if (task.isError) return <ErrorState error={task.error} onRetry={() => void task.refetch()} />;
   if (node.isError) return <ErrorState error={node.error} onRetry={() => void node.refetch()} />;
@@ -73,14 +70,23 @@ export function NodePage() {
       <div className="row">
         <h1 className="title grow">{n.title}</h1>
         <NodeBadge status={n.status} />
+        <button
+          type="button"
+          className="btn sm"
+          aria-expanded={expanded}
+          onClick={() => void navigate({ search: (prev) => ({ ...prev, details: !expanded }), replace: true })}
+        >
+          {expanded ? TASK_COPY.hideDetails : TASK_COPY.showDetails}
+        </button>
       </div>
-      {pro ? (
+      {expanded ? (
         <span className="hint">
           {n.roleName} · {TASK_COPY.attempts(n.attemptCount)} · <span className="mono">{n.key}</span>
         </span>
       ) : (
         <span className="hint">{n.roleName}</span>
       )}
+      {summary !== undefined && hasNodeActions(task.data, summary) && <NodeActions task={task.data} node={summary} />}
       {question ? (
         <NodeSourceQuestion source={{ kind: 'question', id: taskId, nodeId, questionId: question }} />
       ) : (
@@ -90,7 +96,7 @@ export function NodePage() {
       )}
     </header>
   );
-  if (!pro)
+  if (!expanded)
     return (
       <div className="page" data-testid="node-page">
         {header}
@@ -110,11 +116,6 @@ export function NodePage() {
           ]}
         />
         <aside className="col">
-          {summary !== undefined && hasNodeActions(task.data, summary) && (
-            <Panel title={C.actions}>
-              <NodeActions task={task.data} node={summary} />
-            </Panel>
-          )}
           <Panel title={C.instructions}>
             <ClampedText text={n.instructions} lines={INSTRUCTION_LINES} className={styles.instructions} />
           </Panel>

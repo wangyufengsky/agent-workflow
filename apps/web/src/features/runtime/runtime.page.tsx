@@ -73,7 +73,12 @@ function RuntimePanel() {
   return (
     <Panel
       title={C.opencode}
-      actions={<StatusBadge tone={STATUS_TONE.runtime[r.status]} label={RUNTIME_STATUS_LABEL[r.status]} />}
+      actions={
+        <span className="row">
+          <StatusBadge tone={STATUS_TONE.runtime[r.status]} label={RUNTIME_STATUS_LABEL[r.status]} />
+          <Link to={ROUTES.environment}>{C.openOnboarding}</Link>
+        </span>
+      }
       footer={
         hostable ? (
           <span className="row">
@@ -89,10 +94,7 @@ function RuntimePanel() {
             </span>
           </span>
         ) : (
-          <span className="row">
-            <span className="hint">{C.notHostable}</span>
-            <Link to={ROUTES.environment}>{C.openOnboarding}</Link>
-          </span>
+          <span className="hint">{C.notHostable}</span>
         )
       }
     >
@@ -172,7 +174,7 @@ function ModelsPanel() {
   );
 }
 
-/** Runtime page (pro mode, 14 §1): the hosted opencode, its models, logs, storage (37) and, in development builds, the debug entry. */
+/** Runtime page (14 §1): the hosted opencode, its models, logs, storage (37) and, in development builds, the debug entry. */
 export function RuntimePage() {
   const { attempt } = route.useSearch();
   const navigate = route.useNavigate();

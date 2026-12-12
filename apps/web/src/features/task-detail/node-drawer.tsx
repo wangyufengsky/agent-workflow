@@ -283,7 +283,7 @@ export function Process({ node, attemptId }: { node: NodeDetailDTO; attemptId?: 
                 ? STREAM_COPY.reviewTitle
                 : STREAM_COPY.processTitle
           }
-          pro={false}
+          detailed={false}
           size="drawer"
           foldOnEnd
         />
@@ -301,7 +301,7 @@ export const firstTab = (node: NodeDetailDTO): NodeTab =>
     ? NodeTab.Process
     : NodeTab.Output;
 
-/** The three tabs of a step in the simple view (14 §3.4), opening on `tab` when one is asked for. */
+/** The three tabs of a step in the summary (14 §3.4), opening on `tab` when one is asked for. */
 export function NodeTabs({
   node,
   tab,
@@ -324,13 +324,12 @@ export function NodeTabs({
   );
 }
 
-type NodeDetailsProps = { taskId: string; nodeId: string; tab?: NodeTab | undefined; pro: boolean };
+type NodeDetailsProps = { taskId: string; nodeId: string; tab?: NodeTab | undefined };
 
 function NodeDetails({
   taskId,
   node,
   tab,
-  pro,
 }: Omit<NodeDetailsProps, 'nodeId'> & { node: UseQueryResult<NodeDetailDTO> }) {
   if (node.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   if (node.isError) return <ErrorState error={node.error} onRetry={() => void node.refetch()} />;
@@ -339,31 +338,28 @@ function NodeDetails({
       <span className="row">
         <NodeBadge status={node.data.status} />
         <span className="hint grow">{node.data.roleName}</span>
-        {pro && (
-          <Link to={ROUTES.node} params={{ taskId, nodeId: node.data.id }} search={{}} className="btn secondary sm">
-            {TASK_COPY.viewNodePage}
-          </Link>
-        )}
+        <Link to={ROUTES.node} params={{ taskId, nodeId: node.data.id }} search={{}} className="btn secondary sm">
+          {TASK_COPY.viewNodePage}
+        </Link>
       </span>
       <NodeTabs node={node.data} tab={tab} />
     </div>
   );
 }
 
-export function NodeDetailPane({ taskId, nodeId, tab, pro }: NodeDetailsProps) {
+export function NodeDetailPane({ taskId, nodeId, tab }: NodeDetailsProps) {
   const node = useQuery(nodeQuery(taskId, nodeId));
-  return <NodeDetails taskId={taskId} node={node} tab={tab} pro={pro} />;
+  return <NodeDetails taskId={taskId} node={node} tab={tab} />;
 }
 
 /**
  * Step details in a drawer beside the canvas (14 §3.4): output, changes, process; clicking another step on the canvas
- * shows that one. The pro view links to the full page (M5-04).
+ * shows that one. The header links to the full page (M5-04).
  */
 export function NodeDrawer({
   taskId,
   nodeId,
   tab,
-  pro,
   onClose,
 }: Omit<NodeDetailsProps, 'nodeId'> & { nodeId: string | undefined; onClose: () => void }) {
   const node = useQuery({ ...nodeQuery(taskId, nodeId ?? ''), enabled: nodeId !== undefined });
@@ -375,7 +371,7 @@ export function NodeDrawer({
       size="lg"
       modal={false}
     >
-      {nodeId !== undefined && <NodeDetails taskId={taskId} node={node} tab={tab} pro={pro} />}
+      {nodeId !== undefined && <NodeDetails taskId={taskId} node={node} tab={tab} />}
     </Drawer>
   );
 }

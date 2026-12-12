@@ -29,7 +29,7 @@ import { EntityCard } from './entity-card.tsx';
 import { locateMessage, locationKey } from './reading-position.ts';
 import { describeTool } from './tool-label.ts';
 import s from './workspace.module.css';
-import { changesQuery, inWorkspace, revealConversation } from './workspace-state.ts';
+import { changesQuery, inWorkspace, revealConversation, useTabScroll } from './workspace-state.ts';
 
 export function useCompact() {
   const client = useQueryClient();
@@ -159,9 +159,10 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
     revealConversation(id, source);
     locateMessage(id, locationKey(e));
   };
+  const scroll = useTabScroll(c.id);
   return (
     <div className={s.column}>
-      <div className={s.scroll}>
+      <div ref={scroll} className={s.scroll}>
         <dl className={s.summary}>
           <dt>{C.project}</dt>
           <dd>{project?.name ?? C.none}</dd>

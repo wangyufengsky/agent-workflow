@@ -16,10 +16,9 @@ import {
   userSkillScopeSchema,
 } from '../contracts/api/skills.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-const common = { mode: UiMode.Simple, expose: { palette: false, assistant: false }, credentialFields: [] } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 const skillId = z.object({ id: z.uuid() });
 
 export const listSkillsOp = defineOperationContract({

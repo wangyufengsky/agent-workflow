@@ -27,6 +27,7 @@ import { EntityCard } from './entity-card.tsx';
 import { SourceEntry } from './source-entry.tsx';
 import s from './task-transfer.module.css';
 import { transfersQuery } from './task-transfer.queries.ts';
+import { closeTransfer, useTransferRequest } from './transfer-request.ts';
 
 type Props = { conversation: AssistantConversationDTO };
 function Materials({
@@ -184,23 +185,28 @@ function TaskCards({ conversation: c }: Props) {
   );
 }
 export function TaskTransfer({ conversation }: Props) {
-  const [open, set] = useState(false);
+  const open = useTransferRequest((s) => s.id === conversation.id);
   return (
     <div className={s.bar}>
-      <Button size="sm" onClick={() => set(true)}>
+      <Button size="sm" onClick={() => useTransferRequest.setState({ id: conversation.id })}>
         {C.action}
       </Button>
       {conversation.workspace && <Delegations conversation={conversation} />}
       <TaskCards conversation={conversation} />
-      <Dialog
-        open={open}
-        onOpenChange={set}
-        title={C.action}
-        description={C.help}
-        footer={<Button onClick={() => set(false)}>{C.cancel}</Button>}
-      >
-        {open && <TransferSheet conversation={conversation} />}
-      </Dialog>
+      {open && <TransferDialog conversation={conversation} close={() => closeTransfer(conversation.id)} />}
     </div>
+  );
+}
+function TransferDialog({ conversation, close }: Props & { close: () => void }) {
+  return (
+    <Dialog
+      open
+      onOpenChange={close}
+      title={C.action}
+      description={C.help}
+      footer={<Button onClick={close}>{C.cancel}</Button>}
+    >
+      <TransferSheet conversation={conversation} />
+    </Dialog>
   );
 }

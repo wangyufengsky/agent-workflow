@@ -72,7 +72,7 @@ export function createActions(clock: Clock) {
   }
 
   /** The centre of the first content quad intersected with the visible viewport. */
-  async function centre(tab: Tab, node: number): Promise<Point | null> {
+  async function centre(tab: Tab, node: number): Promise<(Point & { box: Box }) | null> {
     const raw = await tab.cdp('DOM.getContentQuads', { backendNodeId: node }).catch(() => null);
     if (raw === null) return null;
     const { quads } = quadsSchema.parse(raw);
@@ -86,7 +86,11 @@ export function createActions(clock: Clock) {
     const top = Math.max(Math.min(...ys), v.offsetY);
     const bottom = Math.min(Math.max(...ys), v.offsetY + v.clientHeight);
     if (right - left < 1 || bottom - top < 1) return null;
-    return { x: (left + right) / 2, y: (top + bottom) / 2 };
+    return {
+      x: (left + right) / 2,
+      y: (top + bottom) / 2,
+      box: { x: left, y: top, width: right - left, height: bottom - top },
+    };
   }
 
   /** Hit testing takes document coordinates. The mouse event still takes viewport coordinates. */
@@ -120,7 +124,7 @@ export function createActions(clock: Clock) {
    * A point where a click reaches the element (29 §5.5): scrolled into view, at rest for two frames, and the element
    * (or something inside it) is what is hit there. Retried until BROWSER_ACTION_TIMEOUT_MS, then the reason.
    */
-  async function hittable(tab: Tab, ref: string, node: number, objectId: string): Promise<Point> {
+  async function hittable(tab: Tab, ref: string, node: number, objectId: string): Promise<Point & { box: Box }> {
     const state = z.object({ connected: z.boolean(), disabled: z.boolean() }).parse(
       await call(
         tab,
@@ -236,6 +240,7 @@ export function createActions(clock: Clock) {
       const { node, objectId } = await resolve(tab, ref);
       const point = await hittable(tab, ref, node, objectId);
       await beforeInput?.();
+      tab.indicate(point.box);
       await clickAt(tab, point);
     },
 
@@ -249,6 +254,7 @@ export function createActions(clock: Clock) {
       const { node, objectId } = await resolve(tab, ref);
       const point = await hittable(tab, ref, node, objectId);
       await beforeInput?.();
+      tab.indicate(point.box);
       await clickAt(tab, point);
       const focused = await call(
         tab,
@@ -272,8 +278,10 @@ export function createActions(clock: Clock) {
     },
 
     async select(tab: Tab, ref: string, values: readonly string[], beforeInput?: () => Promise<void>): Promise<void> {
-      const { objectId } = await resolve(tab, ref);
+      const { objectId, node } = await resolve(tab, ref);
+      const point = beforeInput ? await centre(tab, node) : null;
       await beforeInput?.();
+      if (point) tab.indicate(point.box);
       const missing = z
         .array(z.string())
         .nullable()

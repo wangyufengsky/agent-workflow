@@ -2,11 +2,10 @@ import { z } from 'zod';
 import { previewSchema, previewTrialSchema } from '../contracts/api/previews.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 // 助手只能管理任务预览；主工作区的试运行仍由用户在项目设置操作。
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 const byTask = z.object({ taskId: z.string() });
 
 export const getPreviewOp = defineOperationContract({

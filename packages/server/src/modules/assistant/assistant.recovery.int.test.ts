@@ -194,14 +194,14 @@ it('确认期间原页面对象被删除，不应影响已经成功执行的操�
   const c = (await app.call(createConversationOp, {})).body;
   await app.call(sendAssistantMessageOp, {
     id: c.id,
-    text: '切到专业模式',
+    text: '切换到浅色主题',
     context: { page: 'project', params: { projectId: project.id } },
   });
   await app.fake.settled();
   const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
   try {
     const { body } = await callTool(mcp, 'settings_update', {
-      'ui.mode': 'pro',
+      'ui.theme': 'codex',
       [MCP_SESSION_ARG]: app.fake.sessions[0]?.id,
     });
     expect((await app.call(deleteProjectOp, { id: project.id })).status).toBe(204);

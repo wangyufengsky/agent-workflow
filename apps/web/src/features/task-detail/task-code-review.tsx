@@ -39,7 +39,6 @@ export function TaskCodeReviewWorkbench({
   review,
   repo,
   active,
-  pro,
   record,
   nodeDetails,
 }: {
@@ -47,7 +46,6 @@ export function TaskCodeReviewWorkbench({
   repo: string;
   active: boolean;
   review: NonNullable<TaskDetailDTO['codeReview']>;
-  pro: boolean;
   record: ReactNode;
   nodeDetails?: { title: string; content: ReactNode; onClose: () => void } | undefined;
 }) {
@@ -198,7 +196,7 @@ export function TaskCodeReviewWorkbench({
       {reviewing && <UnmetNotice acknowledgement={acknowledgement} />}
       <div className={layout.body}>
         {position ? (
-          <ReviewSource project={task.project.id} position={position} pro={pro} active={active} report={report} />
+          <ReviewSource project={task.project.id} position={position} active={active} report={report} />
         ) : (
           <section className={styles.sheet} aria-label={C.code}>
             <div className="hint">

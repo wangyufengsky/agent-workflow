@@ -204,7 +204,7 @@ test('两份仓库文档随编辑切换，交付前后均可按路径独立选�
 for (const item of documents) {
   test(`${item.write}在工作台标注、对照并合并仓库文件`, async ({ page, request }) => {
     if (GIT_HEAVY_SPECS_SLOW) test.slow();
-    await patchSettings(request, { 'ui.mode': 'simple', 'ui.theme': 'codex' });
+    await patchSettings(request, { 'ui.theme': 'codex' });
     const project = await createProject(request, null);
     await queueTurn(request, project, { title: `· ${item.survey}` }, [submitResult('已梳理现状')]);
     await queueTurn(request, project, { title: `· ${item.write}` }, [
@@ -268,7 +268,7 @@ for (const item of documents) {
 
 test('代码审查在主区按严重程度筛选，定位到审查时的文件，并完成只读报告', async ({ page, request }) => {
   if (GIT_HEAVY_SPECS_SLOW) test.slow();
-  await patchSettings(request, { 'ui.mode': 'pro', 'ui.theme': 'default' });
+  await patchSettings(request, { 'ui.theme': 'default' });
   const project = await createProject(request, null);
   const file = 'access.ts';
   writeFileSync(join(project.repoPath, file), 'export const updateAllowed = true;\nexport const testCoverage = 0;\n');

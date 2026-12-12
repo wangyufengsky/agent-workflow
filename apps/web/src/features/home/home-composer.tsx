@@ -9,14 +9,12 @@ import {
   FUNCTIONAL_TEST_WORKFLOW_KEY,
   type FunctionalTestScope,
   functionalTestScopeSchema,
-  InitiativeTemplateKind,
   PERF_DIAGNOSE_WORKFLOW_KEY,
   PERF_OPTIMIZE_WORKFLOW_KEY,
   type PerformanceOptimizationInput,
   PermissionMode,
   type ProjectDTO,
   SYSTEM_COMPARE_WORKFLOW_KEY,
-  WorkflowKind,
 } from '@aw/shared';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -36,6 +34,7 @@ import { HOME_COPY as C } from '../../copy/home.ts';
 import { INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
+import { SESSION_COPY } from '../../copy/sessions.ts';
 import { TRANSFER_COPY } from '../../copy/task-transfer.ts';
 import { BROWSER_TEST_COPY, COMPARISON_COPY, HOME_TASK_COPY, PERFORMANCE_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
@@ -47,7 +46,9 @@ import { useContextAttachments } from '../assistant/context-attachments.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { type TransferDraft, transferChangeMessage, useTransferFields } from '../assistant/transfer-fields.tsx';
-import { useAsk } from '../assistant/use-ask.ts';
+import { closeTransfer } from '../assistant/transfer-request.ts';
+import { UsageButton } from '../assistant/usage-line.tsx';
+import { useAsk, useDraftPermission } from '../assistant/use-ask.ts';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
 import { useWorkbench } from '../assistant/workspace-state.ts';
 import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
@@ -119,10 +120,12 @@ export function HomeComposer({
   const templates = useQuery(initiativeTemplatesQuery);
   const model = useConversationModel(conversation, assistantProjectId);
   const continuation = conversation?.continuation;
+  const draftId =
+    initialWorkflowKey || initialRequirement !== undefined || knowledgeDraft || transfer
+      ? undefined
+      : (conversation?.id ?? `new:${assistantProjectId ?? ''}`);
   const [text, setText] = useTextDraft(
-    conversation && !initialWorkflowKey && initialRequirement === undefined
-      ? `assistant:${conversation.id}`
-      : undefined,
+    draftId && `assistant:${draftId}`,
     initialRequirement ?? (continuation?.consumedAt === null ? continuation.draftText : null) ?? '',
   );
   useBrowserShare(text, setText, !transfer);
@@ -132,10 +135,10 @@ export function HomeComposer({
   const [breakdown, setBreakdown] = useState(false);
   const [allowedWorkflows, setAllowedWorkflows] = useState<string[] | undefined>(undefined);
   const ask = useAsk();
-  const [draftMode, setDraftMode] = useState<PermissionMode>(PermissionMode.Ask);
+  const [draftMode, setDraftMode] = useDraftPermission(assistantProjectId);
   const changeMode = useSetConversationPermission();
-  const chatMode = conversation?.permissionMode ?? draftMode;
-  const [skillIds, setSkillIds] = useSkillDraft(conversation?.id);
+  const chatMode = conversation ? (conversation.permissionMode ?? PermissionMode.Ask) : draftMode;
+  const [skillIds, setSkillIds] = useSkillDraft(draftId);
   const abort = useAbortAssistant();
   const input = useRef<HTMLTextAreaElement>(null);
   const focusSeq = useUiStore((s) => s.homeInputFocus);
@@ -150,10 +153,7 @@ export function HomeComposer({
   const prefill = useQueries({ queries: prefillIds.map(attachmentQuery) });
   const prefillAttachments = prefill.flatMap(({ data }) => (data === undefined ? [] : [data]));
   const reserved = useWorkbench(conversation?.id ?? '').refs?.length ?? 0;
-  const files = useAttachmentDraft(
-    reserved + prefillIds.length + (knowledgeDraft === undefined ? 0 : 1),
-    conversation?.id,
-  );
+  const files = useAttachmentDraft(reserved + prefillIds.length + (knowledgeDraft === undefined ? 0 : 1), draftId);
   const context = useContextAttachments(files);
   const [flowsOpen, setFlowsOpen] = useState(false);
   const flowsId = useId();
@@ -305,6 +305,7 @@ export function HomeComposer({
       (browserTesting && (!testApproved || !testScope.success)) ||
       (functionalTesting && (!functionalApproved || !validModuleScope || !functionalScope.success)),
     onStarted: () => {
+      if (transfer) closeTransfer(transfer.conversation.id);
       files.clear();
       setChecklist([]);
       setOptimization(undefined);
@@ -319,8 +320,7 @@ export function HomeComposer({
     projectId,
     templateKey,
     breakdown,
-    // Only pro mode chooses; simple mode keeps the default (34 §5.1).
-    allowedWorkflows: task.pro ? allowedWorkflows : undefined,
+    allowedWorkflows,
     requirement: text,
     attachmentIds: files.ids,
     attachmentsBlocked: files.blocked,
@@ -352,7 +352,7 @@ export function HomeComposer({
     setServiceWrites({});
     onProjectChange(id);
   };
-  const shown = workflows.data?.filter((w) => transfer || task.pro || w.kind === WorkflowKind.Builtin);
+  const shown = workflows.data;
   const template = templates.data?.find((t) => t.key === templateKey);
   // An initiative is started from a template or by the AI's breakdown.
   const initiativeMode = template !== undefined || breakdown;
@@ -436,10 +436,12 @@ export function HomeComposer({
     selectedAssistantId,
     { attachmentIds: files.ids, clearAttachments: files.clear, permissionMode: chatMode },
     model.ref,
+    pickers.pickFile,
   );
+  if (mode === undefined) addItems.push(...slash.items);
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.keyDown(e)) return;
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && (mode === undefined || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       send();
     }
@@ -544,7 +546,7 @@ export function HomeComposer({
             )}
           </div>
         )}
-        {mode === undefined && !docked && conversationProject}
+        {!docked && conversationProject}
         {handoff.fields?.(task.create.reset)}
         {slash.panel}
         <textarea
@@ -737,7 +739,7 @@ export function HomeComposer({
         {workflow !== undefined && (
           <div className={styles.taskTools}>
             {!functionalTesting && <ChecklistField drafts={checklist} onChange={setChecklist} />}
-            {task.pro && project !== undefined && (
+            {project !== undefined && (
               <button
                 type="button"
                 className={styles.optionsToggle}
@@ -754,14 +756,14 @@ export function HomeComposer({
             )}
           </div>
         )}
-        {breakdown && task.pro && (
+        {breakdown && (
           <AllowedWorkflowsField
             workflows={workflows.data ?? []}
             value={allowedWorkflows}
             onChange={setAllowedWorkflows}
           />
         )}
-        {workflow !== undefined && task.pro && project !== undefined && moreOpen && (
+        {workflow !== undefined && project !== undefined && moreOpen && (
           <MoreOptionsFields
             id={moreId}
             project={project}
@@ -782,11 +784,7 @@ export function HomeComposer({
             open={flowsOpen}
             workflows={shown}
             allowInitiatives={knowledgeDraft === undefined && !transfer}
-            templates={
-              knowledgeDraft === undefined && !transfer
-                ? (templates.data?.filter((t) => task.pro || t.kind === InitiativeTemplateKind.Builtin) ?? [])
-                : []
-            }
+            templates={knowledgeDraft === undefined && !transfer ? (templates.data ?? []) : []}
             picked={workflowKey}
             pickedTemplate={templateKey}
             pickedBreakdown={breakdown}
@@ -820,8 +818,8 @@ export function HomeComposer({
         )}
         <div className={styles.boxFoot}>
           <AddMenu items={addItems} onOpen={context.capture} />
+          {docked && conversationProject && <div className={styles.dockedProject}>{conversationProject}</div>}
           {slash.controls}
-          {mode === undefined && model.picker}
 
           {!initiativeMode && (
             <PermissionPicker
@@ -846,7 +844,7 @@ export function HomeComposer({
                 />
                 <span>{INITIATIVES_COPY.confirmItemPlans}</span>
               </label>
-              {task.pro && template !== undefined && (
+              {template !== undefined && (
                 <label className="check">
                   <input
                     type="checkbox"
@@ -879,19 +877,11 @@ export function HomeComposer({
                 </span>
               </button>
               <span className="grow" />
+              {conversation && <UsageButton conversationId={conversation.id} usage={conversation.usage} />}
+              {model.picker}
             </>
           ) : (
             <>
-              {!task.pro && (
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={task.confirmPlan}
-                    onChange={(e) => task.setConfirmPlan(e.target.checked)}
-                  />
-                  <span>{HOME_TASK_COPY.confirmPlan}</span>
-                </label>
-              )}
               {/* Fixed workflows can run on several targets at once (20 §2) and on a schedule (22 §7). */}
               {!transfer && canRunInBatchOrSchedule(workflow) && knowledgeDraft === undefined && (
                 <>
@@ -919,16 +909,14 @@ export function HomeComposer({
                   {task.blocked}
                 </span>
               )}
-              {(task.pro || transfer) && (
-                <Button
-                  size="sm"
-                  pending={task.create.isPending}
-                  disabled={!task.canStart}
-                  onClick={() => task.start(true)}
-                >
-                  {HOME_TASK_COPY.saveDraft}
-                </Button>
-              )}
+              <Button
+                size="sm"
+                pending={task.create.isPending}
+                disabled={!task.canStart}
+                onClick={() => task.start(true)}
+              >
+                {HOME_TASK_COPY.saveDraft}
+              </Button>
             </>
           )}
           {initiativeMode ? (
@@ -995,6 +983,25 @@ export function HomeComposer({
         {pickers.elements}
         {context.elements}
       </form>
+      {!docked && mode === undefined && !transfer && knowledgeDraft === undefined && (
+        <fieldset className={styles.suggestions} aria-label={C.tryAsking}>
+          <button type="button" className={styles.suggestion} onClick={() => slash.start()}>
+            <Icon name="users" size="sm" />
+            {SESSION_COPY.collaborate}
+          </button>
+          {C.suggestions.map((text) => (
+            <button
+              key={text}
+              type="button"
+              className={styles.suggestion}
+              disabled={ask.isPending}
+              onClick={() => ask.ask(text, undefined, undefined, [], assistantProjectId, [], chatMode)}
+            >
+              {text}
+            </button>
+          ))}
+        </fieldset>
+      )}
       {workflows.isError && <ErrorState error={workflows.error} onRetry={() => void workflows.refetch()} />}
     </div>
   );

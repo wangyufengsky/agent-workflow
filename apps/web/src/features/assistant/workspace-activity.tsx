@@ -32,7 +32,7 @@ import { WorkspaceDialog } from './development-workspaces.tsx';
 import { locateMessage, waitingFor } from './reading-position.ts';
 import { transfersQuery } from './task-transfer.queries.ts';
 import s from './workspace-activity.module.css';
-import { openPanel, updateWorkbench } from './workspace-state.ts';
+import { openPanel } from './workspace-state.ts';
 
 export function waitingToWrite(c: AssistantConversationDTO) {
   return !!c.writeOwnerId && c.writeOwnerId !== c.id;
@@ -82,7 +82,7 @@ function WorkspaceLine({
               to={ROUTES.home}
               search={{ conversation: conversation.id }}
               onClick={() => {
-                updateWorkbench(conversation.id, { terminal: true });
+                openPanel(conversation.id, 'terminal');
                 visit();
               }}
             >
@@ -303,8 +303,10 @@ export function WorkspaceOverview({
   project,
   onVisit,
   waiting,
+  menu,
 }: {
   project?: Scope;
+  menu?: React.RefObject<HTMLDivElement | null>;
   onVisit?: () => void;
   waiting?: AssistantConversationDTO;
 }) {
@@ -315,7 +317,19 @@ export function WorkspaceOverview({
   return (
     <>
       {project ? (
-        <IconButton icon="list" label={C.project(project.label)} onClick={show} />
+        menu ? (
+          <button
+            type="button"
+            onClick={() => {
+              menu.current?.hidePopover();
+              show();
+            }}
+          >
+            {C.project(project.label)}
+          </button>
+        ) : (
+          <IconButton icon="list" label={C.project(project.label)} onClick={show} />
+        )
       ) : (
         <Button size="sm" icon="list" onClick={show}>
           {waiting ? C.waiting : C.summary(data.filter((c) => c.busy).length, data.filter((c) => pending(c)).length)}

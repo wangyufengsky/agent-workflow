@@ -62,7 +62,7 @@ test('斜线命令按来源选择，终端不自动发言，确认脚本后才�
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('终端名称').fill('本地检查');
     await dialog.getByRole('button', { name: '保存' }).click();
-    await expect(terminal.getByRole('button', { name: '本地检查' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: '本地检查', exact: true })).toBeVisible();
     await terminal.getByRole('button', { name: '命令', exact: true }).click();
     await dialog.getByLabel('输入或粘贴命令').fill('pwd');
     await dialog.getByRole('button', { name: '交给助手' }).click();
@@ -87,12 +87,15 @@ test('斜线命令按来源选择，终端不自动发言，确认脚本后才�
     expect(await readFile(join(project.repoPath, 'reviewed.txt'), 'utf8')).toBe('verified');
     await input.fill('/terminal');
     await action.click();
-    await expect(terminal.getByRole('button', { name: '本地检查' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: '本地检查', exact: true })).toBeVisible();
     await terminal.getByRole('button', { name: '关闭终端' }).click();
     await dialog.getByRole('button', { name: '确认关闭' }).click();
     await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: '本地检查', exact: true })).toHaveCount(0);
+    await input.fill('/terminal');
+    await action.click();
     await expect(terminal.getByText(/在当前工作区打开交互终端/)).toBeVisible();
-    await expect(terminal.getByRole('button', { name: '本地检查' })).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: '本地检查', exact: true })).toHaveCount(0);
     const body = '路径 /usr/local/bin 和代码\n```\n/terminal';
     await input.fill(body);
     await expect(input).toHaveValue(body);

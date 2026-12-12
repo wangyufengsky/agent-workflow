@@ -6,7 +6,6 @@ import {
   unlockCredentialsRequestSchema,
 } from '../contracts/api/system.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 // The master password protects credentials where the OS has no key store (D167). The assistant never handles it.
@@ -21,7 +20,6 @@ export const setupMasterPasswordOp = defineOperationContract({
   http: { method: 'POST', path: '/credentials/master-password' },
   expose: { palette: false, assistant: false },
   credentialFields: ['password'],
-  mode: UiMode.Simple,
 });
 
 export const unlockCredentialsOp = defineOperationContract({
@@ -34,7 +32,6 @@ export const unlockCredentialsOp = defineOperationContract({
   http: { method: 'POST', path: '/credentials/master-password/unlock' },
   expose: { palette: false, assistant: false },
   credentialFields: ['password'],
-  mode: UiMode.Simple,
 });
 
 export const changeMasterPasswordOp = defineOperationContract({
@@ -47,7 +44,6 @@ export const changeMasterPasswordOp = defineOperationContract({
   http: { method: 'PUT', path: '/credentials/master-password' },
   expose: { palette: false, assistant: false },
   credentialFields: ['currentPassword', 'newPassword'],
-  mode: UiMode.Simple,
 });
 
 export const resetMasterPasswordOp = defineOperationContract({
@@ -60,5 +56,4 @@ export const resetMasterPasswordOp = defineOperationContract({
   http: { method: 'DELETE', path: '/credentials/master-password' },
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Simple,
 });

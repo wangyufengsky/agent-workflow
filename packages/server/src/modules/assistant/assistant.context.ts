@@ -7,7 +7,6 @@ import {
   ErrorCode,
   type GetCurrentTimeOutput,
   type TaskDetailDTO,
-  UiMode,
 } from '@aw/shared';
 import type { BatchesService } from '../batches/index.ts';
 import type { DecksService } from '../decks/index.ts';
@@ -120,7 +119,7 @@ export type ContextDeps = {
   gitReviews: GitReviewsService;
 };
 
-/** What the model is told with every message (15 §2): time, interface mode, and the page the user is on. */
+/** What the model is told with every message (15 §2): time, the page the user is on. */
 export function createContextRenderer(deps: ContextDeps) {
   const { prompts, tasks, projects, workflows, knowledge, decks, batches, schedules, initiatives, gitReviews } = deps;
   /** The ids of the page come from the renderer: a missing entity is a NOT_FOUND like any other input. */
@@ -247,7 +246,6 @@ export function createContextRenderer(deps: ContextDeps) {
   return {
     render(input: {
       time: GetCurrentTimeOutput;
-      uiMode: UiMode;
       page: AssistantPageRef | undefined;
       projectId: string | null;
       filesDir: string;
@@ -259,11 +257,6 @@ export function createContextRenderer(deps: ContextDeps) {
         weekday: time.weekday,
         timeZone: time.timeZone,
         utcOffset: time.utcOffset,
-        uiMode: input.uiMode,
-        modeNote:
-          input.uiMode === UiMode.Simple
-            ? 'Pro-mode functions are not available; the user can switch to pro mode in the settings.'
-            : 'All functions are available.',
         page: describeContextPage(input.page, input.source),
         sessionProject: describeSessionProject(input.projectId),
         filesDir: input.filesDir,

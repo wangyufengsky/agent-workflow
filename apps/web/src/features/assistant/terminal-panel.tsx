@@ -13,7 +13,6 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Terminal } from '@xterm/xterm';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { create } from 'zustand';
 import { ApiError, apiToken, callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
@@ -21,36 +20,43 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { toast } from '../../components/toast.tsx';
 import { TERMINAL_COPY as C } from '../../copy/terminal.ts';
 import s from './terminal.module.css';
+import { closeTab, currentTab, openWorkspaceTab, tabKey, useWorkbench } from './workspace-state.ts';
 import '@xterm/xterm/css/xterm.css';
 
 type Props = {
   conversation: AssistantConversationDTO;
+  list: ReturnType<typeof useTerminals>;
   onClose: () => void;
   onAttach: (file: File) => void;
   onSendText: (text: string) => void;
 };
-const useActive = create<Record<string, string>>(() => ({}));
 const key = (id: string) => ['assistant', id, 'terminals'];
+export function useTerminals(id: string, activeId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: [...key(id), activeId],
+    enabled,
+    queryFn: async () => (await callOperation(listAssistantTerminalsOp, { id, activeId })).items,
+  });
+}
 
 export function TerminalPanel(props: Props) {
-  const id = props.conversation.id;
+  const {
+    list,
+    conversation: { id },
+  } = props;
   const client = useQueryClient();
   const [version, reload] = useState(0);
-  const current = useActive((state) => state[id]);
-  const select = (terminalId: string) => {
-    useActive.setState({ [id]: terminalId });
-    return client.invalidateQueries({ queryKey: key(id) });
-  };
-  const list = useQuery({
-    queryKey: key(id),
-    queryFn: async () =>
-      (await callOperation(listAssistantTerminalsOp, { id, activeId: useActive.getState()[id] })).items,
-  });
+  const view = useWorkbench(id);
+  const current = currentTab(view);
+  const select = (terminalId: string) => openWorkspaceTab(id, { kind: 'terminal', id: terminalId });
   const start = useMutation({
     mutationFn: () => callOperation(createAssistantTerminalOp, { id }),
-    onSuccess: (t) => select(t.id),
+    onSuccess: async (t) => {
+      select(t.id);
+      await client.invalidateQueries({ queryKey: key(id) });
+    },
   });
-  const active = list.data?.find((t) => t.id === current) ?? list.data?.at(-1);
+  const active = current?.kind === 'terminal' ? list.data?.find((t) => t.id === current.id) : undefined;
   const add = (
     <Button size="sm" pending={start.isPending} onClick={() => start.mutate()}>
       {C.new}
@@ -60,20 +66,15 @@ export function TerminalPanel(props: Props) {
     <section className={s.panel} aria-label={C.title}>
       <div className={s.row}>
         <strong>{C.title}</strong>
-        <div className={s.tabs}>
-          {list.data?.map((t) => (
-            <button
-              type="button"
-              className={s.tab}
-              key={t.id}
-              title={t.title}
-              aria-pressed={t.id === active?.id}
-              onClick={() => select(t.id)}
-            >
-              {t.title}
-            </button>
-          ))}
-        </div>
+        <span className="grow" />
+        {active &&
+          list.data
+            ?.filter((t) => !view.tabs.some((tab) => tab.kind === 'terminal' && tab.id === t.id))
+            .map((t) => (
+              <Button key={t.id} size="sm" onClick={() => select(t.id)}>
+                {t.title}
+              </Button>
+            ))}
         {active && add}
         <Button variant="ghost" size="sm" onClick={props.onClose}>
           {C.collapse}
@@ -84,14 +85,19 @@ export function TerminalPanel(props: Props) {
       )}
       {active ? (
         <TerminalView retry={() => reload(version + 1)} key={active.id + version} {...props} terminal={active} />
-      ) : (
-        list.data && (
-          <div className={s.empty}>
-            <small>{C.empty}</small>
-            {add}
-          </div>
-        )
-      )}
+      ) : list.data ? (
+        <div className={s.empty}>
+          <small>{current?.kind === 'terminal' && current.id ? C.unavailable : C.empty}</small>
+          {list.data.map((t) => (
+            <Button key={t.id} onClick={() => select(t.id)}>
+              {t.title}
+            </Button>
+          ))}
+          {add}
+        </div>
+      ) : list.isPending ? (
+        <span role="status">{C.loading}</span>
+      ) : null}
     </section>
   );
 }
@@ -107,7 +113,8 @@ function TerminalView({
   const client = useQueryClient();
   const container = useRef<HTMLDivElement>(null);
   const screen = useRef<Terminal | null>(null);
-  const [font, setFont] = useState(13);
+  const selectedTab = currentTab(useWorkbench(id));
+  const font = selectedTab?.kind === 'terminal' ? (selectedTab.font ?? 13) : 13;
   const [selected, changeSelection] = useState(false);
   const [reportedDirectory, report] = useState<string>();
   const submission = useRef<'idle' | 'submitted' | 'line'>('idle');
@@ -135,6 +142,7 @@ function TerminalView({
       if (modal === 'snippet') onAttach(new File([value], C.snippet, { type: 'text/plain' }));
     },
     onSuccess: async () => {
+      if (modal === 'close') closeTab(id, tabKey({ kind: 'terminal', id: terminalId }));
       await client.invalidateQueries({ queryKey: key(id) });
       show(undefined);
       setValue('');
@@ -246,7 +254,7 @@ function TerminalView({
   }, [id, terminalId, send, t.running, client]);
   function zoom(delta: number) {
     const next = font + delta;
-    setFont(next);
+    openWorkspaceTab(id, { kind: 'terminal', id: terminalId, font: next });
     currentFont.current = next;
     if (screen.current) {
       screen.current.options.fontSize = next;

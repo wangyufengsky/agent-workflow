@@ -132,7 +132,7 @@ export const CheckUnrunnableReason = {
 export type CheckUnrunnableReason = (typeof CheckUnrunnableReason)[keyof typeof CheckUnrunnableReason];
 export const checkUnrunnableReasonSchema = z.enum(CheckUnrunnableReason);
 
-/** What the simple-mode UI shows for a task; derived by `resolveTaskDisplayGroup`. */
+/** What the task summary shows for a task; derived by `resolveTaskDisplayGroup`. */
 export const TaskDisplayGroup = {
   Preparing: 'preparing',
   PlanReview: 'plan_review',

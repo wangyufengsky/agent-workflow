@@ -297,7 +297,7 @@ describe('数据库工具（12 §6.9–6.11）', () => {
 
     const assistant = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
     try {
-      await t.call(updateSettingsOp, { 'ui.mode': 'pro', 'scheduler.maxConcurrentAttempts': 2 });
+      await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 2 });
       const { body: conversation } = await t.call(createConversationOp, { projectId });
       const idle = waitForEvent(
         t.app.events,

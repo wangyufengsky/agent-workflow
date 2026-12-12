@@ -1,4 +1,4 @@
-import { TeamOtherKind, type TeamSummaryDTO, UiMode } from '@aw/shared';
+import { TeamOtherKind, type TeamSummaryDTO } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Navigate, useNavigate } from '@tanstack/react-router';
 import { type RefObject, useEffect, useRef, useState } from 'react';
@@ -12,7 +12,6 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { TEAM_COPY as C, formatBucket, formatCount, formatRate } from '../../copy/team.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { projectQuery, projectsQuery } from '../projects/projects.queries.ts';
-import { useSettings } from '../settings/settings.queries.ts';
 import { ANALYSIS_HASH, AnalyseAllButton, TeamAnalyses } from './member-analysis.tsx';
 import styles from './team.module.css';
 import { teamSummaryQuery } from './team.queries.ts';
@@ -65,7 +64,6 @@ export function TeamPage() {
   const project = useQuery(projectQuery(projectId));
   const query = teamQueryOf(projectId, search);
   const summary = useQuery(teamSummaryQuery(query));
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const analyses = useRef<HTMLElement>(null);
   useEffect(() => setTeamProject(projectId), [setTeamProject, projectId]);
@@ -97,11 +95,9 @@ export function TeamPage() {
             onStarted={() => analyses.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
           />
         )}
-        {pro && (
-          <Button variant="secondary" icon="settings" onClick={() => setSettingsOpen(true)}>
-            {C.settingsTitle}
-          </Button>
-        )}
+        <Button variant="secondary" icon="settings" onClick={() => setSettingsOpen(true)}>
+          {C.settingsTitle}
+        </Button>
       </div>
       <TeamToolbar
         project={project.data}
@@ -122,7 +118,7 @@ export function TeamPage() {
           }
         />
       )}
-      {pro && <TeamSettingsDrawer projectId={projectId} open={settingsOpen} onOpenChange={setSettingsOpen} />}
+      <TeamSettingsDrawer projectId={projectId} open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );
 }

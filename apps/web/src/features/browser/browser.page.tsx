@@ -1,14 +1,13 @@
 import {
   bookmarkPersonalPageOp,
   closeUserTabOp,
-  listPersonalBrowserOp,
   navigatePersonalTabOp,
   openPersonalTabOp,
   type PersonalTab,
   readWebsiteRequestSchema,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
@@ -16,9 +15,13 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { ExternalLink } from '../../components/external-link.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { PERSONAL_BROWSER_COPY as C, PREVIEW_PANE_COPY as P } from '../../copy/browser.ts';
+import { EVIDENCE_COPY } from '../../copy/browser-evidence.ts';
+import { TABS_COPY } from '../../copy/workspace-tabs.ts';
+import { closeTab, openWorkspaceTab, tabKey } from '../assistant/workspace-state.ts';
 import { usePlacedTab } from '../preview/use-placed-tab.ts';
 import styles from './browser.module.css';
 import { BrowserLibrary, type Library } from './browser-library.tsx';
+import { personalTabsQuery } from './personal-access.tsx';
 import { PersonalTools } from './personal-evidence.tsx';
 import { SharePage } from './share-page.tsx';
 
@@ -26,7 +29,7 @@ const useBrowser = create<{ selected: string | null; requested: string | null }>
   selected: null,
   requested: null,
 }));
-const select = (selected: string) => useBrowser.setState({ selected });
+
 export const openBrowserUrl = (requested: string) => useBrowser.setState({ requested });
 
 const titleOf = (tab: PersonalTab) => tab.title || tab.url || C.tab;
@@ -34,14 +37,23 @@ const ZOOM = [0.25, 0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
 type Props = {
   split: boolean;
+  workspace?: { id: string; tabId?: string | undefined } | undefined;
   onToggleSplit: () => void;
   onShare: (text: string) => void;
 };
 
-export function BrowserPage({ split, onToggleSplit, onShare }: Props) {
+export function BrowserPage({ split, onToggleSplit, onShare, workspace }: Props) {
   const browser = window.aw?.browser;
   const qc = useQueryClient();
-  const selected = useBrowser((s) => s.selected);
+  const standalone = useBrowser((s) => s.selected);
+  const id = workspace?.id;
+  const select = useCallback(
+    (selected: string) => {
+      if (id) openWorkspaceTab(id, { kind: 'browser', id: selected });
+      else useBrowser.setState({ selected });
+    },
+    [id],
+  );
   const requested = useBrowser((s) => s.requested);
   const area = useRef<HTMLDivElement>(null);
   const address = useRef<HTMLInputElement>(null);
@@ -49,16 +61,21 @@ export function BrowserPage({ split, onToggleSplit, onShare }: Props) {
   const [share, setShare] = useState(false);
   const [invalid, setInvalid] = useState(false);
 
-  const state = useQuery({
-    queryKey: ['personal-browser', 'tabs'],
-    queryFn: () => callOperation(listPersonalBrowserOp, {}),
-  });
+  const state = useQuery(personalTabsQuery);
   const tabs = state.data?.tabs ?? [];
-  const current = tabs.find((tab) => tab.tabId === selected) ?? tabs.at(-1);
+  const current = workspace?.tabId
+    ? tabs.find((t) => t.tabId === workspace.tabId)
+    : (tabs.find((t) => t.tabId === standalone) ?? tabs.at(-1));
+  const currentId = current?.tabId;
+  // 首次从工作台打开时复用已有的个人页签；之后由会话自己的原生 ID 决定显示哪一个。
+  useEffect(() => {
+    if (id && !workspace?.tabId && currentId && !requested) select(currentId);
+  }, [id, workspace?.tabId, currentId, requested, select]);
+  const grant = state.data?.access;
   const visible = current !== undefined && current.url !== '' && !current.detached;
   usePlacedTab(visible ? current.tabId : null, area, split);
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ['personal-browser', 'tabs'] });
+  const refresh = () => qc.invalidateQueries({ queryKey: personalTabsQuery.queryKey });
   const {
     mutate: visit,
     error: visitError,
@@ -68,8 +85,8 @@ export function BrowserPage({ split, onToggleSplit, onShare }: Props) {
       let id = tabId;
       if (id === undefined) {
         id = (await callOperation(openPersonalTabOp, {})).tabId;
-        select(id);
         await refresh();
+        select(id);
         if (url === undefined) address.current?.focus();
       }
       if (url !== undefined) await callOperation(navigatePersonalTabOp, { tabId: id, url });
@@ -86,7 +103,10 @@ export function BrowserPage({ split, onToggleSplit, onShare }: Props) {
 
   const remove = useMutation({
     mutationFn: (tabId: string) => callOperation(closeUserTabOp, { tabId }),
-    onSuccess: refresh,
+    onSuccess: async (_, tabId) => {
+      await refresh();
+      if (id) closeTab(id, tabKey({ kind: 'browser', id: tabId }));
+    },
   });
   const bookmark = useMutation({
     mutationFn: (tabId: string) => callOperation(bookmarkPersonalPageOp, { action: { kind: 'add', tabId } }),
@@ -112,7 +132,11 @@ export function BrowserPage({ split, onToggleSplit, onShare }: Props) {
             >
               {tab.loading && <span className="spin" />} {titleOf(tab)}
             </button>
-            <IconButton icon="x" label={C.closeTab(titleOf(tab))} onClick={() => remove.mutate(tab.tabId)} />
+            <IconButton
+              icon="x"
+              label={workspace ? TABS_COPY.closePage + '「' + titleOf(tab) + '」' : C.closeTab(titleOf(tab))}
+              onClick={() => remove.mutate(tab.tabId)}
+            />
           </div>
         ))}
         <IconButton icon="plus" label={C.newTab} onClick={() => visit({})} />
@@ -171,9 +195,11 @@ export function BrowserPage({ split, onToggleSplit, onShare }: Props) {
         )}
       </div>
       <div className={styles.controls}>
-        <Button size="sm" icon={split ? 'expand' : 'split'} onClick={onToggleSplit}>
-          {split ? C.full : C.split}
-        </Button>
+        {!workspace && (
+          <Button size="sm" icon={split ? 'expand' : 'split'} onClick={onToggleSplit}>
+            {split ? C.full : C.split}
+          </Button>
+        )}
         {current !== undefined && current.url !== '' && (
           <>
             {browser !== undefined && (
@@ -216,6 +242,12 @@ export function BrowserPage({ split, onToggleSplit, onShare }: Props) {
           </>
         )}
       </div>
+      {workspace?.tabId && state.isSuccess && !current && <p role="status">{TABS_COPY.closedPage}</p>}
+      {grant && (!id || id === grant.conversationId) && current?.tabId === grant.tabId && grant.mode !== 'read' && (
+        <strong role="status">
+          {TABS_COPY.live} · {EVIDENCE_COPY.modes[grant.mode]}
+        </strong>
+      )}
       {invalid && <p role="alert">{C.invalid}</p>}
       {current?.error && <p role="alert">{C.failed(current.error)}</p>}
       {error !== null && <ErrorState error={error} />}

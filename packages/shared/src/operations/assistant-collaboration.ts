@@ -7,10 +7,9 @@ import {
   workspaceToolsSchema,
 } from '../contracts/api/assistant-collaboration.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-const common = { expose: { palette: false, assistant: false }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 const path = '/assistant/conversations/:id/delegations';
 const tools = '/assistant/conversations/:id/workspace-tools';
 const ref = delegationInputSchema.pick({ id: true });

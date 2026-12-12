@@ -1,160 +1,331 @@
+import { Platform } from '@aw/shared';
+import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
-import { useEffect } from 'react';
-import { CommandPalette } from '../../components/command-palette.tsx';
+import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { CommandPalette, type PaletteItem } from '../../components/command-palette.tsx';
+import { Drawer } from '../../components/drawer.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { ASSISTANT_COPY } from '../../copy/assistant.ts';
-import { NAV_COPY } from '../../copy/nav.ts';
+import { NAV_COPY as C } from '../../copy/nav.ts';
+import { PALETTE_COPY } from '../../copy/palette.ts';
+import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { AssistantPanel } from '../../features/assistant/assistant-panel.tsx';
 import { useAssistantRequests } from '../../features/assistant/assistant-requests.ts';
 import { useAssistantHandoff } from '../../features/assistant/handoff.ts';
+import { usePane, usePanelOpen, useWide } from '../../features/assistant/pane.tsx';
 import { PreviewBinding } from '../../features/assistant/preview-binding.tsx';
 import { useSessionRail } from '../../features/assistant/session-rail.tsx';
+import { openPanel, useWorkspaceOpen } from '../../features/assistant/workspace-state.ts';
 import { PersonalBrowserGuard } from '../../features/browser/personal-access.tsx';
-import { DEFAULT_START_WORKFLOW } from '../../features/home/workflow-icon.ts';
 import { WebsitePrompts } from '../../features/preview/website-prompt.tsx';
-import { useSettings } from '../../features/settings/settings.queries.ts';
+import { tasksQuery } from '../../features/tasks/tasks.queries.ts';
 import { useUiStore } from '../../state/ui.store.ts';
-import { NAV_ITEMS, navItemsFor } from '../navigation.ts';
+import { NAV_ITEMS } from '../navigation.ts';
+import { MOD_KEY, UI_PLATFORM } from '../platform.ts';
 import { ROUTES } from '../routes.ts';
 import { CredentialsBanner } from './credentials-banner.tsx';
-import { InboxButton } from './inbox-button.tsx';
+import { InboxPanel, useInboxCount } from './inbox-button.tsx';
 import { NavLink } from './nav-link.tsx';
 import { RuntimeChip } from './runtime-chip.tsx';
+import { SidebarContext, SidebarToggle } from './sidebar-toggle.tsx';
+import { START_TASK, TaskPanel } from './task-panel.tsx';
 import { usePaletteItems } from './use-palette-items.ts';
 
-/** The assistant button and ⌘J: the panel, or on the home page its own input, which holds the conversation (D112). */
 function toggleAssistant(onHome: boolean) {
   if (onHome) useUiStore.getState().focusHomeInput();
   else useUiStore.setState((s) => ({ assistantOpen: !s.assistantOpen }));
 }
 
-/** 「开始任务」: the home input in that mode with the default workflow (28 §2.2). */
-const START_TASK = { to: ROUTES.home, search: { workflow: DEFAULT_START_WORKFLOW } } as const;
-
-/** Global shortcuts (14 §2): ⌘K palette, ⌘J assistant, ⌘N start a task, ⌘, settings. */
-function useShortcuts() {
+type Tool = 'inbox' | 'tasks' | 'browser' | 'terminal';
+export function AppShell() {
   const navigate = useNavigate();
   const router = useRouter();
-  const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
+  const { pathname, search } = useRouterState({ select: (s) => s.location });
+  const home = pathname === ROUTES.home;
+  const prefs = pathname === ROUTES.settings || pathname === ROUTES.runtime || pathname === ROUTES.environment;
+  const title =
+    [...NAV_ITEMS]
+      .sort((a, b) => b.route.length - a.route.length)
+      .find((i) => pathname === i.route || pathname.startsWith(`${i.route}/`))?.label ?? C.brand;
+  const lastHome = useRef<typeof search>(undefined);
   useEffect(() => {
-    const unsubscribe = window.aw?.browser.onShortcut((key) => {
-      if (key === 'k') setPaletteOpen(true);
-      else toggleAssistant(router.state.location.pathname === ROUTES.home);
-    });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
-      const actions: Record<string, () => void> = {
-        k: () => setPaletteOpen(true),
-        j: () => toggleAssistant(router.state.location.pathname === ROUTES.home),
-        n: () => {
-          void navigate(START_TASK);
-          useUiStore.getState().focusHomeInput();
-        },
-        ',': () => void navigate({ to: ROUTES.settings }),
-      };
-      const action = actions[e.key.toLowerCase()];
-      if (action === undefined) return;
-      e.preventDefault();
-      action();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      unsubscribe?.();
-    };
-  }, [navigate, router, setPaletteOpen]);
-}
-
-/** Shell pages reached from the top bar rather than the sidebar. */
-const PAGES_OUTSIDE_NAV = [{ route: ROUTES.inbox, label: NAV_COPY.inbox }];
-
-function useCurrentTitle(): string {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const item = [...NAV_ITEMS, ...PAGES_OUTSIDE_NAV]
-    .sort((a, b) => b.route.length - a.route.length)
-    .find((i) => (i.route === ROUTES.home ? pathname === '/' : pathname.startsWith(i.route)));
-  return item?.label ?? NAV_COPY.brand;
-}
-
-export function AppShell() {
-  const mode = useSettings()['ui.mode'];
-  const items = navItemsFor(mode);
+    if (home) lastHome.current = search;
+  }, [home, search]);
+  const active = useUiStore((s) => s.activeConversationId);
+  const id = home ? search.conversation : (active ?? undefined);
+  const dockAssistant = useUiStore((s) => s.activePreview !== null) || pathname === ROUTES.browser;
+  const assistantOpen = useUiStore((s) => s.assistantOpen) && !home;
   const paletteOpen = useUiStore((s) => s.paletteOpen);
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
-  const paletteItems = usePaletteItems();
-  const title = useCurrentTitle();
-  const onHome = useRouterState({ select: (s) => s.location.pathname === ROUTES.home });
-  const sessions = useSessionRail();
-  const assistantOpen = useUiStore((s) => s.assistantOpen) && !onHome;
-  const onBrowser = useRouterState({ select: (s) => s.location.pathname === ROUTES.browser });
-  const dockAssistant = useUiStore((s) => s.activePreview !== null) || onBrowser;
-  useShortcuts();
+  const split = useWorkspaceOpen(home ? id : undefined);
+  const wide = useWide(split ? 1360 : 1180);
+  const [expanded, setExpanded] = usePanelOpen('aw.sessions.open', true);
+  const [drawer, setDrawer] = useState(false);
+  const [more, setMore] = useState(false);
+  const [panel, setPanel] = useState<'tasks' | 'inbox'>();
+  const open = wide ? expanded : drawer;
+  useEffect(() => {
+    if (wide) setDrawer(false);
+  }, [wide]);
+  useEffect(() => router.subscribe('onResolved', () => setPanel(undefined)), [router]);
+  const pane = usePane('sessions', Math.round(Math.max(264, Math.min(305, window.innerWidth / 5))), 192, 380);
+  const visit = () => {
+    setDrawer(false);
+    setMore(false);
+  };
+  const toggle = () => (wide ? setExpanded(!expanded) : setDrawer(!drawer));
+  const sessions = useSessionRail(visit);
+  const count = useInboxCount();
+  const activeTasks = useQuery({ ...tasksQuery(), select: (page) => page.activeCount }).data;
+  const items = usePaletteItems();
   useAssistantRequests();
   useAssistantHandoff();
 
-  return (
-    <div className="app" data-assistant-docked={(assistantOpen && dockAssistant) || undefined}>
-      <nav className="nav" aria-label={NAV_COPY.brand}>
-        <div className="brand">
-          <span className="brand-mark">
-            <Icon name="logo" />
-          </span>
-          <span className="brand-text">
-            <span className="brand-name">{NAV_COPY.brand}</span>
-            <span className="brand-sub">{NAV_COPY.brandSub}</span>
-          </span>
-        </div>
-        <Link {...START_TASK} className="nav-cta" onClick={() => useUiStore.getState().focusHomeInput()}>
-          <Icon name="plus" />
-          {NAV_COPY.startTask}
-        </Link>
-        {items
-          .filter((i) => i.group === undefined && i.position === undefined)
-          .map((i) => (
-            <NavLink key={i.id} item={i} />
-          ))}
-        {items.some((i) => i.group === 'pro') && <div className="nav-cap">{NAV_COPY.proGroup}</div>}
-        {items
-          .filter((i) => i.group === 'pro')
-          .map((i) => (
-            <NavLink key={i.id} item={i} />
-          ))}
-        <div className="nav-foot col">
-          {items
-            .filter((i) => i.position === 'bottom')
-            .map((i) => (
-              <NavLink key={i.id} item={i} />
-            ))}
-          <RuntimeChip />
-        </div>
-      </nav>
-      <div className="main">
-        <header className="header">
-          {onHome && sessions.toggle}
-          <h1>{title}</h1>
-          <span className="spacer" />
-          <InboxButton />
-          <IconButton
-            icon="sparkle"
-            label={assistantOpen ? ASSISTANT_COPY.close : ASSISTANT_COPY.open}
-            aria-pressed={assistantOpen}
-            onClick={() => toggleAssistant(onHome)}
-          />
-        </header>
-        <CredentialsBanner />
-        <PersonalBrowserGuard />
-        <div className="work-area">
-          {onHome && sessions.rail}
-          <main className="content">
-            <PreviewBinding />
-            <Outlet />
-          </main>
-        </div>
+  function tool(kind: Tool) {
+    visit();
+    if (!home && (kind === 'tasks' || kind === 'inbox')) setPanel(kind);
+    else if (id) {
+      openPanel(id, kind);
+      if (!home) void navigate({ to: ROUTES.home, search: { conversation: id } });
+    } else if (kind === 'browser') void navigate({ to: ROUTES.browser });
+    else if (kind === 'terminal') sessions.develop();
+    else setPanel(kind);
+  }
+  function backToChat() {
+    void navigate({ to: ROUTES.home, search: lastHome.current ?? (active ? { conversation: active } : {}) });
+  }
+  function searchApp() {
+    visit();
+    setPaletteOpen(true);
+  }
+  const actions: PaletteItem[] = [
+    {
+      id: 'newConversation',
+      group: PALETTE_COPY.groupActions,
+      label: C.newConversation,
+      run: sessions.newConversation,
+    },
+    { id: 'sidebar', group: PALETTE_COPY.groupActions, label: open ? C.closeSidebar : C.openSidebar, run: toggle },
+    { id: 'terminal', group: PALETTE_COPY.groupActions, label: C.terminal, run: () => tool('terminal') },
+    { id: 'archive', group: PALETTE_COPY.groupActions, label: C.archive, run: sessions.archive },
+  ];
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.shiftKey) return;
+      if (e.target instanceof Element && e.target.closest('.xterm,.monaco-editor,.cm-editor,[contenteditable="true"]'))
+        return;
+      if (
+        e.key === 'Escape' &&
+        prefs &&
+        !assistantOpen &&
+        !document.querySelector('[role="dialog"],[role="alertdialog"],:popover-open')
+      ) {
+        if (
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLTextAreaElement ||
+          e.target instanceof HTMLSelectElement
+        )
+          e.target.blur();
+        else backToChat();
+        return;
+      }
+      if (e.ctrlKey === e.metaKey || !(UI_PLATFORM === Platform.Darwin ? e.metaKey : e.ctrlKey)) return;
+      switch (e.key.toLowerCase()) {
+        case 'k':
+          searchApp();
+          break;
+        case 'b':
+          toggle();
+          break;
+        case 'j':
+          toggleAssistant(home);
+          break;
+        case 'n':
+          if (home) sessions.newConversation();
+          else void navigate(START_TASK);
+          break;
+        case 'u':
+          if (!home && !assistantOpen) return;
+          window.dispatchEvent(new CustomEvent('aw:attach'));
+          break;
+        case ',':
+          void navigate({ to: ROUTES.settings });
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    const unsubscribe = window.aw?.browser.onShortcut((key) => (key === 'k' ? searchApp() : toggleAssistant(home)));
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('aw:show-sessions', searchApp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('aw:show-sessions', searchApp);
+      unsubscribe?.();
+    };
+  });
+
+  const nav = (
+    <nav className="nav" aria-label={C.brand}>
+      <div className="row nav-history">
+        <span className="grow" />
+        <IconButton
+          icon="chevLeft"
+          label={C.previous}
+          onClick={() => {
+            visit();
+            router.history.back();
+          }}
+        />
+        <IconButton
+          icon="chevRight"
+          label={C.next}
+          onClick={() => {
+            visit();
+            router.history.forward();
+          }}
+        />
+        <IconButton icon="list" label={C.closeSidebar} onClick={toggle} />
       </div>
-      <AssistantPanel docked={dockAssistant} />
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={paletteItems} />
-      <WebsitePrompts />
-    </div>
+      <div className="brand">
+        <Link to={ROUTES.home} aria-label={C.home} className="row grow" onClick={visit}>
+          <Icon name="logo" />
+          <span className="brand-name ellipsis">{C.brand}</span>
+        </Link>
+        {sessions.sort}
+        <IconButton icon="search" label={C.search} onClick={searchApp} />
+      </div>
+      <button type="button" className="nav-item" aria-label={C.newConversation} onClick={sessions.newConversation}>
+        <Icon name="edit" />
+        {C.newConversation}
+        {home && <kbd className="hint">{MOD_KEY}N</kbd>}
+      </button>
+      <button type="button" className="nav-item" onClick={() => tool('tasks')}>
+        <Icon name="list" />
+        {C.tasks}
+        {activeTasks !== undefined && activeTasks > 0 && <span className="count">{activeTasks}</span>}
+      </button>
+      <div className="nav-scroll">
+        <button type="button" className="nav-item" onClick={() => tool('inbox')}>
+          <Icon name="inbox" />
+          {C.inbox}
+          {count > 0 && (
+            <span className="count" data-testid="nav-inbox-count">
+              {count}
+            </span>
+          )}
+        </button>
+        <button type="button" className="nav-item" onClick={() => tool('browser')}>
+          <Icon name="browser" />
+          {WORKBENCH_COPY.browser}
+        </button>
+        <button type="button" className="nav-item" aria-expanded={more} onClick={() => setMore(!more)}>
+          <Icon name="more" />
+          {C.more}
+        </button>
+        {more && (
+          <div className="nav-more">
+            {NAV_ITEMS.filter((i) => i.more).map((i) => (
+              <NavLink key={i.id} item={i} onVisit={visit} />
+            ))}
+            <button type="button" className="nav-item" onClick={() => tool('terminal')}>
+              <Icon name="terminal" />
+              {C.terminal}
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              onClick={() => {
+                visit();
+                sessions.archive();
+              }}
+            >
+              <Icon name="archive" />
+              {C.archive}
+            </button>
+          </div>
+        )}
+        {sessions.rail}
+      </div>
+      <div className="nav-foot row">
+        <RuntimeChip />
+        <Link to={ROUTES.settings} className="icon-btn" aria-label={C.settings} title={C.settings} onClick={visit}>
+          <Icon name="settings" />
+        </Link>
+      </div>
+      {wide && pane.handle}
+    </nav>
+  );
+  const style: CSSProperties & { '--sidebar-width': string } = {
+    '--sidebar-width': wide && expanded ? `${pane.width}px` : '0px',
+  };
+  return (
+    <SidebarContext.Provider value={open ? null : toggle}>
+      <div className="app" style={style} data-assistant-docked={(assistantOpen && dockAssistant) || undefined}>
+        {wide ? (
+          expanded && nav
+        ) : (
+          <Dialog.Root open={drawer} onOpenChange={setDrawer}>
+            <Dialog.Portal>
+              <Dialog.Overlay className="scrim" />
+              <Dialog.Content className="nav-overlay" aria-describedby={undefined}>
+                <Dialog.Title className="sr">{C.brand}</Dialog.Title>
+                {nav}
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>
+        )}
+        <div className="main">
+          {!home && (
+            <header className="header">
+              <SidebarToggle />
+              {prefs ? (
+                <button type="button" className="btn ghost" onClick={backToChat}>
+                  <Icon name="chevLeft" />
+                  {C.returnToChat}
+                </button>
+              ) : (
+                <h1>{title}</h1>
+              )}
+              <span className="spacer" />
+              <IconButton
+                icon="sparkle"
+                label={assistantOpen ? ASSISTANT_COPY.close : ASSISTANT_COPY.open}
+                aria-pressed={assistantOpen}
+                onClick={() => toggleAssistant(false)}
+              />
+            </header>
+          )}
+          <CredentialsBanner />
+          <PersonalBrowserGuard />
+          <div className="work-area">
+            <main className="content">
+              <PreviewBinding />
+              <Outlet />
+            </main>
+          </div>
+        </div>
+        <AssistantPanel docked={dockAssistant} />
+        {sessions.dialogs}
+        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={[...items, ...actions]} />
+        <Drawer
+          open={panel !== undefined}
+          onOpenChange={(open) => {
+            if (!open) setPanel(undefined);
+          }}
+          title={panel === 'tasks' ? C.tasks : C.inbox}
+        >
+          {panel === 'tasks' ? (
+            <TaskPanel conversationId="" />
+          ) : (
+            <InboxPanel conversationId="" onHandoff={() => setPanel(undefined)} />
+          )}
+        </Drawer>
+        <WebsitePrompts />
+      </div>
+    </SidebarContext.Provider>
   );
 }

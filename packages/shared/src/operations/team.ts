@@ -15,11 +15,10 @@ import {
 } from '../contracts/api/team.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 // The team page (33): read-only figures from the project's Git history, in both modes (D128).
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 
 const RANGE =
   'ref is a local or remote branch (the project default branch when left out); period is last_30_days, ' +
@@ -100,7 +99,6 @@ export const updateTeamSettingsOp = defineOperationContract({
   input: teamSettingsUpdateSchema,
   output: teamSettingsSchema,
   risk: OperationRisk.Write,
-  mode: UiMode.Pro,
   http: { method: 'PUT', path: '/projects/:id/team/settings' },
 });
 

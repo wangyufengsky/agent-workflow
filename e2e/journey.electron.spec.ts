@@ -82,7 +82,7 @@ test('J10 打包应用：引导页 → 添加项目 → 修 Bug 到结果卡；�
   await page.screenshot({ path: join(SHOTS, 'onboarding.png') });
   await page.getByLabel('仓库目录').fill(fixtureRepo());
   await page.getByRole('button', { name: '添加项目' }).click();
-  await expect(page.getByRole('heading', { name: 'Everything is a Workflow.' })).toBeVisible();
+  await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
 
   let api = await backend(page);
   const settings = await request.patch(`${api.base}/settings`, {
@@ -106,10 +106,14 @@ test('J10 打包应用：引导页 → 添加项目 → 修 Bug 到结果卡；�
   app = await launch();
   page = await app.firstWindow();
   await appLoaded(page);
-  await expect(page.getByRole('heading', { name: 'Everything is a Workflow.' })).toBeVisible();
+  await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
   api = await backend(page);
   await playTheUser(page);
-  await page.getByRole('navigation').getByRole('link', { name: '任务', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Agent Workflow' })
+    .getByRole('button', { name: /^任务(?:\s*\d+)?$/ })
+    .click();
+  await page.getByRole('link', { name: '任务中心', exact: true }).click();
   await page
     .getByRole('link', { name: /median/ })
     .first()

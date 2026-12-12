@@ -134,7 +134,7 @@ async function designFixture(request: APIRequestContext, project: E2EProject): P
 
 test('冻结的审查范围、设计下钻、人工处置与离线导出在亮暗主题下可用', async ({ page, request, browser }, info) => {
   test.setTimeout(60_000);
-  await patchSettings(request, { 'ui.theme': 'default', 'ui.mode': 'pro' });
+  await patchSettings(request, { 'ui.theme': 'default' });
   await page.setViewportSize({ width: 1600, height: 1050 });
   const project = await createProject(request, null);
   mkdirSync(join(project.repoPath, 'src'));
@@ -437,7 +437,7 @@ test('冻结的审查范围、设计下钻、人工处置与离线导出在亮�
 });
 
 test('工作区证据变化后提示历史报告差异，仍可阅读旧版基线', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'pro' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   const path = 'fee.ts';
   writeFileSync(join(project.repoPath, path), 'export const rate = 10;\n');
@@ -494,7 +494,6 @@ test('工作区证据变化后提示历史报告差异，仍可阅读旧版基�
 });
 
 test('指定提交的历史审查链接选中原报告', async ({ request, page }) => {
-  await patchSettings(request, { 'ui.mode': 'pro' });
   const project = await createProject(request, null);
   writeFileSync(join(project.repoPath, 'fee.ts'), 'export const fee = 20;\n');
   git(project.repoPath, 'add', 'fee.ts');

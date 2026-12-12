@@ -144,7 +144,7 @@ export const createTaskRequestSchema = z.object({
     })
     .optional(),
   checkpoints: checkpointsSchema.partial().optional(),
-  /** Default true; false saves a draft (pro mode). */
+  /** Default true; false saves a draft. */
   start: z.boolean().optional(),
   /** Files attached to the requirement (30); every step of the task sees them. */
   attachmentIds: attachmentIdsSchema.optional(),

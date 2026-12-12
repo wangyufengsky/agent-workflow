@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { attemptSchema } from '../contracts/api/attempts.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
@@ -17,7 +16,6 @@ export const getAttemptOp = defineOperationContract({
   http: { method: 'GET', path: '/attempts/:id' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const abortAttemptOp = defineOperationContract({
@@ -31,5 +29,4 @@ export const abortAttemptOp = defineOperationContract({
   http: { method: 'POST', path: '/attempts/:id/abort' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });

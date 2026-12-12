@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { hostingAccountSchema, setHostingAccountRequestSchema } from '../contracts/api/projects.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 export const listHostingAccountsOp = defineOperationContract({
@@ -14,7 +13,6 @@ export const listHostingAccountsOp = defineOperationContract({
   http: { method: 'GET', path: '/hosting-accounts' },
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const setHostingAccountOp = defineOperationContract({
@@ -27,7 +25,6 @@ export const setHostingAccountOp = defineOperationContract({
   http: { method: 'PUT', path: '/hosting-accounts' },
   expose: { palette: false, assistant: false },
   credentialFields: ['token'],
-  mode: UiMode.Pro,
 });
 
 export const removeHostingAccountOp = defineOperationContract({
@@ -40,5 +37,4 @@ export const removeHostingAccountOp = defineOperationContract({
   http: { method: 'DELETE', path: '/hosting-accounts/:id' },
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Pro,
 });

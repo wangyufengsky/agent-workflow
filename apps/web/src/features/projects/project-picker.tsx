@@ -32,7 +32,7 @@ function ProjectOption({
   icon: IconName;
   selected: boolean;
   name: string;
-  hint?: string;
+  hint?: string | undefined;
   onSelect: () => void;
 }) {
   return (
@@ -64,6 +64,7 @@ export function ProjectPicker({
 }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
+  const byName = Map.groupBy(projects, (p) => p.name);
   const current = projects.find((project) => project.id === value);
   const isMissing = value !== '' && current === undefined;
   const displayed =
@@ -145,6 +146,7 @@ export function ProjectPicker({
                 key={project.id}
                 icon="folder"
                 name={project.name}
+                hint={(byName.get(project.name)?.length ?? 0) > 1 ? project.repoPath : undefined}
                 selected={value === project.id}
                 onSelect={() => select(project.id)}
               />

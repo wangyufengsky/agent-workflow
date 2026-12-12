@@ -546,8 +546,13 @@ export function createBrowserService({
             ErrorCode.BrowserRefStale,
             'The user finished verification. Read the current page and continue this step.',
           );
-        await run(tab);
-        const settled = await tab.settle();
+        let settled: boolean;
+        try {
+          await run(tab);
+          settled = await tab.settle();
+        } finally {
+          tab.indicate(null);
+        }
         const handedOff = await waitForTestUser(owner, tab, beforeHandoff);
         const output = await tab.result(settled || handedOff);
         remember(owner, output);

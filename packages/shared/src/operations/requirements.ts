@@ -9,11 +9,10 @@ import {
 import { taskDetailSchema } from '../contracts/api/tasks.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 // The assistant can read and propose a checklist (31 §2.1); the user's own verdicts are UI only (11 §14.2).
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 
 export const getRequirementsOp = defineOperationContract({
   ...common,

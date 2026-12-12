@@ -82,7 +82,7 @@ import {
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
-import { assertDelegationScope, externalToolRules } from './assistant.collaboration-scope.ts';
+import { assertDelegationScope, externalToolRules, jobFor } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, fitContinuation } from './assistant.continuation-budget.ts';
@@ -305,6 +305,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const continuation = continuationInfo === undefined ? repo.findContinuation(c.id) : continuationInfo.continuation;
     return {
       writeOwnerId: development.writes.owner(c.id),
+      delegationParentId: continuationInfo
+        ? continuationInfo.catalog.delegations.get(c.id)
+        : jobFor(db, c.id)?.parentId,
       ...(c.workspaceId !== null && {
         workspace: continuationInfo
           ? continuationInfo.catalog.workspaces.get(c.workspaceId)
@@ -383,7 +386,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   function system(c: Conversation, page: AssistantPageRef | undefined, source: 'user' | 'app'): string {
     const rendered = context.render({
       time: localTime(clock.now(), deps.timeZone),
-      uiMode: settings.get('ui.mode'),
       page,
       projectId: c.projectId,
       source,

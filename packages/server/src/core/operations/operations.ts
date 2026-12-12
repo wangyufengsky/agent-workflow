@@ -55,7 +55,6 @@ function toInfo(contract: OperationContract): OperationInfo {
     title: contract.title,
     description: contract.description,
     risk: contract.risk,
-    mode: contract.mode,
     method: contract.http.method,
     path: contract.http.path,
     inputSchema: z.toJSONSchema(contract.input, { io: 'input', unrepresentable: 'any' }),

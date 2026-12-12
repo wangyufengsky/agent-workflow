@@ -1,17 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
-import {
-  createProject,
-  passReview,
-  patchSettings,
-  pickWorkflow,
-  queueTurn,
-  submitResult,
-  TASK_RUN_TIMEOUT_MS,
-} from './helpers.ts';
-
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.mode': 'pro' }));
-test.afterAll(({ request }) => patchSettings(request, { 'ui.mode': 'simple' }));
+import { createProject, passReview, pickWorkflow, queueTurn, submitResult, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
 
 test('将待确认的 AI 计划保存为固定流程', async ({ page, request }) => {
   const project = await createProject(request, 'true');

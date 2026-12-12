@@ -88,6 +88,8 @@ import { testFollowupsTable } from './tasks.table.ts';
 export function createTasksService(deps: TasksServiceDeps & { events: EventBus }) {
   const { db, plans, nodes, attempts, inbox, projects, worktrees, workflows } = deps;
   const state = createTaskState(deps);
+  const activeStatuses = TASK_STATUSES.filter((s) => !isTerminalState(taskMachine, s));
+  const countActive = () => state.repo.countByStatus(activeStatuses);
   const browserCases = createBrowserCases(deps.db, deps.projects);
   const delegation = createTaskDelegation(deps, state);
   // A finished verify step's conclusions are written with it (31 §2.2).
@@ -452,6 +454,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     /** A page of task summaries (11 §5); the display group is decided in SQL so that pages stay full. */
     list({ projectId, status, displayGroup, archived, limit, cursor }: ListTasksQuery): {
       items: TaskSummaryDTO[];
+      activeCount?: number;
       nextCursor: string | null;
     } {
       const attention = state.attentionTaskIds();
@@ -498,6 +501,12 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       const page = rows.slice(0, limit);
       const last = page.at(-1);
       return {
+        // 全局导航的数量与分页和本地筛选无关，只随未筛选的第一页返回。
+        ...(cursor === undefined &&
+          !archived &&
+          projectId === undefined &&
+          status === undefined &&
+          displayGroup === undefined && { activeCount: countActive() }),
         items: state.summaries(page),
         nextCursor: rows.length > limit && last !== undefined ? `${last.updatedAt}.${last.seq}` : null,
       };
@@ -520,6 +529,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     /** The task's current round's latest delivery (`TaskDetailDTO.lastDelivery`). */
     lastDelivery: (id: string) => delivery.current(id),
     /** Tasks in the given states, for the scheduler. */
+    countActive,
     listByStatus: (statuses: readonly TaskStatus[]) => state.repo.list({ statuses }),
     /** Every task of a project, for the Git console. */
     listByProject: (projectId: string) => state.repo.list({ projectId }),

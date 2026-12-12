@@ -11,7 +11,7 @@ import {
 import { expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, patchSettings, queueAssistantTurn, queueTurn } from './helpers.ts';
+import { createProject, queueAssistantTurn, queueTurn } from './helpers.ts';
 
 const connection = '合成订单库';
 const question = '统计订单状态';
@@ -105,7 +105,6 @@ async function expectEvidence(page: Page, id: string) {
 }
 
 test('助手活动显示本轮调查进度，完成后打开历史查询证据', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'simple' });
   await createProject(request, null);
   const response = await request.post(`${API_BASE}/assistant/conversations`, {
     headers: AUTH,
@@ -183,7 +182,6 @@ test('助手活动显示本轮调查进度，完成后打开历史查询证据',
 });
 
 test('节点调查只显示本尝试的证据', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'simple' });
   const project = await createProject(request, null);
   await queueTurn(request, project, { title: '定位根因' }, [{ type: 'hang' }]);
   const workflows = await (await request.get(`${API_BASE}/workflows`, { headers: AUTH })).json();

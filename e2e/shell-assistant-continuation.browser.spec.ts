@@ -3,7 +3,7 @@ import { test } from './assistant-fixtures.ts';
 import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 test('超限后续接项目对话、选择附件、回看来源并编辑后发送', async ({ page, request }, testInfo) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple', 'assistant.alwaysAllow': [] });
+  await patchSettings(request, { 'ui.theme': 'codex', 'assistant.alwaysAllow': [] });
   const project = await createProject(request, null);
   await queueAssistantTurn(request, [
     appTool('projects_update', { id: project.id, checkCommand: 'pnpm test' }),
@@ -60,7 +60,7 @@ test('超限后续接项目对话、选择附件、回看来源并编辑后发�
   await expect(source.getByRole('button', { name: '查看 检查说明.txt' })).toBeVisible();
 
   await page.goto('/settings');
-  await expect(page.getByRole('main').getByRole('heading', { name: '设置' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: '应用助手' });
   await expect(panel).toContainText('已检查迁移。');
@@ -81,7 +81,6 @@ test('超限后续接项目对话、选择附件、回看来源并编辑后发�
 });
 
 test('应用工具的输出被截断后仍可阅读回复和重新打开对话', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'simple' });
   const project = await createProject(request, null);
   await queueAssistantTurn(request, [
     {

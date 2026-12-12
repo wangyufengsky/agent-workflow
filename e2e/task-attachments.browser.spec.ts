@@ -20,7 +20,7 @@ import {
 // Attachments (30, U-03): the files are real uploads through the input's file picker.
 // The file name sorts after onboarding.browser.spec.ts, which needs the shared backend without any project.
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 // One project for both: every project in the shared backend makes the Git overview of the walkthrough slower.
 let project: E2EProject;
@@ -104,7 +104,6 @@ test('问助手时附上文件：消息下面显示附件，可以打开', async
 });
 
 test('图像处理员仅列出支持图片输入的模型，刷新后保留选择', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'pro' });
   await page.goto('/roles');
   const image = page.getByRole('button', { name: '图像处理员', exact: true });
   await image.click();

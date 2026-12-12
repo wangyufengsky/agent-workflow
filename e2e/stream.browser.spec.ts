@@ -24,9 +24,9 @@ const reads: FakeStep[] = Array.from({ length: READS }, (_, i) => ({
   input: { filePath: `src/module-${i}.ts` },
 }));
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
-test('J22 步骤的会话流：思考、固定高度、上翻后回到最新、结束后收起成一行、专业步骤页', async ({ page, request }) => {
+test('J22 步骤的会话流：思考、固定高度、上翻后回到最新、结束后收起成一行、步骤详情', async ({ page, request }) => {
   const project = await createProject(request, null);
   await queueTurn(request, project, { agent: 'aw-planner' }, [
     {
@@ -101,9 +101,9 @@ test('J22 步骤的会话流：思考、固定高度、上翻后回到最新、�
   await expect(ended.getByTestId('stream-group')).toContainText(`查看 ${READS} 个文件`);
   await expect(ended.getByTestId('stream-thinking')).toContainText('思考了');
 
-  // Pro step page: every attempt in its own stream, ended ones folded; long instructions stay in their column.
-  await patchSettings(request, { 'ui.mode': 'pro' });
+  // Expanded step page: every attempt in its own stream, ended ones folded; long instructions stay in their column.
   await page.reload();
+  await page.getByRole('button', { name: '显示详细信息', exact: true }).click();
   const attempts = page.getByTestId('conversation-stream');
   await expect(attempts.first().getByRole('button', { name: /执行 #1/ })).toHaveAttribute('aria-expanded', 'false');
   const instructions = page.locator('section').filter({ has: page.getByRole('heading', { name: '指令' }) });

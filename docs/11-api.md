@@ -12,7 +12,7 @@
 - 分页：`?limit=<1..LIST_PAGE_MAX，默认 LIST_PAGE_DEFAULT>&cursor=<不透明字符串>`，响应 `{ items, nextCursor }`（`nextCursor` 为空即最后一页）；任务与「需要你处理」列表用上一页最后一项的排序键做游标（keyset），列表在两页之间变化时不重复也不跳过未变的项。
 - 不做幂等键与回执：本地同步事务，重复点击由状态机拒绝（`STATE_TRANSITION_INVALID`），前端按钮在请求期间禁用。
 
-标记：🅿 = 仅专业模式界面使用（API 本身不区分模式）。
+操作清单按 `expose` 指定的入口及风险筛选。助手调用仍受角色、项目、工作区和原授权范围约束。
 
 ## 2. 系统与设置
 
@@ -28,9 +28,9 @@
 | GET | `/system/runtime` | `RuntimeDTO`：opencode 状态、路径、版本；`ready` 时含地址与启动时间 |
 | GET | `/system/model-slots` | `ModelSlotsDTO = { inUse, limit, queued }`：正在使用模型的会话数、共享上限（`scheduler.maxConcurrentAttempts`）、排队等额度的请求数（D186） |
 | POST | `/system/runtime/restart` | `ready` 时重启，`stopped` / `crashed` 时启动（活动尝试 → `interrupted`）；返回启动结束后的 `RuntimeDTO`；其他状态 409 `STATE_TRANSITION_INVALID` |
-| GET | `/system/runtime/logs?tail=500` 🅿 | 最新一天 opencode 日志（`<数据目录>/logs/opencode-YYYYMMDD.log`）的末尾 `tail` 行（默认 `RUNTIME_LOG_TAIL_DEFAULT`，至多 `RUNTIME_LOG_TAIL_MAX`）：`{ file, lines }`；还没有日志时 `{ file: null, lines: [] }` |
-| GET | `/system/storage` 🅿 | 占用空间（37 §2）：`{ dataDir, worktreeRoot, items: [{ kind: StorageKind, bytes }], totalBytes, cleanable: [{ target: StorageCleanTarget, count, bytes }] }`；`items` 按 `StorageKind` 顺序每类一项 |
-| POST | `/system/storage/clean` 🅿 | `{ target: StorageCleanTarget }`（critical）：删除该目标的旧数据（37 §3），返回 `{ freedBytes, storage }` |
+| GET | `/system/runtime/logs?tail=500` | 最新一天 opencode 日志（`<数据目录>/logs/opencode-YYYYMMDD.log`）的末尾 `tail` 行（默认 `RUNTIME_LOG_TAIL_DEFAULT`，至多 `RUNTIME_LOG_TAIL_MAX`）：`{ file, lines }`；还没有日志时 `{ file: null, lines: [] }` |
+| GET | `/system/storage` | 占用空间（37 §2）：`{ dataDir, worktreeRoot, items: [{ kind: StorageKind, bytes }], totalBytes, cleanable: [{ target: StorageCleanTarget, count, bytes }] }`；`items` 按 `StorageKind` 顺序每类一项 |
+| POST | `/system/storage/clean` | `{ target: StorageCleanTarget }`（critical）：删除该目标的旧数据（37 §3），返回 `{ freedBytes, storage }` |
 | GET | `/settings` | 全部设置 `Record<SettingKey, value>` |
 | PATCH | `/settings` | 部分更新；按 key 的 schema 校验 |
 
@@ -87,11 +87,11 @@ opencode 检测：设置 `opencode.binaryPath` 非空时只用该路径，否则
 | POST | `/projects/:id/convention-evidence` | `projects.previewConventionEvidence`（write，不暴露助手）：`{ failures: [{ taskId, eventId }], reviews: [{ taskId, commentId }] }` → `{ attachmentId, text, suggestions }`。至少选择一项，每类最多 30 条；后端验证来源任务属于目标项目，按事件 ID 读取失败并实时读取所选审查意见，生成项目归属的临时附件。每条资料最多 8000 字并隐藏常见凭据格式，预览即最终快照；旧事件未记录详情时明确说明。附件未绑定可删除或由孤儿清理机制移除。 |
 | PUT | `/projects/:id/hosting` | `{ provider, baseUrl?, repo, token }`（`token` 为凭据字段）→ `ProjectDetailDTO`；保存前调用平台 API 读取该仓库验证令牌（令牌无效或看不到仓库 401 `HOSTING_AUTH_FAILED`，其他失败 502 `HOSTING_API_ERROR`），通过后加密保存（再次绑定替换原令牌）。GitHub 忽略 `baseUrl`；GitLab 不填即 gitlab.com |
 | DELETE | `/projects/:id/hosting` | 解除绑定并删除凭据 → `ProjectDetailDTO`；删除项目时同样删除其凭据 |
-| GET | `/hosting-accounts` 🅿 | `hostingAccounts.list`（read，D155）：`{ items: HostingAccountDTO[] }`，`HostingAccountDTO { id, provider, baseUrl, account, createdAt, updatedAt }`（按平台、地址），不含令牌 |
-| PUT | `/hosting-accounts` 🅿 | `hostingAccounts.set`（write）：`{ provider, baseUrl?, token }`（`token` 为凭据字段）→ `HostingAccountDTO`；保存前读取令牌的当前用户验证（被拒 401 `HOSTING_AUTH_FAILED`，其他失败 502 `HOSTING_API_ERROR`）；`baseUrl` 去掉末尾斜杠，`https://gitlab.com` 视为空；同一平台地址已有令牌时替换 |
-| DELETE | `/hosting-accounts/:id` 🅿 | `hostingAccounts.remove`（write）：删除全局令牌与其凭据；不存在 404 `NOT_FOUND`。全局令牌的三个操作不暴露给助手 |
-| DELETE | `/projects/:id/allowed-bash` 🅿 | `?pattern=` 撤销一条总是允许的 bash 模式 → `ProjectDetailDTO`；传 `exact:<id>` 撤销同项目的精确授权，下一次调用重新判断。旧模式继续按原字符串撤销，新建会话生效（D101） |
-| PUT | `/projects/:id/db-connections` 🅿 | `{ connectionIds: string[] }` 覆盖关联 → `ProjectDetailDTO`；不存在的连接 404 `DB_CONNECTION_NOT_FOUND`。项目的 AI 会话只能用关联的连接（12 §6.9） |
+| GET | `/hosting-accounts` | `hostingAccounts.list`（read，D155）：`{ items: HostingAccountDTO[] }`，`HostingAccountDTO { id, provider, baseUrl, account, createdAt, updatedAt }`（按平台、地址），不含令牌 |
+| PUT | `/hosting-accounts` | `hostingAccounts.set`（write）：`{ provider, baseUrl?, token }`（`token` 为凭据字段）→ `HostingAccountDTO`；保存前读取令牌的当前用户验证（被拒 401 `HOSTING_AUTH_FAILED`，其他失败 502 `HOSTING_API_ERROR`）；`baseUrl` 去掉末尾斜杠，`https://gitlab.com` 视为空；同一平台地址已有令牌时替换 |
+| DELETE | `/hosting-accounts/:id` | `hostingAccounts.remove`（write）：删除全局令牌与其凭据；不存在 404 `NOT_FOUND`。全局令牌的三个操作不暴露给助手 |
+| DELETE | `/projects/:id/allowed-bash` | `?pattern=` 撤销一条总是允许的 bash 模式 → `ProjectDetailDTO`；传 `exact:<id>` 撤销同项目的精确授权，下一次调用重新判断。旧模式继续按原字符串撤销，新建会话生效（D101） |
+| PUT | `/projects/:id/db-connections` | `{ connectionIds: string[] }` 覆盖关联 → `ProjectDetailDTO`；不存在的连接 404 `DB_CONNECTION_NOT_FOUND`。项目的 AI 会话只能用关联的连接（12 §6.9） |
 
 项目列表和详情返回 `acceptanceMode`。新建和升级后的项目默认使用 `auto`。修改验收方式可保留现有检查命令，未提交的设置字段沿用存储值。任务的步骤详情及结果卡会返回自动验收的可选字段 `autoSelection`，包含来源（`idea` 或 `fallback`）、配置名称列表和选择原因。
 
@@ -107,15 +107,15 @@ opencode 检测：设置 `opencode.binaryPath` 非空时只用该路径，否则
 | --- | --- | --- |
 | GET | `/workflows` | 最新版本列表（按流程首次加入的顺序；内置流程在前） |
 | GET | `/workflows/:id` | 某版本详情（含 `definition`） |
-| GET | `/workflows/by-key/:key/versions` 🅿 | 版本历史（新的在前，含已删除流程被任务保留的版本）；没有该 key 404 `WORKFLOW_NOT_FOUND` |
-| POST | `/workflows` 🅿 | 新建自定义流程 `{ key, name, description?, planning, deliverable, definition }`；或 `{ copyFrom: workflowId, key, name, description? }`（可复制内置流程）→ 201 `WorkflowDTO`（`kind=custom`）。`key` 为 `DEFINITION_KEY_PATTERN`（`[a-z][a-z0-9_]{0,39}`），已被列出的流程使用 409 `WORKFLOW_ALREADY_EXISTS`；定义按 08 §5.4 校验，失败 400 `WORKFLOW_DEFINITION_INVALID`。版本号接在该 key 已有版本之后 |
-| PUT | `/workflows/:id` 🅿 | `{ name?, description?, definition? }`；校验后产生新版本，返回新版本；运行中的任务继续用旧版本；内置流程 409 `WORKFLOW_READONLY` |
-| DELETE | `/workflows/by-key/:key` 🅿 | 仅自定义（内置 409 `WORKFLOW_READONLY`）→ 204；已被任务引用的版本保留但不再列出（`is_latest` 全部置否），其余版本删除 |
-| POST | `/workflows/validate` 🅿 | `{ planning, definition }` → `{ problems[] }`（08 §5.4；编辑器保存前校验） |
+| GET | `/workflows/by-key/:key/versions` | 版本历史（新的在前，含已删除流程被任务保留的版本）；没有该 key 404 `WORKFLOW_NOT_FOUND` |
+| POST | `/workflows` | 新建自定义流程 `{ key, name, description?, planning, deliverable, definition }`；或 `{ copyFrom: workflowId, key, name, description? }`（可复制内置流程）→ 201 `WorkflowDTO`（`kind=custom`）。`key` 为 `DEFINITION_KEY_PATTERN`（`[a-z][a-z0-9_]{0,39}`），已被列出的流程使用 409 `WORKFLOW_ALREADY_EXISTS`；定义按 08 §5.4 校验，失败 400 `WORKFLOW_DEFINITION_INVALID`。版本号接在该 key 已有版本之后 |
+| PUT | `/workflows/:id` | `{ name?, description?, definition? }`；校验后产生新版本，返回新版本；运行中的任务继续用旧版本；内置流程 409 `WORKFLOW_READONLY` |
+| DELETE | `/workflows/by-key/:key` | 仅自定义（内置 409 `WORKFLOW_READONLY`）→ 204；已被任务引用的版本保留但不再列出（`is_latest` 全部置否），其余版本删除 |
+| POST | `/workflows/validate` | `{ planning, definition }` → `{ problems[] }`（08 §5.4；编辑器保存前校验） |
 | GET | `/roles` | 列表 |
-| POST | `/roles` 🅿 | 新建 `{ key, name, description?, baseAgent, prompt, model? }` 或复制 `{ copyFrom: roleId, key, name, ... }`（可复制内置角色）→ 201 `RoleDTO`；key 已存在 409 `ROLE_ALREADY_EXISTS` |
-| PUT | `/roles/:id` 🅿 | `{ name?, description?, prompt?, model? }`；内置 409 `ROLE_READONLY` |
-| DELETE | `/roles/:id` 🅿 | 内置 409 `ROLE_READONLY`；被列出的流程（最新版本的允许角色、规划者、必经步骤、模板）引用，或被任务的步骤与会话使用过 → 409 `ROLE_IN_USE`；成功 204 |
+| POST | `/roles` | 新建 `{ key, name, description?, baseAgent, prompt, model? }` 或复制 `{ copyFrom: roleId, key, name, ... }`（可复制内置角色）→ 201 `RoleDTO`；key 已存在 409 `ROLE_ALREADY_EXISTS` |
+| PUT | `/roles/:id` | `{ name?, description?, prompt?, model? }`；内置 409 `ROLE_READONLY` |
+| DELETE | `/roles/:id` | 内置 409 `ROLE_READONLY`；被列出的流程（最新版本的允许角色、规划者、必经步骤、模板）引用，或被任务的步骤与会话使用过 → 409 `ROLE_IN_USE`；成功 204 |
 
 删除流程与角色需要知道任务的使用情况，由 tasks 模块实现（同删除项目）。
 
@@ -123,14 +123,14 @@ opencode 检测：设置 `opencode.binaryPath` 非空时只用该路径，否则
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/tasks?projectId&status&displayGroup&archived&limit&cursor` | `{ items: TaskSummaryDTO[], nextCursor }`，`archived`（默认 false）只列未归档的任务，true 只列已归档的（D219）；按 `updatedAt`（同时按编号）倒序分页（§1，`LIST_PAGE_DEFAULT` / `LIST_PAGE_MAX`）；`displayGroup` 在查询中过滤（由 `resolveTaskDisplayGroup` 推出每个状态与是否有打开的提问 / 权限 / 验收条目的组合），每页都是满的；游标为上一页最后一个任务的 `<updatedAt>.<seq>`，格式不对 400 `VALIDATION_FAILED` |
+| GET | `/tasks?projectId&status&displayGroup&archived&limit&cursor` | `{ items: TaskSummaryDTO[], nextCursor, activeCount?: number }`。未按项目、状态或显示组筛选的未归档任务首页包含 `activeCount`，统计跨项目尚未结束的任务，独立于分页和待处理数。`archived`（默认 false）只列未归档的任务，true 只列已归档的（D219）；按 `updatedAt`（同时按编号）倒序分页（§1，`LIST_PAGE_DEFAULT` / `LIST_PAGE_MAX`）；`displayGroup` 在查询中过滤（由 `resolveTaskDisplayGroup` 推出每个状态与是否有打开的提问 / 权限 / 验收条目的组合），每页都是满的；游标为上一页最后一个任务的 `<updatedAt>.<seq>`，格式不对 400 `VALIDATION_FAILED` |
 | POST | `/tasks` | 创建，见下 |
 | GET | `/tasks/:id` | `TaskDetailDTO` |
 | GET | `/tasks/:id/preview/sessions` | `{ attempts: [{ attemptId, nodeId, kind, status, frames }], checks: [{ nodeId, passed }] }`：任务预览页签可看的会话（v1.3 B2，29 §8.1）。浏览器测试额外返回运行中的 `testTab`，各尝试列出操作记录数量与按需截图 |
 | GET | `/tasks/:id/timeline?afterId` | `{ items: TaskEventDTO[] }`：`id > afterId` 的 `task_events`，按 id 升序 |
 | POST | `/tasks/:id/start` | `draft → preparing` |
-| POST | `/tasks/:id/pause` 🅿 | `running → paused`：不再派发新步骤，进行中的步骤继续 |
-| POST | `/tasks/:id/resume` 🅿 | `paused → running`；未确认的调整草稿被取代 |
+| POST | `/tasks/:id/pause` | `running → paused`：不再派发新步骤，进行中的步骤继续 |
+| POST | `/tasks/:id/resume` | `paused → running`；未确认的调整草稿被取代 |
 | POST | `/tasks/:id/retry` | `{ feedback? }`：`failed → <failedPhase>`；`feedback`（D118）作为重试的失败步骤下一次尝试的说明（同 `nodes/:nodeId/retry`），其他阶段的失败忽略它；重试准备阶段会保留已有分支和工作区，遇到同名冲突仍返回准备失败；检查命令无法运行而失败的步骤 `recheck`（用已提交的结果重新检查，不重跑 AI，D116），其余失败步骤 `retry` |
 | POST | `/tasks/:id/check-command` | `{ command, updateProject, expectedCommand? }`（D116、UX-01）：提交原检查命令时校验它仍是失败原因；工作区须可用。只限在执行阶段因命令检查失败的任务（`CHECK_COMMAND_UNRUNNABLE`，或 `NODE_ATTEMPTS_EXHAUSTED` 且最近一次已提交的结果未通过命令检查），否则 409 `STATE_TRANSITION_INVALID`；任务未完成的步骤（`pending` / `ready` / `failed`）中与失败命令相同的命令检查换成 `command`，`updateProject` 时同时设为项目的检查命令；然后重试：已提交结果的失败步骤 `recheck`（预算重置），其余 `retry` |
 | POST | `/tasks/:id/skip-check` | （D116）只限因 `CHECK_COMMAND_UNRUNNABLE` 或 `BROWSER_CHECK_UNRUNNABLE` 失败的任务，否则 409 `STATE_TRANSITION_INVALID`；未完成步骤中这条命令检查（或所有页面体检）标 `skipped`，然后重试（失败步骤 `recheck`）；结果卡与 PR 说明写明未验证 |
@@ -161,7 +161,7 @@ type CreateTaskRequest = {
   baseBranch?: string;          // 默认项目 defaultBranch
   comparison?: { oldProjectId: string; oldRef?: string }; // 仅用于 system_compare
   checkpoints?: Partial<{ confirm_plan: boolean; accept_each_node: boolean; ask_on_uncertainty: boolean }>;
-  start?: boolean;              // 默认 true；false 保存为 draft（专业模式）
+  start?: boolean;              // 默认 true；false 保存为 draft
 };
 ```
 
@@ -207,7 +207,7 @@ type TaskDetailDTO = {
   checkpoints: Checkpoints;
   git: { baseBranch: string; baseCommit?: string; branch?: string; worktreePath?: string; worktreeStatus?: WorktreeStatus };
   plan?: PlanDTO;                 // 当前生效版本；plan_review 时为待确认草稿
-  draftPlan?: PlanDTO;            // 暂停调整中的草稿（专业模式，M5-02）
+  draftPlan?: PlanDTO;            // 暂停调整中的草稿（M5-02）
   nodes: NodeSummaryDTO[];        // 含 status、roleName、attemptCount、resultSummary、position
   activeAttempts: AttemptSummaryDTO[];
   openInbox: InboxItemDTO[];
@@ -259,19 +259,19 @@ type ReviewCommentsDTO = {
 | GET | `/tasks/:id/plans/:version` | 某版本完整内容 |
 | POST | `/tasks/:id/plan/confirm` | `{ version }`；`plan_review → running`，或暂停调整中确认草稿（重新物化，见 09 §2；任务保持 `paused`，已开始的节点期间被改动 409 `NODE_NOT_EDITABLE`）。`version` 不是当前草稿 → 409 `PLAN_VERSION_CONFLICT` |
 | POST | `/tasks/:id/plan/replan` | `{ feedback }`；`plan_review → planning`（AI 在原规划会话中按反馈修改） |
-| PUT | `/tasks/:id/plan/draft` 🅿 | `{ baseVersion, graph }`；用户编辑产生新草稿版本（`source=user`，沿用基础版本的说明与假设，取代原草稿）。`plan_review` 时任意编辑（「需要你处理」中的确认确认的是当前草稿）；`paused` 时只能改动、删除未开始的节点（`details.nodes` 列出被改动的已开始节点），否则 409 `NODE_NOT_EDITABLE`；`baseVersion` 不是最新版本 → 409 `PLAN_VERSION_CONFLICT`；其他状态 409 `STATE_TRANSITION_INVALID`。校验与计划画布相同：`validatePlanGraph(graph, planEditRules(definition, base))`（允许角色另含计划中已有的角色，如系统节点的 developer），失败 400 `PLAN_INVALID`。返回新 `PlanDTO` |
+| PUT | `/tasks/:id/plan/draft` | `{ baseVersion, graph }`；用户编辑产生新草稿版本（`source=user`，沿用基础版本的说明与假设，取代原草稿）。`plan_review` 时任意编辑（「需要你处理」中的确认确认的是当前草稿）；`paused` 时只能改动、删除未开始的节点（`details.nodes` 列出被改动的已开始节点），否则 409 `NODE_NOT_EDITABLE`；`baseVersion` 不是最新版本 → 409 `PLAN_VERSION_CONFLICT`；其他状态 409 `STATE_TRANSITION_INVALID`。校验与计划画布相同：`validatePlanGraph(graph, planEditRules(definition, base))`（允许角色另含计划中已有的角色，如系统节点的 developer），失败 400 `PLAN_INVALID`。返回新 `PlanDTO` |
 | GET | `/tasks/:id/nodes/:nodeId` | `NodeDetailDTO`：定义、状态、结果、检查结果、尝试列表、提交 sha、本节点 diff 统计 |
 | GET | `/tasks/:id/nodes/:nodeId/diff` | 本节点提交的 diff 文件列表 `DiffDTO`（`commit_sha^..commit_sha`，在项目仓库中读取，worktree 删除后仍可用）；没有提交的节点 `{ base: null, files: [] }` |
 | GET | `/tasks/:id/nodes/:nodeId/diff/file?path=` | 本节点提交中单文件的 unified diff `FileDiffDTO`；没有提交 → 404 `NOT_FOUND` |
 | POST | `/tasks/:id/nodes/:nodeId/accept` | `awaiting_acceptance → done`。交易清单可提交 `comparison: { submittedAttempt, rows, selectedRows }`，省略时确认原表全部行；显式提交时按最终 `rows` 和对应行号确认 |
 | POST | `/tasks/:id/nodes/:nodeId/reject` | `{ feedback }`；→ `ready` |
 | POST | `/tasks/:id/nodes/:nodeId/retry` | `failed → ready`，`{ feedback? }` |
-| POST | `/tasks/:id/nodes/:nodeId/skip` 🅿 | `pending` / `ready` / `failed` → `skipped`，返回 `NodeDetailDTO`；其他状态 409 `STATE_TRANSITION_INVALID` |
+| POST | `/tasks/:id/nodes/:nodeId/skip` | `pending` / `ready` / `failed` → `skipped`，返回 `NodeDetailDTO`；其他状态 409 `STATE_TRANSITION_INVALID` |
 | GET | `/attempts/:id` | `AttemptDTO`；不存在 404 `ATTEMPT_NOT_FOUND` |
 | GET | `/attempts/:attemptId/browser/:file` | 尝试的截图（`<n>.jpg`）与动作画面（`f<n>.jpg`）（非清单路由，29 §5.7）：目录由尝试解析（会话流所在目录下的 `browser/<attemptId>/`），没有任务的尝试也能取到；文件名只接受这两种格式，其余 404 `NOT_FOUND`，尝试不存在 404 `ATTEMPT_NOT_FOUND`；`image/jpeg` |
 | GET | `/tasks/:taskId/browser/*` | 页面体检的截图（非清单路由，29 §5.7）：`*` 为检查结果里 `screenshot` 的相对路径（`checks/<nodeId>/<检查时刻>/<n>.jpg`），只读 `runs/<taskId>/browser/` 下的 `.jpg`，其余 404 `NOT_FOUND`；`image/jpeg` |
 | GET | `/attempts/:id/transcript?afterSeq` | `{ entries: TranscriptEntry[], lastSeq, hasMore: boolean, done: boolean }`（非清单路由，10 §3）：`lastSeq` 为本页最大 seq（空页为请求的 `afterSeq`），`hasMore` 表示本页之后已有写入的行（以 `afterSeq = lastSeq` 继续读），`done` 表示尝试已结束且已读到末尾 |
-| POST | `/attempts/:id/abort` 🅿 | 中止进行中的尝试（节点按 `attempt_failed` 处理）；非 `running` 409 `STATE_TRANSITION_INVALID` |
+| POST | `/attempts/:id/abort` | 中止进行中的尝试（节点按 `attempt_failed` 处理）；非 `running` 409 `STATE_TRANSITION_INVALID` |
 | POST | `/debug/attempts` | 仅开发构建（M2-09）：`{ directory, requirement, model? }` → 201 `AttemptDTO`；对 Git 目录发起一次不属于任务的 `execute` 尝试。目录不在 Git 仓库中 400 `PROJECT_PATH_NOT_GIT_REPO`；opencode 未就绪 503 `OPENCODE_NOT_READY` |
 
 ```ts
@@ -302,7 +302,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 `resolve` 是各业务动作的统一入口：`question` → 答案发回会话；`permission` → 回复 opencode（任务 Bash 请求的 `always` 可带 `scope: "task" | "project"`，默认只记在本任务；只接受服务端已核对的授权证据。助手对话的 `always` 只记在本对话。运行时收到单次许可）；`acceptance` → 节点 accept/reject；`plan` → 等同 plan confirm/replan；`failure` → 任务 retry/cancel（修改与跳过检查命令是任务的操作 `check-command` / `skip-check`，其中的重试同样关闭条目，D116）；`delivery` 不通过 resolve，而是 `deliver` 成功后自动 resolved；`schedule_failure` 同样不通过 resolve，恢复定时任务时自动 resolved（22 §5）。
 
-## 8. Git 工作台（专业模式，27）
+## 8. Git 工作台（27）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -347,7 +347,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 不存在的 ref 或路径返回 404 `NOT_FOUND`（`details.object`）。
 
-## 9. 数据库连接（专业模式）
+## 9. 数据库连接
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -365,8 +365,8 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/mcp/tools` 🅿 | `{ items: Array<{ name, description, inputSchema, allowedKinds }> }`：执行 MCP 的工具名（`McpToolName`）、给模型的说明（英文；工具页显示 `copy/runtime.ts` 中的中文说明）、输入 JSON Schema（不含注入的会话参数）、允许的尝试类型；与 `tools/list` 同序 |
-| GET | `/operations?expose=palette` | `{ items: OperationInfo[] }`：命令面板可用的操作（`expose.palette` 且非 critical）：id、标题 key、说明、风险、最低模式、method、path、输入 JSON Schema；不带 `expose` 返回全部 |
+| GET | `/mcp/tools` | `{ items: Array<{ name, description, inputSchema, allowedKinds }> }`：执行 MCP 的工具名（`McpToolName`）、给模型的说明（英文；工具页显示 `copy/runtime.ts` 中的中文说明）、输入 JSON Schema（不含注入的会话参数）、允许的尝试类型；与 `tools/list` 同序 |
+| GET | `/operations?expose=palette` | `{ items: OperationInfo[] }`：命令面板可用的操作（`expose.palette` 且非 critical）：id、标题 key、说明、风险、method、path、输入 JSON Schema；不带 `expose` 返回全部 |
 
 ## 11. SSE 事件
 
@@ -388,7 +388,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | `inbox.updated` | `{ item: InboxItemDTO, blockingCount }` | 徽标（同 `/inbox/count`，D119）与列表 |
 | `delivery.updated` | `{ taskId, delivery: DeliveryDTO }` | |
 | `runtime.updated` | `RuntimeDTO` | 运行环境指示 |
-| `model_slots.updated` | `ModelSlotsDTO` | 模型额度的占用、上限或排队变化（D186），主页工作概览显示「使用模型的会话 3 / 4 · 排队 2」 |
+| `model_slots.updated` | `ModelSlotsDTO` | 模型额度的占用、上限或排队变化（D186），开发工作区概览显示「使用模型的会话 3 / 4 · 排队 2」 |
 | `settings.updated` | `{ keys: SettingKey[] }` | 重新拉设置（主题、模式即时生效） |
 | `assistant.updated` | `AssistantConversationDTO` | 对话列表与面板（忙碌、待回复的权限请求） |
 | `assistant.transcript` | `{ conversationId, entries: TranscriptEntry[] }` | 追加到面板的消息流；含 `confirmation`（确认卡片）、`attachment`（文件）、`entity_ref`（`{ kind, id, title }`，产出对象的导航卡片，D66）、`chart`（`{ chart: ChartSpec }`，助手画的图，35 §4）条目（10 §3） |
@@ -416,7 +416,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和权限只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
+| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和权限只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
 | POST | `/assistant/conversations` | `{ title?, projectId? }` → 201；`projectId` 可空，未知项目返回 404 `PROJECT_NOT_FOUND`。opencode 会话在第一条消息时创建 |
 | POST | `/assistant/conversations/:id/continuations` | `assistant.continue`，`{ requestId, attachmentIds }` → 201 新对话。同 UUID 与来源返回同一结果；来源忙碌返回 409 `ASSISTANT_BUSY`。附件须属于来源会话，仅勾选项绑定到新会话 |
 | GET | `/assistant/conversations/:id/continuation/history?afterSeq=` | `assistant.continuationHistory`，读取来源消息流截至创建时的序号，返回 `TranscriptPage`。来源已删除返回 404 `ASSISTANT_CONVERSATION_NOT_FOUND` |
@@ -428,7 +428,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | POST | `/assistant/conversations/:id/abort` | 停止本轮回复 |
 | PUT | `/assistant/conversations/:id/preview` | `assistant.bindPreview`，界面专用、不对助手开放；`{ preview: { taskId, tabId } \| null }` → 204。只接受属于该任务的真实用户预览，不能绑定 AI 页签；`null` 解除关联，删除后的清理也幂等。仅保存在内存 |
 | PUT | `/assistant/conversations/:id/browser-control` | `assistant.controlBrowser`，界面专用。 `{ tabId, enabled }` → `{ enabled }`；启用仅接受当前对话关联的项目预览。网页动作通过助手现有确认接口批准一次。 |
-| GET | `/assistant/conversations/:id/browser-control?tabId=` | `assistant.getBrowserControl`，返回当前操作方 `mode`（`off`、`assistant`、`manual`）及本地对话记录 `activity` |
+| GET | `/assistant/conversations/:id/browser-control?tabId=` | `assistant.getBrowserControl`，返回当前操作方 `mode`（`off`、`assistant`、`manual`）及本地对话记录 `activity`。当前对话正在操作该页签时另有 `action`，仅包含动作种类。接管、撤销或动作完成后不再返回该字段 |
 | PUT | `/assistant/conversations/:id/browser-control/handoff` | `assistant.handoffBrowser`，`{ tabId, manual }`，204。接管暂停助手读页和操作并使旧确认失效，交回恢复当前授权 |
 | POST | `/assistant/conversations/:id/permissions/:permissionId` | `{ reply: PermissionDecision }`：回复助手会话的权限请求（bash / webfetch 询问），不存在 404 `NOT_FOUND` |
 | GET | `/assistant/conversations/:id/history?before=` | 助手界面首次从末尾取最近 8 轮，每页按时间升序返回完整轮次。响应含 `entries`、供实时事件去重的 `lastSeq`、取更早一页的游标 `before`（到头为 null）。追加记录后旧游标仍然有效。 |
@@ -458,7 +458,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 13a. 知识问答（v1.1）
 
-见 [18-knowledge.md §4](18-knowledge.md#4-api操作清单)。全部 `mode = simple` 且不进命令面板。资料来源选项、资料快照和权限档位管理由界面调用，其他操作开放给助手（D68）。助手新建知识对话由后端继承发起对话的权限；助手追问现有知识对话时沿用该知识对话已保存的档位。
+见 [18-knowledge.md §4](18-knowledge.md#4-api操作清单)。全部不进命令面板。资料来源选项、资料快照和权限档位管理由界面调用，其他操作开放给助手（D68）。助手新建知识对话由后端继承发起对话的权限；助手追问现有知识对话时沿用该知识对话已保存的档位。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -475,7 +475,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 13b. 质量与用量（v1.1）
 
-见 [19-insights.md §4](19-insights.md#4-api操作清单)。全部 `risk = read`、`mode = simple`、`expose.assistant = true`、不进命令面板（D79 ④）。
+见 [19-insights.md §4](19-insights.md#4-api操作清单)。全部 `risk = read`、`expose.assistant = true`、不进命令面板（D79 ④）。
 
 | 方法 | 路径 | 操作 | 说明 |
 | --- | --- | --- | --- |
@@ -484,7 +484,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 13b′. 团队（v1.3，33 §8.1）
 
-全部 `mode = simple`（`team.settings.update` 为 `pro`）、`expose.assistant = true`、不进命令面板；不打分、不排名（D128）。时间段参数 `ref?`（缺省为项目默认分支，本地或远端分支都可）、`period`（`TeamPeriod`）、`from` / `to`（只随 `custom`，最多 `TEAM_MAX_DAYS` 天）、`granularity?`（`day` 时最多 `TEAM_MAX_BUCKETS` 天）。第一次读取一个项目的提交时请求等到读完，期间发 `team.scan_updated`。
+全部 `expose.assistant = true`、不进命令面板；不打分、不排名（D128）。时间段参数 `ref?`（缺省为项目默认分支，本地或远端分支都可）、`period`（`TeamPeriod`）、`from` / `to`（只随 `custom`，最多 `TEAM_MAX_DAYS` 天）、`granularity?`（`day` 时最多 `TEAM_MAX_BUCKETS` 天）。第一次读取一个项目的提交时请求等到读完，期间发 `team.scan_updated`。
 
 | 方法 | 路径 | 操作 | 说明 |
 | --- | --- | --- | --- |
@@ -500,7 +500,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 13c. 批量任务（v1.1）
 
-见 [20-batch-tasks.md §7](20-batch-tasks.md#7-api-与操作清单)。全部 `mode = simple`、`expose.assistant = true`；`batches.create` 进命令面板。
+见 [20-batch-tasks.md §7](20-batch-tasks.md#7-api-与操作清单)。全部 `expose.assistant = true`；`batches.create` 进命令面板。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -513,14 +513,14 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 13c′. 需求计划（v1.3，34 §10、§15）
 
-N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重新拆解与细化。全部 `mode = simple`、`expose.assistant = true`（`initiatives.saveDraft` 除外：整份改写阶段与工作包是页面编辑器的事），不进命令面板（从主页「直接开始」面板开始）；`initiatives.create` 的 `produces: initiative`，其余带 `id` 的操作 `refs.id = initiative`。
+N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重新拆解与细化。全部 `expose.assistant = true`（`initiatives.saveDraft` 除外：整份改写阶段与工作包是页面编辑器的事），不进命令面板（从主页「直接开始」面板开始）；`initiatives.create` 的 `produces: initiative`，其余带 `id` 的操作 `refs.id = initiative`。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
 | GET | `/initiative-templates` | `initiativeTemplates.list` | read | `{ items: InitiativeTemplateDTO[] }`：内置组合模板按内置顺序，其后是自定义模板（按创建时间） |
-| POST | `/initiative-templates` | `initiativeTemplates.create` | write（专业，仅 UI） | `{ key, name, description, phases, items }` → 201 模板；按 `validateInitiativeDraft(…, { template: true })` 校验（工作包须使用可独立启动且无需页面测试授权范围的流程，至少一个工作包的需求含 `{{requirement}}`，否则 `INITIATIVE_BREAKDOWN_INVALID` 子码 `TEMPLATE_REQUIREMENT_MISSING`）；key 已被占用 `INITIATIVE_TEMPLATE_ALREADY_EXISTS`。「存为模板」与「复制」都是界面预填后调用它（34 §15.6），没有单独的操作 |
-| PUT | `/initiative-templates/:key` | `initiativeTemplates.update` | write（专业，仅 UI） | 同上，就地修改；内置模板 `INITIATIVE_TEMPLATE_READONLY`；用它开始的需求计划不受影响（快照） |
-| DELETE | `/initiative-templates/:key` | `initiativeTemplates.delete` | critical（专业，仅 UI） | 204；内置模板 `INITIATIVE_TEMPLATE_READONLY`；用它开始的需求计划保留阶段与工作包，页头的来源变为空 |
+| POST | `/initiative-templates` | `initiativeTemplates.create` | write（仅 UI） | `{ key, name, description, phases, items }` → 201 模板；按 `validateInitiativeDraft(…, { template: true })` 校验（工作包须使用可独立启动且无需页面测试授权范围的流程，至少一个工作包的需求含 `{{requirement}}`，否则 `INITIATIVE_BREAKDOWN_INVALID` 子码 `TEMPLATE_REQUIREMENT_MISSING`）；key 已被占用 `INITIATIVE_TEMPLATE_ALREADY_EXISTS`。「存为模板」与「复制」都是界面预填后调用它（34 §15.6），没有单独的操作 |
+| PUT | `/initiative-templates/:key` | `initiativeTemplates.update` | write（仅 UI） | 同上，就地修改；内置模板 `INITIATIVE_TEMPLATE_READONLY`；用它开始的需求计划不受影响（快照） |
+| DELETE | `/initiative-templates/:key` | `initiativeTemplates.delete` | critical（仅 UI） | 204；内置模板 `INITIATIVE_TEMPLATE_READONLY`；用它开始的需求计划保留阶段与工作包，页头的来源变为空 |
 | GET | `/initiatives?projectId&limit&cursor` | `initiatives.list` | read | `{ items: InitiativeSummaryDTO[], nextCursor }`，按编号倒序 |
 | POST | `/initiatives` | `initiatives.create` | write | `{ projectId, templateKey?, allowedWorkflows?, requirement, attachmentIds?（≤ 9）, baseBranch?, review = false, confirmItemPlans = false }` → 201 `InitiativeDetailDTO`；模板的 `{{requirement}}` 替换为需求后校验（`INITIATIVE_BREAKDOWN_INVALID`，替换后过长为 `VALIDATION_FAILED`）；`review` 为假时直接确认并开启第 1 阶段，可以开始的工作包立即开始；省略 `templateKey` 时由 AI 拆解：先校验 `allowedWorkflows` 都存在（省略时存为默认：会改动仓库的内置流程，`isDefaultInitiativeWorkflow`，34 §5.1；用模板创建的为 `null`，不限），建好空的需求计划并开始一次 `breakdown` run（`breaking_down`），交上来的草稿停在 `draft_ready` 等确认 |
 | GET | `/initiatives/:id` | `initiatives.get` | read | `InitiativeDetailDTO`：阶段（含是否已开启）、工作包（显示状态、当前任务摘要、本轮交付、开始失败的原因）、资料附件；404 `INITIATIVE_NOT_FOUND` |
@@ -540,7 +540,7 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 
 ## 13d. 定时任务（v1.2）
 
-见 [22-scheduled-tasks.md §9](22-scheduled-tasks.md#9-api-与操作清单)。全部 `mode = simple`、`expose.assistant = true`；`schedules.create` 进命令面板。
+见 [22-scheduled-tasks.md §9](22-scheduled-tasks.md#9-api-与操作清单)。全部 `expose.assistant = true`；`schedules.create` 进命令面板。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -555,7 +555,7 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 
 ## 13f. 页面预览（v1.3，29 §4）
 
-`mode = simple`，不进命令面板。`get` / `start` / `stop` 已接入助手，启动和停止按 write 确认（支持「总是允许」）；主工作区的 `trial` 不暴露给助手。
+不进命令面板。`get` / `start` / `stop` 已接入助手，启动和停止按 write 确认（支持「总是允许」）；主工作区的 `trial` 不暴露给助手。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -566,7 +566,7 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 
 ### 13f′. 网站登录（v1.3，29 §8.6）
 
-`mode = simple`，不进命令面板与助手（网站登录是用户自己的事）。
+不进命令面板与助手（网站登录是用户自己的事）。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -588,7 +588,7 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 | --- | --- | --- | --- | --- |
 | POST | `/browser/read-url` | `browser.readUrl` | read | `{ url }`（http(s)）→ `{ url, title, tab: 'site', page, settled, logs }`；`page` 为有长度限制的文字结构，`logs` 为控制台错误/提醒、异常与失败请求（12 §6.17） |
 
-`mode = simple`、`expose.assistant = true`。使用 `persist:aw-sites` 的已有登录，按网站规则限制地址与重定向；即使某条规则是可操作，读取时也强制只读，拦截非 GET/HEAD/OPTIONS 请求与 WebSocket。无法归属标签页的 Worker 不继承权限，拒绝并记录日志。整体读取最长 `BROWSER_READ_TIMEOUT_MS`（30000），超时返回 502 `BROWSER_READ_FAILED`（`details.reason = timeout`）。临时标签页在成功、登录要求、导航失败或超时后均关闭，不改变用户的标签页与执行任务的浏览器会话。
+`expose.assistant = true`。使用 `persist:aw-sites` 的已有登录，按网站规则限制地址与重定向；即使某条规则是可操作，读取时也强制只读，拦截非 GET/HEAD/OPTIONS 请求与 WebSocket。无法归属标签页的 Worker 不继承权限，拒绝并记录日志。整体读取最长 `BROWSER_READ_TIMEOUT_MS`（30000），超时返回 502 `BROWSER_READ_FAILED`（`details.reason = timeout`）。临时标签页在成功、登录要求、导航失败或超时后均关闭，不改变用户的标签页与执行任务的浏览器会话。
 
 错误：非法地址或 URL 中携带用户名/密码为 400 `VALIDATION_FAILED`；规则不允许的初始地址 403 `BROWSER_SITE_NOT_ALLOWED`；登录页 409 `BROWSER_LOGIN_REQUIRED`；导航失败（含被拒绝的重定向）502 `BROWSER_READ_FAILED`。没有图片/PDF、点击或输入能力。
 
@@ -602,7 +602,7 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 
 ## 13e. PPT（v1.2）
 
-见 [23-ppt.md §8](23-ppt.md#8-api操作清单)。全部 `mode = simple`、`expose.assistant = true`、不进命令面板（D96）；改动内容的 write 操作在有 AI 工作进行中时 409 `DECK_BUSY`；发起 AI 工作时 opencode 未就绪 503。`model` 同知识问答（`provider/model`、`null` 或省略）。
+见 [23-ppt.md §8](23-ppt.md#8-api操作清单)。全部 `expose.assistant = true`、不进命令面板（D96）；改动内容的 write 操作在有 AI 工作进行中时 409 `DECK_BUSY`；发起 AI 工作时 opencode 未就绪 503。`model` 同知识问答（`provider/model`、`null` 或省略）。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -756,7 +756,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 ## 数据库调查活动
 
-`GET /database-investigations/:kind/:id` 读取任务（`task`）或助手会话（`assistant`）的调查活动。服务端从所属对象取项目。返回的 `items` 包含问题、状态、已取得的证据、回答及历轮结果，按最近更新时间降序排列。助手调查详情在专业模式下展示。
+`GET /database-investigations/:kind/:id` 读取任务（`task`）或助手会话（`assistant`）的调查活动。服务端从所属对象取项目。返回的 `items` 包含问题、状态、已取得的证据、回答及历轮结果，按最近更新时间降序排列。展开助手对应的操作可查看调查详情。
 
 ## 启动环境变量
 
@@ -765,11 +765,11 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | `GET /settings/startup-environment` | 返回有序的 `items` 和版本标识 `revision`。普通变量带名称和值，密钥只返回名称和 `secret: true`。 |
 | `PUT /settings/startup-environment` | 保存整份列表。设置页提交 `expectedRevision`，版本已变化时返回冲突并保留草稿。以同名密钥且省略 `value` 表示保留原密钥。传空字符串表示显式设置为空，传空列表清除配置。 |
 
-这两个操作供专业模式设置页使用。启动配置和密钥值独立于通用设置及助手工具。
+这两个操作供设置页使用。启动配置和密钥值独立于通用设置及助手工具。
 
 ## OpenCode 模型请求头
 
-专业设置通过 `GET /settings/opencode-headers` 读取、`PUT /settings/opencode-headers` 替换列表，沿用上节的密钥省略和版本冲突约定。头名按 HTTP token 校验且大小写不敏感，值接受可打印 ASCII 字符和制表符，拒绝换行。Host、Content-Length 等传输控制字段由客户端管理。此配置在 OpenCode 下次启动时生效，作用于所有所选模型供应商。
+模型与执行设置通过 `GET /settings/opencode-headers` 读取、`PUT /settings/opencode-headers` 替换列表，沿用上节的密钥省略和版本冲突约定。头名按 HTTP token 校验且大小写不敏感，值接受可打印 ASCII 字符和制表符，拒绝换行。Host、Content-Length 等传输控制字段由客户端管理。此配置在 OpenCode 下次启动时生效，作用于所有所选模型供应商。
 
 ## 审批与角色模型
 
@@ -783,11 +783,11 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 `GET /api/v1/attempts/:id/context` 与 `GET /api/v1/assistant/conversations/:id/context` 为只读操作，返回同一 `ContextDetailDTO`。服务端从所属记录定位物理 Session 与目录。无 Session 时返回空历史。按 V1 已完成的原生摘要、父 compaction 标记与保留尾段定位活跃窗口，归档消息的有效 token 为零。
 
-`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。后台摘要来自现有摘要表。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前模式的 AW MCP 与可获取的原生工具定义，historyEstimate 为各分类之和。原生工具不可用时仍统计 AW MCP。
+`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。后台摘要来自现有摘要表。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前通道的 AW MCP 与可获取的原生工具定义，historyEstimate 为各分类之和。原生工具不可用时仍统计 AW MCP。
 
 ## 项目设计
 
-操作路径、请求与风险级别见 [44 §8](44-project-design.md#8-api操作清单与-sse)。以下操作通过 Operation Registry 注册，专业模式可在助手中调用；项目入口可在两种模式访问。
+操作路径、请求与风险级别见 [44 §8](44-project-design.md#8-api操作清单与-sse)。以下操作通过 Operation Registry 注册，项目入口可访问，助手可在所属项目内调用。
 `design.updated` 的数据为 `{ designId }`，表示设计或其关联内容有变更。一次尝试的状态和会话内容分别通过 `attempt.updated` 和 `attempt.transcript` 推送。
 
 | 操作 | 路径 | 请求与返回 |
@@ -827,7 +827,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 ## 日常工作台（50 · 01–06）
 
-下表均为 `/api/v1` 下的应用操作。简单和专业模式可用，不作为助手工具。浏览器导航入口由路由提供。
+下表均为 `/api/v1` 下的应用操作。这些操作不作为助手工具。浏览器导航入口由路由提供。
 
 | 操作 | 方法与路径 | 输入、结果与风险 |
 | --- | --- | --- |
@@ -845,7 +845,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | `browser.bookmarkPersonalPage` | POST `/browser/personal/bookmarks` | 写。action.kind 为 add 时传 tabId，为 remove 时传 url。 |
 | `browser.clearPersonalHistory` | DELETE `/browser/personal/history` | 关键操作。清空浏览记录，保留登录与收藏。 |
 
-对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
+对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。仅真实委派子会话含 `delegationParentId`，分叉或继续会话不设置。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
 
 ## 项目开发（50 · 07–14）
 

@@ -24,11 +24,11 @@ import {
   TASK_RUN_TIMEOUT_MS,
 } from './helpers.ts';
 
-test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' }));
+test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex }));
 
 test('项目配置一个回放脚本，按用例版本比对、处置差异并从修复提交复测', async ({ page, request }, info) => {
   await page.setViewportSize({ width: 1280, height: 1060 });
-  await patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   const current = await createProject(request, null);
   const legacy = await createProject(request, null);
   writeFileSync(
