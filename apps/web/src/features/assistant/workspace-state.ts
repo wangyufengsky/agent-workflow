@@ -10,13 +10,15 @@ import { queryOptions } from '@tanstack/react-query';
 import { create } from 'zustand';
 import { callOperation } from '../../api/client.ts';
 
-type Panel = 'context' | 'files' | 'changes' | 'browser';
+type Panel = 'context' | 'files' | 'changes' | 'browser' | 'tools';
 type View = {
   panel?: Panel | null;
   terminal?: boolean;
   expanded?: boolean;
   previewTask?: string;
   path?: string | null;
+  position?: { line: number; column: number } | undefined;
+  diagnosticPaths?: string | undefined;
   tree?: string[];
   locate?: string;
   change?: { path: string; side: WorkspaceDiffSide } | null;
@@ -51,10 +53,10 @@ export function addReference(id: string, ref: WorkspaceReference) {
   );
   updateWorkbench(id, { refs: [...refs, ref], expanded: false });
 }
-export function openFile(id: string, path: string) {
+export function openFile(id: string, path: string, position?: { line: number; column: number }) {
   const parts = path.split('/');
   const tree = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'));
-  updateWorkbench(id, { panel: 'files', previewTask: '', path, tree, locate: '' });
+  updateWorkbench(id, { panel: 'files', previewTask: '', path, tree, position, locate: '' });
 }
 export type DevelopmentConversation = AssistantConversationDTO & {
   workspace: NonNullable<AssistantConversationDTO['workspace']>;

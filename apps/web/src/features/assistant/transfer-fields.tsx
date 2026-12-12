@@ -1,0 +1,181 @@
+import type { AssistantConversationDTO, SkillRef, TransferSource, WorkspaceReference } from '@aw/shared';
+import { useQuery } from '@tanstack/react-query';
+import { type ReactNode, useState } from 'react';
+import { Button } from '../../components/button.tsx';
+import { ErrorState } from '../../components/error-state.tsx';
+import { TRANSFER_COPY as C } from '../../copy/task-transfer.ts';
+import s from './task-transfer.module.css';
+import { transferTargetQuery } from './task-transfer.queries.ts';
+import { fileQuery, inWorkspace } from './workspace-state.ts';
+
+export type TransferDraft = {
+  conversation: AssistantConversationDTO;
+  seq: number;
+  initial: string;
+  skills: SkillRef[];
+  attachments: { id: string; name: string }[];
+  messages: { seq: number; text: string; author: string }[];
+  older: ReactNode;
+};
+export type TransferSelection = Omit<TransferSource, 'requestId'>;
+
+function ChangedFile({
+  conversation: c,
+  path,
+  remove,
+  add,
+  selected,
+}: {
+  conversation: AssistantConversationDTO;
+  path: string;
+  remove: () => void;
+  add: (item: WorkspaceReference) => void;
+  selected: boolean;
+}) {
+  const [open, set] = useState(false);
+  return (
+    <div>
+      <div className={s.row}>
+        <code>{path}</code>
+        {inWorkspace(c) && (
+          <Button size="sm" onClick={() => set(!open)}>
+            {selected ? C.changed : C.current}
+          </Button>
+        )}
+        {selected && (
+          <Button size="sm" onClick={remove}>
+            {C.remove}
+          </Button>
+        )}
+      </div>
+      {open && inWorkspace(c) && (
+        <FilePreview
+          options={fileQuery(c, path)}
+          select={(version) => {
+            add({ workspaceId: c.workspace.id, path, version });
+            set(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function FilePreview({
+  options,
+  select,
+}: {
+  options: ReturnType<typeof fileQuery>;
+  select: (version: string) => void;
+}) {
+  const q = useQuery({ ...options, staleTime: 0 });
+  if (q.isError) return <ErrorState error={q.error} />;
+  if (q.isPending || q.isFetching) return <progress />;
+  const file = q.data;
+  return file.kind === 'text' ? (
+    <>
+      <pre className={s.preview}>{file.content}</pre>
+      <Button onClick={() => select(file.version)}>{C.selected}</Button>
+    </>
+  ) : (
+    <span className="hint">{C.noText}</span>
+  );
+}
+
+export function useTransferFields(
+  draft: TransferDraft | undefined,
+  projectId: string,
+  workflowId: string | undefined,
+  append: (text: string) => void,
+) {
+  const [ref, setRef] = useState(draft?.initial ?? '');
+  const [typed, edit] = useState(ref);
+  const [workspaceFiles, setFiles] = useState<WorkspaceReference[]>([]);
+  const [anchor, setAnchor] = useState<number>();
+  const target = useQuery(
+    transferTargetQuery({
+      id: draft?.conversation.id ?? '',
+      projectId,
+      workflowId: workflowId ?? '',
+      ...(ref && { ref }),
+    }),
+  );
+  if (!draft) return {};
+  const data = target.data;
+  const ready = data && !target.isError && !target.isFetching && typed.trim() === ref;
+  const selection: TransferSelection | undefined = ready
+    ? {
+        id: draft.conversation.id,
+        seq: anchor ?? draft.seq,
+        skills: draft.skills,
+        workspaceFiles,
+        revision: data.revision,
+        ...(ref && { ref }),
+      }
+    : undefined;
+  const fields = (
+    <section className={s.section} aria-label={C.review}>
+      <div className={s.row}>
+        <label className={s.row}>
+          {C.ref}
+          <input className="input" value={typed} onChange={(e) => edit(e.target.value)} />
+        </label>
+        <Button
+          size="sm"
+          pending={target.isFetching}
+          onClick={() => {
+            if (typed.trim() === ref) void target.refetch();
+            else setRef(typed.trim());
+          }}
+        >
+          {C.refresh}
+        </Button>
+      </div>
+      {target.isError && <ErrorState error={target.error} />}
+      {typed.trim() !== ref && <span className="hint">{C.notReady}</span>}
+      {data && (
+        <>
+          <span className="hint">{C.commit(data.commit)}</span>
+          <span className="hint">{C.roleList(data.roles)}</span>
+          {(data.changes.length > 0 || workspaceFiles.length > 0) && (
+            <details open>
+              <summary>{C.dirty}</summary>
+              {[...new Set([...data.changes, ...workspaceFiles.map((f) => f.path)])].map((path) => (
+                <ChangedFile
+                  conversation={draft.conversation}
+                  path={path}
+                  key={path}
+                  selected={workspaceFiles.some((f) => f.path === path)}
+                  remove={() => setFiles(workspaceFiles.filter((f) => f.path !== path))}
+                  add={(item) => setFiles([...workspaceFiles.filter((f) => f.path !== path), item])}
+                />
+              ))}
+            </details>
+          )}
+        </>
+      )}
+      <details>
+        <summary>{C.more}</summary>
+        {draft.older}
+        {draft.messages.map((m) => (
+          <div key={m.seq} className={s.section}>
+            <div className={s.row}>
+              {m.author}
+              <Button
+                size="sm"
+                onClick={() => {
+                  append(m.text);
+                  setAnchor(m.seq);
+                }}
+              >
+                {C.add}
+              </Button>
+            </div>
+            <div className={s.preview}>{m.text}</div>
+          </div>
+        ))}
+      </details>
+    </section>
+  );
+  return { selection, fields };
+}

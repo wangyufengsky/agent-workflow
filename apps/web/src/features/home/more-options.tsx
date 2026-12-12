@@ -43,6 +43,7 @@ export function MoreOptionsFields({
   id,
   project,
   showBranch = true,
+  branchLabel = C.baseBranch,
   value,
   onChange,
   confirmPlan,
@@ -51,6 +52,7 @@ export function MoreOptionsFields({
   id: string;
   project: ProjectDTO;
   showBranch?: boolean;
+  branchLabel?: string | undefined;
   value: MoreOptions;
   onChange: (value: MoreOptions) => void;
   confirmPlan: boolean;
@@ -81,7 +83,7 @@ export function MoreOptionsFields({
           </label>
           {showBranch && (
             <label className={styles.field}>
-              <span>{C.baseBranch}</span>
+              <span>{branchLabel}</span>
               <span className={styles.branch}>
                 <Icon name="branch" size="sm" />
                 <select

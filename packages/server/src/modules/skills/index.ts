@@ -1,7 +1,10 @@
 import {
+  cancelSkillGenerationOp,
   createSkillOp,
   deleteSkillOp,
   discoverSkillsOp,
+  exportSkillOp,
+  generateSkillOp,
   getSkillCatalogOp,
   getSkillVersionOp,
   listProjectSkillBindingsOp,
@@ -12,17 +15,22 @@ import {
   updateSkillOp,
 } from '@aw/shared';
 import { implement } from '../../core/operations/operations.ts';
+import { createSkillGeneration, type GenerationDeps } from './skill-generation.ts';
 import { createSkillsService } from './skills.service.ts';
 
 export { withUserSkills } from './skill-markdown.ts';
 export { createSkillRuntime, type SkillRuntime } from './skill-runtime.ts';
 export type { SkillsService } from './skills.service.ts';
 
-export function createSkillsModule(deps: Parameters<typeof createSkillsService>[0]) {
+export function createSkillsModule(deps: Parameters<typeof createSkillsService>[0] & GenerationDeps) {
   const service = createSkillsService(deps);
+  const generation = createSkillGeneration(deps, service);
   return {
     service,
     operations: [
+      implement(generateSkillOp, generation.generate),
+      implement(cancelSkillGenerationOp, ({ requestId }) => generation.cancel(requestId)),
+      implement(exportSkillOp, ({ id, version }) => generation.exportVersion(id, version)),
       implement(listSkillsOp, () => ({ items: service.list() })),
       implement(getSkillCatalogOp, () => service.catalog()),
       implement(setSkillScopeOp, (input) => service.setScope(input)),

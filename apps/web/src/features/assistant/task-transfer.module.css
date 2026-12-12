@@ -1,0 +1,53 @@
+:global(.dialog):has(.sheet) {
+  width: min(800px, calc(100vw - 32px));
+}
+.sheet,
+.section {
+  display: grid;
+  min-width: 0;
+  gap: var(--s-2);
+  overflow-wrap: anywhere;
+}
+.section {
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.section summary {
+  cursor: pointer;
+}
+.preview {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 10em;
+  font-size: var(--fs-sm);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.row > input:not([type="checkbox"]) {
+  flex: 1;
+  min-width: 0;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 var(--s-3);
+  min-width: 0;
+  flex-wrap: wrap;
+  max-height: 25vh;
+  overflow: auto;
+}
+.bar > details {
+  min-width: 0;
+  flex: 1;
+}
+.bar summary {
+  cursor: pointer;
+  color: var(--sub);
+  font-size: var(--fs-sm);
+}

@@ -223,6 +223,7 @@ export function useDeleteConversation() {
       queryClient.setQueryData<AssistantConversationDTO[]>(queryKeys.assistantConversations, (old) =>
         old?.filter((c) => c.id !== id),
       );
+      void queryClient.invalidateQueries({ queryKey: ['assistant-transfers'] });
       queryClient.removeQueries({ queryKey: ['assistant', id] });
     },
   });

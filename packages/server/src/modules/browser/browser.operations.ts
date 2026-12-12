@@ -1,12 +1,14 @@
 import {
   bookmarkPersonalPageOp,
   captureBrowserTestOp,
+  capturePersonalEvidenceOp,
   clearPersonalHistoryOp,
   clearSiteLoginOp,
   closeUserTabOp,
   listBrowserFramesOp,
   listBrowserTestActionsOp,
   listPersonalBrowserOp,
+  listPersonalEvidenceOp,
   listPersonalPagesOp,
   listSiteLoginsOp,
   navigatePersonalTabOp,
@@ -17,6 +19,8 @@ import {
   pickFrontendElementOp,
   readWebsiteOp,
   resumeBrowserCaseOp,
+  searchPersonalSourcesOp,
+  setPersonalAccessOp,
   setUserViewportOp,
   snapshotPersonalTabOp,
   takeBrowserCaseHandoffOp,
@@ -28,6 +32,12 @@ import type { BrowserService } from './browser.service.ts';
 export function browserOperations(browser: BrowserService) {
   return [
     implement(listPersonalBrowserOp, () => browser.personal.list()),
+    implement(listPersonalEvidenceOp, ({ tabId }) => browser.personal.evidence(tabId)),
+    implement(capturePersonalEvidenceOp, browser.personal.capture),
+    implement(setPersonalAccessOp, browser.personal.setAccess),
+    implement(searchPersonalSourcesOp, ({ tabId, conversationId, requestId }) =>
+      browser.personal.search(tabId, conversationId, requestId),
+    ),
     implement(openPersonalTabOp, () => browser.personal.open()),
     implement(navigatePersonalTabOp, ({ tabId, url }) => browser.personal.navigate(tabId, url)),
     implement(snapshotPersonalTabOp, ({ tabId, selection }) => browser.personal.snapshot(tabId, selection)),

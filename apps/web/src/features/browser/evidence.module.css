@@ -1,0 +1,60 @@
+.stack,
+.logs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-3);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.stack img {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.stack pre {
+  white-space: pre-wrap;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+.logs {
+  max-height: 28vh;
+  overflow: auto;
+  gap: var(--s-1);
+}
+.logs > div {
+  padding: var(--s-2);
+  background: var(--fill-1);
+  border-radius: var(--r-sm);
+}
+.stack label {
+  cursor: pointer;
+}
+.stack input {
+  margin-right: var(--s-2);
+}
+.row,
+.grant,
+.target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+}
+.row {
+  justify-content: space-between;
+}
+.target select {
+  flex: 1;
+  min-width: 0;
+}
+.grant {
+  padding: var(--s-2) var(--s-3);
+  background: var(--accent-fill);
+  color: var(--accent);
+  font-size: var(--fs-sm);
+}
+.grant span {
+  flex: 1;
+  min-width: 0;
+}

@@ -1,0 +1,198 @@
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  AssistantPage,
+  abortAssistantOp,
+  closeAssistantTerminalOp,
+  createAssistantTerminalOp,
+  deleteConversationOp,
+  ErrorCode,
+  getAssistantHistoryOp,
+  getConversationOp,
+  getModelSlotsOp,
+  DevelopmentWorkspaceKind as Kind,
+  listWorkspaceActivityOp,
+  openDevelopmentConversationOp,
+  previewAssistantHistoryOp,
+  DevelopmentRole as Role,
+  releaseDevelopmentWorkspaceOp,
+  ServerEventType,
+  sendAssistantMessageOp,
+  trustDevelopmentProjectOp,
+  undoAssistantTurnOp,
+  updateSettingsOp,
+} from '@aw/shared';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
+import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
+import { listAssistantCommands } from './assistant.commands.ts';
+
+let t: TestApp;
+beforeEach(async () => {
+  t = await createTestApp();
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 6 });
+});
+afterEach(() => t.close());
+async function open(projectId: string, kind: Kind = Kind.Direct, agentId: Role = Role.Build) {
+  const c = (await t.call(openDevelopmentConversationOp, { projectId, kind, agentId })).body;
+  if (!c.workspace) throw new Error('No workspace');
+  return { ...c, workspace: c.workspace };
+}
+const message = (id: string) => ({ id, text: '开始处理', context: { page: AssistantPage.Home, params: {} } });
+const send = async (id: string) => (await t.call(sendAssistantMessageOp, message(id))).body;
+const state = async (id: string) => (await t.call(getConversationOp, { id })).body;
+const slots = async () => (await t.call(getModelSlotsOp, {})).body;
+const textSeen = (id: string) =>
+  waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantTranscript,
+    (d) => d.conversationId === id && d.entries.some((e) => e.kind === 'text'),
+  );
+const idle = (id: string) =>
+  waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+async function hold(id: string) {
+  const working = textSeen(id);
+  t.fake.enqueue(script().text('正在写入').hang());
+  await send(id);
+  await working;
+}
+it('同一真实目录的不同登记按顺序写入，可取消或删除中间请求；只读、独立工作区与另一项目同时运行', async () => {
+  const { project, repo } = await addProject(t);
+  const active = await open(project.id);
+  const next = await open(project.id);
+  const cancelled = await open(project.id);
+  const deleted = await open(project.id);
+  const last = await open(project.id);
+  const isolated = await open(project.id, Kind.Isolated);
+  const other = await open((await addProject(t)).project.id);
+  const reading = await open(project.id, Kind.Direct, Role.Readonly);
+  expect(active.workspace.id).not.toBe(next.workspace.id);
+  expect(active.workspace.directory).toBe(next.workspace.directory);
+  await writeFile(join(repo.path, 'untracked.txt'), 'local');
+  await hold(active.id);
+  for (const c of [next, cancelled, deleted, last]) {
+    expect(await send(c.id)).toMatchObject({ busy: true, writeOwnerId: active.id, queuePosition: null });
+  }
+  expect(await slots()).toMatchObject({ inUse: 1, queued: 0 });
+  expect(t.fake.prompts).toHaveLength(1);
+  await hold(reading.id);
+  await hold(isolated.id);
+  await hold(other.id);
+  expect(await slots()).toMatchObject({ inUse: 4, queued: 0 });
+  const current = (await t.call(listWorkspaceActivityOp, { projectId: project.id })).body.items;
+  expect(current).toContainEqual(
+    expect.objectContaining({ id: active.workspace.id, ownerId: active.id, changes: 1, terminals: 0 }),
+  );
+  expect(current).toContainEqual(
+    expect.objectContaining({ id: isolated.workspace.id, ownerId: isolated.id, changes: 0 }),
+  );
+  expect(current.some((row) => row.id === other.workspace.id)).toBe(false);
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: isolated.workspace.id })).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceBusy },
+  });
+  await t.call(abortAssistantOp, { id: cancelled.id });
+  await t.call(deleteConversationOp, { id: deleted.id });
+  expect((await state(cancelled.id)).writeOwnerId).toBeUndefined();
+  const started = textSeen(next.id);
+  t.fake.enqueue(script().text('轮到我了').hang());
+  await t.call(abortAssistantOp, { id: active.id });
+  await started;
+  expect((await state(last.id)).writeOwnerId).toBe(next.id);
+  const done = idle(last.id);
+  t.fake.enqueue(script().text('结束'));
+  await t.call(abortAssistantOp, { id: next.id });
+  await done;
+  expect(t.fake.prompts).toHaveLength(6);
+  expect((await state(isolated.id)).busy).toBe(true);
+  for (const c of [isolated, other, reading]) await t.call(abortAssistantOp, { id: c.id });
+  expect((await slots()).inUse).toBe(0);
+  await t.call(deleteConversationOp, { id: isolated.id });
+  const { dataDir, fake } = t;
+  await t.close();
+  t = await createTestApp({ dataDir, fake });
+  expect((await state(next.id)).workspace?.directory).toBe(active.workspace.directory);
+  const restarted = (await t.call(listWorkspaceActivityOp, {})).body.items;
+  expect(restarted.every((row) => !row.ownerId && row.terminals === 0)).toBe(true);
+  expect(restarted.some((row) => row.id === isolated.workspace.id)).toBe(true);
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: isolated.workspace.id })).status).toBe(204);
+  expect(existsSync(isolated.workspace.directory)).toBe(false);
+  expect(existsSync(active.workspace.directory)).toBe(true);
+});
+it('写入命令等待期间取消不执行；真正获准后计入变更，其他会话写入时无法撤销', async () => {
+  const { repo, project } = await addProject(t, { files: { '.opencode/commands/marker.md': 'check $ARGUMENTS' } });
+  const first = await open(project.id);
+  const second = await open(project.id);
+  await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true });
+  await hold(first.id);
+  const name = 'done.txt';
+  const path = join(repo.path, name);
+  const command = {
+    id: listAssistantCommands(repo.path).find((c) => c.name === 'marker')?.id ?? '',
+    arguments: '!\x60echo hello > done.txt\x60',
+    confirmedShell: true,
+  };
+  const apply = async () => (await t.call(sendAssistantMessageOp, { ...message(second.id), command })).body;
+  expect((await apply()).writeOwnerId).toBe(first.id);
+  await t.call(abortAssistantOp, { id: second.id });
+  expect(existsSync(path)).toBe(false);
+  expect((await apply()).writeOwnerId).toBe(first.id);
+  const done = idle(second.id);
+  t.fake.enqueue(script().text('已写入'));
+  await t.call(abortAssistantOp, { id: first.id });
+  await done;
+  expect((await readFile(path, 'utf8')).trim()).toBe('hello');
+  const history = (await t.call(getAssistantHistoryOp, { id: second.id })).body;
+  const turn = history.turns.at(-1);
+  if (!turn) throw new Error('No turn recorded');
+  const input = { id: second.id, turnId: turn.turnId };
+  const preview = (await t.call(previewAssistantHistoryOp, { ...input, redo: false })).body;
+  await hold(first.id);
+  const undo = () => t.call(undoAssistantTurnOp, { ...input, revision: preview.revision });
+  expect((await undo()).body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+  expect(existsSync(path)).toBe(true);
+  await t.call(abortAssistantOp, { id: first.id });
+  const restored = await undo();
+  // 命令仅能识别整个目录的前后差异，不能把路径归给助手并自动删除。
+  expect(preview.conflicts).toEqual([name]);
+  expect(restored.body).toMatchObject({ error: { code: ErrorCode.AssistantHistoryConflict } });
+  expect(existsSync(path)).toBe(true);
+});
+it('运行时失联后释放占用与等待，不会自动派发排队的消息', async () => {
+  const { project } = await addProject(t);
+  const first = await open(project.id);
+  const second = await open(project.id);
+  await hold(first.id);
+  await send(second.id);
+  const stopped = idle(second.id);
+  t.fake.crash();
+  await stopped;
+  expect((await state(first.id)).busy).toBe(false);
+  expect((await state(second.id)).writeOwnerId).toBeUndefined();
+  expect((await slots()).inUse).toBe(0);
+  expect(t.fake.prompts).toHaveLength(1);
+});
+
+it('两个会话使用同一个独立工作区时，终端归属按会话显示，关掉终端才能释放', async () => {
+  const { project } = await addProject(t);
+  const one = await open(project.id, Kind.Isolated);
+  const other = (
+    await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      kind: Kind.Isolated,
+      workspaceId: one.workspace.id,
+    })
+  ).body;
+  const terminal = await t.call(createAssistantTerminalOp, { id: other.id });
+  expect(terminal.status).toBe(201);
+  const activity = async () => (await t.call(listWorkspaceActivityOp, {})).body.items;
+  expect(await activity()).toMatchObject([{ id: one.workspace.id, terminals: 1, terminalOwners: [other.id] }]);
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: one.workspace.id })).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceBusy },
+  });
+  await t.call(closeAssistantTerminalOp, { id: other.id, terminalId: terminal.body.id });
+  expect(await activity()).toMatchObject([{ terminals: 0, terminalOwners: [] }]);
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: one.workspace.id })).status).toBe(204);
+});

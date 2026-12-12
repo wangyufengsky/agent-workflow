@@ -73,7 +73,7 @@ async function listFiles(cwd: string, path = '', q?: string) {
   };
 }
 
-async function read(cwd: string, path: string): Promise<WorkspaceFile> {
+export async function read(cwd: string, path: string): Promise<WorkspaceFile> {
   const { real } = await locate(cwd, path, 'file');
   const { size } = await stat(real);
   if (size > ATTACHMENT_BYTES_MAX) return { kind: 'large', size };
@@ -112,15 +112,15 @@ async function snapshot(cwd: string, ref: WorkspaceReference) {
 }
 
 /** 发送时从会话实际目录核对所有选区，统一进入原附件预算和历史。 */
-export async function prepareAssistantMessage(
-  conversations: AssistantService,
-  deps: Dependencies,
-  input: SendAssistantMessageRequest,
-): Promise<SendAssistantMessageRequest> {
+export async function prepareAssistantMessage<
+  T extends Pick<SendAssistantMessageRequest, 'id' | 'attachmentIds' | 'workspaceFiles'>,
+>(conversations: AssistantService, deps: Dependencies, input: T) {
   const { workspaceFiles, ...message } = input;
   const ids = message.attachmentIds ?? [];
-  // 从附件列表再次选用已发快照时也核对来源，不能通过附件 ID 绕过工作区归属。
+  // 原消息已有独立快照，目录释放后仍可交接。另行指定的工作区附件必须核对来源。
+  const sent = new Set(ids.length ? conversations.listAttachments(input.id).map((item) => item.id) : []);
   for (const id of ids) {
+    if (sent.has(id)) continue;
     const { origin } = deps.attachments.get(id);
     if (origin && 'workspaceId' in origin && origin.workspaceId)
       conversations.workspaceOf(input.id, origin.workspaceId);

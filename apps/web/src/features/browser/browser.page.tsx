@@ -19,6 +19,7 @@ import { PERSONAL_BROWSER_COPY as C, PREVIEW_PANE_COPY as P } from '../../copy/b
 import { usePlacedTab } from '../preview/use-placed-tab.ts';
 import styles from './browser.module.css';
 import { BrowserLibrary, type Library } from './browser-library.tsx';
+import { PersonalTools } from './personal-evidence.tsx';
 import { SharePage } from './share-page.tsx';
 
 const useBrowser = create<{ selected: string | null; requested: string | null }>(() => ({
@@ -206,6 +207,7 @@ export function BrowserPage({ split, onToggleSplit, onShare }: Props) {
               {C.bookmark}
             </Button>
             <ExternalLink href={current.url}>{P.openExternal}</ExternalLink>
+            <PersonalTools armed={current.picking === true} key={current.tabId} tabId={current.tabId} />
             <div className={styles.share}>
               <Button size="sm" icon="message" onClick={() => setShare(true)}>
                 {C.share}

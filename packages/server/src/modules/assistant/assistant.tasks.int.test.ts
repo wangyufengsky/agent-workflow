@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -6,8 +7,10 @@ import {
   cancelAssistantCallOp,
   confirmAssistantCallOp,
   createConversationOp,
+  createSkillOp,
   createTaskOp,
   DeliveryStrategy,
+  DevelopmentWorkspaceKind,
   deleteConversationOp,
   deliverTaskOp,
   ErrorCode,
@@ -16,16 +19,25 @@ import {
   getTaskOp,
   listConfirmationsOp,
   listTasksOp,
+  listTaskTransfersOp,
   MCP_SESSION_ARG,
   OPENCODE_ASSISTANT_AGENT,
+  openDevelopmentConversationOp,
+  PermissionMode,
+  readWorkspaceFileOp,
+  releaseDevelopmentWorkspaceOp,
   requestChangesOp,
   ServerEventType,
   sendAssistantMessageOp,
   startTaskOp,
   type TaskDetailDTO,
   TaskStatus,
+  TranscriptEntryKind,
+  transferTargetOp,
+  transferTaskOp,
   updateProjectOp,
   updateSettingsOp,
+  updateSkillOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -337,4 +349,120 @@ it('助手确认创建前端任务、继续修改同一分支并发起最终验�
   } finally {
     await mcp.close();
   }
+});
+
+it('从通用讨论确认交接，两次并发提交沿用同一草稿。删除来源和移动分支后仍从原提交独立完成', async () => {
+  const id = conversationId;
+  const request = { id, projectId: input.projectId, workflowId: input.workflowId };
+  const { body: preview } = await t.call(transferTargetOp, request);
+  expect(preview.roles.length).toBeGreaterThan(0);
+  expect(preview.commit).toBe((await repo.git('rev-parse', 'HEAD')).trim());
+  const seq = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq;
+  if (!seq) throw new Error('Missing source');
+  const source = { id, seq, requestId: 'first', revision: preview.revision, skills: [], workspaceFiles: [] };
+  const payload = { source, task: input };
+  const [a, b] = await Promise.all([t.call(transferTaskOp, payload), t.call(transferTaskOp, payload)]);
+  expect(a.status, a.raw.body).toBe(201);
+  expect(b.body.id).toBe(a.body.id);
+  expect((await t.call(listTasksOp, {})).body.items).toHaveLength(1);
+  expect((await t.call(listTaskTransfersOp, {})).body).toEqual([
+    { taskId: a.body.id, seq, conversationId: id, title: input.requirement, status: TaskStatus.Draft, available: true },
+  ]);
+  await repo.git('commit', '--allow-empty', '-m', 'manual');
+  expect(
+    (await t.call(transferTaskOp, { ...payload, source: { ...source, requestId: 'different' } })).body,
+  ).toMatchObject({ error: { code: ErrorCode.AssistantTransferChanged } });
+  expect((await t.call(deleteConversationOp, { id })).status).toBe(204);
+  expect((await t.call(listTaskTransfersOp, {})).body).toMatchObject([{ available: false }]);
+  await runToReview(a.body);
+  const task = (await t.call(getTaskOp, { id: a.body.id })).body;
+  expect(task.git.baseCommit).toBe(preview.commit);
+  expect(task.status).toBe(TaskStatus.Review);
+  expect(await repo.git('status', '--porcelain')).toBe('');
+});
+
+it('开发交接保留所选文件、审批和 Skill 版本。更新后提示修订，不继承完全访问', async () => {
+  const { projectId, workflowId } = input;
+  const { body: c } = await t.call(openDevelopmentConversationOp, {
+    projectId,
+    kind: DevelopmentWorkspaceKind.Direct,
+    permissionMode: PermissionMode.Full,
+  });
+  if (!c.workspace) throw new Error('Missing workspace');
+  const id = c.id;
+  const markdown = '---\nname: transfer-check\ndescription: verify\n---\nversion one';
+  const { body: skill } = await t.call(createSkillOp, { source: markdown });
+  const path = '修改 文件.ts';
+  await writeFile(join(repo.path, path), 'draft');
+  const workspaceId = c.workspace.id;
+  const file = (await t.call(readWorkspaceFileOp, { id, workspaceId, path })).body;
+  if (file.kind !== 'text') throw new Error('Missing workspace file');
+  const ref = { workspaceId, path, version: file.version };
+  await t.call(sendAssistantMessageOp, { id, text: '分析当前修改', context: HOME, skillIds: [skill.id] });
+  await t.fake.settled();
+  const { body: preview } = await t.call(transferTargetOp, { id, projectId, workflowId });
+  expect(preview.changes).toContain(path);
+  const seq = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq;
+  if (!seq) throw new Error('Missing message');
+  const source = {
+    id,
+    seq,
+    requestId: 'transfer',
+    revision: preview.revision,
+    skills: [{ id: skill.id, name: skill.name, version: 1 }],
+    workspaceFiles: [ref],
+  };
+  const task = { ...input, permissionMode: PermissionMode.Ask };
+  const a = await t.call(transferTaskOp, { source, task });
+  expect(a.status, a.raw.body).toBe(201);
+  expect(a.body.permissionMode).toBe(PermissionMode.Ask);
+  expect(a.body.skills).toEqual(source.skills);
+  expect(a.body.attachments).toMatchObject([{ origin: { workspaceId, path } }]);
+  const next = { ...source, requestId: 'second' };
+  await t.call(updateSkillOp, { id: skill.id, source: markdown + ' revised' });
+  expect((await t.call(transferTaskOp, { task, source: next })).body).toMatchObject({
+    error: { code: ErrorCode.SkillInvalid },
+  });
+  await writeFile(join(repo.path, path), 'new version');
+  expect((await t.call(transferTaskOp, { task, source: { ...next, skills: [] } })).body).toMatchObject({
+    error: { code: ErrorCode.WorkspaceFileChanged },
+  });
+  await t.call(deleteConversationOp, { id });
+  expect((await t.request({ method: 'GET', url: `/attachments/${a.body.attachments[0]?.id}/content` })).body).toBe(
+    'draft',
+  );
+  expect((await t.call(listTasksOp, {})).body.items).toHaveLength(1);
+});
+
+it('释放独立目录后仍可把原消息中的文件快照交给任务', async () => {
+  const { projectId, workflowId } = input;
+  const {
+    body: { id, workspace },
+  } = await t.call(openDevelopmentConversationOp, { projectId, kind: DevelopmentWorkspaceKind.Isolated });
+  if (!workspace) throw new Error('Missing workspace');
+  const path = 'README.md';
+  const scope = { id, workspaceId: workspace.id, path };
+  const file = (await t.call(readWorkspaceFileOp, scope)).body;
+  if (file.kind !== 'text') throw new Error('Missing text');
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  await t.call(sendAssistantMessageOp, {
+    id,
+    text: '参照原文',
+    context: HOME,
+    workspaceFiles: [{ workspaceId: workspace.id, path, version: file.version }],
+  });
+  await idle;
+  const message = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage);
+  const attachment = message?.data.attachments?.[0];
+  if (!message || !attachment) throw new Error('Missing snapshot');
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: workspace.id })).status).toBe(204);
+  const {
+    body: { revision },
+  } = await t.call(transferTargetOp, { id, projectId, workflowId });
+  const transferred = await t.call(transferTaskOp, {
+    source: { id, seq: message.seq, revision, requestId: 'history', skills: [], workspaceFiles: [] },
+    task: { ...input, attachmentIds: [attachment.id] },
+  });
+  expect(transferred.status, transferred.raw.body).toBe(201);
+  expect(transferred.body.attachments.map((item) => item.id)).toEqual([attachment.id]);
 });

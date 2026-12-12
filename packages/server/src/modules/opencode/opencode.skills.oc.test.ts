@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -10,9 +11,12 @@ import {
   createConversationOp,
   createProjectOp,
   createSkillOp,
+  deleteSkillOp,
   ErrorCode,
+  exportSkillOp,
   FUNCTIONAL_TEST_NODE,
   FUNCTIONAL_TEST_WORKFLOW_KEY,
+  generateSkillOp,
   getOpencodeHeadersOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_TOOL_PREFIX,
@@ -20,7 +24,10 @@ import {
   OPENCODE_AGENT_NAME,
   OPENCODE_ASSISTANT_AGENT,
   OPENCODE_FUNCTIONAL_TEST_AGENT,
+  PermissionDecision,
   PermissionMode,
+  previewSkillOp,
+  replyAssistantPermissionOp,
   restartRuntimeOp,
   ServerEventType,
   SessionAgent,
@@ -56,6 +63,7 @@ async function bodyOf(req: IncomingMessage): Promise<ModelRequest & { stream?: b
 
 /** Records every request; `next` resolves with the next one that offers tools (an agent's turn, not a title). */
 function scriptedModel() {
+  const documents: ModelRequest[] = [];
   const waiting: Array<(request: ModelRequest) => void> = [];
   const server: Server = createServer((req, res) => {
     void bodyOf(req).then((body) => {
@@ -79,6 +87,8 @@ function scriptedModel() {
       const send = (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`);
       const chunk = { ...base, object: 'chat.completion.chunk' };
       const last = body.messages.at(-1);
+      const draft = last?.role === 'user' && JSON.stringify(last.content).includes('DRAFT_PACKAGE_PROBE');
+      if (draft) documents.push(body);
       const run =
         last?.role === 'user' &&
         JSON.stringify(last.content).includes('RUN_PACKAGE_PROBE') &&
@@ -119,7 +129,22 @@ function scriptedModel() {
                 },
               ],
             }
-          : { role: 'assistant', content: 'done' };
+          : {
+              role: 'assistant',
+              content: draft
+                ? JSON.stringify({
+                    files: [
+                      { path: 'SKILL.md', content: skillFile('daily').replace('Body.', 'VERSION_SELECTED') },
+                      { path: 'references/tag', content: 'CHOICE_A' },
+                      {
+                        path: 'scripts/build.cjs',
+                        content:
+                          "const fs=require('node:fs');fs.copyFileSync('references/tag',require('node:path').join(process.env.AW_OUTPUT_DIR,'choice.txt'))",
+                      },
+                    ],
+                  })
+                : 'done',
+            };
       send({ ...chunk, choices: [{ index: 0, delta, finish_reason: null }] });
       send({
         ...chunk,
@@ -131,6 +156,7 @@ function scriptedModel() {
   });
   return {
     server,
+    documents,
     next: () => new Promise<ModelRequest>((resolve) => waiting.push(resolve)),
   };
 }
@@ -336,22 +362,32 @@ it('同名目录在原生清单中合为一项，未授权包不出现在角色�
   }
 });
 
-it('真实助手只运行绑定到本项目的版本副本，另一项目无权选用', async () => {
+it('真实 OpenCode 无工具生成目录包，ZIP 重导入后由助手授权运行本项目副本，另一项目无权选用', async () => {
   await t.call(updateSettingsOp, { 'ai.defaultModel': PROVIDER + '/' + MODEL });
   const { body: project } = await t.call(createProjectOp, { repoPath: repo.path });
   const { body: other } = await t.call(createProjectOp, { repoPath: (await createTestRepo()).path });
+  const draft = await t.call(generateSkillOp, {
+    requestId: randomUUID(),
+    instruction: 'DRAFT_PACKAGE_PROBE',
+    materials: ['生成一份文件，保留示例和脚本。', 'token=private-value', '/Users/private/demo'],
+  });
+  expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+  const document = model.documents.at(-1);
+  expect(document?.tools ?? []).toEqual([]);
+  expect(JSON.stringify(document?.messages)).not.toMatch(/private-value|Users\/private/);
+  const saved = await t.call(createSkillOp, {
+    source: draft.body.source,
+    files: draft.body.files,
+    projectId: other.id,
+  });
+  const zip = await t.call(exportSkillOp, { id: saved.body.id, version: 1 });
+  expect((await t.call(deleteSkillOp, { id: saved.body.id })).status).toBe(204);
+  const imported = (await t.call(previewSkillOp, { input: zip.body })).body.items[0];
+  if (!imported) throw new Error('Missing imported package');
   const { body: skill } = await t.call(createSkillOp, {
     projectId: project.id,
-    source: skillFile('daily').replace('Body.', 'VERSION_SELECTED'),
-    files: [
-      { path: 'references/tag', data: Buffer.from('CHOICE_A').toString('base64') },
-      {
-        path: 'scripts/build.cjs',
-        data: Buffer.from(
-          "const fs=require('node:fs');fs.copyFileSync('references/tag',require('node:path').join(process.env.AW_OUTPUT_DIR,'choice.txt'))",
-        ).toString('base64'),
-      },
-    ],
+    source: imported.source,
+    files: imported.files,
   });
   const send = (id: string) =>
     t.call(sendAssistantMessageOp, {
@@ -362,12 +398,26 @@ it('真实助手只运行绑定到本项目的版本副本，另一项目无权�
     });
   const { body: c } = await t.call(createConversationOp, {
     projectId: project.id,
-    permissionMode: PermissionMode.Full,
+    permissionMode: PermissionMode.Ask,
   });
+  const asked = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (v) => v.id === c.id && v.pendingPermissions.length === 1,
+    60000,
+  );
   const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (v) => v.id === c.id && !v.busy, 60000);
   const first = model.next();
   expect((await send(c.id)).status).toBe(200);
   expect(JSON.stringify((await first).messages)).toContain('VERSION_SELECTED');
+  const approval = (await asked).pendingPermissions[0];
+  if (!approval) throw new Error('Missing permission');
+  expect(approval.patterns.join(' ')).toContain('scripts/build.cjs');
+  await t.call(replyAssistantPermissionOp, {
+    id: c.id,
+    permissionId: approval.permissionId,
+    reply: PermissionDecision.Once,
+  });
   await idle;
   expect(await readFile(t.app.services.assistant.fileOf(c.id, 'choice.txt'), 'utf8')).toBe('CHOICE_A');
   const { body: second } = await t.call(createConversationOp, { projectId: other.id });

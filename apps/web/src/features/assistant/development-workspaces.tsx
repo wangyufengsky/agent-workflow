@@ -125,9 +125,11 @@ function Existing({
 export function WorkspaceDialog({
   source,
   initialProjectId,
+  initialWorkspaceId,
   close,
 }: {
   source?: AssistantConversationDTO | undefined;
+  initialWorkspaceId?: string;
   initialProjectId?: string | null | undefined;
   close: () => void;
 }) {
@@ -136,7 +138,7 @@ export function WorkspaceDialog({
   const navigate = useNavigate();
   const name = useId();
   const [project, setProject] = useState(initialProjectId);
-  const [choice, choose] = useState<string>(Kind.Isolated);
+  const [choice, choose] = useState<string>(initialWorkspaceId ?? Kind.Isolated);
   const [ref, setRef] = useState('');
   const [carry, setCarry] = useState(false);
   const projectId = projects.data?.find((p) => p.id === project)?.id ?? projects.data?.[0]?.id ?? '';
@@ -159,6 +161,7 @@ export function WorkspaceDialog({
     await Promise.all([
       client.invalidateQueries({ queryKey: ['development', 'workspaces', projectId] }),
       client.invalidateQueries({ queryKey: conversationsQuery.queryKey }),
+      client.invalidateQueries({ queryKey: ['workspace-activity'] }),
     ]);
   };
   const trust = useMutation({
@@ -302,20 +305,22 @@ export function WorkspaceDialog({
               <span>{C.directTip}</span>
             </section>
             {!!data.items.length && <strong>{C.worktrees}</strong>}
-            {data.items.map((item) => (
-              <Existing
-                key={item.id}
-                name={name}
-                item={item}
-                selected={choice === item.id}
-                choose={choose}
-                close={close}
-                refresh={async () => {
-                  if (item.id === choice) choose(Kind.Isolated);
-                  await refresh();
-                }}
-              />
-            ))}
+            {data.items
+              .toSorted((a, b) => Number(b.id === initialWorkspaceId) - Number(a.id === initialWorkspaceId))
+              .map((item) => (
+                <Existing
+                  key={item.id}
+                  name={name}
+                  item={item}
+                  selected={choice === item.id}
+                  choose={choose}
+                  close={close}
+                  refresh={async () => {
+                    if (item.id === choice) choose(Kind.Isolated);
+                    await refresh();
+                  }}
+                />
+              ))}
             {source && <span className="hint">{changeDraft ? C.changeNote : C.previous}</span>}
             {data.contextPreview && (
               <section className={s.block}>

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { createServer, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MCP_ASSISTANT_TOOL_PREFIX, McpToolName } from '@aw/shared';
+import { MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { createRepo, git } from './helpers.ts';
 
@@ -13,6 +13,10 @@ const plan = '把第二行的减法改为加法。';
 const tool = MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill;
 const skill = 'daily-review';
 const review = '请生成审查报告';
+const childResult = '只读核对完成，订单接口返回 503。';
+const conclusion = '父会话已汇总订单失败请求及对应的总价计算。';
+const work = '验证购物车总价修复';
+const reviewNotice = '已收到任务验证结果，可以查看改动并决定是否合并。';
 const answer = '本轮会话独立运行';
 async function modelInput(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -28,6 +32,10 @@ async function modelInput(req: IncomingMessage) {
 // 只替代模型和网站。经桌面应用、真实 OpenCode、MCP 和用户审批执行本地包。
 function localServices(models: string[]) {
   return createServer(async (req, res) => {
+    if (req.url === '/api/orders') {
+      res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":"total"}');
+      return;
+    }
     if (req.url === '/login') {
       res.writeHead(303, { location: '/', 'set-cookie': 'user=demo; HttpOnly; Path=/' });
       res.end();
@@ -36,7 +44,9 @@ function localServices(models: string[]) {
     if (req.url === '/') {
       const title = req.headers.cookie?.includes('user=demo') ? '测试账户' : '游客';
       res.setHeader('content-type', 'text/html; charset=utf-8');
-      res.end(`<title>${title}</title><form action="/login" method="post"><button>登录</button></form>`);
+      res.end(
+        `<title>${title}</title>${title === '游客' ? '<form action="/login" method="post"><button>登录</button></form>' : '<button id="sum">计算订单</button><script>fetch("/api/orders")</script>'}`,
+      );
       return;
     }
     if (!req.url?.endsWith('/chat/completions')) {
@@ -65,20 +75,63 @@ function localServices(models: string[]) {
     const reference = last?.role === 'tool' && text.includes('INSTRUCTIONS_OK');
     const result = last?.role === 'tool' && text.includes('OUTPUT_OK');
     const planning = last?.role === 'user' && text.includes('规划修复加法') && text.includes(file);
-    const implementing = last?.role === 'user' && text.includes('运行 node test.cjs');
+    const implementing = last?.role === 'user' && text.includes('运行 node test.cjs') && !text.includes(work);
     const read = last?.role === 'tool' && text.includes('return a - b');
     const edited = last?.role === 'tool' && text.includes('Edit applied');
-    const args = implementing
-      ? { filePath: file }
-      : read
-        ? { filePath: file, oldString: 'a - b', newString: 'a + b' }
-        : reviewRequest
-          ? { action: 'read', name: skill, path: 'references/check.txt' }
-          : reference
-            ? { action: 'run', name: skill, path: 'scripts/report.cjs', interpreter: 'node' }
-            : null;
+    const tools = input.tools?.map((t) => t.function.name) ?? [];
+    const request = JSON.stringify(input.messages);
+    const child =
+      text.includes('分析所选订单接口') &&
+      text.includes('/api/orders') &&
+      text.includes('503') &&
+      text.includes('计算订单') &&
+      !tools.includes('edit');
+    const collected = text.includes('汇总') && text.includes('Delegation result') && text.includes(childResult);
+    const debug = text.includes('请检查网页证据') && text.includes('/api/orders') && text.includes('计算订单');
+    const notified =
+      last?.role === 'user' &&
+      text.includes(work) &&
+      text.includes('eventId') &&
+      text.includes('filesChanged') &&
+      text.includes('review');
+    const resultTool = MCP_TOOL_PREFIX + McpToolName.SubmitResult;
+    const reviewTool = MCP_TOOL_PREFIX + McpToolName.SubmitReview;
+    const execution = tools.includes(resultTool) && request.includes(work);
+    const reviewStep = tools.includes(reviewTool) && text.includes('## Step under review: 修复') && text.includes(work);
+    const diagnose =
+      execution &&
+      text.includes('## Your step: 定位根因') &&
+      text.includes('/api/orders') &&
+      text.includes('503') &&
+      request.includes(skill) &&
+      text.includes(file) &&
+      text.includes(conclusion);
+    const fix = execution && text.includes('## Your step: 修复') && last?.role === 'user';
+    const args = reviewStep
+      ? { verdict: 'pass', summary: '已检查修复与测试' }
+      : diagnose
+        ? { summary: '减号导致计算有误' }
+        : execution && edited
+          ? { summary: '已在任务目录修改运算符' }
+          : implementing || fix
+            ? { filePath: file }
+            : read
+              ? { filePath: file, oldString: 'a - b', newString: 'a + b' }
+              : reviewRequest
+                ? { action: 'read', name: skill, path: 'references/check.txt' }
+                : reference
+                  ? { action: 'run', name: skill, path: 'scripts/report.cjs', interpreter: 'node' }
+                  : null;
     if (reviewRequest || (last?.role === 'user' && text.includes('第二个对话'))) models.push(input.model);
-    const name = implementing ? 'read' : read ? 'edit' : tool;
+    const name = reviewStep
+      ? reviewTool
+      : diagnose || (execution && edited)
+        ? resultTool
+        : implementing || fix
+          ? 'read'
+          : read
+            ? 'edit'
+            : tool;
     const delta = args
       ? {
           role: 'assistant',
@@ -91,7 +144,24 @@ function localServices(models: string[]) {
             },
           ],
         }
-      : { role: 'assistant', content: planning ? plan : edited ? '已修改加法' : result ? '报告已保存' : answer };
+      : {
+          role: 'assistant',
+          content: notified
+            ? reviewNotice
+            : collected
+              ? conclusion
+              : child
+                ? childResult
+                : debug
+                  ? '已收到页面元素与错误请求'
+                  : planning
+                    ? plan
+                    : edited
+                      ? '已修改加法'
+                      : result
+                        ? '报告已保存'
+                        : answer,
+        };
     res.setHeader('content-type', 'text/event-stream');
     for (const choice of [
       { delta, finish_reason: null },
@@ -105,7 +175,7 @@ function localServices(models: string[]) {
   });
 }
 
-test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间切换模型和会话，收取报告后在独立工作区规划、实施、测试并撤销恢复', async () => {
+test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间切换模型和会话，隔离开发、撤销恢复、网页取证、只读委派和任务交接', async () => {
   test.setTimeout(240_000);
   const root = mkdtempSync(join(tmpdir(), 'aw-daily-'));
   const data = join(root, 'profile');
@@ -127,6 +197,8 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
  `,
   );
   const repo = createRepo();
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { test: 'node test.cjs' } }));
+  writeFileSync(join(repo, 'orders.cjs'), "module.exports='/api/orders';");
   writeFileSync(join(repo, file), original);
   writeFileSync(
     join(repo, 'test.cjs'),
@@ -146,6 +218,8 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
   writeFileSync(
     config,
     JSON.stringify({
+      model: 'daily/chat',
+      small_model: 'daily/chat',
       provider: {
         daily: {
           npm: '@ai-sdk/openai-compatible',
@@ -249,6 +323,8 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await filesPanel.getByLabel('起始行').fill('2');
     await filesPanel.getByLabel('结束行').fill('2');
     await filesPanel.getByRole('button', { name: '引用选区' }).click();
+    await input.fill('/');
+    await page.getByRole('option', { name: /daily-review/ }).click();
     await input.fill('规划修复加法');
     await input.press('ControlOrMeta+Enter');
     await expect(messages).toContainText(plan, { timeout: 30000 });
@@ -285,6 +361,89 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await dialog.getByRole('button', { name: '恢复修改' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(input).toHaveValue('');
+    expect(readFileSync(source, 'utf8')).toBe(fixed);
+    await input.fill('/browser');
+    await page.getByRole('option', { name: /打开浏览器/ }).click();
+    await button('选择网页元素').click();
+    await expect(page.getByText('请在网页上点选元素，按 Esc 取消。')).toBeVisible();
+    await app.evaluate(async ({ webContents }, origin) => {
+      const tab = webContents.getAllWebContents().find((t) => t.getURL() === origin + '/');
+      if (!tab) throw new Error('Missing personal page');
+      tab.focus();
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'])
+        await tab.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type,
+          x: 20,
+          y: 17,
+          button: 'left',
+          clickCount: 1,
+        });
+    }, origin);
+    await expect(dialog.getByLabel(/所选元素.*sum/)).toBeChecked();
+    await dialog.getByLabel(/GET.*api\/orders.*503/).check();
+    await button('查找相关源码').click();
+    await expect(button('orders.cjs:1')).toBeVisible();
+    await button('预览证据').click();
+    await expect(dialog).toContainText('/api/orders');
+    await button('加入对话草稿').click();
+    await expect(page.getByText(/网页证据-.*txt/).first()).toBeVisible();
+    await input.fill('请检查网页证据');
+    await input.press('ControlOrMeta+Enter');
+    await expect(messages).toContainText('已收到页面元素与错误请求', { timeout: 30000 });
+    await button('委派给 Agent').click();
+    await dialog.getByLabel('工作目标').fill('分析所选订单接口');
+    await dialog.getByLabel('预期输出').fill('故障原因');
+    await expect(dialog.getByLabel('执行角色')).toHaveValue('readonly');
+    await dialog.getByLabel(/网页证据-.*txt/).check();
+    await button('开始委派').click();
+    await expect(dialog).toContainText(childResult, { timeout: 30000 });
+    await button('汇总结果').click();
+    await expect(messages).toContainText(conclusion, { timeout: 30000 });
+    await button('转为任务').click();
+    await expect(dialog).toContainText('daily-review');
+    await expect(dialog).toContainText(/网页证据-.*txt/);
+    await expect(dialog).toContainText(file);
+    const requirement = dialog.getByRole('textbox', { name: '需求', exact: true });
+    await expect(requirement).toHaveValue(/运行 node test.cjs/);
+    await dialog.getByText('从讨论中添加').click();
+    await dialog.getByRole('button', { name: '加入需求' }).last().click();
+    await expect(requirement).toHaveValue(new RegExp(conclusion));
+    await requirement.fill(work + '\n' + (await requirement.inputValue()));
+    await dialog.getByRole('button', { name: /^开始/ }).click();
+    await expect(page).toHaveURL(/\/tasks\//);
+    await expect(page.getByTestId('result-card').getByRole('button', { name: '合并到 main' })).toBeVisible({
+      timeout: 90000,
+    });
+    const taskRoot = git(repo, 'worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '))
+      .map((l) => l.slice(9))
+      .find((dir) => dir !== cwd && dir !== repo);
+    if (!taskRoot) throw new Error('Missing independent task worktree');
+    expect(readFileSync(join(taskRoot, 'tested.txt'), 'utf8')).toBe('3');
+    expect(readFileSync(join(taskRoot, file), 'utf8')).toBe(fixed);
+    await link('返回原讨论').click();
+    await expect(messages).toContainText(conclusion);
+    // 待合并通知会唤醒原对话。若在回复中离开，助手会按 D112 跟随到项目页。
+    await expect(messages).toContainText(reviewNotice, { timeout: 30000 });
+    await expect(button('停止')).toHaveCount(0);
+    const other = createRepo();
+    await link('项目').click();
+    await button('添加项目').click();
+    await dialog.getByLabel('仓库目录').fill(other);
+    await dialog.getByRole('button', { name: '添加项目' }).click();
+    await expect(dialog).toHaveCount(0);
+    await link('主页').click();
+    await rail.getByRole('button', { name: '在 ' + other.split('/').at(-1) + ' 新建开发对话' }).click();
+    await dialog.getByRole('button', { name: '新建开发对话' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(button('Plan')).toBeVisible();
+    await model.selectOption('daily/chat');
+    await expect(model).toHaveValue('daily/chat');
+    await input.fill('另一个项目');
+    await button('发送').click();
+    await expect(messages).toContainText(answer, { timeout: 30000 });
+    await expect(messages).not.toContainText(childResult);
     expect(readFileSync(source, 'utf8')).toBe(fixed);
     expect(readFileSync(join(repo, file), 'utf8')).toBe(manual);
     expect(git(repo, 'status', '--porcelain')).toBe(initialStatus);

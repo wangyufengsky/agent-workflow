@@ -4,17 +4,18 @@ import {
   AppError,
   builtinSkillId,
   ErrorCode,
-  isReservedStartupEnvironmentName,
   type ProjectSkillBinding,
   type SaveSkill,
   SKILL_SELECTION_MAX,
   type SkillBindingScope,
   type SkillImport,
+  type SkillRef,
   type UserSkillDTO,
   type UserSkillScope,
 } from '@aw/shared';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
+import { toolEnvironment } from '../../core/tool-environment.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
@@ -143,13 +144,34 @@ export function createSkillsService(deps: {
   }
 
   let builtin: ReturnType<typeof readBuiltinSkills> | undefined;
+  function selectedForAssistant(ids: string[], projectId?: string | null) {
+    const unique = [...new Set(ids)];
+    const users = new Map(selected(unique.filter((id) => !id.startsWith('builtin:'))).map((s) => [s.id, s]));
+    return unique.map((id) => {
+      if (id.startsWith('builtin:')) {
+        builtin ??= readBuiltinSkills(skillsDir);
+        const definition = builtin.find((s) => builtinSkillId(s.name) === id);
+        if (!definition) throw notFound(id);
+        if (!definition.assistantEnabled)
+          throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill is disabled for the assistant', { id });
+        return snapshotSkill({ ...definition, id, version: 1 });
+      }
+      const skill = users.get(id);
+      if (!skill) throw notFound(id);
+      checkProject(skill, projectId);
+      if (!skill.assistantEnabled) {
+        throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill is disabled for the assistant', { id: skill.id });
+      }
+      return snapshotSkill(skill);
+    });
+  }
+
   return {
     list: () => repo.list(),
     directory: versions.directory,
     files: versions.files,
     // 使用与用户命令一致的启动环境，隔离桌面后端的内部变量和访问令牌。
-    scriptEnv: () =>
-      Object.fromEntries(Object.entries(deps.env).filter(([key]) => !isReservedStartupEnvironmentName(key))),
+    scriptEnv: () => toolEnvironment(deps.env),
     file: versions.file,
     version(id: string, version: number) {
       // 任务和消息引用的版本独立于当前库条目。删除只解除选用和编辑权限。
@@ -238,23 +260,19 @@ export function createSkillsService(deps: {
         .automatic()
         .filter((skill) => skill.projectId === undefined || skill.projectId === projectId)
         .map((skill) => ({ ...snapshotSkill(skill), automatic: true })),
-    selected: (ids: string[], projectId?: string | null) =>
-      [...new Set(ids)].map((id) => {
-        if (id.startsWith('builtin:')) {
-          builtin ??= readBuiltinSkills(skillsDir);
-          const definition = builtin.find((s) => builtinSkillId(s.name) === id);
-          if (!definition) throw notFound(id);
-          if (!definition.assistantEnabled)
-            throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill is disabled for the assistant', { id });
-          return snapshotSkill({ ...definition, id, version: 1 });
-        }
-        const skill = get(id);
-        checkProject(skill, projectId);
-        if (!skill.assistantEnabled) {
-          throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill is disabled for the assistant', { id: skill.id });
-        }
-        return snapshotSkill(skill);
-      }),
+    selected: selectedForAssistant,
+    forTransfer(refs: SkillRef[], projectId: string) {
+      const snapshots = selectedForAssistant(
+        refs.map((r) => r.id),
+        projectId,
+      );
+      const byId = new Map(snapshots.map((s) => [s.id, s]));
+      for (const ref of refs) {
+        const current = byId.get(ref.id);
+        if (current?.version !== ref.version || current.name !== ref.name) throw invalidPackage('stale', ref.name);
+      }
+      return snapshots;
+    },
     forWorkflow: (projectId: string, workflowKey: string) =>
       repo.boundSkills(projectId, workflowKey).map(({ skill, roleIds }) => ({ ...snapshotSkill(skill), roleIds })),
     releaseWorkflow: (workflowKey: string) => {

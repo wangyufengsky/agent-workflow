@@ -16,6 +16,7 @@ import { WorkspaceChangesPane } from './workspace-changes.tsx';
 import { Branch, WorkspaceContext } from './workspace-context.tsx';
 import { WorkspaceFiles } from './workspace-files.tsx';
 import { inWorkspace, openPanel, updateWorkbench, useWorkbench } from './workspace-state.ts';
+import { WorkspaceToolsPane } from './workspace-tools.tsx';
 
 type Props = { conversation: AssistantConversationDTO };
 export function useLayout(c: AssistantConversationDTO) {
@@ -41,7 +42,7 @@ export function WorkspaceTools({ conversation: c }: Props) {
           <Branch conversation={c} /> · {c.workspace.directory}
         </span>
       )}
-      {(['context', 'files', 'changes'] as const).map(
+      {(['context', 'files', 'changes', 'tools'] as const).map(
         (item) =>
           (item === 'context' || inWorkspace(c)) && (
             <button
@@ -113,6 +114,7 @@ export function WorkspaceRail({ conversation: c }: Props) {
         </button>
       </div>
       {panel === 'context' && <WorkspaceContext conversation={c} />}
+      {panel === 'tools' && inWorkspace(c) && <WorkspaceToolsPane conversation={c} />}
       {panel === 'files' && inWorkspace(c) && <WorkspaceFiles conversation={c} />}
       {panel === 'changes' && inWorkspace(c) && <WorkspaceChangesPane conversation={c} />}
       {panel === 'browser' && (

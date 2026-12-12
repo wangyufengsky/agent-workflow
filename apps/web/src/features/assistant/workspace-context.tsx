@@ -194,7 +194,7 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
           <dd>{names.join('、') || C.none}</dd>
           <dt>{C.loaded}</dt>
           <dd>{loaded.join('、') || C.none}</dd>
-          <dt>{C.tools}</dt>
+          <dt>{C.runningTools}</dt>
           <dd>{tools.join('、') || C.none}</dd>
           {error && (
             <>

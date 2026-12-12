@@ -26,6 +26,10 @@ export function createTerminals(
   runDirectory: (id: string) => string,
 ) {
   const slots = new Map<string, Slot>();
+  const owners = (workspaceId: string) =>
+    Array.from(slots.values())
+      .filter(({ info }) => info.workspaceId === workspaceId && info.running)
+      .map(({ info }) => info.conversationId);
   const list = (id: string) =>
     Array.from(slots.values(), (slot) => slot.info).filter((info) => info.conversationId === id);
   function lookup({ id, terminalId }: TerminalRef) {
@@ -53,8 +57,8 @@ export function createTerminals(
       // 仅查询可见终端。报告的路径只用于显示，不能更改项目与命令的工作目录。
       return items.map((item) => (item === active && currentDirectory ? { ...item, currentDirectory } : item));
     },
-    count: (workspaceId: string) =>
-      Array.from(slots.values()).filter(({ info }) => info.workspaceId === workspaceId && info.running).length,
+    owners,
+    count: (workspaceId: string) => owners(workspaceId).length,
     close,
     closeConversation,
     async dispose() {

@@ -18,6 +18,7 @@ import { ASSISTANT_COPY as A } from '../../copy/assistant.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
 import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
+import { ACTIVITY_COPY as W } from '../../copy/workspace-activity.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery, useDeleteConversation, useUpdateConversation } from './assistant.queries.ts';
@@ -26,6 +27,7 @@ import { WorkspaceDialog } from './development-workspaces.tsx';
 import { usePane, usePanelOpen, useWide } from './pane.tsx';
 import { locateMessage, waitingFor } from './reading-position.ts';
 import styles from './session-rail.module.css';
+import { WorkspaceOverview, waitingToWrite } from './workspace-activity.tsx';
 
 function SessionActions({ conversation: c, removed }: { conversation: AssistantConversationDTO; removed: () => void }) {
   const menu = useRef<HTMLDivElement>(null);
@@ -114,7 +116,9 @@ function SessionActions({ conversation: c, removed }: { conversation: AssistantC
 
 function status(c: AssistantConversationDTO) {
   if (waitingFor(c)) return C.waiting;
+  if (waitingToWrite(c)) return W.waiting;
   if (c.queuePosition !== null) return C.queued;
+  if (c.writeOwnerId) return W.writing;
   if (c.busy) return C.running;
   const state = c.usage.latest?.status;
   if (
@@ -167,7 +171,9 @@ function Sessions({ onVisit, search }: { onVisit: () => void; search: Ref<HTMLIn
         <button
           type="button"
           className={styles.select}
-          title={titleOf(c)}
+          title={[titleOf(c), c.workspace?.branch, c.workspace?.directory, c.usage.latest?.model]
+            .filter(Boolean)
+            .join('\n')}
           aria-current={c.id === active ? 'page' : undefined}
           onClick={() => select(c.id, waitingFor(c))}
         >
@@ -189,6 +195,7 @@ function Sessions({ onVisit, search }: { onVisit: () => void; search: Ref<HTMLIn
       <section key={projectId ?? label}>
         <div className={styles.group}>
           <h3 className="ellipsis">{label}</h3>
+          {projectId !== undefined && <WorkspaceOverview project={{ id: projectId, label }} onVisit={onVisit} />}
           {projectId && (
             <IconButton icon="branch" label={D.developIn(label)} onClick={() => selectProject(projectId)} />
           )}

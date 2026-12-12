@@ -6,6 +6,7 @@ import { DEVELOPMENT_COPY as C } from '../../copy/development.ts';
 import s from './development.module.css';
 import { AgentDialog } from './development-agents.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
+import { WorkspaceOverview, waitingToWrite } from './workspace-activity.tsx';
 
 export function DevelopmentControls({
   conversation: c,
@@ -28,6 +29,7 @@ export function DevelopmentControls({
     <>
       {workspace ? (
         <>
+          {c && waitingToWrite(c) && <WorkspaceOverview waiting={c} />}
           <IconButton icon="branch" label={choose} onClick={manage} />
           {workspace.status !== Status.Ready && (
             <span className="hint">{workspace.status === Status.Released ? C.released : C.missing}</span>

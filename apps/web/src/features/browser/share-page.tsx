@@ -6,7 +6,9 @@ import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { PERSONAL_BROWSER_COPY as C } from '../../copy/browser.ts';
+import { EVIDENCE_COPY } from '../../copy/browser-evidence.ts';
 import styles from './browser.module.css';
+import { EvidencePanel } from './personal-evidence.tsx';
 
 export function SharePage({
   tabId,
@@ -17,6 +19,7 @@ export function SharePage({
   close: () => void;
   onShare: (text: string) => void;
 }) {
+  const [evidence, setEvidence] = useState(false);
   const [selection, setSelection] = useState(true);
   const snapshot = useQuery({
     queryKey: ['personal-snapshot', tabId, selection],
@@ -26,6 +29,7 @@ export function SharePage({
   });
   const result = snapshot.data;
   const body = result === undefined || !result.text.trim() ? '' : C.body(result.title, result.url, result.text);
+  if (evidence) return <EvidencePanel tabId={tabId} mode="open" close={close} />;
   return (
     <Dialog
       open
@@ -66,6 +70,9 @@ export function SharePage({
           onClick={() => setSelection(false)}
         >
           {C.page}
+        </Button>
+        <Button size="sm" onClick={() => setEvidence(true)}>
+          {EVIDENCE_COPY.open}
         </Button>
       </div>
       {snapshot.isPending && <span className="spin" />}

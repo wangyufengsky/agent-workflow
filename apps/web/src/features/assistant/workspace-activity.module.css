@@ -1,0 +1,24 @@
+.item {
+  display: grid;
+  gap: var(--s-1);
+  padding-block: var(--s-3);
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+.row {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.row > a:first-child {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.item code {
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+}

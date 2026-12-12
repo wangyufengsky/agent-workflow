@@ -10,6 +10,7 @@ import { useAssistantRequests } from '../../features/assistant/assistant-request
 import { useAssistantHandoff } from '../../features/assistant/handoff.ts';
 import { PreviewBinding } from '../../features/assistant/preview-binding.tsx';
 import { useSessionRail } from '../../features/assistant/session-rail.tsx';
+import { PersonalBrowserGuard } from '../../features/browser/personal-access.tsx';
 import { DEFAULT_START_WORKFLOW } from '../../features/home/workflow-icon.ts';
 import { WebsitePrompts } from '../../features/preview/website-prompt.tsx';
 import { useSettings } from '../../features/settings/settings.queries.ts';
@@ -142,6 +143,7 @@ export function AppShell() {
           />
         </header>
         <CredentialsBanner />
+        <PersonalBrowserGuard />
         <div className="work-area">
           {onHome && sessions.rail}
           <main className="content">

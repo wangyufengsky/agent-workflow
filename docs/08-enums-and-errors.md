@@ -599,7 +599,7 @@ class AppError extends Error {
 | `BROWSER_NOT_OPEN` | 409 | 当前助手对话没有由界面绑定的用户预览；预览已停止、关闭、任务结束或读取期间切换关联时同此码（29 §9） |
 | `BROWSER_LOGIN_REQUIRED` | 409 | 打开网站后到了登录页；`details: { url }`（登录页地址） |
 | `BROWSER_READ_FAILED` | 502 | 助手网页导航失败（含重定向被网站规则拦截）或整体读取超时；`details: { url, reason, timeoutMs? }`，reason 为浏览器返回的加载错误，或超时的 `timeout`（携带 timeoutMs） |
-| `BROWSER_REF_STALE` | — | 元素编号已作废（页面导航过），先重新读取快照；仅 MCP |
+| `BROWSER_REF_STALE` | 409 | 页面、元素或取证引用已失效，重新选取。HTTP 与 MCP 共用 |
 | `BROWSER_ACTION_FAILED` | — | 动作没能完成；`details: { reason, coveredBy? }`，`reason` 为 `BrowserActionFailure`；仅 MCP |
 | `TEAM_ANALYSIS_NOT_FOUND` | 404 | 成员分析不存在 |
 | `TEAM_ANALYSIS_EXISTS` | 409 | 同一成员、分支、时间段已有排队或进行中的分析；`details: { member }` |
@@ -792,3 +792,15 @@ class AppError extends Error {
 | ASSISTANT_TERMINAL_CLOSED | 409 | 新建终端，旧命令不会重放 |
 | ASSISTANT_HISTORY_CONFLICT | 409 | 检查提示的冲突路径、暂存与基准，再次预览 |
 | ASSISTANT_HISTORY_INTERRUPTED | 409 | 核对失败位置，继续未完成的文件操作 |
+
+## 协作与交付（50 · 15–20）
+
+委派结束结果沿用 `AssistantTurnStatus`，未结束为 null。个人标签显示 read、control 或 manual，分别代表只读、可操作和用户接管。未授权时无记录。外部 MCP 连接状态沿用 `ExternalMcpStatus`，与会话启用状态分开。LSP 状态为 configured、connected、disabled 或 error，诊断分 error、warning、information、hint 四级。
+
+| 错误码 | HTTP | 处理方式 |
+| --- | --- | --- |
+| `ASSISTANT_TRANSFER_CHANGED` | 409 | 重新核对来源、项目、提交、角色和绑定版本 |
+| `ASSISTANT_DELEGATION_SCOPE` | 403 | 调整可见材料、子角色、独立写入授权或父级范围 |
+| `ASSISTANT_DELEGATION_MISSING` | 404 | 此委派已移除或不属于指定对话 |
+| `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE` | 409 | 核对目录中外部服务配置、连接和工具名称 |
+| `SKILL_GENERATION_INVALID` | 422 | 模型未生成有效的单份 Skill 包，修订材料或生成要求 |

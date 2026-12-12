@@ -29,6 +29,7 @@ import {
   updateConversationOp,
   whisperOp,
 } from './assistant.ts';
+import { collaborationOperations } from './assistant-collaboration.ts';
 import { listAssistantCommandsOp } from './assistant-commands.ts';
 import { developmentOperations } from './assistant-development.ts';
 import { assistantHistoryOperations } from './assistant-history.ts';
@@ -45,6 +46,7 @@ import {
   updateAssistantTerminalOp,
   writeAssistantTerminalOp,
 } from './assistant-terminals.ts';
+import { transferOperations } from './assistant-transfers.ts';
 import {
   compactAssistantOp,
   getAssistantTodosOp,
@@ -59,12 +61,14 @@ import { createBatchOp, deliverBatchOp, getBatchOp, listBatchesOp } from './batc
 import {
   bookmarkPersonalPageOp,
   captureBrowserTestOp,
+  capturePersonalEvidenceOp,
   clearPersonalHistoryOp,
   clearSiteLoginOp,
   closeUserTabOp,
   listBrowserFramesOp,
   listBrowserTestActionsOp,
   listPersonalBrowserOp,
+  listPersonalEvidenceOp,
   listPersonalPagesOp,
   listSiteLoginsOp,
   navigatePersonalTabOp,
@@ -74,6 +78,8 @@ import {
   openUserTabOp,
   pickFrontendElementOp,
   readWebsiteOp,
+  searchPersonalSourcesOp,
+  setPersonalAccessOp,
   setUserViewportOp,
   snapshotPersonalTabOp,
   userTabLogsOp,
@@ -264,6 +270,7 @@ import {
   updateScheduleOp,
 } from './schedules.ts';
 import { getSettingsOp, updateSettingsOp } from './settings.ts';
+import { skillGenerationOperations } from './skill-generation.ts';
 import {
   createSkillOp,
   deleteSkillOp,
@@ -372,13 +379,16 @@ import {
   updateWorkflowOp,
   validateWorkflowOp,
 } from './workflows.ts';
+import { listWorkspaceActivityOp } from './workspace-activity.ts';
 
 export * from './assistant.ts';
+export * from './assistant-collaboration.ts';
 export * from './assistant-commands.ts';
 export * from './assistant-development.ts';
 export * from './assistant-history.ts';
 export * from './assistant-memory.ts';
 export * from './assistant-terminals.ts';
+export * from './assistant-transfers.ts';
 export * from './assistant-workbench.ts';
 export * from './attachments.ts';
 export * from './attempts.ts';
@@ -401,6 +411,8 @@ export * from './initiatives.ts';
 export * from './insights.ts';
 export * from './knowledge.ts';
 export * from './previews.ts';
+export * from './skill-generation.ts';
+export * from './workspace-activity.ts';
 
 import {
   defaultProjectModuleOp,
@@ -499,6 +511,10 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   stopPreviewOp,
   trialPreviewOp,
   openLoginTabOp,
+  listPersonalEvidenceOp,
+  capturePersonalEvidenceOp,
+  setPersonalAccessOp,
+  searchPersonalSourcesOp,
   listPersonalBrowserOp,
   openPersonalTabOp,
   navigatePersonalTabOp,
@@ -668,6 +684,10 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   getWorkspaceDiffOp,
   getAssistantTodosOp,
   compactAssistantOp,
+  ...skillGenerationOperations,
+  listWorkspaceActivityOp,
+  ...collaborationOperations,
+  ...transferOperations,
   ...assistantHistoryOperations,
   listAssistantCommandsOp,
   listAssistantTerminalsOp,

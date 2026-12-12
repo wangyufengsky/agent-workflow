@@ -414,7 +414,12 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   workflows.service.syncBuiltin(loadBuiltinWorkflows(config.promptsDir));
   const designsRepo = createDesignsRepo(database.db);
   syncBuiltinDesignTemplates(designsRepo, unit, clock, loadBuiltinDesignTemplates(config.promptsDir));
+  const modelSlots = createModelSlotsModule({ settings: settings.service, events, log });
+  const sessions = createSessionDispatcher({ opencode, slots: modelSlots.service, clock, log });
   const skills = createSkillsModule({
+    sessions,
+    opencode,
+    settings: settings.service,
     env,
     dataDir: config.dataDir,
     db: database.db,
@@ -425,8 +430,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     skillsDir: config.skillsDir,
   });
   const inbox = createInboxModule({ db: database.db, unit, clock, log });
-  const modelSlots = createModelSlotsModule({ settings: settings.service, events, log });
-  const sessions = createSessionDispatcher({ opencode, slots: modelSlots.service, clock, log });
   server.addHook('preClose', () => sessions.close());
   const databaseInvestigations = createDatabaseInvestigations({
     db: database.db,
@@ -548,6 +551,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   // Dev servers end with the backend: nothing else stops them once it is gone.
   server.addHook('preClose', () => previews.service.stopAll());
   const browser = createBrowserModule({
+    assistantContext: (id): Pick<import('@aw/shared').AssistantConversationDTO, 'workspace' | 'agent'> =>
+      assistant.service.get(id),
     db: database.db,
     activity: createBrowserActivity(database.db, clock, events),
     host: deps.browserHost ?? unavailableBrowserHost,
@@ -1025,6 +1030,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   ];
   const activeTaskStatuses = TASK_STATUSES.filter((s) => !isTerminalState(taskMachine, s));
   const assistant = createAssistantModule({
+    roles: roles.service,
     locks,
     functionalTests: functionalTests.service,
     inbox: inbox.service,

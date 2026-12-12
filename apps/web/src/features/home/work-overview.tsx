@@ -5,6 +5,7 @@ import { ROUTES } from '../../app/routes.ts';
 import { BATCHES_COPY } from '../../copy/batches.ts';
 import { INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { HOME_TASK_COPY as C } from '../../copy/tasks.ts';
+import { WorkspaceOverview } from '../assistant/workspace-activity.tsx';
 import { ModelSlotsLine } from '../attempts/model-slots.tsx';
 import { batchesQuery } from '../batches/batches.queries.ts';
 import { TemplateText } from '../batches/template-text.tsx';
@@ -106,6 +107,7 @@ export function WorkOverview() {
   return (
     <>
       <ModelSlotsLine />
+      <WorkspaceOverview />
       {attention.length > 0 && (
         <section className="section">
           <div className="section-head">

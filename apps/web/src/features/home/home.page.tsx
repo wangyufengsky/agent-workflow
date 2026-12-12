@@ -3,6 +3,7 @@ import {
   AssistantForm,
   attachmentIdsSchema,
   browserTestScopeSchema,
+  ErrorCode,
   functionalTestScopeSchema,
   TaskStatus,
   WorktreeStatus,
@@ -17,7 +18,8 @@ import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { MarkNodes, Wordmark } from '../../components/workflow-mark.tsx';
 import { ASSISTANT_BROWSER_COPY } from '../../copy/assistant.ts';
-import { formatDateTime } from '../../copy/common.ts';
+import { COMMON_COPY, formatDateTime } from '../../copy/common.ts';
+import { ERROR_COPY } from '../../copy/errors.ts';
 import { HOME_COPY as C } from '../../copy/home.ts';
 import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { usePendingForm, useUiStore } from '../../state/ui.store.ts';
@@ -27,6 +29,7 @@ import { ConversationMenu, titleOf } from '../assistant/conversation-menu.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
 import { SourceBar } from '../assistant/source-bar.tsx';
+import { TaskTransfer } from '../assistant/task-transfer.tsx';
 import { UsageButton } from '../assistant/usage-line.tsx';
 import { useAsk } from '../assistant/use-ask.ts';
 import { useLayout, WorkspaceRail, WorkspaceStack, WorkspaceTools } from '../assistant/workspace-layout.tsx';
@@ -220,6 +223,7 @@ function HomeConversation({
               <MessageList key={conversation.id} conversation={conversation} />
               <UsageButton conversationId={conversation.id} usage={conversation.usage} />
             </div>
+            <TaskTransfer key={conversation.id} conversation={conversation} />
             {composer}
           </div>
           {panel ? (
@@ -293,6 +297,26 @@ export function HomePage() {
         : formScope;
   const list = conversations.data ?? [];
   const conversation = list.find((c) => c.id === search.conversation);
+
+  // 直达会话时先确定草稿归属。提前挂载首页输入框会让输入在切换到目标会话时丢失。
+  if (search.conversation !== undefined && conversation === undefined) {
+    if (conversations.isPending || conversations.isFetching)
+      return (
+        <p className="page hint" role="status">
+          {COMMON_COPY.loading}
+        </p>
+      );
+    if (conversations.isError)
+      return <ErrorState error={conversations.error} onRetry={() => void conversations.refetch()} />;
+    return (
+      <div className="page">
+        <p role="alert">{ERROR_COPY[ErrorCode.AssistantConversationNotFound]}</p>
+        <Link to={ROUTES.home} search={{ assistant: true }} className="btn">
+          {C.newConversation}
+        </Link>
+      </div>
+    );
+  }
 
   const composer = (
     <HomeComposer
