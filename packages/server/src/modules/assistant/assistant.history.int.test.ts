@@ -2,7 +2,9 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  ASSISTANT_RECOVERY_ENTRIES,
   ATTACHMENT_NAME_HEADER,
+  createAssistantContinuationOp,
   createConversationOp,
   DevelopmentRole,
   DevelopmentWorkspaceKind,
@@ -11,6 +13,7 @@ import {
   forkAssistantMessageOp,
   getAssistantHistoryOp,
   listAssistantAttachmentsOp,
+  listDevelopmentWorkspacesOp,
   openDevelopmentConversationOp,
   previewAssistantHistoryOp,
   redoAssistantTurnOp,
@@ -49,17 +52,18 @@ async function send(id: string, text: string, attachmentIds?: string[]) {
   return idle;
 }
 
+const upload = async (name: string) =>
+  (
+    await t.request({
+      method: 'POST',
+      url: '/attachments',
+      headers: { 'content-type': 'application/octet-stream', [ATTACHMENT_NAME_HEADER]: name },
+      payload: name,
+    })
+  ).json().id;
+
 it('从通用助手的指定回复分支，删除来源与重启后仍只保留选定范围的消息和附件', async () => {
   const { id } = (await t.call(createConversationOp, {})).body;
-  const upload = async (name: string) =>
-    (
-      await t.request({
-        method: 'POST',
-        url: '/attachments',
-        headers: { 'content-type': 'application/octet-stream', [ATTACHMENT_NAME_HEADER]: name },
-        payload: name,
-      })
-    ).json().id;
   const first = await upload('first.txt');
   t.fake.enqueue(script().text('切分点的完整回复'));
   await send(id, '保留的问句', [first]);
@@ -86,15 +90,7 @@ it('从通用助手的指定回复分支，删除来源与重启后仍只保留�
   expect(text).not.toMatch(/later.txt|隐藏的问句/);
 });
 
-it('多文件撤销在最终记账前中断，重启后提示断点，保留人工编辑，核对后能继续并恢复', async () => {
-  const { project, repo } = await addProject(t, { files: { 'one.txt': '1', 'two.txt': '2' } });
-  const { id } = (
-    await t.call(openDevelopmentConversationOp, {
-      projectId: project.id,
-      agentId: DevelopmentRole.Build,
-      kind: DevelopmentWorkspaceKind.Direct,
-    })
-  ).body;
+function changeTwoFiles(id: string) {
   const paths = ['one.txt', 'two.txt'];
   const prompt = t.fake.prompt.bind(t.fake);
   vi.spyOn(t.fake, 'prompt').mockImplementationOnce(async (input) => {
@@ -106,6 +102,19 @@ it('多文件撤销在最终记账前中断，重启后提示断点，保留人�
     await developmentHistory.edit(id, { ...event, phase: 'after' });
     return prompt(input);
   });
+  return paths;
+}
+
+it('多文件撤销在最终记账前中断，重启后提示断点，保留人工编辑，核对后能继续并恢复', async () => {
+  const { project, repo } = await addProject(t, { files: { 'one.txt': '1', 'two.txt': '2' } });
+  const { id } = (
+    await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      agentId: DevelopmentRole.Build,
+      kind: DevelopmentWorkspaceKind.Direct,
+    })
+  ).body;
+  const paths = changeTwoFiles(id);
   await send(id, '同时改两处');
   const state = async () => (await t.call(getAssistantHistoryOp, { id })).body;
   const turn = (await state()).turns.at(-1);
@@ -140,4 +149,73 @@ it('多文件撤销在最终记账前中断，重启后提示断点，保留人�
   expect(await state()).toMatchObject({ interrupted: null, redoTurn: turn.turnId });
   expect((await t.call(redoAssistantTurnOp, { ...input, revision: (await preview(true)).revision })).status).toBe(200);
   for (const path of paths) expect(await readFile(join(repo.path, path), 'utf8')).toBe('new');
+});
+
+it('工作区交接不携带已撤销轮次的内容', async () => {
+  const { project, repo } = await addProject(t, { files: { 'one.txt': '1', 'two.txt': '2' } });
+  const { id } = (
+    await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      agentId: DevelopmentRole.Build,
+      kind: DevelopmentWorkspaceKind.Direct,
+    })
+  ).body;
+  await send(id, '保留前一轮');
+  changeTwoFiles(id);
+  const edited = script();
+  for (let i = 0; i < ASSISTANT_RECOVERY_ENTRIES; i++) edited.think('只处理本轮');
+  t.fake.enqueue(edited.text('已写入两处'));
+  await send(id, '同时改两处', [await upload('rolled-back.txt')]);
+  const state = async () => (await t.call(getAssistantHistoryOp, { id })).body;
+  const turn = (await state()).turns.at(-1);
+  if (!turn) throw new Error('Missing change');
+  const input = { id, turnId: turn.turnId };
+  const preview = async (redo: boolean) => (await t.call(previewAssistantHistoryOp, { ...input, redo })).body;
+  const { revision } = await preview(false);
+  const applied = await t.call(undoAssistantTurnOp, { ...input, revision });
+  expect(applied.status).toBe(200);
+  expect(await readFile(join(repo.path, 'one.txt'), 'utf8')).toBe('1');
+  expect((await state()).undone).toHaveLength(1);
+  const previewText = (await t.call(listDevelopmentWorkspacesOp, { projectId: project.id, sourceId: id })).body
+    .contextPreview;
+  expect(previewText).toContain('保留前一轮');
+  expect(previewText).not.toContain('同时改两处');
+  const { body: next } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    sourceId: id,
+    carryContext: true,
+    kind: DevelopmentWorkspaceKind.Isolated,
+  });
+  await send(next.id, 'next question');
+  const promptText = t.fake.prompts.at(-1)?.text;
+  expect(promptText).toContain('next question');
+  expect(promptText).toContain('保留前一轮');
+  expect(promptText).not.toMatch(/同时改两处|rolled-back|已写入两处/);
+
+  async function continuedPrompt() {
+    const child = await t.call(createAssistantContinuationOp, {
+      id,
+      requestId: crypto.randomUUID(),
+      attachmentIds: [],
+    });
+    await send(child.body.id, '继续');
+    return t.fake.prompts.at(-1)?.text;
+  }
+  expect(await continuedPrompt()).not.toMatch(/同时改两处|rolled-back|已写入两处/);
+  expect((await t.call(redoAssistantTurnOp, { ...input, revision: (await preview(true)).revision })).status).toBe(200);
+  expect(await continuedPrompt()).toContain('同时改两处');
+  expect((await t.call(undoAssistantTurnOp, { ...input, revision: (await preview(false)).revision })).status).toBe(200);
+  await send(id, '从这里分支');
+  const latest = (await state()).turns.at(-1);
+  if (!latest) throw new Error('Missing fork point');
+  const { body: fork } = await t.call(forkAssistantMessageOp, { id, seq: latest.startSeq });
+  await send(fork.id, '分支新消息');
+  const request = t.fake.prompts.at(-1)?.text;
+  expect(request).toContain('从这里分支');
+  expect(request).not.toMatch(/同时改两处|rolled-back|已写入两处/);
+  expect((await t.call(listAssistantAttachmentsOp, { id: fork.id })).body.items).toEqual([]);
+  expect(t.app.services.assistant.transcript(id, 0).entries).toContainEqual(
+    expect.objectContaining({ data: expect.objectContaining({ text: '同时改两处' }) }),
+  );
+  expect(await repo.git('status', '--porcelain')).toBe('');
 });

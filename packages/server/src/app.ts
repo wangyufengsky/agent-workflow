@@ -416,7 +416,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   syncBuiltinDesignTemplates(designsRepo, unit, clock, loadBuiltinDesignTemplates(config.promptsDir));
   const modelSlots = createModelSlotsModule({ settings: settings.service, events, log });
   const sessions = createSessionDispatcher({ opencode, slots: modelSlots.service, clock, log });
+  const snapshots = createBudgetSnapshots();
   const skills = createSkillsModule({
+    budget: snapshots.get,
+    toolBytes: mcpToolBytes,
     sessions,
     opencode,
     settings: settings.service,
@@ -930,7 +933,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   server.addHook('preClose', async () => {
     summaries.close();
   });
-  const snapshots = createBudgetSnapshots();
   const mcpSizes = new Map<string, number>();
   function mcpToolBytes(execution: boolean): number {
     const key = execution ? 'execution' : settings.service.get('ui.mode');

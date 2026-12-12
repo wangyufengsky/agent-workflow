@@ -91,10 +91,17 @@ export function createTranscriptStore<S extends { id: string }>({
     },
 
     /** 升级会话时只回放最近的可见文字，避免把完整历史一次装入模型。 */
-    tail(subject: S, count: number): TranscriptEntry[] {
-      return lines(fileOf(subject))
-        .slice(-count)
-        .map((line) => transcriptEntrySchema.parse(JSON.parse(line)));
+    tail(subject: S, count: number, include?: (seq: number) => boolean): TranscriptEntry[] {
+      const all = lines(fileOf(subject));
+      const kept: TranscriptEntry[] = [];
+      // 先按序号挑选，再截取最近的有效记录。被撤销的长轮次不占用交接窗口。
+      while (kept.length < count) {
+        const seq = all.length;
+        const line = all.pop();
+        if (line === undefined) break;
+        if (!include || include(seq)) kept.push(transcriptEntrySchema.parse(JSON.parse(line)));
+      }
+      return kept.reverse();
     },
 
     /** The subject is gone (a deleted conversation); its file is removed by the caller. */

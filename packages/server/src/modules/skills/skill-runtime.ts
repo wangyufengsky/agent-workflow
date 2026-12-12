@@ -15,6 +15,7 @@ import {
 } from '@aw/shared';
 import { execa } from 'execa';
 import { decidePermission, grantKey } from '../permissions/index.ts';
+import { skillSummary } from './skill-markdown.ts';
 import type { SkillsService } from './skills.service.ts';
 
 type ScriptAccess = {
@@ -26,13 +27,11 @@ type ScriptAccess = {
 };
 
 /** 固定本轮可见版本。工具参数只能选名字，不能指定其他目录、版本或会话。 */
-export function createSkillRuntime(skills: SkillSnapshot[]) {
-  const packages = skills.filter(
-    (skill): skill is SkillSnapshot & { description: string } => skill.description !== undefined,
-  );
-  const loaded = new Set(packages.filter((skill) => !skill.automatic).map((skill) => skill.id));
+export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsService) {
+  const loaded = new Set(skills.filter((skill) => !skill.automatic).map((skill) => skill.id));
   const pending = new Map<string, (reply: PermissionDecision) => void>();
   return {
+    prompt: skills.length ? library.prompt.bind(library, skills) : undefined,
     reply(id: string, reply: PermissionDecision) {
       const answer = pending.get(id);
       if (!answer) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
@@ -42,28 +41,38 @@ export function createSkillRuntime(skills: SkillSnapshot[]) {
     async use(
       input: UserSkillInput,
       context: {
-        library: SkillsService;
         directory: string;
+        outputDirectory: string;
         signal: AbortSignal;
         access?: ScriptAccess;
         onLoad(skill: SkillSnapshot): void;
       },
     ) {
-      const { library, directory, signal, access } = context;
+      const { directory, outputDirectory, signal, access } = context;
       signal.throwIfAborted();
       if (input.action === 'list') {
-        return { skills: packages.map(({ name, description, version }) => ({ name, description, version })) };
+        return {
+          skills: skills.map((skill) => ({
+            name: skill.name,
+            description: skill.description ?? skillSummary(skill),
+            version: skill.version,
+          })),
+        };
       }
-      const skill = packages.find((item) => item.name === input.name);
+      const skill = skills.find((item) => item.name === input.name);
       if (!skill) throw new AppError(ErrorCode.McpToolNotAllowed, 'Skill is unavailable for this turn');
       const { name, version } = skill;
       if (!loaded.has(skill.id)) {
         context.onLoad(skill);
         loaded.add(skill.id);
       }
+      // 旧任务和手选的内置指令只有正文快照，不能按名字读取其他包里的文件。
+      const instructionsOnly = skill.description === undefined || skill.id.startsWith('builtin:');
       if (input.action === 'load') {
-        return { name, version, files: library.files(skill), ...page(skill.body, input.offset) };
+        const files = instructionsOnly ? [] : library.files(skill);
+        return { name, version, files, ...page(skill.body, { action: 'load', name }, input.offset) };
       }
+      if (instructionsOnly) throw new AppError(ErrorCode.McpToolNotAllowed, 'This snapshot contains only instructions');
       if (!input.path) throw new AppError(ErrorCode.ValidationFailed, 'A package-relative path is required');
       const source = library.file(skill, input.path);
       if (input.action === 'read') {
@@ -72,7 +81,11 @@ export function createSkillRuntime(skills: SkillSnapshot[]) {
           throw new AppError(ErrorCode.SkillInvalid, 'Binary resource: use the file in the script copy', {
             path: input.path,
           });
-        return { name, version, ...page(data.toString('utf8'), input.offset) };
+        return {
+          name,
+          version,
+          ...page(data.toString('utf8'), { action: 'read', name, path: input.path }, input.offset),
+        };
       }
       if (!access) throw new AppError(ErrorCode.McpToolNotAllowed, 'This role cannot run scripts');
       const { interpreter, args = [] } = input;
@@ -83,7 +96,9 @@ export function createSkillRuntime(skills: SkillSnapshot[]) {
         patterns: [
           `${name} · v${version}`,
           JSON.stringify([interpreter, input.path, ...args]),
-          `工作目录：包副本 · 输入和输出：${directory}`,
+          directory === outputDirectory
+            ? `工作目录：包副本 · 输入和输出：${directory}`
+            : `工作目录：包副本 · 输入：${directory} · 输出：${outputDirectory}`,
         ],
       };
       const key = grantKey({ permission: SKILL_PERMISSION, patterns: [skill.id, ...request.patterns] });
@@ -119,7 +134,7 @@ export function createSkillRuntime(skills: SkillSnapshot[]) {
         const result = await execa(interpreter, [join(copy, input.path), ...args], {
           cwd: copy,
           extendEnv: false,
-          env: { ...library.scriptEnv(), AW_WORK_DIR: directory, AW_OUTPUT_DIR: directory },
+          env: { ...library.scriptEnv(), AW_WORK_DIR: directory, AW_OUTPUT_DIR: outputDirectory },
           cancelSignal: signal,
           killDescendants: true,
           reject: false,
@@ -132,7 +147,7 @@ export function createSkillRuntime(skills: SkillSnapshot[]) {
             stderr: result.stderr,
           });
         publishOutputs?.();
-        return { name, version, outputDirectory: directory, stdout: result.stdout, stderr: result.stderr };
+        return { name, version, outputDirectory, stdout: result.stdout, stderr: result.stderr };
       } finally {
         await rm(copy, { recursive: true, force: true });
       }
@@ -142,8 +157,14 @@ export function createSkillRuntime(skills: SkillSnapshot[]) {
 
 export type SkillRuntime = ReturnType<typeof createSkillRuntime>;
 
-function page(text: string, offset = 0) {
+function page(
+  text: string,
+  source: { action: 'load'; name: string } | { action: 'read'; name: string; path: string },
+  offset = 0,
+) {
   const content = text.slice(offset, offset + RECALL_PAGE_MAX_CHARS);
   const end = offset + content.length;
-  return end < text.length ? { content, nextOffset: end } : { content };
+  return end < text.length
+    ? { content, nextOffset: end, totalChars: text.length, nextCall: { ...source, offset: end } }
+    : { content };
 }

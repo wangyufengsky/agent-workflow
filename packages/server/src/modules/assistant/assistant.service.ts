@@ -6,7 +6,6 @@ import {
   ASSISTANT_CONVERSATIONS_DIR,
   ASSISTANT_DIR,
   ASSISTANT_FILES_DIR,
-  ASSISTANT_RECOVERY_ENTRIES,
   ASSISTANT_TITLE_MAX_CHARS,
   type AssistantConversationDTO,
   type AssistantFileDTO,
@@ -73,6 +72,7 @@ import {
   type OpencodeError,
   type OpencodeEvent,
   OpencodeEventType,
+  type OpencodeModel,
   parseModelRef,
   recallPage,
   type SessionDispatcher,
@@ -81,7 +81,7 @@ import {
 } from '../opencode/index.ts';
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
-import { createSkillRuntime, type SkillRuntime, type SkillsService, withUserSkills } from '../skills/index.ts';
+import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
 import { assertDelegationScope, externalToolRules } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
@@ -127,6 +127,7 @@ type Turn = {
   directory: string;
   command?: string | undefined;
   skills?: SkillRuntime;
+  selectedModel?: OpencodeModel;
   efforts: ModelEffort[];
   contextModel?: string;
   compacting?: boolean;
@@ -250,9 +251,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const state = live.get(id);
     return !!state && (state.busy || state.sending || state.stopping || state.deleting);
   }
-  const development = createDevelopment(deps, busy, publish, terminalCount);
-  function terminalCount(id: string): number {
-    return terminals.count(id);
+  const development = createDevelopment(deps, busy, publish, terminalOwners, publishOwners);
+  function terminalOwners(id: string): string[] {
+    return terminals.owners(id);
+  }
+  function publishOwners(owners: Conversation[]) {
+    for (const owner of owners) development.writes.release(owner.id);
+    for (const dto of list(owners)) unit.publish({ type: ServerEventType.AssistantUpdated, data: dto });
   }
   const workspaceOf = (id: string, workspaceId?: string) => development.of(get(id), workspaceId);
   function runDirectory(id: string) {
@@ -344,6 +349,26 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     };
   }
 
+  function list(conversations = repo.listConversations()): AssistantConversationDTO[] {
+    const summaries = usage.summaries(conversations.map((c) => c.id));
+    const pending = Map.groupBy(repo.pendingConfirmations(), (row) => row.conversationId);
+    const byConversation = Map.groupBy(sources.list(), (row) => row.conversationId);
+    const continuations = new Map(repo.listContinuations().map((c) => [c.conversationId, c]));
+    const catalog = development.catalog(conversations);
+    return conversations.map((c) => {
+      const summary = summaries.get(c.id);
+      if (summary === undefined) throw new Error('Missing assistant usage summary');
+      const continuation = continuations.get(c.id);
+      return toDto(c, summary, {
+        catalog,
+        continuation,
+        sources: byConversation.get(c.id) ?? [],
+        pending: pending.get(c.id) ?? [],
+        sourceAvailable: continuation?.sourceAvailable === true,
+      });
+    });
+  }
+
   function publish(id: string): AssistantConversationDTO {
     if (!busy(id)) development.writes.release(id);
     const dto = toDto(get(id));
@@ -380,10 +405,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     let current = c;
     if (!current.isolated) {
       const previousSession = current.opencodeSessionId;
-      const history = recoveryContext(transcripts.tail(c, ASSISTANT_RECOVERY_ENTRIES));
+      const recovery = recoveryContext(history.tail(c));
       unit.transact(() => {
         repo.updateConversation(c.id, { isolated: true, retiredSessionId: previousSession, opencodeSessionId: null });
-        if (previousSession !== null) repo.enqueueMessage(c.id, history, clock.now());
+        if (previousSession !== null) repo.enqueueMessage(c.id, recovery, clock.now());
       });
       if (previousSession !== null)
         record(c, [{ kind: TranscriptEntryKind.System, data: { event: TranscriptSystemEvent.AssistantIsolated } }]);
@@ -533,6 +558,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             { model: started.model, variant },
           );
         }
+        turn.selectedModel = model;
       }
       await send(started.model, turn);
     } catch (err) {
@@ -1159,27 +1185,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         .map(([name, { status, error }]) => ({ name, status, error: error ?? null }))
         .sort((a, b) => a.name.localeCompare(b.name));
     },
-    list: (): AssistantConversationDTO[] => {
-      const conversations = repo.listConversations();
-      const summaries = usage.summaries(conversations.map((c) => c.id));
-      const pending = Map.groupBy(repo.pendingConfirmations(), (row) => row.conversationId);
-      const byConversation = Map.groupBy(sources.list(), (row) => row.conversationId);
-      const ids = new Set(conversations.map((c) => c.id));
-      const continuations = new Map(repo.listContinuations().map((c) => [c.conversationId, c]));
-      const catalog = development.catalog(conversations);
-      return conversations.map((c) => {
-        const summary = summaries.get(c.id);
-        if (summary === undefined) throw new Error('Missing assistant usage summary');
-        const continuation = continuations.get(c.id);
-        return toDto(c, summary, {
-          catalog,
-          continuation,
-          sources: byConversation.get(c.id) ?? [],
-          pending: pending.get(c.id) ?? [],
-          sourceAvailable: continuation !== undefined && ids.has(continuation.sourceConversationId),
-        });
-      });
-    },
+    list: () => list(),
     async dispose() {
       development.writes.clear();
       for (const state of live.values()) {
@@ -1197,8 +1203,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         throw new AppError(ErrorCode.McpToolNotAllowed, 'This agent cannot execute scripts');
       if (!turn?.skills) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active user turn');
       return turn.skills.use(input, {
-        library: deps.skills,
         directory: turn.directory,
+        outputDirectory: filesDir(c.id),
         signal: signal ? AbortSignal.any([signal, turn.delegation.signal]) : turn.delegation.signal,
         onLoad: ({ id, name, version }) =>
           record(c, [
@@ -1298,10 +1304,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     },
 
     developmentPreview(sourceId: string) {
-      return continuationContext(
-        transcripts.tail(get(sourceId), ASSISTANT_RECOVERY_ENTRIES),
-        repo.findContinuation(sourceId)?.handoffText,
-      ).text;
+      return continuationContext(history.tail(get(sourceId)), repo.findContinuation(sourceId)?.handoffText).text;
     },
     async openDevelopment(input: OpenDevelopmentConversation) {
       const { projectId, sourceId, kind, agentId = DevelopmentRole.Plan } = input;
@@ -1342,7 +1345,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       }
       const id = randomUUID();
       const now = clock.now();
-      const entries = source && input.carryContext ? transcripts.tail(source, ASSISTANT_RECOVERY_ENTRIES) : [];
+      const entries = source && input.carryContext ? history.tail(source) : [];
       const preference = input.modelPreference;
       unit.transact(() => {
         repo.insertConversation({
@@ -1429,10 +1432,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (attachmentIds.some((attachmentId) => !own.has(attachmentId)))
         throw new AppError(ErrorCode.AttachmentNotFound, 'Not attachments of this conversation');
       const entries: TranscriptEntry[] = [];
+      const include = history.effective(source);
       let afterSeq = 0;
       try {
         for await (const entry of transcripts.snapshot(source)) {
           afterSeq = entry.seq;
+          if (!include(entry.seq)) continue;
           if (
             entry.kind === TranscriptEntryKind.UserMessage ||
             entry.kind === TranscriptEntryKind.Text ||
@@ -1613,7 +1618,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const skills = deps.skills.selected(skillIds, c.projectId);
       const optional = deps.skills.automatic(c.projectId).filter((item) => !skillIds.includes(item.id));
       const available = [...skills, ...optional];
-      const systemText = withUserSkills(system(c, page, 'user'), available);
+      const systemText = system(c, page, 'user');
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
       repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
       let shown: AttachmentDTO[] | undefined;
@@ -1651,7 +1656,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           state.attached.clear();
           turn.intent = text;
           turn.command = selectedCommand;
-          turn.skills = createSkillRuntime(available);
+          turn.skills = createSkillRuntime(available, deps.skills);
           const sent = show();
           if (c.workspaceId) {
             await history.start(id, turn.id, sessionId);
@@ -1667,8 +1672,19 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           const selected = [...new Map([...inherited, ...sent].map((a) => [a.id, a])).values()];
           const section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX);
           const memory = deps.memory.context(c.projectId, text);
-          const turnSystem = memory === '' ? systemText : `${systemText}\n\n${memory}`;
+          const baseSystem = memory === '' ? systemText : `${systemText}\n\n${memory}`;
           const updates = queued.map((m) => m.text);
+          const turnSystem = turn.skills.prompt
+            ? await turn.skills.prompt(baseSystem, {
+                sessionId,
+                directory: turn.directory,
+                model,
+                selected: turn.selectedModel,
+                text: [...updates, text, section].join('\n\n'),
+                execution: false,
+                signal: turn.delegation.signal,
+              })
+            : baseSystem;
           const handoff =
             continuation !== undefined && continuation.consumedAt === null && continuation.handoffText !== ''
               ? fitContinuation(

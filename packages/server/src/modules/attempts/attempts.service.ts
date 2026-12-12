@@ -50,7 +50,7 @@ import {
 } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
-import { createSkillRuntime, type SkillsService, withUserSkills } from '../skills/index.ts';
+import { createSkillRuntime, type SkillsService } from '../skills/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import { watchSessions } from './attempts.reactions.ts';
 import type { Attempt } from './attempts.repo.ts';
@@ -235,10 +235,9 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       record(attempt, [systemEntry(TranscriptSystemEvent.SkillLoaded, `${skill.name} · v${skill.version}`)]);
     }
     const tracked: LiveSession = {
-      skills: createSkillRuntime(skills),
+      skills: createSkillRuntime(skills, deps.skills),
       ...session,
       efforts: attempt.efforts ?? [],
-      system: skills.length === 0 ? session.system : withUserSkills(session.system ?? '', skills),
       view: createSessionView(),
       timeoutMs,
       timeoutAt: clock.now() + timeoutMs,
@@ -650,8 +649,8 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
         throw new AppError(ErrorCode.McpAttemptUnresolved, 'No active task session');
       const policy = deps.taskPolicy(attempt.taskId);
       return session.skills.use(input, {
-        library: deps.skills,
         directory: session.directory,
+        outputDirectory: session.directory,
         signal: signal ? AbortSignal.any([signal, session.permissionStop.signal]) : session.permissionStop.signal,
         onLoad: (skill) =>
           record(attempt, [systemEntry(TranscriptSystemEvent.SkillLoaded, `${skill.name} · v${skill.version}`)]),

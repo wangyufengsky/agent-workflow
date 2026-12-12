@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   ARTIFACT_WORKFLOW_KEY,
@@ -6,11 +6,15 @@ import {
   abortAssistantOp,
   createConversationOp,
   createSkillOp,
+  DevelopmentRole,
+  DevelopmentWorkspaceKind,
   deleteSkillOp,
   ErrorCode,
   McpToolName,
+  openDevelopmentConversationOp,
   PermissionDecision,
   PermissionMode,
+  RECALL_PAGE_MAX_CHARS,
   replyAssistantPermissionOp,
   ServerEventType,
   sendAssistantMessageOp,
@@ -59,6 +63,43 @@ const idle = (id: string) =>
   waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
 const request = (id: string) =>
   waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && c.pendingPermissions.length === 1);
+
+it('指令和配套文件分别给出可直接续读的参数，指令偏移不计 YAML 头', async () => {
+  const prefix = '甲'.repeat(RECALL_PAGE_MAX_CHARS);
+  const { body: skill } = await t.call(createSkillOp, {
+    source: source.replace('Use the audited template.', `${prefix}指令结尾`),
+    files: files(`${prefix}资料结尾`),
+  });
+  const {
+    body: { id },
+  } = await t.call(createConversationOp, {});
+  const load = { action: 'load', name };
+  const read = { action: 'read', name, path: 'references/value.txt' };
+  const offset = RECALL_PAGE_MAX_CHARS;
+  t.fake.enqueue(
+    script()
+      .callAppTool(McpToolName.UserSkill, load)
+      .callAppTool(McpToolName.UserSkill, { ...load, offset })
+      .callAppTool(McpToolName.UserSkill, read)
+      .callAppTool(McpToolName.UserSkill, { ...read, offset }),
+  );
+  const done = idle(id);
+  await t.call(sendAssistantMessageOp, { ...message(id), skillIds: [skill.id] });
+  await done;
+  const pages = t.fake.toolCalls.map((call) => call.result);
+  expect(pages).toMatchObject([
+    { nextOffset: offset, totalChars: prefix.length + '指令结尾'.length, nextCall: { ...load, offset } },
+    { content: '指令结尾' },
+    { nextOffset: offset, totalChars: prefix.length + '资料结尾'.length, nextCall: { ...read, offset } },
+    { content: '资料结尾' },
+  ]);
+  for (const last of [pages[1], pages[3]]) {
+    expect(last).not.toHaveProperty('nextOffset');
+    expect(last).not.toHaveProperty('nextCall');
+    expect(last).not.toHaveProperty('totalChars');
+  }
+});
+
 it('自动 Skill 先展示说明，审批期间改版和删除仍运行本轮副本，另一轮无法调用', async () => {
   const { body: skill } = await t.call(createSkillOp, { source, files: files('original') });
   await t.call(setSkillScopeOp, { id: skill.id, assistantEnabled: true, assistantAuto: true, bindings: [] });
@@ -305,3 +346,62 @@ it('下一轮重写同名报告时，在新回复中也能直接取走更新结�
   expect(readFileSync(t.app.services.assistant.fileOf(id, 'report.txt'), 'utf8')).toContain('完整修订稿');
   expect(t.app.services.assistant.transcript(id, 0).entries.filter((e) => e.kind === 'attachment')).toHaveLength(2);
 });
+
+it.each([DevelopmentWorkspaceKind.Direct, DevelopmentWorkspaceKind.Isolated])(
+  '开发对话的 Skill 保留仓库原文件并将同名报告送到会话（%s）',
+  async (kind) => {
+    const { project, repo } = await addProject(t, { files: { 'report.txt': 'USER-REPORT' } });
+    const {
+      body: { id, workspace },
+    } = await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      kind,
+      agentId: DevelopmentRole.Build,
+      permissionMode: PermissionMode.Ask,
+    });
+    if (!workspace) throw new Error('Missing development workspace');
+    writeFileSync(join(workspace.directory, 'input.txt'), kind);
+    const sourceCode = `
+      const fs = require('node:fs'), path = require('node:path');
+      const text = fs.readFileSync(path.join(process.env.AW_WORK_DIR, 'input.txt'), 'utf8');
+      fs.writeFileSync(path.join(process.env.AW_OUTPUT_DIR, 'report.txt'), text + ':' + fs.readFileSync('template.txt', 'utf8'));
+    `;
+    const { body: skill } = await t.call(createSkillOp, {
+      source,
+      files: [
+        { path: run.path, data: Buffer.from(sourceCode).toString('base64') },
+        { path: 'template.txt', data: Buffer.from('报告').toString('base64') },
+      ],
+    });
+    t.fake.enqueue(script().callAppTool(McpToolName.UserSkill, run));
+    const asked = request(id);
+    await t.call(sendAssistantMessageOp, { ...message(id), skillIds: [skill.id] });
+    const approval = (await asked).pendingPermissions[0];
+    if (!approval) throw new Error('Missing permission');
+    const done = idle(id);
+    await t.call(replyAssistantPermissionOp, {
+      id,
+      permissionId: approval.permissionId,
+      reply: PermissionDecision.Once,
+    });
+    await done;
+    const conversation = t.app.services.assistant;
+    const output = conversation.filesDir(id);
+    expect({
+      project: readFileSync(join(repo.path, 'report.txt'), 'utf8'),
+      working: readFileSync(join(workspace.directory, 'report.txt'), 'utf8'),
+      inFiles: existsSync(join(output, 'report.txt')),
+      attachment: conversation
+        .transcript(id, 0)
+        .entries.some((e) => e.kind === 'attachment' && e.data.path === 'report.txt'),
+    }).toEqual({ project: 'USER-REPORT', working: 'USER-REPORT', inFiles: true, attachment: true });
+    expect(t.fake.prompts.at(-1)?.directory).toBe(workspace.directory);
+    expect(approval.patterns.join(' ')).toContain(output);
+    expect(t.fake.toolCalls.at(-1)?.result).toMatchObject({ outputDirectory: output });
+    const download = await t.request({
+      method: 'GET',
+      url: `/assistant/conversations/${id}/files/raw?path=report.txt`,
+    });
+    expect(download.body).toBe(`${kind}:报告`);
+  },
+);

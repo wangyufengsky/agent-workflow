@@ -60,7 +60,13 @@ export function createAssistantRepo(db: DbExecutor) {
         .all();
     },
     listContinuations() {
-      return db.select().from(assistantContinuationsTable).all().map(toContinuation);
+      // 批量更新时来源可能不在本批会话内。
+      return db
+        .select({ row: assistantContinuationsTable, sourceId: conversations.id })
+        .from(assistantContinuationsTable)
+        .leftJoin(conversations, eq(conversations.id, assistantContinuationsTable.sourceConversationId))
+        .all()
+        .map(({ row, sourceId }) => ({ ...toContinuation(row), sourceAvailable: sourceId !== null }));
     },
     findContinuation(id: string) {
       const row = db

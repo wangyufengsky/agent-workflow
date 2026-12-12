@@ -133,7 +133,14 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 审查过程回归（`review-progress.browser.spec.ts`，J24 / J22）：四类 Git 审查入口均能查看进展、思考、正文与工具输入输出，刷新后保留，完成后收起；重新审查选中新过程、历史互不串流，停止后仍可展开。任务 AI 评审在当前步骤与简单过程页可见。真实 opencode 权限回归用本地脚本模型并行触发两条 `find`，验证「总是允许」发出两条完成事件及重复答复的明确失效错误；集成覆盖 SSE / HTTP 竞争、重复投递、无关条目保留和助手同步。
 
+### 工作区评审回归（52 · R01–R09、L01）
+
+- `assistant.workspace-journey.int.test.ts` 用临时 Git、SQLite 和真实脚本串联同名报告下载、编辑撤销、转任务、携带上下文、关闭终端和释放。模型、编辑事件和终端由 FakeOpencode 驱动。真实 PTY、角色权限、外部 MCP 和大包分页分别由 `assistant.commands.oc`、`opencode.collaboration.oc`、`opencode.skills.oc` 验证。
+- `assistant-development` 与 `task-transfer` 核对占用定位、私人资料保留及基准漂移。桌面 `workspace-mcp` 在真实服务已连接后使清单读取失败，再手动恢复。`browser-case-handoff` 对齐原生页面、同次尝试的完成事件、可见结果与 Cookie 清理，时间记录见 [29](29-browser.md)。
+
 ## 6. live 测试
+
+- `live/assistant-skill-reading.live.test.ts` 将随机校验值放在合成 Skill 的末段，以相同模型在变更前后核对最终回复。用量为整轮累计值。首包大小另由 `skill-context.int.test.ts` 直接测量，避免混入后续工具调用。
 
 - 托管平台 `live/hosting.live.test.ts`（M4-05）：无效令牌在 github.com 与 gitlab.com 上为 `HOSTING_AUTH_FAILED`；设置 `AW_LIVE_HOSTING_PROVIDER` / `AW_LIVE_HOSTING_REPO` / `AW_LIVE_HOSTING_TOKEN`（自建 GitLab 另加 `AW_LIVE_HOSTING_BASE_URL`）时验证真实令牌，再设 `AW_LIVE_HOSTING_PR_HEAD` / `AW_LIVE_HOSTING_PR_BASE` 时创建一个 PR。
 - 示例仓库：`live/fixtures/` 下的小项目，各带一个已知缺陷和一个功能需求：`ts-stats`（TypeScript + `node --test`，M3-12）；`java-inventory`（Java 17 + Maven + JUnit 5，M6-05）。说明见 `live/fixtures/README.md`。
