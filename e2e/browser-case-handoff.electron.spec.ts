@@ -1,8 +1,10 @@
+import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { AttemptStatus, ServerEventType, serverEventSchema, TaskStatus } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { createRepo } from './helpers.ts';
 
-test('原生测试页签完成登录后继续，结束时清理测试分区的 Cookie', async ({ request }) => {
+test('原生测试页签完成登录后继续，结束时清理测试分区的 Cookie', async ({ request }, info) => {
   const target = createServer((req, res) => {
     if (req.url === '/session' && req.method === 'POST') {
       res.writeHead(303, { location: '/', 'set-cookie': 'caseLogin=ok; Path=/; HttpOnly' }).end();
@@ -54,11 +56,14 @@ test('原生测试页签完成登录后继续，结束时清理测试分区的 C
       });
       expect(run.status()).toBe(201);
       const { id } = await run.json();
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Network.enable');
       await page.goto(`${base}/tasks/${id}`);
       await expect(page.getByRole('tab', { name: '测试浏览器' })).toHaveAttribute('aria-selected', 'true');
       await expect(page.getByText('等待登录 · 打开测试页面')).toBeVisible();
       const { browserCaseHandoff } = await (await request.get(`${api}/tasks/${id}`, { headers })).json();
-      const partition = `aw-attempt-${String(browserCaseHandoff.tabId).split(':')[0]}`;
+      const attemptId = String(browserCaseHandoff.tabId).split(':')[0];
+      const partition = `aw-attempt-${attemptId}`;
       await expect(page.getByTestId('browser-test-surface')).toBeVisible();
       const count = () =>
         app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.contentView.children.length);
@@ -89,11 +94,59 @@ test('原生测试页签完成登录后继续，结束时清理测试分区的 C
           { partition, url },
         );
       await expect.poll(cookieNames).toContain('caseLogin');
-      await page.getByRole('button', { name: '验证完成，继续测试' }).click();
+      // 原生视图退场时步骤仍可能在执行。监听该窗口收到的同一尝试与任务事件，再检查结果卡的呈现。
+      const finished = Promise.withResolvers<TaskStatus>();
+      const start = Date.now();
+      const timing: Record<string, number> = {};
+      const mark = (key: string) => {
+        timing[key] = Date.now() - start;
+      };
+      cdp.on('Network.eventSourceMessageReceived', ({ eventName: type, data }) => {
+        if (type !== ServerEventType.AttemptUpdated && type !== ServerEventType.TaskUpdated) return;
+        const event = serverEventSchema.parse({ type, data: JSON.parse(data) });
+        if (event.type === ServerEventType.AttemptUpdated && event.data.attempt.id === attemptId) {
+          const { status, endedAt } = event.data.attempt;
+          if (status === AttemptStatus.Succeeded && endedAt !== null) {
+            timing.attemptEnded = endedAt - start;
+            mark('attemptReceived');
+          }
+        }
+        if (
+          event.type === ServerEventType.TaskUpdated &&
+          event.data.id === id &&
+          event.data.status !== TaskStatus.Running
+        ) {
+          mark('taskReceived');
+          finished.resolve(event.data.status);
+        }
+      });
+      const [resumed] = await Promise.all([
+        page.waitForResponse((r) => r.url() === `${api}/tasks/${id}/browser-case/handoff/resume`),
+        page.getByRole('button', { name: '验证完成，继续测试' }).click(),
+      ]);
+      expect(resumed.status()).toBe(204);
+      mark('resumed');
       await expect.poll(count).toBe(0);
+      mark('detached');
       await page.getByRole('tab', { name: '流程画布', exact: true }).click();
-      await expect(page.getByTestId('result-card').getByText('步骤 1 · 检查登录结果 · 通过')).toBeVisible();
+      expect(await finished.promise).toBe(TaskStatus.Review);
+      expect(timing).toMatchObject({ attemptEnded: expect.any(Number), attemptReceived: expect.any(Number) });
+      const result = page.getByTestId('result-card');
+      await expect(result.getByText('步骤 1 · 检查登录结果 · 通过')).toBeVisible();
+      mark('visible');
       await expect.poll(cookieNames).toEqual([]);
+      mark('cookiesEmpty');
+      const task = await (await request.get(`${api}/tasks/${id}`, { headers })).json();
+      expect(task.result.browserCaseReport).toMatchObject({
+        attemptId,
+        outcome: 'passed',
+        steps: [
+          { step: 0, outcome: 'passed' },
+          { step: 1, actual: '已登录', outcome: 'passed' },
+        ],
+      });
+      writeFileSync(info.outputPath('handoff.json'), JSON.stringify({ attemptId, start, timing }, null, 2));
+      await result.screenshot({ path: info.outputPath('handoff-result.png') });
     } finally {
       await app.close();
     }
