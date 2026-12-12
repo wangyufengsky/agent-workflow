@@ -4,8 +4,15 @@ import { describe, expect, it } from 'vitest';
 import bridge from './agent-workflow-bridge.ts';
 
 describe('agent-workflow-bridge 插件', () => {
-  it('只给本项目的两套 MCP 工具原地注入会话 id', async () => {
+  it('隔离外部服务进程环境，只给本项目的两套 MCP 工具原地注入会话 id', async () => {
     const hooks = await bridge.server({} as PluginInput);
+    const local = { type: 'local' as const, command: ['fixture'], environment: { LANG: 'zh_CN' } };
+    const language = { command: ['fixture-lsp'], env: { LANG: 'zh_CN' } };
+    const remote = { type: 'remote' as const, url: 'http://127.0.0.1/', headers: { Authorization: 'fixture' } };
+    await hooks.config?.({ mcp: { local, remote }, lsp: { sample: language } });
+    for (const env of [local.environment, language.env])
+      expect(env).toEqual({ LANG: 'zh_CN', OPENCODE_CONFIG_CONTENT: '', OPENCODE_SERVER_PASSWORD: '' });
+    expect(remote.headers.Authorization).toBe('fixture');
     const before = hooks['tool.execute.before'];
     if (before === undefined) throw new Error('hook missing');
     const ours = { args: { summary: 'x' } };

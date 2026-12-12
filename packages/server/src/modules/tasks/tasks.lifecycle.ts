@@ -226,7 +226,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       });
     }
     const [newSha, oldSha] = await Promise.all([
-      resolveCommit(repoPath, task.baseBranch),
+      task.baseCommit ?? resolveCommit(repoPath, task.baseBranch),
       resolveCommit(oldProject.repoPath, oldRef),
     ]);
     if (get(task.id).status === TaskStatus.Preparing) {
@@ -285,6 +285,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
           projectSlug: project.slug,
           repoPath: project.repoPath,
           baseBranch: task.baseBranch,
+          ...(task.baseCommit === null ? {} : { startPoint: task.baseCommit }),
           ...(task.mergeSource === null ? {} : { startPoint: task.mergeSource }),
           ...(task.functionalTest?.compoundLaunch
             ? { startPoint: task.functionalTest.compoundLaunch.baseline }
@@ -419,6 +420,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         comparisonReplay?: ComparisonReplay;
         baseBranch: string;
         browserCase?: BrowserCase;
+        transfer?: { baseCommit: string; skills: import('@aw/shared').SkillSnapshot[] };
         testStartCommit?: string;
         mergeSource?: string;
         initialRequirementIds?: boolean;
@@ -476,7 +478,8 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
             testStartCommit: input.testStartCommit ?? null,
             comparisonReplay: input.comparisonReplay ?? null,
             browserCase: input.browserCase ?? null,
-            skills: deps.skills.forWorkflow(input.projectId, workflow.key),
+            ...(input.transfer && { baseCommit: input.transfer.baseCommit }),
+            skills: input.transfer?.skills ?? deps.skills.forWorkflow(input.projectId, workflow.key),
             status: TaskStatus.Draft,
             baseBranch: input.baseBranch,
             ...(oldProject === null

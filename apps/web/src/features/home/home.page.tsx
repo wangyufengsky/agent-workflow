@@ -27,6 +27,7 @@ import { ConversationMenu, titleOf } from '../assistant/conversation-menu.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
 import { SourceBar } from '../assistant/source-bar.tsx';
+import { TaskTransfer } from '../assistant/task-transfer.tsx';
 import { UsageButton } from '../assistant/usage-line.tsx';
 import { useAsk } from '../assistant/use-ask.ts';
 import { useLayout, WorkspaceRail, WorkspaceStack, WorkspaceTools } from '../assistant/workspace-layout.tsx';
@@ -220,6 +221,7 @@ function HomeConversation({
               <MessageList key={conversation.id} conversation={conversation} />
               <UsageButton conversationId={conversation.id} usage={conversation.usage} />
             </div>
+            <TaskTransfer key={conversation.id} conversation={conversation} />
             {composer}
           </div>
           {panel ? (

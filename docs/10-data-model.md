@@ -996,3 +996,15 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 | assistant_restores | 按对话与自增 ID 查询。记录首末轮、结束序号、原会话、方向、未完成路径和恢复链结束时间。已撤销内容保留在原 JSONL，UI 按区间标记 |
 
 升级前退出应用并备份整个数据目录、独立配置的工作区及原仓库。降级需还原同一时点的数据与程序。数据库快照不包含工作区本身，回退前请先另存升级后新增的提交和未提交修改。
+
+## 协作与交付（50 · 15–20）
+
+增量迁移 `0072_agent_collaboration` 从 0071 新增三张空表，不改写旧对话。委派的轮次复用原记录，个人标签授权、终端、工具探测缓存、目录占用和未保存的 Skill 草稿不写入新表。
+
+| 表 | 列、索引与生命周期 |
+| --- | --- |
+| assistant_delegations | id 为委派请求标识，parent_id 引用对话并级联，child_id 唯一。按 parent_id、created_at 检索。保存 goal、expected、directory、role、agent、mode，结束后记录 finished_at、outcome、result、problem。子对话删除后仍保留已交付结果 |
+| assistant_mcp_grants | conversation_id、name 联合主键，tools 为用户启用的工具名清单。随对话删除，不保存连接凭据 |
+| assistant_task_transfers | task_id 主键，随任务删除。conversation_id、request_id 唯一，seq 定位原消息。来源删除后仍保留任务一侧的标识与已确认快照 |
+
+转入的任务用原 tasks.base_commit 保存已确认的 SHA，原角色、Skill 快照、附件关联和任务跟进机制继续有效。回退先退出应用，另存新数据、外部工作区与仓库，再用旧程序打开升级前同一时间点的完整文件和数据库备份。不要在新库上直接删表。

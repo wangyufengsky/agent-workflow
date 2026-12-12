@@ -165,7 +165,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
     ses.setPermissionCheckHandler(() => false);
     ses.on('will-download', (event, item, contents) => {
       const tab = byContents.get(contents.id);
-      if (tab?.personal === undefined) return event.preventDefault();
+      if (tab?.personal === undefined || tab.policy.automation !== undefined) return event.preventDefault();
       downloads.start(tab.tabId, item);
     });
   }
@@ -187,6 +187,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
       tab.view.webContents.stop();
       return;
     }
+    if (tab.personal) emit({ type: 'browser.personalChallenge', tabId: tab.tabId });
     if (tab.personal?.isDetached()) window()?.focus();
     void prompts
       .certificate({
@@ -303,12 +304,14 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
     // `window.open` of an allowed address stays in this tab: one tab per session (29 §5.3).
     contents.setWindowOpenHandler(({ url }) => {
       if (urlAccess(url, tab.policy) !== null) void contents.loadURL(url);
+      else if (tab.personal && tab.policy.automation) emit({ type: 'browser.personalChallenge', tabId: tab.tabId });
       else if (tab.userFacing && tab.policy.automation === undefined && isWeb(url)) openExternal(url);
       return { action: 'deny' };
     });
     contents.on('will-navigate', (event, url) => {
       if (urlAccess(url, tab.policy) !== null) return;
       event.preventDefault();
+      if (tab.personal && tab.policy.automation) emit({ type: 'browser.personalChallenge', tabId: tab.tabId });
       if (tab.userFacing && tab.policy.automation === undefined && isWeb(url)) openExternal(url);
     });
     // Credentials are the user's to give, in their own tab (29 §5.4): Chromium keeps what they gave for the
@@ -317,6 +320,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
     contents.on('login', (event, _details, auth, callback) => {
       if (!hasUserControl(tab)) return;
       event.preventDefault();
+      if (tab.personal) emit({ type: 'browser.personalChallenge', tabId: tab.tabId });
       if (tab.personal?.isDetached()) window()?.focus();
       void prompts
         .login({

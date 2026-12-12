@@ -11,7 +11,7 @@ import styles from './skills.module.css';
 export const encodeFile = (text: string) => new TextEncoder().encode(text).toBase64();
 export const readUpload = async (file: File) => new Uint8Array(await file.arrayBuffer()).toBase64();
 
-function content(data: string) {
+export function fileContent(data: string) {
   const bytes = Uint8Array.fromBase64(data);
   if (bytes.includes(0)) return null;
   try {
@@ -69,7 +69,7 @@ function Resource({
 }) {
   const [path, setPath] = useState(file.path);
   const duplicate = path !== file.path && (files.some((item) => item.path === path) || path === C.source);
-  const text = content(file.data);
+  const text = fileContent(file.data);
   const save = useMutation({
     mutationFn: () => saveBytes(file.path.slice(file.path.lastIndexOf('/') + 1), Uint8Array.fromBase64(file.data)),
   });

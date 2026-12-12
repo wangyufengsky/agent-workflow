@@ -19,6 +19,7 @@ import { createDevelopmentAgents } from './assistant.agents.ts';
 import { createDevelopmentRepo, type WorkspaceRecord } from './assistant.development.repo.ts';
 import { projectConfigSources } from './assistant.project-config.ts';
 import type { Conversation } from './assistant.repo.ts';
+import { createWorkspaceWrites } from './assistant.writes.ts';
 
 function identity(dir: string) {
   const root = statSync(dir, { throwIfNoEntry: false, bigint: true });
@@ -48,7 +49,8 @@ export function createDevelopment(
 ) {
   const { db, clock, locks, projects, settings, dataDir } = deps;
   const repo = createDevelopmentRepo(db);
-  const agents = createDevelopmentAgents(repo, projects.getRecord, busy, publish);
+  const writes = createWorkspaceWrites(publish);
+  const agents = createDevelopmentAgents(repo, db, projects.getRecord, busy, publish);
   const pending = new Set<string>();
   const releasing = new Set<string>();
   const trusted = (projectId: string) => repo.trusted(projectId, projects.getRecord(projectId).repoPath);
@@ -248,7 +250,37 @@ export function createDevelopment(
       }
     });
   }
+  async function activity(projectId: string | undefined, terminalOwners: (id: string) => string[]) {
+    const paths = new Map(projects.list().map((p) => [p.id, p.repoPath]));
+    const statuses = new Map<string, ReturnType<typeof check>>();
+    return Promise.all(
+      repo.activeWorkspaces(projectId).map(async (row) => {
+        const { id, directory, branch } = row;
+        const owners = terminalOwners(id);
+        const state = {
+          id,
+          directory,
+          kind: row.kind,
+          projectId: row.projectId,
+          terminals: owners.length,
+          terminalOwners: owners,
+          ownerId: writes.holder(directory),
+        };
+        if (describe(row, paths.get(row.projectId), false).status !== Status.Ready)
+          return { ...state, branch, changes: null };
+        let pending = statuses.get(directory);
+        if (!pending) {
+          pending = check(directory);
+          statuses.set(directory, pending);
+        }
+        const status = await pending;
+        return { ...state, branch: status.branch, changes: status.files.length };
+      }),
+    );
+  }
   return {
+    writes,
+    activity,
     of,
     runtime,
     info,

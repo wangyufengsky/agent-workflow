@@ -1,5 +1,6 @@
 import {
   type AssistantConversationDTO,
+  ATTACHMENTS_PER_INPUT_MAX,
   type AttachmentDTO,
   BROWSER_TEST_WORKFLOW_KEY,
   type BrowserTestScope,
@@ -35,6 +36,7 @@ import { HOME_COPY as C } from '../../copy/home.ts';
 import { INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
+import { TRANSFER_COPY } from '../../copy/task-transfer.ts';
 import { BROWSER_TEST_COPY, COMPARISON_COPY, HOME_TASK_COPY, PERFORMANCE_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
@@ -44,6 +46,7 @@ import { useBrowserShare } from '../assistant/browser-surface.tsx';
 import { useContextAttachments } from '../assistant/context-attachments.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
+import { type TransferDraft, useTransferFields } from '../assistant/transfer-fields.tsx';
 import { useAsk } from '../assistant/use-ask.ts';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
 import { useWorkbench } from '../assistant/workspace-state.ts';
@@ -91,6 +94,7 @@ export function HomeComposer({
   initialFunctionalTest,
   initialFunctionalTestAttachmentIds,
   knowledgeDraft,
+  transfer,
   docked,
 }: {
   conversation: AssistantConversationDTO | undefined;
@@ -104,6 +108,7 @@ export function HomeComposer({
   initialBrowserTest: BrowserTestScope | undefined;
   initialFunctionalTest: FunctionalTestScope | undefined;
   initialFunctionalTestAttachmentIds: string[] | undefined;
+  transfer?: TransferDraft;
   knowledgeDraft?:
     | { attachment: AttachmentDTO | undefined; loading: boolean; error: unknown; retry(): void; dismiss(): void }
     | undefined;
@@ -120,7 +125,7 @@ export function HomeComposer({
       : undefined,
     initialRequirement ?? (continuation?.consumedAt === null ? continuation.draftText : null) ?? '',
   );
-  useBrowserShare(text, setText, true);
+  useBrowserShare(text, setText, !transfer);
   const [workflowKey, setWorkflowKey] = useState(initialWorkflowKey);
   const [templateKey, setTemplateKey] = useState<string>();
   // 「让 AI 拆解」: an initiative the AI breaks down, instead of one made from a template (34 §5.1).
@@ -136,7 +141,11 @@ export function HomeComposer({
   const focusSeq = useUiStore((s) => s.homeInputFocus);
   const material = knowledgeDraft?.attachment;
   const [prefillIds, setPrefillIds] = useState(() => [
-    ...new Set([...(initialFunctionalTestAttachmentIds ?? []), ...(initialFunctionalTest?.caseAttachmentIds ?? [])]),
+    ...new Set([
+      ...(transfer?.attachments.slice(-ATTACHMENTS_PER_INPUT_MAX).map((a) => a.id) ?? []),
+      ...(initialFunctionalTestAttachmentIds ?? []),
+      ...(initialFunctionalTest?.caseAttachmentIds ?? []),
+    ]),
   ]);
   const prefill = useQueries({ queries: prefillIds.map(attachmentQuery) });
   const prefillAttachments = prefill.flatMap(({ data }) => (data === undefined ? [] : [data]));
@@ -240,14 +249,22 @@ export function HomeComposer({
   ]);
   const functionalApproved = approvedFunctionalScope === functionalApprovalKey;
   const [taskMode, setTaskMode] = useState<PermissionMode>(PermissionMode.Ask);
+  const workflow = workflows.data?.find((w) => w.key === workflowKey);
+  const handoff = useTransferFields(transfer, projectId, workflow?.id, (addition) =>
+    setText([text, addition].filter(Boolean).join('\n\n')),
+  );
+  const overLimit = attachmentIds.length + (handoff.selection?.workspaceFiles.length ?? 0) > ATTACHMENTS_PER_INPUT_MAX;
+  const omitted = transfer?.attachments.filter((item) => !attachmentIds.includes(item.id));
   const task = useStartTask({
+    transfer: handoff.selection,
+    checkingTarget: !!transfer && !handoff.selection,
     permissionMode: taskMode,
     projectId,
-    workflowId: workflows.data?.find((w) => w.key === workflowKey)?.id,
+    workflowId: workflow?.id,
     ...(comparing
       ? {
           comparison: {
-            newRef: newRef.trim(),
+            newRef: transfer ? (handoff.selection?.ref ?? '') : newRef.trim(),
             ...(replaySelection.some(({ oldId, newId }) => oldId === null && newId === null)
               ? { blocked: COMPARISON_REPLAY_COPY.missingTransaction }
               : {}),
@@ -275,6 +292,7 @@ export function HomeComposer({
       : undefined,
     attachmentsBlocked:
       files.blocked ||
+      overLimit ||
       prefillAttachments.length !== prefillIds.length ||
       (knowledgeDraft !== undefined && material === undefined),
     requirements: functionalTesting ? [] : checklist,
@@ -334,8 +352,7 @@ export function HomeComposer({
     setServiceWrites({});
     onProjectChange(id);
   };
-  const shown = workflows.data?.filter((w) => task.pro || w.kind === WorkflowKind.Builtin);
-  const workflow = workflows.data?.find((w) => w.key === workflowKey);
+  const shown = workflows.data?.filter((w) => transfer || task.pro || w.kind === WorkflowKind.Builtin);
   const template = templates.data?.find((t) => t.key === templateKey);
   // An initiative is started from a template or by the AI's breakdown.
   const initiativeMode = template !== undefined || breakdown;
@@ -462,7 +479,7 @@ export function HomeComposer({
                     <Icon name="chevDown" size="sm" />
                   </span>
                 </button>
-                {knowledgeDraft === undefined && (
+                {knowledgeDraft === undefined && !transfer && (
                   <button
                     type="button"
                     className={styles.modeClear}
@@ -481,7 +498,7 @@ export function HomeComposer({
               <ProjectPicker
                 projects={projects}
                 value={projectId}
-                disabled={knowledgeDraft !== undefined}
+                disabled={knowledgeDraft !== undefined || transfer?.conversation.projectId != null}
                 label={comparing ? COMPARISON_COPY.newSystem : undefined}
                 onChange={changeProject}
               />
@@ -489,15 +506,17 @@ export function HomeComposer({
             <span className={styles.modeDescription}>{mode.description}</span>
             {comparing && (
               <div className="col">
-                <label className="col">
-                  {COMPARISON_COPY.newRef}
-                  <input
-                    className="input mono"
-                    value={newRef}
-                    onChange={(event) => setNewRef(event.target.value)}
-                    placeholder={project === undefined ? undefined : COMPARISON_COPY.refHint(project.defaultBranch)}
-                  />
-                </label>
+                {!transfer && (
+                  <label className="col">
+                    {COMPARISON_COPY.newRef}
+                    <input
+                      className="input mono"
+                      value={newRef}
+                      onChange={(event) => setNewRef(event.target.value)}
+                      placeholder={project === undefined ? undefined : COMPARISON_COPY.refHint(project.defaultBranch)}
+                    />
+                  </label>
+                )}
                 <ProjectPicker
                   projects={projects.filter((p) => p.id !== projectId)}
                   value={oldProject?.id ?? ''}
@@ -526,6 +545,7 @@ export function HomeComposer({
           </div>
         )}
         {mode === undefined && !docked && conversationProject}
+        {handoff.fields}
         {slash.panel}
         <textarea
           {...slash.props}
@@ -592,6 +612,19 @@ export function HomeComposer({
           </div>
         )}
         <AttachmentList draft={files} />
+        {overLimit && <p role="alert">{ATTACHMENTS_COPY.tooMany}</p>}
+        {omitted && omitted.length > 0 && (
+          <details>
+            <summary>
+              {TRANSFER_COPY.files} · {omitted.length}
+            </summary>
+            {omitted.map(({ id, name }) => (
+              <Button size="sm" key={id} onClick={() => setPrefillIds([...prefillIds, id])}>
+                {TRANSFER_COPY.include(name)}
+              </Button>
+            ))}
+          </details>
+        )}
         {prefillIds.length > 0 && (
           <div className="col">
             <SentAttachments attachments={prefillAttachments} />
@@ -733,6 +766,7 @@ export function HomeComposer({
             id={moreId}
             project={project}
             showBranch={!comparing}
+            branchLabel={transfer ? TRANSFER_COPY.destination : undefined}
             value={task.options}
             onChange={(options) => {
               if (options.baseBranch !== task.options.baseBranch) setApprovedFunctionalScope(undefined);
@@ -747,9 +781,9 @@ export function HomeComposer({
             id={flowsId}
             open={flowsOpen}
             workflows={shown}
-            allowInitiatives={knowledgeDraft === undefined}
+            allowInitiatives={knowledgeDraft === undefined && !transfer}
             templates={
-              knowledgeDraft === undefined
+              knowledgeDraft === undefined && !transfer
                 ? (templates.data?.filter((t) => task.pro || t.kind === InitiativeTemplateKind.Builtin) ?? [])
                 : []
             }
@@ -859,7 +893,7 @@ export function HomeComposer({
                 </label>
               )}
               {/* Fixed workflows can run on several targets at once (20 §2) and on a schedule (22 §7). */}
-              {canRunInBatchOrSchedule(workflow) && knowledgeDraft === undefined && (
+              {!transfer && canRunInBatchOrSchedule(workflow) && knowledgeDraft === undefined && (
                 <>
                   <Link
                     to={ROUTES.batchNew}
@@ -885,7 +919,7 @@ export function HomeComposer({
                   {task.blocked}
                 </span>
               )}
-              {task.pro && (
+              {(task.pro || transfer) && (
                 <Button
                   size="sm"
                   pending={task.create.isPending}

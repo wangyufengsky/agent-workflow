@@ -5,7 +5,10 @@ import {
   navigateUserTabRequestSchema,
   openLoginTabRequestSchema,
   openUserTabRequestSchema,
+  personalAccessSchema,
+  personalCaptureSchema,
   personalDownloadSchema,
+  personalEvidenceSchema,
   personalPageSchema,
   personalSnapshotSchema,
   personalTabSchema,
@@ -181,7 +184,11 @@ export const listPersonalBrowserOp = defineOperationContract({
   title: 'op.browser.listPersonalBrowser',
   description: 'List personal browser tabs and downloads',
   input: z.object({}),
-  output: z.object({ tabs: z.array(personalTabSchema), downloads: z.array(personalDownloadSchema) }),
+  output: z.object({
+    access: personalAccessSchema.nullable(),
+    tabs: z.array(personalTabSchema),
+    downloads: z.array(personalDownloadSchema),
+  }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/browser/personal' },
 });
@@ -255,4 +262,60 @@ export const clearPersonalHistoryOp = defineOperationContract({
   output: z.void(),
   risk: OperationRisk.Critical,
   http: { method: 'DELETE', path: '/browser/personal/history' },
+});
+
+export const listPersonalEvidenceOp = defineOperationContract({
+  ...common,
+  id: 'browser.listPersonalEvidence',
+  title: 'op.browser.listPersonalEvidence',
+  description: 'List sanitized diagnostics for a personal tab',
+  input: userTabSchema,
+  output: personalEvidenceSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/browser/personal/tabs/:tabId/evidence' },
+});
+
+export const capturePersonalEvidenceOp = defineOperationContract({
+  ...common,
+  id: 'browser.capturePersonalEvidence',
+  title: 'op.browser.capturePersonalEvidence',
+  description: 'Preview only selected evidence from the current document',
+  input: userTabSchema.extend({
+    documentId: z.string(),
+    text: z.enum(['selection', 'page']).optional(),
+    screenshot: z.boolean().optional(),
+    elementId: z.uuid().optional(),
+    consoleIds: z.array(z.uuid()),
+    requests: z.array(z.object({ id: z.uuid(), request: z.boolean().optional(), response: z.boolean().optional() })),
+  }),
+  output: personalCaptureSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/browser/personal/tabs/:tabId/capture' },
+});
+
+export const setPersonalAccessOp = defineOperationContract({
+  ...common,
+  id: 'browser.setPersonalAccess',
+  title: 'op.browser.setPersonalAccess',
+  description: 'Set the selected conversation’s access to this personal tab',
+  input: userTabSchema.extend({
+    change: z.discriminatedUnion('action', [
+      z.object({ action: z.enum(['read', 'control']), conversationId: z.string(), documentId: z.string() }),
+      z.object({ action: z.enum(['take', 'return', 'revoke']), grantId: z.uuid() }),
+    ]),
+  }),
+  output: z.void(),
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/browser/personal/tabs/:tabId/access' },
+});
+
+export const searchPersonalSourcesOp = defineOperationContract({
+  ...common,
+  id: 'browser.searchPersonalSources',
+  title: 'op.browser.searchPersonalSources',
+  description: 'Find the selected request route in this conversation’s development workspace',
+  input: userTabSchema.extend({ conversationId: z.string(), requestId: z.uuid() }),
+  output: z.object({ items: z.array(z.object({ path: z.string(), line: z.number(), text: z.string() })) }),
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/browser/personal/tabs/:tabId/sources' },
 });

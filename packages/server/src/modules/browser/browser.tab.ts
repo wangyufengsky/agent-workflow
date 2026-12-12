@@ -9,6 +9,7 @@ import {
   type BrowserPolicy,
   type BrowserTabKind,
   ErrorCode,
+  PERSONAL_PARTITION,
   VIEWPORT_SIZES,
   type ViewportPreset,
 } from '@aw/shared';
@@ -16,6 +17,7 @@ import { z } from 'zod';
 import type { Clock } from '../../core/clock.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { BrowserHost } from './browser.host.ts';
+import { redact } from './browser.redact.ts';
 import { createNetworkTracker } from './browser.settle.ts';
 import { axNodeSchema, formatSnapshot } from './browser.snapshot.ts';
 
@@ -152,6 +154,7 @@ export async function openTab({
   /** Told when the page's address or its error counts change. */
   let changed = () => {};
 
+  const personal = partition === PERSONAL_PARTITION;
   const cdp = (method: string, params?: Record<string, unknown>) =>
     host.request({ kind: 'cdp', tabId, method, params });
   const failedRequests = () => [...requests.values()].filter((r) => r.error !== null || (r.status ?? 0) >= 400);
@@ -163,6 +166,15 @@ export async function openTab({
         const { frame } = frameNavigatedSchema.parse(params);
         if (frame.parentId !== undefined) return;
         mainFrame = frame.id;
+        if (personal) {
+          exceptions.length = 0;
+          consoleEntries.length = 0;
+          blockedUrls.clear();
+          for (const [id, item] of requests)
+            if (item.resourceType !== 'Document' || item.url !== frame.url) requests.delete(id);
+          page = { console: 0, exceptions: 0, requests: 0 };
+          mark = { console: 0, exceptions: 0, failed: 0 };
+        }
         documentUrl = frame.url;
         url = documentUrl + (frame.urlFragment ?? '');
         // Refs name nodes of the page that was left (29 §5.5).
@@ -210,6 +222,7 @@ export async function openTab({
       }
       case 'Runtime.exceptionThrown': {
         const { exceptionDetails: d } = exceptionSchema.parse(params);
+        if (personal && exceptions.length >= 250) exceptions.shift();
         exceptions.push({ message: d.exception?.description ?? d.text, source: d.url ?? null });
         changed();
         return;
@@ -220,6 +233,7 @@ export async function openTab({
         const text = args
           .map((a) => (typeof a.value === 'string' ? a.value : (a.description ?? String(a.value))))
           .join(' ');
+        if (personal && consoleEntries.length >= 250) consoleEntries.shift();
         consoleEntries.push({ level: type, text, source: stackTrace?.callFrames[0]?.url ?? null });
         if (type === 'error') changed();
         return;
@@ -229,6 +243,10 @@ export async function openTab({
         // A new document of the main frame starts its page's counts, its own request included.
         if (type === 'Document' && frameId === mainFrame && !requests.has(requestId)) {
           page = { console: consoleEntries.length, exceptions: exceptions.length, requests: requests.size };
+        }
+        if (personal && requests.size >= 250) {
+          const first = requests.keys().next();
+          if (!first.done) requests.delete(first.value);
         }
         requests.set(requestId, {
           method: request.method,
@@ -272,7 +290,7 @@ export async function openTab({
     else if (event.type === 'browser.certificateRefused')
       since.certificateAsked = new URL(`https://${event.host}/`).href;
     else if (event.type === 'browser.blocked') {
-      blockedUrls.set(event.url, event.reason);
+      if (!personal) blockedUrls.set(event.url, event.reason);
       if (since.blockedRequests.length < 50) since.blockedRequests.push({ url: event.url, method: event.method });
       if (event.reason === BrowserBlockReason.ReadOnly) {
         since.blockedWrites.push(`${event.method} ${new URL(event.url).pathname}`);
@@ -471,10 +489,17 @@ export async function openTab({
       const location = z
         .object({ url: z.string(), title: z.string() })
         .parse(await evaluate('({ url: location.href, title: document.title })'));
+      if (personal) for (const node of nodes) delete node.value;
       const formatted = formatSnapshot(nodes, BROWSER_SNAPSHOT_MAX_CHARS);
       refs = formatted.refs;
       const { width, height } = VIEWPORT_SIZES[viewport.preset];
       const header = `页面 ${new URL(location.url).pathname} · ${location.title} · ${viewport.preset} ${width}×${height} · 控制台错误 ${consoleErrors()} · 失败请求 ${failedRequests().length}`;
+      if (personal)
+        return {
+          url: redact(location.url),
+          title: redact(location.title),
+          page: redact(`${header}\n${formatted.text}`),
+        };
       return { ...location, page: `${header}\n${formatted.text}` };
     },
 

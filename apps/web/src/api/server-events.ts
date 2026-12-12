@@ -15,6 +15,7 @@ import {
   updateConfirmation,
   updateConversation,
 } from '../features/assistant/assistant.queries.ts';
+import { transfersQuery } from '../features/assistant/task-transfer.queries.ts';
 import {
   appendTranscript,
   attemptTranscript,
@@ -76,12 +77,14 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.AttemptTranscript:
       return appendTranscript(qc, attemptTranscript(event.data.attemptId), event.data.entries);
     case ServerEventType.TaskUpdated:
+      void qc.invalidateQueries({ queryKey: transfersQuery.queryKey });
       await updateTask(qc, event.data);
       // The project page's AGENTS.md shows its task in progress, and the file once that task is merged (40 §7).
       await qc.invalidateQueries({ queryKey: queryKeys.agentsMd(event.data.project.id) });
       // Quality is counted over the tasks that ended.
       return refreshInsights(qc);
     case ServerEventType.TaskDeleted:
+      void qc.invalidateQueries({ queryKey: transfersQuery.queryKey });
       // Lists include schedules, whose runs may name it; its usage left the counts.
       await removeTask(qc, event.data.taskId);
       return refreshInsights(qc);

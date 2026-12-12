@@ -4,6 +4,7 @@ import type { AssistantService, AssistantServiceDeps } from './assistant.service
 import type { Sources } from './assistant.source-context.ts';
 import { knowledgeCursor, sourceContext } from './assistant.source-context.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
+import { createTransferRepo } from './assistant.transfers.repo.ts';
 
 export function createSourceHandoff(
   deps: Sources & Pick<AssistantServiceDeps, 'db' | 'clock' | 'unit'> & { prompts: Prompts },
@@ -11,6 +12,7 @@ export function createSourceHandoff(
 ) {
   const repo = createSourceRepo(deps.db);
   function historicalOrigin(source: AssistantSource) {
+    if (source.kind === 'question') return createTransferRepo(deps.db).origin(source.id);
     if (source.kind !== 'knowledge') return;
     const { createdAt } = deps.knowledge.get(source.id);
     for (const candidate of repo.potentialOrigins(createdAt)) {

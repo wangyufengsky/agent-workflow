@@ -28,6 +28,11 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
   const [deleting, setDeleting] = useState(false);
   const [draft, setDraft] = useState<{ activeId: string | null; projectId: string | null } | null>(null);
   const [initialized, setInitialized] = useState(false);
+  useEffect(() => {
+    const showSelected = () => setDraft(null);
+    window.addEventListener('aw:personal-target', showSelected);
+    return () => window.removeEventListener('aw:personal-target', showSelected);
+  }, []);
   const input = useRef<HTMLTextAreaElement>(null);
   const aside = useRef<HTMLElement>(null);
   const wasOpen = useRef(false);
@@ -96,7 +101,14 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
             />
           )}
           <span className="grow" />
-          <IconButton icon="plus" label={C.newConversation} onClick={() => setDraft({ activeId, projectId: null })} />
+          <IconButton
+            icon="plus"
+            label={C.newConversation}
+            onClick={() => {
+              window.dispatchEvent(new Event('aw:personal-stop'));
+              setDraft({ activeId, projectId: null });
+            }}
+          />
           {active !== undefined && (
             <IconButton icon="trash" label={C.deleteConversation} onClick={() => setDeleting(true)} />
           )}

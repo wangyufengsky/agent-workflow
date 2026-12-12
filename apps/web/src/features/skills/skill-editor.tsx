@@ -14,9 +14,11 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { GENERATE_COPY as G } from '../../copy/skill-generation.ts';
 import { SKILLS_COPY as C } from '../../copy/skills.ts';
-import { SkillFiles } from './skill-files.tsx';
+import { fileContent, SkillFiles } from './skill-files.tsx';
 import { PackageError } from './skill-import.tsx';
+import styles from './skills.module.css';
 import { skillVersionQuery } from './skills.queries.ts';
 
 export type SkillDraft = SaveSkill & {
@@ -33,14 +35,38 @@ function changeList(before: SaveSkill | undefined, source: string, files: SkillF
   current.set(C.source, source);
   const original = new Map(before?.files?.map((file) => [file.path, file.data]));
   if (before) original.set(C.source, before.source);
+  function display(path: string, data: string | undefined) {
+    if (data === undefined) return G.missing;
+    return path === C.source ? data : (fileContent(data) ?? G.binary);
+  }
   return [...new Set([...original.keys(), ...current.keys()])]
     .filter((path) => original.get(path) !== current.get(path))
     .map((path) => ({
       path,
+      before: () => display(path, original.get(path)),
+      after: () => display(path, current.get(path)),
       change: !current.has(path) ? C.change.remove : original.has(path) ? C.change.edit : C.change.add,
     }));
 }
 
+function FileChange({ path, change, before, after }: ReturnType<typeof changeList>[number]) {
+  const [opened, setOpened] = useState(false);
+  return (
+    <details onToggle={(event) => setOpened(event.currentTarget.open)}>
+      <summary>
+        {change} · {path}
+      </summary>
+      {opened && (
+        <>
+          <strong>{G.old}</strong>
+          <pre className={styles.transmission}>{before()}</pre>
+          <strong>{G.next}</strong>
+          <pre className={styles.transmission}>{after()}</pre>
+        </>
+      )}
+    </details>
+  );
+}
 export function SkillEditor({
   draft,
   library,
@@ -137,10 +163,8 @@ export function SkillEditor({
         <summary>
           {C.changeList} · {changes.length}
         </summary>
-        {changes.map(({ path, change }) => (
-          <div key={path} className="hint">
-            {change} · {path}
-          </div>
+        {changes.map((item) => (
+          <FileChange key={item.path} {...item} />
         ))}
       </details>
       {draft.origin && !draft.id && <p className="hint">{C.folderTrust}</p>}

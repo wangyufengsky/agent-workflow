@@ -116,6 +116,7 @@ export function createWorkflowsService({ db, unit, clock, log, roles }: Workflow
       return workflow;
     },
     /** The listed version of a key (scheduled tasks run it, 22 §1); WORKFLOW_NOT_FOUND once deleted. */
+    rolesOf,
     latest: latestByKey,
     versions(key: string): WorkflowSummaryDTO[] {
       const versions = repo.listVersions(key);

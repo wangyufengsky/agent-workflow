@@ -1,0 +1,241 @@
+import {
+  changeWorkspaceMcpOp,
+  ExternalMcpStatus,
+  type WorkspaceDiagnosticsDTO,
+  workspaceDiagnosticsOp,
+  type workspaceMcpInputSchema,
+  workspaceToolsOp,
+} from '@aw/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import type { z } from 'zod';
+import { callOperation } from '../../api/client.ts';
+import { Button } from '../../components/button.tsx';
+import { ErrorState } from '../../components/error-state.tsx';
+import { ASSISTANT_SETTINGS_COPY } from '../../copy/assistant.ts';
+import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
+import { COMMON_COPY } from '../../copy/common.ts';
+import s from './development.module.css';
+import panel from './workspace.module.css';
+import {
+  type DevelopmentConversation,
+  openFile,
+  openPanel,
+  updateWorkbench,
+  useWorkbench,
+  workspaceKey,
+} from './workspace-state.ts';
+
+function Reports({ c, reports }: { c: DevelopmentConversation; reports: WorkspaceDiagnosticsDTO['reports'] }) {
+  const [filter, setFilter] = useState('');
+  const [severity, setSeverity] = useState('');
+  const client = useQueryClient();
+  if (!reports.length) return <p className="hint">{C.noServer}</p>;
+  const files = [...new Set(reports.map((row) => row.path))];
+  const rows = reports.filter((r) => filter === '' || r.path === filter);
+  const go = (path: string, line: number, column: number) => {
+    void client.invalidateQueries({ queryKey: [...workspaceKey(c), 'file', path] });
+    openFile(c.id, path, { line, column });
+  };
+  return (
+    <>
+      <div className={s.row}>
+        <select className="input" aria-label={C.filter} value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <option value="">
+            {C.filter} · {C.all}
+          </option>
+          {files.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+        </select>
+        <select
+          className="input"
+          aria-label={C.severity}
+          value={severity}
+          onChange={(e) => setSeverity(e.target.value)}
+        >
+          <option value="">
+            {C.severity} · {C.all}
+          </option>
+          {Object.entries(C.severities).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+      {rows.map((row) => {
+        const items = row.items.filter((entry) => !severity || entry.severity === severity);
+        return (
+          <div className={s.block} key={row.path + ':' + row.server}>
+            <strong>
+              {row.path} · {row.server}
+            </strong>
+            {row.problem ? (
+              <span role="alert">{row.problem}</span>
+            ) : !row.items.length ? (
+              <span>{C.clear}</span>
+            ) : !items.length ? (
+              <span>{C.noMatch}</span>
+            ) : (
+              items.map(({ message, severity, line, column }) => (
+                <div key={line + ':' + column + ':' + severity + message}>
+                  <Button size="sm" variant="ghost" onClick={() => go(row.path, line, column)}>
+                    {C.severities[severity]} · {C.locationLabel(line, column)}
+                  </Button>
+                  <div>{message}</div>
+                </div>
+              ))
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+function Diagnostics({ c }: { c: DevelopmentConversation }) {
+  const { path, diagnosticPaths } = useWorkbench(c.id);
+  const value = diagnosticPaths ?? path ?? '';
+  const paths = value
+    .split('\n')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const check = useQuery({
+    queryKey: [...workspaceKey(c), 'diagnostics', paths],
+    enabled: false,
+    retry: false,
+    queryFn: () => callOperation(workspaceDiagnosticsOp, { id: c.id, paths }),
+  });
+  const diagnostics = check.data;
+  return (
+    <>
+      <strong>{C.diagnostics}</strong>
+      <span className="hint">{C.hint}</span>
+      <textarea
+        className="input"
+        rows={2}
+        value={value}
+        placeholder={C.paths}
+        aria-label={C.paths}
+        onChange={(e) => updateWorkbench(c.id, { diagnosticPaths: e.target.value })}
+      />
+      <div className={s.row}>
+        <Button
+          size="sm"
+          variant="primary"
+          pending={check.isFetching}
+          disabled={!paths.length}
+          onClick={() => void check.refetch()}
+        >
+          {C.check}
+        </Button>
+        <Button
+          size="sm"
+          onClick={() => {
+            updateWorkbench(c.id, { diagnosticPaths: undefined });
+            openPanel(c.id, 'files');
+          }}
+        >
+          {C.select}
+        </Button>
+      </div>
+      {check.isError ? (
+        <ErrorState error={check.error} />
+      ) : (
+        diagnostics && (
+          <Reports key={JSON.stringify(diagnostics.reports.map((r) => r.path))} c={c} reports={diagnostics.reports} />
+        )
+      )}
+    </>
+  );
+}
+export function WorkspaceToolsPane({ conversation: c }: { conversation: DevelopmentConversation }) {
+  const client = useQueryClient();
+  const queryKey = [...workspaceKey(c), 'tools'];
+  const state = useQuery({ queryKey, queryFn: () => callOperation(workspaceToolsOp, { id: c.id }) });
+  const change = useMutation({
+    mutationFn: (params: z.infer<typeof workspaceMcpInputSchema>) => callOperation(changeWorkspaceMcpOp, params),
+    onSuccess: (data) => {
+      client.setQueryData(queryKey, data);
+      for (const other of data.shared) void client.invalidateQueries({ queryKey: ['workspace', other.id] });
+    },
+  });
+  if (state.isError) return <ErrorState error={state.error} onRetry={() => void state.refetch()} />;
+  if (state.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
+  const { shared, servers, languages, canEnable, directory } = state.data;
+  return (
+    <div className={panel.scroll}>
+      <div className={s.content}>
+        <h3>{C.mcp}</h3>
+        <span className="hint">{directory}</span>
+        {servers.length ? (
+          <>
+            <span>{C.scope}</span>
+            {shared.length > 0 && (
+              <span className="hint">
+                {C.others} · {shared.map((row) => row.title || C.unknown).join('、')}
+              </span>
+            )}
+            <span className="hint">{C.inspectHelp}</span>
+            {!canEnable && <span>{C.readOnly}</span>}
+          </>
+        ) : (
+          <span className="hint">{C.noMcp}</span>
+        )}
+        {change.isError && <ErrorState error={change.error} />}
+        {servers.map((server) => {
+          const connected = server.status === ExternalMcpStatus.Connected;
+          const action = (action: z.infer<typeof workspaceMcpInputSchema>['action']) => (
+            <Button
+              size="sm"
+              disabled={change.isPending}
+              onClick={() => change.mutate({ id: c.id, name: server.name, action })}
+            >
+              {C[action]}
+            </Button>
+          );
+          return (
+            <section className={s.block} key={server.name}>
+              <div className={s.row}>
+                <strong>{server.name}</strong>
+                <span>{C[server.source]}</span>
+              </div>
+              <span>
+                {ASSISTANT_SETTINGS_COPY.externalMcpStatus[server.status]} ·{' '}
+                {server.enabled ? C.active : C.inaccessible}
+              </span>
+              {server.error && <span role="alert">{server.error}</span>}
+              <div className={s.row}>
+                {action(connected ? 'disconnect' : 'connect')}
+                {action('reconnect')}
+                {connected && action('inspect')}
+              </div>
+              {server.tools?.length === 0 && <span>{C.noTools}</span>}
+              {server.tools?.map((name) => (
+                <span key={name}>
+                  {name} · {server.allowed?.includes(name) ? C.active : C.inaccessible}
+                </span>
+              ))}
+              {server.enabled ? action('disable') : canEnable && connected && action('enable')}
+            </section>
+          );
+        })}
+        <h3>{C.lsp}</h3>
+        {languages.map((service) => (
+          <div key={service.id + service.root}>
+            <strong>{service.id}</strong> · {C.languageStatus[service.status]}
+            <div className="hint">
+              {service.root} {service.extensions.join(' ')}
+            </div>
+          </div>
+        ))}
+        {(!languages.length || languages.every((l) => l.status === 'disabled' || !l.extensions.length)) && (
+          <span>{C.configure}</span>
+        )}
+        <Diagnostics c={c} />
+      </div>
+    </div>
+  );
+}

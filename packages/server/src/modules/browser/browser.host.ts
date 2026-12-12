@@ -13,6 +13,10 @@ export type BrowserHost = {
 export const BROWSER_CDP_EVENTS = [
   'Page.loadEventFired',
   'Page.frameNavigated',
+  'Page.navigatedWithinDocument',
+  'Runtime.bindingCalled',
+  'Overlay.inspectNodeRequested',
+  'Overlay.inspectModeCanceled',
   'Page.frameStartedNavigating',
   'Page.javascriptDialogOpening',
   'Runtime.exceptionThrown',

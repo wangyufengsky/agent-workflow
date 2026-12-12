@@ -14,6 +14,7 @@ import {
 } from '@aw/shared';
 import { z } from 'zod';
 import type { BrowserHost } from './browser.host.ts';
+import { redact } from './browser.redact.ts';
 import type { Tab } from './browser.tab.ts';
 
 const highlighted = {
@@ -21,6 +22,7 @@ const highlighted = {
   contentColor: { r: 85, g: 122, b: 255, a: 0.26 },
   borderColor: { r: 85, g: 122, b: 255, a: 0.95 },
 };
+
 const elementPick = z.object({ backendNodeId: z.number() });
 const resolved = z.object({ object: z.object({ objectId: z.string() }) });
 const elementFacts = frontendElementSchema.omit({ id: true, path: true, viewport: true });
@@ -30,6 +32,7 @@ const readLayout = `({
   scrollWidth: document.documentElement.scrollWidth
 })`;
 const readElement = `function () {
+  if(!this.isConnected)return null;
   const target = (this.nodeType === 1 ? this : this.parentElement);
   const node = target.closest('button, a, input, select, textarea, [role="button"]') ?? target;
   const tag = node.localName;
@@ -54,7 +57,8 @@ const readElement = `function () {
   };
 }`;
 
-const pagePath = (tab: Tab): string => previewPathFromUrl(new URL(tab.url()));
+const pagePath = (tab: Tab): string =>
+  tab.tabId.startsWith('personal:') ? new URL(tab.url()).pathname : previewPathFromUrl(new URL(tab.url()));
 function checkedPagePath(tab: Tab): string {
   const route = localPreviewPathSchema.safeParse(pagePath(tab));
   if (!route.success)
@@ -67,7 +71,10 @@ type PendingPick = { id: string; done: PromiseWithResolvers<number | null>; abor
 
 export function createFrontendPreview(host: BrowserHost, dataDir: string) {
   const pending = new Map<string, PendingPick>();
-  const selected = new Map<string, Map<string, { element: FrontendElement; document: number }>>();
+  const selected = new Map<
+    string,
+    Map<string, { element: FrontendElement; document: number; backendNodeId: number }>
+  >();
 
   function handle(event: BrowserPortEvent): void {
     if (event.type !== 'browser.cdpEvent') return;
@@ -123,13 +130,15 @@ export function createFrontendPreview(host: BrowserHost, dataDir: string) {
         path: checkedPagePath(tab),
         viewport: tab.viewport.preset,
         ...facts,
+        ...(tabId.startsWith('personal:') && { label: redact(facts.label), locator: redact(facts.locator) }),
       };
-      const elements = selected.get(tabId) ?? new Map<string, { element: FrontendElement; document: number }>();
+      const elements =
+        selected.get(tabId) ?? new Map<string, { element: FrontendElement; document: number; backendNodeId: number }>();
       if (elements.size >= 64) {
         const oldest = elements.keys().next().value;
         if (oldest !== undefined) elements.delete(oldest);
       }
-      elements.set(element.id, { element, document: tab.documentVersion() });
+      elements.set(element.id, { element, document: tab.documentVersion(), backendNodeId });
       selected.set(tabId, elements);
       return element;
     } finally {
@@ -159,6 +168,29 @@ export function createFrontendPreview(host: BrowserHost, dataDir: string) {
       pending.get(tabId)?.abort();
       pending.delete(tabId);
       selected.delete(tabId);
+    },
+    async currentElement(tab: Tab, id: string) {
+      const found = selected.get(tab.tabId)?.get(id);
+      if (found && found.document === tab.documentVersion() && found.element.path === pagePath(tab)) {
+        const { object } = resolved.parse(await tab.cdp('DOM.resolveNode', { backendNodeId: found.backendNodeId }));
+        try {
+          const response = await tab.cdp('Runtime.callFunctionOn', {
+            objectId: object.objectId,
+            functionDeclaration: readElement,
+            returnByValue: true,
+          });
+          const facts = z.object({ result: z.object({ value: elementFacts }) }).safeParse(response);
+          if (
+            facts.success &&
+            redact(facts.data.result.value.label) === found.element.label &&
+            redact(facts.data.result.value.locator) === found.element.locator
+          )
+            return found.element;
+        } finally {
+          await tab.cdp('Runtime.releaseObject', { objectId: object.objectId });
+        }
+      }
+      throw new AppError(ErrorCode.BrowserRefStale, 'Please select the element again');
     },
     getElement: (tabId: string, id: string) => selected.get(tabId)?.get(id)?.element,
     latestElement: (tabId: string, tab: Tab) =>

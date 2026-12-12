@@ -91,6 +91,7 @@ export type NewTask = Pick<
       | 'permissionMode'
       | 'functionalTest'
       | 'performanceOptimization'
+      | 'baseCommit'
       | 'testStartCommit'
       | 'oldProjectId'
       | 'oldRef'

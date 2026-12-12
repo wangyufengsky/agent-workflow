@@ -1,12 +1,16 @@
-import type { UserSkillDTO } from '@aw/shared';
-import { useQuery } from '@tanstack/react-query';
+/// <reference lib="esnext.typedarrays" />
+import { exportSkillOp, type UserSkillDTO } from '@aw/shared';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
+import { callOperation } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
+import { saveBytes } from '../../app/save-file.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { Tabs } from '../../components/tabs.tsx';
+import { GENERATE_COPY as G } from '../../copy/skill-generation.ts';
 import { SKILLS_COPY as C } from '../../copy/skills.ts';
 import type { Audience, CatalogEntry } from './skill-catalog.ts';
 import { SkillFiles } from './skill-files.tsx';
@@ -102,6 +106,12 @@ function SkillVersion({ skill, edit }: { skill: UserSkillDTO; edit(): void }) {
   const [chosen, setChosen] = useState<number>();
   const version = chosen ?? skill.version;
   const current = useQuery(skillVersionQuery(skill.id, version));
+  const archive = useMutation({
+    mutationFn: async () => {
+      const { filename, zip } = await callOperation(exportSkillOp, { id: skill.id, version });
+      return saveBytes(filename, Uint8Array.fromBase64(zip));
+    },
+  });
   if (current.isError) return <ErrorState error={current.error} />;
   if (current.isPending) return <span className="spin" />;
   return (
@@ -119,6 +129,10 @@ function SkillVersion({ skill, edit }: { skill: UserSkillDTO; edit(): void }) {
             </option>
           ))}
         </select>
+        <Button size="sm" pending={archive.isPending} onClick={() => archive.mutate()}>
+          {G.export}
+        </Button>
+        {archive.isError && <ErrorState error={archive.error} />}
         {version === skill.version ? (
           <Button size="sm" icon="edit" onClick={edit}>
             {C.editFiles}

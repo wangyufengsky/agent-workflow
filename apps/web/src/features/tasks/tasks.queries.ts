@@ -55,8 +55,10 @@ import {
   type TaskDisplayGroup,
   TaskStatus,
   type TaskSummaryDTO,
+  type TransferSource,
   taskDiffFileOp,
   taskDiffOp,
+  transferTaskOp,
   type UpdateRoleRequest,
   type UpdateWorkflowRequest,
   unarchiveTaskOp,
@@ -262,7 +264,15 @@ export const useTaskPermission = () =>
   useTaskMutation((input: { id: string; permissionMode: import('@aw/shared').PermissionMode }) =>
     callOperation(setTaskPermissionModeOp, input),
   );
-export const useCreateTask = () => useTaskMutation((input: CreateTaskRequest) => callOperation(createTaskOp, input));
+export const useCreateTask = (transfer?: Omit<TransferSource, 'requestId'>) =>
+  useTaskMutation(async (task: CreateTaskRequest) => {
+    if (!transfer) return callOperation(createTaskOp, task);
+    // 同一份确认内容重开后仍指向原任务，修改需求、材料或基准后才能形成新的交接。
+    const bytes = new TextEncoder().encode(JSON.stringify([transfer, task]));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const requestId = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    return callOperation(transferTaskOp, { source: { ...transfer, requestId }, task });
+  });
 export const useCancelTask = () => useTaskMutation((id: string) => callOperation(cancelTaskOp, { id }));
 export const useArchiveTask = () => useTaskMutation((id: string) => callOperation(archiveTaskOp, { id }));
 export const useUnarchiveTask = () => useTaskMutation((id: string) => callOperation(unarchiveTaskOp, { id }));

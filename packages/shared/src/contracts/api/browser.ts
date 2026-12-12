@@ -210,6 +210,7 @@ export type UserTabLogs = z.infer<typeof userTabLogsSchema>;
 export const PERSONAL_PARTITION = 'persist:aw-personal';
 
 export const personalTabSchema = z.object({
+  picking: z.boolean().optional(),
   tabId: z.string(),
   url: z.string(),
   title: z.string(),
@@ -242,3 +243,41 @@ export const personalSnapshotSchema = z.object({
   text: z.string(),
   truncated: z.boolean(),
 });
+
+export const personalAccessSchema = z.object({
+  id: z.uuid(),
+  tabId: z.string(),
+  conversationId: z.string(),
+  origin: z.string(),
+  mode: z.enum(['read', 'control', 'manual']),
+  at: z.number(),
+});
+export type PersonalAccess = z.infer<typeof personalAccessSchema>;
+
+const personalConsole = z.object({ id: z.uuid(), at: z.number(), level: z.string(), text: z.string() });
+const personalRequest = z.object({
+  id: z.uuid(),
+  at: z.number(),
+  method: z.string(),
+  url: z.string(),
+  status: z.number().nullable(),
+  duration: z.number().nullable(),
+  error: z.string().nullable(),
+  hasPostData: z.boolean(),
+  hasResponse: z.boolean(),
+});
+export type PersonalRequest = z.infer<typeof personalRequest>;
+const personalSource = z.object({ documentId: z.string(), title: z.string(), url: z.string(), at: z.number() });
+export const personalEvidenceSchema = personalSource.extend({
+  console: z.array(personalConsole),
+  requests: z.array(personalRequest),
+  element: frontendElementSchema.optional(),
+});
+export type PersonalEvidence = z.infer<typeof personalEvidenceSchema>;
+export const personalCaptureSchema = personalEvidenceSchema.extend({
+  text: z.string().optional(),
+  truncated: z.boolean().optional(),
+  image: z.string().optional(),
+  requests: z.array(personalRequest.extend({ request: z.string().optional(), response: z.string().optional() })),
+});
+export type PersonalCapture = z.infer<typeof personalCaptureSchema>;

@@ -47,6 +47,7 @@ import type { Logger } from '../../core/logger.ts';
 import type { PreviewsService } from '../previews/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
+import type { PersonalDependencies } from './browser.access.ts';
 import { createActions } from './browser.actions.ts';
 import { evaluateCaseAssertion, resolveCaseRef } from './browser.case-dom.ts';
 import { createCaseHandoffs, detectCaseChallenge } from './browser.case-handoff.ts';
@@ -59,6 +60,7 @@ import { openTab, type RequestEntry, type Tab } from './browser.tab.ts';
 import { browserTestPath, browserTestRequests } from './browser.test-evidence.ts';
 
 export type BrowserServiceDeps = {
+  assistantContext: PersonalDependencies['assistantContext'];
   db: DbExecutor;
   host: BrowserHost;
   clock: Clock;
@@ -185,6 +187,7 @@ export function createBrowserService({
   events,
   activity,
   settings,
+  assistantContext,
   network,
   projects,
   previews,
@@ -205,7 +208,23 @@ export function createBrowserService({
   const control = createBrowserControl(actions, log, activity);
   const handoffs = createCaseHandoffs();
   const integratedAuthServers = () => settings.get('browser.integratedAuthServers');
-  const personal = createPersonalBrowser(host, network, integratedAuthServers, db, clock, events);
+  const personalControl = createBrowserControl(actions, log, activity);
+  function loginUrl(url: string) {
+    const { hostname, pathname, hash } = new URL(url);
+    const where = (hostname + pathname + hash).toLowerCase();
+    // 登录路由按片段识别，避免把 showcase 等普通路径里的 cas 当成登录。
+    return (
+      /(?:^|[\W_])(?:login|sign[-_]?in|sso|cas|oauth2?)(?:$|[\W_])/.test(where) ||
+      settings.get('browser.loginUrlPatterns').some((hint) => where.includes(hint.toLowerCase()))
+    );
+  }
+  const personal = createPersonalBrowser(host, network, integratedAuthServers, db, clock, events, log, frontend, {
+    control: personalControl,
+    settings,
+    assistantContext,
+    loginUrl,
+  });
+  const controlFor = (id: string) => (personal.access.has(id) ? personalControl : control);
   const unsubscribeHost = host.onEvent((event) => {
     personal.receive(event);
     // The page that placed a user's preview tab started over and main closed it (29 §8.1): let go of its preview.
@@ -770,6 +789,15 @@ export function createBrowserService({
   }
 
   events.subscribe((event) => {
+    if (
+      event.type === ServerEventType.SettingsUpdated &&
+      event.data.keys.some((key) => key === 'browser.sites' || key === 'browser.loginUrlPatterns')
+    )
+      personal.access.recheckSite();
+    if (event.type === ServerEventType.AssistantUpdated && personal.access.has(event.data.id)) {
+      if (event.data.archived) void personal.access.revoke();
+      else if (event.data.agent) personal.access.recheckSite();
+    }
     // A finished task's preview tabs close; the browser module does not depend on tasks (29 §5.3, §11).
     if (
       event.type === ServerEventType.TaskUpdated &&
@@ -1292,21 +1320,22 @@ export function createBrowserService({
       return { enabled: true };
     },
 
-    assistantControlInfo: control.info,
+    assistantControlInfo: (id: string, tabId: string) => controlFor(id).info(id, tabId),
     async handoffAssistantControl(conversationId: string, tabId: string, manual: boolean) {
       if (boundPreviews.get(conversationId) !== tabId)
         throw new AppError(ErrorCode.BrowserNotOpen, 'This conversation is not bound to the selected preview');
       await control.handoff(conversationId, tabId, manual);
     },
 
-    prepareAssistantAction: control.prepare,
-    confirmAssistantAction: control.confirm,
+    prepareAssistantAction: (...args: Parameters<typeof control.prepare>) => controlFor(args[0]).prepare(...args),
+    confirmAssistantAction: (...args: Parameters<typeof control.confirm>) => controlFor(args[0]).confirm(...args),
 
     /**
      * `browser_read`: the bound preview's address, viewport, text and errors, within BROWSER_READ_TIMEOUT_MS. A page
      * the user left, closed or stopped while it settled is not returned.
      */
     async readPreview(conversationId: string) {
+      if (personal.access.has(conversationId)) return withinDeadline(() => personal.access.read(conversationId));
       const tabId = boundPreviews.get(conversationId);
       if (tabId === undefined) {
         throw new AppError(ErrorCode.BrowserNotOpen, 'No user-selected preview for this conversation');
@@ -1361,6 +1390,10 @@ export function createBrowserService({
         frontend.cancel(tabId, requestId);
         return null;
       }
+      if (personal.has(tabId))
+        return withinDeadline((signal) =>
+          frontend.pick(tabId, personal.current(tabId).tab, requestId, signal, personal.changed),
+        );
       const { tab, taskId } = userTabOf(tabId);
       if (!previews.isFrontend(taskId))
         throw new AppError(ErrorCode.StateTransitionInvalid, 'This tab is not a frontend task preview');

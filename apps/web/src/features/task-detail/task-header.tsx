@@ -19,12 +19,12 @@ import { toast } from '../../components/toast.tsx';
 import { ARTIFACT_COPY } from '../../copy/artifacts.ts';
 import { formatDateTime } from '../../copy/common.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
-import { SKILLS_COPY } from '../../copy/skills.ts';
 import { TASK_CODE_REVIEW_COPY } from '../../copy/task-code-review.ts';
 import { TASK_COPY as C, COMPARISON_COPY } from '../../copy/tasks.ts';
-import { useAsk } from '../assistant/use-ask.ts';
+import { TaskOrigin } from '../assistant/task-origin.tsx';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
+import { SkillGenerator } from '../skills/skill-generator.tsx';
 import { UsedSkills } from '../skills/used-skills.tsx';
 import { TaskBadge } from '../tasks/task-badge.tsx';
 import {
@@ -56,7 +56,7 @@ export function TaskHeader({ task, pro, details, onDetailsChange }: Props) {
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const navigate = useNavigate();
-  const summarize = useAsk();
+
   const cancel = useCancelTask();
   const archive = useArchiveTask();
   const unarchive = useUnarchiveTask();
@@ -169,22 +169,8 @@ export function TaskHeader({ task, pro, details, onDetailsChange }: Props) {
         </div>
       )}
       {task.skills !== undefined && <UsedSkills skills={task.skills} />}
-      {(task.result !== null || task.nodes.some((node) => node.status === NodeStatus.Done)) && (
-        <div>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon="sparkle"
-            pending={summarize.isPending}
-            onClick={() =>
-              summarize.ask(SKILLS_COPY.summarizeTask(task.key), undefined, undefined, [], task.project.id)
-            }
-          >
-            {SKILLS_COPY.summarize}
-          </Button>
-        </div>
-      )}
-      {summarize.error !== null && <ErrorState error={summarize.error} />}
+      <TaskOrigin taskId={task.id} />
+      <SkillGenerator task={task} />
       {/* In the header, which stays as the task moves on: the main area below changes its layout by state. */}
       {task.attachments.length > 0 && <SentAttachments attachments={task.attachments} />}
       {task.attachments.map(

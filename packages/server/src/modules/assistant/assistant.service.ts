@@ -82,6 +82,7 @@ import {
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService, withUserSkills } from '../skills/index.ts';
+import { assertDelegationScope, externalToolRules } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, fitContinuation } from './assistant.continuation-budget.ts';
@@ -260,6 +261,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
   const terminals = createTerminals(opencode, workspaceOf, runDirectory);
   const history = createAssistantHistory({
+    writes: development.writes,
     db,
     unit,
     opencode,
@@ -297,6 +299,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const state = liveOf(c.id);
     const continuation = continuationInfo === undefined ? repo.findContinuation(c.id) : continuationInfo.continuation;
     return {
+      writeOwnerId: development.writes.owner(c.id),
       ...(c.workspaceId !== null && {
         workspace: continuationInfo
           ? continuationInfo.catalog.workspaces.get(c.workspaceId)
@@ -342,6 +345,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
 
   function publish(id: string): AssistantConversationDTO {
+    if (!busy(id)) development.writes.release(id);
     const dto = toDto(get(id));
     unit.publish({ type: ServerEventType.AssistantUpdated, data: dto });
     return dto;
@@ -393,7 +397,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const previousSessionId = current.opencodeSessionId;
     const agent = agentOf(c);
     const root = runDirectory(c.id);
-    const permission = agent ? developmentPermissionRules(agent.role) : scopedRules(assistantPermissionRules());
+    const permission = agent
+      ? [...developmentPermissionRules(agent.role), ...externalToolRules(db, c.id, agent.role)]
+      : scopedRules(assistantPermissionRules());
     if (previousSessionId !== null && (agent !== undefined || !sessions.has(previousSessionId)))
       await opencode.setPermissions({
         sessionId: previousSessionId,
@@ -438,23 +444,35 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       model: preference?.model ?? defaults['ai.defaultModel'],
       efforts: preference ? [preference] : modelEfforts(defaults),
     };
-    const now = slots.request({
-      id: c.id,
-      grant: () => {
-        state.queued = false;
-        beginTurn(c, source, send, true, selection).catch((err: unknown) =>
-          log.warn({ err, conversationId: c.id }, 'queued assistant turn did not start'),
-        );
-      },
-      moved: () => publish(c.id),
-    });
-    if (now) {
+    const grant = () => {
+      state.queued = false;
+      beginTurn(c, source, send, true, selection).catch((err: unknown) =>
+        log.warn({ err, conversationId: c.id }, 'queued assistant turn did not start'),
+      );
+    };
+    const requestModel = () => slots.request({ id: c.id, grant, moved: () => publish(c.id) });
+    // 写入按实际目录先排队。等待目录时不占模型额度，也不启动模型或展开命令。
+    const ready =
+      agentOf(c)?.role !== DevelopmentRole.Build ||
+      development.writes.claim(c.id, runDirectory(c.id), () => {
+        if (requestModel()) grant();
+        else publish(c.id);
+      });
+    if (ready && requestModel()) {
       await beginTurn(c, source, send, false, selection);
       return;
     }
     state.queued = true;
     state.busy = true;
-    onQueued();
+    try {
+      onQueued();
+    } catch (error) {
+      slots.cancel(c.id);
+      state.busy = false;
+      state.queued = false;
+      development.writes.release(c.id);
+      throw error;
+    }
     publish(c.id);
   }
 
@@ -500,6 +518,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     state.turn = turn;
     publish(c.id);
     try {
+      if (agent) assertDelegationScope(db, c.id, agent.role, c.permissionMode);
       // 不论是否绑定项目，通用助手和模型目录查询都在这个会话实际运行的目录下。
       if (!c.isolated || c.opencodeSessionId === null) mkdirSync(filesDir(c.id), { recursive: true });
       turn.directory = runDirectory(c.id);
@@ -725,6 +744,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
 
   function onRuntimeLost(): void {
+    development.writes.clear();
     for (const [id, state] of live) {
       state.permissions.clear();
       if (!state.busy) continue;
@@ -1026,7 +1046,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (reason === AssistantTurnEvent.Abort) flushLater(id);
   }
 
+  let beforeRemove: (id: string) => Promise<void>;
   return {
+    onBeforeRemove(cleanup: typeof beforeRemove) {
+      beforeRemove = cleanup;
+    },
     async approveOperation(id: string, operationId: string, risk: OperationRisk, input: Record<string, unknown>) {
       if (risk === OperationRisk.Read) return true;
       const c = get(id);
@@ -1157,6 +1181,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       });
     },
     async dispose() {
+      development.writes.clear();
       for (const state of live.values()) {
         state.summaryLifetime.abort();
         state.turn?.delegation.abort();
@@ -1224,7 +1249,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (busy(id)) throw new AppError(ErrorCode.AssistantBusy, 'Cannot change agents during a turn');
         if (!c.workspaceId)
           throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'A development workspace is required');
-        development.agents.find(agentId, c.projectId);
+        assertDelegationScope(db, id, development.agents.find(agentId, c.projectId).role, c.permissionMode);
       }
       repo.updateConversation(id, {
         ...(agentId !== undefined && { agentId }),
@@ -1242,6 +1267,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     setPermissionMode(id: string, permissionMode: PermissionMode) {
       if (get(id).workspaceId && busy(id))
         throw new AppError(ErrorCode.AssistantBusy, 'Cannot change development permissions during a turn');
+      assertDelegationScope(db, id, agentOf(get(id))?.role, permissionMode);
       repo.updateConversation(id, { permissionMode, updatedAt: clock.now() });
       return publish(id);
     },
@@ -1506,6 +1532,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       turn?.delegation.abort();
       usage.pause(id);
       try {
+        await beforeRemove(id);
         if (c.opencodeSessionId !== null || c.workspaceId !== null) {
           if (c.opencodeSessionId !== null && state.busy) {
             state.aborting = true;
@@ -1548,6 +1575,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           if (continuation.sourceConversationId === id) publish(continuation.conversationId);
         }
         if (c.opencodeSessionId !== null) sessions.delete(c.opencodeSessionId);
+        development.writes.release(id);
         live.delete(id);
         transcripts.forget(c);
         rmSync(join(directory, ASSISTANT_CONVERSATIONS_DIR, `${id}.jsonl`), { force: true });

@@ -9,6 +9,7 @@ export {
   type OpencodeModel,
   type PromptInput,
   parseModelRef,
+  type WorkspaceIntegrations,
 } from './opencode.client.ts';
 export {
   assistantPermissionRules,

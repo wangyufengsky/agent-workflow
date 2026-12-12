@@ -60,17 +60,29 @@ const bridge: PluginModule = {
       typeof options.buildAgent === 'string'
         ? editReporter(input.directory, options.editApi, options.editToken, options.buildAgent)
         : undefined;
+    const privateEnv = { OPENCODE_CONFIG_CONTENT: '', OPENCODE_SERVER_PASSWORD: '' };
     const skills = builtinSkills(process.env.AW_BUILTIN_SKILLS_DIR);
     return {
       ...context,
+      // 本地 MCP、LSP 由 OpenCode 直接启动，不经过 shell.env。
+      config: async (config) => {
+        for (const server of Object.values(config.mcp ?? {})) {
+          if ('type' in server && server.type === 'local')
+            server.environment = { ...server.environment, ...privateEnv };
+        }
+        if (typeof config.lsp === 'object') {
+          for (const server of Object.values(config.lsp)) {
+            if ('command' in server) server.env = { ...server.env, ...privateEnv };
+          }
+        }
+      },
       event: async (info) => {
         if (info.event.type === 'session.deleted') edits?.forget(info.event.properties.info.id);
         await context.event?.(info);
       },
       // 原生 Bash 默认继承服务环境。托管配置含两组 MCP 连接凭据，不能传给工具进程。
       'shell.env': async (_info, output) => {
-        output.env.OPENCODE_CONFIG_CONTENT = '';
-        output.env.OPENCODE_SERVER_PASSWORD = '';
+        Object.assign(output.env, privateEnv);
       },
       'chat.params': async (info, params) => {
         edits?.agent(info.sessionID, info.agent);

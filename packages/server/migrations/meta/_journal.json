@@ -505,6 +505,13 @@
       "when": 1797069606234,
       "tag": "0071_development_workspaces",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1797073749684,
+      "tag": "0072_agent_collaboration",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 import { ATTACHMENTS_PER_INPUT_MAX, ErrorCode, type WorkspaceFile } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useDeferredValue, useRef, useState } from 'react';
+import { useDeferredValue, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
@@ -72,6 +72,19 @@ function Code({
 }: { path: string; file: Extract<WorkspaceFile, { kind: 'text' }> } & Props) {
   const text = useRef<HTMLTextAreaElement>(null);
   const numbers = useRef<HTMLPreElement>(null);
+  const { position } = useWorkbench(c.id);
+  useLayoutEffect(() => {
+    const area = text.current;
+    if (!position || !area) return;
+    const lines = area.value.split('\n');
+    const before = lines.slice(0, position.line - 1).reduce((offset, line) => offset + line.length + 1, 0);
+    const offset = before + Math.min(position.column - 1, lines[position.line - 1]?.length ?? 0);
+    area.focus();
+    area.setSelectionRange(offset, offset + 1);
+    const height = Number.parseFloat(getComputedStyle(area).lineHeight);
+    area.scrollTop = Math.max(0, height * (position.line - 1) - area.clientHeight / 2);
+    updateWorkbench(c.id, { position: undefined });
+  }, [c.id, position]);
   const [from, start] = useState(1);
   const [to, end] = useState(1);
   const refs = useWorkbench(c.id).refs ?? [];

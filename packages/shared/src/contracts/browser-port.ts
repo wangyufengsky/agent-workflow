@@ -77,6 +77,7 @@ export type BrowserPortResponse = z.infer<typeof browserPortResponseSchema>;
 
 /** Main → backend, unasked. CDP events come only for the domains the backend enabled. */
 export const browserPortEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('browser.personalChallenge'), tabId: tabIdSchema }),
   personalTabSchema.extend({ type: z.literal('browser.personalTab'), visit: z.boolean() }),
   z.object({ type: z.literal('browser.download'), tabId: tabIdSchema, download: personalDownloadSchema }),
   z.object({

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { AppError, type DevelopmentAgentDTO, DevelopmentRole, ErrorCode, type SaveDevelopmentAgent } from '@aw/shared';
+import type { DbExecutor } from '../../core/db/database.ts';
 import { developmentPermissionRules } from '../opencode/index.ts';
+import { assertDelegationScope } from './assistant.collaboration-scope.ts';
 import type { DevelopmentRepo } from './assistant.development.repo.ts';
 
 const descriptions = {
@@ -36,6 +38,7 @@ const builtin = Object.values(DevelopmentRole).map(
 );
 export function createDevelopmentAgents(
   repo: DevelopmentRepo,
+  db: DbExecutor,
   project: (id: string) => unknown,
   busy: (id: string) => boolean,
   publish: (id: string) => void,
@@ -69,6 +72,7 @@ export function createDevelopmentAgents(
           owners.some((owner) => busy(owner.id) || (projectId !== undefined && projectId !== owner.projectId)))
       )
         throw denied(id);
+      for (const owner of owners) assertDelegationScope(db, owner.id, input.role);
       repo.save(id, input);
       for (const owner of owners) publish(owner.id);
       return find(id, projectId ?? null);

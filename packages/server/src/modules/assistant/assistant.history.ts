@@ -45,6 +45,7 @@ type Live = { busy: boolean; sending: boolean; deleting: boolean; stopping: bool
 type Event = { sessionId: string; directory: string; phase: 'before' | 'after'; callId: string; paths: string[] };
 type Before = { files: Edit[]; dirty?: Map<string, string> };
 type Deps = {
+  writes: import('./assistant.writes.ts').WorkspaceWrites;
   db: Db;
   unit: UnitOfWork;
   opencode: OpencodeClient;
@@ -376,6 +377,7 @@ export function createAssistantHistory(deps: Deps) {
     const live = idle(id);
     const workspace = workspaceOf(id);
     const repoPath = deps.projects.getRecord(workspace.projectId).repoPath;
+    deps.writes.claim(id, workspace.directory);
     live.sending = true;
     publish(id);
     try {

@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   AppError,
@@ -14,6 +15,7 @@ import {
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { z } from 'zod';
 import {
   type CreateSessionInput,
   OpencodeEventType as E,
@@ -24,6 +26,7 @@ import {
   type OpencodeModel,
   type PromptInput,
   ToolCallStatus,
+  type WorkspaceIntegrations,
 } from '../../src/modules/opencode/index.ts';
 
 /** Which of our MCP endpoints a tool call goes to: the execution MCP or the assistant MCP (D25). */
@@ -384,6 +387,7 @@ export function createFakeOpencode() {
     projectModels: Map<string, OpencodeModel[]>;
     /** What `mcpStatus` reports, by server name; a test adds the user's own servers. */
     mcpServers: Record<string, McpServerState>;
+    integrations: WorkspaceIntegrations;
     /** Where `callTool` reaches the backend's execution MCP and `callAppTool` its assistant MCP. */
     connectMcp(endpoints: Record<FakeMcpServer, McpEndpoint>): void;
     /**
@@ -563,8 +567,14 @@ export function createFakeOpencode() {
         .finally(unsubscribe);
       return { accepted: accepted.promise, started: started.promise, isRunning: async () => running, completed };
     },
-    async promptDocument() {
-      throw new Error('This test did not configure a document processor response');
+    async promptDocument({ sessionId, signal }) {
+      signal?.throwIfAborted();
+      const session = sessionOf(sessionId);
+      const index = queue.findIndex((q) => q.match !== undefined && matches(session, q.match));
+      const steps = index < 0 ? undefined : queue.splice(index, 1)[0]?.script.steps;
+      if (!steps?.length || !steps.every((step) => step.type === 'text'))
+        throw new Error('This test did not configure a document processor response');
+      return steps.map((step) => step.text).join('');
     },
     async promptImage() {
       throw new Error('This test did not configure an image reader response');
@@ -628,6 +638,23 @@ export function createFakeOpencode() {
       return model;
     },
     mcpServers,
+    integrations: { mcp: {}, globalNames: [], lsp: undefined, languages: [] },
+    async workspaceIntegrations(directory) {
+      const file = join(directory, 'opencode.json');
+      if (!existsSync(file)) return fake.integrations;
+      // 浏览器验收的临时项目也可配置真实 stdio 语言服务，仅解析受信任目录的诊断配置。
+      const config = z
+        .object({
+          lsp: z
+            .record(z.string(), z.object({ command: z.array(z.string()), extensions: z.array(z.string()) }))
+            .optional(),
+        })
+        .parse(JSON.parse(await readFile(file, 'utf8')));
+      return { ...fake.integrations, lsp: config.lsp };
+    },
+    async setMcpConnection(_directory, name, connect) {
+      mcpServers[name] = { status: connect ? ExternalMcpStatus.Connected : ExternalMcpStatus.Disabled };
+    },
     async mcpStatus() {
       if (!connected) throw new AppError(ErrorCode.OpencodeNotReady, 'FakeOpencode is not connected');
       return mcpServers;

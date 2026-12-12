@@ -112,6 +112,7 @@ opencode 全局事件 `permission.asked`（含 `id`、`sessionID`、`permission`
 | GitHub / GitLab | @octokit/rest / @gitbeaker/rest | 22.0.1 / 43.8.0 |
 | 日志 | pino | 10.4.0 |
 | 开发工作台终端模拟器与窗口适配 | @xterm/xterm / @xterm/addon-fit | 6.0.0 / 0.11.0 |
+| 读取本机语言服务的 JSON-RPC 诊断 | vscode-jsonrpc | 8.2.1 |
 | 读取带注释的 OpenCode 命令配置 | jsonc-parser | 3.3.1 |
 | 测试 | vitest / @playwright/test | 5.0.5 / 1.64.1 |
 | 界面走查的对比度检查 | @axe-core/playwright（E2E 中只跑 `color-contrast` 规则，M6-01） | 4.13.0 |
@@ -323,6 +324,9 @@ export function taskOperations(tasks: TasksService) {
 
 ## 8. 并发与一致性
 
+- 开发会话写入先按工作区真实路径排队，再申请模型额度。只读和不同目录可并行。人工终端和外部编辑器独立运行。委派用业务父子 ID 关联已有对话，成功时在同一事务保存结果和父会话待发消息，父会话不用占槽等待。
+- 对话转任务沿用任务创建事务。来源和请求键唯一，生成任务后按已确认的 SHA 准备独立工作区。工作总览聚合现有会话、终端、任务、Git 和队列，不持久化进程占用。
+
 - SQLite 单连接、单写者；多行状态变更放进同一事务。
 - 状态变更只通过 `fsm.transition()`，转换表在 `shared/fsm`；非法转换抛 `STATE_TRANSITION_INVALID`。
 - Git：同一仓库会改动 refs 或 worktree 列表的操作（worktree add/remove、branch 删除、merge、push）经**每仓库互斥锁**串行；worktree 内部的读写彼此独立。
@@ -332,6 +336,9 @@ export function taskOperations(tasks: TasksService) {
 - 开发工作区创建、释放和撤销按仓库加锁。释放还核对 Git 登记、目录身份、运行中的对话和终端、未提交内容及被忽略文件。删除对话不释放目录。文件恢复保留逐文件断点，中断后核对已写文件再继续。工作区以外的副作用由原系统管理。
 
 ## 9. 安全边界
+
+- 个人标签以会话、标签和主框架来源绑定授权。切换、撤销或进入登录即失效。静态证据只作为用户核对的附件流转。
+- 外部 MCP 由 OpenCode 按目录连接。对话选定工具后才向 Build 开放，子会话受父级范围约束。本机 LSP 诊断与工具清单使用标准协议客户端。Skill 生成沿用无工具文档角色，草稿通过原导入校验，保存与脚本执行分开授权。
 
 - renderer：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、CSP `default-src 'self'`；主窗口禁止导航到应用以外的地址、禁止 `window.open`。
 - 凭据（Git 令牌、数据库密码）：经 main 的 safeStorage 加密后存 SQLite（Linux 没有密钥服务时改用主密码，由后端 credentials 模块加密，D167），只在使用时解密；不写日志、不进 DTO、不进 MCP 返回值。

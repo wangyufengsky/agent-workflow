@@ -869,3 +869,27 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | POST C/edits/undo、POST C/edits/redo | 提交起始轮与预览版本。重新核对后更新文件和上下文。高风险 |
 
 原消息发送支持工作区选区和明确选择的命令，更新对话支持选择开发 Agent。工作区引用携带路径、版本和行范围，发送时解析为历史附件。外部 MCP 列表支持按对话查询，未授权的项目配置不会因查询而执行。具体字段见 [开发](../packages/shared/src/contracts/api/assistant-development.ts)、[文件](../packages/shared/src/contracts/api/assistant-workbench.ts)、[命令](../packages/shared/src/contracts/api/assistant-commands.ts)、[终端](../packages/shared/src/contracts/api/assistant-terminals.ts) 和 [历史](../packages/shared/src/contracts/api/assistant-history.ts)。
+
+## 协作与交付（50 · 15–20）
+
+以下路径相对 API 根。B 表示 `/browser/personal/tabs/:tabId`，C 表示 `/assistant/conversations/:id`。这些界面操作不向模型或命令面板注册。风险供操作注册表使用，用户直接操作沿用相应界面确认流程。
+
+| 路径 | 输入与结果 | 风险 |
+| --- | --- | --- |
+| GET B/evidence | 读取当前文档、可选的元素、Console 与请求摘要 | 读 |
+| POST B/capture | 文档标识与选中的文字、截图、元素、日志及请求片段，返回脱敏预览 | 读 |
+| POST B/sources | 按所选请求查当前开发对话目录，返回路径、行及命中文本 | 读 |
+| POST B/access | 绑定指定消息会话和文档的 read、control，或按 grantId 执行 take、return、revoke。204 | 写 |
+| GET /assistant/task-transfers | 任务与来源定位、标题、状态、来源是否可用 | 读 |
+| GET /assistant/task-transfers/target | 对话、项目、流程和可选 ref，返回 commit、revision、roles、bound、changes | 读 |
+| POST /assistant/task-transfers | source 包含 id、seq、requestId、revision、可选 ref、skills、workspaceFiles，task 使用任务创建输入。201 返回任务详情，同源同请求键复用已有任务 | 写 |
+| GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色与当前结果 | 读 |
+| POST C/delegations | requestId、目标、预期、所选资料与附件、角色、是否隔离和允许写入。201 返回委派 | 高风险 |
+| POST C/delegations/stop | 指定 delegationId 停止一项，省略则停止本组。204 | 写 |
+| GET C/workspace-tools | 所在目录、共享者、MCP 状态及授权、语言服务 | 读 |
+| POST C/workspace-tools/mcp | name 与 connect、disconnect、reconnect、inspect、enable、disable 之一，返回更新后的列表 | 高风险 |
+| POST C/workspace-tools/diagnostics | paths 为相对路径，逐文件返回服务、问题与从 1 开始的行列 | 读 |
+| POST /skills/generate | requestId、所选材料与补充要求，返回校验过的临时包 | 写 |
+| DELETE /skills/generate/:requestId | 中止当前生成。204 | 写 |
+| GET /skills/:id/versions/:version/export | 文件名与 ZIP 的 Base64 内容 | 读 |
+| GET /assistant/development/activity | 可按 projectId 查询实际目录、分支、变更数、终端数、终端归属和写入者 | 读 |

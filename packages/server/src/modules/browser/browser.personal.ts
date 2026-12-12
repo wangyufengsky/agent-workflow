@@ -4,25 +4,33 @@ import {
   BROWSER_SNAPSHOT_MAX_CHARS,
   type BrowserNetwork,
   type BrowserPortEvent,
+  BrowserTabKind,
   type bookmarkPersonalPageOp,
+  type capturePersonalEvidenceOp,
   ErrorCode,
   PERSONAL_PARTITION,
   type PersonalDownload,
   type PersonalTab,
   personalSnapshotSchema,
   ServerEventType,
-  SiteAccess,
+  type setPersonalAccessOp,
 } from '@aw/shared';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Clock } from '../../core/clock.ts';
 import type { DbExecutor } from '../../core/db/database.ts';
 import type { EventBus } from '../../core/event-bus.ts';
+import type { Logger } from '../../core/logger.ts';
+import { createPersonalAccess, type PersonalDependencies, personalPolicy, watchLogin } from './browser.access.ts';
+import { isolatedValue, isolatedWorld } from './browser.capture.ts';
+import { personalEvidence } from './browser.evidence.ts';
+import type { createFrontendPreview } from './browser.frontend.ts';
 import type { BrowserHost } from './browser.host.ts';
+import { redact, withoutCredentials } from './browser.redact.ts';
+import { openTab, type Tab } from './browser.tab.ts';
 import { personalPages as pages } from './browser.table.ts';
 
 const navigationSchema = z.object({ errorText: z.string().optional(), isDownload: z.boolean().optional() });
-const snapshotSchema = z.object({ result: z.object({ value: personalSnapshotSchema }) });
 
 /** 只读取页面文字，不读取输入值、HTML、存储、请求头或凭据。来源和内容取自同一次求值。 */
 function captureText(selection: boolean): string {
@@ -37,28 +45,6 @@ function captureText(selection: boolean): string {
   })()`;
 }
 
-/** 标题也可能是省略协议的地址或上一页地址。分别处理查询、OAuth 片段及 #/路由?查询。 */
-function withoutCredentials(text: string) {
-  return text
-    .replace(/(https?:\/\/)[^/?#\s@]*@/gi, '$1')
-    .replace(/([?#])([^?#\s]+)/g, (match: string, prefix: string, query: string) => {
-      if (!query.includes('=')) return match;
-      const params = new URLSearchParams(query);
-      const keys = [...params.keys()];
-      // 单独的 state 常用于筛选，只有与授权码或令牌一起出现才属于登录回跳。
-      const oauth = keys.some((key) => /^(?:code|access_token|id_token)$/i.test(key));
-      for (const key of keys) {
-        if (
-          /(?:token|password|secret|api[_-]?key|signature|^(?:authorization|sessionid|code|sig)$)/i.test(key) ||
-          (oauth && /^state$/i.test(key))
-        )
-          params.delete(key);
-      }
-      if (params.size === keys.length) return match;
-      return params.size === 0 ? '' : prefix + params.toString();
-    });
-}
-
 /** 实时地址用于导航，持久记录和快照标题去除凭据。 */
 function savedPage(tab: PersonalTab) {
   return { url: withoutCredentials(tab.url), title: withoutCredentials(tab.title) };
@@ -71,11 +57,29 @@ export function createPersonalBrowser(
   db: DbExecutor,
   clock: Clock,
   events: EventBus,
+  log: Logger,
+  frontend: ReturnType<typeof createFrontendPreview>,
+  deps: PersonalDependencies,
 ) {
   const tabs = new Map<string, PersonalTab>();
   const downloads = new Map<string, PersonalDownload>();
   // SSE 只作缓存失效提示，地址、标题和下载文件名不进入事件流。
   const changed = () => events.publish({ type: ServerEventType.PersonalBrowserUpdated, data: {} });
+
+  const access = createPersonalAccess(deps, clock, changed);
+  const live = new Map<string, { tab: Tab; evidence: ReturnType<typeof personalEvidence> }>();
+  function current(tabId: string) {
+    const item = live.get(tabId);
+    if (!item) throw new AppError(ErrorCode.BrowserNotOpen, 'Personal tab is closed');
+    return item;
+  }
+  function forget(tabId: string) {
+    frontend.forget(tabId);
+    live.get(tabId)?.tab.dispose();
+    live.delete(tabId);
+    tabs.delete(tabId);
+    changed();
+  }
 
   function get(tabId: string) {
     const tab = tabs.get(tabId);
@@ -93,11 +97,13 @@ export function createPersonalBrowser(
   }
 
   function receive(event: BrowserPortEvent) {
+    access.receive(event);
+    if (event.type === 'browser.cdpEvent') live.get(event.tabId)?.evidence.receive(event);
     if (event.type === 'browser.download') {
       downloads.set(event.download.id, event.download);
       changed();
-    } else if (event.type === 'browser.gone' && tabs.delete(event.tabId)) {
-      changed();
+    } else if (event.type === 'browser.gone' && tabs.has(event.tabId)) {
+      forget(event.tabId);
     } else if (event.type === 'browser.personalTab') {
       const previous = tabs.get(event.tabId);
       if (previous === undefined) return;
@@ -117,27 +123,76 @@ export function createPersonalBrowser(
   }
 
   async function close(tabId: string) {
-    await host.request({ kind: 'close', tabId });
-    tabs.delete(tabId);
-    changed();
+    if (access.info()?.tabId === tabId) await access.revoke();
+    await current(tabId).tab.close();
+    forget(tabId);
+  }
+
+  async function snapshot(tabId: string, selection: boolean) {
+    const { tab } = current(tabId);
+    const result = personalSnapshotSchema.safeParse(
+      await isolatedValue(tab, await isolatedWorld(tab), captureText(selection)),
+    );
+    if (!result.success) throw new AppError(ErrorCode.BrowserReadFailed, 'Page text unavailable');
+    return { ...result.data, text: redact(result.data.text), title: redact(result.data.title) };
   }
 
   return {
     receive,
+    access,
+    current,
+    changed,
+    evidence(tabId: string) {
+      const { tab, evidence } = current(tabId);
+      return evidence.list(get(tabId).title, frontend.latestElement(tabId, tab));
+    },
+    async capture(input: z.infer<typeof capturePersonalEvidenceOp.input>) {
+      const { tab, evidence } = current(input.tabId);
+      evidence.ensure(input.documentId);
+      const element = input.elementId ? await frontend.currentElement(tab, input.elementId) : undefined;
+      const text = input.text ? await snapshot(input.tabId, input.text === 'selection') : undefined;
+      const capture = await evidence.capture(input, get(input.tabId).title, element);
+      return { ...capture, ...text };
+    },
+    search(tabId: string, conversationId: string, requestId: string) {
+      const { workspace } = deps.assistantContext(conversationId);
+      if (workspace?.status !== 'ready')
+        throw new AppError(ErrorCode.StateTransitionInvalid, 'Choose a development workspace first');
+      return current(tabId).evidence.search(workspace.directory, requestId);
+    },
+    setAccess({ tabId, change }: z.infer<typeof setPersonalAccessOp.input>) {
+      const { tab, evidence } = current(tabId);
+      if ('documentId' in change) evidence.ensure(change.documentId);
+      return access.set(tab, change);
+    },
     has: (tabId: string) => tabs.has(tabId),
-    list: () => ({ tabs: [...tabs.values()], downloads: [...downloads.values()].reverse() }),
+    list: () => ({
+      access: access.info(),
+      tabs: [...tabs.values()].map((tab) => ({ ...tab, picking: frontend.isArmed(tab.tabId) })),
+      downloads: [...downloads.values()].reverse(),
+    }),
     async open() {
       const tabId = `personal:${randomUUID()}`;
-      await host.request({
-        kind: 'open',
+      const tab = await openTab({
+        host,
+        clock,
+        log,
         tabId,
+        kind: BrowserTabKind.Site,
         partition: PERSONAL_PARTITION,
         userFacing: true,
-        viewport: null,
-        policy: { previewOrigins: [], sites: [{ pattern: '*', access: SiteAccess.Interact, queryPaths: [] }] },
+        site: false,
+        policy: personalPolicy,
         network: network(),
         integratedAuthServers: integratedAuthServers(),
       });
+      try {
+        await watchLogin(tab);
+      } catch (error) {
+        await tab.close();
+        throw error;
+      }
+      live.set(tabId, { tab, evidence: personalEvidence(tab, clock) });
       tabs.set(tabId, {
         tabId,
         url: '',
@@ -153,26 +208,14 @@ export function createPersonalBrowser(
       return { tabId };
     },
     async navigate(tabId: string, url: string) {
-      get(tabId);
+      await access.beforeNavigation(current(tabId).tab, url);
       const { errorText, isDownload } = navigationSchema.parse(
         await host.request({ kind: 'cdp', tabId, method: 'Page.navigate', params: { url } }),
       );
       if (errorText !== undefined && !isDownload)
         throw new AppError(ErrorCode.BrowserReadFailed, 'Web page could not be opened', { reason: errorText });
     },
-    async snapshot(tabId: string, selection: boolean) {
-      get(tabId);
-      const response = await host.request({
-        kind: 'cdp',
-        tabId,
-        method: 'Runtime.evaluate',
-        params: { expression: captureText(selection), returnByValue: true },
-      });
-      const result = snapshotSchema.safeParse(response);
-      if (!result.success) throw new AppError(ErrorCode.BrowserReadFailed, 'Page text unavailable');
-      const snapshot = result.data.result.value;
-      return { ...snapshot, title: withoutCredentials(snapshot.title) };
-    },
+    snapshot,
     pages: (list: 'history' | 'bookmarks') =>
       db
         .select()

@@ -23,7 +23,13 @@ export type BrowserActivity = {
   record(conversationId: string, record: Omit<AssistantBrowserActivity, 'id' | 'at'>): void;
 };
 
-type Target = { tab: Tab; origin: string; restore: () => BrowserPolicy };
+type Target = {
+  tab: Tab;
+  origin: string;
+  restore: () => BrowserPolicy;
+  verify?: () => Promise<void>;
+  redact?: (text: string) => string;
+};
 type Actions = ReturnType<typeof createActions>;
 type Pending = {
   requestId: string;
@@ -140,6 +146,7 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
 
   async function describe(grant: Grant, input: AssistantBrowserAction, epoch: number) {
     const { action } = input;
+    await grant.verify?.();
     check(grant, epoch);
     const url = grant.tab.url();
     const version = grant.tab.documentVersion();
@@ -221,6 +228,10 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       });
     try {
       const output = await work;
+      if (grant.verify) {
+        await grant.verify();
+        check(grant, pending.epoch);
+      }
       const requests = blockedRequests(tab);
       record(
         requests.length > 0 || output.blockedWrites.length > 0
@@ -277,7 +288,7 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
         await grant.tab.setPolicy(restricted(grant));
         await Promise.allSettled([inFlight]);
         if (grant.state !== transition) stale('The preview authorization changed');
-        if (manual) await grant.tab.setPolicy(restricted(grant, [], 'manual'));
+        if (manual) await grant.tab.setPolicy(grant.verify ? grant.restore() : restricted(grant, [], 'manual'));
         if (grant.state !== transition) stale('The preview authorization changed');
         grant.tab.changeOwnership();
         grant.state = manual ? 'manual' : 'ready';
@@ -357,7 +368,8 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
         });
         if (inferred.success) input = { ...input, write: inferred.data };
       }
-      const target = action.kind === 'press' ? `${action.key} · ${element.label}` : element.label;
+      const label = action.kind === 'press' ? `${action.key} · ${element.label}` : element.label;
+      const target = grant.redact?.(label) ?? label;
       const pending = { requestId: randomUUID(), url, version, state, input, epoch, target };
       const fill =
         (action.kind === 'type' || action.kind === 'select') &&
@@ -374,7 +386,7 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
         target,
         blockedRequests: [],
       });
-      const fields = element.fields;
+      const fields = grant.redact ? element.fields.map(grant.redact) : element.fields;
       if (action.kind === 'type') fields.push(action.text.slice(0, 200));
       if (action.kind === 'select') fields.push(...action.values.map((value) => value.slice(0, 200)));
       return {

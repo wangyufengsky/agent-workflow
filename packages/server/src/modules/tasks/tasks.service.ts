@@ -561,7 +561,13 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       return listTaskEvents(db, id, afterId);
     },
 
-    async create(input: CreateTaskRequest, onCreated?: (taskId: string) => void): Promise<TaskDetailDTO> {
+    async create(
+      input: CreateTaskRequest,
+      onCreated?: (taskId: string) => void,
+      confirmTransfer?: () =>
+        | { existing: string }
+        | { baseCommit: string; skills: import('@aw/shared').SkillSnapshot[] },
+    ): Promise<TaskDetailDTO> {
       const baseBranch = await lifecycle.checkCreate(input);
       const { performanceOptimization: requested, ...taskInput } = input;
       const project = deps.projects.getRecord(input.projectId);
@@ -590,8 +596,12 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
           : undefined;
       const functionalTest = await resolveFunctionalTestScope(input, baseBranch);
       // 助手归属与任务同时提交，启动前已可跟进；登记失败时不留下无归属的任务。
+      // 所有异步检查结束后再核对提交标识与角色。同步事务之间不让出执行权，重复请求不会重新启动草稿。
+      const transfer = confirmTransfer?.();
+      if (transfer && 'existing' in transfer) return detail(transfer.existing);
       const id = deps.unit.transact(() => {
         const created = lifecycle.insertDraft({
+          ...(transfer && { transfer }),
           ...taskInput,
           ...(functionalTest ? { functionalTest } : {}),
           ...(performanceOptimization === undefined ? {} : { performanceOptimization }),

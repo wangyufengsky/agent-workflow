@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { REQUIREMENTS_COPY } from '../../copy/requirements.ts';
+import { TRANSFER_COPY } from '../../copy/task-transfer.ts';
 import { BROWSER_TEST_COPY, HOME_TASK_COPY as C, COMPARISON_COPY, PERFORMANCE_COPY } from '../../copy/tasks.ts';
 import { type DraftRequirement, isComplete, toInputs } from '../requirements/checklist-editor.tsx';
 import { useSettings } from '../settings/settings.queries.ts';
@@ -15,6 +16,8 @@ import { type MoreOptions, NO_OPTIONS } from './more-options.tsx';
  * without the assistant. `workflowId` and `requirement` are the input's; the rest is this mode's own state.
  */
 export function useStartTask({
+  transfer,
+  checkingTarget,
   projectId,
   permissionMode,
   workflowId,
@@ -31,6 +34,8 @@ export function useStartTask({
   functionalTest,
   onStarted,
 }: {
+  checkingTarget: boolean;
+  transfer?: import('../assistant/transfer-fields.tsx').TransferSelection | undefined;
   projectId: string;
   permissionMode: import('@aw/shared').PermissionMode;
   workflowId: string | undefined;
@@ -53,7 +58,7 @@ export function useStartTask({
   const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const [confirmPlan, setConfirmPlan] = useState(false);
   const [options, setOptions] = useState<MoreOptions>(NO_OPTIONS);
-  const create = useCreateTask();
+  const create = useCreateTask(transfer);
   const navigate = useNavigate();
   const submitting = useRef(false);
   const checklistReady = isComplete(requirements);
@@ -61,6 +66,7 @@ export function useStartTask({
     workflowId !== undefined &&
     projectId !== '' &&
     requirement.trim() !== '' &&
+    !checkingTarget &&
     !attachmentsBlocked &&
     !performanceInputMissing &&
     optimizationBlocked === undefined &&
@@ -72,19 +78,21 @@ export function useStartTask({
     ? undefined
     : (optimizationBlocked ??
       comparison?.blocked ??
-      (requirement.trim() === ''
-        ? C.needsRequirement
-        : attachmentsBlocked
-          ? ATTACHMENTS_COPY.notReady
-          : performanceInputMissing
-            ? PERFORMANCE_COPY.missingSource
-            : !checklistReady
-              ? REQUIREMENTS_COPY.incomplete
-              : browserTestBlocked
-                ? BROWSER_TEST_COPY.invalidScope
-                : comparison !== undefined && comparison.input === undefined
-                  ? COMPARISON_COPY.needsOldSystem
-                  : C.needsWorkflow));
+      (checkingTarget
+        ? TRANSFER_COPY.notReady
+        : requirement.trim() === ''
+          ? C.needsRequirement
+          : attachmentsBlocked
+            ? ATTACHMENTS_COPY.notReady
+            : performanceInputMissing
+              ? PERFORMANCE_COPY.missingSource
+              : !checklistReady
+                ? REQUIREMENTS_COPY.incomplete
+                : browserTestBlocked
+                  ? BROWSER_TEST_COPY.invalidScope
+                  : comparison !== undefined && comparison.input === undefined
+                    ? COMPARISON_COPY.needsOldSystem
+                    : C.needsWorkflow));
 
   const start = (asDraft = false) => {
     if (!canStart || submitting.current) return;

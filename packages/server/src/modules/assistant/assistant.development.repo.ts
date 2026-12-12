@@ -1,5 +1,6 @@
 import type { SaveDevelopmentAgent } from '@aw/shared';
-import { and, desc, eq, isNull, or } from 'drizzle-orm';
+import { DevelopmentWorkspaceKind } from '@aw/shared';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import {
@@ -69,6 +70,22 @@ export function createDevelopmentRepo(db: DbExecutor) {
         .from(trust)
         .where(and(eq(trust.projectId, projectId), eq(trust.repoPath, repoPath)))
         .get() !== undefined,
+    activeWorkspaces: (projectId?: string) =>
+      db
+        .select()
+        .from(workspaces)
+        .where(
+          and(
+            projectId ? eq(workspaces.projectId, projectId) : undefined,
+            isNull(workspaces.releasedAt),
+            or(
+              eq(workspaces.kind, DevelopmentWorkspaceKind.Isolated),
+              inArray(workspaces.id, db.select({ id: conversations.workspaceId }).from(conversations)),
+            ),
+          ),
+        )
+        .all()
+        .map(decode),
     all: (projectId?: string) =>
       db
         .select()

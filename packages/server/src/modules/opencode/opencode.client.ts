@@ -15,6 +15,7 @@ import {
   type PermissionRule,
 } from '@aw/shared';
 import { modelInputBudget } from '@aw/shared/context';
+import type { Config, LspStatus } from '@opencode-ai/sdk/v2';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
 import { designNativeRestrictions } from './opencode.config.ts';
@@ -89,7 +90,16 @@ export type PromptInput = {
  * The only way other modules talk to opencode (06 §2.3); `FakeOpencode` implements it for tests.
  * Only what the app uses is wrapped (M2-04).
  */
+// 凭据和启动参数仅供服务端读取目录与运行显式诊断，不进入工作台 DTO。
+export type WorkspaceIntegrations = {
+  mcp: NonNullable<Config['mcp']>;
+  globalNames: string[];
+  lsp: Config['lsp'];
+  languages: LspStatus[];
+};
 export type OpencodeClient = {
+  workspaceIntegrations(directory: string): Promise<WorkspaceIntegrations>;
+  setMcpConnection(directory: string, name: string, connect: boolean): Promise<void>;
   /** Whether requests can be served now (the hosted runtime is ready). */
   isConnected(): boolean;
   /** Returns the new session id. */
@@ -658,6 +668,24 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         );
       }
       return resolvedModel;
+    },
+    async workspaceIntegrations(directory) {
+      const sdk = runtime.sdk();
+      const [{ data: config }, { data: global }, { data: languages }] = await Promise.all([
+        request('config.get', () => sdk.config.get({ directory }, THROW)),
+        request('global.config.get', () => sdk.global.config.get(THROW)),
+        request('lsp.status', () => sdk.lsp.status({ directory }, THROW)),
+      ]);
+      const mcp = config.mcp ?? {};
+      const globalNames = Object.keys(global.mcp ?? {}).filter((name) =>
+        isDeepStrictEqual(global.mcp?.[name], mcp[name]),
+      );
+      return { mcp, globalNames, lsp: config.lsp, languages };
+    },
+    async setMcpConnection(directory, name, connect) {
+      const mcp = runtime.sdk().mcp;
+      if (connect) await request('mcp.connect', () => mcp.connect({ directory, name }, THROW));
+      else await request('mcp.disconnect', () => mcp.disconnect({ directory, name }, THROW));
     },
     async mcpStatus(directory) {
       const { data } = await request('mcp.status', () => runtime.sdk().mcp.status({ directory }, THROW));

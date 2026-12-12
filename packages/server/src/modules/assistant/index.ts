@@ -60,6 +60,7 @@ import type { TeamService } from '../team/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
 import { createAnalysisRelay } from './assistant.analyses.ts';
 import { createBreakdownRelay } from './assistant.breakdowns.ts';
+import { createCollaboration } from './assistant.collaboration.ts';
 import { createConfirmations } from './assistant.confirmations.ts';
 import { createContextRenderer } from './assistant.context.ts';
 import { helperTools } from './assistant.helpers.ts';
@@ -76,9 +77,11 @@ import { createSourceHandoff } from './assistant.sources.ts';
 import { completeAssistantTaskInput } from './assistant.task-input.ts';
 import { createTaskRelay } from './assistant.tasks.ts';
 import { createAssistantToolRegistry, operationTools } from './assistant.tools.ts';
+import { createTransferOperations } from './assistant.transfers.ts';
 import { createWhisperService } from './assistant.whisper.ts';
 import { workbenchOperations } from './assistant.workbench.ts';
 import { registerTerminalRoutes, workbenchOperations as terminalOperations } from './assistant.workbench-operations.ts';
+import { workspaceActivityOperations } from './assistant.workspace-activity.ts';
 
 export type { AssistantService } from './assistant.service.ts';
 
@@ -91,6 +94,7 @@ export type AssistantModuleDeps = Omit<AssistantServiceDeps, 'context' | 'memory
   designs: import('../designs/index.ts').DesignsService;
   tasks: TasksService;
   projects: ProjectsService;
+  roles: import('../roles/index.ts').RolesService;
   workflows: WorkflowsService;
   knowledge: KnowledgeService;
   decks: DecksService;
@@ -122,6 +126,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     memory,
     cleanupDatabaseInvestigations: deps.databaseInvestigations.cleanup,
   });
+  const collaboration = createCollaboration(deps, conversations);
+  conversations.onBeforeRemove(collaboration.beforeRemove);
   const taskRelay = createTaskRelay({ ...deps, conversations });
   const analysisRelay = createAnalysisRelay({ ...deps, conversations });
   const breakdownRelay = createBreakdownRelay({ ...deps, conversations });
@@ -252,7 +258,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       {
         name: assistantToolName(actAssistantBrowserOp.id),
         description:
-          'Act on the user-selected preview after the user enables control. First call browser_read for refs. ' +
+          'Act on the user-selected preview or personal browser tab after the user enables control. First call browser_read for refs. ' +
           'Filtering, viewing, same-origin links, typing and selecting may run under one grant with writes blocked. ' +
           'Submitting, sending, deleting, unrecognized buttons, keystrokes and explicit writes follow the conversation approval mode. ' +
           'If the user has taken control, let them finish. Use write only when the method and ' +
@@ -323,6 +329,9 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     },
     registry,
     operations: [
+      ...collaboration.operations,
+      ...workspaceActivityOperations(conversations),
+      ...createTransferOperations(deps, conversations),
       implement(listDatabaseInvestigationsOp, ({ kind, id }) => {
         const projectId = kind === 'task' ? deps.tasks.projectIdOf(id) : conversations.get(id).projectId;
         if (projectId === null || (kind === 'assistant' && deps.settings.get('ui.mode') !== UiMode.Pro))
