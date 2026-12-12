@@ -150,3 +150,9 @@ pnpm test:oc assistant.commands.oc opencode.skills.oc opencode.collaboration.oc
 # live 使用已配置且获准计费的测试模型
 AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-skill-reading.live
 ```
+
+### 网站登录夹具退出复验
+
+`bc91c7d4` 的桌面全量中，HTTP 认证和后续读取成功，随后 [网站登录用例](../../../e2e/site-login.electron.spec.ts) 在 `afterEach` 关闭应用超过原 30 秒。与 L01 的任务结果等待分开记录。
+
+[预览夹具](../../../e2e/fixtures/user-preview/main.cjs) 在窗口仍打开时先通知后端退出，顺序与 [17 §3.5](../../17-cross-platform.md) 相反。用临时 TCP 转发保留窗口正在发往测试后端的未完成导航请求，客户端断开时同步关闭上游。原夹具未在默认 5 秒断言窗口里退出，探针清理连接后才关闭窗口。对齐正式应用后，约 5 ms 浏览器和上游连接均已断开，109 ms 观察到窗口关闭，190 ms 进程正常退出。另以独立连接观察到默认会话先释放、后端随后关闭。测试核对退出码并等待临时站点清理完成。未更改产品、时限或重试。最初的超时未留下具体连接栈，不能认定与探针完全相同。
