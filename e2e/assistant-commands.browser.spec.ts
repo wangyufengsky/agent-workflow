@@ -31,12 +31,22 @@ test('斜线命令按来源选择，终端不自动发言，确认脚本后才�
   });
   expect(created.ok()).toBe(true);
   const { id }: { id: string } = await created.json();
+  // 直达对话时让路由先于会话列表就绪，复现列表返回时新对话输入框被替换的顺序。
+  const release = Promise.withResolvers<void>();
+  await page.route(`${API_BASE}/assistant/conversations`, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
   try {
     await page.goto('/?conversation=' + id);
     const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
     const messages = page.getByTestId('home-messages');
     const terminal = page.getByRole('region', { name: '终端', exact: true });
+    await expect(page.getByRole('main').getByRole('status')).toHaveText('正在加载…');
+    await expect(input).toHaveCount(0);
+    release.resolve();
     await input.fill('/trmnl');
+    await expect(input).toHaveValue('/trmnl');
     const action = page.getByRole('option', { name: /打开终端/ });
     const custom = page.getByRole('option', { name: /项目自定义检查/ });
     await expect(action).toBeVisible();
@@ -92,7 +102,33 @@ test('斜线命令按来源选择，终端不自动发言，确认脚本后才�
     await expect(messages).toContainText('已收到普通文本。');
     await expect(messages).toContainText(body);
   } finally {
+    release.resolve();
     const removed = await request.delete(API_BASE + '/assistant/conversations/' + id, { headers: AUTH });
     expect(removed.ok()).toBe(true);
   }
+});
+
+test('直达已删除会话时，列表失败可重试，确认删除后只能主动新建对话', async ({ page, request }) => {
+  const url = `${API_BASE}/assistant/conversations`;
+  const created = await request.post(url, { headers: AUTH, data: {} });
+  expect(created.ok()).toBe(true);
+  const { id }: { id: string } = await created.json();
+  expect((await request.delete(`${url}/${id}`, { headers: AUTH })).ok()).toBe(true);
+
+  // 先让列表读取失败，再放行真实请求。未确认归属时不能挂载新对话输入框。
+  await page.route(url, (route) => route.abort('failed'));
+  await page.goto(`/?conversation=${id}`);
+  const main = page.getByRole('main');
+  const input = main.getByLabel('告诉助手，或开始任务', { exact: true });
+  const retry = main.getByRole('button', { name: '重试' });
+  await expect(retry).toBeVisible();
+  await expect(input).toHaveCount(0);
+  await page.unroute(url);
+  await retry.click();
+  await expect(main.getByRole('alert')).toContainText('这个助手对话不存在，可能已被删除。');
+  await expect(input).toHaveCount(0);
+  await main.getByRole('link', { name: '新对话' }).click();
+  await expect(page).toHaveURL('/?assistant=true');
+  await input.fill('明确新建的草稿');
+  await expect(input).toHaveValue('明确新建的草稿');
 });
