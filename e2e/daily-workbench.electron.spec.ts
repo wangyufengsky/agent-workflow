@@ -16,6 +16,7 @@ const review = '请生成审查报告';
 const childResult = '只读核对完成，订单接口返回 503。';
 const conclusion = '父会话已汇总订单失败请求及对应的总价计算。';
 const work = '验证购物车总价修复';
+const reviewNotice = '已收到任务验证结果，可以查看改动并决定是否合并。';
 const answer = '本轮会话独立运行';
 async function modelInput(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -87,6 +88,12 @@ function localServices(models: string[]) {
       !tools.includes('edit');
     const collected = text.includes('汇总') && text.includes('Delegation result') && text.includes(childResult);
     const debug = text.includes('请检查网页证据') && text.includes('/api/orders') && text.includes('计算订单');
+    const notified =
+      last?.role === 'user' &&
+      text.includes(work) &&
+      text.includes('eventId') &&
+      text.includes('filesChanged') &&
+      text.includes('review');
     const resultTool = MCP_TOOL_PREFIX + McpToolName.SubmitResult;
     const reviewTool = MCP_TOOL_PREFIX + McpToolName.SubmitReview;
     const execution = tools.includes(resultTool) && request.includes(work);
@@ -139,19 +146,21 @@ function localServices(models: string[]) {
         }
       : {
           role: 'assistant',
-          content: collected
-            ? conclusion
-            : child
-              ? childResult
-              : debug
-                ? '已收到页面元素与错误请求'
-                : planning
-                  ? plan
-                  : edited
-                    ? '已修改加法'
-                    : result
-                      ? '报告已保存'
-                      : answer,
+          content: notified
+            ? reviewNotice
+            : collected
+              ? conclusion
+              : child
+                ? childResult
+                : debug
+                  ? '已收到页面元素与错误请求'
+                  : planning
+                    ? plan
+                    : edited
+                      ? '已修改加法'
+                      : result
+                        ? '报告已保存'
+                        : answer,
         };
     res.setHeader('content-type', 'text/event-stream');
     for (const choice of [
@@ -415,6 +424,9 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     expect(readFileSync(join(taskRoot, file), 'utf8')).toBe(fixed);
     await link('返回原讨论').click();
     await expect(messages).toContainText(conclusion);
+    // 待合并通知会唤醒原对话。若在回复中离开，助手会按 D112 跟随到项目页。
+    await expect(messages).toContainText(reviewNotice, { timeout: 30000 });
+    await expect(button('停止')).toHaveCount(0);
     const other = createRepo();
     await link('项目').click();
     await button('添加项目').click();
@@ -429,7 +441,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await model.selectOption('daily/chat');
     await expect(model).toHaveValue('daily/chat');
     await input.fill('另一个项目');
-    await input.press('ControlOrMeta+Enter');
+    await button('发送').click();
     await expect(messages).toContainText(answer, { timeout: 30000 });
     await expect(messages).not.toContainText(childResult);
     expect(readFileSync(source, 'utf8')).toBe(fixed);
