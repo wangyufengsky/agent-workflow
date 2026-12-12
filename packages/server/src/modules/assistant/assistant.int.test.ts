@@ -90,7 +90,7 @@ describe('助手对话（A-02、A-03）', () => {
     ]);
   });
 
-  it('会话在助手目录中以 aw-assistant 运行，bash 为只读规则，每轮 system 写明时间、时区、模式与所在页面', async () => {
+  it('会话在助手目录中以 aw-assistant 运行，保留 bash 等授权规则，system 写明时间、时区与页面，不注入界面模式', async () => {
     const { project } = await addProject(t);
     const task = await createTask(t, { projectId: project.id, workflow: 'feature', start: false });
     const c = await newConversation();
@@ -110,7 +110,7 @@ describe('助手对话（A-02、A-03）', () => {
     const [sent] = t.fake.prompts;
     expect(sent).toMatchObject({ agent: OPENCODE_ASSISTANT_AGENT, text: '这个任务怎么样了？' });
     expect(sent?.system).toContain('2025-10-10T04:30:00+08:00 (Friday), time zone Asia/Shanghai (UTC+08:00)');
-    expect(sent?.system).toContain('Interface mode: simple');
+    expect(sent?.system).not.toMatch(/\b(?:interface|ui|simple|pro)\s+mode\b|\bui\.mode\b|界面模式|简单模式|专业模式/i);
     expect(sent?.system).toContain(`task ${task.key} "${task.title}" (task id ${task.id}`);
     expect(sent?.system).toContain(join(realpathSync(t.dataDir), 'assistant', 'files', c.id));
   });

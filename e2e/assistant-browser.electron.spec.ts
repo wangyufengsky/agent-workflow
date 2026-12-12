@@ -62,6 +62,8 @@ test('同一原生网页跟随会话首个动作，接管、交还、收起及�
     const tabs = page.getByRole('tablist', { name: '工作台标签' });
     const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
     await expect(input).toBeEnabled();
+    await expect(page.getByRole('complementary', { name: '应用助手' })).toHaveCount(0);
+    await expect(button('发送')).toHaveCount(1);
     await expect(tabs).toHaveCount(0);
     const fill = async (text: string) => {
       const done = '已检查' + text;

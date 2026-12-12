@@ -111,7 +111,7 @@ test('J35 团队：成员表默认按姓名、点列头排序，成员页纵向�
   await expect(page.getByTestId('analysis-report')).toBeInViewport();
   await page.locator('.crumbs').getByRole('link', { name: '团队' }).click();
 
-  // Pro mode adds how lines are counted.
+  // 重新加载后直接访问团队统计口径。
   await page.reload();
   await page.getByRole('button', { name: '统计口径' }).click();
   await expect(page.getByTestId('team-settings')).toContainText('不计行数的文件');

@@ -187,3 +187,11 @@ pnpm exec playwright test daily-workbench runtime-status assistant-tabs assistan
 # 仅在已配置并获准使用真实模型的合成测试环境中执行
 AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-branches.live
 ```
+
+### 首次全量失败与版本往返
+
+首个候选 `fa52a53b` 的本机集成测试与 [Linux 集成第二片](https://github.com/wangyufengsky/agent-workflow/actions/runs/49017468372/job/150770894273) 同处失败。旧的 `assistant.int.test.ts` 要求提示词包含 `Interface mode: simple`。改为逐项检查目录、原有授权、时间、时区和页面，并明确排除中英文界面模式。主 Agent 实际运行 `pnpm test:int assistant.int`，21 项通过。原生页授权后回到主页另核对助手抽屉已退出、页面只有一个发送按钮。
+
+用 `git archive` 取 `aef9cb1d` 和 `fa52a53b` 的服务代码，分别用同一锁文件离线安装。以临时应用的真实 HTTP 操作、SQLite、Git 与 FakeOpencode 给 simple、pro 各建一套合成资料。每份有一段九轮跨页归档对话、一段带按行附件的开发对话、一个已完成的只读委派和两条任务交接，其中一条来源已删除。关停后复制整个数据目录，仓库保留原位，分别在新版打开、保存启动动画偏好、重启。再用旧版打开更新后的另一份副本。
+
+两组均通过。迁移序号均为 `0072_agent_collaboration`，原模式行留存，旧版可以读回，其他设置、请求头、项目、来源序号、已删除来源的不可用状态、草稿任务、委派结果与附件均一致。对比四个阶段的附件 SHA-256，simple 前十位 `29476c2464`，pro 前十位 `079181334b`，原项目 Git 状态均干净。这个结论只适用于该合成样本。正式回退仍须保留同一时间点的数据库、附件和会话目录，另存升级后的增量。
