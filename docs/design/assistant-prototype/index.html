@@ -1,0 +1,357 @@
+<!doctype html>
+<!-- 助手比较稿。?variant=A/B/C 对比随消息展示、并排概览、底部跟进三种方式。
+     视觉：墨灰底色，柔和分隔，紫色标识正在进行的工作。
+     内容：先看到问题与结论，随后看任务进度，需要时查看具体步骤。
+     交互：展开证据、切出分屏、回到任务来源。仅使用本页演示数据。 -->
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Workflow · 助手交互设计稿</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#181819;--side:#212122;--box:#242426;--bubble:#2b2b2e;--entry:#2e2e30;--line:#ffffff17;--hover:#ffffff0e;--active:#ffffff14;--txt:#eeeeef;--soft:#d6d5d8;--muted:#a1a1a7;--vio:#b3a4ff;--accent:#9380f8;--green:#81caaa;--amber:#efbf77;--shade:#0004;--w:clamp(244px,18.6vw,298px);--page:764px;--gap:clamp(20px,3.6vw,60px)}
+.light{color-scheme:light;--bg:#fffefa;--side:#f4f3ed;--box:#faf9f4;--bubble:#f2f1eb;--entry:#fff;--line:#201a1321;--hover:#41352b0b;--active:#41352b12;--txt:#292723;--soft:#46423b;--muted:#756f67;--vio:#99502b;--accent:#c57147;--green:#33795b;--amber:#965c18;--shade:#4f301510}
+body{margin:0;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--txt);background:var(--bg);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit;background:none;outline:none;border:0;min-width:0}button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:8px;cursor:pointer;padding:6px 9px;transition:background .14s,color .14s;text-align:left}
+button:hover{background:var(--hover);color:var(--txt)}button:active{background:var(--active)}:focus-visible{outline:2px solid var(--vio);outline-offset:2px}input:focus,textarea:focus{outline:none}
+svg{flex:none;vertical-align:middle}strong,b,h2{font-weight:600}h2{font-size:20px;line-height:1.4;margin:0 0 14px;letter-spacing:-.3px}
+small,.small{font-size:12.5px;color:var(--muted)}.muted{color:var(--muted)}.vio{color:var(--vio)}.green{color:var(--green)}.amber{color:var(--amber)}.row,.between,.tools{display:flex;align-items:center;gap:8px;min-width:0}.between{justify-content:space-between}.tools{gap:3px;flex:none}.spacer{flex:1}.icon{width:32px;height:32px;padding:0;flex:none;color:var(--soft)}.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.stack{display:flex;flex-direction:column;min-width:0;min-height:0}.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--active) transparent;min-height:0}.grow{flex:1;min-width:0;min-height:0}.active,.active:hover{background:var(--active);color:var(--txt)}hr{border:0;border-top:1px solid var(--line);margin:10px 0}code,pre{font: .89em/1.6 "SFMono-Regular",Menlo,monospace}code{background:var(--active);border-radius:5px;padding:2px 5px;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#app{height:100dvh;display:flex;overflow:hidden}.sidebar{width:var(--w);background:var(--side);border-right:1px solid var(--line);padding:0 12px 12px;flex:none;color:var(--soft)}.rail{width:64px;padding:0 9px 12px;align-items:center}.rail button{width:40px;height:40px;margin-bottom:5px}.rail .brand{margin:16px auto 20px}
+.chrome{height:49px;padding:0 4px 0 8px;flex:none}.lights{display:flex;gap:8px}.lights i{height:12px;width:12px;border-radius:50%;background:#fe6059}.lights i+i{background:#fdbc2e}.lights i+i+i{background:#29c840}
+.brand{font-size:17px;font-weight:630;letter-spacing:-.4px;color:var(--txt);gap:9px;display:flex;align-items:center}.brandline{margin:7px 2px 19px 8px}.brand svg,.logo{color:var(--vio)}.sidebtn{width:100%;justify-content:flex-start;padding:8px 10px;gap:11px;line-height:20px;min-height:36px}.sidebtn small{margin-left:auto}.sidebtn>svg{color:var(--soft)}.sidebtn:hover svg{color:var(--txt)}
+.caption{margin:23px 10px 7px;font-weight:500;font-size:12px;color:var(--muted);letter-spacing:.4px}
+.sub{padding:7px 10px 7px 36px;font-size:13.5px;min-height:34px}.sidebtn.active{font-weight:500}.dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}.sidebtn .dot{margin-left:auto}
+.footer{padding-top:12px;border-top:1px solid var(--line);margin:10px 5px 0}.avatar{border-radius:50%;background:#b6b0da;color:#272637;font-size:11px;display:grid;place-items:center;width:27px;height:27px;font-weight:600}
+.top{height:56px;flex:none;padding:0 19px 0 20px;gap:4px}.top .title{font-size:15px;font-weight:560;letter-spacing:-.2px}.top .pill{font-size:13px;gap:6px;color:var(--muted)}.top .divider{height:16px;width:1px;background:var(--line);margin:0 6px}.top .tools{gap:5px}.top .lights{margin-right:12px}
+.body{position:relative;container-type:inline-size}.page{margin:auto;width:min(var(--page),100% - 2 * var(--gap))}.talk{padding:clamp(20px,4.5vh,68px) 0 22px;font-size:15.5px;line-height:1.83;overflow-wrap:anywhere}
+.user{background:var(--bubble);margin:0 0 24px auto;width:fit-content;max-width:86%;padding:12px 18px;border-radius:19px;white-space:pre-wrap;line-height:1.68}.reply{margin:14px 0 0}.reply p{margin:0 0 12px}.reply ul{padding-left:23px;margin:8px 0 17px}.reply li{padding-left:4px;margin:5px 0}.reply li::marker{color:var(--muted)}
+.reply+.user,.actions+.user{margin-top:28px}.trace{font-size:13px;color:var(--muted);padding:3px 5px;margin-left:-5px}.trace svg:first-child{color:var(--vio)}.evidence{padding:6px 14px;margin:6px 0;border-left:2px solid var(--line);font-size:13px;color:var(--muted);line-height:2}.actions{margin:9px 0 0 -7px}.actions .icon{color:var(--muted);width:29px;height:29px}.actions button:hover{color:var(--txt)}
+.task{display:flex;width:100%;padding:17px 19px 16px;flex-direction:column;align-items:stretch;gap:12px;margin-top:15px;background:var(--box);border:1px solid var(--line);border-radius:16px;line-height:1.55;font-size:14px}.task:hover{background:var(--bubble);border-color:color-mix(in srgb,var(--vio) 40%,transparent)}.task b{font-size:15px;font-weight:550}.status{font-size:13px;gap:6px;flex:none;display:inline-flex;align-items:center}.steps{display:flex;gap:5px}.steps i{height:4px;border-radius:5px;flex:1;background:var(--active)}.steps i.past{background:var(--accent)}.steps i.now{background:linear-gradient(to right,var(--vio) 44%, var(--active) 44%)}.status svg{color:inherit}.track{gap:6px;align-items:stretch}
+.compose{padding-bottom:55px}.entry{background:var(--entry);border-radius:23px;border:1px solid var(--line);box-shadow:0 4px 16px #00000008;padding:15px 13px 11px}.entry:focus-within{border-color:color-mix(in srgb,var(--muted) 54%,transparent)}.entry textarea{display:block;resize:none;width:100%;min-height:52px;max-height:145px;line-height:1.55;padding:0 6px 10px;font-size:15px}.entry textarea::placeholder{color:var(--muted)}.entry .row{gap:3px}.entry button{font-size:13px;gap:5px;white-space:nowrap}.entry .send{background:var(--txt);color:var(--bg);border-radius:50%;margin-left:5px}.entry .send:hover{opacity:.85}
+.ring{position:relative}.ring:after{display:none;content:attr(data-tip);position:absolute;white-space:pre;bottom:calc(100% + 9px);left:50%;transform:translateX(-50%);padding:10px 17px;background:var(--box);color:var(--soft);border:1px solid var(--line);border-radius:14px;text-align:center;line-height:1.65;box-shadow:0 6px 24px var(--shade);z-index:5}.ring:hover:after,.ring:focus-visible:after{display:block}
+.chip{background:var(--hover);border:1px solid var(--line);margin:0 3px 9px;max-width:100%}.composer-task{margin:0 7px -3px;background:var(--bubble);border-radius:15px 15px 0 0;padding:11px 16px 14px;font-size:13px}.blank{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}.blank h2{font-size:27px;font-weight:510}.blank .tools{flex-wrap:wrap;justify-content:center}
+.dock{width:clamp(395px,38vw,700px);flex:none;border-left:1px solid var(--line);background:var(--bg);animation:open .2s ease-out}.focus .dock{width:100%;border:none}.focus .body,.focus .sidebar{display:none}
+@keyframes open{from{opacity:.2;transform:translateX(10px)}}.tabs{height:55px;border-bottom:1px solid var(--line);padding:0 12px;gap:2px;flex:none}.tab{gap:2px;border-radius:9px;flex:none}.tabs .scroll{scrollbar-width:none}.tabs .icon{width:27px}.tab button{padding:6px 8px;font-size:13px}.tab .icon{padding:0}.panel{padding:32px clamp(22px,2.6vw,56px) 68px;max-width:820px;width:100%;margin:0 auto}.panel h2{margin:9px 0 17px;overflow-wrap:anywhere}.panel p,.task b{overflow-wrap:anywhere}.panel .between>.row{min-width:0}.panel p{color:var(--soft);line-height:1.8}.panel h3,.overview h3{font-size:13px;color:var(--muted);font-weight:500;margin:26px 0 10px}.panel hr{margin:20px 0}.linebtn{width:100%;justify-content:flex-start;padding:10px 7px;gap:10px;line-height:1.52}.linebtn .stack{gap:3px}.linebtn .ell{flex:1}.linebtn small{font-size:12px}.step{position:relative;display:flex;gap:13px;padding:0 0 21px}.step:not(:last-child):before{content:"";position:absolute;left:9px;width:1px;top:23px;bottom:3px;background:var(--line)}.step small{display:block;margin-top:4px}.step svg{margin-top:2px}.primary{background:var(--txt);color:var(--bg);padding:8px 15px;font-weight:550}.primary:hover{background:var(--txt);color:var(--bg);opacity:.87}.outline{border:1px solid var(--line);padding:7px 12px}
+.overview{width:clamp(275px,23vw,376px);border-left:1px solid var(--line);padding:0 24px 55px}.overview .task{padding:13px;font-size:13px}.overview .task b{font-size:14px}.overview .task>.between:first-child{flex-wrap:wrap}.overview hr{margin:22px 0}.overview .caption{margin:0}.overview .linebtn{padding:8px 0}.C .talk{font-family:Georgia,"Songti SC",serif;font-size:17px}.C .user,.C .trace,.C .evidence,.C .inline{font-family:-apple-system,"PingFang SC",sans-serif}.C .user{font-size:15px}.C .brand{font-family:Georgia,serif}.C .entry{border-radius:17px}.C .compose:has(.composer-task) .entry{position:relative}.C .talk{padding-top:30px}
+.panel input,.panel textarea,.panel select,.search{width:100%;background:var(--box);border:1px solid var(--line);padding:10px 12px;border-radius:9px}.panel label{display:block;margin:15px 0 6px;color:var(--muted);font-size:13px}.panel textarea{resize:vertical}.panel select{appearance:auto}.panel summary{cursor:pointer;padding:14px 0}.launch{padding-top:13vh;max-width:580px;margin:auto}.launch input{border-radius:30px;padding:14px 20px;font-size:15px}.launch .grid{margin:19px 0 35px;display:grid;grid-template-columns:repeat(3,1fr);gap:9px}.grid button{background:var(--box);padding:17px;align-items:flex-start;flex-direction:column;border-radius:13px;gap:16px}.grid button:hover{background:var(--bubble)}.file{font-family:Menlo,monospace;font-size:12px;background:var(--box);border-radius:10px;padding:14px;line-height:2;white-space:pre-wrap;overflow-wrap:anywhere}
+#menu{position:fixed;background:var(--box);border:1px solid var(--line);z-index:8;width:min(310px,94vw);border-radius:15px;box-shadow:0 12px 48px var(--shade);padding:6px;max-height:65vh;overflow:auto}#menu .caption{margin:7px 10px}.menuitem{display:flex;justify-content:flex-start;gap:12px;width:100%;padding:9px 10px}.menuitem small{margin-left:auto}#menu hr{margin:5px}#menu:not([hidden]){animation:pop .13s ease-out}@keyframes pop{from{opacity:0;transform:translateY(4px)}}
+#switch{position:fixed;bottom:9px;left:50%;transform:translateX(-50%);background:#efedf9;color:#292636;box-shadow:0 3px 15px #0002;display:flex;align-items:center;padding:2px 4px;border-radius:24px;z-index:4;white-space:nowrap;font-size:12px;font-weight:560;border:1px solid #0002}#switch button{color:inherit;width:27px;height:27px;border-radius:20px}#switch button:hover{background:#22104614}#switch span{margin:0 7px}#switch[hidden], [hidden]{display:none!important}#toast{position:fixed;top:66px;left:50%;transform:translateX(-50%);background:var(--bubble);border:1px solid var(--line);padding:10px 18px;border-radius:24px;box-shadow:0 6px 20px var(--shade);z-index:12;font-size:13px}
+@container (max-width:670px){.page{width:calc(100% - 38px)}.top{padding:0 12px}.top .pill,.top .divider,.top .extra{display:none}.talk{font-size:14.5px;padding-top:16px}.user{max-width:94%}.entry button{padding:5px}.task{padding:13px}.task>.between:first-child{flex-wrap:wrap}.C .talk{font-size:15px}}
+@container (max-width:490px){.entry button span,.entry .model svg:first-child,.top .lights,.top .agents,.compact-hide{display:none}.entry{padding:12px 9px}.top .title{font-size:14px}.page{width:calc(100% - 26px)}.top .tools{gap:1px}.task .between{gap:4px}.talk{font-size:14px}.entry button{font-size:12px}.ring:after{transform:translateX(-66%)}}
+@media(max-width:1080px){.dock{width:46vw}.sidebar:not(.rail){width:232px}.overview{width:280px;padding:0 16px}}
+@media(max-width:835px){.sidebar,.sidebar:not(.rail){position:absolute;z-index:6;inset:0 auto 0 0;width:min(295px,90vw);box-shadow:20px 0 80px #0006}.overview{display:none}.dock{position:absolute;inset:0;z-index:5;width:100%}.body .top .lights{display:none}.body .top .mobile-nav{display:inline-flex}.compose{padding-bottom:52px}.panel{padding-top:20px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<body><div id="app"></div><div id="menu" hidden></div><div id="switch"></div><div id="toast" hidden role="status"></div><input type="file" multiple hidden id="files">
+<script>
+const paths={"browser":"M2 5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 9h20M6 6h.01M9 6h.01","home":"M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z","folder":"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z","memory":"M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 8h8M8 12h8M8 16h5","message":"M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.8-4.3a8.5 8.5 0 1 1 15.2-4.2z","sliders":"M4 7h5m4 0h7M4 17h9m4 0h3M11 4v6M15 14v6","shield":"M12 22s7-3.4 7-10V5l-7-3-7 3v7c0 6.6 7 10 7 10zM9 12l2 2 4-4","file":"M6 3h8l4 4v14H6zM14 3v4h4","table":"M4 5h16v14H4zM4 10h16M4 15h16M10 5v14","paperclip":"M20 11.5 12.4 19a5 5 0 0 1-7.1-7.1l7.6-7.6a3.3 3.3 0 0 1 4.7 4.7l-7.6 7.6a1.7 1.7 0 0 1-2.4-2.4L14.7 7.2","plus":"M12 5v14M5 12h14","gauge":"M4.6 18A9 9 0 1 1 19.4 18M12 14l4-4M12 14h.01","quote":"M5 11h5v6H5zM5 11c0-3 1.5-5 4-6M14 11h5v6h-5zM14 11c0-3 1.5-5 4-6","minus":"M5 12h14","flow":"M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v2.5A3.5 3.5 0 0 0 10 15h4","list":"M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01","inbox":"M3 13l3-8h12l3 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM3 13h5l1.5 2.5h5L16 13h5","server":"M3 4h18v7H3zM3 13h18v7H3zM7 7.5h.01M7 16.5h.01","tool":"M14.7 6.3a4 4 0 0 0-5.4 5.4L3.6 17.4a2 2 0 0 0 2.8 2.8l5.7-5.7a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z","db":"M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3","user":"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 21v-1a7 7 0 0 1 14 0v1","users":"M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c.7-3.6 3.6-6 7-6s6.3 2.4 7 6M16 3.5a4 4 0 0 1 0 7.5M18.5 14.5c1.8.9 3 2.9 3.5 6","team":"M12 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 20c.5-3 3-5 6-5s5.5 2 6 5M5.5 11a2.5 2.5 0 1 1 0-5M18.5 11a2.5 2.5 0 1 0 0-5M2 18c.3-2 1.4-3.4 3-4M22 18c-.3-2-1.4-3.4-3-4","settings":"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z","search":"M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4","chevRight":"M9 6l6 6-6 6","x":"M6 6l12 12M18 6 6 18","check":"M5 12.5l4.5 4.5L19 7.5","refresh":"M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4","git":"M12 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 9v6","branch":"M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9","info":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01","alert":"M12 3 2 20h20zM12 10v4M12 17h.01","terminal":"M4 5h16v14H4zM8 10l3 2-3 2M13 15h3","copy":"M9 9h11v11H9zM5 15H4V4h11v1","trash":"M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3","archive":"M3 4h18v4H3zM5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4","sparkle":"M12 3l1.8 5.6L19.5 10l-5.7 1.6L12 17l-1.8-5.4L4.5 10l5.7-1.4z","logo":"M5 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM12 15.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM19 8.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM6.9 15.9l3.2-1.8M13.6 11.4l3.6-3.6","layers":"M12 3 2 8l10 5 10-5zM2 13l10 5 10-5","lock":"M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3","pause":"M8 5v14M16 5v14","play":"M7 4l13 8-13 8z","skip":"M5 5l10 7-10 7zM19 5v14","edit":"M4 20h4L19 9l-4-4L4 16zM14 6l4 4","stop":"M6 6h12v12H6z","chart":"M3 3v18h18M8 16v-5M13 16V7M18 16v-8","book":"M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z","clock":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2","slides":"M3 4h18v12H3zM12 16v4M8 20h8M7 8h6M7 11h10","download":"M12 4v11M7 10l5 5 5-5M5 20h14","arrowDown":"M12 5v14M6 13l6 6 6-6","undo":"M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3","redo":"M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3","target":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01","map":"M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15","split":"M6 3v6a6 6 0 0 0 6 6h6M6 21v-6M15 12l3 3-3 3","chevLeft":"M15 6l-6 6 6 6","arrowUp":"M12 19V5M5 12l7-7 7 7","chevDown":"M6 9l6 6 6-6","merge":"M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21V9a9 9 0 0 0 9 9","more":"M5 12h.01M12 12h.01M19 12h.01","expand":"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5","external":"M14 4h6v6M20 4l-9 9M18 14v6H4V6h6","chevron":"M9 6l6 6-6 6","arrow-up":"M12 19V5M6 11l6-6 6 6","arrow-down":"M12 5v14M6 13l6 6 6-6"}
+Object.assign(paths,{
+ side:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M9 4v16',
+ pane:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M15 4v16',
+ write:'M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M18 3l3 3-10 10-4 1 1-4z',
+ task:'M20 11a8.8 8.8 0 1 1-6-8M8 11l4 4 9-10',
+ wait:'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 8v5m0 3h.01',
+ done:'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M8 12l3 3 5-6',
+ working:'M12 3a9 9 0 1 1-9 9M3.5 9l.3-.8m2-2.6.6-.5M9 3.5l.5-.12M12 7v5l3 1',
+ circle:'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18',
+ globe:'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M2 12h20M12 2q-8 10 0 20 8-10 0-20',
+ mark:'M3 16 10 4h4l7 12-2 4H5zM7 20l5-9 5 9M5 13h14',
+ sun:'M12 7a5 5 0 1 1 0 10 5 5 0 1 1 0-10M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4',
+ moon:'M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11Z'
+})
+
+
+const $=s=>document.querySelector(s),esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const icon=(name,size=18)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`
+const btn=(a,label,cls='',tip='')=>`<button type="button" data-act="${a}" class="${cls}" ${tip?'title="'+esc(tip)+'" aria-label="'+esc(tip)+'"':''}>${label}</button>`
+const ib=(a,n,t,w=18,c='')=>btn(a,icon(n,w),'icon '+c,t),ell=t=>`<span class="ell">${esc(t)}</span>`
+const brand=`<svg width="24" height="24" viewBox="0 0 28 28" fill="currentColor"><path d="M1 20 10 4h6L7 20a3.46 3.46 0 0 1-6 0"/><path opacity=".76" d="M11 20 19 6l8 14a3.46 3.46 0 0 1-6 0l-2-3.5-2 3.5a3.46 3.46 0 0 1-6 0"/></svg>`
+const lights='<div class="lights"><i></i><i></i><i></i></div>',variants={A:'对话内嵌',B:'右侧概览',C:'底部跟进'}
+const params=new URL(location.href).searchParams
+let v=Object.keys(variants).includes(params.get('variant'))?params.get('variant'):'A',light=v==='C',wide=()=>innerWidth>835,nav=wide()&&v!=='B',cur=0,tab='',tabs=[],full=false,unfold=false,openProjects=new Set([0]),menu='',timer,model='DeepSeek V4 Flash',mode='帮我批准'
+const projects=['agent-workflow','data-standards','opencode-loopper']
+const conversations=[
+ ['开发对话的 Skill 报告路径',0],
+ ['工作区切换与任务交接',0,'把对话转成任务时，应该用哪次提交？','建议默认读取当前工作树的 HEAD，把分支和提交一起放进草稿。用户指定过其他基准时，保留他的选择。'],
+ ['精简助手首页',0,'首页的入口太多了。','把项目和历史对话合到一个侧栏，任务详情按需打开。'],
+ ['浏览器分屏体验',0,'收起浏览器会丢失页面吗？','收起面板保留页面，关闭标签才结束页面。'],
+ ['字段映射核对',1,'核对一下第三页的分类。','已将待确认的码值整理到原表旁边，便于逐项核对。'],
+ ['桌面版发布检查',2,'整理交付物清单。','安装包、版本说明与校验值已列入发布清单。']
+].map(([title,p,q,a])=>({title,p,q,a,draft:'',files:[],turns:[],plan:false,pos:0}))
+const conv=()=>conversations[cur]
+const tasks=[
+ {id:128,c:0,name:'修复 Skill 报告输出目录',stage:2,info:'保留仓库里的同名文件。脚本在项目中运行，报告写入会话目录，并在对话中显示为可下载附件。',reason:'正在分离脚本工作目录与会话产物目录。'},
+ {id:127,c:1,name:'同步转任务的 Git 基准',stage:3,info:'转为任务时使用实际工作区的提交，保留主动修改的基准。',ask:true,reason:'新工作区已切到 feature-demo，需要你选择任务基准。'},
+ {id:126,c:3,name:'保留浏览器标签状态',stage:5,info:'收起面板后保留当前标签及其浏览位置。',reason:'已完成分屏切换与页面恢复检查。'}
+]
+const phases=['需求确认','问题复现','代码修复','回归测试','交付检查']
+const linked=()=>tasks.filter(t=>t.c===cur),state=t=>t.ask?'待处理':t.stage===5?'已完成':'进行中'
+const mark=t=>t.ask?'wait':t.stage===5?'done':'working',tone=t=>t.ask?'amber':t.stage===5?'green':'vio'
+const status=t=>`<span class="status ${tone(t)}">${icon(mark(t),16)}${state(t)}</span>`
+const taskLine=t=>btn('task'+t.id,`<span class="${tone(t)}">${icon(mark(t),17)}</span>${ell(t.name)}<small>#${t.id}</small>`,'sidebtn')
+const navRow=(a,n,l,k='')=>btn(a,icon(n,18)+l+(k?' <small>'+k+'</small>':''),'sidebtn')
+const menuRow=(a,n,l,k='')=>btn(a,icon(n,17)+l+(k?' <small>'+k+'</small>':''),'menuitem')
+const cap=s=>'<div class="caption">'+s+'</div>'
+const brandLine=`<div class="brand">${brand}Agent Workflow</div>`
+function sidebar(){
+ if(!nav)return v==='B'&&wide()?`<aside class="sidebar rail stack"><div class="brand">${brand}</div>${ib('nav','side','展开侧栏')}${ib('new','write','新对话')}${ib('search','search','搜索')}${ib('tasks','task','任务')}${ib('inbox','inbox','待处理')}${ib('browser','globe','浏览器')}${ib('more','more','更多')}<div class="spacer"></div>${ib('settings','settings','设置')}</aside>`:''
+ let projectList=projects.map((p,i)=>navRow('folder'+i,'folder',ell(p),icon(openProjects.has(i)?'chevDown':'chevRight',13))+
+ (openProjects.has(i)?conversations.map((c,j)=>i!==c.p?'':btn('chat'+j,ell(c.title)+(tasks.some(t=>t.c===j&&t.stage!==5&&!t.ask)?'<i class="dot"></i>':''),'sidebtn sub '+(cur===j?'active':''))).join(''):'')).join('')
+ const pending=tasks.filter(t=>t.ask)
+ return `<aside class="sidebar stack"><div class="between chrome">${lights}${ib('nav','side','收起侧栏',18)}</div>
+ <div class="between brandline">${brandLine}${ib('search','search','搜索对话和任务',18)}</div>
+ <div class="scroll grow">${navRow('new','write','新对话','⌘ N')}${navRow('tasks','task','任务',tasks.filter(t=>t.stage<5).length)}${navRow('inbox','inbox','待处理',pending.length?'<span class="amber">'+pending.length+'</span>':'')}${navRow('browser','globe','浏览器')}${navRow('more','more','更多')}
+ ${v==='C'?cap('跟进任务')+tasks.filter(t=>t.stage<5).map(taskLine).join(''):''}
+ ${cap('项目')}${projectList}
+ ${v!=='C'?cap('最近任务')+tasks.slice(0,3).map(taskLine).join(''):''}</div>
+ <div class="between footer"><div class="row"><span class="avatar">WY</span> 本地工作区</div>${ib('settings','settings','设置')}</div></aside>`
+}
+function topBar(){
+ return `<header class="top row">${!nav&&(v!=='B'||!wide())?lights+ib('nav','side','打开侧栏'):''}
+ ${btn('conversation',ell(conv().title)+icon('chevDown',14),'title')}
+ <div class="spacer"></div><div class="tools">
+ ${btn('project',icon('branch',15)+'main','pill','当前工作区')}<span class="divider"></span>
+ ${cur===0?btn('agents',icon('users',17)+'2','agents','子智能体'):''}
+ ${ib('changes','layers','更改与文件',18,'extra')}${ib('browser','globe','打开浏览器',18)}${ib('toggle','pane',tab?'收起右侧面板':'打开右侧面板',18,tab?'active':'')}
+ </div></header>`
+}
+function taskCard(t){
+ return btn('task'+t.id,`<span class="between"><span class="row">${status(t)}<small>·　#${t.id}</small></span><small>${t.flow||'缺陷修复'}</small></span>
+ <span class="between"><b>${esc(t.name)}</b>${icon('chevRight',17)}</span>
+ <span class="steps">${phases.map((_,i)=>`<i class="${i<t.stage?'past':(i===t.stage&&!t.ask?'now':'')}"></i>`).join('')}</span>
+ <span class="between"><small>${t.ask?'等待选择任务基准':t.stage===5?'已通过交付检查':t.flow==='需求开发'&&t.stage===1?'方案设计':phases[t.stage]}</small><small>${t.stage===5?"全部完成":"第 "+(t.stage+1)+" 步，共 5 步"}</small></span>`,'task','查看任务 #'+t.id+' '+t.name)
+}
+const inlineTask=t=>v==='A'||!wide()?taskCard(t):btn('task'+t.id,icon(mark(t),16)+'#'+t.id+' · '+ell(t.name)+icon('chevRight',14),'inline vio')
+const actions=()=>`<div class="actions tools">${ib('copy','copy','复制回复',16)}${ib('create','task','转为任务',16)}${ib('answer','more','更多操作',18)}</div>`
+const user=s=>'<div class="user">'+esc(s)+'</div>'
+function talk(){
+ const c=conv()
+ const initial=cur===0?`${user('在开发对话里运行 Skill，报告怎么写到了仓库里？聊天里也没看到附件。')}
+ ${btn('trace',icon('terminal',16)+'已检查 3 个文件 · 复现了问题'+icon(unfold?'chevDown':'chevRight',14),'trace')}
+ ${unfold?'<div class="evidence">读取　assistant.service.ts<br>读取　skill-runtime.ts<br>运行　skill-runtime.int.test.ts · 同名文件被覆盖</div>':''}
+ <div class="reply"><p><b>脚本写报告和助手找附件，用的是两个不同的目录。</b></p>
+ <p>开发模式下，脚本把 <code>report.txt</code> 写进了项目根目录。助手只在当前会话的文件夹里找附件，所以聊天里看不到它。如果仓库里刚好有同名文件，原文件也会被覆盖。</p>
+ <p>建议保留脚本的工作目录，只把 <code>AW_OUTPUT_DIR</code> 指向会话文件夹。这样脚本仍然能读项目文件，生成的报告也能直接在这里下载。</p></div>
+ ${user('把这个问题转成任务吧。先补回归测试，再修复。')}
+ <div class="reply"><p>已创建任务。测试会检查<b>仓库原文件是否保留</b>，以及<b>报告能否在会话里下载</b>。</p></div>${inlineTask(tasks.find(t=>t.id===128))}${actions()}`:
+ c.q?user(c.q)+'<div class="reply">'+esc(c.a)+'</div>'+linked().filter(t=>!t.created).map(inlineTask).join('')+actions():''
+ return initial||c.turns.length?`<article class="page talk">${initial}${c.turns.map(r=>r.task?inlineTask(r.task):user(r.q)+'<div class="reply">'+esc(r.a)+'</div>'+actions()).join('')}</article>`:
+ `<div class="blank"><span class="logo">${brand}</span><h2>今天想做什么？</h2>${btn('project',icon('folder',16)+esc(projects[c.p])+icon('chevDown',14),'muted')}<div class="tools">${btn('create',icon('task',16)+'创建任务','outline')}${btn('skills',icon('sparkle',16)+'选择 Skill','outline')}${btn('browser',icon('globe',16)+'浏览器','outline')}</div></div>`
+}
+function compose(){
+ const c=conv(),t=linked().find(t=>t.stage<5)
+ return `<div class="compose page stack">
+ ${v==='C'&&t&&wide()?btn('task'+t.id,status(t)+ell('#'+t.id+'  '+t.name)+'<span class="spacer"></span><small class="compact-hide">'+(phases[t.stage]||'已交付')+'</small>'+icon('chevron',15),'composer-task'):''}
+ <div class="entry"><div>${c.files.map((n,i)=>btn('detach'+i,icon('file',14)+ell(n)+icon('x',13),'chip')).join('')}${c.plan?btn('plan',icon('list',15)+'计划模式'+icon('x',13),'chip vio'):''}</div>
+ <textarea id="input" rows="2" placeholder="${c.plan?'描述你想制定的计划…':'继续对话，输入 / 选择 Skill 或命令'}" aria-label="发送消息">${esc(c.draft)}</textarea>
+ <div class="row">${ib('add','plus','添加附件、Skill 或任务',22)}${btn('permissions',icon('shield',16)+'<span>'+mode+'</span>','muted','对话权限')}
+ <div class="spacer"></div><button class="icon ring" data-act="usage" aria-label="上下文用量" data-tip="上下文窗口 · 已用 87%&#10;224k / 258k tokens"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke-width="3.4"><circle cx="10" cy="10" r="7.5" stroke="var(--active)"/><circle cx="10" cy="10" r="7.5" stroke="var(--muted)" stroke-dasharray="41 48" transform="rotate(-90 10 10)"/></svg></button>
+ ${btn('models',model+icon('chevDown',13),'model','选择模型')}${ib('send','arrowUp','发送',20,'send')}</div></div></div>`
+}
+const toolNames={launch:['plus','新标签页'],agents:['users','子智能体'],tasks:['task','任务'],inbox:['inbox','待处理'],changes:['layers','更改'],taskChanges:['layers','#128 更改'],browser:['globe','浏览器'],terminal:['terminal','终端'],files:['folder','文件'],create:['task','转为任务'],skills:['sparkle','我的 Skill'],memory:['memory','助手记忆'],knowledge:['book','知识问答'],project:['branch','工作区'],usage:['gauge','上下文'],search:['search','搜索']}
+const agents=[['分析','定位报告写入路径','脚本的工作目录与报告目录共用了同一个路径。'],['测试','验证同名文件覆盖','在临时仓库放入同名文件，运行后原内容发生变化。']]
+const agentRows=()=>agents.map(([n,l],i)=>btn('agent'+i,`<span class="${i?'amber':'vio'}">${icon(i?'target':'layers')}</span><span class="stack grow">${n}<small>${l}</small></span><small>已完成</small>`,'linebtn')).join('')
+const fileNames=['skill-runtime.ts','assistant.service.ts','skill-runtime.int.test.ts']
+const fileRows=()=>fileNames.map((n,i)=>btn('file'+i,icon('file',16)+ell(n)+icon('chevRight',14),'linebtn')).join('')
+function overview(){
+ return `<aside class="overview scroll"><div class="between" style="height:56px"><b>当前对话</b>${ib('launch','plus','打开工具')}</div>
+ <div class="between"><span class="caption">关联任务 · ${linked().length}</span>${ib('create','write','转为任务',16)}</div>
+ ${linked().map(taskCard).join('')||btn('create','转为任务','outline')}
+ ${cur===0?'<hr><h3>子智能体 · 2</h3>'+agentRows()+'<hr><h3>相关文件</h3>'+fileRows():''}
+ <hr>${navRow('project','branch',ell(projects[conv().p]),'main')}</aside>`
+}
+
+
+const findTask=a=>tasks.find(t=>'task'+t.id===a)
+const tabSpec=a=>toolNames[a]|| (a.startsWith('agent')?['users',agents[+a.slice(5)][0]]:a.startsWith('file')?['file',fileNames[+a.slice(4)]]:['task','任务 #'+a.slice(4)])
+function dock(){
+ return `<section class="dock stack"><div class="row tabs"><div class="row scroll" id="tablist">${tabs.map(a=>`<div class="row tab ${a===tab?'active':''}">${btn('open-'+a,icon(tabSpec(a)[0],15)+esc(tabSpec(a)[1]))}${ib('close-'+a,'x','关闭'+tabSpec(a)[1],14)}</div>`).join('')}</div>${ib('launch','plus','新标签页')}<div class="spacer"></div>${ib('full','expand',full?'恢复分屏':'展开面板',16)}${ib('hide','pane','收起面板')}</div>
+ <div class="panel scroll grow">${panel()}</div></section>`
+}
+const row=(a,n,l,s='')=>btn(a,icon(n,17)+ell(l)+(s?'<small>'+esc(s)+'</small>':icon('chevRight',14)),'linebtn')
+const title=s=>'<h2>'+esc(s)+'</h2>'
+const input=(l,k,val)=>`<label for="${k}">${l}</label><input id="${k}" name="${k}" required value="${esc(val)}">`
+function taskDetail(t){
+ let c=conversations[t.c]
+ return `<div class="between"><small>${projects[c.p]}　/　#${t.id}</small>${status(t)}</div>${title(t.name)}<p>${esc(t.info)}</p>
+ <div class="row muted" style="overflow-wrap:anywhere">${icon('branch',15)}${esc(t.base||'main · aef9cb1d')}　·　${esc(t.flow||'缺陷修复')}</div>
+ ${t.ask?`<hr><b>需要你处理</b><p>${t.reason}</p><div class="row">${btn('resolve-feature-demo','使用 feature-demo','primary')}${btn('resolve-main','保留 main','outline')}</div>`:''}
+ <hr><div class="between" style="margin-bottom:20px"><b>任务进度</b><small>已完成 ${t.stage} / 5 步</small></div>
+ <div>${phases.map((p,i)=>`<div class="step"> <span class="${i<t.stage?'green':i===t.stage?tone(t):'muted'}">${icon(i<t.stage?'done':i===t.stage?mark(t):'circle',19)}</span><div class="grow ${i>t.stage?'muted':''}">${t.flow==='需求开发'?['需求确认','方案设计','功能开发','功能测试','交付检查'][i]:p}${t.stage===i&&!t.ask?'<small>'+esc(t.reason)+'</small>':t.id===128&&i===1?'<small>同名报告覆盖原文件，附件列表为空。</small>':''}</div><small>${i<t.stage?'已完成':i===t.stage?state(t):'未开始'}</small></div>`).join('')}</div>
+ <hr><small>来源对话</small>${row('source'+t.id,'message',c.title,'返回原讨论')}
+ ${t.id===128?row('taskChanges','layers','查看文件更改'):''}${row('tasks','task','查看全部任务')}`
+}
+const forms={}
+function createForm(){
+ const c=conv(),f=forms[cur]||{},q=c.turns.filter(x=>x.q).at(-1)?.q||c.q||''
+ return `${title('转为任务')}<form id="createForm"><small>来自　${esc(c.title)} · ${projects[c.p]}</small>
+ ${input('任务名称','name',f.name??(c.title==='新对话'?'':c.title))}
+ <label for="info">任务说明</label><textarea required name="info" id="info" rows="4">${esc(f.info??(c.draft||q||(cur===0?'先检查仓库同名报告，再核对会话附件。':'')))}</textarea>
+ <label for="flow">工作流</label><select name="flow" id="flow">${['缺陷修复','需求开发'].map(n=>'<option '+(f.flow===n?'selected':'')+'>'+n+'</option>').join('')}</select>
+ ${input('起始分支或提交','base',f.base??'main')}
+ <details><summary>角色、检查项与任务权限</summary><small>开发、测试、审查 · 交付前检查测试结果</small>
+ <label for="perm">独立任务权限</label><select name="perm" id="perm">${['始终询问','帮我批准','完全访问'].map(n=>'<option '+(f.perm===n?'selected':'')+'>'+n+'</option>').join('')}</select></details>
+ <p><small>演示草稿只带入上方文字。创建后可在原对话和任务列表查看。</small></p>
+ <div class="between">${btn('cancel','取消','outline')}<button type="submit" class="primary">创建任务</button></div></form>`
+}
+let address='',browserHistory=[],webpos=-1
+function resultList(q=''){
+ let out='',match=s=>s.toLowerCase().includes(q.trim().toLowerCase())
+ conversations.forEach((c,i)=>{if(match(c.title))out+=row('chat'+i,'message',c.title,projects[c.p])})
+ return tasks.filter(t=>match(t.name+' #'+t.id)).map(taskLine).join('')+out||'<p>没有匹配结果</p>'
+}
+function panel(){
+ const t=findTask(tab)
+ if(t)return taskDetail(t)
+ if(tab==='create')return createForm()
+ if(tab==='tasks'||tab==='inbox'){
+ let list=tab==='tasks'?tasks:tasks.filter(t=>t.ask)
+ return `<div class="between">${title(tab==='tasks'?'助手创建的任务':'待处理')}${ib('create','plus','转为任务')}</div>${list.length?['待处理','进行中','已完成'].map(s=>{const group=list.filter(t=>state(t)===s);return group.length?'<h3>'+s+' · '+group.length+'</h3>'+group.map(t=>btn('task'+t.id,`<span class="${tone(t)}">${icon(mark(t))}</span><span class="stack grow">${ell(t.name)}<small>${projects[conversations[t.c].p]} · #${t.id}</small></span>${icon('chevRight',15)}`,'linebtn')).join(''):''}).join(''):'<p>当前没有待处理事项。</p>'}`
+ }
+ if(tab==='launch')return `<div class="launch"><input aria-label="搜索文件或输入网址" id="url" placeholder="搜索文件或输入网址"><div class="grid">${['browser','files','terminal','tasks','changes','agents'].map(a=>btn(a,icon(toolNames[a][0],21)+toolNames[a][1])).join('')}</div><h3>最近打开</h3>${linked().map(taskLine).join('')}${cur===0?fileRows():''}</div>`
+ if(tab==='browser')return `<div class="row">${ib('back','chevLeft','后退',16)}${ib('forward','chevRight','前进',16)}<input aria-label="地址栏" id="url" placeholder="输入网址" value="${esc(address)}">${ib('go','chevRight','前往')}</div>
+ <div class="launch">${address?title('网页预览')+'<p style="overflow-wrap:anywhere">'+esc(address)+'</p><p>设计稿只演示地址栏与分屏，不请求外部网页。</p>'+btn('clear-url','返回起始页','outline'):title('浏览器')+'<p>在上方输入网址，或打开最近访问的页面。</p>'+row('demo-url','globe','本地项目预览','localhost:47822')}</div>`
+ if(tab==='agents')return title('子智能体')+(cur===0?'<h3>已结束 · 2</h3>'+agentRows():'<p>本次对话没有委派记录。</p>')
+ if(tab.startsWith('agent')){let a=agents[+tab.slice(5)];return title(a[0])+'<small>已完成</small><p>'+a[1]+'</p><p>'+a[2]+'</p>'+row('agents','users','所有子智能体')}
+ if(tab==='files'||tab==='changes'||tab==='taskChanges')return title(tab==='files'?'工作区文件':'文件更改')+(cur!==0&&tab!=='taskChanges'?'<p>本次对话暂无文件记录。</p>':(tab!=='files'?'<small>任务 #128 · 演示差异</small>':'')+fileRows())
+ if(tab.startsWith('file'))return title(fileNames[+tab.slice(4)])+`<p>任务 #128 · 预期修改示意</p><div class="file">${['− AW_OUTPUT_DIR: directory,\n+ AW_OUTPUT_DIR: outputDirectory,','  directory: turn.directory,\n+ outputDirectory: filesDir(id),','+ expect(project).toBe("USER-REPORT")\n+ expect(attachment).toBe(true)'][+tab.slice(4)].split('\n').map(l=>'<div class="'+(l[0]==='+'?'green':l[0]==='−'?'amber':'')+'">'+l+'</div>').join('')}</div>`+row('taskChanges','layers','文件更改')
+ if(tab==='search')return title('搜索')+'<input id="query" placeholder="搜索对话和任务"><div id="results">'+resultList()+'</div>'
+ if(tab==='terminal')return title('终端')+'<small>演示输出 · 只读</small><pre>$ git status -sb\n## main...origin/main\n\n$ git rev-parse --short HEAD\naef9cb1d</pre>'
+ if(tab==='project')return title('当前工作区')+row('files','folder',projects[conv().p],'main')+row('changes','branch','当前提交','aef9cb1d')+'<h3>项目对话</h3>'+conversations.map((c,i)=>c.p===conv().p?row('chat'+i,'message',c.title):'').join('')
+ if(tab==='usage')return title('上下文窗口')+'<p>已用 87%　·　224k / 258k tokens</p>'+row('new','write','新对话')
+ if(tab==='skills')return title('我的 Skill')+'<small>选择后加入当前输入框</small>'+['回归测试','代码审查','整理交付报告'].map((s,i)=>row('skill'+i,'sparkle',s,'添加')).join('')
+ if(tab==='memory')return title('助手记忆')+'<h3>当前项目</h3><p>使用中文说明测试结果，保留原始报错与文件路径。</p>'
+ if(tab==='knowledge')return title('知识问答')+row('ask','book','查一下项目的工作区规范','加入输入框')
+}
+
+
+function toast(s){clearTimeout(timer);$('#toast').textContent=s;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,2100)}
+function remember(){if($('#messages'))conv().pos=$('#messages').scrollTop}
+function render(end=false){
+ hideMenu()
+ const sideY=$('.sidebar .scroll')?.scrollTop||0
+ document.body.className=v+(light?' light':'')+(full?' focus':'')
+ $('#app').innerHTML=sidebar()+`<main class="body grow stack">${topBar()}<div class="scroll grow" id="messages">${talk()}</div>${compose()}</main>`+(tab?dock():v==='B'?overview():'')
+ if($('.sidebar .scroll'))$('.sidebar .scroll').scrollTop=sideY
+ $('#switch').hidden=!!full||(!wide()&&!!tab)
+ $('#switch').innerHTML=ib('prev','chevLeft','上一稿',15)+'<span>设计稿　'+v+' · '+variants[v]+'</span>'+ib('next','chevRight','下一稿',15)
+ if($('#tablist'))$('#tablist .active')?.scrollIntoView({block:'nearest',inline:'nearest'})
+ $('#messages').scrollTop=end?$('#messages').scrollHeight:conv().pos
+ if(tab==='search')$('#query').focus()
+ if(tab==='launch'||tab==='browser')$('#url').focus()
+}
+function change(step){
+ v='ABC'[('ABC'.indexOf(v)+step+3)%3];nav=wide()&&v!=='B';light=v==='C';full=false;tab='';tabs=[]
+ const url=new URL(location.href);url.searchParams.set('variant',v)
+ try{history.replaceState(null,'',url)}catch{}
+ render()
+}
+function show(a){
+ if(!wide()||innerWidth<1180)nav=false
+ if(!tabs.includes(a))tabs.push(a)
+ tab=a;render()
+}
+function hide(){full=false;tab='';render()}
+function select(i,source){
+ cur=i;unfold=false;openProjects.add(conv().p);if(!wide())nav=false;tabs=[];hide()
+ if(source){const anchor=$('#messages [data-act="task'+source+'"]');anchor?.scrollIntoView({block:'center'});anchor?.focus({preventScroll:true})}
+}
+function hideMenu(){menu='';$('#menu').hidden=true}
+function popup(a,el){
+ if(menu===a)return hideMenu()
+ const m=menuRow
+ const menus={
+  add:cap('添加')+m('upload','paperclip','添加文件','⌘ U')+m('skills','sparkle','选择 Skill','/')+m('plan','list','计划模式',conv().plan?'已开启':'')+'<hr>'+m('create','task','转为任务')+m('browser','globe','浏览器')+m('terminal','terminal','终端'),
+  permissions:cap('对话权限')+['始终询问','帮我批准','完全访问'].map(n=>m('perm-'+n,mode===n?'check':'shield',n)).join(''),
+  models:cap('选择模型')+['DeepSeek V4 Flash','DeepSeek V4 Pro','默认模型'].map(n=>m('model-'+n,model===n?'check':'sparkle',n)).join(''),
+  conversation:cap(projects[conv().p])+m('create','task','转为任务')+m('project','folder','项目对话')+m('search','search','搜索对话和任务')+m('agents','users','子智能体')+m('changes','layers','文件更改'),
+  answer:m('copy','copy','复制回复')+m('create','task','转为任务')+m('files','folder','相关文件'),
+  more:m('project','folder','项目')+m('knowledge','book','知识问答')+m('memory','memory','助手记忆')+m('skills','sparkle','我的 Skill')+m('terminal','terminal','终端'),
+  settings:cap('外观')+m('theme',light?'moon':'sun',light?'切换深色':'切换浅色')+'<hr>'+cap('原型 · 仅使用演示数据')+m('reset','refresh','重置本页演示')
+ }
+ let r=(el.closest('.entry')||el).getBoundingClientRect(),p=$('#menu');menu=a;p.innerHTML=menus[a];p.hidden=false
+ p.style.left=Math.max(8,Math.min(a==='models'?r.right-p.offsetWidth:r.left,innerWidth-p.offsetWidth-8))+'px'
+ p.style.top=Math.max(8,r.bottom+p.offsetHeight+8<innerHeight?r.bottom+6:r.top-p.offsetHeight-6)+'px'
+}
+function send(){
+ let c=conv(),q=[...c.files,c.draft.trim()].filter(Boolean).join('\n')
+ if(!q){$('#input').focus();return toast('请先输入消息')}
+ if(!c.q&&!c.turns.length)c.title=q.slice(0,18)
+ c.turns.push({q,a:'已收到这条演示消息。你可以用下方的任务按钮，把它转成一项工作流任务。'})
+ c.draft='';c.files=[];render(true);$('#input').focus()
+}
+function navigate(value){
+ address=value;browserHistory.splice(webpos+1);browserHistory.push(value);webpos++;show('browser')
+}
+function onAction(a,el){
+ remember()
+ if(['add','models','permissions','conversation','answer','more','settings'].includes(a))return popup(a,el)
+ hideMenu()
+ if(a==='next'||a==='prev')return change(a==='next'?1:-1)
+ if(a==='toggle')return tab?hide():show(tabs.at(-1)||'launch')
+ if(a==='hide')return hide()
+ if(a.startsWith('open-'))return show(a.slice(5))
+ if(a.startsWith('close-')){
+  const key=a.slice(6);tabs=tabs.filter(x=>x!==key)
+  if(key===tab)tab=tabs.at(-1)||''
+  if(!tab)full=false
+  return render()
+ }
+ if(a.startsWith('source')){const t=findTask('task'+a.slice(6));return select(t.c,t.id)}
+ if(a.startsWith('chat'))return select(+a.slice(4))
+ if(a.startsWith('folder')){let i=+a.slice(6);if(openProjects.has(i))openProjects.delete(i);else openProjects.add(i);return render()}
+ if(a==='new'){conversations.push({title:'新对话',p:conv().p,draft:'',files:[],turns:[],pos:0});select(conversations.length-1);$('#input').focus();return}
+ if(a==='reset')return location.reload()
+ if(a==='send')return send()
+ if(a==='upload')return $('#files').click()
+ if(a==='copy'){let s=el.closest('.actions')?.previousElementSibling;if(s&&!s.matches('.reply'))s=s.previousElementSibling; const text=s?.innerText||Array.from(document.querySelectorAll('.reply')).at(-1)?.innerText||''
+ return navigator.clipboard?.writeText(text).then(()=>toast('已复制回复'),()=>toast('可选中文字后复制'))}
+ if(a==='cancel'){delete forms[cur];tabs=tabs.filter(a=>a!=='create');return hide()}
+ if(a==='ask'||/^skill\d/.test(a)){if(conv().draft==='/')conv().draft='';conv().draft+=(a==='ask'?'查一下项目的工作区规范':'/'+['回归测试','代码审查','整理交付报告'][+a.slice(5)]+' ');hide();$('#input').focus();return}
+ if(a.startsWith('resolve-')){let t=findTask(tab);t.base=a.slice(8);t.ask=false;t.reason='已确认基准，正在运行测试。';toast('已更新演示任务')}
+ else if(a==='go'){let q=$('#url').value.trim();if(!q)return $('#url').focus();let f=fileNames.findIndex(n=>n.toLowerCase().includes(q.toLowerCase()));return tab==='launch'&&f!==-1?show('file'+f):navigate(q)}
+ else if(a==='demo-url'||a==='clear-url')return navigate(a==='demo-url'?'http://localhost:47822':'')
+ else if(a==='back'||a==='forward'){let i=webpos+(a==='back'?-1:1);if(browserHistory[i]===undefined)return toast('没有更多浏览记录');webpos=i;address=browserHistory[i]}
+ else if(a==='nav'){nav=!nav;if(nav&&innerWidth<1100&&tab)tab=''}
+ else if(a==='full')full=!full
+ else if(a==='trace')unfold=!unfold
+ else if(a==='theme')light=!light
+ else if(a==='plan'){conv().plan=!conv().plan;if(conv().draft==='/')conv().draft=''}
+ else if(a.startsWith('detach'))conv().files.splice(+a.slice(6),1)
+ else if(a.startsWith('perm-'))mode=a.slice(5)
+ else if(a.startsWith('model-'))model=a.slice(6)
+ else return show(a)
+ render()
+}
+document.addEventListener('click',e=>{
+ let el=e.target.closest('[data-act]')
+ if(!wide()&&nav&&!e.target.closest('.sidebar,#menu,#switch')){nav=false;remember();render();return}
+ if(el)onAction(el.dataset.act,el)
+ else if(!e.target.closest('#menu'))hideMenu()
+})
+document.addEventListener('input',e=>{
+ let el=e.target
+ if(el.id==='input'){conv().draft=el.value;el.style.height='auto';el.style.height=Math.min(145,el.scrollHeight)+'px';if(el.value==='/')popup('add',$('[data-act=add]'));else hideMenu()}
+ if(el.closest('#createForm'))forms[cur]=Object.fromEntries(new FormData($('#createForm')))
+ if(el.id==='query')$('#results').innerHTML=resultList(el.value)
+})
+$('#files').onchange=e=>{remember();conv().files.push(...Array.from(e.target.files,f=>f.name));e.target.value='';render()}
+document.addEventListener('submit',e=>{
+ e.preventDefault();const f=Object.fromEntries(new FormData(e.target))
+ if(!f.name.trim()||!f.info.trim()||!f.base.trim())return toast('请补充任务信息')
+ const t={...f,id:tasks[0].id+1,c:cur,stage:0,created:true,reason:'正在整理本次对话中的要求。'}
+ tasks.unshift(t);conv().turns.push({task:t});delete forms[cur];tabs=tabs.filter(a=>a!=='create');full=false;tab='';render(true);toast('已创建演示任务 #'+t.id)
+})
+document.addEventListener('keydown',e=>{
+ if(e.isComposing)return
+ const key=e.key
+ if(key==='Escape'){if(menu)return hideMenu();remember();if(full){full=false;return render()}if(tab)return hide();if(!wide()&&nav){nav=false;render()}return}
+ if((e.metaKey||e.ctrlKey)&&['k','u','n'].includes(key.toLowerCase())){e.preventDefault();return onAction({k:'search',n:'new',u:'upload'}[key.toLowerCase()])}
+ if(key==='Enter'&&e.target.id==='url'){e.preventDefault();return onAction('go')}
+ if(key==='Enter'&&e.target.id==='input'&&!e.shiftKey){e.preventDefault();return onAction('send')}
+ if(e.target.closest('input,textarea,select,[contenteditable]')||e.altKey||e.metaKey||e.ctrlKey)return
+ if(key==='ArrowLeft'||key==='ArrowRight'){e.preventDefault();onAction(key==='ArrowLeft'?'prev':'next')}
+})
+let desktop=wide()
+window.onresize=()=>{hideMenu();if(desktop!==wide()){desktop=wide();nav=desktop&&v!=='B';remember();render()}}
+render()
+</script></body></html>

@@ -50,6 +50,8 @@ agent-workflow 是一个本地桌面应用：选项目、选流程、写一句�
 | [46-design-ecosystem-integration.md](46-design-ecosystem-integration.md) | 项目设计知识与助手、全模块联动方案（已实施）：内置助手 Skill 与零 AI 影响快查、设计/对比一键生成 PPT、任务交付影响初筛与回归测试预填、知识问答增强与 `data-explorer` 模板 | 全员 |
 | [50-agent-workbench-v2.md](50-agent-workbench-v2.md) | 工作台 2.0 的用户旅程、功能范围、数据归属与升级要求 | 全员 |
 | [51-agent-workbench-v2-goal.md](51-agent-workbench-v2-goal.md) | 三批实施顺序、逐项验收和交接要求 | 开发 / 测试 |
+| [52-assistant-workspace.md](52-assistant-workspace.md) | 助手工作区 A 版定稿、取消全局模式、项目会话、协作、浏览器与评审修复（待实施） | 全员 |
+| [53-assistant-workspace-goal.md](53-assistant-workspace-goal.md) | A 版 Goal 提示词、三批三个 PR 的分工、验收与独立审查交接 | 开发 / 测试 |
 
 ## 维护规则
 
