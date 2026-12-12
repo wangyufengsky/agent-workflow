@@ -103,3 +103,50 @@ pnpm exec playwright test task-preview.browser.spec.ts --project=browser
 ```
 
 对应的[浏览器交互方向与模式讨论](../../design/assistant-prototype/decisions.md)单独记录。
+
+## 第一批复验记录
+
+起点 `aef9cb1d`。甲负责 Skill 和历史，乙负责 Git、终端和目录，丙负责 MCP、Agent 保存、登录交接。主 Agent 复验下表并串联各路径。表中短文件名对应 `packages/server/src/modules`、`e2e` 和 `live`，命令见表后。
+
+| 编号与负责人 | 基线 → 修复 | 原行为和根因 | 主 Agent 实测与证据 |
+| --- | --- | --- | --- |
+| R01 甲 | aef9cb1d → cd76adec | 开发脚本的输入与输出共用项目目录，覆盖了同名报告 | `skill-runtime.int`、`assistant.workspace-journey.int`。原件字节和暂存区不变，附件下载为新报告，普通会话和任务各用自己的目录 |
+| R02 乙 | aef9cb1d → 1ff2b571 | 切分支后仍沿用建工作区时的引用 | `assistant.tasks.int` 和 [核对基准](verified/workspace-transfer-dark.png)。实际任务 HEAD 与新提交文件一致。手选、分离、同提交换分支、提交移动和重复请求均验证 |
+| R03 乙 | aef9cb1d → 7ac87912 | 建连前断开和清理延迟时，关闭路径遗漏或重复 | `opencode.pty.test` 控制连接和清理次序，`assistant.commands.oc` 用真实 PTY 检查回收、中文输入和相邻终端 |
+| R04 甲 | aef9cb1d → cd76adec | 恢复和分叉使用原始尾段，撤销内容再次进入请求 | `assistant.history.int`、`assistant.continuation.int`、串联测试捕获请求。撤销段先排除再取最近消息，恢复能见，历史证据仍在 |
+| R05 乙 | aef9cb1d → 1ff2b571 | 依赖和本地资料一起阻止释放。开发中另复现复合文件名误删 | `assistant.development.int`、[释放预览](verified/workspace-release-light.png)。真实 Git，纯产物可移除，嵌套 .env、私人文件、未知文件保留。占用、改动可定位，分支及相邻工作树保留 |
+| R06 丙 | aef9cb1d → 1ff2b571 | 前缀相似被误判为工具冲突 | `assistant.workspace-tools.int`、`opencode.collaboration.oc`。真实 MCP 分别调用 git 与 git_lab，完整同名才冲突，保留已有授权和内部名称保护 |
+| R07 丙 | aef9cb1d → 1ff2b571 | 枚举失败返回成功空列表 | `workspace-mcp.electron`。已连接服务报 409，另一个授权不变，修正后重新检查并成功授权。[浅色](verified/reports-codex.png) · [深色](verified/reports-default.png) |
+| R08 丙 | aef9cb1d → cd76adec | 保存时按关联会话重复查询约束和通知所需数据 | `assistant.agents.int`、`assistant.collaboration.int`。关联会话逐个收到通知，无关会话不变，仍拒绝忙碌及越权修改。查询对照见下 |
+| R09 甲 | aef9cb1d → cd76adec | 未计入所选包的合计开销，首包携带全部正文 | `skill-context.int`、`skill-runtime.int`、`opencode.skills.oc`。短正文保留，长指令与资料分开续读，固定版本脚本可运行，旧单文件仍可读。真实模型对照见下 |
+| L01 丙 | aef9cb1d → db69f5b2 | 交还响应早于任务结果，原用例立即查结果卡 | `browser-case-handoff.electron`。同一次尝试的事件、[结果卡](verified/handoff-result.png) 与 Cookie 均已核对。历史长尾未重现，不能据此归因或宣称提速 |
+
+**开发会话串联**。主 Agent 编写并执行 [工作区旅程](../../../packages/server/src/modules/assistant/assistant.workspace-journey.int.test.ts)。用同一仓库保留人工暂存内容，切分支提交后生成报告，编辑并撤销，转任务，携带会话进入隔离目录，关闭终端并释放。Git、SQLite、脚本与下载为真实输入输出，模型请求、编辑事件和终端用 FakeOpencode。另以真实 OpenCode 1.19.0、脚本模型、真实 PTY、Electron 和本机网站验证进程边界。
+
+**R08**。同一深度 0、同一批合成数据，记录保存请求中 SQLite prepare 的语句数，包含一次写入。1 / 50 个关联会话分别从 17 / 605 条降到 14 / 14 条。委派关系读取 3 / 150 → 1 / 1，轮次读取 1 / 50 → 1 / 1。单次耗时 3.083 / 44.750 ms → 3.535 / 2.344 ms，仅作观察。
+
+**L01**。原配置复验，合成尝试 `743f9598-f634-498c-b238-2dfabb1e6d90`。从点击继续起算，交还响应 589 ms、尝试结束 619 ms、窗口收到尝试事件 637 ms、收到任务待验收状态 672 ms、观察到原生视图离开 709 ms、结果卡可见 753 ms、确认 Cookie 为空 755 ms。早期探针另一次在 594 ms 交还后，610 和 622 ms 仍查询到运行中。未沿用评审的延长时限，探针结果与正式用例分开。
+
+**界面复验**。五个主题在 1024×700、1280×800、1440×900 分别检查释放与转任务对话框，30 组无横向溢出，键盘焦点和按钮中心命中。最小窗确认释放 x=423.5–499.5、y=511.2–541.2，核对基准 x=486–562、y=216.8–246.8。缩窗时旧标题属性先于左右栏折叠，现等待折叠按钮出现再同帧核对边界。桌面工具页等待 OpenCode 进入运行中再打开清单。
+
+**R09 对照**。5 份接近单包上限的指令，记录送给 FakeOpencode 的 system 文本字节数。手选 5,243,635 → 1,727，流程强制 5,243,922 → 2,014。真实模型使用 macOS、OpenCode 1.19.0、`deepseek/deepseek-flash`，基线仅加入相同测试夹具。合成输入 20,577 个字符，末段随机值不在请求文本中。下表为 `assistant-skill-reading` 的脱敏报告，时间为 UTC。
+
+| 运行 | 结果 | 模型轮耗时 | 用量记录（输入 / 输出 token） |
+| --- | --- | --- | --- |
+| 12 月 12 日 17:41:45，基线 | 全文直接命中 | 3,282 ms | 57,307 / 10 |
+| 17:42:07，只有下一页偏移 | 模型误用 read，提出 Shell 请求，未授权，测试到时失败 | — | — |
+| 17:45:29，增加下一次调用参数 | 读取四页后误以为重复段落已经结束，未命中 | — | — |
+| 17:47:29，补充全文长度与续读说明 | 六次 load，偏移为 0、4096、8192、12288、16384、20480，末段命中 | 8,644 ms | 57,991 / 657 |
+
+分页减少初始注入。此例要读完整篇，整轮实际更慢，不能据单次结果推断成本下降或模型总能遵守指令。
+
+```sh
+pnpm test opencode.pty
+pnpm test:int assistant.development.int assistant.history.int assistant.tasks.int assistant.terminals.int assistant.collaboration.int assistant.agents.int assistant.workspace-tools.int skill-runtime.int skill-context.int assistant.workspace-journey.int assistant.continuation.int
+pnpm build
+pnpm exec playwright test shell-assistant-workbench.browser.spec.ts assistant-development.browser.spec.ts workspace.browser.spec.ts task-preview.browser.spec.ts task-transfer.browser.spec.ts assistant-collaboration.browser.spec.ts --project=browser
+pnpm exec playwright test browser-evidence.electron.spec.ts browser-case-handoff.electron.spec.ts user-preview.electron.spec.ts personal-browser.electron.spec.ts workspace-mcp.electron.spec.ts --project=electron
+pnpm test:oc assistant.commands.oc opencode.skills.oc opencode.collaboration.oc
+# live 使用已配置且获准计费的测试模型
+AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-skill-reading.live
+```
