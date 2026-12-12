@@ -164,7 +164,7 @@ function ConversationRow({
       ) : (
         c.workspace && (
           <code>
-            {c.workspace.branch} · {c.workspace.directory}
+            {D.original(c.workspace.branch ?? c.workspace.baseSha)} · {c.workspace.directory}
             {c.workspace.status === DevelopmentWorkspaceStatus.Released && D.released}
           </code>
         )

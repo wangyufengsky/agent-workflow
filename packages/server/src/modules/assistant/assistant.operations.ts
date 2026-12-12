@@ -67,7 +67,9 @@ export function assistantOperations(
     implement(trustDevelopmentProjectOp, ({ projectId, trusted }) =>
       conversations.development.trust(projectId, trusted),
     ),
-    implement(releaseDevelopmentWorkspaceOp, ({ id }) => conversations.development.release(id)),
+    implement(releaseDevelopmentWorkspaceOp, ({ id, outputsRevision }) =>
+      conversations.development.release(id, outputsRevision),
+    ),
     implement(listDevelopmentAgentsOp, ({ projectId }) => ({ items: conversations.development.agents.all(projectId) })),
     implement(saveDevelopmentAgentOp, (input) => conversations.development.agents.save(input)),
     implement(deleteDevelopmentAgentOp, ({ id }) => conversations.development.agents.remove(id)),

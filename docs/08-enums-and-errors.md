@@ -802,5 +802,10 @@ class AppError extends Error {
 | `ASSISTANT_TRANSFER_CHANGED` | 409 | 重新核对来源、项目、提交、角色和绑定版本 |
 | `ASSISTANT_DELEGATION_SCOPE` | 403 | 调整可见材料、子角色、独立写入授权或父级范围 |
 | `ASSISTANT_DELEGATION_MISSING` | 404 | 此委派已移除或不属于指定对话 |
-| `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE` | 409 | 核对目录中外部服务配置、连接和工具名称 |
+| `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE` | 409 | 服务不存在或未连接时核对配置。读取工具清单失败或工具重名时，按下文的服务名定位。 |
 | `SKILL_GENERATION_INVALID` | 422 | 模型未生成有效的单份 Skill 包，修订材料或生成要求 |
+
+工作区的外部 MCP 分开显示物理连接、工具清单和本对话授权。检查或启用时按以下方式解释 `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE`，失败均不改写已有授权。
+
+- `details = { reason: 'list', name }` 表示无法读取该服务的工具清单。第三方原始错误可能含凭据，界面提示检查配置和认证信息，用户修正后可在对应服务行点「重新检查」。成功列出零个工具时才显示空清单。
+- `details = { reason: 'conflict', name, other, tool }` 给出冲突双方的服务名和同名工具的完整标识。采用 OpenCode 的命名规则，服务名和工具名各自将英文字母、数字、下划线、连字符以外的字符替换为下划线，两者再以下划线连接。仅当前缀可能重叠时才查看另一已连接服务的清单，复用本目录已检查的清单。应用自己的两个命名空间不开放给外部服务。

@@ -12,7 +12,6 @@ import {
   transferTaskOp,
 } from '@aw/shared';
 import { implement } from '../../core/operations/operations.ts';
-import { readStatus, resolveCommit } from '../git/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { TasksService } from '../tasks/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
@@ -20,6 +19,7 @@ import type { AssistantService, AssistantServiceDeps } from './assistant.service
 import { createTaskFollowupsRepo } from './assistant.tasks.repo.ts';
 import { createTransferRepo } from './assistant.transfers.repo.ts';
 import { prepareAssistantMessage } from './assistant.workbench.ts';
+import { readTransferBaseline } from './assistant.workspaces.ts';
 
 type Dependencies = Pick<AssistantServiceDeps, 'db' | 'skills' | 'projects' | 'locks' | 'attachments' | 'clock'> & {
   tasks: TasksService;
@@ -27,7 +27,9 @@ type Dependencies = Pick<AssistantServiceDeps, 'db' | 'skills' | 'projects' | 'l
   workflows: WorkflowsService;
 };
 
-const changed = () => new AppError(ErrorCode.AssistantTransferChanged, 'Task inputs changed since preview');
+type Baseline = { ref: string; commit: string };
+const changed = (current?: Baseline) =>
+  new AppError(ErrorCode.AssistantTransferChanged, 'Task inputs changed since preview', current);
 
 function selectedMessages(conversations: AssistantService, { id, seq }: TransferSource) {
   let before: number | undefined;
@@ -59,7 +61,7 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
   const { db, tasks, skills, workflows, projects, roles } = deps;
   const repo = createTransferRepo(db);
   const followups = createTaskFollowupsRepo(db);
-  function inspect({ id, projectId, workflowId }: TransferTargetInput, commit: string) {
+  function inspect({ id, projectId, workflowId }: TransferTargetInput, { ref, commit }: Baseline) {
     const c = conversations.get(id);
     if (c.projectId !== null && c.projectId !== projectId) throw changed();
     const workflow = workflows.get(workflowId);
@@ -74,6 +76,7 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
           projectId,
           projects.getRecord(projectId).repoPath,
           workflowId,
+          ref,
           commit,
           members.map((r) => [r.id, r.updatedAt]),
           bound.map((s) => [s.id, s.version, s.roleIds]),
@@ -82,24 +85,21 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
       .digest('hex');
     return { revision, bound, roles: members.map((r) => r.name) };
   }
-  function baseline(input: TransferTargetInput) {
-    const project = projects.getRecord(input.projectId);
-    return resolveCommit(project.repoPath, input.ref ?? `refs/heads/${project.defaultBranch}`);
+  function baseline({ id, projectId, ref }: TransferTargetInput) {
+    const c = conversations.get(id);
+    if (c.projectId !== null && c.projectId !== projectId) throw changed();
+    if (c.workspace?.status === DevelopmentWorkspaceStatus.Ready)
+      return readTransferBaseline(conversations.workspaceOf(id).directory, null, ref);
+    const project = projects.getRecord(projectId);
+    return readTransferBaseline(project.repoPath, project.defaultBranch, ref);
   }
   async function preview(input: TransferTargetInput) {
-    const commit = await baseline(input);
-    const { revision, bound, roles } = inspect(input, commit);
-    const c = conversations.get(input.id);
-    const cwd =
-      c.workspace?.status === DevelopmentWorkspaceStatus.Ready
-        ? conversations.workspaceOf(input.id).directory
-        : projects.getRecord(input.projectId).repoPath;
-    const { files } = await readStatus(cwd, { readOnly: true, includeUntracked: 'all' });
+    const current = await baseline(input);
+    const { revision, bound, roles } = inspect(input, current);
     return {
-      commit,
+      ...current,
       roles,
       revision,
-      changes: files.map((f) => f.path),
       bound: bound.map(({ name, id, version }) => ({ name, id, version })),
     };
   }
@@ -111,13 +111,13 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
       const prior = repo.find(id, requestId);
       if (prior) return tasks.detail(prior);
       const target = { ...source, projectId: task.projectId, workflowId: task.workflowId };
-      const commit = await baseline(target);
       selectedMessages(conversations, source);
       const { attachmentIds } = await prepareAssistantMessage(conversations, deps, {
         id,
         workspaceFiles,
         attachmentIds: task.attachmentIds,
       });
+      const { ref, commit } = await baseline(target);
       return tasks.create(
         { ...task, attachmentIds },
         (taskId) => {
@@ -127,8 +127,8 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
         () => {
           const existing = repo.find(id, requestId);
           if (existing) return { existing };
-          const { revision, bound } = inspect(target, commit);
-          if (revision !== source.revision) throw changed();
+          const { revision, bound } = inspect(target, { ref, commit });
+          if (revision !== source.revision) throw changed({ ref, commit });
           const selected = skills.forTransfer(source.skills, task.projectId);
           return { baseCommit: commit, skills: mergeSkills(bound, selected) };
         },

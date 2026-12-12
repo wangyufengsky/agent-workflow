@@ -9,7 +9,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { z } from 'zod';
-import { callOperation } from '../../api/client.ts';
+import { ApiError, callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_SETTINGS_COPY } from '../../copy/assistant.ts';
@@ -165,6 +165,17 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
   if (state.isError) return <ErrorState error={state.error} onRetry={() => void state.refetch()} />;
   if (state.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   const { shared, servers, languages, canEnable, directory } = state.data;
+  const details = change.error instanceof ApiError ? change.error.details : undefined;
+  const failedServer = typeof details?.name === 'string' ? details.name : change.variables?.name;
+  const listFailed = details?.reason === 'list';
+  const message = listFailed
+    ? C.listFailed
+    : details?.reason === 'conflict' &&
+        typeof details.other === 'string' &&
+        typeof details.tool === 'string' &&
+        failedServer
+      ? C.conflict(failedServer, details.other, details.tool)
+      : undefined;
   return (
     <div className={panel.scroll}>
       <div className={s.content}>
@@ -184,8 +195,8 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
         ) : (
           <span className="hint">{C.noMcp}</span>
         )}
-        {change.isError && <ErrorState error={change.error} />}
         {servers.map((server) => {
+          const failed = change.isError && change.variables.id === c.id && failedServer === server.name;
           const connected = server.status === ExternalMcpStatus.Connected;
           const action = (action: z.infer<typeof workspaceMcpInputSchema>['action']) => (
             <Button
@@ -193,11 +204,11 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
               disabled={change.isPending}
               onClick={() => change.mutate({ id: c.id, name: server.name, action })}
             >
-              {C[action]}
+              {failed && action === 'inspect' ? C.recheck : C[action]}
             </Button>
           );
           return (
-            <section className={s.block} key={server.name}>
+            <section className={s.block} key={server.name} aria-label={server.name}>
               <div className={s.row}>
                 <strong>{server.name}</strong>
                 <span>{C[server.source]}</span>
@@ -207,13 +218,14 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
                 {server.enabled ? C.active : C.inaccessible}
               </span>
               {server.error && <span role="alert">{server.error}</span>}
+              {failed && <ErrorState error={change.error} message={message} />}
               <div className={s.row}>
                 {action(connected ? 'disconnect' : 'connect')}
                 {action('reconnect')}
                 {connected && action('inspect')}
               </div>
-              {server.tools?.length === 0 && <span>{C.noTools}</span>}
-              {server.tools?.map((name) => (
+              {!(failed && listFailed) && server.tools?.length === 0 && <span>{C.noTools}</span>}
+              {(failed && listFailed ? server.allowed : server.tools)?.map((name) => (
                 <span key={name}>
                   {name} · {server.allowed?.includes(name) ? C.active : C.inaccessible}
                 </span>

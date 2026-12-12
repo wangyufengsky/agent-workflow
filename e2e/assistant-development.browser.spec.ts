@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject } from './helpers.ts';
+import { createProject, patchSettings } from './helpers.ts';
 
 test('从项目建独立工作区，切换和编辑角色，保留本地文件并显式释放', async ({ page, request }) => {
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   const original = join(project.repoPath, '本地草稿.txt');
   await writeFile(original, '保留我的草稿');
@@ -53,13 +54,39 @@ test('从项目建独立工作区，切换和编辑角色，保留本地文件�
     await expect(button('工作区巡检')).toBeVisible();
     const dirty = join(workspace.directory, '需要保留.txt');
     await writeFile(dirty, '不要覆盖');
+    await writeFile(join(project.repoPath, '.git', 'info', 'exclude'), 'dist/\n');
+    await mkdir(join(workspace.directory, 'dist'));
+    await writeFile(join(workspace.directory, 'dist', 'app.js'), 'bundle');
+    const local = join(workspace.directory, 'dist', '.env');
+    await writeFile(local, 'private');
     await button('更改工作区').click();
     await button('释放工作区').click();
     await expect(button('确认释放')).toBeDisabled();
     await expect(dialog).toContainText('需要保留.txt');
+    await expect(dialog.getByRole('link', { name: '查看变更' })).toBeVisible();
+    await expect(dialog.getByText('dist/.env', { exact: true })).toBeVisible();
+    await button('保留工作区').click();
+    expect(await readFile(local, 'utf8')).toBe('private');
     await rename(dirty, join(project.repoPath, '需要保留.txt'));
+    await button('释放工作区').click();
     await button('刷新').click();
+    await expect(dialog).toContainText('请先把上方本地文件移到工作区外');
+    await expect(button('确认释放')).toBeDisabled();
+    await rename(local, join(project.repoPath, '.env'));
+    await button('刷新').click();
+    await expect(button('确认释放')).toBeEnabled();
+    await expect(dialog.getByText('dist/', { exact: true })).toBeVisible();
+    await expect(dialog).toContainText('将一并移除以下目录中的依赖和构建产物');
+    await button('确认释放').scrollIntoViewIfNeeded();
+    await dialog
+      .locator('section')
+      .filter({ has: page.getByRole('button', { name: '确认释放', exact: true }) })
+      .screenshot({
+        path: test.info().outputPath('workspace-release-light.png'),
+        animations: 'disabled',
+      });
     await button('确认释放').click();
+    expect(await readFile(join(project.repoPath, '.env'), 'utf8')).toBe('private');
     await expect(dialog.getByText('已有独立工作区')).toHaveCount(0);
     await button('取消').click();
     await expect(page.getByText(/工作区已释放/).first()).toBeVisible();

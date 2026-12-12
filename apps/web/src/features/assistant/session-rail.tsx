@@ -171,7 +171,12 @@ function Sessions({ onVisit, search }: { onVisit: () => void; search: Ref<HTMLIn
         <button
           type="button"
           className={styles.select}
-          title={[titleOf(c), c.workspace?.branch, c.workspace?.directory, c.usage.latest?.model]
+          title={[
+            titleOf(c),
+            c.workspace?.branch && D.original(c.workspace.branch),
+            c.workspace?.directory,
+            c.usage.latest?.model,
+          ]
             .filter(Boolean)
             .join('\n')}
           aria-current={c.id === active ? 'page' : undefined}

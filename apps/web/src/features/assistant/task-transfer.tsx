@@ -32,13 +32,11 @@ type Props = { conversation: AssistantConversationDTO };
 function Materials({
   conversation: c,
   projects,
-  initial,
   entries,
   older,
 }: {
   conversation: AssistantConversationDTO;
   projects: ProjectDTO[];
-  initial: string;
   entries: TranscriptEntry[];
   older: React.ReactNode;
 }) {
@@ -127,7 +125,6 @@ function Materials({
             author: e.kind === Kind.UserMessage ? C.you : C.ai,
           })),
           older,
-          initial,
         }}
       />
     </div>
@@ -145,7 +142,6 @@ function TransferSheet({ conversation: c }: Props) {
     <Materials
       conversation={c}
       projects={projects.data}
-      initial={c.workspace?.branch ?? projects.data.find((p) => p.id === c.projectId)?.defaultBranch ?? ''}
       entries={entries}
       older={
         pages.hasNextPage && (

@@ -19,6 +19,7 @@ import { createDevelopmentAgents } from './assistant.agents.ts';
 import { createDevelopmentRepo, type WorkspaceRecord } from './assistant.development.repo.ts';
 import { projectConfigSources } from './assistant.project-config.ts';
 import type { Conversation } from './assistant.repo.ts';
+import { workspaceOutputs } from './assistant.workspace-outputs.ts';
 import { createWorkspaceWrites } from './assistant.writes.ts';
 
 function identity(dir: string) {
@@ -34,6 +35,17 @@ const occupied = (id: string) =>
   new AppError(ErrorCode.AssistantWorkspaceBusy, 'Workspace is active or has local changes', { id });
 const check = async (cwd: string) => readStatus(cwd, { readOnly: true, includeUntracked: 'all' });
 
+/** 工作区记录里的分支与基准用于追溯创建起点。转任务默认值取本次 Git 状态，分离时直接使用提交。 */
+export async function readTransferBaseline(directory: string, defaultBranch: string | null, selected?: string) {
+  const { branch, commit, files } = await check(directory);
+  const changes = files.map((f) => f.path);
+  if (selected !== undefined) return { ref: selected, commit: await resolveCommit(directory, selected), changes };
+  if (defaultBranch !== null)
+    return { ref: defaultBranch, commit: await resolveCommit(directory, `refs/heads/${defaultBranch}`), changes };
+  if (commit === null) throw new AppError(ErrorCode.GitBaseBranchNotFound, 'Workspace has no commit', { branch });
+  return { ref: branch ?? commit, commit, changes };
+}
+
 export function createDevelopment(
   deps: {
     db: DbExecutor;
@@ -45,12 +57,13 @@ export function createDevelopment(
   },
   busy: (id: string) => boolean,
   publish: (id: string) => void,
-  terminals: (id: string) => number,
+  terminalOwners: (id: string) => string[],
+  publishOwners: (owners: Conversation[]) => void,
 ) {
   const { db, clock, locks, projects, settings, dataDir } = deps;
   const repo = createDevelopmentRepo(db);
   const writes = createWorkspaceWrites(publish);
-  const agents = createDevelopmentAgents(repo, db, projects.getRecord, busy, publish);
+  const agents = createDevelopmentAgents(repo, db, projects.getRecord, busy, publishOwners);
   const pending = new Set<string>();
   const releasing = new Set<string>();
   const trusted = (projectId: string) => repo.trusted(projectId, projects.getRecord(projectId).repoPath);
@@ -199,16 +212,21 @@ export function createDevelopment(
         }
         const workspace = describe(row, directory, isTrusted);
         const conversations = (owners.get(row.id) ?? []).map(({ id, title }) => ({ id, title, busy: busy(id) }));
-        const state = { ...workspace, locked: Boolean(tree?.locked), terminals: terminals(row.id), conversations };
-        if (workspace.status !== Status.Ready) return { ...state, ignored: [], changes: [], commits: 0 };
+        const terminals = terminalOwners(row.id);
+        const state = {
+          ...workspace,
+          locked: Boolean(tree?.locked),
+          terminals: terminals.length,
+          terminalOwners: terminals,
+          conversations,
+        };
+        if (workspace.status !== Status.Ready) return { ...state, ignored: [], outputs: [], changes: [], commits: 0 };
         const status = await check(row.directory);
-        const ignored = await runGit(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], {
-          cwd: row.directory,
-        });
+        const outputs = await workspaceOutputs(row.directory);
         const commits = await runGit(['rev-list', '--count', `${row.baseSha}..HEAD`], { cwd: row.directory });
         return {
           ...state,
-          ignored: ignored.stdout.split('\0').filter(Boolean),
+          ...outputs,
           branch: status.branch,
           changes: status.files.map((f) => f.path),
           commits: Number(commits.stdout.trim()),
@@ -226,21 +244,26 @@ export function createDevelopment(
       items,
     };
   }
-  async function release(id: string) {
+  async function release(id: string, outputsRevision?: string) {
     const row = get(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
     await locks.run(row.repoPath, async () => {
       active(id, row.projectId);
-      if (terminals(id) || associated(id).some((c) => c.busy)) throw occupied(id);
+      if (terminalOwners(id).length || associated(id).some((c) => c.busy)) throw occupied(id);
       releasing.add(id);
       try {
         const tree = (await listWorktrees(row.repoPath)).find((t) => relative(t.path, row.directory) === '');
         if (!tree || tree.prunable || tree.locked || !tree.branch) throw unavailable(id);
-        const { stdout } = await runGit(
-          ['status', '--porcelain=v1', '--ignored=matching', '-z', '--untracked-files=all'],
-          { cwd: row.directory },
-        );
-        if (stdout !== '' || terminals(id) || associated(id).some((c) => c.busy)) throw occupied(id);
+        const status = await check(row.directory);
+        if (!status.clean) throw occupied(id);
+        const outputs = await workspaceOutputs(row.directory);
+        if (
+          outputs.ignored.length ||
+          outputs.outputsRevision !== outputsRevision ||
+          terminalOwners(id).length ||
+          associated(id).some((c) => c.busy)
+        )
+          throw occupied(id);
         if (identity(row.directory) !== row.identity) throw unavailable(id);
         await runGit(['worktree', 'remove', row.directory], { cwd: row.repoPath });
         repo.record(id, { releasedAt: clock.now() });
@@ -250,7 +273,7 @@ export function createDevelopment(
       }
     });
   }
-  async function activity(projectId: string | undefined, terminalOwners: (id: string) => string[]) {
+  async function activity(projectId: string | undefined) {
     const paths = new Map(projects.list().map((p) => [p.id, p.repoPath]));
     const statuses = new Map<string, ReturnType<typeof check>>();
     return Promise.all(

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -362,4 +362,132 @@ it('删除项目不丢失开发会话历史，不能将它重新派到同路径�
   expect((await app.call(sendAssistantMessageOp, message(id))).status).toBe(409);
   expect((await app.call(deleteConversationOp, { id })).status).toBe(204);
   expect(await readFile(file, 'utf8')).toBe('保留');
+});
+
+it('列出可移除的构建和依赖目录，释放时重新检查嵌套私有文件，保留相邻工作树与分支', async () => {
+  const { project, repo } = await addProject(app, { files: { '.gitignore': 'dist/\ntarget/\nnode_modules/\n.env\n' } });
+  const projectId = project.id;
+  const open = async () => {
+    const { workspace } = (await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Isolated })).body;
+    if (!workspace) throw new Error('Missing workspace');
+    return workspace;
+  };
+  const first = await open();
+  const other = await open();
+  const { directory, id } = first;
+  const list = async () =>
+    (await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items.find((w) => w.id === id);
+  const release = (outputsRevision?: string) => app.call(releaseDevelopmentWorkspaceOp, { id, outputsRevision });
+  await writeFile(join(repo.path, '.env'), 'original');
+  await writeFile(join(other.directory, '.env'), 'neighbor');
+  for (const dir of [
+    'dist/sub',
+    'node_modules/lib',
+    'node_modules/.pnpm/lib@1.0.0/node_modules/lib/bin',
+    'node_modules/.bin',
+    'node_modules/@demo',
+    '.private/dist',
+    'local/dist',
+    'backend/target/classes',
+  ]) {
+    await mkdir(join(directory, dir), { recursive: true });
+  }
+  await writeFile(join(directory, 'dist/sub/main.js'), 'bundle');
+  await writeFile(join(directory, 'node_modules/lib/index.js'), 'module');
+  await writeFile(join(directory, 'backend/target/classes/App.class'), 'compiled');
+  const lib = join(directory, 'node_modules', '.pnpm', 'lib@1.0.0', 'node_modules', 'lib');
+  await writeFile(join(lib, 'bin', 'compile'), '#!/bin/sh', { mode: 0o755 });
+  await writeFile(join(lib, 'addon.node'), Buffer.from([0, 1, 2]));
+  await writeFile(join(lib, 'package.json'), '{"name":"lib","version":"1.0.0"}');
+  await writeFile(join(directory, 'node_modules', '.bin', 'compile'), '#!/bin/sh', { mode: 0o755 });
+  await symlink(lib, join(directory, 'node_modules', '@demo', 'lib'), 'junction');
+  const summary = await list();
+  expect(summary).toMatchObject({ outputs: ['backend/target/', 'dist/', 'node_modules/'], ignored: [], changes: [] });
+  const blocked = async () => {
+    const result = await release(summary?.outputsRevision);
+    expect(result.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+    expect((await listWorktrees(repo.path)).map((w) => w.path)).toContain(directory);
+  };
+  const local = [
+    '.env',
+    '.private/dist/app.js',
+    'dist/sub/.env',
+    'dist/sub/data.db',
+    'local/dist/private.js',
+    'node_modules/.bin/backup.db',
+    'node_modules/.pnpm/lib@1.0.0/node_modules/lib/.env.local',
+    'node_modules/lib/本地记录.txt',
+  ];
+  for (const file of local) await writeFile(join(directory, file), file);
+  await blocked();
+  expect((await list())?.ignored).toEqual(local);
+  for (const file of local) {
+    expect(await readFile(join(directory, file), 'utf8')).toBe(file);
+    await rename(join(directory, file), join(repo.path, file.replaceAll('/', '-') + '-saved'));
+  }
+  await writeFile(join(directory, 'dist/sub/extra.js'), 'new output');
+  await blocked();
+  expect((await release((await list())?.outputsRevision)).status).toBe(204);
+  expect(existsSync(directory)).toBe(false);
+  expect((await listWorktrees(repo.path)).map((w) => w.path)).toEqual([repo.path, other.directory]);
+  expect(await repo.git('rev-parse', String(first.branch))).toBe(first.baseSha);
+  expect(await readFile(join(repo.path, '.env'), 'utf8')).toBe('original');
+  expect(await readFile(join(other.directory, '.env'), 'utf8')).toBe('neighbor');
+});
+
+it('被忽略目录中的另一个仓库不能随构建产物清理', async () => {
+  const { project } = await addProject(app, { files: { '.gitignore': 'dist/\n' } });
+  const projectId = project.id;
+  const {
+    body: { workspace },
+  } = await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Isolated });
+  if (!workspace) throw new Error('Missing workspace');
+  const nested = join(workspace.directory, 'dist', 'embedded');
+  await mkdir(nested, { recursive: true });
+  await runGit(['init', '-q', '-b', 'main'], { cwd: nested });
+  await writeFile(join(nested, 'index.js'), 'local');
+  const item = (await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items[0];
+  expect(item?.ignored.some((path) => path.startsWith('dist/embedded/'))).toBe(true);
+  expect(
+    (await app.call(releaseDevelopmentWorkspaceOp, { id: workspace.id, outputsRevision: item?.outputsRevision })).body,
+  ).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+  expect(await readFile(join(nested, 'index.js'), 'utf8')).toBe('local');
+});
+
+it('产物扩展名不能掩盖带连字符或下划线的私人文件，移走后常见依赖可释放', async () => {
+  const { project, repo } = await addProject(app, { files: { '.gitignore': 'dist/\ntarget/\nnode_modules/\n' } });
+  const projectId = project.id;
+  const {
+    body: { workspace },
+  } = await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Isolated });
+  if (!workspace) throw new Error('Missing workspace');
+  const { directory, id } = workspace;
+  for (const path of ['dist/user', 'target', 'node_modules/local-pkg', 'node_modules/token-types']) {
+    await mkdir(join(directory, path), { recursive: true });
+  }
+  for (const path of [
+    'dist/tokenizer.js',
+    'target/demo-app.jar',
+    'node_modules/local-pkg/index.js',
+    'node_modules/token-types/index.js',
+  ]) {
+    await writeFile(join(directory, path), 'build');
+  }
+  const local = ['dist/private-notes.js', 'dist/user/credentials-local.js', 'target/secret_backup.jar'];
+  for (const path of local) await writeFile(join(directory, path), path);
+  const list = async () => (await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items[0];
+  const before = await list();
+  const release = (outputsRevision?: string) => app.call(releaseDevelopmentWorkspaceOp, { id, outputsRevision });
+  expect((await release(before?.outputsRevision)).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceBusy },
+  });
+  expect(before?.ignored).toEqual(local);
+  for (const path of local) {
+    expect(await readFile(join(directory, path), 'utf8')).toBe(path);
+    await rename(join(directory, path), join(repo.path, path.replaceAll('/', '-')));
+  }
+  const after = await list();
+  expect(after).toMatchObject({ ignored: [], outputs: ['dist/', 'node_modules/', 'target/'] });
+  expect((await release(after?.outputsRevision)).status).toBe(204);
+  expect(existsSync(directory)).toBe(false);
 });

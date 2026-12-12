@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -46,6 +46,7 @@ import { waitForEvent } from '../../../test/helpers/events.ts';
 import type { TestRepo } from '../../../test/helpers/git.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
+import { runGit } from '../git/index.ts';
 
 let t: TestApp;
 let repo: TestRepo;
@@ -465,4 +466,82 @@ it('释放独立目录后仍可把原消息中的文件快照交给任务', asyn
   });
   expect(transferred.status, transferred.raw.body).toBe(201);
   expect(transferred.body.attachments.map((item) => item.id)).toEqual([attachment.id]);
+});
+
+it('从开发对话切换分支后转任务使用当前工作区的提交', async () => {
+  const { projectId, workflowId } = input;
+  const {
+    body: { id },
+  } = await t.call(openDevelopmentConversationOp, { projectId, kind: DevelopmentWorkspaceKind.Direct });
+  await repo.git('checkout', '-b', 'feature-demo');
+  await writeFile(join(repo.path, 'demo.txt'), 'feature only');
+  await repo.git('add', 'demo.txt');
+  await repo.git('commit', '-m', 'new work');
+  const head = (await repo.git('rev-parse', 'HEAD')).trim();
+  // 与表单一致，默认选择留给工作区现场解析；用户指定 ref 才传这个字段。
+  const preview = await t.call(transferTargetOp, { id, projectId, workflowId });
+  expect(preview.status).toBe(200);
+  await t.call(sendAssistantMessageOp, { id, text: 'transfer demo', context: HOME });
+  await t.fake.settled();
+  const seq = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq;
+  if (!seq) throw new Error('Missing message');
+  const created = await t.call(transferTaskOp, {
+    source: { id, seq, revision: preview.body.revision, skills: [], workspaceFiles: [], requestId: 'demo' },
+    task: input,
+  });
+  expect(created.status, created.raw.body).toBe(201);
+  await runToReview(created.body);
+  const task = (await t.call(getTaskOp, { id: created.body.id })).body;
+  expect({
+    ref: preview.body.ref,
+    commit: preview.body.commit,
+    changes: preview.body.changes,
+    actualTaskBase: task.git.baseCommit,
+  }).toEqual({ ref: 'feature-demo', commit: head, changes: [], actualTaskBase: head });
+  if (!task.git.worktreePath) throw new Error('Missing task worktree');
+  expect(await readFile(join(task.git.worktreePath, 'demo.txt'), 'utf8')).toBe('feature only');
+});
+
+it('独立工作区默认跟随 HEAD，分离时显示提交，切分支或分支移动须重核，手选旧基准保留', async () => {
+  const { projectId, workflowId } = input;
+  const {
+    body: { id, workspace },
+  } = await t.call(openDevelopmentConversationOp, { projectId, kind: DevelopmentWorkspaceKind.Isolated });
+  if (!workspace) throw new Error('Missing workspace');
+  await t.call(sendAssistantMessageOp, { id, text: '分析分支', context: HOME });
+  await t.fake.settled();
+  const seq = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq;
+  if (!seq) throw new Error('Missing message');
+  const target = { id, projectId, workflowId };
+  const git = async (...args: string[]) =>
+    (
+      await runGit(['-c', 'user.name=aw-test', '-c', 'user.email=aw@example.com', ...args], {
+        cwd: workspace.directory,
+      })
+    ).stdout;
+  const preview = async (ref?: string) => (await t.call(transferTargetOp, { ...target, ref })).body;
+  const create = (revision: string, ref?: string) =>
+    t.call(transferTaskOp, {
+      source: { id, seq, revision, ref, requestId: revision, skills: [], workspaceFiles: [] },
+      task: input,
+    });
+  const initial = await preview();
+  await git('checkout', '-b', 'v2-demo');
+  expect((await create(initial.revision)).body).toMatchObject({ error: { code: ErrorCode.AssistantTransferChanged } });
+  const before = await preview('v2-demo');
+  await git('commit', '--allow-empty', '-m', 'new');
+  const head = await git('rev-parse', 'HEAD');
+  expect((await create(before.revision, 'v2-demo')).body).toMatchObject({
+    error: { code: ErrorCode.AssistantTransferChanged, details: { ref: 'v2-demo', commit: head } },
+  });
+  const current = await preview();
+  expect(current).toMatchObject({ ref: 'v2-demo', commit: head });
+  await git('checkout', '--detach');
+  const detached = await preview();
+  expect(detached).toMatchObject({ ref: head, commit: head });
+  expect((await create(detached.revision)).body.git.baseCommit).toBe(head);
+  const older = await preview('main');
+  expect(older).toMatchObject({ ref: 'main', commit: initial.commit });
+  expect((await create(older.revision, 'main')).body.git.baseCommit).toBe(initial.commit);
+  expect((await t.call(listTasksOp, {})).body.items).toHaveLength(2);
 });
