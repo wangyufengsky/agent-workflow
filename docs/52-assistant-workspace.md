@@ -1,6 +1,6 @@
 # 52 · 助手工作区 A 版详细设计
 
-2026-12-13 定稿 · Agent Workflow · 设计基线 `aef9cb1d` · 待实现
+2026-12-13 定稿 · Agent Workflow · 设计基线 `aef9cb1d` · [实施与复验记录](review/assistant-v2-2026-12-13/README.md#第一批复验记录)
 
 [交互原型](design/assistant-prototype/workspace.html) ｜ [评审原始证据](review/assistant-v2-2026-12-13/README.md) ｜ [53 · Goal 执行手册](53-assistant-workspace-goal.md) ｜ [50 · 已有工作台能力](50-agent-workbench-v2.md)
 

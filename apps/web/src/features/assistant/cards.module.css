@@ -328,3 +328,18 @@ details[open] > .actionHead .actionChevron {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.question {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2);
+  background: var(--wait-fill);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.question:hover {
+  box-shadow: inset 0 0 0 1px var(--wait-line);
+}

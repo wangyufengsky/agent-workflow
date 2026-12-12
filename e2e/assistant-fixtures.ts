@@ -1,9 +1,9 @@
 import { test as base, expect, type Response } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 
-/** 只回收当前页面通过创建接口获得的聊天，不影响共享后端里其他用例的历史。 */
-export const test = base.extend<{ ownedAssistantConversations: undefined }>({
-  ownedAssistantConversations: [
+/** 自动登记本页创建的聊天。通过 request 或工具创建的对话由用例按实际返回的 ID 登记。 */
+export const test = base.extend<{ ownConversation: (id: string) => void }>({
+  ownConversation: [
     async ({ page, request }, use) => {
       const owned = new Set<string>();
       const captured: Promise<void>[] = [];
@@ -24,11 +24,14 @@ export const test = base.extend<{ ownedAssistantConversations: undefined }>({
       };
       page.on('response', capture);
       try {
-        await use(undefined);
+        await use((id) => {
+          owned.add(id);
+        });
       } finally {
         page.off('response', capture);
         await Promise.all(captured);
-        for (const id of owned) {
+        // 后创建的子会话先关闭，保留原父子关系直至子会话回收。
+        for (const id of [...owned].reverse()) {
           const response = await request.get(`${API_BASE}/assistant/conversations/${id}`, { headers: AUTH });
           if (response.status() === 404) continue;
           expect(response.ok()).toBe(true);

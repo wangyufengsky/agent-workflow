@@ -15,6 +15,13 @@ import { knowledgeConversationQuery, knowledgePagesQuery } from '../knowledge/kn
 import { taskQuery, tasksQuery } from '../tasks/tasks.queries.ts';
 import styles from './ppt.module.css';
 
+/** Characters of the text the user typed in or chose; tasks and conversations are counted by the backend. */
+export const typedChars = (materials: readonly DeckMaterialInput[]) =>
+  materials.reduce(
+    (sum, m) => sum + (m.kind === DeckMaterialKind.Text || m.kind === DeckMaterialKind.File ? m.content.length : 0),
+    0,
+  );
+
 /** Tasks with a result to make a PPT of (23 §2.3). */
 const WITH_RESULT: readonly string[] = [TaskDisplayGroup.Review, TaskDisplayGroup.Completed];
 /** Files read as text in the renderer; the backend takes no uploads (D95 ④). */
@@ -190,7 +197,6 @@ function WebAdder({ onAdd, onCancel }: { onAdd(material: DeckMaterialInput): voi
 export function MaterialsPicker({
   projects,
   projectId,
-  projectLocked,
   materials,
   onProject,
   onChange,
@@ -199,13 +205,20 @@ export function MaterialsPicker({
 }: {
   projects: readonly ProjectDTO[];
   projectId: string | null;
-  projectLocked: boolean;
   materials: readonly DeckMaterialInput[];
   onProject(projectId: string | null): void;
   onChange(materials: DeckMaterialInput[]): void;
   linkedTitle: string | undefined;
   comparison: boolean;
 }) {
+  const projectLocked = materials.some(
+    (m) =>
+      m.kind === DeckMaterialKind.Task ||
+      m.kind === DeckMaterialKind.Artifact ||
+      m.kind === DeckMaterialKind.Knowledge ||
+      m.kind === DeckMaterialKind.Design ||
+      m.kind === DeckMaterialKind.GitReview,
+  );
   const [adding, setAdding] = useState<Adding>(null);
   const add = (material: DeckMaterialInput) => {
     onChange([...materials, material]);

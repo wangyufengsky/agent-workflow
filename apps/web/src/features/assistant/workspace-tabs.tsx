@@ -17,6 +17,10 @@ import s from './workspace-tabs.module.css';
 
 export const tabIcon = {
   collaboration: 'users',
+  task: 'list',
+  knowledge: 'book',
+  deck: 'slides',
+  delegation: 'team',
   tasks: 'list',
   inbox: 'inbox',
   start: 'plus',
@@ -39,6 +43,7 @@ export function tabLabel(tab: WorkspaceTab, names: ReadonlyMap<string, string>) 
   if (tab.kind === 'terminal' && tab.id) return names.get(tab.id) ?? D.terminal;
   if (tab.kind === 'browser' && tab.id) return names.get(tab.id) ?? D.browser;
   if ('taskId' in tab && names.has(tab.taskId)) return tabLabels[tab.kind] + ' · ' + names.get(tab.taskId);
+  if ('title' in tab) return names.get(tabKey(tab)) ?? tab.title ?? tabLabels[tab.kind];
   return tabLabels[tab.kind];
 }
 export function WorkspaceTabs({

@@ -19,11 +19,13 @@ import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { ATTEMPT_KIND_LABEL, permissionLabel } from '../../copy/attempts.ts';
+import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
 import { INBOX_COPY as C, TASK_COPY } from '../../copy/tasks.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
 import { SourceEntry } from '../assistant/source-entry.tsx';
+import { openWorkspaceTab } from '../assistant/workspace-state.ts';
 import { attemptQuery } from '../attempts/attempt.queries.ts';
 import { RequirementsSection } from '../requirements/requirements-section.tsx';
 import { schedulesQuery } from '../schedules/schedules.queries.ts';
@@ -293,10 +295,12 @@ function useSource(item: InboxItemDTO, showTask: boolean): string | undefined {
 export function InboxCard({
   item,
   showTask = true,
+  conversationId,
   onHandoff,
 }: {
   item: InboxItemDTO;
   showTask?: boolean;
+  conversationId?: string;
   onHandoff?: () => void;
 }) {
   const resolve = useResolveInbox();
@@ -311,6 +315,22 @@ export function InboxCard({
       <header className={styles.head}>
         <span className={`chip ${styles.kind}`}>{C.kind[item.kind]}</span>
         {label !== undefined && <span className="ellipsis">{label}</span>}
+        {conversationId && item.taskId && (
+          <Button
+            size="sm"
+            onClick={() => {
+              if (item.taskId)
+                openWorkspaceTab(conversationId, {
+                  kind: 'task',
+                  id: item.taskId,
+                  title: item.title,
+                  inboxId: item.id,
+                });
+            }}
+          >
+            {COLLABORATION_COPY.viewTask}
+          </Button>
+        )}
       </header>
       {item.kind === InboxKind.Question && <QuestionCard item={item} onHandoff={onHandoff} {...props} />}
       {item.kind === InboxKind.Permission && <PermissionCard item={item} {...props} />}

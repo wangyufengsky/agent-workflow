@@ -2,7 +2,7 @@ import {
   countInboxOp,
   dismissInboxOp,
   type InboxItemDTO,
-  type InboxStatus,
+  type ListInboxQuery,
   listInboxOp,
   resolveInboxOp,
 } from '@aw/shared';
@@ -18,7 +18,7 @@ import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
 
 /** `blocking`: only the items holding something up (true) or only the deliveries (false), filtered by the server. */
-export type InboxFilter = { status?: InboxStatus; taskId?: string; blocking?: boolean };
+export type InboxFilter = Pick<ListInboxQuery, 'status' | 'taskId' | 'attemptId' | 'blocking'>;
 
 export const inboxQuery = (filter: InboxFilter) =>
   queryOptions({

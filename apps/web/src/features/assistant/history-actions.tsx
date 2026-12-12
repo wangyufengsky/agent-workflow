@@ -237,7 +237,9 @@ export function MessageActions({
           {S.collaborate}
         </button>
       )}
-      {start && <StartCollaboration conversation={c} projectId={c.projectId} close={() => show(false)} />}
+      {start && (
+        <StartCollaboration seq={seq} text={text} conversation={c} projectId={c.projectId} close={() => show(false)} />
+      )}
       <button type="button" className={styles.action} disabled={c.busy} onClick={() => setAction('fork')}>
         {C.fork}
       </button>

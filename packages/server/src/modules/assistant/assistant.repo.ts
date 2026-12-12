@@ -8,6 +8,7 @@ import {
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
+import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
 import {
   assistantConfirmationsTable,
   assistantContinuationsTable,
@@ -116,6 +117,16 @@ export function createAssistantRepo(db: DbExecutor) {
     },
     findConversation(id: string): Conversation | undefined {
       return db.select().from(conversations).where(eq(conversations.id, id)).get();
+    },
+    delegationReference(id: string, delegationId: string) {
+      const job = db
+        .select({ id: jobs.id, childId: jobs.childId, goal: jobs.goal, outcome: jobs.outcome })
+        .from(jobs)
+        .where(and(eq(jobs.id, delegationId), eq(jobs.parentId, id)))
+        .get();
+      if (!job)
+        throw new AppError(ErrorCode.AssistantDelegationMissing, 'Delegation does not belong to this conversation');
+      return job;
     },
     findBySession(sessionId: string): Conversation | undefined {
       return db.select().from(conversations).where(eq(conversations.opencodeSessionId, sessionId)).get();

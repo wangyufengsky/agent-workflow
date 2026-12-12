@@ -9,5 +9,5 @@ export const transferTargetQuery = (input: TransferTargetInput) =>
   queryOptions({
     queryKey: ['assistant-transfer-target', input],
     queryFn: () => callOperation(transferTargetOp, input),
-    enabled: Boolean(input.id && input.projectId && input.workflowId),
+    enabled: Boolean(input.projectId && input.workflowId),
   });

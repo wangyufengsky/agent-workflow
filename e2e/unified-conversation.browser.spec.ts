@@ -187,8 +187,15 @@ test('输入法选词不提交，Shift 换行，Enter 提交，检查 Skill、�
   await messages(page).getByRole('button', { name: '发起协作' }).click();
   const dialog = page.getByRole('dialog', { name: '发起协作' });
   await expect(dialog.getByRole('button', { name: '开发任务' })).toBeVisible();
-  await expect(dialog.getByRole('link', { name: '知识问答' })).toBeVisible();
-  await expect(dialog.getByRole('link', { name: '制作 PPT' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '知识问答' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '制作 PPT' })).toBeVisible();
+  await dialog.getByRole('button', { name: '知识问答' }).click();
+  const knowledge = page.getByRole('dialog', { name: '知识问答' });
+  await expect(knowledge.getByRole('textbox', { name: '向项目提问' })).toHaveValue('已核对附件');
+  await knowledge.getByRole('button', { name: '取消' }).click();
+  await expect(
+    page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '协作', exact: true }),
+  ).toBeVisible();
 });
 
 test('项目草稿权限与普通对话隔离，切换设置并返回后仍显示原本选择', async ({ page, request }) => {

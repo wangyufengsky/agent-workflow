@@ -15,6 +15,7 @@ import {
   updateConfirmation,
   updateConversation,
 } from '../features/assistant/assistant.queries.ts';
+import { refreshCollaborations } from '../features/assistant/collaboration.queries.ts';
 import { transfersQuery } from '../features/assistant/task-transfer.queries.ts';
 import {
   appendTranscript,
@@ -77,6 +78,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.AttemptTranscript:
       return appendTranscript(qc, attemptTranscript(event.data.attemptId), event.data.entries);
     case ServerEventType.TaskUpdated:
+      void refreshCollaborations(qc, 'task', event.data.id);
       void qc.invalidateQueries({ queryKey: transfersQuery.queryKey });
       await updateTask(qc, event.data);
       // The project page's AGENTS.md shows its task in progress, and the file once that task is merged (40 §7).
@@ -84,20 +86,29 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       // Quality is counted over the tasks that ended.
       return refreshInsights(qc);
     case ServerEventType.TaskDeleted:
+      void refreshCollaborations(qc, 'task', event.data.taskId);
       void qc.invalidateQueries({ queryKey: transfersQuery.queryKey });
       // Lists include schedules, whose runs may name it; its usage left the counts.
       await removeTask(qc, event.data.taskId);
       return refreshInsights(qc);
     case ServerEventType.NodeUpdated:
+      void refreshCollaborations(qc, 'task', event.data.taskId);
       return updateNode(qc, event.data.taskId, event.data.node);
     case ServerEventType.PlanUpdated:
     case ServerEventType.DeliveryUpdated:
+      void refreshCollaborations(qc, 'task', event.data.taskId);
       return qc.invalidateQueries({ queryKey: queryKeys.task(event.data.taskId), exact: true });
     case ServerEventType.InboxUpdated:
+      if (event.data.item.taskId !== null) {
+        void refreshCollaborations(qc, 'task', event.data.item.taskId);
+        void refreshServerQueries(qc, queryKeys.task(event.data.item.taskId));
+      } else if (event.data.item.attemptId !== null)
+        void refreshCollaborations(qc, 'attempt', event.data.item.attemptId);
       await updateInbox(qc, event.data.blockingCount);
       // Questions and permission requests are counted as interruptions, a knowledge researcher's too.
       return refreshInsights(qc);
     case ServerEventType.AssistantUpdated:
+      void refreshCollaborations(qc, 'conversation', event.data.id);
       await Promise.all([
         updateConversation(qc, event.data),
         qc.invalidateQueries({ queryKey: ['assistant-edits', event.data.id] }),
@@ -105,6 +116,8 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       return;
     case ServerEventType.AssistantTranscript: {
       appendTranscript(qc, conversationTranscript(event.data.conversationId), event.data.entries);
+      if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.EntityRef))
+        void refreshCollaborations(qc, 'conversation', event.data.conversationId);
       if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.ToolResult)) {
         const id = event.data.conversationId;
         await Promise.all(
@@ -123,8 +136,10 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       return;
     }
     case ServerEventType.KnowledgeUpdated:
+      void refreshCollaborations(qc, 'knowledge_conversation', event.data.conversationId);
       return refreshKnowledge(qc);
     case ServerEventType.DeckUpdated:
+      void refreshCollaborations(qc, 'deck', event.data.deckId);
       return refreshDecks(qc);
     case ServerEventType.DesignUpdated:
       await Promise.all([

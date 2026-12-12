@@ -13,6 +13,8 @@ const plan = '把第二行的减法改为加法。';
 const tool = MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill;
 const skill = 'daily-review';
 const review = '请生成审查报告';
+const delegate = '请把刚才的网页证据交给只读子智能体分析订单接口';
+const delegateTool = `${MCP_ASSISTANT_TOOL_PREFIX}delegate_work`;
 const childResult = '只读核对完成，订单接口返回 503。';
 const conclusion = '父会话已汇总订单失败请求及对应的总价计算。';
 const work = '验证购物车总价修复';
@@ -89,13 +91,23 @@ function localServices(models: string[]) {
     const edited = last?.role === 'tool' && text.includes('Edit applied');
     const tools = input.tools?.map((t) => t.function.name) ?? [];
     const request = JSON.stringify(input.messages);
+    // 只转交用户实际发来的网页证据。取自模型可见的附件清单，不能从应用数据库取 ID。
+    const evidence = /<attachment attachment_id="([^"]+)" name="网页证据-/.exec(request.replaceAll('\\"', '"'))?.[1];
+    const assign = last?.role === 'user' && text.includes(delegate) && tools.includes(delegateTool) && evidence;
     const child =
       text.includes('分析所选订单接口') &&
       text.includes('/api/orders') &&
       text.includes('503') &&
       text.includes('计算订单') &&
       !tools.includes('edit');
-    const collected = text.includes('汇总') && text.includes('Delegation result') && text.includes(childResult);
+    // 子会话可能在用户点汇总前已回送。核对当前父会话实际收到的完整上下文。
+    const collected =
+      last?.role === 'user' &&
+      text.includes('请汇总这些委派') &&
+      input.messages.some((message) => {
+        const content = JSON.stringify(message.content);
+        return message.role === 'user' && content.includes('Delegation result') && content.includes(childResult);
+      });
     const debug = text.includes('请检查网页证据') && text.includes('/api/orders') && text.includes('计算订单');
     const notified =
       last?.role === 'user' &&
@@ -116,7 +128,7 @@ function localServices(models: string[]) {
       text.includes(file) &&
       text.includes(conclusion);
     const fix = execution && text.includes('## Your step: 修复') && last?.role === 'user';
-    const args = reviewStep
+    const stepArgs = reviewStep
       ? { verdict: 'pass', summary: '已检查修复与测试' }
       : diagnose
         ? { summary: '减号导致计算有误' }
@@ -132,7 +144,8 @@ function localServices(models: string[]) {
                   ? { action: 'run', name: skill, path: 'scripts/report.cjs', interpreter: 'node' }
                   : null;
     if (reviewRequest || (last?.role === 'user' && text.includes('第二个对话'))) models.push(input.model);
-    const name = reviewStep
+    const args = assign ? { goal: '分析所选订单接口', expected: '故障原因', attachmentIds: [assign] } : stepArgs;
+    const stepTool = reviewStep
       ? reviewTool
       : diagnose || (execution && edited)
         ? resultTool
@@ -141,6 +154,7 @@ function localServices(models: string[]) {
           : read
             ? 'edit'
             : tool;
+    const name = assign ? delegateTool : stepTool;
     const delta = args
       ? {
           role: 'assistant',
@@ -494,17 +508,21 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await input.fill('请检查网页证据');
     await input.press('ControlOrMeta+Enter');
     await expect(messages).toContainText('已收到页面元素与错误请求', { timeout: 30000 });
-    await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: /^协作/ }).click();
-    await button('委派给 Agent').click();
-    await dialog.getByLabel('工作目标').fill('分析所选订单接口');
-    await dialog.getByLabel('预期输出').fill('故障原因');
-    await expect(dialog.getByLabel('执行角色')).toHaveValue('readonly');
-    await dialog.getByLabel(/网页证据-.*txt/).check();
-    await button('开始委派').click();
-    await expect(dialog).toContainText(childResult, { timeout: 30000 });
-    await button('汇总结果').click();
+    await input.fill(delegate);
+    // 网页证据的回复可以先于本轮结束到达。等输入框恢复可发送后再交给主助手。
+    await expect(button('发送')).toBeEnabled();
+    await input.press('ControlOrMeta+Enter');
+    await toolbar.getByRole('button', { name: '协作 1', exact: true }).click();
+    const collaboration = page.getByRole('complementary', { name: '协作', exact: true });
+    await expect(collaboration.getByRole('button', { name: '委派给 Agent' })).toHaveCount(0);
+    await collaboration.getByRole('button', { name: /分析所选订单接口/ }).click();
+    const child = page.getByRole('complementary', { name: '子智能体', exact: true });
+    await expect(child).toContainText('只读分析');
+    await expect(child).toContainText(childResult, { timeout: 30000 });
+    await page.getByRole('tab', { name: '协作', exact: true }).click();
+    await collaboration.getByRole('button', { name: '汇总结果' }).click();
     await expect(messages).toContainText(conclusion, { timeout: 30000 });
-    await button('转为任务').click();
+    await collaboration.getByRole('button', { name: '转为任务', exact: true }).click();
     await expect(dialog).toContainText('daily-review');
     await expect(dialog).toContainText(/网页证据-.*txt/);
     await expect(dialog).toContainText(file);
@@ -515,6 +533,8 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await expect(requirement).toHaveValue(new RegExp(conclusion));
     await requirement.fill(work + '\n' + (await requirement.inputValue()));
     await dialog.getByRole('button', { name: /^开始/ }).click();
+    const detail = page.getByRole('complementary', { name: '任务详情', exact: true });
+    await detail.getByRole('link', { name: '打开完整任务' }).click();
     await expect(page).toHaveURL(/\/tasks\//);
     await expect(page.getByTestId('result-card').getByRole('button', { name: '合并到 main' })).toBeVisible({
       timeout: 90000,

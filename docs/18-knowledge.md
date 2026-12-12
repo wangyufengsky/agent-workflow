@@ -78,6 +78,14 @@
 
 资料按已有附件机制绑定。任务页可以查看这份快照并打开来源问答的具体轮次。删除问答后，已经绑定的资料仍可查看。取消对话框时不会保存资料，进入表单后放弃的未绑定附件由现有清理任务回收。
 
+### 2.5 在助手工作台提问
+
+从「发起协作」选择「知识问答」，预填当前项目和选中的消息或输入草稿。可以改问题、换项目、核对资料范围、模型和问答权限。资料选项随所选项目读取，切回已编辑的项目时保留它自己的选择。无关联数据库时仍禁用数据库。取消后留存本次草稿，空白页此时还没有创建会话。
+
+用户提交时，`POST /assistant/collaborations/knowledge` 将来源和问题交给原有知识问答流程。模型自行调用工具时仍按 §4a 处理。研究进度、权限请求、引用校验与停止均沿用 §2.1。在主页点协作项或消息卡会打开同一知识对话的工作台标签。右侧点编号可读原文，按 Esc 先回到答案。追问沿用原知识对话与资料范围，既有答案只按原调用关系回送一次。关标签不停止研究。
+
+「打开完整问答」保留正在查看的引用。「返回原讨论」按来源会话与消息定位。来源删除后，仍可在完整页查阅和追问。原本独立发起的知识问答不因被浏览而归入某个助手会话。
+
 ## 3. 数据模型
 
 迁移 `0009_knowledge`（编号接在助手的 `0008` 之后）。
@@ -176,7 +184,7 @@ type KnowledgeConversationSummaryDTO = {
 2. 这一轮结束时（知识模块 `onTurnEnded`），后端把消息发回原助手会话（会话忙时等本轮结束，`deliver`）：
    - 回答（`assistant-knowledge-answered.md`）：问题、带 `[n]` 的回答、引用列表（`[n] 路径 第 a–b 行 — link: /knowledge/<id>?turn=<turnId>&cite=<n>`），以及对话页面链接 `/knowledge/<id>`（即 `open_page` 的 `knowledge_conversation` 页面）；要求模型把提到的引用写成 `[[n]](link)` 形式的 Markdown 链接，并在结尾附上对话页面链接。
    - 失败、停止（`assistant-knowledge-failed.md`）：状态、错误码与原因、对话页面链接。
-3. 助手面板中以 `/` 开头的链接在应用内导航（面板保持打开）：点引用即打开知识问答页并推入该处原文；导航卡片「打开」进入知识对话页。链接地址由 `knowledgeLink()`（`shared/knowledge/citations.ts`）生成，与前端路由一致。
+3. 助手面板中以 `/` 开头的链接在应用内导航（面板保持打开）：点引用即打开知识问答页并推入该处原文；当前讨论产生的问答卡片点「打开」进入原讨论的「知识问答」标签，再点「打开完整问答」可到业务页。链接地址由 `knowledgeLink()`（`shared/knowledge/citations.ts`）生成，与前端路由一致。
 4. `AssistantPage` 增加 `knowledge`、`knowledge_conversation`（参数 `knowledgeConversationId`）、`knowledge_history`：助手知道用户正在看哪个知识对话，也能用 `open_page` 打开它。
 
 ## 5. 研究员 agent 与 MCP 工具
@@ -342,6 +350,8 @@ apps/web/src/features/knowledge/       页面、研究过程卡、回答与引�
 
 ## 9. 测试
 
+`collaboration-materials.browser.spec.ts` 覆盖取消与重新填写、修改资料范围、工作台原文定位和原对话追问。`collaboration-journey.electron.spec.ts` 从助手工具发起真实研究，核对两个问答轮次、来源及重启后的可用性。
+
 | 层 | 覆盖 |
 | --- | --- |
 | 单元 | `citationMarkers`（链接、代码块、行内代码不算）、`classifySource`、`knowledgeTurnStatusOf`、`researchSteps`（前端阶段推导）、配置快照（`aw-researcher` 权限）、会话规则（网络开关、项目 Bash 放行与研究隔离） |
@@ -350,5 +360,5 @@ apps/web/src/features/knowledge/       页面、研究过程卡、回答与引�
 | `@opencode` | 注入后 `aw-researcher` 在 opencode 配置中可见 |
 | 集成（助手） | `assistant.knowledge.int.test.ts`：`knowledge_ask` 不需确认、立即返回 `researching`；研究完成后助手会话收到带引用与链接的回答消息、对话中有导航卡片；研究失败时收到错误码与原因 |
 | 集成（流式与模型） | `knowledge.int.test.ts`：草稿在提交前写进会话流、提交后回答为提交的正文；校验失败时仍在研究、没有回答、草稿保留；停止后草稿保留；四轮分别用请求的模型、换模型、`ai.defaultModel`、opencode 默认，记录在轮次上并随首条消息发送 |
-| E2E | J14：草稿与「待核对」编号 → 提交通过后可点击；换模型续问后对话与对话记录显示模型。J13：对助手提问 → 「正在查资料」→ 导航卡片与带引用的回答 → 点引用看到原文 → 卡片「打开」进入知识对话页。J12（FakeOpencode）：首屏 → 提问 → 研究过程（检索、读取）→ 带引用的回答 → 点击引用看原文（高亮、下一处）→ 续问 → 对话记录中出现并可回到对话；J9 走查加入知识问答三个状态 |
+| E2E | J14：草稿与「待核对」编号 → 提交通过后可点击；换模型续问后对话与对话记录显示模型。J13：对助手提问 → 「正在查资料」→ 导航卡片与带引用的回答 → 点引用看到原文 → 卡片「打开」在工作台继续，再进入完整问答。J12（FakeOpencode）：首屏 → 提问 → 研究过程（检索、读取）→ 带引用的回答 → 点击引用看原文（高亮、下一处）→ 续问 → 对话记录中出现并可回到对话；J9 走查加入知识问答三个状态 |
 | live | `live/knowledge.live.test.ts`（K-15 起另断言回答先以正文流式写出）：对 `ts-stats` 提一个有确定答案的问题，断言回答带有效引用且引用指向正确的文件，报告写到 `live/reports/knowledge-*.json` |

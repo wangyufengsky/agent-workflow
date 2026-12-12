@@ -5,6 +5,7 @@ import {
   assistantBrowserConfirmationSchema,
   assistantMemoryInputSchema,
   createAssistantMemoryOp,
+  delegateConversationOp,
   OPERATION_CONTRACTS,
   OperationRisk,
 } from '@aw/shared';
@@ -20,6 +21,7 @@ import { gitInitPreviewQuery, projectsQuery } from '../projects/projects.queries
 import { taskDiffQuery } from '../tasks/tasks.queries.ts';
 import { useCancelCall, useConfirmCall } from './assistant.queries.ts';
 import styles from './cards.module.css';
+import { DelegationProposal } from './delegation-proposal.tsx';
 import { InputSummary } from './input-summary.tsx';
 import { RequirementsImpact } from './requirements-impact.tsx';
 
@@ -34,7 +36,7 @@ function DeliveryImpact({ taskId }: { taskId: string }) {
 
 function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   const { status, result } = confirmation;
-  if (status === AssistantConfirmationStatus.Cancelled) return <p className={styles.outcome}>{C.status.cancelled}</p>;
+  if (status === AssistantConfirmationStatus.Cancelled) return null;
   if (result === null) return <p className={`${styles.outcome} shimmer`}>{C.running}</p>;
   if (result.ok) {
     return (
@@ -115,7 +117,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
     <section
       className={styles.card}
       data-tone={pending ? (critical ? 'critical' : 'wait') : undefined}
-      aria-label={`${C.title}：${title}`}
+      aria-label={`${pending ? C.title : C.status[confirmation.status]}：${title}`}
       data-testid="confirmation-card"
     >
       <header className={styles.cardHead}>
@@ -123,7 +125,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
           <Icon name={critical ? 'alert' : 'edit'} size="sm" />
         </span>
         <span className={styles.cardHeading}>
-          <span className={styles.eyebrow}>{C.title}</span>
+          {pending && <span className={styles.eyebrow}>{C.title}</span>}
           <span className={styles.cardTitle}>{title}</span>
         </span>
         <span className={styles.chip} data-status={confirmation.status}>
@@ -132,6 +134,8 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
       </header>
       {isBrowser ? (
         <BrowserActionProposal input={confirmation.input} />
+      ) : confirmation.operationId === delegateConversationOp.id ? (
+        <DelegationProposal input={confirmation.input} />
       ) : isMemory ? (
         <MemoryProposal input={confirmation.input} />
       ) : (

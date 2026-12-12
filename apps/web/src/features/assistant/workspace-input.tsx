@@ -245,7 +245,9 @@ export function useWorkspaceInput(
         {dialog === 'plan' && (
           <WorkspaceDialog source={c} initialProjectId={projectId} agentId={DevelopmentRole.Plan} close={close} />
         )}
-        {dialog === 'collaboration' && <StartCollaboration conversation={c} projectId={projectId} close={close} />}
+        {dialog === 'collaboration' && (
+          <StartCollaboration text={text} conversation={c} projectId={projectId} close={close} />
+        )}
         {changeAgent.isError && <ErrorState error={changeAgent.error} />}
         {enabled && c && refs.length > 0 && (
           <fieldset className={s.tools} aria-label={C.ref}>

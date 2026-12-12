@@ -35,6 +35,8 @@ export function useReadingPosition(
   useLayoutEffect(() => {
     const feed = stick.ref.current;
     if (!feed || !position) return;
+    // 从业务页回跳时侧栏可能仍在显示同一段对话。定位请求只交给主对话，不能被退场中的侧栏提前消费。
+    if (target && !feed.closest('main')) return;
     const key = CSS.escape(position.key);
     const item = feed.querySelector<HTMLElement>(`[data-message-key="${key}"], [data-source-seq="${key}"]`);
     if (!item && pages.hasNextPage) {

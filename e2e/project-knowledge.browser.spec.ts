@@ -11,13 +11,15 @@ import {
   TranscriptEntryKind,
   transcriptPageSchema,
 } from '@aw/shared';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
   appTool,
   createProject,
   type FakeStep,
   git,
+  newConversation,
   patchSettings,
   queueAssistantTurn,
   queueResearchTurn,
@@ -243,6 +245,7 @@ test('J13 对助手提问 → 正在查资料 → 带引用的回答 → 点引�
   await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: '应用助手' });
+  await newConversation(panel);
   await panel.getByLabel('发给助手的消息').fill('退款在哪里四舍五入？');
   await panel.getByLabel('发给助手的消息').press('ControlOrMeta+Enter');
   await expect(panel).toContainText('我去查一下资料，稍等。');
@@ -280,13 +283,11 @@ test('J13 对助手提问 → 正在查资料 → 带引用的回答 → 点引�
   await expect(panel).toBeVisible();
 
   await card.getByRole('button', { name: '打开' }).click();
+  const detailPanel = page.getByRole('complementary', { name: '知识问答', exact: true });
+  await expect(detailPanel.getByTestId('knowledge-turn')).toContainText('退款在 refund() 中四舍五入到分');
+  await detailPanel.getByRole('link', { name: '打开完整问答' }).click();
   await expect(page).toHaveURL(new RegExp(`/knowledge/${id}$`));
   await expect(page.getByTestId('knowledge-turn')).toContainText('退款在 refund() 中四舍五入到分');
-  // Later specs open the panel on the most recent conversation: leave none behind.
-  const conversations = await (await request.get(`${API_BASE}/assistant/conversations`, { headers: AUTH })).json();
-  for (const c of conversations.items) {
-    await request.delete(`${API_BASE}/assistant/conversations/${c.id}`, { headers: AUTH });
-  }
 });
 
 test('J14 回答流式出现：引用先待核对、提交通过后可点击；换模型续问，对话与记录显示模型', async ({ page, request }) => {

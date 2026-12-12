@@ -8,6 +8,7 @@ import {
   getKnowledgeOp,
   KnowledgeTurnStatus,
   knowledgeLink,
+  listCollaborationsOp,
   MCP_SESSION_ARG,
   McpToolName,
   OPENCODE_ASSISTANT_AGENT,
@@ -128,6 +129,15 @@ describe('应用助手调用知识问答（18 §4a）', () => {
     const updated = (await t.call(getKnowledgeOp, { id: knowledgeId })).body;
     expect(updated.permissionMode).toBe('ask');
     expect(updated.turns).toHaveLength(2);
+    const { items } = (await t.call(listCollaborationsOp, { id: conversationId })).body;
+    expect(items).toMatchObject([
+      {
+        kind: EntityKind.KnowledgeConversation,
+        id: knowledgeId,
+        status: KnowledgeTurnStatus.Researching,
+        attemptId: updated.turns.at(-1)?.attempt.id,
+      },
+    ]);
   });
 
   it('提问一建好就在助手对话里放导航卡片，不等研究完成', async () => {

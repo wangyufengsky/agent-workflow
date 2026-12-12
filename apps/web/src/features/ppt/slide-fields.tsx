@@ -1,8 +1,13 @@
 import { type SlideContent, type SlideContentOf, SlideLayout, slideContentSchema } from '@aw/shared';
 import { useId, useState } from 'react';
+import { create } from 'zustand';
+import { Button } from '../../components/button.tsx';
+import { MATERIALS_COPY as M } from '../../copy/collaboration-materials.ts';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import styles from './ppt.module.css';
 
+const usePageDrafts = create<Record<string, SlideContent | undefined>>(() => ({}));
+export const clearPageDraft = (key: string) => usePageDrafts.setState({ [key]: undefined });
 const F = C.field;
 const CELL_SEPARATOR = '|';
 
@@ -56,12 +61,20 @@ export function SlideFields({
   content,
   disabled,
   onSave,
+  draftKey,
 }: {
+  draftKey?: string;
   content: SlideContent;
   disabled: boolean;
   onSave(content: SlideContent): void;
 }) {
-  const [draft, setDraft] = useState(content);
+  const [local, setLocal] = useState(content);
+  const saved = usePageDrafts((s) => (draftKey ? s[draftKey] : undefined));
+  const draft = draftKey ? (saved ?? content) : local;
+  const setDraft = (value: SlideContent) => {
+    if (draftKey) usePageDrafts.setState({ [draftKey]: value });
+    else setLocal(value);
+  };
   const [invalid, setInvalid] = useState(false);
 
   const setColumn = (
@@ -85,21 +98,21 @@ export function SlideFields({
       className={styles.fields}
       disabled={disabled}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) commit();
+        if (!draftKey && !e.currentTarget.contains(e.relatedTarget)) commit();
       }}
       aria-label={C.content}
     >
       {titleField}
       {(draft.layout === SlideLayout.Cover || draft.layout === SlideLayout.Section) && (
         <Text
-          label={F.subtitle}
+          label={draftKey ? M.summary : F.subtitle}
           initial={draft.subtitle ?? ''}
           onChange={(v) => setDraft({ ...draft, subtitle: optional(v) })}
         />
       )}
       {draft.layout === SlideLayout.Bullets && (
         <Text
-          label={F.bullets}
+          label={draftKey ? M.bullets : F.bullets}
           rows={6}
           initial={draft.bullets.join('\n')}
           onChange={(v) => setDraft({ ...draft, bullets: lines(v) })}
@@ -228,6 +241,11 @@ export function SlideFields({
         </>
       )}
       {invalid && <p className="error-text">{C.invalid}</p>}
+      {draftKey && (
+        <Button disabled={!saved} size="sm" variant="primary" onClick={commit}>
+          {M.save}
+        </Button>
+      )}
     </fieldset>
   );
 }

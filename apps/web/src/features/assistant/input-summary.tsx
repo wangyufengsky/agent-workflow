@@ -1,7 +1,9 @@
 import {
+  createDeckOp,
   functionalTestScopeSchema,
   InboxStatus,
   InputRef,
+  MCP_CALL_ARG,
   MCP_SESSION_ARG,
   type OperationContract,
   scheduleFrequencySchema,
@@ -220,7 +222,11 @@ function RefValue({ kind, value, taskId }: { kind: InputRef; value: unknown; tas
  * values their copy. Shared by the confirmation card and the action row of a call that ran without one.
  */
 export function InputSummary({ operation, input }: { operation: OperationContract; input: Input }) {
-  const fields = Object.entries(input).filter(([field, value]) => value !== undefined && field !== MCP_SESSION_ARG);
+  const fields = Object.entries(input).filter(([field, value]) => {
+    if (operation.id === createDeckOp.id && field === 'materials' && Array.isArray(value) && !value.length)
+      return false;
+    return value !== undefined && field !== MCP_SESSION_ARG && field !== MCP_CALL_ARG;
+  });
   if (fields.length === 0) return null;
   const taskField = Object.entries(operation.refs ?? {}).find(([, kind]) => kind === InputRef.Task)?.[0];
   const taskId = taskField === undefined ? undefined : input[taskField];

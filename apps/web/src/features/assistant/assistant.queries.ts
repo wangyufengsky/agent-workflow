@@ -232,6 +232,8 @@ export function useDeleteConversation() {
         old?.filter((c) => c.id !== id),
       );
       void queryClient.invalidateQueries({ queryKey: ['assistant-transfers'] });
+      void queryClient.invalidateQueries({ queryKey: ['collaboration-source'] });
+      void queryClient.invalidateQueries({ queryKey: ['collaboration-search'] });
       queryClient.removeQueries({ queryKey: ['assistant', id] });
     },
   });

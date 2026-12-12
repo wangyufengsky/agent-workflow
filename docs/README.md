@@ -2,11 +2,11 @@
 
 > 状态：v1.0 开发完成（M0–M6，2026-10-20），验收见 [16-acceptance-v1.0.md](16-acceptance-v1.0.md)；进度与各里程碑的差异见 [05-dev-plan.md](05-dev-plan.md)。
 
-agent-workflow 是一个本地桌面应用：选项目、选流程、写一句需求，AI（托管的 opencode 1.19.0）在独立 Git worktree 中完成开发，用户查看结果并决定是否合并。默认简单，专业能力可选开启。
+agent-workflow 是一个本地桌面应用。用户可以先和助手讨论，再选择项目和流程。AI（托管的 opencode 1.19.0）在独立 Git worktree 中完成开发，用户查看结果并决定是否合并。各项工具在同一套界面中按需打开。
 
 | 文档 | 内容 | 读者 |
 | --- | --- | --- |
-| [01-product.md](01-product.md) | 产品定义、简单/专业模式、v1.0 交付范围与验收 | 全员 |
+| [01-product.md](01-product.md) | 产品定义、日常入口、v1.0 交付范围与验收 | 全员 |
 | [02-decisions.md](02-decisions.md) | 已确认决策记录（含讨论结论） | 全员 |
 | [03-architecture.md](03-architecture.md) | 技术选型、进程拓扑、模块划分、目录结构、依赖清单 | 开发 |
 | [04-project-plan.md](04-project-plan.md) | 里程碑、工期、风险 | 全员 |
@@ -19,7 +19,7 @@ agent-workflow 是一个本地桌面应用：选项目、选流程、写一句�
 | [11-api.md](11-api.md) | 后端 REST API 与 SSE 事件 | 开发 |
 | [12-mcp-tools.md](12-mcp-tools.md) | 内部 MCP 工具定义与 opencode 集成 | 开发 |
 | [13-builtin-workflows.md](13-builtin-workflows.md) | 内置流程与内置角色 | 开发 / 产品 |
-| [14-ui-spec.md](14-ui-spec.md) | 页面与路由、简单/专业模式界面、主题配置、设计稿改进 | 开发 / 设计 |
+| [14-ui-spec.md](14-ui-spec.md) | 页面与路由、项目会话与协作、主题配置、设计稿改进 | 开发 / 设计 |
 | [15-assistant.md](15-assistant.md) | 应用助手（v1.1）设计与 v1.0 预留 | 全员 |
 | [16-acceptance-v1.0.md](16-acceptance-v1.0.md) | v1.0 验收报告：01 §5 逐条的验证方法、结果与证据，需要用户完成的项 | 全员 |
 | [18-knowledge.md](18-knowledge.md) | 知识问答（v1.1）：页面、数据、API、研究员与引用校验 | 全员 |
@@ -39,8 +39,8 @@ agent-workflow 是一个本地桌面应用：选项目、选流程、写一句�
 | [34-initiatives.md](34-initiatives.md) | 需求计划（N1「需求拆解」与 N2a 引擎 + 组合模板已实现；N2b AI 拆解与细化的决策 D133、D136 已确认，待实现）：大需求拆成工作包与阶段、每个工作包是一个普通任务、合入后解锁下游、逐步细化；组合模板把几个小流程按阶段预先排好（§15） | 全员 |
 | [35-assistant-charts.md](35-assistant-charts.md) | 助手画图（v1.3，已实现，待检查）：`show_chart` / `show_flowchart` 工具、消息流 `chart` 条目、共用图表组件、无障碍与四主题（D138–D142） | 全员 |
 | [36-compact-composer.md](36-compact-composer.md) | 精简助手输入区（已实现，待检查，D143–D145）：用量改为按需查看、附件与上下文收进「+」菜单、「直接开始」默认收起并在框内展开 | 全员 |
-| [37-storage.md](37-storage.md) | 存储空间与磁盘清理（已实现，待检查，D157）：专业模式运行环境页按类别统计占用，手动清理旧日志与旧任务的会话记录 | 全员 |
-| [38-convergence.md](38-convergence.md) | 功能收敛（已确认并实现，D158）：简单模式导航回到 5 项、主页流程按钮与分段精简、设置页参数移到专业模式、防止再次膨胀的约束 | 全员 |
+| [37-storage.md](37-storage.md) | 存储空间与磁盘清理（D157）。运行环境页按类别统计占用，手动清理旧日志与旧任务的会话记录 | 全员 |
+| [38-convergence.md](38-convergence.md) | 功能收敛的历史决策（D158）。全局模式、导航与设置展示由 52 取代 | 全员 |
 | [40-agents-md.md](40-agents-md.md) | 项目的 AGENTS.md（已实现，待检查，D202–D205）：项目详情查看默认分支上的 AGENTS.md，让 AI 在独立任务里生成或补充，可选加入「在 Agent Workflow 中工作」规则 | 全员 |
 | [41-skills.md](41-skills.md) | 内置 skill（已确认，SK-01–SK-05 全部实现，D206–D212）：用 opencode 原生 `skills.paths` 注入应用自带的 skill、按 agent 白名单、屏蔽用户个人与项目的 skill；助手为主要使用者（7 个，含画图与预览段的迁移），任务会话 3 个；写法规范与测试 | 全员 |
 | [39-office-files.md](39-office-files.md) | Word 与 Excel 文件（已实现，待检查，D193–D201）：上传 .docx / .xlsx 时提取文字、Excel 概览与表格查询工具、助手生成与修改文件、预览与另存为、依赖与上限 | 全员 |
@@ -50,7 +50,7 @@ agent-workflow 是一个本地桌面应用：选项目、选流程、写一句�
 | [46-design-ecosystem-integration.md](46-design-ecosystem-integration.md) | 项目设计知识与助手、全模块联动方案（已实施）：内置助手 Skill 与零 AI 影响快查、设计/对比一键生成 PPT、任务交付影响初筛与回归测试预填、知识问答增强与 `data-explorer` 模板 | 全员 |
 | [50-agent-workbench-v2.md](50-agent-workbench-v2.md) | 工作台 2.0 的用户旅程、功能范围、数据归属与升级要求 | 全员 |
 | [51-agent-workbench-v2-goal.md](51-agent-workbench-v2-goal.md) | 三批实施顺序、逐项验收和交接要求 | 开发 / 测试 |
-| [52-assistant-workspace.md](52-assistant-workspace.md) | 助手工作区 A 版定稿、取消全局模式、项目会话、协作、浏览器与评审修复（待实施） | 全员 |
+| [52-assistant-workspace.md](52-assistant-workspace.md) | 助手工作区 A 版定稿、取消全局模式、项目会话、协作、浏览器与评审修复 | 全员 |
 | [53-assistant-workspace-goal.md](53-assistant-workspace-goal.md) | A 版 Goal 提示词、三批三个 PR 的分工、验收与独立审查交接 | 开发 / 测试 |
 
 ## 维护规则

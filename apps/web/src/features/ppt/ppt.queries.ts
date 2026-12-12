@@ -27,6 +27,7 @@ import {
 import type { z } from 'zod';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
+import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 
 const FIRST_PAGE = '';
 
@@ -43,7 +44,7 @@ export const deckPagesQuery = (filter: { projectId?: string; query?: string }) =
   });
 
 /** SSE `deck.updated` and PPT attempts' updates: the PPTs and their lists are read again. */
-export const refreshDecks = (qc: QueryClient) => qc.invalidateQueries({ queryKey: queryKeys.decks });
+export const refreshDecks = (qc: QueryClient) => refreshServerQueries(qc, queryKeys.decks);
 
 /** Every change returns the PPT: it replaces the cached one at once, the lists follow. */
 function useDeckMutation<I>(mutationFn: (input: I) => Promise<DeckDTO>) {

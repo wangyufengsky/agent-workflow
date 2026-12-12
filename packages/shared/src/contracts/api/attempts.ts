@@ -101,6 +101,7 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
   z.object({
     ...entry,
     kind: z.literal(TranscriptEntryKind.Confirmation),
+    sourceSeq: z.int().positive().optional(),
     data: z.object({ confirmationId: z.string() }),
   }),
   /**
@@ -112,7 +113,13 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
     kind: z.literal(TranscriptEntryKind.Attachment),
     data: z.object({ path: z.string(), lost: z.array(officeLossSchema).optional() }),
   }),
-  z.object({ ...entry, kind: z.literal(TranscriptEntryKind.EntityRef), data: entityRefSchema }),
+  z.object({
+    ...entry,
+    kind: z.literal(TranscriptEntryKind.EntityRef),
+    operationId: z.string().optional(),
+    sourceSeq: z.int().positive().optional(),
+    data: entityRefSchema,
+  }),
   z.object({ ...entry, kind: z.literal(TranscriptEntryKind.Chart), data: z.object({ chart: chartSpecSchema }) }),
 ]);
 export type TranscriptEntry = z.infer<typeof transcriptEntrySchema>;

@@ -3,10 +3,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   AppError,
+  AssistantToolName,
   ErrorCode,
   ExternalMcpStatus,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_ASSISTANT_TOOL_PREFIX,
+  MCP_CALL_ARG,
   MCP_SERVER_NAME,
   MCP_SESSION_ARG,
   MCP_TOOL_PREFIX,
@@ -270,7 +272,11 @@ export function createFakeOpencode() {
         case 'callTool': {
           const { server } = step;
           const tool = `${server === 'exec' ? MCP_TOOL_PREFIX : MCP_ASSISTANT_TOOL_PREFIX}${step.name}`;
-          const input = { ...step.args, [MCP_SESSION_ARG]: sessionId };
+          const input = {
+            ...step.args,
+            [MCP_SESSION_ARG]: sessionId,
+            ...(step.name === AssistantToolName.DelegateWork ? { [MCP_CALL_ARG]: partId } : {}),
+          };
           emit({ type: E.Tool, ...ids, callId: partId, tool, status: ToolCallStatus.Running, input });
           const request = client(server).then((c) => c.callTool({ name: step.name, arguments: input }));
           toolRequests.add(request);

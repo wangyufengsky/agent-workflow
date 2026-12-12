@@ -25,6 +25,7 @@ import { projectsQuery } from '../projects/projects.queries.ts';
 import { skillCatalogQuery, skillsQuery } from '../skills/skills.queries.ts';
 import { useAssistantHistory, useSendMessage, useUpdateConversation } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
+import { collaborationsQuery } from './collaboration.queries.ts';
 import { EntityCard } from './entity-card.tsx';
 import { locateMessage, locationKey } from './reading-position.ts';
 import { describeTool } from './tool-label.ts';
@@ -154,7 +155,8 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
   const used = data?.measuredInput,
     limit = data?.limit;
   const { loaded, tools, error } = sessionData(entries, c.busy);
-  const tasks = entries.flatMap((e) => (e.kind === Kind.EntityRef && e.data.kind === EntityKind.Task ? [e.data] : []));
+  const work = useQuery(collaborationsQuery(id));
+  const tasks = work.data?.items.filter((item) => item.kind === EntityKind.Task) ?? [];
   const jump = (e: TranscriptEntry, source: HTMLElement) => {
     revealConversation(id, source);
     locateMessage(id, locationKey(e));
@@ -240,9 +242,10 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
         )}
         <h3>{C.related}</h3>
         {tasks.map((task) => (
-          <EntityCard key={task.id} entity={task} />
+          <EntityCard key={task.id} entity={task} work={task} />
         ))}
-        {!tasks.length && <p className="hint">{C.none}</p>}
+        {work.isError && <ErrorState error={work.error} onRetry={() => void work.refetch()} />}
+        {work.isSuccess && !tasks.length && <p className="hint">{C.none}</p>}
         <details>
           <summary>{C.messages}</summary>
           {history.pages.hasNextPage && (

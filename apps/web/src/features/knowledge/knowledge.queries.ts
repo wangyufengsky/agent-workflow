@@ -21,6 +21,7 @@ import {
 } from '@tanstack/react-query';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
+import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 
 const FIRST_PAGE = '';
 
@@ -52,7 +53,7 @@ export const citationQuery = (turnId: string, index: number) =>
   });
 
 /** SSE `knowledge.updated` and research attempts' updates: conversations and lists are read again. */
-export const refreshKnowledge = (qc: QueryClient) => qc.invalidateQueries({ queryKey: queryKeys.knowledge });
+export const refreshKnowledge = (qc: QueryClient) => refreshServerQueries(qc, queryKeys.knowledge);
 
 function useConversationMutation<I>(mutationFn: (input: I) => Promise<KnowledgeConversationDTO>) {
   const queryClient = useQueryClient();

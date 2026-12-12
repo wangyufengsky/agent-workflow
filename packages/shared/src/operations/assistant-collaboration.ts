@@ -1,11 +1,17 @@
 import { z } from 'zod';
 import {
+  collaborationSchema,
+  collaborationSourceInput,
+  collaborationSourceSchema,
+  conversationOriginSchema,
   delegationInputSchema,
   delegationSchema,
   workspaceDiagnosticsSchema,
   workspaceMcpInputSchema,
   workspaceToolsSchema,
 } from '../contracts/api/assistant-collaboration.ts';
+import { createDeckRequestSchema, deckSchema } from '../contracts/api/decks.ts';
+import { askKnowledgeRequestSchema, knowledgeConversationSchema } from '../contracts/api/knowledge.ts';
 import { OperationRisk } from '../enums/system.ts';
 import { defineOperationContract } from './define.ts';
 
@@ -73,7 +79,53 @@ export const workspaceDiagnosticsOp = defineOperationContract({
   risk: OperationRisk.Read,
   http: { method: 'POST', path: tools + '/diagnostics' },
 });
+export const listCollaborationsOp = defineOperationContract({
+  ...common,
+  id: 'assistant.listCollaborations',
+  title: 'op.assistant.listCollaborations',
+  description: 'List work started from one conversation or search its titles across conversations',
+  input: z
+    .object({ id: z.string().min(1).optional(), query: z.string().trim().min(1).optional() })
+    .refine((v) => v.id !== undefined || v.query !== undefined),
+  output: z.object({ items: z.array(collaborationSchema) }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/assistant/collaborations' },
+});
+export const collaborationSourceOp = defineOperationContract({
+  ...common,
+  id: 'assistant.collaborationSource',
+  title: 'op.assistant.collaborationSource',
+  description: 'Locate the original assistant message for an object',
+  input: collaborationSourceInput,
+  output: z.object({ source: collaborationSourceSchema.nullable() }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/assistant/collaborations/source' },
+});
+export const askFromConversationOp = defineOperationContract({
+  ...common,
+  id: 'assistant.askFromConversation',
+  title: 'op.assistant.askFromConversation',
+  description: 'Start a knowledge question from the selected conversation',
+  input: z.object({ source: conversationOriginSchema, question: askKnowledgeRequestSchema }),
+  output: knowledgeConversationSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/assistant/collaborations/knowledge', status: 201 },
+});
+export const createDeckFromConversationOp = defineOperationContract({
+  ...common,
+  id: 'assistant.createDeckFromConversation',
+  title: 'op.assistant.createDeckFromConversation',
+  description: 'Start a presentation from the selected conversation',
+  input: z.object({ source: conversationOriginSchema, deck: createDeckRequestSchema }),
+  output: deckSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/assistant/collaborations/decks', status: 201 },
+});
 export const collaborationOperations = [
+  listCollaborationsOp,
+  collaborationSourceOp,
+  askFromConversationOp,
+  createDeckFromConversationOp,
   listDelegationsOp,
   delegateConversationOp,
   stopDelegationOp,

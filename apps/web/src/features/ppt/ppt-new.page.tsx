@@ -27,7 +27,7 @@ import { ModelPicker } from '../knowledge/model-picker.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { taskQuery } from '../tasks/tasks.queries.ts';
-import { MaterialsPicker } from './materials-picker.tsx';
+import { MaterialsPicker, typedChars } from './materials-picker.tsx';
 import styles from './ppt.module.css';
 import { useCreateDeck } from './ppt.queries.ts';
 import { SlideView } from './slide/slide-view.tsx';
@@ -66,13 +66,6 @@ function prefilled(search: NewDeckSearch): DeckMaterialInput[] {
   ];
 }
 
-/** Characters of the text the user typed in or chose; tasks and conversations are counted by the backend. */
-const typedChars = (materials: readonly DeckMaterialInput[]) =>
-  materials.reduce(
-    (sum, m) => sum + (m.kind === DeckMaterialKind.Text || m.kind === DeckMaterialKind.File ? m.content.length : 0),
-    0,
-  );
-
 /** 「做一份 PPT」(23 §2.3): brief, material, number of pages, theme and model; the AI writes the outline first. */
 export function PptNewPage({ search }: { search: NewDeckSearch }) {
   const navigate = useNavigate();
@@ -108,14 +101,6 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
   const comparison = prefillReview.data?.target === GitReviewTarget.Compare;
   const brief =
     briefDraft ?? (isDesign ? C.designBrief : isReview ? (comparison ? C.comparisonBrief : C.reviewBrief) : '');
-  const projectLocked = materials.some(
-    (m) =>
-      m.kind === DeckMaterialKind.Task ||
-      m.kind === DeckMaterialKind.Artifact ||
-      m.kind === DeckMaterialKind.Knowledge ||
-      m.kind === DeckMaterialKind.Design ||
-      m.kind === DeckMaterialKind.GitReview,
-  );
   const hasLinkedMaterial = materials.some(
     (m) => m.kind === DeckMaterialKind.Design || m.kind === DeckMaterialKind.GitReview,
   );
@@ -181,7 +166,6 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
         <MaterialsPicker
           projects={projects}
           projectId={projectId}
-          projectLocked={projectLocked}
           materials={materials}
           onProject={setChosenProject}
           onChange={setMaterials}

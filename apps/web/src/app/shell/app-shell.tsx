@@ -7,12 +7,14 @@ import { CommandPalette, type PaletteItem } from '../../components/command-palet
 import { Drawer } from '../../components/drawer.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
+import { isOverlayOpen } from '../../components/overlay.ts';
 import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { NAV_COPY as C } from '../../copy/nav.ts';
 import { PALETTE_COPY } from '../../copy/palette.ts';
 import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { AssistantPanel } from '../../features/assistant/assistant-panel.tsx';
 import { useAssistantRequests } from '../../features/assistant/assistant-requests.ts';
+import { CollaborationLauncher } from '../../features/assistant/collaboration-launcher.tsx';
 import { useAssistantHandoff } from '../../features/assistant/handoff.ts';
 import { usePane, usePanelOpen, useWide } from '../../features/assistant/pane.tsx';
 import { PreviewBinding } from '../../features/assistant/preview-binding.tsx';
@@ -116,12 +118,7 @@ export function AppShell() {
       if (e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.shiftKey) return;
       if (e.target instanceof Element && e.target.closest('.xterm,.monaco-editor,.cm-editor,[contenteditable="true"]'))
         return;
-      if (
-        e.key === 'Escape' &&
-        prefs &&
-        !assistantOpen &&
-        !document.querySelector('[role="dialog"],[role="alertdialog"],:popover-open')
-      ) {
+      if (e.key === 'Escape' && prefs && !assistantOpen && !isOverlayOpen()) {
         if (
           e.target instanceof HTMLInputElement ||
           e.target instanceof HTMLTextAreaElement ||
@@ -309,6 +306,7 @@ export function AppShell() {
           </div>
         </div>
         <AssistantPanel docked={dockAssistant} />
+        <CollaborationLauncher />
         {sessions.dialogs}
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={[...items, ...actions]} />
         <Drawer

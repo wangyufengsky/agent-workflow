@@ -1,9 +1,16 @@
-import { type AssistantConversationDTO, ATTACHMENTS_PER_INPUT_MAX, StatusTone, WorktreeStatus } from '@aw/shared';
+import {
+  type AssistantConversationDTO,
+  ATTACHMENTS_PER_INPUT_MAX,
+  InboxStatus,
+  StatusTone,
+  WorktreeStatus,
+} from '@aw/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type CSSProperties, useCallback, useEffect } from 'react';
 import { InboxPanel } from '../../app/shell/inbox-button.tsx';
 import { TaskPanel } from '../../app/shell/task-panel.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { isOverlayOpen } from '../../components/overlay.ts';
 import { toast } from '../../components/toast.tsx';
 import { ASSISTANT_BROWSER_COPY } from '../../copy/assistant.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
@@ -12,13 +19,20 @@ import { useUiStore } from '../../state/ui.store.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
 import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { personalTabsQuery } from '../browser/personal-access.tsx';
+import { inboxQuery } from '../inbox/inbox.queries.ts';
+import { InboxCard } from '../inbox/inbox-card.tsx';
 import { MyPreview } from '../preview/my-preview.tsx';
 import { previewQuery } from '../preview/preview.queries.ts';
 import { taskQuery, tasksQuery } from '../tasks/tasks.queries.ts';
 import { AttemptLinks, AttemptView } from './browser-activity.tsx';
 import { BrowserSurface } from './browser-surface.tsx';
+import { collaborationsQuery } from './collaboration.queries.ts';
+import { DelegationDetail } from './collaboration-delegation.tsx';
+import { MaterialDetail } from './collaboration-materials.tsx';
+import { CollaborationPanel } from './collaboration-panel.tsx';
+import { kindOf } from './collaboration-status.ts';
+import { TaskDetail } from './collaboration-task.tsx';
 import { usePane, useWide } from './pane.tsx';
-import { TaskTransfer } from './task-transfer.tsx';
 import { TerminalPanel, useTerminals } from './terminal-panel.tsx';
 import s from './workspace.module.css';
 import { WorkspaceChangesPane } from './workspace-changes.tsx';
@@ -39,6 +53,18 @@ import { tabLabels, WorkspaceTabs } from './workspace-tabs.tsx';
 import { WorkspaceToolsPane } from './workspace-tools.tsx';
 
 type Props = { conversation: AssistantConversationDTO };
+function MaterialRequests({ attemptId }: { attemptId: string }) {
+  const query = useQuery(inboxQuery({ status: InboxStatus.Open, blocking: true, attemptId }));
+  if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  if (!query.data?.length) return null;
+  return (
+    <div className={s.requests}>
+      {query.data.map((r) => (
+        <InboxCard key={r.id} item={r} showTask={false} />
+      ))}
+    </div>
+  );
+}
 function HomePreview({ id, taskId, closePage }: { id: string; taskId: string; closePage: () => void }) {
   const task = useQuery(taskQuery(taskId));
   const ready = !task.data?.browserTest && task.data?.git.worktreeStatus === WorktreeStatus.Ready;
@@ -97,6 +123,8 @@ export function WorkspaceRail({ conversation: c }: Props) {
     !!c.workspace && view.tabs.some((t) => t.kind === 'terminal'),
   );
   const names = new Map(list.data?.map((t) => [t.id, t.title]));
+  const work = useQuery(collaborationsQuery(c.id));
+  for (const item of work.data?.items ?? []) names.set(kindOf(item) + ':' + item.id, item.title);
   const tasks = useQuery({ ...tasksQuery(), enabled: view.tabs.some((t) => 'taskId' in t) });
   for (const task of tasks.data ?? []) names.set(task.id, task.key);
   const pages = useQuery({ ...personalTabsQuery, enabled: false }).data;
@@ -113,13 +141,7 @@ export function WorkspaceRail({ conversation: c }: Props) {
   }, [c.id]);
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (
-        e.key !== 'Escape' ||
-        e.defaultPrevented ||
-        e.isComposing ||
-        document.querySelector('[role="dialog"],[role="alertdialog"],[popover]:popover-open')
-      )
-        return;
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || isOverlayOpen()) return;
       if (e.target instanceof Element && e.target.closest('.xterm,input,textarea,[contenteditable]')) return;
       e.preventDefault();
       if (view.expanded) updateWorkbench(c.id, { expanded: false });
@@ -140,6 +162,9 @@ export function WorkspaceRail({ conversation: c }: Props) {
       void qc.invalidateQueries({ queryKey });
   };
   const wrong = 'workspaceId' in tab && c.workspace?.id !== tab.workspaceId;
+  const material =
+    (tab.kind === 'knowledge' || tab.kind === 'deck') &&
+    work.data?.items.find((item) => kindOf(item) === tab.kind && item.id === tab.id);
   return (
     <aside className={s.rail} aria-label={tabLabels[panel]} style={width} data-expanded={view.expanded || undefined}>
       {!view.expanded && wide && pane.handle}
@@ -162,8 +187,24 @@ export function WorkspaceRail({ conversation: c }: Props) {
           {tab.kind === 'tasks' && <TaskPanel conversationId={c.id} />}
           {tab.kind === 'collaboration' && (
             <div ref={scroll} className={s.column}>
-              <TaskTransfer conversation={c} />
+              <CollaborationPanel conversation={c} />
             </div>
+          )}
+          {tab.kind === 'delegation' && (
+            <div ref={scroll} className={s.column}>
+              <DelegationDetail conversation={c} id={tab.id} />
+            </div>
+          )}
+          {tab.kind === 'task' && (
+            <div ref={scroll} className={s.column}>
+              <TaskDetail conversationId={c.id} tab={tab} />
+            </div>
+          )}
+          {material && 'attemptId' in material && material.inboxIds.length > 0 && (
+            <MaterialRequests attemptId={material.attemptId} />
+          )}
+          {(tab.kind === 'knowledge' || tab.kind === 'deck') && (
+            <MaterialDetail kind={tab.kind} conversation={c} id={tab.id} />
           )}
           {tab.kind === 'context' && <WorkspaceContext conversation={c} />}
           {tab.kind === 'tools' && inWorkspace(c) && <WorkspaceToolsPane conversation={c} />}

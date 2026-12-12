@@ -6,6 +6,7 @@ import {
   ErrorCode,
   type ErrorInfo,
   isAssistantCallable,
+  MCP_CALL_ARG,
   MCP_SESSION_ARG,
   OperationRisk,
 } from '@aw/shared';
@@ -19,7 +20,11 @@ import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import type { Conversation } from './assistant.repo.ts';
 import { assistantTaskInputSchema } from './assistant.task-input.ts';
 
-export type AssistantToolContext = { conversation: Conversation; signal?: AbortSignal | undefined };
+export type AssistantToolContext = {
+  conversation: Conversation;
+  callId?: string | undefined;
+  signal?: AbortSignal | undefined;
+};
 
 /** One tool of the assistant MCP (15 §3): generated from an operation, or one of the assistant's own. */
 export type AssistantTool = {
@@ -156,7 +161,7 @@ export function createAssistantToolRegistry(
       if (tool === undefined) {
         return errorResult({ code: ErrorCode.NotFound, message: `Unknown tool ${name}` }, undefined);
       }
-      const { [MCP_SESSION_ARG]: sessionId, ...rest } = args;
+      const { [MCP_SESSION_ARG]: sessionId, [MCP_CALL_ARG]: callId, ...rest } = args;
       try {
         const conversation = resolveConversation(sessionId);
         if (!deps.mayUseTool(conversation, name))
@@ -165,7 +170,11 @@ export function createAssistantToolRegistry(
         if (!parsed.success) {
           throw new AppError(ErrorCode.ValidationFailed, 'Tool arguments are invalid', { issues: parsed.error.issues });
         }
-        const output = await tool.handler(parsed.data, { conversation, signal });
+        const output = await tool.handler(parsed.data, {
+          conversation,
+          signal,
+          callId: typeof callId === 'string' ? callId : undefined,
+        });
         log.info({ tool: name, conversationId: conversation.id }, 'assistant tool called');
         return toolResult(output);
       } catch (err) {

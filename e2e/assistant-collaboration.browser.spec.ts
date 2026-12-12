@@ -1,12 +1,23 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect } from '@playwright/test';
+import { type APIRequestContext, expect } from '@playwright/test';
 import { diagnosticServer } from '../packages/server/test/helpers/language-server.ts';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, openWorkspaceTab } from './helpers.ts';
+import { appTool, createProject, type FakeStep, openWorkspaceTab } from './helpers.ts';
 
-test('从委派卡查看结果、打开子对话并返回父对话汇总，语言诊断定位目标行列并在修复后清除', async ({ page, request }) => {
+async function registerChildren(request: APIRequestContext, id: string, ownConversation: (id: string) => void) {
+  const response = await request.get(API_BASE + '/assistant/conversations/' + id + '/delegations', { headers: AUTH });
+  await expect(response).toBeOK();
+  const { items }: { items: { childId: string }[] } = await response.json();
+  for (const child of items) ownConversation(child.childId);
+}
+
+test('从自然语言发起委派、补充说明并返回主会话汇总，语言诊断定位目标行列并在修复后清除', async ({
+  page,
+  request,
+  ownConversation,
+}) => {
   const project = await createProject(request, null);
   const directory = project.repoPath;
   const file = join(directory, 'source.ts');
@@ -32,30 +43,67 @@ test('从委派卡查看结果、打开子对话并返回父对话汇总，语�
   });
   expect(created.ok()).toBeTruthy();
   const { id }: { id: string } = await created.json();
-  async function queue(agent: string, text: string) {
+  ownConversation(id);
+  async function queue(agent: string, steps: FakeStep[]) {
     const response = await request.post(API_BASE + '/dev/fake-opencode/scripts', {
       headers: AUTH,
-      data: { match: { agent, directory }, steps: [{ type: 'text', text }] },
+      data: { match: { agent, directory }, steps },
     });
     expect(response.ok()).toBeTruthy();
   }
-  await queue('aw-development-readonly', '已找到 source.ts 第 3 行。');
+  await queue('aw-development-build', [
+    appTool('delegate_work', { goal: '查找异常内容', expected: '提供文件和行号' }),
+    { type: 'text', text: '已安排核对异常内容。' },
+  ]);
+  await queue('aw-development-readonly', [
+    {
+      type: 'tool',
+      tool: 'read',
+      input: { path: 'source.ts', token: 'fixture-private-value' },
+      output: 'fixture-hidden-output',
+    },
+    { type: 'text', text: '已找到 source.ts 第 3 行。' },
+  ]);
   await page.goto('/?conversation=' + id);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: /^协作/ }).click();
-  await button('委派给 Agent').click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('工作目标').fill('查找异常内容');
-  await dialog.getByLabel('预期输出').fill('提供文件和行号');
-  await button('开始委派').click();
-  await expect(dialog).toContainText('已找到 source.ts 第 3 行。');
-  await button('查看子对话与工具记录').click();
-  await expect(page.getByTestId('home-messages')).toContainText('已找到 source.ts 第 3 行。');
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await input.fill('请分工查找异常内容，告诉我文件和行号。');
+  await input.press('ControlOrMeta+Enter');
+  const stream = page.getByTestId('home-messages');
+  await stream.getByRole('button', { name: '子智能体 · 1 项' }).click();
+  await registerChildren(request, id, ownConversation);
+  const panel = page.getByRole('complementary', { name: '协作' });
+  await expect(panel.getByRole('button', { name: '委派给 Agent' })).toHaveCount(0);
+  const row = panel.getByRole('region').getByRole('button', { name: /查找异常内容/ });
+  await expect(row).toContainText('已完成');
+  await row.click();
+  const detail = page.getByRole('complementary', { name: '子智能体' });
+  await expect(detail).toContainText('只读分析');
+  await expect(detail).toContainText('提供文件和行号');
+  await expect(detail).toContainText('读取文件');
+  await expect(detail).not.toContainText('fixture-private-value');
+  await expect(detail).not.toContainText('fixture-hidden-output');
+  await expect(detail).toContainText('已找到 source.ts 第 3 行。');
+  await queue('aw-development-build', [{ type: 'text', text: '已记录补充说明。' }]);
+  await detail.getByRole('textbox', { name: '补充说明' }).fill('下一步只核对本地文件');
+  const note = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/assistant/conversations/' + id + '/messages'),
+  );
+  await detail.getByRole('button', { name: '发给主助手' }).click();
+  const { delegationId, text }: { delegationId: string; text: string } = (await note).postDataJSON();
+  expect(delegationId).toBeTruthy();
+  expect(text).not.toContain(delegationId);
+  await expect(stream).toContainText('已记录补充说明。');
+  await expect(stream.getByTestId('assistant-user-message').last()).toContainText('查找异常内容');
+  await detail.getByRole('link', { name: '查看子对话与工具记录' }).click();
+  await expect(stream).toContainText('已找到 source.ts 第 3 行。');
+  await expect(stream).toContainText('读取文件');
+  await expect(stream).not.toContainText(/fixture-private-value|fixture-hidden-output/);
   await page.getByRole('link', { name: '返回主会话' }).click();
-  await queue('aw-development-build', '汇总完成，见第 3 行。');
-  await button('委派 1').click();
+  await expect(row).toHaveCount(1);
+  await queue('aw-development-build', [{ type: 'text', text: '汇总完成，见第 3 行。' }]);
   await button('汇总结果').click();
-  await expect(page.getByTestId('home-messages')).toContainText('汇总完成，见第 3 行。');
+  await expect(stream).toContainText('汇总完成，见第 3 行。');
   await openWorkspaceTab(page, '工具');
   const paths = page.getByLabel('工作区相对路径，每行一个');
   await paths.fill('source.ts');
@@ -73,4 +121,103 @@ test('从委派卡查看结果、打开子对话并返回父对话汇总，语�
   await button('检查诊断').click();
   await expect(page.getByText('服务已报告无诊断')).toBeVisible();
   await expect(page.getByText('fixture: expected a value')).toHaveCount(0);
+});
+
+test('同轮两项委派可分别停止和全部停止，已结束的工作留在原轮次', async ({ request, page, ownConversation }) => {
+  const project = await createProject(request, null);
+  const created = await request.post(API_BASE + '/assistant/development/conversations', {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'direct', agentId: 'build' },
+  });
+  await expect(created).toBeOK();
+  const { id }: { id: string } = await created.json();
+  ownConversation(id);
+  const directory = project.repoPath;
+  const queue = (agent: string, steps: FakeStep[]) =>
+    request.post(API_BASE + '/dev/fake-opencode/scripts', {
+      headers: AUTH,
+      data: { match: { agent, directory }, steps },
+    });
+  await expect(
+    await queue('aw-development-build', [
+      appTool('delegate_work', { goal: '核对收款入口', expected: '给出入口位置' }),
+      appTool('delegate_work', { goal: '检查退款列表', expected: '给出列表条件' }),
+      { type: 'text', text: '已安排两项工作' },
+    ]),
+  ).toBeOK();
+  for (const _ of [1, 2]) await expect(await queue('aw-development-readonly', [{ type: 'hang' }])).toBeOK();
+  await page.goto('/?conversation=' + id);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await input.fill('请分工核对收款入口和退款列表');
+  await input.press('ControlOrMeta+Enter');
+  const turn = page.getByTestId('home-messages').getByRole('button', { name: '子智能体 · 2 项', exact: true });
+  await turn.click();
+  await registerChildren(request, id, ownConversation);
+  const panel = page.getByRole('complementary', { name: '协作' });
+  const active = panel.getByRole('region', { name: '进行中' });
+  const stopped = panel.getByRole('region', { name: '已停止或失败' });
+  await expect(active.getByRole('button')).toHaveCount(2);
+  await expect(page.getByTestId('home-messages')).toContainText('已安排两项工作');
+  await expect(page.getByTestId('home-messages').getByTestId('assistant-action')).toHaveCount(0);
+  await expect(page.getByTestId('home-messages')).not.toContainText('委派给子智能体');
+  await active.getByRole('button', { name: /核对收款入口/ }).click();
+  const detail = page.getByRole('complementary', { name: '子智能体' });
+  await detail.getByRole('button', { name: '停止', exact: true }).click();
+  await expect(detail).toContainText('已停止');
+  await page.getByRole('tab', { name: '协作', exact: true }).click();
+  await expect(active.getByRole('button')).toHaveCount(1);
+  await expect(stopped).toContainText('核对收款入口');
+  await panel.getByRole('button', { name: '停止全部委派' }).click();
+  await expect(stopped.getByRole('button')).toHaveCount(2);
+  await expect(turn).toHaveCount(1);
+  await expect(
+    page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '协作 2', exact: true }),
+  ).toBeVisible();
+});
+
+test('写入委派按原范围确认，展示工作、资料与隔离目录，取消不派发', async ({ request, page, ownConversation }) => {
+  const project = await createProject(request, null);
+  const created = await request.post(API_BASE + '/assistant/development/conversations', {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'direct', agentId: 'build' },
+  });
+  await expect(created).toBeOK();
+  const { id }: { id: string } = await created.json();
+  ownConversation(id);
+  await expect(
+    await request.post(API_BASE + '/dev/fake-opencode/scripts', {
+      headers: AUTH,
+      data: {
+        match: { agent: 'aw-development-build', directory: project.repoPath },
+        steps: [
+          appTool('delegate_work', {
+            goal: '补充开发说明',
+            expected: '展示说明变更',
+            role: 'build',
+            material: '本地核验命令',
+          }),
+          { type: 'text', text: '需要先批准本次写入' },
+        ],
+      },
+    }),
+  ).toBeOK();
+  await page.goto('/?conversation=' + id);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await input.fill('请让子智能体补充开发说明');
+  await input.press('ControlOrMeta+Enter');
+  const approval = page.getByTestId('confirmation-card');
+  await expect(approval).toContainText('补充开发说明');
+  await expect(approval).toContainText('本地核验命令');
+  await expect(approval).toContainText(project.name);
+  await expect(approval).toContainText('在独立工作区写入');
+  await expect(approval).not.toContainText(/parentId|requestId|allowWrite|agentId|[0-9a-f]{64}/);
+  await approval.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(approval).toContainText('已取消');
+  await expect(approval).not.toContainText('需要你确认');
+  await expect(approval).toHaveAccessibleName(/^已取消：/);
+  await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '协作', exact: true }).click();
+  await expect(page.getByRole('complementary', { name: '协作' })).toContainText('此对话还没有发起工作');
+  const response = await request.get(API_BASE + '/assistant/conversations/' + id + '/delegations', { headers: AUTH });
+  await expect(response).toBeOK();
+  expect((await response.json()).items).toHaveLength(0);
 });
