@@ -21,6 +21,7 @@ import { Agent } from 'undici';
 import type { Clock } from '../../core/clock.ts';
 import type { EventBus } from '../../core/event-bus.ts';
 import { dateStamp, type Logger } from '../../core/logger.ts';
+import { toolEnvironment } from '../../core/tool-environment.ts';
 import { detectOpencode } from './opencode.binary.ts';
 
 export type OpencodeRuntimeDeps = {
@@ -97,7 +98,7 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
   }
 
   async function detect(): Promise<RuntimeDTO> {
-    return detectOpencode(deps.env, deps.binaryPath());
+    return detectOpencode(toolEnvironment(deps.env), deps.binaryPath());
   }
 
   async function snapshot(): Promise<RuntimeDTO> {
@@ -127,7 +128,7 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
     headerInput?: string,
   ): { launched: Process; address: Promise<string> } {
     const logFile = openLog();
-    const child = spawnServe(path, { ...deps.env, ...networkEnv, ...launchEnv }, headerInput);
+    const child = spawnServe(path, { ...toolEnvironment(deps.env), ...networkEnv, ...launchEnv }, headerInput);
     const launched: Process = {
       child,
       expectedExit: false,

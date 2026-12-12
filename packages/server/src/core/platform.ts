@@ -1,4 +1,5 @@
 import { accessSync, constants, statSync } from 'node:fs';
+import { readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { Platform, platformSchema } from '@aw/shared';
 import { execa } from 'execa';
@@ -43,6 +44,54 @@ export function platformRules(os: Platform) {
       const name = (isWindows && Object.keys(env).find((k) => k.toUpperCase() === 'PATH')) || 'PATH';
       const current = envValue(env, 'PATH');
       return { [name]: current === undefined || current === '' ? dir : `${current}${paths.delimiter}${dir}` };
+    },
+    /** POSIX 终端任务可自建进程组并忽略挂断。关闭前按 shell 的父子关系找出后代，不读取命令行。 */
+    async stopTerminalChildren(shellPid: number) {
+      if (isWindows) return;
+      const result = await execa('/bin/ps', ['-axo', 'pid=,ppid=']);
+      const children = new Map<number, number[]>();
+      for (const row of result.stdout.split('\n')) {
+        const fields = row.trim().split(/\s+/u);
+        const pid = Number(fields[0]),
+          parent = Number(fields[1]);
+        if (!(pid > 0 && parent > 0)) continue;
+        const group = children.get(parent);
+        if (group) group.push(pid);
+        else children.set(parent, [pid]);
+      }
+      const descendants = [shellPid];
+      for (const pid of descendants) descendants.push(...(children.get(pid) ?? []));
+      for (const pid of descendants.slice(1).reverse()) {
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch (error) {
+          // 子进程可能在取得快照后自行结束。
+          if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+        }
+      }
+    },
+    /** 从系统读取 PTY 的 shell 目录，不向终端输入任何额外命令。 */
+    async processDirectory(pid: number): Promise<string | undefined> {
+      if (os === Platform.Linux) {
+        try {
+          return await readlink(`/proc/${pid}/cwd`);
+        } catch (error) {
+          // 查询期间终端可能退出，也可能没有访问 procfs 的权限。
+          if (error instanceof Error && 'code' in error && ['ENOENT', 'EACCES', 'EPERM'].includes(String(error.code)))
+            return undefined;
+          throw error;
+        }
+      }
+      if (os !== Platform.Darwin) return undefined;
+      const result = await execa('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-d', 'cwd', '-Fn0'], {
+        reject: false,
+      });
+      if (result.failed) return undefined;
+      // 用 NUL 结束字段，保留路径内的空格和换行。
+      return result.stdout
+        .split('\0')
+        .find((field) => field.startsWith('n/'))
+        ?.slice(1);
     },
     /** Resolve an installed macOS JDK even when its bin directory is not on PATH. */
     async macRegisteredJavaHome(major: number, env: NodeJS.ProcessEnv): Promise<string | undefined> {

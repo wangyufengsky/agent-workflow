@@ -16,7 +16,10 @@ const isWithin = (root: string, path: string) => {
   const rel = relative(root, path);
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
-const isInGitDir = (root: string, path: string) => relative(root, path).split(sep)[0] === GIT_DIR;
+const isInGitDir = (root: string, path: string) =>
+  relative(root, path)
+    .split(sep)
+    .some((part) => part.toLowerCase() === GIT_DIR);
 
 /** `fs` failures that mean the path does not lead to a file; anything else is unexpected. */
 function isMissing(err: unknown): boolean {
@@ -30,6 +33,7 @@ function isMissing(err: unknown): boolean {
 export async function locateRepoFile(
   repoPath: string,
   path: string,
+  kind: 'file' | 'directory' = 'file',
 ): Promise<{ real: string; relativePath: string } | RepoFileProblem> {
   if (isAbsolute(path)) return RepoFileProblem.Outside;
   const root = await realpath(repoPath);
@@ -43,7 +47,8 @@ export async function locateRepoFile(
     throw err;
   }
   if (!isWithin(root, real) || isInGitDir(root, real)) return RepoFileProblem.Outside;
-  if (!(await stat(real)).isFile()) return RepoFileProblem.Missing;
+  const entry = await stat(real);
+  if (kind === 'directory' ? !entry.isDirectory() : !entry.isFile()) return RepoFileProblem.Missing;
   return { real, relativePath: relative(root, joined).split(sep).join('/') };
 }
 

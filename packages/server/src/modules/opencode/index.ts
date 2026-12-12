@@ -12,6 +12,8 @@ export {
 } from './opencode.client.ts';
 export {
   assistantPermissionRules,
+  developmentPermissionRules,
+  developmentReadMcp,
   type OpencodeConfigInput,
   opencodeLaunchEnv,
   sessionPermissionRules,

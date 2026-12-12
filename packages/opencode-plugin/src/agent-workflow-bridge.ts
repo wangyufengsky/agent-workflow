@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PluginModule } from '@opencode-ai/plugin';
 import { contextHooks } from './context.ts';
+import { editReporter } from './edits.ts';
 
 // OpenCode loads this plugin outside the workspace (12 §3), so it cannot import @aw/shared;
 // its unit test uses MCP_TOOL_PREFIX, MCP_ASSISTANT_TOOL_PREFIX and MCP_SESSION_ARG, which keeps these equal. Not
@@ -53,9 +54,28 @@ const bridge: PluginModule = {
       typeof options?.contextApi === 'string' && typeof options.contextToken === 'string'
         ? contextHooks(input, options.contextApi, options.contextToken)
         : {};
+    const edits =
+      typeof options?.editApi === 'string' &&
+      typeof options.editToken === 'string' &&
+      typeof options.buildAgent === 'string'
+        ? editReporter(input.directory, options.editApi, options.editToken, options.buildAgent)
+        : undefined;
     const skills = builtinSkills(process.env.AW_BUILTIN_SKILLS_DIR);
     return {
       ...context,
+      event: async (info) => {
+        if (info.event.type === 'session.deleted') edits?.forget(info.event.properties.info.id);
+        await context.event?.(info);
+      },
+      // 原生 Bash 默认继承服务环境。托管配置含两组 MCP 连接凭据，不能传给工具进程。
+      'shell.env': async (_info, output) => {
+        output.env.OPENCODE_CONFIG_CONTENT = '';
+        output.env.OPENCODE_SERVER_PASSWORD = '';
+      },
+      'chat.params': async (info, params) => {
+        edits?.agent(info.sessionID, info.agent);
+        await context['chat.params']?.(info, params);
+      },
       'experimental.chat.system.transform': async (info, output) => {
         for (const [i, text] of output.system.entries()) {
           if (!text.includes('<available_skills>')) continue;
@@ -74,8 +94,9 @@ const bridge: PluginModule = {
         }
         await context['experimental.chat.system.transform']?.(info, output);
       },
-      'tool.execute.after': async ({ tool }, output) => {
-        if (tool !== 'skill') return;
+      'tool.execute.after': async (info, output) => {
+        await edits?.record(info, 'after', info.args);
+        if (info.tool !== 'skill') return;
         const { name, dir } = output.metadata;
         const skill = skills.get(name);
         if (!skill || dir === skill.directory) return;
@@ -92,6 +113,7 @@ const bridge: PluginModule = {
         }
       },
       'tool.execute.before': async (input, output) => {
+        await edits?.record(input, 'before', output.args);
         if (TOOL_PREFIXES.some((prefix) => input.tool.startsWith(prefix))) output.args[SESSION_ARG] = input.sessionID;
       },
     };

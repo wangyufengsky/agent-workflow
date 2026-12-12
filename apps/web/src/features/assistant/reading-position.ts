@@ -35,7 +35,8 @@ export function useReadingPosition(
   useLayoutEffect(() => {
     const feed = stick.ref.current;
     if (!feed || !position) return;
-    const item = feed.querySelector<HTMLElement>(`[data-message-key="${CSS.escape(position.key)}"]`);
+    const key = CSS.escape(position.key);
+    const item = feed.querySelector<HTMLElement>(`[data-message-key="${key}"], [data-source-seq="${key}"]`);
     if (!item && pages.hasNextPage) {
       if (!pages.isFetchingNextPage && !pages.isFetchNextPageError) void pages.fetchNextPage();
       return;

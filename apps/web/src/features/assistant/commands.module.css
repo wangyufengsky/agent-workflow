@@ -1,0 +1,10 @@
+.preview {
+  max-height: 25vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--fill-2);
+  border-radius: 6px;
+  padding: 10px;
+  font: var(--fs-sm) / 1.6 var(--font-mono);
+}

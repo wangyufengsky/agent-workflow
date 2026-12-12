@@ -95,9 +95,24 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       // Questions and permission requests are counted as interruptions, a knowledge researcher's too.
       return refreshInsights(qc);
     case ServerEventType.AssistantUpdated:
-      return updateConversation(qc, event.data);
+      await Promise.all([
+        updateConversation(qc, event.data),
+        qc.invalidateQueries({ queryKey: ['assistant-edits', event.data.id] }),
+      ]);
+      return;
     case ServerEventType.AssistantTranscript: {
       appendTranscript(qc, conversationTranscript(event.data.conversationId), event.data.entries);
+      if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.ToolResult)) {
+        const id = event.data.conversationId;
+        await Promise.all(
+          [
+            ['todos', id],
+            ['workspace', id],
+            ['context', 'assistant', id],
+            ['assistant-edits', id],
+          ].map((queryKey) => qc.invalidateQueries({ queryKey })),
+        );
+      }
       // A file the assistant wrote shows as an attachment with its path on disk.
       if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.Attachment)) {
         await qc.invalidateQueries({ queryKey: queryKeys.assistantFiles(event.data.conversationId) });

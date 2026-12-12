@@ -1,0 +1,210 @@
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  ATTACHMENT_BYTES_MAX,
+  compactAssistantOp,
+  ErrorCode,
+  getAssistantContextOp,
+  getAssistantTodosOp,
+  getAssistantTurnDiffOp,
+  getWorkspaceChangesOp,
+  getWorkspaceDiffOp,
+  listAssistantAttachmentsOp,
+  listWorkspaceFilesOp,
+  openDevelopmentConversationOp,
+  readWorkspaceFileOp,
+  ServerEventType,
+  sendAssistantMessageOp,
+  updateSettingsOp,
+} from '@aw/shared';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
+
+let t: TestApp;
+beforeEach(async () => {
+  t = await createTestApp();
+});
+afterEach(() => t.close());
+
+async function open(projectId: string, kind: 'direct' | 'isolated' = 'direct') {
+  const result = await t.call(openDevelopmentConversationOp, { projectId, kind });
+  expect(result.status).toBe(201);
+  const { id, workspace } = result.body;
+  if (!workspace) throw new Error('Expected a development workspace');
+  return { root: workspace.directory, scope: { id, workspaceId: workspace.id } };
+}
+
+it('工作区树与检索使用实际目录，发送指定行后原始选区不变，版本漂移和跨工作区引用均拒绝', async () => {
+  const path = '源 码/测试 [1].ts';
+  const { repo, project } = await addProject(t, {
+    files: { [path]: '第一行\r\n第二行\r\n第三行\n', '.gitignore': 'hidden/\n' },
+  });
+  const { scope, root } = await open(project.id, 'isolated');
+  await writeFile(join(repo.path, path), '另外一个工作区\n');
+  await mkdir(join(root, 'hidden'));
+  await writeFile(join(root, 'hidden', '测试.ts'), 'ignored');
+  const list = (await t.call(listWorkspaceFilesOp, scope)).body.items;
+  expect(list).toContainEqual({ path: '源 码', directory: true });
+  expect(list.map((item) => item.path)).not.toContain('hidden');
+  expect((await t.call(listWorkspaceFilesOp, { ...scope, path: '源 码' })).body.items).toEqual([
+    { path, directory: false },
+  ]);
+  expect((await t.call(listWorkspaceFilesOp, { ...scope, q: '测试' })).body.items).toEqual([
+    { path, directory: false },
+  ]);
+  const preview = (await t.call(readWorkspaceFileOp, { ...scope, path })).body;
+  if (preview.kind !== 'text') throw new Error('Expected text');
+  expect(preview.content).toContain('第二行');
+  const { id, workspaceId } = scope;
+  const ref = { workspaceId, path, version: preview.version, lines: { from: 2, to: 2 } };
+  const message = { id, text: '分析所选内容', context: { page: 'home' as const, params: {} }, workspaceFiles: [ref] };
+  const other = await open(project.id);
+  expect((await t.call(sendAssistantMessageOp, { ...message, id: other.scope.id })).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+  });
+  expect(
+    (await t.call(sendAssistantMessageOp, { ...message, workspaceFiles: [{ ...ref, lines: { from: 1, to: 4 } }] }))
+      .body,
+  ).toMatchObject({ error: { code: ErrorCode.AttachmentSourceInvalid } });
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  expect((await t.call(sendAssistantMessageOp, message)).status).toBe(200);
+  await idle;
+  expect(t.fake.prompts.at(-1)?.text).toContain('第二行');
+  expect(t.fake.prompts.at(-1)?.text).not.toContain('第三行');
+  await writeFile(join(root, path), '修改后的行\n');
+  expect((await t.call(sendAssistantMessageOp, message)).body).toMatchObject({
+    error: { code: ErrorCode.WorkspaceFileChanged },
+  });
+  const attachments = (await t.call(listAssistantAttachmentsOp, { id })).body.items;
+  expect(attachments).toMatchObject([{ name: '测试 [1].ts:2-2', origin: ref }]);
+  expect((await t.request({ method: 'GET', url: `/attachments/${attachments[0]?.id}/content` })).body).toBe('第二行\n');
+  // 不能通过已保存的附件 ID 在另一个工作区重用原目录中的引用。
+  const forwarded = await t.call(sendAssistantMessageOp, {
+    id: other.scope.id,
+    text: '分析来源',
+    context: message.context,
+    attachmentIds: attachments.map((attachment) => attachment.id),
+  });
+  expect(forwarded.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  await rm(join(root, path));
+  expect((await t.call(sendAssistantMessageOp, message)).body).toMatchObject({
+    error: { code: ErrorCode.AttachmentSourceInvalid },
+  });
+});
+
+it('二进制和过大文件说明原因，不向会话暴露忽略路径、绝对路径、仓库内部数据及越界链接', async () => {
+  const { project } = await addProject(t, { files: { '.gitignore': 'ignored.txt\n' } });
+  const { scope, root } = await open(project.id);
+  await writeFile(join(root, 'data.bin'), Buffer.from([1, 0, 2]));
+  await writeFile(join(root, 'big.txt'), Buffer.alloc(ATTACHMENT_BYTES_MAX + 1));
+  await writeFile(join(root, 'ignored.txt'), 'private');
+  await writeFile(join(t.dataDir, 'synthetic-outside.txt'), 'outside');
+  await mkdir(join(root, 'nested', '.git'), { recursive: true });
+  await writeFile(join(root, 'nested', '.git', 'config'), 'internal');
+  await symlink(t.dataDir, join(root, 'out'), 'junction');
+  expect((await t.call(readWorkspaceFileOp, { ...scope, path: 'data.bin' })).body).toEqual({ kind: 'binary' });
+  expect((await t.call(readWorkspaceFileOp, { ...scope, path: 'big.txt' })).body).toEqual({
+    kind: 'large',
+    size: ATTACHMENT_BYTES_MAX + 1,
+  });
+  for (const path of [
+    '.git/config',
+    'nested/.git/config',
+    '../README.md',
+    join(root, 'README.md'),
+    'ignored.txt',
+    'out/synthetic-outside.txt',
+  ]) {
+    expect((await t.call(readWorkspaceFileOp, { ...scope, path })).body).toMatchObject({
+      error: { code: ErrorCode.AttachmentSourceInvalid },
+    });
+  }
+  expect((await t.call(listWorkspaceFilesOp, { ...scope, path: 'out' })).body).toMatchObject({
+    error: { code: ErrorCode.AttachmentSourceInvalid },
+  });
+});
+
+it('真实 Git 脏工作区显示分层差异、重命名与未跟踪文件，原改动不标为模型所写', async () => {
+  const { repo, project } = await addProject(t, {
+    files: { '源 码.ts': 'old\n', 'remove.txt': 'remove\n', 'old.txt': 'name\n' },
+  });
+  await writeFile(join(repo.path, '源 码.ts'), 'index\n');
+  await repo.git('add', '源 码.ts');
+  const { scope } = await open(project.id);
+  await writeFile(join(repo.path, '源 码.ts'), 'local\n');
+  await repo.git('mv', 'old.txt', '新文件.txt');
+  await rm(join(repo.path, 'remove.txt'));
+  await mkdir(join(repo.path, '新增'));
+  await writeFile(join(repo.path, '新增', '新 名称.ts'), 'new\n');
+  const changes = (await t.call(getWorkspaceChangesOp, scope)).body;
+  expect(changes.branch).toBe('main');
+  expect(changes.files).toHaveLength(4);
+  expect(changes.files).toEqual(
+    expect.arrayContaining([
+      { code: 'MM', path: '源 码.ts', original: true },
+      { code: '.D', path: 'remove.txt', original: false },
+      { code: 'R.', path: '新文件.txt', oldPath: 'old.txt', original: false },
+      { code: '??', path: '新增/新 名称.ts', original: false },
+    ]),
+  );
+  for (const [path, side, content] of [
+    ['源 码.ts', 'staged', '-old\n+index'],
+    ['源 码.ts', 'unstaged', '-index\n+local'],
+    ['remove.txt', 'unstaged', '-remove'],
+    ['新增/新 名称.ts', 'unstaged', '+new'],
+    ['新文件.txt', 'staged', 'rename from old.txt'],
+  ] as const)
+    expect((await t.call(getWorkspaceDiffOp, { ...scope, path, side })).body).toMatchObject({
+      diff: expect.stringContaining(content),
+    });
+  expect((await t.call(getAssistantTurnDiffOp, { id: scope.id })).body).toEqual({ turnId: null, files: [] });
+});
+
+it('真实合并冲突显示冲突标记且不改变索引', async () => {
+  const { repo, project } = await addProject(t, { files: { '冲突.txt': 'base\n' } });
+  const { scope } = await open(project.id);
+  await repo.git('checkout', '-b', 'incoming');
+  await writeFile(join(repo.path, '冲突.txt'), 'theirs\n');
+  await repo.git('commit', '-am', 'incoming');
+  await repo.git('checkout', 'main');
+  await writeFile(join(repo.path, '冲突.txt'), 'ours\n');
+  await repo.git('commit', '-am', 'ours');
+  await expect(repo.git('merge', 'incoming')).rejects.toMatchObject({ code: ErrorCode.GitCommandFailed });
+  const before = await repo.git('ls-files', '--unmerged');
+  expect((await t.call(getWorkspaceChangesOp, scope)).body.files).toEqual([
+    { code: 'UU', path: '冲突.txt', original: false },
+  ]);
+  const result = await t.call(getWorkspaceDiffOp, { ...scope, path: '冲突.txt', side: 'conflict' });
+  expect(result.body).toMatchObject({ diff: expect.stringContaining('<<<<<<< HEAD') });
+  expect(await repo.git('ls-files', '--unmerged')).toBe(before);
+});
+
+it('按当前会话读取待办的真实进度，手动压缩保留消息序号和工作区，未报告时没有实测占用', async () => {
+  const { project } = await addProject(t);
+  await t.call(updateSettingsOp, { 'ai.defaultModel': 'opencode/fake-model-2' });
+  const {
+    scope: { id },
+  } = await open(project.id);
+  const other = await open(project.id, 'isolated');
+  expect((await t.call(getAssistantTodosOp, { id })).body).toEqual({ items: [] });
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  expect(
+    (await t.call(sendAssistantMessageOp, { id, text: '原始事实 7182', context: { page: 'home', params: {} } })).status,
+  ).toBe(200);
+  await idle;
+  const session = t.fake.prompts.at(-1)?.sessionId;
+  if (!session) throw new Error('Expected an active session');
+  for (const status of ['pending', 'in_progress', 'completed']) {
+    const item = { content: '核对原始消息', status, priority: 'high' };
+    t.fake.setTodos(session, [item]);
+    expect((await t.call(getAssistantTodosOp, { id })).body).toEqual({ items: [item] });
+    expect((await t.call(getAssistantTodosOp, { id: other.scope.id })).body).toEqual({ items: [] });
+  }
+  const before = t.app.services.assistant.transcript(id, 0).entries;
+  expect((await t.call(getAssistantContextOp, { id })).body.measuredInput).toBeNull();
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  expect(t.app.services.assistant.transcript(id, 0).entries).toEqual(expect.arrayContaining(before));
+  expect(t.app.services.assistant.contextSource(id).sessionId).toBe(session);
+});

@@ -18,6 +18,10 @@ import {
   type AttachmentDTO,
   AttachmentOwnerKind,
   type ChartSpec,
+  DEVELOPMENT_AGENT_NAME,
+  type DevelopmentAgentDTO,
+  DevelopmentRole,
+  DevelopmentWorkspaceStatus,
   ErrorCode,
   type ExternalMcpServerDTO,
   MCP_ASSISTANT_SERVER_NAME,
@@ -27,6 +31,7 @@ import {
   modelEfforts,
   type OfficeLossItem,
   OPENCODE_ASSISTANT_AGENT,
+  type OpenDevelopmentConversation,
   type OperationContract,
   OperationRisk,
   PermissionDecision,
@@ -55,12 +60,15 @@ import {
   type NewTranscriptEntry,
   type SessionView,
 } from '../attempts/index.ts';
+import type { RepoLocks } from '../git/index.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
 import {
   type AssistantPrompt,
   assistantPermissionRules,
   CONTEXT_OVERFLOW_ERROR,
   createMessageId,
+  developmentPermissionRules,
+  developmentReadMcp,
   type OpencodeClient,
   type OpencodeError,
   type OpencodeEvent,
@@ -74,17 +82,22 @@ import {
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService, withUserSkills } from '../skills/index.ts';
+import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, fitContinuation } from './assistant.continuation-budget.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
+import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
 import { recoveryContext } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { createConversationSearch } from './assistant.search.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
+import { createTerminals } from './assistant.terminals.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
+import { createDevelopment } from './assistant.workspaces.ts';
 import { readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
+  locks: RepoLocks;
   permissionReviewer: PermissionReviewer;
   skills: SkillsService;
   db: Db;
@@ -109,6 +122,9 @@ export type AssistantServiceDeps = {
 type TurnOutcome = { error: OpencodeError | undefined } | { requestError: unknown };
 type TurnSelection = { model: string | null; efforts: ModelEffort[] };
 type Turn = {
+  agent?: DevelopmentAgentDTO | undefined;
+  directory: string;
+  command?: string | undefined;
   skills?: SkillRuntime;
   efforts: ModelEffort[];
   contextModel?: string;
@@ -229,6 +245,44 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     return conversation;
   }
 
+  function busy(id: string) {
+    const state = live.get(id);
+    return !!state && (state.busy || state.sending || state.stopping || state.deleting);
+  }
+  const development = createDevelopment(deps, busy, publish, terminalCount);
+  function terminalCount(id: string): number {
+    return terminals.count(id);
+  }
+  const workspaceOf = (id: string, workspaceId?: string) => development.of(get(id), workspaceId);
+  function runDirectory(id: string) {
+    const c = get(id);
+    return c.workspaceId === null ? filesDir(id) : development.runtime(c);
+  }
+  const terminals = createTerminals(opencode, workspaceOf, runDirectory);
+  const history = createAssistantHistory({
+    db,
+    unit,
+    opencode,
+    clock,
+    attachments,
+    transcripts,
+    repo,
+    get,
+    publish,
+    workspaceOf,
+    liveOf,
+    sessions,
+    createWorkspace: development.createWorkspace,
+    runDirectory,
+    filesDir,
+    locks: deps.locks,
+    projects: deps.projects,
+  });
+  const agentOf = (c: Conversation) =>
+    c.agentId === null ? undefined : development.agents.find(c.agentId, c.projectId);
+  const agentName = (agent: DevelopmentAgentDTO | undefined) =>
+    agent ? DEVELOPMENT_AGENT_NAME[agent.role] : OPENCODE_ASSISTANT_AGENT;
+
   function toDto(
     c: Conversation,
     summary: AssistantUsageDTO = usage.get(c.id),
@@ -237,11 +291,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       pending: ReturnType<typeof repo.pendingConfirmations>;
       continuation: ReturnType<typeof repo.findContinuation>;
       sourceAvailable: boolean;
+      catalog: ReturnType<typeof development.catalog>;
     },
   ): AssistantConversationDTO {
     const state = liveOf(c.id);
     const continuation = continuationInfo === undefined ? repo.findContinuation(c.id) : continuationInfo.continuation;
     return {
+      ...(c.workspaceId !== null && {
+        workspace: continuationInfo
+          ? continuationInfo.catalog.workspaces.get(c.workspaceId)
+          : development.info(c.workspaceId),
+      }),
+      ...(c.agentId !== null && {
+        agent: continuationInfo ? continuationInfo.catalog.agents.get(c.agentId) : agentOf(c),
+      }),
       sources: (continuationInfo?.sources ?? sources.list(c.id))
         .filter((row) => row.openedAt > 0)
         .map(({ source, label, openedAt }) => ({ source, label, openedAt })),
@@ -289,14 +352,24 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
 
   function system(c: Conversation, page: AssistantPageRef | undefined, source: 'user' | 'app'): string {
-    return context.render({
+    const rendered = context.render({
       time: localTime(clock.now(), deps.timeZone),
       uiMode: settings.get('ui.mode'),
       page,
       projectId: c.projectId,
       source,
-      filesDir: `. (absolute: ${filesDir(c.id)})`,
+      filesDir: c.workspaceId === null ? `. (absolute: ${filesDir(c.id)})` : filesDir(c.id),
     });
+    const agent = agentOf(c);
+    if (!agent) return rendered;
+    return [
+      rendered,
+      `Development workspace: ${runDirectory(c.id)}. The conversation output folder is separate. Work only in the stated project workspace.`,
+      `Selected development agent: ${agent.name} (${agent.role}). ${agent.description}`,
+      agent.prompt,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
   }
 
   async function sessionOf(c: Conversation): Promise<string> {
@@ -318,21 +391,24 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       repo.updateConversation(c.id, { retiredSessionId: null });
     }
     const previousSessionId = current.opencodeSessionId;
-    if (previousSessionId !== null && !sessions.has(previousSessionId))
+    const agent = agentOf(c);
+    const root = runDirectory(c.id);
+    const permission = agent ? developmentPermissionRules(agent.role) : scopedRules(assistantPermissionRules());
+    if (previousSessionId !== null && (agent !== undefined || !sessions.has(previousSessionId)))
       await opencode.setPermissions({
         sessionId: previousSessionId,
-        directory: filesDir(c.id),
-        permission: scopedRules(assistantPermissionRules()),
+        directory: root,
+        permission,
       });
     const binding = dispatch.bind({
-      purpose: SessionPurpose.Assistant,
+      purpose: agent ? SessionPurpose.Development : SessionPurpose.Assistant,
       ownerId: c.id,
       ...(previousSessionId === null ? {} : { existing: previousSessionId }),
       input: {
-        directory: filesDir(c.id),
+        directory: root,
         title: `Assistant · ${c.title}`,
-        agent: OPENCODE_ASSISTANT_AGENT,
-        permission: scopedRules(assistantPermissionRules()),
+        agent: agentName(agent),
+        permission,
       },
     });
     const sessionId = typeof binding === 'string' ? binding : await binding;
@@ -357,9 +433,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const state = liveOf(c.id);
     // 排队期间偏好可以变化，已经提交的消息仍使用接收时的模型和档位。
     const defaults = settings.getAll();
+    const preference = c.model === null ? agentOf(c)?.modelPreference : { model: c.model, variant: c.variant };
     const selection = {
-      model: c.model ?? defaults['ai.defaultModel'],
-      efforts: c.model === null ? modelEfforts(defaults) : [{ model: c.model, variant: c.variant }],
+      model: preference?.model ?? defaults['ai.defaultModel'],
+      efforts: preference ? [preference] : modelEfforts(defaults),
     };
     const now = slots.request({
       id: c.id,
@@ -390,12 +467,23 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     selection: TurnSelection,
   ): Promise<void> {
     const state = liveOf(c.id);
+    const agent = agentOf(c);
     state.sending = true;
     state.busy = true;
     const messageId = createMessageId(clock.now());
     const variant = selection.efforts.find((e) => e.model === selection.model)?.variant ?? null;
-    const started = usage.start(c.id, source, messageId, selection.model, variant);
+    const started = usage.start(
+      c.id,
+      source,
+      messageId,
+      selection.model,
+      variant,
+      agent,
+      agent ? c.permissionMode : undefined,
+    );
     const turn: Turn = {
+      agent,
+      directory: filesDir(c.id),
       efforts: selection.efforts,
       intent: '',
       source,
@@ -414,8 +502,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     try {
       // 不论是否绑定项目，通用助手和模型目录查询都在这个会话实际运行的目录下。
       if (!c.isolated || c.opencodeSessionId === null) mkdirSync(filesDir(c.id), { recursive: true });
+      turn.directory = runDirectory(c.id);
       if (started.model !== null) {
-        const catalog = await opencode.listModels(filesDir(c.id), turn.delegation.signal);
+        const catalog = await opencode.listModels(turn.directory, turn.delegation.signal);
         turn.delegation.signal.throwIfAborted();
         const model = catalog.available.find((m) => `${m.providerId}/${m.modelId}` === started.model);
         if (!model || (variant !== null && !model.variants?.includes(variant))) {
@@ -454,11 +543,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     model: string | null,
     turn: Turn,
   ): Promise<void> {
-    const directory = filesDir(c.id);
+    const directory = runDirectory(c.id);
+    const commandText = turn.command;
+    const command =
+      commandText === undefined
+        ? undefined
+        : await history.command(c.id, () =>
+            expandAssistantCommand(directory, commandText, turn.delegation.signal, deps.skills.scriptEnv()),
+          );
+    turn.delegation.signal.throwIfAborted();
     const input = {
       sessionId,
       directory,
-      agent: OPENCODE_ASSISTANT_AGENT,
+      agent: agentName(turn.agent),
+      ...(command !== undefined && { command }),
       efforts: turn.efforts,
       ...(model === null ? {} : { model: parseModelRef(model) }),
       system: systemText,
@@ -616,7 +714,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     state: Live,
     event: Extract<OpencodeEvent, { type: typeof OpencodeEventType.Tool }>,
   ): void {
-    if (event.status !== ToolCallStatus.Completed || !FILE_WRITING_TOOLS.has(event.tool)) return;
+    if (c.workspaceId !== null || event.status !== ToolCallStatus.Completed || !FILE_WRITING_TOOLS.has(event.tool))
+      return;
     const { filePath } = event.input;
     if (typeof filePath !== 'string') return;
     const path = relative(filesDir(c.id), resolve(filesDir(c.id), filePath));
@@ -669,15 +768,29 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       publish(c.id);
     }
     const run = async () => {
+      if (turn.agent && turn.agent.role !== DevelopmentRole.Build) {
+        await opencode.replyPermission({
+          permissionId: event.permissionId,
+          directory: turn.directory,
+          reply: PermissionDecision.Reject,
+        });
+        return;
+      }
+      // 通用助手的自有附件目录允许直接编辑。开发工作区包含用户文件，按会话确认具体路径。
+      const sessionAllowed = state.grants.has(grantKey(event));
+      if (turn.agent && event.permission === 'edit' && c.permissionMode === PermissionMode.Ask && !sessionAllowed) {
+        ask();
+        return;
+      }
       const result = await deps.permissionReviewer.native({
         event,
         loadCall: () => state.view.permissionCall(event.callId, clock, signal),
-        directory: filesDir(c.id),
+        directory: turn.directory,
         intent: turn.intent,
         mode: c.permissionMode,
         policy: {
           owner: { conversationId: c.id },
-          sessionAllowed: state.grants.has(grantKey(event)),
+          sessionAllowed,
           mutable: true,
           baselineRules: assistantPermissionRules(),
         },
@@ -705,7 +818,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       }
       await opencode.replyPermission({
         permissionId: event.permissionId,
-        directory: filesDir(c.id),
+        directory: turn.directory,
         reply: result.reply,
       });
     };
@@ -752,7 +865,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         onToolEvent(c, state, event);
         return;
       case OpencodeEventType.PermissionAsked:
-        if (state.turn === null || (event.messageId !== undefined && !usage.ownsActiveMessage(id, event.messageId)))
+        if (
+          state.turn === null ||
+          (c.workspaceId && event.directory !== state.turn.directory) ||
+          (event.messageId !== undefined && !usage.ownsActiveMessage(id, event.messageId))
+        )
           return;
         usage.pause(id);
         permissionRequest(c, state, state.turn, event);
@@ -815,7 +932,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (expired || confirmedOutcome(turn?.outcome ?? null)) return;
         if (running) {
           const aborting = opencode
-            .abort({ sessionId: c.opencodeSessionId ?? '', directory: filesDir(c.id) })
+            .abort({ sessionId: c.opencodeSessionId ?? '', directory: currentTurn.directory })
             .then(() => {
               currentTurn.confirmedStop = reason;
               return completion;
@@ -949,12 +1066,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (sessions.get(sessionId) !== id || state?.busy !== true || signal?.aborted !== false) return undefined;
       return signal;
     },
+    developmentHistory: history,
+    terminals,
+    development,
+    workspaceOf,
+    runDirectory,
+    isWorkspaceDirectory: development.hasDirectory,
     isFilesDirectory(path: string) {
       return dirname(path) === join(directory, ASSISTANT_FILES_DIR);
     },
     contextOwner(sessionId: string, path: string) {
       const id = sessions.get(sessionId);
-      if (!id || filesDir(id) !== path) return undefined;
+      if (!id || live.get(id)?.turn?.directory !== path) return undefined;
       const state = live.get(id);
       if (
         !state?.busy ||
@@ -981,9 +1104,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         opencode,
         {
           sessionId: c.opencodeSessionId,
-          directory: filesDir(c.id),
+          directory: runDirectory(c.id),
           kind: 'assistant',
-          agent: OPENCODE_ASSISTANT_AGENT,
+          agent: agentName(agentOf(c)),
         },
         input,
         signal,
@@ -995,15 +1118,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return {
         owner: { kind: 'assistant' as const, id, taskId: null },
         sessionId: c.opencodeSessionId,
-        directory: c.isolated ? filesDir(id) : directory,
-        model: latest === null ? (c.model ?? settings.get('ai.defaultModel')) : latest.model,
+        directory: c.isolated ? runDirectory(id) : directory,
+        model:
+          latest === null
+            ? (c.model ?? agentOf(c)?.modelPreference?.model ?? settings.get('ai.defaultModel'))
+            : latest.model,
       };
     },
     get: (id: string): AssistantConversationDTO => toDto(get(id)),
     permissionMode: (id: string): PermissionMode => get(id).permissionMode,
     /** The MCP servers the user added to opencode themself (28 §4); the app's own two are not theirs to manage. */
-    async externalMcp(): Promise<ExternalMcpServerDTO[]> {
-      const servers = await opencode.mcpStatus(directory);
+    async externalMcp(id?: string): Promise<ExternalMcpServerDTO[]> {
+      const servers = await opencode.mcpStatus(id === undefined ? directory : runDirectory(id));
       return Object.entries(servers)
         .filter(([name]) => name !== MCP_SERVER_NAME && name !== MCP_ASSISTANT_SERVER_NAME)
         .map(([name, { status, error }]) => ({ name, status, error: error ?? null }))
@@ -1016,11 +1142,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const byConversation = Map.groupBy(sources.list(), (row) => row.conversationId);
       const ids = new Set(conversations.map((c) => c.id));
       const continuations = new Map(repo.listContinuations().map((c) => [c.conversationId, c]));
+      const catalog = development.catalog(conversations);
       return conversations.map((c) => {
         const summary = summaries.get(c.id);
         if (summary === undefined) throw new Error('Missing assistant usage summary');
         const continuation = continuations.get(c.id);
         return toDto(c, summary, {
+          catalog,
           continuation,
           sources: byConversation.get(c.id) ?? [],
           pending: pending.get(c.id) ?? [],
@@ -1028,21 +1156,24 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         });
       });
     },
-    dispose() {
+    async dispose() {
       for (const state of live.values()) {
         state.summaryLifetime.abort();
         state.turn?.delegation.abort();
       }
       usage.dispose();
+      await terminals.dispose();
     },
     /** The conversation an assistant MCP call comes from (15 §2). */
     useSkill(c: Conversation, input: UserSkillInput, signal?: AbortSignal) {
       const state = liveOf(c.id);
       const turn = state.turn;
+      if (turn?.agent && turn.agent.role !== DevelopmentRole.Build && input.action === 'run')
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'This agent cannot execute scripts');
       if (!turn?.skills) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active user turn');
       return turn.skills.use(input, {
         library: deps.skills,
-        directory: filesDir(c.id),
+        directory: turn.directory,
         signal: signal ? AbortSignal.any([signal, turn.delegation.signal]) : turn.delegation.signal,
         onLoad: ({ id, name, version }) =>
           record(c, [
@@ -1076,12 +1207,27 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       });
     },
     findBySession: (sessionId: string): Conversation | undefined => repo.findBySession(sessionId),
+    mayUseTool(c: Conversation, name: string) {
+      if (c.workspaceId === null) return true;
+      const agent = live.get(c.id)?.turn?.agent;
+      return (
+        agent !== undefined &&
+        (agent.role === DevelopmentRole.Build || developmentReadMcp.some((tool) => tool === name))
+      );
+    },
     filesDir,
 
     search: createConversationSearch(db, transcriptFile),
-    update({ id, title, pinned, archived, modelPreference }: UpdateConversationRequest) {
-      get(id);
+    update({ id, title, pinned, archived, modelPreference, agentId }: UpdateConversationRequest) {
+      const c = get(id);
+      if (agentId !== undefined) {
+        if (busy(id)) throw new AppError(ErrorCode.AssistantBusy, 'Cannot change agents during a turn');
+        if (!c.workspaceId)
+          throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'A development workspace is required');
+        development.agents.find(agentId, c.projectId);
+      }
       repo.updateConversation(id, {
+        ...(agentId !== undefined && { agentId }),
         ...(title !== undefined && { title }),
         ...(pinned !== undefined && { pinned }),
         ...(archived !== undefined && { archived }),
@@ -1094,7 +1240,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return publish(id);
     },
     setPermissionMode(id: string, permissionMode: PermissionMode) {
-      get(id);
+      if (get(id).workspaceId && busy(id))
+        throw new AppError(ErrorCode.AssistantBusy, 'Cannot change development permissions during a turn');
       repo.updateConversation(id, { permissionMode, updatedAt: clock.now() });
       return publish(id);
     },
@@ -1124,6 +1271,105 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return publish(id);
     },
 
+    developmentPreview(sourceId: string) {
+      return continuationContext(
+        transcripts.tail(get(sourceId), ASSISTANT_RECOVERY_ENTRIES),
+        repo.findContinuation(sourceId)?.handoffText,
+      ).text;
+    },
+    async openDevelopment(input: OpenDevelopmentConversation) {
+      const { projectId, sourceId, kind, agentId = DevelopmentRole.Plan } = input;
+      const source = sourceId ? get(sourceId) : undefined;
+      const checkDraft = () => {
+        if (!input.changeDraft) return;
+        const draft = source && get(source.id);
+        if (
+          !draft?.workspaceId ||
+          draft.projectId !== projectId ||
+          draft.opencodeSessionId ||
+          draft.retiredSessionId ||
+          busy(draft.id) ||
+          usage.get(draft.id).latest ||
+          repo.findContinuation(draft.id) ||
+          terminals.list(draft.id).some((t) => t.running) ||
+          transcripts.tail(draft, 1).length
+        ) {
+          throw new AppError(ErrorCode.AssistantBusy, 'This conversation is no longer an unused development draft');
+        }
+      };
+      checkDraft();
+      development.agents.find(agentId, projectId);
+      const workspace = input.workspaceId
+        ? development.active(input.workspaceId, projectId)
+        : await development.createWorkspace(input);
+      if (workspace.kind !== kind)
+        throw new AppError(ErrorCode.ValidationFailed, 'Workspace mode does not match selection');
+      // Git 创建期间用户仍可发送消息，不能把已开始的会话迁到新目录。
+      checkDraft();
+      if (input.changeDraft && source) {
+        repo.updateConversation(source.id, {
+          workspaceId: workspace.id,
+          permissionMode: PermissionMode.Ask,
+          updatedAt: clock.now(),
+        });
+        return publish(source.id);
+      }
+      const id = randomUUID();
+      const now = clock.now();
+      const entries = source && input.carryContext ? transcripts.tail(source, ASSISTANT_RECOVERY_ENTRIES) : [];
+      const preference = input.modelPreference;
+      unit.transact(() => {
+        repo.insertConversation({
+          id,
+          title: '',
+          workspaceId: workspace.id,
+          agentId,
+          projectId,
+          permissionMode: input.permissionMode ?? PermissionMode.Ask,
+          model: preference?.model ?? null,
+          variant: preference?.variant ?? null,
+          isolated: true,
+          createdAt: now,
+          updatedAt: now,
+        });
+        if (source && entries.length) {
+          const summary = continuationContext(entries, repo.findContinuation(source.id)?.handoffText);
+          repo.insertContinuation({
+            conversationId: id,
+            sourceConversationId: source.id,
+            requestId: randomUUID(),
+            cutoffSeq: entries.at(-1)?.seq ?? 0,
+            handoffText: summary.text,
+            handoffKind: summary.kind,
+            attachmentIds: [],
+            draftText: null,
+            createdAt: now,
+            consumedAt: null,
+          });
+        }
+      });
+      return publish(id);
+    },
+    async compact(id: string) {
+      if (busy(id)) throw new AppError(ErrorCode.AssistantBusy, 'Conversation is busy');
+      const source = this.contextSource(id);
+      if (!source.sessionId) throw new AppError(ErrorCode.AssistantModelUnavailable, 'Missing active session');
+      const state = liveOf(id);
+      state.sending = true;
+      publish(id);
+      try {
+        const model = source.model ?? (await opencode.listModels(source.directory)).defaultModel;
+        if (!model) throw new AppError(ErrorCode.AssistantModelUnavailable, 'Missing session model');
+        await opencode.summarizeSession({
+          directory: source.directory,
+          sessionId: source.sessionId,
+          model: parseModelRef(model),
+        });
+      } finally {
+        state.sending = false;
+        publish(id);
+      }
+    },
     async continueConversation({
       id,
       requestId,
@@ -1205,6 +1451,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           model: source.model,
           variant: source.variant,
           projectId: source.projectId,
+          workspaceId: source.workspaceId,
+          agentId: source.agentId,
           opencodeSessionId: null,
           isolated: true,
           retiredSessionId: null,
@@ -1258,8 +1506,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       turn?.delegation.abort();
       usage.pause(id);
       try {
-        if (c.opencodeSessionId !== null) {
-          if (state.busy) {
+        if (c.opencodeSessionId !== null || c.workspaceId !== null) {
+          if (c.opencodeSessionId !== null && state.busy) {
             state.aborting = true;
             await stopRequest(c, turn, AssistantTurnEvent.Abort);
             usage.finish(id, AssistantTurnEvent.Abort);
@@ -1269,11 +1517,24 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             state.permissions.clear();
             record(c, [{ kind: TranscriptEntryKind.System, data: { event: TranscriptSystemEvent.Aborted } }]);
           }
-          await opencode.deleteSession({
-            sessionId: c.opencodeSessionId,
-            directory: c.isolated ? filesDir(id) : directory,
-          });
+          const workspace = c.workspaceId ? development.info(c.workspaceId) : undefined;
+          if (
+            !workspace ||
+            (workspace.status === DevelopmentWorkspaceStatus.Ready &&
+              (workspace.trusted || !workspace.configSources.length))
+          ) {
+            const cwd = c.isolated ? runDirectory(id) : directory;
+            await history.removeSessions(id, cwd);
+            if (c.opencodeSessionId !== null)
+              await opencode.deleteSession({ sessionId: c.opencodeSessionId, directory: cwd });
+          } else {
+            log.warn(
+              { conversationId: id, workspaceId: c.workspaceId },
+              'native session directory unavailable during local history deletion',
+            );
+          }
         }
+        await terminals.closeConversation(id);
         if (c.retiredSessionId !== null) await opencode.deleteSession({ sessionId: c.retiredSessionId, directory });
         usage.finish(id, AssistantTurnEvent.Abort);
         unit.transact(() => {
@@ -1310,12 +1571,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       context: page,
       attachmentIds = [],
       skillIds = [],
+      command,
     }: SendAssistantMessageRequest): Promise<AssistantConversationDTO> {
-      const c = get(id);
       const state = liveOf(id);
       if (state.busy || state.sending || state.deleting || state.stopping)
         throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is busy`, { id });
       if (!opencode.isConnected()) throw new AppError(ErrorCode.OpencodeNotReady, 'opencode is not ready');
+      const c = history.prepare(id);
+      const selectedCommand = command
+        ? resolveAssistantCommand(runDirectory(id), command, agentOf(c)?.role, c.permissionMode)
+        : undefined;
       // Rendered first: a page about a deleted entity fails before anything is recorded.
       const skills = deps.skills.selected(skillIds, c.projectId);
       const optional = deps.skills.automatic(c.projectId).filter((item) => !skillIds.includes(item.id));
@@ -1357,8 +1622,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             );
           state.attached.clear();
           turn.intent = text;
+          turn.command = selectedCommand;
           turn.skills = createSkillRuntime(available);
           const sent = show();
+          if (c.workspaceId) {
+            await history.start(id, turn.id, sessionId);
+            turn.delegation.signal.throwIfAborted();
+          }
           state.page = page;
           const queued = repo.pendingMessages(id);
           const continuation = repo.findContinuation(id);
@@ -1377,7 +1647,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
                   continuation.handoffText,
                   await continuationBudget(
                     opencode,
-                    filesDir(id),
+                    turn.directory,
                     model,
                     turnSystem,
                     [...updates, text, section].join('\n\n'),
@@ -1453,7 +1723,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         } else {
           await opencode.replyPermission({
             permissionId,
-            directory: filesDir(id),
+            directory: state.turn?.directory ?? runDirectory(id),
             reply: reply === PermissionDecision.Always ? PermissionDecision.Once : reply,
           });
           if (reply === PermissionDecision.Always) {

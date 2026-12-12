@@ -54,22 +54,28 @@ const agentSkillRules = z.record(
   }),
 );
 
+const editOptions = {
+  editApi: 'http://127.0.0.1:4000/internal/context/edits',
+  editToken: 'mcp-token',
+  buildAgent: 'aw-development-build',
+};
 describe('opencode 配置生成', () => {
   it('注入两套 MCP、基础与临时 agent 与 bridge 插件', () => {
     // The plugin URL depends on the platform's absolute paths (a drive letter on Windows).
     const { plugin, ...rest } = config(undefined);
-    expect(plugin).toEqual([pathToFileURL(PLUGIN_FILE).href]);
+    expect(plugin).toEqual([[pathToFileURL(PLUGIN_FILE).href, editOptions]]);
     expect(rest).toMatchSnapshot();
   });
 
   it('预算回调只注入通过预研的运行时，其他可托管版本照常启动', () => {
     const input = configInput(undefined, false);
     const plugin = (runtimeVersion: string) => buildOpencodeConfig({ ...input, runtimeVersion }).plugin;
-    expect(plugin('1.18.0')).toEqual([pathToFileURL(PLUGIN_FILE).href]);
+    expect(plugin('1.18.0')).toEqual([[pathToFileURL(PLUGIN_FILE).href, editOptions]]);
     expect(plugin('1.19.0')).toEqual([
       [
         pathToFileURL(PLUGIN_FILE).href,
         {
+          ...editOptions,
           contextApi: 'http://127.0.0.1:4000/internal/context/',
           contextToken: input.mcpToken,
         },

@@ -96,5 +96,6 @@ export const ONBOARDING_COPY = {
   copied: '已复制',
   addFirstProject: '添加第一个项目',
   addFirstProjectHint: '选择一个本地 Git 仓库的根目录。AI 会在独立的分支和工作区里改代码，不会碰你当前的工作区。',
-  envNotReady: '请先解决上面未就绪的项目。',
+  envNotReady: '添加项目需要可用的 Git。请完成上面的 Git 检测。',
+  projectFirst: '可以先添加项目，查看文件和变更。若模型配置在仓库里，请在新建开发对话时核对并信任项目配置。',
 } as const;

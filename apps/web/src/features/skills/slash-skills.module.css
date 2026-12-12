@@ -41,6 +41,8 @@
   flex-shrink: 0;
 }
 .menu button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 12px;
 }

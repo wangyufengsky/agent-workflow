@@ -1,0 +1,65 @@
+.panel {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--raised);
+  gap: 3px;
+  padding: 5px 8px;
+}
+.row,
+.tabs,
+.tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+.tabs {
+  flex: 1;
+}
+.row > *,
+.tabs > *,
+.tools > * {
+  flex-shrink: 0;
+}
+.path {
+  min-width: 50px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+.view {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  overflow: auto;
+}
+.tab {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  padding: 4px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.tab[aria-pressed="true"] {
+  background: var(--fill-2);
+  color: var(--ink);
+}

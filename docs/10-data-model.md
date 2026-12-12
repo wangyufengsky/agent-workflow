@@ -981,3 +981,18 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 | `assistant_turns` | `variant` 和既有 `model` 记录本轮提交选择，空值不推测实际推理强度。 |
 
 升级前关闭应用，完整复制同一时刻的用户数据目录，包含数据库及其日志、附件、历史、工作文件与版本目录。升级失败先保留现场。回退时关闭新版，用备份另行恢复到空目录后配套启动旧版。不要把旧数据库和升级后的文件混用。回退到备份时点后，之后新增的内容只在保留的新版副本中。
+
+## 0071 · 项目开发
+
+[迁移](../packages/server/migrations/0071_development_workspaces.sql) 新增下表。`assistant_conversations.workspace_id` 可空，空值沿用原通用助手目录。`agent_id` 保存内置名或自定义 ID。`assistant_turns.development_agent` 与 `permission_mode` 保存该轮角色与权限快照，旧记录为空。旧 `isolated` 和 `retired_session_id` 的迁移含义不变。
+
+| 表 | 内容与保留规则 |
+| --- | --- |
+| assistant_workspaces | 项目、原仓库、目录身份、模式、分支、基准、已有修改路径与创建或释放结果。多个对话可共享。与任务 worktrees 表独立，删除项目和对话不会递归清除用户仓库 |
+| assistant_development_agents | 个人或项目定义、基础角色、说明、补充提示、模型与强度 |
+| assistant_development_trust | 按项目和仓库路径核对信任，删除项目时级联移除 |
+| assistant_changes | 每个开发轮次一行，保存接收请求的 session、起始消息序号、分支和提交、可归因路径的前后字节与模式、索引条目及不明来源的冲突。随轮次删除 |
+| assistant_forks | 子对话主键、父对话标识与截止序号。只对子对话级联，父对话丢失仍能阅读副本和附件 |
+| assistant_restores | 按对话与自增 ID 查询。记录首末轮、结束序号、原会话、方向、未完成路径和恢复链结束时间。已撤销内容保留在原 JSONL，UI 按区间标记 |
+
+升级前退出应用并备份整个数据目录、独立配置的工作区及原仓库。降级需还原同一时点的数据与程序。数据库快照不包含工作区本身，回退前请先另存升级后新增的提交和未提交修改。

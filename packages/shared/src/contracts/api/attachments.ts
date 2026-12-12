@@ -16,6 +16,8 @@ export type LineRange = z.infer<typeof lineRangeSchema>;
 /** Where a project file snapshot was read (30 §2.1); paths are relative to the project or worktree root. */
 const projectFileOriginSchema = z.object({
   projectId: z.string(),
+  workspaceId: z.string().optional(),
+  version: z.string().optional(),
   /** The task whose worktree was read; null for the project's main working tree. */
   taskId: z.string().nullable(),
   path: z.string(),

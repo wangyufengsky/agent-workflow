@@ -5,7 +5,9 @@ import { host } from '../../core/platform.ts';
 import { runGit } from './git.cli.ts';
 
 /** Branch, upstream distance and changes; the workbench adds what else the main worktree's state needs (27 §6.2). */
-export type WorkTreeStatus = Omit<GitStatusDTO, 'operation' | 'identity' | 'fetchedAt'>;
+export type WorkTreeStatus = Omit<GitStatusDTO, 'operation' | 'identity' | 'fetchedAt' | 'files'> & {
+  files: Array<GitStatusDTO['files'][number] & { oldPath?: string }>;
+};
 
 /** Number of space-separated fields before the path in porcelain v2 entries (`1`, `2`, `u`). */
 const FIELDS_BEFORE_PATH: Readonly<Record<string, number>> = { '1': 8, '2': 9, u: 10 };
@@ -47,9 +49,13 @@ export function parseStatus(output: string): WorkTreeStatus {
     const before = FIELDS_BEFORE_PATH[kind];
     if (before === undefined) throw new Error(`Unexpected git status entry ${field}`);
     const parts = field.split(' ');
-    status.files.push({ path: parts.slice(before).join(' '), code: parts[1] ?? '' });
     // A rename or copy is followed by its original path.
-    if (kind === '2') i += 1;
+    const oldPath = kind === '2' ? fields[++i] : undefined;
+    status.files.push({
+      path: parts.slice(before).join(' '),
+      code: parts[1] ?? '',
+      ...(oldPath === undefined ? {} : { oldPath }),
+    });
   }
   status.clean = status.files.length === 0;
   return status;
@@ -58,7 +64,7 @@ export function parseStatus(output: string): WorkTreeStatus {
 /** Branch, upstream distance and changes of the work tree at `cwd`. */
 export async function readStatus(
   cwd: string,
-  options?: { readOnly?: boolean; includeUntracked?: boolean },
+  options?: { readOnly?: boolean; includeUntracked?: boolean | 'all' },
 ): Promise<WorkTreeStatus> {
   const args = [
     ...(options?.readOnly === true ? ['--no-optional-locks'] : []),
@@ -66,7 +72,9 @@ export async function readStatus(
     '--porcelain=v2',
     '--branch',
     '-z',
-    ...(options?.includeUntracked === true ? ['--untracked-files=normal'] : []),
+    ...(options?.includeUntracked
+      ? [options.includeUntracked === 'all' ? '--untracked-files=all' : '--untracked-files=normal']
+      : []),
   ];
   const { stdout } = await runGit(args, { cwd });
   return parseStatus(stdout);

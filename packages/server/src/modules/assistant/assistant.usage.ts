@@ -1,4 +1,10 @@
-import { AssistantTurnEvent, assistantTurnMachine, transition } from '@aw/shared';
+import {
+  AssistantTurnEvent,
+  assistantTurnMachine,
+  type DevelopmentAgentDTO,
+  type PermissionMode,
+  transition,
+} from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
@@ -63,6 +69,8 @@ export function createAssistantUsage(deps: {
       messageId: string,
       model: string | null,
       variant: string | null,
+      agent?: DevelopmentAgentDTO,
+      permissionMode?: PermissionMode,
     ) {
       const timeoutMs = deps.settings.get('attempt.timeoutMinutes') * 60_000;
       const turn = repo.create({
@@ -70,6 +78,8 @@ export function createAssistantUsage(deps: {
         source,
         model,
         variant,
+        developmentAgent: agent ? JSON.stringify(agent) : null,
+        permissionMode: permissionMode ?? null,
         startedAt: deps.clock.now(),
         timeoutMs,
       });

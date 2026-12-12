@@ -8,11 +8,12 @@ import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { useSetConversationPermission } from '../assistant/assistant.queries.ts';
+import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
+import { useWorkbench } from '../assistant/workspace-state.ts';
 import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
 import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
-import { useSlashSkills } from '../skills/assistant-skill-picker.tsx';
 import { AddMenu } from './add-menu.tsx';
 import styles from './assistant.module.css';
 import { useAbortAssistant } from './assistant.queries.ts';
@@ -53,15 +54,29 @@ export function Composer({
   const chatMode = conversation?.permissionMode ?? draftMode;
   const [skillIds, setSkillIds] = useSkillDraft(conversation?.id);
   const projects = useQuery(projectsQuery).data ?? [];
-  const files = useAttachmentDraft(0, conversation?.id);
+  const reserved = useWorkbench(conversation?.id ?? '').refs?.length ?? 0;
+  const files = useAttachmentDraft(reserved, conversation?.id);
   const boundId = conversation === undefined ? projectId : conversation.projectId;
   const pickers = useAttachmentPickers(
     files,
-    projects.some((p) => p.id === boundId) && boundId !== null ? { projectId: boundId, refName: 'HEAD' } : undefined,
+    !conversation?.workspace && projects.some((p) => p.id === boundId) && boundId !== null
+      ? { projectId: boundId, refName: 'HEAD' }
+      : undefined,
   );
   const context = useContextAttachments(files);
   const { ask, isPending, error } = useAsk();
-  const slash = useSlashSkills(inputRef, text, setText, skillIds, setSkillIds, true, boundId);
+  const slash = useWorkspaceInput(
+    inputRef,
+    text,
+    setText,
+    skillIds,
+    setSkillIds,
+    true,
+    conversation,
+    boundId,
+    { attachmentIds: files.ids, clearAttachments: files.clear, permissionMode: chatMode },
+    model.ref,
+  );
   const abort = useAbortAssistant();
   const busy = conversation?.busy === true;
   const empty = text.trim() === '';
@@ -128,6 +143,7 @@ export function Composer({
             ]}
             onOpen={context.capture}
           />
+          {slash.controls}
           {model.picker}
           <PermissionPicker
             value={chatMode}

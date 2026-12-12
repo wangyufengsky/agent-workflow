@@ -1,0 +1,228 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  position: relative;
+}
+.stack > :first-child {
+  flex: 1;
+  min-height: 0;
+}
+.rail {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  width: var(--rail-width);
+  max-width: min(46vw, 52cqw);
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  font-size: var(--fs-sm);
+}
+.rail[data-expanded] {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: auto;
+  max-width: none;
+}
+@container (max-width: 720px) {
+  .rail {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    width: auto;
+    max-width: none;
+  }
+}
+.web {
+  min-height: 0;
+  flex: 1;
+}
+.head,
+.tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+.head {
+  border-bottom: 1px solid var(--hairline);
+  padding: var(--s-2) var(--s-3);
+}
+fieldset.tools {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+  max-height: 7rem;
+  overflow: auto;
+}
+.tools input[type="number"] {
+  width: 5rem;
+}
+.tools > button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.location {
+  font: var(--fs-sm) var(--font-mono);
+  color: var(--sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 15rem;
+}
+.column {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--s-3);
+  gap: var(--s-3);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.scroll {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.scroll h3 {
+  font-size: var(--fs-md);
+  margin: var(--s-4) 0 var(--s-2);
+}
+.summary {
+  margin: 0 0 var(--s-3);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-2) var(--s-3);
+}
+.summary dt {
+  color: var(--sub);
+}
+.summary dd {
+  margin: 0;
+}
+.tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tree .tree {
+  margin-left: var(--s-3);
+  border-left: 1px solid var(--hairline);
+}
+.tree button,
+.list button,
+.suggestions button,
+.jump {
+  width: 100%;
+  display: block;
+  padding: var(--s-2);
+  text-align: start;
+  overflow-wrap: anywhere;
+  border-radius: var(--r-sm);
+}
+.list {
+  overflow: auto;
+  min-height: 6rem;
+  max-height: 45%;
+}
+.list section {
+  margin-top: var(--s-3);
+}
+.list small {
+  color: var(--sub);
+}
+.patch {
+  flex: 1;
+  min-height: 8rem;
+  overflow: auto;
+}
+.tree button:hover,
+.list button:hover,
+.jump:hover,
+.suggestions button:hover {
+  background: var(--fill-2);
+}
+.list button[aria-pressed="true"],
+.tools button[aria-pressed="true"],
+.suggestions button[aria-selected="true"] {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+}
+.code {
+  display: flex;
+  flex: 1;
+  min-height: 8rem;
+  min-width: 0;
+  background: var(--bg-sunken);
+  border-radius: var(--r-sm);
+}
+.code pre,
+.code textarea {
+  font: var(--fs-sm) / 1.6 var(--font-mono);
+  padding: var(--s-2);
+  background: transparent;
+  border: none;
+  margin: 0;
+  color: inherit;
+}
+.code pre {
+  overflow: hidden;
+  flex: none;
+  text-align: right;
+  color: var(--sub);
+  border-right: 1px solid var(--line);
+}
+.code textarea {
+  min-width: 0;
+  flex: 1;
+  resize: none;
+  white-space: pre;
+  overflow: auto;
+}
+.terminal {
+  min-height: 0;
+  max-height: 42%;
+  flex: none;
+  position: relative;
+  border-top: 1px solid var(--line);
+}
+.resize {
+  appearance: none;
+  position: absolute;
+  inset-inline: 0;
+  top: -4px;
+  height: 8px;
+  width: 100%;
+  margin: 0;
+  z-index: 1;
+  cursor: row-resize;
+  touch-action: none;
+  background: transparent;
+}
+.resize::-webkit-slider-thumb {
+  appearance: none;
+}
+.resize:hover,
+.resize:focus-visible {
+  background: var(--accent-line);
+}
+.suggestions {
+  overflow: auto;
+  max-height: min(17rem, 26vh);
+  font-size: var(--fs-sm);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  padding: var(--s-2);
+}
+.suggestions small {
+  color: var(--sub);
+}

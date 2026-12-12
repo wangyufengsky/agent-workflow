@@ -9,8 +9,8 @@ import {
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
-import { useEffect, useId, useRef, useState } from 'react';
-import { create } from 'zustand';
+import { useEffect, useId, useRef } from 'react';
+
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
@@ -22,15 +22,15 @@ import { HOME_COPY as C } from '../../copy/home.ts';
 import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { usePendingForm, useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery } from '../assistant/assistant.queries.ts';
-import { BrowserSurface } from '../assistant/browser-surface.tsx';
 import { ConversationContinuation } from '../assistant/conversation-continuation.tsx';
 import { ConversationMenu, titleOf } from '../assistant/conversation-menu.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
-import { usePane } from '../assistant/pane.tsx';
 import { SourceBar } from '../assistant/source-bar.tsx';
 import { UsageButton } from '../assistant/usage-line.tsx';
 import { useAsk } from '../assistant/use-ask.ts';
+import { useLayout, WorkspaceRail, WorkspaceStack, WorkspaceTools } from '../assistant/workspace-layout.tsx';
+import { openPanel, updateWorkbench } from '../assistant/workspace-state.ts';
 import { attachmentQuery } from '../attachments/attachments.api.ts';
 import { Character } from '../companion/character.tsx';
 import { MyPreview } from '../preview/my-preview.tsx';
@@ -44,7 +44,6 @@ import { WorkRail } from './work-rail.tsx';
 
 /** How many conversations the idle home page lists by name (28 §2.1); the rest are under「全部对话」. */
 const RECENT_SHOWN = 3;
-const useBrowsers = create<Record<string, boolean>>(() => ({}));
 
 const route = getRouteApi(ROUTE_IDS.home);
 
@@ -137,10 +136,10 @@ function HomeConversation({
   composer: React.ReactNode;
 }) {
   const navigate = useNavigate();
-  const browser = useBrowsers((s) => s[conversation.id] === true);
-  const pane = usePane('browser', 440, 300, 860);
+  const { panel, previewTaskId } = useLayout(conversation);
+  const browser = panel === 'browser';
   const desktop = window.aw !== undefined;
-  const [previewTaskId, setPreviewTaskId] = useState('');
+
   const projects = useQuery(projectsQuery).data;
   const tasks = useQuery({ ...tasksQuery(), enabled: desktop }).data;
   const previewTasks =
@@ -159,83 +158,83 @@ function HomeConversation({
     void navigate({ to: ROUTES.home, search: (s) => ({ projectId: s.projectId, conversation: id }) });
   return (
     <ConversationContinuation conversation={conversation} onContinued={select}>
-      <div className={styles.conversation}>
-        <div className={styles.conversationMain}>
-          <header className={styles.conversationHead}>
-            <Character mood={conversation.busy ? 'thinking' : undefined} />
-            <div>
-              <ConversationMenu conversations={conversations} active={conversation} onSelect={select} />
-              <ConversationProjectSelect
-                value={conversation.projectId}
-                projects={projects ?? []}
-                onChange={(id) =>
-                  void navigate({
-                    to: ROUTES.home,
-                    search: (s) => ({
-                      ...s,
-                      assistant: true,
-                      conversation: undefined,
-                      assistantProjectId: id ?? undefined,
-                    }),
-                    replace: true,
-                  })
-                }
-              />
-            </div>
-            <IconButton
-              icon="browser"
-              aria-pressed={browser}
-              label={browser ? WORKBENCH_COPY.closeBrowser : WORKBENCH_COPY.splitBrowser}
-              onClick={() => {
-                setPreviewTaskId('');
-                useBrowsers.setState({ [conversation.id]: !browser });
-              }}
-            />
-            {desktop && previewTasks.length > 0 && (
-              <select
-                className="input"
-                aria-label={ASSISTANT_BROWSER_COPY.preview}
-                value={previewTaskId}
-                onChange={(event) => {
-                  useBrowsers.setState({ [conversation.id]: false });
-                  setPreviewTaskId(event.target.value);
+      <WorkspaceStack conversation={conversation}>
+        <div className={styles.conversation}>
+          <div className={styles.conversationMain}>
+            <header className={styles.conversationHead}>
+              <Character mood={conversation.busy ? 'thinking' : undefined} />
+              <div>
+                <ConversationMenu conversations={conversations} active={conversation} onSelect={select} />
+                <ConversationProjectSelect
+                  value={conversation.projectId}
+                  projects={projects ?? []}
+                  onChange={(id) =>
+                    void navigate({
+                      to: ROUTES.home,
+                      search: (s) => ({
+                        ...s,
+                        assistant: true,
+                        conversation: undefined,
+                        assistantProjectId: id ?? undefined,
+                      }),
+                      replace: true,
+                    })
+                  }
+                />
+              </div>
+              <WorkspaceTools conversation={conversation} />
+              <IconButton
+                icon="browser"
+                aria-pressed={browser}
+                label={browser ? WORKBENCH_COPY.closeBrowser : WORKBENCH_COPY.splitBrowser}
+                onClick={() => {
+                  openPanel(conversation.id, browser ? null : 'browser');
                 }}
-              >
-                <option value="">
-                  {previewTaskId === '' ? ASSISTANT_BROWSER_COPY.preview : ASSISTANT_BROWSER_COPY.closePreview}
-                </option>
-                {previewTasks.map((task) => (
-                  <option key={task.id} value={task.id}>
-                    {task.key} · {task.title}
+              />
+              {desktop && previewTasks.length > 0 && (
+                <select
+                  className="input"
+                  aria-label={ASSISTANT_BROWSER_COPY.preview}
+                  value={previewTaskId}
+                  onChange={(event) => {
+                    updateWorkbench(conversation.id, { panel: null, previewTask: event.target.value });
+                  }}
+                >
+                  <option value="">
+                    {previewTaskId === '' ? ASSISTANT_BROWSER_COPY.preview : ASSISTANT_BROWSER_COPY.closePreview}
                   </option>
-                ))}
-              </select>
-            )}
-            <Link to={ROUTES.home} search={(s) => ({ projectId: s.projectId, assistant: true })} className="btn sm">
-              <Icon name="plus" size="sm" />
-              {C.newConversation}
-            </Link>
-          </header>
-          <SourceBar conversation={conversation} />
-          <div className={styles.stream} data-testid="home-messages">
-            <MessageList key={conversation.id} conversation={conversation} />
-            <UsageButton conversationId={conversation.id} usage={conversation.usage} />
+                  {previewTasks.map((task) => (
+                    <option key={task.id} value={task.id}>
+                      {task.key} · {task.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Link to={ROUTES.home} search={(s) => ({ projectId: s.projectId, assistant: true })} className="btn sm">
+                <Icon name="plus" size="sm" />
+                {C.newConversation}
+              </Link>
+            </header>
+            <SourceBar conversation={conversation} />
+            <div className={styles.stream} data-testid="home-messages">
+              <MessageList key={conversation.id} conversation={conversation} />
+              <UsageButton conversationId={conversation.id} usage={conversation.usage} />
+            </div>
+            {composer}
           </div>
-          {composer}
+          {panel ? (
+            <WorkspaceRail key={conversation.id} conversation={conversation} />
+          ) : previewTaskId === '' ? (
+            conversation.workspace ? null : (
+              <WorkRail />
+            )
+          ) : (
+            <aside className={styles.preview} aria-label={ASSISTANT_BROWSER_COPY.preview}>
+              <HomePreview key={previewTaskId} taskId={previewTaskId} />
+            </aside>
+          )}
         </div>
-        {browser ? (
-          <aside className={styles.browserPane} style={{ width: pane.width }}>
-            {pane.handle}
-            <BrowserSurface besideConversation />
-          </aside>
-        ) : previewTaskId === '' ? (
-          <WorkRail />
-        ) : (
-          <aside className={styles.preview} aria-label={ASSISTANT_BROWSER_COPY.preview}>
-            <HomePreview key={previewTaskId} taskId={previewTaskId} />
-          </aside>
-        )}
-      </div>
+      </WorkspaceStack>
     </ConversationContinuation>
   );
 }

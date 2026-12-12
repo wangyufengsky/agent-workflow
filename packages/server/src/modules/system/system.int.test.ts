@@ -7,6 +7,7 @@ import {
   MasterPasswordState,
   OPENCODE_VERSION,
   recheckEnvironmentOp,
+  trustDevelopmentProjectOp,
   updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -102,6 +103,22 @@ describe('可用的模型（D162）', () => {
       },
     ]);
     expect(body.ready).toBe(true);
+  });
+
+  it('读取环境不会初始化未信任项目的插件，授权后模型可用，撤销后不再加载', async () => {
+    t = await createTestApp();
+    const { project } = await addProject(t, {
+      files: { '.opencode/plugins/local.js': 'export const test=async()=>({})' },
+    });
+    t.fake.projectModels.set(project.repoPath, [
+      { providerId: 'private', modelId: 'local', name: 'Local', contextLimit: null },
+    ]);
+    const available = async () => (await t.call(getEnvironmentOp, {})).body.models.available.map((m) => m.providerId);
+    expect(await available()).not.toContain('private');
+    await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true });
+    expect(await available()).toContain('private');
+    await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: false });
+    expect(await available()).not.toContain('private');
   });
 
   it('全局配置里的模型不注明项目，项目里同名的不重复列出', async () => {

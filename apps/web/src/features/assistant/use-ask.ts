@@ -1,4 +1,4 @@
-import { type AssistantConversationDTO, type ModelEffort, PermissionMode } from '@aw/shared';
+import { type AssistantCommand, type AssistantConversationDTO, type ModelEffort, PermissionMode } from '@aw/shared';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { create } from 'zustand';
@@ -6,6 +6,7 @@ import { ROUTES } from '../../app/routes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useCreateConversation, useSendMessage } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
+import { updateWorkbench, workspaceFiles } from './workspace-state.ts';
 
 /** 欢迎建议与手动输入共用同一个新对话模型选择，首次发送成功后清除。 */
 const useDraftPreferences = create<Record<string, ModelEffort | null>>(() => ({}));
@@ -35,17 +36,23 @@ export function useAsk() {
     attachmentIds: readonly string[],
     skillIds: readonly string[],
     onSent?: () => void,
+    command?: AssistantCommand,
   ) => {
+    const refs = workspaceFiles(target.id);
     const message = {
       id: target.id,
       text,
       context: page,
+      ...(refs.length ? { workspaceFiles: refs } : {}),
+      ...(command ? { command } : {}),
       ...(skillIds.length === 0 ? {} : { skillIds: [...skillIds] }),
       ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
     };
     const sent = () => {
       if (draftTarget.current) useDraftPreferences.setState({ [target.projectId ?? '']: null });
       draftTarget.current = undefined;
+      if (refs.length)
+        updateWorkbench(target.id, { refs: workspaceFiles(target.id).filter((ref) => !refs.includes(ref)) });
       onSent?.();
     };
     if (onHome) {
@@ -75,23 +82,24 @@ export function useAsk() {
     projectId: string | null = null,
     skillIds: readonly string[] = [],
     permissionMode: PermissionMode = PermissionMode.Ask,
+    command?: AssistantCommand,
   ) => {
     const modelPreference = useDraftPreferences.getState()[projectId ?? ''] ?? null;
-    if (conversation !== undefined) sendTo(conversation, text, attachmentIds, skillIds, onSent);
+    if (conversation !== undefined) sendTo(conversation, text, attachmentIds, skillIds, onSent, command);
     else if (
       draftTarget.current?.projectId === projectId &&
       draftTarget.current?.permissionMode === permissionMode &&
       draftTarget.current.modelPreference?.model === modelPreference?.model &&
       draftTarget.current.modelPreference?.variant === modelPreference?.variant
     )
-      sendTo(draftTarget.current, text, attachmentIds, skillIds, onSent);
+      sendTo(draftTarget.current, text, attachmentIds, skillIds, onSent, command);
     else
       create.mutate(
         { projectId, permissionMode, modelPreference },
         {
           onSuccess: (c) => {
             draftTarget.current = c;
-            sendTo(c, text, attachmentIds, skillIds, onSent);
+            sendTo(c, text, attachmentIds, skillIds, onSent, command);
           },
         },
       );

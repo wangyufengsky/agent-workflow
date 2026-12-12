@@ -185,3 +185,9 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 ## 日常工作台回归（50 · 01–06）
 
 `e2e/daily-workbench.electron.spec.ts` 使用构建后的应用、空数据目录、真实 OpenCode 与本机 HTTP 模型和网站。先登录再导入带参考文件、模板和脚本的目录。脚本审批期间新建第二个对话，选择另一个模型，返回第一段对话批准，核对模型请求、文件内容和原标签登录状态。与 `personal-browser.electron.spec.ts` 的原生宿主走查、`opencode.skills.oc.test.ts` 的真实角色与来源验证、`assistant.lifecycle.oc.test.ts` 的模型排队验证配合使用。
+
+## 项目开发回归（50 · 07–14）
+
+- `assistant.development.int.test.ts`、`assistant.workspace-files.int.test.ts`、`assistant.history.int.test.ts`、`assistant.commands.int.test.ts` 与 `assistant.terminals.int.test.ts` 在临时目录验证实际文件、索引、SQLite、授权、释放与重启。历史中断用 SQLite 触发器让最终记账失败，重开后核对断点和外部编辑。
+- `assistant.lifecycle.oc.test.ts` 用脚本模型调用真实工具，核对插件信任、角色、待办、压缩后请求、分支截止点、连续撤销和索引。`assistant.commands.oc.test.ts` 单独记录 1.19.0 原生恢复行为，在临时仓库验证工作目录、终端输入、尺寸、中文、进程回收和凭据隔离。
+- `assistant-development`、`workspace`、`assistant-commands` 和 `shell-assistant-workbench` 浏览器旅程覆盖工作区及 Agent 编辑、按行引用、计划、命令和消息定位。`daily-workbench.electron.spec.ts` 继续同一临时用户的日常旅程，在隔离分支编辑中文文件，运行示例测试并撤销恢复，与原仓库未提交内容对照。

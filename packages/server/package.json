@@ -27,6 +27,7 @@
     "fastify": "5.12.7",
     "gaussdb-cursor": "0.2.2",
     "gaussdb-node": "0.2.2",
+    "jsonc-parser": "3.3.1",
     "jszip": "3.10.2",
     "mammoth": "1.13.0",
     "mysql2": "3.24.6",

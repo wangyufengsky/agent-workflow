@@ -9,6 +9,7 @@ import {
   createAssistantContinuationOp,
   createConversationOp,
   deleteConversationOp,
+  deleteDevelopmentAgentOp,
   ErrorCode,
   getAssistantBrowserControlOp,
   getAssistantContinuationHistoryOp,
@@ -18,14 +19,20 @@ import {
   listAssistantFilesOp,
   listConfirmationsOp,
   listConversationsOp,
+  listDevelopmentAgentsOp,
+  listDevelopmentWorkspacesOp,
   listExternalMcpOp,
+  openDevelopmentConversationOp,
   previewAssistantFileOp,
+  releaseDevelopmentWorkspaceOp,
   replyAssistantPermissionOp,
+  saveDevelopmentAgentOp,
   searchConversationsOp,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   snapshotAssistantContextOp,
   stopWhisperOp,
+  trustDevelopmentProjectOp,
   updateConversationOp,
   whisperOp,
 } from '@aw/shared';
@@ -33,9 +40,10 @@ import { implement } from '../../core/operations/operations.ts';
 import type { BrowserService } from '../browser/index.ts';
 import type { Office } from '../office/index.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
-import type { AssistantService } from './assistant.service.ts';
+import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import type { AssistantSnapshots } from './assistant.snapshots.ts';
 import type { WhisperService } from './assistant.whisper.ts';
+import { prepareAssistantMessage } from './assistant.workbench.ts';
 
 export const confirmedBrowserOperation = implement(actAssistantBrowserOp, () => {
   throw new AppError(ErrorCode.ValidationFailed, 'Use the conversation confirmation');
@@ -48,8 +56,21 @@ export function assistantOperations(
   snapshots: AssistantSnapshots,
   browser: BrowserService,
   office: Office,
+  deps: Pick<AssistantServiceDeps, 'attachments' | 'projects' | 'locks'>,
 ) {
   return [
+    implement(listDevelopmentWorkspacesOp, async ({ projectId, sourceId }) => ({
+      ...(await conversations.development.list(projectId)),
+      ...(sourceId && { contextPreview: conversations.developmentPreview(sourceId) }),
+    })),
+    implement(openDevelopmentConversationOp, (input) => conversations.openDevelopment(input)),
+    implement(trustDevelopmentProjectOp, ({ projectId, trusted }) =>
+      conversations.development.trust(projectId, trusted),
+    ),
+    implement(releaseDevelopmentWorkspaceOp, ({ id }) => conversations.development.release(id)),
+    implement(listDevelopmentAgentsOp, ({ projectId }) => ({ items: conversations.development.agents.all(projectId) })),
+    implement(saveDevelopmentAgentOp, (input) => conversations.development.agents.save(input)),
+    implement(deleteDevelopmentAgentOp, ({ id }) => conversations.development.agents.remove(id)),
     implement(snapshotAssistantContextOp, (input) => snapshots.create(input)),
     implement(whisperOp, () => whisper.generate()),
     implement(stopWhisperOp, () => whisper.stop()),
@@ -88,7 +109,13 @@ export function assistantOperations(
       return browser.handoffAssistantControl(id, tabId, manual);
     }),
     confirmedBrowserOperation,
-    implement(sendAssistantMessageOp, (input) => conversations.send(input)),
+    implement(sendAssistantMessageOp, async (input) =>
+      conversations.send(
+        input.workspaceFiles?.length || input.attachmentIds?.length
+          ? await prepareAssistantMessage(conversations, deps, input)
+          : input,
+      ),
+    ),
     implement(abortAssistantOp, ({ id }) => conversations.abort(id)),
     implement(replyAssistantPermissionOp, ({ id, permissionId, reply }) =>
       conversations.replyPermission(id, permissionId, reply),
@@ -97,7 +124,7 @@ export function assistantOperations(
     implement(previewAssistantFileOp, ({ id, path, sheet }) =>
       office.previewFile(conversations.fileOf(id, path), sheet),
     ),
-    implement(listExternalMcpOp, async () => ({ items: await conversations.externalMcp() })),
+    implement(listExternalMcpOp, async ({ id }) => ({ items: await conversations.externalMcp(id) })),
     implement(listConfirmationsOp, ({ id }) => {
       conversations.get(id);
       return { items: confirmations.list(id) };

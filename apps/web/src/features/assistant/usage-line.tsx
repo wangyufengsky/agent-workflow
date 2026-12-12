@@ -4,6 +4,8 @@ import { Elapsed } from '../../components/elapsed.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_USAGE_COPY as C } from '../../copy/assistant.ts';
 import { CONTEXT_COPY } from '../../copy/context.ts';
+import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
+import { PERMISSIONS_COPY } from '../../copy/permissions.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
 import styles from './assistant.module.css';
 
@@ -46,6 +48,17 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
         <div title={C.since(usage.recordedFrom)}>
           {C.total(usage.tokensInput, usage.tokensOutput, usage.unknownTurns)} · {C.recordedSince(usage.recordedFrom)}
         </div>
+        {turn.agent && (
+          <details>
+            <summary>
+              {D.agent(turn.agent)} · {D.tools}
+            </summary>
+            <div>
+              {D.names[turn.agent.role]} · {turn.permissionMode && PERMISSIONS_COPY[turn.permissionMode].name}
+            </div>
+            <code>{turn.agent.tools.join(', ')}</code>
+          </details>
+        )}
         {turn.model && <div>{[turn.model, turn.variant].filter(Boolean).join(' · ')}</div>}
         <div>{C.limit(turn.timeoutMs)}</div>
         <button

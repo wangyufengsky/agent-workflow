@@ -111,6 +111,8 @@ opencode 全局事件 `permission.asked`（含 `id`、`sessionID`、`permission`
 | 子进程 | execa | 10.2.0 |
 | GitHub / GitLab | @octokit/rest / @gitbeaker/rest | 22.0.1 / 43.8.0 |
 | 日志 | pino | 10.4.0 |
+| 开发工作台终端模拟器与窗口适配 | @xterm/xterm / @xterm/addon-fit | 6.0.0 / 0.11.0 |
+| 读取带注释的 OpenCode 命令配置 | jsonc-parser | 3.3.1 |
 | 测试 | vitest / @playwright/test | 5.0.5 / 1.64.1 |
 | 界面走查的对比度检查 | @axe-core/playwright（E2E 中只跑 `color-contrast` 规则，M6-01） | 4.13.0 |
 | 页面体检的可访问性规则（v1.3，29 §7.2） | axe-core（server 的运行时依赖，MPL-2.0，原样打包；`axe.source` 注入页面，只取 `critical` / `serious`） | 4.13.0 |
@@ -327,6 +329,8 @@ export function taskOperations(tasks: TasksService) {
 - 模型额度（D186，`modules/model-slots`）：`scheduler.maxConcurrentAttempts` 是所有使用模型的会话共享的上限。交互的会话（不属于任务的尝试：知识问答、PPT、Git 审查、提交信息、需求拆解、成员分析；助手单轮）向它要额度，用满时先来先得排队（尝试为 `queued`，助手一轮显示排队位置），拿到额度后才建会话、开始计时；任务的规划与节点由调度器在「后台份额」内派发：最多用上限减一（上限为 1 时可用这一个），交互已占的不给，有请求排队时不再派发新的。占用按需计数：等待用户、opencode 重试模型请求（D163）的会话不占；等完继续时不再排队，可能短暂超过上限。桌宠碎碎念不排队，用满时这次跳过（`MODEL_SLOTS_FULL`）。
 - 调度器：后台份额 `backgroundLimit`（计入 `running`/`verifying` 的节点与规划中的任务）、每任务上限 `maxConcurrentNodesPerTask`（另计入等待输入的节点）；事件驱动（任务、节点、尝试、设置、运行时、模型额度变化）触发一次调度，同一时刻只有一次调度在运行，不轮询（D47）；每次调度先把任务占用的数目告诉模型额度，再派发。纯决策函数为 `scheduler.decide.ts`。
 
+- 开发工作区创建、释放和撤销按仓库加锁。释放还核对 Git 登记、目录身份、运行中的对话和终端、未提交内容及被忽略文件。删除对话不释放目录。文件恢复保留逐文件断点，中断后核对已写文件再继续。工作区以外的副作用由原系统管理。
+
 ## 9. 安全边界
 
 - renderer：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、CSP `default-src 'self'`；主窗口禁止导航到应用以外的地址、禁止 `window.open`。
@@ -335,10 +339,12 @@ export function taskOperations(tasks: TasksService) {
 - 执行 MCP：独立令牌；每次调用根据 sessionID 解析到唯一的活动尝试，工具按尝试类型授权。
 - Git：所有调用设置 `LC_ALL=C`（D37），参数数组传参。
 - 助手 MCP（v1.1）：独立令牌；调用按会话归属到助手对话（执行任务的会话调用不了）；写操作经用户确认；凭据字段不进入工具 schema，凭据只能在表单中由用户输入；助手不能修改「总是允许」、opencode 路径、bash 策略与 worktree 目录（D65），也不能修改信任的 CA 与代理（D164、D165）。
-- 助手会话：`directory` 为 `<数据目录>/assistant/`，`external_directory: deny`，bash 为只读规则、其余询问。
+- 通用助手从 `assistant/files/<对话 ID>` 运行，绑定项目只改变业务上下文。项目开发的运行目录取自已选择的工作区，输出与附件仍放在对话数据区。项目配置可能加载本地插件，未信任时只检查来源、文件与 Git 状态。模型探测、原生会话、终端和命令沿用同一信任决定。
 - 数据库工具：只读事务（SQL Server 为从不提交的事务）+ 按方言的语句检查 + 行数与超时限制（24 §4）。
 - 浏览器（v1.3，29 §5.4）：AI 的标签页只打开任务预览地址与设置 `browser.sites` 允许的网站，只读网站上 AI 发出的写请求与 WebSocket 由 main 在网络层拦下；用户标签页中规则不允许的地址交给系统浏览器；下载、权限请求、文件选择框一律拒绝；不开远程调试端口；工具返回的页面内容在工具说明与提示词中标为数据、不是指令；应用不向页面填写任何已保存的凭据，网站登录由用户在设置里自己完成。助手不能修改 `browser.sites`（D65 的同一思路）。
 - 页面预览（v1.3，29 §4）：开发服务器以项目配置的命令在任务 worktree 里运行（与检查命令同一个 shell、`killDescendants`），只监听后端分配的 127.0.0.1 端口；worktree 删除前与应用退出时结束整棵进程树。
+
+- 开发助手的权限上限来自基础角色，切换时刷新会话规则，轮次记下当时的选择。终端由用户控制，输出按对话和终端双重定位。应用控制变量不传给工具进程，托管 OpenCode 运行配置不传给 Bash 和个人终端。
 
 ## 10. 角色助手与桌宠扩展（32）
 

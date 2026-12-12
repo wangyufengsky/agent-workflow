@@ -2,6 +2,8 @@ import {
   type AssistantConfirmationDTO,
   type AssistantConversationDTO,
   AssistantToolName,
+  AssistantTurnStatus,
+  DevelopmentRole,
   MCP_ASSISTANT_TOOL_PREFIX,
   needsConfirmationOutputSchema,
   PermissionDecision,
@@ -43,9 +45,11 @@ import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { FileCard } from './file-card.tsx';
+import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
 import { ReplyMarkdown } from './reply-markdown.tsx';
 import { type ToolResult, ToolRow } from './tool-row.tsx';
+import { ImplementationPlan } from './workspace-context.tsx';
 
 /** A call that waits for the user shows as its confirmation card, not as a row of its own (15 §4). */
 function waitsForConfirmation(tool: string, result: ToolResult | undefined): boolean {
@@ -123,6 +127,7 @@ type Rendered = {
   onContinue: (() => void) | null;
   /** Where the latest turn starts: the last user message's `seq`. */
   turnStart: number;
+  planSeq: number | undefined;
   /** The text or thinking the assistant is writing right now (a typing caret, the thinking's last lines). */
   writingKey: string | number | undefined;
   /** How long each thinking part took, by `partId`. */
@@ -141,6 +146,9 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
           </div>
           {entry.data.attachments !== undefined && <SentAttachments attachments={entry.data.attachments} />}
           {entry.data.skills !== undefined && <UsedSkills skills={entry.data.skills} />}
+          {(!ctx.conversation.busy || entry.seq < ctx.turnStart) && (
+            <MessageActions conversation={ctx.conversation} seq={entry.seq} />
+          )}
         </div>
       );
     case TranscriptEntryKind.Text:
@@ -260,7 +268,15 @@ const Message = memo(function Message({
       data-kind={entry.kind}
       data-fresh={fresh || undefined}
     >
-      {body}
+      <UndoneMessage conversation={ctx.conversation} seq={entry.seq}>
+        {body}
+        {entry.kind === TranscriptEntryKind.Text && (!ctx.conversation.busy || entry.seq < ctx.turnStart) && (
+          <MessageActions conversation={ctx.conversation} seq={entry.seq} />
+        )}
+        {entry.kind === TranscriptEntryKind.Text && ctx.planSeq === entry.seq && (
+          <ImplementationPlan conversation={ctx.conversation} source={entry.data.text} seq={entry.seq} />
+        )}
+      </UndoneMessage>
     </div>
   );
 });
@@ -299,6 +315,12 @@ function Stream({
   const writingKey =
     conversation.busy && last !== undefined && 'partId' in last && last.data.text !== '' ? keyOf(last) : undefined;
   const seconds = useMemo(() => thinkingSeconds(entries), [entries]);
+  const planSeq =
+    !conversation.busy &&
+    conversation.usage.latest?.agent?.role === DevelopmentRole.Plan &&
+    conversation.usage.latest.status === AssistantTurnStatus.Completed
+      ? entries.findLast((e) => e.kind === TranscriptEntryKind.Text && e.seq > turnStart)?.seq
+      : undefined;
   const ctx = useMemo<Rendered>(
     () => ({
       conversation,
@@ -307,10 +329,11 @@ function Stream({
       pro,
       onContinue,
       turnStart,
+      planSeq,
       writingKey,
       seconds,
     }),
-    [conversation, confirmations, results, pro, onContinue, turnStart, writingKey, seconds],
+    [conversation, confirmations, results, pro, onContinue, turnStart, planSeq, writingKey, seconds],
   );
   // Writing text or thinking shows itself and a running call its own shimmer; otherwise the panel shows it is thinking.
   const runningCall = last?.kind === TranscriptEntryKind.ToolCall && !results.has(last.data.callId);

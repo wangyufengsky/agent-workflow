@@ -6,7 +6,7 @@ import {
 } from '@aw/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { useId, useRef, useState } from 'react';
+import { type Ref, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
@@ -16,11 +16,13 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { ASSISTANT_COPY as A } from '../../copy/assistant.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
 import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery, useDeleteConversation, useUpdateConversation } from './assistant.queries.ts';
 import { titleOf } from './conversation-menu.tsx';
+import { WorkspaceDialog } from './development-workspaces.tsx';
 import { usePane, usePanelOpen, useWide } from './pane.tsx';
 import { locateMessage, waitingFor } from './reading-position.ts';
 import styles from './session-rail.module.css';
@@ -124,7 +126,8 @@ function status(c: AssistantConversationDTO) {
   return null;
 }
 
-function Sessions({ onVisit }: { onVisit: () => void }) {
+function Sessions({ onVisit, search }: { onVisit: () => void; search: Ref<HTMLInputElement> }) {
+  const [development, selectProject] = useState<string>();
   const projects = useQuery(projectsQuery);
   const query = useQuery(conversationsQuery);
   const navigate = useNavigate();
@@ -186,6 +189,9 @@ function Sessions({ onVisit }: { onVisit: () => void }) {
       <section key={projectId ?? label}>
         <div className={styles.group}>
           <h3 className="ellipsis">{label}</h3>
+          {projectId && (
+            <IconButton icon="branch" label={D.developIn(label)} onClick={() => selectProject(projectId)} />
+          )}
           {projectId !== undefined && (
             <IconButton
               icon="plus"
@@ -204,8 +210,18 @@ function Sessions({ onVisit }: { onVisit: () => void }) {
   const hits = results.data?.pages.flatMap((page) => page.items).filter((hit) => byId.has(hit.id)) ?? [];
   return (
     <div className={styles.list}>
+      {development && (
+        <WorkspaceDialog
+          initialProjectId={development}
+          close={() => {
+            selectProject(undefined);
+            onVisit();
+          }}
+        />
+      )}
       <input
         className="input"
+        ref={search}
         type="search"
         value={text}
         placeholder={C.search}
@@ -270,6 +286,23 @@ export function useSessionRail() {
   const [expanded, setExpanded] = usePanelOpen('aw.sessions.open', window.innerWidth >= 1400);
   const [drawer, setDrawer] = useState(false);
   const open = wide ? expanded : drawer;
+  const search = useRef<HTMLInputElement>(null);
+  const [focus, setFocus] = useState(false);
+  useEffect(() => {
+    const show = () => {
+      if (wide) setExpanded(true);
+      else setDrawer(true);
+      setFocus(true);
+    };
+    window.addEventListener('aw:show-sessions', show);
+    return () => window.removeEventListener('aw:show-sessions', show);
+  }, [wide, setExpanded]);
+  useLayoutEffect(() => {
+    if (open && focus) {
+      search.current?.focus();
+      setFocus(false);
+    }
+  }, [open, focus]);
   const pane = usePane('sessions', 248, 192, 380);
   return {
     toggle: (
@@ -289,13 +322,13 @@ export function useSessionRail() {
       expanded && (
         <aside className={styles.rail} style={{ width: pane.width }} aria-label={C.sessions}>
           <h2>{C.sessions}</h2>
-          <Sessions onVisit={() => {}} />
+          <Sessions search={search} onVisit={() => {}} />
           {pane.handle}
         </aside>
       )
     ) : (
       <Drawer title={C.sessions} open={drawer} onOpenChange={setDrawer}>
-        <Sessions onVisit={() => setDrawer(false)} />
+        <Sessions search={search} onVisit={() => setDrawer(false)} />
       </Drawer>
     ),
   };

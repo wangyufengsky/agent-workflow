@@ -128,7 +128,12 @@ function errorResult(info: ErrorInfo, hint: string | undefined): CallToolResult 
  */
 export function createAssistantToolRegistry(
   tools: readonly AssistantTool[],
-  deps: { settings: SettingsService; log: Logger; findBySession(sessionId: string): Conversation | undefined },
+  deps: {
+    settings: SettingsService;
+    log: Logger;
+    findBySession(sessionId: string): Conversation | undefined;
+    mayUseTool(c: Conversation, name: string): boolean;
+  },
 ): McpTools & { permits(name: string): boolean } {
   const { settings, log } = deps;
   const usable = (tool: AssistantTool) => tool.mode === UiMode.Simple || settings.get('ui.mode') === UiMode.Pro;
@@ -162,6 +167,8 @@ export function createAssistantToolRegistry(
       const { [MCP_SESSION_ARG]: sessionId, ...rest } = args;
       try {
         const conversation = resolveConversation(sessionId);
+        if (!deps.mayUseTool(conversation, name))
+          throw new AppError(ErrorCode.McpToolNotAllowed, 'This development role cannot call this tool', { name });
         if (!usable(tool)) {
           throw new AppError(ErrorCode.McpToolNotAllowed, `${name} needs pro mode`, { mode: settings.get('ui.mode') });
         }

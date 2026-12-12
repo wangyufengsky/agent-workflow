@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MCP_ASSISTANT_TOOL_PREFIX, McpToolName } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
+import { createRepo, git } from './helpers.ts';
 
+const file = '计算 规则.cjs';
+const original = 'module.exports = (a, b) => {\n  return a - b;\n};\n';
+const manual = original + '// 用户的未提交修改\n';
+const plan = '把第二行的减法改为加法。';
 const tool = MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill;
 const skill = 'daily-review';
 const review = '请生成审查报告';
@@ -59,25 +64,34 @@ function localServices(models: string[]) {
       last?.role === 'user' && text.includes(review) && input.tools?.some((t) => t.function.name === tool);
     const reference = last?.role === 'tool' && text.includes('INSTRUCTIONS_OK');
     const result = last?.role === 'tool' && text.includes('OUTPUT_OK');
-    const args = reviewRequest
-      ? { action: 'read', name: skill, path: 'references/check.txt' }
-      : reference
-        ? { action: 'run', name: skill, path: 'scripts/report.cjs', interpreter: 'node' }
-        : null;
+    const planning = last?.role === 'user' && text.includes('规划修复加法') && text.includes(file);
+    const implementing = last?.role === 'user' && text.includes('运行 node test.cjs');
+    const read = last?.role === 'tool' && text.includes('return a - b');
+    const edited = last?.role === 'tool' && text.includes('Edit applied');
+    const args = implementing
+      ? { filePath: file }
+      : read
+        ? { filePath: file, oldString: 'a - b', newString: 'a + b' }
+        : reviewRequest
+          ? { action: 'read', name: skill, path: 'references/check.txt' }
+          : reference
+            ? { action: 'run', name: skill, path: 'scripts/report.cjs', interpreter: 'node' }
+            : null;
     if (reviewRequest || (last?.role === 'user' && text.includes('第二个对话'))) models.push(input.model);
+    const name = implementing ? 'read' : read ? 'edit' : tool;
     const delta = args
       ? {
           role: 'assistant',
           tool_calls: [
             {
               index: 0,
-              id: `call_${args.action}`,
+              id: `call_${'action' in args ? args.action : name}`,
               type: 'function',
-              function: { name: tool, arguments: JSON.stringify(args) },
+              function: { name, arguments: JSON.stringify(args) },
             },
           ],
         }
-      : { role: 'assistant', content: result ? '报告已保存' : answer };
+      : { role: 'assistant', content: planning ? plan : edited ? '已修改加法' : result ? '报告已保存' : answer };
     res.setHeader('content-type', 'text/event-stream');
     for (const choice of [
       { delta, finish_reason: null },
@@ -91,8 +105,8 @@ function localServices(models: string[]) {
   });
 }
 
-test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间切换模型和会话，再回来收取报告', async () => {
-  test.setTimeout(150_000);
+test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间切换模型和会话，收取报告后在独立工作区规划、实施、测试并撤销恢复', async () => {
+  test.setTimeout(240_000);
   const root = mkdtempSync(join(tmpdir(), 'aw-daily-'));
   const data = join(root, 'profile');
   const folder = join(root, skill);
@@ -112,6 +126,16 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
  console.log('OUTPUT_OK');
  `,
   );
+  const repo = createRepo();
+  writeFileSync(join(repo, file), original);
+  writeFileSync(
+    join(repo, 'test.cjs'),
+    `const sum=require('./${file}');require('node:assert/strict').equal(sum(1,2),3);require('node:fs').writeFileSync('tested.txt',String(sum(1,2)));console.log('PASS: 1 + 2 = 3');`,
+  );
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'fixture');
+  writeFileSync(join(repo, file), manual);
+  const initialStatus = git(repo, 'status', '--porcelain');
   const models: string[] = [];
   const server = localServices(models);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -200,6 +224,70 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await link('浏览器').click();
     await expect(button('测试账户')).toBeVisible();
     await expect(url).toHaveValue(`${origin}/`);
+    await link('项目').click();
+    const dialog = page.getByRole('dialog');
+    await page.getByLabel('仓库目录').fill(repo);
+    await button('添加项目').click();
+    await expect(page.getByRole('heading', { name: 'Everything is a Workflow.' })).toBeVisible();
+    await rail.getByRole('button', { name: /在 .+ 新建开发对话/ }).click();
+    await expect(dialog).toContainText('有 1 个未提交的路径');
+    await dialog.getByRole('button', { name: '新建开发对话' }).click();
+    await expect(button('Plan')).toBeVisible();
+    const gitPaths = git(repo, 'worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => line.slice(9));
+    expect(gitPaths).toHaveLength(2);
+    const cwd = gitPaths.find((p) => p !== repo);
+    if (!cwd) throw new Error('Missing development workspace');
+    const source = join(cwd, file);
+    expect(readFileSync(source, 'utf8')).toBe(original);
+    await model.selectOption('daily/chat');
+    await button('文件').click();
+    const filesPanel = page.getByRole('complementary', { name: '文件', exact: true });
+    await filesPanel.getByRole('button', { name: file }).click();
+    await filesPanel.getByLabel('起始行').fill('2');
+    await filesPanel.getByLabel('结束行').fill('2');
+    await filesPanel.getByRole('button', { name: '引用选区' }).click();
+    await input.fill('规划修复加法');
+    await input.press('ControlOrMeta+Enter');
+    await expect(messages).toContainText(plan, { timeout: 30000 });
+    expect(readFileSync(source, 'utf8')).toBe(original);
+    await messages.getByRole('button', { name: '按计划实施' }).click();
+    await expect(dialog).toContainText(cwd);
+    await dialog.getByLabel('编辑计划', { exact: true }).fill(plan + ' 运行 node test.cjs。');
+    await dialog.getByRole('button', { name: '确认切换到 Build 并实施' }).click();
+    await messages.getByRole('button', { name: '允许一次', exact: true }).click({ timeout: 30000 });
+    await expect(messages).toContainText('已修改加法', { timeout: 30000 });
+    const fixed = original.replace('a - b', 'a + b');
+    expect(readFileSync(source, 'utf8')).toBe(fixed);
+    await button('变更').click();
+    const changes = page.getByRole('complementary', { name: '变更', exact: true });
+    await changes.getByRole('button', { name: '本轮可归因的修改' }).click();
+    await expect(changes).toContainText('a + b');
+    await button('终端').click();
+    const terminal = page.getByRole('region', { name: '终端', exact: true });
+    await terminal.getByRole('button', { name: '新建终端' }).click();
+    await expect(terminal.getByText(cwd, { exact: true })).toBeVisible();
+    await terminal.locator('.xterm-screen').click();
+    await page.keyboard.type('node test.cjs');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => existsSync(join(cwd, 'tested.txt')), { timeout: 15000 }).toBe(true);
+    expect(readFileSync(join(cwd, 'tested.txt'), 'utf8')).toBe('3');
+    await terminal.getByRole('button', { name: '收起终端' }).click();
+    await button('撤销修改').click();
+    await expect(dialog).toContainText(file);
+    await dialog.getByRole('button', { name: '撤销修改' }).click();
+    await expect(button('恢复修改')).toBeVisible();
+    expect(readFileSync(source, 'utf8')).toBe(original);
+    await expect(input).toHaveValue(/运行 node test.cjs/);
+    await button('恢复修改').click();
+    await dialog.getByRole('button', { name: '恢复修改' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(input).toHaveValue('');
+    expect(readFileSync(source, 'utf8')).toBe(fixed);
+    expect(readFileSync(join(repo, file), 'utf8')).toBe(manual);
+    expect(git(repo, 'status', '--porcelain')).toBe(initialStatus);
   } finally {
     await app.close();
     server.close();

@@ -1,0 +1,50 @@
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+  font-size: var(--fs-sm);
+  min-width: 0;
+}
+.action {
+  background: transparent;
+  color: var(--sub);
+  border: 0;
+  padding: var(--s-1);
+  border-radius: var(--s-1);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.action:hover,
+.action:focus-visible {
+  background: var(--bg-sunken);
+  color: var(--ink);
+}
+.prompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 9em;
+  overflow: auto;
+  padding: var(--s-2);
+  background: var(--bg-sunken);
+}
+.file {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-block: var(--s-2);
+}
+.file > summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.undone {
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: var(--s-3);
+  color: var(--sub);
+}
+
+@media (hover: hover) {
+  [data-message-key]:not(:hover, :focus-within) .action {
+    opacity: 0;
+  }
+}

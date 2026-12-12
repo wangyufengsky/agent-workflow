@@ -1,0 +1,335 @@
+import {
+  type AssistantConversationDTO,
+  type DevelopmentWorkspaceInfo,
+  DevelopmentWorkspaceKind as Kind,
+  listDevelopmentWorkspacesOp,
+  openDevelopmentConversationOp,
+  releaseDevelopmentWorkspaceOp,
+  DevelopmentWorkspaceStatus as Status,
+  trustDevelopmentProjectOp,
+} from '@aw/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useId, useState } from 'react';
+import { callOperation } from '../../api/client.ts';
+import { ROUTES } from '../../app/routes.ts';
+import { Button } from '../../components/button.tsx';
+import { Dialog } from '../../components/dialog.tsx';
+import { ErrorState } from '../../components/error-state.tsx';
+import { ASSISTANT_COPY } from '../../copy/assistant.ts';
+import { COMMON_COPY } from '../../copy/common.ts';
+import { DEVELOPMENT_COPY as C } from '../../copy/development.ts';
+import { useUiStore } from '../../state/ui.store.ts';
+import { environmentQuery } from '../onboarding/environment.queries.ts';
+import { projectsQuery } from '../projects/projects.queries.ts';
+import { conversationsQuery, updateConversation } from './assistant.queries.ts';
+import s from './development.module.css';
+import { updateWorkbench } from './workspace-state.ts';
+
+function Changes({ files }: { files: string[] }) {
+  return files.length ? (
+    <details>
+      <summary>{C.dirty(files.length)}</summary>
+      <pre className={s.files}>{files.join('\n')}</pre>
+    </details>
+  ) : (
+    <span className="hint">{C.clean}</span>
+  );
+}
+function Existing({
+  item,
+  selected,
+  name,
+  choose,
+  close,
+  refresh,
+}: {
+  item: DevelopmentWorkspaceInfo;
+  selected: boolean;
+  name: string;
+  choose: (id: string) => void;
+  close: () => void;
+  refresh: () => Promise<void>;
+}) {
+  const [confirm, ask] = useState(false);
+  const release = useMutation({
+    mutationFn: () => callOperation(releaseDevelopmentWorkspaceOp, { id: item.id }),
+    onSuccess: refresh,
+  });
+  const busy = item.terminals || item.conversations.some((c) => c.busy) || item.changes.length || item.ignored.length;
+  const reason = item.locked ? C.releaseLocked : !item.branch ? C.releaseDetached : busy ? C.releaseBusy : undefined;
+  const ready = item.status === Status.Ready;
+  return (
+    <section className={s.block} data-selected={selected || undefined}>
+      <label className={s.row}>
+        <input type="radio" name={name} checked={selected} disabled={!ready} onChange={() => choose(item.id)} />
+        {item.branch ?? C.detached} · {C.base(item.baseSha)}
+      </label>
+      <code>{item.directory}</code>
+      <span className="hint">{C.owners(item.conversations.length, item.terminals, item.commits)}</span>
+      {item.conversations.map((c) => (
+        <Link key={c.id} to={ROUTES.home} search={{ conversation: c.id }} onClick={close}>
+          {c.title || ASSISTANT_COPY.untitled}
+        </Link>
+      ))}
+      {ready ? (
+        <>
+          <Changes files={item.changes} />
+          {item.ignored.length > 0 && (
+            <details>
+              <summary>{C.ignored}</summary>
+              <pre className={s.files}>{item.ignored.join('\n')}</pre>
+            </details>
+          )}
+          {confirm ? (
+            <>
+              <span>{C.releaseTip}</span>
+              {reason && <span role="status">{reason}</span>}
+              <div className={s.row}>
+                <Button size="sm" onClick={() => ask(false)}>
+                  {COMMON_COPY.cancel}
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  pending={release.isPending}
+                  disabled={!!reason}
+                  onClick={() => release.mutate()}
+                >
+                  {C.confirmRelease}
+                </Button>
+              </div>
+              {release.isError && <ErrorState error={release.error} />}
+            </>
+          ) : (
+            <div>
+              <Button size="sm" onClick={() => ask(true)}>
+                {C.release}
+              </Button>
+            </div>
+          )}
+        </>
+      ) : (
+        <span role="status">
+          {item.status === Status.Creating
+            ? C.creating
+            : item.problem === 'creation' || item.problem === 'interrupted'
+              ? C.interrupted
+              : C.missing}
+        </span>
+      )}
+    </section>
+  );
+}
+
+export function WorkspaceDialog({
+  source,
+  initialProjectId,
+  close,
+}: {
+  source?: AssistantConversationDTO | undefined;
+  initialProjectId?: string | null | undefined;
+  close: () => void;
+}) {
+  const projects = useQuery(projectsQuery);
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const name = useId();
+  const [project, setProject] = useState(initialProjectId);
+  const [choice, choose] = useState<string>(Kind.Isolated);
+  const [ref, setRef] = useState('');
+  const [carry, setCarry] = useState(false);
+  const projectId = projects.data?.find((p) => p.id === project)?.id ?? projects.data?.[0]?.id ?? '';
+  const sourceId = source?.id;
+  const changeDraft =
+    !!source?.workspace &&
+    source.projectId === projectId &&
+    !source.usage.latest &&
+    !source.continuation &&
+    !source.busy;
+  const queryKey = ['development', 'workspaces', projectId, sourceId ?? null];
+  const list = useQuery({
+    queryKey,
+    queryFn: () => callOperation(listDevelopmentWorkspacesOp, { projectId, sourceId }),
+    enabled: !!projectId,
+  });
+  const data = list.data;
+  const existing = data?.items.find((item) => item.id === choice);
+  const refresh = async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['development', 'workspaces', projectId] }),
+      client.invalidateQueries({ queryKey: conversationsQuery.queryKey }),
+    ]);
+  };
+  const trust = useMutation({
+    mutationFn: (trusted: boolean) => callOperation(trustDevelopmentProjectOp, { projectId, trusted }),
+    onSuccess: () => Promise.all([refresh(), client.invalidateQueries({ queryKey: environmentQuery.queryKey })]),
+  });
+  const direct = choice === Kind.Direct;
+  const start = useMutation({
+    mutationFn: () =>
+      callOperation(openDevelopmentConversationOp, {
+        projectId,
+        kind: direct ? Kind.Direct : Kind.Isolated,
+        ...(existing && { workspaceId: existing.id }),
+        ...(choice === Kind.Isolated && ref.trim() && { ref: ref.trim() }),
+        sourceId,
+        changeDraft,
+        carryContext: carry && !!data?.contextPreview,
+      }),
+    onSuccess: async (c) => {
+      if (c.id === sourceId) updateWorkbench(c.id, { path: null, refs: [], change: null, tree: [] });
+      await updateConversation(client, c);
+      close();
+      await navigate({ to: ROUTES.home, search: { conversation: c.id } });
+      useUiStore.getState().focusHomeInput();
+    },
+    onError: () => list.refetch(),
+  });
+  const configs = [
+    ...new Set([...(data?.configSources ?? []), ...(data?.items.flatMap((item) => item.configSources) ?? [])]),
+  ];
+  return (
+    <Dialog
+      open
+      title={changeDraft ? C.change : C.start}
+      onOpenChange={close}
+      footer={
+        <>
+          <Button disabled={start.isPending} onClick={close}>
+            {COMMON_COPY.cancel}
+          </Button>
+          <Button
+            variant="primary"
+            pending={start.isPending}
+            disabled={
+              !data ||
+              trust.isPending ||
+              (!direct && (choice === Kind.Isolated ? !data.commit : existing?.status !== Status.Ready))
+            }
+            onClick={() => start.mutate()}
+          >
+            {changeDraft ? C.change : C.start}
+          </Button>
+        </>
+      }
+    >
+      <div className={s.content}>
+        {projects.isError && <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />}
+        {projects.data?.length === 0 && (
+          <Link to={ROUTES.projects} onClick={close}>
+            {C.projects}
+          </Link>
+        )}
+        {projects.isPending && COMMON_COPY.loading}
+        {projectId && (
+          <>
+            <label className="field">
+              {C.project}
+              <select
+                className="select"
+                value={projectId}
+                onChange={(e) => {
+                  setProject(e.target.value);
+                  choose(Kind.Isolated);
+                  setRef('');
+                  start.reset();
+                  trust.reset();
+                }}
+              >
+                {projects.data?.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {list.isPending && COMMON_COPY.loading}
+            {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
+          </>
+        )}
+        {data && (
+          <>
+            <section className={s.block}>
+              <code>{data.directory}</code>
+              <div className={s.row}>
+                <strong>
+                  {data.branch ?? C.detached} · {data.commit?.slice(0, 10) ?? C.empty}
+                </strong>
+                <Button size="sm" variant="ghost" pending={list.isFetching} onClick={() => void list.refetch()}>
+                  {C.refresh}
+                </Button>
+              </div>
+              <Changes files={data.changes} />
+            </section>
+            {(!!configs.length || data.trusted) && (
+              <section className={s.block}>
+                <strong>{data.trusted ? C.trusted : C.trust}</strong>
+                <pre className={s.files}>{configs.join('\n')}</pre>
+                <span>{data.trusted ? C.revokeTip : C.risk}</span>
+                <div>
+                  <Button size="sm" pending={trust.isPending} onClick={() => trust.mutate(!data.trusted)}>
+                    {data.trusted ? C.revoke : C.trust}
+                  </Button>
+                </div>
+                {trust.isError && <ErrorState error={trust.error} />}
+              </section>
+            )}
+            <section className={s.block} data-selected={choice === Kind.Isolated || undefined}>
+              <label className={s.row}>
+                <input
+                  type="radio"
+                  name={name}
+                  checked={choice === Kind.Isolated}
+                  disabled={!data.commit}
+                  onChange={() => choose(Kind.Isolated)}
+                />
+                <strong>{C.isolated}</strong>
+              </label>
+              <span>{C.isolatedTip}</span>
+              {choice === Kind.Isolated && data.commit && (
+                <label className="field">
+                  {C.reference}
+                  <input className="input" placeholder={C.head} value={ref} onChange={(e) => setRef(e.target.value)} />
+                </label>
+              )}
+            </section>
+            <section className={s.block} data-selected={direct || undefined}>
+              <label className={s.row}>
+                <input type="radio" name={name} checked={direct} onChange={() => choose(Kind.Direct)} />
+                <strong>{C.direct}</strong>
+              </label>
+              <span>{C.directTip}</span>
+            </section>
+            {!!data.items.length && <strong>{C.worktrees}</strong>}
+            {data.items.map((item) => (
+              <Existing
+                key={item.id}
+                name={name}
+                item={item}
+                selected={choice === item.id}
+                choose={choose}
+                close={close}
+                refresh={async () => {
+                  if (item.id === choice) choose(Kind.Isolated);
+                  await refresh();
+                }}
+              />
+            ))}
+            {source && <span className="hint">{changeDraft ? C.changeNote : C.previous}</span>}
+            {data.contextPreview && (
+              <section className={s.block}>
+                <label className={s.row}>
+                  <input type="checkbox" checked={carry} onChange={(e) => setCarry(e.target.checked)} />
+                  {C.carry}
+                </label>
+                <pre className={s.files}>{data.contextPreview}</pre>
+              </section>
+            )}
+          </>
+        )}
+        {start.isError && <ErrorState error={start.error} />}
+      </div>
+    </Dialog>
+  );
+}
