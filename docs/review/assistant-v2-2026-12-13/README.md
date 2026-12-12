@@ -156,3 +156,34 @@ AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-skill-reading.
 `bc91c7d4` 的桌面全量中，HTTP 认证和后续读取成功，随后 [网站登录用例](../../../e2e/site-login.electron.spec.ts) 在 `afterEach` 关闭应用超过原 30 秒。与 L01 的任务结果等待分开记录。
 
 [预览夹具](../../../e2e/fixtures/user-preview/main.cjs) 在窗口仍打开时先通知后端退出，顺序与 [17 §3.5](../../17-cross-platform.md) 相反。用临时 TCP 转发保留窗口正在发往测试后端的未完成导航请求，客户端断开时同步关闭上游。原夹具未在默认 5 秒断言窗口里退出，探针清理连接后才关闭窗口。对齐正式应用后，约 5 ms 浏览器和上游连接均已断开，109 ms 观察到窗口关闭，190 ms 进程正常退出。另以独立连接观察到默认会话先释放、后端随后关闭。测试核对退出码并等待临时站点清理完成。未更改产品、时限或重试。最初的超时未留下具体连接栈，不能认定与探针完全相同。
+
+## 第二批复验记录
+
+沿用第一批主线 `403165ab`。以下是 macOS 上的定向复验，完整候选、CI、失败与修复记录见本批 PR。
+
+| 编号与负责人 | 起点 → 实现 | 原因与改动 | 主 Agent 定向复验 |
+| --- | --- | --- | --- |
+| A01 甲 | 403165ab → b1f33c09 | 原界面偏好限制路由和工具。撤除全局模式，操作由原风险策略和会话角色决定 | `assistant.unified.int`、`tasks.list.int`、`unified-navigation`。无旧键、simple、pro 的 MCP 清单一致，实际 git_status 命中临时 HEAD。只读角色即使选完全访问仍不能写设置。七类深链可打开，跨项目任务计数独立于分页 |
+| A02 乙 | 403165ab → b1f33c09 | 独立导航与会话栏重复，历史子会话与分叉缺少明确区分。按真实委派关系定位 | `unified-conversation`、`shell-assistant-workbench`。重名项目按路径区分，五条后可展开，置顶、归档恢复、跨页正文搜索、分叉与旧子会话均可找回。待授权时切换会话再回来，审批仍指向原请求 |
+| A03 乙 | 403165ab → b1f33c09 | 输入、阅读位置和表单生命周期分散。按会话保留编辑内容，清除已成功转交的弹窗 | `unified-conversation`、`workspace`、`task-transfer`。中文选词不发送，换行、附件、文件引用、模型用量、后台回复与阅读位置通过。转任务后回到讨论，原表单不再挡住正文 |
+| A04 甲 | 403165ab → b1f33c09 | 运行状态与设置入口分散。复用真实状态事件，保留设置校验与凭据处理 | `unified-navigation` 以六种契约响应验证两条路由。`runtime-status.electron` 观察查看不换进程，主动重启后从运行中到启动中再回运行中。设置、请求头和项目经重启核对 |
+| A05 丙 | 403165ab → b1f33c09 | 单面板切换丢失对象位置。以会话和真实资源为标识组织有序标签 | `assistant-tabs` 浏览器与 Electron，`workspace-acceptance`。同文件跳行复用、不同工作区同名隔离，键盘与拖动排序、溢出菜单、关闭相邻、分屏和焦点通过。两个真实 PTY 收起后续输，显式结束一个不影响另一个 |
+| A06 丙 | 403165ab → b1f33c09 | 控制动作与观看入口分离。复用原生页签、动作定位和尝试归属，普通工作流单独提供回放 | `assistant-browser`、`browser-evidence`、`personal-browser`、`task-preview`。真实字段变化、接管交还与撤销、同网址并行、125% 缩放指示与遮挡、独立窗口和三帧回看通过。L01 在原断言时限内显示通过并清空测试 Cookie |
+
+### 实际旅程和边界
+
+- [主会话亮色](verified/reading-codex.png) · [暗色](verified/reading-default.png) · [长列表亮色](verified/history-codex.png) · [暗色](verified/history-default.png)
+- [1440 分屏亮色](verified/split-1440-codex.png) · [暗色](verified/split-1440-default.png) · [1280 自动让出左栏](verified/split-1280-codex.png) · [1024×700 文件覆盖栏](verified/split-1024-default.png)。使用合成数据与 FakeOpencode。最小窗口检查完整菜单、文件区、引用与输入边界。引用后焦点回到草稿。
+- [串联旅程](../../../e2e/daily-workbench.electron.spec.ts) 使用本机真实 OpenCode、脚本模型、临时 Git 工作区、PTY 和本机测试站点。A 等待 Skill 授权，B 写中文多行草稿，从搜索回到 A 允许一次。查看报告，读写、撤销和恢复临时文件。终端保留半条命令，在同一页登录并交还，收起后去设置切换主题。返回核对已登录页面、控制范围、B 的草稿和原始会话，再补齐命令，检查测试文件结果及转任务回跳。
+- [登录交接](../../../e2e/browser-case-handoff.electron.spec.ts) 本次点击继续后的时间分别为恢复 590 ms、尝试结束 612 ms、收到尝试更新 623 ms、收到任务更新 664 ms、移除视图 696 ms、结果可见 739 ms、Cookie 清空 740 ms。整条用例耗时 4.6 s。真实站点与第三方账号未参与。
+- [分支查询 live](../../../live/assistant-branches.live.test.ts) 用相同的 macOS、OpenCode 1.19.0 和 DeepSeek `deepseek/deepseek-flash`，每次创建临时仓库与随机本地分支。第一批同树候选 `10f859ca` 在普通对话未调用工具，要求切换模式，单轮 2969 ms。去除界面过滤后调用一次 `git_branches`，命中实际分支，工作目录干净，单轮 2661 ms。各一次采样说明可达性，模型选工具及耗时会波动。原始模型报告留在本机，避免带出路径和会话标识。
+- 新版存储读取时仅剔除已废弃的 `ui.mode`，原行留给旧版本，写入该键返回 400。无新表或数据迁移。用原配置对比主题、模型、授权、请求头、站点、网络、调度与项目，保存启动动画偏好后重启确认。第三批才接入协作摘要、问答、PPT、任务标签及新委派流程。
+
+```sh
+pnpm test:int assistant.unified.int tasks.list.int assistant.mcp.int assistant.recovery.int settings.int assistant.development.int assistant.history.int assistant.tasks.int assistant.terminals.int assistant.collaboration.int skill-runtime.int
+pnpm build
+pnpm exec playwright test unified-navigation unified-conversation workspace-acceptance assistant-tabs shell-assistant-workbench task-transfer task-preview --project=browser
+pnpm exec playwright test daily-workbench runtime-status assistant-tabs assistant-browser browser-evidence browser-case-handoff personal-browser user-preview --project=electron
+# 仅在已配置并获准使用真实模型的合成测试环境中执行
+AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-branches.live
+```
