@@ -34,7 +34,7 @@ test('对话与直接开始的任务分别保存权限，任务详情可以继�
   }
   await full.click();
   await queueTurn(request, project, { title: '定位根因' }, [{ type: 'hang' }]);
-  await page.getByLabel('需求').fill('检查这个项目的任务权限');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('检查这个项目的任务权限');
   await page.getByRole('button', { name: /^开始/ }).click();
   await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+/);
   await page.getByRole('button', { name: '任务权限 · 完全访问' }).click();

@@ -135,7 +135,7 @@ for (const item of cases) {
     const workflows = page.getByRole('group', { name: '选择流程开始任务' });
     await workflows.getByRole('button', { name: /^更多流程/ }).click();
     await workflows.getByRole('button', { name: /^文档与表格/ }).click();
-    await page.getByLabel('需求').fill(`整理一份 ${item.format} 运营复盘`);
+    await page.getByRole('textbox', { name: '需求', exact: true }).fill(`整理一份 ${item.format} 运营复盘`);
     await page.getByRole('button', { name: /^开始/ }).click();
     await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+/, { timeout: TASK_RUN_TIMEOUT_MS });
     const workbench = page.getByTestId('artifact-workbench');

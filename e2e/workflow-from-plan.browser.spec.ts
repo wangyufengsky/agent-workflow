@@ -30,7 +30,7 @@ test('将待确认的 AI 计划保存为固定流程', async ({ page, request })
   ]);
   await page.goto(`/?projectId=${project.id}`);
   await pickWorkflow(page, '新功能开发');
-  await page.getByLabel('需求').fill('实现功能');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('实现功能');
   await page.getByRole('button', { name: '更多选项' }).click();
   await page.getByRole('switch', { name: '运行前让我确认计划' }).check();
   await page.getByRole('button', { name: /^开始/ }).click();
@@ -98,7 +98,7 @@ test('将待确认的 AI 计划保存为固定流程', async ({ page, request })
   await queueTurn(request, project, { agent: 'aw-reviewer' }, [passReview]);
   await page.goto(`/?projectId=${project.id}`);
   await pickWorkflow(page, '计划复用测试');
-  await page.getByLabel('需求').fill('完成另一项需求');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('完成另一项需求');
   await page.getByRole('button', { name: /^开始/ }).click();
   await expect(page.getByTestId('result-card')).toContainText('已完成 2 个步骤', { timeout: TASK_RUN_TIMEOUT_MS });
   await expect(page.getByTestId('result-card')).toContainText('second.txt');

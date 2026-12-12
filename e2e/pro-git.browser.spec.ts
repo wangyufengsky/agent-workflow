@@ -269,7 +269,7 @@ test('主页开始任务：总能看到并选择项目，基于分支只列所�
     sent = route.request().postDataJSON();
     return route.abort();
   });
-  await page.getByLabel('需求').fill('只看请求');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('只看请求');
   await page.getByRole('button', { name: /^开始/ }).click();
   await expect.poll(() => sent).toMatchObject({ projectId: b.id });
   expect(sent).not.toHaveProperty('baseBranch');
