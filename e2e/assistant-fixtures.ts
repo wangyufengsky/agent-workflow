@@ -10,7 +10,7 @@ export const test = base.extend<{ ownedAssistantConversations: undefined }>({
       const capture = (response: Response) => {
         if (
           response.request().method() !== 'POST' ||
-          !/\/assistant\/(?:conversations(?:\/[^/]+\/continuations)?|source-handoff)$/.test(
+          !/\/assistant\/(?:conversations(?:\/[^/]+\/(?:continuations|edits\/fork))?|source-handoff)$/.test(
             new URL(response.url()).pathname,
           ) ||
           !response.ok()

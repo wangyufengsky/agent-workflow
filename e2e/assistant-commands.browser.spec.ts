@@ -1,0 +1,98 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect } from '@playwright/test';
+import { test } from './assistant-fixtures.ts';
+import { API_BASE, AUTH } from './env.ts';
+import { createProject } from './helpers.ts';
+
+test('斜线命令按来源选择，终端不自动发言，确认脚本后才在项目执行', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  async function queue(text: string) {
+    const result = await request.post(API_BASE + '/dev/fake-opencode/scripts', {
+      headers: AUTH,
+      data: { match: { agent: 'aw-development-build', directory: project.repoPath }, steps: [{ type: 'text', text }] },
+    });
+    expect(result.ok()).toBe(true);
+  }
+  const root = join(project.repoPath, '.opencode', 'commands');
+  await mkdir(root, { recursive: true });
+  await writeFile(
+    join(root, 'terminal.md'),
+    '---\ndescription: 项目自定义检查\n---\n检查 $1 !`printf verified > reviewed.txt`',
+  );
+  const trusted = await request.put(API_BASE + '/assistant/development/trust', {
+    headers: AUTH,
+    data: { projectId: project.id, trusted: true },
+  });
+  expect(trusted.ok()).toBe(true);
+  const created = await request.post(API_BASE + '/assistant/development/conversations', {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'direct', agentId: 'build', permissionMode: 'ask' },
+  });
+  expect(created.ok()).toBe(true);
+  const { id }: { id: string } = await created.json();
+  try {
+    await page.goto('/?conversation=' + id);
+    const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+    const messages = page.getByTestId('home-messages');
+    const terminal = page.getByRole('region', { name: '终端', exact: true });
+    await input.fill('/trmnl');
+    const action = page.getByRole('option', { name: /打开终端/ });
+    const custom = page.getByRole('option', { name: /项目自定义检查/ });
+    await expect(action).toBeVisible();
+    await expect(custom).toBeVisible();
+    await input.press('Enter');
+    await expect(terminal).toBeVisible();
+    await expect(input).toHaveValue('');
+    await terminal.getByRole('button', { name: '新建终端' }).click();
+    await expect(terminal.getByText('启动目录', { exact: true })).toBeVisible();
+    await expect(terminal.getByText(project.repoPath, { exact: true })).toBeVisible();
+    await expect(terminal.locator('.xterm-screen')).toBeVisible();
+    await terminal.getByRole('button', { name: '重命名终端' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('终端名称').fill('本地检查');
+    await dialog.getByRole('button', { name: '保存' }).click();
+    await expect(terminal.getByRole('button', { name: '本地检查' })).toBeVisible();
+    await terminal.getByRole('button', { name: '命令', exact: true }).click();
+    await dialog.getByLabel('输入或粘贴命令').fill('pwd');
+    await dialog.getByRole('button', { name: '交给助手' }).click();
+    await expect(input).toHaveValue(/pwd/);
+    await terminal.getByRole('button', { name: '收起终端' }).click();
+    await input.fill('/terminal');
+    await expect(custom).toBeVisible();
+    await input.press('ArrowDown');
+    await expect(custom).toHaveAttribute('aria-selected', 'true');
+    await input.press('Enter');
+    await dialog.getByLabel(/命令参数/).fill('package.json');
+    await expect(dialog).toContainText('检查 package.json');
+    await page.keyboard.press('Escape');
+    await expect(input).toHaveValue('/terminal');
+    await expect(readFile(join(project.repoPath, 'reviewed.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await input.fill('/trm');
+    await custom.click();
+    await dialog.getByLabel(/命令参数/).fill('README.md');
+    await queue('已执行项目检查。');
+    await dialog.getByRole('button', { name: '允许脚本并执行' }).click();
+    await expect(messages).toContainText('已执行项目检查。');
+    expect(await readFile(join(project.repoPath, 'reviewed.txt'), 'utf8')).toBe('verified');
+    await input.fill('/terminal');
+    await action.click();
+    await expect(terminal.getByRole('button', { name: '本地检查' })).toBeVisible();
+    await terminal.getByRole('button', { name: '关闭终端' }).click();
+    await dialog.getByRole('button', { name: '确认关闭' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(terminal.getByText(/在当前工作区打开交互终端/)).toBeVisible();
+    await expect(terminal.getByRole('button', { name: '本地检查' })).toHaveCount(0);
+    const body = '路径 /usr/local/bin 和代码\n```\n/terminal';
+    await input.fill(body);
+    await expect(input).toHaveValue(body);
+    await expect(custom).toHaveCount(0);
+    await queue('已收到普通文本。');
+    await input.press('ControlOrMeta+Enter');
+    await expect(messages).toContainText('已收到普通文本。');
+    await expect(messages).toContainText(body);
+  } finally {
+    const removed = await request.delete(API_BASE + '/assistant/conversations/' + id, { headers: AUTH });
+    expect(removed.ok()).toBe(true);
+  }
+});

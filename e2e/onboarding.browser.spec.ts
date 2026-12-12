@@ -75,3 +75,21 @@ test('首次启动：环境检测通过 → 添加项目 → 切换主题与模�
 
   expect(await page.evaluate(() => '__noReload' in window)).toBe(true);
 });
+
+test('初次使用只有项目内模型时，可先添加仓库，再选择是否信任项目配置', async ({ page }) => {
+  await page.route(
+    (url) => url.pathname === `${API_PREFIX}/projects`,
+    (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { items: [] } }) : route.fallback()),
+  );
+  await page.route(
+    (url) => url.pathname === `${API_PREFIX}/system/environment`,
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), ready: false, models: { available: [] } } });
+    },
+  );
+  await page.goto('/onboarding');
+  await expect(page.getByTestId('check-Git')).toContainText('已就绪');
+  await expect(page.getByLabel('仓库目录')).toBeEnabled();
+  await expect(page.getByRole('button', { name: '添加项目' })).toBeEnabled();
+});

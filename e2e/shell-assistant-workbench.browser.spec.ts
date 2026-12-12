@@ -155,3 +155,33 @@ test('会话标题按可用空间展示，长标题在窄窗和侧栏可查看�
     (await box(page.getByRole('button', { name: '新对话', exact: true }))).left,
   );
 });
+
+test('从指定回复创建分支，保留截止点并可返回原消息', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await createProject(request, null);
+  await page.goto('/');
+  const input = page.getByLabel('告诉助手，或开始任务');
+  const messages = page.getByTestId('home-messages');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('新建独立对话').click();
+  for (const [question, text] of [
+    ['列出两个方案', '方案一和方案二'],
+    ['先选第一个', '只在主线讨论'],
+  ] as const) {
+    await queueAssistantTurn(request, [{ type: 'text', text }]);
+    await input.fill(question);
+    await input.press('ControlOrMeta+Enter');
+    await expect(messages).toContainText(text);
+  }
+  const answer = messages.locator('[data-message-key]').filter({ hasText: '方案一和方案二' });
+  await answer.hover();
+  await answer.getByRole('button', { name: '从这里分支' }).click();
+  await page.getByLabel('分支对话名称').fill('单独研究第二个方案');
+  await button('创建分支').click();
+  await expect(button('返回分支起点')).toBeVisible();
+  await expect(messages).toContainText('方案一和方案二');
+  await expect(messages).not.toContainText('只在主线讨论');
+  await button('返回分支起点').click();
+  await expect(messages).toContainText('只在主线讨论');
+  await expect(answer.locator('[data-source-seq]')).toBeFocused();
+});
