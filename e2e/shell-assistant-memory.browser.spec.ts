@@ -1,9 +1,8 @@
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { appTool, createProject, queueAssistantTurn } from './helpers.ts';
 
 test('确认项目记忆后，在独立菜单筛选、回到来源并管理记忆', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'simple' });
   const project = await createProject(request, null);
   const content = '交付文档使用墨绿色封面';
   const revised = '交付文档使用深蓝色封面';
@@ -32,6 +31,7 @@ test('确认项目记忆后，在独立菜单筛选、回到来源并管理记�
   await expect(page.getByRole('button', { name: '会话项目' })).toHaveAccessibleDescription(project.name);
 
   const nav = page.getByRole('navigation', { name: 'Agent Workflow' });
+  await nav.getByRole('button', { name: '更多', exact: true }).click();
   await nav.getByRole('link', { name: '助手记忆' }).click();
   await expect(page.getByRole('main').getByRole('heading', { name: '助手记忆', exact: true })).toBeVisible();
   await page.getByRole('combobox', { name: '按项目筛选' }).selectOption(project.id);
@@ -44,6 +44,7 @@ test('确认项目记忆后，在独立菜单筛选、回到来源并管理记�
   await detail.getByRole('link', { name: '查看原始对话' }).click();
   await expect(page.getByTestId('home-messages')).toContainText(`记住，${content}`);
 
+  await nav.getByRole('button', { name: '更多', exact: true }).click();
   await nav.getByRole('link', { name: '助手记忆' }).click();
   const personal = '记忆页面验收：周报先写结论。';
   await page.getByRole('button', { name: '新增记忆' }).click();

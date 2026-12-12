@@ -23,7 +23,7 @@ const section = '清分计费模块';
 
 test('从分支页打开分叉端点对比，查看冻结源码并离线阅读报告', async ({ request, page, browser }) => {
   test.setTimeout(60_000);
-  await patchSettings(request, { 'ui.theme': 'default', 'ui.mode': 'pro' });
+  await patchSettings(request, { 'ui.theme': 'default' });
   await page.setViewportSize({ width: 1600, height: 1050 });
   const project = await createProject(request, null);
   const commit = (value: string) => {
@@ -241,7 +241,7 @@ async function buildDesign(request: APIRequestContext, project: E2EProject, ref:
 
 test('真实双快照的架构与交易对齐在明暗主题下展示', async ({ request, page }, info) => {
   test.setTimeout(60_000);
-  await patchSettings(request, { 'ui.theme': 'default', 'ui.mode': 'pro' });
+  await patchSettings(request, { 'ui.theme': 'default' });
   await page.setViewportSize({ width: 1600, height: 1050 });
   const project = await createProject(request, null);
   const commit = (useBankersRounding: boolean) => {

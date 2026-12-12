@@ -6,7 +6,6 @@ import {
   InitiativeRunMode,
   InitiativeStatus,
   isTerminalState,
-  UiMode,
 } from '@aw/shared';
 import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
@@ -15,7 +14,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { INITIATIVES_COPY as C } from '../../copy/initiatives.ts';
-import { useSettings } from '../settings/settings.queries.ts';
+import { TASK_COPY } from '../../copy/tasks.ts';
 import { ConversationStream } from '../stream/conversation-stream.tsx';
 import { coverageLines } from './coverage.ts';
 import { CoverageHistory, CoverageTrace } from './coverage-trace.tsx';
@@ -140,8 +139,8 @@ const FAILED_TEXT = {
  * retries are already on the page (the draft's「按意见重新拆解」, the header's「细化剩余工作包」).
  */
 export function BreakdownStatus({ initiative }: { initiative: InitiativeDetailDTO }) {
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const run = initiative.latestRun;
+  const [expanded, setExpanded] = useState<string>();
   if (run === null) return null;
   if (initiative.status === InitiativeStatus.BreakingDown) {
     return (
@@ -149,11 +148,14 @@ export function BreakdownStatus({ initiative }: { initiative: InitiativeDetailDT
         <div className="banner">
           <span className="spin" aria-hidden="true" />
           <span className="grow">{RUNNING_TEXT[run.mode]}</span>
+          <Button size="sm" onClick={() => setExpanded(expanded === run.attemptId ? undefined : run.attemptId)}>
+            {expanded === run.attemptId ? TASK_COPY.hideDetails : TASK_COPY.showDetails}
+          </Button>
         </div>
         <ConversationStream
           attemptId={run.attemptId}
           title={C.process}
-          pro={pro}
+          detailed={expanded === run.attemptId}
           size="card"
           testId="breakdown-process"
         />
@@ -173,7 +175,7 @@ export function BreakdownStatus({ initiative }: { initiative: InitiativeDetailDT
       </div>
       <details>
         <summary className="hint">{C.process}</summary>
-        <ConversationStream attemptId={run.attemptId} title={C.process} pro={pro} size="card" />
+        <ConversationStream attemptId={run.attemptId} title={C.process} detailed size="card" />
       </details>
     </section>
   );

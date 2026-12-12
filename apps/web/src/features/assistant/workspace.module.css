@@ -17,7 +17,7 @@
   min-height: 0;
   min-width: 0;
   width: var(--rail-width);
-  max-width: min(46vw, 52cqw);
+  max-width: min(64vw, calc(100cqw - 420px));
   border-left: 1px solid var(--line);
   background: var(--panel);
   font-size: var(--fs-sm);
@@ -29,7 +29,7 @@
   width: auto;
   max-width: none;
 }
-@container (max-width: 720px) {
+@media (width < 1040px) {
   .rail {
     position: absolute;
     inset: 0;
@@ -187,33 +187,6 @@ fieldset.tools {
   white-space: pre;
   overflow: auto;
 }
-.terminal {
-  min-height: 0;
-  max-height: 42%;
-  flex: none;
-  position: relative;
-  border-top: 1px solid var(--line);
-}
-.resize {
-  appearance: none;
-  position: absolute;
-  inset-inline: 0;
-  top: -4px;
-  height: 8px;
-  width: 100%;
-  margin: 0;
-  z-index: 1;
-  cursor: row-resize;
-  touch-action: none;
-  background: transparent;
-}
-.resize::-webkit-slider-thumb {
-  appearance: none;
-}
-.resize:hover,
-.resize:focus-visible {
-  background: var(--accent-line);
-}
 .suggestions {
   overflow: auto;
   max-height: min(17rem, 26vh);
@@ -225,4 +198,11 @@ fieldset.tools {
 }
 .suggestions small {
   color: var(--sub);
+}
+.body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
 }

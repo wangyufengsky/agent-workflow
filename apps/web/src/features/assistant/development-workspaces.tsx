@@ -26,7 +26,7 @@ import { environmentQuery } from '../onboarding/environment.queries.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery, updateConversation } from './assistant.queries.ts';
 import s from './development.module.css';
-import { updateWorkbench } from './workspace-state.ts';
+import { openPanel, updateWorkbench } from './workspace-state.ts';
 
 function Changes({ files }: { files: string[] }) {
   return files.length ? (
@@ -97,7 +97,7 @@ function Existing({
                 to={ROUTES.home}
                 search={{ conversation: c.id }}
                 onClick={() => {
-                  updateWorkbench(c.id, { terminal: true, expanded: false });
+                  openPanel(c.id, 'terminal');
                   close();
                 }}
               >
@@ -115,7 +115,8 @@ function Existing({
               to={ROUTES.home}
               search={{ conversation: owner.id }}
               onClick={() => {
-                updateWorkbench(owner.id, { panel: 'changes', turn: false, previewTask: '', expanded: false });
+                updateWorkbench(owner.id, { turn: false });
+                openPanel(owner.id, 'changes');
                 close();
               }}
             >
@@ -184,11 +185,13 @@ function Existing({
 
 export function WorkspaceDialog({
   source,
+  agentId,
   initialProjectId,
   initialWorkspaceId,
   close,
 }: {
   source?: AssistantConversationDTO | undefined;
+  agentId?: string | undefined;
   initialWorkspaceId?: string;
   initialProjectId?: string | null | undefined;
   close: () => void;
@@ -237,11 +240,12 @@ export function WorkspaceDialog({
         ...(existing && { workspaceId: existing.id }),
         ...(choice === Kind.Isolated && ref.trim() && { ref: ref.trim() }),
         sourceId,
+        agentId,
         changeDraft,
         carryContext: carry && !!data?.contextPreview,
       }),
     onSuccess: async (c) => {
-      if (c.id === sourceId) updateWorkbench(c.id, { path: null, refs: [], change: null, tree: [] });
+      if (c.id === sourceId) updateWorkbench(c.id, { refs: [], tree: [], query: '', diagnosticPaths: undefined });
       await updateConversation(client, c);
       close();
       await navigate({ to: ROUTES.home, search: { conversation: c.id } });

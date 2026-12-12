@@ -9,10 +9,13 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import s from './workspace.module.css';
 import {
   changesQuery,
+  currentTab,
   type DevelopmentConversation,
   openFile,
+  openWorkspaceTab,
   scope,
   updateWorkbench,
+  useTabScroll,
   useWorkbench,
   workspaceKey,
 } from './workspace-state.ts';
@@ -44,7 +47,9 @@ export function groupChanges(files: WorkspaceChanges['files']) {
 }
 function AllChanges({ conversation: c }: Props) {
   const data = useQuery(changesQuery(c));
-  const pick = useWorkbench(c.id).change;
+  const tab = currentTab(useWorkbench(c.id));
+  const scroll = useTabScroll(c.id);
+  const pick = tab?.kind === 'diff' ? tab : undefined;
   if (data.isError) return <ErrorState error={data.error} onRetry={() => void data.refetch()} />;
   if (data.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   const sorted = groupChanges(data.data.files);
@@ -53,7 +58,7 @@ function AllChanges({ conversation: c }: Props) {
     rows.find((r) => r.path === pick?.path && r.side === pick.side) ?? rows.find((r) => r.path === pick?.path);
   return (
     <>
-      <div className={s.list}>
+      <div className={s.list} ref={scroll}>
         <p>
           {data.data.branch ?? data.data.commit?.slice(0, 12) ?? C.detached} · {c.workspace.directory}
         </p>
@@ -71,7 +76,15 @@ function AllChanges({ conversation: c }: Props) {
                     type="button"
                     key={file.side + file.path}
                     aria-pressed={file === selected}
-                    onClick={() => updateWorkbench(c.id, { change: { path: file.path, side: file.side } })}
+                    onClick={() =>
+                      openWorkspaceTab(c.id, {
+                        kind: 'diff',
+                        workspaceId: c.workspace.id,
+                        path: file.path,
+                        side: file.side,
+                        turn: false,
+                      })
+                    }
                   >
                     <code>{file.code}</code> {file.oldPath && file.side === 'staged' ? `${file.oldPath} → ` : ''}
                     {file.path}
@@ -88,7 +101,11 @@ function AllChanges({ conversation: c }: Props) {
           <div className={s.tools}>
             <strong>{selected.path}</strong>
             {(selected.side === 'conflict' || !selected.code.includes('D')) && (
-              <button type="button" className="btn sm" onClick={() => openFile(c.id, selected.path)}>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => openFile(c.id, selected.path, undefined, c.workspace.id)}
+              >
                 {C.showFile}
               </button>
             )}
@@ -112,7 +129,9 @@ function TurnChanges({ conversation: c }: Props) {
     queryKey: [...workspaceKey(c), 'turn', c.usage.latest?.id],
     queryFn: () => callOperation(getAssistantTurnDiffOp, { id: c.id }),
   });
-  const pick = useWorkbench(c.id).change;
+  const tab = currentTab(useWorkbench(c.id));
+  const scroll = useTabScroll(c.id);
+  const pick = tab?.kind === 'diff' ? tab : undefined;
   if (turn.isError) return <ErrorState error={turn.error} onRetry={() => void turn.refetch()} />;
   if (turn.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   const { files, turnId } = turn.data;
@@ -120,21 +139,33 @@ function TurnChanges({ conversation: c }: Props) {
   if (!selected) return <p className="hint">{C.emptyTurn}</p>;
   return (
     <>
-      <div className={s.list}>
+      <div className={s.list} ref={scroll}>
         {turnId !== null && <strong>{C.turnId(turnId)}</strong>}
         {files.map((file) => (
           <button
             type="button"
             key={file.path}
             aria-pressed={file === selected}
-            onClick={() => updateWorkbench(c.id, { change: { path: file.path, side: 'unstaged' } })}
+            onClick={() =>
+              openWorkspaceTab(c.id, {
+                kind: 'diff',
+                workspaceId: c.workspace.id,
+                path: file.path,
+                side: 'unstaged',
+                turn: true,
+              })
+            }
           >
             {file.path}
           </button>
         ))}
       </div>
       <div className={s.patch}>
-        <button type="button" className="btn sm" onClick={() => openFile(c.id, selected.path)}>
+        <button
+          type="button"
+          className="btn sm"
+          onClick={() => openFile(c.id, selected.path, undefined, c.workspace.id)}
+        >
           {C.showFile}
         </button>
         <DiffView mode="unified" file={selected} />
@@ -143,24 +174,18 @@ function TurnChanges({ conversation: c }: Props) {
   );
 }
 export function WorkspaceChangesPane({ conversation: c }: Props) {
-  const turn = useWorkbench(c.id).turn === true;
+  const view = useWorkbench(c.id);
+  const tab = currentTab(view);
+  const turn = tab?.kind === 'diff' ? !!tab.turn : !!view.turn;
+  const select = (turn: boolean) =>
+    tab?.kind === 'diff' ? openWorkspaceTab(c.id, { ...tab, turn }) : updateWorkbench(c.id, { turn });
   return (
     <div className={s.column}>
       <div className={s.tools}>
-        <button
-          type="button"
-          className="btn sm"
-          aria-pressed={!turn}
-          onClick={() => updateWorkbench(c.id, { turn: false })}
-        >
+        <button type="button" className="btn sm" aria-pressed={!turn} onClick={() => select(false)}>
           {C.workspace}
         </button>
-        <button
-          type="button"
-          className="btn sm"
-          aria-pressed={turn}
-          onClick={() => updateWorkbench(c.id, { turn: true })}
-        >
+        <button type="button" className="btn sm" aria-pressed={turn} onClick={() => select(true)}>
           {C.turn}
         </button>
       </div>

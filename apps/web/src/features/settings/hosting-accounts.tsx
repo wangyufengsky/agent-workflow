@@ -13,10 +13,10 @@ import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
-import { Panel } from '../../components/panel.tsx';
 import { toast } from '../../components/toast.tsx';
 import { PROJECTS_COPY as P } from '../../copy/projects.ts';
 import { SETTINGS_COPY as C } from '../../copy/settings.ts';
+import { SettingsGroup } from './settings-group.tsx';
 import styles from './websites.module.css';
 
 /** A global token changes which projects can open PRs: their details carry the effective hosting (D155). */
@@ -146,7 +146,7 @@ function AccountRow({ account, onReplace }: { account: HostingAccountDTO; onRepl
   );
 }
 
-/** Global GitHub / GitLab tokens (D155, pro): used by projects that have no token of their own. */
+/** Global GitHub / GitLab tokens (D155): used by projects that have no token of their own. */
 export function HostingAccountsSettings() {
   const accounts = useQuery({
     queryKey: queryKeys.hostingAccounts,
@@ -154,7 +154,7 @@ export function HostingAccountsSettings() {
   });
   const [draft, setDraft] = useState<Draft | undefined>();
   return (
-    <Panel title={C.hostingAccounts}>
+    <SettingsGroup title={C.hostingAccounts}>
       <p className={`hint ${styles.lede}`}>{C.hostingAccountsLede}</p>
       {accounts.isError && <ErrorState error={accounts.error} onRetry={() => void accounts.refetch()} />}
       {accounts.data?.length === 0 && <p className="hint">{C.hostingAccountsNone}</p>}
@@ -178,6 +178,6 @@ export function HostingAccountsSettings() {
       ) : (
         <AccountForm key={`${draft.provider}:${draft.baseUrl}`} draft={draft} onDone={() => setDraft(undefined)} />
       )}
-    </Panel>
+    </SettingsGroup>
   );
 }

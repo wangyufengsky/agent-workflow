@@ -2,10 +2,9 @@ import { z } from 'zod';
 import { skillGenerationSchema } from '../contracts/api/skill-generation.ts';
 import { getSkillVersionSchema, SKILL_REQUEST_MAX_BYTES, skillPackageSchema } from '../contracts/api/skills.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-const common = { mode: UiMode.Simple, expose: { palette: false, assistant: false }, credentialFields: [] } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 
 export const generateSkillOp = defineOperationContract({
   ...common,

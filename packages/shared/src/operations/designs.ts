@@ -34,11 +34,10 @@ import {
 } from '../contracts/mcp/design-tools.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string().min(1) });
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Pro } as const;
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 const designRef = { id: InputRef.Design } as const;
 
 export const listDesignsOp = defineOperationContract({

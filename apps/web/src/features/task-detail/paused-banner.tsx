@@ -7,7 +7,7 @@ import { TASK_COPY as C } from '../../copy/tasks.ts';
 import { useConfirmPlan } from '../tasks/tasks.queries.ts';
 
 /** A paused task (09 §2): adjust the steps that have not started, apply a saved adjustment (M5-02). */
-export function PausedBanner({ task, pro, onAdjust }: { task: TaskDetailDTO; pro: boolean; onAdjust: () => void }) {
+export function PausedBanner({ task, onAdjust }: { task: TaskDetailDTO; onAdjust: () => void }) {
   const confirm = useConfirmPlan();
   const draft = task.draftPlan;
   return (
@@ -22,7 +22,7 @@ export function PausedBanner({ task, pro, onAdjust }: { task: TaskDetailDTO; pro
         )}
         {confirm.isError && <ErrorState error={confirm.error} />}
       </div>
-      {pro && task.functionalTest === undefined && task.performanceOptimization === undefined && (
+      {task.functionalTest === undefined && task.performanceOptimization === undefined && (
         <div className="actions">
           {draft !== null && (
             <Button

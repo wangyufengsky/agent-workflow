@@ -6,7 +6,6 @@ import {
   NodeKind,
   type TaskDetailDTO,
   TaskStatus,
-  UiMode,
   VERSION_REVIEW_WORKFLOW_KEY,
   WorkflowDeliverable,
   WorkflowPlanning,
@@ -38,7 +37,6 @@ import { FrontendRoundHistory, FrontendWorkbench } from '../preview/frontend-wor
 import { BrowserTestPane, PreviewPane } from '../preview/preview-pane.tsx';
 import { projectQuery } from '../projects/projects.queries.ts';
 import { RequirementsSection } from '../requirements/requirements-section.tsx';
-import { useSettings } from '../settings/settings.queries.ts';
 import { failedNodeKeyOf } from '../tasks/failure-text.ts';
 import { taskQuery } from '../tasks/tasks.queries.ts';
 import { DeliveryDialogButton } from './delivery-actions.tsx';
@@ -72,10 +70,10 @@ type Selection = {
   /** Opens the step's details drawer, on `tab` when given. */
   open: (id: string, tab?: NodeTab) => void;
 };
-type MainProps = { task: TaskDetailDTO; selection: Selection; pro: boolean };
+type MainProps = { task: TaskDetailDTO; selection: Selection; detailed: boolean };
 
 /** Canvas of the task's steps with the side panel. */
-function StepsView({ task, selection, pro }: MainProps) {
+function StepsView({ task, selection, detailed }: MainProps) {
   return (
     <div className={styles.layout}>
       <ProgressCanvas
@@ -86,7 +84,7 @@ function StepsView({ task, selection, pro }: MainProps) {
         onSelect={selection.open}
         onOpen={selection.open}
       />
-      <TaskSide task={task} selectedId={selection.selected} onOpen={selection.open} pro={pro} />
+      <TaskSide task={task} selectedId={selection.selected} onOpen={selection.open} details={detailed} />
     </div>
   );
 }
@@ -128,7 +126,7 @@ function StepsMain(props: MainProps) {
   }
   return (
     <div className="col">
-      {paused && <PausedBanner task={task} pro={props.pro} onAdjust={() => setAdjusting(true)} />}
+      {paused && <PausedBanner task={task} onAdjust={() => setAdjusting(true)} />}
       {failed && <FailurePanel task={task} onOpenStep={props.selection.open} />}
       {task.comparisonReview !== undefined && (
         <ComparisonReview
@@ -155,9 +153,9 @@ function SavePlanTemplate({ task }: { task: TaskDetailDTO }) {
 }
 
 /** The main area follows the task's state (14 §3.3). */
-function TaskMain({ task, selection, pro, canvasActive }: MainProps & { canvasActive?: boolean }) {
+function TaskMain({ task, selection, detailed, canvasActive }: MainProps & { canvasActive?: boolean }) {
   const active = canvasActive !== false;
-  const props = { task, selection, pro };
+  const props = { task, selection, detailed };
   switch (task.status) {
     case TaskStatus.Draft:
     case TaskStatus.Preparing:
@@ -169,7 +167,7 @@ function TaskMain({ task, selection, pro, canvasActive }: MainProps & { canvasAc
         </div>
       );
     case TaskStatus.PlanReview:
-      return <PlanReview task={task} pro={pro} />;
+      return <PlanReview task={task} />;
     case TaskStatus.Running:
     case TaskStatus.Paused:
     case TaskStatus.Failed:
@@ -234,9 +232,7 @@ export function TaskPage() {
       query.state.data?.lastDelivery?.status === DeliveryStatus.Conflict &&
       query.state.data.artifact?.versions.at(-1)?.repository !== undefined,
   });
-  // The pro view: pro mode, or「显示详细信息」on this task in simple mode (D19).
-  const isPro = useSettings()['ui.mode'] === UiMode.Pro;
-  const pro = isPro || details === true;
+  const detailed = details === true;
   const selection: Selection = {
     selected: node,
     open: (id, tab) =>
@@ -270,7 +266,7 @@ export function TaskPage() {
       ? undefined
       : {
           title: task.data.nodes.find((item) => item.id === nodeId)?.title ?? C.viewNode,
-          content: <NodeDetailPane taskId={taskId} nodeId={nodeId} tab={tab} pro={pro} />,
+          content: <NodeDetailPane taskId={taskId} nodeId={nodeId} tab={tab} />,
           onClose: closeNode,
         };
   const workbench =
@@ -278,9 +274,9 @@ export function TaskPage() {
   const record = (
     <div className={styles.frontendProgress}>
       {task.data.status === TaskStatus.Review || task.data.status === TaskStatus.Completed ? (
-        <StepsView task={task.data} selection={selection} pro={pro} />
+        <StepsView task={task.data} selection={selection} detailed={detailed} />
       ) : (
-        <TaskMain task={task.data} selection={selection} pro={pro} />
+        <TaskMain task={task.data} selection={selection} detailed={detailed} />
       )}
     </div>
   );
@@ -343,7 +339,7 @@ export function TaskPage() {
         reportVersion={testReport}
       />
     ) : needsPlan && !hasViews && !workbench && !artifactOpen && !reviewOpen ? (
-      <TaskMain task={task.data} selection={selection} pro={pro} />
+      <TaskMain task={task.data} selection={selection} detailed={detailed} />
     ) : artifactOpen ? (
       <ArtifactWorkbench
         key={task.data.id}
@@ -378,7 +374,6 @@ export function TaskPage() {
         review={codeReview}
         repo={project.data?.repoPath ?? ''}
         active={!canvas}
-        pro={isPro}
         record={record}
         nodeDetails={canvas ? undefined : nodeDetails}
       />
@@ -386,7 +381,6 @@ export function TaskPage() {
       <FrontendWorkbench
         key={task.data.id}
         task={task.data}
-        pro={pro}
         active={!canvas && !reading}
         frame={frame}
         hasConfiguredPreview={project.data?.preview != null}
@@ -419,7 +413,7 @@ export function TaskPage() {
           </button>
         )}
         {configuredPreview && siteSelected ? (
-          <PreviewPane task={task.data} active={!canvas && !reading} pro={pro} />
+          <PreviewPane task={task.data} active={!canvas && !reading} />
         ) : (
           <TaskCodeChanges key={taskId} task={task.data} active={!canvas && !reading} />
         )}
@@ -431,9 +425,9 @@ export function TaskPage() {
         )}
       </>
     ) : configuredPreview ? (
-      <PreviewPane task={task.data} active={!canvas && !reading} pro={pro} />
+      <PreviewPane task={task.data} active={!canvas && !reading} />
     ) : (
-      <TaskMain task={task.data} selection={selection} pro={pro} />
+      <TaskMain task={task.data} selection={selection} detailed={detailed} />
     );
   const resultView =
     (proposal !== undefined ||
@@ -466,8 +460,7 @@ export function TaskPage() {
     >
       <TaskHeader
         task={task.data}
-        pro={pro}
-        details={isPro ? undefined : details === true}
+        details={detailed}
         onDetailsChange={(on) => void navigate({ search: (prev) => ({ ...prev, details: on }), replace: true })}
       />
       <FunctionalTestSourceLinks task={task.data} />
@@ -558,7 +551,7 @@ export function TaskPage() {
               className={styles.viewPanel}
             >
               {(canvas || visitedCanvas === taskId) && (
-                <TaskMain canvasActive={canvas} task={task.data} selection={selection} pro={pro} />
+                <TaskMain canvasActive={canvas} task={task.data} selection={selection} detailed={detailed} />
               )}
             </RadixTabs.Content>
           </div>
@@ -571,7 +564,7 @@ export function TaskPage() {
       )}
       {!workbench && frontend !== undefined && <FrontendRoundHistory task={task.data} onOpen={selection.open} />}
       {(canvas || (!workbench && !artifactOpen && !reviewOpen)) && (
-        <NodeDrawer taskId={taskId} nodeId={nodeId} tab={tab} pro={pro} onClose={closeNode} />
+        <NodeDrawer taskId={taskId} nodeId={nodeId} tab={tab} onClose={closeNode} />
       )}
     </div>
   );

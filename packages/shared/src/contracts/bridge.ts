@@ -110,6 +110,10 @@ export interface AwBridge {
 
 /** An area of the window, as the renderer measures it; main parses it like any input from the renderer. */
 export const browserRectSchema = z.object({
+  accent: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .optional(),
   x: z.number().int(),
   y: z.number().int(),
   width: z.number().int().min(0),

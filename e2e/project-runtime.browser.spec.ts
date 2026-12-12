@@ -4,7 +4,7 @@ import { API_BASE, AUTH } from './env.ts';
 import { createProject, patchSettings } from './helpers.ts';
 
 test('项目运行检查失败后跳转设置，修正命令并重新检查', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   await page.goto(`/projects/${project.id}`);
   const settings = page.getByRole('region', { name: '项目', exact: true });

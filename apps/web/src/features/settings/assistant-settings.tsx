@@ -1,9 +1,9 @@
 import { OPERATION_CONTRACTS, type Settings } from '@aw/shared';
 import { Button } from '../../components/button.tsx';
-import { Panel } from '../../components/panel.tsx';
 import { ASSISTANT_SETTINGS_COPY as C } from '../../copy/assistant.ts';
 import { operationTitle } from '../../copy/operations.ts';
 import { ExternalMcp } from './external-mcp.tsx';
+import { SettingsGroup } from './settings-group.tsx';
 
 const titleOfOperation = new Map(OPERATION_CONTRACTS.map((op) => [op.id, operationTitle(op.title)]));
 
@@ -11,7 +11,7 @@ const titleOfOperation = new Map(OPERATION_CONTRACTS.map((op) => [op.id, operati
 export function AssistantSettings({ settings, set }: { settings: Settings; set: (patch: Partial<Settings>) => void }) {
   const allowed = settings['assistant.alwaysAllow'];
   return (
-    <Panel title={C.title}>
+    <SettingsGroup title={C.title}>
       <div className="field">
         <span className="label">{C.alwaysAllow}</span>
         <p className="hint">{C.alwaysAllowHint}</p>
@@ -36,6 +36,6 @@ export function AssistantSettings({ settings, set }: { settings: Settings; set: 
         )}
       </div>
       <ExternalMcp />
-    </Panel>
+    </SettingsGroup>
   );
 }

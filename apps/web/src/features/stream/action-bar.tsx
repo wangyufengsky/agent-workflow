@@ -34,9 +34,9 @@ function Mark({ state }: { state: StreamAction['state'] }) {
 
 /**
  * One tool call as one line (25 §4.3): its outcome, the verb, what it works on and the lines an edit changed. A failed
- * call opens to its error; in pro mode every call opens to the internal tool name and the raw input and output.
+ * call opens to its error; in the expanded view every call opens to the internal tool name and the raw input and output.
  */
-export function ActionBar({ item, pro }: { item: StreamAction; pro: boolean }) {
+export function ActionBar({ item, detailed }: { item: StreamAction; detailed: boolean }) {
   const [open, setOpen] = useState(false);
   const { verb, subject } = toolActionText(item.action);
   const delta = toolActionDelta(item.action);
@@ -45,7 +45,7 @@ export function ActionBar({ item, pro }: { item: StreamAction; pro: boolean }) {
   const frame = attemptId === null ? undefined : item.frame;
   // A browser action opens to what the page showed after it (29 §8.3).
   const investigates = isDatabaseInvestigationTool(item.tool);
-  const expandable = pro || item.state === 'failed' || frame !== undefined || investigates;
+  const expandable = detailed || item.state === 'failed' || frame !== undefined || investigates;
   const head = (
     <>
       <Mark state={item.state} />
@@ -92,7 +92,7 @@ export function ActionBar({ item, pro }: { item: StreamAction; pro: boolean }) {
               error={item.state === 'failed' ? item.output : undefined}
             />
           )}
-          {pro && !investigates && (
+          {detailed && !investigates && (
             <>
               <span className={styles.rawLabel}>
                 {C.toolName} <span className="mono">{item.tool}</span> · {C.input}
@@ -101,11 +101,14 @@ export function ActionBar({ item, pro }: { item: StreamAction; pro: boolean }) {
               {item.output !== undefined && item.output !== '' && <span className={styles.rawLabel}>{C.output}</span>}
             </>
           )}
-          {item.output !== undefined && item.output !== '' && !investigates && (pro || item.state === 'failed') && (
-            <pre className={styles.raw} data-failed={item.state === 'failed'}>
-              {item.output}
-            </pre>
-          )}
+          {item.output !== undefined &&
+            item.output !== '' &&
+            !investigates &&
+            (detailed || item.state === 'failed') && (
+              <pre className={styles.raw} data-failed={item.state === 'failed'}>
+                {item.output}
+              </pre>
+            )}
         </div>
       )}
     </div>
@@ -113,7 +116,7 @@ export function ActionBar({ item, pro }: { item: StreamAction; pro: boolean }) {
 }
 
 /** Calls in a row of an ended stream, folded into one line; a group with a failed call starts open. */
-export function ActionGroup({ actions, pro }: { actions: StreamAction[]; pro: boolean }) {
+export function ActionGroup({ actions, detailed }: { actions: StreamAction[]; detailed: boolean }) {
   const [open, setOpen] = useState(() => actions.some((a) => a.state === 'failed'));
   return (
     <div className={styles.group} data-testid="stream-group">
@@ -129,7 +132,7 @@ export function ActionGroup({ actions, pro }: { actions: StreamAction[]; pro: bo
       {open && (
         <div className={styles.groupBody}>
           {actions.map((a) => (
-            <ActionBar key={a.key} item={a} pro={pro} />
+            <ActionBar key={a.key} item={a} detailed={detailed} />
           ))}
         </div>
       )}

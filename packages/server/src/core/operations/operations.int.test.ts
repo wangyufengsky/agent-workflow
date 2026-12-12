@@ -1,4 +1,4 @@
-import { API_PREFIX, defineOperationContract, OperationRisk, UiMode } from '@aw/shared';
+import { API_PREFIX, defineOperationContract, OperationRisk } from '@aw/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -6,7 +6,7 @@ import { registerErrorHandling } from '../http/errors.ts';
 import { implement, mountOperations } from './operations.ts';
 
 const thing = z.object({ id: z.string(), name: z.string() });
-const common = { credentialFields: [], mode: UiMode.Simple, description: 'test' } as const;
+const common = { credentialFields: [], description: 'test' } as const;
 
 const getThingOp = defineOperationContract({
   ...common,

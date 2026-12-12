@@ -151,7 +151,6 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
       expect(
         (
           await t.call(updateSettingsOp, {
-            'ui.mode': 'pro',
             'assistant.alwaysAllow': [startGitReviewOp.id, incrementalUpdateDesignOp.id],
           })
         ).status,
@@ -217,30 +216,26 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     await expect(connectMcp(t.assistantMcpUrl, t.app.mcpToken)).rejects.toMatchObject({ code: 401 });
   });
 
-  it('工具由操作清单生成并按界面模式过滤；凭据与 D65 的字段不在 schema 中，需要凭据的操作没有工具', async () => {
-    const names = async () => (await mcp.listTools()).tools.map((tool) => tool.name);
-    const simple = await names();
-    expect(simple).toEqual(
-      expect.arrayContaining(['projects_list', 'tasks_create', 'tasks_deliver', 'settings_update', 'inbox_resolve']),
-    );
-    expect(simple).toEqual(
-      expect.arrayContaining(
-        Object.values(AssistantToolName).filter((name) => name !== AssistantToolName.InvestigateDatabase),
-      ),
-    );
-    expect(simple).not.toContain(AssistantToolName.InvestigateDatabase);
-    expect(simple).not.toEqual(expect.arrayContaining(['git_status']));
-    expect(simple).toContain('assistant_actBrowser');
-    for (const name of simple.filter((tool) => tool !== 'assistant_actBrowser'))
-      expect(name).not.toMatch(/^assistant_|^debug_/);
-    expect(simple).not.toContain('databases_create');
-    expect(simple).not.toContain('projects_setHosting');
-
-    await t.call(updateSettingsOp, { 'ui.mode': 'pro' });
+  it('列出所有可用操作，工具清单和参数排除需要凭据的操作与 D65 保护字段', async () => {
     const { tools } = await mcp.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining(['git_status', 'databases_update', AssistantToolName.InvestigateDatabase]),
+    const names = tools.map((tool) => tool.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'projects_list',
+        'tasks_create',
+        'tasks_deliver',
+        'settings_update',
+        'inbox_resolve',
+        'git_status',
+        'databases_update',
+        'assistant_actBrowser',
+        ...Object.values(AssistantToolName),
+      ]),
     );
+    for (const name of names.filter((tool) => tool !== 'assistant_actBrowser'))
+      expect(name).not.toMatch(/^assistant_|^debug_/);
+    expect(names).not.toContain('databases_create');
+    expect(names).not.toContain('projects_setHosting');
     const schemas = JSON.stringify(tools.map((tool) => tool.inputSchema));
     expect(schemas).not.toMatch(/"(password|token)"/);
     for (const name of ['designs_create', 'designs_update']) {
@@ -251,6 +246,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     const settings = Object.keys(tools.find((tool) => tool.name === 'settings_update')?.inputSchema.properties ?? {});
     expect(settings).toContain('ui.theme');
     for (const omitted of [
+      'ui.mode',
       'assistant.alwaysAllow',
       'opencode.binaryPath',
       'ai.bashPolicy',
@@ -835,15 +831,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     }
   });
 
-  it('简单模式下调用专业模式的操作返回 MCP_TOOL_NOT_ALLOWED', async () => {
-    const { project } = await addProject(t);
-    const { isError, body } = await call('git_status', { id: project.id });
-    expect(isError).toBe(true);
-    expect(body).toMatchObject({ code: ErrorCode.McpToolNotAllowed });
-  });
-
   it('凭据与 D65 的字段传了也被拒绝（VALIDATION_FAILED）', async () => {
-    await t.call(updateSettingsOp, { 'ui.mode': 'pro' });
     for (const [name, args] of [
       ['databases_update', { id: 'c1', password: 'secret' }],
       ['settings_update', { 'assistant.alwaysAllow': ['projects.delete'] }],
@@ -878,7 +866,7 @@ describe('助手专用工具（A-05）', () => {
   it('get_app_status：运行环境、模式与各项数量', async () => {
     await addProject(t);
     const { body } = await call(AssistantToolName.GetAppStatus);
-    expect(body).toMatchObject({ uiMode: 'simple', projects: 1, activeTasks: 0, blockingInbox: 0 });
+    expect(body).toMatchObject({ projects: 1, activeTasks: 0, blockingInbox: 0 });
   });
 
   it('open_page：推送跳转事件；缺少页面需要的参数时 VALIDATION_FAILED', async () => {

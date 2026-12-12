@@ -12,12 +12,11 @@ import {
 } from '../contracts/api/knowledge.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk, permissionModeSchema } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
-// Knowledge Q&A is a simple-mode feature the assistant can use too (D68).
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+// Knowledge Q&A is a feature the assistant can use too (D68).
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 
 export const listKnowledgeOp = defineOperationContract({
   ...common,

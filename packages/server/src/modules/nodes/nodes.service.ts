@@ -256,7 +256,7 @@ export function createNodesService(deps: NodesServiceDeps) {
       repo.setAcceptance(nodeId, acceptance, clock.now());
     },
 
-    /** Pro mode (09 §3): a skipped step counts as finished for the steps depending on it. */
+    /** 09 §3: a skipped step counts as finished for the steps depending on it. */
     skip: (nodeId: string): Node => move(get(nodeId), NodeEvent.Skip, undefined, { finishedAt: clock.now() }),
 
     /** `deps_met`: every dependency is done or skipped. */

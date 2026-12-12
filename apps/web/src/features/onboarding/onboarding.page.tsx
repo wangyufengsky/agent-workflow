@@ -206,7 +206,7 @@ export function OnboardingPage() {
   );
 }
 
-/** The same checks inside the shell (14 §3.1a): where the sidebar's runtime chip leads in simple mode. */
+/** The same checks inside the shell (14 §3.1a): opened for missing or incompatible OpenCode versions. */
 export function EnvironmentPage() {
   return <EnvironmentChecks title={C.environmentTitle} lede={C.environmentLede} />;
 }

@@ -4,7 +4,7 @@ import { API_BASE, AUTH } from './env.ts';
 import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 test('项目会话从主页到侧栏保持归属，新草稿可切换项目', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple', 'assistant.alwaysAllow': [] });
+  await patchSettings(request, { 'ui.theme': 'codex', 'assistant.alwaysAllow': [] });
   const a = await createProject(request, null);
   const b = await createProject(request, null);
   await queueAssistantTurn(request, [{ type: 'text', text: '收到项目问题。' }]);
@@ -45,7 +45,7 @@ test('项目会话从主页到侧栏保持归属，新草稿可切换项目', as
 });
 
 test('欢迎建议使用已选的草稿项目', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const a = await createProject(request, null);
   const b = await createProject(request, null);
   await queueAssistantTurn(request, [{ type: 'text', text: '主页建议已处理。' }]);
@@ -61,10 +61,10 @@ test('欢迎建议使用已选的草稿项目', async ({ page, request }) => {
   const picker = panel.getByRole('button', { name: '会话项目' });
   const projects = panel.getByRole('menu', { name: '会话项目' });
   await picker.press('ArrowDown');
-  const general = projects.getByRole('menuitemradio', { name: /通用对话/, checked: true });
-  await expect(general).toBeFocused();
-  await general.press('ArrowDown');
-  await expect(projects.getByRole('menuitemradio', { name: /通用对话/ })).not.toBeFocused();
+  const inherited = projects.getByRole('menuitemradio', { name: a.name, exact: true, checked: true });
+  await expect(inherited).toBeFocused();
+  await inherited.press('ArrowDown');
+  await expect(inherited).not.toBeFocused();
   await page.keyboard.press('Escape');
   await expect(projects).toBeHidden();
   await expect(picker).toBeFocused();

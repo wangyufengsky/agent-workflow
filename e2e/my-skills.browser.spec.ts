@@ -18,10 +18,14 @@ import {
 const source = (name: string, body: string) => `---\nname: ${name}\ndescription: 汇报制作约定\n---\n\n${body}`;
 
 test('新建和导入 Skill，绑定到流程，在助手里选用并保存提炼草稿', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: '我的 Skill', exact: true })).toHaveCount(0);
+  await page
+    .getByRole('navigation', { name: 'Agent Workflow' })
+    .getByRole('button', { name: '更多', exact: true })
+    .click();
   await page.getByRole('navigation').getByRole('link', { name: '我的 Skill', exact: true }).click();
   await expect(page).toHaveURL(/\/skills$/);
   const library = page.locator('#my-skills');
@@ -220,7 +224,6 @@ test('发现项目 Skill、添加与删除资源、取消草稿并按项目启�
 });
 
 test('选用后改版并删除，重载助手消息仍能查看原版正文和文件', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'simple' });
   const name = 'archived-skill-e2e';
   const files = [{ path: 'references/模板.txt', data: Buffer.from('初版模板').toString('base64') }];
   const created = await request.post(`${API_BASE}/skills`, {

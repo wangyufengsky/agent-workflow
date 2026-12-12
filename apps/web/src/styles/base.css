@@ -32,7 +32,6 @@
   --s-8: 32px;
   --s-10: 40px;
   --s-12: 48px;
-  --nav-w: 210px;
   --header-h: 56px;
   --ctl-h: 36px;
   --form-h: 40px;
@@ -220,6 +219,7 @@ svg.i.lg {
 /* ---------- 3. 应用外壳 ---------- */
 .app {
   display: grid;
+  --nav-w: var(--sidebar-width, 210px);
   --preview-assistant-w: clamp(280px, 30vw, 440px);
   grid-template-columns: var(--nav-w) minmax(0, 1fr);
   height: 100vh;
@@ -228,30 +228,47 @@ svg.i.lg {
 .app[data-assistant-docked] {
   grid-template-columns: var(--nav-w) minmax(0, 1fr) calc(var(--preview-assistant-w) + var(--s-5));
 }
+.nav-overlay {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(305px, 100vw);
+  z-index: 41;
+}
+.nav-history {
+  -webkit-app-region: drag;
+}
+.nav-history button,
+.brand :is(a, button) {
+  -webkit-app-region: no-drag;
+}
+.nav-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.nav-more {
+  padding-left: var(--s-3);
+}
+.nav-item kbd {
+  margin-left: auto;
+}
 .nav {
+  position: relative;
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 16px 12px 12px;
+  padding: var(--s-2) var(--s-3);
   background: var(--glass), var(--sidebar);
   box-shadow: inset -1px 0 0 var(--line);
-  overflow-y: auto;
   min-height: 0;
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 2px 8px 14px;
-}
-.brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  display: grid;
-  place-items: center;
-  background: var(--fill-4);
-  box-shadow: inset 0 0 0 0.5px var(--hairline);
+  padding: var(--s-1) 0 var(--s-2) var(--s-2);
 }
 .brand-name {
   font-family: "DM Sans", -apple-system, "PingFang SC", sans-serif;
@@ -261,33 +278,8 @@ svg.i.lg {
   line-height: 1.2;
   white-space: nowrap;
 }
-.brand-sub {
-  font-size: 11px;
-  color: var(--muted);
-}
-.nav-cta {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 36px;
-  margin: 0 0 10px;
-  border-radius: 10px;
-  background: var(--fill-4);
-  box-shadow: inset 0 0 0 0.5px var(--hairline);
-  font-size: 13.5px;
-  transition: background var(--t-fast);
-}
-.nav-cta:hover {
-  background: var(--fill-5);
-}
-.nav-cap {
-  font-size: 11px;
-  color: var(--muted);
-  letter-spacing: 0.3px;
-  padding: 12px 10px 6px;
-}
 .nav-item {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -328,6 +320,7 @@ svg.i.lg {
   padding-top: 12px;
 }
 .runtime-chip {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -362,6 +355,7 @@ svg.i.lg {
 }
 
 .main {
+  grid-column: 2;
   display: flex;
   flex-direction: column;
   min-width: 0;

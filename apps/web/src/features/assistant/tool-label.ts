@@ -19,7 +19,7 @@ const SUBJECT_FIELDS = ['filePath', 'path', 'command', 'pattern', 'url', 'query'
 const PATH_FIELDS: ReadonlySet<string> = new Set(['filePath', 'path']);
 
 export type ToolInfo = {
-  /** What the call does, in words; the internal tool name stays in pro mode's details (15 §6). */
+  /** 默认展示操作含义，展开该条详情可核对工具名。 */
   title: string;
   /** Set for the app's operations: their inputs read with the confirmation card's labels. */
   operation?: OperationContract;

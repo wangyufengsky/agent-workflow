@@ -34,11 +34,11 @@ async function runAndMerge(request: APIRequestContext, project: E2EProject, requ
   return task;
 }
 
-test('J16 质量与用量：简单视图本周三个数，专业视图用量与质量，钻取失败原因到任务页，全部主题切换', async ({
+test('J16 质量与用量：摘要本周三个数，详情用量与质量，钻取失败原因到任务页，全部主题切换', async ({
   page,
   request,
 }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // The check passes once the step changed something: a fix that submits nothing fails it.
@@ -76,13 +76,13 @@ test('J16 质量与用量：简单视图本周三个数，专业视图用量与�
   expect(after.usage.tokensOutput - before.usage.tokensOutput).toBe(350 + 260);
   expect(after.quality.retries - before.quality.retries).toBe(1);
 
-  // Simple mode: this week's three figures, as the API counts them.
+  // Summary: this week's three figures, as the API counts them.
   await page.goto('/insights');
   const simple = page.getByTestId('insights-simple');
   await expect(simple).toContainText(`完成了 ${after.quality.ended.completed} 个任务`);
   await expect(simple).toContainText(`用了 ${tokens(after.usage)} tokens`);
   await expect(simple).toContainText(`打扰了你 ${after.attention.interruptions} 次`);
-  // The simple sidebar has no「质量与用量」: the same figures lead the task list (38 C1).
+  // The same figures lead the task list (38 C1).
   await page.goto('/tasks');
   await expect(page.getByTestId('week-summary')).toHaveText(
     `本周 · 完成了 ${after.quality.ended.completed} 个任务 · 用了 ${tokens(after.usage)} tokens · 打扰了你 ${after.attention.interruptions} 次`,
@@ -90,8 +90,8 @@ test('J16 质量与用量：简单视图本周三个数，专业视图用量与�
   await page.getByTestId('week-summary').getByRole('link', { name: '本周' }).click();
   await expect(page.getByTestId('insights-simple')).toBeVisible();
 
-  // Pro mode: usage and quality of the same week, then the tasks behind a failure reason.
-  await page.getByRole('button', { name: '开启专业模式' }).click();
+  // Details: usage and quality of the same week, then the tasks behind a failure reason.
+  await page.getByRole('button', { name: '显示详细信息' }).click();
   await expect(page.getByRole('group', { name: '时间段' }).getByRole('button', { name: '本周' })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -128,5 +128,4 @@ test('J16 质量与用量：简单视图本周三个数，专业视图用量与�
     }
   }
   expect(errors).toEqual([]);
-  await patchSettings(request, { 'ui.mode': 'simple' });
 });

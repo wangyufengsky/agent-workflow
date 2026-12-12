@@ -7,7 +7,6 @@ import {
   deleteAssistantMemoryOp,
   ErrorCode,
   listAssistantMemoriesOp,
-  UiMode,
   updateAssistantMemoryOp,
 } from '@aw/shared';
 import { z } from 'zod';
@@ -43,7 +42,6 @@ export function proposeMemoryTool(confirmations: Confirmations, projects: Projec
     description:
       'Propose saving a short, reusable memory the user asked to keep. Project scope uses this conversation’s bound project. Saving follows the conversation approval mode.',
     input: proposalSchema,
-    mode: UiMode.Simple,
     handler(input, { conversation }) {
       const { scope, content } = parseInput(proposalSchema, input);
       const projectId = scope === 'project' ? conversation.projectId : null;

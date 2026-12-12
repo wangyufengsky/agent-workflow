@@ -50,7 +50,7 @@ const file = (path: string, start: number, end: number) => ({
   end_line: end,
 });
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原文 → 续问 → 对话记录', async ({ page, request }, info) => {
   const project = await createProject(request, null);
@@ -240,7 +240,7 @@ test('J13 对助手提问 → 正在查资料 → 带引用的回答 → 点引�
   // Away from home, where ⌘J goes to the page's own input (D112).
   await page.goto('/settings');
   // The shell's shortcuts listen once the page has rendered.
-  await expect(page.getByRole('main').getByRole('heading', { name: '设置' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: '应用助手' });
   await panel.getByLabel('发给助手的消息').fill('退款在哪里四舍五入？');
@@ -445,7 +445,9 @@ test('J31 读取和引用内网网页，选取网页与代码资料创建任务'
     );
     await draft.getByRole('button', { name: '进入任务表单' }).click();
     const material = await (await snapshotted).json();
-    await expect(page.getByRole('button', { name: '项目', exact: true })).toHaveAccessibleDescription(project.name);
+    await expect(page.getByRole('main').getByRole('button', { name: '项目', exact: true })).toHaveAccessibleDescription(
+      project.name,
+    );
     await expect(page.getByLabel('需求', { exact: true })).toHaveValue('实现按分取整的退款');
     await page.getByRole('button', { name: /换一个流程/ }).click();
     await page.getByRole('button', { name: '新功能开发', exact: true }).click();
@@ -469,7 +471,10 @@ test('J31 读取和引用内网网页，选取网页与代码资料创建任务'
         },
       },
     ]);
-    await page.getByLabel('运行前让我确认计划').check();
+    const options = page.getByRole('button', { name: '更多选项' });
+    await options.click();
+    await page.getByRole('switch', { name: '运行前让我确认计划' }).check();
+    await options.click();
     await page.getByLabel('需求', { exact: true }).press('ControlOrMeta+Enter');
     await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/);
     await expect(page.getByRole('button', { name: '确认并开始' })).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });

@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { commandDefinitionSchema } from '../contracts/api/assistant-commands.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 export const listAssistantCommandsOp = defineOperationContract({
@@ -14,5 +13,4 @@ export const listAssistantCommandsOp = defineOperationContract({
   http: { method: 'GET', path: '/assistant/commands' },
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Simple,
 });

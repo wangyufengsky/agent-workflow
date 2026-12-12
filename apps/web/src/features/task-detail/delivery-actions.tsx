@@ -7,7 +7,6 @@ import {
   localMergeStrategySchema,
   PERF_DIAGNOSE_WORKFLOW_KEY,
   type TaskDetailDTO,
-  UiMode,
   WorkflowDeliverable,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
@@ -36,7 +35,7 @@ import styles from './task-page.module.css';
 
 type Open = 'options' | 'pr' | 'revise' | 'manual' | 'discard' | undefined;
 
-/** The merge strategy and target the pro-mode options pick; simple mode merges with the default into the base branch. */
+/** The selected merge strategy and target. The defaults apply until changed. */
 function MergeOptions({
   task,
   onMerge,
@@ -182,7 +181,6 @@ export function DeliveryActions({
   artifactVersionId?: string | undefined;
 }) {
   const settings = useSettings();
-  const pro = settings['ui.mode'] === UiMode.Pro;
   const project = useQuery(projectQuery(task.project.id));
   const deliver = useDeliver();
   const changes = useRequestChanges();
@@ -308,11 +306,9 @@ export function DeliveryActions({
             >
               {C.merge(task.git.baseBranch)}
             </Button>
-            {pro && (
-              <Button variant="ghost" size="sm" disabled={blocked} onClick={() => setOpen('options')}>
-                {C.mergeOptions}
-              </Button>
-            )}
+            <Button variant="ghost" size="sm" disabled={blocked} onClick={() => setOpen('options')}>
+              {C.mergeOptions}
+            </Button>
           </>
         )}
         {pullRequest === null && (
@@ -365,11 +361,9 @@ export function DeliveryActions({
         <pre className={styles.output}>
           {`cd ${task.git.worktreePath ?? ''}\ngit merge ${conflict?.targetBranch ?? task.git.baseBranch}\n# 解决冲突后\ngit add -A\ngit commit`}
         </pre>
-        {pro && (
-          <Link to={ROUTES.gitProject} params={{ projectId: task.project.id }}>
-            {C.resolveMyselfGit}
-          </Link>
-        )}
+        <Link to={ROUTES.gitProject} params={{ projectId: task.project.id }}>
+          {C.resolveMyselfGit}
+        </Link>
       </Dialog>
       <Dialog
         open={open === 'discard'}

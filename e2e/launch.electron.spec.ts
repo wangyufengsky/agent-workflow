@@ -11,7 +11,6 @@ import {
   startProjectRuntimeCheckOp,
   toOperationRequest,
   updateProjectOp,
-  updateSettingsOp,
 } from '@aw/shared';
 import { type ElectronApplication, _electron as electron, expect, test } from '@playwright/test';
 import type { z } from 'zod';
@@ -182,7 +181,6 @@ test('启动环境变量在重启后传入项目命令，删除后恢复继承�
   let app = await launchApp();
   try {
     let call = await rendererApi(app);
-    await call(updateSettingsOp, { 'ui.mode': 'pro' });
     const project = await call(createProjectOp, { repoPath });
     const saved = await call(updateProjectOp, { id: project.id, checkCommand: 'node verify.cjs' });
     async function check(expected: string) {

@@ -25,10 +25,7 @@ import {
 
 test.slow(GIT_HEAVY_SPECS_SLOW, 'several git operations per test (17 §4.1)');
 
-test.beforeEach(({ request }) =>
-  patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'pro', 'delivery.defaultStrategy': 'squash' }),
-);
-test.afterEach(({ request }) => patchSettings(request, { 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'delivery.defaultStrategy': 'squash' }));
 
 /** A project whose repository has the user's identity and a bare `origin` that main is pushed to. */
 async function projectWithOrigin(request: Parameters<typeof createProject>[0]) {
@@ -141,7 +138,7 @@ test('J24 Git 工作台：暂存 → AI 草拟并提交 → 新建分支再提�
   await queueAssistantTurn(request, [{ type: 'text', text: '这条问题要先修。' }]);
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: '应用助手' });
-  await newConversation(page, panel);
+  await newConversation(panel);
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/messages'));
   await panel.getByLabel('发给助手的消息').fill('这些问题要紧吗？');
   await panel.getByLabel('发给助手的消息').press('ControlOrMeta+Enter');
@@ -247,7 +244,7 @@ test('主页开始任务：总能看到并选择项目，基于分支只列所�
   git(a.repoPath, 'branch', 'feature/only-in-a');
   await page.goto(`/?projectId=${a.id}`);
   await pickWorkflow(page, '修 Bug');
-  const project = page.getByRole('button', { name: '项目', exact: true });
+  const project = page.getByRole('main').getByRole('button', { name: '项目', exact: true });
   await expect(project).toHaveAccessibleDescription(a.name);
 
   await page.getByText('更多选项').click();

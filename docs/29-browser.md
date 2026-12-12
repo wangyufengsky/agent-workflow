@@ -17,7 +17,7 @@
 
    AI 需要登录的网站由用户自己登录一次，AI 复用登录状态，应用从不替用户填密码。
 3. **运行时不带 Playwright**（D120）。浏览器用 Electron 自带的 `WebContentsView`，操作用进程内的 Chrome 调试协议（CDP）。Playwright 仍只用于测试。
-4. **默认简单，专业可选**。简单模式看到「预览」页签和检查结果里的截图；开发者工具、服务日志、控制台明细在专业模式。
+4. **按需展开细节**。预览页提供检查截图、开发者工具、服务日志与控制台明细。切换、查看或返回页面沿用现有业务授权。
 
 **本期不做。**
 
@@ -261,7 +261,7 @@ type BrowserHost = {
 - 网站标签页用持久分区 `persist:aw-sites`。用户在设置的「网站登录」（§8.6）里打开网站，自己完成登录（包括单点登录），登录状态留在这个分区里，AI 的网站标签页复用它。
 - 应用从不保存或填写密码。下面的 HTTP 认证里，用户输入的密码只经 main 交给网站一次。
 - **HTTP 认证**（Basic、NTLM、Negotiate、代理认证，D170）：Electron 默认取消认证。**用户自己的标签页**（「网站登录」与「我的预览」）收到 `login` 事件时，main 经 IPC `aw:browser-prompt` 请界面弹出用户名和密码框（`features/preview/website-prompt.tsx`，挂在应用外壳上，打开时原生视图按 §8.1 移出窗口），用户的回答经 `aw:browser-prompt-answer` 回到 main，直接交给 Chromium：不经过后端、不写盘。Chromium 在本次运行内按分区记住它，同在 `persist:aw-sites` 的 AI 网站标签页之后自动带上。**AI 的标签页从不弹框**，取消后页面得到 401。这种登录只在内存里：退出应用后要重新登录，也不在「已登录的网站」（按 Cookie 列出）里。
-- **Windows 集成登录**（NTLM / Kerberos 协商，D171）：专业模式设置 `browser.integratedAuthServers` 列出的服务器（主机名通配，不能只写 `*`，默认空），网站分区用用户登录系统的身份自动登录（`session.allowNTLMCredentialsForDomains`，main 在每次打开网站分区的标签页时按 `open` 请求里的 `integratedAuthServers` 更新；其他分区一律为空）。用户与 AI 的网站标签页都一样，只读规则照常生效。不做 Kerberos 委派（`auth-negotiate-delegate-allowlist`）。开发用 Chromium 宿主忽略这一项（Chromium 只能整个浏览器设置，开发与测试没有域身份）。
+- **Windows 集成登录**（NTLM / Kerberos 协商，D171）：设置页的 `browser.integratedAuthServers` 列出的服务器（主机名通配，不能只写 `*`，默认空），网站分区用用户登录系统的身份自动登录（`session.allowNTLMCredentialsForDomains`，main 在每次打开网站分区的标签页时按 `open` 请求里的 `integratedAuthServers` 更新；其他分区一律为空）。用户与 AI 的网站标签页都一样，只读规则照常生效。不做 Kerberos 委派（`auth-negotiate-delegate-allowlist`）。开发用 Chromium 宿主忽略这一项（Chromium 只能整个浏览器设置，开发与测试没有域身份）。
 - **代理与企业 CA**（D176）：`open` 请求带 `network`，main 每次打开标签页时按它更新该分区（只在变化时）。代理：设置 `network.proxy` 有值时 `session.setProxy`（bypass 由 `network.noProxy` 换算，Chromium 自己认网段），否则跟随系统代理与 PAC。CA：设置 `network.extraCaCerts` 的证书在系统证书库之外额外受信任，所有分区、用户与 AI 的标签页都一样：只在 Chromium 的错误恰好是 `ERR_CERT_AUTHORITY_INVALID`，且证书链（服务器发来的）能逐级验签到设置里的某张 CA 时接受，检查每张证书的有效期、签发者的 CA 标志、叶证书的主机名或 IP 与扩展用途（服务器认证），不查吊销；其余错误一律照 Chromium 的结果。主路径是分区的 `setCertificateVerifyProc`；Chromium 在整个运行期内缓存验证结果（Electron 没有清除的办法，实测 `clearData`、重设验证函数都不行），所以加 CA 之前访问失败过的网站由 `certificate-error` 用同一检查放行，Chromium 随后为该分区记住这个例外，从设置里删掉 CA 后要重启应用才不再信任。开发用 Chromium 宿主不应用这两项。
 - **客户端证书**（D172）：网站要求客户端证书时，main 在应用的 `select-client-certificate` 事件里处理自己的标签页（应用自己的窗口不管；事件给的是 `host:port`，不是完整地址）：用户的标签页弹出系统证书列表让用户选，选择（包括「取消」）由 Chromium 在本次运行内按分区记住；AI 的标签页不选证书（Electron 默认会替任何标签页选第一张），也不回答「不用证书」（Chromium 会按分区记住，用户就选不了了），而是停止该标签页的加载，并发 `browser.certificateRefused { host }`，后端按 `https://<host>/` 返回 `BROWSER_LOGIN_REQUIRED`。
 - 打开网站后返回 `BROWSER_LOGIN_REQUIRED`（`details.url` 为要求登录的地址）的情形：主文档是 401 / 407（AI 的标签页不回答 HTTP 认证）；这次动作中网站要过客户端证书；最终地址的主机或路径像登录页（主机名或路径含 `login` / `signin` / `sso` / `cas` / `oauth`）；页面上只有一个密码框的表单。判断在后端 `loginAt`（`browser.service.ts`），`browser_open` 与 `browser.readUrl` 共用。
@@ -461,8 +461,8 @@ iframe "https://pay.example.com/…"（不在允许范围，不能读取）
 
 - **会话选择**：「我的预览」，加上本任务每个用过浏览器的尝试，如「AI：实现导出按钮（运行中）」「检查：整体验证」。
 - **地址栏**：来源固定显示为「T-12 预览」，只能编辑路径。
-- **视口**（桌面 / 平板 / 手机）、前进后退刷新：简单模式也有。
-- **底栏**：预览状态，控制台错误数和失败请求数（点开是抽屉，列出明细）。专业模式另有「服务日志」（`preview.log` 末尾，实时追加）、「开发者工具」（打开该标签页的 DevTools，见 §12 V2）、「重启服务」。
+- **视口**（桌面 / 平板 / 手机）、前进后退与刷新。
+- **底栏**：预览状态，控制台错误数和失败请求数（点开是抽屉，列出明细）。同栏提供「服务日志」（`preview.log` 末尾，实时追加）、「开发者工具」（打开该标签页的 DevTools，见 §12 V2）、「重启服务」。
 - **预览状态替换页面区域**：
   - 未启动：说明与「启动预览」；
   - 启动中：日志末尾实时滚动；
@@ -474,9 +474,17 @@ iframe "https://pay.example.com/…"（不在允许范围，不能读取）
 
 实现（B2-06）：页签与各画面见 14 §3.3；会话列表来自 `GET /tasks/:id/preview/sessions`（尝试状态随 `attempt.updated` 刷新），画面与截图经带令牌的请求读取后以 `data:` 地址显示（`<img>` 带不了令牌）；底栏明细为 `browser.userTabLogs`；达到上限时 `PREVIEW_LIMIT_REACHED` 的 `details.taskIds` 列出占用中的任务。用户的标签页在回到「进度」时离开窗口、离开任务页时关闭（不等任务结束），窗口页面重新加载时由 main 关闭（§5.1）。
 
+#### 对话中的浏览器工作台
+
+左栏、对话标题和新标签页均可打开浏览器。没有项目时从欢迎页或左栏进入。工作台以个人原生页签 ID、预览任务 ID 或测试任务与尝试 ID 定位，不能用网址定位。点击个人浏览器中的页签在当前会话复用对应标签，独立窗口也移动同一个原生视图。关闭工作台标签、离开页面或打开弹层会让出原生视图。「关闭网页」才关闭宿主。预览和个人网页沿用各自分区与原有的授权失效规则。
+
+在当前会话首次收到个人网页操作时，尚未主动选择工作台内容或收起右栏的用户直接看到该页。操作栏显示控制方和动作，可定位到授权页签。页面关联其他会话时不自动切换。任务活动按所属尝试进入实时页签或回放，历史画面不显示接管。接管、交还和撤销沿用原授权链。
+
+桌面宿主在实际点击、填写或选择前，用同一次命中得到的可见区域在页签上方绘制轮廓与指针。坐标按视口、缩放与原生视图偏移换算。透明子窗口不接受输入，标记不写入网页或业务截图。动作结束或失败、导航、改变视图、移交控制权时清除。没有准确位置时只显示动作名称。定位消息不传表单内容。
+
 ### 8.2 观看 AI 的会话
 
-选择 AI 的会话时，页面区域显示**每个动作后的画面**（§5.7 的缩略图），不是实时视频。画面上方一行是动作说明（「点击 按钮“导出”」），下方是这次尝试的动作列表，可以点回任意一步。新画面经 SSE `browser.frame` 推送，跟随最新画面，上翻后显示「回到最新」。
+选择普通工作流的 AI 会话时，「操作回放」显示**每个动作后的画面**（§5.7 的缩略图）。画面上方一行是动作说明（「点击 按钮“导出”」），下方是这次尝试的动作列表，可以点回任意一步。新画面经 SSE `browser.frame` 推送，跟随最新画面，上翻后显示「回到最新」。
 
 这种方式天然只读，不会和 AI 抢鼠标，也不用把离屏视图挪到窗口里。浏览器开发模式下同样能看。
 
@@ -497,17 +505,17 @@ iframe "https://pay.example.com/…"（不在允许范围，不能读取）
 
 - 推断出的值预填，旁注「根据 package.json 推断」；
 - 「试运行」：在主工作区启动一次（不运行安装命令：主工作区是用户自己的，依赖由用户维护）并等 `readyPath` 就绪，显示成功或日志末尾，结束后停止；
-- 简单模式只显示启动命令和关键页面，其余字段折叠在「更多设置」里。
+- 默认显示启动命令和关键页面，其余字段折叠在「更多设置」里。
 
 ### 8.6 设置「网站」
 
-设置页新增一节，简单模式也显示：
+设置页提供以下选项。
 
 - **网站规则**：一个有序列表，每行包括地址通配、「只读浏览 / 可操作」、上移、下移和删除（不做拖动），只读规则下面多一行「允许提交的查询路径」（逗号分隔，§5.4 的 `queryPaths`），改完「保存规则」一起保存，格式不对时不保存并提示；说明「没有匹配的网站不能打开」。默认一行 `*` · 只读浏览。
 - **网站登录**：输入地址后点「打开并登录」，页面区域显示一个真实标签页（`site` 会话，贴在窗口上），用户自己登录，完成后点「完成」关闭。下方列出已有登录状态的网站，可以「退出登录」（清除该主机在 `persist:aw-sites` 中的 Cookie 与存储）。
 - 登录标签页是盖在页面上的原生视图：与预览页签共用 `features/preview/use-placed-tab.ts`，任一 Radix 对话框（对话框、抽屉、⌘K）或 ⌘J 助手面板打开时离开窗口，关闭后回来（§8.1，B2-05）。
 - **HTTP 认证与客户端证书**（D170、D172）：登录标签页里网站要求时弹出对话框（用户名和密码，或证书列表），见 §5.4；已登录列表下注明这两种登录只保留到退出应用。
-- **Windows 集成登录的服务器**（专业模式，D171）：一个输入框，逗号分隔的主机名通配，离开输入框时保存；只写 `*` 或格式不对时不保存并提示。
+- **Windows 集成登录的服务器**（D171）：一个输入框，逗号分隔的主机名通配，离开输入框时保存；只写 `*` 或格式不对时不保存并提示。
 - **AI 在任务中遇到需要登录**：`ask_user` 的提问里附上「去登录」链接，直接打开这里并预填地址。（未实现：目前执行提示词让 AI 在提问里写明去「设置 → 网站 → 网站登录」。）
 
 ### 8.7 浏览器开发模式
@@ -561,7 +569,7 @@ iframe "https://pay.example.com/…"（不在允许范围，不能读取）
 实现时按惯例写进各自的权威文档，这里只列清单。
 
 - **表（10）**：`projects.preview` TEXT(JSON) 可空（迁移 `00NN_project_preview`）。预览、浏览器会话只在内存里，不建表。
-- **设置**：`preview.maxRunning`（3）、`preview.idleMinutes`（10）、`browser.sites`（默认 `[{ pattern: '*', access: 'read', queryPaths: [] }]`；`queryPaths` 缺省为空，D173）、`browser.loginUrlPatterns`（默认空，在内置规则之外补充）、`browser.integratedAuthServers`（默认空，专业模式，助手不能修改，D171）。
+- **设置**：`preview.maxRunning`（3）、`preview.idleMinutes`（10）、`browser.sites`（默认 `[{ pattern: '*', access: 'read', queryPaths: [] }]`；`queryPaths` 缺省为空，D173）、`browser.loginUrlPatterns`（默认空，在内置规则之外补充）、`browser.integratedAuthServers`（默认空，助手不能修改，D171）。
 - **枚举（08）**：
   - `AcceptanceCheckKind` 加 `browser`；
   - `PreviewState`：`stopped` · `starting` · `running` · `failed`；

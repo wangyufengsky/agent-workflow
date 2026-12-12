@@ -71,6 +71,7 @@ export function createPersonalView(tabId: string, view: WebContentsView, emit: E
 
   return {
     isDetached: () => detached !== null,
+    window: () => detached,
     attach: () => detached?.close(),
     detach,
     report,

@@ -154,7 +154,8 @@ export type TaskFilter = { projectId?: string; displayGroup?: TaskDisplayGroup; 
 export const tasksQuery = (filter: TaskFilter = {}) =>
   queryOptions({
     queryKey: queryKeys.tasks(filter),
-    queryFn: async () => (await callOperation(listTasksOp, { ...filter })).items,
+    queryFn: () => callOperation(listTasksOp, { ...filter }),
+    select: (page) => page.items,
   });
 
 /** The first page is asked for without a cursor. */
@@ -363,7 +364,7 @@ export function useSaveDraftPlan() {
   });
 }
 
-/** Step actions of the pro view (M5-03): the node detail comes back; the task refetches through SSE. */
+/** Step actions (M5-03): the node detail comes back; the task refetches through SSE. */
 function useNodeMutation<I extends { id: string; nodeId: string }>(run: (input: I) => Promise<NodeDetailDTO>) {
   const queryClient = useQueryClient();
   return useMutation({

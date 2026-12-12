@@ -18,7 +18,6 @@ import {
 import { taskDetailSchema } from '../contracts/api/tasks.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
@@ -33,7 +32,6 @@ export const listProjectsOp = defineOperationContract({
   http: { method: 'GET', path: '/projects' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const createProjectOp = defineOperationContract({
@@ -46,7 +44,6 @@ export const createProjectOp = defineOperationContract({
   http: { method: 'POST', path: '/projects', status: 201 },
   expose: { palette: true, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
   produces: { kind: EntityKind.Project, ref: (project) => ({ id: project.id, title: project.name }) },
 });
 
@@ -60,7 +57,6 @@ export const previewGitInitOp = defineOperationContract({
   http: { method: 'POST', path: '/projects/git-init/preview' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const initGitOp = defineOperationContract({
@@ -74,7 +70,6 @@ export const initGitOp = defineOperationContract({
   http: { method: 'POST', path: '/projects/git-init', status: 201 },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
   produces: { kind: EntityKind.Project, ref: (project) => ({ id: project.id, title: project.name }) },
 });
 
@@ -88,7 +83,6 @@ export const getProjectOp = defineOperationContract({
   http: { method: 'GET', path: '/projects/:id' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const updateProjectOp = defineOperationContract({
@@ -103,7 +97,6 @@ export const updateProjectOp = defineOperationContract({
   http: { method: 'PATCH', path: '/projects/:id' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const deleteProjectOp = defineOperationContract({
@@ -117,7 +110,6 @@ export const deleteProjectOp = defineOperationContract({
   http: { method: 'DELETE', path: '/projects/:id' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const setProjectHostingOp = defineOperationContract({
@@ -130,7 +122,6 @@ export const setProjectHostingOp = defineOperationContract({
   http: { method: 'PUT', path: '/projects/:id/hosting' },
   expose: { palette: false, assistant: true },
   credentialFields: ['token'],
-  mode: UiMode.Simple,
 });
 
 export const clearProjectHostingOp = defineOperationContract({
@@ -144,7 +135,6 @@ export const clearProjectHostingOp = defineOperationContract({
   http: { method: 'DELETE', path: '/projects/:id/hosting' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const setProjectDbConnectionsOp = defineOperationContract({
@@ -158,7 +148,6 @@ export const setProjectDbConnectionsOp = defineOperationContract({
   http: { method: 'PUT', path: '/projects/:id/db-connections' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const removeProjectAllowedBashOp = defineOperationContract({
@@ -172,7 +161,6 @@ export const removeProjectAllowedBashOp = defineOperationContract({
   http: { method: 'DELETE', path: '/projects/:id/allowed-bash' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const getAgentsMdOp = defineOperationContract({
@@ -186,7 +174,6 @@ export const getAgentsMdOp = defineOperationContract({
   http: { method: 'GET', path: '/projects/:id/agents-md' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const startAgentsMdTaskOp = defineOperationContract({
@@ -202,7 +189,6 @@ export const startAgentsMdTaskOp = defineOperationContract({
   http: { method: 'POST', path: '/projects/:id/agents-md/task', status: 201 },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
   produces: { kind: EntityKind.Task, ref: (task) => ({ id: task.id, title: `${task.key} · ${task.title}` }) },
 });
 
@@ -216,7 +202,6 @@ export const getProjectRuntimeCheckOp = defineOperationContract({
   http: { method: 'GET', path: '/projects/:id/runtime-check' },
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 export const startProjectRuntimeCheckOp = defineOperationContract({
   id: 'projects.startRuntimeCheck',
@@ -234,7 +219,6 @@ export const startProjectRuntimeCheckOp = defineOperationContract({
   http: { method: 'POST', path: '/projects/:id/runtime-check' },
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 export const stopProjectRuntimeCheckOp = defineOperationContract({
   id: 'projects.stopRuntimeCheck',
@@ -246,7 +230,6 @@ export const stopProjectRuntimeCheckOp = defineOperationContract({
   http: { method: 'POST', path: '/projects/:id/runtime-check/stop' },
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const previewConventionEvidenceOp = defineOperationContract({
@@ -259,5 +242,4 @@ export const previewConventionEvidenceOp = defineOperationContract({
   http: { method: 'POST', path: '/projects/:id/convention-evidence' },
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Simple,
 });

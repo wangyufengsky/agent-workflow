@@ -10,11 +10,11 @@ import {
 import { expect, test } from '@playwright/test';
 import { createProject, git, patchSettings, queueTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
 
-test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' }));
+test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex }));
 
 test('固定两侧提交、编辑交易清单并按确认范围查看和筛选比对报告', async ({ page, request }, info) => {
   await page.setViewportSize({ width: 1280, height: 980 });
-  await patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'pro' });
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   const current = await createProject(request, null);
   const legacy = await createProject(request, null);
   const newCommit = git(current.repoPath, 'rev-parse', 'HEAD');
@@ -138,7 +138,6 @@ test('固定两侧提交、编辑交易清单并按确认范围查看和筛选�
   await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
   await expect(page.getByTestId('task-side').getByRole('link', { name: '完整详情' })).toBeVisible();
   await expect(page.getByRole('button', { name: '跳过', exact: true })).toHaveCount(0);
-  await patchSettings(request, { 'ui.mode': 'simple' });
   const mapped = review.getByRole('row').nth(1);
   await mapped.getByRole('textbox', { name: '新交易标识' }).fill('NEW-REFUND');
   await mapped.getByRole('textbox', { name: '文件' }).first().fill(confirmedPath);

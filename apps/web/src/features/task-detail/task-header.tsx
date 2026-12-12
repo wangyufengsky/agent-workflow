@@ -45,14 +45,11 @@ const FINISHED_STEP: readonly NodeStatus[] = [NodeStatus.Done, NodeStatus.Skippe
 
 type Props = {
   task: TaskDetailDTO;
-  /** Pause and other pro actions are shown. */
-  pro: boolean;
-  /** Simple mode: whether「显示详细信息」is on; undefined in pro mode, where there is no toggle. */
-  details: boolean | undefined;
+  details: boolean;
   onDetailsChange: (on: boolean) => void;
 };
 
-export function TaskHeader({ task, pro, details, onDetailsChange }: Props) {
+export function TaskHeader({ task, details, onDetailsChange }: Props) {
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const navigate = useNavigate();
@@ -96,17 +93,15 @@ export function TaskHeader({ task, pro, details, onDetailsChange }: Props) {
           onChange={(permissionMode) => permission.mutate({ id: task.id, permissionMode })}
         />
         {permission.isError && <ErrorState error={permission.error} />}
-        {details !== undefined && (
-          <Button variant="ghost" size="sm" icon="layers" onClick={() => onDetailsChange(!details)}>
-            {details ? C.hideDetails : C.showDetails}
-          </Button>
-        )}
+        <Button variant="ghost" size="sm" icon="layers" onClick={() => onDetailsChange(!details)}>
+          {details ? C.hideDetails : C.showDetails}
+        </Button>
         {task.status === TaskStatus.Draft && (
           <Button variant="primary" icon="play" pending={start.isPending} onClick={() => start.mutate(task.id)}>
             {C.startDraft}
           </Button>
         )}
-        {pro && task.status === TaskStatus.Running && (
+        {task.status === TaskStatus.Running && (
           <Button icon="pause" pending={pause.isPending} onClick={() => pause.mutate(task.id)}>
             {C.pause}
           </Button>
@@ -156,6 +151,16 @@ export function TaskHeader({ task, pro, details, onDetailsChange }: Props) {
         {C.meta(task.key, task.project.name, task.workflow.name)}
         {task.archivedAt !== null && ` · ${C.archivedOn(formatDateTime(task.archivedAt))}`}
       </span>
+      {details && (
+        <span className="hint">
+          {C.executionDetails(
+            formatDateTime(task.createdAt),
+            formatDateTime(task.updatedAt),
+            task.git.baseBranch,
+            task.git.branch,
+          )}
+        </span>
+      )}
       {task.comparison !== undefined && (
         <div className="col">
           <span className="hint">

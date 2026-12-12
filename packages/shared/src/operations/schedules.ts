@@ -8,11 +8,10 @@ import {
 } from '../contracts/api/schedules.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-// Scheduled tasks are a simple-mode feature the assistant can use too (22 §10).
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+// Scheduled tasks are a feature the assistant can use too (22 §10).
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 const byId = z.object({ id: z.string() });
 
 export const listSchedulesOp = defineOperationContract({

@@ -9,7 +9,7 @@ import { createProject, git, patchSettings } from './helpers.ts';
 // save remounts it: the confirmation must not depend on the form still being mounted.
 
 test('项目基本信息与远端仓库：保存、绑定、解除绑定后都有提示', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   await page.goto(`/projects/${project.id}`);
 
@@ -30,7 +30,7 @@ test('项目基本信息与远端仓库：保存、绑定、解除绑定后都�
 });
 
 test('仓库检出的分支与默认分支不同：项目页说明并可一键改用（D216）', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   git(project.repoPath, 'checkout', '-q', '-b', 'dev');
   await page.goto(`/projects/${project.id}`);
@@ -44,7 +44,7 @@ test('仓库检出的分支与默认分支不同：项目页说明并可一键�
 });
 
 test('添加没有 Git 的目录：确认初始化 Git 后照常添加项目（D153）', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   // Without any project every page leads to onboarding; this goes through the projects page's dialog.
   await createProject(request, null);
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'aw-e2e-plain-')));

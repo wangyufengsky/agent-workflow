@@ -10,7 +10,7 @@ import { ConversationStream } from '../stream/conversation-stream.tsx';
 import { attemptQuery, useAbortAttempt } from './attempt.queries.ts';
 
 /**
- * One attempt in the pro view (14 §3.4, 25 §3): its conversation stream with the model, usage and nudges in the
+ * One attempt in the detailed view (14 §3.4, 25 §3): its conversation stream with the model, usage and nudges in the
  * header, and an abort button while it runs.
  */
 export function AttemptView({
@@ -27,7 +27,7 @@ export function AttemptView({
   const [open, setOpen] = useState(false);
   const attempt = useQuery(attemptQuery(attemptId)).data;
   const abort = useAbortAttempt();
-  if (attempt === undefined) return <ConversationStream attemptId={attemptId} title="" pro size="page" />;
+  if (attempt === undefined) return <ConversationStream attemptId={attemptId} title="" detailed size="page" />;
   const tokens =
     attempt.tokensInput === null || attempt.tokensOutput === null
       ? null
@@ -38,7 +38,7 @@ export function AttemptView({
         key={attempt.id}
         attemptId={attempt.id}
         title={title ?? STREAM_COPY.attemptTitle(attempt.kind, attempt.seq)}
-        meta={STREAM_COPY.pro(attempt.model ?? C.defaultModel, tokens, attempt.nudges)}
+        meta={STREAM_COPY.detailed(attempt.model ?? C.defaultModel, tokens, attempt.nudges)}
         actions={
           <>
             <Button size="sm" onClick={() => setOpen(true)}>
@@ -51,7 +51,7 @@ export function AttemptView({
             )}
           </>
         }
-        pro
+        detailed
         size="page"
         foldOnEnd={foldOnEnd}
       />

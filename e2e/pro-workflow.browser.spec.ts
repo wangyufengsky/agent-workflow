@@ -14,8 +14,7 @@ import {
 
 // J8 (07 §5): a copied built-in workflow, changed and used for a task; AI sessions are played by FakeOpencode.
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'pro' }));
-test.afterAll(({ request }) => patchSettings(request, { 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 test('浏览器测试卡片只提供支持的运行入口', async ({ page, request }) => {
   await createProject(request, null);
@@ -31,7 +30,7 @@ test('浏览器测试卡片只提供支持的运行入口', async ({ page, reque
   }
 });
 
-test('J8 专业模式：复制内置流程 → 修改 → 用它跑通一个任务', async ({ page, request }) => {
+test('J8 复制内置流程 → 修改 → 用它跑通一个任务', async ({ page, request }) => {
   const project = await createProject(request, null);
   await queueTurn(request, project, { title: '定位根因' }, [submitResult('找到了根因')]);
   await queueTurn(request, project, { title: '修复根因' }, [
@@ -92,10 +91,7 @@ test('J8 专业模式：复制内置流程 → 修改 → 用它跑通一个任�
   await expect(page.getByTestId('task-page')).toContainText('我的修 Bug');
 });
 
-test('J39 专业模式：在复制的流程里插入另一个流程的步骤（重名加后缀）→ 保存 → 用它跑通一个任务', async ({
-  page,
-  request,
-}) => {
+test('J39 在复制的流程里插入另一个流程的步骤（重名加后缀）→ 保存 → 用它跑通一个任务', async ({ page, request }) => {
   const project = await createProject(request, null);
   await queueTurn(request, project, { title: '定位根因' }, [submitResult('找到了根因')]);
   await queueTurn(request, project, { title: '修复' }, [
@@ -152,11 +148,8 @@ test('J39 专业模式：在复制的流程里插入另一个流程的步骤（�
   await expect(result).toContainText('clean.txt');
 });
 
-test('简单模式直接打开专业页面：说明属于专业模式，可一键开启', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'simple' });
+test('流程深链直接显示可用页面', async ({ page }) => {
   await page.goto('/workflows');
-  await expect(page.getByText('此页面属于专业模式')).toBeVisible();
-  await page.getByRole('button', { name: '开启专业模式' }).click();
-  // The shell header shows the same title once pro mode is on: the page's own heading is the one asserted.
+  await expect(page.getByText('此页面属于专业模式')).toHaveCount(0);
   await expect(page.getByRole('main').getByRole('heading', { name: '流程' })).toBeVisible();
 });

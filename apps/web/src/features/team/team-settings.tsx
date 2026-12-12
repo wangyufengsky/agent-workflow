@@ -20,7 +20,7 @@ const lines = (text: string) =>
     .map((l) => l.trim())
     .filter((l) => l !== '');
 
-/** How lines are counted for the project (33 §2.4, §5.4): pro mode only. */
+/** How lines are counted for the project (33 §2.4, §5.4). */
 export function TeamSettingsDrawer({
   projectId,
   open,

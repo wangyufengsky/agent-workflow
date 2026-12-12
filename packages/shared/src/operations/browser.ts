@@ -23,11 +23,10 @@ import {
 import { frontendElementSchema } from '../contracts/api/frontend.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 // Website logins are the user's own, done in the settings page (29 §8.6); the assistant has no part in them.
-const common = { expose: { palette: false, assistant: false }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 
 export const readWebsiteOp = defineOperationContract({
   ...common,

@@ -38,10 +38,9 @@ function PlanSteps({ graph, roles }: { graph: PlanGraph; roles: readonly RoleDTO
 }
 
 /**
- * Plan waiting for confirmation (14 §3.3): read-only canvas, summary, assumptions; confirm or send feedback. The pro
- * view can edit the plan first (M5-01), which saves a new draft version.
+ * Plan waiting for confirmation (14 §3.3): read-only canvas, summary, assumptions; confirm or send feedback. The user can edit the plan first (M5-01), which saves a new draft version.
  */
-export function PlanReview({ task, pro }: { task: TaskDetailDTO; pro: boolean }) {
+export function PlanReview({ task }: { task: TaskDetailDTO }) {
   const roles = useQuery(workflowRolesQuery);
   const confirm = useConfirmPlan();
   const replan = useReplan();
@@ -93,7 +92,7 @@ export function PlanReview({ task, pro }: { task: TaskDetailDTO; pro: boolean })
                 {C.savePlanTemplate}
               </Link>
             )}
-            {pro && editable && (
+            {editable && (
               <Button icon="edit" onClick={() => setEditing(true)}>
                 {C.editPlan}
               </Button>

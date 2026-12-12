@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { AssistantForm, AssistantPage } from '../../enums/assistant.ts';
 import { deckExportFormatSchema } from '../../enums/deck.ts';
 import { runtimeStatusSchema } from '../../enums/system.ts';
-import { uiModeSchema } from '../../enums/ui.ts';
 import { createDbConnectionOp, updateDbConnectionOp } from '../../operations/databases.ts';
 import { assistantInputSchema, type OperationContract } from '../../operations/define.ts';
 import { getInitiativeOp } from '../../operations/initiatives.ts';
@@ -31,7 +30,6 @@ export type GetCurrentTimeOutput = z.infer<typeof getCurrentTimeOutputSchema>;
 export const getAppStatusInputSchema = z.object({});
 export const getAppStatusOutputSchema = z.object({
   runtime: runtimeStatusSchema,
-  uiMode: uiModeSchema,
   projects: z.number(),
   /** Tasks not in a final state. */
   activeTasks: z.number(),

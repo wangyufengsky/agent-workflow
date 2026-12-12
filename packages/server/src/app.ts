@@ -18,7 +18,6 @@ import {
   getAssistantContextOp,
   getAttemptContextOp,
   isDesignAttemptKind,
-  isTerminalState,
   MCP_ASSISTANT_PATH,
   MCP_EXEC_PATH,
   McpToolName,
@@ -27,8 +26,6 @@ import {
   OPENCODE_ASSISTANT_AGENT,
   RuntimeStatus,
   ServerEventType,
-  TASK_STATUSES,
-  taskMachine,
 } from '@aw/shared';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, LogController } from 'fastify';
@@ -933,13 +930,12 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   server.addHook('preClose', async () => {
     summaries.close();
   });
-  const mcpSizes = new Map<string, number>();
+  const mcpSizes = new Map<boolean, number>();
   function mcpToolBytes(execution: boolean): number {
-    const key = execution ? 'execution' : settings.service.get('ui.mode');
-    const cached = mcpSizes.get(key);
+    const cached = mcpSizes.get(execution);
     if (cached !== undefined) return cached;
     const size = Buffer.byteLength(JSON.stringify((execution ? mcp : assistant).registry.list()));
-    mcpSizes.set(key, size);
+    mcpSizes.set(execution, size);
     return size;
   }
   async function currentRecallTool(owner: ContextOwner, sessionId: string, directory: string, messageAgent?: string) {
@@ -1030,7 +1026,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     // The debug entry exists in development builds only (M2-09).
     ...(config.nodeEnv === 'production' ? [] : debug.operations),
   ];
-  const activeTaskStatuses = TASK_STATUSES.filter((s) => !isTerminalState(taskMachine, s));
   const assistant = createAssistantModule({
     roles: roles.service,
     locks,
@@ -1071,9 +1066,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     operations,
     appStatus: async () => ({
       runtime: (await runtime.snapshot()).status,
-      uiMode: settings.service.get('ui.mode'),
       projects: projects.service.list().length,
-      activeTasks: tasks.service.listByStatus(activeTaskStatuses).length,
+      activeTasks: tasks.service.countActive(),
       blockingInbox: inbox.service.countBlocking(),
     }),
   });

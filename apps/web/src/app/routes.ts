@@ -16,7 +16,7 @@ export const ROUTES = {
   /** Initiatives (34): the list and one initiative. */
   initiatives: '/initiatives',
   initiative: '/initiatives/$initiativeId',
-  /** Composition templates (34 §15.6, pro): the list, a new one (blank, a copy, or from an initiative), one to edit. */
+  /** Composition templates (34 §15.6): the list, a new one (blank, a copy, or from an initiative), one to edit. */
   initiativeTemplates: '/initiative-templates',
   initiativeTemplateNew: '/initiative-templates/new',
   // Under `/edit`, so that no template key can be taken for the new page.
@@ -90,6 +90,7 @@ export const ROUTE_IDS = {
   knowledgeConversation: '/_shell/knowledge/$conversationId',
   knowledgeHistory: '/_shell/knowledge/history',
   insights: '/_shell/insights',
+  databases: '/_shell/databases',
   team: '/_shell/team/$projectId',
   teamMember: '/_shell/team/$projectId/members/$member',
   designs: '/_shell/designs',

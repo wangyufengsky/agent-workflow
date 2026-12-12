@@ -198,6 +198,9 @@ export function createChromiumHost(): BrowserHost & { close(): Promise<void> } {
       switch (op.kind) {
         case 'open':
           return open(op);
+        case 'indicate':
+          // 无原生可见宿主，工具动作仍会正常上报。
+          return null;
         case 'setPolicy':
           tabOf(op.tabId).policy = op.policy;
           return null;

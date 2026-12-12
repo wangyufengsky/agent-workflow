@@ -12,7 +12,6 @@ import {
   storageSchema,
 } from '../contracts/api/system.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 export const getHealthOp = defineOperationContract({
@@ -25,7 +24,6 @@ export const getHealthOp = defineOperationContract({
   http: { method: 'GET', path: '/system/health' },
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const getEnvironmentOp = defineOperationContract({
@@ -38,7 +36,6 @@ export const getEnvironmentOp = defineOperationContract({
   http: { method: 'GET', path: '/system/environment' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const recheckEnvironmentOp = defineOperationContract({
@@ -51,7 +48,6 @@ export const recheckEnvironmentOp = defineOperationContract({
   http: { method: 'POST', path: '/system/environment/recheck' },
   expose: { palette: true, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const getRuntimeOp = defineOperationContract({
@@ -64,7 +60,6 @@ export const getRuntimeOp = defineOperationContract({
   http: { method: 'GET', path: '/system/runtime' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const getModelSlotsOp = defineOperationContract({
@@ -77,7 +72,6 @@ export const getModelSlotsOp = defineOperationContract({
   http: { method: 'GET', path: '/system/model-slots' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const restartRuntimeOp = defineOperationContract({
@@ -90,7 +84,6 @@ export const restartRuntimeOp = defineOperationContract({
   http: { method: 'POST', path: '/system/runtime/restart' },
   expose: { palette: true, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const getRuntimeLogsOp = defineOperationContract({
@@ -103,7 +96,6 @@ export const getRuntimeLogsOp = defineOperationContract({
   http: { method: 'GET', path: '/system/runtime/logs' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const listMcpToolsOp = defineOperationContract({
@@ -116,7 +108,6 @@ export const listMcpToolsOp = defineOperationContract({
   http: { method: 'GET', path: '/mcp/tools' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const getStorageOp = defineOperationContract({
@@ -130,7 +121,6 @@ export const getStorageOp = defineOperationContract({
   http: { method: 'GET', path: '/system/storage' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const cleanStorageOp = defineOperationContract({
@@ -144,5 +134,4 @@ export const cleanStorageOp = defineOperationContract({
   http: { method: 'POST', path: '/system/storage/clean' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });

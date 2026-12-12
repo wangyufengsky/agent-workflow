@@ -1,18 +1,20 @@
-import { InsightsPeriod, insightsDrillSchema, insightsPeriodSchema, UiMode } from '@aw/shared';
+import { InsightsPeriod, insightsDrillSchema, insightsPeriodSchema } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
+import { getRouteApi } from '@tanstack/react-router';
 import { z } from 'zod';
+import { ROUTE_IDS } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { INSIGHTS_COPY as C, formatTokens } from '../../copy/insights.ts';
-import { useSettings, useUpdateSettings } from '../settings/settings.queries.ts';
-import styles from './insights.module.css';
+import { TASK_COPY } from '../../copy/tasks.ts';
+import { DetailedInsights } from './detailed-insights.tsx';
 import { insightsSummaryQuery } from './insights.queries.ts';
-import { ProInsights } from './pro-insights.tsx';
 import { StatCard } from './stat-card.tsx';
 
 /** `/insights` search (19 §3.2): the period, and the metric whose tasks the table shows. */
 export const insightsSearchSchema = z.object({
+  details: z.boolean().optional(),
   period: insightsPeriodSchema.optional(),
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
@@ -21,15 +23,17 @@ export const insightsSearchSchema = z.object({
 });
 export type InsightsSearch = z.infer<typeof insightsSearchSchema>;
 
-/** Quality and usage (19 §3): three figures of this week in simple mode, the whole picture in pro mode. */
+/** Quality and usage (19 §3): three figures this week, with a link to the detailed breakdown. */
 export function InsightsPage() {
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
-  return pro ? <ProInsights /> : <SimpleInsights />;
+  const route = getRouteApi(ROUTE_IDS.insights);
+  const search = route.useSearch();
+  const navigate = route.useNavigate();
+  if (search.details || search.period || search.drill) return <DetailedInsights />;
+  return <InsightsSummary expand={() => void navigate({ search: { details: true } })} />;
 }
 
-function SimpleInsights() {
+function InsightsSummary({ expand }: { expand: () => void }) {
   const summary = useQuery(insightsSummaryQuery({ period: InsightsPeriod.Week }));
-  const update = useUpdateSettings();
   return (
     <div className="page">
       <div className="page-head">
@@ -50,12 +54,7 @@ function SimpleInsights() {
           <StatCard label={C.interruptedHint} value={C.interrupted(summary.data.attention.interruptions)} />
         </div>
       )}
-      <div className={`banner info ${styles.proHint}`}>
-        <span className="grow">{C.proHint}</span>
-        <Button pending={update.isPending} onClick={() => update.mutate({ 'ui.mode': UiMode.Pro })}>
-          {C.enablePro}
-        </Button>
-      </div>
+      <Button onClick={expand}>{TASK_COPY.showDetails}</Button>
     </div>
   );
 }

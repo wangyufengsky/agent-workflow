@@ -5,7 +5,7 @@ import { toast } from '../../components/toast.tsx';
 import { PROJECTS_COPY as C } from '../../copy/projects.ts';
 import { useRemoveAllowedBash } from './projects.queries.ts';
 
-/** Pro section of a project (14 §3.7): the bash patterns its AI sessions run without asking, and revoking them (D101). */
+/** Project settings (14 §3.7): the bash patterns its AI sessions run without asking, and revoking them (D101). */
 export function ProjectAllowedBash({ project }: { project: ProjectDetailDTO }) {
   const remove = useRemoveAllowedBash();
   const rules = [

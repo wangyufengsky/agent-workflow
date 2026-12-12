@@ -23,11 +23,10 @@ import {
 } from '../contracts/api/initiatives.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-// Initiatives are a simple-mode feature the assistant can use too (34 §10); they start from the home page's panel.
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+// Initiatives are a feature the assistant can use too (34 §10); they start from the home page's panel.
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 const byId = { refs: { id: InputRef.Initiative } } as const;
 
 export const listInitiativeTemplatesOp = defineOperationContract({
@@ -41,8 +40,8 @@ export const listInitiativeTemplatesOp = defineOperationContract({
   http: { method: 'GET', path: '/initiative-templates' },
 });
 
-// Custom templates are a pro-mode page of their own (34 §15.6); the assistant only reads them.
-const templateEdit = { expose: { palette: false, assistant: false }, credentialFields: [], mode: UiMode.Pro } as const;
+// Custom templates are a page of their own (34 §15.6); the assistant only reads them.
+const templateEdit = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 
 export const createInitiativeTemplateOp = defineOperationContract({
   ...templateEdit,

@@ -7,7 +7,6 @@ import {
   type TaskDetailDTO,
   TaskStatus,
   taskCheckEvidenceOp,
-  UiMode,
   WorkflowDeliverable,
   WorktreeStatus,
 } from '@aw/shared';
@@ -31,7 +30,6 @@ import { BrowserCaseReport } from '../browser-cases/browser-case-report.tsx';
 import { attemptFileUrl, previewSessionsQuery, useImage } from '../preview/preview.queries.ts';
 import { ResultPages } from '../preview/result-pages.tsx';
 import { RequirementsSection } from '../requirements/requirements-section.tsx';
-import { useSettings } from '../settings/settings.queries.ts';
 import { AutoAcceptanceEvidence } from '../tasks/auto-acceptance-evidence.tsx';
 import { noAutomaticCheck, skippedChecks } from '../tasks/skipped-checks.ts';
 import { taskDiffFileQuery, taskDiffQuery } from '../tasks/tasks.queries.ts';
@@ -51,7 +49,6 @@ const taskRoute = getRouteApi(ROUTE_IDS.task);
 /** How the task was delivered, once it is merging or done. */
 export function DeliveryOutcome({ task }: { task: TaskDetailDTO }) {
   const delivery = task.lastDelivery;
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   if (task.status === TaskStatus.Merging) {
     return (
       <p className="row hint">
@@ -77,7 +74,7 @@ export function DeliveryOutcome({ task }: { task: TaskDetailDTO }) {
         <Icon name="check" />
         {delivery.commitSha === null ? (
           D.reportDone
-        ) : pro && delivery.diffBase === null ? (
+        ) : delivery.diffBase === null ? (
           <Link
             to={ROUTES.gitProject}
             params={{ projectId: task.project.id }}

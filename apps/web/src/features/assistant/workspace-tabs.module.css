@@ -1,0 +1,129 @@
+.bar,
+.strip,
+.tab,
+.option,
+.tab > button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.bar {
+  gap: var(--s-1);
+  padding-inline: var(--s-2);
+  border-bottom: 1px solid var(--line);
+  min-height: var(--s-12);
+  flex-shrink: 0;
+}
+.strip {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: var(--s-1);
+}
+.strip > .tab {
+  flex: none;
+  border-radius: var(--r-sm);
+  padding-left: var(--s-2);
+}
+.tab:hover,
+.option:hover {
+  background: var(--fill-2);
+}
+.tab > button[role="tab"] {
+  max-width: 10rem;
+  gap: var(--s-2);
+  min-height: var(--s-8);
+}
+.bar :global(.icon-btn) {
+  flex-shrink: 0;
+  width: var(--s-6);
+  height: var(--s-6);
+}
+.tab[data-selected] {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+}
+.menu {
+  position: fixed;
+  inset: var(--s-12) var(--s-4) auto auto;
+  margin: 0;
+  max-width: min(26rem, 75vw);
+  max-height: 65vh;
+  overflow: auto;
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--s-2);
+  box-shadow: var(--shadow-pop);
+}
+.option {
+  gap: var(--s-2);
+  width: 100%;
+  text-align: left;
+  padding: var(--s-2);
+  overflow-wrap: anywhere;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: var(--s-2);
+}
+.launch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  overflow: auto;
+  padding: var(--s-4);
+}
+.grid > button {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  gap: var(--s-2);
+  padding: var(--s-3);
+}
+.grid > button:hover {
+  background: var(--fill-2);
+}
+.header {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: var(--s-2) var(--s-3);
+  gap: var(--s-2);
+  min-height: var(--s-12);
+}
+.header > * {
+  min-width: 0;
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.name > * {
+  max-width: 100%;
+}
+.name small {
+  color: var(--sub);
+  font-size: var(--fs-xs);
+}
+.welcome {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  max-width: 748px;
+  width: 100%;
+  margin: auto;
+  padding: var(--s-4);
+  flex: 1;
+}
+.welcome h1 {
+  text-align: center;
+  font-size: var(--fs-xl);
+  color: var(--ink-strong);
+}

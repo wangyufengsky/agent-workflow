@@ -33,19 +33,16 @@ test('网站登录的标签页在 ⌘K 打开时离开窗口，关闭后回来',
         body: JSON.stringify({ repoPath: repo }),
       });
       if (!res.ok) throw new Error(`POST /projects failed: ${res.status}`);
-      // Website logins are a pro-mode setting (38 C5).
-      const mode = await fetch('/api/v1/settings', {
-        method: 'PATCH',
-        headers: { Authorization: `Bearer ${window.aw?.apiToken ?? ''}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 'ui.mode': 'pro' }),
-      });
-      if (!mode.ok) throw new Error(`PATCH /settings failed: ${mode.status}`);
     }, repoPath);
     await page.goto(new URL('/settings', page.url()).href);
 
     const views = () =>
       app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.contentView.children.length);
     const alone = await views();
+    await page
+      .locator('summary')
+      .filter({ hasText: /^网站$/ })
+      .click();
     await page.getByLabel('网站地址').fill(`http://127.0.0.1:${address.port}/`);
     await page.getByRole('button', { name: '打开并登录' }).click();
     // Only the visible part of the area is placed: the login area sits below the fold of the settings page.

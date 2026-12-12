@@ -25,7 +25,7 @@
 | 「把这张表的 C 列改成含税价，加一列合计，另存一份」 | 做不到 | 助手用 `edit_xlsx` 在原件副本上修改，原有样式、列宽、合并单元格保留 |
 | 仓库里有 `docs/接口清单.xlsx` 或配置表，任务要据此写代码 | AI 读不了 | 执行者用 `read_office_file` 读出文字与表格 |
 
-约束：工作环境的模型只支持文本；要能在内网离线部署（05 的 IN 系列）；平台为 macOS arm64 与 Linux x64 / arm64，机器上不一定装了 Office、WPS 或 LibreOffice；简单模式不再增加导航、主页分段和设置项（38 C6）。
+约束：工作环境的模型只支持文本；要能在内网离线部署（05 的 IN 系列）；平台为 macOS arm64 与 Linux x64 / arm64，机器上不一定装了 Office、WPS 或 LibreOffice；不再增加导航、主页分段和设置项（38 C6）。
 
 ## 2. 结论：加模块、加功能还是加流程（D193）
 
@@ -218,9 +218,9 @@ OF-02 只读附件（`attachment_id`）；助手读回自己在对话目录里�
 - 按钮：「预览」（只对 `.docx` / `.xlsx`：`assistant.previewFile`，后端在 worker 里按需读这个文件，与附件同样的检查与上限，Excel 按工作表取前 1,000 行，界面与 §8.1 共用组件）、「另存为…」（所有文件：`GET /assistant/conversations/:id/files/raw?path=` 取字节，桌面版经 preload `saveFile`，浏览器开发模式下载，E2E 由此断言）、「打开」（桌面版：preload `openPath`，main 只接受 `<数据目录>/assistant/files/` 下的文件，用系统默认应用打开）、「在 Finder 中显示」（不变）。
 - 写文件的路径一律经 `assistant.fileOf` / `newFile` 限定在对话目录内（越界 `VALIDATION_FAILED`）；同名时加「 (2)」等序号；worker 以 `wx` 写入，不覆盖任何已有文件。
 
-### 8.3 简单 / 专业模式
+### 8.3 入口与文案
 
-两种模式都能上传 Office 文件、使用这些工具；不加导航、页面、主页分段和设置项（38 C6 要求进简单模式的功能写明理由：这是现有附件与助手能力的格式扩展，不新增入口）。文案在 `web/src/copy/attachments.ts`、`assistant.ts`。
+上传 Office 文件和使用这些工具沿用附件与助手入口，不增加独立页面和设置项。文案在 `web/src/copy/attachments.ts` 和 `assistant.ts`。
 
 
 ### 8.4 文档与表格任务工作台

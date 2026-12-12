@@ -95,6 +95,7 @@ export const assistantBrowserActivitySchema = z.object({
 export type AssistantBrowserActivity = z.infer<typeof assistantBrowserActivitySchema>;
 
 export const assistantBrowserControlSchema = z.object({
+  action: z.enum(AssistantBrowserActivityKind).optional(),
   mode: z.enum(AssistantBrowserMode),
   activity: z.array(assistantBrowserActivitySchema),
 });

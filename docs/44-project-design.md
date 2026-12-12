@@ -36,8 +36,8 @@
 
 遵循功能收敛规范（[38 C6](38-convergence.md#c6-收敛之后的约束防止再次膨胀)）：
 
-- 侧栏入口「项目设计」放在**专业模式分组**（与「PPT」并列，图标 `architecture` 或复用 `book` 类图标），**路由本身不加 `ProOnly`**。
-- **项目详情页**增加快捷入口「项目设计」：简单模式与专业模式用户均可从项目页直接进入该项目的设计工作台或新建设计。
+- 侧栏「更多 → 项目设计」和项目菜单均可访问。
+- **项目详情页**增加快捷入口「项目设计」：用户可以从项目页直接进入该项目的设计工作台或新建设计。
 - ⌘K 命令面板收录「项目设计」列表页与「新建项目设计」。
 
 | 路由 | 页面 |
@@ -57,7 +57,7 @@
   - `opencode` 未就绪时仍可完整阅读、搜索与导出已有设计，仅发起新的 AI 生成/重写操作时提示原因。
 - **模板库**：
   - 展示三套只读内置模板「架构探索」「交易链路探索」「数据模型与 SQL 链路探索」及用户自己的模板。每项展示章节蓝图与可展开的分析侧重。历史设计继续使用创建时保存的模板快照。
-  - 支持「使用此模板新建」（跳转 `/designs/new?template=<key>`）、「复制为自定义模板」（内置模板只读，复制后可编辑名称、默认章节蓝图与分析侧重指引，同 [13 §5](13-builtin-workflows.md#5-自定义流程专业模式) 规则）；自定义模板支持编辑与删除。
+  - 支持「使用此模板新建」（跳转 `/designs/new?template=<key>`）、「复制为自定义模板」（内置模板只读，复制后可编辑名称、默认章节蓝图与分析侧重指引，同 [13 §5](13-builtin-workflows.md#5-自定义流程) 规则）；自定义模板支持编辑与删除。
 
 ### 2.3 新建页 `/designs/new`
 
@@ -442,7 +442,7 @@
 
 | 工具 | 允许的 `AttemptKind` | 输入与校验行为 |
 | --- | --- | --- |
-| read_design_section | 四种设计会话 | 按当前章节 ID、字段和偏移读取被首轮省略的范围、正文、文件说明或关系图；返回 JSON 文本及下一页偏移。问答、任务和专业助手的项目内读取参数见 [12](12-mcp-tools.md#项目内搜索与读取)。 |
+| read_design_section | 四种设计会话 | 按当前章节 ID、字段和偏移读取被首轮省略的范围、正文、文件说明或关系图；返回 JSON 文本及下一页偏移。问答、任务和项目助手的项目内读取参数见 [12](12-mcp-tools.md#项目内搜索与读取)。 |
 | `list_design_files` | 四种设计会话 | 按路径子串搜索本次扫描且属于目标范围的文件；用 `nextOffset` 继续同一查询。大纲规划可查询整个扫描范围。 |
 | `submit_design_outline` | `design_outline` | `{ title?, sections: [{ kind, title, scopePaths[] }] }`；校验所有 `scopePaths` 在项目授权范围内且至少 1 章；失败返回 `VALIDATION_FAILED` |
 | `submit_design_section` | `design_generate` · `design_revise` | `{ sectionId, summary, blocks[], files[], diagrams[] }`；校验 `sectionId` 属于本次目标、所有路径/行号合法、图边端点闭合、`static` 边带证据；通过后单事务写入 `design_sections`/`design_files`/`design_diagrams` 并推送 `design.updated`，返回 `{ remainingSectionIds }` |
@@ -460,7 +460,7 @@
 
 ## 8. API（操作清单）与 SSE
 
-契约定义在 `packages/shared/src/operations/designs.ts`，DTO 在 `packages/shared/src/contracts/api/designs.ts`；全部经 `Operation Registry` 自动挂载（[03 §5](03-architecture.md#5-操作清单operation-registry)），`mode: UiMode.Pro`（详情与列表允许简单模式直接调用），`expose: { palette: false, assistant: true }`（仅「新建项目设计」进命令面板）。
+契约定义在 `packages/shared/src/operations/designs.ts`，DTO 在 `packages/shared/src/contracts/api/designs.ts`；全部经 `Operation Registry` 自动挂载（[03 §5](03-architecture.md#5-操作清单operation-registry)），`expose: { palette: false, assistant: true }`（仅「新建项目设计」进命令面板）。
 
 | 操作 | HTTP | 风险 | 说明 |
 | --- | --- | --- | --- |

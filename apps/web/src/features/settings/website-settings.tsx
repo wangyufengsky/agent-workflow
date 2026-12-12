@@ -8,7 +8,6 @@ import {
   SiteAccess,
   type SiteRule,
   siteRuleSchema,
-  UiMode,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
@@ -17,11 +16,11 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
-import { Panel } from '../../components/panel.tsx';
 import { toast } from '../../components/toast.tsx';
 import { WEBSITES_COPY as C } from '../../copy/browser.ts';
 import { usePlacedTab } from '../preview/use-placed-tab.ts';
 import { Segmented } from './setting-inputs.tsx';
+import { SettingsGroup } from './settings-group.tsx';
 import styles from './websites.module.css';
 
 function move<T>(items: readonly T[], from: number, to: number): T[] {
@@ -202,10 +201,6 @@ function SiteLogins() {
   );
 }
 
-/**
- * Pro mode: the servers the websites' partition logs in to with the user's system login (29 §5.4), a comma-separated
- * list saved when the field is left.
- */
 function IntegratedAuth({ servers, set }: { servers: readonly string[]; set: (patch: Partial<Settings>) => void }) {
   const [text, setText] = useState(servers.join(', '));
   const [invalid, setInvalid] = useState(false);
@@ -235,24 +230,19 @@ function IntegratedAuth({ servers, set }: { servers: readonly string[]; set: (pa
   );
 }
 
-/** The「网站」group of the settings (29 §8.6), shown in simple mode too. */
 export function WebsiteSettings({ settings, set }: { settings: Settings; set: (patch: Partial<Settings>) => void }) {
   return (
-    <Panel title={C.section}>
+    <SettingsGroup title={C.section}>
       {/* Keyed by the saved rules so the editor resets to them after saving. */}
       <SiteRules key={JSON.stringify(settings['browser.sites'])} rules={settings['browser.sites']} set={set} />
       <div className="divider" />
       <SiteLogins />
-      {settings['ui.mode'] === UiMode.Pro && (
-        <>
-          <div className="divider" />
-          <IntegratedAuth
-            key={settings['browser.integratedAuthServers'].join(',')}
-            servers={settings['browser.integratedAuthServers']}
-            set={set}
-          />
-        </>
-      )}
-    </Panel>
+      <div className="divider" />
+      <IntegratedAuth
+        key={settings['browser.integratedAuthServers'].join(',')}
+        servers={settings['browser.integratedAuthServers']}
+        set={set}
+      />
+    </SettingsGroup>
   );
 }

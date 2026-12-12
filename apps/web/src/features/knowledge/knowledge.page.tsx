@@ -5,7 +5,6 @@ import {
   type KnowledgeTurnDTO,
   KnowledgeTurnStatus,
   PermissionMode,
-  UiMode,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
@@ -199,7 +198,7 @@ export function KnowledgeWelcomePage() {
   );
 }
 
-/** Pro view of a turn: its model and usage; the stream itself shows pro details in the research card (25 §5). */
+/** Turn details: its model and usage; the stream itself shows technical details in the research card (25 §5). */
 function TurnDetails({ attemptId }: { attemptId: string }) {
   const attempt = useQuery(attemptQuery(attemptId)).data;
   if (attempt === undefined) return null;
@@ -215,7 +214,7 @@ function Turn({
   conversationId,
   projectId,
   repoPath,
-  pro,
+  detailed,
   isLatest,
   activeCitation,
   onCite,
@@ -226,7 +225,7 @@ function Turn({
   conversationId: string;
   projectId: string;
   repoPath: string;
-  pro: boolean;
+  detailed: boolean;
   isLatest: boolean;
   activeCitation: number | undefined;
   onCite(index: number, trigger: HTMLElement): void;
@@ -255,7 +254,7 @@ function Turn({
         <span className="label">{C.researcher}</span>
         <span className={styles.modelTag}>{C.modelOf(turn.model)}</span>
       </div>
-      <ResearchCard turn={turn} entries={entries} repoPath={repoPath} pro={pro} />
+      <ResearchCard turn={turn} entries={entries} repoPath={repoPath} detailed={detailed} />
       {draft !== undefined && <DraftAnswer draft={draft} stopped={ended} />}
       {turn.answer !== null && (
         <>
@@ -277,7 +276,7 @@ function Turn({
       {turn.status === KnowledgeTurnStatus.Failed && turn.attempt.error !== null && (
         <ErrorState error={turn.attempt.error} />
       )}
-      {pro && <TurnDetails attemptId={turn.attempt.id} />}
+      {detailed && <TurnDetails attemptId={turn.attempt.id} />}
     </article>
   );
 }
@@ -285,7 +284,7 @@ function Turn({
 function Conversation({ conversation }: { conversation: KnowledgeConversationDTO }) {
   const { turn: openTurn, cite, details } = conversationRoute.useSearch();
   const navigate = conversationRoute.useNavigate();
-  const pro = useSettings()['ui.mode'] === UiMode.Pro || details === true;
+  const detailed = details === true;
   const followUp = useFollowUp();
   const stop = useStopKnowledge();
   const changeMode = useSetKnowledgePermissionMode();
@@ -351,7 +350,7 @@ function Conversation({ conversation }: { conversation: KnowledgeConversationDTO
                 conversationId={conversation.id}
                 projectId={conversation.project.id}
                 repoPath={conversation.project.repoPath}
-                pro={pro}
+                detailed={detailed}
                 isLatest={turn === latest}
                 activeCitation={turn.id === openTurn ? cite : undefined}
                 onCite={(index, from) => openCitation(turn.id, index, from)}

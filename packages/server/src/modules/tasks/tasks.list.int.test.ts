@@ -1,4 +1,4 @@
-import { ErrorCode, listInboxOp, listTasksOp } from '@aw/shared';
+import { cancelTaskOp, ErrorCode, listInboxOp, listTasksOp } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
@@ -24,6 +24,20 @@ describe('任务与「需要你处理」列表分页（11 §1）', () => {
     expect((await t.call(listTasksOp, { cursor: 'next' })).body).toMatchObject({
       error: { code: ErrorCode.ValidationFailed },
     });
+  });
+
+  it('未结束任务跨项目和分页计数，结束任务及局部筛选不混入', async () => {
+    const a = await addProject(t);
+    const b = await addProject(t);
+    const create = (projectId: string) => createTask(t, { projectId, workflow: 'bugfix', start: false });
+    await create(a.project.id);
+    await create(b.project.id);
+    const cancelled = await create(b.project.id);
+    expect((await t.call(cancelTaskOp, { id: cancelled.id })).status).toBe(200);
+    const first = (await t.call(listTasksOp, { limit: 1 })).body;
+    expect(first).toMatchObject({ activeCount: 2, nextCursor: expect.any(String) });
+    expect((await t.call(listTasksOp, { projectId: a.project.id })).body).not.toHaveProperty('activeCount');
+    expect((await t.call(listTasksOp, { cursor: first.nextCursor ?? '' })).body).not.toHaveProperty('activeCount');
   });
 
   it('按显示状态过滤在分页之前完成：有打开的提问的任务只属于「需要你处理」', async () => {

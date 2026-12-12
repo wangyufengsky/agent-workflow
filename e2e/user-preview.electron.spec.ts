@@ -210,6 +210,10 @@ res.end('<title>我的测试预览</title><h1>只有用户预览的内容</h1>')
       response.url().endsWith(`/assistant/conversations/${id}/preview`) &&
       response.request().postDataJSON()?.preview === null,
   );
+  await page
+    .getByRole('navigation', { name: 'Agent Workflow' })
+    .getByRole('button', { name: '更多', exact: true })
+    .click();
   await page.getByRole('navigation').getByRole('link', { name: '项目', exact: true }).click();
   await expect(page.getByTestId('preview-area')).toHaveCount(0);
   releaseBinding.resolve();
@@ -221,6 +225,7 @@ res.end('<title>我的测试预览</title><h1>只有用户预览的内容</h1>')
 
   await page.unroute(`**/assistant/conversations/${id}/preview`);
   await page.goto(`${base}/?conversation=${id}`);
+  await page.getByRole('button', { name: '新标签页', exact: true }).click();
   await page.getByRole('combobox', { name: '任务预览' }).selectOption(task.id);
   await expect(page.getByTestId('preview-area')).toBeVisible();
   await page.getByRole('button', { name: '让助手操作' }).click();
@@ -229,6 +234,6 @@ res.end('<title>我的测试预览</title><h1>只有用户预览的内容</h1>')
   await expect(page.getByRole('button', { name: '交回助手' })).toBeVisible();
   await page.getByRole('button', { name: '交回助手' }).click();
   await expect(page.getByText('助手正在控制', { exact: true })).toBeVisible();
-  await page.getByRole('combobox', { name: '任务预览' }).selectOption('');
+  await page.getByRole('complementary', { name: '任务预览' }).getByRole('button', { name: '收起工作台' }).click();
   await expect(page.getByTestId('preview-area')).toHaveCount(0);
 });

@@ -8,12 +8,21 @@ import { useCreateConversation, useSendMessage } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import { updateWorkbench, workspaceFiles } from './workspace-state.ts';
 
-/** 欢迎建议与手动输入共用同一个新对话模型选择，首次发送成功后清除。 */
-const useDraftPreferences = create<Record<string, ModelEffort | null>>(() => ({}));
+/** 正文和侧栏共享未发出的会话选项。切到另一个项目时不能沿用原项目的授权。 */
+type DraftOptions = { modelPreference?: ModelEffort | null; permissionMode?: PermissionMode };
+const useDraftPreferences = create<Record<string, DraftOptions | undefined>>(() => ({}));
+function saveDraft(key: string, patch: DraftOptions) {
+  useDraftPreferences.setState((s) => ({ [key]: { ...s[key], ...patch } }));
+}
 export function useDraftPreference(projectId: string | null) {
   const key = projectId ?? '';
-  const draft = useDraftPreferences((s) => s[key] ?? null);
-  return [draft, (preference: ModelEffort | null) => useDraftPreferences.setState({ [key]: preference })] as const;
+  const draft = useDraftPreferences((s) => s[key]?.modelPreference ?? null);
+  return [draft, (modelPreference: ModelEffort | null) => saveDraft(key, { modelPreference })] as const;
+}
+export function useDraftPermission(projectId: string | null) {
+  const key = projectId ?? '';
+  const mode = useDraftPreferences((s) => s[key]?.permissionMode ?? PermissionMode.Ask);
+  return [mode, (permissionMode: PermissionMode) => saveDraft(key, { permissionMode })] as const;
 }
 
 /**
@@ -49,7 +58,7 @@ export function useAsk() {
       ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
     };
     const sent = () => {
-      if (draftTarget.current) useDraftPreferences.setState({ [target.projectId ?? '']: null });
+      if (draftTarget.current) useDraftPreferences.setState({ [target.projectId ?? '']: undefined });
       draftTarget.current = undefined;
       if (refs.length)
         updateWorkbench(target.id, { refs: workspaceFiles(target.id).filter((ref) => !refs.includes(ref)) });
@@ -84,7 +93,7 @@ export function useAsk() {
     permissionMode: PermissionMode = PermissionMode.Ask,
     command?: AssistantCommand,
   ) => {
-    const modelPreference = useDraftPreferences.getState()[projectId ?? ''] ?? null;
+    const modelPreference = useDraftPreferences.getState()[projectId ?? '']?.modelPreference ?? null;
     if (conversation !== undefined) sendTo(conversation, text, attachmentIds, skillIds, onSent, command);
     else if (
       draftTarget.current?.projectId === projectId &&

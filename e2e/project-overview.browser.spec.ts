@@ -3,7 +3,7 @@ import { API_BASE, AUTH } from './env.ts';
 import { createProject, patchSettings, queueTurn } from './helpers.ts';
 
 test('项目概览：快捷入口、项目任务和状态更新', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   const other = await createProject(request, null);
   const workflows = await (await request.get(`${API_BASE}/workflows`, { headers: AUTH })).json();
@@ -31,22 +31,22 @@ test('项目概览：快捷入口、项目任务和状态更新', async ({ page,
   await page.getByRole('main').getByRole('link', { name: '开始任务', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`projectId=${project.id}`));
   await expect(page).toHaveURL(/workflow=feature/);
-  await expect(page.getByRole('button', { name: '项目', exact: true })).toHaveAccessibleDescription(project.name);
+  await expect(page.getByRole('main').getByRole('button', { name: '项目', exact: true })).toHaveAccessibleDescription(
+    project.name,
+  );
   await page.goto(`/projects/${project.id}`);
   await page.getByRole('link', { name: '问这个项目' }).click();
   await expect(page).toHaveURL(new RegExp(`assistantProjectId=${project.id}`));
   await expect(page.getByRole('button', { name: '会话项目' })).toHaveAccessibleDescription(project.name);
-  await patchSettings(request, { 'ui.mode': 'pro' });
   await page.goto(`/projects/${project.id}`);
   await expect(page.getByRole('main').getByRole('link', { name: '开始任务', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '问这个项目' })).toBeVisible();
   await expect(page.getByRole('region', { name: '项目' }).getByLabel('检查命令')).toBeVisible();
   await expect(page.getByRole('region', { name: '页面预览' })).toBeVisible();
-  await patchSettings(request, { 'ui.mode': 'simple' });
 });
 
 test('项目概览优先显示较早的待处理任务', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'simple', 'ai.askOnUncertainty': true });
+  await patchSettings(request, { 'ai.askOnUncertainty': true });
   const project = await createProject(request, null);
   const workflows = await (await request.get(`${API_BASE}/workflows`, { headers: AUTH })).json();
   const workflow = workflows.items.find((item: { key: string }) => item.key === 'bugfix');

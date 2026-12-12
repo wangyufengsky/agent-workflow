@@ -44,7 +44,7 @@ function DeleteTemplateDialog({ template, onClose }: { template: InitiativeTempl
   );
 }
 
-/** Composition templates (34 §15.6, pro mode): built-in ones to copy, custom ones to edit or delete. */
+/** Composition templates (34 §15.6): built-in ones to copy, custom ones to edit or delete. */
 export function InitiativeTemplatesPage() {
   const templates = useQuery(initiativeTemplatesQuery);
   const workflows = useQuery(workflowsQuery);

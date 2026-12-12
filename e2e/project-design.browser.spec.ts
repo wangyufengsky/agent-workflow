@@ -255,7 +255,7 @@ async function verifyOffline(browser: Browser, target: string) {
 
 test('项目设计从项目页新建，逐章跟随与自由阅读，搜索下钻并直接打开离线站点', async ({ page, request, browser }) => {
   const project = await fixtureProject(request);
-  await patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   await page.goto(`/projects/${project.id}`);
   const nav = page.getByRole('navigation', { name: 'Agent Workflow' });
   await expect(nav.getByRole('link', { name: '项目设计', exact: true })).toHaveCount(0);
@@ -263,9 +263,11 @@ test('项目设计从项目页新建，逐章跟随与自由阅读，搜索下�
   await page.getByRole('link', { name: '查看项目设计', exact: true }).click();
   await expect(page.getByRole('main').getByRole('heading', { name: '项目设计', exact: true })).toBeVisible();
   await expect(nav.getByRole('link', { name: '项目设计', exact: true })).toHaveCount(0);
-  await nav.getByRole('link', { name: '设置', exact: true }).click();
-  await page.getByRole('switch', { name: '专业模式' }).click();
-  await expect(nav.getByRole('link', { name: '项目设计', exact: true })).toBeVisible();
+  await nav.getByRole('button', { name: '项目信息与操作 · 退款服务', exact: true }).click();
+  await expect(nav.getByRole('link', { name: '项目设计', exact: true })).toHaveAttribute(
+    'href',
+    new RegExp('projectId=' + project.id),
+  );
 
   await page.goto(`/projects/${project.id}`);
   await page.getByRole('link', { name: '新建项目设计', exact: true }).click();
@@ -443,7 +445,7 @@ test('设计工作台标记变动影响，定位章节时不会启动 AI', async
     await page.goto(url);
     await detected;
   };
-  await patchSettings(request, { 'ui.theme': ThemeId.Default, 'ui.mode': 'pro' });
+  await patchSettings(request, { 'ui.theme': ThemeId.Default });
   await page.setViewportSize({ width: 1440, height: 960 });
   const locate = page.getByRole('button', { name: '定位首个受影响章节' });
   const directory = page.getByRole('navigation', { name: '章节目录' });
@@ -503,7 +505,7 @@ test.describe('项目设计阅读页主题走查', () => {
   });
   for (const theme of THEME_IDS) {
     test(`${theme} 的阅读、图谱与局部滚动无溢出`, async ({ page, request }) => {
-      await patchSettings(request, { 'ui.theme': theme, 'ui.mode': 'pro' });
+      await patchSettings(request, { 'ui.theme': theme });
       await page.setViewportSize({ width: 1440, height: 960 });
       const failures: string[] = [];
       page.on('pageerror', (error) => failures.push(error.message));
@@ -703,7 +705,7 @@ test('架构探索模板区在选项目时保持尺寸，自定义模板可从�
 
 test('架构探索从项目首页逐级进入子模块、文件和可校验的完整源码', async ({ page, request }) => {
   const project = await fixtureProject(request);
-  await patchSettings(request, { 'ui.mode': 'pro', 'ui.theme': ThemeId.Codex });
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   const created = await request.post(`${API_BASE}/designs`, {
     headers: AUTH,
     data: { projectId: project.id, aiReviewEnabled: false },
@@ -793,7 +795,7 @@ test('架构探索从项目首页逐级进入子模块、文件和可校验的�
   await expect(focusedLine).toHaveCSS('background-color', 'rgb(34, 57, 83)');
 });
 
-test.afterAll(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' }));
+test.afterAll(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex }));
 
 test('交易模板按渠道和版本筛选同码交易，在工作台和离线报告查看处理步骤', async ({ page, request, browser }, info) => {
   const project = await fixtureProject(request);

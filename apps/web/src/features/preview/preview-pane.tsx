@@ -17,6 +17,7 @@ import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { PREVIEW_PANE_COPY as C } from '../../copy/browser.ts';
 import { BROWSER_TEST_COPY } from '../../copy/tasks.ts';
+import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { BrowserCaseHandoffPane } from '../browser-cases/browser-case-handoff.tsx';
 import { BrowserCaseReport, StepScreenshot } from '../browser-cases/browser-case-report.tsx';
 import { nodeQuery } from '../tasks/tasks.queries.ts';
@@ -48,9 +49,18 @@ function Image({ url, alt }: { url: string; alt: string }) {
  * An AI session's frames (29 §8.2): the latest one, followed as new frames arrive, until the user picks an earlier
  * one; then「回到最新」.
  */
-function FramesViewer({ attemptId }: { attemptId: string }) {
+export function FramesViewer({
+  attemptId,
+  position,
+}: {
+  attemptId: string;
+  position?: { value: number | null; pick: (seq: number | null) => void };
+}) {
   const frames = useQuery(framesQuery(attemptId));
-  const [picked, setPicked] = useState<number | null>(null);
+  const [selection, select] = useState<number | null>(null);
+  const picked = position ? position.value : selection;
+  const setPicked = position?.pick ?? select;
+  if (frames.isError) return <ErrorState error={frames.error} onRetry={() => void frames.refetch()} />;
   const list = frames.data ?? [];
   const latest = list.at(-1);
   const shown = picked === null ? latest : list.find((f) => f.seq === picked);
@@ -58,7 +68,9 @@ function FramesViewer({ attemptId }: { attemptId: string }) {
   return (
     <div className={styles.frames}>
       <div className={styles.frameHead}>
+        <strong>{TABS_COPY.replay}</strong>
         <span>{frameLabel(shown)}</span>
+        {picked === null && <span className="hint">{TABS_COPY.follow}</span>}
         {shown !== latest && (
           <button type="button" className="btn secondary sm" onClick={() => setPicked(null)}>
             {C.latest}
@@ -110,16 +122,25 @@ function subscribeToWindowWidth(onChange: () => void): () => void {
 }
 
 /** 实时网页占用剩余空间，记录只在自己的面板滚动。 */
-export function BrowserTestPane({ task, active }: { task: TaskDetailDTO; active: boolean }) {
+export function BrowserTestPane({
+  task,
+  active,
+  attemptId,
+}: {
+  task: TaskDetailDTO;
+  active: boolean;
+  attemptId?: string;
+}) {
   const { data, error } = useQuery(previewSessionsQuery(task.id));
   const [selected, setSelected] = useState('');
   const [watchZoom, setWatchZoom] = useState<{ tabId: string; zoom: BrowserWatchZoom }>();
   const [focused, setFocused] = useState(false);
   const [narrowHistory, setNarrowHistory] = useState(false);
-  const narrow = useSyncExternalStore(subscribeToWindowWidth, () => narrowWindow().matches);
+  const narrow = useSyncExternalStore(subscribeToWindowWidth, () => narrowWindow().matches) || attemptId !== undefined;
   const area = useRef<HTMLDivElement>(null);
   const attempts = data?.attempts ?? [];
-  const attempt = attempts.find((item) => item.attemptId === selected) ?? attempts.at(-1);
+  const attempt =
+    attempts.find((item) => item.attemptId === (attemptId ?? selected)) ?? (attemptId ? undefined : attempts.at(-1));
   const live = data?.testTab?.attemptId === attempt?.attemptId ? data?.testTab : undefined;
   const handoff = live !== undefined ? task.browserCaseHandoff : undefined;
   const zoom = watchZoom?.tabId === live?.tabId ? (watchZoom?.zoom ?? 1) : 1;
@@ -242,7 +263,7 @@ export function BrowserTestPane({ task, active }: { task: TaskDetailDTO; active:
               onClick={() => (narrow ? setNarrowHistory(false) : setFocused(true))}
             />
           </header>
-          {attempts.length > 1 && (
+          {!attemptId && attempts.length > 1 && (
             <select
               className={`input ${testStyles.attempt}`}
               aria-label={C.session}
@@ -281,7 +302,7 @@ export function BrowserTestPane({ task, active }: { task: TaskDetailDTO; active:
  * The task page's「预览」tab (29 §8.1): the user's own preview, or what an AI session or a page check saw. Kept
  * mounted while the progress tab shows, so the user's tab survives switching; `active` places it.
  */
-export function PreviewPane({ task, active, pro }: { task: TaskDetailDTO; active: boolean; pro: boolean }) {
+export function PreviewPane({ task, active }: { task: TaskDetailDTO; active: boolean }) {
   const preview = useQuery(previewQuery(task.id));
   const sessions = useQuery(previewSessionsQuery(task.id));
   const [session, setSession] = useState<Session>({ kind: 'mine' });
@@ -321,7 +342,7 @@ export function PreviewPane({ task, active, pro }: { task: TaskDetailDTO; active
       {preview.data !== undefined && (
         // Kept while another session shows: the user's tab stays open, only off the window.
         <div hidden={session.kind !== 'mine'} className={styles.fill}>
-          <MyPreview task={task} preview={preview.data} active={active && session.kind === 'mine'} pro={pro} />
+          <MyPreview task={task} preview={preview.data} active={active && session.kind === 'mine'} />
         </div>
       )}
       {session.kind === 'attempt' && <FramesViewer attemptId={session.attemptId} />}

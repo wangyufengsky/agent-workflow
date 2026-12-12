@@ -31,7 +31,7 @@ export type StreamAction = {
   startedAt: number;
   action: ToolAction;
   state: ActionState;
-  /** The raw call, shown in pro mode and, for a failed call, its error. */
+  /** The raw call, shown in the expanded view and, for a failed call, its error. */
   tool: string;
   input: Record<string, unknown>;
   output: string | undefined;
@@ -47,7 +47,7 @@ export type StreamItem =
   | StreamAction
   /** Three or more calls in a row of an ended stream, folded into one line. */
   | { kind: 'group'; key: string; actions: StreamAction[] }
-  /** What we sent the session; pro mode only. */
+  /** What we sent the session; only in the detailed view. */
   | { kind: 'prompt'; key: string; text: string }
   /** `waiting`: the session still waits for the answer. */
   | { kind: 'wait'; key: string; permission: string; patterns: string[]; waiting: boolean }
@@ -179,12 +179,12 @@ function grouped(items: StreamItem[]): StreamItem[] {
 
 /**
  * The session as the stream shows it (25 §3.1, §5): text, thinking, one action per tool call with its outcome,
- * permission requests, progress lines, notices and errors; what we sent the session only in pro mode. While the
+ * permission requests, progress lines, notices and errors; what we sent the session only in the expanded view. While the
  * session runs, its last text or thinking is being written; once it ended, calls in a row fold into groups.
  */
 export function streamItems(
   entries: readonly TranscriptEntry[],
-  { directory, pro, ended }: { directory: string; pro: boolean; ended: boolean },
+  { directory, detailed, ended }: { directory: string; detailed: boolean; ended: boolean },
 ): StreamItem[] {
   const relative = relativeTo(directory);
   const results = new Map<string, Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.ToolResult }>>();
@@ -207,7 +207,7 @@ export function streamItems(
           });
         break;
       case TranscriptEntryKind.UserMessage:
-        if (pro) items.push({ kind: 'prompt', key, text: e.data.text });
+        if (detailed) items.push({ kind: 'prompt', key, text: e.data.text });
         break;
       case TranscriptEntryKind.ToolCall: {
         const { tool, input, callId } = e.data;

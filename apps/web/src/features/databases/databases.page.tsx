@@ -9,17 +9,21 @@ import {
   dbTypeSchema,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
+import { getRouteApi } from '@tanstack/react-router';
 import { type FormEvent, useState } from 'react';
+import { ROUTE_IDS } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { Drawer } from '../../components/drawer.tsx';
 import { EmptyState } from '../../components/empty-state.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
+import { Panel } from '../../components/panel.tsx';
 import { toast } from '../../components/toast.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { DATABASES_COPY as C } from '../../copy/databases.ts';
 import { clearPendingForm, usePendingForm } from '../../state/ui.store.ts';
+import { projectQuery } from '../projects/projects.queries.ts';
 import styles from './databases.module.css';
 import {
   dbConnectionsQuery,
@@ -29,6 +33,7 @@ import {
   useTestDbConnection,
   useUpdateDbConnection,
 } from './databases.queries.ts';
+import { ProjectDatabases } from './project-databases.tsx';
 
 /** Fields the assistant's `open_form` may prefill (15 §5): everything but the password. */
 const prefillSchema = createDbConnectionRequestSchema.omit({ password: true }).partial();
@@ -294,7 +299,20 @@ function ConnectionCard({
 type Open = { what: 'add' } | { what: 'edit' | 'schema' | 'delete'; connection: DbConnectionDTO } | { what: 'none' };
 
 /** Database connections (M5-07, 11 §9). */
+function ProjectConnections({ id }: { id: string }) {
+  const project = useQuery(projectQuery(id));
+  if (project.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
+  if (project.isError) return <ErrorState error={project.error} onRetry={() => void project.refetch()} />;
+  const p = project.data;
+  return (
+    <Panel title={`${p.name} · ${C.projectSection}`}>
+      <ProjectDatabases key={`${p.id}:${p.dbConnectionIds.join(',')}`} project={p} />
+    </Panel>
+  );
+}
+
 export function DatabasesPage() {
+  const { projectId } = getRouteApi(ROUTE_IDS.databases).useSearch();
   const connections = useQuery(dbConnectionsQuery);
   const remove = useDeleteDbConnection();
   const [open, setOpen] = useState<Open>({ what: 'none' });
@@ -314,6 +332,7 @@ export function DatabasesPage() {
           {C.add}
         </Button>
       </div>
+      {projectId && <ProjectConnections id={projectId} />}
       {connections.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
       {connections.isError && <ErrorState error={connections.error} onRetry={() => void connections.refetch()} />}
       {connections.data?.length === 0 && <EmptyState icon="db" title={C.empty} body={C.emptyBody} />}

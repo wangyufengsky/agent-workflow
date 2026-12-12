@@ -204,7 +204,9 @@ export async function startTask(
 ): Promise<void> {
   await page.goto(`/?projectId=${project.id}`);
   await pickWorkflow(page, workflow);
-  await expect(page.getByRole('button', { name: '项目', exact: true })).toHaveAccessibleDescription(project.name);
+  await expect(page.getByRole('main').getByRole('button', { name: '项目', exact: true })).toHaveAccessibleDescription(
+    project.name,
+  );
   await page.getByRole('textbox', { name: '需求', exact: true }).fill(requirement);
   await page.getByRole('button', { name: /^开始/ }).click();
   // Starting creates the task's worktree first (up to 9 s on the Windows runner).
@@ -233,4 +235,13 @@ export async function newConversation(scope: Locator): Promise<void> {
   await scope.getByRole('button', { name: '新对话', exact: true }).click();
   await expect(scope.getByRole('heading', { name: '有什么可以帮你？' })).toBeVisible();
   await expect(scope.getByLabel('发给助手的消息')).toBeEnabled();
+}
+
+/** 从当前会话的启动页选工具，不预设之前停留在哪个标签。 */
+export async function openWorkspaceTab(page: Page, name: string) {
+  await page.getByRole('button', { name: '新标签页', exact: true }).click();
+  await page
+    .getByRole('complementary', { name: '新标签页', exact: true })
+    .getByRole('button', { name, exact: true })
+    .click();
 }

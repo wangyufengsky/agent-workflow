@@ -1,4 +1,3 @@
-import { UiMode } from '@aw/shared';
 import { COMPANION_COPY } from './companion.ts';
 import { DELIVERY_COPY } from './delivery.ts';
 import { FUNCTIONAL_TEST_COPY } from './functional-testing.ts';
@@ -418,7 +417,6 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   'companion.whisper': COMPANION_COPY.whisper,
   'companion.whisperMinutes': COMPANION_COPY.whisperMinutes,
   'companion.notifications': COMPANION_COPY.notifications,
-  'ui.mode': SETTINGS_COPY.mode,
   'ui.theme': SETTINGS_COPY.theme,
   'ui.introAnimation': SETTINGS_COPY.intro,
   'ai.contextEngine': '上下文自动折叠',
@@ -559,7 +557,6 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
 
 /** Values of enum fields in words, by field name; other values show as given. */
 export const INPUT_VALUE_LABEL: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  'ui.mode': { [UiMode.Simple]: '简单模式', [UiMode.Pro]: SETTINGS_COPY.proMode },
   'ui.theme': THEME_LABEL,
   'delivery.defaultStrategy': DELIVERY_COPY.strategies,
   strategy: DELIVERY_COPY.strategies,

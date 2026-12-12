@@ -12,7 +12,6 @@ import {
 } from '../contracts/api/workflows.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
@@ -28,7 +27,6 @@ export const listWorkflowsOp = defineOperationContract({
   http: { method: 'GET', path: '/workflows' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const getWorkflowOp = defineOperationContract({
@@ -41,7 +39,6 @@ export const getWorkflowOp = defineOperationContract({
   http: { method: 'GET', path: '/workflows/:id' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const listWorkflowVersionsOp = defineOperationContract({
@@ -54,7 +51,6 @@ export const listWorkflowVersionsOp = defineOperationContract({
   http: { method: 'GET', path: '/workflows/by-key/:key/versions' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const createWorkflowOp = defineOperationContract({
@@ -68,7 +64,6 @@ export const createWorkflowOp = defineOperationContract({
   http: { method: 'POST', path: '/workflows', status: 201 },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
   produces: { kind: EntityKind.Workflow, ref: (workflow) => ({ id: workflow.key, title: workflow.name }) },
 });
 
@@ -82,7 +77,6 @@ export const validateWorkflowOp = defineOperationContract({
   http: { method: 'POST', path: '/workflows/validate' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const deleteWorkflowOp = defineOperationContract({
@@ -96,7 +90,6 @@ export const deleteWorkflowOp = defineOperationContract({
   http: { method: 'DELETE', path: '/workflows/by-key/:key' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const updateWorkflowOp = defineOperationContract({
@@ -110,7 +103,6 @@ export const updateWorkflowOp = defineOperationContract({
   http: { method: 'PUT', path: '/workflows/:id' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const listRolesOp = defineOperationContract({
@@ -123,7 +115,6 @@ export const listRolesOp = defineOperationContract({
   http: { method: 'GET', path: '/roles' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const createRoleOp = defineOperationContract({
@@ -137,7 +128,6 @@ export const createRoleOp = defineOperationContract({
   http: { method: 'POST', path: '/roles', status: 201 },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
   produces: { kind: EntityKind.Role, ref: (role) => ({ id: role.id, title: role.name }) },
 });
 
@@ -152,7 +142,6 @@ export const deleteRoleOp = defineOperationContract({
   http: { method: 'DELETE', path: '/roles/:id' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });
 
 export const updateRoleOp = defineOperationContract({
@@ -167,5 +156,4 @@ export const updateRoleOp = defineOperationContract({
   http: { method: 'PUT', path: '/roles/:id' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Pro,
 });

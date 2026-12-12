@@ -14,6 +14,7 @@ import {
   urlAccess,
 } from '@aw/shared';
 import { app, type BrowserWindow, type Session, screen, type UtilityProcess, WebContentsView } from 'electron';
+import { indicateTarget } from './browser-indicator.ts';
 import { createPartitionNetwork } from './browser-network.ts';
 import type { BrowserPrompts } from './browser-prompts.ts';
 import { createBrowserWatch, isWatchMetrics } from './browser-watch.ts';
@@ -28,6 +29,8 @@ type Tab = {
   userFacing: boolean;
   caseSession: boolean;
   onWindow: boolean;
+  indicator?: ReturnType<typeof indicateTarget>;
+  accent?: string | undefined;
   watch?: ReturnType<typeof createBrowserWatch>;
   personal?: ReturnType<typeof createPersonalView>;
 };
@@ -58,6 +61,18 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
   let watchShield: WebContentsView | undefined;
   let shieldedTab: Tab | undefined;
   let drag: { x: number; y: number } | undefined;
+
+  function shortcut(event: Electron.Event, input: Electron.Input) {
+    const command = process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta;
+    if (!command || input.type !== 'keyDown' || input.shift || input.alt || input.isComposing || input.isAutoRepeat)
+      return;
+    const result = browserShortcutSchema.safeParse(input.key.toLowerCase());
+    const current = window();
+    if (!result.success || !current) return;
+    event.preventDefault();
+    current.webContents.focus();
+    current.webContents.send('aw:browser-shortcut', result.data);
+  }
 
   /** 观看时透明视图接收窗口输入，CDP 操作仍直接发给下方测试页签。 */
   function unshield(tab: Tab): void {
@@ -110,12 +125,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
           }
           return;
         }
-        const shortcut = browserShortcutSchema.safeParse(input.key.toLowerCase());
-        if (!shortcut.success) return;
-        event.preventDefault();
-        const current = window();
-        current?.webContents.focus();
-        current?.webContents.send('aw:browser-shortcut', shortcut.data);
+        shortcut(event, input);
       });
     }
     if (shieldedTab !== undefined && shieldedTab !== tab) unshield(shieldedTab);
@@ -218,7 +228,12 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
     hide(tab);
   }
 
+  function clearIndicator(tab: Tab) {
+    if (tab.indicator && !tab.indicator.isDestroyed()) tab.indicator.destroy();
+    delete tab.indicator;
+  }
   function hide(tab: Tab): void {
+    clearIndicator(tab);
     unshield(tab);
     const win = window();
     if (tab.onWindow && win !== null && !win.isDestroyed()) win.contentView.removeChildView(tab.view);
@@ -276,6 +291,8 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
       caseSession: op.caseSession === true,
       onWindow: false,
     };
+    view.on('bounds-changed', () => clearIndicator(tab));
+    contents.on('did-start-navigation', () => clearIndicator(tab));
     if (tab.caseSession && op.viewport !== null) {
       tab.watch = createBrowserWatch(contents, { ...op.viewport, deviceScaleFactor: 1 }, () => {
         const win = window();
@@ -290,15 +307,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
     byContents.set(contents.id, tab);
 
     contents.on('before-input-event', (event, input) => {
-      if (!hasUserControl(tab) || input.type !== 'keyDown' || (!input.meta && !input.control)) return;
-      const shortcut = browserShortcutSchema.safeParse(input.key.toLowerCase());
-      if (!shortcut.success) return;
-      event.preventDefault();
-      const win = window();
-      if (win !== null) {
-        win.webContents.focus();
-        win.webContents.send('aw:browser-shortcut', shortcut.data);
-      }
+      if (hasUserControl(tab)) shortcut(event, input);
     });
 
     // `window.open` of an allowed address stays in this tab: one tab per session (29 §5.3).
@@ -376,8 +385,24 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
       switch (op.kind) {
         case 'open':
           return open(op);
+        case 'indicate': {
+          const tab = tabs.get(op.tabId);
+          if (!tab) return null;
+          clearIndicator(tab);
+          const parent = tab.personal?.window() ?? (tab.onWindow ? window() : null);
+          if (op.target && tab.accent && parent?.isVisible())
+            tab.indicator = indicateTarget(
+              parent,
+              tab.view,
+              op.target,
+              tab.accent,
+              tab.watch?.placement(tab.view.getBounds()),
+            );
+          return null;
+        }
         case 'setPolicy': {
           const tab = tabOf(op.tabId);
+          clearIndicator(tab);
           const wasManual = tab.caseSession && hasUserControl(tab);
           tab.policy = op.policy;
           if (tab.caseSession) {
@@ -427,6 +452,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
       if (tab.personal?.isDetached()) return;
       if (!tab.onWindow) win.contentView.addChildView(tab.view);
       tab.onWindow = true;
+      tab.accent = rect.accent;
       tab.view.setBounds(rect);
       shield(tab);
       tab.watch?.refresh();
@@ -438,6 +464,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
       }
       const tab = tabs.get(action.tabId);
       if (tab?.personal === undefined) return;
+      clearIndicator(tab);
       if (action.kind === 'zoom') {
         tab.view.webContents.setZoomFactor(action.factor);
         // Chromium 按站点共享缩放比例。

@@ -14,7 +14,7 @@ import {
 } from './helpers.ts';
 
 test.slow(GIT_HEAVY_SPECS_SLOW, '两阶段任务执行及交付');
-test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 const point = '退款金额在订单和支付两端保持一致';
 const unplanned = '历史退款数据迁移';
@@ -29,7 +29,7 @@ const coverageRow = async (page: Page): Promise<Locator> => {
 };
 
 test('UX-11 从两阶段的共同需求直达验收输出和最终交付改动', async ({ page, request }, testInfo) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   const packages = [
     { key: 'order', title: '订单金额测试', acceptance: '订单按分取整', output: 'order-rounding-proof' },

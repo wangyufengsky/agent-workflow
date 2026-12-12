@@ -1,4 +1,4 @@
-import { type TeamIdentityDTO, type TeamMemberDetailDTO, type TeamQuery, UiMode } from '@aw/shared';
+import type { TeamIdentityDTO, TeamMemberDetailDTO, TeamQuery } from '@aw/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
@@ -13,7 +13,6 @@ import { TEAM_COPY as C, formatBucket, formatCount, formatRate, WORK_TYPE_LABEL 
 import { useUiStore } from '../../state/ui.store.ts';
 import chart from '../insights/insights.module.css';
 import { projectQuery } from '../projects/projects.queries.ts';
-import { useSettings } from '../settings/settings.queries.ts';
 import { MemberAnalysis } from './member-analysis.tsx';
 import styles from './team.module.css';
 import { teamCommitsQuery, teamMemberQuery, teamSummaryQuery, useUpdateIdentity } from './team.queries.ts';
@@ -346,16 +345,15 @@ function MergeDialog({
   );
 }
 
-/** The member's commits in the period, newest first; pro mode opens them in the Git workbench. */
+/** The member's commits in the period, newest first; the commit links open them in the Git workbench. */
 function CommitList({ query, member }: { query: TeamQuery; member: string }) {
   const commits = useInfiniteQuery(teamCommitsQuery(query, member));
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const items = commits.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <section className="section card" aria-label={C.commitsTitle}>
       <div className="card-head">
         <h2 className="section-title grow">{C.commitsTitle}</h2>
-        {pro && <span className="hint">{C.commitsLede}</span>}
+        <span className="hint">{C.commitsLede}</span>
       </div>
       <div className="card-body">
         {commits.isError && <ErrorState error={commits.error} onRetry={() => void commits.refetch()} />}
@@ -366,17 +364,14 @@ function CommitList({ query, member }: { query: TeamQuery; member: string }) {
               {items.map((c) => (
                 <tr key={c.sha}>
                   <td>
-                    {pro ? (
-                      <Link
-                        to={ROUTES.gitProject}
-                        params={{ projectId: query.id }}
-                        search={{ sha: c.sha, ref: query.ref }}
-                      >
-                        {c.subject}
-                      </Link>
-                    ) : (
-                      c.subject
-                    )}
+                    <Link
+                      to={ROUTES.gitProject}
+                      params={{ projectId: query.id }}
+                      search={{ sha: c.sha, ref: query.ref }}
+                    >
+                      {c.subject}
+                    </Link>
+
                     <span className={styles.tags}>
                       <span className="chip">{WORK_TYPE_LABEL[c.workType]}</span>
                       {c.huge && <span className="chip">{C.huge}</span>}

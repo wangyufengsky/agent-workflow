@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { API_PREFIX } from '../constants/app.ts';
 import type { EntityKind, EntityRef, InputRef } from '../enums/entity.ts';
 import { type OperationRisk, operationRiskSchema } from '../enums/system.ts';
-import { type UiMode, uiModeSchema } from '../enums/ui.ts';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -37,8 +36,6 @@ export type OperationContract<I extends z.ZodObject = z.ZodObject, O extends z.Z
    * under its kind instead of the raw id (15 §4).
    */
   refs?: Partial<Record<keyof z.input<I> & string, InputRef>>;
-  /** Lowest UI mode that shows the operation. */
-  mode: UiMode;
   /**
    * The object the operation creates, and how to read its id and title from the output: the assistant shows it as a
    * navigation card once the operation ran (D66).
@@ -98,7 +95,6 @@ export const operationInfoSchema = z.object({
   title: z.string(),
   description: z.string(),
   risk: operationRiskSchema,
-  mode: uiModeSchema,
   method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
   path: z.string(),
   inputSchema: z.record(z.string(), z.unknown()),

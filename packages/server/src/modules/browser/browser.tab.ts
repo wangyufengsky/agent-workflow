@@ -378,6 +378,13 @@ export async function openTab({
     viewport,
     cdp,
     evaluate,
+    indicate(target: { x: number; y: number; width: number; height: number } | null) {
+      if (!userFacing && !caseSession) return;
+      // 按宿主端口顺序先发指示再发输入。宿主切页或关闭不会让真实输入等待动画。
+      void host
+        .request({ kind: 'indicate', tabId, target })
+        .catch((err: unknown) => log.warn({ err }, 'could not display browser action'));
+    },
     ownershipVersion: () => ownership,
     changeOwnership(): void {
       ownership += 1;

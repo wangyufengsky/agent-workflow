@@ -5,7 +5,6 @@ import {
   startupEnvironmentSchema,
 } from '../contracts/api/startup-environment.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const common = {
@@ -13,7 +12,6 @@ const common = {
   output: startupEnvironmentSchema,
   expose: { palette: false, assistant: false },
   credentialFields: [],
-  mode: UiMode.Pro,
 } as const;
 
 export const getStartupEnvironmentOp = defineOperationContract({

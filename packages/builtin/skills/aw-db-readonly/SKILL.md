@@ -11,7 +11,7 @@ In a data-explorer chapter generation or revision, when the tools are available 
 
 Every query is checked to be one read-only statement (`SELECT`, and `SHOW` / `DESCRIBE` / `EXPLAIN` where the database has them) and runs in a read-only transaction. A query returns at most 200 rows and is stopped after 15 seconds.
 
-| | Task sessions and the knowledge researcher | The assistant (pro mode only) |
+| | Task sessions and the knowledge researcher | The assistant |
 | --- | --- | --- |
 | Connections | `agent-workflow_db_list_connections` (the project's linked ones) | `agent-workflow-app_databases_list` |
 | Tables and columns | `agent-workflow_db_describe` `{ connection, table? }` | `agent-workflow-app_databases_schema` `{ id }` |

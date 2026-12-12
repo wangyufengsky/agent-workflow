@@ -10,7 +10,7 @@ import {
   queueAssistantTurn,
 } from './helpers.ts';
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
 test('任务详情快照可预览移除，与文件一起随侧栏消息发送', async ({ page, request }, testInfo) => {
   const project = await createProject(request, null);
@@ -74,7 +74,7 @@ test('任务详情快照可预览移除，与文件一起随侧栏消息发送',
 test('主页显式选中文字可修改后附上；开始任务模式不显示助手上下文入口', async ({ page, request }, testInfo) => {
   await createProject(request, null);
   await page.goto('/');
-  const selected = page.getByText('万事皆流程，执行由你掌控。', { exact: true });
+  const selected = page.getByRole('heading', { name: '新对话', exact: true });
   await expect(selected).toBeVisible();
   await selected.evaluate((element) => {
     const range = document.createRange();
@@ -86,7 +86,7 @@ test('主页显式选中文字可修改后附上；开始任务模式不显示�
   // The selection is read as「+」is pressed, so picking the item afterwards still has it (36 §4).
   await addFromMenu(page, '附上选中文字…');
   const input = page.getByRole('dialog', { name: '附上文字', exact: true });
-  await expect(input.getByLabel('要附上的文字')).toHaveValue('万事皆流程，执行由你掌控。');
+  await expect(input.getByLabel('要附上的文字')).toHaveValue('新对话');
   await input.getByLabel('要附上的文字').fill('订单导出仍然丢失前导零');
   await input.getByRole('button', { name: '添加到消息' }).click();
   const preview = page.getByRole('dialog', { name: '选中文字.txt', exact: true });
@@ -112,9 +112,13 @@ test('主页显式选中文字可修改后附上；开始任务模式不显示�
   await expect(add).toBeFocused();
   await page.getByRole('button', { name: '改为问助手' }).click();
   await add.click();
-  // Opening focuses the first item; arrow keys move through the menu, the last item being the context one.
+  // 打开时聚焦首项，可从末项用方向键回到文字快照。
   await expect(page.getByRole('menuitem', { name: '上传文件…', exact: true })).toBeFocused();
   await page.keyboard.press('End');
+  await expect(page.getByRole('menuitem', { name: '发起协作', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
   await expect(page.getByRole('menuitem', { name: '附上选中文字…', exact: true })).toBeFocused();
 });
 

@@ -55,7 +55,7 @@ export const ASSISTANT_COPY = {
   suggestions: ['列出我的项目', '哪些事需要我处理', '明天几号', '最近有哪些任务失败了'],
   inputLabel: '发给助手的消息',
   inputPlaceholder: '问助手，或让它帮你做事…',
-  sendHint: `${MOD_KEY}↵ 发送`,
+  sendHint: 'Enter 发送，Shift + Enter 换行',
   send: '发送',
   stop: '停止',
   thinking: '正在思考',

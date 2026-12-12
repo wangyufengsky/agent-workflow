@@ -6,7 +6,7 @@ import { API_BASE, AUTH } from './env.ts';
 import { createProject, git, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 test('从讨论选取材料，取消不建任务，重复确认回到同一草稿，任务与消息可往返', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   await queueAssistantTurn(request, [{ type: 'text', text: '建议增加总价的回归测试' }]);
   await page.goto('/?assistantProjectId=' + project.id);
@@ -23,6 +23,7 @@ test('从讨论选取材料，取消不建任务，重复确认回到同一草�
     return (await r.json()).items;
   };
   await page.setViewportSize({ width: 1024, height: 700 });
+  await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: /^协作/ }).click();
   await button('转为任务').click();
   await expect(dialog).toContainText('起始提交');
   await expect(dialog).toContainText('流程角色');
@@ -42,6 +43,7 @@ test('从讨论选取材料，取消不建任务，重复确认回到同一草�
   await save();
   const first = page.url();
   await page.getByRole('link', { name: '返回原讨论' }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(
     page
       .getByTestId('home-messages')
@@ -71,6 +73,7 @@ test('转任务打开时读取开发目录，提交移动后更新基准仍保�
     });
     expect(message.ok()).toBe(true);
     await page.goto(`/?conversation=${id}`);
+    await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: /^协作/ }).click();
     const transfer = page.getByRole('button', { name: '转为任务', exact: true });
     await expect(transfer).toBeVisible();
     const gitHere = (...args: string[]) => git(project.repoPath, ...args);

@@ -35,13 +35,13 @@ export function ResearchCard({
   turn,
   entries,
   repoPath,
-  pro,
+  detailed,
 }: {
   turn: KnowledgeTurnDTO;
   /** The turn's session stream. */
   entries: readonly TranscriptEntry[];
   repoPath: string;
-  pro: boolean;
+  detailed: boolean;
 }) {
   const progress = researchSteps(entries, repoPath);
   const researching = turn.status === KnowledgeTurnStatus.Researching;
@@ -62,7 +62,7 @@ export function ResearchCard({
         attemptId={turn.attempt.id}
         title={C.process}
         summary={researching ? <Stages progress={progress} /> : C.processSummary(progress.reads.length, seconds)}
-        pro={pro}
+        detailed={detailed}
         size="card"
         testId="research-process"
         foldOnEnd

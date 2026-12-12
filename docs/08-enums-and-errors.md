@@ -26,7 +26,6 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 | 枚举 | 值 | 说明 |
 | --- | --- | --- |
-| `UiMode` | `simple` · `pro` | 全局界面模式，默认 `simple` |
 | `ThemeId` | `default` · `claude_code` · `codex` · `deepseek` · `dracula` | 五套主题（D152、D154）：默认（深色）、Claude Code（暖色）、Codex（白）、DeepSeek（蓝白）、Dracula（深紫） |
 | `ThemePreference` | `ThemeId` 的全部值 · `system` | 设置值；`system` 时暗色用 `default`、亮色用 `codex`（常量 `SYSTEM_THEME_MAP`） |
 | `StatusTone` | `idle` · `run` · `wait` · `warn` · `ok` · `done` · `danger` | 状态色语气，对应主题 token `--{tone}` / `--{tone}-fill` / `--{tone}-line` |
@@ -50,7 +49,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 各状态含义与转换见 [09-state-machines.md](09-state-machines.md)。
 
-**任务显示状态（简单模式）**`TaskDisplayGroup` 由 `TaskStatus` + 是否有打开的「需要你处理」条目推导：常量 `TASK_DISPLAY_GROUP`（状态 → 显示）与函数 `resolveTaskDisplayGroup(status, hasOpenAttentionItem)`，覆盖规则的条目类型为常量 `ATTENTION_INBOX_KINDS`：
+**任务显示状态**`TaskDisplayGroup` 由 `TaskStatus` + 是否有打开的「需要你处理」条目推导：常量 `TASK_DISPLAY_GROUP`（状态 → 显示）与函数 `resolveTaskDisplayGroup(status, hasOpenAttentionItem)`，覆盖规则的条目类型为常量 `ATTENTION_INBOX_KINDS`：
 
 | `TaskDisplayGroup` | 显示 | 来源 |
 | --- | --- | --- |
@@ -135,7 +134,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `AssistantTurnEvent` | `idle` · `abort` · `error` · `runtime_lost` · `backend_restart` · `timeout` | 助手轮次的结束原因，运行时丢失与后端重启分别保存 |
 | `ExternalMcpStatus` | `connected` · `disabled` · `failed` · `needs_auth` · `needs_client_registration` | opencode `mcp.status` 报告的用户自己的 MCP 服务器状态（28 §4）；设置「助手」分组显示，语气见 §3 |
 | `AssistantToolName` | `get_current_time` · `get_app_status` · `open_page` · `open_form` · `list_files` · `reveal_file` · `read_attachment` · `browser_read` · `show_chart` · `show_flowchart`（35） · `export_deck`（28 §4） | 助手专用工具（15 §3）；其余工具由操作清单生成 |
-| `AssistantPage` | `desktop`（桌宠来源，不带任务参数） · `home` · `tasks` · `task` · `task_preview`（任务页的预览页签，v1.3 B3，29 §2.6） · `node` · `inbox` · `projects` · `project` · `assistant_memory` · `settings` · `git` · `git_project` · `git_review`（某次 AI 审查，27 §4；地址跳到工作台里显示它的视图） · `workflows` · `workflow` · `roles` · `databases` · `tools` · `runtime` · `knowledge` · `knowledge_conversation` · `knowledge_history` · `insights` · `ppt` · `ppt_new` · `ppt_deck`（23 §9） · `designs` · `design_new` · `design_workbench`（44 §2.1） · `batches` · `batch_new` · `batch` · `schedules` · `schedule_new` · `schedule` · `schedule_edit` · `environment`（28 §4） · `initiatives` · `initiative`（34 §10） · `initiative_templates` · `initiative_template_new` · `initiative_template`（34 §15.6，专业） | 当前页面与 `open_page` 的目标；每个页面需要的参数为常量 `ASSISTANT_PAGE_PARAMS`（`taskId` / `nodeId` / `projectId` / `workflowKey` / `knowledgeConversationId` / `deckId` / `designId` / `batchId` / `scheduleId` / `initiativeId` / `templateKey` / `gitReviewId` / `teamMember`；PPT 工作台另可带选中的页 `slideId`）。界面里除引导页、只做跳转的团队入口 `/team`、全屏的放映与打印页、开发用组件页之外，每个路由都对应一个页面（`assistant-page.ts` 编译期检查），否则用户会被当成在主页 |
+| `AssistantPage` | `desktop`（桌宠来源，不带任务参数） · `home` · `tasks` · `task` · `task_preview`（任务页的预览页签，v1.3 B3，29 §2.6） · `node` · `inbox` · `projects` · `project` · `assistant_memory` · `settings` · `git` · `git_project` · `git_review`（某次 AI 审查，27 §4；地址跳到工作台里显示它的视图） · `workflows` · `workflow` · `roles` · `databases` · `tools` · `runtime` · `knowledge` · `knowledge_conversation` · `knowledge_history` · `insights` · `ppt` · `ppt_new` · `ppt_deck`（23 §9） · `designs` · `design_new` · `design_workbench`（44 §2.1） · `batches` · `batch_new` · `batch` · `schedules` · `schedule_new` · `schedule` · `schedule_edit` · `environment`（28 §4） · `initiatives` · `initiative`（34 §10） · `initiative_templates` · `initiative_template_new` · `initiative_template`（34 §15.6） | 当前页面与 `open_page` 的目标；每个页面需要的参数为常量 `ASSISTANT_PAGE_PARAMS`（`taskId` / `nodeId` / `projectId` / `workflowKey` / `knowledgeConversationId` / `deckId` / `designId` / `batchId` / `scheduleId` / `initiativeId` / `templateKey` / `gitReviewId` / `teamMember`；PPT 工作台另可带选中的页 `slideId`）。界面里除引导页、只做跳转的团队入口 `/team`、全屏的放映与打印页、开发用组件页之外，每个路由都对应一个页面（`assistant-page.ts` 编译期检查），否则用户会被当成在主页 |
 | `EntityKind` | `task` · `project` · `workflow` · `role` · `db_connection` · `knowledge_conversation` · `batch`（20 §8） · `schedule`（22 §10） · `deck`（23 §9） · `design`（44 §9） · `git_review`（27 §7.1） · `initiative`（34 §10） | 操作契约 `produces` 的对象类型（`enums/entity.ts`）；`entity_ref` 条目的 `kind`；`workflow` 的 id 为流程 key（D66） |
 | `InputRef` | `EntityKind` 的全部取值 · `inbox_item` · `node`（同一输入中 `id` 所指任务的步骤） · `attempt` | 操作契约 `refs`：输入字段指向的对象（`enums/entity.ts`）；助手确认卡片据此把 id 显示为对象名称，标签为对象类型（D84）；`workflow` 字段可以是流程 id 或 key |
 | `AssistantForm` | `tasks.create` · `projects.create` · `projects.setHosting` · `databases.create` · `databases.update` | `open_form` 能打开的表单，以其提交的操作命名（`ASSISTANT_FORM_OPERATION`）；预填值的 schema 为该操作的助手输入（不含凭据字段）的 partial |
@@ -176,7 +175,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `InitiativeStatus` | `breaking_down` · `breakdown_failed` · `draft_ready` · `in_progress` · `phase_done` · `done` | 需求计划的显示状态，由 `initiativeStatusOf` 推导，不存：最近一次拆解或细化的会话还在进行 / 第一次拆解结束了却没有工作包 / 草稿待确认（`confirmed_rev < breakdown_rev`）/ 已开启阶段还有未完成的工作包 / 已开启阶段全部完成、还有未开启的阶段 / 全部完成 |
 | `InitiativeItemStatus` | `dropped` · `satisfied` · `pr_open` · `in_task` · `phase_closed` · `waiting` · `ready` | 工作包的显示状态，由 `initiativeItemStatusOf` 推导：已放弃 / 已满足（本地合并进基础分支、报告完成、PR 经用户确认已合入，`isInitiativeItemDone`）/ 已开 PR 待确认合入 / 任务进行中（任务未到终态，含失败）/ 阶段未开启 / 依赖未完成 / 可以开始（没开始过，或任务已取消、合并到了别的分支）。`dropped` 与 `satisfied` 对下游视为完成 |
 | `InitiativeRunMode` | `breakdown` · `rebreakdown` · `refine` | 一次 AI 拆解做什么（`initiative_runs.mode`）：第一次拆解 / 带意见重新拆解草稿 / 按合入后的代码细化未开始的工作包（D136） |
-| `InitiativeTemplateKind` | `builtin` · `custom`（专业模式的自定义模板，34 §15.6） | 组合模板的来源 |
+| `InitiativeTemplateKind` | `builtin` · `custom`（自定义模板，34 §15.6） | 组合模板的来源 |
 
 需求计划没有状态机：开启的阶段（`opened_phase`）与两个版本号只增不减，是事实。只有从没开始过、没有开始失败记录的 `ready` 工作包会被自动开始；取消或开始失败后由用户「开始」。
 
@@ -387,46 +386,45 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 ### 4.3 用户设置（`constants/settings.ts`，键 → 默认值）
 
-| 键 | 默认 | 模式 |
-| --- | --- | --- |
-| `ui.mode` | `simple` | 简单 |
-| `ui.theme` | `system` | 简单 |
-| `ui.introAnimation` | `true`（打开动画，下次启动生效；main 经 `launch.json` 读它，28 §5.3） | 简单 |
-| `ai.contextEngine` | `true` | 专业，任务与助手会话的请求级上下文折叠 |
-| `ai.askOnUncertainty` | `false` | 简单 |
-| `ai.defaultModel` | `null`（使用 opencode 默认模型） | 专业 |
-| `ai.bashPolicy` | `auto`（助手不能修改，D65） | 专业 |
-| `ai.sessionStartCommand` / `ai.sessionEndCommand` | `null`（开发步骤与项目设计会话的开始和结束斜杠命令，留空跳过；助手不能修改） | 专业 |
-| `scheduler.maxConcurrentAttempts` | `4`（所有使用模型的会话共享的上限，D186：任务、助手、知识问答、PPT、Git 审查、提交信息、需求拆解、成员分析一起算；用满时交互的请求排队，任务最多用上限减一；设置页文案「同时使用模型的会话数」） | 专业（38 C5） |
-| `scheduler.maxConcurrentNodesPerTask` | `2` | 专业 |
-| `node.maxAttempts` | `3` | 专业 |
-| `attempt.timeoutMinutes` | `60` | 专业；任务尝试与助手单轮时限。等待用户（权限、提问）与等待模型服务（opencode 重试失败的模型请求，D163）的时间不算，之后继续剩余时长；助手超时停止且不自动重试 |
-| `git.commitDraftTimeoutSeconds` | `120`（Git 工作台「AI 草拟」提交信息的时限，超时即中止，请求返回 `COMMIT_DRAFT_FAILED`，27 §7.3；本地模型较慢时调大，D184） | 专业 |
-| `git.commitIdentity` | `null`（任务的节点提交与交付时的合并、squash、变基所用的作者与提交者 `{ name, email }`；`null` 用 `GIT_COMMIT_IDENTITY`。名字非空，两项都不能含换行与尖括号，邮箱形如 `name@host`；设置页「任务的提交人」，D227） | 专业 |
-| `worktree.rootDir` | `null`（使用 `<数据目录>/worktrees`；助手不能修改，D65） | 专业 |
-| `delivery.defaultStrategy` | `squash`（可选 `squash` / `merge` / `rebase`；PR 有单独按钮） | 专业 |
-| `delivery.deleteBranchAfterMerge` | `true` | 专业 |
-| `opencode.binaryPath` | `null`（从 PATH 与 `~/.opencode/bin` 查找；助手不能修改，D65） | 专业 |
-| `databases.clickhouseJdbcJar` | `null`（从本机 Maven 仓库查找；可指定 JAR 绝对路径，助手不能修改） | 专业 |
-| `network.offline` | `false`（离线环境，D168：opencode 不访问公网、隐藏自带的 Zen / Go provider、知识问答不能网络搜索；opencode 下一次启动时生效。打开时各处不显示费用、只显示 tokens，立即生效，D181） | 简单 |
-| `assistant.alwaysAllow` | `[]`（操作 id 列表；只有 write 级生效，critical 即使在列表中也每次确认；助手自己不能修改，D65；v1.1） | 专业（38 C5） |
-| `companion.appearance` | `orb`（`CompanionAppearance`：`orb` / `whale`，默认极光光球；32 §3） | 简单 |
-| `companion.enabled` | `false`（桌面显示助手） | 简单 |
-| `companion.animations` | `true`（系统减少动态效果仍优先） | 专业（38 C5） |
-| `companion.size` | `180`（整数 120–300） | 专业（38 C5） |
-| `companion.whisper` | `false`（自动碎碎念） | 专业（38 C5） |
-| `companion.whisperMinutes` | `15`（整数 1–120 分钟） | 专业（38 C5） |
-| `companion.notifications` | `true`（后台系统通知；应用内提醒独立显示） | 简单 |
-| `preview.maxRunning` | `3`（同时运行的页面预览，29 §4.4） | 专业 |
-| `preview.idleMinutes` | `10`（没有标签页、没有活动尝试多久后停止预览） | 专业 |
-| `browser.sites` | `[{ pattern: '*', access: 'read', queryPaths: [] }]`（网站规则，按顺序取第一条匹配，无匹配不允许；只读规则的 `queryPaths` 为放行 POST 的查询路径，缺省为空，D173；助手不能修改，D65 的同一思路，29 §5.4） | 专业（38 C5） |
-| `browser.loginUrlPatterns` | `[]`（内置规则之外识别登录页的主机或路径片段） | 专业 |
-| `browser.integratedAuthServers` | `[]`（网站分区用系统身份做 Windows 集成登录的服务器，主机名通配，不能只写 `*`；助手不能修改，D171，29 §5.4） | 专业 |
-| `network.extraCaCerts` | `null`（PEM，一张或多张；后端、opencode、git（D175）与内置浏览器（D176）在内置根证书与系统证书库之外再信任它们；边界检查 PEM 结构，后端保存前逐张解析；助手不能修改，D164） | 专业 |
-| `network.proxy` | `null`（`http(s)://主机:端口`，不含账号密码；`null` 时用环境变量 `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`，内置浏览器跟随系统代理；有值时后端、opencode、git 与内置浏览器都用它；助手不能修改，D165、D174–D176） | 专业 |
-| `network.noProxy` | `[]`（`network.proxy` 生效时直连的地址：`*`、主机名（含子域名，可写 `.` 或 `*.` 前缀）、IP、IPv4 / IPv6 网段、加 `:端口`；IP 与网段只匹配网址里直接写的 IP；由后端的转发代理统一判断，内置浏览器换算成 Chromium 的 bypass 规则；本机地址总是直连；助手不能修改，D165、D174） | 专业 |
+| 键 | 默认 |
+| --- | --- |
+| `ui.theme` | `system` |
+| `ui.introAnimation` | `true`（打开动画，下次启动生效；main 经 `launch.json` 读它，28 §5.3） |
+| `ai.contextEngine` | `true`（任务与助手会话的请求级上下文折叠） |
+| `ai.askOnUncertainty` | `false` |
+| `ai.defaultModel` | `null`（使用 opencode 默认模型） |
+| `ai.bashPolicy` | `auto`（助手不能修改，D65） |
+| `ai.sessionStartCommand` / `ai.sessionEndCommand` | `null`（开发步骤与项目设计会话的开始和结束斜杠命令，留空跳过；助手不能修改） |
+| `scheduler.maxConcurrentAttempts` | `4`（所有使用模型的会话共享的上限，D186：任务、助手、知识问答、PPT、Git 审查、提交信息、需求拆解、成员分析一起算；用满时交互的请求排队，任务最多用上限减一；设置页文案「同时使用模型的会话数」） |
+| `scheduler.maxConcurrentNodesPerTask` | `2` |
+| `node.maxAttempts` | `3` |
+| `attempt.timeoutMinutes` | `60`（任务尝试与助手单轮时限。等待用户（权限、提问）与等待模型服务（opencode 重试失败的模型请求，D163）的时间不算，之后继续剩余时长；助手超时停止且不自动重试） |
+| `git.commitDraftTimeoutSeconds` | `120`（Git 工作台「AI 草拟」提交信息的时限，超时即中止，请求返回 `COMMIT_DRAFT_FAILED`，27 §7.3；本地模型较慢时调大，D184） |
+| `git.commitIdentity` | `null`（任务的节点提交与交付时的合并、squash、变基所用的作者与提交者 `{ name, email }`；`null` 用 `GIT_COMMIT_IDENTITY`。名字非空，两项都不能含换行与尖括号，邮箱形如 `name@host`；设置页「任务的提交人」，D227） |
+| `worktree.rootDir` | `null`（使用 `<数据目录>/worktrees`；助手不能修改，D65） |
+| `delivery.defaultStrategy` | `squash`（可选 `squash` / `merge` / `rebase`；PR 有单独按钮） |
+| `delivery.deleteBranchAfterMerge` | `true` |
+| `opencode.binaryPath` | `null`（从 PATH 与 `~/.opencode/bin` 查找；助手不能修改，D65） |
+| `databases.clickhouseJdbcJar` | `null`（从本机 Maven 仓库查找；可指定 JAR 绝对路径，助手不能修改） |
+| `network.offline` | `false`（离线环境，D168：opencode 不访问公网、隐藏自带的 Zen / Go provider、知识问答不能网络搜索；opencode 下一次启动时生效。打开时各处不显示费用、只显示 tokens，立即生效，D181） |
+| `assistant.alwaysAllow` | `[]`（操作 id 列表；只有 write 级生效，critical 即使在列表中也每次确认；助手自己不能修改，D65；v1.1） |
+| `companion.appearance` | `orb`（`CompanionAppearance`：`orb` / `whale`，默认极光光球；32 §3） |
+| `companion.enabled` | `false`（桌面显示助手） |
+| `companion.animations` | `true`（系统减少动态效果仍优先） |
+| `companion.size` | `180`（整数 120–300） |
+| `companion.whisper` | `false`（自动碎碎念） |
+| `companion.whisperMinutes` | `15`（整数 1–120 分钟） |
+| `companion.notifications` | `true`（后台系统通知；应用内提醒独立显示） |
+| `preview.maxRunning` | `3`（同时运行的页面预览，29 §4.4） |
+| `preview.idleMinutes` | `10`（没有标签页、没有活动尝试多久后停止预览） |
+| `browser.sites` | `[{ pattern: '*', access: 'read', queryPaths: [] }]`（网站规则，按顺序取第一条匹配，无匹配不允许；只读规则的 `queryPaths` 为放行 POST 的查询路径，缺省为空，D173；助手不能修改，D65 的同一思路，29 §5.4） |
+| `browser.loginUrlPatterns` | `[]`（内置规则之外识别登录页的主机或路径片段） |
+| `browser.integratedAuthServers` | `[]`（网站分区用系统身份做 Windows 集成登录的服务器，主机名通配，不能只写 `*`；助手不能修改，D171，29 §5.4） |
+| `network.extraCaCerts` | `null`（PEM，一张或多张；后端、opencode、git（D175）与内置浏览器（D176）在内置根证书与系统证书库之外再信任它们；边界检查 PEM 结构，后端保存前逐张解析；助手不能修改，D164） |
+| `network.proxy` | `null`（`http(s)://主机:端口`，不含账号密码；`null` 时用环境变量 `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`，内置浏览器跟随系统代理；有值时后端、opencode、git 与内置浏览器都用它；助手不能修改，D165、D174–D176） |
+| `network.noProxy` | `[]`（`network.proxy` 生效时直连的地址：`*`、主机名（含子域名，可写 `.` 或 `*.` 前缀）、IP、IPv4 / IPv6 网段、加 `:端口`；IP 与网段只匹配网址里直接写的 IP；由后端的转发代理统一判断，内置浏览器换算成 Chromium 的 bypass 规则；本机地址总是直连；助手不能修改，D165、D174） |
 
-「模式」列表示该设置在哪种界面模式下出现在设置页（常量 `SETTING_MODE`）。值的 schema 为 `settingsSchema`（strict：未知键拒绝），默认值为 `SETTING_DEFAULTS`。
+升级旧库时，读取边界忽略已废弃的 `ui.mode` 行，保留原始行供回退使用。值的 schema 为 `settingsSchema`（strict：未知键拒绝），默认值为 `SETTING_DEFAULTS`。
 
 `ai.contextEngine` 在 OpenCode 1.19.0 初始化任务工作树、项目目录、空白演示文稿目录或助手对话目录时生效。委派等尝试使用独立目录时，按已登记的活动尝试认领。只有活动尝试与助手当前物理会话接受请求级投影。关闭后，新任务沿用原配置，已受管尝试下次发送前按完整历史检查预算，助手沿用超窗后的新对话续接。输入按 UTF-8 字节估算，计入系统提示、历史和工具定义，并为本次输出预留空间。V1 的工具清单接口未提供第三方 MCP 的完整 schema，其首轮按当前通道的 AW MCP 工具定义体积估算，连续执行时用 Provider 报告的输入与缓存账单修正。首轮按 3 字节/token，后续在 1.5–6 之间校准；图片单独估算。受管模式估算超限只预警。收到真实超窗并结束当前生成后，原会话至多显式压缩一次，待下一成功步骤才恢复重试资格。
 
@@ -714,7 +712,7 @@ class AppError extends Error {
 
 ### 模型思考强度
 
-专业设置 `ai.defaultEffort` 默认为 null，使用模型默认。显式选择保存声明该档位的 `provider/model` 和 OpenCode 的原始 `variant` 字符串。切换默认模型时同步清空旧选择；不属于当前模型的档位在写入前返回 VALIDATION_FAILED。
+模型与执行设置中的 `ai.defaultEffort` 默认为 null，使用模型默认。显式选择保存声明该档位的 `provider/model` 和 OpenCode 的原始 `variant` 字符串。切换默认模型时同步清空旧选择；不属于当前模型的档位在写入前返回 VALIDATION_FAILED。
 
 ## Git 审查的业务影响与人工处置（45）
 

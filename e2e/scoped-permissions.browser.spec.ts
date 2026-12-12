@@ -5,7 +5,6 @@ import { createProject, patchSettings, pickWorkflow, queueAssistantTurn, queueTu
 
 test('对话与直接开始的任务分别保存权限，任务详情可以继续切换', async ({ page, request }) => {
   const project = await createProject(request, null);
-  await patchSettings(request, { 'ui.mode': 'simple' });
   await page.goto('/?projectId=' + project.id);
   await page.getByRole('button', { name: '对话权限 · 始终询问' }).click();
   const group = page.getByRole('group', { name: '对话权限' });

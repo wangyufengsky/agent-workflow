@@ -5,7 +5,6 @@ import {
   OPERATION_CONTRACTS,
   type TranscriptEntry,
   TranscriptEntryKind,
-  UiMode,
 } from '@aw/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
@@ -23,7 +22,6 @@ import { ERROR_COPY } from '../../copy/errors.ts';
 import { operationTitle } from '../../copy/operations.ts';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { transcriptEntries } from '../attempts/attempt.queries.ts';
-import { useSettings } from '../settings/settings.queries.ts';
 import { UsedSkills } from '../skills/used-skills.tsx';
 import { thinkingSeconds } from '../stream/stream-items.ts';
 import { ThinkingBlock } from '../stream/thinking-block.tsx';
@@ -55,13 +53,11 @@ function HistoryMessage({
   entry,
   results,
   confirmations,
-  pro,
   seconds,
 }: {
   entry: TranscriptEntry;
   results: ReadonlyMap<string, ToolResult>;
   confirmations: ReadonlyMap<string, AssistantConfirmationDTO>;
-  pro: boolean;
   seconds: ReadonlyMap<string, number>;
 }) {
   switch (entry.kind) {
@@ -98,7 +94,7 @@ function HistoryMessage({
         );
       return (
         <li>
-          <ToolRow call={entry} result={result} busy={false} pro={pro} />
+          <ToolRow call={entry} result={result} busy={false} />
         </li>
       );
     }
@@ -152,7 +148,6 @@ function HistoryMessage({
 
 function SourceHistory({ id, sourceId }: { id: string; sourceId: string }) {
   const confirmations = useQuery(confirmationsQuery(sourceId));
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const history = useInfiniteQuery({
     queryKey: queryKeys.assistantContinuationHistory(id),
     queryFn: ({ pageParam }) => callOperation(getAssistantContinuationHistoryOp, { id, afterSeq: pageParam }),
@@ -191,7 +186,6 @@ function SourceHistory({ id, sourceId }: { id: string; sourceId: string }) {
             entry={entry}
             results={results}
             confirmations={confirmationMap}
-            pro={pro}
             seconds={seconds}
             key={'partId' in entry ? entry.partId : entry.seq}
           />

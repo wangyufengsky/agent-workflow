@@ -1,6 +1,6 @@
 import { ATTACHMENTS_PER_INPUT_MAX, ErrorCode, type WorkspaceFile } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useDeferredValue, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
@@ -11,12 +11,17 @@ import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import s from './workspace.module.css';
 import {
   addReference,
+  currentTab,
   type DevelopmentConversation,
   fileQuery,
   filesQuery,
+  locateFile,
   openFile,
+  openPanel,
+  openWorkspaceTab,
   revealConversation,
   updateWorkbench,
+  useTabScroll,
   useWorkbench,
 } from './workspace-state.ts';
 
@@ -49,7 +54,7 @@ function Directory({ conversation: c, path, q }: { path: string; q: string } & P
               }
               aria-expanded={item.directory ? opened : undefined}
               onClick={() => {
-                if (!item.directory) openFile(c.id, item.path);
+                if (!item.directory) openFile(c.id, item.path, undefined, c.workspace.id);
                 else
                   updateWorkbench(c.id, { tree: opened ? tree.filter((p) => p !== item.path) : [...tree, item.path] });
               }}
@@ -72,7 +77,16 @@ function Code({
 }: { path: string; file: Extract<WorkspaceFile, { kind: 'text' }> } & Props) {
   const text = useRef<HTMLTextAreaElement>(null);
   const numbers = useRef<HTMLPreElement>(null);
-  const { position } = useWorkbench(c.id);
+  const tab = currentTab(useWorkbench(c.id));
+  const position = tab?.kind === 'file' ? tab.position : undefined;
+  const scroll = useTabScroll(c.id);
+  const attach = useCallback(
+    (area: HTMLTextAreaElement | null) => {
+      text.current = area;
+      return scroll(area);
+    },
+    [scroll],
+  );
   useLayoutEffect(() => {
     const area = text.current;
     if (!position || !area) return;
@@ -83,8 +97,12 @@ function Code({
     area.setSelectionRange(offset, offset + 1);
     const height = Number.parseFloat(getComputedStyle(area).lineHeight);
     area.scrollTop = Math.max(0, height * (position.line - 1) - area.clientHeight / 2);
-    updateWorkbench(c.id, { position: undefined });
-  }, [c.id, position]);
+    const index = lines.slice(0, position.line - 1).length + 1;
+    start(index);
+    end(index);
+    // 仅当次跳转定位，返回标签时按退出时的滚动与选区恢复。
+    if (tab?.kind === 'file') openWorkspaceTab(c.id, { ...tab, position: undefined });
+  }, [position, c.id, tab]);
   const [from, start] = useState(1);
   const [to, end] = useState(1);
   const refs = useWorkbench(c.id).refs ?? [];
@@ -146,7 +164,7 @@ function Code({
         </pre>
         <textarea
           aria-label={C.file}
-          ref={text}
+          ref={attach}
           readOnly
           wrap="off"
           value={file.content}
@@ -166,7 +184,7 @@ function Preview({ conversation: c, path, onLocate }: { path: string; onLocate()
   return (
     <>
       <div className={s.tools}>
-        <button type="button" className="btn sm" onClick={() => updateWorkbench(c.id, { path: null })}>
+        <button type="button" className="btn sm" onClick={() => openPanel(c.id, 'files')}>
           {C.back}
         </button>
         <button type="button" className="btn sm" onClick={onLocate}>
@@ -175,7 +193,9 @@ function Preview({ conversation: c, path, onLocate }: { path: string; onLocate()
         <button
           type="button"
           className="btn sm"
-          onClick={() => updateWorkbench(c.id, { panel: 'changes', turn: false, change: { path, side: 'unstaged' } })}
+          onClick={() => {
+            openWorkspaceTab(c.id, { kind: 'diff', workspaceId: c.workspace.id, path, side: 'unstaged', turn: false });
+          }}
         >
           {C.showDiff}
         </button>
@@ -211,9 +231,12 @@ function Preview({ conversation: c, path, onLocate }: { path: string; onLocate()
   );
 }
 export function WorkspaceFiles({ conversation: c }: Props) {
-  const [query, setQuery] = useState('');
+  const view = useWorkbench(c.id);
+  const query = view.query ?? '';
+  const scroll = useTabScroll(c.id);
   const q = useDeferredValue(query.trim());
-  const path = useWorkbench(c.id).path;
+  const tab = currentTab(view);
+  const path = tab?.kind === 'file' ? tab.path : undefined;
   return (
     <div className={s.column}>
       {path ? (
@@ -222,8 +245,7 @@ export function WorkspaceFiles({ conversation: c }: Props) {
           conversation={c}
           path={path}
           onLocate={() => {
-            setQuery('');
-            updateWorkbench(c.id, { path: null, locate: path });
+            locateFile(c.id, path);
           }}
         />
       ) : (
@@ -233,10 +255,10 @@ export function WorkspaceFiles({ conversation: c }: Props) {
             aria-label={C.search}
             placeholder={C.search}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => updateWorkbench(c.id, { query: e.target.value })}
           />
           <p className="hint">{C.choose}</p>
-          <div className={s.scroll}>
+          <div ref={scroll} className={s.scroll}>
             <Directory conversation={c} path="" q={q} />
           </div>
         </>

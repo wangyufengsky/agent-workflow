@@ -1,11 +1,21 @@
-import { type AssistantTurnDTO, AssistantTurnEvent, AssistantTurnStatus, type AssistantUsageDTO } from '@aw/shared';
+import {
+  type AssistantTurnDTO,
+  AssistantTurnEvent,
+  AssistantTurnStatus,
+  type AssistantUsageDTO,
+  getAssistantContextOp,
+} from '@aw/shared';
+import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
+import { callOperation } from '../../api/client.ts';
 import { Elapsed } from '../../components/elapsed.tsx';
+import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_USAGE_COPY as C } from '../../copy/assistant.ts';
 import { CONTEXT_COPY } from '../../copy/context.ts';
 import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
 import { PERMISSIONS_COPY } from '../../copy/permissions.ts';
+import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
 import styles from './assistant.module.css';
 
@@ -28,13 +38,53 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
   const [open, setOpen] = useState(false);
   const id = useId();
   const turn = usage.latest;
+  const context = useQuery({
+    queryKey: ['context', 'assistant', conversationId],
+    queryFn: () => callOperation(getAssistantContextOp, { id: conversationId }),
+    enabled: turn !== null && turn.status !== AssistantTurnStatus.Running,
+  });
   if (turn === null || usage.recordedFrom === null) return null;
+  const used = context.data?.measuredInput;
+  const limit = context.data?.limit;
+  const percent = used != null && limit ? Math.round((100 * used) / limit) : null;
+  const tip = [S.context, used != null && S.used(used), !!limit && S.capacity(limit), percent !== null && `${percent}%`]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <>
-      <button type="button" className={styles.footIcon} popoverTarget={id} aria-label={C.label} title={turnLine(turn)}>
-        <Icon name="gauge" size="sm" />
-      </button>
+      <div className={styles.usage}>
+        <button
+          type="button"
+          className={styles.footIcon}
+          popoverTarget={id}
+          aria-label={C.label}
+          aria-describedby={id + '-tip'}
+        >
+          {percent === null ? (
+            <Icon name="gauge" size="sm" />
+          ) : (
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" strokeWidth="3">
+              <circle cx="10" cy="10" r="8" stroke="var(--line-2)" />
+              <circle
+                cx="10"
+                cy="10"
+                r="8"
+                stroke="currentColor"
+                pathLength="100"
+                strokeDasharray={`${Math.min(100, percent)} 100`}
+                transform="rotate(-90 10 10)"
+              />
+            </svg>
+          )}
+        </button>
+        <span id={id + '-tip'} role="tooltip">
+          {tip}
+          <br />
+          {turnLine(turn)}
+        </span>
+      </div>
       <div id={id} popover="auto" role="dialog" aria-label={C.label} className={styles.usagePop}>
+        {context.isError && <ErrorState error={context.error} onRetry={() => void context.refetch()} />}
         <div>
           {turnLine(turn)} · {C.elapsed}{' '}
           {turn.status === AssistantTurnStatus.Running ? (

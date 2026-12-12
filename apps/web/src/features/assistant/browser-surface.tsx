@@ -17,12 +17,19 @@ export function useBrowserShare(text: string, change: (value: string) => void, r
   }, [share, text, change, ready]);
 }
 
-export function BrowserSurface({ besideConversation = false }: { besideConversation?: boolean }) {
+export function BrowserSurface({
+  besideConversation = false,
+  workspace,
+}: {
+  besideConversation?: boolean;
+  workspace?: { id: string; tabId?: string | undefined };
+}) {
   const open = useUiStore((s) => s.assistantOpen);
   const navigate = useNavigate();
   return (
     <BrowserPage
       split={besideConversation || open}
+      workspace={workspace}
       onToggleSplit={() => {
         if (besideConversation) void navigate({ to: ROUTES.browser, state: { assistantReturn: crypto.randomUUID() } });
         else useUiStore.setState({ assistantOpen: !open });

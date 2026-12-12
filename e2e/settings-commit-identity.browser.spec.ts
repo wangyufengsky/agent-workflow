@@ -7,8 +7,12 @@ const savedIdentity = async (request: Parameters<typeof patchSettings>[0]) =>
 
 test('任务的提交人：名字与邮箱都填了才保存，只填一项时标出，清空恢复默认（D227）', async ({ page, request }) => {
   await createProject(request, null);
-  await patchSettings(request, { 'ui.mode': 'pro', 'git.commitIdentity': null });
+  await patchSettings(request, { 'git.commitIdentity': null });
   await page.goto('/settings');
+  await page
+    .locator('summary')
+    .filter({ hasText: /^模型与执行设置$/ })
+    .click();
   const group = page.getByRole('group', { name: '任务的提交人' });
   const name = group.getByRole('textbox', { name: '名字' });
   const email = group.getByRole('textbox', { name: '邮箱' });
@@ -17,7 +21,7 @@ test('任务的提交人：名字与邮箱都填了才保存，只填一项时�
   await name.fill('Zhang San');
   await email.focus();
   await expect(group.getByText('要么都留空')).toBeHidden();
-  await page.getByRole('heading', { name: '专业设置' }).click();
+  await page.getByRole('heading', { name: '设置', exact: true }).click();
   await expect(group.getByText('要么都留空')).toBeVisible();
   expect(await savedIdentity(request)).toBeNull();
 
@@ -28,6 +32,10 @@ test('任务的提交人：名字与邮箱都填了才保存，只填一项时�
 
   // Saving re-keys the inputs once the response is in; a fresh page has nothing pending and shows what was saved.
   await page.reload();
+  await page
+    .locator('summary')
+    .filter({ hasText: /^模型与执行设置$/ })
+    .click();
   await expect(name).toHaveValue('Zhang San');
   await expect(email).toHaveValue('zs@corp');
   await name.fill('');

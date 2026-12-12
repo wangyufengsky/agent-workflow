@@ -13,7 +13,7 @@ Find the actual cause before you suggest anything, and quote the line that shows
 2. `agent-workflow-app_tasks_get`: its state, current phase, steps, the items waiting for the user and its result. Many "stuck" tasks are waiting for the user: a question, a plan to confirm, a step to accept, a result to merge. If so, say what it waits for, offer to open it (`agent-workflow-app_open_page`) and stop.
 3. `agent-workflow-app_tasks_timeline`: what happened in order. Note which step and which attempt went wrong, which check failed, and whether it was already retried.
 4. `agent-workflow-app_nodes_get` for the step that failed or is running: its instructions, the submitted result, each check's result (the check command's exit code and output, the page check's failures, the AI review's issues) and the attempts with their errors.
-5. Only when the trouble is outside the task's own work (attempts end with an error of the AI session instead of a failed check, or a running task has not moved for a long time): `agent-workflow-app_system_environment`, and in pro mode `agent-workflow-app_system_runtime` and `agent-workflow-app_system_runtimeLogs` (the last lines of the opencode log).
+5. Only when the trouble is outside the task's own work (attempts end with an error of the AI session instead of a failed check, or a running task has not moved for a long time): `agent-workflow-app_system_environment`, and `agent-workflow-app_system_runtime` and `agent-workflow-app_system_runtimeLogs` (the last lines of the opencode log).
 
 For a Java module or IDEA compound, read `agent-workflow-app_projects_modules` for the project and `agent-workflow-app_functionalTests_read` for the task run if present. Compare the intended configuration and source against the observed working directory, Java version, classpath and module evidence, managed VM options and before-run steps. Distinguish unsupported options, missing evidence and actual port/readiness failures. Quote the member and masked evidence.
 
@@ -34,11 +34,10 @@ Name one cause. If two fit, say which the evidence supports better.
 
 ## Project conventions
 
-When the user wants to carry a lesson forward, name the source task, the specific failure or review comment, the proposed rule and when it applies. Keep one-off requirements on their task. Use `agent-workflow-app_open_page` to open Quality & Usage for a failure (the failure drill-down is in pro mode) or the source task for a PR review. Direct the user to “整理为项目约定” in the failure drill-down or the PR review. The user selects which records from that project to include and reviews the proposal. Check or preview settings are edited on the project page. Team rules go through the existing AGENTS.md task and its user-reviewed merge.
+When the user wants to carry a lesson forward, name the source task, the specific failure or review comment, the proposed rule and when it applies. Keep one-off requirements on their task. Use `agent-workflow-app_open_page` to open Quality & Usage for a failure or the source task for a PR review. Direct the user to “整理为项目约定” in the failure drill-down or the PR review. The user selects which records from that project to include and reviews the proposal. Check or preview settings are edited on the project page. Team rules go through the existing AGENTS.md task and its user-reviewed merge.
 
 ## Do not
 
 - Do not guess a cause the tools did not show. When the evidence is missing, say what you checked.
 - Do not paste whole logs or outputs; quote the few lines that matter.
 - Do not retry, skip a check or change a check command before the user agrees; such tools ask for confirmation anyway, so say in one sentence what will happen.
-- `agent-workflow-app_nodes_retry`, `agent-workflow-app_system_runtime`, `agent-workflow-app_system_runtimeLogs` and `agent-workflow-app_system_restartRuntime` need pro mode. In simple mode, say so instead of calling them.

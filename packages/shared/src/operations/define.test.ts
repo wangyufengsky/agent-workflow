@@ -10,7 +10,6 @@ const base = {
   output: z.object({ id: z.string() }),
   http: { method: 'POST', path: '/things' },
   expose: { palette: false, assistant: true },
-  mode: 'simple',
 } as const;
 
 // These assertions are enforced by `pnpm typecheck` (tsc fails when an expected error disappears).

@@ -3,9 +3,9 @@ import { API_PREFIX } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { createRepo, patchSettings } from './helpers.ts';
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
-test('首次启动：环境检测通过 → 添加项目 → 切换主题与模式无需刷新', async ({ page }) => {
+test('首次启动：环境检测通过 → 添加项目 → 切换主题无需刷新', async ({ page }) => {
   const repo = createRepo();
   // Seen as on a first run: the specs share one backend, and those before this one may have added projects.
   const projectList = (url: URL) => url.pathname === `${API_PREFIX}/projects`;
@@ -21,8 +21,10 @@ test('首次启动：环境检测通过 → 添加项目 → 切换主题与模�
 
   await page.getByRole('link', { name: '先用助手' }).click();
   await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
-  await page.getByRole('link', { name: '浏览器', exact: true }).click();
+  const nav = page.getByRole('navigation', { name: 'Agent Workflow' });
+  await nav.getByRole('button', { name: '浏览器', exact: true }).click();
   await expect(page).toHaveURL(/\/browser$/);
+  await nav.getByRole('button', { name: '更多', exact: true }).click();
   await page.getByRole('link', { name: '我的 Skill', exact: true }).click();
   await expect(page).toHaveURL(/\/skills$/);
   await page.getByRole('link', { name: '主页', exact: true }).click();
@@ -32,23 +34,27 @@ test('首次启动：环境检测通过 → 添加项目 → 切换主题与模�
   await page.unroute(projectList);
   await page.getByRole('button', { name: '添加项目' }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: 'Everything is a Workflow.' })).toBeVisible();
+  await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
 
   // With a project, the sidebar's runtime chip opens the checks inside the shell, not the first-run page.
   await page.getByTestId('runtime-chip').click();
+  await expect(page).toHaveURL(/\/runtime$/);
+  await nav.getByRole('button', { name: '更多', exact: true }).click();
+  await nav.getByRole('link', { name: '环境检测', exact: true }).click();
   await expect(page).toHaveURL(/\/environment$/);
   await expect(page.getByTestId('check-Git')).toContainText('已就绪');
-  await expect(page.getByRole('navigation').getByRole('link', { name: '项目' })).toBeVisible();
+  await expect(nav.getByRole('button', { name: '更多', exact: true })).toBeVisible();
   await expect(page.getByLabel('仓库目录')).toHaveCount(0);
   await page.goto('/onboarding');
   await expect(page).toHaveURL(/\/environment$/);
 
   // The project with inferred check command is listed.
-  await page.getByRole('navigation').getByRole('link', { name: '项目' }).click();
+  await nav.getByRole('button', { name: '更多', exact: true }).click();
+  await nav.getByRole('link', { name: '项目', exact: true }).click();
   const card = page.getByRole('link').filter({ hasText: basename(repo) });
   await expect(card.getByText('pnpm test').or(card.getByText('npm test'))).toBeVisible();
 
-  // A reload would drop this marker: theme and mode must apply in place.
+  // A reload would drop this marker: themes must apply in place.
   await page.evaluate(() => {
     Object.assign(window, { __noReload: true });
   });
@@ -66,13 +72,10 @@ test('首次启动：环境检测通过 → 添加项目 → 切换主题与模�
     expect(await html.evaluate((el) => el.style.getPropertyValue('--bg'))).toBe(bg);
   }
 
-  const nav = page.getByRole('navigation');
-  await expect(nav.getByRole('link', { name: '流程' })).toHaveCount(0);
-  await page.getByRole('switch', { name: '专业模式' }).click();
-  await expect(nav.getByRole('link', { name: '流程' })).toBeVisible();
-  await page.getByRole('switch', { name: '专业模式' }).click();
-  await expect(nav.getByRole('link', { name: '流程' })).toHaveCount(0);
-
+  await expect(page.getByRole('switch', { name: '专业模式' })).toHaveCount(0);
+  await nav.getByRole('button', { name: '更多', exact: true }).click();
+  await nav.getByRole('link', { name: '流程', exact: true }).click();
+  await expect(page).toHaveURL(/\/workflows$/);
   expect(await page.evaluate(() => '__noReload' in window)).toBe(true);
 });
 

@@ -21,9 +21,7 @@ import { readyModuleDesign } from './ready-design-fixture.ts';
 
 test.slow(GIT_HEAVY_SPECS_SLOW, 'several task runs and merges per test (17 §4.1)');
 
-test.beforeEach(({ request }) =>
-  patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple', 'delivery.defaultStrategy': 'squash' }),
-);
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'delivery.defaultStrategy': 'squash' }));
 
 /** A bug-fix task whose fix step writes `content` into greet.ts, run until its result card waits for a decision. */
 async function fixInReview(
@@ -135,7 +133,6 @@ test('J5 合并到 main（squash）→ 主分支有提交、worktree 已清理�
 });
 
 test('合入非默认分支时不检查项目设计过期', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'pro' });
   const project = await createProject(request, null);
   const design = await greetingDesign(request, project);
   git(project.repoPath, 'branch', 'release-preview');

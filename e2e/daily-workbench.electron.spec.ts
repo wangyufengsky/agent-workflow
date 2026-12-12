@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { createRepo, git } from './helpers.ts';
+import { createRepo, git, openWorkspaceTab } from './helpers.ts';
 
 const file = '计算 规则.cjs';
 const original = 'module.exports = (a, b) => {\n  return a - b;\n};\n';
@@ -32,6 +32,15 @@ async function modelInput(req: IncomingMessage) {
 // 只替代模型和网站。经桌面应用、真实 OpenCode、MCP 和用户审批执行本地包。
 function localServices(models: string[]) {
   return createServer(async (req, res) => {
+    if (req.url === '/session' && req.method === 'POST') {
+      res.writeHead(200, { 'set-cookie': 'checkout=active; HttpOnly; Path=/' });
+      res.end('ok');
+      return;
+    }
+    if (req.url === '/session') {
+      res.end(req.headers.cookie?.includes('checkout=active') ? '订单服务已登录' : '未登录');
+      return;
+    }
     if (req.url === '/api/orders') {
       res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":"total"}');
       return;
@@ -45,7 +54,7 @@ function localServices(models: string[]) {
       const title = req.headers.cookie?.includes('user=demo') ? '测试账户' : '游客';
       res.setHeader('content-type', 'text/html; charset=utf-8');
       res.end(
-        `<title>${title}</title>${title === '游客' ? '<form action="/login" method="post"><button>登录</button></form>' : '<button id="sum">计算订单</button><script>fetch("/api/orders")</script>'}`,
+        `<title>${title}</title>${title === '游客' ? '<form action="/login" method="post"><button>登录</button></form>' : '<button id="sum">计算订单</button><button id="verify" onclick="fetch(&quot;/session&quot;,{method:&quot;POST&quot;}).then(()=>fetch(&quot;/session&quot;)).then(r=>r.text()).then(t=>this.textContent=t)">登录订单服务</button><script>fetch("/api/orders")</script>'}`,
       );
       return;
     }
@@ -175,7 +184,9 @@ function localServices(models: string[]) {
   });
 }
 
-test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间切换模型和会话，隔离开发、撤销恢复、网页取证、只读委派和任务交接', async () => {
+test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间切换模型和会话，隔离开发、撤销恢复、网页取证、只读委派和任务交接', async ({
+  request,
+}) => {
   test.setTimeout(240_000);
   const root = mkdtempSync(join(tmpdir(), 'aw-daily-'));
   const data = join(root, 'profile');
@@ -236,7 +247,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
   });
   try {
     const page = await app.firstWindow();
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 860));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
     const link = (name: string) => page.getByRole('link', { name, exact: true });
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await expect(page.getByTestId('check-可用的模型')).toContainText('已就绪', { timeout: 60000 });
@@ -251,6 +262,10 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
       await view.executeJavaScript("document.querySelector('button').click()", true);
     }, origin);
     await expect(button('测试账户')).toBeVisible();
+    await page
+      .getByRole('navigation', { name: 'Agent Workflow' })
+      .getByRole('button', { name: '更多', exact: true })
+      .click();
     await link('我的 Skill').click();
     const choose = page.waitForEvent('filechooser');
     await button('导入文件夹').click();
@@ -273,14 +288,27 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
         .map((id) => join(files, id, 'report.txt'))
         .filter((p) => existsSync(p));
     expect(report()).toHaveLength(0);
-    await button('显示项目与会话').click();
     await button('新建独立对话').click();
     await model.selectOption('daily/chat');
     await input.fill('第二个对话');
     await input.press('ControlOrMeta+Enter');
     await expect(messages).toContainText(answer, { timeout: 30000 });
     const rail = page.getByRole('complementary', { name: '项目与会话' });
-    await rail.getByText(review, { exact: true }).click();
+    const chinese = '第二个对话里保留的订单备注';
+    await input.fill(chinese);
+    await input.press('Shift+Enter');
+    await page.keyboard.insertText('未发送');
+    const note = chinese + '\n未发送';
+    await expect(input).toHaveValue(note);
+    await page.keyboard.press('ControlOrMeta+k');
+    const search = page.getByRole('dialog', { name: '命令面板' });
+    await search.getByRole('combobox').fill(review);
+    await search
+      .getByRole('option', { name: new RegExp(review) })
+      .first()
+      .click();
+    await expect(messages.getByLabel('助手请求权限')).toContainText('scripts/report.cjs');
+    await expect(input).toHaveValue('');
     await expect(model).toHaveValue('daily/review');
     await messages.getByRole('button', { name: '允许一次', exact: true }).click();
     await expect(messages).toContainText('报告已保存', { timeout: 30000 });
@@ -295,14 +323,25 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     expect(readFileSync(output, 'utf8')).toBe('审查结果：INSTRUCTIONS_OK');
     expect(models).toEqual(['review', 'chat']);
     expect(report().map((p) => readFileSync(p, 'utf8'))).toEqual(['审查结果：INSTRUCTIONS_OK']);
-    await link('浏览器').click();
+    await page
+      .getByRole('navigation', { name: 'Agent Workflow' })
+      .getByRole('button', { name: '浏览器', exact: true })
+      .click();
+    await expect(
+      page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '收起浏览器' }),
+    ).toBeVisible();
     await expect(button('测试账户')).toBeVisible();
     await expect(url).toHaveValue(`${origin}/`);
+    await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '收起浏览器' }).click();
+    await page
+      .getByRole('navigation', { name: 'Agent Workflow' })
+      .getByRole('button', { name: '更多', exact: true })
+      .click();
     await link('项目').click();
     const dialog = page.getByRole('dialog');
     await page.getByLabel('仓库目录').fill(repo);
     await button('添加项目').click();
-    await expect(page.getByRole('heading', { name: 'Everything is a Workflow.' })).toBeVisible();
+    await expect(input).toBeVisible();
     await rail.getByRole('button', { name: /在 .+ 新建开发对话/ }).click();
     await expect(dialog).toContainText('有 1 个未提交的路径');
     await dialog.getByRole('button', { name: '新建开发对话' }).click();
@@ -317,7 +356,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     const source = join(cwd, file);
     expect(readFileSync(source, 'utf8')).toBe(original);
     await model.selectOption('daily/chat');
-    await button('文件').click();
+    await openWorkspaceTab(page, '文件');
     const filesPanel = page.getByRole('complementary', { name: '文件', exact: true });
     await filesPanel.getByRole('button', { name: file }).click();
     await filesPanel.getByLabel('起始行').fill('2');
@@ -337,16 +376,81 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await expect(messages).toContainText('已修改加法', { timeout: 30000 });
     const fixed = original.replace('a - b', 'a + b');
     expect(readFileSync(source, 'utf8')).toBe(fixed);
-    await button('变更').click();
-    const changes = page.getByRole('complementary', { name: '变更', exact: true });
+    await button('更改').click();
+    const changes = page.getByRole('complementary', { name: '更改', exact: true });
     await changes.getByRole('button', { name: '本轮可归因的修改' }).click();
     await expect(changes).toContainText('a + b');
-    await button('终端').click();
+    await openWorkspaceTab(page, '终端');
     const terminal = page.getByRole('region', { name: '终端', exact: true });
     await terminal.getByRole('button', { name: '新建终端' }).click();
     await expect(terminal.getByText(cwd, { exact: true })).toBeVisible();
     await terminal.locator('.xterm-screen').click();
-    await page.keyboard.type('node test.cjs');
+    // 命令只输一半，网页交接和设置往返后应当能在同一个终端补完。
+    await page.keyboard.type('node test.');
+    await input.fill('回到分支继续检查');
+    const toolbar = page.getByRole('region', { name: '对话工具' });
+    const current = new URL(page.url()).searchParams.get('conversation');
+    expect(current).toBeTruthy();
+    const api = new URL('/api/v1', page.url()).href;
+    const headers = { Authorization: 'Bearer ' + (await page.evaluate(() => window.aw?.apiToken)) };
+    const access = async () => {
+      const response = await request.get(api + '/browser/personal', { headers });
+      await expect(response).toBeOK();
+      return (await response.json()).access;
+    };
+    await expect(
+      await request.patch(api + '/settings', {
+        headers,
+        data: { 'browser.sites': [{ pattern: '127.0.0.1', access: 'interact' }] },
+      }),
+    ).toBeOK();
+    await toolbar.getByRole('button', { name: '分屏浏览网页' }).click();
+    await expect(url).toHaveValue(origin + '/');
+    expect(await access()).toBeNull();
+    await button('允许操作').click();
+    await dialog.getByRole('button', { name: '允许操作' }).click();
+    await button('我来接管').click();
+    await expect(button('交回助手')).toBeVisible();
+    const guest = await app.evaluate(({ webContents }, root) => {
+      const view = webContents.getAllWebContents().find((w) => w.getURL() === root);
+      if (!view) throw new Error('Expected the active order page');
+      return view.id;
+    }, origin + '/');
+    const inGuest = (source: string) =>
+      app.evaluate(({ webContents }, { guest, source }) => webContents.fromId(guest)?.executeJavaScript(source, true), {
+        guest,
+        source,
+      });
+    await inGuest('document.querySelector("#verify").click()');
+    const label = () => inGuest('document.querySelector("#verify").textContent');
+    await expect.poll(label).toBe('订单服务已登录');
+    await button('交回助手').click();
+    await expect(button('我来接管')).toBeVisible();
+    const granted = await access();
+    expect(granted).toMatchObject({ conversationId: current, mode: 'control' });
+    await toolbar.getByRole('button', { name: '收起浏览器' }).click();
+    await link('设置').click();
+    await page.getByRole('group', { name: '主题' }).getByRole('button', { name: 'Dracula' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dracula');
+    await button('返回对话').click();
+    await expect(toolbar.getByRole('button', { name: '打开工作台' })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get('conversation')).toBe(current);
+    await expect(input).toHaveValue('回到分支继续检查');
+    await button('打开工作台').click();
+    await expect(url).toHaveValue(origin + '/');
+    expect(await label()).toBe('订单服务已登录');
+    expect(await access()).toMatchObject({ id: granted.id, conversationId: current, mode: 'control' });
+    await button('撤销授权').click();
+    await expect.poll(access).toBeNull();
+    await rail.getByText('第二个对话', { exact: true }).click();
+    await expect(input).toHaveValue(note);
+    await expect(messages).not.toContainText('已修改加法');
+    await rail.getByText('规划修复加法', { exact: true }).click();
+    await expect(input).toHaveValue('回到分支继续检查');
+    await input.fill('');
+    await page.getByRole('tab', { name: 'Shell 1', exact: true }).click();
+    await terminal.locator('.xterm-screen').click();
+    await page.keyboard.type('cjs');
     await page.keyboard.press('Enter');
     await expect.poll(() => existsSync(join(cwd, 'tested.txt')), { timeout: 15000 }).toBe(true);
     expect(readFileSync(join(cwd, 'tested.txt'), 'utf8')).toBe('3');
@@ -390,6 +494,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await input.fill('请检查网页证据');
     await input.press('ControlOrMeta+Enter');
     await expect(messages).toContainText('已收到页面元素与错误请求', { timeout: 30000 });
+    await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: /^协作/ }).click();
     await button('委派给 Agent').click();
     await dialog.getByLabel('工作目标').fill('分析所选订单接口');
     await dialog.getByLabel('预期输出').fill('故障原因');
@@ -427,7 +532,13 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     // 待合并通知会唤醒原对话。若在回复中离开，助手会按 D112 跟随到项目页。
     await expect(messages).toContainText(reviewNotice, { timeout: 30000 });
     await expect(button('停止')).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: '转为任务' })).toHaveCount(0);
+    await expect(toolbar).toBeVisible();
     const other = createRepo();
+    await page
+      .getByRole('navigation', { name: 'Agent Workflow' })
+      .getByRole('button', { name: '更多', exact: true })
+      .click();
     await link('项目').click();
     await button('添加项目').click();
     await dialog.getByLabel('仓库目录').fill(other);

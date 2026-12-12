@@ -2,12 +2,9 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
 
-/**
- * Usage sits behind the input's「助手用量」button (36 §3): open it and read the popover. Typing does not close it, and
- * pressing the button of an open popover would toggle it shut, so it is only pressed while closed.
- */
+/** 输入时用量浮层保持打开。点击停止会触发关闭，退场动画期间仍可见，应以原生打开状态判断。 */
 async function openUsage(page: Page) {
-  const usage = page.getByRole('dialog', { name: '助手用量' });
+  const usage = page.getByRole('dialog', { name: '助手用量' }).and(page.locator(':popover-open'));
   if (!(await usage.isVisible())) await page.getByRole('button', { name: '助手用量', exact: true }).click();
   await expect(usage).toBeVisible();
   return usage;
@@ -16,7 +13,7 @@ async function openUsage(page: Page) {
 test('主页、侧栏与桌宠共享真实用量；未报告与实际零值分别显示', async ({ page, request }, testInfo) => {
   await createProject(request, null);
   // 这条用量用例验证原生发送记录；受管抽屉由真实 OpenCode 测试验证。
-  await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple', 'ai.contextEngine': false });
+  await patchSettings(request, { 'ui.theme': 'codex', 'ai.contextEngine': false });
   await queueAssistantTurn(request, [
     { type: 'usage', input: 37, output: 11 },
     { type: 'text', text: '本轮用量已记录。' },

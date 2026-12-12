@@ -7,10 +7,9 @@ import {
 } from '../contracts/api/assistant-workbench.ts';
 import { fileDiffSchema } from '../contracts/api/git.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
-const common = { expose: { palette: false, assistant: false }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 const conversation = z.object({ id: z.string() });
 const scope = conversation.extend({ workspaceId: z.string() });
 const file = scope.extend({ path: z.string().min(1) });

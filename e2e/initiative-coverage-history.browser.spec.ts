@@ -1,10 +1,9 @@
 import type { InitiativeDetailDTO } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, patchSettings, queueBreakdownTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
+import { createProject, queueBreakdownTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
 
 test('被移除且同 key 重建的未启动工作包仍显示原验收快照', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'simple' });
   const project = await createProject(request, null);
   const breakdown = (key: string, acceptance: string) => ({
     title: '需求',

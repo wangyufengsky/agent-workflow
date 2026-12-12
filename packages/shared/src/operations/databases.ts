@@ -10,11 +10,10 @@ import { databaseInvestigationSchema } from '../contracts/mcp/database-investiga
 import { dbQueryInputSchema, dbQueryOutputSchema } from '../contracts/mcp/db-tools.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
-const common = { expose: { palette: false, assistant: true }, mode: UiMode.Pro } as const;
+const common = { expose: { palette: false, assistant: true } } as const;
 
 export const listDbConnectionsOp = defineOperationContract({
   ...common,
@@ -115,6 +114,5 @@ export const listDatabaseInvestigationsOp = defineOperationContract({
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/database-investigations/:kind/:id' },
   expose: { palette: false, assistant: false },
-  mode: UiMode.Simple,
   credentialFields: [],
 });

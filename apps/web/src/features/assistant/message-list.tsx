@@ -9,7 +9,6 @@ import {
   PermissionDecision,
   type TranscriptEntry,
   TranscriptEntryKind,
-  UiMode,
 } from '@aw/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CatchBoundary, type ErrorComponentProps } from '@tanstack/react-router';
@@ -22,9 +21,9 @@ import { ASSISTANT_CONTINUATION_COPY } from '../../copy/assistant-continuation.t
 import { ATTEMPT_COPY, STREAM_COPY, TRANSCRIPT_SYSTEM_LABEL } from '../../copy/attempts.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
+import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { Character } from '../companion/character.tsx';
-import { useSettings } from '../settings/settings.queries.ts';
 import { UsedSkills } from '../skills/used-skills.tsx';
 import { LatestButton } from '../stream/latest-button.tsx';
 import { thinkingSeconds } from '../stream/stream-items.ts';
@@ -43,6 +42,7 @@ import { ChartCard } from './chart-card.tsx';
 import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
+import { DelegationSource } from './delegations.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { FileCard } from './file-card.tsx';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
@@ -66,14 +66,9 @@ function waitsForConfirmation(tool: string, result: ToolResult | undefined): boo
   return needsConfirmationOutputSchema.safeParse(output).success;
 }
 
-const CHART_TOOLS: ReadonlySet<string> = new Set(
-  [AssistantToolName.ShowChart, AssistantToolName.ShowFlowchart].map((name) => `${MCP_ASSISTANT_TOOL_PREFIX}${name}`),
+const charts = new Set(
+  [AssistantToolName.ShowChart, AssistantToolName.ShowFlowchart].map((name) => MCP_ASSISTANT_TOOL_PREFIX + name),
 );
-
-/** In simple mode a chart stands for the call that drew it; a failed call still shows (35 §5.4). */
-function drewChart(tool: string, result: ToolResult | undefined): boolean {
-  return CHART_TOOLS.has(tool) && result?.data.status === 'completed';
-}
 
 function PermissionCard({
   conversation,
@@ -123,7 +118,6 @@ type Rendered = {
   conversation: AssistantConversationDTO;
   confirmations: ReadonlyMap<string, AssistantConfirmationDTO>;
   results: ReadonlyMap<string, ToolResult>;
-  pro: boolean;
   onContinue: (() => void) | null;
   /** Where the latest turn starts: the last user message's `seq`. */
   turnStart: number;
@@ -147,7 +141,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
           {entry.data.attachments !== undefined && <SentAttachments attachments={entry.data.attachments} />}
           {entry.data.skills !== undefined && <UsedSkills skills={entry.data.skills} />}
           {(!ctx.conversation.busy || entry.seq < ctx.turnStart) && (
-            <MessageActions conversation={ctx.conversation} seq={entry.seq} />
+            <MessageActions conversation={ctx.conversation} seq={entry.seq} text={entry.data.text} />
           )}
         </div>
       );
@@ -168,10 +162,17 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
     case TranscriptEntryKind.ToolCall: {
       const result = ctx.results.get(entry.data.callId);
       if (waitsForConfirmation(entry.data.tool, result)) return null;
-      if (!ctx.pro && drewChart(entry.data.tool, result)) return null;
       // Only a call of the turn in progress can still run; one left without a result earlier was stopped.
       const running = ctx.conversation.busy && entry.seq > ctx.turnStart;
-      return <ToolRow call={entry} conversationId={ctx.conversation.id} result={result} busy={running} pro={ctx.pro} />;
+      const action = <ToolRow call={entry} conversationId={ctx.conversation.id} result={result} busy={running} />;
+      return charts.has(entry.data.tool) && result?.data.status === 'completed' ? (
+        <details className="hint">
+          <summary>{S.chart}</summary>
+          {action}
+        </details>
+      ) : (
+        action
+      );
     }
     case TranscriptEntryKind.ToolResult:
       // Shown with its call.
@@ -213,11 +214,12 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
               {overflow ? ASSISTANT_CONTINUATION_COPY.overflow : ERROR_COPY[entry.data.code]}
             </span>
             {typeof said === 'string' && <span className={styles.errorMessage}>{said}</span>}
-            {ctx.pro && (
+            <details>
+              <summary>{COMMON_COPY.errorDetails}</summary>
               <span className={`${styles.errorMessage} mono`}>
                 {entry.data.code} · {entry.data.message}
               </span>
-            )}
+            </details>
           </span>
           {overflow && entry.seq > ctx.turnStart && ctx.onContinue !== null && (
             <Button size="sm" variant="ghost" onClick={ctx.onContinue}>
@@ -271,7 +273,7 @@ const Message = memo(function Message({
       <UndoneMessage conversation={ctx.conversation} seq={entry.seq}>
         {body}
         {entry.kind === TranscriptEntryKind.Text && (!ctx.conversation.busy || entry.seq < ctx.turnStart) && (
-          <MessageActions conversation={ctx.conversation} seq={entry.seq} />
+          <MessageActions conversation={ctx.conversation} seq={entry.seq} text={entry.data.text} reply />
         )}
         {entry.kind === TranscriptEntryKind.Text && ctx.planSeq === entry.seq && (
           <ImplementationPlan conversation={ctx.conversation} source={entry.data.text} seq={entry.seq} />
@@ -302,7 +304,6 @@ function Stream({
 }) {
   const messageError = useHistoryError(conversation.id, C.messageUnavailable);
   const confirmations = useQuery(confirmationsQuery(conversation.id)).data;
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const onContinue = useContinueConversation()?.start ?? null;
   const [openedThrough] = useState(() => Math.max(pages.data?.pages[0]?.lastSeq ?? 0, entries.at(-1)?.seq ?? 0));
   const last = entries.at(-1);
@@ -326,14 +327,13 @@ function Stream({
       conversation,
       confirmations: new Map((confirmations ?? []).map((c) => [c.id, c])),
       results,
-      pro,
       onContinue,
       turnStart,
       planSeq,
       writingKey,
       seconds,
     }),
-    [conversation, confirmations, results, pro, onContinue, turnStart, planSeq, writingKey, seconds],
+    [conversation, confirmations, results, onContinue, turnStart, planSeq, writingKey, seconds],
   );
   // Writing text or thinking shows itself and a running call its own shimmer; otherwise the panel shows it is thinking.
   const runningCall = last?.kind === TranscriptEntryKind.ToolCall && !results.has(last.data.callId);
@@ -405,6 +405,9 @@ function ConversationHistory({ conversation }: { conversation: AssistantConversa
     );
   return (
     <>
+      {conversation.delegationParentId && (
+        <DelegationSource childId={conversation.id} parentId={conversation.delegationParentId} />
+      )}
       <ContinuationSource conversation={conversation} />
       <Stream conversation={conversation} entries={entries} pages={pages} />
     </>

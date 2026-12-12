@@ -2,7 +2,7 @@ import { GitMergeStrategy, GitOperation, type HostingProvider } from '@aw/shared
 import siteCopy from './git-review-site.json';
 import { PROJECTS_COPY } from './projects.ts';
 
-/** The Git workbench (27, pro mode). */
+/** The Git workbench (27). */
 export const GIT_COPY = {
   title: 'Git',
   lede: '查看项目的提交与分支，提交、推送与合并你自己的改动，让 AI 只读地审查。任务的分支由任务页合并。',

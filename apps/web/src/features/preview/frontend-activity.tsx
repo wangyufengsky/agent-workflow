@@ -1,4 +1,4 @@
-import { InboxKind, NodeStatus, type TaskDetailDTO, UiMode } from '@aw/shared';
+import { InboxKind, NodeStatus, type TaskDetailDTO } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -10,7 +10,6 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { FRONTEND_COPY as C } from '../../copy/frontend.ts';
 import { TASK_COPY } from '../../copy/tasks.ts';
 import { InboxCard } from '../inbox/inbox-card.tsx';
-import { useSettings } from '../settings/settings.queries.ts';
 import { ConversationStream } from '../stream/conversation-stream.tsx';
 import { nodeQuery } from '../tasks/tasks.queries.ts';
 import styles from './frontend-workbench.module.css';
@@ -36,7 +35,6 @@ export function FrontendActivity({
 }) {
   const [step, setStep] = useState('');
   const [detailAttempt, setDetailAttempt] = useState<string>();
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const executed = task.nodes.filter((item) => item.attemptCount > 0);
   const selected = executed.find((item) => item.id === (nodeId ?? step));
   const active = task.activeAttempts.reduce<(typeof task.activeAttempts)[number] | undefined>((latest, attempt) => {
@@ -99,7 +97,7 @@ export function FrontendActivity({
           key={selected ? `selected:${attempt.id}` : attempt.id}
           attemptId={attempt.id}
           title={attempt.nodeId === null ? C.activity : node?.title}
-          pro={pro}
+          detailed
           expandActions={expandActions}
           actions={
             attempt.nodeId === null ? (
@@ -130,7 +128,7 @@ export function FrontendActivity({
       )}
       <Dialog open={detailAttempt !== undefined} onOpenChange={() => setDetailAttempt(undefined)} title={C.activity}>
         {detailAttempt !== undefined && (
-          <ConversationStream attemptId={detailAttempt} title={C.activity} pro={pro} size="page" initiallyExpanded />
+          <ConversationStream attemptId={detailAttempt} title={C.activity} detailed size="page" initiallyExpanded />
         )}
       </Dialog>
     </div>

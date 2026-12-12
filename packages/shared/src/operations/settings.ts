@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { settingsPatchSchema, settingsSchema } from '../constants/settings.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 export const getSettingsOp = defineOperationContract({
@@ -14,7 +13,6 @@ export const getSettingsOp = defineOperationContract({
   http: { method: 'GET', path: '/settings' },
   expose: { palette: false, assistant: true },
   credentialFields: [],
-  mode: UiMode.Simple,
 });
 
 export const updateSettingsOp = defineOperationContract({
@@ -47,5 +45,4 @@ export const updateSettingsOp = defineOperationContract({
     'network.proxy',
     'network.noProxy',
   ],
-  mode: UiMode.Simple,
 });

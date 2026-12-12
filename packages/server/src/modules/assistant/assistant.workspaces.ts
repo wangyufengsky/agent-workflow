@@ -16,6 +16,7 @@ import { listWorktrees, type RepoLocks, readStatus, resolveCommit, runGit } from
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createDevelopmentAgents } from './assistant.agents.ts';
+import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
 import { createDevelopmentRepo, type WorkspaceRecord } from './assistant.development.repo.ts';
 import { projectConfigSources } from './assistant.project-config.ts';
 import type { Conversation } from './assistant.repo.ts';
@@ -115,6 +116,13 @@ export function createDevelopment(
     const paths = new Map(projects.list().map((p) => [p.id, p.repoPath]));
     const trusts = new Map(repo.trusts().map((t) => [t.projectId, t.repoPath]));
     return {
+      delegations: new Map(
+        db
+          .select({ childId: jobs.childId, parentId: jobs.parentId })
+          .from(jobs)
+          .all()
+          .map((j) => [j.childId, j.parentId]),
+      ),
       workspaces: new Map(
         repo
           .all()

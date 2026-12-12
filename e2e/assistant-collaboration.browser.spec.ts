@@ -4,7 +4,7 @@ import { expect } from '@playwright/test';
 import { diagnosticServer } from '../packages/server/test/helpers/language-server.ts';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject } from './helpers.ts';
+import { createProject, openWorkspaceTab } from './helpers.ts';
 
 test('从委派卡查看结果、打开子对话并返回父对话汇总，语言诊断定位目标行列并在修复后清除', async ({ page, request }) => {
   const project = await createProject(request, null);
@@ -42,6 +42,7 @@ test('从委派卡查看结果、打开子对话并返回父对话汇总，语�
   await queue('aw-development-readonly', '已找到 source.ts 第 3 行。');
   await page.goto('/?conversation=' + id);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: /^协作/ }).click();
   await button('委派给 Agent').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('工作目标').fill('查找异常内容');
@@ -50,12 +51,12 @@ test('从委派卡查看结果、打开子对话并返回父对话汇总，语�
   await expect(dialog).toContainText('已找到 source.ts 第 3 行。');
   await button('查看子对话与工具记录').click();
   await expect(page.getByTestId('home-messages')).toContainText('已找到 source.ts 第 3 行。');
-  await button('返回父对话').click();
+  await page.getByRole('link', { name: '返回主会话' }).click();
   await queue('aw-development-build', '汇总完成，见第 3 行。');
   await button('委派 1').click();
   await button('汇总结果').click();
   await expect(page.getByTestId('home-messages')).toContainText('汇总完成，见第 3 行。');
-  await button('工具').click();
+  await openWorkspaceTab(page, '工具');
   const paths = page.getByLabel('工作区相对路径，每行一个');
   await paths.fill('source.ts');
   await button('检查诊断').click();
@@ -68,7 +69,7 @@ test('从委派卡查看结果、打开子对话并返回父对话汇总，语�
   await expect(preview).toHaveValue(/broken/);
   await expect(preview).toHaveJSProperty('selectionStart', 'first\nsecond\n   '.length);
   await writeFile(file, 'first\nsecond\n   fixed\n');
-  await button('工具').click();
+  await openWorkspaceTab(page, '工具');
   await button('检查诊断').click();
   await expect(page.getByText('服务已报告无诊断')).toBeVisible();
   await expect(page.getByText('fixture: expected a value')).toHaveCount(0);

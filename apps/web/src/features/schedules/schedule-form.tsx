@@ -1,4 +1,4 @@
-import { canRunInBatchOrSchedule, type ProjectDTO, type ScheduleDetailDTO, UiMode, WorkflowKind } from '@aw/shared';
+import { canRunInBatchOrSchedule, type ProjectDTO, type ScheduleDetailDTO } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { Button } from '../../components/button.tsx';
@@ -6,7 +6,6 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { SCHEDULES_COPY as C, SCHEDULE_DEFAULT_REQUIREMENT } from '../../copy/schedules.ts';
 import { gitBranchesQuery } from '../git/git.queries.ts';
-import { useSettings } from '../settings/settings.queries.ts';
 import { workflowsQuery } from '../tasks/tasks.queries.ts';
 import { DEFAULT_FREQUENCY, draftOf, FrequencyPicker, frequencyOf } from './frequency-picker.tsx';
 
@@ -53,8 +52,7 @@ function BranchField({
 }
 
 /**
- * New and changed schedules (22 §7): project (fixed once created), a fixed workflow, what to do and how often. Simple
- * mode lists the built-in fixed workflows, pro mode also custom ones and the base branch.
+ * New and changed schedules (22 §7): project (fixed once created), a fixed workflow, base branch, what to do and how often.
  */
 export function ScheduleForm({
   projects,
@@ -75,11 +73,8 @@ export function ScheduleForm({
   error: Error | null;
   onSubmit: (value: ScheduleFormValue) => void;
 }) {
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const workflows = useQuery(workflowsQuery);
-  const fixed = workflows.data?.filter(
-    (w) => canRunInBatchOrSchedule(w) && (pro || w.kind === WorkflowKind.Builtin || w.key === initial?.workflow.key),
-  );
+  const fixed = workflows.data?.filter((w) => canRunInBatchOrSchedule(w));
   const [projectId, setProjectId] = useState(
     initial?.project.id ?? (projects.some((p) => p.id === initialProjectId) ? initialProjectId : projects[0]?.id),
   );
@@ -172,7 +167,7 @@ export function ScheduleForm({
         <span className="label">{C.frequency}</span>
         <FrequencyPicker value={draft} onChange={setDraft} />
       </div>
-      {pro && projectId !== undefined && (
+      {projectId !== undefined && (
         <BranchField key={projectId} projectId={projectId} value={baseBranch} onChange={setBaseBranch} />
       )}
       <p className="hint">

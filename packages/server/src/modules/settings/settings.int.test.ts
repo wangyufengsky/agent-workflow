@@ -24,7 +24,6 @@ describe('设置 API', () => {
     expect(res.body).toMatchObject({
       'ui.theme': 'claude_code',
       'scheduler.maxConcurrentAttempts': 2,
-      'ui.mode': 'simple',
     });
     expect((await t.call(getSettingsOp, {})).body['ui.theme']).toBe('claude_code');
     expect(published).toEqual([
@@ -49,8 +48,8 @@ describe('设置 API', () => {
     ).toBeNull();
   });
 
-  it('未知设置键返回 400 VALIDATION_FAILED', async () => {
-    const res = await t.request({ method: 'PATCH', url: '/settings', payload: { 'ui.colour': 'red' } });
+  it.each(['ui.colour', 'ui.mode'])('未知设置键 %s 返回 400 VALIDATION_FAILED', async (key) => {
+    const res = await t.request({ method: 'PATCH', url: '/settings', payload: { [key]: 'red' } });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({
       error: { code: 'VALIDATION_FAILED', details: { issues: [{ code: 'unrecognized_keys' }] } },
@@ -62,10 +61,10 @@ describe('设置 API', () => {
     const res = await t.request({
       method: 'PATCH',
       url: '/settings',
-      payload: { 'ui.theme': 'pink', 'ui.mode': 'pro' },
+      payload: { 'ui.theme': 'pink', 'ui.introAnimation': false },
     });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: { details: { issues: [{ path: ['ui.theme'] }] } } });
-    expect((await t.call(getSettingsOp, {})).body['ui.mode']).toBe('simple');
+    expect((await t.call(getSettingsOp, {})).body['ui.introAnimation']).toBe(SETTING_DEFAULTS['ui.introAnimation']);
   });
 });

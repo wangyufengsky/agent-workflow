@@ -98,7 +98,7 @@ function ProjectCard({ project }: { project: ProjectDTO }) {
   );
 }
 
-/** Git workbench entry (27 §6.1, pro): a card per project with its repository's state. */
+/** Git workbench entry (27 §6.1): a card per project with its repository's state. */
 export function GitConsolePage() {
   const projects = useQuery(projectsQuery);
   return (

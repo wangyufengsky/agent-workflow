@@ -23,10 +23,10 @@ import {
   TASK_RUN_TIMEOUT_MS,
 } from './helpers.ts';
 
-test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' }));
+test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex }));
 
 test('诊断启动说明随输入变化，已保存的结构化报告可重开', async ({ page, request }, info) => {
-  await patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   const project = await createProject(request, null);
   const home = `/?projectId=${project.id}&workflow=${PERF_DIAGNOSE_WORKFLOW_KEY}`;
   const requirement = '检查 GC 暂停和尾延迟';
@@ -81,7 +81,7 @@ test('诊断启动说明随输入变化，已保存的结构化报告可重开',
 test('从诊断选择实验后创建性能优化，用同一参数复验普通反馈改动并交付', async ({ page, request }, info) => {
   test.slow(GIT_HEAVY_SPECS_SLOW, '多个 Git 工作区与复验阶段');
   await page.setViewportSize({ width: 1400, height: 1200 });
-  await patchSettings(request, { 'ui.theme': ThemeId.Codex, 'ui.mode': 'simple' });
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   const project = await createProject(request, null);
   writeFileSync(join(project.repoPath, 'fixture.txt'), 'baseline');
   writeFileSync(
@@ -181,7 +181,6 @@ process.exit(improved ? 0 : 1);
 });
 
 test('优化创建页可以选择真实保存但尚未执行的功能用例版本', async ({ page, request }) => {
-  await patchSettings(request, { 'ui.mode': 'pro' });
   const project = await createProject(request, null);
   await expect(
     await request.patch(`${API_BASE}/projects/${project.id}`, {

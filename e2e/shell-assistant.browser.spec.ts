@@ -29,9 +29,7 @@ test.afterEach(async ({ request }) => {
 // J11 and the panel smoke (A-06–A-08): the assistant's turns are played by FakeOpencode through the assistant MCP.
 // The file name sorts after onboarding.browser.spec.ts, which needs the shared backend without any project.
 
-test.beforeEach(({ request }) =>
-  patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple', 'assistant.alwaysAllow': [] }),
-);
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'assistant.alwaysAllow': [] }));
 
 test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ page, request }) => {
   const project = await createProject(request, null);
@@ -56,7 +54,7 @@ test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ 
   // Away from home: there ⌘J goes to the page's own input (D112).
   await page.goto('/settings');
   // The shell's shortcuts listen once the page has rendered.
-  await expect(page.getByRole('main').getByRole('heading', { name: '设置' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
   // The panel floats over the page instead of taking a column from it (D84).
   const pageWidth = (await page.locator('main').boundingBox())?.width;
   await page.keyboard.press('ControlOrMeta+j');
@@ -65,6 +63,9 @@ test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ 
   expect((await page.locator('main').boundingBox())?.width).toBe(pageWidth);
   // 唯一用户消息属于本例新建聊天，不依赖共享后端没有其他历史。
   await newConversation(panel);
+  await panel.getByRole('button', { name: '会话项目' }).click();
+  await panel.getByRole('menuitemradio', { name: project.name, exact: true }).click();
+  await expect(panel.getByRole('button', { name: '会话项目' })).toHaveAccessibleDescription(project.name);
   await expect(panel.getByTestId('assistant-user-message')).toHaveCount(0);
   await panel.getByLabel('发给助手的消息').fill('帮我修一下：助手开的任务：退款金额少算了运费');
   await panel.getByLabel('发给助手的消息').press('ControlOrMeta+Enter');
@@ -166,8 +167,8 @@ test('主页的建议在主页上提问；open_page 带用户离开时面板接�
   const panel = page.getByRole('complementary', { name: '应用助手' });
   await expect(panel.getByTestId('assistant-user-message')).toHaveText('哪些事需要我处理');
   await expect(panel).toContainText('已为你打开。');
-  // The call reads as what it does; its internal name stays in pro mode's details (15 §6).
-  await expect(panel.getByTestId('assistant-action')).toHaveText('打开页面');
+  // The call reads as what it does; its internal name stays in the expandable details (15 §6).
+  await expect(panel.getByTestId('assistant-action').locator('summary')).toHaveText('打开页面');
 
   await panel.getByLabel('发给助手的消息').fill('把检查命令设成 npm test');
   await panel.getByRole('button', { name: '发送' }).click();
@@ -176,9 +177,11 @@ test('主页的建议在主页上提问；open_page 带用户离开时面板接�
   await expect(card).toContainText('已执行');
   await expect(panel).toContainText('改好了。');
 
-  // The assistant's「总是允许」list is a pro-mode setting (38 C5).
-  await patchSettings(request, { 'ui.mode': 'pro' });
   await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page
+    .locator('summary')
+    .filter({ hasText: /^助手$/ })
+    .click();
   const allowed = page.getByRole('list', { name: '总是允许的操作' });
   await expect(allowed).toContainText('修改项目');
   // The panel floats over the page's right side (D84): what it covers is reached once it is closed.
@@ -213,7 +216,7 @@ test('没有 Git 的目录：确认卡片列出初始化要做的事与将纳入
   });
 
   await page.goto('/settings');
-  await expect(page.getByRole('main').getByRole('heading', { name: '设置' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: '应用助手' });
   // The draft stays visible while its first send waits for creation; another send must not fall through to another chat.
@@ -258,7 +261,7 @@ test('总是允许的调用直接执行并出现对象卡片；对象删除后�
   ]);
 
   await page.goto('/settings');
-  await expect(page.getByRole('main').getByRole('heading', { name: '设置' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: '应用助手' });
   // Its own conversation: the cards of an earlier test's stay out of it.
@@ -270,7 +273,10 @@ test('总是允许的调用直接执行并出现对象卡片；对象删除后�
   await expect(card.getByRole('button', { name: '打开' })).toBeEnabled();
   await expect(panel.getByTestId('assistant-action').filter({ hasText: '添加项目' })).toBeVisible();
   await expect(panel.getByTestId('assistant-action').filter({ hasText: '运行命令' })).toContainText('git status');
-  await expect(panel).not.toContainText('projects_create');
+  const toolName = panel.getByText(/projects_create/);
+  await expect(toolName).toBeHidden();
+  await panel.getByTestId('assistant-action').filter({ hasText: '添加项目' }).locator('summary').click();
+  await expect(toolName).toBeVisible();
 
   const projects: { items: { id: string; name: string }[] } = await (
     await request.get(`${API_BASE}/projects`, { headers: AUTH })
@@ -289,7 +295,7 @@ test('总是允许的调用直接执行并出现对象卡片；对象删除后�
   });
   try {
     await page.reload();
-    await expect(page.getByRole('main').getByRole('heading', { name: '设置' })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
     await page.keyboard.press('ControlOrMeta+j');
     await expect(panel.getByLabel('发给助手的消息')).toBeDisabled();
   } finally {
@@ -301,7 +307,7 @@ test('总是允许的调用直接执行并出现对象卡片；对象删除后�
   await expect(panel).toBeHidden();
 });
 
-test('J25 主页：让助手开始任务 → 主页上的确认卡片 → 导航卡片与工作概览 → 打开任务页，面板接着显示同一对话', async ({
+test('J25 主页：让助手开始任务 → 主页上的确认卡片 → 导航卡片与任务列表 → 打开任务页，面板接着显示同一对话', async ({
   page,
   request,
 }) => {
@@ -321,7 +327,7 @@ test('J25 主页：让助手开始任务 → 主页上的确认卡片 → 导航
   await queueTurn(request, project, { title: '定位根因' }, [{ type: 'hang' }]);
 
   await page.goto(`/?projectId=${project.id}`);
-  await expect(page.getByRole('heading', { name: 'Everything is a Workflow.' })).toBeVisible();
+  await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
   // On the home page ⌘J goes to the page's own input, which asks the assistant by default (D111, D112).
   await page.keyboard.press('ControlOrMeta+j');
   const input = page.getByRole('textbox', { name: '告诉助手，或开始任务' });
@@ -342,7 +348,12 @@ test('J25 主页：让助手开始任务 → 主页上的确认卡片 → 导航
   const taskCard = stream.getByTestId('entity-card');
   await expect(taskCard).toContainText(requirement);
   // The rail beside the conversation lists the task the assistant started.
-  await expect(page.getByRole('complementary', { name: '工作概览' })).toContainText(requirement);
+  await page
+    .getByRole('navigation', { name: 'Agent Workflow' })
+    .getByRole('button', { name: /^任务(?:\s*\d+)?$/ })
+    .click();
+  await expect(page.getByRole('complementary', { name: '任务', exact: true })).toContainText(requirement);
+  await page.keyboard.press('Escape');
 
   await taskCard.getByRole('button', { name: '打开' }).click();
   await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/);

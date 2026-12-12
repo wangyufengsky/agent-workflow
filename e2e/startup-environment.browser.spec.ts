@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, patchSettings } from './helpers.ts';
 
-test('专业设置管理普通与密钥启动变量，并提示完整重启', async ({ page, request }) => {
+test('设置管理普通与密钥启动变量，并提示完整重启', async ({ page, request }) => {
   const screenshots = process.env.AW_STARTUP_ENVIRONMENT_SCREENSHOTS;
   if (screenshots !== undefined) await page.setViewportSize({ width: 1280, height: 1020 });
   const endpoint = `${API_BASE}/settings/startup-environment`;
@@ -13,13 +13,16 @@ test('专业设置管理普通与密钥启动变量，并提示完整重启', as
   const read = async () => (await (await request.get(endpoint, { headers: AUTH })).json()).items;
 
   await createProject(request, null);
-  await patchSettings(request, { 'ui.mode': 'simple', 'ui.theme': 'codex' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   await store([]);
   try {
     await page.goto('/settings');
     const settings = page.getByRole('region', { name: '启动环境变量', exact: true });
     await expect(settings).toHaveCount(0);
-    await page.getByRole('switch', { name: '专业模式' }).click();
+    await page
+      .locator('summary')
+      .filter({ hasText: /^模型与执行设置$/ })
+      .click();
     const add = settings.getByRole('button', { name: '添加变量' });
     const save = settings.getByRole('button', { name: '保存环境变量' });
     await add.click();
@@ -49,6 +52,10 @@ test('专业设置管理普通与密钥启动变量，并提示完整重启', as
       ]),
     );
     await page.reload();
+    await page
+      .locator('summary')
+      .filter({ hasText: /^模型与执行设置$/ })
+      .click();
     await settings.getByRole('button', { name: '启动环境变量', exact: true }).click();
     await expect(settings.getByLabel('变量值', { exact: true }).last()).toHaveValue('');
     await expect(settings.getByPlaceholder('已保存的密钥不会显示')).toBeVisible();
@@ -101,22 +108,26 @@ test('专业设置管理普通与密钥启动变量，并提示完整重启', as
     await expect.poll(read).toEqual([]);
   } finally {
     await store([]);
-    await patchSettings(request, { 'ui.mode': 'simple', 'ui.theme': 'codex' });
+    await patchSettings(request, { 'ui.theme': 'codex' });
   }
 });
 
-test('专业设置独立保存多个模型请求头，重开后可以编辑、保留密钥和删除', async ({ page, request }) => {
+test('设置独立保存多个模型请求头，重开后可以编辑、保留密钥和删除', async ({ page, request }) => {
   const screenshots = process.env.AW_STARTUP_ENVIRONMENT_SCREENSHOTS;
   await page.setViewportSize({ width: 1440, height: 1050 });
   const headersUrl = `${API_BASE}/settings/opencode-headers`;
   const envUrl = `${API_BASE}/settings/startup-environment`;
   const set = (url: string, items: object[]) => request.put(url, { headers: AUTH, data: { items } });
   await createProject(request, null);
-  await patchSettings(request, { 'ui.mode': 'pro', 'ui.theme': 'codex' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
   await expect(await set(envUrl, [{ name: 'JAVA_HOME', secret: false, value: '/opt/jdk-17' }])).toBeOK();
   await expect(await set(headersUrl, [])).toBeOK();
   try {
     await page.goto('/settings');
+    await page
+      .locator('summary')
+      .filter({ hasText: /^模型与执行设置$/ })
+      .click();
     const headers = page.getByRole('region', { name: 'OpenCode 模型请求头' });
     const env = page.getByRole('region', { name: '启动环境变量', exact: true });
     const toggleEnv = env.getByRole('button', { name: '启动环境变量', exact: true });
@@ -150,6 +161,10 @@ test('专业设置独立保存多个模型请求头，重开后可以编辑、�
     await save.click();
     await expect(headers.getByRole('status')).toContainText('下次启动 OpenCode 时生效');
     await page.reload();
+    await page
+      .locator('summary')
+      .filter({ hasText: /^模型与执行设置$/ })
+      .click();
     await toggleHeaders.click();
     await expect(first.getByLabel('请求头值')).toHaveValue('agent-workflow');
     await expect(second.getByLabel('请求头值')).toHaveValue('');
@@ -184,6 +199,6 @@ test('专业设置独立保存多个模型请求头，重开后可以编辑、�
   } finally {
     await set(headersUrl, []);
     await set(envUrl, []);
-    await patchSettings(request, { 'ui.mode': 'simple', 'ui.theme': 'codex' });
+    await patchSettings(request, { 'ui.theme': 'codex' });
   }
 });

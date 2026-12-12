@@ -48,7 +48,7 @@ test('一张历史确认卡片报错，可切换会话并在原处重试', async
   await input.press('ControlOrMeta+Enter');
   await expect(page.getByTestId('home-messages')).toContainText('另一个对话正常。');
   const healthy = new URL(page.url()).searchParams.get('conversation');
-  await page.getByRole('link', { name: '新对话', exact: true }).click();
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
 
   await queueAssistantTurn(request, [
     appTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
@@ -143,15 +143,23 @@ test('长对话直接打开最新回复，补读历史和收到新消息都保�
   await send(19);
   await expect(stream.getByText('已回答第 19 题。', { exact: true })).toBeAttached();
   await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThan(2);
+  // 离开时读到的消息已在第二页。后台继续收到回复后，返回应自动补页并恢复到原处。
+  await page.getByRole('link', { name: '设置', exact: true }).click();
+  await expect(page).toHaveURL(/settings/);
+  await send(20);
+  await page.getByRole('button', { name: '返回对话' }).click();
+  await expect(original).toBeInViewport();
+  await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThan(2);
+  await expect(stream.getByText('已回答第 20 题。', { exact: true })).not.toBeInViewport();
   await older.click();
   await expect(stream.getByText('最初的问题', { exact: true })).toBeAttached();
   await expect(older).toHaveCount(0);
   await stream.getByRole('button', { name: /回到最新/ }).click();
-  await expect(stream.getByText('已回答第 19 题。', { exact: true })).toBeInViewport();
+  await expect(stream.getByText('已回答第 20 题。', { exact: true })).toBeInViewport();
 
   await page.getByRole('link', { name: '设置', exact: true }).click();
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: '应用助手' });
-  await expect(panel.getByText('已回答第 19 题。', { exact: true })).toBeInViewport();
+  await expect(panel.getByText('已回答第 20 题。', { exact: true })).toBeInViewport();
   await expect(panel.getByTestId('assistant-messages').getByText('最初的问题', { exact: true })).toHaveCount(0);
 });

@@ -4,13 +4,6 @@ export const CompanionAppearance = { Orb: 'orb', Whale: 'whale' } as const;
 export type CompanionAppearance = (typeof CompanionAppearance)[keyof typeof CompanionAppearance];
 export const companionAppearanceSchema = z.enum(CompanionAppearance);
 
-export const UiMode = {
-  Simple: 'simple',
-  Pro: 'pro',
-} as const;
-export type UiMode = (typeof UiMode)[keyof typeof UiMode];
-export const uiModeSchema = z.enum(UiMode);
-
 export const ThemeId = {
   Default: 'default',
   ClaudeCode: 'claude_code',

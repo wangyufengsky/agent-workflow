@@ -30,12 +30,11 @@ import {
 } from '../contracts/api/tasks.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk, permissionModeSchema } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
 const byNode = z.object({ id: z.string(), nodeId: z.string() });
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 
 export const listTasksOp = defineOperationContract({
   ...common,
@@ -44,7 +43,11 @@ export const listTasksOp = defineOperationContract({
   description:
     'Tasks, most recently updated first, optionally filtered by project, status or display group, a page at a time',
   input: listTasksQuerySchema,
-  output: z.object({ items: z.array(taskSummarySchema), nextCursor: z.string().nullable() }),
+  output: z.object({
+    items: z.array(taskSummarySchema),
+    nextCursor: z.string().nullable(),
+    activeCount: z.number().optional(),
+  }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/tasks' },
 });
@@ -250,7 +253,6 @@ export const pauseTaskOp = defineOperationContract({
   output: taskDetailSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/tasks/:id/pause' },
-  mode: UiMode.Pro,
 });
 
 export const resumeTaskOp = defineOperationContract({
@@ -263,7 +265,6 @@ export const resumeTaskOp = defineOperationContract({
   output: taskDetailSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/tasks/:id/resume' },
-  mode: UiMode.Pro,
 });
 
 export const listPlansOp = defineOperationContract({
@@ -312,7 +313,6 @@ export const saveDraftPlanOp = defineOperationContract({
   output: planSchema,
   risk: OperationRisk.Write,
   http: { method: 'PUT', path: '/tasks/:id/plan/draft' },
-  mode: UiMode.Pro,
 });
 
 export const replanOp = defineOperationContract({
@@ -374,7 +374,6 @@ export const retryNodeOp = defineOperationContract({
   output: nodeDetailSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/tasks/:id/nodes/:nodeId/retry' },
-  mode: UiMode.Pro,
 });
 
 export const skipNodeOp = defineOperationContract({
@@ -387,7 +386,6 @@ export const skipNodeOp = defineOperationContract({
   output: nodeDetailSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/tasks/:id/nodes/:nodeId/skip' },
-  mode: UiMode.Pro,
 });
 
 export const taskCheckEvidenceOp = defineOperationContract({

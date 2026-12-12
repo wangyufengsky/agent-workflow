@@ -1,10 +1,4 @@
-import {
-  KNOWLEDGE_TASK_EXCERPT_MAX_CHARS,
-  type KnowledgeTurnDTO,
-  snapshotKnowledgeTaskMaterialOp,
-  UiMode,
-  WorkflowKind,
-} from '@aw/shared';
+import { KNOWLEDGE_TASK_EXCERPT_MAX_CHARS, type KnowledgeTurnDTO, snapshotKnowledgeTaskMaterialOp } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useId, useRef, useState } from 'react';
@@ -18,7 +12,6 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { KNOWLEDGE_COPY as C } from '../../copy/knowledge.ts';
 import { HOME_TASK_COPY } from '../../copy/tasks.ts';
 import { DEFAULT_START_WORKFLOW } from '../home/workflow-icon.ts';
-import { useSettings } from '../settings/settings.queries.ts';
 import { workflowsQuery } from '../tasks/tasks.queries.ts';
 import { citationLabel } from './answer.tsx';
 import styles from './knowledge.module.css';
@@ -48,9 +41,8 @@ function TaskMaterialDialog({
   const [citations, setCitations] = useState(() => turn.citations.map((_, i) => i + 1));
   const [requirement, setRequirement] = useState(turn.question);
   const [workflow, setWorkflow] = useState(DEFAULT_START_WORKFLOW);
-  const pro = useSettings()['ui.mode'] === UiMode.Pro;
   const workflows = useQuery(workflowsQuery);
-  const available = workflows.data?.filter((flow) => pro || flow.kind === WorkflowKind.Builtin) ?? [];
+  const available = workflows.data ?? [];
   const preview = answer.slice(selection.from, selection.to);
   const valid = preview.trim() !== '' && selection.to - selection.from <= KNOWLEDGE_TASK_EXCERPT_MAX_CHARS;
   const create = useMutation({

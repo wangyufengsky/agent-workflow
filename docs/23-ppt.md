@@ -39,11 +39,11 @@
 | --- | --- |
 | `/ppt` | PPT 列表（全部作品） |
 | `/ppt/new` | 新建（`?projectId=&taskId=&knowledgeConversationId=` 预选项目与资料） |
-| `/ppt/:deckId` | 工作台：大纲 / 制作 / 预览（`?slide=<id>` 选中页面，`?details=true` 简单模式下的专业视图） |
+| `/ppt/:deckId` | 工作台：大纲 / 制作 / 预览（`?slide=<id>` 选中页面，`?details=true` 展开详细信息） |
 | `/ppt/:deckId/play` | 放映（全屏） |
 | `/ppt/:deckId/print` | 打印视图：每页一张，供导出 PDF（§6.1），不在外壳内、不进导航 |
 
-「PPT」进入简单与专业两种模式的侧栏（图标 `slides`，位于「知识问答」之后）。⌘K 的页面跳转包含列表与新建。
+从侧栏「更多 → PPT」或命令面板进入列表，在列表页新建。
 
 ### 2.2 PPT 列表 `/ppt`
 
@@ -84,7 +84,7 @@
 
 ### 2.4 工作台 `/ppt/:deckId`
 
-页头：标题（点击可改名）、项目 · 页数、步骤条「大纲 → 制作 → 完成」；下面一行：「风格」下拉、「显示详细信息」（简单模式）、「放映」「导出 PowerPoint」「导出 PDF」（只在桌面应用中，§6）与「删除」（确认对话框；AI 工作中不可用）。页头下方是这次 AI 工作的模型选择（默认沿用上一次工作的模型）。
+页头：标题（点击可改名）、项目 · 页数、步骤条「大纲 → 制作 → 完成」；下面一行：「风格」下拉、「显示详细信息」、「放映」「导出 PowerPoint」「导出 PDF」（只在桌面应用中，§6）与「删除」（确认对话框；AI 工作中不可用）。页头下方是这次 AI 工作的模型选择（默认沿用上一次工作的模型）。
 
 **① 大纲阶段**（正在写大纲 / 大纲待确认）
 
@@ -138,7 +138,7 @@
 - **制作中**（整份制作或「全部页面」的修改）：页头显示「正在制作第 3 / 8 页」与「停止」，已完成的页立即出现在预览里可以看；制作期间这份 PPT 只读（修改与 AI 请求不可用，悬停说明原因），完成或停止后恢复。
 - **没做完**（停止、失败、应用重启中断）：页头显示原因与「继续制作剩下的 N 页」，已做好的页保留。
 - **等待你允许**：AI 要运行只读白名单以外的命令时，权限请求进入「需要你处理」（与知识问答相同，条目标「PPT」）；工作台显示「等待你允许一条命令」与「去处理」。
-- **专业视图**（专业模式或「显示详细信息」）：多一个「AI 记录」折叠区，按时间列出每次 AI 工作（出大纲 / 制作 / 修改）的模型、用量（tokens）、用时与会话流（复用 `TranscriptView`）。
+- **详细信息**（「显示详细信息」）：多一个「AI 记录」折叠区，按时间列出每次 AI 工作（出大纲 / 制作 / 修改）的模型、用量（tokens）、用时与会话流（复用 `TranscriptView`）。
 
 **放映 `/ppt/:deckId/play`**：全屏（Fullscreen API）、黑底居中、`←` `→` / 空格 / 点击翻页、`Esc` 退出回到工作台的同一页；不显示讲稿（D95 不做演讲者视图）。
 
@@ -355,7 +355,7 @@ AI 提交、应用保存与渲染的都是 `SlideContent`（`shared/contracts/de
 
 ## 8. API（操作清单）
 
-契约在 `shared/operations/decks.ts`、DTO 在 `shared/contracts/api/decks.ts`；全部 `mode: simple`、`expose.assistant: true`（D96）；命令面板只放「新建 PPT」（打开新建页）。
+契约在 `shared/operations/decks.ts`、DTO 在 `shared/contracts/api/decks.ts`；全部 `expose.assistant: true`（D96）；命令面板只放「新建 PPT」（打开新建页）。
 
 | 操作 | HTTP | 风险 | 说明 |
 | --- | --- | --- | --- |
@@ -389,7 +389,7 @@ type DeckDTO = {
   slides: SlideDTO[];                       // 按 seq
   activeRun: DeckRunDTO | null;             // 进行中的工作：类型、目标页、尝试（进展、等待输入）
   lastRun: DeckRunDTO | null;               // 最近一次已结束的工作（失败原因从这里取）
-  runs: DeckRunDTO[];                       // 专业视图的「AI 记录」
+  runs: DeckRunDTO[];                       // 详细信息中的「AI 记录」
   createdAt: number; updatedAt: number;
 };
 type SlideDTO = { id: string; seq: number; layout: SlideLayout; title: string; points: string[];

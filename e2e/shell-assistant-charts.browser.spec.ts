@@ -29,9 +29,9 @@ const FLOW = {
   ],
 };
 
-test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' }));
+test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
-test('助手画饼图与流程图：读数与读屏数据，刷新后仍在；简单模式只显示失败的画图动作', async ({ page, request }) => {
+test('助手画饼图与流程图：读数与读屏数据，刷新后仍在；默认只显示失败的画图动作', async ({ page, request }) => {
   const project = await createProject(request, null);
   await queueAssistantTurn(request, [
     // A pie with two series is refused; the model corrects it.
@@ -64,16 +64,17 @@ test('助手画饼图与流程图：读数与读屏数据，刷新后仍在；�
 
   // The chart stands for its call; only the refused one keeps its row.
   const actions = stream.getByTestId('assistant-action');
-  await expect(actions.filter({ hasText: '画图' })).toHaveCount(1);
-  await expect(actions.filter({ hasText: '画流程图' })).toHaveCount(0);
+  await expect(actions.filter({ hasText: '画图', visible: true })).toHaveCount(1);
+  await expect(actions.filter({ hasText: '画流程图', visible: true })).toHaveCount(0);
 
   await page.reload();
   await expect(stream.getByTestId('assistant-chart')).toHaveCount(2);
   await expect(stream.getByRole('figure', { name: '本周任务状态' })).toBeVisible();
 
-  await patchSettings(request, { 'ui.mode': 'pro' });
-  await page.reload();
-  await expect(actions.filter({ hasText: '画图' })).toHaveCount(2);
-  await expect(actions.filter({ hasText: '画流程图' })).toHaveCount(1);
+  const drawings = stream.locator('summary').filter({ hasText: '绘图过程' });
+  await expect(drawings).toHaveCount(2);
+  for (const draw of await drawings.all()) await draw.click();
+  await expect(actions.filter({ hasText: '画图', visible: true })).toHaveCount(2);
+  await expect(actions.filter({ hasText: '画流程图', visible: true })).toHaveCount(1);
   await expect(stream.getByTestId('assistant-chart')).toHaveCount(2);
 });

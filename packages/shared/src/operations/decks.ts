@@ -16,12 +16,11 @@ import {
 } from '../contracts/api/decks.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
-// PPT is a simple-mode feature the assistant can use too (D96); creating and changing one needs its confirmation.
-const common = { expose: { palette: false, assistant: true }, credentialFields: [], mode: UiMode.Simple } as const;
+// PPT is a feature the assistant can use too (D96); creating and changing one needs its confirmation.
+const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 const deckRef = { id: InputRef.Deck } as const;
 const produces = { kind: EntityKind.Deck, ref: (d: z.output<typeof deckSchema>) => ({ id: d.id, title: d.title }) };
 

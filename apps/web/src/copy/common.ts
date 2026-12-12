@@ -36,8 +36,5 @@ export const COMMON_COPY = {
   confirm: '确定',
   errorDetails: '技术详情',
   backendUnreachable: '无法连接后台服务。',
-  proOnlyTitle: '此页面属于专业模式',
-  proOnlyBody: '开启专业模式后可以使用流程编排、Git 工作台、角色与数据库等功能。',
-  enablePro: '开启专业模式',
   themeSwitch: '切换主题',
 } as const;

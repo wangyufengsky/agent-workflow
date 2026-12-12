@@ -133,7 +133,7 @@ M4-08 的 Git 管理台只做了只读浏览（分支、提交、文件、worktr
 | 任意区间 | 比较视图「审查这段差异」 | `merge-base(from, to)` → `to` |
 | 按日期的区间（D127） | 比较视图「或从日期」+「到」，再「审查这段差异」 | 起点为「到」在那天 0 点（本地时间）之前的最后一个提交：只沿它自己的第一父提交历史找（`git/log?before`），之后才合并进来的旧提交不算；找到后与任意区间相同（`from` 为起点 SHA）。界面在 diff 上方写明起点（短 SHA、标题、时间）；那天之前没有提交时说明，不比较 |
 
-发起时可选填「关注点」（一句话，如「并发安全」），不选维度与职业：审查用内置 `reviewer` 角色的模型（专业模式在角色页可改），问题自己带类别。
+发起时可选填「关注点」（一句话，如「并发安全」），不选维度与职业：审查用内置 `reviewer` 角色的模型（在角色页可改），问题自己带类别。
 
 ### 4.3 审查会话
 
@@ -195,7 +195,7 @@ M4-08 的 Git 管理台只做了只读浏览（分支、提交、文件、worktr
 
 ## 6. 界面（D110）
 
-只在专业模式（侧栏「Git」，与现在一致）。简单模式不变：简单模式的用户经任务结果卡合并，不需要直接操作 Git。
+从侧栏「更多 → Git」、项目菜单或命令面板进入工作台。也可通过任务结果卡直接合并。
 
 ### 6.1 仓库概览 `/git`
 
@@ -254,7 +254,7 @@ M4-08 的 Git 管理台只做了只读浏览（分支、提交、文件、worktr
 | `gitReviews.list` / `get` | `GET /projects/:id/git/reviews?to`、`GET /git/reviews/:reviewId` | read | 是 |
 | `gitReviews.stop` | `POST /git/reviews/:reviewId/stop` | write | 是 |
 
-全部 `mode = pro`（D65 ①：简单模式下助手看不到这些工具）。助手调用 write 出现确认卡片（可「总是允许」），critical 每次确认（D27）。
+助手按角色、工作区和授权范围使用 Git 工具。write 沿用现有授权和确认规则，critical 每次确认（D27）。
 
 ### 7.2 数据（10 增补）
 
@@ -264,7 +264,7 @@ M4-08 的 Git 管理台只做了只读浏览（分支、提交、文件、worktr
 
 ### 7.3 AI 草拟提交信息
 
-`AttemptKind.CommitMessage`，不属于任务、不计并发；只读会话（同审查的权限），首条消息含 `git diff --cached --stat` 与截断到 `COMMIT_DRAFT_DIFF_MAX_BYTES`（60 KB）的 diff（合并时为 `merge-base..来源` 的 diff 与提交标题列表），要求按仓库最近提交的风格写；MCP 工具 `submit_commit_message({ subject, body? })`。操作等待尝试结束后直接返回草稿（通常 10–20 秒，按钮显示进行中，可取消 = 中止尝试；超过专业设置 `git.commitDraftTimeoutSeconds`，默认 120 秒，即中止，D184）；失败返回 `COMMIT_DRAFT_FAILED`（原因）。草稿只填进输入框，用户改完再点提交。
+`AttemptKind.CommitMessage`，不属于任务、不计并发；只读会话（同审查的权限），首条消息含 `git diff --cached --stat` 与截断到 `COMMIT_DRAFT_DIFF_MAX_BYTES`（60 KB）的 diff（合并时为 `merge-base..来源` 的 diff 与提交标题列表），要求按仓库最近提交的风格写；MCP 工具 `submit_commit_message({ subject, body? })`。操作等待尝试结束后直接返回草稿（通常 10–20 秒，按钮显示进行中，可取消 = 中止尝试；超过「模型与执行设置」中的 `git.commitDraftTimeoutSeconds`，默认 120 秒，即中止，D184）；失败返回 `COMMIT_DRAFT_FAILED`（原因）。草稿只填进输入框，用户改完再点提交。
 
 ### 7.4 枚举与错误码（08 增补）
 

@@ -43,8 +43,7 @@ test('网站登录：HTTP 认证在应用的对话框里完成，之后网站会
   await request.post(`${api}/projects`, { headers, data: { repoPath: createRepo() } });
   await request.patch(`${api}/settings`, {
     headers,
-    // Website logins are a pro-mode setting (38 C5).
-    data: { 'browser.sites': [{ pattern: '127.0.0.1', access: 'read' }], 'ui.mode': 'pro' },
+    data: { 'browser.sites': [{ pattern: '127.0.0.1', access: 'read' }] },
   });
   const read = () => request.post(`${api}/browser/read-url`, { headers, data: { url: wikiUrl } });
   const before = await read();
@@ -53,6 +52,10 @@ test('网站登录：HTTP 认证在应用的对话框里完成，之后网站会
 
   const page = await app.firstWindow();
   await page.goto(`${base}/settings`);
+  await page
+    .locator('summary')
+    .filter({ hasText: /^网站$/ })
+    .click();
   await page.getByLabel('网站地址').fill(wikiUrl);
   await page.getByRole('button', { name: '打开并登录' }).click();
   const dialog = page.getByRole('dialog', { name: '登录 127.0.0.1' });

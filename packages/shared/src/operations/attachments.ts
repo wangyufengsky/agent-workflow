@@ -1,12 +1,11 @@
 import { z } from 'zod';
 import { attachmentSchema, sheetPreviewSchema, snapshotProjectFileSchema } from '../contracts/api/attachments.ts';
 import { OperationRisk } from '../enums/system.ts';
-import { UiMode } from '../enums/ui.ts';
 import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
 // The attachment bar's own calls (30 §2); uploads and contents are binary routes outside the registry (11 §14.1).
-const common = { expose: { palette: false, assistant: false }, credentialFields: [], mode: UiMode.Simple } as const;
+const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 
 export const getAttachmentOp = defineOperationContract({
   ...common,

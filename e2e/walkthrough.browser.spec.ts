@@ -18,7 +18,6 @@ import {
   THEME_IDS,
   type ThemeId,
   taskMachine,
-  UiMode,
 } from '@aw/shared';
 import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
@@ -42,7 +41,7 @@ import {
 } from './helpers.ts';
 import { fullHeight, inspectPage, type PageReport, WALKTHROUGH_DIR } from './walkthrough.ts';
 
-// J9 (07 §5) and the M6-01 walkthrough: every page in both modes and all four themes opens without errors, has no
+// J9 (07 §5) and the M6-01 walkthrough: every page in all five themes opens without errors, has no
 // contrast or horizontal-overflow problems at 1280 wide, and is screenshotted for manual review (no pixel assertions).
 
 const WIDTH = 1280;
@@ -351,7 +350,6 @@ async function seed(request: APIRequestContext, cleanup: AsyncDisposableStack): 
       'scheduler.maxConcurrentAttempts': settings['scheduler.maxConcurrentAttempts'],
       'assistant.alwaysAllow': settings['assistant.alwaysAllow'],
       'ui.theme': settings['ui.theme'],
-      'ui.mode': settings['ui.mode'],
     }),
   );
   // 这次走查创建的项目每个最多几个任务，批次和定时运行创建的子任务也归该项目。
@@ -788,7 +786,6 @@ createServer((req, res) => {
 
 type Shot = {
   name: string;
-  mode: UiMode;
   url: (s: Seed) => string;
   /** Visible once the page has its content. */
   ready: (page: Page) => Locator;
@@ -836,30 +833,26 @@ const testId = (id: string) => (page: Page) => page.getByTestId(id).first();
 const SHOTS: Shot[] = [
   {
     name: 'onboarding',
-    mode: UiMode.Simple,
     url: () => '/onboarding',
     // The first-run page itself, not the environment page it leads to once a project exists.
     ready: (page) => page.getByLabel('仓库目录'),
     firstRun: true,
   },
-  { name: 'environment', mode: UiMode.Simple, url: () => '/environment', ready: testId('check-Git') },
+  { name: 'environment', url: () => '/environment', ready: testId('check-Git') },
   {
     name: 'home',
-    mode: UiMode.Simple,
     url: (s) => `/?projectId=${s.project.id}`,
-    ready: heading('Everything is a Workflow.'),
+    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
   },
   {
     // 「开始任务」mode of the one input (D111).
     name: 'home-task',
-    mode: UiMode.Simple,
     url: (s) => `/?projectId=${s.project.id}&workflow=bugfix&requirement=${encodeURIComponent('订单时间显示错了')}`,
     ready: (page) => page.getByText('开始任务 · 修 Bug'),
   },
   {
     // The attachment bar holding as many files as one input takes, one with a long name (30 §2).
     name: 'home-attachments',
-    mode: UiMode.Simple,
     url: (s) => `/?projectId=${s.project.id}&workflow=bugfix&requirement=${encodeURIComponent('订单时间显示错了')}`,
     ready: (page) => page.getByText('开始任务 · 修 Bug'),
     open: async (page) => {
@@ -877,9 +870,8 @@ const SHOTS: Shot[] = [
   {
     // An Excel attachment's preview (39 §8.1): sheet tabs, the grid under column letters, a hidden row.
     name: 'home-attachment-excel',
-    mode: UiMode.Simple,
     url: () => '/',
-    ready: heading('Everything is a Workflow.'),
+    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
     open: async (page) => {
       await page.locator('input[type="file"]').setInputFiles({
         name: '九月销售明细.xlsx',
@@ -897,7 +889,6 @@ const SHOTS: Shot[] = [
   {
     // 「验收要求」open when starting a task (31 §2.1): an AI item with a long expectation and a command item.
     name: 'home-requirements',
-    mode: UiMode.Simple,
     url: (s) => `/?projectId=${s.project.id}&workflow=bugfix&requirement=${encodeURIComponent('订单时间显示错了')}`,
     ready: (page) => page.getByText('开始任务 · 修 Bug'),
     open: async (page) => {
@@ -915,7 +906,6 @@ const SHOTS: Shot[] = [
   {
     // A conversation on the home page, the work rail beside it (28 §2.1).
     name: 'home-conversation',
-    mode: UiMode.Simple,
     url: (s) => `/?projectId=${s.project.id}&conversation=${s.assistantConversation}`,
     ready: testId('confirmation-card'),
     open: async (page) => {
@@ -929,9 +919,8 @@ const SHOTS: Shot[] = [
   {
     // 「直接开始」unfolded inside the home input (36 §5).
     name: 'home-flows',
-    mode: UiMode.Simple,
     url: (s) => `/?projectId=${s.project.id}`,
-    ready: heading('Everything is a Workflow.'),
+    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
     open: async (page) => {
       await page.getByRole('button', { name: '直接开始', exact: true }).click();
       return page.getByRole('group', { name: '选择流程开始任务' });
@@ -940,7 +929,6 @@ const SHOTS: Shot[] = [
   {
     // The assistant's usage, behind its button in the input's foot (36 §3).
     name: 'assistant-usage',
-    mode: UiMode.Simple,
     url: (s) => `/?projectId=${s.project.id}&conversation=${s.assistantConversation}`,
     ready: testId('confirmation-card'),
     open: async (page) => {
@@ -950,24 +938,21 @@ const SHOTS: Shot[] = [
   },
   {
     name: 'palette',
-    mode: UiMode.Simple,
     url: (s) => `/?projectId=${s.project.id}`,
-    ready: heading('Everything is a Workflow.'),
+    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
     open: async (page) => {
       await page.keyboard.press('ControlOrMeta+k');
       return page.getByRole('dialog', { name: '命令面板' });
     },
   },
-  { name: 'tasks', mode: UiMode.Simple, url: () => '/tasks', ready: (page) => page.getByRole('table') },
+  { name: 'tasks', url: () => '/tasks', ready: (page) => page.getByRole('table') },
   {
     name: 'task-running',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.running.id}`,
     ready: testId('task-code-changes'),
   },
   {
     name: 'task-running-drawer',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.running.id}?node=${node(s.running, 'locate')}&open=true`,
     ready: testId('progress-canvas'),
     open: async (page) => page.getByRole('dialog'),
@@ -975,7 +960,6 @@ const SHOTS: Shot[] = [
   {
     // Scrolled up while the stream follows: 「回到最新」(25 §4.1).
     name: 'task-running-drawer-latest',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.running.id}?node=${node(s.running, 'locate')}&open=true`,
     ready: testId('stream-scroll'),
     open: async (page) => {
@@ -985,31 +969,27 @@ const SHOTS: Shot[] = [
   },
   {
     name: 'task-question',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.question.id}?view=progress`,
     ready: testId('progress-canvas'),
   },
   {
     name: 'inbox-drawer',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.question.id}?view=progress`,
     ready: testId('progress-canvas'),
     open: async (page) => {
-      await page.getByRole('button', { name: /需要你处理（\d+）/ }).click();
-      return page.getByRole('dialog', { name: '需要你处理' });
+      await page.getByRole('button', { name: /^待处理\s*[1-9]/ }).click();
+      return page.getByRole('dialog', { name: '待处理' });
     },
   },
   {
     name: 'task-plan-review',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.planReview.id}`,
     ready: (page) => page.getByRole('button', { name: '确认并开始' }),
   },
-  { name: 'task-failed', mode: UiMode.Simple, url: (s) => `/tasks/${s.failed.id}`, ready: testId('failure-panel') },
-  { name: 'task-review', mode: UiMode.Simple, url: (s) => `/tasks/${s.review.id}`, ready: testId('result-card') },
+  { name: 'task-failed', url: (s) => `/tasks/${s.failed.id}`, ready: testId('failure-panel') },
+  { name: 'task-review', url: (s) => `/tasks/${s.review.id}`, ready: testId('result-card') },
   {
     name: 'task-review-changes',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.review.id}`,
     ready: testId('result-card'),
     open: async (page) => {
@@ -1022,7 +1002,6 @@ const SHOTS: Shot[] = [
   {
     // A step's summary in the side panel, rendered from Markdown (14 §2.2).
     name: 'task-review-step',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.review.id}?node=${node(s.review, 'locate')}`,
     ready: testId('result-card'),
     open: async (page) => {
@@ -1032,7 +1011,6 @@ const SHOTS: Shot[] = [
   {
     // The step drawer's changes: the tree above the diff, which keeps the drawer's width (14 §2.3).
     name: 'node-drawer-changes',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.review.id}?node=${node(s.review, 'fix')}&open=true`,
     ready: testId('result-card'),
     open: async (page) => {
@@ -1044,7 +1022,6 @@ const SHOTS: Shot[] = [
   {
     // The large view (D114).
     name: 'node-changes-large',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.review.id}?node=${node(s.review, 'fix')}&open=true`,
     ready: testId('result-card'),
     open: async (page) => {
@@ -1057,20 +1034,17 @@ const SHOTS: Shot[] = [
   },
   {
     name: 'task-completed',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.completed.id}`,
     ready: testId('delivery-outcome'),
   },
   {
     name: 'node-page',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.review.id}/nodes/${node(s.review, 'fix')}`,
     ready: testId('node-page'),
   },
   {
     // An ended step's process folds to one line (25 §4.5).
     name: 'node-page-process',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.review.id}/nodes/${node(s.review, 'fix')}`,
     ready: testId('node-page'),
     open: async (page) => {
@@ -1083,7 +1057,6 @@ const SHOTS: Shot[] = [
   {
     // Opened: the calls in a row fold into a group, the thinking is folded (25 §4.2, §4.3).
     name: 'node-page-process-open',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.review.id}/nodes/${node(s.review, 'fix')}`,
     ready: testId('node-page'),
     open: async (page) => {
@@ -1092,10 +1065,9 @@ const SHOTS: Shot[] = [
       return page.getByTestId('stream-group');
     },
   },
-  { name: 'inbox', mode: UiMode.Simple, url: () => '/inbox', ready: testId('inbox-question') },
+  { name: 'inbox', url: () => '/inbox', ready: testId('inbox-question') },
   {
     name: 'assistant-panel',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.running.id}?view=progress`,
     ready: testId('progress-canvas'),
     open: async (page, s) => {
@@ -1108,7 +1080,6 @@ const SHOTS: Shot[] = [
   {
     // The charts in the panel's narrow column (35 §5.6).
     name: 'assistant-charts',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.running.id}?view=progress`,
     ready: testId('progress-canvas'),
     open: async (page, s) => {
@@ -1120,13 +1091,11 @@ const SHOTS: Shot[] = [
   {
     // The same charts in the home page's wider conversation.
     name: 'home-charts',
-    mode: UiMode.Simple,
     url: (s) => `/?projectId=${s.project.id}&conversation=${s.assistantCharts}`,
     ready: (page) => page.getByRole('figure', { name: '修 Bug 流程' }),
   },
   {
     name: 'assistant-busy',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.running.id}?view=progress`,
     ready: testId('progress-canvas'),
     open: async (page, s) => {
@@ -1137,7 +1106,6 @@ const SHOTS: Shot[] = [
   },
   {
     name: 'assistant-welcome',
-    mode: UiMode.Simple,
     // On the home page ⌘J goes to the page's own input (D112); the panel is opened elsewhere.
     url: () => '/tasks',
     ready: (page) => page.getByRole('table'),
@@ -1150,63 +1118,54 @@ const SHOTS: Shot[] = [
   },
   {
     name: 'knowledge',
-    mode: UiMode.Simple,
     url: (s) => `/knowledge?projectId=${s.project.id}`,
     ready: (page) => page.getByRole('heading', { name: '关于这个项目，你想了解什么？' }),
   },
   {
     name: 'knowledge-answer-source',
-    mode: UiMode.Simple,
     url: (s) => `/knowledge/${s.knowledge.id}?turn=${s.knowledge.turnId}&cite=2`,
     ready: testId('citation-lines'),
   },
   {
     name: 'knowledge-draft',
-    mode: UiMode.Simple,
     url: (s) => `/knowledge/${s.knowledgeDraft}`,
     ready: testId('answer-draft'),
   },
   {
     name: 'knowledge-history',
-    mode: UiMode.Simple,
     url: () => '/knowledge/history',
     ready: testId('knowledge-history-row'),
   },
-  { name: 'insights', mode: UiMode.Simple, url: () => '/insights', ready: testId('insights-simple') },
-  { name: 'team', mode: UiMode.Simple, url: (s) => `/team/${s.project.id}`, ready: testId('team-members') },
+  { name: 'insights', url: () => '/insights', ready: testId('insights-simple') },
+  { name: 'team', url: (s) => `/team/${s.project.id}`, ready: testId('team-members') },
   {
     name: 'team-member',
-    mode: UiMode.Simple,
     url: (s) => `/team/${s.project.id}/members/${encodeURIComponent('e2e@example.com')}`,
     ready: testId('member-metrics'),
   },
-  { name: 'ppt', mode: UiMode.Simple, url: () => '/ppt', ready: testId('deck-card') },
+  { name: 'ppt', url: () => '/ppt', ready: testId('deck-card') },
   {
     name: 'ppt-new',
-    mode: UiMode.Simple,
     url: (s) => `/ppt/new?projectId=${s.project.id}`,
     ready: heading('做一份 PPT'),
   },
-  { name: 'ppt-outline', mode: UiMode.Simple, url: (s) => `/ppt/${s.deckOutline}`, ready: testId('outline-page') },
-  { name: 'ppt-preview', mode: UiMode.Simple, url: (s) => `/ppt/${s.deckMade}`, ready: testId('slide-thumb') },
+  { name: 'ppt-outline', url: (s) => `/ppt/${s.deckOutline}`, ready: testId('outline-page') },
+  { name: 'ppt-preview', url: (s) => `/ppt/${s.deckMade}`, ready: testId('slide-thumb') },
   // Every layout at full size in the theme: the walkthrough checks the pages' own contrast too.
   {
     name: 'ppt-pages',
-    mode: UiMode.Simple,
     url: (s) => `/ppt/${s.deckMade}/print`,
     ready: testId('slide-canvas'),
     fullPage: true,
   },
   {
     name: 'batch-new',
-    mode: UiMode.Simple,
     url: (s) => `/batches/new?projectId=${s.project.id}&workflow=unit_tests`,
     ready: heading('新建批量任务'),
   },
-  { name: 'batch', mode: UiMode.Simple, url: (s) => `/batches/${s.batch}`, ready: testId('batch-item') },
+  { name: 'batch', url: (s) => `/batches/${s.batch}`, ready: testId('batch-item') },
   {
     name: 'batch-deliver',
-    mode: UiMode.Simple,
     url: (s) => `/batches/${s.batch}`,
     ready: testId('batch-item'),
     open: async (page) => {
@@ -1214,16 +1173,14 @@ const SHOTS: Shot[] = [
       return page.getByRole('dialog', { name: '完成 1 份报告？' });
     },
   },
-  { name: 'batches', mode: UiMode.Simple, url: () => '/batches', ready: testId('batch-card') },
+  { name: 'batches', url: () => '/batches', ready: testId('batch-card') },
   {
     name: 'initiative',
-    mode: UiMode.Simple,
     url: (s) => `/initiatives/${s.initiative}`,
     ready: testId('initiative-phase'),
   },
   {
     name: 'initiative-edit',
-    mode: UiMode.Simple,
     url: (s) => `/initiatives/${s.initiative}`,
     ready: testId('initiative-phase'),
     open: async (page) => {
@@ -1233,21 +1190,18 @@ const SHOTS: Shot[] = [
   },
   {
     name: 'initiative-breakdown',
-    mode: UiMode.Simple,
     url: (s) => `/initiatives/${s.initiativeBreakdown}`,
     ready: testId('initiative-understanding'),
   },
-  { name: 'initiatives', mode: UiMode.Simple, url: () => '/initiatives', ready: testId('initiative-card') },
+  { name: 'initiatives', url: () => '/initiatives', ready: testId('initiative-card') },
   {
     name: 'schedule-new',
-    mode: UiMode.Simple,
     url: (s) => `/schedules/new?projectId=${s.project.id}&workflow=unit_tests`,
     ready: heading('新建定时任务'),
   },
-  { name: 'schedule', mode: UiMode.Simple, url: (s) => `/schedules/${s.schedule}`, ready: testId('schedule-run') },
+  { name: 'schedule', url: (s) => `/schedules/${s.schedule}`, ready: testId('schedule-run') },
   {
     name: 'schedule-delete',
-    mode: UiMode.Simple,
     url: (s) => `/schedules/${s.schedule}`,
     ready: testId('schedule-run'),
     open: async (page) => {
@@ -1255,18 +1209,16 @@ const SHOTS: Shot[] = [
       return page.getByRole('dialog', { name: '删除这个定时任务？' });
     },
   },
-  { name: 'schedules', mode: UiMode.Simple, url: () => '/schedules', ready: testId('schedule-card') },
+  { name: 'schedules', url: () => '/schedules', ready: testId('schedule-card') },
   {
-    name: 'schedule-edit-pro',
-    mode: UiMode.Pro,
+    name: 'schedule-edit',
     url: (s) => `/schedules/${s.schedule}/edit`,
     ready: heading('修改定时任务'),
   },
-  { name: 'projects', mode: UiMode.Simple, url: () => '/projects', ready: heading('项目') },
+  { name: 'projects', url: () => '/projects', ready: heading('项目') },
   {
     // Adding a directory without Git (D153): the confirmation with a large file, which is only previewed, never added.
     name: 'projects-git-init',
-    mode: UiMode.Simple,
     url: () => '/projects',
     ready: heading('项目'),
     open: async (page) => {
@@ -1283,19 +1235,22 @@ const SHOTS: Shot[] = [
       return dialog;
     },
   },
-  { name: 'project', mode: UiMode.Simple, url: (s) => `/projects/${s.project.id}`, ready: heading(/.+/) },
-  { name: 'settings', mode: UiMode.Simple, url: () => '/settings', ready: heading('设置') },
+  { name: 'project', url: (s) => `/projects/${s.project.id}`, ready: heading(/.+/) },
+  { name: 'settings', url: () => '/settings', ready: heading('设置') },
   {
-    name: 'pro-only',
-    mode: UiMode.Simple,
-    url: () => '/workflows',
-    ready: (page) => page.getByText('此页面属于专业模式'),
+    name: 'more',
+    url: () => '/settings',
+    ready: heading('设置'),
+    open: async (page) => {
+      const nav = page.getByRole('navigation', { name: 'Agent Workflow' });
+      await nav.getByRole('button', { name: '更多', exact: true }).click();
+      return nav.getByRole('link', { name: '流程', exact: true });
+    },
   },
   {
-    name: 'pro-home',
-    mode: UiMode.Pro,
+    name: 'expanded-home',
     url: (s) => `/?projectId=${s.project.id}`,
-    ready: heading('Everything is a Workflow.'),
+    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
     open: async (page) => {
       await pickWorkflow(page, '新功能开发');
       await page.getByText('更多选项').click();
@@ -1306,16 +1261,14 @@ const SHOTS: Shot[] = [
     // The preview tab; the browser build points to the desktop app for the live page (29 §8.7), a stopped preview to
     // its start.
     name: 'task-preview',
-    mode: UiMode.Simple,
     url: (s) => `/tasks/${s.preview.id}?view=preview`,
     // The preview may have stopped for idleness on a slow runner; the pane shows either way.
     ready: testId('preview-pane'),
   },
   {
-    // What the AI saw after each action (29 §8.2), with the pro bottom bar.
-    name: 'pro-task-preview-frames',
-    mode: UiMode.Pro,
-    url: (s) => `/tasks/${s.preview.id}?view=preview`,
+    // What the AI saw after each action (29 §8.2), with the details visible.
+    name: 'expanded-task-preview-frames',
+    url: (s) => `/tasks/${s.preview.id}?view=preview&details=true`,
     // The preview may have stopped for idleness on a slow runner; the pane shows either way.
     ready: testId('preview-pane'),
     open: async (page) => {
@@ -1325,28 +1278,26 @@ const SHOTS: Shot[] = [
     },
   },
   {
-    name: 'pro-task-running',
-    mode: UiMode.Pro,
-    url: (s) => `/tasks/${s.running.id}?view=progress`,
+    name: 'expanded-task-running',
+    url: (s) => `/tasks/${s.running.id}?view=progress&details=true`,
     ready: testId('progress-canvas'),
   },
   {
-    name: 'pro-task-plan-edit',
-    mode: UiMode.Pro,
-    url: (s) => `/tasks/${s.planReview.id}`,
+    name: 'expanded-task-plan-edit',
+    url: (s) => `/tasks/${s.planReview.id}?details=true`,
     ready: (page) => page.getByRole('button', { name: '编辑计划' }),
     open: async (page) => {
       await page.getByRole('button', { name: '编辑计划' }).click();
       return page.getByTestId('plan-editor');
     },
   },
-  { name: 'pro-task-review', mode: UiMode.Pro, url: (s) => `/tasks/${s.review.id}`, ready: testId('result-card') },
+  { name: 'expanded-task-review', url: (s) => `/tasks/${s.review.id}?details=true`, ready: testId('result-card') },
   {
-    name: 'pro-node-page',
-    mode: UiMode.Pro,
+    name: 'expanded-node-page',
     url: (s) => `/tasks/${s.review.id}/nodes/${node(s.review, 'fix')}`,
-    ready: testId('conversation-stream'),
+    ready: testId('node-page'),
     open: async (page) => {
+      await page.getByRole('button', { name: '显示详细信息', exact: true }).click();
       await page.getByRole('button', { name: /执行 #1/ }).click();
       // Ended, so the calls in a row are folded into a group first.
       await page.getByTestId('stream-group').first().getByRole('button').first().click();
@@ -1354,42 +1305,44 @@ const SHOTS: Shot[] = [
       return page.getByText('内部工具名').first();
     },
   },
-  { name: 'pro-project', mode: UiMode.Pro, url: (s) => `/projects/${s.project.id}`, ready: heading(/.+/) },
-  { name: 'pro-settings', mode: UiMode.Pro, url: () => '/settings', ready: (page) => page.getByText('专业设置') },
+  { name: 'expanded-project', url: (s) => `/projects/${s.project.id}`, ready: heading(/.+/) },
   {
-    name: 'pro-git',
-    mode: UiMode.Pro,
+    name: 'expanded-settings',
+    url: () => '/settings',
+    ready: heading('设置'),
+    open: async (page) => {
+      await page.locator('summary').filter({ hasText: '模型与执行设置' }).click();
+      return page.getByRole('group', { name: '任务的提交人' });
+    },
+  },
+  {
+    name: 'expanded-git',
     url: () => '/git',
     ready: (page) => page.getByTestId('git-project-card').first(),
     seedProjectsOnly: true,
   },
   {
-    name: 'pro-git-changes',
-    mode: UiMode.Pro,
+    name: 'expanded-git-changes',
     url: (s) => `/git/${s.project.id}?view=changes`,
     ready: testId('git-changes'),
   },
   {
-    name: 'pro-git-commit',
-    mode: UiMode.Pro,
+    name: 'expanded-git-commit',
     url: (s) => `/git/${s.project.id}?view=commits&sha=${s.gitCommit}`,
     ready: (page) => page.getByTestId('git-commit').getByTestId('diff-view'),
   },
   {
-    name: 'pro-git-review',
-    mode: UiMode.Pro,
+    name: 'expanded-git-review',
     url: (s) => `/git/${s.project.id}?view=commits&sha=${s.gitCommit}&tab=review`,
     ready: testId('git-review-verdict'),
   },
   {
-    name: 'pro-git-branches',
-    mode: UiMode.Pro,
+    name: 'expanded-git-branches',
     url: (s) => `/git/${s.project.id}?view=branches`,
     ready: (page) => page.getByTestId('git-branch').first(),
   },
   {
-    name: 'pro-git-merge',
-    mode: UiMode.Pro,
+    name: 'expanded-git-merge',
     url: (s) => `/git/${s.project.id}?view=branches`,
     ready: (page) => page.getByTestId('git-branch').first(),
     open: async (page) => {
@@ -1402,8 +1355,7 @@ const SHOTS: Shot[] = [
     },
   },
   {
-    name: 'pro-git-push',
-    mode: UiMode.Pro,
+    name: 'expanded-git-push',
     url: (s) => `/git/${s.project.id}?view=commits`,
     ready: testId('git-status'),
     open: async (page) => {
@@ -1413,57 +1365,49 @@ const SHOTS: Shot[] = [
   },
   ...(['files', 'worktrees'] as const).map(
     (view): Shot => ({
-      name: `pro-git-${view}`,
-      mode: UiMode.Pro,
+      name: `expanded-git-${view}`,
       url: (s) => `/git/${s.project.id}?view=${view}`,
       ready: testId('git-status'),
     }),
   ),
   {
-    name: 'pro-workflows',
-    mode: UiMode.Pro,
+    name: 'expanded-workflows',
     url: () => '/workflows',
     ready: (page) => page.getByRole('article').first(),
   },
-  { name: 'pro-workflow-builtin', mode: UiMode.Pro, url: () => '/workflows/bugfix', ready: testId('progress-canvas') },
+  { name: 'expanded-workflow-builtin', url: () => '/workflows/bugfix', ready: testId('progress-canvas') },
   {
-    name: 'pro-workflow-fixed',
-    mode: UiMode.Pro,
+    name: 'expanded-workflow-fixed',
     url: (s) => `/workflows/${s.fixedKey}`,
     ready: testId('plan-editor'),
   },
   {
-    name: 'pro-workflow-ai',
-    mode: UiMode.Pro,
+    name: 'expanded-workflow-ai',
     url: (s) => `/workflows/${s.aiKey}`,
     ready: heading('我的新功能开发'),
   },
   {
-    name: 'pro-initiative-templates',
-    mode: UiMode.Pro,
+    name: 'expanded-initiative-templates',
     url: () => '/initiative-templates',
     ready: (page) => page.getByRole('article').first(),
   },
   {
-    name: 'pro-initiative-template-new',
-    mode: UiMode.Pro,
+    name: 'expanded-initiative-template-new',
     url: () => '/initiative-templates/new?copy=design_then_build',
     ready: testId('template-editor'),
   },
   {
-    name: 'pro-insights',
-    mode: UiMode.Pro,
+    name: 'expanded-insights',
     url: () => '/insights?period=last_30_days',
     ready: testId('insights-tasks'),
   },
-  { name: 'pro-roles', mode: UiMode.Pro, url: () => '/roles', ready: (page) => page.getByRole('article').first() },
-  { name: 'pro-databases', mode: UiMode.Pro, url: () => '/databases', ready: heading('数据库') },
-  { name: 'pro-tools', mode: UiMode.Pro, url: () => '/tools', ready: heading('MCP 工具') },
-  { name: 'pro-runtime', mode: UiMode.Pro, url: () => '/runtime', ready: testId('runtime-details') },
+  { name: 'expanded-roles', url: () => '/roles', ready: (page) => page.getByRole('article').first() },
+  { name: 'expanded-databases', url: () => '/databases', ready: heading('数据库') },
+  { name: 'expanded-tools', url: () => '/tools', ready: heading('MCP 工具') },
+  { name: 'expanded-runtime', url: () => '/runtime', ready: testId('runtime-details') },
   {
-    name: 'pro-knowledge',
-    mode: UiMode.Pro,
-    url: (s) => `/knowledge/${s.knowledge.id}`,
+    name: 'expanded-knowledge',
+    url: (s) => `/knowledge/${s.knowledge.id}?details=true`,
     ready: testId('knowledge-turn'),
     open: async (page) => {
       await page
@@ -1474,8 +1418,7 @@ const SHOTS: Shot[] = [
     },
   },
   {
-    name: 'pro-assistant-panel',
-    mode: UiMode.Pro,
+    name: 'expanded-assistant-panel',
     url: (s) => `/git/${s.project.id}?view=commits`,
     ready: testId('git-status'),
     open: async (page, s) => {
@@ -1491,7 +1434,7 @@ test.use({ viewport: { width: WIDTH, height: HEIGHT } });
 
 // One test per theme, so CI can run the themes on separate machines (`--grep @walkthrough --shard`, 17 §4.1). The
 // `parallel` mode only lets shards split them: with the single worker they run one after another and share the seed.
-test.describe('J9 走查：两种模式下全部页面无报错、无对比度与横向溢出问题', { tag: '@walkthrough' }, () => {
+test.describe('J9 走查：统一导航下全部页面无报错、无对比度与横向溢出问题', { tag: '@walkthrough' }, () => {
   // A theme takes about 20 s on a Mac and over a minute on a Windows CI runner (17 §4.1).
   test.describe.configure({ mode: 'parallel', timeout: 600_000 });
   let request: APIRequestContext;
@@ -1515,7 +1458,7 @@ test.describe('J9 走查：两种模式下全部页面无报错、无对比度�
       mkdirSync(dir, { recursive: true });
       const reports: Record<string, PageReport> = {};
       for (const shot of SHOTS) {
-        await patchSettings(request, { 'ui.theme': theme satisfies ThemeId, 'ui.mode': shot.mode });
+        await patchSettings(request, { 'ui.theme': theme satisfies ThemeId });
         await page.setViewportSize({ width: WIDTH, height: HEIGHT });
         if (shot.firstRun === true) await page.route(PROJECT_LIST, (route) => route.fulfill({ json: { items: [] } }));
         if (shot.seedProjectsOnly === true) {

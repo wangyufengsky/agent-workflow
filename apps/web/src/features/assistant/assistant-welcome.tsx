@@ -3,7 +3,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { Character } from '../companion/character.tsx';
 import styles from './assistant.module.css';
-import { useAsk } from './use-ask.ts';
+import { useAsk, useDraftPermission } from './use-ask.ts';
 
 /** A conversation with nothing in it yet: a greeting and a few things to ask, each sent with one click. */
 export function AssistantWelcome({
@@ -14,6 +14,7 @@ export function AssistantWelcome({
   projectId?: string | null;
 }) {
   const { ask, isPending, error } = useAsk();
+  const [permission] = useDraftPermission(projectId);
   return (
     <div className={styles.welcome}>
       <Character size="lg" />
@@ -26,7 +27,7 @@ export function AssistantWelcome({
             type="button"
             className={styles.suggestion}
             disabled={isPending}
-            onClick={() => ask(text, conversation, undefined, [], projectId)}
+            onClick={() => ask(text, conversation, undefined, [], projectId, [], permission)}
           >
             {text}
           </button>

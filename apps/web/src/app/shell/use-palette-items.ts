@@ -4,7 +4,6 @@ import {
   OperationExposure,
   type ThemePreference,
   themePreferenceSchema,
-  UiMode,
 } from '@aw/shared';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -21,8 +20,9 @@ import { projectsQuery } from '../../features/projects/projects.queries.ts';
 import { useRestartRuntime } from '../../features/runtime/runtime.queries.ts';
 import { useSettings, useUpdateSettings } from '../../features/settings/settings.queries.ts';
 import { tasksQuery } from '../../features/tasks/tasks.queries.ts';
-import { navItemsFor } from '../navigation.ts';
+import { NAV_ITEMS } from '../navigation.ts';
 import { ROUTES } from '../routes.ts';
+import { START_TASK } from './task-panel.tsx';
 
 const paletteOperationsQuery = queryOptions({
   queryKey: queryKeys.paletteOperations,
@@ -31,8 +31,8 @@ const paletteOperationsQuery = queryOptions({
 });
 
 /**
- * Palette sources (14 §2.1): pages for the current mode, recent tasks and projects to open, client commands, and the
- * palette-exposed operations of the current mode (the backend leaves out critical ones). Operations with parameters
+ * Palette sources (14 §2.1): business pages, recent tasks and projects to open, client commands, and the
+ * palette-exposed operations (the backend leaves out critical ones). Operations with parameters
  * open the page or form that asks for them.
  */
 export function usePaletteItems(): PaletteItem[] {
@@ -44,9 +44,8 @@ export function usePaletteItems(): PaletteItem[] {
   const operations = useQuery(paletteOperationsQuery).data?.items ?? [];
   const tasks = useQuery(tasksQuery()).data ?? [];
   const projects = useQuery(projectsQuery).data ?? [];
-  const mode = settings['ui.mode'];
 
-  const pages: PaletteItem[] = navItemsFor(mode).map((item) => ({
+  const pages: PaletteItem[] = NAV_ITEMS.map((item) => ({
     id: `page.${item.id}`,
     group: PALETTE_COPY.groupPages,
     label: item.label,
@@ -61,13 +60,6 @@ export function usePaletteItems(): PaletteItem[] {
       keywords: 'theme 主题',
       run: () => update.mutate({ 'ui.theme': t }),
     }));
-  const modeToggle: PaletteItem = {
-    id: 'mode.toggle',
-    group: PALETTE_COPY.groupActions,
-    label: mode === UiMode.Simple ? PALETTE_COPY.enablePro : PALETTE_COPY.disablePro,
-    keywords: 'mode 模式 pro',
-    run: () => update.mutate({ 'ui.mode': mode === UiMode.Simple ? UiMode.Pro : UiMode.Simple }),
-  };
   const taskItems: PaletteItem[] = tasks.map((t) => ({
     id: `task.${t.id}`,
     group: PALETTE_COPY.groupTasks,
@@ -88,31 +80,22 @@ export function usePaletteItems(): PaletteItem[] {
     'system.recheckEnvironment': () => recheck.mutate(),
     'system.restartRuntime': () => restart.mutate(),
     'projects.create': () => void navigate({ to: ROUTES.projects, search: { add: true } }),
-    'tasks.create': () => void navigate({ to: ROUTES.home }),
+    'tasks.create': () => void navigate(START_TASK),
     'batches.create': () => void navigate({ to: ROUTES.batchNew }),
     'schedules.create': () => void navigate({ to: ROUTES.scheduleNew }),
   };
-  const actions: PaletteItem[] = operations
-    .filter((op) => mode === UiMode.Pro || op.mode === UiMode.Simple)
-    .flatMap((op) => {
-      const run = operationRunners[op.id];
-      const label = OPERATION_TITLE[op.title];
-      return run === undefined || label === undefined
-        ? []
-        : [{ id: `op.${op.id}`, group: PALETTE_COPY.groupActions, label, run }];
-    });
+  const actions: PaletteItem[] = operations.flatMap((op) => {
+    const run = operationRunners[op.id];
+    const label = OPERATION_TITLE[op.title];
+    return run === undefined || label === undefined
+      ? []
+      : [{ id: `op.${op.id}`, group: PALETTE_COPY.groupActions, label, run }];
+  });
   const designNew: PaletteItem = {
     id: 'page.designNew',
     group: PALETTE_COPY.groupActions,
     label: DESIGNS_COPY.newDesign,
     run: () => void navigate({ to: ROUTES.designNew }),
   };
-  if (mode === UiMode.Simple)
-    pages.push({
-      id: 'page.designs',
-      group: PALETTE_COPY.groupPages,
-      label: DESIGNS_COPY.title,
-      run: () => void navigate({ to: ROUTES.designs }),
-    });
-  return [...pages, designNew, ...actions, modeToggle, ...themes, ...taskItems, ...projectItems];
+  return [...pages, designNew, ...actions, ...themes, ...taskItems, ...projectItems];
 }

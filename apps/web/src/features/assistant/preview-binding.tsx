@@ -11,6 +11,7 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_BROWSER_COPY as C } from '../../copy/assistant.ts';
+import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery, PREVIEW_BINDING_SCOPE, useBindPreview } from './assistant.queries.ts';
 import { BrowserActivityDrawer } from './browser-activity-drawer.tsx';
@@ -75,8 +76,10 @@ function BrowserControlButton({ id, taskId, tabId }: { id: string; taskId: strin
         </Button>
       ) : (
         <>
+          <strong>{TABS_COPY.live}</strong>
           <span className="hint" aria-live="polite">
             {mode === AssistantBrowserMode.Assistant ? C.active : C.manual}
+            {info.data?.action && ` · ${C.kinds[info.data.action]}`}
           </span>
           <Button
             size="sm"

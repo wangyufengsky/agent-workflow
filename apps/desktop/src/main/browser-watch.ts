@@ -102,6 +102,7 @@ export function createBrowserWatch(contents: WebContents, initial: WatchMetrics,
 
   return {
     refresh,
+    placement: (bounds: BrowserRect) => ({ x, y, scale: scaleAt(bounds) }),
     sync(): Promise<void> {
       return serial(() => apply());
     },
