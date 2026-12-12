@@ -1,10 +1,19 @@
-import { type AssistantConversationDTO, PermissionMode } from '@aw/shared';
+import { type AssistantConversationDTO, type ModelEffort, PermissionMode } from '@aw/shared';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useRef } from 'react';
+import { create } from 'zustand';
 import { ROUTES } from '../../app/routes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useCreateConversation, useSendMessage } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
+
+/** 欢迎建议与手动输入共用同一个新对话模型选择，首次发送成功后清除。 */
+const useDraftPreferences = create<Record<string, ModelEffort | null>>(() => ({}));
+export function useDraftPreference(projectId: string | null) {
+  const key = projectId ?? '';
+  const draft = useDraftPreferences((s) => s[key] ?? null);
+  return [draft, (preference: ModelEffort | null) => useDraftPreferences.setState({ [key]: preference })] as const;
+}
 
 /**
  * Sends a message with the page the user is on (15 §2) and shows its conversation: on the home page the page itself
@@ -34,12 +43,16 @@ export function useAsk() {
       ...(skillIds.length === 0 ? {} : { skillIds: [...skillIds] }),
       ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
     };
+    const sent = () => {
+      if (draftTarget.current) useDraftPreferences.setState({ [target.projectId ?? '']: null });
+      draftTarget.current = undefined;
+      onSent?.();
+    };
     if (onHome) {
       // Only once the message is accepted: the input that sent it keeps the text and shows why it was not.
       send.mutate(message, {
         onSuccess: () => {
-          draftTarget.current = undefined;
-          onSent?.();
+          sent();
           useUiStore.setState({ activeConversationId: target.id });
           void navigate({ to: ROUTES.home, search: (s) => ({ projectId: s.projectId, conversation: target.id }) });
         },
@@ -48,9 +61,8 @@ export function useAsk() {
     }
     send.mutate(message, {
       onSuccess: () => {
-        draftTarget.current = undefined;
+        sent();
         useUiStore.setState({ assistantOpen: !onDesktop, activeConversationId: target.id });
-        onSent?.();
       },
     });
   };
@@ -64,12 +76,18 @@ export function useAsk() {
     skillIds: readonly string[] = [],
     permissionMode: PermissionMode = PermissionMode.Ask,
   ) => {
+    const modelPreference = useDraftPreferences.getState()[projectId ?? ''] ?? null;
     if (conversation !== undefined) sendTo(conversation, text, attachmentIds, skillIds, onSent);
-    else if (draftTarget.current?.projectId === projectId && draftTarget.current?.permissionMode === permissionMode)
+    else if (
+      draftTarget.current?.projectId === projectId &&
+      draftTarget.current?.permissionMode === permissionMode &&
+      draftTarget.current.modelPreference?.model === modelPreference?.model &&
+      draftTarget.current.modelPreference?.variant === modelPreference?.variant
+    )
       sendTo(draftTarget.current, text, attachmentIds, skillIds, onSent);
     else
       create.mutate(
-        { projectId, permissionMode },
+        { projectId, permissionMode, modelPreference },
         {
           onSuccess: (c) => {
             draftTarget.current = c;

@@ -41,6 +41,7 @@ import {
 import axe from 'axe-core';
 import { z } from 'zod';
 import type { Clock } from '../../core/clock.ts';
+import type { DbExecutor } from '../../core/db/database.ts';
 import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { PreviewsService } from '../previews/index.ts';
@@ -53,10 +54,12 @@ import { type PageCheckPage, type PageCheckResult, pageCheckOutput, pageCheckVer
 import { type BrowserActivity, createBrowserControl } from './browser.control.ts';
 import { createFrontendPreview } from './browser.frontend.ts';
 import type { BrowserHost } from './browser.host.ts';
+import { createPersonalBrowser } from './browser.personal.ts';
 import { openTab, type RequestEntry, type Tab } from './browser.tab.ts';
 import { browserTestPath, browserTestRequests } from './browser.test-evidence.ts';
 
 export type BrowserServiceDeps = {
+  db: DbExecutor;
   host: BrowserHost;
   clock: Clock;
   log: Logger;
@@ -175,6 +178,7 @@ const pageCheckResult = (
 
 /** The AI's browser (29 §5–§6): an owner's two tabs, what they may open, and the tools' actions on them. */
 export function createBrowserService({
+  db,
   host,
   clock,
   log,
@@ -200,7 +204,10 @@ export function createBrowserService({
   const actions = createActions(clock);
   const control = createBrowserControl(actions, log, activity);
   const handoffs = createCaseHandoffs();
+  const integratedAuthServers = () => settings.get('browser.integratedAuthServers');
+  const personal = createPersonalBrowser(host, network, integratedAuthServers, db, clock, events);
   const unsubscribeHost = host.onEvent((event) => {
+    personal.receive(event);
     // The page that placed a user's preview tab started over and main closed it (29 §8.1): let go of its preview.
     if (event.type === 'browser.gone') {
       const entry = userTabs.get(event.tabId);
@@ -318,9 +325,6 @@ export function createBrowserService({
       delete session.opening[kind];
     }
   }
-
-  /** The websites' partition logs in to these with the user's system login (29 §5.4). */
-  const integratedAuthServers = () => settings.get('browser.integratedAuthServers');
 
   /**
    * Where a website tab now at `url` asks to log in (29 §5.4), or null: credentials only the user gives (HTTP
@@ -754,6 +758,7 @@ export function createBrowserService({
   }
 
   async function closeUserTab(tabId: string): Promise<void> {
+    if (personal.has(tabId)) return personal.close(tabId);
     const entry = userTabs.get(tabId);
     if (entry === undefined) {
       // A login tab (29 §8.6): only the host has it.
@@ -802,6 +807,7 @@ export function createBrowserService({
   });
 
   return {
+    personal,
     /** 助手按明确地址读取网站，不把任何尝试的页面冒充为用户当前页面。 */
     async readUrl(url: string) {
       const normalized = new URL(url).href;
@@ -1445,6 +1451,7 @@ export function createBrowserService({
       // An open that fails reports it to its caller; closing waits for it, then for the other tabs.
       await Promise.allSettled([...openingUserTabs.values()]);
       unsubscribeHost();
+      await personal.closeAll();
       await Promise.all([...sessions.keys()].map((id) => close(id)));
       await Promise.all([...userTabs.keys()].map((id) => closeUserTab(id)));
     },

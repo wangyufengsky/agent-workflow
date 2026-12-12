@@ -89,6 +89,7 @@ export const ErrorCode = {
   AssistantMemoryNotFound: 'ASSISTANT_MEMORY_NOT_FOUND',
   AssistantConversationNotFound: 'ASSISTANT_CONVERSATION_NOT_FOUND',
   AssistantConfirmationNotFound: 'ASSISTANT_CONFIRMATION_NOT_FOUND',
+  AssistantModelUnavailable: 'ASSISTANT_MODEL_UNAVAILABLE',
   AssistantBusy: 'ASSISTANT_BUSY',
   /** Optional model work (the companion's whisper) is skipped while every model slot is taken (D186). */
   ModelSlotsFull: 'MODEL_SLOTS_FULL',
@@ -270,6 +271,7 @@ export const ERROR_HTTP_STATUS = {
   [ErrorCode.AssistantMemoryNotFound]: 404,
   [ErrorCode.AssistantConversationNotFound]: 404,
   [ErrorCode.AssistantConfirmationNotFound]: 404,
+  [ErrorCode.AssistantModelUnavailable]: 409,
   [ErrorCode.AssistantBusy]: 409,
   [ErrorCode.ModelSlotsFull]: 409,
   [ErrorCode.AssistantContextChanged]: 409,

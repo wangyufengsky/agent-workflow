@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { createProject, patchSettings } from './helpers.ts';
 
-// What simple mode shows (38, D158): seven sidebar items, six workflow chips under「直接开始」with the others under
+// What simple mode shows (38, D158): eight sidebar items, six workflow chips under「直接开始」with the others under
 //「更多流程」, no theme switch in the header.
 
-test('简单模式：侧栏 7 项、顶栏没有主题切换；「直接开始」6 个流程，其余在「更多流程」里', async ({ page, request }) => {
+test('简单模式：侧栏 8 项、顶栏没有主题切换；「直接开始」6 个流程，其余在「更多流程」里', async ({ page, request }) => {
   await patchSettings(request, { 'ui.theme': 'codex', 'ui.mode': 'simple' });
   await createProject(request, null);
   await page.goto('/');
@@ -18,6 +18,7 @@ test('简单模式：侧栏 7 项、顶栏没有主题切换；「直接开始�
     '项目',
     '知识问答',
     '助手记忆',
+    '浏览器',
     '我的 Skill',
     '设置',
     /opencode/,

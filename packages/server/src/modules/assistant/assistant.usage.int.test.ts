@@ -53,7 +53,7 @@ describe('助手真实用量与单轮时限', () => {
     const createSession = t.fake.createSession.bind(t.fake);
     vi.spyOn(t.fake, 'createSession').mockImplementationOnce(async (input) => {
       // 外部会话尚在建立时用户改设置，不应改变本轮实际模型与账本快照。
-      await t.call(updateSettingsOp, { 'ai.defaultModel': 'provider/next-turn' });
+      await t.call(updateSettingsOp, { 'ai.defaultModel': 'opencode/fake-model-2' });
       return createSession(input);
     });
     const original = t.fake.prompt.bind(t.fake);

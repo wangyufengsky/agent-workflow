@@ -1,6 +1,8 @@
-import { AttemptKind, AttemptStatus, McpToolName, TranscriptSystemEvent } from '@aw/shared';
+import { AttemptKind, AttemptStatus, McpToolName, SKILL_PERMISSION, TranscriptSystemEvent } from '@aw/shared';
 import type { StreamAction, ToolAction } from '../features/stream/stream-items.ts';
 
+export const permissionLabel = (permission: string) =>
+  permission === SKILL_PERMISSION ? '运行 Skill 脚本' : permission;
 export const ATTEMPT_STATUS_LABEL: Record<AttemptStatus, string> = {
   [AttemptStatus.Queued]: '排队中',
   [AttemptStatus.Starting]: '启动中',
@@ -42,6 +44,7 @@ export const TRANSCRIPT_SYSTEM_LABEL: Record<TranscriptSystemEvent, string> = {
   [TranscriptSystemEvent.TimedOut]: '超过时限，已中止会话',
   [TranscriptSystemEvent.Aborted]: '已中止会话',
   [TranscriptSystemEvent.RuntimeLost]: 'opencode 已退出，会话中断',
+  [TranscriptSystemEvent.SkillLoaded]: '已加载 Skill',
   [TranscriptSystemEvent.PermissionReview]: '权限审批',
   [TranscriptSystemEvent.AssistantIsolated]: '对话将使用独立文件目录，聊天记录保留，最近文字作为参考恢复',
 };
@@ -55,7 +58,7 @@ export const ATTEMPT_COPY = {
     `使用模型的会话 ${inUse} / ${limit}${queued > 0 ? ` · 排队 ${queued}` : ''}`,
   tokenUsage: (input: number, output: number) => `输入 ${input} · 输出 ${output} tokens`,
   abort: '中止',
-  permission: (permission: string, patterns: string) => `请求权限：${permission} ${patterns}`,
+  permission: (permission: string, patterns: string) => `请求权限：${permissionLabel(permission)} ${patterns}`,
 } as const;
 
 export const DEBUG_COPY = {
@@ -74,6 +77,7 @@ export const DEBUG_COPY = {
 const APP_TOOL_LABEL: Record<McpToolName, string> = {
   [McpToolName.GetSubmissionGuide]: '查询提交指引',
   [McpToolName.GetTaskContext]: '读取任务背景',
+  [McpToolName.UserSkill]: '使用我的 Skill',
   [McpToolName.Recall]: '回查工具输出',
   [McpToolName.GetNodeOutput]: '读取前面步骤的产出',
   [McpToolName.GetTaskDiff]: '查看任务的改动',
@@ -221,7 +225,7 @@ export const STREAM_COPY = {
   unseen: (n: number) => `${n} 条新内容`,
   toggle: (title: string) => `展开或收起${title}`,
   progress: 'AI 汇报：',
-  wait: (permission: string, patterns: string) => `等待你允许：${permission} ${patterns}`,
+  wait: (permission: string, patterns: string) => `等待你允许：${permissionLabel(permission)} ${patterns}`,
   goHandle: '去处理',
   state: { running: '进行中', ok: '成功', failed: '失败', stopped: '已中断' } satisfies Record<
     StreamAction['state'],

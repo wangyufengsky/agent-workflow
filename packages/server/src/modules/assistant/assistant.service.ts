@@ -23,6 +23,7 @@ import {
   MCP_ASSISTANT_SERVER_NAME,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_SERVER_NAME,
+  type ModelEffort,
   modelEfforts,
   type OfficeLossItem,
   OPENCODE_ASSISTANT_AGENT,
@@ -34,10 +35,13 @@ import {
   type RecallInput,
   type SendAssistantMessageRequest,
   ServerEventType,
+  SKILL_PERMISSION,
   type TranscriptEntry,
   TranscriptEntryKind,
   type TranscriptPage,
   TranscriptSystemEvent,
+  type UpdateConversationRequest,
+  type UserSkillInput,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
@@ -69,13 +73,14 @@ import {
 } from '../opencode/index.ts';
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
-import { type SkillsService, withUserSkills } from '../skills/index.ts';
+import { createSkillRuntime, type SkillRuntime, type SkillsService, withUserSkills } from '../skills/index.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, fitContinuation } from './assistant.continuation-budget.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
 import { recoveryContext } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
+import { createConversationSearch } from './assistant.search.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
 import { readAssistantHistory } from './assistant-history.ts';
@@ -102,7 +107,10 @@ export type AssistantServiceDeps = {
 };
 
 type TurnOutcome = { error: OpencodeError | undefined } | { requestError: unknown };
+type TurnSelection = { model: string | null; efforts: ModelEffort[] };
 type Turn = {
+  skills?: SkillRuntime;
+  efforts: ModelEffort[];
   contextModel?: string;
   compacting?: boolean;
   delegation: AbortController;
@@ -135,7 +143,7 @@ type Live = {
   permissions: Map<string, AssistantPermissionRequestDTO>;
   deciding: Map<string, AbortController>;
   grants: Set<string>;
-  /** Files already shown as attachments. */
+  /** 本轮已经展示过的文件，同一轮的连续写入只展示一张卡片。 */
   attached: Set<string>;
   /** Where the user was at their last message; told to the model with messages the app sends. */
   page: AssistantPageRef | undefined;
@@ -226,6 +234,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     summary: AssistantUsageDTO = usage.get(c.id),
     continuationInfo?: {
       sources: ReturnType<typeof sources.list>;
+      pending: ReturnType<typeof repo.pendingConfirmations>;
       continuation: ReturnType<typeof repo.findContinuation>;
       sourceAvailable: boolean;
     },
@@ -254,11 +263,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             },
       id: c.id,
       title: c.title,
+      pinned: c.pinned,
+      archived: c.archived,
+      modelPreference: c.model === null ? null : { model: c.model, variant: c.variant },
       projectId: c.projectId,
       permissionMode: c.permissionMode,
       busy: state.busy || state.sending || state.deleting || state.stopping,
       queuePosition: slots.position(c.id),
       pendingPermissions: [...state.permissions.values()],
+      pendingConfirmationIds: (continuationInfo?.pending ?? repo.pendingConfirmations(c.id)).map((row) => row.id),
       usage: summary,
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
@@ -311,7 +324,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         directory: filesDir(c.id),
         permission: scopedRules(assistantPermissionRules()),
       });
-    if (previousSessionId === null) mkdirSync(filesDir(c.id), { recursive: true });
     const binding = dispatch.bind({
       purpose: SessionPurpose.Assistant,
       ownerId: c.id,
@@ -343,18 +355,24 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     onQueued: () => void = () => undefined,
   ): Promise<void> {
     const state = liveOf(c.id);
+    // 排队期间偏好可以变化，已经提交的消息仍使用接收时的模型和档位。
+    const defaults = settings.getAll();
+    const selection = {
+      model: c.model ?? defaults['ai.defaultModel'],
+      efforts: c.model === null ? modelEfforts(defaults) : [{ model: c.model, variant: c.variant }],
+    };
     const now = slots.request({
       id: c.id,
       grant: () => {
         state.queued = false;
-        beginTurn(c, source, send, true).catch((err: unknown) =>
+        beginTurn(c, source, send, true, selection).catch((err: unknown) =>
           log.warn({ err, conversationId: c.id }, 'queued assistant turn did not start'),
         );
       },
       moved: () => publish(c.id),
     });
     if (now) {
-      await beginTurn(c, source, send, false);
+      await beginTurn(c, source, send, false, selection);
       return;
     }
     state.queued = true;
@@ -369,13 +387,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     source: 'user' | 'app',
     send: (model: string | null, turn: Turn) => Promise<void>,
     queued: boolean,
+    selection: TurnSelection,
   ): Promise<void> {
     const state = liveOf(c.id);
     state.sending = true;
     state.busy = true;
     const messageId = createMessageId(clock.now());
-    const started = usage.start(c.id, source, messageId);
+    const variant = selection.efforts.find((e) => e.model === selection.model)?.variant ?? null;
+    const started = usage.start(c.id, source, messageId, selection.model, variant);
     const turn: Turn = {
+      efforts: selection.efforts,
       intent: '',
       source,
       delegation: new AbortController(),
@@ -391,6 +412,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     state.turn = turn;
     publish(c.id);
     try {
+      // 不论是否绑定项目，通用助手和模型目录查询都在这个会话实际运行的目录下。
+      if (!c.isolated || c.opencodeSessionId === null) mkdirSync(filesDir(c.id), { recursive: true });
+      if (started.model !== null) {
+        const catalog = await opencode.listModels(filesDir(c.id), turn.delegation.signal);
+        turn.delegation.signal.throwIfAborted();
+        const model = catalog.available.find((m) => `${m.providerId}/${m.modelId}` === started.model);
+        if (!model || (variant !== null && !model.variants?.includes(variant))) {
+          throw new AppError(
+            ErrorCode.AssistantModelUnavailable,
+            'Selected assistant model or variant is unavailable',
+            { model: started.model, variant },
+          );
+        }
+      }
       await send(started.model, turn);
     } catch (err) {
       if (state.turn === turn && !state.stopping && !state.deleting && turn.request === null) {
@@ -424,7 +459,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       sessionId,
       directory,
       agent: OPENCODE_ASSISTANT_AGENT,
-      efforts: modelEfforts(settings.getAll()),
+      efforts: turn.efforts,
       ...(model === null ? {} : { model: parseModelRef(model) }),
       system: systemText,
       text,
@@ -552,6 +587,28 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   function queueMessage(id: string, text: string): void {
     get(id);
     repo.enqueueMessage(id, text, clock.now());
+  }
+
+  /** A file the assistant wrote with an app tool: a card in the message stream, like one its own tools wrote. */
+  function recordFile(id: string, path: string, lost: readonly OfficeLossItem[]): void {
+    live.get(id)?.attached.add(path);
+    record(get(id), [
+      { kind: TranscriptEntryKind.Attachment, data: lost.length === 0 ? { path } : { path, lost: [...lost] } },
+    ]);
+  }
+
+  function files(id: string): AssistantFileDTO[] {
+    get(id);
+    const dir = filesDir(id);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => {
+        const absolutePath = join(entry.parentPath, entry.name);
+        const stat = statSync(absolutePath);
+        return { path: relative(dir, absolutePath), absolutePath, size: stat.size, modifiedAt: stat.mtimeMs };
+      })
+      .sort((a, b) => a.path.localeCompare(b.path));
   }
 
   function onToolEvent(
@@ -934,11 +991,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     },
     contextSource(id: string) {
       const c = get(id);
+      const latest = usage.get(id).latest;
       return {
         owner: { kind: 'assistant' as const, id, taskId: null },
         sessionId: c.opencodeSessionId,
         directory: c.isolated ? filesDir(id) : directory,
-        model: settings.get('ai.defaultModel'),
+        model: latest === null ? (c.model ?? settings.get('ai.defaultModel')) : latest.model,
       };
     },
     get: (id: string): AssistantConversationDTO => toDto(get(id)),
@@ -954,6 +1012,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     list: (): AssistantConversationDTO[] => {
       const conversations = repo.listConversations();
       const summaries = usage.summaries(conversations.map((c) => c.id));
+      const pending = Map.groupBy(repo.pendingConfirmations(), (row) => row.conversationId);
       const byConversation = Map.groupBy(sources.list(), (row) => row.conversationId);
       const ids = new Set(conversations.map((c) => c.id));
       const continuations = new Map(repo.listContinuations().map((c) => [c.conversationId, c]));
@@ -964,18 +1023,76 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         return toDto(c, summary, {
           continuation,
           sources: byConversation.get(c.id) ?? [],
+          pending: pending.get(c.id) ?? [],
           sourceAvailable: continuation !== undefined && ids.has(continuation.sourceConversationId),
         });
       });
     },
     dispose() {
-      for (const state of live.values()) state.summaryLifetime.abort();
+      for (const state of live.values()) {
+        state.summaryLifetime.abort();
+        state.turn?.delegation.abort();
+      }
       usage.dispose();
     },
     /** The conversation an assistant MCP call comes from (15 §2). */
+    useSkill(c: Conversation, input: UserSkillInput, signal?: AbortSignal) {
+      const state = liveOf(c.id);
+      const turn = state.turn;
+      if (!turn?.skills) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active user turn');
+      return turn.skills.use(input, {
+        library: deps.skills,
+        directory: filesDir(c.id),
+        signal: signal ? AbortSignal.any([signal, turn.delegation.signal]) : turn.delegation.signal,
+        onLoad: ({ id, name, version }) =>
+          record(c, [
+            {
+              kind: TranscriptEntryKind.System,
+              data: { event: TranscriptSystemEvent.SkillLoaded, skill: { id, name, version } },
+            },
+          ]),
+        access: {
+          mode: c.permissionMode,
+          grants: state.grants,
+          // 脚本没有原生 write 事件。只检查会话文件，获准执行后再取基准。
+          watchOutputs() {
+            const before = new Map(files(c.id).map((file) => [file.path, file]));
+            return () => {
+              for (const { path, size, modifiedAt } of files(c.id)) {
+                const old = before.get(path);
+                if (old && old.size === size && old.modifiedAt === modifiedAt) continue;
+                if (!state.attached.has(path)) recordFile(c.id, path, []);
+              }
+            };
+          },
+          expire: (permissionId) => completePermission(c.id, permissionId),
+          ask(request) {
+            usage.pause(c.id);
+            state.permissions.set(request.permissionId, request);
+            record(c, [{ kind: TranscriptEntryKind.Permission, data: request }]);
+            publish(c.id);
+          },
+        },
+      });
+    },
     findBySession: (sessionId: string): Conversation | undefined => repo.findBySession(sessionId),
     filesDir,
 
+    search: createConversationSearch(db, transcriptFile),
+    update({ id, title, pinned, archived, modelPreference }: UpdateConversationRequest) {
+      get(id);
+      repo.updateConversation(id, {
+        ...(title !== undefined && { title }),
+        ...(pinned !== undefined && { pinned }),
+        ...(archived !== undefined && { archived }),
+        ...(modelPreference !== undefined && {
+          model: modelPreference?.model ?? null,
+          variant: modelPreference?.variant ?? null,
+        }),
+        updatedAt: clock.now(),
+      });
+      return publish(id);
+    },
     setPermissionMode(id: string, permissionMode: PermissionMode) {
       get(id);
       repo.updateConversation(id, { permissionMode, updatedAt: clock.now() });
@@ -985,6 +1102,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       title: string | undefined,
       projectId?: string | null,
       permissionMode: PermissionMode = PermissionMode.Ask,
+      modelPreference: ModelEffort | null = null,
     ): AssistantConversationDTO {
       if (projectId != null) deps.projects.getRecord(projectId);
       const now = clock.now();
@@ -992,6 +1110,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       repo.insertConversation({
         id,
         title: title ?? '',
+        model: modelPreference?.model ?? null,
+        variant: modelPreference?.variant ?? null,
         permissionMode,
         projectId: projectId ?? null,
         opencodeSessionId: null,
@@ -1082,6 +1202,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         repo.insertConversation({
           id: childId,
           title: source.title,
+          model: source.model,
+          variant: source.variant,
           projectId: source.projectId,
           opencodeSessionId: null,
           isolated: true,
@@ -1195,8 +1317,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is busy`, { id });
       if (!opencode.isConnected()) throw new AppError(ErrorCode.OpencodeNotReady, 'opencode is not ready');
       // Rendered first: a page about a deleted entity fails before anything is recorded.
-      const skills = deps.skills.selected(skillIds);
-      const systemText = withUserSkills(system(c, page, 'user'), skills);
+      const skills = deps.skills.selected(skillIds, c.projectId);
+      const optional = deps.skills.automatic(c.projectId).filter((item) => !skillIds.includes(item.id));
+      const available = [...skills, ...optional];
+      const systemText = withUserSkills(system(c, page, 'user'), available);
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
       repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
       let shown: AttachmentDTO[] | undefined;
@@ -1231,7 +1355,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
               ErrorCode.AssistantBusy,
               'Assistant stopped before the message was sent; your draft is retained',
             );
+          state.attached.clear();
           turn.intent = text;
+          turn.skills = createSkillRuntime(available);
           const sent = show();
           state.page = page;
           const queued = repo.pendingMessages(id);
@@ -1249,7 +1375,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             continuation !== undefined && continuation.consumedAt === null && continuation.handoffText !== ''
               ? fitContinuation(
                   continuation.handoffText,
-                  await continuationBudget(opencode, model, turnSystem, [...updates, text, section].join('\n\n')),
+                  await continuationBudget(
+                    opencode,
+                    filesDir(id),
+                    model,
+                    turnSystem,
+                    [...updates, text, section].join('\n\n'),
+                  ),
                 )
               : '';
           if (!usage.isRunning(id) || state.stopping || state.deleting)
@@ -1315,14 +1447,19 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         throw new AppError(ErrorCode.NotFound, `No open permission request ${permissionId}`, { permissionId });
       }
       try {
-        await opencode.replyPermission({
-          permissionId,
-          directory: filesDir(id),
-          reply: reply === PermissionDecision.Always ? PermissionDecision.Once : reply,
-        });
-        if (reply === PermissionDecision.Always) {
-          if (pending.bashGrant) deps.permissionReviewer.remember('conversationId', id, pending.bashGrant);
-          else if (pending.permission !== 'bash') state.grants.add(grantKey(pending));
+        if (pending.permission === SKILL_PERMISSION) {
+          if (!state.turn?.skills) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
+          state.turn.skills.reply(permissionId, reply);
+        } else {
+          await opencode.replyPermission({
+            permissionId,
+            directory: filesDir(id),
+            reply: reply === PermissionDecision.Always ? PermissionDecision.Once : reply,
+          });
+          if (reply === PermissionDecision.Always) {
+            if (pending.bashGrant) deps.permissionReviewer.remember('conversationId', id, pending.bashGrant);
+            else if (pending.permission !== 'bash') state.grants.add(grantKey(pending));
+          }
         }
       } catch (error) {
         if (error instanceof AppError && error.code === ErrorCode.PermissionRequestExpired)
@@ -1387,27 +1524,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return { path: relative(dir, absolutePath), absolutePath };
     },
 
-    /** A file the assistant wrote with an app tool: a card in the message stream, like one its own tools wrote. */
-    recordFile(id: string, path: string, lost: readonly OfficeLossItem[]): void {
-      live.get(id)?.attached.add(path);
-      record(get(id), [
-        { kind: TranscriptEntryKind.Attachment, data: lost.length === 0 ? { path } : { path, lost: [...lost] } },
-      ]);
-    },
-
-    files(id: string): AssistantFileDTO[] {
-      get(id);
-      const dir = filesDir(id);
-      if (!existsSync(dir)) return [];
-      return readdirSync(dir, { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile())
-        .map((entry) => {
-          const absolutePath = join(entry.parentPath, entry.name);
-          const stat = statSync(absolutePath);
-          return { path: relative(dir, absolutePath), absolutePath, size: stat.size, modifiedAt: stat.mtimeMs };
-        })
-        .sort((a, b) => a.path.localeCompare(b.path));
-    },
+    recordFile,
+    files,
 
     /** Records a confirmation card in the conversation's message stream (15 §4). */
     recordConfirmation(id: string, confirmationId: string): void {

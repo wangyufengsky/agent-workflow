@@ -1,8 +1,17 @@
 import { z } from 'zod';
 import {
+  discoverSkillsSchema,
+  getSkillVersionSchema,
+  previewSkillSchema,
   projectSkillBindingSchema,
+  SKILL_REQUEST_MAX_BYTES,
   saveSkillSchema,
+  skillCandidateSchema,
   skillCatalogSchema,
+  skillIssueSchema,
+  skillPackageSchema,
+  skillVersionSchema,
+  updateSkillSchema,
   userSkillSchema,
   userSkillScopeSchema,
 } from '../contracts/api/skills.ts';
@@ -32,7 +41,7 @@ export const createSkillOp = defineOperationContract({
   input: saveSkillSchema,
   output: userSkillSchema,
   risk: OperationRisk.Write,
-  http: { method: 'POST', path: '/skills', status: 201 },
+  http: { method: 'POST', path: '/skills', status: 201, bodyLimit: SKILL_REQUEST_MAX_BYTES },
 });
 
 export const updateSkillOp = defineOperationContract({
@@ -40,10 +49,10 @@ export const updateSkillOp = defineOperationContract({
   id: 'skills.update',
   title: 'op.skills.update',
   description: 'Save a new version of a user skill',
-  input: saveSkillSchema.extend(skillId.shape),
+  input: updateSkillSchema,
   output: userSkillSchema,
   risk: OperationRisk.Write,
-  http: { method: 'PUT', path: '/skills/:id' },
+  http: { method: 'PUT', path: '/skills/:id', bodyLimit: SKILL_REQUEST_MAX_BYTES },
 });
 
 export const deleteSkillOp = defineOperationContract({
@@ -99,4 +108,35 @@ export const setSkillScopeOp = defineOperationContract({
   output: userSkillScopeSchema,
   risk: OperationRisk.Write,
   http: { method: 'PUT', path: '/skills/:id/scope' },
+});
+
+export const discoverSkillsOp = defineOperationContract({
+  ...common,
+  id: 'skills.discover',
+  title: 'op.skills.discover',
+  description: 'List local skill sources without enabling them',
+  input: discoverSkillsSchema,
+  output: z.object({ items: z.array(skillCandidateSchema), issues: z.array(skillIssueSchema) }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/skills/discover' },
+});
+export const previewSkillOp = defineOperationContract({
+  ...common,
+  id: 'skills.preview',
+  title: 'op.skills.preview',
+  description: 'Preview a folder, ZIP archive or discovered skill without saving',
+  input: previewSkillSchema,
+  output: z.object({ items: z.array(skillPackageSchema) }),
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/skills/preview', bodyLimit: SKILL_REQUEST_MAX_BYTES },
+});
+export const getSkillVersionOp = defineOperationContract({
+  ...common,
+  id: 'skills.getVersion',
+  title: 'op.skills.getVersion',
+  description: 'Read a published skill version and all its files',
+  input: getSkillVersionSchema,
+  output: skillVersionSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/skills/:id/versions/:version' },
 });

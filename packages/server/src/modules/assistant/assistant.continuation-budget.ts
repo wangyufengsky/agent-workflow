@@ -8,11 +8,12 @@ const UNKNOWN_CONTEXT_LIMIT = 16_384;
 /** Metadata can be unavailable for a provider; use the fixed conservative limit in that case. */
 export async function continuationBudget(
   opencode: OpencodeClient,
+  directory: string,
   model: string | null,
   system: string,
   userText: string,
 ): Promise<number> {
-  const models = await opencode.listModels();
+  const models = await opencode.listModels(directory);
   const key = model ?? models.defaultModel;
   const selected = models.available.find((m) => `${m.providerId}/${m.modelId}` === key);
   const limit = selected?.contextLimit ?? UNKNOWN_CONTEXT_LIMIT;

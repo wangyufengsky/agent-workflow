@@ -7,6 +7,7 @@ import {
 } from '@aw/shared';
 import { useRef, useState } from 'react';
 import { ATTACHMENTS_COPY as C } from '../../copy/attachments.ts';
+import { createDraftList } from '../../state/use-text-draft.ts';
 import { removeAttachment, snapshotProjectFile, tooLargeError, uploadAttachment } from './attachments.api.ts';
 
 /**
@@ -21,12 +22,14 @@ export type DraftAttachment =
   | { key: string; name: string; state: 'ready'; attachment: AttachmentDTO }
   | { key: string; name: string; state: 'failed'; error: unknown };
 
+const useDraftItems = createDraftList<DraftAttachment>();
+
 /**
  * The attachments of one input (30 §2): uploaded as soon as they are picked, sent with the text, then cleared. Like
- * the text they live in the component only; one never sent is removed by the backend's cleanup (30 §4).
+ * the text they live in memory only; one never sent is removed by the backend's cleanup (30 §4).
  */
-export function useAttachmentDraft(reservedSlots = 0) {
-  const [items, setItems] = useState<DraftAttachment[]>([]);
+export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
+  const [items, setItems] = useDraftItems(conversationId);
   const [notice, setNotice] = useState<string>();
   const pending = useRef(new Set<string>());
   const availableSlots = ATTACHMENTS_PER_INPUT_MAX - reservedSlots;

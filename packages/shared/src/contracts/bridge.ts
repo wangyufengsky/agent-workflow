@@ -34,6 +34,7 @@ export const browserPromptSchema = z.discriminatedUnion('kind', [
     kind: z.literal('login'),
     id: promptIdSchema,
     host: z.string(),
+    personal: z.boolean().optional(),
     realm: z.string(),
     scheme: z.string(),
     isProxy: z.boolean(),
@@ -42,6 +43,7 @@ export const browserPromptSchema = z.discriminatedUnion('kind', [
     kind: z.literal('certificate'),
     id: promptIdSchema,
     host: z.string(),
+    personal: z.boolean().optional(),
     certificates: z.array(
       z.object({
         fingerprint: z.string(),
@@ -95,6 +97,7 @@ export interface AwBridge {
     /** Puts the tab over this area of the window (CSS pixels), or takes it off the window with null. */
     place(tabId: string, rect: BrowserRect | null): void;
     setWatchZoom(tabId: string, zoom: BrowserWatchZoom): void;
+    personal(action: PersonalBrowserAction): void;
     back(tabId: string): void;
     forward(tabId: string): void;
     reload(tabId: string): void;
@@ -120,3 +123,10 @@ export type BrowserWatchZoom = z.infer<typeof browserWatchZoomSchema>;
 
 /** Path of a PPT's print view, the page the hidden window prints (23 §6.1). */
 export const pptPrintPath = (deckId: string) => `/ppt/${encodeURIComponent(deckId)}/print`;
+
+export const personalBrowserActionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('zoom'), tabId: z.string(), factor: z.number().min(0.25).max(5) }),
+  z.object({ kind: z.literal('detach'), tabId: z.string(), detached: z.boolean() }),
+  z.object({ kind: z.literal('cancel'), downloadId: z.string() }),
+]);
+export type PersonalBrowserAction = z.infer<typeof personalBrowserActionSchema>;

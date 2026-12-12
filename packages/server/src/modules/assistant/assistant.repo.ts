@@ -1,7 +1,7 @@
 import {
   AppError,
   type AssistantConfirmationResult,
-  type AssistantConfirmationStatus,
+  AssistantConfirmationStatus,
   assistantConfirmationResultSchema,
   ErrorCode,
 } from '@aw/shared';
@@ -46,6 +46,19 @@ export function createAssistantRepo(db: DbExecutor) {
   const confirmations = assistantConfirmationsTable;
   const outbox = assistantOutboxTable;
   return {
+    pendingConfirmations(id?: string) {
+      return db
+        .select({ id: confirmations.id, conversationId: confirmations.conversationId })
+        .from(confirmations)
+        .where(
+          and(
+            eq(confirmations.status, AssistantConfirmationStatus.Pending),
+            id === undefined ? undefined : eq(confirmations.conversationId, id),
+          ),
+        )
+        .orderBy(asc(confirmations.createdAt))
+        .all();
+    },
     listContinuations() {
       return db.select().from(assistantContinuationsTable).all().map(toContinuation);
     },

@@ -6,6 +6,7 @@ import { BATCHES_COPY } from '../../copy/batches.ts';
 import { HOME_COPY as C } from '../../copy/home.ts';
 import { INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { INBOX_COPY } from '../../copy/tasks.ts';
+import { usePane, usePanelOpen, useWide } from '../assistant/pane.tsx';
 import { ModelSlotsLine } from '../attempts/model-slots.tsx';
 import { TaskBadge } from '../tasks/task-badge.tsx';
 import styles from './home.module.css';
@@ -19,7 +20,11 @@ const RAIL_MIN_WINDOW = 1180;
  * one line each. Tasks the assistant starts show up here as their cards appear in the conversation.
  */
 export function WorkRail() {
-  const [open, setOpen] = useState(() => window.innerWidth >= RAIL_MIN_WINDOW);
+  const wide = useWide(RAIL_MIN_WINDOW);
+  const [shown, setShown] = usePanelOpen('aw.work.open', true);
+  const [narrow, setNarrow] = useState(false);
+  const [open, setOpen] = wide ? ([shown, setShown] as const) : ([narrow, setNarrow] as const);
+  const pane = usePane('work', 280, 190, 390);
   const { attention, batches, initiatives, sections } = useWork();
   if (!open) {
     return (
@@ -30,7 +35,8 @@ export function WorkRail() {
   }
   const working = sections.filter((s) => s.tasks.length > 0);
   return (
-    <aside className={styles.rail} aria-label={C.rail}>
+    <aside className={styles.rail} style={{ width: pane.width }} aria-label={C.rail}>
+      {pane.handle}
       <div className={styles.railHead}>
         <span className="grow">{C.rail}</span>
         <IconButton icon="chevRight" label={C.railHide} onClick={() => setOpen(false)} />

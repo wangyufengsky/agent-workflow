@@ -41,7 +41,7 @@ test('验收清单：开始任务时填写 → 核验步骤逐项给结论 → �
 
   await page.goto(`/?projectId=${project.id}`);
   await pickWorkflow(page, '修 Bug');
-  await page.getByLabel('需求').fill('订单搜索不到');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('订单搜索不到');
   await page.getByRole('button', { name: '验收要求' }).click();
   await page.getByLabel('要求 1').fill('按订单号搜索');
   await page.getByLabel('预期结果 1').fill('只显示匹配订单');
@@ -152,7 +152,7 @@ test('「直接开始」默认收起：展开后 Esc 收起并还焦点，开始
 
   await pickWorkflow(page, '修 Bug');
   await expect(flows).toBeHidden();
-  await expect(page.getByLabel('需求')).toBeFocused();
+  await expect(page.getByRole('textbox', { name: '需求', exact: true })).toBeFocused();
   await page.getByRole('button', { name: '换一个流程 · 开始任务 · 修 Bug' }).click();
   await expect(flows.getByRole('button', { name: '修 Bug', exact: true })).toBeFocused();
   await flows.getByRole('button', { name: '代码审查', exact: true }).click();

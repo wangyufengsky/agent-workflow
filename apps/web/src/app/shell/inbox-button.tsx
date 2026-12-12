@@ -5,6 +5,9 @@ import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { Drawer } from '../../components/drawer.tsx';
 import { INBOX_COPY as C } from '../../copy/tasks.ts';
+import { conversationsQuery } from '../../features/assistant/assistant.queries.ts';
+import { titleOf } from '../../features/assistant/conversation-menu.tsx';
+import { locateMessage, waitingFor } from '../../features/assistant/reading-position.ts';
 import { inboxCountQuery, inboxQuery } from '../../features/inbox/inbox.queries.ts';
 import { InboxCard } from '../../features/inbox/inbox-card.tsx';
 import { ROUTES } from '../routes.ts';
@@ -15,7 +18,11 @@ import { ROUTES } from '../routes.ts';
  */
 export function InboxButton() {
   const [open, setOpen] = useState(false);
-  const count = useQuery(inboxCountQuery).data ?? 0;
+  const approvals = (useQuery(conversationsQuery).data ?? []).flatMap((c) => {
+    const key = waitingFor(c);
+    return key === undefined ? [] : [{ conversation: c, key }];
+  });
+  const count = (useQuery(inboxCountQuery).data ?? 0) + approvals.length;
   const blocking = useQuery({ ...inboxQuery({ status: InboxStatus.Open, blocking: true }), enabled: open });
   const deliveries = useQuery({ ...inboxQuery({ status: InboxStatus.Open, blocking: false }), enabled: open });
   return (
@@ -33,8 +40,27 @@ export function InboxButton() {
           </Link>
         }
       >
+        {approvals.map(({ conversation, key }) => (
+          <Link
+            key={conversation.id}
+            className="btn"
+            to={ROUTES.home}
+            search={{ conversation: conversation.id }}
+            onClick={() => {
+              locateMessage(conversation.id, key);
+              setOpen(false);
+            }}
+          >
+            {titleOf(conversation)}
+          </Link>
+        ))}
         {blocking.data !== undefined && deliveries.data !== undefined && (
-          <InboxGroups onHandoff={() => setOpen(false)} blocking={blocking.data} deliveries={deliveries.data} />
+          <InboxGroups
+            hasApprovals={approvals.length > 0}
+            onHandoff={() => setOpen(false)}
+            blocking={blocking.data}
+            deliveries={deliveries.data}
+          />
         )}
       </Drawer>
     </>
@@ -42,17 +68,21 @@ export function InboxButton() {
 }
 
 function InboxGroups({
+  hasApprovals,
   blocking,
   deliveries,
   onHandoff,
 }: {
+  hasApprovals: boolean;
   onHandoff: () => void;
   blocking: InboxItemDTO[];
   deliveries: InboxItemDTO[];
 }) {
   return (
     <div className="col">
-      {blocking.length === 0 && <p className="hint">{deliveries.length === 0 ? C.empty : C.noneWaiting}</p>}
+      {!hasApprovals && blocking.length === 0 && (
+        <p className="hint">{deliveries.length === 0 ? C.empty : C.noneWaiting}</p>
+      )}
       {blocking.map((item) => (
         <InboxCard key={item.id} item={item} onHandoff={onHandoff} />
       ))}

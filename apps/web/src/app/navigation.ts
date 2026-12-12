@@ -3,6 +3,7 @@ import type { IconName } from '../components/icon.tsx';
 import { MEMORY_COPY } from '../copy/assistant.ts';
 import { NAV_COPY } from '../copy/nav.ts';
 import { SKILLS_COPY } from '../copy/skills.ts';
+import { WORKBENCH_COPY } from '../copy/workbench.ts';
 import { ROUTES, type RoutePath } from './routes.ts';
 
 export type NavItem = {
@@ -27,6 +28,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { id: 'projects', route: ROUTES.projects, label: NAV_COPY.projects, icon: 'folder', visibleIn: BOTH },
   { id: 'knowledge', route: ROUTES.knowledge, label: NAV_COPY.knowledge, icon: 'book', visibleIn: BOTH },
   { id: 'assistantMemory', route: ROUTES.assistantMemory, label: MEMORY_COPY.title, icon: 'memory', visibleIn: BOTH },
+  { id: 'browser', route: ROUTES.browser, label: WORKBENCH_COPY.browser, icon: 'browser', visibleIn: BOTH },
   { id: 'skills', route: ROUTES.skills, label: SKILLS_COPY.title, icon: 'sparkle', visibleIn: BOTH },
   // PPT, insights and team are pro-only in the sidebar, their routes stay open to both (38 C1, D158).
   { id: 'ppt', route: ROUTES.ppt, label: NAV_COPY.ppt, icon: 'slides', visibleIn: PRO, group: 'pro' },

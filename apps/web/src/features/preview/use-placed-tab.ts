@@ -2,12 +2,16 @@ import { type RefObject, useEffect, useSyncExternalStore } from 'react';
 import { useUiStore } from '../../state/ui.store.ts';
 
 /** An open Radix dialog (the dialogs, drawers and the ⌘K palette all are one), or an alert dialog. */
-const OPEN_DIALOG = '[role="dialog"][data-state="open"], [role="alertdialog"]';
+const OPEN_DIALOG = '[role="dialog"][data-state="open"], [role="alertdialog"], [popover]:popover-open';
 
 function subscribeToDialogs(onChange: () => void): () => void {
   const observer = new MutationObserver(onChange);
   observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ['data-state'] });
-  return () => observer.disconnect();
+  document.addEventListener('toggle', onChange, true);
+  return () => {
+    observer.disconnect();
+    document.removeEventListener('toggle', onChange, true);
+  };
 }
 const dialogOpen = () => document.querySelector(OPEN_DIALOG) !== null;
 

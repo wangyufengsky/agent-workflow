@@ -128,6 +128,8 @@ opencode 全局事件 `permission.asked`（含 `id`、`sessionID`、`permission`
 
 新增依赖须在本表登记并说明用途。
 
+Skill 包导入使用 `yauzl` 3.4.0（类型声明 `@types/yauzl` 3.4.0）。逐项校验 ZIP 原始条目和解压大小，避免同路径条目被覆盖后丢失冲突信息。
+
 ## 4. 仓库结构
 
 ```

@@ -50,7 +50,7 @@ test('开始任务时附上文件：不支持的先移除才能开始，任务�
 
   await page.goto(`/?projectId=${project.id}`);
   await pickWorkflow(page, '修 Bug');
-  await page.getByLabel('需求').fill('订单搜索不到');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('订单搜索不到');
   const picker = page.locator('input[type="file"]');
   const attached = page.getByRole('list', { name: '附加的资料' });
 

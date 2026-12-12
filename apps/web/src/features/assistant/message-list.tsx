@@ -43,6 +43,7 @@ import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { FileCard } from './file-card.tsx';
+import { locationKey, useReadingPosition } from './reading-position.ts';
 import { ReplyMarkdown } from './reply-markdown.tsx';
 import { type ToolResult, ToolRow } from './tool-row.tsx';
 
@@ -188,6 +189,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
     case TranscriptEntryKind.System: {
       // Same notice as a task step's stream, e.g. why opencode is retrying the model request (D163).
       const label = TRANSCRIPT_SYSTEM_LABEL[entry.data.event];
+      if (entry.data.skill) return <UsedSkills skills={[entry.data.skill]} label={label} />;
       const { detail } = entry.data;
       return <p className={styles.system}>{detail === undefined ? label : STREAM_COPY.noticeDetail(label, detail)}</p>;
     }
@@ -251,7 +253,13 @@ const Message = memo(function Message({
   const body = Body({ entry, ctx, fresh });
   if (body === null) return null;
   return (
-    <div className={styles.message} data-kind={entry.kind} data-fresh={fresh || undefined}>
+    <div
+      className={styles.message}
+      data-message-key={locationKey(entry)}
+      tabIndex={-1}
+      data-kind={entry.kind}
+      data-fresh={fresh || undefined}
+    >
       {body}
     </div>
   );
@@ -314,6 +322,7 @@ function Stream({
     `${last?.seq}:${lastLength}:${conversation.busy}:${confirmations?.length ?? 0}`,
     liveCount,
   );
+  const scroll = useReadingPosition(conversation.id, stick, pages);
   const anchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const oldest = pages.data?.pages.at(-1);
   const loadOlder = () => {
@@ -339,7 +348,7 @@ function Stream({
     );
   return (
     <>
-      <div className={styles.feed} ref={stick.ref} onScroll={stick.onScroll}>
+      <div className={styles.feed} ref={stick.ref} onScroll={scroll}>
         {pages.hasNextPage && (
           <Button size="sm" variant="ghost" pending={pages.isFetchingNextPage} onClick={loadOlder}>
             {C.earlierMessages}

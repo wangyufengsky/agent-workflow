@@ -42,10 +42,14 @@ export function isStartupEnvironmentToolOnly(name: string): boolean {
   return toolOnly.has(name.toUpperCase());
 }
 
+export function isReservedStartupEnvironmentName(name: string): boolean {
+  return reserved.has(name.toUpperCase());
+}
+
 const name = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Use a standard environment variable name')
-  .refine((value) => !reserved.has(value.toUpperCase()), 'This name is managed by the application');
+  .refine((value) => !isReservedStartupEnvironmentName(value), 'This name is managed by the application');
 const value = z.string().refine((value) => !value.includes('\0'), 'Environment values cannot contain NUL');
 
 function inputSchema(name: z.ZodString, value: z.ZodString) {

@@ -22,7 +22,7 @@ export type OperationContract<I extends z.ZodObject = z.ZodObject, O extends z.Z
   /** Decides assistant confirmation; mislabelling is a security defect (06 §4). */
   risk: OperationRisk;
   /** `status` defaults to 200 (204 when the output is `z.void()`). */
-  http: { method: HttpMethod; path: string; status?: 200 | 201 | 204 };
+  http: { method: HttpMethod; path: string; status?: 200 | 201 | 204; bodyLimit?: number };
   expose: { palette: boolean; assistant: boolean };
   /** Input fields holding secrets: never part of the assistant tool schema (D28). */
   credentialFields: ReadonlyArray<keyof z.input<I> & string>;

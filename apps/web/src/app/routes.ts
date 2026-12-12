@@ -5,6 +5,7 @@ export const ROUTES = {
   /** The same environment checks inside the shell (14 §3.1a). */
   environment: '/environment',
   home: '/',
+  browser: '/browser',
   tasks: '/tasks',
   task: '/tasks/$taskId',
   node: '/tasks/$taskId/nodes/$nodeId',

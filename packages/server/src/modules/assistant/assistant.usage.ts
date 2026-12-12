@@ -57,12 +57,19 @@ export function createAssistantUsage(deps: {
   }
 
   return {
-    start(conversationId: string, source: 'user' | 'app', messageId: string) {
+    start(
+      conversationId: string,
+      source: 'user' | 'app',
+      messageId: string,
+      model: string | null,
+      variant: string | null,
+    ) {
       const timeoutMs = deps.settings.get('attempt.timeoutMinutes') * 60_000;
       const turn = repo.create({
         conversationId,
         source,
-        model: deps.settings.get('ai.defaultModel'),
+        model,
+        variant,
         startedAt: deps.clock.now(),
         timeoutMs,
       });

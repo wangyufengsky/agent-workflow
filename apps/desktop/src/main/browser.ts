@@ -9,12 +9,15 @@ import {
   blockReason,
   browserPortRequestSchema,
   browserShortcutSchema,
+  PERSONAL_PARTITION,
+  type PersonalBrowserAction,
   urlAccess,
 } from '@aw/shared';
 import { app, type BrowserWindow, type Session, screen, type UtilityProcess, WebContentsView } from 'electron';
 import { createPartitionNetwork } from './browser-network.ts';
 import type { BrowserPrompts } from './browser-prompts.ts';
 import { createBrowserWatch, isWatchMetrics } from './browser-watch.ts';
+import { createPersonalDownloads, createPersonalView } from './personal-browser.ts';
 
 type Tab = {
   tabId: string;
@@ -26,6 +29,7 @@ type Tab = {
   caseSession: boolean;
   onWindow: boolean;
   watch?: ReturnType<typeof createBrowserWatch>;
+  personal?: ReturnType<typeof createPersonalView>;
 };
 
 export type BrowserTabsDeps = {
@@ -50,6 +54,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
   const byContents = new Map<number, Tab>();
   const configured = new Set<Session>();
   const network = createPartitionNetwork();
+  const downloads = createPersonalDownloads(emit);
   let watchShield: WebContentsView | undefined;
   let shieldedTab: Tab | undefined;
   let drag: { x: number; y: number } | undefined;
@@ -158,7 +163,11 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
     });
     ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     ses.setPermissionCheckHandler(() => false);
-    ses.on('will-download', (event) => event.preventDefault());
+    ses.on('will-download', (event, item, contents) => {
+      const tab = byContents.get(contents.id);
+      if (tab?.personal === undefined) return event.preventDefault();
+      downloads.start(tab.tabId, item);
+    });
   }
 
   /**
@@ -178,9 +187,11 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
       tab.view.webContents.stop();
       return;
     }
+    if (tab.personal?.isDetached()) window()?.focus();
     void prompts
       .certificate({
         host,
+        ...(tab.personal !== undefined && { personal: true }),
         certificates: certificates.map((c) => ({
           fingerprint: c.fingerprint,
           subject: c.subjectName,
@@ -200,6 +211,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
   });
 
   function forget(tab: Tab): void {
+    tab.personal?.attach();
     tabs.delete(tab.tabId);
     byContents.delete(tab.contentsId);
     hide(tab);
@@ -305,8 +317,15 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
     contents.on('login', (event, _details, auth, callback) => {
       if (!hasUserControl(tab)) return;
       event.preventDefault();
+      if (tab.personal?.isDetached()) window()?.focus();
       void prompts
-        .login({ host: auth.host, realm: auth.realm, scheme: auth.scheme, isProxy: auth.isProxy })
+        .login({
+          ...(tab.personal !== undefined && { personal: true }),
+          host: auth.host,
+          realm: auth.realm,
+          scheme: auth.scheme,
+          isProxy: auth.isProxy,
+        })
         .then((credentials) =>
           credentials === null ? callback() : callback(credentials.username, credentials.password),
         );
@@ -319,6 +338,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
 
     // A view that never loaded a page has no renderer: Page.enable would never answer (29 §12 V1).
     await contents.loadURL('about:blank');
+    if (op.partition === PERSONAL_PARTITION) tab.personal = createPersonalView(tab.tabId, view, emit);
     contents.debugger.attach('1.3');
     contents.debugger.on('message', (_event, method, params, sessionId) => {
       emit({ type: 'browser.cdpEvent', tabId: tab.tabId, method, params, ...(sessionId ? { sessionId } : {}) });
@@ -400,11 +420,30 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
         hide(tab);
         return;
       }
+      if (tab.personal?.isDetached()) return;
       if (!tab.onWindow) win.contentView.addChildView(tab.view);
       tab.onWindow = true;
       tab.view.setBounds(rect);
       shield(tab);
       tab.watch?.refresh();
+    },
+    personal(action: PersonalBrowserAction): void {
+      if (action.kind === 'cancel') {
+        downloads.cancel(action.downloadId);
+        return;
+      }
+      const tab = tabs.get(action.tabId);
+      if (tab?.personal === undefined) return;
+      if (action.kind === 'zoom') {
+        tab.view.webContents.setZoomFactor(action.factor);
+        // Chromium 按站点共享缩放比例。
+        for (const entry of tabs.values()) entry.personal?.report();
+      } else if (action.detached && !tab.personal.isDetached()) {
+        hide(tab);
+        tab.personal.detach();
+      } else if (!action.detached) {
+        tab.personal.attach();
+      }
     },
     setWatchZoom(tabId: string, zoom: BrowserWatchZoom): void {
       const tab = tabs.get(tabId);
@@ -436,7 +475,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
      */
     closeUserTabs(): void {
       for (const tab of [...tabs.values()]) {
-        if (tab.caseSession) {
+        if (tab.caseSession || tab.personal !== undefined) {
           hide(tab);
           continue;
         }

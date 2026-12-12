@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { browserPolicySchema } from '../browser/policy.ts';
 import { browserBlockReasonSchema } from '../enums/browser.ts';
+import { personalDownloadSchema, personalTabSchema } from './api/browser.ts';
 
 /**
  * Backend (utilityProcess) ↔ Electron main messages for browser tabs (29 §5.1). Main holds the views, relays CDP and
@@ -76,6 +77,8 @@ export type BrowserPortResponse = z.infer<typeof browserPortResponseSchema>;
 
 /** Main → backend, unasked. CDP events come only for the domains the backend enabled. */
 export const browserPortEventSchema = z.discriminatedUnion('type', [
+  personalTabSchema.extend({ type: z.literal('browser.personalTab'), visit: z.boolean() }),
+  z.object({ type: z.literal('browser.download'), tabId: tabIdSchema, download: personalDownloadSchema }),
   z.object({
     type: z.literal('browser.cdpEvent'),
     tabId: tabIdSchema,

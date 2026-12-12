@@ -29,6 +29,7 @@ const bridge: AwBridge = {
         ipcRenderer.removeListener('aw:browser-shortcut', receive);
       };
     },
+    personal: (action) => ipcRenderer.send('aw:browser-personal', action),
     place: (tabId, rect) => ipcRenderer.send('aw:browser-place', tabId, rect),
     setWatchZoom: (tabId, zoom) => ipcRenderer.send('aw:browser-watch-zoom', tabId, zoom),
     back: (tabId) => ipcRenderer.send('aw:browser-back', tabId),

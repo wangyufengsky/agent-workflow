@@ -769,3 +769,10 @@ class AppError extends Error {
 ## 性能优化（48 §4.2）
 
 `perf_optimize` 包含确定性采集节点 `perf_baseline` 和 `perf_verify`。系统按该任务的 Git 相对路径 glob 执行 `diff_scope` 验收，失败时返回 `DIFF_SCOPE_EXCEEDED`（HTTP 422）及 `outside` 路径列表。`PERFORMANCE_VERIFICATION_REQUIRED`（HTTP 409）表示当前候选提交尚未完成验证。`PERFORMANCE_PREVIEW_ACTIVE` 提示停止此任务的页面预览后重试本地性能用例。压测退出码 0 表示达标，1 表示未达标，其他退出码表示采集中断或失败。前两种都保存指标。行为验证失败会阻止交付。
+
+## 日常工作台（50 · 01–06）
+
+- `TranscriptSystemEvent.SkillLoaded` 为 `skill_loaded`，记录任务绑定或本轮自动加载的名称和版本。自动加载时，系统消息的 skill 含固定包的 id、name 和 version。手动选择沿用用户消息的 `skills`。脚本在原权限事件中使用 `skill_script`，不新增审批状态。
+- `ServerEventType.PersonalBrowserUpdated` 为 `browser.personal_updated`，载荷为空对象，仅提示刷新个人页面或下载列表。操作不通过助手 MCP 暴露。
+- `McpToolName.UserSkill` 为 `user_skill`，见 [12](12-mcp-tools.md)。包处理错误沿用 `SKILL_INVALID`。入口最多 1,048,576 个字符，解包后文件最多 2,048 个、共 32 MiB。仅预览、保存和更新包的 HTTP 请求体允许 64 MiB，以容纳 Base64 与元数据。
+- `ASSISTANT_MODEL_UNAVAILABLE`（409）表示所选模型或强度在会话目录不可用。重新选择后再发送，不代用户改换模型。

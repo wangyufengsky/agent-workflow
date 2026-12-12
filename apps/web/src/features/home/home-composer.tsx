@@ -37,10 +37,12 @@ import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
 import { BROWSER_TEST_COPY, COMPARISON_COPY, HOME_TASK_COPY, PERFORMANCE_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
-import { useTextDraft } from '../../state/use-text-draft.ts';
+import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { AddMenu, type AddMenuItem } from '../assistant/add-menu.tsx';
 import { useAbortAssistant, useSetConversationPermission } from '../assistant/assistant.queries.ts';
+import { useBrowserShare } from '../assistant/browser-surface.tsx';
 import { useContextAttachments } from '../assistant/context-attachments.tsx';
+import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { useAsk } from '../assistant/use-ask.ts';
 import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
@@ -109,13 +111,15 @@ export function HomeComposer({
 }) {
   const workflows = useQuery(workflowsQuery);
   const templates = useQuery(initiativeTemplatesQuery);
+  const model = useConversationModel(conversation, assistantProjectId);
   const continuation = conversation?.continuation;
   const [text, setText] = useTextDraft(
     conversation && !initialWorkflowKey && initialRequirement === undefined
-      ? 'assistant:' + conversation.id
+      ? `assistant:${conversation.id}`
       : undefined,
     initialRequirement ?? (continuation?.consumedAt === null ? continuation.draftText : null) ?? '',
   );
+  useBrowserShare(text, setText, true);
   const [workflowKey, setWorkflowKey] = useState(initialWorkflowKey);
   const [templateKey, setTemplateKey] = useState<string>();
   // 「让 AI 拆解」: an initiative the AI breaks down, instead of one made from a template (34 §5.1).
@@ -125,7 +129,7 @@ export function HomeComposer({
   const [draftMode, setDraftMode] = useState<PermissionMode>(PermissionMode.Ask);
   const changeMode = useSetConversationPermission();
   const chatMode = conversation?.permissionMode ?? draftMode;
-  const [skillIds, setSkillIds] = useState<string[]>([]);
+  const [skillIds, setSkillIds] = useSkillDraft(conversation?.id);
   const abort = useAbortAssistant();
   const input = useRef<HTMLTextAreaElement>(null);
   const focusSeq = useUiStore((s) => s.homeInputFocus);
@@ -135,7 +139,7 @@ export function HomeComposer({
   ]);
   const prefill = useQueries({ queries: prefillIds.map(attachmentQuery) });
   const prefillAttachments = prefill.flatMap(({ data }) => (data === undefined ? [] : [data]));
-  const files = useAttachmentDraft(prefillIds.length + (knowledgeDraft === undefined ? 0 : 1));
+  const files = useAttachmentDraft(prefillIds.length + (knowledgeDraft === undefined ? 0 : 1), conversation?.id);
   const context = useContextAttachments(files);
   const [flowsOpen, setFlowsOpen] = useState(false);
   const flowsId = useId();
@@ -375,6 +379,7 @@ export function HomeComposer({
       !empty &&
       !busy &&
       !ask.isPending &&
+      !model.pending &&
       !files.blocked
     ) {
       ask.ask(
@@ -396,7 +401,7 @@ export function HomeComposer({
     e.preventDefault();
     send();
   };
-  const slash = useSlashSkills(input, text, setText, skillIds, setSkillIds, mode === undefined);
+  const slash = useSlashSkills(input, text, setText, skillIds, setSkillIds, mode === undefined, selectedAssistantId);
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.keyDown(e)) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -763,6 +768,7 @@ export function HomeComposer({
         )}
         <div className={styles.boxFoot}>
           <AddMenu items={addItems} onOpen={context.capture} />
+          {mode === undefined && model.picker}
 
           {!initiativeMode && (
             <PermissionPicker
@@ -917,17 +923,15 @@ export function HomeComposer({
               <Icon name="stop" size="sm" />
             </button>
           ) : (
-            <>
-              <button
-                type="submit"
-                className={styles.send}
-                aria-label={C.send}
-                title={ASSISTANT_COPY.sendHint}
-                disabled={empty || ask.isPending || files.blocked || knowledgeDraft !== undefined}
-              >
-                {ask.isPending ? <span className="spin" aria-hidden="true" /> : <Icon name="arrowUp" size="sm" />}
-              </button>
-            </>
+            <button
+              type="submit"
+              className={styles.send}
+              aria-label={C.send}
+              title={ASSISTANT_COPY.sendHint}
+              disabled={empty || ask.isPending || model.pending || files.blocked || knowledgeDraft !== undefined}
+            >
+              {ask.isPending ? <span className="spin" aria-hidden="true" /> : <Icon name="arrowUp" size="sm" />}
+            </button>
           )}
         </div>
         {task.create.isError && <ErrorState error={task.create.error} />}

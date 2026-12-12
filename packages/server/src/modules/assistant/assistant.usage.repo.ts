@@ -15,7 +15,9 @@ const decode = (row: Row): AssistantTurn => ({
 
 export function createAssistantUsageRepo(db: DbExecutor) {
   return {
-    create(input: Pick<Row, 'conversationId' | 'source' | 'model' | 'startedAt' | 'timeoutMs'>): AssistantTurn {
+    create(
+      input: Pick<Row, 'conversationId' | 'source' | 'model' | 'variant' | 'startedAt' | 'timeoutMs'>,
+    ): AssistantTurn {
       return decode(
         db
           .insert(turns)
@@ -109,6 +111,7 @@ export function createAssistantUsageRepo(db: DbExecutor) {
           status: row.status,
           endReason: row.endReason,
           model: row.model,
+          variant: row.variant,
           startedAt: row.startedAt,
           endedAt: row.endedAt,
           elapsedMs: row.status === AssistantTurnStatus.Running ? now - row.startedAt : row.elapsedMs,

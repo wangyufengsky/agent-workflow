@@ -35,6 +35,9 @@ import {
   SEARCH_DESIGNS_DESCRIPTION,
   searchDesignsInputSchema,
   UiMode,
+  USER_SKILL_DESCRIPTION,
+  type UserSkillInput,
+  userSkillInputSchema,
 } from '@aw/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -260,6 +263,15 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
           );
           if ('output' in result) return result.output;
           return confirmations.dispatch(conversation.id, actAssistantBrowserOp.id, result.confirmation);
+        },
+      },
+      {
+        name: McpToolName.UserSkill,
+        mode: UiMode.Simple,
+        description: USER_SKILL_DESCRIPTION,
+        input: userSkillInputSchema,
+        handler(input: UserSkillInput, { conversation, signal }) {
+          return conversations.useSkill(conversation, input, signal);
         },
       },
       {

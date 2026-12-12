@@ -6,7 +6,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
-import { useTextDraft } from '../../state/use-text-draft.ts';
+import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { useSetConversationPermission } from '../assistant/assistant.queries.ts';
 import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
 import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
@@ -16,7 +16,9 @@ import { useSlashSkills } from '../skills/assistant-skill-picker.tsx';
 import { AddMenu } from './add-menu.tsx';
 import styles from './assistant.module.css';
 import { useAbortAssistant } from './assistant.queries.ts';
+import { useBrowserShare } from './browser-surface.tsx';
 import { useContextAttachments } from './context-attachments.tsx';
+import { useConversationModel } from './conversation-model.tsx';
 import { ConversationProjectSelect } from './conversation-project-select.tsx';
 import { UsageButton } from './usage-line.tsx';
 import { useAsk } from './use-ask.ts';
@@ -39,17 +41,19 @@ export function Composer({
   projectId: string | null;
   onProjectChange: (id: string | null) => void;
 }) {
+  const model = useConversationModel(conversation, projectId);
   const continuation = conversation?.continuation;
   const [text, setText] = useTextDraft(
-    conversation && 'assistant:' + conversation.id,
+    conversation && `assistant:${conversation.id}`,
     continuation?.consumedAt === null ? (continuation.draftText ?? '') : '',
   );
+  useBrowserShare(text, setText, !disabled);
   const [draftMode, setDraftMode] = useState<PermissionMode>(PermissionMode.Ask);
   const changeMode = useSetConversationPermission();
   const chatMode = conversation?.permissionMode ?? draftMode;
-  const [skillIds, setSkillIds] = useState<string[]>([]);
+  const [skillIds, setSkillIds] = useSkillDraft(conversation?.id);
   const projects = useQuery(projectsQuery).data ?? [];
-  const files = useAttachmentDraft();
+  const files = useAttachmentDraft(0, conversation?.id);
   const boundId = conversation === undefined ? projectId : conversation.projectId;
   const pickers = useAttachmentPickers(
     files,
@@ -57,14 +61,14 @@ export function Composer({
   );
   const context = useContextAttachments(files);
   const { ask, isPending, error } = useAsk();
-  const slash = useSlashSkills(inputRef, text, setText, skillIds, setSkillIds);
+  const slash = useSlashSkills(inputRef, text, setText, skillIds, setSkillIds, true, boundId);
   const abort = useAbortAssistant();
   const busy = conversation?.busy === true;
   const empty = text.trim() === '';
 
   const submit = (e: FormEvent | KeyboardEvent) => {
     e.preventDefault();
-    if (empty || busy || disabled || isPending || files.blocked) return;
+    if (empty || busy || disabled || isPending || model.pending || files.blocked) return;
     ask(
       text.trim(),
       conversation,
@@ -124,6 +128,7 @@ export function Composer({
             ]}
             onOpen={context.capture}
           />
+          {model.picker}
           <PermissionPicker
             value={chatMode}
             disabled={changeMode.isPending}
@@ -152,7 +157,7 @@ export function Composer({
               className={styles.send}
               aria-label={C.send}
               title={C.send}
-              disabled={empty || isPending || disabled || files.blocked}
+              disabled={empty || isPending || disabled || model.pending || files.blocked}
             >
               {isPending ? <span className="spin" aria-hidden="true" /> : <Icon name="arrowUp" size="sm" />}
             </button>

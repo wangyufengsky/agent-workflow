@@ -20,7 +20,7 @@ function LoginDialog({ prompt, done }: { prompt: LoginPrompt; done: () => void }
       open
       onOpenChange={(open) => !open && answer(null)}
       title={prompt.isProxy ? C.proxyTitle(prompt.host) : C.loginTitle(prompt.host)}
-      description={C.loginLede(prompt.realm)}
+      description={prompt.personal ? C.personalLogin : C.loginLede(prompt.realm)}
       footer={
         <>
           <Button onClick={() => answer(null)}>{C.cancel}</Button>
@@ -75,7 +75,7 @@ function CertificateDialog({ prompt, done }: { prompt: CertificatePrompt; done: 
       open
       onOpenChange={(open) => !open && answer(null)}
       title={C.certificateTitle(prompt.host)}
-      description={C.certificateLede}
+      description={prompt.personal ? C.personalCertificate : C.certificateLede}
       footer={
         <>
           <Button onClick={() => answer(null)}>{C.cancel}</Button>

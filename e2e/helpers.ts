@@ -205,7 +205,7 @@ export async function startTask(
   await page.goto(`/?projectId=${project.id}`);
   await pickWorkflow(page, workflow);
   await expect(page.getByRole('button', { name: '项目', exact: true })).toHaveAccessibleDescription(project.name);
-  await page.getByLabel('需求').fill(requirement);
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill(requirement);
   await page.getByRole('button', { name: /^开始/ }).click();
   // Starting creates the task's worktree first (up to 9 s on the Windows runner).
   await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+/, { timeout: TASK_RUN_TIMEOUT_MS });

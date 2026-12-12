@@ -13,10 +13,11 @@ import { projectsQuery } from '../projects/projects.queries.ts';
 import { workflowRolesQuery, workflowsQuery } from '../tasks/tasks.queries.ts';
 import { audienceOptions, catalogEntries, matchesAudience, SkillAudience } from './skill-catalog.ts';
 import { type SkillDraft, SkillEditor, skillTemplate } from './skill-editor.tsx';
+import { SkillImportButtons } from './skill-import.tsx';
 import { SkillInspector } from './skill-inspector.tsx';
 import { SkillScopeEditor } from './skill-scope-editor.tsx';
 import styles from './skills.module.css';
-import { skillCatalogQuery, skillsQuery } from './skills.queries.ts';
+import { skillCatalogQuery, skillsQuery, skillVersionQuery } from './skills.queries.ts';
 
 const kinds = ['all', 'mine', 'builtin'] as const;
 type Kind = (typeof kinds)[number];
@@ -38,6 +39,14 @@ export function SkillLibraryPage() {
   const [selected, setSelected] = useState<string>();
   const upload = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string>();
+  const edit = useMutation({
+    mutationFn: async ({ id, version }: { id: string; version: number }) => ({
+      id,
+      version,
+      ...(await cache.fetchQuery(skillVersionQuery(id, version))),
+    }),
+    onSuccess: (data) => setDraft({ ...data, title: C.edit }),
+  });
   const remove = useMutation({
     mutationFn: (id: string) => callOperation(deleteSkillOp, { id }),
     onSuccess: async () => {
@@ -99,6 +108,7 @@ export function SkillLibraryPage() {
           <Button icon="paperclip" onClick={() => upload.current?.click()}>
             {C.import}
           </Button>
+          <SkillImportButtons projects={options.projects} onDraft={setDraft} />
           <Button variant="primary" icon="plus" onClick={() => setDraft({ source: skillTemplate, title: C.create })}>
             {C.create}
           </Button>
@@ -117,6 +127,7 @@ export function SkillLibraryPage() {
           {importError}
         </p>
       )}
+      {edit.isError && <ErrorState error={edit.error} />}
       {loading && <span className="spin" />}
       {loadError != null && (
         <ErrorState
@@ -203,7 +214,10 @@ export function SkillLibraryPage() {
                 entry={active}
                 options={options}
                 onEditScope={() => setScopeId(active.id)}
-                onEditSource={() => setDraft({ id: active.id, source: active.source, title: C.edit })}
+                onEditSource={() => {
+                  if (active.kind === 'mine') edit.mutate(active.skill);
+                  else setDraft({ source: active.source.replace(/^name: aw-/m, 'name: my-'), title: C.copy });
+                }}
                 onDelete={() => {
                   remove.reset();
                   setDeleteOpen(true);
@@ -217,6 +231,7 @@ export function SkillLibraryPage() {
         <SkillEditor
           key={draft === undefined ? pending?.seq : (draft.id ?? draft.title)}
           draft={editing}
+          library={library.data ?? []}
           onSaved={(id) => {
             setFilter('mine');
             setSearch('');
@@ -230,7 +245,16 @@ export function SkillLibraryPage() {
         />
       )}
       {scopeTarget?.kind === 'mine' && (
-        <SkillScopeEditor scope={scopeTarget.scope} options={options} onClose={() => setScopeId(undefined)} />
+        <SkillScopeEditor
+          scope={scopeTarget.scope}
+          options={{
+            ...options,
+            projects: options.projects.filter(
+              (project) => scopeTarget.skill.projectId === undefined || project.id === scopeTarget.skill.projectId,
+            ),
+          }}
+          onClose={() => setScopeId(undefined)}
+        />
       )}
       {deleteOpen && active?.kind === 'mine' && (
         <Dialog

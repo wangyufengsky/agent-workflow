@@ -1,5 +1,8 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { API_BASE, AUTH } from './env.ts';
 import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 const source = (name: string, body: string) => `---\nname: ${name}\ndescription: 汇报制作约定\n---\n\n${body}`;
@@ -93,6 +96,7 @@ test('新建和导入 Skill，绑定到流程，在助手里选用并保存提�
   const messages = page.getByTestId('home-messages');
   await expect(messages).toContainText('sheet-review-e2e · v1');
   await expect(messages).toContainText('aw-office-docs · v1');
+  await expect(messages.getByRole('button', { name: 'aw-office-docs · v1' })).toHaveCount(0);
   await expect(messages).toContainText('已按约定整理。');
 
   await queueAssistantTurn(request, [
@@ -105,4 +109,139 @@ test('新建和导入 Skill，绑定到流程，在助手里选用并保存提�
   await editor.getByRole('button', { name: '保存 Skill' }).click();
   await expect(page).toHaveURL(/\/skills$/);
   await expect(library.getByRole('button', { name: /draft-report-e2e/ })).toBeVisible();
+});
+
+test('文件夹导入可取消，编辑引用文件后可回看原版并下载二进制模板', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  const dir = join(project.repoPath, '资料包');
+  const name = 'directory-example-e2e';
+  const bytes = Buffer.from([0, 255, 17, 201]);
+  await mkdir(join(dir, 'references'), { recursive: true });
+  await mkdir(join(dir, 'assets'));
+  await writeFile(join(dir, 'SKILL.md'), source(name, '检查本地模板。'));
+  await writeFile(join(dir, 'references', '写作 指南.md'), '初始约定');
+  await writeFile(join(dir, 'assets', '模板.bin'), bytes);
+  await page.goto('/skills');
+  const library = page.locator('#my-skills');
+  const editor = page.getByRole('dialog');
+  const bad = page.waitForEvent('filechooser');
+  await library.getByRole('button', { name: '导入 ZIP' }).click();
+  await (await bad).setFiles({ name: 'broken.zip', mimeType: 'application/zip', buffer: Buffer.from('not a zip') });
+  await expect(library.getByText(/broken\.zip.*无法解压 ZIP/)).toBeVisible();
+  const open = async () => {
+    const chooser = page.waitForEvent('filechooser');
+    await library.getByRole('button', { name: '导入文件夹' }).click();
+    await (await chooser).setFiles(dir);
+    await expect(editor.getByLabel('SKILL.md', { exact: true })).toHaveValue(source(name, '检查本地模板。'));
+  };
+  await open();
+  await editor.getByRole('button', { name: '取消' }).click();
+  await expect(library.getByRole('button', { name: new RegExp(name) })).toHaveCount(0);
+  await open();
+  await editor.getByRole('button', { name: '保存 Skill' }).click();
+  const details = library.getByRole('complementary', { name: 'Skill 详情' });
+  await expect(details.getByRole('heading', { name, exact: true })).toBeVisible();
+  await details.getByRole('tab', { name: '文件 · 版本' }).click();
+  await details.getByRole('button', { name: '编辑文件' }).click();
+  await editor.getByRole('button', { name: '写作 指南.md' }).click();
+  await editor.getByLabel('references/写作 指南.md').fill('修订的约定');
+  await editor.getByRole('button', { name: '保存 Skill' }).click();
+  const version = details.getByRole('combobox', { name: '查看版本' });
+  await expect(version).toHaveValue('2');
+  await details.getByRole('button', { name: '写作 指南.md' }).click();
+  await expect(details.getByText('修订的约定')).toBeVisible();
+  await version.selectOption('1');
+  await details.getByRole('button', { name: '写作 指南.md' }).click();
+  await expect(details.getByText('初始约定')).toBeVisible();
+  await details.getByRole('button', { name: '模板.bin' }).click();
+  const download = page.waitForEvent('download');
+  await details.getByRole('button', { name: '下载文件' }).click();
+  expect(await readFile(await (await download).path())).toEqual(bytes);
+  await open();
+  await expect(editor.getByText(/库里已有 directory-example-e2e · v2/)).toBeVisible();
+  await editor.getByRole('button', { name: '更新已有 Skill' }).click();
+  await expect(version).toHaveValue('3');
+  await details.getByRole('button', { name: '写作 指南.md' }).click();
+  await expect(details.getByText('初始约定')).toBeVisible();
+});
+
+test('发现项目 Skill、添加与删除资源、取消草稿并按项目启用自动选用', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  const dir = join(project.repoPath, '.opencode', 'skill', 'team', 'project-tool');
+  const name = 'project-tool-e2e';
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'SKILL.md'), source(name, '整理模板。'));
+  await writeFile(join(dir, '旧文件.txt'), '暂存');
+  const broken = join(project.repoPath, '.opencode', 'skill', 'team', 'broken');
+  await mkdir(broken);
+  await writeFile(join(broken, 'SKILL.md'), '---\nname: [\n---\n正文');
+  await page.goto('/skills');
+  const library = page.locator('#my-skills');
+  const editor = page.getByRole('dialog');
+  await library.getByRole('button', { name: '发现本机 Skill' }).click();
+  await editor.getByRole('combobox', { name: '查找位置' }).selectOption(project.id);
+  await expect(editor.getByText(name, { exact: true })).toBeVisible();
+  await expect(editor.getByText(/team\/broken\/SKILL.md.*YAML 格式有误/)).toBeVisible();
+  await editor.getByRole('button', { name: '预览并编辑' }).click();
+  await editor.getByRole('button', { name: '旧文件.txt' }).click();
+  await editor.getByRole('button', { name: '移除文件' }).click();
+  await editor.getByRole('button', { name: '添加文件' }).click();
+  await editor.getByLabel('新文件路径').fill('scripts/report.py');
+  await editor.getByRole('button', { name: '新建文本' }).click();
+  await editor.getByLabel('scripts/report.py').fill('print("ok")');
+  await editor.getByRole('button', { name: '保存 Skill' }).click();
+  const details = library.getByRole('complementary', { name: 'Skill 详情' });
+  await expect(details.getByRole('heading', { name, exact: true })).toBeVisible();
+  await expect(details.getByText(/仅适用于/)).toContainText(project.name);
+  await details.getByRole('button', { name: '编辑使用范围' }).click();
+  await expect(editor.getByText(/本机用户权限/)).toBeVisible();
+  await editor.getByRole('checkbox', { name: '允许助手按需自动加载' }).check();
+  await editor.getByRole('button', { name: '保存 Skill' }).click();
+  await expect(details.getByText('助手可根据需要自动加载。')).toBeVisible();
+  await details.getByRole('tab', { name: '文件 · 版本' }).click();
+  await details.getByRole('button', { name: '编辑文件' }).click();
+  await editor.getByRole('button', { name: 'report.py' }).click();
+  await editor.getByRole('button', { name: '移除文件' }).click();
+  await editor.getByRole('button', { name: '取消' }).click();
+  await details.getByRole('button', { name: 'report.py' }).click();
+  await expect(details.getByText('print("ok")')).toBeVisible();
+  await expect(details.getByRole('button', { name: '旧文件.txt' })).toHaveCount(0);
+  await expect(details.getByRole('combobox', { name: '查看版本' })).toHaveValue('1');
+});
+
+test('选用后改版并删除，重载助手消息仍能查看原版正文和文件', async ({ page, request }) => {
+  await patchSettings(request, { 'ui.mode': 'simple' });
+  const name = 'archived-skill-e2e';
+  const files = [{ path: 'references/模板.txt', data: Buffer.from('初版模板').toString('base64') }];
+  const created = await request.post(`${API_BASE}/skills`, {
+    headers: AUTH,
+    data: { source: source(name, '只使用原版模板。'), files },
+  });
+  expect(created.status()).toBe(201);
+  const { id }: { id: string } = await created.json();
+  await queueAssistantTurn(request, [{ type: 'text', text: '已使用原版模板。' }]);
+  await page.goto('/');
+  const input = page.getByLabel('告诉助手，或开始任务');
+  await input.fill('/' + name);
+  await page.getByRole('option', { name: new RegExp(name) }).click();
+  await input.fill('请按模板填写');
+  await input.press('ControlOrMeta+Enter');
+  const messages = page.getByTestId('home-messages');
+  await expect(messages).toContainText('已使用原版模板。');
+  const url = `${API_BASE}/skills/${id}`;
+  const updated = await request.put(url, { headers: AUTH, data: { source: source(name, '改用第二版。'), files: [] } });
+  expect(updated.ok()).toBe(true);
+  expect((await request.delete(url, { headers: AUTH })).status()).toBe(204);
+  await page.reload();
+  const title = `${name} · v1`;
+  await messages.getByRole('button', { name: title, exact: true }).click();
+  const viewer = page.getByRole('dialog', { name: title });
+  await expect(viewer.locator('pre')).toContainText('只使用原版模板。');
+  await expect(viewer.getByRole('textbox')).toHaveCount(0);
+  await expect(viewer.getByRole('button', { name: '编辑文件' })).toHaveCount(0);
+  await viewer.getByRole('button', { name: '模板.txt' }).click();
+  await expect(viewer.locator('pre')).toHaveText('初版模板');
+  await viewer.getByRole('button', { name: '关闭' }).click();
+  await input.fill('/' + name);
+  await expect(page.getByText('没有符合条件的 Skill。', { exact: true })).toBeVisible();
 });

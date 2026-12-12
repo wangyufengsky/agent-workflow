@@ -21,10 +21,12 @@ import {
   listExternalMcpOp,
   previewAssistantFileOp,
   replyAssistantPermissionOp,
+  searchConversationsOp,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   snapshotAssistantContextOp,
   stopWhisperOp,
+  updateConversationOp,
   whisperOp,
 } from '@aw/shared';
 import { implement } from '../../core/operations/operations.ts';
@@ -55,8 +57,10 @@ export function assistantOperations(
     implement(setConversationPermissionModeOp, ({ id, permissionMode }) =>
       conversations.setPermissionMode(id, permissionMode),
     ),
-    implement(createConversationOp, ({ title, projectId, permissionMode }) =>
-      conversations.create(title, projectId, permissionMode),
+    implement(updateConversationOp, (input) => conversations.update(input)),
+    implement(searchConversationsOp, ({ q, offset }) => conversations.search(q, offset)),
+    implement(createConversationOp, ({ title, projectId, permissionMode, modelPreference }) =>
+      conversations.create(title, projectId, permissionMode, modelPreference),
     ),
     implement(createAssistantContinuationOp, (input) => conversations.continueConversation(input)),
     implement(getAssistantContinuationHistoryOp, ({ id, afterSeq }) => conversations.continuationHistory(id, afterSeq)),

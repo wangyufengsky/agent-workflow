@@ -1,12 +1,13 @@
 import { type EnvironmentDTO, GIT_MIN_VERSION_TEXT, type Platform, RuntimeStatus, StatusTone } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ONBOARDING_COPY as C } from '../../copy/onboarding.ts';
+import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { AddProjectForm } from '../projects/add-project-form.tsx';
 import { useUpdateSettings } from '../settings/settings.queries.ts';
 import { CheckRow } from './check-row.tsx';
@@ -121,10 +122,12 @@ function ModelsCheck({ environment }: { environment: EnvironmentDTO }) {
 export function EnvironmentChecks({
   title,
   lede,
+  actions,
   children,
 }: {
   title: string;
   lede: string;
+  actions?: ReactNode;
   children?: (environment: EnvironmentDTO) => ReactNode;
 }) {
   const environment = useQuery(environmentQuery);
@@ -140,6 +143,7 @@ export function EnvironmentChecks({
           {C.recheck}
         </Button>
       </div>
+      {actions}
       {environment.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
       {environment.isError && <ErrorState error={environment.error} onRetry={() => void environment.refetch()} />}
       {environment.data !== undefined && (
@@ -166,7 +170,20 @@ export function OnboardingPage() {
   const navigate = useNavigate();
   return (
     <div className="content">
-      <EnvironmentChecks title={C.title} lede={C.lede}>
+      <EnvironmentChecks
+        title={C.title}
+        lede={C.lede}
+        actions={
+          <div className="row">
+            <Link className="btn" to={ROUTES.browser}>
+              {WORKBENCH_COPY.browser}
+            </Link>
+            <Link className="btn" to={ROUTES.home} search={{ assistant: true }}>
+              {WORKBENCH_COPY.assistant}
+            </Link>
+          </div>
+        }
+      >
         {(environment) => (
           <section className="section">
             <div className="section-head">

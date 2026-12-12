@@ -824,3 +824,25 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 `POST /tasks` 选择 `perf_optimize` 时必须提交 `performanceOptimization: { rounds, paths, cases }`。轮数为正整数，`paths` 为非空 Git 相对路径 glob 列表，`cases` 为可空数组，每项用 `{taskId, executionId}` 指定一次已执行的修订和对应环境，或用 `{taskId, caseId, version}` 指定同项目已保存的修订。后一种沿用来源任务的测试目标和最近一次准备就绪的配置，首次运行按原有项目或模块配置准备。任务详情返回轮数、允许路径和选中的执行，结果附带基线和候选各轮的指标、退出码、归档名及行为结论。
 
 `POST /tasks/:id/reverify-performance` 从范围验收失败或待交付状态重新验证。请求可带 `paths`，平台将其追加到允许列表。范围不符时交付返回失败及 `outside`，候选提交与最近测量不符时也必须重新验证才能交付。
+
+## 日常工作台（50 · 01–06）
+
+下表均为 `/api/v1` 下的应用操作。简单和专业模式可用，不作为助手工具。浏览器导航入口由路由提供。
+
+| 操作 | 方法与路径 | 输入、结果与风险 |
+| --- | --- | --- |
+| `skills.discover` | GET `/skills/discover` | 可选 projectId。读候选 items 与 issues（路径和原因），不启用。 |
+| `skills.preview` | POST `/skills/preview` | 读。input 接受 files、zip 与 filename，或 location 与可选 projectId。返回按入口拆分的 items。 |
+| `skills.getVersion` | GET `/skills/:id/versions/:version` | 读指定版本的 source、files、来源、名称和版本列表。删除后仍能从历史消息和任务按原 ID 读取已发布版本。 |
+| `skills.create`、`skills.update` | POST `/skills`、PUT `/skills/:id` | 写。入口 source 之外可传 files（相对 path 和 Base64 data）、origin、projectId。更新可带 baseVersion 阻止覆盖已发布的新版本。范围设置另接受 assistantAuto。 |
+| `assistant.update` | PATCH `/assistant/conversations/:id` | 按需改 title、pinned、archived、modelPreference，返回最新对话。偏好为 model 与 variant，传 null 恢复跟随全局。创建对话也可指定偏好。 |
+| `assistant.search` | GET `/assistant/search` | 读。q 为普通文本，offset 从 0 开始，每页 30 条。返回 items（id、seq、partId、snippet）与 nextOffset。标题命中的 seq 为空。 |
+| `browser.listPersonalBrowser` | GET `/browser/personal` | 读 tabs 与 downloads。 |
+| `browser.openPersonalTab` | POST `/browser/personal/tabs` | 写。新建空标签，201 返回 tabId。 |
+| `browser.navigatePersonalTab` | POST `/browser/personal/tabs/:tabId/navigate` | 写。导航至提供的 url。 |
+| `browser.snapshotPersonalTab` | POST `/browser/personal/tabs/:tabId/snapshot` | 读。selection 区分选区和页面正文，返回标题、来源、文本及截断标志。 |
+| `browser.listPersonalPages` | GET `/browser/personal/pages` | 读。list 选择 history 或 bookmarks。 |
+| `browser.bookmarkPersonalPage` | POST `/browser/personal/bookmarks` | 写。action.kind 为 add 时传 tabId，为 remove 时传 url。 |
+| `browser.clearPersonalHistory` | DELETE `/browser/personal/history` | 关键操作。清空浏览记录，保留登录与收藏。 |
+
+对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。

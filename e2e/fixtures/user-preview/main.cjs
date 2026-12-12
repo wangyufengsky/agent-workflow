@@ -6,9 +6,9 @@ const { app, BrowserWindow, ipcMain, utilityProcess } = require('electron');
 const { serveBrowserRequests } = require('../../../apps/desktop/src/main/browser.ts');
 const { createBrowserPrompts } = require('../../../apps/desktop/src/main/browser-prompts.ts');
 const { serveCredentialRequests } = require('../../../apps/desktop/src/main/credentials.ts');
-const { browserRectSchema, browserWatchZoomSchema } = require('@aw/shared');
+const { browserRectSchema, browserWatchZoomSchema, personalBrowserActionSchema } = require('@aw/shared');
 
-const dataDir = mkdtempSync(join(tmpdir(), 'aw-preview-electron-'));
+const dataDir = process.env.AW_PERSONAL_TEST_DIR ?? mkdtempSync(join(tmpdir(), 'aw-preview-electron-'));
 app.setPath('userData', dataDir);
 const token = 'e'.repeat(64);
 let win;
@@ -60,6 +60,7 @@ globalThis.previewHarness = {
     ipcMain.on('aw:browser-place', (_event, tabId, rect) =>
       tabs.place(tabId, browserRectSchema.nullable().parse(rect)),
     );
+    ipcMain.on('aw:browser-personal', (_event, action) => tabs.personal(personalBrowserActionSchema.parse(action)));
     ipcMain.on('aw:browser-watch-zoom', (_event, tabId, zoom) =>
       tabs.setWatchZoom(tabId, browserWatchZoomSchema.parse(zoom)),
     );

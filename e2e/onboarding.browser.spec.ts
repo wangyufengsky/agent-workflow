@@ -13,12 +13,21 @@ test('首次启动：环境检测通过 → 添加项目 → 切换主题与模�
     route.request().method() === 'GET' ? route.fulfill({ json: { items: [] } }) : route.fallback(),
   );
 
-  // No project yet: every page leads to onboarding.
+  // 首次访问主页进入引导。没有仓库也能从这里使用助手、Skill 与个人浏览器。
   await page.goto('/');
   await expect(page).toHaveURL(/\/onboarding$/);
   await expect(page.getByTestId('check-Git')).toContainText('已就绪');
   await expect(page.getByTestId('check-opencode')).toContainText('已就绪');
 
+  await page.getByRole('link', { name: '先用助手' }).click();
+  await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
+  await page.getByRole('link', { name: '浏览器', exact: true }).click();
+  await expect(page).toHaveURL(/\/browser$/);
+  await page.getByRole('link', { name: '我的 Skill', exact: true }).click();
+  await expect(page).toHaveURL(/\/skills$/);
+  await page.getByRole('link', { name: '主页', exact: true }).click();
+  await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
+  await page.goto('/onboarding');
   await page.getByLabel('仓库目录').fill(repo);
   await page.unroute(projectList);
   await page.getByRole('button', { name: '添加项目' }).click();

@@ -10,6 +10,7 @@ import {
   browserRectSchema,
   browserWatchZoomSchema,
   type LaunchPreferences,
+  personalBrowserActionSchema,
 } from '@aw/shared';
 import { splashBackground, splashHtml, titleBarOverlay } from '@aw/web/splash';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell, type WebPreferences } from 'electron';
@@ -128,6 +129,9 @@ ipcMain.handle('aw:open-path', async (_e, path: string) => {
 // The user's browser tabs (29 §8.1): the renderer is a boundary, its arguments are parsed.
 ipcMain.on('aw:browser-place', (_e, tabId: unknown, rect: unknown) =>
   backend?.browser.place(String(tabId), browserRectSchema.nullable().parse(rect)),
+);
+ipcMain.on('aw:browser-personal', (_e, action: unknown) =>
+  backend?.browser.personal(personalBrowserActionSchema.parse(action)),
 );
 ipcMain.on('aw:browser-watch-zoom', (_e, tabId: unknown, zoom: unknown) =>
   backend?.browser.setWatchZoom(String(tabId), browserWatchZoomSchema.parse(zoom)),

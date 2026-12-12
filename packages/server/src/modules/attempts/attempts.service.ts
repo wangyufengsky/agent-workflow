@@ -17,6 +17,7 @@ import {
   type DesignReadEvidence,
   ErrorCode,
   type FunctionalTestNode,
+  InboxKind,
   isDesignAttemptKind,
   isTerminalState,
   type McpToolName,
@@ -29,11 +30,13 @@ import {
   type RecallOutput,
   RoleBaseAgent,
   SessionAgent,
+  SKILL_PERMISSION,
   type SkillSnapshot,
   TaskEventEntity,
   TranscriptEntryKind,
   type TranscriptPage,
   TranscriptSystemEvent,
+  type UserSkillInput,
 } from '@aw/shared';
 import type { ModelSlots } from '../model-slots/index.ts';
 import {
@@ -47,7 +50,7 @@ import {
 } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
-import { withUserSkills } from '../skills/index.ts';
+import { createSkillRuntime, type SkillsService, withUserSkills } from '../skills/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import { watchSessions } from './attempts.reactions.ts';
 import type { Attempt } from './attempts.repo.ts';
@@ -77,6 +80,7 @@ export type AttemptsServiceDeps = AttemptStateDeps & {
   effortsForRole(id: string | null): ModelEffort[];
   taskPolicy(id: string): TaskPermissionPolicy;
   readonlyPolicy(kind: AttemptKind, id: string): ReadonlyPermissionPolicy | undefined;
+  skills: SkillsService;
   taskSkills(taskId: string): SkillSnapshot[];
   settings: SettingsService;
   prompts: Prompts;
@@ -227,7 +231,11 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
         : deps
             .taskSkills(attempt.taskId)
             .filter(({ roleIds }) => roleIds == null || (attempt.roleId !== null && roleIds.includes(attempt.roleId)));
+    for (const skill of skills) {
+      record(attempt, [systemEntry(TranscriptSystemEvent.SkillLoaded, `${skill.name} · v${skill.version}`)]);
+    }
     const tracked: LiveSession = {
+      skills: createSkillRuntime(skills),
       ...session,
       efforts: attempt.efforts ?? [],
       system: skills.length === 0 ? session.system : withUserSkills(session.system ?? '', skills),
@@ -635,6 +643,55 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       if (s) s.contextModel = parseModelRef(model);
     },
     blockContext: reactions.blockContext,
+    useSkill(id: string, input: UserSkillInput, signal?: AbortSignal) {
+      const session = state.sessionOf(id);
+      const attempt = mustFind(id);
+      if (!session || !attempt.taskId || attempt.status !== AttemptStatus.Running)
+        throw new AppError(ErrorCode.McpAttemptUnresolved, 'No active task session');
+      const policy = deps.taskPolicy(attempt.taskId);
+      return session.skills.use(input, {
+        library: deps.skills,
+        directory: session.directory,
+        signal: signal ? AbortSignal.any([signal, session.permissionStop.signal]) : session.permissionStop.signal,
+        onLoad: (skill) =>
+          record(attempt, [systemEntry(TranscriptSystemEvent.SkillLoaded, `${skill.name} · v${skill.version}`)]),
+        ...(attempt.permissionBaseline !== null &&
+        session.agent === OPENCODE_AGENT_NAME[SessionAgent.Executor] &&
+        attempt.kind === AttemptKind.Execute
+          ? {
+              access: {
+                mode: policy.mode,
+                grants: session.grants,
+                expire: (permissionId) => {
+                  state.inbox.completePermission(id, permissionId, undefined);
+                  if (state.sessionOf(id) === session && mustFind(id).status === AttemptStatus.Running)
+                    reactions.resume(session);
+                },
+                ask({ permissionId, permission, patterns }) {
+                  record(attempt, [
+                    { kind: TranscriptEntryKind.Permission, data: { permissionId, permission, patterns } },
+                  ]);
+                  state.inbox.create({
+                    kind: InboxKind.Permission,
+                    taskId: attempt.taskId,
+                    nodeId: attempt.nodeId,
+                    attemptId: id,
+                    title: patterns.join(' '),
+                    payload: {
+                      opencodePermissionId: permissionId,
+                      sessionId: session.sessionId,
+                      directory: session.directory,
+                      permission,
+                      patterns,
+                    },
+                  });
+                  state.park(session, attempt);
+                },
+              },
+            }
+          : {}),
+      });
+    },
     liveAgentOf: (attemptId: string): string | undefined => state.sessionOf(attemptId)?.agent,
     roleIdOf: (attemptId: string): string | null => mustFind(attemptId).roleId,
     usesRole: (roleId: string): boolean => repo.hasRole(roleId),
@@ -842,6 +899,12 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
         throw new AppError(ErrorCode.ValidationFailed, 'Unavailable permission scope');
       }
       const session = state.sessionOf(attemptId);
+      if (payload.permission === SKILL_PERMISSION) {
+        if (!session) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
+        session.skills.reply(payload.opencodePermissionId, reply);
+        state.inbox.completePermission(attemptId, payload.opencodePermissionId, reply);
+        return;
+      }
       if (session?.replyingPermissions.has(payload.opencodePermissionId))
         throw new AppError(ErrorCode.InboxItemClosed, 'Permission reply in progress');
       session?.replyingPermissions.set(payload.opencodePermissionId, undefined);

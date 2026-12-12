@@ -18,7 +18,7 @@ import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
-import { ATTEMPT_KIND_LABEL } from '../../copy/attempts.ts';
+import { ATTEMPT_KIND_LABEL, permissionLabel } from '../../copy/attempts.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
 import { INBOX_COPY as C, TASK_COPY } from '../../copy/tasks.ts';
@@ -102,7 +102,7 @@ function PermissionCard({ item, resolve, pending }: CardProps<typeof InboxKind.P
   return (
     <>
       <span className="sub">
-        {C.wantsTo}（{item.payload.permission}）
+        {C.wantsTo}（{permissionLabel(item.payload.permission)}）
       </span>
       {item.payload.reason && <p>{item.payload.reason}</p>}
       <code className={styles.command}>{item.payload.bashGrant?.command ?? item.payload.patterns.join('\n')}</code>

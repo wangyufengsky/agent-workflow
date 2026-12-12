@@ -15,3 +15,19 @@ export function useTextDraft(key: string | undefined, initial = '') {
   }
   return [key === undefined ? local : (saved ?? initial), change] as const;
 }
+
+/** 选择的附件和 Skill 与文字一样由会话持有。上传完成时按原键更新，切换到别处不丢结果。 */
+export function createDraftList<T>() {
+  const useLists = create<Record<string, T[]>>(() => ({}));
+  return function useDraftList(key: string | undefined) {
+    const [local, setLocal] = useState<T[]>([]);
+    const saved = useLists((s) => (key === undefined ? undefined : s[key]));
+    function change(update: T[] | ((list: T[]) => T[])) {
+      if (key === undefined) setLocal(update);
+      else
+        useLists.setState((values) => ({ [key]: typeof update === 'function' ? update(values[key] ?? []) : update }));
+    }
+    return [key === undefined ? local : (saved ?? []), change] as const;
+  };
+}
+export const useSkillDraft = createDraftList<string>();

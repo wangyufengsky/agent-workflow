@@ -1,0 +1,129 @@
+.rail {
+  position: relative;
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s-3);
+  background: var(--bg-sunken);
+  border-right: 1px solid var(--line);
+}
+.rail h2 {
+  margin: var(--s-1) var(--s-1) var(--s-3);
+  font-size: var(--fs-md);
+}
+.list {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  font-size: var(--fs-sm);
+}
+.list > * {
+  flex: none;
+}
+.list summary {
+  cursor: pointer;
+  padding: var(--s-2);
+  color: var(--sub);
+}
+.group,
+.item,
+.select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-1);
+}
+.group h3 {
+  margin: 0;
+  padding-inline-start: var(--s-2);
+  color: var(--sub);
+  font-weight: 500;
+  font-size: var(--fs-sm);
+}
+.item {
+  border-radius: var(--r-sm);
+  anchor-scope: --aw-manage-session;
+}
+.select {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s-2);
+  text-align: start;
+}
+.select small {
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--sub);
+}
+.item[data-active] {
+  background: var(--accent-fill);
+}
+.item:hover,
+.hit:hover,
+.menu button:hover {
+  background: var(--fill-2);
+}
+.options {
+  anchor-name: --aw-manage-session;
+  flex: none;
+  color: var(--sub);
+}
+.menu {
+  position: fixed;
+  inset: auto;
+  position-anchor: --aw-manage-session;
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block, flip-inline;
+  margin: 0;
+  padding: var(--s-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--overlay);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+}
+.menu button,
+.hit {
+  display: block;
+  width: 100%;
+  text-align: start;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+}
+.hit span {
+  display: block;
+  font-weight: 500;
+}
+.hit small {
+  display: block;
+  margin-top: var(--s-1);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+  color: var(--sub);
+}
+.resize {
+  appearance: none;
+  position: absolute;
+  inset-block: 0;
+  left: -3px;
+  width: 6px;
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 1;
+}
+.resize[data-left] {
+  left: auto;
+  right: -3px;
+}
+.resize::-webkit-slider-thumb {
+  appearance: none;
+}
+.resize:hover,
+.resize:focus-visible {
+  background: var(--accent-line);
+}

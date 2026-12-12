@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { ASSISTANT_CONTEXT_MAX_CHARS, ASSISTANT_MESSAGE_MAX_CHARS } from '../../constants/limits.ts';
+import {
+  ASSISTANT_CONTEXT_MAX_CHARS,
+  ASSISTANT_MESSAGE_MAX_CHARS,
+  ASSISTANT_TITLE_MAX_CHARS,
+} from '../../constants/limits.ts';
+import { modelEffortSchema } from '../../constants/settings.ts';
 import {
   ASSISTANT_PAGE_PARAMS,
   assistantConfirmationStatusSchema,
@@ -33,6 +38,7 @@ export const assistantTurnSchema = z.object({
   status: assistantTurnStatusSchema,
   endReason: assistantTurnEventSchema.nullable(),
   model: z.string().nullable(),
+  variant: z.string().nullable(),
   startedAt: z.number(),
   endedAt: z.number().nullable(),
   elapsedMs: z.number().nullable(),
@@ -59,6 +65,9 @@ export const assistantConversationSchema = z.object({
   permissionMode: permissionModeSchema.optional(),
   id: z.string(),
   title: z.string(),
+  pinned: z.boolean(),
+  archived: z.boolean(),
+  modelPreference: modelEffortSchema.nullable(),
   projectId: z.string().nullable(),
   continuation: z
     .object({
@@ -76,6 +85,7 @@ export const assistantConversationSchema = z.object({
   /** The turn waits for a model slot (D186): 1 = next; null when not queued. */
   queuePosition: z.number().int().positive().nullable(),
   pendingPermissions: z.array(assistantPermissionRequestSchema),
+  pendingConfirmationIds: z.array(z.string()),
   usage: assistantUsageSchema,
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -137,7 +147,17 @@ const assistantContextSourceSchema = z.discriminatedUnion('kind', [
 export const snapshotAssistantContextRequestSchema = z.strictObject({ source: assistantContextSourceSchema });
 export type SnapshotAssistantContextRequest = z.infer<typeof snapshotAssistantContextRequestSchema>;
 
+export const updateConversationRequestSchema = z.strictObject({
+  id: z.string(),
+  title: z.string().trim().min(1).max(ASSISTANT_TITLE_MAX_CHARS).optional(),
+  pinned: z.boolean().optional(),
+  archived: z.boolean().optional(),
+  modelPreference: modelEffortSchema.nullable().optional(),
+});
+export type UpdateConversationRequest = z.infer<typeof updateConversationRequestSchema>;
+
 export const createConversationRequestSchema = z.object({
+  modelPreference: modelEffortSchema.nullable().optional(),
   permissionMode: permissionModeSchema.optional(),
   title: z.string().trim().min(1).optional(),
   projectId: z.string().min(1).nullable().optional(),

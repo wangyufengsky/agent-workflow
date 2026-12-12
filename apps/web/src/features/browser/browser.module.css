@@ -1,0 +1,155 @@
+.browser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  height: 100%;
+  min-height: 360px;
+  padding: var(--s-3);
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.tabs,
+.tab,
+.toolbar,
+.address,
+.controls {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--s-1);
+}
+
+.tabs {
+  margin: 0;
+  border: 0;
+  overflow-x: auto;
+  padding: var(--s-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.tab {
+  flex: 0 1 208px;
+  min-width: 120px;
+  border-radius: var(--r-sm);
+}
+
+.tab:hover {
+  background: var(--fill-1);
+}
+
+.tab[data-active] {
+  color: var(--accent);
+  background: var(--accent-fill);
+}
+
+.tab > button:first-child {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+}
+
+.tabs > button,
+.toolbar > button,
+.controls > button {
+  flex-shrink: 0;
+}
+
+.toolbar,
+.controls {
+  flex-wrap: wrap;
+}
+
+.address {
+  flex: 1 1 185px;
+}
+
+.address > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.controls select {
+  width: auto;
+  height: var(--ctl-h);
+  font-size: var(--fs-sm);
+}
+
+.share {
+  margin-left: auto;
+}
+
+.area {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 150px;
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+}
+
+.blank {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-3);
+  max-width: 420px;
+  text-align: center;
+}
+
+.blank h2 {
+  font-size: var(--fs-xl);
+}
+
+.list {
+  display: grid;
+  gap: var(--s-2);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.list li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  padding-block: var(--s-2);
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: var(--s-1);
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.item {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 42vh;
+  padding: var(--s-3);
+  background: var(--fill-1);
+  border-radius: var(--r-xs);
+}

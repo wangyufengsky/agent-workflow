@@ -19,7 +19,7 @@ test.afterAll(({ request }) => patchSettings(request, { 'ui.mode': 'simple' }));
 async function startBugfix(page: Page, project: E2EProject, requirement: string, confirmPlan: boolean) {
   await page.goto(`/?projectId=${project.id}`);
   await pickWorkflow(page, '修 Bug');
-  await page.getByLabel('需求').fill(requirement);
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill(requirement);
   if (confirmPlan) {
     const more = page.getByRole('button', { name: '更多选项' });
     await more.click();

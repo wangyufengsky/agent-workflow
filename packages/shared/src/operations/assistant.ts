@@ -10,6 +10,7 @@ import {
   replyAssistantPermissionRequestSchema,
   sendAssistantMessageRequestSchema,
   snapshotAssistantContextRequestSchema,
+  updateConversationRequestSchema,
 } from '../contracts/api/assistant.ts';
 import { assistantSourceSchema } from '../contracts/api/assistant-source.ts';
 import { attachmentIdsSchema, attachmentSchema, officeFilePreviewSchema } from '../contracts/api/attachments.ts';
@@ -48,6 +49,33 @@ export const listConversationsOp = defineOperationContract({
   output: z.object({ items: z.array(assistantConversationSchema) }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/conversations' },
+});
+
+export const updateConversationOp = defineOperationContract({
+  ...common,
+  id: 'assistant.update',
+  title: 'op.assistant.update',
+  description: 'Rename, pin, archive or select the next model for an assistant conversation',
+  input: updateConversationRequestSchema,
+  output: assistantConversationSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'PATCH', path: '/assistant/conversations/:id' },
+});
+
+export const searchConversationsOp = defineOperationContract({
+  ...common,
+  id: 'assistant.search',
+  title: 'op.assistant.search',
+  description: 'Search titles and visible messages by literal text',
+  input: z.object({ q: z.string().trim().min(1), offset: z.coerce.number().int().nonnegative() }),
+  output: z.object({
+    items: z.array(
+      z.object({ id: z.string(), seq: z.number().nullable(), partId: z.string().nullable(), snippet: z.string() }),
+    ),
+    nextOffset: z.number().nullable(),
+  }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/assistant/search' },
 });
 
 export const setConversationPermissionModeOp = defineOperationContract({

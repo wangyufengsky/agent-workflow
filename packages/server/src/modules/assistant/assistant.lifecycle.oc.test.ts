@@ -17,6 +17,7 @@ import {
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   type TranscriptPage,
+  updateConversationOp,
   updateSettingsOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -33,7 +34,11 @@ const reviewerTools: string[][] = [];
 const rejectedPermissions: string[] = [];
 const continuationRequests: Array<z.infer<typeof requestSchema>['messages']> = [];
 const CONTINUATION_TEST = 'VERIFY_CONTINUATION_HANDOFF';
+const slotTaken = Promise.withResolvers<void>();
+const modelRequests: Array<{ model: string; effort: string | undefined }> = [];
 const requestSchema = z.object({
+  model: z.string(),
+  reasoning_effort: z.string().optional(),
   tools: z.array(z.object({ function: z.object({ name: z.string() }) })).default([]),
   messages: z.array(
     z.object({
@@ -58,11 +63,13 @@ function scriptedModel(): Server {
   let recovered = false;
   return createServer((req, res) => {
     void (async () => {
-      const { messages, tools } = await bodyOf(req);
+      const { messages, tools, model, reasoning_effort } = await bodyOf(req);
       for (const tool of tools) advertisedTools.add(tool.function.name);
       const last = messages.at(-1);
       const text =
         typeof last?.content === 'string' ? last.content : (last?.content ?? []).map((p) => p.text ?? '').join('');
+      if (last?.role === 'user' && text.includes('VERIFY_BOUND_MODEL'))
+        modelRequests.push({ model, effort: reasoning_effort });
       if (!recovered && last?.role === 'user' && text.includes('VERIFY_ASSISTANT_OVERFLOW')) {
         recovered = true;
         res.writeHead(400, { 'content-type': 'application/json' });
@@ -79,6 +86,7 @@ function scriptedModel(): Server {
       }
       if (text.includes(CONTINUATION_TEST)) continuationRequests.push(messages);
       if (text.includes('WAIT_FOR_ABORT')) {
+        if (text.includes('MODEL_SLOT')) slotTaken.resolve();
         res.setHeader('content-type', 'text/event-stream');
         res.flushHeaders();
         return;
@@ -109,7 +117,7 @@ function scriptedModel(): Server {
                 },
               ],
             };
-      const base = { id: 'chatcmpl-lifecycle', created: 0, model: 'model', object: 'chat.completion.chunk' };
+      const base = { id: 'chatcmpl-lifecycle', created: 0, model, object: 'chat.completion.chunk' };
       res.setHeader('content-type', 'text/event-stream');
       res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
       res.write(
@@ -135,7 +143,10 @@ beforeAll(async () => {
         'aw-assistant-scripted': {
           npm: '@ai-sdk/openai-compatible',
           options: { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: 'unused' },
-          models: { model: { name: 'Scripted', tool_call: true } },
+          models: {
+            model: { name: 'Scripted', tool_call: true },
+            second: { name: 'Second', tool_call: true, variants: { deep: { reasoningEffort: 'high' } } },
+          },
         },
       },
     }),
@@ -420,4 +431,36 @@ it('@opencode 用户记住的 Bash 命令切到帮我批准后跳过模型，相
     data: { status: 'completed' },
   });
   expect(reviewerTools).toHaveLength(before + 1);
+});
+
+it('@opencode 会话指定模型和强度到达真实请求，恢复跟随全局后下轮不带上一轮档位', async () => {
+  const preference = { model: 'aw-assistant-scripted/second', variant: 'deep' };
+  const {
+    body: { id },
+  } = await t.call(createConversationOp, { modelPreference: preference });
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+  const other = (await t.call(createConversationOp, {})).body.id;
+  const send = (target: string, text: string) =>
+    t.call(sendAssistantMessageOp, { id: target, text, context: { page: 'home', params: {} } });
+  const blocker = send(other, 'WAIT_FOR_ABORT MODEL_SLOT');
+  await slotTaken.promise;
+  expect((await send(id, 'VERIFY_BOUND_MODEL 1')).body.queuePosition).toBe(1);
+  await t.call(updateConversationOp, { id, modelPreference: null });
+  const finished = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60_000);
+  expect((await t.call(abortAssistantOp, { id: other })).status).toBe(200);
+  await blocker;
+  expect((await finished).usage.latest).toMatchObject(preference);
+  expect((await t.call(getAssistantContextOp, { id })).body).toMatchObject({ budget: { model: preference.model } });
+  async function ask(text: string) {
+    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60_000);
+    expect((await t.call(sendAssistantMessageOp, { id, text, context: { page: 'home', params: {} } })).status).toBe(
+      200,
+    );
+    return (await idle).usage.latest;
+  }
+  expect(await ask('VERIFY_BOUND_MODEL 2')).toMatchObject({ model: MODEL, variant: null });
+  expect(modelRequests).toEqual([
+    { model: 'second', effort: 'high' },
+    { model: 'model', effort: undefined },
+  ]);
 });

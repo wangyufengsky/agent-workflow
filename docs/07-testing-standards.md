@@ -181,3 +181,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 | opencode / live | 提示词里的资料清单与摘录；真实模型用 `read_attachment` 读完长附件；真实模型逐项给出清单结论 |
 
 不得把 FakeOpencode、页面健康检查或截图数量当作真实业务验收通过。
+
+## 日常工作台回归（50 · 01–06）
+
+`e2e/daily-workbench.electron.spec.ts` 使用构建后的应用、空数据目录、真实 OpenCode 与本机 HTTP 模型和网站。先登录再导入带参考文件、模板和脚本的目录。脚本审批期间新建第二个对话，选择另一个模型，返回第一段对话批准，核对模型请求、文件内容和原标签登录状态。与 `personal-browser.electron.spec.ts` 的原生宿主走查、`opencode.skills.oc.test.ts` 的真实角色与来源验证、`assistant.lifecycle.oc.test.ts` 的模型排队验证配合使用。

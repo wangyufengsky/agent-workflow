@@ -39,11 +39,22 @@
   gap: var(--s-2);
 }
 
-.used span {
+.used span,
+.used button {
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
   padding: var(--s-1) var(--s-2);
   overflow-wrap: anywhere;
+}
+
+.used button {
+  color: var(--accent-ink);
+  background: transparent;
+  cursor: pointer;
+}
+
+.used button:hover {
+  background: var(--accent-fill);
 }
 
 .library {
@@ -342,4 +353,68 @@
   .entry {
     transition: none;
   }
+}
+
+.tree,
+.resource {
+  display: grid;
+  min-width: 0;
+  gap: var(--s-2);
+  overflow-wrap: anywhere;
+}
+
+.tree {
+  padding-inline-start: var(--s-2);
+  gap: var(--s-1);
+  font: var(--fs-sm) / 1.6 var(--font-mono);
+}
+
+.resource > .tree {
+  max-height: min(22vh, 220px);
+  overflow: auto;
+  background: var(--fill-1);
+  border-radius: var(--r-sm);
+  padding: var(--s-2);
+}
+
+.tree summary,
+.tree button {
+  color: var(--ink);
+  cursor: pointer;
+  text-align: start;
+  padding-inline: var(--s-2);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+}
+
+.tree button[aria-pressed="true"] {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+}
+
+.resource button,
+.resource input {
+  min-width: 0;
+}
+
+.resource > button {
+  justify-self: start;
+}
+
+.candidate {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow-wrap: anywhere;
+}
+
+.candidate button {
+  justify-self: start;
+}
+
+.inspector :global(.tabs) {
+  flex-wrap: wrap;
 }

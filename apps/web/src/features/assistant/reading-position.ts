@@ -1,0 +1,70 @@
+import type { AssistantConversationDTO, TranscriptEntry } from '@aw/shared';
+import { useLayoutEffect, useState } from 'react';
+import { create } from 'zustand';
+import type { useStickToBottom } from '../stream/use-stick-to-bottom.ts';
+import type { useAssistantHistory } from './assistant.queries.ts';
+
+type Position = { key: string; offset?: number };
+const saved = new Map<string, Position>();
+const useTarget = create<{ target: { id: string; position: Position } | null }>(() => ({ target: null }));
+
+export function locateMessage(id: string, key: string) {
+  useTarget.setState({ target: { id, position: { key } } });
+}
+
+export function waitingFor(c: AssistantConversationDTO) {
+  return c.pendingPermissions[0]?.permissionId ?? c.pendingConfirmationIds[0];
+}
+
+export function locationKey(entry: TranscriptEntry) {
+  if ('partId' in entry) return entry.partId;
+  if ('confirmationId' in entry.data) return entry.data.confirmationId;
+  if ('permissionId' in entry.data) return entry.data.permissionId;
+  return String(entry.seq);
+}
+
+/** 滚动锚点相对消息保存，切到另一种面板宽度时仍能继续读。检索定位按历史游标补齐旧页。 */
+export function useReadingPosition(
+  id: string,
+  stick: ReturnType<typeof useStickToBottom>,
+  pages: ReturnType<typeof useAssistantHistory>['pages'],
+) {
+  const [resume, setResume] = useState(() => saved.get(id));
+  const target = useTarget((s) => (s.target?.id === id ? s.target.position : undefined));
+  const position = target ?? resume;
+  useLayoutEffect(() => {
+    const feed = stick.ref.current;
+    if (!feed || !position) return;
+    const item = feed.querySelector<HTMLElement>(`[data-message-key="${CSS.escape(position.key)}"]`);
+    if (!item && pages.hasNextPage) {
+      if (!pages.isFetchingNextPage && !pages.isFetchNextPageError) void pages.fetchNextPage();
+      return;
+    }
+    if (item) {
+      if (position.offset === undefined) {
+        item.scrollIntoView({ block: 'center' });
+        // 待处理与窄屏会话栏在抽屉中打开，退场时焦点仍由抽屉管理。
+        if (!item.closest('[aria-hidden="true"]')) item.focus({ preventScroll: true });
+      } else feed.scrollTop += item.getBoundingClientRect().top - feed.getBoundingClientRect().top - position.offset;
+      stick.onScroll();
+    }
+    setResume(undefined);
+    if (target) useTarget.setState({ target: null });
+  }, [stick, pages, position, target]);
+
+  return () => {
+    stick.onScroll();
+    const feed = stick.ref.current;
+    if (!feed || position) return;
+    if (feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 1) {
+      saved.delete(id);
+      return;
+    }
+    const top = feed.getBoundingClientRect().top;
+    const item = Array.from(feed.querySelectorAll<HTMLElement>('[data-message-key]')).find(
+      (el) => el.getBoundingClientRect().bottom > top,
+    );
+    if (item?.dataset.messageKey)
+      saved.set(id, { key: item.dataset.messageKey, offset: item.getBoundingClientRect().top - top });
+  };
+}

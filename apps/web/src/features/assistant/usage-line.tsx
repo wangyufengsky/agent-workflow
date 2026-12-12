@@ -46,6 +46,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
         <div title={C.since(usage.recordedFrom)}>
           {C.total(usage.tokensInput, usage.tokensOutput, usage.unknownTurns)} · {C.recordedSince(usage.recordedFrom)}
         </div>
+        {turn.model && <div>{[turn.model, turn.variant].filter(Boolean).join(' · ')}</div>}
         <div>{C.limit(turn.timeoutMs)}</div>
         <button
           type="button"

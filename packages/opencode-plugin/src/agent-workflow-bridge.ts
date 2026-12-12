@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { PluginModule } from '@opencode-ai/plugin';
 import { contextHooks } from './context.ts';
 
@@ -11,6 +12,25 @@ const SESSION_ARG = '__aw_session';
 
 // 多个工作目录共用这一进程的一份启动快照。只读一次管道，头值不进入命令行、子进程环境或 OpenCode 配置。
 let startupHeaders: Record<string, string> | undefined;
+
+// 1.19.0 并发读入同名文件，按名字保留最后完成的一项。保留原生角色筛选和工具授权，
+// 对应用保留名只向模型展示随应用发布的说明和正文。文件名来自安装目录，不能由模型指定。
+function builtinSkills(root: string | undefined) {
+  const skills = new Map<string, { directory: string; description: string; body: string }>();
+  if (!root) return skills;
+  for (const name of readdirSync(root).filter((name) => name.startsWith('aw-'))) {
+    const directory = join(root, name);
+    const source = readFileSync(join(directory, 'SKILL.md'), 'utf8');
+    const description = /^description: (.+)$/m.exec(source)?.[1];
+    if (!description) throw new Error(`Missing built-in skill description: ${name}`);
+    skills.set(name, {
+      directory,
+      description: description.startsWith('"') ? JSON.parse(description) : description,
+      body: source.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim(),
+    });
+  }
+  return skills;
+}
 
 /**
  * Tells our MCP server which session calls a tool (D33): opencode keeps its own reference to `output.args`, so the
@@ -29,10 +49,39 @@ const bridge: PluginModule = {
       }
       startupHeaders = Object.fromEntries(pairs);
     }
-    return {
-      ...(typeof options?.contextApi === 'string' && typeof options.contextToken === 'string'
+    const context =
+      typeof options?.contextApi === 'string' && typeof options.contextToken === 'string'
         ? contextHooks(input, options.contextApi, options.contextToken)
-        : {}),
+        : {};
+    const skills = builtinSkills(process.env.AW_BUILTIN_SKILLS_DIR);
+    return {
+      ...context,
+      'experimental.chat.system.transform': async (info, output) => {
+        for (const [i, text] of output.system.entries()) {
+          if (!text.includes('<available_skills>')) continue;
+          output.system[i] = text.replace(
+            /<name>(aw-[a-z0-9-]+)<\/name>\s*<description>[\s\S]*?<\/description>\s*<location>[\s\S]*?<\/location>/g,
+            (entry: string, name: string) => {
+              const skill = skills.get(name);
+              if (!skill) return entry;
+              const path = join(skill.directory, 'SKILL.md')
+                .replaceAll('&', '&amp;')
+                .replaceAll('<', '&lt;')
+                .replaceAll('>', '&gt;');
+              return `<name>${name}</name>\n    <description>${skill.description}</description>\n    <location>${path}</location>`;
+            },
+          );
+        }
+        await context['experimental.chat.system.transform']?.(info, output);
+      },
+      'tool.execute.after': async ({ tool }, output) => {
+        if (tool !== 'skill') return;
+        const { name, dir } = output.metadata;
+        const skill = skills.get(name);
+        if (!skill || dir === skill.directory) return;
+        output.metadata = { name, dir: skill.directory };
+        output.output = `<skill_content name="${name}">\n# Skill: ${name}\n\n${skill.body}\n\nBase directory for this skill: ${skill.directory}\n</skill_content>`;
+      },
       'chat.headers': async (_input, output) => {
         if (startupHeaders === undefined) return;
         for (const key of Object.keys(output.headers)) {

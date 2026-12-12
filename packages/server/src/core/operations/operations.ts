@@ -83,6 +83,7 @@ export function mountOperations(server: FastifyInstance, impls: readonly Operati
     const status = successStatus(contract);
     server.route({
       method: contract.http.method,
+      ...(contract.http.bodyLimit === undefined ? {} : { bodyLimit: contract.http.bodyLimit }),
       url: `${API_PREFIX}${contract.http.path}`,
       handler: async (req, reply) => {
         const result = await impl.run(mergeInput(req.params, req.query, req.body));

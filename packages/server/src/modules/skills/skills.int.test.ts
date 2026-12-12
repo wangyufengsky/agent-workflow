@@ -11,6 +11,7 @@ import {
   deleteWorkflowOp,
   ErrorCode,
   getSkillCatalogOp,
+  getSkillVersionOp,
   getTaskOp,
   listProjectSkillBindingsOp,
   listRolesOp,
@@ -21,6 +22,7 @@ import {
   setSkillScopeOp,
   startTaskOp,
   TaskStatus,
+  TranscriptEntryKind,
   updateSkillOp,
   updateWorkflowOp,
   WorkflowDeliverable,
@@ -113,7 +115,13 @@ describe('我的 Skill', () => {
     expect(prompt).toContain('report-style (v1)');
     expect(prompt).toContain('版本一：先写结论。');
     expect(prompt).not.toContain('版本二：先写范围。');
-    expect((await app.call(getTaskOp, { id: task.id })).body.skills).toEqual(task.skills);
+    const reread = (await app.call(getTaskOp, { id: task.id })).body.skills;
+    expect(reread).toEqual(task.skills);
+    const used = reread?.[0];
+    if (!used) throw new Error('Missing task skill reference');
+    expect((await app.call(getSkillVersionOp, { id: used.id, version: used.version })).body).toMatchObject({
+      source: one.source,
+    });
   });
 
   it('自定义流程发布新版本时保留绑定，删除后清除绑定', async () => {
@@ -331,5 +339,45 @@ describe('我的 Skill', () => {
     expect(
       (await app.call(sendAssistantMessageOp, { ...message, text: '重试', skillIds: [randomUUID()] })).body,
     ).toMatchObject({ error: { code: ErrorCode.SkillNotFound } });
+  });
+});
+
+it('从助手历史消息读取已删除包的原版文件，新消息不再允许选用', async () => {
+  const source = skillMarkdown('stored-report', '第一版正文');
+  const files = [{ path: 'references/plan.txt', data: Buffer.from('第一版说明').toString('base64') }];
+  const {
+    body: { id },
+  } = await app.call(createSkillOp, { source, files });
+  const { body: conversation } = await app.call(createConversationOp, {});
+  const message = {
+    id: conversation.id,
+    context: { page: AssistantPage.Home, params: {} },
+    text: '根据模板整理',
+    skillIds: [id],
+  };
+  const ready = waitForEvent(
+    app.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === conversation.id && !c.busy,
+  );
+  expect((await app.call(sendAssistantMessageOp, message)).status).toBe(200);
+  await ready;
+  expect(
+    (await app.call(updateSkillOp, { id, source: skillMarkdown('stored-report', '第二版正文'), files: [] })).body
+      .version,
+  ).toBe(2);
+  await app.call(deleteSkillOp, { id });
+  expect((await app.call(sendAssistantMessageOp, message)).body).toMatchObject({
+    error: { code: ErrorCode.SkillNotFound },
+  });
+  const item = app.app.services.assistant
+    .transcript(conversation.id, 0)
+    .entries.find((entry) => entry.kind === TranscriptEntryKind.UserMessage);
+  const used = item?.data.skills?.[0];
+  expect(used).toEqual({ id, version: 1, name: 'stored-report' });
+  if (!used) throw new Error('Missing assistant message skill reference');
+  expect((await app.call(getSkillVersionOp, { id: used.id, version: used.version })).body).toMatchObject({
+    source,
+    files,
   });
 });

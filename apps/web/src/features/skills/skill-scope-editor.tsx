@@ -114,6 +114,7 @@ export function SkillScopeEditor({
   onClose(): void;
 }) {
   const cache = useQueryClient();
+  const [assistantAuto, setAssistantAuto] = useState(scope.assistantAuto === true);
   const [assistantEnabled, setAssistantEnabled] = useState(scope.assistantEnabled);
   const [draft, setDraft] = useState<BindingDraft[]>(() =>
     scope.bindings.map((binding) => ({ ...binding, key: crypto.randomUUID() })),
@@ -126,7 +127,7 @@ export function SkillScopeEditor({
     new Set(bindings.map(({ projectId, workflowKey }) => JSON.stringify([projectId, workflowKey]))).size !==
     bindings.length;
   const save = useMutation({
-    mutationFn: () => callOperation(setSkillScopeOp, { id: scope.id, assistantEnabled, bindings }),
+    mutationFn: () => callOperation(setSkillScopeOp, { id: scope.id, assistantEnabled, assistantAuto, bindings }),
     onSuccess: async () => {
       await cache.invalidateQueries({ queryKey: queryKeys.skills });
       onClose();
@@ -166,6 +167,11 @@ export function SkillScopeEditor({
           />
           <span>{C.assistantToggle}</span>
         </label>
+        <label className="check">
+          <input type="checkbox" checked={assistantAuto} onChange={(event) => setAssistantAuto(event.target.checked)} />
+          <span>{C.autoToggle}</span>
+        </label>
+        <p className="hint">{C.autoHint}</p>
         {draft.map((row, index) => (
           <BindingFields
             key={row.key}

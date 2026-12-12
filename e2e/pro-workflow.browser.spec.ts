@@ -84,7 +84,7 @@ test('J8 专业模式：复制内置流程 → 修改 → 用它跑通一个任�
 
   await page.goto(`/?projectId=${project.id}`);
   await pickWorkflow(page, /我的修 Bug/);
-  await page.getByLabel('需求').fill('订单金额四舍五入错误');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('订单金额四舍五入错误');
   await page.getByRole('button', { name: /^开始/ }).click();
   const result = page.getByTestId('result-card');
   await expect(result).toContainText('已完成 2 个步骤', { timeout: TASK_RUN_TIMEOUT_MS });
@@ -145,7 +145,7 @@ test('J39 专业模式：在复制的流程里插入另一个流程的步骤（�
 
   await page.goto(`/?projectId=${project.id}`);
   await pickWorkflow(page, /修 Bug 再清理/);
-  await page.getByLabel('需求').fill('订单金额四舍五入错误，顺手清理告警');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('订单金额四舍五入错误，顺手清理告警');
   await page.getByRole('button', { name: /^开始/ }).click();
   const result = page.getByTestId('result-card');
   await expect(result).toContainText('已完成 4 个步骤', { timeout: TASK_RUN_TIMEOUT_MS });

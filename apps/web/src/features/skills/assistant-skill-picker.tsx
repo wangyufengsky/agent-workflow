@@ -14,6 +14,7 @@ export function useSlashSkills(
   selected: string[],
   select: (ids: string[]) => void,
   enabled = true,
+  projectId?: string | null,
 ) {
   const [cursor, setCursor] = useState<number | null>(null),
     [active, setActive] = useState(0);
@@ -27,7 +28,7 @@ export function useSlashSkills(
   const library = useQuery({ ...skillsQuery, enabled: open || selected.length > 0 });
   const catalog = useQuery({ ...skillCatalogQuery, enabled: open || selected.length > 0 });
   const user = (library.data ?? [])
-    .filter((s) => s.assistantEnabled)
+    .filter((s) => s.assistantEnabled && (s.projectId === undefined || s.projectId === projectId))
     .map((s) => ({ id: s.id, name: s.name, title: s.name, description: s.description }));
   const builtin = (catalog.data?.builtin ?? [])
     .filter((s) => s.assistantEnabled)

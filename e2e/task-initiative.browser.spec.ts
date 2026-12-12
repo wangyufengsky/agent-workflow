@@ -30,7 +30,7 @@ test('J37 主页「直接开始」→「组合」的设计后开发 → 方案�
   await panel.getByRole('button', { name: '设计后开发', exact: true }).click();
   await expect(page.getByRole('button', { name: /开始 · 设计后开发/ })).toBeVisible();
   await expect(page.getByText('方案设计 → 新功能开发', { exact: false })).toBeVisible();
-  await page.getByLabel('需求').fill('按商品类别统计库存总量');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('按商品类别统计库存总量');
   await page.getByRole('button', { name: /^开始/ }).click();
 
   await expect(page.getByTestId('initiative-page')).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
