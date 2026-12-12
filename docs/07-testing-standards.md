@@ -191,3 +191,10 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 - `assistant.development.int.test.ts`、`assistant.workspace-files.int.test.ts`、`assistant.history.int.test.ts`、`assistant.commands.int.test.ts` 与 `assistant.terminals.int.test.ts` 在临时目录验证实际文件、索引、SQLite、授权、释放与重启。历史中断用 SQLite 触发器让最终记账失败，重开后核对断点和外部编辑。
 - `assistant.lifecycle.oc.test.ts` 用脚本模型调用真实工具，核对插件信任、角色、待办、压缩后请求、分支截止点、连续撤销和索引。`assistant.commands.oc.test.ts` 单独记录 1.19.0 原生恢复行为，在临时仓库验证工作目录、终端输入、尺寸、中文、进程回收和凭据隔离。
 - `assistant-development`、`workspace`、`assistant-commands` 和 `shell-assistant-workbench` 浏览器旅程覆盖工作区及 Agent 编辑、按行引用、计划、命令和消息定位。`daily-workbench.electron.spec.ts` 继续同一临时用户的日常旅程，在隔离分支编辑中文文件，运行示例测试并撤销恢复，与原仓库未提交内容对照。
+
+## 协作与交付回归（50 · 15–20）
+
+- `daily-workbench.electron.spec.ts` 在同一空库走通 50 §1 三段。模型和网站使用测试 HTTP 服务，OpenCode、审批、独立目录、终端、Git 与任务验证命令实际执行。先确认开发对话已打开再选择模型。脚本模型按提示里的执行步骤、评审步骤选择提交工具。
+- `browser-evidence.electron.spec.ts` 和 `browser.evidence.int.test.ts` 核对原生点选、遮罩、失效与接管。`image-analysis.oc.test.ts` 核对截图字节。`task-transfer.browser.spec.ts` 与 `assistant.tasks.int.test.ts` 覆盖取消、重复确认、旧快照、版本漂移和删除来源。
+- `assistant.collaboration.int.test.ts` 覆盖额度、停止、结果、权限与恢复。`opencode.collaboration.oc.test.ts` 验证真实外部服务调用和凭据隔离。`assistant-collaboration.browser.spec.ts` 验证结果汇总、诊断跳转和清除。
+- `opencode.skills.oc.test.ts` 验证生成后导出、另库导入与批准执行。`live/skill-generation.live.test.ts` 另用真实模型生成订单核对包，检查多文件及保存前的库状态，不执行模型生成的代码。`assistant.workspace-activity.int.test.ts` 和 `assistant-workspace-activity.browser.spec.ts` 验证同目录、独立目录和跨项目并行。

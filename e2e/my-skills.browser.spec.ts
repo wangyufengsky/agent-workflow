@@ -3,7 +3,17 @@ import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import {
+  appTool,
+  createProject,
+  passReview,
+  patchSettings,
+  queueAssistantTurn,
+  queueTurn,
+  startTask,
+  submitResult,
+  TASK_RUN_TIMEOUT_MS,
+} from './helpers.ts';
 
 const source = (name: string, body: string) => `---\nname: ${name}\ndescription: 汇报制作约定\n---\n\n${body}`;
 
@@ -102,8 +112,8 @@ test('新建和导入 Skill，绑定到流程，在助手里选用并保存提�
   await queueAssistantTurn(request, [
     appTool('open_form', { form: 'skills.create', values: { source: source('draft-report-e2e', '先核对表头。') } }),
   ]);
-  await page.getByRole('button', { name: '切换对话' }).click();
-  await page.getByRole('menuitem', { name: '提炼为 Skill' }).click();
+  await input.fill('打开整理好的 Skill 草稿');
+  await input.press('ControlOrMeta+Enter');
   await expect(editor.getByRole('heading', { name: '助手拟好的 Skill' })).toBeVisible();
   await editor.getByLabel('SKILL.md', { exact: true }).fill(source('draft-report-e2e', '检查表头后逐列核对数据类型。'));
   await editor.getByRole('button', { name: '保存 Skill' }).click();
@@ -244,4 +254,108 @@ test('选用后改版并删除，重载助手消息仍能查看原版正文和�
   await viewer.getByRole('button', { name: '关闭' }).click();
   await input.fill('/' + name);
   await expect(page.getByText('没有符合条件的 Skill。', { exact: true })).toBeVisible();
+});
+
+test('只勾选脱敏后的对话片段，生成多文件 Skill，编辑、删除文件后保存并导出 ZIP', async ({ page, request }) => {
+  await patchSettings(request, { 'ui.theme': 'default' });
+  await queueAssistantTurn(request, [{ type: 'text', text: '保留参考资料。' }]);
+  await page.goto('/');
+  const input = page.getByLabel('告诉助手，或开始任务');
+  await input.fill('提炼核对方式 token=private-value /Users/alice/private/file');
+  await input.press('ControlOrMeta+Enter');
+  await expect(page.getByTestId('home-messages')).toContainText('保留参考资料。');
+  await page.getByRole('button', { name: '切换对话' }).click();
+  await page.getByRole('menuitem', { name: '提炼为 Skill' }).click();
+  const editor = page.getByRole('dialog');
+  const generate = editor.getByRole('button', { name: '生成多文件草稿' });
+  await expect(generate).toBeDisabled();
+  await editor.getByRole('checkbox', { name: '我的消息' }).check();
+  const choice = editor.getByRole('textbox', { name: '我的消息' });
+  await expect(choice).toHaveValue(/提炼核对方式/);
+  await expect(choice).not.toHaveValue(/private-value|alice/);
+  await choice.fill('提炼订单核对方式');
+  await editor.getByText('检查即将发送的材料').click();
+  await expect(editor.locator('pre')).toContainText('提炼订单核对方式');
+  await expect(editor.locator('pre')).not.toContainText('保留参考资料。');
+  const name = 'generated-report-e2e';
+  const files = [
+    { path: 'SKILL.md', content: source(name, '核对订单。') },
+    { path: 'references/check.txt', content: '初稿' },
+    { path: 'scripts/remove.cjs', content: 'throw new Error()' },
+  ];
+  const queued = await request.post(`${API_BASE}/dev/fake-opencode/scripts`, {
+    headers: AUTH,
+    data: { match: { agent: 'aw-document-processor' }, steps: [{ type: 'text', text: JSON.stringify({ files }) }] },
+  });
+  expect(queued.ok()).toBe(true);
+  await generate.click();
+  await expect(editor.getByRole('heading', { name: '助手拟好的 Skill' })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('skill-generation-dark.png'), animations: 'disabled' });
+  await editor.getByRole('button', { name: 'check.txt' }).click();
+  await editor.getByLabel('references/check.txt').fill('核对订单总金额');
+  await editor.getByRole('button', { name: 'remove.cjs' }).click();
+  await editor.getByRole('button', { name: '移除文件' }).click();
+  await editor.getByRole('button', { name: '保存 Skill' }).click();
+  await expect(page).toHaveURL(/\/skills$/);
+  const library = page.locator('#my-skills');
+  await library.getByRole('button', { name: new RegExp(name) }).click();
+  const details = library.getByRole('complementary', { name: 'Skill 详情' });
+  await details.getByRole('tab', { name: '文件 · 版本' }).click();
+  await expect(details.getByRole('button', { name: 'remove.cjs' })).toHaveCount(0);
+  await details.getByRole('button', { name: 'check.txt' }).click();
+  await expect(details.getByText('核对订单总金额')).toBeVisible();
+  const download = page.waitForEvent('download');
+  await details.getByRole('button', { name: '导出 ZIP' }).click();
+  const archive = await download;
+  expect(archive.suggestedFilename()).toBe(`${name}-v1.zip`);
+  const choose = page.waitForEvent('filechooser');
+  await library.getByRole('button', { name: '导入 ZIP' }).click();
+  await (await choose).setFiles({
+    name: archive.suggestedFilename(),
+    mimeType: 'application/zip',
+    buffer: await readFile(await archive.path()),
+  });
+  await expect(editor.getByText(/库里已有 generated-report-e2e · v1/)).toBeVisible();
+  await editor.getByRole('button', { name: 'check.txt' }).click();
+  await editor.getByLabel('references/check.txt').fill('核对订单状态');
+  await editor.getByText('修改 · references/check.txt').click();
+  await expect(editor.getByText('核对订单总金额', { exact: true })).toBeVisible();
+  await editor.getByRole('button', { name: '取消' }).click();
+  await expect(details.getByRole('combobox', { name: '查看版本' })).toHaveValue('1');
+  await patchSettings(request, { 'ui.theme': 'codex' });
+});
+test('从已交付任务只选所需步骤生成草稿，取消保留任务，不入库', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await queueTurn(request, project, { title: '定位根因' }, [submitResult('保留订单复核规则')]);
+  await queueTurn(request, project, { title: '修复' }, [
+    { type: 'edit', file: 'order.ts', content: 'export const total = 0;' },
+    submitResult('订单复核完毕'),
+  ]);
+  await queueTurn(request, project, { agent: 'aw-reviewer' }, [passReview]);
+  await startTask(page, project, '修 Bug', '修复订单为空时报错');
+  await expect(page.getByTestId('result-card')).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
+  await page.getByRole('button', { name: '提炼为 Skill' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: '定位根因', exact: true }).check();
+  await dialog.getByText('检查即将发送的材料').click();
+  await expect(dialog.locator('pre')).toContainText('保留订单复核规则');
+  await expect(dialog.locator('pre')).not.toContainText('修复订单为空时报错');
+  const name = 'discarded-task-e2e';
+  const files = [
+    { path: 'SKILL.md', content: source(name, '核对订单。') },
+    { path: 'scripts/test.js', content: 'throw new Error()' },
+  ];
+  const queued = await request.post(`${API_BASE}/dev/fake-opencode/scripts`, {
+    headers: AUTH,
+    data: { match: { agent: 'aw-document-processor' }, steps: [{ type: 'text', text: JSON.stringify({ files }) }] },
+  });
+  expect(queued.ok()).toBe(true);
+  await dialog.getByRole('button', { name: '生成多文件草稿' }).click();
+  await expect(dialog.getByRole('button', { name: 'test.js' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByTestId('result-card')).toBeVisible();
+  await page.goto('/skills');
+  await expect(page.locator('#my-skills').getByRole('button', { name: '新建 Skill' })).toBeVisible();
+  await expect(page.locator('#my-skills').getByRole('button', { name: new RegExp(name) })).toHaveCount(0);
 });
