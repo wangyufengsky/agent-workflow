@@ -6,15 +6,17 @@ import { NAV_COPY } from '../../copy/nav.ts';
 import { INBOX_COPY as C } from '../../copy/tasks.ts';
 import { conversationsQuery } from '../../features/assistant/assistant.queries.ts';
 import { titleOf } from '../../features/assistant/conversation-menu.tsx';
-import { locateMessage, waitingFor } from '../../features/assistant/reading-position.ts';
+import { locateMessage } from '../../features/assistant/reading-position.ts';
 import { inboxCountQuery, inboxQuery } from '../../features/inbox/inbox.queries.ts';
 import { InboxCard } from '../../features/inbox/inbox-card.tsx';
 import { ROUTES } from '../routes.ts';
 
 function useApprovals() {
   return (useQuery(conversationsQuery).data ?? []).flatMap((c) => {
-    const key = waitingFor(c);
-    return key === undefined ? [] : [{ conversation: c, key }];
+    return [...c.pendingPermissions.map((p) => p.permissionId), ...c.pendingConfirmationIds].map((key) => ({
+      conversation: c,
+      key,
+    }));
   });
 }
 
@@ -34,7 +36,7 @@ export function InboxPanel({ conversationId, ...callbacks }: { conversationId: s
       {deliveries.isError && <ErrorState error={deliveries.error} onRetry={() => void deliveries.refetch()} />}
       {approvals.map(({ conversation, key }) => (
         <Link
-          key={conversation.id}
+          key={key}
           className="btn"
           to={ROUTES.home}
           search={{ conversation: conversation.id }}
@@ -48,6 +50,7 @@ export function InboxPanel({ conversationId, ...callbacks }: { conversationId: s
       {blocking.data !== undefined && deliveries.data !== undefined && (
         <InboxGroups
           {...callbacks}
+          conversationId={conversationId}
           hasApprovals={approvals.length > 0}
           blocking={blocking.data}
           deliveries={deliveries.data}
@@ -64,6 +67,7 @@ function InboxGroups({
   ...callbacks
 }: {
   onHandoff?: () => void;
+  conversationId: string;
   hasApprovals: boolean;
   blocking: InboxItemDTO[];
   deliveries: InboxItemDTO[];

@@ -3,7 +3,9 @@ import {
   type AssistantConversationDTO,
   AssistantToolName,
   AssistantTurnStatus,
+  type CollaborationDTO,
   DevelopmentRole,
+  EntityKind,
   MCP_ASSISTANT_TOOL_PREFIX,
   needsConfirmationOutputSchema,
   PermissionDecision,
@@ -11,14 +13,16 @@ import {
   TranscriptEntryKind,
 } from '@aw/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CatchBoundary, type ErrorComponentProps } from '@tanstack/react-router';
+import { CatchBoundary, type ErrorComponentProps, useNavigate } from '@tanstack/react-router';
 import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { ASSISTANT_CONTINUATION_COPY } from '../../copy/assistant-continuation.ts';
 import { ATTEMPT_COPY, STREAM_COPY, TRANSCRIPT_SYSTEM_LABEL } from '../../copy/attempts.ts';
+import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
@@ -39,6 +43,7 @@ import {
 import { AssistantWelcome } from './assistant-welcome.tsx';
 import cards from './cards.module.css';
 import { ChartCard } from './chart-card.tsx';
+import { collaborationsQuery } from './collaboration.queries.ts';
 import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
@@ -48,11 +53,12 @@ import { FileCard } from './file-card.tsx';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
 import { ReplyMarkdown } from './reply-markdown.tsx';
-import { type ToolResult, ToolRow } from './tool-row.tsx';
+import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
 import { ImplementationPlan } from './workspace-context.tsx';
+import { openPanel } from './workspace-state.ts';
 
-/** A call that waits for the user shows as its confirmation card, not as a row of its own (15 §4). */
-function waitsForConfirmation(tool: string, result: ToolResult | undefined): boolean {
+/** 确认卡承担审批。同轮汇总只合并成功返回且在当前历史中确实有定位的委派。 */
+function representedByCard(tool: string, result: ToolResult | undefined, delegated: ReadonlySet<string>): boolean {
   if (!tool.startsWith(MCP_ASSISTANT_TOOL_PREFIX)) return false;
   if (result?.data.status !== 'completed' || result.data.output === undefined) return false;
   let output: unknown;
@@ -63,6 +69,15 @@ function waitsForConfirmation(tool: string, result: ToolResult | undefined): boo
     if (error instanceof SyntaxError) return false;
     throw error;
   }
+  if (
+    tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork &&
+    output &&
+    typeof output === 'object' &&
+    'id' in output &&
+    typeof output.id === 'string' &&
+    delegated.has(output.id)
+  )
+    return true;
   return needsConfirmationOutputSchema.safeParse(output).success;
 }
 
@@ -114,7 +129,44 @@ function PermissionCard({
   );
 }
 
+function DelegatedTurn({ id, count }: { id: string; count: number }) {
+  const navigate = useNavigate();
+  return (
+    <Button
+      size="sm"
+      icon="team"
+      onClick={() => {
+        openPanel(id, 'collaboration');
+        if (window.location.pathname !== ROUTES.home) void navigate({ to: ROUTES.home, search: { conversation: id } });
+      }}
+    >
+      {COLLABORATION_COPY.turn(count)}
+    </Button>
+  );
+}
+
+function workByMessage(entries: readonly TranscriptEntry[], items: CollaborationDTO[]) {
+  const references = new Map<string, number>();
+  const delegated = new Set<string>();
+  const turns = new Set<number>();
+  for (const entry of entries) {
+    if (entry.kind === TranscriptEntryKind.UserMessage) turns.add(entry.seq);
+    if (entry.kind !== TranscriptEntryKind.EntityRef) continue;
+    const key = entry.data.kind + ':' + entry.data.id;
+    if (!references.has(key)) references.set(key, entry.seq);
+  }
+  const cards = new Map<number, CollaborationDTO[]>();
+  for (const item of items) {
+    const seq = references.get(item.kind + ':' + item.id) ?? item.seq;
+    if (seq !== null) cards.set(seq, [...(cards.get(seq) ?? []), item]);
+    if (item.kind === 'delegation' && seq !== null && turns.has(seq)) delegated.add(item.id);
+  }
+  return { cards, references, delegated };
+}
+
 type Rendered = {
+  work: ReturnType<typeof workByMessage>;
+  loadingWork: boolean;
   conversation: AssistantConversationDTO;
   confirmations: ReadonlyMap<string, AssistantConfirmationDTO>;
   results: ReadonlyMap<string, ToolResult>;
@@ -152,6 +204,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
         </div>
       );
     case TranscriptEntryKind.Reasoning:
+      if (ctx.conversation.delegationParentId) return null;
       return (
         <ThinkingBlock
           text={entry.data.text}
@@ -161,9 +214,14 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
       );
     case TranscriptEntryKind.ToolCall: {
       const result = ctx.results.get(entry.data.callId);
-      if (waitsForConfirmation(entry.data.tool, result)) return null;
+      if (representedByCard(entry.data.tool, result, ctx.work.delegated)) return null;
       // Only a call of the turn in progress can still run; one left without a result earlier was stopped.
       const running = ctx.conversation.busy && entry.seq > ctx.turnStart;
+      if (
+        ctx.conversation.delegationParentId ||
+        entry.data.tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork
+      )
+        return <DelegatedTool tool={entry.data.tool} status={result?.data.status} busy={running} />;
       const action = <ToolRow call={entry} conversationId={ctx.conversation.id} result={result} busy={running} />;
       return charts.has(entry.data.tool) && result?.data.status === 'completed' ? (
         <details className="hint">
@@ -191,8 +249,32 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
     }
     case TranscriptEntryKind.Attachment:
       return <FileCard conversationId={ctx.conversation.id} path={entry.data.path} lost={entry.data.lost ?? []} />;
-    case TranscriptEntryKind.EntityRef:
-      return <EntityCard entity={entry.data} />;
+    case TranscriptEntryKind.EntityRef: {
+      const work = ctx.work.cards
+        .get(entry.seq)
+        ?.find((item) => item.kind === entry.data.kind && item.id === entry.data.id);
+      const first = ctx.work.references.get(entry.data.kind + ':' + entry.data.id);
+      if (
+        first !== entry.seq &&
+        first !== undefined &&
+        ctx.work.cards.get(first)?.some((item) => item.id === entry.data.id && item.kind === entry.data.kind)
+      )
+        return null;
+      // 摘要与消息并行首读。只在确认没有可靠来源后才走旧卡的单项详情查询。
+      if (
+        !work &&
+        ctx.loadingWork &&
+        (entry.data.kind === EntityKind.Task ||
+          entry.data.kind === EntityKind.Deck ||
+          entry.data.kind === EntityKind.KnowledgeConversation)
+      )
+        return (
+          <span className="hint" aria-busy="true">
+            {entry.data.title} · {COMMON_COPY.loading}
+          </span>
+        );
+      return <EntityCard entity={entry.data} work={work} />;
+    }
     case TranscriptEntryKind.Chart:
       return <ChartCard chart={entry.data.chart} fresh={fresh} />;
     case TranscriptEntryKind.System: {
@@ -260,6 +342,8 @@ const Message = memo(function Message({
   /** Arrived after the conversation opened: a chart grows in (35 §5.4). */
   fresh: boolean;
 }) {
+  const work = ctx.work.cards.get(entry.seq) ?? [];
+  const jobs = work.filter((item) => item.kind === 'delegation');
   const body = Body({ entry, ctx, fresh });
   if (body === null) return null;
   return (
@@ -279,6 +363,12 @@ const Message = memo(function Message({
           <ImplementationPlan conversation={ctx.conversation} source={entry.data.text} seq={entry.seq} />
         )}
       </UndoneMessage>
+      {entry.kind !== TranscriptEntryKind.EntityRef &&
+        work.map(
+          (item) =>
+            item.kind !== 'delegation' && <EntityCard key={item.kind + ':' + item.id} entity={item} work={item} />,
+        )}
+      {jobs.length > 0 && <DelegatedTurn id={ctx.conversation.id} count={jobs.length} />}
     </div>
   );
 });
@@ -322,9 +412,15 @@ function Stream({
     conversation.usage.latest.status === AssistantTurnStatus.Completed
       ? entries.findLast((e) => e.kind === TranscriptEntryKind.Text && e.seq > turnStart)?.seq
       : undefined;
+  const summary = useQuery(collaborationsQuery(conversation.id));
+  const items = summary.data?.items;
+  const loadingWork = summary.isPending;
+  const work = useMemo(() => workByMessage(entries, items ?? []), [entries, items]);
   const ctx = useMemo<Rendered>(
     () => ({
       conversation,
+      work,
+      loadingWork,
       confirmations: new Map((confirmations ?? []).map((c) => [c.id, c])),
       results,
       onContinue,
@@ -333,7 +429,7 @@ function Stream({
       writingKey,
       seconds,
     }),
-    [conversation, confirmations, results, onContinue, turnStart, planSeq, writingKey, seconds],
+    [conversation, work, loadingWork, confirmations, results, onContinue, turnStart, planSeq, writingKey, seconds],
   );
   // Writing text or thinking shows itself and a running call its own shimmer; otherwise the panel shows it is thinking.
   const runningCall = last?.kind === TranscriptEntryKind.ToolCall && !results.has(last.data.callId);
@@ -377,6 +473,7 @@ function Stream({
             {C.earlierMessages}
           </Button>
         )}
+        {summary.isError && <ErrorState error={summary.error} onRetry={() => void summary.refetch()} />}
         {pages.isFetchNextPageError && <ErrorState error={pages.error} onRetry={loadOlder} />}
         {entries.map((entry) => (
           <CatchBoundary key={keyOf(entry)} getResetKey={() => conversation.id} errorComponent={messageError}>

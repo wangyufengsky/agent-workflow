@@ -7,7 +7,7 @@ import { TABS_COPY as C } from '../../copy/workspace-tabs.ts';
 import { previewSessionsQuery } from '../preview/preview.queries.ts';
 import { BrowserTestPane, FramesViewer } from '../preview/preview-pane.tsx';
 import { taskQuery } from '../tasks/tasks.queries.ts';
-import { transfersQuery } from './task-transfer.queries.ts';
+import { collaborationsQuery } from './collaboration.queries.ts';
 import { openWorkspaceTab, type WorkspaceTab } from './workspace-state.ts';
 
 type AttemptTab = Extract<WorkspaceTab, { taskId: string }>;
@@ -64,18 +64,17 @@ export function AttemptLinks({
   });
 }
 
-/** 只订阅当前会话交出的运行中任务，真实页签与逐动作回放使用不同标签。 */
+/** 只订阅当前会话发起的运行中任务，真实页签与逐动作回放使用不同标签。 */
 export function BrowserActivity({ id }: { id: string }) {
-  const links = useQuery(transfersQuery);
-  const active = links.data?.filter(
-    (t) =>
-      t.conversationId === id && t.available && (t.status === TaskStatus.Running || t.status === TaskStatus.Paused),
+  const links = useQuery(collaborationsQuery(id));
+  const active = links.data?.items.filter(
+    (t) => t.kind === 'task' && (t.status === TaskStatus.Running || t.status === TaskStatus.Paused),
   );
   if (!active?.length) return null;
   return (
     <div className="row">
       {active.map((t) => (
-        <AttemptLinks key={t.taskId} id={id} taskId={t.taskId} title={t.title} activeOnly />
+        <AttemptLinks key={t.id} id={id} taskId={t.id} title={t.title} activeOnly />
       ))}
     </div>
   );

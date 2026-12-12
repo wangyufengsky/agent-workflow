@@ -4,6 +4,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { NAV_COPY as C } from '../../copy/nav.ts';
 import { TASK_DISPLAY_LABEL } from '../../copy/tasks.ts';
+import { openWorkspaceTab } from '../../features/assistant/workspace-state.ts';
 import { DEFAULT_START_WORKFLOW } from '../../features/home/workflow-icon.ts';
 import { taskPagesQuery } from '../../features/tasks/tasks.queries.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
@@ -42,14 +43,30 @@ export function TaskPanel({ conversationId }: { conversationId: string }) {
       />
       {tasks.isError && <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} />}
       {tasks.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
-      {items?.map((t) => (
-        <Link className="col card pad" key={t.id} to={ROUTES.task} params={{ taskId: t.id }}>
-          <span className="ellipsis">{t.title}</span>
-          <small className="hint ellipsis">
-            {t.project.name} · {t.key} · {TASK_DISPLAY_LABEL[t.displayGroup]}
-          </small>
-        </Link>
-      ))}
+      {items?.map((t) => {
+        const details = (
+          <>
+            <span className="ellipsis">{t.title}</span>
+            <small className="hint ellipsis">
+              {t.project.name} · {t.key} · {TASK_DISPLAY_LABEL[t.displayGroup]}
+            </small>
+          </>
+        );
+        return conversationId ? (
+          <button
+            className="col card pad"
+            type="button"
+            key={t.id}
+            onClick={() => openWorkspaceTab(conversationId, { kind: 'task', id: t.id, title: t.title })}
+          >
+            {details}
+          </button>
+        ) : (
+          <Link className="col card pad" key={t.id} to={ROUTES.task} params={{ taskId: t.id }}>
+            {details}
+          </Link>
+        );
+      })}
       {items?.length === 0 && <p className="hint">{C.noTasks}</p>}
       {tasks.hasNextPage && (
         <button

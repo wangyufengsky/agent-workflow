@@ -151,6 +151,7 @@ const NATIVE_TOOL: Readonly<Record<string, string>> = {
 /** What each tool of the assistant does, as a verb phrase; operations use their titles (copy/operations.ts). */
 export const TOOL_COPY = {
   app: {
+    [AssistantToolName.DelegateWork]: '委派给子智能体',
     [AssistantToolName.GetCurrentTime]: '查看当前时间',
     [AssistantToolName.GetAppStatus]: '查看应用状态',
     [AssistantToolName.OpenPage]: '打开页面',

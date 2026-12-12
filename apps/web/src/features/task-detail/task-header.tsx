@@ -21,7 +21,7 @@ import { formatDateTime } from '../../copy/common.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { TASK_CODE_REVIEW_COPY } from '../../copy/task-code-review.ts';
 import { TASK_COPY as C, COMPARISON_COPY } from '../../copy/tasks.ts';
-import { TaskOrigin } from '../assistant/task-origin.tsx';
+import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { SkillGenerator } from '../skills/skill-generator.tsx';
@@ -50,11 +50,9 @@ type Props = {
 };
 
 export function TaskHeader({ task, details, onDetailsChange }: Props) {
-  const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const navigate = useNavigate();
 
-  const cancel = useCancelTask();
   const archive = useArchiveTask();
   const unarchive = useUnarchiveTask();
   const remove = useDeleteTask(() => {
@@ -63,9 +61,6 @@ export function TaskHeader({ task, details, onDetailsChange }: Props) {
     void navigate({ to: ROUTES.tasks });
   });
   const finished = isTerminalState(taskMachine, task.status);
-  const pause = usePauseTask();
-  const resume = useResumeTask();
-  const start = useStartTask();
   const permission = useTaskPermission();
   const doing = task.progress ?? task.currentStep;
   const reviewLabel =
@@ -96,31 +91,7 @@ export function TaskHeader({ task, details, onDetailsChange }: Props) {
         <Button variant="ghost" size="sm" icon="layers" onClick={() => onDetailsChange(!details)}>
           {details ? C.hideDetails : C.showDetails}
         </Button>
-        {task.status === TaskStatus.Draft && (
-          <Button variant="primary" icon="play" pending={start.isPending} onClick={() => start.mutate(task.id)}>
-            {C.startDraft}
-          </Button>
-        )}
-        {task.status === TaskStatus.Running && (
-          <Button icon="pause" pending={pause.isPending} onClick={() => pause.mutate(task.id)}>
-            {C.pause}
-          </Button>
-        )}
-        {task.status === TaskStatus.Paused && (
-          <Button
-            variant="primary"
-            icon="play"
-            pending={resume.isPending}
-            onClick={() => resume.mutate(task.id, { onSuccess: () => toast(C.resumed) })}
-          >
-            {C.resume}
-          </Button>
-        )}
-        {!finished && (
-          <Button variant="ghost" icon="x" onClick={() => setConfirming(true)}>
-            {C.cancel}
-          </Button>
-        )}
+        <TaskRunActions task={task} />
         {finished && task.archivedAt === null && (
           <Button
             variant="ghost"
@@ -174,7 +145,7 @@ export function TaskHeader({ task, details, onDetailsChange }: Props) {
         </div>
       )}
       {task.skills !== undefined && <UsedSkills skills={task.skills} />}
-      <TaskOrigin taskId={task.id} />
+      <CollaborationOrigin kind="task" id={task.id} />
       <SkillGenerator task={task} />
       {/* In the header, which stays as the task moves on: the main area below changes its layout by state. */}
       {task.attachments.length > 0 && <SentAttachments attachments={task.attachments} />}
@@ -196,35 +167,8 @@ export function TaskHeader({ task, details, onDetailsChange }: Props) {
       )}
       {WORKING.includes(task.status) && <Progress task={task} doing={doing} />}
       {task.status === TaskStatus.Draft && <span className="hint">{C.draft}</span>}
-      {start.isError && <ErrorState error={start.error} />}
-      {pause.isError && <ErrorState error={pause.error} />}
-      {resume.isError && <ErrorState error={resume.error} />}
       {archive.isError && <ErrorState error={archive.error} />}
       {unarchive.isError && <ErrorState error={unarchive.error} />}
-      <Dialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title={C.cancelTitle}
-        footer={
-          <Button
-            variant="danger"
-            pending={cancel.isPending}
-            onClick={() =>
-              cancel.mutate(task.id, {
-                onSuccess: () => {
-                  setConfirming(false);
-                  toast(C.cancelled);
-                },
-              })
-            }
-          >
-            {C.cancelConfirm}
-          </Button>
-        }
-      >
-        <p>{C.cancelBody}</p>
-        {cancel.isError && <ErrorState error={cancel.error} />}
-      </Dialog>
       <Dialog
         open={deleting}
         onOpenChange={setDeleting}
@@ -260,5 +204,70 @@ function Progress({ task, doing }: { task: TaskDetailDTO; doing: string | null }
         </span>
       )}
     </span>
+  );
+}
+
+export function TaskRunActions({ task }: { task: TaskDetailDTO }) {
+  const finished = isTerminalState(taskMachine, task.status);
+  const [confirming, setConfirming] = useState(false);
+  const cancel = useCancelTask();
+  const pause = usePauseTask();
+  const resume = useResumeTask();
+  const start = useStartTask();
+  return (
+    <>
+      {task.status === TaskStatus.Draft && (
+        <Button variant="primary" icon="play" pending={start.isPending} onClick={() => start.mutate(task.id)}>
+          {C.startDraft}
+        </Button>
+      )}
+      {task.status === TaskStatus.Running && (
+        <Button icon="pause" pending={pause.isPending} onClick={() => pause.mutate(task.id)}>
+          {C.pause}
+        </Button>
+      )}
+      {task.status === TaskStatus.Paused && (
+        <Button
+          variant="primary"
+          icon="play"
+          pending={resume.isPending}
+          onClick={() => resume.mutate(task.id, { onSuccess: () => toast(C.resumed) })}
+        >
+          {C.resume}
+        </Button>
+      )}
+      {!finished && (
+        <Button variant="ghost" icon="x" onClick={() => setConfirming(true)}>
+          {C.cancel}
+        </Button>
+      )}
+      {start.isError && <ErrorState error={start.error} />}
+      {pause.isError && <ErrorState error={pause.error} />}
+      {resume.isError && <ErrorState error={resume.error} />}
+      <Dialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={C.cancelTitle}
+        footer={
+          <Button
+            variant="danger"
+            pending={cancel.isPending}
+            onClick={() =>
+              cancel.mutate(task.id, {
+                onSuccess: () => {
+                  setConfirming(false);
+                  toast(C.cancelled);
+                },
+              })
+            }
+          >
+            {C.cancelConfirm}
+          </Button>
+        }
+      >
+        <p>{C.cancelBody}</p>
+        {cancel.isError && <ErrorState error={cancel.error} />}
+      </Dialog>
+    </>
   );
 }

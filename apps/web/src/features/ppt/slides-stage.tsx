@@ -15,6 +15,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
+import { slideTitle } from './deck-status.ts';
 import styles from './ppt.module.css';
 import { useDeleteSlide, useInsertSlide, useMoveSlide } from './ppt.queries.ts';
 import { SlideView } from './slide/slide-view.tsx';
@@ -47,7 +48,7 @@ function Thumb({
       type="button"
       className={selected ? `${styles.thumb} ${styles.thumbOn}` : styles.thumb}
       aria-current={selected}
-      aria-label={`${C.page(slide.seq)} ${slide.title}`}
+      aria-label={`${C.page(slide.seq)} ${slideTitle(slide)}`}
       onClick={onSelect}
       data-testid="slide-thumb"
     >
@@ -254,7 +255,7 @@ export function SlidesStage({
         // Arrow keys page through the PPT like the show does.
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the preview takes the arrow keys
         tabIndex={0}
-        aria-label={`${C.page(slide.seq)} ${slide.title}`}
+        aria-label={`${C.page(slide.seq)} ${slideTitle(slide)}`}
         onKeyDown={(e) => {
           const to = e.key === 'ArrowRight' ? index + 1 : e.key === 'ArrowLeft' ? index - 1 : undefined;
           const next = to === undefined ? undefined : deck.slides[to];

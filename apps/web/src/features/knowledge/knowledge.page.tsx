@@ -16,8 +16,10 @@ import { Icon } from '../../components/icon.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { KNOWLEDGE_COPY as C } from '../../copy/knowledge.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
+import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
 import { SourceEntry } from '../assistant/source-entry.tsx';
 import { useSourceAnchor } from '../assistant/source-location.ts';
+import { useTabScroll } from '../assistant/workspace-state.ts';
 import { attemptQuery, attemptTranscript, useTranscript } from '../attempts/attempt.queries.ts';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
@@ -232,7 +234,7 @@ function Turn({
   askAgainDisabled: boolean;
   onAskAgain(): void;
 }) {
-  const anchor = useSourceAnchor('knowledge-answer-' + turn.id);
+  const anchor = useSourceAnchor(`knowledge-answer-${turn.id}`);
   const ended = turn.status === KnowledgeTurnStatus.Stopped || turn.status === KnowledgeTurnStatus.Failed;
   const { entries } = useTranscript(attemptTranscript(turn.attempt.id));
   // Until the checked answer replaces it, the text being written is shown as a draft (18 §5.5).
@@ -281,10 +283,22 @@ function Turn({
   );
 }
 
-function Conversation({ conversation }: { conversation: KnowledgeConversationDTO }) {
-  const { turn: openTurn, cite, details } = conversationRoute.useSearch();
-  const navigate = conversationRoute.useNavigate();
-  const detailed = details === true;
+export function KnowledgeThread({
+  conversation,
+  openTurn,
+  cite,
+  detailed = false,
+  owner,
+  locate,
+}: {
+  conversation: KnowledgeConversationDTO;
+  owner?: string;
+  openTurn: string | undefined;
+  cite: number | undefined;
+  detailed?: boolean;
+  locate: (turn: string | undefined, cite: number | undefined) => void;
+}) {
+  const savePosition = useTabScroll(owner ?? '');
   const followUp = useFollowUp();
   const stop = useStopKnowledge();
   const changeMode = useSetKnowledgePermissionMode();
@@ -302,10 +316,10 @@ function Conversation({ conversation }: { conversation: KnowledgeConversationDTO
 
   const openCitation = (turnId: string, index: number, from?: HTMLElement) => {
     if (from !== undefined) trigger.current = from;
-    void navigate({ search: (prev) => ({ ...prev, turn: turnId, cite: index }), replace: true });
+    locate(turnId, index);
   };
   const closeCitation = () => {
-    void navigate({ search: (prev) => ({ ...prev, turn: undefined, cite: undefined }), replace: true });
+    locate(undefined, undefined);
     trigger.current?.focus();
   };
   const pending = followUp.isPending || changeMode.isPending;
@@ -313,35 +327,38 @@ function Conversation({ conversation }: { conversation: KnowledgeConversationDTO
     followUp.mutate({ id: conversation.id, question, model }, { onSuccess: () => clear?.() });
 
   return (
-    <div className={styles.page}>
-      <div className={styles.main}>
-        <TopBar project={conversation.project.name} locked conversationId={conversation.id}>
-          {latest && (
-            <SourceEntry
-              source={{ kind: 'knowledge', id: conversation.id, turnId: latest.id }}
-              locate={() => {
-                const area = scroll.current;
-                const top = area?.getBoundingClientRect().top;
-                const visible =
-                  top === undefined
-                    ? undefined
-                    : conversation.turns.find((t) => {
-                        const rect = document.getElementById('knowledge-answer-' + t.id)?.getBoundingClientRect();
-                        return rect && rect.bottom > top + 1;
-                      });
-                const atEnd = area && area.scrollTop + area.clientHeight >= area.scrollHeight - 1;
-                const turnId = cite !== undefined && openTurn ? openTurn : (atEnd ? latest : (visible ?? latest)).id;
-                return {
-                  kind: 'knowledge',
-                  id: conversation.id,
-                  turnId,
-                  ...(cite !== undefined ? { citation: cite } : {}),
-                };
-              }}
-            />
-          )}
-        </TopBar>
-        <div className={styles.scroll} ref={scroll}>
+    <div className={owner ? styles.embedded : styles.page}>
+      <div className={styles.main} inert={!!owner && !!cited && cite !== undefined}>
+        {!owner && (
+          <TopBar project={conversation.project.name} locked conversationId={conversation.id}>
+            {latest && (
+              <SourceEntry
+                source={{ kind: 'knowledge', id: conversation.id, turnId: latest.id }}
+                locate={() => {
+                  const area = scroll.current;
+                  const top = area?.getBoundingClientRect().top;
+                  const visible =
+                    top === undefined
+                      ? undefined
+                      : conversation.turns.find((t) => {
+                          const rect = document.getElementById(`knowledge-answer-${t.id}`)?.getBoundingClientRect();
+                          return rect && rect.bottom > top + 1;
+                        });
+                  const atEnd = area && area.scrollTop + area.clientHeight >= area.scrollHeight - 1;
+                  const turnId = cite !== undefined && openTurn ? openTurn : (atEnd ? latest : (visible ?? latest)).id;
+                  return {
+                    kind: 'knowledge',
+                    id: conversation.id,
+                    turnId,
+                    ...(cite !== undefined ? { citation: cite } : {}),
+                  };
+                }}
+              />
+            )}
+          </TopBar>
+        )}
+        {!owner && <CollaborationOrigin kind="knowledge_conversation" id={conversation.id} />}
+        <div className={styles.scroll} ref={owner ? savePosition : scroll}>
           <div className={styles.axis}>
             {conversation.turns.map((turn) => (
               <Turn
@@ -406,6 +423,8 @@ function Conversation({ conversation }: { conversation: KnowledgeConversationDTO
 /** One knowledge conversation (18 §2.1): every question with its research, answer and citations; follow-ups below. */
 export function KnowledgeConversationPage() {
   const { conversationId } = conversationRoute.useParams();
+  const { turn, cite, details } = conversationRoute.useSearch();
+  const navigate = conversationRoute.useNavigate();
   const conversation = useQuery(knowledgeConversationQuery(conversationId));
   if (conversation.isPending) return <p className="hint page">{COMMON_COPY.loading}</p>;
   if (conversation.isError) {
@@ -416,5 +435,14 @@ export function KnowledgeConversationPage() {
     );
   }
   // Keyed: another conversation starts with its own state (the model picker follows its latest turn).
-  return <Conversation key={conversation.data.id} conversation={conversation.data} />;
+  return (
+    <KnowledgeThread
+      key={conversation.data.id}
+      conversation={conversation.data}
+      openTurn={turn}
+      cite={cite}
+      detailed={details === true}
+      locate={(turn, cite) => void navigate({ search: (prev) => ({ ...prev, turn, cite }), replace: true })}
+    />
+  );
 }

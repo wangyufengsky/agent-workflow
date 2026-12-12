@@ -1,0 +1,64 @@
+import { DevelopmentRole, delegateConversationOp } from '@aw/shared';
+import { useQuery } from '@tanstack/react-query';
+import { ErrorState } from '../../components/error-state.tsx';
+import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
+import { COMMON_COPY } from '../../copy/common.ts';
+import { DEVELOPMENT_COPY } from '../../copy/development.ts';
+import { attachmentQuery } from '../attachments/attachments.api.ts';
+import { projectsQuery } from '../projects/projects.queries.ts';
+import { conversationsQuery } from './assistant.queries.ts';
+import styles from './cards.module.css';
+
+function Material({ id }: { id: string }) {
+  const query = useQuery(attachmentQuery(id));
+  if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  return <span>{query.data?.name ?? COMMON_COPY.loading}</span>;
+}
+export function DelegationProposal({ input }: { input: Record<string, unknown> }) {
+  const job = delegateConversationOp.input.parse(input);
+  const parent = useQuery(conversationsQuery).data?.find((item) => item.id === job.id);
+  const project = useQuery(projectsQuery).data?.find((p) => p.id === parent?.projectId);
+  const role = Object.values(DevelopmentRole).find((role) => role === job.agentId);
+  return (
+    <dl className={styles.params}>
+      <div className={styles.param}>
+        <dt>{C.goal}</dt>
+        <dd>{job.goal}</dd>
+      </div>
+      <div className={styles.param}>
+        <dt>{C.expected}</dt>
+        <dd>{job.expected}</dd>
+      </div>
+      <div className={styles.param}>
+        <dt>{C.role}</dt>
+        <dd>{role ? DEVELOPMENT_COPY.roles[role] : C.customAgent}</dd>
+      </div>
+      <div className={styles.param}>
+        <dt>{C.location}</dt>
+        <dd>
+          {project?.name} {parent?.workspace?.directory}
+          <p>{job.isolated ? C.separate : C.shared}</p>
+          {job.isolated && <p>{C.clean}</p>}
+        </dd>
+      </div>
+      <div className={styles.param}>
+        <dt>{C.access}</dt>
+        <dd>{job.allowWrite ? C.write : C.onlyRead}</dd>
+      </div>
+      {job.material && (
+        <div className={styles.param}>
+          <dt>{C.material}</dt>
+          <dd>{job.material}</dd>
+        </div>
+      )}
+      {job.attachmentIds?.map((id) => (
+        <div className={styles.param} key={id}>
+          <dt>{C.file}</dt>
+          <dd>
+            <Material id={id} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

@@ -2,52 +2,61 @@ import {
   type AssistantConversationDTO,
   AssistantTurnStatus,
   DevelopmentRole,
-  EntityKind,
-  InboxKind,
-  InboxStatus,
   TranscriptEntryKind as Kind,
   type ProjectDTO,
   type SkillRef,
   type TranscriptEntry,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
+import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY } from '../../copy/assistant-workbench.ts';
 import { TRANSFER_COPY as C } from '../../copy/task-transfer.ts';
+import { useSkillDraft } from '../../state/use-text-draft.ts';
+import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { HomeComposer } from '../home/home-composer.tsx';
-import { inboxQuery } from '../inbox/inbox.queries.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { skillsQuery } from '../skills/skills.queries.ts';
 import { useAssistantHistory } from './assistant.queries.ts';
-import { Delegations } from './delegations.tsx';
-import { EntityCard } from './entity-card.tsx';
-import { SourceEntry } from './source-entry.tsx';
 import s from './task-transfer.module.css';
-import { transfersQuery } from './task-transfer.queries.ts';
-import { closeTransfer, useTransferRequest } from './transfer-request.ts';
+import type { TransferDraft } from './transfer-fields.tsx';
 
-type Props = { conversation: AssistantConversationDTO };
+type Props = Pick<TransferDraft, 'conversation' | 'seq' | 'ensureConversation' | 'started'> & {
+  projectId: string | null;
+  text: string;
+  close: () => void;
+};
+type SheetProps = Props & { projects: ProjectDTO[] };
+
 function Materials({
   conversation: c,
   projects,
   entries,
   older,
-}: {
-  conversation: AssistantConversationDTO;
-  projects: ProjectDTO[];
+  projectId,
+  text: sourceText,
+  seq,
+  ensureConversation,
+  started,
+  close,
+}: SheetProps & {
   entries: TranscriptEntry[];
   older: React.ReactNode;
 }) {
-  const [project, setProject] = useState(c.projectId ?? projects[0]?.id ?? '');
+  const [project, setProject] = useState(projectId ?? projects[0]?.id ?? '');
+  const draftId = c?.id ?? 'new:' + (projectId ?? '');
+  const draftFiles = useAttachmentDraft(0, draftId);
+  const [draftSkills] = useSkillDraft(draftId);
   const messages = entries.filter((e) => e.kind === Kind.UserMessage || e.kind === Kind.Text);
   const users = messages.filter((e) => e.kind === Kind.UserMessage);
   const last = users.at(-1);
   const plans = users.filter((e) => e.data.text.startsWith(DEV_COPY.instructions('')));
   const plan =
-    c.usage.latest?.agent?.role === DevelopmentRole.Plan && c.usage.latest.status === AssistantTurnStatus.Completed
+    c?.usage.latest?.agent?.role === DevelopmentRole.Plan && c.usage.latest.status === AssistantTurnStatus.Completed
       ? messages.at(-1)
       : plans.at(-1);
   const skills = new Map<string, SkillRef>();
@@ -56,13 +65,28 @@ function Materials({
     for (const item of e.data.skills ?? []) skills.set(item.id, item);
     for (const file of e.data.attachments ?? []) attachments.set(file.id, file);
   }
-  const [chosen, setChosen] = useState([...skills.values()]);
-  const library = useQuery({ ...skillsQuery, enabled: skills.size > 0 });
+  const library = useQuery({ ...skillsQuery, enabled: skills.size > 0 || draftSkills.length > 0 });
+  if (seq === undefined) {
+    for (const file of draftFiles.items)
+      if (file.state === 'ready') attachments.set(file.attachment.id, file.attachment);
+    for (const skill of library.data ?? [])
+      if (draftSkills.includes(skill.id))
+        skills.set(skill.id, { id: skill.id, name: skill.name, version: skill.version });
+  }
+  const [selection, setChosen] = useState<SkillRef[]>();
+  const chosen = selection ?? [...skills.values()];
   const anchor = last ?? messages.at(-1);
-  if (!anchor) return <p>{C.empty}</p>;
-  if (!projects.length) return <p>{C.noProject}</p>;
+  if (!projects.length)
+    return (
+      <Link to={ROUTES.projects} onClick={close}>
+        {C.noProject}
+      </Link>
+    );
   const text =
-    [last?.data.text, plan !== last ? plan?.data.text : undefined].filter(Boolean).join('\n\n') || anchor.data.text;
+    sourceText ||
+    [last?.data.text, plan !== last ? plan?.data.text : undefined].filter(Boolean).join('\n\n') ||
+    anchor?.data.text ||
+    '';
   return (
     <div className={s.sheet}>
       {skills.size > 0 && (
@@ -117,7 +141,9 @@ function Materials({
         docked={false}
         transfer={{
           conversation: c,
-          seq: anchor.seq,
+          seq: seq ?? (sourceText ? undefined : anchor?.seq),
+          ensureConversation,
+          started,
           skills: chosen,
           attachments: [...attachments.values()],
           messages: messages.map((e) => ({
@@ -134,15 +160,14 @@ function Materials({
     if (id) setProject(id);
   }
 }
-function TransferSheet({ conversation: c }: Props) {
-  const { pages, entries } = useAssistantHistory(c.id);
-  const projects = useQuery(projectsQuery);
-  if (pages.isError || projects.isError) return <ErrorState error={pages.error ?? projects.error} />;
-  if (pages.isPending || projects.isPending) return <progress />;
+
+function TransferSheet(props: SheetProps & { conversation: AssistantConversationDTO }) {
+  const { pages, entries } = useAssistantHistory(props.conversation.id);
+  if (pages.isError) return <ErrorState error={pages.error} onRetry={() => void pages.refetch()} />;
+  if (pages.isPending) return <progress />;
   return (
     <Materials
-      conversation={c}
-      projects={projects.data}
+      {...props}
       entries={entries}
       older={
         pages.hasNextPage && (
@@ -154,50 +179,10 @@ function TransferSheet({ conversation: c }: Props) {
     />
   );
 }
-function TaskCards({ conversation: c }: Props) {
-  const links = useQuery(transfersQuery);
-  const tasks = links.data?.filter((t) => t.conversationId === c.id) ?? [];
-  const questions = useQuery({ ...inboxQuery({ status: InboxStatus.Open }), enabled: tasks.length > 0 });
-  if (links.isError || questions.isError) return <ErrorState error={links.error ?? questions.error} />;
-  if (!tasks.length) return null;
-  return (
-    <details open>
-      <summary>
-        {C.links} · {tasks.length}
-      </summary>
-      {tasks.map((t) => (
-        <div key={t.taskId}>
-          <EntityCard entity={{ kind: EntityKind.Task, id: t.taskId, title: t.title }} />
-          {questions.data?.map(
-            (q) =>
-              q.kind === InboxKind.Question &&
-              q.taskId === t.taskId &&
-              q.nodeId && (
-                <div key={q.id} className={s.row}>
-                  {q.title}
-                  <SourceEntry source={{ kind: 'question', id: t.taskId, nodeId: q.nodeId, questionId: q.id }} />
-                </div>
-              ),
-          )}
-        </div>
-      ))}
-    </details>
-  );
-}
-export function TaskTransfer({ conversation }: Props) {
-  const open = useTransferRequest((s) => s.id === conversation.id);
-  return (
-    <div className={s.bar}>
-      <Button size="sm" onClick={() => useTransferRequest.setState({ id: conversation.id })}>
-        {C.action}
-      </Button>
-      {conversation.workspace && <Delegations conversation={conversation} />}
-      <TaskCards conversation={conversation} />
-      {open && <TransferDialog conversation={conversation} close={() => closeTransfer(conversation.id)} />}
-    </div>
-  );
-}
-function TransferDialog({ conversation, close }: Props & { close: () => void }) {
+
+export function TransferDialog(props: Props) {
+  const projects = useQuery(projectsQuery);
+  const { close, conversation } = props;
   return (
     <Dialog
       open
@@ -206,7 +191,15 @@ function TransferDialog({ conversation, close }: Props & { close: () => void }) 
       description={C.help}
       footer={<Button onClick={close}>{C.cancel}</Button>}
     >
-      <TransferSheet conversation={conversation} />
+      {projects.isError ? (
+        <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />
+      ) : projects.isPending ? (
+        <progress />
+      ) : conversation ? (
+        <TransferSheet {...props} projects={projects.data} conversation={conversation} />
+      ) : (
+        <Materials {...props} projects={projects.data} entries={[]} older={null} />
+      )}
     </Dialog>
   );
 }

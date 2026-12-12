@@ -199,6 +199,12 @@ fieldset.tools {
 .suggestions small {
   color: var(--sub);
 }
+.requests {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  padding: var(--s-2);
+}
 .body {
   display: flex;
   flex-direction: column;

@@ -265,9 +265,10 @@ export const useTaskPermission = () =>
   useTaskMutation((input: { id: string; permissionMode: import('@aw/shared').PermissionMode }) =>
     callOperation(setTaskPermissionModeOp, input),
   );
-export const useCreateTask = (transfer?: Omit<TransferSource, 'requestId'>) =>
+export const useCreateTask = (source?: () => Promise<Omit<TransferSource, 'requestId'>>) =>
   useTaskMutation(async (task: CreateTaskRequest) => {
-    if (!transfer) return callOperation(createTaskOp, task);
+    if (!source) return callOperation(createTaskOp, task);
+    const transfer = await source();
     // 同一份确认内容重开后仍指向原任务，修改需求、材料或基准后才能形成新的交接。
     const bytes = new TextEncoder().encode(JSON.stringify([transfer, task]));
     const digest = await crypto.subtle.digest('SHA-256', bytes);

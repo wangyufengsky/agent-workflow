@@ -7,8 +7,11 @@ import { ASSISTANT_COPY as A } from '../../copy/assistant.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
+import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery } from './assistant.queries.ts';
+import { collaborationSearchQuery } from './collaboration.queries.ts';
+import { kindOf, openCollaboration } from './collaboration-status.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { locateMessage } from './reading-position.ts';
 
@@ -29,6 +32,7 @@ export function useSessionSearch(query: string) {
     queryFn: ({ pageParam }) => callOperation(searchConversationsOp, { q, offset: pageParam }),
     getNextPageParam: (page) => page.nextOffset,
   });
+  const work = useQuery(collaborationSearchQuery(q));
   const conversations = useQuery(conversationsQuery);
   const projects = useQuery(projectsQuery);
   const visit = useVisitSession();
@@ -70,5 +74,33 @@ export function useSessionSearch(query: string) {
       run: () => void (results.hasNextPage ? results.fetchNextPage() : results.refetch()),
     });
   }
+
+  for (const item of work.data?.items ?? []) {
+    const owner = byId.get(item.conversationId);
+    if (!owner) continue;
+    items.push({
+      id: 'session-work-' + item.kind + '-' + item.id,
+      group: TABS_COPY.collaboration,
+      label: item.title,
+      hint: [TABS_COPY[kindOf(item)], titleOf(owner)].join(' · '),
+      keywords: q,
+      run: () => {
+        visit(owner.id, item.seq === null ? undefined : String(item.seq));
+        openCollaboration(item);
+      },
+    });
+  }
+  if (work.isError)
+    items.push({
+      id: 'session-work-retry',
+      group: TABS_COPY.collaboration,
+      label: [
+        work.error instanceof ApiError ? ERROR_COPY[work.error.code] : COMMON_COPY.backendUnreachable,
+        COMMON_COPY.retry,
+      ].join(' '),
+      keepOpen: true,
+      keywords: q,
+      run: () => void work.refetch(),
+    });
   return items;
 }

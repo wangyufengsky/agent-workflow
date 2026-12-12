@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
   appTool,
@@ -128,6 +129,8 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
 
   // In the smallest window the page is still big enough to proofread, and stays in view while its notes are edited.
   await page.setViewportSize(MIN_WINDOW);
+  // 等应用壳响应断点并收起侧栏，再测量留给正文的宽度。
+  await expect(page.getByRole('button', { name: '打开侧栏', exact: true })).toBeVisible();
   expect((await box(preview)).width).toBeGreaterThan(420);
   await page.getByLabel('讲稿').scrollIntoViewIfNeeded();
   const shown = await preview.boundingBox();

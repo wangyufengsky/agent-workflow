@@ -120,10 +120,23 @@ function BrowserTestEvidence({ taskId }: { taskId: string }) {
 
 /** Result card (14 §3.5): what was done, the changes, and the delivery decisions while in review. */
 export function ResultCard({ task }: { task: TaskDetailDTO }) {
-  // The large diff opens on the file clicked, or the first one (D114).
-  const [viewing, setViewing] = useState<{ path: string | undefined } | null>(null);
   const { delivery } = taskRoute.useSearch();
   const navigate = taskRoute.useNavigate();
+  return (
+    <TaskResult
+      task={task}
+      closeDelivery={
+        delivery
+          ? () => void navigate({ search: (previous) => ({ ...previous, delivery: undefined }), replace: true })
+          : undefined
+      }
+    />
+  );
+}
+
+export function TaskResult({ task, closeDelivery }: { task: TaskDetailDTO; closeDelivery?: (() => void) | undefined }) {
+  // The large diff opens on the file clicked, or the first one (D114).
+  const [viewing, setViewing] = useState<{ path: string | undefined } | null>(null);
   const { result } = task;
   if (result === null) return <p className="hint">{C.resultPending}</p>;
   const report = task.workflow.deliverable === WorkflowDeliverable.Report;
@@ -293,12 +306,11 @@ export function ResultCard({ task }: { task: TaskDetailDTO }) {
       </div>
       {browsable && (
         <DiffDialog
-          open={(delivered && delivery === true) || viewing !== null}
+          open={(delivered && !!closeDelivery) || viewing !== null}
           onOpenChange={(open) => {
             if (open) return;
             setViewing(null);
-            if (delivery === true)
-              void navigate({ search: (previous) => ({ ...previous, delivery: undefined }), replace: true });
+            closeDelivery?.();
           }}
           title={D.changesTitle}
           query={taskDiffQuery(task.id)}

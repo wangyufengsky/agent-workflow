@@ -12,6 +12,7 @@ import { useEffect } from 'react';
 
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { SidebarToggle } from '../../app/shell/sidebar-toggle.tsx';
+import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { DEV_COPY as D } from '../../copy/assistant-workbench.ts';
@@ -23,6 +24,7 @@ import { TABS_COPY as T } from '../../copy/workspace-tabs.ts';
 import { usePendingForm, useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery } from '../assistant/assistant.queries.ts';
 import { BrowserActivity } from '../assistant/browser-activity.tsx';
+import { collaborationsQuery } from '../assistant/collaboration.queries.ts';
 import { ConversationContinuation } from '../assistant/conversation-continuation.tsx';
 import { ConversationMenu } from '../assistant/conversation-menu.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
@@ -59,6 +61,7 @@ function HomeConversation({
   const projects = useQuery(projectsQuery).data;
   const project = projects?.find((p) => p.id === conversation.projectId);
   const view = useWorkbench(conversation.id);
+  const count = useQuery(collaborationsQuery(conversation.id)).data?.items.length;
   const browser = view.open && currentTab(view)?.kind === 'browser';
   useEffect(() => {
     if (conversation.workspace) restoreWorkspace(conversation.id);
@@ -90,11 +93,16 @@ function HomeConversation({
                   </small>
                 )}
               </div>
-              <IconButton
+              <Button
                 icon="users"
-                label={T.collaboration}
+                size="sm"
+                variant="ghost"
+                aria-pressed={!!view.open && currentTab(view)?.kind === 'collaboration'}
                 onClick={() => openPanel(conversation.id, 'collaboration')}
-              />
+              >
+                {T.collaboration}
+                {count ? ' ' + count : ''}
+              </Button>
               {conversation.workspace && (
                 <IconButton icon="layers" label={T.changes} onClick={() => openPanel(conversation.id, 'changes')} />
               )}

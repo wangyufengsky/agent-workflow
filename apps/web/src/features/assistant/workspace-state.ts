@@ -20,6 +20,15 @@ export type WorkspaceTab = (
   | { kind: 'terminal'; id?: string; font?: number }
   | { kind: 'browser'; id?: string }
   | { kind: 'preview'; id: string }
+  | { kind: 'task'; id: string; title?: string | undefined; inboxId?: string | undefined }
+  | { kind: 'delegation'; id: string; title?: string | undefined }
+  | {
+      kind: 'knowledge' | 'deck';
+      id: string;
+      title?: string | undefined;
+      pageId?: string | undefined;
+      citation?: { turnId: string; index: number } | undefined;
+    }
   | { kind: 'replay'; taskId: string; id: string; frame?: number | null }
   | { kind: 'test'; taskId: string; id: string }
   | { kind: 'file'; path: string; workspaceId: string; position?: Position | undefined }
@@ -109,6 +118,7 @@ export function openWorkspaceTab(id: string, tab: WorkspaceTab) {
   const previous = next[index];
   if (previous?.kind === 'diff' && item.kind === 'diff' && (previous.side !== item.side || previous.turn !== item.turn))
     delete item.scroll;
+  if (tab.kind === 'task' && tab.inboxId) delete item.scroll;
   if (index >= 0) next[index] = item;
   if (start >= 0 && index !== start && tab.kind !== 'start') next.splice(start, 1, ...(index < 0 ? [item] : []));
   else if (index < 0) next.push(item);

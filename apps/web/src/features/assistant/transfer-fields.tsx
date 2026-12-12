@@ -16,14 +16,16 @@ import { transferTargetQuery } from './task-transfer.queries.ts';
 import { fileQuery, inWorkspace } from './workspace-state.ts';
 
 export type TransferDraft = {
-  conversation: AssistantConversationDTO;
-  seq: number;
+  conversation: AssistantConversationDTO | undefined;
+  ensureConversation: (projectId: string) => Promise<AssistantConversationDTO>;
+  started: (task: { id: string; title: string }) => void;
+  seq: number | undefined;
   skills: SkillRef[];
   attachments: { id: string; name: string }[];
   messages: { seq: number; text: string; author: string }[];
   older: ReactNode;
 };
-export type TransferSelection = Omit<TransferSource, 'requestId'>;
+export type TransferSelection = () => Promise<Omit<TransferSource, 'requestId'>>;
 
 function ChangedFile({
   conversation: c,
@@ -32,7 +34,7 @@ function ChangedFile({
   add,
   selected,
 }: {
-  conversation: AssistantConversationDTO;
+  conversation: AssistantConversationDTO | undefined;
   path: string;
   remove: () => void;
   add: (item: WorkspaceReference) => void;
@@ -107,8 +109,8 @@ export function useTransferFields(
   const [anchor, setAnchor] = useState<number>();
   const target = useQuery(
     transferTargetQuery({
-      id: draft?.conversation.id ?? '',
-      projectId,
+      id: draft?.conversation?.id,
+      projectId: draft ? projectId : '',
       workflowId: workflowId ?? '',
       ...(ref && { ref }),
     }),
@@ -118,14 +120,14 @@ export function useTransferFields(
   const pending = typed !== undefined && typed.trim() !== ref;
   const ready = data && !target.isError && !target.isFetching && !pending;
   const selection: TransferSelection | undefined = ready
-    ? {
-        id: draft.conversation.id,
+    ? async () => ({
+        id: (await draft.ensureConversation(projectId)).id,
         seq: anchor ?? draft.seq,
         skills: draft.skills,
         workspaceFiles,
         revision: data.revision,
         ...(ref && { ref }),
-      }
+      })
     : undefined;
   const fields = (reset: () => void) => (
     <section className={s.section} aria-label={C.review}>
@@ -170,28 +172,30 @@ export function useTransferFields(
           )}
         </>
       )}
-      <details>
-        <summary>{C.more}</summary>
-        {draft.older}
-        {draft.messages.map((m) => (
-          <div key={m.seq} className={s.section}>
-            <div className={s.row}>
-              {m.author}
-              <Button
-                size="sm"
-                onClick={() => {
-                  append(m.text);
-                  setAnchor(m.seq);
-                }}
-              >
-                {C.add}
-              </Button>
+      {(draft.messages.length > 0 || draft.older) && (
+        <details>
+          <summary>{C.more}</summary>
+          {draft.older}
+          {draft.messages.map((m) => (
+            <div key={m.seq} className={s.section}>
+              <div className={s.row}>
+                {m.author}
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    append(m.text);
+                    setAnchor(m.seq);
+                  }}
+                >
+                  {C.add}
+                </Button>
+              </div>
+              <div className={s.preview}>{m.text}</div>
             </div>
-            <div className={s.preview}>{m.text}</div>
-          </div>
-        ))}
-      </details>
+          ))}
+        </details>
+      )}
     </section>
   );
-  return { selection, fields, ref: data?.ref };
+  return { selection, fields, ref: data?.ref, fileCount: workspaceFiles.length };
 }

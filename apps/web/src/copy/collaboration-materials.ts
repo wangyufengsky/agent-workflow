@@ -1,0 +1,17 @@
+export const MATERIALS_COPY = {
+  knowledge: '知识问答',
+  deck: '制作 PPT',
+  fullDeck: '打开完整 PPT',
+  fullKnowledge: '打开完整问答',
+  chooseProject: '选择项目',
+  needProject: '请先选择一个项目',
+  openProjects: '添加项目',
+  previous: '上一页',
+  next: '下一页',
+  outline: '按大纲跳转',
+  save: '保存本页',
+  summary: '摘要',
+  bullets: '摘要（每行一条）',
+  missingSlide: '原页面已删除，请从大纲选择其他页面。',
+  step: (index: number, count: number) => `第 ${index} 页，共 ${count} 页`,
+} as const;

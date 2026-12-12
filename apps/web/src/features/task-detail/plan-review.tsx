@@ -40,7 +40,7 @@ function PlanSteps({ graph, roles }: { graph: PlanGraph; roles: readonly RoleDTO
 /**
  * Plan waiting for confirmation (14 §3.3): read-only canvas, summary, assumptions; confirm or send feedback. The user can edit the plan first (M5-01), which saves a new draft version.
  */
-export function PlanReview({ task }: { task: TaskDetailDTO }) {
+export function PlanReview({ task, compact }: { task: TaskDetailDTO; compact?: boolean }) {
   const roles = useQuery(workflowRolesQuery);
   const confirm = useConfirmPlan();
   const replan = useReplan();
@@ -55,9 +55,9 @@ export function PlanReview({ task }: { task: TaskDetailDTO }) {
     replan.mutate({ id: task.id, feedback: feedback.trim() }, { onSuccess: () => setFeedback('') });
   };
   return (
-    <div className={styles.layout}>
-      <ProgressCanvas steps={stepsOfPlan(plan.graph, roles.data ?? [])} label={CANVAS_COPY.planLabel} />
-      <aside className={styles.side}>
+    <div className={compact ? 'col' : styles.layout}>
+      {!compact && <ProgressCanvas steps={stepsOfPlan(plan.graph, roles.data ?? [])} label={CANVAS_COPY.planLabel} />}
+      <aside className={compact ? 'col' : styles.side}>
         <Panel title={`${C.planTitle} · ${C.planVersion(plan.version)}`}>
           <div className={styles.result}>
             {plan.summary !== null && <Markdown source={plan.summary} />}
@@ -92,7 +92,7 @@ export function PlanReview({ task }: { task: TaskDetailDTO }) {
                 {C.savePlanTemplate}
               </Link>
             )}
-            {editable && (
+            {editable && !compact && (
               <Button icon="edit" onClick={() => setEditing(true)}>
                 {C.editPlan}
               </Button>

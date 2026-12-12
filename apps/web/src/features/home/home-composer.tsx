@@ -46,7 +46,7 @@ import { useContextAttachments } from '../assistant/context-attachments.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { type TransferDraft, transferChangeMessage, useTransferFields } from '../assistant/transfer-fields.tsx';
-import { closeTransfer } from '../assistant/transfer-request.ts';
+
 import { UsageButton } from '../assistant/usage-line.tsx';
 import { useAsk, useDraftPermission } from '../assistant/use-ask.ts';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
@@ -253,7 +253,7 @@ export function HomeComposer({
   const handoff = useTransferFields(transfer, projectId, workflow?.id, (addition) =>
     setText([text, addition].filter(Boolean).join('\n\n')),
   );
-  const overLimit = attachmentIds.length + (handoff.selection?.workspaceFiles.length ?? 0) > ATTACHMENTS_PER_INPUT_MAX;
+  const overLimit = attachmentIds.length + (handoff.fileCount ?? 0) > ATTACHMENTS_PER_INPUT_MAX;
   const omitted = transfer?.attachments.filter((item) => !attachmentIds.includes(item.id));
   const task = useStartTask({
     transfer: handoff.selection,
@@ -304,8 +304,8 @@ export function HomeComposer({
     browserTestBlocked:
       (browserTesting && (!testApproved || !testScope.success)) ||
       (functionalTesting && (!functionalApproved || !validModuleScope || !functionalScope.success)),
-    onStarted: () => {
-      if (transfer) closeTransfer(transfer.conversation.id);
+    onStarted: (task) => {
+      transfer?.started(task);
       files.clear();
       setChecklist([]);
       setOptimization(undefined);
@@ -500,7 +500,7 @@ export function HomeComposer({
               <ProjectPicker
                 projects={projects}
                 value={projectId}
-                disabled={knowledgeDraft !== undefined || transfer?.conversation.projectId != null}
+                disabled={knowledgeDraft !== undefined || transfer?.conversation?.projectId != null}
                 label={comparing ? COMPARISON_COPY.newSystem : undefined}
                 onChange={changeProject}
               />

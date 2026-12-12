@@ -9,7 +9,7 @@ import { SkillGenerator } from '../skills/skill-generator.tsx';
 import styles from './assistant.module.css';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { useSessionActions } from './session-actions.tsx';
-import { useOpenTransfer } from './transfer-request.ts';
+import { startTransfer } from './transfer-request.ts';
 
 export const titleOf = (c: AssistantConversationDTO) => (c.title === '' ? C.untitled : c.title);
 
@@ -30,7 +30,6 @@ export function ConversationMenu({
   draft?: boolean;
   home?: boolean;
 }) {
-  const request = useOpenTransfer();
   const { items, dialogs } = useSessionActions(active);
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
@@ -73,7 +72,7 @@ export function ConversationMenu({
               role="menuitem"
               onClick={() => {
                 menu.current?.hidePopover();
-                request(active.id);
+                startTransfer(active);
               }}
             >
               {TRANSFER_COPY.action}

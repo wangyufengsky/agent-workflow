@@ -7,6 +7,7 @@ import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ExternalLink } from '../../components/external-link.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
+import { isOverlayOpen } from '../../components/overlay.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { KNOWLEDGE_COPY as C } from '../../copy/knowledge.ts';
 import { citationLabel } from './answer.tsx';
@@ -145,10 +146,12 @@ export function SourcePanel({
   // Esc closes from anywhere: focus may have left the panel (the last「下一处」disables itself).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || isOverlayOpen()) return;
+      e.preventDefault();
+      onClose();
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [onClose]);
   return (
     <aside className={styles.panel} aria-label={C.source}>

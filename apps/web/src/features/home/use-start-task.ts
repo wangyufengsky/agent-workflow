@@ -52,7 +52,7 @@ export function useStartTask({
   browserTest: BrowserTestScope | undefined;
   browserTestBlocked: boolean;
   functionalTest: FunctionalTestScope | undefined;
-  onStarted: () => void;
+  onStarted: (task: { id: string; title: string }) => void;
 }) {
   const [confirmPlan, setConfirmPlan] = useState(false);
   const [options, setOptions] = useState<MoreOptions>(NO_OPTIONS);
@@ -128,8 +128,8 @@ export function useStartTask({
           submitting.current = false;
         },
         onSuccess: (task) => {
-          onStarted();
-          void navigate({ to: ROUTES.task, params: { taskId: task.id } });
+          onStarted(task);
+          if (!transfer) void navigate({ to: ROUTES.task, params: { taskId: task.id } });
         },
       },
     );

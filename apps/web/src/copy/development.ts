@@ -6,6 +6,7 @@ const names = {
   [DevelopmentRole.Readonly]: '只读分析',
 };
 export const DEVELOPMENT_COPY = {
+  roles: names,
   developIn: (name: string) => `在 ${name} 新建开发对话`,
   start: '新建开发对话',
   transfer: '转到项目开发',

@@ -1,10 +1,13 @@
 import {
+  askKnowledgeOp,
   countInboxOp,
   dismissInboxOp,
   ErrorCode,
   getProjectOp,
   getTaskOp,
   type InboxItemDTO,
+  InboxKind,
+  LIST_PAGE_DEFAULT,
   listInboxOp,
   removeProjectAllowedBashOp,
   resolveInboxOp,
@@ -298,4 +301,45 @@ describe('其他条目', () => {
       error: { code: ErrorCode.ValidationFailed },
     });
   });
+});
+
+it('按尝试在分页前定位问答待处理，不混入其他任务的尝试，并与任务范围取交集', async () => {
+  const { project } = await addProject(t, { files: { 'src/refund.js': 'export const refund = 1;' } });
+  const command = 'cksum src/refund.js';
+  t.fake.enqueue(script().requestPermission('bash', [command], { command }), { agent: 'aw-researcher' });
+  const permission = inboxOpens(t, 'permission');
+  const { body: topic } = await t.call(askKnowledgeOp, {
+    projectId: project.id,
+    question: '核对退款规则',
+    sources: { code: true, docs: false, database: false, web: false },
+  });
+  const { item: request } = await permission;
+  const attemptId = topic.turns[0]?.attempt.id;
+  if (!attemptId) throw new Error('Missing research attempt');
+  expect(request.attemptId).toBe(attemptId);
+
+  t.fake.enqueue(script().ask({ question: '订单类型？', blocking: true }), locate);
+  const opened = inboxOpens(t, 'question');
+  const task = await bugfixTask();
+  const { item: question } = await opened;
+  if (!question.attemptId) throw new Error('Missing task attempt');
+  // 更晚的待办占满默认首屏，先取全局一页再在界面过滤就会漏掉上面的问答权限。
+  for (let i = 0; i < LIST_PAGE_DEFAULT; i++)
+    t.app.services.inbox.create({
+      kind: InboxKind.Question,
+      title: '后续问题',
+      taskId: task.id,
+      nodeId: null,
+      attemptId: null,
+      payload: { question: `核实第${i + 1}项`, blocking: true },
+    });
+  const first = (await t.call(listInboxOp, { status: 'open' })).body;
+  expect(first.items).toHaveLength(LIST_PAGE_DEFAULT);
+  expect(first.items.map((i) => i.id)).not.toContain(request.id);
+  expect(first.nextCursor).not.toBeNull();
+  const forAttempt = async (id: string, taskId?: string) =>
+    (await t.call(listInboxOp, { status: 'open', attemptId: id, ...(taskId && { taskId }) })).body;
+  expect(await forAttempt(attemptId)).toEqual({ items: [request], nextCursor: null });
+  expect(await forAttempt(question.attemptId, task.id)).toEqual({ items: [question], nextCursor: null });
+  expect(await forAttempt(attemptId, task.id)).toEqual({ items: [], nextCursor: null });
 });

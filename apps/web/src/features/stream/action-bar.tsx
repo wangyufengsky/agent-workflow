@@ -1,4 +1,4 @@
-import { MCP_SESSION_ARG } from '@aw/shared';
+import { MCP_CALL_ARG, MCP_SESSION_ARG } from '@aw/shared';
 import { createContext, useContext, useState } from 'react';
 import { Icon } from '../../components/icon.tsx';
 import { actionGroupSummary, STREAM_COPY as C, toolActionDelta, toolActionText } from '../../copy/attempts.ts';
@@ -18,7 +18,11 @@ function Frame({ attemptId, file, alt }: { attemptId: string; file: string; alt:
 
 /** The input as the model gave it: the session id the bridge plugin adds is plumbing. */
 const rawInput = (input: Record<string, unknown>) =>
-  JSON.stringify(Object.fromEntries(Object.entries(input).filter(([key]) => key !== MCP_SESSION_ARG)), null, 2);
+  JSON.stringify(
+    Object.fromEntries(Object.entries(input).filter(([key]) => key !== MCP_SESSION_ARG && key !== MCP_CALL_ARG)),
+    null,
+    2,
+  );
 
 function Mark({ state }: { state: StreamAction['state'] }) {
   return (

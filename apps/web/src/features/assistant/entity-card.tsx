@@ -1,15 +1,17 @@
-import { EntityKind, type EntityRef, ErrorCode, STATUS_TONE } from '@aw/shared';
+import { type CollaborationDTO, EntityKind, type EntityRef, ErrorCode, STATUS_TONE } from '@aw/shared';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { ENTITY_ROUTES } from '../../app/entity-routes.ts';
+import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { StatusBadge } from '../../components/status-badge.tsx';
 import { ENTITY_COPY as C } from '../../copy/assistant.ts';
 import { BATCHES_COPY } from '../../copy/batches.ts';
+import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { DESIGN_STATUS_LABEL } from '../../copy/designs.ts';
 import { INITIATIVE_STATUS_LABEL, INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
@@ -28,6 +30,7 @@ import { scheduleQuery } from '../schedules/schedules.queries.ts';
 import { TaskBadge } from '../tasks/task-badge.tsx';
 import { rolesQuery, taskQuery, workflowsQuery } from '../tasks/tasks.queries.ts';
 import styles from './cards.module.css';
+import { openCollaboration, progressOf } from './collaboration-status.ts';
 import { followAssistant } from './handoff.ts';
 
 /** What the card knows about the object now: still loading, gone, or there (with a status for tasks). */
@@ -56,9 +59,15 @@ function byList<T>(query: UseQueryResult<T[]>, found: (item: T) => boolean): Pre
   return query.data.some(found) ? { state: 'present' } : { state: 'deleted' };
 }
 
-function Shell({ entity, presence }: { entity: EntityRef; presence: Presence }) {
+function Shell({ entity, presence, work }: { entity: EntityRef; presence: Presence; work?: CollaborationDTO }) {
   const navigate = useNavigate();
   const route = ENTITY_ROUTES[entity.kind];
+  const open = (inboxId?: string) => {
+    if (!work) return followAssistant(() => route.open(navigate, entity.id));
+    openCollaboration(work, inboxId);
+    if (window.location.pathname !== ROUTES.home)
+      void navigate({ to: ROUTES.home, search: { conversation: work.conversationId } });
+  };
   const deleted = presence.state === 'deleted';
   return (
     <section
@@ -72,15 +81,32 @@ function Shell({ entity, presence }: { entity: EntityRef; presence: Presence }) 
           <Icon name={route.icon} size="sm" />
         </span>
         <span className={styles.cardHeading}>
-          <span className={styles.eyebrow}>{C.kind[entity.kind]}</span>
+          <span className={styles.eyebrow}>
+            {C.kind[entity.kind]}
+            {work?.kind === 'task' && ' · ' + work.key}
+          </span>
           <span className={`${styles.cardTitle} ellipsis`}>{entity.title}</span>
+          {work && (
+            <span className="hint">
+              {progressOf(work)}
+              {work.inboxIds.length > 0 && ' · ' + COLLABORATION_COPY.requests(work.inboxIds.length)}
+            </span>
+          )}
         </span>
         {deleted ? <span className={styles.chip}>{C.deleted}</span> : presence.state === 'present' && presence.status}
         {/* The panel shows the conversation beside the page it opens, also from the home page (15 §6, D112). */}
-        <Button size="sm" disabled={deleted} onClick={() => followAssistant(() => route.open(navigate, entity.id))}>
+        <Button size="sm" disabled={deleted} onClick={() => open()}>
           {C.open}
         </Button>
       </div>
+      {work?.kind === 'task' &&
+        work.questions.map((q) => (
+          <button className={styles.question} key={q.id} type="button" onClick={() => open(q.id)}>
+            <Icon name="message" size="sm" />
+            {q.title}
+          </button>
+        ))}
+      {work?.problem && <span>{work.problem}</span>}
       {presence.state === 'error' && <ErrorState error={presence.error} />}
     </section>
   );
@@ -179,7 +205,8 @@ function DesignEntityCard({ entity }: { entity: EntityRef }) {
 }
 
 /** A navigation card for an object an operation of the assistant produced (D66). */
-export function EntityCard({ entity }: { entity: EntityRef }) {
+export function EntityCard({ entity, work }: { entity: EntityRef; work?: CollaborationDTO | undefined }) {
+  if (work) return <Shell entity={{ ...entity, title: work.title }} work={work} presence={{ state: 'present' }} />;
   switch (entity.kind) {
     case EntityKind.Task:
       return <TaskCard entity={entity} />;

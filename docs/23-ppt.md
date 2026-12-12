@@ -151,6 +151,14 @@
 
 各套主题下页面只用令牌；幻灯片内部用幻灯片调色板（§5.2）。走查（J9）加入列表、新建、大纲、预览四个状态。
 
+### 2.6 在助手工作台制作和修改
+
+从「发起协作」选择「制作 PPT」，预填当前项目。从回复发起时用会话标题作主题、所选回复作文字资料。从多行输入草稿发起时用首行作主题，其余文字列入资料。可以改主题、选择模型、加文字或文件、选项目资料。取消保留本次填写。用户点「生成大纲」时，`POST /assistant/collaborations/decks` 连同讨论来源提交原有新建请求。助手自己调用工具时仍按 §9 审批。
+
+工作台与完整页查看同一份 PPT。协作项或消息卡按 PPT ID 打开已有标签。制作中展示当前阶段、已有大纲和实际做好的页面，切页、切会话或关标签均不停止生成。核对大纲后可直接确认制作。上下页按钮和「按大纲跳转」选择真实页面，页面移除时从大纲重新选择。工作区按会话与页面保留所选页和该版本未提交的编辑。
+
+生成空闲时可在标签内编辑当前版式的字段。封面及章节页的摘要对应副标题，要点页每行一条。点「保存本页」走原有改页操作，保留演讲备注并更新预览。「打开完整 PPT」进入同一页，可按 §2.4 调整大纲、继续制作、恢复版本、放映、打印或导出。「返回原讨论」按创建来源定位。即使用户删除了来源，PPT 仍可从列表打开。
+
 ## 3. 数据模型
 
 迁移 `00NN_decks`（编号接在合并时的最后一个之后；与并行的 v1.2 迁移冲突时由后合并的一方重新生成）。内部命名用 deck / slide，界面一律叫「PPT」「页」。
@@ -400,7 +408,7 @@ type SlideDTO = { id: string; seq: number; layout: SlideLayout; title: string; p
 
 - 完全访问时助手操作直接执行，其他档位按操作风险审批（15 §3）：`decks_create`、`decks_generate`、`decks_reviseSlides` 等为 write，**出现确认卡片**，用户可以「确认并总是允许」；`decks_delete` 为 critical，每次确认；列表、详情为 read，直接执行。
 - 助手创建的 PPT 含项目设计或 Git 审查报告（含版本对比）时按高风险操作审批，包含混合资料。完全访问直接执行，其余档位逐次确认。只含其他类型资料的创建沿用原权限。
-- 典型对话：「把 T-12 的结果做成 5 页汇报」→ 助手调用 `decks_create`（`materials: [{ kind: task, taskId }]`、`slideCount: 5`）→ 确认卡片（显示要求、资料「T-12 · 退款单分页查询与导出」、页数）→ 确认后对话里出现 PPT 导航卡片（D66，`EntityKind.Deck`），状态随 `deck.updated` 实时变化（「正在写大纲」→「大纲待确认」）→「打开」进入工作台看大纲。
+- 典型对话：「把 T-12 的结果做成 5 页汇报」→ 助手调用 `decks_create`（`materials: [{ kind: task, taskId }]`、`slideCount: 5`）→ 确认卡片（显示要求、资料「T-12 · 退款单分页查询与导出」、页数）→ 确认后对话里出现 PPT 导航卡片（D66，`EntityKind.Deck`），状态随 `deck.updated` 实时变化（「正在写大纲」→「大纲待确认」）→「打开」进入原讨论的 PPT 标签看大纲。
 - **不阻塞、不回发消息**：工具立即返回 PPT 的摘要；与知识问答不同（18 §4a），大纲或页面做好后**不**把结果作为下一条消息发回助手会话——PPT 要在工作台里看，卡片上的实时状态已经告诉用户进展。用户也可以继续让助手「确认大纲开始制作」「把第 3 页改短」。
 - 导出与放映不是操作。助手用专用工具 `export_deck` 导出做好的 PPT：界面打开工作台，页头执行与「导出」按钮相同的流程，保存位置由用户选（15 §3、28 §4）；放映仍由用户点。它也可以 `open_page` 打开工作台（`AssistantPage` 增加 `ppt`、`ppt_deck`）。
 - 助手上下文（15 §2）：用户在工作台时，页面描述写明 PPT 标题、显示状态、选中的页（第几页、标题）。
@@ -480,6 +488,7 @@ apps/desktop/src/main/export.ts        exportPdf（隐藏窗口 + printToPDF）�
 | 单元 | `SlideContent` 校验（每种版式的条数与字数边界、问题列表的路径与 hint）、`deckStatusOf`（每个状态）、调色板对比度、`toPptxSlide`：生成的 .pptx 用 jszip 读回，页数、每页文字与讲稿正确（测输出不测调用）、配置快照（`aw-slides` 权限）、溢出检查的缩放逻辑 |
 | 集成 | `decks.int.test.ts`（FakeOpencode）：创建 → 会话目录 / agent / 只读规则正确、首条消息含资料快照 → `submit_outline` 通过后大纲与理解写入、页数不符被拒且有 hint → 改大纲 → 生成 → 逐页 `submit_slide`（非目标页、字数超限被拒，修正后通过）→ `ready`；按意见重写大纲沿用同一会话；修改一页写 `previous`、恢复上一版；停止 → `incomplete` → 继续制作只做剩下的页；制作中改内容 `DECK_BUSY`；未提交 → 提醒 → 失败；删除 PPT 清理尝试与会话流；删除项目后 `project` 置空；没有项目时会话目录为空白目录；任务结果快照的内容；PPT 尝试不能调用 `submit_result` / `ask_user`。`decks.web.int.test.ts`（真实 Chromium + 本地网页）：网页资料按只读读取一次、正文快照写入首条消息；不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`，不建 PPT |
 | 集成（助手） | `decks_create` 需确认，确认后出现 `deck` 导航卡片；`decks_delete` 为 critical |
+| 工作台协作 | `collaboration-materials.browser.spec.ts` 验证选材、核对大纲、制作、跳页、改页并从完整页查看。`collaboration-journey.electron.spec.ts` 验证跨项目、浏览器和设置返回后的第二页草稿，核对保存内容与备注以及重启后的来源。 |
 | `@opencode` | 注入后 `aw-slides` 在 opencode 配置中可见（`pnpm test:oc`） |
 | E2E | **J20**（FakeOpencode，`ppt.browser.spec.ts`）：项目页「做成 PPT」→ 新建页预选项目 → 加一段文字、指定 3 页 → 生成大纲 → 改一页、删一页、加一页 → 确认制作 → 逐页出现 → 选中第 2 页手动改要点、预览同步 → 让 AI 改本页 → 恢复上一版 → 换主题（页面底色即时变化）→ 导出 PowerPoint（下载的 .pptx 有 3 张幻灯片与备注页）→ 放映翻页与 `Esc`；打印视图每页一张。J9 走查加入列表、新建、大纲、预览与全部版式的打印视图（四套应用主题、axe 对比度；预览的 PPT 用深色调色板） |
 | Electron | `ppt-export.electron.spec.ts`（`pnpm e2e:electron`，不需要 opencode 与模型）：第一次启动建库后关闭应用，直接写入一份做好的 PPT，再启动；在 main 中应答保存对话框，导出的文件以 `%PDF` 开头且页数等于 PPT 的页数；不存在的 PPT 返回 `{ ok: false, error: DECK_NOT_FOUND }` 而不是一直等待 |

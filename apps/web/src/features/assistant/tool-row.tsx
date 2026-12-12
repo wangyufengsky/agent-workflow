@@ -1,6 +1,13 @@
-import { MCP_SESSION_ARG, OperationRisk, type TranscriptEntry, type TranscriptEntryKind } from '@aw/shared';
+import {
+  MCP_CALL_ARG,
+  MCP_SESSION_ARG,
+  OperationRisk,
+  type TranscriptEntry,
+  type TranscriptEntryKind,
+} from '@aw/shared';
 import { Icon, type IconName } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
+import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { isDatabaseInvestigationTool } from '../databases/database-investigation-evidence.tsx';
 import { DatabaseInvestigationPayload } from '../databases/database-investigation-payload.tsx';
 import styles from './cards.module.css';
@@ -13,9 +20,38 @@ export type ToolResult = Extract<TranscriptEntry, { kind: typeof TranscriptEntry
 type RowState = 'running' | 'done' | 'failed' | 'stopped';
 const STATE_ICON: Record<Exclude<RowState, 'running'>, IconName> = { done: 'check', failed: 'alert', stopped: 'stop' };
 
+/** 委派详情和子会话仅展示工具用途和真实状态。参数与输出可能包含未公开的资料。 */
+export function DelegatedTool({
+  tool,
+  status,
+  busy,
+}: {
+  tool: string;
+  status: ToolResult['data']['status'] | undefined;
+  busy: boolean;
+}) {
+  const state = COLLABORATION_COPY.state;
+  return (
+    <span className="hint">
+      {describeTool(tool, {}).title} ·{' '}
+      {status === 'error'
+        ? state.failed
+        : status === 'completed'
+          ? state.completed
+          : busy
+            ? state.running
+            : state.aborted}
+    </span>
+  );
+}
+
 /** The input as the model gave it: the session id the bridge plugin adds is plumbing (15 §2). */
 const rawInput = (input: Record<string, unknown>) =>
-  JSON.stringify(Object.fromEntries(Object.entries(input).filter(([key]) => key !== MCP_SESSION_ARG)), null, 2);
+  JSON.stringify(
+    Object.fromEntries(Object.entries(input).filter(([key]) => key !== MCP_SESSION_ARG && key !== MCP_CALL_ARG)),
+    null,
+    2,
+  );
 
 /** 工具默认折叠。展开可核对真实名称、输入与返回值。 */
 export function ToolRow({

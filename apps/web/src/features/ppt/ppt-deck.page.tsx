@@ -6,6 +6,7 @@ import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
+import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
 import { ModelPicker } from '../knowledge/model-picker.tsx';
 import { useSettings } from '../settings/settings.queries.ts';
 import { AiRecord } from './ai-record.tsx';
@@ -48,6 +49,7 @@ export function PptDeckPage() {
   return (
     <div className={`page ${styles.workspace}`}>
       <DeckHeader deck={d} details={details === true} />
+      <CollaborationOrigin kind="deck" id={d.id} />
       {artifactSources.length > 0 && (
         <section className="row wrap" aria-label={C.artifactSources}>
           <span className="hint">{C.artifactSources}</span>
