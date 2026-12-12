@@ -255,3 +255,7 @@ pnpm exec playwright test collaboration-journey daily-workbench --project=electr
 # 仅在已配置并获准使用真实模型的合成测试环境中执行
 AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-delegation.live
 ```
+
+### 任务卡在首次创建时的更新
+
+首版 `ed298560` 的本机全量 J11 中，任务列表和详情均已返回执行中，原消息却停在准备中。此前缓存为空，执行事件到达时，包含新任务的摘要仍在读取，旧归属判断跳过了这次更新。临时浏览器脚本将实际准备中响应推迟到列表显示执行中，修前收到 6 份旧摘要、0 份新摘要，原断言失败。修后共用在途查询，确认归属再刷新，6 份旧摘要后有 1 份新摘要。其他会话不重读，终态不被迟到响应覆盖，失败仍由原查询显示。`pnpm test collaboration.test` 7 项及原 J11、问答权限、任务卡直达、冷启动 4 项均通过。未修改 J11 或超时设置。

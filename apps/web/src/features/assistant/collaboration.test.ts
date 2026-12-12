@@ -76,6 +76,106 @@ it('迟到的旧摘要无法覆写事件结果，其他会话相同 ID 的 PPT �
   client.clear();
 });
 
+it('新任务还在补入已有摘要时先收到执行事件，按补读后的真实归属更新，其他会话不重读', async () => {
+  const client = new QueryClient();
+  const reads: string[] = [];
+  function mounted(id: string) {
+    const queryKey = collaborationsQuery(id).queryKey;
+    const pending = Promise.withResolvers<{ items: CollaborationDTO[] }>();
+    client.setQueryData(queryKey, { items: [] });
+    const observer = new QueryObserver(client, {
+      queryKey,
+      queryFn: async () => {
+        reads.push(id);
+        return reads.filter((x) => x === id).length === 1 ? pending.promise : { items: [task] };
+      },
+    });
+    return { queryKey, pending, unsubscribe: observer.subscribe(() => {}) };
+  }
+  const owner = mounted('one');
+  const other = mounted('two');
+  try {
+    expect(reads).toEqual(['one', 'two']);
+    // 收到实体引用后重读的摘要尚未返回，事件发生时两段会话里都还没有新任务。
+    const running = Promise.all(Array.from({ length: 6 }, () => refreshCollaborations(client, 'task', task.id)));
+    other.pending.resolve({ items: [] });
+    owner.pending.resolve({ items: [{ ...task, status: TaskStatus.Preparing, stage: null }] });
+    await running;
+    expect(client.getQueryData(owner.queryKey)).toEqual({ items: [task] });
+    expect(client.getQueryData(other.queryKey)).toEqual({ items: [] });
+    expect(reads).toEqual(['one', 'two', 'one']);
+  } finally {
+    owner.unsubscribe();
+    other.unsubscribe();
+    client.clear();
+  }
+});
+
+it('补入新任务后再次收到完成事件，迟到的执行中状态不覆盖终态', async () => {
+  const client = new QueryClient();
+  const queryKey = collaborationsQuery('one').queryKey;
+  const preparing = Promise.withResolvers<{ items: CollaborationDTO[] }>();
+  const running = Promise.withResolvers<{ items: CollaborationDTO[] }>();
+  const reading = Promise.withResolvers<void>();
+  const completed = { items: [{ ...task, status: TaskStatus.Completed, stage: null }] };
+  client.setQueryData(queryKey, { items: [] });
+  let reads = 0;
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: async () => {
+      reads++;
+      if (reads === 1) return preparing.promise;
+      if (reads === 2) {
+        reading.resolve();
+        return running.promise;
+      }
+      return completed;
+    },
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const first = refreshCollaborations(client, 'task', task.id);
+    preparing.resolve({ items: [{ ...task, status: TaskStatus.Preparing, stage: null }] });
+    await reading.promise;
+    await refreshCollaborations(client, 'task', task.id);
+    running.resolve({ items: [task] });
+    await first;
+    expect(client.getQueryData(queryKey)).toEqual(completed);
+    expect(reads).toBe(3);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+it('等待归属期间的读取错误由原摘要展示，不额外请求', async () => {
+  const client = new QueryClient();
+  const queryKey = collaborationsQuery('one').queryKey;
+  const pending = Promise.withResolvers<{ items: CollaborationDTO[] }>();
+  client.setQueryData(queryKey, { items: [] });
+  let reads = 0;
+  const observer = new QueryObserver(client, {
+    queryKey,
+    retry: false,
+    queryFn: () => {
+      reads++;
+      return pending.promise;
+    },
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const update = refreshCollaborations(client, 'task', task.id);
+    const error = new Error('Cannot read summary');
+    pending.reject(error);
+    await update;
+    expect(observer.getCurrentResult().error).toBe(error);
+    expect(reads).toBe(1);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
 it('没有任务 ID 的待处理事件根据尝试刷新问答或 PPT 及其来源，其他会话保持不变', async () => {
   const client = new QueryClient();
   const owner = collaborationsQuery('one').queryKey;

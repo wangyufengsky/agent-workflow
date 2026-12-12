@@ -28,25 +28,36 @@ export function refreshCollaborations(
   kind: Exclude<CollaborationDTO['kind'], 'delegation'> | 'conversation' | 'attempt',
   id: string,
 ) {
-  const refresh: Promise<void>[] = [];
-  for (const [key, data] of client.getQueriesData<{ items: CollaborationDTO[] }>({
+  const matches = (item: CollaborationDTO) => {
+    if (kind === 'conversation') return item.kind === 'delegation' && item.childId === id;
+    if (kind === 'attempt') return 'attemptId' in item && item.attemptId === id;
+    return item.kind === kind && item.id === id;
+  };
+  type Summary = { items: CollaborationDTO[] };
+  const entries = client.getQueriesData<Summary>({
     predicate: ({ queryKey }) => queryKey[0] === 'assistant' && queryKey[2] === 'collaborations',
-  })) {
+  });
+  const refresh = entries.map(async ([key, data]) => {
     const owner = key[1];
-    const affected = data?.items.find((item) => {
-      if (kind === 'conversation') return item.kind === 'delegation' && item.childId === id;
-      if (kind === 'attempt') return 'attemptId' in item && item.attemptId === id;
-      return item.kind === kind && item.id === id;
-    });
-    if (data && !affected && !(kind === 'conversation' && id === owner)) continue;
-    refresh.push(refreshServerQueries(client, key));
-    if (kind === 'conversation') refresh.push(refreshServerQueries(client, ['delegations', owner]));
+    let affected = data?.items.find(matches);
+    const related: Promise<void>[] = [];
+    if (data && !affected && !(kind === 'conversation' && id === owner)) {
+      // 新工作可能正在补入旧摘要。复用在途请求查明归属，同一窗口到达的多个事件共用一次后续读取。
+      if (client.getQueryState(key)?.fetchStatus !== 'fetching') return;
+      const filter = { queryKey: key, exact: true };
+      await client.refetchQueries(filter, { cancelRefetch: false });
+      affected = client.getQueryData<Summary>(key)?.items.find(matches);
+      if (!affected) return;
+      related.push(client.invalidateQueries(filter, { cancelRefetch: false }));
+    } else related.push(refreshServerQueries(client, key));
+    if (kind === 'conversation') related.push(refreshServerQueries(client, ['delegations', owner]));
     if (kind === 'attempt' && affected) {
-      if (affected.kind === 'deck') refresh.push(refreshServerQueries(client, queryKeys.deck(affected.id)));
+      if (affected.kind === 'deck') related.push(refreshServerQueries(client, queryKeys.deck(affected.id)));
       if (affected.kind === 'knowledge_conversation')
-        refresh.push(refreshServerQueries(client, queryKeys.knowledgeConversation(affected.id)));
+        related.push(refreshServerQueries(client, queryKeys.knowledgeConversation(affected.id)));
     }
-  }
+    await Promise.all(related);
+  });
   refresh.push(refreshServerQueries(client, ['collaboration-search']));
   return Promise.all(refresh);
 }
