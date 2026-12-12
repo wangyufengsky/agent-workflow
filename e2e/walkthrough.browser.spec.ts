@@ -829,20 +829,21 @@ async function openAssistant(page: Page, id?: string): Promise<Locator> {
 }
 const heading = (name: string | RegExp) => (page: Page) => page.getByRole('heading', { name, level: 1 }).first();
 const testId = (id: string) => (page: Page) => page.getByTestId(id).first();
+const homeInput = (page: Page) => page.getByRole('textbox', { name: '告诉助手，或开始任务', exact: true });
 
 const SHOTS: Shot[] = [
   {
     name: 'onboarding',
     url: () => '/onboarding',
     // The first-run page itself, not the environment page it leads to once a project exists.
-    ready: (page) => page.getByLabel('仓库目录'),
+    ready: (page) => page.getByRole('textbox', { name: '仓库目录', exact: true }),
     firstRun: true,
   },
   { name: 'environment', url: () => '/environment', ready: testId('check-Git') },
   {
     name: 'home',
     url: (s) => `/?projectId=${s.project.id}`,
-    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
+    ready: homeInput,
   },
   {
     // 「开始任务」mode of the one input (D111).
@@ -871,7 +872,7 @@ const SHOTS: Shot[] = [
     // An Excel attachment's preview (39 §8.1): sheet tabs, the grid under column letters, a hidden row.
     name: 'home-attachment-excel',
     url: () => '/',
-    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
+    ready: homeInput,
     open: async (page) => {
       await page.locator('input[type="file"]').setInputFiles({
         name: '九月销售明细.xlsx',
@@ -892,15 +893,20 @@ const SHOTS: Shot[] = [
     url: (s) => `/?projectId=${s.project.id}&workflow=bugfix&requirement=${encodeURIComponent('订单时间显示错了')}`,
     ready: (page) => page.getByText('开始任务 · 修 Bug'),
     open: async (page) => {
-      await page.getByRole('button', { name: '验收要求' }).click();
-      await page.getByLabel('要求 1').fill('订单时间按用户所在时区显示，跨日的订单显示在正确的日期下');
-      await page.getByLabel('预期结果 1').fill('东八区用户看到的下单时间与实际一致；凌晨下的单不会显示成前一天');
-      await page.getByRole('button', { name: '添加一项' }).click();
-      await page.getByLabel('要求 2').fill('单元测试通过');
-      await page.getByLabel('预期结果 2').fill('退出码 0');
-      await page.getByLabel('核验方式 2').selectOption('command');
-      await page.getByLabel('命令 2').fill('pnpm test --filter order-time');
-      return page.getByRole('group', { name: '验收要求' });
+      await page.getByRole('button', { name: '验收要求', exact: true }).click();
+      const checklist = page.getByRole('group', { name: '验收要求', exact: true });
+      await checklist
+        .getByRole('textbox', { name: '要求 1', exact: true })
+        .fill('订单时间按用户所在时区显示，跨日的订单显示在正确的日期下');
+      await checklist
+        .getByRole('textbox', { name: '预期结果 1', exact: true })
+        .fill('东八区用户看到的下单时间与实际一致；凌晨下的单不会显示成前一天');
+      await checklist.getByRole('button', { name: '添加一项', exact: true }).click();
+      await checklist.getByRole('textbox', { name: '要求 2', exact: true }).fill('单元测试通过');
+      await checklist.getByRole('textbox', { name: '预期结果 2', exact: true }).fill('退出码 0');
+      await checklist.getByRole('combobox', { name: '核验方式 2', exact: true }).selectOption('command');
+      await checklist.getByRole('textbox', { name: '命令 2', exact: true }).fill('pnpm test --filter order-time');
+      return checklist;
     },
   },
   {
@@ -911,7 +917,7 @@ const SHOTS: Shot[] = [
     open: async (page) => {
       // The docked input is two rows, the text and its foot: the user found the taller one squeezed the conversation
       // (36 §1).
-      const box = page.locator('form').filter({ has: page.getByLabel('告诉助手，或开始任务') });
+      const box = page.locator('form').filter({ has: homeInput(page) });
       expect((await box.boundingBox())?.height).toBeLessThan(120);
       return box;
     },
@@ -920,7 +926,7 @@ const SHOTS: Shot[] = [
     // 「直接开始」unfolded inside the home input (36 §5).
     name: 'home-flows',
     url: (s) => `/?projectId=${s.project.id}`,
-    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
+    ready: homeInput,
     open: async (page) => {
       await page.getByRole('button', { name: '直接开始', exact: true }).click();
       return page.getByRole('group', { name: '选择流程开始任务' });
@@ -939,7 +945,7 @@ const SHOTS: Shot[] = [
   {
     name: 'palette',
     url: (s) => `/?projectId=${s.project.id}`,
-    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
+    ready: homeInput,
     open: async (page) => {
       await page.keyboard.press('ControlOrMeta+k');
       return page.getByRole('dialog', { name: '命令面板' });
@@ -1229,7 +1235,7 @@ const SHOTS: Shot[] = [
       closeSync(video);
       await page.getByRole('button', { name: '添加项目' }).click();
       const dialog = page.getByRole('dialog', { name: '添加项目' });
-      await dialog.getByLabel('仓库目录').fill(dir);
+      await dialog.getByRole('textbox', { name: '仓库目录', exact: true }).fill(dir);
       await dialog.getByRole('button', { name: '添加项目' }).click();
       await expect(dialog.getByTestId('git-init-large')).toBeVisible();
       return dialog;
@@ -1250,11 +1256,11 @@ const SHOTS: Shot[] = [
   {
     name: 'expanded-home',
     url: (s) => `/?projectId=${s.project.id}`,
-    ready: (page) => page.getByLabel('告诉助手，或开始任务'),
+    ready: homeInput,
     open: async (page) => {
       await pickWorkflow(page, '新功能开发');
-      await page.getByText('更多选项').click();
-      return page.getByLabel('标题');
+      await page.getByRole('button', { name: '更多选项', exact: true }).click();
+      return page.getByRole('textbox', { name: '标题', exact: true });
     },
   },
   {
@@ -1272,9 +1278,10 @@ const SHOTS: Shot[] = [
     // The preview may have stopped for idleness on a slow runner; the pane shows either way.
     ready: testId('preview-pane'),
     open: async (page) => {
-      await page.getByLabel('查看').selectOption({ index: 1 });
-      await expect(page.getByRole('list', { name: '动作' })).toContainText('2. 切换尺寸');
-      return page.getByRole('img', { name: /切换尺寸/ });
+      const preview = page.getByTestId('preview-pane');
+      await preview.getByRole('combobox', { name: '查看', exact: true }).selectOption({ index: 1 });
+      await expect(preview.getByRole('list', { name: '动作', exact: true })).toContainText('2. 切换尺寸');
+      return preview.getByRole('img', { name: /切换尺寸/ });
     },
   },
   {
