@@ -40,7 +40,7 @@
 }
 .item[data-active] {
   background: var(--accent-fill);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .item:hover,
 .more:hover,

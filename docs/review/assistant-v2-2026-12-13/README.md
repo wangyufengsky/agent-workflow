@@ -195,3 +195,5 @@ AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-branches.live
 用 `git archive` 取 `aef9cb1d` 和 `fa52a53b` 的服务代码，分别用同一锁文件离线安装。以临时应用的真实 HTTP 操作、SQLite、Git 与 FakeOpencode 给 simple、pro 各建一套合成资料。每份有一段九轮跨页归档对话、一段带按行附件的开发对话、一个已完成的只读委派和两条任务交接，其中一条来源已删除。关停后复制整个数据目录，仓库保留原位，分别在新版打开、保存启动动画偏好、重启。再用旧版打开更新后的另一份副本。
 
 两组均通过。迁移序号均为 `0072_agent_collaboration`，原模式行留存，旧版可以读回，其他设置、请求头、项目、来源序号、已删除来源的不可用状态、草稿任务、委派结果与附件均一致。对比四个阶段的附件 SHA-256，simple 前十位 `29476c2464`，pro 前十位 `079181334b`，原项目 Git 状态均干净。这个结论只适用于该合成样本。正式回退仍须保留同一时间点的数据库、附件和会话目录，另存升级后的增量。
+
+[Claude Code](https://github.com/wangyufengsky/agent-workflow/actions/runs/49017468372/job/150770894453) 与 [DeepSeek](https://github.com/wangyufengsky/agent-workflow/actions/runs/49017468372/job/150770894394) 的失败轨迹均指向同一处选中行。带色背景上误用图标强调色，正文对比度分别只有 4.45、4.35。选中态保留背景并改用现有文字令牌 `--accent-ink`，保留原走查规则和阈值。上面的截图已从复验时的临时项目重新采集。
