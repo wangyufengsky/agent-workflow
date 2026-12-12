@@ -199,3 +199,59 @@ AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-branches.live
 [Claude Code](https://github.com/wangyufengsky/agent-workflow/actions/runs/49017468372/job/150770894453) 与 [DeepSeek](https://github.com/wangyufengsky/agent-workflow/actions/runs/49017468372/job/150770894394) 的失败轨迹均指向同一处选中行。带色背景上误用图标强调色，正文对比度分别只有 4.45、4.35。选中态保留背景并改用现有文字令牌 `--accent-ink`，保留原走查规则和阈值。上面的截图已从复验时的临时项目重新采集。
 
 主 Agent 重新构建并单独运行 J9 的 Claude Code 和 DeepSeek 两套主题，均已通过。[浏览器第一片](https://github.com/wangyufengsky/agent-workflow/actions/runs/49017468372/job/150770894276) 的 640 宽设置页另有一处排版问题。自适应收起侧栏后旧表单两列仍可挤在同一行。按模型和强度控件需要的空间调整弹性宽度，原 `model-effort.browser.spec.ts` 两条用例在 1280 宽对齐、640 宽换行，重新加载后仍保留选择。
+
+
+## 第三批复验记录
+
+起点为 [第二批主线 2a6e9588](https://github.com/wangyufengsky/agent-workflow/commit/2a6e9588bdda2c261cc167d812a010783f53f6a7)。原始发现与上面两批的证据保留。主 Agent 在新库和升级副本分别核实来源与委派工具后，才替换手动派发按钮。只使用合成项目、临时数据和本机测试网站。
+
+| 编号与负责人 | 实现提交 | 修前与原因 | 主 Agent 复验 |
+| --- | --- | --- | --- |
+| C01 甲 | 2f769bd2 | 正文搜索缺少创建凭据，已显示的一页消息不足以区分发起和查看 | `assistant.collaboration-sources.int`、`assistant.knowledge.int`、`assistant.tasks.int`。复用交接、跟进、父子关系和可信实体记录，旧问答只接受完整成功回执。跨页、重启、缺少跟进、重复引用、删除来源均已核对。按类型批量查当前状态 |
+| C02 乙 | 9f6c1d0f | 表单和完整页跳转割裂。早期实现把批准确认为来源，在另一轮确认时会错位 | `task-transfer`、`shell-assistant`、`collaboration-layout`。取消、空白会话、原消息发起、模型确认与已批准直接执行、任务卡与待处理同步、跨页回跳。故意延迟摘要，修前两张卡额外读了两次详情，修后零次 |
+| C03 甲、乙 | 2f769bd2、9f6c1d0f | 主助手无法发起独立委派。仅在开发工作区启用专用工具，管理接口保持原范围 | `opencode.delegation.oc`、`assistant.collaboration.int`、`assistant-collaboration`。单槽排两项、各投递一次。停止单项或整组、迟批、重放、中断及跨会话附件拒绝。子会话过程只显示工具用途与状态。拒绝写入不建子目录，批准后真实文件仅在隔离目录改变 |
+| C04 丙、乙 | 9f6c1d0f | 旧卡只能跳业务页。问答和 PPT 复用原业务查询及保存操作，标签按对象复用 | `collaboration-materials`、`project-knowledge`、`ppt`。原文定位、追问、失败重试、第二页编辑、标题与大纲、完整页读回。问答权限按当前研究轮次取原待办 |
+| C05 丙、主 Agent | 9f6c1d0f | 以往分开测试，不能证明多个对象在同一讨论中跨页、交还和重启仍能连续工作 | `collaboration-journey`、`daily-workbench`，使用构建后的 Electron、OpenCode 1.19.0、脚本 HTTP 模型、SQLite、Git、真实终端和临时站点。ID、事件、文件及恢复见下 |
+
+### 模型和工具
+
+相同 macOS 环境、真实 OpenCode 和 DeepSeek `deepseek/deepseek-flash`，只读同一结构临时仓库的合成随机校验值。基线与改后均以一个模型槽运行 `assistant-delegation.live`。两次使用相同提示，显式要求用委派工具读文件、父助手不直接读。基线 `cbb2775f` 与第二批合并树相同。只在测试副本加入此用例。改后实测于第三批工具接通时。
+
+| 采样 | 父轮次 / 整次报告 | 工具和实际结果 |
+| --- | --- | --- |
+| 基线 | 4,338 / 5,953 ms | 工具缺失，模型说明不可用。无调用、零委派，目标断言失败 |
+| 改后 | 3,860 / 9,802 ms | 父助手一次 `delegate_work`，一个只读子会话完成并命中随机值，Git 状态干净 |
+
+单次对照验证工具是否可用。耗时受模型和网络影响，无法推断成功率或速度变化。双委派、写入、网页及完整五项工作旅程用脚本模型控制输入和输出，实际工具由 OpenCode 和应用执行。未访问真实业务网站。
+
+### 桌面旅程与界面
+
+主 Agent 复走 C05 用时 33.7 秒。下列编号均取临时数据前八位。
+
+1. A 的会话 `5de80803` 收到一条自然语言请求，两项委派 `442cfac7`、`ed4c13ae`，问答 `f0a04224`，PPT `6dde934f`，任务 `af01a154` 均指向第 1 条用户消息。早期用审批或工具消息定位，实测后三种来源落到第 7、15、17 条等不同位置。改为保存触发它们的用户轮次。旧数据缺少凭据时不臆造位置。
+2. 原文和追问共两轮。修改第 2 页后切到 B，协作为零。B 的草稿留在 B。回 A 从待处理答复一次，请求从 1 变为 0，任务继续，条目仍为 5。另用 50 个更新的无关请求复现问答权限卡丢失。现在按原尝试编号查询，返回对应一条。
+3. 同一原生页交给助手、手动接管再交还，网页标记、原页签与授权保持。后台操作未挤掉 PPT。设置往返后原消息相对阅读区偏移均为 16 像素。移动标签、关闭待处理页、保存第 2 页时任务仍在执行。
+4. 完整任务页合并到临时仓库后回原讨论，文件和交付提交 `6eccd02f1732` 一致。此前刚合并就复制目录，重启后删除返回 `ASSISTANT_BUSY`。核对时发现合并后助手仍在发通知。现按真实交付快照提取提交号，等原讨论收到对应回执且助手空闲再关闭，未加重试或放松删除限制。
+5. 重启仍只有一条交付回执。四个阶段的对象编号一致，最终三个已完成、一份问答已回答、一份演示已就绪。重复确认返回 409。另一份副本删除来源后原讨论不可用，任务交付、两轮问答、第 2 页和临时仓库提交不变。
+
+[五项协作 · 浅色](verified/five.png) · [问答与 PPT 第二页](verified/second-page.png) · [协作 · 深色](verified/collaboration-default.png) · [窄窗答题](verified/task-1024.png) · [1280 分屏](verified/task-1280.png) · [1440 分屏](verified/task-1440.png)
+
+`collaboration-layout.browser.spec.ts` 用真实项目和 FakeOpencode。高度 700，1024 宽显示独立右栏，打开完整任务和返回原讨论控件横坐标分别为 13–114 和 122–184.5，答题按钮纵坐标 318–349，标签菜单右缘 999。1280 与 1440 宽时分隔条分别在 716–722 与 876–882，正文输入右缘为 682 与 842。逐项断言控件完整可见，键盘选项和返回后草稿都能找回。
+
+### 版本往返
+
+从 `aef9cb1d` 分别生成 simple、pro 临时资料，先在旧版执行正文检索，再关闭应用、成套复制、用第三批代码打开和重启。除了第二批的归档、九轮讨论、已删来源、附件、委派和原有偏好，还加入一段由旧版工具真实创建问答、演示和任务的长对话，另一段仅查看。旧库有完整凭据的问答、PPT 和任务分别定位到 3、8、13，查看会话为零。保留旧模式键但不再参与展示决策。附件 SHA-256 前 12 位分别为 `29476c246497`、`079181334bda`，项目 Git 状态干净。旧委派缺消息序号时只返回可验证的对应会话。
+
+`0073_collaboration_sources` 新增来源位置表、委派来源序号并重置索引游标。回退时另存升级后的整套新资料供新版读取，再以旧程序和同一时间点的 `0072` 数据库、会话及附件整体恢复。没有对升过级的库执行降级 SQL，两份资料不会自动合并。最终候选、恢复演练与整批门槛的结果由实现 PR 和交接单记录。
+
+### 复验命令
+
+```sh
+pnpm test:int assistant.collaboration-sources.int assistant.collaboration.int assistant.tasks.int assistant.knowledge.int inbox.int
+pnpm build
+pnpm exec playwright test assistant-collaboration collaboration-layout collaboration-materials task-transfer project-knowledge ppt shell-assistant --project=browser
+pnpm exec vitest run --project oc opencode.delegation.oc opencode.collaboration.oc
+pnpm exec playwright test collaboration-journey daily-workbench --project=electron
+# 仅在已配置并获准使用真实模型的合成测试环境中执行
+AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-delegation.live
+```
