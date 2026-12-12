@@ -47,6 +47,12 @@ export const COLLABORATION_COPY = {
   readOnly: '外部工具可能写入数据。可切换为 Build 角色后启用。',
   inspectHelp: '查看工具会临时连接一次服务，只读取工具名称。',
   inspect: '查看工具',
+  recheck: '重新检查',
+  listFailed: '工具列表读取失败。请检查服务配置和认证信息，再重新检查。',
+  conflict: (name: string, other: string, tool: string) =>
+    name === other
+      ? `服务「${name}」的多个工具都映射为「${tool}」。请修改重名工具后重新检查。`
+      : `服务「${name}」和「${other}」都提供「${tool}」。请修改冲突的名称后重新检查。`,
   connect: '连接',
   disconnect: '断开',
   reconnect: '重连',

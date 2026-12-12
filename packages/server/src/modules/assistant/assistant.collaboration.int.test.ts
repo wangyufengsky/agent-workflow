@@ -5,6 +5,7 @@ import {
   AssistantPage,
   delegateConversationOp,
   deleteConversationOp,
+  ErrorCode,
   getConversationOp,
   DevelopmentWorkspaceKind as Kind,
   listDelegationsOp,
@@ -214,4 +215,41 @@ it('从自定义角色编辑器也无法给只读子对话切换到 Build', asyn
   const proposed = await app.call(saveDevelopmentAgentOp, { ...definition, id: agent.id, role: Role.Build });
   expect(proposed.status).toBe(403);
   expect(app.app.services.assistant.get(child.childId).agent?.role).toBe(Role.Readonly);
+});
+
+it('同一角色的多个会话中有写入委派未结束时保留父角色，停止后可改为只读', async () => {
+  const workspace = app.app.services.assistant.workspaceOf(id);
+  const definition = {
+    name: '协同开发',
+    description: '检查和修改代码',
+    prompt: '核对项目约定',
+    role: Role.Build,
+    projectId: workspace.projectId,
+    modelPreference: null,
+  };
+  const agent = (await app.call(saveDevelopmentAgentOp, definition)).body;
+  await app.call(updateConversationOp, { id, agentId: agent.id });
+  const other = (
+    await app.call(openDevelopmentConversationOp, {
+      projectId: workspace.projectId,
+      kind: Kind.Direct,
+      workspaceId: workspace.id,
+      agentId: agent.id,
+    })
+  ).body;
+  app.fake.enqueue(script().hang());
+  const child = await app.call(delegateConversationOp, {
+    ...input('修正问题'),
+    agentId: Role.Build,
+    allowWrite: true,
+    isolated: true,
+  });
+  expect(child.status).toBe(201);
+  const change = () => app.call(saveDevelopmentAgentOp, { ...definition, id: agent.id, role: Role.Readonly });
+  expect((await change()).body).toMatchObject({ error: { code: ErrorCode.AssistantDelegationScope } });
+  expect(app.app.services.assistant.get(other.id).agent?.role).toBe(Role.Build);
+  await app.call(stopDelegationOp, { id, delegationId: child.body.id });
+  expect((await change()).status).toBe(200);
+  expect(app.app.services.assistant.get(id).agent?.role).toBe(Role.Readonly);
+  expect(app.app.services.assistant.get(other.id).agent?.role).toBe(Role.Readonly);
 });

@@ -18,7 +18,14 @@ import { implement } from '../../core/operations/operations.ts';
 import { toolEnvironment } from '../../core/tool-environment.ts';
 import type { WorkspaceIntegrations } from '../opencode/index.ts';
 import { assistantMcpGrantsTable as grants } from './assistant.collaboration.table.ts';
-import { allowedByParent, denied, effectiveGrants, isExternal, toolName } from './assistant.collaboration-scope.ts';
+import {
+  allowedByParent,
+  denied,
+  effectiveGrants,
+  isExternal,
+  toolName,
+  workspaceToolName,
+} from './assistant.collaboration-scope.ts';
 import { diagnostics, languagesOf } from './assistant.diagnostics.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 
@@ -78,8 +85,26 @@ export function workspaceToolOperations(
   assistant: AssistantService,
 ) {
   const { opencode, db, unit } = deps;
-  const cache = new Map<string, { tools?: string[]; error?: string }>();
+  const cache = new Map<string, string[]>();
   const key = (directory: string, name: string) => JSON.stringify([directory, name]);
+  async function toolList(directory: string, name: string, config: WorkspaceIntegrations) {
+    const item = key(directory, name);
+    const cached = cache.get(item);
+    if (cached) return cached;
+    const server = config.mcp[name];
+    if (!server) throw unavailable();
+    try {
+      const tools = await inspect(directory, server, deps.skills.scriptEnv());
+      cache.set(item, tools);
+      return tools;
+    } catch {
+      // 第三方错误可能含认证信息、参数及完整地址，使用服务名和失败阶段定位。
+      throw new AppError(ErrorCode.AssistantWorkspaceToolUnavailable, 'Failed to inspect the MCP tool list', {
+        name,
+        reason: 'list',
+      });
+    }
+  }
   function scope(id: string) {
     assistant.workspaceOf(id);
     return assistant.runDirectory(id);
@@ -110,10 +135,10 @@ export function workspaceToolOperations(
             name,
             status: state.status,
             source: config.globalNames.includes(name) ? 'global' : 'workspace',
-            tools: cached?.tools ?? active,
+            tools: cached ?? active,
             enabled: Boolean(canEnable && active?.length),
             allowed: canEnable ? active : [],
-            error: displayFailure(state.error, config.mcp[name]) ?? cached?.error,
+            error: displayFailure(state.error, config.mcp[name]),
           };
         }),
     };
@@ -133,32 +158,38 @@ export function workspaceToolOperations(
         );
       } else {
         const config = await opencode.workspaceIntegrations(directory);
-        const server = config.mcp[name];
-        if (!server) throw unavailable();
+        if (!config.mcp[name]) throw unavailable();
         if (action === 'inspect' || action === 'enable') {
-          if ((await opencode.mcpStatus(directory))[name]?.status !== Status.Connected) throw unavailable();
-          if (action === 'inspect' || !cache.get(item)?.tools) {
-            try {
-              cache.set(item, { tools: await inspect(directory, server, deps.skills.scriptEnv()) });
-            } catch {
-              cache.set(item, {
-                error: 'Cannot read the tool list. Check the external server configuration or authentication.',
-              });
-              return list(id);
-            }
-          }
+          const servers = await opencode.mcpStatus(directory);
+          if (servers[name]?.status !== Status.Connected) throw unavailable();
+          if (action === 'inspect') cache.delete(item);
+          const names = await toolList(directory, name, config);
           if (action === 'enable') {
+            const normalized = names.map((t) => workspaceToolName(name, t));
+            const candidates = new Map<string, string>();
+            for (const [other, state] of Object.entries(servers)) {
+              if (other === name || state.status !== Status.Connected || !isExternal(other)) continue;
+              // 前缀只筛出可能重名的已连接服务，不主动连接其他服务。
+              const prefix = toolName(other) + '_';
+              if (!normalized.some((t) => t.startsWith(prefix))) continue;
+              for (const t of await toolList(directory, other, config))
+                candidates.set(workspaceToolName(other, t), other);
+            }
             const allowed = allowedByParent(db, id);
-            const tools = cache.get(item)?.tools?.filter((t) => !allowed || allowed.get(name)?.includes(t));
-            if (assistant.get(id).agent?.role !== DevelopmentRole.Build || !tools?.length) throw denied();
-            const normalized = tools.map((t) => toolName(name) + '_' + toolName(t));
-            if (
-              new Set(normalized).size !== normalized.length ||
-              Object.keys(config.mcp).some(
-                (other) => other !== name && normalized.some((t) => t.startsWith(toolName(other) + '_')),
-              )
-            )
-              throw unavailable();
+            const tools = names.filter((t) => !allowed || allowed.get(name)?.includes(t));
+            if (assistant.get(id).agent?.role !== DevelopmentRole.Build || !tools.length) throw denied();
+            for (const t of tools) {
+              const tool = workspaceToolName(name, t);
+              const other = candidates.get(tool);
+              if (other !== undefined)
+                throw new AppError(ErrorCode.AssistantWorkspaceToolUnavailable, 'MCP tool name conflict', {
+                  name,
+                  other,
+                  tool,
+                  reason: 'conflict',
+                });
+              candidates.set(tool, name);
+            }
             unit.transact(() =>
               db
                 .insert(grants)

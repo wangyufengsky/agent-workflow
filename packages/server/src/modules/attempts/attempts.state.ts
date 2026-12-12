@@ -302,6 +302,16 @@ export function createAttemptState({ db, unit, clock, log, opencode, inbox, tran
     async send(session: LiveSession, text: string, messageId?: string): Promise<void> {
       session.idle = false;
       transcripts.append(mustFind(session.attemptId), [{ kind: TranscriptEntryKind.UserMessage, data: { text } }]);
+      const system = session.skills.prompt
+        ? await session.skills.prompt(session.system ?? '', {
+            sessionId: session.sessionId,
+            directory: session.directory,
+            model: session.model ? `${session.model.providerId}/${session.model.modelId}` : null,
+            text,
+            execution: true,
+            signal: session.permissionStop.signal,
+          })
+        : session.system;
       await opencode.prompt({
         ...(messageId === undefined ? {} : { messageId }),
         sessionId: session.sessionId,
@@ -309,7 +319,7 @@ export function createAttemptState({ db, unit, clock, log, opencode, inbox, tran
         agent: session.agent,
         efforts: session.efforts,
         ...(session.model === undefined ? {} : { model: session.model }),
-        ...(session.system === undefined ? {} : { system: session.system }),
+        ...(system === undefined ? {} : { system }),
         text,
       });
     },

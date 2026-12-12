@@ -2,7 +2,7 @@
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve, delimiter } = require('node:path');
-const { app, BrowserWindow, ipcMain, utilityProcess } = require('electron');
+const { app, BrowserWindow, ipcMain, session, utilityProcess } = require('electron');
 const { serveBrowserRequests } = require('../../../apps/desktop/src/main/browser.ts');
 const { createBrowserPrompts } = require('../../../apps/desktop/src/main/browser-prompts.ts');
 const { serveCredentialRequests } = require('../../../apps/desktop/src/main/credentials.ts');
@@ -72,11 +72,15 @@ globalThis.previewHarness = {
     return url;
   }),
 };
-app.on('before-quit', (event) => {
-  if (quitting || child === undefined) return;
+// 同桌面入口（17 §3.5）：窗口关闭后先释放应用的连接，再让后端回收网站与预览标签页。
+app.on('will-quit', async (event) => {
+  if (child === undefined) return;
   event.preventDefault();
+  if (quitting) return;
   quitting = true;
+  await session.defaultSession.closeAllConnections();
   child.once('exit', () => {
+    child = undefined;
     tabs.closeAll();
     app.quit();
   });

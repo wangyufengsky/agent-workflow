@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { box, createProject, MIN_WINDOW, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { createProject, MIN_WINDOW, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 test('会话栏按项目切换，保留草稿与审批，搜索定位后改名、归档、恢复和删除', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -142,18 +142,30 @@ test('会话标题按可用空间展示，长标题在窄窗和侧栏可查看�
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox').fill(long);
   await dialog.getByText('保存').click();
-  await expect(toggle).toHaveAttribute('title', long);
-  const split = page.getByRole('button', { name: '分屏浏览网页' });
-  expect((await box(toggle)).right).toBeLessThanOrEqual((await box(split)).left);
+  async function expectTitleBefore(name: string) {
+    await expect(toggle).toHaveAttribute('title', long);
+    const action = page.getByRole('button', { name, exact: true });
+    await expect(action).toBeVisible();
+    const edges = await toggle.or(action).evaluateAll(([label, button]) => {
+      if (!label || !button) throw new Error('Missing title or action');
+      return {
+        title: label.getAttribute('title'),
+        right: label.getBoundingClientRect().right,
+        left: button.getBoundingClientRect().left,
+      };
+    });
+    expect(edges.title).toBe(long);
+    expect(edges.right).toBeLessThanOrEqual(edges.left);
+  }
+  await expectTitleBefore('分屏浏览网页');
   await page.setViewportSize(MIN_WINDOW);
-  await expect(toggle).toHaveAttribute('title', long);
-  expect((await box(toggle)).right).toBeLessThanOrEqual((await box(split)).left);
+  // 视窗尺寸先变化，两侧栏响应媒体查询收起后，标题与操作才回到同一行。
+  await expect(page.getByRole('button', { name: '显示项目与会话' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '展开工作概览' })).toBeVisible();
+  await expectTitleBefore('分屏浏览网页');
   await page.getByRole('link', { name: '设置', exact: true }).click();
   await page.keyboard.press('ControlOrMeta+j');
-  await expect(toggle).toHaveAttribute('title', long);
-  expect((await box(toggle)).right).toBeLessThanOrEqual(
-    (await box(page.getByRole('button', { name: '新对话', exact: true }))).left,
-  );
+  await expectTitleBefore('新对话');
 });
 
 test('从指定回复创建分支，保留截止点并可返回原消息', async ({ page, request }) => {

@@ -20,6 +20,9 @@ export const assistantWorkspaceSchema = z.object({
 export type AssistantWorkspaceDTO = z.infer<typeof assistantWorkspaceSchema>;
 export const developmentWorkspaceInfoSchema = assistantWorkspaceSchema.extend({
   ignored: z.array(z.string()),
+  outputs: z.array(z.string()),
+  outputsRevision: z.string().optional(),
+  terminalOwners: z.array(z.string()),
   locked: z.boolean(),
   changes: z.array(z.string()),
   commits: z.number(),

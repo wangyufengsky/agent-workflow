@@ -37,7 +37,7 @@ export const releaseDevelopmentWorkspaceOp = defineOperationContract({
   id: 'assistant.releaseDevelopmentWorkspace',
   title: 'op.assistant.releaseDevelopmentWorkspace',
   description: 'Release an idle, clean managed worktree while keeping its branch and chat history',
-  input: z.object({ id: z.uuid() }),
+  input: z.object({ id: z.uuid(), outputsRevision: z.string().optional() }),
   output: z.void(),
   risk: OperationRisk.Critical,
   http: { method: 'DELETE', path: '/assistant/development/workspaces/:id' },

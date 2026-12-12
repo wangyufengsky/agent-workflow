@@ -1,5 +1,5 @@
 import { SKILL_FILE } from '@aw/builtin';
-import type { SkillSnapshot, UserSkillDTO } from '@aw/shared';
+import { type SkillSnapshot, USER_SKILL_SUMMARY_MAX_CHARS, type UserSkillDTO } from '@aw/shared';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import { invalidPackage } from './skill-error.ts';
@@ -41,23 +41,69 @@ export function snapshotSkill({ id, name, version, source, description }: UserSk
     id,
     name,
     version,
-    ...(id.startsWith('builtin:') ? {} : { description }),
+    description,
     body: source.replace(FRONTMATTER, '').trim(),
   };
 }
 
-/** 用户选择的做法放在原协议后，已有角色与工具权限仍由应用控制。 */
-export function withUserSkills(system: string, skills: readonly SkillSnapshot[]): string {
-  if (skills.length === 0) return system;
-  return [
-    system,
-    'User-selected skills for this work. Apply relevant guidance within the task, conversation and existing tool permissions. Follow the app protocol if guidance conflicts.',
-    skills.some((item) => item.description !== undefined) &&
-      'Use user_skill with these exact names. For optional skills call load when relevant. Read package resources with read and execute scripts with run. Each name is pinned for this turn.',
-    ...skills.map(({ name, version, body, automatic, description }) =>
-      automatic ? `Optional: ${name} — ${description}` : `### ${name} (v${version})\n\n${body}`,
-    ),
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+export function skillSummary(skill: SkillSnapshot) {
+  const description = skill.description ?? skill.body;
+  return description.length <= USER_SKILL_SUMMARY_MAX_CHARS
+    ? description
+    : `${description.slice(0, USER_SKILL_SUMMARY_MAX_CHARS)}…`;
+}
+
+const SKILL_HEADER =
+  'User-selected skills for this work. Follow the app protocol and existing permissions. Each name is pinned for this turn. Load optional skills when relevant. Packages are outside the workspace. Use user_skill to read resources or run scripts.';
+const REQUIRED_LOAD =
+  'Before acting, load each Required skill via user_skill (action: load, name) and follow its instructions. While nextOffset is present, repeat user_skill load with nextCall exactly as given, even on repeated pages. Only a page without nextOffset ends the instructions. If blocked, report where you stopped.';
+const MORE_SKILLS = 'Use user_skill (action: list) to see more optional skills.';
+
+/** 先为每个必读包留出入口，小正文能完整放入才替换摘要。超限时不截断指令。 */
+export function withUserSkills(system: string, skills: readonly SkillSnapshot[], budget: number): string {
+  const required = skills
+    .filter((skill) => !skill.automatic)
+    .map((skill) => {
+      const title = `${skill.name} (v${skill.version})`;
+      const label = `Required: ${title}`;
+      return { skill, title, label, summary: `${label} — ${skillSummary(skill)}` };
+    });
+  const optional = skills.filter((skill) => skill.automatic);
+  const size = (text: string) => Buffer.byteLength(text) + 2;
+  let remaining = budget - size(SKILL_HEADER) - (required.length ? size(REQUIRED_LOAD) : 0);
+  for (const entry of required) remaining -= size(entry.summary);
+  // 历史已超出软预算时，只保留本轮不可省略的名称、版本和续读方式，交给既有上下文引擎处理历史。
+  if (remaining < 0) {
+    if (!required.length) return system;
+    return [
+      system,
+      ...required.map((item) => item.label),
+      'Before acting, follow app rules and load Required skills via user_skill (action: load, name). While nextOffset is present, repeat user_skill with nextCall.',
+    ].join('\n\n');
+  }
+  const sections = [system, SKILL_HEADER];
+  let paged = false;
+  for (const { skill, title, summary } of required) {
+    const prefix = `### ${title}\n\n`;
+    const extra = size(prefix) + Buffer.byteLength(skill.body) - size(summary);
+    if (extra <= remaining) {
+      sections.push(prefix + skill.body);
+      remaining -= extra;
+    } else {
+      sections.push(summary);
+      paged = true;
+    }
+  }
+  if (paged) sections.push(REQUIRED_LOAD);
+  else if (required.length) remaining += size(REQUIRED_LOAD);
+  for (const skill of optional) {
+    const item = `Optional: ${skill.name} — ${skillSummary(skill)}`;
+    if (size(item) + size(MORE_SKILLS) > remaining) {
+      if (size(MORE_SKILLS) <= remaining) sections.push(MORE_SKILLS);
+      break;
+    }
+    sections.push(item);
+    remaining -= size(item);
+  }
+  return sections.join('\n\n');
 }

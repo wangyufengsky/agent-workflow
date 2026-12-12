@@ -49,12 +49,7 @@ export function createDevelopmentRepo(db: DbExecutor) {
         .run();
     },
     removeAgent: (id: string) => db.delete(agents).where(eq(agents.id, id)).run(),
-    owners: (id: string) =>
-      db
-        .select({ id: conversations.id, projectId: conversations.projectId })
-        .from(conversations)
-        .where(eq(conversations.agentId, id))
-        .all(),
+    owners: (id: string) => db.select().from(conversations).where(eq(conversations.agentId, id)).all(),
     trusts: () => db.select().from(trust).all(),
     trust: (projectId: string, repoPath: string, allow: boolean) =>
       allow

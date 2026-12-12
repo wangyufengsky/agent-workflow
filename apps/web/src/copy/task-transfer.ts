@@ -28,6 +28,8 @@ export const TRANSFER_COPY = {
   stale: '原版本已变化，请选择当前版本或移除。',
   selected: '带入',
   review: '创建前核对',
+  recheck: (ref: string, commit: string) =>
+    `交接内容已变化，当前基准为 ${ref} · ${commit}。请点「核对基准」查看更新后再提交。`,
   notReady: '请重新核对基准和角色。',
   roleList: (roles: string[]) => '流程角色 · ' + roles.join('、'),
   commit: (id: string) => '起始提交 · ' + id,

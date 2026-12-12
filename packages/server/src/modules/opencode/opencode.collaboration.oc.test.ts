@@ -5,6 +5,7 @@ import {
   AssistantPage,
   changeWorkspaceMcpOp,
   DevelopmentRole,
+  ErrorCode,
   openDevelopmentConversationOp,
   ServerEventType,
   sendAssistantMessageOp,
@@ -22,14 +23,17 @@ import { addProject } from '../../../test/helpers/tasks.ts';
 
 const stdio = String.raw`
 import {createInterface} from 'node:readline';
-import {appendFileSync} from 'node:fs';
+import {appendFileSync,readFileSync} from 'node:fs';
 appendFileSync(process.argv[2]+'.launches',String(Boolean(process.env.OPENCODE_CONFIG_CONTENT?.includes('Bearer ')))+'\n');
 for await(const line of createInterface({input:process.stdin})){
  const {method,id,params}=JSON.parse(line);
  if(id===undefined)continue;
  let result={};
  if(method==='initialize')result={protocolVersion:params.protocolVersion,serverInfo:{name:'sample',version:'1.0.0'},capabilities:{tools:{}}};
- if(method==='tools/list')result={tools:[{name:'inspect',description:'Return a synthetic marker',inputSchema:{type:'object',properties:{}}}]};
+ if(method==='tools/list'){
+   const name = process.argv[3] ? readFileSync(process.argv[3],'utf8') : 'inspect';
+   result={tools:[{name,description:'Return a synthetic marker',inputSchema:{type:'object',properties:{}}}]};
+ }
  if(method==='tools/call'){appendFileSync(process.argv[2],params.name+'\n');result={content:[{type:'text',text:'INSPECTED_LOCAL'}]}}
  console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
 }
@@ -56,12 +60,16 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
     const marker = last?.role === 'user' && JSON.stringify(last.content).includes('TEST_EXTERNAL');
     if (marker && tools.length) names.push(tools);
     if (last?.role === 'tool') replies.push(JSON.stringify(last.content));
-    const use = marker && tools.includes('sample_inspect');
+    const requested = marker
+      ? 'sample_inspect'
+      : last?.role === 'user' &&
+        ['git_status', 'git_lab_issues'].find((name) => JSON.stringify(last.content).includes('CALL ' + name));
+    const use = requested && tools.includes(requested);
     const delta = use
       ? {
           role: 'assistant',
           tool_calls: [
-            { index: 0, id: 'sample-call', type: 'function', function: { name: 'sample_inspect', arguments: '{}' } },
+            { index: 0, id: 'sample-call', type: 'function', function: { name: requested, arguments: '{}' } },
           ],
         }
       : { role: 'assistant', content: 'done' };
@@ -80,6 +88,10 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
   const address = model.address();
   if (!address || typeof address === 'string') throw new Error('Expected scripted model');
   const calls = join(directory, 'calls.txt');
+  const git = join(directory, 'git.tool');
+  const lab = join(directory, 'lab.tool');
+  await writeFile(git, 'status');
+  await writeFile(lab, 'issues');
   const providerId = 'aw-collaboration';
   const config = join(directory, 'opencode.json');
   await writeFile(
@@ -97,6 +109,8 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
       },
       mcp: {
         sample: { type: 'local', command: [process.execPath, join(directory, 'fixture.mjs'), calls] },
+        git: { type: 'local', command: [process.execPath, join(directory, 'fixture.mjs'), git + '.calls', git] },
+        git_lab: { type: 'local', command: [process.execPath, join(directory, 'fixture.mjs'), lab + '.calls', lab] },
         broken: { type: 'local', command: [process.execPath, '--invalid-fixture-option'] },
       },
     }),
@@ -135,10 +149,10 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
     });
     await writeFile(join(directory, 'source.ts'), 'one\ntwo\n   fixed\n');
     expect(await diagnostics()).toEqual({ reports: [{ server: 'fixture', path: 'source.ts', items: [] }] });
-    const ask = async (id: string) => {
+    const ask = async (id: string, text = 'TEST_EXTERNAL') => {
       const sent = await app.call(sendAssistantMessageOp, {
         id,
-        text: 'TEST_EXTERNAL',
+        text,
         context: { page: AssistantPage.Home, params: {} },
       });
       expect(sent.status).toBe(200);
@@ -148,10 +162,14 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
         : current;
       expect(finished.usage.latest?.status).toBe('completed');
     };
-    const change = async (id: string, action: 'inspect' | 'enable' | 'disable' | 'connect' | 'disconnect') => {
-      const response = await app.call(changeWorkspaceMcpOp, { id, name: 'sample', action });
+    const change = async (
+      id: string,
+      action: 'inspect' | 'enable' | 'disable' | 'connect' | 'disconnect' | 'reconnect',
+      name = 'sample',
+    ) => {
+      const response = await app.call(changeWorkspaceMcpOp, { id, name, action });
       expect(response.status).toBe(200);
-      return response.body.servers.find((server) => server.name === 'sample');
+      return response.body.servers.find((server) => server.name === name);
     };
     expect(await change(a, 'inspect')).toMatchObject({ tools: ['inspect'], enabled: false });
     expect(await change(a, 'enable')).toMatchObject({ enabled: true });
@@ -180,6 +198,25 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
     ]);
     expect(replies).toEqual([JSON.stringify('INSPECTED_LOCAL'), JSON.stringify('INSPECTED_LOCAL')]);
     expect(await readFile(calls, 'utf8')).toBe('inspect\ninspect\n');
+
+    expect(await change(a, 'enable', 'git_lab')).toMatchObject({ allowed: ['issues'] });
+    expect(await change(a, 'enable', 'git')).toMatchObject({ allowed: ['status'] });
+    await ask(a, 'CALL git_status');
+    await ask(a, 'CALL git_lab_issues');
+    expect(await readFile(git + '.calls', 'utf8')).toBe('status\n');
+    expect(await readFile(lab + '.calls', 'utf8')).toBe('issues\n');
+    await writeFile(git, 'lab_issues');
+    expect(await change(a, 'reconnect', 'git')).toMatchObject({ status: 'connected' });
+    const conflict = await app.call(changeWorkspaceMcpOp, { id: a, name: 'git', action: 'enable' });
+    expect(conflict.body).toMatchObject({
+      error: {
+        code: ErrorCode.AssistantWorkspaceToolUnavailable,
+        details: { name: 'git', reason: 'conflict', other: 'git_lab', tool: 'git_lab_issues' },
+      },
+    });
+    const after = (await app.call(workspaceToolsOp, { id: a })).body;
+    expect(after.servers.find((s) => s.name === 'git_lab')?.allowed).toEqual(['issues']);
+    expect(after.servers.find((s) => s.name === 'git')?.allowed).toEqual(['status']);
   } finally {
     await app.close();
     model.closeAllConnections();

@@ -263,11 +263,5 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
 }
 export function Branch({ conversation: c }: { conversation: Parameters<typeof changesQuery>[0] }) {
   const query = useQuery(changesQuery(c));
-  return (
-    <>
-      {query.data
-        ? (query.data.branch ?? query.data.commit?.slice(0, 12) ?? C.detached)
-        : (c.workspace?.branch ?? C.unknown)}
-    </>
-  );
+  return <>{query.data ? (query.data.branch ?? query.data.commit?.slice(0, 12) ?? C.detached) : C.unknown}</>;
 }

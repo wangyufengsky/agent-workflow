@@ -17,8 +17,10 @@ import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_COPY } from '../../copy/assistant.ts';
+import { DEV_COPY } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { DEVELOPMENT_COPY as C } from '../../copy/development.ts';
+import { ACTIVITY_COPY } from '../../copy/workspace-activity.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { environmentQuery } from '../onboarding/environment.queries.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
@@ -52,12 +54,27 @@ function Existing({
   refresh: () => Promise<void>;
 }) {
   const [confirm, ask] = useState(false);
+  const client = useQueryClient();
   const release = useMutation({
-    mutationFn: () => callOperation(releaseDevelopmentWorkspaceOp, { id: item.id }),
+    mutationFn: () =>
+      callOperation(releaseDevelopmentWorkspaceOp, { id: item.id, outputsRevision: item.outputsRevision }),
     onSuccess: refresh,
+    onError: () => client.invalidateQueries({ queryKey: ['development', 'workspaces', item.projectId] }),
   });
-  const busy = item.terminals || item.conversations.some((c) => c.busy) || item.changes.length || item.ignored.length;
-  const reason = item.locked ? C.releaseLocked : !item.branch ? C.releaseDetached : busy ? C.releaseBusy : undefined;
+  const occupied = item.terminals > 0 || item.conversations.some((c) => c.busy);
+  const reason = item.locked
+    ? C.releaseLocked
+    : !item.branch
+      ? C.releaseDetached
+      : occupied
+        ? C.releaseBusy
+        : item.changes.length
+          ? C.releaseChanges
+          : item.ignored.length
+            ? C.ignored
+            : undefined;
+  const owner = item.conversations[0];
+  const bridge = window.aw;
   const ready = item.status === Status.Ready;
   return (
     <section className={s.block} data-selected={selected || undefined}>
@@ -67,27 +84,70 @@ function Existing({
       </label>
       <code>{item.directory}</code>
       <span className="hint">{C.owners(item.conversations.length, item.terminals, item.commits)}</span>
-      {item.conversations.map((c) => (
-        <Link key={c.id} to={ROUTES.home} search={{ conversation: c.id }} onClick={close}>
-          {c.title || ASSISTANT_COPY.untitled}
-        </Link>
-      ))}
+      {item.conversations.map((c) => {
+        const count = item.terminalOwners.filter((id) => id === c.id).length;
+        return (
+          <div className={s.row} key={c.id}>
+            <Link to={ROUTES.home} search={{ conversation: c.id }} onClick={close}>
+              {c.title || ASSISTANT_COPY.untitled}
+              {c.busy && C.running}
+            </Link>
+            {count > 0 && (
+              <Link
+                to={ROUTES.home}
+                search={{ conversation: c.id }}
+                onClick={() => {
+                  updateWorkbench(c.id, { terminal: true, expanded: false });
+                  close();
+                }}
+              >
+                {ACTIVITY_COPY.terminals(count)}
+              </Link>
+            )}
+          </div>
+        );
+      })}
       {ready ? (
         <>
           <Changes files={item.changes} />
+          {item.changes.length > 0 && owner && (
+            <Link
+              to={ROUTES.home}
+              search={{ conversation: owner.id }}
+              onClick={() => {
+                updateWorkbench(owner.id, { panel: 'changes', turn: false, previewTask: '', expanded: false });
+                close();
+              }}
+            >
+              {DEV_COPY.showDiff}
+            </Link>
+          )}
           {item.ignored.length > 0 && (
-            <details>
-              <summary>{C.ignored}</summary>
+            <details open>
+              <summary>{C.localFiles}</summary>
               <pre className={s.files}>{item.ignored.join('\n')}</pre>
             </details>
+          )}
+          {bridge && (
+            <div>
+              <Button size="sm" onClick={() => void bridge.revealInFinder(item.directory)}>
+                {ASSISTANT_COPY.reveal}
+              </Button>
+            </div>
           )}
           {confirm ? (
             <>
               <span>{C.releaseTip}</span>
+              {item.outputs.length > 0 && (
+                <>
+                  <strong>{C.outputs}</strong>
+                  <pre className={s.files}>{item.outputs.join('\n')}</pre>
+                </>
+              )}
               {reason && <span role="status">{reason}</span>}
               <div className={s.row}>
                 <Button size="sm" onClick={() => ask(false)}>
-                  {COMMON_COPY.cancel}
+                  {C.keep}
                 </Button>
                 <Button
                   variant="danger"

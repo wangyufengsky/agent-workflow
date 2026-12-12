@@ -30,6 +30,8 @@ export function createCollaboration(
 ) {
   const { db, unit, clock, events } = deps;
   const starting = new Map<string, { parentId: string; request: Promise<DelegationDTO> }>();
+  // 只监听已启动委派的子会话。改名、保存角色等更新不必逐个查询历史委派。
+  const onIdle = new Map<string, (status: Status | undefined) => void>();
   const find = (id: string) => db.select().from(jobs).where(eq(jobs.id, id)).get();
   const children = (id: string) => db.select().from(jobs).where(eq(jobs.parentId, id)).orderBy(jobs.createdAt).all();
   function dto(job: Job, removed = false): DelegationDTO {
@@ -84,7 +86,10 @@ export function createCollaboration(
             JSON.stringify(evidence),
         );
       }
-      unit.afterCommit(() => assistant.publish(job.parentId));
+      unit.afterCommit(() => {
+        onIdle.delete(job.childId);
+        assistant.publish(job.parentId);
+      });
     });
   }
   // 服务重建时轮次已经完成恢复。没有轮次的委派仍在排队，不能重新提交。
@@ -94,12 +99,7 @@ export function createCollaboration(
   }
   events.subscribe((event) => {
     if (event.type !== ServerEventType.AssistantUpdated || event.data.busy) return;
-    const job = jobFor(db, event.data.id);
-    if (!job || job.finishedAt !== null) return;
-    const status = event.data.usage.latest?.status;
-    // 直接发送失败时由 send 的调用方保存错误详情，排队失败则已写进对话。
-    if (status === Status.Failed && starting.has(job.id)) return;
-    if (status !== Status.Running) finish(job, status ?? Status.Aborted);
+    onIdle.get(event.data.id)?.(event.data.usage.latest?.status);
   });
   async function create(input: DelegationInput) {
     const { id, requestId, agentId, goal, expected, material, attachmentIds } = input;
@@ -137,6 +137,11 @@ export function createCollaboration(
     };
     const [job] = unit.transact(() => db.insert(jobs).values(row).returning().all());
     if (!job) throw new Error('Missing inserted delegation');
+    onIdle.set(child.id, (status) => {
+      // 直接发送失败时由 send 的调用方保存错误详情，排队失败则已写进对话。
+      if (status === Status.Failed && starting.has(job.id)) return;
+      if (status !== Status.Running) finish(job, status ?? Status.Aborted);
+    });
     try {
       const text = [goal, '预期输出：' + expected, material && '可见资料：\n' + material].filter(Boolean).join('\n\n');
       await assistant.send({

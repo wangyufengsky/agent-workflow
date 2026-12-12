@@ -39,27 +39,15 @@ export function terminalClient(runtime: OpencodeRuntime, request: Request, log: 
       ),
     );
     const ref = { directory, ptyID: data.id };
-    async function remove() {
-      try {
-        await host.stopTerminalChildren(data.pid);
-      } catch (err) {
-        log.warn({ err, ptyId: data.id }, 'Cannot signal PTY children before removing terminal');
-      }
-      if (!done) await request('pty.remove', () => sdk.pty.remove(ref, options));
-    }
-    const url = new URL(response.url);
-    url.protocol = 'ws:';
-    url.pathname = '/pty/' + encodeURIComponent(data.id) + '/connect';
-    url.searchParams.set('directory', directory);
-    const socket = new WebSocket(url);
-    const opened = Promise.withResolvers<void>();
     let done = false;
+    let cleanup: Promise<void> | undefined;
+    let socket: WebSocket | undefined;
     function end(exitCode: number | null) {
       if (done) return;
       done = true;
       offEvent();
       offLost();
-      socket.close();
+      socket?.close();
       onExit(exitCode);
     }
     const offEvent = runtime.onEvent((raw) => {
@@ -67,24 +55,56 @@ export function terminalClient(runtime: OpencodeRuntime, request: Request, log: 
       if (parsed.success && parsed.data.payload.properties.id === data.id) end(parsed.data.payload.properties.exitCode);
     });
     const offLost = runtime.onLost(() => end(null));
-    socket.onmessage = (event) => {
-      if (typeof event.data === 'string') onData(event.data);
-    };
-    socket.onopen = () => opened.resolve();
-    socket.onclose = () => {
-      opened.reject(new Error('Terminal closed while connecting'));
-      // 传输中断后无法继续操作，需释放对应进程。
-      if (!done)
-        void remove()
-          .catch((err) => {
-            if (!done) log.warn({ err, ptyId: data.id }, 'Cannot release disconnected terminal');
-          })
-          .finally(() => end(null));
-    };
+    async function remove() {
+      try {
+        await request('pty.remove', async () => {
+          try {
+            await host.stopTerminalChildren(data.pid);
+          } finally {
+            // 等待子进程时可能已收到自然退出或运行时断开的通知。
+            if (!done) await sdk.pty.remove(ref, options);
+          }
+        });
+      } finally {
+        end(null);
+      }
+    }
+    // 用户关闭与传输失联可能同时发生。等同一次远端释放完成后才解除本地占用。
+    async function close() {
+      if (!done) cleanup ??= remove();
+      await cleanup;
+    }
+    async function disconnected() {
+      try {
+        await close();
+      } catch (err) {
+        log.error({ err, ptyId: data.id }, 'cannot release disconnected terminal');
+      }
+    }
+    async function connect() {
+      const url = new URL(response.url);
+      url.protocol = 'ws:';
+      url.pathname = '/pty/' + encodeURIComponent(data.id) + '/connect';
+      url.searchParams.set('directory', directory);
+      const connection = new WebSocket(url);
+      socket = connection;
+      const opened = Promise.withResolvers<void>();
+      socket.onmessage = (event) => {
+        if (typeof event.data === 'string') onData(event.data);
+      };
+      socket.onerror = socket.onclose = () => opened.reject(new Error('Terminal closed while connecting'));
+      socket.onopen = () => {
+        connection.onerror = connection.onclose = () => {
+          if (!done && !cleanup) void disconnected();
+        };
+        opened.resolve();
+      };
+      await opened.promise;
+    }
     try {
-      await request('pty.connect', () => opened.promise);
+      await request('pty.connect', connect);
     } catch (error) {
-      end(null);
+      await close();
       throw error;
     }
     return {
@@ -94,7 +114,7 @@ export function terminalClient(runtime: OpencodeRuntime, request: Request, log: 
         return done ? undefined : path;
       },
       write(text) {
-        if (socket.readyState !== WebSocket.OPEN)
+        if (socket?.readyState !== WebSocket.OPEN)
           throw new AppError(ErrorCode.AssistantTerminalClosed, 'Terminal disconnected');
         socket.send(text);
       },
@@ -106,10 +126,7 @@ export function terminalClient(runtime: OpencodeRuntime, request: Request, log: 
           ),
         );
       },
-      async close() {
-        if (!done) await remove();
-        end(null);
-      },
+      close,
     };
   };
 }

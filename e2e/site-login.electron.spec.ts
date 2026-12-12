@@ -10,8 +10,16 @@ const WIKI_AUTH = `Basic ${Buffer.from('reader:secret').toString('base64')}`;
 let app: ElectronApplication;
 let wiki: Server;
 test.afterEach(async () => {
-  await app.close();
-  wiki.close();
+  try {
+    const child = app.process();
+    await app.close();
+    expect(child.exitCode).toBe(0);
+  } finally {
+    wiki.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      wiki.close((error) => (error === undefined ? resolve() : reject(error))),
+    );
+  }
 });
 
 test('网站登录：HTTP 认证在应用的对话框里完成，之后网站会话沿用登录', async ({ request }) => {

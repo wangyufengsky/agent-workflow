@@ -265,9 +265,12 @@ export const REQUIREMENT_NOTE_MAX_CHARS = 4000;
 export const MASTER_PASSWORD_MIN_LENGTH = 8;
 export const MASTER_PASSWORD_MAX_LENGTH = 1024;
 
-/** 用户 Skill 的正文会随会话上下文发送。 */
+/** 用户 Skill 单个入口的导入上限与首包预算分开。 */
 export const USER_SKILL_MAX_CHARS = 1024 * 1024;
 export const SKILL_SELECTION_MAX = 5;
+/** 所选用户包共用首包预算。上限约一页中文，摘要始终保留固定版本与加载入口。 */
+export const USER_SKILL_PROMPT_MAX_BYTES = 12 * 1024;
+export const USER_SKILL_SUMMARY_MAX_CHARS = 240;
 
 /** Maximum Unicode code points returned by one Recall call. */
 export const RECALL_PAGE_MAX_CHARS = 4096;

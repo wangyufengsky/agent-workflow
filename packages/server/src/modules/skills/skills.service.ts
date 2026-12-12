@@ -3,6 +3,7 @@ import {
   APPROVER_ROLE_KEY,
   AppError,
   builtinSkillId,
+  type ContextBudgetSnapshot,
   ErrorCode,
   type ProjectSkillBinding,
   type SaveSkill,
@@ -10,17 +11,21 @@ import {
   type SkillBindingScope,
   type SkillImport,
   type SkillRef,
+  type SkillSnapshot,
+  USER_SKILL_PROMPT_MAX_BYTES,
   type UserSkillDTO,
   type UserSkillScope,
 } from '@aw/shared';
+import { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from '@aw/shared/context';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import { toolEnvironment } from '../../core/tool-environment.ts';
+import type { OpencodeClient, OpencodeModel } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
 import { invalidPackage } from './skill-error.ts';
-import { parseSkillMarkdown, snapshotSkill } from './skill-markdown.ts';
+import { parseSkillMarkdown, snapshotSkill, withUserSkills } from './skill-markdown.ts';
 import { discoverSkills, previewSkill } from './skill-sources.ts';
 import { createSkillVersions } from './skill-versions.ts';
 import { readBuiltinSkills } from './skills.catalog.ts';
@@ -41,6 +46,9 @@ export function createSkillsService(deps: {
   roles: RolesService;
   env: NodeJS.ProcessEnv;
   skillsDir: string;
+  opencode: OpencodeClient;
+  budget(sessionId: string): ContextBudgetSnapshot | undefined;
+  toolBytes(execution: boolean): number;
   dataDir: string;
 }) {
   const { db, unit, projects, workflows, roles, skillsDir } = deps;
@@ -167,6 +175,43 @@ export function createSkillsService(deps: {
   }
 
   return {
+    async prompt(
+      skills: SkillSnapshot[],
+      system: string,
+      input: {
+        sessionId: string;
+        directory: string;
+        model: string | null;
+        selected?: OpencodeModel | undefined;
+        text: string;
+        execution: boolean;
+        signal: AbortSignal;
+      },
+    ) {
+      const { sessionId, directory, model, text, execution, signal } = input;
+      const previous = deps.budget(sessionId);
+      let selected = input.selected;
+      if (!selected) {
+        const models = await deps.opencode.listModels(directory, signal);
+        selected = models.available.find((m) => `${m.providerId}/${m.modelId}` === (model ?? models.defaultModel));
+      }
+      const key = selected ? `${selected.providerId}/${selected.modelId}` : model;
+      const sameModel = previous && (key === null || previous.model === key);
+      const limit = sameModel && previous.limit !== null ? previous.limit : selected?.inputBudget;
+      let budget = USER_SKILL_PROMPT_MAX_BYTES;
+      if (limit !== undefined) {
+        // 插件回执以本次会话为单位，累计用量不能反映当前上下文。切模型后重新取字节换算率。
+        const rate = sameModel ? previous.bytesPerToken : DEFAULT_BYTES_PER_TOKEN;
+        const used = previous
+          ? (previous.after - previous.systemTokens) * previous.bytesPerToken
+          : deps.toolBytes(execution);
+        const available =
+          Math.floor(limit * SOFT_BUDGET_RATIO * rate) - used - Buffer.byteLength(system) - Buffer.byteLength(text);
+        budget = Math.max(0, Math.min(budget, available));
+      }
+      signal.throwIfAborted();
+      return withUserSkills(system, skills, budget);
+    },
     list: () => repo.list(),
     directory: versions.directory,
     files: versions.files,

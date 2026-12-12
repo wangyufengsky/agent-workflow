@@ -18,7 +18,6 @@ import { implement } from '../../core/operations/operations.ts';
 import { createSkillGeneration, type GenerationDeps } from './skill-generation.ts';
 import { createSkillsService } from './skills.service.ts';
 
-export { withUserSkills } from './skill-markdown.ts';
 export { createSkillRuntime, type SkillRuntime } from './skill-runtime.ts';
 export type { SkillsService } from './skills.service.ts';
 

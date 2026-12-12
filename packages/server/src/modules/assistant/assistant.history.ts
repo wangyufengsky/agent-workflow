@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   AppError,
+  ASSISTANT_RECOVERY_ENTRIES,
   type AssistantConversationDTO,
   type AssistantHistoryState,
   AssistantTurnStatus,
@@ -122,6 +123,11 @@ export function createAssistantHistory(deps: Deps) {
     };
   }
 
+  function effective(source: Conversation) {
+    const undone = source.workspaceId ? state(source.id).undone : [];
+    return (seq: number) => !undone.some(({ from, to }) => seq >= from && seq <= to);
+  }
+
   async function start(id: string, turnId: number, sessionId: string) {
     const c = get(id);
     if (!c.workspaceId) return;
@@ -187,17 +193,16 @@ export function createAssistantHistory(deps: Deps) {
   }
 
   async function fork({ id, seq, isolatedRef, title }: ForkAssistantMessage) {
-    const source = get(id);
+    const source = prepare(id);
     const live = idle(id);
-    const { undone, interrupted } = state(id);
-    if (interrupted) throw new AppError(ErrorCode.AssistantHistoryInterrupted, 'Restore is incomplete');
-    if (undone.some(({ from, to }) => seq >= from && seq <= to)) throw conflict([]);
+    const include = effective(source);
+    if (!include(seq)) throw conflict([]);
     live.sending = true;
     try {
       const entries: TranscriptEntry[] = [];
       for await (const entry of transcripts.snapshot(source)) {
         if (entry.seq > seq) break;
-        if (!undone.some(({ from, to }) => entry.seq >= from && entry.seq <= to)) entries.push(entry);
+        if (include(entry.seq)) entries.push(entry);
       }
       const last = entries.at(-1);
       if (
@@ -442,6 +447,13 @@ export function createAssistantHistory(deps: Deps) {
     }
   }
 
+  function prepare(id: string) {
+    const c = get(id);
+    if (c.workspaceId && store.restores(id).some((row) => row.pendingPath !== null))
+      throw new AppError(ErrorCode.AssistantHistoryInterrupted, 'Continue the interrupted file operation');
+    return c;
+  }
+
   return {
     state,
     edit,
@@ -450,11 +462,10 @@ export function createAssistantHistory(deps: Deps) {
     preview,
     apply,
     fork,
-    prepare(id: string) {
-      const c = get(id);
-      if (c.workspaceId && store.restores(id).some((row) => row.pendingPath !== null))
-        throw new AppError(ErrorCode.AssistantHistoryInterrupted, 'Continue the interrupted file operation');
-      return c;
+    prepare,
+    effective,
+    tail(source: Conversation) {
+      return transcripts.tail(source, ASSISTANT_RECOVERY_ENTRIES, effective(source));
     },
     async command<T>(id: string, execute: () => Promise<T>) {
       const c = get(id);

@@ -4,6 +4,7 @@ import type { DbExecutor } from '../../core/db/database.ts';
 import { developmentPermissionRules } from '../opencode/index.ts';
 import { assertDelegationScope } from './assistant.collaboration-scope.ts';
 import type { DevelopmentRepo } from './assistant.development.repo.ts';
+import type { Conversation } from './assistant.repo.ts';
 
 const descriptions = {
   [DevelopmentRole.Plan]: [
@@ -41,7 +42,7 @@ export function createDevelopmentAgents(
   db: DbExecutor,
   project: (id: string) => unknown,
   busy: (id: string) => boolean,
-  publish: (id: string) => void,
+  publishOwners: (owners: Conversation[]) => void,
 ) {
   const denied = (id: string) =>
     new AppError(ErrorCode.AssistantAgentUnavailable, 'Unavailable development agent', { id });
@@ -72,9 +73,14 @@ export function createDevelopmentAgents(
           owners.some((owner) => busy(owner.id) || (projectId !== undefined && projectId !== owner.projectId)))
       )
         throw denied(id);
-      for (const owner of owners) assertDelegationScope(db, owner.id, input.role);
+      if (owners.length)
+        assertDelegationScope(
+          db,
+          owners.map((owner) => owner.id),
+          input.role,
+        );
       repo.save(id, input);
-      for (const owner of owners) publish(owner.id);
+      if (owners.length) publishOwners(owners);
       return find(id, projectId ?? null);
     },
     remove(id: string) {

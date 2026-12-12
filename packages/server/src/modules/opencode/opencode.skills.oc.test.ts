@@ -27,6 +27,7 @@ import {
   PermissionDecision,
   PermissionMode,
   previewSkillOp,
+  RECALL_PAGE_MAX_CHARS,
   replyAssistantPermissionOp,
   restartRuntimeOp,
   ServerEventType,
@@ -34,6 +35,7 @@ import {
   sendAssistantMessageOp,
   setOpencodeHeadersOp,
   updateSettingsOp,
+  updateSkillOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
@@ -59,6 +61,19 @@ async function bodyOf(req: IncomingMessage): Promise<ModelRequest & { stream?: b
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+function pagedSkillCall(body: ModelRequest) {
+  if (!body.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('PAGED_PROBE'))) return;
+  const tools = body.messages.filter((m) => m.role === 'tool');
+  const result = tools.at(-1)?.content;
+  const name = 'paged';
+  if (tools.length === 0) return { action: 'load', name };
+  if (typeof result !== 'string') return;
+  const offset = /"nextOffset":\s*(\d+)/.exec(result);
+  if (offset) return { action: 'load', name, offset: Number(offset[1]) };
+  if (result.includes('END_OF_GUIDE')) return { action: 'read', name, path: 'references/tag' };
+  if (result.includes('ORIGINAL_TAG')) return { action: 'run', name, path: 'scripts/build.cjs', interpreter: 'node' };
 }
 
 /** Records every request; `next` resolves with the next one that offers tools (an agent's turn, not a title). */
@@ -97,6 +112,7 @@ function scriptedModel() {
         last?.role === 'user' &&
         JSON.stringify(last.content).includes('LOAD_BUILTIN_PROBE') &&
         body.tools?.some((tool) => tool.function.name === 'skill');
+      const paged = pagedSkillCall(body);
       const delta = native
         ? {
             role: 'assistant',
@@ -109,22 +125,24 @@ function scriptedModel() {
               },
             ],
           }
-        : run
+        : run || paged
           ? {
               role: 'assistant',
               tool_calls: [
                 {
                   index: 0,
-                  id: 'call_probe',
+                  id: `call_probe_${body.messages.length}`,
                   type: 'function',
                   function: {
                     name: MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill,
-                    arguments: JSON.stringify({
-                      action: 'run',
-                      name: 'daily',
-                      path: 'scripts/build.cjs',
-                      interpreter: 'node',
-                    }),
+                    arguments: JSON.stringify(
+                      paged ?? {
+                        action: 'run',
+                        name: 'daily',
+                        path: 'scripts/build.cjs',
+                        interpreter: 'node',
+                      },
+                    ),
                   },
                 },
               ],
@@ -148,7 +166,7 @@ function scriptedModel() {
       send({ ...chunk, choices: [{ index: 0, delta, finish_reason: null }] });
       send({
         ...chunk,
-        choices: [{ index: 0, delta: {}, finish_reason: run || native ? 'tool_calls' : 'stop' }],
+        choices: [{ index: 0, delta: {}, finish_reason: run || native || paged ? 'tool_calls' : 'stop' }],
         usage,
       });
       res.end('data: [DONE]\n\n');
@@ -261,6 +279,12 @@ describe('@opencode 内置 skill（41）', () => {
       const body = await turnOf(agent, permission);
       const tools = (body.tools ?? []).map((tool) => tool.function.name);
       const seen = offeredSkills(body);
+      if (
+        agent === OPENCODE_AGENT_NAME[SessionAgent.Planner] ||
+        agent === OPENCODE_AGENT_NAME[SessionAgent.Executor] ||
+        agent === OPENCODE_AGENT_NAME[SessionAgent.Reviewer]
+      )
+        expect(tools).toContain(MCP_TOOL_PREFIX + McpToolName.UserSkill);
       expect({ agent, skillTool: tools.includes('skill'), seen: seen.toSorted() }).toEqual({
         agent,
         skillTool: skills.length > 0,
@@ -422,4 +446,50 @@ it('真实 OpenCode 无工具生成目录包，ZIP 重导入后由助手授权�
   expect(await readFile(t.app.services.assistant.fileOf(c.id, 'choice.txt'), 'utf8')).toBe('CHOICE_A');
   const { body: second } = await t.call(createConversationOp, { projectId: other.id });
   expect((await send(second.id)).body).toMatchObject({ error: { code: ErrorCode.SkillAssistantDisabled } });
+});
+
+it('真实 OpenCode 按 nextOffset 加载大包末段，读取资料并运行审批前选定的版本', async () => {
+  await t.call(updateSettingsOp, { 'ai.defaultModel': `${PROVIDER}/${MODEL}` });
+  const name = 'paged';
+  const source = skillFile(name).replace('Body.', `${'文'.repeat(RECALL_PAGE_MAX_CHARS + 1)}END_OF_GUIDE`);
+  const files = (tag: string) => [
+    { path: 'references/tag', data: Buffer.from(tag).toString('base64') },
+    {
+      path: 'scripts/build.cjs',
+      data: Buffer.from(
+        "const fs=require('node:fs');fs.copyFileSync('references/tag',require('node:path').join(process.env.AW_OUTPUT_DIR,'proof.txt'))",
+      ).toString('base64'),
+    },
+  ];
+  const { body: skill } = await t.call(createSkillOp, { source, files: files('ORIGINAL_TAG') });
+  const {
+    body: { id },
+  } = await t.call(createConversationOp, { permissionMode: PermissionMode.Ask });
+  const asked = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === id && c.pendingPermissions.length === 1,
+    60000,
+  );
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60000);
+  const requests = Array.from({ length: 4 }, () => model.next());
+  const response = await t.call(sendAssistantMessageOp, {
+    id,
+    text: 'PAGED_PROBE',
+    context: { page: AssistantPage.Home, params: {} },
+    skillIds: [skill.id],
+  });
+  expect(response.status).toBe(200);
+  const [first, start, end, resource] = (await Promise.all(requests)).map((r) => JSON.stringify(r.messages));
+  expect(first).toContain('Required: paged (v1)');
+  expect(first).not.toContain('END_OF_GUIDE');
+  expect(start).toContain('nextOffset');
+  expect(end).toContain('END_OF_GUIDE');
+  expect(resource).toContain('ORIGINAL_TAG');
+  const [approval] = (await asked).pendingPermissions;
+  if (!approval) throw new Error('Missing skill approval');
+  expect((await t.call(updateSkillOp, { id: skill.id, source, files: files('NEW_TAG') })).body.version).toBe(2);
+  await t.call(replyAssistantPermissionOp, { id, permissionId: approval.permissionId, reply: PermissionDecision.Once });
+  await idle;
+  expect(await readFile(t.app.services.assistant.fileOf(id, 'proof.txt'), 'utf8')).toBe('ORIGINAL_TAG');
 });

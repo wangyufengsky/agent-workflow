@@ -12,6 +12,7 @@ export const transferTargetInputSchema = z.object({
 });
 export type TransferTargetInput = z.infer<typeof transferTargetInputSchema>;
 export const transferTargetSchema = z.object({
+  ref: z.string(),
   revision: z.string(),
   commit: z.string(),
   roles: z.array(z.string()),

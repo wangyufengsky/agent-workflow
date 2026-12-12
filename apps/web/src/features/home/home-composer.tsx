@@ -46,7 +46,7 @@ import { useBrowserShare } from '../assistant/browser-surface.tsx';
 import { useContextAttachments } from '../assistant/context-attachments.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
-import { type TransferDraft, useTransferFields } from '../assistant/transfer-fields.tsx';
+import { type TransferDraft, transferChangeMessage, useTransferFields } from '../assistant/transfer-fields.tsx';
 import { useAsk } from '../assistant/use-ask.ts';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
 import { useWorkbench } from '../assistant/workspace-state.ts';
@@ -264,7 +264,7 @@ export function HomeComposer({
     ...(comparing
       ? {
           comparison: {
-            newRef: transfer ? (handoff.selection?.ref ?? '') : newRef.trim(),
+            newRef: transfer ? (handoff.ref ?? '') : newRef.trim(),
             ...(replaySelection.some(({ oldId, newId }) => oldId === null && newId === null)
               ? { blocked: COMPARISON_REPLAY_COPY.missingTransaction }
               : {}),
@@ -545,7 +545,7 @@ export function HomeComposer({
           </div>
         )}
         {mode === undefined && !docked && conversationProject}
-        {handoff.fields}
+        {handoff.fields?.(task.create.reset)}
         {slash.panel}
         <textarea
           {...slash.props}
@@ -987,7 +987,9 @@ export function HomeComposer({
             </button>
           )}
         </div>
-        {task.create.isError && <ErrorState error={task.create.error} />}
+        {task.create.isError && (
+          <ErrorState error={task.create.error} message={transferChangeMessage(task.create.error)} />
+        )}
         {initiative.create.isError && <ErrorState error={initiative.create.error} />}
         {ask.error !== null && <ErrorState error={ask.error} />}
         {pickers.elements}

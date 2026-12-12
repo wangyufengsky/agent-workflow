@@ -216,15 +216,11 @@ it('@opencode PTY 中文、交互中断、调整尺寸、重连、隔离与退�
     expect(native.data.find((p) => p.title === '测试')?.cwd).toBe(directory);
     expect((await terminals.inspect('one', a.id))[0]?.currentDirectory).toBe(join(directory, '子 目录'));
     expect((await terminals.inspect('two', b.id))[0]?.currentDirectory).toBe(directory);
-    await terminals.write({ ...first, data: 'exit 13\r' });
-    await expect.poll(() => a.running).toBe(false);
-    expect(a.exitCode).toBe(13);
-    expect(terminals.count('ws')).toBe(1);
     await terminals.write({ ...second, data: "nohup sleep 60 >/dev/null 2>&1 & printf 'CHILD:%s\\n' $!\r" });
     const pid = () => Number(right.read().match(/CHILD:(\d+)/u)?.[1]);
     await expect.poll(pid).toBeGreaterThan(0);
     await terminals.close(second);
-    expect(terminals.count('ws')).toBe(0);
+    expect(terminals.count('ws')).toBe(1);
     await expect
       .poll(() => {
         try {
@@ -235,6 +231,16 @@ it('@opencode PTY 中文、交互中断、调整尺寸、重连、隔离与退�
         }
       })
       .toBe(false);
+    const active = async () =>
+      (await t.app.services.runtime.sdk().pty.list({ directory }, { throwOnError: true })).data;
+    expect((await active()).map((p) => p.title)).toEqual(['测试']);
+    await terminals.write({ ...first, data: "printf '%s%s\\n' 相邻 仍可输入\r" });
+    await expect.poll(after.read).toContain('相邻仍可输入');
+    await terminals.write({ ...first, data: 'exit 13\r' });
+    await expect.poll(() => a.running).toBe(false);
+    expect(a.exitCode).toBe(13);
+    expect(terminals.count('ws')).toBe(0);
+    await expect.poll(active).toHaveLength(0);
   } finally {
     await terminals.dispose();
   }

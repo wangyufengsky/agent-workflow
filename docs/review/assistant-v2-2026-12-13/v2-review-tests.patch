@@ -1,0 +1,141 @@
+--- a/packages/server/src/modules/assistant/assistant.history.int.test.ts
++++ b/packages/server/src/modules/assistant/assistant.history.int.test.ts
+@@ -141,3 +141,46 @@
+   expect((await t.call(redoAssistantTurnOp, { ...input, revision: (await preview(true)).revision })).status).toBe(200);
+   for (const path of paths) expect(await readFile(join(repo.path, path), 'utf8')).toBe('new');
+ });
++
++it('工作区交接不携带已撤销轮次的内容', async () => {
++  const { project, repo } = await addProject(t, { files: { 'one.txt': '1', 'two.txt': '2' } });
++  const { id } = (
++    await t.call(openDevelopmentConversationOp, {
++      projectId: project.id,
++      agentId: DevelopmentRole.Build,
++      kind: DevelopmentWorkspaceKind.Direct,
++    })
++  ).body;
++  const paths = ['one.txt', 'two.txt'];
++  const prompt = t.fake.prompt.bind(t.fake);
++  vi.spyOn(t.fake, 'prompt').mockImplementationOnce(async (input) => {
++    const { sessionId, directory } = input;
++    const event = { sessionId, directory, callId: 'patch_1', paths };
++    const { developmentHistory } = t.app.services.assistant;
++    await developmentHistory.edit(id, { ...event, phase: 'before' });
++    for (const path of paths) await writeFile(join(directory, path), 'new');
++    await developmentHistory.edit(id, { ...event, phase: 'after' });
++    return prompt(input);
++  });
++  await send(id, '同时改两处');
++  const state = async () => (await t.call(getAssistantHistoryOp, { id })).body;
++  const turn = (await state()).turns.at(-1);
++  if (!turn) throw new Error('Missing change');
++  const input = { id, turnId: turn.turnId };
++  const preview = async (redo: boolean) => (await t.call(previewAssistantHistoryOp, { ...input, redo })).body;
++  const { revision } = await preview(false);
++  const applied = await t.call(undoAssistantTurnOp, { ...input, revision });
++  expect(applied.status).toBe(200);
++  expect(await readFile(join(repo.path, 'one.txt'), 'utf8')).toBe('1');
++  expect((await state()).undone).toHaveLength(1);
++  const { body: next } = await t.call(openDevelopmentConversationOp, {
++    projectId: project.id,
++    sourceId: id,
++    carryContext: true,
++    kind: DevelopmentWorkspaceKind.Isolated,
++  });
++  await send(next.id, 'next question');
++  const promptText = t.fake.prompts.at(-1)?.text;
++  expect(promptText).toContain('next question');
++  expect(promptText).not.toContain('同时改两处');
++});
+--- a/packages/server/src/modules/assistant/assistant.tasks.int.test.ts
++++ b/packages/server/src/modules/assistant/assistant.tasks.int.test.ts
+@@ -466,3 +466,36 @@
+   expect(transferred.status, transferred.raw.body).toBe(201);
+   expect(transferred.body.attachments.map((item) => item.id)).toEqual([attachment.id]);
+ });
++
++it('从开发对话切换分支后转任务使用当前工作区的提交', async () => {
++  const { projectId, workflowId } = input;
++  const {
++    body: { id },
++  } = await t.call(openDevelopmentConversationOp, { projectId, kind: DevelopmentWorkspaceKind.Direct });
++  await repo.git('checkout', '-b', 'feature-demo');
++  await writeFile(join(repo.path, 'demo.txt'), 'feature only');
++  await repo.git('add', 'demo.txt');
++  await repo.git('commit', '-m', 'new work');
++  const head = (await repo.git('rev-parse', 'HEAD')).trim();
++  const ref = t.app.services.assistant.get(id).workspace?.branch;
++  if (!ref) throw new Error('Missing branch');
++  const preview = await t.call(transferTargetOp, { id, projectId, workflowId, ref });
++  expect(preview.status).toBe(200);
++  await t.call(sendAssistantMessageOp, { id, text: 'transfer demo', context: HOME });
++  await t.fake.settled();
++  const seq = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq;
++  if (!seq) throw new Error('Missing message');
++  const created = await t.call(transferTaskOp, {
++    source: { id, seq, ref, revision: preview.body.revision, skills: [], workspaceFiles: [], requestId: 'demo' },
++    task: input,
++  });
++  expect(created.status, created.raw.body).toBe(201);
++  await runToReview(created.body);
++  const task = (await t.call(getTaskOp, { id: created.body.id })).body;
++  expect({
++    ref,
++    commit: preview.body.commit,
++    changes: preview.body.changes,
++    actualTaskBase: task.git.baseCommit,
++  }).toEqual({ ref: 'feature-demo', commit: head, changes: [], actualTaskBase: head });
++});
+--- a/packages/server/src/modules/skills/skill-runtime.int.test.ts
++++ b/packages/server/src/modules/skills/skill-runtime.int.test.ts
+@@ -1,4 +1,4 @@
+-import { existsSync, readFileSync } from 'node:fs';
++import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+ import { join } from 'node:path';
+ import {
+   ARTIFACT_WORKFLOW_KEY,
+@@ -6,9 +6,12 @@
+   abortAssistantOp,
+   createConversationOp,
+   createSkillOp,
++  DevelopmentRole,
++  DevelopmentWorkspaceKind,
+   deleteSkillOp,
+   ErrorCode,
+   McpToolName,
++  openDevelopmentConversationOp,
+   PermissionDecision,
+   PermissionMode,
+   replyAssistantPermissionOp,
+@@ -305,3 +308,31 @@
+   expect(readFileSync(t.app.services.assistant.fileOf(id, 'report.txt'), 'utf8')).toContain('完整修订稿');
+   expect(t.app.services.assistant.transcript(id, 0).entries.filter((e) => e.kind === 'attachment')).toHaveLength(2);
+ });
++
++it('开发对话的 Skill 保留仓库原文件并将同名报告送到会话', async () => {
++  const { project, repo } = await addProject(t);
++  const file = join(repo.path, 'report.txt');
++  writeFileSync(file, 'USER-REPORT');
++  const { body: skill } = await t.call(createSkillOp, { source, files: files('original') });
++  const {
++    body: { id },
++  } = await t.call(openDevelopmentConversationOp, {
++    projectId: project.id,
++    kind: DevelopmentWorkspaceKind.Direct,
++    agentId: DevelopmentRole.Build,
++    permissionMode: PermissionMode.Ask,
++  });
++  t.fake.enqueue(script().callAppTool(McpToolName.UserSkill, run));
++  const asked = request(id);
++  await t.call(sendAssistantMessageOp, { ...message(id), skillIds: [skill.id] });
++  const approval = (await asked).pendingPermissions[0];
++  if (!approval) throw new Error('Missing permission');
++  const done = idle(id);
++  await t.call(replyAssistantPermissionOp, { id, permissionId: approval.permissionId, reply: PermissionDecision.Once });
++  await done;
++  expect({
++    project: readFileSync(file, 'utf8'),
++    inFiles: existsSync(join(t.app.services.assistant.filesDir(id), 'report.txt')),
++    attachment: t.app.services.assistant.transcript(id, 0).entries.some((e) => e.kind === 'attachment'),
++  }).toEqual({ project: 'USER-REPORT', inFiles: true, attachment: true });
++});

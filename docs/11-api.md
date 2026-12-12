@@ -853,13 +853,13 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 | 方法与路径 | 用途与风险 |
 | --- | --- |
-| GET D/workspaces、GET D/agents | 按项目查看工作目录、改动、占用、信任及可用角色。读 |
+| GET D/workspaces、GET D/agents | 按项目查看工作目录、改动、占用、信任及可用角色。独立目录的 terminalOwners 按运行中的终端列出所属会话，changes 是未提交或未跟踪路径，ignored 是需保留的本地路径，outputs 是可随目录移除的依赖与构建产物目录。存在产物时附 outputsRevision。读 |
 | POST D/conversations、POST D/agents | 创建开发对话或调整尚未发送的工作区，保存个人或项目角色。写 |
-| DELETE D/workspaces/:id、DELETE D/agents/:id、PUT D/trust | 释放应用创建的目录、删除自定义角色、改变项目配置授权。高风险 |
+| DELETE D/workspaces/:id、DELETE D/agents/:id、PUT D/trust | 释放应用创建的目录、删除自定义角色、改变项目配置授权。释放有产物的目录时将预览的 outputsRevision 作为查询参数带回，仍有占用、改动、未知文件或产物路径变化时返回 409 ASSISTANT_WORKSPACE_BUSY。保留分支、提交和对话。高风险 |
 | GET C/workspace/files、file、changes、diff | 在指定 workspaceId 下检索、预览、分层查看 Git 状态与差异。读 |
 | GET C/todos、POST C/compact | 读取会话待办，发起手动压缩。分别为读与写 |
 | GET /assistant/commands | 按来源列出可用命令、参数和模板。读 |
-| GET、POST C/terminals | 列出当前对话终端或新建一个。分别为读与写 |
+| GET、POST C/terminals | 列出当前对话终端或新建一个。后端与 OpenCode 连接失败时等对应 PTY 清理后报告错误，运行中失联也会释放。分别为读与写 |
 | PATCH C/terminals/:terminalId | 改名或调整尺寸。写 |
 | POST C/terminals/:terminalId/input、DELETE C/terminals/:terminalId | 写入交互输入、结束终端。高风险 |
 | GET C/terminals/:terminalId/output | 认证后读取该终端二进制输出流，不缓存。断开显示不关闭进程 |
@@ -881,13 +881,13 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | POST B/sources | 按所选请求查当前开发对话目录，返回路径、行及命中文本 | 读 |
 | POST B/access | 绑定指定消息会话和文档的 read、control，或按 grantId 执行 take、return、revoke。204 | 写 |
 | GET /assistant/task-transfers | 任务与来源定位、标题、状态、来源是否可用 | 读 |
-| GET /assistant/task-transfers/target | 对话、项目、流程和可选 ref，返回 commit、revision、roles、bound、changes | 读 |
-| POST /assistant/task-transfers | source 包含 id、seq、requestId、revision、可选 ref、skills、workspaceFiles，task 使用任务创建输入。201 返回任务详情，同源同请求键复用已有任务 | 写 |
+| GET /assistant/task-transfers/target | 对话、项目、流程和可选 ref，返回 ref、commit、revision、roles、bound、changes。未指定 ref 时，开发对话读取当前工作区 HEAD，分离时 ref 为完整提交。通用对话与已释放目录使用项目默认分支 | 读 |
+| POST /assistant/task-transfers | source 包含 id、seq、requestId、revision、可选 ref、skills、workspaceFiles，task 使用任务创建输入。201 返回任务详情，同源同请求键复用已有任务。沿用默认基准时仍省略 ref，手选时传所选引用。重新解析的 ref、commit 或角色等与预览版本不符时返回 409 ASSISTANT_TRANSFER_CHANGED，基准详情含当前 ref、commit | 写 |
 | GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色与当前结果 | 读 |
 | POST C/delegations | requestId、目标、预期、所选资料与附件、角色、是否隔离和允许写入。201 返回委派 | 高风险 |
 | POST C/delegations/stop | 指定 delegationId 停止一项，省略则停止本组。204 | 写 |
 | GET C/workspace-tools | 所在目录、共享者、MCP 状态及授权、语言服务 | 读 |
-| POST C/workspace-tools/mcp | name 与 connect、disconnect、reconnect、inspect、enable、disable 之一，返回更新后的列表 | 高风险 |
+| POST C/workspace-tools/mcp | name 与 connect、disconnect、reconnect、inspect、enable、disable 之一，成功返回更新后的列表。检查或启用时清单读取失败、完整工具名冲突返回 409 ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE，details 见 [08](08-enums-and-errors.md)，均保留原会话授权 | 高风险 |
 | POST C/workspace-tools/diagnostics | paths 为相对路径，逐文件返回服务、问题与从 1 开始的行列 | 读 |
 | POST /skills/generate | requestId、所选材料与补充要求，返回校验过的临时包 | 写 |
 | DELETE /skills/generate/:requestId | 中止当前生成。204 | 写 |
