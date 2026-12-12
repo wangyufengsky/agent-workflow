@@ -7,6 +7,7 @@ export const assistantDelegationsTable = sqliteTable(
   'assistant_delegations',
   {
     id: text('id').primaryKey(),
+    sourceSeq: integer('source_seq'),
     parentId: text('parent_id')
       .notNull()
       .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
@@ -37,4 +38,19 @@ export const assistantMcpGrantsTable = sqliteTable(
     tools: text('tools', { mode: 'json' }).$type<string[]>().notNull(),
   },
   (t) => [primaryKey({ columns: [t.conversationId, t.name] })],
+);
+
+// 正文索引没有对象标识，且随讨论删除。只保留创建时的定位信息，状态由业务表提供。
+export const assistantCollaborationSourcesTable = sqliteTable(
+  'assistant_collaboration_sources',
+  {
+    kind: text('kind').$type<'task' | 'knowledge_conversation' | 'deck'>().notNull(),
+    id: text('id').notNull(),
+    conversationId: text('conversation_id').notNull(),
+    seq: integer('seq').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.kind, t.id] }),
+    index('assistant_collaboration_sources_conversation_idx').on(t.conversationId),
+  ],
 );

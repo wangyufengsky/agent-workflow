@@ -174,6 +174,7 @@ export const createConversationRequestSchema = z.object({
 });
 
 export const sendAssistantMessageRequestSchema = z.object({
+  delegationId: z.string().min(1).optional(),
   workspaceFiles: z.array(workspaceReferenceSchema).optional(),
   command: assistantCommandSchema.optional(),
   skillIds: assistantSkillIdsSchema.optional(),

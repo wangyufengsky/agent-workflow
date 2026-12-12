@@ -424,7 +424,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | POST | `/assistant/context-snapshots` | `assistant.snapshotContext`，`{ source: { kind: 'task', taskId, nodeId? } \| { kind: 'selection', text, page: AssistantPageRef } }` → 201 `AttachmentDTO`。用户显式附加文字，write，不暴露给助手或命令面板。任务／步骤信息由后端读取；不存在 404 `TASK_NOT_FOUND` / `NODE_NOT_FOUND`，步骤必须属于任务。选中文字 trim 后 1–12000 字符，超长／空白／多余字段 400 `VALIDATION_FAILED`；仅文字，NUL 等仍由附件边界拒绝。结果是固定的文本附件，使用现有查看、移除、绑定与清理接口 |
 | GET | `/assistant/conversations/:id` | 不存在 404 `ASSISTANT_CONVERSATION_NOT_FOUND` |
 | DELETE | `/assistant/conversations/:id` | 204；先中止运行并删除底层会话，失败保留本地对话以便重试；成功后清理确认、待发消息、任务跟进记录、消息流 JSONL 与 `files/<id>/`。正在异步建会话/发送或另一删除中返回 409 `ASSISTANT_BUSY`，防止孤儿会话和删除期间回传 |
-| POST | `/assistant/conversations/:id/messages` | `{ text, context: AssistantPageRef }` → 对话；`AssistantPageRef = { page: AssistantPage, params: { taskId?, nodeId?, projectId?, workflowKey?, knowledgeConversationId?, deckId?, designId?, slideId?, batchId?, scheduleId? } }`（每个页面需要的参数见 `ASSISTANT_PAGE_PARAMS`），后端据此在本轮 `system` 中写明当前页面与选中对象；项目设计工作台上下文使用 `designId`；正在创建会话、发送请求、删除或等待模型回复时 409 `ASSISTANT_BUSY` |
+| POST | `/assistant/conversations/:id/messages` | `{ text, context: AssistantPageRef, delegationId? }` → 对话。补充说明只接受当前父会话的委派 ID，不匹配时返回 404 ASSISTANT_DELEGATION_MISSING。引用随模型上下文发送，用户正文保持原样；`AssistantPageRef = { page: AssistantPage, params: { taskId?, nodeId?, projectId?, workflowKey?, knowledgeConversationId?, deckId?, designId?, slideId?, batchId?, scheduleId? } }`（每个页面需要的参数见 `ASSISTANT_PAGE_PARAMS`），后端据此在本轮 `system` 中写明当前页面与选中对象；项目设计工作台上下文使用 `designId`；正在创建会话、发送请求、删除或等待模型回复时 409 `ASSISTANT_BUSY` |
 | POST | `/assistant/conversations/:id/abort` | 停止本轮回复 |
 | PUT | `/assistant/conversations/:id/preview` | `assistant.bindPreview`，界面专用、不对助手开放；`{ preview: { taskId, tabId } \| null }` → 204。只接受属于该任务的真实用户预览，不能绑定 AI 页签；`null` 解除关联，删除后的清理也幂等。仅保存在内存 |
 | PUT | `/assistant/conversations/:id/browser-control` | `assistant.controlBrowser`，界面专用。 `{ tabId, enabled }` → `{ enabled }`；启用仅接受当前对话关联的项目预览。网页动作通过助手现有确认接口批准一次。 |
@@ -881,10 +881,14 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | POST B/sources | 按所选请求查当前开发对话目录，返回路径、行及命中文本 | 读 |
 | POST B/access | 绑定指定消息会话和文档的 read、control，或按 grantId 执行 take、return、revoke。204 | 写 |
 | GET /assistant/task-transfers | 任务与来源定位、标题、状态、来源是否可用 | 读 |
-| GET /assistant/task-transfers/target | 对话、项目、流程和可选 ref，返回 ref、commit、revision、roles、bound、changes。未指定 ref 时，开发对话读取当前工作区 HEAD，分离时 ref 为完整提交。通用对话与已释放目录使用项目默认分支 | 读 |
-| POST /assistant/task-transfers | source 包含 id、seq、requestId、revision、可选 ref、skills、workspaceFiles，task 使用任务创建输入。201 返回任务详情，同源同请求键复用已有任务。沿用默认基准时仍省略 ref，手选时传所选引用。重新解析的 ref、commit 或角色等与预览版本不符时返回 409 ASSISTANT_TRANSFER_CHANGED，基准详情含当前 ref、commit | 写 |
+| GET /assistant/task-transfers/target | 项目、流程、可选对话 id 和可选 ref。首次新建可在创建对话前预览项目基准。返回 ref、commit、revision、roles、bound、changes。未指定 ref 时，开发对话读取当前工作区 HEAD，分离时 ref 为完整提交。通用对话与已释放目录使用项目默认分支 | 读 |
+| POST /assistant/task-transfers | source 包含 id、可选 seq、requestId、revision、可选 ref、skills、workspaceFiles，task 使用任务创建输入。201 返回任务详情，同源同请求键复用已有任务。沿用默认基准时仍省略 ref，手选时传所选引用。重新解析的 ref、commit 或角色等与预览版本不符时返回 409 ASSISTANT_TRANSFER_CHANGED，基准详情含当前 ref、commit | 写 |
+| GET /assistant/collaborations | `assistant.listCollaborations` 传对话 id 或 query。按会话列出工作，或跨对话查标题和任务编号。可同时传两者。返回 `{ items: CollaborationDTO[] }` | 读 |
+| GET /assistant/collaborations/source | `assistant.collaborationSource` 传 kind、id，返回 `{ source: { conversationId, seq, available } 或 null }`。无来源为 null，来源已删时 available 为 false。支持 task、knowledge_conversation、deck | 读 |
+| POST /assistant/collaborations/knowledge | `assistant.askFromConversation` 传 `{ source: { id, seq? }, question }`。question 复用知识提问输入，201 返回原问答详情 | 写 |
+| POST /assistant/collaborations/decks | `assistant.createDeckFromConversation` 传 `{ source: { id, seq? }, deck }`。deck 复用 PPT 创建输入，201 返回原 PPT 详情 | 写 |
 | GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色与当前结果 | 读 |
-| POST C/delegations | requestId、目标、预期、所选资料与附件、角色、是否隔离和允许写入。201 返回委派 | 高风险 |
+| POST C/delegations | 保留管理操作，不向模型公开。requestId、目标、预期、所选资料与附件、角色、是否隔离和允许写入。201 返回委派 | 高风险 |
 | POST C/delegations/stop | 指定 delegationId 停止一项，省略则停止本组。204 | 写 |
 | GET C/workspace-tools | 所在目录、共享者、MCP 状态及授权、语言服务 | 读 |
 | POST C/workspace-tools/mcp | name 与 connect、disconnect、reconnect、inspect、enable、disable 之一，成功返回更新后的列表。检查或启用时清单读取失败、完整工具名冲突返回 409 ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE，details 见 [08](08-enums-and-errors.md)，均保留原会话授权 | 高风险 |
@@ -893,3 +897,11 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | DELETE /skills/generate/:requestId | 中止当前生成。204 | 写 |
 | GET /skills/:id/versions/:version/export | 文件名与 ZIP 的 Base64 内容 | 读 |
 | GET /assistant/development/activity | 可按 projectId 查询实际目录、分支、变更数、终端数、终端归属和写入者 | 读 |
+
+`CollaborationDTO` 是按 kind 区分的联合，公共字段为 id、title、conversationId、seq、updatedAt、status、problem 和 inboxIds。没有可信序号时 seq 为 null。只返回对象当前进度和可用请求，详情继续按原业务接口读取。
+
+- `task` 含 key、projectId、当前节点 stage、当前计划的 done 和 total，以及待答问题 questions（id 与题干 title）。
+- `knowledge_conversation` 含 projectId 和最新 attemptId。 `deck` 含最新 attemptId 与页数 slides。
+- `delegation` 含 childId、removed 和 queuePosition。queuePosition 有值就显示真实排队位置。已清理子对话仍保留父方的委派记录。
+
+用户从讨论点击创建的三个操作只供客户端使用，沿用原业务校验与授权。提交前选取的 seq 须指向当前对话中的用户消息或助手回复。没有原消息时，成功创建的实体记录提供回跳位置。工具发起按原权限策略处理。

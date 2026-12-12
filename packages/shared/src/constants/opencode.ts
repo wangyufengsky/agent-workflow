@@ -7,6 +7,8 @@ export const MCP_TOOL_PREFIX = `${MCP_SERVER_NAME}_`;
 export const MCP_ASSISTANT_TOOL_PREFIX = `${MCP_ASSISTANT_SERVER_NAME}_`;
 /** Argument the bridge plugin injects into our MCP tool calls with the calling session id (12 §3, D33). */
 export const MCP_SESSION_ARG = '__aw_session';
+/** 仅在模型委派时注入，取真实 OpenCode 工具调用 ID。 */
+export const MCP_CALL_ARG = '__aw_call';
 
 /** How long `opencode serve` may take to print its address and answer `/config`. */
 export const OPENCODE_START_TIMEOUT_MS = 30_000;

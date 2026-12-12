@@ -13,6 +13,11 @@ export function createTransferRepo(db: DbExecutor) {
         .where(and(eq(links.conversationId, id), eq(links.requestId, requestId)))
         .get()?.taskId;
     },
+    title(taskId: string) {
+      const row = db.select({ title: tasks.title }).from(tasks).where(eq(tasks.id, taskId)).get();
+      if (!row) throw new Error('Missing transferred task');
+      return row.title;
+    },
     add(row: typeof links.$inferInsert) {
       db.insert(links).values(row).run();
     },

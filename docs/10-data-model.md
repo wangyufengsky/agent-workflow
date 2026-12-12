@@ -406,7 +406,7 @@ payload / response：
 | `error` | `ErrorInfo`（`{ code, message, details? }`；尝试结束后的会话错误不记录，如提交后我们发出的中止） |
 | `confirmation` | `{ confirmationId }`（仅助手对话：一次等待用户确认的调用，卡片内容来自 `assistant_confirmations`） |
 | `attachment` | `{ path, lost? }`（仅助手对话：助手写入对话文件目录 `files/<id>/` 的文件，`path` 相对该目录；从源文件写出的 Word / Excel 文件另有 `lost: [{ kind: OfficeLoss, count }]`，即新文件没有保留的内容，39 §7.2） |
-| `entity_ref` | `{ kind: EntityKind, id, title }`（仅助手对话：助手调用的操作执行成功后产出的对象，界面渲染为导航卡片，D66） |
+| `entity_ref` | `{ kind: EntityKind, id, title }`（助手对话内成功创建或更新的对象，界面渲染为导航卡片，D66。新记录外层可含可信的 `operationId` 和用户选取的 `sourceSeq`） |
 | `chart` | `{ chart: ChartSpec }`（仅助手对话：`show_chart` / `show_flowchart` 校验通过后的图，`shared/contracts/chart.ts`；只做向后兼容的修改，35 §4、D139） |
 
 读取：`GET /attempts/:id/transcript?afterSeq=` 每页 `TRANSCRIPT_PAGE_SIZE` 行；seq 从 1 起逐行连续编号（第 i 行即 seq i+1），所以一页就是按行切出的一段，只解析这一段（M6-02：5 MB、约六千行的文件，每页约 20 ms）；页内同一 `partId` 的行合并为一条（`offset` 为第一行的、`text` 为合并后的增量，seq 与时间取最后一行），放在它首次出现的位置，后一页接着合并。界面先显示第一页，其余页在后台接着读；读页期间经 SSE 到达的行另存一处：各页连续覆盖 1…n 行，所以只取 seq 大于最后一页的实时行，按 seq 去重排序后接着合并（`transcriptEntries`），读页与追加交错时不丢行也不重复。
@@ -1003,8 +1003,13 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 | 表 | 列、索引与生命周期 |
 | --- | --- |
-| assistant_delegations | id 为委派请求标识，parent_id 引用对话并级联，child_id 唯一。按 parent_id、created_at 检索。保存 goal、expected、directory、role、agent、mode，结束后记录 finished_at、outcome、result、problem。子对话删除后仍保留已交付结果 |
+| assistant_delegations | id 为委派请求标识，parent_id 引用对话并级联，child_id 唯一。按 parent_id、created_at 检索。保存 goal、expected、directory、role、agent、mode。可空的 source_seq 是模型发起委派时的父消息定位。结束后记录 finished_at、outcome、result、problem。子对话删除后仍保留已交付结果 |
 | assistant_mcp_grants | conversation_id、name 联合主键，tools 为用户启用的工具名清单。随对话删除，不保存连接凭据 |
-| assistant_task_transfers | task_id 主键，随任务删除。conversation_id、request_id 唯一，seq 定位原消息。来源删除后仍保留任务一侧的标识与已确认快照 |
+| assistant_task_transfers | task_id 主键，随任务删除。conversation_id、request_id 唯一，seq 定位原消息，无原消息时指向本次创建的实体记录。来源删除后仍保留任务一侧的标识与已确认快照 |
+| assistant_collaboration_sources | 主键为 (kind, id)，按 conversation_id 索引。仅保存来源 conversation_id、seq。保留已删对话的定位凭据，查询有效列表时连接实际对话和业务对象 |
+
+`0073_collaboration_sources` 新增轻量定位表和委派 source_seq，旧委派保留空定位。原 `assistant_search` 只保存可见文字，`assistant_sources` 还含从业务页交给助手的反向关系，都无法证明对象由哪条讨论创建。因此迁移将旧库 search_bytes 置零，首次查询才从 JSONL 按既有历史页增量提取正文和来源。删除对话前先完成该对话的增量索引。不会复制业务状态、提示、答案或演示文稿内容。
+
+老数据从任务交接、任务跟进和实体记录恢复。旧问答的追问也会产出实体卡，须同一轮有对应 `knowledge_ask` 完整成功回执。仅浏览、残缺回执或无可靠依据时不推断来源。新记录以服务端操作标识区分创建与追问。新建协作的确认卡可带当前用户提问的 sourceSeq，延迟确认后仍指向原提问。应用自动回送没有用户提问时取真实确认卡或实体记录。
 
 转入的任务用原 tasks.base_commit 保存已确认的 SHA，原角色、Skill 快照、附件关联和任务跟进机制继续有效。回退先退出应用，另存新数据、外部工作区与仓库，再用旧程序打开升级前同一时间点的完整文件和数据库备份。不要在新库上直接删表。

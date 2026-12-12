@@ -5,6 +5,7 @@ import {
   AppError,
   abortAssistantOp,
   cancelAssistantCallOp,
+  collaborationSourceOp,
   confirmAssistantCallOp,
   createConversationOp,
   createSkillOp,
@@ -13,10 +14,13 @@ import {
   DevelopmentWorkspaceKind,
   deleteConversationOp,
   deliverTaskOp,
+  EntityKind,
   ErrorCode,
   FRONTEND_WORKFLOW_KEY,
   finishFrontendTaskOp,
   getTaskOp,
+  InboxKind,
+  listCollaborationsOp,
   listConfirmationsOp,
   listTasksOp,
   listTaskTransfersOp,
@@ -143,7 +147,17 @@ it.each([false, true])(
     const task = await assistantTask(alwaysAllow);
     unsubscribe();
     expect(observed).toEqual([{ conversation_id: conversationId }]);
+    expect((await t.call(listCollaborationsOp, { id: other })).body.items).toEqual([]);
+    const summary = async () => (await t.call(listCollaborationsOp, { id: conversationId })).body.items;
+    expect(await summary()).toMatchObject([
+      { kind: EntityKind.Task, id: task.id, status: TaskStatus.Draft, seq: expect.any(Number) },
+    ]);
     await runToReview(task);
+    const [review] = await summary();
+    if (review?.kind !== EntityKind.Task) throw new Error('Missing task');
+    expect(review.status).toBe(TaskStatus.Review);
+    expect(review.total).toBeGreaterThan(0);
+    expect(review.done).toBe(review.total);
     expect(notifications()).toHaveLength(1);
     expect(notifications()[0]?.text).toContain('"status": "review"');
     expect(notifications()[0]?.text).toContain('修好了问候语');
@@ -151,6 +165,7 @@ it.each([false, true])(
     expect(notifications()[0]?.text).toContain(`/tasks/${task.id}`);
     const delivered = await t.call(deliverTaskOp, { id: task.id, strategy: DeliveryStrategy.Squash });
     expect(delivered.status).toBe(200);
+    expect(await summary()).toMatchObject([{ id: task.id, status: TaskStatus.Completed }]);
     await t.fake.settled();
     expect(notifications()).toHaveLength(2);
     expect(notifications()[1]?.text).toContain('"status": "completed"');
@@ -544,4 +559,64 @@ it('独立工作区默认跟随 HEAD，分离时显示提交，切分支或分�
   expect(older).toMatchObject({ ref: 'main', commit: initial.commit });
   expect((await create(older.revision, 'main')).body.git.baseCommit).toBe(initial.commit);
   expect((await t.call(listTasksOp, {})).body.items).toHaveLength(2);
+});
+
+it('空白会话先预览项目基准，首次发起只有一张实体卡，旧交接无跟进记录仍能找到来源', async () => {
+  const { projectId, workflowId } = input;
+  const { body: preview } = await t.call(transferTargetOp, { projectId, workflowId });
+  const id = (await t.call(createConversationOp, {})).body.id;
+  const payload = {
+    source: { id, requestId: 'blank', revision: preview.revision, skills: [], workspaceFiles: [] },
+    task: input,
+  };
+  const { body: task, status } = await t.call(transferTaskOp, payload);
+  expect(status).toBe(201);
+  expect((await t.call(transferTaskOp, payload)).body.id).toBe(task.id);
+  expect(t.app.services.assistant.history(id).entries).toMatchObject([
+    { kind: TranscriptEntryKind.EntityRef, seq: 1, data: { id: task.id } },
+  ]);
+  expect((await t.call(listCollaborationsOp, { id })).body.items).toMatchObject([
+    { id: task.id, seq: 1, title: task.title, done: 0, total: 0 },
+  ]);
+  withDatabase((db) => {
+    db.prepare('delete from assistant_task_followups where task_id=?').run(task.id);
+    db.prepare('delete from assistant_collaboration_sources where id=?').run(task.id);
+  });
+  expect((await t.call(listCollaborationsOp, { id })).body.items).toMatchObject([{ id: task.id, seq: 1 }]);
+  expect((await t.call(collaborationSourceOp, { kind: EntityKind.Task, id: task.id })).body.source).toMatchObject({
+    conversationId: id,
+    available: true,
+    seq: 1,
+  });
+});
+
+it('同一任务有两个问题仍只计一项，处理单个问题后不再显示它', async () => {
+  const task = await assistantTask(true);
+  const inbox = t.app.services.inbox;
+  const create = (question: string) =>
+    inbox.create({
+      kind: InboxKind.Question,
+      taskId: task.id,
+      nodeId: null,
+      attemptId: null,
+      title: '需要你确认',
+      payload: { question, blocking: true },
+    });
+  const first = create('目标分支？');
+  const second = create('是否运行测试？');
+  const items = async () => (await t.call(listCollaborationsOp, { id: conversationId })).body.items;
+  const before = await items();
+  expect(before).toHaveLength(1);
+  expect(before[0]).toMatchObject({
+    id: task.id,
+    inboxIds: expect.arrayContaining([first.id, second.id]),
+    questions: expect.arrayContaining([
+      { id: first.id, title: '目标分支？' },
+      { id: second.id, title: '是否运行测试？' },
+    ]),
+  });
+  inbox.resolve(first, { answer: 'main' });
+  expect(await items()).toMatchObject([
+    { id: task.id, inboxIds: [second.id], questions: [{ id: second.id, title: '是否运行测试？' }] },
+  ]);
 });

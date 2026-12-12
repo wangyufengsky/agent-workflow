@@ -5,7 +5,7 @@ import { skillRefSchema } from './skills.ts';
 import { createTaskRequestSchema } from './tasks.ts';
 
 export const transferTargetInputSchema = z.object({
-  id: z.string(),
+  id: z.string().optional(),
   projectId: z.string(),
   workflowId: z.string(),
   ref: z.string().trim().min(1).optional(),
@@ -21,7 +21,7 @@ export const transferTargetSchema = z.object({
 });
 export const transferSourceSchema = z.object({
   id: z.string(),
-  seq: z.int().positive(),
+  seq: z.int().positive().optional(),
   requestId: z.string().min(1).max(128),
   ref: z.string().trim().min(1).optional(),
   revision: z.string(),

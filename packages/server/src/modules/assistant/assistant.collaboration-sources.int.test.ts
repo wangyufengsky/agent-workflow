@@ -1,0 +1,197 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  ASSISTANT_CONVERSATIONS_DIR,
+  ASSISTANT_DIR,
+  AssistantPage,
+  askFromConversationOp,
+  askKnowledgeOp,
+  collaborationSourceOp,
+  confirmAssistantCallOp,
+  createConversationOp,
+  createDeckFromConversationOp,
+  deleteConversationOp,
+  deleteDeckOp,
+  EntityKind,
+  getDeckOp,
+  listCollaborationsOp,
+  listConfirmationsOp,
+  MCP_ASSISTANT_TOOL_PREFIX,
+  ServerEventType,
+  sendAssistantMessageOp,
+  stopDeckOp,
+  TranscriptEntryKind,
+} from '@aw/shared';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
+import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
+
+let t: TestApp;
+let id: string;
+let projectId: string;
+beforeEach(async () => {
+  t = await createTestApp();
+  projectId = (await addProject(t)).project.id;
+  id = (await t.call(createConversationOp, {})).body.id;
+});
+afterEach(async () => t.close());
+const list = async () => (await t.call(listCollaborationsOp, { id })).body.items;
+
+it('首次在会话点创建，使用真实实体记录定位，归属跨页恢复，删除来源不删除工作', async () => {
+  expect(await list()).toEqual([]);
+  t.fake.enqueue(script().hang(), { agent: 'aw-slides' });
+  t.fake.enqueue(script().hang(), { agent: 'aw-researcher' });
+  const deck = await t.call(createDeckFromConversationOp, {
+    source: { id },
+    deck: { brief: '协作核对', materials: [{ kind: 'text', content: '资料' }] },
+  });
+  expect(deck.status).toBe(201);
+  const knowledge = await t.call(askFromConversationOp, {
+    source: { id },
+    question: { projectId, question: '协作中如何核对？' },
+  });
+  expect(knowledge.status).toBe(201);
+  const refs = t.app.services.assistant.history(id).entries.filter((e) => e.kind === TranscriptEntryKind.EntityRef);
+  expect(refs).toHaveLength(2);
+  const items = await list();
+  expect(items).toHaveLength(2);
+  for (const item of items) {
+    expect(item.conversationId).toBe(id);
+    expect(refs).toContainEqual(
+      expect.objectContaining({ seq: item.seq, data: expect.objectContaining({ id: item.id, kind: item.kind }) }),
+    );
+  }
+  expect((await t.call(listCollaborationsOp, { query: '协作' })).body.items).toHaveLength(2);
+  expect((await t.call(deleteConversationOp, { id })).status).toBe(204);
+  for (const { kind, id: entityId, seq } of items) {
+    if (kind === 'delegation') throw new Error('No delegation expected');
+    expect((await t.call(collaborationSourceOp, { kind, id: entityId })).body.source).toEqual({
+      conversationId: id,
+      seq,
+      available: false,
+    });
+  }
+});
+
+const deckForm = { brief: '版本说明', materials: [{ kind: 'text' as const, content: '说明' }] };
+it('未查过协作就删除来源仍保存业务归属；失败创建不留卡', async () => {
+  const rejected = await t.call(createDeckFromConversationOp, { source: { id, seq: 42 }, deck: deckForm });
+  expect(rejected.status).toBe(409);
+  expect(t.app.services.assistant.history(id).entries).toEqual([]);
+  t.fake.enqueue(script().hang(), { agent: 'aw-slides' });
+  const deck = await t.call(createDeckFromConversationOp, { source: { id }, deck: deckForm });
+  expect((await t.call(deleteConversationOp, { id })).status).toBe(204);
+  expect((await t.call(collaborationSourceOp, { kind: EntityKind.Deck, id: deck.body.id })).body.source).toMatchObject({
+    conversationId: id,
+    available: false,
+    seq: 1,
+  });
+  expect((await t.call(getDeckOp, { id: deck.body.id })).status).toBe(200);
+});
+
+it('旧版 JSONL 只认实体卡和完整成功回执，跨历史页及重启可定位，浏览、追问和残缺回执均不认领', async () => {
+  t.fake.enqueue(script().hang(), { agent: 'aw-researcher' });
+  const question = (await t.call(askKnowledgeOp, { projectId, question: '旧讨论问题' })).body;
+  const other = (await t.call(createConversationOp, {})).body.id;
+  const old = join(t.dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR);
+  const { dataDir } = t;
+  await t.close();
+  const entity = {
+    kind: TranscriptEntryKind.EntityRef,
+    data: { id: question.id, kind: EntityKind.KnowledgeConversation, title: question.title },
+  };
+  const result = (name: string, output: string) => ({
+    kind: TranscriptEntryKind.ToolResult,
+    data: { callId: 'history_1', tool: MCP_ASSISTANT_TOOL_PREFIX + name, status: 'completed', output },
+  });
+  const receipt = JSON.stringify({
+    status: 'researching',
+    knowledge_conversation_id: question.id,
+    instruction: '详情',
+  });
+  const writeHistory = (chat: string, rows: object[]) =>
+    writeFile(
+      join(old, chat + '.jsonl'),
+      rows.map((entry, i) => JSON.stringify({ ...entry, seq: i + 1, ts: Date.now() }) + '\n').join(''),
+    );
+  await mkdir(old, { recursive: true });
+  await writeHistory(other, [
+    entity,
+    result('knowledge_ask', receipt.slice(0, -1)),
+    result('knowledge_followUp', receipt),
+    result('knowledge_get', JSON.stringify(question)),
+  ]);
+  await writeHistory(id, [
+    entity,
+    result('knowledge_ask', JSON.stringify({ knowledge_conversation_id: question.id, status: 'researching' })),
+    ...Array.from({ length: 12 }, (_, n) => ({ kind: TranscriptEntryKind.UserMessage, data: { text: '下一轮' + n } })),
+  ]);
+  t = await createTestApp({ dataDir });
+  expect((await t.call(listCollaborationsOp, { id: other })).body.items).toEqual([]);
+  expect(t.app.services.assistant.history(id).entries.some((e) => e.kind === TranscriptEntryKind.EntityRef)).toBe(
+    false,
+  );
+  expect(await list()).toMatchObject([{ id: question.id, conversationId: id, seq: 1 }]);
+  await t.close();
+  t = await createTestApp({ dataDir });
+  expect((await t.call(listCollaborationsOp, { query: '旧讨论' })).body.items).toMatchObject([
+    { id: question.id, conversationId: id, seq: 1 },
+  ]);
+});
+
+it('指定消息定位优于创建位置，独立删除 PPT 移除有效协作，历史记录仍可读', async () => {
+  await t.call(sendAssistantMessageOp, { id, text: '请准备汇报', context: { page: AssistantPage.Home, params: {} } });
+  await t.fake.settled();
+  const original = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage);
+  if (!original) throw new Error('Missing message');
+  t.fake.enqueue(script().hang(), { agent: 'aw-slides' });
+  const { body: deck } = await t.call(createDeckFromConversationOp, {
+    source: { id, seq: original.seq },
+    deck: deckForm,
+  });
+  expect(await list()).toMatchObject([{ id: deck.id, seq: original.seq, kind: EntityKind.Deck }]);
+  await t.call(stopDeckOp, { id: deck.id });
+  expect((await t.call(deleteDeckOp, { id: deck.id })).status).toBe(204);
+  expect(await list()).toEqual([]);
+  expect(t.app.services.assistant.history(id).entries).toContainEqual(
+    expect.objectContaining({ kind: TranscriptEntryKind.EntityRef, data: expect.objectContaining({ id: deck.id }) }),
+  );
+});
+
+it('主助手同一轮发起问答、PPT 和任务，另发消息再确认仍定位原问题', async () => {
+  const submit = async (text: string) => {
+    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+    const answer = await t.call(sendAssistantMessageOp, {
+      id,
+      text,
+      context: { page: AssistantPage.Home, params: {} },
+    });
+    expect(answer.status).toBe(200);
+    await idle;
+  };
+  t.fake.enqueue(script().hang(), { agent: 'aw-researcher' });
+  t.fake.enqueue(script().hang(), { agent: 'aw-slides' });
+  t.fake.enqueue(
+    script()
+      .callAppTool('knowledge_ask', { projectId, question: '说明新版差异' })
+      .callAppTool('decks_create', deckForm)
+      .callAppTool('tasks_create', {
+        projectId,
+        workflowId: await workflowId(t, 'bugfix'),
+        requirement: '核验差异',
+        start: false,
+      })
+      .text('请核对申请'),
+  );
+  await submit('列出差异，整理汇报并创建核验任务');
+  const original = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage);
+  const pending = (await t.call(listConfirmationsOp, { id })).body.items;
+  expect(pending).toHaveLength(2);
+  for (let i = 0; i < 10; i++) await submit('另外核对一个日期' + i);
+  for (const c of pending) expect((await t.call(confirmAssistantCallOp, { id: c.id })).body.result?.ok).toBe(true);
+  const items = await list();
+  expect(items.map((i) => i.kind).sort()).toEqual([EntityKind.Deck, EntityKind.KnowledgeConversation, EntityKind.Task]);
+  expect(items.map((i) => i.seq)).toEqual([original?.seq, original?.seq, original?.seq]);
+});

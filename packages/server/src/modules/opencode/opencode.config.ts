@@ -195,6 +195,7 @@ const skillPermission = (skills: SkillName[]) =>
     : { '*': 'deny' as const, ...Object.fromEntries(skills.map((skill) => [skill, 'allow' as const])) };
 
 export const developmentReadMcp = [
+  AssistantToolName.DelegateWork,
   AssistantToolName.ReadBrowser,
   AssistantToolName.AnalyzeImage,
   AssistantToolName.ReadAttachment,

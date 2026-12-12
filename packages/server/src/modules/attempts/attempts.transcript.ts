@@ -44,6 +44,9 @@ export function createTranscriptStore<S extends { id: string }>({
   }
 
   return {
+    nextSeq(subject: S) {
+      return (lastSeq.get(subject.id) ?? lines(fileOf(subject)).length) + 1;
+    },
     append(subject: S, entries: readonly NewTranscriptEntry[]): void {
       if (entries.length === 0) return;
       const file = fileOf(subject);

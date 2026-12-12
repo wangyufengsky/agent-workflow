@@ -47,6 +47,7 @@ export const externalMcpStatusSchema = z.enum(ExternalMcpStatus);
 /** Assistant-only MCP tools (15 §3); the other assistant tools come from the operation registry. */
 export const AssistantToolName = {
   GetCurrentTime: 'get_current_time',
+  DelegateWork: 'delegate_work',
   GetAppStatus: 'get_app_status',
   OpenPage: 'open_page',
   OpenForm: 'open_form',

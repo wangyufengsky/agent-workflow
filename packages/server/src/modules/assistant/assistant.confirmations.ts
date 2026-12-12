@@ -6,9 +6,12 @@ import {
   AssistantConfirmationEvent,
   type AssistantConfirmationResult,
   AssistantConfirmationStatus,
+  AssistantToolName,
   assistantConfirmationMachine,
   assistantToolName,
   createTaskOp,
+  delegateConversationOp,
+  EntityKind,
   ErrorCode,
   type NeedsConfirmationOutput,
   OperationRisk,
@@ -27,7 +30,13 @@ import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { TaskRelay } from './assistant.tasks.ts';
 
+const collaborationKinds = new Set<EntityKind>([EntityKind.Task, EntityKind.KnowledgeConversation, EntityKind.Deck]);
+const isCreation = (impl: OperationImpl) =>
+  impl.contract.produces !== undefined && collaborationKinds.has(impl.contract.produces.kind);
+const toolOf = (operationId: string) =>
+  operationId === delegateConversationOp.id ? AssistantToolName.DelegateWork : assistantToolName(operationId);
 export type ConfirmationsDeps = {
+  delegationProgress: (id: string, requestId: string) => unknown;
   db: Db;
   unit: UnitOfWork;
   events: EventBus;
@@ -105,26 +114,43 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       operationId: string,
       input: Record<string, unknown>,
       deferred?: (conversationId: string, output: unknown) => unknown,
+      requestId?: string,
     ) {
       const impl = implOf(operationId);
       const { risk, requiresGrant } = assistantOperationPolicy(impl.contract, input);
-      if (!requiresGrant && (await conversations.approveOperation(conversationId, operationId, risk, input))) {
+      // 已分配的子会话直接返回当前状态；切换审批档位不会让同一调用再次申请或重跑。
+      if (requestId) {
+        const current = deps.delegationProgress(conversationId, requestId);
+        if (current) return current;
+      }
+      const sourceSeq = isCreation(impl) ? conversations.requestSource(conversationId) : undefined;
+      const approved =
+        !requiresGrant &&
+        !(requestId && repo.findConfirmation(requestId)) &&
+        (await conversations.approveOperation(conversationId, operationId, risk, input));
+      const previous = requestId === undefined ? undefined : repo.findConfirmation(requestId);
+      if (previous && previous.status !== AssistantConfirmationStatus.Pending)
+        return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
+      if (!previous && approved) {
         const output = await deps.run(conversationId, impl, input);
-        conversations.recordProduced(conversationId, impl.contract, output);
+        conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
+        if (requestId) return deps.delegationProgress(conversationId, requestId) ?? output;
         return deferred ? deferred(conversationId, output) : output;
       }
-      const id = randomUUID();
-      repo.insertConfirmation({
-        id,
-        conversationId,
-        operationId,
-        input,
-        status: AssistantConfirmationStatus.Pending,
-        createdAt: clock.now(),
-      });
-      conversations.recordConfirmation(conversationId, id);
-      log.info({ confirmationId: id, operationId, conversationId }, 'assistant confirmation requested');
-      publish(id);
+      const id = requestId ?? randomUUID();
+      if (!previous) {
+        repo.insertConfirmation({
+          id,
+          conversationId,
+          operationId,
+          input,
+          status: AssistantConfirmationStatus.Pending,
+          createdAt: clock.now(),
+        });
+        conversations.recordConfirmation(conversationId, id, sourceSeq);
+        log.info({ confirmationId: id, operationId, conversationId }, 'assistant confirmation requested');
+        publish(id);
+      }
       return {
         status: 'needs_confirmation',
         confirmation_id: id,
@@ -157,19 +183,27 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         conversations.queueMessage(
           c.conversationId,
           renderTemplate(prompts[PromptName.AssistantConfirmed], {
-            tool: assistantToolName(c.operationId),
+            tool: toolOf(c.operationId),
             confirmationId: id,
             result: JSON.stringify(
-              !result.ok && c.operationId === createTaskOp.id && c.input.functionalTest !== undefined
-                ? { ...result, retryInput: c.input }
-                : result,
+              result.ok && c.operationId === delegateConversationOp.id
+                ? { ok: true, output: deps.delegationProgress(c.conversationId, c.id) ?? result.output }
+                : !result.ok && c.operationId === createTaskOp.id && c.input.functionalTest !== undefined
+                  ? { ...result, retryInput: c.input }
+                  : result,
               null,
               2,
             ),
           }),
         );
       });
-      if (result.ok) conversations.recordProduced(c.conversationId, impl.contract, result.output);
+      if (result.ok && impl.contract.produces)
+        conversations.recordProduced(
+          c.conversationId,
+          impl.contract,
+          result.output,
+          isCreation(impl) ? conversations.requestSource(c.conversationId, c.id) : undefined,
+        );
       const dto = publish(id);
       await conversations.flush(c.conversationId);
       return dto;
@@ -182,7 +216,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         conversations.queueMessage(
           c.conversationId,
           renderTemplate(prompts[PromptName.AssistantCancelled], {
-            tool: assistantToolName(c.operationId),
+            tool: toolOf(c.operationId),
             confirmationId: id,
           }),
         );

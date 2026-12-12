@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { assistantTurnStatusSchema, externalMcpStatusSchema } from '../../enums/assistant.ts';
+import { deckStatusSchema } from '../../enums/deck.ts';
 import { DevelopmentRole } from '../../enums/development.ts';
+import { EntityKind } from '../../enums/entity.ts';
+import { knowledgeTurnStatusSchema } from '../../enums/knowledge.ts';
+import { taskStatusSchema } from '../../enums/task.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 
 const key = z.string().trim().min(1);
@@ -81,3 +85,53 @@ export const workspaceDiagnosticsSchema = z.object({
   ),
 });
 export type WorkspaceDiagnosticsDTO = z.infer<typeof workspaceDiagnosticsSchema>;
+
+const sourceKind = z.enum([EntityKind.Task, EntityKind.KnowledgeConversation, EntityKind.Deck]);
+export const collaborationSourceInput = z.object({ kind: sourceKind, id: key });
+export const collaborationSourceSchema = z.object({
+  conversationId: key,
+  seq: z.int().positive().nullable(),
+  available: z.boolean(),
+});
+export const conversationOriginSchema = z.object({ id: key, seq: z.int().positive().optional() });
+const summary = collaborationSourceSchema.omit({ available: true }).extend({
+  id: key,
+  title: z.string(),
+  updatedAt: z.number(),
+  problem: z.string().nullable(),
+  inboxIds: z.array(key),
+});
+export const collaborationSchema = z.discriminatedUnion('kind', [
+  summary.extend({
+    kind: z.literal(EntityKind.Task),
+    status: taskStatusSchema,
+    key,
+    done: z.int(),
+    total: z.int(),
+    questions: z.array(z.object({ id: key, title: key })),
+    projectId: key,
+    stage: z.string().nullable(),
+  }),
+  summary.extend({
+    kind: z.literal(EntityKind.KnowledgeConversation),
+    status: knowledgeTurnStatusSchema,
+    attemptId: key,
+    projectId: key,
+  }),
+  summary.extend({ kind: z.literal(EntityKind.Deck), status: deckStatusSchema, attemptId: key, slides: z.int() }),
+  summary.extend({
+    kind: z.literal('delegation'),
+    status: assistantTurnStatusSchema,
+    queuePosition: z.int().positive().nullable(),
+    childId: key,
+    removed: z.boolean(),
+  }),
+]);
+export type CollaborationDTO = z.infer<typeof collaborationSchema>;
+export const delegateWorkInputSchema = z.strictObject({
+  goal: key,
+  expected: key,
+  role: z.enum(DevelopmentRole).optional(),
+  material: z.string().optional(),
+  attachmentIds: attachmentIdsSchema.optional(),
+});

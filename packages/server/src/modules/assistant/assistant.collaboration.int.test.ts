@@ -3,13 +3,22 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   AssistantPage,
+  AssistantToolName,
+  abortAssistantOp,
+  cancelAssistantCallOp,
+  confirmAssistantCallOp,
+  createConversationOp,
   delegateConversationOp,
   deleteConversationOp,
   ErrorCode,
   getConversationOp,
   DevelopmentWorkspaceKind as Kind,
+  listCollaborationsOp,
+  listConfirmationsOp,
   listConversationsOp,
   listDelegationsOp,
+  MCP_CALL_ARG,
+  MCP_SESSION_ARG,
   openDevelopmentConversationOp,
   PermissionMode,
   DevelopmentRole as Role,
@@ -27,6 +36,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 let app: TestApp;
@@ -262,4 +272,236 @@ it('同一角色的多个会话中有写入委派未结束时保留父角色，�
   expect((await change()).status).toBe(200);
   expect(app.app.services.assistant.get(id).agent?.role).toBe(Role.Readonly);
   expect(app.app.services.assistant.get(other.id).agent?.role).toBe(Role.Readonly);
+});
+
+it('模型由真实会话上下文发起两项只读委派，无须手填父会话和权限', async () => {
+  app.fake.enqueue(
+    script()
+      .callAppTool('delegate_work', { goal: '读入口', expected: '模块入口' })
+      .callAppTool('delegate_work', { goal: '读测试', expected: '缺失用例' })
+      .text('已交给两位同事'),
+  );
+  app.fake.enqueue(script().text('入口是 index.ts'));
+  app.fake.enqueue(script().text('缺少异常路径'));
+  await ask();
+  await app.fake.settled();
+  expect(app.fake.toolCalls).toMatchObject([{ isError: false }, { isError: false }]);
+  const children = await list();
+  expect(children).toHaveLength(2);
+  await Promise.all(children.map((c) => wait(c.childId)));
+  expect((await list()).map((job) => job.outcome)).toEqual([Status.Completed, Status.Completed]);
+});
+
+async function startParent() {
+  app.fake.enqueue(script().hang());
+  expect(
+    (
+      await app.call(sendAssistantMessageOp, {
+        id,
+        text: '分别核对并提交结论',
+        context: { page: AssistantPage.Home, params: {} },
+      })
+    ).status,
+  ).toBe(200);
+  const sessionId = app.fake.prompts.at(-1)?.sessionId;
+  if (!sessionId) throw new Error('No active session');
+  return sessionId;
+}
+it('模型不得伪造父 ID/授权，只有开发会话和可信调用 ID 可委派，重放复用排队及完成的委派', async () => {
+  const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
+  try {
+    const { tools } = await mcp.listTools();
+    const exposed = tools.find((t) => t.name === AssistantToolName.DelegateWork);
+    if (!exposed) throw new Error('Missing delegation tool');
+    expect(Object.keys(exposed.inputSchema.properties ?? {}).sort()).toEqual([
+      'attachmentIds',
+      'expected',
+      'goal',
+      'material',
+      'role',
+    ]);
+    expect(tools.some((t) => t.name === 'assistant_delegateConversation')).toBe(false);
+    const sessionId = await startParent();
+    const args = { goal: '核对入口', expected: '列出入口', [MCP_SESSION_ARG]: sessionId };
+    const call = (extra: Record<string, unknown>) =>
+      callTool(mcp, AssistantToolName.DelegateWork, { ...args, ...extra });
+    const trusted = { [MCP_CALL_ARG]: 'read_1' };
+    for (const extra of [
+      {},
+      { ...trusted, id: 'other' },
+      { ...trusted, allowWrite: true },
+      { ...trusted, parentId: id },
+      { ...trusted, sourceSeq: 9 },
+      { ...trusted, attachmentIds: ['other'] },
+    ]) {
+      expect((await call(extra)).isError).toBe(true);
+    }
+    expect(await list()).toHaveLength(0);
+    const result = await call(trusted);
+    expect(result.body).toMatchObject({ queuePosition: 1, status: Status.Running });
+    expect(await call(trusted)).toEqual(result);
+    expect(await list()).toHaveLength(1);
+    const items = (await app.call(listCollaborationsOp, { id })).body.items;
+    expect(items).toMatchObject([{ kind: 'delegation', id: result.body.id, queuePosition: 1, seq: 1 }]);
+    await app.call(abortAssistantOp, { id });
+    await wait(String(result.body.childId));
+    await startParent();
+    expect((await call(trusted)).body).toMatchObject({
+      id: result.body.id,
+      status: Status.Completed,
+      queuePosition: null,
+    });
+    expect(await list()).toHaveLength(1);
+    await app.call(abortAssistantOp, { id });
+    id = (await app.call(createConversationOp, {})).body.id;
+    expect((await call({ ...trusted, [MCP_SESSION_ARG]: await startParent() })).isError).toBe(true);
+    expect(await list()).toHaveLength(0);
+  } finally {
+    await mcp.close();
+  }
+});
+
+it('Build 先确认再隔离，已拒绝、待确认或已批准的同一调用不再申请，回执只给真实工具名', async () => {
+  const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
+  try {
+    const sessionId = await startParent();
+    const call = (key: string) =>
+      callTool(mcp, AssistantToolName.DelegateWork, {
+        goal: '修改说明',
+        expected: '列出改动',
+        role: Role.Build,
+        [MCP_SESSION_ARG]: sessionId,
+        [MCP_CALL_ARG]: key,
+      });
+    const pending = await call('reject');
+    expect(pending.body.status).toBe('needs_confirmation');
+    expect(await call('reject')).toEqual(pending);
+    expect(await list()).toHaveLength(0);
+    await app.call(cancelAssistantCallOp, { id: String(pending.body.confirmation_id) });
+    expect((await call('reject')).body.status).toBe('cancelled');
+    expect(await list()).toHaveLength(0);
+    const accepted = await call('accept');
+    expect(accepted.body.status).toBe('needs_confirmation');
+    expect((await app.call(confirmAssistantCallOp, { id: String(accepted.body.confirmation_id) })).status).toBe(200);
+    const [job] = await list();
+    if (!job) throw new Error('Missing job');
+    expect(job.role).toBe(Role.Build);
+    expect(job.directory).not.toBe(app.app.services.assistant.workspaceOf(id).directory);
+    expect((await call('accept')).body).toMatchObject({ id: job.id, childId: job.childId, queuePosition: 1 });
+    expect((await app.call(listConfirmationsOp, { id })).body.items).toHaveLength(2);
+    await app.call(abortAssistantOp, { id });
+    await wait(job.childId);
+    await wait(id);
+    const prompt = app.fake.prompts
+      .filter((p) => p.sessionId === sessionId)
+      .map((p) => p.text)
+      .join('\n');
+    expect(prompt.split('delegate_work')).toHaveLength(3);
+    expect(prompt).not.toContain('assistant_delegateConversation');
+    expect(await list()).toHaveLength(1);
+  } finally {
+    await mcp.close();
+  }
+});
+
+it('写委派晚于另一轮消息获得批准，回链仍是调用时的消息', async () => {
+  app.fake.enqueue(
+    script()
+      .callAppTool(AssistantToolName.DelegateWork, { goal: '改文件', expected: '给出摘要', role: Role.Build })
+      .text('请批准'),
+  );
+  await ask();
+  const [card] = (await app.call(listConfirmationsOp, { id })).body.items;
+  if (!card) throw new Error('Missing confirmation');
+  const source = app.app.services.assistant.history(id).entries[0];
+  await ask();
+  expect((await app.call(confirmAssistantCallOp, { id: card.id })).status).toBe(200);
+  await app.fake.settled();
+  expect((await app.call(listCollaborationsOp, { id })).body.items).toMatchObject([
+    { kind: 'delegation', seq: source?.seq },
+  ]);
+});
+
+it('其他对话的真实附件不进入写委派确认卡，避免在当前对话展示其资料', async () => {
+  const workspace = app.app.services.assistant.workspaceOf(id);
+  const path = 'private-note.txt';
+  await writeFile(join(workspace.directory, path), 'foreign material');
+  const file = (await app.call(readWorkspaceFileOp, { id, workspaceId: workspace.id, path })).body;
+  if (file.kind !== 'text') throw new Error('Expected text');
+  await app.call(sendAssistantMessageOp, {
+    id,
+    text: '这里的文件只在当前对话',
+    context: { page: AssistantPage.Home, params: {} },
+    workspaceFiles: [{ workspaceId: workspace.id, path, version: file.version }],
+  });
+  await wait(id);
+  const [fileInOtherChat] = app.app.services.assistant.listAttachments(id);
+  if (!fileInOtherChat) throw new Error('Missing attachment');
+  id = (
+    await app.call(openDevelopmentConversationOp, {
+      projectId: workspace.projectId,
+      kind: Kind.Direct,
+      agentId: Role.Build,
+    })
+  ).body.id;
+  app.fake.enqueue(
+    script()
+      .callAppTool(AssistantToolName.DelegateWork, {
+        goal: '改说明',
+        expected: '摘要',
+        role: Role.Build,
+        attachmentIds: [fileInOtherChat.id],
+      })
+      .text('完成'),
+  );
+  await ask();
+  expect((await app.call(listConfirmationsOp, { id })).body.items).toHaveLength(0);
+  expect(app.fake.toolCalls.at(-1)).toMatchObject({ isError: true, result: { code: ErrorCode.AttachmentNotFound } });
+  expect(await list()).toHaveLength(0);
+});
+
+it('补充说明仅送给委派所属的主助手，不把内部编号写进用户正文或重跑子工作', async () => {
+  const job = (await app.call(delegateConversationOp, input('分析性能'))).body;
+  await wait(job.childId);
+  const text = '请补充说明采样范围';
+  const message = { id, text, delegationId: job.id, context: { page: AssistantPage.Home, params: {} } };
+  expect((await app.call(sendAssistantMessageOp, { ...message, id: job.childId })).status).toBe(404);
+  expect((await app.call(sendAssistantMessageOp, message)).status).toBe(200);
+  await wait(id);
+  expect(app.fake.prompts.at(-1)?.text).toContain(job.id);
+  const user = app.app.services.assistant.history(id).entries.find((e) => e.kind === 'user_message');
+  expect(user).toMatchObject({ data: { text } });
+  expect(await list()).toHaveLength(1);
+});
+
+it('只读父会话即使完全访问也不能申请 Build 委派，已明确放行的 Build 不重复确认', async () => {
+  const { projectId } = app.app.services.assistant.workspaceOf(id);
+  for (const role of [Role.Readonly, Role.Plan, Role.Build]) {
+    id = (
+      await app.call(openDevelopmentConversationOp, {
+        projectId,
+        kind: Kind.Direct,
+        agentId: role,
+        permissionMode: PermissionMode.Full,
+      })
+    ).body.id;
+    app.fake.enqueue(
+      script()
+        .callAppTool(AssistantToolName.DelegateWork, { goal: '改文件', expected: '汇报', role: Role.Build })
+        .text('结束'),
+    );
+    await ask();
+    await app.fake.settled();
+    expect((await app.call(listConfirmationsOp, { id })).body.items).toEqual([]);
+    if (role === Role.Build) {
+      await Promise.all((await list()).map((j) => wait(j.childId)));
+      expect(await list()).toMatchObject([{ role: Role.Build, outcome: Status.Completed }]);
+    } else {
+      expect(app.fake.toolCalls.at(-1)).toMatchObject({
+        isError: true,
+        result: { code: ErrorCode.AssistantDelegationScope },
+      });
+      expect(await list()).toHaveLength(0);
+    }
+  }
 });
