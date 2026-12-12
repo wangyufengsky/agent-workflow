@@ -197,3 +197,5 @@ AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-branches.live
 两组均通过。迁移序号均为 `0072_agent_collaboration`，原模式行留存，旧版可以读回，其他设置、请求头、项目、来源序号、已删除来源的不可用状态、草稿任务、委派结果与附件均一致。对比四个阶段的附件 SHA-256，simple 前十位 `29476c2464`，pro 前十位 `079181334b`，原项目 Git 状态均干净。这个结论只适用于该合成样本。正式回退仍须保留同一时间点的数据库、附件和会话目录，另存升级后的增量。
 
 [Claude Code](https://github.com/wangyufengsky/agent-workflow/actions/runs/49017468372/job/150770894453) 与 [DeepSeek](https://github.com/wangyufengsky/agent-workflow/actions/runs/49017468372/job/150770894394) 的失败轨迹均指向同一处选中行。带色背景上误用图标强调色，正文对比度分别只有 4.45、4.35。选中态保留背景并改用现有文字令牌 `--accent-ink`，保留原走查规则和阈值。上面的截图已从复验时的临时项目重新采集。
+
+主 Agent 重新构建并单独运行 J9 的 Claude Code 和 DeepSeek 两套主题，均已通过。[浏览器第一片](https://github.com/wangyufengsky/agent-workflow/actions/runs/49017468372/job/150770894276) 的 640 宽设置页另有一处排版问题。自适应收起侧栏后旧表单两列仍可挤在同一行。按模型和强度控件需要的空间调整弹性宽度，原 `model-effort.browser.spec.ts` 两条用例在 1280 宽对齐、640 宽换行，重新加载后仍保留选择。

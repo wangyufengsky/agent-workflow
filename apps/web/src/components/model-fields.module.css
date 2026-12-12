@@ -2,15 +2,15 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  column-gap: 24px;
-  row-gap: 18px;
+  column-gap: var(--s-6);
+  row-gap: var(--s-4);
 }
 .fields > :global(.field) {
-  flex: 1 1 10rem;
+  flex: 1 1 12rem;
   min-width: 0;
 }
 .fields > :global(.field):first-child {
-  flex: 2 1 17rem;
+  flex: 2 1 21rem;
 }
 .fields > :global(.field) + :global(.field) {
   margin-top: 0;
