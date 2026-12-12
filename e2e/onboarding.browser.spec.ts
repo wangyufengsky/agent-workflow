@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
-import { API_PREFIX } from '@aw/shared';
+import { API_PREFIX, environmentSchema } from '@aw/shared';
 import { expect, test } from '@playwright/test';
+import { API_BASE, AUTH } from './env.ts';
 import { createRepo, patchSettings } from './helpers.ts';
 
 test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
@@ -79,20 +80,23 @@ test('首次启动：环境检测通过 → 添加项目 → 切换主题无需�
   expect(await page.evaluate(() => '__noReload' in window)).toBe(true);
 });
 
-test('初次使用只有项目内模型时，可先添加仓库，再选择是否信任项目配置', async ({ page }) => {
+test('初次使用只有项目内模型时，可先添加仓库，再选择是否信任项目配置', async ({ page, request }) => {
+  // 首次加载和后台刷新共用同一份真实检测结果，保留 Git 检测，只移除全局模型。
+  const response = await request.get(`${API_BASE}/system/environment`, { headers: AUTH });
+  await expect(response).toBeOK();
+  const environment = environmentSchema.parse(await response.json());
+  const withoutModels = { ...environment, ready: false, models: { available: [] } };
   await page.route(
     (url) => url.pathname === `${API_PREFIX}/projects`,
     (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { items: [] } }) : route.fallback()),
   );
   await page.route(
     (url) => url.pathname === `${API_PREFIX}/system/environment`,
-    async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), ready: false, models: { available: [] } } });
-    },
+    (route) => route.fulfill({ json: withoutModels }),
   );
   await page.goto('/onboarding');
   await expect(page.getByTestId('check-Git')).toContainText('已就绪');
+  await expect(page.getByText('若模型配置在仓库里，请在新建开发对话时核对并信任项目配置。')).toBeVisible();
   await expect(page.getByLabel('仓库目录')).toBeEnabled();
   await expect(page.getByRole('button', { name: '添加项目' })).toBeEnabled();
 });
