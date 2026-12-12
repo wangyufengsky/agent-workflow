@@ -27,7 +27,7 @@ describe('git status --porcelain=v2 --branch -z', () => {
       clean: false,
       files: [
         { path: 'a.txt', code: '.M' },
-        { path: 'src/x2.ts', code: 'R.' },
+        { path: 'src/x2.ts', code: 'R.', oldPath: 'src/x.ts' },
         { path: 'bin.dat', code: '??' },
         { path: 'untracked file.txt', code: '??' },
       ],

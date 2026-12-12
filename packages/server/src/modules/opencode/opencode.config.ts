@@ -1,12 +1,16 @@
 import { pathToFileURL } from 'node:url';
 import { AGENT_SKILLS, ASSISTANT_SKILLS, PromptName, type Prompts, SkillName, WORKFLOW_SKILLS } from '@aw/builtin';
 import {
+  AssistantToolName,
   BASH_PERMISSION_PRESETS,
   BashPolicy,
   BROWSER_TEST_TOOLS,
   type BrowserTestSubmitTool,
   DATABASE_ANALYST_TOOLS,
+  DEVELOPMENT_AGENT_NAME,
+  DEVELOPMENT_READ_TOOLS,
   type DesignAttemptKind,
+  DevelopmentRole,
   designAttemptTools,
   FUNCTIONAL_TEST_NODE,
   FUNCTIONAL_TEST_WORKFLOW_KEY,
@@ -190,6 +194,47 @@ const skillPermission = (skills: SkillName[]) =>
     ? ('deny' as const)
     : { '*': 'deny' as const, ...Object.fromEntries(skills.map((skill) => [skill, 'allow' as const])) };
 
+export const developmentReadMcp = [
+  AssistantToolName.ReadAttachment,
+  AssistantToolName.ReadSheet,
+  AssistantToolName.QuerySheet,
+  AssistantToolName.GetCurrentTime,
+  McpToolName.Recall,
+  McpToolName.UserSkill,
+];
+
+// 原生角色与逐轮 session 共用同一套权限，避免在同一目录切换 Agent 后继承上一轮的写入范围。
+export function developmentPermissionRules(role: DevelopmentRole): PermissionRule[] {
+  const allow = (permission: string): PermissionRule => ({ permission, pattern: '*', action: 'allow' });
+  return [
+    { permission: '*', pattern: '*', action: 'deny' },
+    ...DEVELOPMENT_READ_TOOLS.map(allow),
+    ...developmentReadMcp.map((tool) => allow(MCP_ASSISTANT_TOOL_PREFIX + tool)),
+    ...(role === DevelopmentRole.Build
+      ? [
+          allow(ASSISTANT_TOOLS),
+          ...['bash', 'edit', 'webfetch'].map((permission) => ({ permission, pattern: '*', action: 'ask' as const })),
+        ]
+      : []),
+  ];
+}
+
+const developmentAgents = Object.fromEntries(
+  Object.values(DevelopmentRole).map((role) => [
+    DEVELOPMENT_AGENT_NAME[role],
+    {
+      mode: 'primary',
+      description: `agent-workflow development ${role}`,
+      prompt:
+        role === DevelopmentRole.Build
+          ? 'Implement requested changes in this workspace. Inspect files first and verify your changes.'
+          : role === DevelopmentRole.Plan
+            ? 'Inspect code without modifying it. Propose an editable implementation plan with paths, steps and verification commands.'
+            : 'Analyze this workspace without changing files or running commands. Explain findings with file references.',
+      permission: Object.fromEntries(developmentPermissionRules(role).map((rule) => [rule.permission, rule.action])),
+    },
+  ]),
+);
 const AGENT_PROMPT: Record<SessionAgent, PromptName> = {
   [SessionAgent.Planner]: PromptName.ProtocolPlan,
   [SessionAgent.Executor]: PromptName.ProtocolExecute,
@@ -265,20 +310,25 @@ export function buildOpencodeConfig(input: OpencodeConfigInput) {
       [MCP_SERVER_NAME]: remote(input.mcpUrl, input.mcpToken),
       [MCP_ASSISTANT_SERVER_NAME]: remote(input.assistantMcpUrl, input.assistantMcpToken),
     },
+    command: {
+      'aw-explicit': { template: '$ARGUMENTS', description: 'Perform the command explicitly selected in the app' },
+    },
     plugin: [
-      input.readHeaderInput || contextApi
-        ? [
-            pathToFileURL(input.pluginFile).href,
-            {
-              ...(input.readHeaderInput ? { readHeaderInput: true } : {}),
-              ...(contextApi ? { contextApi, contextToken: input.mcpToken } : {}),
-            },
-          ]
-        : pathToFileURL(input.pluginFile).href,
+      [
+        pathToFileURL(input.pluginFile).href,
+        {
+          ...(input.readHeaderInput ? { readHeaderInput: true } : {}),
+          ...(contextApi ? { contextApi, contextToken: input.mcpToken } : {}),
+          editApi: new URL(`${OPENCODE_CONTEXT_PATH}/edits`, input.mcpUrl).href,
+          editToken: input.mcpToken,
+          buildAgent: DEVELOPMENT_AGENT_NAME[DevelopmentRole.Build],
+        },
+      ],
     ],
     skills: { paths: [input.skillsDir] },
     agent: {
       ...Object.fromEntries(agents),
+      ...developmentAgents,
       [OPENCODE_FUNCTIONAL_TEST_AGENT]: {
         mode: 'primary',
         description: 'agent-workflow functional testing',

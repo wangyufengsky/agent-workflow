@@ -295,7 +295,7 @@ export const listExternalMcpOp = defineOperationContract({
   id: 'assistant.externalMcp',
   title: 'op.assistant.externalMcp',
   description: "MCP servers of the user's own opencode configuration the assistant can use, and their status",
-  input: z.object({}),
+  input: z.object({ id: z.string().min(1).optional() }),
   output: z.object({ items: z.array(externalMcpServerSchema) }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/external-mcp' },

@@ -1,4 +1,11 @@
-import { AppError, AssistantTurnEvent, AssistantTurnStatus, type AssistantUsageDTO, ErrorCode } from '@aw/shared';
+import {
+  AppError,
+  AssistantTurnEvent,
+  AssistantTurnStatus,
+  type AssistantUsageDTO,
+  developmentAgentSchema,
+  ErrorCode,
+} from '@aw/shared';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
@@ -16,7 +23,17 @@ const decode = (row: Row): AssistantTurn => ({
 export function createAssistantUsageRepo(db: DbExecutor) {
   return {
     create(
-      input: Pick<Row, 'conversationId' | 'source' | 'model' | 'variant' | 'startedAt' | 'timeoutMs'>,
+      input: Pick<
+        Row,
+        | 'conversationId'
+        | 'source'
+        | 'model'
+        | 'variant'
+        | 'startedAt'
+        | 'timeoutMs'
+        | 'developmentAgent'
+        | 'permissionMode'
+      >,
     ): AssistantTurn {
       return decode(
         db
@@ -106,6 +123,10 @@ export function createAssistantUsageRepo(db: DbExecutor) {
         if (row.tokensInput !== null) summary.tokensInput = (summary.tokensInput ?? 0) + row.tokensInput;
         if (row.tokensOutput !== null) summary.tokensOutput = (summary.tokensOutput ?? 0) + row.tokensOutput;
         summary.latest = {
+          ...(row.developmentAgent !== null && {
+            agent: developmentAgentSchema.parse(JSON.parse(row.developmentAgent)),
+          }),
+          ...(row.permissionMode !== null && { permissionMode: row.permissionMode }),
           id: row.id,
           source: row.source,
           status: row.status,

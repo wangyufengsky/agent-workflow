@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { OperationRisk } from '../enums/system.ts';
-import { OPERATION_CONTRACTS, setOpencodeHeadersOp, setStartupEnvironmentOp } from './index.ts';
+import {
+  OPERATION_CONTRACTS,
+  setOpencodeHeadersOp,
+  setStartupEnvironmentOp,
+  writeAssistantTerminalOp,
+} from './index.ts';
 
 /** Input field names that carry a secret (D28): they must never reach the assistant's tool schema. */
 const SECRET_FIELD = /password|token|secret|credential/i;
@@ -14,6 +19,7 @@ describe('操作清单的标注（M5-10）', () => {
         .filter(
           (field) =>
             SECRET_FIELD.test(field) ||
+            (op.id === writeAssistantTerminalOp.id && field === 'data') ||
             ((op.id === setStartupEnvironmentOp.id || op.id === setOpencodeHeadersOp.id) && field === 'items'),
         )
         .sort(),
@@ -21,11 +27,18 @@ describe('操作清单的标注（M5-10）', () => {
     expect(declared).toEqual(secrets);
   });
 
-  it('删除、取消、合并、推送类操作与跳过检查、保存记忆、磁盘清理、重置主密码是 critical（D27、D108、D116、D157、D167、D224）', () => {
+  it('删除、取消、合并、推送类操作与跳过检查、保存记忆、磁盘清理、重置主密码、工作区信任与释放、终端输入与关闭、撤销恢复是 critical（D27、D108、D116、D157、D167、D224）', () => {
     const critical = OPERATION_CONTRACTS.filter((op) => op.risk === OperationRisk.Critical).map((op) => op.id);
     expect(critical.sort()).toEqual(
       [
         'assistant.actBrowser',
+        'assistant.closeTerminal',
+        'assistant.deleteDevelopmentAgent',
+        'assistant.redo',
+        'assistant.releaseDevelopmentWorkspace',
+        'assistant.trustDevelopmentProject',
+        'assistant.undo',
+        'assistant.writeTerminal',
         'assistant.confirm',
         'assistant.delete',
         'assistant.setPermissionMode',

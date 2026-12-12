@@ -1,0 +1,46 @@
+.content {
+  display: grid;
+  gap: var(--s-3);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+.block {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.block[data-selected] {
+  border-color: var(--accent);
+  background: var(--accent-fill);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+.block summary,
+.row label {
+  cursor: pointer;
+}
+.files {
+  max-height: 10rem;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+}
+.row strong {
+  margin-right: auto;
+}
+.agent {
+  display: block;
+  max-width: 10em;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}

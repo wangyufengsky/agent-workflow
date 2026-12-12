@@ -352,7 +352,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     await nodes.service.stopRepositoryRuns();
     // 临时碎碎念会话须在运行时关闭前取消并删除。
     await assistant.stopWhisper();
-    assistant.service.dispose();
+    await assistant.service.dispose();
     await opencode.shutdown();
   });
   // The hosted runtime can start only once the API listens (its MCP endpoint needs the port) and when no fake
@@ -394,7 +394,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     runtime,
     opencode,
     credentials: credentials.service,
-    projects: projects.service,
+    // 初始化项目的模型目录也会执行本地插件。环境检查与对话使用同一份项目授权。
+    projects: { list: () => assistant.service.development.modelProjects() },
     startRuntime: startHostedRuntime,
   });
   // Built-in roles and workflows of this app version are written on every start (13).
@@ -907,6 +908,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     projects.service.hasDirectory(directory) ||
     directory === decks.service.blankDir ||
     assistant.service.isFilesDirectory(directory) ||
+    assistant.service.isWorkspaceDirectory(directory) ||
     attempts.service.hasActiveDirectory(directory);
   const summaries = createContextSummaries({
     db: database.db,
@@ -961,6 +963,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   registerContextRoutes(server, {
     recallTool: currentRecallTool,
+    edit: (owner, event) => assistant.service.developmentHistory.edit(owner.id, event),
     manage: (owner, sessionId, model) =>
       owner.kind === 'attempt'
         ? attempts.service.manageContext(sessionId, model)
@@ -1022,6 +1025,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   ];
   const activeTaskStatuses = TASK_STATUSES.filter((s) => !isTerminalState(taskMachine, s));
   const assistant = createAssistantModule({
+    locks,
     functionalTests: functionalTests.service,
     inbox: inbox.service,
     designs: designs.service,

@@ -165,6 +165,10 @@ export function EnvironmentChecks({
   );
 }
 
+function canAddProject(git: EnvironmentDTO['git']) {
+  return git.installed && git.supported;
+}
+
 /** First-run checks, then the first project (14 §3.1); outside the shell, shown only while there is no project. */
 export function OnboardingPage() {
   const navigate = useNavigate();
@@ -191,11 +195,10 @@ export function OnboardingPage() {
             </div>
             <p className="hint">{C.addFirstProjectHint}</p>
             <div className="divider" />
-            {environment.ready ? (
-              <AddProjectForm onAdded={() => void navigate({ to: ROUTES.home })} />
-            ) : (
-              <div className="banner warn">{C.envNotReady}</div>
+            {!environment.ready && (
+              <div className="banner warn">{canAddProject(environment.git) ? C.projectFirst : C.envNotReady}</div>
             )}
+            {canAddProject(environment.git) && <AddProjectForm onAdded={() => void navigate({ to: ROUTES.home })} />}
           </section>
         )}
       </EnvironmentChecks>

@@ -1,7 +1,9 @@
 import { type AssistantConversationDTO, ErrorCode, type ModelEffort } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
+import { useRef } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
 import { effortLabel } from '../../components/model-effort-field.tsx';
+import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { SETTINGS_COPY } from '../../copy/settings.ts';
 import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
@@ -13,18 +15,20 @@ import { useUpdateConversation } from './assistant.queries.ts';
 import { useDraftPreference } from './use-ask.ts';
 
 export function useConversationModel(conversation: AssistantConversationDTO | undefined, projectId: string | null) {
+  const ref = useRef<HTMLSelectElement>(null);
   const [draft, setDraft] = useDraftPreference(projectId);
   const save = useUpdateConversation();
   const settings = useSettings();
   const environment = useQuery(environmentQuery);
   const catalog = environment.data?.models;
   // 通用助手在自己的目录运行，项目专属提供商仅在项目目录中可用。
-  const models = usableModels(catalog?.available ?? [], null);
+  const models = usableModels(catalog?.available ?? [], conversation?.workspace?.projectId ?? null);
   const preference = conversation === undefined ? draft : conversation.modelPreference;
-  const global = settings['ai.defaultModel'] ?? catalog?.defaultModel;
+  const agent = conversation?.agent?.modelPreference;
+  const global = agent?.model ?? settings['ai.defaultModel'] ?? catalog?.defaultModel;
   const key = preference?.model ?? global;
   const selected = models.find((m) => `${m.providerId}/${m.modelId}` === key);
-  const defaultEffort = settings['ai.defaultEffort'];
+  const defaultEffort = agent ?? settings['ai.defaultEffort'];
   const variant =
     preference === null ? (defaultEffort?.model === global ? defaultEffort?.variant : null) : preference.variant;
   const missing =
@@ -34,10 +38,12 @@ export function useConversationModel(conversation: AssistantConversationDTO | un
     else setDraft(modelPreference);
   };
   return {
+    ref,
     pending: save.isPending,
     picker: (
       <>
         <select
+          ref={ref}
           aria-label={C.model}
           title={key ?? C.model}
           className={styles.model}
@@ -45,7 +51,11 @@ export function useConversationModel(conversation: AssistantConversationDTO | un
           value={preference?.model ?? ''}
           onChange={(e) => change(e.target.value ? { model: e.target.value, variant: null } : null)}
         >
-          <option value="">{C.follow(global ?? '')}</option>
+          <option value="">
+            {agent && conversation?.agent
+              ? D.followAgent(D.agent(conversation.agent), agent.model)
+              : C.follow(global ?? '')}
+          </option>
           {preference && !selected && <option value={preference.model}>{C.unavailable(preference.model)}</option>}
           {models.map((m) => (
             <option key={`${m.providerId}/${m.modelId}`} value={`${m.providerId}/${m.modelId}`}>

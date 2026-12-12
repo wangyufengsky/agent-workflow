@@ -150,6 +150,7 @@
 }
 .send {
   flex: none;
+  margin-inline-start: auto;
   display: grid;
   place-items: center;
   width: 32px;

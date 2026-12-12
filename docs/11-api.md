@@ -846,3 +846,26 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | `browser.clearPersonalHistory` | DELETE `/browser/personal/history` | 关键操作。清空浏览记录，保留登录与收藏。 |
 
 对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
+
+## 项目开发（50 · 07–14）
+
+沿用 API 前缀与本机认证。下表简写 `C = /assistant/conversations/:id`，`D = /assistant/development`。开发、历史、命令和终端操作都不暴露为助手工具或命令面板操作。终端输入 `data` 标记为凭据字段，输出不进入事件总线。
+
+| 方法与路径 | 用途与风险 |
+| --- | --- |
+| GET D/workspaces、GET D/agents | 按项目查看工作目录、改动、占用、信任及可用角色。读 |
+| POST D/conversations、POST D/agents | 创建开发对话或调整尚未发送的工作区，保存个人或项目角色。写 |
+| DELETE D/workspaces/:id、DELETE D/agents/:id、PUT D/trust | 释放应用创建的目录、删除自定义角色、改变项目配置授权。高风险 |
+| GET C/workspace/files、file、changes、diff | 在指定 workspaceId 下检索、预览、分层查看 Git 状态与差异。读 |
+| GET C/todos、POST C/compact | 读取会话待办，发起手动压缩。分别为读与写 |
+| GET /assistant/commands | 按来源列出可用命令、参数和模板。读 |
+| GET、POST C/terminals | 列出当前对话终端或新建一个。分别为读与写 |
+| PATCH C/terminals/:terminalId | 改名或调整尺寸。写 |
+| POST C/terminals/:terminalId/input、DELETE C/terminals/:terminalId | 写入交互输入、结束终端。高风险 |
+| GET C/terminals/:terminalId/output | 认证后读取该终端二进制输出流，不缓存。断开显示不关闭进程 |
+| GET C/edits、GET C/edits/diff | 父对话、可撤销轮次、撤销区间、恢复与中断信息，或最近有效开发轮次的逐文件差异。读 |
+| POST C/edits/fork | 指定消息序号、可选标题和独立基准。返回新对话。写 |
+| POST C/edits/preview | 指定起始轮和方向，返回范围、提示、Diff、冲突与版本。读 |
+| POST C/edits/undo、POST C/edits/redo | 提交起始轮与预览版本。重新核对后更新文件和上下文。高风险 |
+
+原消息发送支持工作区选区和明确选择的命令，更新对话支持选择开发 Agent。工作区引用携带路径、版本和行范围，发送时解析为历史附件。外部 MCP 列表支持按对话查询，未授权的项目配置不会因查询而执行。具体字段见 [开发](../packages/shared/src/contracts/api/assistant-development.ts)、[文件](../packages/shared/src/contracts/api/assistant-workbench.ts)、[命令](../packages/shared/src/contracts/api/assistant-commands.ts)、[终端](../packages/shared/src/contracts/api/assistant-terminals.ts) 和 [历史](../packages/shared/src/contracts/api/assistant-history.ts)。

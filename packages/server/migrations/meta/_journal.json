@@ -498,6 +498,13 @@
       "when": 1797057976061,
       "tag": "0070_daily_workbench",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1797069606234,
+      "tag": "0071_development_workspaces",
+      "breakpoints": true
     }
   ]
 }

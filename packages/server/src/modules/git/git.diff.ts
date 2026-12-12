@@ -125,10 +125,24 @@ export async function diffUnstaged(cwd: string): Promise<DiffFile[]> {
 }
 
 /** Unified diff of one staged file (index against HEAD) or unstaged file (worktree against index, untracked whole). */
-export async function diffChangeFile(cwd: string, path: string, staged: boolean): Promise<string> {
-  if (staged) return (await runGit(['diff', '--cached', '-M', '--', path], { cwd, verbatim: true })).stdout;
-  if (await isUntracked(cwd, path)) return diffAgainstNothing(cwd, path);
-  return (await runGit(['diff', '--', path], { cwd, verbatim: true })).stdout;
+export async function diffChangeFile(cwd: string, path: string, staged: boolean, oldPath?: string): Promise<string> {
+  if (!staged && (await isUntracked(cwd, path))) return diffAgainstNothing(cwd, path);
+  const paths = oldPath === undefined ? [path] : [oldPath, path];
+  return (
+    await runGit(
+      [
+        '--literal-pathspecs',
+        'diff',
+        '--no-ext-diff',
+        '--no-textconv',
+        ...(staged ? ['--cached'] : []),
+        '-M',
+        '--',
+        ...paths,
+      ],
+      { cwd, verbatim: true },
+    )
+  ).stdout;
 }
 
 async function isUntracked(cwd: string, path: string): Promise<boolean> {

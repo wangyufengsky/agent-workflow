@@ -368,7 +368,10 @@ export function createFakeOpencode() {
     return session;
   }
 
+  type Todos = Awaited<ReturnType<OpencodeClient['sessionTodos']>>;
+  const todos = new Map<string, Todos>();
   const fake: OpencodeClient & {
+    setTodos(id: string, items: Todos): void;
     sessions: FakeSession[];
     prompts: PromptInput[];
     toolCalls: ToolCallRecord[];
@@ -477,6 +480,27 @@ export function createFakeOpencode() {
     },
     async setPermissions({ sessionId, permission }) {
       sessionOf(sessionId).permission = permission;
+    },
+    setTodos(id, items) {
+      todos.set(id, items);
+    },
+    async sessionTodos({ sessionId }) {
+      return todos.get(sessionId) ?? [];
+    },
+    async forkSession({ sessionId, directory }) {
+      return fake.createSession({ ...sessionOf(sessionId), directory });
+    },
+    async createTerminal({ onExit }) {
+      return {
+        async currentDirectory() {
+          return undefined;
+        },
+        write() {},
+        async update() {},
+        async close() {
+          onExit(null);
+        },
+      };
     },
     async createSession(input) {
       if (holding) await new Promise<void>((resolve) => heldSessions.add(resolve));

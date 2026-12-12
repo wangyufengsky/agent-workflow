@@ -3,9 +3,30 @@ import { useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ErrorState } from '../../components/error-state.tsx';
+import { COMMAND_COPY as CMD } from '../../copy/commands.ts';
 import { BUILTIN_SKILL_COPY, SKILLS_COPY as C } from '../../copy/skills.ts';
 import { skillCatalogQuery, skillsQuery } from './skills.queries.ts';
 import styles from './slash-skills.module.css';
+
+type Choice = {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  group: string;
+  run?: (remaining: string) => boolean;
+};
+type Commands = { items: Choice[]; pending: boolean; error: unknown };
+function matches(value: string, search: string) {
+  const lower = value.toLowerCase();
+  let i = 0;
+  for (const letter of search) {
+    i = lower.indexOf(letter, i);
+    if (i < 0) return false;
+    i++;
+  }
+  return true;
+}
 
 export function useSlashSkills(
   input: RefObject<HTMLTextAreaElement | null>,
@@ -15,13 +36,17 @@ export function useSlashSkills(
   select: (ids: string[]) => void,
   enabled = true,
   projectId?: string | null,
+  commands?: Commands,
 ) {
   const [cursor, setCursor] = useState<number | null>(null),
     [active, setActive] = useState(0);
   const listId = useId(),
     restore = useRef<number | null>(null);
+  const before = text.slice(0, cursor ?? 0);
+  const inCode =
+    before.split(/```|~~~/u).length % 2 === 0 || before.slice(before.lastIndexOf('\n') + 1).split('`').length % 2 === 0;
   const fragment =
-    enabled && cursor !== null && !/\S/u.test(text[cursor] ?? '')
+    enabled && !inCode && cursor !== null && !/\S/u.test(text[cursor] ?? '')
       ? text.slice(0, cursor).match(/(?:^|\s)(\/[^/\s]*)$/u)?.[1]
       : undefined;
   const open = fragment !== undefined;
@@ -40,9 +65,19 @@ export function useSlashSkills(
     }));
   const all = [...user, ...builtin];
   const search = fragment?.slice(1).toLowerCase() ?? '';
-  const results = all.filter(
-    (s) => !selected.includes(s.id) && [s.name, s.title, s.description].some((x) => x.toLowerCase().includes(search)),
-  );
+  const atLimit = selected.length >= SKILL_SELECTION_MAX;
+  const leading = commands && before.trimStart() === fragment ? commands : undefined;
+  const skills: Choice[] = atLimit
+    ? []
+    : all.filter((s) => !selected.includes(s.id)).map((s) => ({ ...s, group: CMD.skill }));
+  const items = leading?.items ?? [];
+  const results = [
+    ...items.filter((i) => i.group === CMD.builtin),
+    ...skills,
+    ...items.filter((i) => i.group !== CMD.builtin),
+  ]
+    .filter((s) => matches(s.name, search) || matches(s.title, search) || s.description.toLowerCase().includes(search))
+    .sort((a, b) => Number(b.name.toLowerCase() === search) - Number(a.name.toLowerCase() === search));
   const index = Math.min(active, Math.max(0, results.length - 1));
   const [position, setPosition] = useState<React.CSSProperties>();
   useLayoutEffect(() => {
@@ -68,7 +103,7 @@ export function useSlashSkills(
       window.removeEventListener('scroll', place, true);
     };
   }, [open, input]);
-  const atLimit = selected.length >= SKILL_SELECTION_MAX;
+
   useLayoutEffect(() => {
     if (input.current?.value === text && restore.current !== null) {
       input.current?.focus();
@@ -81,11 +116,14 @@ export function useSlashSkills(
   }, [open, listId, index]);
   function choose(i: number) {
     const item = results[i];
-    if (!item || cursor === null || fragment === undefined || atLimit) return;
+    if (!item || cursor === null || fragment === undefined) return;
     const start = cursor - fragment.length;
-    select([...selected, item.id]);
-    restore.current = start;
-    setText(text.slice(0, start) + text.slice(cursor));
+    const remaining = text.slice(0, start) + text.slice(cursor);
+    if (!item.run) {
+      select([...selected, item.id]);
+      restore.current = start;
+    }
+    if (!item.run || item.run(remaining)) setText(remaining);
     setCursor(null);
     setActive(0);
   }
@@ -102,7 +140,7 @@ export function useSlashSkills(
       e.preventDefault();
       return true;
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.ctrlKey && !e.metaKey && results.length) {
       choose(index);
       e.preventDefault();
       return true;
@@ -119,15 +157,16 @@ export function useSlashSkills(
         createPortal(
           <div className={styles.menu} style={position}>
             <div className={styles.heading}>
-              {C.pickForMessage}
-              <small>{C.slashKeys}</small>
+              {leading ? CMD.title : C.pickForMessage}
+              <small>{leading ? CMD.keys : C.slashKeys}</small>
             </div>
             {library.isError || catalog.isError ? <ErrorState error={library.error ?? catalog.error} /> : null}
-            <div id={listId} role="listbox" aria-label={C.pick}>
-              {!atLimit &&
-                results.map((s, i) => (
+            {leading?.error ? <ErrorState error={leading.error} /> : null}
+            <div id={listId} role="listbox" aria-label={leading ? CMD.title : C.pick}>
+              {results.map((s, i) => (
+                <div key={s.id}>
+                  {leading && s.group !== results[i - 1]?.group && <div className={styles.heading}>{s.group}</div>}
                   <button
-                    key={s.id}
                     type="button"
                     role="option"
                     id={listId + '-' + i}
@@ -140,12 +179,15 @@ export function useSlashSkills(
                     <strong>{s.title}</strong>
                     <span>{s.description}</span>
                   </button>
-                ))}
+                </div>
+              ))}
             </div>
             {atLimit ? (
               <p>{C.limit(SKILL_SELECTION_MAX)}</p>
             ) : (
-              !results.length && <p>{library.isPending || catalog.isPending ? C.loading : C.noMatches}</p>
+              !results.length && (
+                <p>{leading?.pending || library.isPending || catalog.isPending ? C.loading : C.noMatches}</p>
+              )
             )}
           </div>,
           document.body,
@@ -174,7 +216,7 @@ export function useSlashSkills(
     props: {
       'aria-autocomplete': 'list' as const,
       'aria-controls': open ? listId : undefined,
-      'aria-activedescendant': open && results.length && !atLimit ? listId + '-' + index : undefined,
+      'aria-activedescendant': open && results.length ? listId + '-' + index : undefined,
       onClick: (e: React.MouseEvent<HTMLTextAreaElement>) => sync(e.currentTarget),
       onKeyUp: (e: KeyboardEvent<HTMLTextAreaElement>) => {
         if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) sync(e.currentTarget);

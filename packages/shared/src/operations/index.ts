@@ -29,12 +29,30 @@ import {
   updateConversationOp,
   whisperOp,
 } from './assistant.ts';
+import { listAssistantCommandsOp } from './assistant-commands.ts';
+import { developmentOperations } from './assistant-development.ts';
+import { assistantHistoryOperations } from './assistant-history.ts';
 import {
   createAssistantMemoryOp,
   deleteAssistantMemoryOp,
   listAssistantMemoriesOp,
   updateAssistantMemoryOp,
 } from './assistant-memory.ts';
+import {
+  closeAssistantTerminalOp,
+  createAssistantTerminalOp,
+  listAssistantTerminalsOp,
+  updateAssistantTerminalOp,
+  writeAssistantTerminalOp,
+} from './assistant-terminals.ts';
+import {
+  compactAssistantOp,
+  getAssistantTodosOp,
+  getWorkspaceChangesOp,
+  getWorkspaceDiffOp,
+  listWorkspaceFilesOp,
+  readWorkspaceFileOp,
+} from './assistant-workbench.ts';
 import { getAttachmentOp, previewAttachmentSheetOp, removeAttachmentOp, snapshotProjectFileOp } from './attachments.ts';
 import { abortAttemptOp, getAttemptOp } from './attempts.ts';
 import { createBatchOp, deliverBatchOp, getBatchOp, listBatchesOp } from './batches.ts';
@@ -356,7 +374,12 @@ import {
 } from './workflows.ts';
 
 export * from './assistant.ts';
+export * from './assistant-commands.ts';
+export * from './assistant-development.ts';
+export * from './assistant-history.ts';
 export * from './assistant-memory.ts';
+export * from './assistant-terminals.ts';
+export * from './assistant-workbench.ts';
 export * from './attachments.ts';
 export * from './attempts.ts';
 export * from './batches.ts';
@@ -638,6 +661,20 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   exportGitReviewOp,
   readGitReviewEvidenceOp,
   listWorktreesOp,
+  ...developmentOperations,
+  listWorkspaceFilesOp,
+  readWorkspaceFileOp,
+  getWorkspaceChangesOp,
+  getWorkspaceDiffOp,
+  getAssistantTodosOp,
+  compactAssistantOp,
+  ...assistantHistoryOperations,
+  listAssistantCommandsOp,
+  listAssistantTerminalsOp,
+  createAssistantTerminalOp,
+  updateAssistantTerminalOp,
+  writeAssistantTerminalOp,
+  closeAssistantTerminalOp,
   pruneWorktreesOp,
   listConversationsOp,
   snapshotAssistantContextOp,

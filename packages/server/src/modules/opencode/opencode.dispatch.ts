@@ -26,6 +26,7 @@ export const SessionPurpose = {
   Initiative: 'initiative',
   PlanningRevision: 'planning-revision',
   Assistant: 'assistant',
+  Development: 'development',
   Approval: 'approval',
   ContextSummary: 'context-summary',
   Document: 'document',
@@ -41,6 +42,7 @@ const dispatchPolicies = {
   [SessionPurpose.Design]: { lifetime: 'attempt', slot: 'owner', reuse: 'fresh' },
   [SessionPurpose.Initiative]: { lifetime: 'attempt', slot: 'owner', reuse: 'when_available' },
   [SessionPurpose.PlanningRevision]: { lifetime: 'attempt', slot: 'owner', reuse: 'required' },
+  [SessionPurpose.Development]: { lifetime: 'object', slot: 'owner' },
   [SessionPurpose.Assistant]: { lifetime: 'object', slot: 'owner', agent: OPENCODE_ASSISTANT_AGENT },
   [SessionPurpose.ContextSummary]: {
     lifetime: 'call',
@@ -82,6 +84,7 @@ const dispatchPolicies = {
 type Purpose = keyof typeof dispatchPolicies;
 type RetainedPurpose =
   | typeof SessionPurpose.Attempt
+  | typeof SessionPurpose.Development
   | typeof SessionPurpose.Assistant
   | typeof SessionPurpose.DatabaseInvestigation;
 export type ObjectAttemptPurpose =

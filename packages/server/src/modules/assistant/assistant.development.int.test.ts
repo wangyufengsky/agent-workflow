@@ -1,0 +1,365 @@
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  AssistantPage,
+  abortAssistantOp,
+  createConversationOp,
+  createSkillOp,
+  DEVELOPMENT_AGENT_NAME,
+  deleteConversationOp,
+  deleteDevelopmentAgentOp,
+  deleteProjectOp,
+  ErrorCode,
+  getConversationOp,
+  getEnvironmentOp,
+  DevelopmentWorkspaceKind as Kind,
+  listDevelopmentAgentsOp,
+  listDevelopmentWorkspacesOp,
+  listExternalMcpOp,
+  McpToolName,
+  openDevelopmentConversationOp,
+  PermissionMode,
+  DevelopmentRole as Role,
+  releaseDevelopmentWorkspaceOp,
+  replyAssistantPermissionOp,
+  ServerEventType,
+  DevelopmentWorkspaceStatus as Status,
+  saveDevelopmentAgentOp,
+  sendAssistantMessageOp,
+  setConversationPermissionModeOp,
+  trustDevelopmentProjectOp,
+  updateConversationOp,
+} from '@aw/shared';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
+import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
+import { listWorktrees, readHead, runGit } from '../git/index.ts';
+
+let app: TestApp;
+beforeEach(async () => {
+  app = await createTestApp();
+});
+afterEach(async () => {
+  await app.close();
+});
+const message = (id: string) => ({ id, text: '分析工作区', context: { page: AssistantPage.Home, params: {} } });
+const send = async (id: string) => {
+  const done = waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  expect((await app.call(sendAssistantMessageOp, message(id))).status).toBe(200);
+  return done;
+};
+
+it('项目通用助手、直接开发和隔离开发各用自己的目录，删除会话不会移除仓库和分支', async () => {
+  const { project, repo } = await addProject(app);
+  const projectId = project.id;
+  const { commit } = await readHead(repo.path);
+  await writeFile(join(repo.path, 'README.md'), '用户草稿');
+  await writeFile(join(repo.path, '本地 文件'), '私有');
+  const common = (await app.call(createConversationOp, { projectId })).body;
+  const direct = (await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Direct })).body;
+  const isolated = (await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Isolated, ref: commit }))
+    .body;
+  const workspace = isolated.workspace;
+  if (!workspace || !direct.workspace) throw new Error('Missing workspace');
+  const owned = app.app.services.assistant;
+  expect(direct.workspace.originalPaths).toEqual(expect.arrayContaining(['README.md', '本地 文件']));
+  expect(workspace).toMatchObject({
+    projectId,
+    kind: Kind.Isolated,
+    baseSha: commit,
+    status: Status.Ready,
+    originalPaths: [],
+  });
+  expect(await readHead(workspace.directory)).toMatchObject({ commit, branch: workspace.branch });
+  expect(await readFile(join(workspace.directory, 'README.md'), 'utf8')).not.toBe('用户草稿');
+  expect(existsSync(join(workspace.directory, '本地 文件'))).toBe(false);
+  expect(() => owned.workspaceOf(common.id, workspace.id)).toThrow();
+  expect(() => owned.workspaceOf(direct.id, workspace.id)).toThrow();
+  for (const [c, cwd] of [
+    [common, owned.filesDir(common.id)],
+    [direct, repo.path],
+    [isolated, workspace.directory],
+  ] as const) {
+    await send(c.id);
+    expect(app.fake.prompts.at(-1)?.directory).toBe(cwd);
+    if (c.workspace) expect(owned.filesDir(c.id)).not.toBe(cwd);
+  }
+  await writeFile(join(owned.filesDir(direct.id), '附件.txt'), '附件副本');
+  await app.call(deleteConversationOp, { id: direct.id });
+  expect(existsSync(owned.filesDir(direct.id))).toBe(false);
+  expect(await readFile(join(repo.path, 'README.md'), 'utf8')).toBe('用户草稿');
+  await app.call(deleteConversationOp, { id: isolated.id });
+  await app.close();
+  app = await createTestApp({ dataDir: app.dataDir });
+  const list = async () => (await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items;
+  expect(await list()).toMatchObject([{ id: workspace.id, conversations: [] }]);
+  const next = (
+    await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Isolated, workspaceId: workspace.id })
+  ).body;
+  await writeFile(join(workspace.directory, '未提交.txt'), '保留');
+  const release = () => app.call(releaseDevelopmentWorkspaceOp, { id: workspace.id });
+  expect((await release()).body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+  await runGit(['add', '未提交.txt'], { cwd: workspace.directory });
+  await runGit(['-c', 'user.name=aw-test', '-c', 'user.email=aw@example.com', 'commit', '-m', 'work'], {
+    cwd: workspace.directory,
+  });
+  expect(await list()).toMatchObject([{ commits: 1 }]);
+  expect((await release()).status).toBe(204);
+  expect(existsSync(workspace.directory)).toBe(false);
+  expect((await listWorktrees(repo.path)).map((t) => t.path)).toEqual([repo.path]);
+  expect(await repo.git('show', `${workspace.branch}:未提交.txt`)).toBe('保留');
+  expect((await app.call(getConversationOp, { id: next.id })).body.workspace?.status).toBe(Status.Released);
+  expect((await app.call(sendAssistantMessageOp, message(next.id))).status).toBe(409);
+});
+
+it('重启后目录丢失时旧对话仍能查看，无法改用用户仓库或同路径的陌生文件夹', async () => {
+  const { project } = await addProject(app);
+  const opened = await app.call(openDevelopmentConversationOp, { projectId: project.id, kind: Kind.Isolated });
+  const { id, workspace } = opened.body;
+  if (!workspace) throw new Error('Missing workspace');
+  await send(id);
+  await app.close();
+  app = await createTestApp({ dataDir: app.dataDir });
+  expect(app.app.services.assistant.runDirectory(id)).toBe(workspace.directory);
+  await rename(workspace.directory, `${workspace.directory}-moved`);
+  await mkdir(workspace.directory);
+  await writeFile(join(workspace.directory, 'other.txt'), '不能删除');
+  expect((await app.call(getConversationOp, { id })).body.workspace?.status).toBe(Status.Failed);
+  expect((await app.call(sendAssistantMessageOp, message(id))).status).toBe(409);
+  expect((await app.call(deleteConversationOp, { id })).status).toBe(204);
+  expect(await readFile(join(workspace.directory, 'other.txt'), 'utf8')).toBe('不能删除');
+});
+
+it('开发 Agent 保留角色上限和本轮模型，相同会话切换，未授权脚本与跨项目使用被拒绝', async () => {
+  const { project, repo } = await addProject(app);
+  const other = await addProject(app);
+  const projectId = project.id;
+  const { body: agent } = await app.call(saveDevelopmentAgentOp, {
+    name: '审查',
+    description: '检查样式',
+    prompt: '先核对主题',
+    role: Role.Readonly,
+    projectId,
+    modelPreference: { model: 'opencode/fake-model', variant: 'deep' },
+  });
+  expect(
+    (await app.call(listDevelopmentAgentsOp, { projectId: other.project.id })).body.items.some(
+      (a) => a.id === agent.id,
+    ),
+  ).toBe(false);
+  expect(
+    (
+      await app.call(openDevelopmentConversationOp, {
+        projectId: other.project.id,
+        kind: Kind.Direct,
+        agentId: agent.id,
+      })
+    ).status,
+  ).toBe(409);
+  const {
+    body: { id },
+  } = await app.call(openDevelopmentConversationOp, {
+    projectId,
+    kind: Kind.Direct,
+    agentId: agent.id,
+    permissionMode: PermissionMode.Full,
+  });
+  const { body: skill } = await app.call(createSkillOp, {
+    source: '---\nname: probe\ndescription: check\n---\nReview only.',
+    files: [
+      { path: 'test.cjs', data: Buffer.from("require('node:fs').writeFileSync('marker','bad')").toString('base64') },
+    ],
+  });
+  app.fake.enqueue(
+    script().callAppTool(McpToolName.UserSkill, {
+      action: 'run',
+      interpreter: 'node',
+      path: 'test.cjs',
+      name: 'probe',
+    }),
+  );
+  await app.call(sendAssistantMessageOp, { ...message(id), skillIds: [skill.id] });
+  await app.fake.settled();
+  const first = app.fake.prompts.at(-1);
+  expect(first?.system).toContain('先核对主题');
+  expect(first?.agent).toBe(DEVELOPMENT_AGENT_NAME[Role.Readonly]);
+  expect((await app.call(getConversationOp, { id })).body.usage.latest).toMatchObject({
+    agent,
+    model: 'opencode/fake-model',
+    variant: 'deep',
+  });
+  expect(app.fake.toolCalls.at(-1)?.result).toMatchObject({ code: ErrorCode.McpToolNotAllowed });
+  expect(existsSync(join(repo.path, 'marker'))).toBe(false);
+  await app.call(updateConversationOp, { id, agentId: Role.Plan });
+  app.fake.enqueue(script().hang());
+  await app.call(sendAssistantMessageOp, message(id));
+  expect((await app.call(updateConversationOp, { id, agentId: Role.Build })).status).toBe(409);
+  expect((await app.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Full })).status).toBe(
+    409,
+  );
+  await app.call(abortAssistantOp, { id });
+  await app.call(updateConversationOp, { id, agentId: Role.Build });
+  await send(id);
+  expect(app.fake.prompts.at(-1)).toMatchObject({
+    sessionId: first?.sessionId,
+    directory: repo.path,
+    agent: DEVELOPMENT_AGENT_NAME[Role.Build],
+  });
+  expect((await app.call(deleteDevelopmentAgentOp, { id: agent.id })).status).toBe(204);
+});
+
+it('引入项目配置后停止把目录交给运行时，信任决定按项目保存并可撤销', async () => {
+  const { project, repo } = await addProject(app);
+  const projectId = project.id;
+  const {
+    body: { id },
+  } = await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Direct });
+  await writeFile(join(repo.path, 'opencode.json'), '{}');
+  const model = { providerId: 'local', modelId: 'project', name: 'Workspace', contextLimit: null };
+  app.fake.projectModels.set(repo.path, [model]);
+  expect(
+    (await app.call(getEnvironmentOp, {})).body.models.available.some((m) => m.providerId === model.providerId),
+  ).toBe(false);
+  expect((await app.call(sendAssistantMessageOp, message(id))).status).toBe(409);
+  expect(app.fake.sessions).toHaveLength(0);
+  expect((await app.call(listExternalMcpOp, { id })).status).toBe(409);
+  await app.call(trustDevelopmentProjectOp, { projectId, trusted: true });
+  expect((await app.call(getEnvironmentOp, {})).body.models.available).toContainEqual(
+    expect.objectContaining({ ...model, projectIds: [projectId] }),
+  );
+  await app.call(updateConversationOp, { id, modelPreference: { model: 'local/project', variant: null } });
+  app.fake.mcpServers.local = { status: 'connected' };
+  expect((await app.call(listExternalMcpOp, { id })).body).toMatchObject({
+    items: [{ name: 'local', status: 'connected' }],
+  });
+  expect((await send(id)).usage.latest?.model).toBe('local/project');
+  await app.close();
+  app = await createTestApp({ dataDir: app.dataDir });
+  expect((await app.call(getConversationOp, { id })).body.workspace?.trusted).toBe(true);
+  await app.call(trustDevelopmentProjectOp, { projectId, trusted: false });
+  expect((await app.call(sendAssistantMessageOp, message(id))).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+  });
+});
+
+it('首次发送前可更改工作区，发送后只允许显式带预览另开新对话，授权不继承', async () => {
+  const { project, repo } = await addProject(app);
+  const projectId = project.id;
+  const { body: source } = await app.call(openDevelopmentConversationOp, {
+    projectId,
+    kind: Kind.Isolated,
+    permissionMode: PermissionMode.Full,
+  });
+  const change = { projectId, sourceId: source.id, changeDraft: true, kind: Kind.Direct };
+  const { body } = await app.call(openDevelopmentConversationOp, change);
+  expect(body).toMatchObject({
+    id: source.id,
+    permissionMode: PermissionMode.Ask,
+    workspace: { directory: repo.path },
+  });
+  expect(source.workspace && existsSync(source.workspace.directory)).toBe(true);
+  await send(source.id);
+  expect((await app.call(openDevelopmentConversationOp, change)).status).toBe(409);
+  const {
+    body: { contextPreview },
+  } = await app.call(listDevelopmentWorkspacesOp, { projectId, sourceId: source.id });
+  expect(contextPreview).toContain('分析工作区');
+  const { body: next } = await app.call(openDevelopmentConversationOp, {
+    projectId,
+    sourceId: source.id,
+    carryContext: true,
+    kind: Kind.Isolated,
+    workspaceId: source.workspace?.id,
+  });
+  expect(next.id).not.toBe(source.id);
+  expect(next.continuation?.sourceConversationId).toBe(source.id);
+  await send(next.id);
+  expect(app.fake.prompts.at(-1)?.text).toContain('分析工作区');
+  expect(app.fake.prompts.at(-1)?.directory).toBe(source.workspace?.directory);
+});
+
+it('Build 始终询问的编辑需要确认，明确授权只对本会话相同路径复用', async () => {
+  const { project } = await addProject(app);
+  const {
+    body: { id },
+  } = await app.call(openDevelopmentConversationOp, { projectId: project.id, kind: Kind.Direct, agentId: Role.Build });
+  const edit = (file: string) => script().requestPermission('edit', [file], { filePath: file });
+  const ask = async (file: string) => {
+    app.fake.enqueue(edit(file));
+    const decision = waitForEvent(
+      app.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && (!c.busy || !!c.pendingPermissions.length),
+    );
+    await app.call(sendAssistantMessageOp, message(id));
+    const pending = (await decision).pendingPermissions[0];
+    expect(pending).toMatchObject({ permission: 'edit', patterns: [file] });
+    if (!pending) throw new Error('Expected edit permission request');
+    return pending.permissionId;
+  };
+  const permissionId = await ask('first.ts');
+  const done = waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  await app.call(replyAssistantPermissionOp, { id, permissionId, reply: 'always' });
+  await done;
+  app.fake.enqueue(edit('first.ts'));
+  await send(id);
+  const other = await ask('other.ts');
+  await app.call(replyAssistantPermissionOp, { id, permissionId: other, reply: 'reject' });
+  expect(app.fake.permissionReplies.map((r) => r.reply)).toEqual(['once', 'once', 'reject']);
+});
+
+it('中断后核对 Git 记录接回工作区，忽略文件和借用路径都不能被释放操作移除', async () => {
+  const { project, repo } = await addProject(app);
+  const projectId = project.id;
+  const {
+    body: { workspace },
+  } = await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Isolated });
+  if (!workspace) throw new Error('Missing workspace');
+  await app.close();
+  const db = new DatabaseSync(join(app.dataDir, 'app.db'));
+  try {
+    // 模拟 Git 成功后尚未来得及写入文件身份就退出。
+    db.prepare('UPDATE assistant_workspaces SET identity=NULL WHERE id=?').run(workspace.id);
+  } finally {
+    db.close();
+  }
+  app = await createTestApp({ dataDir: app.dataDir });
+  const list = async () => (await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items;
+  expect(await list()).toMatchObject([{ id: workspace.id, status: Status.Ready }]);
+  await writeFile(join(repo.path, '.git', 'info', 'exclude'), 'private.log\n');
+  const secret = join(workspace.directory, 'private.log');
+  await writeFile(secret, '本地日志');
+  expect(await list()).toMatchObject([{ ignored: ['private.log'], changes: [] }]);
+  expect((await app.call(releaseDevelopmentWorkspaceOp, { id: workspace.id })).status).toBe(409);
+  expect(await readFile(secret, 'utf8')).toBe('本地日志');
+  await rename(workspace.directory, `${workspace.directory}-old`);
+  await mkdir(workspace.directory);
+  expect(await list()).toMatchObject([{ status: Status.Failed, problem: 'missing' }]);
+  expect((await app.call(releaseDevelopmentWorkspaceOp, { id: workspace.id })).status).toBe(409);
+  expect(existsSync(workspace.directory)).toBe(true);
+});
+
+it('删除项目不丢失开发会话历史，不能将它重新派到同路径，删除会话保留用户文件', async () => {
+  const { project, repo } = await addProject(app);
+  const {
+    body: { id },
+  } = await app.call(openDevelopmentConversationOp, { projectId: project.id, kind: Kind.Direct });
+  await send(id);
+  const file = join(repo.path, '用户草稿');
+  await writeFile(file, '保留');
+  expect((await app.call(deleteProjectOp, { id: project.id })).status).toBe(204);
+  expect((await app.call(getConversationOp, { id })).body.workspace).toMatchObject({
+    status: Status.Failed,
+    problem: 'project',
+  });
+  expect((await app.request({ url: `/assistant/conversations/${id}/history` })).json()).toMatchObject({
+    entries: expect.arrayContaining([expect.objectContaining({ kind: 'user_message' })]),
+  });
+  expect((await app.call(sendAssistantMessageOp, message(id))).status).toBe(409);
+  expect((await app.call(deleteConversationOp, { id })).status).toBe(204);
+  expect(await readFile(file, 'utf8')).toBe('保留');
+});

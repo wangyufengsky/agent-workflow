@@ -5,6 +5,7 @@ import { type AttachmentsServiceDeps, createAttachmentsService } from './attachm
 
 export type { Owner as AttachmentOwner } from './attachments.repo.ts';
 export type { AttachmentsService } from './attachments.service.ts';
+export { asText as attachmentText } from './attachments.service.ts';
 export { attachmentRefsTable, attachmentsTable } from './attachments.table.ts';
 
 export function createAttachmentsModule(deps: AttachmentsServiceDeps) {

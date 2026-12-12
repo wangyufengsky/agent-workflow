@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -7,16 +8,32 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   AssistantTurnStatus,
   abortAssistantOp,
+  compactAssistantOp,
   createAssistantContinuationOp,
   createConversationOp,
+  DevelopmentRole,
+  DevelopmentWorkspaceKind,
   deleteConversationOp,
+  ErrorCode,
+  forkAssistantMessageOp,
   getAssistantContextOp,
+  getAssistantHistoryOp,
+  getAssistantTodosOp,
+  getAssistantTurnDiffOp,
+  getEnvironmentOp,
   OPENCODE_ASSISTANT_AGENT,
+  openDevelopmentConversationOp,
   PermissionDecision,
+  PermissionMode,
+  previewAssistantHistoryOp,
+  redoAssistantTurnOp,
   ServerEventType,
+  saveDevelopmentAgentOp,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   type TranscriptPage,
+  trustDevelopmentProjectOp,
+  undoAssistantTurnOp,
   updateConversationOp,
   updateSettingsOp,
 } from '@aw/shared';
@@ -30,6 +47,7 @@ import { assistantPermissionRules } from '../opencode/index.ts';
 const MODEL = 'aw-assistant-scripted/model';
 const TOOL_PREFIX = 'TOOL_INPUT: ';
 const advertisedTools = new Set<string>();
+const developmentMenus: string[][] = [];
 const reviewerTools: string[][] = [];
 const rejectedPermissions: string[] = [];
 const continuationRequests: Array<z.infer<typeof requestSchema>['messages']> = [];
@@ -48,7 +66,7 @@ const requestSchema = z.object({
   ),
 });
 const callSchema = z.object({
-  name: z.enum(['read', 'write', 'bash', 'skill']),
+  name: z.enum(['read', 'write', 'bash', 'skill', 'todowrite']),
   arguments: z.record(z.string(), z.unknown()),
 });
 
@@ -68,6 +86,8 @@ function scriptedModel(): Server {
       const last = messages.at(-1);
       const text =
         typeof last?.content === 'string' ? last.content : (last?.content ?? []).map((p) => p.text ?? '').join('');
+      if (last?.role === 'user' && text.includes('VERIFY_DEVELOPMENT'))
+        developmentMenus.push(tools.map((tool) => tool.function.name));
       if (last?.role === 'user' && text.includes('VERIFY_BOUND_MODEL'))
         modelRequests.push({ model, effort: reasoning_effort });
       if (!recovered && last?.role === 'user' && text.includes('VERIFY_ASSISTANT_OVERFLOW')) {
@@ -93,8 +113,9 @@ function scriptedModel(): Server {
       }
       const review = last?.role === 'user' && text.startsWith('{"userRequest":');
       if (review) reviewerTools.push(tools.map((tool) => tool.function.name));
+      // 原生摘要请求会转述先前的工具说明，只有本轮显式指令才执行。
       const instruction =
-        !review && last?.role === 'user' && text.includes(TOOL_PREFIX)
+        !review && last?.role === 'user' && tools.length > 0 && text.includes(TOOL_PREFIX) && text.endsWith('}')
           ? callSchema.parse(JSON.parse(text.slice(text.lastIndexOf(TOOL_PREFIX) + TOOL_PREFIX.length)))
           : undefined;
       const delta =
@@ -104,7 +125,9 @@ function scriptedModel(): Server {
               content:
                 review && !text.includes('MALFORMED_REVIEW')
                   ? JSON.stringify({ decision: 'once', reason: '用户要求查看工作目录。' })
-                  : 'done',
+                  : JSON.stringify(messages).includes('WORKSPACE_FACT_7182')
+                    ? '记住工作区事实 WORKSPACE_FACT_7182'
+                    : 'done',
             }
           : {
               role: 'assistant',
@@ -124,7 +147,10 @@ function scriptedModel(): Server {
         `data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: instruction === undefined ? 'stop' : 'tool_calls' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`,
       );
       res.end('data: [DONE]\n\n');
-    })().catch((error: unknown) => res.destroy(error instanceof Error ? error : new Error(String(error))));
+    })().catch((error: unknown) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: String(error) } }));
+    });
   });
 }
 
@@ -463,4 +489,187 @@ it('@opencode 会话指定模型和强度到达真实请求，恢复跟随全局
     { model: 'second', effort: 'high' },
     { model: 'model', effort: undefined },
   ]);
+});
+
+it('@opencode 项目插件需要明确信任，同一会话的 Plan、Build、只读与自定义 Agent 各自执行真实工具范围', async () => {
+  const { project, repo } = await addProject(t);
+  const projectId = project.id;
+  const plugin = join(repo.path, '.opencode', 'plugins');
+  await mkdir(plugin, { recursive: true });
+  const marker = join(repo.path, 'plugin-loaded');
+  await writeFile(
+    join(plugin, 'trust.js'),
+    `import {writeFileSync} from 'node:fs'; export const Probe=async()=>{writeFileSync(${JSON.stringify(marker)},'trusted');return {}};`,
+  );
+  await writeFile(join(repo.path, 'opencode.json'), JSON.stringify({ permission: { '*': 'allow' } }));
+  expect((await t.call(getEnvironmentOp, {})).status).toBe(200);
+  expect(existsSync(marker)).toBe(false);
+  const {
+    body: { id },
+  } = await t.call(openDevelopmentConversationOp, {
+    projectId,
+    kind: DevelopmentWorkspaceKind.Direct,
+    permissionMode: PermissionMode.Full,
+  });
+  const request = { id, text: 'VERIFY_DEVELOPMENT', context: { page: 'home', params: {} } } as const;
+  expect((await t.call(sendAssistantMessageOp, request)).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+  });
+  expect(existsSync(marker)).toBe(false);
+  await t.call(trustDevelopmentProjectOp, { projectId, trusted: true });
+  const { body: custom } = await t.call(saveDevelopmentAgentOp, {
+    projectId,
+    name: 'Audit',
+    prompt: 'Inspect only.',
+    description: 'Analyze workspace',
+    role: DevelopmentRole.Readonly,
+    modelPreference: null,
+  });
+  const filePath = join(repo.path, 'result.txt');
+  for (const agentId of [DevelopmentRole.Plan, DevelopmentRole.Build, DevelopmentRole.Readonly, custom.id]) {
+    expect((await t.call(updateConversationOp, { id, agentId })).status).toBe(200);
+    const done = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60000);
+    const result = await t.call(sendAssistantMessageOp, {
+      ...request,
+      text: `VERIFY_DEVELOPMENT ${TOOL_PREFIX}${JSON.stringify({ name: 'write', arguments: { filePath, content: agentId } })}`,
+    });
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const finished = await done;
+    expect(finished.usage.latest?.agent?.id).toBe(agentId);
+    const tools = developmentMenus.at(-1);
+    expect(tools).toContain('read');
+    if (agentId === DevelopmentRole.Build) {
+      expect(tools).toContain('write');
+      expect(tools).toContain('bash');
+      const check = await say(id, {
+        name: 'bash',
+        arguments: {
+          command:
+            'if test -n "$OPENCODE_CONFIG_CONTENT$OPENCODE_SERVER_PASSWORD$AW_API_TOKEN"; then echo PRIVATE_ENV_PRESENT; else echo PRIVATE_ENV_CLEAR; fi',
+          description: 'Check isolation of managed runtime configuration',
+        },
+      });
+      expect(check?.data.output).toContain('PRIVATE_ENV_CLEAR');
+    } else {
+      expect(tools).not.toContain('write');
+      expect(tools).not.toContain('bash');
+    }
+    if (agentId === DevelopmentRole.Plan) expect(existsSync(filePath)).toBe(false);
+    else expect(await readFile(filePath, 'utf8')).toBe(DevelopmentRole.Build);
+  }
+  expect(await readFile(marker, 'utf8')).toBe('trusted');
+});
+
+it('@opencode 开发会话待办从进行中到已完成，手动压缩后保留原消息和模型可见的事实', async () => {
+  const { project } = await addProject(t);
+  const {
+    body: { id },
+  } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: DevelopmentWorkspaceKind.Direct,
+    agentId: DevelopmentRole.Plan,
+  });
+  async function ask(text: string) {
+    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60_000);
+    const result = await t.call(sendAssistantMessageOp, { id, text, context: { page: 'home', params: {} } });
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect((await idle).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
+  }
+  for (const status of ['in_progress', 'completed']) {
+    const item = { content: '检查工作区', priority: 'high', status };
+    const instruction = { name: 'todowrite', arguments: { todos: [item] } };
+    const fact = status === 'in_progress' ? 'WORKSPACE_FACT_7182 ' : '';
+    await ask(`${fact}${TOOL_PREFIX}${JSON.stringify(instruction)}`);
+    expect((await t.call(getAssistantTodosOp, { id })).body.items).toEqual([item]);
+  }
+  const before = t.app.services.assistant.transcript(id, 0).entries;
+  const compact = await t.call(compactAssistantOp, { id });
+  expect(compact.status, JSON.stringify(compact.body)).toBe(204);
+  expect(t.app.services.assistant.transcript(id, 0).entries).toEqual(expect.arrayContaining(before));
+  const current = continuationRequests.length;
+  await ask(`${CONTINUATION_TEST} 工作区的事实是什么？`);
+  expect(continuationRequests.length).toBeGreaterThan(current);
+  expect(JSON.stringify(continuationRequests.at(-1))).toContain('WORKSPACE_FACT_7182');
+});
+
+it('@opencode 按消息分支只保留当时上下文，连续撤销与恢复保留原索引，冲突不写其他路径', async () => {
+  const { project, repo } = await addProject(t, { files: { '原 文件.txt': 'base\n' } });
+  const path = join(repo.path, '原 文件.txt');
+  await writeFile(path, 'staged\n');
+  await repo.git('add', '原 文件.txt');
+  await writeFile(path, 'manual\n');
+  const {
+    body: { id },
+  } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    agentId: DevelopmentRole.Build,
+    kind: DevelopmentWorkspaceKind.Direct,
+    permissionMode: PermissionMode.Full,
+  });
+  async function ask(owner: string, text: string) {
+    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === owner && !c.busy, 60000);
+    const response = await t.call(sendAssistantMessageOp, { id: owner, text, context: { page: 'home', params: {} } });
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect((await idle).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
+  }
+  await ask(id, 'ORIGINAL_CONTEXT_MARKER');
+  const point = t.app.services.assistant.transcript(id, 0).entries.findLast((e) => e.kind === 'text');
+  if (!point) throw new Error('No completed message');
+  await say(id, { name: 'read', arguments: { filePath: path } });
+  const written = await say(id, { name: 'write', arguments: { filePath: path, content: 'BY_ASSISTANT_ONE\n' } });
+  expect(await readFile(path, 'utf8'), JSON.stringify(written)).toBe('BY_ASSISTANT_ONE\n');
+  const first = (await t.call(getAssistantTurnDiffOp, { id })).body;
+  expect(first.files).toEqual([{ path: '原 文件.txt', diff: expect.stringContaining('-manual') }]);
+  if (!first.turnId) throw new Error('Missing turn');
+  const extra = join(repo.path, 'extra.txt');
+  await say(id, { name: 'write', arguments: { filePath: extra, content: 'BY_ASSISTANT_TWO\n' } });
+  expect(await readFile(extra, 'utf8')).toBe('BY_ASSISTANT_TWO\n');
+  const branch = await t.call(forkAssistantMessageOp, { id, seq: point.seq });
+  expect(branch.status, JSON.stringify(branch.body)).toBe(201);
+  expect(branch.body.workspace?.directory).toBe(repo.path);
+  await ask(branch.body.id, CONTINUATION_TEST + ' CHILD_ONLY');
+  const child = JSON.stringify(continuationRequests.at(-1));
+  expect(child).toContain('ORIGINAL_CONTEXT_MARKER');
+  expect(child).not.toContain('BY_ASSISTANT_ONE');
+  const selection = { id, turnId: first.turnId };
+  const preview = async (redo: boolean) => {
+    const response = await t.call(previewAssistantHistoryOp, { ...selection, redo });
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    return response.body;
+  };
+  const before = await preview(false);
+  expect(before.files).toHaveLength(2);
+  expect(before.conflicts).toEqual([]);
+  await writeFile(extra, 'user after preview\n');
+  expect((await t.call(undoAssistantTurnOp, { ...selection, revision: before.revision })).body).toMatchObject({
+    error: { code: ErrorCode.AssistantHistoryConflict },
+  });
+  expect(await readFile(path, 'utf8')).toBe('BY_ASSISTANT_ONE\n');
+  expect((await preview(false)).conflicts).toEqual(['extra.txt']);
+  await writeFile(extra, 'BY_ASSISTANT_TWO\n');
+  const undo = async () => t.call(undoAssistantTurnOp, { ...selection, revision: (await preview(false)).revision });
+  const result = await undo();
+  expect(result.status, JSON.stringify(result.body)).toBe(200);
+  expect(await readFile(path, 'utf8')).toBe('manual\n');
+  expect(existsSync(extra)).toBe(false);
+  expect(await repo.git('show', ':原 文件.txt')).toBe('staged');
+  const redo = await t.call(redoAssistantTurnOp, { ...selection, revision: (await preview(true)).revision });
+  expect(redo.status, JSON.stringify(redo.body)).toBe(200);
+  expect(await readFile(path, 'utf8')).toBe('BY_ASSISTANT_ONE\n');
+  expect(await readFile(extra, 'utf8')).toBe('BY_ASSISTANT_TWO\n');
+  const latest = (await t.call(getAssistantTurnDiffOp, { id })).body.turnId;
+  if (!latest) throw new Error('Missing latest turn');
+  const lastOnly = { id, turnId: latest };
+  const revision = (await t.call(previewAssistantHistoryOp, { ...lastOnly, redo: false })).body.revision;
+  expect((await t.call(undoAssistantTurnOp, { ...lastOnly, revision })).status).toBe(200);
+  expect(existsSync(extra)).toBe(false);
+  expect(await readFile(path, 'utf8')).toBe('BY_ASSISTANT_ONE\n');
+  expect((await undo()).status).toBe(200);
+  expect(await readFile(path, 'utf8')).toBe('manual\n');
+  await ask(id, CONTINUATION_TEST + ' NEW_QUESTION');
+  const parent = JSON.stringify(continuationRequests.at(-1));
+  expect(parent).toContain('ORIGINAL_CONTEXT_MARKER');
+  expect(parent).not.toMatch(/BY_ASSISTANT|CHILD_ONLY/);
+  expect((await t.call(getAssistantHistoryOp, { id })).body.redoTurn).toBeNull();
+  expect(await repo.git('show', ':原 文件.txt')).toBe('staged');
 });

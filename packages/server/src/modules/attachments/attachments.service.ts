@@ -33,6 +33,7 @@ import {
   type ReadSheetOutput,
   type SheetPreviewDTO,
   type SnapshotProjectFileRequest,
+  type WorkspaceReference,
   WorktreeStatus,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
@@ -97,7 +98,7 @@ const decode = (encoding: string, bytes: Uint8Array) => {
  * Text is strict UTF-8 without NUL bytes, whatever the name or MIME type says (30 §3.1). A `.csv` / `.tsv` / `.txt`
  * that is not UTF-8 is read as GB18030 instead (39 §4); it is stored as UTF-8.
  */
-function asText(bytes: Uint8Array, name: string): string {
+export function asText(bytes: Uint8Array, name: string): string {
   const text = decode('utf-8', bytes) ?? (LEGACY_TEXT_NAME.test(name) ? decode('gb18030', bytes) : undefined);
   if (text === undefined || text.includes('\0')) {
     throw new AppError(ErrorCode.AttachmentInvalidType, 'Not text', { reason: AttachmentRejection.NotText });
@@ -420,6 +421,25 @@ export function createAttachmentsService({
       );
     },
 
+    /** 工作区已核对版本，直接保存同一份内容，避免二次读盘时版本变化。 */
+    saveWorkspaceFile(projectId: string, { workspaceId, path, lines, version }: WorkspaceReference, text: string) {
+      const now = clock.now();
+      const sizeBytes = Buffer.byteLength(text);
+      if (sizeBytes > ATTACHMENT_BYTES_MAX) throw tooLarge(AttachmentLimit.Bytes, ATTACHMENT_BYTES_MAX);
+      return save(
+        {
+          id: randomUUID(),
+          source: AttachmentSource.ProjectFile,
+          name: basename(path) + (lines === undefined ? '' : `:${lines.from}-${lines.to}`),
+          sizeBytes,
+          origin: { projectId, workspaceId, version, path, lines: lines ?? null, taskId: null, readAt: now },
+          format: AttachmentFormat.Text,
+          meta: null,
+          createdAt: now,
+        },
+        text,
+      );
+    },
     /** A snapshot of a project file (30 §2.1): later changes to the file do not change it. */
     async snapshotProjectFile({ projectId, taskId, path, lines }: SnapshotProjectFileRequest): Promise<AttachmentDTO> {
       const file = await locateRepoFile(rootOf(projectId, taskId), path);

@@ -45,6 +45,8 @@ import { useContextAttachments } from '../assistant/context-attachments.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { useAsk } from '../assistant/use-ask.ts';
+import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
+import { useWorkbench } from '../assistant/workspace-state.ts';
 import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
 import { attachmentQuery } from '../attachments/attachments.api.ts';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
@@ -58,7 +60,6 @@ import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { ProjectPicker } from '../projects/project-picker.tsx';
 import type { DraftRequirement } from '../requirements/checklist-editor.tsx';
 import { ChecklistField } from '../requirements/checklist-field.tsx';
-import { useSlashSkills } from '../skills/assistant-skill-picker.tsx';
 import { WorkflowSkillSummary } from '../skills/workflow-skill-summary.tsx';
 import { workflowsQuery } from '../tasks/tasks.queries.ts';
 import { ComparisonReplayFields, type ReplayChoice } from './comparison-replay-fields.tsx';
@@ -139,7 +140,11 @@ export function HomeComposer({
   ]);
   const prefill = useQueries({ queries: prefillIds.map(attachmentQuery) });
   const prefillAttachments = prefill.flatMap(({ data }) => (data === undefined ? [] : [data]));
-  const files = useAttachmentDraft(prefillIds.length + (knowledgeDraft === undefined ? 0 : 1), conversation?.id);
+  const reserved = useWorkbench(conversation?.id ?? '').refs?.length ?? 0;
+  const files = useAttachmentDraft(
+    reserved + prefillIds.length + (knowledgeDraft === undefined ? 0 : 1),
+    conversation?.id,
+  );
   const context = useContextAttachments(files);
   const [flowsOpen, setFlowsOpen] = useState(false);
   const flowsId = useId();
@@ -310,7 +315,9 @@ export function HomeComposer({
       : projects.find((p) => p.id === selectedAssistantId);
   const pickers = useAttachmentPickers(
     files,
-    attachmentProject === undefined ? undefined : { projectId: attachmentProject.id, refName: 'HEAD' },
+    attachmentProject === undefined || (workflowKey === undefined && conversation?.workspace)
+      ? undefined
+      : { projectId: attachmentProject.id, refName: 'HEAD' },
   );
   // A base branch belongs to the project it was picked in.
   const changeProject = (id: string) => {
@@ -401,7 +408,18 @@ export function HomeComposer({
     e.preventDefault();
     send();
   };
-  const slash = useSlashSkills(input, text, setText, skillIds, setSkillIds, mode === undefined, selectedAssistantId);
+  const slash = useWorkspaceInput(
+    input,
+    text,
+    setText,
+    skillIds,
+    setSkillIds,
+    mode === undefined,
+    conversation,
+    selectedAssistantId,
+    { attachmentIds: files.ids, clearAttachments: files.clear, permissionMode: chatMode },
+    model.ref,
+  );
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.keyDown(e)) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -768,6 +786,7 @@ export function HomeComposer({
         )}
         <div className={styles.boxFoot}>
           <AddMenu items={addItems} onOpen={context.capture} />
+          {slash.controls}
           {mode === undefined && model.picker}
 
           {!initiativeMode && (

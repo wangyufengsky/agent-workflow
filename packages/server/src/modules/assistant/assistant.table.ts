@@ -5,6 +5,7 @@ import { initiativesTable } from '../initiatives/initiatives.table.ts';
 import { projectsTable } from '../projects/projects.table.ts';
 import { tasksTable } from '../tasks/tasks.table.ts';
 import { teamAnalysesTable } from '../team/team.table.ts';
+import { assistantWorkspacesTable } from './assistant.development.table.ts';
 
 /** 10 §4 assistant_conversations: one opencode session each, created with the first message. */
 export const assistantConversationsTable = sqliteTable(
@@ -20,6 +21,8 @@ export const assistantConversationsTable = sqliteTable(
     searchBytes: integer('search_bytes').notNull().default(0),
     /** Kept even if the project is deleted, so it cannot become a general chat silently. */
     projectId: text('project_id'),
+    workspaceId: text('workspace_id').references(() => assistantWorkspacesTable.id),
+    agentId: text('agent_id'),
     opencodeSessionId: text('opencode_session_id'),
     /** 旧会话目录不可由 opencode 请求参数改变，首次恢复时迁到独立会话。 */
     isolated: integer('isolated', { mode: 'boolean' }).notNull().default(false),
@@ -176,6 +179,8 @@ export const assistantTurnsTable = sqliteTable(
     tokensInput: integer('tokens_input'),
     tokensOutput: integer('tokens_output'),
     timeoutMs: integer('timeout_ms').notNull(),
+    developmentAgent: text('development_agent'),
+    permissionMode: text('permission_mode').$type<PermissionMode>(),
     /** JSON：跨重放识别已记录的步骤，以及将迟到用量归回原轮次。 */
     messageIds: text('message_ids').notNull(),
     stepIds: text('step_ids').notNull(),

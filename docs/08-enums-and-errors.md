@@ -776,3 +776,19 @@ class AppError extends Error {
 - `ServerEventType.PersonalBrowserUpdated` 为 `browser.personal_updated`，载荷为空对象，仅提示刷新个人页面或下载列表。操作不通过助手 MCP 暴露。
 - `McpToolName.UserSkill` 为 `user_skill`，见 [12](12-mcp-tools.md)。包处理错误沿用 `SKILL_INVALID`。入口最多 1,048,576 个字符，解包后文件最多 2,048 个、共 32 MiB。仅预览、保存和更新包的 HTTP 请求体允许 64 MiB，以容纳 Base64 与元数据。
 - `ASSISTANT_MODEL_UNAVAILABLE`（409）表示所选模型或强度在会话目录不可用。重新选择后再发送，不代用户改换模型。
+
+## 项目开发（50 · 07–14）
+
+`DevelopmentRole` 为 `plan`、`build`、`readonly`。个人或项目 Agent 保存基础角色及补充指令。`DevelopmentWorkspaceKind` 为 `direct` 或 `isolated`。`DevelopmentWorkspaceStatus` 为 `creating`、`ready`、`released`、`failed`，按持久记录、创建中的操作和实际目录计算。终端进程单独报告运行与退出码。撤销日志方向为 `undo` 或 `redo`。
+
+| 错误码 | HTTP | 用户可以做什么 |
+| --- | --- | --- |
+| ASSISTANT_WORKSPACE_UNAVAILABLE | 409 | 核对路径、项目配置与信任，恢复原目录或另选工作区 |
+| ASSISTANT_WORKSPACE_BUSY | 409 | 停止占用，核对锁定与未保存文件后再释放 |
+| ASSISTANT_AGENT_UNAVAILABLE | 409 | 重新选择当前项目可用的 Agent |
+| WORKSPACE_FILE_CHANGED | 409 | 按新内容重新选区 |
+| ASSISTANT_COMMAND_CHANGED | 409 | 重新选择命令并核对脚本 |
+| ASSISTANT_COMMAND_DENIED | 403 | 核对角色与脚本授权 |
+| ASSISTANT_TERMINAL_CLOSED | 409 | 新建终端，旧命令不会重放 |
+| ASSISTANT_HISTORY_CONFLICT | 409 | 检查提示的冲突路径、暂存与基准，再次预览 |
+| ASSISTANT_HISTORY_INTERRUPTED | 409 | 核对失败位置，继续未完成的文件操作 |

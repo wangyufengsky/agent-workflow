@@ -18,6 +18,13 @@ import { type ContextOwner, ownerLog } from './opencode.context-owner.ts';
 import type { createContextSummaries } from './opencode.summaries.ts';
 
 const directoryQuery = z.object({ directory: z.string().min(1), sessionId: z.string().optional() });
+const editEvent = z.object({
+  sessionId: z.string(),
+  directory: z.string(),
+  callId: z.string(),
+  phase: z.enum(['before', 'after']),
+  paths: z.array(z.string()),
+});
 const report = budgetSnapshotSchema.omit({ blocked: true }).extend({
   receipt: projectionReceiptSchema,
   directory: z.string(),
@@ -47,6 +54,7 @@ export function registerContextRoutes(
   server: FastifyInstance,
   deps: {
     recallTool(owner: ContextOwner, sessionId: string, directory: string): Promise<string | undefined>;
+    edit(owner: ContextOwner, event: z.infer<typeof editEvent>): Promise<void>;
     snapshots: ReturnType<typeof createBudgetSnapshots>;
     manage(owner: ContextOwner, sessionId: string, model: string): void;
     token: string;
@@ -63,6 +71,14 @@ export function registerContextRoutes(
     async (routes) => {
       routes.addHook('onRequest', async (req) => {
         if (!hasToken(req, deps.token)) throw new AppError(ErrorCode.Unauthorized, 'Invalid bridge token');
+      });
+      routes.post('/edits', async (req, reply) => {
+        const data = parseInput(editEvent, req.body);
+        const owner = deps.owner(data.sessionId, data.directory);
+        if (owner?.kind !== 'assistant')
+          throw new AppError(ErrorCode.McpToolNotAllowed, 'No active conversation for file edit');
+        await deps.edit(owner, data);
+        return reply.code(204).send();
       });
       routes.get('/scope', async (req) => {
         const { directory, sessionId } = parseInput(directoryQuery, req.query);

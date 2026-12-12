@@ -25,6 +25,7 @@ import {
   OpencodeEventType,
   parseGlobalEvent,
 } from './opencode.events.ts';
+import { terminalClient } from './opencode.pty.ts';
 import type { OpencodeRuntime } from './opencode.runtime.ts';
 
 /** Error responses are thrown (and translated by `request`) instead of returned. */
@@ -80,6 +81,7 @@ export type PromptInput = {
   model?: ModelRef;
   /** Appended to the agent prompt for this message (role prompt, 12 §2). */
   system?: string;
+  command?: string;
   text: string;
 };
 
@@ -92,6 +94,9 @@ export type OpencodeClient = {
   isConnected(): boolean;
   /** Returns the new session id. */
   createSession(input: CreateSessionInput): Promise<string>;
+  forkSession(input: SessionRequest & { messageId?: string }): Promise<string>;
+  sessionTodos(input: SessionRequest): Promise<Array<{ content: string; status: string; priority: string }>>;
+  createTerminal: ReturnType<typeof terminalClient>;
   readToolOutput(input: SessionRequest & { messageId: string; partId: string }): Promise<string | undefined>;
   nativeToolBytes(directory: string, model: ModelRef): Promise<number>;
   sessionMessages(input: SessionRequest): Promise<import('@aw/shared/context').Messages>;
@@ -258,8 +263,75 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     return { model: { providerID: entry.providerId, modelID: entry.modelId }, variant };
   }
 
+  async function runCommand(
+    {
+      sessionId,
+      directory,
+      agent,
+      model,
+      efforts,
+      text,
+      messageId,
+      signal,
+    }: Parameters<OpencodeClient['runCommand']>[0],
+    context?: string,
+  ) {
+    const selected = await selection(directory, model, efforts, signal);
+    const separator = text.search(/\s/);
+    const { data } = await request('session.command', () =>
+      runtime.sdk().session.command(
+        {
+          sessionID: sessionId,
+          directory,
+          agent,
+          ...(selected.model ? { model: selected.model.providerID + '/' + selected.model.modelID } : {}),
+          ...(selected.variant ? { variant: selected.variant } : {}),
+          command: text.slice(1, separator === -1 ? undefined : separator),
+          ...(messageId === undefined ? {} : { messageID: messageId }),
+          ...(context
+            ? {
+                parts: [
+                  {
+                    type: 'file' as const,
+                    mime: 'text/plain',
+                    filename: 'context.txt',
+                    url: 'data:text/plain;base64,' + Buffer.from(context).toString('base64'),
+                  },
+                ],
+              }
+            : {}),
+          arguments: separator === -1 ? '' : text.slice(separator).trimStart(),
+        },
+        requestOptions(signal),
+      ),
+    );
+    if (data.info.error !== undefined) {
+      throw new AppError(ErrorCode.OpencodeRequestFailed, describeOpencodeError(data.info.error), {
+        operation: 'session.command',
+        responseReceived: true,
+      });
+    }
+  }
   return {
     isConnected: runtime.isReady,
+    createTerminal: terminalClient(runtime, request, log),
+    async sessionTodos({ sessionId, directory, signal }) {
+      const { data } = await request('session.todo', () =>
+        runtime.sdk().session.todo({ sessionID: sessionId, directory }, requestOptions(signal)),
+      );
+      return data;
+    },
+    async forkSession({ sessionId, directory, messageId, signal }) {
+      const { data } = await request('session.fork', () =>
+        runtime
+          .sdk()
+          .session.fork(
+            { sessionID: sessionId, directory, ...(messageId ? { messageID: messageId } : {}) },
+            requestOptions(signal),
+          ),
+      );
+      return data.id;
+    },
     shutdown: runtime.shutdown,
     async createSession({ directory, title, agent, permission, signal }) {
       if (
@@ -380,32 +452,8 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         ),
       );
     },
-    async runCommand({ sessionId, directory, agent, model, efforts, text, messageId, signal }) {
-      const selected = await selection(directory, model, efforts, signal);
-      const separator = text.search(/\s/);
-      const { data } = await request('session.command', () =>
-        runtime.sdk().session.command(
-          {
-            sessionID: sessionId,
-            directory,
-            agent,
-            ...(selected.model ? { model: selected.model.providerID + '/' + selected.model.modelID } : {}),
-            ...(selected.variant ? { variant: selected.variant } : {}),
-            command: text.slice(1, separator === -1 ? undefined : separator),
-            ...(messageId === undefined ? {} : { messageID: messageId }),
-            arguments: separator === -1 ? '' : text.slice(separator).trimStart(),
-          },
-          requestOptions(signal),
-        ),
-      );
-      if (data.info.error !== undefined) {
-        throw new AppError(ErrorCode.OpencodeRequestFailed, describeOpencodeError(data.info.error), {
-          operation: 'session.command',
-          responseReceived: true,
-        });
-      }
-    },
-    promptAssistant({ sessionId, directory, agent, model, efforts, system, text, messageId }) {
+    runCommand,
+    promptAssistant({ command, sessionId, directory, agent, model, efforts, system, text, messageId }) {
       const accepted = Promise.withResolvers<void>();
       const started = Promise.withResolvers<void>();
       let running = false;
@@ -424,25 +472,40 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         }
       };
       listeners.add(observe);
-      const completed = request('session.prompt', async () =>
-        runtime.sdk().session.prompt(
-          {
-            sessionID: sessionId,
-            messageID: messageId,
-            directory,
-            agent,
-            ...(await selection(directory, model, efforts, abort.signal)),
-            ...(system === undefined ? {} : { system }),
-            parts: [{ type: 'text', text }],
-          },
-          { ...THROW, signal: abort.signal },
-        ),
-      )
+      const result = command
+        ? runCommand(
+            {
+              sessionId,
+              directory,
+              agent,
+              ...(model ? { model } : {}),
+              ...(efforts ? { efforts } : {}),
+              text: '/aw-explicit Follow the attached command in the current conversation.',
+              messageId,
+              signal: abort.signal,
+            },
+            [system, command, text].filter(Boolean).join('\n\n'),
+          ).then(() => ({ error: undefined }))
+        : request('session.prompt', async () =>
+            runtime.sdk().session.prompt(
+              {
+                sessionID: sessionId,
+                messageID: messageId,
+                directory,
+                agent,
+                ...(await selection(directory, model, efforts, abort.signal)),
+                ...(system === undefined ? {} : { system }),
+                parts: [{ type: 'text', text }],
+              },
+              { ...THROW, signal: abort.signal },
+            ),
+          ).then(({ data }) => ({ error: 'error' in data.info ? data.info.error : undefined }));
+      const completed = result
         .then(
-          ({ data }) => {
+          (response) => {
             // SSE 暂时断开时，成功的 HTTP 结果本身也证明已接受，不无限等一个丢失的 marker。
             accepted.resolve();
-            return { error: 'error' in data.info ? data.info.error : undefined };
+            return response;
           },
           (error: unknown) => {
             accepted.reject(error);

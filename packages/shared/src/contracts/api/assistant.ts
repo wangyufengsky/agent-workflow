@@ -16,7 +16,10 @@ import {
 import { permissionDecisionSchema } from '../../enums/inbox.ts';
 import { operationRiskSchema, permissionModeSchema } from '../../enums/system.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
+import { assistantCommandSchema } from './assistant-commands.ts';
+import { assistantWorkspaceSchema, developmentAgentIdSchema, developmentAgentSchema } from './assistant-development.ts';
 import { assistantSourceBindingSchema } from './assistant-source.ts';
+import { workspaceReferenceSchema } from './assistant-workbench.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 import { transcriptEntrySchema } from './attempts.ts';
 import { bashGrantSchema } from './inbox.ts';
@@ -33,6 +36,8 @@ export const assistantPermissionRequestSchema = z.object({
 export type AssistantPermissionRequestDTO = z.infer<typeof assistantPermissionRequestSchema>;
 
 export const assistantTurnSchema = z.object({
+  agent: developmentAgentSchema.optional(),
+  permissionMode: permissionModeSchema.optional(),
   id: z.number(),
   source: z.enum(['user', 'app']),
   status: assistantTurnStatusSchema,
@@ -61,6 +66,8 @@ export type AssistantUsageDTO = z.infer<typeof assistantUsageSchema>;
 
 /** `AssistantConversationDTO` (11 §13): `busy` while the assistant works on a turn. */
 export const assistantConversationSchema = z.object({
+  workspace: assistantWorkspaceSchema.optional(),
+  agent: developmentAgentSchema.optional(),
   sources: z.array(assistantSourceBindingSchema).optional(),
   permissionMode: permissionModeSchema.optional(),
   id: z.string(),
@@ -148,6 +155,7 @@ export const snapshotAssistantContextRequestSchema = z.strictObject({ source: as
 export type SnapshotAssistantContextRequest = z.infer<typeof snapshotAssistantContextRequestSchema>;
 
 export const updateConversationRequestSchema = z.strictObject({
+  agentId: developmentAgentIdSchema.optional(),
   id: z.string(),
   title: z.string().trim().min(1).max(ASSISTANT_TITLE_MAX_CHARS).optional(),
   pinned: z.boolean().optional(),
@@ -164,6 +172,8 @@ export const createConversationRequestSchema = z.object({
 });
 
 export const sendAssistantMessageRequestSchema = z.object({
+  workspaceFiles: z.array(workspaceReferenceSchema).optional(),
+  command: assistantCommandSchema.optional(),
   skillIds: assistantSkillIdsSchema.optional(),
   id: z.string(),
   text: z.string().trim().min(1).max(ASSISTANT_MESSAGE_MAX_CHARS),

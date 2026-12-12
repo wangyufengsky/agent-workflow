@@ -1,0 +1,193 @@
+import { createHash } from 'node:crypto';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { relative, sep } from 'node:path';
+import {
+  AppError,
+  ATTACHMENT_BYTES_MAX,
+  ATTACHMENTS_PER_INPUT_MAX,
+  AttachmentLimit,
+  compactAssistantOp,
+  ErrorCode,
+  getAssistantTodosOp,
+  getWorkspaceChangesOp,
+  getWorkspaceDiffOp,
+  listWorkspaceFilesOp,
+  readWorkspaceFileOp,
+  type SendAssistantMessageRequest,
+  type WorkspaceDiffSide,
+  type WorkspaceFile,
+  type WorkspaceReference,
+} from '@aw/shared';
+import { implement } from '../../core/operations/operations.ts';
+import { linesOf, locateRepoFile } from '../../core/repo-files.ts';
+import { attachmentText } from '../attachments/index.ts';
+import { diffChangeFile, limitDiff, readStatus, runGit } from '../git/index.ts';
+import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
+
+type Dependencies = Pick<AssistantServiceDeps, 'locks' | 'projects' | 'attachments'>;
+type Scope = { id: string; workspaceId: string };
+const invalid = (path: string, reason: string) =>
+  new AppError(ErrorCode.AttachmentSourceInvalid, 'The workspace file is unavailable', { path, reason });
+
+async function ignored(cwd: string, paths: string[]) {
+  if (!paths.length) return new Set<string>();
+  const { stdout } = await runGit(['check-ignore', '--stdin', '-z'], {
+    cwd,
+    input: `${paths.join('\0')}\0`,
+    okExitCodes: [0, 1],
+  });
+  return new Set(stdout.split('\0').filter(Boolean));
+}
+
+async function locate(cwd: string, path: string, kind: 'directory' | 'file') {
+  const entry = await locateRepoFile(cwd, path, kind);
+  if (typeof entry === 'string') throw invalid(path, entry);
+  if (path !== entry.relativePath) throw invalid(path, 'outside');
+  if (path) {
+    // 链接目标也必须在可见文件范围内；先由 locateRepoFile 核对根目录。
+    const target = relative(cwd, entry.real).split(sep).join('/');
+    if ((await ignored(cwd, [...new Set([path, target])])).size) throw invalid(path, 'ignored');
+  }
+  return entry;
+}
+
+async function listFiles(cwd: string, path = '', q?: string) {
+  if (q?.trim()) {
+    const query = q.trim().toLowerCase();
+    const { stdout } = await runGit(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd });
+    const results = [...new Set(stdout.split('\0').filter((name) => name.toLowerCase().includes(query)))];
+    return { items: results.map((path) => ({ path, directory: false })) };
+  }
+  const dir = await locate(cwd, path, 'directory');
+  const children = (await readdir(dir.real, { withFileTypes: true }))
+    .filter((child) => child.name !== '.git' && (child.isFile() || child.isDirectory() || child.isSymbolicLink()))
+    .map((child) => ({ path: path ? `${path}/${child.name}` : child.name, directory: child.isDirectory() }));
+  const hidden = await ignored(
+    cwd,
+    children.map((child) => child.path),
+  );
+  return {
+    items: children
+      .filter((child) => !hidden.has(child.path))
+      .sort((a, b) => Number(b.directory) - Number(a.directory) || a.path.localeCompare(b.path)),
+  };
+}
+
+async function read(cwd: string, path: string): Promise<WorkspaceFile> {
+  const { real } = await locate(cwd, path, 'file');
+  const { size } = await stat(real);
+  if (size > ATTACHMENT_BYTES_MAX) return { kind: 'large', size };
+  const bytes = await readFile(real);
+  try {
+    return {
+      kind: 'text',
+      content: attachmentText(bytes, path),
+      version: createHash('sha256').update(bytes).digest('hex'),
+    };
+  } catch (err) {
+    if (err instanceof AppError && err.code === ErrorCode.AttachmentInvalidType) return { kind: 'binary' };
+    throw err;
+  }
+}
+
+function underLock<T>(
+  conversations: AssistantService,
+  deps: Dependencies,
+  { id, workspaceId }: Scope,
+  run: (cwd: string) => Promise<T>,
+) {
+  const { projectId } = conversations.workspaceOf(id, workspaceId);
+  const project = deps.projects.getRecord(projectId);
+  return deps.locks.run(project.repoPath, () => run(conversations.workspaceOf(id, workspaceId).directory));
+}
+
+async function snapshot(cwd: string, ref: WorkspaceReference) {
+  const file = await read(cwd, ref.path);
+  if (file.kind !== 'text' || file.version !== ref.version)
+    throw new AppError(ErrorCode.WorkspaceFileChanged, 'Workspace file changed', { path: ref.path });
+  if (!ref.lines) return file.content;
+  const lines = linesOf(file.content);
+  if (ref.lines.to > lines.length) throw invalid(ref.path, 'lines');
+  return `${lines.slice(ref.lines.from - 1, ref.lines.to).join('\n')}\n`;
+}
+
+/** 发送时从会话实际目录核对所有选区，统一进入原附件预算和历史。 */
+export async function prepareAssistantMessage(
+  conversations: AssistantService,
+  deps: Dependencies,
+  input: SendAssistantMessageRequest,
+): Promise<SendAssistantMessageRequest> {
+  const { workspaceFiles, ...message } = input;
+  const ids = message.attachmentIds ?? [];
+  // 从附件列表再次选用已发快照时也核对来源，不能通过附件 ID 绕过工作区归属。
+  for (const id of ids) {
+    const { origin } = deps.attachments.get(id);
+    if (origin && 'workspaceId' in origin && origin.workspaceId)
+      conversations.workspaceOf(input.id, origin.workspaceId);
+  }
+  const first = workspaceFiles?.[0];
+  if (!workspaceFiles || !first) return message;
+  if (ids.length + workspaceFiles.length > ATTACHMENTS_PER_INPUT_MAX)
+    throw new AppError(ErrorCode.AttachmentTooLarge, 'Too many attachments', {
+      reason: AttachmentLimit.Count,
+      limit: ATTACHMENTS_PER_INPUT_MAX,
+    });
+  const workspace = conversations.workspaceOf(input.id, first.workspaceId);
+  if (workspaceFiles.some((ref) => ref.workspaceId !== workspace.id)) throw invalid(first.path, 'outside');
+  const snapshots = await underLock(conversations, deps, { id: input.id, workspaceId: workspace.id }, (cwd) =>
+    Promise.all(workspaceFiles.map(async (ref) => ({ ref, text: await snapshot(cwd, ref) }))),
+  );
+  const saved = await Promise.all(
+    snapshots.map(({ ref, text }) => deps.attachments.saveWorkspaceFile(workspace.projectId, ref, text)),
+  );
+  return { ...message, attachmentIds: [...ids, ...saved.map((file) => file.id)] };
+}
+
+const status = (cwd: string) => readStatus(cwd, { readOnly: true, includeUntracked: 'all' });
+async function changes(cwd: string, originalPaths: string[]) {
+  const { branch, commit, files } = await status(cwd);
+  const original = new Set(originalPaths);
+  return {
+    branch,
+    commit,
+    files: files.map((file) => ({
+      ...file,
+      original: original.has(file.path) || (file.oldPath !== undefined && original.has(file.oldPath)),
+    })),
+  };
+}
+async function diff(cwd: string, path: string, side: WorkspaceDiffSide) {
+  const file = (await status(cwd)).files.find((f) => f.path === path);
+  if (!file) throw invalid(path, 'missing');
+  if (side === 'conflict') {
+    // 以单方版本作基线，避免三方 combined diff 不能在逐行查看器定位。
+    const base = ['DU', 'UA'].includes(file.code) ? '--theirs' : '--ours';
+    const { stdout } = await runGit(
+      ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', base, '--', path],
+      { cwd, verbatim: true },
+    );
+    return limitDiff(path, stdout);
+  }
+  return limitDiff(path, await diffChangeFile(cwd, path, side === 'staged', file.oldPath));
+}
+
+export function workbenchOperations(
+  conversations: AssistantService,
+  deps: Dependencies & Pick<AssistantServiceDeps, 'opencode'>,
+) {
+  const scoped = <T>(input: Scope, run: (cwd: string) => Promise<T>) => underLock(conversations, deps, input, run);
+  async function todos(id: string) {
+    const { directory, sessionId } = conversations.contextSource(id);
+    return { items: sessionId === null ? [] : await deps.opencode.sessionTodos({ directory, sessionId }) };
+  }
+  return [
+    implement(listWorkspaceFilesOp, (input) => scoped(input, (cwd) => listFiles(cwd, input.path, input.q))),
+    implement(readWorkspaceFileOp, (input) => scoped(input, (cwd) => read(cwd, input.path))),
+    implement(getWorkspaceChangesOp, (input) =>
+      scoped(input, (cwd) => changes(cwd, conversations.workspaceOf(input.id, input.workspaceId).originalPaths)),
+    ),
+    implement(getWorkspaceDiffOp, (input) => scoped(input, (cwd) => diff(cwd, input.path, input.side))),
+    implement(getAssistantTodosOp, ({ id }) => todos(id)),
+    implement(compactAssistantOp, ({ id }) => conversations.compact(id)),
+  ];
+}

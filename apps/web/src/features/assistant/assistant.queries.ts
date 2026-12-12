@@ -121,7 +121,12 @@ export async function updateConversation(qc: QueryClient, conversation: Assistan
       ? old
       : [conversation, ...old.filter((c) => c.id !== conversation.id)].sort((a, b) => b.updatedAt - a.updatedAt),
   );
-  await qc.invalidateQueries({ queryKey: key, exact: true });
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: key, exact: true }),
+    qc.invalidateQueries({ queryKey: ['context', 'assistant', conversation.id] }),
+    qc.invalidateQueries({ queryKey: ['todos', conversation.id] }),
+    conversation.workspace && qc.invalidateQueries({ queryKey: ['workspace', conversation.id] }),
+  ]);
 }
 
 /**

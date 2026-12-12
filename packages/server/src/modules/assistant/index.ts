@@ -63,6 +63,7 @@ import { createBreakdownRelay } from './assistant.breakdowns.ts';
 import { createConfirmations } from './assistant.confirmations.ts';
 import { createContextRenderer } from './assistant.context.ts';
 import { helperTools } from './assistant.helpers.ts';
+import { assistantHistoryOperations } from './assistant.history-operations.ts';
 import { createKnowledgeRelay, KNOWLEDGE_QUESTION_OPS } from './assistant.knowledge.ts';
 import { createAssistantMemory } from './assistant.memory.ts';
 import { assistantMemoryOperations, proposeMemoryTool, saveConfirmedMemory } from './assistant.memory-operations.ts';
@@ -76,6 +77,8 @@ import { completeAssistantTaskInput } from './assistant.task-input.ts';
 import { createTaskRelay } from './assistant.tasks.ts';
 import { createAssistantToolRegistry, operationTools } from './assistant.tools.ts';
 import { createWhisperService } from './assistant.whisper.ts';
+import { workbenchOperations } from './assistant.workbench.ts';
+import { registerTerminalRoutes, workbenchOperations as terminalOperations } from './assistant.workbench-operations.ts';
 
 export type { AssistantService } from './assistant.service.ts';
 
@@ -305,7 +308,12 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       ...helperTools({ ...deps, conversations }),
       ...officeTools({ ...deps, conversations }),
     ],
-    { settings: deps.settings, log: deps.log, findBySession: conversations.findBySession },
+    {
+      settings: deps.settings,
+      log: deps.log,
+      findBySession: conversations.findBySession,
+      mayUseTool: conversations.mayUseTool,
+    },
   );
   return {
     service: conversations,
@@ -324,6 +332,9 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       ...memoryOperations,
       implement(readAssistantSourceOp, ({ source }) => handoff.read(source)),
       implement(openAssistantSourceOp, ({ source }) => handoff.open(source)),
+      ...workbenchOperations(conversations, deps),
+      ...assistantHistoryOperations(conversations),
+      ...terminalOperations(conversations),
       ...assistantOperations(
         conversations,
         confirmations,
@@ -331,10 +342,12 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         createAssistantSnapshots(deps),
         deps.browser,
         deps.office,
+        deps,
       ),
     ],
     register(server: FastifyInstance) {
       registerAssistantRoutes(server, conversations);
+      registerTerminalRoutes(server, conversations);
       registerMcpEndpoint(server, {
         path: MCP_ASSISTANT_PATH,
         name: MCP_ASSISTANT_SERVER_NAME,
