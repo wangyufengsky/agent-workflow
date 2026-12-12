@@ -75,6 +75,7 @@ const bridge: PluginModule = {
             if ('command' in server) server.env = { ...server.env, ...privateEnv };
           }
         }
+        await context.config?.(config);
       },
       event: async (info) => {
         if (info.event.type === 'session.deleted') edits?.forget(info.event.properties.info.id);
