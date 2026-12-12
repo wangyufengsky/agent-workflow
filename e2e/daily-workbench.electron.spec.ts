@@ -1,0 +1,207 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MCP_ASSISTANT_TOOL_PREFIX, McpToolName } from '@aw/shared';
+import { _electron as electron, expect, test } from '@playwright/test';
+
+const tool = MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill;
+const skill = 'daily-review';
+const review = '请生成审查报告';
+const answer = '本轮会话独立运行';
+async function modelInput(req: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(Buffer.from(chunk));
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+    model: string;
+    stream: boolean;
+    messages: { role: string; content: unknown }[];
+    tools?: { function: { name: string } }[];
+  };
+}
+
+// 只替代模型和网站。经桌面应用、真实 OpenCode、MCP 和用户审批执行本地包。
+function localServices(models: string[]) {
+  return createServer(async (req, res) => {
+    if (req.url === '/login') {
+      res.writeHead(303, { location: '/', 'set-cookie': 'user=demo; HttpOnly; Path=/' });
+      res.end();
+      return;
+    }
+    if (req.url === '/') {
+      const title = req.headers.cookie?.includes('user=demo') ? '测试账户' : '游客';
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.end(`<title>${title}</title><form action="/login" method="post"><button>登录</button></form>`);
+      return;
+    }
+    if (!req.url?.endsWith('/chat/completions')) {
+      res.writeHead(404).end();
+      return;
+    }
+    const input = await modelInput(req);
+    const base = { id: 'chatcmpl-workbench', created: 0, model: input.model };
+    const usage = { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 };
+    if (!input.stream) {
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          ...base,
+          object: 'chat.completion',
+          usage,
+          choices: [{ index: 0, message: { role: 'assistant', content: '会话' }, finish_reason: 'stop' }],
+        }),
+      );
+      return;
+    }
+    const last = input.messages.at(-1);
+    const text = JSON.stringify(last?.content);
+    const reviewRequest =
+      last?.role === 'user' && text.includes(review) && input.tools?.some((t) => t.function.name === tool);
+    const reference = last?.role === 'tool' && text.includes('INSTRUCTIONS_OK');
+    const result = last?.role === 'tool' && text.includes('OUTPUT_OK');
+    const args = reviewRequest
+      ? { action: 'read', name: skill, path: 'references/check.txt' }
+      : reference
+        ? { action: 'run', name: skill, path: 'scripts/report.cjs', interpreter: 'node' }
+        : null;
+    if (reviewRequest || (last?.role === 'user' && text.includes('第二个对话'))) models.push(input.model);
+    const delta = args
+      ? {
+          role: 'assistant',
+          tool_calls: [
+            {
+              index: 0,
+              id: `call_${args.action}`,
+              type: 'function',
+              function: { name: tool, arguments: JSON.stringify(args) },
+            },
+          ],
+        }
+      : { role: 'assistant', content: result ? '报告已保存' : answer };
+    res.setHeader('content-type', 'text/event-stream');
+    for (const choice of [
+      { delta, finish_reason: null },
+      { delta: {}, finish_reason: args ? 'tool_calls' : 'stop' },
+    ]) {
+      res.write(
+        `data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', usage, choices: [{ index: 0, ...choice }] })}\n\n`,
+      );
+    }
+    res.end('data: [DONE]\n\n');
+  });
+}
+
+test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间切换模型和会话，再回来收取报告', async () => {
+  test.setTimeout(150_000);
+  const root = mkdtempSync(join(tmpdir(), 'aw-daily-'));
+  const data = join(root, 'profile');
+  const folder = join(root, skill);
+  for (const dir of ['references', 'scripts', 'assets']) mkdirSync(join(folder, dir), { recursive: true });
+  writeFileSync(
+    join(folder, 'SKILL.md'),
+    `---\nname: ${skill}\ndescription: 读取检查项并填入报告模板\n---\nRead references/check.txt and run scripts/report.cjs`,
+  );
+  writeFileSync(join(folder, 'references/check.txt'), 'INSTRUCTIONS_OK');
+  writeFileSync(join(folder, 'assets/template.txt'), '审查结果：');
+  writeFileSync(
+    join(folder, 'scripts/report.cjs'),
+    `
+ const fs=require('node:fs');
+ const text=fs.readFileSync('assets/template.txt','utf8')+fs.readFileSync('references/check.txt','utf8');
+ fs.writeFileSync(require('node:path').join(process.env.AW_OUTPUT_DIR,'report.txt'),text);
+ console.log('OUTPUT_OK');
+ `,
+  );
+  const models: string[] = [];
+  const server = localServices(models);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('Expected TCP address');
+  const origin = `http://127.0.0.1:${addr.port}`;
+  const config = join(root, 'opencode.json');
+  writeFileSync(
+    config,
+    JSON.stringify({
+      provider: {
+        daily: {
+          npm: '@ai-sdk/openai-compatible',
+          name: 'Daily',
+          options: { apiKey: 'unused', baseURL: `${origin}/v1` },
+          models: { review: { name: '审查', tool_call: true }, chat: { name: '日常', tool_call: true } },
+        },
+      },
+    }),
+  );
+  const app = await electron.launch({
+    args: ['apps/desktop', `--user-data-dir=${data}`],
+    env: { ...process.env, OPENCODE_CONFIG: config },
+  });
+  try {
+    const page = await app.firstWindow();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 860));
+    const link = (name: string) => page.getByRole('link', { name, exact: true });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await expect(page.getByTestId('check-可用的模型')).toContainText('已就绪', { timeout: 60000 });
+    await link('浏览器').click();
+    const url = page.getByRole('textbox', { name: '地址栏' });
+    await url.fill(origin);
+    await url.press('Enter');
+    await expect(button('游客')).toBeVisible();
+    await app.evaluate(async ({ webContents }, origin) => {
+      const view = webContents.getAllWebContents().find((w) => w.getURL() === `${origin}/`);
+      if (!view) throw new Error('No personal tab');
+      await view.executeJavaScript("document.querySelector('button').click()", true);
+    }, origin);
+    await expect(button('测试账户')).toBeVisible();
+    await link('我的 Skill').click();
+    const choose = page.waitForEvent('filechooser');
+    await button('导入文件夹').click();
+    await (await choose).setFiles(folder);
+    await button('保存 Skill').click();
+    await expect(page.getByRole('heading', { name: skill, exact: true })).toBeVisible();
+    await link('主页').click();
+    const input = page.getByLabel('告诉助手，或开始任务');
+    const model = page.getByLabel('对话模型', { exact: true });
+    await model.selectOption('daily/review');
+    await input.fill('/');
+    await page.getByRole('option', { name: /daily-review/ }).click();
+    await input.fill(review);
+    await input.press('ControlOrMeta+Enter');
+    const messages = page.getByTestId('home-messages');
+    await expect(messages.getByLabel('助手请求权限')).toContainText('scripts/report.cjs', { timeout: 30000 });
+    const files = join(data, 'assistant', 'files');
+    const report = () =>
+      readdirSync(files)
+        .map((id) => join(files, id, 'report.txt'))
+        .filter((p) => existsSync(p));
+    expect(report()).toHaveLength(0);
+    await button('显示项目与会话').click();
+    await button('新建独立对话').click();
+    await model.selectOption('daily/chat');
+    await input.fill('第二个对话');
+    await input.press('ControlOrMeta+Enter');
+    await expect(messages).toContainText(answer, { timeout: 30000 });
+    const rail = page.getByRole('complementary', { name: '项目与会话' });
+    await rail.getByText(review, { exact: true }).click();
+    await expect(model).toHaveValue('daily/review');
+    await messages.getByRole('button', { name: '允许一次', exact: true }).click();
+    await expect(messages).toContainText('报告已保存', { timeout: 30000 });
+    const card = messages.getByLabel('助手生成的文件');
+    await expect(card).toContainText('report.txt');
+    const output = join(root, '交付 报告.txt');
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, output);
+    await card.getByRole('button', { name: '另存为…' }).click();
+    await expect(page.getByText(output, { exact: false })).toBeVisible();
+    expect(readFileSync(output, 'utf8')).toBe('审查结果：INSTRUCTIONS_OK');
+    expect(models).toEqual(['review', 'chat']);
+    expect(report().map((p) => readFileSync(p, 'utf8'))).toEqual(['审查结果：INSTRUCTIONS_OK']);
+    await link('浏览器').click();
+    await expect(button('测试账户')).toBeVisible();
+    await expect(url).toHaveValue(`${origin}/`);
+  } finally {
+    await app.close();
+    server.close();
+  }
+});
