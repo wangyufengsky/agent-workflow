@@ -54,7 +54,8 @@ export function useAssistantHandoff(): void {
       }
     } else if (!wasHome && isHome && ui.assistantOpen) {
       useUiStore.setState({ assistantOpen: false });
-      const id = ui.activeConversationId ?? queryClient.getQueryData(conversationsQuery.queryKey)?.[0]?.id;
+      const id =
+        ui.activeConversationId ?? queryClient.getQueryData(conversationsQuery.queryKey)?.find((c) => !c.archived)?.id;
       if (id !== undefined && location.search.conversation === undefined) {
         void navigate({ to: ROUTES.home, search: (s) => ({ ...s, conversation: id }), replace: true });
       }

@@ -4,9 +4,13 @@ import {
   AppError,
   builtinSkillId,
   ErrorCode,
+  isReservedStartupEnvironmentName,
   type ProjectSkillBinding,
+  type SaveSkill,
   SKILL_SELECTION_MAX,
   type SkillBindingScope,
+  type SkillImport,
+  type UserSkillDTO,
   type UserSkillScope,
 } from '@aw/shared';
 import type { Db } from '../../core/db/database.ts';
@@ -14,7 +18,10 @@ import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
+import { invalidPackage } from './skill-error.ts';
 import { parseSkillMarkdown, snapshotSkill } from './skill-markdown.ts';
+import { discoverSkills, previewSkill } from './skill-sources.ts';
+import { createSkillVersions } from './skill-versions.ts';
 import { readBuiltinSkills } from './skills.catalog.ts';
 import { createSkillsRepo, type SkillBindingRow } from './skills.repo.ts';
 
@@ -31,10 +38,18 @@ export function createSkillsService(deps: {
   projects: ProjectsService;
   workflows: WorkflowsService;
   roles: RolesService;
+  env: NodeJS.ProcessEnv;
   skillsDir: string;
+  dataDir: string;
 }) {
   const { db, unit, projects, workflows, roles, skillsDir } = deps;
   const repo = createSkillsRepo(db);
+  const versions = createSkillVersions(deps.dataDir, repo, unit);
+  const root = (projectId?: string) => (projectId === undefined ? undefined : projects.getRecord(projectId).repoPath);
+  function checkProject(skill: UserSkillDTO, projectId?: string | null) {
+    if (skill.projectId !== undefined && skill.projectId !== projectId)
+      throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill belongs to another project', { id: skill.id });
+  }
   const notFound = (id: string) => new AppError(ErrorCode.SkillNotFound, `Skill ${id} not found`, { id });
   const get = (id: string) => {
     const skill = repo.find(id);
@@ -55,7 +70,7 @@ export function createSkillsService(deps: {
     const header = parseSkillMarkdown(source);
     const taken = repo.byName(header.name);
     if (taken !== undefined && taken.id !== id) {
-      throw new AppError(ErrorCode.SkillNameTaken, `Skill name ${header.name} already exists`);
+      throw new AppError(ErrorCode.SkillNameTaken, `Skill name ${header.name} already exists`, { name: header.name });
     }
     return { id, ...header, source };
   };
@@ -99,10 +114,11 @@ export function createSkillsService(deps: {
     }
   }
 
-  function setScope({ id, assistantEnabled, bindings }: UserSkillScope): UserSkillScope {
+  function setScope({ id, assistantEnabled, assistantAuto = false, bindings }: UserSkillScope): UserSkillScope {
     return unit.transact(() => {
-      get(id);
+      const skill = get(id);
       validateScopes(bindings);
+      for (const binding of bindings) checkProject(skill, binding.projectId);
       const byWorkflow = Map.groupBy(repo.allBindings(), (binding) => workflowScopeKey(binding));
       const next = bindings.map((scope) => {
         const rows = byWorkflow.get(workflowScopeKey(scope)) ?? [];
@@ -121,40 +137,70 @@ export function createSkillsService(deps: {
         };
       });
       repo.replaceSkillBindings(id, next);
-      repo.setAssistantEnabled(id, assistantEnabled);
-      return { id, assistantEnabled, bindings: next.map(toScope) };
+      repo.setAssistantEnabled(id, assistantEnabled, assistantAuto);
+      return { id, assistantEnabled, ...(assistantAuto ? { assistantAuto } : {}), bindings: next.map(toScope) };
     });
   }
 
   let builtin: ReturnType<typeof readBuiltinSkills> | undefined;
   return {
     list: () => repo.list(),
+    directory: versions.directory,
+    files: versions.files,
+    // 使用与用户命令一致的启动环境，隔离桌面后端的内部变量和访问令牌。
+    scriptEnv: () =>
+      Object.fromEntries(Object.entries(deps.env).filter(([key]) => !isReservedStartupEnvironmentName(key))),
+    file: versions.file,
+    version(id: string, version: number) {
+      // 任务和消息引用的版本独立于当前库条目。删除只解除选用和编辑权限。
+      return { ...versions.read({ id, version }), projectId: repo.find(id)?.projectId };
+    },
+    discover(projectId?: string) {
+      return discoverSkills(new Set(repo.list().map((item) => item.name)), projectId, root(projectId));
+    },
+    preview: (input: SkillImport) => previewSkill(input, 'location' in input ? root(input.projectId) : undefined),
     catalog() {
       const bySkill = Map.groupBy(repo.allBindings(), ({ skillId }) => skillId);
       builtin ??= readBuiltinSkills(skillsDir);
       return {
         builtin,
-        scopes: repo.list().map(({ id, assistantEnabled }) => ({
+        scopes: repo.list().map(({ id, assistantEnabled, assistantAuto }) => ({
+          ...(assistantAuto ? { assistantAuto } : {}),
           id,
           assistantEnabled,
           bindings: (bySkill.get(id) ?? []).map(toScope),
         })),
       };
     },
-    create: (source: string) =>
-      unit.transact(() => {
-        const skill = { ...content(source, randomUUID()), version: 1, assistantEnabled: true };
-        repo.insert(skill);
-        return skill;
-      }),
-    update: (id: string, source: string) =>
-      unit.transact(() => {
-        const previous = get(id);
-        if (source === previous.source) return previous;
-        const skill = { ...previous, ...content(source, id), version: previous.version + 1 };
-        repo.update(skill);
-        return skill;
-      }),
+    create({ source, files = [], origin, projectId }: SaveSkill) {
+      if (projectId !== undefined) projects.getRecord(projectId);
+      const skill = { ...content(source, randomUUID()), version: 1, assistantEnabled: true, origin, projectId };
+      return versions.publish(skill, files, () => repo.insert(skill));
+    },
+    update({
+      id,
+      source,
+      files,
+      baseVersion,
+      origin,
+      projectId,
+    }: SaveSkill & { id: string; baseVersion?: number | undefined }) {
+      const previous = get(id);
+      if (baseVersion !== undefined && baseVersion !== previous.version) throw invalidPackage('stale', previous.name);
+      if (projectId !== undefined && projectId !== previous.projectId) throw invalidPackage('project', previous.name);
+      const existing = versions.read(previous);
+      const resources = files ?? existing.files;
+      const nextOrigin = origin ?? previous.origin;
+      if (
+        source === previous.source &&
+        previous.origin === nextOrigin &&
+        resources.length === existing.files.length &&
+        resources.every(({ path, data }, i) => path === existing.files[i]?.path && data === existing.files[i]?.data)
+      )
+        return previous;
+      const skill = { ...previous, ...content(source, id), version: previous.version + 1, origin: nextOrigin };
+      return versions.publish(skill, resources, () => repo.update(skill));
+    },
     remove(id: string) {
       get(id);
       repo.remove(id);
@@ -167,7 +213,10 @@ export function createSkillsService(deps: {
         if (!workflows.list().some((workflow) => workflow.key === workflowKey)) {
           throw new AppError(ErrorCode.WorkflowNotFound, `Workflow ${workflowKey} not found`, { key: workflowKey });
         }
-        const ids = selected(skillIds).map(({ id }) => id);
+        const ids = selected(skillIds).map((skill) => {
+          checkProject(skill, projectId);
+          return skill.id;
+        });
         const previous = new Map(
           repo.workflowBindings(projectId, workflowKey).map((row) => [row.skillId, row.roleIds]),
         );
@@ -184,7 +233,12 @@ export function createSkillsService(deps: {
         );
         return { projectId, workflowKey, skillIds: ids };
       }),
-    selected: (ids: string[]) =>
+    automatic: (projectId?: string | null) =>
+      repo
+        .automatic()
+        .filter((skill) => skill.projectId === undefined || skill.projectId === projectId)
+        .map((skill) => ({ ...snapshotSkill(skill), automatic: true })),
+    selected: (ids: string[], projectId?: string | null) =>
       [...new Set(ids)].map((id) => {
         if (id.startsWith('builtin:')) {
           builtin ??= readBuiltinSkills(skillsDir);
@@ -195,6 +249,7 @@ export function createSkillsService(deps: {
           return snapshotSkill({ ...definition, id, version: 1 });
         }
         const skill = get(id);
+        checkProject(skill, projectId);
         if (!skill.assistantEnabled) {
           throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill is disabled for the assistant', { id: skill.id });
         }

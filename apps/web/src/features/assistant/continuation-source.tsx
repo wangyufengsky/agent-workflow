@@ -127,6 +127,12 @@ function HistoryMessage({
       );
     case TranscriptEntryKind.System: {
       const label = TRANSCRIPT_SYSTEM_LABEL[entry.data.event];
+      if (entry.data.skill)
+        return (
+          <li>
+            <UsedSkills skills={[entry.data.skill]} label={label} />
+          </li>
+        );
       return (
         <li className="hint">
           {entry.data.detail === undefined ? label : STREAM_COPY.noticeDetail(label, entry.data.detail)}

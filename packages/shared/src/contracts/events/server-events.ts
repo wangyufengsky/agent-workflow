@@ -82,6 +82,7 @@ export const serverEventSchema = z.discriminatedUnion('type', [
     type: z.literal(ServerEventType.BrowserTestUpdated),
     data: z.object({ taskId: z.string(), attemptId: z.string() }),
   }),
+  z.object({ type: z.literal(ServerEventType.PersonalBrowserUpdated), data: z.object({}) }),
   z.object({ type: z.literal(ServerEventType.BrowserTabUpdated), data: userTabStateSchema }),
   z.object({
     type: z.literal(ServerEventType.AssistantTranscript),

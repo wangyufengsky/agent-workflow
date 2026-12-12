@@ -108,7 +108,7 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  max-width: 62%;
+  max-width: 100%;
   height: 30px;
   padding: 0 6px 0 8px;
   margin-left: -2px;
@@ -424,6 +424,7 @@
 }
 .inputRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--s-2);
@@ -569,4 +570,49 @@
   to {
     opacity: 0;
   }
+}
+
+.model {
+  min-width: 0;
+  max-width: min(13em, 36%);
+  text-overflow: ellipsis;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--fill-1);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  padding: var(--s-1);
+}
+.model:hover {
+  background: var(--fill-2);
+}
+
+.browserLink {
+  color: var(--accent);
+  text-decoration: underline;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.linkMenu {
+  position: fixed;
+  inset: auto;
+  position-area: bottom;
+  position-try-fallbacks: flip-block, flip-inline;
+  margin: 0;
+  color: var(--ink);
+  background: var(--overlay);
+  padding: var(--s-2);
+  box-shadow: var(--shadow-pop);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.linkMenu a {
+  display: block;
+  padding: var(--s-2);
+}
+
+.message:focus {
+  outline: 2px solid var(--accent-line);
+  outline-offset: var(--s-1);
+  border-radius: var(--r-sm);
 }

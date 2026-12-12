@@ -55,7 +55,10 @@ export function catalogEntries(
       scope,
       title: skill.name,
       allRoles,
-      audiences: [...(scope.assistantEnabled ? [assistant] : []), ...roles.filter(({ id }) => bound.has(id))],
+      audiences: [
+        ...(scope.assistantEnabled || scope.assistantAuto ? [assistant] : []),
+        ...roles.filter(({ id }) => bound.has(id)),
+      ],
     };
   });
   return [

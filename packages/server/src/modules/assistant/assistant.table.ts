@@ -1,6 +1,6 @@
 import type { AssistantConfirmationStatus, AssistantTurnEvent, AssistantTurnStatus } from '@aw/shared';
 import { PermissionMode } from '@aw/shared';
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { initiativesTable } from '../initiatives/initiatives.table.ts';
 import { projectsTable } from '../projects/projects.table.ts';
 import { tasksTable } from '../tasks/tasks.table.ts';
@@ -13,6 +13,11 @@ export const assistantConversationsTable = sqliteTable(
     id: text('id').primaryKey(),
     permissionMode: text('permission_mode').$type<PermissionMode>().notNull().default(PermissionMode.Ask),
     title: text('title').notNull(),
+    pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
+    archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+    model: text('model'),
+    variant: text('variant'),
+    searchBytes: integer('search_bytes').notNull().default(0),
     /** Kept even if the project is deleted, so it cannot become a general chat silently. */
     projectId: text('project_id'),
     opencodeSessionId: text('opencode_session_id'),
@@ -164,6 +169,7 @@ export const assistantTurnsTable = sqliteTable(
     status: text('status').$type<AssistantTurnStatus>().notNull(),
     endReason: text('end_reason').$type<AssistantTurnEvent>(),
     model: text('model'),
+    variant: text('variant'),
     startedAt: integer('started_at').notNull(),
     endedAt: integer('ended_at'),
     elapsedMs: integer('elapsed_ms'),
@@ -192,4 +198,18 @@ export const assistantMemoriesTable = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (t) => [index('assistant_memories_project_updated_idx').on(t.projectId, t.updatedAt)],
+);
+
+/** 从 JSONL 按需重建，只索引用户和助手的可见正文。 */
+export const assistantSearchTable = sqliteTable(
+  'assistant_search',
+  {
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    partId: text('part_id'),
+    content: text('content').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.conversationId, t.seq] })],
 );

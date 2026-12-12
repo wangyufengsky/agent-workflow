@@ -141,6 +141,8 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
         qc.invalidateQueries({ queryKey: queryKeys.browserTestActions(event.data.attemptId) }),
       ]);
       return;
+    case ServerEventType.PersonalBrowserUpdated:
+      return refreshServerQueries(qc, ['personal-browser']);
     case ServerEventType.BrowserTabUpdated:
       qc.setQueryData(queryKeys.userTab(event.data.tabId), event.data);
       return qc.invalidateQueries({ queryKey: queryKeys.userTabLogs(event.data.tabId) });

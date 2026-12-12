@@ -15,12 +15,15 @@ import {
   listAssistantFilesOp,
   listConfirmationsOp,
   listConversationsOp,
+  type ModelEffort,
   type PermissionDecision,
   previewAssistantFileOp,
   replyAssistantPermissionOp,
   type SendAssistantMessageRequest,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
+  type UpdateConversationRequest,
+  updateConversationOp,
 } from '@aw/shared';
 import {
   type QueryClient,
@@ -135,6 +138,7 @@ export async function updateConfirmation(qc: QueryClient, confirmation: Assistan
       : [...old.filter((c) => c.id !== confirmation.id), confirmation].sort((a, b) => a.createdAt - b.createdAt),
   );
   await qc.invalidateQueries({ queryKey: key, exact: true });
+  await qc.invalidateQueries({ queryKey: queryKeys.assistantConversations, exact: true });
   if (confirmation.operationId === createAssistantMemoryOp.id && confirmation.result?.ok)
     await qc.invalidateQueries({ queryKey: queryKeys.assistantMemories });
 }
@@ -147,12 +151,24 @@ export function useSetConversationPermission() {
     onSuccess: (c) => updateConversation(client, c),
   });
 }
+export function useUpdateConversation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateConversationRequest) => callOperation(updateConversationOp, input),
+    onSuccess: (c) => updateConversation(client, c),
+  });
+}
 export function useCreateConversation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (
       input:
-        | { title?: string; projectId?: string | null; permissionMode?: import('@aw/shared').PermissionMode }
+        | {
+            title?: string;
+            projectId?: string | null;
+            modelPreference?: ModelEffort | null;
+            permissionMode?: import('@aw/shared').PermissionMode;
+          }
         | undefined,
     ) => callOperation(createConversationOp, input ?? {}),
     onSuccess: (c) => updateConversation(queryClient, c),

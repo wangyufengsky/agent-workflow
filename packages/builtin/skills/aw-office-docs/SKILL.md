@@ -1,6 +1,6 @@
 ---
 name: aw-office-docs
-description: Use when the user wants a Word or Excel file (a report, minutes, a proposal, a table to share) or wants an attached .docx or .xlsx changed: create_docx, revise_docx, create_xlsx, edit_xlsx, read_sheet, query_sheet. How to structure the document, lay out the workbook, keep large tables out of your output and report what a changed file lost.
+description: "Use when the user wants a Word or Excel file (a report, minutes, a proposal, a table to share) or wants an attached .docx or .xlsx changed: create_docx, revise_docx, create_xlsx, edit_xlsx, read_sheet, query_sheet. How to structure the document, lay out the workbook, keep large tables out of your output and report what a changed file lost."
 ---
 
 # Word and Excel files

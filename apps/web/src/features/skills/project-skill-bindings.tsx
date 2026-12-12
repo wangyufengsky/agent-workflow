@@ -84,7 +84,7 @@ export function ProjectSkillBindings({ projectId }: { projectId: string }) {
           </div>
           <BindingEditor
             key={`${projectId}:${workflow.key}`}
-            items={library.data}
+            items={library.data.filter((skill) => skill.projectId === undefined || skill.projectId === projectId)}
             binding={bound ?? { projectId, workflowKey: workflow.key, skillIds: [] }}
           />
         </>

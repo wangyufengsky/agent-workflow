@@ -9,6 +9,7 @@ import { AssistantPanel } from '../../features/assistant/assistant-panel.tsx';
 import { useAssistantRequests } from '../../features/assistant/assistant-requests.ts';
 import { useAssistantHandoff } from '../../features/assistant/handoff.ts';
 import { PreviewBinding } from '../../features/assistant/preview-binding.tsx';
+import { useSessionRail } from '../../features/assistant/session-rail.tsx';
 import { DEFAULT_START_WORKFLOW } from '../../features/home/workflow-icon.ts';
 import { WebsitePrompts } from '../../features/preview/website-prompt.tsx';
 import { useSettings } from '../../features/settings/settings.queries.ts';
@@ -83,8 +84,10 @@ export function AppShell() {
   const paletteItems = usePaletteItems();
   const title = useCurrentTitle();
   const onHome = useRouterState({ select: (s) => s.location.pathname === ROUTES.home });
+  const sessions = useSessionRail();
   const assistantOpen = useUiStore((s) => s.assistantOpen) && !onHome;
-  const dockAssistant = useUiStore((s) => s.activePreview !== null);
+  const onBrowser = useRouterState({ select: (s) => s.location.pathname === ROUTES.browser });
+  const dockAssistant = useUiStore((s) => s.activePreview !== null) || onBrowser;
   useShortcuts();
   useAssistantRequests();
   useAssistantHandoff();
@@ -127,6 +130,7 @@ export function AppShell() {
       </nav>
       <div className="main">
         <header className="header">
+          {onHome && sessions.toggle}
           <h1>{title}</h1>
           <span className="spacer" />
           <InboxButton />
@@ -138,10 +142,13 @@ export function AppShell() {
           />
         </header>
         <CredentialsBanner />
-        <main className="content">
-          <PreviewBinding />
-          <Outlet />
-        </main>
+        <div className="work-area">
+          {onHome && sessions.rail}
+          <main className="content">
+            <PreviewBinding />
+            <Outlet />
+          </main>
+        </div>
       </div>
       <AssistantPanel docked={dockAssistant} />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={paletteItems} />

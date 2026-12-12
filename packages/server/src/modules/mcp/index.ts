@@ -1,4 +1,13 @@
-import { type AttemptKind, listMcpToolsOp, MCP_EXEC_PATH, MCP_SERVER_NAME } from '@aw/shared';
+import {
+  AttemptKind,
+  listMcpToolsOp,
+  MCP_EXEC_PATH,
+  MCP_SERVER_NAME,
+  McpToolName,
+  USER_SKILL_DESCRIPTION,
+  userSkillInputSchema,
+  userSkillOutputSchema,
+} from '@aw/shared';
 import type { FastifyInstance } from 'fastify';
 import type { EventBus } from '../../core/event-bus.ts';
 import { registerMcpEndpoint } from '../../core/http/mcp-endpoint.ts';
@@ -21,7 +30,7 @@ import type { KnowledgeService } from '../knowledge/index.ts';
 import type { Office } from '../office/index.ts';
 import type { TasksService } from '../tasks/index.ts';
 import type { TeamService } from '../team/index.ts';
-import { createToolRegistry, type McpToolDefinition } from './mcp.registry.ts';
+import { createToolRegistry, defineMcpTool, type McpToolDefinition } from './mcp.registry.ts';
 import { imageAnalysisTool } from './tools/analyze-image.tool.ts';
 import { askUserTool } from './tools/ask-user.tool.ts';
 import { attachmentTools } from './tools/attachment.tool.ts';
@@ -111,6 +120,14 @@ export function createMcpModule({
     guides.tool,
     getNodeOutputTool(tasks),
     recallTool(attempts),
+    defineMcpTool({
+      name: McpToolName.UserSkill,
+      description: USER_SKILL_DESCRIPTION,
+      input: userSkillInputSchema,
+      output: userSkillOutputSchema,
+      allowedKinds: [AttemptKind.Plan, AttemptKind.Execute, AttemptKind.Review],
+      handler: (input, { attempt, signal }) => attempts.useSkill(attempt.id, input, signal),
+    }),
     getTaskDiffTool(tasks),
     ...delegationTools(tasks),
     ...attachmentTools(tasks, initiatives, attachments),

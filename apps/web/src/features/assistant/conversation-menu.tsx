@@ -29,12 +29,19 @@ export function ConversationMenu({
 }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
+  const label = draft ? C.newConversation : titleOf(active);
   const summarize = useAsk();
   const onContinue = useContinueConversation()?.start ?? null;
   return (
     <>
-      <button type="button" className={styles.switcher} popoverTarget={id} aria-label={C.switchConversation}>
-        <span className="ellipsis">{draft ? C.newConversation : titleOf(active)}</span>
+      <button
+        type="button"
+        className={styles.switcher}
+        popoverTarget={id}
+        aria-label={C.switchConversation}
+        title={label}
+      >
+        <span className="ellipsis">{label}</span>
         <span className={styles.switcherChevron} aria-hidden="true">
           <Icon name="chevRight" size="sm" />
         </span>
@@ -47,6 +54,7 @@ export function ConversationMenu({
             role="menuitemradio"
             data-testid={`conversation-${c.id}`}
             aria-checked={!draft && c.id === active.id}
+            title={titleOf(c)}
             className={styles.menuItem}
             onClick={() => {
               onSelect(c.id);

@@ -1,4 +1,10 @@
-import { type BrowserPolicy, type BrowserPortEvent, type BrowserPortOp, blockReason } from '@aw/shared';
+import {
+  type BrowserPolicy,
+  type BrowserPortEvent,
+  type BrowserPortOp,
+  blockReason,
+  PERSONAL_PARTITION,
+} from '@aw/shared';
 import { type Browser, type BrowserContext, type CDPSession, chromium, type Page } from 'playwright-core';
 import { BROWSER_CDP_EVENTS, type BrowserHost } from './browser.host.ts';
 
@@ -120,6 +126,27 @@ export function createChromiumHost(): BrowserHost & { close(): Promise<void> } {
       tab.session.on(method, (params: unknown) => emit({ type: 'browser.cdpEvent', tabId: op.tabId, method, params }));
     }
     await page.goto('about:blank');
+    if (op.partition === PERSONAL_PARTITION) {
+      // 开发宿主不贴原生视图；提交的文档和标题仍来自实际 Chromium 页面。
+      page.on('domcontentloaded', async () => {
+        const url = page.url();
+        const title = await page.title();
+        if (url === page.url())
+          emit({
+            type: 'browser.personalTab',
+            tabId: op.tabId,
+            url,
+            title,
+            visit: true,
+            back: false,
+            forward: false,
+            loading: false,
+            detached: false,
+            zoom: 1,
+            error: null,
+          });
+      });
+    }
     if (op.viewport !== null) {
       await tab.session.send('Emulation.setDeviceMetricsOverride', {
         width: op.viewport.width,

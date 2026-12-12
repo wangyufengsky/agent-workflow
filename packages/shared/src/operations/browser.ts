@@ -5,6 +5,10 @@ import {
   navigateUserTabRequestSchema,
   openLoginTabRequestSchema,
   openUserTabRequestSchema,
+  personalDownloadSchema,
+  personalPageSchema,
+  personalSnapshotSchema,
+  personalTabSchema,
   readWebsiteRequestSchema,
   readWebsiteSchema,
   setUserViewportRequestSchema,
@@ -169,4 +173,86 @@ export const pickFrontendElementOp = defineOperationContract({
   output: z.object({ element: frontendElementSchema.nullable() }),
   risk: OperationRisk.Read,
   http: { method: 'POST', path: '/browser/tabs/:tabId/pick-element' },
+});
+
+export const listPersonalBrowserOp = defineOperationContract({
+  ...common,
+  id: 'browser.listPersonalBrowser',
+  title: 'op.browser.listPersonalBrowser',
+  description: 'List personal browser tabs and downloads',
+  input: z.object({}),
+  output: z.object({ tabs: z.array(personalTabSchema), downloads: z.array(personalDownloadSchema) }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/browser/personal' },
+});
+
+export const openPersonalTabOp = defineOperationContract({
+  ...common,
+  id: 'browser.openPersonalTab',
+  title: 'op.browser.openPersonalTab',
+  description: 'Create a personal browser tab',
+  input: z.object({}),
+  output: userTabSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/browser/personal/tabs', status: 201 },
+});
+
+export const navigatePersonalTabOp = defineOperationContract({
+  ...common,
+  id: 'browser.navigatePersonalTab',
+  title: 'op.browser.navigatePersonalTab',
+  description: 'Navigate a personal browser tab to a web address',
+  input: userTabSchema.extend(readWebsiteRequestSchema.shape),
+  output: z.void(),
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/browser/personal/tabs/:tabId/navigate' },
+});
+
+export const snapshotPersonalTabOp = defineOperationContract({
+  ...common,
+  id: 'browser.snapshotPersonalTab',
+  title: 'op.browser.snapshotPersonalTab',
+  description: 'Preview selected text or visible page text before sharing it with an assistant',
+  input: userTabSchema.extend({ selection: z.boolean() }),
+  output: personalSnapshotSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/browser/personal/tabs/:tabId/snapshot' },
+});
+
+export const listPersonalPagesOp = defineOperationContract({
+  ...common,
+  id: 'browser.listPersonalPages',
+  title: 'op.browser.listPersonalPages',
+  description: 'Read local browsing history or bookmarks',
+  input: z.object({ list: z.enum(['bookmarks', 'history']) }),
+  output: z.object({ items: z.array(personalPageSchema) }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/browser/personal/pages' },
+});
+
+export const bookmarkPersonalPageOp = defineOperationContract({
+  ...common,
+  id: 'browser.bookmarkPersonalPage',
+  title: 'op.browser.bookmarkPersonalPage',
+  description: 'Save the current page or remove a saved bookmark',
+  input: z.object({
+    action: z.discriminatedUnion('kind', [
+      userTabSchema.extend({ kind: z.literal('add') }),
+      z.object({ kind: z.literal('remove'), url: z.string() }),
+    ]),
+  }),
+  output: z.void(),
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/browser/personal/bookmarks' },
+});
+
+export const clearPersonalHistoryOp = defineOperationContract({
+  ...common,
+  id: 'browser.clearPersonalHistory',
+  title: 'op.browser.clearPersonalHistory',
+  description: 'Clear local browsing history without removing bookmarks or login data',
+  input: z.object({}),
+  output: z.void(),
+  risk: OperationRisk.Critical,
+  http: { method: 'DELETE', path: '/browser/personal/history' },
 });

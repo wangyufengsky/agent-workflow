@@ -579,8 +579,13 @@
   max-width: clamp(768px, 46vw, 960px);
   margin-inline: auto;
 }
+.conversationHead > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
 .conversationHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-2);
   padding: var(--s-4) var(--s-6) 0;
@@ -606,7 +611,8 @@
 
 /* ---- the work rail beside it ---- */
 .rail {
-  width: 280px;
+  position: relative;
+  max-width: 45cqw;
   min-height: 0;
   overflow-y: auto;
   display: flex;
@@ -702,4 +708,20 @@
   display: block;
   height: 100%;
   background: var(--run);
+}
+
+.browserPane {
+  position: relative;
+  max-width: min(48vw, 54cqw);
+  min-height: 0;
+  border-left: 1px solid var(--line);
+}
+.conversation {
+  container-type: inline-size;
+}
+@container (max-width: 740px) {
+  .conversationMain > .conversationHead,
+  .conversationMain > .composerArea {
+    padding-inline: var(--s-2);
+  }
 }

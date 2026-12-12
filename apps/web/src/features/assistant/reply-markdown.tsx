@@ -1,9 +1,12 @@
 import { useNavigate } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import type { Components } from 'react-markdown';
+import { ROUTES } from '../../app/routes.ts';
 import { ExternalLink } from '../../components/external-link.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
+import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
+import { openBrowserUrl } from '../browser/browser.page.tsx';
 import styles from './assistant.module.css';
 import { followAssistant } from './handoff.ts';
 
@@ -29,13 +32,47 @@ function InAppLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
+function BrowserLink({ href, children }: { href: string; children: ReactNode }) {
+  const navigate = useNavigate();
+  const menu = useId();
+  if (!/^https?:\/\//i.test(href) || window.location.pathname === '/companion')
+    return <ExternalLink href={href}>{children}</ExternalLink>;
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.browserLink}
+        popoverTarget={menu}
+        title={href}
+        aria-description={C.browserMenu}
+      >
+        {children}
+      </button>
+      <span id={menu} popover="auto" className={styles.linkMenu}>
+        <button
+          type="button"
+          className={styles.menuItem}
+          onClick={() => {
+            document.getElementById(menu)?.hidePopover();
+            openBrowserUrl(href);
+            followAssistant(() => navigate({ to: ROUTES.browser }));
+          }}
+        >
+          {C.openBrowser}
+        </button>
+        <ExternalLink href={href}>{C.systemBrowser}</ExternalLink>
+      </span>
+    </>
+  );
+}
+
 const components: Components = {
   a: ({ href, children }) => {
     if (href === undefined) return children;
     return href.startsWith('/') ? (
       <InAppLink href={href}>{children}</InAppLink>
     ) : (
-      <ExternalLink href={href}>{children}</ExternalLink>
+      <BrowserLink href={href}>{children}</BrowserLink>
     );
   },
 };

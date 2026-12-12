@@ -25,6 +25,7 @@ import type { Logger } from '../../core/logger.ts';
 import type { InboxService } from '../inbox/index.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
 import type { ModelRef, OpencodeClient, OpencodeEvent, OpencodeEventType } from '../opencode/index.ts';
+import type { SkillRuntime } from '../skills/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import { type Attempt, createAttemptsRepo } from './attempts.repo.ts';
 import type { SessionView } from './attempts.session-view.ts';
@@ -34,6 +35,7 @@ import type { NewTranscriptEntry, TranscriptStore } from './attempts.transcript.
 export type DesignContinuation = { title: string; prompt: string };
 
 export type LiveSession = {
+  skills: SkillRuntime;
   permissionStop: AbortController;
   deciding: Map<string, AbortController>;
   seenPermissions: Set<string>;

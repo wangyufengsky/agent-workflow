@@ -91,7 +91,11 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
   z.object({
     ...entry,
     kind: z.literal(TranscriptEntryKind.System),
-    data: z.object({ event: transcriptSystemEventSchema, detail: z.string().optional() }),
+    data: z.object({
+      event: transcriptSystemEventSchema,
+      detail: z.string().optional(),
+      skill: skillRefSchema.optional(),
+    }),
   }),
   z.object({ ...entry, kind: z.literal(TranscriptEntryKind.Error), data: errorInfoSchema }),
   z.object({

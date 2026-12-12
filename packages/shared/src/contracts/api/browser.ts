@@ -18,7 +18,7 @@ import { frontendElementSchema, frontendPageLayoutSchema } from './frontend.ts';
 /** 助手只读网页：沿用网站登录状态，但不开放页面操作。 */
 export const readWebsiteRequestSchema = z.object({
   url: z
-    .url({ protocol: /^https?$/ })
+    .url({ protocol: /^https?$/, normalize: true })
     .refine((url) => !/^https?:\/\/[^/?#]*@/i.test(url), 'URL credentials are not accepted; use the website login'),
 });
 export const readWebsiteSchema = browserPageSchema.extend({
@@ -205,3 +205,40 @@ export const userTabLogsSchema = z.object({
   ),
 });
 export type UserTabLogs = z.infer<typeof userTabLogsSchema>;
+
+/** 个人浏览不使用任务预览或供 AI 登录的网站分区。 */
+export const PERSONAL_PARTITION = 'persist:aw-personal';
+
+export const personalTabSchema = z.object({
+  tabId: z.string(),
+  url: z.string(),
+  title: z.string(),
+  back: z.boolean(),
+  forward: z.boolean(),
+  loading: z.boolean(),
+  detached: z.boolean(),
+  zoom: z.number(),
+  error: z.string().nullable(),
+});
+export type PersonalTab = z.infer<typeof personalTabSchema>;
+export const personalDownloadSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  received: z.number(),
+  total: z.number(),
+  state: z.enum(['progressing', 'completed', 'cancelled', 'interrupted']),
+  path: z.string().nullable(),
+});
+export type PersonalDownload = z.infer<typeof personalDownloadSchema>;
+export const personalPageSchema = z.object({
+  url: z.string(),
+  title: z.string(),
+  at: z.number(),
+  bookmarked: z.boolean(),
+});
+export const personalSnapshotSchema = z.object({
+  url: z.string(),
+  title: z.string(),
+  text: z.string(),
+  truncated: z.boolean(),
+});

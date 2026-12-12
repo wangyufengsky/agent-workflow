@@ -1,26 +1,37 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SkillName, WORKFLOW_SKILLS } from '@aw/builtin';
 import {
+  AssistantPage,
   BashPolicy,
+  createConversationOp,
+  createProjectOp,
+  createSkillOp,
+  ErrorCode,
   FUNCTIONAL_TEST_NODE,
   FUNCTIONAL_TEST_WORKFLOW_KEY,
   getOpencodeHeadersOp,
+  MCP_ASSISTANT_TOOL_PREFIX,
   MCP_TOOL_PREFIX,
   McpToolName,
   OPENCODE_AGENT_NAME,
   OPENCODE_ASSISTANT_AGENT,
   OPENCODE_FUNCTIONAL_TEST_AGENT,
+  PermissionMode,
   restartRuntimeOp,
+  ServerEventType,
   SessionAgent,
+  sendAssistantMessageOp,
   setOpencodeHeadersOp,
+  updateSettingsOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
 import { AGENT_SKILLS, ASSISTANT_SKILLS, assistantPermissionRules, sessionPermissionRules } from './opencode.config.ts';
 
@@ -31,7 +42,11 @@ import { AGENT_SKILLS, ASSISTANT_SKILLS, assistantPermissionRules, sessionPermis
  */
 const PROVIDER = 'aw-scripted';
 const MODEL = 'scripted';
-type ModelRequest = { requestHeaders?: IncomingMessage['headers']; tools?: Array<{ function: { name: string } }> };
+type ModelRequest = {
+  messages: { role: string; content: unknown }[];
+  requestHeaders?: IncomingMessage['headers'];
+  tools?: Array<{ function: { name: string } }>;
+};
 
 async function bodyOf(req: IncomingMessage): Promise<ModelRequest & { stream?: boolean }> {
   const chunks: Buffer[] = [];
@@ -63,8 +78,54 @@ function scriptedModel() {
       res.setHeader('content-type', 'text/event-stream');
       const send = (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`);
       const chunk = { ...base, object: 'chat.completion.chunk' };
-      send({ ...chunk, choices: [{ index: 0, delta: { role: 'assistant', content: 'done' }, finish_reason: null }] });
-      send({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage });
+      const last = body.messages.at(-1);
+      const run =
+        last?.role === 'user' &&
+        JSON.stringify(last.content).includes('RUN_PACKAGE_PROBE') &&
+        body.tools?.some((tool) => tool.function.name === MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill);
+      const native =
+        last?.role === 'user' &&
+        JSON.stringify(last.content).includes('LOAD_BUILTIN_PROBE') &&
+        body.tools?.some((tool) => tool.function.name === 'skill');
+      const delta = native
+        ? {
+            role: 'assistant',
+            tool_calls: [
+              {
+                index: 0,
+                id: 'call_builtin',
+                type: 'function',
+                function: { name: 'skill', arguments: JSON.stringify({ name: SkillName.TaskRequirement }) },
+              },
+            ],
+          }
+        : run
+          ? {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_probe',
+                  type: 'function',
+                  function: {
+                    name: MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill,
+                    arguments: JSON.stringify({
+                      action: 'run',
+                      name: 'daily',
+                      path: 'scripts/build.cjs',
+                      interpreter: 'node',
+                    }),
+                  },
+                },
+              ],
+            }
+          : { role: 'assistant', content: 'done' };
+      send({ ...chunk, choices: [{ index: 0, delta, finish_reason: null }] });
+      send({
+        ...chunk,
+        choices: [{ index: 0, delta: {}, finish_reason: run || native ? 'tool_calls' : 'stop' }],
+        usage,
+      });
       res.end('data: [DONE]\n\n');
     });
   });
@@ -122,6 +183,8 @@ async function turnOf(
   agent: string,
   permission: Parameters<TestApp['app']['services']['opencode']['createSession']>[0]['permission'],
   directory = repo.path,
+  text = 'hello',
+  response?: Promise<ModelRequest>,
 ) {
   const opencode = t.app.services.opencode;
   const sessionId = await opencode.createSession({
@@ -130,13 +193,13 @@ async function turnOf(
     agent,
     permission,
   });
-  const request = model.next();
+  const request = response ?? model.next();
   await opencode.prompt({
     sessionId,
     directory,
     agent,
     model: { providerId: PROVIDER, modelId: MODEL },
-    text: 'hello',
+    text,
   });
   return request;
 }
@@ -241,4 +304,72 @@ it('真实 OpenCode 向模型发送多个自定义请求头，重启后移除已
   expect(after.requestHeaders).not.toHaveProperty('x-workflow-key');
   expect(after.requestHeaders).not.toHaveProperty('x-workflow-client');
   expect(after.requestHeaders?.authorization).toBe('Bearer unused');
+});
+it('同名目录在原生清单中合为一项，未授权包不出现在角色清单，保留内置来源', async () => {
+  for (const marker of ['alpha', 'beta']) {
+    const project = await createTestRepo({
+      files: {
+        '.opencode/skills/daily/SKILL.md': skillFile('daily').replace('Body.', marker),
+        '.opencode/skill/daily/SKILL.md': skillFile('daily').replace('Body.', marker + '-old'),
+        [`.opencode/skills/${SkillName.TaskRequirement}/SKILL.md`]: skillFile(SkillName.TaskRequirement).replace(
+          'Body.',
+          marker + '-shadow',
+        ),
+      },
+    });
+    const { data } = await t.app.services.runtime.sdk().app.skills({ directory: project.path }, { throwOnError: true });
+    const initial = model.next();
+    const next = model.next();
+    const first = await turnOf(
+      OPENCODE_ASSISTANT_AGENT,
+      assistantPermissionRules(),
+      project.path,
+      'LOAD_BUILTIN_PROBE',
+      initial,
+    );
+    expect(offeredSkills(first).toSorted()).toEqual([...ASSISTANT_SKILLS].toSorted());
+    expect(JSON.stringify(first.messages)).not.toContain('Use when testing.');
+    const tool = JSON.stringify((await next).messages.filter((m) => m.role === 'tool'));
+    expect(tool).toContain('# Writing the requirement');
+    expect(tool).not.toContain(marker + '-shadow');
+    expect(data.filter((s) => s.name === 'daily')).toMatchObject([{ content: expect.stringContaining(marker) }]);
+  }
+});
+
+it('真实助手只运行绑定到本项目的版本副本，另一项目无权选用', async () => {
+  await t.call(updateSettingsOp, { 'ai.defaultModel': PROVIDER + '/' + MODEL });
+  const { body: project } = await t.call(createProjectOp, { repoPath: repo.path });
+  const { body: other } = await t.call(createProjectOp, { repoPath: (await createTestRepo()).path });
+  const { body: skill } = await t.call(createSkillOp, {
+    projectId: project.id,
+    source: skillFile('daily').replace('Body.', 'VERSION_SELECTED'),
+    files: [
+      { path: 'references/tag', data: Buffer.from('CHOICE_A').toString('base64') },
+      {
+        path: 'scripts/build.cjs',
+        data: Buffer.from(
+          "const fs=require('node:fs');fs.copyFileSync('references/tag',require('node:path').join(process.env.AW_OUTPUT_DIR,'choice.txt'))",
+        ).toString('base64'),
+      },
+    ],
+  });
+  const send = (id: string) =>
+    t.call(sendAssistantMessageOp, {
+      id,
+      context: { page: AssistantPage.Home, params: {} },
+      text: 'RUN_PACKAGE_PROBE',
+      skillIds: [skill.id],
+    });
+  const { body: c } = await t.call(createConversationOp, {
+    projectId: project.id,
+    permissionMode: PermissionMode.Full,
+  });
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (v) => v.id === c.id && !v.busy, 60000);
+  const first = model.next();
+  expect((await send(c.id)).status).toBe(200);
+  expect(JSON.stringify((await first).messages)).toContain('VERSION_SELECTED');
+  await idle;
+  expect(await readFile(t.app.services.assistant.fileOf(c.id, 'choice.txt'), 'utf8')).toBe('CHOICE_A');
+  const { body: second } = await t.call(createConversationOp, { projectId: other.id });
+  expect((await send(second.id)).body).toMatchObject({ error: { code: ErrorCode.SkillAssistantDisabled } });
 });

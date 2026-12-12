@@ -1,6 +1,6 @@
 ---
 name: aw-assistant-charts
-description: Use when you are about to draw for the user with show_chart or show_flowchart: statistics, a comparison, a trend or shares, an answer that compares three or more figures, or steps and a process to explain. How to pick the chart type, shape the series, write the caption and follow up in words.
+description: "Use when you are about to draw for the user with show_chart or show_flowchart: statistics, a comparison, a trend or shares, an answer that compares three or more figures, or steps and a process to explain. How to pick the chart type, shape the series, write the caption and follow up in words."
 ---
 
 # Charts and flowcharts

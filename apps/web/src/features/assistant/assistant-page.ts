@@ -63,6 +63,7 @@ const PAGE_ROUTE = {
 type Unreported =
   | typeof ROUTES.workflowNew
   | typeof ROUTES.onboarding
+  | typeof ROUTES.browser
   | typeof ROUTES.teamIndex
   | typeof ROUTES.pptPlay
   | typeof ROUTES.pptPrint

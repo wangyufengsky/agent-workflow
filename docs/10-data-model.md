@@ -966,3 +966,18 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 ## 工作区交接来源
 
 `assistant_sources` 用稳定的来源键为主键，`conversation_id` 外键随助手会话级联删除。`location` 保存经 schema 校验的具体返回位置，`label` 用于显示，`cursor` 标记已带入的数据，`opened_at` 记录最近的交接。研究员由助手发起且尚未主动交接时该时间为 0。
+
+## 0070 · 日常工作台
+
+[迁移](../packages/server/migrations/0070_daily_workbench.sql) 只增表和列。原角色、项目和任务绑定继续沿用，旧助手的工作目录与会话 ID 不变。
+
+| 表 | 增量与归属 |
+| --- | --- |
+| `user_skills` | `assistant_auto` 默认关闭，`project_id` 为空表示个人范围，`origin` 记录导入来源。项目删除时仍保留原归属，不能把包自动扩大到全部项目。 |
+| `skill_versions` | 主键为 `(skill_id, version)`。路径清单 `paths` 与来源 `origin` 随版本固定，文件在数据目录的 `skills/<skillId>/<version>/`。删除库项保留已发布版本。旧单文件由启动时的版本服务按原编号发布，已有任务的正文快照仍可读。 |
+| `personal_browser_pages` | 主键为 `(bookmarked, url)`，`title`、`at` 保存标题和最近时间。清历史不清收藏。登录数据归 Electron 个人分区。 |
+| `assistant_conversations` | `pinned` 和 `archived` 默认关闭，`model` 和 `variant` 为空时沿用全局选择。`search_bytes` 是搜索索引已消费的历史文件长度。 |
+| `assistant_search` | 主键为 `(conversation_id, seq)`，随对话级联删除。索引保留可见文字 `content` 和可空 `part_id`，从 JSONL 增量重建。标题直接查对话表。 |
+| `assistant_turns` | `variant` 和既有 `model` 记录本轮提交选择，空值不推测实际推理强度。 |
+
+升级前关闭应用，完整复制同一时刻的用户数据目录，包含数据库及其日志、附件、历史、工作文件与版本目录。升级失败先保留现场。回退时关闭新版，用备份另行恢复到空目录后配套启动旧版。不要把旧数据库和升级后的文件混用。回退到备份时点后，之后新增的内容只在保留的新版副本中。

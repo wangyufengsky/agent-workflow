@@ -10,19 +10,24 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
+import { create } from 'zustand';
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
+import { IconButton } from '../../components/icon-button.tsx';
 import { MarkNodes, Wordmark } from '../../components/workflow-mark.tsx';
 import { ASSISTANT_BROWSER_COPY } from '../../copy/assistant.ts';
 import { formatDateTime } from '../../copy/common.ts';
 import { HOME_COPY as C } from '../../copy/home.ts';
+import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { usePendingForm, useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery } from '../assistant/assistant.queries.ts';
+import { BrowserSurface } from '../assistant/browser-surface.tsx';
 import { ConversationContinuation } from '../assistant/conversation-continuation.tsx';
 import { ConversationMenu, titleOf } from '../assistant/conversation-menu.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
+import { usePane } from '../assistant/pane.tsx';
 import { SourceBar } from '../assistant/source-bar.tsx';
 import { UsageButton } from '../assistant/usage-line.tsx';
 import { useAsk } from '../assistant/use-ask.ts';
@@ -39,6 +44,7 @@ import { WorkRail } from './work-rail.tsx';
 
 /** How many conversations the idle home page lists by name (28 §2.1); the rest are under「全部对话」. */
 const RECENT_SHOWN = 3;
+const useBrowsers = create<Record<string, boolean>>(() => ({}));
 
 const route = getRouteApi(ROUTE_IDS.home);
 
@@ -131,6 +137,8 @@ function HomeConversation({
   composer: React.ReactNode;
 }) {
   const navigate = useNavigate();
+  const browser = useBrowsers((s) => s[conversation.id] === true);
+  const pane = usePane('browser', 440, 300, 860);
   const desktop = window.aw !== undefined;
   const [previewTaskId, setPreviewTaskId] = useState('');
   const projects = useQuery(projectsQuery).data;
@@ -163,19 +171,35 @@ function HomeConversation({
                 onChange={(id) =>
                   void navigate({
                     to: ROUTES.home,
-                    search: (s) => ({ ...s, conversation: undefined, assistantProjectId: id ?? undefined }),
+                    search: (s) => ({
+                      ...s,
+                      assistant: true,
+                      conversation: undefined,
+                      assistantProjectId: id ?? undefined,
+                    }),
                     replace: true,
                   })
                 }
               />
             </div>
-            <span className="grow" />
+            <IconButton
+              icon="browser"
+              aria-pressed={browser}
+              label={browser ? WORKBENCH_COPY.closeBrowser : WORKBENCH_COPY.splitBrowser}
+              onClick={() => {
+                setPreviewTaskId('');
+                useBrowsers.setState({ [conversation.id]: !browser });
+              }}
+            />
             {desktop && previewTasks.length > 0 && (
               <select
                 className="input"
                 aria-label={ASSISTANT_BROWSER_COPY.preview}
                 value={previewTaskId}
-                onChange={(event) => setPreviewTaskId(event.target.value)}
+                onChange={(event) => {
+                  useBrowsers.setState({ [conversation.id]: false });
+                  setPreviewTaskId(event.target.value);
+                }}
               >
                 <option value="">
                   {previewTaskId === '' ? ASSISTANT_BROWSER_COPY.preview : ASSISTANT_BROWSER_COPY.closePreview}
@@ -187,7 +211,7 @@ function HomeConversation({
                 ))}
               </select>
             )}
-            <Link to={ROUTES.home} search={(s) => ({ projectId: s.projectId })} className="btn sm">
+            <Link to={ROUTES.home} search={(s) => ({ projectId: s.projectId, assistant: true })} className="btn sm">
               <Icon name="plus" size="sm" />
               {C.newConversation}
             </Link>
@@ -199,7 +223,12 @@ function HomeConversation({
           </div>
           {composer}
         </div>
-        {previewTaskId === '' ? (
+        {browser ? (
+          <aside className={styles.browserPane} style={{ width: pane.width }}>
+            {pane.handle}
+            <BrowserSurface besideConversation />
+          </aside>
+        ) : previewTaskId === '' ? (
           <WorkRail />
         ) : (
           <aside className={styles.preview} aria-label={ASSISTANT_BROWSER_COPY.preview}>
@@ -276,7 +305,7 @@ export function HomePage() {
       assistantProjectId={search.assistantProjectId ?? null}
       onAssistantProjectChange={(id) =>
         void navigate({
-          search: (s) => ({ ...s, conversation: undefined, assistantProjectId: id ?? undefined }),
+          search: (s) => ({ ...s, assistant: true, conversation: undefined, assistantProjectId: id ?? undefined }),
           replace: true,
         })
       }
@@ -334,7 +363,7 @@ export function HomePage() {
           {conversations.isError && (
             <ErrorState error={conversations.error} onRetry={() => void conversations.refetch()} />
           )}
-          <RecentConversations conversations={list} />
+          <RecentConversations conversations={list.filter((c) => !c.archived)} />
         </div>
       </div>
       <WorkOverview />

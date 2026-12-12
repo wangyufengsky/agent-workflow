@@ -1,17 +1,24 @@
 import {
+  bookmarkPersonalPageOp,
   captureBrowserTestOp,
+  clearPersonalHistoryOp,
   clearSiteLoginOp,
   closeUserTabOp,
   listBrowserFramesOp,
   listBrowserTestActionsOp,
+  listPersonalBrowserOp,
+  listPersonalPagesOp,
   listSiteLoginsOp,
+  navigatePersonalTabOp,
   navigateUserTabOp,
   openLoginTabOp,
+  openPersonalTabOp,
   openUserTabOp,
   pickFrontendElementOp,
   readWebsiteOp,
   resumeBrowserCaseOp,
   setUserViewportOp,
+  snapshotPersonalTabOp,
   takeBrowserCaseHandoffOp,
   userTabLogsOp,
 } from '@aw/shared';
@@ -20,6 +27,13 @@ import type { BrowserService } from './browser.service.ts';
 
 export function browserOperations(browser: BrowserService) {
   return [
+    implement(listPersonalBrowserOp, () => browser.personal.list()),
+    implement(openPersonalTabOp, () => browser.personal.open()),
+    implement(navigatePersonalTabOp, ({ tabId, url }) => browser.personal.navigate(tabId, url)),
+    implement(snapshotPersonalTabOp, ({ tabId, selection }) => browser.personal.snapshot(tabId, selection)),
+    implement(listPersonalPagesOp, ({ list }) => ({ items: browser.personal.pages(list) })),
+    implement(bookmarkPersonalPageOp, ({ action }) => browser.personal.bookmark(action)),
+    implement(clearPersonalHistoryOp, () => browser.personal.clearHistory()),
     implement(takeBrowserCaseHandoffOp, ({ id, handoffId }) => browser.caseHandoffs.take(id, handoffId)),
     implement(resumeBrowserCaseOp, ({ id, handoffId }) => browser.caseHandoffs.resume(id, handoffId)),
     implement(openLoginTabOp, ({ url }) => browser.openLoginTab(url)),

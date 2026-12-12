@@ -331,6 +331,7 @@ export function opencodeLaunchEnv(input: OpencodeConfigInput): Record<string, st
   return {
     OPENCODE_CONFIG_CONTENT: JSON.stringify(buildOpencodeConfig(input)),
     ...SKILL_ENV,
+    AW_BUILTIN_SKILLS_DIR: input.skillsDir,
     ...(input.offline ? OFFLINE_ENV : {}),
   };
 }

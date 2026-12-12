@@ -414,6 +414,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   const designsRepo = createDesignsRepo(database.db);
   syncBuiltinDesignTemplates(designsRepo, unit, clock, loadBuiltinDesignTemplates(config.promptsDir));
   const skills = createSkillsModule({
+    env,
+    dataDir: config.dataDir,
     db: database.db,
     unit,
     projects: projects.service,
@@ -484,6 +486,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       return undefined;
     },
     sessions,
+    skills: skills.service,
     taskSkills: (id) => readTaskSkills(database.db, id),
     db: database.db,
     unit,
@@ -544,6 +547,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   // Dev servers end with the backend: nothing else stops them once it is gone.
   server.addHook('preClose', () => previews.service.stopAll());
   const browser = createBrowserModule({
+    db: database.db,
     activity: createBrowserActivity(database.db, clock, events),
     host: deps.browserHost ?? unavailableBrowserHost,
     clock,

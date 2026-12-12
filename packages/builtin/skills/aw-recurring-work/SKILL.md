@@ -1,6 +1,6 @@
 ---
 name: aw-recurring-work
-description: Use when the user wants work to run on a schedule (every night, every Monday, every few hours) or the same work done on several targets at once (each module, each directory): the schedules_* and batches_* tools. Covers frequencies, the time zone, missed and skipped runs, and how to choose batch targets.
+description: "Use when the user wants work to run on a schedule (every night, every Monday, every few hours) or the same work done on several targets at once (each module, each directory): the schedules_* and batches_* tools. Covers frequencies, the time zone, missed and skipped runs, and how to choose batch targets."
 ---
 
 # Scheduled tasks and batches

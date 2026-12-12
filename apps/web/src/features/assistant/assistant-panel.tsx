@@ -35,9 +35,9 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
   // 缓存可能先出现新会话，再送出首条消息。空列表的输入框要保持草稿，直到发送成功并选中新会话。
   if (!initialized && conversations.isSuccess) {
     setInitialized(true);
-    if (list.length === 0 && activeId === null) setDraft({ activeId, projectId: null });
+    if (list.every((c) => c.archived) && activeId === null) setDraft({ activeId, projectId: null });
   }
-  const menuActive = list.find((c) => c.id === activeId) ?? list[0];
+  const menuActive = list.find((c) => c.id === activeId) ?? list.find((c) => !c.archived);
   const drafting = draft !== null && draft.activeId === activeId;
   const active = drafting ? undefined : menuActive;
   const busy = active?.busy === true;

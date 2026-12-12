@@ -101,6 +101,7 @@ export const transcriptEntryKindSchema = z.enum(TranscriptEntryKind);
 
 /** What a `system` transcript entry records; the renderer words it (web/src/copy). */
 export const TranscriptSystemEvent = {
+  SkillLoaded: 'skill_loaded',
   PermissionReview: 'permission_review',
   AttemptStarted: 'attempt_started',
   /** Idle without a result: the nudge prompt was sent (12 §4.2). */
@@ -184,6 +185,7 @@ export const ServerEventType = {
   /** An AI browser action left a frame (29 §8.2). */
   BrowserFrame: 'browser.frame',
   /** The user's preview tab changed page, viewport or error counts (29 §8.1). */
+  PersonalBrowserUpdated: 'browser.personal_updated',
   BrowserTabUpdated: 'browser.tab_updated',
   BrowserTestUpdated: 'browser.test_updated',
   FunctionalTestUpdated: 'functional_test.updated',

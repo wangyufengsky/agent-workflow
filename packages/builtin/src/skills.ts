@@ -109,14 +109,15 @@ export const ASSISTANT_SKILLS: SkillName[] = [
   SkillName.DesignGitReview,
 ];
 
-/** 内置 Skill 约定用单行描述，值可包含冒号。 */
+/** 内置 Skill 约定用单行描述，含冒号加空格的值用 JSON 双引号包裹。 */
 export function builtinSkillHeader(text: string): Record<string, string> {
   const block = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1];
   if (block === undefined) throw new Error('SKILL.md has no YAML header');
   return Object.fromEntries(
     block.split('\n').map((line) => {
       const colon = line.indexOf(': ');
-      return [line.slice(0, colon), line.slice(colon + 2)];
+      const value = line.slice(colon + 2);
+      return [line.slice(0, colon), value.startsWith('"') ? JSON.parse(value) : value];
     }),
   );
 }

@@ -14,6 +14,7 @@ import { useServerEvents } from '../api/server-events.ts';
 import { ErrorState } from '../components/error-state.tsx';
 import { ToastHost } from '../components/toast.tsx';
 import { COMMON_COPY } from '../copy/common.ts';
+import { BrowserSurface } from '../features/assistant/browser-surface.tsx';
 import { MemoryPage } from '../features/assistant/memory-page.tsx';
 import { BatchPage } from '../features/batches/batch.page.tsx';
 import { BatchesPage } from '../features/batches/batches.page.tsx';
@@ -145,9 +146,21 @@ const shellRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: '_shell',
   component: AppShell,
-  beforeLoad: async ({ context, location }) => {
+  beforeLoad: async ({ context, location, cause }) => {
     const projects = await context.queryClient.ensureQueryData(projectsQuery);
-    if (projects.length === 0 && !(await canReadRetainedDesign(context.queryClient, location.pathname))) {
+    const search: Record<string, unknown> = location.search;
+    const standalone =
+      location.pathname === ROUTES.browser ||
+      location.pathname === ROUTES.skills ||
+      (location.pathname === ROUTES.home &&
+        (search.assistant === true ||
+          typeof search.conversation === 'string' ||
+          (cause === 'stay' && search.workflow === undefined)));
+    if (
+      projects.length === 0 &&
+      !standalone &&
+      !(await canReadRetainedDesign(context.queryClient, location.pathname))
+    ) {
       throw redirect({ to: ROUTES.onboarding });
     }
   },
@@ -209,6 +222,7 @@ const homeRoute = createRoute({
   // (28 §2.1).
   validateSearch: z.object({
     conversation: z.string().optional(),
+    assistant: z.boolean().optional(),
     assistantProjectId: z.string().optional(),
     moduleId: z.string().optional(),
     configurationId: z.string().optional(),
@@ -479,6 +493,7 @@ const routeTree = rootRoute.addChildren([
     pptDeckRoute,
     page(ROUTES.assistantMemory, MemoryPage),
     page(ROUTES.skills, SkillLibraryPage),
+    page(ROUTES.browser, () => <BrowserSurface />),
     page(ROUTES.settings, SettingsPage),
     page(ROUTES.environment, EnvironmentPage),
     gitRoute,

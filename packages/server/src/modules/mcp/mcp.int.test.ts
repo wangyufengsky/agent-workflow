@@ -67,6 +67,7 @@ describe('执行 MCP（/mcp/exec）', () => {
       McpToolName.GetSubmissionGuide,
       McpToolName.GetNodeOutput,
       McpToolName.Recall,
+      McpToolName.UserSkill,
       McpToolName.GetTaskDiff,
       McpToolName.DelegateReadonly,
       McpToolName.InspectDelegation,
