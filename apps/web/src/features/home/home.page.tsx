@@ -8,7 +8,7 @@ import {
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { type RefObject, useEffect, useRef } from 'react';
 
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { SidebarToggle } from '../../app/shell/sidebar-toggle.tsx';
@@ -27,21 +27,20 @@ import { BrowserActivity } from '../assistant/browser-activity.tsx';
 import { collaborationsQuery } from '../assistant/collaboration.queries.ts';
 import { ConversationContinuation } from '../assistant/conversation-continuation.tsx';
 import { ConversationMenu } from '../assistant/conversation-menu.tsx';
+import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
+import { DevelopmentControls, type DevelopmentHandle } from '../assistant/development-controls.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
 import { SourceBar } from '../assistant/source-bar.tsx';
 import rail from '../assistant/workspace.module.css';
-import { Branch } from '../assistant/workspace-context.tsx';
 import { WorkspaceRail } from '../assistant/workspace-layout.tsx';
 import {
   currentTab,
-  inWorkspace,
   newWorkspaceTab,
   openPanel,
   restoreWorkspace,
   toggleWorkspace,
   useWorkbench,
 } from '../assistant/workspace-state.ts';
-import layout from '../assistant/workspace-tabs.module.css';
 import { attachmentQuery } from '../attachments/attachments.api.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import styles from './home.module.css';
@@ -52,14 +51,17 @@ function HomeConversation({
   conversation,
   conversations,
   composer,
+  development,
+  onProjectChange,
 }: {
   conversation: AssistantConversationDTO;
   conversations: readonly AssistantConversationDTO[];
   composer: React.ReactNode;
+  development: RefObject<DevelopmentHandle | null>;
+  onProjectChange: (id: string | null) => void;
 }) {
   const navigate = useNavigate();
   const projects = useQuery(projectsQuery).data;
-  const project = projects?.find((p) => p.id === conversation.projectId);
   const view = useWorkbench(conversation.id);
   const count = useQuery(collaborationsQuery(conversation.id)).data?.items.length;
   const browser = view.open && currentTab(view)?.kind === 'browser';
@@ -77,22 +79,19 @@ function HomeConversation({
       <div className={rail.stack}>
         <div className={styles.conversation}>
           <div className={styles.conversationMain}>
-            <section className={layout.header} aria-label={T.toolbar}>
+            <section className={styles.header} aria-label={T.toolbar}>
               <SidebarToggle />
-              <div className={layout.name}>
+              <div className={styles.name}>
                 <ConversationMenu home conversations={conversations} active={conversation} onSelect={select} />
-                {project && (
-                  <small className="ellipsis" title={conversation.workspace?.directory}>
-                    {project.name}
-                    {inWorkspace(conversation) && (
-                      <>
-                        {' '}
-                        · <Branch conversation={conversation} />
-                      </>
-                    )}
-                  </small>
-                )}
               </div>
+              <div className={styles.project}>
+                <ConversationProjectSelect
+                  value={conversation.projectId}
+                  projects={projects ?? []}
+                  onChange={onProjectChange}
+                />
+              </div>
+              <DevelopmentControls ref={development} conversation={conversation} placement="header" />
               <Button
                 icon="users"
                 size="sm"
@@ -101,7 +100,7 @@ function HomeConversation({
                 onClick={() => openPanel(conversation.id, 'collaboration')}
               >
                 {T.collaboration}
-                {count ? ' ' + count : ''}
+                {count ? ` ${count}` : ''}
               </Button>
               {conversation.workspace && (
                 <IconButton icon="layers" label={T.changes} onClick={() => openPanel(conversation.id, 'changes')} />
@@ -144,6 +143,20 @@ export function HomePage() {
   const functionalTestAttachmentIds =
     formScope === undefined ? undefined : attachmentIdsSchema.optional().parse(form?.attachmentIds);
   const navigate = route.useNavigate();
+  const development = useRef<DevelopmentHandle>(null);
+  const changeAssistantProject = (id: string | null) =>
+    void navigate({
+      search: (s) => ({
+        ...s,
+        assistant: true,
+        conversation: undefined,
+        delegation: undefined,
+        original: undefined,
+        hit: undefined,
+        assistantProjectId: id ?? undefined,
+      }),
+      replace: true,
+    });
   const material = useQuery({
     ...attachmentQuery(search.knowledgeMaterial ?? ''),
     enabled: search.knowledgeMaterial !== undefined,
@@ -212,12 +225,8 @@ export function HomePage() {
       projects={projects}
       projectId={projectId ?? ''}
       assistantProjectId={search.assistantProjectId ?? null}
-      onAssistantProjectChange={(id) =>
-        void navigate({
-          search: (s) => ({ ...s, assistant: true, conversation: undefined, assistantProjectId: id ?? undefined }),
-          replace: true,
-        })
-      }
+      development={development}
+      onAssistantProjectChange={changeAssistantProject}
       onProjectChange={(id) =>
         void navigate({
           search: (s) => ({
@@ -255,21 +264,20 @@ export function HomePage() {
 
   if (conversation !== undefined) {
     return (
-      <HomeConversation key={conversation.id} conversation={conversation} conversations={list} composer={composer} />
+      <HomeConversation
+        key={conversation.id}
+        conversation={conversation}
+        conversations={list}
+        composer={composer}
+        development={development}
+        onProjectChange={changeAssistantProject}
+      />
     );
   }
   return (
-    <div className={rail.stack}>
-      <header className={layout.header}>
-        <SidebarToggle />
-      </header>
-      <div className={layout.welcome}>
-        <h1>{C.newConversation}</h1>
-        {composer}
-        {conversations.isError && (
-          <ErrorState error={conversations.error} onRetry={() => void conversations.refetch()} />
-        )}
-      </div>
+    <div className={styles.newChat}>
+      {composer}
+      {conversations.isError && <ErrorState error={conversations.error} onRetry={() => void conversations.refetch()} />}
     </div>
   );
 }

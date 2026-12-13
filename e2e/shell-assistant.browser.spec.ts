@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import {
+  addFromMenu,
   appTool,
   createProject,
   createRepo,
@@ -164,6 +165,7 @@ test('主页的建议在主页上提问；open_page 带用户离开时面板接�
   await queueAssistantTurn(request, [{ type: 'text', text: '改好了。' }]);
 
   await page.goto(`/?projectId=${project.id}`);
+  await addFromMenu(page, '试试问');
   await page.getByRole('group', { name: '试试问' }).getByRole('button', { name: '哪些事需要我处理' }).click();
   // The assistant took the user to another page: the panel shows the same conversation there (D112).
   await expect(page).toHaveURL(/\/inbox$/);

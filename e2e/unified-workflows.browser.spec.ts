@@ -14,7 +14,8 @@ test('统一侧栏、顶栏没有主题切换；「直接开始」6 个流程，
   await expect(nav.getByTestId('runtime-chip')).toContainText('OpenCode');
   await expect(page.getByRole('combobox', { name: '切换主题' })).toHaveCount(0);
 
-  await page.getByRole('button', { name: '直接开始', exact: true }).click();
+  await page.getByRole('button', { name: '添加资料与上下文', exact: true }).click();
+  await page.getByRole('menuitem', { name: '直接开始', exact: true }).click();
   const panel = page.getByRole('group', { name: '选择流程开始任务' });
   const primary = ['新功能开发', '前端开发', '修 Bug', '补单元测试', '代码审查', '重构'];
   await expect(panel.getByRole('button', { name: new RegExp(`^(?:${primary.join('|')})$`) })).toHaveText(primary);

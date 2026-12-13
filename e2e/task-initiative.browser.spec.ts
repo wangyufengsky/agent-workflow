@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+  addFromMenu,
   createProject,
   GIT_HEAVY_SPECS_SLOW,
   patchSettings,
@@ -24,7 +25,7 @@ test('J37 主页「直接开始」→「组合」的设计后开发 → 方案�
   ]);
 
   await page.goto(`/?projectId=${project.id}`);
-  await page.getByRole('button', { name: '直接开始', exact: true }).click();
+  await addFromMenu(page, '直接开始');
   const panel = page.getByRole('group', { name: '选择流程开始任务' });
   await expect(panel.getByText('组合', { exact: true })).toBeVisible();
   await panel.getByRole('button', { name: '设计后开发', exact: true }).click();

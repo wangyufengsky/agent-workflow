@@ -70,6 +70,7 @@ export function PermissionPicker({
         aria-label={`${label} · ${C[value].name}`}
         onClick={() => setOpen(!open)}
       >
+        {scope === 'conversation' && <Icon name={value === PermissionMode.Full ? 'alert' : 'shield'} size="sm" />}
         {scope === 'task' || scope === 'design' ? `${label} · ` : ''}
         {C[value].name}
       </button>

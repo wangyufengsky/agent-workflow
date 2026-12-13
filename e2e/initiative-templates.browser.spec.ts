@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, patchSettings } from './helpers.ts';
+import { addFromMenu, createProject, patchSettings } from './helpers.ts';
 
 // Journey J40 (07 §5, 34 §15.6): custom composition templates — saved from an initiative, copied from a
 // built-in one, deleted, and offered on the home page under「自定义」.
@@ -95,7 +95,7 @@ test('J40 需求计划「存为组合模板」（先改出 {{requirement}}）→
   await expect(copy).toHaveCount(0);
 
   await page.goto(`/?projectId=${project.id}`);
-  await page.getByRole('button', { name: '直接开始', exact: true }).click();
+  await addFromMenu(page, '直接开始');
   const panel = page.getByRole('group', { name: '选择流程开始任务' });
   await expect(panel.getByText('自定义', { exact: true })).toBeVisible();
   await panel.getByRole('button', { name: '我的补测试再重构', exact: true }).click();

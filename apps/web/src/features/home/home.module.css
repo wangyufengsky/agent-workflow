@@ -4,12 +4,12 @@
   flex-direction: column;
   gap: var(--s-3);
 }
-.composerArea[data-docked] {
-  max-width: 840px;
+.composerArea:is([data-docked], [data-welcome]) {
+  max-width: 796px;
   width: 100%;
   margin-inline: auto;
   gap: var(--s-2);
-  padding: var(--s-2) var(--s-6) var(--s-4);
+  padding: var(--s-2) var(--s-6) var(--s-6);
 }
 .box {
   --composer-pad-start: var(--s-4);
@@ -44,9 +44,12 @@
   line-height: 1.55;
   resize: none;
 }
-.composerArea[data-docked] .input {
-  /* One line, two on a tall window. */
-  min-height: clamp(24px, 5vh - 20px, 52px);
+.box[data-mode="ask"] {
+  border-radius: var(--r-xl);
+  background: var(--raised);
+}
+.box[data-mode="ask"] .input {
+  min-height: var(--s-12);
   font-size: var(--fs-md);
 }
 .input:focus-visible {
@@ -65,14 +68,6 @@
   margin-inline: calc(-1 * var(--composer-pad-start)) calc(-1 * var(--composer-pad-end));
   border-top: 1px solid var(--hairline);
   font-size: var(--fs-sm);
-}
-.dockedProject {
-  min-width: 0;
-  max-width: min(150px, 35%);
-  --project-label-display: none;
-}
-.box[data-mode="ask"] .boxFoot > select {
-  field-sizing: content;
 }
 .hint {
   color: var(--muted);
@@ -229,28 +224,6 @@
   padding: 0 10px;
 }
 
-/* ----「直接开始」: a pill in the foot, the workflows unfolding inside the box above it (36 §5, D145) ---- */
-.flowsToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px 0 10px;
-  border-radius: var(--r-pill);
-  background: var(--fill-1);
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  color: var(--ink-2);
-  font-size: var(--fs-sm);
-  transition: background var(--t-fast);
-}
-.flowsToggle:hover {
-  background: var(--fill-3);
-}
-.flowsToggle[aria-expanded="true"] {
-  background: var(--accent-fill);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
-  color: var(--accent-ink);
-}
 .flowsChevron {
   display: inline-flex;
   color: var(--muted);
@@ -387,12 +360,13 @@
   min-height: 0;
 }
 .conversationMain {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
-.conversationMain > * {
+.conversationMain > :not(.header, .composerArea) {
   width: 100%;
   max-width: clamp(768px, 46vw, 960px);
   margin-inline: auto;
@@ -407,12 +381,6 @@
   padding: var(--s-2) var(--s-1) 0;
 }
 
-@container (max-width: 740px) {
-  .conversationMain > .composerArea {
-    padding-inline: var(--s-2);
-  }
-}
-
 .suggestions {
   min-width: 0;
   margin: 0;
@@ -424,7 +392,126 @@
   gap: var(--s-2);
 }
 .box[data-mode="ask"] .boxFoot {
+  flex-wrap: nowrap;
   gap: var(--s-1);
   border-top: 0;
   padding-top: 0;
+}
+
+.newChat {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+}
+.newChat > .composerArea:not([data-welcome]) {
+  width: 100%;
+  max-width: var(--read-max);
+  padding: var(--s-4);
+  margin: auto;
+}
+.composerArea[data-welcome] {
+  flex: 1 0 auto;
+}
+.composerArea[data-docked] {
+  max-height: 60%;
+  overflow-y: auto;
+}
+.welcome {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--s-3);
+  padding-block: var(--s-4);
+}
+.welcome > svg {
+  width: var(--s-8);
+  height: var(--s-8);
+  color: var(--accent-ink);
+}
+.welcome h2 {
+  font-weight: 500;
+  font-size: var(--fs-2xl);
+}
+.choices,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.actions:empty {
+  display: none;
+}
+.choices {
+  justify-content: center;
+}
+.choices > button {
+  background: transparent;
+  border-radius: var(--r-md);
+}
+.choices > button:hover {
+  background: var(--fill-2);
+}
+.header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: var(--header-h);
+  padding: var(--s-2) var(--s-4);
+  gap: var(--s-2);
+}
+.header h1 {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+.header > * {
+  min-width: 0;
+}
+.header > :global(.icon-btn) {
+  flex: none;
+}
+.header .name {
+  flex: 1;
+  min-width: min(22%, 8rem);
+}
+.project {
+  --project-label-display: none;
+  max-width: 100%;
+}
+.header .project {
+  max-width: 22%;
+}
+.project button[aria-haspopup="menu"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--sub);
+}
+.project button[aria-haspopup="menu"]:hover {
+  background: var(--fill-2);
+}
+@container (max-width: 740px) {
+  .composerArea:is([data-docked], [data-welcome]) {
+    padding-inline: var(--s-3);
+  }
+  .header {
+    gap: var(--s-1);
+    padding-inline: var(--s-2);
+    flex-wrap: wrap;
+  }
+  .header > :global(.btn) {
+    padding-inline: var(--s-2);
+    white-space: nowrap;
+  }
+  .header .project {
+    max-width: 20%;
+  }
+  .header .project button[aria-haspopup="menu"] {
+    padding-inline: var(--s-1);
+    gap: var(--s-1);
+  }
 }

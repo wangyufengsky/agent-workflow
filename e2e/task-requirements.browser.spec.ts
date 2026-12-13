@@ -137,12 +137,17 @@ test('「直接开始」默认收起：展开后 Esc 收起并还焦点，开始
 }) => {
   const project = await createProject(request, null);
   await page.goto(`/?projectId=${project.id}`);
-  const toggle = page.getByRole('button', { name: '直接开始', exact: true });
+  const toggle = page.getByRole('button', { name: '添加资料与上下文', exact: true });
   const flows = page.getByRole('group', { name: '选择流程开始任务' });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const menu = page.getByRole('menu', { name: '添加资料与上下文', exact: true });
+  await expect(menu).toBeHidden();
   await expect(flows).toBeHidden();
 
   await toggle.press('Enter');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  await menu.getByRole('menuitem', { name: '直接开始', exact: true }).press('Enter');
+  await expect(menu).toBeHidden();
   await expect(flows).toBeVisible();
   // The panel comes before the foot, so opening moves focus into it.
   await expect(flows.getByRole('button', { name: '新功能开发', exact: true })).toBeFocused();
@@ -153,7 +158,10 @@ test('「直接开始」默认收起：展开后 Esc 收起并还焦点，开始
   await pickWorkflow(page, '修 Bug');
   await expect(flows).toBeHidden();
   await expect(page.getByRole('textbox', { name: '需求', exact: true })).toBeFocused();
-  await page.getByRole('button', { name: '换一个流程 · 开始任务 · 修 Bug' }).click();
+  const change = page.getByRole('button', { name: '换一个流程 · 开始任务 · 修 Bug' });
+  await expect(change).toHaveAttribute('aria-expanded', 'false');
+  await change.click();
+  await expect(change).toHaveAttribute('aria-expanded', 'true');
   await expect(flows.getByRole('button', { name: '修 Bug', exact: true })).toBeFocused();
   await flows.getByRole('button', { name: '代码审查', exact: true }).click();
   await expect(page.getByText('开始任务 · 代码审查')).toBeVisible();

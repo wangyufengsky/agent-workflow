@@ -3,7 +3,12 @@ import { Icon, type IconName } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import styles from './assistant.module.css';
 
-export type AddMenuItem = { label: string; icon: IconName; onSelect: () => void };
+export type AddMenuItem = {
+  label: string;
+  icon: IconName;
+  divider?: boolean;
+  onSelect: (trigger: HTMLButtonElement) => void;
+};
 
 /**
  * The input's「+」(36 §4): attachments and context in one menu opening upwards. The platform's popover gives light
@@ -12,6 +17,7 @@ export type AddMenuItem = { label: string; icon: IconName; onSelect: () => void 
  */
 export function AddMenu({ items, onOpen }: { items: readonly AddMenuItem[]; onOpen: () => void }) {
   const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const focusItem = (pick: (count: number, current: number) => number) => {
     const buttons = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
@@ -44,6 +50,7 @@ export function AddMenu({ items, onOpen }: { items: readonly AddMenuItem[]; onOp
     <>
       <button
         type="button"
+        ref={trigger}
         className={styles.footIcon}
         popoverTarget={id}
         aria-haspopup="menu"
@@ -68,12 +75,16 @@ export function AddMenu({ items, onOpen }: { items: readonly AddMenuItem[]; onOp
         {items.map((item) => (
           <button
             key={item.label}
+            data-divider={item.divider}
             type="button"
             role="menuitem"
             className={styles.menuItem}
             onClick={() => {
               menu.current?.hidePopover();
-              item.onSelect();
+              if (trigger.current) {
+                trigger.current.focus();
+                item.onSelect(trigger.current);
+              }
             }}
           >
             <Icon name={item.icon} size="sm" />

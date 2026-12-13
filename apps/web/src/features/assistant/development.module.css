@@ -44,3 +44,18 @@
   overflow: hidden;
   white-space: nowrap;
 }
+.branch {
+  display: flex;
+  align-items: center;
+  min-height: var(--s-8);
+  max-width: 11em;
+  gap: var(--s-1);
+  padding-inline: var(--s-2);
+  color: var(--sub);
+  font-size: var(--fs-sm);
+  border-radius: var(--r-sm);
+}
+.branch:hover {
+  background: var(--fill-2);
+  color: var(--ink);
+}

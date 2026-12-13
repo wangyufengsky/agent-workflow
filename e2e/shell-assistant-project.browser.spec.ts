@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { addFromMenu, appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 test('项目会话从主页到侧栏保持归属，新草稿可切换项目', async ({ page, request }) => {
   await patchSettings(request, { 'ui.theme': 'codex', 'assistant.alwaysAllow': [] });
@@ -51,6 +51,7 @@ test('欢迎建议使用已选的草稿项目', async ({ page, request }) => {
   await queueAssistantTurn(request, [{ type: 'text', text: '主页建议已处理。' }]);
   await page.goto(`/?assistantProjectId=${a.id}`);
   await expect(page.getByRole('button', { name: '会话项目' })).toHaveAccessibleDescription(a.name);
+  await addFromMenu(page, '试试问');
   await page.getByRole('button', { name: '列出我的项目', exact: true }).click();
   await expect(page.getByTestId('home-messages')).toContainText('主页建议已处理。');
   await expect(page.getByRole('button', { name: '会话项目' })).toHaveAccessibleDescription(a.name);

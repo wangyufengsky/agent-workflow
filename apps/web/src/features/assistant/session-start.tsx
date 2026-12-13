@@ -2,6 +2,7 @@ import type { AssistantConversationDTO } from '@aw/shared';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
+import { HOME_COPY } from '../../copy/home.ts';
 import { SESSION_COPY as C } from '../../copy/sessions.ts';
 import { startWork, type WorkRequest } from './transfer-request.ts';
 
@@ -12,7 +13,7 @@ type Props = {
   text?: string;
   close?: () => void;
 };
-export function WorkChoices({ conversation, projectId, close, seq, text }: Props) {
+export function WorkChoices({ conversation, projectId, close, seq, text, welcome }: Props & { welcome?: boolean }) {
   const start = (kind: WorkRequest['kind']) => {
     close?.();
     startWork({ kind, id: conversation?.id, projectId, seq, text });
@@ -26,7 +27,7 @@ export function WorkChoices({ conversation, projectId, close, seq, text }: Props
         {C.knowledge}
       </Button>
       <Button icon="slides" onClick={() => start('deck')}>
-        {C.ppt}
+        {welcome ? HOME_COPY.deck : C.ppt}
       </Button>
     </>
   );

@@ -3,8 +3,10 @@ export const HOME_COPY = {
   /** The wordmark of the opening animation (28 §5): `lead` then the emphasised `emphasis`. */
   mark: { lead: 'Everything is a', emphasis: 'Workflow.' },
   tagline: '万事皆流程，执行由你掌控。',
-  placeholder: '今天想让 AI 做什么？输入 / 选命令或 Skill…',
-  conversationPlaceholder: '接着说，或输入 / 选命令或 Skill…',
+  welcome: '今天想做什么？',
+  deck: 'PPT',
+  placeholder: '输入消息，或输入 / 选择工具或发起协作',
+  conversationPlaceholder: '继续对话，输入 / 选择工具或发起协作',
   inputLabel: '告诉助手，或开始任务',
   startTask: (workflow: string) => `开始任务 · ${workflow}`,
   askInstead: '改为问助手',

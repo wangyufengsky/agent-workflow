@@ -15,7 +15,7 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { SESSION_COPY } from '../../copy/sessions.ts';
 import type { AddMenuItem } from './add-menu.tsx';
 import { useUpdateConversation } from './assistant.queries.ts';
-import { DevelopmentControls } from './development-controls.tsx';
+import { DevelopmentControls, type DevelopmentHandle, workspaceLabel } from './development-controls.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import { HistoryActions } from './history-actions.tsx';
 import { StartCollaboration } from './session-start.tsx';
@@ -44,6 +44,7 @@ export function useWorkspaceInput(
   attachments: { attachmentIds: string[]; clearAttachments: () => void; permissionMode: PermissionMode },
   model: RefObject<HTMLSelectElement | null>,
   pickFile: () => void,
+  header?: RefObject<DevelopmentHandle | null>,
 ) {
   const navigate = useNavigate();
   const changeAgent = useUpdateConversation();
@@ -70,7 +71,8 @@ export function useWorkspaceInput(
     },
     { icon: 'users', label: SESSION_COPY.collaborate, onSelect: () => show('collaboration') },
   ];
-  const controls = useRef<{ openAgents(): void }>(null);
+  const local = useRef<DevelopmentHandle>(null);
+  const controls = header ?? local;
   const history = useRef<{ run(action: 'fork' | 'undo' | 'redo'): void }>(null);
   const compact = useCompact();
   const [notice, say] = useState('');
@@ -155,6 +157,8 @@ export function useWorkspaceInput(
     }
     if (kind === 'models') {
       if (model.current && !model.current.disabled) {
+        const menu = model.current.closest<HTMLElement>('[popover]');
+        if (menu && !menu.matches(':popover-open')) menu.showPopover();
         model.current.focus();
         model.current.showPicker();
       }
@@ -215,6 +219,11 @@ export function useWorkspaceInput(
   }
   return {
     items,
+    workspace: {
+      icon: 'branch',
+      label: workspaceLabel(c),
+      onSelect: () => controls.current?.openWorkspace(),
+    } satisfies AddMenuItem,
     start: () => show('collaboration'),
     keyDown,
     sync(el: HTMLTextAreaElement) {
@@ -235,7 +244,15 @@ export function useWorkspaceInput(
     },
     controls: enabled && (
       <>
-        <DevelopmentControls key={c?.id} projectId={projectId} conversation={c} ref={controls} />
+        {(!header || !c) && (
+          <DevelopmentControls
+            key={c?.id}
+            projectId={projectId}
+            conversation={c}
+            ref={controls}
+            placement={header ? 'menu' : undefined}
+          />
+        )}
         {c && <HistoryActions key={`history-${c.id}`} conversation={c} ref={history} />}
       </>
     ),

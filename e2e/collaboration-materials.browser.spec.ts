@@ -30,8 +30,11 @@ test('C04 从空白会话选资料，取消时保留草稿，提交后在原问�
     if (fromComposer) {
       await page.getByRole('button', { name: '添加资料与上下文', exact: true }).click();
       await page.getByRole('menuitem', { name: '发起协作' }).click();
-    } else await page.getByRole('button', { name: '发起协作', exact: true }).click();
-    await page.getByRole('dialog', { name: '发起协作' }).getByRole('button', { name, exact: true }).click();
+      await page.getByRole('dialog', { name: '发起协作' }).getByRole('button', { name, exact: true }).click();
+    } else {
+      await page.getByRole('button', { name, exact: true }).click();
+      await expect(page.getByRole('dialog', { name: '发起协作' })).toHaveCount(0);
+    }
     return page.getByRole('dialog', { name, exact: true });
   };
   const form = await create('知识问答');
