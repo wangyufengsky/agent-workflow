@@ -4,8 +4,10 @@ import { lstat, readlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { Platform } from '@aw/shared';
 import { Parser } from 'tar';
 import { z } from 'zod';
+import { host } from '../../core/platform.ts';
 import { runGit } from '../git/index.ts';
 import { matchesLauncher } from './assistant.workspace-package-files.launchers.ts';
 import {
@@ -94,13 +96,42 @@ function isInstallIndex(index: Lock, source: Lock) {
   );
 }
 
+// 无锁工作区不能依靠 Windows 不提供的 POSIX 执行位。只补认由包声明、
+// 与 .bin 里的同名副本内容完全一致，且系统认为可执行的命令。
+async function copiedCommands(
+  cwd: string,
+  prefix: string,
+  files: string[],
+  paths: ReadonlySet<string>,
+  copies: Set<string>,
+) {
+  for (const file of files) {
+    const owner = packageOwner(file);
+    if (!owner || !file.startsWith(`${owner}bin/`)) continue;
+    const name = posix.basename(file);
+    const copy = `${prefix}node_modules/.bin/${name}`;
+    if (!paths.has(copy) || !paths.has(`${owner}package.json`)) continue;
+    const pkg = await jsonFile(join(cwd, owner, 'package.json'), dependency);
+    if (pkg?.bin?.[name] !== file.slice(owner.length)) continue;
+    const source = join(cwd, file);
+    const target = join(cwd, copy);
+    const data = await contents(source);
+    const installed = await contents(target);
+    if (data && installed && data.equals(installed) && host.isExecutableFile(source) && host.isExecutableFile(target)) {
+      copies.add(file);
+      copies.add(copy);
+    }
+  }
+}
+
 /** 不以 node_modules 自己的清单作信任依据。已锁定的安装树全部逐项核对，不能再按后缀回退。 */
 export async function dependencyFiles(cwd: string, paths: ReadonlySet<string>) {
   const hashes = new Map<string, string>();
   const blocked = new Map<string, string>();
+  const copies = new Set<string>();
   const proof: PackageFiles = { cwd, hashes, blocked };
   const installedFiles = [...paths].filter((path) => /(?:^|\/)node_modules\//u.test(path));
-  if (!installedFiles.length) return { hashes, blocked };
+  if (!installedFiles.length) return { hashes, blocked, copies };
   const tracked = new Set((await runGit(['ls-files', '-z'], { cwd })).stdout.split('\0'));
   // pnpm 工作区的各子项目共用同一把锁，入口可以出现在虚拟库之外。
   const roots = [...tracked]
@@ -121,7 +152,10 @@ export async function dependencyFiles(cwd: string, paths: ReadonlySet<string>) {
     const root = tracked.has(`${prefix}package-lock.json`) ? prefix : '';
     const lockPath = `${root}package-lock.json`;
     const marker = `${prefix}node_modules/.package-lock.json`;
-    if (!tracked.has(lockPath) && !paths.has(marker)) continue;
+    if (!tracked.has(lockPath) && !paths.has(marker)) {
+      if (host.os === Platform.Win32) await copiedCommands(cwd, prefix, files, paths, copies);
+      continue;
+    }
     const source = tracked.has(lockPath) ? await jsonFile(join(cwd, lockPath), lock) : undefined;
     if (!source) {
       for (const path of files) blocked.set(path, `${prefix}node_modules/`);
@@ -169,5 +203,5 @@ export async function dependencyFiles(cwd: string, paths: ReadonlySet<string>) {
     }
     for (const path of files) if (!hashes.has(path) && !blocked.has(path)) blocked.set(path, path);
   }
-  return { hashes, blocked };
+  return { hashes, blocked, copies };
 }

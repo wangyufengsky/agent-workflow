@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { Platform } from '@aw/shared';
+import { host } from '../../core/platform.ts';
 import { runGit } from '../git/index.ts';
 import { dependencyFiles } from './assistant.workspace-dependencies.ts';
 import { contents, digest, packageLink, packageOwner } from './assistant.workspace-package-files.ts';
@@ -20,7 +22,13 @@ function isPackageDocs(owner: string, path: string, paths: ReadonlySet<string>) 
 }
 
 // 只识别包管理器、编译器的常见产物。逐层保护隐藏文件、本地资料和 Git 折叠的嵌套仓库。
-function outputDirectory(cwd: string, path: string, paths: ReadonlySet<string>, verified: boolean) {
+function outputDirectory(
+  cwd: string,
+  path: string,
+  paths: ReadonlySet<string>,
+  verified: boolean,
+  copies: ReadonlySet<string>,
+) {
   if (path.endsWith('/') || /(?:^|\/)\.env(?:\.|$)/iu.test(path)) return;
   const root = /^(?:[^/]+\/)*?node_modules\//u.exec(path)?.[0] ?? /^(?:[^/]+\/)*?(?:dist|target)\//u.exec(path)?.[0];
   if (!root || /(?:^|\/)\./u.test(root)) return;
@@ -44,7 +52,11 @@ function outputDirectory(cwd: string, path: string, paths: ReadonlySet<string>, 
           entries.some((name) => paths.has(owner + name))))
     )
       return root;
-    if (binaries.test(file) && (lstatSync(join(cwd, path), { throwIfNoEntry: false })?.mode ?? 0) & 0o111) return root;
+    if (
+      binaries.test(file) &&
+      (copies.has(path) || (lstatSync(join(cwd, path), { throwIfNoEntry: false })?.mode ?? 0) & 0o111)
+    )
+      return root;
     if (file === '.pnpm/lock.yaml' || file === '.modules.yaml' || file === '.pnpm-workspace-state-v1.json') return root;
     // pnpm 入口可能指向包目录或另一个项目。仅确认链接本身，不打开其指向的目录。
     if (packageLink.test(path) && lstatSync(join(cwd, path), { throwIfNoEntry: false })?.isSymbolicLink()) return root;
@@ -60,18 +72,42 @@ function outputDirectory(cwd: string, path: string, paths: ReadonlySet<string>, 
   } else if (/\.(?:[cm]?js|css|map|html|wasm|woff2?|d\.ts)$/iu.test(file)) return root;
 }
 
+// Git for Windows 会把目录联接展开为目标下的文件。依赖校验前先收回到链接本身，
+// 从外向内检查，每个目录只查一次，遇到联接即止。
+function listedPaths(cwd: string, files: string[]) {
+  if (host.os !== Platform.Win32) return new Set(files);
+  const links = new Map<string, boolean>();
+  const paths = new Set<string>();
+  for (const file of files) {
+    let path = file;
+    if (/(?:^|\/)node_modules\//u.test(file)) {
+      for (let end = file.indexOf('/'); end >= 0; end = file.indexOf('/', end + 1)) {
+        const dir = file.slice(0, end);
+        if (!links.has(dir))
+          links.set(dir, lstatSync(join(cwd, dir), { throwIfNoEntry: false })?.isSymbolicLink() === true);
+        if (links.get(dir)) {
+          path = dir;
+          break;
+        }
+      }
+    }
+    paths.add(path);
+  }
+  return paths;
+}
+
 /** 逐文件列出忽略内容，不用 --directory 折叠未知文件，也不跟随目录链接。 */
 export async function workspaceOutputs(cwd: string) {
   const { stdout } = await runGit(['ls-files', '--others', '--ignored', '--exclude-standard', '-z'], { cwd });
   const ignored = new Set<string>();
   const outputs = new Set<string>();
   const revision = createHash('sha256');
-  const paths = new Set(stdout.split('\0'));
-  const { hashes, blocked } = await dependencyFiles(cwd, paths);
+  const paths = listedPaths(cwd, stdout.split('\0'));
+  const { hashes, blocked, copies } = await dependencyFiles(cwd, paths);
   for (const path of paths) {
     if (!path) continue;
     const hash = hashes.get(path);
-    const root = !blocked.has(path) && outputDirectory(cwd, path, paths, hash !== undefined);
+    const root = !blocked.has(path) && outputDirectory(cwd, path, paths, hash !== undefined, copies);
     if (root) {
       outputs.add(root);
       revision.update(path).update('\0');

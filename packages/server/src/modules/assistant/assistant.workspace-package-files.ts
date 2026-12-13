@@ -18,7 +18,7 @@ export type PackageFiles = {
   blocked: Map<string, string>;
 };
 
-// Git 已逐文件列出安装路径，不会进入链接目录。额外读取的锁、归档和缓存索引还要核实整个路径。
+// 安装路径已按实际链接收拢。额外读取的锁、归档和缓存索引还要核实整个路径。
 export async function contents(file: string, listed = false) {
   try {
     if (!(await lstat(file)).isFile() || (!listed && (await realpath(file)) !== file)) return;
