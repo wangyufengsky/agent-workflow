@@ -52,6 +52,7 @@ agent-workflow 是一个本地桌面应用。用户可以先和助手讨论，�
 | [51-agent-workbench-v2-goal.md](51-agent-workbench-v2-goal.md) | 三批实施顺序、逐项验收和交接要求 | 开发 / 测试 |
 | [52-assistant-workspace.md](52-assistant-workspace.md) | 助手工作区 A 版定稿、取消全局模式、项目会话、协作、浏览器与评审修复 | 全员 |
 | [53-assistant-workspace-goal.md](53-assistant-workspace-goal.md) | A 版 Goal 提示词、三批三个 PR 的分工、验收与独立审查交接 | 开发 / 测试 |
+| [54-assistant-workspace-refinement.md](54-assistant-workspace-refinement.md) | 助手工作区复审后的三批改造计划，含十项审查观察、六项体验目标和视觉验收 | 产品 / 开发 / 测试 |
 
 ## 维护规则
 
