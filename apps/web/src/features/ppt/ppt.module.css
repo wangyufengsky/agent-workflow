@@ -299,6 +299,9 @@
  * narrow, so the page shown is big enough to proofread.
  */
 @media (max-width: 1279px) {
+  .outlineRow {
+    gap: var(--s-2);
+  }
   .stage {
     grid-template-columns: minmax(0, 1fr) 260px;
   }
