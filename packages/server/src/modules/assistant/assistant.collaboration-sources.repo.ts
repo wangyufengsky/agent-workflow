@@ -23,6 +23,9 @@ export function collaborationRepo(db: DbExecutor) {
     endedAt: attempts.endedAt,
   };
   return {
+    addSource(row: typeof origins.$inferInsert) {
+      db.insert(origins).values(row).run();
+    },
     source(kind: Kind, id: string) {
       const position = {
         conversationId: origins.conversationId,

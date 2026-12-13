@@ -898,6 +898,8 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET /skills/:id/versions/:version/export | 文件名与 ZIP 的 Base64 内容 | 读 |
 | GET /assistant/development/activity | 可按 projectId 查询实际目录、分支、变更数、终端数、终端归属和写入者 | 读 |
 
+从讨论新建知识问答、PPT 时，提交前删除来源不创建，提交后删除仍返回已创建的 ID。模型建稿获批后来源消失，确认接口按原 result 返回执行成败，已删除会话不再接收回送。
+
 `CollaborationDTO` 是按 kind 区分的联合，公共字段为 id、title、conversationId、seq、updatedAt、status、problem 和 inboxIds。没有可信序号时 seq 为 null。只返回对象当前进度和可用请求，详情继续按原业务接口读取。
 
 - `task` 含 key、projectId、当前节点 stage、当前计划的 done 和 total，以及待答问题 questions（id 与题干 title）。

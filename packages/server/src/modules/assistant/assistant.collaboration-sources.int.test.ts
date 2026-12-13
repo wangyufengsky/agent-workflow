@@ -14,6 +14,7 @@ import {
   deleteDeckOp,
   EntityKind,
   getDeckOp,
+  getKnowledgeOp,
   listCollaborationsOp,
   listConfirmationsOp,
   MCP_ASSISTANT_TOOL_PREFIX,
@@ -22,7 +23,7 @@ import {
   stopDeckOp,
   TranscriptEntryKind,
 } from '@aw/shared';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -36,7 +37,10 @@ beforeEach(async () => {
   projectId = (await addProject(t)).project.id;
   id = (await t.call(createConversationOp, {})).body.id;
 });
-afterEach(async () => t.close());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await t.close();
+});
 const list = async () => (await t.call(listCollaborationsOp, { id })).body.items;
 
 it('首次在会话点创建，使用真实实体记录定位，归属跨页恢复，删除来源不删除工作', async () => {
@@ -76,6 +80,72 @@ it('首次在会话点创建，使用真实实体记录定位，归属跨页恢�
 });
 
 const deckForm = { brief: '版本说明', materials: [{ kind: 'text' as const, content: '说明' }] };
+function pauseModelStart() {
+  const release = Promise.withResolvers<void>();
+  const start = t.fake.createSession.bind(t.fake);
+  vi.spyOn(t.fake, 'createSession').mockImplementationOnce(async (input) => {
+    await release.promise;
+    return start(input);
+  });
+  t.fake.enqueue(script().hang());
+  return release.resolve;
+}
+
+it.each([EntityKind.Deck, EntityKind.KnowledgeConversation])(
+  '创建 %s 已提交，等待模型启动时删除来源仍返回真实对象和已失效的来源',
+  async (kind) => {
+    const release = pauseModelStart();
+    const started = waitForEvent(
+      t.app.events,
+      kind === EntityKind.Deck ? ServerEventType.DeckUpdated : ServerEventType.KnowledgeUpdated,
+    );
+    const creating =
+      kind === EntityKind.Deck
+        ? t.call(createDeckFromConversationOp, { source: { id }, deck: deckForm })
+        : t.call(askFromConversationOp, { source: { id }, question: { projectId, question: '项目设计' } });
+    const event = await started;
+    const entityId = 'deckId' in event ? event.deckId : event.conversationId;
+    const deletion = await t.call(deleteConversationOp, { id });
+    release();
+    expect(deletion.status).toBe(204);
+    expect(await creating).toMatchObject({ status: 201, body: { id: entityId } });
+    const entity =
+      kind === EntityKind.Deck
+        ? await t.call(getDeckOp, { id: entityId })
+        : await t.call(getKnowledgeOp, { id: entityId });
+    expect(entity.body.id).toBe(entityId);
+    expect((await t.call(collaborationSourceOp, { kind, id: entityId })).body.source).toEqual({
+      conversationId: id,
+      available: false,
+      seq: 1,
+    });
+  },
+);
+
+it('助手确认后文稿已经提交，等待生成时删除原对话仍收到已创建的文稿 ID', async () => {
+  t.fake.enqueue(script().callAppTool('decks_create', deckForm).text('请确认'));
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  await t.call(sendAssistantMessageOp, { id, text: '制作版本说明', context: { page: AssistantPage.Home, params: {} } });
+  await idle;
+  const original = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage);
+  if (!original) throw new Error('Missing message');
+  const [pending] = (await t.call(listConfirmationsOp, { id })).body.items;
+  if (!pending) throw new Error('Missing confirmation');
+  const release = pauseModelStart();
+  const started = waitForEvent(t.app.events, ServerEventType.DeckUpdated);
+  const confirming = t.call(confirmAssistantCallOp, { id: pending.id });
+  const { deckId } = await started;
+  const deletion = await t.call(deleteConversationOp, { id });
+  release();
+  expect(deletion.status).toBe(204);
+  expect(await confirming).toMatchObject({ status: 200, body: { result: { ok: true, output: { id: deckId } } } });
+  expect((await t.call(collaborationSourceOp, { kind: EntityKind.Deck, id: deckId })).body.source).toEqual({
+    conversationId: id,
+    available: false,
+    seq: original.seq,
+  });
+});
+
 it('未查过协作就删除来源仍保存业务归属；失败创建不留卡', async () => {
   const rejected = await t.call(createDeckFromConversationOp, { source: { id, seq: 42 }, deck: deckForm });
   expect(rejected.status).toBe(409);

@@ -385,13 +385,16 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     },
 
     /** A new conversation and its first question (`knowledge.ask`). */
-    async ask({
-      projectId,
-      question,
-      sources: requestedSources,
-      model,
-      permissionMode = PermissionMode.Ask,
-    }: AskKnowledgeRequest): Promise<KnowledgeConversationDTO> {
+    async ask(
+      {
+        projectId,
+        question,
+        sources: requestedSources,
+        model,
+        permissionMode = PermissionMode.Ask,
+      }: AskKnowledgeRequest,
+      linkSource?: (conversation: Pick<KnowledgeConversationDTO, 'id' | 'title'>) => void,
+    ): Promise<KnowledgeConversationDTO> {
       projects.getRecord(projectId);
       const databaseCount = databases.forProject(projectId).length;
       const sources =
@@ -410,7 +413,10 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         createdAt: now,
         updatedAt: now,
       };
-      repo.insertConversation(conversation);
+      unit.transact(() => {
+        linkSource?.(conversation);
+        repo.insertConversation(conversation);
+      });
       await startTurn(conversation, question, model);
       return detail(conversation.id);
     },

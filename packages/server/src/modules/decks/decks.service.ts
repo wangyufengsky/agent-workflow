@@ -364,7 +364,10 @@ export function createDecksService(deps: DecksServiceDeps) {
     },
 
     /** A new PPT from its brief and material; the writer starts on the outline (`decks.create`). */
-    async create(request: CreateDeckRequest): Promise<DeckDTO> {
+    async create(
+      request: CreateDeckRequest,
+      linkSource?: (deck: Pick<DeckDTO, 'id' | 'title'>) => void,
+    ): Promise<DeckDTO> {
       const snapshots = await snapshotMaterials(request.materials, {
         task: tasks.detail,
         artifact: tasks.artifacts.textAt,
@@ -399,6 +402,7 @@ export function createDecksService(deps: DecksServiceDeps) {
         updatedAt: now,
       };
       unit.transact(() => {
+        linkSource?.(deck);
         repo.insertDeck(deck);
         repo.insertMaterials(
           snapshots.map((s, i) => ({

@@ -2,7 +2,6 @@ import type { Prompts } from '@aw/builtin';
 import {
   AppError,
   actAssistantBrowserOp,
-  askKnowledgeOp,
   assistantBrowserActionSchema,
   assistantBrowserConfirmationSchema,
   assistantToolName,
@@ -142,14 +141,13 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     if (impl.contract.id === createAssistantMemoryOp.id) return saveConfirmedMemory(memory, conversationId, input);
     if (analysisRelay.handles(impl)) return analysisRelay.run(conversationId, input);
     if (breakdownRelay.handles(impl)) return breakdownRelay.run(conversationId, impl, input);
-    if (impl.contract.id === askKnowledgeOp.id)
-      return taskRelay.run(conversationId, impl, {
-        ...askKnowledgeOp.input.parse(input),
-        permissionMode: conversations.permissionMode(conversationId),
-      });
     return taskRelay.run(conversationId, impl, input);
   };
+  const handoff = createSourceHandoff(deps, conversations);
+  const relay = createKnowledgeRelay({ ...deps, conversations, handoff });
+  const sources = createCollaborationSources(deps, conversations, relay.researching);
   const confirmations = createConfirmations({
+    linkedTool: sources.linkedTool,
     delegationProgress: collaboration.progress,
     run,
     ...deps,
@@ -161,8 +159,6 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       ]),
     ),
   });
-  const handoff = createSourceHandoff(deps, conversations);
-  const relay = createKnowledgeRelay({ ...deps, conversations, handoff });
   const projectStarts = [createTaskOp.id, createBatchOp.id, createInitiativeOp.id, createScheduleOp.id];
   function designProject(projectId: string | null): string {
     if (projectId === null)
@@ -330,7 +326,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     registry,
     operations: [
       ...collaboration.operations,
-      ...createCollaborationSources(deps, conversations, relay.researching),
+      ...sources.operations,
       ...workspaceActivityOperations(conversations),
       ...createTransferOperations(deps, conversations),
       implement(listDatabaseInvestigationsOp, ({ kind, id }) => {

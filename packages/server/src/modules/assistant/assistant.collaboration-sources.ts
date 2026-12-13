@@ -15,15 +15,17 @@ import {
   listCollaborationsOp,
   NodeStatus,
   questionPayloadSchema,
+  type TransferSource,
 } from '@aw/shared';
-import { implement } from '../../core/operations/operations.ts';
+import { implement, type OperationImpl } from '../../core/operations/operations.ts';
 import type { DecksService } from '../decks/index.ts';
 import type { KnowledgeService } from '../knowledge/index.ts';
 import { collaborationRepo, type Kind } from './assistant.collaboration-sources.repo.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { selectedMessages } from './assistant.transfers.ts';
 
-type Deps = Pick<AssistantServiceDeps, 'db' | 'slots'> & { knowledge: KnowledgeService; decks: DecksService };
+type Deps = Pick<AssistantServiceDeps, 'db' | 'slots' | 'unit'> & { knowledge: KnowledgeService; decks: DecksService };
+type Origin = Pick<TransferSource, 'id' | 'seq'>;
 type Source = { conversationId: string; seq: number | null };
 function positionOf(sources: Map<string, Source>, id: string) {
   const source = sources.get(id);
@@ -39,11 +41,20 @@ const working = new Set<NodeStatus>([
 ]);
 
 export function createCollaborationSources(
-  { db, knowledge, decks: presentations, slots }: Deps,
+  { db, knowledge, decks: presentations, slots, unit }: Deps,
   assistant: AssistantService,
   researching: (id: string, out: unknown) => unknown,
 ) {
   const repo = collaborationRepo(db);
+  function linkCreation(origin: Origin, kind: typeof EntityKind.Deck | typeof EntityKind.KnowledgeConversation) {
+    return (entity: { id: string; title: string }) => {
+      // 与业务对象同一事务。取号同时复查取材期间来源是否已删除，JSONL 只在提交后追加。
+      const next = assistant.nextTranscriptSeq(origin.id);
+      repo.addSource({ kind, id: entity.id, conversationId: origin.id, seq: origin.seq ?? next });
+      const operation = kind === EntityKind.Deck ? createDeckOp : askKnowledgeOp;
+      unit.afterCommit(() => assistant.recordProduced(origin.id, operation, entity, origin.seq));
+    };
+  }
   function source(kind: Kind, id: string) {
     const known = repo.source(kind, id);
     if (known) return known;
@@ -154,7 +165,7 @@ export function createCollaborationSources(
       });
     return items;
   }
-  return [
+  const operations = [
     implement(listCollaborationsOp, ({ id, query }) => {
       const term = query?.toLowerCase();
       const items = list(id).filter(
@@ -168,16 +179,27 @@ export function createCollaborationSources(
     implement(collaborationSourceOp, ({ id, kind }) => ({ source: source(kind, id) })),
     implement(askFromConversationOp, async ({ source, question }) => {
       selectedMessages(assistant, source);
-      const result = await knowledge.ask(question);
-      assistant.recordProduced(source.id, askKnowledgeOp, result, source.seq);
+      const result = await knowledge.ask(question, linkCreation(source, EntityKind.KnowledgeConversation));
       researching(source.id, result);
       return result;
     }),
-    implement(createDeckFromConversationOp, async ({ source, deck }) => {
+    implement(createDeckFromConversationOp, ({ source, deck }) => {
       selectedMessages(assistant, source);
-      const result = await presentations.create(deck);
-      assistant.recordProduced(source.id, createDeckOp, result, source.seq);
-      return result;
+      return presentations.create(deck, linkCreation(source, EntityKind.Deck));
     }),
   ];
+
+  // 模型已通过原工具的风险判定，来源只取自服务端会话与本轮消息。
+  function linkedTool(impl: OperationImpl, origin: Origin) {
+    if (impl.contract.id === createDeckOp.id)
+      return implement(createDeckOp, (deck) => presentations.create(deck, linkCreation(origin, EntityKind.Deck)));
+    if (impl.contract.id === askKnowledgeOp.id)
+      return implement(askKnowledgeOp, (question) =>
+        knowledge.ask(
+          { ...question, permissionMode: assistant.permissionMode(origin.id) },
+          linkCreation(origin, EntityKind.KnowledgeConversation),
+        ),
+      );
+  }
+  return { operations, linkedTool };
 }

@@ -25,6 +25,7 @@ import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
 import type { SettingsService } from '../settings/index.ts';
+import type { createCollaborationSources } from './assistant.collaboration-sources.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
@@ -46,6 +47,7 @@ export type ConfirmationsDeps = {
   prompts: Prompts;
   conversations: AssistantService;
   run: TaskRelay['run'];
+  linkedTool: ReturnType<typeof createCollaborationSources>['linkedTool'];
   /** Operations the assistant can call, by id. */
   operations: ReadonlyMap<string, OperationImpl>;
 };
@@ -132,8 +134,9 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       if (previous && previous.status !== AssistantConfirmationStatus.Pending)
         return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
       if (!previous && approved) {
-        const output = await deps.run(conversationId, impl, input);
-        conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
+        const linked = deps.linkedTool(impl, { id: conversationId, seq: sourceSeq });
+        const output = linked ? await linked.run(input) : await deps.run(conversationId, impl, input);
+        if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
         if (requestId) return deps.delegationProgress(conversationId, requestId) ?? output;
         return deferred ? deferred(conversationId, output) : output;
       }
@@ -176,8 +179,16 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         const allowed = settings.get('assistant.alwaysAllow');
         if (!allowed.includes(c.operationId)) settings.update({ 'assistant.alwaysAllow': [...allowed, c.operationId] });
       }
-      publish(id);
-      const result = await runOperation(impl, () => deps.run(c.conversationId, impl, c.input), log);
+      const confirmed = publish(id);
+      const seq = isCreation(impl) ? conversations.requestSource(c.conversationId, c.id) : undefined;
+      const linked = deps.linkedTool(impl, { id: c.conversationId, seq });
+      const result = await runOperation(
+        impl,
+        () => (linked ? linked.run(c.input) : deps.run(c.conversationId, impl, c.input)),
+        log,
+      );
+      // 对话和确认记录已被删除时，仍把这次执行的真实结果交还发起人。
+      if (linked && !repo.findConversation(c.conversationId)) return { ...confirmed, result };
       deps.unit.transact(() => {
         repo.setConfirmationResult(id, result);
         conversations.queueMessage(
@@ -197,13 +208,8 @@ export function createConfirmations(deps: ConfirmationsDeps) {
           }),
         );
       });
-      if (result.ok && impl.contract.produces)
-        conversations.recordProduced(
-          c.conversationId,
-          impl.contract,
-          result.output,
-          isCreation(impl) ? conversations.requestSource(c.conversationId, c.id) : undefined,
-        );
+      if (result.ok && impl.contract.produces && !linked)
+        conversations.recordProduced(c.conversationId, impl.contract, result.output, seq);
       const dto = publish(id);
       await conversations.flush(c.conversationId);
       return dto;
