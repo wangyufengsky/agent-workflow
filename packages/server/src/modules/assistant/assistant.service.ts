@@ -17,6 +17,7 @@ import {
   type AssistantUsageDTO,
   type AttachmentDTO,
   AttachmentOwnerKind,
+  type BashGrant,
   type ChartSpec,
   DEVELOPMENT_AGENT_NAME,
   type DevelopmentAgentDTO,
@@ -165,6 +166,10 @@ type Live = {
   turn: Turn | null;
   view: SessionView;
   permissions: Map<string, AssistantPermissionRequestDTO>;
+  submitting: Map<
+    AssistantPermissionRequestDTO,
+    { reply: PermissionDecision; recorded: boolean; grantDone: PromiseWithResolvers<void> | null }
+  >;
   deciding: Map<string, AbortController>;
   grants: Set<string>;
   /** 本轮已经展示过的文件，同一轮的连续写入只展示一张卡片。 */
@@ -194,8 +199,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   // opencode 使用真实路径判断目录边界，macOS 的 /var 等别名也必须先规范化。
   const directory = join(realpathSync(deps.dataDir), ASSISTANT_DIR);
   const live = new Map<string, Live>();
-  // 用户选择「本对话内允许」时，原生回执仍是 once。以应用成功处理的答复为准。
-  const submitting = new WeakMap<AssistantPermissionRequestDTO, { reply: PermissionDecision; recorded: boolean }>();
   const usage = createAssistantUsage({
     ...deps,
     onTimeout(id) {
@@ -238,6 +241,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         turn: null,
         view: createSessionView(),
         permissions: new Map(),
+        submitting: new Map(),
         deciding: new Map(),
         grants: new Set(),
         attached: new Set(),
@@ -854,6 +858,23 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       });
       publish(c.id);
     }
+    // 原生 once 回执会先关闭卡片，只有同一范围的后续请求需要等本地授权落定。
+    function pendingGrant(evidence?: BashGrant) {
+      for (const [request, { grantDone }] of state.submitting) {
+        if (!grantDone) continue;
+        if (evidence) {
+          const grant = request.bashGrant;
+          if (
+            !grant ||
+            grant.command !== evidence.command ||
+            grant.directory !== evidence.directory ||
+            grant.fingerprint !== evidence.fingerprint
+          )
+            continue;
+        } else if (grantKey(request) !== grantKey(event)) continue;
+        return grantDone.promise;
+      }
+    }
     async function automatic(reply: PermissionDecision) {
       await opencode.replyPermission({ permissionId: event.permissionId, directory: turn.directory, reply });
       // HTTP 与原生事件可能任意一个先到，复用当前审批的取消信号去重。
@@ -867,6 +888,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         return;
       }
       // 通用助手的自有附件目录允许直接编辑。开发工作区包含用户文件，按会话确认具体路径。
+      if (event.permission !== 'bash' && c.permissionMode === PermissionMode.Ask) {
+        const saving = pendingGrant();
+        if (saving) {
+          await saving;
+          if (signal.aborted || state.turn !== turn) return;
+        }
+      }
       const sessionAllowed = state.grants.has(grantKey(event));
       if (turn.agent && event.permission === 'edit' && c.permissionMode === PermissionMode.Ask && !sessionAllowed) {
         ask();
@@ -880,6 +908,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         mode: c.permissionMode,
         policy: {
           owner: { conversationId: c.id },
+          pendingBashGrant: pendingGrant,
           sessionAllowed,
           mutable: true,
           baselineRules: assistantPermissionRules(),
@@ -963,7 +992,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       case OpencodeEventType.PermissionReplied: {
         const controller = state.deciding.get(event.permissionId);
         const pending = state.permissions.get(event.permissionId);
-        const submission = pending && submitting.get(pending);
+        const submission = pending && state.submitting.get(pending);
         const automatic = pending ? !submission : controller && !controller.signal.aborted;
         controller?.abort();
         completePermission(id, event.permissionId);
@@ -1825,11 +1854,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       get(id);
       const state = liveOf(id);
       const pending = state.permissions.get(permissionId);
-      if (!pending || submitting.has(pending)) {
+      if (!pending || state.submitting.has(pending)) {
         throw new AppError(ErrorCode.NotFound, `No open permission request ${permissionId}`, { permissionId });
       }
-      const submission = { reply, recorded: false };
-      submitting.set(pending, submission);
+      const submission = {
+        reply,
+        recorded: false,
+        grantDone: reply === PermissionDecision.Always ? Promise.withResolvers<void>() : null,
+      };
+      state.submitting.set(pending, submission);
       try {
         if (pending.permission === SKILL_PERMISSION) {
           if (!state.turn?.skills) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
@@ -1841,26 +1874,27 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             reply: reply === PermissionDecision.Always ? PermissionDecision.Once : reply,
           });
         }
+        // 等待原生答复期间对话可能已删除，不得重新创建其历史或保存授权。
+        const c = get(id);
+        completePermission(id, permissionId);
+        if (reply === PermissionDecision.Always && pending.permission !== SKILL_PERMISSION) {
+          if (pending.bashGrant) deps.permissionReviewer.remember('conversationId', id, pending.bashGrant);
+          else if (pending.permission !== 'bash') state.grants.add(grantKey(pending));
+        }
+        const accepted =
+          reply === PermissionDecision.Always && pending.permission === 'bash' && !pending.bashGrant
+            ? PermissionDecision.Once
+            : reply;
+        if (!submission.recorded) recordPermissionReply(c, permissionId, accepted, pending);
+        return toDto(c);
       } catch (error) {
         if (error instanceof AppError && error.code === ErrorCode.PermissionRequestExpired)
           completePermission(id, permissionId);
         throw error;
       } finally {
-        submitting.delete(pending);
+        state.submitting.delete(pending);
+        submission.grantDone?.resolve();
       }
-      // 等待原生答复期间对话可能已删除，不得重新创建其历史或保存授权。
-      const c = get(id);
-      completePermission(id, permissionId);
-      if (reply === PermissionDecision.Always && pending.permission !== SKILL_PERMISSION) {
-        if (pending.bashGrant) deps.permissionReviewer.remember('conversationId', id, pending.bashGrant);
-        else if (pending.permission !== 'bash') state.grants.add(grantKey(pending));
-      }
-      const accepted =
-        reply === PermissionDecision.Always && pending.permission === 'bash' && !pending.bashGrant
-          ? PermissionDecision.Once
-          : reply;
-      if (!submission.recorded) recordPermissionReply(c, permissionId, accepted, pending);
-      return toDto(c);
     },
 
     history(id: string, before?: number) {

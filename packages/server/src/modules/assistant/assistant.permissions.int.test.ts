@@ -1,12 +1,16 @@
 import { existsSync } from 'node:fs';
-import { mkdir, rename, rmdir } from 'node:fs/promises';
+import { mkdir, rename, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  AppError,
   ASSISTANT_CONVERSATIONS_DIR,
   ASSISTANT_DIR,
+  ASSISTANT_FILES_DIR,
   AssistantPage,
+  abortAssistantOp,
   createConversationOp,
   deleteConversationOp,
+  ErrorCode,
   PermissionDecision,
   replyAssistantPermissionOp,
   ServerEventType,
@@ -76,13 +80,17 @@ it('用户权限和自动答复分别写入一次，重启后保留决定和范�
   ]);
 });
 
-async function waitForPermission() {
+async function waitForPermission(conversationId = id) {
   const updated = waitForEvent(
     app.app.events,
     ServerEventType.AssistantUpdated,
-    (event) => event.id === id && event.pendingPermissions.length > 0,
+    (event) => event.id === conversationId && event.pendingPermissions.length > 0,
   );
-  await app.call(sendAssistantMessageOp, { id, text: '读取', context: { page: AssistantPage.Home, params: {} } });
+  await app.call(sendAssistantMessageOp, {
+    id: conversationId,
+    text: '读取',
+    context: { page: AssistantPage.Home, params: {} },
+  });
   const [pending] = (await updated).pendingPermissions;
   if (!pending) throw new Error('Expected a pending permission');
   return pending.permissionId;
@@ -111,15 +119,20 @@ it('原生已答复后即使记录写入失败，也不能再次答复或虚构�
   expect(app.logs.some((entry) => entry.msg === 'could not append permission reply')).toBe(true);
 });
 
-it('请求处理完后对话已删除，迟到的答复不能重建历史', async () => {
-  app.fake.enqueue(script().requestPermission('bash', ['echo synthetic']).text('已处理'));
-  const permissionId = await waitForPermission();
+function delayReply() {
   const resume = Promise.withResolvers<void>();
   const reply = app.fake.replyPermission.bind(app.fake);
   vi.spyOn(app.fake, 'replyPermission').mockImplementationOnce(async (input) => {
     await reply(input);
     await resume.promise;
   });
+  return resume;
+}
+
+it('请求处理完后对话已删除，迟到的答复不能重建历史', async () => {
+  app.fake.enqueue(script().requestPermission('bash', ['echo synthetic']).text('已处理'));
+  const permissionId = await waitForPermission();
+  const resume = delayReply();
   const response = app.call(replyAssistantPermissionOp, { id, permissionId, reply: PermissionDecision.Reject });
   try {
     await app.fake.settled();
@@ -134,12 +147,7 @@ it('请求处理完后对话已删除，迟到的答复不能重建历史', asyn
 it('原生答复先于 HTTP 返回时，先记录本次决定再显示后续正文，HTTP 返回不重复记账', async () => {
   app.fake.enqueue(script().requestPermission('bash', ['echo sample']).text('操作结束'));
   const permissionId = await waitForPermission();
-  const resume = Promise.withResolvers<void>();
-  const reply = app.fake.replyPermission.bind(app.fake);
-  vi.spyOn(app.fake, 'replyPermission').mockImplementationOnce(async (input) => {
-    await reply(input);
-    await resume.promise;
-  });
+  const resume = delayReply();
   const response = app.call(replyAssistantPermissionOp, { id, permissionId, reply: PermissionDecision.Once });
   const entries = () => app.app.services.assistant.history(id).entries;
   try {
@@ -154,4 +162,174 @@ it('原生答复先于 HTTP 返回时，先记录本次决定再显示后续正�
   expect((await response).status).toBe(200);
   expect(entries().filter((e) => e.kind === TranscriptEntryKind.PermissionReply)).toHaveLength(1);
   expect(entries().at(-1)?.kind).toBe(TranscriptEntryKind.Text);
+});
+
+function nextDecision(permissionId: string) {
+  return waitForEvent(
+    app.app.events,
+    ServerEventType.AssistantUpdated,
+    (event) =>
+      event.id === id && (!event.busy || event.pendingPermissions.some((p) => p.permissionId !== permissionId)),
+  );
+}
+
+async function startGrant(permissionId: string) {
+  const resume = delayReply();
+  // 第二条申请必须先到。原复现等第二次判定结束才放行 HTTP，同范围现在要等授权保存，两者会互等。
+  const arrived = waitForEvent(
+    app.app.events,
+    ServerEventType.AssistantTranscript,
+    (event) => event.conversationId === id && event.entries.some((e) => e.kind === TranscriptEntryKind.Permission),
+  );
+  const next = nextDecision(permissionId);
+  const response = app.call(replyAssistantPermissionOp, { id, permissionId, reply: PermissionDecision.Always });
+  await arrived;
+  return { resume, next, response };
+}
+
+async function rejectSecond(permissionId: string) {
+  const response = await app.call(replyAssistantPermissionOp, { id, permissionId, reply: PermissionDecision.Reject });
+  expect(response.status).toBe(200);
+}
+
+const command = 'echo synthetic';
+
+// 另一会话仍可立即处理同一命令，无需等待首个会话。
+async function checkOtherConversation() {
+  const other = (await app.call(createConversationOp, {})).body.id;
+  app.fake.enqueue(script().requestPermission('bash', [command], { command }));
+  const unrelated = await waitForPermission(other);
+  expect(app.app.services.assistant.get(other).pendingPermissions).toMatchObject([
+    { permissionId: unrelated, bashGrant: { command } },
+  ]);
+  await app.call(abortAssistantOp, { id: other });
+}
+
+it('复审：允许当前会话后，同范围申请先于首次 HTTP 返回也不应二次询问', async () => {
+  app.fake.enqueue(
+    script()
+      .requestPermission('bash', [command], { command })
+      .requestPermission('bash', [command], { command })
+      .text('已处理'),
+  );
+  const permissionId = await waitForPermission();
+  const first = app.app.services.assistant.get(id).pendingPermissions[0];
+  expect(first?.bashGrant?.command).toBe(command);
+  const { resume, next, response } = await startGrant(permissionId);
+  try {
+    await checkOtherConversation();
+  } finally {
+    resume.resolve();
+  }
+  const result = await response;
+  expect(result.status).toBe(200);
+  expect(result.body.pendingPermissions).toEqual([]);
+  const [second] = (await next).pendingPermissions;
+  if (second) expect(second.bashGrant).toEqual(first?.bashGrant);
+  expect(second).toBeUndefined();
+  await app.fake.settled();
+  expect(app.fake.permissionReplies.map((r) => r.reply)).toEqual(['once', 'once']);
+  const decisions = () =>
+    app.app.services.assistant.history(id).entries.filter((e) => e.kind === TranscriptEntryKind.PermissionReply);
+  const saved = decisions();
+  expect(saved.map((e) => e.data)).toMatchObject([
+    { permissionId, reply: 'always', automatic: false, command, directory: first?.bashGrant?.directory },
+    { reply: 'once', automatic: true },
+  ]);
+  const { dataDir } = app;
+  await app.close();
+  app = await createTestApp({ dataDir });
+  expect(decisions()).toEqual(saved);
+  expect(app.app.services.assistant.get(id).pendingPermissions).toEqual([]);
+  expect(app.fake.permissionReplies).toEqual([]);
+});
+
+it.each([
+  ['单次', PermissionDecision.Once, { command }],
+  ['拒绝', PermissionDecision.Reject, { command }],
+  ['命令变化', PermissionDecision.Always, { command: 'echo another' }],
+  ['指纹变化', PermissionDecision.Always, { command, timeout: 1000 }],
+  ['目录变化', PermissionDecision.Always, { command, workdir: 'sub' }],
+] as const)('%s时后续申请单独处理，不等待首次 HTTP 也不复用授权', async (_, reply, input) => {
+  app.fake.enqueue(
+    script().requestPermission('bash', [command], { command }).requestPermission('bash', [input.command], input),
+  );
+  const permissionId = await waitForPermission();
+  const first = app.app.services.assistant.get(id).pendingPermissions[0]?.bashGrant;
+  if (!first) throw new Error('Expected a scoped Bash request');
+  if ('workdir' in input) await mkdir(join(first.directory, input.workdir));
+  const resume = delayReply();
+  const next = nextDecision(permissionId);
+  const response = app.call(replyAssistantPermissionOp, { id, permissionId, reply });
+  try {
+    const [second] = (await next).pendingPermissions;
+    expect(second?.bashGrant?.command).toBe(input.command);
+    if (reply === PermissionDecision.Always) expect(second?.bashGrant).not.toEqual(first);
+    else expect(second?.bashGrant).toEqual(first);
+  } finally {
+    resume.resolve();
+  }
+  const [pending] = (await response).body.pendingPermissions;
+  if (!pending) throw new Error('Expected another permission');
+  await rejectSecond(pending.permissionId);
+  await app.fake.settled();
+  expect(app.fake.permissionReplies.map((r) => r.reply)).toEqual([
+    reply === PermissionDecision.Reject ? 'reject' : 'once',
+    'reject',
+  ]);
+});
+
+it.each([
+  ['webfetch', false],
+  ['webfetch', true],
+  ['bash', true],
+] as const)('%s 仅复用已保存的授权，首次 HTTP 失败仍可处理下一次申请（失败 %s）', async (permission, failed) => {
+  const input = permission === 'bash' ? { command } : undefined;
+  const patterns = permission === 'bash' ? [command] : ['https://example.invalid/'];
+  app.fake.enqueue(
+    script().requestPermission(permission, patterns, input).requestPermission(permission, patterns, input),
+  );
+  const { resume, next, response } = await startGrant(await waitForPermission());
+  if (failed) resume.reject(new AppError(ErrorCode.OpencodeRequestFailed, 'Test reply failed'));
+  else resume.resolve();
+  expect((await response).status).toBe(failed ? 502 : 200);
+  const [second] = (await next).pendingPermissions;
+  if (failed) {
+    if (!second) throw new Error('Expected another permission');
+    await rejectSecond(second.permissionId);
+  } else expect(second).toBeUndefined();
+  await app.fake.settled();
+  expect(app.fake.permissionReplies.map((r) => r.reply)).toEqual(['once', failed ? 'reject' : 'once']);
+  const decisions = app.app.services.assistant
+    .history(id)
+    .entries.filter((entry) => entry.kind === TranscriptEntryKind.PermissionReply);
+  expect(decisions.map((d) => d.data.reply)).toEqual(failed ? ['reject'] : ['always', 'once']);
+});
+
+it('后续申请已到但 HTTP 尚未成功时，脚本改动使旧授权失效', async () => {
+  const dir = join(app.dataDir, ASSISTANT_DIR, ASSISTANT_FILES_DIR, id);
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'check.js');
+  await writeFile(file, 'console.log(1)');
+  const cmd = 'node check.js';
+  app.fake.enqueue(
+    script().requestPermission('bash', [cmd], { command: cmd }).requestPermission('bash', [cmd], { command: cmd }),
+  );
+  const permissionId = await waitForPermission();
+  const first = app.app.services.assistant.get(id).pendingPermissions[0]?.bashGrant;
+  if (!first) throw new Error('Expected a scoped Bash request');
+  const { resume, next, response } = await startGrant(permissionId);
+  try {
+    await checkOtherConversation();
+    await writeFile(file, 'console.log(2)');
+  } finally {
+    resume.resolve();
+  }
+  expect((await response).status).toBe(200);
+  const [second] = (await next).pendingPermissions;
+  if (!second?.bashGrant) throw new Error('Expected a new scoped Bash request');
+  expect(second.bashGrant.fingerprint).not.toBe(first.fingerprint);
+  await rejectSecond(second.permissionId);
+  await app.fake.settled();
+  expect(app.fake.permissionReplies.map((r) => r.reply)).toEqual(['once', 'reject']);
 });
