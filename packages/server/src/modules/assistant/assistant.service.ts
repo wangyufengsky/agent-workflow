@@ -84,7 +84,7 @@ import {
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
-import { assertDelegationScope, jobFor } from './assistant.collaboration-scope.ts';
+import { assertDelegationScope, jobFor, preserveDelegationScope } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, fitContinuation } from './assistant.continuation-budget.ts';
@@ -142,6 +142,7 @@ type Turn = {
   confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
   abortPending: Promise<void> | null;
   request: AssistantPrompt | null;
+  submitted: PromiseWithResolvers<void>;
   id: number;
   messageId: string;
   completion: Promise<void> | null;
@@ -309,11 +310,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   ): AssistantConversationDTO {
     const state = liveOf(c.id);
     const continuation = continuationInfo === undefined ? repo.findContinuation(c.id) : continuationInfo.continuation;
+    const job = continuationInfo ? continuationInfo.catalog.delegations.get(c.id) : jobFor(db, c.id);
     return {
       writeOwnerId: development.writes.owner(c.id),
-      delegationParentId: continuationInfo
-        ? continuationInfo.catalog.delegations.get(c.id)
-        : jobFor(db, c.id)?.parentId,
+      delegationParentId: job?.parentId,
+      // 子对话可在委派完成后继续聊天。这些新轮次不属于整组停止范围。
+      delegationActive: job?.finishedAt === null && state.busy,
       ...(c.workspaceId !== null && {
         workspace: continuationInfo
           ? continuationInfo.catalog.workspaces.get(c.workspaceId)
@@ -543,6 +545,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       confirmedStop: null,
       abortPending: null,
       request: null,
+      submitted: Promise.withResolvers<void>(),
       id: started.id,
       messageId,
       completion: null,
@@ -583,6 +586,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       throw err;
     } finally {
       state.sending = false;
+      turn.submitted.resolve();
       publish(c.id);
     }
     // 空闲事件可能早于请求响应，此时补发请求期间入队的消息。
@@ -954,7 +958,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     turn: Turn | null,
     reason: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout,
   ): Promise<void> {
-    if (turn === null || turn.request === null || turn.completion === null) return;
+    if (turn === null) return;
     const request = turn.request;
     const currentTurn = turn;
     const completion = turn.completion;
@@ -969,10 +973,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       );
       wakePoll();
     });
-    const confirmed = completion.then(() =>
-      confirmedOutcome(currentTurn.outcome) ? undefined : new Promise<never>(() => undefined),
-    );
     async function stop() {
+      // 排队刚获准时可能还在建原生会话。等发送锁释放才算停妥，仍受同一确认期限约束。
+      if (request === null || completion === null) return currentTurn.submitted.promise;
+      const confirmed = completion.then(() =>
+        confirmedOutcome(currentTurn.outcome) ? undefined : new Promise<never>(() => undefined),
+      );
       if (currentTurn.abortPending !== null) {
         await currentTurn.abortPending;
         return;
@@ -1583,6 +1589,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         usage.finish(id, AssistantTurnEvent.Abort);
         unit.transact(() => {
           attachments.release(AttachmentOwnerKind.AssistantMessage, [id]);
+          const current = get(id);
+          const agent = agentOf(current);
+          if (agent) preserveDelegationScope(db, id, agent.role, current.permissionMode);
           repo.deleteConversation(id);
         });
         await deps

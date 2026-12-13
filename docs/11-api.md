@@ -416,7 +416,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和权限只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
+| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, delegationActive?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和权限只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
 | POST | `/assistant/conversations` | `{ title?, projectId? }` → 201；`projectId` 可空，未知项目返回 404 `PROJECT_NOT_FOUND`。opencode 会话在第一条消息时创建 |
 | POST | `/assistant/conversations/:id/continuations` | `assistant.continue`，`{ requestId, attachmentIds }` → 201 新对话。同 UUID 与来源返回同一结果；来源忙碌返回 409 `ASSISTANT_BUSY`。附件须属于来源会话，仅勾选项绑定到新会话 |
 | GET | `/assistant/conversations/:id/continuation/history?afterSeq=` | `assistant.continuationHistory`，读取来源消息流截至创建时的序号，返回 `TranscriptPage`。来源已删除返回 404 `ASSISTANT_CONVERSATION_NOT_FOUND` |
@@ -845,7 +845,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | `browser.bookmarkPersonalPage` | POST `/browser/personal/bookmarks` | 写。action.kind 为 add 时传 tabId，为 remove 时传 url。 |
 | `browser.clearPersonalHistory` | DELETE `/browser/personal/history` | 关键操作。清空浏览记录，保留登录与收藏。 |
 
-对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。仅真实委派子会话含 `delegationParentId`，分叉或继续会话不设置。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
+对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。仅真实委派子会话含 `delegationParentId`，分叉或继续会话不设置。父会话删除后保留该 ID，列表中找不到来源时直接查看子会话原文。`delegationActive` 只标记本次委派仍在运行或排队的子会话，委派完成后在该会话继续对话不算在内。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
 
 ## 项目开发（50 · 07–14）
 
@@ -889,7 +889,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | POST /assistant/collaborations/decks | `assistant.createDeckFromConversation` 传 `{ source: { id, seq? }, deck }`。deck 复用 PPT 创建输入，201 返回原 PPT 详情 | 写 |
 | GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色与当前结果 | 读 |
 | POST C/delegations | 保留管理操作，不向模型公开。requestId、目标、预期、所选资料与附件、角色、是否隔离和允许写入。201 返回委派 | 高风险 |
-| POST C/delegations/stop | 指定 delegationId 停止一项，省略则停止本组。204 | 写 |
+| POST C/delegations/stop | 指定 delegationId 只停止当前会话的一项直属委派。省略时沿委派树停止所有运行或排队的后代，包含已结束中间节点的下级。204 | 写 |
 | GET C/workspace-tools | 所在目录、共享者、MCP 状态及授权、语言服务。服务的 allowed 是授权快照，blocked? 列出暂停的完整工具名 tool、关联服务 other 和原因 reason（conflict 重名或 list 无法核对清单） | 读 |
 | POST C/workspace-tools/mcp | name 与 connect、disconnect、reconnect、inspect、enable、disable 之一，成功返回更新后的列表。检查或启用时清单读取失败、完整工具名冲突返回 409 ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE，details 见 [08](08-enums-and-errors.md)，均保留原会话授权 | 高风险 |
 | POST C/workspace-tools/diagnostics | paths 为相对路径，逐文件返回服务、问题与从 1 开始的行列 | 读 |

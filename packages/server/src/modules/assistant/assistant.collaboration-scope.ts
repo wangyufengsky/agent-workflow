@@ -21,16 +21,10 @@ export const denied = () =>
   new AppError(ErrorCode.AssistantDelegationScope, 'Delegation would exceed the selected workspace or role');
 export const jobFor = (db: DbExecutor, id: string) => db.select().from(jobs).where(eq(jobs.childId, id)).get();
 
-export function assertDelegationScope(
-  db: DbExecutor,
-  id: string | string[],
-  role: DevelopmentRole | undefined,
-  mode?: PermissionMode,
-) {
-  const ids = typeof id === 'string' ? [id] : id;
-  // 同层委派一次读取。仅调整只读角色时，父级限制不会扩大。
+// 多会话同时修改时，取所有委派路径中最严格的限制；删除父会话时同样保留祖先的限制。
+function ceiling(db: DbExecutor, ids: string[], build: boolean, mode: PermissionMode) {
   let layer = ids;
-  while (layer.length && (role === DevelopmentRole.Build || mode !== undefined)) {
+  while (layer.length) {
     const parents = db
       .select({
         parentId: jobs.parentId,
@@ -41,20 +35,49 @@ export function assertDelegationScope(
         parentMode: chats.permissionMode,
       })
       .from(jobs)
-      .innerJoin(chats, eq(chats.id, jobs.parentId))
+      .leftJoin(chats, eq(chats.id, jobs.parentId))
       .leftJoin(developmentAgentsTable, eq(chats.agentId, developmentAgentsTable.id))
       .where(inArray(jobs.childId, layer))
       .all();
     for (const parent of parents) {
-      if (
-        (mode !== undefined && level[mode] > Math.min(level[parent.mode], level[parent.parentMode])) ||
-        (role === DevelopmentRole.Build &&
-          (parent.role !== DevelopmentRole.Build ||
-            (parent.parentRole ?? parent.parentAgent) !== DevelopmentRole.Build))
-      )
-        throw denied();
+      if (level[parent.mode] < level[mode]) mode = parent.mode;
+      if (parent.parentMode !== null && level[parent.parentMode] < level[mode]) mode = parent.parentMode;
+      build &&=
+        parent.role === DevelopmentRole.Build &&
+        (parent.parentRole ?? parent.parentAgent ?? parent.role) === DevelopmentRole.Build;
     }
     layer = [...new Set(parents.map((p) => p.parentId))];
+  }
+  return { build, mode };
+}
+
+export function preserveDelegationScope(db: DbExecutor, id: string, role: DevelopmentRole, mode: PermissionMode) {
+  const limit = ceiling(db, [id], role === DevelopmentRole.Build, mode);
+  if (!limit.build)
+    db.update(jobs)
+      .set({ role: DevelopmentRole.Readonly })
+      .where(and(eq(jobs.parentId, id), eq(jobs.role, DevelopmentRole.Build)))
+      .run();
+  const wider = Object.values(PermissionMode).filter((m) => level[m] > level[limit.mode]);
+  if (wider.length)
+    db.update(jobs)
+      .set({ mode: limit.mode })
+      .where(and(eq(jobs.parentId, id), inArray(jobs.mode, wider)))
+      .run();
+}
+
+export function assertDelegationScope(
+  db: DbExecutor,
+  id: string | string[],
+  role: DevelopmentRole | undefined,
+  mode?: PermissionMode,
+) {
+  const ids = typeof id === 'string' ? [id] : id;
+  // 同层委派一次读取。仅调整只读角色时，父级限制不会扩大。
+  if (role === DevelopmentRole.Build || mode !== undefined) {
+    const limit = ceiling(db, ids, true, PermissionMode.Full);
+    if ((role === DevelopmentRole.Build && !limit.build) || (mode !== undefined && level[mode] > level[limit.mode]))
+      throw denied();
   }
   const active = db
     .select({ role: jobs.role, mode: jobs.mode })

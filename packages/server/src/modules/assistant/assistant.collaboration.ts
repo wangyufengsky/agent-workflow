@@ -13,7 +13,7 @@ import {
   stopDelegationOp,
   TranscriptEntryKind,
 } from '@aw/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { implement } from '../../core/operations/operations.ts';
 import { readHead } from '../git/index.ts';
@@ -39,7 +39,26 @@ export function createCollaboration(
   // 只监听已启动委派的子会话。改名、保存角色等更新不必逐个查询历史委派。
   const onIdle = new Map<string, (status: Status | undefined) => void>();
   const find = (id: string) => db.select().from(jobs).where(eq(jobs.id, id)).get();
-  const children = (id: string) => db.select().from(jobs).where(eq(jobs.parentId, id)).orderBy(jobs.createdAt).all();
+  // 已完成的中间节点仍是路径的一部分。只取需要停止的记录，避免载入历次委派的正文。
+  function activeDescendants(id: string) {
+    return db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          isNull(jobs.finishedAt),
+          sql`${jobs.parentId} IN (
+            WITH RECURSIVE subtree(id) AS (
+              SELECT ${id}
+              UNION ALL
+              SELECT child_id FROM ${jobs} JOIN subtree ON parent_id = subtree.id
+            )
+            SELECT id FROM subtree
+          )`,
+        ),
+      )
+      .all();
+  }
   function dto(job: Job, removed = false): DelegationDTO {
     const { id, childId, goal, expected, directory, agent, role, createdAt, finishedAt, outcome, problem, result } =
       job;
@@ -165,7 +184,9 @@ export function createCollaboration(
         attachmentIds,
       });
     } catch (error) {
-      finish(job, Status.Failed, error instanceof Error ? error.message : String(error));
+      // 停止可能先于原生会话建好。此时发送退出，终态由停止完成后的空闲事件确定。
+      if (!assistant.get(child.id).busy)
+        finish(job, Status.Failed, error instanceof Error ? error.message : String(error));
     }
     assistant.publish(id);
     const saved = find(requestId);
@@ -201,17 +222,18 @@ export function createCollaboration(
   }
   async function stop(id: string, delegationId?: string) {
     assistant.get(id);
-    const items = children(id).filter((j) => !delegationId || j.id === delegationId);
-    if (delegationId && !items.length)
-      throw new AppError(ErrorCode.AssistantDelegationMissing, 'Delegation does not belong to this conversation');
-    await Promise.all(
-      items
-        .filter((j) => j.finishedAt === null)
-        .map(async (job) => {
-          await assistant.abort(job.childId);
-          if (find(job.id)?.finishedAt === null) finish(job, Status.Aborted);
-        }),
-    );
+    const cancel = async (job: Job) => {
+      await assistant.abort(job.childId);
+      if (onIdle.has(job.childId)) finish(job, Status.Aborted);
+    };
+    if (delegationId) {
+      const job = find(delegationId);
+      if (job?.parentId !== id)
+        throw new AppError(ErrorCode.AssistantDelegationMissing, 'Delegation does not belong to this conversation');
+      if (job.finishedAt === null) await cancel(job);
+      return;
+    }
+    await Promise.all(activeDescendants(id).map(cancel));
   }
   return {
     delegated: implement(delegated, delegate),

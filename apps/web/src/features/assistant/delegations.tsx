@@ -4,13 +4,17 @@ import { ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
 import { SESSION_COPY } from '../../copy/sessions.ts';
+import { conversationsQuery } from './assistant.queries.ts';
 import { delegationsQuery } from './collaboration.queries.ts';
 import s from './development.module.css';
 import { openPanel } from './workspace-state.ts';
 
 /** 老链接与命中正文的检索均保留子会话原消息，补上实际委派目标与父对话入口。 */
 export function DelegationSource({ childId, parentId }: { childId: string; parentId: string }) {
-  const list = useQuery(delegationsQuery(parentId));
+  const chats = useQuery(conversationsQuery);
+  const available = chats.data?.some((chat) => chat.id === parentId);
+  const list = useQuery({ ...delegationsQuery(parentId), enabled: !!available });
+  if (!available) return available === false ? <div className={s.block}>{SESSION_COPY.parentRemoved}</div> : null;
   const job = list.data?.items.find((job) => job.childId === childId);
   return (
     <section className={s.block} aria-label={SESSION_COPY.child}>

@@ -173,6 +173,7 @@ export function collaborationRepo(db: DbExecutor) {
 
       return { rows, counts };
     },
+    // 父会话已删除时仅为子会话保留来源，不再作为工作命中搜索。
     jobs(id?: string) {
       return db
         .select({
@@ -189,7 +190,9 @@ export function collaborationRepo(db: DbExecutor) {
         })
         .from(jobs)
         .leftJoin(chats, eq(jobs.childId, chats.id))
-        .where(id ? eq(jobs.parentId, id) : undefined)
+        .where(
+          and(id ? eq(jobs.parentId, id) : undefined, inArray(jobs.parentId, db.select({ id: chats.id }).from(chats))),
+        )
         .all();
     },
   };
