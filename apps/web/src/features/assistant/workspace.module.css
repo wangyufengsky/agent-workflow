@@ -156,6 +156,14 @@ fieldset.tools {
   background: var(--accent-fill);
   color: var(--accent-ink);
 }
+.citation > summary {
+  cursor: pointer;
+  color: var(--sub);
+}
+.citation[open] > summary {
+  margin-bottom: var(--s-2);
+  color: inherit;
+}
 .code {
   display: flex;
   flex: 1;

@@ -126,6 +126,9 @@ test('阅读、长列表和分屏在常用窗口可操作，最小窗口能引�
     await expect(file).toHaveValue(/return amount/);
     for (const width of [1440, 1280, 1024]) {
       await page.setViewportSize({ width, height: 700 });
+      const cite = page.getByText('引用文件', { exact: true });
+      await inside(cite, width);
+      await cite.click();
       const ref = button('引用选区');
       for (const control of [file, ref, button('全部标签'), button('全屏')]) await inside(control, width);
       await button('全部标签').click();
@@ -143,6 +146,7 @@ test('阅读、长列表和分屏在常用窗口可操作，最小窗口能引�
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         await shot('split-' + width + '-' + theme);
       }
+      if (width > 1024) await cite.click();
     }
     await button('引用选区').click();
     await expect(input).toBeFocused();
