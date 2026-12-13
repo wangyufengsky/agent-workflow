@@ -130,3 +130,28 @@ it('请求处理完后对话已删除，迟到的答复不能重建历史', asyn
   expect((await response).status).toBe(404);
   expect(existsSync(join(app.dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR, `${id}.jsonl`))).toBe(false);
 });
+
+it('原生答复先于 HTTP 返回时，先记录本次决定再显示后续正文，HTTP 返回不重复记账', async () => {
+  app.fake.enqueue(script().requestPermission('bash', ['echo sample']).text('操作结束'));
+  const permissionId = await waitForPermission();
+  const resume = Promise.withResolvers<void>();
+  const reply = app.fake.replyPermission.bind(app.fake);
+  vi.spyOn(app.fake, 'replyPermission').mockImplementationOnce(async (input) => {
+    await reply(input);
+    await resume.promise;
+  });
+  const response = app.call(replyAssistantPermissionOp, { id, permissionId, reply: PermissionDecision.Once });
+  const entries = () => app.app.services.assistant.history(id).entries;
+  try {
+    await app.fake.settled();
+    expect(entries().slice(-2)).toMatchObject([
+      { kind: TranscriptEntryKind.PermissionReply, data: { permissionId, reply: 'once', automatic: false } },
+      { kind: TranscriptEntryKind.Text, data: { text: '操作结束' } },
+    ]);
+  } finally {
+    resume.resolve();
+  }
+  expect((await response).status).toBe(200);
+  expect(entries().filter((e) => e.kind === TranscriptEntryKind.PermissionReply)).toHaveLength(1);
+  expect(entries().at(-1)?.kind).toBe(TranscriptEntryKind.Text);
+});

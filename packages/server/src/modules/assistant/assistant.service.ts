@@ -195,7 +195,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   const directory = join(realpathSync(deps.dataDir), ASSISTANT_DIR);
   const live = new Map<string, Live>();
   // 用户选择「本对话内允许」时，原生回执仍是 once。以应用成功处理的答复为准。
-  const submitting = new WeakSet<AssistantPermissionRequestDTO>();
+  const submitting = new WeakMap<AssistantPermissionRequestDTO, { reply: PermissionDecision; recorded: boolean }>();
   const usage = createAssistantUsage({
     ...deps,
     onTimeout(id) {
@@ -963,10 +963,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       case OpencodeEventType.PermissionReplied: {
         const controller = state.deciding.get(event.permissionId);
         const pending = state.permissions.get(event.permissionId);
-        const automatic = pending ? !submitting.has(pending) : controller && !controller.signal.aborted;
+        const submission = pending && submitting.get(pending);
+        const automatic = pending ? !submission : controller && !controller.signal.aborted;
         controller?.abort();
         completePermission(id, event.permissionId);
         if (automatic) recordPermissionReply(c, event.permissionId, event.reply);
+        // OpenCode 可在 HTTP 返回前继续生成正文。已确认的单次答复随事件写入，
+        // 会话授权则等本地范围保存成功，不能仅凭原生 once 回执推断。
+        if (submission && submission.reply !== PermissionDecision.Always && submission.reply === event.reply) {
+          recordPermissionReply(c, event.permissionId, event.reply, pending);
+          submission.recorded = true;
+        }
         return;
       }
       default:
@@ -1821,7 +1828,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (!pending || submitting.has(pending)) {
         throw new AppError(ErrorCode.NotFound, `No open permission request ${permissionId}`, { permissionId });
       }
-      submitting.add(pending);
+      const submission = { reply, recorded: false };
+      submitting.set(pending, submission);
       try {
         if (pending.permission === SKILL_PERMISSION) {
           if (!state.turn?.skills) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
@@ -1851,7 +1859,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         reply === PermissionDecision.Always && pending.permission === 'bash' && !pending.bashGrant
           ? PermissionDecision.Once
           : reply;
-      recordPermissionReply(c, permissionId, accepted, pending);
+      if (!submission.recorded) recordPermissionReply(c, permissionId, accepted, pending);
       return toDto(c);
     },
 
