@@ -40,7 +40,7 @@ async function open(projectId: string) {
   return { directory, conversation: body.id, branch, baseSha, inspect, release };
 }
 
-it('离线安装真实 TypeScript 后可以一次释放，编译后可发现同名改写、新增资料和占用', async () => {
+async function npmProject() {
   const { project, repo } = await addProject(app, {
     files: {
       '.gitignore': 'node_modules/\ndist/\n',
@@ -54,6 +54,11 @@ it('离线安装真实 TypeScript 后可以一次释放，编译后可发现同�
   await execa('npm', ['install', '--package-lock-only', ...flags], { cwd });
   await repo.git('add', 'package-lock.json', 'typescript-6.0.3.tgz');
   await repo.git('commit', '-m', 'Lock offline TypeScript archive');
+  return { project, repo, cwd, flags };
+}
+
+it('离线安装真实 TypeScript 后可以一次释放，保留分支和相邻工作树', async () => {
+  const { project, repo, cwd, flags } = await npmProject();
   const first = await open(project.id);
   const other = await open(project.id);
   const { directory, inspect, release } = first;
@@ -70,6 +75,11 @@ it('离线安装真实 TypeScript 后可以一次释放，编译后可发现同�
   expect((await listWorktrees(cwd)).map((tree) => tree.path)).toEqual([cwd, other.directory]);
 
   await rename(neighbor, join(cwd, 'user.md'));
+});
+
+it('离线安装真实 TypeScript 并编译后可发现同名改写、新增资料、嵌套仓库和占用', async () => {
+  const { project, repo, cwd, flags } = await npmProject();
+  const other = await open(project.id);
   const dir = other.directory;
   await execa('npm', ['ci', ...flags], { cwd: dir });
   await execa(process.execPath, ['node_modules/typescript/bin/tsc', '--outDir', 'dist', '--skipLibCheck', 'app.ts'], {
