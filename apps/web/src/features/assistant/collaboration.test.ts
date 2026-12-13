@@ -3,7 +3,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect, it } from 'vitest';
 import { queryKeys } from '../../api/query-keys.ts';
 import { collaborationsQuery, refreshCollaborations } from './collaboration.queries.ts';
-import { groupOf, problemOf, progressOf, requests } from './collaboration-status.ts';
+import { groupOf, problemOf, progressOf, requests, stateOf, workFor } from './collaboration-status.ts';
 import { tabKey } from './workspace-state.ts';
 
 const task = {
@@ -32,9 +32,28 @@ it('按真实阶段显示任务，生成计划前不展示虚构完成数，两�
   expect(groupOf(blocked)).toBe('waiting');
   expect(progressOf(blocked)).toContain('已完成 1 / 3 步');
   const failed = { ...task, status: TaskStatus.Failed, problem: ErrorCode.AttemptSessionError };
-  expect(groupOf(failed)).toBe('stopped');
+  expect(groupOf(failed)).toBe('ended');
+  expect(stateOf(failed)).toBe('failed');
   expect(problemOf(failed)).toMatch(/模型服务返回了错误.*任务详情.*重试/);
-  expect(groupOf({ ...task, status: 'completed' })).toBe('completed');
+  expect(groupOf({ ...task, status: 'completed' })).toBe('ended');
+  expect(stateOf({ ...task, status: 'completed' })).toBe('completed');
+  expect(stateOf({ ...task, status: 'cancelled' })).toBe('stopped');
+});
+
+it('仅显示本会话的工作，按类型和 ID 去重，最新状态优先', () => {
+  const newer = { ...task, updatedAt: 3, status: TaskStatus.Completed };
+  const deck = {
+    ...task,
+    kind: 'deck',
+    status: 'outline_ready',
+    attemptId: 'first',
+    slides: 2,
+    updatedAt: 2,
+  } satisfies CollaborationDTO;
+  const items = workFor('one', [deck, task, newer, task, { ...task, id: 'other', conversationId: 'two' }]);
+  expect(items).toEqual([newer, deck]);
+  expect(items.map((item) => groupOf(item))).toEqual(['ended', 'waiting']);
+  expect(stateOf({ ...deck, status: 'ready', problem: ErrorCode.AttemptSessionError })).toBe('failed');
 });
 
 it('按对象和真实尝试定位，更新同一任务的问题不会新开标签', () => {

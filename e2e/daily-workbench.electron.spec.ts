@@ -521,8 +521,10 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await expect(child).toContainText('只读分析');
     await expect(child).toContainText(childResult, { timeout: 30000 });
     await page.getByRole('tab', { name: '协作', exact: true }).click();
+    await collaboration.getByRole('button', { name: '更多协作操作' }).click();
     await collaboration.getByRole('button', { name: '汇总结果' }).click();
     await expect(messages).toContainText(conclusion, { timeout: 30000 });
+    await collaboration.getByRole('button', { name: '更多协作操作' }).click();
     await collaboration.getByRole('button', { name: '转为任务', exact: true }).click();
     await expect(dialog).toContainText('daily-review');
     await expect(dialog).toContainText(/网页证据-.*txt/);

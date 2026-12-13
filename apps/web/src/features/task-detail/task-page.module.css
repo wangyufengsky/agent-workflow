@@ -159,6 +159,17 @@
   gap: 10px;
 }
 
+.headline[data-embedded] {
+  display: block;
+  line-height: 1.6;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.headline[data-embedded] > svg {
+  margin-inline-end: var(--s-2);
+  vertical-align: middle;
+}
+
 .files {
   display: flex;
   flex-direction: column;

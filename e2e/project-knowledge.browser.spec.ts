@@ -274,7 +274,8 @@ test('J13 对助手提问 → 正在查资料 → 带引用的回答 → 点引�
   expect(resolved.ok()).toBe(true);
 
   const card = panel.getByTestId('entity-card');
-  await expect(card).toContainText('知识问答对话');
+  await expect(card).toHaveAccessibleName('知识问答对话：退款在哪里四舍五入？');
+  await expect(card).toBeVisible();
   await expect(card).toContainText('退款在哪里四舍五入？');
   await expect(panel).toContainText('退款在 refund() 中四舍五入到分');
   await panel.getByRole('link', { name: '引用 1' }).click();

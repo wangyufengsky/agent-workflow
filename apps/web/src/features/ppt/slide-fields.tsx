@@ -7,6 +7,7 @@ import { PPT_COPY as C } from '../../copy/ppt.ts';
 import styles from './ppt.module.css';
 
 const usePageDrafts = create<Record<string, SlideContent | undefined>>(() => ({}));
+export const hasPageDraft = (key: string) => !!usePageDrafts.getState()[key];
 export const clearPageDraft = (key: string) => usePageDrafts.setState({ [key]: undefined });
 const F = C.field;
 const CELL_SEPARATOR = '|';

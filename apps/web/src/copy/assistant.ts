@@ -179,6 +179,10 @@ export const TOOL_COPY = {
 } as const;
 
 export const CONFIRMATION_COPY = {
+  process: '查看执行过程',
+  permissionRecord: '查看历史授权请求',
+  cancelled: '已取消，本次操作没有执行。',
+  retry: '请核对参数和权限后，重新告诉助手要做什么。',
   title: '需要你确认',
   confirm: '确认',
   confirmAlways: '确认并总是允许',
@@ -236,6 +240,9 @@ export const ASSISTANT_SETTINGS_COPY = {
 
 /** Navigation cards of the objects the assistant's calls produced (D66). */
 export const ENTITY_COPY = {
+  handle: '去处理',
+  task: '开发任务',
+  delegationState: (state: string, count: number) => `${count} 项${state}`,
   kind: {
     [EntityKind.Task]: '任务',
     [EntityKind.Project]: '项目',

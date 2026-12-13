@@ -22,6 +22,7 @@ import { collaborationsQuery, delegationsQuery, refreshCollaborations } from './
 import { delegationProblem, progressOf } from './collaboration-status.ts';
 import { locateMessage, originalSession, waitingFor } from './reading-position.ts';
 import { ReplyMarkdown } from './reply-markdown.tsx';
+import { ResultDetails } from './result-details.tsx';
 import { DelegatedTool } from './tool-row.tsx';
 import { revealConversation } from './workspace-state.ts';
 
@@ -33,7 +34,12 @@ function useStop(id: string) {
     onSuccess: () => refreshCollaborations(client, 'conversation', id),
   });
 }
-export function DelegationActions({ conversation: c, jobs }: Props & { jobs: CollaborationDTO[] }) {
+export function DelegationActions({
+  conversation: c,
+  jobs,
+  showSummary,
+  onSummary,
+}: Props & { jobs: CollaborationDTO[]; showSummary: boolean; onSummary(): void }) {
   const stop = useStop(c.id);
   const send = useSendMessage();
   const context = useAssistantPage();
@@ -53,12 +59,15 @@ export function DelegationActions({ conversation: c, jobs }: Props & { jobs: Col
           {C.stopAll}
         </Button>
       )}
-      {jobs.some((job) => job.status !== 'running') && (
+      {showSummary && jobs.some((job) => job.status !== 'running') && (
         <Button
           size="sm"
           disabled={c.busy}
           pending={send.isPending}
-          onClick={() => send.mutate({ id: c.id, text: C.summaryText, context })}
+          onClick={() => {
+            onSummary();
+            send.mutate({ id: c.id, text: C.summaryText, context });
+          }}
         >
           {C.summary}
         </Button>
@@ -77,7 +86,6 @@ function Evidence({ job }: { job: DelegationDTO }) {
   const results = new Map(entries.filter((e) => e.kind === Kind.ToolResult).map((e) => [e.data.callId, e.data.status]));
   return (
     <section aria-label={C.evidence} className="col">
-      <h3 className="sec-t">{C.evidence}</h3>
       {pages.hasNextPage && (
         <Button size="sm" pending={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>
           {C.older}
@@ -122,10 +130,13 @@ export function DelegationDetail({ conversation: c, id }: Props & { id: string }
       <div>
         {C.goal} · {job.goal}
       </div>
-      <div>
-        {C.expected} · {job.expected}
-      </div>
-      <span className="hint">{job.directory}</span>
+      {problem && <p>{problem}</p>}
+      {job.result && (
+        <section aria-label={C.result}>
+          <h3 className="sec-t">{C.result}</h3>
+          <ReplyMarkdown source={job.result} />
+        </section>
+      )}
       <div className="row wrap">
         <Link
           to={ROUTES.home}
@@ -162,14 +173,13 @@ export function DelegationDetail({ conversation: c, id }: Props & { id: string }
         )}
         {stop.isError && <ErrorState error={stop.error} />}
       </div>
-      {!job.removed && <Evidence job={job} />}
-      {problem && <p>{problem}</p>}
-      {job.result && (
-        <section aria-label={C.result}>
-          <h3 className="sec-t">{C.result}</h3>
-          <ReplyMarkdown source={job.result} />
-        </section>
-      )}
+      <ResultDetails label={C.evidence}>
+        <div>
+          {C.expected} · {job.expected}
+        </div>
+        <span className="hint">{job.directory}</span>
+        {!job.removed && <Evidence job={job} />}
+      </ResultDetails>
       <form
         className="col"
         onSubmit={(e) => {

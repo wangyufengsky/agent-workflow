@@ -11,7 +11,7 @@
   gap: var(--s-1);
   padding-inline: var(--s-2);
   border-bottom: 1px solid var(--line);
-  min-height: var(--s-12);
+  min-height: var(--header-h);
   flex-shrink: 0;
 }
 .strip {
@@ -21,6 +21,8 @@
 }
 .strip > .tab {
   flex: none;
+  max-width: 100%;
+  color: var(--sub);
   border-radius: var(--r-sm);
   padding-left: var(--s-2);
 }
@@ -29,9 +31,12 @@
   background: var(--fill-2);
 }
 .tab > button[role="tab"] {
-  max-width: 10rem;
-  gap: var(--s-2);
+  max-width: 9rem;
+  gap: var(--s-1);
   min-height: var(--s-8);
+}
+.tab > button:focus-visible {
+  outline-offset: -2px;
 }
 .bar :global(.icon-btn) {
   flex-shrink: 0;
@@ -39,12 +44,12 @@
   height: var(--s-6);
 }
 .tab[data-selected] {
-  background: var(--accent-fill);
-  color: var(--accent-ink);
+  background: var(--fill-2);
+  color: var(--ink);
 }
 .menu {
   position: fixed;
-  inset: var(--s-12) var(--s-4) auto auto;
+  inset: var(--header-h) var(--s-4) auto auto;
   margin: 0;
   max-width: min(26rem, 75vw);
   max-height: 65vh;

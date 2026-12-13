@@ -14,18 +14,19 @@ import {
 } from '@aw/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CatchBoundary, type ErrorComponentProps, useNavigate } from '@tanstack/react-router';
-import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
-import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
+import { ASSISTANT_COPY as C, CONFIRMATION_COPY as CONFIRM, ENTITY_COPY } from '../../copy/assistant.ts';
 import { ASSISTANT_CONTINUATION_COPY } from '../../copy/assistant-continuation.ts';
 import { ATTEMPT_COPY, STREAM_COPY, TRANSCRIPT_SYSTEM_LABEL } from '../../copy/attempts.ts';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
+import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { Character } from '../companion/character.tsx';
 import { UsedSkills } from '../skills/used-skills.tsx';
@@ -36,6 +37,7 @@ import { useStickToBottom } from '../stream/use-stick-to-bottom.ts';
 import styles from './assistant.module.css';
 import {
   confirmationsQuery,
+  conversationsQuery,
   conversationTranscript,
   useAssistantHistory,
   useReplyAssistantPermission,
@@ -44,11 +46,13 @@ import { AssistantWelcome } from './assistant-welcome.tsx';
 import cards from './cards.module.css';
 import { ChartCard } from './chart-card.tsx';
 import { collaborationsQuery } from './collaboration.queries.ts';
+import { requests } from './collaboration-status.ts';
 import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { DelegationSource } from './delegations.tsx';
 import { EntityCard } from './entity-card.tsx';
+import { executionHistory } from './execution-history.ts';
 import { FileCard } from './file-card.tsx';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
@@ -96,7 +100,13 @@ function PermissionCard({
 }) {
   const reply = useReplyAssistantPermission();
   const open = conversation.pendingPermissions.find((p) => p.permissionId === permissionId);
-  if (!open) return <p className={styles.system}>{text}</p>;
+  if (!open)
+    return (
+      <details className={styles.execution}>
+        <summary>{CONFIRM.permissionRecord}</summary>
+        <p>{text}</p>
+      </details>
+    );
   const answer = (decision: PermissionDecision) => reply.mutate({ id: conversation.id, permissionId, reply: decision });
   return (
     <section className={cards.card} data-tone="wait" aria-label={C.permissionTitle}>
@@ -129,19 +139,38 @@ function PermissionCard({
   );
 }
 
-function DelegatedTurn({ id, count }: { id: string; count: number }) {
+function DelegatedTurn({ id, jobs }: { id: string; jobs: Extract<CollaborationDTO, { kind: 'delegation' }>[] }) {
   const navigate = useNavigate();
+  const chats = useQuery({ ...conversationsQuery, enabled: false });
+  const summary = COLLABORATION_COPY.turn(jobs.length);
+  const states = Map.groupBy(jobs, (item) =>
+    requests(
+      item,
+      chats.data?.find((child) => child.id === item.childId),
+    )
+      ? COLLABORATION_COPY.waiting
+      : item.queuePosition
+        ? WORKBENCH_COPY.queued
+        : COLLABORATION_COPY.state[item.status],
+  );
+  const status = [...states]
+    .map(([name, items]) => (items.length === jobs.length ? name : ENTITY_COPY.delegationState(name, items.length)))
+    .join(' · ');
   return (
-    <Button
-      size="sm"
-      icon="team"
+    <button
+      className={styles.delegated}
+      type="button"
+      aria-label={summary}
+      aria-description={status}
       onClick={() => {
         openPanel(id, 'collaboration');
         if (window.location.pathname !== ROUTES.home) void navigate({ to: ROUTES.home, search: { conversation: id } });
       }}
     >
-      {COLLABORATION_COPY.turn(count)}
-    </Button>
+      <Icon name="team" size="sm" />
+      {summary} · {status}
+      <Icon name="chevRight" size="sm" />
+    </button>
   );
 }
 
@@ -368,7 +397,7 @@ const Message = memo(function Message({
           (item) =>
             item.kind !== 'delegation' && <EntityCard key={item.kind + ':' + item.id} entity={item} work={item} />,
         )}
-      {jobs.length > 0 && <DelegatedTurn id={ctx.conversation.id} count={jobs.length} />}
+      {jobs.length > 0 && <DelegatedTurn id={ctx.conversation.id} jobs={jobs} />}
     </div>
   );
 });
@@ -393,7 +422,7 @@ function Stream({
   pages: ReturnType<typeof useAssistantHistory>['pages'];
 }) {
   const messageError = useHistoryError(conversation.id, C.messageUnavailable);
-  const confirmations = useQuery(confirmationsQuery(conversation.id)).data;
+  const { data: confirmations, isPending: loadingConfirmations } = useQuery(confirmationsQuery(conversation.id));
   const onContinue = useContinueConversation()?.start ?? null;
   const [openedThrough] = useState(() => Math.max(pages.data?.pages[0]?.lastSeq ?? 0, entries.at(-1)?.seq ?? 0));
   const last = entries.at(-1);
@@ -431,6 +460,15 @@ function Stream({
     }),
     [conversation, work, loadingWork, confirmations, results, onContinue, turnStart, planSeq, writingKey, seconds],
   );
+  const history = useMemo(
+    () => executionHistory(entries, ctx.confirmations, results, work.references),
+    [entries, ctx.confirmations, results, work.references],
+  );
+  const renderMessage = (entry: TranscriptEntry) => (
+    <CatchBoundary key={keyOf(entry)} getResetKey={() => conversation.id} errorComponent={messageError}>
+      <Message entry={entry} ctx={ctx} fresh={entry.seq > openedThrough} />
+    </CatchBoundary>
+  );
   // Writing text or thinking shows itself and a running call its own shimmer; otherwise the panel shows it is thinking.
   const runningCall = last?.kind === TranscriptEntryKind.ToolCall && !results.has(last.data.callId);
   const thinking = conversation.busy && writingKey === undefined && !runningCall;
@@ -441,7 +479,7 @@ function Stream({
     `${last?.seq}:${lastLength}:${conversation.busy}:${confirmations?.length ?? 0}`,
     liveCount,
   );
-  const scroll = useReadingPosition(conversation.id, stick, pages);
+  const scroll = useReadingPosition(conversation.id, stick, pages, loadingConfirmations);
   const anchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const oldest = pages.data?.pages.at(-1);
   const loadOlder = () => {
@@ -475,11 +513,20 @@ function Stream({
         )}
         {summary.isError && <ErrorState error={summary.error} onRetry={() => void summary.refetch()} />}
         {pages.isFetchNextPageError && <ErrorState error={pages.error} onRetry={loadOlder} />}
-        {entries.map((entry) => (
-          <CatchBoundary key={keyOf(entry)} getResetKey={() => conversation.id} errorComponent={messageError}>
-            <Message entry={entry} ctx={ctx} fresh={entry.seq > openedThrough} />
-          </CatchBoundary>
-        ))}
+        {entries.map((entry) => {
+          const records = history.groups.get(entry.seq);
+          return (
+            <Fragment key={keyOf(entry)}>
+              {!history.folded.has(entry.seq) && renderMessage(entry)}
+              {records && (
+                <details className={styles.execution} data-execution>
+                  <summary>{CONFIRM.process}</summary>
+                  {records.map(renderMessage)}
+                </details>
+              )}
+            </Fragment>
+          );
+        })}
         {thinking && <Thinking queuePosition={conversation.queuePosition} />}
       </div>
       {!stick.following && <LatestButton unseen={stick.unseen} onClick={stick.toLatest} />}

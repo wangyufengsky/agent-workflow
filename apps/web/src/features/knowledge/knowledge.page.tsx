@@ -13,10 +13,12 @@ import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
+import { MATERIALS_COPY } from '../../copy/collaboration-materials.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { KNOWLEDGE_COPY as C } from '../../copy/knowledge.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
 import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
+import { ResultDetails } from '../assistant/result-details.tsx';
 import { SourceEntry } from '../assistant/source-entry.tsx';
 import { useSourceAnchor } from '../assistant/source-location.ts';
 import { useTabScroll } from '../assistant/workspace-state.ts';
@@ -217,6 +219,7 @@ function Turn({
   projectId,
   repoPath,
   detailed,
+  embedded,
   isLatest,
   activeCitation,
   onCite,
@@ -228,6 +231,7 @@ function Turn({
   projectId: string;
   repoPath: string;
   detailed: boolean;
+  embedded: boolean;
   isLatest: boolean;
   activeCitation: number | undefined;
   onCite(index: number, trigger: HTMLElement): void;
@@ -239,15 +243,9 @@ function Turn({
   const { entries } = useTranscript(attemptTranscript(turn.attempt.id));
   // Until the checked answer replaces it, the text being written is shown as a draft (18 §5.5).
   const draft = turn.answer === null ? answerDraft(entries) : undefined;
-  return (
-    <article
-      id={`knowledge-answer-${turn.id}`}
-      tabIndex={-1}
-      ref={anchor}
-      className={styles.turn}
-      aria-label={turn.question}
-      data-testid="knowledge-turn"
-    >
+  const compact = embedded && turn.answer !== null && !turn.awaitingInput;
+  const research = (
+    <>
       <p className={styles.question}>{turn.question}</p>
       <div className={styles.researcherRow}>
         <span className={styles.avatarSm} aria-hidden="true">
@@ -257,6 +255,18 @@ function Turn({
         <span className={styles.modelTag}>{C.modelOf(turn.model)}</span>
       </div>
       <ResearchCard turn={turn} entries={entries} repoPath={repoPath} detailed={detailed} />
+    </>
+  );
+  return (
+    <article
+      id={`knowledge-answer-${turn.id}`}
+      tabIndex={-1}
+      ref={anchor}
+      className={styles.turn}
+      aria-label={turn.question}
+      data-testid="knowledge-turn"
+    >
+      {!compact && research}
       {draft !== undefined && <DraftAnswer draft={draft} stopped={ended} />}
       {turn.answer !== null && (
         <>
@@ -278,7 +288,14 @@ function Turn({
       {turn.status === KnowledgeTurnStatus.Failed && turn.attempt.error !== null && (
         <ErrorState error={turn.attempt.error} />
       )}
-      {detailed && <TurnDetails attemptId={turn.attempt.id} />}
+      {compact ? (
+        <ResultDetails label={MATERIALS_COPY.research}>
+          {research}
+          <TurnDetails attemptId={turn.attempt.id} />
+        </ResultDetails>
+      ) : (
+        detailed && <TurnDetails attemptId={turn.attempt.id} />
+      )}
     </article>
   );
 }
@@ -368,6 +385,7 @@ export function KnowledgeThread({
                 projectId={conversation.project.id}
                 repoPath={conversation.project.repoPath}
                 detailed={detailed}
+                embedded={!!owner}
                 isLatest={turn === latest}
                 activeCitation={turn.id === openTurn ? cite : undefined}
                 onCite={(index, from) => openCitation(turn.id, index, from)}

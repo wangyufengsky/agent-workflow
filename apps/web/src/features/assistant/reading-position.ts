@@ -36,6 +36,7 @@ export function useReadingPosition(
   id: string,
   stick: ReturnType<typeof useStickToBottom>,
   pages: ReturnType<typeof useAssistantHistory>['pages'],
+  loadingConfirmations: boolean,
 ) {
   const [resume, setResume] = useState(() => saved.get(id));
   const target = useTarget((s) => (s.target?.id === id ? s.target.position : undefined));
@@ -47,21 +48,27 @@ export function useReadingPosition(
     if (target && !feed.closest('main')) return;
     const key = CSS.escape(position.key);
     const item = feed.querySelector<HTMLElement>(`[data-message-key="${key}"], [data-source-seq="${key}"]`);
+    if (!item && loadingConfirmations) return;
     if (!item && pages.hasNextPage) {
       if (!pages.isFetchingNextPage && !pages.isFetchNextPageError) void pages.fetchNextPage();
       return;
     }
     if (item) {
+      const history = item.closest<HTMLDetailsElement>('details[data-execution]:not([open])');
+      // 仅显式定位打开历史。切换会话后恢复阅读位置时，停在折叠摘要。
       if (position.offset === undefined) {
+        if (history) history.open = true;
         item.scrollIntoView({ block: 'center' });
         // 待处理与窄屏会话栏在抽屉中打开，退场时焦点仍由抽屉管理。
         if (!item.closest('[aria-hidden="true"]')) item.focus({ preventScroll: true });
-      } else feed.scrollTop += item.getBoundingClientRect().top - feed.getBoundingClientRect().top - position.offset;
+      } else
+        feed.scrollTop +=
+          (history ?? item).getBoundingClientRect().top - feed.getBoundingClientRect().top - position.offset;
       stick.onScroll();
     }
     setResume(undefined);
     if (target) useTarget.setState({ target: null });
-  }, [stick, pages, position, target]);
+  }, [stick, pages, position, target, loadingConfirmations]);
 
   return () => {
     stick.onScroll();

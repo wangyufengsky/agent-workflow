@@ -24,6 +24,8 @@ test('确认项目记忆后，在独立菜单筛选、回到来源并管理记�
   await expect(card).toContainText(project.name);
   await expect(card.getByRole('button', { name: /总是允许/ })).toHaveCount(0);
   await card.getByRole('button', { name: '确认', exact: true }).click();
+  await expect(page.getByTestId('confirmation-card')).toBeHidden();
+  await page.getByText('查看执行过程', { exact: true }).click();
   await expect(page.getByRole('region', { name: '已确认：保存助手记忆' })).toContainText('已执行');
   await expect(card).toHaveCount(0);
   // 卡片执行后还有一轮回复。等它结束再离开主页，否则助手面板会跟随打开（D112）。

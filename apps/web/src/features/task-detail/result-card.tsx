@@ -23,9 +23,11 @@ import { Icon } from '../../components/icon.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { Panel } from '../../components/panel.tsx';
 import { BROWSER_CASE_COPY } from '../../copy/browser-cases.ts';
+import { MATERIALS_COPY } from '../../copy/collaboration-materials.ts';
 import { DELIVERY_COPY as D } from '../../copy/delivery.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
 import { BROWSER_TEST_COPY, TASK_COPY as C } from '../../copy/tasks.ts';
+import { ResultDetails } from '../assistant/result-details.tsx';
 import { BrowserCaseReport } from '../browser-cases/browser-case-report.tsx';
 import { attemptFileUrl, previewSessionsQuery, useImage } from '../preview/preview.queries.ts';
 import { ResultPages } from '../preview/result-pages.tsx';
@@ -134,7 +136,15 @@ export function ResultCard({ task }: { task: TaskDetailDTO }) {
   );
 }
 
-export function TaskResult({ task, closeDelivery }: { task: TaskDetailDTO; closeDelivery?: (() => void) | undefined }) {
+export function TaskResult({
+  task,
+  closeDelivery,
+  embedded = false,
+}: {
+  task: TaskDetailDTO;
+  closeDelivery?: (() => void) | undefined;
+  embedded?: boolean;
+}) {
   // The large diff opens on the file clicked, or the first one (D114).
   const [viewing, setViewing] = useState<{ path: string | undefined } | null>(null);
   const { result } = task;
@@ -166,11 +176,137 @@ export function TaskResult({ task, closeDelivery }: { task: TaskDetailDTO; close
   const delivered = task.status === TaskStatus.Completed && task.lastDelivery?.status === DeliveryStatus.Succeeded;
   // Delivered changes use their recorded commit range after the worktree is removed.
   const browsable = task.git.worktreeStatus === WorktreeStatus.Ready || (delivered && !report);
+  const reverify = task.status === TaskStatus.Review && task.performanceOptimization !== undefined && (
+    <PerformanceReverify id={task.id} paths={task.performanceOptimization.paths} />
+  );
+  const delivery = (
+    <>
+      <ResultPages task={task} />
+      <DeliveryOutcome task={task} />
+      {task.status === TaskStatus.Completed && task.lastDelivery?.strategy === DeliveryStrategy.PullRequest && (
+        <RemoteDeliveryStatus task={task} />
+      )}
+      {task.functionalTest === undefined && <RequirementsSection task={task} />}
+    </>
+  );
+  // 代码任务的 summary 已经拼接了所有节点。在分屏中只展开一次，报告则直接显示正文。
+  const hasDetails =
+    !report ||
+    !!(
+      task.comparisonReport ||
+      result.performanceDiagnosis ||
+      result.performanceOptimization ||
+      caseReport ||
+      task.browserTest ||
+      evidenceChecks.length ||
+      result.assumptions.length ||
+      result.files.length
+    );
+  const details = (
+    <>
+      {(!embedded || !report) && caseReport === undefined && task.comparisonReport === undefined && (
+        <section className={styles.block}>
+          <h3 className="sec-t">{report ? C.report : C.summary}</h3>
+          {report ? (
+            <Markdown source={result.summary} />
+          ) : (
+            <ol className={styles.stepSummaries}>
+              {result.nodeSummaries.map((n) => (
+                <li key={n.key}>
+                  <span className={styles.stepTitle}>{n.title}</span>
+                  <Markdown source={n.summary} />
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+      {task.comparisonReport !== undefined && (
+        <>
+          <TaskComparisonReport task={task} report={task.comparisonReport} />
+          <TaskReplayReport task={task} />
+        </>
+      )}
+      {result.performanceDiagnosis !== undefined && (
+        <PerformanceReport diagnosis={result.performanceDiagnosis} projectId={task.project.id} />
+      )}
+      {result.performanceOptimization !== undefined && <PerformanceComparison {...result.performanceOptimization} />}
+      {!embedded && reverify}
+      {task.browserCase !== undefined && caseReport !== undefined ? (
+        <BrowserCaseReport taskId={task.id} test={task.browserCase} report={caseReport} />
+      ) : (
+        task.browserTest !== undefined && <BrowserTestEvidence taskId={task.id} />
+      )}
+      {evidenceChecks.length > 0 && (
+        <section className={styles.block}>
+          <h3 className="sec-t">{C.checkEvidenceHeading}</h3>
+          {evidenceChecks.map((check, index) => (
+            <div key={check.evidenceId ?? `${check.nodeKey}-${index}`} data-testid="check-evidence-row">
+              <p>
+                {check.nodeTitle}
+                {check.commitSha ? C.checkEvidenceCommit(check.commitSha) : ''}
+              </p>
+              {check.kind === AcceptanceCheckKind.Command && <AutoAcceptanceEvidence check={check} />}
+              {check.evidenceId === undefined ? (
+                !noAutomaticCheck(check) && <p className="hint">{C.checkEvidenceOld}</p>
+              ) : (
+                <Evidence taskId={task.id} evidenceId={check.evidenceId} />
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+      {!embedded && delivery}
+      {result.assumptions.length > 0 && (
+        <section className={styles.block}>
+          <h3 className="sec-t">{C.assumptions}</h3>
+          <ul className={styles.bullets}>
+            {result.assumptions.map((a) => (
+              <li key={a}>
+                <Markdown inline source={a} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {result.files.length > 0 && (
+        <section className={styles.block}>
+          <div className={styles.blockHead}>
+            <h3 className="sec-t grow">{C.changedFiles}</h3>
+            {browsable && (
+              <Button size="sm" variant="ghost" onClick={() => setViewing({ path: undefined })}>
+                {D.viewChanges}
+              </Button>
+            )}
+          </div>
+          <ul className={styles.files}>
+            {result.files.map((f) => (
+              <li key={f.path} className={styles.file}>
+                {browsable ? (
+                  <button
+                    type="button"
+                    className={`mono grow ellipsis ${styles.fileLink}`}
+                    onClick={() => setViewing({ path: f.path })}
+                  >
+                    {f.path}
+                  </button>
+                ) : (
+                  <span className="mono grow ellipsis">{f.path}</span>
+                )}
+                <span className={styles.add}>+{f.additions ?? 0}</span>
+                <span className={styles.del}>−{f.deletions ?? 0}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
   return (
     <Panel solid>
       <div className={styles.result} data-testid="result-card">
         <div className="row">
-          <p className={`${styles.headline} grow`}>
+          <p className={`${styles.headline} grow`} data-embedded={embedded || undefined}>
             {caseReport === undefined ? (
               <>
                 <Icon name="check" />
@@ -198,109 +334,16 @@ export function TaskResult({ task, closeDelivery }: { task: TaskDetailDTO; close
             {PPT_COPY.makeDeck}
           </Link>
         </div>
-        {caseReport === undefined && task.comparisonReport === undefined && (
-          <section className={styles.block}>
-            <h3 className="sec-t">{report ? C.report : C.summary}</h3>
-            {report ? (
-              <Markdown source={result.summary} />
-            ) : (
-              <ol className={styles.stepSummaries}>
-                {result.nodeSummaries.map((n) => (
-                  <li key={n.key}>
-                    <span className={styles.stepTitle}>{n.title}</span>
-                    <Markdown source={n.summary} />
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-        )}
-        {task.comparisonReport !== undefined && (
+        {embedded ? (
           <>
-            <TaskComparisonReport task={task} report={task.comparisonReport} />
-            <TaskReplayReport task={task} />
+            {report && <Markdown source={result.summary} />}
+            {hasDetails && <ResultDetails label={MATERIALS_COPY.taskResult}>{details}</ResultDetails>}
           </>
-        )}
-        {result.performanceDiagnosis !== undefined && (
-          <PerformanceReport diagnosis={result.performanceDiagnosis} projectId={task.project.id} />
-        )}
-        {result.performanceOptimization !== undefined && <PerformanceComparison {...result.performanceOptimization} />}
-        {task.status === TaskStatus.Review && task.performanceOptimization !== undefined && (
-          <PerformanceReverify id={task.id} paths={task.performanceOptimization.paths} />
-        )}
-        {task.browserCase !== undefined && caseReport !== undefined ? (
-          <BrowserCaseReport taskId={task.id} test={task.browserCase} report={caseReport} />
         ) : (
-          task.browserTest !== undefined && <BrowserTestEvidence taskId={task.id} />
+          details
         )}
-        {evidenceChecks.length > 0 && (
-          <section className={styles.block}>
-            <h3 className="sec-t">{C.checkEvidenceHeading}</h3>
-            {evidenceChecks.map((check, index) => (
-              <div key={check.evidenceId ?? `${check.nodeKey}-${index}`} data-testid="check-evidence-row">
-                <p>
-                  {check.nodeTitle}
-                  {check.commitSha ? C.checkEvidenceCommit(check.commitSha) : ''}
-                </p>
-                {check.kind === AcceptanceCheckKind.Command && <AutoAcceptanceEvidence check={check} />}
-                {check.evidenceId === undefined ? (
-                  !noAutomaticCheck(check) && <p className="hint">{C.checkEvidenceOld}</p>
-                ) : (
-                  <Evidence taskId={task.id} evidenceId={check.evidenceId} />
-                )}
-              </div>
-            ))}
-          </section>
-        )}
-        <ResultPages task={task} />
-        <DeliveryOutcome task={task} />
-        {task.status === TaskStatus.Completed && task.lastDelivery?.strategy === DeliveryStrategy.PullRequest && (
-          <RemoteDeliveryStatus task={task} />
-        )}
-        {task.functionalTest === undefined && <RequirementsSection task={task} />}
-        {result.assumptions.length > 0 && (
-          <section className={styles.block}>
-            <h3 className="sec-t">{C.assumptions}</h3>
-            <ul className={styles.bullets}>
-              {result.assumptions.map((a) => (
-                <li key={a}>
-                  <Markdown inline source={a} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {result.files.length > 0 && (
-          <section className={styles.block}>
-            <div className={styles.blockHead}>
-              <h3 className="sec-t grow">{C.changedFiles}</h3>
-              {browsable && (
-                <Button size="sm" variant="ghost" onClick={() => setViewing({ path: undefined })}>
-                  {D.viewChanges}
-                </Button>
-              )}
-            </div>
-            <ul className={styles.files}>
-              {result.files.map((f) => (
-                <li key={f.path} className={styles.file}>
-                  {browsable ? (
-                    <button
-                      type="button"
-                      className={`mono grow ellipsis ${styles.fileLink}`}
-                      onClick={() => setViewing({ path: f.path })}
-                    >
-                      {f.path}
-                    </button>
-                  ) : (
-                    <span className="mono grow ellipsis">{f.path}</span>
-                  )}
-                  <span className={styles.add}>+{f.additions ?? 0}</span>
-                  <span className={styles.del}>−{f.deletions ?? 0}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+        {embedded && reverify}
+        {embedded && delivery}
         {task.status === TaskStatus.Completed && task.pullRequest !== null && <ReviewComments task={task} />}
         {task.functionalTest === undefined && task.status === TaskStatus.Review && <DeliveryActions task={task} />}
       </div>

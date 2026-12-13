@@ -1,0 +1,27 @@
+.details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.details > summary {
+  cursor: pointer;
+  padding-block: var(--s-2);
+}
+.details > summary:hover {
+  color: var(--accent-ink);
+}
+.details > div > button {
+  text-align: start;
+  padding: var(--s-2);
+  border-radius: var(--r-sm);
+}
+.details > div > button:hover {
+  background: var(--fill-2);
+}
+.links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: var(--s-2) var(--s-3);
+  gap: var(--s-2);
+}

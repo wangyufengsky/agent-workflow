@@ -36,8 +36,8 @@ function DeliveryImpact({ taskId }: { taskId: string }) {
 
 function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   const { status, result } = confirmation;
-  if (status === AssistantConfirmationStatus.Cancelled) return null;
-  if (result === null) return <p className={`${styles.outcome} shimmer`}>{C.running}</p>;
+  if (status === AssistantConfirmationStatus.Cancelled) return <p className={styles.note}>{C.cancelled}</p>;
+  if (result === null) return null;
   if (result.ok) {
     return (
       <p className={styles.outcome} data-tone="ok">
@@ -49,7 +49,7 @@ function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   return (
     <p className={styles.outcome} data-tone="danger">
       <Icon name="alert" size="sm" />
-      {C.failed} · {ERROR_COPY[result.error.code]}
+      {C.failed} · {ERROR_COPY[result.error.code]} {C.retry}
     </p>
   );
 }
@@ -113,6 +113,13 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
     enabled: pending && gitInitPath !== undefined,
   });
   const awaitsPreview = gitInitPath !== undefined && !gitInit.isSuccess;
+  if (confirmation.status === AssistantConfirmationStatus.Confirmed && confirmation.result === null)
+    return (
+      <section className={styles.outcome} role="status" data-testid="confirmation-card">
+        <span className="spin" aria-hidden="true" />
+        {title} · {C.running}
+      </section>
+    );
   return (
     <section
       className={styles.card}

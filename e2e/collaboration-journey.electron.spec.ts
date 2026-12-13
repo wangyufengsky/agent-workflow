@@ -57,6 +57,11 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     const shot = (name: string) =>
       page.screenshot({ path: info.outputPath(`${name}.png`), animations: 'disabled', scale: 'css' });
 
+    const answers: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && /\/inbox\/[^/]+\/resolve$/.test(request.url()))
+        answers.push(new URL(request.url()).pathname);
+    });
     await page.goto(`${origin}/?conversation=${a}`);
     await input.fill(prompt);
     await input.press('ControlOrMeta+Enter');
@@ -65,8 +70,12 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
       await expect(card).toBeVisible({ timeout: 30000 });
       await card.getByRole('button', { name: '确认', exact: true }).click();
       await expect(card).toContainText('已执行');
+      await expect(card).toBeHidden();
     }
     await expect(entry).toBeVisible({ timeout: 30000 });
+    await expect(messages.getByText('查看执行过程', { exact: true })).toHaveCount(1);
+    await expect(messages.getByTestId('entity-card')).toHaveCount(3);
+    await expect(messages).toContainText(question, { timeout: 30000 });
     await entry.click();
     const rows = work.getByRole('region').getByRole('button');
     await expect(rows).toHaveCount(5);
@@ -88,6 +97,12 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     const presentation = started.find((i) => i.kind === 'deck');
     const task = started.find((i) => i.kind === 'task');
     if (!knowledge || !presentation || !task) throw new Error('Incomplete collaboration list');
+    const taskCard = messages.getByTestId('entity-card').filter({ hasText: task.key });
+    await expect(taskCard).toHaveCount(1);
+    await expect(taskCard).toContainText(question);
+    await expect(work.getByRole('region', { name: '需要你处理' })).toContainText(question);
+    const center = panel('任务').getByRole('button').filter({ hasText: task.key });
+    const showTasks = () => nav.getByRole('button', { name: /^任务(?:\s*\d+)?$/ }).click();
     for (const item of [task, knowledge, presentation]) {
       expect(await current.source(item.kind, item.id)).toMatchObject({
         conversationId: a,
@@ -110,6 +125,13 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await expect(page).toHaveURL(new RegExp(b));
     await expect(entry).toHaveCount(0);
     expect(await items(b)).toEqual([]);
+    // 全部任务跨会话可见。查看另一个讨论的任务，不会给当前讨论增加协作。
+    await showTasks();
+    await expect(center).toContainText('需要你处理');
+    await center.click();
+    await expect(panel('任务详情').getByTestId('inbox-question')).toContainText(question);
+    await expect(entry).toHaveCount(0);
+    expect(await items(b)).toEqual([]);
     await input.fill(otherDraft);
     await select('退款讨论');
     await expectDraft(deck);
@@ -126,6 +148,16 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     expect(ids(continued)).toEqual(ids(started));
     expect(continued.find((item) => item.id === task.id)?.status).toBe('running');
     evidence.continued = record(continued);
+    expect(answers).toHaveLength(1);
+    await expect(taskCard).not.toContainText(question);
+    await expect(taskCard).toContainText('已完成 1 / 2 步');
+    await tab('协作').click();
+    const active = work.getByRole('region', { name: '进行中' }).getByRole('button').filter({ hasText: task.key });
+    await expect(active).toContainText('已完成 1 / 2 步');
+    await expect(work).not.toContainText(question);
+    await showTasks();
+    await expect(center).toContainText('执行中');
+    await tab('任务').press('Delete');
     await tab(presentation.title).click();
     await expectDraft(deck);
     await select('清算讨论');
@@ -152,10 +184,15 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     model.finish();
     await tab('协作').click();
     await rows.filter({ hasText: task.key }).click();
+    await expect(panel('任务详情').getByRole('button', { name: '合并到 main' })).toBeVisible({ timeout: 90000 });
+    const delivery = panel('任务详情').getByTestId('result-card');
+    await expect(delivery.getByRole('button', { name: 'refund.cjs' })).toBeHidden();
+    await delivery.getByText('查看交付详情', { exact: true }).click();
+    await expect(delivery.getByRole('button', { name: 'refund.cjs' })).toBeVisible();
     await panel('任务详情').getByRole('link', { name: '打开完整任务' }).click();
     const result = page.getByTestId('result-card');
     const merge = result.getByRole('button', { name: '合并到 main' });
-    await expect(merge).toBeVisible({ timeout: 90000 });
+    await expect(merge).toBeVisible();
     await merge.click();
     await expect(result.getByTestId('delivery-outcome')).toContainText('已合并到 main');
     await page.getByRole('link', { name: '返回原讨论' }).click();
@@ -168,6 +205,9 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     expect(ids(complete)).toEqual(ids(started));
     expect(complete.map((i) => i.status).sort()).toEqual(['answered', 'completed', 'completed', 'completed', 'ready']);
     evidence.complete = record(complete);
+    expect(answers).toHaveLength(1);
+    await expect(taskCard).toContainText('已完成 2 / 2 步');
+    await shot('delivered');
     // 任务已交付时，助手可能还在处理待合并通知。等原讨论真正收到交付结果，避免重启时仍在发送。
     const busy = async () => (await current.read(`/assistant/conversations/${a}`)).busy;
     evidence.busyBeforeReceipt = await busy();
@@ -183,6 +223,17 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await resumed.page.goto(`${resumed.origin}/?conversation=${a}`);
     await expect(resumed.page.getByTestId('home-messages')).toContainText(prompt);
     await expect(resumed.page.getByTestId('home-messages').getByText(receipt(commit), { exact: true })).toHaveCount(1);
+    const history = resumed.page.getByTestId('home-messages');
+    await expect(history.getByTestId('entity-card').filter({ hasText: task.key })).toContainText('已完成 2 / 2 步');
+    await expect(history.getByTestId('confirmation-card')).toHaveCount(2);
+    await expect(history.getByTestId('confirmation-card').first()).toBeHidden();
+    await history.getByText('查看执行过程', { exact: true }).click();
+    for (const title of ['新建 PPT', '开始任务']) {
+      const previous = history.getByTestId('confirmation-card').filter({ hasText: title });
+      await expect(previous).toBeVisible();
+      await expect(previous).toContainText('已执行');
+      await expect(previous.getByRole('button', { name: '确认', exact: true })).toHaveCount(0);
+    }
     const restored = await resumed.items(a);
     expect(record(restored)).toEqual(expect.arrayContaining(record(complete)));
     for (const item of [task, knowledge, presentation]) {
