@@ -66,17 +66,21 @@ function Materials({
     for (const file of e.data.attachments ?? []) attachments.set(file.id, file);
   }
   const library = useQuery({ ...skillsQuery, enabled: skills.size > 0 || draftSkills.length > 0 });
-  // 历史资料可手动追加。默认值只取发起这轮回复的用户消息，避免后续同名 Skill 覆盖当时的版本。
+  // 指定回复按当轮快照，输入中有草稿就只取草稿。整段讨论交接沿用已加载的资料和计划。
   const draft = seq === undefined && !!(sourceText || draftFiles.items.length || draftSkills.length);
-  const turn = seq === undefined ? last : users.findLast((e) => e.seq <= seq);
+  const turn = seq === undefined ? undefined : users.findLast((e) => e.seq <= seq);
   const files = draft
     ? draftFiles.items.flatMap((file) => (file.state === 'ready' ? [file.attachment] : []))
-    : (turn?.data.attachments ?? []);
+    : seq === undefined
+      ? [...attachments.values()]
+      : (turn?.data.attachments ?? []);
   const defaults = draft
     ? (library.data ?? [])
         .filter((skill) => draftSkills.includes(skill.id))
         .map(({ id, name, version }) => ({ id, name, version }))
-    : (turn?.data.skills ?? []);
+    : seq === undefined
+      ? [...skills.values()]
+      : (turn?.data.skills ?? []);
   for (const file of files) attachments.set(file.id, file);
   for (const item of defaults) skills.set(item.id, item);
   const [selection, setChosen] = useState<SkillRef[]>();

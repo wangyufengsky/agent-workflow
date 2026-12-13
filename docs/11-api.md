@@ -882,7 +882,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | POST B/access | 绑定指定消息会话和文档的 read、control，或按 grantId 执行 take、return、revoke。204 | 写 |
 | GET /assistant/task-transfers | 任务与来源定位、标题、状态、来源是否可用 | 读 |
 | GET /assistant/task-transfers/target | 项目、流程、可选对话 id 和可选 ref。首次新建可在创建对话前预览项目基准。返回 ref、commit、revision、roles、bound、changes。未指定 ref 时，开发对话读取当前工作区 HEAD，分离时 ref 为完整提交。通用对话与已释放目录使用项目默认分支 | 读 |
-| POST /assistant/task-transfers | source 包含 id、可选 seq、requestId、revision、可选 ref、skills、workspaceFiles，task 使用任务创建输入。从回复发起时，默认带上该回复正文与对应用户消息的附件和 Skill 版本，其他轮资料可手动追加。版本过期仍需改选当前版本或移除。从输入草稿发起时仅默认使用草稿资料。201 返回任务详情，同源同请求键复用已有任务。沿用默认基准时仍省略 ref，手选时传所选引用。重新解析的 ref、commit 或角色等与预览版本不符时返回 409 ASSISTANT_TRANSFER_CHANGED，基准详情含当前 ref、commit | 写 |
+| POST /assistant/task-transfers | source 包含 id、可选 seq、requestId、revision、可选 ref、skills、workspaceFiles，task 使用任务创建输入。从回复发起时，默认带上该回复正文与对应用户消息的附件和 Skill 版本，其他轮资料可手动追加。版本过期仍需改选当前版本或移除。从输入草稿发起时仅默认使用草稿资料。未指定回复且无输入草稿时，按整段讨论交接，沿用已加载的附件与 Skill，提交前可删改。201 返回任务详情，同源同请求键复用已有任务。沿用默认基准时仍省略 ref，手选时传所选引用。重新解析的 ref、commit 或角色等与预览版本不符时返回 409 ASSISTANT_TRANSFER_CHANGED，基准详情含当前 ref、commit | 写 |
 | GET /assistant/collaborations | `assistant.listCollaborations` 传对话 id 或 query。按会话列出工作，或跨对话查标题和任务编号。可同时传两者。返回 `{ items: CollaborationDTO[] }` | 读 |
 | GET /assistant/collaborations/source | `assistant.collaborationSource` 传 kind、id，返回 `{ source: { conversationId, seq, available } 或 null }`。无来源为 null，来源已删时 available 为 false。支持 task、knowledge_conversation、deck | 读 |
 | POST /assistant/collaborations/knowledge | `assistant.askFromConversation` 传 `{ source: { id, seq? }, question }`。question 复用知识提问输入，201 返回原问答详情 | 写 |
