@@ -86,6 +86,7 @@ export const assistantConfirmationsTable = sqliteTable(
     status: text('status').$type<AssistantConfirmationStatus>().notNull(),
     /** JSON `AssistantConfirmationResult`, once confirmed. */
     result: text('result'),
+    producedId: text('produced_id'),
     createdAt: integer('created_at').notNull(),
     resolvedAt: integer('resolved_at'),
   },

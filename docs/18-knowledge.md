@@ -111,7 +111,7 @@
 | conversation_id | TEXT → knowledge_conversations，CASCADE | |
 | seq | INTEGER | 对话内序号，从 1 起 |
 | question | TEXT | `KNOWLEDGE_QUESTION_MAX_CHARS` |
-| attempt_id | TEXT → attempts | 这一轮的 `research` 尝试；后端预先生成尝试 id，尝试行与本行在同一个同步段内写入（§5.3） |
+| attempt_id | TEXT → attempts | 这一轮的 `research` 尝试；后端预先生成尝试 id，尝试行与本行在同一事务内写入（§5.3） |
 | answer | TEXT NULL | `submit_answer` 通过后写入（Markdown，含 `[n]`） |
 | citations | TEXT(JSON) NULL | `Citation[]`（§6），与 answer 同时写入 |
 | created_at / answered_at | INTEGER | |
@@ -121,6 +121,8 @@
 - **这一轮的状态不单独存**，由尝试状态推导（`knowledgeTurnStatusOf(attemptStatus)`，`shared/enums/knowledge.ts`）：`starting` / `running` → `researching`；`succeeded` → `answered`；`aborted` → `stopped`；`failed` / `interrupted` → `failed`（原因为尝试的 `error`）。尝试状态只经尝试状态机改变，这里只是投影，不另设状态机。
 - 会话流就是尝试的会话流：`<数据目录>/runs/knowledge/<attemptId>.jsonl`（10 §3；`task_id` 为空的尝试中 `research` 类放 `runs/knowledge/`，调试尝试仍在 `runs/debug/`）。
 - 研究尝试的 `task_id`、`node_id`、`role_id` 为空，`directory` 为项目仓库路径；`model` 记录这一轮实际选用的模型。
+
+旧库可能只保存了问答标题与资料范围。列表保留这条记录和原有排序，显示 0 轮及未启动原因（`latest.status = failed`，`latest.error.code = KNOWLEDGE_NOT_STARTED`），没有模型、答案或引用。详情的 `turns` 为空。用户可以在原问答中输入完整问题，发送后才有第 1 轮。启动应用、翻页和查看详情都不会重发问题。
 
 **删除**：删除对话 = 删除其轮次，再删除这些轮次的尝试（尝试模块同时删除会话流文件；权限请求条目随尝试级联删除）。研究中的对话不能删除（`KNOWLEDGE_CONVERSATION_BUSY`）。删除项目时（`tasks.deleteProject`）同样先检查项目没有研究中的对话，再在同一事务里删除项目的全部对话与其尝试。
 
@@ -180,7 +182,7 @@ type KnowledgeConversationSummaryDTO = {
 用户要求助手能直接提问（D68）。`knowledge.ask` 与 `knowledge.followUp` 为 read：只读项目，不需要确认卡片；契约声明 `produces: knowledge_conversation`（D66）。研究可能要几分钟，助手的工具调用不阻塞，沿用确认流程「结果作为下一条消息」的模式（15 §4）：
 
 1. 助手调用 `knowledge_ask`（或 `knowledge_followUp`）。助手发起的新知识对话由后端继承当前助手对话已保存的权限档位，模型工具参数不接受 `permissionMode`。助手追问现有知识对话时继续使用该知识对话的档位。操作照常执行；工具不返回对话 DTO，而是立即返回 `{ status: 'researching', knowledge_conversation_id, instruction }`，`instruction` 让模型告诉用户正在查资料并结束本轮。助手模块记下「这一轮由哪个助手对话等待」（内存中；应用重启会中断研究本身，结果仍可在知识问答页看到）。
-   从助手表单或工具新建问答时，知识对话和原讨论位置在同一事务写入。提交后追加导航卡片（`entity_ref`），用户在研究进行中即可点进去看进度。研究启动期间删除原讨论，新建请求仍返回已创建的知识对话 ID，回答可在问答页查看，不再向已删除的讨论回送。
+   从助手表单或工具新建问答时，事务外预读原讨论的消息序号。写入时复查原讨论，知识对话、首轮、研究尝试和来源位置在同一事务保存。最后向原讨论的 JSONL 追加一条导航卡片（`entity_ref`）。追加失败时回滚数据库写入，撤回排队，返回 `ASSISTANT_SOURCE_WRITE_FAILED`。事务提交后才推送卡片、启动研究。研究启动期间删除原讨论，新建请求仍返回已创建的知识对话 ID，回答可在问答页查看，不再向已删除的讨论回送。
 2. 这一轮结束时（知识模块 `onTurnEnded`），后端把消息发回原助手会话（会话忙时等本轮结束，`deliver`）：
    - 回答（`assistant-knowledge-answered.md`）：问题、带 `[n]` 的回答、引用列表（`[n] 路径 第 a–b 行 — link: /knowledge/<id>?turn=<turnId>&cite=<n>`），以及对话页面链接 `/knowledge/<id>`（即 `open_page` 的 `knowledge_conversation` 页面）；要求模型把提到的引用写成 `[[n]](link)` 形式的 Markdown 链接，并在结尾附上对话页面链接。
    - 失败、停止（`assistant-knowledge-failed.md`）：状态、错误码与原因、对话页面链接。
@@ -231,7 +233,7 @@ type KnowledgeConversationSummaryDTO = {
 
 ### 5.3 一轮的生命周期
 
-1. `ask` / `followUp`：校验 → 生成尝试 id → `attempts.start({ id, kind: research, agent: researcher, … })`（第一轮）或 `attempts.continueSession(previousAttemptId, { id, … })`（续问：沿用上一轮的 opencode 会话并重设研究员的只读及网络规则，模型保留此前上下文；上一轮没有会话时新开）。两者在第一个 `await` 之前写入尝试行，调用后同步写入轮次行，所以会话里最早的 MCP 调用也能找到这一轮。
+1. `ask` / `followUp`：校验 → 生成尝试 id → `attempts.start({ id, kind: research, agent: researcher, … })`（第一轮）或 `attempts.continueSession(previousAttemptId, { id, … })`（续问：沿用上一轮的 opencode 会话并重设研究员的只读及网络规则，模型保留此前上下文；上一轮没有会话时新开）。两者先在同一事务内写入尝试行和轮次行，提交后才会请求模型，保证会话里最早的 MCP 调用也能找到这一轮。
 2. 模型用原生 read / grep / glob / 只读 bash、`db_*` 工具（数据库在范围内时）、网络工具（打开时）研究，最后调用 `submit_answer`。
 3. `submit_answer` 校验引用（§6.2）：不通过 → `KNOWLEDGE_CITATION_INVALID` + 每处问题的 hint，模型修正后重提；通过 → 在一个事务里写入 answer / citations 并 `attempts.markSubmitted`，发 `knowledge.updated`。
 4. 尝试结束（任何终态）时知识模块经 `attempts.onSignal('ended')` 更新对话的 `updated_at` 并发 `knowledge.updated`。
@@ -323,7 +325,7 @@ type CitationSourceDTO =
 
 - 枚举（`shared/enums/knowledge.ts`）：`KnowledgeTurnStatus`（`researching` `answered` `stopped` `failed`，`STATUS_TONE`：accent / ok / idle / fail）、`CitationType`（`file` `design` `database` `web`）、`DesignCitationState`、`KnowledgeSourceKind`（`code` `docs` `design` `database` `web`）、`CitationProblemCode`；`AttemptKind` 加 `research`；`SessionAgent`；`McpToolName.SubmitAnswer`；`ServerEventType.KnowledgeUpdated`。
 - 常量：`OPENCODE_AGENT_NAME.researcher = 'aw-researcher'`、`KNOWLEDGE_DOC_DIRS`、`KNOWLEDGE_DOC_EXTENSIONS`；限制值 `KNOWLEDGE_QUESTION_MAX_CHARS`（4000）、`KNOWLEDGE_TITLE_MAX_CHARS`（80）、`KNOWLEDGE_ANSWER_MAX_CHARS`（20000）、`KNOWLEDGE_MAX_CITATIONS`（20）、`KNOWLEDGE_CITATION_MAX_LINES`（200）、`KNOWLEDGE_EXCERPT_MAX_CHARS`（4000）、`KNOWLEDGE_SOURCE_CONTEXT_LINES`（40）、`KNOWLEDGE_QUERY_ROWS`（50）、`KNOWLEDGE_ANSWER_EXCERPT_CHARS`（160）；列表分页沿用 `LIST_PAGE_DEFAULT` / `LIST_PAGE_MAX`。详见 08。
-- 错误码：`KNOWLEDGE_CONVERSATION_NOT_FOUND`（404）、`KNOWLEDGE_CONVERSATION_BUSY`（409，研究中又发起续问 / 删除对话 / 删除项目）、`KNOWLEDGE_CITATION_INVALID`（MCP，`details.problems[]`）、`KNOWLEDGE_CITATION_NOT_FOUND`（404）、`KNOWLEDGE_SOURCE_UNAVAILABLE`（404）。
+- 错误码：`KNOWLEDGE_CONVERSATION_NOT_FOUND`（404）、`KNOWLEDGE_NOT_STARTED`（409，停止没有轮次的旧问答）、`KNOWLEDGE_CONVERSATION_BUSY`（409，研究中又发起续问 / 删除对话 / 删除项目）、`KNOWLEDGE_CITATION_INVALID`（MCP，`details.problems[]`）、`KNOWLEDGE_CITATION_NOT_FOUND`（404）、`KNOWLEDGE_SOURCE_UNAVAILABLE`（404）。
 - 没有新设置项。
 
 ## 8. 实现结构
@@ -358,6 +360,7 @@ apps/web/src/features/knowledge/       页面、研究过程卡、回答与引�
 | 集成 | `knowledge.int.test.ts`（FakeOpencode）：提问 → 会话的目录 / agent / 规则正确 → `submit_answer` 通过后轮次 `answered`、引用与 excerpt 正确；引用校验每个子码（不存在的文件、越界行号、`..` 与符号链接越界、`.git`、范围外来源、未知标注、未用引用、未知连接）且返回 hint，修正后重提成功；只读：研究会话的规则无 edit、bash 写命令 ask、`task` deny、网络默认 deny；续问沿用同一 opencode 会话且上一轮研究中时 `KNOWLEDGE_CONVERSATION_BUSY`；停止 → `stopped`；未提交 → 提醒 → `failed`；读取原文（窗口、`changed`、文件删除后 404、编号越界 404）；删除对话清理尝试与会话流；删除项目时研究中拒绝、结束后级联；`research` 尝试不能调用 `submit_result` / `ask_user`；数据库引用（Docker MySQL）：原文重新执行只读查询 |
 | 权限回归 | 默认和旧对话为 `ask`，详情与列表返回权限档；续问或换模型保留档位。自动审批只处理已核实的仓库内只读查询。助手新建问答从真实会话继承，追问保留知识对话自己的档位，持续校验只读工具和资料范围 |
 | `@opencode` | 注入后 `aw-researcher` 在 opencode 配置中可见 |
+| 集成（来源故障） | `assistant.collaboration-sources.recovery.int.test.ts` 让已有讨论无法追加消息，验证创建失败后没有问答、轮次或执行。旧库含正常与未启动的问答，验证分页、详情、重启及在原记录中首次提问。 |
 | 集成（助手） | `assistant.knowledge.int.test.ts`：`knowledge_ask` 不需确认、立即返回 `researching`；研究完成后助手会话收到带引用与链接的回答消息、对话中有导航卡片；研究失败时收到错误码与原因 |
 | 集成（流式与模型） | `knowledge.int.test.ts`：草稿在提交前写进会话流、提交后回答为提交的正文；校验失败时仍在研究、没有回答、草稿保留；停止后草稿保留；四轮分别用请求的模型、换模型、`ai.defaultModel`、opencode 默认，记录在轮次上并随首条消息发送 |
 | E2E | J14：草稿与「待核对」编号 → 提交通过后可点击；换模型续问后对话与对话记录显示模型。J13：对助手提问 → 「正在查资料」→ 导航卡片与带引用的回答 → 点引用看到原文 → 卡片「打开」在工作台继续，再进入完整问答。J12（FakeOpencode）：首屏 → 提问 → 研究过程（检索、读取）→ 带引用的回答 → 点击引用看原文（高亮、下一处）→ 续问 → 对话记录中出现并可回到对话；J9 走查加入知识问答三个状态 |

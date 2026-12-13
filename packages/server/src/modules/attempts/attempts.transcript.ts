@@ -43,14 +43,22 @@ export function createTranscriptStore<S extends { id: string }>({
     return text === '' ? [] : text.slice(0, -1).split('\n');
   }
 
+  function currentSeq(subject: S) {
+    const cached = lastSeq.get(subject.id);
+    if (cached !== undefined) return cached;
+    const seq = lines(fileOf(subject)).length;
+    lastSeq.set(subject.id, seq);
+    return seq;
+  }
+
   return {
     nextSeq(subject: S) {
-      return (lastSeq.get(subject.id) ?? lines(fileOf(subject)).length) + 1;
+      return currentSeq(subject) + 1;
     },
     append(subject: S, entries: readonly NewTranscriptEntry[]): void {
       if (entries.length === 0) return;
       const file = fileOf(subject);
-      let seq = lastSeq.get(subject.id) ?? lines(file).length;
+      let seq = currentSeq(subject);
       const ts = clock.now();
       const numbered = entries.map((e) => transcriptEntrySchema.parse({ ...e, seq: ++seq, ts }));
       mkdirSync(dirname(file), { recursive: true });

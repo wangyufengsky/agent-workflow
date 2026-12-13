@@ -483,16 +483,26 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     return toDto(mustFind(id));
   }
 
+  // 业务对象、轮次和执行须同时可见。只在提交后派发，回滚时撤回尚未获准的排队请求。
+  function insertAttempt(id: string, queued: boolean, insert: () => void): void {
+    try {
+      unit.transact(insert);
+    } catch (err) {
+      if (queued) slots.cancel(id);
+      throw err;
+    }
+  }
+
   /**
    * Creates the session and sends the first message (12 §4.1); the attempt is then `running`. The attempt row is
    * written before the first await, so a caller that does not wait still sees it as active. An attempt of no task
    * that finds every model slot taken returns `queued` at once and starts once it gets one (D186).
    */
-  async function start(input: StartAttemptInput): Promise<AttemptDTO> {
+  async function start(input: StartAttemptInput, onInsert?: () => void): Promise<AttemptDTO> {
     requireReady();
     const id = input.id ?? randomUUID();
     const queued = waitsForSlot(id, input.taskId, () => launch(id, input));
-    unit.transact(() => {
+    insertAttempt(id, queued, () => {
       repo.insert({
         id,
         taskId: input.taskId,
@@ -521,6 +531,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
           createdAt: clock.now(),
         });
       }
+      onInsert?.();
     });
     state.publish(mustFind(id));
     if (input.kind === AttemptKind.Delegation) slots.changed();
@@ -532,7 +543,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
    * 23 §4.1): the model keeps what it read and receives `prompt` as the next message, with the previous attempt's
    * model and kind unless `model` / `kind` give others. Synchronous up to sending, like `start`, and queued like it.
    */
-  async function continueSession(previousId: string, input: ContinueInput): Promise<AttemptDTO> {
+  async function continueSession(previousId: string, input: ContinueInput, onInsert?: () => void): Promise<AttemptDTO> {
     requireReady();
     const previous = mustFind(previousId);
     if (previous.opencodeSessionId === null) {
@@ -544,22 +555,25 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     const id = input.id ?? randomUUID();
     const sessionId = previous.opencodeSessionId;
     const queued = waitsForSlot(id, previous.taskId, () => relaunch(id, previous, sessionId, model, input));
-    repo.insert({
-      id,
-      taskId: previous.taskId,
-      nodeId: previous.nodeId,
-      roleId: previous.roleId,
-      projectId: previous.projectId,
-      kind,
-      seq: repo.nextSeq({ ...previous, kind }),
-      status: queued ? AttemptStatus.Queued : AttemptStatus.Starting,
-      model,
-      efforts: deps.effortsForRole(previous.roleId),
-      directory: previous.directory,
-      opencodeSessionId: previous.opencodeSessionId,
-      permissionBaseline: previous.permissionBaseline,
-      nudges: 0,
-      startedAt: clock.now(),
+    insertAttempt(id, queued, () => {
+      repo.insert({
+        id,
+        taskId: previous.taskId,
+        nodeId: previous.nodeId,
+        roleId: previous.roleId,
+        projectId: previous.projectId,
+        kind,
+        seq: repo.nextSeq({ ...previous, kind }),
+        status: queued ? AttemptStatus.Queued : AttemptStatus.Starting,
+        model,
+        efforts: deps.effortsForRole(previous.roleId),
+        directory: previous.directory,
+        opencodeSessionId: previous.opencodeSessionId,
+        permissionBaseline: previous.permissionBaseline,
+        nudges: 0,
+        startedAt: clock.now(),
+      });
+      onInsert?.();
     });
     state.publish(mustFind(id));
     return queued ? toDto(mustFind(id)) : relaunch(id, previous, sessionId, model, input);
@@ -777,6 +791,8 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       input: {
         previousId: string | undefined;
         followUp: () => ContinueInput;
+        /** 在执行行写入后同步写入对应的业务记录，失败一起回滚。 */
+        onInsert?: () => void;
       } & (
         | {
             purpose: Exclude<ObjectAttemptPurpose, typeof SessionPurpose.PlanningRevision>;
@@ -787,8 +803,8 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     ): Promise<AttemptDTO> {
       const previousSession = input.previousId === undefined ? null : mustFind(input.previousId).opencodeSessionId;
       if (input.previousId !== undefined && sessions.shouldContinueAttempt(input.purpose, previousSession))
-        return continueSession(input.previousId, input.followUp());
-      if ('first' in input) return start(input.first());
+        return continueSession(input.previousId, input.followUp(), input.onInsert);
+      if ('first' in input) return start(input.first(), input.onInsert);
       throw new AppError(ErrorCode.AttemptNotFound, 'The planning attempt has no retained session');
     },
 

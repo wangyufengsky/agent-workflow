@@ -532,6 +532,7 @@ class AppError extends Error {
 | **助手（v1.1）** | | |
 | `ASSISTANT_MEMORY_NOT_FOUND` | 404 | 记忆不存在或已删除。 |
 | `ASSISTANT_CONVERSATION_NOT_FOUND` | 404 | |
+| `ASSISTANT_SOURCE_WRITE_FAILED` | 500 | 来源对话记录无法写入，本次问答或文稿未创建。检查空间与写入权限后再提交 |
 | `ASSISTANT_CONFIRMATION_NOT_FOUND` | 404 | |
 | `ASSISTANT_BUSY` | 409 | 助手正在回复时又发来消息（先等它结束或停止它） |
 | `MODEL_SLOTS_FULL` | 409 | 模型额度用满或有请求在排队时，可有可无的模型调用（桌宠碎碎念）这次跳过，不排队（D186） |
@@ -552,6 +553,7 @@ class AppError extends Error {
 | `SCHEDULE_BUSY` | 409 | 「立即运行一次」时上一次开出的任务还没结束（22 §7） |
 | **知识问答（v1.1）** | | |
 | `KNOWLEDGE_CONVERSATION_NOT_FOUND` | 404 | |
+| `KNOWLEDGE_NOT_STARTED` | 409 | 旧问答无首轮可停止。保留原资料范围，可由用户发起问题 |
 | `KNOWLEDGE_CONVERSATION_BUSY` | 409 | 对话还有一轮在研究时又续问、删除对话，或删除其项目 |
 | `KNOWLEDGE_CITATION_INVALID` | — | MCP `submit_answer`：引用校验失败；`details.problems[]`，每项 `{ code, citation?, message, hint, details? }`，子码见 5.5 |
 | `KNOWLEDGE_CITATION_NOT_FOUND` | 404 | 轮次不存在，或编号超出这一轮的引用数 |
@@ -559,6 +561,7 @@ class AppError extends Error {
 | **PPT（v1.2）** | | |
 | `DECK_NOT_FOUND` | 404 | |
 | `DECK_SLIDE_NOT_FOUND` | 404 | 页面不存在或不属于这份 PPT |
+| `DECK_NOT_STARTED` | 409 | 旧文稿无执行记录可停止。保留素材，可由用户重试大纲 |
 | `DECK_BUSY` | 409 | 有 AI 工作进行中时又修改页面、发起 AI 工作或删除 PPT（先等它完成或停止） |
 | `DECK_NOT_READY` | 409 | 助手 `export_deck` 的 PPT 还没有全部做好（状态不是 `ready`） |
 | **Inbox** | | |

@@ -13,7 +13,7 @@ import {
   stopDelegationOp,
   TranscriptEntryKind,
 } from '@aw/shared';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { implement } from '../../core/operations/operations.ts';
 import { readHead } from '../git/index.ts';
@@ -35,18 +35,19 @@ export function createCollaboration(
   assistant: AssistantService,
 ) {
   const { db, unit, clock, events } = deps;
-  const starting = new Map<string, { parentId: string; request: Promise<DelegationDTO> }>();
+  const starting = new Map<string, { parentId: string; request: Promise<DelegationDTO>; cancel: AbortController }>();
   // 只监听已启动委派的子会话。改名、保存角色等更新不必逐个查询历史委派。
   const onIdle = new Map<string, (status: Status | undefined) => void>();
   const find = (id: string) => db.select().from(jobs).where(eq(jobs.id, id)).get();
-  // 已完成的中间节点仍是路径的一部分。只取需要停止的记录，避免载入历次委派的正文。
-  function activeDescendants(id: string) {
+  // 递归路径穿过已结束的中间节点。只读出活动委派、创建下级的父节点和仍在等待发送返回的委派。
+  function stopTargets(id: string) {
+    const parents = [...starting.values()].map((start) => start.parentId);
     return db
       .select()
       .from(jobs)
       .where(
         and(
-          isNull(jobs.finishedAt),
+          or(isNull(jobs.finishedAt), inArray(jobs.childId, parents), inArray(jobs.id, [...starting.keys()])),
           sql`${jobs.parentId} IN (
             WITH RECURSIVE subtree(id) AS (
               SELECT ${id}
@@ -133,8 +134,8 @@ export function createCollaboration(
     if (event.type !== ServerEventType.AssistantUpdated || event.data.busy) return;
     onIdle.get(event.data.id)?.(event.data.usage.latest?.status);
   });
-  async function create(input: Delegation) {
-    const { id, requestId, agentId, goal, expected, material, attachmentIds } = input;
+  async function create(input: Delegation, signal: AbortSignal) {
+    const { id, requestId, agentId, goal, expected, attachmentIds } = input;
     const parent = assistant.get(id);
     const mode = assistant.permissionMode(id);
     const workspace = assistant.workspaceOf(id);
@@ -155,6 +156,7 @@ export function createCollaboration(
       modelPreference: agent.modelPreference ?? parent.modelPreference,
       permissionMode: mode,
     });
+    const childWorkspace = assistant.workspaceOf(child.id);
     const row = {
       id: requestId,
       parentId: id,
@@ -162,7 +164,7 @@ export function createCollaboration(
       childId: child.id,
       goal,
       expected,
-      directory: assistant.workspaceOf(child.id).directory,
+      directory: childWorkspace.directory,
       role: agent.role,
       agent: agent.name,
       mode,
@@ -170,28 +172,35 @@ export function createCollaboration(
     };
     const [job] = unit.transact(() => db.insert(jobs).values(row).returning().all());
     if (!job) throw new Error('Missing inserted delegation');
-    onIdle.set(child.id, (status) => {
+    // Git 准备期间可能收到停止。先保留请求标识和真实终态，重复请求也不会再次占槽或回送。
+    if (signal.aborted) {
+      finish(job, Status.Aborted);
+      if (input.isolated) await assistant.development.release(childWorkspace.id);
+    } else await dispatch(job, input);
+    const saved = find(requestId);
+    if (!saved) throw new AppError(ErrorCode.AssistantDelegationMissing, 'Delegation was removed');
+    return dto(saved);
+  }
+  async function dispatch(job: Job, { goal, expected, material, attachmentIds }: Delegation) {
+    onIdle.set(job.childId, (status) => {
       // 直接发送失败时由 send 的调用方保存错误详情，排队失败则已写进对话。
       if (status === Status.Failed && starting.has(job.id)) return;
       if (status !== Status.Running) finish(job, status ?? Status.Aborted);
     });
     try {
-      const text = [goal, '预期输出：' + expected, material && '可见资料：\n' + material].filter(Boolean).join('\n\n');
+      const text = [goal, `预期输出：${expected}`, material && `可见资料：\n${material}`].filter(Boolean).join('\n\n');
       await assistant.send({
-        id: child.id,
+        id: job.childId,
         text,
         context: { page: AssistantPage.Home, params: {} },
         attachmentIds,
       });
     } catch (error) {
       // 停止可能先于原生会话建好。此时发送退出，终态由停止完成后的空闲事件确定。
-      if (!assistant.get(child.id).busy)
+      if (!assistant.get(job.childId).busy)
         finish(job, Status.Failed, error instanceof Error ? error.message : String(error));
     }
-    assistant.publish(id);
-    const saved = find(requestId);
-    if (!saved) throw new AppError(ErrorCode.AssistantDelegationMissing, 'Delegation was removed');
-    return dto(saved);
+    assistant.publish(job.parentId);
   }
   async function delegate(input: Delegation) {
     const previous = find(input.requestId);
@@ -204,8 +213,9 @@ export function createCollaboration(
       if (running.parentId !== input.id) throw denied();
       return running.request;
     }
-    const request = create(input);
-    starting.set(input.requestId, { parentId: input.id, request });
+    const cancel = new AbortController();
+    const request = create(input, cancel.signal);
+    starting.set(input.requestId, { parentId: input.id, request, cancel });
     try {
       const row = await request;
       if (row.finishedAt === null) {
@@ -233,7 +243,18 @@ export function createCollaboration(
       if (job.finishedAt === null) await cancel(job);
       return;
     }
-    await Promise.all(activeDescendants(id).map(cancel));
+    const scope = stopTargets(id);
+    const parents = new Set([id, ...scope.map((job) => job.childId)]);
+    const active = scope.filter((job) => job.finishedAt === null);
+    const registered = new Set(scope.map((job) => job.id));
+    const pending = [];
+    // 在第一次等待前标记整批。已登记的请求交给原中止链，不等待其发送返回。
+    for (const [requestId, start] of starting) {
+      if (!parents.has(start.parentId) || registered.has(requestId)) continue;
+      start.cancel.abort();
+      pending.push(start.request);
+    }
+    await Promise.all([...active.map(cancel), ...pending]);
   }
   return {
     delegated: implement(delegated, delegate),

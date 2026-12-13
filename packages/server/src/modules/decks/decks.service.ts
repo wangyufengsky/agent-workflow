@@ -50,7 +50,9 @@ import {
   describePagesToRevise,
   describeSlideCount,
 } from './decks.prompts.ts';
-import { createDecksRepo, type Deck, type Run, type Slide } from './decks.repo.ts';
+import { createDecksRepo, type Deck, type Material, type Run, type Slide } from './decks.repo.ts';
+
+type LinkSource = (deck: Pick<DeckDTO, 'id' | 'title'>) => void;
 
 export type DecksServiceDeps = Pick<MaterialSources, 'design' | 'gitReview'> & {
   db: Db;
@@ -208,7 +210,7 @@ export function createDecksService(deps: DecksServiceDeps) {
   }
 
   /** The first message of the writer's session: the project, the brief and the material snapshots (23 §7.2). */
-  function context(deck: Deck): string {
+  function context(deck: Deck, materials = repo.listMaterials(deck.id)): string {
     const project = deck.projectId === null ? undefined : projects.getRecord(deck.projectId);
     return renderTemplate(prompts[PromptName.DeckContext], {
       project:
@@ -216,15 +218,11 @@ export function createDecksService(deps: DecksServiceDeps) {
           ? 'No project: work only from the brief and the material.'
           : `Project: ${project.name}. Your current directory is its repository; read its code when the deck needs it.`,
       brief: deck.brief,
-      materials: describeMaterials(repo.listMaterials(deck.id)),
+      materials: describeMaterials(materials),
     });
   }
 
-  /**
-   * Starts one AI work: on the PPT's session when it has one (the writer remembers the material and what it read),
-   * otherwise a new session whose first message carries the context. The attempt row is written before the session
-   * can call back; the run row, and `also` (pages the work needs), right after it in the same synchronous segment.
-   */
+  // 新建时用已准备的材料快照生成提示。执行、文稿、轮次和本轮需要的页面一并提交后才派发模型。
   async function startRun(
     deck: Deck,
     work: {
@@ -233,6 +231,7 @@ export function createDecksService(deps: DecksServiceDeps) {
       instruction: string | null;
       step: string;
       model: string | null | undefined;
+      creation?: { materials: Material[]; linkSource: LinkSource | undefined };
       also?: () => void;
     },
   ): Promise<void> {
@@ -240,7 +239,7 @@ export function createDecksService(deps: DecksServiceDeps) {
     const runs = repo.listRuns(deck.id);
     const previous = runs.at(-1);
     const attemptId = randomUUID();
-    const started = attempts.dispatchObjectAttempt({
+    await attempts.dispatchObjectAttempt({
       purpose: SessionPurpose.Deck,
       previousId: previous?.attemptId,
       followUp: () => ({
@@ -262,26 +261,30 @@ export function createDecksService(deps: DecksServiceDeps) {
         directory: deck.projectId === null ? blankDir : projects.getRecord(deck.projectId).repoPath,
         title: `${SESSION_TITLE_PREFIX} · ${deck.title}`,
         model,
-        prompt: `${context(deck)}\n\n${work.step}`,
+        prompt: `${context(deck, work.creation?.materials)}\n\n${work.step}`,
       }),
+      onInsert: () => {
+        const now = clock.now();
+        if (work.creation) {
+          repo.insertDeck(deck);
+          repo.insertMaterials(work.creation.materials);
+        }
+        work.also?.();
+        repo.insertRun({
+          id: randomUUID(),
+          deckId: deck.id,
+          seq: runs.length + 1,
+          attemptId,
+          targets: [...work.targets],
+          done: [],
+          instruction: work.instruction,
+          createdAt: now,
+        });
+        repo.updateDeck(deck.id, { updatedAt: now });
+        publish(deck.id);
+        work.creation?.linkSource?.(deck);
+      },
     });
-    const now = clock.now();
-    unit.transact(() => {
-      work.also?.();
-      repo.insertRun({
-        id: randomUUID(),
-        deckId: deck.id,
-        seq: runs.length + 1,
-        attemptId,
-        targets: [...work.targets],
-        done: [],
-        instruction: work.instruction,
-        createdAt: now,
-      });
-      repo.updateDeck(deck.id, { updatedAt: now });
-      publish(deck.id);
-    });
-    await started;
   }
 
   /** Writes the outline from the brief (`decks.create`, a retry after a failed outline). */
@@ -364,10 +367,7 @@ export function createDecksService(deps: DecksServiceDeps) {
     },
 
     /** A new PPT from its brief and material; the writer starts on the outline (`decks.create`). */
-    async create(
-      request: CreateDeckRequest,
-      linkSource?: (deck: Pick<DeckDTO, 'id' | 'title'>) => void,
-    ): Promise<DeckDTO> {
+    async create(request: CreateDeckRequest, linkSource?: LinkSource): Promise<DeckDTO> {
       const snapshots = await snapshotMaterials(request.materials, {
         task: tasks.detail,
         artifact: tasks.artifacts.textAt,
@@ -401,23 +401,18 @@ export function createDecksService(deps: DecksServiceDeps) {
         createdAt: now,
         updatedAt: now,
       };
-      unit.transact(() => {
-        linkSource?.(deck);
-        repo.insertDeck(deck);
-        repo.insertMaterials(
-          snapshots.map((s, i) => ({
-            id: randomUUID(),
-            deckId: deck.id,
-            seq: i + 1,
-            kind: s.kind,
-            refId: s.refId,
-            artifactVersionId: s.artifactVersionId ?? null,
-            title: s.title,
-            content: s.content,
-          })),
-        );
-      });
+      const materials = snapshots.map((s, i) => ({
+        id: randomUUID(),
+        deckId: deck.id,
+        seq: i + 1,
+        kind: s.kind,
+        refId: s.refId,
+        artifactVersionId: s.artifactVersionId ?? null,
+        title: s.title,
+        content: s.content,
+      }));
       await startRun(deck, {
+        creation: { materials, linkSource },
         kind: AttemptKind.DeckOutline,
         targets: [],
         instruction: null,
@@ -617,8 +612,7 @@ export function createDecksService(deps: DecksServiceDeps) {
     /** Stops the work in progress; the attempt's state machine rejects one that already ended. */
     async stop(id: string): Promise<DeckDTO> {
       const latest = repo.listRuns(mustFind(id).id).at(-1);
-      // A PPT is created with its first run.
-      if (latest === undefined) throw new Error(`PPT ${id} has no run`);
+      if (latest === undefined) throw new AppError(ErrorCode.DeckNotStarted, `PPT ${id} has no run`);
       await attempts.abort(latest.attemptId);
       return detail(id);
     },

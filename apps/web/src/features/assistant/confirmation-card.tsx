@@ -10,10 +10,13 @@ import {
   OperationRisk,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
+import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_BROWSER_COPY, CONFIRMATION_COPY as C, MEMORY_COPY } from '../../copy/assistant.ts';
+import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { operationTitle } from '../../copy/operations.ts';
 import { GitInitSummary } from '../projects/git-init-summary.tsx';
@@ -21,6 +24,8 @@ import { gitInitPreviewQuery, projectsQuery } from '../projects/projects.queries
 import { taskDiffQuery } from '../tasks/tasks.queries.ts';
 import { useCancelCall, useConfirmCall } from './assistant.queries.ts';
 import styles from './cards.module.css';
+import { collaborationsQuery } from './collaboration.queries.ts';
+import { openCollaboration } from './collaboration-status.ts';
 import { DelegationProposal } from './delegation-proposal.tsx';
 import { InputSummary } from './input-summary.tsx';
 import { RequirementsImpact } from './requirements-impact.tsx';
@@ -34,10 +39,47 @@ function DeliveryImpact({ taskId }: { taskId: string }) {
   return <p className={styles.note}>{C.diffStat(diff.files.length, sum('additions'), sum('deletions'))}</p>;
 }
 
+/** 同一轮可以创建多个同名对象。委派沿用请求 ID，其他创建只认同一事务保存的关联。 */
+function MissingReceipt({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
+  const navigate = useNavigate();
+  const { operationId, conversationId, producedId } = confirmation;
+  const delegation = operationId === delegateConversationOp.id;
+  const kind = delegation ? 'delegation' : contractOf(operationId).produces?.kind;
+  const id = delegation ? confirmation.id : producedId;
+  const work = useQuery({ ...collaborationsQuery(conversationId), enabled: !!id });
+  if (id) {
+    if (work.isError) return <ErrorState error={work.error} onRetry={() => void work.refetch()} />;
+    if (work.isPending) return <span className="hint">{COMMON_COPY.loading}</span>;
+    const item = work.data.items.find((entry) => entry.kind === kind && entry.id === id);
+    if (item)
+      return (
+        <div className="row wrap">
+          <span>{C.created}</span>
+          <Button
+            size="sm"
+            onClick={() => {
+              openCollaboration(item);
+              if (window.location.pathname !== ROUTES.home)
+                void navigate({ to: ROUTES.home, search: { conversation: conversationId } });
+            }}
+          >
+            {C.locate[item.kind]}
+          </Button>
+        </div>
+      );
+  }
+  return (
+    <p className={styles.outcome} role="status">
+      <Icon name="alert" size="sm" />
+      {producedId ? C.unavailable : C.unknown}
+    </p>
+  );
+}
+
 function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   const { status, result } = confirmation;
   if (status === AssistantConfirmationStatus.Cancelled) return <p className={styles.note}>{C.cancelled}</p>;
-  if (result === null) return null;
+  if (result === null) return <MissingReceipt confirmation={confirmation} />;
   if (result.ok) {
     return (
       <p className={styles.outcome} data-tone="ok">
@@ -113,7 +155,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
     enabled: pending && gitInitPath !== undefined,
   });
   const awaitsPreview = gitInitPath !== undefined && !gitInit.isSuccess;
-  if (confirmation.status === AssistantConfirmationStatus.Confirmed && confirmation.result === null)
+  if (confirmation.executing)
     return (
       <section className={styles.outcome} role="status" data-testid="confirmation-card">
         <span className="spin" aria-hidden="true" />

@@ -117,10 +117,15 @@ export const collaborationSchema = z.discriminatedUnion('kind', [
   summary.extend({
     kind: z.literal(EntityKind.KnowledgeConversation),
     status: knowledgeTurnStatusSchema,
-    attemptId: key,
+    attemptId: key.nullable(),
     projectId: key,
   }),
-  summary.extend({ kind: z.literal(EntityKind.Deck), status: deckStatusSchema, attemptId: key, slides: z.int() }),
+  summary.extend({
+    kind: z.literal(EntityKind.Deck),
+    status: deckStatusSchema,
+    attemptId: key.nullable(),
+    slides: z.int(),
+  }),
   summary.extend({
     kind: z.literal('delegation'),
     status: assistantTurnStatusSchema,

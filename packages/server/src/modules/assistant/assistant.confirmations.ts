@@ -75,6 +75,8 @@ export async function runOperation(
 export function createConfirmations(deps: ConfirmationsDeps) {
   const { clock, log, settings, prompts, conversations, operations } = deps;
   const repo = createAssistantRepo(deps.db);
+  // 一次确认可以在模型空闲时执行，同一会话也可能有多项确认。只认该次调用本身。
+  const executing = new Set<string>();
 
   function implOf(operationId: string): OperationImpl {
     const impl = operations.get(operationId);
@@ -85,7 +87,14 @@ export function createConfirmations(deps: ConfirmationsDeps) {
 
   function toDto(c: Confirmation): AssistantConfirmationDTO {
     const { contract } = implOf(c.operationId);
-    return { ...c, title: contract.title, risk: assistantOperationPolicy(contract, c.input).risk };
+    const { producedId, ...record } = c;
+    return {
+      ...record,
+      title: contract.title,
+      risk: assistantOperationPolicy(contract, c.input).risk,
+      ...(executing.has(c.id) && c.result === null && { executing: true }),
+      ...(producedId !== null && { producedId }),
+    };
   }
 
   function get(id: string): Confirmation {
@@ -96,8 +105,8 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     return confirmation;
   }
 
-  function publish(id: string): AssistantConfirmationDTO {
-    const dto = toDto(get(id));
+  function publish(record: Confirmation): AssistantConfirmationDTO {
+    const dto = toDto(record);
     deps.events.publish({ type: ServerEventType.AssistantConfirmation, data: dto });
     return dto;
   }
@@ -152,7 +161,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         });
         conversations.recordConfirmation(conversationId, id, sourceSeq);
         log.info({ confirmationId: id, operationId, conversationId }, 'assistant confirmation requested');
-        publish(id);
+        publish(get(id));
       }
       return {
         status: 'needs_confirmation',
@@ -175,44 +184,56 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         });
       }
       resolve(c, AssistantConfirmationEvent.Confirm);
-      if (alwaysAllow) {
-        const allowed = settings.get('assistant.alwaysAllow');
-        if (!allowed.includes(c.operationId)) settings.update({ 'assistant.alwaysAllow': [...allowed, c.operationId] });
-      }
-      const confirmed = publish(id);
-      const seq = isCreation(impl) ? conversations.requestSource(c.conversationId, c.id) : undefined;
-      const linked = deps.linkedTool(impl, { id: c.conversationId, seq });
-      const result = await runOperation(
-        impl,
-        () => (linked ? linked.run(c.input) : deps.run(c.conversationId, impl, c.input)),
-        log,
-      );
-      // 对话和确认记录已被删除时，仍把这次执行的真实结果交还发起人。
-      if (linked && !repo.findConversation(c.conversationId)) return { ...confirmed, result };
-      deps.unit.transact(() => {
-        repo.setConfirmationResult(id, result);
-        conversations.queueMessage(
-          c.conversationId,
-          renderTemplate(prompts[PromptName.AssistantConfirmed], {
-            tool: toolOf(c.operationId),
-            confirmationId: id,
-            result: JSON.stringify(
-              result.ok && c.operationId === delegateConversationOp.id
-                ? { ok: true, output: deps.delegationProgress(c.conversationId, c.id) ?? result.output }
-                : !result.ok && c.operationId === createTaskOp.id && c.input.functionalTest !== undefined
-                  ? { ...result, retryInput: c.input }
-                  : result,
-              null,
-              2,
-            ),
-          }),
+      executing.add(id);
+      let completed: AssistantConfirmationDTO | undefined;
+      try {
+        if (alwaysAllow) {
+          const allowed = settings.get('assistant.alwaysAllow');
+          if (!allowed.includes(c.operationId))
+            settings.update({ 'assistant.alwaysAllow': [...allowed, c.operationId] });
+        }
+        const confirmed = publish(get(id));
+        const seq = isCreation(impl) ? conversations.requestSource(c.conversationId, c.id) : undefined;
+        const onCreated = (entityId: string) => repo.linkConfirmation(id, entityId);
+        const linked = deps.linkedTool(impl, { id: c.conversationId, seq, onCreated });
+        const result = await runOperation(
+          impl,
+          () => (linked ? linked.run(c.input) : deps.run(c.conversationId, impl, c.input, onCreated)),
+          log,
         );
-      });
-      if (result.ok && impl.contract.produces && !linked)
-        conversations.recordProduced(c.conversationId, impl.contract, result.output, seq);
-      const dto = publish(id);
+        // 对话和确认记录已被删除时，仍把这次执行的真实结果交还发起人。
+        if (linked && !repo.findConversation(c.conversationId)) return { ...confirmed, result, executing: undefined };
+        deps.unit.transact(() => {
+          repo.setConfirmationResult(id, result);
+          conversations.queueMessage(
+            c.conversationId,
+            renderTemplate(prompts[PromptName.AssistantConfirmed], {
+              tool: toolOf(c.operationId),
+              confirmationId: id,
+              result: JSON.stringify(
+                result.ok && c.operationId === delegateConversationOp.id
+                  ? { ok: true, output: deps.delegationProgress(c.conversationId, c.id) ?? result.output }
+                  : !result.ok && c.operationId === createTaskOp.id && c.input.functionalTest !== undefined
+                    ? { ...result, retryInput: c.input }
+                    : result,
+                null,
+                2,
+              ),
+            }),
+          );
+        });
+        if (result.ok && impl.contract.produces && !linked)
+          conversations.recordProduced(c.conversationId, impl.contract, result.output, seq);
+      } finally {
+        // 结果写入也可能失败。即时更新打开的卡片，不能等下次重启才停止显示进度。
+        executing.delete(id);
+        const stored = repo.findConfirmation(id);
+        if (stored) completed = publish(stored);
+      }
+      if (!completed)
+        throw new AppError(ErrorCode.AssistantConfirmationNotFound, 'Confirmation no longer exists', { id });
       await conversations.flush(c.conversationId);
-      return dto;
+      return completed;
     },
 
     async cancel(id: string): Promise<AssistantConfirmationDTO> {
@@ -227,7 +248,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
           }),
         );
       });
-      const dto = publish(id);
+      const dto = publish(get(id));
       await conversations.flush(c.conversationId);
       return dto;
     },

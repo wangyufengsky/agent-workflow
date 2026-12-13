@@ -213,6 +213,10 @@ export const assistantConfirmationSchema = z.object({
   input: z.record(z.string(), z.unknown()),
   status: assistantConfirmationStatusSchema,
   result: assistantConfirmationResultSchema.nullable(),
+  /** 仅本次调用在当前服务进程中执行时返回。 */
+  executing: z.literal(true).optional(),
+  /** 本次确认创建的协作对象 ID。对象已提交不表示已收到完整回执。 */
+  producedId: z.string().optional(),
   createdAt: z.number(),
   resolvedAt: z.number().nullable(),
 });

@@ -472,6 +472,7 @@ payload / response：
 | operation_id | TEXT | 操作清单 id |
 | input | TEXT(JSON) | 助手给出的参数（已按助手 schema 校验，不含凭据字段） |
 | status | TEXT | `AssistantConfirmationStatus`（09 §10） |
+| produced_id | TEXT NULL | 迁移 0075。由确认创建的任务、问答或文稿 ID，随业务对象一起提交。旧记录不按标题或消息顺序回填。委派已用请求 ID 关联 |
 | result | TEXT(JSON) NULL | 确认后：`{ ok: true, output }` 或 `{ ok: false, error }`；无返回值的成功操作用 `output: null`，读取旧版缺失 output 的成功记录时同样转为 null；取消为空 |
 | created_at / resolved_at | INTEGER | |
 

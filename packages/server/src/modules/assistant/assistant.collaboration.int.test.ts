@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
   AssistantPage,
@@ -40,6 +43,7 @@ import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { listWorktrees } from '../git/index.ts';
 import { OpencodeEventType as E } from '../opencode/index.ts';
 
 let app: TestApp;
@@ -561,6 +565,93 @@ it('清理已收紧授权的父会话不能恢复原委派的写入和完全访�
   expect(
     (await app.call(setConversationPermissionModeOp, { id: childId, permissionMode: PermissionMode.Full })).status,
   ).toBe(403);
+});
+
+it.each([false, true])('整组停止覆盖正在准备隔离工作区的下级，保留本地改动：%s', async (dirty) => {
+  const assistant = app.app.services.assistant;
+  const { directory, projectId } = assistant.workspaceOf(id);
+  await app.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 2 });
+  const other = await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Direct, agentId: Role.Build });
+  app.fake.enqueue(script().hang());
+  const outside = await app.call(delegateConversationOp, { ...input('另一会话的工作'), id: other.body.id });
+  expect(outside.status).toBe(201);
+  app.fake.enqueue(script().hang());
+  const parent = await app.call(delegateConversationOp, input('仍在执行'));
+  expect(parent.status).toBe(201);
+  const parentId = parent.body.childId;
+  const request = { ...input('准备中的委派'), id: parentId, isolated: true };
+  // 真实 post-checkout 已到达，但 Git 还没返回。等上级停止后再放行，确保两条请求按指定顺序交错。
+  const checkout = Promise.withResolvers<ServerResponse>();
+  const gate = createServer((_, response) => checkout.resolve(response));
+  gate.listen(0, '127.0.0.1');
+  try {
+    await once(gate, 'listening');
+    const address = gate.address();
+    if (!address || typeof address === 'string') throw new Error('Missing checkout listener');
+    await writeFile(
+      join(directory, '.git', 'hooks', 'post-checkout'),
+      `#!/usr/bin/env node\nrequire('node:http').get('http://127.0.0.1:${address.port}', response => response.resume());\n`,
+      { mode: 0o755 },
+    );
+    app.fake.enqueue(script().hang());
+    const next = app.call(delegateConversationOp, request);
+    const hook = await Promise.race([checkout.promise, next]);
+    if ('status' in hook) throw new Error(`Checkout ended early: ${hook.status}`);
+    const tree = (await listWorktrees(directory)).find((t) => t.path !== directory);
+    if (!tree) throw new Error('Missing isolated worktree');
+    const file = join(tree.path, 'local-notes.txt');
+    if (dirty) await writeFile(file, '用户笔记');
+    const stopped = waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (c) => c.id === parentId && !c.busy);
+    const stopping = app.call(stopDelegationOp, { id });
+    await stopped;
+    hook.end();
+    const [created, stop] = await Promise.all([next, stopping]);
+    const jobs = (await app.call(listDelegationsOp, { id: parentId })).body.items;
+    expect(jobs).toMatchObject([{ id: request.requestId, outcome: Status.Aborted, result: null }]);
+    const [child] = jobs;
+    if (!child) throw new Error('Missing stopped child');
+    expect(assistant.get(child.childId)).toMatchObject({ busy: false, queuePosition: null, usage: { latest: null } });
+    expect(assistant.get(parentId).busy).toBe(false);
+    expect((await app.call(delegateConversationOp, request)).body).toMatchObject({
+      childId: child.childId,
+      outcome: Status.Aborted,
+    });
+    expect(assistant.get(outside.body.childId)).toMatchObject({ busy: true, queuePosition: null });
+    expect(app.fake.prompts.map((p) => p.text)).toEqual([
+      expect.stringContaining('另一会话的工作'),
+      expect.stringContaining('仍在执行'),
+    ]);
+    if (dirty) {
+      for (const response of [created, stop]) {
+        expect(response.status).toBe(409);
+        expect(response.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+      }
+      expect(await readFile(file, 'utf8')).toBe('用户笔记');
+    } else {
+      expect(stop.status).toBe(204);
+      expect(created.status).toBe(201);
+      expect(created.body).toMatchObject({ childId: child.childId, outcome: Status.Aborted });
+      expect(existsSync(tree.path)).toBe(false);
+      expect((await listWorktrees(directory)).map((t) => t.path)).toEqual([directory]);
+    }
+    const fresh = await app.call(delegateConversationOp, { ...input('新的委派'), id: parentId });
+    expect(fresh.status).toBe(201);
+    expect(assistant.get(fresh.body.childId)).toMatchObject({ busy: true, queuePosition: null });
+    expect(app.fake.prompts.at(-1)?.text).toContain('新的委派');
+    expect((await app.call(stopDelegationOp, { id })).status).toBe(204);
+    await app.call(sendAssistantMessageOp, {
+      id: parentId,
+      text: '下一轮',
+      context: { page: AssistantPage.Home, params: {} },
+    });
+    await wait(parentId);
+    expect(app.fake.prompts.at(-1)?.text).toBe('下一轮');
+    expect(assistant.get(outside.body.childId).busy).toBe(true);
+    expect((await app.call(stopDelegationOp, { id: other.body.id })).status).toBe(204);
+  } finally {
+    gate.closeAllConnections();
+    gate.close();
+  }
 });
 
 it('单槽整组停止穿过已完成的中间节点，同时取消排队的直属委派', async () => {
