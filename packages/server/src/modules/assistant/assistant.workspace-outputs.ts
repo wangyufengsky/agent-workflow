@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstatSync } from 'node:fs';
+import { lstatSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { Platform } from '@aw/shared';
 import { host } from '../../core/platform.ts';
@@ -102,6 +102,7 @@ export async function workspaceOutputs(cwd: string) {
   const ignored = new Set<string>();
   const outputs = new Set<string>();
   const revision = createHash('sha256');
+  const junctions = new Map<string, string>();
   const paths = listedPaths(cwd, stdout.split('\0'));
   const { hashes, blocked, copies } = await dependencyFiles(cwd, paths);
   for (const path of paths) {
@@ -111,7 +112,18 @@ export async function workspaceOutputs(cwd: string) {
     if (root) {
       outputs.add(root);
       revision.update(path).update('\0');
-      if (hash) revision.update(hash);
+      // Git for Windows 递归清理时可能进入目录联接，或留下无法删除的工作树。
+      // 仅记录本次确认可释放的依赖入口，预览版本同时覆盖链接指向。
+      const file = join(cwd, path);
+      if (
+        host.os === Platform.Win32 &&
+        packageLink.test(path) &&
+        lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
+      ) {
+        const target = readlinkSync(file);
+        junctions.set(file, target);
+        revision.update(target);
+      } else if (hash) revision.update(hash);
       else if (root.endsWith('node_modules/')) {
         // 无锁入口和包管理器生成的索引也要防止预览后同路径的内容替换。
         const data = await contents(join(cwd, path), true);
@@ -120,8 +132,11 @@ export async function workspaceOutputs(cwd: string) {
     } else ignored.add(blocked.get(path) ?? path);
   }
   return {
-    ignored: [...ignored],
-    outputs: [...outputs],
-    ...(outputs.size > 0 && { outputsRevision: revision.digest('hex') }),
+    junctions,
+    preview: {
+      ignored: [...ignored],
+      outputs: [...outputs],
+      ...(outputs.size > 0 && { outputsRevision: revision.digest('hex') }),
+    },
   };
 }
