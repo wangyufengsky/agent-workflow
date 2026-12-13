@@ -11,8 +11,18 @@ const packageLink = /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+$/u;
 // 连字符和下划线只在文件名中分隔本地资料标识，避免误拦 local-pkg、token-types 等依赖目录。
 const localData = /(?:^|\/)(?:secrets?|private|credentials?|local|backup|tokens?)(?:[./]|[-_][^/]*\.[^/]+$|$)/iu;
 
+// TSDoc 在包入口旁生成元数据。按最近的 node_modules 定位包（含作用域和 pnpm 嵌套），
+// 只用 Git 已列出的路径，不读链接目标，也不把同包里其它 JSON 当作产物。
+function isPackageDocs(path: string, paths: ReadonlySet<string>) {
+  if (!path.endsWith('/tsdoc-metadata.json')) return false;
+  const owner = /^(?:[^/]+\/)*node_modules\/(?:@[^/]+\/)?[^@./][^/]*\//u.exec(path)?.[0];
+  if (!owner || !paths.has(`${owner}package.json`)) return false;
+  const dir = path.slice(0, path.lastIndexOf('/') + 1);
+  return ['index.js', 'index.cjs', 'index.mjs', 'index.d.ts'].some((entry) => paths.has(dir + entry));
+}
+
 // 只识别包管理器、编译器的常见产物。逐层保护隐藏文件、本地资料和 Git 折叠的嵌套仓库。
-function outputDirectory(cwd: string, path: string) {
+function outputDirectory(cwd: string, path: string, paths: ReadonlySet<string>) {
   if (path.endsWith('/') || localData.test(path)) return;
   const root = /^(?:[^/]+\/)*?(?:node_modules|dist|target)\//u.exec(path)?.[0];
   if (!root || /(?:^|\/)\./u.test(root)) return;
@@ -20,7 +30,13 @@ function outputDirectory(cwd: string, path: string) {
   if (root.endsWith('node_modules/')) {
     if (/(?:^|\/)\.(?!pnpm\/|bin\/|package-lock\.json$|modules\.yaml$|pnpm-workspace-state-v1\.json$)/u.test(file))
       return;
-    if (packageMetadata.test(file) || dependency.test(file) || binaries.test(file) || file === '.pnpm/lock.yaml')
+    if (
+      packageMetadata.test(file) ||
+      dependency.test(file) ||
+      binaries.test(file) ||
+      file === '.pnpm/lock.yaml' ||
+      isPackageDocs(path, paths)
+    )
       return root;
     // pnpm 入口可能指向包目录或另一个项目。仅确认链接本身，不打开其指向的目录。
     if (packageLink.test(path) && lstatSync(join(cwd, path), { throwIfNoEntry: false })?.isSymbolicLink()) return root;
@@ -42,9 +58,10 @@ export async function workspaceOutputs(cwd: string) {
   const ignored: string[] = [];
   const outputs = new Set<string>();
   const revision = createHash('sha256');
-  for (const path of stdout.split('\0')) {
+  const paths = new Set(stdout.split('\0'));
+  for (const path of paths) {
     if (!path) continue;
-    const root = outputDirectory(cwd, path);
+    const root = outputDirectory(cwd, path, paths);
     if (root) {
       outputs.add(root);
       revision.update(path).update('\0');
