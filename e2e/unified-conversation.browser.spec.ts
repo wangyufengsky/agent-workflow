@@ -139,7 +139,16 @@ test('按委派关系隐藏真实子会话，旧链接、消息检索都可打�
     await page.getByRole('dialog').getByRole('button', { name: '删除这个对话' }).click();
     await expect(page.getByRole('heading', { name: '新对话' })).toBeVisible();
     ids.pop();
-    await expect(rail(page).getByText(/核查委派入账情况/)).toBeVisible();
+    await expect(rail(page).getByText(/核查委派入账情况/)).toHaveCount(0);
+    await search(page, '委派查询校验已完成');
+    await expect(page).toHaveURL(new RegExp(childId));
+    await expect(messages(page).locator('[data-kind="text"]:focus')).toContainText('委派查询校验已完成');
+    await expect(page.getByText('委派记录 · 主会话已删除')).toBeVisible();
+    await expect(page.getByRole('link', { name: '返回主会话' })).toHaveCount(0);
+    await page.goto('/?conversation=' + childId);
+    await expect(page.getByText('委派记录 · 主会话已删除')).toBeVisible();
+    await expect(messages(page)).toContainText('委派查询校验已完成');
+    await expect(rail(page).getByText(/核查委派入账情况/)).toHaveCount(0);
   } finally {
     for (const target of ids)
       expect(
