@@ -1,4 +1,17 @@
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  createReadStream,
+  existsSync,
+  fstatSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
@@ -16,6 +29,22 @@ export type NewTranscriptEntry = TranscriptEntry extends infer E
     ? Omit<E, 'seq' | 'ts'>
     : never
   : never;
+
+// 数据库回滚时只撤销当前写入。按字节校验末尾，不重写历史，也不依赖成果是否仍存在。
+function undoAppend(file: string, appended: string) {
+  const expected = Buffer.from(appended);
+  const fd = openSync(file, 'r+');
+  try {
+    const start = fstatSync(fd).size - expected.length;
+    const tail = Buffer.alloc(expected.length);
+    if (start < 0 || readSync(fd, tail, 0, tail.length, start) !== tail.length || !tail.equals(expected)) {
+      throw new Error('Transcript tail changed during rollback');
+    }
+    ftruncateSync(fd, start);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /**
  * Append-only JSONL, one file per subject (10 §3): attempts at `runs/<taskId>/<attemptId>.jsonl`, assistant
@@ -55,14 +84,20 @@ export function createTranscriptStore<S extends { id: string }>({
     nextSeq(subject: S) {
       return currentSeq(subject) + 1;
     },
-    append(subject: S, entries: readonly NewTranscriptEntry[]): void {
+    append(subject: S, entries: readonly NewTranscriptEntry[], afterRollback?: (undo: () => void) => void): void {
       if (entries.length === 0) return;
       const file = fileOf(subject);
-      let seq = currentSeq(subject);
+      const previous = currentSeq(subject);
+      let seq = previous;
       const ts = clock.now();
       const numbered = entries.map((e) => transcriptEntrySchema.parse({ ...e, seq: ++seq, ts }));
       mkdirSync(dirname(file), { recursive: true });
-      appendFileSync(file, numbered.map((e) => `${JSON.stringify(e)}\n`).join(''));
+      const appended = numbered.map((e) => `${JSON.stringify(e)}\n`).join('');
+      appendFileSync(file, appended);
+      afterRollback?.(() => {
+        undoAppend(file, appended);
+        lastSeq.set(subject.id, previous);
+      });
       lastSeq.set(subject.id, seq);
       onAppend(subject, numbered);
     },

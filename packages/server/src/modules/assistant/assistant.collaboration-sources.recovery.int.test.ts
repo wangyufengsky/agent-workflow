@@ -10,6 +10,7 @@ import {
   createConversationOp,
   createDeckFromConversationOp,
   DeckStatus,
+  deleteDeckOp,
   EntityKind,
   ErrorCode,
   followUpKnowledgeOp,
@@ -48,6 +49,12 @@ afterEach(async () => {
 const list = async () => (await t.call(listCollaborationsOp, { id })).body.items;
 
 const deckForm = { brief: '版本说明', materials: [{ kind: 'text' as const, content: '说明' }] };
+
+function createWork(kind: typeof EntityKind.Deck | typeof EntityKind.KnowledgeConversation) {
+  return kind === EntityKind.Deck
+    ? t.call(createDeckFromConversationOp, { source: { id }, deck: deckForm })
+    : t.call(askFromConversationOp, { source: { id }, question: { projectId, question: '来源故障' } });
+}
 
 async function seedMessage() {
   t.fake.enqueue(script().text('既有回复'));
@@ -101,14 +108,9 @@ it.each([EntityKind.KnowledgeConversation, EntityKind.Deck])(
     const slots = (await t.call(getModelSlotsOp, {})).body;
     const events: ServerEventType[] = [];
     const unsubscribe = t.app.events.subscribe((e) => events.push(e.type));
-    const create = () =>
-      kind === EntityKind.Deck
-        ? t.call(createDeckFromConversationOp, { source: { id }, deck: deckForm })
-        : t.call(askFromConversationOp, { source: { id }, question: { projectId, question: '来源故障' } });
-
     const restore = await blockAppend(file);
     try {
-      expect(await create()).toMatchObject({
+      expect(await createWork(kind)).toMatchObject({
         status: 500,
         body: { error: { code: ErrorCode.AssistantSourceWriteFailed } },
       });
@@ -133,7 +135,7 @@ it.each([EntityKind.KnowledgeConversation, EntityKind.Deck])(
     expect(t.fake.prompts).toHaveLength(0);
 
     t.fake.enqueue(script().hang());
-    const result = await create();
+    const result = await createWork(kind);
     expect(result.status).toBe(201);
     expect(t.fake.prompts).toHaveLength(1);
     const seq = original.trimEnd().split('\n').length + 1;
@@ -311,3 +313,84 @@ it('在旧记录主动提问或重试大纲，复用原对象和材料且只生�
   expect(countWork()).toEqual(counts);
   expect(await list()).toMatchObject([{ attemptId: expect.any(String) }, { attemptId: expect.any(String) }]);
 });
+
+async function failCommit(kind: typeof EntityKind.Deck | typeof EntityKind.KnowledgeConversation) {
+  const file = join(t.dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR, `${id}.jsonl`);
+  const original = await readFile(file);
+  const prompts = t.fake.prompts.length;
+  const before = countWork();
+  const events: ServerEventType[] = [];
+  const unsubscribe = t.app.events.subscribe((e) => events.push(e.type));
+  const db = new DatabaseSync(join(t.dataDir, 'app.db'));
+  try {
+    // 外键在 COMMIT 才检查。业务写入和 JSONL 追加都能先完成。
+    db.exec(`
+      CREATE TABLE repro_parent (x INTEGER PRIMARY KEY);
+      CREATE TABLE repro_child (f INTEGER REFERENCES repro_parent(x) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER repro_commit AFTER INSERT ON assistant_collaboration_sources
+      BEGIN INSERT INTO repro_child VALUES (1); END;
+    `);
+    const result = await createWork(kind);
+    expect(result).toMatchObject({ status: 500, body: { error: { code: ErrorCode.InternalError } } });
+    expect(t.logs.some((e) => e.err?.message.includes('FOREIGN KEY constraint failed'))).toBe(true);
+    expect(countWork()).toEqual(before);
+    db.exec('DROP TRIGGER repro_commit; DROP TABLE repro_child; DROP TABLE repro_parent;');
+  } finally {
+    unsubscribe();
+    db.close();
+  }
+  expect(events).not.toContain(ServerEventType.AssistantTranscript);
+  expect(events).not.toContain(ServerEventType.AttemptUpdated);
+  expect(events).not.toContain(ServerEventType.KnowledgeUpdated);
+  expect(events).not.toContain(ServerEventType.DeckUpdated);
+  expect(t.fake.prompts).toHaveLength(prompts);
+  expect(await readFile(file)).toEqual(original);
+  expect(await list()).toEqual([]);
+}
+
+it('来源已追加但数据库提交失败，重启后历史保留原始消息且无虚假文稿', async () => {
+  await seedMessage();
+  const original = t.app.services.assistant.history(id).entries;
+  await failCommit(EntityKind.Deck);
+  await restart();
+  expect(await list()).toEqual([]);
+  const entries = t.app.services.assistant.history(id).entries;
+  expect(entries.filter((e) => e.kind === TranscriptEntryKind.EntityRef)).toEqual([]);
+  expect(entries).toEqual(original);
+  expect(t.fake.prompts).toHaveLength(0);
+});
+
+it.each([EntityKind.Deck, EntityKind.KnowledgeConversation])(
+  '数据库提交失败后在原进程手动新建 %s，沿用下一序号且只生成一次',
+  async (kind) => {
+    await seedMessage();
+    // 已经创建后由用户删除的文稿，旧卡片仍是有效历史。
+    t.fake.enqueue(script().hang());
+    const previous = await createWork(EntityKind.Deck);
+    expect(previous.status).toBe(201);
+    const deck = { id: previous.body.id };
+    await t.call(stopDeckOp, deck);
+    expect((await t.call(deleteDeckOp, deck)).status).toBe(204);
+    const history = () => t.app.services.assistant.history(id).entries;
+    const original = history();
+    expect(original.at(-1)).toMatchObject({ kind: TranscriptEntryKind.EntityRef, data: deck });
+    await failCommit(kind);
+    expect(history()).toEqual(original);
+    t.fake.enqueue(script().hang());
+    const created = await createWork(kind);
+    expect(created.status).toBe(201);
+    expect(t.fake.prompts).toHaveLength(3);
+    const seq = original.length + 1;
+    const check = async () => {
+      expect(history()).toMatchObject([
+        ...original,
+        { seq, kind: TranscriptEntryKind.EntityRef, data: { kind, id: created.body.id } },
+      ]);
+      expect(await list()).toMatchObject([{ seq, kind, id: created.body.id }]);
+    };
+    await check();
+    await restart();
+    await check();
+    expect(t.fake.prompts).toHaveLength(0);
+  },
+);

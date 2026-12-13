@@ -1944,7 +1944,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     recordProduced(id: string, contract: OperationContract, output: unknown, sourceSeq?: number): void {
       const entity = producedEntity(contract, output);
       if (entity !== undefined) {
-        record(get(id), [{ kind: TranscriptEntryKind.EntityRef, data: entity, operationId: contract.id, sourceSeq }]);
+        transcripts.append(
+          get(id),
+          [{ kind: TranscriptEntryKind.EntityRef, data: entity, operationId: contract.id, sourceSeq }],
+          unit.afterRollback,
+        );
         unit.afterCommit(() => publish(id));
       }
     },
