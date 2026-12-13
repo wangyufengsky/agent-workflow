@@ -118,10 +118,10 @@ export function createDevelopment(
     return {
       delegations: new Map(
         db
-          .select({ childId: jobs.childId, parentId: jobs.parentId })
+          .select({ childId: jobs.childId, parentId: jobs.parentId, finishedAt: jobs.finishedAt })
           .from(jobs)
           .all()
-          .map((j) => [j.childId, j.parentId]),
+          .map((j) => [j.childId, j]),
       ),
       workspaces: new Map(
         repo

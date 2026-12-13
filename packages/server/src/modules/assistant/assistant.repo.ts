@@ -5,7 +5,7 @@ import {
   assistantConfirmationResultSchema,
   ErrorCode,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
@@ -141,6 +141,20 @@ export function createAssistantRepo(db: DbExecutor) {
     /** Its confirmations go with it (cascade). */
     deleteConversation(id: string): void {
       db.delete(conversations).where(eq(conversations.id, id)).run();
+      // 双方都被清理时才移除关联。若只保留子会话，不再保存父会话的卡片正文。
+      const existing = db.select({ id: conversations.id }).from(conversations);
+      db.delete(jobs)
+        .where(
+          or(
+            and(eq(jobs.parentId, id), notInArray(jobs.childId, existing)),
+            and(eq(jobs.childId, id), notInArray(jobs.parentId, existing)),
+          ),
+        )
+        .run();
+      db.update(jobs)
+        .set({ sourceSeq: null, goal: '', expected: '', directory: '', agent: '', result: null, problem: null })
+        .where(eq(jobs.parentId, id))
+        .run();
     },
 
     insertConfirmation(row: Omit<Confirmation, 'result' | 'resolvedAt'>): void {

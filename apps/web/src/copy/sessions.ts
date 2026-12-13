@@ -25,6 +25,7 @@ export const SESSION_COPY = {
   chart: '绘图过程',
   child: '委派详情',
   parent: '返回主会话',
+  parentRemoved: '委派记录 · 主会话已删除',
   copy: '复制消息',
   copied: '已复制',
   plan: '计划模式',

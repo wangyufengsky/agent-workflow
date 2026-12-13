@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type APIRequestContext, expect } from '@playwright/test';
@@ -220,4 +221,53 @@ test('写入委派按原范围确认，展示工作、资料与隔离目录，�
   const response = await request.get(API_BASE + '/assistant/conversations/' + id + '/delegations', { headers: AUTH });
   await expect(response).toBeOK();
   expect((await response.json()).items).toHaveLength(0);
+});
+
+test('直属委派已结束仍能整组停止，删除父会话后原文与来源说明可查', async ({ request, page, ownConversation }) => {
+  const project = await createProject(request, null);
+  const created = await request.post(API_BASE + '/assistant/development/conversations', {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'direct', agentId: 'build' },
+  });
+  await expect(created).toBeOK();
+  const { id }: { id: string } = await created.json();
+  ownConversation(id);
+  const delegate = async (parentId: string, goal: string, step: FakeStep) => {
+    await expect(
+      await request.post(API_BASE + '/dev/fake-opencode/scripts', {
+        headers: AUTH,
+        data: { match: { agent: 'aw-development-readonly', directory: project.repoPath }, steps: [step] },
+      }),
+    ).toBeOK();
+    const response = await request.post(API_BASE + '/assistant/conversations/' + parentId + '/delegations', {
+      headers: AUTH,
+      data: {
+        requestId: randomUUID(),
+        goal,
+        expected: '整理报告',
+        agentId: 'readonly',
+        isolated: false,
+        allowWrite: false,
+      },
+    });
+    await expect(response).toBeOK();
+    const { childId }: { childId: string } = await response.json();
+    ownConversation(childId);
+    return childId;
+  };
+  const child = await delegate(id, '核对下游通知', { type: 'text', text: '发现三处回调。' });
+  await page.goto('/?conversation=' + id);
+  await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '协作 1', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: '协作' });
+  await expect(panel.getByRole('button', { name: /核对下游通知/ })).toContainText('已完成');
+  const stop = panel.getByRole('button', { name: '停止全部委派' });
+  await expect(stop).toHaveCount(0);
+  await delegate(child, '检查第二处回调', { type: 'hang' });
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+  await expect(await request.delete(API_BASE + '/assistant/conversations/' + id, { headers: AUTH })).toBeOK();
+  await page.goto('/?conversation=' + child);
+  await expect(page.getByText('委派记录 · 主会话已删除')).toBeVisible();
+  await expect(page.getByTestId('home-messages')).toContainText('发现三处回调。');
+  await expect(page.getByRole('navigation', { name: 'Agent Workflow' })).not.toContainText('核对下游通知');
 });

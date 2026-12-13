@@ -30,6 +30,8 @@ test('已连接的 MCP 在清单失败时提示重新检查，修正后可授权
     config,
     JSON.stringify({
       mcp: {
+        git: { type: 'local', command: [process.execPath, endpoint, 'lab_issues'] },
+        git_lab: { type: 'local', command: [process.execPath, endpoint, 'issues'] },
         reports: { type: 'local', command: [process.execPath, endpoint, 'read_report', state] },
         calendar: { type: 'local', command: [process.execPath, endpoint, 'today'] },
       },
@@ -64,6 +66,23 @@ test('已连接的 MCP 在清单失败时提示重新检查，修正后可授权
     await expect(reports).toContainText('已连接');
     await calendar.getByRole('button', { name: '在此对话启用' }).click();
     await expect(calendar).toContainText('today · 本对话已授权');
+    const git = page.getByRole('region', { name: 'git', exact: true });
+    const lab = page.getByRole('region', { name: 'git_lab', exact: true });
+    await lab.getByRole('button', { name: '断开' }).click();
+    await expect(lab.getByRole('button', { name: '连接', exact: true })).toBeEnabled();
+    await git.getByRole('button', { name: '在此对话启用' }).click();
+    await expect(git).toContainText('lab_issues · 本对话已授权');
+    await lab.getByRole('button', { name: '连接', exact: true }).click();
+    await expect(git.getByRole('alert')).toContainText('服务「git」和「git_lab」都提供「git_lab_issues」');
+    for (const theme of [ThemeId.Default, ThemeId.Codex]) {
+      await expect(await request.patch(`${api}/settings`, { headers, data: { 'ui.theme': theme } })).toBeOK();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await git.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`ownership-${theme}.png`), animations: 'disabled', scale: 'css' });
+    }
+    await lab.getByRole('button', { name: '断开' }).click();
+    await expect(git.getByRole('alert')).toHaveCount(0);
+    await expect(git).toContainText('lab_issues · 本对话已授权');
     writeFileSync(state, 'invalid');
     await reports.getByRole('button', { name: '查看工具' }).click();
     await expect(reports.getByRole('alert')).toContainText('工具列表读取失败');

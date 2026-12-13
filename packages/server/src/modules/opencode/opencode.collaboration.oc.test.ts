@@ -31,10 +31,10 @@ for await(const line of createInterface({input:process.stdin})){
  let result={};
  if(method==='initialize')result={protocolVersion:params.protocolVersion,serverInfo:{name:'sample',version:'1.0.0'},capabilities:{tools:{}}};
  if(method==='tools/list'){
-   const name = process.argv[3] ? readFileSync(process.argv[3],'utf8') : 'inspect';
-   result={tools:[{name,description:'Return a synthetic marker',inputSchema:{type:'object',properties:{}}}]};
+   const names = process.argv[3] ? readFileSync(process.argv[3],'utf8').split(',') : ['inspect'];
+   result={tools:names.map(name=>({name,description:'Return a synthetic marker',inputSchema:{type:'object',properties:{}}}))};
  }
- if(method==='tools/call'){appendFileSync(process.argv[2],params.name+'\n');result={content:[{type:'text',text:'INSPECTED_LOCAL'}]}}
+ if(method==='tools/call'){appendFileSync(process.argv[2],params.name+'\n');result={content:[{type:'text',text:process.argv[3] ? (process.argv[3].endsWith('lab.tool')?'lab':'git')+':'+params.name : 'INSPECTED_LOCAL'}]}}
  console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
 }
 `;
@@ -189,7 +189,8 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
     expect(await change(a, 'disconnect')).toMatchObject({ status: 'disabled' });
     expect((await api.mcpStatus(directory)).sample).toEqual({ status: 'disabled' });
     expect(await change(b, 'connect')).toMatchObject({ status: 'connected' });
-    expect(await readFile(calls + '.launches', 'utf8')).toBe('false\nfalse\nfalse\n');
+    // 原生启动、首次检查、原生重连、重连后的归属检查均不能带入内部服务凭据。
+    expect(await readFile(calls + '.launches', 'utf8')).toBe('false\nfalse\nfalse\nfalse\n');
     expect(names.map((items) => items.filter((n) => n.includes('sample')))).toEqual([
       ['sample_inspect'],
       [],
@@ -205,8 +206,10 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
     await ask(a, 'CALL git_lab_issues');
     expect(await readFile(git + '.calls', 'utf8')).toBe('status\n');
     expect(await readFile(lab + '.calls', 'utf8')).toBe('issues\n');
-    await writeFile(git, 'lab_issues');
+    await writeFile(git, 'status,lab_issues');
     expect(await change(a, 'reconnect', 'git')).toMatchObject({ status: 'connected' });
+    await ask(a, 'CALL git_lab_issues');
+    expect(replies.slice(2)).toEqual(['"git:status"', '"lab:issues"']);
     const conflict = await app.call(changeWorkspaceMcpOp, { id: a, name: 'git', action: 'enable' });
     expect(conflict.body).toMatchObject({
       error: {
@@ -217,6 +220,25 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
     const after = (await app.call(workspaceToolsOp, { id: a })).body;
     expect(after.servers.find((s) => s.name === 'git_lab')?.allowed).toEqual(['issues']);
     expect(after.servers.find((s) => s.name === 'git')?.allowed).toEqual(['status']);
+    expect(after.servers.find((s) => s.name === 'git_lab')?.blocked).toEqual([
+      { tool: 'git_lab_issues', other: 'git', reason: 'conflict' },
+    ]);
+
+    // 只授权 git。另一对话改变共享连接时，冲突名称不能借用这份授权，其余工具仍然可用。
+    await change(a, 'disable', 'git_lab');
+    await change(b, 'disconnect', 'git_lab');
+    await change(a, 'enable', 'git');
+    await ask(a, 'CALL git_lab_issues');
+    for (const action of ['connect', 'reconnect'] as const) {
+      await change(b, action, 'git_lab');
+      await ask(a, 'CALL git_lab_issues');
+    }
+    await ask(a, 'CALL git_status');
+    await change(b, 'disconnect', 'git_lab');
+    await ask(a, 'CALL git_lab_issues');
+    expect(replies.slice(4)).toEqual(['"git:lab_issues"', '"git:status"', '"git:lab_issues"']);
+    expect(await readFile(git + '.calls', 'utf8')).toBe('status\nlab_issues\nstatus\nlab_issues\n');
+    expect(await readFile(lab + '.calls', 'utf8')).toBe('issues\n');
   } finally {
     await app.close();
     model.closeAllConnections();

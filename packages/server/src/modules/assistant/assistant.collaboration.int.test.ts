@@ -11,6 +11,7 @@ import {
   delegateConversationOp,
   deleteConversationOp,
   ErrorCode,
+  forkAssistantMessageOp,
   getConversationOp,
   DevelopmentWorkspaceKind as Kind,
   listCollaborationsOp,
@@ -26,6 +27,7 @@ import {
   ServerEventType,
   AssistantTurnStatus as Status,
   saveDevelopmentAgentOp,
+  searchConversationsOp,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   stopDelegationOp,
@@ -38,6 +40,7 @@ import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { OpencodeEventType as E } from '../opencode/index.ts';
 
 let app: TestApp;
 let id: string;
@@ -504,4 +507,111 @@ it('只读父会话即使完全访问也不能申请 Build 委派，已明确放
       expect(await list()).toHaveLength(0);
     }
   }
+});
+
+it('删除父对话并重启后，委派可检索但不会成为独立对话，分叉仍独立', async () => {
+  app.fake.enqueue(script().text('已核对退款状态'));
+  const job = (await app.call(delegateConversationOp, input('核对退款'))).body;
+  await wait(job.childId);
+  const point = app.app.services.assistant.transcript(job.childId, 0).entries.findLast((e) => e.kind === 'text');
+  if (!point) throw new Error('Missing reply');
+  const branch = await app.call(forkAssistantMessageOp, { id: job.childId, seq: point.seq });
+  expect(branch.status).toBe(201);
+  const primary = async () =>
+    (await app.call(listConversationsOp, {})).body.items
+      .filter((c) => !c.delegationParentId && !c.archived)
+      .map((c) => c.id);
+  expect(await primary()).not.toContain(job.childId);
+  expect((await app.call(deleteConversationOp, { id })).status).toBe(204);
+  expect(await primary()).toEqual([branch.body.id]);
+  const { dataDir } = app;
+  await app.close();
+  app = await createTestApp({ dataDir });
+  expect(await primary()).toEqual([branch.body.id]);
+  expect((await app.call(getConversationOp, { id: job.childId })).body.delegationParentId).toBe(id);
+  const hits = await app.call(searchConversationsOp, { q: '已核对退款状态', offset: 0 });
+  expect(hits.body.items).toContainEqual(expect.objectContaining({ id: job.childId, seq: point.seq }));
+  expect((await app.call(listCollaborationsOp, { query: job.goal })).body.items).toEqual([]);
+  expect((await app.call(updateConversationOp, { id: job.childId, agentId: Role.Build })).status).toBe(403);
+  expect(
+    (await app.call(setConversationPermissionModeOp, { id: job.childId, permissionMode: PermissionMode.Full })).status,
+  ).toBe(403);
+});
+
+it('清理已收紧授权的父会话不能恢复原委派的写入和完全访问', async () => {
+  await app.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Full });
+  const child = await app.call(delegateConversationOp, {
+    ...input('独立编辑'),
+    agentId: Role.Build,
+    isolated: true,
+    allowWrite: true,
+  });
+  expect(child.status).toBe(201);
+  const childId = child.body.childId;
+  await wait(childId);
+  for (const conversationId of [childId, id]) {
+    expect(
+      (await app.call(setConversationPermissionModeOp, { id: conversationId, permissionMode: PermissionMode.Ask }))
+        .status,
+    ).toBe(200);
+    expect((await app.call(updateConversationOp, { id: conversationId, agentId: Role.Readonly })).status).toBe(200);
+  }
+  expect((await app.call(deleteConversationOp, { id })).status).toBe(204);
+  expect((await app.call(updateConversationOp, { id: childId, agentId: Role.Build })).status).toBe(403);
+  expect(
+    (await app.call(setConversationPermissionModeOp, { id: childId, permissionMode: PermissionMode.Full })).status,
+  ).toBe(403);
+});
+
+it('单槽整组停止穿过已完成的中间节点，同时取消排队的直属委派', async () => {
+  app.fake.enqueue(script().callAppTool('delegate_work', { goal: '检查下游', expected: '简报' }).text('已派发'));
+  app.fake.enqueue(script().callAppTool('delegate_work', { goal: '检查写入', expected: '证据' }).text('已细分'));
+  app.fake.enqueue(script().hang());
+  await ask();
+  await app.fake.settled();
+  const [first] = await list();
+  if (!first) throw new Error('Missing direct delegation');
+  await wait(first.childId);
+  const nested = async () => (await app.call(listDelegationsOp, { id: first.childId })).body.items;
+  const [second] = await nested();
+  if (!second) throw new Error('Missing nested delegation');
+  const sibling = await app.call(delegateConversationOp, input('另一个直属委派'));
+  expect(sibling.status).toBe(201);
+  expect(await list()).toMatchObject([{ outcome: Status.Completed }, { finishedAt: null }]);
+  const assistant = app.app.services.assistant;
+  expect(assistant.get(sibling.body.childId).queuePosition).toBe(1);
+  expect(assistant.get(second.childId)).toMatchObject({ busy: true, delegationActive: true });
+  expect((await app.call(stopDelegationOp, { id })).status).toBe(204);
+  expect(assistant.get(sibling.body.childId).busy).toBe(false);
+  expect(assistant.get(second.childId).busy).toBe(false);
+  expect(await list()).toMatchObject([{ outcome: Status.Completed }, { outcome: Status.Aborted }]);
+  expect(await nested()).toMatchObject([{ outcome: Status.Aborted }]);
+  expect(app.fake.prompts.map((p) => p.text).join('\n')).not.toContain('另一个直属委派');
+});
+
+it('仅下级活跃时，单停其他委派不干扰它，整组停止后晚到的空闲事件不重启或回送结果', async () => {
+  const first = (await app.call(delegateConversationOp, input('整理资料'))).body;
+  await wait(first.childId);
+  app.fake.enqueue(script().text('未完成的报告').hang());
+  const second = (await app.call(delegateConversationOp, { ...input('核对字段'), id: first.childId })).body;
+  const sessionId = app.fake.prompts.at(-1)?.sessionId;
+  if (!sessionId) throw new Error('Missing nested session');
+  const sibling = (await app.call(delegateConversationOp, input('另一项'))).body;
+  expect((await app.call(stopDelegationOp, { id, delegationId: sibling.id })).status).toBe(204);
+  expect(app.app.services.assistant.get(second.childId).busy).toBe(true);
+  expect((await app.call(stopDelegationOp, { id })).status).toBe(204);
+  app.fake.replay([{ type: E.Idle, sessionId }]);
+  await app.fake.settled();
+  expect(app.fake.aborts).toContain(sessionId);
+  expect(app.fake.prompts.filter((p) => p.sessionId === sessionId)).toHaveLength(1);
+  expect((await app.call(listDelegationsOp, { id: first.childId })).body.items).toMatchObject([
+    { outcome: Status.Aborted },
+  ]);
+  await app.call(sendAssistantMessageOp, {
+    id: first.childId,
+    text: '下一轮',
+    context: { page: AssistantPage.Home, params: {} },
+  });
+  await wait(first.childId);
+  expect(app.fake.prompts.at(-1)?.text).toBe('下一轮');
 });

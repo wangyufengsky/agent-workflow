@@ -2,7 +2,6 @@ import type { Prompts } from '@aw/builtin';
 import {
   AppError,
   actAssistantBrowserOp,
-  askKnowledgeOp,
   assistantBrowserActionSchema,
   assistantBrowserConfirmationSchema,
   assistantToolName,
@@ -83,10 +82,14 @@ import { createWhisperService } from './assistant.whisper.ts';
 import { workbenchOperations } from './assistant.workbench.ts';
 import { registerTerminalRoutes, workbenchOperations as terminalOperations } from './assistant.workbench-operations.ts';
 import { workspaceActivityOperations } from './assistant.workspace-activity.ts';
+import { createWorkspaceTools } from './assistant.workspace-tools.ts';
 
 export type { AssistantService } from './assistant.service.ts';
 
-export type AssistantModuleDeps = Omit<AssistantServiceDeps, 'context' | 'memory' | 'cleanupDatabaseInvestigations'> & {
+export type AssistantModuleDeps = Omit<
+  AssistantServiceDeps,
+  'context' | 'memory' | 'workspaceRules' | 'cleanupDatabaseInvestigations'
+> & {
   /** Bearer token of `/mcp/assistant`, separate from the execution MCP's (D25). */
   token: string;
   prompts: Prompts;
@@ -121,7 +124,9 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const context = createContextRenderer(deps);
   const memory = createAssistantMemory(deps);
   const memoryOperations = assistantMemoryOperations(memory);
+  const workspaceTools = createWorkspaceTools(deps);
   const conversations = createAssistantService({
+    workspaceRules: workspaceTools.rules,
     ...deps,
     context,
     memory,
@@ -142,14 +147,13 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     if (impl.contract.id === createAssistantMemoryOp.id) return saveConfirmedMemory(memory, conversationId, input);
     if (analysisRelay.handles(impl)) return analysisRelay.run(conversationId, input);
     if (breakdownRelay.handles(impl)) return breakdownRelay.run(conversationId, impl, input);
-    if (impl.contract.id === askKnowledgeOp.id)
-      return taskRelay.run(conversationId, impl, {
-        ...askKnowledgeOp.input.parse(input),
-        permissionMode: conversations.permissionMode(conversationId),
-      });
     return taskRelay.run(conversationId, impl, input);
   };
+  const handoff = createSourceHandoff(deps, conversations);
+  const relay = createKnowledgeRelay({ ...deps, conversations, handoff });
+  const sources = createCollaborationSources(deps, conversations, relay.researching);
   const confirmations = createConfirmations({
+    linkedTool: sources.linkedTool,
     delegationProgress: collaboration.progress,
     run,
     ...deps,
@@ -161,8 +165,6 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       ]),
     ),
   });
-  const handoff = createSourceHandoff(deps, conversations);
-  const relay = createKnowledgeRelay({ ...deps, conversations, handoff });
   const projectStarts = [createTaskOp.id, createBatchOp.id, createInitiativeOp.id, createScheduleOp.id];
   function designProject(projectId: string | null): string {
     if (projectId === null)
@@ -330,7 +332,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     registry,
     operations: [
       ...collaboration.operations,
-      ...createCollaborationSources(deps, conversations, relay.researching),
+      ...workspaceTools.operations(conversations),
+      ...sources.operations,
       ...workspaceActivityOperations(conversations),
       ...createTransferOperations(deps, conversations),
       implement(listDatabaseInvestigationsOp, ({ kind, id }) => {

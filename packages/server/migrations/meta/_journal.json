@@ -519,6 +519,13 @@
       "when": 1797110897375,
       "tag": "0073_collaboration_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1797127602685,
+      "tag": "0074_retained_delegation_source",
+      "breakpoints": true
     }
   ]
 }

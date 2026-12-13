@@ -67,6 +67,7 @@ export type AssistantUsageDTO = z.infer<typeof assistantUsageSchema>;
 /** `AssistantConversationDTO` (11 §13): `busy` while the assistant works on a turn. */
 export const assistantConversationSchema = z.object({
   delegationParentId: z.string().optional(),
+  delegationActive: z.boolean().optional(),
   writeOwnerId: z.string().optional(),
   workspace: assistantWorkspaceSchema.optional(),
   agent: developmentAgentSchema.optional(),

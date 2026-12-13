@@ -16,7 +16,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { and, eq } from 'drizzle-orm';
 import { implement } from '../../core/operations/operations.ts';
 import { toolEnvironment } from '../../core/tool-environment.ts';
-import type { WorkspaceIntegrations } from '../opencode/index.ts';
+import type { McpServerState, WorkspaceIntegrations } from '../opencode/index.ts';
 import { assistantMcpGrantsTable as grants } from './assistant.collaboration.table.ts';
 import {
   allowedByParent,
@@ -80,9 +80,8 @@ function displayFailure(error: string | undefined, config: WorkspaceIntegrations
       : [...config.command.slice(1), ...Object.values(config.environment ?? {})];
   return sensitive.filter(Boolean).reduce((message, value) => message.replaceAll(value, '[redacted]'), error);
 }
-export function workspaceToolOperations(
+export function createWorkspaceTools(
   deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'clock' | 'opencode' | 'skills' | 'settings'>,
-  assistant: AssistantService,
 ) {
   const { opencode, db, unit } = deps;
   const cache = new Map<string, string[]>();
@@ -105,115 +104,167 @@ export function workspaceToolOperations(
       });
     }
   }
-  function scope(id: string) {
-    assistant.workspaceOf(id);
-    return assistant.runDirectory(id);
+  // 原生权限只有拼合后的名称。授权仍按原始服务、工具保存，每一轮按目录内的实际连接重新解析。
+  async function resolveTools(
+    directory: string,
+    owned: Map<string, string[]>,
+    config: WorkspaceIntegrations,
+    servers: Record<string, McpServerState>,
+  ) {
+    const granted = [...owned]
+      .filter(([name]) => isExternal(name) && servers[name]?.status === Status.Connected)
+      .flatMap(([name, tools]) => tools.map((raw) => ({ name, raw, tool: workspaceToolName(name, raw) })));
+    const blocked = new Map<string, { tool: string; other: string; reason: 'list' | 'conflict' }[]>();
+    const candidates = new Map<string, { name: string; raw: string }[]>();
+    const unavailableLists = new Set<string>();
+    for (const [name, state] of Object.entries(servers)) {
+      if (state.status !== Status.Connected || !isExternal(name)) continue;
+      const prefix = toolName(name) + '_';
+      if (!granted.some((g) => g.tool.startsWith(prefix))) continue;
+      try {
+        for (const raw of await toolList(directory, name, config)) {
+          const tool = workspaceToolName(name, raw);
+          const matches = candidates.get(tool) ?? [];
+          matches.push({ name, raw });
+          candidates.set(tool, matches);
+        }
+      } catch (error) {
+        // 清单失败只暂停该前缀下无法确认归属的工具，其他服务及本轮对话仍可用。
+        if (!(error instanceof AppError) || error.code !== ErrorCode.AssistantWorkspaceToolUnavailable) throw error;
+        unavailableLists.add(name);
+      }
+    }
+    const rules = [];
+    for (const { name, raw, tool } of granted) {
+      const missing = [...unavailableLists].find((other) => tool.startsWith(toolName(other) + '_'));
+      const matches = candidates.get(tool) ?? [];
+      const conflict = matches.find((candidate) => candidate.name !== name || candidate.raw !== raw);
+      const other = missing ?? conflict?.name;
+      if (other !== undefined) {
+        const issues = blocked.get(name) ?? [];
+        issues.push({ tool, other, reason: missing === undefined ? 'conflict' : 'list' });
+        blocked.set(name, issues);
+      } else if (matches.length) {
+        rules.push({ permission: tool, pattern: '*', action: 'allow' as const });
+      }
+    }
+    return { rules, blocked };
   }
-  async function list(id: string): Promise<WorkspaceToolsDTO> {
-    const directory = scope(id);
+  async function rules(directory: string, id: string, role: DevelopmentRole) {
+    if (role !== DevelopmentRole.Build) return [];
+    const owned = effectiveGrants(db, id);
+    if (!owned.size) return [];
     const [config, servers] = await Promise.all([
       opencode.workspaceIntegrations(directory),
       opencode.mcpStatus(directory),
     ]);
-    const shared = assistant
-      .list()
-      .filter((c) => c.id !== id && c.workspace?.directory === directory)
-      .map(({ id, title }) => ({ id, title }));
-    const owned = effectiveGrants(db, id);
-    const canEnable = assistant.get(id).agent?.role === DevelopmentRole.Build;
-    return {
-      directory,
-      shared,
-      canEnable,
-      languages: languagesOf(directory, config),
-      servers: Object.entries(servers)
-        .filter(([name]) => isExternal(name))
-        .map(([name, state]) => {
-          const active = owned.get(name);
-          const cached = cache.get(key(directory, name));
-          return {
-            name,
-            status: state.status,
-            source: config.globalNames.includes(name) ? 'global' : 'workspace',
-            tools: cached ?? active,
-            enabled: Boolean(canEnable && active?.length),
-            allowed: canEnable ? active : [],
-            error: displayFailure(state.error, config.mcp[name]),
-          };
-        }),
-    };
+    return (await resolveTools(directory, owned, config, servers)).rules;
   }
-  return [
-    implement(workspaceToolsOp, ({ id }) => list(id)),
-    implement(changeWorkspaceMcpOp, async ({ id, name, action }) => {
+
+  function operations(assistant: AssistantService) {
+    function scope(id: string) {
+      assistant.workspaceOf(id);
+      return assistant.runDirectory(id);
+    }
+    async function list(id: string): Promise<WorkspaceToolsDTO> {
       const directory = scope(id);
-      if (!isExternal(name)) throw unavailable();
-      const item = key(directory, name);
-      if (action === 'disable') {
-        unit.transact(() =>
-          db
-            .delete(grants)
-            .where(and(eq(grants.conversationId, id), eq(grants.name, name)))
-            .run(),
-        );
-      } else {
-        const config = await opencode.workspaceIntegrations(directory);
-        if (!config.mcp[name]) throw unavailable();
-        if (action === 'inspect' || action === 'enable') {
-          const servers = await opencode.mcpStatus(directory);
-          if (servers[name]?.status !== Status.Connected) throw unavailable();
-          if (action === 'inspect') cache.delete(item);
-          const names = await toolList(directory, name, config);
-          if (action === 'enable') {
-            const normalized = names.map((t) => workspaceToolName(name, t));
-            const candidates = new Map<string, string>();
-            for (const [other, state] of Object.entries(servers)) {
-              if (other === name || state.status !== Status.Connected || !isExternal(other)) continue;
-              // 前缀只筛出可能重名的已连接服务，不主动连接其他服务。
-              const prefix = toolName(other) + '_';
-              if (!normalized.some((t) => t.startsWith(prefix))) continue;
-              for (const t of await toolList(directory, other, config))
-                candidates.set(workspaceToolName(other, t), other);
-            }
-            const allowed = allowedByParent(db, id);
-            const tools = names.filter((t) => !allowed || allowed.get(name)?.includes(t));
-            if (assistant.get(id).agent?.role !== DevelopmentRole.Build || !tools.length) throw denied();
-            for (const t of tools) {
-              const tool = workspaceToolName(name, t);
-              const other = candidates.get(tool);
-              if (other !== undefined)
-                throw new AppError(ErrorCode.AssistantWorkspaceToolUnavailable, 'MCP tool name conflict', {
-                  name,
-                  other,
-                  tool,
-                  reason: 'conflict',
-                });
-              candidates.set(tool, name);
-            }
-            unit.transact(() =>
-              db
-                .insert(grants)
-                .values({ conversationId: id, name, tools })
-                .onConflictDoUpdate({ target: [grants.conversationId, grants.name], set: { tools } })
-                .run(),
-            );
-          }
+      const [config, servers] = await Promise.all([
+        opencode.workspaceIntegrations(directory),
+        opencode.mcpStatus(directory),
+      ]);
+      const shared = assistant
+        .list()
+        .filter((c) => c.id !== id && c.workspace?.directory === directory)
+        .map(({ id, title }) => ({ id, title }));
+      const owned = effectiveGrants(db, id);
+      const canEnable = assistant.get(id).agent?.role === DevelopmentRole.Build;
+      const { blocked } = await resolveTools(directory, owned, config, servers);
+      return {
+        directory,
+        shared,
+        canEnable,
+        languages: languagesOf(directory, config),
+        servers: Object.entries(servers)
+          .filter(([name]) => isExternal(name))
+          .map(([name, state]) => {
+            const active = owned.get(name);
+            const cached = cache.get(key(directory, name));
+            return {
+              name,
+              status: state.status,
+              source: config.globalNames.includes(name) ? 'global' : 'workspace',
+              tools: cached ?? active,
+              enabled: Boolean(canEnable && active?.length),
+              allowed: canEnable ? active : [],
+              blocked: blocked.get(name),
+              error: displayFailure(state.error, config.mcp[name]),
+            };
+          }),
+      };
+    }
+    return [
+      implement(workspaceToolsOp, ({ id }) => list(id)),
+      implement(changeWorkspaceMcpOp, async ({ id, name, action }) => {
+        const directory = scope(id);
+        if (!isExternal(name)) throw unavailable();
+        const item = key(directory, name);
+        if (action === 'disable') {
+          unit.transact(() =>
+            db
+              .delete(grants)
+              .where(and(eq(grants.conversationId, id), eq(grants.name, name)))
+              .run(),
+          );
         } else {
-          cache.delete(item);
-          if (action !== 'connect') await opencode.setMcpConnection(directory, name, false);
-          if (action !== 'disconnect') await opencode.setMcpConnection(directory, name, true);
+          const config = await opencode.workspaceIntegrations(directory);
+          if (!config.mcp[name]) throw unavailable();
+          if (action === 'inspect' || action === 'enable') {
+            const servers = await opencode.mcpStatus(directory);
+            if (servers[name]?.status !== Status.Connected) throw unavailable();
+            if (action === 'inspect') cache.delete(item);
+            const names = await toolList(directory, name, config);
+            if (action === 'enable') {
+              const allowed = allowedByParent(db, id);
+              const tools = names.filter((t) => !allowed || allowed.get(name)?.includes(t));
+              if (assistant.get(id).agent?.role !== DevelopmentRole.Build || !tools.length) throw denied();
+              const { blocked } = await resolveTools(directory, new Map([[name, tools]]), config, servers);
+              const problem = blocked.get(name)?.[0];
+              if (problem?.reason === 'list')
+                throw new AppError(ErrorCode.AssistantWorkspaceToolUnavailable, 'Failed to inspect the MCP tool list', {
+                  name: problem.other,
+                  reason: problem.reason,
+                });
+              if (problem)
+                throw new AppError(ErrorCode.AssistantWorkspaceToolUnavailable, 'MCP tool ownership unresolved', {
+                  name,
+                  ...problem,
+                });
+              unit.transact(() =>
+                db
+                  .insert(grants)
+                  .values({ conversationId: id, name, tools })
+                  .onConflictDoUpdate({ target: [grants.conversationId, grants.name], set: { tools } })
+                  .run(),
+              );
+            }
+          } else {
+            cache.delete(item);
+            if (action !== 'connect') await opencode.setMcpConnection(directory, name, false);
+            if (action !== 'disconnect') await opencode.setMcpConnection(directory, name, true);
+          }
         }
-      }
-      return list(id);
-    }),
-    implement(workspaceDiagnosticsOp, async ({ id, paths }) => {
-      const directory = scope(id);
-      const config = await opencode.workspaceIntegrations(directory);
-      return diagnostics(
-        { directory, env: deps.skills.scriptEnv(), clock: deps.clock, offline: deps.settings.get('network.offline') },
-        config,
-        paths,
-      );
-    }),
-  ];
+        return list(id);
+      }),
+      implement(workspaceDiagnosticsOp, async ({ id, paths }) => {
+        const directory = scope(id);
+        const config = await opencode.workspaceIntegrations(directory);
+        return diagnostics(
+          { directory, env: deps.skills.scriptEnv(), clock: deps.clock, offline: deps.settings.get('network.offline') },
+          config,
+          paths,
+        );
+      }),
+    ];
+  }
+  return { rules, operations };
 }

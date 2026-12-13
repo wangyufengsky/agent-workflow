@@ -1,19 +1,36 @@
-import { createServer, type Server } from 'node:http';
-import { createDeckOp, ErrorCode, listDecksOp, SlideLayout, updateSettingsOp } from '@aw/shared';
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import {
+  AssistantPage,
+  confirmAssistantCallOp,
+  createConversationOp,
+  createDeckFromConversationOp,
+  createDeckOp,
+  deleteConversationOp,
+  ErrorCode,
+  listConfirmationsOp,
+  listDecksOp,
+  ServerEventType,
+  SlideLayout,
+  sendAssistantMessageOp,
+  updateSettingsOp,
+} from '@aw/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createChromiumHost } from '../../../test/helpers/browser.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
 
 let server: Server;
 let origin: string;
 let host: ReturnType<typeof createChromiumHost>;
 let t: TestApp;
 const requests: string[] = [];
+let pendingArticle: PromiseWithResolvers<ServerResponse>;
 
 beforeAll(async () => {
   server = createServer((req, res) => {
     requests.push(`${req.method} ${req.url}`);
+    if (req.url === '/delayed') return pendingArticle.resolve(res);
     const pages: Record<string, string> = {
       '/article': '<title>发布说明</title><h1>发布步骤</h1><p>先检查，再发布。</p><img src="/gone.png" alt="">',
       '/login': '<title>登录</title><input type="password" aria-label="密码">',
@@ -30,6 +47,7 @@ beforeAll(async () => {
 afterAll(() => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))));
 beforeEach(async () => {
   requests.length = 0;
+  pendingArticle = Promise.withResolvers<ServerResponse>();
   host = createChromiumHost();
   t = await createTestApp({ browserHost: host });
   // 任务可以操作这个网站，PPT 资料仍只按只读打开。
@@ -80,4 +98,36 @@ it('不允许的地址、要登录与出错的网页报对应错误，不建 PPT
   });
   expect((await t.call(listDecksOp, {})).body.items).toEqual([]);
   expect(t.fake.sessions).toEqual([]);
+});
+
+it.each(['用户表单', '模型确认'])('%s 等待网页材料期间删除来源，拒绝创建且不遗留文稿或生成会话', async (entry) => {
+  const {
+    body: { id },
+  } = await t.call(createConversationOp, {});
+  const deck = { brief: '发布汇报', materials: [{ kind: 'web' as const, url: `${origin}/delayed` }] };
+  async function confirm() {
+    t.fake.enqueue(script().callAppTool('decks_create', deck).text('等待确认'));
+    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+    await t.call(sendAssistantMessageOp, {
+      id,
+      text: '帮我制作发布汇报',
+      context: { page: AssistantPage.Home, params: {} },
+    });
+    await idle;
+    const [pending] = (await t.call(listConfirmationsOp, { id })).body.items;
+    if (!pending) throw new Error('Missing confirmation');
+    return t.call(confirmAssistantCallOp, { id: pending.id });
+  }
+  const creating = entry === '用户表单' ? t.call(createDeckFromConversationOp, { source: { id }, deck }) : confirm();
+  const article = await pendingArticle.promise;
+  const deletion = await t.call(deleteConversationOp, { id });
+  article.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  article.end('<title>资料</title><h1>资料内容</h1><p>测试文档正文。</p>');
+  expect(deletion.status).toBe(204);
+  const response = await creating;
+  expect((await t.call(listDecksOp, {})).body.items).toEqual([]);
+  expect(t.fake.sessions.filter((s) => s.agent === 'aw-slides')).toEqual([]);
+  const error = { code: ErrorCode.AssistantConversationNotFound };
+  if (entry === '用户表单') expect(response).toMatchObject({ status: 404, body: { error } });
+  else expect(response).toMatchObject({ status: 200, body: { result: { ok: false, error } } });
 });

@@ -32,6 +32,7 @@ import {
   trustDevelopmentProjectOp,
   updateConversationOp,
 } from '@aw/shared';
+import { execa } from 'execa';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
@@ -397,6 +398,8 @@ it('列出可移除的构建和依赖目录，释放时重新检查嵌套私有�
   await writeFile(join(directory, 'backend/target/classes/App.class'), 'compiled');
   const lib = join(directory, 'node_modules', '.pnpm', 'lib@1.0.0', 'node_modules', 'lib');
   await writeFile(join(lib, 'bin', 'compile'), '#!/bin/sh', { mode: 0o755 });
+  await writeFile(join(lib, 'index.d.ts'), 'export {};');
+  await writeFile(join(lib, 'tsdoc-metadata.json'), '{}');
   await writeFile(join(lib, 'addon.node'), Buffer.from([0, 1, 2]));
   await writeFile(join(lib, 'package.json'), '{"name":"lib","version":"1.0.0"}');
   await writeFile(join(directory, 'node_modules', '.bin', 'compile'), '#!/bin/sh', { mode: 0o755 });
@@ -435,19 +438,19 @@ it('列出可移除的构建和依赖目录，释放时重新检查嵌套私有�
   expect(await readFile(join(other.directory, '.env'), 'utf8')).toBe('neighbor');
 });
 
-it('被忽略目录中的另一个仓库不能随构建产物清理', async () => {
-  const { project } = await addProject(app, { files: { '.gitignore': 'dist/\n' } });
+it.each(['dist', 'node_modules'])('被忽略的 %s 中的另一个仓库不能随产物清理', async (root) => {
+  const { project } = await addProject(app, { files: { '.gitignore': `${root}/\n` } });
   const projectId = project.id;
   const {
     body: { workspace },
   } = await app.call(openDevelopmentConversationOp, { projectId, kind: Kind.Isolated });
   if (!workspace) throw new Error('Missing workspace');
-  const nested = join(workspace.directory, 'dist', 'embedded');
+  const nested = join(workspace.directory, root, 'embedded');
   await mkdir(nested, { recursive: true });
   await runGit(['init', '-q', '-b', 'main'], { cwd: nested });
   await writeFile(join(nested, 'index.js'), 'local');
   const item = (await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items[0];
-  expect(item?.ignored.some((path) => path.startsWith('dist/embedded/'))).toBe(true);
+  expect(item?.ignored.some((path) => path.startsWith(`${root}/embedded/`))).toBe(true);
   expect(
     (await app.call(releaseDevelopmentWorkspaceOp, { id: workspace.id, outputsRevision: item?.outputsRevision })).body,
   ).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
@@ -490,4 +493,68 @@ it('产物扩展名不能掩盖带连字符或下划线的私人文件，移走�
   expect(after).toMatchObject({ ignored: [], outputs: ['dist/', 'node_modules/', 'target/'] });
   expect((await release(after?.outputsRevision)).status).toBe(204);
   expect(existsSync(directory)).toBe(false);
+});
+
+it('仅在依赖包和入口文件都可定位时将 TSDoc 元数据归为产物', async () => {
+  const { project } = await addProject(app, { files: { '.gitignore': 'node_modules/\n' } });
+  const {
+    body: { workspace },
+  } = await app.call(openDevelopmentConversationOp, { projectId: project.id, kind: Kind.Isolated });
+  if (!workspace) throw new Error('Missing workspace');
+  const dir = join(workspace.directory, 'node_modules', 'sample');
+  const inspect = async () => (await app.call(listDevelopmentWorkspacesOp, { projectId: project.id })).body.items[0];
+  await mkdir(dir, { recursive: true });
+  for (const file of ['package.json', 'tsdoc-metadata.json']) await writeFile(join(dir, file), '{}');
+  expect((await inspect())?.ignored).toEqual(['node_modules/sample/tsdoc-metadata.json']);
+  await writeFile(join(dir, 'index.js'), '{}');
+  const item = await inspect();
+  expect(item).toMatchObject({ ignored: [], outputs: ['node_modules/'] });
+  const response = await app.call(releaseDevelopmentWorkspaceOp, {
+    id: workspace.id,
+    outputsRevision: item?.outputsRevision,
+  });
+  expect(response.status).toBe(204);
+  expect(existsSync(workspace.directory)).toBe(false);
+});
+
+it('按锁文件安装的包可一次释放，包内多出的 JSON 和环境配置受保护', async () => {
+  const metadata = '// API Extractor\n{"tsdocVersion":"0.12","toolPackages":[]}';
+  const { project, repo } = await addProject(app, {
+    files: {
+      '.gitignore': 'node_modules/\n',
+      'package.json': '{"name":"demo","version":"1.0.0","dependencies":{"@example/lib":"file:lib"}}',
+      'lib/package.json': '{"name":"@example/lib","version":"1.0.0","main":"dist/index.js","files":["dist/"]}',
+      'lib/dist/index.js': 'exports.ok = true;',
+      'lib/dist/tsdoc-metadata.json': metadata,
+    },
+  });
+  const flags = ['--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--install-links'];
+  await execa('npm', ['install', '--package-lock-only', ...flags], { cwd: repo.path });
+  await repo.git('add', 'package-lock.json');
+  await repo.git('commit', '-m', 'Lock local dependency');
+  const {
+    body: { workspace },
+  } = await app.call(openDevelopmentConversationOp, { projectId: project.id, kind: Kind.Isolated });
+  if (!workspace) throw new Error('Missing workspace');
+  const { id, directory } = workspace;
+  await execa('npm', ['ci', ...flags], { cwd: directory });
+  const folder = 'node_modules/@example/lib/dist';
+  expect(await readFile(join(directory, folder, 'tsdoc-metadata.json'), 'utf8')).toBe(metadata);
+  const inspect = async () => (await app.call(listDevelopmentWorkspacesOp, { projectId: project.id })).body.items[0];
+  const installed = await inspect();
+  expect(installed).toMatchObject({ outputs: ['node_modules/'], changes: [], ignored: [] });
+  const release = () => app.call(releaseDevelopmentWorkspaceOp, { id, outputsRevision: installed?.outputsRevision });
+  const files = [`${folder}/.env`, `${folder}/notes.json`];
+  for (const path of files) await writeFile(join(directory, path), path);
+  expect((await inspect())?.ignored).toEqual(files);
+  expect((await release()).body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+  for (const path of files) {
+    expect(await readFile(join(directory, path), 'utf8')).toBe(path);
+    await rename(join(directory, path), join(repo.path, path.replaceAll('/', '-')));
+  }
+  expect((await release()).status).toBe(204);
+  expect(existsSync(directory)).toBe(false);
+  expect((await listWorktrees(repo.path)).map((tree) => tree.path)).toEqual([repo.path]);
+  expect(await repo.git('rev-parse', String(workspace.branch))).toBe(workspace.baseSha);
+  expect(await readFile(join(repo.path, 'lib/dist/tsdoc-metadata.json'), 'utf8')).toBe(metadata);
 });

@@ -37,10 +37,18 @@ export function DelegationActions({ conversation: c, jobs }: Props & { jobs: Col
   const stop = useStop(c.id);
   const send = useSendMessage();
   const context = useAssistantPage();
+  const chats = useQuery(conversationsQuery);
   if (!jobs.length) return null;
+  const parents = new Map(chats.data?.map((item) => [item.id, item.delegationParentId]));
+  const active = chats.data?.some((item) => {
+    if (!item.delegationActive) return false;
+    let parent = item.delegationParentId;
+    while (parent && parent !== c.id) parent = parents.get(parent);
+    return parent === c.id;
+  });
   return (
     <>
-      {jobs.some((job) => job.status === 'running') && (
+      {active && (
         <Button size="sm" pending={stop.isPending} onClick={() => stop.mutate(undefined)}>
           {C.stopAll}
         </Button>

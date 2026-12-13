@@ -1003,12 +1003,14 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 | 表 | 列、索引与生命周期 |
 | --- | --- |
-| assistant_delegations | id 为委派请求标识，parent_id 引用对话并级联，child_id 唯一。按 parent_id、created_at 检索。保存 goal、expected、directory、role、agent、mode。可空的 source_seq 是模型发起委派时的父消息定位。结束后记录 finished_at、outcome、result、problem。子对话删除后仍保留已交付结果 |
+| assistant_delegations | id 为委派请求标识，parent_id 指向来源对话，child_id 唯一。按 parent_id、created_at 检索。保存 goal、expected、directory、role、agent、mode。可空的 source_seq 是模型发起委派时的父消息定位。结束后记录 finished_at、outcome、result、problem。子对话删除后仍保留已交付结果 |
 | assistant_mcp_grants | conversation_id、name 联合主键，tools 为用户启用的工具名清单。随对话删除，不保存连接凭据 |
 | assistant_task_transfers | task_id 主键，随任务删除。conversation_id、request_id 唯一，seq 定位原消息，无原消息时指向本次创建的实体记录。来源删除后仍保留任务一侧的标识与已确认快照 |
 | assistant_collaboration_sources | 主键为 (kind, id)，按 conversation_id 索引。仅保存来源 conversation_id、seq。保留已删对话的定位凭据，查询有效列表时连接实际对话和业务对象 |
 
 `0073_collaboration_sources` 新增轻量定位表和委派 source_seq，旧委派保留空定位。原 `assistant_search` 只保存可见文字，`assistant_sources` 还含从业务页交给助手的反向关系，都无法证明对象由哪条讨论创建。因此迁移将旧库 search_bytes 置零，首次查询才从 JSONL 按既有历史页增量提取正文和来源。删除对话前先完成该对话的增量索引。不会复制业务状态、提示、答案或演示文稿内容。
+
+`0074_retained_delegation_source` 保留原有委派行，解除 parent_id 的删除级联。清理父会话时，在同一事务中清空委派卡的消息定位、目标、预期、目录、执行者、结果与错误。子会话仍可查阅，保留父子标识及角色和权限上限。若父级或祖先已收紧授权，按删除时的实际范围收紧子委派上限，不恢复原先较宽的授权。两侧都已删除时清理关系。迁移前已级联删除的关联无法凭标题恢复。
 
 老数据从任务交接、任务跟进和实体记录恢复。旧问答的追问也会产出实体卡，须同一轮有对应 `knowledge_ask` 完整成功回执。仅浏览、残缺回执或无可靠依据时不推断来源。新记录以服务端操作标识区分创建与追问。新建协作的确认卡可带当前用户提问的 sourceSeq，延迟确认后仍指向原提问。应用自动回送没有用户提问时取真实确认卡或实体记录。
 

@@ -8,8 +8,10 @@ import {
   KnowledgeTurnStatus,
   knowledgeLink,
 } from '@aw/shared';
+import type { Db } from '../../core/db/database.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { KnowledgeService, TurnEnded } from '../knowledge/index.ts';
+import { createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { SourceHandoff } from './assistant.sources.ts';
 
@@ -43,6 +45,7 @@ function describeCitation(citation: CitationDTO): string {
  * research itself (03 §2.1), and the knowledge page still shows the outcome.
  */
 export function createKnowledgeRelay(deps: {
+  db: Db;
   knowledge: KnowledgeService;
   conversations: AssistantService;
   handoff: SourceHandoff;
@@ -50,6 +53,7 @@ export function createKnowledgeRelay(deps: {
   log: Logger;
 }) {
   const { knowledge, conversations, prompts, log } = deps;
+  const repo = createAssistantRepo(deps.db);
   /** Assistant conversation id by knowledge turn id. */
   const waiting = new Map<string, string>();
 
@@ -87,7 +91,7 @@ export function createKnowledgeRelay(deps: {
     waiting.delete(turnId);
     const sends: Promise<void>[] = [];
     for (const id of recipients) {
-      if (typeof id !== 'string') continue;
+      if (typeof id !== 'string' || !repo.findConversation(id)) continue;
       deps.handoff.deliverKnowledge(conversation, id, message(conversation, turnId));
       sends.push(conversations.flush(id));
     }
@@ -107,12 +111,15 @@ export function createKnowledgeRelay(deps: {
       const turn = conversation.turns.at(-1);
       // ask and followUp return the conversation with the turn they started.
       if (turn === undefined) throw new Error(`Knowledge conversation ${conversation.id} has no turn`);
-      deps.handoff.rememberOrigin(conversation, assistantConversationId);
-      waiting.set(turn.id, assistantConversationId);
-      // The turn may have ended while the operation returned; the message then waits for the assistant's turn to end.
-      const now = knowledge.get(conversation.id).turns.find((t) => t.id === turn.id);
-      if (now !== undefined && now.status !== KnowledgeTurnStatus.Researching) {
-        relayLater({ conversationId: conversation.id, turnId: turn.id });
+      // 研究启动期间原讨论可以独立删除，此时保留问答，不再向已删除的会话转发。
+      if (repo.findConversation(assistantConversationId)) {
+        deps.handoff.rememberOrigin(conversation, assistantConversationId);
+        waiting.set(turn.id, assistantConversationId);
+        // The turn may have ended while the operation returned; the message then waits for the assistant's turn to end.
+        const now = knowledge.get(conversation.id).turns.find((t) => t.id === turn.id);
+        if (now !== undefined && now.status !== KnowledgeTurnStatus.Researching) {
+          relayLater({ conversationId: conversation.id, turnId: turn.id });
+        }
       }
       return {
         status: 'researching',

@@ -136,3 +136,19 @@ it('已连接时清单读取失败返回独立错误，保留授权并可修正�
   });
   expect((await change('reports')).body.servers.find((server) => server.name === 'reports')?.allowed).toEqual(['new']);
 });
+
+it('重连后清单不可读时仅暂停可能冲突的授权，重新检查成功后沿用原授权', async () => {
+  service('git', 'status', 'lab_issues');
+  expect((await change('git')).status).toBe(200);
+  service('git_lab', 'invalid');
+  const getGrant = async () => (await t.call(workspaceToolsOp, { id })).body.servers.find((s) => s.name === 'git');
+  expect(await getGrant()).toMatchObject({
+    allowed: ['status', 'lab_issues'],
+    blocked: [{ tool: 'git_lab_issues', other: 'git_lab', reason: 'list' }],
+  });
+  service('git_lab', 'users');
+  expect((await change('git_lab', 'inspect')).status).toBe(200);
+  const grant = await getGrant();
+  expect(grant?.blocked).toBeUndefined();
+  expect(grant?.allowed).toEqual(['status', 'lab_issues']);
+});

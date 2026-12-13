@@ -2,15 +2,13 @@ import type { AssistantTurnStatus, DevelopmentRole, PermissionMode } from '@aw/s
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { assistantConversationsTable } from './assistant.table.ts';
 
-// 父对话拥有委派卡。清理子对话不删除已返回的证据；子会话 ID 仍可标识结果来源。
+// 父子任一方仍在就保留关系。删除父对话后，子对话仍有来源标记与委派范围。
 export const assistantDelegationsTable = sqliteTable(
   'assistant_delegations',
   {
     id: text('id').primaryKey(),
     sourceSeq: integer('source_seq'),
-    parentId: text('parent_id')
-      .notNull()
-      .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
+    parentId: text('parent_id').notNull(),
     childId: text('child_id').notNull().unique(),
     goal: text('goal').notNull(),
     expected: text('expected').notNull(),
