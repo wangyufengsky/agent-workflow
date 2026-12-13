@@ -1,12 +1,21 @@
-import { realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse, YAMLError } from 'yaml';
 import { z } from 'zod';
-import { contents, digest, jsonFile, type PackageFiles, verifyPackage } from './assistant.workspace-package-files.ts';
+import { matchesLauncher } from './assistant.workspace-package-files.launchers.ts';
+import {
+  contents,
+  digest,
+  jsonFile,
+  type PackageFiles,
+  packageLink,
+  packageOwner,
+  verifyPackage,
+} from './assistant.workspace-package-files.ts';
 
 const modules = z.object({
   packageManager: z.string().startsWith('pnpm@10.'),
-  virtualStoreDir: z.literal('.pnpm'),
+  virtualStoreDir: z.string(),
   storeDir: z.string(),
 });
 const lock = z.object({
@@ -19,6 +28,11 @@ const lock = z.object({
     }),
   ),
 });
+const state = z.object({
+  lastValidatedTimestamp: z.number(),
+  projects: z.object({}),
+  settings: z.object({ nodeLinker: z.literal('isolated') }),
+});
 const index = z.object({
   name: z.string(),
   version: z.string(),
@@ -29,7 +43,8 @@ async function yamlFile<T>(file: string, schema: z.ZodType<T>) {
   const data = await contents(file);
   if (!data) return;
   try {
-    return schema.safeParse(parse(data.toString(), { logLevel: 'silent' })).data;
+    const parsed = schema.safeParse(parse(data.toString(), { logLevel: 'silent' }));
+    if (parsed.success) return { value: parsed.data, hash: digest(data) };
   } catch (error) {
     if (error instanceof YAMLError || error instanceof RangeError) return;
     throw error;
@@ -38,10 +53,14 @@ async function yamlFile<T>(file: string, schema: z.ZodType<T>) {
 
 // pnpm v10 索引用归档完整性摘要的前 32 字节定位，作用域名中的斜线会转换成加号。
 // 不能信任工作区内自行放置的索引，也不根据包内的 package.json 推测安装来源。
-async function indexes(cwd: string, prefix: string) {
-  const layout = await yamlFile(join(cwd, prefix, 'node_modules/.modules.yaml'), modules);
+async function indexes({ cwd, hashes }: PackageFiles, prefix: string) {
+  const root = `${prefix}node_modules/`;
+  const layoutFile = await yamlFile(join(cwd, root, '.modules.yaml'), modules);
+  if (!layoutFile) return;
+  const layout = layoutFile.value;
   if (
-    !layout ||
+    // pnpm 在 Windows 上写绝对路径，在其余系统写相对路径。
+    resolve(cwd, root, layout.virtualStoreDir) !== join(cwd, root, '.pnpm') ||
     !isAbsolute(layout.storeDir) ||
     /^[/\\]{2}/u.test(layout.storeDir) ||
     basename(layout.storeDir) !== 'v10'
@@ -51,8 +70,20 @@ async function indexes(cwd: string, prefix: string) {
   if (!store) return;
   const outside = relative(cwd, store);
   if (!isAbsolute(outside) && !outside.startsWith(`..${sep}`)) return;
-  const pinned = await yamlFile(join(cwd, prefix, 'pnpm-lock.yaml'), lock);
+  const pinned = (await yamlFile(join(cwd, prefix, 'pnpm-lock.yaml'), lock))?.value;
   if (!pinned) return;
+  hashes.set(`${root}.modules.yaml`, layoutFile.hash);
+  const hidden = await yamlFile(join(cwd, root, '.pnpm/lock.yaml'), lock);
+  if (
+    hidden &&
+    Object.entries(hidden.value.packages).every(
+      ([key, pkg]) =>
+        Object.hasOwn(pinned.packages, key) && pinned.packages[key]?.resolution.integrity === pkg.resolution.integrity,
+    )
+  )
+    hashes.set(`${root}.pnpm/lock.yaml`, hidden.hash);
+  const workspace = await yamlFile(join(cwd, root, '.pnpm-workspace-state-v1.json'), state);
+  if (workspace) hashes.set(`${root}.pnpm-workspace-state-v1.json`, workspace.hash);
   const entries = new Map<string, { name: string; version: string; path: string; hasBin: boolean }>();
   for (const [key, pkg] of Object.entries(pinned.packages)) {
     const integrity = pkg.resolution.integrity;
@@ -90,51 +121,6 @@ function physicalPath(file: string) {
   }
 }
 
-// pnpm 10 的 POSIX 启动器。依赖可在不同工作树间复用，安装根目录可能不同，
-// 但每一级模块搜索路径都由已验证的入口确定。保留任何额外行或改写。
-function matchesLauncher(script: string, target: string, entry: string) {
-  const marker = '/node_modules/.pnpm/';
-  const paths: string[] = [];
-  const base = script.match(/^ {2}export NODE_PATH="(\/[^"$`\n:]*?\/node_modules\/\.pnpm)\//mu)?.[1];
-  if (base) {
-    const store = entry.slice(0, entry.indexOf(marker) + marker.length - 1);
-    for (let dir = dirname(entry); dir.startsWith(store); dir = dirname(dir)) {
-      if (basename(dir) !== 'node_modules') paths.push(`${base}${dir.slice(store.length)}/node_modules`);
-    }
-  }
-  const search = paths.join(':');
-  const header = `#!/bin/sh
-basedir=$(dirname "$(echo "$0" | sed -e 's,\\\\,/,g')")
-
-case \`uname\` in
-    *CYGWIN*|*MINGW*|*MSYS*)
-        if command -v cygpath > /dev/null 2>&1; then
-            basedir=\`cygpath -w "$basedir"\`
-        fi
-    ;;
-esac
-
-`;
-  const env = search
-    ? `if [ -z "$NODE_PATH" ]; then
-  export NODE_PATH="${search}"
-else
-  export NODE_PATH="${search}:$NODE_PATH"
-fi
-`
-    : '';
-  const node = `if [ -x "$basedir/node" ]; then
-  exec "$basedir/node"  "$basedir/${target}" "$@"
-else
-  exec node  "$basedir/${target}" "$@"
-fi
-`;
-  const native = `"$basedir/${target}"   "$@"
-exit $?
-`;
-  return script === header + env + node || script === header + env + native;
-}
-
 const manifest = z.object({ bin: z.union([z.string(), z.record(z.string(), z.string())]) });
 
 // pnpm 还会在工作区和包内生成启动器。校对实际相对入口及其所属包声明，不执行脚本或读链接目标。
@@ -144,11 +130,18 @@ async function verifyLaunchers(proof: PackageFiles, launchers: string[], command
     const file = join(proof.cwd, path);
     const data = await contents(file);
     const script = data?.toString();
-    const target = script?.match(/\n(?: {2}exec node {2})?"\$basedir\/([^"\n]+)" +"\$@"\n(?:fi|exit \$\?)\n$/u)?.[1];
+    const target = script?.match(/(?:\$basedir\/|%~dp0\\)(\.\.[^"\r\n]+)/u)?.[1]?.replaceAll('\\', '/');
     if (data && target && script) {
       const candidate = resolve(dirname(file), target);
       const entry = candidate.startsWith(proof.cwd + sep) && physicalPath(candidate);
-      if (entry && commands.has(`${basename(path)}:${entry}`) && matchesLauncher(script, target, entry)) {
+      const name = basename(path);
+      const command = name.replace(/\.(?:cmd|ps1)$/iu, '');
+      if (
+        entry &&
+        commands.has(`${command}:${entry}`) &&
+        relative(dirname(file), candidate).split(sep).join('/') === target &&
+        matchesLauncher(script, target, name.slice(command.length).toLowerCase(), entry)
+      ) {
         proof.hashes.set(path, digest(data));
         proof.blocked.delete(path);
         continue;
@@ -158,10 +151,10 @@ async function verifyLaunchers(proof: PackageFiles, launchers: string[], command
   }
 }
 
-export async function pnpmPackages(proof: PackageFiles, prefix: string, files: string[], paths: ReadonlySet<string>) {
+export async function pnpmPackages(proof: PackageFiles, prefix: string, files: string[]) {
   const commands = new Set<string>();
   const store = `${prefix}node_modules/.pnpm/`;
-  const pinned = await indexes(proof.cwd, prefix);
+  const pinned = await indexes(proof, prefix);
   const packages = new Map<string, string[]>();
   for (const file of files) {
     if (!file.startsWith(store)) continue;
@@ -195,8 +188,20 @@ export async function pnpmPackages(proof: PackageFiles, prefix: string, files: s
       if (proof.hashes.has(path)) commands.add(`${key}:${join(proof.cwd, path)}`);
     }
   }
-  const launchers = [...paths].filter(
-    (path) => path.startsWith(prefix) && /(?:^|\/)node_modules\/\.bin\/[^/]+$/u.test(path),
-  );
+  const launchers = files.filter((path) => /(?:^|\/)node_modules\/\.bin\/[^/]+$/u.test(path));
   await verifyLaunchers(proof, launchers, commands);
+  // 虚拟库外允许包目录链接，不能把同名的普通目录当成包管理器生成的链接。
+  for (const path of files) {
+    if (proof.hashes.has(path) || proof.blocked.has(path)) continue;
+    if (packageLink.test(path)) {
+      const link = join(proof.cwd, path);
+      if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        proof.hashes.set(path, digest(readlinkSync(link, { encoding: 'buffer' })));
+        continue;
+      }
+    }
+    // 未登记的包和工具缓存都按目录提示，避免几千个文件淹没其他需要保留的内容。
+    const folder = path.match(/^(?:[^/]+\/)*?node_modules\/\.(?!pnpm\/|bin\/)[^/]+\//u)?.[0];
+    proof.blocked.set(path, packageOwner(path) ?? folder ?? path);
+  }
 }

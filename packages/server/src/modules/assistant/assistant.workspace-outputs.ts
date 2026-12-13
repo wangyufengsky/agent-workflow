@@ -3,20 +3,18 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { runGit } from '../git/index.ts';
 import { dependencyFiles } from './assistant.workspace-dependencies.ts';
-import { contents, digest } from './assistant.workspace-package-files.ts';
+import { contents, digest, packageLink, packageOwner } from './assistant.workspace-package-files.ts';
 
 const entries = ['index.js', 'index.cjs', 'index.mjs', 'index.d.ts'];
 const binaries = /(?:^|\/)\.?bin\/[\w-]+(?:\.(?:cmd|ps1|bat))?$/u;
-const packageLink = /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+$/u;
 // 连字符和下划线只在文件名中分隔本地资料标识，避免误拦 local-pkg、token-types 等依赖目录。
 const localData = /(?:^|\/)(?:secrets?|private|credentials?|local|backup|tokens?)(?:[./]|[-_][^/]*\.[^/]+$|$)/iu;
 
 // TSDoc 在包入口旁生成元数据。按最近的 node_modules 定位包（含作用域和 pnpm 嵌套），
 // 只用 Git 已列出的路径，不读链接目标，也不把同包里其它 JSON 当作产物。
-function isPackageDocs(path: string, paths: ReadonlySet<string>) {
+function isPackageDocs(owner: string, path: string, paths: ReadonlySet<string>) {
   if (!path.endsWith('/tsdoc-metadata.json')) return false;
-  const owner = /^(?:[^/]+\/)*node_modules\/(?:@[^/]+\/)?[^@./][^/]*\//u.exec(path)?.[0];
-  if (!owner || !paths.has(`${owner}package.json`)) return false;
+  if (!paths.has(`${owner}package.json`)) return false;
   const dir = path.slice(0, path.lastIndexOf('/') + 1);
   return entries.some((entry) => paths.has(dir + entry));
 }
@@ -32,17 +30,17 @@ function outputDirectory(cwd: string, path: string, paths: ReadonlySet<string>, 
   if (root.endsWith('node_modules/')) {
     if (/(?:^|\/)\.(?!pnpm\/|bin\/|package-lock\.json$|modules\.yaml$|pnpm-workspace-state-v1\.json$)/u.test(file))
       return;
-    const owner = /^(?:[^/]+\/)*node_modules\/(?:@[^/]+\/)?[^@./][^/]*\//u.exec(path)?.[0];
+    const owner = packageOwner(path);
     const entry = owner && path.slice(owner.length);
-    // 没有 npm 锁的旧工作区仍识别模块入口、TSDoc 与可执行入口，不把同目录的任意脚本视作入口。
-    if (isPackageDocs(path, paths)) return root;
+    // 没有锁文件的旧工作区仍识别模块入口、TSDoc 与可执行入口，不把同目录的任意脚本视作入口。
     if (
       owner &&
       entry &&
-      (entries.includes(entry) ||
+      (isPackageDocs(owner, path, paths) ||
+        entries.includes(entry) ||
         entry === 'package.json' ||
         (entry.endsWith('.node') &&
-          paths.has(owner + 'package.json') &&
+          paths.has(`${owner}package.json`) &&
           entries.some((name) => paths.has(owner + name))))
     )
       return root;

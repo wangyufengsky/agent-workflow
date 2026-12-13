@@ -5,6 +5,13 @@ import type { z } from 'zod';
 
 export const digest = (content: Buffer) => `sha512-${createHash('sha512').update(content).digest('base64')}`;
 
+export const packageLink = /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+$/u;
+
+// 以最近一层 node_modules 定位包根，作用域名与包名一起用于保留提示。
+export function packageOwner(path: string) {
+  return /^(?:[^/]+\/)*node_modules\/(?:@[^/]+\/)?[^@./][^/]*\//u.exec(path)?.[0];
+}
+
 export type PackageFiles = {
   cwd: string;
   hashes: Map<string, string>;
