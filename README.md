@@ -53,6 +53,14 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### 项目会话与助手工作区（v2.0.0）
+
+- **从一次讨论开始。** 在左栏切换项目和会话，可从同一个输入框开始开发任务、知识问答或 PPT。协作面板能查看各项进度、定位来源消息，也能回到子会话继续讨论。
+- **边看边改。** 开发对话可使用当前目录或独立 Git 工作区。在标签页之间切换文件、差异、终端和浏览器，引用选中的代码或网页内容。可以先查看影响范围，再撤销或恢复助手本轮可追溯的文件改动。
+- **接着已有成果工作。** 在对话旁预览 PPT，按需打开编辑器。将讨论和材料交给任务后，可以跟踪执行结果。个人 Skill 支持管理文件与版本。
+- **更清楚地掌握执行状态。** 整组停止会覆盖正在准备工作区的子会话。中断后可定位已经创建的成果，无法确认结果的操作不会自动重做。问答或 PPT 创建回滚时，对话不会留下这次失败的成果链接。
+- **减少重复确认。** 选择「本对话内允许」后，紧接着的同范围申请也能复用已生效的授权。历史中可以展开查看申请范围和答复。释放隔离工作区时，会保留 pnpm 安装目录中无法确认归属的手写文件。
+
 ### 比对报告与长内容布局（v1.9.2）
 
 在比对任务的「结果」里点「导出完整报告」保存 Markdown。可以直接导出已有任务的报告，页面筛选只影响当前列表。展开一笔交易可查看映射、规则和结论的依据。项目设计的处理步骤将下一节点名称与到达条件分行显示，离线阅读器也使用相同布局。
@@ -284,16 +292,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v1.9.2** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.0** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-1.9.2-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_1.9.2_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_1.9.2_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-1.9.2-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-1.9.2-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-1.9.2-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.0.0-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.0_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.0_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.0.0-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.0.0-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.0.0-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -340,7 +348,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_1.9.2_amd64.deb
+sudo apt install ./agent-workflow_2.0.0_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -348,8 +356,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-1.9.2-x86_64.AppImage
-./agent-workflow-1.9.2-x86_64.AppImage
+chmod +x agent-workflow-2.0.0-x86_64.AppImage
+./agent-workflow-2.0.0-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。
