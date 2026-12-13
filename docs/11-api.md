@@ -435,7 +435,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | GET | `/assistant/conversations/:id/transcript?afterSeq=` | 消息流分页（非清单路由，格式同 `/attempts/:id/transcript`；`done` 恒为 false：对话不会结束） |
 | GET | `/assistant/external-mcp` | `assistant.externalMcp`（read，仅界面）：`{ items: Array<{ name, status: ExternalMcpStatus, error: string \| null }> }`：opencode `mcp.status`（助手目录）报告的 MCP 服务器，去掉应用自己的 `agent-workflow` 与 `agent-workflow-app`，按名称排序；opencode 没就绪 503 `OPENCODE_NOT_READY`（28 §4） |
 | GET | `/assistant/conversations/:id/files` | `{ items: Array<{ path, absolutePath, size, modifiedAt }> }`：`files/<id>/` 下助手写的文件 |
-| GET | `/assistant/conversations/:id/confirmations` | `{ items: AssistantConfirmationDTO[] }`，按创建时间；`AssistantConfirmationDTO = { id, conversationId, operationId, title, risk, input, status, result: { ok: true, output } \| { ok: false, error } \| null, createdAt, resolvedAt }`；无返回值的成功操作及旧版缺失 output 的成功记录均返回 `output: null` |
+| GET | `/assistant/conversations/:id/confirmations` | `{ items: AssistantConfirmationDTO[] }`，按创建时间；`AssistantConfirmationDTO = { id, conversationId, operationId, title, risk, input, status, executing?: true, producedId?: string, result: { ok: true, output } \| { ok: false, error } \| null, createdAt, resolvedAt }`；无返回值的成功操作及旧版缺失 output 的成功记录均返回 `output: null` |
 | POST | `/assistant/confirmations/:id/confirm` | `{ alwaysAllow? }`：执行操作并把结果作为下一条消息发回会话；`alwaysAllow` 只允许 write 级（critical 400 `VALIDATION_FAILED`），同时把操作加入 `assistant.alwaysAllow`；已处理 409 `STATE_TRANSITION_INVALID`；不存在 404 `ASSISTANT_CONFIRMATION_NOT_FOUND` |
 | POST | `/assistant/confirmations/:id/cancel` | 会话收到「用户取消了该操作」 |
 | GET | `/assistant/memories` | `memory.list`，read，返回 `{ items: AssistantMemoryDTO[] }`，按更新倒序。 |
@@ -898,12 +898,14 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET /skills/:id/versions/:version/export | 文件名与 ZIP 的 Base64 内容 | 读 |
 | GET /assistant/development/activity | 可按 projectId 查询实际目录、分支、变更数、终端数、终端归属和写入者 | 读 |
 
-从讨论新建知识问答、PPT 时，提交前删除来源不创建，提交后删除仍返回已创建的 ID。模型建稿获批后来源消失，确认接口按原 result 返回执行成败，已删除会话不再接收回送。
+确认响应与事件中，`executing` 只在当前服务执行该确认且尚无结果时出现。已批准、结果为空、没有执行标志时，按 `producedId` 与操作类型或委派请求 ID 查找本次成果。没有可靠依据时提示结果未知，不自动重试。
+
+从讨论新建知识问答、PPT 时，对象、材料、首轮、执行和来源一起提交。追加来源记录失败返回 `ASSISTANT_SOURCE_WRITE_FAILED`，回滚本次创建，不派发。提交前删除来源不创建，提交后删除仍返回已创建的 ID。模型建稿获批后来源消失，确认接口按原 result 返回执行成败，已删除会话不再接收回送。
 
 `CollaborationDTO` 是按 kind 区分的联合，公共字段为 id、title、conversationId、seq、updatedAt、status、problem 和 inboxIds。没有可信序号时 seq 为 null。problem 仅为错误码或 null，界面按错误码显示中文原因与恢复办法。委派记录只有诊断文本时 problem 为 null，按委派状态给出提示。只返回对象当前进度和可用请求，详情继续按原业务接口读取。
 
 - `task` 含 key、projectId、当前节点 stage、当前计划的 done 和 total，以及待答问题 questions（id 与题干 title）。
-- `knowledge_conversation` 含 projectId 和最新 attemptId。 `deck` 含最新 attemptId 与页数 slides。
+- `knowledge_conversation` 含 projectId 和最新 attemptId。 `deck` 含最新 attemptId 与页数 slides。旧对象没有首轮时 attemptId 为 null，状态为 failed，problem 分别为 KNOWLEDGE_NOT_STARTED、DECK_NOT_STARTED，不虚构执行或待办。问答列表保留原条目，turnCount 为 0，详情可由用户继续。两种旧记录直接请求停止均返回对应的 409。
 - `delegation` 含 childId、removed 和 queuePosition。queuePosition 有值就显示真实排队位置。已清理子对话仍保留父方的委派记录。
 
 用户从讨论点击创建的三个操作只供客户端使用，沿用原业务校验与授权。提交前选取的 seq 须指向当前对话中的用户消息或助手回复。没有原消息时，成功创建的实体记录提供回跳位置。工具发起按原权限策略处理。

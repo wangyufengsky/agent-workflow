@@ -526,6 +526,13 @@
       "when": 1797127602685,
       "tag": "0074_retained_delegation_source",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1797147450909,
+      "tag": "0075_confirmation_product",
+      "breakpoints": true
     }
   ]
 }

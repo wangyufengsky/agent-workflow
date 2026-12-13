@@ -157,7 +157,7 @@ export function createAssistantRepo(db: DbExecutor) {
         .run();
     },
 
-    insertConfirmation(row: Omit<Confirmation, 'result' | 'resolvedAt'>): void {
+    insertConfirmation(row: Omit<Confirmation, 'result' | 'resolvedAt' | 'producedId'>): void {
       db.insert(confirmations)
         .values({ ...row, input: JSON.stringify(row.input) })
         .run();
@@ -199,6 +199,10 @@ export function createAssistantRepo(db: DbExecutor) {
           to,
         });
       }
+    },
+    /** 和业务对象在同一事务落库，回执中断时仍可核对本次创建。 */
+    linkConfirmation(id: string, producedId: string): void {
+      db.update(confirmations).set({ producedId }).where(eq(confirmations.id, id)).run();
     },
     /** What the confirmed operation returned, written once it ran. */
     setConfirmationResult(id: string, result: AssistantConfirmationResult): void {

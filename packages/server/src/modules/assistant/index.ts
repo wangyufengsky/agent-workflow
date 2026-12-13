@@ -138,7 +138,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const analysisRelay = createAnalysisRelay({ ...deps, conversations });
   const breakdownRelay = createBreakdownRelay({ ...deps, conversations });
   // Work the assistant starts and later reports on: tasks (15 §6), member analyses (33 §6), initiatives' AI runs (34 §10).
-  const run = async (conversationId: string, impl: OperationImpl, input: unknown) => {
+  const run: typeof taskRelay.run = async (conversationId, impl, input, onCreated) => {
     if (impl.contract.id === actAssistantBrowserOp.id)
       return deps.browser.confirmAssistantAction(
         conversationId,
@@ -147,7 +147,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     if (impl.contract.id === createAssistantMemoryOp.id) return saveConfirmedMemory(memory, conversationId, input);
     if (analysisRelay.handles(impl)) return analysisRelay.run(conversationId, input);
     if (breakdownRelay.handles(impl)) return breakdownRelay.run(conversationId, impl, input);
-    return taskRelay.run(conversationId, impl, input);
+    return taskRelay.run(conversationId, impl, input, onCreated);
   };
   const handoff = createSourceHandoff(deps, conversations);
   const relay = createKnowledgeRelay({ ...deps, conversations, handoff });

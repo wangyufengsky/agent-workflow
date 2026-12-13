@@ -100,12 +100,18 @@ export function createTaskRelay(deps: {
       started = true;
       await Promise.all(repo.conversationIds().map(flush));
     },
-    async run(conversationId: string, impl: OperationImpl, input: unknown): Promise<unknown> {
+    async run(
+      conversationId: string,
+      impl: OperationImpl,
+      input: unknown,
+      onCreated?: (id: string) => void,
+    ): Promise<unknown> {
       if (impl.contract.id !== createTaskOp.id) return impl.run(input);
       return implement(createTaskOp, (request) =>
         deps.tasks.create(request, (taskId) => {
           conversations.get(conversationId);
           repo.insert(taskId, conversationId, clock.now());
+          onCreated?.(taskId);
         }),
       ).run(input);
     },

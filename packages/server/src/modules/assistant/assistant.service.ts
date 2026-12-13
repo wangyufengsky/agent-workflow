@@ -188,7 +188,7 @@ const titleOf = (text: string) =>
  * Messages go out with the per-turn context; the session's events become the conversation's message stream.
  */
 export function createAssistantService(deps: AssistantServiceDeps) {
-  const { db, unit, events, clock, log, opencode, settings, attachments, context, slots, sessions: dispatch } = deps;
+  const { db, unit, clock, log, opencode, settings, attachments, context, slots, sessions: dispatch } = deps;
   const repo = createAssistantRepo(db);
   const sources = createSourceRepo(db);
   // opencode 使用真实路径判断目录边界，macOS 的 /var 等别名也必须先规范化。
@@ -211,7 +211,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   const transcripts = createTranscriptStore<{ id: string }>({
     fileOf: transcriptFile,
     onAppend: (c, entries) =>
-      events.publish({ type: ServerEventType.AssistantTranscript, data: { conversationId: c.id, entries } }),
+      unit.publish({ type: ServerEventType.AssistantTranscript, data: { conversationId: c.id, entries } }),
     clock,
   });
 
@@ -1895,7 +1895,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const entity = producedEntity(contract, output);
       if (entity !== undefined) {
         record(get(id), [{ kind: TranscriptEntryKind.EntityRef, data: entity, operationId: contract.id, sourceSeq }]);
-        publish(id);
+        unit.afterCommit(() => publish(id));
       }
     },
 

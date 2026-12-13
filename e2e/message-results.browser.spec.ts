@@ -1,4 +1,4 @@
-import { type AssistantConfirmationDTO, ServerEventType } from '@aw/shared';
+import { type AssistantConfirmationDTO, ServerEventType, ThemeId } from '@aw/shared';
 import { type APIRequestContext, expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
@@ -30,7 +30,7 @@ test('同轮两次确认合并，手动展开不受迟到的结果影响，刷�
   const saved = await (await request.get(`${API_BASE}/settings`, { headers: AUTH })).json();
   const release = Promise.withResolvers<void>();
   try {
-    await patchSettings(request, { 'assistant.alwaysAllow': [] });
+    await patchSettings(request, { 'assistant.alwaysAllow': [], 'ui.theme': ThemeId.Codex });
     await queueAssistantTurn(request, [
       appTool('tasks_create', draft),
       appTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
@@ -101,9 +101,37 @@ test('同轮两次确认合并，手动展开不受迟到的结果影响，刷�
     await page.goto(original.href);
     await expect(cards.filter({ hasText: 'npm test' })).toBeInViewport();
     await expect(stream.locator('[data-message-key]:focus')).toContainText('已执行');
+
+    // 两次操作确实已执行。只移除最终回执，保留创建时同事务写入的产物关联。
+    await page.route('**/assistant/conversations/*/confirmations', async (route) => {
+      const response = await route.fetch();
+      const { items }: { items: AssistantConfirmationDTO[] } = await response.json();
+      await route.fulfill({ response, json: { items: items.map((item) => ({ ...item, result: null })) } });
+    });
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.reload();
+    await expect(cards).toHaveCount(2);
+    await expect(cards.filter({ hasText: 'npm test' })).toContainText('执行结果未知');
+    await expect(cards.getByRole('button', { name: '确认', exact: true })).toHaveCount(0);
+    await expect(cards.filter({ hasText: '正在执行' })).toHaveCount(0);
+    await expect(task).toHaveCount(1);
+    const locate = cards.filter({ hasText: requirement }).getByRole('button', { name: '查看已创建的任务' });
+    await expect(locate).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', ThemeId.Codex);
+    await page.screenshot({ path: info.outputPath('interrupted.png'), animations: 'disabled' });
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await patchSettings(request, { 'ui.theme': ThemeId.Default });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', ThemeId.Default);
+    await expect(locate).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('interrupted-dark.png'), animations: 'disabled' });
+    await locate.click();
+    await expect(page.getByRole('complementary', { name: '任务详情' })).toContainText(requirement);
   } finally {
     release.resolve();
-    await patchSettings(request, { 'assistant.alwaysAllow': saved['assistant.alwaysAllow'] });
+    await patchSettings(request, {
+      'assistant.alwaysAllow': saved['assistant.alwaysAllow'],
+      'ui.theme': saved['ui.theme'],
+    });
   }
 });
 

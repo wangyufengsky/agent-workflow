@@ -3,6 +3,7 @@ import {
   AssistantTurnStatus,
   type CollaborationDTO,
   DeckStatus,
+  ErrorCode,
   KnowledgeTurnStatus,
   TASK_DISPLAY_GROUP,
   TaskStatus,
@@ -81,6 +82,8 @@ export function delegationProblem(status: AssistantTurnStatus | null) {
 
 export function problemOf(item: CollaborationDTO) {
   if (item.kind === 'delegation') return delegationProblem(item.status);
+  if (item.problem === ErrorCode.KnowledgeNotStarted || item.problem === ErrorCode.DeckNotStarted)
+    return ERROR_COPY[item.problem];
   return item.problem && ERROR_COPY[item.problem] + C.recover[item.kind];
 }
 

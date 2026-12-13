@@ -155,7 +155,7 @@
 
 从「发起协作」选择「制作 PPT」，预填当前项目。从回复发起时用会话标题作主题、所选回复作文字资料。从多行输入草稿发起时用首行作主题，其余文字列入资料。可以改主题、选择模型、加文字或文件、选项目资料。取消保留本次填写。用户点「生成大纲」时，`POST /assistant/collaborations/decks` 连同讨论来源提交原有新建请求。助手自己调用工具时仍按 §9 审批。
 
-用户在讨论中提交表单、助手获准调用 `decks_create` 时，先在事务外读取网页等材料。写入时复查来源，将文稿、材料和原讨论位置一起提交，随后追加消息卡并启动大纲生成。若来源先被删除，本次创建失败，既不留下文稿，也不启动生成。若文稿已经提交，删除原讨论不影响生成。此时新建请求仍返回文稿 ID，确认请求仍返回本次执行结果，不再向已删除的讨论投递。
+用户在讨论中提交表单、助手获准调用 `decks_create` 时，先在事务外预读原讨论序号、读取网页等材料，并用材料快照准备首条提示。写入时复查来源，将文稿、材料、首轮大纲工作、尝试和来源位置放在同一事务内。最后向原讨论的 JSONL 追加一条消息卡。追加失败时回滚数据库写入，撤回排队，返回 `ASSISTANT_SOURCE_WRITE_FAILED`。提交后才推送卡片、启动大纲生成。若来源先被删除，本次创建失败，既不留下文稿，也不启动生成。若文稿已经提交，删除原讨论不影响生成。此时新建请求仍返回文稿 ID，确认请求仍返回本次执行结果，不再向已删除的讨论投递。
 
 工作台与完整页查看同一份 PPT。协作项或消息卡按 PPT ID 打开已有标签。制作中展示当前阶段、已有大纲和实际做好的页面，切页、切会话或关标签均不停止生成。核对大纲后可直接确认制作。上下页按钮和「按大纲跳转」选择真实页面，页面移除时从大纲重新选择。工作区按会话与页面保留所选页和该版本未提交的编辑。
 
@@ -237,7 +237,7 @@
 
 ### 4.1 一次 AI 工作
 
-1. 操作（§8）校验 → 生成尝试 id → 写 `deck_runs` 行并启动尝试（第一次 `attempts.start`；之后都是 `attempts.continueSession`，沿用这份 PPT 的同一个 opencode 会话，模型记得读过的代码与之前的大纲和页面）。
+1. 操作（§8）校验 → 生成尝试 id → 同一事务写入尝试与 `deck_runs` → 提交后派发。没有可用会话时由 `attempts.start` 新开会话并带上材料快照。有可用会话时由 `attempts.continueSession` 沿用这份 PPT 的 opencode 会话，模型记得读过的代码与之前的大纲和页面。
 2. AI 用只读工具读资料与代码，用 `submit_outline` 或 `submit_slide` 提交（§7.3）；每次提交校验通过即写库并推送 `deck.updated`，界面立即显示。
 3. `outline`：一次成功的 `submit_outline` 即完成。`slides`：每个目标页都成功提交过 `submit_slide` 即完成（`attempts.markSubmitted`）。
 4. 尝试结束（任何终态）时经 `attempts.onSignal('ended')` 更新 `decks.updated_at` 并推送 `deck.updated`。
@@ -263,10 +263,12 @@
 | --- | --- | --- |
 | `outlining` | 最近的 run 是 `outline` 且尝试进行中 | 正在写大纲 |
 | `outline_ready` | 未确认大纲、没有进行中的 run、已有大纲页 | 大纲待确认 |
-| `failed` | 未确认大纲、最近的 `outline` run 失败 / 停止 / 中断且没有大纲页 | 没能写出大纲（原因 +「重试」） |
+| `failed` | 未确认、没有大纲页，最近的 `outline` run 失败 / 停止 / 中断，或旧库没有首轮工作 | 没能写出大纲（原因 +「重试」） |
 | `generating` | 最近的 run 是 `slides` 且尝试进行中 | 正在制作 3 / 8（修改时为「正在修改第 3 页」） |
 | `incomplete` | 已确认大纲、没有进行中的 run、有未制作的页 | 还有 N 页没做完（原因 +「继续制作」） |
 | `ready` | 已确认大纲、没有进行中的 run、每页都已制作 | N 页 |
+
+旧库中只有文稿和材料的 PPT 仍可打开。`runs` 为空时页面提示尚未启动大纲生成，保留要求、材料和已有来源。用户点「重试」才会复用这些材料生成第一份大纲，查看或重启应用均不会自动生成。
 
 尝试状态只经尝试状态机改变，这里只是投影（同 18 §3 的轮次状态），PPT 本身没有状态机。`outline_confirmed_at` 只写一次，是事实而非可往返的状态。修改失败（`reviseSlides` 的尝试失败）不改变显示状态：PPT 仍是 `ready`，界面在「这一页」面板显示这次修改的失败原因与「重试」。
 
@@ -419,7 +421,7 @@ type SlideDTO = { id: string; seq: number; layout: SlideLayout; title: string; p
 
 - 枚举（`shared/enums/deck.ts`）：`DeckStatus`（`outlining` `outline_ready` `failed` `generating` `incomplete` `ready`，`STATUS_TONE`：run / wait / danger / run / warn / ok）、`DeckRunKind`（`outline` `slides`）、`DeckMaterialKind`（见 §3 资料表）、`SlideLayout`（§5.1 十种）；`AttemptKind` 加 `deck_outline` `deck_slides`；`SessionAgent` 加 `slides_writer`；`EntityKind` 加 `deck`；`McpToolName` 加 `SubmitOutline` `SubmitSlide`；`ServerEventType.DeckUpdated`；`AssistantPage` 加 `ppt` `ppt_deck`（参数 `deckId`，工作台另带选中的页 `slideId`）。
 - 常量（08 §4.2）：`OPENCODE_AGENT_NAME.slides_writer = 'aw-slides'`；`DECK_BRIEF_MAX_CHARS`（4000）、`DECK_TITLE_MAX_CHARS`（60）、`DECK_MATERIALS_MAX`（10 份）、`DECK_MATERIALS_MAX_CHARS`（60000）、`DECK_INSTRUCTION_MAX_CHARS`（2000）、`DECK_MAX_SLIDES`（30）、`DECK_AUTO_SLIDES_MIN` / `MAX`（5 / 12）、`SLIDE_POINTS_MAX` / `SLIDE_POINT_MAX_CHARS`（6 / 120）、`SLIDE_NOTES_MAX_CHARS`（1000）、`SLIDE_TEXT_LIMITS`（各版式字段的字数与条数）、`SLIDE_FIT_MIN_SCALE`（0.8）。画布尺寸 1280×720 只在渲染进程使用（`features/ppt/slide/geometry.ts`）。
-- 错误码：`DECK_NOT_FOUND`（404）、`DECK_SLIDE_NOT_FOUND`（404）、`DECK_BUSY`（409）；提交工具的校验失败用 `VALIDATION_FAILED`。
+- 错误码：`DECK_NOT_FOUND`（404）、`DECK_NOT_STARTED`（409，停止没有工作的旧文稿）、`DECK_SLIDE_NOT_FOUND`（404）、`DECK_BUSY`（409）；提交工具的校验失败用 `VALIDATION_FAILED`。
 - 没有新设置项。
 
 ## 11. 不做
@@ -490,6 +492,7 @@ apps/desktop/src/main/export.ts        exportPdf（隐藏窗口 + printToPDF）�
 | 单元 | `SlideContent` 校验（每种版式的条数与字数边界、问题列表的路径与 hint）、`deckStatusOf`（每个状态）、调色板对比度、`toPptxSlide`：生成的 .pptx 用 jszip 读回，页数、每页文字与讲稿正确（测输出不测调用）、配置快照（`aw-slides` 权限）、溢出检查的缩放逻辑 |
 | 集成 | `decks.int.test.ts`（FakeOpencode）：创建 → 会话目录 / agent / 只读规则正确、首条消息含资料快照 → `submit_outline` 通过后大纲与理解写入、页数不符被拒且有 hint → 改大纲 → 生成 → 逐页 `submit_slide`（非目标页、字数超限被拒，修正后通过）→ `ready`；按意见重写大纲沿用同一会话；修改一页写 `previous`、恢复上一版；停止 → `incomplete` → 继续制作只做剩下的页；制作中改内容 `DECK_BUSY`；未提交 → 提醒 → 失败；删除 PPT 清理尝试与会话流；删除项目后 `project` 置空；没有项目时会话目录为空白目录；任务结果快照的内容；PPT 尝试不能调用 `submit_result` / `ask_user`。`decks.web.int.test.ts`（真实 Chromium + 本地网页）：网页资料按只读读取一次、正文快照写入首条消息；不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`，不建 PPT |
 | 集成（助手） | `decks_create` 需确认，确认后出现 `deck` 导航卡片；`decks_delete` 为 critical |
+| 来源故障 | `assistant.collaboration-sources.recovery.int.test.ts` 验证追加失败回滚文稿、材料、首轮和来源，满额时撤销排队。旧文稿保留来源和材料，重启后仅在用户主动操作时生成一次大纲。 |
 | 工作台协作 | `collaboration-materials.browser.spec.ts` 验证选材、核对大纲、制作、跳页、改页并从完整页查看。`collaboration-journey.electron.spec.ts` 验证跨项目、浏览器和设置返回后的第二页草稿，核对保存内容与备注以及重启后的来源。 |
 | `@opencode` | 注入后 `aw-slides` 在 opencode 配置中可见（`pnpm test:oc`） |
 | E2E | **J20**（FakeOpencode，`ppt.browser.spec.ts`）：项目页「做成 PPT」→ 新建页预选项目 → 加一段文字、指定 3 页 → 生成大纲 → 改一页、删一页、加一页 → 确认制作 → 逐页出现 → 选中第 2 页手动改要点、预览同步 → 让 AI 改本页 → 恢复上一版 → 换主题（页面底色即时变化）→ 导出 PowerPoint（下载的 .pptx 有 3 张幻灯片与备注页）→ 放映翻页与 `Esc`；打印视图每页一张。J9 走查加入列表、新建、大纲、预览与全部版式的打印视图（四套应用主题、axe 对比度；预览的 PPT 用深色调色板） |

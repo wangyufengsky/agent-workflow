@@ -120,6 +120,7 @@ export function collaborationRepo(db: DbExecutor) {
 
       return { rows, steps };
     },
+    // 旧库可能已保存问答或文稿、来源和材料，却没有首轮执行。保留对象供用户打开和继续。
     topics(topicIds: string[]) {
       if (!topicIds.length) return [];
       const latest = db
@@ -137,9 +138,10 @@ export function collaborationRepo(db: DbExecutor) {
           projectId: topics.projectId,
         })
         .from(topics)
-        .innerJoin(latest, eq(latest.id, topics.id))
-        .innerJoin(turns, and(eq(turns.conversationId, topics.id), eq(turns.seq, latest.seq)))
-        .innerJoin(attempts, eq(attempts.id, turns.attemptId))
+        .leftJoin(latest, eq(latest.id, topics.id))
+        .leftJoin(turns, and(eq(turns.conversationId, topics.id), eq(turns.seq, latest.seq)))
+        .leftJoin(attempts, eq(attempts.id, turns.attemptId))
+        .where(inArray(topics.id, topicIds))
         .all();
     },
     decks(deckIds: string[]) {
@@ -160,9 +162,10 @@ export function collaborationRepo(db: DbExecutor) {
           kind: attempts.kind,
         })
         .from(decks)
-        .innerJoin(latest, eq(latest.id, decks.id))
-        .innerJoin(runs, and(eq(runs.deckId, decks.id), eq(runs.seq, latest.seq)))
-        .innerJoin(attempts, eq(attempts.id, runs.attemptId))
+        .leftJoin(latest, eq(latest.id, decks.id))
+        .leftJoin(runs, and(eq(runs.deckId, decks.id), eq(runs.seq, latest.seq)))
+        .leftJoin(attempts, eq(attempts.id, runs.attemptId))
+        .where(inArray(decks.id, deckIds))
         .all();
       const counts = db
         .select({ id: slides.deckId, slideCount: count(), madeCount: count(slides.content) })

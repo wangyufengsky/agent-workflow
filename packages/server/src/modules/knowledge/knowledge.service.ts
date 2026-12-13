@@ -49,6 +49,8 @@ import { readCitedFile, validateCitations } from './knowledge.citations.ts';
 import { type Conversation, createKnowledgeRepo, type Turn } from './knowledge.repo.ts';
 import { knowledgeTaskMaterialText, selectedAnswer } from './knowledge.task-material.ts';
 
+type LinkSource = (conversation: Pick<KnowledgeConversationDTO, 'id' | 'title'>) => void;
+
 export type KnowledgeServiceDeps = {
   db: Db;
   unit: UnitOfWork;
@@ -204,16 +206,12 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     ].join('\n');
   }
 
-  /**
-   * Starts the next turn: a new session for the first question, the previous session for a follow-up, so the
-   * researcher remembers what it read (18 §5.3). The attempt row is written before the session can call back, and the
-   * turn right after it, before anything else runs.
-   */
-  /** `model`: the request's (null = opencode's default), or `ai.defaultModel` when it gives none (D67 ④). */
+  // 首轮或没有保留会话时新开会话。旧库中缺失首轮的问答已有对话行，只有新建请求才写入该行。
   async function startTurn(
     conversation: Conversation,
     question: string,
     requested: string | null | undefined,
+    creation?: { linkSource: LinkSource | undefined },
   ): Promise<void> {
     const model = requested === undefined ? settings.get('ai.defaultModel') : requested;
     const project = projects.getRecord(conversation.projectId);
@@ -221,7 +219,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     const previous = turns.at(-1);
     const attemptId = randomUUID();
     const restrictProjectFiles = isDesignWithoutFiles(conversation.sources);
-    const started = attempts.dispatchObjectAttempt({
+    await attempts.dispatchObjectAttempt({
       purpose: SessionPurpose.Knowledge,
       previousId: previous?.attemptId,
       followUp: () => ({
@@ -254,21 +252,22 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         web: conversation.sources.web,
         restrictProjectFiles,
       }),
+      onInsert: () => {
+        const now = clock.now();
+        if (creation) repo.insertConversation(conversation);
+        repo.insertTurn({
+          id: randomUUID(),
+          conversationId: conversation.id,
+          seq: turns.length + 1,
+          question,
+          attemptId,
+          createdAt: now,
+        });
+        repo.touchConversation(conversation.id, now);
+        publish(conversation.id);
+        creation?.linkSource?.(conversation);
+      },
     });
-    const now = clock.now();
-    unit.transact(() => {
-      repo.insertTurn({
-        id: randomUUID(),
-        conversationId: conversation.id,
-        seq: turns.length + 1,
-        question,
-        attemptId,
-        createdAt: now,
-      });
-      repo.touchConversation(conversation.id, now);
-      publish(conversation.id);
-    });
-    await started;
   }
 
   function defaultSources(databaseCount: number): KnowledgeSources {
@@ -351,15 +350,30 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
       const projectList = projects.list();
       const items = page.map((conversation): KnowledgeConversationSummaryDTO => {
         const latest = latestTurns.get(conversation.id);
-        // A conversation is created with its first turn in one call.
-        if (latest === undefined) throw new Error(`Knowledge conversation ${conversation.id} has no turn`);
-        const attempt = summaryOf(summaries, latest);
-        return {
+        const summary = {
           id: conversation.id,
           title: conversation.title,
           permissionMode: conversation.permissionMode,
           project: { id: conversation.projectId, name: projectNameOf(projectList, conversation.projectId) },
           turnCount: turns.filter((t) => t.conversationId === conversation.id).length,
+          updatedAt: conversation.updatedAt,
+        };
+        // 旧库可能已保存问答却没有首轮。保留原位置与标题，用户可在原问答中重新发问。
+        if (latest === undefined) {
+          return {
+            ...summary,
+            latest: {
+              status: KnowledgeTurnStatus.Failed,
+              model: null,
+              answerExcerpt: null,
+              citationCount: 0,
+              error: { code: ErrorCode.KnowledgeNotStarted, message: 'The first research turn did not start' },
+            },
+          };
+        }
+        const attempt = summaryOf(summaries, latest);
+        return {
+          ...summary,
           latest: {
             status: knowledgeTurnStatusOf(attempt.status),
             model: attempt.model,
@@ -367,7 +381,6 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
             citationCount: latest.citations.length,
             error: attempt.error,
           },
-          updatedAt: conversation.updatedAt,
         };
       });
       const last = page.at(-1);
@@ -393,7 +406,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         model,
         permissionMode = PermissionMode.Ask,
       }: AskKnowledgeRequest,
-      linkSource?: (conversation: Pick<KnowledgeConversationDTO, 'id' | 'title'>) => void,
+      linkSource?: LinkSource,
     ): Promise<KnowledgeConversationDTO> {
       projects.getRecord(projectId);
       const databaseCount = databases.forProject(projectId).length;
@@ -413,11 +426,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         createdAt: now,
         updatedAt: now,
       };
-      unit.transact(() => {
-        linkSource?.(conversation);
-        repo.insertConversation(conversation);
-      });
-      await startTurn(conversation, question, model);
+      await startTurn(conversation, question, model, { linkSource });
       return detail(conversation.id);
     },
 
@@ -442,8 +451,8 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     /** Stops the question being researched; the attempt's state machine rejects a turn that already ended. */
     async stop(id: string): Promise<KnowledgeConversationDTO> {
       const latest = repo.listTurns(mustFind(id).id).at(-1);
-      // A conversation is created with its first turn in one call.
-      if (latest === undefined) throw new Error(`Knowledge conversation ${id} has no turn`);
+      if (latest === undefined)
+        throw new AppError(ErrorCode.KnowledgeNotStarted, `Knowledge conversation ${id} has no turn`);
       await attempts.abort(latest.attemptId);
       return detail(id);
     },

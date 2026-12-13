@@ -1,4 +1,5 @@
 import {
+  AppError,
   AssistantTurnStatus,
   askFromConversationOp,
   askKnowledgeOp,
@@ -9,8 +10,10 @@ import {
   deckRunKindOf,
   deckStatusOf,
   EntityKind,
+  ErrorCode,
   errorInfoSchema,
   InboxKind,
+  KnowledgeTurnStatus,
   knowledgeTurnStatusOf,
   listCollaborationsOp,
   NodeStatus,
@@ -24,8 +27,8 @@ import { collaborationRepo, type Kind } from './assistant.collaboration-sources.
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { selectedMessages } from './assistant.transfers.ts';
 
-type Deps = Pick<AssistantServiceDeps, 'db' | 'slots' | 'unit'> & { knowledge: KnowledgeService; decks: DecksService };
-type Origin = Pick<TransferSource, 'id' | 'seq'>;
+type Deps = Pick<AssistantServiceDeps, 'db' | 'slots' | 'log'> & { knowledge: KnowledgeService; decks: DecksService };
+type Origin = Pick<TransferSource, 'id' | 'seq'> & { onCreated?: (entityId: string) => void };
 type Source = { conversationId: string; seq: number | null };
 function positionOf(sources: Map<string, Source>, id: string) {
   const source = sources.get(id);
@@ -41,18 +44,31 @@ const working = new Set<NodeStatus>([
 ]);
 
 export function createCollaborationSources(
-  { db, knowledge, decks: presentations, slots, unit }: Deps,
+  { db, knowledge, decks: presentations, slots, log }: Deps,
   assistant: AssistantService,
   researching: (id: string, out: unknown) => unknown,
 ) {
   const repo = collaborationRepo(db);
+  function sourceHistory<T>(conversationId: string, action: () => T): T {
+    try {
+      return action();
+    } catch (err) {
+      if (!(err instanceof Error && 'syscall' in err)) throw err;
+      log.error({ err, conversationId }, 'Could not record collaboration in the source transcript');
+      throw new AppError(ErrorCode.AssistantSourceWriteFailed, 'Could not update the source conversation');
+    }
+  }
+
   function linkCreation(origin: Origin, kind: typeof EntityKind.Deck | typeof EntityKind.KnowledgeConversation) {
+    // 首次取号可能需要读取整份历史，在取材和写事务前预读。事务内复查来源和最新序号。
+    sourceHistory(origin.id, () => assistant.nextTranscriptSeq(origin.id));
     return (entity: { id: string; title: string }) => {
-      // 与业务对象同一事务。取号同时复查取材期间来源是否已删除，JSONL 只在提交后追加。
       const next = assistant.nextTranscriptSeq(origin.id);
       repo.addSource({ kind, id: entity.id, conversationId: origin.id, seq: origin.seq ?? next });
+      origin.onCreated?.(entity.id);
       const operation = kind === EntityKind.Deck ? createDeckOp : askKnowledgeOp;
-      unit.afterCommit(() => assistant.recordProduced(origin.id, operation, entity, origin.seq));
+      // 仅在最后追加一条引用，失败时让对象、轮次、执行与来源一起回滚。
+      sourceHistory(origin.id, () => assistant.recordProduced(origin.id, operation, entity, origin.seq));
     };
   }
   function source(kind: Kind, id: string) {
@@ -84,10 +100,11 @@ export function createCollaborationSources(
     const { rows: deckRows, counts } = repo.decks([...byKind.deck.keys()]);
     const parts = repo.requests(
       taskIds,
-      [...topicRows, ...deckRows].map((r) => r.attemptId),
+      [...topicRows, ...deckRows].map((row) => row.attemptId).filter((id) => id !== null),
     );
     const taskInbox = Map.groupBy(parts, (p) => p.taskId);
     const attemptInbox = Map.groupBy(parts, (p) => p.attemptId);
+    const requestsFor = (id: string | null) => (id === null ? [] : (attemptInbox.get(id) ?? []).map((p) => p.id));
     if (taskIds.length) {
       const { rows, steps } = repo.taskProgress(taskIds);
       const plans = Map.groupBy(steps, (n) => n.id);
@@ -124,9 +141,9 @@ export function createCollaborationSources(
         title,
         projectId,
         updatedAt: Math.max(updatedAt, endedAt ?? 0),
-        status: knowledgeTurnStatusOf(status),
-        problem: problem(error),
-        inboxIds: (attemptInbox.get(attemptId) ?? []).map((p) => p.id),
+        status: status === null ? KnowledgeTurnStatus.Failed : knowledgeTurnStatusOf(status),
+        problem: attemptId === null ? ErrorCode.KnowledgeNotStarted : problem(error),
+        inboxIds: requestsFor(attemptId),
       });
     }
     const pages = new Map(counts.map((c) => [c.id, c]));
@@ -137,7 +154,8 @@ export function createCollaborationSources(
         outlineConfirmed: row.confirmed !== null,
         slideCount,
         madeCount,
-        latestRun: { kind: deckRunKindOf(row.kind), status: row.status },
+        latestRun:
+          row.kind === null || row.status === null ? null : { kind: deckRunKindOf(row.kind), status: row.status },
       });
       items.push({
         ...positionOf(byKind.deck, id),
@@ -148,8 +166,8 @@ export function createCollaborationSources(
         updatedAt: Math.max(updatedAt, endedAt ?? 0),
         status,
         slides: slideCount,
-        problem: problem(error),
-        inboxIds: (attemptInbox.get(attemptId) ?? []).map((p) => p.id),
+        problem: attemptId === null ? ErrorCode.DeckNotStarted : problem(error),
+        inboxIds: requestsFor(attemptId),
       });
     }
     const jobsList = repo.jobs(id);
@@ -180,13 +198,13 @@ export function createCollaborationSources(
     }),
     implement(collaborationSourceOp, ({ id, kind }) => ({ source: source(kind, id) })),
     implement(askFromConversationOp, async ({ source, question }) => {
-      selectedMessages(assistant, source);
+      sourceHistory(source.id, () => selectedMessages(assistant, source));
       const result = await knowledge.ask(question, linkCreation(source, EntityKind.KnowledgeConversation));
       researching(source.id, result);
       return result;
     }),
     implement(createDeckFromConversationOp, ({ source, deck }) => {
-      selectedMessages(assistant, source);
+      sourceHistory(source.id, () => selectedMessages(assistant, source));
       return presentations.create(deck, linkCreation(source, EntityKind.Deck));
     }),
   ];

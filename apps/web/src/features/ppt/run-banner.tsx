@@ -1,9 +1,10 @@
-import { type DeckDTO, DeckRunKind, DeckStatus, isAttemptActive } from '@aw/shared';
+import { type DeckDTO, DeckRunKind, DeckStatus, ErrorCode, isAttemptActive } from '@aw/shared';
 import { Link } from '@tanstack/react-router';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
+import { ERROR_COPY } from '../../copy/errors.ts';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import { QueueNotice } from '../attempts/model-slots.tsx';
 import styles from './ppt.module.css';
@@ -25,10 +26,9 @@ export function RunBanner({ deck }: { deck: DeckDTO }) {
   const generate = useGenerateDeck();
   const retry = useReviseOutline();
   const run = deck.runs.at(-1);
-  if (run === undefined) return null;
   const pending = deck.slides.filter((s) => s.content === null).length;
 
-  if (isAttemptActive(run.attempt.status)) {
+  if (run && isAttemptActive(run.attempt.status)) {
     const making = run.instruction === null || run.kind === DeckRunKind.Outline;
     const line =
       run.kind === DeckRunKind.Outline
@@ -63,13 +63,13 @@ export function RunBanner({ deck }: { deck: DeckDTO }) {
     );
   }
 
-  const error = run.attempt.error;
+  const error = run?.attempt.error ?? null;
   switch (deck.status) {
     case DeckStatus.Failed:
       return (
         <div className="col">
           <div className="banner danger" role="alert">
-            <span className="grow">{C.outlineFailed}</span>
+            <span className="grow">{run ? C.outlineFailed : ERROR_COPY[ErrorCode.DeckNotStarted]}</span>
             <Button size="sm" icon="refresh" pending={retry.isPending} onClick={() => retry.mutate({ id: deck.id })}>
               {C.retry}
             </Button>

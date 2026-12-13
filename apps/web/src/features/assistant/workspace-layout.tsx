@@ -219,7 +219,7 @@ export function WorkspaceRail({ conversation: c }: Props) {
               <TaskDetail conversationId={c.id} tab={tab} />
             </div>
           )}
-          {material && 'attemptId' in material && material.inboxIds.length > 0 && (
+          {material && 'attemptId' in material && material.attemptId !== null && material.inboxIds.length > 0 && (
             <MaterialRequests attemptId={material.attemptId} />
           )}
           {(tab.kind === 'knowledge' || tab.kind === 'deck') && (

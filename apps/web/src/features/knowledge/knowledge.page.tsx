@@ -1,5 +1,6 @@
 import {
   answerDraft,
+  ErrorCode,
   type KnowledgeConversationDTO,
   type KnowledgeSources,
   type KnowledgeTurnDTO,
@@ -15,6 +16,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { MATERIALS_COPY } from '../../copy/collaboration-materials.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { ERROR_COPY } from '../../copy/errors.ts';
 import { KNOWLEDGE_COPY as C } from '../../copy/knowledge.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
 import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
@@ -377,6 +379,12 @@ export function KnowledgeThread({
         {!owner && <CollaborationOrigin kind="knowledge_conversation" id={conversation.id} />}
         <div className={styles.scroll} ref={owner ? savePosition : scroll}>
           <div className={styles.axis}>
+            {!latest && (
+              <div className="banner danger" role="alert">
+                <strong>{conversation.title}</strong>
+                <span>{ERROR_COPY[ErrorCode.KnowledgeNotStarted]}</span>
+              </div>
+            )}
             {conversation.turns.map((turn) => (
               <Turn
                 key={turn.id}
