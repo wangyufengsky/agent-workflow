@@ -6,9 +6,10 @@ import {
   WorktreeStatus,
 } from '@aw/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type CSSProperties, useCallback, useEffect } from 'react';
+import { type CSSProperties, useCallback, useEffect, useState } from 'react';
 import { InboxPanel } from '../../app/shell/inbox-button.tsx';
 import { TaskPanel } from '../../app/shell/task-panel.tsx';
+import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { isOverlayOpen } from '../../components/overlay.ts';
 import { toast } from '../../components/toast.tsx';
@@ -32,6 +33,7 @@ import { MaterialDetail } from './collaboration-materials.tsx';
 import { CollaborationPanel } from './collaboration-panel.tsx';
 import { kindOf } from './collaboration-status.ts';
 import { TaskDetail } from './collaboration-task.tsx';
+import { WorkspaceDialog } from './development-workspaces.tsx';
 import { usePane, useWide } from './pane.tsx';
 import { TerminalPanel, useTerminals } from './terminal-panel.tsx';
 import s from './workspace.module.css';
@@ -83,6 +85,23 @@ function HomePreview({ id, taskId, closePage }: { id: string; taskId: string; cl
       <AttemptLinks id={id} taskId={taskId} title={task.data.title} />
       <MyPreview task={task.data} preview={preview.data} active closePage={closePage} />
     </>
+  );
+}
+
+function TerminalWorkspace({ conversation: c }: Props) {
+  const [choosing, choose] = useState(false);
+  return (
+    <div className={s.column}>
+      <Button onClick={() => choose(true)}>{TABS_COPY.choose}</Button>
+      {choosing && (
+        <WorkspaceDialog
+          source={c}
+          initialProjectId={c.projectId}
+          onOpened={(id) => openPanel(id, 'terminal')}
+          close={() => choose(false)}
+        />
+      )}
+    </div>
   );
 }
 
@@ -210,7 +229,8 @@ export function WorkspaceRail({ conversation: c }: Props) {
           {tab.kind === 'tools' && inWorkspace(c) && <WorkspaceToolsPane conversation={c} />}
           {panel === 'files' && inWorkspace(c) && <WorkspaceFiles conversation={c} />}
           {panel === 'changes' && inWorkspace(c) && <WorkspaceChangesPane conversation={c} />}
-          {tab.kind === 'terminal' && inWorkspace(c) && <Terminal conversation={c} list={list} />}
+          {tab.kind === 'terminal' &&
+            (inWorkspace(c) ? <Terminal conversation={c} list={list} /> : <TerminalWorkspace conversation={c} />)}
           {tab.kind === 'browser' && (
             <div className={s.web}>
               <BrowserSurface besideConversation workspace={{ id: c.id, tabId: tab.id }} />

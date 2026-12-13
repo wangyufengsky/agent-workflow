@@ -21,6 +21,7 @@ export type TransferDraft = {
   started: (task: { id: string; title: string }) => void;
   seq: number | undefined;
   skills: SkillRef[];
+  initialAttachmentIds: string[];
   attachments: { id: string; name: string }[];
   messages: { seq: number; text: string; author: string }[];
   older: ReactNode;

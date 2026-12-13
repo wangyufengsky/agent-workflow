@@ -185,7 +185,6 @@ export function collaborationRepo(db: DbExecutor) {
           createdAt: jobs.createdAt,
           finishedAt: jobs.finishedAt,
           status: jobs.outcome,
-          problem: jobs.problem,
           childUpdated: chats.updatedAt,
         })
         .from(jobs)

@@ -7,6 +7,9 @@
   cursor: pointer;
 }
 .trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
   border-radius: 6px;
   padding: 4px 6px;
   white-space: nowrap;

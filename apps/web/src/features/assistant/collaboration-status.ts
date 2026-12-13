@@ -8,6 +8,7 @@ import {
   TaskStatus,
 } from '@aw/shared';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
+import { ERROR_COPY } from '../../copy/errors.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
 import { TASK_COPY, TASK_DISPLAY_LABEL } from '../../copy/tasks.ts';
@@ -41,6 +42,24 @@ export function groupOf(item: CollaborationDTO, child?: AssistantConversationDTO
     default:
       return 'active';
   }
+}
+
+export function delegationProblem(status: AssistantTurnStatus | null) {
+  switch (status) {
+    case AssistantTurnStatus.Failed:
+      return C.delegateFailed;
+    case AssistantTurnStatus.TimedOut:
+      return C.delegateTimedOut;
+    case AssistantTurnStatus.Interrupted:
+      return C.delegateInterrupted;
+    default:
+      return null;
+  }
+}
+
+export function problemOf(item: CollaborationDTO) {
+  if (item.kind === 'delegation') return delegationProblem(item.status);
+  return item.problem && ERROR_COPY[item.problem] + C.recover[item.kind];
 }
 
 export function progressOf(item: CollaborationDTO) {

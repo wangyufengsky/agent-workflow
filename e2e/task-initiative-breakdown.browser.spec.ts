@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, type FakeStep, patchSettings, queueBreakdownTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
+import {
+  addFromMenu,
+  createProject,
+  type FakeStep,
+  patchSettings,
+  queueBreakdownTurn,
+  TASK_RUN_TIMEOUT_MS,
+} from './helpers.ts';
 
 // Journey J38 (07 §5, 34 §5.1–§5.2, §8): the AI breaks a requirement down, the user asks for changes, then confirms.
 
@@ -48,7 +55,7 @@ test('J38 主页「让 AI 拆解」→ 拆解草稿（理解与需求覆盖）�
   ]);
 
   await page.goto(`/?projectId=${project.id}`);
-  await page.getByRole('button', { name: '直接开始', exact: true }).click();
+  await addFromMenu(page, '直接开始');
   await page
     .getByRole('group', { name: '选择流程开始任务' })
     .getByRole('button', { name: '让 AI 拆解', exact: true })
@@ -92,7 +99,7 @@ test('J38 主页「让 AI 拆解」→ 拆解草稿（理解与需求覆盖）�
 test('J41 「让 AI 拆解」时选可选流程，默认是改动仓库的内置流程；全不选不能开始', async ({ page, request }) => {
   const project = await createProject(request, null);
   await page.goto(`/?projectId=${project.id}`);
-  await page.getByRole('button', { name: '直接开始', exact: true }).click();
+  await addFromMenu(page, '直接开始');
   await page
     .getByRole('group', { name: '选择流程开始任务' })
     .getByRole('button', { name: '让 AI 拆解', exact: true })

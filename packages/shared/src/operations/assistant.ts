@@ -194,7 +194,9 @@ export const bindAssistantPreviewOp = defineOperationContract({
   id: 'assistant.bindPreview',
   title: 'op.assistant.bindPreview',
   description: 'Bind or clear the user-selected preview for this conversation',
-  input: byId.extend({ preview: z.object({ taskId: z.string(), tabId: z.string() }).nullable() }),
+  input: byId.extend({
+    preview: z.object({ taskId: z.string(), tabId: z.string(), hidden: z.boolean().optional() }).nullable(),
+  }),
   output: z.void(),
   risk: OperationRisk.Write,
   http: { method: 'PUT', path: '/assistant/conversations/:id/preview' },

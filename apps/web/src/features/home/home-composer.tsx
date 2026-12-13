@@ -18,12 +18,14 @@ import {
 } from '@aw/shared';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { MOD_KEY } from '../../app/platform.ts';
 import { ROUTES } from '../../app/routes.ts';
+import { SidebarToggle } from '../../app/shell/sidebar-toggle.tsx';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
+import { IconButton } from '../../components/icon-button.tsx';
 import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { BATCHES_COPY } from '../../copy/batches.ts';
@@ -34,9 +36,10 @@ import { HOME_COPY as C } from '../../copy/home.ts';
 import { INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
-import { SESSION_COPY } from '../../copy/sessions.ts';
 import { TRANSFER_COPY } from '../../copy/task-transfer.ts';
 import { BROWSER_TEST_COPY, COMPARISON_COPY, HOME_TASK_COPY, PERFORMANCE_COPY } from '../../copy/tasks.ts';
+import { WORKBENCH_COPY } from '../../copy/workbench.ts';
+import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { AddMenu, type AddMenuItem } from '../assistant/add-menu.tsx';
@@ -45,9 +48,11 @@ import { useBrowserShare } from '../assistant/browser-surface.tsx';
 import { useContextAttachments } from '../assistant/context-attachments.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
+import type { DevelopmentHandle } from '../assistant/development-controls.tsx';
+import { WorkChoices } from '../assistant/session-start.tsx';
 import { type TransferDraft, transferChangeMessage, useTransferFields } from '../assistant/transfer-fields.tsx';
 
-import { UsageButton } from '../assistant/usage-line.tsx';
+import { EmptyUsage, UsageButton } from '../assistant/usage-line.tsx';
 import { useAsk, useDraftPermission } from '../assistant/use-ask.ts';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
 import { useWorkbench } from '../assistant/workspace-state.ts';
@@ -75,13 +80,7 @@ import { useStartTask } from './use-start-task.ts';
 import { workflowIcon } from './workflow-icon.ts';
 import { WorkflowPicker } from './workflow-picker.tsx';
 
-/**
- * The home page's one input (28 §2.2, D111). It asks the assistant, or — once a workflow is picked — starts a task
- * with it in one step, without the assistant — or, with a composition template, an initiative (34 §15.4); the mode
- * is always written in the box. `conversation` is the one the
- * page shows; asking without one starts a new conversation. The box is two rows — the text and a foot with「+」,
- *「直接开始」, usage and send — and the workflows unfold inside it on demand (36 §2, D144–D145).
- */
+/** 新对话和会话内共用输入框。「＋」中的直接开始沿用原任务和组合表单。 */
 export function HomeComposer({
   conversation,
   projects,
@@ -97,6 +96,7 @@ export function HomeComposer({
   knowledgeDraft,
   transfer,
   docked,
+  development,
 }: {
   conversation: AssistantConversationDTO | undefined;
   projects: readonly ProjectDTO[];
@@ -110,6 +110,7 @@ export function HomeComposer({
   initialFunctionalTest: FunctionalTestScope | undefined;
   initialFunctionalTestAttachmentIds: string[] | undefined;
   transfer?: TransferDraft;
+  development?: RefObject<DevelopmentHandle | null>;
   knowledgeDraft?:
     | { attachment: AttachmentDTO | undefined; loading: boolean; error: unknown; retry(): void; dismiss(): void }
     | undefined;
@@ -118,7 +119,7 @@ export function HomeComposer({
 }) {
   const workflows = useQuery(workflowsQuery);
   const templates = useQuery(initiativeTemplatesQuery);
-  const model = useConversationModel(conversation, assistantProjectId);
+  const model = useConversationModel(conversation, assistantProjectId, true);
   const continuation = conversation?.continuation;
   const draftId =
     initialWorkflowKey || initialRequirement !== undefined || knowledgeDraft || transfer
@@ -145,7 +146,7 @@ export function HomeComposer({
   const material = knowledgeDraft?.attachment;
   const [prefillIds, setPrefillIds] = useState(() => [
     ...new Set([
-      ...(transfer?.attachments.slice(-ATTACHMENTS_PER_INPUT_MAX).map((a) => a.id) ?? []),
+      ...(transfer?.initialAttachmentIds.slice(-ATTACHMENTS_PER_INPUT_MAX) ?? []),
       ...(initialFunctionalTestAttachmentIds ?? []),
       ...(initialFunctionalTest?.caseAttachmentIds ?? []),
     ]),
@@ -155,6 +156,15 @@ export function HomeComposer({
   const reserved = useWorkbench(conversation?.id ?? '').refs?.length ?? 0;
   const files = useAttachmentDraft(reserved + prefillIds.length + (knowledgeDraft === undefined ? 0 : 1), draftId);
   const context = useContextAttachments(files);
+  const [examples, setExamples] = useState<HTMLButtonElement>();
+  const firstExample = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (examples) firstExample.current?.focus();
+  }, [examples]);
+  const closeExamples = () => {
+    setExamples(undefined);
+    examples?.focus();
+  };
   const [flowsOpen, setFlowsOpen] = useState(false);
   const flowsId = useId();
   const flowsOpener = useRef<HTMLButtonElement>(null);
@@ -380,10 +390,8 @@ export function HomeComposer({
   ];
   if (pickers.pickProjectFile !== undefined)
     addItems.push({ label: ATTACHMENTS_COPY.menuProjectFile, icon: 'folder', onSelect: pickers.pickProjectFile });
-  // The main page's assistant context has no place in a task's requirement (15 §6).
-  if (mode === undefined) addItems.push(...context.items);
-  // The opener is whichever button was pressed: 「直接开始」 in ask mode, the mode tag's name in task mode.
   const toggleFlows = (opener: HTMLButtonElement) => {
+    setExamples(undefined);
     flowsOpener.current = opener;
     setFlowsOpen((open) => !open);
   };
@@ -437,8 +445,22 @@ export function HomeComposer({
     { attachmentIds: files.ids, clearAttachments: files.clear, permissionMode: chatMode },
     model.ref,
     pickers.pickFile,
+    development,
   );
-  if (mode === undefined) addItems.push(...slash.items);
+  const welcome = !docked && mode === undefined && !transfer && knowledgeDraft === undefined;
+  if (mode === undefined) {
+    addItems.push({ label: C.startNow, icon: 'flow', divider: true, onSelect: toggleFlows }, slash.workspace);
+    if (welcome)
+      addItems.push({
+        label: C.tryAsking,
+        icon: 'message',
+        onSelect: (trigger) => {
+          setFlowsOpen(false);
+          setExamples(trigger);
+        },
+      });
+    addItems.push(...context.items, ...slash.items);
+  }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.keyDown(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && (mode === undefined || e.metaKey || e.ctrlKey)) {
@@ -447,17 +469,26 @@ export function HomeComposer({
     }
   };
 
-  const conversationProject = mode === undefined && (
-    <ConversationProjectSelect
-      value={conversation === undefined ? assistantProjectId : conversation.projectId}
-      projects={projects}
-      onChange={onAssistantProjectChange}
-    />
-  );
-
-  return (
-    <div className={styles.composerArea} data-docked={docked || undefined}>
+  const body = (
+    <div className={styles.composerArea} data-docked={docked || undefined} data-welcome={welcome || undefined}>
+      {welcome && (
+        <div className={styles.welcome}>
+          <Icon name="logo" />
+          <h2>{C.welcome}</h2>
+          <div className={styles.project}>
+            <ConversationProjectSelect
+              value={assistantProjectId}
+              projects={projects}
+              onChange={onAssistantProjectChange}
+            />
+          </div>
+          <div className={styles.choices}>
+            <WorkChoices welcome projectId={assistantProjectId} conversation={undefined} text={text} />
+          </div>
+        </div>
+      )}
       <form
+        ref={model.formRef}
         className={styles.box}
         data-mode={mode === undefined ? 'ask' : 'task'}
         onSubmit={submit}
@@ -546,14 +577,16 @@ export function HomeComposer({
             )}
           </div>
         )}
-        {!docked && conversationProject}
         {handoff.fields?.(task.create.reset)}
         {slash.panel}
+        <div className={styles.actions}>{slash.controls}</div>
+        {changeMode.isError && <ErrorState error={changeMode.error} />}
+        {mode === undefined && model.notice}
         <textarea
           {...slash.props}
           ref={input}
           className={styles.input}
-          rows={docked ? 1 : 3}
+          rows={mode === undefined ? 2 : 3}
           aria-label={mode === undefined ? C.inputLabel : HOME_TASK_COPY.requirement}
           placeholder={
             mode !== undefined
@@ -816,10 +849,37 @@ export function HomeComposer({
             onClose={() => setFlowsOpen(false)}
           />
         )}
+        {welcome && examples && (
+          <fieldset
+            className={styles.suggestions}
+            aria-label={C.tryAsking}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                closeExamples();
+              }
+            }}
+          >
+            {C.suggestions.map((text, index) => (
+              <button
+                key={text}
+                ref={index === 0 ? firstExample : undefined}
+                type="button"
+                className={styles.suggestion}
+                disabled={ask.isPending}
+                onClick={() => {
+                  closeExamples();
+                  ask.ask(text, undefined, undefined, [], assistantProjectId, [], chatMode);
+                }}
+              >
+                {text}
+              </button>
+            ))}
+            <IconButton icon="x" label={COMMON_COPY.close} onClick={closeExamples} />
+          </fieldset>
+        )}
         <div className={styles.boxFoot}>
           <AddMenu items={addItems} onOpen={context.capture} />
-          {docked && conversationProject && <div className={styles.dockedProject}>{conversationProject}</div>}
-          {slash.controls}
 
           {!initiativeMode && (
             <PermissionPicker
@@ -833,7 +893,6 @@ export function HomeComposer({
               }}
             />
           )}
-          {changeMode.isError && <ErrorState error={changeMode.error} />}
           {initiativeMode ? (
             <>
               <label className="check">
@@ -863,21 +922,12 @@ export function HomeComposer({
             </>
           ) : workflow === undefined ? (
             <>
-              <button
-                type="button"
-                className={styles.flowsToggle}
-                aria-expanded={flowsOpen}
-                aria-controls={flowsId}
-                onClick={(e) => toggleFlows(e.currentTarget)}
-              >
-                <Icon name="sparkle" size="sm" />
-                {C.startNow}
-                <span className={styles.flowsChevron} aria-hidden="true">
-                  <Icon name="chevDown" size="sm" />
-                </span>
-              </button>
               <span className="grow" />
-              {conversation && <UsageButton conversationId={conversation.id} usage={conversation.usage} />}
+              {conversation?.usage.latest && conversation.usage.recordedFrom !== null ? (
+                <UsageButton conversationId={conversation.id} usage={conversation.usage} />
+              ) : (
+                <EmptyUsage />
+              )}
               {model.picker}
             </>
           ) : (
@@ -983,26 +1033,31 @@ export function HomeComposer({
         {pickers.elements}
         {context.elements}
       </form>
-      {!docked && mode === undefined && !transfer && knowledgeDraft === undefined && (
-        <fieldset className={styles.suggestions} aria-label={C.tryAsking}>
-          <button type="button" className={styles.suggestion} onClick={() => slash.start()}>
-            <Icon name="users" size="sm" />
-            {SESSION_COPY.collaborate}
-          </button>
-          {C.suggestions.map((text) => (
-            <button
-              key={text}
-              type="button"
-              className={styles.suggestion}
-              disabled={ask.isPending}
-              onClick={() => ask.ask(text, undefined, undefined, [], assistantProjectId, [], chatMode)}
-            >
-              {text}
-            </button>
-          ))}
-        </fieldset>
-      )}
       {workflows.isError && <ErrorState error={workflows.error} onRetry={() => void workflows.refetch()} />}
     </div>
+  );
+  return (
+    <>
+      {!docked && !transfer && (
+        <section className={styles.header} aria-label={TABS_COPY.toolbar}>
+          <SidebarToggle />
+          <h1 className="grow">{C.newConversation}</h1>
+          {welcome && (
+            <Button icon="users" size="sm" variant="ghost" onClick={slash.start}>
+              {TABS_COPY.collaboration}
+            </Button>
+          )}
+          <Link
+            to={ROUTES.browser}
+            className="icon-btn"
+            aria-label={WORKBENCH_COPY.browser}
+            title={WORKBENCH_COPY.browser}
+          >
+            <Icon name="browser" />
+          </Link>
+        </section>
+      )}
+      {body}
+    </>
   );
 }

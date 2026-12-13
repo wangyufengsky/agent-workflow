@@ -57,7 +57,8 @@ export function AppShell() {
   }, [home, search]);
   const active = useUiStore((s) => s.activeConversationId);
   const id = home ? search.conversation : (active ?? undefined);
-  const dockAssistant = useUiStore((s) => s.activePreview !== null) || pathname === ROUTES.browser;
+  const dockAssistant =
+    useUiStore((s) => s.activePreview !== null && !s.activePreview.hidden) || pathname === ROUTES.browser;
   const assistantOpen = useUiStore((s) => s.assistantOpen) && !home;
   const paletteOpen = useUiStore((s) => s.paletteOpen);
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);

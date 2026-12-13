@@ -183,9 +183,9 @@ export async function addFromMenu(scope: Page | Locator, item: string): Promise<
   await scope.getByRole('menuitem', { name: item, exact: true }).click();
 }
 
-/** Unfolds「直接开始」in the home input and picks a workflow, which puts the input in「开始任务」mode (36 §5). */
+/** 从「＋」展开「直接开始」，选择流程后输入框进入任务模式。 */
 export async function pickWorkflow(page: Page, workflow: string | RegExp): Promise<void> {
-  await page.getByRole('button', { name: '直接开始', exact: true }).click();
+  await addFromMenu(page, '直接开始');
   await page
     .getByRole('group', { name: '选择流程开始任务' })
     .getByRole('button', typeof workflow === 'string' ? { name: workflow, exact: true } : { name: workflow })

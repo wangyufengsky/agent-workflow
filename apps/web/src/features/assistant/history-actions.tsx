@@ -23,9 +23,9 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { HISTORY_COPY as C } from '../../copy/history-actions.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
-import { updateConversation, useAssistantHistory } from './assistant.queries.ts';
+import { conversationsQuery, updateConversation, useAssistantHistory } from './assistant.queries.ts';
 import styles from './history-actions.module.css';
-import { locateMessage } from './reading-position.ts';
+import { locateMessage, originalSession } from './reading-position.ts';
 import { StartCollaboration } from './session-start.tsx';
 
 type Props = { conversation: AssistantConversationDTO };
@@ -271,6 +271,7 @@ function ForkLatest({ conversation: c, close }: Props & Close) {
 
 export function HistoryActions({ conversation: c, ref }: Props & { ref?: Ref<{ run(action: Action): void }> }) {
   const query = useEdits(c.id);
+  const client = useQueryClient();
   const { data } = query;
   const [action, setAction] = useState<Action | null>(null);
   const close = () => setAction(null);
@@ -291,7 +292,13 @@ export function HistoryActions({ conversation: c, ref }: Props & { ref?: Ref<{ r
             variant="ghost"
             onClick={() => {
               locateMessage(parent.parentId, String(parent.cutoffSeq));
-              void navigate({ to: ROUTES.home, search: { conversation: parent.parentId } });
+              const source = client
+                .getQueryData(conversationsQuery.queryKey)
+                ?.find((chat) => chat.id === parent.parentId);
+              void navigate({
+                to: ROUTES.home,
+                search: source ? originalSession(source) : { conversation: parent.parentId, original: true },
+              });
             }}
           >
             {C.parent}

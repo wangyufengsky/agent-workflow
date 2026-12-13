@@ -241,9 +241,11 @@ export function MyPreview({
   // What the user is looking at is what the assistant may read (`browser_read`, 15); nothing on another tab.
   useEffect(() => {
     if (shown === null) return;
-    useUiStore.getState().setActivePreview({ taskId: task.id, tabId: shown });
-    return () => useUiStore.getState().setActivePreview(null);
-  }, [shown, task.id]);
+    const selection = { taskId: task.id, tabId: shown };
+    useUiStore.getState().setActivePreview(selection);
+    // 工作台切标签或收起会卸载视图。由外层关联组件判断原标签是否还在。
+    return () => useUiStore.getState().setActivePreview(embedded ? { ...selection, hidden: true } : null);
+  }, [shown, task.id, embedded]);
 
   const navigate = (path: string) => tabId !== null && void callOperation(navigateUserTabOp, { tabId, path });
   const restart = useMutation({

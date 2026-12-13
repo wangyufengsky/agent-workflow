@@ -19,6 +19,29 @@ import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
 import styles from './assistant.module.css';
 
+/** 首轮返回前没有可靠的用量，保留上下文入口并说明原因。 */
+export function EmptyUsage() {
+  const id = useId();
+  return (
+    <div className={styles.usage}>
+      <button
+        type="button"
+        className={styles.footIcon}
+        aria-label={S.context}
+        aria-disabled="true"
+        aria-describedby={id}
+      >
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none">
+          <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="2" strokeDasharray="3 2" />
+        </svg>
+      </button>
+      <span id={id} role="tooltip">
+        {S.context} · {CONTEXT_COPY.unknown}
+      </span>
+    </div>
+  );
+}
+
 /** 「最近一轮 · 已完成 · 输入 … · 输出 … tokens」: the turn's line without its time. */
 function turnLine(turn: AssistantTurnDTO): string {
   const status =
@@ -58,7 +81,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
           className={styles.footIcon}
           popoverTarget={id}
           aria-label={C.label}
-          aria-describedby={id + '-tip'}
+          aria-describedby={`${id}-tip`}
         >
           {percent === null ? (
             <Icon name="gauge" size="sm" />
@@ -77,7 +100,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
             </svg>
           )}
         </button>
-        <span id={id + '-tip'} role="tooltip">
+        <span id={`${id}-tip`} role="tooltip">
           {tip}
           <br />
           {turnLine(turn)}

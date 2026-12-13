@@ -1,6 +1,10 @@
 .anchor {
   position: relative;
 }
+/* 菜单挂在页面顶层，只有已选 Skill 需要占用输入框的一行。 */
+.anchor:empty {
+  display: none;
+}
 .menu {
   position: fixed;
   z-index: 1000;

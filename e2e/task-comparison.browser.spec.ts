@@ -8,7 +8,7 @@ import {
   TransactionMapping,
 } from '@aw/shared';
 import { expect, test } from '@playwright/test';
-import { createProject, git, patchSettings, queueTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
+import { addFromMenu, createProject, git, patchSettings, queueTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
 
 test.afterEach(({ request }) => patchSettings(request, { 'ui.theme': ThemeId.Codex }));
 
@@ -98,7 +98,7 @@ test('固定两侧提交、编辑交易清单并按确认范围查看和筛选�
   ]);
 
   await page.goto('/');
-  await page.getByRole('button', { name: '直接开始' }).click();
+  await addFromMenu(page, '直接开始');
   await page.getByRole('button', { name: '更多流程' }).click();
   await page.getByRole('button', { name: '新老系统业务比对' }).click();
   await page.getByRole('button', { name: '新系统', exact: true }).click();

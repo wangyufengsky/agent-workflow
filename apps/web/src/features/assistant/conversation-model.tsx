@@ -1,7 +1,8 @@
 import { type AssistantConversationDTO, ErrorCode, type ModelEffort } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useRef } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
+import { Icon } from '../../components/icon.tsx';
 import { effortLabel } from '../../components/model-effort-field.tsx';
 import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
@@ -14,7 +15,11 @@ import styles from './assistant.module.css';
 import { useUpdateConversation } from './assistant.queries.ts';
 import { useDraftPreference } from './use-ask.ts';
 
-export function useConversationModel(conversation: AssistantConversationDTO | undefined, projectId: string | null) {
+export function useConversationModel(
+  conversation: AssistantConversationDTO | undefined,
+  projectId: string | null,
+  home = false,
+) {
   const ref = useRef<HTMLSelectElement>(null);
   const [draft, setDraft] = useDraftPreference(projectId);
   const save = useUpdateConversation();
@@ -37,54 +42,87 @@ export function useConversationModel(conversation: AssistantConversationDTO | un
     if (conversation) save.mutate({ id: conversation.id, modelPreference });
     else setDraft(modelPreference);
   };
-  return {
-    ref,
-    pending: save.isPending,
-    picker: (
-      <>
-        <select
-          ref={ref}
-          aria-label={C.model}
-          title={key ?? C.model}
-          className={styles.model}
-          disabled={save.isPending}
-          value={preference?.model ?? ''}
-          onChange={(e) => change(e.target.value ? { model: e.target.value, variant: null } : null)}
-        >
-          <option value="">
-            {agent && conversation?.agent
-              ? D.followAgent(D.agent(conversation.agent), agent.model)
-              : C.follow(global ?? '')}
+  const id = useId();
+  const [compact, setCompact] = useState(false);
+  // 右侧工作区可单独调宽。按输入框能用的宽度收起选项，保持同一对原生选择框和斜杠快捷键。
+  const [form, setForm] = useState<HTMLFormElement | null>(null);
+  useLayoutEffect(() => {
+    if (!form || !home) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setCompact(entry.contentRect.width < 380);
+    });
+    observer.observe(form);
+    return () => observer.disconnect();
+  }, [form, home]);
+  const notice = (
+    <>
+      {missing && <span role="status">{ERROR_COPY[ErrorCode.AssistantModelUnavailable]}</span>}
+      {save.isError && <ErrorState error={save.error} />}
+      {environment.isError && <ErrorState error={environment.error} onRetry={() => void environment.refetch()} />}
+    </>
+  );
+  const follow =
+    agent && conversation?.agent ? D.followAgent(D.agent(conversation.agent), agent.model) : C.follow(global ?? '');
+  const label = preference ? preference.model : follow;
+  const followLabel = home && selected && !preference && !agent ? `${selected.name} · ${C.follow('')}` : follow;
+  const picker = (
+    <>
+      <select
+        ref={ref}
+        aria-label={C.model}
+        title={label}
+        className={styles.model}
+        disabled={save.isPending}
+        value={preference?.model ?? ''}
+        onChange={(e) => change(e.target.value ? { model: e.target.value, variant: null } : null)}
+      >
+        <option value="">{followLabel}</option>
+        {preference && !selected && <option value={preference.model}>{C.unavailable(preference.model)}</option>}
+        {models.map((m) => (
+          <option key={`${m.providerId}/${m.modelId}`} value={`${m.providerId}/${m.modelId}`}>
+            {m.name} · {m.providerId}
           </option>
-          {preference && !selected && <option value={preference.model}>{C.unavailable(preference.model)}</option>}
-          {models.map((m) => (
-            <option key={`${m.providerId}/${m.modelId}`} value={`${m.providerId}/${m.modelId}`}>
-              {m.name} · {m.providerId}
+        ))}
+      </select>
+      {selected && key && (selected.variants.length > 0 || variant) && (
+        <select
+          className={styles.model}
+          aria-label={SETTINGS_COPY.effort}
+          value={variant ?? ''}
+          disabled={save.isPending}
+          onChange={(e) => change({ model: key, variant: e.target.value || null })}
+        >
+          <option value="">{SETTINGS_COPY.effortDefault}</option>
+          {variant && !selected.variants.includes(variant) && <option value={variant}>{C.unavailable(variant)}</option>}
+          {selected.variants.map((v) => (
+            <option key={v} value={v}>
+              {effortLabel(v)}
             </option>
           ))}
         </select>
-        {selected && key && (selected.variants.length > 0 || variant) && (
-          <select
-            className={styles.model}
-            aria-label={SETTINGS_COPY.effort}
-            value={variant ?? ''}
-            disabled={save.isPending}
-            onChange={(e) => change({ model: key, variant: e.target.value || null })}
-          >
-            <option value="">{SETTINGS_COPY.effortDefault}</option>
-            {variant && !selected.variants.includes(variant) && (
-              <option value={variant}>{C.unavailable(variant)}</option>
-            )}
-            {selected.variants.map((v) => (
-              <option key={v} value={v}>
-                {effortLabel(v)}
-              </option>
-            ))}
-          </select>
+      )}
+    </>
+  );
+  return {
+    ref,
+    formRef: setForm,
+    pending: save.isPending,
+    notice,
+    picker: !home ? (
+      <>
+        {picker}
+        {notice}
+      </>
+    ) : (
+      <>
+        {compact && (
+          <button className={styles.footIcon} type="button" popoverTarget={id} title={label} aria-label={C.model}>
+            <Icon name="sliders" size="sm" />
+          </button>
         )}
-        {missing && <span role="status">{ERROR_COPY[ErrorCode.AssistantModelUnavailable]}</span>}
-        {save.isError && <ErrorState error={save.error} />}
-        {environment.isError && <ErrorState error={environment.error} onRetry={() => void environment.refetch()} />}
+        <div className={styles.models} id={id} popover={compact ? 'auto' : undefined}>
+          {picker}
+        </div>
       </>
     ),
   };

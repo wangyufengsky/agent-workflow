@@ -14,6 +14,7 @@ import {
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import {
+  addFromMenu,
   appTool,
   createProject,
   git,
@@ -144,7 +145,7 @@ test('项目配置一个回放脚本，按用例版本比对、处置差异并�
     });
   await submitReport(ComparisonVerdict.SuspectedRegression, true);
   await page.goto('/');
-  await page.getByRole('button', { name: '直接开始' }).click();
+  await addFromMenu(page, '直接开始');
   await page.getByRole('button', { name: '更多流程' }).click();
   await page.getByRole('button', { name: '新老系统业务比对' }).click();
   for (const [label, project] of [

@@ -1,7 +1,7 @@
 import { ARTIFACT_WORKFLOW_KEY, artifactTaskSchema, deckSchema, TaskStatus, taskDetailSchema } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, type FakeStep, queueTurn, submitResult, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
+import { addFromMenu, createProject, type FakeStep, queueTurn, submitResult, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
 
 const docx = (text: string): FakeStep => ({
   type: 'callTool',
@@ -131,7 +131,7 @@ for (const item of cases) {
       submitResult('已完成本轮修改'),
     ]);
     await page.goto(`/?projectId=${project.id}`);
-    await page.getByRole('button', { name: '直接开始', exact: true }).click();
+    await addFromMenu(page, '直接开始');
     const workflows = page.getByRole('group', { name: '选择流程开始任务' });
     await workflows.getByRole('button', { name: /^更多流程/ }).click();
     await workflows.getByRole('button', { name: /^文档与表格/ }).click();

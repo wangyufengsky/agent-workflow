@@ -126,11 +126,14 @@ test('阻塞提问从抽屉交接，可编辑助手草案，返回原节点及�
     await panel.getByRole('button', { name: '返回节点 · 定位根因' }).click();
     const openQuestion = page.getByRole('region', { name: '原节点提问' });
     await expect(openQuestion).toContainText('哪种退款受影响？');
+    // 关闭动画中的旧面板仍可见。等它卸载后重开，验证新面板也能恢复已编辑的答复。
+    await expect(panel).toHaveCount(0);
     await openQuestion.getByRole('button', { name: '继续和助手聊' }).click();
     await expect(panel).toBeVisible();
-    const toggle = panel.getByRole('button', { name: /编辑节点答复|收起答复草稿/ });
+    const toggle = panel.getByRole('button', { name: '编辑节点答复' });
     await expect(toggle).toBeVisible();
-    if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
     await expect(draft).toHaveValue('仅部分撤销的批量退款受影响。');
     await panel.getByRole('button', { name: '提交给节点' }).click();
     await expect(panel.getByText('已答复', { exact: true })).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
@@ -147,6 +150,7 @@ test('阻塞提问从抽屉交接，可编辑助手草案，返回原节点及�
     await expect(page).toHaveURL(/\/tasks\/[^/]+\/nodes\/[^/?]+\?question=/);
     await expect(source).toContainText('哪种退款受影响？');
     await expect(source).toContainText('仅部分撤销的批量退款受影响。');
+    await expect(panel).toHaveCount(0);
     await source.getByRole('button', { name: '继续和助手聊' }).click();
     await expect(panel).toContainText('仅批量退款受影响。');
   } finally {

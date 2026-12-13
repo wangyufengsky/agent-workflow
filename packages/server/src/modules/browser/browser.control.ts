@@ -27,6 +27,7 @@ type Target = {
   tab: Tab;
   origin: string;
   restore: () => BrowserPolicy;
+  visible?: () => boolean;
   verify?: () => Promise<void>;
   redact?: (text: string) => string;
 };
@@ -131,7 +132,11 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
 
   function check(grant: Grant, epoch = grant.tab.ownershipVersion()): void {
     if (epoch !== grant.tab.ownershipVersion()) stale('The preview ownership changed');
-    if (grant.state !== 'ready' || urlAccess(grant.tab.url(), restricted(grant)) === null) {
+    if (
+      grant.state !== 'ready' ||
+      grant.visible?.() === false ||
+      urlAccess(grant.tab.url(), restricted(grant)) === null
+    ) {
       throw new AppError(ErrorCode.BrowserNotOpen, 'Enable control on the selected project preview first');
     }
   }
@@ -231,10 +236,8 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       });
     try {
       const output = await work;
-      if (grant.verify) {
-        await grant.verify();
-        check(grant, pending.epoch);
-      }
+      await grant.verify?.();
+      check(grant, pending.epoch);
       const requests = blockedRequests(tab);
       record(
         requests.length > 0 || output.blockedWrites.length > 0

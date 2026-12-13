@@ -614,14 +614,18 @@
 }
 
 .usage {
-  position: relative;
+  anchor-scope: --usage;
+  anchor-name: --usage;
 }
 .usage [role="tooltip"] {
-  position: absolute;
-  bottom: calc(100% + var(--s-1));
-  right: 0;
+  position: fixed;
+  position-anchor: --usage;
+  bottom: calc(anchor(top) + var(--s-1));
+  right: anchor(right);
+  position-try-fallbacks: flip-inline;
+  z-index: 1;
   display: none;
-  min-width: min(260px, 60vw);
+  width: min(260px, 60vw);
   padding: var(--s-2) var(--s-3);
   border: 1px solid var(--line);
   background: var(--overlay);
@@ -633,4 +637,48 @@
 .usage:hover [role="tooltip"],
 .usage:focus-within [role="tooltip"] {
   display: block;
+}
+
+.addMenu {
+  max-height: 70dvh;
+  overflow: auto;
+}
+.addMenu [data-divider] {
+  border-top: 1px solid var(--line);
+  margin-top: var(--s-1);
+}
+.models:not([popover]) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--s-1);
+}
+.models .model {
+  field-sizing: content;
+  background: transparent;
+  max-width: 18em;
+}
+.models .model:hover {
+  background: var(--fill-2);
+}
+.models .model + .model {
+  flex: none;
+  max-width: 7em;
+}
+.models:popover-open {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  position-anchor: auto;
+  inset: auto;
+  right: anchor(right);
+  bottom: anchor(top);
+  position-try-fallbacks: flip-inline, flip-block;
+  padding: var(--s-2);
+  margin: var(--s-1);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--overlay);
+  box-shadow: var(--shadow-pop);
+  max-width: min(24rem, 90vw);
 }

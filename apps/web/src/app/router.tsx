@@ -5,8 +5,16 @@ import {
   sourceReviewTabSchema,
   taskDisplayGroupSchema,
 } from '@aw/shared';
-import type { QueryClient } from '@tanstack/react-query';
-import { createRootRouteWithContext, createRoute, createRouter, Link, Outlet, redirect } from '@tanstack/react-router';
+import { type QueryClient, useQuery } from '@tanstack/react-query';
+import {
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  Link,
+  Navigate,
+  Outlet,
+  redirect,
+} from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { z } from 'zod';
 import { ApiError } from '../api/client.ts';
@@ -14,8 +22,12 @@ import { useServerEvents } from '../api/server-events.ts';
 import { ErrorState } from '../components/error-state.tsx';
 import { ToastHost } from '../components/toast.tsx';
 import { COMMON_COPY } from '../copy/common.ts';
+import { conversationsQuery } from '../features/assistant/assistant.queries.ts';
 import { BrowserSurface } from '../features/assistant/browser-surface.tsx';
+import { delegationsQuery } from '../features/assistant/collaboration.queries.ts';
 import { MemoryPage } from '../features/assistant/memory-page.tsx';
+import { locateMessage } from '../features/assistant/reading-position.ts';
+import { openWorkspaceTab } from '../features/assistant/workspace-state.ts';
 import { BatchPage } from '../features/batches/batch.page.tsx';
 import { BatchesPage } from '../features/batches/batches.page.tsx';
 import { NewBatchPage } from '../features/batches/new-batch.page.tsx';
@@ -208,6 +220,9 @@ const homeRoute = createRoute({
   // (28 §2.1).
   validateSearch: z.object({
     conversation: z.string().optional(),
+    delegation: z.string().optional(),
+    original: z.boolean().optional(),
+    hit: z.string().optional(),
     assistant: z.boolean().optional(),
     assistantProjectId: z.string().optional(),
     moduleId: z.string().optional(),
@@ -222,8 +237,36 @@ const homeRoute = createRoute({
     knowledgeMaterial: z.string().optional(),
     formSeq: z.number().int().positive().optional(),
   }),
-  component: HomePage,
+  beforeLoad: ({ search, preload }) => {
+    if (!preload && search.original && search.conversation && search.hit)
+      locateMessage(search.conversation, search.hit);
+  },
+  component: HomeEntry,
 });
+
+// 会话首读、加载失败及重试仍由首页展示。只处理直属委派，父会话也可能受另一会话委派。
+function HomeEntry() {
+  const search = homeRoute.useSearch();
+  const { conversation, delegation, original, hit } = search;
+  const chats = useQuery(conversationsQuery).data;
+  const child = conversation && !original ? chats?.find((c) => c.id === (delegation ?? conversation)) : undefined;
+  const parent = child?.delegationParentId;
+  const available = parent && chats?.some((c) => c.id === parent);
+  const selected = available && delegation && parent === conversation;
+  const jobs = useQuery({ ...delegationsQuery(parent ?? ''), enabled: !!selected });
+  const job = selected ? jobs.data?.items.find((item) => item.childId === delegation) : undefined;
+  const id = job?.id;
+  const title = job?.goal;
+  useEffect(() => {
+    if (parent && id && title) openWorkspaceTab(parent, { kind: 'delegation', id, title });
+  }, [parent, id, title]);
+  if (child && parent && !delegation && available)
+    return <Navigate to={ROUTES.home} replace search={{ ...search, conversation: parent, delegation: child.id }} />;
+  if (selected && jobs.isError) return <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} />;
+  if (delegation && parent === conversation && parent && (!available || (jobs.isSuccess && !jobs.isFetching && !job)))
+    return <Navigate to={ROUTES.home} replace search={{ conversation: delegation, original: true, hit }} />;
+  return <HomePage />;
+}
 const tasksRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.tasks,

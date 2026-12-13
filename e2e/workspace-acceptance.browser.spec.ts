@@ -50,6 +50,21 @@ test('阅读、长列表和分屏在常用窗口可操作，最小窗口能引�
     expect(r.bottom).toBeLessThanOrEqual(700);
     expect(r.width).toBeGreaterThan(16);
   };
+  const expectToolbar = async (width: number) => {
+    const controls = [
+      button('添加资料与上下文'),
+      page.getByRole('button', { name: /^对话权限 ·/ }),
+      button('发送'),
+    ] as const;
+    for (const control of controls) await inside(control, width);
+    const [add, permission, send] = await Promise.all([box(controls[0]), box(controls[1]), box(controls[2])]);
+    // 同一行的控件必须有共同的纵向范围，且不能在水平方向相互遮挡。
+    expect(Math.max(add.top, permission.top, send.top)).toBeLessThan(
+      Math.min(add.bottom, permission.bottom, send.bottom),
+    );
+    expect(add.right).toBeLessThanOrEqual(permission.left);
+    expect(permission.right).toBeLessThanOrEqual(send.left);
+  };
   try {
     for (const title of [
       '首笔入账',
@@ -93,6 +108,7 @@ test('阅读、长列表和分屏在常用窗口可操作，最小窗口能引�
       await patchSettings(request, { 'ui.theme': theme });
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await expect(input).toHaveValue('请先检查跨日退款的测试');
+      await expectToolbar(1440);
       await shot('reading-' + theme);
       await group.getByRole('button', { name: '展开显示 8 条' }).click();
       await group.getByRole('button', { name: '首笔入账', exact: true }).scrollIntoViewIfNeeded();
@@ -118,6 +134,7 @@ test('阅读、长列表和分屏在常用窗口可操作，最小窗口能引�
       if (width > 1024) {
         const divider = await box(page.getByRole('slider', { name: '调整右栏宽度' }));
         await inside(input, width);
+        await expectToolbar(width);
         expect((await box(input)).right).toBeLessThanOrEqual(divider.right);
         expect((await box(file)).left).toBeGreaterThanOrEqual(divider.left);
       }

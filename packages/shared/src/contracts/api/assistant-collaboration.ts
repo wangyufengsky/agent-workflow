@@ -5,6 +5,7 @@ import { DevelopmentRole } from '../../enums/development.ts';
 import { EntityKind } from '../../enums/entity.ts';
 import { knowledgeTurnStatusSchema } from '../../enums/knowledge.ts';
 import { taskStatusSchema } from '../../enums/task.ts';
+import { errorCodeSchema } from '../../errors/codes.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 
 const key = z.string().trim().min(1);
@@ -99,7 +100,7 @@ const summary = collaborationSourceSchema.omit({ available: true }).extend({
   id: key,
   title: z.string(),
   updatedAt: z.number(),
-  problem: z.string().nullable(),
+  problem: errorCodeSchema.nullable(),
   inboxIds: z.array(key),
 });
 export const collaborationSchema = z.discriminatedUnion('kind', [

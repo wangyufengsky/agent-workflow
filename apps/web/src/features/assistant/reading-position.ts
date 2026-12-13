@@ -12,6 +12,14 @@ export function locateMessage(id: string, key: string) {
   useTarget.setState({ target: { id, position: { key } } });
 }
 
+// 处理请求、查看工具或返回来源时直接打开原会话，普通会话保留原链接。
+export function originalSession({
+  id,
+  delegationParentId,
+}: Pick<AssistantConversationDTO, 'id' | 'delegationParentId'>) {
+  return { conversation: id, original: delegationParentId ? true : undefined };
+}
+
 export function waitingFor(c: AssistantConversationDTO) {
   return c.pendingPermissions[0]?.permissionId ?? c.pendingConfirmationIds[0];
 }

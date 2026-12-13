@@ -29,7 +29,7 @@ import { TaskBadge } from '../tasks/task-badge.tsx';
 import { conversationsQuery, useAbortAssistant } from './assistant.queries.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
-import { locateMessage, waitingFor } from './reading-position.ts';
+import { locateMessage, originalSession, waitingFor } from './reading-position.ts';
 import { transfersQuery } from './task-transfer.queries.ts';
 import s from './workspace-activity.module.css';
 import { openPanel } from './workspace-state.ts';
@@ -70,7 +70,7 @@ function WorkspaceLine({
           <>
             <Link
               to={ROUTES.home}
-              search={{ conversation: conversation.id }}
+              search={originalSession(conversation)}
               onClick={() => {
                 openPanel(conversation.id, 'changes');
                 visit();
@@ -80,7 +80,7 @@ function WorkspaceLine({
             </Link>
             <Link
               to={ROUTES.home}
-              search={{ conversation: conversation.id }}
+              search={originalSession(conversation)}
               onClick={() => {
                 openPanel(conversation.id, 'terminal');
                 visit();
@@ -132,7 +132,7 @@ function ConversationRow({
       <div className={s.row}>
         <Link
           to={ROUTES.home}
-          search={{ conversation: c.id }}
+          search={originalSession(c)}
           onClick={() => {
             const key = waitingFor(c);
             if (key) locateMessage(c.id, key);
@@ -171,7 +171,7 @@ function ConversationRow({
       )}
       {hasOwner && (
         <div className={s.row}>
-          <Link to={ROUTES.home} search={{ conversation: owner.id }} onClick={visit}>
+          <Link to={ROUTES.home} search={originalSession(owner)} onClick={visit}>
             {C.owner(titleOf(owner))}
           </Link>
           {waitingToWrite(c) && (

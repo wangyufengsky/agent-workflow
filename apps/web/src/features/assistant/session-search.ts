@@ -1,5 +1,5 @@
 import { searchConversationsOp } from '@aw/shared';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ApiError, callOperation } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
@@ -10,16 +10,28 @@ import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery } from './assistant.queries.ts';
-import { collaborationSearchQuery } from './collaboration.queries.ts';
+import { collaborationSearchQuery, delegationsQuery } from './collaboration.queries.ts';
 import { kindOf, openCollaboration } from './collaboration-status.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { locateMessage } from './reading-position.ts';
+import { openWorkspaceTab } from './workspace-state.ts';
 
 export function useVisitSession() {
   const navigate = useNavigate();
-  return (id: string, key?: string) => {
+  const client = useQueryClient();
+  return (id: string, key?: string, target?: { parent?: string | undefined; original?: boolean }) => {
+    if (target?.parent) {
+      const parent = target.parent;
+      // 重复检索同一命中不会改变路由，先激活已经加载的委派。
+      const job = client.getQueryData(delegationsQuery(parent).queryKey)?.items.find((item) => item.childId === id);
+      if (job) openWorkspaceTab(parent, { kind: 'delegation', id: job.id, title: job.goal });
+      return void navigate({ to: ROUTES.home, search: { conversation: parent, delegation: id, hit: key } });
+    }
     if (key) locateMessage(id, key);
-    void navigate({ to: ROUTES.home, search: { conversation: id } });
+    void navigate({
+      to: ROUTES.home,
+      search: { conversation: id, original: target?.original || undefined },
+    });
   };
 }
 
@@ -53,7 +65,8 @@ export function useSessionSearch(query: string) {
           .filter(Boolean)
           .join(' · '),
         keywords: q,
-        run: () => visit(c.id, hit.seq === null ? undefined : (hit.partId ?? String(hit.seq))),
+        run: () =>
+          visit(c.id, hit.seq === null ? undefined : (hit.partId ?? String(hit.seq)), { parent: c.delegationParentId }),
       });
     }
   }
@@ -85,7 +98,7 @@ export function useSessionSearch(query: string) {
       hint: [TABS_COPY[kindOf(item)], titleOf(owner)].join(' · '),
       keywords: q,
       run: () => {
-        visit(owner.id, item.seq === null ? undefined : String(item.seq));
+        visit(owner.id, item.seq === null ? undefined : String(item.seq), { original: !!owner.delegationParentId });
         openCollaboration(item);
       },
     });

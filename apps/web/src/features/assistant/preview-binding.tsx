@@ -5,9 +5,11 @@ import {
   handoffAssistantBrowserOp,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouterState } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
+import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_BROWSER_COPY as C } from '../../copy/assistant.ts';
@@ -15,6 +17,7 @@ import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery, PREVIEW_BINDING_SCOPE, useBindPreview } from './assistant.queries.ts';
 import { BrowserActivityDrawer } from './browser-activity-drawer.tsx';
+import { useWorkbench } from './workspace-state.ts';
 
 function useSelectedConversation() {
   const conversations = useQuery(conversationsQuery);
@@ -27,11 +30,23 @@ export function PreviewBinding() {
   const id = useSelectedConversation();
   const preview = useUiStore((s) => s.activePreview);
   const { mutate, error } = useBindPreview();
+  const owner = useRouterState({
+    select: (s) => (s.location.pathname === ROUTES.home ? s.location.search.conversation : undefined),
+  });
+  const view = useWorkbench(owner ?? '');
+  const retained =
+    preview?.hidden && owner === id && view.tabs.some((tab) => tab.kind === 'preview' && tab.id === preview.taskId);
+  // 只有离开对话才清理旧所有者。切换可见性时先解绑会撤销已经授予的控制权。
   useEffect(() => {
-    if (id === undefined) return;
-    mutate({ id, preview });
-    return () => mutate({ id, preview: null });
-  }, [id, preview, mutate]);
+    if (id !== undefined) return () => mutate({ id, preview: null });
+  }, [id, mutate]);
+  useEffect(() => {
+    if (preview?.hidden && !retained) {
+      useUiStore.getState().setActivePreview(null);
+      return;
+    }
+    if (id !== undefined) mutate({ id, preview });
+  }, [id, preview, retained, mutate]);
   return error === null ? null : <ErrorState error={error} />;
 }
 
@@ -52,7 +67,8 @@ function BrowserControlButton({ id, taskId, tabId }: { id: string; taskId: strin
     scope: PREVIEW_BINDING_SCOPE,
     mutationFn: async (action: 'enable' | 'stop' | 'take' | 'return') => {
       const selected = useUiStore.getState().activePreview;
-      if (selected?.tabId !== tabId || selected.taskId !== taskId) return;
+      // 用户点停止后立即切到别的材料，排在关联更新后的撤销仍应生效。
+      if (selected?.tabId !== tabId || selected.taskId !== taskId || (selected.hidden && action !== 'stop')) return;
       if (action === 'enable' || action === 'stop') {
         await callOperation(controlAssistantBrowserOp, { id, tabId, enabled: action === 'enable' });
       } else {

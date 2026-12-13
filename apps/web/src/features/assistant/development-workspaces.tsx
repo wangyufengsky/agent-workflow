@@ -188,11 +188,13 @@ export function WorkspaceDialog({
   agentId,
   initialProjectId,
   initialWorkspaceId,
+  onOpened,
   close,
 }: {
   source?: AssistantConversationDTO | undefined;
   agentId?: string | undefined;
   initialWorkspaceId?: string;
+  onOpened?: (id: string) => void;
   initialProjectId?: string | null | undefined;
   close: () => void;
 }) {
@@ -247,6 +249,7 @@ export function WorkspaceDialog({
     onSuccess: async (c) => {
       if (c.id === sourceId) updateWorkbench(c.id, { refs: [], tree: [], query: '', diagnosticPaths: undefined });
       await updateConversation(client, c);
+      onOpened?.(c.id);
       close();
       await navigate({ to: ROUTES.home, search: { conversation: c.id } });
       useUiStore.getState().focusHomeInput();

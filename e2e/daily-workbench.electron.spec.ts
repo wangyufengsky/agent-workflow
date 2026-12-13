@@ -525,6 +525,9 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await collaboration.getByRole('button', { name: '转为任务', exact: true }).click();
     await expect(dialog).toContainText('daily-review');
     await expect(dialog).toContainText(/网页证据-.*txt/);
+    // 整段讨论的交接要带上前几轮的已选资料，不能只在可追加列表里看到名字。
+    await expect(dialog.getByRole('checkbox', { name: /daily-review · v1/ })).toBeChecked();
+    await expect(dialog).toContainText(/移除附件 网页证据-.*txt/);
     await expect(dialog).toContainText(file);
     const requirement = dialog.getByRole('textbox', { name: '需求', exact: true });
     await expect(requirement).toHaveValue(/运行 node test.cjs/);

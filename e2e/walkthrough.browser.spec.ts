@@ -22,6 +22,7 @@ import {
 import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import {
+  addFromMenu,
   appTool,
   createProject,
   createRepo,
@@ -923,12 +924,12 @@ const SHOTS: Shot[] = [
     },
   },
   {
-    // 「直接开始」unfolded inside the home input (36 §5).
+    // 通过输入框的「＋」展开「直接开始」。
     name: 'home-flows',
     url: (s) => `/?projectId=${s.project.id}`,
     ready: homeInput,
     open: async (page) => {
-      await page.getByRole('button', { name: '直接开始', exact: true }).click();
+      await addFromMenu(page, '直接开始');
       return page.getByRole('group', { name: '选择流程开始任务' });
     },
   },
