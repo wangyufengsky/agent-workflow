@@ -4,10 +4,20 @@ import { lstat, readlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { Platform } from '@aw/shared';
 import { Parser } from 'tar';
 import { z } from 'zod';
+import { host } from '../../core/platform.ts';
 import { runGit } from '../git/index.ts';
-import { contents, digest, jsonFile, type PackageFiles, verifyPackage } from './assistant.workspace-package-files.ts';
+import { matchesLauncher } from './assistant.workspace-package-files.launchers.ts';
+import {
+  contents,
+  digest,
+  jsonFile,
+  type PackageFiles,
+  packageOwner,
+  verifyPackage,
+} from './assistant.workspace-package-files.ts';
 import { pnpmPackages } from './assistant.workspace-pnpm.ts';
 
 const dependency = z.looseObject({
@@ -86,42 +96,76 @@ function isInstallIndex(index: Lock, source: Lock) {
   );
 }
 
+// 无锁工作区不能依靠 Windows 不提供的 POSIX 执行位。只补认由包声明、
+// 与 .bin 里的同名副本内容完全一致，且系统认为可执行的命令。
+async function copiedCommands(
+  cwd: string,
+  prefix: string,
+  files: string[],
+  paths: ReadonlySet<string>,
+  copies: Set<string>,
+) {
+  for (const file of files) {
+    const owner = packageOwner(file);
+    if (!owner || !file.startsWith(`${owner}bin/`)) continue;
+    const name = posix.basename(file);
+    const copy = `${prefix}node_modules/.bin/${name}`;
+    if (!paths.has(copy) || !paths.has(`${owner}package.json`)) continue;
+    const pkg = await jsonFile(join(cwd, owner, 'package.json'), dependency);
+    if (pkg?.bin?.[name] !== file.slice(owner.length)) continue;
+    const source = join(cwd, file);
+    const target = join(cwd, copy);
+    const data = await contents(source);
+    const installed = await contents(target);
+    if (data && installed && data.equals(installed) && host.isExecutableFile(source) && host.isExecutableFile(target)) {
+      copies.add(file);
+      copies.add(copy);
+    }
+  }
+}
+
 /** 不以 node_modules 自己的清单作信任依据。已锁定的安装树全部逐项核对，不能再按后缀回退。 */
 export async function dependencyFiles(cwd: string, paths: ReadonlySet<string>) {
   const hashes = new Map<string, string>();
   const blocked = new Map<string, string>();
+  const copies = new Set<string>();
   const proof: PackageFiles = { cwd, hashes, blocked };
-  const groups = Map.groupBy(
-    [...paths].filter((path) => /(?:^|\/)node_modules\//u.test(path)),
-    (path) => path.slice(0, `/${path}`.indexOf('/node_modules/')),
-  );
-  if (!groups.size) return { hashes, blocked };
+  const installedFiles = [...paths].filter((path) => /(?:^|\/)node_modules\//u.test(path));
+  if (!installedFiles.length) return { hashes, blocked, copies };
   const tracked = new Set((await runGit(['ls-files', '-z'], { cwd })).stdout.split('\0'));
+  // pnpm 工作区的各子项目共用同一把锁，入口可以出现在虚拟库之外。
+  const roots = [...tracked]
+    .filter((path) => /(?:^|\/)pnpm-lock\.yaml$/u.test(path))
+    .map((path) => path.slice(0, -'pnpm-lock.yaml'.length))
+    .filter((root) => !tracked.has(`${root}package-lock.json`) || paths.has(`${root}node_modules/.modules.yaml`))
+    .sort((a, b) => b.length - a.length);
+  const groups = Map.groupBy(installedFiles, (path) => {
+    const prefix = path.slice(0, `/${path}`.indexOf('/node_modules/'));
+    if (tracked.has(`${prefix}package-lock.json`)) return prefix;
+    return roots.find((root) => prefix.startsWith(root)) ?? prefix;
+  });
   for (const [prefix, files] of groups) {
-    if (
-      tracked.has(`${prefix}pnpm-lock.yaml`) &&
-      files.some((file) => file.startsWith(`${prefix}node_modules/.pnpm/`))
-    ) {
-      await pnpmPackages(proof, prefix, files, paths);
+    if (roots.includes(prefix)) {
+      await pnpmPackages(proof, prefix, files);
       continue;
     }
     const root = tracked.has(`${prefix}package-lock.json`) ? prefix : '';
-    const lockPath = root + 'package-lock.json';
-    const marker = prefix + 'node_modules/.package-lock.json';
-    if (!tracked.has(lockPath) && !paths.has(marker)) continue;
+    const lockPath = `${root}package-lock.json`;
+    const marker = `${prefix}node_modules/.package-lock.json`;
+    if (!tracked.has(lockPath) && !paths.has(marker)) {
+      if (host.os === Platform.Win32) await copiedCommands(cwd, prefix, files, paths, copies);
+      continue;
+    }
     const source = tracked.has(lockPath) ? await jsonFile(join(cwd, lockPath), lock) : undefined;
     if (!source) {
-      for (const path of files) blocked.set(path, prefix + 'node_modules/');
+      for (const path of files) blocked.set(path, `${prefix}node_modules/`);
       continue;
     }
     if (paths.has(marker)) {
       const index = await jsonFile(join(cwd, marker), lock);
       if (index && isInstallIndex(index, source)) hashes.set(marker, digest(Buffer.from(JSON.stringify(index))));
     }
-    const packages = Map.groupBy(
-      files,
-      (path) => path.match(/^(?:[^/]+\/)*node_modules\/(?:@[^/]+\/)?[^@./][^/]*\//u)?.[0],
-    );
+    const packages = Map.groupBy(files, packageOwner);
     for (const [owner, installed] of packages) {
       if (!owner) continue;
       const pkg = source.packages[owner.slice(root.length, -1)];
@@ -137,18 +181,27 @@ export async function dependencyFiles(cwd: string, paths: ReadonlySet<string>) {
       await verifyPackage(proof, owner, installed, expected);
       if (!expected) continue;
       for (const [name, target] of Object.entries(pkg.bin ?? {})) {
-        const link = owner.slice(0, owner.lastIndexOf('node_modules/') + 'node_modules/'.length) + '.bin/' + name;
+        const link = `${owner.slice(0, owner.lastIndexOf('node_modules/') + 'node_modules/'.length)}.bin/${name}`;
         const hash = hashes.get(owner + target);
         if (!hash || !paths.has(link)) continue;
         const file = join(cwd, link);
         if (
           (await lstat(file)).isSymbolicLink() &&
           resolve(dirname(file), await readlink(file)) === join(cwd, owner, target)
-        )
+        ) {
           hashes.set(link, hash);
+          continue;
+        }
+        const entry = posix.relative(posix.dirname(link), owner + target);
+        for (const suffix of ['', '.cmd', '.CMD', '.ps1']) {
+          const shim = link + suffix;
+          if (!paths.has(shim)) continue;
+          const data = await contents(join(cwd, shim));
+          if (data && matchesLauncher(data.toString(), entry, suffix.toLowerCase())) hashes.set(shim, digest(data));
+        }
       }
     }
     for (const path of files) if (!hashes.has(path) && !blocked.has(path)) blocked.set(path, path);
   }
-  return { hashes, blocked };
+  return { hashes, blocked, copies };
 }

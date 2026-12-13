@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import {
@@ -230,11 +230,11 @@ export function createDevelopment(
         };
         if (workspace.status !== Status.Ready) return { ...state, ignored: [], outputs: [], changes: [], commits: 0 };
         const status = await check(row.directory);
-        const outputs = await workspaceOutputs(row.directory);
+        const { preview } = await workspaceOutputs(row.directory);
         const commits = await runGit(['rev-list', '--count', `${row.baseSha}..HEAD`], { cwd: row.directory });
         return {
           ...state,
-          ...outputs,
+          ...preview,
           branch: status.branch,
           changes: status.files.map((f) => f.path),
           commits: Number(commits.stdout.trim()),
@@ -264,7 +264,7 @@ export function createDevelopment(
         if (!tree || tree.prunable || tree.locked || !tree.branch) throw unavailable(id);
         const status = await check(row.directory);
         if (!status.clean) throw occupied(id);
-        const outputs = await workspaceOutputs(row.directory);
+        const { preview: outputs, junctions } = await workspaceOutputs(row.directory);
         if (
           outputs.ignored.length ||
           outputs.outputsRevision !== outputsRevision ||
@@ -273,7 +273,14 @@ export function createDevelopment(
         )
           throw occupied(id);
         if (identity(row.directory) !== row.identity) throw unavailable(id);
+        // 在最终检查后单独解除 Windows 依赖目录联接。只删除链接本身，不递归清理链接目标。
+        for (const [file, target] of junctions) {
+          if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || readlinkSync(file) !== target)
+            throw occupied(id);
+          unlinkSync(file);
+        }
         await runGit(['worktree', 'remove', row.directory], { cwd: row.repoPath });
+        if (existsSync(row.directory)) throw unavailable(id);
         repo.record(id, { releasedAt: clock.now() });
         for (const c of associated(id)) publish(c.id);
       } finally {

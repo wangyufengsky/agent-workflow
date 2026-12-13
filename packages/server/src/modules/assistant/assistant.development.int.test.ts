@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -397,13 +397,18 @@ it('列出可移除的构建和依赖目录，释放时重新检查嵌套私有�
   await writeFile(join(directory, 'node_modules/lib/index.js'), 'module');
   await writeFile(join(directory, 'backend/target/classes/App.class'), 'compiled');
   const lib = join(directory, 'node_modules', '.pnpm', 'lib@1.0.0', 'node_modules', 'lib');
-  await writeFile(join(lib, 'bin', 'compile'), '#!/bin/sh', { mode: 0o755 });
+  const executable = join(lib, 'bin', 'compile');
+  await writeFile(executable, '#!/bin/sh\necho building\n', { mode: 0o755 });
   await writeFile(join(lib, 'index.d.ts'), 'export {};');
   await writeFile(join(lib, 'tsdoc-metadata.json'), '{}');
   await writeFile(join(lib, 'addon.node'), Buffer.from([0, 1, 2]));
-  await writeFile(join(lib, 'package.json'), '{"name":"lib","version":"1.0.0"}');
-  await writeFile(join(directory, 'node_modules', '.bin', 'compile'), '#!/bin/sh', { mode: 0o755 });
+  await writeFile(join(lib, 'package.json'), '{"name":"lib","version":"1.0.0","bin":{"compile":"bin/compile"}}');
+  await copyFile(executable, join(directory, 'node_modules', '.bin', 'compile'));
   await symlink(lib, join(directory, 'node_modules', '@demo', 'lib'), 'junction');
+  const external = join(other.directory, 'shared');
+  await mkdir(external);
+  await writeFile(join(external, 'notes.txt'), '隔壁工作树的资料');
+  await symlink(external, join(directory, 'node_modules', 'shared'), 'junction');
   const summary = await list();
   expect(summary).toMatchObject({ outputs: ['backend/target/', 'dist/', 'node_modules/'], ignored: [], changes: [] });
   const blocked = async () => {
@@ -437,6 +442,7 @@ it('列出可移除的构建和依赖目录，释放时重新检查嵌套私有�
   expect(await repo.git('rev-parse', String(first.branch))).toBe(first.baseSha);
   expect(await readFile(join(repo.path, '.env'), 'utf8')).toBe('original');
   expect(await readFile(join(other.directory, '.env'), 'utf8')).toBe('neighbor');
+  expect(await readFile(join(external, 'notes.txt'), 'utf8')).toBe('隔壁工作树的资料');
 });
 
 it.each(['dist', 'node_modules'])('被忽略的 %s 中的另一个仓库不能随产物清理', async (root) => {

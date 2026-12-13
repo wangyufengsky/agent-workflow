@@ -82,6 +82,8 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   const initial = page.viewportSize() ?? MIN_WINDOW;
   for (const size of [initial, MIN_WINDOW]) {
     await page.setViewportSize(size);
+    // 与下方预览一致，等窄窗侧栏切换完成后才测量。
+    if (size === MIN_WINDOW) await expect(page.getByRole('button', { name: '打开侧栏', exact: true })).toBeVisible();
     expect((await box(page.getByLabel('第 2 页 标题'))).width).toBeGreaterThan(400);
     expect((await box(page.getByLabel('第 2 页 要点（每行一条）'))).width).toBeGreaterThan(400);
   }

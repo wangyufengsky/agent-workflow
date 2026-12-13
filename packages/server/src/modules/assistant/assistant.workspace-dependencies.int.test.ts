@@ -40,7 +40,7 @@ async function open(projectId: string) {
   return { directory, conversation: body.id, branch, baseSha, inspect, release };
 }
 
-it('离线安装真实 TypeScript 后可以一次释放，编译后可发现同名改写、新增资料和占用', async () => {
+async function npmProject() {
   const { project, repo } = await addProject(app, {
     files: {
       '.gitignore': 'node_modules/\ndist/\n',
@@ -54,6 +54,11 @@ it('离线安装真实 TypeScript 后可以一次释放，编译后可发现同�
   await execa('npm', ['install', '--package-lock-only', ...flags], { cwd });
   await repo.git('add', 'package-lock.json', 'typescript-6.0.3.tgz');
   await repo.git('commit', '-m', 'Lock offline TypeScript archive');
+  return { project, repo, cwd, flags };
+}
+
+it('离线安装真实 TypeScript 后可以一次释放，保留分支和相邻工作树', async () => {
+  const { project, repo, cwd, flags } = await npmProject();
   const first = await open(project.id);
   const other = await open(project.id);
   const { directory, inspect, release } = first;
@@ -70,6 +75,11 @@ it('离线安装真实 TypeScript 后可以一次释放，编译后可发现同�
   expect((await listWorktrees(cwd)).map((tree) => tree.path)).toEqual([cwd, other.directory]);
 
   await rename(neighbor, join(cwd, 'user.md'));
+});
+
+it('离线安装真实 TypeScript 并编译后可发现同名改写、新增资料、嵌套仓库和占用', async () => {
+  const { project, repo, cwd, flags } = await npmProject();
+  const other = await open(project.id);
   const dir = other.directory;
   await execa('npm', ['ci', ...flags], { cwd: dir });
   await execa(process.execPath, ['node_modules/typescript/bin/tsc', '--outDir', 'dist', '--skipLibCheck', 'app.ts'], {
@@ -144,7 +154,7 @@ it('锁定的归档损坏时按包保留未证实的文件，不阻断工作区�
   expect(await readFile(join(dir, 'index.js'), 'utf8')).toBe('用户内容');
 });
 
-it('pnpm 10 离线安装从独立 store 校验每个包文件，不跟随入口链接、不误删改写或新增的脚本', async () => {
+it('复审 pnpm 10 离线安装后核对入口和包内容，刷新预览仍保留未登记的手写脚本', async () => {
   const { project, repo } = await addProject(app, {
     files: {
       '.gitignore': 'node_modules/\n',
@@ -182,6 +192,37 @@ it('pnpm 10 离线安装从独立 store 校验每个包文件，不跟随入口�
   const before = await inspect();
   expect(before.ignored).toEqual([]);
   expect(before.outputs).toEqual(['node_modules/']);
+
+  const path = 'node_modules/my-patched-tools/index.js';
+  await mkdir(join(directory, 'node_modules/my-patched-tools'));
+  await writeFile(join(directory, path), 'export const myTool = 42;');
+  expect((await release(before.outputsRevision)).status).toBe(409);
+  const current = await inspect();
+  expect(existsSync(join(directory, path))).toBe(true);
+  const result = await release(current.outputsRevision);
+  const survived = existsSync(join(directory, path));
+  expect({ ignored: current.ignored.length > 0, status: result.status, survived }).toEqual({
+    ignored: true,
+    status: 409,
+    survived: true,
+  });
+  expect(await readFile(join(directory, path), 'utf8')).toBe('export const myTool = 42;');
+  expect(result.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+  expect(current.ignored).toEqual(['node_modules/my-patched-tools/']);
+
+  const scoped = 'packages/app/node_modules/@team/tool/';
+  await mkdir(join(directory, scoped), { recursive: true });
+  for (const entry of ['package.json', 'index.js', 'tsdoc-metadata.json'])
+    await writeFile(join(directory, scoped, entry), '{}');
+  const cache = 'node_modules/.tool-cache/';
+  await mkdir(join(directory, cache));
+  for (const file of ['a', 'b']) await writeFile(join(directory, cache, file), '缓存');
+  expect((await inspect()).ignored).toEqual([cache, 'node_modules/my-patched-tools/', scoped]);
+  await rename(join(directory, cache), join(repo.path, 'tool-cache'));
+  await rename(join(directory, scoped), join(repo.path, 'tool'));
+  await rename(join(directory, 'node_modules/my-patched-tools'), join(repo.path, 'my-patched-tools'));
+  expect(await readFile(join(repo.path, 'my-patched-tools/index.js'), 'utf8')).toBe('export const myTool = 42;');
+
   const launcher = join(directory, 'node_modules/.bin/tsc');
   const wrapper = await readFile(launcher);
   await writeFile(launcher, Buffer.concat([wrapper, Buffer.from('# 个人说明\n')]));
@@ -200,6 +241,9 @@ it('pnpm 10 离线安装从独立 store 校验每个包文件，不跟随入口�
   expect(await readFile(entry, 'utf8')).toBe('用户改写');
   await writeFile(entry, original);
   await rename(file, join(repo.path, 'other.js'));
-  expect((await release(before.outputsRevision)).status).toBe(204);
+  const restored = await inspect();
+  expect(restored.ignored).toEqual([]);
+  expect(restored.outputsRevision).toBe(before.outputsRevision);
+  expect((await release(restored.outputsRevision)).status).toBe(204);
   expect(existsSync(directory)).toBe(false);
 });

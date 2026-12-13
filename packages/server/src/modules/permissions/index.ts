@@ -57,6 +57,7 @@ type NativePolicy =
       checkCommand?: string | null;
       owner: { taskId: string; projectId: string | null } | { conversationId: string };
       sessionAllowed: boolean;
+      pendingBashGrant?: (grant: BashGrant) => Promise<void> | undefined;
       baselineRules: PermissionRule[];
     };
 
@@ -377,11 +378,19 @@ export function createPermissionReviewer(deps: {
         if (legacy === 'deny') return { reply: PermissionDecision.Reject };
         const call =
           mode === PermissionMode.Assisted || event.permission === 'bash' ? await input.loadCall() : undefined;
-        const bashGrant =
+        const readGrant = () => bashGrantFor(event, call, input.directory).catch(() => null);
+        let bashGrant =
           event.permission === 'bash' &&
           (mutable || (typeof call?.input.command === 'string' && simpleQuery.test(call.input.command)))
-            ? await bashGrantFor(event, call, input.directory).catch(() => null)
+            ? await readGrant()
             : null;
+        const saving = bashGrant && policy.pendingBashGrant?.(bashGrant);
+        if (saving) {
+          await saving;
+          signal.throwIfAborted();
+          // 等待期间脚本或工作目录可能变化。重新取证后仍由已保存的授权规则判断。
+          bashGrant = await readGrant();
+        }
         if (bashGrant) {
           const owner = policy.owner;
           const permitted =
