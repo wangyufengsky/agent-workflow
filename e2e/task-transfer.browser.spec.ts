@@ -42,11 +42,10 @@ test('问答权限按真实尝试关联，协作与待处理可在同一问答�
   const project = await createProject(request, null);
   await queueResearchTurn(request, project, [
     { type: 'permission', permission: 'bash', patterns: ['ls src/inquiry'] },
-    { type: 'error', name: 'APIError', message: '本轮问答已结束' },
+    { type: 'error', name: 'APIError', message: 'test service unavailable' },
   ]);
   await page.goto('/?assistantProjectId=' + project.id);
-  await page.getByRole('button', { name: '发起协作', exact: true }).click();
-  await page.getByRole('dialog', { name: '发起协作' }).getByRole('button', { name: '知识问答', exact: true }).click();
+  await page.getByRole('button', { name: '知识问答', exact: true }).click();
   const form = page.getByRole('dialog', { name: '知识问答' });
   await form.getByLabel('向项目提问').fill('项目的查询入口在哪里？');
   await form.getByRole('button', { name: '发送', exact: true }).click();
@@ -66,6 +65,25 @@ test('问答权限按真实尝试关联，协作与待处理可在同一问答�
   await page.getByRole('tab', { name: '协作', exact: true }).click();
   await expect(panel.getByRole('region', { name: '已停止或失败' })).toContainText('项目的查询入口在哪里');
   await expect(pending).toHaveCount(0);
+  const card = page.getByTestId('home-messages').getByTestId('entity-card');
+  for (const work of [panel, card]) {
+    await expect(work).toContainText('模型服务返回了错误');
+    await expect(work).toContainText('重试');
+    await expect(work).not.toContainText('test service unavailable');
+    await expect(work).not.toContainText('APIError');
+  }
+  await panel.getByRole('button', { name: '转为任务' }).click();
+  const task = page.getByRole('dialog', { name: '转为任务' });
+  await task.getByLabel('需求', { exact: true }).fill('补充查询入口说明');
+  await task.getByRole('button', { name: '保存草稿' }).click();
+  await expect(page.getByRole('complementary', { name: '任务详情' })).toContainText('补充查询入口说明');
+  await page.getByRole('tab', { name: '协作', exact: true }).click();
+  await expect(panel).toContainText('模型服务返回了错误');
+  await panel
+    .getByRole('region', { name: '进行中' })
+    .getByRole('button', { name: /补充查询入口说明/ })
+    .click();
+  await expect(page.getByRole('complementary', { name: '任务详情' })).toContainText('补充查询入口说明');
 });
 
 test('从讨论选取材料，取消不建任务，重复确认回到同一草稿，任务与消息可往返', async ({ page, request }) => {
@@ -213,8 +231,7 @@ test('空白页与加号复用三种表单，取消不留空对象，草稿提�
   const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
   await input.fill('核对出纳日结报表');
   const choose = page.getByRole('dialog', { name: '发起协作' });
-  await page.getByRole('button', { name: '发起协作', exact: true }).click();
-  await choose.getByRole('button', { name: '制作 PPT' }).click();
+  await page.getByRole('button', { name: 'PPT', exact: true }).click();
   const slides = page.getByRole('dialog', { name: '制作 PPT' });
   await expect(slides.getByLabel('这份 PPT 讲什么')).toHaveValue('核对出纳日结报表');
   await slides.getByRole('button', { name: '取消' }).click();
@@ -411,4 +428,106 @@ test('冷启动时协作摘要慢于消息，历史任务卡不逐张查询详�
   await expect(stream.getByTestId('entity-card')).toHaveCount(2);
   await expect(stream.getByTestId('entity-card').first()).toContainText('草稿');
   expect(fetched).toEqual([]);
+});
+
+test('从较早回复转为任务，跨页保留当轮附件与 Skill 版本，输入草稿单独带入', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  const name = 'transfer-skill-e2e';
+  const skill = (body: string) => ({
+    source: '---\nname: ' + name + '\ndescription: 交接模板\n---\n\n' + body,
+    files: [],
+  });
+  const created = await request.post(API_BASE + '/skills', { headers: AUTH, data: skill('初版要求') });
+  expect(created.status()).toBe(201);
+  const { id }: { id: string } = await created.json();
+  const url = API_BASE + '/skills/' + id;
+  await page.goto('/?assistantProjectId=' + project.id);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  const stream = page.getByTestId('home-messages');
+  async function attach(key: string) {
+    const pick = page.waitForEvent('filechooser');
+    await input.press('ControlOrMeta+u');
+    await (await pick).setFiles({ name: key + '.txt', mimeType: 'text/plain', buffer: Buffer.from('材料' + key) });
+    await expect(page.getByRole('button', { name: '查看 ' + key + '.txt', exact: true })).toBeVisible();
+  }
+  for (const key of ['A', 'B']) {
+    if (key === 'B') {
+      expect(await request.put(url, { headers: AUTH, data: skill('修订要求') })).toBeOK();
+      await page.reload();
+    }
+    await queueAssistantTurn(request, [{ type: 'text', text: key + '的助手回复' }]);
+    await input.fill('/' + name);
+    await page.getByRole('option', { name: new RegExp(name) }).click();
+    await input.fill('讨论' + key);
+    await attach(key);
+    await input.press('ControlOrMeta+Enter');
+    await expect(stream).toContainText(key + '的助手回复');
+  }
+  const choose = page.getByRole('dialog', { name: '发起协作' }).getByRole('button', { name: '开发任务' });
+  const dlg = page.getByRole('dialog', { name: '转为任务' });
+  const requirement = dlg.getByLabel('需求', { exact: true });
+  async function fromReply() {
+    await stream.getByRole('button', { name: '发起协作', exact: true }).first().click();
+    await choose.click();
+    await expect(requirement).toHaveValue('A的助手回复');
+    await expect(dlg.getByRole('checkbox', { name: name + ' · v1' })).toBeChecked();
+    await expect(dlg).toContainText('移除附件 A.txt');
+    await expect(dlg).not.toContainText('移除附件 B.txt');
+  }
+  await fromReply();
+  await dlg.getByText(/未带入的对话资料/).click();
+  await dlg.getByRole('button', { name: '加入 B.txt' }).click();
+  await expect(dlg).toContainText('移除附件 B.txt');
+  await dlg.getByRole('button', { name: '取消', exact: true }).click();
+  const tasks = await request.get(API_BASE + '/tasks', { headers: AUTH, params: { projectId: project.id } });
+  expect(await tasks.json()).toMatchObject({ items: [] });
+  // 让第一轮退出最新的八轮历史，再从主对话加载旧页。
+  for (let n = 1; n <= 7; n++) {
+    const text = '已核对第' + n + '笔';
+    await queueAssistantTurn(request, [{ type: 'text', text }]);
+    await input.fill('请核对第' + n + '笔');
+    await input.press('ControlOrMeta+Enter');
+    await expect(stream).toContainText(text);
+  }
+  await page.reload();
+  await expect(stream).toContainText('已核对第7笔');
+  await expect(stream).not.toContainText('A的助手回复');
+  await stream.getByRole('button', { name: '加载更早的消息' }).click();
+  await expect(stream).toContainText('A的助手回复');
+  await fromReply();
+  await requirement.fill('编辑 A 的需求');
+  await dlg.getByRole('button', { name: '改用当前版本 · v2' }).click();
+
+  async function save() {
+    const submitted = page.waitForResponse(
+      (response) => response.url().endsWith('/assistant/task-transfers') && response.request().method() === 'POST',
+    );
+    await dlg.getByRole('button', { name: '保存草稿' }).click();
+    const response = await submitted;
+    expect(response.status()).toBe(201);
+    await expect(dlg).toHaveCount(0);
+    return response;
+  }
+  const first = await save();
+  expect(first.request().postDataJSON().source.seq).toBeGreaterThan(0);
+  expect(await first.json()).toMatchObject({
+    requirement: '编辑 A 的需求',
+    attachments: [{ name: 'A.txt' }],
+    skills: [{ id, name, version: 2 }],
+  });
+  await input.fill('仅提交当前草稿');
+  await attach('C');
+  await addFromMenu(page, '发起协作');
+  await choose.click();
+  await expect(requirement).toHaveValue('仅提交当前草稿');
+  await expect(dlg).toContainText('移除附件 C.txt');
+  await expect(dlg.getByRole('checkbox', { name: name + ' · v2' })).not.toBeChecked();
+  const draft = await save();
+  expect(draft.request().postDataJSON().source).not.toHaveProperty('seq');
+  expect(draft.request().postDataJSON().source.skills).toEqual([]);
+  expect(await draft.json()).toMatchObject({
+    requirement: '仅提交当前草稿',
+    attachments: [{ name: 'C.txt' }],
+  });
+  expect((await request.delete(url, { headers: AUTH })).status()).toBe(204);
 });

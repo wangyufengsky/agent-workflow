@@ -9,7 +9,7 @@ import {
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
@@ -66,15 +66,21 @@ function Materials({
     for (const file of e.data.attachments ?? []) attachments.set(file.id, file);
   }
   const library = useQuery({ ...skillsQuery, enabled: skills.size > 0 || draftSkills.length > 0 });
-  if (seq === undefined) {
-    for (const file of draftFiles.items)
-      if (file.state === 'ready') attachments.set(file.attachment.id, file.attachment);
-    for (const skill of library.data ?? [])
-      if (draftSkills.includes(skill.id))
-        skills.set(skill.id, { id: skill.id, name: skill.name, version: skill.version });
-  }
+  // 历史资料可手动追加。默认值只取发起这轮回复的用户消息，避免后续同名 Skill 覆盖当时的版本。
+  const draft = seq === undefined && !!(sourceText || draftFiles.items.length || draftSkills.length);
+  const turn = seq === undefined ? last : users.findLast((e) => e.seq <= seq);
+  const files = draft
+    ? draftFiles.items.flatMap((file) => (file.state === 'ready' ? [file.attachment] : []))
+    : (turn?.data.attachments ?? []);
+  const defaults = draft
+    ? (library.data ?? [])
+        .filter((skill) => draftSkills.includes(skill.id))
+        .map(({ id, name, version }) => ({ id, name, version }))
+    : (turn?.data.skills ?? []);
+  for (const file of files) attachments.set(file.id, file);
+  for (const item of defaults) skills.set(item.id, item);
   const [selection, setChosen] = useState<SkillRef[]>();
-  const chosen = selection ?? [...skills.values()];
+  const chosen = selection ?? defaults;
   const anchor = last ?? messages.at(-1);
   if (!projects.length)
     return (
@@ -83,10 +89,11 @@ function Materials({
       </Link>
     );
   const text =
-    sourceText ||
-    [last?.data.text, plan !== last ? plan?.data.text : undefined].filter(Boolean).join('\n\n') ||
-    anchor?.data.text ||
-    '';
+    draft || seq !== undefined
+      ? sourceText
+      : [last?.data.text, plan !== last ? plan?.data.text : undefined].filter(Boolean).join('\n\n') ||
+        anchor?.data.text ||
+        '';
   return (
     <div className={s.sheet}>
       {skills.size > 0 && (
@@ -141,10 +148,11 @@ function Materials({
         docked={false}
         transfer={{
           conversation: c,
-          seq: seq ?? (sourceText ? undefined : anchor?.seq),
+          seq: seq ?? (draft ? undefined : anchor?.seq),
           ensureConversation,
           started,
           skills: chosen,
+          initialAttachmentIds: files.map((file) => file.id),
           attachments: [...attachments.values()],
           messages: messages.map((e) => ({
             seq: e.seq,
@@ -163,8 +171,16 @@ function Materials({
 
 function TransferSheet(props: SheetProps & { conversation: AssistantConversationDTO }) {
   const { pages, entries } = useAssistantHistory(props.conversation.id);
+  // 弹窗有独立的历史游标。按完整轮次向前读到目标页，再初始化可编辑的需求与已选资料。
+  const { seq } = props;
+  const { fetchNextPage, isFetching, isError } = pages;
+  const missing =
+    seq !== undefined && pages.hasNextPage && !entries.some((e) => e.kind === Kind.UserMessage && e.seq <= seq);
+  useEffect(() => {
+    if (missing && !isFetching && !isError) void fetchNextPage();
+  }, [missing, isFetching, isError, fetchNextPage]);
   if (pages.isError) return <ErrorState error={pages.error} onRetry={() => void pages.refetch()} />;
-  if (pages.isPending) return <progress />;
+  if (pages.isPending || missing) return <progress />;
   return (
     <Materials
       {...props}

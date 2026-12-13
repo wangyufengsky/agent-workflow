@@ -30,7 +30,7 @@ import { scheduleQuery } from '../schedules/schedules.queries.ts';
 import { TaskBadge } from '../tasks/task-badge.tsx';
 import { rolesQuery, taskQuery, workflowsQuery } from '../tasks/tasks.queries.ts';
 import styles from './cards.module.css';
-import { openCollaboration, progressOf } from './collaboration-status.ts';
+import { openCollaboration, problemOf, progressOf } from './collaboration-status.ts';
 import { followAssistant } from './handoff.ts';
 
 /** What the card knows about the object now: still loading, gone, or there (with a status for tasks). */
@@ -68,6 +68,7 @@ function Shell({ entity, presence, work }: { entity: EntityRef; presence: Presen
     if (window.location.pathname !== ROUTES.home)
       void navigate({ to: ROUTES.home, search: { conversation: work.conversationId } });
   };
+  const problem = work && problemOf(work);
   const deleted = presence.state === 'deleted';
   return (
     <section
@@ -106,7 +107,7 @@ function Shell({ entity, presence, work }: { entity: EntityRef; presence: Presen
             {q.title}
           </button>
         ))}
-      {work?.problem && <span>{work.problem}</span>}
+      {problem && <span>{problem}</span>}
       {presence.state === 'error' && <ErrorState error={presence.error} />}
     </section>
   );

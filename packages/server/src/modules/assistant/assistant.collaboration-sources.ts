@@ -32,7 +32,7 @@ function positionOf(sources: Map<string, Source>, id: string) {
   if (!source) throw new Error('Missing collaboration source');
   return source;
 }
-const problem = (error: string | null) => (error === null ? null : errorInfoSchema.parse(JSON.parse(error)).message);
+const problem = (error: string | null) => (error === null ? null : errorInfoSchema.parse(JSON.parse(error)).code);
 const working = new Set<NodeStatus>([
   NodeStatus.Running,
   NodeStatus.Verifying,
@@ -157,6 +157,8 @@ export function createCollaborationSources(
       items.push({
         ...job,
         kind: 'delegation',
+        // 委派的历史记录只有诊断文本，摘要只按结束状态展示原因。
+        problem: null,
         removed: childUpdated === null,
         status: job.status ?? AssistantTurnStatus.Running,
         queuePosition: slots.position(job.childId),

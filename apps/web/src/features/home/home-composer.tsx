@@ -145,7 +145,7 @@ export function HomeComposer({
   const material = knowledgeDraft?.attachment;
   const [prefillIds, setPrefillIds] = useState(() => [
     ...new Set([
-      ...(transfer?.attachments.slice(-ATTACHMENTS_PER_INPUT_MAX).map((a) => a.id) ?? []),
+      ...(transfer?.initialAttachmentIds.slice(-ATTACHMENTS_PER_INPUT_MAX) ?? []),
       ...(initialFunctionalTestAttachmentIds ?? []),
       ...(initialFunctionalTest?.caseAttachmentIds ?? []),
     ]),

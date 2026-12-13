@@ -6,7 +6,7 @@ import {
   stopDelegationOp,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
 import { callOperation } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
@@ -19,8 +19,8 @@ import { useTextDraft } from '../../state/use-text-draft.ts';
 import { conversationsQuery, useAssistantHistory, useSendMessage } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import { collaborationsQuery, delegationsQuery, refreshCollaborations } from './collaboration.queries.ts';
-import { progressOf } from './collaboration-status.ts';
-import { locateMessage, waitingFor } from './reading-position.ts';
+import { delegationProblem, progressOf } from './collaboration-status.ts';
+import { locateMessage, originalSession, waitingFor } from './reading-position.ts';
 import { ReplyMarkdown } from './reply-markdown.tsx';
 import { DelegatedTool } from './tool-row.tsx';
 import { revealConversation } from './workspace-state.ts';
@@ -94,6 +94,7 @@ function Evidence({ job }: { job: DelegationDTO }) {
 }
 
 export function DelegationDetail({ conversation: c, id }: Props & { id: string }) {
+  const search = useSearch({ strict: false });
   const jobs = useQuery(delegationsQuery(c.id));
   const work = useQuery(collaborationsQuery(c.id));
   const chats = useQuery(conversationsQuery);
@@ -105,9 +106,11 @@ export function DelegationDetail({ conversation: c, id }: Props & { id: string }
   if (jobs.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   const job = jobs.data.items.find((item) => item.id === id);
   if (!job) return <p className="hint">{C.missing}</p>;
+  const hit = search.delegation === job.childId ? search.hit : undefined;
   const summary = work.data?.items.find((item) => item.kind === 'delegation' && item.id === id);
   const child = chats.data?.find((item) => item.id === job.childId);
   const key = child && waitingFor(child);
+  const problem = delegationProblem(job.outcome);
   return (
     <>
       <div className="row wrap">
@@ -126,7 +129,7 @@ export function DelegationDetail({ conversation: c, id }: Props & { id: string }
       <div className="row wrap">
         <Link
           to={ROUTES.home}
-          search={{ conversation: c.id }}
+          search={originalSession(c)}
           onClick={(e) => {
             revealConversation(c.id, e.currentTarget);
             if (summary?.seq) locateMessage(c.id, String(summary.seq));
@@ -137,15 +140,20 @@ export function DelegationDetail({ conversation: c, id }: Props & { id: string }
         {job.removed ? (
           <span>{C.unavailable}</span>
         ) : (
-          <Link
-            to={ROUTES.home}
-            search={{ conversation: job.childId }}
-            onClick={() => {
-              if (key) locateMessage(job.childId, key);
-            }}
-          >
-            {key ? C.process : C.open}
-          </Link>
+          <>
+            <Link to={ROUTES.home} search={{ conversation: job.childId, original: true, hit }}>
+              {C.open}
+            </Link>
+            {key && (
+              <Link
+                to={ROUTES.home}
+                search={{ conversation: job.childId, original: true }}
+                onClick={() => locateMessage(job.childId, key)}
+              >
+                {C.process}
+              </Link>
+            )}
+          </>
         )}
         {!job.outcome && (
           <Button size="sm" pending={stop.isPending} onClick={() => stop.mutate(job.id)}>
@@ -155,7 +163,7 @@ export function DelegationDetail({ conversation: c, id }: Props & { id: string }
         {stop.isError && <ErrorState error={stop.error} />}
       </div>
       {!job.removed && <Evidence job={job} />}
-      {job.problem && <p>{job.problem}</p>}
+      {problem && <p>{problem}</p>}
       {job.result && (
         <section aria-label={C.result}>
           <h3 className="sec-t">{C.result}</h3>

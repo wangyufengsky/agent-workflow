@@ -1,9 +1,9 @@
-import { type CollaborationDTO, TaskStatus } from '@aw/shared';
+import { type CollaborationDTO, ErrorCode, TaskStatus } from '@aw/shared';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect, it } from 'vitest';
 import { queryKeys } from '../../api/query-keys.ts';
 import { collaborationsQuery, refreshCollaborations } from './collaboration.queries.ts';
-import { groupOf, progressOf, requests } from './collaboration-status.ts';
+import { groupOf, problemOf, progressOf, requests } from './collaboration-status.ts';
 import { tabKey } from './workspace-state.ts';
 
 const task = {
@@ -31,7 +31,9 @@ it('按真实阶段显示任务，生成计划前不展示虚构完成数，两�
   expect(requests(blocked)).toBe(2);
   expect(groupOf(blocked)).toBe('waiting');
   expect(progressOf(blocked)).toContain('已完成 1 / 3 步');
-  expect(groupOf({ ...task, status: 'failed', problem: '未能读取文件' })).toBe('stopped');
+  const failed = { ...task, status: TaskStatus.Failed, problem: ErrorCode.AttemptSessionError };
+  expect(groupOf(failed)).toBe('stopped');
+  expect(problemOf(failed)).toMatch(/模型服务返回了错误.*任务详情.*重试/);
   expect(groupOf({ ...task, status: 'completed' })).toBe('completed');
 });
 

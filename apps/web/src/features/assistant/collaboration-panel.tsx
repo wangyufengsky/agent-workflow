@@ -12,7 +12,7 @@ import { conversationsQuery } from './assistant.queries.ts';
 import s from './collaboration.module.css';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { DelegationActions } from './collaboration-delegation.tsx';
-import { groupOf, groups, kindOf, openCollaboration, progressOf, requests } from './collaboration-status.ts';
+import { groupOf, groups, kindOf, openCollaboration, problemOf, progressOf, requests } from './collaboration-status.ts';
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import { StartCollaboration, WorkChoices } from './session-start.tsx';
 import { startTransfer } from './transfer-request.ts';
@@ -57,6 +57,7 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
             <h3 className="sec-t">{C.group[group]}</h3>
             {entries.map((item) => {
               const kind = kindOf(item);
+              const problem = problemOf(item);
               const count = requests(item, child(item));
               return (
                 <button
@@ -71,7 +72,7 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
                     <span className="hint">
                       {item.kind === 'task' ? SESSION_COPY.task : tabLabels[kind]} · {progressOf(item)}
                     </span>
-                    {item.problem && <span className={s.problem}>{item.problem}</span>}
+                    {problem && <span className={s.problem}>{problem}</span>}
                   </span>
                   {count > 0 && <span className={s.badge}>{C.requests(count)}</span>}
                   <Icon name="chevRight" size="sm" />
