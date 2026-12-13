@@ -55,6 +55,7 @@ import { EntityCard } from './entity-card.tsx';
 import { executionHistory } from './execution-history.ts';
 import { FileCard } from './file-card.tsx';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
+import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
 import { ReplyMarkdown } from './reply-markdown.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
@@ -91,22 +92,19 @@ const charts = new Set(
 
 function PermissionCard({
   conversation,
-  permissionId,
-  text,
+  entry,
+  permissions,
 }: {
   conversation: AssistantConversationDTO;
-  permissionId: string;
-  text: string;
+  entry: Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.Permission }>;
+  permissions: ReturnType<typeof permissionHistory>;
 }) {
   const reply = useReplyAssistantPermission();
-  const open = conversation.pendingPermissions.find((p) => p.permissionId === permissionId);
-  if (!open)
-    return (
-      <details className={styles.execution}>
-        <summary>{CONFIRM.permissionRecord}</summary>
-        <p>{text}</p>
-      </details>
-    );
+  const { permissionId, permission, patterns } = entry.data;
+  const open =
+    permissions.pending.get(permissionId) === entry.seq &&
+    conversation.pendingPermissions.find((p) => p.permissionId === permissionId);
+  if (!open) return <PermissionRecord request={entry.data} decision={permissions.replies.get(entry.seq)} />;
   const answer = (decision: PermissionDecision) => reply.mutate({ id: conversation.id, permissionId, reply: decision });
   return (
     <section className={cards.card} data-tone="wait" aria-label={C.permissionTitle}>
@@ -119,7 +117,9 @@ function PermissionCard({
         </span>
       </header>
       {open.reason && <p>{open.reason}</p>}
-      <pre className={cards.json}>{open.bashGrant?.command ?? text}</pre>
+      <pre className={cards.json}>
+        {open.bashGrant?.command ?? ATTEMPT_COPY.permission(permission, patterns.join(' '))}
+      </pre>
       {open.bashGrant && <p className="hint">{open.bashGrant.directory}</p>}
       <div className={cards.actions}>
         <Button size="sm" variant="primary" disabled={reply.isPending} onClick={() => answer(PermissionDecision.Once)}>
@@ -127,7 +127,7 @@ function PermissionCard({
         </Button>
         {open.bashGrant !== null && (
           <Button size="sm" disabled={reply.isPending} onClick={() => answer(PermissionDecision.Always)}>
-            {open.bashGrant ? C.permissionConversation : C.permissionAlways}
+            {C.permissionConversation}
           </Button>
         )}
         <Button size="sm" variant="ghost" disabled={reply.isPending} onClick={() => answer(PermissionDecision.Reject)}>
@@ -196,6 +196,7 @@ function workByMessage(entries: readonly TranscriptEntry[], items: Collaboration
 type Rendered = {
   work: ReturnType<typeof workByMessage>;
   loadingWork: boolean;
+  permissions: ReturnType<typeof permissionHistory>;
   conversation: AssistantConversationDTO;
   confirmations: ReadonlyMap<string, AssistantConfirmationDTO>;
   results: ReadonlyMap<string, ToolResult>;
@@ -265,13 +266,9 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
       // Shown with its call.
       return null;
     case TranscriptEntryKind.Permission:
-      return (
-        <PermissionCard
-          conversation={ctx.conversation}
-          permissionId={entry.data.permissionId}
-          text={ATTEMPT_COPY.permission(entry.data.permission, entry.data.patterns.join(' '))}
-        />
-      );
+      return <PermissionCard conversation={ctx.conversation} entry={entry} permissions={ctx.permissions} />;
+    case TranscriptEntryKind.PermissionReply:
+      return null;
     case TranscriptEntryKind.Confirmation: {
       const confirmation = ctx.confirmations.get(entry.data.confirmationId);
       return confirmation === undefined ? null : <ConfirmationCard confirmation={confirmation} />;
@@ -431,6 +428,7 @@ function Stream({
       new Map(entries.flatMap((e) => (e.kind === TranscriptEntryKind.ToolResult ? [[e.data.callId, e] as const] : []))),
     [entries],
   );
+  const permissions = useMemo(() => permissionHistory(entries), [entries]);
   const turnStart = entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq ?? -1;
   const writingKey =
     conversation.busy && last !== undefined && 'partId' in last && last.data.text !== '' ? keyOf(last) : undefined;
@@ -450,6 +448,7 @@ function Stream({
       conversation,
       work,
       loadingWork,
+      permissions,
       confirmations: new Map((confirmations ?? []).map((c) => [c.id, c])),
       results,
       onContinue,
@@ -458,7 +457,19 @@ function Stream({
       writingKey,
       seconds,
     }),
-    [conversation, work, loadingWork, confirmations, results, onContinue, turnStart, planSeq, writingKey, seconds],
+    [
+      conversation,
+      work,
+      loadingWork,
+      permissions,
+      confirmations,
+      results,
+      onContinue,
+      turnStart,
+      planSeq,
+      writingKey,
+      seconds,
+    ],
   );
   const history = useMemo(
     () => executionHistory(entries, ctx.confirmations, results, work.references),

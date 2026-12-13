@@ -1,11 +1,35 @@
 import type { AssistantConversationDTO } from '@aw/shared';
+import { useRouterState } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
+import { ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
+import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
+import { HOME_COPY } from '../../copy/home.ts';
 import { Character } from '../companion/character.tsx';
 import styles from './assistant.module.css';
+import { WorkChoices } from './session-start.tsx';
 import { useAsk, useDraftPermission } from './use-ask.ts';
 
-/** A conversation with nothing in it yet: a greeting and a few things to ask, each sent with one click. */
+type Props = {
+  conversation: AssistantConversationDTO | undefined;
+  projectId: string | null;
+};
+
+/** 普通草稿在欢迎区选项目。已建会话的项目与工作区在标题栏，直接沿用该会话。 */
+export function HomeWelcome({ children, ...props }: Props & { text?: string; children?: ReactNode }) {
+  return (
+    <div className={styles.homeWelcome}>
+      <Icon name="logo" />
+      <h2>{HOME_COPY.welcome}</h2>
+      {children}
+      <div className={styles.choices}>
+        <WorkChoices welcome {...props} />
+      </div>
+    </div>
+  );
+}
+
 export function AssistantWelcome({
   conversation,
   projectId = null,
@@ -13,6 +37,12 @@ export function AssistantWelcome({
   conversation: AssistantConversationDTO | undefined;
   projectId?: string | null;
 }) {
+  const home = useRouterState({ select: (s) => s.location.pathname === ROUTES.home });
+  if (home && conversation) return <HomeWelcome conversation={conversation} projectId={conversation.projectId} />;
+  return <PanelWelcome conversation={conversation} projectId={projectId} />;
+}
+
+function PanelWelcome({ conversation, projectId }: Props) {
   const { ask, isPending, error } = useAsk();
   const [permission] = useDraftPermission(projectId);
   return (

@@ -152,6 +152,7 @@ function Materials({
         docked={false}
         transfer={{
           conversation: c,
+          draftKey: entries.length === 0 && seq === undefined ? `task:${draftId}` : undefined,
           seq: seq ?? (draft ? undefined : anchor?.seq),
           ensureConversation,
           started,

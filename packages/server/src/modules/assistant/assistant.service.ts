@@ -194,6 +194,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   // opencode 使用真实路径判断目录边界，macOS 的 /var 等别名也必须先规范化。
   const directory = join(realpathSync(deps.dataDir), ASSISTANT_DIR);
   const live = new Map<string, Live>();
+  // 用户选择「本对话内允许」时，原生回执仍是 once。以应用成功处理的答复为准。
+  const submitting = new WeakMap<AssistantPermissionRequestDTO, { reply: PermissionDecision; recorded: boolean }>();
   const usage = createAssistantUsage({
     ...deps,
     onTimeout(id) {
@@ -798,6 +800,32 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     }
   }
 
+  function recordPermissionReply(
+    c: Conversation,
+    permissionId: string,
+    reply: PermissionDecision,
+    request?: AssistantPermissionRequestDTO,
+  ) {
+    const grant = request?.bashGrant;
+    try {
+      record(c, [
+        {
+          kind: TranscriptEntryKind.PermissionReply,
+          data: {
+            permissionId,
+            reply,
+            automatic: !request,
+            ...(grant && { command: grant.command, directory: grant.directory }),
+          },
+        },
+      ]);
+    } catch (error) {
+      if (!(error instanceof Error && 'syscall' in error)) throw error;
+      // 原生请求已处理。保留原申请、显示结果未知，不能为补写历史而重新请求权限。
+      log.error({ err: error, conversationId: c.id, permissionId }, 'could not append permission reply');
+    }
+  }
+
   function completePermission(id: string, permissionId: string): void {
     const state = liveOf(id);
     if (!state.permissions.delete(permissionId)) return;
@@ -826,13 +854,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       });
       publish(c.id);
     }
+    async function automatic(reply: PermissionDecision) {
+      await opencode.replyPermission({ permissionId: event.permissionId, directory: turn.directory, reply });
+      // HTTP 与原生事件可能任意一个先到，复用当前审批的取消信号去重。
+      if (signal.aborted) return;
+      controller.abort();
+      recordPermissionReply(c, event.permissionId, reply);
+    }
     const run = async () => {
       if (turn.agent && turn.agent.role !== DevelopmentRole.Build) {
-        await opencode.replyPermission({
-          permissionId: event.permissionId,
-          directory: turn.directory,
-          reply: PermissionDecision.Reject,
-        });
+        await automatic(PermissionDecision.Reject);
         return;
       }
       // 通用助手的自有附件目录允许直接编辑。开发工作区包含用户文件，按会话确认具体路径。
@@ -875,11 +906,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         ask(result.reason, result.bashGrant);
         return;
       }
-      await opencode.replyPermission({
-        permissionId: event.permissionId,
-        directory: turn.directory,
-        reply: result.reply,
-      });
+      await automatic(result.reply);
     };
     void run()
       .catch((err: unknown) => {
@@ -933,10 +960,22 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         usage.pause(id);
         permissionRequest(c, state, state.turn, event);
         return;
-      case OpencodeEventType.PermissionReplied:
-        state.deciding.get(event.permissionId)?.abort();
+      case OpencodeEventType.PermissionReplied: {
+        const controller = state.deciding.get(event.permissionId);
+        const pending = state.permissions.get(event.permissionId);
+        const submission = pending && submitting.get(pending);
+        const automatic = pending ? !submission : controller && !controller.signal.aborted;
+        controller?.abort();
         completePermission(id, event.permissionId);
+        if (automatic) recordPermissionReply(c, event.permissionId, event.reply);
+        // OpenCode 可在 HTTP 返回前继续生成正文。已确认的单次答复随事件写入，
+        // 会话授权则等本地范围保存成功，不能仅凭原生 once 回执推断。
+        if (submission && submission.reply !== PermissionDecision.Always && submission.reply === event.reply) {
+          recordPermissionReply(c, event.permissionId, event.reply, pending);
+          submission.recorded = true;
+        }
         return;
+      }
       default:
         return;
     }
@@ -1786,9 +1825,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       get(id);
       const state = liveOf(id);
       const pending = state.permissions.get(permissionId);
-      if (!pending) {
+      if (!pending || submitting.has(pending)) {
         throw new AppError(ErrorCode.NotFound, `No open permission request ${permissionId}`, { permissionId });
       }
+      const submission = { reply, recorded: false };
+      submitting.set(pending, submission);
       try {
         if (pending.permission === SKILL_PERMISSION) {
           if (!state.turn?.skills) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
@@ -1799,18 +1840,27 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             directory: state.turn?.directory ?? runDirectory(id),
             reply: reply === PermissionDecision.Always ? PermissionDecision.Once : reply,
           });
-          if (reply === PermissionDecision.Always) {
-            if (pending.bashGrant) deps.permissionReviewer.remember('conversationId', id, pending.bashGrant);
-            else if (pending.permission !== 'bash') state.grants.add(grantKey(pending));
-          }
         }
       } catch (error) {
         if (error instanceof AppError && error.code === ErrorCode.PermissionRequestExpired)
           completePermission(id, permissionId);
         throw error;
+      } finally {
+        submitting.delete(pending);
       }
+      // 等待原生答复期间对话可能已删除，不得重新创建其历史或保存授权。
+      const c = get(id);
       completePermission(id, permissionId);
-      return toDto(get(id));
+      if (reply === PermissionDecision.Always && pending.permission !== SKILL_PERMISSION) {
+        if (pending.bashGrant) deps.permissionReviewer.remember('conversationId', id, pending.bashGrant);
+        else if (pending.permission !== 'bash') state.grants.add(grantKey(pending));
+      }
+      const accepted =
+        reply === PermissionDecision.Always && pending.permission === 'bash' && !pending.bashGrant
+          ? PermissionDecision.Once
+          : reply;
+      if (!submission.recorded) recordPermissionReply(c, permissionId, accepted, pending);
+      return toDto(c);
     },
 
     history(id: string, before?: number) {

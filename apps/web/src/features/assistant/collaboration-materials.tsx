@@ -51,6 +51,7 @@ type Props = {
   started: () => void;
 };
 type Draft = {
+  sourceText: string;
   project?: string | null;
   text?: string;
   model?: string | null;
@@ -63,8 +64,9 @@ const drafts = create<Record<string, Draft | undefined>>(() => ({}));
 /** 只在提交时取得主会话，空白页取消不创建对话。来源固定在用户发起的消息。 */
 export function MaterialForm({ kind, conversation, projectId, seq, text, ensureConversation, close, started }: Props) {
   const key = JSON.stringify([kind, conversation?.id ?? null, projectId, seq]);
-  const draft = drafts((s) => s[key]) ?? {};
-  const change = (input: Draft) => drafts.setState({ [key]: { ...draft, ...input } });
+  const saved = drafts((s) => s[key]);
+  const draft = saved?.sourceText === text ? saved : { sourceText: text };
+  const change = (input: Partial<Draft>) => drafts.setState({ [key]: { ...draft, ...input } });
   const projects = useQuery(projectsQuery);
   const selected = draft.project === undefined ? projectId : draft.project;
   const query = useQuery({

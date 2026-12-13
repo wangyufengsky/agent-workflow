@@ -416,7 +416,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, delegationActive?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和权限只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
+| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, delegationActive?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和待处理权限请求只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
 | POST | `/assistant/conversations` | `{ title?, projectId? }` → 201；`projectId` 可空，未知项目返回 404 `PROJECT_NOT_FOUND`。opencode 会话在第一条消息时创建 |
 | POST | `/assistant/conversations/:id/continuations` | `assistant.continue`，`{ requestId, attachmentIds }` → 201 新对话。同 UUID 与来源返回同一结果；来源忙碌返回 409 `ASSISTANT_BUSY`。附件须属于来源会话，仅勾选项绑定到新会话 |
 | GET | `/assistant/conversations/:id/continuation/history?afterSeq=` | `assistant.continuationHistory`，读取来源消息流截至创建时的序号，返回 `TranscriptPage`。来源已删除返回 404 `ASSISTANT_CONVERSATION_NOT_FOUND` |
@@ -430,7 +430,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | PUT | `/assistant/conversations/:id/browser-control` | `assistant.controlBrowser`，界面专用。 `{ tabId, enabled }` → `{ enabled }`；启用仅接受当前对话关联的项目预览。网页动作通过助手现有确认接口批准一次。 |
 | GET | `/assistant/conversations/:id/browser-control?tabId=` | `assistant.getBrowserControl`，返回当前操作方 `mode`（`off`、`assistant`、`manual`）及本地对话记录 `activity`。当前对话正在操作该页签时另有 `action`，仅包含动作种类。接管、撤销或动作完成后不再返回该字段 |
 | PUT | `/assistant/conversations/:id/browser-control/handoff` | `assistant.handoffBrowser`，`{ tabId, manual }`，204。接管暂停助手读页和操作并使旧确认失效，交回恢复当前授权 |
-| POST | `/assistant/conversations/:id/permissions/:permissionId` | `{ reply: PermissionDecision }`：回复助手会话的权限请求（bash / webfetch 询问），不存在 404 `NOT_FOUND` |
+| POST | `/assistant/conversations/:id/permissions/:permissionId` | `{ reply: PermissionDecision }`：答复助手会话的待处理权限请求，不存在或已在提交中返回 404 `NOT_FOUND`。实际答复作为 `permission_reply` 进入对话消息流和历史（10 §3）。`always` 限当前对话，Bash 缺少可复用证据时只允许本次。答复后记录写入失败会记错误日志，已处理请求仍关闭 |
 | GET | `/assistant/conversations/:id/history?before=` | 助手界面首次从末尾取最近 8 轮，每页按时间升序返回完整轮次。响应含 `entries`、供实时事件去重的 `lastSeq`、取更早一页的游标 `before`（到头为 null）。追加记录后旧游标仍然有效。 |
 | GET | `/assistant/conversations/:id/transcript?afterSeq=` | 消息流分页（非清单路由，格式同 `/attempts/:id/transcript`；`done` 恒为 false：对话不会结束） |
 | GET | `/assistant/external-mcp` | `assistant.externalMcp`（read，仅界面）：`{ items: Array<{ name, status: ExternalMcpStatus, error: string \| null }> }`：opencode `mcp.status`（助手目录）报告的 MCP 服务器，去掉应用自己的 `agent-workflow` 与 `agent-workflow-app`，按名称排序；opencode 没就绪 503 `OPENCODE_NOT_READY`（28 §4） |

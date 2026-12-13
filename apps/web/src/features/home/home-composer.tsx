@@ -44,12 +44,12 @@ import { useUiStore } from '../../state/ui.store.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { AddMenu, type AddMenuItem } from '../assistant/add-menu.tsx';
 import { useAbortAssistant, useSetConversationPermission } from '../assistant/assistant.queries.ts';
+import { HomeWelcome } from '../assistant/assistant-welcome.tsx';
 import { useBrowserShare } from '../assistant/browser-surface.tsx';
 import { useContextAttachments } from '../assistant/context-attachments.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import type { DevelopmentHandle } from '../assistant/development-controls.tsx';
-import { WorkChoices } from '../assistant/session-start.tsx';
 import { type TransferDraft, transferChangeMessage, useTransferFields } from '../assistant/transfer-fields.tsx';
 
 import { EmptyUsage, UsageButton } from '../assistant/usage-line.tsx';
@@ -125,9 +125,10 @@ export function HomeComposer({
     initialWorkflowKey || initialRequirement !== undefined || knowledgeDraft || transfer
       ? undefined
       : (conversation?.id ?? `new:${assistantProjectId ?? ''}`);
-  const [text, setText] = useTextDraft(
-    draftId && `assistant:${draftId}`,
+  const [text, setText, clearDraft] = useTextDraft(
+    transfer?.draftKey ?? (draftId && `assistant:${draftId}`),
     initialRequirement ?? (continuation?.consumedAt === null ? continuation.draftText : null) ?? '',
+    transfer?.draftKey ? initialRequirement : undefined,
   );
   useBrowserShare(text, setText, !transfer);
   const [workflowKey, setWorkflowKey] = useState(initialWorkflowKey);
@@ -315,6 +316,7 @@ export function HomeComposer({
       (browserTesting && (!testApproved || !testScope.success)) ||
       (functionalTesting && (!functionalApproved || !validModuleScope || !functionalScope.success)),
     onStarted: (task) => {
+      if (transfer?.draftKey) clearDraft();
       transfer?.started(task);
       files.clear();
       setChecklist([]);
@@ -448,9 +450,10 @@ export function HomeComposer({
     development,
   );
   const welcome = !docked && mode === undefined && !transfer && knowledgeDraft === undefined;
+  const suggest = welcome || (conversation && !conversation.busy && !conversation.usage.latest && mode === undefined);
   if (mode === undefined) {
     addItems.push({ label: C.startNow, icon: 'flow', divider: true, onSelect: toggleFlows }, slash.workspace);
-    if (welcome)
+    if (suggest)
       addItems.push({
         label: C.tryAsking,
         icon: 'message',
@@ -472,9 +475,7 @@ export function HomeComposer({
   const body = (
     <div className={styles.composerArea} data-docked={docked || undefined} data-welcome={welcome || undefined}>
       {welcome && (
-        <div className={styles.welcome}>
-          <Icon name="logo" />
-          <h2>{C.welcome}</h2>
+        <HomeWelcome conversation={undefined} projectId={assistantProjectId} text={text}>
           <div className={styles.project}>
             <ConversationProjectSelect
               value={assistantProjectId}
@@ -482,10 +483,7 @@ export function HomeComposer({
               onChange={onAssistantProjectChange}
             />
           </div>
-          <div className={styles.choices}>
-            <WorkChoices welcome projectId={assistantProjectId} conversation={undefined} text={text} />
-          </div>
-        </div>
+        </HomeWelcome>
       )}
       <form
         ref={model.formRef}
@@ -849,7 +847,7 @@ export function HomeComposer({
             onClose={() => setFlowsOpen(false)}
           />
         )}
-        {welcome && examples && (
+        {suggest && examples && (
           <fieldset
             className={styles.suggestions}
             aria-label={C.tryAsking}
@@ -869,7 +867,7 @@ export function HomeComposer({
                 disabled={ask.isPending}
                 onClick={() => {
                   closeExamples();
-                  ask.ask(text, undefined, undefined, [], assistantProjectId, [], chatMode);
+                  ask.ask(text, conversation, undefined, [], selectedAssistantId, [], chatMode);
                 }}
               >
                 {text}

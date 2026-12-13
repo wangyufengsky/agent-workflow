@@ -85,6 +85,7 @@ export const TranscriptEntryKind = {
   DesignRead: 'design_read',
   FileEdit: 'file_edit',
   Permission: 'permission',
+  PermissionReply: 'permission_reply',
   System: 'system',
   Error: 'error',
   /** Assistant conversations only: a call waiting for the user's confirmation (15 §4). */

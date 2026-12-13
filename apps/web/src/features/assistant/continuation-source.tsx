@@ -16,7 +16,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { CONFIRMATION_COPY } from '../../copy/assistant.ts';
 import { ASSISTANT_CONTINUATION_COPY as C } from '../../copy/assistant-continuation.ts';
-import { ATTEMPT_COPY, STREAM_COPY, TRANSCRIPT_SYSTEM_LABEL } from '../../copy/attempts.ts';
+import { STREAM_COPY, TRANSCRIPT_SYSTEM_LABEL } from '../../copy/attempts.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { operationTitle } from '../../copy/operations.ts';
@@ -31,6 +31,7 @@ import styles from './conversation-continuation.module.css';
 import { assistantAttachmentsQuery, useContinueConversation } from './conversation-continuation.tsx';
 import { titleOf } from './conversation-menu.tsx';
 import { InputSummary } from './input-summary.tsx';
+import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { ReplyMarkdown } from './reply-markdown.tsx';
 import { describeTool } from './tool-label.ts';
 import { type ToolResult, ToolRow } from './tool-row.tsx';
@@ -51,11 +52,13 @@ function HistoryConfirmation({ confirmation, id }: { confirmation: AssistantConf
 
 function HistoryMessage({
   entry,
+  permissions,
   results,
   confirmations,
   seconds,
 }: {
   entry: TranscriptEntry;
+  permissions: ReturnType<typeof permissionHistory>;
   results: ReadonlyMap<string, ToolResult>;
   confirmations: ReadonlyMap<string, AssistantConfirmationDTO>;
   seconds: ReadonlyMap<string, number>;
@@ -98,12 +101,13 @@ function HistoryMessage({
         </li>
       );
     }
+    case TranscriptEntryKind.PermissionReply:
     case TranscriptEntryKind.ToolResult:
       return null;
     case TranscriptEntryKind.Permission:
       return (
-        <li className="hint">
-          {C.historicalPermission} · {ATTEMPT_COPY.permission(entry.data.permission, entry.data.patterns.join(' '))}
+        <li aria-label={C.historicalPermission}>
+          <PermissionRecord request={entry.data} decision={permissions.replies.get(entry.seq)} />
         </li>
       );
     case TranscriptEntryKind.Confirmation:
@@ -155,6 +159,7 @@ function SourceHistory({ id, sourceId }: { id: string; sourceId: string }) {
     getNextPageParam: (page) => (page.hasMore ? page.lastSeq : undefined),
   });
   const entries = useMemo(() => transcriptEntries(history.data?.pages ?? [], []), [history.data]);
+  const permissions = useMemo(() => permissionHistory(entries), [entries]);
   const results = useMemo(
     () =>
       new Map(
@@ -184,6 +189,7 @@ function SourceHistory({ id, sourceId }: { id: string; sourceId: string }) {
         {entries.map((entry) => (
           <HistoryMessage
             entry={entry}
+            permissions={permissions}
             results={results}
             confirmations={confirmationMap}
             seconds={seconds}
