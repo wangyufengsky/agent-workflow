@@ -198,8 +198,12 @@ export function createBrowserService({
   const frontend = createFrontendPreview(host, dataDir);
   /** The user's own preview tabs (29 §8.1), by tab id. */
   const userTabs = new Map<string, { tab: Tab; taskId: string; projectId: string }>();
-  /** The preview tab the UI bound to each assistant conversation (15, 29 §8.1): only what the user is looking at. */
-  const boundPreviews = new Map<string, string>();
+  // 工作台切到其他资料时保留原归属，只有当前可见的任务页能被读取或操作。
+  const boundPreviews = new Map<string, { tabId: string; hidden: boolean }>();
+  function visiblePreview(id: string) {
+    const bound = boundPreviews.get(id);
+    return bound?.hidden ? undefined : bound?.tabId;
+  }
   /** User preview operations waiting on the page; closing the browser ends them. */
   const waiting = new Set<AbortController>();
   /** Opens of a task's preview tab in progress: a second open joins the first. */
@@ -691,7 +695,7 @@ export function createBrowserService({
   /** Conversations bound to the tab lose it. */
   function unbindPreview(tabId: string): void {
     for (const [conversationId, bound] of boundPreviews) {
-      if (bound !== tabId) continue;
+      if (bound.tabId !== tabId) continue;
       void control.revoke(conversationId);
       boundPreviews.delete(conversationId);
     }
@@ -1291,20 +1295,27 @@ export function createBrowserService({
      * The UI binds the preview the user is looking at to the assistant's conversation, or unbinds it (15, 29 §8.1):
      * the model cannot, and a message's page parameters grant nothing.
      */
-    bindPreview(conversationId: string, selection: { taskId: string; tabId: string } | null): void {
+    bindPreview(
+      conversationId: string,
+      selection: { taskId: string; tabId: string; hidden?: boolean | undefined } | null,
+    ): void {
       if (selection === null) {
         void control.revoke(conversationId);
         boundPreviews.delete(conversationId);
         return;
       }
+      const previous = boundPreviews.get(conversationId);
+      // 预览停止、关闭或切换后，晚到的隐藏通知不能重新建立关联。
+      if (selection.hidden && previous?.tabId !== selection.tabId) return;
       const entry = userTabs.get(selection.tabId);
       if (entry === undefined) throw new AppError(ErrorCode.BrowserNotOpen, 'No user preview tab is open');
       if (entry.taskId !== selection.taskId) {
         throw new AppError(ErrorCode.BrowserNotOpen, 'The preview belongs to another task');
       }
       runningPreviewUrl(entry.taskId);
-      if (boundPreviews.get(conversationId) !== selection.tabId) void control.revoke(conversationId);
-      boundPreviews.set(conversationId, selection.tabId);
+      if (previous?.tabId !== selection.tabId) void control.revoke(conversationId);
+      if (selection.hidden && !previous?.hidden) entry.tab.changeOwnership();
+      boundPreviews.set(conversationId, { tabId: selection.tabId, hidden: !!selection.hidden });
     },
 
     async setAssistantControl(conversationId: string, projectId: string | null, tabId: string, enabled: boolean) {
@@ -1312,7 +1323,7 @@ export function createBrowserService({
         await control.revoke(conversationId);
         return { enabled: false };
       }
-      if (boundPreviews.get(conversationId) !== tabId)
+      if (visiblePreview(conversationId) !== tabId)
         throw new AppError(ErrorCode.BrowserNotOpen, 'This conversation is not bound to the selected preview');
       const entry = userTabOf(tabId);
       if (projectId !== null && entry.projectId !== projectId)
@@ -1320,6 +1331,7 @@ export function createBrowserService({
       await control.enable(conversationId, {
         tab: entry.tab,
         origin: runningPreviewUrl(entry.taskId),
+        visible: () => visiblePreview(conversationId) === tabId,
         restore: () => policyFor(entry),
       });
       return { enabled: true };
@@ -1327,7 +1339,7 @@ export function createBrowserService({
 
     assistantControlInfo: (id: string, tabId: string) => controlFor(id).info(id, tabId),
     async handoffAssistantControl(conversationId: string, tabId: string, manual: boolean) {
-      if (boundPreviews.get(conversationId) !== tabId)
+      if (visiblePreview(conversationId) !== tabId)
         throw new AppError(ErrorCode.BrowserNotOpen, 'This conversation is not bound to the selected preview');
       await control.handoff(conversationId, tabId, manual);
     },
@@ -1341,7 +1353,7 @@ export function createBrowserService({
      */
     async readPreview(conversationId: string) {
       if (personal.access.has(conversationId)) return withinDeadline(() => personal.access.read(conversationId));
-      const tabId = boundPreviews.get(conversationId);
+      const tabId = visiblePreview(conversationId);
       if (tabId === undefined) {
         throw new AppError(ErrorCode.BrowserNotOpen, 'No user-selected preview for this conversation');
       }
@@ -1359,7 +1371,7 @@ export function createBrowserService({
         const selectedElement = layout === undefined ? undefined : frontend.latestElement(tabId, tab);
         signal.throwIfAborted();
         control.assertReadable(tabId);
-        if (boundPreviews.get(conversationId) !== tabId || !userTabs.has(tabId) || tab.ownershipVersion() !== version) {
+        if (visiblePreview(conversationId) !== tabId || !userTabs.has(tabId) || tab.ownershipVersion() !== version) {
           throw new AppError(ErrorCode.BrowserNotOpen, 'The selected preview changed while reading');
         }
         runningPreviewUrl(taskId);

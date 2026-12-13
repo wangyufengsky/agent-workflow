@@ -372,6 +372,22 @@ describe('助手网页文字与任务预览', () => {
         action: { kind: 'type', ref: refOf(initial.body.page, '订单号'), text: 'private-order-number' },
       }),
     ).toMatchObject({ isError: false, body: { page: expect.stringContaining('private-order-number') } });
+    const selection = { taskId: task.id, tabId };
+    const hidden = { ...selection, hidden: true };
+    const reading = t.app.services.browser.readPreview(id);
+    t.app.services.browser.bindPreview(id, hidden);
+    await expect(reading).rejects.toMatchObject({ code: ErrorCode.BrowserNotOpen });
+    expect(await call('browser_read')).toMatchObject({ isError: true, body: { code: ErrorCode.BrowserNotOpen } });
+    const filter = { kind: 'click', ref: refOf(initial.body.page, '筛选') };
+    expect(await call('assistant_actBrowser', { action: filter })).toMatchObject({
+      isError: true,
+      body: { code: ErrorCode.BrowserNotOpen },
+    });
+    await t.call(bindAssistantPreviewOp, { id, preview: selection });
+    expect((await info()).mode).toBe('assistant');
+    const resumed = await call('browser_read');
+    expect(resumed.body.page).toContain('private-order-number');
+    expect(resumed.body.page).not.toContain('筛选结果');
     expect(await click('筛选')).toMatchObject({ isError: false, body: { page: expect.stringContaining('筛选结果') } });
     expect(await click('查看详情')).toMatchObject({
       isError: false,

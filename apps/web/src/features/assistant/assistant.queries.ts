@@ -46,7 +46,7 @@ export const PREVIEW_BINDING_SCOPE = { id: 'assistant-preview-binding' };
 export const useBindPreview = () =>
   useMutation({
     scope: PREVIEW_BINDING_SCOPE,
-    mutationFn: (input: { id: string; preview: { taskId: string; tabId: string } | null }) =>
+    mutationFn: (input: import('zod').input<typeof bindAssistantPreviewOp.input>) =>
       callOperation(bindAssistantPreviewOp, input),
   });
 

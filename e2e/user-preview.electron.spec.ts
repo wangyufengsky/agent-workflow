@@ -224,16 +224,85 @@ res.end('<title>我的测试预览</title><h1>只有用户预览的内容</h1>')
   expect(racedMessages).toBe(0);
 
   await page.unroute(`**/assistant/conversations/${id}/preview`);
+  const deck = await request.post(`${api}/assistant/collaborations/decks`, {
+    headers,
+    data: { source: { id }, deck: { brief: '预览评审', materials: [] } },
+  });
+  await expect(deck).toBeOK();
+  const binding = () =>
+    page.waitForResponse(
+      (response) => response.url().endsWith(`/assistant/conversations/${id}/preview`) && response.ok(),
+    );
+  const nativeId = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      const child = BrowserWindow.getAllWindows()[0]?.contentView.children[0];
+      return child && 'webContents' in child ? (child.webContents as Electron.WebContents).id : null;
+    });
   await page.goto(`${base}/?conversation=${id}`);
+  await page.getByTestId('entity-card').filter({ hasText: '预览评审' }).getByRole('button', { name: '打开' }).click();
+  await expect(page.getByRole('complementary', { name: 'PPT' })).toBeVisible();
   await page.getByRole('button', { name: '新标签页', exact: true }).click();
+  const bound = binding();
   await page.getByRole('combobox', { name: '任务预览' }).selectOption(task.id);
   await expect(page.getByTestId('preview-area')).toBeVisible();
-  await page.getByRole('button', { name: '让助手操作' }).click();
-  await expect(page.getByRole('button', { name: '停止操作' })).toBeEnabled();
+  const { tabId } = (await bound).request().postDataJSON().preview;
+  const info = async () =>
+    (
+      await (
+        await request.get(`${api}/assistant/conversations/${id}/browser-control`, { headers, params: { tabId } })
+      ).json()
+    ).mode;
+  const enable = page.getByRole('button', { name: '让助手操作' });
+  const stop = page.getByRole('button', { name: '停止操作' });
+  await enable.click();
+  await expect(stop).toBeEnabled();
+  const original = await nativeId();
+  expect(original).not.toBeNull();
+  await page.getByRole('button', { name: '操作记录' }).click();
+  await expect.poll(nativeCount).toBe(0);
+  expect(await info()).toBe('assistant');
+  await history.getByRole('button', { name: '关闭', exact: true }).click();
+  await expect.poll(nativeId).toBe(original);
+  const toDeck = async () => {
+    const hidden = binding();
+    await page.getByRole('tab', { name: '预览评审' }).click();
+    expect((await hidden).request().postDataJSON().preview).toEqual({ taskId: task.id, tabId, hidden: true });
+    await expect.poll(nativeCount).toBe(0);
+  };
+  const back = async () => {
+    const shown = binding();
+    await page.getByRole('tab', { name: '任务预览' }).click();
+    expect((await shown).request().postDataJSON().preview).toEqual({ taskId: task.id, tabId });
+    await expect.poll(nativeId).toBe(original);
+  };
   await page.getByRole('button', { name: '接管页签' }).click();
   await expect(page.getByRole('button', { name: '交回助手' })).toBeVisible();
+  await toDeck();
+  await back();
+  expect(await info()).toBe('manual');
   await page.getByRole('button', { name: '交回助手' }).click();
   await expect(page.getByText('助手正在控制', { exact: true })).toBeVisible();
+  await toDeck();
+  await back();
+  expect(await info()).toBe('assistant');
+  const hide = binding();
   await page.getByRole('complementary', { name: '任务预览' }).getByRole('button', { name: '收起工作台' }).click();
   await expect(page.getByTestId('preview-area')).toHaveCount(0);
+  expect((await hide).request().postDataJSON().preview).toEqual({ taskId: task.id, tabId, hidden: true });
+  const show = binding();
+  await page.getByRole('button', { name: '打开工作台' }).click();
+  await show;
+  expect(await info()).toBe('assistant');
+  await stop.click();
+  await expect(enable).toBeEnabled();
+  await toDeck();
+  await back();
+  expect(await info()).toBe('off');
+  await enable.click();
+  await expect(stop).toBeEnabled();
+  await toDeck();
+  const leaving = binding();
+  await page.getByRole('button', { name: '关闭标签 任务预览' }).click();
+  expect((await leaving).request().postDataJSON().preview).toBeNull();
+  expect(await info()).toBe('off');
 });

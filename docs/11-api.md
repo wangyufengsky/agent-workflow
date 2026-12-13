@@ -426,7 +426,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | DELETE | `/assistant/conversations/:id` | 204；先中止运行并删除底层会话，失败保留本地对话以便重试；成功后清理确认、待发消息、任务跟进记录、消息流 JSONL 与 `files/<id>/`。正在异步建会话/发送或另一删除中返回 409 `ASSISTANT_BUSY`，防止孤儿会话和删除期间回传 |
 | POST | `/assistant/conversations/:id/messages` | `{ text, context: AssistantPageRef, delegationId? }` → 对话。补充说明只接受当前父会话的委派 ID，不匹配时返回 404 ASSISTANT_DELEGATION_MISSING。引用随模型上下文发送，用户正文保持原样；`AssistantPageRef = { page: AssistantPage, params: { taskId?, nodeId?, projectId?, workflowKey?, knowledgeConversationId?, deckId?, designId?, slideId?, batchId?, scheduleId? } }`（每个页面需要的参数见 `ASSISTANT_PAGE_PARAMS`），后端据此在本轮 `system` 中写明当前页面与选中对象；项目设计工作台上下文使用 `designId`；正在创建会话、发送请求、删除或等待模型回复时 409 `ASSISTANT_BUSY` |
 | POST | `/assistant/conversations/:id/abort` | 停止本轮回复 |
-| PUT | `/assistant/conversations/:id/preview` | `assistant.bindPreview`，界面专用、不对助手开放；`{ preview: { taskId, tabId } \| null }` → 204。只接受属于该任务的真实用户预览，不能绑定 AI 页签；`null` 解除关联，删除后的清理也幂等。仅保存在内存 |
+| PUT | `/assistant/conversations/:id/preview` | `assistant.bindPreview`，界面专用、不对助手开放；`{ preview: { taskId, tabId, hidden?: boolean } \| null }` → 204。只接受属于该任务的真实用户预览，不能绑定 AI 页签。同一对话临时隐藏原标签时传 `hidden: true`，暂停读页和操作，保留原控制方。仅返回同一有效标签后继续。关闭标签、离开对话或任务仍传 `null` 并撤销控制，删除后的清理也幂等。仅保存在内存 |
 | PUT | `/assistant/conversations/:id/browser-control` | `assistant.controlBrowser`，界面专用。 `{ tabId, enabled }` → `{ enabled }`；启用仅接受当前对话关联的项目预览。网页动作通过助手现有确认接口批准一次。 |
 | GET | `/assistant/conversations/:id/browser-control?tabId=` | `assistant.getBrowserControl`，返回当前操作方 `mode`（`off`、`assistant`、`manual`）及本地对话记录 `activity`。当前对话正在操作该页签时另有 `action`，仅包含动作种类。接管、撤销或动作完成后不再返回该字段 |
 | PUT | `/assistant/conversations/:id/browser-control/handoff` | `assistant.handoffBrowser`，`{ tabId, manual }`，204。接管暂停助手读页和操作并使旧确认失效，交回恢复当前授权 |

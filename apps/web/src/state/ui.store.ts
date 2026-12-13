@@ -1,4 +1,4 @@
-import type { AssistantForm, AssistantPageRef, DeckExportFormat } from '@aw/shared';
+import type { AssistantForm, AssistantPageRef, bindAssistantPreviewOp, DeckExportFormat } from '@aw/shared';
 import { create } from 'zustand';
 
 /** What the assistant asked the renderer to do (15 §3): the shell carries it out once. */
@@ -10,8 +10,8 @@ export type AssistantUiRequest =
 
 /** Pure UI state only (06 §4); server data stays in TanStack Query. */
 type UiState = {
-  activePreview: { taskId: string; tabId: string } | null;
-  setActivePreview(preview: { taskId: string; tabId: string } | null): void;
+  activePreview: import('zod').input<typeof bindAssistantPreviewOp.input>['preview'];
+  setActivePreview(preview: UiState['activePreview']): void;
   paletteOpen: boolean;
   setPaletteOpen(open: boolean): void;
   assistantOpen: boolean;
