@@ -23,21 +23,33 @@ test('开发工作台切文件、收起与关闭视图时保留两个真实终�
     const project = await request.post(`${api}/projects`, { headers, data: { repoPath } });
     expect(project.status()).toBe(201);
     const { id: projectId } = await project.json();
-    const conversation = await request.post(`${api}/assistant/development/conversations`, {
-      headers,
-      data: { projectId, kind: 'direct', agentId: 'build' },
-    });
-    expect(conversation.status()).toBe(201);
-    const { id } = await conversation.json();
+    const source = await request.post(`${api}/assistant/conversations`, { headers, data: { projectId } });
+    expect(source.status()).toBe(201);
+    await page.goto(`${origin}/?conversation=${(await source.json()).id}`);
+    await expect(page.getByRole('link', { name: 'OpenCode 运行中', exact: true })).toBeVisible();
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.keyboard.press('ControlOrMeta+k');
+    const command = page.getByRole('dialog', { name: '命令面板' }).getByRole('combobox');
+    await command.fill('终端');
+    await command.press('Enter');
+    await button('选择开发工作区').click();
+    const choose = page.getByRole('dialog', { name: '新建开发对话' });
+    await choose.getByRole('radio', { name: '直接使用当前目录' }).check();
+    const conversation = page.waitForResponse(
+      (r) => r.url().endsWith('/assistant/development/conversations') && r.request().method() === 'POST',
+    );
+    await choose.getByRole('button', { name: '新建开发对话' }).click();
+    expect((await conversation).status()).toBe(201);
+    const { id } = await (await conversation).json();
+    await expect(page.getByRole('region', { name: '终端', exact: true })).toBeVisible();
     const list = async () => {
       const result = await request.get(`${api}/assistant/conversations/${id}/terminals`, { headers });
       expect(result.status()).toBe(200);
       const { items }: { items: { id: string; running: boolean }[] } = await result.json();
       return items.filter((item) => item.running).map((item) => item.id);
     };
-    await page.goto(`${origin}/?conversation=${id}`);
-    await expect(page.getByRole('link', { name: 'OpenCode 运行中', exact: true })).toBeVisible();
-    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    expect(await list()).toEqual([]);
+    await button('关闭标签 终端').click();
     const panel = page.getByRole('complementary', { name: '新标签页' });
     const tab = (name: string) => page.getByRole('tab', { name, exact: true });
     await button('新标签页').click();
