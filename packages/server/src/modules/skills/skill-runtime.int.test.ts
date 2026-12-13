@@ -256,7 +256,17 @@ it('脚本依赖缺失时返回具体解释器和失败原因', async () => {
   await done;
   expect(t.fake.toolCalls.at(-1)?.result).toMatchObject({
     code: ErrorCode.SkillInvalid,
-    details: { interpreter: 'aw-nonexistent-interpreter', reason: expect.stringContaining('ENOENT') },
+    details: {
+      interpreter: 'aw-nonexistent-interpreter',
+      path: run.path,
+      // Windows 下由 cmd.exe 报告找不到命令，同时核对退出码和标准错误中的解释器名。
+      ...(process.platform === 'win32'
+        ? {
+            reason: expect.stringMatching(/^Command failed with exit code 1: aw-nonexistent-interpreter /u),
+            stderr: expect.stringContaining('aw-nonexistent-interpreter'),
+          }
+        : { reason: expect.stringContaining('ENOENT') }),
+    },
   });
 });
 
