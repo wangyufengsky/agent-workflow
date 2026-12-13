@@ -1,7 +1,15 @@
-import { type CollaborationDTO, EntityKind, type EntityRef, ErrorCode, STATUS_TONE } from '@aw/shared';
+import {
+  type CollaborationDTO,
+  EntityKind,
+  type EntityRef,
+  ErrorCode,
+  NodeStatus,
+  STATUS_TONE,
+  type TaskDetailDTO,
+} from '@aw/shared';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { ENTITY_ROUTES } from '../../app/entity-routes.ts';
 import { ROUTES } from '../../app/routes.ts';
@@ -13,6 +21,7 @@ import { ENTITY_COPY as C } from '../../copy/assistant.ts';
 import { BATCHES_COPY } from '../../copy/batches.ts';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { DESIGN_STATUS_LABEL } from '../../copy/designs.ts';
+import { ERROR_COPY } from '../../copy/errors.ts';
 import { INITIATIVE_STATUS_LABEL, INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { frequencyText } from '../../copy/schedules.ts';
@@ -27,11 +36,12 @@ import { deckCounts, deckStatusLabel } from '../ppt/deck-status.ts';
 import { deckQuery } from '../ppt/ppt.queries.ts';
 import { projectQuery } from '../projects/projects.queries.ts';
 import { scheduleQuery } from '../schedules/schedules.queries.ts';
-import { TaskBadge } from '../tasks/task-badge.tsx';
 import { rolesQuery, taskQuery, workflowsQuery } from '../tasks/tasks.queries.ts';
+import result from './assistant.module.css';
 import styles from './cards.module.css';
 import { openCollaboration, problemOf, progressOf } from './collaboration-status.ts';
 import { followAssistant } from './handoff.ts';
+import { TaskResult } from './task-result.tsx';
 
 /** What the card knows about the object now: still loading, gone, or there (with a status for tasks). */
 type Presence =
@@ -59,8 +69,19 @@ function byList<T>(query: UseQueryResult<T[]>, found: (item: T) => boolean): Pre
   return query.data.some(found) ? { state: 'present' } : { state: 'deleted' };
 }
 
-function Shell({ entity, presence, work }: { entity: EntityRef; presence: Presence; work?: CollaborationDTO }) {
+function Shell({
+  entity,
+  presence,
+  work,
+  task,
+}: {
+  entity: EntityRef;
+  presence: Presence;
+  work?: CollaborationDTO;
+  task?: TaskDetailDTO | undefined;
+}) {
   const navigate = useNavigate();
+  const titleId = useId();
   const route = ENTITY_ROUTES[entity.kind];
   const open = (inboxId?: string) => {
     if (!work) return followAssistant(() => route.open(navigate, entity.id));
@@ -70,6 +91,57 @@ function Shell({ entity, presence, work }: { entity: EntityRef; presence: Presen
   };
   const problem = work && problemOf(work);
   const deleted = presence.state === 'deleted';
+  if (work?.kind === EntityKind.Task) return <TaskResult task={work} open={open} problem={problem} />;
+  if (task && presence.state === 'present')
+    return (
+      <TaskResult
+        task={{
+          key: task.key,
+          title: task.title,
+          status: task.status,
+          stage: task.currentStep,
+          total: task.nodes.length,
+          done: task.nodes.filter((n) => n.status === NodeStatus.Done).length,
+          questions: [],
+          inboxIds: [],
+        }}
+        open={open}
+        problem={task.failure && ERROR_COPY[task.failure.code]}
+      />
+    );
+  if (entity.kind === EntityKind.Deck || entity.kind === EntityKind.KnowledgeConversation)
+    return (
+      <section
+        className={result.material}
+        aria-label={`${C.kind[entity.kind]}：${entity.title}`}
+        data-testid="entity-card"
+      >
+        <button
+          type="button"
+          aria-label={C.open}
+          aria-describedby={titleId}
+          disabled={deleted}
+          title={entity.title}
+          onClick={() => open()}
+        >
+          <Icon name={route.icon} size="sm" />
+          <span id={titleId}>{entity.title}</span>
+          {deleted ? (
+            C.deleted
+          ) : work ? (
+            <span>{progressOf(work)}</span>
+          ) : (
+            presence.state === 'present' && presence.status
+          )}
+          <Icon name="chevRight" size="sm" />
+        </button>
+        {work && work.inboxIds.length > 0 && (
+          <span className={result.notice}>{COLLABORATION_COPY.requests(work.inboxIds.length)}</span>
+        )}
+        {problem && <span className={result.problem}>{problem}</span>}
+        {presence.state === 'error' && <ErrorState error={presence.error} />}
+      </section>
+    );
   return (
     <section
       className={`${styles.card} ${styles.linkCard}`}
@@ -82,10 +154,7 @@ function Shell({ entity, presence, work }: { entity: EntityRef; presence: Presen
           <Icon name={route.icon} size="sm" />
         </span>
         <span className={styles.cardHeading}>
-          <span className={styles.eyebrow}>
-            {C.kind[entity.kind]}
-            {work?.kind === 'task' && ' · ' + work.key}
-          </span>
+          <span className={styles.eyebrow}>{C.kind[entity.kind]}</span>
           <span className={`${styles.cardTitle} ellipsis`}>{entity.title}</span>
           {work && (
             <span className="hint">
@@ -100,13 +169,6 @@ function Shell({ entity, presence, work }: { entity: EntityRef; presence: Presen
           {C.open}
         </Button>
       </div>
-      {work?.kind === 'task' &&
-        work.questions.map((q) => (
-          <button className={styles.question} key={q.id} type="button" onClick={() => open(q.id)}>
-            <Icon name="message" size="sm" />
-            {q.title}
-          </button>
-        ))}
       {problem && <span>{problem}</span>}
       {presence.state === 'error' && <ErrorState error={presence.error} />}
     </section>
@@ -116,8 +178,7 @@ function Shell({ entity, presence, work }: { entity: EntityRef; presence: Presen
 function TaskCard({ entity }: { entity: EntityRef }) {
   // `task.updated` keeps this query current, so the status follows the task as it runs.
   const query = useQuery(taskQuery(entity.id));
-  const status = query.data === undefined ? undefined : <TaskBadge group={query.data.displayGroup} />;
-  return <Shell entity={entity} presence={byDetail(query, ErrorCode.TaskNotFound, status)} />;
+  return <Shell entity={entity} task={query.data} presence={byDetail(query, ErrorCode.TaskNotFound)} />;
 }
 
 function ProjectCard({ entity }: { entity: EntityRef }) {

@@ -63,7 +63,7 @@ test('问答权限按真实尝试关联，协作与待处理可在同一问答�
   expect((await resolved).ok()).toBe(true);
   await expect(permission).toHaveCount(0);
   await page.getByRole('tab', { name: '协作', exact: true }).click();
-  await expect(panel.getByRole('region', { name: '已停止或失败' })).toContainText('项目的查询入口在哪里');
+  await expect(panel.getByRole('region', { name: '已结束' })).toContainText('项目的查询入口在哪里');
   await expect(pending).toHaveCount(0);
   const card = page.getByTestId('home-messages').getByTestId('entity-card');
   for (const work of [panel, card]) {
@@ -72,6 +72,7 @@ test('问答权限按真实尝试关联，协作与待处理可在同一问答�
     await expect(work).not.toContainText('test service unavailable');
     await expect(work).not.toContainText('APIError');
   }
+  await panel.getByRole('button', { name: '更多协作操作' }).click();
   await panel.getByRole('button', { name: '转为任务' }).click();
   const task = page.getByRole('dialog', { name: '转为任务' });
   await task.getByLabel('需求', { exact: true }).fill('补充查询入口说明');
@@ -105,6 +106,7 @@ test('从讨论选取材料，取消不建任务，重复确认回到同一草�
   };
   await page.setViewportSize({ width: 1024, height: 700 });
   await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: /^协作/ }).click();
+  await button('更多协作操作').click();
   await button('转为任务').click();
   await expect(dialog).toContainText('起始提交');
   await expect(dialog).toContainText('流程角色');
@@ -113,6 +115,7 @@ test('从讨论选取材料，取消不建任务，重复确认回到同一草�
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
   expect(await tasks()).toHaveLength(0);
   const save = async () => {
+    await button('更多协作操作').click();
     await button('转为任务').click();
     await dialog.getByText('从讨论中添加').click();
     await dialog.getByRole('button', { name: '加入需求' }).last().click();
@@ -166,6 +169,7 @@ test('转任务打开时读取开发目录，提交移动后更新基准仍保�
     expect(message.ok()).toBe(true);
     await page.goto(`/?conversation=${id}`);
     await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: /^协作/ }).click();
+    await page.getByRole('button', { name: '更多协作操作' }).click();
     const transfer = page.getByRole('button', { name: '转为任务', exact: true });
     await expect(transfer).toBeVisible();
     const gitHere = (...args: string[]) => git(project.repoPath, ...args);

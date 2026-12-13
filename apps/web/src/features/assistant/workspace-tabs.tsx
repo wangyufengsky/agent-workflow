@@ -68,7 +68,7 @@ export function WorkspaceTabs({
     if (!active || !tabs[index]) return;
     const selected = list.current?.querySelectorAll('button[role="tab"]').item(index);
     if (!(selected instanceof HTMLButtonElement)) return;
-    selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    selected.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (focus.current) {
       selected.focus();
       focus.current = false;
@@ -147,7 +147,7 @@ export function WorkspaceTabs({
             }}
           >
             <Icon size="sm" name={tabIcon[tab.kind]} />
-            {tab.kind === 'file' ? tab.path : tabLabel(tab, names)}
+            <span className="grow">{tab.kind === 'file' ? tab.path : tabLabel(tab, names)}</span>
             {tabKey(tab) === active && <Icon name="check" size="sm" />}
           </button>
         ))}

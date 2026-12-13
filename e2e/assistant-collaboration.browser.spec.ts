@@ -80,6 +80,7 @@ test('从自然语言发起委派、补充说明并返回主会话汇总，语�
   await row.click();
   const detail = page.getByRole('complementary', { name: '子智能体' });
   await expect(detail).toContainText('只读分析');
+  await detail.getByText('执行过程与工具记录', { exact: true }).click();
   await expect(detail).toContainText('提供文件和行号');
   await expect(detail).toContainText('读取文件');
   await expect(detail).not.toContainText('fixture-private-value');
@@ -103,6 +104,7 @@ test('从自然语言发起委派、补充说明并返回主会话汇总，语�
   await page.getByRole('link', { name: '返回主会话' }).click();
   await expect(row).toHaveCount(1);
   await queue('aw-development-build', [{ type: 'text', text: '汇总完成，见第 3 行。' }]);
+  await button('更多协作操作').click();
   await button('汇总结果').click();
   await expect(stream).toContainText('汇总完成，见第 3 行。');
   await openWorkspaceTab(page, '工具');
@@ -156,7 +158,7 @@ test('同轮两项委派可分别停止和全部停止，已结束的工作留�
   await registerChildren(request, id, ownConversation);
   const panel = page.getByRole('complementary', { name: '协作' });
   const active = panel.getByRole('region', { name: '进行中' });
-  const stopped = panel.getByRole('region', { name: '已停止或失败' });
+  const stopped = panel.getByRole('region', { name: '已结束' });
   await expect(active.getByRole('button')).toHaveCount(2);
   await expect(page.getByTestId('home-messages')).toContainText('已安排两项工作');
   await expect(page.getByTestId('home-messages').getByTestId('assistant-action')).toHaveCount(0);

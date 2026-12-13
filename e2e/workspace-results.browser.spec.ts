@@ -1,0 +1,98 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect } from '@playwright/test';
+import { test } from './assistant-fixtures.ts';
+import { answer, file, firstPage, initial, inquiry, outline, secondPage, subject } from './collaboration-samples.ts';
+import { createProject, queueAssistantTurn, queueResearchTurn, queueWriterTurn } from './helpers.ts';
+
+test('分屏先展示当前页，键盘切页独立保留两页草稿，保存只更新当前页', async ({ page, request }, info) => {
+  const project = await createProject(request, null);
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`/?assistantProjectId=${project.id}`);
+  await page.getByRole('button', { name: 'PPT', exact: true }).click();
+  const form = page.getByRole('dialog', { name: '制作 PPT' });
+  await form.getByLabel('这份 PPT 讲什么').fill(subject);
+  await queueWriterTurn(request, project, [{ type: 'callTool', name: 'submit_outline', args: outline }]);
+  await form.getByRole('button', { name: '生成大纲' }).click();
+  const deck = page.getByRole('complementary', { name: 'PPT' });
+  const preview = deck.getByTestId('slide-canvas');
+  const pages = deck.getByLabel('按大纲跳转').getByRole('button');
+  const edit = deck.getByText('编辑这一页', { exact: true });
+  const title = deck.getByLabel('标题', { exact: true });
+  await expect(deck.getByText('大纲待确认')).toBeVisible();
+  await expect(pages).toHaveCount(2);
+  await expect(preview).toHaveCount(0);
+  await expect(edit).toHaveCount(0);
+  await queueWriterTurn(
+    request,
+    project,
+    [firstPage, secondPage].map((args) => ({ type: 'callTool', name: 'submit_slide', args })),
+  );
+  await deck.getByRole('button', { name: '确认大纲，开始制作' }).click();
+  await expect(deck.getByText('已做好', { exact: true })).toBeVisible();
+  await expect(preview).toContainText(subject);
+  await expect(preview).toBeInViewport({ ratio: 0.99 });
+  await expect(title).toHaveCount(0);
+  await expect(pages.first()).toHaveAttribute('aria-current', 'page');
+  await page.screenshot({ path: info.outputPath('preview.png'), scale: 'css' });
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await expect(deck.getByRole('button', { name: '下一页' })).toBeInViewport({ ratio: 1 });
+  await expect(deck.getByText('第 1 页，共 2 页')).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('short.png'), scale: 'css' });
+  await edit.press('Enter');
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await expect(deck.getByRole('button', { name: '保存本页' })).toBeInViewport({ ratio: 1 });
+  await title.fill('封面草稿');
+  await edit.press('Enter');
+  await expect(title).toHaveCount(0);
+  await pages.last().press('Enter');
+  await expect(preview).toContainText('全额退款');
+  await expect(title).toHaveCount(0);
+  await edit.click();
+  await title.fill('第二页草稿');
+  await pages.first().click();
+  await expect(title).toHaveValue('封面草稿');
+  await expect(preview).toContainText(subject);
+  await deck.getByRole('button', { name: '保存本页' }).click();
+  await expect(preview).toContainText('封面草稿');
+  await expect(pages.first()).toContainText('封面草稿');
+  await expect(title).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await pages.last().click();
+  await expect(title).toHaveValue('第二页草稿');
+  await expect(pages.last()).toHaveAttribute('aria-current', 'page');
+  await expect(preview).toContainText('全额退款');
+  await deck.getByRole('button', { name: '全屏', exact: true }).click();
+  await expect(title).toHaveValue('第二页草稿');
+  await deck.getByRole('button', { name: '还原分屏' }).click();
+  await expect(title).toHaveValue('第二页草稿');
+  await page.screenshot({ path: info.outputPath('editing.png'), scale: 'css' });
+});
+
+test('分屏问答直接展示正文和引用，按需查看查询过程，不影响追问草稿', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  writeFileSync(join(project.repoPath, file), initial);
+  await page.goto(`/?assistantProjectId=${project.id}`);
+  await page.getByRole('button', { name: '知识问答', exact: true }).click();
+  const form = page.getByRole('dialog', { name: '知识问答' });
+  await form.getByLabel('向项目提问').fill(inquiry);
+  await queueResearchTurn(request, project, [{ type: 'callTool', name: 'submit_answer', args: answer(false) }]);
+  await queueAssistantTurn(request, [{ type: 'text', text: '收到退款开关的初始值。' }]);
+  await form.getByRole('button', { name: '发送', exact: true }).click();
+  const thread = page.getByRole('complementary', { name: '知识问答' });
+  const turn = thread.getByTestId('knowledge-turn');
+  const details = turn.getByText('查询与执行详情', { exact: true });
+  const question = turn.getByText(inquiry, { exact: true });
+  const next = thread.getByLabel('向项目提问');
+  await expect(turn).toContainText('默认值为 false');
+  await expect(turn.getByRole('button', { name: '引用 1' })).toBeVisible();
+  await expect(question).toHaveCount(0);
+  await next.fill('在哪里开启？');
+  await details.click();
+  await expect(question).toBeVisible();
+  await expect(turn.getByTestId('research-process')).toBeVisible();
+  await details.click();
+  await expect(question).toHaveCount(0);
+  await expect(next).toHaveValue('在哪里开启？');
+  await expect(page.getByTestId('home-messages')).toContainText('收到退款开关的初始值。');
+});

@@ -55,6 +55,11 @@ test('工作区按行引用，核对变更、已发送的快照与编辑后的�
     await files.getByRole('button', { name: '定位文件' }).click();
     await expect(files.getByRole('button', { name: '中 文.ts', exact: true })).toBeFocused();
     await files.getByRole('button', { name: '中 文.ts', exact: true }).click();
+    await expect(files.getByLabel('文件预览')).toHaveValue(/original line/);
+    await expect(files.getByLabel('起始行')).toBeHidden();
+    const cite = files.getByText('引用文件', { exact: true });
+    await cite.press('Enter');
+    await expect(files.getByRole('button', { name: '引用全文' })).toBeEnabled();
     await files.getByLabel('起始行').fill('2');
     await files.getByLabel('结束行').fill('2');
     await files.getByRole('button', { name: '引用选区' }).click();

@@ -682,3 +682,137 @@
   box-shadow: var(--shadow-pop);
   max-width: min(24rem, 90vw);
 }
+
+/* 一轮只占一行执行入口。详情保留原记录和各自的展开状态。 */
+.execution,
+.delegated {
+  color: var(--sub);
+  font-size: var(--fs-sm);
+  min-width: 0;
+}
+.execution > summary {
+  width: fit-content;
+  cursor: pointer;
+  padding-block: var(--s-1);
+}
+.execution > summary:hover,
+.delegated:hover,
+.material button:hover {
+  color: var(--ink);
+}
+.execution > .message {
+  margin-block-start: var(--s-2);
+}
+.delegated,
+.material button,
+.taskStatus,
+.handle > span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.delegated {
+  align-self: flex-start;
+  padding-block: var(--s-1);
+  line-height: 1.6;
+  text-align: left;
+}
+.message > .delegated:not(:first-child),
+.message > .material:not(:first-child),
+.message > .task:not(:first-child) {
+  margin-top: var(--s-3);
+}
+.delegated svg:first-child,
+.material button svg:first-child {
+  color: var(--accent-ink);
+}
+.material {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+}
+.material button {
+  text-align: start;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--sub);
+  padding-block: var(--s-1);
+}
+.material button > span + span {
+  flex: none;
+}
+.material button:disabled {
+  color: var(--muted);
+}
+.task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--sub);
+  font-size: var(--fs-sm);
+}
+.task:hover {
+  box-shadow: inset 0 0 0 1px var(--line-3);
+}
+.taskOpen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-3);
+  text-align: start;
+}
+.taskLine,
+.handle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s-2);
+  overflow-wrap: anywhere;
+}
+.taskLine > strong {
+  font-size: var(--fs-md);
+  color: var(--ink);
+  font-weight: 600;
+}
+.taskLine > span:last-child,
+.handle > span:last-child,
+.task svg,
+.material svg,
+.delegated svg {
+  flex: none;
+}
+.taskStatus[data-wait],
+.notice,
+.handle {
+  color: var(--warn);
+}
+.taskStatus[data-error],
+.problem {
+  color: var(--danger);
+}
+.handle {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-3);
+  text-align: start;
+}
+.handle:hover > span:last-child {
+  text-decoration: underline;
+}
+.track {
+  display: flex;
+  height: var(--s-1);
+}
+.track > :where(span) {
+  flex: 1;
+  border-radius: var(--r-pill);
+  background: var(--fill-4);
+}
+.track > [data-done] {
+  background: var(--accent);
+}

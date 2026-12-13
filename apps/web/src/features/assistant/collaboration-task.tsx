@@ -8,6 +8,7 @@ import { DiffDialog } from '../../components/diff/diff-dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
+import { MATERIALS_COPY as M } from '../../copy/collaboration-materials.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { NODE_STATUS_LABEL, TASK_COPY } from '../../copy/tasks.ts';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
@@ -23,6 +24,7 @@ import { taskDiffFileQuery, taskDiffQuery, taskQuery } from '../tasks/tasks.quer
 import { AttemptLinks } from './browser-activity.tsx';
 import { CollaborationOrigin } from './collaboration-origin.tsx';
 import { followAssistant } from './handoff.ts';
+import { ResultDetails } from './result-details.tsx';
 import type { WorkspaceTab } from './workspace-state.ts';
 
 type Props = { conversationId: string; tab: Extract<WorkspaceTab, { kind: 'task' }> };
@@ -62,6 +64,7 @@ function Details({ conversationId, tab, task }: Props & { task: TaskDetailDTO })
         />
       </div>
       <span className="hint">{TASK_COPY.meta(task.key, task.project.name, task.workflow.name)}</span>
+      {(task.progress ?? task.currentStep) && <span>{task.progress ?? task.currentStep}</span>}
       <div className="row wrap">
         <Link
           className="btn sm"
@@ -86,30 +89,38 @@ function Details({ conversationId, tab, task }: Props & { task: TaskDetailDTO })
       {task.status === TaskStatus.Failed && <FailurePanel task={task} onOpenStep={open} />}
       <div className="row wrap">
         <TaskRunActions task={task} />
+        <AttemptLinks id={conversationId} taskId={task.id} title={task.title} />
+      </div>
+      {task.result &&
+        (standard ? (
+          <TaskResult task={task} embedded />
+        ) : (
+          <section aria-label={C.result}>
+            <h3 className="sec-t">{C.result}</h3>
+            <Markdown source={task.result.summary} />
+          </section>
+        ))}
+      <ResultDetails label={M.taskDetails}>
+        <span className="hint">
+          {C.reference} · <code>{task.git.baseCommit ?? task.git.baseBranch}</code>
+        </span>
         {working && (
           <Button icon="layers" size="sm" onClick={() => showDiff(true)}>
             {C.viewChanges}
           </Button>
         )}
-        <AttemptLinks id={conversationId} taskId={task.id} title={task.title} />
-      </div>
-      <span className="hint">
-        {C.reference} · <code>{task.git.baseCommit ?? task.git.baseBranch}</code>
-      </span>
-      <details>
-        <summary>{C.requirement}</summary>
+        {task.nodes.map((n) => (
+          <button className="row" type="button" key={n.id} onClick={() => open(n.id)}>
+            <span className="grow">{n.title}</span>
+            <small>{NODE_STATUS_LABEL[n.status]}</small>
+          </button>
+        ))}
+      </ResultDetails>
+      <ResultDetails label={C.requirement}>
         <Markdown source={task.requirement} />
         {task.skills && <UsedSkills skills={task.skills} />}
         {task.attachments.length > 0 && <SentAttachments attachments={task.attachments} />}
-      </details>
-      {(task.progress ?? task.currentStep) && <span>{task.progress ?? task.currentStep}</span>}
-      {task.nodes.map((n) => (
-        <button className="row" type="button" key={n.id} onClick={() => open(n.id)}>
-          <span className="ellipsis grow">{n.title}</span>
-          <small>{NODE_STATUS_LABEL[n.status]}</small>
-        </button>
-      ))}
-      {standard && task.result && <TaskResult task={task} />}
+      </ResultDetails>
       {node && <NodeDrawer taskId={task.id} nodeId={node.id} tab={node.tab} onClose={() => select(undefined)} />}
       {working && diff && (
         <DiffDialog

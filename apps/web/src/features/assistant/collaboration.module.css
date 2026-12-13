@@ -1,15 +1,86 @@
+.panel {
+  flex: none;
+  padding: var(--s-6) clamp(var(--s-2), 4%, var(--s-6));
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.header,
+.actions,
+.empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.header h2 {
+  flex: 1;
+  color: var(--ink-strong);
+  font-size: var(--fs-xl);
+}
+.header :global(.icon-btn) svg {
+  stroke-width: 3;
+}
+.header :global(.btn) {
+  border-radius: var(--r-sm);
+  padding-inline: var(--s-3);
+}
+.header :global(.btn):not(:hover) {
+  background: transparent;
+}
+.summary,
+.actions:not(:empty) {
+  margin-top: var(--s-3);
+}
+.empty,
+.group {
+  margin-top: var(--s-6);
+}
+.empty p {
+  width: 100%;
+}
+.group h3 {
+  margin-bottom: var(--s-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
 .work {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: var(--s-2);
+  gap: var(--s-3);
   padding: var(--s-3) var(--s-2);
-  border-bottom: 1px solid var(--hairline);
+  border-radius: var(--r-md);
   text-align: left;
   overflow-wrap: anywhere;
 }
-.work:hover {
+.work:hover,
+.work:focus-visible {
   background: var(--fill-2);
+}
+.symbol,
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.symbol {
+  width: var(--ctl-h);
+  height: var(--ctl-h);
+  border-radius: var(--r-md);
+  color: var(--accent);
+  background: var(--accent-fill);
+}
+.symbol[data-kind="task"] {
+  color: var(--wait);
+  background: var(--wait-fill);
+}
+.symbol[data-kind="knowledge"] {
+  color: var(--done);
+  background: var(--done-fill);
+}
+.symbol[data-kind="deck"] {
+  color: var(--warn);
+  background: var(--warn-fill);
 }
 .description {
   min-width: 0;
@@ -18,14 +89,26 @@
   flex-direction: column;
   gap: var(--s-1);
 }
-.badge {
+.description strong {
   color: var(--ink-strong);
-  background: var(--fill-2);
-  border-radius: var(--r-sm);
-  font-size: var(--fs-xs);
-  padding: var(--s-1) var(--s-2);
-  flex-shrink: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.pending,
+.work[data-state="waiting"] .mark {
+  color: var(--warn);
 }
 .problem {
+  text-wrap: balance;
+}
+.problem,
+.work[data-state="failed"] .mark,
+.work[data-state="failed"] .description > span {
   color: var(--danger);
+}
+.work[data-state="completed"] .mark {
+  color: var(--ok);
+}
+.work[data-state="active"] .mark {
+  color: var(--wait);
 }

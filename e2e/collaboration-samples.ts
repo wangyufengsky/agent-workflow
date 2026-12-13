@@ -52,6 +52,8 @@ export async function citeAndAsk(panel: Locator, close: 'keyboard' | 'button') {
 export async function editSlide(panel: Locator) {
   await panel.getByRole('button', { name: '下一页' }).click();
   await expect(panel.getByTestId('slide-canvas')).toContainText('全额退款');
+  await expect(panel.getByLabel('标题', { exact: true })).toBeHidden();
+  await panel.getByText('编辑这一页', { exact: true }).click();
   await panel.getByLabel('标题', { exact: true }).fill(amended);
   await panel.getByLabel('摘要（每行一条）').fill(summary);
 }

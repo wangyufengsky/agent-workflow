@@ -36,6 +36,7 @@ import { WorkspaceDeck } from '../ppt/workspace-deck.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { CollaborationOrigin } from './collaboration-origin.tsx';
+import resultStyles from './result-details.module.css';
 import { currentTab, openWorkspaceTab, useWorkbench } from './workspace-state.ts';
 
 type Material = 'knowledge' | 'deck';
@@ -246,7 +247,7 @@ function KnowledgeDetail({ id, owner }: { id: string; owner: string }) {
   const cite = tab.citation;
   return (
     <>
-      <div className="row wrap pad">
+      <div className={resultStyles.links}>
         <CollaborationOrigin kind="knowledge_conversation" id={id} conversationId={owner} />
         <Link
           className="btn sm"

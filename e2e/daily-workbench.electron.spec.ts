@@ -373,6 +373,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await openWorkspaceTab(page, '文件');
     const filesPanel = page.getByRole('complementary', { name: '文件', exact: true });
     await filesPanel.getByRole('button', { name: file }).click();
+    await filesPanel.getByText('引用文件', { exact: true }).click();
     await filesPanel.getByLabel('起始行').fill('2');
     await filesPanel.getByLabel('结束行').fill('2');
     await filesPanel.getByRole('button', { name: '引用选区' }).click();
@@ -520,8 +521,10 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await expect(child).toContainText('只读分析');
     await expect(child).toContainText(childResult, { timeout: 30000 });
     await page.getByRole('tab', { name: '协作', exact: true }).click();
+    await collaboration.getByRole('button', { name: '更多协作操作' }).click();
     await collaboration.getByRole('button', { name: '汇总结果' }).click();
     await expect(messages).toContainText(conclusion, { timeout: 30000 });
+    await collaboration.getByRole('button', { name: '更多协作操作' }).click();
     await collaboration.getByRole('button', { name: '转为任务', exact: true }).click();
     await expect(dialog).toContainText('daily-review');
     await expect(dialog).toContainText(/网页证据-.*txt/);

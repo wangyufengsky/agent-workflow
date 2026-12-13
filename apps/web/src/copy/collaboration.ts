@@ -5,7 +5,10 @@ export const COLLABORATION_COPY = {
   develop: '进入开发对话',
   developHelp: '需要助手分工查看项目代码？在开发对话中说出目标即可。',
   empty: '此对话还没有发起工作。',
-  group: { waiting: '需要你处理', active: '进行中', completed: '已完成', stopped: '已停止或失败' },
+  more: '更多协作操作',
+  deckUpdateFailed: '上次更新失败，原文稿仍可查看',
+  total: (title: string, count: number) => `${title}　·　${count} 项`,
+  group: { waiting: '需要你处理', active: '进行中', ended: '已结束' },
   requests: (count: number) => '待处理 ' + count,
   draft: '草稿',
   recover: {

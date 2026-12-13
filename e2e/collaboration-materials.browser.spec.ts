@@ -90,7 +90,7 @@ test('C04 从空白会话选资料，取消时保留草稿，提交后在原问�
   await cards.filter({ hasText: subject }).getByRole('button', { name: '打开' }).click();
   await queueWriterTurn(request, project, [{ type: 'callTool', name: 'submit_outline', args: outline }]);
   await deck.getByRole('button', { name: '重试', exact: true }).click();
-  await expect(deck.getByLabel('按大纲跳转').locator('option')).toHaveCount(2);
+  await expect(deck.getByLabel('按大纲跳转').getByRole('button')).toHaveCount(2);
   await queueWriterTurn(
     request,
     project,
@@ -100,7 +100,7 @@ test('C04 从空白会话选资料，取消时保留草稿，提交后在原问�
   await editSlide(deck);
   await deck.getByRole('button', { name: '上一页' }).click();
   await expect(deck.getByTestId('slide-canvas')).toContainText(subject);
-  await deck.getByLabel('按大纲跳转').selectOption({ index: 1 });
+  await deck.getByLabel('按大纲跳转').getByRole('button').nth(1).click();
   await expectDraft(deck);
   await cards.filter({ hasText: inquiry }).getByRole('button', { name: '打开' }).click();
   await expect(knowledge.getByTestId('knowledge-turn')).toHaveCount(2);
@@ -109,7 +109,7 @@ test('C04 从空白会话选资料，取消时保留草稿，提交后在原问�
   await expect(page.getByRole('tablist', { name: '工作台标签' }).getByRole('tab')).toHaveCount(2);
   await deck.getByRole('button', { name: '保存本页' }).click();
   await expect(deck.getByTestId('slide-canvas')).toContainText(amended);
-  await expect(deck.getByLabel('按大纲跳转').locator('option:checked')).toContainText(amended);
+  await expect(deck.getByLabel('按大纲跳转').locator('button[aria-current="page"]')).toContainText(amended);
   await deck.getByRole('link', { name: '打开完整 PPT' }).click();
   await expect(page.getByTestId('slide-canvas').filter({ hasText: summary }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: `第 2 页 ${amended}` })).toHaveAttribute('aria-current', 'true');

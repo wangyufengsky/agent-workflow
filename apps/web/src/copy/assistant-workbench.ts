@@ -43,6 +43,7 @@ export const DEV_COPY = {
   file: '文件预览',
   first: '起始行',
   last: '结束行',
+  cite: '引用文件',
   add: '引用选区',
   all: '引用全文',
   remove: (name: string) => `移除引用 ${name}`,

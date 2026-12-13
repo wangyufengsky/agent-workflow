@@ -14,13 +14,26 @@ import { PPT_COPY } from '../../copy/ppt.ts';
 import { TASK_COPY, TASK_DISPLAY_LABEL } from '../../copy/tasks.ts';
 import { openWorkspaceTab } from './workspace-state.ts';
 
-export const groups = ['waiting', 'active', 'completed', 'stopped'] as const;
+export const groups = ['waiting', 'active', 'ended'] as const;
+
+/** 同一对象有多条来源时，只保留最近更新的状态。不同类型的相同 ID 仍是独立工作。 */
+export function workFor(id: string, items: CollaborationDTO[]) {
+  const unique = new Map<string, CollaborationDTO>();
+  for (const item of items) {
+    if (item.conversationId !== id) continue;
+    const key = `${item.kind}:${item.id}`;
+    const previous = unique.get(key);
+    if (!previous || previous.updatedAt < item.updatedAt) unique.set(key, item);
+  }
+  return [...unique.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
 export function requests(item: CollaborationDTO, child?: AssistantConversationDTO) {
   if (item.kind === 'delegation' && child) return child.pendingConfirmationIds.length + child.pendingPermissions.length;
   return item.inboxIds.length;
 }
 
-export function groupOf(item: CollaborationDTO, child?: AssistantConversationDTO): (typeof groups)[number] {
+export function stateOf(item: CollaborationDTO, child?: AssistantConversationDTO) {
   if (requests(item, child)) return 'waiting';
   switch (item.status) {
     case DeckStatus.OutlineReady:
@@ -29,19 +42,28 @@ export function groupOf(item: CollaborationDTO, child?: AssistantConversationDTO
       return 'waiting';
     case TaskStatus.Completed:
     case KnowledgeTurnStatus.Answered:
-    case DeckStatus.Ready:
       return 'completed';
+    case DeckStatus.Ready:
+      // 更新失败时旧版仍可查看，不能把本次执行标成成功。
+      return item.problem ? 'failed' : 'completed';
     case TaskStatus.Cancelled:
-    case TaskStatus.Failed:
     case AssistantTurnStatus.Aborted:
+    case KnowledgeTurnStatus.Stopped:
+      return 'stopped';
+    case DeckStatus.Incomplete:
+      return item.problem ? 'failed' : 'stopped';
+    case TaskStatus.Failed:
     case AssistantTurnStatus.TimedOut:
     case AssistantTurnStatus.Interrupted:
-    case KnowledgeTurnStatus.Stopped:
-    case DeckStatus.Incomplete:
-      return 'stopped';
+      return 'failed';
     default:
       return 'active';
   }
+}
+
+export function groupOf(item: CollaborationDTO, child?: AssistantConversationDTO): (typeof groups)[number] {
+  const state = stateOf(item, child);
+  return state === 'waiting' || state === 'active' ? state : 'ended';
 }
 
 export function delegationProblem(status: AssistantTurnStatus | null) {

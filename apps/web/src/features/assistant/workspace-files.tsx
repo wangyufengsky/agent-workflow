@@ -129,35 +129,38 @@ function Code({
   }
   return (
     <>
-      <div className={s.tools}>
-        <input
-          type="number"
-          className="input"
-          min={1}
-          max={lines.length}
-          aria-label={C.first}
-          value={from || ''}
-          onChange={(e) => start(Number(e.target.value))}
-        />
-        <span>–</span>
-        <input
-          type="number"
-          className="input"
-          min={from}
-          max={lines.length}
-          aria-label={C.last}
-          value={to || ''}
-          onChange={(e) => end(Number(e.target.value))}
-        />
-        <button type="button" className="btn sm" disabled={invalid || full} onClick={() => add(true)}>
-          {C.add}
-        </button>
-        <button type="button" className="btn sm" disabled={full} onClick={() => add(false)}>
-          {C.all}
-        </button>
-      </div>
-      {full && <span role="status">{ATTACHMENTS_COPY.tooMany}</span>}
-      {invalid && lines.length > 0 && <span role="status">{C.invalid}</span>}
+      <details className={s.citation}>
+        <summary>{C.cite}</summary>
+        <div className={s.tools}>
+          <input
+            type="number"
+            className="input"
+            min={1}
+            max={lines.length}
+            aria-label={C.first}
+            value={from || ''}
+            onChange={(e) => start(Number(e.target.value))}
+          />
+          <span>–</span>
+          <input
+            type="number"
+            className="input"
+            min={from}
+            max={lines.length}
+            aria-label={C.last}
+            value={to || ''}
+            onChange={(e) => end(Number(e.target.value))}
+          />
+          <button type="button" className="btn sm" disabled={invalid || full} onClick={() => add(true)}>
+            {C.add}
+          </button>
+          <button type="button" className="btn sm" disabled={full} onClick={() => add(false)}>
+            {C.all}
+          </button>
+        </div>
+        {full && <span role="status">{ATTACHMENTS_COPY.tooMany}</span>}
+        {invalid && lines.length > 0 && <span role="status">{C.invalid}</span>}
+      </details>
       <div className={s.code}>
         <pre aria-hidden ref={numbers}>
           {lines.map((_, i) => i + 1).join('\n')}

@@ -79,6 +79,7 @@ test('文件定位复用，标签排序与关闭相邻，全屏和窄窗还原',
       await expect.poll(() => page.locator('body').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath(`tabs-${width}.png`) });
     }
+    await page.getByText('引用文件', { exact: true }).click();
     await button('引用选区').click();
     await expect(tablist).toHaveCount(0);
     await expect(page.getByLabel('告诉助手，或开始任务', { exact: true })).toBeFocused();
