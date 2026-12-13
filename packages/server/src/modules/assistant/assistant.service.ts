@@ -37,6 +37,7 @@ import {
   OperationRisk,
   PermissionDecision,
   PermissionMode,
+  type PermissionRule,
   producedEntity,
   type RecallInput,
   type SendAssistantMessageRequest,
@@ -97,11 +98,10 @@ import { createConversationSearch } from './assistant.search.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
 import { createTerminals } from './assistant.terminals.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
-import type { createWorkspaceTools } from './assistant.workspace-tools.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
 import { readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
-  workspaceRules: ReturnType<typeof createWorkspaceTools>['rules'];
+  workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<PermissionRule[]>;
   locks: RepoLocks;
   permissionReviewer: PermissionReviewer;
   skills: SkillsService;
