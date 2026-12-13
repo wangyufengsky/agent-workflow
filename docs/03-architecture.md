@@ -108,6 +108,7 @@ opencode 全局事件 `permission.asked`（含 `id`、`sessionID`、`permission`
 | openGauss / GaussDB（D97） | gaussdb-node + gaussdb-cursor（华为云的 pg 分支，支持 sha256 认证；类型借用 pg 的，`drivers/gaussdb.d.ts`） | 0.2.2 / 0.2.2 |
 | SQL Server（D97） | tedious | 20.3.8 |
 | ClickHouse（24） | 用户提供的 ClickHouse JDBC `all` + SLF4J API / NOP，Java 桥接进程执行 HTTP(S) 只读查询 | 0.9.8 / 2.0.17 |
+| 工作区释放时核对 npm 包内原文件 | tar（BlueOak-1.0.0，沿用锁内版本，只读取包条目，不解包到磁盘） | 7.5.22 |
 | 子进程 | execa | 10.2.0 |
 | GitHub / GitLab | @octokit/rest / @gitbeaker/rest | 22.0.1 / 43.8.0 |
 | 日志 | pino | 10.4.0 |

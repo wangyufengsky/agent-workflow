@@ -419,6 +419,7 @@ it('列出可移除的构建和依赖目录，释放时重新检查嵌套私有�
     'local/dist/private.js',
     'node_modules/.bin/backup.db',
     'node_modules/.pnpm/lib@1.0.0/node_modules/lib/.env.local',
+    'node_modules/lib/notes.js',
     'node_modules/lib/本地记录.txt',
   ];
   for (const file of local) await writeFile(join(directory, file), file);
@@ -544,7 +545,7 @@ it('按锁文件安装的包可一次释放，包内多出的 JSON 和环境配�
   const installed = await inspect();
   expect(installed).toMatchObject({ outputs: ['node_modules/'], changes: [], ignored: [] });
   const release = () => app.call(releaseDevelopmentWorkspaceOp, { id, outputsRevision: installed?.outputsRevision });
-  const files = [`${folder}/.env`, `${folder}/notes.json`];
+  const files = [`${folder}/.env`, `${folder}/notes.js`, `${folder}/notes.json`];
   for (const path of files) await writeFile(join(directory, path), path);
   expect((await inspect())?.ignored).toEqual(files);
   expect((await release()).body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
@@ -552,6 +553,13 @@ it('按锁文件安装的包可一次释放，包内多出的 JSON 和环境配�
     expect(await readFile(join(directory, path), 'utf8')).toBe(path);
     await rename(join(directory, path), join(repo.path, path.replaceAll('/', '-')));
   }
+  const entry = `${folder}/index.js`;
+  const original = await readFile(join(directory, entry));
+  await writeFile(join(directory, entry), '改写的模块');
+  expect((await inspect())?.ignored).toEqual([entry]);
+  expect((await release()).status).toBe(409);
+  expect(await readFile(join(directory, entry), 'utf8')).toBe('改写的模块');
+  await writeFile(join(directory, entry), original);
   expect((await release()).status).toBe(204);
   expect(existsSync(directory)).toBe(false);
   expect((await listWorktrees(repo.path)).map((tree) => tree.path)).toEqual([repo.path]);

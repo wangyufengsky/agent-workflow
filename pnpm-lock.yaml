@@ -217,6 +217,9 @@ importers:
       saxes:
         specifier: 5.0.1
         version: 5.0.1
+      tar:
+        specifier: 7.5.22
+        version: 7.5.22
       tedious:
         specifier: 20.3.8
         version: 20.3.8

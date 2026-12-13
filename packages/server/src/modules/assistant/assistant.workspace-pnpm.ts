@@ -1,0 +1,202 @@
+import { realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { parse, YAMLError } from 'yaml';
+import { z } from 'zod';
+import { contents, digest, jsonFile, type PackageFiles, verifyPackage } from './assistant.workspace-package-files.ts';
+
+const modules = z.object({
+  packageManager: z.string().startsWith('pnpm@10.'),
+  virtualStoreDir: z.literal('.pnpm'),
+  storeDir: z.string(),
+});
+const lock = z.object({
+  packages: z.record(
+    z.string(),
+    z.object({
+      version: z.string().optional(),
+      hasBin: z.boolean().optional(),
+      resolution: z.object({ integrity: z.string().optional() }),
+    }),
+  ),
+});
+const index = z.object({
+  name: z.string(),
+  version: z.string(),
+  files: z.record(z.string(), z.object({ integrity: z.string() })),
+});
+
+async function yamlFile<T>(file: string, schema: z.ZodType<T>) {
+  const data = await contents(file);
+  if (!data) return;
+  try {
+    return schema.safeParse(parse(data.toString(), { logLevel: 'silent' })).data;
+  } catch (error) {
+    if (error instanceof YAMLError || error instanceof RangeError) return;
+    throw error;
+  }
+}
+
+// pnpm v10 索引用归档完整性摘要的前 32 字节定位，作用域名中的斜线会转换成加号。
+// 不能信任工作区内自行放置的索引，也不根据包内的 package.json 推测安装来源。
+async function indexes(cwd: string, prefix: string) {
+  const layout = await yamlFile(join(cwd, prefix, 'node_modules/.modules.yaml'), modules);
+  if (
+    !layout ||
+    !isAbsolute(layout.storeDir) ||
+    /^[/\\]{2}/u.test(layout.storeDir) ||
+    basename(layout.storeDir) !== 'v10'
+  )
+    return;
+  const store = physicalPath(layout.storeDir);
+  if (!store) return;
+  const outside = relative(cwd, store);
+  if (!isAbsolute(outside) && !outside.startsWith(`..${sep}`)) return;
+  const pinned = await yamlFile(join(cwd, prefix, 'pnpm-lock.yaml'), lock);
+  if (!pinned) return;
+  const entries = new Map<string, { name: string; version: string; path: string; hasBin: boolean }>();
+  for (const [key, pkg] of Object.entries(pinned.packages)) {
+    const integrity = pkg.resolution.integrity;
+    if (!integrity?.startsWith('sha512-')) continue;
+    const sha = Buffer.from(integrity.slice('sha512-'.length), 'base64');
+    if (sha.length !== 64) continue;
+    const token = sha.subarray(0, 32).toString('hex');
+    const at = key.lastIndexOf('@');
+    const name = key.slice(0, at);
+    const ref = key.slice(at + 1);
+    const id = key.replaceAll(/[/:]/gu, '+');
+    if (/[\\\0]/u.test(id)) continue;
+    const suffix = ref.startsWith('file:') ? ref.replaceAll(/[/:]/gu, '+') : id;
+    entries.set(id, {
+      name,
+      version: pkg.version ?? ref,
+      hasBin: !!pkg.hasBin,
+      path: join(store, 'index', token.slice(0, 2), `${token.slice(2)}-${suffix}.json`),
+    });
+  }
+  return entries;
+}
+
+function physicalPath(file: string) {
+  try {
+    return realpathSync.native(file);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(String(error.code))
+    )
+      return;
+    throw error;
+  }
+}
+
+// pnpm 10 的 POSIX 启动器。依赖可在不同工作树间复用，安装根目录可能不同，
+// 但每一级模块搜索路径都由已验证的入口确定。保留任何额外行或改写。
+function matchesLauncher(script: string, target: string, entry: string) {
+  const marker = '/node_modules/.pnpm/';
+  const paths: string[] = [];
+  const base = script.match(/^ {2}export NODE_PATH="(\/[^"$`\n:]*?\/node_modules\/\.pnpm)\//mu)?.[1];
+  if (base) {
+    const store = entry.slice(0, entry.indexOf(marker) + marker.length - 1);
+    for (let dir = dirname(entry); dir.startsWith(store); dir = dirname(dir)) {
+      if (basename(dir) !== 'node_modules') paths.push(`${base}${dir.slice(store.length)}/node_modules`);
+    }
+  }
+  const search = paths.join(':');
+  const header = `#!/bin/sh
+basedir=$(dirname "$(echo "$0" | sed -e 's,\\\\,/,g')")
+
+case \`uname\` in
+    *CYGWIN*|*MINGW*|*MSYS*)
+        if command -v cygpath > /dev/null 2>&1; then
+            basedir=\`cygpath -w "$basedir"\`
+        fi
+    ;;
+esac
+
+`;
+  const env = search
+    ? `if [ -z "$NODE_PATH" ]; then
+  export NODE_PATH="${search}"
+else
+  export NODE_PATH="${search}:$NODE_PATH"
+fi
+`
+    : '';
+  const node = `if [ -x "$basedir/node" ]; then
+  exec "$basedir/node"  "$basedir/${target}" "$@"
+else
+  exec node  "$basedir/${target}" "$@"
+fi
+`;
+  const native = `"$basedir/${target}"   "$@"
+exit $?
+`;
+  return script === header + env + node || script === header + env + native;
+}
+
+const manifest = z.object({ bin: z.union([z.string(), z.record(z.string(), z.string())]) });
+
+// pnpm 还会在工作区和包内生成启动器。校对实际相对入口及其所属包声明，不执行脚本或读链接目标。
+async function verifyLaunchers(proof: PackageFiles, launchers: string[], commands: Set<string>) {
+  for (const path of launchers) {
+    if (proof.hashes.has(path)) continue;
+    const file = join(proof.cwd, path);
+    const data = await contents(file);
+    const script = data?.toString();
+    const target = script?.match(/\n(?: {2}exec node {2})?"\$basedir\/([^"\n]+)" +"\$@"\n(?:fi|exit \$\?)\n$/u)?.[1];
+    if (data && target && script) {
+      const candidate = resolve(dirname(file), target);
+      const entry = candidate.startsWith(proof.cwd + sep) && physicalPath(candidate);
+      if (entry && commands.has(`${basename(path)}:${entry}`) && matchesLauncher(script, target, entry)) {
+        proof.hashes.set(path, digest(data));
+        proof.blocked.delete(path);
+        continue;
+      }
+    }
+    proof.blocked.set(path, path);
+  }
+}
+
+export async function pnpmPackages(proof: PackageFiles, prefix: string, files: string[], paths: ReadonlySet<string>) {
+  const commands = new Set<string>();
+  const store = `${prefix}node_modules/.pnpm/`;
+  const pinned = await indexes(proof.cwd, prefix);
+  const packages = new Map<string, string[]>();
+  for (const file of files) {
+    if (!file.startsWith(store)) continue;
+    const owner = /^[^/]+\/node_modules\/(?:@[^/]+\/)?[^@./][^/]*\//u.exec(file.slice(store.length))?.[0];
+    if (!owner) continue;
+    let installed = packages.get(owner);
+    if (!installed) {
+      installed = [];
+      packages.set(owner, installed);
+    }
+    installed.push(file);
+  }
+  for (const [owner, installed] of packages) {
+    // peer 组合只改变虚拟目录名，不改变锁定包和文件内容。
+    const virtual = owner.slice(0, owner.indexOf('/'));
+    const name = owner.slice(virtual.length + '/node_modules/'.length, -1);
+    const peers = virtual.indexOf('_', name.length + 1);
+    const pkg = pinned?.get(virtual) ?? (peers > 0 ? pinned?.get(virtual.slice(0, peers)) : undefined);
+    const source = pkg && pkg.name === name ? await jsonFile(pkg.path, index) : undefined;
+    const hashes =
+      source && source.name === pkg?.name && source.version === pkg.version
+        ? new Map(Object.entries(source.files).map(([path, meta]) => [path, meta.integrity]))
+        : undefined;
+    const dir = store + owner;
+    await verifyPackage(proof, dir, installed, hashes);
+    if (!pkg?.hasBin || !proof.hashes.has(`${dir}package.json`)) continue;
+    const bin = (await jsonFile(join(proof.cwd, dir, 'package.json'), manifest))?.bin;
+    if (!bin) continue;
+    for (const [key, target] of Object.entries(typeof bin === 'string' ? { [basename(name)]: bin } : bin)) {
+      const path = dir + target.replace(/^\.\//u, '');
+      if (proof.hashes.has(path)) commands.add(`${key}:${join(proof.cwd, path)}`);
+    }
+  }
+  const launchers = [...paths].filter(
+    (path) => path.startsWith(prefix) && /(?:^|\/)node_modules\/\.bin\/[^/]+$/u.test(path),
+  );
+  await verifyLaunchers(proof, launchers, commands);
+}
