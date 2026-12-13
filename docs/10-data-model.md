@@ -402,6 +402,7 @@ payload / response：
 | `tool_result` | `{ tool, callId, status: 'completed' \| 'error', output?, error? }` |
 | `file_edit` | `{ path, additions, deletions }`（预留，M2 未产生；编辑以 `tool_call` / `tool_result` 出现） |
 | `permission` | `{ permissionId, permission, patterns }` |
+| `permission_reply` | `{ permissionId, reply: PermissionDecision, automatic: boolean, command?, directory? }`（仅助手对话。按本对话内的 `permissionId` 匹配之前的申请。自动处理与用户答复分开标记。用户核对过的 Bash 命令与目录有据可查时一并保留） |
 | `system` | `{ event: TranscriptSystemEvent, detail? }`（尝试开始、已提醒、重试中、已提交、超时、已中止、运行时消失；文案在前端） |
 | `error` | `ErrorInfo`（`{ code, message, details? }`；尝试结束后的会话错误不记录，如提交后我们发出的中止） |
 | `confirmation` | `{ confirmationId }`（仅助手对话：一次等待用户确认的调用，卡片内容来自 `assistant_confirmations`） |
@@ -504,7 +505,7 @@ payload / response：
 
 索引：`(conversation_id)`。事件游标与 `assistant_outbox` 消息在同一事务提交，重复 SSE 不重复入队。启动时批量补扫最新真实状态；若停机间发生多个未消费状态，以当前状态为准，不把已经结束的失败重新呈现为当前失败。`review`、`failed`、`completed` 入队；其他状态只推进游标。已入队消息保留发生时间和事件编号，恢复只重投消息，不重新执行任务。删除任务会删除跟进记录；删除对话同时清理其跟进和 outbox。
 
-消息流：`<数据目录>/assistant/conversations/<id>.jsonl`，格式同 §3（多 `confirmation`、`attachment`、`entity_ref` 三种条目）；记录用户的消息、模型的正文与工具调用、权限请求、错误；后端代发的确认结果消息与每轮注入的 `system` 不记录（卡片显示结果）。
+消息流：`<数据目录>/assistant/conversations/<id>.jsonl`，格式同 §3，记录用户的消息、模型的正文与工具调用、权限申请及答复、错误。权限答复只供回看，不能据此恢复授权。已关闭的申请缺少答复时显示「历史结果未知」。后端代发的确认结果消息与每轮注入的 `system` 不记录（卡片显示结果）。
 
 ### assistant_turns
 

@@ -11,6 +11,7 @@ import {
   readonlyBashRules,
   ServerEventType,
   sendAssistantMessageOp,
+  TranscriptEntryKind,
 } from '@aw/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -56,7 +57,10 @@ it('原生自动完成其他权限后，助手同步清空卡片；重复事件�
     reply: 'always' as const,
   }));
   const reply = app.fake.replyPermission.bind(app.fake);
-  vi.spyOn(app.fake, 'replyPermission').mockImplementation(async (input) => {
+  vi.spyOn(app.fake, 'replyPermission').mockImplementationOnce(async (input) => {
+    await expect(
+      app.app.services.assistant.replyPermission(c.id, permission.permissionId, 'reject'),
+    ).rejects.toMatchObject({ code: ErrorCode.NotFound });
     app.fake.replay(replies);
     await reply(input);
   });
@@ -65,6 +69,13 @@ it('原生自动完成其他权限后，助手同步清空卡片；重复事件�
     busy: true,
   });
   app.fake.replay(replies);
+  const history = app.app.services.assistant.history(c.id);
+  expect(
+    history.entries.filter((entry) => entry.kind === TranscriptEntryKind.PermissionReply).map((entry) => entry.data),
+  ).toEqual([
+    { permissionId: 'auto-permission', reply: 'always', automatic: true },
+    { permissionId: permission.permissionId, reply: 'once', automatic: false },
+  ]);
   expect((await app.call(getConversationOp, { id: c.id })).body).toMatchObject({ pendingPermissions: [], busy: true });
 });
 

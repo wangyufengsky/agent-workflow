@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { entityRefSchema } from '../../enums/entity.ts';
+import { permissionDecisionSchema } from '../../enums/inbox.ts';
 import { TranscriptEntryKind, transcriptSystemEventSchema } from '../../enums/system.ts';
 import { attemptKindSchema, attemptStatusSchema } from '../../enums/task.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
@@ -87,6 +88,17 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
     ...entry,
     kind: z.literal(TranscriptEntryKind.Permission),
     data: z.object({ permissionId: z.string(), permission: z.string(), patterns: z.array(z.string()) }),
+  }),
+  z.object({
+    ...entry,
+    kind: z.literal(TranscriptEntryKind.PermissionReply),
+    data: z.object({
+      permissionId: z.string(),
+      reply: permissionDecisionSchema,
+      automatic: z.boolean(),
+      command: z.string().optional(),
+      directory: z.string().optional(),
+    }),
   }),
   z.object({
     ...entry,

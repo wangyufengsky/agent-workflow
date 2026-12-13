@@ -10,6 +10,7 @@ import {
   type OfficeLoss,
   type OfficeLossItem,
   OperationRisk,
+  PermissionDecision,
   type Platform,
 } from '@aw/shared';
 import { MOD_KEY, UI_PLATFORM } from '../app/platform.ts';
@@ -95,7 +96,6 @@ export const ASSISTANT_COPY = {
   permissionTitle: '助手请求权限',
   permissionAllowOnce: '允许一次',
   permissionConversation: '本对话内允许',
-  permissionAlways: '总是允许',
   permissionReject: '拒绝',
   home: {
     title: '零散的事，交给应用助手',
@@ -181,6 +181,13 @@ export const TOOL_COPY = {
 export const CONFIRMATION_COPY = {
   process: '查看执行过程',
   permissionRecord: '查看历史授权请求',
+  permissionUnknown: '历史结果未知',
+  permissionDecision: {
+    [PermissionDecision.Once]: '已允许本次操作',
+    [PermissionDecision.Always]: '已允许当前会话',
+    [PermissionDecision.Reject]: '已拒绝操作',
+  } satisfies Record<PermissionDecision, string>,
+  automaticDecision: (decision: string) => `自动处理（${decision}）`,
   cancelled: '已取消，本次操作没有执行。',
   retry: '请核对参数和权限后，重新告诉助手要做什么。',
   title: '需要你确认',
