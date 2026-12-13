@@ -100,11 +100,3 @@ export function effectiveGrants(db: DbExecutor, id: string): Map<string, string[
       );
   return owned;
 }
-export function externalToolRules(db: DbExecutor, id: string, role: DevelopmentRole) {
-  if (role !== DevelopmentRole.Build) return [];
-  return [...effectiveGrants(db, id)]
-    .filter(([name]) => isExternal(name))
-    .flatMap(([name, tools]) =>
-      tools.map((t) => ({ permission: workspaceToolName(name, t), pattern: '*', action: 'allow' as const })),
-    );
-}

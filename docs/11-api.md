@@ -890,7 +890,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色与当前结果 | 读 |
 | POST C/delegations | 保留管理操作，不向模型公开。requestId、目标、预期、所选资料与附件、角色、是否隔离和允许写入。201 返回委派 | 高风险 |
 | POST C/delegations/stop | 指定 delegationId 停止一项，省略则停止本组。204 | 写 |
-| GET C/workspace-tools | 所在目录、共享者、MCP 状态及授权、语言服务 | 读 |
+| GET C/workspace-tools | 所在目录、共享者、MCP 状态及授权、语言服务。服务的 allowed 是授权快照，blocked? 列出暂停的完整工具名 tool、关联服务 other 和原因 reason（conflict 重名或 list 无法核对清单） | 读 |
 | POST C/workspace-tools/mcp | name 与 connect、disconnect、reconnect、inspect、enable、disable 之一，成功返回更新后的列表。检查或启用时清单读取失败、完整工具名冲突返回 409 ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE，details 见 [08](08-enums-and-errors.md)，均保留原会话授权 | 高风险 |
 | POST C/workspace-tools/diagnostics | paths 为相对路径，逐文件返回服务、问题与从 1 开始的行列 | 读 |
 | POST /skills/generate | requestId、所选材料与补充要求，返回校验过的临时包 | 写 |

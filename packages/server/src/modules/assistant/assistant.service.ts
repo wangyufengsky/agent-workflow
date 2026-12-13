@@ -84,7 +84,7 @@ import {
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
-import { assertDelegationScope, externalToolRules, jobFor } from './assistant.collaboration-scope.ts';
+import { assertDelegationScope, jobFor } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, fitContinuation } from './assistant.continuation-budget.ts';
@@ -97,9 +97,11 @@ import { createConversationSearch } from './assistant.search.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
 import { createTerminals } from './assistant.terminals.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
+import type { createWorkspaceTools } from './assistant.workspace-tools.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
 import { readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
+  workspaceRules: ReturnType<typeof createWorkspaceTools>['rules'];
   locks: RepoLocks;
   permissionReviewer: PermissionReviewer;
   skills: SkillsService;
@@ -430,7 +432,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const agent = agentOf(c);
     const root = runDirectory(c.id);
     const permission = agent
-      ? [...developmentPermissionRules(agent.role), ...externalToolRules(db, c.id, agent.role)]
+      ? [...developmentPermissionRules(agent.role), ...(await deps.workspaceRules(root, c.id, agent.role))]
       : scopedRules(assistantPermissionRules());
     if (previousSessionId !== null && (agent !== undefined || !sessions.has(previousSessionId)))
       await opencode.setPermissions({

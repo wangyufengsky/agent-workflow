@@ -50,6 +50,7 @@ export const workspaceToolsSchema = z.object({
       enabled: z.boolean(),
       tools: workspaceToolNamesSchema.optional(),
       allowed: workspaceToolNamesSchema.optional(),
+      blocked: z.array(z.object({ tool: key, other: key, reason: z.enum(['conflict', 'list']) })).optional(),
     }),
   ),
   languages: z.array(

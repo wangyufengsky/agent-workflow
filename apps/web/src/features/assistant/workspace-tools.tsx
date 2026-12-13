@@ -228,6 +228,12 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
                 {server.enabled ? C.active : C.inaccessible}
               </span>
               {server.error && <span role="alert">{server.error}</span>}
+              {server.blocked?.map(({ tool, other, reason }) => (
+                <span role="alert" key={tool}>
+                  {C.pausedTool(tool)}{' '}
+                  {reason === 'conflict' ? C.conflict(server.name, other, tool) : other + ' · ' + C.listFailed}
+                </span>
+              ))}
               {failed && <ErrorState error={change.error} message={message} />}
               <div className={s.row}>
                 {action(connected ? 'disconnect' : 'connect')}

@@ -82,10 +82,14 @@ import { createWhisperService } from './assistant.whisper.ts';
 import { workbenchOperations } from './assistant.workbench.ts';
 import { registerTerminalRoutes, workbenchOperations as terminalOperations } from './assistant.workbench-operations.ts';
 import { workspaceActivityOperations } from './assistant.workspace-activity.ts';
+import { createWorkspaceTools } from './assistant.workspace-tools.ts';
 
 export type { AssistantService } from './assistant.service.ts';
 
-export type AssistantModuleDeps = Omit<AssistantServiceDeps, 'context' | 'memory' | 'cleanupDatabaseInvestigations'> & {
+export type AssistantModuleDeps = Omit<
+  AssistantServiceDeps,
+  'context' | 'memory' | 'workspaceRules' | 'cleanupDatabaseInvestigations'
+> & {
   /** Bearer token of `/mcp/assistant`, separate from the execution MCP's (D25). */
   token: string;
   prompts: Prompts;
@@ -120,7 +124,9 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const context = createContextRenderer(deps);
   const memory = createAssistantMemory(deps);
   const memoryOperations = assistantMemoryOperations(memory);
+  const workspaceTools = createWorkspaceTools(deps);
   const conversations = createAssistantService({
+    workspaceRules: workspaceTools.rules,
     ...deps,
     context,
     memory,
@@ -326,6 +332,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     registry,
     operations: [
       ...collaboration.operations,
+      ...workspaceTools.operations(conversations),
       ...sources.operations,
       ...workspaceActivityOperations(conversations),
       ...createTransferOperations(deps, conversations),

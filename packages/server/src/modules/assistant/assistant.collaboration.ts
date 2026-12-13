@@ -22,7 +22,6 @@ import { denied, jobFor } from './assistant.collaboration-scope.ts';
 import { visibleAssistantMessages } from './assistant.recovery-context.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { assistantConversationsTable as chats } from './assistant.table.ts';
-import { workspaceToolOperations } from './assistant.workspace-tools.ts';
 
 // 只有服务端工具上下文带原消息序号，REST 管理接口仍按原始契约解析。
 const delegated = {
@@ -32,7 +31,7 @@ const delegated = {
 type Delegation = DelegationInput & { sourceSeq?: number | undefined };
 type Job = typeof jobs.$inferSelect;
 export function createCollaboration(
-  deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'clock' | 'opencode' | 'skills' | 'settings' | 'events' | 'slots'>,
+  deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'clock' | 'events' | 'slots'>,
   assistant: AssistantService,
 ) {
   const { db, unit, clock, events } = deps;
@@ -249,7 +248,6 @@ export function createCollaboration(
       }),
       implement(delegateConversationOp, delegate),
       implement(stopDelegationOp, ({ id, delegationId }) => stop(id, delegationId)),
-      ...workspaceToolOperations(deps, assistant),
     ],
   };
 }

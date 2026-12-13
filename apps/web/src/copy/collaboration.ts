@@ -63,6 +63,7 @@ export const COLLABORATION_COPY = {
   inspect: '查看工具',
   recheck: '重新检查',
   listFailed: '工具列表读取失败。请检查服务配置和认证信息，再重新检查。',
+  pausedTool: (tool: string) => `已暂停「${tool}」。`,
   conflict: (name: string, other: string, tool: string) =>
     name === other
       ? `服务「${name}」的多个工具都映射为「${tool}」。请修改重名工具后重新检查。`
