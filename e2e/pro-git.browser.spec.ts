@@ -71,6 +71,8 @@ test('J24 Git 工作台：暂存 → AI 草拟并提交 → 新建分支再提�
   // In the smallest window the diff still gets the room to read code, beside the commit form.
   const initial = page.viewportSize() ?? MIN_WINDOW;
   await page.setViewportSize(MIN_WINDOW);
+  // 浏览器先改变视口，应用再把常驻侧栏切换为抽屉。
+  await expect(page.getByRole('button', { name: '打开侧栏', exact: true })).toBeVisible();
   expect((await box(page.getByTestId('diff-view'))).width).toBeGreaterThan(360);
   await page.setViewportSize(initial);
   await queueCodeReviewerTurn(request, project, [
@@ -83,6 +85,7 @@ test('J24 Git 工作台：暂存 → AI 草拟并提交 → 新建分支再提�
   expect(git(project.repoPath, 'log', '-1', '--format=%an|%s|%b')).toBe('Zhang Wei|feat: say hello|Friendlier.');
   // So do a commit's details beside the log.
   await page.setViewportSize(MIN_WINDOW);
+  await expect(page.getByRole('button', { name: '打开侧栏', exact: true })).toBeVisible();
   await workbench(page, project, `?view=commits&sha=${git(project.repoPath, 'rev-parse', 'HEAD')}`);
   expect((await box(page.getByTestId('git-commit'))).width).toBeGreaterThan(320);
   await page.setViewportSize(initial);
