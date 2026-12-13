@@ -419,25 +419,6 @@
   max-height: 60%;
   overflow-y: auto;
 }
-.welcome {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: var(--s-3);
-  padding-block: var(--s-4);
-}
-.welcome > svg {
-  width: var(--s-8);
-  height: var(--s-8);
-  color: var(--accent-ink);
-}
-.welcome h2 {
-  font-weight: 500;
-  font-size: var(--fs-2xl);
-}
-.choices,
 .actions {
   display: flex;
   align-items: center;
@@ -446,16 +427,6 @@
 }
 .actions:empty {
   display: none;
-}
-.choices {
-  justify-content: center;
-}
-.choices > button {
-  background: transparent;
-  border-radius: var(--r-md);
-}
-.choices > button:hover {
-  background: var(--fill-2);
 }
 .header {
   display: flex;

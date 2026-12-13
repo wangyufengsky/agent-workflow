@@ -16,6 +16,7 @@ import { transferTargetQuery } from './task-transfer.queries.ts';
 import { fileQuery, inWorkspace } from './workspace-state.ts';
 
 export type TransferDraft = {
+  draftKey?: string | undefined;
   conversation: AssistantConversationDTO | undefined;
   ensureConversation: (projectId: string) => Promise<AssistantConversationDTO>;
   started: (task: { id: string; title: string }) => void;

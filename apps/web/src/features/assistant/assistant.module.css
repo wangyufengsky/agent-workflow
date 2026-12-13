@@ -326,6 +326,39 @@
 }
 
 /* ---- welcome: an empty conversation ---- */
+.homeWelcome {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--s-3);
+  padding-block: var(--s-4);
+}
+.homeWelcome > svg {
+  width: var(--s-8);
+  height: var(--s-8);
+  color: var(--accent-ink);
+}
+.homeWelcome h2 {
+  font-weight: 500;
+  font-size: var(--fs-2xl);
+}
+.choices {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  justify-content: center;
+}
+.choices > button {
+  background: transparent;
+  border-radius: var(--r-md);
+}
+.choices > button:hover {
+  background: var(--fill-2);
+}
+
 .welcome {
   margin: auto 0;
   display: flex;
