@@ -11,6 +11,7 @@ import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { isDatabaseInvestigationTool } from '../databases/database-investigation-evidence.tsx';
 import { DatabaseInvestigationPayload } from '../databases/database-investigation-payload.tsx';
 import styles from './cards.module.css';
+import { FileLink } from './conversation-links.tsx';
 import { InputSummary } from './input-summary.tsx';
 import { describeTool } from './tool-label.ts';
 
@@ -68,6 +69,7 @@ export function ToolRow({
 }) {
   const { tool, input } = call.data;
   const info = describeTool(tool, input);
+  const path = input.filePath ?? input.path;
   const state: RowState =
     result === undefined ? (busy ? 'running' : 'stopped') : result.data.status === 'error' ? 'failed' : 'done';
   const investigates = isDatabaseInvestigationTool(tool);
@@ -82,7 +84,11 @@ export function ToolRow({
         {state === 'running' ? <span className={styles.actionPulse} /> : <Icon name={STATE_ICON[state]} size="sm" />}
       </span>
       <span className={state === 'running' ? `${styles.actionTitle} shimmer` : styles.actionTitle}>{info.title}</span>
-      {info.subject !== undefined && <span className={styles.actionSubject}>{info.subject}</span>}
+      {info.subject !== undefined && (
+        <span className={styles.actionSubject}>
+          {typeof path === 'string' ? <FileLink name={path}>{info.subject}</FileLink> : info.subject}
+        </span>
+      )}
       {state === 'failed' && <span className={styles.actionNote}>{C.toolFailed}</span>}
       {state === 'stopped' && <span className={styles.actionNote}>{C.toolStopped}</span>}
     </>

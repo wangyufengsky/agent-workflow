@@ -8,7 +8,10 @@ import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
 import { openBrowserUrl } from '../browser/browser.page.tsx';
 import styles from './assistant.module.css';
+import { FileLink, useMessageLinks } from './conversation-links.tsx';
 import { followAssistant } from './handoff.ts';
+import { isWebUrl, linkParts, messageLinks } from './message-links.ts';
+import { openPanel } from './workspace-state.ts';
 
 /** A knowledge answer cites as `[[n]](link)` (18 §4a): the mark reads as a small numbered chip. */
 const CITATION = /^\[(\d+)\]$/;
@@ -35,31 +38,31 @@ function InAppLink({ href, children }: { href: string; children: ReactNode }) {
 function BrowserLink({ href, children }: { href: string; children: ReactNode }) {
   const navigate = useNavigate();
   const menu = useId();
-  if (!/^https?:\/\//i.test(href) || window.location.pathname === '/companion')
+  const { id } = useMessageLinks();
+  if (!isWebUrl(href))
+    return href.startsWith('mailto:') ? <ExternalLink href={href}>{children}</ExternalLink> : children;
+  if (!window.aw?.browser || window.location.pathname === '/companion')
     return <ExternalLink href={href}>{children}</ExternalLink>;
   return (
     <>
-      <button
-        type="button"
+      <a
         className={styles.browserLink}
-        popoverTarget={menu}
         title={href}
-        aria-description={C.browserMenu}
+        aria-description={C.openBrowser}
+        href={href}
+        onClick={(e) => {
+          e.preventDefault();
+          openBrowserUrl(href);
+          if (id && window.location.pathname === ROUTES.home) openPanel(id, 'browser');
+          else followAssistant(() => navigate({ to: ROUTES.browser }));
+        }}
       >
         {children}
+      </a>
+      <button type="button" className={styles.browserOptions} aria-label={C.browserMenu} popoverTarget={menu}>
+        ▾
       </button>
       <span id={menu} popover="auto" className={styles.linkMenu}>
-        <button
-          type="button"
-          className={styles.menuItem}
-          onClick={() => {
-            document.getElementById(menu)?.hidePopover();
-            openBrowserUrl(href);
-            followAssistant(() => navigate({ to: ROUTES.browser }));
-          }}
-        >
-          {C.openBrowser}
-        </button>
         <ExternalLink href={href}>{C.systemBrowser}</ExternalLink>
       </span>
     </>
@@ -67,9 +70,11 @@ function BrowserLink({ href, children }: { href: string; children: ReactNode }) 
 }
 
 const components: Components = {
-  a: ({ href, children }) => {
-    if (href === undefined) return children;
-    return href.startsWith('/') ? (
+  a: ({ node, href, children }) => {
+    const file = node?.properties.dataFile;
+    if (typeof file === 'string') return <FileLink name={file}>{children}</FileLink>;
+    if (!href) return children;
+    return href.startsWith('/') && !href.startsWith('//') ? (
       <InAppLink href={href}>{children}</InAppLink>
     ) : (
       <BrowserLink href={href}>{children}</BrowserLink>
@@ -77,7 +82,28 @@ const components: Components = {
   },
 };
 
-/** The assistant's Markdown: app paths navigate in the app (the panel stays open), other links open the browser. */
+export function MessageText({ text }: { text: string }) {
+  const { index } = useMessageLinks();
+  let offset = 0;
+  return linkParts(text, index).map(({ kind, value }) => {
+    offset += value.length;
+    if (kind === 'web')
+      return (
+        <BrowserLink key={offset} href={value}>
+          {value}
+        </BrowserLink>
+      );
+    if (kind === 'file')
+      return (
+        <FileLink key={offset} name={value}>
+          {value}
+        </FileLink>
+      );
+    return value;
+  });
+}
+
 export function ReplyMarkdown({ source }: { source: string }) {
-  return <Markdown source={source} components={components} />;
+  const { index } = useMessageLinks();
+  return <Markdown source={source} components={components} rehypePlugins={[messageLinks(index)]} />;
 }

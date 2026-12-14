@@ -112,6 +112,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       return refreshInsights(qc);
     case ServerEventType.AssistantUpdated:
       void refreshCollaborations(qc, 'conversation', event.data.id);
+      if (!event.data.busy) void qc.invalidateQueries({ queryKey: ['file-index', event.data.id] });
       await Promise.all([
         updateConversation(qc, event.data),
         qc.invalidateQueries({ queryKey: ['assistant-edits', event.data.id] }),

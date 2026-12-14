@@ -856,7 +856,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET D/workspaces、GET D/agents | 按项目查看工作目录、改动、占用、信任及可用角色。独立目录的 terminalOwners 按运行中的终端列出所属会话，changes 是未提交或未跟踪路径，ignored 是需保留的本地路径，outputs 是可随目录移除的依赖与构建产物目录。存在产物时附 outputsRevision。读 |
 | POST D/conversations、POST D/agents | 创建开发对话或调整尚未发送的工作区，保存个人或项目角色。写 |
 | DELETE D/workspaces/:id、DELETE D/agents/:id、PUT D/trust | 释放应用创建的目录、删除自定义角色、改变项目配置授权。释放有产物的目录时将预览的 outputsRevision 作为查询参数带回，仍有占用、改动、未知文件或产物路径变化时返回 409 ASSISTANT_WORKSPACE_BUSY。保留分支、提交和对话。高风险 |
-| GET C/workspace/files、file、changes、diff | 在指定 workspaceId 下检索、预览、分层查看 Git 状态与差异。读 |
+| GET C/workspace/files | 读目录或按 q 搜索。传 workspaceId 限定开发工作区，或传 projectId 限定普通对话当前所选项目。可传 path 逐层列目录，mode=paths 仅列可检索的相对文件路径 |
+| GET C/workspace/file | 只读预览 path。workspaceId、projectId、source=conversation 三者选一。前两者与目录接口范围一致，最后一种只读当前对话文件目录。文本返回内容与版本，二进制或超限返回对应类型 |
+| GET C/workspace/changes、diff | 在指定 workspaceId 下分层查看 Git 状态与差异。读 |
 | GET C/todos、POST C/compact | 读取会话待办，发起手动压缩。分别为读与写 |
 | GET /assistant/commands | 按来源列出可用命令、参数和模板。读 |
 | GET、POST C/terminals | 列出当前对话终端或新建一个。后端与 OpenCode 连接失败时等对应 PTY 清理后报告错误，运行中失联也会释放。分别为读与写 |

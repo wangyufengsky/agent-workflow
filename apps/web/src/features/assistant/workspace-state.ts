@@ -11,6 +11,8 @@ import { useCallback } from 'react';
 import { create } from 'zustand';
 import { callOperation } from '../../api/client.ts';
 
+import { type FileRoot, parents, type RepositoryRoot, rootKey, treeKey } from './file-scope.ts';
+
 type Panel = 'context' | 'files' | 'changes' | 'browser' | 'tools' | 'terminal' | 'tasks' | 'inbox' | 'collaboration';
 type Position = { line: number; column: number };
 type Location = { left: number; top: number; selection?: [number, number] };
@@ -31,7 +33,7 @@ export type WorkspaceTab = (
     }
   | { kind: 'replay'; taskId: string; id: string; frame?: number | null }
   | { kind: 'test'; taskId: string; id: string }
-  | { kind: 'file'; path: string; workspaceId: string; position?: Position | undefined }
+  | ({ kind: 'file'; path: string; position?: Position | undefined } & FileRoot)
   | { kind: 'diff'; path: string; workspaceId: string; side: WorkspaceDiffSide; turn?: boolean }
 ) & { scroll?: Location; recent?: number };
 
@@ -62,7 +64,7 @@ export function updateWorkbench(id: string, patch: Partial<View>) {
 }
 export function tabKey(tab: WorkspaceTab): string {
   if ('taskId' in tab) return [tab.kind, tab.taskId, tab.id].join(':');
-  if ('path' in tab) return [tab.kind, tab.workspaceId, tab.path].join(':');
+  if ('path' in tab) return [tab.kind, rootKey(tab), tab.path].join(':');
   return 'id' in tab && tab.id ? tab.kind + ':' + tab.id : tab.kind;
 }
 export function currentTab(view: View) {
@@ -193,11 +195,10 @@ export function addReference(id: string, ref: WorkspaceReference) {
 export function openFile(id: string, path: string, position: Position | undefined, workspaceId: string) {
   openWorkspaceTab(id, { kind: 'file', path, workspaceId, position });
 }
-export function locateFile(id: string, path: string) {
-  const parts = path.split('/');
+export function locateFile(id: string, root: FileRoot, path: string) {
   const tree = new Set(viewOf(id).tree);
-  for (let i = 1; i < parts.length; i++) tree.add(parts.slice(0, i).join('/'));
-  updateWorkbench(id, { tree: [...tree], query: '', locate: path });
+  for (const parent of parents(path)) tree.add(treeKey(root, parent));
+  updateWorkbench(id, { tree: [...tree], query: '', locate: treeKey(root, path) });
   openPanel(id, 'files');
 }
 export type DevelopmentConversation = AssistantConversationDTO & {
@@ -208,16 +209,20 @@ export function inWorkspace(c: AssistantConversationDTO | undefined): c is Devel
 }
 export const workspaceKey = (c: DevelopmentConversation) => ['workspace', c.id, c.workspace.id] as const;
 export const scope = (c: DevelopmentConversation) => ({ id: c.id, workspaceId: c.workspace.id });
-export const filesQuery = (c: DevelopmentConversation, path: string, q = '') =>
+export const directoryQuery = (id: string, root: RepositoryRoot, path: string, q = '') =>
   queryOptions({
-    queryKey: [...workspaceKey(c), 'files', path, q],
-    queryFn: () => callOperation(listWorkspaceFilesOp, { ...scope(c), path, q }),
+    queryKey: ['workspace', id, rootKey(root), 'files', path, q],
+    queryFn: () => callOperation(listWorkspaceFilesOp, { id, ...root, path, q }),
+  });
+export const filesQuery = (c: DevelopmentConversation, path: string, q = '') =>
+  directoryQuery(c.id, { workspaceId: c.workspace.id }, path, q);
+export const previewQuery = (id: string, root: FileRoot, path: string) =>
+  queryOptions({
+    queryKey: ['workspace', id, rootKey(root), 'file', path],
+    queryFn: () => callOperation(readWorkspaceFileOp, { id, ...root, path }),
   });
 export const fileQuery = (c: DevelopmentConversation, path: string) =>
-  queryOptions({
-    queryKey: [...workspaceKey(c), 'file', path],
-    queryFn: () => callOperation(readWorkspaceFileOp, { ...scope(c), path }),
-  });
+  previewQuery(c.id, { workspaceId: c.workspace.id }, path);
 export const changesQuery = (c: DevelopmentConversation) =>
   queryOptions({
     queryKey: [...workspaceKey(c), 'changes'],

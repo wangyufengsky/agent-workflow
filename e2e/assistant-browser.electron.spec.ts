@@ -203,3 +203,50 @@ test('两个任务同时检查同一网址，切换工作台标签只展示所�
     site.close();
   }
 });
+
+test('点击行内网址直接在对话右侧打开个人浏览器，保留查询参数且不授权助手', async ({ request }) => {
+  const site = createServer((_, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<title>示例站点</title>');
+  });
+  await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+  const app = await electron.launch({ args: ['e2e/fixtures/user-preview/main.cjs'] });
+  try {
+    const address = site.address();
+    if (!address || typeof address === 'string') throw new Error('Missing site');
+    const url = `http://127.0.0.1:${address.port}/help?a=1&b=2#start`;
+    const base = await app.evaluate(async () => globalThis.previewHarness.ready);
+    const token = await app.evaluate(() => globalThis.previewHarness.token);
+    const headers = { Authorization: `Bearer ${token}` };
+    const created = await request.post(`${base}/api/v1/assistant/conversations`, {
+      headers,
+      data: { projectId: null },
+    });
+    await expect(created).toBeOK();
+    const { id } = await created.json();
+    await expect(
+      await request.post(`${base}/api/v1/dev/fake-opencode/scripts`, {
+        headers,
+        data: {
+          match: { agent: 'aw-assistant' },
+          steps: [{ type: 'text', text: `请查看 \`${url}\`。` }],
+        },
+      }),
+    ).toBeOK();
+    const page = await app.firstWindow();
+    await page.goto(`${base}/?conversation=${id}`);
+    const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+    await input.fill('查阅帮助');
+    await input.press('ControlOrMeta+Enter');
+    const messages = page.getByTestId('home-messages');
+    await messages.getByRole('link', { name: url }).click();
+    await expect(page.getByRole('tab', { name: '示例站点' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: '地址栏' })).toHaveValue(url);
+    await expect(page.getByRole('button', { name: '允许操作', exact: true })).toBeVisible();
+    await expect(messages).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(id));
+  } finally {
+    await app.close();
+    site.close();
+  }
+});

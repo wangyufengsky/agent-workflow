@@ -1,6 +1,14 @@
 export const DEV_COPY = {
   context: '上下文',
   files: '文件',
+  browse: '浏览文件',
+  generated: '对话文件',
+  projectFiles: '项目文件 · 只读',
+  workspaceFiles: '工作区文件',
+  searchFiles: '搜索文件',
+  choosePath: '存在同名文件，请选择路径',
+  previewFile: '在文件侧栏中预览',
+
   changes: '变更',
   browser: '浏览器',
   terminal: '终端',

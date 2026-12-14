@@ -51,11 +51,13 @@ async function locate(cwd: string, path: string, kind: 'directory' | 'file') {
   return entry;
 }
 
-async function listFiles(cwd: string, path = '', q?: string) {
-  if (q?.trim()) {
+async function listFiles(cwd: string, path = '', q = '', mode?: 'paths') {
+  if (mode === 'paths' || q.trim()) {
     const query = q.trim().toLowerCase();
     const { stdout } = await runGit(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd });
-    const results = [...new Set(stdout.split('\0').filter((name) => name.toLowerCase().includes(query)))];
+    const results = [
+      ...new Set(stdout.split('\0').filter((name) => name && (!query || name.toLowerCase().includes(query)))),
+    ];
     return { items: results.map((path) => ({ path, directory: false })) };
   }
   const dir = await locate(cwd, path, 'directory');
@@ -75,6 +77,10 @@ async function listFiles(cwd: string, path = '', q?: string) {
 
 export async function read(cwd: string, path: string): Promise<WorkspaceFile> {
   const { real } = await locate(cwd, path, 'file');
+  return readContent(real, path);
+}
+
+async function readContent(real: string, path: string): Promise<WorkspaceFile> {
   const { size } = await stat(real);
   if (size > ATTACHMENT_BYTES_MAX) return { kind: 'large', size };
   const bytes = await readFile(real);
@@ -176,13 +182,33 @@ export function workbenchOperations(
   deps: Dependencies & Pick<AssistantServiceDeps, 'opencode'>,
 ) {
   const scoped = <T>(input: Scope, run: (cwd: string) => Promise<T>) => underLock(conversations, deps, input, run);
+  function browse<T>(
+    { id, workspaceId, projectId }: { id: string; workspaceId?: string | undefined; projectId?: string | undefined },
+    run: (cwd: string) => Promise<T>,
+  ) {
+    if (workspaceId) return scoped({ id, workspaceId }, run);
+    // 锁内再次核对会话，避免排队时改绑项目后仍读到原目录。
+    function selectedProject() {
+      const c = conversations.get(id);
+      if (!projectId || c.workspace || c.projectId !== projectId)
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Project is not selected in this conversation', {
+          id,
+        });
+      return deps.projects.getRecord(projectId).repoPath;
+    }
+    return deps.locks.run(selectedProject(), () => run(selectedProject()));
+  }
   async function todos(id: string) {
     const { directory, sessionId } = conversations.contextSource(id);
     return { items: sessionId === null ? [] : await deps.opencode.sessionTodos({ directory, sessionId }) };
   }
   return [
-    implement(listWorkspaceFilesOp, (input) => scoped(input, (cwd) => listFiles(cwd, input.path, input.q))),
-    implement(readWorkspaceFileOp, (input) => scoped(input, (cwd) => read(cwd, input.path))),
+    implement(listWorkspaceFilesOp, (input) => browse(input, (cwd) => listFiles(cwd, input.path, input.q, input.mode))),
+    implement(readWorkspaceFileOp, (input) =>
+      input.source === 'conversation'
+        ? readContent(conversations.fileOf(input.id, input.path), input.path)
+        : browse(input, (cwd) => read(cwd, input.path)),
+    ),
     implement(getWorkspaceChangesOp, (input) =>
       scoped(input, (cwd) => changes(cwd, conversations.workspaceOf(input.id, input.workspaceId).originalPaths)),
     ),

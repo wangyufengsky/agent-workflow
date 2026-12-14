@@ -14,12 +14,27 @@ const conversation = z.object({ id: z.string() });
 const scope = conversation.extend({ workspaceId: z.string() });
 const file = scope.extend({ path: z.string().min(1) });
 
+// 文件浏览允许普通对话读项目；差异、引用仍要求真实开发工作区。
+const repository = conversation.extend({
+  workspaceId: z.string().min(1).optional(),
+  projectId: z.string().min(1).optional(),
+});
+function oneRoot(input: z.infer<typeof repository> & { source?: string | undefined }) {
+  return [input.workspaceId, input.projectId, input.source].filter(Boolean).length === 1;
+}
+
 export const listWorkspaceFilesOp = defineOperationContract({
   ...common,
   id: 'assistant.workspaceFiles',
   title: 'op.assistant.workspaceFiles',
   description: 'List a workspace directory or search a workspace by path',
-  input: scope.extend({ path: z.string().optional(), q: z.string().optional() }),
+  input: repository
+    .extend({
+      path: z.string().optional(),
+      q: z.string().optional(),
+      mode: z.literal('paths').optional(),
+    })
+    .refine(oneRoot),
   output: z.object({ items: z.array(z.object({ path: z.string(), directory: z.boolean() })) }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/conversations/:id/workspace/files' },
@@ -30,7 +45,7 @@ export const readWorkspaceFileOp = defineOperationContract({
   id: 'assistant.workspaceFile',
   title: 'op.assistant.workspaceFile',
   description: 'Preview a workspace file and get its content version',
-  input: file,
+  input: repository.extend({ path: file.shape.path, source: z.literal('conversation').optional() }).refine(oneRoot),
   output: workspaceFileSchema,
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/conversations/:id/workspace/file' },
