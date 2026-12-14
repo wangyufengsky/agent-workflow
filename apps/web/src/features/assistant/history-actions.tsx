@@ -18,6 +18,7 @@ import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { DiffView } from '../../components/diff/diff-view.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { Icon, type IconName } from '../../components/icon.tsx';
 import { toast } from '../../components/toast.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { HISTORY_COPY as C } from '../../copy/history-actions.ts';
@@ -213,6 +214,25 @@ export function UndoneMessage({ conversation: c, seq, children }: MessageProps &
   );
 }
 
+function MessageAction({
+  icon,
+  label,
+  disabled,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  disabled?: boolean;
+  onClick(): void;
+}) {
+  return (
+    <button type="button" className={styles.action} aria-label={label} disabled={disabled} onClick={onClick}>
+      <Icon name={icon} />
+      <span role="tooltip">{label}</span>
+    </button>
+  );
+}
+
 export function MessageActions({
   conversation: c,
   seq,
@@ -227,26 +247,16 @@ export function MessageActions({
   const close = () => setAction(null);
   if (undone(data, seq)) return null;
   return (
-    <div className={styles.row} data-source-seq={seq} tabIndex={-1}>
-      <button type="button" className={styles.action} onClick={() => copy.mutate()}>
-        {S.copy}
-      </button>
+    <div className={styles.actions} data-source-seq={seq} tabIndex={-1}>
+      <MessageAction icon="copy" label={S.copy} onClick={() => copy.mutate()} />
       {copy.isError && <ErrorState error={copy.error} />}
-      {reply && (
-        <button type="button" className={styles.action} onClick={() => show(true)}>
-          {S.collaborate}
-        </button>
-      )}
+      {reply && <MessageAction icon="users" label={S.collaborate} onClick={() => show(true)} />}
       {start && (
         <StartCollaboration seq={seq} text={text} conversation={c} projectId={c.projectId} close={() => show(false)} />
       )}
-      <button type="button" className={styles.action} disabled={c.busy} onClick={() => setAction('fork')}>
-        {C.fork}
-      </button>
+      <MessageAction icon="branch" label={C.fork} disabled={c.busy} onClick={() => setAction('fork')} />
       {turn && data?.turns.some((t) => t.turnId >= turn.turnId && t.changed) && (
-        <button type="button" className={styles.action} disabled={c.busy} onClick={() => setAction('undo')}>
-          {C.fromHere}
-        </button>
+        <MessageAction icon="undo" label={C.fromHere} disabled={c.busy} onClick={() => setAction('undo')} />
       )}
       {action === 'fork' && <Fork conversation={c} seq={seq} close={close} />}
       {turn && action === 'undo' && <Preview conversation={c} turnId={turn.turnId} redo={false} close={close} />}

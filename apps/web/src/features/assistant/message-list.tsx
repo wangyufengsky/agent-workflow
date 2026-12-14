@@ -393,7 +393,8 @@ const Message = memo(function Message({
       {entry.kind !== TranscriptEntryKind.EntityRef &&
         work.map(
           (item) =>
-            item.kind !== 'delegation' && <EntityCard key={item.kind + ':' + item.id} entity={item} work={item} />,
+            item.kind !== 'delegation' &&
+            item.kind !== 'specialist' && <EntityCard key={item.kind + ':' + item.id} entity={item} work={item} />,
         )}
       {jobs.length > 0 && <DelegatedTurn id={ctx.conversation.id} jobs={jobs} />}
     </div>

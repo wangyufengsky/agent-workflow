@@ -94,7 +94,7 @@ export function ToolRow({
     </>
   );
   return (
-    <details className={styles.action} data-state={state} data-testid="assistant-action">
+    <details className={styles.action} data-state={state} data-tool data-testid="assistant-action">
       <summary className={styles.actionHead}>
         {head}
         <span className={styles.actionChevron} aria-hidden="true">

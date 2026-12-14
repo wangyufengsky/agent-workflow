@@ -13,6 +13,7 @@ import { ERROR_COPY } from '../../copy/errors.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
 import { TASK_COPY, TASK_DISPLAY_LABEL } from '../../copy/tasks.ts';
+import { locateMessage } from './reading-position.ts';
 import { openWorkspaceTab } from './workspace-state.ts';
 
 export const groups = ['waiting', 'active', 'ended'] as const;
@@ -81,6 +82,7 @@ export function delegationProblem(status: AssistantTurnStatus | null) {
 }
 
 export function problemOf(item: CollaborationDTO) {
+  if (item.kind === 'specialist') return null;
   if (item.kind === 'delegation') return delegationProblem(item.status);
   if (item.problem === ErrorCode.KnowledgeNotStarted || item.problem === ErrorCode.DeckNotStarted)
     return ERROR_COPY[item.problem];
@@ -101,14 +103,18 @@ export function progressOf(item: CollaborationDTO) {
       return KNOWLEDGE_COPY.status[item.status];
     case 'deck':
       return [PPT_COPY.status[item.status], item.slides > 0 && PPT_COPY.pages(item.slides)].filter(Boolean).join(' · ');
+    case 'specialist':
+      return C.state[item.status];
     case 'delegation':
       return item.queuePosition ? C.queued(item.queuePosition) : C.state[item.status];
   }
 }
 export function kindOf(item: CollaborationDTO) {
+  if (item.kind === 'specialist') return 'delegation';
   return item.kind === 'knowledge_conversation' ? 'knowledge' : item.kind;
 }
 export function openCollaboration(item: CollaborationDTO, inboxId?: string) {
+  if (item.kind === 'specialist') return locateMessage(item.conversationId, String(item.seq), true);
   if (item.kind === 'task')
     return openWorkspaceTab(item.conversationId, { kind: 'task', id: item.id, title: item.title, inboxId });
   openWorkspaceTab(item.conversationId, { kind: kindOf(item), id: item.id, title: item.title });

@@ -28,6 +28,7 @@ import { titleOf } from './conversation-menu.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import { StartCollaboration, WorkChoices } from './session-start.tsx';
 import { startTransfer } from './transfer-request.ts';
+import { revealConversation } from './workspace-state.ts';
 import { tabIcon, tabLabels } from './workspace-tabs.tsx';
 
 const marks = { waiting: 'alert', active: 'clock', completed: 'check', stopped: 'stop', failed: 'alert' } as const;
@@ -46,7 +47,10 @@ function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConv
       type="button"
       className={s.work}
       data-state={state}
-      onClick={() => openCollaboration(item, question?.id ?? item.inboxIds[0])}
+      onClick={(event) => {
+        if (item.kind === 'specialist') revealConversation(item.conversationId, event.currentTarget);
+        openCollaboration(item, question?.id ?? item.inboxIds[0]);
+      }}
     >
       <span className={s.symbol} data-kind={kind}>
         <Icon name={tabIcon[kind]} size="lg" />

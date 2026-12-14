@@ -70,7 +70,7 @@ it('首次在会话点创建，使用真实实体记录定位，归属跨页恢�
   expect((await t.call(listCollaborationsOp, { query: '协作' })).body.items).toHaveLength(2);
   expect((await t.call(deleteConversationOp, { id })).status).toBe(204);
   for (const { kind, id: entityId, seq } of items) {
-    if (kind === 'delegation') throw new Error('No delegation expected');
+    if (kind === 'delegation' || kind === 'specialist') throw new Error('Expected an entity');
     expect((await t.call(collaborationSourceOp, { kind, id: entityId })).body.source).toEqual({
       conversationId: id,
       seq,
@@ -264,4 +264,45 @@ it('主助手同一轮发起问答、PPT 和任务，另发消息再确认仍定
   const items = await list();
   expect(items.map((i) => i.kind).sort()).toEqual([EntityKind.Deck, EntityKind.KnowledgeConversation, EntityKind.Task]);
   expect(items.map((i) => i.seq)).toEqual([original?.seq, original?.seq, original?.seq]);
+});
+
+it('历史专员调用跨页与重启仍按每次调用显示，排除普通工具和其他会话，不返回参数或原文', async () => {
+  const { dataDir } = t;
+  const other = (await t.call(createConversationOp, {})).body.id;
+  const dir = join(dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR);
+  await t.close();
+  const call = (tool: string, callId: string) => ({
+    kind: TranscriptEntryKind.ToolCall,
+    data: { tool: MCP_ASSISTANT_TOOL_PREFIX + tool, callId, input: { question: 'private-question' } },
+  });
+  const result = (tool: string, callId: string, status: string) => ({
+    kind: TranscriptEntryKind.ToolResult,
+    data: { tool: MCP_ASSISTANT_TOOL_PREFIX + tool, callId, status, output: 'private-result' },
+  });
+  const entries = [
+    call('analyze_image', 'photo'),
+    call('process_document', 'report'),
+    result('process_document', 'report', 'error'),
+    result('analyze_image', 'photo', 'completed'),
+    call('investigate_database', 'query'),
+    call('read_attachment', 'read'),
+    ...Array.from({ length: 12 }, () => ({ kind: TranscriptEntryKind.UserMessage, data: { text: '下一轮' } })),
+  ];
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, id + '.jsonl'),
+    entries.map((e, i) => JSON.stringify({ ...e, seq: i + 1, ts: i }) + '\n').join(''),
+  );
+  for (let i = 0; i < 2; i++) {
+    t = await createTestApp({ dataDir });
+    const work = await list();
+    expect(work).toMatchObject([
+      { kind: 'specialist', title: '数据库分析员', status: 'aborted', seq: 5 },
+      { kind: 'specialist', title: '图像处理员', status: 'completed', seq: 1 },
+      { kind: 'specialist', title: '文档处理员', status: 'failed', seq: 2 },
+    ]);
+    expect(JSON.stringify(work)).not.toContain('private-');
+    expect((await t.call(listCollaborationsOp, { id: other })).body.items).toEqual([]);
+    if (i === 0) await t.close();
+  }
 });

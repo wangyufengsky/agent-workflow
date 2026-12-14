@@ -97,6 +97,7 @@ import { recoveryContext } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { createConversationSearch } from './assistant.search.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
+import { specialistHistory } from './assistant.specialists.ts';
 import { createTerminals } from './assistant.terminals.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
@@ -128,6 +129,7 @@ export type AssistantServiceDeps = {
 type TurnOutcome = { error: OpencodeError | undefined } | { requestError: unknown };
 type TurnSelection = { model: string | null; efforts: ModelEffort[] };
 type Turn = {
+  firstSeq: number;
   agent?: DevelopmentAgentDTO | undefined;
   directory: string;
   command?: string | undefined;
@@ -152,6 +154,7 @@ type Turn = {
 
 /** What we keep about a conversation while the app runs; lost on restart like the session's turn (D46). */
 type Live = {
+  specialists?: ReturnType<typeof specialistHistory>;
   summaryLifetime: AbortController;
   busy: boolean;
   /** 外部请求尚未返回时，空闲事件也不能放行下一次发送。 */
@@ -215,8 +218,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   const index = createConversationSearch(db, transcriptFile);
   const transcripts = createTranscriptStore<{ id: string }>({
     fileOf: transcriptFile,
-    onAppend: (c, entries) =>
-      unit.publish({ type: ServerEventType.AssistantTranscript, data: { conversationId: c.id, entries } }),
+    onAppend: (c, entries) => {
+      live.get(c.id)?.specialists?.append(entries);
+      unit.publish({ type: ServerEventType.AssistantTranscript, data: { conversationId: c.id, entries } });
+    },
     clock,
   });
 
@@ -542,6 +547,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       agent ? c.permissionMode : undefined,
     );
     const turn: Turn = {
+      firstSeq: transcripts.nextSeq(c),
       agent,
       directory: filesDir(c.id),
       efforts: selection.efforts,
@@ -1333,6 +1339,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
     search: index.search,
     refreshSources: index.refresh,
+    specialistWork(id: string) {
+      const c = repo.findConversation(id);
+      if (!c) return [];
+      const state = liveOf(id);
+      state.specialists ??= specialistHistory(transcriptFile(c), id);
+      return state.specialists.list(state.turn?.firstSeq);
+    },
     nextTranscriptSeq: (id: string) => transcripts.nextSeq(get(id)),
     update({ id, title, pinned, archived, modelPreference, agentId }: UpdateConversationRequest) {
       const c = get(id);

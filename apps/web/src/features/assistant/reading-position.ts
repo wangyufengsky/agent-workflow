@@ -4,12 +4,12 @@ import { create } from 'zustand';
 import type { useStickToBottom } from '../stream/use-stick-to-bottom.ts';
 import type { useAssistantHistory } from './assistant.queries.ts';
 
-type Position = { key: string; offset?: number };
+type Position = { key: string; offset?: number; expandTool?: boolean };
 const saved = new Map<string, Position>();
 const useTarget = create<{ target: { id: string; position: Position } | null }>(() => ({ target: null }));
 
-export function locateMessage(id: string, key: string) {
-  useTarget.setState({ target: { id, position: { key } } });
+export function locateMessage(id: string, key: string, expandTool = false) {
+  useTarget.setState({ target: { id, position: { key, expandTool } } });
 }
 
 // 处理请求、查看工具或返回来源时直接打开原会话，普通会话保留原链接。
@@ -58,6 +58,14 @@ export function useReadingPosition(
       // 仅显式定位打开历史。切换会话后恢复阅读位置时，停在折叠摘要。
       if (position.offset === undefined) {
         if (history) history.open = true;
+        if (position.expandTool) {
+          const tool = item.querySelector<HTMLDetailsElement>('details[data-tool]');
+          if (tool) {
+            const folded = tool.parentElement?.closest('details');
+            if (folded) folded.open = true;
+            tool.open = true;
+          }
+        }
         item.scrollIntoView({ block: 'center' });
         // 待处理与窄屏会话栏在抽屉中打开，退场时焦点仍由抽屉管理。
         if (!item.closest('[aria-hidden="true"]')) item.focus({ preventScroll: true });

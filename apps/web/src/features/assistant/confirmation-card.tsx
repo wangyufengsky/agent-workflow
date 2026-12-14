@@ -51,7 +51,7 @@ function MissingReceipt({ confirmation }: { confirmation: AssistantConfirmationD
     if (work.isError) return <ErrorState error={work.error} onRetry={() => void work.refetch()} />;
     if (work.isPending) return <span className="hint">{COMMON_COPY.loading}</span>;
     const item = work.data.items.find((entry) => entry.kind === kind && entry.id === id);
-    if (item)
+    if (item && item.kind !== 'specialist')
       return (
         <div className="row wrap">
           <span>{C.created}</span>

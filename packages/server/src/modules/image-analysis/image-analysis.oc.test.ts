@@ -7,6 +7,7 @@ import {
   capturePersonalEvidenceOp,
   createConversationOp,
   IMAGE_PROCESSOR_ROLE_KEY,
+  listCollaborationsOp,
   listPersonalEvidenceOp,
   navigatePersonalTabOp,
   openPersonalTabOp,
@@ -222,6 +223,9 @@ it.each(['png', 'jpeg'])(
       expect(parent.some((raw) => raw.includes(OBSERVATION) && raw.includes(TOOL))).toBe(true);
       expect(parent.every((raw) => !raw.includes(pixels))).toBe(true);
       expect(JSON.stringify(transcript.entries)).toContain(OBSERVATION);
+      const work = (await t.call(listCollaborationsOp, { id: conversation.id })).body.items;
+      expect(work).toMatchObject([{ kind: 'specialist', title: '图像处理员', status: 'completed' }]);
+      expect(JSON.stringify(work)).not.toContain(OBSERVATION);
     } finally {
       await t?.close();
       await host?.close();
