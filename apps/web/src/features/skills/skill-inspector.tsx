@@ -69,19 +69,23 @@ function SkillUsage({ entry, options, onEdit }: { entry: CatalogEntry; options: 
           {C.projectBinding}
         </h4>
         {entry.scope.bindings.length === 0 && <p className="hint">{C.unbound}</p>}
-        {entry.scope.bindings.map(({ projectId, workflowKey, roleIds }) => {
+        {entry.scope.bindings.map((binding) => {
+          const { projectId, roleIds } = binding;
+          const workflowKey = 'workflowKey' in binding ? binding.workflowKey : undefined;
           const project = options.projects.find(({ id }) => id === projectId);
           const workflow = options.workflows.find(({ key }) => key === workflowKey);
           return (
             <div className={styles.scopeBinding} key={JSON.stringify([projectId, workflowKey])}>
-              {project === undefined ? (
-                projectId
+              {projectId === null ? (
+                <strong>{C.allProjects}</strong>
+              ) : project === undefined ? (
+                C.removedProject
               ) : (
                 <Link to={ROUTES.project} params={{ projectId }} className="link">
                   {project.name}
                 </Link>
               )}
-              <p className="hint">{workflow?.name ?? workflowKey}</p>
+              {workflowKey !== undefined && <p className="hint">{C.legacyBinding(workflow?.name ?? workflowKey)}</p>}
               <AudienceChips
                 items={
                   roleIds === null

@@ -23,7 +23,7 @@
 | `/projects`、`/projects/:projectId` | 项目 | 全部 | `projects.html` |
 | `/knowledge`、`/knowledge/:conversationId`、`/knowledge/history` | 知识问答（v1.1）：首屏（`?projectId=`）、对话（`?turn=&cite=` 打开某一轮的某处引用原文，`?details=true` 展开详情）、对话记录（`?q=&projectId=`） | 全部 | `knowledge.html`、`knowledge-history.html`，见 [18-knowledge.md §2](18-knowledge.md#2-页面与交互)；设计引用的原摘录、原文状态与跳转见 [18 §6.3](18-knowledge.md#63-读取原文-knowledgecitation) |
 | `/assistant/memories` | 助手记忆（按范围、项目或关键词筛选，查看详情和来源，新增、修改与删除） | 全部 | [15-assistant.md](15-assistant.md#长期记忆) |
-| `/skills` | 我的 Skill（搜索、按来源和使用对象筛选、查看使用范围与正文、编辑自定义 Skill 与绑定） | 全部 | [41-skills.md §12](41-skills.md#12-我的-skill) |
+| `/skills` | 我的 Skill（搜索、按来源和使用对象筛选、查看使用范围与正文、编辑自定义 Skill，选择所有项目或指定项目后勾选任务角色） | 全部 | [41-skills.md §12](41-skills.md#12-我的-skill) |
 | `/ppt`、`/ppt/new`、`/ppt/:deckId` | PPT（v1.2）：列表（搜索、项目筛选）、新建（`?projectId=&taskId=&knowledgeConversationId=` 预选资料，「做成 PPT」入口用它）、工作台（`?slide=` 选中的页，`?details=true` 展开详情） | 全部 | `ppt-works.html`、`ppt.html`、`ppt-studio.html`，见 [23-ppt.md §2](23-ppt.md#2-页面与交互) |
 | `/ppt/:deckId/play`、`/ppt/:deckId/print` | 放映（全屏翻页，`?slide=`）与打印视图（导出 PDF 时由隐藏窗口打印），都在外壳之外 | 全部 | 新增 |
 | `/insights` | 质量与用量（v1.1）：摘要显示本周三个数，展开后查看用量、趋势、拆分、质量与钻取（`?period=&from=&to=&drill=&key=`） | 全部（两种视图） | `insights.html`，见 [19-insights.md §3](19-insights.md#3-页面与交互) |

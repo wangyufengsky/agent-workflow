@@ -1,6 +1,7 @@
 import {
   type ProjectDTO,
   type RoleDTO,
+  type RoleSkillScope,
   type SkillBindingScope,
   setSkillScopeOp,
   type UserSkillScope,
@@ -13,6 +14,7 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { IconButton } from '../../components/icon-button.tsx';
 import { SKILLS_COPY as C } from '../../copy/skills.ts';
 import styles from './skills.module.css';
 
@@ -23,93 +25,109 @@ function BindingFields({
   row,
   index,
   options,
+  sourceProject,
   onChange,
   onRemove,
 }: {
   row: BindingDraft;
   index: number;
   options: ScopeOptions;
-  onChange(changes: Partial<SkillBindingScope>): void;
+  sourceProject: string | undefined;
+  onChange(changes: RoleSkillScope): void;
   onRemove(): void;
 }) {
-  const roleIds = row.roleIds ?? [];
+  const { projectId, roleIds } = row;
+  const project = options.projects.find((item) => item.id === projectId);
   return (
     <fieldset className={styles.bindingFields}>
       <legend>{C.bindingNumber(index + 1)}</legend>
-      <div className={styles.bindingTargets}>
-        <label className="field">
-          <span className="label">{C.project}</span>
-          <select
-            className="input"
-            value={row.projectId}
-            onChange={(event) => onChange({ projectId: event.target.value })}
-          >
-            <option value="">{C.pickProject}</option>
-            {options.projects.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span className="label">{C.workflow}</span>
-          <select
-            className="input"
-            value={row.workflowKey}
-            onChange={(event) => onChange({ workflowKey: event.target.value })}
-          >
-            <option value="">{C.pickWorkflow}</option>
-            {options.workflows.map(({ key, name }) => (
-              <option key={key} value={key}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <label className="field">
-        <span className="label">{C.matchingRoles}</span>
-        <select
-          className="input"
-          value={row.roleIds === null ? 'all' : 'specific'}
-          onChange={(event) => onChange({ roleIds: event.target.value === 'all' ? null : [] })}
-        >
-          <option value="all">{C.allRoles}</option>
-          <option value="specific">{C.chooseRoles}</option>
-        </select>
-      </label>
-      {row.roleIds !== null && (
-        <div className={styles.roleOptions}>
-          {options.roles.map(({ id, name }) => (
-            <label className="check" key={id}>
-              <input
-                type="checkbox"
-                checked={roleIds.includes(id)}
+      {'workflowKey' in row ? (
+        <>
+          <div className="row">
+            <strong className="grow">{project?.name ?? C.removedProject}</strong>
+            <IconButton label={C.removeBinding} icon="x" onClick={onRemove} />
+          </div>
+          <span>
+            {C.legacyBinding(options.workflows.find((w) => w.key === row.workflowKey)?.name ?? row.workflowKey)}
+          </span>
+          <span className="hint">
+            {roleIds === null
+              ? C.allRoles
+              : options.roles
+                  .filter((role) => roleIds.includes(role.id))
+                  .map((role) => role.name)
+                  .join('、')}
+          </span>
+          <div>
+            <Button size="sm" onClick={() => onChange({ projectId: row.projectId, roleIds: row.roleIds ?? [] })}>
+              {C.convertBinding}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className={styles.projectField}>
+            <label className="field grow">
+              <span className="label">{C.project}</span>
+              <select
+                className="input"
+                value={row.projectId ?? 'all'}
                 onChange={(event) =>
-                  onChange({ roleIds: event.target.checked ? [...roleIds, id] : roleIds.filter((role) => role !== id) })
+                  onChange({
+                    projectId: event.target.value === 'all' ? null : event.target.value,
+                    roleIds: row.roleIds,
+                  })
                 }
-              />
-              <span>{name}</span>
+              >
+                <option disabled value="">
+                  {C.pickProject}
+                </option>
+                {sourceProject === undefined && <option value="all">{C.allProjects}</option>}
+                {options.projects
+                  .filter((p) => sourceProject === undefined || p.id === sourceProject)
+                  .map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+              </select>
             </label>
-          ))}
-        </div>
+            <IconButton label={C.removeBinding} icon="x" onClick={onRemove} />
+          </div>
+          <fieldset className={styles.roleOptions}>
+            <legend>{C.matchingRoles}</legend>
+            {options.roles.map(({ id, name }) => (
+              <label className="check" key={id}>
+                <input
+                  type="checkbox"
+                  checked={row.roleIds.includes(id)}
+                  onChange={(event) =>
+                    onChange({
+                      projectId,
+                      roleIds: event.target.checked ? [...row.roleIds, id] : row.roleIds.filter((role) => role !== id),
+                    })
+                  }
+                />
+                <span>{name}</span>
+              </label>
+            ))}
+          </fieldset>
+        </>
       )}
-      <div>
-        <Button variant="ghost" size="sm" icon="x" onClick={onRemove}>
-          {C.removeBinding}
-        </Button>
-      </div>
     </fieldset>
   );
 }
 
 export function SkillScopeEditor({
   scope,
+  sourceProject,
+  initialProject,
   options,
   onClose,
 }: {
   scope: UserSkillScope;
+  sourceProject: string | undefined;
+  initialProject?: string;
   options: ScopeOptions;
   onClose(): void;
 }) {
@@ -120,12 +138,14 @@ export function SkillScopeEditor({
     scope.bindings.map((binding) => ({ ...binding, key: crypto.randomUUID() })),
   );
   const bindings = draft.map(({ key: _key, ...binding }) => binding);
-  const incomplete = bindings.some(
-    (row) => row.projectId === '' || row.workflowKey === '' || row.roleIds?.length === 0,
-  );
-  const duplicate =
-    new Set(bindings.map(({ projectId, workflowKey }) => JSON.stringify([projectId, workflowKey]))).size !==
-    bindings.length;
+  const grants = bindings.filter((row): row is RoleSkillScope => !('workflowKey' in row));
+  const incomplete = grants.some((row) => row.projectId === '' || row.roleIds.length === 0);
+  const assigned = new Set(grants.map((row) => row.projectId));
+  const duplicate = assigned.size !== grants.length;
+  const canAdd =
+    sourceProject === undefined
+      ? !assigned.has(null) || options.projects.some((p) => !assigned.has(p.id))
+      : options.projects.some((p) => p.id === sourceProject) && !assigned.has(sourceProject);
   const save = useMutation({
     mutationFn: () => callOperation(setSkillScopeOp, { id: scope.id, assistantEnabled, assistantAuto, bindings }),
     onSuccess: async () => {
@@ -172,14 +192,18 @@ export function SkillScopeEditor({
           <span>{C.autoToggle}</span>
         </label>
         <p className="hint">{C.autoHint}</p>
+        <p className="hint">{C.roleHint}</p>
         {draft.map((row, index) => (
           <BindingFields
             key={row.key}
             row={row}
+            sourceProject={sourceProject}
             index={index}
             options={options}
             onChange={(changes) =>
-              setDraft((current) => current.map((item) => (item.key === row.key ? { ...item, ...changes } : item)))
+              setDraft((current) =>
+                current.map((item) => (item.key === row.key ? { key: item.key, ...changes } : item)),
+              )
             }
             onRemove={() => setDraft((current) => current.filter((item) => item.key !== row.key))}
           />
@@ -187,11 +211,15 @@ export function SkillScopeEditor({
         <div>
           <Button
             icon="plus"
-            disabled={options.projects.length === 0 || options.workflows.length === 0}
+            disabled={!canAdd || assigned.has('')}
             onClick={() =>
               setDraft((current) => [
                 ...current,
-                { key: crypto.randomUUID(), projectId: '', workflowKey: '', roleIds: null },
+                {
+                  key: crypto.randomUUID(),
+                  projectId: sourceProject ?? (initialProject && !assigned.has(initialProject) ? initialProject : ''),
+                  roleIds: [],
+                },
               ])
             }
           >

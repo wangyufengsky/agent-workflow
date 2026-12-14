@@ -533,6 +533,13 @@
       "when": 1797147450909,
       "tag": "0075_confirmation_product",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1797212962971,
+      "tag": "0076_skill_role_grants",
+      "breakpoints": true
     }
   ]
 }

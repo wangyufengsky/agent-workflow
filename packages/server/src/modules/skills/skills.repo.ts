@@ -1,9 +1,10 @@
-import { skillBindingScopeSchema, type UserSkillDTO } from '@aw/shared';
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { type UserSkillDTO, workflowSkillScopeSchema } from '@aw/shared';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import {
   projectSkillBindingsTable as bindings,
+  skillRoleGrantsTable as grants,
   userSkillsTable as skills,
   skillVersionsTable as versions,
 } from './skills.table.ts';
@@ -11,11 +12,12 @@ import {
 function userSkill({ projectId, origin, ...row }: typeof skills.$inferSelect) {
   return { ...row, ...(projectId === null ? {} : { projectId }), ...(origin === null ? {} : { origin }) };
 }
+export type SkillGrant = typeof grants.$inferSelect;
 type BindingRow = typeof bindings.$inferSelect;
 export type SkillBindingRow = Omit<BindingRow, 'roleIds'> & { roleIds: string[] | null };
 const bindingOf = ({ roleIds, ...row }: BindingRow): SkillBindingRow => ({
   ...row,
-  roleIds: roleIds === null ? null : skillBindingScopeSchema.shape.roleIds.parse(JSON.parse(roleIds)),
+  roleIds: roleIds === null ? null : workflowSkillScopeSchema.shape.roleIds.parse(JSON.parse(roleIds)),
 });
 const whereBinding = ({
   projectId,
@@ -88,6 +90,17 @@ export function createSkillsRepo(db: DbExecutor) {
     setAssistantEnabled: (id: string, assistantEnabled: boolean, assistantAuto: boolean) =>
       db.update(skills).set({ assistantEnabled, assistantAuto }).where(eq(skills.id, id)).run(),
     remove: (id: string) => db.delete(skills).where(eq(skills.id, id)).run(),
+    grants: (projectId?: string) =>
+      db
+        .select()
+        .from(grants)
+        .where(projectId === undefined ? undefined : or(isNull(grants.projectId), eq(grants.projectId, projectId)))
+        .orderBy(grants.skillId, grants.projectId, grants.roleId)
+        .all(),
+    replaceGrants(skillId: string, rows: SkillGrant[]) {
+      db.delete(grants).where(eq(grants.skillId, skillId)).run();
+      if (rows.length > 0) db.insert(grants).values(rows).run();
+    },
     allBindings: () =>
       db
         .select()
@@ -111,15 +124,6 @@ export function createSkillsRepo(db: DbExecutor) {
         .orderBy(bindings.position)
         .all()
         .map(bindingOf),
-    boundSkills: (projectId: string, workflowKey: string) =>
-      db
-        .select({ skill: skills, binding: bindings })
-        .from(bindings)
-        .innerJoin(skills, eq(skills.id, bindings.skillId))
-        .where(byProjectWorkflow(projectId, workflowKey))
-        .orderBy(bindings.position)
-        .all()
-        .map(({ skill, binding }) => ({ skill: userSkill(skill), roleIds: bindingOf(binding).roleIds })),
     replaceWorkflowBindings(projectId: string, workflowKey: string, rows: SkillBindingRow[]) {
       db.delete(bindings).where(byProjectWorkflow(projectId, workflowKey)).run();
       insertBindings(rows);

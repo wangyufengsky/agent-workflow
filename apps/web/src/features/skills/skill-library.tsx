@@ -247,12 +247,8 @@ export function SkillLibraryPage() {
       {scopeTarget?.kind === 'mine' && (
         <SkillScopeEditor
           scope={scopeTarget.scope}
-          options={{
-            ...options,
-            projects: options.projects.filter(
-              (project) => scopeTarget.skill.projectId === undefined || project.id === scopeTarget.skill.projectId,
-            ),
-          }}
+          options={options}
+          sourceProject={scopeTarget.skill.projectId}
           onClose={() => setScopeId(undefined)}
         />
       )}

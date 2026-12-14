@@ -58,7 +58,7 @@ export const deleteSkillOp = defineOperationContract({
   ...common,
   id: 'skills.delete',
   title: 'op.skills.delete',
-  description: 'Delete a user skill and release its project workflow bindings',
+  description: 'Delete a user skill and release its role and workflow bindings',
   input: skillId,
   output: z.void(),
   risk: OperationRisk.Critical,
@@ -102,7 +102,8 @@ export const setSkillScopeOp = defineOperationContract({
   ...common,
   id: 'skills.setScope',
   title: 'op.skills.setScope',
-  description: 'Set assistant selection and project workflow role bindings for a user skill',
+  description:
+    'Set assistant use and task roles for all projects or individual projects, preserving any legacy workflow restrictions',
   input: userSkillScopeSchema,
   output: userSkillScopeSchema,
   risk: OperationRisk.Write,

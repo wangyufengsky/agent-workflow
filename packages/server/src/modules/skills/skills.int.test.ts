@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   ARTIFACT_WORKFLOW_KEY,
   AssistantForm,
   AssistantPage,
   AssistantToolName,
   createConversationOp,
+  createRoleOp,
   createSkillOp,
   createWorkflowOp,
+  deleteRoleOp,
   deleteSkillOp,
   deleteWorkflowOp,
   ErrorCode,
@@ -17,9 +21,11 @@ import {
   listRolesOp,
   listSkillsOp,
   ServerEventType,
+  SKILL_SELECTION_MAX,
   sendAssistantMessageOp,
   setProjectSkillBindingOp,
   setSkillScopeOp,
+  skillSnapshotsSchema,
   startTaskOp,
   TaskStatus,
   TranscriptEntryKind,
@@ -33,6 +39,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject, createTask, taskReaches, workflowId } from '../../../test/helpers/tasks.ts';
+import { DATABASE_FILE } from '../../core/db/database.ts';
 
 const skillMarkdown = (name: string, procedure: string) =>
   `---\nname: ${name}\ndescription: >-\n  用于编写运营复盘。\n  仅在确认数据之后使用。\nmetadata:\n  team: sales\n---\n\n${procedure}`;
@@ -229,6 +236,92 @@ describe('我的 Skill', () => {
     expect(scopes).toEqual([]);
   });
 
+  it('同一角色可按所有项目或指定项目授权，重叠授权和旧流程绑定只加载一份', async () => {
+    const { project } = await addProject(app);
+    const other = (await addProject(app)).project;
+    const { body: skill } = await app.call(createSkillOp, { source: skillMarkdown('all-projects', '核对口径。') });
+    const { body: role } = await app.call(createRoleOp, {
+      key: 'reporter',
+      name: '报表',
+      baseAgent: 'executor',
+      prompt: 'Report.',
+    });
+    const {
+      body: { items },
+    } = await app.call(listRolesOp, {});
+    const developer = items.find((r) => r.key === 'developer');
+    if (!developer) throw new Error('Missing developer');
+    const global = { projectId: null, roleIds: [developer.id] };
+    const local = { projectId: project.id, roleIds: [role.id] };
+    const legacy = { projectId: project.id, workflowKey: 'feature', roleIds: [developer.id] };
+    const scope = { id: skill.id, assistantEnabled: false, bindings: [global, local, legacy] };
+    expect((await app.call(setSkillScopeOp, scope)).status).toBe(200);
+    await app.close();
+    app = await createTestApp({ dataDir: app.dataDir });
+    const read = async () => (await app.call(getSkillCatalogOp, {})).body.scopes[0]?.bindings;
+    expect(await read()).toEqual(expect.arrayContaining(scope.bindings));
+    const bound = async (projectId: string, workflow: string) => {
+      const task = await createTask(app, { projectId, workflow, start: false });
+      const db = new DatabaseSync(join(app.dataDir, DATABASE_FILE), { readOnly: true });
+      try {
+        const snapshot = db.prepare('SELECT skills FROM tasks WHERE id=?').get(task.id)?.skills;
+        if (typeof snapshot !== 'string') throw new Error('Missing snapshot');
+        return skillSnapshotsSchema.parse(JSON.parse(snapshot));
+      } finally {
+        db.close();
+      }
+    };
+    for (const key of ['feature', 'bugfix']) {
+      const both = await bound(project.id, key);
+      expect(both).toHaveLength(1);
+      expect(new Set(both[0]?.roleIds)).toEqual(new Set([role.id, developer.id]));
+      expect((await bound(other.id, key)).map((s) => s.roleIds)).toEqual([[developer.id]]);
+    }
+    expect((await app.call(setSkillScopeOp, { ...scope, bindings: [local, local] })).status).toBe(400);
+    expect(
+      (await app.call(setSkillScopeOp, { ...scope, bindings: [{ ...global, roleIds: [randomUUID()] }] })).body,
+    ).toMatchObject({ error: { code: ErrorCode.RoleNotFound } });
+    expect(await read()).toEqual(expect.arrayContaining(scope.bindings));
+    expect((await app.call(deleteRoleOp, { id: role.id })).status).toBe(204);
+    expect(await read()).toHaveLength(2);
+    expect((await app.call(setSkillScopeOp, { ...scope, bindings: [legacy] })).status).toBe(200);
+    expect(await bound(other.id, 'feature')).toEqual([]);
+    expect(await bound(project.id, 'bugfix')).toEqual([]);
+    expect((await bound(project.id, 'feature')).map((s) => s.roleIds)).toEqual([[developer.id]]);
+  });
+
+  it('按同一角色实际命中的不同 Skill 计算上限，超限时保留原授权', async () => {
+    const { project } = await addProject(app);
+    const {
+      body: { items },
+    } = await app.call(listRolesOp, {});
+    const developer = items.find((r) => r.key === 'developer');
+    const tester = items.find((r) => r.key === 'tester');
+    if (!developer || !tester) throw new Error('Missing roles');
+    const grant = (id: string, roleId: string, projectId: string | null) =>
+      app.call(setSkillScopeOp, {
+        id,
+        assistantEnabled: false,
+        bindings: [{ projectId, roleIds: [roleId] }],
+      });
+    for (let i = 0; i < SKILL_SELECTION_MAX; i++) {
+      const { body: skill } = await app.call(createSkillOp, { source: skillMarkdown('style-' + i, '核对口径。') });
+      expect((await grant(skill.id, developer.id, i === 0 ? project.id : null)).status).toBe(200);
+    }
+    const { body: extra } = await app.call(createSkillOp, { source: skillMarkdown('checks', '检查。') });
+    const saved = await grant(extra.id, tester.id, null);
+    expect(saved.status).toBe(200);
+    expect((await grant(extra.id, developer.id, null)).body).toMatchObject({
+      error: { code: ErrorCode.SkillBindingLimit },
+    });
+    expect((await app.call(getSkillCatalogOp, {})).body.scopes).toContainEqual(saved.body);
+    const legacy = { projectId: project.id, workflowKey: 'feature', skillIds: [extra.id] };
+    expect((await app.call(setProjectSkillBindingOp, legacy)).body).toMatchObject({
+      error: { code: ErrorCode.SkillBindingLimit },
+    });
+    expect((await app.call(listProjectSkillBindingsOp, { projectId: project.id })).body.items).toEqual([]);
+  });
+
   it('同为执行角色时仍按角色 ID 隔离，并在任务创建时冻结绑定', async () => {
     const { project } = await addProject(app);
     const { body: listed } = await app.call(listRolesOp, {});
@@ -260,18 +353,22 @@ describe('我的 Skill', () => {
     const scope = {
       id: skill.id,
       assistantEnabled: false,
-      bindings: [{ projectId: project.id, workflowKey: workflow.body.key, roleIds: [developer.id] }],
+      bindings: [{ projectId: project.id, roleIds: [developer.id] }],
     };
     expect((await app.call(setSkillScopeOp, scope)).body).toEqual(scope);
     expect((await app.call(getSkillCatalogOp, {})).body.scopes).toEqual([scope]);
-    const projectBinding = { projectId: project.id, workflowKey: workflow.body.key, skillIds: [skill.id] };
-    await app.call(setProjectSkillBindingOp, projectBinding);
-    expect((await app.call(getSkillCatalogOp, {})).body.scopes).toEqual([scope]);
+    const other = (await addProject(app)).project;
+    expect(
+      (await createTask(app, { projectId: other.id, workflow: workflow.body.key, start: false })).skills,
+    ).toBeUndefined();
+    expect((await createTask(app, { projectId: project.id, workflow: 'feature', start: false })).skills).toEqual([
+      { id: skill.id, name: skill.name, version: 1 },
+    ]);
 
     const task = await createTask(app, { projectId: project.id, workflow: workflow.body.key, start: false });
     const otherRole = {
       ...scope,
-      bindings: [{ projectId: project.id, workflowKey: workflow.body.key, roleIds: [tester.id] }],
+      bindings: [{ projectId: null, roleIds: [tester.id] }],
     };
     expect((await app.call(setSkillScopeOp, otherRole)).body).toEqual(otherRole);
     const review = taskReaches(app, TaskStatus.Review);
