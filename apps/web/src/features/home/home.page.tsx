@@ -102,6 +102,7 @@ function HomeConversation({
                 {T.collaboration}
                 {count ? ` ${count}` : ''}
               </Button>
+              <IconButton icon="folder" label={D.browse} onClick={() => openPanel(conversation.id, 'files')} />
               {conversation.workspace && (
                 <IconButton icon="layers" label={T.changes} onClick={() => openPanel(conversation.id, 'changes')} />
               )}

@@ -94,7 +94,7 @@ export function createCollaborationSources(
     for (const row of linked)
       if (!taskSources.has(row.id)) taskSources.set(row.id, { conversationId: row.conversationId, seq: null });
     for (const row of transferred) taskSources.set(row.id, { conversationId: row.conversationId, seq: row.seq });
-    const items: CollaborationDTO[] = [];
+    const items: CollaborationDTO[] = id ? assistant.specialistWork(id) : [];
     const taskIds = [...taskSources.keys()];
     const topicRows = repo.topics([...byKind.knowledge_conversation.keys()]);
     const { rows: deckRows, counts } = repo.decks([...byKind.deck.keys()]);

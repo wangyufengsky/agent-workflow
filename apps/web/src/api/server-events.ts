@@ -5,6 +5,7 @@ import {
   type ServerEvent,
   ServerEventType,
   serverEventSchema,
+  specialistTool,
   TranscriptEntryKind,
 } from '@aw/shared';
 import type { QueryClient } from '@tanstack/react-query';
@@ -112,6 +113,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       return refreshInsights(qc);
     case ServerEventType.AssistantUpdated:
       void refreshCollaborations(qc, 'conversation', event.data.id);
+      if (!event.data.busy) void qc.invalidateQueries({ queryKey: ['file-index', event.data.id] });
       await Promise.all([
         updateConversation(qc, event.data),
         qc.invalidateQueries({ queryKey: ['assistant-edits', event.data.id] }),
@@ -119,7 +121,14 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       return;
     case ServerEventType.AssistantTranscript: {
       appendTranscript(qc, conversationTranscript(event.data.conversationId), event.data.entries);
-      if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.EntityRef))
+      if (
+        event.data.entries.some(
+          (e) =>
+            e.kind === TranscriptEntryKind.EntityRef ||
+            ((e.kind === TranscriptEntryKind.ToolCall || e.kind === TranscriptEntryKind.ToolResult) &&
+              specialistTool(e.data.tool)),
+        )
+      )
         void refreshCollaborations(qc, 'conversation', event.data.conversationId);
       if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.ToolResult)) {
         const id = event.data.conversationId;

@@ -1,4 +1,4 @@
-import ReactMarkdown, { type Components } from 'react-markdown';
+import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ExternalLink } from './external-link.tsx';
 import styles from './markdown.module.css';
@@ -20,10 +20,12 @@ export function Markdown({
   source,
   components,
   inline = false,
+  rehypePlugins = [],
 }: {
   source: string;
   components?: Components;
   inline?: boolean;
+  rehypePlugins?: Options['rehypePlugins'];
 }) {
   if (inline) {
     return (
@@ -41,7 +43,7 @@ export function Markdown({
   }
   return (
     <div className={styles.markdown}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ ...links, ...components }}>
+      <ReactMarkdown rehypePlugins={rehypePlugins} remarkPlugins={[remarkGfm]} components={{ ...links, ...components }}>
         {source}
       </ReactMarkdown>
     </div>

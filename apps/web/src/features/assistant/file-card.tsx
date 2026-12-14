@@ -14,9 +14,10 @@ import { formatBytes } from '../../copy/common.ts';
 import { SheetView, WordBody } from '../attachments/attachment-preview.tsx';
 import { assistantFilePreviewQuery, assistantFilesQuery, fetchAssistantFile } from './assistant.queries.ts';
 import cards from './cards.module.css';
+import { FileLink } from './conversation-links.tsx';
 
 /** Word and Excel files have a preview (39 §8.2); the name decides, the backend reads the content. */
-const officeKind = (path: string) =>
+export const officeKind = (path: string) =>
   /\.docx$/i.test(path) ? AttachmentFormat.Docx : /\.xlsx$/i.test(path) ? AttachmentFormat.Xlsx : undefined;
 
 const fileName = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
@@ -62,7 +63,11 @@ export function FileCard({
               ...(file === undefined ? [] : [formatBytes(file.size)]),
             ].join(' · ')}
           </span>
-          <span className={`${cards.cardTitle} ellipsis`}>{path}</span>
+          <span className={`${cards.cardTitle} ellipsis`}>
+            <FileLink name={path} attachment>
+              {path}
+            </FileLink>
+          </span>
         </span>
       </div>
       {lost.length > 0 && <p className="hint">{C.file.lost(lost)}</p>}
@@ -105,6 +110,16 @@ function FilePreview({ conversationId, path, onClose }: { conversationId: string
       {...(data === undefined ? {} : { description: ATTACHMENTS_COPY.summary(data.meta) })}
       footer={<Button onClick={onClose}>{ATTACHMENTS_COPY.close}</Button>}
     >
+      <OfficeContent conversationId={conversationId} path={path} />
+    </Dialog>
+  );
+}
+
+export function OfficeContent({ conversationId, path }: { conversationId: string; path: string }) {
+  const first = useQuery(assistantFilePreviewQuery(conversationId, path, undefined));
+  const data = first.data;
+  return (
+    <>
       {first.error !== null && <ErrorState error={first.error} />}
       {data === undefined ? (
         first.error === null && <p className="hint">{ATTACHMENTS_COPY.loading}</p>
@@ -118,7 +133,7 @@ function FilePreview({ conversationId, path, onClose }: { conversationId: string
           )}
         </>
       )}
-    </Dialog>
+    </>
   );
 }
 

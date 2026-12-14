@@ -103,7 +103,7 @@ function Reports({ c, reports }: { c: DevelopmentConversation; reports: Workspac
 function Diagnostics({ c }: { c: DevelopmentConversation }) {
   const { tabs, diagnosticPaths } = useWorkbench(c.id);
   const file = tabs
-    .filter((t) => t.kind === 'file' && t.workspaceId === c.workspace.id)
+    .filter((t) => t.kind === 'file' && 'workspaceId' in t && t.workspaceId === c.workspace.id)
     .sort((a, b) => (b.recent ?? 0) - (a.recent ?? 0))[0];
   const path = file?.kind === 'file' ? file.path : undefined;
   const value = diagnosticPaths ?? path ?? '';

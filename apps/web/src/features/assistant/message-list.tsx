@@ -50,6 +50,7 @@ import { requests } from './collaboration-status.ts';
 import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
+import { ConversationLinks } from './conversation-links.tsx';
 import { DelegationSource } from './delegations.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { executionHistory } from './execution-history.ts';
@@ -57,7 +58,7 @@ import { FileCard } from './file-card.tsx';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
-import { ReplyMarkdown } from './reply-markdown.tsx';
+import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
 import { ImplementationPlan } from './workspace-context.tsx';
 import { openPanel } from './workspace-state.ts';
@@ -218,7 +219,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
       return (
         <div className={styles.userTurn}>
           <div className={styles.user} data-testid="assistant-user-message">
-            {entry.data.text}
+            <MessageText text={entry.data.text} />
           </div>
           {entry.data.attachments !== undefined && <SentAttachments attachments={entry.data.attachments} />}
           {entry.data.skills !== undefined && <UsedSkills skills={entry.data.skills} />}
@@ -392,7 +393,8 @@ const Message = memo(function Message({
       {entry.kind !== TranscriptEntryKind.EntityRef &&
         work.map(
           (item) =>
-            item.kind !== 'delegation' && <EntityCard key={item.kind + ':' + item.id} entity={item} work={item} />,
+            item.kind !== 'delegation' &&
+            item.kind !== 'specialist' && <EntityCard key={item.kind + ':' + item.id} entity={item} work={item} />,
         )}
       {jobs.length > 0 && <DelegatedTurn id={ctx.conversation.id} jobs={jobs} />}
     </div>
@@ -564,7 +566,9 @@ function ConversationHistory({ conversation }: { conversation: AssistantConversa
         <DelegationSource childId={conversation.id} parentId={conversation.delegationParentId} />
       )}
       <ContinuationSource conversation={conversation} />
-      <Stream conversation={conversation} entries={entries} pages={pages} />
+      <ConversationLinks conversation={conversation}>
+        <Stream conversation={conversation} entries={entries} pages={pages} />
+      </ConversationLinks>
     </>
   );
 }

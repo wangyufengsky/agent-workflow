@@ -1,0 +1,56 @@
+import { expect, it } from 'vitest';
+import { generated, generatedEntries } from './file-scope.ts';
+import { indexFiles, linkParts, resolveFile } from './message-links.ts';
+
+const project = { projectId: 'sample' };
+const index = indexFiles([
+  { root: generated, path: '报告.md', absolute: '/out/报告.md' },
+  { root: project, path: 'docs/报告.md', absolute: 'C:/project/docs/报告.md' },
+  { root: project, path: 'src/foo.ts' },
+  { root: project, path: 'docs/说明 1.md' },
+]);
+
+it('同名文件保留来源，带行号、编码、盘符的路径按完整位置匹配', () => {
+  expect(resolveFile(index, '报告.md')?.matches).toHaveLength(2);
+  expect(resolveFile(index, 'file:///C:/project/docs/报告.md')?.matches).toMatchObject([{ root: project }]);
+  expect(resolveFile(index, './docs/说明%201.md')?.matches).toMatchObject([{ path: 'docs/说明 1.md' }]);
+  expect(resolveFile(index, 'src\\foo.ts:4:2')?.position).toEqual({ line: 4, column: 2 });
+  expect(resolveFile(index, '/tmp/报告.md')).toBeUndefined();
+  expect(resolveFile(index, '../foo.ts')).toBeUndefined();
+  expect(resolveFile(index, '%FF')).toBeUndefined();
+});
+
+it('中文断句、网页和文件名混排不改变原文，浏览器只接受合法的网页地址', () => {
+  const text =
+    '请打开foo.ts或查看（https://site.test/a(b)?p=1#x）。另见 报告.md，https://a:b@site.test 和 javascript:alert(1)';
+  const parts = linkParts(text, index);
+  expect(parts.map((p) => p.value).join('')).toBe(text);
+  expect(parts.filter((p) => p.kind)).toEqual([
+    { value: 'foo.ts', kind: 'file' },
+    { value: 'https://site.test/a(b)?p=1#x', kind: 'web' },
+    { value: '报告.md', kind: 'file' },
+  ]);
+  expect(linkParts('other/foo.ts foobar.ts', index).some((p) => p.kind)).toBe(false);
+});
+
+it('对话目录按相对路径逐层列出，同名目录合并且搜索结果展示路径', () => {
+  const files = [{ path: '周报\\一.md' }, { path: '周报/二.md' }, { path: '索引.md' }];
+  expect(generatedEntries(files, '', '').items).toEqual([
+    { path: '周报', directory: true },
+    { path: '索引.md', directory: false },
+  ]);
+  expect(generatedEntries(files, '周报', '').items).toHaveLength(2);
+  expect(generatedEntries(files, '', '一').items).toEqual([{ path: '周报/一.md', directory: false }]);
+});
+
+it('中文紧邻文件名或网址时取最长已知文件名，保留目录和原文', () => {
+  const value = '请打开报告.md查看，参考docs/报告.md。点击https://intranet.test/a?x=1#top。';
+  const parts = linkParts(value, index);
+  expect(parts.map((p) => p.value).join('')).toBe(value);
+  expect(parts.filter((p) => p.kind)).toEqual([
+    { kind: 'file', value: '报告.md' },
+    { kind: 'file', value: 'docs/报告.md' },
+    { kind: 'web', value: 'https://intranet.test/a?x=1#top' },
+  ]);
+  expect(linkParts('其他/报告.md', index).some((p) => p.kind)).toBe(false);
+});

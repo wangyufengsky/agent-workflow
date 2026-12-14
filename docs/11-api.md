@@ -856,7 +856,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET D/workspaces、GET D/agents | 按项目查看工作目录、改动、占用、信任及可用角色。独立目录的 terminalOwners 按运行中的终端列出所属会话，changes 是未提交或未跟踪路径，ignored 是需保留的本地路径，outputs 是可随目录移除的依赖与构建产物目录。存在产物时附 outputsRevision。读 |
 | POST D/conversations、POST D/agents | 创建开发对话或调整尚未发送的工作区，保存个人或项目角色。写 |
 | DELETE D/workspaces/:id、DELETE D/agents/:id、PUT D/trust | 释放应用创建的目录、删除自定义角色、改变项目配置授权。释放有产物的目录时将预览的 outputsRevision 作为查询参数带回，仍有占用、改动、未知文件或产物路径变化时返回 409 ASSISTANT_WORKSPACE_BUSY。保留分支、提交和对话。高风险 |
-| GET C/workspace/files、file、changes、diff | 在指定 workspaceId 下检索、预览、分层查看 Git 状态与差异。读 |
+| GET C/workspace/files | 读目录或按 q 搜索。传 workspaceId 限定开发工作区，或传 projectId 限定普通对话当前所选项目。可传 path 逐层列目录，mode=paths 仅列可检索的相对文件路径 |
+| GET C/workspace/file | 只读预览 path。workspaceId、projectId、source=conversation 三者选一。前两者与目录接口范围一致，最后一种只读当前对话文件目录。文本返回内容与版本，二进制或超限返回对应类型 |
+| GET C/workspace/changes、diff | 在指定 workspaceId 下分层查看 Git 状态与差异。读 |
 | GET C/todos、POST C/compact | 读取会话待办，发起手动压缩。分别为读与写 |
 | GET /assistant/commands | 按来源列出可用命令、参数和模板。读 |
 | GET、POST C/terminals | 列出当前对话终端或新建一个。后端与 OpenCode 连接失败时等对应 PTY 清理后报告错误，运行中失联也会释放。分别为读与写 |
@@ -907,5 +909,6 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 - `task` 含 key、projectId、当前节点 stage、当前计划的 done 和 total，以及待答问题 questions（id 与题干 title）。
 - `knowledge_conversation` 含 projectId 和最新 attemptId。 `deck` 含最新 attemptId 与页数 slides。旧对象没有首轮时 attemptId 为 null，状态为 failed，problem 分别为 KNOWLEDGE_NOT_STARTED、DECK_NOT_STARTED，不虚构执行或待办。问答列表保留原条目，turnCount 为 0，详情可由用户继续。两种旧记录直接请求停止均返回对应的 409。
 - `delegation` 含 childId、removed 和 queuePosition。queuePosition 有值就显示真实排队位置。已清理子对话仍保留父方的委派记录。
+- `specialist` 仅在指定对话 id 时返回。助手调用图像处理员、文档处理员或数据库分析员时，每次调用对应一项。id 由会话 ID 和调用序号组成，seq 定位原工具记录，title 为角色名。执行中为 running，按回执标记 completed 或 failed。轮次结束仍无回执时为 aborted。摘要不含参数和输出，problem 为 null，inboxIds 为空。跨对话搜索不扫描每个会话的专员调用。
 
 用户从讨论点击创建的三个操作只供客户端使用，沿用原业务校验与授权。提交前选取的 seq 须指向当前对话中的用户消息或助手回复。没有原消息时，成功创建的实体记录提供回跳位置。工具发起按原权限策略处理。

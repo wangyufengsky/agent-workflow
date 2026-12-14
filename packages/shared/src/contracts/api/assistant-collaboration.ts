@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { assistantTurnStatusSchema, externalMcpStatusSchema } from '../../enums/assistant.ts';
+import { MCP_ASSISTANT_TOOL_PREFIX } from '../../constants/opencode.ts';
+import { AssistantToolName, assistantTurnStatusSchema, externalMcpStatusSchema } from '../../enums/assistant.ts';
 import { deckStatusSchema } from '../../enums/deck.ts';
 import { DevelopmentRole } from '../../enums/development.ts';
 import { EntityKind } from '../../enums/entity.ts';
@@ -103,7 +104,24 @@ const summary = collaborationSourceSchema.omit({ available: true }).extend({
   problem: errorCodeSchema.nullable(),
   inboxIds: z.array(key),
 });
+// 只有通过助手专用 MCP 调用的独立角色列入协作，外部同名工具不计入。
+export function specialistTool(name: string) {
+  if (!name.startsWith(MCP_ASSISTANT_TOOL_PREFIX)) return;
+  const tool = name.slice(MCP_ASSISTANT_TOOL_PREFIX.length);
+  switch (tool) {
+    case AssistantToolName.AnalyzeImage:
+    case AssistantToolName.ProcessDocument:
+    case AssistantToolName.InvestigateDatabase:
+      return tool;
+  }
+}
+
 export const collaborationSchema = z.discriminatedUnion('kind', [
+  summary.extend({
+    kind: z.literal('specialist'),
+    seq: z.int().positive(),
+    status: assistantTurnStatusSchema,
+  }),
   summary.extend({
     kind: z.literal(EntityKind.Task),
     status: taskStatusSchema,

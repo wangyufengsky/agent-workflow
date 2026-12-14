@@ -1,0 +1,136 @@
+import { readWebsiteRequestSchema } from '@aw/shared';
+import type { ExtraProps } from 'react-markdown';
+import { type FileRoot, portablePath } from './file-scope.ts';
+
+export type FileTarget = { root: FileRoot; path: string; absolute?: string | undefined };
+export type FileIndex = { names: Map<string, FileTarget[]>; longestPrefix: number };
+const leadingHan = /^\p{Script=Han}+/u;
+
+/** 只索引服务端列出的文件。完整路径和文件名可能分别对应多个来源。 */
+export function indexFiles(files: FileTarget[]): FileIndex {
+  const names = new Map<string, FileTarget[]>();
+  let longestPrefix = 0;
+  for (const file of files) {
+    const aliases = new Set([file.path, file.path.split('/').at(-1), file.absolute]);
+    for (const key of aliases) {
+      if (!key) continue;
+      const matches = names.get(key);
+      longestPrefix = Math.max(longestPrefix, leadingHan.exec(key)?.[0].length ?? 0);
+      if (matches) matches.push(file);
+      else names.set(key, [file]);
+    }
+  }
+  return { names, longestPrefix };
+}
+
+export function resolveFile(index: FileIndex, value: string) {
+  if (!index.names.size) return;
+  let name = portablePath(value).replace(/^\.\//, '');
+  if (name.startsWith('file:///')) name = name.replace(/^file:\/\/(?=\/)/, '').replace(/^\/(?=[a-z]:\/)/i, '');
+  let matches = index.names.get(name);
+  if (!matches && name.includes('%')) {
+    try {
+      name = decodeURIComponent(name);
+    } catch (error) {
+      if (error instanceof URIError) return;
+      throw error;
+    }
+    matches = index.names.get(name);
+  }
+  if (matches) return { matches };
+  const location = /^(.+?)(?::|#L)(\d+)(?::(\d+))?$/.exec(name);
+  if (!location?.[1]) return;
+  matches = index.names.get(location[1]);
+  if (matches) return { matches, position: { line: Number(location[2]), column: Number(location[3] ?? 1) } };
+}
+
+export function isWebUrl(url: string) {
+  return /^https?:\/\//i.test(url) && readWebsiteRequestSchema.safeParse({ url }).success;
+}
+
+type Part = { value: string; kind?: 'web' | 'file' };
+// 网址保留参数与片段，排除中文断句；文件名按完整词匹配，避免把其他路径的尾部当成本地文件。
+const token =
+  /(?:\p{Script=Han}+)?https?:\/\/[^\s<>"'`，。；：！？、（）【】「」“”‘’]+|[^\s<>"'`，。；：！？、（）【】「」“”‘’,;()[\]{}]+/giu;
+export function linkParts(value: string, index: FileIndex): Part[] {
+  if (resolveFile(index, value)) return [{ value, kind: 'file' }];
+  const result: Part[] = [];
+  let end = 0;
+  for (const m of value.matchAll(token)) {
+    let start = m.index;
+    let text = m[0].replace(/[.,;!?]+$/, '');
+    if (text.endsWith(')')) {
+      const excess = text.split(')').length - text.split('(').length;
+      if (excess > 0) text = text.slice(0, -Math.min(excess, /\)+$/.exec(text)?.[0].length ?? 0));
+    }
+    const prefix = leadingHan.exec(text)?.[0] ?? '';
+    const url = text.slice(prefix.length);
+    let kind: Part['kind'];
+    if (isWebUrl(url)) {
+      start += prefix.length;
+      text = url;
+      kind = 'web';
+    } else if (resolveFile(index, text)) kind = 'file';
+    else if (index.names.size && text.includes('.') && !text.includes('://')) {
+      // 中文句子没有空格时，按最长已知名称匹配。只尝试索引里可能出现的前缀长度，保留完整目录。
+      const name = text.replace(/(\.[a-zA-Z0-9]+)\p{Script=Han}+$/u, '$1');
+      for (let i = Math.max(0, prefix.length - index.longestPrefix); i <= prefix.length; i++) {
+        const candidate = name.slice(i);
+        if (i && /^[\\/]/.test(candidate)) break;
+        if (!resolveFile(index, candidate)) continue;
+        start += i;
+        text = candidate;
+        kind = 'file';
+        break;
+      }
+    }
+    if (!kind) continue;
+    if (start > end) result.push({ value: value.slice(end, start) });
+    result.push({ value: text, kind });
+    end = start + text.length;
+  }
+  if (end < value.length) result.push({ value: value.slice(end) });
+  return result;
+}
+
+type Element = NonNullable<ExtraProps['node']>;
+type Node = Element['children'][number];
+
+/** 在 Markdown 已划分代码块、链接和普通文字后再标记，原始消息和复制内容不变。 */
+export function messageLinks(index: FileIndex) {
+  function transform(node: Node): Node[] {
+    if (node.type === 'element') {
+      if (node.tagName === 'pre') return [node];
+      if (node.tagName === 'a') {
+        const href = node.properties.href;
+        if (typeof href === 'string' && resolveFile(index, href)) node.properties.dataFile = href;
+        // GFM 自动链接把紧跟的中文句号及正文也纳入网址。
+        const label = node.children[0];
+        if (
+          node.children.length === 1 &&
+          label?.type === 'text' &&
+          /^https?:\/\//i.test(label.value) &&
+          (href === label.value || node.position?.start.offset === label.position?.start.offset)
+        )
+          return transform(label);
+        return [node];
+      }
+      node.children = node.children.flatMap(transform);
+    }
+    if (node.type !== 'text') return [node];
+    return linkParts(node.value, index).map(({ kind, value }): Node => {
+      const text = { type: 'text', value } as const;
+      return kind
+        ? {
+            type: 'element',
+            tagName: 'a',
+            properties: kind === 'web' ? { href: value } : { dataFile: value },
+            children: [text],
+          }
+        : text;
+    });
+  }
+  return () => (root: Pick<Element, 'children'>) => {
+    root.children = root.children.flatMap(transform);
+  };
+}

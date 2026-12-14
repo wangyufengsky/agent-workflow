@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   ATTACHMENT_BYTES_MAX,
   compactAssistantOp,
+  createConversationOp,
   ErrorCode,
   getAssistantContextOp,
   getAssistantTodosOp,
@@ -207,4 +208,50 @@ it('按当前会话读取待办的真实进度，手动压缩保留消息序号�
   expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
   expect(t.app.services.assistant.transcript(id, 0).entries).toEqual(expect.arrayContaining(before));
   expect(t.app.services.assistant.contextSource(id).sessionId).toBe(session);
+});
+
+it('普通对话只读所选项目，不能借项目参数跨项目或绕过开发工作区', async () => {
+  const path = 'src/说明.md';
+  const { project } = await addProject(t, { files: { [path]: '项目说明' } });
+  const { id } = (await t.call(createConversationOp, { projectId: project.id })).body;
+  const scope = { id, projectId: project.id };
+  expect((await t.call(listWorkspaceFilesOp, { ...scope, mode: 'paths' })).body.items).toContainEqual({
+    path,
+    directory: false,
+  });
+  expect((await t.call(readWorkspaceFileOp, { ...scope, path })).body).toMatchObject({
+    kind: 'text',
+    content: '项目说明',
+  });
+  for (const target of ['../README.md', '.git/config']) {
+    expect((await t.call(readWorkspaceFileOp, { ...scope, path: target })).status).toBeGreaterThanOrEqual(400);
+  }
+  const plain = (await t.call(createConversationOp, {})).body;
+  const dev = await open(project.id);
+  for (const invalid of [
+    { id: plain.id },
+    { id: dev.scope.id },
+    { projectId: 'another' },
+    { workspaceId: dev.scope.workspaceId },
+  ]) {
+    expect((await t.call(listWorkspaceFilesOp, { ...scope, ...invalid })).status).toBeGreaterThanOrEqual(400);
+    expect((await t.call(readWorkspaceFileOp, { ...scope, ...invalid, path })).status).toBeGreaterThanOrEqual(400);
+  }
+});
+
+it('无项目时仅预览本对话目录内的文件，不跨对话跟随链接', async () => {
+  const { id } = (await t.call(createConversationOp, {})).body;
+  const other = (await t.call(createConversationOp, {})).body;
+  const folder = t.app.services.assistant.filesDir(id);
+  const second = t.app.services.assistant.filesDir(other.id);
+  await mkdir(join(folder, '报告'), { recursive: true });
+  await mkdir(second, { recursive: true });
+  await writeFile(join(folder, '报告', '一.md'), '# 已完成');
+  await writeFile(join(second, '二.md'), '其他内容');
+  await symlink(second, join(folder, '外部'), 'junction');
+  const preview = (path: string) => t.call(readWorkspaceFileOp, { id, source: 'conversation', path });
+  expect((await preview('报告/一.md')).body).toMatchObject({ kind: 'text', content: '# 已完成' });
+  for (const path of ['外部/二.md', join(second, '二.md'), '不存在.md']) {
+    expect((await preview(path)).body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
+  }
 });

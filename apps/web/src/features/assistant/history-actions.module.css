@@ -6,19 +6,49 @@
   font-size: var(--fs-sm);
   min-width: 0;
 }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  margin-top: var(--s-1);
+}
 .action {
-  background: transparent;
+  display: grid;
+  place-items: center;
+  anchor-scope: --message-action;
+  anchor-name: --message-action;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-md);
   color: var(--sub);
-  border: 0;
-  padding: var(--s-1);
-  border-radius: var(--s-1);
-  font-size: var(--fs-sm);
-  cursor: pointer;
 }
 .action:hover,
 .action:focus-visible {
-  background: var(--bg-sunken);
+  background: var(--fill-3);
   color: var(--ink);
+}
+.action [role="tooltip"] {
+  position: fixed;
+  position-anchor: --message-action;
+  position-area: top;
+  position-try-fallbacks: flip-block;
+  margin-bottom: var(--s-1);
+  z-index: 1;
+  display: none;
+  width: max-content;
+  padding: var(--s-1) var(--s-3);
+  background: var(--ink-strong);
+  color: var(--bg);
+  box-shadow: var(--shadow-pop);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  pointer-events: none;
+}
+.action:hover [role="tooltip"],
+.actions:not(:has(.action:hover)) .action:focus-visible [role="tooltip"] {
+  display: block;
 }
 .prompt {
   white-space: pre-wrap;
@@ -41,10 +71,4 @@
   border-inline-start: 2px solid var(--line);
   padding-inline-start: var(--s-3);
   color: var(--sub);
-}
-
-@media (hover: hover) {
-  [data-message-key]:not(:hover, :focus-within) .action {
-    opacity: 0;
-  }
 }

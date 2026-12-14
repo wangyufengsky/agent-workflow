@@ -849,3 +849,11 @@
 .track > [data-done] {
   background: var(--accent);
 }
+.browserOptions {
+  color: var(--accent);
+  padding-inline: var(--s-1);
+  border-radius: var(--r-xs);
+}
+.browserOptions:hover {
+  background: var(--fill-2);
+}

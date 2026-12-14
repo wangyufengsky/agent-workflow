@@ -14,6 +14,7 @@ import {
   IMAGE_ANALYSIS_CLEANUP_TIMEOUT_MS,
   IMAGE_ANALYSIS_TIMEOUT_MS,
   IMAGE_PROCESSOR_ROLE_KEY,
+  listCollaborationsOp,
   listTasksOp,
   OPENCODE_ASSISTANT_AGENT,
   OPENCODE_IMAGE_AGENT,
@@ -365,6 +366,8 @@ describe('助手消息的附件（30 §5）', () => {
 
     const result = say(conversation.id, '请读图', [image.id]);
     const reader = await started.promise;
+    const work = async () => (await t.call(listCollaborationsOp, { id: conversation.id })).body.items;
+    expect(await work()).toMatchObject([{ kind: 'specialist', title: '图像处理员', status: 'running' }]);
     expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(1);
     clock.advance(IMAGE_ANALYSIS_TIMEOUT_MS);
     if (stalled !== null) {
@@ -376,6 +379,7 @@ describe('助手消息的附件（30 §5）', () => {
       isError: true,
       result: { code: ErrorCode.ImageAnalysisFailed, message: 'Image analysis timed out' },
     });
+    expect(await work()).toMatchObject([{ kind: 'specialist', status: 'failed' }]);
     if (stalled === null) {
       expect(t.fake.aborts).toContain(reader);
       expect(t.fake.sessions.some((s) => s.id === reader)).toBe(false);
