@@ -169,6 +169,7 @@ export const TOOL_COPY = {
     [AssistantToolName.EditXlsx]: '修改 Excel 文件',
     [AssistantToolName.ReviseDocx]: '改写 Word 文件',
     [AssistantToolName.ReadBrowser]: '读取我的预览',
+    [AssistantToolName.SuggestDevelopment]: '建议开发方式',
     [AssistantToolName.ShowChart]: '画图',
     [AssistantToolName.ShowFlowchart]: '画流程图',
     [AssistantToolName.ExportDeck]: '导出 PPT',

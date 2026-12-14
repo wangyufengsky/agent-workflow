@@ -33,6 +33,7 @@ import {
   ServerEventType,
   showChartInputSchema,
   showFlowchartInputSchema,
+  suggestDevelopmentInputSchema,
 } from '@aw/shared';
 import { z } from 'zod';
 import type { Clock } from '../../core/clock.ts';
@@ -214,6 +215,13 @@ export function helperTools(deps: HelperToolDeps): AssistantTool[] {
         });
         return { opened: true };
       },
+    },
+    {
+      name: AssistantToolName.SuggestDevelopment,
+      description:
+        'Offer a development choice before editing project code. Summarize the requested change and explain why direct work or a formal task fits. This only displays a suggestion. End the turn and let the user choose.',
+      input: suggestDevelopmentInputSchema,
+      handler: () => ({ suggested: true }),
     },
     {
       name: AssistantToolName.ShowChart,

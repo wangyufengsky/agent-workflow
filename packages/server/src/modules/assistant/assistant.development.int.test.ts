@@ -572,3 +572,83 @@ it('按锁文件安装的包可一次释放，包内多出的 JSON 和环境配�
   expect(await repo.git('rev-parse', String(workspace.branch))).toBe(workspace.baseSha);
   expect(await readFile(join(repo.path, 'lib/dist/tsdoc-metadata.json'), 'utf8')).toBe(metadata);
 });
+
+it('确认后按指定名称开独立分支或在当前目录新建分支，重名时不改动本地文件', async () => {
+  const { project, repo } = await addProject(app);
+  const input = { projectId: project.id, agentId: Role.Build };
+  const before = await readHead(repo.path);
+  await writeFile(join(repo.path, 'README.md'), '用户原稿');
+  const isolated = await app.call(openDevelopmentConversationOp, {
+    ...input,
+    kind: Kind.Isolated,
+    branch: 'fix/label',
+  });
+  expect(isolated.body.workspace?.branch).toBe('fix/label');
+  expect(await readHead(repo.path)).toEqual(before);
+  const direct = { ...input, kind: Kind.Direct, branch: 'fix/local' };
+  const opened = await app.call(openDevelopmentConversationOp, direct);
+  expect(opened.body.workspace?.originalPaths).toContain('README.md');
+  expect(await readHead(repo.path)).toMatchObject({ branch: direct.branch, commit: before.commit });
+  for (const branch of ['fix/label', '-bad', 'bad name']) {
+    expect((await app.call(openDevelopmentConversationOp, { ...direct, branch })).status).toBeGreaterThanOrEqual(400);
+  }
+  expect(await readHead(repo.path)).toMatchObject({ branch: direct.branch });
+  expect(await readFile(join(repo.path, 'README.md'), 'utf8')).toBe('用户原稿');
+});
+
+it('交付范围只用于确认后的 Build 轮，普通追问不会继承合并和推送', async () => {
+  const { project } = await addProject(app);
+  const { body: c } = await app.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: Kind.Direct,
+    agentId: Role.Build,
+  });
+  const done = waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (v) => v.id === c.id && !v.busy);
+  const delivery = { mode: 'mergePush' as const, target: 'release/test' };
+  expect((await app.call(sendAssistantMessageOp, { ...message(c.id), delivery })).status).toBe(200);
+  await done;
+  expect(app.fake.prompts.at(-1)?.system).toContain('release/test');
+  expect(app.fake.prompts.at(-1)?.system).toContain('Push only the merged target');
+  await send(c.id);
+  expect(app.fake.prompts.at(-1)?.system).not.toContain('release/test');
+  const { body: basic } = await app.call(createConversationOp, { projectId: project.id });
+  expect((await app.call(sendAssistantMessageOp, { ...message(basic.id), delivery })).status).toBe(400);
+});
+
+it('一次确认允许本轮工作区编辑、合并并推送本地测试目标，其他分支仍需确认', async () => {
+  const { project, repo } = await addProject(app);
+  const origin = join(app.dataDir, 'test-origin.git');
+  await repo.git('init', '--bare', origin);
+  await repo.git('remote', 'add', 'origin', origin);
+  await repo.git('config', 'user.name', 'aw-test');
+  await repo.git('config', 'user.email', 'aw-test@example.com');
+  const { body: c } = await app.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: Kind.Isolated,
+    branch: 'fix/label',
+    agentId: Role.Build,
+  });
+  const cwd = c.workspace?.directory;
+  if (!cwd) throw new Error('Missing workspace');
+  await writeFile(join(cwd, 'README.md'), '本次修改');
+  await runGit(['commit', '-am', 'fix: label'], { cwd });
+  const id = project.id;
+  app.fake.enqueue(
+    script()
+      .requestPermission('edit', ['README.md'], { filePath: 'README.md' })
+      .callAppTool('git_merge', { id, source: 'fix/label', target: 'main', strategy: 'merge', message: 'merge title' })
+      .callAppTool('git_push', { id, branch: 'main' })
+      .callAppTool('git_push', { id, branch: 'fix/label' }),
+  );
+  const finished = waitForEvent(
+    app.app.events,
+    ServerEventType.AssistantUpdated,
+    (v) => v.id === c.id && (!v.busy || !!v.pendingPermissions.length),
+  );
+  await app.call(sendAssistantMessageOp, { ...message(c.id), delivery: { mode: 'mergePush', target: 'main' } });
+  const result = await finished;
+  expect(result.pendingPermissions).toEqual([]);
+  expect(result.pendingConfirmationIds).toHaveLength(1);
+  expect((await runGit(['show', 'main:README.md'], { cwd: origin })).stdout).toBe('本次修改');
+  expect((await runGit(['branch', '--list', 'fix/label'], { cwd: origin })).stdout).toBe('');
+});

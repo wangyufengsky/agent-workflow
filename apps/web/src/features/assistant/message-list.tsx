@@ -9,6 +9,7 @@ import {
   MCP_ASSISTANT_TOOL_PREFIX,
   needsConfirmationOutputSchema,
   PermissionDecision,
+  suggestDevelopmentInputSchema,
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
@@ -52,6 +53,7 @@ import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { ConversationLinks } from './conversation-links.tsx';
 import { DelegationSource } from './delegations.tsx';
+import { DevelopmentProposal } from './direct-development.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { executionHistory } from './execution-history.ts';
 import { FileCard } from './file-card.tsx';
@@ -60,8 +62,9 @@ import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
 import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
+import { TurnResult } from './turn-result.tsx';
 import { ImplementationPlan } from './workspace-context.tsx';
-import { openPanel } from './workspace-state.ts';
+import { inWorkspace, openPanel } from './workspace-state.ts';
 
 /** 确认卡承担审批。同轮汇总只合并成功返回且在当前历史中确实有定位的委派。 */
 function representedByCard(tool: string, result: ToolResult | undefined, delegated: ReadonlySet<string>): boolean {
@@ -204,6 +207,7 @@ type Rendered = {
   onContinue: (() => void) | null;
   /** Where the latest turn starts: the last user message's `seq`. */
   turnStart: number;
+  user: Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.UserMessage }> | undefined;
   planSeq: number | undefined;
   /** The text or thinking the assistant is writing right now (a typing caret, the thinking's last lines). */
   writingKey: string | number | undefined;
@@ -245,6 +249,23 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
       );
     case TranscriptEntryKind.ToolCall: {
       const result = ctx.results.get(entry.data.callId);
+      if (
+        entry.data.tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment &&
+        result?.data.status === 'completed' &&
+        entry.seq > ctx.turnStart &&
+        !ctx.conversation.delegationParentId
+      ) {
+        const parsed = suggestDevelopmentInputSchema.safeParse(entry.data.input);
+        if (parsed.success)
+          return (
+            <DevelopmentProposal
+              conversation={ctx.conversation}
+              suggestion={parsed.data}
+              seq={entry.seq}
+              user={ctx.user?.data}
+            />
+          );
+      }
       if (representedByCard(entry.data.tool, result, ctx.work.delegated)) return null;
       // Only a call of the turn in progress can still run; one left without a result earlier was stopped.
       const running = ctx.conversation.busy && entry.seq > ctx.turnStart;
@@ -431,7 +452,8 @@ function Stream({
     [entries],
   );
   const permissions = useMemo(() => permissionHistory(entries), [entries]);
-  const turnStart = entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq ?? -1;
+  const user = entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage);
+  const turnStart = user?.seq ?? -1;
   const writingKey =
     conversation.busy && last !== undefined && 'partId' in last && last.data.text !== '' ? keyOf(last) : undefined;
   const seconds = useMemo(() => thinkingSeconds(entries), [entries]);
@@ -455,6 +477,7 @@ function Stream({
       results,
       onContinue,
       turnStart,
+      user,
       planSeq,
       writingKey,
       seconds,
@@ -468,6 +491,7 @@ function Stream({
       results,
       onContinue,
       turnStart,
+      user,
       planSeq,
       writingKey,
       seconds,
@@ -540,6 +564,12 @@ function Stream({
             </Fragment>
           );
         })}
+        {!conversation.busy &&
+          inWorkspace(conversation) &&
+          !conversation.delegationParentId &&
+          conversation.usage.latest?.agent?.role === DevelopmentRole.Build && (
+            <TurnResult conversation={conversation} entries={entries} turnStart={turnStart} />
+          )}
         {thinking && <Thinking queuePosition={conversation.queuePosition} />}
       </div>
       {!stick.following && <LatestButton unseen={stick.unseen} onClick={stick.toLatest} />}

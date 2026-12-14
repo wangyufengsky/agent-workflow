@@ -12,6 +12,13 @@ import { assistantPageRefSchema } from '../api/assistant.ts';
 
 /** `get_current_time` (15 §3): the user's local time, so the model can answer「明天几号」without guessing. */
 export const getCurrentTimeInputSchema = z.object({});
+
+export const suggestDevelopmentInputSchema = z.object({
+  requirement: z.string().trim().min(1),
+  recommendation: z.enum(['direct', 'task']),
+  reason: z.string().trim().min(1),
+});
+export type DevelopmentSuggestion = z.infer<typeof suggestDevelopmentInputSchema>;
 export const getCurrentTimeOutputSchema = z.object({
   /** ISO 8601 with the local offset, e.g. `2026-10-21T14:03:00+08:00`. */
   now: z.string(),

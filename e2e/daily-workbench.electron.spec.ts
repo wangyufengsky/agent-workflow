@@ -387,8 +387,14 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await expect(dialog).toContainText(cwd);
     await dialog.getByLabel('编辑计划', { exact: true }).fill(plan + ' 运行 node test.cjs。');
     await dialog.getByRole('button', { name: '确认切换到 Build 并实施' }).click();
-    await messages.getByRole('button', { name: '允许一次', exact: true }).click({ timeout: 30000 });
     await expect(messages).toContainText('已修改加法', { timeout: 30000 });
+    await expect(messages.getByRole('button', { name: '允许一次', exact: true })).toHaveCount(0);
+    const changesCard = messages.locator('section').filter({ hasText: '本轮修改了 1 个文件' });
+    await changesCard.getByText(file, { exact: true }).click();
+    await expect(changesCard).toContainText('a + b');
+    await changesCard.getByRole('button', { name: '提交代码', exact: true }).click();
+    await expect(dialog.getByLabel('验证通过后')).toHaveValue('commit');
+    await dialog.getByRole('button', { name: '取消' }).click();
     const fixed = original.replace('a - b', 'a + b');
     expect(readFileSync(source, 'utf8')).toBe(fixed);
     await button('更改').click();
@@ -470,7 +476,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await expect.poll(() => existsSync(join(cwd, 'tested.txt')), { timeout: 15000 }).toBe(true);
     expect(readFileSync(join(cwd, 'tested.txt'), 'utf8')).toBe('3');
     await terminal.getByRole('button', { name: '收起终端' }).click();
-    await button('撤销修改').click();
+    await messages.getByRole('button', { name: '撤销本轮', exact: true }).click();
     await expect(dialog).toContainText(file);
     await dialog.getByRole('button', { name: '撤销修改' }).click();
     await expect(button('恢复修改')).toBeVisible();

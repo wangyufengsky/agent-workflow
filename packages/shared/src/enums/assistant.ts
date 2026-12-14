@@ -70,6 +70,7 @@ export const AssistantToolName = {
   ReviseDocx: 'revise_docx',
   ReadBrowser: 'browser_read',
   /** A bar, line or pie chart in the conversation (35 §3.1). */
+  SuggestDevelopment: 'suggest_development',
   ShowChart: 'show_chart',
   /** A flowchart in the conversation (35 §3.2). */
   ShowFlowchart: 'show_flowchart',

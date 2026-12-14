@@ -26,6 +26,7 @@ import {
   EntityKind,
   ErrorCode,
   type ExternalMcpServerDTO,
+  DevelopmentWorkspaceKind as Kind,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_SERVER_NAME,
@@ -63,7 +64,7 @@ import {
   type NewTranscriptEntry,
   type SessionView,
 } from '../attempts/index.ts';
-import type { RepoLocks } from '../git/index.ts';
+import { type RepoLocks, readStatus } from '../git/index.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
 import {
   type AssistantPrompt,
@@ -91,6 +92,8 @@ import { expandAssistantCommand, resolveAssistantCommand } from './assistant.com
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, fitContinuation } from './assistant.continuation-budget.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
+import { deliveryApproval, deliveryInstruction } from './assistant.delivery.ts';
+import { editPath } from './assistant.edits.ts';
 import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
 import { recoveryContext } from './assistant.recovery-context.ts';
@@ -140,6 +143,7 @@ type Turn = {
   compacting?: boolean;
   delegation: AbortController;
   intent: string;
+  delivery?: ReturnType<typeof deliveryApproval>;
   source: 'user' | 'app';
   sourceSeq?: number;
   confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
@@ -411,12 +415,19 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       filesDir: c.workspaceId === null ? `. (absolute: ${filesDir(c.id)})` : filesDir(c.id),
     });
     const agent = agentOf(c);
-    if (!agent) return rendered;
+    if (!agent)
+      return (
+        rendered +
+        '\n\nGeneral conversation. No development workspace is active. For project edit requests call agent-workflow-app_suggest_development before any inspection. The files directory is only for chat outputs.'
+      );
     return [
       rendered,
       `Development workspace: ${runDirectory(c.id)}. The conversation output folder is separate. Work only in the stated project workspace.`,
       `Selected development agent: ${agent.name} (${agent.role}). ${agent.description}`,
       'When independent checks or parallel work would help, use agent-workflow-app_delegate_work once per goal. Provide goal, expected output and only relevant material or attachmentIds from this conversation. Default to readonly. Only a Build parent may request build in an isolated workspace under the existing approval policy. Report queued work accurately. End this turn after dispatch to free the model slot. Results arrive here with their delegation IDs, without polling or resubmitting.',
+      agent.role === DevelopmentRole.Build
+        ? 'Work directly in this approved workspace. Inspect relevant files, implement requested edits and run focused tests. Keep changes local unless this turn explicitly authorizes Git delivery. Approval for a previous delivery never carries over. Report changed files, verification results and any remaining work.'
+        : 'Use native read tools for project questions. Do not edit, commit, merge or push.',
       agent.prompt,
     ]
       .filter(Boolean)
@@ -893,6 +904,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         await automatic(PermissionDecision.Reject);
         return;
       }
+      if (
+        turn.delivery &&
+        event.permission === 'edit' &&
+        event.patterns.length &&
+        event.patterns.every((path) => editPath(turn.directory, path))
+      ) {
+        await automatic(PermissionDecision.Once);
+        return;
+      }
       // 通用助手的自有附件目录允许直接编辑。开发工作区包含用户文件，按会话确认具体路径。
       if (event.permission !== 'bash' && c.permissionMode === PermissionMode.Ask) {
         const saving = pendingGrant();
@@ -1166,6 +1186,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     onBeforeRemove(cleanup: typeof beforeRemove) {
       beforeRemove = cleanup;
     },
+    takeDelivery(id: string, operationId: string, input: Record<string, unknown>) {
+      const turn = live.get(id)?.turn;
+      if (turn && !turn.delegation.signal.aborted) return turn.delivery?.(operationId, input);
+    },
     async approveOperation(id: string, operationId: string, risk: OperationRisk, input: Record<string, unknown>) {
       if (risk === OperationRisk.Read) return true;
       const c = get(id);
@@ -1425,7 +1449,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         }
       };
       checkDraft();
-      development.agents.find(agentId, projectId);
+      const agent = development.agents.find(agentId, projectId);
+      if (input.branch && (input.workspaceId || (kind === Kind.Direct && agent.role !== DevelopmentRole.Build)))
+        throw new AppError(ErrorCode.ValidationFailed, 'Cannot create a branch for this workspace selection');
       const workspace = input.workspaceId
         ? development.active(input.workspaceId, projectId)
         : await development.createWorkspace(input);
@@ -1708,6 +1734,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       skillIds = [],
       command,
       delegationId,
+      delivery,
     }: SendAssistantMessageRequest): Promise<AssistantConversationDTO> {
       const state = liveOf(id);
       if (state.busy || state.sending || state.deleting || state.stopping)
@@ -1722,7 +1749,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const skills = deps.skills.selected(skillIds, c.projectId);
       const optional = deps.skills.automatic(c.projectId).filter((item) => !skillIds.includes(item.id));
       const available = [...skills, ...optional];
-      const systemText = system(c, page, 'user');
+      if (delivery && agentOf(c)?.role !== DevelopmentRole.Build)
+        throw new AppError(ErrorCode.ValidationFailed, 'Delivery requires a Build workspace');
+      const systemText = [
+        system(c, page, 'user'),
+        ...(delivery ? ['User-selected delivery for this turn only: ' + deliveryInstruction(delivery)] : []),
+      ].join('\n\n');
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
       repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
       let shown: { sent: AttachmentDTO[]; seq: number } | undefined;
@@ -1759,6 +1791,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
               'Assistant stopped before the message was sent; your draft is retained',
             );
           state.attached.clear();
+          if (delivery) {
+            const workspace = workspaceOf(id);
+            const branch =
+              delivery.mode === 'local' || delivery.mode === 'commit'
+                ? null
+                : (await readStatus(workspace.directory, { readOnly: true, includeUntracked: false })).branch;
+            turn.delivery = deliveryApproval(
+              delivery,
+              workspace.projectId,
+              branch === workspace.branch ? branch : null,
+            );
+          }
           turn.intent = text;
           turn.command = selectedCommand;
           turn.skills = createSkillRuntime(available, deps.skills);

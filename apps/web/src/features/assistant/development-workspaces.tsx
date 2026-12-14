@@ -1,9 +1,12 @@
 import {
   type AssistantConversationDTO,
+  type DevelopmentDelivery,
+  DevelopmentRole,
   type DevelopmentWorkspaceInfo,
   DevelopmentWorkspaceKind as Kind,
   listDevelopmentWorkspacesOp,
   openDevelopmentConversationOp,
+  PermissionMode,
   releaseDevelopmentWorkspaceOp,
   DevelopmentWorkspaceStatus as Status,
   trustDevelopmentProjectOp,
@@ -19,13 +22,15 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { DEV_COPY } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
-import { DEVELOPMENT_COPY as C } from '../../copy/development.ts';
+import { DEVELOPMENT_COPY as C, DIRECT_COPY as D } from '../../copy/development.ts';
 import { ACTIVITY_COPY } from '../../copy/workspace-activity.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { environmentQuery } from '../onboarding/environment.queries.ts';
+import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery, updateConversation } from './assistant.queries.ts';
 import s from './development.module.css';
+import { useDelivery } from './development-delivery.tsx';
 import { openPanel, updateWorkbench } from './workspace-state.ts';
 
 function Changes({ files }: { files: string[] }) {
@@ -183,7 +188,14 @@ function Existing({
   );
 }
 
+function preferredKind(projectId?: string | null) {
+  return projectId && localStorage.getItem('aw.development.kind.' + projectId) === Kind.Direct
+    ? Kind.Direct
+    : Kind.Isolated;
+}
+
 export function WorkspaceDialog({
+  launch,
   source,
   agentId,
   initialProjectId,
@@ -191,6 +203,12 @@ export function WorkspaceDialog({
   onOpened,
   close,
 }: {
+  launch?: {
+    text: string;
+    modelPreference: AssistantConversationDTO['modelPreference'];
+    permissionMode: PermissionMode;
+    send: (conversation: AssistantConversationDTO, delivery?: DevelopmentDelivery) => void;
+  };
   source?: AssistantConversationDTO | undefined;
   agentId?: string | undefined;
   initialWorkspaceId?: string;
@@ -203,12 +221,20 @@ export function WorkspaceDialog({
   const navigate = useNavigate();
   const name = useId();
   const [project, setProject] = useState(initialProjectId);
-  const [choice, choose] = useState<string>(initialWorkspaceId ?? Kind.Isolated);
+  const build = !!launch && agentId === DevelopmentRole.Build;
+  const [choice, choose] = useState<string>(
+    initialWorkspaceId ?? (build ? preferredKind(initialProjectId) : launch ? Kind.Direct : Kind.Isolated),
+  );
+  const [branch, setBranch] = useState('');
+  const [permission, setPermission] = useState(launch?.permissionMode ?? PermissionMode.Ask);
   const [ref, setRef] = useState('');
-  const [carry, setCarry] = useState(false);
-  const projectId = projects.data?.find((p) => p.id === project)?.id ?? projects.data?.[0]?.id ?? '';
+  const [carry, setCarry] = useState(!!launch);
+  const projectId =
+    projects.data?.find((p) => p.id === project)?.id ??
+    (launch && initialProjectId ? '' : (projects.data?.[0]?.id ?? ''));
   const sourceId = source?.id;
   const changeDraft =
+    !launch &&
     !!source?.workspace &&
     source.projectId === projectId &&
     !source.usage.latest &&
@@ -233,14 +259,30 @@ export function WorkspaceDialog({
     mutationFn: (trusted: boolean) => callOperation(trustDevelopmentProjectOp, { projectId, trusted }),
     onSuccess: () => Promise.all([refresh(), client.invalidateQueries({ queryKey: environmentQuery.queryKey })]),
   });
-  const direct = choice === Kind.Direct;
+  const direct = choice === Kind.Direct || (build && choice === Kind.Isolated && data?.commit === null);
+  const newBranch = build && !existing ? branch.trim() : '';
+  const delivery = useDelivery(
+    existing ? existing.branch : newBranch || (direct ? (data?.branch ?? null) : null),
+    data?.branch ?? null,
+  );
+  const action = build
+    ? D.start
+    : launch
+      ? agentId === DevelopmentRole.Plan
+        ? D.plan
+        : D.readonly
+      : changeDraft
+        ? C.change
+        : C.start;
   const start = useMutation({
     mutationFn: () =>
       callOperation(openDevelopmentConversationOp, {
         projectId,
         kind: direct ? Kind.Direct : Kind.Isolated,
         ...(existing && { workspaceId: existing.id }),
-        ...(choice === Kind.Isolated && ref.trim() && { ref: ref.trim() }),
+        ...(!direct && choice === Kind.Isolated && ref.trim() && { ref: ref.trim() }),
+        ...(newBranch && { branch: newBranch }),
+        ...(launch && { permissionMode: permission, modelPreference: launch.modelPreference }),
         sourceId,
         agentId,
         changeDraft,
@@ -249,6 +291,13 @@ export function WorkspaceDialog({
     onSuccess: async (c) => {
       if (c.id === sourceId) updateWorkbench(c.id, { refs: [], tree: [], query: '', diagnosticPaths: undefined });
       await updateConversation(client, c);
+      if (launch) {
+        if (build && !existing)
+          localStorage.setItem('aw.development.kind.' + projectId, direct ? Kind.Direct : Kind.Isolated);
+        launch.send(c, build ? delivery.value : undefined);
+        close();
+        return;
+      }
       onOpened?.(c.id);
       close();
       await navigate({ to: ROUTES.home, search: { conversation: c.id } });
@@ -262,7 +311,7 @@ export function WorkspaceDialog({
   return (
     <Dialog
       open
-      title={changeDraft ? C.change : C.start}
+      title={build ? D.confirm : action}
       onOpenChange={close}
       footer={
         <>
@@ -275,18 +324,21 @@ export function WorkspaceDialog({
             disabled={
               !data ||
               trust.isPending ||
+              (build && !delivery.value) ||
+              (!!launch && !data.trusted && !!(existing?.configSources ?? data.configSources).length) ||
               (!direct && (choice === Kind.Isolated ? !data.commit : existing?.status !== Status.Ready))
             }
             onClick={() => start.mutate()}
           >
-            {changeDraft ? C.change : C.start}
+            {action}
           </Button>
         </>
       }
     >
-      <div className={s.content}>
+      <div className={launch ? s.launch : s.content}>
+        {launch && <pre className={s.files}>{launch.text}</pre>}
         {projects.isError && <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />}
-        {projects.data?.length === 0 && (
+        {(projects.data?.length === 0 || (projects.data && !projectId)) && (
           <Link to={ROUTES.projects} onClick={close}>
             {C.projects}
           </Link>
@@ -294,26 +346,32 @@ export function WorkspaceDialog({
         {projects.isPending && COMMON_COPY.loading}
         {projectId && (
           <>
-            <label className="field">
-              {C.project}
-              <select
-                className="select"
-                value={projectId}
-                onChange={(e) => {
-                  setProject(e.target.value);
-                  choose(Kind.Isolated);
-                  setRef('');
-                  start.reset();
-                  trust.reset();
-                }}
-              >
-                {projects.data?.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {launch && initialProjectId ? (
+              <strong>{projects.data?.find((p) => p.id === projectId)?.name}</strong>
+            ) : (
+              <label className="field">
+                {C.project}
+                <select
+                  className="select"
+                  value={projectId}
+                  onChange={(e) => {
+                    setProject(e.target.value);
+                    choose(build ? preferredKind(e.target.value) : launch ? Kind.Direct : Kind.Isolated);
+                    setBranch('');
+                    setPermission(PermissionMode.Ask);
+                    setRef('');
+                    start.reset();
+                    trust.reset();
+                  }}
+                >
+                  {projects.data?.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {list.isPending && COMMON_COPY.loading}
             {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
           </>
@@ -345,32 +403,60 @@ export function WorkspaceDialog({
                 {trust.isError && <ErrorState error={trust.error} />}
               </section>
             )}
-            <section className={s.block} data-selected={choice === Kind.Isolated || undefined}>
-              <label className={s.row}>
-                <input
-                  type="radio"
-                  name={name}
-                  checked={choice === Kind.Isolated}
-                  disabled={!data.commit}
-                  onChange={() => choose(Kind.Isolated)}
-                />
-                <strong>{C.isolated}</strong>
-              </label>
-              <span>{C.isolatedTip}</span>
-              {choice === Kind.Isolated && data.commit && (
-                <label className="field">
-                  {C.reference}
-                  <input className="input" placeholder={C.head} value={ref} onChange={(e) => setRef(e.target.value)} />
+            <div className={launch ? s.columns : s.content}>
+              <section className={s.block} data-selected={(!direct && choice === Kind.Isolated) || undefined}>
+                <label className={s.row}>
+                  <input
+                    type="radio"
+                    name={name}
+                    checked={!direct && choice === Kind.Isolated}
+                    disabled={!data.commit}
+                    onChange={() => choose(Kind.Isolated)}
+                  />
+                  <strong>{C.isolated}</strong>
                 </label>
-              )}
-            </section>
-            <section className={s.block} data-selected={direct || undefined}>
-              <label className={s.row}>
-                <input type="radio" name={name} checked={direct} onChange={() => choose(Kind.Direct)} />
-                <strong>{C.direct}</strong>
-              </label>
-              <span>{C.directTip}</span>
-            </section>
+                <span>{C.isolatedTip}</span>
+              </section>
+              <section className={s.block} data-selected={direct || undefined}>
+                <label className={s.row}>
+                  <input type="radio" name={name} checked={direct} onChange={() => choose(Kind.Direct)} />
+                  <strong>{C.direct}</strong>
+                </label>
+                <span>{launch && !build ? C.readTip : C.directTip}</span>
+              </section>
+            </div>
+            {((choice === Kind.Isolated && data.commit) || (build && !existing)) && (
+              <div className={s.columns}>
+                {choice === Kind.Isolated && data.commit && (
+                  <label className="field">
+                    {C.reference}
+                    <input
+                      className="input"
+                      placeholder={C.head}
+                      value={ref}
+                      onChange={(e) => setRef(e.target.value)}
+                    />
+                  </label>
+                )}
+                {build && !existing && (
+                  <label className="field">
+                    {D.branch}
+                    <input
+                      className="input"
+                      value={branch}
+                      placeholder={direct ? D.keep : D.generate}
+                      onChange={(e) => setBranch(e.target.value)}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+            {build && (
+              <section className={s.block}>
+                <div className={s.columns}>{delivery.fields}</div>
+                <PermissionPicker value={permission} onChange={setPermission} />
+              </section>
+            )}
             {!!data.items.length && <strong>{C.worktrees}</strong>}
             {data.items
               .toSorted((a, b) => Number(b.id === initialWorkspaceId) - Number(a.id === initialWorkspaceId))
@@ -388,14 +474,21 @@ export function WorkspaceDialog({
                   }}
                 />
               ))}
-            {source && <span className="hint">{changeDraft ? C.changeNote : C.previous}</span>}
+            {source && <span className="hint">{launch ? D.continue : changeDraft ? C.changeNote : C.previous}</span>}
             {data.contextPreview && (
               <section className={s.block}>
                 <label className={s.row}>
                   <input type="checkbox" checked={carry} onChange={(e) => setCarry(e.target.checked)} />
                   {C.carry}
                 </label>
-                <pre className={s.files}>{data.contextPreview}</pre>
+                {launch ? (
+                  <details>
+                    <summary>{D.preview}</summary>
+                    <pre className={s.files}>{data.contextPreview}</pre>
+                  </details>
+                ) : (
+                  <pre className={s.files}>{data.contextPreview}</pre>
+                )}
               </section>
             )}
           </>

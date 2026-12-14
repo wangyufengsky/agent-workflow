@@ -59,3 +59,46 @@
   background: var(--fill-2);
   color: var(--ink);
 }
+.mode {
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  min-height: var(--s-8);
+}
+.mode:hover {
+  color: var(--ink);
+}
+
+:global(.dialog):has(.launch) {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, calc(100vw - var(--s-8)));
+}
+:global(.dialog-body):has(.launch) {
+  overflow-y: auto;
+}
+.launch,
+.columns {
+  display: grid;
+  min-width: 0;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.launch .block {
+  padding: var(--s-2) var(--s-3);
+}
+.columns > :global(.field) {
+  min-width: 0;
+  margin: 0;
+}
+.columns > :global(.hint) {
+  grid-column: 1 / -1;
+}
+@media (min-width: 600px) {
+  .launch .columns {
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+}
