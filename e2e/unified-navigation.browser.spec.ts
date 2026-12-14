@@ -1,4 +1,4 @@
-import { API_PREFIX, RuntimeStatus } from '@aw/shared';
+import { API_PREFIX, OPENCODE_VERSION, RuntimeStatus } from '@aw/shared';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { createProject } from './helpers.ts';
@@ -128,11 +128,11 @@ test('运行状态：六种 runtime 响应去往相应详情，查看不调用�
     [RuntimeStatus.VersionMismatch, '版本不符', '/environment'],
   ] as const) {
     const runtime = (url: URL) => url.pathname === `${API_PREFIX}/system/runtime`;
+    // 切换页面时旧页面仍可能刷新状态，直接提供该轮数据，避免请求转发跨过导航。
     await page.route(runtime, async (route) => {
-      const response = await route.fetch();
       const fields =
         status === RuntimeStatus.Ready ? { url: 'http://127.0.0.1', startedAt: Date.now(), offline: false } : {};
-      await route.fulfill({ response, json: { ...(await response.json()), ...fields, status } });
+      await route.fulfill({ json: { path: 'opencode', version: OPENCODE_VERSION, ...fields, status } });
     });
     await page.goto('/');
     const chip = page.getByTestId('runtime-chip');

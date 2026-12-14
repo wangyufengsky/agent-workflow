@@ -1,4 +1,4 @@
-import { type AssistantConversationDTO, ErrorCode, type ModelEffort } from '@aw/shared';
+import { type AssistantConversationDTO, ErrorCode, type ModelEffort, RuntimeStatus } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -36,8 +36,10 @@ export function useConversationModel(
   const defaultEffort = agent ?? settings['ai.defaultEffort'];
   const variant =
     preference === null ? (defaultEffort?.model === global ? defaultEffort?.variant : null) : preference.variant;
+  // 启动时服务端先返回空目录。运行状态和目录必须来自同一次环境检测。
+  const catalogReady = environment.isSuccess && environment.data.opencode.status === RuntimeStatus.Ready;
   const missing =
-    key !== undefined && catalog !== undefined && (!selected || (!!variant && !selected.variants.includes(variant)));
+    catalogReady && key !== undefined && (!selected || (!!variant && !selected.variants.includes(variant)));
   const change = (modelPreference: ModelEffort | null) => {
     if (conversation) save.mutate({ id: conversation.id, modelPreference });
     else setDraft(modelPreference);
@@ -77,7 +79,9 @@ export function useConversationModel(
         onChange={(e) => change(e.target.value ? { model: e.target.value, variant: null } : null)}
       >
         <option value="">{followLabel}</option>
-        {preference && !selected && <option value={preference.model}>{C.unavailable(preference.model)}</option>}
+        {preference && !selected && (
+          <option value={preference.model}>{missing ? C.unavailable(preference.model) : preference.model}</option>
+        )}
         {models.map((m) => (
           <option key={`${m.providerId}/${m.modelId}`} value={`${m.providerId}/${m.modelId}`}>
             {m.name} · {m.providerId}
@@ -93,7 +97,9 @@ export function useConversationModel(
           onChange={(e) => change({ model: key, variant: e.target.value || null })}
         >
           <option value="">{SETTINGS_COPY.effortDefault}</option>
-          {variant && !selected.variants.includes(variant) && <option value={variant}>{C.unavailable(variant)}</option>}
+          {variant && !selected.variants.includes(variant) && (
+            <option value={variant}>{missing ? C.unavailable(variant) : variant}</option>
+          )}
           {selected.variants.map((v) => (
             <option key={v} value={v}>
               {effortLabel(v)}

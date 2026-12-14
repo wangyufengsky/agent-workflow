@@ -55,8 +55,11 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.RuntimeUpdated:
       qc.setQueryData(queryKeys.runtime, event.data);
       // Whether models are available, and which MCP servers are connected, depends on the runtime.
-      await qc.invalidateQueries({ queryKey: queryKeys.externalMcp });
-      return qc.invalidateQueries({ queryKey: queryKeys.environment });
+      await Promise.all([
+        refreshServerQueries(qc, queryKeys.environment),
+        qc.invalidateQueries({ queryKey: queryKeys.externalMcp }),
+      ]);
+      return;
     case ServerEventType.AttemptUpdated:
       await updateAttempt(qc, event.data.attempt);
       // A research turn's progress line and status are part of its knowledge conversation (18 §4).
