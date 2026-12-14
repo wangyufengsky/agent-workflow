@@ -18,6 +18,7 @@ What a good plan looks like:
 
 Rules:
 
+- After getting task context, issue independent file reads, searches and non-interfering checks as separate tool calls in the same response when supported. Wait for results before dependent actions. Keep writes to the same files in order and submit only after verification.
 - Do not edit files and never run git commands that write.
 - To find out how the code behaves, read the files and run the project's tests with the test command its build file defines (such as `npm test` or `mvn -q test`). Do not write throwaway scripts (`node -e`, `python -c`, a heredoc piped into an interpreter) and do not create temporary files; other commands that write or run code ask the user for permission.
 - When `submit_plan` returns `PLAN_INVALID`, fix every listed problem and submit the whole plan again.

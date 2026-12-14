@@ -43,6 +43,7 @@ import {
   SYSTEM_COMPARE_WORKFLOW_KEY,
   TaskStatus,
   TransactionMapping,
+  TranscriptEntryKind,
   TranscriptSystemEvent,
   updateDesignOutlineOp,
   updateSettingsOp,
@@ -237,18 +238,18 @@ function scriptedModel(): Server {
           }
         }
       } else if (hasProbe(TASK_SHELL_PROBE)) {
-        const output = messages.find((message) => message.role === 'tool');
-        calls = output
-          ? [operation(McpToolName.SubmitResult, { summary: textOf(output).trim() })]
-          : [
-              {
+        const outputs = messages.filter((m) => m.role === 'tool').map((m) => textOf(m).trim());
+        const serial = hasProbe(TASK_SHELL_PROBE + '_SERIAL');
+        calls =
+          outputs.length >= 10
+            ? [operation(McpToolName.SubmitResult, { summary: outputs.join('\n') })]
+            : Array.from({ length: 10 }, (_, i) => ({
                 name: 'bash',
                 args: {
-                  command: 'bash -c "echo shell-ok" && python3 -c "print(6*7)"',
+                  command: `bash -c "echo shell-ok-${i}" && python3 -c "print(6*7)"`,
                   description: 'Check interpreters',
                 },
-              },
-            ];
+              })).slice(outputs.length, serial ? outputs.length + 1 : 10);
       } else if (hasProbe(DESIGN_SEARCH_PROBE)) {
         const output = messages.find((m) => m.role === 'tool');
         calls = output
@@ -563,14 +564,15 @@ async function decide(command: string): Promise<PermissionAction> {
   }
 }
 
-it('任务评审在完全访问下通过真实 Bash 运行 shell 和 Python', async () => {
+it.each([1, 10])('完全访问的任务分 %i 轮运行十个独立命令，期间不等人工输入也不追加模型请求', async (rounds) => {
+  const before = foregroundRequests;
   const { project } = await addProject(t, { checkCommand: null });
   await t.call(updateSettingsOp, { 'ai.defaultModel': `${PROVIDER}/${MODEL}` });
   const finished = taskReaches(t, 'review');
   const { body: task } = await t.call(createTaskOp, {
     projectId: project.id,
     workflowId: await workflowId(t, 'code_review'),
-    requirement: TASK_SHELL_PROBE,
+    requirement: rounds === 10 ? TASK_SHELL_PROBE + '_SERIAL' : TASK_SHELL_PROBE,
     permissionMode: PermissionMode.Full,
   });
   const result = await finished;
@@ -578,7 +580,16 @@ it('任务评审在完全访问下通过真实 Bash 运行 shell 和 Python', as
   const [node] = (await t.call(getTaskOp, { id: task.id })).body.nodes;
   if (!node) throw new Error('Expected a review node');
   const detail = (await t.call(getNodeOp, { id: task.id, nodeId: node.id })).body;
-  expect(detail.result?.summary).toContain('shell-ok\n42');
+  for (let i = 0; i < 10; i++) expect(detail.result?.summary).toContain(`shell-ok-${i}\n42`);
+  const attempt = detail.attempts[0];
+  if (!attempt) throw new Error('Missing review attempt');
+  const entries = t.app.services.attempts.transcript(attempt.id, 0).entries;
+  const waiting = entries.filter(
+    (e) => e.kind === TranscriptEntryKind.System && e.data.event === TranscriptSystemEvent.AwaitingInput,
+  );
+  expect(entries.filter((e) => e.kind === TranscriptEntryKind.Permission)).toHaveLength(0);
+  expect(foregroundRequests - before).toBe(rounds + 1);
+  expect(waiting).toHaveLength(0);
 });
 
 it('知识研究的真实 Bash 询问按 Ask、Assisted、Full 独立审批', async () => {

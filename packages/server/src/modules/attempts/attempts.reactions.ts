@@ -13,6 +13,7 @@ import {
   isDesignAttemptKind,
   MCP_TOOL_PREFIX,
   McpToolName,
+  PermissionMode,
   TranscriptSystemEvent,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
@@ -202,8 +203,7 @@ export function watchSessions(
     if (session.stopAfterSubmit && isSubmit && finished) finishSubmitted(attempt, session);
   }
 
-  /** A permission request waits in「需要你处理」until the user decides (03 §2.5). */
-
+  /** 完全访问仍按请求读取任务当前档位。原生答复不占人工等待，也不重置本次尝试的计时。 */
   function routePermission(attempt: Attempt, session: LiveSession, event: PermissionEvent) {
     if (session.seenPermissions.has(event.permissionId)) return;
     session.seenPermissions.add(event.permissionId);
@@ -211,16 +211,27 @@ export function watchSessions(
     const currentPolicy = () =>
       taskId === null ? deps.readonlyPolicy(attempt.kind, attempt.id) : { ...deps.taskPolicy(taskId), taskId };
     const policy = currentPolicy();
+    const direct = taskId !== null && policy?.mode === PermissionMode.Full;
+    const showWait = () => {
+      record(attempt, session.view.toEntries(event));
+      if (attempt.status === AttemptStatus.Running) state.park(session, attempt);
+    };
     if (!policy) {
       onPermission(attempt, event);
+      showWait();
       return;
     }
+    if (!direct) showWait();
     const outstanding = session.deciding;
-    const ticket = new AbortController();
+    const ticket = { controller: new AbortController(), waiting: !direct };
     outstanding.set(event.permissionId, ticket);
-    const signal = AbortSignal.any([ticket.signal, session.permissionStop.signal]);
+    const signal = AbortSignal.any([ticket.controller.signal, session.permissionStop.signal]);
+    const ask = (reason?: string, grant?: BashGrant | null) => {
+      onPermission(attempt, event, reason, grant);
+      if (direct) showWait();
+    };
     const decide = async () => {
-      const result = await deps.permissionReviewer.native({
+      const decision = deps.permissionReviewer.native({
         event,
         loadCall: () => session.view.permissionCall(event.callId, deps.clock, signal),
         directory: session.directory,
@@ -239,6 +250,7 @@ export function watchSessions(
                 baselineRules: attempt.permissionBaseline ?? [],
               },
       });
+      const result = decision instanceof Promise ? await decision : decision;
       if (signal.aborted) return;
       if (result.reason)
         record(attempt, [
@@ -252,7 +264,7 @@ export function watchSessions(
           ),
         ]);
       if (result.reply === undefined || currentPolicy()?.mode !== policy.mode) {
-        onPermission(attempt, event, result.reason, result.bashGrant);
+        ask(result.reason, result.bashGrant);
         return;
       }
       await deps.opencode.replyPermission({
@@ -265,7 +277,7 @@ export function watchSessions(
       .catch((err: unknown) => {
         if (signal.aborted || (err instanceof AppError && err.code === ErrorCode.PermissionRequestExpired)) return;
         deps.log.warn({ err, attemptId: attempt.id }, 'permission response failed');
-        onPermission(attempt, event);
+        ask();
       })
       .finally(() => {
         if (outstanding.get(event.permissionId) === ticket) outstanding.delete(event.permissionId);
@@ -402,7 +414,8 @@ export function watchSessions(
     const running = attempt.status === AttemptStatus.Running;
     // 命令请求单独处理失败。开始命令的迟到事件按顺序先于首条任务消息，结束命令发生在提交之后。
     if (event.type === OpencodeEventType.Error && (!running || session.firstPrompt !== null)) return;
-    if (event.type !== OpencodeEventType.Error) record(attempt, session.view.toEntries(event));
+    if (event.type !== OpencodeEventType.Error && event.type !== OpencodeEventType.PermissionAsked)
+      record(attempt, session.view.toEntries(event));
     if (running && session.firstPrompt === null) {
       if (event.type === OpencodeEventType.Retry) waitForModel(session);
       else modelAnswering(session);
@@ -469,10 +482,9 @@ export function watchSessions(
         return;
       case OpencodeEventType.PermissionAsked:
         if (running || session.finishingCommand) routePermission(attempt, session, event);
-        if (running) state.park(session, attempt);
         return;
       case OpencodeEventType.PermissionReplied:
-        session.deciding.get(event.permissionId)?.abort();
+        session.deciding.get(event.permissionId)?.controller.abort();
         session.deciding.delete(event.permissionId);
         if (session.replyingPermissions.has(event.permissionId)) {
           session.replyingPermissions.set(event.permissionId, event.reply);
