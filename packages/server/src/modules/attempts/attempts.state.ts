@@ -37,7 +37,7 @@ export type DesignContinuation = { title: string; prompt: string };
 export type LiveSession = {
   skills: SkillRuntime;
   permissionStop: AbortController;
-  deciding: Map<string, AbortController>;
+  deciding: Map<string, { controller: AbortController; waiting: boolean }>;
   seenPermissions: Set<string>;
   replyingPermissions: Map<string, PermissionDecision | undefined>;
   grants: Set<string>;
@@ -198,9 +198,10 @@ export function createAttemptState({ db, unit, clock, log, opencode, inbox, tran
 
   /** An open blocking question or a pending permission request of the attempt: the session waits for the user. */
   function waitsForUser(attemptId: string): boolean {
+    const session = sessionOf(attemptId);
     return (
-      !!sessionOf(attemptId)?.deciding.size ||
-      sessionOf(attemptId)?.browserWaiting === true ||
+      (session && [...session.deciding.values()].some((ticket) => ticket.waiting)) ||
+      session?.browserWaiting === true ||
       inbox
         .listOpen({ attemptId })
         .some(

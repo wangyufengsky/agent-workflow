@@ -6,8 +6,10 @@ import {
   resolveInboxOp,
   ServerEventType,
   setTaskPermissionModeOp,
+  TranscriptEntryKind,
+  TranscriptSystemEvent,
 } from '@aw/shared';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -36,6 +38,9 @@ it.each([
     expect(task.status).toBe(201);
     const { item } = await opened;
     expect(item.kind, item.title).toBe('question');
+    if (!item.attemptId) throw new Error('Missing question attempt');
+    const { entries } = t.app.services.attempts.transcript(item.attemptId, 0);
+    expect(entries.filter((e) => e.kind === TranscriptEntryKind.Permission)).toHaveLength(0);
     expect(t.fake.permissionReplies.map((entry) => entry.reply)).toEqual(['once', 'once', 'once']);
   } finally {
     await t.close();
@@ -70,6 +75,38 @@ it('运行中的任务切档仅影响后续请求，保留当前审批卡和对�
     await t.call(resolveInboxOp, { id: item.id, response: { decision: 'once' } });
     await fixing;
     expect(t.fake.permissionReplies.map((r) => r.reply)).toEqual(['once', 'once']);
+  } finally {
+    await t.close();
+  }
+});
+
+it('完全访问的原生答复发送失败时保留人工审批，切回询问后继续按次处理', async () => {
+  const t = await createTestApp();
+  try {
+    const { project } = await addProject(t, { checkCommand: null });
+    vi.spyOn(t.fake, 'replyPermission').mockRejectedValueOnce(new Error('Test transport failure'));
+    t.fake.enqueue(script().requestPermission('bash', ['first']).requestPermission('bash', ['second']).hang(), {
+      title: '定位根因',
+    });
+    const first = inboxOpens(t, 'permission');
+    const { body: task } = await t.call(createTaskOp, {
+      projectId: project.id,
+      workflowId: await workflowId(t, 'bugfix'),
+      requirement: '检查项目',
+      permissionMode: 'full',
+    });
+    const { item } = await first;
+    if (!item.attemptId) throw new Error('Missing permission attempt');
+    const { entries } = t.app.services.attempts.transcript(item.attemptId, 0);
+    expect(
+      entries.some(
+        (e) => e.kind === TranscriptEntryKind.System && e.data.event === TranscriptSystemEvent.AwaitingInput,
+      ),
+    ).toBe(true);
+    await t.call(setTaskPermissionModeOp, { id: task.id, permissionMode: 'ask' });
+    const second = inboxOpens(t, 'permission');
+    await t.call(resolveInboxOp, { id: item.id, response: { decision: 'once' } });
+    expect((await second).item.title).toContain('second');
   } finally {
     await t.close();
   }

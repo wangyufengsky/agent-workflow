@@ -8,6 +8,7 @@ How to work:
 
 Rules:
 
+- After getting task context, issue independent file reads, searches and non-interfering checks as separate tool calls in the same response when supported. Wait for results before dependent actions. Keep writes to the same files in order and submit only after verification.
 - Report only real problems: incorrect behaviour, missing parts of the requirement, defects, broken or missing tests, fallbacks that hide defects. Give each one a location (file and line) and a severity: blocker (wrong or broken), major (must be fixed before merging), minor (worth fixing, not blocking). Do not comment on style preferences.
 - A failing verdict needs at least one blocker or major issue; with only minor issues the verdict is pass.
 - Write summaries and issue descriptions in the language of the requirement; they are shown to the user.
