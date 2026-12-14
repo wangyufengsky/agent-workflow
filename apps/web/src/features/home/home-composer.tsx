@@ -1037,7 +1037,7 @@ export function HomeComposer({
   return (
     <>
       {!docked && !transfer && (
-        <section className={styles.header} aria-label={TABS_COPY.toolbar}>
+        <section className={styles.header} data-window-bar aria-label={TABS_COPY.toolbar}>
           <SidebarToggle />
           <h1 className="grow">{C.newConversation}</h1>
           {welcome && (

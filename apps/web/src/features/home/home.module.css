@@ -433,8 +433,15 @@
   align-items: center;
   flex: none;
   min-height: var(--header-h);
-  padding: var(--s-2) var(--s-4);
+  --header-pad: var(--s-4);
+  padding: var(--s-2) var(--header-pad);
   gap: var(--s-2);
+  flex-wrap: wrap;
+}
+/* 分屏时只有最右侧的工作台标签栏与系统按钮相邻。 */
+.newChat > .header,
+.conversationMain:only-child > .header {
+  padding-right: calc(var(--header-pad) + var(--window-controls-width));
 }
 .header h1 {
   font-size: var(--fs-md);
@@ -449,6 +456,10 @@
 .header .name {
   flex: 1;
   min-width: min(22%, 8rem);
+}
+/* 长标题的切换按钮旁也保留一段可拖动的空白。 */
+.header .name > button {
+  max-width: max(var(--s-10), calc(100% - min(var(--s-12), var(--window-controls-width))));
 }
 .project {
   --project-label-display: none;
@@ -471,8 +482,7 @@
   }
   .header {
     gap: var(--s-1);
-    padding-inline: var(--s-2);
-    flex-wrap: wrap;
+    --header-pad: var(--s-2);
   }
   .header > :global(.btn) {
     padding-inline: var(--s-2);

@@ -9,7 +9,7 @@
 }
 .bar {
   gap: var(--s-1);
-  padding-inline: var(--s-2);
+  padding-inline: var(--s-2) calc(var(--s-2) + var(--window-controls-width));
   border-bottom: 1px solid var(--line);
   min-height: var(--header-h);
   flex-shrink: 0;

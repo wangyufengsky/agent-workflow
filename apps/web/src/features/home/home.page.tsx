@@ -79,7 +79,7 @@ function HomeConversation({
       <div className={rail.stack}>
         <div className={styles.conversation}>
           <div className={styles.conversationMain}>
-            <section className={styles.header} aria-label={T.toolbar}>
+            <section className={styles.header} data-window-bar aria-label={T.toolbar}>
               <SidebarToggle />
               <div className={styles.name}>
                 <ConversationMenu home conversations={conversations} active={conversation} onSelect={select} />

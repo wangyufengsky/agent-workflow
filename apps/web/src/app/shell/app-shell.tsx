@@ -168,7 +168,7 @@ export function AppShell() {
 
   const nav = (
     <nav className="nav" aria-label={C.brand}>
-      <div className="row nav-history">
+      <div className="row" data-window-bar>
         <span className="grow" />
         <IconButton
           icon="chevLeft"
@@ -188,7 +188,7 @@ export function AppShell() {
         />
         <IconButton icon="list" label={C.closeSidebar} onClick={toggle} />
       </div>
-      <div className="brand">
+      <div className="brand" data-window-bar>
         <Link to={ROUTES.home} aria-label={C.home} className="row grow" onClick={visit}>
           <Icon name="logo" />
           <span className="brand-name ellipsis">{C.brand}</span>
@@ -278,7 +278,7 @@ export function AppShell() {
         )}
         <div className="main">
           {!home && (
-            <header className="header">
+            <header className="header" data-window-bar>
               <SidebarToggle />
               {prefs ? (
                 <button type="button" className="btn ghost" onClick={backToChat}>

@@ -136,3 +136,46 @@ test('同名文件按工作区分开，跨会话恢复原文件、行号和滚�
       await expect(await request.delete(`${API_BASE}/assistant/conversations/${id}`, { headers: AUTH })).toBeOK();
   }
 });
+
+test('系统窗口按钮覆盖顶栏时，对话工具完整落在可用宽度内', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const created = await request.post(API_BASE + '/assistant/development/conversations', {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'direct', agentId: 'build' },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  ownConversation(id);
+  // 在浏览器里模拟 Electron 为系统按钮报告的实际可用宽度。
+  const controls = 144;
+  await page.route('**/*.css', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text())
+      .replace(/env\(titlebar-area-width[^)]*\)/g, 'calc(100vw - ' + controls + 'px)')
+      .replace(/env\(titlebar-area-height[^)]*\)/g, '56px');
+    await route.fulfill({ response, body });
+  });
+  await page.goto('/?conversation=' + id);
+  const open = page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '打开工作台' });
+  await expect(open).toBeVisible();
+  const region = (el: Element) => getComputedStyle(el).getPropertyValue('-webkit-app-region');
+  const toolbar = page.getByRole('region', { name: '对话工具' });
+  expect(await toolbar.evaluate(region)).toBe('drag');
+  expect(await open.evaluate(region)).toBe('no-drag');
+  const right = (el: Element) => window.innerWidth - el.getBoundingClientRect().right;
+  expect(await open.evaluate(right)).toBeGreaterThanOrEqual(controls);
+  await open.click();
+  const close = page.getByRole('complementary').getByRole('button', { name: '收起工作台', exact: true });
+  await expect(close).toBeVisible();
+  expect(await close.evaluate(right)).toBeGreaterThanOrEqual(controls);
+  expect(await close.locator('..').evaluate(region)).toBe('drag');
+  expect(await close.evaluate(region)).toBe('no-drag');
+  expect(await page.getByRole('tablist', { name: '工作台标签' }).evaluate(region)).toBe('no-drag');
+  await close.click();
+  await page.goto('/?assistant=true');
+  const browser = page.getByRole('main').getByRole('link', { name: '浏览器' });
+  await expect(browser).toBeVisible();
+  expect(await toolbar.evaluate(region)).toBe('drag');
+  expect(await browser.evaluate(region)).toBe('no-drag');
+  expect(await browser.evaluate(right)).toBeGreaterThanOrEqual(controls);
+});
