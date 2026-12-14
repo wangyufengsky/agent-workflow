@@ -100,6 +100,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.projects.setDbConnections': '关联数据库',
   'op.projects.removeAllowedBash': '撤销项目中总是允许的命令',
   'op.databases.investigations': '查看数据库调查记录',
+  'op.databases.checkClickhouseDriver': '检查 ClickHouse 驱动',
   'op.databases.list': '数据库连接',
   'op.databases.create': '添加数据库连接',
   'op.databases.update': '修改数据库连接',

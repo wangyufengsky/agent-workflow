@@ -101,6 +101,7 @@ import {
   unlockCredentialsOp,
 } from './credentials.ts';
 import {
+  checkClickhouseDriverOp,
   createDbConnectionOp,
   dbSchemaOp,
   deleteDbConnectionOp,
@@ -534,6 +535,7 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   navigateUserTabOp,
   setUserViewportOp,
   userTabLogsOp,
+  checkClickhouseDriverOp,
   listDatabaseInvestigationsOp,
   listDbConnectionsOp,
   createDbConnectionOp,

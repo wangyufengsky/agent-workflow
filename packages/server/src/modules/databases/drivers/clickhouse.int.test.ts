@@ -2,8 +2,9 @@ import { once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
+  checkClickhouseDriverOp,
   createDbConnectionOp,
   DbTlsMode,
   DbType,
@@ -11,6 +12,7 @@ import {
   ErrorCode,
   listDbConnectionsOp,
   queryDbOp,
+  SETTING_DEFAULTS,
   testDbConnectionOp,
   updateDbConnectionOp,
   updateSettingsOp,
@@ -20,11 +22,11 @@ import artifacts from '../../../../jdbc/artifacts.json' with { type: 'json' };
 import { createTestApp } from '../../../../test/helpers/app.ts';
 import { testCipher } from '../../../../test/helpers/cipher.ts';
 import { createClickhouseDriver } from './clickhouse.ts';
-import { clickhouseJdbcJars } from './clickhouse-jdbc.ts';
+import { resolveClickhouseJdbc } from './clickhouse-jdbc.ts';
 
 const clickhousePort = process.env.AW_TEST_CLICKHOUSE_PORT;
 const hasJdbcFixtures = clickhousePort !== undefined || process.env.AW_TEST_CLICKHOUSE_JDBC === '1';
-const clickhouseDriver = createClickhouseDriver(() => null, process.env);
+const clickhouseDriver = createClickhouseDriver(() => SETTING_DEFAULTS, process.env);
 const target = {
   host: '127.0.0.1',
   database: 'default',
@@ -130,41 +132,85 @@ it('没有本地 JDBC 时阻止测试连接、表结构和查询', async () => {
   }
 });
 
-it.runIf(hasJdbcFixtures)('指定本机 JDBC JAR 后无需重启即可使用，清空设置后查找 Maven 仓库', async () => {
+it('仓库目录可以单独设置，找不到文件时给出实际检查的路径', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'aw-clickhouse-maven-'));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, MAVEN_DIR: join(home, 'private-location') };
+  const t = await createTestApp({ cipher: testCipher, env });
+  try {
+    const { body } = await t.call(createDbConnectionOp, { ...target, type: DbType.Clickhouse, name: 'ch', port: 8123 });
+    const repo = join(home, '本地仓库');
+    const key = 'databases.clickhouseMavenRepository';
+    expect((await t.call(updateSettingsOp, { [key]: 'https://example.org/maven' })).body).toMatchObject({
+      error: { code: ErrorCode.ValidationFailed },
+    });
+    expect((await t.call(updateSettingsOp, { [key]: repo })).body[key]).toBe(repo);
+    const test = async () => (await t.call(testDbConnectionOp, { id: body.id })).body.error;
+    const path = join(repo, artifacts.driver.path);
+    expect(await test()).toMatchObject({
+      code: ErrorCode.DbClickhouseDriverUnavailable,
+      details: { reason: 'MISSING', path },
+    });
+    expect(
+      (await t.call(checkClickhouseDriverOp, { 'databases.clickhouseJdbcJar': null, [key]: repo })).body,
+    ).toMatchObject({ error: { details: { reason: 'MISSING', path } } });
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, 'wrong driver');
+    expect(await test()).toMatchObject({ details: { reason: 'MISMATCH', path } });
+    await t.call(updateSettingsOp, { [key]: null });
+    expect(await test()).toMatchObject({ details: { path: join(home, '.m2', 'repository', artifacts.driver.path) } });
+    await mkdir(join(home, '.m2'));
+    const reference = `\${env.MAVEN_DIR}`;
+    await writeFile(
+      join(home, '.m2', 'settings.xml'),
+      `<settings><localRepository>${reference}</localRepository></settings>`,
+    );
+    expect(await test()).toMatchObject({ details: { path: join(reference, artifacts.driver.path) } });
+  } finally {
+    await t.close();
+  }
+});
+
+it.runIf(hasJdbcFixtures)('只需主 JAR，按指定文件、指定仓库、settings.xml 的顺序即时切换', async () => {
   const home = await mkdtemp(join(tmpdir(), 'aw-clickhouse-'));
   const localRepo = join(home, 'local repo');
-  const [driver, ...dependencies] = await clickhouseJdbcJars(null, process.env);
+  const { location } = await resolveClickhouseJdbc(SETTING_DEFAULTS, process.env);
   const env = { ...process.env, HOME: home, USERPROFILE: home };
   const t = await createTestApp({ cipher: testCipher, env });
   const port = Number(clickhousePort) || 8123;
   try {
     const { body } = await t.call(createDbConnectionOp, { ...target, type: DbType.Clickhouse, name: 'ch', port });
+    const connect = async () => (await t.call(testDbConnectionOp, { id: body.id })).body;
     await mkdir(join(home, '.m2'));
-    await writeFile(
-      join(home, '.m2', 'settings.xml'),
-      `<settings><localRepository>\${user.home}/local repo</localRepository></settings>`,
-    );
+    const settings = join(home, '.m2', 'settings.xml');
+    await writeFile(settings, '<settings>invalid');
     const localDriver = join(localRepo, artifacts.driver.path);
     await mkdir(dirname(localDriver), { recursive: true });
-    await copyFile(driver, localDriver);
-    const localDependencies = artifacts.dependencies.map((artifact) => join(localRepo, artifact.path));
-    for (const source of dependencies) {
-      const destination = localDependencies.find((file) => basename(file) === basename(source));
-      if (destination === undefined) throw new Error(`Unexpected test dependency ${source}`);
-      await mkdir(dirname(destination), { recursive: true });
-      await copyFile(source, destination);
-    }
-    expect(await clickhouseJdbcJars(null, env)).toEqual([localDriver, ...localDependencies]);
-
+    await copyFile(location.file, localDriver);
+    const input = { 'databases.clickhouseJdbcJar': null, 'databases.clickhouseMavenRepository': localRepo };
+    expect((await t.call(checkClickhouseDriverOp, input)).body.driverPath).toBe(localDriver);
+    await t.call(updateSettingsOp, input);
+    if (clickhousePort !== undefined) expect((await connect()).ok).toBe(true);
     const custom = join(home, 'external driver.jar');
-    await copyFile(driver, custom);
+    await copyFile(location.file, custom);
     await t.call(updateSettingsOp, { 'databases.clickhouseJdbcJar': custom });
-    expect(await clickhouseJdbcJars(custom, env)).toEqual([custom, ...localDependencies]);
-    if (clickhousePort !== undefined) expect((await t.call(testDbConnectionOp, { id: body.id })).body.ok).toBe(true);
+    if (clickhousePort !== undefined) expect((await connect()).ok).toBe(true);
     await writeFile(custom, 'wrong driver');
-    expect((await t.call(testDbConnectionOp, { id: body.id })).body).toMatchObject(driverUnavailable);
-    await t.call(updateSettingsOp, { 'databases.clickhouseJdbcJar': null });
-    if (clickhousePort !== undefined) expect((await t.call(testDbConnectionOp, { id: body.id })).body.ok).toBe(true);
+    expect(await connect()).toMatchObject({ error: { details: { reason: 'MISMATCH', path: custom } } });
+    await t.call(updateSettingsOp, {
+      'databases.clickhouseJdbcJar': null,
+      'databases.clickhouseMavenRepository': null,
+    });
+    expect(await connect()).toMatchObject({ error: { details: { reason: 'SETTINGS', path: settings } } });
+    await writeFile(settings, `<settings><localRepository>\${user.home}/local repo</localRepository></settings>`);
+    expect(
+      (
+        await t.call(checkClickhouseDriverOp, {
+          'databases.clickhouseJdbcJar': null,
+          'databases.clickhouseMavenRepository': null,
+        })
+      ).body.driverPath,
+    ).toBe(localDriver);
+    if (clickhousePort !== undefined) expect((await connect()).ok).toBe(true);
   } finally {
     await t.close();
   }

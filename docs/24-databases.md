@@ -6,17 +6,29 @@
 
 ## ClickHouse
 
-在「数据库 → 添加连接」选择 ClickHouse。用户需准备 Java 8 或更新版本、`clickhouse-jdbc-0.9.8-all.jar`、`slf4j-api-2.0.17.jar` 和 `slf4j-nop-2.0.17.jar`。Java 通过 `JAVA_HOME` 或 `PATH` 定位。桌面安装包只包含应用的 Java 桥接类，JAR 由用户提供。源码运行前可用 JDK 8 或更新版本执行 `node scripts/prepare-clickhouse-jdbc.mjs` 编译桥接类。
+桌面版需要 Java 8 或更新版本和一个原版 `clickhouse-jdbc-0.9.8-all.jar`。应用自带 Java 桥接类、SLF4J API 和 NOP。旧版已配置的驱动路径可以继续使用，同目录的 SLF4J 文件不再参与加载。
 
-在「设置 → 数据库 → ClickHouse JDBC JAR」填写驱动的绝对路径，SLF4J 文件可放在同目录或本机 Maven 仓库。留空时，应用从 `~/.m2/settings.xml` 的 `localRepository` 或默认的 `~/.m2/repository` 查找全部三个文件。应用在连接前校验 JAR 的 SHA-256。缺少文件、文件不匹配或没有 Java 时，ClickHouse 连接测试、表结构浏览和查询会提示驱动不可用。
+在「设置 → 数据库」中选择一种方式，按回车或移开焦点保存。下一次检查或连接即生效。
 
-也可用 Maven 将官方文件下载到本机仓库：
+| 用法 | ClickHouse JDBC JAR | ClickHouse 本地 Maven 仓库 |
+| --- | --- | --- |
+| 直接指定文件 | 如 `/home/user/AI/clickhouse-jdbc-0.9.8-all.jar` 或 `D:\AI\clickhouse-jdbc-0.9.8-all.jar` | 忽略 |
+| 指定仓库 | 留空 | 本机仓库根目录，如 `D:\maven\repository`，不接受远程 URL |
+| 自动查找 | 留空 | 留空 |
+
+自动查找读取当前用户的 `~/.m2/settings.xml` 中的 `localRepository`，支持 `${user.home}` 和 `${env.变量名}`。没设时使用 `~/.m2/repository`。IDE 或 Maven 全局配置使用其他目录时，请直接指定仓库。程序在仓库下查找 `com/clickhouse/clickhouse-jdbc/0.9.8/clickhouse-jdbc-0.9.8-all.jar`。显式路径出错时直接显示问题，不会改用其他仓库。
+
+「检查驱动」校验 JAR 的大小和 SHA-256、检查桥接类文件并通过 `JAVA_HOME` 或 `PATH` 定位 Java，显示检查的路径。仓库目录引用环境变量时，诊断结果保留变量名，避免泄露变量值。检查不会启动 Java、访问数据库或下载文件。之后在「数据库 → 添加连接」选择 ClickHouse 并测试连接。
+
+[仓库检查示例](assets/24-clickhouse/repository-light.png) · [指定文件示例](assets/24-clickhouse/jar-dark.png)
+
+需要用 Maven 预先下载主驱动时，可执行
 
 ```sh
 mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:0.9.8:jar:all
-mvn dependency:get -Dtransitive=false -Dartifact=org.slf4j:slf4j-api:2.0.17
-mvn dependency:get -Dtransitive=false -Dartifact=org.slf4j:slf4j-nop:2.0.17
 ```
+
+源码运行前用 JDK 运行 `node scripts/prepare-clickhouse-jdbc.mjs`。脚本编译桥接类并从 Maven Central 获取锁定版本的 SLF4J 文件。离线构建可预先将 `slf4j-api-2.0.17.jar` 和 `slf4j-nop-2.0.17.jar` 放入 `packages/server/jdbc/build/`，校验通过后复用。
 
 - 填写 ClickHouse HTTP(S) 端口，默认 8123，HTTPS 常用 8443。TLS 证书由 Java 信任库校验，连接仅支持 `off` 或 `verify`。
 - 支持连接测试、浏览所填数据库的表和列、查看主键表达式。ClickHouse 主键不保证唯一。
@@ -34,7 +46,7 @@ mvn dependency:get -Dtransitive=false -Dartifact=org.slf4j:slf4j-nop:2.0.17
 | `postgresql` | PostgreSQL | pg 8.23.1 + pg-cursor 2.22.1 | MIT | 0.8 MB、15 个包 / 约 0.2 MB | PostgreSQL |
 | `opengauss` | openGauss / GaussDB | gaussdb-node 0.2.2 + gaussdb-cursor 0.2.2（华为云 HuaweiCloudDeveloper 维护的 pg 分支） | MIT | 0.8 MB、15 个包 / 约 0.2 MB | PostgreSQL |
 | `sqlserver` | SQL Server | tedious 20.3.8 | MIT | 70 MB、70 个包（大部分是 Azure 认证用的 `@azure/identity`、`@azure/msal-*`）/ 约 3.1 MB | T-SQL |
-| `clickhouse` | ClickHouse | ClickHouse JDBC 0.9.8 + SLF4J 2.0.17 | Apache-2.0 / MIT | JAR 由用户提供，安装包仅含桥接类 | ClickHouse |
+| `clickhouse` | ClickHouse | ClickHouse JDBC 0.9.8 + SLF4J 2.0.17 | Apache-2.0 / MIT | 用户提供 JDBC 主 JAR，安装包包含桥接类和 SLF4J | ClickHouse |
 
 后端由 electron-vite 打成一个文件（`out/main/server.js`），安装包里没有 `node_modules`：上表「打进后端包」是实际增加的体积，`server.js` 从约 3.6 MB 增到 7.1 MB。
 

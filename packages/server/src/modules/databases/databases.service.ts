@@ -21,8 +21,10 @@ import type { CredentialsService } from '../credentials/index.ts';
 import type { DbDriver, DbTarget } from './databases.driver.ts';
 import { createDatabasesRepo, type DbConnection } from './databases.repo.ts';
 import { assertReadOnlySql } from './databases.sql.ts';
+import { type ClickhouseSettings, resolveClickhouseJdbc } from './drivers/clickhouse-jdbc.ts';
 
 export type DatabasesServiceDeps = {
+  env: NodeJS.ProcessEnv;
   db: Db;
   clock: Clock;
   log: Logger;
@@ -47,7 +49,15 @@ function assertConnectionTls(type: DbType, tlsMode: DbTlsMode): void {
  * Project databases (D07, 11 §9): connections with their password in the credentials module, project links, schema
  * browsing, and the read-only access of the AI's database tools (12 §6.9–6.11).
  */
-export function createDatabasesService({ db, clock, log, credentials, drivers, queryTimeoutMs }: DatabasesServiceDeps) {
+export function createDatabasesService({
+  env,
+  db,
+  clock,
+  log,
+  credentials,
+  drivers,
+  queryTimeoutMs,
+}: DatabasesServiceDeps) {
   const repo = createDatabasesRepo(db);
   const grantListeners = new Set<() => void>();
   const grantChanged = () => {
@@ -123,6 +133,10 @@ export function createDatabasesService({ db, clock, log, credentials, drivers, q
   }
 
   return {
+    async checkClickhouseDriver(settings: ClickhouseSettings) {
+      const { location, java } = await resolveClickhouseJdbc(settings, env);
+      return { driverPath: location.label, java };
+    },
     list: (): DbConnectionDTO[] => repo.list().map(toDto),
     get: (id: string): DbConnectionDTO => toDto(get(id)),
 

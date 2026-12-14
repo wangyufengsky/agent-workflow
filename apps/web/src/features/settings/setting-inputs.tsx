@@ -66,6 +66,7 @@ export function TextSetting({
   return (
     <input
       id={id}
+      name={id}
       className="input mono"
       placeholder={placeholder}
       value={text}

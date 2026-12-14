@@ -35,7 +35,7 @@ The app and its task data run locally. **Local-first does not mean offline infer
 
 ## ClickHouse data source (v1.8.7)
 
-Database connections now offer ClickHouse on the JDBC 0.9.8 driver. Use the HTTP(S) port (commonly 8123 / 8443) to test connections, browse tables and columns, and run a single read-only statement with row and time limits. ClickHouse requires Java 8 or newer and user-provided JDBC dependencies. Set the JAR path under Settings → Databases, or leave it blank to search your local Maven repository. [Driver setup](docs/24-databases.md#clickhouse)
+Database connections now offer ClickHouse on the JDBC 0.9.8 driver. Use the HTTP(S) port (commonly 8123 / 8443) to test connections, browse tables and columns, and run a single read-only statement with row and time limits. Install Java 8 or newer and provide `clickhouse-jdbc-0.9.8-all.jar`. Under Settings → Databases, specify the file or a local Maven repository and check the driver. Leave both fields empty to detect the local repository automatically. [Driver setup](docs/24-databases.md#clickhouse)
 
 ## Workflow permissions and desktop stability (v1.8.6)
 
