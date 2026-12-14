@@ -48,9 +48,9 @@ afterEach(async () => {
   await app.close();
 });
 const message = (id: string) => ({ id, text: '分析工作区', context: { page: AssistantPage.Home, params: {} } });
-const send = async (id: string) => {
+const send = async (id: string, text = message(id).text) => {
   const done = waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
-  expect((await app.call(sendAssistantMessageOp, message(id))).status).toBe(200);
+  expect((await app.call(sendAssistantMessageOp, { ...message(id), text })).status).toBe(200);
   return done;
 };
 
@@ -571,4 +571,167 @@ it('按锁文件安装的包可一次释放，包内多出的 JSON 和环境配�
   expect((await listWorktrees(repo.path)).map((tree) => tree.path)).toEqual([repo.path]);
   expect(await repo.git('rev-parse', String(workspace.branch))).toBe(workspace.baseSha);
   expect(await readFile(join(repo.path, 'lib/dist/tsdoc-metadata.json'), 'utf8')).toBe(metadata);
+});
+
+it('确认后按指定名称开独立分支或在当前目录新建分支，重名时不改动本地文件', async () => {
+  const { project, repo } = await addProject(app);
+  const input = { projectId: project.id, agentId: Role.Build };
+  const before = await readHead(repo.path);
+  await writeFile(join(repo.path, 'README.md'), '用户原稿');
+  const isolated = await app.call(openDevelopmentConversationOp, {
+    ...input,
+    kind: Kind.Isolated,
+    branch: 'fix/label',
+  });
+  expect(isolated.body.workspace?.branch).toBe('fix/label');
+  expect(await readHead(repo.path)).toEqual(before);
+  const direct = { ...input, kind: Kind.Direct, branch: 'fix/local' };
+  const opened = await app.call(openDevelopmentConversationOp, direct);
+  expect(opened.body.workspace?.originalPaths).toContain('README.md');
+  expect(await readHead(repo.path)).toMatchObject({ branch: direct.branch, commit: before.commit });
+  for (const branch of ['fix/label', '-bad', 'bad name']) {
+    expect((await app.call(openDevelopmentConversationOp, { ...direct, branch })).status).toBeGreaterThanOrEqual(400);
+  }
+  expect(await readHead(repo.path)).toMatchObject({ branch: direct.branch });
+  expect(await readFile(join(repo.path, 'README.md'), 'utf8')).toBe('用户原稿');
+});
+
+it('交付范围只用于确认后的 Build 轮，普通追问不会继承合并和推送', async () => {
+  const { project } = await addProject(app);
+  const { body: c } = await app.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: Kind.Direct,
+    agentId: Role.Build,
+  });
+  const done = waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (v) => v.id === c.id && !v.busy);
+  const delivery = { mode: 'mergePush' as const, target: 'release/test' };
+  expect((await app.call(sendAssistantMessageOp, { ...message(c.id), delivery })).status).toBe(200);
+  await done;
+  expect(app.fake.prompts.at(-1)?.system).toContain('release/test');
+  expect(app.fake.prompts.at(-1)?.system).toContain('Push only the merged target');
+  await send(c.id);
+  expect(app.fake.prompts.at(-1)?.system).not.toContain('release/test');
+  const { body: basic } = await app.call(createConversationOp, { projectId: project.id });
+  expect((await app.call(sendAssistantMessageOp, { ...message(basic.id), delivery })).status).toBe(400);
+});
+
+it('一次确认允许本轮工作区编辑、合并并推送本地测试目标，其他分支仍需确认', async () => {
+  const { project, repo } = await addProject(app);
+  const origin = join(app.dataDir, 'test-origin.git');
+  await repo.git('init', '--bare', origin);
+  await repo.git('remote', 'add', 'origin', origin);
+  await repo.git('config', 'user.name', 'aw-test');
+  await repo.git('config', 'user.email', 'aw-test@example.com');
+  const { body: c } = await app.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: Kind.Isolated,
+    branch: 'fix/label',
+    agentId: Role.Build,
+  });
+  const cwd = c.workspace?.directory;
+  if (!cwd) throw new Error('Missing workspace');
+  await writeFile(join(cwd, 'README.md'), '本次修改');
+  await runGit(['commit', '-am', 'fix: label'], { cwd });
+  const id = project.id;
+  app.fake.enqueue(
+    script()
+      .requestPermission('edit', ['README.md'], { filePath: 'README.md' })
+      .callAppTool('git_merge', { id, source: 'fix/label', target: 'main', strategy: 'merge', message: 'merge title' })
+      .callAppTool('git_push', { id, branch: 'main' })
+      .callAppTool('git_push', { id, branch: 'fix/label' }),
+  );
+  const finished = waitForEvent(
+    app.app.events,
+    ServerEventType.AssistantUpdated,
+    (v) => v.id === c.id && (!v.busy || !!v.pendingPermissions.length),
+  );
+  await app.call(sendAssistantMessageOp, { ...message(c.id), delivery: { mode: 'mergePush', target: 'main' } });
+  const result = await finished;
+  expect(result.pendingPermissions).toEqual([]);
+  expect(result.pendingConfirmationIds).toHaveLength(1);
+  expect((await runGit(['show', 'main:README.md'], { cwd: origin })).stdout).toBe('本次修改');
+  expect((await runGit(['branch', '--list', 'fix/label'], { cwd: origin })).stdout).toBe('');
+});
+
+const requestTitle = '修改 README 标题';
+function propose(input: Record<string, unknown> = {}) {
+  app.fake.enqueue(
+    script()
+      .callAppTool('suggest_development', {
+        requirement: requestTitle,
+        recommendation: 'direct',
+        reason: '只改一行',
+        ...input,
+      })
+      .text('按这个方案开始吗？'),
+  );
+}
+
+it('主会话在确认后首次绑定，重启后保留上下文和原会话，默认只在本地修改', async () => {
+  const { project, repo } = await addProject(app);
+  const projectId = project.id;
+  const { id } = (await app.call(createConversationOp, { projectId })).body;
+  propose();
+  await send(id, requestTitle);
+  expect((await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
+  await app.close();
+  app = await createTestApp({ dataDir: app.dataDir });
+  app.fake.enqueue(script().edit('标题.txt', '新标题').text('已改好'));
+  const result = await send(id, '好的，开始吧！');
+  expect(result).toMatchObject({
+    id,
+    workspace: { kind: Kind.Direct, directory: repo.path },
+    agent: { role: Role.Build },
+  });
+  expect(app.fake.prompts.at(-1)?.text).toContain(requestTitle);
+  expect(app.fake.prompts.at(-1)?.system).toContain('Leave changes uncommitted');
+  expect(await readFile(join(repo.path, '标题.txt'), 'utf8')).toBe('新标题');
+});
+
+it('只接受紧邻方案的明确同意，拒绝或改口都不创建分支，调整后按新范围开发', async () => {
+  const { project, repo } = await addProject(app);
+  const projectId = project.id;
+  const { id } = (await app.call(createConversationOp, {})).body;
+  await writeFile(join(repo.path, '草稿.txt'), '保留');
+  propose({ projectId, delivery: { mode: 'push' } });
+  await send(id, requestTitle);
+  await send(id, '先别动');
+  await send(id, '好');
+  propose({ projectId, delivery: { mode: 'push' } });
+  await send(id, requestTitle);
+  propose({ projectId, branch: 'fix/title', delivery: { mode: 'commit' } });
+  await send(id, '好，但只提交，不推送');
+  expect((await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
+  const result = await send(id, '就按这个来');
+  expect(result).toMatchObject({ id, projectId, workspace: { kind: Kind.Isolated, branch: 'fix/title' } });
+  expect(app.fake.prompts.at(-1)?.system).toContain('Commit only');
+  expect(app.fake.prompts.at(-1)?.system).not.toContain('Push only');
+  await send(id, '再改一处');
+  expect(app.fake.prompts.at(-1)?.system).not.toContain('Commit only');
+  expect(await readFile(join(repo.path, '草稿.txt'), 'utf8')).toBe('保留');
+});
+
+it('项目不明确或推荐正式任务时，单独的肯定回复不会开工作区', async () => {
+  const { project } = await addProject(app);
+  await addProject(app);
+  const { id } = (await app.call(createConversationOp, {})).body;
+  propose();
+  await send(id, requestTitle);
+  expect((await send(id, '好')).workspace).toBeUndefined();
+  propose({ recommendation: 'task', projectId: project.id });
+  await send(id, requestTitle);
+  expect((await send(id, '同意')).workspace).toBeUndefined();
+});
+
+it('确认前用户切换分支时不再沿用旧的开发方案', async () => {
+  const { project, repo } = await addProject(app);
+  const projectId = project.id;
+  const { id } = (await app.call(createConversationOp, { projectId })).body;
+  propose({ workspace: 'direct', branch: 'fix/title' });
+  await send(id, requestTitle);
+  await repo.git('switch', '-c', 'user-work');
+  const response = await app.call(sendAssistantMessageOp, { ...message(id), text: '好' });
+  expect(response.status).toBeGreaterThanOrEqual(400);
+  expect((await readHead(repo.path)).branch).toBe('user-work');
+  expect((await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
 });

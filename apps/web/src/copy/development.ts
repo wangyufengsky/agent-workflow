@@ -21,6 +21,7 @@ export const DEVELOPMENT_COPY = {
   isolated: '独立工作区',
   direct: '直接使用当前目录',
   isolatedTip: '从选定提交创建新分支。当前目录未提交的改动和本地文件不会自动带入。',
+  readTip: '直接读取当前目录的内容，包括未提交的改动。',
   directTip: 'Build 将直接修改上面的仓库目录，包括已有本地改动的文件。',
   reference: '基准提交、分支或标签',
   head: 'HEAD（当前提交）',
@@ -88,4 +89,26 @@ export const DEVELOPMENT_COPY = {
   editHint: '自定义指令不能超出基础角色的权限。修改会影响所有选用此 Agent 的对话。对话中单独选择的模型优先。',
   removeHint: '删除后将无法再次选择此 Agent。已选用的对话需先切换角色。',
   pending: '本轮结束后即可切换角色。',
+};
+
+export const DIRECT_COPY = {
+  automatic: '自动新建分支',
+  current: '当前目录',
+  isolated: '独立工作区',
+  delivery: '验证通过后',
+  options: {
+    local: '仅本地修改',
+    commit: '提交到工作分支',
+    push: '提交并推送工作分支到 origin',
+    merge: '提交并合并到本地目标分支',
+    mergePush: '提交、合并并推送目标分支到 origin',
+  },
+  target: '合并到分支',
+  sameBranch: '请指定与工作分支不同的目标分支。',
+  once: '确认后，助手可在本轮编辑工作区文件并执行所选交付操作。其他命令沿用对话权限。',
+  summary: (count: number) => `本轮修改了 ${count} 个文件`,
+  undo: '撤销本轮',
+  commit: '提交代码',
+  transfer: '转为任务',
+  commitRequest: (paths: string[]) => '请检查并提交上轮修改，保留其他改动。涉及文件为\n' + paths.join('\n'),
 };

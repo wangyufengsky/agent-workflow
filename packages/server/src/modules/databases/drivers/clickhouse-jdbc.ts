@@ -1,30 +1,34 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
-import { AppError, ErrorCode } from '@aw/shared';
+import { basename, delimiter, isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AppError, ClickhouseProblem, ErrorCode, type Settings } from '@aw/shared';
 import { SaxesParser } from 'saxes';
 import artifacts from '../../../../jdbc/artifacts.json' with { type: 'json' };
 import { host } from '../../../core/platform.ts';
 
-type Artifact = typeof artifacts.driver;
+export type ClickhouseSettings = Pick<Settings, 'databases.clickhouseJdbcJar' | 'databases.clickhouseMavenRepository'>;
+const sourceDir = fileURLToPath(new URL('../../../../jdbc/build/', import.meta.url));
 
 function isMissing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
 }
 
-function unavailable(message: string): AppError {
-  return new AppError(ErrorCode.DbClickhouseDriverUnavailable, message);
+function unavailable(reason: ClickhouseProblem, message: string, path?: string): AppError {
+  return new AppError(ErrorCode.DbClickhouseDriverUnavailable, message, { reason, path });
 }
 
-async function mavenRepository(env: NodeJS.ProcessEnv): Promise<string> {
+async function mavenRepository(env: NodeJS.ProcessEnv) {
   const home = host.homeDir(env) || homedir();
   const m2 = join(home, '.m2');
-  const settings = await readFile(join(m2, 'settings.xml'), 'utf8').catch((error: unknown) => {
+  const file = join(m2, 'settings.xml');
+  const settings = await readFile(file, 'utf8').catch((error: unknown) => {
     if (isMissing(error)) return '';
-    throw unavailable('Could not read the user Maven settings');
+    throw unavailable(ClickhouseProblem.Settings, 'Could not read the user Maven settings', file);
   });
-  if (settings === '') return join(m2, 'repository');
+  const defaultRoot = join(m2, 'repository');
+  if (settings === '') return { root: defaultRoot, label: defaultRoot };
 
   let value = '';
   const path: string[] = [];
@@ -39,53 +43,71 @@ async function mavenRepository(env: NodeJS.ProcessEnv): Promise<string> {
   try {
     parser.write(settings).close();
   } catch {
-    throw unavailable('Invalid user Maven settings');
+    throw unavailable(ClickhouseProblem.Settings, 'Invalid user Maven settings', file);
   }
-  const repository = value
-    .trim()
-    .replace(/\$\{user\.home\}/g, () => home)
-    .replace(/\$\{env\.([^}]+)\}/g, (reference: string, name: string) => host.envValue(env, name) ?? reference);
-  if (repository === '') return join(m2, 'repository');
-  if (!isAbsolute(repository) || repository.includes('${')) throw unavailable('Invalid Maven local repository path');
-  return repository;
+  // MCP 和错误日志里只展示变量名，禁止把启动环境中的密钥展开到诊断路径。
+  const label = value.trim().replace(/\$\{user\.home\}/g, () => home) || defaultRoot;
+  const repository = label.replace(
+    /\$\{env\.([^}]+)\}/g,
+    (reference: string, name: string) => host.envValue(env, name) ?? reference,
+  );
+  if (!isAbsolute(repository) || repository.includes('${'))
+    throw unavailable(ClickhouseProblem.Settings, 'Invalid Maven local repository path', file);
+  return { root: repository, label };
 }
 
-async function verifiedJar(file: string, artifact: Artifact): Promise<boolean> {
-  if (!isAbsolute(file) || file.includes(delimiter) || !file.toLowerCase().endsWith('.jar')) return false;
-  try {
-    const info = await stat(file);
-    if (!info.isFile() || info.size !== artifact.size) return false;
-    const bytes = await readFile(file);
-    return createHash('sha256').update(bytes).digest('hex') === artifact.sha256;
-  } catch (error) {
-    if (isMissing(error)) return false;
-    throw unavailable('Could not read a local ClickHouse JDBC JAR');
+async function driverLocation(settings: ClickhouseSettings, env: NodeJS.ProcessEnv) {
+  const jar = settings['databases.clickhouseJdbcJar'];
+  if (jar !== null) return { file: jar, label: jar };
+  const repo = settings['databases.clickhouseMavenRepository'];
+  const { root, label } = repo === null ? await mavenRepository(env) : { root: repo, label: repo };
+  return { file: join(root, artifacts.driver.path), label: join(label, artifacts.driver.path) };
+}
+
+async function verifyJar(file: string, artifact: typeof artifacts.driver, label = file): Promise<void> {
+  if (!isAbsolute(file) || file.includes(delimiter) || !file.toLowerCase().endsWith('.jar')) {
+    throw unavailable(ClickhouseProblem.Path, 'Invalid ClickHouse JDBC path', label);
+  }
+  const failure = (error: unknown): never => {
+    if (isMissing(error)) throw unavailable(ClickhouseProblem.Missing, 'ClickHouse JDBC file not found', label);
+    throw unavailable(ClickhouseProblem.Read, 'Could not read ClickHouse JDBC file', label);
+  };
+  const info = await stat(file).catch(failure);
+  if (
+    !info.isFile() ||
+    info.size !== artifact.size ||
+    createHash('sha256')
+      .update(await readFile(file).catch(failure))
+      .digest('hex') !== artifact.sha256
+  ) {
+    throw unavailable(ClickhouseProblem.Mismatch, 'ClickHouse JDBC file does not match the required artifact', label);
   }
 }
 
-export async function clickhouseJdbcJars(
-  configuredJar: string | null,
-  env: NodeJS.ProcessEnv,
-): Promise<[driver: string, ...dependencies: string[]]> {
+export async function resolveClickhouseJdbc(settings: ClickhouseSettings, env: NodeJS.ProcessEnv) {
   const { driver, dependencies } = artifacts;
-  let repository: Promise<string> | undefined;
-  const repo = () => (repository ??= mavenRepository(env));
-  const driverPath = configuredJar ?? join(await repo(), driver.path);
-  if (!(await verifiedJar(driverPath, driver))) {
-    throw unavailable(
-      configuredJar === null
-        ? 'ClickHouse JDBC was not found in the user Maven repository'
-        : 'The configured ClickHouse JDBC JAR is missing or invalid',
-    );
-  }
+  const location = await driverLocation(settings, env);
+  await verifyJar(location.file, driver, location.label);
+  const dir = env.AW_CLICKHOUSE_BRIDGE_DIR ?? sourceDir;
+  const bridge = join(dir, 'ClickHouseBridge.class');
+  const info = await stat(bridge).catch(() => {
+    throw unavailable(ClickhouseProblem.Bridge, 'ClickHouse bridge class is missing', bridge);
+  });
+  if (!info.isFile()) throw unavailable(ClickhouseProblem.Bridge, 'Invalid ClickHouse bridge class', bridge);
   const jars = await Promise.all(
     dependencies.map(async (artifact) => {
-      const adjacent = join(dirname(driverPath), basename(artifact.path));
-      if (configuredJar !== null && (await verifiedJar(adjacent, artifact))) return adjacent;
-      const inRepository = join(await repo(), artifact.path);
-      if (await verifiedJar(inRepository, artifact)) return inRepository;
-      throw unavailable(`Missing or invalid ClickHouse JDBC dependency: ${basename(artifact.path)}`);
+      const file = join(dir, basename(artifact.path));
+      try {
+        await verifyJar(file, artifact);
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        throw unavailable(ClickhouseProblem.Bridge, error.message, file);
+      }
+      return file;
     }),
   );
-  return [driverPath, ...jars];
+  const javaHome = host.envValue(env, 'JAVA_HOME');
+  const java = host.findExecutable('java', [...(javaHome ? [join(javaHome, 'bin')] : []), ...host.pathDirs(env)]);
+  if (!java) throw unavailable(ClickhouseProblem.Java, 'Java is required for ClickHouse JDBC');
+  return { java, location, classpath: [dir, location.file, ...jars].join(delimiter) };
 }

@@ -1,9 +1,15 @@
-import { ErrorCode, errorInfoSchema, MasterPasswordState, unlockCredentialsOp } from '@aw/shared';
+import {
+  clickhouseProblemSchema,
+  ErrorCode,
+  errorInfoSchema,
+  MasterPasswordState,
+  unlockCredentialsOp,
+} from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, type ReactNode, useState } from 'react';
 import { ApiError, callOperation } from '../api/client.ts';
 import { COMMON_COPY } from '../copy/common.ts';
-import { ERROR_COPY } from '../copy/errors.ts';
+import { CLICKHOUSE_ERROR_COPY, ERROR_COPY } from '../copy/errors.ts';
 import { ONBOARDING_COPY } from '../copy/onboarding.ts';
 import { environmentQuery, useCredentialMutation } from '../features/onboarding/environment.queries.ts';
 import { Button } from './button.tsx';
@@ -27,7 +33,12 @@ export function ErrorState({
   onRetry?: () => void;
 }) {
   const info = error instanceof ApiError ? error : errorInfoSchema.safeParse(error).data;
-  const message = own ?? (info === undefined ? COMMON_COPY.backendUnreachable : ERROR_COPY[info.code]);
+  const driver = info?.code === ErrorCode.DbClickhouseDriverUnavailable ? info.details : undefined;
+  const reason = clickhouseProblemSchema.safeParse(driver?.reason).data;
+  const message =
+    own ??
+    (reason && CLICKHOUSE_ERROR_COPY[reason]) ??
+    (info === undefined ? COMMON_COPY.backendUnreachable : ERROR_COPY[info.code]);
   const summary = error instanceof Error ? error.message : (info?.message ?? String(error));
   // The driver's own words (a database's error) are the cause the English message only names (08 DB_*).
   const driverMessage = info?.details?.driverMessage;
@@ -37,6 +48,7 @@ export function ErrorState({
       <Icon name="alert" />
       <div className="grow col">
         <span>{message}</span>
+        {typeof driver?.path === 'string' && <code className="mono">{driver.path}</code>}
         {info?.code === ErrorCode.CredentialLocked && <UnlockForm />}
         <details>
           <summary className="hint">{COMMON_COPY.errorDetails}</summary>

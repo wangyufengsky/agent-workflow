@@ -362,11 +362,12 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     if (waitingForHeaderUnlock) await startHostedRuntime();
   });
   const databases = createDatabasesModule({
+    env,
     db: database.db,
     clock,
     log,
     credentials: credentials.service,
-    drivers: deps.dbDrivers ?? createDbDrivers(() => settings.service.get('databases.clickhouseJdbcJar'), env),
+    drivers: deps.dbDrivers ?? createDbDrivers(settings.service.getAll, env),
     queryTimeoutMs: deps.dbQueryTimeoutMs ?? DB_QUERY_TIMEOUT_MS,
   });
   const hostingEndpoints = deps.hosting ?? PUBLIC_HOSTING;

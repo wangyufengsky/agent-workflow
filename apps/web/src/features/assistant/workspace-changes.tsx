@@ -124,11 +124,14 @@ function AllChanges({ conversation: c }: Props) {
     </>
   );
 }
-function TurnChanges({ conversation: c }: Props) {
-  const turn = useQuery({
+export function useTurnChanges(c: DevelopmentConversation) {
+  return useQuery({
     queryKey: [...workspaceKey(c), 'turn', c.usage.latest?.id],
     queryFn: () => callOperation(getAssistantTurnDiffOp, { id: c.id }),
   });
+}
+function TurnChanges({ conversation: c }: Props) {
+  const turn = useTurnChanges(c);
   const tab = currentTab(useWorkbench(c.id));
   const scroll = useTabScroll(c.id);
   const pick = tab?.kind === 'diff' ? tab : undefined;

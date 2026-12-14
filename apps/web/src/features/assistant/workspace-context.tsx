@@ -26,6 +26,7 @@ import { skillCatalogQuery, skillsQuery } from '../skills/skills.queries.ts';
 import { useAssistantHistory, useSendMessage, useUpdateConversation } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import { collaborationsQuery } from './collaboration.queries.ts';
+import { useDelivery } from './development-delivery.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { locateMessage, locationKey } from './reading-position.ts';
 import { describeTool } from './tool-label.ts';
@@ -51,6 +52,7 @@ export function ImplementationPlan({
   source: string;
   seq: number;
 }) {
+  const delivery = useDelivery(c.workspace?.branch ?? null, null);
   const [text, set] = useTextDraft(`plan:${c.id}:${seq}`, source);
   const [open, setOpen] = useState(false);
   const update = useUpdateConversation(),
@@ -75,14 +77,14 @@ export function ImplementationPlan({
             <Button
               variant="primary"
               pending={busy}
-              disabled={!text.trim() || c.busy}
+              disabled={!text.trim() || c.busy || !delivery.value}
               onClick={() => {
                 update.mutate(
                   { id: c.id, agentId: DevelopmentRole.Build },
                   {
                     onSuccess: () =>
                       send.mutate(
-                        { id: c.id, text: C.instructions(text.trim()), context },
+                        { id: c.id, text: C.instructions(text.trim()), context, delivery: delivery.value },
                         { onSuccess: () => setOpen(false) },
                       ),
                   },
@@ -96,6 +98,7 @@ export function ImplementationPlan({
       >
         <p>{c.workspace?.directory}</p>
         <textarea className="input" rows={12} aria-label={C.plan} value={text} onChange={(e) => set(e.target.value)} />
+        {delivery.fields}
         {update.isError && <ErrorState error={update.error} />}
         {send.isError && <ErrorState error={send.error} />}
       </Dialog>

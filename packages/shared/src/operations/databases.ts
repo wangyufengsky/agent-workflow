@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { settingsSchema } from '../constants/settings.ts';
 import {
   createDbConnectionRequestSchema,
   dbConnectionSchema,
@@ -14,6 +15,18 @@ import { defineOperationContract } from './define.ts';
 
 const byId = z.object({ id: z.string() });
 const common = { expose: { palette: false, assistant: true } } as const;
+
+export const checkClickhouseDriverOp = defineOperationContract({
+  id: 'databases.checkClickhouseDriver',
+  title: 'op.databases.checkClickhouseDriver',
+  description: 'Check local JDBC files and locate Java without connecting to a database',
+  input: settingsSchema.pick({ 'databases.clickhouseJdbcJar': true, 'databases.clickhouseMavenRepository': true }),
+  output: z.object({ driverPath: z.string(), java: z.string() }),
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/databases/clickhouse/check-driver' },
+  expose: { palette: false, assistant: false },
+  credentialFields: [],
+});
 
 export const listDbConnectionsOp = defineOperationContract({
   ...common,

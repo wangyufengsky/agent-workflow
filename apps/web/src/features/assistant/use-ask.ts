@@ -1,4 +1,10 @@
-import { type AssistantCommand, type AssistantConversationDTO, type ModelEffort, PermissionMode } from '@aw/shared';
+import {
+  type AssistantCommand,
+  type AssistantConversationDTO,
+  type DevelopmentDelivery,
+  type ModelEffort,
+  PermissionMode,
+} from '@aw/shared';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { create } from 'zustand';
@@ -46,6 +52,7 @@ export function useAsk() {
     skillIds: readonly string[],
     onSent?: () => void,
     command?: AssistantCommand,
+    delivery?: DevelopmentDelivery,
   ) => {
     const refs = workspaceFiles(target.id);
     const message = {
@@ -54,6 +61,7 @@ export function useAsk() {
       context: page,
       ...(refs.length ? { workspaceFiles: refs } : {}),
       ...(command ? { command } : {}),
+      ...(delivery && { delivery }),
       ...(skillIds.length === 0 ? {} : { skillIds: [...skillIds] }),
       ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
     };
@@ -115,6 +123,7 @@ export function useAsk() {
   };
   return {
     ask,
+    sendTo,
     isPending: create.isPending || send.isPending,
     error: create.isError ? create.error : send.isError ? send.error : null,
   };

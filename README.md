@@ -53,8 +53,10 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
-### 完全访问下的任务等待优化（v2.0.2）
+### 主会话开发、ClickHouse 配置和任务等待优化（v2.0.3）
 
+- **小改动直接在对话里完成。** 在主会话或侧栏说出需求，助手会说明在哪个项目和分支修改、如何交付。确认后即可开始，无需选择模式或另开任务。默认只在本地修改，也可以约定新建分支、使用独立工作区、提交、合并或推送。
+- **ClickHouse 只需准备一个驱动文件。** 安装 Java 8 或更新版本，准备 `clickhouse-jdbc-0.9.8-all.jar`。在「设置 → 数据库」中可填写文件路径或本地 Maven 仓库目录，点击「检查驱动」查看查找结果。
 - **自动批准时任务保持运行。** 完全访问下，工具请求获批时不再短暂显示「等待输入」，也不会暂停计时或释放并发名额。需要你回答的问题仍会正常显示。
 - **减少工具调用的等待。** 支持同轮多工具调用的模型可以在一轮中发起相互独立的读取、搜索和检查。依赖上一步结果的操作仍按顺序执行。
 
@@ -86,7 +88,7 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ### ClickHouse 数据源（v1.8.7）
 
-「数据库 → 添加连接」新增 ClickHouse 类型。填写 HTTP(S) 端口（常见 8123 / 8443），支持连接测试、浏览表和列；查询仅允许单条只读语句并限制行数与时间。运行需要 Java 8 或更新版本及用户准备的 JDBC 0.9.8 依赖。可在「设置 → 数据库」指定 JAR，留空时查找本机 Maven 仓库。参见 [ClickHouse 驱动配置](docs/24-databases.md#clickhouse)。
+「数据库 → 添加连接」新增 ClickHouse 类型。填写 HTTP(S) 端口（常见 8123 / 8443），支持连接测试、浏览表和列；查询仅允许单条只读语句并限制行数与时间。准备 Java 8 或更新版本及 `clickhouse-jdbc-0.9.8-all.jar`，在「设置 → 数据库」指定文件或本地 Maven 仓库，点「检查驱动」。两项留空时自动查找本机仓库。参见 [ClickHouse 驱动配置](docs/24-databases.md#clickhouse)。
 
 ### 工作流权限与桌面稳定性（v1.8.6）
 
@@ -303,16 +305,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.2** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.3** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-2.0.2-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.2_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.2_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-2.0.2-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-2.0.2-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-2.0.2-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.0.3-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.3_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.3_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.0.3-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.0.3-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.0.3-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -359,7 +361,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_2.0.2_amd64.deb
+sudo apt install ./agent-workflow_2.0.3_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -367,8 +369,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-2.0.2-x86_64.AppImage
-./agent-workflow-2.0.2-x86_64.AppImage
+chmod +x agent-workflow-2.0.3-x86_64.AppImage
+./agent-workflow-2.0.3-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。

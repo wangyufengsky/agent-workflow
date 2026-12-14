@@ -5,13 +5,13 @@ import { SETTINGS_COPY as C } from '../../copy/settings.ts';
 import { THEME_LABEL } from '../../copy/themes.ts';
 import { AboutPanel } from './about-panel.tsx';
 import { AssistantSettings } from './assistant-settings.tsx';
+import { ClickhouseSettings } from './clickhouse-settings.tsx';
 import { CompanionSettings } from './companion-settings.tsx';
 import { ExecutionSettings } from './execution-settings.tsx';
 import { HostingAccountsSettings } from './hosting-accounts.tsx';
 import { NetworkSettings } from './network-settings.tsx';
-import { Segmented, TextSetting } from './setting-inputs.tsx';
+import { Segmented } from './setting-inputs.tsx';
 import { useSettings, useUpdateSettings } from './settings.queries.ts';
-import { SettingsGroup } from './settings-group.tsx';
 import { WebsiteSettings } from './website-settings.tsx';
 
 export function SettingsPage() {
@@ -72,20 +72,7 @@ export function SettingsPage() {
         <CompanionSettings settings={settings} set={set} />
         <WebsiteSettings settings={settings} set={set} />
         <NetworkSettings settings={settings} set={set} />
-        <SettingsGroup title={C.databaseDrivers}>
-          <div className="field">
-            <label className="label" htmlFor="clickhouse-jdbc-jar">
-              {C.clickhouseJdbcJar}
-            </label>
-            <TextSetting
-              key={settings['databases.clickhouseJdbcJar']}
-              id="clickhouse-jdbc-jar"
-              value={settings['databases.clickhouseJdbcJar']}
-              onCommit={(jar) => set({ 'databases.clickhouseJdbcJar': jar })}
-            />
-            <p className="hint">{C.clickhouseJdbcJarHint}</p>
-          </div>
-        </SettingsGroup>
+        <ClickhouseSettings settings={settings} set={set} />
         <HostingAccountsSettings />
         {update.isError && <ErrorState error={update.error} />}
         <AboutPanel />

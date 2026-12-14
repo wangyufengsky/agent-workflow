@@ -1,4 +1,4 @@
-import { ErrorCode, SKILL_SELECTION_MAX } from '@aw/shared';
+import { ClickhouseProblem, ErrorCode, SKILL_SELECTION_MAX } from '@aw/shared';
 
 /** User-facing message per error code (08 §5.2); every code has one, `errors.test.ts` keeps the tables in step. */
 export const ERROR_COPY: Record<ErrorCode, string> = {
@@ -133,8 +133,7 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.DbConnectionNotFound]: '这个数据库连接不存在。',
   [ErrorCode.DbConnectionAlreadyExists]: '已有同名的数据库连接，换一个名称再试。',
   [ErrorCode.DbConnectionFailed]: '连不上数据库，检查地址、端口、用户名和密码。',
-  [ErrorCode.DbClickhouseDriverUnavailable]:
-    'ClickHouse 驱动不可用。请准备 Java 8 或更新版本和 JDBC 依赖，或在「设置 → 数据库」指定驱动 JAR。',
+  [ErrorCode.DbClickhouseDriverUnavailable]: 'ClickHouse 驱动不可用。请在「设置 → 数据库」检查驱动。',
   [ErrorCode.DbQueryRejected]: '只允许只读查询，这条语句被拒绝了。',
   [ErrorCode.DbQueryTimeout]: '查询超过了时限。',
   [ErrorCode.DbQueryFailed]: '查询执行失败，SQL 可能有误。',
@@ -182,4 +181,14 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.TeamAnalysisExists]: '这位成员这段时间的分析还在排队或进行中。',
   [ErrorCode.TeamAnalysisInvalid]: 'AI 提交的分析与提交记录对不上，AI 会修正后再提交。',
   [ErrorCode.TeamAnalysisInterrupted]: '应用在分析完成前退出了，可以重新生成。',
+};
+
+export const CLICKHOUSE_ERROR_COPY: Record<ClickhouseProblem, string> = {
+  [ClickhouseProblem.Missing]: '找不到 ClickHouse 驱动。请检查 JAR 路径或本地 Maven 仓库中是否有以下文件。',
+  [ClickhouseProblem.Mismatch]: '驱动文件校验失败。请使用原版 clickhouse-jdbc-0.9.8-all.jar。',
+  [ClickhouseProblem.Path]: '驱动路径无效。请填写绝对路径，并避开 Java 类路径分隔符。',
+  [ClickhouseProblem.Read]: '无法读取 ClickHouse 驱动。请检查文件权限。',
+  [ClickhouseProblem.Settings]: '无法解析 Maven 仓库位置。请检查 settings.xml，或在「设置 → 数据库」直接填写仓库目录。',
+  [ClickhouseProblem.Bridge]: '应用的 ClickHouse 桥接文件缺失或损坏。请重新安装应用，源码运行时请先构建桥接文件。',
+  [ClickhouseProblem.Java]: '找不到 Java。请安装 Java 8 或更新版本，检查 JAVA_HOME 或 PATH 后重启应用。',
 };

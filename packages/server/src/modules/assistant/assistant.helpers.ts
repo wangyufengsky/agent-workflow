@@ -33,6 +33,7 @@ import {
   ServerEventType,
   showChartInputSchema,
   showFlowchartInputSchema,
+  suggestDevelopmentInputSchema,
 } from '@aw/shared';
 import { z } from 'zod';
 import type { Clock } from '../../core/clock.ts';
@@ -213,6 +214,15 @@ export function helperTools(deps: HelperToolDeps): AssistantTool[] {
           data: { conversationId: conversation.id, form, values },
         });
         return { opened: true };
+      },
+    },
+    {
+      name: AssistantToolName.SuggestDevelopment,
+      description:
+        'Prepare a read-only proposal before editing project code. Prefer direct work. Omit unspecified options so the app chooses the workspace. Ask for confirmation in chat using the returned plan, then stop.',
+      input: suggestDevelopmentInputSchema,
+      handler(input, { conversation }) {
+        return conversations.suggestDevelopment(conversation.id, suggestDevelopmentInputSchema.parse(input));
       },
     },
     {

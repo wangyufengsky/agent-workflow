@@ -86,6 +86,11 @@ export const settingsSchema = z.strictObject({
     .trim()
     .regex(/\.jar$/i)
     .nullable(),
+  'databases.clickhouseMavenRepository': z
+    .string()
+    .trim()
+    .regex(/^(?:[A-Za-z]:[\\/]|\/|\\\\)[^\r\n\0]*$/)
+    .nullable(),
   /** No internet here (intranet, D168): opencode starts without what needs it; applies at its next start. */
   'network.offline': z.boolean(),
   /** Operation ids the v1.1 assistant may run without confirmation (write risk only). */
@@ -141,6 +146,7 @@ export const SETTING_DEFAULTS: Settings = {
   'delivery.deleteBranchAfterMerge': true,
   'opencode.binaryPath': null,
   'databases.clickhouseJdbcJar': null,
+  'databases.clickhouseMavenRepository': null,
   'network.offline': false,
   'assistant.alwaysAllow': [],
   'companion.enabled': false,

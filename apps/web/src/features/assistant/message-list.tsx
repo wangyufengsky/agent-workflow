@@ -9,6 +9,7 @@ import {
   MCP_ASSISTANT_TOOL_PREFIX,
   needsConfirmationOutputSchema,
   PermissionDecision,
+  readDevelopmentProposal,
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
@@ -52,6 +53,7 @@ import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { ConversationLinks } from './conversation-links.tsx';
 import { DelegationSource } from './delegations.tsx';
+import { ProposalSummary } from './direct-development.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { executionHistory } from './execution-history.ts';
 import { FileCard } from './file-card.tsx';
@@ -60,8 +62,9 @@ import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
 import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
+import { TurnResult } from './turn-result.tsx';
 import { ImplementationPlan } from './workspace-context.tsx';
-import { openPanel } from './workspace-state.ts';
+import { inWorkspace, openPanel } from './workspace-state.ts';
 
 /** 确认卡承担审批。同轮汇总只合并成功返回且在当前历史中确实有定位的委派。 */
 function representedByCard(tool: string, result: ToolResult | undefined, delegated: ReadonlySet<string>): boolean {
@@ -245,6 +248,13 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
       );
     case TranscriptEntryKind.ToolCall: {
       const result = ctx.results.get(entry.data.callId);
+      if (
+        entry.data.tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment &&
+        result?.data.status === 'completed'
+      ) {
+        const plan = readDevelopmentProposal(result.data.output);
+        if (plan) return <ProposalSummary plan={plan} />;
+      }
       if (representedByCard(entry.data.tool, result, ctx.work.delegated)) return null;
       // Only a call of the turn in progress can still run; one left without a result earlier was stopped.
       const running = ctx.conversation.busy && entry.seq > ctx.turnStart;
@@ -540,6 +550,12 @@ function Stream({
             </Fragment>
           );
         })}
+        {!conversation.busy &&
+          inWorkspace(conversation) &&
+          !conversation.delegationParentId &&
+          conversation.usage.latest?.agent?.role === DevelopmentRole.Build && (
+            <TurnResult conversation={conversation} entries={entries} turnStart={turnStart} />
+          )}
         {thinking && <Thinking queuePosition={conversation.queuePosition} />}
       </div>
       {!stick.following && <LatestButton unseen={stick.unseen} onClick={stick.toLatest} />}

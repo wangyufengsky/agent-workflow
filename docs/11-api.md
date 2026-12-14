@@ -355,6 +355,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | POST | `/db-connections` | `{ name, type, host, port, database, username, password, tlsMode }`（`password` 为凭据字段，可为空串）→ 201；密码经 credentials 模块加密保存；名称已被使用 409 `DB_CONNECTION_ALREADY_EXISTS`（AI 的工具按名称找连接） |
 | PATCH | `/db-connections/:id` | 部分字段；传 `password` 时替换密码 |
 | DELETE | `/db-connections/:id` | 204；删除密码，项目关联随之删除 |
+| POST | `/databases/clickhouse/check-driver` | `databases.checkClickhouseDriver` 仅界面可用。输入 `databases.clickhouseJdbcJar`、`databases.clickhouseMavenRepository`（均允许 null），按 24 检查本机文件，返回 `{ driverPath, java }`，不保存、不启动 Java、不连接数据库。无效输入返回 400，驱动不可用返回 503（08） |
 | POST | `/db-connections/:id/test` | `{ ok, serverVersion, error }`：连接并读取服务器版本（MySQL / GoldenDB / ClickHouse `version()`，PostgreSQL / openGauss `version()` 去掉构建信息，SQL Server `SERVERPROPERTY('ProductVersion')`）；连不上时 `ok: false`、`error` 为连接错误信息（不作为 HTTP 错误） |
 | GET | `/db-connections/:id/schema` | `{ tables: Array<{ name, comment?, rows?, columns: Array<{ name, type, nullable, key?, default?, comment? }> }> }`（只读浏览；范围与各类型的差异见 24 §3） |
 | POST | `/db-connections/:id/query` | `{ sql, limit? }` → `{ columns, rows, truncated, elapsedMs }`：与 AI 的 `db_query` 同样的只读四道关（12 §6.11），但可用于任意连接；供应用助手使用（v1.1，15 §3） |
@@ -854,7 +855,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | 方法与路径 | 用途与风险 |
 | --- | --- |
 | GET D/workspaces、GET D/agents | 按项目查看工作目录、改动、占用、信任及可用角色。独立目录的 terminalOwners 按运行中的终端列出所属会话，changes 是未提交或未跟踪路径，ignored 是需保留的本地路径，outputs 是可随目录移除的依赖与构建产物目录。存在产物时附 outputsRevision。读 |
-| POST D/conversations、POST D/agents | 创建开发对话或调整尚未发送的工作区，保存个人或项目角色。写 |
+| POST D/conversations、POST D/agents | 创建开发对话或调整尚未发送的工作区。可选 branch 指定新分支名，独立目录在基准提交上创建，当前目录仅 Build 可从 HEAD 新建并切换，复用工作区不可传。保存个人或项目角色。写 |
 | DELETE D/workspaces/:id、DELETE D/agents/:id、PUT D/trust | 释放应用创建的目录、删除自定义角色、改变项目配置授权。释放有产物的目录时将预览的 outputsRevision 作为查询参数带回，仍有占用、改动、未知文件或产物路径变化时返回 409 ASSISTANT_WORKSPACE_BUSY。保留分支、提交和对话。高风险 |
 | GET C/workspace/files | 读目录或按 q 搜索。传 workspaceId 限定开发工作区，或传 projectId 限定普通对话当前所选项目。可传 path 逐层列目录，mode=paths 仅列可检索的相对文件路径 |
 | GET C/workspace/file | 只读预览 path。workspaceId、projectId、source=conversation 三者选一。前两者与目录接口范围一致，最后一种只读当前对话文件目录。文本返回内容与版本，二进制或超限返回对应类型 |
@@ -869,6 +870,8 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | POST C/edits/fork | 指定消息序号、可选标题和独立基准。返回新对话。写 |
 | POST C/edits/preview | 指定起始轮和方向，返回范围、提示、Diff、冲突与版本。读 |
 | POST C/edits/undo、POST C/edits/redo | 提交起始轮与预览版本。重新核对后更新文件和上下文。高风险 |
+
+普通会话在收到开发建议后可直接发送肯定答复，服务端按上一轮提议首次绑定开发工作区，响应保留原会话 ID。发送 Build 消息可带本轮确认的 `delivery`。其中 `mode` 取 `local`、`commit`、`push`、`merge` 或 `mergePush`，后两种另传目标分支 `target`。本次工作区文件编辑与指定的 Git 交付授权随轮次结束，普通追问、撤销草稿及转任务均不继承。详见 [52](52-assistant-workspace.md)。
 
 原消息发送支持工作区选区和明确选择的命令，更新对话支持选择开发 Agent。工作区引用携带路径、版本和行范围，发送时解析为历史附件。外部 MCP 列表支持按对话查询，未授权的项目配置不会因查询而执行。具体字段见 [开发](../packages/shared/src/contracts/api/assistant-development.ts)、[文件](../packages/shared/src/contracts/api/assistant-workbench.ts)、[命令](../packages/shared/src/contracts/api/assistant-commands.ts)、[终端](../packages/shared/src/contracts/api/assistant-terminals.ts) 和 [历史](../packages/shared/src/contracts/api/assistant-history.ts)。
 

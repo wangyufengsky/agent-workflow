@@ -9,9 +9,64 @@ import { createProjectOp, setProjectHostingOp } from '../../operations/projects.
 import { createSkillOp } from '../../operations/skills.ts';
 import { createTaskOp, getPlanOp } from '../../operations/tasks.ts';
 import { assistantPageRefSchema } from '../api/assistant.ts';
+import { developmentDeliverySchema, openDevelopmentConversationSchema } from '../api/assistant-development.ts';
 
 /** `get_current_time` (15 §3): the user's local time, so the model can answer「明天几号」without guessing. */
 export const getCurrentTimeInputSchema = z.object({});
+
+export const suggestDevelopmentInputSchema = z.object({
+  requirement: z.string().trim().min(1),
+  recommendation: z.enum(['direct', 'task']),
+  projectId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Only if the user named a project in an unbound chat. Exact project name or ID.'),
+  workspace: openDevelopmentConversationSchema.shape.kind
+    .optional()
+    .describe('Omit for automatic choice. Direct means current directory, isolated means new worktree.'),
+  branch: openDevelopmentConversationSchema.shape.branch.describe(
+    'New branch name only if requested. Never the existing branch.',
+  ),
+  ref: openDevelopmentConversationSchema.shape.ref.describe('Explicit existing base ref for a new worktree.'),
+  delivery: developmentDeliverySchema
+    .optional()
+    .describe(
+      'Omit for local edits. Only include Git steps explicitly requested by the user. Merge requires a target.',
+    ),
+  reason: z.string().trim().min(1),
+});
+export type DevelopmentSuggestion = z.infer<typeof suggestDevelopmentInputSchema>;
+export const developmentProposalSchema = openDevelopmentConversationSchema
+  .pick({
+    projectId: true,
+    kind: true,
+    branch: true,
+    ref: true,
+  })
+  .extend({
+    projectName: z.string(),
+    directory: z.string(),
+    currentBranch: z.string().nullable(),
+    commit: z.string().nullable(),
+    dirty: z.boolean(),
+    requirement: z.string().min(1),
+    delivery: developmentDeliverySchema,
+  });
+export type DevelopmentProposal = z.infer<typeof developmentProposalSchema>;
+
+/** 历史回执可能被截断。界面展示与服务端确认只认完整的实际方案。 */
+export function readDevelopmentProposal(output: string | undefined) {
+  if (!output) return;
+  try {
+    return z.object({ proposal: developmentProposalSchema }).safeParse(JSON.parse(output)).data?.proposal;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return;
+  }
+}
+
 export const getCurrentTimeOutputSchema = z.object({
   /** ISO 8601 with the local offset, e.g. `2026-10-21T14:03:00+08:00`. */
   now: z.string(),

@@ -4,6 +4,18 @@ import { DevelopmentRole, DevelopmentWorkspaceKind, DevelopmentWorkspaceStatus }
 import { permissionModeSchema } from '../../enums/system.ts';
 
 const projectId = z.string().min(1);
+export const developmentDeliverySchema = z.union([
+  z.strictObject({ mode: z.enum(['local', 'commit', 'push']) }),
+  z.strictObject({
+    mode: z.enum(['merge', 'mergePush']),
+    target: z
+      .string()
+      .trim()
+      .min(1)
+      .regex(/^[^\s~^:?*[\\]+$/),
+  }),
+]);
+export type DevelopmentDelivery = z.infer<typeof developmentDeliverySchema>;
 export const assistantWorkspaceSchema = z.object({
   id: z.uuid(),
   projectId,
@@ -63,6 +75,7 @@ export const openDevelopmentConversationSchema = z.strictObject({
   projectId,
   kind: z.enum(DevelopmentWorkspaceKind),
   ref: z.string().trim().min(1).optional(),
+  branch: z.string().trim().min(1).optional(),
   workspaceId: z.uuid().optional(),
   sourceId: z.string().min(1).optional(),
   carryContext: z.boolean().optional(),
