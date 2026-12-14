@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import { integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { projectsTable } from '../projects/projects.table.ts';
+import { rolesTable } from '../roles/roles.table.ts';
 
 export const userSkillsTable = sqliteTable(
   'user_skills',
@@ -18,6 +20,25 @@ export const userSkillsTable = sqliteTable(
   (t) => [uniqueIndex('user_skills_name_idx').on(t.name)],
 );
 
+// 每个角色单独授权。空项目表示所有项目，删除某个项目时只能删除该项目的授权。
+export const skillRoleGrantsTable = sqliteTable(
+  'skill_role_grants',
+  {
+    skillId: text('skill_id')
+      .notNull()
+      .references(() => userSkillsTable.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => projectsTable.id, { onDelete: 'cascade' }),
+    roleId: text('role_id')
+      .notNull()
+      .references(() => rolesTable.id, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    uniqueIndex('skill_role_grants_project').on(t.skillId, t.projectId, t.roleId),
+    uniqueIndex('skill_role_grants_global').on(t.skillId, t.roleId).where(sql`${t.projectId} IS NULL`),
+  ],
+);
+
+// 原流程绑定仅在原范围内生效，用户明确转换后才改为角色授权。
 export const projectSkillBindingsTable = sqliteTable(
   'project_skill_bindings',
   {

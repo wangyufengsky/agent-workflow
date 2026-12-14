@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { skillCatalogSchema } from '@aw/shared';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
@@ -17,7 +18,7 @@ import {
 
 const source = (name: string, body: string) => `---\nname: ${name}\ndescription: 汇报制作约定\n---\n\n${body}`;
 
-test('新建和导入 Skill，绑定到流程，在助手里选用并保存提炼草稿', async ({ page, request }) => {
+test('新建和导入 Skill，按项目和角色授权，在助手里选用并保存提炼草稿', async ({ page, request }, info) => {
   await patchSettings(request, { 'ui.theme': 'codex' });
   const project = await createProject(request, null);
   await page.goto('/settings');
@@ -82,17 +83,38 @@ test('新建和导入 Skill，绑定到流程，在助手里选用并保存提�
   await library.getByRole('button', { name: /weekly-report-e2e/ }).click();
   await details.getByRole('button', { name: '编辑使用范围' }).click();
   await editor.getByRole('checkbox', { name: '允许助手在对话中手动选用' }).uncheck();
-  await editor.getByRole('button', { name: '添加项目流程' }).click();
-  await editor.getByRole('combobox', { name: '项目', exact: true }).selectOption(project.id);
-  await editor.getByRole('combobox', { name: '流程', exact: true }).selectOption('feature');
-  await editor.getByRole('combobox', { name: '流程中的使用角色' }).selectOption('specific');
+  await editor.getByRole('button', { name: '添加角色授权' }).click();
+  await expect(editor.getByRole('combobox', { name: '流程' })).toHaveCount(0);
+  const projectPicker = editor.getByRole('combobox', { name: '项目', exact: true });
+  await projectPicker.selectOption({ label: '所有项目' });
+  await expect(editor.getByRole('button', { name: '保存 Skill' })).toBeDisabled();
+  const firstRow = editor.getByRole('group', { name: '任务角色' }).getByRole('checkbox');
+  const positions = await firstRow.evaluateAll((inputs) =>
+    inputs.slice(0, 2).map((input) => input.getBoundingClientRect().top),
+  );
+  expect(positions).toHaveLength(2);
+  expect(positions[0]).toBe(positions[1]);
   await editor.getByRole('checkbox', { name: '评审员', exact: true }).check();
+  await expect(editor.getByRole('button', { name: '保存 Skill' })).toBeInViewport({ ratio: 1 });
+  await editor.screenshot({ path: info.outputPath('roles-light.png'), animations: 'disabled' });
   await editor.getByRole('button', { name: '保存 Skill' }).click();
   await expect(details.getByText('未在助手中启用。')).toBeVisible();
   await expect(details.getByText('评审员', { exact: true })).toBeVisible();
   await library.getByRole('combobox', { name: '按使用对象筛选' }).selectOption({ label: '评审员' });
   await expect(library.getByRole('button', { name: /weekly-report-e2e/ })).toBeVisible();
   await expect(library.getByRole('button', { name: /sheet-review-e2e/ })).toHaveCount(0);
+  await page.goto('/projects/' + project.id);
+  await page.getByRole('button', { name: '编辑 weekly-report-e2e 的使用范围' }).click();
+  await expect(editor.getByRole('checkbox', { name: '评审员', exact: true })).toBeChecked();
+  await expect(projectPicker.locator('option:checked')).toHaveText('所有项目');
+  await patchSettings(request, { 'ui.theme': 'default' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'default');
+  await editor.screenshot({ path: info.outputPath('roles-dark.png'), animations: 'disabled' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
+  await projectPicker.selectOption(project.id);
+  await editor.getByRole('button', { name: '保存 Skill' }).click();
+  await expect(editor).toBeHidden();
+  await expect(page.getByText(project.name + ' · 评审员')).toBeVisible();
   await page.goto(`/?projectId=${project.id}&workflow=feature`);
   await expect(page.getByText('weekly-report-e2e · v1', { exact: true })).toBeVisible();
 
@@ -123,6 +145,44 @@ test('新建和导入 Skill，绑定到流程，在助手里选用并保存提�
   await editor.getByRole('button', { name: '保存 Skill' }).click();
   await expect(page).toHaveURL(/\/skills$/);
   await expect(library.getByRole('button', { name: /draft-report-e2e/ })).toBeVisible();
+});
+
+test('修改助手开关保留旧流程限制，主动改为跨流程授权时必须选角色', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  const name = 'legacy-scope-e2e';
+  const created = await request.post(API_BASE + '/skills', {
+    headers: AUTH,
+    data: { source: source(name, '按原流程执行。') },
+  });
+  expect(created.status()).toBe(201);
+  const { id }: { id: string } = await created.json();
+  const bound = await request.put(`${API_BASE}/projects/${project.id}/skill-bindings/feature`, {
+    headers: AUTH,
+    data: { skillIds: [id] },
+  });
+  expect(bound.status()).toBe(200);
+  const bindings = async () => {
+    const data = await request.get(API_BASE + '/skills/catalog', { headers: AUTH });
+    return skillCatalogSchema.parse(await data.json()).scopes.find((s) => s.id === id)?.bindings;
+  };
+  await page.goto('/skills');
+  await page.getByRole('button', { name: new RegExp(name) }).click();
+  const edit = page.getByRole('button', { name: '编辑使用范围' });
+  const editor = page.getByRole('dialog');
+  const save = editor.getByRole('button', { name: '保存 Skill' });
+  await edit.click();
+  await editor.getByRole('checkbox', { name: '允许助手在对话中手动选用' }).uncheck();
+  await save.click();
+  await expect(editor).toBeHidden();
+  expect(await bindings()).toEqual([{ projectId: project.id, workflowKey: 'feature', roleIds: null }]);
+  await edit.click();
+  await editor.getByRole('button', { name: '改为跨流程授权' }).click();
+  await expect(editor.getByRole('combobox', { name: '项目' })).toHaveValue(project.id);
+  await expect(save).toBeDisabled();
+  await editor.getByRole('checkbox', { name: '开发工程师' }).check();
+  await save.click();
+  await expect(editor).toBeHidden();
+  expect(await bindings()).toEqual([{ projectId: project.id, roleIds: [expect.any(String)] }]);
 });
 
 test('文件夹导入可取消，编辑引用文件后可回看原版并下载二进制模板', async ({ page, request }) => {
@@ -209,6 +269,11 @@ test('发现项目 Skill、添加与删除资源、取消草稿并按项目启�
   await expect(details.getByText(/仅适用于/)).toContainText(project.name);
   await details.getByRole('button', { name: '编辑使用范围' }).click();
   await expect(editor.getByText(/本机用户权限/)).toBeVisible();
+  await editor.getByRole('button', { name: '添加角色授权' }).click();
+  const projectPicker = editor.getByRole('combobox', { name: '项目', exact: true });
+  await expect(projectPicker).toHaveValue(project.id);
+  await expect(projectPicker.getByRole('option', { name: '所有项目' })).toHaveCount(0);
+  await editor.getByRole('checkbox', { name: '开发工程师', exact: true }).check();
   await editor.getByRole('checkbox', { name: '允许助手按需自动加载' }).check();
   await editor.getByRole('button', { name: '保存 Skill' }).click();
   await expect(details.getByText('助手可根据需要自动加载。')).toBeVisible();

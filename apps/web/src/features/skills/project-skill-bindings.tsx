@@ -1,94 +1,93 @@
-import { type ProjectSkillBinding, setProjectSkillBindingOp, type UserSkillDTO } from '@aw/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useId, useState } from 'react';
-import { callOperation } from '../../api/client.ts';
+import { useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Panel } from '../../components/panel.tsx';
 import { SKILLS_COPY as C } from '../../copy/skills.ts';
-import { workflowsQuery } from '../tasks/tasks.queries.ts';
-import { SkillOptions } from './skill-options.tsx';
-import { projectSkillBindingsQuery, skillCatalogQuery, skillsQuery } from './skills.queries.ts';
-
-function BindingEditor({ binding, items }: { binding: ProjectSkillBinding; items: UserSkillDTO[] }) {
-  const [selected, setSelected] = useState(binding.skillIds);
-  const query = useQueryClient();
-  const save = useMutation({
-    mutationFn: () => callOperation(setProjectSkillBindingOp, { ...binding, skillIds: selected }),
-    onSuccess: ({ skillIds }) => {
-      void query.invalidateQueries({ queryKey: skillCatalogQuery.queryKey });
-      query.setQueryData(projectSkillBindingsQuery(binding.projectId).queryKey, (previous) => [
-        ...(previous ?? []).filter(({ workflowKey }) => workflowKey !== binding.workflowKey),
-        { ...binding, skillIds },
-      ]);
-    },
-  });
-  const changed = selected.length !== binding.skillIds.length || selected.some((id, i) => id !== binding.skillIds[i]);
-  return (
-    <>
-      <SkillOptions items={items} selected={selected} onChange={setSelected} />
-      <div className="row">
-        <Button disabled={!changed} pending={save.isPending} onClick={() => save.mutate()}>
-          {C.saveBinding}
-        </Button>
-        {save.isSuccess && !changed && (
-          <span className="hint" role="status">
-            {C.saved}
-          </span>
-        )}
-      </div>
-      {save.isError && <ErrorState error={save.error} />}
-    </>
-  );
-}
+import { projectsQuery } from '../projects/projects.queries.ts';
+import { workflowRolesQuery, workflowsQuery } from '../tasks/tasks.queries.ts';
+import { SkillScopeEditor } from './skill-scope-editor.tsx';
+import styles from './skills.module.css';
+import { skillCatalogQuery, skillsQuery } from './skills.queries.ts';
 
 export function ProjectSkillBindings({ projectId }: { projectId: string }) {
-  const [choice, setChoice] = useState<string>();
-  const selectId = useId();
+  const [editing, setEditing] = useState<string>();
   const library = useQuery(skillsQuery);
+  const catalog = useQuery(skillCatalogQuery);
+  const roles = useQuery(workflowRolesQuery);
   const workflows = useQuery(workflowsQuery);
-  const bindings = useQuery(projectSkillBindingsQuery(projectId));
-  const workflow = workflows.data?.find(({ key }) => key === choice) ?? workflows.data?.[0];
-  const error = library.error ?? workflows.error ?? bindings.error;
-  const bound =
-    workflow === undefined ? undefined : bindings.data?.find(({ workflowKey }) => workflowKey === workflow.key);
+  const projects = useQuery(projectsQuery);
+  const queries = [library, catalog, roles, workflows, projects];
+  const error = queries.find((q) => q.isError)?.error;
+  const scopes = new Map(catalog.data?.scopes.map((s) => [s.id, s]));
+  const items = library.data?.filter((skill) => skill.projectId === undefined || skill.projectId === projectId);
+  const selected = items?.find((s) => s.id === editing);
+  const scope = selected && scopes.get(selected.id);
+  const options = { projects: projects.data ?? [], workflows: workflows.data ?? [], roles: roles.data ?? [] };
   return (
     <Panel title={C.bindingTitle}>
-      <p className="hint">{C.bindingHint}</p>
-      {(library.isPending || workflows.isPending || bindings.isPending) && <span className="spin" />}
-      {error !== null && <ErrorState error={error} />}
-      {library.data?.length === 0 ? (
-        <p className="hint">
-          {C.empty}{' '}
-          <Link to={ROUTES.skills} className="link">
-            {C.title}
-          </Link>
-        </p>
-      ) : workflows.data?.length === 0 ? (
-        <p className="hint">{C.noWorkflows}</p>
-      ) : library.data !== undefined && bindings.data !== undefined && workflow !== undefined ? (
-        <>
-          <div className="field">
-            <label className="label" htmlFor={selectId}>
-              {C.workflow}
-            </label>
-            <select id={selectId} className="input" value={workflow.key} onChange={(e) => setChoice(e.target.value)}>
-              {workflows.data?.map((item) => (
-                <option key={item.key} value={item.key}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <BindingEditor
-            key={`${projectId}:${workflow.key}`}
-            items={library.data.filter((skill) => skill.projectId === undefined || skill.projectId === projectId)}
-            binding={bound ?? { projectId, workflowKey: workflow.key, skillIds: [] }}
-          />
-        </>
-      ) : null}
+      <p className="hint">
+        {C.bindingHint}{' '}
+        <Link to={ROUTES.skills} className="link">
+          {C.title}
+        </Link>
+      </p>
+      {error != null ? (
+        <ErrorState error={error} />
+      ) : queries.some((q) => q.isPending) ? (
+        <span className="spin" />
+      ) : (
+        <div className={styles.options}>
+          {items?.length === 0 && <p className="hint">{C.empty}</p>}
+          {items?.map((skill) => {
+            const allowed =
+              scopes.get(skill.id)?.bindings.filter((b) => b.projectId === null || b.projectId === projectId) ?? [];
+            return (
+              <div className={styles.option} key={skill.id}>
+                <div className={styles.optionText}>
+                  <strong>{skill.name}</strong>
+                  {allowed.length === 0 && <small>{C.unbound}</small>}
+                  {allowed.map((b) => {
+                    const workflow = 'workflowKey' in b ? b.workflowKey : undefined;
+                    const target = workflow
+                      ? C.legacyBinding(options.workflows.find((w) => w.key === workflow)?.name ?? workflow)
+                      : b.projectId === null
+                        ? C.allProjects
+                        : options.projects.find((p) => p.id === projectId)?.name;
+                    const { roleIds } = b;
+                    const names =
+                      roleIds === null
+                        ? C.allRoles
+                        : options.roles
+                            .filter((r) => roleIds.includes(r.id))
+                            .map((r) => r.name)
+                            .join('、');
+                    return (
+                      <small key={JSON.stringify([b.projectId, workflow])}>
+                        {target} · {names}
+                      </small>
+                    );
+                  })}
+                </div>
+                <Button size="sm" aria-label={C.editFor(skill.name)} onClick={() => setEditing(skill.id)}>
+                  {C.editScope}
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {selected && scope && (
+        <SkillScopeEditor
+          scope={scope}
+          sourceProject={selected.projectId}
+          options={options}
+          initialProject={projectId}
+          onClose={() => setEditing(undefined)}
+        />
+      )}
     </Panel>
   );
 }

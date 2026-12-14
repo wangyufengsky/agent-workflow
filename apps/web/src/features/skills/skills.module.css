@@ -281,8 +281,7 @@
   color: var(--accent);
 }
 
-.chips,
-.roleOptions {
+.chips {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2);
@@ -304,8 +303,33 @@
   font: var(--fs-sm) / 1.6 var(--font-mono);
 }
 
+/* 多组授权和较矮窗口只滚动表单区，保留取消和保存按钮。 */
+:global(.dialog):has(.scopeDraft) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+:global(.dialog-body):has(> .scopeDraft) {
+  overflow-y: auto;
+}
+.projectField {
+  display: flex;
+  gap: var(--s-2);
+  align-items: end;
+}
+.projectField > button {
+  margin-bottom: var(--s-1);
+}
 .scopeDraft {
+  margin-top: var(--s-4);
   gap: var(--s-3);
+}
+.scopeDraft p {
+  margin: 0;
+}
+.scopeDraft :global(.check) {
+  align-items: center;
+  gap: var(--s-2);
 }
 
 .bindingFields {
@@ -318,15 +342,33 @@
   border-radius: var(--r-md);
 }
 
-.bindingFields legend {
+.bindingFields > legend {
   padding-inline: var(--s-1);
   color: var(--sub);
 }
 
-.bindingTargets {
+.roleOptions > legend {
+  padding: 0;
+  margin-bottom: var(--s-2);
+  font-weight: 500;
+  font-size: var(--fs-sm);
+}
+.roleOptions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s-3);
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--s-2) var(--s-3);
+  align-items: start;
+}
+.bindingFields :global(.input) {
+  width: 100%;
+  min-width: 0;
+}
+.bindingFields :global(.field) {
+  min-width: 0;
 }
 
 @container (max-width: 560px) {
@@ -436,4 +478,8 @@
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
+}
+
+.scopeDraft :global(.check) input {
+  margin: 0;
 }

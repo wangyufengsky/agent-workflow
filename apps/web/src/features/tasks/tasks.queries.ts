@@ -118,7 +118,6 @@ export function useDeleteWorkflow() {
     mutationFn: (key: string) => callOperation(deleteWorkflowOp, { key }),
     onSuccess: () => {
       void cache.invalidateQueries({ queryKey: queryKeys.workflows });
-      void cache.invalidateQueries({ queryKey: queryKeys.skillBindings });
       void cache.invalidateQueries({ queryKey: queryKeys.skillCatalog });
     },
   });
@@ -133,7 +132,6 @@ export function useDeleteRole() {
     mutationFn: (id: string) => callOperation(deleteRoleOp, { id }),
     onSuccess: () => {
       void cache.invalidateQueries({ queryKey: queryKeys.roles });
-      void cache.invalidateQueries({ queryKey: queryKeys.skillBindings });
       void cache.invalidateQueries({ queryKey: queryKeys.skillCatalog });
     },
   });

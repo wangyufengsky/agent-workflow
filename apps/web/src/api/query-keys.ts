@@ -32,8 +32,6 @@ export const queryKeys = {
   skills: ['skills'],
   skillLibrary: ['skills', 'library'],
   skillCatalog: ['skills', 'catalog'],
-  skillBindings: ['skills', 'project'],
-  projectSkillBindings: (id: string) => ['skills', 'project', id],
   dbConnections: ['db-connections'],
   hostingAccounts: ['hosting-accounts'],
   dbSchema: (id: string) => ['db-connections', id, 'schema'],

@@ -695,14 +695,14 @@ type PdfExport = { ok: true; path: string | null } | { ok: false; error: ErrorIn
 | --- | --- | --- |
 | `skills.list` | GET `/skills` | 返回 `{items}`，每项有 `id`、`name`、`description`、`source`、`version` 和 `assistantEnabled` |
 | `skills.catalog` | GET `/skills/catalog` | 返回 `{builtin, scopes}`，含内置 Skill 正文及系统可用对象、自定义 Skill 的使用范围 |
-| `skills.setScope` | PUT `/skills/:id/scope` | 用 `{assistantEnabled, bindings}` 一次保存。每条绑定为 `{projectId, workflowKey, roleIds}`，角色为 null 时应用于全部角色。返回保存的范围 |
+| `skills.setScope` | PUT `/skills/:id/scope` | 一次保存 `{assistantEnabled, assistantAuto?, bindings}`。新授权为 `{projectId, roleIds}`，项目 ID 为 null 代表所有项目，角色 ID 数组非空。原 `{projectId, workflowKey, roleIds}` 仅在指定流程生效，原角色为 null 时涵盖该流程所有角色。返回保存的范围 |
 | `skills.create` | POST `/skills` | 输入完整 `{source}`，返回新 Skill |
 | `skills.update` | PUT `/skills/:id` | 输入完整 `{source}`，返回保存后的 Skill |
 | `skills.delete` | DELETE `/skills/:id` | 删除 Skill 并解除绑定，返回 204 |
-| `skills.listProjectBindings` | GET `/projects/:projectId/skill-bindings` | 返回 `{items}`，每项有 `projectId`、`workflowKey`、`skillIds` |
-| `skills.setProjectBinding` | PUT `/projects/:projectId/skill-bindings/:workflowKey` | 用有序 `{skillIds}` 替换绑定，传空数组解除 |
+| `skills.listProjectBindings` | GET `/projects/:projectId/skill-bindings` | 兼容原流程绑定，返回 `{items}`，每项有 `projectId`、`workflowKey`、`skillIds`。完整授权见 `skills.catalog` |
+| `skills.setProjectBinding` | PUT `/projects/:projectId/skill-bindings/:workflowKey` | 仅替换原流程绑定，用有序 `{skillIds}` 设置，传空数组解除。跨流程的角色授权独立保留 |
 
-助手发送消息可传允许选用的 `skillIds`。任务详情的可选 `skills` 返回创建时绑定的 Skill 名称、版本和角色范围。助手的任务页面上下文可携带 `params.artifactVersionId`，仅在该版本属于当前任务时描述它。
+每个 Skill 的每个项目范围只允许一组角色。所有项目、指定项目和原流程授权取并集，同一 Skill 只加载一次。项目来源不匹配时返回 `SKILL_ASSISTANT_DISABLED`，角色不存在或为审批员时返回 `ROLE_NOT_FOUND`。助手发送消息可传允许选用的 `skillIds`。任务详情的可选 `skills` 返回创建时绑定的 Skill ID、名称和版本。角色范围保存在任务快照里。助手的任务页面上下文可携带 `params.artifactVersionId`，仅在该版本属于当前任务时描述它。
 
 ## 功能测试运行与报告
 

@@ -49,6 +49,23 @@ test('构建后的应用启动后显示引导页并能正常退出', async () =>
     const launchFile = join(userDataDir, 'launch.json');
     await expect.poll(() => existsSync(launchFile)).toBe(true);
     expect(JSON.parse(readFileSync(launchFile, 'utf8'))).toMatchObject({ intro: true });
+    await page.goto(new URL('/?assistant=true', page.url()).href);
+    const browser = page.getByRole('main').getByRole('link', { name: '浏览器' });
+    await expect(browser).toBeVisible();
+    const toolbar = page.getByRole('region', { name: '对话工具' });
+    await expect(toolbar).toHaveCSS('-webkit-app-region', 'drag');
+    await expect(browser).toHaveCSS('-webkit-app-region', 'no-drag');
+    // 读 Electron 实际提供的标题栏几何尺寸，避免以浏览器模拟的按钮宽度代替 Linux 验收。
+    const bounds = await browser.evaluate((el) => {
+      const area = document.createElement('div');
+      area.style.cssText = 'position:fixed;left:env(titlebar-area-x,0px);width:env(titlebar-area-width,100vw)';
+      document.body.append(area);
+      const end = area.getBoundingClientRect().right;
+      area.remove();
+      return { end, window: innerWidth, button: el.getBoundingClientRect().right };
+    });
+    if (process.platform !== 'darwin') expect(bounds.end).toBeLessThan(bounds.window);
+    expect(bounds.button).toBeLessThanOrEqual(bounds.end);
   } catch (err) {
     // Written under the test's output directory, which CI uploads; each step bounded, a hung renderer included.
     const info = test.info();

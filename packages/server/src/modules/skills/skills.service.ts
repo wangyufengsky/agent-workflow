@@ -6,6 +6,7 @@ import {
   type ContextBudgetSnapshot,
   ErrorCode,
   type ProjectSkillBinding,
+  type RoleSkillScope,
   type SaveSkill,
   SKILL_SELECTION_MAX,
   type SkillBindingScope,
@@ -15,6 +16,7 @@ import {
   USER_SKILL_PROMPT_MAX_BYTES,
   type UserSkillDTO,
   type UserSkillScope,
+  type WorkflowSkillScope,
 } from '@aw/shared';
 import { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from '@aw/shared/context';
 import type { Db } from '../../core/db/database.ts';
@@ -25,14 +27,15 @@ import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
 import { invalidPackage } from './skill-error.ts';
+import { checkSkillLimits } from './skill-limits.ts';
 import { parseSkillMarkdown, snapshotSkill, withUserSkills } from './skill-markdown.ts';
 import { discoverSkills, previewSkill } from './skill-sources.ts';
 import { createSkillVersions } from './skill-versions.ts';
 import { readBuiltinSkills } from './skills.catalog.ts';
 import { createSkillsRepo, type SkillBindingRow } from './skills.repo.ts';
 
-const workflowScopeKey = ({ projectId, workflowKey }: SkillBindingScope) => JSON.stringify([projectId, workflowKey]);
-const toScope = ({ projectId, workflowKey, roleIds }: SkillBindingRow): SkillBindingScope => ({
+const workflowScopeKey = ({ projectId, workflowKey }: WorkflowSkillScope) => JSON.stringify([projectId, workflowKey]);
+const toScope = ({ projectId, workflowKey, roleIds }: SkillBindingRow): WorkflowSkillScope => ({
   projectId,
   workflowKey,
   roleIds,
@@ -105,14 +108,13 @@ export function createSkillsService(deps: {
     const projectIds = new Set(projects.list().map(({ id }) => id));
     const seen = new Set<string>();
     for (const scope of scopes) {
-      const key = workflowScopeKey(scope);
-      if (seen.has(key))
-        throw new AppError(ErrorCode.ValidationFailed, 'A workflow can only be bound once per project');
+      const key = JSON.stringify([scope.projectId, 'workflowKey' in scope ? scope.workflowKey : null]);
+      if (seen.has(key)) throw new AppError(ErrorCode.ValidationFailed, 'Duplicate skill scope');
       seen.add(key);
-      if (!projectIds.has(scope.projectId)) {
+      if (scope.projectId !== null && !projectIds.has(scope.projectId)) {
         throw new AppError(ErrorCode.ProjectNotFound, `Project ${scope.projectId} not found`, { id: scope.projectId });
       }
-      if (!workflowKeys.has(scope.workflowKey)) {
+      if ('workflowKey' in scope && !workflowKeys.has(scope.workflowKey)) {
         throw new AppError(ErrorCode.WorkflowNotFound, `Workflow ${scope.workflowKey} not found`, {
           key: scope.workflowKey,
         });
@@ -123,31 +125,65 @@ export function createSkillsService(deps: {
     }
   }
 
+  function forWorkflow(projectId: string, workflowKey: string) {
+    // 先保留原绑定顺序。同一包命中多项授权时合并角色，旧流程的全角色范围只在该流程有效。
+    const allowed = new Map(
+      repo
+        .workflowBindings(projectId, workflowKey)
+        .map((row) => [row.skillId, row.roleIds === null ? null : new Set(row.roleIds)]),
+    );
+    for (const { skillId, roleId } of repo.grants(projectId)) {
+      const current = allowed.get(skillId);
+      if (current === undefined) allowed.set(skillId, new Set([roleId]));
+      else if (current !== null) current.add(roleId);
+    }
+    return selected([...allowed.keys()]).map((skill) => {
+      const roleIds = allowed.get(skill.id);
+      if (roleIds === undefined) throw notFound(skill.id);
+      return { ...snapshotSkill(skill), roleIds: roleIds === null ? null : [...roleIds] };
+    });
+  }
+
   function setScope({ id, assistantEnabled, assistantAuto = false, bindings }: UserSkillScope): UserSkillScope {
     return unit.transact(() => {
       const skill = get(id);
       validateScopes(bindings);
       for (const binding of bindings) checkProject(skill, binding.projectId);
       const byWorkflow = Map.groupBy(repo.allBindings(), (binding) => workflowScopeKey(binding));
-      const next = bindings.map((scope) => {
-        const rows = byWorkflow.get(workflowScopeKey(scope)) ?? [];
-        const current = rows.find(({ skillId }) => skillId === id);
-        if (current === undefined && rows.length >= SKILL_SELECTION_MAX) {
-          throw new AppError(ErrorCode.SkillBindingLimit, 'Workflow already has the maximum skills', {
-            projectId: scope.projectId,
-            workflowKey: scope.workflowKey,
-          });
-        }
-        return {
-          ...scope,
-          skillId: id,
-          position: current?.position ?? (rows.at(-1)?.position ?? -1) + 1,
-          roleIds: scope.roleIds === null ? null : [...new Set(scope.roleIds)],
-        };
-      });
+      const grants = bindings
+        .filter((b): b is RoleSkillScope => !('workflowKey' in b))
+        .map((b) => ({ ...b, roleIds: [...new Set(b.roleIds)] }));
+      const next = bindings
+        .filter((b): b is WorkflowSkillScope => 'workflowKey' in b)
+        .map((scope) => {
+          const rows = byWorkflow.get(workflowScopeKey(scope)) ?? [];
+          const current = rows.find(({ skillId }) => skillId === id);
+          if (current === undefined && rows.length >= SKILL_SELECTION_MAX) {
+            throw new AppError(ErrorCode.SkillBindingLimit, 'Workflow already has the maximum skills', {
+              projectId: scope.projectId,
+              workflowKey: scope.workflowKey,
+            });
+          }
+          return {
+            ...scope,
+            skillId: id,
+            position: current?.position ?? (rows.at(-1)?.position ?? -1) + 1,
+            roleIds: scope.roleIds === null ? null : [...new Set(scope.roleIds)],
+          };
+        });
       repo.replaceSkillBindings(id, next);
+      repo.replaceGrants(
+        id,
+        grants.flatMap(({ projectId, roleIds }) => roleIds.map((roleId) => ({ projectId, roleId, skillId: id }))),
+      );
+      checkSkillLimits(repo.grants(), repo.allBindings());
       repo.setAssistantEnabled(id, assistantEnabled, assistantAuto);
-      return { id, assistantEnabled, ...(assistantAuto ? { assistantAuto } : {}), bindings: next.map(toScope) };
+      return {
+        id,
+        assistantEnabled,
+        ...(assistantAuto ? { assistantAuto } : {}),
+        bindings: [...grants, ...next.map(toScope)],
+      };
     });
   }
 
@@ -228,6 +264,7 @@ export function createSkillsService(deps: {
     preview: (input: SkillImport) => previewSkill(input, 'location' in input ? root(input.projectId) : undefined),
     catalog() {
       const bySkill = Map.groupBy(repo.allBindings(), ({ skillId }) => skillId);
+      const grants = Map.groupBy(repo.grants(), ({ skillId }) => skillId);
       builtin ??= readBuiltinSkills(skillsDir);
       return {
         builtin,
@@ -235,7 +272,16 @@ export function createSkillsService(deps: {
           ...(assistantAuto ? { assistantAuto } : {}),
           id,
           assistantEnabled,
-          bindings: (bySkill.get(id) ?? []).map(toScope),
+          bindings: [
+            ...Array.from(
+              Map.groupBy(grants.get(id) ?? [], (row) => row.projectId),
+              ([projectId, rows]) => ({
+                projectId,
+                roleIds: rows.map((r) => r.roleId),
+              }),
+            ),
+            ...(bySkill.get(id) ?? []).map(toScope),
+          ],
         })),
       };
     },
@@ -298,6 +344,7 @@ export function createSkillsService(deps: {
             roleIds: previous.get(skillId) ?? null,
           })),
         );
+        checkSkillLimits(repo.grants(), repo.allBindings());
         return { projectId, workflowKey, skillIds: ids };
       }),
     automatic: (projectId?: string | null) =>
@@ -318,8 +365,7 @@ export function createSkillsService(deps: {
       }
       return snapshots;
     },
-    forWorkflow: (projectId: string, workflowKey: string) =>
-      repo.boundSkills(projectId, workflowKey).map(({ skill, roleIds }) => ({ ...snapshotSkill(skill), roleIds })),
+    forWorkflow,
     releaseWorkflow: (workflowKey: string) => {
       repo.releaseWorkflow(workflowKey);
     },

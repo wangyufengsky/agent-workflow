@@ -113,9 +113,17 @@ export const projectSkillBindingSchema = z.object({
 });
 export type ProjectSkillBinding = z.infer<typeof projectSkillBindingSchema>;
 
-export const skillBindingScopeSchema = projectSkillBindingSchema
+export const workflowSkillScopeSchema = projectSkillBindingSchema
   .omit({ skillIds: true })
   .extend({ roleIds: roleIdsSchema });
+export type WorkflowSkillScope = z.infer<typeof workflowSkillScopeSchema>;
+// 不接受意外传入的流程字段，避免无效的旧绑定被解释为跨流程授权。
+const roleSkillScopeSchema = z.strictObject({
+  projectId: z.string().min(1).nullable(),
+  roleIds: roleIdsSchema.unwrap(),
+});
+export type RoleSkillScope = z.infer<typeof roleSkillScopeSchema>;
+export const skillBindingScopeSchema = z.union([workflowSkillScopeSchema, roleSkillScopeSchema]);
 export type SkillBindingScope = z.infer<typeof skillBindingScopeSchema>;
 
 export const userSkillScopeSchema = z.object({

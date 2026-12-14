@@ -84,7 +84,7 @@ export function WorkspaceTabs({
     closeTab(id, tabKey(tab));
   }
   return (
-    <div className={s.bar}>
+    <div className={s.bar} data-window-bar>
       <div className={s.strip} ref={list} role="tablist" aria-label={C.label}>
         {tabs.map((tab, index) => {
           const key = tabKey(tab);

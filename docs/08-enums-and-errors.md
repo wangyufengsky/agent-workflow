@@ -493,7 +493,7 @@ class AppError extends Error {
 | `SKILL_NAME_TAKEN` | 409 | 已有同名的用户 Skill |
 | `SKILL_NOT_FOUND` | 404 | 所选用户 Skill 不存在 |
 | `SKILL_ASSISTANT_DISABLED` | 409 | 选中的 Skill 已关闭助手手动选用 |
-| `SKILL_BINDING_LIMIT` | 409 | 同一项目流程已绑定五个 Skill |
+| `SKILL_BINDING_LIMIT` | 409 | 同一角色在一个项目的同一任务中最多绑定五个不同的 Skill，原流程绑定仍最多五个 |
 | `WORKFLOW_READONLY` | 409 | 修改内置流程 |
 | `WORKFLOW_DEFINITION_INVALID` | 400 | `details.problems[]`，子码见 5.4 |
 | `WORKFLOW_ALREADY_EXISTS` | 409 | 新建 / 复制流程时 key 已被列出的流程使用 |

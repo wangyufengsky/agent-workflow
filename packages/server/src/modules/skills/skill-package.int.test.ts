@@ -9,6 +9,7 @@ import {
   ErrorCode,
   getSkillCatalogOp,
   getSkillVersionOp,
+  listRolesOp,
   listSkillsOp,
   previewSkillOp,
   setProjectSkillBindingOp,
@@ -191,6 +192,18 @@ it('发现用户与项目的单复数目录和同名包；选择和授权绑定�
     (await app.call(setProjectSkillBindingOp, { projectId: other.project.id, workflowKey: 'feature', skillIds: [id] }))
       .body,
   ).toMatchObject({ error: { code: ErrorCode.SkillAssistantDisabled } });
+  const roles = (await app.call(listRolesOp, {})).body.items.filter((r) => r.key === 'developer');
+  for (const target of [null, other.project.id]) {
+    expect(
+      (
+        await app.call(setSkillScopeOp, {
+          ...scope,
+          bindings: [{ projectId: target, roleIds: roles.map((r) => r.id) }],
+        })
+      ).body,
+    ).toMatchObject({ error: { code: ErrorCode.SkillAssistantDisabled } });
+  }
+  expect((await app.call(getSkillCatalogOp, {})).body.scopes).toEqual([scope]);
   await symlink(other.repo.path, join(repo.path, input.location, 'outside'), 'junction');
   expect((await app.call(previewSkillOp, { input })).body).toMatchObject({ error: { code: ErrorCode.SkillInvalid } });
 });
