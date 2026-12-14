@@ -135,16 +135,18 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         if (current) return current;
       }
       const sourceSeq = isCreation(impl) ? conversations.requestSource(conversationId) : undefined;
+      const delivered = conversations.takeDelivery(conversationId, operationId, input);
       const approved =
         !requiresGrant &&
         !(requestId && repo.findConfirmation(requestId)) &&
-        (await conversations.approveOperation(conversationId, operationId, risk, input));
+        (delivered || (await conversations.approveOperation(conversationId, operationId, risk, input)));
       const previous = requestId === undefined ? undefined : repo.findConfirmation(requestId);
       if (previous && previous.status !== AssistantConfirmationStatus.Pending)
         return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
       if (!previous && approved) {
         const linked = deps.linkedTool(impl, { id: conversationId, seq: sourceSeq });
         const output = linked ? await linked.run(input) : await deps.run(conversationId, impl, input);
+        delivered?.(output);
         if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
         if (requestId) return deps.delegationProgress(conversationId, requestId) ?? output;
         return deferred ? deferred(conversationId, output) : output;

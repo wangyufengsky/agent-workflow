@@ -35,7 +35,7 @@ type Action = 'undo' | 'redo' | 'fork';
 type Close = { close(): void };
 
 const key = (id: string) => ['assistant-edits', id];
-const useEdits = (id: string) =>
+export const useEdits = (id: string) =>
   useQuery({ queryKey: key(id), queryFn: () => callOperation(getAssistantHistoryOp, { id }), staleTime: Infinity });
 
 function Fork({ conversation: c, seq, close }: MessageProps & Close) {
@@ -105,7 +105,7 @@ function Fork({ conversation: c, seq, close }: MessageProps & Close) {
   );
 }
 
-function Preview({ conversation: c, turnId, redo, close }: Props & Close & { turnId: number; redo: boolean }) {
+export function Preview({ conversation: c, turnId, redo, close }: Props & Close & { turnId: number; redo: boolean }) {
   const id = c.id;
   const qc = useQueryClient();
   const [draft, setDraft] = useTextDraft(`assistant:${id}`);

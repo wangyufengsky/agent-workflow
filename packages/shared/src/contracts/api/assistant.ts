@@ -17,7 +17,12 @@ import { permissionDecisionSchema } from '../../enums/inbox.ts';
 import { operationRiskSchema, permissionModeSchema } from '../../enums/system.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
 import { assistantCommandSchema } from './assistant-commands.ts';
-import { assistantWorkspaceSchema, developmentAgentIdSchema, developmentAgentSchema } from './assistant-development.ts';
+import {
+  assistantWorkspaceSchema,
+  developmentAgentIdSchema,
+  developmentAgentSchema,
+  developmentDeliverySchema,
+} from './assistant-development.ts';
 import { assistantSourceBindingSchema } from './assistant-source.ts';
 import { workspaceReferenceSchema } from './assistant-workbench.ts';
 import { attachmentIdsSchema } from './attachments.ts';
@@ -175,6 +180,7 @@ export const createConversationRequestSchema = z.object({
 });
 
 export const sendAssistantMessageRequestSchema = z.object({
+  delivery: developmentDeliverySchema.optional(),
   delegationId: z.string().min(1).optional(),
   workspaceFiles: z.array(workspaceReferenceSchema).optional(),
   command: assistantCommandSchema.optional(),

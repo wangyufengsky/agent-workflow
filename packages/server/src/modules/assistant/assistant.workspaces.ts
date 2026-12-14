@@ -5,6 +5,8 @@ import { join, relative } from 'node:path';
 import {
   AppError,
   type AssistantWorkspaceDTO,
+  BRANCH_PREFIX,
+  type DevelopmentProposal,
   ErrorCode,
   DevelopmentWorkspaceKind as Kind,
   type OpenDevelopmentConversation,
@@ -12,7 +14,15 @@ import {
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { DbExecutor } from '../../core/db/database.ts';
-import { listWorktrees, type RepoLocks, readStatus, resolveCommit, runGit } from '../git/index.ts';
+import {
+  branchExists,
+  isValidBranchName,
+  listWorktrees,
+  type RepoLocks,
+  readStatus,
+  resolveCommit,
+  runGit,
+} from '../git/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createDevelopmentAgents } from './assistant.agents.ts';
@@ -151,18 +161,41 @@ export function createDevelopment(
       });
     return workspace.directory;
   }
-  async function createWorkspace({
-    projectId,
-    kind,
-    ref,
-  }: Pick<OpenDevelopmentConversation, 'projectId' | 'kind' | 'ref'>) {
+  async function createWorkspace(
+    input: Pick<OpenDevelopmentConversation, 'projectId' | 'kind' | 'ref' | 'branch'> | DevelopmentProposal,
+  ) {
+    const { projectId, kind, ref, branch: requested } = input;
+    const expected = 'currentBranch' in input ? input : undefined;
     const { repoPath, slug } = projects.getRecord(projectId);
     return locks.run(repoPath, async () => {
       const status = await check(repoPath);
+      if (
+        expected &&
+        (expected.directory !== repoPath ||
+          (!trusted(projectId) && projectConfigSources(repoPath).length > 0) ||
+          expected.currentBranch !== status.branch ||
+          expected.commit !== status.commit ||
+          (!expected.dirty && status.files.length && kind === Kind.Direct))
+      )
+        throw new AppError(
+          ErrorCode.AssistantWorkspaceUnavailable,
+          'The project changed since the proposal. Ask for a new plan.',
+          { projectId },
+        );
       const isolated = kind === Kind.Isolated;
       const id = randomUUID();
       const baseSha = isolated ? await resolveCommit(repoPath, ref ?? 'HEAD') : (status.commit ?? '');
-      const branch = isolated ? `aw/dev-${id.slice(0, 12)}` : status.branch;
+      if (requested) {
+        if (
+          requested.startsWith(BRANCH_PREFIX) ||
+          requested.includes('@{') ||
+          !(await isValidBranchName(repoPath, requested))
+        )
+          throw new AppError(ErrorCode.ValidationFailed, 'Invalid branch name');
+        if (await branchExists(repoPath, requested))
+          throw new AppError(ErrorCode.GitBranchExists, 'Branch already exists', { branch: requested });
+      }
+      const branch = requested ?? (isolated ? `aw/dev-${id.slice(0, 12)}` : status.branch);
       let directory = repoPath;
       if (isolated) {
         const parent = join(settings.get('worktree.rootDir') ?? join(dataDir, 'worktrees'), slug);
@@ -187,6 +220,14 @@ export function createDevelopment(
       try {
         if (branch !== null && isolated)
           await runGit(['worktree', 'add', '-b', branch, directory, baseSha], { cwd: repoPath });
+        else if (requested) {
+          writes.claim(id, directory);
+          try {
+            await runGit(['switch', '-c', requested], { cwd: directory });
+          } finally {
+            writes.release(id);
+          }
+        }
         const stamp = identity(directory);
         if (!stamp) throw unavailable(id);
         repo.record(id, { identity: stamp });

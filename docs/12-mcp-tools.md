@@ -667,6 +667,8 @@ OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同�
 
 ## 开发助手与编辑事件（50 · 07–14）
 
+普通会话使用 `suggest_development` 准备开发方案。必填 `requirement`、`reason` 和 `recommendation`（`direct` 或 `task`）。按用户要求可传 `projectId`（ID 或准确项目名）、`workspace`（`direct` 当前目录或 `isolated` 独立工作区）、新分支 `branch`、基准 `ref` 和本轮 `delivery`。省略时应用选择目录，默认仅本地修改。返回 `instruction`，可执行的方案另含 `proposal`，记录实际项目、目录、当前分支、基准、改动状态和交付范围。工具只读。用户在对话中明确同意后才创建工作区。Git 交付复用 `git_merge` 和 `git_push`，详见 [52](52-assistant-workspace.md)。
+
 三种基础角色分别映射到 `aw-development-plan`、`aw-development-build` 和 `aw-development-readonly`。选择自定义角色时仍使用对应基础角色的工具和权限上限。会话按实际目录解析。Plan 与只读分析能读取文件、检索、更新待办并使用 [15](15-assistant.md) 所列只读助手能力，不能运行 Skill 脚本或修改项目。Build 按会话策略请求编辑、Shell 和 Web 访问。开发会话不能以任务身份调用执行 MCP。
 
 桥接插件在 `chat.params` 识别 Build。在受管工具执行前后向仅限内部的 `POST /internal/context/edits` 报告 session、目录、callId、阶段和路径。沿用内部上下文令牌，后端核对实际活动的助手、轮次和目录，从本机读取文件前后版本。请求不传文件正文、命令或终端内容。应用控制变量不应交给工具进程。`shell.env` 和个人终端创建时清空托管配置和服务密码。受信任的项目扩展会在 OpenCode 进程内运行，授权前要核对扩展来源。
