@@ -9,6 +9,7 @@ import {
   deleteConversationOp,
   ErrorCode,
   OPENCODE_DATABASE_INVESTIGATOR_AGENT,
+  SETTING_DEFAULTS,
   setProjectDbConnectionsOp,
   updateDbConnectionOp,
 } from '@aw/shared';
@@ -42,7 +43,7 @@ it('persists evidence and reuses the same restricted native session after restar
   const options = {
     cipher: testCipher,
     fake,
-    dbDrivers: { ...createDbDrivers(() => null, process.env), [DbType.Postgresql]: driver },
+    dbDrivers: { ...createDbDrivers(() => SETTING_DEFAULTS, process.env), [DbType.Postgresql]: driver },
   };
   let app = await createTestApp(options);
   const messages: Array<{ sessionId: string; directory: string; text: string }> = [];

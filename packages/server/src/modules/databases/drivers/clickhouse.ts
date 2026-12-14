@@ -1,14 +1,9 @@
-import { stat } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { AppError, DB_CONNECT_TIMEOUT_MS, DB_QUERY_TIMEOUT_MS, DbTlsMode, ErrorCode } from '@aw/shared';
 import { execa } from 'execa';
 import { z } from 'zod';
-import { host } from '../../../core/platform.ts';
 import type { DbDriver, DbTarget } from '../databases.driver.ts';
-import { clickhouseJdbcJars } from './clickhouse-jdbc.ts';
+import { type ClickhouseSettings, resolveClickhouseJdbc } from './clickhouse-jdbc.ts';
 
-const sourceDir = fileURLToPath(new URL('../../../../jdbc/build/', import.meta.url));
 const columnNames = z.array(z.string());
 const resultRow = z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]));
 
@@ -18,7 +13,7 @@ function connectionError(message: string) {
 
 async function executeBridge(
   env: NodeJS.ProcessEnv,
-  getJdbcJar: () => string | null,
+  getSettings: () => ClickhouseSettings,
   target: DbTarget,
   sql: string,
   {
@@ -42,16 +37,7 @@ async function executeBridge(
   }
   const protocol = target.tlsMode === DbTlsMode.Off ? 'http' : 'https';
   const url = `jdbc:clickhouse:${protocol}://${hostname}:${target.port}`;
-  const jars = await clickhouseJdbcJars(getJdbcJar(), env);
-  const dir = env.AW_CLICKHOUSE_BRIDGE_DIR ?? sourceDir;
-  try {
-    await stat(join(dir, 'ClickHouseBridge.class'));
-  } catch {
-    throw new AppError(ErrorCode.DbClickhouseDriverUnavailable, 'ClickHouse bridge class is missing');
-  }
-  const javaHome = host.envValue(env, 'JAVA_HOME');
-  const java = host.findExecutable('java', [...(javaHome ? [join(javaHome, 'bin')] : []), ...host.pathDirs(env)]);
-  if (!java) throw new AppError(ErrorCode.DbClickhouseDriverUnavailable, 'Java is required for ClickHouse JDBC');
+  const { java, classpath } = await resolveClickhouseJdbc(getSettings(), env);
   const input = [
     url,
     target.database,
@@ -66,7 +52,6 @@ async function executeBridge(
   ]
     .map((value) => Buffer.from(String(value)).toString('base64'))
     .join('\n');
-  const classpath = [dir, ...jars].join(delimiter);
   const result = await execa(java, ['-cp', classpath, 'ClickHouseBridge'], {
     env,
     extendEnv: false,
@@ -98,8 +83,8 @@ async function executeBridge(
   }
 }
 
-export function createClickhouseDriver(getJdbcJar: () => string | null, env: NodeJS.ProcessEnv): DbDriver {
-  const execute = executeBridge.bind(undefined, env, getJdbcJar);
+export function createClickhouseDriver(getSettings: () => ClickhouseSettings, env: NodeJS.ProcessEnv): DbDriver {
+  const execute = executeBridge.bind(undefined, env, getSettings);
   return {
     async serverVersion(target) {
       const { rows } = await execute(target, 'SELECT version()', { probe: true, maxRows: 1 });

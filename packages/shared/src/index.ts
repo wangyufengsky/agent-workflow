@@ -125,6 +125,7 @@ export * from './enums/ui.ts';
 export * from './enums/workflow.ts';
 export * from './errors/app-error.ts';
 export * from './errors/citation-problems.ts';
+export * from './errors/clickhouse-problems.ts';
 export * from './errors/codes.ts';
 export * from './errors/finding-problems.ts';
 export * from './errors/initiative-problems.ts';

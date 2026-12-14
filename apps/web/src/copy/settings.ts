@@ -6,7 +6,15 @@ export const SETTINGS_COPY = {
   databaseDrivers: '数据库',
   clickhouseJdbcJar: 'ClickHouse JDBC JAR',
   clickhouseJdbcJarHint:
-    '填写 clickhouse-jdbc-0.9.8-all.jar 的绝对路径。留空时自动检查本机 Maven 仓库。SLF4J 依赖可放在同一目录或 Maven 仓库。',
+    '安装 Java 8 或更新版本后，只需填写 clickhouse-jdbc-0.9.8-all.jar 的完整路径。使用 Maven 仓库时请留空。',
+  clickhouseRepository: 'ClickHouse 本地 Maven 仓库',
+  clickhouseRepositoryHint:
+    '填写本机仓库根目录，例如 /home/user/.m2/repository 或 D:\\maven\\repository。留空时读取用户的 settings.xml，默认使用 ~/.m2/repository。',
+  clickhouseOverride: '已指定 JAR，清空上方路径后才会使用仓库。',
+  clickhouseCheck: '检查驱动',
+  clickhouseLocal: '仅检查本机文件，不连接数据库。',
+  clickhouseReady: '驱动校验通过，已找到 Java。',
+  clickhouseInvalid: '请填写 JAR 文件的完整路径或本机仓库的绝对路径。仓库不支持网址。',
   version: '版本',
   opencodeVersion: '支持的 opencode',
   opencodeVersions: (range: string, tested: string) => `${range}（按 ${tested} 测试）`,

@@ -3,6 +3,7 @@ import type { DbDriver } from './databases.driver.ts';
 import { databasesOperations } from './databases.operations.ts';
 import { createDatabasesService, type DatabasesServiceDeps } from './databases.service.ts';
 import { createClickhouseDriver } from './drivers/clickhouse.ts';
+import type { ClickhouseSettings } from './drivers/clickhouse-jdbc.ts';
 import { mysqlDriver } from './drivers/mysql.ts';
 import { openGaussDriver, postgresDriver } from './drivers/postgres.ts';
 import { sqlServerDriver } from './drivers/sqlserver.ts';
@@ -13,11 +14,11 @@ export { assertReadOnlySql } from './databases.sql.ts';
 
 /** The driver of each database type (24 §1, D97, D98). */
 export function createDbDrivers(
-  getClickhouseJdbcJar: () => string | null,
+  getClickhouseSettings: () => ClickhouseSettings,
   env: NodeJS.ProcessEnv,
 ): Record<DbType, DbDriver> {
   return {
-    [DbType.Clickhouse]: createClickhouseDriver(getClickhouseJdbcJar, env),
+    [DbType.Clickhouse]: createClickhouseDriver(getClickhouseSettings, env),
     [DbType.Mysql]: mysqlDriver,
     [DbType.Goldendb]: mysqlDriver,
     [DbType.Postgresql]: postgresDriver,
