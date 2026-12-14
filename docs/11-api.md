@@ -870,7 +870,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | POST C/edits/preview | 指定起始轮和方向，返回范围、提示、Diff、冲突与版本。读 |
 | POST C/edits/undo、POST C/edits/redo | 提交起始轮与预览版本。重新核对后更新文件和上下文。高风险 |
 
-发送 Build 消息可带本轮确认的 `delivery`。其中 `mode` 取 `local`、`commit`、`push`、`merge` 或 `mergePush`，后两种另传目标分支 `target`。本次工作区文件编辑与指定的 Git 交付授权随轮次结束，普通追问、撤销草稿及转任务均不继承。详见 [52](52-assistant-workspace.md)。
+普通会话在收到开发建议后可直接发送肯定答复，服务端按上一轮提议首次绑定开发工作区，响应保留原会话 ID。发送 Build 消息可带本轮确认的 `delivery`。其中 `mode` 取 `local`、`commit`、`push`、`merge` 或 `mergePush`，后两种另传目标分支 `target`。本次工作区文件编辑与指定的 Git 交付授权随轮次结束，普通追问、撤销草稿及转任务均不继承。详见 [52](52-assistant-workspace.md)。
 
 原消息发送支持工作区选区和明确选择的命令，更新对话支持选择开发 Agent。工作区引用携带路径、版本和行范围，发送时解析为历史附件。外部 MCP 列表支持按对话查询，未授权的项目配置不会因查询而执行。具体字段见 [开发](../packages/shared/src/contracts/api/assistant-development.ts)、[文件](../packages/shared/src/contracts/api/assistant-workbench.ts)、[命令](../packages/shared/src/contracts/api/assistant-commands.ts)、[终端](../packages/shared/src/contracts/api/assistant-terminals.ts) 和 [历史](../packages/shared/src/contracts/api/assistant-history.ts)。
 

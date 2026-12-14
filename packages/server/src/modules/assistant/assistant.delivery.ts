@@ -3,7 +3,12 @@ import { type DevelopmentDelivery, GitMergeStrategy, gitMergeOp, gitMergeResultS
 /** 交付范围只用于本轮，不混入草稿、转任务需求或下一轮的授权。 */
 export function deliveryInstruction(delivery: DevelopmentDelivery) {
   const steps = ['Verify the requested changes. Preserve unrelated working tree and staged changes.'];
-  if (delivery.mode === 'local') return [...steps, 'Leave changes uncommitted. Do not merge or push.'].join(' ');
+  if (delivery.mode === 'local')
+    return [
+      ...steps,
+      'Leave changes uncommitted. Do not merge or push.',
+      'The app already checked Git status and tracks the diff. For simple text edits use native read, edit, then read to verify. Do not run shell or Git for these. Use shell only when the change requires it, such as running code tests.',
+    ].join(' ');
   steps.push('Commit only the requested changes on the working branch using Git in this workspace.');
   if ('target' in delivery)
     steps.push(

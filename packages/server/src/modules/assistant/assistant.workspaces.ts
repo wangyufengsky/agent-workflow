@@ -6,6 +6,7 @@ import {
   AppError,
   type AssistantWorkspaceDTO,
   BRANCH_PREFIX,
+  type DevelopmentProposal,
   ErrorCode,
   DevelopmentWorkspaceKind as Kind,
   type OpenDevelopmentConversation,
@@ -160,15 +161,27 @@ export function createDevelopment(
       });
     return workspace.directory;
   }
-  async function createWorkspace({
-    projectId,
-    kind,
-    ref,
-    branch: requested,
-  }: Pick<OpenDevelopmentConversation, 'projectId' | 'kind' | 'ref' | 'branch'>) {
+  async function createWorkspace(
+    input: Pick<OpenDevelopmentConversation, 'projectId' | 'kind' | 'ref' | 'branch'> | DevelopmentProposal,
+  ) {
+    const { projectId, kind, ref, branch: requested } = input;
+    const expected = 'currentBranch' in input ? input : undefined;
     const { repoPath, slug } = projects.getRecord(projectId);
     return locks.run(repoPath, async () => {
       const status = await check(repoPath);
+      if (
+        expected &&
+        (expected.directory !== repoPath ||
+          (!trusted(projectId) && projectConfigSources(repoPath).length > 0) ||
+          expected.currentBranch !== status.branch ||
+          expected.commit !== status.commit ||
+          (!expected.dirty && status.files.length && kind === Kind.Direct))
+      )
+        throw new AppError(
+          ErrorCode.AssistantWorkspaceUnavailable,
+          'The project changed since the proposal. Ask for a new plan.',
+          { projectId },
+        );
       const isolated = kind === Kind.Isolated;
       const id = randomUUID();
       const baseSha = isolated ? await resolveCommit(repoPath, ref ?? 'HEAD') : (status.commit ?? '');

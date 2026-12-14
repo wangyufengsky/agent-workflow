@@ -664,7 +664,7 @@ OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同�
 
 ## 开发助手与编辑事件（50 · 07–14）
 
-普通会话使用 `suggest_development` 提议开发方式。传入 `requirement`、`reason` 两个非空字符串和 `recommendation`（`direct` 或 `task`），返回 `{ suggested: true }`。界面从成功调用的输入还原建议卡，用户可以直接开发、创建任务或先出方案。工具本身不创建任何工作区、分支或任务。确认后的 Git 操作复用 `git_merge` 和 `git_push`，详见 [52](52-assistant-workspace.md)。
+普通会话使用 `suggest_development` 准备开发方案。必填 `requirement`、`reason` 和 `recommendation`（`direct` 或 `task`）。按用户要求可传 `projectId`（ID 或准确项目名）、`workspace`（`direct` 当前目录或 `isolated` 独立工作区）、新分支 `branch`、基准 `ref` 和本轮 `delivery`。省略时应用选择目录，默认仅本地修改。返回 `instruction`，可执行的方案另含 `proposal`，记录实际项目、目录、当前分支、基准、改动状态和交付范围。工具只读。用户在对话中明确同意后才创建工作区。Git 交付复用 `git_merge` 和 `git_push`，详见 [52](52-assistant-workspace.md)。
 
 三种基础角色分别映射到 `aw-development-plan`、`aw-development-build` 和 `aw-development-readonly`。选择自定义角色时仍使用对应基础角色的工具和权限上限。会话按实际目录解析。Plan 与只读分析能读取文件、检索、更新待办并使用 [15](15-assistant.md) 所列只读助手能力，不能运行 Skill 脚本或修改项目。Build 按会话策略请求编辑、Shell 和 Web 访问。开发会话不能以任务身份调用执行 MCP。
 

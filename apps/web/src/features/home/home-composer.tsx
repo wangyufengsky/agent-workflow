@@ -50,10 +50,10 @@ import { useContextAttachments } from '../assistant/context-attachments.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import type { DevelopmentHandle } from '../assistant/development-controls.tsx';
-import { useDevelopment } from '../assistant/direct-development.tsx';
 import { type TransferDraft, transferChangeMessage, useTransferFields } from '../assistant/transfer-fields.tsx';
+
 import { EmptyUsage, UsageButton } from '../assistant/usage-line.tsx';
-import { useDraftPermission } from '../assistant/use-ask.ts';
+import { useAsk, useDraftPermission } from '../assistant/use-ask.ts';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
 import { useWorkbench } from '../assistant/workspace-state.ts';
 import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
@@ -136,7 +136,7 @@ export function HomeComposer({
   // 「让 AI 拆解」: an initiative the AI breaks down, instead of one made from a template (34 §5.1).
   const [breakdown, setBreakdown] = useState(false);
   const [allowedWorkflows, setAllowedWorkflows] = useState<string[] | undefined>(undefined);
-  const ask = useDevelopment(conversation, conversation ? conversation.projectId : assistantProjectId);
+  const ask = useAsk();
   const [draftMode, setDraftMode] = useDraftPermission(assistantProjectId);
   const changeMode = useSetConversationPermission();
   const chatMode = conversation ? (conversation.permissionMode ?? PermissionMode.Ask) : draftMode;
@@ -878,8 +878,6 @@ export function HomeComposer({
         )}
         <div className={styles.boxFoot}>
           <AddMenu items={addItems} onOpen={context.capture} />
-          {mode === undefined && !transfer && !knowledgeDraft && ask.control}
-          {ask.dialog}
 
           {!initiativeMode && (
             <PermissionPicker

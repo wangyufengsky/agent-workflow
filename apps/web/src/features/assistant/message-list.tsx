@@ -9,7 +9,7 @@ import {
   MCP_ASSISTANT_TOOL_PREFIX,
   needsConfirmationOutputSchema,
   PermissionDecision,
-  suggestDevelopmentInputSchema,
+  readDevelopmentProposal,
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
@@ -53,7 +53,7 @@ import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { ConversationLinks } from './conversation-links.tsx';
 import { DelegationSource } from './delegations.tsx';
-import { DevelopmentProposal } from './direct-development.tsx';
+import { ProposalSummary } from './direct-development.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { executionHistory } from './execution-history.ts';
 import { FileCard } from './file-card.tsx';
@@ -207,7 +207,6 @@ type Rendered = {
   onContinue: (() => void) | null;
   /** Where the latest turn starts: the last user message's `seq`. */
   turnStart: number;
-  user: Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.UserMessage }> | undefined;
   planSeq: number | undefined;
   /** The text or thinking the assistant is writing right now (a typing caret, the thinking's last lines). */
   writingKey: string | number | undefined;
@@ -251,20 +250,10 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
       const result = ctx.results.get(entry.data.callId);
       if (
         entry.data.tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment &&
-        result?.data.status === 'completed' &&
-        entry.seq > ctx.turnStart &&
-        !ctx.conversation.delegationParentId
+        result?.data.status === 'completed'
       ) {
-        const parsed = suggestDevelopmentInputSchema.safeParse(entry.data.input);
-        if (parsed.success)
-          return (
-            <DevelopmentProposal
-              conversation={ctx.conversation}
-              suggestion={parsed.data}
-              seq={entry.seq}
-              user={ctx.user?.data}
-            />
-          );
+        const plan = readDevelopmentProposal(result.data.output);
+        if (plan) return <ProposalSummary plan={plan} />;
       }
       if (representedByCard(entry.data.tool, result, ctx.work.delegated)) return null;
       // Only a call of the turn in progress can still run; one left without a result earlier was stopped.
@@ -452,8 +441,7 @@ function Stream({
     [entries],
   );
   const permissions = useMemo(() => permissionHistory(entries), [entries]);
-  const user = entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage);
-  const turnStart = user?.seq ?? -1;
+  const turnStart = entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq ?? -1;
   const writingKey =
     conversation.busy && last !== undefined && 'partId' in last && last.data.text !== '' ? keyOf(last) : undefined;
   const seconds = useMemo(() => thinkingSeconds(entries), [entries]);
@@ -477,7 +465,6 @@ function Stream({
       results,
       onContinue,
       turnStart,
-      user,
       planSeq,
       writingKey,
       seconds,
@@ -491,7 +478,6 @@ function Stream({
       results,
       onContinue,
       turnStart,
-      user,
       planSeq,
       writingKey,
       seconds,

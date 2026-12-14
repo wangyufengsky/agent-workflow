@@ -6,7 +6,7 @@ import { DiffView } from '../../components/diff/diff-view.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DIRECT_COPY as C } from '../../copy/development.ts';
 import s from './development.module.css';
-import { useDevelopment } from './direct-development.tsx';
+import { CommitDialog } from './direct-development.tsx';
 import { Preview, useEdits } from './history-actions.tsx';
 import { startWork } from './transfer-request.ts';
 import { useTurnChanges } from './workspace-changes.tsx';
@@ -24,7 +24,7 @@ function Changes({ conversation: c, entries, turnStart, turnId }: Props & { turn
   const turn = useTurnChanges(c);
   const status = useQuery(changesQuery(c));
   const [undo, setUndo] = useState(false);
-  const action = useDevelopment(c, c.projectId, true);
+  const [commit, setCommit] = useState(false);
   if (turn.isError) return <ErrorState error={turn.error} onRetry={() => void turn.refetch()} />;
   if (turn.data?.turnId !== turnId || !turn.data.files.length) return null;
   const files = turn.data.files;
@@ -48,12 +48,8 @@ function Changes({ conversation: c, entries, turnStart, turnId }: Props & { turn
         </details>
       ))}
       <div className={s.row}>
-        {pending && (
-          <Button
-            size="sm"
-            disabled={action.isPending}
-            onClick={() => action.start(DevelopmentRole.Build, C.commitRequest(paths))}
-          >
+        {pending && c.agent?.role === DevelopmentRole.Build && (
+          <Button size="sm" onClick={() => setCommit(true)}>
             {C.commit}
           </Button>
         )}
@@ -65,8 +61,7 @@ function Changes({ conversation: c, entries, turnStart, turnId }: Props & { turn
         </Button>
       </div>
       {undo && <Preview conversation={c} turnId={turnId} redo={false} close={() => setUndo(false)} />}
-      {action.dialog}
-      {action.error && <ErrorState error={action.error} />}
+      {commit && <CommitDialog conversation={c} paths={paths} close={() => setCommit(false)} />}
     </section>
   );
 }

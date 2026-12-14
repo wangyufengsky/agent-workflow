@@ -219,9 +219,11 @@ export function helperTools(deps: HelperToolDeps): AssistantTool[] {
     {
       name: AssistantToolName.SuggestDevelopment,
       description:
-        'Offer a development choice before editing project code. Summarize the requested change and explain why direct work or a formal task fits. This only displays a suggestion. End the turn and let the user choose.',
+        'Prepare a read-only proposal before editing project code. Prefer direct work. Omit unspecified options so the app chooses the workspace. Ask for confirmation in chat using the returned plan, then stop.',
       input: suggestDevelopmentInputSchema,
-      handler: () => ({ suggested: true }),
+      handler(input, { conversation }) {
+        return conversations.suggestDevelopment(conversation.id, suggestDevelopmentInputSchema.parse(input));
+      },
     },
     {
       name: AssistantToolName.ShowChart,

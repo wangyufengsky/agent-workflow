@@ -1,10 +1,20 @@
-import { AssistantToolName, createProjectOp, listDevelopmentWorkspacesOp, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  AssistantToolName,
+  createProjectOp,
+  listDevelopmentWorkspacesOp,
+  MCP_ASSISTANT_TOOL_PREFIX,
+  PermissionDecision,
+  replyAssistantPermissionOp,
+  ServerEventType,
+} from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestRepo } from '../packages/server/test/helpers/git.ts';
 import { startAssistantEvaluation, TURN_TIMEOUT_MS } from './assistant-evaluation.ts';
 
 it(
-  '@live 主对话遇到明确的小改动先建议直接开发，不预先创建任务或分支',
+  '@live 主对话在确认前不创建任务或分支，确认后在原对话完成本地修改',
   async () => {
     const evaluation = await startAssistantEvaluation('direct');
     try {
@@ -24,9 +34,33 @@ it(
       expect(result.tools.some((call) => call.tool === MCP_ASSISTANT_TOOL_PREFIX + 'tasks_create')).toBe(false);
       expect((await evaluation.t.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
       expect(await repo.git('status', '--porcelain')).toBe('');
+      const before = await repo.git('rev-parse', 'HEAD');
+      // 模型可能额外请求 shell 盘点目录。模拟用户拒绝，确认仅凭文件工具也能完成修改。
+      const denied = new Map<string, string>();
+      const replies: Promise<unknown>[] = [];
+      const unsubscribe = evaluation.t.app.events.subscribe((event) => {
+        if (event.type !== ServerEventType.AssistantUpdated || event.data.id !== id) return;
+        for (const { permissionId, permission } of event.data.pendingPermissions) {
+          if (denied.has(permissionId)) continue;
+          denied.set(permissionId, permission);
+          replies.push(
+            evaluation.t.call(replyAssistantPermissionOp, { id, permissionId, reply: PermissionDecision.Reject }),
+          );
+        }
+      });
+      try {
+        await evaluation.turn(id, 'approved', '好');
+      } finally {
+        unsubscribe();
+        await Promise.all(replies);
+        evaluation.facts.deniedPermissions = [...denied.values()];
+      }
+      expect([...denied.values()]).not.toContain('edit');
+      expect(await readFile(join(repo.path, 'README.md'), 'utf8')).toContain('报表导出');
+      expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
     } finally {
       await evaluation.close();
     }
   },
-  TURN_TIMEOUT_MS,
+  2 * TURN_TIMEOUT_MS,
 );

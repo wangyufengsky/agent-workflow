@@ -92,19 +92,9 @@ export const DEVELOPMENT_COPY = {
 };
 
 export const DIRECT_COPY = {
-  mode: '执行方式',
-  auto: '自动',
-  readonly: '仅分析',
-  build: '直接开发',
-  plan: '先出方案',
-  task: '创建任务',
-  confirm: '确认开发方式',
-  preview: '查看上下文',
-  continue: '原对话保留。勾选携带上下文后，助手会在新工作区接着讨论。',
-  start: '开始开发',
-  branch: '新建分支（可选）',
-  keep: '留空沿用当前分支',
-  generate: '留空自动生成分支名',
+  automatic: '自动新建分支',
+  current: '当前目录',
+  isolated: '独立工作区',
   delivery: '验证通过后',
   options: {
     local: '仅本地修改',
@@ -116,7 +106,6 @@ export const DIRECT_COPY = {
   target: '合并到分支',
   sameBranch: '请指定与工作分支不同的目标分支。',
   once: '确认后，助手可在本轮编辑工作区文件并执行所选交付操作。其他命令沿用对话权限。',
-  suggest: (name: string) => '建议' + name,
   summary: (count: number) => `本轮修改了 ${count} 个文件`,
   undo: '撤销本轮',
   commit: '提交代码',

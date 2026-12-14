@@ -21,9 +21,8 @@ import { useBrowserShare } from './browser-surface.tsx';
 import { useContextAttachments } from './context-attachments.tsx';
 import { useConversationModel } from './conversation-model.tsx';
 import { ConversationProjectSelect } from './conversation-project-select.tsx';
-import { useDevelopment } from './direct-development.tsx';
 import { UsageButton } from './usage-line.tsx';
-import { useDraftPermission } from './use-ask.ts';
+import { useAsk, useDraftPermission } from './use-ask.ts';
 
 /**
  * The input at the bottom (15 §6): it grows with the text, Enter sends, and while the assistant works it can stop it.
@@ -66,7 +65,7 @@ export function Composer({
       : undefined,
   );
   const context = useContextAttachments(files);
-  const { ask, isPending, error, control, dialog } = useDevelopment(conversation, boundId);
+  const { ask, isPending, error } = useAsk();
   const slash = useWorkspaceInput(
     inputRef,
     text,
@@ -148,7 +147,6 @@ export function Composer({
             onOpen={context.capture}
           />
           {slash.controls}
-          {control}
           <PermissionPicker
             value={chatMode}
             disabled={changeMode.isPending}
@@ -186,7 +184,6 @@ export function Composer({
           )}
         </div>
       </div>
-      {dialog}
       {pickers.elements}
       {context.elements}
     </form>
