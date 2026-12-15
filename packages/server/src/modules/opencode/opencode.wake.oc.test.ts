@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
+  budgetSnapshotSchema,
   changeSessionRuleOp,
   compactAssistantOp,
   createConversationOp,
@@ -13,14 +15,35 @@ import {
   sessionRuleRunsOp,
   sessionRulesOp,
   AssistantToolName as Tool,
+  updateConversationOp,
   updateSettingsOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
-import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import { controlledModel, managerModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { sessionProbe } from '../../../test/helpers/session-probe.ts';
+
+// 单槽时，核对当前 SDK 实际请求和 AW 发送前保存的预算，不能沿用之前的模型或窗口。
+function measure(db: DatabaseSync | undefined, body: { model: string }) {
+  const row = db
+    ?.prepare('SELECT snapshot FROM context_sends WHERE received_at IS NULL ORDER BY rowid DESC LIMIT 1')
+    .get();
+  if (typeof row?.snapshot !== 'string') throw new Error('Missing dispatch reservation');
+  const { model, limit, window, after } = budgetSnapshotSchema.parse(JSON.parse(row.snapshot));
+  if (!window?.route || window.bytes !== Buffer.byteLength(JSON.stringify(body)))
+    throw new Error('Mismatched model request');
+  return {
+    model,
+    limit,
+    sent: body.model,
+    route: window.route,
+    requestId: window.requestId,
+    bytes: window.bytes,
+    projected: after + window.margin,
+  };
+}
 
 const hour = 3600000;
 const check = prefix + 'check_session_task';
@@ -32,7 +55,7 @@ const args = {
   reason: '等构建结果',
   resumeInstruction: '继续核对；未完成再等，成功后保存凭据',
 };
-it('@opencode R4b 原任务跨压缩和冷启，两次单槽唤醒核对同一构建，完成唯一成果；小时检查恢复后停止', async () => {
+it('@opencode R4b 原任务跨压缩、冷启和切换模型，两次单槽唤醒核对同一构建，完成唯一成果；小时检查恢复后停止', async () => {
   const clock = createFakeClock();
   const started = clock.now();
   const probe = await sessionProbe(clock);
@@ -42,7 +65,10 @@ it('@opencode R4b 原任务跨压缩和冷启，两次单槽唤醒核对同一�
   let waits = 0,
     writes = 0,
     reports = 0;
-  const model = await startContinuityModel(({ messages, tools = [] }) => {
+  const budgets: ReturnType<typeof measure>[] = [];
+  let db: DatabaseSync | undefined;
+  const model = await startContinuityModel((body) => {
+    const { messages, tools = [] } = body;
     const names = tools.map((t) => t.function.name);
     const current = String(messages.findLast((m) => m.role === 'user')?.content).replaceAll('\\', '');
     const latest = messages.at(-1);
@@ -68,6 +94,7 @@ it('@opencode R4b 原任务跨压缩和冷启，两次单槽唤醒核对同一�
       ];
     }
     if (!current.includes(marker) || !current.includes(probe.id)) return '缺少任务范围';
+    budgets.push(measure(db, body));
     if (receipt.includes('"waitId"')) {
       waits++;
       settledTools.push(names);
@@ -98,6 +125,7 @@ it('@opencode R4b 原任务跨压缩和冷启，两次单槽唤醒核对同一�
     t.app.events.subscribe((e) => {
       if (e.type === ServerEventType.ModelSlotsUpdated) slots.push(e.data.inUse);
     });
+    db = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
     await t.app.start(t.port);
   };
   try {
@@ -140,21 +168,40 @@ it('@opencode R4b 原任务跨压缩和冷启，两次单槽唤醒核对同一�
     });
     expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
     const { dataDir } = t;
+    db?.close();
+    db = undefined;
     await t.close();
     t = await open(dataDir);
     await start();
     for (const n of [2, 3]) {
+      if (n === 3) {
+        // 此轮把第二个受控 Provider 显式选作前台模型，服务地址和有效预算一同改变。
+        const modelPreference = { model: managerModel, variant: null };
+        expect((await t.call(updateConversationOp, { id, modelPreference })).status).toBe(200);
+      }
+      const firstRequest = budgets.length;
       const done = idle(n);
       await advance(59999);
       expect(probe.hits).toHaveLength(n - 1);
       await advance(1);
       await done;
+      const expected =
+        n === 2
+          ? { model: controlledModel, sent: 'primary', limit: 85000 }
+          : { model: managerModel, sent: 'manager', limit: 61000 };
+      expect(budgets.length).toBeGreaterThan(firstRequest);
+      for (const measurement of budgets.slice(firstRequest)) {
+        expect(measurement).toMatchObject(expected);
+        expect(measurement.projected).toBeLessThan(expected.limit * 0.75);
+      }
       expect(probe.hits.at(-1)).toEqual({ path: '/builds/' + probe.id, at: started + (n - 1) * 60000 });
       if (n === 2)
         expect((await state()).wait).toMatchObject({ task: { id: probe.id, used: 2 }, deadlineAt: started + 120000 });
     }
     expect((await state()).wait).toBeNull();
     expect({ writes, waits }).toEqual({ writes: 1, waits: 2 });
+    expect(new Set(budgets.map((b) => b.route)).size).toBe(2);
+    expect(new Set(budgets.map((b) => b.requestId)).size).toBe(budgets.length);
     expect(settledTools.map((names) => names.filter((n) => n.startsWith(prefix)))).toEqual([[], []]);
     expect(wakeTools.length).toBeGreaterThan(3);
     for (const tools of wakeTools) expect([...tools].sort()).toEqual([check, wait].sort());
@@ -188,7 +235,15 @@ it('@opencode R4b 原任务跨压缩和冷启，两次单槽唤醒核对同一�
     expect(JSON.stringify(model.requests).includes('TEST_INTERNAL_DO_NOT_SEND')).toBe(false);
     expect(Math.max(...slots)).toBe(1);
     expect(model.peak()).toBe(1);
+    if (process.env.AW_WAKE_EVIDENCE) {
+      const offsets = probe.hits.map((hit) => hit.at - started);
+      await writeFile(
+        process.env.AW_WAKE_EVIDENCE,
+        JSON.stringify({ budgets, offsets, waits, writes, reports, peak: model.peak() }, null, 2),
+      );
+    }
   } finally {
+    db?.close();
     await t.close();
     await model.close();
     await probe.close();
