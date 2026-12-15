@@ -350,9 +350,27 @@ export function planWindow(
         /"requestId"\s*:\s*"[^"]+"/.test(p.state.output),
     );
   const initial = priorWork(history, scope, prior, loop, false);
-  const baseline = wire.compose(withWork(wire, wire.messages, initial), wire.tools);
+  const original = withWork(wire, wire.messages, initial);
+  const baseline = wire.compose(original, wire.tools);
   const before = meter(wire, baseline, drift(baseline));
-  const band = loop.count >= 8 ? 'stalled' : (scope.reason ?? inputBand(before.total, limit));
+  const choose = (minimal: boolean) =>
+    workingSet(allowed, goal, limit, recent, minimal || loop.count >= 5, {
+      requested: scope.requested,
+      attempt: scope.kind === 'attempt',
+      waitingForReplies,
+      skillInstructions,
+    });
+  const startMinimal = loop.count >= 8 || scope.reason === 'overflow';
+  const initialTools = choose(startMinimal);
+  // 只有精简后的工具集匹配上次账单时，校准可能使它比完整目录先越线。
+  // 两种清单独立计量，取较高档位。未压缩对照不混入另一份清单的误差。
+  let trigger = before.total;
+  if (!startMinimal && sample && measured && measured.total > sample.after) {
+    const candidate = wire.compose(original, initialTools);
+    const error = drift(candidate);
+    if (error > 0) trigger = Math.max(trigger, meter(wire, candidate, error).total);
+  }
+  const band = loop.count >= 8 ? 'stalled' : (scope.reason ?? inputBand(trigger, limit));
   const expire = history.slice(prior?.through ?? 0, -1).some((m) => m.parts.some(oneStepEvidence));
   const full = expire || scope.reset || (band !== 'normal' && band !== 'warm');
   const target = Math.floor(limit * RECOVERY_RATIO);
@@ -378,16 +396,11 @@ export function planWindow(
     const pieces: ProjectionPiece[] = [];
     const text = priorWork(history, scope, state, loop, minimal, pieces);
     const rows = withWork(wire, advance ? crop(wire, history, end) : wire.messages, text);
-    const tools = workingSet(allowed, goal, limit, recent, minimal || loop.count >= 5, {
-      requested: scope.requested,
-      attempt: scope.kind === 'attempt',
-      waitingForReplies,
-      skillInstructions,
-    });
+    const tools = minimal && !startMinimal ? choose(true) : initialTools;
     const body = wire.compose(rows, tools);
     return { body, after: meter(wire, body, drift(body)), text, tools, pieces };
   };
-  let minimal = band === 'overflow' || band === 'stalled';
+  let minimal = startMinimal;
   let plan = rebuild(minimal);
   let attempts = full ? 1 : 0;
   // 第二轮直接收敛到最小工具集合和必要的协议尾部。已是最小请求时不重复重建。

@@ -693,3 +693,43 @@ it('K10 contents 中每组函数定义都受授权和体积限制，计量指纹
   expect(result.window.toolDigest).toBe(hash(result.body.tools));
   expect(result.after.toolTokens).toBe(Math.ceil(bytes(result.body.tools) / 3));
 });
+
+it('K03 精简后的清单匹配上次实测而全目录不匹配时，按校准后的档位立即重建', () => {
+  const { history, wire: catalogue } = fixture('text', 203000);
+  const wire = readWire(JSON.stringify({ ...catalogue.body, tools: catalogue.tools.slice(0, 40) }));
+  const scope = {
+    epoch: 'scope',
+    intent: 'order',
+    generation: 0,
+    users: history.filter((m) => m.info.role === 'user').map((m) => m.info.id),
+  };
+  const first = planWindow(wire, history, scope, L, 'initial', 'route');
+  expect(first.window.band).toBe('warm');
+  const userId = history[26]?.info.id;
+  const response = history[27];
+  if (!response || !userId) throw new Error('Missing sample');
+  Object.assign(response.info, {
+    parentID: userId,
+    providerID: 'test',
+    modelID: 'primary',
+    tokens: { input: 120000, output: 20, cache: { read: 30000, write: 0 } },
+  });
+  const sample = {
+    step: userId,
+    userId,
+    model: 'test/primary',
+    limit: L,
+    route: 'route',
+    toolDigest: first.window.toolDigest,
+    after: 100000,
+  };
+  expect(first.after.estimate * 1.5).toBeGreaterThanOrEqual(L * 0.75);
+  const planned = planWindow(wire, history, { ...scope, sample }, L, 'current', 'route');
+  expect(planned.window.reason).toBeNull();
+  expect(planned.window.band).toBe(inputBand(Math.ceil(first.after.estimate * 1.5), L));
+  expect(planned.window.covered).toBe(28);
+  expect(planned.after.total).toBeLessThanOrEqual(L * 0.45);
+  const other = planWindow(wire, history, { ...scope, sample }, L, 'changed', 'other-route');
+  expect(other.window.band).toBe('warm');
+  expect(other.window.covered).toBe(0);
+});
