@@ -145,13 +145,14 @@ export function createSessionWaits(
     if (wait.status !== W.Waiting) return wait;
     const rows = items(wait.id);
     const arrived = rows.filter((row) => relevant(wait, row));
-    if (
-      wait.mode !== Mode.Time &&
-      ((wait.mode === Mode.Any && arrived.some((row) => row.status === R.Answered)) || arrived.length === rows.length)
-    )
-      return end(wait, E.Satisfy, true);
-    if (wait.deadlineAt !== null && wait.deadlineAt <= clock.now())
+    if (wait.mode !== Mode.Time) {
+      const received = arrived.filter((row) => row.status === R.Answered).length;
+      if (wait.mode === Mode.Any ? received > 0 : received === rows.length) return end(wait, E.Satisfy, true);
+      if (arrived.length === rows.length) return end(wait, E.Exhaust, true, received ? 'partial_answers' : 'no_answer');
+    }
+    if (wait.deadlineAt !== null && wait.deadlineAt <= clock.now()) {
       return end(wait, wait.mode === Mode.Time ? E.Satisfy : E.Expire, true);
+    }
     return wait;
   }
   function checkGraph(id: string, rows: Request[]) {

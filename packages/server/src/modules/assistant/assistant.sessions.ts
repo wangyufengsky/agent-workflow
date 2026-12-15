@@ -113,6 +113,7 @@ export function createSessionExchange(
       rootId: row.rootId,
       generation: incoming ? row.targetGeneration : row.ownerGeneration,
       eventKey: 'exchange:' + kind + ':' + eventId,
+      contentMessageId: incoming ? eventId : null,
     });
   }
   function update(row: SessionRequest, event: E, problem: string | null = null) {
@@ -295,6 +296,7 @@ export function createSessionExchange(
       }
       // 正在排队的目标会在获得额度时取最新时间线。收件人已开始时，旧 replyTo 失效，另排一次。
       if (supplement && row.status === R.Pending) {
+        if (!queue.reviseIncoming(row.targetId, row.id, row.targetGeneration, message.id)) throw intentConflict();
         db.update(requests).set({ updatedAt: now }).where(eq(requests.id, row.id)).run();
         changed(row.ownerId, row.targetId);
         return message;
@@ -331,13 +333,28 @@ export function createSessionExchange(
     return saved;
   }
   function invalidate(id: string, problem: string) {
-    for (const row of db
-      .select()
+    // 先终止本方等待，避免下游先结算又排出一次唤醒。转问链可能两次经过此会话。
+    waits.cancel(id, problem);
+    const roots = db
+      .select({ id: requests.id, owner: requests.ownerGeneration, target: requests.targetGeneration })
       .from(requests)
       .where(and(party(id), isNull(requests.finishedAt)))
-      .all())
+      .all();
+    for (const expected of roots) {
+      const row = views.find(expected.id);
+      if (
+        !row ||
+        row.finishedAt !== null ||
+        row.ownerGeneration !== expected.owner ||
+        row.targetGeneration !== expected.target
+      )
+        continue;
       cancel(row, E.Invalidate, problem);
-    waits.cancel(id, problem);
+    }
+    // 已结算但尚未发出的回送也不能在解档后复活。其他会话的独立等待保持原状。
+    for (const kind of [K.Resume, K.Result, K.Incoming, K.Clarification]) {
+      for (const row of queue.cancel(id, kind)) unit.afterCommit(() => assistant.withdrawAutomatic(id, row.subjectId));
+    }
   }
   async function source(input: SessionLink) {
     const { id, requestId, seq, path } = input;
@@ -471,9 +488,14 @@ export function createSessionExchange(
     }
     if (
       topic.status === R.Clarification ||
-      (topic.status === R.Pending &&
-        lastMessage(topic.id)?.kind === M.Supplement &&
-        !row.eventKey.endsWith(':' + lastMessage(topic.id)?.id))
+      row.generation !== topic.targetGeneration ||
+      row.conversationId !== topic.targetId ||
+      !current(topic)
+    )
+      return;
+    if (
+      (topic.status === R.Pending || topic.status === R.Processing) &&
+      queue.hasSuccessor(row, topic.id, lastMessage(topic.id)?.id)
     )
       return;
     const wait = waits.current(row.conversationId);

@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   AutomationAction as Action,
   changeAssistantAutomationOp,
+  changeSessionRuleOp,
   contactSessionOp,
   createConversationOp,
   grantSessionAccessOp,
@@ -10,7 +13,10 @@ import {
   ServerEventType,
   sessionRequestOp,
   sessionRequestsOp,
+  sessionRulesOp,
+  updateConversationOp,
   updateSettingsOp,
+  waitForSessionOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -164,3 +170,116 @@ it.each(['incoming', 'result'] as const)('准备物理会话期间补充或撤�
     expect(JSON.parse(t.fake.prompts[0]?.text ?? '{}').replyTo).toBe((await detail(a, job.id)).messages.at(-1)?.id);
   }
 });
+
+const archive = (id: string, archived = true) => t.call(updateConversationOp, { id, archived });
+async function relayCycle() {
+  const back = (await setup(b, a)).body.id;
+  const parent = await send(a, (await setup(a, b, [back])).body.id);
+  const joined = await t.call(waitForSessionOp, {
+    id: a,
+    mode: 'all',
+    members: [parent.id],
+    reason: '等待核实',
+    resumeInstruction: '汇总结果',
+    clientKey: randomUUID(),
+  });
+  expect(joined.body.status).toBe('waiting');
+  t.fake.enqueue(
+    script()
+      .callAppTool('contact_session', { grantId: back, goal: '转问已授权字段', expected: '字段名' })
+      .callAppTool('wait_for_sessions', { mode: 'time', delaySeconds: 60, reason: '检查', resumeInstruction: '核实' })
+      .text('稍后继续'),
+  );
+  await resume(b);
+  expect(t.fake.toolCalls.map((x) => x.isError)).toEqual([false, false]);
+  expect((await get(b)).wait?.status).toBe('waiting');
+  const rule = await t.call(changeSessionRuleOp, {
+    id: a,
+    clientKey: randomUUID(),
+    action: 'create',
+    spec: {
+      title: '检查进度',
+      instruction: '检查进度',
+      frequency: { kind: 'interval', minutes: 60 },
+      changesOnly: true,
+    },
+  });
+  expect(rule.body.status).toBe('active');
+  const independent = await t.call(waitForSessionOp, {
+    id: c,
+    mode: 'time',
+    delaySeconds: 900,
+    reason: '另一个任务',
+    resumeInstruction: '读取频次',
+    clientKey: randomUUID(),
+  });
+  expect(independent.body.status).toBe('waiting');
+  const rows = (await get(a)).items.filter((x) => x.rootId === parent.id);
+  expect(rows).toHaveLength(2);
+  return { parent, independent: independent.body.id };
+}
+const ruleState = async () => (await t.call(sessionRulesOp, { id: a })).body.items[0]?.status;
+const pending = (id: string) =>
+  t.app.services.assistant
+    .automationState(id)
+    .deliveries.filter((r) => r.status === 'pending' || r.status === 'claimed');
+it('S2 转问回到来源会话，归档同时结束依赖等待、撤回投递和暂停计划，解档重启不复活', async () => {
+  const { parent, independent } = await relayCycle();
+  expect((await archive(a)).status).toBe(200);
+  expect((await archive(a)).status).toBe(200);
+  expect(await ruleState()).toBe('paused');
+  expect((await archive(a, false)).status).toBe(200);
+  await t.call(changeAssistantAutomationOp, { id: a, generation: 0, action: Action.Resume });
+  for (let boot = 0; boot <= 2; boot++) {
+    for (const id of [a, b]) {
+      const page = await get(id);
+      expect(page.wait).toBeNull();
+      expect(page.lastWait).toMatchObject({ status: 'cancelled', problem: 'archived' });
+      expect(page.items.filter((x) => x.rootId === parent.id).map((x) => x.status)).toEqual(['invalid', 'invalid']);
+      expect(pending(id)).toHaveLength(0);
+    }
+    expect((await get(c)).wait?.id).toBe(independent);
+    expect(t.fake.prompts).toHaveLength(Number(boot === 0));
+    if (boot === 2) break;
+    const { dataDir } = t;
+    await t.close();
+    t = await createTestApp({ dataDir });
+    await t.app.services.schedules.settled();
+    await t.fake.settled();
+  }
+});
+it.each(['assistant_session_waits', 'assistant_session_requests', 'assistant_dispatches', 'assistant_session_rules'])(
+  'S2 写入 %s 时报错，双方状态与外部执行完整回滚',
+  async (table) => {
+    const { independent } = await relayCycle();
+    const before = await Promise.all([get(a), get(b)]);
+    const existing = pending(a);
+    const raw = new DatabaseSync(join(t.dataDir, 'app.db'));
+    const aborted = t.fake.aborts.length;
+    const events: string[] = [];
+    const off = t.app.events.subscribe((e) => {
+      if (e.type === ServerEventType.AssistantUpdated) events.push(e.data.id);
+    });
+    try {
+      raw.exec(
+        'CREATE TRIGGER fail_archive AFTER UPDATE ON ' +
+          table +
+          " BEGIN SELECT RAISE(ABORT, 'synthetic rollback'); END",
+      );
+      const response = await archive(a);
+      expect(response.status).toBeGreaterThanOrEqual(400);
+    } finally {
+      raw.exec('DROP TRIGGER IF EXISTS fail_archive');
+      raw.close();
+      off();
+    }
+    expect(t.app.services.assistant.get(a).archived).toBe(false);
+    expect(await Promise.all([get(a), get(b)])).toEqual(before);
+    expect(pending(a)).toEqual(existing);
+    expect(await ruleState()).toBe('active');
+    expect((await get(c)).wait?.id).toBe(independent);
+    expect(t.fake.aborts).toHaveLength(aborted);
+    expect(events).toEqual([]);
+    expect((await archive(a)).status).toBe(200);
+  },
+);

@@ -32,11 +32,13 @@ export const sessionWaitMachine = defineMachine<W, F>({
     [W.Proposed]: { [F.Activate]: [W.Waiting], [F.Cancel]: [W.Cancelled] },
     [W.Waiting]: {
       [F.Satisfy]: [W.Satisfied],
+      [F.Exhaust]: [W.Unfulfilled],
       [F.Expire]: [W.TimedOut],
       [F.Continue]: [W.Continued],
       [F.Cancel]: [W.Cancelled],
     },
     [W.Satisfied]: {},
+    [W.Unfulfilled]: {},
     [W.TimedOut]: {},
     [W.Continued]: {},
     [W.Cancelled]: {},

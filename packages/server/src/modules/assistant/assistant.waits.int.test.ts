@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   AutomationAction as A,
   AssistantPage,
+  abortAssistantOp,
   changeAssistantAutomationOp,
   changeSessionRequestOp,
   changeSessionWaitOp,
@@ -168,7 +171,13 @@ it.each(['any', 'cancel', 'timeout', 'continue', 'manual'] as const)(
     expect(t.fake.prompts).toHaveLength(1);
     expect(JSON.stringify(t.fake.prompts[0])).not.toContain('迟到结论');
     expect((await list()).lastWait?.status).toBe(
-      action === 'timeout' ? 'timed_out' : action === 'continue' || action === 'manual' ? 'continued' : 'satisfied',
+      action === 'cancel'
+        ? 'unfulfilled'
+        : action === 'timeout'
+          ? 'timed_out'
+          : action === 'continue' || action === 'manual'
+            ? 'continued'
+            : 'satisfied',
     );
   },
 );
@@ -206,7 +215,7 @@ it('拒绝跨三方的阻塞环，全部失败也只汇总一轮', async () => {
   await one.reply('证据不足', 'decline');
   await pause(a, A.Resume);
   await settle();
-  expect((await list()).lastWait).toMatchObject({ status: 'satisfied', received: 0 });
+  expect((await list()).lastWait).toMatchObject({ status: 'unfulfilled', received: 0, problem: 'no_answer' });
   expect(t.fake.prompts.filter((p) => p.text.includes('证据不足'))).toHaveLength(1);
 });
 it('模型拟定等待后不能再派任务，失败轮次不会激活等待；成功轮次在指定时刻唤醒', async () => {
@@ -261,5 +270,130 @@ it('用户排队时迟到的跨项目答复取自提交时的真实记录；旧�
   expect(system).toContain('"currentWait":null');
   expect(system).toContain('"automationPaused":true');
   expect(system).not.toContain('很长的资料'.repeat(100));
+  expect((await list()).wait).toBeNull();
+});
+
+const entries = (id: string) => t.app.services.assistant.automationState(id).deliveries;
+async function supply(item: Awaited<ReturnType<typeof request>>) {
+  const sent = await t.call(replySessionOp, {
+    id: a,
+    kind: 'supplement',
+    replyTo: item.message.id,
+    clientKey: randomUUID(),
+    text: '也要核对部分退款',
+  });
+  expect(sent.status).toBe(201);
+  return sent.body;
+}
+async function forever(requestId: string) {
+  const res = await t.call(waitForSessionOp, {
+    id: a,
+    clientKey: randomUUID(),
+    mode: 'all',
+    members: [requestId],
+    reason: '无截止等待',
+    resumeInstruction: '汇总可用结论',
+  });
+  expect(res.body.status).toBe('waiting');
+  return res.body.id;
+}
+it.each(['prepare', 'queue'] as const)('S1 补充合入同一入站后失败只结算一次，冷启不重投（%s）', async (failure) => {
+  const item = await request(a, b);
+  const first = entries(b)[0];
+  const extra = await supply(item);
+  const waitId = await forever(item.requestId);
+  expect(t.app.services.assistant.automation.list(b)).toMatchObject([
+    { id: first?.id, status: 'pending', contentMessageId: extra.id },
+  ]);
+  const blocked = failure === 'queue';
+  if (blocked) {
+    t.fake.enqueue(script().hang());
+    await pause(c, A.Resume);
+    await say(c, '占用唯一额度');
+  }
+  const prep = vi
+    .spyOn(t.fake, 'prepareDelegationModel')
+    .mockRejectedValueOnce(new Error('synthetic preparation failure'));
+  await pause(b, A.Resume);
+  if (blocked) {
+    expect(t.app.services.assistant.automationState(b).queued).toBe(true);
+    await t.call(abortAssistantOp, { id: b });
+    await t.call(abortAssistantOp, { id: c });
+  } else if (t.app.services.assistant.get(b).busy)
+    await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (r) => r.id === b && !r.busy);
+  await settle();
+  expect(prep).toHaveBeenCalledTimes(blocked ? 0 : 1);
+  prep.mockRestore();
+  const info = await detail(item.requestId);
+  expect(info).toMatchObject({ status: 'failed', problem: blocked ? 'interrupted' : ErrorCode.InternalError });
+  expect(info.messages.at(-1)?.id).toBe(extra.id);
+  expect(entries(b)).toMatchObject([{ id: first?.id, status: blocked ? 'cancelled' : 'failed' }]);
+  expect((await list()).wait).toBeNull();
+  expect((await list()).lastWait).toMatchObject({
+    id: waitId,
+    status: 'unfulfilled',
+    received: 0,
+    problem: 'no_answer',
+  });
+  expect(t.fake.prompts).toHaveLength(Number(blocked));
+  expect(entries(a)).toMatchObject([{ subjectId: waitId, kind: 'resume', status: 'pending' }]);
+  expect(
+    (await t.call(replySessionOp, { id: b, kind: 'answer', clientKey: randomUUID(), replyTo: extra.id, text: '迟到' }))
+      .status,
+  ).toBe(409);
+  for (let run = 0; run < 2; run++) {
+    const { dataDir } = t;
+    await t.close();
+    t = await createTestApp({ dataDir, clock });
+    expect((await list()).wait).toBeNull();
+    expect((await detail(item.requestId)).status).toBe('failed');
+    expect(entries(a)).toHaveLength(1);
+  }
+  await pause(a, A.Resume);
+  await settle();
+  expect(t.fake.prompts.map((p) => JSON.parse(p.text))).toMatchObject([
+    { wait: { id: waitId, status: 'unfulfilled' }, results: [{ id: item.requestId, status: 'failed', result: null }] },
+  ]);
+  expect(entries(a)).toMatchObject([{ kind: 'resume', status: 'completed' }]);
+});
+it.each(['live', 'cancelled', 'old_generation'] as const)('S1 旧轮中断只允许有效后继接手（%s）', async (state) => {
+  const item = await request(a, b);
+  await forever(item.requestId);
+  t.fake.enqueue(script().hang());
+  await pause(b, A.Resume);
+  await vi.waitFor(() => expect(t.fake.prompts).toHaveLength(1));
+  await pause(b);
+  const extra = await supply(item);
+  const next = entries(b)[0];
+  expect(next).toMatchObject({ status: 'pending', subjectId: item.requestId });
+  if (!next) throw new Error('Missing successor');
+  if (state !== 'live') {
+    const db = new DatabaseSync(join(t.dataDir, 'app.db'));
+    try {
+      db.prepare(
+        state === 'cancelled'
+          ? "UPDATE assistant_dispatches SET status='cancelled' WHERE id=?"
+          : 'UPDATE assistant_dispatches SET generation=generation+1 WHERE id=?',
+      ).run(next.id);
+    } finally {
+      db.close();
+    }
+  }
+  await t.call(abortAssistantOp, { id: b });
+  await settle();
+  if (state === 'live') {
+    expect((await detail(item.requestId)).status).toBe('pending');
+    t.fake.enqueue(
+      script().callAppTool('reply_session', { kind: 'answer', replyTo: extra.id, text: '部分退款已核对' }),
+    );
+    await pause(b, A.Resume);
+    await vi.waitFor(async () => expect((await detail(item.requestId)).status).toBe('answered'));
+    expect(t.fake.prompts).toHaveLength(2);
+    expect(JSON.parse(t.fake.prompts[1]?.text ?? '{}').replyTo).toBe(extra.id);
+  } else {
+    expect((await detail(item.requestId)).status).toBe('failed');
+    expect(t.fake.prompts).toHaveLength(1);
+  }
+  expect(entries(a)).toMatchObject([{ kind: 'resume', status: 'pending' }]);
   expect((await list()).wait).toBeNull();
 });

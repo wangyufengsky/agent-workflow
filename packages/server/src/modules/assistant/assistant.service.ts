@@ -1913,22 +1913,25 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'A development workspace is required');
         assertDelegationScope(db, id, development.agents.find(agentId, c.projectId).role, c.permissionMode);
       }
-      repo.updateConversation(id, {
-        ...(agentId !== undefined && { agentId }),
-        ...(title !== undefined && { title }),
-        ...(pinned !== undefined && { pinned }),
-        ...(archived !== undefined && { archived }),
-        ...(archived && { automationPaused: true }),
-        ...(modelPreference !== undefined && {
-          model: modelPreference?.model ?? null,
-          variant: modelPreference?.variant ?? null,
-        }),
-        updatedAt: clock.now(),
+      unit.transact(() => {
+        repo.updateConversation(id, {
+          ...(agentId !== undefined && { agentId }),
+          ...(title !== undefined && { title }),
+          ...(pinned !== undefined && { pinned }),
+          ...(archived !== undefined && { archived }),
+          ...(archived && { automationPaused: true }),
+          ...(modelPreference !== undefined && {
+            model: modelPreference?.model ?? null,
+            variant: modelPreference?.variant ?? null,
+          }),
+          updatedAt: clock.now(),
+        });
+        if (archived) {
+          automatic.archive(id);
+          if (c.opencodeSessionId) deps.windows().cancelManual(c.opencodeSessionId);
+          unit.afterCommit(() => yieldQueuedAutomation(id));
+        }
       });
-      if (archived) {
-        yieldQueuedAutomation(id);
-        unit.transact(() => automatic.archive(id));
-      }
       return publish(id);
     },
     setPermissionMode(id: string, permissionMode: PermissionMode) {

@@ -145,6 +145,7 @@ export const EXCHANGE_COPY = {
     waiting: '等待中',
     proposed: '本轮完成后开始等待',
     satisfied: '等待条件已满足',
+    unfulfilled: '等待已结束，未收到所需的完整答复',
     timed_out: '等待已超时',
     continued: '已提前继续',
     cancelled: '等待已取消',
@@ -236,6 +237,8 @@ export const DELIVERY_STATUS = {
   uncertain: '待核实',
 } satisfies Record<DispatchStatus, string>;
 const reasons: Record<string, string> = {
+  no_answer: '未收到有效答复',
+  partial_answers: '只收到部分有效答复',
   missing_reply: '对方没有给出有效答复',
   missing_report: '本次检查没有有效回执',
   revoked: '授权已撤销',

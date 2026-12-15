@@ -41,6 +41,7 @@ export const SessionWaitStatus = {
   Proposed: 'proposed',
   Waiting: 'waiting',
   Satisfied: 'satisfied',
+  Unfulfilled: 'unfulfilled',
   TimedOut: 'timed_out',
   Continued: 'continued',
   Cancelled: 'cancelled',
@@ -49,6 +50,7 @@ export type SessionWaitStatus = (typeof SessionWaitStatus)[keyof typeof SessionW
 export const SessionWaitEvent = {
   Activate: 'activate',
   Satisfy: 'satisfy',
+  Exhaust: 'exhaust',
   Expire: 'expire',
   Continue: 'continue',
   Cancel: 'cancel',

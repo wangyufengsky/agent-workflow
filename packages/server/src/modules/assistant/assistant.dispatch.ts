@@ -9,7 +9,7 @@ import {
   DispatchStatus as S,
   transition,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, like, ne, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, like, ne, notInArray, sql } from 'drizzle-orm';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
@@ -19,12 +19,12 @@ import { assistantDispatches as dispatches } from './assistant.dispatch.table.ts
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { sessionRuleRuns } from './assistant.rules.table.ts';
 import { sessionRootTurns as rootTurns, sessionWaits } from './assistant.sessions.table.ts';
-import { assistantOutboxTable as outbox } from './assistant.table.ts';
+import { assistantOutboxTable as outbox, assistantTurnsTable as turns } from './assistant.table.ts';
 
 export type DispatchRecord = typeof dispatches.$inferSelect;
 type Stamp = Pick<DispatchRecord, 'turnId' | 'messageId' | 'sessionId'>;
 type QueueItem = Pick<DispatchRecord, 'conversationId' | 'eventKey' | 'kind' | 'subjectId'> &
-  Partial<Pick<DispatchRecord, 'generation' | 'rootId'>>;
+  Partial<Pick<DispatchRecord, 'generation' | 'rootId' | 'contentMessageId'>>;
 const inFlight = [S.Claimed, S.Sending, S.Accepted];
 
 export const intentConflict = () =>
@@ -367,6 +367,48 @@ export function createDispatchQueue(
         .where(and(eq(dispatches.rootId, rootId), eq(dispatches.kind, K.Resume), pending))
         .all())
         move(row, E.Cancel);
+    },
+    reviseIncoming(targetId: string, requestId: string, generation: number, contentMessageId: string) {
+      return db
+        .update(dispatches)
+        .set({ contentMessageId, updatedAt: clock.now() })
+        .where(
+          and(
+            byOwner(targetId),
+            eq(dispatches.subjectId, requestId),
+            eq(dispatches.generation, generation),
+            eq(dispatches.kind, K.Incoming),
+            inArray(dispatches.status, [S.Pending, S.Claimed]),
+          ),
+        )
+        .returning({ id: dispatches.id })
+        .all().length;
+    },
+    hasSuccessor(row: DispatchRecord, requestId: string, contentMessageId: string | undefined) {
+      // 一条投递可以合并多份补充。只有实际存在、代次一致的后继能接替旧轮。
+      const later = db
+        .select({ delivery: dispatches, turn: turns.id, ended: turns.endedAt, owner: turns.conversationId })
+        .from(dispatches)
+        .leftJoin(turns, eq(turns.id, dispatches.turnId))
+        .where(
+          and(
+            byOwner(row.conversationId),
+            eq(dispatches.subjectId, requestId),
+            eq(dispatches.kind, K.Incoming),
+            eq(dispatches.generation, row.generation),
+            gt(dispatches.id, row.id),
+            inArray(dispatches.status, [S.Pending, ...inFlight]),
+          ),
+        )
+        .all();
+      return later.some(
+        ({ delivery, turn, ended, owner }) =>
+          delivery.rootId === row.rootId &&
+          (delivery.contentMessageId === null || delivery.contentMessageId === contentMessageId) &&
+          (delivery.status === S.Pending
+            ? delivery.turnId === null
+            : turn !== null && ended === null && owner === row.conversationId),
+      );
     },
     pendingOwners: (rootId?: string) =>
       db

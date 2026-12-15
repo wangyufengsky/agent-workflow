@@ -504,10 +504,12 @@ stateDiagram-v2
   proposed --> waiting: activate
   proposed --> cancelled: cancel
   waiting --> satisfied: satisfy
+  waiting --> unfulfilled: exhaust
   waiting --> timed_out: expire
   waiting --> continued: continue
   waiting --> cancelled: cancel
   satisfied --> [*]
+  unfulfilled --> [*]
   timed_out --> [*]
   continued --> [*]
   cancelled --> [*]
