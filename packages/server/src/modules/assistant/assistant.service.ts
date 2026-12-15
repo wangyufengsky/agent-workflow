@@ -985,10 +985,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         ? {
             system:
               'Summarize the returned results once, with their sources and any incomplete work. Do not repeat the tasks.',
-            text: automation.evidence(rows),
+            atSend: async () => automation.evidence(rows),
             tools: [],
           }
-        : await automatic.prepare(first);
+        : automatic.prepare(first);
     signal.throwIfAborted();
     turn.permitted = outcome.tools;
     const sourceDirectory = turn.directory;
@@ -1026,7 +1026,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     signal.throwIfAborted();
     sessions.set(sessionId, c.id);
     // 取得临时会话时可能跨过下一个检查点。重新取合并后的到期时刻与有效证据。
-    const text = 'atSend' in outcome && outcome.atSend ? await outcome.atSend() : outcome.text;
+    const input = await outcome.atSend();
+    const text = typeof input === 'string' ? input : JSON.stringify(input);
     await prompt(c, sessionId, outcome.system, text, actual, turn);
   }
 

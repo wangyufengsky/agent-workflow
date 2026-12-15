@@ -215,11 +215,24 @@ export function createSessionWaits(
             .all()
         : [];
       if (rows.length !== ids.length || rows.some((row) => row.status === R.Notified)) throw sessionDenied();
+      const parentId = origin(invocation);
+      if (invocation?.dispatch) {
+        if (!parentId || rows.some((row) => row.parentId !== parentId)) throw sessionDenied();
+        const parent = db.select().from(requests).where(eq(requests.id, parentId)).get();
+        if (
+          !parent ||
+          parent.targetId !== ownerId ||
+          parent.status !== R.Processing ||
+          parent.rootId !== invocation.dispatch.rootId
+        )
+          throw sessionDenied();
+      }
       const generation = queue.generation(ownerId);
       if (generation === undefined || assistant.get(ownerId).archived) throw sessionDenied();
       checkGraph(ownerId, rows);
       const old = current(ownerId);
       if (old) {
+        if (invocation?.dispatch && old.originId !== parentId) throw sessionDenied();
         if (old.status === W.Proposed && old.turnId !== invocation?.turnId) throw intentConflict();
         end(old, E.Cancel, false, 'replaced');
       }
@@ -234,7 +247,7 @@ export function createSessionWaits(
           resumeInstruction,
           mode,
           rootId: invocation?.dispatch?.rootId ?? rows[0]?.rootId ?? id,
-          originId: origin(invocation),
+          originId: parentId,
           turnId: invocation?.turnId,
           generation,
           createdAt: now,

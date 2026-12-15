@@ -28,6 +28,12 @@ test('独立对话以稳定标识选目标，暂停时反问、补充、答复�
   const source = await conversation(request, ownConversation, '兼容性核对');
   const target = await conversation(request, ownConversation, '接口决定', project.id);
   const other = await conversation(request, ownConversation, '接口决定', project.id);
+  const secondary = await request.post(chats + '/' + target + '/exchange/access', {
+    headers: AUTH,
+    data: { projectId: project.id, targetId: other, displayName: '核对公共接口' },
+  });
+  await expect(secondary).toBeOK();
+  const permission = (await secondary.json()).id;
   await pause(request, source);
   await pause(request, target);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -42,6 +48,16 @@ test('独立对话以稳定标识选目标，暂停时反问、补充、答复�
   await contact.getByRole('combobox', { name: '目标项目', exact: true }).selectOption(project.id);
   await contact.getByLabel('已有对话', { exact: true }).check();
   await contact.getByRole('combobox', { name: '目标对话', exact: true }).selectOption(target);
+  const onward = contact.getByRole('checkbox', { name: /核对公共接口/ });
+  await contact.getByText(/允许转问/).click();
+  await expect(onward).not.toBeChecked();
+  await onward.check();
+  await contact.getByRole('combobox', { name: '目标对话', exact: true }).selectOption(other);
+  await expect(onward).toHaveCount(0);
+  await contact.getByRole('combobox', { name: '目标对话', exact: true }).selectOption(target);
+  await contact.getByText(/允许转问/).click();
+  await expect(onward).not.toBeChecked();
+  await onward.check();
   await contact.getByLabel('问题或通知', { exact: true }).fill('如何区分重复通知？');
   await contact.getByLabel('期望结果', { exact: true }).fill('只给字段');
   await contact.getByRole('button', { name: '发起请求' }).click();
@@ -59,6 +75,8 @@ test('独立对话以稳定标识选目标，暂停时反问、补充、答复�
   await expect(page.getByText('提前继续只使用已收到的结果，后续答复留在往来中。')).toBeVisible();
   await button(page, '现在继续').first().click();
   await expect(page.getByText('已提前继续', { exact: true })).toBeVisible();
+  const access = await request.get(chats + '/' + source + '/exchange/access', { headers: AUTH });
+  expect((await access.json()).items).toMatchObject([{ relayGrantIds: [permission] }]);
   expect(await items(other)).toHaveLength(0);
   expect(await items(target)).toMatchObject([{ ownerId: source, status: 'pending' }]);
   const visit = async (id: string) => {

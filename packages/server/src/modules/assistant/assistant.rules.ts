@@ -73,7 +73,6 @@ export function createSessionRules(
     const tools = [Tool.ReportSchedule];
     return {
       system: instructions,
-      text: '',
       tools,
       atSend: async () => {
         const evidence = await facts(row.conversationId);
@@ -103,7 +102,7 @@ export function createSessionRules(
           evidence,
           tools,
         };
-        return JSON.stringify(input);
+        return input;
       },
     };
   }
@@ -179,14 +178,19 @@ export function createSessionRules(
   const base = exchange.work;
   const work: AutomaticWork = {
     ...base,
-    async prepare(row) {
+    prepare(row) {
       if (row.kind === K.Schedule) return prepare(row);
-      const input = await base.prepare(row);
+      const input = base.prepare(row);
       if (row.kind === K.Resume) {
         const wait = exchange.waits.byId(row.subjectId);
         if (wait?.mode === SessionWaitMode.Time && !wait.originId) {
-          const evidence = await facts(row.conversationId);
-          return { ...input, text: JSON.stringify({ ...JSON.parse(input.text), evidence }) };
+          return {
+            ...input,
+            atSend: async () => {
+              const evidence = await facts(row.conversationId);
+              return { ...(await input.atSend()), evidence };
+            },
+          };
         }
       }
       return input;

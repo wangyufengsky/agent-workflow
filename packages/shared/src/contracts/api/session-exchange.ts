@@ -3,6 +3,7 @@ import {
   SessionMessageKind as M,
   SESSION_MAX_EXCERPTS,
   SESSION_MAX_FILES,
+  SESSION_MAX_RELAYS,
   SessionRequestAction,
   SessionRequestStatus,
   SessionWaitMode,
@@ -21,6 +22,7 @@ export const sessionScopeSchema = z.object({
   returnPaths: paths,
   history,
   returnHistory: history,
+  relayGrantIds: z.array(ref).max(SESSION_MAX_RELAYS).optional(),
   displayName: z.string().trim().min(1).max(80).optional(),
 });
 export type SessionScope = z.infer<typeof sessionScopeSchema>;

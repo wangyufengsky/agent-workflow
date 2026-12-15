@@ -1,5 +1,6 @@
 export const SESSION_MAX_AUTOMATIC_TURNS = 12;
 export const SESSION_MAX_WAIT_DEPTH = 4;
+export const SESSION_MAX_RELAYS = 12;
 export const SESSION_MAX_FILES = 12;
 export const SESSION_MAX_EXCERPTS = 12;
 export const SESSION_SOURCE_CHARS = 16000;

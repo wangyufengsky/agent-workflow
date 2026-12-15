@@ -35,7 +35,7 @@ import type { AutomaticInput, AutomaticWork, WorkInvocation } from './assistant.
 import { type DispatchRecord, intentConflict } from './assistant.dispatch.ts';
 import { createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
-import { createSessionAccess, digest, sessionDenied } from './assistant.session-access.ts';
+import { createSessionAccess, digest, grantScope, sessionDenied } from './assistant.session-access.ts';
 import { createSessionViews, party, type SessionRequest } from './assistant.session-views.ts';
 import { createSessionWaits } from './assistant.session-waits.ts';
 import {
@@ -78,7 +78,31 @@ export function createSessionExchange(
     row.ownerGeneration === queue.generation(row.ownerId) && row.targetGeneration === queue.generation(row.targetId);
   function authorize(row: SessionRequest) {
     if (!current(row)) throw sessionDenied();
+    // 转问沿父请求逐级收窄，复查每一端真实的会话代次和未撤销的授权。
+    let child = row;
+    while (child.parentId) {
+      const parent = views.requireRequest(child.ownerId, child.parentId);
+      if (
+        parent.targetId !== child.ownerId ||
+        parent.ordinal >= child.ordinal ||
+        parent.rootId !== child.rootId ||
+        !current(parent) ||
+        parent.finishedAt !== null
+      )
+        throw sessionDenied();
+      const scope = grantScope(access.requireGrant(parent.grantId, parent.ownerId, parent.targetId));
+      if (!scope.relayGrantIds?.includes(child.grantId)) throw sessionDenied();
+      child = parent;
+    }
     return access.requireGrant(row.grantId, row.ownerId, row.targetId);
+  }
+  function allowedRelays(id: string, invocation: WorkInvocation) {
+    const origin = waits.origin(invocation);
+    if (!origin) throw sessionDenied();
+    const primary = views.requireRequest(id, origin);
+    if (primary.targetId !== id || primary.status !== R.Processing || primary.rootId !== invocation.dispatch?.rootId)
+      throw sessionDenied();
+    return grantScope(authorize(primary)).relayGrantIds ?? [];
   }
   function notify(row: SessionRequest, kind: K, eventId: string) {
     const incoming = kind === K.Incoming;
@@ -105,6 +129,13 @@ export function createSessionExchange(
     if (terminal) {
       queue.cancel(row.targetId, K.Incoming, row.id);
       queue.cancel(row.ownerId, K.Clarification, row.id);
+      if (waits.current(row.targetId)?.originId === row.id) waits.cancel(row.targetId, problem ?? 'parent_closed');
+      for (const child of db
+        .select()
+        .from(requests)
+        .where(and(eq(requests.parentId, row.id), isNull(requests.finishedAt)))
+        .all())
+        cancel(child, E.Invalidate, problem ?? 'parent_closed');
       const handled = waits.settle(row.id);
       if (!handled && event !== E.Cancel && event !== E.Invalidate && repo.findConversation(row.ownerId))
         notify(saved, K.Result, row.id);
@@ -119,18 +150,17 @@ export function createSessionExchange(
       if (prev.intentHash !== intentHash) throw intentConflict();
       return views.item(prev);
     }
+    const parentId = waits.origin(invocation);
+    if (invocation?.dispatch && (material || !allowedRelays(ownerId, invocation).includes(input.grantId)))
+      throw sessionDenied();
     const before = previousId ? views.requireRequest(ownerId, previousId) : undefined;
+    if (before && invocation?.dispatch && before.parentId !== parentId) throw sessionDenied();
     if (before && (before.ownerId !== ownerId || before.finishedAt === null || before.grantId !== input.grantId))
       throw sessionDenied();
     const grant = access.requireGrant(input.grantId, ownerId, before?.targetId);
     const project = projects.getRecord(grant.projectId);
     const known = before?.targetId ?? grant.targetId;
     if (!known && notice) throw sessionDenied();
-    if (invocation?.dispatch) {
-      const origin = waits.origin(invocation);
-      const primary = origin ? views.requireRequest(ownerId, origin) : undefined;
-      if (!primary || material || !current(primary) || primary.finishedAt !== null) throw sessionDenied();
-    }
     return unit.transact(() => {
       const targetId =
         known ??
@@ -153,6 +183,7 @@ export function createSessionExchange(
           id,
           rootId,
           previousId,
+          parentId,
           ownerId,
           targetId,
           grantId: grant.id,
@@ -331,38 +362,56 @@ export function createSessionExchange(
     if (row.kind !== K.Result) authorize(topic);
     return topic;
   }
-  async function prepare(row: DispatchRecord): Promise<AutomaticInput> {
+  function prepare(row: DispatchRecord): AutomaticInput {
+    // 建立物理会话时可能又有用户操作。这里只确定工具集，证据和 replyTo 等到发送时读取。
     if (row.kind === K.Resume) {
       const wait = waits.byId(row.subjectId);
       if (!wait || wait.ownerId !== row.conversationId || wait.generation !== row.generation || wait.endedAt === null)
         throw sessionDenied();
-      const resume = waits.assemble(wait);
-      if (!wait.originId) return { system: resumePrompt, text: JSON.stringify(resume), tools: [] };
-      const topic = views.requireRequest(wait.ownerId, wait.originId);
-      if (topic.status !== R.Processing) throw sessionDenied();
-      const evidence = await access.evidence(authorize(topic));
-      return { system: replyPrompt, tools, text: JSON.stringify({ resume, ...incoming(topic, evidence) }) };
+      const origin = wait.originId;
+      if (!origin) return { system: resumePrompt, tools: [], atSend: async () => waits.assemble(wait) };
+      return {
+        system: replyPrompt,
+        tools,
+        atSend: async () => {
+          const topic = views.requireRequest(wait.ownerId, origin);
+          if (topic.status !== R.Processing) throw sessionDenied();
+          const evidence = await access.evidence(authorize(topic));
+          return { resume: waits.assemble(wait), ...incoming(topic, evidence) };
+        },
+      };
     }
-    const topic = requireDelivery(row);
-    if (row.kind === K.Result) return { system: resumePrompt, tools: [], text: JSON.stringify(views.summary(topic)) };
+    requireDelivery(row);
+    if (row.kind === K.Result)
+      return { system: resumePrompt, tools: [], atSend: async () => views.summary(requireDelivery(row)) };
     if (row.kind === K.Clarification) {
-      const next = lastMessage(topic.id);
       return {
         system:
           'Answer only this request’s clarification using explicitly supplied material. Use agent-workflow-app_reply_session with kind supplement and the exact replyTo. If a decision is missing leave it for the user. Do not invent facts or grant permission.',
-        text: JSON.stringify({
-          requestId: topic.id,
-          replyTo: next?.id,
-          goal: topic.goal,
-          expected: topic.expected,
-          material: topic.material,
-          question: next?.text,
-        }),
         tools: [Tool.ReplySession],
+        atSend: async () => {
+          const topic = requireDelivery(row);
+          const next = lastMessage(topic.id);
+          return {
+            requestId: topic.id,
+            replyTo: next?.id,
+            goal: topic.goal,
+            expected: topic.expected,
+            material: topic.material,
+            question: next?.text,
+          };
+        },
       };
     }
-    const evidence = await access.evidence(authorize(topic));
-    return { system: replyPrompt, text: JSON.stringify(incoming(topic, evidence)), tools };
+    return {
+      system: replyPrompt,
+      tools,
+      atSend: async () => {
+        const topic = requireDelivery(row);
+        const evidence = await access.evidence(authorize(topic));
+        return incoming(topic, evidence);
+      },
+    };
   }
   function incoming(topic: SessionRequest, evidence: unknown) {
     const timeline = views.history(topic.id);
@@ -519,6 +568,12 @@ export function createSessionExchange(
   const confirmedReply = implement(replySessionOp, (input) => reply(input));
   return {
     work,
+    targets(id: string, physicalId: string | null) {
+      const invocation = physicalId && assistant.invocation(id, physicalId);
+      if (!invocation) throw sessionDenied();
+      const allowed = invocation.dispatch ? allowedRelays(id, invocation) : undefined;
+      return access.list(id, allowed);
+    },
     cancelOwned(id: string, requestId: string) {
       return unit.transact(() => {
         const row = views.requireRequest(id, requestId);

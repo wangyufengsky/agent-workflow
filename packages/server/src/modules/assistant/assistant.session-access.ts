@@ -165,6 +165,7 @@ export function createSessionAccess(
     const project = projects.getRecord(projectId);
     const scope: SessionScope = {
       displayName: input.displayName,
+      relayGrantIds: [...new Set(input.relayGrantIds)],
       paths: [...new Set(input.paths)],
       returnPaths: [...new Set(input.returnPaths)],
       history: [...new Set(input.history)],
@@ -176,6 +177,10 @@ export function createSessionAccess(
       (scope.history.length && !target?.opencodeSessionId)
     )
       throw sessionDenied();
+    for (const permission of scope.relayGrantIds ?? []) {
+      if (!target) throw sessionDenied();
+      requireGrant(permission, target.id);
+    }
     const branch = project.defaultBranch;
     const repoPath = project.repoPath;
     const sourceHash = digest(target ? selected(target.id, scope.history) : []);
@@ -215,7 +220,7 @@ export function createSessionAccess(
     requireGrant(grant.id, grant.ownerId);
     return { history, files };
   }
-  function list(id: string) {
+  function list(id: string, allowed?: string[]) {
     assistant.get(id);
     return db
       .select()
@@ -223,6 +228,7 @@ export function createSessionAccess(
       .where(and(eq(grants.ownerId, id), isNull(grants.revokedAt)))
       .all()
       .flatMap((row) => {
+        if (allowed && !allowed.includes(row.id)) return [];
         try {
           return [dto(row)];
         } catch {
@@ -241,6 +247,11 @@ export function createSessionAccess(
     list,
     save(row: SessionGrant) {
       validate(row, row.ownerId);
+      // 准备材料期间，目标会话可能已经撤销获准的转问。
+      for (const next of grantScope(row).relayGrantIds ?? []) {
+        if (!row.targetId) throw sessionDenied();
+        requireGrant(next, row.targetId);
+      }
       db.insert(grants).values(row).run();
       return dto(row);
     },

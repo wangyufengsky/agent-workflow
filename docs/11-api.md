@@ -926,7 +926,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 | 接口 | 用途 |
 | --- | --- |
-| GET / POST access、POST revoke | 查看、明确授权和撤销。新建调查省略 targetId。分别选择已提交相对文件、原话序号及两者中允许带回的子集。 |
+| GET / POST access、POST revoke | 查看、明确授权和撤销。新建调查省略 targetId。分别选择已提交相对文件、原话序号及两者中允许带回的子集。已有收件人可选 relayGrantIds（最多 12 份收件人现有授权），默认不允许转问。 |
 | POST begin | assistant.beginSessionContact。clientKey、目标、只读范围和问题同事务保存。已提交的相同请求返回原请求。 |
 | POST requests、proposal、reply | 用户提交、确认新目的地或材料、回应指定消息。clientKey 重试一致。只有通知无需答复。 |
 | GET requests、requests/:requestId | 双向列表以 before 游标分页。详情给出往来、提交、累计轮次、用量和可回查范围。 |

@@ -115,8 +115,8 @@ export function sessionTools(
       input: z.strictObject({}),
       handler(_, { conversation }) {
         return {
-          items: exchange.access
-            .list(conversation.id)
+          items: exchange
+            .targets(conversation.id, conversation.opencodeSessionId)
             .filter((item) => item.available)
             .map(({ id, projectId, projectName, targetId, displayName }) => ({
               grantId: id,

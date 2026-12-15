@@ -37,6 +37,7 @@ export const sessionRequests = sqliteTable(
     id: text('id').notNull().unique(),
     rootId: text('root_id').notNull(),
     previousId: text('previous_id'),
+    parentId: text('parent_id'),
     ownerId: text('owner_id').notNull(),
     targetId: text('target_id').notNull(),
     grantId: text('grant_id').notNull(),
@@ -65,6 +66,7 @@ export const sessionRequests = sqliteTable(
     index('session_requests_target_idx').on(t.targetId, t.updatedAt),
     index('session_requests_grant_idx').on(t.grantId, t.finishedAt),
     index('session_requests_root_idx').on(t.rootId),
+    index('session_requests_parent_idx').on(t.parentId, t.finishedAt),
   ],
 );
 export const sessionMessages = sqliteTable(

@@ -26,6 +26,7 @@ import s from './continuity.module.css';
 import { accessQuery, refreshContinuity, useCommandKey } from './continuity.queries.ts';
 import { ExchangeExcerpts } from './exchange-excerpts.tsx';
 import { ExchangeFiles } from './exchange-files.tsx';
+import { RelayOptions, RelayPreview } from './exchange-relay.tsx';
 import { openWorkspaceTab } from './workspace-state.ts';
 
 type Contact = {
@@ -72,6 +73,7 @@ export function ContactForm({
     [alias, label] = useState('');
   const [files, changeFiles] = useState<string[]>([]),
     [history, changeHistory] = useState<number[]>([]);
+  const [relays, selectRelays] = useState<string[]>([]);
   const [pinned, pin] = useState('');
   const items = projects.data ?? [];
   const project = items.find((p) => p.id === projectId);
@@ -88,6 +90,7 @@ export function ContactForm({
       (!c.workspace || c.workspace.status === DevelopmentWorkspaceStatus.Ready),
   );
   const target = options.find((c) => c.id === targetId);
+  const relayGrantIds = notice ? [] : (selected?.relayGrantIds ?? relays);
   const paths = selected?.returnPaths ?? files,
     seqs = selected?.returnHistory ?? history;
   const selectedTitle = target?.title || title.trim() || goal.trim().split('\n')[0]?.slice(0, 80) || C.untitled;
@@ -99,6 +102,7 @@ export function ContactForm({
     label('');
     changeFiles([]);
     changeHistory([]);
+    selectRelays([]);
   }
   function pick(g?: SessionAccessDTO) {
     reset();
@@ -122,6 +126,7 @@ export function ContactForm({
         history: seqs,
         returnPaths: paths,
         returnHistory: seqs,
+        relayGrantIds,
         displayName: alias.trim() || undefined,
       };
       if (saveOnly) {
@@ -376,6 +381,9 @@ export function ContactForm({
             </div>
           </details>
         )}
+        {target && !grantId && !notice && (
+          <RelayOptions key={target.id} id={target.id} selected={relays} change={selectRelays} />
+        )}
         <details className={s.fold} open={!!excerpt || !!plan?.material || undefined}>
           <summary>{C.material}</summary>
           <textarea
@@ -404,6 +412,7 @@ export function ContactForm({
             {seqs.map((seq) => (
               <span key={seq}>{C.messageSeq(seq)} </span>
             ))}
+            {target && relayGrantIds.length > 0 && <RelayPreview id={target.id} selected={relayGrantIds} />}
             {material && <div className={s.preview}>{material}</div>}
             <p>{C.allowHint}</p>
           </div>
