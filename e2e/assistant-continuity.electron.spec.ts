@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { longDrawer } from './assistant-window-sample.ts';
-import { appTool, openWorkspaceTab } from './helpers.ts';
+import { answer, file, initial, inquiry } from './collaboration-samples.ts';
+import { appTool, createRepo, openWorkspaceTab } from './helpers.ts';
 
 // 原生窗口的页面缩放会同时改变布局视口与像素比，单纯设置 CSS zoom 不能覆盖这条路径。
 test('桌面原生缩放后，长历史滚动不影响联系助手和定时任务的键盘操作', async ({ request }) => {
@@ -23,7 +24,10 @@ test('桌面原生缩放后，长历史滚动不影响联系助手和定时任�
       await expect(response).toBeOK();
       return response;
     }
-    const { id } = await (await post('/assistant/conversations', { title: '订单检查' })).json();
+    const repoPath = createRepo();
+    writeFileSync(join(repoPath, file), initial);
+    const project = await (await post('/projects', { repoPath })).json();
+    const { id } = await (await post('/assistant/conversations', { title: '订单检查', projectId: project.id })).json();
     await post('/dev/fake-opencode/scripts', {
       match: { agent: 'aw-assistant' },
       steps: [
@@ -141,6 +145,7 @@ test('桌面原生缩放后，长历史滚动不影响联系助手和定时任�
     await page.getByRole('dialog').getByRole('button', { name: '联系助手' }).press('Enter');
     const contact = page.getByRole('dialog', { name: '联系助手' });
     await expect(contact.getByRole('button', { name: '发起请求' })).toBeInViewport({ ratio: 1 });
+    await capture('electron-contact');
     await page.keyboard.press('Escape');
     await expect(plus).toBeFocused();
     await openWorkspaceTab(page, '定时任务');
@@ -177,6 +182,52 @@ test('桌面原生缩放后，长历史滚动不影响联系助手和定时任�
     await page.keyboard.press('Escape');
     await expect(input).toBeFocused();
     await expect(input).toHaveValue('保留这份草稿');
+
+    // 原生缩放不变，在原主会话内发起知识问答，验证分屏和两个各自保留的草稿。
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      if (!win) throw new Error('Missing window');
+      win.setContentSize(1600, 1000);
+    });
+    await plus.press('Enter');
+    await page.getByRole('menuitem', { name: '发起协作' }).press('Enter');
+    await page
+      .getByRole('dialog', { name: '发起协作' })
+      .getByRole('button', { name: '知识问答', exact: true })
+      .press('Enter');
+    const question = page.getByRole('dialog', { name: '知识问答' });
+    await question.getByLabel('向项目提问').fill(inquiry);
+    await post('/dev/fake-opencode/scripts', {
+      match: { agent: 'aw-researcher', directory: repoPath },
+      steps: [{ type: 'callTool', name: 'submit_answer', args: answer(false) }],
+    });
+    await post('/dev/fake-opencode/scripts', {
+      match: { agent: 'aw-assistant' },
+      steps: [{ type: 'text', text: '已核对开关。' }],
+    });
+    await question.getByRole('button', { name: '发送', exact: true }).press('Enter');
+    await expect(history).toContainText('已核对开关。');
+    const second = page.getByRole('complementary', { name: '知识问答' }).getByLabel('向项目提问');
+    await second.fill('保留单独的追问');
+    await input.fill('保留分屏前的追问');
+    const split = await longDrawer(page, () => capture('electron-split-detail'));
+    await expect(second).toHaveValue('保留单独的追问');
+    await expect(input).toHaveValue('保留分屏前的追问');
+    await expect(second).toBeInViewport({ ratio: 1 });
+    await expect(input).toBeInViewport({ ratio: 1 });
+    await expect(history.getByRole('table', { name: '图表数据' })).toContainText('待复核2');
+    const primary = await input.boundingBox();
+    const secondary = await second.boundingBox();
+    if (!primary || !secondary) throw new Error('Missing split inputs');
+    expect(primary.x + primary.width).toBeLessThanOrEqual(secondary.x);
+    const view = await sample();
+    expect(view.ratio).toBeCloseTo(scale * 1.25, 1);
+    if (report)
+      writeFileSync(
+        join(report, 'electron-split.json'),
+        JSON.stringify({ ...split, primary, secondary, view }, null, 2),
+      );
+    await capture('electron-split');
   } finally {
     await app.close();
   }
