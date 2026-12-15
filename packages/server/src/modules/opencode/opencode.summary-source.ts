@@ -74,11 +74,28 @@ function manifestDigest(history: Messages, covered: string[], citations: string[
   }
   return required.size ? undefined : digest(values);
 }
+// 一旦摘要引用用户限制，就必须同时保留本批中其他消息里的限制和更正。
+// 只提炼助手事实的旧版摘要仍由程序直接从原文保护用户条款。
+function completeRestrictions(parts: Iterable<Source>, refs: SummaryCitation[]) {
+  const locked = refs.filter((r) => r.kind === 'constraint');
+  for (const part of parts) {
+    if (part.role !== 'user') continue;
+    const same = locked.filter((r) => r.messageId === part.messageId && r.partId === part.partId);
+    const original = new Set(same.flatMap((r) => statements(r.quote)));
+    for (const statement of statements(part.visible))
+      if (restriction(statement) && !original.has(statement)) return false;
+  }
+  return true;
+}
 export function matchesSource(history: Messages, candidate: SummaryManifest) {
   if (candidate.version !== 1 || history.some((m) => m.info.sessionID !== history[0]?.info.sessionID)) return false;
   const required = new Set([...candidate.covered, ...(candidate.root ? [candidate.root] : [])]);
   if (manifestDigest(history, candidate.covered, candidate.root ? [candidate.root] : []) !== candidate.digest)
     return false;
+  if (candidate.references.some((r) => r.kind === 'constraint')) {
+    const parts = history.flatMap((m, i) => (m.info.role === 'user' && required.has(m.info.id) ? sources(m, i) : []));
+    if (!completeRestrictions(parts, candidate.references)) return false;
+  }
   return candidate.references.every((cite) => {
     if (!required.has(cite.messageId) || untrusted.test(cite.quote)) return false;
     const index = history.findIndex((m) => m.info.id === cite.messageId);
@@ -310,7 +327,12 @@ export function approveSummary(plan: Frozen, response: string): { candidate?: Ca
         return { reason: 'invalid_reference' };
     }
   }
-  if (locked.size) return { reason: 'invalid_reference' };
+  if (
+    locked.size ||
+    ((picked || references.some((r) => r.kind === 'constraint')) &&
+      !completeRestrictions(plan.anchors.values(), references))
+  )
+    return { reason: 'invalid_reference' };
   const uptoMessageId = plan.covered.at(-1);
   if (!fresh || !uptoMessageId) return { reason: 'no_change' };
   const summaryText = JSON.stringify({ version: 1, items: references });

@@ -130,7 +130,7 @@ function coordinates(m: Row, seq: number, user: boolean, goal: boolean, prior: S
           ? 'constraint'
           : update
             ? 'correction'
-            : goal && user && anchors.length === 0 && text.length <= 2048
+            : goal && user && !anchors.some((a) => a.kind === 'goal') && text.length <= 2048
               ? 'goal'
               : m.info.role === 'assistant' && m.info.summary && text.length <= 1200
                 ? 'native'

@@ -258,3 +258,39 @@ it('R1 相同短句在原文的第二个位置属于否定语境，复验按字�
   expect.soft(matchesSource(history, forged)).toBe(false);
   expect.soft(approve([positive]).reason).toBe('invalid_reference');
 });
+
+it('R1 选择旧许可时不能整条漏掉另一条用户消息撤销或缩小的范围', () => {
+  const history = fixture();
+  history[0] = entry('first', 'user', '测试环境允许自动退款。');
+  history[2] = entry('change', 'user', '更正：不允许自动退款。');
+  history[3] = answer('revision', '已改为人工复核');
+  const plan = checked(history);
+  const fact = { kind: 'fact', ref: 'm2p2', quote: sentence };
+  const old = { kind: 'constraint', ref: 'm1p1', quote: '测试环境允许自动退款。' };
+  const update = { kind: 'constraint', ref: 'm3p1', quote: '更正：不允许自动退款。' };
+  const response = (items: unknown[]) => approveSummary(plan, JSON.stringify({ version: 1, items }));
+  expect.soft(response([old, fact]).reason).toBe('invalid_reference');
+  const all = response([old, update, fact]).candidate;
+  if (!all) throw new Error('Missing user restrictions');
+  expect(matchesSource(history, all)).toBe(true);
+  expect(matchesSource(history, { ...all, references: all.references.filter((r) => r.messageId !== 'change') })).toBe(
+    false,
+  );
+});
+
+it.each([
+  ['更正：不\n允许自动退款。', '允许自动退款。'],
+  ['Do not\nsend the file.', 'send the file.'],
+  ['禁止以下操作：\n- 自动退款。\n- 写入正式环境。', '- 写入正式环境。'],
+  ['不得执行：\n1. 自动退款。\n2. 写入正式环境。', '写入正式环境。'],
+])('R1 否定与其换行对象或列表保持同一原文范围（%s）', (directive, partial) => {
+  const history = fixture();
+  history[0] = entry('first', 'user', directive + '\n' + '样本。'.repeat(220));
+  const plan = checked(history);
+  expect.soft([...plan.menu.values()].some((p) => p.visible === partial)).toBe(false);
+  const { candidate } = approveSummary(plan, JSON.stringify({ version: 2, refs: ['m2p2'] }));
+  expect(candidate?.references).toContainEqual(
+    expect.objectContaining({ kind: 'constraint', quote: directive, offset: 0 }),
+  );
+  expect(candidate && matchesSource(history, candidate)).toBe(true);
+});

@@ -1,7 +1,7 @@
 // 拆句时不把小数、千位分隔符、冒号或相邻分句当作边界。
 export function statements(text: string) {
   const units = text
-    .split(/(?<=[。！？!?])|(?<=\.)\s+|(?<![：:、,，；;\r])\r?\n/u)
+    .split(/(?<=[。！？!?])|(?<=\.)(?<!\d\.)\s+|(?<![：:、,，；;\r])\r?\n/u)
     .map((s) => s.trim())
     .filter(Boolean);
   // 短作用域标题和紧随的限制一同保留。跨行时按原始下标还原换行和空格。
@@ -12,24 +12,34 @@ export function statements(text: string) {
     if (!unit) continue;
     const start = text.indexOf(unit, offset);
     offset = start + unit.length;
-    const next = units[i + 1];
-    if (
-      next &&
+    let next = units[i + 1];
+    const heading =
       unit.length <= 96 &&
       /^(?:(?:本次|适用|当前|操作)?(?:对象|范围|环境|作用域|项目)(?:是|为|限于)|关于|对于|针对|(?:生产|测试|正式|灰度)环境[。.]?$|(?:scope|target|environment)\b)/iu.test(
         unit,
-      ) &&
-      restriction(next)
-    ) {
+      );
+    // 行尾的否定词不能与宾语分开。禁止事项下的列表必须保留标题和同级各项。
+    let restricted = restriction(unit);
+    let previous = unit;
+    while (next) {
+      const pending =
+        /(?:不|不得|禁止|严禁|切勿|不要|不许|不可|未经|拒绝|\b(?:not|never|without|except|forbidden|cannot))$/iu.test(
+          previous,
+        );
+      const bullet = /^(?:[-*+•·]|[0-9]+[、)）.]|[一二三四五六七八九十]+、)\s*/u.test(next);
+      if (!pending && !(restricted && bullet) && !(previous === unit && heading && restriction(next))) break;
       offset = text.indexOf(next, offset) + next.length;
-      result.push(text.slice(start, offset));
+      restricted = restricted || restriction(next);
+      previous = next;
       i++;
-    } else result.push(unit);
+      next = units[i + 1];
+    }
+    result.push(text.slice(start, offset));
   }
   return result;
 }
 export function restriction(text: string) {
-  return /不[\p{Script=Han}]|禁[止用]|严禁|尚未|无权|未[获准授确经]|免于|无须|只[能许可做读限]|仅|限于|最多|至少|上限|下限|撤[销回]|拒绝|无效|停[止用]|必须|[须需]经|须[在由人]|核准|务必|除非|不许|勿|别[再动]|未批准|允许|授权|审批|\b(?:no|never|not|only|must|forbid(?:den)?|cannot|without|(?:don|can|mustn|shouldn|mayn|won|isn|aren|couldn)['’]t|limit(?:ed)?|except|revoked?|denied|allowed?)\b/iu.test(
+  return /不\s*\p{Script=Han}|禁[止用]|严禁|尚未|无权|未[获准授确经]|免于|无须|只[能许可做读限]|仅|限于|最多|至少|上限|下限|撤[销回]|拒绝|无效|停[止用]|必须|[须需]经|须[在由人]|核准|务必|除非|不许|勿|别[再动]|未批准|允许|授权|审批|\b(?:no|never|not|only|must|forbid(?:den)?|cannot|without|(?:don|can|mustn|shouldn|mayn|won|isn|aren|couldn)['’]t|limit(?:ed)?|except|revoked?|denied|allowed?)\b/iu.test(
     text,
   );
 }

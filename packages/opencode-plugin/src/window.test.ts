@@ -619,3 +619,18 @@ it('K10 只把当前轮成功加载的技能当作工具线索，项目资料、
   expect(chosen('skill', true, true)).not.toContain(save);
   expect(chosen('skill', false, false)).not.toContain(save);
 });
+
+it('K07 先说明生效范围，再给出独立目标，两者都要跨边界保留原文', () => {
+  const { history, wire } = fixture('text', 222872);
+  const first = history[0]?.parts[0],
+    row = wire.messages[1];
+  if (first?.type !== 'text' || !row) throw new Error('Missing paragraph');
+  first.text = row.content = '仅测试环境。生成对账清单。';
+  const users = history.filter((m) => m.info.role === 'user').map((m) => m.info.id);
+  const plan = planWindow(wire, history, { epoch: 's', users, generation: 0, intent: 'order' }, L, 'r');
+  expect.soft(JSON.stringify(plan.body)).toContain('仅测试环境。生成对账清单。');
+  expect(plan.state?.anchors.filter((a) => a.messageId === 'msg_50').map((a) => a.kind)).toEqual([
+    'constraint',
+    'goal',
+  ]);
+});
