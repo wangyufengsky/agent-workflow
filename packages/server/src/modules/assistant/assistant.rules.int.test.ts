@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   AssistantPage,
   changeAssistantAutomationOp,
@@ -74,15 +76,20 @@ async function idle() {
   if (t.app.services.assistant.get(id).busy)
     await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
 }
-async function restart(ms: number) {
+async function restart(ms: number, fake?: TestApp['fake']) {
   const { dataDir } = t;
   await t.close();
   clock = createFakeClock(clock.now() + ms);
-  t = await createTestApp({ dataDir, clock });
+  t = await createTestApp({ dataDir, clock, ...(fake && { fake }) });
 }
-function report(disposition: ReportDisposition, text: string, options: { forge?: boolean; hold?: boolean } = {}) {
-  const prompt = t.fake.promptAssistant.bind(t.fake);
-  vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
+function report(
+  disposition: ReportDisposition,
+  text: string,
+  options: { forge?: boolean; hold?: boolean; fake?: TestApp['fake'] } = {},
+) {
+  const fake = options.fake ?? t.fake;
+  const prompt = fake.promptAssistant.bind(fake);
+  vi.spyOn(fake, 'promptAssistant').mockImplementationOnce((input) => {
     const { runId, revision } = JSON.parse(input.text);
     const model = script().callAppTool('report_schedule_result', {
       runId: options.forge ? 'not-this-run' : runId,
@@ -92,7 +99,7 @@ function report(disposition: ReportDisposition, text: string, options: { forge?:
       evidence: '构建报告 #56',
     });
     if (options.hold) model.retry('等待测试屏障');
-    t.fake.enqueue(model.text('检查的草稿不应进入会话').usage(100, 20, 0.017));
+    fake.enqueue(model.text('检查的草稿不应进入会话').usage(100, 20, 0.017));
     return prompt(input);
   });
 }
@@ -422,4 +429,277 @@ it.each([
   await idle();
   expect((await list())[0]?.nextRunAt).toBe(Date.parse(next));
   expect(await runs(rule.id)).toHaveLength(1);
+});
+
+const once = (delaySeconds: number, title = '检查一次'): RuleSpec => ({
+  ...spec,
+  title,
+  frequency: { kind: 'once', delaySeconds },
+});
+function inspectPlan(ruleId: string) {
+  const db = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
+  try {
+    return db.prepare('SELECT wake_at,next_run_at FROM assistant_session_rules WHERE id=?').get(ruleId);
+  } finally {
+    db.close();
+  }
+}
+it.each(['unchanged', 'changed', 'failed', 'blocked', 'satisfied', 'missing'] as const)(
+  'R2 未来一次性试跑 %s 后冷启，到点只能自动执行一次',
+  async (disposition) => {
+    const rule = (await create(once(600))).body;
+    const key = randomUUID();
+    if (disposition === 'missing') t.fake.enqueue(script().error('APIError', 'synthetic model failure'));
+    else report(disposition, '试跑报告');
+    expect((await act(rule.id, rule.revision, 'run', undefined, key)).status).toBe(200);
+    await idle();
+    expect((await act(rule.id, rule.revision, 'run', undefined, key)).status).toBe(200);
+    expect(t.fake.prompts).toHaveLength(1);
+    expect(await runs(rule.id)).toMatchObject([
+      { trigger: 'manual', status: disposition === 'missing' ? 'failed' : disposition },
+    ]);
+    const final = disposition === 'satisfied';
+    expect((await list())[0]).toMatchObject({
+      used: 0,
+      status: final ? 'ended' : 'active',
+      nextRunAt: final ? null : start + 600000,
+    });
+    await restart(5 * minute);
+    if (!final) report('changed', '自动报告');
+    await advance(5 * minute);
+    await idle();
+    await advance(hour);
+    await idle();
+    expect(t.fake.prompts).toHaveLength(final ? 0 : 1);
+    expect((await list())[0]).toMatchObject({ used: Number(!final), status: 'ended', nextRunAt: null });
+    if (!final) expect((await runs(rule.id))[0]).toMatchObject({ status: 'changed', dueAt: start + 600000 });
+  },
+);
+it.each(['old_success', 'old_failure', 'manual', 'delete', 'pause', 'edit_again', 'deadline', 'restart'] as const)(
+  'S3 R3 占用跨越唯一触发时刻，释放时重新核验（%s）',
+  async (mode) => {
+    const trial = mode === 'manual';
+    const rule = (await create(trial ? once(5) : spec)).body;
+    const ready = holding();
+    report(mode === 'old_failure' ? 'failed' : trial ? 'unchanged' : 'satisfied', '上一轮回执', { hold: true });
+    if (trial) await act(rule.id, rule.revision, 'run');
+    else await advance(hour);
+    await ready;
+    const due = clock.now() + 5000;
+    const pending = trial
+      ? rule
+      : (
+          await act(rule.id, rule.revision, 'edit', {
+            ...once(5, '修订后检查'),
+            ...(mode === 'deadline' && { endAt: due + 1000 }),
+          })
+        ).body;
+    expect(pending.nextRunAt).toBe(due);
+    await advance(5000);
+    await advance(0);
+    expect(inspectPlan(rule.id)).toMatchObject({ next_run_at: due, wake_at: mode === 'deadline' ? due + 1000 : null });
+    expect((await runs(rule.id)).map((r) => r.status)).toEqual(['running']);
+    expect((await act(rule.id, pending.revision, 'run')).status).toBe(409);
+    if (mode === 'pause' || mode === 'delete') await act(rule.id, pending.revision, mode);
+    if (mode === 'edit_again') await act(rule.id, pending.revision, 'edit', once(8, '第三版'));
+    if (mode === 'deadline') await advance(1000);
+    const valid = !['delete', 'pause', 'deadline'].includes(mode);
+    const reboot = mode === 'restart';
+    if (reboot) {
+      // 跨重启保留真实运行时的会话命名空间，否则旧会话清理会与从 1 开始的伪 ID 碰撞。
+      const fake = t.fake;
+      report('changed', '重启后补跑', { fake });
+      await restart(2000, fake);
+      fake.recoverModel();
+    } else if (valid) report('changed', '本次有效');
+    if (!reboot) t.fake.recoverModel();
+    await idle();
+    if (mode === 'edit_again') await advance(8000);
+    await advance(0);
+    await idle();
+    await advance(minute);
+    await idle();
+    await restart(0);
+    await advance(hour);
+    await idle();
+    const history = await runs(rule.id);
+    expect(t.fake.prompts).toHaveLength(0);
+    expect(history.filter((r) => r.status === 'changed')).toHaveLength(Number(valid));
+    expect(history.some((r) => r.status === 'skipped')).toBe(false);
+    if (valid) {
+      expect(history[0]).toMatchObject({
+        dueAt: mode === 'edit_again' ? due + 8000 : due,
+        revision: pending.revision + Number(mode === 'edit_again'),
+        status: 'changed',
+      });
+      expect((await list())[0]).toMatchObject({ status: 'ended', used: 1, nextRunAt: null, openRun: null });
+    } else if (mode === 'delete') expect(await list()).toEqual([]);
+    else
+      expect((await list())[0]).toMatchObject({
+        used: 0,
+        status: mode === 'deadline' ? 'ended' : 'paused',
+        openRun: null,
+      });
+  },
+);
+it('R2 失败重试链接到已失败的自动检查，释放前并发试跑不重入', async () => {
+  const rule = (await create(once(2))).body;
+  report('failed', '服务异常');
+  await advance(2000);
+  await idle();
+  const [pending] = await list(),
+    [failed] = await runs(rule.id);
+  if (!pending || !failed) throw new Error('Missing failure');
+  const gate = holding();
+  report('changed', '重试完成', { hold: true });
+  const args = {
+    id,
+    ruleId: rule.id,
+    revision: pending.revision,
+    action: 'run' as const,
+    clientKey: randomUUID(),
+    runId: failed.id,
+  };
+  expect((await t.call(changeSessionRuleOp, args)).status).toBe(200);
+  await gate;
+  expect((await t.call(changeSessionRuleOp, { ...args, clientKey: randomUUID() })).status).toBe(409);
+  t.fake.recoverModel();
+  await idle();
+  await advance(hour);
+  expect(await runs(rule.id)).toMatchObject([
+    { trigger: 'manual', retryOf: failed.id, status: 'changed' },
+    { id: failed.id, status: 'failed' },
+  ]);
+  expect((await list())[0]).toMatchObject({ status: 'ended', used: 1 });
+  expect(t.fake.prompts).toHaveLength(2);
+});
+
+function mutate(sql: string, ...params: (string | number)[]) {
+  const raw = new DatabaseSync(join(t.dataDir, 'app.db'));
+  try {
+    return raw.prepare(sql).run(...params);
+  } finally {
+    raw.close();
+  }
+}
+it.each([
+  ['syntax', '{"title":"private-sentinel",'],
+  ['version', JSON.stringify({ ...once(5), version: 27, instruction: 'private-sentinel' })],
+  ['enum', JSON.stringify({ ...once(5), frequency: { kind: 'other' }, instruction: 'private-sentinel' })],
+  ['structure', JSON.stringify({ title: 'private-sentinel', frequency: { kind: 'interval', minutes: 2 } })],
+] as const)('S5 冷启动隔离损坏规则 %s，同一批两条合法计划照常运行，重新保存后可恢复', async (reason, value) => {
+  const earlier = (await create(once(5, '前一条'))).body;
+  const broken = (await create(once(5, '坏行'))).body;
+  const later = (await create(once(5, '后一条'))).body;
+  mutate('UPDATE assistant_session_rules SET spec=? WHERE id=?', value, broken.id);
+  const before = await t.call(sessionRulesOp, { id });
+  expect(before.status).toBe(200);
+  expect(before.raw.body.includes('private-sentinel')).toBe(false);
+  expect(before.body.items.find((x) => x.id === broken.id)).toMatchObject({
+    spec: null,
+    issue: { field: 'spec', reason },
+  });
+  await restart(1000);
+  report('changed', '第一项');
+  report('changed', '第二项');
+  await advance(4000);
+  await vi.waitFor(async () => expect((await list()).filter((x) => x.status === 'ended')).toHaveLength(2));
+  expect(new Set(t.fake.prompts.map((p) => JSON.parse(p.text).ruleId))).toEqual(new Set([earlier.id, later.id]));
+  const problem = (await list()).find((x) => x.id === broken.id);
+  if (!problem) throw new Error('Missing damaged rule');
+  expect(problem).toMatchObject({
+    status: 'paused',
+    spec: null,
+    issue: { field: 'spec', reason },
+    used: 0,
+    nextRunAt: null,
+  });
+  expect(inspectPlan(broken.id)).toMatchObject({ wake_at: null });
+  expect(JSON.stringify(t.logs).includes('private-sentinel')).toBe(false);
+  expect((await act(broken.id, problem.revision, 'run')).status).toBe(409);
+  await advance(5000);
+  expect(await runs(broken.id)).toEqual([]);
+  const repaired = await act(broken.id, problem.revision, 'edit', spec);
+  expect(repaired.body).toMatchObject({ spec, status: 'paused' });
+  expect((await act(broken.id, repaired.body.revision, 'resume')).body).toMatchObject({
+    status: 'active',
+    nextRunAt: clock.now() + hour,
+  });
+});
+it.each(['spec', 'report', 'reference'] as const)('S5 历史 %s 非法时不带入下一轮，仍能查看正常记录', async (field) => {
+  const rule = (await create()).body;
+  report('changed', '已验证结果');
+  await advance(hour);
+  await idle();
+  const [first] = await runs(rule.id);
+  if (!first) throw new Error('Missing previous check');
+  if (field === 'spec')
+    mutate('UPDATE assistant_session_rule_runs SET spec=? WHERE id=?', '{"instruction":"private-sentinel"', first.id);
+  else
+    mutate(
+      'UPDATE assistant_session_rule_runs SET report=? WHERE id=?',
+      JSON.stringify({
+        ...first.report,
+        ...(field === 'reference' ? { runId: 'unknown' } : { disposition: 'unsupported' }),
+        evidence: 'private-sentinel',
+      }),
+      first.id,
+    );
+  await restart(1000);
+  const history = await t.call(sessionRuleRunsOp, { id, ruleId: rule.id });
+  expect(history.status).toBe(200);
+  expect(history.body.items[0]).toMatchObject({
+    issue: {
+      field: field === 'spec' ? 'spec' : 'report',
+      reason: field === 'spec' ? 'syntax' : field === 'reference' ? 'reference' : 'enum',
+    },
+    report: null,
+  });
+  expect(history.raw.body.includes('private-sentinel')).toBe(false);
+  report('changed', '有效的新一轮');
+  await advance(hour);
+  await idle();
+  expect(t.fake.prompts).toHaveLength(1);
+  expect(t.fake.prompts[0]?.text.includes('private-sentinel')).toBe(false);
+  expect(JSON.parse(t.fake.prompts[0]?.text ?? '{}').previous).toBeNull();
+  expect(await runs(rule.id)).toMatchObject([{ status: 'changed' }, { report: null }]);
+});
+it('S5 领取前损坏快照不调用模型，恢复时同时关闭失效投递', async () => {
+  const rule = (await create(once(2))).body;
+  await t.call(changeAssistantAutomationOp, { id, generation: 0, action: 'pause' });
+  await advance(2000);
+  const [queued] = await runs(rule.id);
+  if (!queued) throw new Error('Missing queued run');
+  mutate('UPDATE assistant_session_rule_runs SET spec=? WHERE id=?', '{"title":"private-sentinel"', queued.id);
+  await restart(0);
+  await t.call(changeAssistantAutomationOp, { id, generation: 0, action: 'resume' });
+  await advance(minute);
+  expect(t.fake.prompts).toHaveLength(0);
+  expect((await list())[0]).toMatchObject({
+    id: rule.id,
+    status: 'paused',
+    openRun: null,
+    latest: { status: 'failed', issue: { field: 'spec', reason: 'syntax' } },
+  });
+  expect(t.app.services.assistant.automationState(id).deliveries).toMatchObject([{ status: 'cancelled' }]);
+});
+it('S3 旧库误记跳过的唯一时刻，冷启修复且保留跳过审计', async () => {
+  const onceRule = (await create(once(2))).body;
+  mutate('UPDATE assistant_session_rules SET next_run_at=NULL,wake_at=NULL WHERE id=?', onceRule.id);
+  mutate(
+    "INSERT INTO assistant_session_rule_runs(id,rule_id,revision,spec,status,run_trigger,due_at,missed,finished_at,problem) SELECT ?,id,revision,spec,'skipped','on_time',?,0,?,'overlap' FROM assistant_session_rules WHERE id=?",
+    randomUUID(),
+    start + 2000,
+    start + 2000,
+    onceRule.id,
+  );
+  await restart(4000);
+  report('changed', '可用时补齐');
+  await advance(0);
+  await idle();
+  expect(t.fake.prompts).toHaveLength(1);
+  expect(await runs(onceRule.id)).toMatchObject([{ status: 'changed', dueAt: start + 2000 }, { status: 'skipped' }]);
+  await restart(0);
+  await advance(hour);
+  expect(t.fake.prompts).toHaveLength(0);
 });

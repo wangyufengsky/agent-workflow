@@ -10,6 +10,7 @@ import {
   SessionWaitStatus,
 } from '../../enums/session-exchange.ts';
 import { conversationRef } from './continuity.ts';
+import { followUpViewSchema } from './session-check.ts';
 
 const ref = z.string().min(1).max(160);
 const path = z.string().trim().min(1).max(384);
@@ -188,6 +189,7 @@ export const sessionWaitSchema = z.object({
   mode: z.enum(SessionWaitMode),
   members: z.array(ref),
   received: z.int(),
+  task: followUpViewSchema.optional(),
   status: z.enum(SessionWaitStatus),
   deadlineAt: z.int().nullable(),
   reason: z.string(),

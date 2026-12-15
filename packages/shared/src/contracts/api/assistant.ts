@@ -198,8 +198,10 @@ export const createConversationRequestSchema = z.object({
   projectId: z.string().min(1).nullable().optional(),
 });
 
+import { followUpSchema } from './session-check.ts';
 export const sendAssistantMessageRequestSchema = z
   .object({
+    followUp: followUpSchema.optional(),
     delivery: developmentDeliverySchema.optional(),
     delegationId: z.string().min(1).optional(),
     delegationSummaryIds: z
@@ -221,6 +223,7 @@ export const sendAssistantMessageRequestSchema = z
     (input) =>
       !input.delegationSummaryIds ||
       !(
+        input.followUp ||
         input.delegationId ||
         input.delivery ||
         input.command ||

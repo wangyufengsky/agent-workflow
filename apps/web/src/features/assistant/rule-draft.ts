@@ -1,19 +1,44 @@
-import { type RuleFrequency, type RuleSpec, ruleSpecSchema } from '@aw/shared';
+import {
+  type CheckTarget,
+  offsetAt,
+  previewCheck,
+  type RuleFrequency,
+  type RuleSpec,
+  ruleFrequencySchema,
+  ruleSpecSchema,
+  zonedInstant,
+} from '@aw/shared';
 import type { RULES_COPY } from '../../copy/session-rules.ts';
 
 type Kind = keyof typeof RULES_COPY.kind;
 type Unit = keyof typeof RULES_COPY.unit;
 const factors = { seconds: 1, minutes: 60, hours: 3600, days: 86400 };
-export function localDate(ms: number) {
-  return new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+const currentZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+export function localDate(ms: number, zone = currentZone()) {
+  return new Date(ms + offsetAt(ms, zone)).toISOString().slice(0, 19);
 }
-function localTime(value: string) {
-  const timestamp = Date.parse(value);
-  // 无效日历日期或切换夏令时跳过的本地时刻不能自动平移。
-  if (!Number.isFinite(timestamp) || localDate(timestamp) !== (value.length === 16 ? value + ':00' : value)) return NaN;
-  return timestamp;
+export function localTime(value: string, zone: string) {
+  const local = value.length === 16 ? value + ':00' : value;
+  const naive = Date.parse(local + 'Z');
+  if (!Number.isFinite(naive) || new Date(naive).toISOString().slice(0, 19) !== local) return NaN;
+  const date = local.slice(0, 10);
+  const minutes = Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16));
+  const timestamp = zonedInstant(date, minutes, zone) + Number(local.slice(-2)) * 1000;
+  return localDate(timestamp, zone) === local ? timestamp : NaN;
 }
-export function ruleDraft(spec?: RuleSpec) {
+export type CheckDraft = { targetKind: 'none' | CheckTarget['kind']; targetId: string; targetAddress: string };
+export function checkDraft(target?: CheckTarget): CheckDraft {
+  return {
+    targetKind: target?.kind ?? 'none',
+    targetId: target?.id ?? '',
+    targetAddress: target && 'url' in target ? target.url : '',
+  };
+}
+export function targetValue(d: CheckDraft) {
+  if (d.targetKind === 'none') return;
+  return { kind: d.targetKind, id: d.targetId, ...(d.targetKind !== 'task' && { url: d.targetAddress.trim() }) };
+}
+export function ruleDraft(spec?: RuleSpec, zone = currentZone()) {
   const f = spec?.frequency;
   const once = f?.kind === 'once',
     hours = f?.kind === 'interval' && f.minutes % 60 === 0;
@@ -28,6 +53,7 @@ export function ruleDraft(spec?: RuleSpec) {
       : (f?.kind ?? 'hours');
   const count = once ? (f.delaySeconds ?? 1) : f?.kind === 'interval' ? f.minutes / (hours ? 60 : 1) : 1;
   return {
+    ...checkDraft(spec?.check),
     title: spec?.title ?? '',
     instruction: spec?.instruction ?? '',
     kind: kind as Kind,
@@ -35,27 +61,27 @@ export function ruleDraft(spec?: RuleSpec) {
     count: String(count),
     time: f && 'time' in f ? f.time : '09:00',
     days: f?.kind === 'weekly' ? f.weekdays : [1],
-    at: once && f.at ? localDate(Date.parse(f.at)) : '',
-    end: spec?.endAt ? localDate(spec.endAt) : '',
+    at: once && f.at ? localDate(Date.parse(f.at), zone) : '',
+    end: spec?.endAt ? localDate(spec.endAt, zone) : '',
     max: String(spec?.maxRuns ?? ''),
     stopWhen: spec?.stopWhen ?? '',
     changesOnly: spec?.changesOnly ?? true,
   };
 }
 export type RuleDraft = ReturnType<typeof ruleDraft>;
-export function toRule(d: RuleDraft, now: number) {
+export function previewDraft(d: RuleDraft, now: number, zone = currentZone()) {
   const count = Number(d.count),
-    endAt = d.end ? localTime(d.end) : undefined,
+    endAt = d.end ? localTime(d.end, zone) : undefined,
     maxRuns = d.kind !== 'delay' && d.kind !== 'at' && d.max ? Number(d.max) : undefined;
   let frequency: RuleFrequency;
-  let first = now;
+
   switch (d.kind) {
     case 'delay':
       frequency = { kind: 'once', delaySeconds: count * factors[d.unit] };
-      first += count * factors[d.unit] * 1000;
+
       break;
     case 'at': {
-      first = localTime(d.at);
+      const first = localTime(d.at, zone);
       if (!Number.isFinite(first) || first <= now) return;
       frequency = { kind: 'once', at: new Date(first).toISOString() };
       break;
@@ -68,14 +94,18 @@ export function toRule(d: RuleDraft, now: number) {
       break;
     default: {
       const minutes = count * (d.kind === 'hours' ? 60 : 1);
-      first += minutes * 60_000;
+
       frequency = { kind: 'interval', minutes };
       break;
     }
   }
-  if (endAt !== undefined && endAt <= first) return;
+
   if (['delay', 'minutes', 'hours'].includes(d.kind) && !Number.isSafeInteger(count)) return;
+  const valid = ruleFrequencySchema.safeParse(frequency);
+  if (!valid.success) return;
+  const plan = previewCheck(valid.data, now, zone, endAt);
   const result = ruleSpecSchema.safeParse({
+    check: targetValue(d),
     title: d.title,
     instruction: d.instruction,
     frequency,
@@ -84,5 +114,8 @@ export function toRule(d: RuleDraft, now: number) {
     maxRuns,
     stopWhen: d.stopWhen.trim() || undefined,
   });
-  return result.success ? result.data : undefined;
+  return { ...plan, spec: result.success && !plan.conflict ? result.data : undefined };
+}
+export function toRule(d: RuleDraft, now: number, zone = currentZone()) {
+  return previewDraft(d, now, zone)?.spec;
 }

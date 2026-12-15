@@ -3,24 +3,41 @@ import { and, desc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { sessionRules as rules, sessionRuleRuns as runs } from './assistant.rules.table.ts';
 import type { AssistantServiceDeps } from './assistant.service.ts';
 import { sessionDenied } from './assistant.session-access.ts';
+import { decodeEvidence } from './assistant.session-checks.ts';
+import { sessionObservations as checks } from './assistant.sessions.table.ts';
 import { assistantTurnsTable as turns } from './assistant.table.ts';
 
-export type Rule = typeof rules.$inferSelect;
-export type Run = typeof runs.$inferSelect;
+export type { Rule, Run } from './assistant.rule-state.ts';
+
+import {
+  corruptedRule,
+  runIssue,
+  type StoredRule,
+  type StoredRun,
+  validRule,
+  validRun,
+} from './assistant.rule-state.ts';
+
 const limit = 40;
 
 export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db' | 'settings'>) {
-  const find = (id: string) => db.select().from(rules).where(eq(rules.id, id)).get();
-  const run = (id: string) => db.select().from(runs).where(eq(runs.id, id)).get();
-  const open = (id: string) =>
+  const raw = (id: string) => db.select().from(rules).where(eq(rules.id, id)).get();
+  const rawRun = (id: string) => db.select().from(runs).where(eq(runs.id, id)).get();
+  const rawOpen = (id: string) =>
     db
       .select()
       .from(runs)
       .where(and(eq(runs.ruleId, id), isNull(runs.finishedAt)))
       .get();
+  const safeRule = (r: StoredRule | undefined) => (r && validRule(r) ? r : undefined);
+  const safeRun = (r: StoredRun | undefined) => (r && validRun(r) ? r : undefined);
+  const find = (id: string) => safeRule(raw(id));
+  const run = (id: string) => safeRun(rawRun(id));
+  const open = (id: string) => safeRun(rawOpen(id));
   function own(ownerId: string, id: string) {
-    const row = find(id);
+    const row = raw(id);
     if (!row || row.ownerId !== ownerId) throw sessionDenied();
+    if (!validRule(row)) throw corruptedRule();
     return row;
   }
   function details(ids: string[]) {
@@ -28,6 +45,7 @@ export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db
     const entries = db
       .select({
         run: runs,
+        observed: checks.evidence,
         tokensInput: turns.tokensInput,
         tokensOutput: turns.tokensOutput,
         model: turns.model,
@@ -35,18 +53,24 @@ export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db
       })
       .from(runs)
       .leftJoin(turns, eq(runs.turnId, turns.id))
+      .leftJoin(checks, eq(runs.turnId, checks.turnId))
       .where(inArray(runs.id, ids))
       .all();
     const offline = settings.get('network.offline');
     return new Map(
-      entries.map(({ run, tokensInput, tokensOutput, model, reportedCostUsd }) => {
-        const { reportKey, ...item } = run;
-        const report = item.status === S.Running || item.status === S.Interrupted ? null : item.report;
+      entries.map(({ run, observed, tokensInput, tokensOutput, model, reportedCostUsd }) => {
+        const { reportKey, report: _, spec, ...item } = run;
+        const issue = runIssue(run);
+        const observation = decodeEvidence(observed);
+        const report = !validRun(run) || item.status === S.Running || item.status === S.Interrupted ? null : run.report;
         return [
           run.id,
           {
             ...item,
+            spec: 'issue' in spec ? null : spec,
+            ...(issue && { issue }),
             report,
+            ...(observation && { observation }),
             reportedCostUsd: offline ? null : reportedCostUsd,
             tokens: tokensInput === null && tokensOutput === null ? null : (tokensInput ?? 0) + (tokensOutput ?? 0),
             model,
@@ -56,7 +80,7 @@ export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db
     );
   }
   function history(ownerId: string, ruleId: string, before?: number, runId?: string) {
-    own(ownerId, ruleId);
+    if (raw(ruleId)?.ownerId !== ownerId) throw sessionDenied();
     const rows = db
       .select({ id: runs.id, ordinal: runs.ordinal })
       .from(runs)
@@ -99,10 +123,10 @@ export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db
     const page = list.slice(0, limit);
     const byId = details(page.flatMap((r) => [r.latest ?? '', r.openRun ?? '']).filter(Boolean));
     const items = page.map(({ rule, latest, openRun }): SessionRuleDTO => {
-      const { scopeHash, createdAt, wakeAt, ...item } = rule;
+      const { scopeHash, createdAt, wakeAt, spec, ...item } = rule;
       return {
         ...item,
-        title: rule.spec.title,
+        ...('issue' in spec ? { title: '', spec: null, issue: spec.issue } : { title: spec.title, spec }),
         latest: byId.get(latest ?? '') ?? null,
         openRun: byId.get(openRun ?? '') ?? null,
       };
@@ -130,7 +154,7 @@ export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db
               THEN 1 ELSE 0 END
           ORDER BY ordinal DESC LIMIT 1)`,
         problem: rules.problem,
-        title: sql<string>`json_extract(${rules.spec}, '$.title')`,
+        spec: rules.spec,
       })
       .from(rules)
       .where(and(eq(rules.ownerId, id), ne(rules.status, R.Deleted)))
@@ -152,10 +176,11 @@ export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db
       ...counts,
       lookup: 'manage_session_schedule list',
       more: items.length > 6,
-      rules: items.slice(0, 6).map((item) => {
+      rules: items.slice(0, 6).map(({ spec, ...item }) => {
         const last = byId.get(item.latest ?? '');
         return {
           ...item,
+          ...('issue' in spec ? { issue: spec.issue } : { title: spec.title }),
           runRevision: last?.revision,
           disposition: last?.status,
           summary: last?.report?.summary.slice(0, 140),
@@ -163,5 +188,5 @@ export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db
       }),
     });
   }
-  return { find, run, open, own, history, forPage, item, state };
+  return { raw, rawRun, rawOpen, find, run, open, own, history, forPage, item, state };
 }

@@ -201,6 +201,7 @@ export const developmentReadMcp = [
   AssistantToolName.ContactSession,
   AssistantToolName.ReplySession,
   AssistantToolName.InspectSession,
+  AssistantToolName.CheckWork,
   AssistantToolName.SessionWait,
   AssistantToolName.ManageSchedule,
   AssistantToolName.ReportSchedule,

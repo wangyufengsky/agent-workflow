@@ -12,8 +12,9 @@ import { callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
-import { COMMON_COPY } from '../../copy/common.ts';
+import { COMMON_COPY, formatDateTimeSeconds } from '../../copy/common.ts';
 import { EXCHANGE_COPY as C, requestState } from '../../copy/continuity.ts';
+import { RULES_COPY as R } from '../../copy/session-rules.ts';
 import s from './continuity.module.css';
 import { refreshContinuity, sessionsQuery, useCommandKey } from './continuity.queries.ts';
 import { openPanel, openWorkspaceTab } from './workspace-state.ts';
@@ -77,6 +78,17 @@ export function ExchangeWait({
       <strong>{active ? C.waitSummary(wait) : C.waitStatus[wait.status]}</strong>
       <p>{wait.reason}</p>
       <p className={s.text}>{wait.resumeInstruction}</p>
+      {wait.task && (
+        <>
+          <p>{R.proof(wait.task)}</p>
+          <p>
+            {R.taskCount(wait.task.used, wait.task.maxChecks)} · {R.until} {formatDateTimeSeconds(wait.task.expiresAt)}
+          </p>
+          {wait.task.costLimitUsd !== undefined && <p>{C.costLimit(wait.task.costLimitUsd)}</p>}
+          {wait.task.file && <p className={s.text}>{wait.task.file}</p>}
+          {active && <p className={s.quiet}>{R.offline}</p>}
+        </>
+      )}
       <WaitMembers rows={rows} wait={wait} />
       {active && <p>{C.continueHint}</p>}
       {manage.isError && <ErrorState error={manage.error} />}

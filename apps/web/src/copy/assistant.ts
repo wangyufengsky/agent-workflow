@@ -158,6 +158,7 @@ export const TOOL_COPY = {
     [AssistantToolName.ManageSchedule]: '管理定时检查',
     [AssistantToolName.ReportSchedule]: '报告检查结果',
     [AssistantToolName.CancelSessionWork]: '取消等待或请求',
+    [AssistantToolName.CheckWork]: '核对指定任务',
     [AssistantToolName.SessionWait]: '登记等待',
     [AssistantToolName.DelegateWork]: '委派给子智能体',
     [AssistantToolName.GetCurrentTime]: '查看当前时间',

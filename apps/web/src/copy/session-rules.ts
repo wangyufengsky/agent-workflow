@@ -1,5 +1,7 @@
 import {
+  type CheckEvidence,
   type RuleFrequency,
+  type RuleIssue,
   RuleRunStatus,
   type ScheduleRunTrigger,
   type SessionRuleDTO,
@@ -19,6 +21,22 @@ export const RULES_COPY = {
     run: '试跑一次',
     stop: '停止本次检查',
   },
+  retry: '重试失败的检查',
+  retryOf: (id: string) => '重试记录 ' + id.slice(0, 8),
+  retryHint: '重试只执行这次失败的检查，不增加自动执行次数。',
+  repair: '需要修复',
+  unavailable: (id: string) => '不可用的定时任务 ' + id.slice(0, 8),
+  issue: ({ field, reason }: RuleIssue) =>
+    (field === 'report' ? '检查结果' : '任务设置') +
+    ' · ' +
+    {
+      syntax: '数据格式损坏',
+      version: '版本暂不支持',
+      structure: '缺少必要内容',
+      enum: '类型无效',
+      reference: '与本次执行不匹配',
+    }[reason],
+  repairHelp: '请重新填写任务设置。保存后仍会暂停，确认无误后可以恢复。',
   missingRun: '这条运行记录已不可用，原结论仍保留在对话中。',
   review: '核对并编辑规则',
   ruleId: (id: string, n?: number) => '任务 ' + id.slice(0, 8) + ' · 第 ' + n + ' 版',
@@ -37,8 +55,54 @@ export const RULES_COPY = {
   edit: '编辑任务',
   createAction: '创建',
   back: '回到原对话',
-  editorHelp: '可检查当前时间、Git 状态和近期任务状态。检查不会修改文件。',
-  clockHelp: '只检查当前时间和时区，不会读取项目或修改文件。',
+  editorHelp: '可检查当前时间、Git 状态和近期任务状态，也可指定检查对象。定时检查不会修改文件。',
+  clockHelp: '默认检查当前时间和时区。也可以指定构建或测试服务，不会读取项目或修改文件。',
+  target: '检查对象',
+  unbound: '请指定检查对象。仅凭时间和项目概况无法核实指定的构建或服务，缺少对象时任务将显示为受阻。',
+  targetKinds: { none: '时间与当前项目概况', build: '指定构建', service: '测试服务', task: '当前项目中的任务' },
+  address: '只读检查地址',
+  checkId: '对象编号',
+  checkHelp: '只向这个地址发送 GET，不带凭据、查询参数或重定向。请仅选择已获授权的只读状态接口。',
+  buildHelp: '接口需返回与编号一致的 id 和构建状态 status。支持已完成构建的 conclusion。',
+  targetNeeded: '请指定检查对象和有效地址。未授权的外部检查无法执行。',
+  taskHelp: '只核对这个项目中的任务 ID。不会启动或修改任务。',
+  followUp: '跟进一次任务',
+  followHelp: '先检查，尚未完成可在时限和次数内再次等待。关闭标签后继续；应用退出时，下次启动再检查。',
+  runFollow: '授权并开始检查',
+  saveReceipt: '成功后允许在会话文件中保存一份 JSON 回执',
+  checkMinutes: '最长跟进时间（分钟）',
+  checkCount: '最多检查次数（含首次）',
+  cost: '总费用上限（美元，可选）',
+  taskCount: (used: number, total: number) => '已检查 ' + used + ' / ' + total + ' 次',
+  proof: (o: CheckEvidence) =>
+    [
+      o.id,
+      { pending: '尚未完成', success: '检查通过', failure: '未通过', blocked: '无法核实' }[o.state],
+      o.http ? 'HTTP ' + o.http : o.taskStatus,
+      o.problem
+        ? {
+            target: '缺少检查目标',
+            offline: '离线模式',
+            redirect: '目标发生跳转',
+            unavailable: '目标不可用',
+            authorization: '需要身份验证',
+            mismatch: '编号或状态不匹配',
+            scope: '授权范围已变更',
+            limit: '已达到上限',
+            unconfirmed: '结果未确认',
+          }[o.problem]
+        : null,
+      formatDateTimeSeconds(o.checkedAt),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  draftFirst: '草稿首次执行',
+  following: '之后一次',
+  endConflict: '结束时间须晚于首次执行时间，两者不能相同。',
+  invalidEnd: '请输入当前时区内有效的日期和时间。',
+  zoneChanged: '系统时区已改变，请核对草稿时间后再保存。',
+  applyZone: '使用新时区',
+  loadingTime: '正在核对服务端时间…',
   unknownProject: '暂未确认项目归属。检查不会修改文件。',
   owner: '回到当前对话',
   withoutProject: '未关联项目',
@@ -136,6 +200,7 @@ export function describeRule(f: RuleFrequency) {
   return frequencyText(f);
 }
 export function ruleSummary(r: SessionRuleDTO) {
+  if (r.issue) return RULES_COPY.issue(r.issue);
   const problem = r.problem ? workReason(r.problem) : '';
   if (r.status === State.Deleted) return RULES_COPY.remove;
   if (r.status === State.Ended) return ['已结束', problem].filter(Boolean).join(' · ');
@@ -143,6 +208,6 @@ export function ruleSummary(r: SessionRuleDTO) {
   if (r.openRun?.status === RuleRunStatus.Pending) return RULES_COPY.pleaseWait;
   if (r.openRun?.status === RuleRunStatus.Running) return RULES_COPY.running;
   if (r.nextRunAt !== null) return RULES_COPY.plan + ' ' + formatDateTime(r.nextRunAt);
-  if (r.spec.endAt) return RULES_COPY.until + ' ' + formatDateTime(r.spec.endAt);
+  if (r.spec?.endAt) return RULES_COPY.until + ' ' + formatDateTime(r.spec.endAt);
   return RULES_COPY.pending;
 }

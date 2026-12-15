@@ -166,6 +166,7 @@ type RestrictedWork =
   | { batch: DispatchRecord[]; summary?: never }
   | { summary: { ids: string[]; text: string }; batch?: never };
 type Turn = {
+  followUp?: import('@aw/shared').FollowUp;
   restricted?: RestrictedWork | undefined;
   permitted?: string[];
   returned?: string;
@@ -474,7 +475,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const rendered = [
       base,
       'For communication between independent conversations use agent-workflow-app_list_session_targets and contact_session. Only choose authorized stable grantIds. If none match, propose by exact project and target title for user review. Request necessary facts only. For several answers, issue each request then call wait_for_sessions once with all received request IDs and end this turn immediately. For a temporary delay use mode time. Do not poll or hold a slot. A request receipt is not a result.',
-      'Use manage_session_schedule to propose an independent one-time or periodic check in this conversation, not a workflow schedule. It observes the current time, project Git status and recent task statuses. Changes require the user to approve the proposal. Use cancel_session_work only for the current conversation’s own requests and waits.',
+      'Use manage_session_schedule to propose an independent one-time or periodic check in this conversation, not a workflow schedule. It observes the current time, project Git status and recent task statuses. For a specific build, test service or task, use only a user-confirmed check target. Changes require the user to approve the proposal. Use cancel_session_work only for the current conversation’s own requests and waits.',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -1613,6 +1614,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       for (const c of repo.listConversations())
         if (c.projectId === projectId) automatic.unavailable(c.id, 'project_removed');
     },
+    isActiveInvocation(id: string, turnId: number) {
+      const state = live.get(id);
+      return (
+        !!state?.busy &&
+        state.turn?.id === turnId &&
+        !state.stopping &&
+        !state.deleting &&
+        !state.turn.delegation.signal.aborted
+      );
+    },
     invocation(id: string, sessionId: string): WorkInvocation | undefined {
       const turn = live.get(id)?.turn;
       if (
@@ -1622,7 +1633,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         (turn.restricted ? turn.physicalId !== sessionId : get(id).opencodeSessionId !== sessionId)
       )
         return;
-      return { turnId: turn.id, dispatch: turn.restricted?.batch?.[0] };
+      return {
+        turnId: turn.id,
+        dispatch: turn.restricted?.batch?.[0],
+        ...(turn.source === 'user' &&
+          !turn.restricted &&
+          turn.sourceSeq && { sourceSeq: turn.sourceSeq, ...(turn.followUp && { followUp: turn.followUp }) }),
+      };
     },
     withdrawAutomatic(id: string, subjectId: string) {
       const state = live.get(id);
@@ -1886,6 +1903,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       )
         return false;
       if (turn?.restricted) return !!turn.permitted?.includes(name) && turn.physicalId === c.opencodeSessionId;
+      if (name === AssistantToolName.CheckWork) return !!turn?.followUp;
       if (c.workspaceId === null) return name !== AssistantToolName.DelegateWork;
       const agent = live.get(c.id)?.turn?.agent;
       return (
@@ -2302,12 +2320,22 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       command,
       delegationId,
       delegationSummaryIds,
+      followUp,
       delivery,
     }: SendAssistantMessageRequest): Promise<AssistantConversationDTO> {
       const state = liveOf(id);
       if ((state.busy && !state.automaticQueue) || state.sending || state.deleting || state.stopping)
         throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is busy`, { id });
       if (!opencode.isConnected()) throw new AppError(ErrorCode.OpencodeNotReady, 'opencode is not ready');
+      if (
+        followUp &&
+        (followUp.expiresAt <= clock.now() ||
+          followUp.expiresAt > clock.now() + 366 * 86400000 ||
+          command ||
+          delivery ||
+          delegationId)
+      )
+        throw new AppError(ErrorCode.ValidationFailed, 'Check the follow-up scope and deadline');
       const reference = delegationId ? repo.delegationReference(id, delegationId) : undefined;
       const original = history.prepare(id);
       if (delegationSummaryIds) {
@@ -2356,6 +2384,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const systemText = [
         system(c, page, 'user'),
         ...(submittedState ? ['The user ended the prior wait, id ' + submittedState] : []),
+        ...(followUp
+          ? [
+              'Approved for this task only. Start with agent-workflow-app_check_session_task action check. Recheck only through a bounded time wait (wait_for_sessions). On success save only if permitted. ' +
+                JSON.stringify({
+                  kind: followUp.target.kind,
+                  id: followUp.target.id,
+                  expiresAt: followUp.expiresAt,
+                  maxChecks: followUp.maxChecks,
+                  saveReceipt: followUp.saveReceipt,
+                }),
+            ]
+          : []),
         ...(delivery ? ['User-selected delivery for this turn only: ' + deliveryInstruction(delivery)] : []),
       ].join('\n\n');
       yieldQueuedAutomation(id);
@@ -2412,6 +2452,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           turn.skills = createSkillRuntime(available, deps.skills);
           const { sent, seq } = show();
           turn.sourceSeq = seq;
+          if (followUp) turn.followUp = followUp;
           if (c.workspaceId) {
             await history.start(id, turn.id, sessionId);
             turn.delegation.signal.throwIfAborted();

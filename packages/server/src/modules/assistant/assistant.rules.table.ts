@@ -1,6 +1,13 @@
-import type { RuleReport, RuleRunStatus, RuleSpec, ScheduleRunTrigger, SessionRuleStatus } from '@aw/shared';
+import {
+  type RuleRunStatus,
+  ruleReportSchema,
+  ruleSpecSchema,
+  type ScheduleRunTrigger,
+  type SessionRuleStatus,
+} from '@aw/shared';
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { ruleJson } from './assistant.rule-json.ts';
 import { assistantConversationsTable as chats } from './assistant.table.ts';
 
 // 规则不借用固定工作流的任务或执行权。私有规则、执行快照和重放键随会话删除。
@@ -16,7 +23,7 @@ export const sessionRules = sqliteTable(
     scopeHash: text('scope_hash').notNull(),
     revision: integer('revision').notNull(),
     status: text('status').notNull().$type<SessionRuleStatus>(),
-    spec: text('spec', { mode: 'json' }).$type<RuleSpec>().notNull(),
+    spec: ruleJson('spec', ruleSpecSchema).notNull(),
     used: integer('used').notNull(),
     nextRunAt: integer('next_run_at'),
     wakeAt: integer('wake_at'),
@@ -37,7 +44,7 @@ export const sessionRuleRuns = sqliteTable(
       .notNull()
       .references(() => sessionRules.id, { onDelete: 'cascade' }),
     revision: integer('revision').notNull(),
-    spec: text('spec', { mode: 'json' }).$type<RuleSpec>().notNull(),
+    spec: ruleJson('spec', ruleSpecSchema).notNull(),
     status: text('status').notNull().$type<RuleRunStatus>(),
     retryOf: text('retry_of'),
     trigger: text('run_trigger').notNull().$type<ScheduleRunTrigger>(),
@@ -47,7 +54,7 @@ export const sessionRuleRuns = sqliteTable(
     finishedAt: integer('finished_at'),
     turnId: integer('turn_id'),
     problem: text('problem'),
-    report: text('report', { mode: 'json' }).$type<RuleReport>(),
+    report: ruleJson('report', ruleReportSchema),
     reportKey: text('report_key'),
   },
   (t) => [

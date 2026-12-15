@@ -72,7 +72,7 @@ function bodyOf(value: Json, results: Map<number, Result>): Json {
   return value;
 }
 
-async function readJson(response: Response): Promise<Json | undefined> {
+export async function readJson(response: Response): Promise<Json | undefined> {
   if (response.body === null) return undefined;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -97,7 +97,12 @@ async function readJson(response: Response): Promise<Json | undefined> {
 }
 
 type WriteScope = Parameters<typeof blockReason>[1]['automation'];
-export async function scopedRequest(url: URL, init: RequestInit & { method: string }, scope: NonNullable<WriteScope>) {
+export async function scopedRequest(
+  url: URL,
+  init: RequestInit & { method: string },
+  scope: NonNullable<WriteScope>,
+  exact = false,
+) {
   const signal =
     init.signal === undefined || init.signal === null
       ? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
@@ -115,6 +120,7 @@ export async function scopedRequest(url: URL, init: RequestInit & { method: stri
       throw new AppError(ErrorCode.BrowserSiteNotAllowed, 'The request is outside the authorized test scope');
     }
     const response = await fetch(url, { ...init, signal, redirect: 'manual' });
+    if (exact) return response;
     const to = response.headers.get('location');
     if (to === null || ![301, 302, 303, 307, 308].includes(response.status)) return response;
     await response.body?.cancel();

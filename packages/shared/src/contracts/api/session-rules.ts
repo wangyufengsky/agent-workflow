@@ -3,6 +3,7 @@ import { scheduleRunTriggerSchema } from '../../enums/schedule.ts';
 import { ReportDisposition, RuleAction, RuleRunStatus, SessionRuleStatus } from '../../enums/session-rules.ts';
 import { conversationRef } from './continuity.ts';
 import { scheduleFrequencySchema } from './schedules.ts';
+import { checkEvidenceSchema, checkTargetSchema } from './session-check.ts';
 
 const id = z.string().trim().min(1).max(160);
 const note = z.string().trim().min(1).max(2000);
@@ -28,11 +29,23 @@ export const ruleSpecSchema = z.object({
   instruction: note,
   frequency: ruleFrequencySchema,
   changesOnly: z.boolean(),
+  check: checkTargetSchema.optional(),
   endAt: z.int().positive().max(8640000000000000).optional(),
   maxRuns: z.int().positive().max(100000).optional(),
   stopWhen: note.optional(),
 });
 export type RuleSpec = z.infer<typeof ruleSpecSchema>;
+export function needsSpecificCheck(spec: Pick<RuleSpec, 'title' | 'instruction' | 'stopWhen' | 'check'>) {
+  // 兼容旧版文字计划。明确指向外部对象但没有绑定读入口时，只能报告缺少授权目标。
+  const text = [spec.title, spec.instruction, spec.stopWhen ?? ''].join(' ');
+  return (
+    !spec.check &&
+    /(?:\bCI(?:\/CD)?\b|https?:\/\/|流水线|(?:指定|测试)构建|(?:固定|指定)编号.{0,12}构建|构建\s*(?:#|编号|ID|[A-Z]+[-_0-9]|[0-9])|\bbuild[ #:_-]+\w|(?:指定|测试|健康检查)服务|服务(?:是否|状态|可用性|健康|端点)|health[ -]?check)/iu.test(
+      text,
+    )
+  );
+}
+
 export const ruleCommandSchema = conversationRef
   .extend({
     action: z.enum(RuleAction),
@@ -40,13 +53,14 @@ export const ruleCommandSchema = conversationRef
     ruleId: id.optional(),
     revision: z.int().positive().optional(),
     spec: ruleSpecSchema.optional(),
+    expectedZone: z.string().min(1).max(120).optional(),
     runId: id.optional(),
   })
   .refine(
     (v) =>
       (v.action === 'create' ? !v.ruleId && !v.revision : !!v.ruleId && !!v.revision) &&
       (v.action === 'create' || v.action === 'edit') === !!v.spec &&
-      (v.action === 'stop') === !!v.runId,
+      (v.action === 'run' || (v.action === 'stop') === !!v.runId),
     'Check action, rule ID, revision and run ID',
   );
 export type RuleCommand = z.infer<typeof ruleCommandSchema>;
@@ -58,14 +72,21 @@ export const ruleReportSchema = z.object({
   evidence: note,
 });
 export type RuleReport = z.infer<typeof ruleReportSchema>;
+export const ruleIssueSchema = z.object({
+  field: z.enum(['spec', 'report']),
+  reason: z.enum(['syntax', 'version', 'structure', 'enum', 'reference']),
+});
+export type RuleIssue = z.infer<typeof ruleIssueSchema>;
 export const sessionRuleRunSchema = z.object({
   ordinal: z.int(),
   id,
   ruleId: id,
   revision: z.int(),
-  spec: ruleSpecSchema,
+  spec: ruleSpecSchema.nullable(),
+  issue: ruleIssueSchema.optional(),
   status: z.enum(RuleRunStatus),
   trigger: scheduleRunTriggerSchema,
+  retryOf: id.nullable().optional(),
   dueAt: z.int(),
   missed: z.int(),
   startedAt: z.int().nullable(),
@@ -73,6 +94,7 @@ export const sessionRuleRunSchema = z.object({
   turnId: z.int().nullable(),
   problem: z.string().nullable(),
   report: ruleReportSchema.nullable(),
+  observation: checkEvidenceSchema.optional(),
   tokens: z.int().nullable(),
   reportedCostUsd: z.number().nonnegative().nullable(),
   model: z.string().nullable(),
@@ -86,7 +108,8 @@ export const sessionRuleSchema = z.object({
   title: z.string(),
   revision: z.int(),
   status: z.enum(SessionRuleStatus),
-  spec: ruleSpecSchema,
+  spec: ruleSpecSchema.nullable(),
+  issue: ruleIssueSchema.optional(),
   used: z.int(),
   nextRunAt: z.int().nullable(),
   problem: z.string().nullable(),
@@ -97,7 +120,12 @@ export const sessionRuleSchema = z.object({
 });
 export type SessionRuleDTO = z.infer<typeof sessionRuleSchema>;
 const before = z.coerce.number().int().positive().optional();
-export const sessionRulesInput = z.object({ id: id.optional(), before });
+export const sessionRulesInput = z.object({ id: id.optional(), before, view: z.literal('clock').optional() });
 export const sessionRuleRunsInput = conversationRef.extend({ ruleId: id, before, runId: id.optional() });
-export const sessionRulesResult = z.object({ items: z.array(sessionRuleSchema), next: z.int().nullable() });
+export const sessionRulesResult = z.object({
+  now: z.int(),
+  zone: z.string(),
+  items: z.array(sessionRuleSchema),
+  next: z.int().nullable(),
+});
 export const sessionRuleRunsResult = z.object({ items: z.array(sessionRuleRunSchema), next: z.int().nullable() });

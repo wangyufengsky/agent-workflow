@@ -1,24 +1,16 @@
-import { AppError, ErrorCode, type RuleFrequency, type RuleSpec } from '@aw/shared';
-import { foldDueTimes, nextRunAfter } from '../schedules/index.ts';
+import { AppError, ErrorCode, previewCheck, type RuleFrequency, type RuleSpec } from '@aw/shared';
 
-export function nextCheck(frequency: RuleFrequency, after: number, zone: string) {
-  switch (frequency.kind) {
-    case 'interval':
-      return after + frequency.minutes * 60_000;
-    case 'once':
-      return frequency.at ? Date.parse(frequency.at) : after + (frequency.delaySeconds ?? 0) * 1000;
-    default:
-      return nextRunAfter(frequency, after, zone);
-  }
-}
+export { nextCheck } from '@aw/shared';
+
+import { foldDueTimes, nextRunAfter } from '../schedules/index.ts';
 
 // 一次性延迟只在服务端接收时解释一次。日历按系统时区，间隔按 UTC 锚点。
 export function planCheck(spec: RuleSpec, now: number, zone: string, used = 0) {
-  const nextRunAt = nextCheck(spec.frequency, now, zone);
+  const { first: nextRunAt, conflict } = previewCheck(spec.frequency, now, zone, spec.endAt);
   if (
     !Number.isSafeInteger(nextRunAt) ||
     nextRunAt <= now ||
-    (spec.endAt !== undefined && spec.endAt <= nextRunAt) ||
+    conflict ||
     (spec.maxRuns !== undefined && spec.maxRuns <= used)
   )
     throw new AppError(ErrorCode.AssistantRuleConflict, 'Rule time or limit has passed');

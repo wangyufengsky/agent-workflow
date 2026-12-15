@@ -1,5 +1,7 @@
+import { needsSpecificCheck } from '@aw/shared';
 import { WEEKDAYS_SHOWN, weekdayLabel } from '../../copy/schedules.ts';
 import { RULES_COPY as C } from '../../copy/session-rules.ts';
+import { CheckFields } from './check-fields.tsx';
 import s from './continuity.module.css';
 import type { RuleDraft } from './rule-draft.ts';
 
@@ -7,10 +9,16 @@ export function RuleFields({
   draft: d,
   update,
   zone,
+  first,
+  next,
+  endError,
 }: {
   draft: RuleDraft;
   update: (next: RuleDraft) => void;
   zone: string;
+  first?: string | undefined;
+  next?: string | undefined;
+  endError?: string | undefined;
 }) {
   const set = (changes: Partial<RuleDraft>) => update({ ...d, ...changes });
   const calendar = d.kind === 'daily' || d.kind === 'weekly';
@@ -32,6 +40,7 @@ export function RuleFields({
           onChange={(e) => set({ instruction: e.target.value })}
         />
       </label>
+      <CheckFields draft={d} update={set} unbound={d.targetKind === 'none' && needsSpecificCheck(d)} />
       <div className={s.pair}>
         <label className={s.field}>
           {C.repeat}
@@ -107,23 +116,43 @@ export function RuleFields({
           ))}
         </div>
       )}
-      <p className={s.quiet}>
-        {C.zone(zone)} · {C.offline}
-      </p>
+      <div className={s.note}>
+        {first && (
+          <p>
+            <strong>{C.draftFirst}</strong> · {first}
+          </p>
+        )}
+        {next && (
+          <p>
+            {C.following} · {next}
+          </p>
+        )}
+        <p className={s.quiet}>
+          {C.zone(zone)} · {C.offline}
+        </p>
+      </div>
       <details className={s.fold} open={!!(d.stopWhen || d.end || d.max) || undefined}>
         <summary>{C.advanced}</summary>
         <div className={s.stack}>
           <div className={s.pair}>
-            <label className={s.field}>
-              {C.until}
+            <div className={s.field}>
+              <label htmlFor="draft-end">{C.until}</label>
               <input
                 className="input"
                 type="datetime-local"
                 step={1}
+                id="draft-end"
+                aria-invalid={!!endError}
+                aria-describedby={endError ? 'draft-end-error' : undefined}
                 value={d.end}
                 onChange={(e) => set({ end: e.target.value })}
               />
-            </label>
+              {endError && (
+                <span role="alert" id="draft-end-error" className={s.warn}>
+                  {endError}
+                </span>
+              )}
+            </div>
             {!once && (
               <label className={s.field}>
                 {C.limit}

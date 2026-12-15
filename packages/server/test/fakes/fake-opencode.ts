@@ -279,6 +279,7 @@ export function createFakeOpencode() {
               AssistantToolName.DelegateWork,
               AssistantToolName.ContactSession,
               AssistantToolName.ReplySession,
+              AssistantToolName.CheckWork,
               AssistantToolName.InspectSession,
               AssistantToolName.SessionWait,
               AssistantToolName.ManageSchedule,

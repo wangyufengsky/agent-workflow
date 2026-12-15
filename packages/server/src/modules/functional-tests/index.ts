@@ -2,6 +2,7 @@ import { functionalTestApproveRevisionOp, functionalTestReadOp, functionalTestRe
 import { implement } from '../../core/operations/operations.ts';
 import { createFunctionalTests } from './functional-tests.service.ts';
 
+export { readJson as readProbeJson, scopedRequest } from './functional-tests.http.ts';
 export { ideaConfigurationReader, readIdeaConfigurations } from './functional-tests.idea.ts';
 export { parseIdeaConfigurations, projectPath, visitIdeaXml } from './functional-tests.idea-xml.ts';
 

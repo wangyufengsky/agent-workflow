@@ -5,6 +5,7 @@ import {
   SessionRuleEvent as E,
   RuleRunEvent as F,
   DispatchKind as K,
+  needsSpecificCheck,
   SessionRuleStatus as R,
   ReportDisposition as Result,
   type RuleReport,
@@ -22,10 +23,12 @@ import type { TasksService } from '../tasks/index.ts';
 import type { AutomaticWork, WorkInvocation } from './assistant.automatic.ts';
 import { type DispatchRecord, intentConflict } from './assistant.dispatch.ts';
 import { createRulePlanner, exhausted, expired } from './assistant.rule-planner.ts';
+import { validRule, validRun } from './assistant.rule-state.ts';
 import type { Run } from './assistant.rule-views.ts';
 import { sessionRuleRuns as runs } from './assistant.rules.table.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { digest, sessionDenied } from './assistant.session-access.ts';
+import { ruleForModel } from './assistant.session-checks.ts';
 import type { SessionExchange } from './assistant.sessions.ts';
 
 const instructions =
@@ -48,6 +51,7 @@ export function createSessionRules(
     const rule = view.own(row.conversationId, run.ruleId);
     if (
       rule.revision !== run.revision ||
+      digest(rule.spec) !== digest(run.spec) ||
       expired(rule, clock.now()) ||
       rule.status === R.Deleted ||
       rule.status === R.Ended ||
@@ -75,10 +79,21 @@ export function createSessionRules(
       system: instructions,
       tools,
       atSend: async () => {
-        const evidence = await facts(row.conversationId);
+        const { run: initial } = current(row);
+        const turnId = assistant.automation.find(row.id)?.turnId;
+        if (!turnId) throw sessionDenied();
+        const evidence = initial.spec.check
+          ? {
+              observation: await exchange.checks.scheduled(row.conversationId, turnId, initial.spec.check, () => {
+                current(row);
+              }),
+            }
+          : needsSpecificCheck(initial.spec)
+            ? { observation: exchange.checks.missing(row.conversationId, turnId, initial.ruleId) }
+            : await facts(row.conversationId);
         const { run, rule } = current(row);
         const previous = db
-          .select({ report: runs.report, at: runs.finishedAt })
+          .select()
           .from(runs)
           .where(
             and(
@@ -97,8 +112,9 @@ export function createSessionRules(
           dueAt: run.dueAt,
           missed: run.missed,
           trigger: run.trigger,
-          spec: run.spec,
-          previous: previous ?? null,
+          retryOf: run.retryOf,
+          spec: ruleForModel(run.spec),
+          previous: previous && validRun(previous) ? { report: previous.report, at: previous.finishedAt } : null,
           evidence,
           tools,
         };
@@ -126,6 +142,17 @@ export function createSessionRules(
       const rule = view.own(id, run.ruleId);
       planner.authorize(rule);
       if (input.disposition === Result.Satisfied && !run.spec.stopWhen) throw sessionDenied();
+      if (needsSpecificCheck(run.spec) && input.disposition !== Result.Blocked) throw sessionDenied();
+      if (run.spec.check) {
+        const observation = exchange.checks.evidence(invocation.turnId);
+        if (
+          !observation ||
+          observation.id !== run.spec.check.id ||
+          (observation.state === 'blocked' && input.disposition !== Result.Blocked) ||
+          (input.disposition === Result.Satisfied && observation.state !== 'success')
+        )
+          throw sessionDenied();
+      }
       if (run.report && (run.reportKey !== clientKey || digest(run.report) !== digest(input))) throw intentConflict();
       db.update(runs).set({ report: input, reportKey: clientKey }).where(eq(runs.id, run.id)).run();
       return {
@@ -153,27 +180,56 @@ export function createSessionRules(
   }
   function finish(row: DispatchRecord) {
     if (row.status === D.Uncertain) return;
-    const run = view.run(row.subjectId);
+    const run = view.rawRun(row.subjectId);
     if (!run || run.finishedAt !== null) return;
-    const rule = view.own(row.conversationId, run.ruleId);
-    const report = row.status === D.Completed ? run.report : null;
+    const rule = view.raw(run.ruleId);
+    if (!rule || rule.ownerId !== row.conversationId) throw sessionDenied();
+    if (!validRun(run) || !validRule(rule)) {
+      planner.isolate(rule, run);
+      return;
+    }
+    const observation = run.turnId ? exchange.checks.evidence(run.turnId) : undefined;
+    // 服务不能证明结果时，即使模型没有提交或误报成功也明确阻塞，不能落成无变化。
+    const blocked: RuleReport | undefined =
+      observation?.state === 'blocked'
+        ? {
+            runId: run.id,
+            revision: run.revision,
+            disposition: Result.Blocked,
+            summary: observation.problem === 'target' ? '请在任务设置中绑定指定的检查对象' : '无法核实指定检查对象',
+            evidence: [observation.id, observation.http, observation.problem].filter(Boolean).join(' · '),
+          }
+        : undefined;
+    const report = row.status === D.Completed ? (blocked ?? run.report) : null;
     const interrupted = row.status === D.Cancelled || row.status === D.Interrupted;
     const problem = report ? null : (row.problem ?? (row.status === D.Completed ? 'missing_report' : 'interrupted'));
     const next = report
-      ? planner.move(run, F.Complete, { status: report.disposition })
+      ? planner.move(run, F.Complete, { status: report.disposition, report })
       : planner.move(run, interrupted ? (run.status === S.Pending ? F.Cancel : F.Interrupt) : F.Fail, {
           problem,
           report: null,
         });
     planner.changed(rule.ownerId);
-    if (run.revision !== rule.revision || rule.status === R.Deleted || rule.status === R.Ended) return;
+    if (run.revision !== rule.revision) {
+      planner.release(rule.id);
+      return;
+    }
+    if (rule.status === R.Deleted || rule.status === R.Ended) return;
     if (report) visible(row, run, report);
     if (next.status === S.Satisfied) planner.halt(rule, E.Finish, 'satisfied');
-    else if (expired(rule, clock.now()) || exhausted(rule))
-      planner.halt(rule, E.Finish, expired(rule, clock.now()) ? 'expired' : 'limit');
-    else if (!report || next.status === S.Failed || next.status === S.Blocked) {
+    else if (expired(rule, clock.now())) planner.halt(rule, E.Finish, 'expired');
+    else if (
+      run.trigger === T.Manual &&
+      rule.status === R.Active &&
+      rule.spec.frequency.kind === 'once' &&
+      rule.nextRunAt !== null
+    ) {
+      planner.release(rule.id);
+    } else if (!report || next.status === S.Failed || next.status === S.Blocked) {
       if (rule.status === R.Active) planner.halt(rule, E.Pause, problem ?? next.status);
-    } else if (rule.spec.frequency.kind === 'once') planner.halt(rule, E.Finish, 'completed');
+    } else if (exhausted(rule)) planner.halt(rule, E.Finish, 'limit');
+    else if (rule.spec.frequency.kind === 'once' && (run.trigger !== T.Manual || run.retryOf))
+      planner.halt(rule, E.Finish, 'completed');
   }
   const base = exchange.work;
   const work: AutomaticWork = {
@@ -183,7 +239,7 @@ export function createSessionRules(
       const input = base.prepare(row);
       if (row.kind === K.Resume) {
         const wait = exchange.waits.byId(row.subjectId);
-        if (wait?.mode === SessionWaitMode.Time && !wait.originId) {
+        if (wait?.mode === SessionWaitMode.Time && !wait.originId && !wait.workId) {
           return {
             ...input,
             atSend: async () => {
@@ -215,7 +271,10 @@ export function createSessionRules(
       unit.transact(planner.recover);
     },
   };
-  const change = implement(changeSessionRuleOp, planner.execute);
+  const change = implement(changeSessionRuleOp, (input) => {
+    planner.refreshZone(deps.currentZone());
+    return planner.execute(input);
+  });
   return {
     work,
     view,
@@ -223,7 +282,11 @@ export function createSessionRules(
     report,
     operations: [
       change,
-      implement(sessionRulesOp, ({ id, before }) => view.forPage(id, before)),
+      implement(sessionRulesOp, ({ id, before, view: mode }) => ({
+        now: clock.now(),
+        zone: deps.currentZone(),
+        ...(mode === 'clock' ? { items: [], next: null } : view.forPage(id, before)),
+      })),
       implement(sessionRuleRunsOp, ({ id, ruleId, before, runId }) => view.history(id, ruleId, before, runId)),
     ],
     onDeadlineChange(listener: () => void) {

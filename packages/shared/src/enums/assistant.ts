@@ -52,6 +52,7 @@ export const AssistantToolName = {
   ContactSession: 'contact_session',
   ReplySession: 'reply_session',
   InspectSession: 'inspect_session_request',
+  CheckWork: 'check_session_task',
   SessionWait: 'wait_for_sessions',
   ManageSchedule: 'manage_session_schedule',
   ReportSchedule: 'report_schedule_result',

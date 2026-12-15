@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   AppError,
   AssistantTurnEvent,
+  DispatchStatus as D,
   SessionWaitEvent as E,
   ErrorCode,
   DispatchKind as K,
@@ -16,9 +17,11 @@ import {
 } from '@aw/shared';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { WorkInvocation } from './assistant.automatic.ts';
+import { assistantDispatches as dispatches } from './assistant.dispatch.table.ts';
 import { intentConflict } from './assistant.dispatch.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { digest, sessionDenied } from './assistant.session-access.ts';
+import type { createSessionChecks } from './assistant.session-checks.ts';
 import {
   sessionMembers as members,
   sessionRequests as requests,
@@ -34,6 +37,7 @@ const invalid = () => new AppError(ErrorCode.ValidationFailed, 'Invalid wait mem
 export function createSessionWaits(
   deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'projects' | 'clock'>,
   assistant: AssistantService,
+  checks: ReturnType<typeof createSessionChecks>,
   callbacks: {
     changed(id: string): void;
     refresh(): void;
@@ -82,7 +86,9 @@ export function createSessionWaits(
       row.finishedAt <= (wait.deadlineAt ?? Infinity));
   function info(wait: Wait): SessionWaitDTO {
     const rows = items(wait.id);
+    const task = checks.view(wait);
     return {
+      ...(task && { task }),
       id: wait.id,
       ownerId: wait.ownerId,
       mode: wait.mode,
@@ -100,6 +106,9 @@ export function createSessionWaits(
   function assemble(wait: Wait) {
     return {
       wait: info(wait),
+      ...(wait.mode === Mode.Time &&
+        !wait.originId &&
+        wait.sourceSeq && { userTask: checks.source(wait.ownerId, wait.sourceSeq), sourceSeq: wait.sourceSeq }),
       results: items(wait.id).map((row) =>
         relevant(wait, row)
           ? callbacks.summary(row)
@@ -151,6 +160,13 @@ export function createSessionWaits(
       if (arrived.length === rows.length) return end(wait, E.Exhaust, true, received ? 'partial_answers' : 'no_answer');
     }
     if (wait.deadlineAt !== null && wait.deadlineAt <= clock.now()) {
+      if (wait.workId) {
+        try {
+          checks.resume({ ...wait, status: W.Satisfied });
+        } catch {
+          return end(wait, E.Exhaust, false, 'check_unavailable');
+        }
+      }
       return end(wait, wait.mode === Mode.Time ? E.Satisfy : E.Expire, true);
     }
     return wait;
@@ -217,7 +233,11 @@ export function createSessionWaits(
         : [];
       if (rows.length !== ids.length || rows.some((row) => row.status === R.Notified)) throw sessionDenied();
       const parentId = origin(invocation);
-      if (invocation?.dispatch) {
+      const task =
+        mode === Mode.Time && deadlineAt && invocation && !parentId
+          ? checks.registration(ownerId, invocation, deadlineAt)
+          : undefined;
+      if (invocation?.dispatch && !task) {
         if (!parentId || rows.some((row) => row.parentId !== parentId)) throw sessionDenied();
         const parent = db.select().from(requests).where(eq(requests.id, parentId)).get();
         if (
@@ -250,6 +270,8 @@ export function createSessionWaits(
           rootId: invocation?.dispatch?.rootId ?? rows[0]?.rootId ?? id,
           originId: parentId,
           turnId: invocation?.turnId,
+          sourceSeq: task?.sourceSeq ?? invocation?.sourceSeq,
+          workId: task?.workId,
           generation,
           createdAt: now,
           status: W.Proposed,
@@ -294,8 +316,29 @@ export function createSessionWaits(
       return all.length > 0;
     },
     interrupt(id: string) {
+      // 到点与实际发送之间可能因暂停或占槽而排队。用户已接手时，原定复查也一并撤下。
+      const queued = db
+        .select({ id: waits.id })
+        .from(waits)
+        .innerJoin(dispatches, eq(dispatches.subjectId, waits.id))
+        .where(
+          and(
+            owner(id),
+            eq(waits.mode, Mode.Time),
+            isNull(waits.originId),
+            eq(dispatches.kind, K.Resume),
+            eq(dispatches.conversationId, id),
+            inArray(dispatches.status, [D.Pending, D.Claimed]),
+          ),
+        )
+        .all();
+      for (const pending of queued) {
+        queue.cancel(id, K.Resume, pending.id);
+        db.update(waits).set({ problem: 'user_message' }).where(eq(waits.id, pending.id)).run();
+        unit.afterCommit(() => assistant.withdrawAutomatic(id, pending.id));
+      }
       const wait = current(id);
-      if (!wait || wait.status !== W.Waiting) return;
+      if (!wait || wait.status !== W.Waiting) return queued.at(-1)?.id;
       const saved = end(wait, E.Continue, false, 'user_message');
       return saved.id;
     },

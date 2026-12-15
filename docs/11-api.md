@@ -937,7 +937,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 | 路径 | 契约 |
 | --- | --- |
-| GET /assistant/session-rules | 可选 id 限定会话。每页最多 40，before 接上一页 next，包含 latest 及 openRun |
+| GET /assistant/session-rules | 可选 id 限定会话。每页最多 40，before 接上一页 next，包含 latest 及 openRun。view=clock 提供服务端时间和时区供编辑器预览。 |
 | GET /assistant/conversations/:id/rules/:ruleId/runs | 可选 runId 定位单次检查，限定所属会话和规则。否则同一游标规则。每次显示修订、快照、证据、实际模型和已知用量 |
 | POST /assistant/conversations/:id/rules/change | Critical。每次带 clientKey。创建给 spec，其余携带 ruleId 和 revision。edit 传完整 spec，stop 指定 runId；run 代表手动试跑 |
 
@@ -956,3 +956,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 ### 离线显示（D181）
 
 打开 `network.offline` 后，会话请求详情的 `reportedCostUsd` 和 `costLimitUsd`、规则的最近执行及运行历史中的 `reportedCostUsd`、上下文管理记录中的 `cost` 均返回 null，授权列表省略 `costLimitUsd`。已记录的用量、是否暂停和实际限制仍然有效。设置切换会通知已打开的页面重新读取。
+
+### 检查目标和损坏记录
+
+- 用户发送操作可带 followUp。target 指定 service、build 或 task 与固定 id。前两种使用精确的无凭据 HTTP(S) 地址，后一种查同项目任务。expiresAt 为 UTC 毫秒，maxChecks 为 1–12，costLimitUsd 可选，saveReceipt 指定是否允许保存结果。独立规则可用 spec.check 绑定同类检查目标。自动模型不得自行追加地址。
+- 规则与运行分别返回可选 issue。损坏定义以 spec=null 表示，详情和编辑器显示问题，运行仍可独立查询。retryOf 对应原失败运行。编辑、恢复、停止和重试均须复核所属会话、修订和当前状态。
+- 插件私有服务位于 `/internal/context`。policy、ready 核对初始化，window 获取当前所有者和权限，staged、stage 续传坐标，reserve 校验并提交，received 登记实际 HTTP 结果，authorize 在工具调用前复核。仅接受进程桥接令牌，不能从助手操作或网页直接调用。

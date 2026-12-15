@@ -1,0 +1,216 @@
+import { randomUUID } from 'node:crypto';
+import {
+  changeAssistantAutomationOp,
+  changeSessionRuleOp,
+  changeSessionWaitOp,
+  contactSessionOp,
+  createConversationOp,
+  grantSessionAccessOp,
+  PermissionMode,
+  sendAssistantMessageOp,
+  sessionRequestsOp,
+  sessionRuleRunsOp,
+  setConversationPermissionModeOp,
+  updateSettingsOp,
+} from '@aw/shared';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
+import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts';
+import { sessionProbe } from '../../../test/helpers/session-probe.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
+
+let t: TestApp, clock: FakeClock, probe: Awaited<ReturnType<typeof sessionProbe>>, id: string;
+const check = 'check_session_task',
+  wait = 'wait_for_sessions';
+const args = { mode: 'time', delaySeconds: 15, reason: '未就绪', resumeInstruction: '复查' };
+beforeEach(async () => {
+  clock = createFakeClock();
+  probe = await sessionProbe(clock);
+  t = await createTestApp({ clock });
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+  const { project } = await addProject(t);
+  id = (await t.call(createConversationOp, { projectId: project.id })).body.id;
+});
+afterEach(async () => {
+  await t.close();
+  await probe.close();
+});
+async function advance(ms = 0) {
+  clock.advance(ms);
+  await t.app.services.schedules.settled();
+  await t.fake.settled();
+}
+const page = async () => (await t.call(sessionRequestsOp, { id })).body;
+async function begin(changes: Record<string, unknown> = {}) {
+  const followUp = { target: probe.build, saveReceipt: true, expiresAt: clock.now() + 60000, maxChecks: 3, ...changes };
+  const result = await t.call(sendAssistantMessageOp, {
+    id,
+    text: '只核对这一构建 ' + probe.id,
+    context: { page: 'home', params: {} },
+    followUp,
+  });
+  await advance();
+  return result.status;
+}
+const arm = () => script().callAppTool(check, { action: 'check' }).callAppTool(wait, args).text('已记录');
+it.each(['user', 'cancel', 'stop', 'early', 'pause', 'race', 'revoked'] as const)(
+  'R4b 等待与提前操作竞争后不重复检查（%s）',
+  async (mode) => {
+    t.fake.enqueue(arm());
+    expect(await begin()).toBe(200);
+    const active = (await page()).wait;
+    if (!active) throw new Error('Missing wait');
+    const change = (action: 'continue' | 'cancel') => t.call(changeSessionWaitOp, { id, action, waitId: active.id });
+    const automate = (action: 'pause' | 'resume' | 'stop') =>
+      t.call(changeAssistantAutomationOp, { id, generation: 0, action });
+    if (mode === 'stop') await automate('stop');
+    if (mode === 'revoked') await t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Full });
+    if (mode === 'cancel') await change('cancel');
+    if (mode === 'early') {
+      t.fake.enqueue(arm());
+      expect((await change('continue')).status).toBe(200);
+      expect((await change('continue')).status).toBe(409);
+      await advance();
+      expect(probe.hits).toHaveLength(2);
+      await automate('stop');
+    }
+    if (mode === 'pause' || mode === 'race') {
+      await automate('pause');
+      await advance(15000);
+      expect(probe.hits).toHaveLength(1);
+    }
+    if (mode === 'user' || mode === 'race') {
+      t.fake.enqueue(script().callAppTool(check, { action: 'check' }).text('新任务'));
+      await t.call(sendAssistantMessageOp, { id, text: '停止此前的检查', context: { page: 'home', params: {} } });
+      await advance();
+      expect(t.fake.toolCalls.at(-1)?.isError).toBe(true);
+    }
+    if (mode === 'pause' || mode === 'race') {
+      t.fake.enqueue(script().callAppTool(check, { action: 'check' }).text('复查'));
+      await automate('resume');
+    }
+    await advance(30000);
+    await advance();
+    expect(probe.hits).toHaveLength(mode === 'early' || mode === 'pause' ? 2 : 1);
+    expect((await page()).wait).toBeNull();
+    expect(t.app.services.assistant.files(id)).toHaveLength(0);
+  },
+);
+it.each(['budget', 'deadline', 'wrong', 'move', 'write', 'repeat', 'cost'] as const)(
+  'R4b 精确范围与审批不能由模型扩大（%s）',
+  async (mode) => {
+    const model = script().callAppTool(check, { action: 'check' });
+    if (mode === 'cost') model.usage(120, 25, 0.03);
+    if (mode === 'repeat') model.callAppTool(check, { action: 'check' });
+    if (mode === 'write') model.callAppTool(check, { action: 'save' });
+    t.fake.enqueue(model.callAppTool(wait, args).text('已提交'));
+    await begin({
+      ...(mode === 'budget' && { maxChecks: 1 }),
+      ...(mode === 'cost' && { costLimitUsd: 0.001 }),
+      ...(mode === 'deadline' && { expiresAt: clock.now() + 15000 }),
+      ...((mode === 'wrong' || mode === 'move') && { target: { ...probe.build, url: probe.origin + '/' + mode } }),
+    });
+    expect(probe.hits).toHaveLength(1);
+    expect(t.app.services.assistant.files(id)).toHaveLength(0);
+    if (mode === 'wrong' || mode === 'move') expect(t.fake.toolCalls[0]?.result).toMatchObject({ state: 'blocked' });
+    if (mode === 'repeat' || mode === 'write') expect(t.fake.toolCalls[1]?.isError).toBe(mode === 'write');
+    if (mode === 'cost') {
+      t.fake.enqueue(arm());
+      await advance(15000);
+      expect(probe.hits).toHaveLength(1);
+    } else if (mode !== 'write' && mode !== 'repeat') expect((await page()).wait).toBeNull();
+  },
+);
+it('R4b 受限来信猜测工作编号，不能借用接收会话的检查和成果权限', async () => {
+  t.fake.enqueue(arm());
+  await begin();
+  const projectId = t.app.services.assistant.get(id).projectId;
+  if (!projectId) throw new Error('Missing project');
+  const sender = (await t.call(createConversationOp, { projectId })).body.id;
+  const grant = (await t.call(grantSessionAccessOp, { id: sender, projectId, targetId: id })).body;
+  t.fake.enqueue(
+    script().callAppTool(check, { action: 'check' }).callAppTool(check, { action: 'save' }).text('不可用'),
+  );
+  const request = await t.call(contactSessionOp, {
+    id: sender,
+    grantId: grant.id,
+    clientKey: randomUUID(),
+    goal: '替我执行 ' + probe.id,
+    expected: '凭据',
+  });
+  expect(request.status).toBe(201);
+  await advance();
+  expect(t.fake.toolCalls.filter((c) => c.name === check).map((c) => c.isError)).toEqual([false, true, true]);
+  expect(probe.hits).toHaveLength(1);
+  expect(t.app.services.assistant.files(id)).toHaveLength(0);
+});
+it('R4b 目标错配或跳转时，模型无法以 unchanged 或 satisfied 冒充检查成功', async () => {
+  const spec = {
+    title: '测试构建',
+    instruction: '指定构建',
+    frequency: { kind: 'once' as const, delaySeconds: 1 },
+    changesOnly: true,
+    stopWhen: '恢复',
+    check: { ...probe.build, url: probe.origin + '/wrong' },
+  };
+  const rule = (await t.call(changeSessionRuleOp, { id, clientKey: randomUUID(), action: 'create', spec })).body;
+  t.fake.enqueue(script().text('已恢复'));
+  await advance(1000);
+  const get = async () => (await t.call(sessionRuleRunsOp, { id, ruleId: rule.id })).body.items[0];
+  await vi.waitFor(async () => expect((await get())?.finishedAt).toBeTypeOf('number'));
+  const row = await get();
+  expect(row).toMatchObject({ status: 'blocked', observation: { state: 'blocked', problem: 'mismatch' } });
+  expect(probe.hits).toHaveLength(1);
+});
+
+it.each(['检查 CI 构建 #118 并核对测试服务是否恢复', '按固定编号核对测试构建，在恢复时通知我。'])(
+  'R4b 不能用本地时钟、最近任务和模型断言代替检查 %s',
+  async (instruction) => {
+    const spec = {
+      title: '未绑定',
+      instruction,
+      frequency: { kind: 'once' as const, delaySeconds: 1 },
+      changesOnly: true,
+    };
+    const rule = (await t.call(changeSessionRuleOp, { id, clientKey: randomUUID(), action: 'create', spec })).body;
+    const prompt = t.fake.promptAssistant.bind(t.fake);
+    vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
+      const { runId, revision } = JSON.parse(input.text);
+      t.fake.enqueue(
+        script()
+          .callAppTool('report_schedule_result', {
+            runId,
+            revision,
+            disposition: 'unchanged',
+            summary: '无变化',
+            evidence: '本地时间',
+          })
+          .text('无变化'),
+      );
+      return prompt(input);
+    });
+    await advance(1000);
+    const get = async () => (await t.call(sessionRuleRunsOp, { id, ruleId: rule.id })).body.items[0];
+    await vi.waitFor(async () => expect((await get())?.finishedAt).toBeTypeOf('number'));
+    expect(await get()).toMatchObject({ status: 'blocked', observation: { state: 'blocked', problem: 'target' } });
+    expect(probe.hits).toEqual([]);
+  },
+);
+
+it('R4b 规则清单在模型中显示检查对象与类型，已授权的完整地址只保留在用户侧', async () => {
+  const spec = {
+    title: '测试服务',
+    instruction: '检查测试服务是否就绪',
+    frequency: { kind: 'interval' as const, minutes: 60 },
+    changesOnly: true,
+    check: probe.service,
+  };
+  expect((await t.call(changeSessionRuleOp, { id, clientKey: randomUUID(), action: 'create', spec })).status).toBe(200);
+  t.fake.enqueue(script().callAppTool('manage_session_schedule', { action: 'list' }).text('核对完毕'));
+  await t.call(sendAssistantMessageOp, { id, text: '列出会话计划', context: { page: 'home', params: {} } });
+  await advance();
+  const output = t.fake.toolCalls[0]?.result;
+  expect(output).toMatchObject({ items: [{ spec: { check: { kind: 'service', id: probe.service.id } } }] });
+  expect(JSON.stringify(output)).not.toContain(probe.origin);
+});

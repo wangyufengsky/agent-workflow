@@ -252,6 +252,7 @@ export const DELIVERY_STATUS = {
   uncertain: '待核实',
 } satisfies Record<DispatchStatus, string>;
 const reasons: Record<string, string> = {
+  check_unavailable: '复查已停止，请核对检查次数、费用上限、截止时间与授权。',
   no_answer: '未收到有效答复',
   partial_answers: '只收到部分有效答复',
   missing_reply: '对方没有给出有效答复',

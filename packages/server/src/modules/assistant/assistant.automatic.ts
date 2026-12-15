@@ -3,7 +3,12 @@ import type { DispatchRecord } from './assistant.dispatch.ts';
 
 // 所有自动工作共用发送入口。事件归属模块负责业务校验，不能自行请求模型。
 export type AutomaticInput = { system: string; tools: string[]; atSend: () => Promise<Record<string, unknown>> };
-export type WorkInvocation = { turnId: number; dispatch?: DispatchRecord | undefined };
+export type WorkInvocation = {
+  turnId: number;
+  sourceSeq?: number;
+  followUp?: import('@aw/shared').FollowUp;
+  dispatch?: DispatchRecord | undefined;
+};
 export type AutomaticWork = {
   enabled(row: DispatchRecord): boolean;
   claim(row: DispatchRecord, turnId: number): void;

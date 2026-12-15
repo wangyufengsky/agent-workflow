@@ -15,6 +15,7 @@ import s from './continuity.module.css';
 import { rulesQuery } from './continuity.queries.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { ExchangeWait } from './exchange-wait.tsx';
+import { FollowTask } from './follow-task.tsx';
 import { originalSession } from './reading-position.ts';
 import { RuleEditor } from './rule-editor.tsx';
 import { openPanel } from './workspace-state.ts';
@@ -41,17 +42,23 @@ export function RulePanel({ conversation: c }: { conversation?: AssistantConvers
           <IconButton icon="plus" label={C.create} onClick={() => edit('new')} />
         )}
       </div>
-      {c && <ExchangeWait id={c.id} />}
+      {c && !c.archived && !c.delegationParentId && <FollowTask owner={c} />}
+      {c && <ExchangeWait id={c.id} showLast />}
       {query.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
       {query.isError && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
       {!rows.length && query.isSuccess && <p className={s.quiet}>{c ? C.empty : C.emptyAll}</p>}
       <div className={s.lines}>
         {rows.map((row) => (
           <div key={row.id} className={s.pick}>
-            <button type="button" className={s.line} onClick={() => edit(row.id)} title={row.title}>
+            <button
+              type="button"
+              className={s.line}
+              onClick={() => edit(row.id)}
+              title={row.title || C.unavailable(row.id)}
+            >
               <Icon name="clock" />
               <span className={s.copy}>
-                <strong>{row.title}</strong>
+                <strong>{row.title || C.unavailable(row.id)}</strong>
                 <span>{ruleSummary(row)}</span>
                 {row.latest && (
                   <span>
@@ -59,7 +66,7 @@ export function RulePanel({ conversation: c }: { conversation?: AssistantConvers
                   </span>
                 )}
               </span>
-              <span className={s.mark}>{describeRule(row.spec.frequency)}</span>
+              <span className={s.mark}>{row.spec ? describeRule(row.spec.frequency) : C.repair}</span>
               <Icon name="chevRight" size="sm" />
             </button>
             {!c && (

@@ -45,3 +45,26 @@ it('拒绝空周、负数、零、小数和超长周期', () => {
   expect(toRule({ ...draft, kind: 'weekly', days: [] }, now)).toBeUndefined();
   for (const count of ['0', '-1', '1.5', '8785', '']) expect(toRule({ ...draft, count }, now)).toBeUndefined();
 });
+
+const reference = Date.parse('2026-01-05T10:00:00Z');
+it('R6 每天 16:00，今天 12:00 截止，及刚好到首次的半开边界', () => {
+  const d = { ...ruleDraft(base), kind: 'daily' as const, time: '16:00' };
+  for (const end of ['2026-01-05T12:00', '2026-01-05T16:00'])
+    expect(toRule({ ...d, end }, reference, 'UTC')).toBeUndefined();
+  expect(toRule({ ...d, end: '2026-01-05T16:00:01' }, reference, 'UTC')?.endAt).toBe(
+    Date.parse('2026-01-05T16:00:01Z'),
+  );
+});
+it('R6 多选星期按服务端时区，今天已过跨周，缺失时刻前移，重复时刻取第一次', () => {
+  const d = ruleDraft(base);
+  for (const [now, zone, time, days, end] of [
+    ['2026-01-05T10:00:00Z', 'Asia/Shanghai', '16:00', [1, 3], '2026-01-07T16:00'],
+    ['2026-01-09T16:01:00Z', 'UTC', '16:00', [1, 5], '2026-01-12T16:00'],
+    ['2026-03-08T04:30:00Z', 'America/New_York', '02:30', [0], '2026-03-08T03:30'],
+    ['2026-11-01T04:00:00Z', 'America/New_York', '01:30', [0], '2026-11-01T01:30'],
+  ] as const) {
+    const input = { ...d, kind: 'weekly' as const, time, days: [...days], end };
+    expect(toRule(input, Date.parse(now), zone)).toBeUndefined();
+    expect(toRule({ ...input, end: end + ':01' }, Date.parse(now), zone)).toBeDefined();
+  }
+});

@@ -25,9 +25,9 @@ export function RuleHistory({ rule, runId }: { rule: Pick<SessionRuleDTO, 'id' |
       )}
       {runs.map((r) => (
         <div key={r.id} className={s.entry} data-mine={!!r.report}>
-          {runId && <h2 className={s.title}>{r.spec.title}</h2>}
+          {runId && <h2 className={s.title}>{r.spec?.title ?? C.unavailable(rule.id)}</h2>}
           <strong>
-            {RUN_STATUS[r.status]} · {TRIGGER[r.trigger]}
+            {RUN_STATUS[r.status]} · {r.retryOf ? C.retryOf(r.retryOf) : TRIGGER[r.trigger]}
           </strong>
           <p className={s.meta}>
             {C.revision(r.revision)} · {C.due} {formatDateTimeSeconds(r.dueAt)}
@@ -41,7 +41,9 @@ export function RuleHistory({ rule, runId }: { rule: Pick<SessionRuleDTO, 'id' |
             {r.finishedAt !== null && ' · ' + C.end + ' ' + formatDateTimeSeconds(r.finishedAt)}
           </p>
           {r.missed > 0 && <p className={s.quiet}>{C.missed(r.missed)}</p>}
-          {r.problem && <p className={s.warn}>{workReason(r.problem)}</p>}
+          {r.observation && <p className={s.text}>{C.proof(r.observation)}</p>}
+          {r.issue && <p className={s.warn}>{C.issue(r.issue)}</p>}
+          {!r.issue && r.problem && <p className={s.warn}>{workReason(r.problem)}</p>}
           {r.report && (
             <>
               <p className={s.text}>{r.report.summary}</p>
@@ -55,7 +57,7 @@ export function RuleHistory({ rule, runId }: { rule: Pick<SessionRuleDTO, 'id' |
               {r.model} · {r.tokens === null ? C.unmeasured : r.tokens + ' token'}
               {!offline && <> · {EXCHANGE_COPY.reportedCost(r.reportedCostUsd)}</>}
             </summary>
-            <p className={s.text}>{r.spec.instruction}</p>
+            <p className={s.text}>{r.spec?.instruction}</p>
             <span className={s.quiet}>{r.id}</span>
           </details>
         </div>

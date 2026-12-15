@@ -15,6 +15,7 @@ import type { Confirmations } from './assistant.confirmations.ts';
 import type { SessionRules } from './assistant.rules.ts';
 import type { AssistantService } from './assistant.service.ts';
 import { digest, sessionDenied } from './assistant.session-access.ts';
+import { ruleForModel } from './assistant.session-checks.ts';
 import { inspectArgs } from './assistant.session-files.ts';
 import type { SessionExchange } from './assistant.sessions.ts';
 import type { AssistantTool, AssistantToolContext } from './assistant.tools.ts';
@@ -39,6 +40,7 @@ const manage = z.strictObject({
   spec: ruleSpecSchema.optional(),
   before: z.int().positive().optional(),
 });
+const checkWork = z.strictObject({ action: z.enum(['check', 'save']) });
 const cancelWork = z.strictObject({ kind: z.enum(['request', 'wait']), id: z.string().min(1) });
 
 export function sessionTools(
@@ -52,7 +54,7 @@ export function sessionTools(
       name: Tool.ManageSchedule,
       changesState: (input) => input.action !== 'list',
       description:
-        'List or propose an independent check in the current conversation, separate from waiting or workflows. Manage by ruleId and revision. To create or edit, supply spec with title, instruction, changesOnly, optional stopWhen, endAt (epoch milliseconds) and maxRuns. frequency uses kind once (at ISO with offset or delaySeconds), interval (minutes), daily or weekly (local time HH:MM and weekdays 0..6). Checks can observe clock, project Git status and recent task IDs and statuses only. A proposal needs approval. Never claim a proposal is active.',
+        'List or propose an independent check in the current conversation, separate from waiting or workflows. Manage by ruleId and revision. To create or edit, supply spec with title, instruction, changesOnly, optional stopWhen, endAt (epoch milliseconds) and maxRuns. frequency uses kind once (at ISO with offset or delaySeconds), interval (minutes), daily or weekly (local time HH:MM and weekdays 0..6). Ordinary checks see the clock, project Git status and recent tasks. A specific build, test service or task needs a user-confirmed check target. Ask for missing details, never invent addresses or infer CI status. A proposal needs approval. Never claim a proposal is active.',
       input: manage,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.ManageSchedule);
@@ -65,7 +67,7 @@ export function sessionTools(
             items: page.items.map(({ id, revision, spec, status, nextRunAt, used }) => ({
               ruleId: id,
               revision,
-              spec,
+              spec: ruleForModel(spec),
               status,
               nextRunAt,
               used,
@@ -182,6 +184,17 @@ export function sessionTools(
         if (!invocation.dispatch) return confirmations.dispatch(id, replySessionOp.id, args, undefined, clientKey);
         const row = exchange.reply(args, invocation);
         return { id: row.id, requestId: row.requestId, kind: row.kind, received: true };
+      },
+    },
+    {
+      name: Tool.CheckWork,
+      input: checkWork,
+      description:
+        'Only for a user-approved follow-up. Check the exact bound build, service or project task once. No address or arguments can change the target. Save a single JSON receipt only after verified success and explicit approval.',
+      changesState: (input) => input.action === 'save',
+      handler(input, ctx) {
+        const { id, invocation } = checkedInvocation(assistant, ctx, Tool.CheckWork);
+        return exchange.checks.run(id, invocation, checkWork.parse(input).action, ctx.signal);
       },
     },
     {
