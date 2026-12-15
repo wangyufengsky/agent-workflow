@@ -223,3 +223,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 ## 会话连续性回归
 
 先运行 `pnpm test:int assistant.dispatch.int assistant.collaboration.int assistant.knowledge.int assistant.recovery.int`。在合成库注入发送边界的各状态，冷重启两次，核对实际输入、同一物理会话的答复与原 outbox。用 `pnpm test:oc opencode.delegation.oc` 验证单槽下无需下一条用户输入、只读汇总工具为空以及单次隔离写审批。浏览器 `shell-assistant-scroll.browser.spec.ts` 复验图表、重载及分屏。真实模型仅可用合成仓库，基线与实现使用相同模型和指令，单列接口、模型及运行环境故障。
+
+### 跨项目核验
+
+`pnpm test:int assistant.sessions.int assistant.waits.int` 校验事务、等待、代次、12 轮上限及撤权。`pnpm test:oc opencode.continuity.oc` 启动真实 OpenCode 与本机受控模型，三份临时仓库中分别放入授权资料、工作区对照、未分享资料和旧决定。主动请求未授权原生读写及委派，检查实际模型请求、唯一 input ID、最终正文与 Git 状态。真实模型运行 `pnpm test:live assistant-session-exchange.live`，核对两项随机事实和一次自动汇总，仅在获准的测试环境执行。

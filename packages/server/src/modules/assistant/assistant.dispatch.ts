@@ -85,7 +85,7 @@ export function createDispatchQueue(
     return !c.archived && !c.automationPaused && !uncertain(c.id) && !repo.pendingConfirmations(c.id).length;
   }
 
-  function next(c: Conversation) {
+  function next(c: Conversation, enabled: (row: DispatchRecord) => boolean) {
     if (!eligible(c)) return [];
     // 所有在途子会话结束后同批汇总。独立问题不能互相阻塞或拼入同一份输入。
     const active = db
@@ -114,8 +114,9 @@ export function createDispatchQueue(
         ),
       )
       .orderBy(asc(dispatches.id))
-      .limit(64)
-      .all();
+      .all()
+      .filter(enabled)
+      .slice(0, 64);
     return rows[0]?.kind === K.Delegation ? rows.filter((r) => r.kind === K.Delegation) : rows.slice(0, 1);
   }
   function evidence(rows: DispatchRecord[]) {
@@ -249,7 +250,7 @@ export function createDispatchQueue(
   }
   async function reconcile(
     directory: (row: DispatchRecord) => string,
-    ended: (row: DispatchRecord) => void,
+    ended: (row: DispatchRecord, text?: string) => void,
     current: (row: DispatchRecord) => boolean,
     check?: DispatchRecord,
   ) {
@@ -263,6 +264,7 @@ export function createDispatchQueue(
       }
       let received = row.status === S.Accepted;
       let completed = false;
+      let text: string | undefined;
       if (row.sessionId && opencode.isConnected()) {
         try {
           const history = await opencode.sessionMessages({ sessionId: row.sessionId, directory: directory(row) });
@@ -270,17 +272,21 @@ export function createDispatchQueue(
             ({ info }) => info.role === 'user' && info.id === row.messageId && info.sessionID === row.sessionId,
           );
           received ||= found;
-          completed =
-            found &&
-            history.some(
-              ({ info }) =>
-                info.role === 'assistant' &&
-                info.sessionID === row.sessionId &&
-                info.parentID === row.messageId &&
-                !info.error &&
-                info.time.completed !== undefined &&
-                info.finish === 'stop',
-            );
+          const response = found
+            ? history.findLast(
+                ({ info }) =>
+                  info.role === 'assistant' &&
+                  info.sessionID === row.sessionId &&
+                  info.parentID === row.messageId &&
+                  !info.error &&
+                  info.time.completed !== undefined &&
+                  info.finish === 'stop',
+              )
+            : undefined;
+          completed = !!response;
+          text = response?.parts
+            .flatMap((p) => (p.type === 'text' && !p.synthetic && !p.ignored ? [p.text] : []))
+            .join('\n');
         } catch {
           // 缺少或不能访问历史并不证明请求未曾到达。
         }
@@ -294,7 +300,7 @@ export function createDispatchQueue(
         const saved = move(known, completed ? E.Complete : received ? E.Interrupt : E.Unverified, {
           problem: completed ? null : received ? 'backend_restart' : 'unknown_delivery',
         });
-        if (saved) ended(saved);
+        if (saved) ended(saved, text);
       });
     }
   }

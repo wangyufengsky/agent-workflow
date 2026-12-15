@@ -1,0 +1,229 @@
+import {
+  DispatchStatus as D,
+  DispatchKind as K,
+  SessionRequestStatus as R,
+  SESSION_MAX_AUTOMATIC_TURNS,
+  SESSION_TIMELINE_LIMIT,
+  type SessionListDTO,
+  type SessionRequestDTO,
+  type SessionRequestSummary,
+} from '@aw/shared';
+import { and, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
+import type { Db } from '../../core/db/database.ts';
+import { assistantDispatches as dispatches } from './assistant.dispatch.table.ts';
+import { createAssistantRepo } from './assistant.repo.ts';
+import { type createSessionAccess, grantScope, sessionDenied } from './assistant.session-access.ts';
+import type { createSessionWaits } from './assistant.session-waits.ts';
+import {
+  sessionExtensions as extensions,
+  sessionGrants as grants,
+  sessionMessages as messages,
+  sessionRequests as requests,
+  sessionRootTurns as rootTurns,
+} from './assistant.sessions.table.ts';
+import { assistantConversationsTable as chats, assistantTurnsTable as turns } from './assistant.table.ts';
+
+export type SessionRequest = typeof requests.$inferSelect;
+export const party = (id: string) => or(eq(requests.ownerId, id), eq(requests.targetId, id));
+export function createSessionViews(db: Db, access: ReturnType<typeof createSessionAccess>) {
+  const repo = createAssistantRepo(db);
+  const find = (id: string) => db.select().from(requests).where(eq(requests.id, id)).get();
+  function requireRequest(id: string, requestId: string) {
+    const row = find(requestId);
+    if (!row || (row.ownerId !== id && row.targetId !== id)) throw sessionDenied();
+    return row;
+  }
+  const history = (requestId: string) =>
+    db.select().from(messages).where(eq(messages.requestId, requestId)).orderBy(messages.seq).all();
+  function summary(row: SessionRequest) {
+    const { id, projectName, branch, commit, goal, status, problem } = row;
+    const result = db
+      .select({ text: messages.text, unverified: messages.unverified, seq: messages.seq })
+      .from(messages)
+      .where(and(eq(messages.requestId, id), inArray(messages.kind, ['answer', 'decline'])))
+      .get();
+    return { id, projectName, branch, commit, goal, status, problem, result: result ?? null };
+  }
+  function counts(rootIds: string[]) {
+    const used = db
+      .select({ id: rootTurns.rootId, total: sql<number>`count(*)` })
+      .from(rootTurns)
+      .where(inArray(rootTurns.rootId, rootIds))
+      .groupBy(rootTurns.rootId)
+      .all();
+    const extra = db
+      .select({ id: extensions.rootId, total: sql<number>`count(*)` })
+      .from(extensions)
+      .where(inArray(extensions.rootId, rootIds))
+      .groupBy(extensions.rootId)
+      .all();
+    const usedBy = new Map(used.map((r) => [r.id, r.total]));
+    const extraBy = new Map(extra.map((r) => [r.id, r.total]));
+    return (id: string) => ({
+      autoTurns: usedBy.get(id) ?? 0,
+      turnLimit: SESSION_MAX_AUTOMATIC_TURNS + (extraBy.get(id) ?? 0),
+    });
+  }
+  const full = (rootId: string) => {
+    const { autoTurns, turnLimit } = counts([rootId])(rootId);
+    return autoTurns >= turnLimit;
+  };
+  function batch(rows: SessionRequest[]): SessionRequestSummary[] {
+    if (!rows.length) return [];
+    const ids = rows.flatMap((row) => [row.ownerId, row.targetId]);
+    const names = new Set(
+      db
+        .select({ id: chats.id })
+        .from(chats)
+        .where(inArray(chats.id, ids))
+        .all()
+        .map((r) => r.id),
+    );
+    const scopes = new Map(
+      db
+        .select()
+        .from(grants)
+        .where(
+          inArray(
+            grants.id,
+            rows.map((row) => row.grantId),
+          ),
+        )
+        .all()
+        .map((r) => [r.id, r]),
+    );
+    const roots = rows.map((r) => r.rootId);
+    const countsOf = counts(roots);
+    const pending = db
+      .select({ root: dispatches.rootId, subject: dispatches.subjectId, kind: dispatches.kind })
+      .from(dispatches)
+      .where(and(inArray(dispatches.rootId, roots), eq(dispatches.status, D.Pending)))
+      .all();
+    return rows.map((row) => {
+      const {
+        id,
+        rootId,
+        previousId,
+        ownerId,
+        targetId,
+        grantId,
+        sourceSeq,
+        goal,
+        expected,
+        projectId,
+        projectName,
+        commit,
+        branch,
+        dirty,
+        status,
+        createdAt,
+        updatedAt,
+        finishedAt,
+        problem,
+      } = row;
+      const { autoTurns, turnLimit } = countsOf(rootId);
+      const grant = scopes.get(grantId);
+      const label = grant ? grantScope(grant).displayName : undefined;
+      const queued = pending.some((p) => p.subject === id || (p.root === rootId && p.kind === K.Resume));
+      return {
+        id,
+        rootId,
+        previousId,
+        ownerId,
+        targetId,
+        grantId,
+        sourceSeq,
+        goal,
+        expected,
+        projectId,
+        projectName,
+        commit,
+        branch,
+        dirty,
+        status,
+        createdAt,
+        updatedAt,
+        finishedAt,
+        problem,
+        ownerTitle: names.has(ownerId) ? ownerId.slice(0, 8) : '',
+        targetTitle: names.has(targetId) ? (label ?? targetId.slice(0, 8)) : '',
+        available: access.available(grantId, ownerId, targetId),
+        queued,
+        budgetHeld: queued && autoTurns >= turnLimit,
+      };
+    });
+  }
+  function item(row: SessionRequest) {
+    const [result] = batch([row]);
+    if (!result) throw sessionDenied();
+    return result;
+  }
+  function detail(id: string, requestId: string): SessionRequestDTO {
+    const row = requireRequest(id, requestId);
+    const result = item(row);
+    const grant = access.find(row.grantId);
+    const scope = grant && result.available ? grantScope(grant) : undefined;
+    const usage = db
+      .select({ owner: rootTurns.ownerId, input: turns.tokensInput, output: turns.tokensOutput })
+      .from(rootTurns)
+      .leftJoin(turns, eq(turns.id, rootTurns.turnId))
+      .where(eq(rootTurns.rootId, row.rootId))
+      .all();
+    const sum = (key: 'input' | 'output') =>
+      usage.some((r) => r[key] !== null) ? usage.reduce((n, r) => n + (r[key] ?? 0), 0) : null;
+    return {
+      ...result,
+      messages: history(row.id),
+      material: row.material,
+      ...counts([row.rootId])(row.rootId),
+      unknownTurns: usage.filter((turn) => turn.input === null || turn.output === null).length,
+      participants: [...new Set([row.ownerId, row.targetId, ...usage.map((r) => r.owner)])],
+      tokensInput: sum('input'),
+      tokensOutput: sum('output'),
+      returnPaths: scope?.returnPaths ?? [],
+      returnHistory: scope?.returnHistory ?? [],
+    };
+  }
+  function list(id: string, before: number | undefined, waits: ReturnType<typeof createSessionWaits>): SessionListDTO {
+    if (!repo.findConversation(id)) throw sessionDenied();
+    const rows = db
+      .select()
+      .from(requests)
+      .where(and(party(id), before ? lt(requests.ordinal, before) : undefined))
+      .orderBy(desc(requests.ordinal))
+      .limit(SESSION_TIMELINE_LIMIT + 1)
+      .all();
+    const total = db.select({ n: sql<number>`count(*)` }).from(requests).where(party(id)).get()?.n ?? 0;
+    const current = waits.current(id),
+      last = waits.last(id);
+    const page = rows.slice(0, SESSION_TIMELINE_LIMIT);
+    return {
+      items: batch(page),
+      total,
+      wait: current ? waits.info(current) : null,
+      lastWait: last ? waits.info(last) : null,
+      next: rows.length > page.length ? (page.at(-1)?.ordinal ?? null) : null,
+    };
+  }
+  function state(id: string, waits: ReturnType<typeof createSessionWaits>) {
+    const current = waits.current(id);
+    const topics = db
+      .select()
+      .from(requests)
+      .where(party(id))
+      .orderBy(desc(requests.updatedAt), desc(requests.ordinal))
+      .limit(8)
+      .all();
+    if (!current && !topics.length) return '';
+    return JSON.stringify({
+      currentWait: current ? waits.info(current) : null,
+      contacts: topics.map((row) => ({
+        ...summary(row),
+        direction: row.ownerId === id ? 'sent' : 'received',
+        other: row.ownerId === id ? row.targetId : row.ownerId,
+        ...(row.status === R.Notified && { notice: row.goal, material: row.material }),
+      })),
+    });
+  }
+  return { find, requireRequest, history, summary, item, detail, list, full, state };
+}

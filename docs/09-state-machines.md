@@ -466,6 +466,53 @@ stateDiagram-v2
 ```
 <!-- /fsm:assistantDispatch -->
 
+### 会话间的请求和等待
+
+请求方可以等多个独立对象。阻塞等待只能在发起轮次成功结束后生效，澄清不消费等待，通知没有回复投递。
+
+<!-- fsm:sessionRequest 由 pnpm gen:fsm-docs 生成，勿手改 -->
+```mermaid
+stateDiagram-v2
+  [*] --> pending
+  [*] --> notified
+  pending --> processing: receive
+  pending --> cancelled: cancel
+  pending --> failed: fail
+  pending --> invalid: invalidate
+  processing --> clarification: clarify
+  processing --> answered: answer
+  processing --> cancelled: cancel
+  processing --> failed: fail
+  processing --> invalid: invalidate
+  clarification --> pending: supply
+  clarification --> cancelled: cancel
+  clarification --> failed: fail
+  clarification --> invalid: invalidate
+  answered --> [*]
+  notified --> [*]
+  cancelled --> [*]
+  failed --> [*]
+  invalid --> [*]
+```
+<!-- /fsm:sessionRequest -->
+
+<!-- fsm:sessionWait 由 pnpm gen:fsm-docs 生成，勿手改 -->
+```mermaid
+stateDiagram-v2
+  [*] --> proposed
+  proposed --> waiting: activate
+  proposed --> cancelled: cancel
+  waiting --> satisfied: satisfy
+  waiting --> timed_out: expire
+  waiting --> continued: continue
+  waiting --> cancelled: cancel
+  satisfied --> [*]
+  timed_out --> [*]
+  continued --> [*]
+  cancelled --> [*]
+```
+<!-- /fsm:sessionWait -->
+
 ## 15. 成员分析 TeamAnalysis（v1.3，33 §6.4）
 
 一个项目同时只运行一个分析，其余排队（不计入调度器并发，同 D68）；排队的首条消息只在内存里。

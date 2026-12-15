@@ -10,6 +10,11 @@ import { editReporter } from './edits.ts';
 /** The execution MCP's and the assistant MCP's tools (15 §2): both attribute calls by session. */
 const TOOL_PREFIXES = ['agent-workflow_', 'agent-workflow-app_'];
 const SESSION_ARG = '__aw_session';
+const KEYED_TOOLS = new Set(
+  ['delegate_work', 'contact_session', 'reply_session', 'wait_for_sessions'].map(
+    (name) => 'agent-workflow-app_' + name,
+  ),
+);
 
 // 多个工作目录共用这一进程的一份启动快照。只读一次管道，头值不进入命令行、子进程环境或 OpenCode 配置。
 let startupHeaders: Record<string, string> | undefined;
@@ -60,6 +65,8 @@ const bridge: PluginModule = {
       typeof options.buildAgent === 'string'
         ? editReporter(input.directory, options.editApi, options.editToken, options.buildAgent)
         : undefined;
+    // 一旦开始登记等待，同一物理会话不能在本轮继续调用原生工具或外部 MCP。
+    const waiting = new Map<string, string>();
     const privateEnv = { OPENCODE_CONFIG_CONTENT: '', OPENCODE_SERVER_PASSWORD: '' };
     const skills = builtinSkills(process.env.AW_BUILTIN_SKILLS_DIR);
     return {
@@ -78,12 +85,18 @@ const bridge: PluginModule = {
         await context.config?.(config);
       },
       event: async (info) => {
-        if (info.event.type === 'session.deleted') edits?.forget(info.event.properties.info.id);
+        if (info.event.type === 'session.deleted') {
+          edits?.forget(info.event.properties.info.id);
+          waiting.delete(info.event.properties.info.id);
+        }
         await context.event?.(info);
       },
       // 原生 Bash 默认继承服务环境。托管配置含两组 MCP 连接凭据，不能传给工具进程。
       'shell.env': async (_info, output) => {
         Object.assign(output.env, privateEnv);
+      },
+      'chat.message': async ({ sessionID }) => {
+        waiting.delete(sessionID);
       },
       'chat.params': async (info, params) => {
         edits?.agent(info.sessionID, info.agent);
@@ -108,6 +121,8 @@ const bridge: PluginModule = {
         await context['experimental.chat.system.transform']?.(info, output);
       },
       'tool.execute.after': async (info, output) => {
+        if (waiting.get(info.sessionID) === info.callID && !output.output.includes('"waitId"'))
+          waiting.delete(info.sessionID);
         await edits?.record(info, 'after', info.args);
         if (info.tool !== 'skill') return;
         const { name, dir } = output.metadata;
@@ -126,9 +141,12 @@ const bridge: PluginModule = {
         }
       },
       'tool.execute.before': async (input, output) => {
+        const wait = waiting.get(input.sessionID);
+        if (wait && wait !== input.callID) throw new Error('Wait registered. End the turn before further actions.');
+        if (input.tool === 'agent-workflow-app_wait_for_sessions') waiting.set(input.sessionID, input.callID);
         await edits?.record(input, 'before', output.args);
         if (TOOL_PREFIXES.some((prefix) => input.tool.startsWith(prefix))) output.args[SESSION_ARG] = input.sessionID;
-        if (input.tool === 'agent-workflow-app_delegate_work') output.args.__aw_call = input.callID;
+        if (KEYED_TOOLS.has(input.tool)) output.args.__aw_call = input.callID;
       },
     };
   },

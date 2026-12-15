@@ -92,6 +92,8 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.AssistantCommandChanged]: '命令定义已更改，请核对最新内容后再运行。',
   [ErrorCode.AssistantCommandDenied]: '当前角色不允许运行这条命令，请查看命令需要的权限。',
   [ErrorCode.AssistantTerminalClosed]: '这个终端已退出，请新建终端。',
+  [ErrorCode.AssistantSessionScope]: '当前联系或原文不在授权范围内，请重新选择目标和允许分享的资料。',
+  [ErrorCode.AssistantWaitCycle]: '等待会形成循环或超过四层，请改用通知或先结束已有等待。',
   [ErrorCode.AssistantIntentConflict]: '这次提交的内容与先前记录不同，请核对后重新发起。',
   [ErrorCode.AssistantHistoryConflict]: '文件或对话已发生变化，请查看冲突后再操作。',
   [ErrorCode.AssistantHistoryInterrupted]: '文件操作中断，请先恢复未完成的操作。',

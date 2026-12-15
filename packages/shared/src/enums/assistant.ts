@@ -48,6 +48,11 @@ export const externalMcpStatusSchema = z.enum(ExternalMcpStatus);
 export const AssistantToolName = {
   GetCurrentTime: 'get_current_time',
   DelegateWork: 'delegate_work',
+  SessionTargets: 'list_session_targets',
+  ContactSession: 'contact_session',
+  ReplySession: 'reply_session',
+  InspectSession: 'inspect_session_request',
+  SessionWait: 'wait_for_sessions',
   GetAppStatus: 'get_app_status',
   OpenPage: 'open_page',
   OpenForm: 'open_form',

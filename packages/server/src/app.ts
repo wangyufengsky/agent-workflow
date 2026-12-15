@@ -1072,6 +1072,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       blockingInbox: inbox.service.countBlocking(),
     }),
   });
+  schedules.attachSessions(assistant.exchange.waits);
+  assistant.exchange.onDeadlineChange(schedules.timer.rearm);
   assistant.register(server);
   mountOperations(server, [...operations, ...assistant.operations]);
 

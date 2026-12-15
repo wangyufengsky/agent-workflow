@@ -818,3 +818,7 @@ class AppError extends Error {
 ## 会话自动投递
 
 `DispatchKind` 的 outbox 表示原应用回送，delegation 表示有来源的委派汇总。`DispatchStatus` 与事件表见 [09](09-state-machines.md) 的 assistant_dispatch。uncertain 表示缺少送达依据，禁止换 ID 重发。`ASSISTANT_INTENT_CONFLICT`（409）表示同键异意图、已失效的代次或不属于本会话的投递。用户应刷新状态再决定操作，禁止客户端自动替换请求键。
+
+### 独立请求和等待
+
+`SessionRequestStatus` 和 `SessionWaitStatus` 的合法路径见 [09](09-state-machines.md)。消息 question、notice、clarify、supplement、answer、decline 分别为问题、无需回应的通知、反问、补充、正式结论和无法完成。`DispatchKind` 增加 incoming、clarification、result、resume。`ASSISTANT_SESSION_SCOPE`（403）不区分来源不存在还是权限失效。`ASSISTANT_WAIT_CYCLE`（409）拒绝活动等待环和超过四层的阻塞依赖。请求携带预算受限、未答复、需用户补充等具体原因。

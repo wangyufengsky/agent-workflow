@@ -919,3 +919,15 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 ## 会话投递操作
 
 `GET /assistant/conversations/:id/automation`（assistant.automation）返回暂停、代次、排队、是否待核实及最近投递，包含来源 ID、输入 ID、轮次、状态和时间。`POST` 同路径（assistant.changeAutomation）仅供用户，必须带当前 generation。pause 暂停待发，resume 恢复检查，stop 取消本代并暂停，verify 按 deliveryId 重查原运行时，acknowledge 明确关闭该不确定项且不重发。归档后解档仍需显式恢复。
+
+## 独立会话与等待
+
+以 `/assistant/conversations/:id/exchange/` 为前缀。所有操作注册在 shared/operations/session-exchange.ts，经当前会话检查归属。面板操作不直接暴露给模型。
+
+| 接口 | 用途 |
+| --- | --- |
+| GET / POST access、POST revoke | 查看、明确授权和撤销。新建调查省略 targetId。分别选择已提交相对文件、原话序号及两者中允许带回的子集。 |
+| POST requests、proposal、reply | 用户提交、确认新目的地或材料、回应指定消息。clientKey 重试一致。只有通知无需答复。 |
+| GET requests、requests/:requestId | 双向列表以 before 游标分页。详情给出往来、提交、累计轮次、用量和可回查范围。 |
+| POST requests/:requestId/manage、source | 单独取消或追加一次额度。原文读取重新核验项目、授权和版本。 |
+| POST wait、wait/manage | mode 为 any、all 或 time，deadline 由 delaySeconds 或带偏移的 at 确定。提前继续或取消按同一个 waitId 裁定。 |

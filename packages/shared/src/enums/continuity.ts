@@ -10,6 +10,10 @@ export type AutomationAction = (typeof AutomationAction)[keyof typeof Automation
 export const DispatchKind = {
   Outbox: 'outbox',
   Delegation: 'delegation',
+  Incoming: 'incoming',
+  Clarification: 'clarification',
+  Result: 'result',
+  Resume: 'resume',
 } as const;
 export type DispatchKind = (typeof DispatchKind)[keyof typeof DispatchKind];
 

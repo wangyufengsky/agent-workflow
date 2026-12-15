@@ -16,6 +16,8 @@ import {
   ErrorCode,
   type NeedsConfirmationOutput,
   OperationRisk,
+  proposeSessionContactOp,
+  replySessionOp,
   ServerEventType,
   transition,
 } from '@aw/shared';
@@ -37,7 +39,13 @@ const collaborationKinds = new Set<EntityKind>([EntityKind.Task, EntityKind.Know
 const isCreation = (impl: OperationImpl) =>
   impl.contract.produces !== undefined && collaborationKinds.has(impl.contract.produces.kind);
 const toolOf = (operationId: string) =>
-  operationId === delegateConversationOp.id ? AssistantToolName.DelegateWork : assistantToolName(operationId);
+  operationId === delegateConversationOp.id
+    ? AssistantToolName.DelegateWork
+    : operationId === proposeSessionContactOp.id
+      ? AssistantToolName.ContactSession
+      : operationId === replySessionOp.id
+        ? AssistantToolName.ReplySession
+        : assistantToolName(operationId);
 export type ConfirmationsDeps = {
   delegationProgress: (id: string, requestId: string, input?: Record<string, unknown>) => unknown;
   db: Db;

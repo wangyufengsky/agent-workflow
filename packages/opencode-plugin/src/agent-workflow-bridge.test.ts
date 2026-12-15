@@ -41,6 +41,20 @@ describe('agent-workflow-bridge 插件', () => {
     }
   });
 
+  it('等待后拒绝同一轮原生与外部工具，其他会话不受影响', async () => {
+    const hooks = await bridge.server({} as PluginInput);
+    const before = hooks['tool.execute.before'];
+    if (!before) throw new Error('Missing hook');
+    const args = { args: { [MCP_CALL_ARG]: 'forged' } };
+    const sessionID = 'session-wait';
+    await before({ tool: MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SessionWait, sessionID, callID: 'wait' }, args);
+    expect(args.args[MCP_CALL_ARG]).toBe('wait');
+    for (const tool of ['edit', 'bash', 'remote_send']) {
+      await expect(before({ tool, sessionID, callID: 'other' }, { args: {} })).rejects.toThrow('Wait registered');
+      await before({ tool, sessionID: 'other-session', callID: 'other' }, { args: {} });
+    }
+  });
+
   it('隔离外部服务进程环境，只给本项目的两套 MCP 工具原地注入会话 id', async () => {
     const hooks = await bridge.server({} as PluginInput);
     const local = { type: 'local' as const, command: ['fixture'], environment: { LANG: 'zh_CN' } };

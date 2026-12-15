@@ -50,7 +50,7 @@ export type AssistantPrompt = {
   started: Promise<void>;
   /** SSE 丢失时查原生状态；独占会话的 busy/retry 才能证明已启动。 */
   isRunning(): Promise<boolean>;
-  completed: Promise<{ error: OpencodeError | undefined }>;
+  completed: Promise<{ error: OpencodeError | undefined; visibleText?: string }>;
 };
 
 export type ModelRef = { providerId: string; modelId: string };
@@ -509,7 +509,12 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
               },
               { ...THROW, signal: abort.signal },
             ),
-          ).then(({ data }) => ({ error: 'error' in data.info ? data.info.error : undefined }));
+          ).then(({ data }) => ({
+            error: 'error' in data.info ? data.info.error : undefined,
+            visibleText: data.parts
+              .flatMap((p) => (p.type === 'text' && !p.synthetic && !p.ignored ? [p.text] : []))
+              .join('\n'),
+          }));
       const completed = result
         .then(
           (response) => {

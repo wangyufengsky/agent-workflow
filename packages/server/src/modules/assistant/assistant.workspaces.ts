@@ -70,6 +70,7 @@ export function createDevelopment(
   publish: (id: string) => void,
   terminalOwners: (id: string) => string[],
   publishOwners: (owners: Conversation[]) => void,
+  scopeLost: (id: string, reason: string) => void,
 ) {
   const { db, clock, locks, projects, settings, dataDir } = deps;
   const repo = createDevelopmentRepo(db);
@@ -323,7 +324,10 @@ export function createDevelopment(
         await runGit(['worktree', 'remove', row.directory], { cwd: row.repoPath });
         if (existsSync(row.directory)) throw unavailable(id);
         repo.record(id, { releasedAt: clock.now() });
-        for (const c of associated(id)) publish(c.id);
+        for (const c of associated(id)) {
+          scopeLost(c.id, 'workspace_released');
+          publish(c.id);
+        }
       } finally {
         releasing.delete(id);
       }
@@ -376,7 +380,10 @@ export function createDevelopment(
       return projects.list().filter((p) => grants.get(p.id) === p.repoPath || !projectConfigSources(p.repoPath).length);
     },
     trust(projectId: string, allow: boolean) {
+      const wasTrusted = trusted(projectId);
       repo.trust(projectId, projects.getRecord(projectId).repoPath, allow);
+      if (wasTrusted && !allow)
+        for (const c of repo.ownersByProject(projectId)) scopeLost(c.id, 'project_trust_revoked');
       for (const c of repo.ownersByProject(projectId)) if (c.workspaceId) publish(c.id);
     },
   };

@@ -547,6 +547,20 @@
       "when": 1797302862951,
       "tag": "0077_assistant_dispatches",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1797304139624,
+      "tag": "0078_session_exchange",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "6",
+      "when": 1797304701958,
+      "tag": "0079_assistant_returns",
+      "breakpoints": true
     }
   ]
 }

@@ -116,6 +116,25 @@ const CASES: Array<{ name: string; machine: Machine<string, string>; illegal: Ar
     ],
   },
   {
+    name: 'sessionRequest',
+    machine: MACHINES.sessionRequest,
+    illegal: [
+      ['answered', 'clarify'],
+      ['notified', 'answer'],
+      ['failed', 'receive'],
+      ['cancelled', 'answer'],
+    ],
+  },
+  {
+    name: 'sessionWait',
+    machine: MACHINES.sessionWait,
+    illegal: [
+      ['proposed', 'satisfy'],
+      ['cancelled', 'activate'],
+      ['timed_out', 'satisfy'],
+    ],
+  },
+  {
     name: 'assistantDispatch',
     machine: MACHINES.assistantDispatch,
     illegal: [
