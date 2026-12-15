@@ -34,9 +34,11 @@
   gap: var(--s-2);
   flex-wrap: wrap;
 }
+.header h2 {
+  flex: 1;
+}
 .header h2,
 .title {
-  flex: 1;
   color: var(--ink-strong);
   font-weight: 600;
   font-size: var(--fs-xl);

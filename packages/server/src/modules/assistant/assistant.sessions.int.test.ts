@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   AssistantPage,
   AutomationAction,
@@ -227,14 +228,18 @@ it('反问换消息 ID 仍累计根预算，暂停后人工只加一次额度，
     tokensOutput: 60,
     unknownTurns: 0,
   });
+  const attention = () => t.app.services.assistant.get(a).activity?.requests ?? [];
+  expect(attention()).toEqual([{ requestId, budgetHeld: true }]);
   const extend = { id: a, requestId, action: 'extend', clientKey: randomUUID() } as const;
   expect((await t.call(changeSessionRequestOp, extend)).status).toBe(200);
   await idle(targetId);
   await t.call(changeSessionRequestOp, extend);
   expect(await detail()).toMatchObject({ budgetHeld: true, status: 'answered', autoTurns: 13, turnLimit: 13 });
   expect(count).toBe(13);
+  expect(attention()).toEqual([{ requestId, budgetHeld: true }]);
   await t.call(changeSessionRequestOp, { id: a, requestId, clientKey: randomUUID(), action: 'cancel' });
   expect(await detail()).toMatchObject({ queued: false, budgetHeld: false, status: 'answered', autoTurns: 13 });
+  expect(attention()).toEqual([]);
 });
 it('未授权材料不能增加带回范围，项目内重名也不可混发，准备失败不留空对话', async () => {
   const { project } = await addProject(t, { files: { 'ok.txt': 'ok', 'other.txt': 'private' } });
@@ -431,4 +436,40 @@ it('发起联系审批后真实超窗恢复，重试换调用号也不能再次�
   expect(t.fake.toolCalls.filter((r) => r.name === 'contact_session').map((r) => r.isError)).toEqual([false, true]);
   expect((await t.call(listConfirmationsOp, { id: a })).body.items).toHaveLength(1);
   expect((await t.call(listConversationsOp, {})).body.items.filter((r) => r.projectId === project.id)).toHaveLength(0);
+});
+
+it('停在领取后、发送前，恢复两次都不占用根请求的自动额度', async () => {
+  const { project } = await addProject(t);
+  const targetId = (await t.call(createConversationOp, { projectId: project.id, title: '等待领取' })).body.id;
+  await t.call(changeAssistantAutomationOp, { id: targetId, action: AutomationAction.Pause, generation: 0 });
+  const grant = (await t.call(grantSessionAccessOp, { id: a, projectId: project.id, targetId })).body;
+  const { id: requestId, rootId } = (
+    await t.call(contactSessionOp, {
+      id: a,
+      grantId: grant.id,
+      clientKey: randomUUID(),
+      goal: '核实旧版',
+      expected: '版本',
+    })
+  ).body;
+  const { dataDir } = t;
+  await t.close();
+  const raw = new DatabaseSync(join(dataDir, 'app.db'));
+  try {
+    raw
+      .prepare('UPDATE assistant_dispatches SET status=?,turn_id=?,message_id=? WHERE subject_id=?')
+      .run('claimed', 4100, 'msg_unsubmitted', requestId);
+    raw
+      .prepare('INSERT INTO assistant_session_root_turns(root_id,turn_id,owner_id) VALUES(?,?,?)')
+      .run(rootId, 4100, targetId);
+  } finally {
+    raw.close();
+  }
+  for (let i = 0; i < 2; i++) {
+    if (i) await t.close();
+    t = await createTestApp({ dataDir });
+    const detail = (await t.call(sessionRequestOp, { id: a, requestId })).body;
+    expect(detail).toMatchObject({ autoTurns: 0, unknownTurns: 0, queued: true });
+    expect(t.fake.prompts).toHaveLength(0);
+  }
 });

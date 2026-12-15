@@ -16,6 +16,7 @@ import type { OpencodeClient } from '../opencode/index.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
 import { assistantDispatches as dispatches } from './assistant.dispatch.table.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
+import { sessionRootTurns as rootTurns } from './assistant.sessions.table.ts';
 import { assistantOutboxTable as outbox } from './assistant.table.ts';
 
 export type DispatchRecord = typeof dispatches.$inferSelect;
@@ -38,12 +39,19 @@ export function createDispatchQueue(
   const find = (id: number) => db.select().from(dispatches).where(byId(id)).get();
   function move(row: DispatchRecord, event: E, patch: Partial<Stamp & Pick<DispatchRecord, 'problem'>> = {}) {
     const status = transition(assistantDispatchMachine, row.status, event);
-    return db
+    const saved = db
       .update(dispatches)
       .set({ ...patch, status, updatedAt: clock.now() })
       .where(and(byId(row.id), eq(dispatches.status, row.status)))
       .returning()
       .get();
+    // 领取预留根链额度以防并发越限。确证从未提交才释放，进入 sending 后即使未知也保留。
+    if (saved && row.status === S.Claimed && status !== S.Sending && row.rootId && row.turnId !== null) {
+      db.delete(rootTurns)
+        .where(and(eq(rootTurns.rootId, row.rootId), eq(rootTurns.turnId, row.turnId)))
+        .run();
+    }
+    return saved;
   }
   function enqueue(input: QueueItem, notify = true) {
     const c = repo.findConversation(input.conversationId);
@@ -196,7 +204,11 @@ export function createDispatchQueue(
                   ? E.Fail
                   : E.Interrupt
               : E.Fail;
-      const saved = move(current, event, { problem: problem ?? (done ? null : reason) });
+      const saved = move(
+        current,
+        event,
+        event === E.Release ? { turnId: null, messageId: null } : { problem: problem ?? (done ? null : reason) },
+      );
       if (saved && saved.status !== S.Pending) ended.push(saved);
     }
     return ended;
@@ -259,7 +271,7 @@ export function createDispatchQueue(
       if (current(row)) continue;
       // 运行时从未接触过已领取但尚未跨过发送边界的工作。
       if (row.status === S.Claimed) {
-        move(row, E.Release, { turnId: null, messageId: null });
+        unit.transact(() => move(row, E.Release, { turnId: null, messageId: null }));
         continue;
       }
       let received = row.status === S.Accepted;

@@ -7,6 +7,7 @@ import { INBOX_COPY as C } from '../../copy/tasks.ts';
 import { conversationsQuery } from '../../features/assistant/assistant.queries.ts';
 import { titleOf } from '../../features/assistant/conversation-menu.tsx';
 import { locateMessage } from '../../features/assistant/reading-position.ts';
+import { ConversationItems, useConversationItems } from '../../features/inbox/conversation-items.tsx';
 import { inboxCountQuery, inboxQuery } from '../../features/inbox/inbox.queries.ts';
 import { InboxCard } from '../../features/inbox/inbox-card.tsx';
 import { ROUTES } from '../routes.ts';
@@ -21,10 +22,11 @@ function useApprovals() {
 }
 
 export function useInboxCount() {
-  return (useQuery(inboxCountQuery).data ?? 0) + useApprovals().length;
+  return (useQuery(inboxCountQuery).data ?? 0) + useApprovals().length + useConversationItems().length;
 }
 export function InboxPanel({ conversationId, ...callbacks }: { conversationId: string; onHandoff?: () => void }) {
   const approvals = useApprovals();
+  const attention = useConversationItems();
   const blocking = useQuery(inboxQuery({ status: InboxStatus.Open, blocking: true }));
   const deliveries = useQuery(inboxQuery({ status: InboxStatus.Open, blocking: false }));
   return (
@@ -34,6 +36,7 @@ export function InboxPanel({ conversationId, ...callbacks }: { conversationId: s
       </Link>
       {blocking.isError && <ErrorState error={blocking.error} onRetry={() => void blocking.refetch()} />}
       {deliveries.isError && <ErrorState error={deliveries.error} onRetry={() => void deliveries.refetch()} />}
+      <ConversationItems items={attention} close={callbacks.onHandoff} />
       {approvals.map(({ conversation, key }) => (
         <Link
           key={key}
@@ -51,7 +54,7 @@ export function InboxPanel({ conversationId, ...callbacks }: { conversationId: s
         <InboxGroups
           {...callbacks}
           conversationId={conversationId}
-          hasApprovals={approvals.length > 0}
+          hasApprovals={approvals.length + attention.length > 0}
           blocking={blocking.data}
           deliveries={deliveries.data}
         />

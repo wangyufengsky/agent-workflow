@@ -83,7 +83,6 @@ import {
   developmentPermissionRules,
   developmentReadMcp,
   type OpencodeClient,
-  type OpencodeError,
   type OpencodeEvent,
   OpencodeEventType,
   type OpencodeModel,
@@ -155,7 +154,7 @@ export type AssistantServiceDeps = {
   timeZone: string;
 };
 
-type TurnOutcome = { error: OpencodeError | undefined; visibleText?: string } | { requestError: unknown };
+type TurnOutcome = Awaited<AssistantPrompt['completed']> | { requestError: unknown };
 type TurnSelection = { model: string | null; efforts: ModelEffort[] };
 type Turn = {
   batch?: DispatchRecord[] | undefined;
@@ -958,6 +957,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const turn = live.get(id)?.turn;
     if (!turn) return;
     unit.transact(() => {
+      if (turn.outcome && 'steps' in turn.outcome) {
+        for (const step of turn.outcome.steps ?? []) {
+          usage.message(id, step.messageId, step.parentMessageId);
+          usage.step(id, step.messageId, step.partId, step.tokens);
+        }
+      }
       usage.finish(id, reason);
       const finished = automation.finish(turn.id, reason, problem);
       automatic.turnEnded(id, turn.id, reason);

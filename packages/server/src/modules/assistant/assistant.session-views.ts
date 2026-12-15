@@ -2,7 +2,6 @@ import {
   DispatchStatus as D,
   DispatchKind as K,
   SessionRequestStatus as R,
-  SESSION_MAX_AUTOMATIC_TURNS,
   SESSION_TIMELINE_LIMIT,
   type SessionListDTO,
   type SessionRequestDTO,
@@ -13,9 +12,9 @@ import type { Db } from '../../core/db/database.ts';
 import { assistantDispatches as dispatches } from './assistant.dispatch.table.ts';
 import { createAssistantRepo } from './assistant.repo.ts';
 import { type createSessionAccess, grantScope, sessionDenied } from './assistant.session-access.ts';
+import { sessionTurnCounts } from './assistant.session-budget.ts';
 import type { createSessionWaits } from './assistant.session-waits.ts';
 import {
-  sessionExtensions as extensions,
   sessionGrants as grants,
   sessionMessages as messages,
   sessionRequests as requests,
@@ -52,26 +51,7 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
       .get();
     return { id, projectName, branch, commit, goal, status, problem, result: result ?? null };
   }
-  function counts(rootIds: string[]) {
-    const used = db
-      .select({ id: rootTurns.rootId, total: sql<number>`count(*)` })
-      .from(rootTurns)
-      .where(inArray(rootTurns.rootId, rootIds))
-      .groupBy(rootTurns.rootId)
-      .all();
-    const extra = db
-      .select({ id: extensions.rootId, total: sql<number>`count(*)` })
-      .from(extensions)
-      .where(inArray(extensions.rootId, rootIds))
-      .groupBy(extensions.rootId)
-      .all();
-    const usedBy = new Map(used.map((r) => [r.id, r.total]));
-    const extraBy = new Map(extra.map((r) => [r.id, r.total]));
-    return (id: string) => ({
-      autoTurns: usedBy.get(id) ?? 0,
-      turnLimit: SESSION_MAX_AUTOMATIC_TURNS + (extraBy.get(id) ?? 0),
-    });
-  }
+  const counts = (ids: string[]) => sessionTurnCounts(db, ids);
   const full = (rootId: string) => {
     const { autoTurns, turnLimit } = counts([rootId])(rootId);
     return autoTurns >= turnLimit;

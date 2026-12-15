@@ -8,6 +8,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { INBOX_COPY as C } from '../../copy/tasks.ts';
 import { tasksQuery } from '../tasks/tasks.queries.ts';
+import { ConversationItems, useConversationItems } from './conversation-items.tsx';
 import { inboxPagesQuery } from './inbox.queries.ts';
 import { InboxCard } from './inbox-card.tsx';
 
@@ -22,7 +23,8 @@ export function InboxPage() {
   const toMerge = deliveries.data?.pages.flatMap((page) => page.items);
   const tasks = useQuery(tasksQuery());
   const groups = Map.groupBy(waiting ?? [], (item: InboxItemDTO) => item.taskId ?? '');
-  const empty = waiting?.length === 0 && toMerge?.length === 0;
+  const attention = useConversationItems();
+  const empty = attention.length === 0 && waiting?.length === 0 && toMerge?.length === 0;
   return (
     <div className="page">
       <div className="page-head">
@@ -40,8 +42,13 @@ export function InboxPage() {
           <h2 className="sec-t" data-testid="inbox-waiting">
             {C.waiting}
           </h2>
-          {waiting.length === 0 && <p className="hint">{C.noneWaiting}</p>}
+          {attention.length === 0 && waiting.length === 0 && <p className="hint">{C.noneWaiting}</p>}
         </>
+      )}
+      {attention.length > 0 && (
+        <div className="col">
+          <ConversationItems items={attention} />
+        </div>
       )}
       {[...groups].map(([taskId, group]) => {
         const task = tasks.data?.find((t) => t.id === taskId);

@@ -943,7 +943,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 三项契约均不直接暴露给助手。规则变动和运行状态通过所属会话的 AssistantUpdated 失效。原确认操作只在批准创建或修改会话规则时可选传 ruleSpec 覆盖提议，不允许替换原会话、目标规则、修订、操作或请求键。
 
-确认未授权的联系提议时可传 contact，字段与 begin 相同，由提议提供会话和调用键。不可替换有既定授权的提议。无唯一目标且未传 contact 时拒绝，保留待审。Conversation 返回 automationPaused 和可选 activity，包含待处理、待核实、排队、等待模式与截止、有效规则数、是否存在暂停和下次运行，不含目标内容。
+确认未授权的联系提议时可传 contact，字段与 begin 相同，由提议提供会话和调用键。不可替换有既定授权的提议。无唯一目标且未传 contact 时拒绝，保留待审。Conversation 返回 automationPaused 和可选 activity，包含待处理、待核实、排队、等待模式与截止、有效规则数、是否存在暂停和下次运行。activity.requests 只给出需要用户补充或追加额度的 { requestId, budgetHeld } 列表，不含问题或目标正文。
 
 ## 会话上下文的可见证据
 

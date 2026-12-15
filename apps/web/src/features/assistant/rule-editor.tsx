@@ -60,6 +60,7 @@ export function RuleEditor({ owner, ownerTitle, rule, proposal, close }: Props) 
   };
   return (
     <Dialog
+      scrollBody
       open
       title={label}
       description={ownerTitle + ' · ' + C.editorHelp}

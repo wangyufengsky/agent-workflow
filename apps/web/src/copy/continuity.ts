@@ -100,6 +100,7 @@ export const EXCHANGE_COPY = {
   stopAuto: '停止自动工作',
   stopBody: '取消本对话未完成的请求和等待，暂停定时检查，并停止正在执行的自动轮次。用户发起的当前轮次不受影响。',
   check: '重新核实',
+  verifyDelivery: '发送状态待核实',
   unknown: '上次发送状态无法确认，已停止自动重发。',
   ack: '结束这次投递',
   ackBody: '请先核对原对话。此操作不会重发消息。如仍需结果，请明确发起新请求。',

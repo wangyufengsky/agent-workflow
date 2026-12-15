@@ -33,10 +33,11 @@ type Contact = {
   id: string;
   excerpt?: string | undefined;
   project?: string | undefined;
+  returnFocus?: HTMLElement | null | undefined;
 };
 const useContact = create<{ request: Contact | null }>(() => ({ request: null }));
-export const startContact = (id: string, excerpt?: string, project?: string) =>
-  useContact.setState({ request: { id, excerpt, project } });
+export const startContact = (id: string, excerpt?: string, returnFocus?: HTMLElement | null) =>
+  useContact.setState({ request: { id, excerpt, returnFocus } });
 const close = () => useContact.setState({ request: null });
 export function ContactHost() {
   const { request } = useContact();
@@ -47,6 +48,7 @@ export function ContactForm({
   id,
   excerpt,
   project: initial,
+  returnFocus,
   proposal,
   onClose = close,
 }: Contact & { onClose?: () => void }) {
@@ -161,6 +163,8 @@ export function ContactForm({
   return (
     <Dialog
       open
+      scrollBody
+      returnFocus={returnFocus}
       title={C.contact}
       description={C.explain}
       onOpenChange={(open) => {

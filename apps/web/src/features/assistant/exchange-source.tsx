@@ -12,6 +12,7 @@ export function ExchangeSource({ link, close }: { link: SessionLink; close: () =
   const query = useQuery(sourceQuery(link));
   return (
     <Dialog
+      scrollBody
       open
       title={C.sourcePreview}
       onOpenChange={close}

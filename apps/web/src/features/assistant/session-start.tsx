@@ -1,4 +1,5 @@
 import type { AssistantConversationDTO } from '@aw/shared';
+import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
@@ -13,9 +14,18 @@ type Props = {
   projectId: string | null;
   seq?: number;
   text?: string;
+  returnFocus?: HTMLElement | null;
   close?: () => void;
 };
-export function WorkChoices({ conversation, projectId, close, seq, text, welcome }: Props & { welcome?: boolean }) {
+export function WorkChoices({
+  conversation,
+  projectId,
+  close,
+  seq,
+  text,
+  welcome,
+  returnFocus,
+}: Props & { welcome?: boolean }) {
   const start = (kind: WorkRequest['kind']) => {
     close?.();
     startWork({ kind, id: conversation?.id, projectId, seq, text });
@@ -27,7 +37,7 @@ export function WorkChoices({ conversation, projectId, close, seq, text, welcome
           icon="message"
           onClick={() => {
             close?.();
-            startContact(conversation.id, text);
+            startContact(conversation.id, text, returnFocus);
           }}
         >
           {EXCHANGE_COPY.contact}
@@ -46,10 +56,17 @@ export function WorkChoices({ conversation, projectId, close, seq, text, welcome
   );
 }
 export function StartCollaboration(props: Props & { close: () => void }) {
+  const [trigger] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
   return (
-    <Dialog open title={C.collaborate} description={COLLABORATION_COPY.launchHelp} onOpenChange={props.close}>
+    <Dialog
+      open
+      returnFocus={trigger}
+      title={C.collaborate}
+      description={COLLABORATION_COPY.launchHelp}
+      onOpenChange={props.close}
+    >
       <div className="col">
-        <WorkChoices {...props} />
+        <WorkChoices {...props} returnFocus={trigger} />
       </div>
     </Dialog>
   );

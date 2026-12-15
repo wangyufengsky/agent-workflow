@@ -82,7 +82,8 @@ export const SETTINGS_COPY = {
   contextEngine: '启用上下文引擎',
   followConversation: '跟随当前对话模型',
   contextHint: '仅用于后台生成可回查的摘要。指定后，符合条件的历史会发送给所选模型。不可用时保留原文，不自动更换。',
-  engineHint: '关闭后保留模型选择，停止自动折叠和后台摘要。仍可使用 OpenCode 原生手动压缩。',
+  engineHint:
+    '启用后，OpenCode 下次初始化对话目录时生效。关闭后保留模型选择，停止自动折叠和后台摘要。仍可使用 OpenCode 原生手动压缩。',
   contextUnavailable: '所选模型在当前环境不可用',
   defaultModel: '默认模型',
   effort: '思考强度',

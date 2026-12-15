@@ -275,6 +275,8 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
       'check',
       'check',
     ]);
+    expect(verified.reduce((sum, request) => sum + request.autoTurns, 0)).toBe(5);
+    expect(verified.every((request) => request.unknownTurns === 0)).toBe(true);
     expect(model.errors).toEqual([]);
     expect(Math.max(...slots)).toBe(1);
     expect(slots).toContain(0);

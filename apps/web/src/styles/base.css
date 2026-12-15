@@ -1353,6 +1353,28 @@ button.card:hover,
   gap: 8px;
   padding: 16px 22px 20px;
 }
+.dialog[data-scroll-body] {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 32px);
+  width: min(520px, calc(100% - 32px));
+  overflow: hidden;
+}
+.dialog[data-scroll-body] .dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--s-4);
+}
+.dialog[data-scroll-body] .dialog-body > p:first-of-type {
+  margin-bottom: var(--s-3);
+}
+.dialog[data-scroll-body] .dialog-foot {
+  flex: none;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--hairline);
+  padding-block: var(--s-3);
+}
 .menu {
   position: absolute;
   z-index: 30;

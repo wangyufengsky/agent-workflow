@@ -566,6 +566,7 @@ export function createSessionExchange(
           } else {
             if (!views.item(row).budgetHeld) throw intentConflict();
             db.insert(extensions).values({ ownerId: id, requestId, rootId: row.rootId, clientKey }).run();
+            changed(row.ownerId, row.targetId);
             unit.afterCommit(() => {
               for (const owner of queue.pendingOwners()) assistant.flushLater(owner.id);
             });

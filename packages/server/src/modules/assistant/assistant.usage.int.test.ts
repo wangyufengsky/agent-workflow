@@ -30,7 +30,10 @@ beforeEach(async () => {
   clock = createFakeClock();
   t = await createTestApp({ clock });
 });
-afterEach(() => t.close());
+afterEach(() => {
+  vi.restoreAllMocks();
+  return t.close();
+});
 const create = async () => (await t.call(createConversationOp, {})).body.id;
 const send = (id: string) => t.call(sendAssistantMessageOp, { id, text: '你好', context: HOME });
 const get = async (id: string) => (await t.call(getConversationOp, { id })).body;
@@ -559,4 +562,23 @@ describe('助手真实用量与单轮时限', () => {
     expect(t.app.services.assistant.transcript(id, 0).entries.filter((entry) => entry.kind === 'error')).toEqual([]);
     await t.call(abortAssistantOp, { id });
   });
+});
+
+it('同步回执先到时保存可核对的末步用量，来自流的同一步不再累加', async () => {
+  const id = await create();
+  const step = { partId: 'prt_final', messageId: 'msg_reply', tokens: { input: 67, output: 13 } };
+  let sessionId = '';
+  vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
+    sessionId = input.sessionId;
+    return {
+      accepted: Promise.resolve(),
+      started: Promise.resolve(),
+      isRunning: async () => false,
+      completed: Promise.resolve({ error: undefined, steps: [{ ...step, parentMessageId: input.messageId }] }),
+    };
+  });
+  await send(id);
+  expect((await get(id)).usage.latest).toMatchObject({ status: 'completed', tokensInput: 67, tokensOutput: 13 });
+  t.fake.replay([{ type: OpencodeEventType.StepFinished, sessionId, ...step, cost: 0 }]);
+  expect((await get(id)).usage.latest).toMatchObject({ tokensInput: 67, tokensOutput: 13 });
 });

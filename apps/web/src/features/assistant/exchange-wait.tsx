@@ -126,6 +126,7 @@ export function WaitForm({ id, rows, close }: { id: string; rows: SessionRequest
   });
   return (
     <Dialog
+      scrollBody
       open
       title={C.wait}
       onOpenChange={close}

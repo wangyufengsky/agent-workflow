@@ -50,7 +50,16 @@ export type AssistantPrompt = {
   started: Promise<void>;
   /** SSE 丢失时查原生状态；独占会话的 busy/retry 才能证明已启动。 */
   isRunning(): Promise<boolean>;
-  completed: Promise<{ error: OpencodeError | undefined; visibleText?: string }>;
+  completed: Promise<{
+    error: OpencodeError | undefined;
+    visibleText?: string;
+    steps?: Array<{
+      messageId: string;
+      parentMessageId: string;
+      partId: string;
+      tokens: { input: number; output: number };
+    }>;
+  }>;
 };
 
 export type ModelRef = { providerId: string; modelId: string };
@@ -519,6 +528,15 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
             ),
           ).then(({ data }) => ({
             error: 'error' in data.info ? data.info.error : undefined,
+            // 私有会话在 HTTP 完成后可立即清理，末步事件流未必先到。按原始 part ID 与 SSE 去重。
+            steps:
+              data.info.role === 'assistant' && data.info.parentID === messageId && data.info.sessionID === sessionId
+                ? data.parts.flatMap((p) =>
+                    p.type === 'step-finish' && p.messageID === data.info.id && p.sessionID === sessionId
+                      ? [{ messageId: p.messageID, parentMessageId: messageId, partId: p.id, tokens: p.tokens }]
+                      : [],
+                  )
+                : [],
             visibleText: data.parts
               .flatMap((p) => (p.type === 'text' && !p.synthetic && !p.ignored ? [p.text] : []))
               .join('\n'),

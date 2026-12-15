@@ -74,6 +74,7 @@ export type AssistantUsageDTO = z.infer<typeof assistantUsageSchema>;
 
 const assistantActivitySchema = z.object({
   needsAttention: z.boolean(),
+  requests: z.array(z.object({ requestId: z.string(), budgetHeld: z.boolean() })),
   uncertain: z.boolean(),
   queued: z.boolean(),
   waiting: z.enum(SessionWaitMode).nullable(),
