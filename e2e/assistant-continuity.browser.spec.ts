@@ -397,3 +397,96 @@ test('待核实投递可查原往来，重新核实与人工结束都不会自�
   const after = await request.get(chats + '/' + target + '/exchange/requests', { headers: AUTH });
   expect((await after.json()).items).toHaveLength(1);
 });
+
+test('沿用其他项目的授权时清空摘录，保留问题并且不自动发出', async ({ page, request, ownConversation }) => {
+  const a = await createProject(request, null);
+  const b = await createProject(request, null);
+  const id = await conversation(request, ownConversation, '核实授权');
+  const target = await conversation(request, ownConversation, '公共校验', b.id);
+  const grant = await request.post(chats + '/' + id + '/exchange/access', {
+    headers: AUTH,
+    data: { projectId: b.id, targetId: target },
+  });
+  await expect(grant).toBeOK();
+  await page.goto('/?conversation=' + id);
+  await button(page, '协作').click();
+  await button(page, '发起协作').click();
+  await page.getByRole('dialog').getByRole('button', { name: '联系助手' }).click();
+  const dialog = page.getByRole('dialog', { name: '联系助手' });
+  await dialog.getByRole('combobox', { name: '目标项目' }).selectOption(a.id);
+  await dialog.getByLabel('问题或通知').fill('确认校验方式');
+  await dialog.getByText('随问题附上摘录', { exact: true }).click();
+  const material = dialog.getByLabel('随请求发送');
+  await material.fill('仅发给第一个项目');
+  await dialog.getByRole('combobox', { name: '沿用授权' }).selectOption((await grant.json()).id);
+  await expect(material).toHaveValue('');
+  await expect(dialog).not.toContainText('仅发给第一个项目');
+  await expect(dialog.getByLabel('问题或通知')).toHaveValue('确认校验方式');
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  expect(
+    (await (await request.get(chats + '/' + target + '/exchange/requests', { headers: AUTH })).json()).items,
+  ).toHaveLength(0);
+});
+
+test('确认时目标刚归档，明确失败后重新核对只向用户新选择的对话发一次', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const id = await conversation(request, ownConversation, '复核发起');
+  const target = await conversation(request, ownConversation, '原收件人', project.id);
+  const replacement = await conversation(request, ownConversation, '替代收件人', project.id);
+  await pause(request, replacement);
+  await page.goto('/?conversation=' + id);
+  const composer = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await queueAssistantTurn(request, [
+    appTool('contact_session', {
+      project: project.name,
+      target: '原收件人',
+      goal: '检查校验',
+      expected: '说明差异',
+      material: '原收件人的资料',
+    }),
+    { type: 'text', text: '请先确认。' },
+  ]);
+  await composer.fill('核对校验');
+  await composer.press('ControlOrMeta+Enter');
+  const card = page.getByTestId('confirmation-card').first();
+  await card.getByRole('button', { name: '核对目标和材料' }).click();
+  const dialog = page.getByRole('dialog', { name: '联系助手' });
+  await expect(dialog.getByLabel('目标对话')).toHaveValue(target);
+  const question = dialog.getByLabel('问题或通知');
+  await question.fill('保留这次人工修改');
+  await page.route(
+    '**/confirmations/*/confirm',
+    async (route) => {
+      await expect(await request.patch(chats + '/' + target, { headers: AUTH, data: { archived: true } })).toBeOK();
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const result = page.waitForResponse((r) => r.url().endsWith('/confirm') && r.request().method() === 'POST');
+  const send = dialog.getByRole('button', { name: '发起请求' });
+  await send.click();
+  expect((await (await result).json()).result?.ok).toBe(false);
+  const items = async (c: string) =>
+    (await (await request.get(chats + '/' + c + '/exchange/requests', { headers: AUTH })).json()).items;
+  expect(await items(replacement)).toHaveLength(0);
+  await page.reload();
+  const review = card.getByRole('button', { name: '重新核对后发起' });
+  await expect(review).toBeVisible();
+  await review.click();
+  await expect(question).toHaveValue('保留这次人工修改');
+  await expect(dialog.getByLabel('随请求发送')).toHaveValue('原收件人的资料');
+  await expect(send).toBeDisabled();
+  await dialog.getByLabel('目标对话').selectOption(replacement);
+  await expect(dialog.getByLabel('随请求发送')).toHaveValue('');
+  await send.click();
+  await expect(dialog).toBeHidden();
+  expect(await items(replacement)).toMatchObject([{ goal: '保留这次人工修改', targetId: replacement }]);
+  // 从旧卡再次核对相同内容也只能定位到此次结果。
+  await page.reload();
+  await review.click();
+  await dialog.getByLabel('目标对话').selectOption(replacement);
+  await send.click();
+  await expect(dialog).toBeHidden();
+  expect(await items(replacement)).toHaveLength(1);
+  expect(await items(id)).toHaveLength(1);
+});

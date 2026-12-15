@@ -16,6 +16,7 @@ export const EXCHANGE_COPY = {
   pausedRule: '定时任务已暂停',
   timed: (reason: string, at: number | null) => (at === null ? reason : reason + ' · ' + formatDateTime(at)),
   review: '核对目标和材料',
+  retryContact: '重新核对后发起',
   approveDetails: '本次只发送所示内容，获准的只读资料范围可在协作中撤销。',
   proposalHelp: '确认将要发送的内容，不会附带其他对话记录。',
   ambiguous: '请手动选择目标。名称相同或无法匹配时不会自动发送。',

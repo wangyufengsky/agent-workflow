@@ -26,7 +26,7 @@ import { useCancelCall, useConfirmCall } from './assistant.queries.ts';
 import styles from './cards.module.css';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { openCollaboration } from './collaboration-status.ts';
-import { ContinuityProposal, isContinuity, needsDestination } from './continuity-proposal.tsx';
+import { ContinuityProposal, canReviewFailedContact, isContinuity, needsDestination } from './continuity-proposal.tsx';
 import { DelegationProposal } from './delegation-proposal.tsx';
 import { InputSummary } from './input-summary.tsx';
 import { RequirementsImpact } from './requirements-impact.tsx';
@@ -92,7 +92,7 @@ function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   return (
     <p className={styles.outcome} data-tone="danger">
       <Icon name="alert" size="sm" />
-      {C.failed} · {ERROR_COPY[result.error.code]} {C.retry}
+      {C.failed} · {ERROR_COPY[result.error.code]} {!canReviewFailedContact(confirmation) && C.retry}
     </p>
   );
 }

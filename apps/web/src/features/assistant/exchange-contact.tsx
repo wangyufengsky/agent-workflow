@@ -56,7 +56,9 @@ export function ContactForm({
 }: Contact & { onClose?: () => void }) {
   const offline = useSettings()['network.offline'];
   const plan = proposal ? proposeSessionContactOp.input.parse(proposal.input) : undefined;
-  const candidate = plan?.selection;
+  const saved = proposal?.result?.ok === false ? plan?.approved : undefined;
+  const candidate = saved ?? plan?.selection;
+  const draft = saved ?? plan;
   const client = useQueryClient();
   const key = useCommandKey();
   const projects = useQuery(projectsQuery),
@@ -65,19 +67,19 @@ export function ContactForm({
   const [search, find] = useState(''),
     [projectId, choose] = useState(initial ?? candidate?.projectId ?? ''),
     [targetId, select] = useState(candidate?.targetId ?? '');
-  const [existing, mode] = useState(!!plan?.target),
-    [notice, notify] = useState(!!plan?.notice),
+  const [existing, mode] = useState(saved ? !!saved.targetId : !!plan?.target),
+    [notice, notify] = useState(!!draft?.notice),
     [grantId, reuse] = useState('');
-  const [title, name] = useState(plan?.title ?? ''),
-    [goal, ask] = useState(plan?.goal ?? ''),
-    [expected, want] = useState(plan?.expected ?? ''),
-    [material, attach] = useState(excerpt ?? plan?.material ?? ''),
-    [alias, label] = useState('');
-  const [files, changeFiles] = useState<string[]>([]),
-    [history, changeHistory] = useState<number[]>([]);
-  const [amount, changeAmount] = useState('');
-  const [relays, selectRelays] = useState<string[]>([]);
-  const [pinned, pin] = useState('');
+  const [title, name] = useState(draft?.title ?? ''),
+    [goal, ask] = useState(draft?.goal ?? ''),
+    [expected, want] = useState(draft?.expected ?? ''),
+    [material, attach] = useState(excerpt ?? draft?.material ?? ''),
+    [alias, label] = useState(saved?.displayName ?? '');
+  const [files, changeFiles] = useState(saved?.returnPaths ?? []);
+  const [history, changeHistory] = useState(saved?.returnHistory ?? []);
+  const [amount, changeAmount] = useState(saved?.costLimitUsd?.toString() ?? '');
+  const [relays, selectRelays] = useState(saved?.relayGrantIds ?? []);
+  const [pinned, pin] = useState(saved?.commit ?? '');
   const items = projects.data ?? [];
   const project = items.find((p) => p.id === projectId);
   const branches = useQuery({ ...gitBranchesQuery(projectId), enabled: !!projectId && !grantId });
@@ -97,7 +99,8 @@ export function ContactForm({
   const paths = selected?.returnPaths ?? files,
     seqs = selected?.returnHistory ?? history;
   const selectedTitle = target?.title || title.trim() || goal.trim().split('\n')[0]?.slice(0, 80) || C.untitled;
-  function reset() {
+  function reset(clearExcerpt: boolean) {
+    if (clearExcerpt) attach('');
     select('');
     reuse('');
     notify(false);
@@ -109,7 +112,7 @@ export function ContactForm({
     changeAmount('');
   }
   function pick(g?: SessionAccessDTO) {
-    reset();
+    reset(!!projectId);
     if (!g) return;
     find('');
     choose(g.projectId);
@@ -158,6 +161,8 @@ export function ContactForm({
         material: material.trim() || undefined,
         title: existing ? undefined : selectedTitle,
       };
+      // 只允许明确失败的提议经用户复核后再次发起。复用原调用键，防止旧卡片重复发出。
+      if (saved && plan) return callOperation(beginSessionContactOp, { ...input, ...grant, clientKey: plan.clientKey });
       if (proposal) {
         const confirmed = await callOperation(confirmAssistantCallOp, {
           id: proposal.id,
@@ -251,10 +256,9 @@ export function ContactForm({
                 className="select"
                 value={projectId}
                 onChange={(e) => {
-                  reset();
+                  reset(!!projectId);
                   choose(e.target.value);
                   find('');
-                  if (projectId) attach('');
                 }}
               >
                 <option value="">{C.choose}</option>
@@ -279,7 +283,7 @@ export function ContactForm({
                     name="target"
                     checked={existing === value}
                     onChange={() => {
-                      reset();
+                      reset(!!targetId);
                       mode(value);
                     }}
                   />
@@ -296,9 +300,8 @@ export function ContactForm({
                   disabled={!project}
                   value={targetId}
                   onChange={(e) => {
-                    reset();
+                    reset(!!targetId);
                     select(e.target.value);
-                    if (targetId) attach('');
                   }}
                 >
                   <option value="">{C.select}</option>
@@ -426,7 +429,7 @@ export function ContactForm({
         {target && !grantId && !notice && (
           <RelayOptions key={target.id} id={target.id} selected={relays} change={selectRelays} />
         )}
-        <details className={s.fold} open={!!excerpt || !!plan?.material || undefined}>
+        <details className={s.fold} open={!!excerpt || !!draft?.material || undefined}>
           <summary>{C.material}</summary>
           <textarea
             className="textarea"

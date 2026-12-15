@@ -30,6 +30,15 @@ export function needsDestination(c: AssistantConfirmationDTO) {
   return c.operationId === proposeSessionContactOp.id && !c.input.grantId;
 }
 
+export function canReviewFailedContact(c: AssistantConfirmationDTO) {
+  return (
+    needsDestination(c) &&
+    c.status === AssistantConfirmationStatus.Confirmed &&
+    c.result?.ok === false &&
+    !!c.input.approved
+  );
+}
+
 export function ContinuityProposal({ confirmation: c }: Props) {
   const { data: chats } = useQuery(conversationsQuery);
   const [editing, edit] = useState(false);
@@ -56,6 +65,7 @@ export function ContinuityProposal({ confirmation: c }: Props) {
   const plan = proposeSessionContactOp.input.parse(c.input);
   const selection = plan.approved ?? plan.selection;
   const content = plan.approved ?? plan;
+  const failed = canReviewFailedContact(c);
   return (
     <div className={s.stack}>
       <ContactRoute confirmation={c} from={from} />
@@ -74,12 +84,12 @@ export function ContinuityProposal({ confirmation: c }: Props) {
       )}
       {!selection && !plan.grantId && <p className={s.warn}>{C.ambiguous}</p>}
       <p className={s.quiet}>{C.approveDetails}</p>
-      {pending && needsDestination(c) && (
+      {((pending && needsDestination(c)) || failed) && (
         <Button size="sm" onClick={() => edit(true)}>
-          {C.review}
+          {failed ? C.retryContact : C.review}
         </Button>
       )}
-      {pending && editing && <ContactForm proposal={c} id={c.conversationId} onClose={() => edit(false)} />}
+      {(pending || failed) && editing && <ContactForm proposal={c} id={c.conversationId} onClose={() => edit(false)} />}
     </div>
   );
 }
