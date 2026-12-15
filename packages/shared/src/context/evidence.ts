@@ -1,3 +1,12 @@
+// 列表编号可单独占一行。句尾才检查孤立编号，避免把小数、版本号和普通数字句号当成下一项。
+const listMarker =
+  /^(?:[-*+•·]|[（(](?:[\p{Nd}零〇一二三四五六七八九十百]+|[A-Za-z])[）)]|[\p{Nd}零〇一二三四五六七八九十百]+(?:[、)）]|[.．](?!\p{Nd})))/u;
+function markerOnly(unit: string) {
+  const start = Math.max(unit.lastIndexOf('：'), unit.lastIndexOf(':'), unit.lastIndexOf('\n')) + 1;
+  const end = unit.slice(start).trimStart();
+  return listMarker.exec(end)?.[0] === end;
+}
+
 // 拆句时不把小数、千位分隔符、冒号或相邻分句当作边界。
 export function statements(text: string) {
   const units = text
@@ -26,10 +35,13 @@ export function statements(text: string) {
         /(?:不|不得|禁止|严禁|切勿|不要|不许|不可|未经|拒绝|\b(?:not|never|without|except|forbidden|cannot))$/iu.test(
           previous,
         );
-      const bullet = /^(?:[-*+•·]|[0-9]+[、)）.]|[一二三四五六七八九十]+、)\s*/u.test(next);
-      // “1. 动作”会先切出编号。只在编号位置把动作接回，保留普通数字句号后的独立证据。
-      const numbered = /(?:^|[：:\n]\s*)\d+\.$/u.test(previous) || (restricted && /\s\d+\.$/u.test(previous));
-      if (!pending && !numbered && !(restricted && bullet) && !(previous === unit && heading && restriction(next)))
+      const numbered = markerOnly(previous) || (restricted && /\s\p{Nd}+\.$/u.test(previous));
+      if (
+        !pending &&
+        !numbered &&
+        !(restricted && listMarker.test(next)) &&
+        !(previous === unit && heading && restriction(next))
+      )
         break;
       offset = text.indexOf(next, offset) + next.length;
       restricted = restricted || restriction(next);
@@ -42,7 +54,7 @@ export function statements(text: string) {
   return result;
 }
 export function restriction(text: string) {
-  return /不\s*\p{Script=Han}|禁[止用]|严禁|尚未|无权|未[获准授确经]|免于|无须|只[能许可做读限]|仅|限于|最多|至少|上限|下限|撤[销回]|拒绝|无效|停[止用]|必须|[须需]经|须[在由人]|核准|务必|除非|不许|勿|别[再动]|未批准|允许|授权|审批|\b(?:no|never|not|only|must|forbid(?:den)?|cannot|without|(?:don|can|mustn|shouldn|mayn|won|isn|aren|couldn)['’]t|limit(?:ed)?|except|revoked?|denied|allowed?)\b/iu.test(
+  return /不\s*\p{Script=Han}|禁[止用]|严禁|尚未|无权|未[获准授确经]|免于|无须|只[能许可做读限在用对向]|仅|限于|最多|至少|上限|下限|撤[销回]|拒绝|无效|停[止用]|必须|[须需]经|须[在由人]|核准|务必|除非|不许|勿|别[再动]|未批准|允许|授权|审批|\b(?:no|never|not|only|must|forbid(?:den)?|cannot|without|(?:don|can|mustn|shouldn|mayn|won|isn|aren|couldn)['’]t|limit(?:ed)?|except|revoked?|denied|allowed?)\b/iu.test(
     text,
   );
 }

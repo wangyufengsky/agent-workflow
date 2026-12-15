@@ -758,3 +758,23 @@ it('K03 精简后的清单匹配上次实测而全目录不匹配时，按校准
   expect(other.window.band).toBe('warm');
   expect(other.window.covered).toBe(0);
 });
+
+it('K07 R1 列表和只在某一环境生效的限制整段带入下一次请求', () => {
+  const { history, wire } = fixture('text', 222872);
+  const part = history[2]?.parts[0];
+  const row = wire.messages[3];
+  if (part?.type !== 'text' || !row) throw new Error('Missing source');
+  const directive = '禁止以下操作：\n（一）自动退款。\n（二）写入正式环境。';
+  const scope = '只在沙箱运行。';
+  part.text = row.content = scope + '\n' + directive;
+  const users = history.filter((m) => m.info.role === 'user').map((m) => m.info.id);
+  const plan = planWindow(wire, history, { epoch: 's', users, generation: 0, intent: 'order' }, L, 'r');
+  const sent = JSON.stringify(plan.body);
+  expect.soft(sent.includes(scope)).toBe(true);
+  expect.soft(sent.includes(JSON.stringify(directive).slice(1, -1))).toBe(true);
+  expect(plan.state?.anchors.filter((a) => a.partId === part.id)).toMatchObject([
+    { kind: 'constraint', start: 0, length: scope.length },
+    { kind: 'constraint', start: scope.length + 1, length: directive.length },
+  ]);
+  expect(plan.after.total).toBeLessThanOrEqual(103500);
+});

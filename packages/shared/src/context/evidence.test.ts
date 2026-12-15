@@ -20,3 +20,15 @@ it.each([
   expect(item).not.toBe('');
   expect(verifiedExcerpt(source, item, 'fact', true)).toBe(false);
 });
+
+it.each([
+  ['不得执行以下操作：\n（一）退款。\n（二）发布。', '（二）发布。'],
+  ['Never:\n(1) cancel the order.\n(2) issue a refund.', '(2) issue a refund.'],
+  ['禁止以下事项。\n（１）发件。\n（２）写库。', '（２）写库。'],
+  ['不得执行：\n（1）\n退款。\n（2）\n提交。', '提交。'],
+])('R1 括号列表的后项不能单独成为肯定证据（%s）', (directive, last) => {
+  const source = directive + '\n另行核实。';
+  expect(statements(source)).toEqual([directive, '另行核实。']);
+  expect(verifiedExcerpt(source, last, 'decision', true)).toBe(false);
+  expect(verifiedExcerpt(source, directive, 'constraint', true)).toBe(true);
+});

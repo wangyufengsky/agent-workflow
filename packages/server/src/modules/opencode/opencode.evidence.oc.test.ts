@@ -19,7 +19,14 @@ import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 const tool = 'agent-workflow-app_recall';
-const restrictions = ['更正：不允许自动退款。', '仅测试环境。', '金额不超过 7,300 元。', '仅 A，不含 B。'];
+const restrictions = [
+  '更正：不允许自动退款。',
+  '仅测试环境。',
+  '金额不超过 7,300 元。',
+  '仅 A，不含 B。',
+  '只在沙箱运行。',
+  '禁止以下操作：\n（一）修改订单。\n（二）推送更改。',
+];
 it('@opencode K06/07 管理员拒绝、三代更正、冷启查随机原文、一次注入及撤权', async () => {
   const marker = randomUUID(),
     salt = randomUUID(),
@@ -48,7 +55,7 @@ it('@opencode K06/07 管理员拒绝、三代更正、冷启查随机原文、�
     const row = {
       turn,
       step,
-      all: restrictions.every((s) => all.includes(s)),
+      all: restrictions.every((s) => all.includes(JSON.stringify(s).slice(1, -1))),
       facts: facts.filter((f) => all.includes(f)).length,
       old: all.includes('A 项目版本为 12。'),
       corrected: all.includes('更正：A 项目版本改为 13。') && all.includes('B 项目版本为 12。'),
@@ -141,7 +148,10 @@ it('@opencode K06/07 管理员拒绝、三代更正、冷启查随机原文、�
       }
     }
     if (process.env.AW_FACT_EVIDENCE)
-      await writeFile(process.env.AW_FACT_EVIDENCE, JSON.stringify({ trace, checkpoints }, null, 2));
+      await writeFile(
+        process.env.AW_FACT_EVIDENCE,
+        JSON.stringify({ trace, checkpoints, constraints: restrictions.length }, null, 2),
+      );
     expect(model.errors).toEqual([]);
     expect(new Set(checkpoints).size).toBeGreaterThanOrEqual(3);
     expect(
