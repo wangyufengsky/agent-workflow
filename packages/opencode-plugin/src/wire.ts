@@ -234,6 +234,11 @@ export function workingSet(
   const inspect =
     /通知|收件箱|调查|来信|inspect_session_request/u.test(goal) ||
     recent.some((n) => n.endsWith('_inspect_session_request'));
+  const documentProcessor =
+    /文档处理员|\bdocument processor\b/iu.test(goal) ||
+    words.has('process_document') ||
+    words.has('agent-workflow-app_process_document') ||
+    words.has('agent-workflow_process_document');
   const project = /项目|project|仓库/iu.test(goal);
   const chart = /图表|图形|柱状|折线|饼图|数据对比|统计|chart/iu.test(goal);
   const flow = /流程|工作流|workflow|flowchart/iu.test(goal);
@@ -244,6 +249,8 @@ export function workingSet(
       return minimal && waitingForReplies && !requested.includes(name) ? 3 : 0;
     if (follow && /^agent-workflow-app_(?:check_session_task|wait_for_sessions)$/.test(name)) return 0;
     if (inspect && name === 'agent-workflow-app_inspect_session_request') return 0;
+    // 用户点名处理员时，直接读附件不能代替这份委派。仍只在本轮授权集合里选择。
+    if (documentProcessor && /^agent-workflow(?:-app)?_process_document$/.test(name)) return 0;
     if (
       !name ||
       name === 'StructuredOutput' ||

@@ -778,3 +778,29 @@ it('K07 R1 列表和只在某一环境生效的限制整段带入下一次请求
   ]);
   expect(plan.after.total).toBeLessThanOrEqual(103500);
 });
+
+it.each([true, false])('K10 明确委派文档处理员时仅优先提供获准的原工具，最小工作集 %s', (minimal) => {
+  const process = 'agent-workflow-app_process_document';
+  const goal = '请让文档处理员用附件的原文读取服务约定。';
+  const tools = Array.from({ length: 80 }, (_, i) => ({
+    name: `agent-workflow-app_add_${i}`,
+    description: 'x'.repeat(900),
+  }));
+  const select = (allowed: boolean, text: string) => {
+    const wire = readWire(
+      JSON.stringify({
+        messages: [{ role: 'user', content: text }],
+        tools: [
+          ...tools,
+          { name: 'agent-workflow-app_read_attachment' },
+          ...(allowed ? [{ name: process, description: 'y'.repeat(900) }] : []),
+        ],
+      }),
+    );
+    return workingSet(wire, text, 13000, [], minimal).map(nameOf);
+  };
+  expect(select(true, goal)).toContain(process);
+  expect(select(true, 'Ask the document processor to check the attached source.')).toContain(process);
+  expect(select(false, goal)).not.toContain(process);
+  expect(select(true, '读取附件剩余原文。')).not.toContain(process);
+});

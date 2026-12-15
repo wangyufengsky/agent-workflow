@@ -7,6 +7,7 @@
     "assistant-memory.live.test.ts",
     "assistant-notifications.live.test.ts",
     "attachments.live.test.ts",
+    "document-processing.live.test.ts",
     "assistant-bound-work.live.test.ts",
     "assistant-turn-evidence.ts",
     "assistant-web-fixture.ts",

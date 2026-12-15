@@ -8,17 +8,13 @@ import {
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_TOOL_PREFIX,
   McpToolName,
-  ServerEventType,
-  sendAssistantMessageOp,
   TaskStatus,
   type TranscriptEntry,
   type TranscriptPage,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
-import { waitForEvent } from '../packages/server/test/helpers/events.ts';
+import { observeAssistant, replyOf } from './assistant-evaluation.ts';
 import { outcome, startLiveApp, TASK_TIMEOUT_MS } from './live-app.ts';
-
-const TURN_TIMEOUT_MS = 4 * 60_000;
 
 it(
   '@live 助手和任务评审员都可以请文档处理员提取附件中的条款',
@@ -36,20 +32,18 @@ it(
       expect(uploaded.statusCode).toBe(201);
       const doc = attachmentSchema.parse(uploaded.json());
       const { body: conversation } = await t.call(createConversationOp, {});
-      const idle = waitForEvent(
-        t.app.events,
-        ServerEventType.AssistantUpdated,
-        (item) => item.id === conversation.id && !item.busy,
-        TURN_TIMEOUT_MS,
-      );
-      const sent = await t.call(sendAssistantMessageOp, {
-        id: conversation.id,
-        text: '请让文档处理员用附件的原文读取服务约定，按原样给出「恢复规则」中的条款编号。',
-        context: { page: 'home', params: {} },
-        attachmentIds: [doc.id],
-      });
-      expect(sent.status).toBe(200);
-      await idle;
+      const evaluation = await observeAssistant('document-processing', t);
+      try {
+        const answer = await evaluation.turn(
+          conversation.id,
+          'document',
+          '请让文档处理员用附件的原文读取服务约定，按原样给出「恢复规则」中的条款编号。',
+          { attachmentIds: [doc.id] },
+        );
+        expect(answer.reply).toContain(clause);
+      } finally {
+        await evaluation.close();
+      }
       const transcript: TranscriptPage = (
         await t.request({
           method: 'GET',
@@ -65,9 +59,7 @@ it(
           }),
         }),
       );
-      expect(
-        transcript.entries.flatMap((entry) => (entry.kind === 'text' ? [entry.data.text] : [])).join('\n'),
-      ).toContain(clause);
+      expect(replyOf(transcript.entries)).toContain(clause);
 
       const task = await live.runTask(
         'design_proposal',

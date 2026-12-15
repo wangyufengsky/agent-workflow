@@ -3,7 +3,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  ATTACHMENT_NAME_HEADER,
+  attachmentSchema,
   changeWorkspaceMcpOp,
+  createConversationOp,
   DevelopmentRole,
   openDevelopmentConversationOp,
   PermissionMode,
@@ -160,3 +163,44 @@ it('@opencode K10 按需加载未出现的外部工具，仅选准确命名空�
     await endpoint.close();
   }
 }, 90000);
+
+it('@opencode K10 要求文档处理员时首步就提供委派工具', async () => {
+  const marker = randomUUID();
+  const endpoint = await startContinuityModel(() => 'done', 88000);
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env });
+  try {
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, { 'ai.defaultModel': controlledModel, 'ai.contextEngine': true });
+    const uploaded = await t.request({
+      method: 'POST',
+      url: '/attachments',
+      headers: { 'content-type': 'application/octet-stream', [ATTACHMENT_NAME_HEADER]: 'service.md' },
+      payload: Buffer.from('服务约定中的合成条款'),
+    });
+    const doc = attachmentSchema.parse(uploaded.json());
+    const {
+      body: { id },
+    } = await t.call(createConversationOp, { title: '服务约定' });
+    const idle = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && !c.busy && !!c.usage.latest,
+      40000,
+    );
+    const sent = await t.call(sendAssistantMessageOp, {
+      id,
+      text: `请让文档处理员用附件的原文读取服务约定，核实条款编号 ${marker}。`,
+      context: { page: 'home', params: {} },
+      attachmentIds: [doc.id],
+    });
+    expect(sent.status).toBe(200);
+    await idle;
+    const first = endpoint.requests.find((b) => b.tools?.length && JSON.stringify(b.messages).includes(marker));
+    const names = first?.tools?.map((tool) => tool.function.name) ?? [];
+    expect(names).toContain('agent-workflow-app_process_document');
+    expect(endpoint.errors).toEqual([]);
+  } finally {
+    await t.close();
+    await endpoint.close();
+  }
+}, 60000);

@@ -88,6 +88,15 @@ export async function during<T>(
 
 export async function startAssistantEvaluation(name: string, browserHost?: BrowserHost) {
   const t = await createTestApp({ realOpencode: true, ...(browserHost === undefined ? {} : { browserHost }) });
+  return evaluateAssistant(name, t, 'own');
+}
+
+/** 在现有任务测试的应用内采集同一份附件、同一会话的证据，由调用方负责关闭应用。 */
+export function observeAssistant(name: string, t: TestApp) {
+  return evaluateAssistant(name, t, 'observe');
+}
+
+async function evaluateAssistant(name: string, t: TestApp, mode: 'own' | 'observe') {
   const startedAt = Date.now();
   const evidenceDb = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
   const nativeEvents: OpencodeEvent[] = [];
@@ -103,9 +112,9 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
   );
   await mkdir(reportDir, { recursive: true });
   const unsubscribe = t.app.events.subscribe((event) => events.push(event));
-  await t.app.start(t.port);
+  if (mode === 'own') await t.app.start(t.port);
   expect((await t.call(getRuntimeOp, {})).body.status).toBe('ready');
-  expect((await t.call(updateSettingsOp, { 'ai.defaultModel': TEST_MODEL })).status).toBe(200);
+  if (mode === 'own') expect((await t.call(updateSettingsOp, { 'ai.defaultModel': TEST_MODEL })).status).toBe(200);
 
   async function entries(id: string): Promise<TranscriptEntry[]> {
     const file = join(t.dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR, `${id}.jsonl`);
@@ -311,7 +320,7 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
         unsubscribe();
         unsubscribeNative();
         evidenceDb.close();
-        await t.close();
+        if (mode === 'own') await t.close();
       }
     },
   };
