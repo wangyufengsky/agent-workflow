@@ -98,7 +98,7 @@ export const RULES_COPY = {
       .join(' · '),
   draftFirst: '草稿首次执行',
   following: '之后一次',
-  endConflict: '结束时间须晚于首次执行时间，两者不能相同。',
+  endConflict: '结束时间须晚于首次执行时间。',
   invalidEnd: '请输入当前时区内有效的日期和时间。',
   zoneChanged: '系统时区已改变，请核对草稿时间后再保存。',
   applyZone: '使用新时区',

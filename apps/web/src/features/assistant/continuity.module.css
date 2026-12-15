@@ -232,6 +232,12 @@
   align-items: end;
   gap: var(--s-3);
 }
+.pair input[type="datetime-local"] {
+  scroll-margin-block-end: 4rem;
+}
+.pair:has([role="alert"]) {
+  align-items: start;
+}
 .wrap label,
 .check,
 .radio {

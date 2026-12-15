@@ -641,11 +641,20 @@ for (const theme of ['codex', 'dracula'] as const)
       await expect(save).toBeDisabled();
       await expect(end).toHaveAttribute('aria-invalid', 'true');
       await expect(end).toHaveAccessibleDescription(/晚于首次执行/);
+      const limit = editor.getByRole('spinbutton', { name: '最多执行次数' });
+      const aligned = async () => {
+        const [a, b] = await Promise.all([end.boundingBox(), limit.boundingBox()]);
+        if (!a || !b) throw new Error('Missing schedule controls');
+        expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(1);
+      };
+      await aligned();
+      await expect(editor.getByRole('alert').filter({ hasText: '晚于首次执行' })).toBeInViewport({ ratio: 1 });
       await shot('F3-calendar');
       await end.fill(first + 'T16:00');
       await expect(save).toBeDisabled();
       await end.fill(first + 'T16:00:01');
       await expect(save).toBeEnabled();
+      await aligned();
       await repeat.selectOption('weekly');
       await expect(editor).toContainText('草稿首次执行');
       await repeat.selectOption('daily');
