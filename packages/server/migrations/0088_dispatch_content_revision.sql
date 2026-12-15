@@ -1,0 +1,1 @@
+ALTER TABLE `assistant_dispatches` ADD `content_message_id` text;

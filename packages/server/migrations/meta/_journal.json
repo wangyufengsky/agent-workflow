@@ -603,6 +603,55 @@
       "when": 1797314089932,
       "tag": "0085_private_session_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "6",
+      "when": 1797342440194,
+      "tag": "0086_context_windows",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "6",
+      "when": 1797343992098,
+      "tag": "0087_assistant_copied_inputs",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "6",
+      "when": 1797345369639,
+      "tag": "0088_dispatch_content_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "6",
+      "when": 1797345564744,
+      "tag": "0089_rule_retry",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "6",
+      "when": 1797346516179,
+      "tag": "0090_session_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "6",
+      "when": 1797347053124,
+      "tag": "0091_bound_checks",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1797349513573,
+      "tag": "0092_context_window_pages",
+      "breakpoints": true
     }
   ]
 }

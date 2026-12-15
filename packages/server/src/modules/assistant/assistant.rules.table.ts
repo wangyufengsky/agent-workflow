@@ -39,6 +39,7 @@ export const sessionRuleRuns = sqliteTable(
     revision: integer('revision').notNull(),
     spec: text('spec', { mode: 'json' }).$type<RuleSpec>().notNull(),
     status: text('status').notNull().$type<RuleRunStatus>(),
+    retryOf: text('retry_of'),
     trigger: text('run_trigger').notNull().$type<ScheduleRunTrigger>(),
     dueAt: integer('due_at').notNull(),
     missed: integer('missed').notNull(),
@@ -52,7 +53,9 @@ export const sessionRuleRuns = sqliteTable(
   (t) => [
     index('session_rule_runs_history_idx').on(t.ruleId, t.ordinal),
     uniqueIndex('session_rule_runs_open_idx').on(t.ruleId).where(sql`finished_at IS NULL`),
-    uniqueIndex('session_rule_runs_tick_idx').on(t.ruleId, t.revision, t.dueAt).where(sql`run_trigger <> 'manual'`),
+    uniqueIndex('session_rule_runs_tick_idx')
+      .on(t.ruleId, t.revision, t.dueAt)
+      .where(sql`run_trigger <> 'manual' AND status <> 'skipped'`),
   ],
 );
 

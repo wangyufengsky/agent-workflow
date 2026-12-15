@@ -11,6 +11,8 @@ export const assistantDispatches = sqliteTable(
       .notNull()
       .references(() => chats.id, { onDelete: 'cascade' }),
     eventKey: text('event_key').notNull(),
+    // 业务事件键保持不变，待投递的内容可以随补充说明更新。
+    contentMessageId: text('content_message_id'),
     kind: text('kind').$type<DispatchKind>().notNull(),
     subjectId: text('subject_id').notNull(),
     rootId: text('root_id'),

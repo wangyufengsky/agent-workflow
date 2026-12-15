@@ -40,3 +40,16 @@ export const assistantRestoresTable = sqliteTable(
   },
   (t) => [index('assistant_restores_conversation_idx').on(t.conversationId, t.id)],
 );
+
+// 原生分支会重编号。只继承确认来自用户且复制前后正文一致的消息标识，不继承任何授权。
+export const copiedInputs = sqliteTable(
+  'assistant_copied_inputs',
+  {
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').notNull(),
+    messageId: text('message_id').primaryKey(),
+  },
+  (t) => [index('assistant_copied_owner').on(t.conversationId, t.sessionId)],
+);

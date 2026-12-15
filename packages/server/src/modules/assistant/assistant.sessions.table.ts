@@ -1,6 +1,6 @@
 import type { SessionMessageKind, SessionRequestStatus, SessionWaitMode, SessionWaitStatus } from '@aw/shared';
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import { assistantConversationsTable as chats } from './assistant.table.ts';
+import { assistantConversationsTable as chats, assistantTurnsTable as turns } from './assistant.table.ts';
 
 // 联系许可是有方向的。审批快照与项目路径指纹绑定，不存仓库原文或聊天全文。
 export const sessionGrants = sqliteTable(
@@ -54,6 +54,7 @@ export const sessionRequests = sqliteTable(
     goal: text('goal').notNull(),
     expected: text('expected').notNull(),
     material: text('material'),
+    retrievedAt: integer('retrieved_at'),
     status: text('status').$type<SessionRequestStatus>().notNull(),
     problem: text('problem'),
     createdAt: integer('created_at').notNull(),
@@ -68,6 +69,19 @@ export const sessionRequests = sqliteTable(
     index('session_requests_root_idx').on(t.rootId),
     index('session_requests_parent_idx').on(t.parentId, t.finishedAt),
   ],
+);
+// 调查引用只存已获准回传的坐标，打开时重新验权并读取固定快照。
+export const sessionCitations = sqliteTable(
+  'assistant_session_citations',
+  {
+    requestId: text('request_id')
+      .notNull()
+      .references(() => sessionRequests.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    start: integer('start').notNull(),
+    end: integer('end').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.requestId, t.path, t.start, t.end] })],
 );
 export const sessionMessages = sqliteTable(
   'assistant_session_messages',
@@ -102,6 +116,8 @@ export const sessionWaits = sqliteTable(
       .references(() => chats.id, { onDelete: 'cascade' }),
     generation: integer('generation').notNull(),
     turnId: integer('turn_id'),
+    sourceSeq: integer('source_seq'),
+    workId: integer('work_id'),
     clientKey: text('client_key').notNull(),
     intentHash: text('intent_hash').notNull(),
     originId: text('origin_id'),
@@ -163,3 +179,24 @@ export const assistantReturns = sqliteTable('assistant_returns', {
   text: text('text').notNull(),
   createdAt: integer('created_at').notNull(),
 });
+
+// 每个模型回合最多进行一次实际检查。先落预约，再读服务，断点后不凭缓存推断结果。
+export const sessionObservations = sqliteTable(
+  'assistant_session_observations',
+  {
+    turnId: integer('turn_id')
+      .primaryKey()
+      .references(() => turns.id, { onDelete: 'cascade' }),
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => chats.id, { onDelete: 'cascade' }),
+    rootTurn: integer('root_turn').notNull(),
+    sourceSeq: integer('source_seq'),
+    plan: text('plan'),
+    authority: text('authority'),
+    checkedAt: integer('checked_at').notNull(),
+    evidence: text('evidence'),
+    file: text('file'),
+  },
+  (t) => [index('session_observations_root_idx').on(t.rootTurn, t.turnId)],
+);
