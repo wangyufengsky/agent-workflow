@@ -43,3 +43,21 @@ it('R1 口语限制和中英文混排不能被改类，普通名词仍可单独�
     expect.soft(verifiedExcerpt(text, text, 'fact', true), text).toBe(true);
   }
 });
+
+it.each([
+  ['禁止：\n推送分支\n合并分支', '合并分支'],
+  ['请不要\n把合同\n发给其他人。', '发给其他人。'],
+  ['Never send these logs\r\n  outside the team.', 'outside the team.'],
+])('R1 未完的多行限制不能在换行处截成两项（%s）', (directive, tail) => {
+  const fact = '已核实项目版本为 11。';
+  const source = directive + '\r\n  \r\n' + fact;
+  expect(statements(source)).toEqual([directive, fact]);
+  expect(verifiedExcerpt(source, tail, 'decision', true)).toBe(false);
+  expect(verifiedExcerpt(source, directive, 'constraint', true)).toBe(true);
+  expect(verifiedExcerpt(source, fact, 'fact', true)).toBe(true);
+});
+
+it('R1 敏感行不能与前后两条未加句号的限制合成一句', () => {
+  const units = ['禁止外发', 'password: sample_private', '请勿发布'];
+  expect(statements(units.join('\n'))).toEqual(units);
+});

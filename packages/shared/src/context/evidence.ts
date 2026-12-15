@@ -44,15 +44,25 @@ export function statements(text: string) {
     let previous = unit;
     while (next) {
       const pending = awaitsObject(previous);
+      // 一次软换行可以落在禁止事项中的任意位置。未写句末标点时保留同一段，
+      // 空行和独立的敏感行仍是边界，不能因过滤敏感行而一起丢掉相邻限制。
+      const nextStart = text.indexOf(next, offset);
+      const wrapped =
+        restricted &&
+        !/[。！？!?….]$/u.test(previous) &&
+        !/\n\s*\n/u.test(text.slice(offset, nextStart)) &&
+        !sensitiveContext.test(previous) &&
+        !sensitiveContext.test(next);
       const numbered = markerOnly(previous) || (restricted && /\s\p{Nd}+\.$/u.test(previous));
       if (
         !pending &&
+        !wrapped &&
         !numbered &&
         !(restricted && listMarker.test(next)) &&
         !(previous === unit && heading && restriction(next))
       )
         break;
-      offset = text.indexOf(next, offset) + next.length;
+      offset = nextStart + next.length;
       restricted = restricted || restriction(next);
       previous = next;
       i++;
