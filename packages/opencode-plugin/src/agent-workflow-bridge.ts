@@ -1,15 +1,33 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { hasModelContent } from '@aw/shared/context';
 import type { PluginModule } from '@opencode-ai/plugin';
 import { contextHooks } from './context.ts';
 import { editReporter } from './edits.ts';
+import { object } from './wire.ts';
 
-// OpenCode loads this plugin outside the workspace (12 §3), so it cannot import @aw/shared;
-// its unit test uses MCP_TOOL_PREFIX, MCP_ASSISTANT_TOOL_PREFIX and MCP_SESSION_ARG, which keeps these equal. Not
-// exported: opencode treats the module's exports as plugins.
+// 插件在工作区外运行。构建脚本只内联共享上下文模块，其余名称和错误码由共享常量的单测校验。
+// OpenCode 会把本模块导出视为插件，故不额外导出常量。
 /** The execution MCP's and the assistant MCP's tools (15 §2): both attribute calls by session. */
 const TOOL_PREFIXES = ['agent-workflow_', 'agent-workflow-app_'];
 const SESSION_ARG = '__aw_session';
+const WAIT_TOOL = 'agent-workflow-app_wait_for_sessions';
+
+function waitRejected(error: string) {
+  // 只有服务端明确拒绝登记才能重试。超时、连接中断和未知回执均不能排除已经写入。
+  try {
+    const result: unknown = JSON.parse(error);
+    return (
+      object(result) &&
+      (result.code === 'ASSISTANT_SESSION_SCOPE' ||
+        result.code === 'ASSISTANT_WAIT_CYCLE' ||
+        result.code === 'VALIDATION_FAILED')
+    );
+  } catch {
+    return false;
+  }
+}
+
 const KEYED_TOOLS = new Set(
   [
     'delegate_work',
@@ -111,6 +129,28 @@ const bridge: PluginModule = {
         edits?.agent(info.sessionID, info.agent);
         await context['chat.params']?.(info, params);
       },
+      'experimental.chat.messages.transform': async (info, output) => {
+        // 1.19 抛出 MCP 错误时没有 tool.execute.after。只核对本步原生工具终态，必须在裁剪历史之前读取。
+        const latest = output.messages.findLast(hasModelContent);
+        if (latest?.info.role === 'assistant') {
+          const { sessionID } = latest.info;
+          const call = waiting.get(sessionID);
+          if (
+            call &&
+            latest.parts.some(
+              (p) =>
+                p.type === 'tool' &&
+                p.tool === WAIT_TOOL &&
+                p.sessionID === sessionID &&
+                p.callID === call &&
+                p.state.status === 'error' &&
+                waitRejected(p.state.error),
+            )
+          )
+            waiting.delete(sessionID);
+        }
+        await context['experimental.chat.messages.transform']?.(info, output);
+      },
       'experimental.chat.system.transform': async (info, output) => {
         for (const [i, text] of output.system.entries()) {
           if (!text.includes('<available_skills>')) continue;
@@ -130,13 +170,6 @@ const bridge: PluginModule = {
         await context['experimental.chat.system.transform']?.(info, output);
       },
       'tool.execute.after': async (info, output) => {
-        // MCP 返回 content / structuredContent，原生工具才返回 output。
-        if (
-          waiting.get(info.sessionID) === info.callID &&
-          (('isError' in output && output.isError === true) ||
-            (typeof output.output === 'string' && !output.output.includes('"waitId"')))
-        )
-          waiting.delete(info.sessionID);
         await edits?.record(info, 'after', info.args);
         if (info.tool !== 'skill') return;
         const { name, dir } = output.metadata;
@@ -156,10 +189,14 @@ const bridge: PluginModule = {
         await context['chat.headers']?.(_input, output);
       },
       'tool.execute.before': async (input, output) => {
-        const wait = waiting.get(input.sessionID);
-        if (wait && wait !== input.callID) throw new Error('Wait registered. End the turn before further actions.');
+        const checkWaiting = () => {
+          if (waiting.has(input.sessionID)) throw new Error('Wait registered. End the turn before further actions.');
+        };
+        checkWaiting();
         await context['tool.execute.before']?.(input, output);
-        if (input.tool === 'agent-workflow-app_wait_for_sessions') waiting.set(input.sessionID, input.callID);
+        // 同批可并发校验权限，期间另一项可能已开始登记等待。
+        checkWaiting();
+        if (input.tool === WAIT_TOOL) waiting.set(input.sessionID, input.callID);
         await edits?.record(input, 'before', output.args);
         if (TOOL_PREFIXES.some((prefix) => input.tool.startsWith(prefix))) output.args[SESSION_ARG] = input.sessionID;
         if (KEYED_TOOLS.has(input.tool)) output.args.__aw_call = input.callID;

@@ -208,7 +208,7 @@ export function sessionTools(
     {
       name: Tool.SessionWait,
       description:
-        'Register a single wait for this conversation. mode any or all requires members: request IDs. mode time requires delaySeconds or at (ISO with offset); those also set an optional reply deadline. Supply reason and resumeInstruction. End this turn immediately, no further tools. The wait starts only on successful completion.',
+        'Wait once. any/all: copy exact request IDs into members. time: require delaySeconds or at (ISO with offset), optional deadline for replies. Give reason and resumeInstruction. On registration end this turn without further tools. Starts only on turn success.',
       input: sessionWaitArgs,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.SessionWait);

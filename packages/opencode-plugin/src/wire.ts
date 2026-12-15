@@ -191,11 +191,13 @@ export function workingSet(
     requested = [],
     attempt = false,
     waitingForReplies = false,
+    listedTargets = false,
     skillInstructions = [],
   }: {
     requested?: string[] | undefined;
     attempt?: boolean;
-    waitingForReplies?: boolean | undefined;
+    waitingForReplies?: boolean;
+    listedTargets?: boolean;
     skillInstructions?: string[];
   } = {},
 ) {
@@ -245,6 +247,9 @@ export function workingSet(
   function rank(t: JsonObject) {
     const name = nameOf(t);
     if (contact && name === 'agent-workflow-app_wait_for_sessions') return 0;
+    // 目录刚读完时，最小请求应给具体提问留空间。显式重新装载和未成功的目录查询除外。
+    if (minimal && listedTargets && name === 'agent-workflow-app_list_session_targets' && !requested.includes(name))
+      return 3;
     if (contact && /^agent-workflow-app_(?:list_session_targets|contact_session)$/.test(name))
       return minimal && waitingForReplies && !requested.includes(name) ? 3 : 0;
     if (follow && /^agent-workflow-app_(?:check_session_task|wait_for_sessions)$/.test(name)) return 0;
@@ -297,7 +302,7 @@ export function workingSet(
       priority !== 0 &&
       ((minimal && limit < 18000 && selected.length >= 4) ||
         size + cost > budget ||
-        (minimal && priority > (waitingForReplies ? 1 : 2)))
+        (minimal && priority > (waitingForReplies || listedTargets ? 1 : 2)))
     )
       continue;
     selected.push(t);

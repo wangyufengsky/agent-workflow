@@ -339,16 +339,19 @@ export function planWindow(
     : wire;
   // 已拿到请求号后，最小工作集优先让用户指定的等待进入持久状态。
   // 不移除任何回执。若确有后续联系人，仍可通过授权目录重新装载。
-  const waitingForReplies = history
-    .findLast(hasModelContent)
-    ?.parts.some(
-      (p) =>
-        p.type === 'tool' &&
-        p.tool === 'agent-workflow-app_contact_session' &&
+  const latest = history.findLast(hasModelContent)?.parts ?? [];
+  const listedTargets = latest.some(
+    (p) => p.type === 'tool' && p.tool === 'agent-workflow-app_list_session_targets' && p.state.status === 'completed',
+  );
+  const waitingForReplies = latest.some(
+    (p) =>
+      p.type === 'tool' &&
+      ((p.tool === 'agent-workflow-app_contact_session' &&
         p.state.status === 'completed' &&
         p.state.input.notice !== true &&
-        /"requestId"\s*:\s*"[^"]+"/.test(p.state.output),
-    );
+        /"requestId"\s*:\s*"[^"]+"/.test(p.state.output)) ||
+        (p.tool === 'agent-workflow-app_wait_for_sessions' && p.state.status === 'error')),
+  );
   const initial = priorWork(history, scope, prior, loop, false);
   const original = withWork(wire, wire.messages, initial);
   const baseline = wire.compose(original, wire.tools);
@@ -358,6 +361,7 @@ export function planWindow(
       requested: scope.requested,
       attempt: scope.kind === 'attempt',
       waitingForReplies,
+      listedTargets,
       skillInstructions,
     });
   const startMinimal = loop.count >= 8 || scope.reason === 'overflow';

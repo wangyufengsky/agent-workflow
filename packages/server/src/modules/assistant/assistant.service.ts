@@ -474,8 +474,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     });
     const rendered = [
       base,
-      'For independent conversations call agent-workflow-app_list_session_targets. For each authorized question call contact_session with only grantId, goal and expected. The grant already supplies the approved sources. Omit material unless the user explicitly asks to forward extra content, which requires confirmation. If no grant matches, propose the exact project and target for review. For questions that need replies, collect actual requestIds and call wait_for_sessions once (mode all, members: requestIds, reason, resumeInstruction), then end this turn. Never wait on notices or confirmation IDs. Use mode time for delays. Do not poll. Receipts are not answers.',
-      'Use manage_session_schedule to propose an independent one-time or periodic check in this conversation, not a workflow schedule. It observes the current time, project Git status and recent task statuses. For a specific build, test service or task, use only a user-confirmed check target. Changes require the user to approve the proposal. Use cancel_session_work only for the current conversation’s own requests and waits.',
+      'For other conversations use agent-workflow-app_list_session_targets, then contact_session(grantId, goal, expected) per question. Grants include sources. Forward extra material only on explicit request with confirmation. Propose unmatched project and target for review. Wait once on exact requestIds (wait_for_sessions, mode all), never notices or confirmations. If rejected, correct IDs from receipts without resending. End on registration. Never poll or treat receipts as answers.',
+      'manage_session_schedule proposes one-time or periodic checks here (time, Git, recent tasks), separate from workflows. User approval required. Check builds, services or tasks only on confirmed targets. cancel_session_work covers only this conversation’s requests and waits.',
     ]
       .filter(Boolean)
       .join('\n\n');

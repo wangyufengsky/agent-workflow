@@ -1,12 +1,13 @@
 import { createServer } from 'node:http';
 import {
   AssistantToolName,
+  ErrorCode,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_CALL_ARG,
   MCP_SESSION_ARG,
   MCP_TOOL_PREFIX,
 } from '@aw/shared';
-import type { PluginInput } from '@opencode-ai/plugin';
+import type { Hooks, PluginInput } from '@opencode-ai/plugin';
 import { describe, expect, it } from 'vitest';
 import bridge from './agent-workflow-bridge.ts';
 
@@ -54,6 +55,53 @@ describe('agent-workflow-bridge 插件', () => {
       await before({ tool, sessionID: 'other-session', callID: 'other' }, { args: {} });
     }
   });
+
+  it('同批并发登记只有一次能进入工具', async () => {
+    const hooks = await bridge.server({} as PluginInput);
+    const before = hooks['tool.execute.before'];
+    if (!before) throw new Error('Missing hook');
+    const tool = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SessionWait;
+    const results = await Promise.allSettled(
+      ['a', 'b'].map((callID) => before({ tool, sessionID: 'session-wait', callID }, { args: {} })),
+    );
+    expect(results.map((item) => item.status).toSorted()).toEqual(['fulfilled', 'rejected']);
+  });
+
+  it.each([ErrorCode.AssistantSessionScope, ErrorCode.AssistantWaitCycle, ErrorCode.ValidationFailed])(
+    '等待被 %s 拒绝才允许下一步更正，其他调用、未决或已登记不能放行',
+    async (code) => {
+      const hooks = await bridge.server({} as PluginInput);
+      const before = hooks['tool.execute.before'];
+      if (!before) throw new Error('Missing hook');
+      const sessionID = 'session-wait';
+      const tool = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SessionWait;
+      const retry = (callID: string) => before({ tool, sessionID, callID }, { args: {} });
+      type Messages = Parameters<NonNullable<Hooks['experimental.chat.messages.transform']>>[1]['messages'];
+      const result = (callID: string, state: unknown) =>
+        hooks['experimental.chat.messages.transform']?.(
+          {},
+          {
+            messages: [
+              { info: { sessionID, role: 'assistant' }, parts: [{ type: 'tool', sessionID, tool, callID, state }] },
+            ] as unknown as Messages,
+          },
+        );
+      const denial = { status: 'error', error: JSON.stringify({ code }) };
+      await retry('first');
+      await expect(retry('first')).rejects.toThrow('Wait registered');
+      await result('other', denial);
+      await expect(retry('second')).rejects.toThrow('Wait registered');
+      await result('first', { status: 'error', error: 'Connection interrupted' });
+      await expect(retry('second')).rejects.toThrow('Wait registered');
+      await result('first', { status: 'error', error: '{"code":"INTERNAL_ERROR"}' });
+      await expect(retry('second')).rejects.toThrow('Wait registered');
+      await result('first', denial);
+      await retry('second');
+      await result('second', { status: 'completed', output: '{"waitId":"real"}' });
+      await result('first', denial);
+      await expect(retry('third')).rejects.toThrow('Wait registered');
+    },
+  );
 
   it('隔离外部服务进程环境，只给本项目的两套 MCP 工具原地注入会话 id', async () => {
     const hooks = await bridge.server({} as PluginInput);

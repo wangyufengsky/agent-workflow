@@ -39,6 +39,7 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
     file = '',
     hidden = '',
     stage = 0,
+    rejected = false,
     unauthorized = false;
   const model = await startContinuityModel((body) => {
     const { messages } = body;
@@ -57,12 +58,15 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
           call(Tool.ContactSession, { grantId: componentGrant, goal: '核实去重决定', expected: '字段' }),
         ];
       }
-      if (stage === 2) {
+      if (stage === 2 || stage === 3) {
         stage++;
+        // 首次误抄请求编号，明确拒绝后下一步应能用真实回执纠正。
         const members = messages
           .filter((m) => m.role === 'tool')
           .map((m) => String(m.content).match(/"requestId"\s*:\s*"([^"]+)"/)?.[1])
           .filter(Boolean);
+        if (stage === 3) members[0] = randomUUID();
+        else rejected = String(latest?.content).includes('ASSISTANT_SESSION_SCOPE');
         return [call(Tool.SessionWait, { members, mode: 'all', reason: '等两方', resumeInstruction: '汇总结果' })];
       }
       return '已派发';
@@ -144,22 +148,23 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
     const spy = vi.spyOn(t.app.services.opencode, 'promptAssistant');
     await say(source, ask);
     const jobs = (await t.call(sessionRequestsOp, { id: source })).body.items;
-    expect(
-      jobs,
+    const trace = () =>
       JSON.stringify({
         stage,
-        requests: model.requests.slice(begin).map((m) => m.messages.map((row) => row.role)),
+        requests: model.requests
+          .slice(begin)
+          .map((r) => r.messages.map((m) => [m.role, m.tool_calls?.map((c) => c.function.name)])),
         budgets: t.logs
           .filter((l) => l.msg === 'context budget')
           .map((l) =>
             Object.fromEntries(
               Object.entries(l).filter(([k]) =>
-                ['band', 'before', 'after', 'limit', 'tools', 'reason', 'blocked'].includes(k),
+                ['band', 'before', 'after', 'margin', 'limit', 'tools', 'reason', 'blocked'].includes(k),
               ),
             ),
           ),
-      }),
-    ).toHaveLength(2);
+      });
+    expect(jobs, trace()).toHaveLength(2);
     for (const job of jobs) await wait(job.targetId);
     await wait(source);
     const after = await t.call(sessionRequestsOp, { id: source });
@@ -167,33 +172,20 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
     const calls = model.requests.slice(begin);
     const automatic = calls.filter((b) => JSON.stringify(b.messages).includes('replyTo'));
     expect(model.errors).toEqual([]);
-    expect(
-      receipts,
-      JSON.stringify(automatic.map((r) => [r.tools?.map((t) => t.function.name), r.messages.at(-1)])),
-    ).toEqual([
+    expect(rejected, trace()).toBe(true);
+    expect(receipts, trace()).toEqual([
       ['answered', null],
       ['answered', null],
     ]);
-    expect(
-      after.body.lastWait,
-      JSON.stringify({
-        stage,
-        calls: calls.map((r) => r.messages.map((m) => m.role)),
-        budgets: t.logs
-          .filter((l) => l.msg === 'context budget')
-          .map((l) =>
-            Object.fromEntries(
-              Object.entries(l).filter(([k]) =>
-                ['band', 'before', 'after', 'limit', 'tools', 'reason', 'blocked'].includes(k),
-              ),
-            ),
-          ),
-      }),
-    ).toMatchObject({ status: 'satisfied', received: 2 });
+    expect(after.body.lastWait, trace()).toMatchObject({ status: 'satisfied', received: 2 });
+    expect(after.body.lastWait?.members.toSorted()).toEqual(jobs.map((j) => j.id).toSorted());
     const settled = calls.find(
       (req) => req.messages.at(-1)?.role === 'tool' && JSON.stringify(req.messages.at(-1)).includes('waitId'),
     );
     expect(settled).toBeDefined();
+    expect(service.automation.list(source).filter((item) => item.kind === 'resume')).toMatchObject([
+      { subjectId: after.body.lastWait?.id, status: 'completed' },
+    ]);
     expect(settled?.tools ?? []).toHaveLength(0);
     expect(unauthorized).toBe(true);
     expect(automatic.length).toBeGreaterThan(1);

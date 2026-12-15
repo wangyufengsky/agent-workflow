@@ -517,7 +517,7 @@ it('K10 用已授权目录询问旧助手时，收到目录的下一步可直接
 
 it('K05 最小工作集按最近有效回执登记等待，不为下一条空消息复装联系人目录', () => {
   const sessionID = 's';
-  const goal = '联系两方，等两份答复';
+  const goal = '联系两方，等两份答复，只分析不改代码';
   const contact = 'agent-workflow-app_contact_session';
   const wait = 'agent-workflow-app_wait_for_sessions';
   const recall = 'agent-workflow-app_recall';
@@ -560,6 +560,27 @@ it('K05 最小工作集按最近有效回执登记等待，不为下一条空消
   expect.soft(plan.selected.toSorted()).toEqual([recall, wait]);
   expect(JSON.stringify(plan.body)).toContain('requestId');
   expect(planWindow(wire, history, { ...scope, requested: [contact] }, 13000, 'more').selected).toContain(contact);
+
+  // 上一步成功列出目录时，给后续联络、等待和回查留空间，用户要求重新列表时仍能装载。
+  const listed = structuredClone(history);
+  const directoryPart = listed[1]?.parts[0];
+  if (directoryPart?.type !== 'tool' || directoryPart.state.status !== 'completed') throw new Error('Missing receipt');
+  directoryPart.tool = target;
+  directoryPart.state.output = '{"items":[{"grantId":"authorized"}]}';
+  const directory = readWire(
+    JSON.stringify({
+      messages: [
+        ...messages.slice(0, 2),
+        { role: 'assistant', tool_calls: [{ id: '1', function: { name: target, arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: '1', content: directoryPart.state.output },
+      ],
+      tools,
+    }),
+  );
+  expect
+    .soft(planWindow(directory, listed, scope, 13000, 'ready').selected.toSorted())
+    .toEqual([contact, recall, wait]);
+  expect(planWindow(directory, listed, { ...scope, requested: [target] }, 13000, 'refresh').selected).toContain(target);
 });
 
 it('K07 R1 助手提过相同原文或用户同段先陈述目标，不能将真实限制并入事实或目标', () => {

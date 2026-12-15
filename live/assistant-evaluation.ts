@@ -8,12 +8,15 @@ import {
   AssistantTurnEvent,
   AssistantTurnStatus,
   createConversationOp,
+  DispatchKind,
+  DispatchStatus,
   type FollowUp,
   getConversationOp,
   getRuntimeOp,
   mergePiece,
   type ServerEvent,
   ServerEventType,
+  type SessionListDTO,
   sendAssistantMessageOp,
   type TranscriptEntry,
   TranscriptEntryKind,
@@ -24,6 +27,7 @@ import { expect } from 'vitest';
 import type { BrowserHost } from '../packages/server/src/modules/browser/index.ts';
 import type { OpencodeEvent } from '../packages/server/src/modules/opencode/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
+import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import {
   identityOf,
@@ -218,6 +222,36 @@ async function evaluateAssistant(name: string, t: TestApp, mode: 'own' | 'observ
     reportDir,
     entries,
     checkpoint,
+    // 反问和补充之间也会出现空闲。只认本次等待的完整投递和带同一来源的可见正文。
+    async resumedReply(id: string, jobs: SessionListDTO) {
+      const wait = jobs.wait ?? jobs.lastWait;
+      if (!wait) throw new Error('Missing wait for delegated questions');
+      const requests = jobs.items.map((job) => job.id).toSorted();
+      expect(wait.members.toSorted()).toEqual(requests);
+      const assistant = t.app.services.assistant;
+      const deliveries = () =>
+        assistant.automation.list(id).filter((d) => d.kind === DispatchKind.Resume && d.subjectId === wait.id);
+      const completed = () => deliveries().some((d) => d.status === DispatchStatus.Completed);
+      if (assistant.get(id).busy || !completed()) {
+        await waitForEvent(
+          t.app.events,
+          ServerEventType.AssistantUpdated,
+          (c) => c.id === id && !c.busy && completed(),
+          TURN_TIMEOUT_MS,
+        );
+      }
+      const replies = (await entries(id)).filter(
+        (entry) =>
+          entry.kind === TranscriptEntryKind.Text &&
+          entry.origin?.kind === DispatchKind.Resume &&
+          entry.origin.waitId === wait.id,
+      );
+      facts.resumeDeliveries = deliveries().length;
+      facts.resumeReplies = replies.length;
+      expect(deliveries()).toHaveLength(1);
+      expect(replies).toHaveLength(1);
+      return replyOf(replies);
+    },
     async completedCheckpoint(label: string, id: string, afterSeq: number, begun = Date.now()) {
       const snapshot = await completeEvidence(id, latestTurnId(evidenceDb, id), afterSeq);
       return checkpoint(label, id, afterSeq, begun, snapshot);

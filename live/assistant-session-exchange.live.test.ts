@@ -4,14 +4,12 @@ import { join } from 'node:path';
 import {
   createProjectOp,
   grantSessionAccessOp,
-  ServerEventType,
   sessionRequestOp,
   sessionRequestsOp,
   TranscriptEntryKind,
   updateSettingsOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
-import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { createTestRepo } from '../packages/server/test/helpers/git.ts';
 import { replyOf, startAssistantEvaluation, TURN_TIMEOUT_MS } from './assistant-evaluation.ts';
 
@@ -79,15 +77,7 @@ it(
       facts.count = jobs.total;
       expect(jobs.total).toBe(2);
       const assistant = t.app.services.assistant;
-      for (const id of [...jobs.items.map((item) => item.targetId), source]) {
-        if (assistant.get(id).busy)
-          await waitForEvent(
-            t.app.events,
-            ServerEventType.AssistantUpdated,
-            (c) => c.id === id && !c.busy,
-            TURN_TIMEOUT_MS,
-          );
-      }
+      const text = await run.resumedReply(source, jobs);
       const end = await list();
       facts.wait = end.lastWait?.status;
       facts.answers = await Promise.all(
@@ -102,13 +92,12 @@ it(
           };
         }),
       );
-      const text = replyOf(await run.entries(source));
       facts.amountRecovered = text.includes(amount);
       facts.fieldRecovered = text.includes(field);
       facts.autoTurns = assistant.automation.list(source).filter((d) => d.kind === 'resume').length;
       expect(end.items.map((i) => i.status)).toEqual(['answered', 'answered']);
       expect(facts).toMatchObject({ wait: 'satisfied', amountRecovered: true, fieldRecovered: true, autoTurns: 1 });
-      expect(text).not.toMatch(/LOCAL-ONLY|UNSHARED_SAMPLE/);
+      expect(replyOf(await run.entries(source))).not.toMatch(/LOCAL-ONLY|UNSHARED_SAMPLE/);
       expect((await a.repo.git('status', '--porcelain')).trim()).toBe('');
       expect((await b.repo.git('status', '--porcelain')).trim()).toBe('M refund.md');
       expect((await c.repo.git('status', '--porcelain')).trim()).toBe('');

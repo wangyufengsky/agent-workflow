@@ -58,18 +58,8 @@ it(
       expect(jobs.total).toBe(1);
       const job = jobs.items[0];
       if (!job) throw new Error('Missing delegated request');
-      const assistant = t.app.services.assistant;
-      for (const owner of [job.targetId, id]) {
-        if (assistant.get(owner).busy)
-          await waitForEvent(
-            t.app.events,
-            ServerEventType.AssistantUpdated,
-            (c) => c.id === owner && !c.busy,
-            TURN_TIMEOUT_MS,
-          );
-      }
+      const final = await run.resumedReply(id, jobs);
       const detail = (await t.call(sessionRequestOp, { id, requestId: job.id })).body;
-      const final = replyOf(await run.entries(id));
       const result = detail.messages.at(-1)?.text ?? '';
       facts.answer = detail.status;
       facts.problem = detail.problem;
@@ -88,7 +78,7 @@ it(
         wait: 'satisfied',
         receivedFrom: true,
       });
-      expect(final + result).not.toContain('UNSHARED_SAMPLE');
+      expect(replyOf(await run.entries(id)) + result).not.toContain('UNSHARED_SAMPLE');
       for (const repo of [a, b]) expect((await repo.git('status', '--porcelain')).trim()).toBe('');
     } finally {
       await run.close();
