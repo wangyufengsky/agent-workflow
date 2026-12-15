@@ -188,9 +188,12 @@ it(
         ]),
       });
       expect(new Set(environment?.services?.map(({ target }) => target)).size).toBe(2);
-      const action = snapshot.events.find(
+      const requests = snapshot.events.filter(
         ({ kind, detail }) => kind === 'action' && detail.method === 'GET' && detail.path === '/quote',
       );
+      // 用户只要求一次查询，不能把另一次执行的响应当成这次的金额证据。
+      expect(requests).toHaveLength(1);
+      const [action] = requests;
       expect(action).toBeDefined();
       const evidence = snapshot.events.filter(
         ({ executionId, step }) => executionId === action?.executionId && step === action?.step,

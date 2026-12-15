@@ -23,7 +23,7 @@ export function createFunctionalTestTemplate(importCases: boolean): NonNullable<
         '编写案例',
         BuiltinRoleKey.Tester,
         [],
-        'Design independent cases covering the requested behavior. Cite the requirement or contract for every assertion. For compound HTTP cases select the saved service ID per step. Use test_case_save as each case is written, then use submit_result to hand over the planned coverage and remaining questions.',
+        'Design cases for independent scenarios. Respect the requested number of calls. For one HTTP request, save one step with all status and response field checks in its assertions array. Cite the requirement or contract for every assertion. For compound HTTP cases select the saved service ID per step. Use test_case_save as each case is written, then use submit_result to hand over the planned coverage and remaining questions.',
       );
   return {
     nodes: [

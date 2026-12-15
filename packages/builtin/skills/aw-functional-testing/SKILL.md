@@ -9,7 +9,9 @@ Read `get_task_context` for the phase and scope, then `get_submission_guide` for
 
 ## Author
 
-Tie each case to a user requirement or applicable contract. Include title, requirement, preconditions, data, ordered steps and assertion basis. Cover main, error, boundary and persistence cases. If the current implementation is your only source, mark the behavior as inferred rather than confirmed acceptance. Save each case as soon as it is usable with `test_case_save`. Omit `requires` for ordinary service readiness. Use it only for additional case-specific checks, with bare keys such as `"rates_ping"`. Put the probe path and expected HTTP status in `preconditions`. Preserve a missing business rule as a clarification, and continue with independent cases.
+Tie each case to a requirement or contract. Preserve request counts. For one HTTP request, put status and body checks in the same step's `assertions` array. Never repeat the action per assertion. Cover main, error, boundary and persistence cases within scope. Mark code-only expectations as inferred. Clarify missing rules and continue independent cases.
+
+Use `test_case_save` promptly with title, requirement, preconditions, data, ordered steps and assertion basis. Omit `requires` for ordinary readiness. For extra checks use bare keys like `"rates_ping"` and put the probe path and expected HTTP status in `preconditions`.
 
 Read member IDs from `task.functionalTest.compoundLaunch.plan`. HTTP steps, cleanup and probes accept serviceId; omission and browser steps use the primary service. Preserve IDs on import, correction and retest.
 
