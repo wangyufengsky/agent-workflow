@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ContextBudgetSnapshot } from '@aw/shared';
 import { DEFAULT_BYTES_PER_TOKEN, type Messages, modelInputBudget, writeAction } from '@aw/shared/context';
 import type { Hooks, PluginInput } from '@opencode-ai/plugin';
-import { actionKey } from './progress.ts';
+import { actionKey, recordedWrite } from './progress.ts';
 import { guardRequest, installTransport, WindowError } from './transport.ts';
 import { activeHistory, planWindow, sourceChanged, stageIndex, validateWindow, type WindowScope } from './window.ts';
 import { hash, object, readWire } from './wire.ts';
@@ -172,18 +172,10 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
       }
       if (!writeAction(tool, args)) return;
       const key = actionKey(tool, args);
-      if (scope.intent !== userId || scope.reason === 'overflow' || scope.progress?.recovered) {
-        const first = messages.findIndex((m) => m.info.id === scope.intent);
-        if (
-          first < 0 ||
-          messages
-            .slice(first)
-            .some((m) =>
-              m.parts.some((p) => p.type === 'tool' && p.tool === tool && actionKey(tool, p.state.input) === key),
-            )
-        )
-          throw new WindowError('Earlier action already recorded. Verify the outcome instead of repeating the action.');
-      }
+      const recovery = scope.intent !== userId || scope.reason === 'overflow' || !!scope.progress?.recovered;
+      const settled = scope.checkpoint?.unknown ? 0 : (scope.checkpoint?.through ?? 0);
+      if (recordedWrite(messages, scope.intent, tool, key, recovery, settled))
+        throw new WindowError('Earlier action already recorded. Verify the outcome instead of repeating the action.');
       if (active.actions.has(key)) throw new WindowError('Duplicate action in this tool batch');
       active.actions.add(key);
     },

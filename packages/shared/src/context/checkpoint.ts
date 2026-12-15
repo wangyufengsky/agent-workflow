@@ -92,11 +92,23 @@ function objectLabel(input: Record<string, unknown>) {
   }
   return '';
 }
+function toolResult({ state }: Tool) {
+  return state.status === 'completed' ? state.output : state.status === 'error' ? state.error : '';
+}
+// 写入前只判定结果，不为同一意图下每份历史回执重复序列化参数和全文。
+export function unconfirmedWrite(p: Tool, write = writeAction(p.tool, p.state.input)) {
+  return (
+    write &&
+    (p.state.status === 'pending' ||
+      p.state.status === 'running' ||
+      /timeout|timed out|interrupted|cancelled|aborted|disconnect|超时|中断|待核实/iu.test(toolResult(p)))
+  );
+}
 export function receipt(p: Tool, hash: Digest): ActionReceipt {
   const status = p.state.status;
-  const result = status === 'completed' ? p.state.output : status === 'error' ? p.state.error : '';
+  const result = toolResult(p);
   const write = writeAction(p.tool, p.state.input);
-  const unknown = write && /timeout|timed out|interrupted|cancelled|aborted|disconnect|超时|中断|待核实/iu.test(result);
+  const unknown = unconfirmedWrite(p, write);
   const failed =
     status === 'error' || /"(?:isError|failed)"\s*:\s*true|"status"\s*:\s*"(?:error|failed|blocked)"/u.test(result);
   return {
@@ -275,8 +287,15 @@ export function checkpoint(
   const facts = state.anchors.filter((a) => ['fact', 'open', 'native'].includes(a.kind));
   const drop = new Set(facts.slice(0, -evidenceLimit));
   state.anchors = state.anchors.filter((a) => !drop.has(a));
-  const preserve = state.actions.filter((a) => a.result === 'unknown' || a.write || a.result === 'failed').slice(-6);
-  const keep = new Set([...preserve, ...state.actions.slice(-recentActions)]);
+  // 未知写入拥有单独的核对位置，不能被后续成功批次挤掉。完整来源仍按索引逐条回查。
+  const pending = state.actions.filter((a) => a.result === 'unknown');
+  const preserve = state.actions.filter((a) => a.result !== 'unknown' && (a.write || a.result === 'failed')).slice(-6);
+  const keep = new Set([
+    ...pending.slice(0, 1),
+    ...pending.slice(-8),
+    ...preserve,
+    ...state.actions.slice(-recentActions),
+  ]);
   state.actions = state.actions.filter((action) => keep.has(action));
   return { state, index };
 }

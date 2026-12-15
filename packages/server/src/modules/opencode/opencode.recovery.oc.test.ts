@@ -24,7 +24,7 @@ const overflow = {
 };
 const clock = 'agent-workflow-app_get_current_time';
 const list = 'agent-workflow-app_list_session_targets';
-const cases = ['twice', 'auth', 'rate', 'write', 'green', 'missing', 'continue'] as const;
+const cases = ['twice', 'auth', 'rate', 'write', 'interrupted', 'green', 'missing', 'continue'] as const;
 it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独处理，无进展最多一次恢复', async () => {
   const marker = randomUUID();
   let which: (typeof cases)[number] = 'twice',
@@ -50,12 +50,27 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
       tools: body.tools.length,
       tip,
       paired: body.messages.flatMap((m) => m.tool_calls ?? []).length === results.length,
-      result: JSON.stringify(results.at(-1) ?? null).includes('constellation'),
+      result: JSON.stringify(results.at(-1) ?? null).includes(which === 'interrupted' ? 'receipt' : 'constellation'),
     });
     if (which === 'twice') return step <= 3 ? overflow : 'unexpected';
     if (which === 'auth') return { status: 401, message: 'Invalid authentication', code: 'invalid_api_key' };
     if (which === 'rate')
       return step === 1 ? { status: 429, message: 'Rate limited', code: 'rate_limit_exceeded' } : 'service available';
+    if (which === 'interrupted') {
+      // 未确认结果也可发生在正常工具续发里，而非只在超窗恢复时。
+      if (step === 1 || step === 2)
+        return [
+          {
+            name: 'bash',
+            args: {
+              command: 'printf receipt >> interrupted.txt && echo "Connection interrupted" && exit 1',
+              description: 'Append sample ' + step,
+            },
+          },
+        ];
+      if (step === 3) return [{ name: 'read', args: { filePath: join(root, 'interrupted.txt') } }];
+      return '已核对原回执。';
+    }
     if (which === 'write') {
       if (step === 2) return overflow;
       if (step === 1 || step === 3)
@@ -109,8 +124,9 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
       const { body } = await t.call(getAssistantContextOp, { id });
       const retries = body.management?.events.filter((e) => e.reason === 'overflow').length;
       const writes =
-        which === 'write'
-          ? (await readFile(join(root, 'count.txt'), 'utf8').catch(() => '')).split('receipt').length - 1
+        which === 'write' || which === 'interrupted'
+          ? (await readFile(join(root, which === 'write' ? 'count.txt' : 'interrupted.txt'), 'utf8')).split('receipt')
+              .length - 1
           : 0;
       proof.push({ which, step, status, retries, writes, trace, window: body.budget?.window });
       if (process.env.AW_RECOVERY_EVIDENCE)
@@ -129,6 +145,11 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
         expect.soft(trace[i]?.bytes ?? Infinity, which).toBeLessThan(trace[i - 1]?.bytes ?? 0);
         if (which === 'write') expect.soft(writes).toBe(1);
         else expect.soft(status).toBe(AssistantTurnStatus.Failed);
+      } else if (which === 'interrupted') {
+        expect.soft(trace.at(-1)?.result, which).toBe(true);
+        expect
+          .soft({ status, retries, writes, step }, which)
+          .toEqual({ status: AssistantTurnStatus.Completed, retries: 0, writes: 1, step: 4 });
       } else if (which === 'auth' || which === 'rate') {
         expect.soft(retries, which).toBe(0);
         expect.soft(step, which).toBeLessThanOrEqual(which === 'auth' ? 1 : 2);

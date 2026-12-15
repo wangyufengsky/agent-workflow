@@ -634,3 +634,34 @@ it('K07 先说明生效范围，再给出独立目标，两者都要跨边界保
     'goal',
   ]);
 });
+
+it('K05 后续成功批次不能挤掉较早结果未明的写入，下一代仍然可以按原始坐标核对', () => {
+  const { history } = fixture('text', 222872);
+  for (const [i, row] of history.entries()) {
+    if (row.info.role !== 'assistant') continue;
+    const input = { filePath: 'part-' + i + '.txt', content: 'result' };
+    const time = { start: i, end: i + 1 };
+    const state =
+      i === 1
+        ? { status: 'error' as const, error: 'Connection interrupted', input, time }
+        : { status: 'completed' as const, title: 'save', output: 'saved', input, metadata: {}, time };
+    row.parts = [
+      {
+        id: 'part_' + i,
+        sessionID: row.info.sessionID,
+        messageID: row.info.id,
+        type: 'tool',
+        tool: 'write',
+        callID: 'write_' + i,
+        state,
+      },
+    ];
+  }
+  const first = checkpoint(history, 4, new Set(), hash, 0)?.state;
+  if (!first) throw new Error('No first checkpoint');
+  const next = checkpoint(history, 28, new Set(), hash, first.generation, first)?.state;
+  expect(next?.unknown).toBe(1);
+  expect(next?.actions).toContainEqual(
+    expect.objectContaining({ object: 'part-1.txt', partId: 'part_1', callId: 'write_1', result: 'unknown' }),
+  );
+});

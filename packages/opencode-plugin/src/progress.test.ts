@@ -1,7 +1,7 @@
 import type { ProgressRecord } from '@aw/shared';
 import { type Messages, writeAction } from '@aw/shared/context';
 import { expect, it } from 'vitest';
-import { feedback, progress } from './progress.ts';
+import { actionKey, feedback, progress, recordedWrite } from './progress.ts';
 import { nameOf, readWire, workingSet } from './wire.ts';
 
 function next(i: number, tool: string, input: unknown, output: string, prior?: ProgressRecord) {
@@ -82,4 +82,35 @@ it('K10 系统点名的工具在授权目录中优先，不从指令合成未开
     expect(chosen).not.toContain(absent);
     expect(chosen.length).toBeLessThan(tools.length);
   }
+});
+
+it('K09 仅在相同用户意图内拦截未确认结果，恢复步骤也不重放成功动作', () => {
+  const user = { info: { role: 'user', id: 'request' }, parts: [] };
+  const input = { command: 'save', workdir: 'demo', description: 'first' };
+  const key = actionKey('bash', { workdir: 'demo', description: 'reconcile', command: 'save' });
+  const attempt = (status: string, output = '') =>
+    [
+      user,
+      {
+        info: { role: 'assistant', id: 'step' },
+        parts: [{ type: 'tool', tool: 'bash', state: { status, input, output, error: output } }],
+      },
+    ] as unknown as Messages;
+  for (const history of [
+    attempt('error', 'Connection interrupted'),
+    attempt('completed', '待核实'),
+    attempt('running'),
+    attempt('pending'),
+  ]) {
+    expect(recordedWrite(history, 'request', 'bash', key, false, 0)).toBe(true);
+    expect(recordedWrite(history, 'request', 'bash', actionKey('bash', { ...input, command: 'check' }), false, 0)).toBe(
+      false,
+    );
+    const later = [...history, { ...user, info: { ...user.info, id: 'next' } }] as unknown as Messages;
+    expect(recordedWrite(later, 'next', 'bash', key, true, 0)).toBe(false);
+  }
+  const success = attempt('completed', 'saved');
+  expect(recordedWrite(success, 'request', 'bash', key, false, 0)).toBe(false);
+  expect(recordedWrite(success, 'request', 'bash', key, true, 2)).toBe(true);
+  expect(recordedWrite(success, 'missing', 'bash', key, true, 2)).toBe(true);
 });

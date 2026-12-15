@@ -7,6 +7,7 @@ export {
   closedThrough,
   receipt,
   revision,
+  unconfirmedWrite,
   verifyPrefix,
   writeAction,
 } from './checkpoint.ts';

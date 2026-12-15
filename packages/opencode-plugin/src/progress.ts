@@ -1,5 +1,5 @@
 import type { ProgressRecord } from '@aw/shared';
-import { type Messages, receipt } from '@aw/shared/context';
+import { type Messages, receipt, unconfirmedWrite } from '@aw/shared/context';
 import { hash, object } from './wire.ts';
 
 // 由相同的工具与实际动作参数对账；更换调用 ID、参数顺序或 Bash 显示标题不能重放。
@@ -15,6 +15,28 @@ export function actionKey(tool: string, input: unknown) {
     );
   };
   return hash([tool, sorted(input)]);
+}
+
+// 在实际执行写入前对账。普通续发只防止重放未决写入，恢复步还必须核对同意图的一切既有尝试。
+// 已覆盖且没有未确认结果的前缀可以跳过。当前意图的较早步骤可能已经被移出发送窗口。
+export function recordedWrite(
+  history: Messages,
+  intent: string,
+  tool: string,
+  key: string,
+  recovery: boolean,
+  settledThrough: number,
+) {
+  for (let i = history.length - 1; i >= (recovery ? 0 : settledThrough); i--) {
+    const row = history[i];
+    if (!row) continue;
+    if (row.info.id === intent) return false;
+    for (const part of row.parts) {
+      if (part.type !== 'tool' || part.tool !== tool) continue;
+      if ((recovery || unconfirmedWrite(part)) && actionKey(tool, part.state.input) === key) return true;
+    }
+  }
+  return recovery;
 }
 
 export function progress(history: Messages, intent: string, prior?: ProgressRecord) {
