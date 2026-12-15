@@ -5,7 +5,9 @@ description: Use when creating a task, batch, scheduled task or initiative, or w
 
 # Writing the requirement
 
-The requirement is all the task's AI sessions know about what the user wants: the planner reads it next to the code, every step sees it, and the review checks the result against it. A vague requirement gives a plan that guesses. Write it in the user's language.
+Write in the user's language. All task sessions use this requirement for planning, execution and review.
+
+For one ordinary task, use the selected project and workflow with `agent-workflow-app_tasks_create`. Do not use shell commands or read local files to prepare a confirmation. Put requested checks in the requirement. Investigate first only if asked. Leave an unspecified branch to the project default. On `needs_confirmation`, identify the pending task and stop.
 
 ## What goes in
 
@@ -14,7 +16,7 @@ The requirement is all the task's AI sessions know about what the user wants: th
 3. **Acceptance**: results someone can observe or a test can check ("searching an order number shows only that order", "`GET /orders?status=paid` returns only paid orders"). Not "works well" or "is faster" without a number.
 4. **Context**: links to specifications or issues (the AI can open them), the files the user attached in this conversation (`attachmentIds`), constraints the user gave (compatibility, a deadline for performance, a library to use).
 
-Keep it to a few lines or a few short paragraphs. Do not invent details the user did not give, and do not write the implementation plan: the planner reads the code and decides. When the user lists several concrete results, also pass them to `tasks_create` as `requirements`, the checklist the task is verified against (one item per result: `title`, `expected`).
+Keep it brief and factual. Leave implementation to the planner. For multiple outcomes, pass `requirements` to `tasks_create` with one `title` and `expected` per item. The app assigns IDs.
 
 For a bug, write how to reproduce it, what happens and what should happen instead; quote the error message when there is one.
 

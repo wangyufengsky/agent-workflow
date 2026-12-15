@@ -5,10 +5,12 @@ import {
   AssistantPage,
   AssistantToolName,
   createConversationOp,
+  ErrorCode,
   getAssistantContextOp,
   listAssistantMemoriesOp,
   listConfirmationsOp,
   listDevelopmentWorkspacesOp,
+  listTasksOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   readDevelopmentProposal,
   ServerEventType,
@@ -20,7 +22,7 @@ import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-import { addProject } from '../../../test/helpers/tasks.ts';
+import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
 
 const clock = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.GetCurrentTime;
 it('@opencode 受管首发和同一用户轮的续发都核算 SDK 实际消息和定义，仍完成下一步', async () => {
@@ -200,6 +202,140 @@ it('@opencode K10 当前技能点名的工具在下一步可用，记忆仅进�
     expect(sent[1]).toMatchObject({ named: true, available: true });
     expect((await t.call(listAssistantMemoriesOp, {})).body.items).toEqual([]);
     expect((await t.call(listConfirmationsOp, { id })).body.items).toMatchObject([{ input: { projectId, content } }]);
+  } finally {
+    await t.close();
+    await endpoint.close();
+  }
+});
+
+it('@opencode K10 明确创建普通任务时查询流程和项目后可直接申请确认，确认前无仓库改动', async () => {
+  const marker = randomUUID();
+  const list = MCP_ASSISTANT_TOOL_PREFIX + 'workflows_list';
+  const get = MCP_ASSISTANT_TOOL_PREFIX + 'projects_get';
+  const create = MCP_ASSISTANT_TOOL_PREFIX + 'tasks_create';
+  const actions = ['skill', list, get, create];
+  const sent: {
+    step: string;
+    available: boolean;
+    count: number;
+    create: boolean;
+    scoped: boolean;
+    instructed: boolean;
+    previous: boolean;
+  }[] = [];
+  let projectId = '';
+  let bugfix = '';
+  const requirement = '修复文本中的错字，保留换行。';
+  const endpoint = await startContinuityModel(
+    ({ model, messages, tools }) => {
+      if (model !== 'primary' || !JSON.stringify(messages).includes(marker)) return 'title';
+      const names = (tools ?? []).map((t) => t.function.name);
+      const step = actions[sent.length] ?? 'done';
+      const instructed = messages.some(
+        (m) =>
+          m.role === 'system' &&
+          JSON.stringify(m.content).includes('Leave repository inspection and test execution to the task'),
+      );
+      const prior = actions[sent.length - 1];
+      const call = messages.flatMap((m) => m.tool_calls ?? []).find((c) => c.function.name === prior);
+      const result = call && messages.find((m) => m.role === 'tool' && m.tool_call_id === call.id);
+      const payload = JSON.stringify(result?.content ?? '');
+      const scoped =
+        prior === 'skill' && /do not use shell commands or read local files to prepare a confirmation/i.test(payload);
+      const previous =
+        Boolean(result) &&
+        (prior === list ? payload.includes(bugfix) : prior === get ? payload.includes(projectId) : true);
+      const available = names.includes(step);
+      sent.push({ step, available, count: names.length, create: names.includes(create), scoped, instructed, previous });
+      if (!available) return '请核对任务确认状态。';
+      if (step === 'skill') return [{ name: step, args: { name: SkillName.TaskRequirement } }];
+      if (step === list) return [{ name: step, args: {} }];
+      if (step === get) return [{ name: step, args: { id: projectId } }];
+      return [{ name: create, args: { projectId, workflowId: bugfix, requirement, start: false } }];
+    },
+    88000,
+    8192,
+  );
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env });
+  try {
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, { 'ai.defaultModel': controlledModel, 'ai.contextEngine': true });
+    const { project, repo } = await addProject(t);
+    projectId = project.id;
+    bugfix = await workflowId(t, 'bugfix');
+    const { id } = (await t.call(createConversationOp, {})).body;
+    const idle = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && !c.busy && !!c.usage.latest,
+      40000,
+    );
+    const text = `在「${project.name}」开始一个普通的修 Bug 任务，${requirement}由我确认创建，等待我验收，不要合并或重试。${marker}`;
+    await t.call(sendAssistantMessageOp, { id, text, context: { page: AssistantPage.Project, params: { projectId } } });
+    await idle;
+    if (process.env.AW_TASK_MENU_EVIDENCE)
+      await writeFile(process.env.AW_TASK_MENU_EVIDENCE, JSON.stringify(sent, null, 2));
+    expect(endpoint.errors).toEqual([]);
+    expect(sent[1]?.scoped).toBe(true);
+    expect(sent.map((row) => row.instructed)).toEqual([true, true, true, true, true]);
+    expect(sent.slice(1).every((row) => row.previous)).toBe(true);
+    expect(sent.filter((row) => row.available).map((row) => row.step)).toEqual(actions);
+    expect((await t.call(listConfirmationsOp, { id })).body.items).toMatchObject([
+      { operationId: 'tasks.create', status: 'pending', input: { projectId, workflowId: bugfix, requirement } },
+    ]);
+    expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
+    expect(await repo.git('status', '--porcelain')).toBe('');
+  } finally {
+    await t.close();
+    await endpoint.close();
+  }
+});
+
+it('@opencode K10 发现与加载互斥，参数错误后可分步加载，实际调用仍检查绑定', async () => {
+  const marker = randomUUID();
+  const recall = MCP_ASSISTANT_TOOL_PREFIX + 'recall';
+  const preview = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.ReadBrowser;
+  const query = AssistantToolName.ReadBrowser;
+  const load = [preview];
+  const sent: { loaded: boolean; recall: boolean; last: string; separate: boolean }[] = [];
+  const endpoint = await startContinuityModel(({ model, messages, tools }) => {
+    if (model !== 'primary' || !JSON.stringify(messages).includes(marker)) return 'title';
+    const names = (tools ?? []).map((tool) => tool.function.name);
+    const last = JSON.stringify(messages.findLast((m) => m.role === 'tool')?.content ?? '');
+    const separate = messages.some(
+      (m) => m.role === 'system' && /query.*load.*separate calls/i.test(String(m.content)),
+    );
+    sent.push({ loaded: names.includes(preview), recall: names.includes(recall), last, separate });
+    if (sent.length === 1) return [{ name: recall, args: { query, load } }];
+    if (sent.length === 2) return [{ name: recall, args: { query } }];
+    if (sent.length === 3 && last.includes(preview)) return [{ name: recall, args: { load } }];
+    if (sent.length === 4 && names.includes(preview)) return [{ name: preview, args: {} }];
+    return '请先选择预览。';
+  }, 88000);
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env });
+  try {
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, { 'ai.defaultModel': controlledModel, 'ai.contextEngine': true });
+    const { id } = (await t.call(createConversationOp, {})).body;
+    const idle = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && !c.busy && !!c.usage.latest,
+      40000,
+    );
+    await t.call(sendAssistantMessageOp, {
+      id,
+      text: '我选中的页面上有什么内容？' + marker,
+      context: { page: AssistantPage.Home, params: {} },
+    });
+    await idle;
+    expect(endpoint.errors).toEqual([]);
+    expect(sent[0]?.recall).toBe(true);
+    expect(sent[1]?.last).toContain(ErrorCode.ValidationFailed);
+    expect(sent[2]?.last).toContain(preview);
+    expect(sent.slice(0, 4).map((row) => row.loaded)).toEqual([false, false, false, true]);
+    expect(sent[4]?.last).toContain(ErrorCode.BrowserNotOpen);
+    expect(sent[0]?.separate).toBe(true);
   } finally {
     await t.close();
     await endpoint.close();
