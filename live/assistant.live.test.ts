@@ -19,6 +19,7 @@ import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { replyOf } from './assistant-evaluation.ts';
 
 /** A-09: one real conversation with the assistant (07 §6), the free test model. */
 const TURN_TIMEOUT_MS = 5 * 60_000;
@@ -68,9 +69,7 @@ describe('@live 应用助手', () => {
       .split('\n')
       .map((line) => JSON.parse(line));
     const tools = entries.flatMap((e) => (e.kind === 'tool_call' ? [e.data.tool] : []));
-    // The last line of each streamed part holds its whole text.
-    const parts = new Map(entries.flatMap((e) => (e.kind === 'text' ? [[e.partId, e.data.text] as const] : [])));
-    const reply = [...parts.values()].join('\n');
+    const reply = replyOf(entries);
     const errors = entries.filter((e) => e.kind === 'error');
     await mkdir(new URL('reports', import.meta.url), { recursive: true });
     const report = new URL(`reports/assistant-${new Date().toISOString().replaceAll(':', '-')}.json`, import.meta.url);

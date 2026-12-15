@@ -1,5 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { API_PREFIX } from '@aw/shared';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { API_PREFIX, addDays, localDateIn, offsetAt } from '@aw/shared';
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
@@ -589,3 +592,104 @@ test('确认时目标刚归档，明确失败后重新核对只向用户新选�
   expect(await items(replacement)).toHaveLength(1);
   expect(await items(id)).toHaveLength(1);
 });
+
+for (const theme of ['codex', 'dracula'] as const)
+  test('R6 F1 F2 F3 首跑与截止、受限调查及限定检查的键盘预览 ' + theme, async ({ page, request, ownConversation }) => {
+    const original = await (await request.get(API_BASE + '/settings', { headers: AUTH })).json();
+    const dir = process.env.AW_ASSISTANT_HISTORY_SCREENSHOTS;
+    const shot = async (name: string) => {
+      if (dir) await page.screenshot({ path: join(dir, name + '-' + theme + '.png'), animations: 'disabled' });
+    };
+    const project = await createProject(request, null);
+    await mkdir(join(project.repoPath, 'logic'));
+    await writeFile(join(project.repoPath, 'logic', 'calc.ts'), 'export const field = 1;\n');
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], {
+        cwd: project.repoPath,
+      });
+    git('add', 'logic');
+    git('commit', '-qm', 'logic');
+    const id = await conversation(request, ownConversation, '订单兼容核验');
+    try {
+      await patchSettings(request, { 'ui.theme': theme });
+      await page.setViewportSize(theme === 'codex' ? { width: 1440, height: 920 } : { width: 1024, height: 700 });
+      await page.goto('/?conversation=' + id);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      const composer = page.getByLabel('告诉助手，或开始任务', { exact: true });
+      await composer.fill('保留草稿与阅读位置');
+      await openWorkspaceTab(page, '定时任务');
+      await button(page, '新建定时任务').press('Enter');
+      const editor = page.getByRole('dialog', { name: '新建定时任务' });
+      await editor.getByLabel('任务名称').fill('每日核对兼容构建');
+      await editor.getByLabel('执行内容').fill('按固定编号核对测试构建，在恢复时通知我。');
+      await expect(editor.getByRole('combobox', { name: '检查对象' })).toHaveAccessibleDescription(/请指定检查对象/);
+      const repeat = editor.getByRole('combobox', { name: '重复方式' });
+      await repeat.selectOption('daily');
+      const { now, zone } = await (
+        await request.get(API_BASE + '/assistant/session-rules?view=clock', { headers: AUTH })
+      ).json();
+      const date = localDateIn(zone)(now);
+      const wall = new Date(now + offsetAt(now, zone));
+      const first = addDays(date, wall.getUTCHours() >= 16 ? 1 : 0);
+      await editor.getByLabel('运行时间').fill('16:00');
+      await expect(editor).toContainText(first + ' 16:00:00');
+      await expect(editor).toContainText(zone);
+      await editor.locator('summary').filter({ hasText: '结束条件与通知' }).press('Enter');
+      const end = editor.getByLabel('结束时间', { exact: true });
+      await end.fill(first + 'T12:00');
+      const save = editor.getByRole('button', { name: '创建', exact: true });
+      await expect(save).toBeDisabled();
+      await expect(end).toHaveAttribute('aria-invalid', 'true');
+      await expect(end).toHaveAccessibleDescription(/晚于首次执行/);
+      await shot('F3-calendar');
+      await end.fill(first + 'T16:00');
+      await expect(save).toBeDisabled();
+      await end.fill(first + 'T16:00:01');
+      await expect(save).toBeEnabled();
+      await repeat.selectOption('weekly');
+      await expect(editor).toContainText('草稿首次执行');
+      await repeat.selectOption('daily');
+      await editor.getByRole('combobox', { name: '检查对象' }).selectOption('build');
+      await expect(editor).not.toContainText('仅凭时间和项目概况无法核实');
+      await editor.getByLabel('对象编号').fill('build-73');
+      await expect(save).toBeDisabled();
+      await editor.getByLabel('只读检查地址').fill('https://build.example.invalid/runs/73');
+      await expect(save).toBeEnabled();
+      await page.keyboard.press('Escape');
+      await expect(editor).toBeHidden();
+      await button(page, '跟进一次任务').click();
+      const follow = page.getByRole('dialog', { name: '跟进一次任务' });
+      await follow.getByLabel('执行内容').fill('检查本次测试构建，成功后保存结果。');
+      await follow.getByLabel('对象编号').fill('build-73');
+      await follow.getByLabel('只读检查地址').fill('https://build.example.invalid/runs/73');
+      await follow.getByLabel(/保存一份 JSON/).check();
+      await expect(follow.getByRole('button', { name: '授权并开始检查' })).toBeEnabled();
+      await shot('F2-bounds');
+      await page.keyboard.press('Escape');
+      await expect(follow).toBeHidden();
+      if (theme === 'dracula') {
+        await page.keyboard.press('ControlOrMeta+j');
+        await expect(page.getByRole('complementary', { name: '定时任务', exact: true })).toBeHidden();
+      }
+      await button(page, '添加资料与上下文').click();
+      await page.getByRole('menuitem', { name: '发起协作' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: '联系助手' }).click();
+      const contact = page.getByRole('dialog', { name: '联系助手' });
+      await contact.getByRole('combobox', { name: '目标项目', exact: true }).selectOption(project.id);
+      await contact.getByLabel('问题或通知', { exact: true }).fill('核实旧版本的订单号字段，并附上行号。');
+      await contact.locator('summary').filter({ hasText: '资料与授权' }).press('Enter');
+      await contact.getByRole('radio', { name: '在授权目录内调查' }).check();
+      const send = contact.getByRole('button', { name: '发起请求' });
+      await expect(send).toBeDisabled();
+      await contact.getByRole('checkbox', { name: '允许读取 logic' }).check();
+      await expect(send).toBeDisabled();
+      await contact.getByRole('checkbox', { name: '允许带回 logic' }).check();
+      await expect(send).toBeEnabled();
+      await expect(contact).toContainText('允许调查并带回 · logic');
+      await shot('F1-scope');
+      await page.keyboard.press('Escape');
+      await expect(composer).toHaveValue('保留草稿与阅读位置');
+    } finally {
+      await patchSettings(request, { 'ui.theme': original['ui.theme'] });
+    }
+  });

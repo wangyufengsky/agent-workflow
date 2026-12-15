@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
+import { longDrawer } from './assistant-window-sample.ts';
 import { appTool, openWorkspaceTab } from './helpers.ts';
 
 // 原生窗口的页面缩放会同时改变布局视口与像素比，单纯设置 CSS zoom 不能覆盖这条路径。
@@ -127,6 +128,10 @@ test('桌面原生缩放后，长历史滚动不影响联系助手和定时任�
       await expect(tail).not.toBeInViewport();
       await expect(latest).toBeVisible();
     }
+    const stats = await longDrawer(page, () => capture('electron-window-detail'));
+    if (report) writeFileSync(join(report, 'electron-detail.json'), JSON.stringify(stats));
+    await expect(older).toBeInViewport();
+    await expect(tail).not.toBeInViewport();
     await latest.click();
     await expect(tail).toBeInViewport();
     await input.fill('保留这份草稿');
@@ -142,11 +147,30 @@ test('桌面原生缩放后，长历史滚动不影响联系助手和定时任�
     const create = button('新建定时任务');
     await create.press('Enter');
     const rule = page.getByRole('dialog', { name: '新建定时任务' });
+    await rule.getByLabel('任务名称').fill('每日核对');
+    await rule.getByLabel('执行内容').fill('检查测试服务状态');
+    await rule.getByRole('combobox', { name: '重复方式' }).selectOption('daily');
+    await rule.getByLabel('运行时间').fill('16:00');
+    await expect(rule).toContainText('草稿首次执行');
     await rule.locator('summary').filter({ hasText: '结束条件与通知' }).press('Enter');
     await expect(rule.getByRole('button', { name: '创建', exact: true })).toBeInViewport({ ratio: 1 });
+    await rule.getByLabel('结束时间', { exact: true }).fill('2020-01-01T11:00');
+    await expect(rule.getByRole('button', { name: '创建', exact: true })).toBeDisabled();
+    await expect(rule).toContainText('晚于首次执行');
     await capture('electron-edit');
     await page.keyboard.press('Escape');
     await expect(create).toBeFocused();
+    const follow = button('跟进一次任务');
+    await follow.press('Enter');
+    const followDialog = page.getByRole('dialog', { name: '跟进一次任务' });
+    await followDialog.getByLabel('执行内容').fill('检查合成构建并保存结果');
+    await followDialog.getByLabel('对象编号').fill('build-23');
+    await followDialog.getByLabel('只读检查地址').fill('https://build.example.invalid/23');
+    await expect(followDialog.getByRole('button', { name: '授权并开始检查' })).toBeEnabled();
+    await capture('electron-follow');
+    await page.keyboard.press('Escape');
+    await expect(follow).toBeFocused();
+    await create.focus();
     await expect(input).toHaveValue('保留这份草稿');
     await input.evaluate((el) => (el as HTMLElement).focus());
     await expect(create).toBeFocused();
