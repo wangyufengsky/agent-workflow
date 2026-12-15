@@ -78,6 +78,7 @@ export type ContextBudgetSnapshot = z.infer<typeof budgetSnapshotSchema>;
 export const contextStatus = z.enum(['kept', 'folded', 'summarized', 'protected', 'archived']);
 export const contextDetailSchema = z.object({
   management: summaryManagementSchema.optional(),
+  manual: z.enum(['missing', 'offline', 'ready']).optional(),
   budget: budgetSnapshotSchema.nullable(),
   reconstructed: z.boolean(),
   historyEstimate: count,

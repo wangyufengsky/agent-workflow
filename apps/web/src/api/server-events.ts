@@ -49,6 +49,12 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.SettingsUpdated:
       // Attempts carry no cost in the offline environment (D181), so pages already showing them follow the switch.
       if (event.data.keys.includes('network.offline')) await refreshAttempts(qc);
+      if (
+        event.data.keys.some(
+          (k) => k === 'ai.contextEngine' || k === 'ai.contextSummaryModel' || k === 'ai.defaultModel',
+        )
+      )
+        void qc.invalidateQueries({ queryKey: ['context', 'assistant'] });
       return qc.invalidateQueries({ queryKey: queryKeys.settings });
     case ServerEventType.ModelSlotsUpdated:
       qc.setQueryData(queryKeys.modelSlots, event.data);
@@ -58,6 +64,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       // Whether models are available, and which MCP servers are connected, depends on the runtime.
       await Promise.all([
         refreshServerQueries(qc, queryKeys.environment),
+        qc.invalidateQueries({ queryKey: ['context', 'assistant'] }),
         qc.invalidateQueries({ queryKey: queryKeys.externalMcp }),
       ]);
       return;

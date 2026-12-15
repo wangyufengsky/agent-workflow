@@ -2019,6 +2019,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return publish(id);
     },
     async compact(id: string) {
+      if (get(id).archived || !opencode.isConnected())
+        throw new AppError(ErrorCode.AssistantModelUnavailable, 'The conversation is archived or offline');
       if (busy(id)) throw new AppError(ErrorCode.AssistantBusy, 'Conversation is busy');
       const source = this.contextSource(id);
       if (!source.sessionId) throw new AppError(ErrorCode.AssistantModelUnavailable, 'Missing active session');

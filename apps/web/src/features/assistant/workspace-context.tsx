@@ -11,7 +11,7 @@ import {
   type TranscriptEntry,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
@@ -19,6 +19,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
+import { SUMMARY_COPY as S } from '../../copy/summary.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
@@ -130,6 +131,7 @@ function sessionData(entries: TranscriptEntry[], busy: boolean) {
 }
 export function WorkspaceContext({ conversation: c }: { conversation: AssistantConversationDTO }) {
   const id = c.id;
+  const returnFocus = useRef<HTMLButtonElement>(null);
   const [details, show] = useState(false);
   const history = useAssistantHistory(id);
   const { entries } = history;
@@ -155,6 +157,18 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
       key,
   );
   const data = context.data;
+  const disabled =
+    c.busy || latest?.status === AssistantTurnStatus.Running
+      ? S.manualBusy
+      : c.archived
+        ? S.manualArchived
+        : !latest
+          ? S.manualEmpty
+          : data?.manual === 'offline'
+            ? S.manualOffline
+            : data?.manual === 'ready'
+              ? undefined
+              : S.manualUnavailable;
   const used = data?.measuredInput,
     limit = data?.limit;
   const { loaded, tools, error } = sessionData(entries, c.busy);
@@ -210,23 +224,50 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
           )}
         </dl>
         <div className={s.tools}>
-          <button type="button" className="btn sm" onClick={() => show(true)}>
+          <button ref={returnFocus} type="button" className="btn sm" onClick={() => show(true)}>
             {C.details}
           </button>
           <Button
             size="sm"
             pending={compact.isPending}
-            disabled={c.busy || latest === null || latest.status === AssistantTurnStatus.Running}
+            disabled={!!disabled}
+            title={disabled ?? S.manualHelp}
             onClick={() => compact.mutate(id)}
           >
             {C.compact}
           </Button>
         </div>
         {compact.isSuccess && <p role="status">{C.compacted}</p>}
-        {data?.summary && <p>{data.summary.summaryText}</p>}
+        <p className="hint">{disabled ?? S.manualHelp}</p>
+        {data?.management && (
+          <p className="hint">
+            {!data.management.enabled
+              ? S.disabled
+              : data.management.applied
+                ? S.lastApplied
+                : data.summary
+                  ? S.pending
+                  : data.budget
+                    ? S.notApplied
+                    : S.noReceipt}
+          </p>
+        )}
+        {data?.summary && (!data.management || data.management.legacy) && <p>{data.summary.summaryText}</p>}
+        {!!data?.management?.references.length && (
+          <details>
+            <summary>
+              {S.latest} · {data.management.references.length}
+            </summary>
+            {data.management.references.map((r) => (
+              <p key={r.messageId + r.partId + r.quote}>
+                {S.kind[r.kind]} · {r.quote}
+              </p>
+            ))}
+          </details>
+        )}
         {compact.isError && <ErrorState error={compact.error} />}
         {context.isError && <ErrorState error={context.error} onRetry={() => void context.refetch()} />}
-        <ContextDrawer open={details} onOpenChange={show} source="assistant" id={id} />
+        <ContextDrawer returnFocus={returnFocus} open={details} onOpenChange={show} source="assistant" id={id} />
         <h3>{C.todo}</h3>
         {todos.isPending ? (
           <p>{COMMON_COPY.loading}</p>

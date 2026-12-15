@@ -7,6 +7,7 @@ import { AboutPanel } from './about-panel.tsx';
 import { AssistantSettings } from './assistant-settings.tsx';
 import { ClickhouseSettings } from './clickhouse-settings.tsx';
 import { CompanionSettings } from './companion-settings.tsx';
+import { ContextSettings } from './context-settings.tsx';
 import { ExecutionSettings } from './execution-settings.tsx';
 import { HostingAccountsSettings } from './hosting-accounts.tsx';
 import { NetworkSettings } from './network-settings.tsx';
@@ -66,6 +67,7 @@ export function SettingsPage() {
               onChange={(v) => set({ 'ai.askOnUncertainty': v === 'ask' })}
             />
           </div>
+          <ContextSettings settings={settings} set={set} busy={update.isPending} />
         </Panel>
         <ExecutionSettings settings={settings} set={set} />
         <AssistantSettings settings={settings} set={set} />

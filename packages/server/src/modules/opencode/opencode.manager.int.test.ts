@@ -265,6 +265,7 @@ it('原生压缩记录真实方式，失败保留旧候选，成功才清理', a
   vi.spyOn(t.fake, 'summarizeSession').mockRejectedValueOnce(new Error('rejected by provider'));
   expect((await t.call(compactAssistantOp, { id })).status).toBeGreaterThanOrEqual(400);
   const failed = await detail();
+  expect(failed.manual).toBe('ready');
   expect(failed.summary).toBeTruthy();
   expect(failed.management?.events[0]).toMatchObject({ status: 'failed', reason: 'manual', model: main });
   expect((await t.call(compactAssistantOp, { id })).status).toBe(204);

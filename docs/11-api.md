@@ -950,3 +950,5 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 `assistant.context` 沿用原入口，助手返回可选 `management`，含 enabled、preference、model、applied、legacy、references 和倒序 events。applied 指最近一次有回执的请求。最新候选可能在此后生成。历史记录不含凭据、提示或原始返回。任务详情保持原协议。
 
 `assistant.readSummarySource` 使用 `POST /assistant/conversations/:id/context/source`，读取当前已核验的 messageId、partId。offset 和 limit 按 Unicode 字符计，返回 content、offset、totalLength、nextOffset。只读，凭据字段为空，命令面板和助手均不暴露。当前物理会话、可回查权限、有效摘要或引用不匹配时返回 NotFound。
+
+助手上下文的 `manual` 由服务端按当前物理会话和运行时连接返回 ready、missing 或 offline。界面结合会话的忙碌、归档状态和回合记录判断是否可以操作。手动执行仍由服务端检查。

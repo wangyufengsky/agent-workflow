@@ -1,16 +1,18 @@
 import { type ContextDetailDTO, contextStatus, getAssistantContextOp, getAttemptContextOp } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type RefObject, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { Drawer } from '../../components/drawer.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { CONTEXT_COPY as C } from '../../copy/context.ts';
+import { SUMMARY_COPY as S } from '../../copy/summary.ts';
 import styles from './context.module.css';
+import { SummaryHistory } from './summary-history.tsx';
 
 type Status = ContextDetailDTO['messages'][number]['status'];
 const fmt = (n: number | null) => (n === null ? C.unknown : n.toLocaleString());
-export function ContextContents({ data }: { data: ContextDetailDTO }) {
+export function ContextContents({ data, id }: { data: ContextDetailDTO; id?: string | undefined }) {
   const [filter, setFilter] = useState<Status | null>(null);
   const [onlySent, setOnlySent] = useState(false);
   const { budget: b } = data;
@@ -93,10 +95,11 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
           </>
         )}
         <dl>
-          {(b || data.reconstructed) && data.measuredInput !== null && (
+          {(((b || data.reconstructed) && data.measuredInput !== null) ||
+            (data.measuredInput === null && !!data.management)) && (
             <div>
               <dt>{C.measured}</dt>
-              <dd>{fmt(data.measuredInput)}</dd>
+              <dd>{data.measuredInput === null ? S.measured : fmt(data.measuredInput)}</dd>
             </div>
           )}
           <div>
@@ -119,10 +122,11 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
           )}
         </dl>
       </section>
-      {data.managed && (data.summary || data.folded.length > 0) && (
+      {data.management && id && <SummaryHistory id={id} data={data} management={data.management} />}
+      {data.managed && ((data.summary && !data.management) || data.folded.length > 0) && (
         <section>
           <h3>{C.compression}</h3>
-          {data.summary && (
+          {data.summary && !data.management && (
             <details>
               <summary>
                 {C.summary} · {fmt(data.summary.summaryText.length)} {C.chars}
@@ -173,7 +177,13 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
             <small>
               {m.id} · {fmt(m.length)} {C.chars}
             </small>
-            <pre>{onlySent ? (m.projectedPreview ?? m.preview) : m.preview}</pre>
+            <pre>
+              {onlySent && m.status === 'summarized' && data.management
+                ? S.projection
+                : onlySent
+                  ? (m.projectedPreview ?? m.preview)
+                  : m.preview}
+            </pre>
             {m.truncated && <small>{C.truncated}</small>}
           </details>
         ))}
@@ -185,11 +195,13 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
 export function ContextDrawer({
   id,
   source,
+  returnFocus,
   open,
   onOpenChange,
 }: {
   id: string;
   source: 'attempt' | 'assistant';
+  returnFocus?: RefObject<HTMLElement | null> | undefined;
   open: boolean;
   onOpenChange: (value: boolean) => void;
 }) {
@@ -202,6 +214,7 @@ export function ContextDrawer({
   return (
     <Drawer
       size="lg"
+      returnFocus={returnFocus}
       title={C.title}
       open={open}
       onOpenChange={onOpenChange}
@@ -214,7 +227,7 @@ export function ContextDrawer({
       {query.isError ? (
         <ErrorState error={query.error} />
       ) : query.data ? (
-        <ContextContents key={id} data={query.data} />
+        <ContextContents key={id} data={query.data} id={source === 'assistant' ? id : undefined} />
       ) : (
         <p>{C.loading}</p>
       )}

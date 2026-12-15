@@ -111,3 +111,44 @@
   background: var(--danger-fill);
   padding: var(--s-2);
 }
+
+.content,
+.content section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.work small,
+.stamp {
+  display: block;
+  margin-top: var(--s-1);
+}
+.stamp,
+.meta {
+  color: var(--sub);
+  font-size: var(--fs-sm);
+}
+.references {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.citation {
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--hairline);
+}
+.citation p {
+  margin: var(--s-1) 0;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.citation mark {
+  background: var(--accent-fill);
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+}
+.navigation {
+  display: flex;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}

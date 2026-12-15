@@ -263,6 +263,7 @@ export function createContextInspector(
       ).length,
       summary,
       ...(manager && {
+        manual: !sessionId ? ('missing' as const) : connected ? ('ready' as const) : ('offline' as const),
         management: manager.status(subject, !!snapshot?.receipt.anchor && !!summary, !!summary),
       }),
       folded,

@@ -242,3 +242,5 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 `pnpm test opencode.summary-source.test opencode.client.test` 检查旧标记、来源、边界和无收益。`pnpm test:int opencode.manager.int assistant.waits.int assistant.sessions.int` 检查权限撤销、排队、真实记录与重试。`pnpm test:oc opencode.manager.oc assistant.lifecycle.oc` 使用真实 OpenCode 与受控端点，单槽下对照同一历史和同一模型的原始请求与实际投影后请求，逐轮核对来源。端点的合成用量不能作为账单。
 
 `pnpm test:live assistant-manager-quality.live` 用获准的真实模型和六条合成输入，在临时配置中固定 88,000 窗口与 8192 输出预留。要求连续三次采用不同的截止点、每条引用可达、无业务工具调用、最终事实完整。改变模型或上下文容量会影响阈值，应如实记录。设置 `AW_CONTEXT_EVIDENCE` 为临时报告路径可保存专用对照数据，不提交本地完整日志。
+
+`pnpm exec playwright test assistant-context-manager.browser --project browser` 从设置、工作区和输入区验证偏好保持、真实手动请求、缺测值、焦点恢复与失效来源。页面展示复杂历史的用例使用合成接口响应，原始调用和回查另以 OpenCode 套件验证。

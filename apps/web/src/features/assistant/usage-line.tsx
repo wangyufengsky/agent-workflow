@@ -6,7 +6,7 @@ import {
   getAssistantContextOp,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { Elapsed } from '../../components/elapsed.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -60,6 +60,7 @@ function turnLine(turn: AssistantTurnDTO): string {
 export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDTO; conversationId: string }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const returnFocus = useRef<HTMLButtonElement>(null);
   const turn = usage.latest;
   const context = useQuery({
     queryKey: ['context', 'assistant', conversationId],
@@ -79,6 +80,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
         <button
           type="button"
           className={styles.footIcon}
+          ref={returnFocus}
           popoverTarget={id}
           aria-label={C.label}
           aria-describedby={`${id}-tip`}
@@ -144,7 +146,13 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
           {CONTEXT_COPY.open}
         </button>
       </div>
-      <ContextDrawer source="assistant" id={conversationId} open={open} onOpenChange={setOpen} />
+      <ContextDrawer
+        returnFocus={returnFocus}
+        source="assistant"
+        id={conversationId}
+        open={open}
+        onOpenChange={setOpen}
+      />
     </>
   );
 }
