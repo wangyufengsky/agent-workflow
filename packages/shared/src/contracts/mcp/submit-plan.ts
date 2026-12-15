@@ -31,7 +31,7 @@ export const submitPlanInputSchema = z.object({
             pages: pageCheckPagesSchema
               .optional()
               .describe(
-                "Paths of the task's page preview to check after the step (e.g. ['/orders']), at desktop and mobile size; ignored when the project has no preview",
+                "Preview paths to check on desktop and mobile after this step (e.g. ['/orders']). Omit pages when there is no preview or no page to check. Never send an empty array.",
               ),
             ai_review: z.boolean().optional().describe('Have another AI session review the step'),
             manual: z.boolean().optional().describe('Ask the user to accept the step'),

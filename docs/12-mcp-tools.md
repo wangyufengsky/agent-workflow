@@ -286,7 +286,7 @@ type HandoffOutput = {
     role: string;                        // 角色 key，须在 allowedRoles 内
     instructions: string;                // 1..NODE_INSTRUCTIONS_MAX_CHARS
     depends_on?: string[];
-    acceptance?: { command?: string; pages?: string[]; ai_review?: boolean; manual?: boolean };  // pages：页面体检的路径（v1.3，29 §7.1）
+    acceptance?: { command?: string; pages?: string[]; ai_review?: boolean; manual?: boolean };  // pages：页面体检的非空路径列表，无预览或无页面时省略该字段（v1.3，29 §7.1）
   }>;
 }
 ```

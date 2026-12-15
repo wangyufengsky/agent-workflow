@@ -16,7 +16,7 @@ import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createTestRepo } from '../../../test/helpers/git.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 
-import { addProject, createTask, taskReaches } from '../../../test/helpers/tasks.ts';
+import { addProject, createTask, finalVerify, planArgs, taskReaches } from '../../../test/helpers/tasks.ts';
 
 import { OpencodeEventType, ToolCallStatus } from '../opencode/index.ts';
 
@@ -245,6 +245,49 @@ describe('执行 MCP（/mcp/exec）', () => {
       example: { verdict: 'fail' },
     });
     expect((await callTool(mcp, 'get_submission_guide', plan)).body).not.toHaveProperty('lastRejection');
+  });
+
+  it('无页面体检时省略 pages，空数组与非法角色分别提示，纠正后只生成首版草稿', async () => {
+    const { project } = await addProject(t);
+    const first = { key: 'implement', role: 'designer' };
+    const last = finalVerify([first.key]);
+    const invalid = planArgs([first, { ...last, acceptance: { pages: [] } }]);
+    const badRole = planArgs([first, last]);
+    const fixed = planArgs([{ ...first, role: 'developer' }, last]);
+    t.fake.enqueue(
+      script().callTool('submit_plan', invalid).callTool('submit_plan', badRole).callTool('submit_plan', fixed),
+      { agent: 'aw-planner' },
+    );
+    const review = taskReaches(t, 'plan_review');
+    await createTask(t, { projectId: project.id, workflow: 'feature', checkpoints: { confirm_plan: true } });
+    await review;
+    await t.fake.settled();
+    expect(t.fake.toolCalls).toMatchObject([
+      {
+        isError: true,
+        result: {
+          code: ErrorCode.ValidationFailed,
+          details: {
+            issues: [expect.objectContaining({ path: ['nodes', 1, 'acceptance', 'pages'], code: 'too_small' })],
+          },
+        },
+      },
+      {
+        isError: true,
+        result: {
+          code: ErrorCode.PlanInvalid,
+          details: {
+            problems: [expect.objectContaining({ code: 'UNKNOWN_ROLE', hint: expect.any(String) })],
+          },
+        },
+      },
+      { isError: false, result: { version: 1, accepted: true } },
+    ]);
+    const tool = (await mcp.listTools()).tools.find((item) => item.name === McpToolName.SubmitPlan);
+    const pages = { minItems: 1, description: expect.stringMatching(/omit.*no.*page/i) };
+    expect(tool?.inputSchema.properties?.nodes).toMatchObject({
+      items: { properties: { acceptance: { properties: { pages } } } },
+    });
   });
 
   it('参数不合法时返回 VALIDATION_FAILED、zod issues 与 hint', async () => {
