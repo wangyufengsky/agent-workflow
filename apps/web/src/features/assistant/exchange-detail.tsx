@@ -133,6 +133,10 @@ export function ExchangeDetail({
           {C.expected} · {row.expected}
         </p>
       )}
+      {row.status === R.Notified && (
+        <p className={s.quiet}>{row.retrievedAt ? C.retrievedAt(row.retrievedAt) : C.delivered}</p>
+      )}
+      {!!row.returnDirectories?.length && <p className={s.quiet}>{C.directories(row.returnDirectories)}</p>}
       {row.material && (
         <details className={s.fold}>
           <summary>{C.material}</summary>
@@ -143,6 +147,16 @@ export function ExchangeDetail({
         <p className={s.warn}>{C.unavailable}</p>
       ) : (
         <div className={s.wrap}>
+          {row.citations?.map(({ path, start, end }) => (
+            <Button
+              key={[path, start, end].join('/')}
+              size="sm"
+              icon="file"
+              onClick={() => show({ id, requestId, path, start, lines: end - start + 1 })}
+            >
+              {path} · {C.lines(start, end)}
+            </Button>
+          ))}
           {row.returnPaths.map((path) => (
             <Button key={path} size="sm" icon="file" onClick={() => show({ id, requestId, path })}>
               {path}

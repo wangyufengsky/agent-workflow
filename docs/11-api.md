@@ -926,11 +926,11 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 | 接口 | 用途 |
 | --- | --- |
-| GET / POST access、POST revoke | 查看、明确授权和撤销。新建调查省略 targetId。分别选择已提交相对文件、原话序号及两者中允许带回的子集。已有收件人可选 relayGrantIds（最多 12 份收件人现有授权），默认不允许转问。costLimitUsd 为可选的正数，限制同根后续自动派发。 |
+| GET / POST access、POST revoke | 查看、明确授权和撤销。新调查省略 targetId。选择固定提交中的文件、目录、原话序号以及允许带回的子集。directories 和 returnDirectories 的交集限制可回传目录。已有收件人可选最多 12 项 relayGrantIds，默认不允许转问。costLimitUsd 限制同根后续自动派发。 |
 | POST begin | assistant.beginSessionContact。clientKey、目标、只读范围和问题同事务保存。已提交的相同请求返回原请求。 |
 | POST requests、proposal、reply | 用户提交、确认新目的地或材料、回应指定消息。clientKey 重试一致。只有通知无需答复。 |
 | GET requests、requests/:requestId | 双向列表以 before 游标分页。待核实时 uncertainConversationId 指向本条往来需要核对的一方，其余为 null。详情给出往来、提交、累计轮次、用量和可回查范围。reportedCostUsd 只计已报告的轮次，缺报次数见 unknownCostTurns，无报告为 null。costLimitUsd 是同根最小费用阈值，costHeld 表示该项因费用暂停。 |
-| POST requests/:requestId/manage、source | 单独取消或追加一次额度。原文读取重新核验项目、授权和版本。 |
+| POST requests/:requestId/manage、source | 取消、追加一次额度或回查原文。读取前复核参与方、授权和版本。已读取且可回传的引用带路径、提交与起止行，撤权后无法再次取阅。 |
 | POST wait、wait/manage | mode 为 any、all 或 time，deadline 由 delaySeconds 或带偏移的 at 确定。提前继续或取消按同一个 waitId 裁定。 |
 
 ### 会话规则与执行

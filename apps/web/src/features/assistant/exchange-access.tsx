@@ -35,6 +35,8 @@ export function ContactAccess({ id }: { id: string }) {
           <strong>{row.displayName || row.title || C.new}</strong>
           <p className={s.quiet}>{C.origin(row.projectName, row.branch, row.commit)}</p>
           <p className={s.text}>{[...row.returnPaths, ...row.returnHistory.map(C.messageSeq)].join(' · ')}</p>
+          {!!row.directories?.length && <p>{C.readDirectories(row.directories)}</p>}
+          {!!row.returnDirectories?.length && <p>{C.directories(row.returnDirectories)}</p>}
           {!offline && row.costLimitUsd !== undefined && <p className={s.quiet}>{C.costLimit(row.costLimitUsd)}</p>}
           {row.available && row.targetId && !!row.relayGrantIds?.length && (
             <RelayPreview id={row.targetId} selected={row.relayGrantIds} />

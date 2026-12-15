@@ -21,6 +21,8 @@ function Scope({ item }: { item: SessionAccessDTO }) {
         .join(' · ')}
       <span className={s.meta}>
         <span>{C.readCount(item.returnPaths.length, item.returnHistory.length)}</span>
+        {!!item.directories?.length && <span>{C.readDirectories(item.directories)}</span>}
+        {!!item.returnDirectories?.length && <span>{C.directories(item.returnDirectories)}</span>}
         {!offline && item.costLimitUsd !== undefined && <span>{C.costLimit(item.costLimitUsd)}</span>}
         {!!item.relayGrantIds?.length && <span className={s.warn}>{C.relayFurther(item.relayGrantIds.length)}</span>}
       </span>

@@ -15,6 +15,7 @@ import type { Confirmations } from './assistant.confirmations.ts';
 import type { SessionRules } from './assistant.rules.ts';
 import type { AssistantService } from './assistant.service.ts';
 import { digest, sessionDenied } from './assistant.session-access.ts';
+import { inspectArgs } from './assistant.session-files.ts';
 import type { SessionExchange } from './assistant.sessions.ts';
 import type { AssistantTool, AssistantToolContext } from './assistant.tools.ts';
 
@@ -39,7 +40,7 @@ const manage = z.strictObject({
   before: z.int().positive().optional(),
 });
 const cancelWork = z.strictObject({ kind: z.enum(['request', 'wait']), id: z.string().min(1) });
-const inspectArgs = z.strictObject({ requestId: z.string().min(1) });
+
 export function sessionTools(
   assistant: AssistantService,
   exchange: SessionExchange,
@@ -197,19 +198,11 @@ export function sessionTools(
     {
       name: Tool.InspectSession,
       description:
-        'Read one of this conversation’s requests, including its explicitly exchanged replies. No other history. Does not start work; do not poll.',
+        'Inspect by requestId (default detail). During a directory investigation, detail gives the authorized roots and commit. Notification inbox: action list, pass next as before; action material with requestId, next as offset. Only for explicitly shared directories use directory or search with path, literal query for search, next as offset, then read with path, start (1-based), lines, next as start. Each investigation action requires requestId. Read-only, fixed commit. Never poll.',
       input: inspectArgs,
-      handler(input, { conversation }) {
-        const row = exchange.views.detail(conversation.id, inspectArgs.parse(input).requestId);
-        if (!row.available) throw sessionDenied();
-        return {
-          id: row.id,
-          status: row.status,
-          commit: row.commit,
-          project: row.projectName,
-          messages: row.messages,
-          problem: row.problem,
-        };
+      handler(input, ctx) {
+        const { id, invocation } = checkedInvocation(assistant, ctx, Tool.InspectSession);
+        return exchange.inspect(id, invocation, inspectArgs.parse(input));
       },
     },
   ];

@@ -48,7 +48,7 @@ export const requestQuery = (id: string, requestId: string) =>
   });
 export const sourceQuery = (params: SessionLink) =>
   queryOptions({
-    queryKey: [...key(params.id), 'source', params.requestId, params.path, params.seq],
+    queryKey: [...key(params.id), 'source', params.requestId, params.path, params.seq, params.start, params.lines],
     queryFn: () => callOperation(readSessionSourceOp, params),
     gcTime: 0,
     retry: false,

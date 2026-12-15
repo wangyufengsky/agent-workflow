@@ -129,7 +129,15 @@ export const readSessionSourceOp = defineOperationContract({
   title: 'op.assistant.readSessionSource',
   description: 'Recheck access before displaying a shared source',
   input: sessionLinkSchema,
-  output: z.object({ text: z.string(), commit: z.string(), seq: z.int().optional(), path: z.string().optional() }),
+  output: z.object({
+    text: z.string(),
+    commit: z.string(),
+    seq: z.int().optional(),
+    path: z.string().optional(),
+    start: z.int().positive().optional(),
+    end: z.int().positive().optional(),
+    next: z.int().positive().nullable().optional(),
+  }),
   risk: OperationRisk.Read,
   http: { method: 'POST', path: root + 'source' },
 });

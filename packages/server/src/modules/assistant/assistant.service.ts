@@ -2571,6 +2571,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return readAssistantHistory(transcriptFile(get(id)), before);
     },
 
+    transcriptPages: (source: Conversation) => transcripts.pages(source),
     transcript(id: string, afterSeq: number): TranscriptPage {
       // A conversation never ends: readers keep following it.
       return transcripts.read(get(id), afterSeq, false);

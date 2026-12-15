@@ -20,6 +20,8 @@ const publicText = z.string().trim().min(1).max(4000);
 export const sessionScopeSchema = z.object({
   paths,
   returnPaths: paths,
+  directories: paths.optional(),
+  returnDirectories: paths.optional(),
   history,
   returnHistory: history,
   costLimitUsd: z.number().positive().optional(),
@@ -132,6 +134,7 @@ export const sessionRequestSummary = z.object({
   finishedAt: z.int().nullable(),
   problem: z.string().nullable(),
   available: z.boolean(),
+  retrievedAt: z.int().nullable().optional(),
   queued: z.boolean(),
   uncertainConversationId: ref.nullable(),
   budgetHeld: z.boolean(),
@@ -152,6 +155,8 @@ export const sessionRequestDetail = sessionRequestSummary.extend({
   returnHistory: history,
   returnPaths: paths,
   material: z.string().nullable(),
+  returnDirectories: paths.optional(),
+  citations: z.array(z.object({ path, start: z.int().positive(), end: z.int().positive() })).optional(),
 });
 export type SessionRequestDTO = z.infer<typeof sessionRequestDetail>;
 export const sessionRequestRef = conversationRef.extend({ requestId: ref });
@@ -159,6 +164,8 @@ export const sessionRequestChange = sessionRequestRef.extend({ action: z.enum(Se
 export const sessionLinkSchema = sessionRequestRef.extend({
   seq: z.int().positive().optional(),
   path: path.optional(),
+  start: z.int().positive().optional(),
+  lines: z.int().positive().max(100).optional(),
 });
 export type SessionLink = z.infer<typeof sessionLinkSchema>;
 export const sessionWaitArgs = z.strictObject({

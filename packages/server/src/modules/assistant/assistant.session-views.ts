@@ -15,12 +15,13 @@ import { type createSessionAccess, grantScope, sessionDenied } from './assistant
 import { sessionTurnCounts } from './assistant.session-budget.ts';
 import type { createSessionWaits } from './assistant.session-waits.ts';
 import {
+  sessionCitations as citations,
   sessionGrants as grants,
   sessionMessages as messages,
   sessionRequests as requests,
   sessionRootTurns as rootTurns,
 } from './assistant.sessions.table.ts';
-import { assistantConversationsTable as chats, assistantTurnsTable as turns } from './assistant.table.ts';
+import { assistantTurnsTable as turns } from './assistant.table.ts';
 
 export type SessionRequest = typeof requests.$inferSelect;
 export const party = (id: string) => or(eq(requests.ownerId, id), eq(requests.targetId, id));
@@ -63,14 +64,6 @@ export function createSessionViews(
   function batch(rows: SessionRequest[]): SessionRequestSummary[] {
     if (!rows.length) return [];
     const ids = rows.flatMap((row) => [row.ownerId, row.targetId]);
-    const names = new Set(
-      db
-        .select({ id: chats.id })
-        .from(chats)
-        .where(inArray(chats.id, ids))
-        .all()
-        .map((r) => r.id),
-    );
     const scopes = new Map(
       db
         .select()
@@ -97,7 +90,7 @@ export function createSessionViews(
       .from(dispatches)
       .where(and(inArray(dispatches.rootId, roots), inArray(dispatches.status, [D.Pending, D.Uncertain])))
       .all();
-    const availability = new Map<string, boolean>();
+    const batchAccess = access.page([...scopes.values()], ids);
     return rows.map((row) => {
       const {
         id,
@@ -123,9 +116,7 @@ export function createSessionViews(
       const { autoTurns, turnLimit, costHeld } = countsOf(rootId);
       const grant = scopes.get(grantId);
       const label = grant ? grantScope(grant).displayName : undefined;
-      const key = JSON.stringify([grantId, ownerId, targetId]);
-      const available = availability.get(key) ?? access.available(grantId, ownerId, targetId);
-      availability.set(key, available);
+      const available = !!grant && batchAccess.available(grant, ownerId, targetId);
       const related = live.filter((p) => p.subject === id || (p.root === rootId && p.kind === K.Resume));
       const queued = related.some((p) => p.status === D.Pending);
       // 只定位本条往来的两端。不能借共享额度跳进无权查看的下游对话。
@@ -151,8 +142,9 @@ export function createSessionViews(
         updatedAt,
         finishedAt,
         problem,
-        ownerTitle: names.has(ownerId) ? ownerId.slice(0, 8) : '',
-        targetTitle: names.has(targetId) ? (label ?? targetId.slice(0, 8)) : '',
+        ownerTitle: batchAccess.people.has(ownerId) ? ownerId.slice(0, 8) : '',
+        targetTitle: batchAccess.people.has(targetId) ? (label ?? targetId.slice(0, 8)) : '',
+        retrievedAt: row.retrievedAt,
         available,
         queued,
         uncertainConversationId,
@@ -185,7 +177,15 @@ export function createSessionViews(
     return {
       ...result,
       messages: history(row.id),
-      material: row.material,
+      material: result.available ? row.material : null,
+      citations: result.available
+        ? db
+            .select({ path: citations.path, start: citations.start, end: citations.end })
+            .from(citations)
+            .where(eq(citations.requestId, row.id))
+            .all()
+        : [],
+      returnDirectories: scope?.returnDirectories ?? [],
       autoTurns,
       turnLimit,
       reportedCostUsd: offline ? null : reportedCostUsd,
@@ -218,6 +218,36 @@ export function createSessionViews(
       wait: current ? waits.info(current) : null,
       lastWait: last ? waits.info(last) : null,
       next: rows.length > page.length ? (page.at(-1)?.ordinal ?? null) : null,
+    };
+  }
+  function inbox(id: string, before?: number) {
+    const notice = and(eq(requests.targetId, id), eq(requests.status, R.Notified));
+    const rows = db
+      .select()
+      .from(requests)
+      .where(and(notice, before ? lt(requests.ordinal, before) : undefined))
+      .orderBy(desc(requests.ordinal))
+      .limit(7)
+      .all();
+    const page = rows.slice(0, 6);
+    const total = db.select({ n: sql<number>`count(*)` }).from(requests).where(notice).get()?.n ?? 0;
+    return {
+      total,
+      next: rows.length > page.length ? page.at(-1)?.ordinal : null,
+      items: batch(page).map((r) =>
+        r.available
+          ? {
+              requestId: r.id,
+              from: r.ownerId,
+              commit: r.commit,
+              project: r.projectName,
+              subject: r.goal.slice(0, 100),
+              deliveredAt: r.createdAt,
+              retrievedAt: r.retrievedAt,
+              action: 'material',
+            }
+          : { requestId: r.id, available: false },
+      ),
     };
   }
   function summaryScope(id: string) {
@@ -261,6 +291,8 @@ export function createSessionViews(
       total,
       more: topics.length > 6,
       lookup: 'inspect_session_request',
+      inbox:
+        'For notifications use action=list, before=next, then action=material with requestId, offset=next. Previews do not mark retrieval.',
       contacts: topics.slice(0, 6).map((row) => {
         const info = summary(row);
         const result = info.result;
@@ -277,5 +309,5 @@ export function createSessionViews(
       }),
     });
   }
-  return { counts, find, requireRequest, history, summary, item, detail, list, full, state, summaryScope };
+  return { inbox, counts, find, requireRequest, history, summary, item, detail, list, full, state, summaryScope };
 }

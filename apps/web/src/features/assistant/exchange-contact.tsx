@@ -75,6 +75,9 @@ export function ContactForm({
     [expected, want] = useState(draft?.expected ?? ''),
     [material, attach] = useState(excerpt ?? draft?.material ?? ''),
     [alias, label] = useState(saved?.displayName ?? '');
+  const [investigate, changeMode] = useState(!!saved?.directories?.length);
+  const [readDirs, read] = useState(saved?.directories ?? []);
+  const [sharedDirs, share] = useState(saved?.returnDirectories ?? []);
   const [files, changeFiles] = useState(saved?.returnPaths ?? []);
   const [history, changeHistory] = useState(saved?.returnHistory ?? []);
   const [amount, changeAmount] = useState(saved?.costLimitUsd?.toString() ?? '');
@@ -98,6 +101,9 @@ export function ContactForm({
   const relayGrantIds = notice ? [] : (selected?.relayGrantIds ?? relays);
   const paths = selected?.returnPaths ?? files,
     seqs = selected?.returnHistory ?? history;
+  const directories = selected?.directories ?? (investigate ? readDirs : []);
+  const returnDirectories = selected?.returnDirectories ?? (investigate ? sharedDirs : []);
+  const missingDirectory = investigate && !returnDirectories.length;
   const selectedTitle = target?.title || title.trim() || goal.trim().split('\n')[0]?.slice(0, 80) || C.untitled;
   function reset(clearExcerpt: boolean) {
     if (clearExcerpt) attach('');
@@ -107,6 +113,9 @@ export function ContactForm({
     pin('');
     label('');
     changeFiles([]);
+    read([]);
+    share([]);
+    changeMode(false);
     changeHistory([]);
     selectRelays([]);
     changeAmount('');
@@ -126,6 +135,7 @@ export function ContactForm({
     (!Number.isFinite(costLimitUsd) || costLimitUsd <= 0 || (!selected && !/^\d*\.?\d+$/.test(amount.trim())));
   const reviewLimit = offline && !notice && !!amount.trim();
   const valid =
+    !missingDirectory &&
     !reviewLimit &&
     !invalidCost &&
     !!project &&
@@ -142,6 +152,8 @@ export function ContactForm({
         targetId: target?.id,
         commit,
         paths,
+        directories,
+        returnDirectories,
         history: seqs,
         returnPaths: paths,
         returnHistory: seqs,
@@ -378,6 +390,23 @@ export function ContactForm({
                   onChange={(e) => label(e.target.value)}
                 />
               </label>
+              <div className={s.wrap}>
+                {[false, true].map((value) => (
+                  <label className={s.check} key={String(value)}>
+                    <input
+                      type="radio"
+                      name="directory-mode"
+                      checked={investigate === value}
+                      onChange={() => changeMode(value)}
+                    />
+                    {value ? C.investigate : C.fixedMaterials}
+                  </label>
+                ))}
+              </div>
+              <p className={s.quiet}>
+                {C.version} · {commit.slice(0, 12)}
+              </p>
+              {investigate && <p className={s.quiet}>{C.investigateHint}</p>}
               <strong>{C.paths}</strong>
               <p className={s.quiet}>{C.pathsHint}</p>
               <ExchangeFiles
@@ -385,6 +414,19 @@ export function ContactForm({
                 id={projectId}
                 commit={commit}
                 paths={paths}
+                scope={
+                  investigate
+                    ? {
+                        read: readDirs,
+                        share: sharedDirs,
+                        change: (readable, shared) => {
+                          pin(commit);
+                          read(readable);
+                          share(shared);
+                        },
+                      }
+                    : undefined
+                }
                 change={(value) => {
                   pin(commit);
                   changeFiles(value);
@@ -450,7 +492,18 @@ export function ContactForm({
               {C.preview} · {C.targetText(selectedTitle)}
             </strong>
             <p>{C.origin(project.name, selected?.branch ?? project.defaultBranch, commit)}</p>
-            <p>{paths.length || seqs.length ? C.readCount(paths.length, seqs.length) : !material && C.noAttachment}</p>
+            {!!directories.length && <p>{C.readDirectories(directories)}</p>}
+            {!!returnDirectories.length && <p>{C.directories(returnDirectories)}</p>}
+            {missingDirectory && (
+              <p role="alert" className={s.warn}>
+                {C.needDirectory}
+              </p>
+            )}
+            <p>
+              {paths.length || seqs.length
+                ? C.readCount(paths.length, seqs.length)
+                : !material && !directories.length && C.noAttachment}
+            </p>
             {paths.map((path) => (
               <p key={path}>{path}</p>
             ))}

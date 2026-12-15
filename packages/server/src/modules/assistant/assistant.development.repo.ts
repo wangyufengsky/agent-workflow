@@ -81,6 +81,7 @@ export function createDevelopmentRepo(db: DbExecutor) {
         )
         .all()
         .map(decode),
+    byIds: (ids: string[]) => db.select().from(workspaces).where(inArray(workspaces.id, ids)).all().map(decode),
     all: (projectId?: string) =>
       db
         .select()

@@ -12,11 +12,13 @@ export function ExchangeFiles({
   commit,
   paths,
   change,
+  scope,
 }: {
   id: string;
   commit: string;
   paths: string[];
   change: (paths: string[]) => void;
+  scope?: { read: string[]; share: string[]; change: (read: string[], share: string[]) => void } | undefined;
 }) {
   const [path, setPath] = useState('');
   const query = useQuery(gitTreeQuery(id, commit, path));
@@ -35,12 +37,62 @@ export function ExchangeFiles({
         {query.data?.map((f) => {
           if (f.name.startsWith('.') || f.symlink || f.type === GitTreeEntryType.Commit) return null;
           const picked = paths.includes(f.path);
+          const read = scope?.read.includes(f.path);
+          const share = scope?.share.includes(f.path);
+          const inherited = scope?.read.some((root) => f.path.startsWith(root + '/'));
+          const sharedParent = scope?.share.some((root) => f.path.startsWith(root + '/'));
           return (
             <div className={s.pick} key={f.path}>
               {f.type === GitTreeEntryType.Tree ? (
-                <Button variant="ghost" icon="folder" size="sm" onClick={() => setPath(f.path)}>
-                  {f.name}
-                </Button>
+                <div className={s.wrap}>
+                  <Button variant="ghost" icon="folder" size="sm" onClick={() => setPath(f.path)}>
+                    {f.name}
+                  </Button>
+                  {scope && (
+                    <>
+                      <label className={s.check}>
+                        <input
+                          type="checkbox"
+                          aria-label={C.allowDirectory(f.path)}
+                          checked={!!read || !!inherited}
+                          disabled={!!inherited || (!read && scope.read.length >= SESSION_MAX_FILES)}
+                          onChange={() =>
+                            scope.change(
+                              read
+                                ? scope.read.filter((p) => p !== f.path)
+                                : [...scope.read.filter((p) => !p.startsWith(f.path + '/')), f.path],
+                              read
+                                ? scope.share.filter((p) => p !== f.path && !p.startsWith(f.path + '/'))
+                                : scope.share,
+                            )
+                          }
+                        />
+                        {C.read}
+                      </label>
+                      <label className={s.check}>
+                        <input
+                          type="checkbox"
+                          aria-label={C.returnDirectory(f.path)}
+                          checked={!!share || !!sharedParent}
+                          disabled={
+                            !!sharedParent ||
+                            (!inherited && !read) ||
+                            (!share && scope.share.length >= SESSION_MAX_FILES)
+                          }
+                          onChange={() =>
+                            scope.change(
+                              scope.read,
+                              share
+                                ? scope.share.filter((p) => p !== f.path)
+                                : [...scope.share.filter((p) => !p.startsWith(f.path + '/')), f.path],
+                            )
+                          }
+                        />
+                        {C.return}
+                      </label>
+                    </>
+                  )}
+                </div>
               ) : (
                 <label className={s.check}>
                   <input

@@ -368,6 +368,15 @@ export function createDevelopment(
     runtime,
     info,
     catalog,
+    readyWorkspaceProjects(ids: string[], paths: ReadonlyMap<string, string>) {
+      const ready = new Map<string, string>();
+      for (const row of repo.byIds(ids)) {
+        if (releasing.has(row.id)) continue;
+        const info = describe(row, paths.get(row.projectId), false);
+        if (info.status === Status.Ready) ready.set(row.id, row.projectId);
+      }
+      return ready;
+    },
     active,
     agents,
     list,

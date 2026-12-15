@@ -25,7 +25,8 @@ export function ExchangeSource({ link, close }: { link: SessionLink; close: () =
       ) : (
         <div className={s.stack}>
           <p className={s.quiet}>
-            {link.path ?? C.messageSeq(link.seq ?? 0)} · {query.data.commit.slice(0, 10)}
+            {link.path ?? C.messageSeq(link.seq ?? 0)} · {query.data.commit.slice(0, 10)}{' '}
+            {query.data.start && query.data.end && C.lines(query.data.start, query.data.end)}
           </p>
           <pre className={s.preview}>{query.data.text}</pre>
         </div>

@@ -53,7 +53,21 @@ export const EXCHANGE_COPY = {
   history: '选择对方可引用的消息',
   parent: '上一级',
   paths: '允许核对的文件',
-  pathsHint: '勾选后允许助手读取并带回相关结论。只读取默认分支已提交的内容，留空不读取文件。',
+  pathsHint: '可选择说明文件作为入口。只能读取固定版本，未提交的修改不会发送。',
+  fixedMaterials: '仅指定材料',
+  investigate: '在授权目录内调查',
+  investigateHint:
+    '允许对方列出文件、搜索文本并按行取证。只有同时允许读取和带回的目录才会提供给助手，不开放工作区或终端。',
+  needDirectory: '至少选择一个允许带回的目录。也可以改为仅指定材料。',
+  allowDirectory: (path: string) => '允许读取 ' + path,
+  returnDirectory: (path: string) => '允许带回 ' + path,
+  directories: (paths: string[]) => '允许调查并带回 · ' + paths.join('、'),
+  readDirectories: (paths: string[]) => '读取范围 · ' + paths.join('、'),
+  lines: (start: number, end: number) => (start === end ? '第 ' + start + ' 行' : '第 ' + start + '–' + end + ' 行'),
+  delivered: '已通知 · 助手未调取',
+  retrieved: '已通知 · 助手已调取',
+  retrievedAt: (time: number) => '接收助手于 ' + formatDateTime(time) + ' 调取了材料，不代表已看完。',
+  version: '固定版本',
   return: '允许带回',
   read: '允许读取',
   boundary: '可用材料必须同时勾选读取与带回。未提交的修改、其他消息和文件不会发送。',
@@ -202,6 +216,7 @@ export function requestState(r: SessionRequestSummary) {
     return r.finishedAt === null
       ? EXCHANGE_COPY.verifyDelivery
       : REQUEST_STATUS[r.status] + ' · ' + EXCHANGE_COPY.verifyDelivery;
+  if (r.status === R.Notified) return r.retrievedAt ? EXCHANGE_COPY.retrieved : EXCHANGE_COPY.delivered;
   if (r.costHeld) return EXCHANGE_COPY.costStopped;
   if (r.budgetHeld) return EXCHANGE_COPY.held;
   if (r.problem === 'needs_user') return EXCHANGE_COPY.needsUser;

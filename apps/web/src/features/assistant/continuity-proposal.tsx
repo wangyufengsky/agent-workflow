@@ -111,8 +111,11 @@ function ContactRoute({ confirmation: c, from }: Props & { from: string }) {
       <strong>{C.route(from, name, title)}</strong>
       {scope && (
         <p>
-          {[...(scope.returnPaths ?? []), ...(scope.returnHistory ?? []).map(C.messageSeq)].join(' · ') ||
-            C.noAttachment}
+          {[
+            ...(scope.returnDirectories?.length ? [C.directories(scope.returnDirectories)] : []),
+            ...(scope.returnPaths ?? []),
+            ...(scope.returnHistory ?? []).map(C.messageSeq),
+          ].join(' · ') || C.noAttachment}
         </p>
       )}
       {grant && !grant.available && <p className={s.warn}>{C.unavailable}</p>}
