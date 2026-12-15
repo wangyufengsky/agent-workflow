@@ -814,3 +814,7 @@ class AppError extends Error {
 
 - `details = { reason: 'list', name }` 表示无法读取该服务的工具清单。第三方原始错误可能含凭据，界面提示检查配置和认证信息，用户修正后可在对应服务行点「重新检查」。成功列出零个工具时才显示空清单。
 - `details = { reason: 'conflict', name, other, tool }` 给出冲突双方的服务名和同名工具的完整标识。采用 OpenCode 的命名规则，服务名和工具名各自将英文字母、数字、下划线、连字符以外的字符替换为下划线，两者再以下划线连接。仅当前缀可能重叠时才查看另一已连接服务的清单，复用本目录已检查的清单。应用自己的两个命名空间不开放给外部服务。
+
+## 会话自动投递
+
+`DispatchKind` 的 outbox 表示原应用回送，delegation 表示有来源的委派汇总。`DispatchStatus` 与事件表见 [09](09-state-machines.md) 的 assistant_dispatch。uncertain 表示缺少送达依据，禁止换 ID 重发。`ASSISTANT_INTENT_CONFLICT`（409）表示同键异意图、已失效的代次或不属于本会话的投递。用户应刷新状态再决定操作，禁止客户端自动替换请求键。

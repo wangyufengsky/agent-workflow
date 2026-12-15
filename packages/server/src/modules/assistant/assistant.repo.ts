@@ -98,16 +98,8 @@ export function createAssistantRepo(db: DbExecutor) {
         .where(eq(assistantContinuationsTable.conversationId, id))
         .run();
     },
-    enqueueMessage(conversationId: string, text: string, createdAt: number): void {
-      db.insert(outbox).values({ conversationId, text, createdAt }).run();
-    },
-    pendingMessages(conversationId: string): Array<{ id: number; text: string }> {
-      return db
-        .select({ id: outbox.id, text: outbox.text })
-        .from(outbox)
-        .where(eq(outbox.conversationId, conversationId))
-        .orderBy(asc(outbox.id))
-        .all();
+    enqueueMessage(conversationId: string, text: string, createdAt: number): number {
+      return Number(db.insert(outbox).values({ conversationId, text, createdAt }).run().lastInsertRowid);
     },
     acknowledgeMessages(ids: number[]): void {
       db.delete(outbox).where(inArray(outbox.id, ids)).run();

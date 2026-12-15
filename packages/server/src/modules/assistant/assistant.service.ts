@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
+  AutomationAction as Action,
   AppError,
   ASSISTANT_CONVERSATIONS_DIR,
   ASSISTANT_DIR,
@@ -17,6 +18,8 @@ import {
   type AssistantUsageDTO,
   type AttachmentDTO,
   AttachmentOwnerKind,
+  type AutomationChange,
+  type AutomationDTO,
   type BashGrant,
   type ChartSpec,
   DEVELOPMENT_AGENT_NAME,
@@ -25,6 +28,8 @@ import {
   DevelopmentRole,
   type DevelopmentSuggestion,
   DevelopmentWorkspaceStatus,
+  DispatchKind,
+  DispatchStatus,
   EntityKind,
   ErrorCode,
   type ExternalMcpServerDTO,
@@ -36,6 +41,7 @@ import {
   modelEfforts,
   type OfficeLossItem,
   OPENCODE_ASSISTANT_AGENT,
+  OPENCODE_SESSION_AGENT,
   type OpenDevelopmentConversation,
   type OperationContract,
   OperationRisk,
@@ -44,6 +50,7 @@ import {
   type PermissionRule,
   producedEntity,
   type RecallInput,
+  RuntimeStatus,
   type SendAssistantMessageRequest,
   ServerEventType,
   SKILL_PERMISSION,
@@ -96,6 +103,7 @@ import { continuationBudget, fitContinuation } from './assistant.continuation-bu
 import { continuationContext } from './assistant.continuation-context.ts';
 import { deliveryApproval, deliveryInstruction } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
+import { createDispatchQueue, type DispatchRecord, intentConflict } from './assistant.dispatch.ts';
 import { editPath } from './assistant.edits.ts';
 import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
@@ -135,6 +143,9 @@ export type AssistantServiceDeps = {
 type TurnOutcome = { error: OpencodeError | undefined } | { requestError: unknown };
 type TurnSelection = { model: string | null; efforts: ModelEffort[] };
 type Turn = {
+  batch?: DispatchRecord[] | undefined;
+  physicalId?: string;
+  outbox?: number[];
   firstSeq: number;
   agent?: DevelopmentAgentDTO | undefined;
   directory: string;
@@ -173,6 +184,7 @@ type Live = {
   stopping: boolean;
   /** The next turn waits for a model slot (D186); it starts once granted. */
   queued: boolean;
+  automaticQueue?: DispatchRecord[] | undefined;
   turn: Turn | null;
   view: SessionView;
   permissions: Map<string, AssistantPermissionRequestDTO>;
@@ -206,6 +218,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   const { db, unit, clock, log, opencode, settings, attachments, context, slots, sessions: dispatch } = deps;
   const repo = createAssistantRepo(db);
   const sources = createSourceRepo(db);
+  const automation = createDispatchQueue(deps, flushLater);
+  let disposed = false;
   // opencode 使用真实路径判断目录边界，macOS 的 /var 等别名也必须先规范化。
   const directory = join(realpathSync(deps.dataDir), ASSISTANT_DIR);
   const live = new Map<string, Live>();
@@ -536,6 +550,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     source: 'user' | 'app',
     send: (model: string | null, turn: Turn) => Promise<void>,
     onQueued: () => void = () => undefined,
+    batch?: DispatchRecord[],
   ): Promise<void> {
     const state = liveOf(c.id);
     // 排队期间偏好可以变化，已经提交的消息仍使用接收时的模型和档位。
@@ -547,22 +562,31 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     };
     const grant = () => {
       state.queued = false;
-      beginTurn(c, source, send, true, selection).catch((err: unknown) =>
+      state.automaticQueue = undefined;
+      if (source === 'app' && !readyToRun(c.id, batch ?? [])) {
+        state.busy = false;
+        publish(c.id);
+        flushLater(c.id);
+        return;
+      }
+      beginTurn(c, source, send, true, selection, batch).catch((err: unknown) =>
         log.warn({ err, conversationId: c.id }, 'queued assistant turn did not start'),
       );
     };
     const requestModel = () => slots.request({ id: c.id, grant, moved: () => publish(c.id) });
     // 写入按实际目录先排队。等待目录时不占模型额度，也不启动模型或展开命令。
     const ready =
+      batch !== undefined ||
       agentOf(c)?.role !== DevelopmentRole.Build ||
       development.writes.claim(c.id, runDirectory(c.id), () => {
         if (requestModel()) grant();
         else publish(c.id);
       });
     if (ready && requestModel()) {
-      await beginTurn(c, source, send, false, selection);
+      await beginTurn(c, source, send, false, selection, batch);
       return;
     }
+    state.automaticQueue = source === 'app' ? (batch ?? []) : undefined;
     state.queued = true;
     state.busy = true;
     try {
@@ -584,23 +608,29 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     send: (model: string | null, turn: Turn) => Promise<void>,
     queued: boolean,
     selection: TurnSelection,
+    batch?: DispatchRecord[],
   ): Promise<void> {
     const state = liveOf(c.id);
-    const agent = agentOf(c);
-    state.sending = true;
-    state.busy = true;
+    const agent = batch ? undefined : agentOf(c);
     const messageId = createMessageId(clock.now());
     const variant = selection.efforts.find((e) => e.model === selection.model)?.variant ?? null;
-    const started = usage.start(
-      c.id,
-      source,
-      messageId,
-      selection.model,
-      variant,
-      agent,
-      agent ? c.permissionMode : undefined,
-    );
+    const started = unit.transact(() => {
+      const active = usage.start(
+        c.id,
+        source,
+        messageId,
+        selection.model,
+        variant,
+        agent,
+        agent ? c.permissionMode : undefined,
+      );
+      if (batch) automation.claim(batch, { turnId: active.id, messageId });
+      return active;
+    });
+    state.sending = true;
+    state.busy = true;
     const turn: Turn = {
+      batch,
       firstSeq: transcripts.nextSeq(c),
       agent,
       directory: filesDir(c.id),
@@ -643,8 +673,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (state.turn === turn && !state.stopping && !state.deleting && turn.request === null) {
         state.busy = false;
         state.turn?.delegation.abort();
+        finishUsage(c.id, AssistantTurnEvent.Error, err instanceof AppError ? err.code : ErrorCode.InternalError);
         state.turn = null;
-        usage.finish(c.id, AssistantTurnEvent.Error);
         // Queued: nobody waits for the request; the failure belongs in the conversation.
         if (queued && err instanceof AppError)
           record(c, [{ kind: TranscriptEntryKind.Error, data: { code: err.code, message: err.message } }]);
@@ -656,7 +686,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       publish(c.id);
     }
     // 空闲事件可能早于请求响应，此时补发请求期间入队的消息。
-    if (!state.busy && usage.get(c.id).latest?.status === AssistantTurnStatus.Completed) flushLater(c.id);
+    if (!state.busy && (batch || usage.get(c.id).latest?.status === AssistantTurnStatus.Completed)) flushLater(c.id);
   }
 
   async function prompt(
@@ -667,7 +697,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     model: string | null,
     turn: Turn,
   ): Promise<void> {
-    const directory = runDirectory(c.id);
+    const directory = turn.directory;
     const commandText = turn.command;
     const command =
       commandText === undefined
@@ -679,13 +709,19 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const input = {
       sessionId,
       directory,
-      agent: agentName(turn.agent),
+      agent: turn.batch ? OPENCODE_SESSION_AGENT : agentName(turn.agent),
       ...(command !== undefined && { command }),
       efforts: turn.efforts,
       ...(model === null ? {} : { model: parseModelRef(model) }),
       system: systemText,
       text,
     };
+    unit.transact(() => {
+      if (turn.batch && !readyToRun(c.id, turn.batch, DispatchStatus.Claimed))
+        throw new AppError(ErrorCode.AssistantBusy, 'Automatic work is no longer current');
+      automation.outboxBatch(c, turn.outbox ?? [], turn.id, turn.messageId);
+      automation.submit(turn.id, sessionId);
+    });
     const request = opencode.promptAssistant({ ...input, messageId: turn.messageId });
     turn.request = request;
     const signal = turn.delegation.signal;
@@ -726,6 +762,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         (requestError: unknown) => completeTurn(c, turn, { requestError }),
       );
     await request.accepted;
+    if (!disposed) automation.accepted(turn.id);
   }
 
   function completeTurn(c: Conversation, turn: Turn, outcome: TurnOutcome): void {
@@ -771,44 +808,211 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     }
     // HTTP 传输中断不证明 Runner 已结束；保持占用，用户仍可明确停止。
     if (turn.confirmedStop === null && !confirmedOutcome(outcome)) {
+      automation.markUnknown(turn.id);
       publish(c.id);
       return;
     }
-    usage.finish(c.id, turn.confirmedStop ?? (failed ? AssistantTurnEvent.Error : AssistantTurnEvent.Idle));
+    finishUsage(c.id, turn.confirmedStop ?? (failed ? AssistantTurnEvent.Error : AssistantTurnEvent.Idle));
     state.turn?.delegation.abort();
     state.turn = null;
     state.busy = false;
     state.permissions.clear();
     publish(c.id);
-    if (!failed && turn.confirmedStop !== AssistantTurnEvent.Timeout) flushLater(c.id);
+    if (turn.batch || (!failed && turn.confirmedStop !== AssistantTurnEvent.Timeout)) flushLater(c.id);
   }
 
-  /** Sends what waits in the outbox, once the session can take it. */
+  // 等待额度不会占用发送入口。用户消息先撤下队列项，持久工作在本轮收尾时重新检查。
+  function yieldQueuedAutomation(id: string) {
+    const state = live.get(id);
+    if (!state?.automaticQueue) return;
+    slots.cancel(id);
+    state.automaticQueue = undefined;
+    state.queued = false;
+    state.busy = false;
+    development.writes.release(id);
+  }
+
+  function readyToRun(id: string, rows: DispatchRecord[], status: DispatchStatus = DispatchStatus.Pending) {
+    const c = repo.findConversation(id);
+    return (
+      !!c &&
+      opencode.isConnected() &&
+      automation.eligible(c) &&
+      rows.every((row) => row.generation === c.automationGeneration && automation.find(row.id)?.status === status)
+    );
+  }
+
+  const privateDirectory = (messageId: string) => {
+    if (!/^msg_[a-zA-Z0-9_-]+$/.test(messageId)) throw intentConflict();
+    return join(directory, 'automatic', messageId);
+  };
+  const cleaning = new Set<Promise<void>>();
+  function cleanRestricted(turn: Turn) {
+    if (!turn.batch) return;
+    const sessionId = turn.physicalId;
+    if (sessionId) sessions.delete(sessionId);
+    if (turn.batch.some((row) => automation.find(row.id)?.status === DispatchStatus.Sending)) return;
+    const path = privateDirectory(turn.messageId);
+    if (sessionId && opencode.isConnected()) {
+      const task = opencode
+        .deleteSession({ sessionId, directory: path })
+        .then(() => rmSync(path, { recursive: true, force: true }))
+        .catch(() => log.warn({ sessionId }, 'automatic session cleanup failed'))
+        .finally(() => {
+          cleaning.delete(task);
+        });
+      cleaning.add(task);
+    } else rmSync(path, { recursive: true, force: true });
+  }
+
+  function finishUsage(id: string, reason: AssistantTurnEvent, problem?: string) {
+    const turn = live.get(id)?.turn;
+    if (!turn) return;
+    unit.transact(() => {
+      usage.finish(id, reason);
+      automation.finish(turn.id, reason, problem);
+    });
+    cleanRestricted(turn);
+  }
+
+  async function sendRestricted(c: Conversation, rows: DispatchRecord[], model: string | null, turn: Turn) {
+    const signal = turn.delegation.signal;
+    const sourceDirectory = turn.directory;
+    if (c.projectId) deps.projects.getRecord(c.projectId);
+    turn.directory = privateDirectory(turn.messageId);
+    mkdirSync(turn.directory, { recursive: true, mode: 0o700 });
+    const actual = await opencode.prepareDelegationModel({
+      sourceDirectory,
+      sourceSessionId: c.opencodeSessionId,
+      targetDirectory: turn.directory,
+      model,
+      signal,
+      privateSession: true,
+    });
+    signal.throwIfAborted();
+    const sessionId = await dispatch.bind({
+      purpose: SessionPurpose.FollowUp,
+      ownerId: c.id,
+      input: {
+        agent: OPENCODE_SESSION_AGENT,
+        directory: turn.directory,
+        title: 'Read-only follow-up',
+        permission: [{ permission: '*', pattern: '*', action: 'deny' }],
+        signal,
+      },
+    });
+    turn.physicalId = sessionId;
+    signal.throwIfAborted();
+    sessions.set(sessionId, c.id);
+    const text = automation.evidence(rows);
+    await prompt(
+      c,
+      sessionId,
+      'Summarize the returned results once, with their sources and any incomplete work. Do not repeat the tasks.',
+      text,
+      actual,
+      turn,
+    );
+  }
+
   async function flush(id: string): Promise<void> {
+    if (disposed || busy(id) || !opencode.isConnected()) return;
+    const c = repo.findConversation(id);
+    if (!c || !automation.eligible(c)) return;
     const state = liveOf(id);
-    if (state.busy || state.sending || state.deleting || state.stopping || !opencode.isConnected()) return;
-    if (repo.pendingMessages(id).length === 0) return;
-    const c = get(id);
+    if (automation.messages(id).length === 0) {
+      const batch = automation.next(c);
+      if (!batch.length) return;
+      await runTurn(c, 'app', (model, turn) => sendRestricted(c, batch, model, turn), undefined, batch);
+      return;
+    }
     await runTurn(c, 'app', async (model, turn) => {
       const sessionId = await sessionOf(c);
       if (!usage.isRunning(id) || state.stopping || state.deleting)
-        throw new AppError(
-          ErrorCode.AssistantBusy,
-          'Assistant stopped before the message was sent; your draft is retained',
-        );
-      const queued = repo.pendingMessages(id);
+        throw new AppError(ErrorCode.AssistantBusy, 'Assistant stopped before the message was sent');
+      if (!readyToRun(id, [])) throw new AppError(ErrorCode.AssistantBusy, 'Automatic delivery is paused');
+      const queued = automation.messages(id);
+      turn.outbox = queued.map((m) => m.id);
       await prompt(c, sessionId, system(c, state.page, 'app'), queued.map((m) => m.text).join('\n\n'), model, turn);
-      repo.acknowledgeMessages(queued.map((m) => m.id));
     });
   }
 
-  function flushLater(id: string): void {
-    flush(id).catch((err: unknown) => log.error({ err, conversationId: id }, 'assistant message not sent'));
+  function flushLater(id: string) {
+    flush(id).catch((error: unknown) =>
+      log.warn(
+        { conversationId: id, code: error instanceof AppError ? error.code : ErrorCode.InternalError },
+        'assistant message not sent',
+      ),
+    );
   }
+  let started = false;
+  async function startAutomation() {
+    started = true;
+    if (!opencode.isConnected() || disposed) return;
+    await reconcile();
+    if (!disposed) for (const { id } of automation.pendingOwners()) flushLater(id);
+  }
+  function reconcile(check?: DispatchRecord) {
+    return automation.reconcile(
+      (row) =>
+        row.kind === DispatchKind.Outbox ? runDirectory(row.conversationId) : privateDirectory(row.messageId ?? ''),
+      (row) => unit.afterCommit(() => publish(row.conversationId)),
+      (row) => disposed || live.get(row.conversationId)?.turn?.id === row.turnId,
+      check,
+    );
+  }
+  function automationState(id: string): AutomationDTO {
+    const c = get(id);
+    return {
+      paused: c.automationPaused,
+      generation: c.automationGeneration,
+      queued: !!live.get(id)?.automaticQueue,
+      uncertain: automation.uncertain(id),
+      deliveries: automation.list(id),
+    };
+  }
+  async function changeAutomation({ id, action, generation, deliveryId }: AutomationChange) {
+    const c = get(id);
+    if (c.automationGeneration !== generation) throw intentConflict();
+    const state = live.get(id);
+    if (action === Action.Verify || action === Action.Acknowledge) {
+      const row = deliveryId && automation.find(deliveryId);
+      if (!row || row.conversationId !== id || row.status !== DispatchStatus.Uncertain) throw intentConflict();
+      if (state?.turn?.id === row.turnId)
+        throw new AppError(ErrorCode.AssistantBusy, 'Stop the active turn before reconciling delivery');
+      if (action === Action.Verify) await reconcile(row);
+      else unit.transact(() => automation.acknowledge(row));
+    } else {
+      if (action === Action.Resume && c.archived) throw intentConflict();
+      const stop = action === Action.Stop;
+      unit.transact(() => {
+        if (stop) automation.cancel(id);
+        repo.updateConversation(id, {
+          automationPaused: action !== Action.Resume,
+          automationGeneration: generation + Number(stop),
+        });
+      });
+      if (action !== Action.Resume) yieldQueuedAutomation(id);
+      if (stop && state?.turn?.batch) await stopTurn(id, AssistantTurnEvent.Abort);
+    }
+    publish(id);
+    flushLater(id);
+    return automationState(id);
+  }
+  deps.events.subscribe((event) => {
+    if (started && event.type === ServerEventType.RuntimeUpdated && event.data.status === RuntimeStatus.Ready)
+      startAutomation().catch(() => log.warn('assistant recovery interrupted'));
+  });
 
   function queueMessage(id: string, text: string): void {
     get(id);
-    repo.enqueueMessage(id, text, clock.now());
+    unit.transact(() => {
+      const message = repo.enqueueMessage(id, text, clock.now());
+      automation.enqueue(
+        { conversationId: id, kind: DispatchKind.Outbox, subjectId: String(message), eventKey: `outbox:${message}` },
+        false,
+      );
+    });
   }
 
   /** A file the assistant wrote with an app tool: a card in the message stream, like one its own tools wrote. */
@@ -855,8 +1059,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (!state.busy) continue;
       slots.cancel(id);
       state.queued = false;
+      state.automaticQueue = undefined;
       state.busy = false;
-      usage.finish(id, AssistantTurnEvent.RuntimeLost);
+      finishUsage(id, AssistantTurnEvent.RuntimeLost);
       state.turn?.delegation.abort();
       state.turn = null;
       record(get(id), [{ kind: TranscriptEntryKind.System, data: { event: TranscriptSystemEvent.RuntimeLost } }]);
@@ -1035,6 +1240,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // 真实错误与结束统一由本轮同步 HTTP 的 completed 处理。
     if (event.type === OpencodeEventType.Error || event.type === OpencodeEventType.Idle) return;
     if (state.turn?.compacting) return;
+    if (state.turn?.batch) {
+      if (state.turn.physicalId !== event.sessionId) return;
+      if (event.type === OpencodeEventType.PermissionAsked) {
+        opencode
+          .replyPermission({
+            directory: state.turn.directory,
+            permissionId: event.permissionId,
+            reply: PermissionDecision.Reject,
+          })
+          .catch(() => log.warn({ conversationId: id }, 'could not reject automatic permission'));
+        return;
+      }
+      if (event.type === OpencodeEventType.Tool || event.type === OpencodeEventType.PermissionReplied) return;
+    }
     record(c, state.view.toEntries(event));
     if (event.type === OpencodeEventType.Retry) usage.waitForModel(id);
     else usage.modelAnswering(id);
@@ -1130,7 +1349,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (expired || confirmedOutcome(turn?.outcome ?? null)) return;
         if (running) {
           const aborting = opencode
-            .abort({ sessionId: c.opencodeSessionId ?? '', directory: currentTurn.directory })
+            .abort({ sessionId: currentTurn.physicalId ?? c.opencodeSessionId ?? '', directory: currentTurn.directory })
             .then(() => {
               currentTurn.confirmedStop = reason;
               return completion;
@@ -1173,6 +1392,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     state.summaryLifetime.abort();
     if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.queued) {
+      if (state.automaticQueue) {
+        for (const job of state.automaticQueue) automation.cancel(id, job.kind, job.subjectId);
+        state.automaticQueue = undefined;
+      }
       slots.cancel(id);
       state.queued = false;
       state.busy = false;
@@ -1189,7 +1412,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     try {
       await stopRequest(c, turn, reason);
       if (state.turn !== turn) return;
-      usage.finish(id, reason);
+      finishUsage(id, reason);
       state.turn?.delegation.abort();
       state.turn = null;
       record(c, [
@@ -1229,6 +1452,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     onBeforeRemove(cleanup: typeof beforeRemove) {
       beforeRemove = cleanup;
     },
+    automation,
+    automationState,
+    changeAutomation,
+    cancelSummaries(id: string) {
+      if (live.get(id)?.automaticQueue?.[0]?.kind === DispatchKind.Delegation) yieldQueuedAutomation(id);
+      automation.cancel(id, DispatchKind.Delegation);
+    },
+    startAutomation,
+    yieldQueuedAutomation,
     takeDelivery(id: string, operationId: string, input: Record<string, unknown>) {
       const turn = live.get(id)?.turn;
       if (turn && !turn.delegation.signal.aborted) return turn.delivery?.(operationId, input);
@@ -1343,12 +1575,14 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     },
     list: () => list(),
     async dispose() {
+      disposed = true;
       development.writes.clear();
       for (const state of live.values()) {
         state.summaryLifetime.abort();
         state.turn?.delegation.abort();
       }
       usage.dispose();
+      await Promise.allSettled(cleaning);
       await terminals.dispose();
     },
     /** The conversation an assistant MCP call comes from (15 §2). */
@@ -1393,8 +1627,19 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         },
       });
     },
-    findBySession: (sessionId: string): Conversation | undefined => repo.findBySession(sessionId),
+    findBySession(sessionId: string): Conversation | undefined {
+      const id = sessions.get(sessionId);
+      const turn = id ? live.get(id)?.turn : undefined;
+      if (id && turn?.batch) {
+        if (turn.physicalId !== sessionId || turn.delegation.signal.aborted) return;
+        return { ...get(id), opencodeSessionId: sessionId };
+      }
+      const c = repo.findBySession(sessionId);
+      if (c && !live.get(c.id)?.turn?.batch) return c;
+      return;
+    },
     mayUseTool(c: Conversation, name: string) {
+      if (live.get(c.id)?.turn?.batch) return false;
       if (c.workspaceId === null) return name !== AssistantToolName.DelegateWork;
       const agent = live.get(c.id)?.turn?.agent;
       return (
@@ -1427,12 +1672,14 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         ...(title !== undefined && { title }),
         ...(pinned !== undefined && { pinned }),
         ...(archived !== undefined && { archived }),
+        ...(archived && { automationPaused: true }),
         ...(modelPreference !== undefined && {
           model: modelPreference?.model ?? null,
           variant: modelPreference?.variant ?? null,
         }),
         updatedAt: clock.now(),
       });
+      if (archived) yieldQueuedAutomation(id);
       return publish(id);
     },
     setPermissionMode(id: string, permissionMode: PermissionMode) {
@@ -1700,6 +1947,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is busy`, { id });
       const turn = state.turn;
       if (state.queued) {
+        state.automaticQueue = undefined;
         slots.cancel(id);
         state.queued = false;
         state.busy = false;
@@ -1711,11 +1959,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       try {
         await beforeRemove(id);
         index.refresh(id);
-        if (c.opencodeSessionId !== null || c.workspaceId !== null) {
-          if (c.opencodeSessionId !== null && state.busy) {
+        if (turn?.physicalId || c.opencodeSessionId !== null || c.workspaceId !== null) {
+          if ((turn?.physicalId || c.opencodeSessionId !== null) && state.busy) {
             state.aborting = true;
             await stopRequest(c, turn, AssistantTurnEvent.Abort);
-            usage.finish(id, AssistantTurnEvent.Abort);
+            finishUsage(id, AssistantTurnEvent.Abort);
             state.turn?.delegation.abort();
             state.turn = null;
             state.busy = false;
@@ -1741,7 +1989,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         }
         await terminals.closeConversation(id);
         if (c.retiredSessionId !== null) await retireSession(c);
-        usage.finish(id, AssistantTurnEvent.Abort);
+        finishUsage(id, AssistantTurnEvent.Abort);
         unit.transact(() => {
           attachments.release(AttachmentOwnerKind.AssistantMessage, [id]);
           const current = get(id);
@@ -1785,7 +2033,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       delivery,
     }: SendAssistantMessageRequest): Promise<AssistantConversationDTO> {
       const state = liveOf(id);
-      if (state.busy || state.sending || state.deleting || state.stopping)
+      if ((state.busy && !state.automaticQueue) || state.sending || state.deleting || state.stopping)
         throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is busy`, { id });
       if (!opencode.isConnected()) throw new AppError(ErrorCode.OpencodeNotReady, 'opencode is not ready');
       const reference = delegationId ? repo.delegationReference(id, delegationId) : undefined;
@@ -1809,6 +2057,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         system(c, page, 'user'),
         ...(delivery ? ['User-selected delivery for this turn only: ' + deliveryInstruction(delivery)] : []),
       ].join('\n\n');
+      yieldQueuedAutomation(id);
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
       repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
       let shown: { sent: AttachmentDTO[]; seq: number } | undefined;
@@ -1867,7 +2116,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             turn.delegation.signal.throwIfAborted();
           }
           state.page = page;
-          const queued = repo.pendingMessages(id);
+          const queued = c.automationPaused ? [] : automation.messages(id);
+          turn.outbox = queued.map((m) => m.id);
           const continuation = repo.findContinuation(id);
           const inherited =
             continuation !== undefined && continuation.consumedAt === null
@@ -1928,7 +2178,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             model,
             turn,
           );
-          repo.acknowledgeMessages(queued.map((m) => m.id));
           if (continuation !== undefined && continuation.consumedAt === null) repo.consumeContinuation(id, clock.now());
         },
         show,

@@ -60,6 +60,17 @@ it(
       expect(completed).toMatchObject([
         { id: job.id, outcome: AssistantTurnStatus.Completed, result: expect.stringContaining(marker) },
       ]);
+      const assistant = t.app.services.assistant;
+      if (assistant.get(id).busy)
+        await waitForEvent(
+          t.app.events,
+          ServerEventType.AssistantUpdated,
+          (c) => c.id === id && !c.busy,
+          TURN_TIMEOUT_MS,
+        );
+      facts.automaticReturn = JSON.stringify(assistant.transcript(id, 0).entries).includes(marker);
+      expect(facts.automaticReturn).toBe(true);
+      expect(assistant.get(id).usage.latest).toMatchObject({ source: 'app', status: AssistantTurnStatus.Completed });
       expect((await repo.git('status', '--porcelain')).trim()).toBe('');
     } finally {
       await evaluation.close();

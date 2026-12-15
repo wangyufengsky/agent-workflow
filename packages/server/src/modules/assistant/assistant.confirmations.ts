@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { PromptName, type Prompts, renderTemplate } from '@aw/builtin';
 import {
   AppError,
@@ -26,6 +27,7 @@ import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
 import type { SettingsService } from '../settings/index.ts';
 import type { createCollaborationSources } from './assistant.collaboration-sources.ts';
+import { intentConflict } from './assistant.dispatch.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
@@ -37,7 +39,7 @@ const isCreation = (impl: OperationImpl) =>
 const toolOf = (operationId: string) =>
   operationId === delegateConversationOp.id ? AssistantToolName.DelegateWork : assistantToolName(operationId);
 export type ConfirmationsDeps = {
-  delegationProgress: (id: string, requestId: string) => unknown;
+  delegationProgress: (id: string, requestId: string, input?: Record<string, unknown>) => unknown;
   db: Db;
   unit: UnitOfWork;
   events: EventBus;
@@ -130,8 +132,8 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       const impl = implOf(operationId);
       const { risk, requiresGrant } = assistantOperationPolicy(impl.contract, input);
       // 已分配的子会话直接返回当前状态；切换审批档位不会让同一调用再次申请或重跑。
-      if (requestId) {
-        const current = deps.delegationProgress(conversationId, requestId);
+      if (requestId && operationId === delegateConversationOp.id) {
+        const current = deps.delegationProgress(conversationId, requestId, input);
         if (current) return current;
       }
       const sourceSeq = isCreation(impl) ? conversations.requestSource(conversationId) : undefined;
@@ -141,6 +143,16 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         !(requestId && repo.findConfirmation(requestId)) &&
         (delivered || (await conversations.approveOperation(conversationId, operationId, risk, input)));
       const previous = requestId === undefined ? undefined : repo.findConfirmation(requestId);
+      if (
+        previous &&
+        (previous.operationId !== operationId ||
+          previous.conversationId !== conversationId ||
+          !isDeepStrictEqual(
+            { ...previous.input, sourceSeq: null },
+            { ...JSON.parse(JSON.stringify(input)), sourceSeq: null },
+          ))
+      )
+        throw intentConflict();
       if (previous && previous.status !== AssistantConfirmationStatus.Pending)
         return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
       if (!previous && approved) {
@@ -148,7 +160,8 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         const output = linked ? await linked.run(input) : await deps.run(conversationId, impl, input);
         delivered?.(output);
         if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
-        if (requestId) return deps.delegationProgress(conversationId, requestId) ?? output;
+        if (requestId && operationId === delegateConversationOp.id)
+          return deps.delegationProgress(conversationId, requestId) ?? output;
         return deferred ? deferred(conversationId, output) : output;
       }
       const id = requestId ?? randomUUID();

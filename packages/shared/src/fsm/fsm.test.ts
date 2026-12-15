@@ -116,6 +116,16 @@ const CASES: Array<{ name: string; machine: Machine<string, string>; illegal: Ar
     ],
   },
   {
+    name: 'assistantDispatch',
+    machine: MACHINES.assistantDispatch,
+    illegal: [
+      ['pending', 'complete'],
+      ['sending', 'release'],
+      ['uncertain', 'submit'],
+      ['completed', 'claim'],
+    ],
+  },
+  {
     name: 'assistantTurn',
     machine: MACHINES.assistantTurn,
     illegal: [

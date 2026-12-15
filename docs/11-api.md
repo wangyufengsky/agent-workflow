@@ -915,3 +915,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 - `specialist` 仅在指定对话 id 时返回。助手调用图像处理员、文档处理员或数据库分析员时，每次调用对应一项。id 由会话 ID 和调用序号组成，seq 定位原工具记录，title 为角色名。执行中为 running，按回执标记 completed 或 failed。轮次结束仍无回执时为 aborted。摘要不含参数和输出，problem 为 null，inboxIds 为空。跨对话搜索不扫描每个会话的专员调用。
 
 用户从讨论点击创建的三个操作只供客户端使用，沿用原业务校验与授权。提交前选取的 seq 须指向当前对话中的用户消息或助手回复。没有原消息时，成功创建的实体记录提供回跳位置。工具发起按原权限策略处理。
+
+## 会话投递操作
+
+`GET /assistant/conversations/:id/automation`（assistant.automation）返回暂停、代次、排队、是否待核实及最近投递，包含来源 ID、输入 ID、轮次、状态和时间。`POST` 同路径（assistant.changeAutomation）仅供用户，必须带当前 generation。pause 暂停待发，resume 恢复检查，stop 取消本代并暂停，verify 按 deliveryId 重查原运行时，acknowledge 明确关闭该不确定项且不重发。归档后解档仍需显式恢复。

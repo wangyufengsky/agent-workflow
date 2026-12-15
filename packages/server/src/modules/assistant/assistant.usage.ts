@@ -94,6 +94,11 @@ export function createAssistantUsage(deps: {
         waitingForModel: false,
       };
       active.set(conversationId, state);
+      deps.unit.afterRollback(() => {
+        state.cancel();
+        active.delete(conversationId);
+        deps.onChange();
+      });
       settle(state);
       return { id: turn.id, model: turn.model };
     },

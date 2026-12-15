@@ -2,10 +2,12 @@ import type { Prompts } from '@aw/builtin';
 import {
   AppError,
   actAssistantBrowserOp,
+  assistantAutomationOp,
   assistantBrowserActionSchema,
   assistantBrowserConfirmationSchema,
   assistantToolName,
   attachmentIdsSchema,
+  changeAssistantAutomationOp,
   createAssistantMemoryOp,
   createBatchOp,
   createInitiativeOp,
@@ -327,11 +329,14 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     service: conversations,
     stopWhisper: whisper.stop,
     async start() {
-      await Promise.all([analysisRelay.start(), breakdownRelay.start(), taskRelay.start()]);
+      await conversations.startAutomation();
+      await Promise.all([relay.start(), analysisRelay.start(), breakdownRelay.start(), taskRelay.start()]);
     },
     registry,
     operations: [
       ...collaboration.operations,
+      implement(assistantAutomationOp, ({ id }) => conversations.automationState(id)),
+      implement(changeAssistantAutomationOp, conversations.changeAutomation),
       ...workspaceTools.operations(conversations),
       ...sources.operations,
       ...workspaceActivityOperations(conversations),

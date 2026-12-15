@@ -540,6 +540,13 @@
       "when": 1797212962971,
       "tag": "0076_skill_role_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "6",
+      "when": 1797302862951,
+      "tag": "0077_assistant_dispatches",
+      "breakpoints": true
     }
   ]
 }

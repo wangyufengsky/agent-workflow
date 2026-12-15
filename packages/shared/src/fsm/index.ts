@@ -1,4 +1,5 @@
 import { assistantConfirmationMachine } from './assistant-confirmation.machine.ts';
+import { assistantDispatchMachine } from './assistant-dispatch.machine.ts';
 import { assistantTurnMachine } from './assistant-turn.machine.ts';
 import { attemptMachine } from './attempt.machine.ts';
 import { deliveryMachine } from './delivery.machine.ts';
@@ -14,6 +15,7 @@ import { teamAnalysisMachine } from './team-analysis.machine.ts';
 import { worktreeMachine } from './worktree.machine.ts';
 
 export * from './assistant-confirmation.machine.ts';
+export * from './assistant-dispatch.machine.ts';
 export * from './assistant-turn.machine.ts';
 export * from './attempt.machine.ts';
 export * from './define.ts';
@@ -41,6 +43,7 @@ export const MACHINES = {
   inbox: inboxMachine,
   runtime: runtimeMachine,
   assistantConfirmation: assistantConfirmationMachine,
+  assistantDispatch: assistantDispatchMachine,
   assistantTurn: assistantTurnMachine,
   schedule: scheduleMachine,
   preview: previewMachine,

@@ -219,3 +219,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 - `browser-evidence.electron.spec.ts` 和 `browser.evidence.int.test.ts` 核对原生点选、遮罩、失效与接管。`image-analysis.oc.test.ts` 核对截图字节。`task-transfer.browser.spec.ts` 与 `assistant.tasks.int.test.ts` 覆盖取消、重复确认、旧快照、版本漂移和删除来源。
 - `assistant.collaboration.int.test.ts` 覆盖额度、停止、结果、权限与恢复。`opencode.collaboration.oc.test.ts` 验证真实外部服务调用和凭据隔离。`assistant-collaboration.browser.spec.ts` 验证结果汇总、诊断跳转和清除。
 - `opencode.skills.oc.test.ts` 验证生成后导出、另库导入与批准执行。`live/skill-generation.live.test.ts` 另用真实模型生成订单核对包，检查多文件及保存前的库状态，不执行模型生成的代码。`assistant.workspace-activity.int.test.ts` 和 `assistant-workspace-activity.browser.spec.ts` 验证同目录、独立目录和跨项目并行。
+
+## 会话连续性回归
+
+先运行 `pnpm test:int assistant.dispatch.int assistant.collaboration.int assistant.knowledge.int assistant.recovery.int`。在合成库注入发送边界的各状态，冷重启两次，核对实际输入、同一物理会话的答复与原 outbox。用 `pnpm test:oc opencode.delegation.oc` 验证单槽下无需下一条用户输入、只读汇总工具为空以及单次隔离写审批。浏览器 `shell-assistant-scroll.browser.spec.ts` 复验图表、重载及分屏。真实模型仅可用合成仓库，基线与实现使用相同模型和指令，单列接口、模型及运行环境故障。

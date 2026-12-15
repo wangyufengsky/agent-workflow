@@ -244,6 +244,8 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.assistant.collaborationSource': '查看原讨论',
   'op.assistant.askFromConversation': '发起知识问答',
   'op.assistant.createDeckFromConversation': '制作 PPT',
+  'op.assistant.automation': '查看自动工作与投递记录',
+  'op.assistant.changeAutomation': '管理自动工作',
   'op.assistant.listDelegations': '查看委派进度',
   'op.assistant.delegateConversation': '委派给子智能体',
   'op.assistant.stopDelegation': '停止委派',

@@ -14,6 +14,8 @@ export const assistantConversationsTable = sqliteTable(
     id: text('id').primaryKey(),
     permissionMode: text('permission_mode').$type<PermissionMode>().notNull().default(PermissionMode.Ask),
     title: text('title').notNull(),
+    automationPaused: integer('automation_paused', { mode: 'boolean' }).notNull().default(false),
+    automationGeneration: integer('automation_generation').notNull().default(0),
     pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
     archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
     model: text('model'),

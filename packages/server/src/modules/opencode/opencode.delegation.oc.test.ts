@@ -55,7 +55,8 @@ beforeEach(async () => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const body: Request = JSON.parse(Buffer.concat(chunks).toString());
-    if (body.tools?.length) requests.push(body);
+    if (body.tools?.length || (body.stream && JSON.stringify(body.messages.at(-1)).includes('Delegation result')))
+      requests.push(body);
     const base = { id: 'chatcmpl-scripted', created: 0, model: 'scripted' };
     const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
     if (!body.stream) {
@@ -174,6 +175,7 @@ it('真实 OpenCode 将自然语言请求转成两次独立委派，单槽排队
   expect(outputs.map((o) => (typeof o === 'string' ? JSON.parse(o).queuePosition : null)).sort()).toEqual([1, 2]);
   const childRequests = requests.filter(
     (r) =>
+      !JSON.stringify(r.messages.at(-1)).includes('Delegation result') &&
       goals.some((goal) => JSON.stringify(r.messages.at(-1)?.content).includes(goal)) &&
       r.messages.at(-1)?.role === 'user',
   );
@@ -182,7 +184,8 @@ it('真实 OpenCode 将自然语言请求转成两次独立委派，单槽排队
   const completed = await list();
   for (const job of completed)
     expect(job).toMatchObject({ outcome: AssistantTurnStatus.Completed, result: results[goals.indexOf(job.goal)] });
-  await ask('请汇总两份证据');
+  await wait(id);
+  expect(requests.at(-1)?.tools ?? []).toEqual([]);
   const summary = JSON.stringify(requests.at(-1)?.messages.at(-1));
   for (const job of completed) {
     expect(summary).toContain(job.id);

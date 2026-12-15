@@ -436,6 +436,36 @@ stateDiagram-v2
 
 委派复用开发子会话的模型额度与轮次。父轮次提交请求即可结束，排队中的子会话由已有队列安排，不另外占一个父轮次。终态只结算一次。成功结果随来源加入父会话待投递消息，失败或中止保留原状态。重启先恢复既有轮次，仍没有可恢复轮次的未结委派标为中断，迟到事件不能再次结算。
 
+### 14.1 助手投递
+
+投递由业务事件生成。领取后、提交前的中断可退回待发。一旦开始发送，只能凭同一物理会话与输入 ID 对账。未能确定的记录阻止自动重发，明确确认中断后也不复用该投递。
+
+<!-- fsm:assistantDispatch 由 pnpm gen:fsm-docs 生成，勿手改 -->
+```mermaid
+stateDiagram-v2
+  [*] --> pending
+  pending --> claimed: claim
+  pending --> cancelled: cancel
+  pending --> failed: fail
+  claimed --> pending: release
+  claimed --> sending: submit
+  claimed --> cancelled: cancel
+  claimed --> failed: fail
+  sending --> accepted: accept
+  sending --> failed: fail
+  sending --> uncertain: unverified
+  accepted --> completed: complete
+  accepted --> failed: fail
+  accepted --> interrupted: interrupt
+  uncertain --> accepted: accept
+  uncertain --> interrupted: acknowledge
+  completed --> [*]
+  cancelled --> [*]
+  failed --> [*]
+  interrupted --> [*]
+```
+<!-- /fsm:assistantDispatch -->
+
 ## 15. 成员分析 TeamAnalysis（v1.3，33 §6.4）
 
 一个项目同时只运行一个分析，其余排队（不计入调度器并发，同 D68）；排队的首条消息只在内存里。

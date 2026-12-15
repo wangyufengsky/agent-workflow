@@ -11,6 +11,7 @@ import {
   cancelAssistantCallOp,
   confirmAssistantCallOp,
   createConversationOp,
+  DEVELOPMENT_AGENT_NAME,
   delegateConversationOp,
   deleteConversationOp,
   ErrorCode,
@@ -23,6 +24,7 @@ import {
   listDelegationsOp,
   MCP_CALL_ARG,
   MCP_SESSION_ARG,
+  OPENCODE_SESSION_AGENT,
   openDevelopmentConversationOp,
   PermissionMode,
   DevelopmentRole as Role,
@@ -85,7 +87,8 @@ async function ask() {
 
 it('额度为一时复用开发会话槽位，两个来源的结果各回传一次，重试请求不重复派发', async () => {
   app.fake.enqueue(script().tool('read', { filePath: 'a.ts' }).text('证据 A：a.ts(3)'));
-  app.fake.enqueue(script().text('证据 B：b.ts(7)'));
+  app.fake.enqueue(script().text('证据 B：b.ts(7)'), { agent: DEVELOPMENT_AGENT_NAME[Role.Readonly] });
+  app.fake.enqueue(script().text('汇总完成'), { agent: OPENCODE_SESSION_AGENT });
   const first = input('阅读 a');
   const a = await app.call(delegateConversationOp, first);
   expect(a.status).toBe(201);
@@ -98,7 +101,9 @@ it('额度为一时复用开发会话槽位，两个来源的结果各回传一�
     { outcome: Status.Completed, result: '证据 B：b.ts(7)' },
   ]);
   expect(app.fake.prompts[0]?.text).not.toContain('仅给乙');
-  expect(app.fake.prompts[1]?.text).toContain('仅给乙');
+  await wait(id);
+  const children = app.fake.prompts.filter((p) => p.agent === DEVELOPMENT_AGENT_NAME[Role.Readonly]);
+  expect(children[1]?.text).toContain('仅给乙');
   expect((await app.call(listDelegationsOp, { id: b.body.childId })).body.parentId).toBe(id);
   const chats = (await app.call(listConversationsOp, {})).body.items;
   expect(chats.find((c) => c.id === id)?.delegationParentId).toBeUndefined();
@@ -111,13 +116,24 @@ it('额度为一时复用开发会话槽位，两个来源的结果各回传一�
   expect((await app.call(getConversationOp, { id: b.body.childId })).body.delegationParentId).toBe(id);
   await app.call(deleteConversationOp, { id: a.body.childId });
   expect((await list())[0]).toMatchObject({ removed: true, result: '证据 A：a.ts(3)' });
-  app.fake.enqueue(script().text('汇总完成'));
-  const text = await ask();
+  const summaries = app.fake.prompts.filter((p) => p.agent === OPENCODE_SESSION_AGENT);
+  expect(summaries.every((p) => children.every((q) => p.sessionId !== q.sessionId))).toBe(true);
+  const text = summaries.map((p) => p.text).join('\n');
   for (const marker of [a.body.childId, b.body.childId, '证据 A', '证据 B'])
     expect(text?.split(marker)).toHaveLength(2);
   app.fake.enqueue(script().text('继续'));
   expect(await ask()).not.toContain('Delegation result');
 });
+it('同键并发只创建一个委派，变更材料或目标与原调用冲突', async () => {
+  const first = input('核对收据');
+  app.fake.enqueue(script().text('收据正确'));
+  const jobs = await Promise.all([app.call(delegateConversationOp, first), app.call(delegateConversationOp, first)]);
+  expect(jobs[0]?.body.childId).toBe(jobs[1]?.body.childId);
+  expect((await app.call(delegateConversationOp, { ...first, material: '换一份材料' })).status).toBe(409);
+  expect((await app.call(delegateConversationOp, { ...first, goal: '另一个目标' })).status).toBe(409);
+  expect(await list()).toHaveLength(1);
+});
+
 it('中止排队不占名额，失败不撤销其他子任务，停止整组保留已结束证据', async () => {
   app.fake.enqueue(script().hang());
   const a = await app.call(delegateConversationOp, input('继续运行'));
@@ -290,6 +306,7 @@ it('模型由真实会话上下文发起两项只读委派，无须手填父会�
   );
   app.fake.enqueue(script().text('入口是 index.ts'));
   app.fake.enqueue(script().text('缺少异常路径'));
+  app.fake.enqueue(script().text('已汇总两项'));
   await ask();
   await app.fake.settled();
   expect(app.fake.toolCalls).toMatchObject([{ isError: false }, { isError: false }]);
@@ -297,6 +314,13 @@ it('模型由真实会话上下文发起两项只读委派，无须手填父会�
   expect(children).toHaveLength(2);
   await Promise.all(children.map((c) => wait(c.childId)));
   expect((await list()).map((job) => job.outcome)).toEqual([Status.Completed, Status.Completed]);
+  await wait(id);
+  const returned = app.fake.prompts.slice(3);
+  expect(returned).toHaveLength(1);
+  expect(returned[0]?.text).toContain('入口是 index.ts');
+  expect(returned[0]?.text).toContain('缺少异常路径');
+  expect(app.app.services.assistant.get(id).usage.latest?.source).toBe('app');
+  expect(await ask()).not.toContain('Delegation result');
 });
 
 async function startParent() {
@@ -372,9 +396,9 @@ it('Build 先确认再隔离，已拒绝、待确认或已批准的同一调用�
   const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
   try {
     const sessionId = await startParent();
-    const call = (key: string) =>
+    const call = (key: string, goal = '修改说明') =>
       callTool(mcp, AssistantToolName.DelegateWork, {
-        goal: '修改说明',
+        goal,
         expected: '列出改动',
         role: Role.Build,
         [MCP_SESSION_ARG]: sessionId,
@@ -383,6 +407,7 @@ it('Build 先确认再隔离，已拒绝、待确认或已批准的同一调用�
     const pending = await call('reject');
     expect(pending.body.status).toBe('needs_confirmation');
     expect(await call('reject')).toEqual(pending);
+    expect((await call('reject', '修改另一个目标')).body).toMatchObject({ code: ErrorCode.AssistantIntentConflict });
     expect(await list()).toHaveLength(0);
     await app.call(cancelAssistantCallOp, { id: String(pending.body.confirmation_id) });
     expect((await call('reject')).body.status).toBe('cancelled');

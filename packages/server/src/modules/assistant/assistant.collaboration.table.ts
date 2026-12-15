@@ -7,6 +7,8 @@ export const assistantDelegationsTable = sqliteTable(
   'assistant_delegations',
   {
     id: text('id').primaryKey(),
+    intentHash: text('intent_hash'),
+    generation: integer('generation').notNull().default(0),
     sourceSeq: integer('source_seq'),
     parentId: text('parent_id').notNull(),
     childId: text('child_id').notNull().unique(),

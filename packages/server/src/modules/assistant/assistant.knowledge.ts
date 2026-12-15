@@ -1,16 +1,21 @@
 import { PromptName, type Prompts, renderTemplate } from '@aw/builtin';
 import {
+  AppError,
   askKnowledgeOp,
   type CitationDTO,
   CitationType,
+  ErrorCode,
   followUpKnowledgeOp,
   type KnowledgeConversationDTO,
   KnowledgeTurnStatus,
   knowledgeLink,
 } from '@aw/shared';
+import { eq } from 'drizzle-orm';
 import type { Db } from '../../core/db/database.ts';
+import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { KnowledgeService, TurnEnded } from '../knowledge/index.ts';
+import { assistantKnowledgeRecipients as recipients } from './assistant.dispatch.table.ts';
 import { createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { SourceHandoff } from './assistant.sources.ts';
@@ -41,11 +46,11 @@ function describeCitation(citation: CitationDTO): string {
 /**
  * Questions the assistant asks the knowledge researcher (18 §4a): the tool answers at once with `researching` (the
  * navigation card to the knowledge conversation is already in the assistant conversation), and when the turn ends its
- * answer (or why there is none) goes to the asking conversation as the next message. Who waits for which turn is kept in memory: a restart interrupts the
- * research itself (03 §2.1), and the knowledge page still shows the outcome.
+ * answer (or why there is none) goes to the asking conversation as the next message. 跟随知识轮次持久保存接收者，交接游标、收件与删除等待同事务提交。
  */
 export function createKnowledgeRelay(deps: {
   db: Db;
+  unit: UnitOfWork;
   knowledge: KnowledgeService;
   conversations: AssistantService;
   handoff: SourceHandoff;
@@ -54,8 +59,7 @@ export function createKnowledgeRelay(deps: {
 }) {
   const { knowledge, conversations, prompts, log } = deps;
   const repo = createAssistantRepo(deps.db);
-  /** Assistant conversation id by knowledge turn id. */
-  const waiting = new Map<string, string>();
+  const { db, unit } = deps;
 
   function message(conversation: KnowledgeConversationDTO, turnId: string): string {
     const turn = conversation.turns.find((t) => t.id === turnId);
@@ -87,15 +91,18 @@ export function createKnowledgeRelay(deps: {
 
   async function relay({ conversationId, turnId }: TurnEnded): Promise<void> {
     const conversation = knowledge.get(conversationId);
-    const recipients = new Set([waiting.get(turnId), deps.handoff.awaitingKnowledge(conversation, turnId)]);
-    waiting.delete(turnId);
-    const sends: Promise<void>[] = [];
-    for (const id of recipients) {
-      if (typeof id !== 'string' || !repo.findConversation(id)) continue;
-      deps.handoff.deliverKnowledge(conversation, id, message(conversation, turnId));
-      sends.push(conversations.flush(id));
-    }
-    await Promise.all(sends);
+    const targets = unit.transact(() => {
+      const waiting = db.delete(recipients).where(eq(recipients.turnId, turnId)).returning().get();
+      const ids = new Set([waiting?.conversationId, deps.handoff.awaitingKnowledge(conversation, turnId)]);
+      const delivered: string[] = [];
+      for (const id of ids) {
+        if (typeof id !== 'string' || !repo.findConversation(id)) continue;
+        deps.handoff.deliverKnowledge(conversation, id, message(conversation, turnId));
+        delivered.push(id);
+      }
+      return delivered;
+    });
+    await Promise.all(targets.map((id) => conversations.flush(id)));
   }
 
   // Nobody awaits the relay: a failure is logged (the knowledge page still shows the outcome).
@@ -105,6 +112,18 @@ export function createKnowledgeRelay(deps: {
   knowledge.onTurnEnded(relayLater);
 
   return {
+    async start() {
+      for (const { knowledgeId, turnId } of db.select().from(recipients).all()) {
+        try {
+          const turn = knowledge.get(knowledgeId).turns.find((t) => t.id === turnId);
+          if (turn && turn.status !== KnowledgeTurnStatus.Researching)
+            await relay({ conversationId: knowledgeId, turnId });
+        } catch (error) {
+          if (!(error instanceof AppError && error.code === ErrorCode.KnowledgeConversationNotFound)) throw error;
+          db.delete(recipients).where(eq(recipients.turnId, turnId)).run();
+        }
+      }
+    },
     /** The tool result of a question the assistant asked: its latest turn is now awaited. */
     researching(assistantConversationId: string, output: unknown) {
       const conversation = askKnowledgeOp.output.parse(output);
@@ -113,8 +132,13 @@ export function createKnowledgeRelay(deps: {
       if (turn === undefined) throw new Error(`Knowledge conversation ${conversation.id} has no turn`);
       // 研究启动期间原讨论可以独立删除，此时保留问答，不再向已删除的会话转发。
       if (repo.findConversation(assistantConversationId)) {
-        deps.handoff.rememberOrigin(conversation, assistantConversationId);
-        waiting.set(turn.id, assistantConversationId);
+        unit.transact(() => {
+          deps.handoff.rememberOrigin(conversation, assistantConversationId);
+          db.insert(recipients)
+            .values({ turnId: turn.id, knowledgeId: conversation.id, conversationId: assistantConversationId })
+            .onConflictDoNothing()
+            .run();
+        });
         // The turn may have ended while the operation returned; the message then waits for the assistant's turn to end.
         const now = knowledge.get(conversation.id).turns.find((t) => t.id === turn.id);
         if (now !== undefined && now.status !== KnowledgeTurnStatus.Researching) {
