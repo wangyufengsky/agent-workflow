@@ -58,6 +58,12 @@ export const settingsSchema = z.strictObject({
   /** Play the opening animation when the app starts (28 §5, D113); takes effect at the next start. */
   'ui.introAnimation': z.boolean(),
   'ai.contextEngine': z.boolean(),
+  'ai.contextSummaryModel': z
+    .string()
+    .trim()
+    .max(240)
+    .regex(/^[^:/\s@?#=]+\/[^@?#=\s]+$/)
+    .nullable(),
   'ai.askOnUncertainty': z.boolean(),
   /** `provider/model`; null uses opencode's default model. */
   'ai.defaultModel': z.string().min(1).nullable(),
@@ -129,6 +135,7 @@ export const SETTING_DEFAULTS: Settings = {
   'ui.theme': ThemePreference.System,
   'ui.introAnimation': true,
   'ai.contextEngine': true,
+  'ai.contextSummaryModel': null,
   'ai.askOnUncertainty': false,
   'ai.defaultModel': null,
   'ai.defaultEffort': null,

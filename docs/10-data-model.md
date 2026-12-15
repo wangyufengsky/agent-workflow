@@ -958,13 +958,20 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 | 列 | 类型 | 含义 |
 | --- | --- | --- |
-| session_id | TEXT PK | 主任务的物理会话 |
+| session_id | TEXT PK | 任务或助手的物理会话 |
 | task_id | TEXT NULL FK → tasks.id | 所属任务，删除级联清理 |
 | attempt_id | TEXT NULL FK → attempts.id | 所属尝试，历史行通过 task_id 识别 |
 | conversation_id | TEXT NULL FK → assistant_conversations.id | 所属助手对话，删除级联清理。原生会话删除或压缩按 session_id 清理 |
 | upto_message_id | TEXT NOT NULL | 已摘要的最后一条闭合消息 |
 | summary_text | TEXT NOT NULL | 无工具 Worker 生成的历史摘要 |
 | updated_at | INTEGER NOT NULL | 最近一次发布的毫秒时间戳 |
+| manifest | TEXT NULL | 0081 新增，版本 1 的 JSON，首条目标、已覆盖消息、来源摘要值和引用坐标。空值沿用旧文本格式 |
+| manager_model | TEXT NULL | 实际生成助手摘要的模型 |
+| scope_digest | TEXT NULL | 来源会话、目录、授权、工作区、模型与设置的范围校验值 |
+
+### context_summary_events（0081）
+
+`id` 自增。按 `conversation_id` 级联删除，保留 `session_id`，以 `conversation_id, id` 倒序取记录。每个会话保留最近 64 个事件，详情返回最近 32 个。`event` 保存状态、时间、原因、模型、首尾 ID、估算前后输入、耗时与上游报告的用量。缺测字段为 null。不会把原始提示、历史正文或连接信息写入事件。摘要替换不改变消息、投递与未读游标。升级不转换旧正文，不触发历史模型调用。
 
 ## 工作区交接来源
 

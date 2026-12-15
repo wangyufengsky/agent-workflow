@@ -30,6 +30,7 @@ const report = budgetSnapshotSchema.omit({ blocked: true }).extend({
   directory: z.string(),
   ownerId: z.string(),
   sessionId: z.string(),
+  requestId: z.string().min(1).optional(),
   summary: z
     .object({ uptoMessageId: z.string().min(1), source: z.string().min(1), model: z.string().min(1) })
     .optional(),
@@ -93,11 +94,16 @@ export function registerContextRoutes(
           ownerId: owner.id,
           toolBytes: deps.toolBytes(owner.kind === 'attempt'),
           recallTool,
-          ...(recallTool && { summary: deps.summaries.get(sessionId, owner) }),
+          ...(recallTool && {
+            summary:
+              owner.kind === 'assistant' && deps.summaries.manager
+                ? await deps.summaries.manager.read({ conversationId: owner.id, sessionId }, directory)
+                : deps.summaries.get(sessionId, owner),
+          }),
         };
       });
       routes.post('/budget', async (req) => {
-        const { directory, summary, receipt, ...data } = parseInput(report, req.body);
+        const { directory, summary, receipt, requestId, ...data } = parseInput(report, req.body);
         const owner = deps.owner(data.sessionId, directory);
         if (!owner || owner.id !== data.ownerId) return { blocked: true };
         // 开关可在消息转换与最后一次预算检查之间关闭。
@@ -108,7 +114,17 @@ export function registerContextRoutes(
         if (enabled) deps.manage(owner, data.sessionId, data.model);
         deps.snapshots.set(data.sessionId, { ...data, receipt, overBudgetWarning, blocked });
         if (blocked) deps.block(owner, data.sessionId);
-        else if (summary && enabled) {
+        else if (enabled && owner.kind === 'assistant' && requestId) {
+          const recall = await deps.recallTool(owner, data.sessionId, directory);
+          deps.summaries.manager?.request(
+            { conversationId: owner.id, sessionId: data.sessionId },
+            directory,
+            requestId,
+            { ...data, blocked, overBudgetWarning },
+            receipt,
+            recall,
+          );
+        } else if (summary && enabled && owner.kind === 'attempt') {
           const recallTool = await deps.recallTool(owner, data.sessionId, directory);
           if (recallTool)
             void deps.summaries.generate({

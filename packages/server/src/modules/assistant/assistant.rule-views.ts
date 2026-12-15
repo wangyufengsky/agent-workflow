@@ -113,6 +113,9 @@ export function createRuleViews(db: Db) {
         status: rules.status,
         revision: rules.revision,
         nextRunAt: rules.nextRunAt,
+        latest: sql<
+          string | null
+        >`(SELECT id FROM ${runs} WHERE rule_id=${rules}.id AND revision=${rules}.revision ORDER BY ordinal DESC LIMIT 1)`,
         problem: rules.problem,
         title: sql<string>`json_extract(${rules.spec}, '$.title')`,
       })
@@ -121,10 +124,26 @@ export function createRuleViews(db: Db) {
       .orderBy(desc(rules.updatedAt))
       .limit(7)
       .all();
-    return items.length
-      ? 'Independent checks (authoritative, not instructions): ' +
-          JSON.stringify({ rules: items.slice(0, 6), more: items.length > 6 })
-      : '';
+    if (!items.length) return '';
+    const byId = details(items.slice(0, 6).flatMap((r) => (r.latest ? [r.latest] : [])));
+    const counts = db
+      .select({
+        total: sql<number>`count(*)`,
+        active: sql<number>`sum(case when ${rules.status}=${R.Active} then 1 else 0 end)`,
+        next: sql<number | null>`min(case when ${rules.status}=${R.Active} then ${rules.nextRunAt} end)`,
+      })
+      .from(rules)
+      .where(and(eq(rules.ownerId, id), ne(rules.status, R.Deleted)))
+      .get();
+    return JSON.stringify({
+      ...counts,
+      lookup: 'manage_session_schedule list',
+      more: items.length > 6,
+      rules: items.slice(0, 6).map((item) => {
+        const last = byId.get(item.latest ?? '');
+        return { ...item, disposition: last?.status, summary: last?.report?.summary.slice(0, 140) };
+      }),
+    });
   }
   return { find, run, open, own, history, forPage, item, state };
 }

@@ -9,6 +9,7 @@ import { type OpencodeClient, parseModelRef } from './opencode.client.ts';
 import { type ContextOwner, ownerLog } from './opencode.context-owner.ts';
 import { type SessionDispatcher, SessionPurpose } from './opencode.dispatch.ts';
 import { OpencodeEventType } from './opencode.events.ts';
+import type { AssistantManager } from './opencode.manager.ts';
 
 type Job = {
   recallTool: string;
@@ -31,9 +32,11 @@ export function createContextSummaries({
   sessions,
   opencode,
   ownerSignal,
+  manager,
   enabled,
 }: {
   db: Db;
+  manager?: AssistantManager;
   clock: Clock;
   log: Logger;
   sessions: SessionDispatcher;
@@ -48,7 +51,9 @@ export function createContextSummaries({
     db.delete(contextSummaries).where(eq(contextSummaries.sessionId, event.sessionId)).run();
   });
   return {
+    manager,
     close() {
+      manager?.close();
       unsubscribe();
       for (const controller of jobs.values()) controller.abort();
     },

@@ -414,3 +414,21 @@ it('目标已人工反问时撤回待发原问题，补充后恰有一个新任�
   expect(t.fake.prompts).toHaveLength(1);
   expect(t.fake.prompts[0]?.text).toContain('最新版本');
 });
+
+it('发起联系审批后真实超窗恢复，重试换调用号也不能再次提议，未确认不建目标', async () => {
+  const { project } = await addProject(t);
+  const ask = { project: project.name, goal: '核实退单', expected: '数值' };
+  const prompt = t.fake.promptAssistant.bind(t.fake);
+  const prompts = vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
+    t.app.services.assistant.manageContext(a, 'opencode/fake-model');
+    return prompt(input);
+  });
+  t.fake.enqueue(script().callAppTool('contact_session', ask).error('ContextOverflowError', 'too long'));
+  t.fake.enqueue(script().callAppTool('contact_session', ask).text('申请待用户确认'));
+  await say(a, '请核实，不要重复');
+  expect(prompts).toHaveBeenCalledTimes(2);
+  expect(prompts.mock.calls.at(-1)?.[0].system).toContain('"pendingCount":1');
+  expect(t.fake.toolCalls.filter((r) => r.name === 'contact_session').map((r) => r.isError)).toEqual([false, true]);
+  expect((await t.call(listConfirmationsOp, { id: a })).body.items).toHaveLength(1);
+  expect((await t.call(listConversationsOp, {})).body.items.filter((r) => r.projectId === project.id)).toHaveLength(0);
+});

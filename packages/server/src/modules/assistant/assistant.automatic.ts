@@ -14,6 +14,7 @@ export type AutomaticWork = {
   blocks(id: string, turnId: number): boolean;
   userInput(id: string): string | undefined;
   currentState(id: string): string;
+  summaryScope(id: string): unknown;
   change(id: string, action: AutomationAction): void;
   remove(id: string): void;
   archive(id: string): void;

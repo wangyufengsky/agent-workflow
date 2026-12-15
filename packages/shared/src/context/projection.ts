@@ -83,7 +83,7 @@ export function projectHistory(messages: Messages, recallTool: string | undefine
   });
 }
 
-export type Summary = { uptoMessageId: string; summaryText: string };
+export type Summary = { uptoMessageId: string; summaryText: string; covered?: string[] | undefined };
 
 const MIN_SOURCE_BYTES = 1024;
 const MAX_SOURCE_BYTES = 192 * 1024;
@@ -134,6 +134,12 @@ export function applySummary(messages: Messages, summary?: Summary): Messages {
   const part = anchor?.parts[0];
   const { firstUser, tool, user, tail } = protectedMessages(messages);
   if (anchor?.info.role !== 'assistant' || !part || end === tool || end >= tail || !eligible(anchor)) return messages;
+  const covered = summary.covered && new Set(summary.covered);
+  if (covered) {
+    const active = messages.slice(0, end + 1).filter((m) => covered.has(m.info.id));
+    if (!covered.has(summary.uptoMessageId) || active.length !== covered.size || active.some((m) => !eligible(m)))
+      return messages;
+  }
   const text: Part = {
     type: 'text',
     id: part.id,
@@ -142,7 +148,11 @@ export function applySummary(messages: Messages, summary?: Summary): Messages {
     text: SUMMARY_LABEL + summary.summaryText,
   };
   return [
-    ...messages.slice(0, end).filter((m, i) => i === firstUser || i === tool || i === user || !eligible(m)),
+    ...messages
+      .slice(0, end)
+      .filter(
+        (m, i) => i === firstUser || i === tool || i === user || !eligible(m) || (covered && !covered.has(m.info.id)),
+      ),
     { ...anchor, parts: [text] },
     ...messages.slice(end + 1),
   ];

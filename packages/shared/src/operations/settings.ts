@@ -36,6 +36,8 @@ export const updateSettingsOp = defineOperationContract({
     'databases.clickhouseMavenRepository',
     'ai.bashPolicy',
     'ai.defaultModel',
+    'ai.contextSummaryModel',
+    'ai.contextEngine',
     'ai.defaultEffort',
     'ai.sessionStartCommand',
     'ai.sessionEndCommand',

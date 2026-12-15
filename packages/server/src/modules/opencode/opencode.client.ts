@@ -143,6 +143,7 @@ export type OpencodeClient = {
   prepareDelegationModel(input: {
     signal?: AbortSignal;
     privateSession?: boolean;
+    requireGlobalProvider?: boolean;
     sourceDirectory: string;
     sourceSessionId: string | null;
     targetDirectory: string;
@@ -403,6 +404,13 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     },
     async summarizeSession({ sessionId, directory, model, signal }) {
       const params = { sessionID: sessionId, directory };
+      const readTail = async () =>
+        (
+          await request('session.messages', () =>
+            runtime.sdk().session.messages({ ...params, limit: 2 }, requestOptions(signal)),
+          )
+        ).data;
+      const previous = new Set((await readTail()).map((m) => m.info.id));
       await request('session.summarize', () =>
         runtime
           .sdk()
@@ -412,10 +420,10 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
           ),
       );
       // V1 的 HTTP true 也可能是摘要模型失败，须核对本次 compaction 标记对应的结果。
-      const { data } = await request('session.messages', () =>
-        runtime.sdk().session.messages({ ...params, limit: 2 }, requestOptions(signal)),
+      const data = await readTail();
+      const marker = data.findLast(
+        (m) => !previous.has(m.info.id) && m.info.role === 'user' && m.parts.some((p) => p.type === 'compaction'),
       );
-      const marker = data.findLast((m) => m.parts.some((p) => p.type === 'compaction'));
       if (
         !marker ||
         !data.some(
@@ -632,7 +640,15 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       });
     },
     listModels,
-    async prepareDelegationModel({ sourceDirectory, sourceSessionId, targetDirectory, model, signal, privateSession }) {
+    async prepareDelegationModel({
+      sourceDirectory,
+      sourceSessionId,
+      targetDirectory,
+      model,
+      signal,
+      privateSession,
+      requireGlobalProvider,
+    }) {
       const sdk = runtime.sdk();
       const { data: source } = await request('config.get', () =>
         sdk.config.get({ directory: sourceDirectory }, requestOptions(signal)),
@@ -655,6 +671,11 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       const { data: global } = await request('config.get', () => sdk.config.get({}, requestOptions(signal)));
       const provider = source.provider?.[providerId];
       const localProvider = provider !== undefined && !isDeepStrictEqual(provider, global.provider?.[providerId]);
+      if (requireGlobalProvider && localProvider)
+        throw new AppError(
+          ErrorCode.AssistantModelUnavailable,
+          'A different summary provider must use the approved global configuration',
+        );
       const enabledProvidersChanged = !isDeepStrictEqual(source.enabled_providers, global.enabled_providers);
       const disabledProvidersChanged = !isDeepStrictEqual(source.disabled_providers, global.disabled_providers);
       if (privateSession || localProvider || enabledProvidersChanged || disabledProvidersChanged) {

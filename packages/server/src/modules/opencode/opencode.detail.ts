@@ -19,6 +19,9 @@ import type { createBudgetSnapshots } from './opencode.context.ts';
 import { type ContextOwner, recallToolName } from './opencode.context-owner.ts';
 import type { createContextSummaries } from './opencode.summaries.ts';
 
+import { sensitiveContext } from './opencode.summary-source.ts';
+
+const safe = (text: string) => (sensitiveContext.test(text) ? '…' : text);
 const PREVIEW_CHARS = 8192;
 function preview(text: string) {
   return { preview: text.slice(0, PREVIEW_CHARS), length: text.length, truncated: text.length > PREVIEW_CHARS };
@@ -26,11 +29,17 @@ function preview(text: string) {
 function body(m: Messages[number]) {
   return m.parts
     .flatMap((p) => {
-      if (p.type === 'text' || p.type === 'reasoning') return [p.text];
+      if (p.type === 'text') return p.ignored ? [] : [safe(p.text)];
       if (p.type === 'tool')
         return [
-          `${p.tool} ${JSON.stringify(p.state.input)}`,
-          p.state.status === 'completed' ? p.state.output : p.state.status === 'error' ? p.state.error : p.state.status,
+          safe(`${p.tool} ${JSON.stringify(p.state.input)}`),
+          safe(
+            p.state.status === 'completed'
+              ? p.state.output
+              : p.state.status === 'error'
+                ? p.state.error
+                : p.state.status,
+          ),
         ];
       if (p.type === 'file') return [p.filename ?? p.mime];
       if (p.type === 'compaction') return ['compaction'];
@@ -141,7 +150,15 @@ export function createContextInspector(
       : connected
         ? await recallTool(owner, sessionId, directory, user?.agent)
         : undefined;
-    const summary = sessionId ? (summaries.get(sessionId, owner) ?? null) : null;
+    const manager = owner.kind === 'assistant' ? summaries.manager : undefined;
+    const subject = { conversationId: owner.id, sessionId: sessionId ?? '' };
+    const summary = !sessionId
+      ? null
+      : manager
+        ? connected
+          ? ((await manager.read(subject, directory, active)) ?? null)
+          : null
+        : (summaries.get(sessionId, owner) ?? null);
     // 进程重启或快照淘汰后只能按当前规则重建，不能把后来发布的摘要冒充历史发送记录。
     let receipt = snapshot?.receipt;
     let countedWindow = active;
@@ -173,8 +190,8 @@ export function createContextInspector(
         folded.push({
           messageId: id,
           partId: p.id,
-          path: String(p.state.input.filePath ?? p.state.title),
-          ...preview(p.state.output),
+          path: safe(String(p.state.input.filePath ?? p.state.title)),
+          ...preview(safe(p.state.output)),
           referenceLength: reference.length,
         });
         return { ...p, state: { ...p.state, output: reference } };
@@ -195,14 +212,15 @@ export function createContextInspector(
           : id === receipt?.anchor
             ? Math.ceil(Buffer.byteLength(SUMMARY_LABEL + receipt.summaryText) / rate)
             : counted({ ...m, parts });
+      const firstText = m.parts.find((p) => p.type === 'text' && !p.ignored);
       const title =
         m.parts.find((p) => p.type === 'tool')?.tool ??
-        m.parts.find((p) => p.type === 'text')?.text.slice(0, 72) ??
-        m.parts[0]?.type ??
-        m.info.role;
+        (firstText?.type === 'text'
+          ? safe(firstText.text).slice(0, 72)
+          : (m.parts.find((p) => p.type !== 'reasoning')?.type ?? m.info.role));
       const actual =
-        receipt?.anchor === id
-          ? SUMMARY_LABEL + (receipt.summaryText ?? '')
+        receipt?.anchor === id && (!manager || (!!summary && receipt.summaryText === summary.summaryText))
+          ? SUMMARY_LABEL + safe(receipt.summaryText ?? '')
           : status === 'folded'
             ? body({ ...m, parts })
             : undefined;
@@ -244,6 +262,9 @@ export function createContextInspector(
         (m) => m.info.role === 'assistant' && m.info.summary && m.info.finish && !m.info.error,
       ).length,
       summary,
+      ...(manager && {
+        management: manager.status(subject, !!snapshot?.receipt.anchor && !!summary, !!summary),
+      }),
       folded,
       messages,
     };

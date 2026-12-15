@@ -8,6 +8,7 @@ import {
   OPENCODE_APPROVER_AGENT,
   OPENCODE_ASSISTANT_AGENT,
   OPENCODE_COMPANION_AGENT,
+  OPENCODE_CONTEXT_AGENT,
   OPENCODE_DATABASE_INVESTIGATOR_AGENT,
   OPENCODE_DOCUMENT_AGENT,
   OPENCODE_IMAGE_AGENT,
@@ -102,7 +103,14 @@ type DispatchPolicy = { slot: Slot; signal?: AbortSignal };
 type Session = { sessionId: string; directory: string; signal: AbortSignal };
 type Call = { title: string; signal?: AbortSignal; parentSignal?: AbortSignal } & (
   | { purpose: typeof SessionPurpose.Approval | typeof SessionPurpose.Document | typeof SessionPurpose.Image }
-  | { purpose: typeof SessionPurpose.ContextSummary; sourceDirectory: string; sourceSessionId: string; model: string }
+  | {
+      purpose: typeof SessionPurpose.ContextSummary;
+      sourceDirectory: string;
+      sourceSessionId: string;
+      model: string;
+      manager?: boolean;
+      requireGlobalProvider?: boolean;
+    }
   | { purpose: typeof SessionPurpose.Companion; directory: string }
 );
 
@@ -289,13 +297,15 @@ export function createSessionDispatcher({
             targetDirectory: directory,
             signal,
             privateSession: true,
+            requireGlobalProvider: input.requireGlobalProvider === true,
           });
           signal.throwIfAborted();
         }
         const sessionId = await opencode.createSession({
           directory,
           title: input.title,
-          agent: policy.agent,
+          agent:
+            input.purpose === SessionPurpose.ContextSummary && input.manager ? OPENCODE_CONTEXT_AGENT : policy.agent,
           permission: DENY_ALL,
           signal,
         });

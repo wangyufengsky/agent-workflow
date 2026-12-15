@@ -199,6 +199,9 @@ it('@opencode 受管助手真实超窗后在原会话压缩重发一次，抽屉
   expect(t.app.services.assistant.get(c.id).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
   const { body } = await t.call(getAssistantContextOp, { id: c.id });
   expect(body).toMatchObject({ managed: true, compactions: 1, budget: { model: MODEL } });
+  expect(body.management?.events.filter((e) => e.status === 'native')).toEqual([
+    expect.objectContaining({ reason: 'overflow', model: MODEL }),
+  ]);
   expect(t.logs.filter((l) => l.msg === 'assistant context recovery continued')).toHaveLength(1);
   expect(advertisedTools.has('agent-workflow-app_recall')).toBe(true);
 });

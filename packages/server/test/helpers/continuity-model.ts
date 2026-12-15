@@ -13,9 +13,12 @@ const schema = z.object({
 type Completion = z.infer<typeof schema>;
 type Call = { name: string; args: Record<string, unknown> };
 export const controlledModel = 'aw-continuity/primary';
-export const managerModel = 'aw-continuity/manager';
+export const managerModel = 'aw-reviewer/manager';
 /** 真实 OpenCode 连接的进程内兼容端点，记录线上请求形状；仅供合成数据使用。 */
-export async function startContinuityModel(respond: (body: Completion) => string | Call[] | Promise<string | Call[]>) {
+export async function startContinuityModel(
+  respond: (body: Completion) => string | Call[] | Promise<string | Call[]>,
+  primaryContext = 16000,
+) {
   const requests: Completion[] = [];
   const errors: unknown[] = [];
   const server = createServer(async (req, res) => {
@@ -23,6 +26,13 @@ export async function startContinuityModel(respond: (body: Completion) => string
     for await (const chunk of req) chunks.push(chunk);
     try {
       const body = schema.parse(JSON.parse(Buffer.concat(chunks).toString()));
+      if (
+        body.model === 'manager' &&
+        (req.headers.authorization !== 'Bearer test-only-review' || !req.url?.startsWith('/review/'))
+      )
+        throw new Error('Manager selected the wrong destination');
+      if (body.model === 'primary' && req.headers.authorization === 'Bearer test-only-review')
+        throw new Error('Primary selected the wrong credential');
       const base = { id: 'chatcmpl-controlled', created: 0, model: body.model };
       const usage = { prompt_tokens: 120, completion_tokens: 20, total_tokens: 140 };
       if (!body.stream) {
@@ -81,7 +91,14 @@ export async function startContinuityModel(respond: (body: Completion) => string
           name: 'Controlled',
           options: { baseURL: 'http://127.0.0.1:' + address.port + '/v1', apiKey: 'unused' },
           models: {
-            primary: { name: 'Primary', tool_call: true, limit: { context: 16000, output: 3000 } },
+            primary: { name: 'Primary', tool_call: true, limit: { context: primaryContext, output: 3000 } },
+          },
+        },
+        'aw-reviewer': {
+          npm: '@ai-sdk/openai-compatible',
+          name: 'Secondary',
+          options: { baseURL: 'http://127.0.0.1:' + address.port + '/review', apiKey: 'test-only-review' },
+          models: {
             manager: { name: 'Manager', tool_call: true, limit: { context: 64000, output: 3000 } },
           },
         },

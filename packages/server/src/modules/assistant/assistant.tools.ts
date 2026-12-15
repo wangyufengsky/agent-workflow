@@ -9,8 +9,9 @@ import {
   MCP_CALL_ARG,
   MCP_SESSION_ARG,
   OperationRisk,
+  AssistantToolName as Tool,
 } from '@aw/shared';
-import { type CallToolResult, type Tool, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
+import { type CallToolResult, type Tool as McpTool, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { McpTools } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
@@ -29,12 +30,27 @@ export type AssistantToolContext = {
 /** One tool of the assistant MCP (15 §3): generated from an operation, or one of the assistant's own. */
 export type AssistantTool = {
   name: string;
+  changesState?(input: Record<string, unknown>): boolean;
   /** English, for the model. */
   description: string;
   input: z.ZodType<Record<string, unknown>>;
   handler(input: Record<string, unknown>, ctx: AssistantToolContext): unknown | Promise<unknown>;
 };
 
+const actions = new Set<string>([
+  Tool.ContactSession,
+  Tool.ReplySession,
+  Tool.CancelSessionWork,
+  Tool.ReportSchedule,
+  Tool.SessionWait,
+  Tool.DelegateWork,
+  Tool.CreateDocx,
+  Tool.CreateXlsx,
+  Tool.EditXlsx,
+  Tool.ReviseDocx,
+  Tool.ExportDeck,
+  Tool.SuggestDevelopment,
+]);
 const RISK_NOTE: Record<OperationRisk, string> = {
   [OperationRisk.Read]: '',
   [OperationRisk.Write]: " Changes the app under the conversation's approval mode.",
@@ -72,6 +88,7 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
       const { contract } = impl;
       return {
         name: assistantToolName(contract.id),
+        changesState: (input) => assistantOperationPolicy(contract, input).risk !== OperationRisk.Read,
         description:
           `${contract.description}.${RISK_NOTE[assistantOperationPolicy(contract, {}).risk]}` +
           (contract.id === createTaskOp.id
@@ -131,6 +148,7 @@ export function createAssistantToolRegistry(
     log: Logger;
     findBySession(sessionId: string): Conversation | undefined;
     mayUseTool(c: Conversation, name: string): boolean;
+    noteEffect?(id: string, name: string): void;
   },
 ): McpTools & { permits(name: string): boolean } {
   const { log } = deps;
@@ -147,7 +165,7 @@ export function createAssistantToolRegistry(
 
   return {
     permits: (name) => tools.some((tool) => tool.name === name),
-    list: (): Tool[] =>
+    list: (): McpTool[] =>
       tools.map((t) =>
         ToolSchema.parse({
           name: t.name,
@@ -175,6 +193,7 @@ export function createAssistantToolRegistry(
           signal,
           callId: typeof callId === 'string' ? callId : undefined,
         });
+        if (tool.changesState?.(parsed.data) ?? actions.has(name)) deps.noteEffect?.(conversation.id, name);
         log.info({ tool: name, conversationId: conversation.id }, 'assistant tool called');
         return toolResult(output);
       } catch (err) {

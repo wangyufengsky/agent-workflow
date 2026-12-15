@@ -17,6 +17,7 @@ import {
   SessionAgent,
   sendAssistantMessageOp,
 } from '@aw/shared';
+import type { Messages } from '@aw/shared/context';
 import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
@@ -171,6 +172,27 @@ it.each(['attempt', 'assistant'] as const)(
         worker.resolve({ sessionId: input.sessionId, signal: input.signal });
         return release.promise;
       };
+      // 对话管理员从原始会话重建来源，完成当前轮后才启动；任务仍沿用原有同步报告。
+      if (kind === 'assistant')
+        t.fake.sessionMessages = async () =>
+          ['first', 'msg_source', 'u2', 'a2', 'latest'].map((id, i) => ({
+            info: {
+              sessionID: sessionId,
+              id,
+              role: i % 2 ? 'assistant' : 'user',
+              time: { completed: 1 },
+              tokens: { input: 2, cache: { read: 0, write: 0 } },
+            },
+            parts: [
+              {
+                type: 'text',
+                sessionID: sessionId,
+                messageID: id,
+                id: 'p' + id,
+                text: 'summary evidence '.repeat(i === 1 ? 200 : 1),
+              },
+            ],
+          })) as unknown as Messages;
       const report = await t.app.server.inject({
         method: 'POST',
         url: '/internal/context/budget',
@@ -180,22 +202,28 @@ it.each(['attempt', 'assistant'] as const)(
           ownerId,
           sessionId,
           directory,
-          summary: { model, source: 'closed evidence '.repeat(100), uptoMessageId: 'msg_source' },
+          ...(kind === 'assistant'
+            ? { requestId: 'latest' }
+            : { summary: { model, source: 'closed evidence '.repeat(100), uptoMessageId: 'msg_source' } }),
         },
       });
       expect(report.json()).toEqual({ blocked: false });
-      const running = await worker.promise;
       if (kind === 'assistant') {
         const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === ownerId && !c.busy);
         done.resolve({ error: undefined });
         await idle;
-        expect(running.signal.aborted).toBe(false);
       }
+      const running = await worker.promise;
+      expect(running.signal.aborted).toBe(false);
       const closed = Promise.withResolvers<void>();
       const unsubscribe = t.fake.subscribe((e) => {
         if (e.type === OpencodeEventType.Deleted && e.sessionId === running.sessionId) closed.resolve();
       });
-      release.resolve('summary evidence');
+      release.resolve(
+        kind === 'assistant'
+          ? JSON.stringify({ version: 1, items: [{ kind: 'fact', quote: 'summary evidence', ref: 'm2p1' }] })
+          : 'summary evidence',
+      );
       await closed.promise;
       unsubscribe();
       const row = () =>
@@ -215,7 +243,24 @@ it.each(['attempt', 'assistant'] as const)(
         managed: true,
         reconstructed: false,
         budget: { after: 800 },
-        summary: { summaryText: 'summary evidence' },
+        summary: {
+          uptoMessageId: 'msg_source',
+          summaryText:
+            kind === 'assistant'
+              ? JSON.stringify({
+                  version: 1,
+                  items: [
+                    {
+                      kind: 'fact',
+                      quote: 'summary evidence',
+                      messageId: 'msg_source',
+                      partId: 'pmsg_source',
+                      offset: 0,
+                    },
+                  ],
+                })
+              : 'summary evidence',
+        },
       });
       if (kind === 'assistant') {
         expect((await t.call(deleteConversationOp, { id: ownerId })).status).toBe(204);

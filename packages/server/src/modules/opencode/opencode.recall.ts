@@ -43,18 +43,23 @@ export async function recallPage(
   session: RecallSession,
   { messageId, partId, offset, limit }: RecallInput,
   signal?: AbortSignal,
+  citation?: () => Promise<string | undefined>,
 ): Promise<RecallOutput> {
   if (!(await visibleRecallTool(opencode, session, signal)))
     throw new AppError(ErrorCode.McpToolNotAllowed, 'Recall is disabled in this physical session');
-  const text = await opencode.readToolOutput({
-    sessionId: session.sessionId,
-    directory: session.directory,
-    messageId,
-    partId,
-    ...(signal && { signal }),
-  });
+  const text =
+    (await opencode.readToolOutput({
+      sessionId: session.sessionId,
+      directory: session.directory,
+      messageId,
+      partId,
+      ...(signal && { signal }),
+    })) ?? (await citation?.());
   if (text === undefined)
     throw new AppError(ErrorCode.NotFound, 'Completed text tool result not found in the current session');
+  return pageText(text, offset, limit);
+}
+export function pageText(text: string, offset: number, limit: number) {
   const chars = Array.from(text);
   const start = Math.min(offset, chars.length);
   const end = Math.min(start + Math.min(limit, RECALL_PAGE_MAX_CHARS), chars.length);

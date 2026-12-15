@@ -944,3 +944,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 三项契约均不直接暴露给助手。规则变动和运行状态通过所属会话的 AssistantUpdated 失效。原确认操作只在批准创建或修改会话规则时可选传 ruleSpec 覆盖提议，不允许替换原会话、目标规则、修订、操作或请求键。
 
 确认未授权的联系提议时可传 contact，字段与 begin 相同，由提议提供会话和调用键。不可替换有既定授权的提议。无唯一目标且未传 contact 时拒绝，保留待审。Conversation 返回 automationPaused 和可选 activity，包含待处理、待核实、排队、等待模式与截止、有效规则数、是否存在暂停和下次运行，不含目标内容。
+
+## 会话上下文的可见证据
+
+`assistant.context` 沿用原入口，助手返回可选 `management`，含 enabled、preference、model、applied、legacy、references 和倒序 events。applied 指最近一次有回执的请求。最新候选可能在此后生成。历史记录不含凭据、提示或原始返回。任务详情保持原协议。
+
+`assistant.readSummarySource` 使用 `POST /assistant/conversations/:id/context/source`，读取当前已核验的 messageId、partId。offset 和 limit 按 Unicode 字符计，返回 content、offset、totalLength、nextOffset。只读，凭据字段为空，命令面板和助手均不暴露。当前物理会话、可回查权限、有效摘要或引用不匹配时返回 NotFound。

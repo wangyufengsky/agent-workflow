@@ -17,7 +17,7 @@ import {
   updateSettingsOp,
   waitForSessionOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts';
@@ -206,4 +206,32 @@ it('模型拟定等待后不能再派任务，失败轮次不会激活等待；�
   await settle();
   expect(t.fake.prompts).toHaveLength(3);
   expect(t.fake.prompts.at(-1)?.text).toContain('只分析');
+});
+
+it('用户排队时迟到的跨项目答复取自提交时的真实记录；旧等待不复活', async () => {
+  const item = await request(a, b);
+  await wait(a, [item.requestId]);
+  const held = Promise.withResolvers<{ error: undefined }>();
+  const prompts = vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce(() => ({
+    accepted: Promise.resolve(),
+    started: Promise.resolve(),
+    isRunning: async () => true,
+    completed: held.promise,
+  }));
+  await say(c, '先占用唯一额度');
+  t.fake.enqueue(script().text('仍不执行'));
+  await say(a, '只看迟到的答复，先不动');
+  expect(prompts).toHaveBeenCalledTimes(1);
+  const late = await item.reply('实际回传值为 703141。' + '很长的资料'.repeat(380));
+  expect(late.body.late).toBe(true);
+  const end = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (x) => x.id === a && !x.busy);
+  held.resolve({ error: undefined });
+  await end;
+  const system = prompts.mock.calls.at(-1)?.[0].system;
+  expect(system).toContain('703141');
+  expect(system).toContain('"late":true');
+  expect(system).toContain('"currentWait":null');
+  expect(system).toContain('"automationPaused":true');
+  expect(system).not.toContain('很长的资料'.repeat(100));
+  expect((await list()).wait).toBeNull();
 });

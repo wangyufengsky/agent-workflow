@@ -236,3 +236,9 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 - `assistant-continuity.browser.spec.ts` 通过桌面工作台交互核对双向往来、同名选择、未完成的请求、提前继续、断联重试、材料回查、自然语言审批、全局编辑与窄窗焦点。对齐会话、目标和实际回执，不以弹窗关闭判成功。
 - `rule-draft.test.ts` 覆盖周期往返和单次时间边界。`assistant.sessions.int.test.ts` 验证审批期间改名、人工反问撤回待发、追加材料、终结待发汇总。`assistant.rules.int.test.ts` 校验活动摘要与来源归属。
+
+### 上下文管理的复核
+
+`pnpm test opencode.summary-source.test opencode.client.test` 检查旧标记、来源、边界和无收益。`pnpm test:int opencode.manager.int assistant.waits.int assistant.sessions.int` 检查权限撤销、排队、真实记录与重试。`pnpm test:oc opencode.manager.oc assistant.lifecycle.oc` 使用真实 OpenCode 与受控端点，单槽下对照同一历史和同一模型的原始请求与实际投影后请求，逐轮核对来源。端点的合成用量不能作为账单。
+
+`pnpm test:live assistant-manager-quality.live` 用获准的真实模型和六条合成输入，在临时配置中固定 88,000 窗口与 8192 输出预留。要求连续三次采用不同的截止点、每条引用可达、无业务工具调用、最终事实完整。改变模型或上下文容量会影响阈值，应如实记录。设置 `AW_CONTEXT_EVIDENCE` 为临时报告路径可保存专用对照数据，不提交本地完整日志。

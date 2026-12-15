@@ -38,7 +38,8 @@ export {
   parseGlobalEvent,
   ToolCallStatus,
 } from './opencode.events.ts';
+export { createAssistantManager } from './opencode.manager.ts';
 export { createMessageId } from './opencode.message-id.ts';
-export { recallPage, visibleRecallTool } from './opencode.recall.ts';
+export { pageText, recallPage, visibleRecallTool } from './opencode.recall.ts';
 export { createOpencodeRuntime, type OpencodeRuntime, type OpencodeRuntimeDeps } from './opencode.runtime.ts';
 export { createContextSummaries } from './opencode.summaries.ts';

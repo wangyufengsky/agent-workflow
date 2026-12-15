@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { contextDetailSchema } from '../contracts/api/context.ts';
+import { recallInputSchema, recallOutputSchema } from '../contracts/mcp/recall.ts';
 import { InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
 import { defineOperationContract } from './define.ts';
@@ -27,4 +28,14 @@ export const getAssistantContextOp = defineOperationContract({
   title: 'op.assistant.context',
   description: 'Inspect the current context of one assistant conversation',
   http: { method: 'GET', path: '/assistant/conversations/:id/context' },
+});
+
+export const readSummarySourceOp = defineOperationContract({
+  ...contextRead,
+  id: 'assistant.readSummarySource',
+  title: 'op.assistant.readSummarySource',
+  description: 'Read a verified citation from the current summary',
+  input: recallInputSchema.extend({ id: z.string().min(1) }),
+  output: recallOutputSchema,
+  http: { method: 'POST', path: '/assistant/conversations/:id/context/source' },
 });

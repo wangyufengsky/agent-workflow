@@ -186,9 +186,10 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
         cacheRead,
         ...(lastReply && { lastReply }),
         ...(previousBill && { previousBill }),
-        ...(recallTool && {
-          freeze: () => freezePrefix(source, receipt.anchor ?? undefined),
-        }),
+        ...(recallTool &&
+          owner.kind === 'attempt' && {
+            freeze: () => freezePrefix(source, receipt.anchor ?? undefined),
+          }),
       });
       if (candidate !== messages && after.text < before.text) {
         // V1 持有原数组的引用。此处没有 await，下一步转换只能看到完整投影。
@@ -253,6 +254,7 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
           directory: ctx.directory,
           sessionId: sessionID,
           ownerId: estimate.ownerId,
+          requestId: estimate.userId,
           ...breakdown,
           model: `${model.providerID}/${model.id}`,
           receipt: estimate.receipt,

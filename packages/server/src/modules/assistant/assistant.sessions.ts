@@ -434,6 +434,7 @@ export function createSessionExchange(
     },
     userInput: waits.interrupt,
     currentState: (id) => views.state(id, waits),
+    summaryScope: views.summaryScope,
     change(id, action) {
       if (action === AutomationAction.Stop) invalidate(id, 'stopped');
     },

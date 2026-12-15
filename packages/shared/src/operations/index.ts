@@ -93,7 +93,7 @@ import {
   takeBrowserCaseHandoffOp,
   updateBrowserCaseOp,
 } from './browser-cases.ts';
-import { getAssistantContextOp, getAttemptContextOp } from './context.ts';
+import { getAssistantContextOp, getAttemptContextOp, readSummarySourceOp } from './context.ts';
 import { continuityOperations } from './continuity.ts';
 import {
   changeMasterPasswordOp,
@@ -554,6 +554,7 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   abortAttemptOp,
   getAttemptContextOp,
   getAssistantContextOp,
+  readSummarySourceOp,
   getAttachmentOp,
   previewAttachmentSheetOp,
   removeAttachmentOp,

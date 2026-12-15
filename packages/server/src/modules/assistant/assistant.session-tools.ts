@@ -49,6 +49,7 @@ export function sessionTools(
   return [
     {
       name: Tool.ManageSchedule,
+      changesState: (input) => input.action !== 'list',
       description:
         'List or propose an independent check in the current conversation, separate from waiting or workflows. Manage by ruleId and revision. To create or edit, supply spec with title, instruction, changesOnly, optional stopWhen, endAt (epoch milliseconds) and maxRuns. frequency uses kind once (at ISO with offset or delaySeconds), interval (minutes), daily or weekly (local time HH:MM and weekdays 0..6). Checks can observe clock, project Git status and recent task IDs and statuses only. A proposal needs approval. Never claim a proposal is active.',
       input: manage,
@@ -200,6 +201,7 @@ export function sessionTools(
       input: inspectArgs,
       handler(input, { conversation }) {
         const row = exchange.views.detail(conversation.id, inspectArgs.parse(input).requestId);
+        if (!row.available) throw sessionDenied();
         return {
           id: row.id,
           status: row.status,

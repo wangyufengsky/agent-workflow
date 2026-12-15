@@ -392,6 +392,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `ui.theme` | `system` |
 | `ui.introAnimation` | `true`（打开动画，下次启动生效；main 经 `launch.json` 读它，28 §5.3） |
 | `ai.contextEngine` | `true`（任务与助手会话的请求级上下文折叠） |
+| `ai.contextSummaryModel` | `null` 跟随助手本次实际模型，或指定 `provider/model`。两项均只允许用户在设置中更改，关闭引擎保留选择 |
 | `ai.askOnUncertainty` | `false` |
 | `ai.defaultModel` | `null`（使用 opencode 默认模型） |
 | `ai.bashPolicy` | `auto`（助手不能修改，D65） |

@@ -37,8 +37,16 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
     db.select().from(messages).where(eq(messages.requestId, requestId)).orderBy(messages.seq).all();
   function summary(row: SessionRequest) {
     const { id, projectName, branch, commit, goal, status, problem } = row;
+    if (!access.available(row.grantId, row.ownerId, row.targetId))
+      return { id, status, problem: problem ?? 'source_unavailable', result: null };
     const result = db
-      .select({ text: messages.text, unverified: messages.unverified, seq: messages.seq })
+      .select({
+        text: messages.text,
+        unverified: messages.unverified,
+        seq: messages.seq,
+        late: messages.late,
+        fromId: messages.fromId,
+      })
       .from(messages)
       .where(and(eq(messages.requestId, id), inArray(messages.kind, ['answer', 'decline'])))
       .get();
@@ -209,25 +217,62 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
       next: rows.length > page.length ? (page.at(-1)?.ordinal ?? null) : null,
     };
   }
+  function summaryScope(id: string) {
+    return db
+      .select({
+        revoked: sql<number>`count(${grants.revokedAt})`,
+        last: sql<number | null>`max(${grants.revokedAt})`,
+      })
+      .from(grants)
+      .where(or(eq(grants.ownerId, id), eq(grants.targetId, id)))
+      .get();
+  }
   function state(id: string, waits: ReturnType<typeof createSessionWaits>) {
     const current = waits.current(id);
+    const last = waits.last(id);
     const topics = db
       .select()
       .from(requests)
       .where(party(id))
       .orderBy(desc(requests.updatedAt), desc(requests.ordinal))
-      .limit(8)
+      .limit(7)
       .all();
-    if (!current && !topics.length) return '';
+    if (!current && !last && !topics.length) return '';
+    const total =
+      topics.length < 7
+        ? topics.length
+        : db.select({ n: sql<number>`count(*)` }).from(requests).where(party(id)).get()?.n;
+    const clip = (text: string) => (text.length > 240 ? text.slice(0, 239) + '…' : text);
     return JSON.stringify({
-      currentWait: current ? waits.info(current) : null,
-      contacts: topics.map((row) => ({
-        ...summary(row),
-        direction: row.ownerId === id ? 'sent' : 'received',
-        other: row.ownerId === id ? row.targetId : row.ownerId,
-        ...(row.status === R.Notified && { notice: row.goal, material: row.material }),
-      })),
+      currentWait: current
+        ? {
+            id: current.id,
+            status: current.status,
+            deadlineAt: current.deadlineAt,
+            mode: current.mode,
+            reason: clip(current.reason),
+            received: waits.info(current).received,
+          }
+        : null,
+      lastWait: last ? { id: last.id, status: last.status, problem: last.problem, endedAt: last.endedAt } : null,
+      total,
+      more: topics.length > 6,
+      lookup: 'inspect_session_request',
+      contacts: topics.slice(0, 6).map((row) => {
+        const info = summary(row);
+        const result = info.result;
+        return {
+          ...info,
+          ...('goal' in info && info.goal && { goal: clip(info.goal) }),
+          result: result
+            ? { ...result, text: clip(result.text), unverified: result.unverified ? clip(result.unverified) : null }
+            : null,
+          direction: row.ownerId === id ? 'sent' : 'received',
+          other: row.ownerId === id ? row.targetId : row.ownerId,
+          ...(row.status === R.Notified && 'goal' in info && row.material && { material: clip(row.material) }),
+        };
+      }),
     });
   }
-  return { find, requireRequest, history, summary, item, detail, list, full, state };
+  return { find, requireRequest, history, summary, item, detail, list, full, state, summaryScope };
 }

@@ -137,3 +137,46 @@ it('Recall 仅返回指定消息下已完成、无附件的工具文本', async 
   expect(await read('prt_ok')).toBe('evidence');
   for (const id of ['prt_text', 'prt_attachment', 'prt_failed']) expect(await read(id)).toBeUndefined();
 });
+
+it.each(['old', 'failed', 'new'])('原生压缩仅接受本次新标记与配对的成功结果 %s', async (result) => {
+  let sent = false;
+  const runtime = {
+    onEvent: () => () => undefined,
+    onLost: () => () => undefined,
+    sdk: () => ({
+      session: {
+        summarize: async () => {
+          sent = true;
+          return { data: true };
+        },
+        messages: async () => {
+          const id = sent && result !== 'old' ? 'now' : 'previous';
+          return {
+            data: [
+              { info: { id, role: 'user' }, parts: [{ type: 'compaction' }] },
+              {
+                info: {
+                  id: 'a_' + id,
+                  role: 'assistant',
+                  parentID: id,
+                  summary: true,
+                  finish: 'stop',
+                  ...(sent && result === 'failed' && { error: { name: 'failure' } }),
+                },
+                parts: [],
+              },
+            ],
+          };
+        },
+      },
+    }),
+  } as unknown as OpencodeRuntime;
+  const client = createRuntimeClient(runtime, pino({ level: 'silent' }));
+  const summary = client.summarizeSession({
+    sessionId: 'ses_example',
+    directory: '/tmp/example',
+    model: { providerId: 'sample', modelId: 'model' },
+  });
+  if (result === 'new') await expect(summary).resolves.toBeUndefined();
+  else await expect(summary).rejects.toMatchObject({ code: ErrorCode.AttemptContextBudget });
+});

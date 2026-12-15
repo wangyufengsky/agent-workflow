@@ -72,6 +72,7 @@ export const APPROVER_ROLE_KEY = 'aw-approver';
 export const IMAGE_PROCESSOR_ROLE_KEY = 'image_processor';
 export const OPENCODE_APPROVER_AGENT = 'aw-approver';
 export const OPENCODE_SESSION_AGENT = 'aw-session-reader';
+export const OPENCODE_CONTEXT_AGENT = 'aw-context-manager';
 export const OPENCODE_DOCUMENT_AGENT = 'aw-document-processor';
 export const OPENCODE_DATABASE_INVESTIGATOR_AGENT = 'aw-database-investigator';
 export const OPENCODE_IMAGE_AGENT = 'aw-image-reader';

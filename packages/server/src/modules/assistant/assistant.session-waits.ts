@@ -266,7 +266,7 @@ export function createSessionWaits(
       const wait = current(id);
       if (!wait || wait.status !== W.Waiting) return;
       const saved = end(wait, E.Continue, false, 'user_message');
-      return JSON.stringify(assemble(saved));
+      return saved.id;
     },
     change(id: string, waitId: string, action: 'continue' | 'cancel') {
       return unit.transact(() => {

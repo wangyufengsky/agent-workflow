@@ -29,6 +29,7 @@ export function createModelSlots({ settings, events, log }: ModelSlotsDeps) {
   const queue: SlotWaiter[] = [];
   let pendingDrain: NodeJS.Immediate | undefined;
   let disposed = false;
+  const idle = new Set<() => void>();
   let published: ModelSlotsDTO | undefined;
 
   const limit = () => settings.get('scheduler.maxConcurrentAttempts');
@@ -57,6 +58,8 @@ export function createModelSlots({ settings, events, log }: ModelSlotsDeps) {
     }
     if (granted > 0) for (const waiter of queue) waiter.moved();
     publish();
+    // 每次让出名额都检查低优先级需求，即使同一事件循环内的用量变化已相互抵消。
+    if (hasRoom() && !queue.length) for (const run of idle) run();
   }
 
   /** Something may have freed or taken a slot: grant after the current change settles (grants start sessions). */
@@ -126,11 +129,16 @@ export function createModelSlots({ settings, events, log }: ModelSlotsDeps) {
       };
     },
     /** Optional work (the companion's whisper) runs only when nothing waits and a slot is free. */
+    onAvailable(listener: () => void) {
+      idle.add(listener);
+      return () => idle.delete(listener);
+    },
     isFree: (): boolean => queue.length === 0 && hasRoom(),
     usage,
     /** The app is closing: nothing more is granted, and no recount runs against the closed database. */
     dispose(): void {
       disposed = true;
+      idle.clear();
       if (pendingDrain !== undefined) clearImmediate(pendingDrain);
       pendingDrain = undefined;
     },

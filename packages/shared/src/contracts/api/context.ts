@@ -2,6 +2,50 @@ import { z } from 'zod';
 import { MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from '../../context/limits.ts';
 
 const count = z.number().int().nonnegative();
+export const summaryFactKind = z.enum(['objective', 'constraint', 'decision', 'fact', 'open', 'next']);
+export const summaryCitationSchema = z.strictObject({
+  kind: summaryFactKind,
+  quote: z.string().min(1).max(600),
+  messageId: z.string(),
+  partId: z.string(),
+  offset: count.optional(),
+});
+export type SummaryCitation = z.infer<typeof summaryCitationSchema>;
+export const summaryManifestSchema = z.object({
+  version: z.literal(1),
+  root: z.string().nullable(),
+  covered: z.array(z.string()).min(1),
+  digest: z.string(),
+  references: z.array(summaryCitationSchema).min(1).max(24),
+});
+export type SummaryManifest = z.infer<typeof summaryManifestSchema>;
+
+export const summaryAuditSchema = z.object({
+  status: z.enum(['queued', 'generating', 'generated', 'applied', 'rejected', 'failed', 'invalidated', 'native']),
+  model: z.string().nullable(),
+  at: count,
+  reason: z.string().nullable(),
+  first: z.string().nullable(),
+  last: z.string().nullable(),
+  elapsedMs: count.nullable(),
+  before: count.nullable(),
+  after: count.nullable(),
+  inputTokens: count.nullable(),
+  outputTokens: count.nullable(),
+  cost: z.number().nonnegative().nullable(),
+});
+export type SummaryAudit = z.infer<typeof summaryAuditSchema>;
+export const summaryManagementSchema = z.object({
+  enabled: z.boolean(),
+  preference: z.string().nullable(),
+  model: z.string().nullable(),
+  events: z.array(summaryAuditSchema),
+  references: z.array(summaryCitationSchema),
+  applied: z.boolean(),
+  legacy: z.boolean(),
+});
+export type SummaryManagement = z.infer<typeof summaryManagementSchema>;
+
 export const projectionReceiptSchema = z.object({
   sent: z.array(z.string()),
   folded: z.array(z.string()),
@@ -33,6 +77,7 @@ export const budgetSnapshotSchema = z.object({
 export type ContextBudgetSnapshot = z.infer<typeof budgetSnapshotSchema>;
 export const contextStatus = z.enum(['kept', 'folded', 'summarized', 'protected', 'archived']);
 export const contextDetailSchema = z.object({
+  management: summaryManagementSchema.optional(),
   budget: budgetSnapshotSchema.nullable(),
   reconstructed: z.boolean(),
   historyEstimate: count,

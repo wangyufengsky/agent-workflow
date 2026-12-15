@@ -25,6 +25,7 @@ import {
   modelEfforts,
   OPENCODE_ASSISTANT_AGENT,
   RuntimeStatus,
+  readSummarySourceOp,
   ServerEventType,
 } from '@aw/shared';
 import fastifyStatic from '@fastify/static';
@@ -96,6 +97,7 @@ import { createNodesModule, type NodesService } from './modules/nodes/index.ts';
 import { createOffice } from './modules/office/index.ts';
 import {
   type ContextOwner,
+  createAssistantManager,
   createBudgetSnapshots,
   createContextInspector,
   createContextSummaries,
@@ -106,6 +108,7 @@ import {
   OpencodeEventType,
   type OpencodeRuntime,
   opencodeLaunchEnv,
+  pageText,
   registerContextRoutes,
   visibleRecallTool,
 } from './modules/opencode/index.ts';
@@ -916,7 +919,22 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     assistant.service.isFilesDirectory(directory) ||
     assistant.service.isWorkspaceDirectory(directory) ||
     attempts.service.hasActiveDirectory(directory);
+  const manager = createAssistantManager({
+    db: database.db,
+    clock,
+    log,
+    events,
+    settings: settings.service,
+    slots: modelSlots.service,
+    sessions,
+    opencode,
+    state: (id, sessionId) => assistant.service.summaryState(id, sessionId),
+    current: ({ conversationId, sessionId }) => assistant.service.hasPhysicalSession(conversationId, sessionId),
+    recall: currentRecallTool,
+    changed: (id) => assistant.service.publish(id),
+  });
   const summaries = createContextSummaries({
+    manager,
     db: database.db,
     clock,
     log,
@@ -988,6 +1006,12 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   browser.registerRoutes(server);
   attachments.registerRoutes(server);
   const operations: OperationImpl[] = [
+    implement(readSummarySourceOp, async ({ id, ...input }) => {
+      const { sessionId } = assistant.service.contextSource(id);
+      const text = sessionId ? await manager.source(id, sessionId, input) : undefined;
+      if (text === undefined) throw new AppError(ErrorCode.NotFound, 'Summary source unavailable');
+      return pageText(text, input.offset, input.limit);
+    }),
     implement(getAssistantContextOp, ({ id }) => inspectContext(assistant.service.contextSource(id))),
     implement(getAttemptContextOp, ({ id }) => inspectContext(attempts.service.contextSource(id))),
     ...settings.operations,
@@ -1028,6 +1052,9 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...(config.nodeEnv === 'production' ? [] : debug.operations),
   ];
   const assistant = createAssistantModule({
+    summarySource: manager.source,
+    compactContext: manager.compact,
+    cancelSummary: manager.cancel,
     currentZone: () => deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     roles: roles.service,
     locks,

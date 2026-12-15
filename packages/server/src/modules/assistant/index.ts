@@ -337,6 +337,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       log: deps.log,
       findBySession: conversations.findBySession,
       mayUseTool: conversations.mayUseTool,
+      noteEffect: conversations.noteEffect,
     },
   );
   return {
