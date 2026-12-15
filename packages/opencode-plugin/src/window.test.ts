@@ -665,3 +665,31 @@ it('K05 后续成功批次不能挤掉较早结果未明的写入，下一代仍
     expect.objectContaining({ object: 'part-1.txt', partId: 'part_1', callId: 'write_1', result: 'unknown' }),
   );
 });
+
+it('K10 contents 中每组函数定义都受授权和体积限制，计量指纹来自最终分组', () => {
+  const search = { googleSearch: {} };
+  const allowed = { name: 'agent-workflow-app_recall' };
+  const denied = { name: 'agent-workflow-app_manage_session_schedule' };
+  const useful = { name: 'read' };
+  const tools = [
+    search,
+    { functionDeclarations: [useful] },
+    { functionDeclarations: [allowed, denied] },
+    { functionDeclarations: [{ name: 'agent-workflow-app_wait_for_sessions' }] },
+  ];
+  const wire = readWire(JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'inspect' }] }], tools }));
+  const result = planWindow(
+    wire,
+    [],
+    { epoch: 'e', intent: 'user', generation: 0, users: [], permittedTools: [allowed.name] },
+    L,
+    'grouped',
+  );
+  expect(result.body.tools).toEqual([search, { functionDeclarations: [useful] }, { functionDeclarations: [allowed] }]);
+  expect(result.tools).toEqual(['read', allowed.name]);
+  expect(result.selected).toEqual(result.tools);
+  expect(result.window.toolCountBefore).toBe(5);
+  expect(result.window.toolCount).toBe(3);
+  expect(result.window.toolDigest).toBe(hash(result.body.tools));
+  expect(result.after.toolTokens).toBe(Math.ceil(bytes(result.body.tools) / 3));
+});

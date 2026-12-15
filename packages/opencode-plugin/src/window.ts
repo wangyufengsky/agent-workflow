@@ -305,8 +305,10 @@ export function planWindow(
     sample && sample.limit === limit && sample.route === route && sample.after > 0
       ? billedStep(history, sample)
       : undefined;
-  const drift = (tools: JsonObject[]) =>
-    measured && sample && hash(tools) === sample.toolDigest ? Math.max(0, measured.total / sample.after - 1) : 0;
+  const drift = (payload: JsonObject) =>
+    measured && sample && hash(payload.tools ?? []) === sample.toolDigest
+      ? Math.max(0, measured.total / sample.after - 1)
+      : 0;
   const prior = scope.checkpoint;
   const userIndex = history.findLastIndex((m) => m.info.role === 'user');
   const current = history[userIndex]?.info.id;
@@ -348,7 +350,8 @@ export function planWindow(
         /"requestId"\s*:\s*"[^"]+"/.test(p.state.output),
     );
   const initial = priorWork(history, scope, prior, loop, false);
-  const before = meter(wire, wire.compose(withWork(wire, wire.messages, initial), wire.tools), drift(wire.tools));
+  const baseline = wire.compose(withWork(wire, wire.messages, initial), wire.tools);
+  const before = meter(wire, baseline, drift(baseline));
   const band = loop.count >= 8 ? 'stalled' : (scope.reason ?? inputBand(before.total, limit));
   const expire = history.slice(prior?.through ?? 0, -1).some((m) => m.parts.some(oneStepEvidence));
   const full = expire || scope.reset || (band !== 'normal' && band !== 'warm');
@@ -382,7 +385,7 @@ export function planWindow(
       skillInstructions,
     });
     const body = wire.compose(rows, tools);
-    return { body, after: meter(wire, body, drift(tools)), text, tools, pieces };
+    return { body, after: meter(wire, body, drift(body)), text, tools, pieces };
   };
   let minimal = band === 'overflow' || band === 'stalled';
   let plan = rebuild(minimal);
@@ -454,7 +457,7 @@ export function planWindow(
     band,
     bytes: after.size,
     ...(route && { route }),
-    toolDigest: hash(tools),
+    toolDigest: hash(body.tools ?? []),
     toolCount: tools.length,
     toolCountBefore: wire.tools.length,
     toolGroups: { before: toolSizes(wire.tools), after: toolSizes(tools) },

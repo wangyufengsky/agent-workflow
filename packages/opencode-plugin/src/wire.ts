@@ -18,14 +18,23 @@ export function readWire(raw: string) {
   if (!key) throw new WindowError('unsupported message format');
   const messages = records(body[key]);
   const original = body.tools === undefined ? [] : records(body.tools);
-  const functions = original.find((t) => Array.isArray(t.functionDeclarations));
-  const tools = functions ? records(functions.functionDeclarations) : original;
+  // contents 可同时带多组函数与独立的提供商工具。每个定义都要参与授权过滤和工作集计算。
+  const groups = new Map<JsonObject, JsonObject[]>();
+  for (const t of original) {
+    if (t.functionDeclarations !== undefined) groups.set(t, records(t.functionDeclarations));
+  }
+  const tools = groups.size ? original.flatMap((t) => groups.get(t) ?? [t]) : original;
   const compose = (rows: JsonObject[], selected: JsonObject[]) => {
     const next: JsonObject = { ...body, [key]: rows };
-    if (body.tools !== undefined)
-      next.tools = functions
-        ? original.map((t) => (t === functions ? { ...t, functionDeclarations: selected } : t))
-        : selected;
+    if (groups.size) {
+      const keep = new Set(selected);
+      next.tools = original.flatMap((t) => {
+        const group = groups.get(t);
+        if (!group) return keep.has(t) ? [t] : [];
+        const functionDeclarations = group.filter((definition) => keep.has(definition));
+        return functionDeclarations.length ? [{ ...t, functionDeclarations }] : [];
+      });
+    } else if (body.tools !== undefined) next.tools = selected;
     return next;
   };
   return { key, body, messages, tools, compose };
