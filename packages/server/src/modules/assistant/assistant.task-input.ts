@@ -1,9 +1,20 @@
-import { AppError, createTaskRequestSchema, ErrorCode, FUNCTIONAL_TEST_WORKFLOW_KEY } from '@aw/shared';
+import {
+  AppError,
+  createTaskRequestSchema,
+  ErrorCode,
+  FUNCTIONAL_TEST_WORKFLOW_KEY,
+  REQUIREMENTS_MAX,
+  requirementItemInputSchema,
+} from '@aw/shared';
 import { parseInput } from '../../core/http/errors.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
 
 export const assistantTaskInputSchema = createTaskRequestSchema
   .omit({ permissionMode: true })
+  // Only edits can retain an id. Older agents may still supply one on the first revision.
+  .extend({
+    requirements: requirementItemInputSchema.omit({ id: true }).array().min(1).max(REQUIREMENTS_MAX).optional(),
+  })
   .partial({ workflowId: true })
   .strict();
 

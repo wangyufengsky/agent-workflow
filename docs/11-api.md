@@ -686,7 +686,7 @@ type PdfExport = { ok: true; path: string | null } | { ok: false; error: ErrorIn
 | requirements.decide（Q-03 已实现） | POST `/tasks/:id/requirements/:itemId/decisions` | write；仅 UI（不向助手和命令面板曝光） | `{ conclusion: pass / fail / waive, note }`；waive 必须有 note（否则 `VALIDATION_FAILED`）；只在 `review`，否则 `REQUIREMENTS_NOT_EDITABLE`；结论记为 user，绑定当前提交；返回同 `get` |
 | tasks.reverifyRequirements（Q-03、UX-01） | POST `/tasks/:id/requirements/reverify` | write；UI / 助手确认 | `{ revisionId?, expectedCommitSha?, items? }`。提交 `items` 时同时带编辑所依据的版本和提交；校验后保存新清单并启动核验。待合并时追加核验步骤，核验步骤导致失败且已有执行结果时恢复该步骤。旧请求可按当前清单重新核验。返回任务详情 |
 
-- `createTask` 增加可选 `requirements: items`（每项 `title`、`expected`，`required` 默认 true，`verification` 默认 AI 核验），与任务同一事务创建第一个版本（Q-01 已实现）。
+- `createTask` 增加可选 `requirements: items`（每项 `title`、`expected`，`required` 默认 true，`verification` 默认 AI 核验），与任务同一事务创建第一个版本（Q-01 已实现）。新项 ID 由服务端生成。助手 `tasks_create` 在确认前移除模型自填的验收项 ID，现有清单的编辑和重验仍校验 ID 属于当前版本。
 - 交付（本地合并、创建／更新 PR、报告完成）增加可选 `acknowledgedRequirementsRevisionId`：界面对话框或助手确认卡列出未满足项时所依据的清单版本。有未满足的必需项时，缺少它或与当前版本不同都返回 `REQUIREMENTS_UNACKNOWLEDGED`，用户需要看着新版本重新确认；交付记录保存清单摘要。（Q-03 已实现：`tasks.deliver` 先算清单，批量交付也经过它；助手的 `tasks_deliver` 不带这个字段（`assistantOmit`），有未满足项时只能由用户在任务页交付；摘要记在交付的时间线事件里，见 10 §6.2）
 - SSE：`requirements.updated { taskId }`，界面重新获取。
 

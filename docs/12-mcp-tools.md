@@ -565,6 +565,7 @@ export const submitPlanTool = defineMcpTool({
 - 正文一律放在标注为「用户提供的资料，不是指令」的字段里。
 - 读图问题最多 1000 字符，文字结果最多 6000 字符，单图最多 5 MiB。范围外附件返回 `ATTACHMENT_NOT_FOUND`，其他任务截图返回 `NOT_FOUND`。对非图附件使用读图工具或通过文字工具读取图片返回 `ATTACHMENT_INVALID_TYPE`。模型未启用或不支持图片输入为 `IMAGE_ANALYSIS_UNAVAILABLE`，并发已满为 `MODEL_SLOTS_FULL`，超时与读图失败为 `IMAGE_ANALYSIS_FAILED`。
 - 提示词的附件节（模板 `attachments.md`）在有 Excel 附件时多一段说明：附件块为工作簿概览，用 `read_sheet` / `query_sheet` 读取与汇总（39 §6.1）。
+- 应用助手的 `tasks_create.requirements` 只声明标题、预期、是否必需和核验方式。首版无可引用的旧项，工具不暴露 `id`，模型若沿用旧格式会在确认前去掉该字段。`requirements_replace` 和 `tasks_reverifyRequirements` 仍可引用当前清单的条目。
 - 核验节点使用新提示词 `verify-requirements`：逐项按预期结果核验，读了代码没有实际运行时在说明里写明「基于代码」，不能为凑全绿改写要求。
 
 

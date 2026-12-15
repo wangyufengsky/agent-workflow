@@ -18,6 +18,7 @@ import {
   ErrorCode,
   FRONTEND_WORKFLOW_KEY,
   finishFrontendTaskOp,
+  getRequirementsOp,
   getTaskOp,
   InboxKind,
   listCollaborationsOp,
@@ -84,6 +85,56 @@ function withDatabase<T>(work: (db: DatabaseSync) => T): T {
     raw.close();
   }
 }
+
+it('助手创建任务只声明新验收项，重验仍允许引用当前项', async () => {
+  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+  try {
+    const { tools } = await mcp.listTools();
+    const create = tools.find(({ name }) => name === 'tasks_create')?.inputSchema.properties;
+    const edit = tools.find(({ name }) => name === 'tasks_reverifyRequirements')?.inputSchema.properties;
+    expect(create).toHaveProperty('requirements.items.properties.title');
+    expect(create).not.toHaveProperty('requirements.items.properties.id');
+    expect(edit).toHaveProperty('items.items.properties.id');
+  } finally {
+    await mcp.close();
+  }
+});
+
+it('助手新建清单时忽略模型自填的重复 ID，确认并保存完整验收条件且各自分配新 ID', async () => {
+  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+  const requirements = [
+    { title: '保留称呼', expected: '包含姓名', required: true, verification: { kind: 'ai_review' } },
+    {
+      title: '校验输出',
+      expected: '返回成功',
+      required: false,
+      verification: { kind: 'command', command: 'node check.js' },
+    },
+  ];
+  try {
+    const result = await callTool(mcp, 'tasks_create', {
+      ...input,
+      requirements: requirements.map((item) => ({ ...item, id: 'model-key' })),
+      [MCP_SESSION_ARG]: sessionId,
+    });
+    expect(result.body).toMatchObject({ status: 'needs_confirmation' });
+    const [card] = (await t.call(listConfirmationsOp, { id: conversationId })).body.items;
+    expect(card?.input.requirements).toEqual(requirements);
+    expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
+    const confirmed = await t.call(confirmAssistantCallOp, { id: String(result.body.confirmation_id) });
+    expect(confirmed.body.result).toMatchObject({ ok: true });
+    if (!confirmed.body.result?.ok) throw new Error('Task creation was not confirmed');
+    await t.fake.settled();
+    const { id } = createTaskOp.output.parse(confirmed.body.result.output);
+    const { items } = (await t.call(getRequirementsOp, { id })).body;
+    expect(items).toMatchObject(requirements);
+    expect(new Set(items.map((item) => item.id)).size).toBe(2);
+    for (const item of items) expect(item.id).not.toBe('model-key');
+    expect((await t.call(listTasksOp, {})).body.items).toHaveLength(1);
+  } finally {
+    await mcp.close();
+  }
+});
 
 async function assistantTask(alwaysAllow: boolean): Promise<TaskDetailDTO> {
   if (alwaysAllow) await t.call(updateSettingsOp, { 'assistant.alwaysAllow': [createTaskOp.id] });
