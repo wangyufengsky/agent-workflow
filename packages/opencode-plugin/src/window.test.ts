@@ -11,7 +11,7 @@ import {
 } from '@aw/shared/context';
 import { afterAll, expect, it } from 'vitest';
 import { planWindow, sourceChanged, stageIndex, validateWindow } from './window.ts';
-import { hash, meter, nameOf, readWire } from './wire.ts';
+import { hash, meter, nameOf, readWire, workingSet } from './wire.ts';
 
 const L = 230000;
 const metrics: unknown[] = [];
@@ -488,6 +488,31 @@ it('K03 K05 降级保留原始输入，接近压缩线且容不下下一次核�
   expect(close.after.total).toBeLessThan(172500);
   expect(close.after.total + 1024).toBeGreaterThan(172500);
   expect(close.window).toMatchObject({ reason: 'next_step', mode: 'blocked' });
+});
+
+it('K10 用已授权目录询问旧助手时，收到目录的下一步可直接联系并登记等待', () => {
+  const list = 'agent-workflow-app_list_session_targets';
+  const contact = 'agent-workflow-app_contact_session';
+  const wait = 'agent-workflow-app_wait_for_sessions';
+  const recall = 'agent-workflow-app_recall';
+  const names = [list, contact, wait, recall];
+  const goal = '核对线上部分退款的单笔上限和重复通知处理方式，保留原始数字和字段名。';
+  const requests = (allowed: string[]) =>
+    readWire(
+      JSON.stringify({
+        messages: [{ role: 'user', content: goal }],
+        tools: [...allowed, ...Array.from({ length: 80 }, (_, i) => 'agent-workflow-app_add_' + i)].map((name) => ({
+          name,
+          description: 'x'.repeat(900),
+        })),
+      }),
+    );
+  for (const minimal of [true, false]) {
+    expect(workingSet(requests(names), goal, 13000, [list], minimal).map(nameOf)).toEqual(
+      expect.arrayContaining(names),
+    );
+    expect(workingSet(requests([list, recall]), goal, 13000, [list], minimal).map(nameOf)).not.toContain(contact);
+  }
 });
 
 it('K05 最小工作集按最近有效回执登记等待，不为下一条空消息复装联系人目录', () => {

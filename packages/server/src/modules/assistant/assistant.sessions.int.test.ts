@@ -30,6 +30,7 @@ import {
   sendAssistantMessageOp,
   sessionAccessOp,
   sessionRequestOp,
+  sessionRequestsOp,
   setConversationPermissionModeOp,
   updateConversationOp,
   updateSettingsOp,
@@ -257,6 +258,32 @@ it('未授权材料不能增加带回范围，项目内重名也不可混发，�
   expect(body.items.filter((c) => c.projectId === project.id)).toEqual([]);
 });
 
+it('已有授权只覆盖指定来源，附加材料仍须确认，取消后不会发送或创建调查', async () => {
+  const { project } = await addProject(t, { files: { 'rules.txt': 'approved' } });
+  const grant = await t.call(grantSessionAccessOp, {
+    id: a,
+    projectId: project.id,
+    paths: ['rules.txt'],
+    returnPaths: ['rules.txt'],
+  });
+  expect(grant.status).toBe(201);
+  const grantId = grant.body.id;
+  const material = '额外的未批准说明';
+  t.fake.enqueue(
+    script().callAppTool('contact_session', { grantId, goal: '核对依据', expected: '结论', material }).text('待确认'),
+  );
+  await say(a, '额外提供一份说明');
+  const cards = (await t.call(listConfirmationsOp, { id: a })).body.items;
+  expect(cards).toHaveLength(1);
+  const [card] = cards;
+  if (!card) throw new Error('Missing confirmation');
+  expect(card).toMatchObject({ status: 'pending', input: { grantId, material } });
+  expect((await t.call(sessionRequestsOp, { id: a })).body.total).toBe(0);
+  expect((await t.call(cancelAssistantCallOp, { id: card.id })).status).toBe(200);
+  await idle(a);
+  expect((await t.call(sessionRequestsOp, { id: a })).body.total).toBe(0);
+  expect((await t.call(listConversationsOp, {})).body.items.some((c) => c.projectId === project.id)).toBe(false);
+});
 it('完全访问也不能替用户同意新目的地。拒绝不留空对话，明确批准后才按旧项目建立调查', async () => {
   const { project } = await addProject(t);
   await t.call(setConversationPermissionModeOp, { id: a, permissionMode: PermissionMode.Full });

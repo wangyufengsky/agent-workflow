@@ -226,7 +226,8 @@ export function workingSet(
     ),
   ].join(' ');
   const contact =
-    /等待|等两|汇总|联系|答复|会话|调查|询问|补充/u.test(goal) || recent.some((n) => n.endsWith('_contact_session'));
+    /等待|等两|汇总|联系|答复|会话|调查|询问|补充|只读对话|既有助手/u.test(goal) ||
+    recent.some((n) => n === 'agent-workflow-app_list_session_targets' || n.endsWith('_contact_session'));
   const follow =
     /构建|检查|等候|回执|等待|check_session_task|CI/u.test(goal) ||
     recent.some((n) => n.endsWith('_check_session_task'));

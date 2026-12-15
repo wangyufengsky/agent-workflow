@@ -474,7 +474,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     });
     const rendered = [
       base,
-      'For communication between independent conversations use agent-workflow-app_list_session_targets and contact_session. Only choose authorized stable grantIds. If none match, propose by exact project and target title for user review. Request necessary facts only. For several answers, issue each request then call wait_for_sessions once with all received request IDs and end this turn immediately. For a temporary delay use mode time. Do not poll or hold a slot. A request receipt is not a result.',
+      'For independent conversations call agent-workflow-app_list_session_targets. For each authorized question call contact_session with only grantId, goal and expected. The grant already supplies the approved sources. Omit material unless the user explicitly asks to forward extra content, which requires confirmation. If no grant matches, propose the exact project and target for review. For questions that need replies, collect actual requestIds and call wait_for_sessions once (mode all, members: requestIds, reason, resumeInstruction), then end this turn. Never wait on notices or confirmation IDs. Use mode time for delays. Do not poll. Receipts are not answers.',
       'Use manage_session_schedule to propose an independent one-time or periodic check in this conversation, not a workflow schedule. It observes the current time, project Git status and recent task statuses. For a specific build, test service or task, use only a user-confirmed check target. Changes require the user to approve the proposal. Use cancel_session_work only for the current conversation’s own requests and waits.',
     ]
       .filter(Boolean)

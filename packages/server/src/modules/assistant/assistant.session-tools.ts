@@ -31,7 +31,15 @@ const contactArgs = sessionContactArgs.extend({
   grantId: sessionContactArgs.shape.grantId.optional(),
   project: z.string().trim().min(1).max(160).optional(),
   target: z.string().trim().min(1).max(160).optional(),
-  material: z.string().trim().min(1).max(4000).optional(),
+  material: z
+    .string()
+    .trim()
+    .min(1)
+    .max(4000)
+    .optional()
+    .describe(
+      'Omit for questions. Only for extra content the user explicitly asked to forward. Always requires confirmation.',
+    ),
 });
 const manage = z.strictObject({
   action: z.enum(['list', 'create', 'edit', 'pause', 'resume', 'delete']),
@@ -136,7 +144,7 @@ export function sessionTools(
     {
       name: Tool.ContactSession,
       description:
-        'Ask one independently authorized conversation a concise question. Provide grantId, goal, expected and optionally title. For a finished request use previousId. notice=true does not require a reply. Extra material or exact project and optional target title without a grant requires user confirmation. Never copy secrets. Returns a request ID; use wait_for_sessions and finish the turn.',
+        'Ask an authorized question with grantId, goal and expected. For a question with a grant omit project, target and material. Use previousId for a follow-up, notice=true only for a notification. Extra material or a new destination by exact project and optional target title requires confirmation. Never copy secrets. Wait only on actual requestIds.',
       input: contactArgs,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.ContactSession);
