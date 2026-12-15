@@ -120,6 +120,18 @@ it('项目提议需要逐条确认，保存范围取自会话而非当前页面�
   }
 });
 
+it('项目未保存任何记忆时也明确交付空范围，不从其他项目补入', async () => {
+  app = await createTestApp();
+  const { project: a } = await addProject(app);
+  const { project: b } = await addProject(app);
+  const outsider = '另一项目的交付标记';
+  await app.call(createAssistantMemoryOp, { content: outsider, projectId: b.id });
+  const { body } = await app.call(createConversationOp, { projectId: a.id });
+  const result = await say(app, body.id, '只根据已保存的项目记忆回答交付标记。', projectPage(b.id));
+  expect(result.system).not.toContain(outsider);
+  expect(result.system).toContain(JSON.stringify({ personal: [], project: [] }));
+});
+
 it('重启后新对话按项目召回，通用对话只读个人记忆，修改和删除影响下一次召回', async () => {
   app = await createTestApp();
   const { project: a } = await addProject(app);

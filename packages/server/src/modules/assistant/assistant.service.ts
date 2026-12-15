@@ -2469,7 +2469,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           const selected = [...new Map([...inherited, ...sent].map((a) => [a.id, a])).values()];
           const section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX);
           const memory = deps.memory.context(c.projectId, turn.intent);
-          const baseSystem = memory === '' ? systemText : `${systemText}\n\n${memory}`;
+          const baseSystem = `${systemText}\n\n${memory}`;
           const updates = queued.map((m) => m.text);
           if (plan) {
             const { directory, branch, baseSha, originalPaths } = workspaceOf(id);

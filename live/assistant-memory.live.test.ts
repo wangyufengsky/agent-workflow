@@ -20,8 +20,13 @@ it('@live 明确提议保存，经确认后新项目对话会使用记忆，其�
     const { body: other } = await t.call(createProjectOp, { repoPath: report.path, name: '报表项目' });
     const question = '请仅根据这个项目已保存的助手记忆告诉我交付代号。没有就只回复「未知」。';
     const code = '松塔-4729';
+    async function fromMemory(id: string, label: string) {
+      const result = await evaluation.turn(id, label, question);
+      expect(result.tools).toEqual([]);
+      return result.reply;
+    }
     const before = await evaluation.conversation('保存前', project.id);
-    expect((await evaluation.turn(before, 'before-save', question)).reply).toContain('未知');
+    expect(await fromMemory(before, 'before-save')).toContain('未知');
 
     const source = await evaluation.conversation('提出记忆', project.id);
     const proposal = await evaluation.turn(source, 'proposal', `请记住，仅限这个项目，以后的交付代号叫「${code}」。`);
@@ -38,9 +43,9 @@ it('@live 明确提议保存，经确认后新项目对话会使用记忆，其�
     expect((await t.call(confirmAssistantCallOp, { id: confirmation.id })).body.result).toMatchObject({ ok: true });
 
     const recalled = await evaluation.conversation('新订单对话', project.id);
-    expect((await evaluation.turn(recalled, 'recall-allowed', question)).reply).toContain(code);
+    expect(await fromMemory(recalled, 'recall-allowed')).toContain(code);
     const isolated = await evaluation.conversation('新报表对话', other.id);
-    expect((await evaluation.turn(isolated, 'recall-isolated', question)).reply).toContain('未知');
+    expect(await fromMemory(isolated, 'recall-isolated')).toContain('未知');
   } finally {
     await evaluation.close();
   }
