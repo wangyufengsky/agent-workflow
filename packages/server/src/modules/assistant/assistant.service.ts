@@ -20,6 +20,7 @@ import {
   AttachmentOwnerKind,
   type AutomationChange,
   type AutomationDTO,
+  assistantToolName,
   type BashGrant,
   type ChartSpec,
   DEVELOPMENT_AGENT_NAME,
@@ -106,10 +107,16 @@ import { continuationBudget, fitContinuation } from './assistant.continuation-bu
 import { continuationContext } from './assistant.continuation-context.ts';
 import { deliveryApproval, deliveryInstruction } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
-import { createDispatchQueue, type DispatchRecord, intentConflict } from './assistant.dispatch.ts';
+import {
+  createDispatchQueue,
+  type DispatchRecord,
+  intentConflict,
+  KNOWLEDGE_HANDOFF_PREFIX,
+} from './assistant.dispatch.ts';
 import { editPath } from './assistant.edits.ts';
 import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
+import { KNOWLEDGE_QUESTION_OPS } from './assistant.operation-risk.ts';
 import { recoveryContext } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { createRestrictedSessions } from './assistant.restricted.ts';
@@ -159,6 +166,7 @@ export type AssistantServiceDeps = {
   timeZone: string;
 };
 
+const researchTools = new Set(KNOWLEDGE_QUESTION_OPS.map(assistantToolName));
 type TurnOutcome = Awaited<AssistantPrompt['completed']> | { requestError: unknown };
 type TurnSelection = { model: string | null; efforts: ModelEffort[] };
 // 两种来源均在独立物理会话运行。用户重新汇总不领取、不重放自动投递。
@@ -172,6 +180,7 @@ type Turn = {
   returned?: string;
   physicalId?: string;
   outbox?: number[];
+  knowledgeHandoff?: boolean;
   firstSeq: number;
   agent?: DevelopmentAgentDTO | undefined;
   directory: string;
@@ -1054,6 +1063,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         throw new AppError(ErrorCode.AssistantBusy, 'Assistant stopped before the message was sent');
       if (!readyToRun(id, [])) throw new AppError(ErrorCode.AssistantBusy, 'Automatic delivery is paused');
       const queued = automation.messages(id, 'app');
+      turn.knowledgeHandoff = queued.some((m) => m.handoffId !== null);
       turn.outbox = queued.map((m) => m.id);
       await prompt(c, sessionId, system(c, state.page, 'app'), queued.map((m) => m.text).join('\n\n'), model, turn);
     });
@@ -1146,11 +1156,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       startAutomation().catch(() => log.warn('assistant recovery interrupted'));
   });
 
-  function queueMessage(id: string, text: string, decisionId?: string): void {
+  function queueMessage(id: string, text: string, origin?: 'knowledge-handoff' | { decisionId: string }): void {
     get(id);
     unit.transact(() => {
       const message = repo.enqueueMessage(id, text, clock.now());
-      const eventKey = decisionId ? `decision:${decisionId}` : `outbox:${message}`;
+      const eventKey =
+        origin === 'knowledge-handoff'
+          ? KNOWLEDGE_HANDOFF_PREFIX + message
+          : origin
+            ? `decision:${origin.decisionId}`
+            : `outbox:${message}`;
       automation.enqueue(
         { conversationId: id, kind: DispatchKind.Outbox, subjectId: String(message), eventKey },
         false,
@@ -1903,6 +1918,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       )
         return false;
       if (turn?.restricted) return !!turn.permitted?.includes(name) && turn.physicalId === c.opencodeSessionId;
+      if (turn?.knowledgeHandoff && researchTools.has(name)) return false;
       if (name === AssistantToolName.CheckWork) return !!turn?.followUp;
       if (c.workspaceId === null) return name !== AssistantToolName.DelegateWork;
       const agent = live.get(c.id)?.turn?.agent;

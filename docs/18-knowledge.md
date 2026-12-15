@@ -181,6 +181,8 @@ type KnowledgeConversationSummaryDTO = {
 
 用户要求助手能直接提问（D68）。`knowledge.ask` 与 `knowledge.followUp` 为 read：只读项目，不需要确认卡片；契约声明 `produces: knowledge_conversation`（D66）。研究可能要几分钟，助手的工具调用不阻塞，沿用确认流程「结果作为下一条消息」的模式（15 §4）：
 
+从已有问答[交给助手](47-assistant-source-handoff.md)时只传递本轮资料，自动交接无权新建研究或追问。以下流程适用于用户要求助手发起的研究。
+
 1. 助手调用 `knowledge_ask`（或 `knowledge_followUp`）。助手发起的新知识对话由后端继承当前助手对话已保存的权限档位，模型工具参数不接受 `permissionMode`。助手追问现有知识对话时继续使用该知识对话的档位。操作照常执行；工具不返回对话 DTO，而是立即返回 `{ status: 'researching', knowledge_conversation_id, instruction }`，`instruction` 让模型告诉用户正在查资料并结束本轮。助手模块记下「这一轮由哪个助手对话等待」（内存中；应用重启会中断研究本身，结果仍可在知识问答页看到）。
    从助手表单或工具新建问答时，事务外预读原讨论的消息序号。写入时复查原讨论，知识对话、首轮、研究尝试和来源位置在同一事务保存。最后向原讨论的 JSONL 追加一条导航卡片（`entity_ref`）。追加失败时回滚数据库写入，撤回排队，返回 `ASSISTANT_SOURCE_WRITE_FAILED`。若追加后数据库提交失败，撤回本次卡片并恢复序号，保留此前历史。事务提交后才推送卡片、启动研究。研究启动期间删除原讨论，新建请求仍返回已创建的知识对话 ID，回答可在问答页查看，不再向已删除的讨论回送。
 2. 这一轮结束时（知识模块 `onTurnEnded`），后端把消息发回原助手会话（会话忙时等本轮结束，`deliver`）：
@@ -361,7 +363,7 @@ apps/web/src/features/knowledge/       页面、研究过程卡、回答与引�
 | 权限回归 | 默认和旧对话为 `ask`，详情与列表返回权限档；续问或换模型保留档位。自动审批只处理已核实的仓库内只读查询。助手新建问答从真实会话继承，追问保留知识对话自己的档位，持续校验只读工具和资料范围 |
 | `@opencode` | 注入后 `aw-researcher` 在 opencode 配置中可见 |
 | 集成（来源故障） | `assistant.collaboration-sources.recovery.int.test.ts` 让已有讨论无法追加消息，验证创建失败后没有问答、轮次或执行。旧库含正常与未启动的问答，验证分页、详情、重启及在原记录中首次提问。 |
-| 集成（助手） | `assistant.knowledge.int.test.ts`：`knowledge_ask` 不需确认、立即返回 `researching`；研究完成后助手会话收到带引用与链接的回答消息、对话中有导航卡片；研究失败时收到错误码与原因 |
+| 集成（助手） | `assistant.knowledge.int.test.ts`：`knowledge_ask` 不需确认、立即返回 `researching`；研究完成后助手会话收到带引用与链接的回答消息、对话中有导航卡片；研究失败时收到错误码与原因。知识交接时读取原文可用，强制调用提问或追问被拒绝，收到下一条用户请求后可继续研究 |
 | 集成（流式与模型） | `knowledge.int.test.ts`：草稿在提交前写进会话流、提交后回答为提交的正文；校验失败时仍在研究、没有回答、草稿保留；停止后草稿保留；四轮分别用请求的模型、换模型、`ai.defaultModel`、opencode 默认，记录在轮次上并随首条消息发送 |
 | E2E | J14：草稿与「待核对」编号 → 提交通过后可点击；换模型续问后对话与对话记录显示模型。J13：对助手提问 → 「正在查资料」→ 导航卡片与带引用的回答 → 点引用看到原文 → 卡片「打开」在工作台继续，再进入完整问答。J12（FakeOpencode）：首屏 → 提问 → 研究过程（检索、读取）→ 带引用的回答 → 点击引用看原文（高亮、下一处）→ 续问 → 对话记录中出现并可回到对话；J9 走查加入知识问答三个状态 |
 | live | `live/knowledge.live.test.ts`（K-15 起另断言回答先以正文流式写出）：对 `ts-stats` 提一个有确定答案的问题，断言回答带有效引用且引用指向正确的文件，报告写到 `live/reports/knowledge-*.json` |

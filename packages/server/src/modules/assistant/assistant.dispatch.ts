@@ -26,6 +26,7 @@ type Stamp = Pick<DispatchRecord, 'turnId' | 'messageId' | 'sessionId'>;
 type QueueItem = Pick<DispatchRecord, 'conversationId' | 'eventKey' | 'kind' | 'subjectId'> &
   Partial<Pick<DispatchRecord, 'generation' | 'rootId' | 'contentMessageId'>>;
 const inFlight = [S.Claimed, S.Sending, S.Accepted];
+export const KNOWLEDGE_HANDOFF_PREFIX = 'knowledge-handoff:';
 
 export const intentConflict = () =>
   new AppError(ErrorCode.AssistantIntentConflict, 'Request key refers to another intent');
@@ -244,14 +245,24 @@ export function createDispatchQueue(
       .select({ id: sql<number>`cast(${dispatches.subjectId} as integer)` })
       .from(dispatches)
       .where(and(byOwner(id), eq(dispatches.kind, K.Outbox), inArray(dispatches.status, [S.Uncertain, ...inFlight])));
-    return db
-      .select({ id: outbox.id, text: outbox.text })
-      .from(outbox)
-      .where(
-        and(eq(outbox.conversationId, id), notInArray(outbox.id, held), decisions && inArray(outbox.id, decisions)),
-      )
-      .orderBy(asc(outbox.id))
-      .all();
+    return (
+      db
+        .select({ id: outbox.id, text: outbox.text, handoffId: dispatches.id })
+        .from(outbox)
+        // 按唯一事件键找原始来源。重新领取、重启或混合回送都不能把阅读资料当作新提问。
+        .leftJoin(
+          dispatches,
+          and(
+            eq(dispatches.conversationId, outbox.conversationId),
+            eq(dispatches.eventKey, sql`${KNOWLEDGE_HANDOFF_PREFIX} || ${outbox.id}`),
+          ),
+        )
+        .where(
+          and(eq(outbox.conversationId, id), notInArray(outbox.id, held), decisions && inArray(outbox.id, decisions)),
+        )
+        .orderBy(asc(outbox.id))
+        .all()
+    );
   }
   function cancel(id: string, kind?: K, subjectId?: string) {
     const rows = db

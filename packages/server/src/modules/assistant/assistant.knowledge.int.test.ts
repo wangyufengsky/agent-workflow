@@ -171,6 +171,68 @@ describe('应用助手调用知识问答（18 §4a）', () => {
     expect((await t.call(openAssistantSourceOp, { source })).body.id).toBe(conversationId);
   });
 
+  it('从已有答案交接只读取原文，再次打开不重发，用户明确追问仍可在原问答研究', async () => {
+    const research = waitForEvent(t.app.events, ServerEventType.AttemptUpdated, (e) => e.attempt.endedAt !== null);
+    t.fake.enqueue(
+      script().callTool('submit_answer', {
+        answer: 'Rounded [1].',
+        citations: [{ type: 'file', path: 'src/refund.ts', start_line: 2, end_line: 2 }],
+      }),
+      RESEARCHER,
+    );
+    const question = { projectId, question: '核对舍入', sources: SOURCES };
+    const {
+      body: { id },
+    } = await t.call(askKnowledgeOp, question);
+    await research;
+    const read = async () => (await t.call(getKnowledgeOp, { id })).body.turns;
+    const [turn] = await read();
+    if (turn?.status !== KnowledgeTurnStatus.Answered) throw new Error('Missing answer');
+    const source = { kind: 'knowledge' as const, id, turnId: turn.id, citation: 1 };
+    const target = { agent: OPENCODE_ASSISTANT_AGENT };
+    const more = { id, question: '继续核对边界' };
+    t.fake.enqueue(script().hang(), RESEARCHER);
+    t.fake.enqueue(
+      script()
+        .callAppTool('knowledge_get', { id })
+        .callAppTool('knowledge_followUp', more)
+        .callAppTool('knowledge_ask', question)
+        .text('已阅读'),
+      target,
+    );
+    const ready = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => !c.busy && !!c.usage.latest?.endedAt && c.sources?.some((s) => s.source.id === id) === true,
+    );
+    const handoff = await t.call(openAssistantSourceOp, { source });
+    const assistant = await ready;
+    expect(assistant.id).toBe(handoff.body.id);
+    expect(t.fake.toolCalls.slice(-3)).toMatchObject([
+      { name: 'knowledge_get', isError: false },
+      { name: 'knowledge_followUp', isError: true, result: { code: ErrorCode.McpToolNotAllowed } },
+      { name: 'knowledge_ask', isError: true, result: { code: ErrorCode.McpToolNotAllowed } },
+    ]);
+    expect(await read()).toHaveLength(1);
+    const again = await t.call(openAssistantSourceOp, { source });
+    expect(again.body).toMatchObject({ id: assistant.id, busy: false });
+    const idle = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === assistant.id && !c.busy && c.usage.latest?.source === 'user',
+    );
+    t.fake.enqueue(script().callAppTool('knowledge_followUp', more), target);
+    const sent = await t.call(sendAssistantMessageOp, {
+      id: assistant.id,
+      text: more.question,
+      context: { page: 'home', params: {} },
+    });
+    expect(sent.status).toBe(200);
+    await idle;
+    expect(t.fake.toolCalls.at(-1)).toMatchObject({ name: 'knowledge_followUp', isError: false });
+    expect(await read()).toHaveLength(2);
+  });
+
   it('并发交接同一研究只开一个助手会话；研究结束只向它补发一次结果', async () => {
     t.fake.enqueue(script().hang(), RESEARCHER);
     const { body: c } = await t.call(askKnowledgeOp, { projectId, question: '必须保留折扣字段', sources: SOURCES });

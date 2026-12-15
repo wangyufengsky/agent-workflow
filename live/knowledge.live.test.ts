@@ -17,6 +17,7 @@ import {
   knowledgeCitationOp,
   MCP_TOOL_PREFIX,
   McpToolName,
+  mergePiece,
   openAssistantSourceOp,
   resolveInboxOp,
   ServerEventType,
@@ -25,13 +26,14 @@ import {
   type TranscriptPage,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DATABASE_FILE, openDatabase } from '../packages/server/src/core/db/database.ts';
 import { createDesignsRepo } from '../packages/server/src/modules/designs/index.ts';
 import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { observeAssistant, replyOf } from './assistant-evaluation.ts';
 
 /** K-10, K-15: one real question (its answer streams as a draft before it is submitted) to the knowledge researcher (07 §6), the free test model, the `ts-stats` fixture. */
 const TURN_TIMEOUT_MS = 10 * 60_000;
@@ -179,13 +181,18 @@ describe('@live 知识问答', () => {
     const tools = entries.flatMap((e) => (e.kind === 'tool_call' ? [e.data.tool] : []));
     const submits = entries.filter((e) => e.kind === 'tool_result' && e.data.tool.endsWith('submit_answer'));
     // The answer was written as text before it was submitted: the draft the page streams (18 §5.5).
-    // The JSONL repeats a streaming part at each flush; the page shows its last text where it started (10 §3).
+    // 同一 part 的增量按偏移还原，不能用最后一段代替整份草稿。
     const parts = new Map<string, number>();
     const merged: TranscriptEntry[] = [];
     for (const entry of entries) {
       const at = 'partId' in entry ? parts.get(entry.partId) : undefined;
-      if (at !== undefined) merged[at] = entry;
-      else {
+      if (at !== undefined) {
+        const prior = merged[at];
+        merged[at] =
+          prior?.kind === 'text' && entry.kind === 'text'
+            ? { ...entry, data: mergePiece(prior.data, entry.data) }
+            : entry;
+      } else {
         if ('partId' in entry) parts.set(entry.partId, merged.length);
         merged.push(entry);
       }
@@ -226,48 +233,55 @@ describe('@live 知识问答', () => {
     expect(median.length).toBeGreaterThan(0);
     // 交接和再次打开都走与页面一致的操作。追问只给指代，让真实模型从原问答取回约束。
     const source = { kind: 'knowledge' as const, id: conversation.id, turnId: turn.id, citation: 1 };
-    const ready = waitForEvent(
-      t.app.events,
-      ServerEventType.AssistantUpdated,
-      (c) =>
-        c.sources?.some((b) => b.source.id === conversation.id) === true && !c.busy && c.usage.latest?.endedAt != null,
-      TURN_TIMEOUT_MS,
-    );
-    const first = await t.call(openAssistantSourceOp, { source });
-    const firstTurn = (await ready).usage.latest;
-    expect(firstTurn?.status).toBe('completed');
-    const again = await t.call(openAssistantSourceOp, { source });
-    expect(again.body.id).toBe(first.body.id);
-    const from = t.app.services.assistant.history(first.body.id).lastSeq;
-    const answered = waitForEvent(
-      t.app.events,
-      ServerEventType.AssistantUpdated,
-      (c) => c.id === first.body.id && !c.busy && c.usage.latest?.source === 'user' && c.usage.latest.endedAt !== null,
-      TURN_TIMEOUT_MS,
-    );
-    const sent = await t.call(sendAssistantMessageOp, {
-      id: first.body.id,
-      text: '刚才那段问答里，我给这次评审起的代号是什么？只回复代号。',
-      context: { page: 'home', params: {} },
-    });
-    expect(sent.status).toBe(200);
-    const nextTurn = (await answered).usage.latest;
-    expect(nextTurn?.status).toBe('completed');
-    // OpenCode 的 idle 和最后一段文字经各自的事件写入。
-    await vi.waitFor(
-      async () => {
-        const response = await t.request({
-          method: 'GET',
-          url: `/assistant/conversations/${first.body.id}/transcript?afterSeq=${from}`,
-        });
-        const reply = response
-          .json<TranscriptPage>()
-          .entries.flatMap((e) => (e.kind === 'text' ? [e.data.text] : []))
-          .join('');
-        expect(reply).toContain('MED-417');
-      },
-      { timeout: 10000 },
-    );
+    const evaluation = await observeAssistant('knowledge-handoff', t);
+    try {
+      const ready = waitForEvent(
+        t.app.events,
+        ServerEventType.AssistantUpdated,
+        (c) =>
+          c.sources?.some((b) => b.source.id === conversation.id) === true &&
+          !c.busy &&
+          c.usage.latest?.endedAt != null,
+        TURN_TIMEOUT_MS,
+      );
+      const first = await t.call(openAssistantSourceOp, { source });
+      const firstTurn = (await ready).usage.latest;
+      expect(firstTurn?.status).toBe('completed');
+      const handoff = await evaluation.completedCheckpoint('handoff', first.body.id, 0);
+      expect(handoff.nativeSnapshot?.identity.id).toBe(firstTurn?.id);
+      expect(handoff.tools.filter((t) => /_knowledge_(ask|followUp)$/.test(t.tool))).toHaveLength(0);
+      expect((await t.call(getKnowledgeOp, { id: conversation.id })).body.turns).toHaveLength(1);
+      const again = await t.call(openAssistantSourceOp, { source });
+      expect(again.body.id).toBe(first.body.id);
+      expect(again.body.busy).toBe(false);
+      const from = t.app.services.assistant.history(first.body.id).lastSeq;
+      const answered = waitForEvent(
+        t.app.events,
+        ServerEventType.AssistantUpdated,
+        (c) =>
+          c.id === first.body.id && !c.busy && c.usage.latest?.source === 'user' && c.usage.latest.endedAt !== null,
+        TURN_TIMEOUT_MS,
+      );
+      const sent = await t.call(sendAssistantMessageOp, {
+        id: first.body.id,
+        text: '刚才那段问答里，我给这次评审起的代号是什么？只回复代号。',
+        context: { page: 'home', params: {} },
+      });
+      expect(sent.status).toBe(200);
+      const nextTurn = (await answered).usage.latest;
+      expect(nextTurn?.status).toBe('completed');
+      const next = await evaluation.completedCheckpoint('recall-code', first.body.id, from);
+      expect(next.nativeSnapshot?.identity.id).toBe(nextTurn?.id);
+      expect(next.reply).toContain('MED-417');
+      const response = await t.request({
+        method: 'GET',
+        url: `/assistant/conversations/${first.body.id}/transcript?afterSeq=${from}`,
+      });
+      expect(replyOf(response.json<TranscriptPage>().entries)).toContain('MED-417');
+      expect((await t.call(getKnowledgeOp, { id: conversation.id })).body.turns).toHaveLength(1);
+    } finally {
+      await evaluation.close();
+    }
     // Every citation opens: the backend checked it on submit and reads it again here.
     for (let index = 1; index <= turn.citations.length; index++) {
       expect((await t.call(knowledgeCitationOp, { turnId: turn.id, index })).status).toBe(200);

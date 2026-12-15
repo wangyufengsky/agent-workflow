@@ -1,4 +1,5 @@
 import {
+  askKnowledgeOp,
   changeSessionRuleOp,
   createDeckOp,
   createDeckRequestSchema,
@@ -7,6 +8,7 @@ import {
   DeckMaterialKind,
   delegateConversationOp,
   exportDesignOp,
+  followUpKnowledgeOp,
   functionalTestApproveRevisionOp,
   functionalTestRepairOp,
   functionalTestRerunOp,
@@ -19,6 +21,9 @@ import {
   resolveInboxOp,
   startGitReviewOp,
 } from '@aw/shared';
+
+// 问答交接只读原文。下列操作会发起新研究，结果由助手稍后接收（18 §4a）。
+export const KNOWLEDGE_QUESTION_OPS = [askKnowledgeOp.id, followUpKnowledgeOp.id] as const;
 
 const CONFIRM_EACH_CALL = new Set([
   functionalTestApproveRevisionOp.id,

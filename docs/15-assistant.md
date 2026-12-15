@@ -271,7 +271,7 @@ server/src/modules/assistant/
 
 ## 从正在阅读的工作接着聊
 
-知识问答、待答节点、失败用例、Git 报告和项目设计提供「交给助手」，再次进入复用同一段助手会话。入口、回到来源的位置和验收约定见 [47](47-assistant-source-handoff.md)。
+知识问答、待答节点、失败用例、Git 报告和项目设计提供「交给助手」，再次进入复用同一段助手会话。知识问答交接用持久派发记录关联待发消息。在含有该交接的应用回合，工具目录和执行入口均禁用 `knowledge_ask`、`knowledge_followUp`，允许读取问答原文。限制不延续到下一条用户消息。入口、回到来源的位置和验收约定见 [47](47-assistant-source-handoff.md)。
 
 ## 2.0 项目与会话（[50](50-agent-workbench-v2.md) §3）
 

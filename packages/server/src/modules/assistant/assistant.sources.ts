@@ -52,7 +52,7 @@ export function createSourceHandoff(
             label: context.label,
             context: context.text,
           });
-          conversations.queueMessage(id, prompt);
+          conversations.queueMessage(id, prompt, source.kind === 'knowledge' ? 'knowledge-handoff' : undefined);
         }
         return id;
       });

@@ -5,7 +5,6 @@ import {
   type CitationDTO,
   CitationType,
   ErrorCode,
-  followUpKnowledgeOp,
   type KnowledgeConversationDTO,
   KnowledgeTurnStatus,
   knowledgeLink,
@@ -24,9 +23,6 @@ import type { SourceHandoff } from './assistant.sources.ts';
 export const RESEARCHING_INSTRUCTION =
   'The knowledge researcher is looking this up, which can take a few minutes. Tell the user in one sentence that you ' +
   'are researching it and end your turn now; the answer with its citations will be sent to you as the next message.';
-
-/** The operations whose result the assistant hears about later (18 §4a). */
-export const KNOWLEDGE_QUESTION_OPS = [askKnowledgeOp.id, followUpKnowledgeOp.id] as const;
 
 function describeCitation(citation: CitationDTO): string {
   switch (citation.type) {
