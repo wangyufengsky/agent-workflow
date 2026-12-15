@@ -3,7 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY, formatDateTimeSeconds } from '../../copy/common.ts';
-import { workReason } from '../../copy/continuity.ts';
+import { EXCHANGE_COPY, workReason } from '../../copy/continuity.ts';
 import { RULES_COPY as C, RUN_STATUS, TRIGGER } from '../../copy/session-rules.ts';
 import s from './continuity.module.css';
 import { checksQuery } from './continuity.queries.ts';
@@ -50,7 +50,8 @@ export function RuleHistory({ rule, runId }: { rule: Pick<SessionRuleDTO, 'id' |
           )}
           <details>
             <summary className={s.quiet}>
-              {r.model} · {r.tokens === null ? C.unmeasured : r.tokens + ' token'}
+              {r.model} · {r.tokens === null ? C.unmeasured : r.tokens + ' token'} ·{' '}
+              {EXCHANGE_COPY.reportedCost(r.reportedCostUsd)}
             </summary>
             <p className={s.text}>{r.spec.instruction}</p>
             <span className={s.quiet}>{r.id}</span>

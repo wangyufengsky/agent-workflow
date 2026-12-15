@@ -84,8 +84,8 @@ export function conversationActivity(db: Db, id?: string) {
   if (pending.length) {
     const counts = sessionTurnCounts(db, [...new Set(pending.map((r) => r.rootId))]);
     for (const row of pending) {
-      const { autoTurns, turnLimit } = counts(row.rootId);
-      if (autoTurns < turnLimit) continue;
+      const { autoTurns, turnLimit, costHeld } = counts(row.rootId);
+      if (!costHeld && autoTurns < turnLimit) continue;
       const state = activity(row.owner);
       state.needsAttention = true;
       const item = state.requests.find((r) => r.requestId === row.requestId);

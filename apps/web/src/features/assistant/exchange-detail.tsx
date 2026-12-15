@@ -140,6 +140,11 @@ export function ExchangeDetail({
         {C.usage(row.autoTurns, row.turnLimit, row.tokensInput, row.tokensOutput)}{' '}
         {row.unknownTurns > 0 && C.notMeasured(row.unknownTurns)}
       </p>
+      <p className={s.quiet}>
+        {C.reportedCost(row.reportedCostUsd)} {row.unknownCostTurns > 0 && C.unknownCosts(row.unknownCostTurns)}{' '}
+        {row.costLimitUsd !== null && C.costLimit(row.costLimitUsd)}
+      </p>
+      {row.costHeld && <p className={s.warn}>{row.unknownCostTurns ? C.costMissing : C.costExceeded}</p>}
       {row.budgetHeld && (
         <Button pending={action.isPending} onClick={() => action.mutate(A.Extend)}>
           {C.extend}

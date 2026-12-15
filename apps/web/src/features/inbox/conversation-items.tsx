@@ -16,7 +16,7 @@ export function useConversationItems() {
     const requests = activity.requests.map(({ requestId, budgetHeld }) => ({
       key: requestId,
       conversation,
-      label: budgetHeld ? C.held : C.needsUser,
+      label: budgetHeld ? C.reviewBudget : C.needsUser,
       locate: () => openWorkspaceTab(conversation.id, { kind: 'exchange', id: requestId }),
     }));
     if (activity.uncertain)

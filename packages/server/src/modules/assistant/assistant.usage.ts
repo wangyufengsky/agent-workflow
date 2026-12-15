@@ -130,12 +130,12 @@ export function createAssistantUsage(deps: {
       const running = active.get(id);
       return running !== undefined && repo.byMessage(id, messageId)?.id === running.turn.id;
     },
-    step(id: string, messageId: string, partId: string, tokens: { input: number; output: number }) {
+    step(id: string, messageId: string, partId: string, tokens: { input: number; output: number }, cost?: number) {
       return deps.unit.transact(() => {
         const turn = repo.byMessage(id, messageId);
         // 未观察到所属轮次的报告不能猜到当前轮；旧报告重放也不能累计两次。
         if (turn === undefined || turn.stepIds.includes(partId)) return false;
-        repo.addUsage(turn, partId, tokens);
+        repo.addUsage(turn, partId, tokens, cost);
         return true;
       });
     },

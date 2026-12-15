@@ -9,6 +9,7 @@ import {
 } from '@aw/shared';
 import { formatDateTime } from './common.ts';
 
+const dollars = (n: number) => '$' + n.toLocaleString('en-US', { maximumSignificantDigits: 10 });
 export const EXCHANGE_COPY = {
   attention: '往来或定时任务需要处理',
   scheduled: '等待定时检查',
@@ -112,6 +113,18 @@ export const EXCHANGE_COPY = {
   ack: '结束这次投递',
   ackBody: '请先核对原对话。此操作不会重发消息。如仍需结果，请明确发起新请求。',
   held: '无人值守轮次已用尽',
+  reviewBudget: '协作额度需要确认',
+  costStopped: '费用已达阈值或有缺报',
+  costMissing: '本次费用尚未报告，自动协作已暂停。继续一次可能超过所设阈值。',
+  costExceeded: '报告费用已达阈值。继续一次会额外使用模型。',
+  limitTitle: '自动费用限制（可选）',
+  limitLabel: '费用阈值（美元）',
+  limitHint:
+    '按同一请求及其追问、转问累计，取各项授权的最低阈值。每轮结束后检查，达到阈值或缺报时暂停。单轮仍可能超额。运行时报告仅供参考，实际费用以账单为准。',
+  invalidAmount: '请输入大于零的金额',
+  costLimit: (n: number) => '费用阈值 ' + dollars(n),
+  reportedCost: (n: number | null) => (n === null ? '报告费用未知' : '运行时报告费用 ' + dollars(n)),
+  unknownCosts: (n: number) => '另有 ' + n + ' 轮费用未知',
   extend: '继续一次',
   queued: '已排队，等对方可用后执行',
   processing: '处理中',
@@ -175,6 +188,7 @@ export const REQUEST_STATUS = {
   invalid: '已失效',
 } satisfies Record<R, string>;
 export function requestState(r: SessionRequestSummary) {
+  if (r.costHeld) return EXCHANGE_COPY.costStopped;
   if (r.budgetHeld) return EXCHANGE_COPY.held;
   if (r.problem === 'needs_user') return EXCHANGE_COPY.needsUser;
   if (r.status === R.Pending && r.queued) return EXCHANGE_COPY.queued;

@@ -1036,7 +1036,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 - assistant_session_grants 按来源授权项目或现有目标，保存项目路径与信任状态指纹、核查提交、工作区、材料选择、原物理会话和选中文字的指纹。转问范围只引用现有的、属于该收件人的授权，旧授权缺省为空。用户明确提交的称呼才可供其他模型查看。撤销立即失去回查能力。
 - assistant_session_requests 按发起者和调用键唯一，两方时间索引及自增游标支持分页。0083 在请求增加可空 parent_id 和活动子请求索引，沿父链逐级复核许可。parent_id 表示受限轮次发起的转问，previous_id 表示对过往结论的追问，root_id 负责共享计量。assistant_session_messages 按发送人和调用键、请求和顺序双重去重。回复由原消息推导目标。删除任一会话不会删除另一会话，权限失效后不再读源，已交付材料由另一端保留。
-- assistant_session_waits 以所有者、来源轮次、代次和截止时间判断是否可用，assistant_session_members 表达多方依赖。0082 新增可空的 settled_ids，结束时同事务记录截至结算的终态请求 ID。空数组表示当时没有可用结果，未结算及历史旧行保留 NULL，不复制回答。assistant_session_root_turns 按根链和模型轮次累计，assistant_session_extensions 按用户调用去重。领取自动工作时预留一次，退回排队或重启恢复已确证未发送的领取时释放。自动轮次的实际用量从 assistant_turns 取。流与同步回执按物理会话、本轮输入、回复和步骤 ID 核对去重，缺失保留为未知。
+- assistant_session_waits 以所有者、来源轮次、代次和截止时间判断是否可用，assistant_session_members 表达多方依赖。0082 新增可空的 settled_ids，结束时同事务记录截至结算的终态请求 ID。空数组表示当时没有可用结果，未结算及历史旧行保留 NULL，不复制回答。assistant_session_root_turns 按根链和模型轮次累计，assistant_session_extensions 按用户调用去重。领取自动工作时预留一次，退回排队或重启恢复已确证未发送的领取时释放。自动轮次的实际用量从 assistant_turns 取。0084 增加可空 reported_cost_usd 和扩展记录的 after_turns。费用按已确认的步骤去重，旧数据留空。用户追加一次对应当时的累计次数，下一次实际领取后即用完。流与同步回执按物理会话、本轮输入、回复和步骤 ID 核对去重，缺失保留为未知。
 - assistant_returns 将可见终态与业务操作同事务登记。提交后按稳定 partId 写入正文，再删除临时行。重启先检查原文，仅补齐未写入的正文。不会依赖模型响应与流式事件的到达顺序。
 
 ### 会话计划及回执

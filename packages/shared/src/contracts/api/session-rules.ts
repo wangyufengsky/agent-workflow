@@ -74,6 +74,7 @@ export const sessionRuleRunSchema = z.object({
   problem: z.string().nullable(),
   report: ruleReportSchema.nullable(),
   tokens: z.int().nullable(),
+  reportedCostUsd: z.number().nonnegative().nullable(),
   model: z.string().nullable(),
 });
 export type SessionRuleRunDTO = z.infer<typeof sessionRuleRunSchema>;

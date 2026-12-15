@@ -960,7 +960,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (turn.outcome && 'steps' in turn.outcome) {
         for (const step of turn.outcome.steps ?? []) {
           usage.message(id, step.messageId, step.parentMessageId);
-          usage.step(id, step.messageId, step.partId, step.tokens);
+          usage.step(id, step.messageId, step.partId, step.tokens, step.cost);
         }
       }
       usage.finish(id, reason);
@@ -1398,7 +1398,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (event.role === 'assistant') usage.message(id, event.messageId, event.parentMessageId);
         return;
       case OpencodeEventType.StepFinished:
-        if (usage.step(id, event.messageId, event.partId, event.tokens)) publish(id);
+        if (usage.step(id, event.messageId, event.partId, event.tokens, event.cost)) publish(id);
         return;
       case OpencodeEventType.Tool:
         onToolEvent(c, state, event);

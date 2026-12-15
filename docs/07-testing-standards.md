@@ -226,7 +226,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 ### 跨项目核验
 
-`pnpm test:int assistant.sessions.int assistant.waits.int` 校验事务、等待、代次、12 轮上限及撤权。`pnpm test:int assistant.relay.int` 专测转问、准备时补充或撤权和上游关闭。`pnpm test:oc opencode.relay.oc` 单槽下运行三方逐级转问，核对授权可见性、四个物理会话、答复及根请求用量。`pnpm test:oc opencode.continuity.oc` 启动真实 OpenCode 与本机受控模型，三份临时仓库中分别放入授权资料、工作区对照、未分享资料和旧决定。主动请求未授权原生读写及委派，检查实际模型请求、唯一 input ID、最终正文与 Git 状态。真实模型运行 `pnpm test:live assistant-session-exchange.live`，核对两项随机事实和一次自动汇总，仅在获准的测试环境执行。
+`pnpm test:int assistant.sessions.int assistant.waits.int` 校验事务、等待、代次、12 轮上限及撤权。`pnpm test:int assistant.relay.int` 专测转问、准备时补充或撤权和上游关闭。`pnpm test:int assistant.cost.int` 校验低于阈值、刚好达到、缺报和单次放行。`pnpm test:oc opencode.relay.oc` 单槽下运行三方逐级转问，核对授权可见性、四个物理会话、答复及根请求用量。`pnpm test:oc opencode.continuity.oc` 启动真实 OpenCode 与本机受控模型，三份临时仓库中分别放入授权资料、工作区对照、未分享资料和旧决定。主动请求未授权原生读写及委派，检查实际模型请求、唯一 input ID、最终正文与 Git 状态。真实模型运行 `pnpm test:live assistant-session-exchange.live`，核对两项随机事实和一次自动汇总，仅在获准的测试环境执行。
 
 ### 定时检查
 
@@ -239,7 +239,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 ### 上下文管理的复核
 
-`pnpm test opencode.summary-source.test opencode.client.test` 检查旧标记、来源、边界和无收益。`pnpm test:int opencode.manager.int assistant.waits.int assistant.sessions.int` 检查权限撤销、排队、真实记录与重试。`pnpm test:oc opencode.manager.oc assistant.lifecycle.oc` 使用真实 OpenCode 与受控端点，单槽下对照同一历史和同一模型的原始请求与实际投影后请求，逐轮核对来源。端点的合成用量不能作为账单。
+`pnpm test opencode.summary-source.test opencode.client.test` 检查旧标记、来源、边界和无收益。`pnpm test:int opencode.manager.int assistant.waits.int assistant.sessions.int` 检查权限撤销、排队、真实记录与重试。`pnpm test:oc opencode.manager.oc assistant.lifecycle.oc` 使用真实 OpenCode 与受控端点，单槽下对照同一历史和同一模型的原始请求与实际投影后请求，逐轮核对来源。采用记录按本轮实际使用的版本终点匹配已回查的引用，分开记录同轮结束后新生成的版本。端点的合成用量不能作为账单。
 
 `pnpm test:live assistant-manager-quality.live` 用获准的真实模型和六条合成输入，在临时配置中固定 88,000 窗口与 8192 输出预留。要求连续三次采用不同的截止点、每条引用可达、无业务工具调用、最终事实完整。改变模型或上下文容量会影响阈值，应如实记录。设置 `AW_CONTEXT_EVIDENCE` 为临时报告路径可保存专用对照数据，不提交本地完整日志。
 

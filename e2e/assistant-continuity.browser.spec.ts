@@ -60,9 +60,17 @@ test('独立对话以稳定标识选目标，暂停时反问、补充、答复�
   await onward.check();
   await contact.getByLabel('问题或通知', { exact: true }).fill('如何区分重复通知？');
   await contact.getByLabel('期望结果', { exact: true }).fill('只给字段');
+  await contact.getByText(/自动费用限制/).click();
+  const limit = contact.getByLabel('费用阈值（美元）');
+  await limit.fill('-1');
+  await expect(contact.getByRole('button', { name: '发起请求' })).toBeDisabled();
+  await expect(contact.getByText('请输入大于零的金额')).toBeVisible();
+  await limit.fill('0.05');
   await contact.getByRole('button', { name: '发起请求' }).click();
   const detail = page.getByRole('complementary', { name: '会话往来' });
   await expect(detail).toContainText('如何区分重复通知？');
+  await expect(detail).toContainText('费用阈值 $0.05');
+  await expect(detail).toContainText('报告费用未知');
   await expect(composer).toHaveValue('保留当前讨论的草稿');
   const items = async (id: string) =>
     (await (await request.get(chats + '/' + id + '/exchange/requests', { headers: AUTH })).json()).items;
@@ -76,7 +84,7 @@ test('独立对话以稳定标识选目标，暂停时反问、补充、答复�
   await button(page, '现在继续').first().click();
   await expect(page.getByText('已提前继续', { exact: true })).toBeVisible();
   const access = await request.get(chats + '/' + source + '/exchange/access', { headers: AUTH });
-  expect((await access.json()).items).toMatchObject([{ relayGrantIds: [permission] }]);
+  expect((await access.json()).items).toMatchObject([{ relayGrantIds: [permission], costLimitUsd: 0.05 }]);
   expect(await items(other)).toHaveLength(0);
   expect(await items(target)).toMatchObject([{ ownerId: source, status: 'pending' }]);
   const visit = async (id: string) => {

@@ -70,9 +70,18 @@ export function createAssistantUsageRepo(db: DbExecutor) {
         .where(eq(turns.id, turn.id))
         .run();
     },
-    addUsage(turn: AssistantTurn, partId: string, tokens: { input: number; output: number }): void {
+    addUsage(turn: AssistantTurn, partId: string, tokens: { input: number; output: number }, cost?: number): void {
+      // 运行时按步骤报告费用。丢失任一已观察步骤的报告时，保留整轮未知。
+      const reportedCostUsd =
+        cost === undefined ||
+        !Number.isFinite(cost) ||
+        cost < 0 ||
+        (turn.stepIds.length > 0 && turn.reportedCostUsd === null)
+          ? null
+          : (turn.reportedCostUsd ?? 0) + cost;
       db.update(turns)
         .set({
+          reportedCostUsd,
           tokensInput: sql`coalesce(${turns.tokensInput}, 0) + ${tokens.input}`,
           tokensOutput: sql`coalesce(${turns.tokensOutput}, 0) + ${tokens.output}`,
           stepIds: JSON.stringify([...turn.stepIds, partId]),

@@ -57,6 +57,8 @@ async function evaluate() {
   const run = await startAssistantEvaluation('manager-after');
   const { t, facts } = run;
   const rows: unknown[] = [];
+  const verified = new Map<string, { refs: number; reached: number }>();
+  let previousApplications = 0;
   facts.rows = rows;
   try {
     await t.call(updateSettingsOp, {
@@ -79,7 +81,17 @@ async function evaluate() {
       }
       const retained = essential.map((r) => r.test(turn.reply));
       const actions = management?.events ?? [];
-      const applied = new Set(actions.filter((e) => e.status === 'applied').map((e) => e.last)).size;
+      const generated = actions.find((e) => e.status === 'generated');
+      if (generated?.last) verified.set(generated.last, { refs: refs.length, reached });
+      const applications = actions.filter((e) => e.status === 'applied');
+      const applied = new Set(applications.map((e) => e.last)).size;
+      const actual = applications.length > previousApplications ? applications[0] : undefined;
+      previousApplications = applications.length;
+      const appliedSources = actual?.last ? verified.get(actual.last) : undefined;
+      if (actual) {
+        expect(appliedSources?.refs).toBeGreaterThan(0);
+        expect(appliedSources?.reached).toBe(appliedSources?.refs);
+      }
       rows.push({
         round: index + 1,
         budget,
@@ -88,6 +100,7 @@ async function evaluate() {
         hasSummary: !!summary,
         applied,
         compactions,
+        appliedSources: actual ? { ...appliedSources, first: actual.first, last: actual.last } : null,
         refs: refs.length,
         reached,
         actions: actions.slice(0, 4),

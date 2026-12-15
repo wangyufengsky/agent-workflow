@@ -1,6 +1,6 @@
 import type { AssistantConfirmationStatus, AssistantTurnEvent, AssistantTurnStatus } from '@aw/shared';
 import { PermissionMode } from '@aw/shared';
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { initiativesTable } from '../initiatives/initiatives.table.ts';
 import { projectsTable } from '../projects/projects.table.ts';
 import { tasksTable } from '../tasks/tasks.table.ts';
@@ -181,6 +181,7 @@ export const assistantTurnsTable = sqliteTable(
     elapsedMs: integer('elapsed_ms'),
     tokensInput: integer('tokens_input'),
     tokensOutput: integer('tokens_output'),
+    reportedCostUsd: real('reported_cost_usd'),
     timeoutMs: integer('timeout_ms').notNull(),
     developmentAgent: text('development_agent'),
     permissionMode: text('permission_mode').$type<PermissionMode>(),

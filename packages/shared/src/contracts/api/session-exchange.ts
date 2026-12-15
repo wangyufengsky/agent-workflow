@@ -22,6 +22,7 @@ export const sessionScopeSchema = z.object({
   returnPaths: paths,
   history,
   returnHistory: history,
+  costLimitUsd: z.number().positive().optional(),
   relayGrantIds: z.array(ref).max(SESSION_MAX_RELAYS).optional(),
   displayName: z.string().trim().min(1).max(80).optional(),
 });
@@ -133,6 +134,7 @@ export const sessionRequestSummary = z.object({
   available: z.boolean(),
   queued: z.boolean(),
   budgetHeld: z.boolean(),
+  costHeld: z.boolean(),
 });
 export type SessionRequestSummary = z.infer<typeof sessionRequestSummary>;
 export const sessionRequestDetail = sessionRequestSummary.extend({
@@ -141,6 +143,9 @@ export const sessionRequestDetail = sessionRequestSummary.extend({
   turnLimit: z.int(),
   participants: z.array(ref),
   unknownTurns: z.int(),
+  reportedCostUsd: z.number().nonnegative().nullable(),
+  unknownCostTurns: z.int(),
+  costLimitUsd: z.number().positive().nullable(),
   tokensInput: z.int().nullable(),
   tokensOutput: z.int().nullable(),
   returnHistory: history,

@@ -150,6 +150,7 @@ export const sessionExtensions = sqliteTable(
     ownerId: text('owner_id').notNull(),
     clientKey: text('client_key').notNull(),
     requestId: text('request_id').notNull(),
+    afterTurns: integer('after_turns'),
   },
   (t) => [primaryKey({ columns: [t.ownerId, t.clientKey] }), index('session_extensions_root_idx').on(t.rootId)],
 );

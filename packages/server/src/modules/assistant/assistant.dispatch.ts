@@ -344,7 +344,12 @@ export function createDispatchQueue(
         .all())
         move(row, E.Cancel);
     },
-    pendingOwners: () => db.selectDistinct({ id: dispatches.conversationId }).from(dispatches).where(pending).all(),
+    pendingOwners: (rootId?: string) =>
+      db
+        .selectDistinct({ id: dispatches.conversationId })
+        .from(dispatches)
+        .where(and(pending, rootId ? eq(dispatches.rootId, rootId) : undefined))
+        .all(),
     list: (id: string) => db.select().from(dispatches).where(byOwner(id)).orderBy(desc(dispatches.id)).limit(50).all(),
     acknowledge(row: DispatchRecord) {
       const closed = move(row, E.Acknowledge, { problem: 'closed_by_user' });

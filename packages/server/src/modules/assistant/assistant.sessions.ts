@@ -438,6 +438,14 @@ export function createSessionExchange(
   }
   function finish(row: DispatchRecord) {
     if (!isExchange(row) || row.status === D.Uncertain) return;
+    const root = row.rootId;
+    if (root)
+      unit.afterCommit(() => {
+        for (const owner of queue.pendingOwners(root)) {
+          if (repo.findConversation(owner.id)) assistant.publish(owner.id);
+          assistant.flushLater(owner.id);
+        }
+      });
     const requestId = row.kind === K.Resume ? waits.byId(row.subjectId)?.originId : row.subjectId;
     if (!requestId || row.kind === K.Result) return;
     const topic = views.find(requestId);
@@ -631,10 +639,11 @@ export function createSessionExchange(
             if (previous.requestId !== requestId) throw intentConflict();
           } else {
             if (!views.item(row).budgetHeld) throw intentConflict();
-            db.insert(extensions).values({ ownerId: id, requestId, rootId: row.rootId, clientKey }).run();
+            const { autoTurns: afterTurns } = views.counts([row.rootId])(row.rootId);
+            db.insert(extensions).values({ ownerId: id, requestId, rootId: row.rootId, clientKey, afterTurns }).run();
             changed(row.ownerId, row.targetId);
             unit.afterCommit(() => {
-              for (const owner of queue.pendingOwners()) assistant.flushLater(owner.id);
+              for (const owner of queue.pendingOwners(row.rootId)) assistant.flushLater(owner.id);
             });
           }
           return views.item(row);

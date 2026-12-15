@@ -54,8 +54,8 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
   }
   const counts = (ids: string[]) => sessionTurnCounts(db, ids);
   const full = (rootId: string) => {
-    const { autoTurns, turnLimit } = counts([rootId])(rootId);
-    return autoTurns >= turnLimit;
+    const { autoTurns, turnLimit, costHeld, metering } = counts([rootId])(rootId);
+    return metering || costHeld || autoTurns >= turnLimit;
   };
   function batch(rows: SessionRequest[]): SessionRequestSummary[] {
     if (!rows.length) return [];
@@ -111,7 +111,7 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
         finishedAt,
         problem,
       } = row;
-      const { autoTurns, turnLimit } = countsOf(rootId);
+      const { autoTurns, turnLimit, costHeld } = countsOf(rootId);
       const grant = scopes.get(grantId);
       const label = grant ? grantScope(grant).displayName : undefined;
       const key = JSON.stringify([grantId, ownerId, targetId]);
@@ -142,7 +142,8 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
         targetTitle: names.has(targetId) ? (label ?? targetId.slice(0, 8)) : '',
         available,
         queued,
-        budgetHeld: queued && autoTurns >= turnLimit,
+        costHeld: queued && costHeld,
+        budgetHeld: queued && (costHeld || autoTurns >= turnLimit),
       };
     });
   }
@@ -164,11 +165,16 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
       .all();
     const sum = (key: 'input' | 'output') =>
       usage.some((r) => r[key] !== null) ? usage.reduce((n, r) => n + (r[key] ?? 0), 0) : null;
+    const { autoTurns, turnLimit, reportedCostUsd, unknownCostTurns, costLimitUsd } = counts([row.rootId])(row.rootId);
     return {
       ...result,
       messages: history(row.id),
       material: row.material,
-      ...counts([row.rootId])(row.rootId),
+      autoTurns,
+      turnLimit,
+      reportedCostUsd,
+      unknownCostTurns,
+      costLimitUsd,
       unknownTurns: usage.filter((turn) => turn.input === null || turn.output === null).length,
       participants: [...new Set([row.ownerId, row.targetId, ...usage.map((r) => r.owner)])],
       tokensInput: sum('input'),
@@ -255,5 +261,5 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
       }),
     });
   }
-  return { find, requireRequest, history, summary, item, detail, list, full, state, summaryScope };
+  return { counts, find, requireRequest, history, summary, item, detail, list, full, state, summaryScope };
 }

@@ -26,13 +26,19 @@ export function createRuleViews(db: Db) {
   function details(ids: string[]) {
     if (!ids.length) return new Map<string, SessionRuleRunDTO>();
     const entries = db
-      .select({ run: runs, tokensInput: turns.tokensInput, tokensOutput: turns.tokensOutput, model: turns.model })
+      .select({
+        run: runs,
+        tokensInput: turns.tokensInput,
+        tokensOutput: turns.tokensOutput,
+        model: turns.model,
+        reportedCostUsd: turns.reportedCostUsd,
+      })
       .from(runs)
       .leftJoin(turns, eq(runs.turnId, turns.id))
       .where(inArray(runs.id, ids))
       .all();
     return new Map(
-      entries.map(({ run, tokensInput, tokensOutput, model }) => {
+      entries.map(({ run, tokensInput, tokensOutput, model, reportedCostUsd }) => {
         const { reportKey, ...item } = run;
         const report = item.status === S.Running || item.status === S.Interrupted ? null : item.report;
         return [
@@ -40,6 +46,7 @@ export function createRuleViews(db: Db) {
           {
             ...item,
             report,
+            reportedCostUsd,
             tokens: tokensInput === null && tokensOutput === null ? null : (tokensInput ?? 0) + (tokensOutput ?? 0),
             model,
           },

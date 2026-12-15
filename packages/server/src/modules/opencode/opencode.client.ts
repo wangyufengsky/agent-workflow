@@ -57,6 +57,7 @@ export type AssistantPrompt = {
       messageId: string;
       parentMessageId: string;
       partId: string;
+      cost?: number;
       tokens: { input: number; output: number };
     }>;
   }>;
@@ -533,7 +534,15 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
               data.info.role === 'assistant' && data.info.parentID === messageId && data.info.sessionID === sessionId
                 ? data.parts.flatMap((p) =>
                     p.type === 'step-finish' && p.messageID === data.info.id && p.sessionID === sessionId
-                      ? [{ messageId: p.messageID, parentMessageId: messageId, partId: p.id, tokens: p.tokens }]
+                      ? [
+                          {
+                            messageId: p.messageID,
+                            parentMessageId: messageId,
+                            partId: p.id,
+                            tokens: p.tokens,
+                            cost: p.cost,
+                          },
+                        ]
                       : [],
                   )
                 : [],

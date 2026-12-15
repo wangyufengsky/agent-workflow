@@ -73,6 +73,7 @@ export function ContactForm({
     [alias, label] = useState('');
   const [files, changeFiles] = useState<string[]>([]),
     [history, changeHistory] = useState<number[]>([]);
+  const [amount, changeAmount] = useState('');
   const [relays, selectRelays] = useState<string[]>([]);
   const [pinned, pin] = useState('');
   const items = projects.data ?? [];
@@ -103,6 +104,7 @@ export function ContactForm({
     changeFiles([]);
     changeHistory([]);
     selectRelays([]);
+    changeAmount('');
   }
   function pick(g?: SessionAccessDTO) {
     reset();
@@ -113,7 +115,17 @@ export function ContactForm({
     select(g.targetId ?? '');
     reuse(g.id);
   }
-  const valid = !!project && !!commit && (!grantId || !!selected) && (!existing || !!target) && material.length <= 4000;
+  const costLimitUsd = selected?.costLimitUsd ?? (notice || !amount.trim() ? undefined : Number(amount));
+  const invalidCost =
+    costLimitUsd !== undefined &&
+    (!Number.isFinite(costLimitUsd) || costLimitUsd <= 0 || (!selected && !/^\d*\.?\d+$/.test(amount.trim())));
+  const valid =
+    !invalidCost &&
+    !!project &&
+    !!commit &&
+    (!grantId || !!selected) &&
+    (!existing || !!target) &&
+    material.length <= 4000;
   const action = useMutation({
     mutationFn: async (saveOnly: boolean) => {
       if (!valid || !project || !commit) throw new Error(C.selectAgain);
@@ -127,6 +139,7 @@ export function ContactForm({
         returnPaths: paths,
         returnHistory: seqs,
         relayGrantIds,
+        ...(costLimitUsd !== undefined && { costLimitUsd }),
         displayName: alias.trim() || undefined,
       };
       if (saveOnly) {
@@ -381,6 +394,23 @@ export function ContactForm({
             </div>
           </details>
         )}
+        {!grantId && !notice && (
+          <details className={s.fold}>
+            <summary>{C.limitTitle}</summary>
+            <label className={s.field}>
+              {C.limitLabel}
+              <input
+                className="input"
+                inputMode="decimal"
+                value={amount}
+                aria-invalid={invalidCost}
+                onChange={(e) => changeAmount(e.target.value)}
+              />
+            </label>
+            {invalidCost && <p role="alert">{C.invalidAmount}</p>}
+            <p className={s.quiet}>{C.limitHint}</p>
+          </details>
+        )}
         {target && !grantId && !notice && (
           <RelayOptions key={target.id} id={target.id} selected={relays} change={selectRelays} />
         )}
@@ -412,6 +442,7 @@ export function ContactForm({
             {seqs.map((seq) => (
               <span key={seq}>{C.messageSeq(seq)} </span>
             ))}
+            {!notice && !invalidCost && costLimitUsd !== undefined && <p>{C.costLimit(costLimitUsd)}</p>}
             {target && relayGrantIds.length > 0 && <RelayPreview id={target.id} selected={relayGrantIds} />}
             {material && <div className={s.preview}>{material}</div>}
             <p>{C.allowHint}</p>

@@ -165,6 +165,7 @@ export function createSessionAccess(
     const project = projects.getRecord(projectId);
     const scope: SessionScope = {
       displayName: input.displayName,
+      costLimitUsd: input.costLimitUsd,
       relayGrantIds: [...new Set(input.relayGrantIds)],
       paths: [...new Set(input.paths)],
       returnPaths: [...new Set(input.returnPaths)],

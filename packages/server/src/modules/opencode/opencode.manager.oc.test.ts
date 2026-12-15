@@ -60,6 +60,7 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
       );
     const managers = () => model.requests.filter((r) => r.model === 'manager');
     const control: number[] = [];
+    const citationsByVersion = new Map<string, number>();
     for (const enabled of [false, true]) {
       expect(
         (
@@ -110,6 +111,8 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
           expect(source.status).toBe(200);
           expect(source.body.content).toContain(ref.quote);
         }
+        const latest = data.management?.events.find((event) => event.status === 'generated');
+        if (latest?.last) citationsByVersion.set(latest.last, refs.length);
         if (i >= 2) {
           const actual = JSON.stringify(request.messages);
           const applied = data.management?.events.filter((e) => e.status === 'applied') ?? [];
@@ -124,6 +127,11 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
           const generated = data.management?.events.find(
             (e) => e.status === 'generated' && e.last === applied[0]?.last,
           );
+          // 当前模型用的是上一版。新摘要可能在本轮结束后生成，引用不能提前归入本轮。
+          const citations = citationsByVersion.get(applied[0]?.last ?? '');
+          expect(citations).toBe(i - 1);
+          expect(generated?.first).toBe(applied[0]?.first);
+          expect(generated?.last).toBeTruthy();
           records.push({
             turn: i + 1,
             applied: applied[0],
@@ -132,7 +140,8 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
             with: bytes,
             ratio: 1 - bytes / original,
             facts: i,
-            citations: refs.length,
+            citations,
+            latestCitations: refs.length,
             executed: 0,
             reserve: data.budget?.outputReserve,
           });

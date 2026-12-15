@@ -90,6 +90,7 @@ it('@opencode 受限来信仅能转问指定的授权，单槽内逐级答复，
         paths,
         returnPaths: paths,
         relayGrantIds,
+        costLimitUsd: paths.length ? 0.05 : 0.1,
       });
       expect(result.status).toBe(201);
       return result.body.id;
@@ -135,7 +136,14 @@ it('@opencode 受限来信仅能转问指定的授权，单槽内逐级答复，
     const child = (await t.call(sessionRequestsOp, { id: c.id })).body.items[0];
     expect(child).toMatchObject({ rootId: job.body.id, status: 'answered' });
     const detail = (await t.call(sessionRequestOp, { id: a.id, requestId: job.body.id })).body;
-    expect(detail).toMatchObject({ autoTurns: 4, unknownTurns: 0, status: 'answered' });
+    expect(detail).toMatchObject({
+      autoTurns: 4,
+      unknownTurns: 0,
+      status: 'answered',
+      costLimitUsd: 0.05,
+      unknownCostTurns: 0,
+      reportedCostUsd: 0,
+    });
     expect(detail.messages.at(-1)?.text).toBe(value);
     expect(detail.participants.sort()).toEqual([a.id, b.id, c.id].sort());
   } finally {
