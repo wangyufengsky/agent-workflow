@@ -159,6 +159,144 @@ it('K03 临界值按含安全量的最终输入，输出只预留一次', () => 
   }
 });
 
+it.each([false, true])('K05 用户引用工具附件提示时保留原话和自带图片，附图 %s', (attach) => {
+  const { history, wire } = fixture('text', 222872);
+  const task = history[28];
+  const part = task?.parts[0];
+  const row = wire.messages.findLast((m) => m.role === 'user');
+  if (!task || part?.type !== 'text' || !row) throw new Error('Missing user input');
+  const label = 'Attached media from tool result:';
+  part.text = attach ? label : '只解释日志中的 ' + label + ' 禁止写入。';
+  row.content = part.text;
+  if (attach) {
+    const url = 'data:image/png;base64,YWJj';
+    task.parts.push({ ...part, type: 'file', id: 'img', mime: 'image/png', url });
+    row.content = [
+      { type: 'text', text: label },
+      { type: 'image_url', image_url: { url } },
+    ];
+  }
+  const plan = planWindow(wire, history, { intent: 'q', generation: 0, epoch: 's', users: [task.info.id] }, L, 'r');
+  const sent = readWire(JSON.stringify(plan.body));
+  expect(sent.messages.at(-1)).toEqual(row);
+  expect(plan.after.mediaTokens).toBe(attach ? 2048 : 0);
+  expect(plan.receipt.protected).toEqual([task.info.id]);
+});
+
+function addReturnedImage(row: Messages[number], tool: string, input: Record<string, unknown>) {
+  const { sessionID, id: messageID } = row.info;
+  const url = 'data:image/png;base64,YWJj';
+  row.parts.push({
+    id: 'prt_camera_' + messageID,
+    sessionID,
+    messageID,
+    type: 'tool',
+    tool,
+    callID: 'camera',
+    state: {
+      status: 'completed',
+      input,
+      output: 'image',
+      title: 'image',
+      metadata: {},
+      attachments: [{ id: 'img_' + messageID, sessionID, messageID, type: 'file', mime: 'image/png', url }],
+      time: { start: 1, end: 2 },
+    },
+  });
+  return url;
+}
+it.each([1, 2])('K05 工具自动附图不代替用户目标，重复使用同一调用号的 %i 批各带图一次', (count) => {
+  const { history, wire } = fixture('text', 222872);
+  const batch = history[29];
+  const task = history[28];
+  const part = task?.parts[0];
+  const user = wire.messages.findLast((m) => m.role === 'user');
+  if (!task || part?.type !== 'text' || !user || !batch) throw new Error('Missing tool batch');
+  part.text = '请用 business_159 核对附图。';
+  user.content = part.text;
+  const url = addReturnedImage(batch, 'business_3', {});
+  const media = {
+    role: 'user',
+    content: [
+      { type: 'text', text: 'Attached media from tool result:' },
+      { type: 'image_url', image_url: { url } },
+    ],
+  };
+  wire.messages.push(
+    {
+      role: 'assistant',
+      tool_calls: [{ id: 'camera', type: 'function', function: { name: 'business_3', arguments: '{}' } }],
+    },
+    { role: 'tool', tool_call_id: 'camera', content: 'image' },
+    media,
+  );
+  if (count === 2) {
+    const duplicate = { info: { ...batch.info, id: 'another' }, parts: [] };
+    addReturnedImage(duplicate, 'business_3', {});
+    history.push(duplicate);
+    wire.messages.push(...wire.messages.slice(-3));
+  }
+  const plan = planWindow(wire, history, { intent: 'q', generation: 0, epoch: 's', users: [task.info.id] }, L, 'r');
+  const sent = readWire(JSON.stringify(plan.body));
+  expect(plan.selected).toContain('business_159');
+  expect(sent.messages.slice(-1 - count * 3)).toEqual([user, ...wire.messages.slice(-count * 3)]);
+  expect(plan.after.mediaTokens).toBe(2048 * count);
+});
+
+it('K05 contents 缺少调用 ID 时按当前批次核对，不能拿旧的同名调用或附图当作用户输入', () => {
+  const { history } = fixture('text', 222872);
+  const tool = history[29];
+  const user = history[28];
+  const part = user?.parts[0];
+  if (!tool || !user || part?.type !== 'text') throw new Error('Missing current turn');
+  addReturnedImage(tool, 'camera', { page: 2 });
+  const media = {
+    role: 'user',
+    parts: [{ text: 'Attached media from tool result:' }, { inlineData: { mimeType: 'image/png', data: 'YWJj' } }],
+  };
+  const ask = { role: 'user', parts: [{ text: part.text }] };
+  const call = (page: number, name = 'camera') => ({
+    role: 'model',
+    parts: [{ functionCall: { name, args: { page } } }],
+  });
+  const result = { role: 'user', parts: [{ functionResponse: { name: 'camera', response: { output: 'done' } } }] };
+  const build = (name: string, page = 2, receipt = result) =>
+    planWindow(
+      readWire(
+        JSON.stringify({
+          contents: [
+            { role: 'user', parts: [{ text: 'old' }] },
+            call(1),
+            result,
+            media,
+            ask,
+            call(page, name),
+            receipt,
+            media,
+          ],
+          tools: [{ functionDeclarations: [{ name: 'camera', parameters: { type: 'object' } }] }],
+        }),
+      ),
+      history,
+      { intent: 'q', generation: 0, epoch: 's', users: [user.info.id], reason: 'manual' },
+      L,
+      'r',
+    );
+  const plan = build('camera');
+  const sent = readWire(JSON.stringify(plan.body));
+  expect(sent.messages.slice(-4)).toEqual([ask, call(2), result, media]);
+  expect(plan.after.mediaTokens).toBe(2048);
+  expect(JSON.stringify(sent.messages)).not.toContain('"page":1');
+  expect(() => build('other')).toThrow('cannot verify open tool batch');
+  expect(() => build('camera', 1)).toThrow('cannot verify open tool batch');
+  expect(() =>
+    build('camera', 2, {
+      role: 'user',
+      parts: [{ functionResponse: { name: 'other', response: { output: 'done' } } }],
+    }),
+  ).toThrow('cannot verify open tool batch');
+});
+
 it('K05 图片内联字节计入线上长度，同一张图片的媒体和 base64 成本不会双扣', () => {
   const measure = (n: number) => {
     const wire = readWire(

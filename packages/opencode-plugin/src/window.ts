@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   ProgressRecord,
   ProjectionPiece,
@@ -108,23 +109,70 @@ function startOfBatch(m: JsonObject, id: string) {
   }
   return false;
 }
-// 只在本步新推进边界时裁减已经由 SDK 转换的消息。旧水位已在原生消息变换中应用。
-function crop(wire: Wire, history: Messages, end: number) {
-  const user = wire.messages.findLastIndex(
-    (m) => m.role === 'user' && !toolResult(m) && !JSON.stringify(m).includes('Attached media from tool result:'),
+type Tool = Extract<Messages[number]['parts'][number], { type: 'tool' }>;
+// contents 协议可以不回传 OpenCode 的本地调用 ID。只匹配从请求末尾连续倒数的
+// 同一批调用、参数与回执，不能按名字向前搜索更早的相同工具。
+function contentsStart(wire: Wire, tools: Tool[]) {
+  const calls: JsonObject[] = [];
+  const replies: JsonObject[] = [];
+  function matches(entry: JsonObject | undefined, tool: Tool) {
+    return !!entry && entry.name === tool.tool && (entry.id === undefined || entry.id === tool.callID);
+  }
+  for (let i = wire.messages.length - 1; i >= 0; i--) {
+    const parts = wire.messages[i]?.parts;
+    if (!Array.isArray(parts)) continue;
+    for (const p of parts.slice().reverse()) {
+      if (!object(p)) continue;
+      if (object(p.functionResponse)) replies.push(p.functionResponse);
+      if (object(p.functionCall)) calls.push(p.functionCall);
+    }
+    if (calls.length < tools.length) continue;
+    for (const tool of tools) {
+      const call = calls.pop();
+      if (!matches(call, tool) || !isDeepStrictEqual(call?.args ?? {}, tool.state.input)) return -1;
+      if ((tool.state.status === 'completed' || tool.state.status === 'error') && !matches(replies.pop(), tool))
+        return -1;
+    }
+    return calls.length || replies.length ? -1 : i;
+  }
+  return -1;
+}
+function batchStart(wire: Wire, rows: Messages) {
+  const tools = rows.filter(hasModelContent).flatMap((m) => m.parts.filter((p) => p.type === 'tool'));
+  const first = tools[0];
+  if (!first) return;
+  // 沿原生尾部倒数相同 ID 的批次。不同工具步可能复用同一调用号。
+  let occurrences = tools.filter((p) => p.callID === first.callID).length;
+  const start =
+    wire.key === 'contents'
+      ? contentsStart(wire, tools)
+      : wire.messages.findLastIndex((m) => startOfBatch(m, first.callID) && --occurrences === 0);
+  if (start < 0) throw new WindowError('cannot verify open tool batch');
+  return start;
+}
+// OpenCode 会把部分工具附件作为独立的 user 消息放到调用之后。
+// 按本轮最早的附件批次定位真实输入，用户即使逐字引用附件提示也要保留。
+function currentInput(wire: Wire, history: Messages, from: number) {
+  const rows = history.slice(from);
+  const media = rows.findIndex((row) =>
+    row.parts.some(
+      (p) =>
+        p.type === 'tool' && p.state.status === 'completed' && !p.state.time?.compacted && p.state.attachments?.length,
+    ),
   );
+  const stop = media < 0 ? undefined : batchStart(wire, rows.slice(media));
+  return wire.messages.findLastIndex((m, i) => (stop === undefined || i < stop) && m.role === 'user' && !toolResult(m));
+}
+// 只在本步新推进边界时裁减已经由 SDK 转换的消息。旧水位已在原生消息变换中应用。
+function crop(wire: Wire, history: Messages, end: number, user: number) {
   if (user < 0) throw new WindowError('current input unavailable');
   const rows = wire.messages.filter(isSystem);
   const current = wire.messages[user];
   if (!current) throw new WindowError('missing current input');
   rows.push(current);
-  const call = history
-    .slice(end)
-    .flatMap((m) => m.parts)
-    .find((p) => p.type === 'tool');
-  if (call?.type === 'tool') {
-    const i = wire.messages.findIndex((m, i) => i > user && startOfBatch(m, call.callID));
-    if (i < 0) throw new WindowError('cannot verify open tool batch');
+  const i = batchStart(wire, history.slice(end));
+  if (i !== undefined) {
+    if (i <= user) throw new WindowError('cannot verify open tool batch');
     rows.push(...wire.messages.slice(i).filter((m) => !isSystem(m)));
   }
   return rows;
@@ -323,7 +371,8 @@ export function planWindow(
       if (p.tool === 'skill' && p.state.status === 'completed') skillInstructions.push(p.state.output);
     }
   }
-  const goal = JSON.stringify(wire.messages.findLast((m) => m.role === 'user' && !toolResult(m))) ?? '';
+  const user = currentInput(wire, history, Math.max(userIndex + 1, prior?.through ?? 0));
+  const goal = JSON.stringify(wire.messages[user]) ?? '';
   // 运行时目录可能含有其他节点或会话的定义。取当前角色与实际 SDK 可见工具的交集，发现和分发也沿用此集合。
   const permitted = scope.permittedTools && new Set(scope.permittedTools);
   // 服务器确认本轮等待已经登记时，只需给出收尾文字。不能再调用原生工具或外部 MCP。
@@ -399,7 +448,7 @@ export function planWindow(
     index = advance?.index ?? [];
     const pieces: ProjectionPiece[] = [];
     const text = priorWork(history, scope, state, loop, minimal, pieces);
-    const rows = withWork(wire, advance ? crop(wire, history, end) : wire.messages, text);
+    const rows = withWork(wire, advance ? crop(wire, history, end, user) : wire.messages, text);
     const tools = minimal && !startMinimal ? choose(true) : initialTools;
     const body = wire.compose(rows, tools);
     return { body, after: meter(wire, body, drift(body)), text, tools, pieces };

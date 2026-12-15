@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   budgetSnapshotSchema,
   changeWorkspaceMcpOp,
+  createConversationOp,
   DevelopmentRole,
   getAssistantContextOp,
   openDevelopmentConversationOp,
@@ -61,6 +62,38 @@ async function seed(t: TestApp, id: string, marker: string, padding: number) {
   expect(config.data.compaction).toMatchObject({ auto: false, prune: false });
   return seeded.data.flatMap((m) => m.parts.flatMap((p) => (p.type === 'tool' ? [p.state.status] : [])));
 }
+
+it('@opencode K05 用户引用工具附件提示时，重建后的请求仍带有本轮原文和限制', async () => {
+  const retired = randomUUID();
+  const text = '只解释日志 Attached media from tool result: 这一行，不得修改文件。编号 ' + randomUUID();
+  const endpoint = await startContinuityModel(() => 'ok', 88000);
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env });
+  try {
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, {
+      'ai.defaultModel': controlledModel,
+      'ai.contextEngine': true,
+      'scheduler.maxConcurrentAttempts': 1,
+    });
+    const { id } = (await t.call(createConversationOp, { title: '核对附件记录' })).body;
+    await send(t, id, '核对日志。');
+    await seed(t, id, retired, 300000);
+    const start = endpoint.requests.length;
+    await send(t, id, text);
+    const requests = endpoint.requests.slice(start).filter((b) => b.model === 'primary' && b.tools?.length);
+    expect(requests).toHaveLength(1);
+    const body = JSON.stringify(requests[0]?.messages);
+    expect(body.includes(text)).toBe(true);
+    expect(body.includes(retired)).toBe(false);
+    const detail = (await t.call(getAssistantContextOp, { id })).body;
+    expect(detail.lastSent?.window?.covered).toBe(29);
+    expect(detail.compactionRequests).toBe(0);
+    expect(endpoint.errors).toEqual([]);
+  } finally {
+    await t.close();
+    await endpoint.close();
+  }
+});
 
 const cases = ['text', 'textWithTool', 'toolError', 'oversizeArguments'].flatMap((family) =>
   [222872, 277406].map((target) => ({ family, target })),
