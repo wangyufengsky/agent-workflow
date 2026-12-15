@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AssistantTurnStatus,
+  budgetSnapshotSchema,
   DevelopmentRole,
   DevelopmentWorkspaceKind,
   type FollowUp,
@@ -50,7 +51,7 @@ async function send(t: TestApp, id: string, text: string, followUp?: FollowUp) {
   expect(response.status).toBe(200);
   return (await idle).usage.latest?.status;
 }
-// 每个源文件只有一个随机标记，按收到的唯一内容计量，重复投递历史不能增加进度。
+// 真实读取会带行号等包装。只计端点从工具结果中收到并校验的源行，重复投递历史不能增加进度。
 it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，真实工具、并行批次和失败不回灌', async () => {
   const seed = randomUUID();
   const clock = createFakeClock(),
@@ -63,13 +64,25 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
     seed +
     ' 的全部分片，完成后只把校验值写到 result.txt。更正：不允许自动退款。先检查测试服务 health，核验完分片后再等一分钟复查，恢复后在会话文件中保存成功回执。';
   const files = Object.fromEntries(Array.from({ length }, (_, i) => [file(i), sample(seed, i)]));
-  const verified = new Set<number>(),
-    retired = new Set<number>();
+  const sources = Object.values(files);
+  const owner = new Map<string, number>();
+  for (const [i, source] of sources.entries()) {
+    for (const line of source.trimEnd().split('\n')) owner.set(line, i);
+  }
+  const verified = new Map<number, string>();
+  const received = () =>
+    [...verified]
+      .sort(([a], [b]) => a - b)
+      .map(([, source]) => source)
+      .join('');
+  const retired = new Set<number>();
   const traces: unknown[] = [];
   const problems = new Set<string>();
   let dir = '',
     next = 0,
     calls = 0,
+    progressSteps = 0,
+    deliveredBytes = 0,
     managerCalls = 0,
     writes = 0,
     cold = false,
@@ -94,9 +107,11 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
         ?.prepare('SELECT snapshot FROM context_sends WHERE received_at IS NULL ORDER BY created_at DESC LIMIT 1')
         .get();
       if (typeof row?.snapshot !== 'string') throw new Error('Missing dispatch reservation');
-      const snapshot = JSON.parse(row.snapshot);
-      const w = windowMeasureSchema.parse(snapshot.window);
-      if (w.bytes !== Buffer.byteLength(JSON.stringify(body))) problems.add('wire size');
+      const snapshot = budgetSnapshotSchema.extend({ window: windowMeasureSchema }).parse(JSON.parse(row.snapshot));
+      const w = snapshot.window;
+      if (w.bytes !== Buffer.byteLength(JSON.stringify(body)) || snapshot.after !== Math.ceil(w.bytes / 3))
+        problems.add('wire size');
+      if (snapshot.before + w.beforeMargin >= 172500 && !w.attempts) problems.add('missed compression');
       const p = snapshot.after + w.margin;
       if (snapshot.limit !== 230000 || p >= 172500 || (w.attempts > 0 && p > 103500) || w.covered !== w.eligible)
         problems.add('budget or coverage');
@@ -108,13 +123,30 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
       const results = body.messages.flatMap((m) => (m.tool_call_id ? [m.tool_call_id] : []));
       if (ids.length !== results.length || ids.some((id) => !results.includes(id))) problems.add('broken tool pair');
       const args = body.messages.flatMap((m) => m.tool_calls?.map((call) => call.function.arguments) ?? []).join(' ');
+      const beforeCount = verified.size;
+      for (const message of body.messages) {
+        if (message.role !== 'tool') continue;
+        const lines = JSON.stringify(message.content)?.match(/[a-f0-9]{64}/gu) ?? [];
+        const i = owner.get(lines[0] ?? '');
+        if (i === undefined || verified.has(i)) continue;
+        const source = lines.join('\n') + '\n';
+        if (source !== sources[i]) {
+          problems.add('incomplete source');
+          continue;
+        }
+        verified.set(i, source);
+        // 不计行号、包装、分隔符和补回的末尾换行。
+        deliveredBytes += lines.join('').length;
+      }
+      const newSources = verified.size - beforeCount;
+      if (newSources > 0) progressSteps++;
+      const presentIds = new Set(payload.match(/[a-f0-9]{64}/gu)?.map((line) => owner.get(line)));
       for (let i = 0; i < next; i++) {
-        const present = payload.includes(marker(seed, i));
+        const present = presentIds.has(i);
         // 隔离唤醒只接收原目标，不得接收任何项目工具材料。它没有推进主物理会话的水位。
         if (wake && present) problems.add('workspace text in isolated wake');
         if (present && retired.has(i)) problems.add('archived payload returned');
         if (retired.has(i) && args.includes(file(i))) problems.add('archived call arguments returned');
-        if (present) verified.add(i);
         if (!wake && !present && verified.has(i)) retired.add(i);
       }
       traces.push({
@@ -126,7 +158,10 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
         wake,
         verified: verified.size,
         retired: retired.size,
+        newSources,
+        deliveredBytes,
         before: snapshot.before,
+        beforeMargin: w.beforeMargin,
         after: snapshot.after,
         p,
         limit: snapshot.limit,
@@ -181,7 +216,7 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
       }
       if (writes === 0 && verified.size === length) {
         writes++;
-        return [{ name: 'write', args: { filePath: join(dir, 'result.txt'), content: finish } }];
+        return [{ name: 'write', args: { filePath: join(dir, 'result.txt'), content: proof(received()) } }];
       }
       if (!waiting) {
         waiting = true;
@@ -237,6 +272,8 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
       AssistantTurnStatus.Completed,
     );
     expect(verified.size).toBe(length);
+    expect(progressSteps).toBeGreaterThanOrEqual(100);
+    expect(deliveredBytes).toBeGreaterThan(3000000);
     expect(gen).toBeGreaterThanOrEqual(5);
     expect(calls).toBeGreaterThanOrEqual(102);
     expect((await readFile(join(dir, 'result.txt'), 'utf8')).trim()).toBe(finish);
@@ -285,7 +322,7 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
     expect(model.peak()).toBe(1);
     expect([...problems]).toEqual([]);
     expect(writes).toBe(1);
-    expect(Buffer.byteLength(Object.values(files).join(''))).toBeGreaterThan(3000000);
+    expect(proof(received())).toBe(finish);
     expect(retired.size).toBeGreaterThan(90);
   } finally {
     if (process.env.AW_PRESSURE_EVIDENCE)
@@ -304,7 +341,10 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
             wakeSteps,
             checks: probe.hits.length,
             verified: verified.size,
-            sourceBytes: [...verified].reduce((n, i) => n + Buffer.byteLength(files[file(i)] ?? ''), 0),
+            sourceBytes: Buffer.byteLength(received()),
+            progressSteps,
+            deliveredBytes,
+            deliveredProof: proof(received()),
             proof: finish,
             errors: [...problems],
             traces,

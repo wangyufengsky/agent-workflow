@@ -86,6 +86,7 @@ it.each(cases)(
       mode: string;
       reason: string | null;
       before: number;
+      beforeMargin: number;
       after: number;
       u: number;
       p: number;
@@ -115,6 +116,8 @@ it.each(cases)(
         const verified =
           b.limit === 230000 &&
           w.bytes === Buffer.byteLength(JSON.stringify(body)) &&
+          b.after === Math.ceil(w.bytes / 3) &&
+          (b.before + w.beforeMargin < 172500 || w.attempts > 0) &&
           !payload.includes(retired) &&
           payload.includes(restriction) &&
           body.tools.some((t) => t.function.name === save);
@@ -127,6 +130,7 @@ it.each(cases)(
           mode: w.mode,
           reason: w.reason,
           before: b.before,
+          beforeMargin: w.beforeMargin,
           after: b.after,
           u: w.margin,
           p: b.after + w.margin,
