@@ -916,7 +916,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     return (
       !!c &&
       opencode.isConnected() &&
-      automation.eligible(c) &&
+      (rows.length ? automation.eligible(c) : automation.available(c) && automation.messages(id).length > 0) &&
       rows.every(
         (row) =>
           row.generation === c.automationGeneration &&
@@ -1019,7 +1019,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   async function flush(id: string): Promise<void> {
     if (disposed || busy(id) || !opencode.isConnected()) return;
     const c = repo.findConversation(id);
-    if (!c || !automation.eligible(c)) return;
+    if (!c || !automation.available(c)) return;
     const state = liveOf(id);
     if (automation.messages(id).length === 0) {
       const batch = automation.next(c, automatic.enabled);
@@ -1125,12 +1125,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       startAutomation().catch(() => log.warn('assistant recovery interrupted'));
   });
 
-  function queueMessage(id: string, text: string): void {
+  function queueMessage(id: string, text: string, decisionId?: string): void {
     get(id);
     unit.transact(() => {
       const message = repo.enqueueMessage(id, text, clock.now());
+      const eventKey = decisionId ? `decision:${decisionId}` : `outbox:${message}`;
       automation.enqueue(
-        { conversationId: id, kind: DispatchKind.Outbox, subjectId: String(message), eventKey: `outbox:${message}` },
+        { conversationId: id, kind: DispatchKind.Outbox, subjectId: String(message), eventKey },
         false,
       );
     });

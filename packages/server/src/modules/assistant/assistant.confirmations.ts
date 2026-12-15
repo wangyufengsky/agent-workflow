@@ -265,6 +265,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
                 2,
               ),
             }),
+            c.id,
           );
         });
         if (result.ok && impl.contract.produces && !linked)
@@ -291,6 +292,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
             tool: toolOf(c.operationId),
             confirmationId: id,
           }),
+          c.id,
         );
       });
       const dto = publish(get(id));

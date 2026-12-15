@@ -538,6 +538,8 @@ function Stream({
     const feed = stick.ref.current;
     if (welcome || !feed || !stick.following) return;
     const observer = new ResizeObserver(() => {
+      // 显式定位的消息可能正好在跟随阈值内。缩窄窗口时保留这个阅读位置。
+      if (feed.querySelector('[data-message-key]:focus')) return;
       feed.scrollTop = feed.scrollHeight;
     });
     observer.observe(feed);

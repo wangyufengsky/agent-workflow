@@ -30,6 +30,8 @@ OpenCode 1.19.0，主模型 `deepseek/deepseek-flash`，单模型槽。默认免
 
 第六轮后生成的候选可回查 13/13，尚未用于下一轮。管理员四次生成报告费用合计约 0.00597 美元，实际账单未知。六轮主模型总输入从 391907 增至 402148，增加 2.61%。工具与提示的固定开销、生成内容差异都会影响总量。不能据同轮估算推断总费用下降。
 
+同一组输入在 `5bda1fc50` 再跑六轮，主模型实际总输入为 401847，较基线增加 2.54%。后三轮分别采用可回查 6/6、10/10、11/11 的新版本，估算缩减 3.33%、6.19%、9.22%。末轮答案再次核对 10/10，业务工具调用为 0。四次生成合计报告约 0.00665 美元。
+
 另用真实 OpenCode 连接本地脚本式兼容服务，声明窗口 44000，输出预留 3000。逐轮捕获主模型实际收到的 `messages`，按紧凑 JSON 的 UTF-8 字节计，不含工具定义。在新版同轮关闭和开启上下文引擎时，第三至五轮分别为 35803 → 27850、44186 → 28104、44404 → 20205。对应来源全部可回查，历史事实分别命中 2/2、3/3、4/4，重复动作 0。管理员请求的工具列表为空。脚本响应的用量和费用只供断言。
 
 ## 复测
@@ -37,15 +39,16 @@ OpenCode 1.19.0，主模型 `deepseek/deepseek-flash`，单模型槽。默认免
 在独立开发环境中按[测试规范](../07-testing-standards.md)准备依赖、浏览器和数据库镜像。真实模型测试需自行配置有权使用的测试模型、隔离的 OpenCode 数据目录和合成样本，可产生费用。分开运行以下命令。
 
 ```sh
-pnpm test:int assistant.restricted.int assistant.dispatch.int assistant.sessions.int assistant.rules.int assistant.waits.int assistant.relay.int assistant.cost.int opencode.manager.int
+pnpm test:int assistant.mcp.int assistant.restricted.int assistant.dispatch.int assistant.sessions.int assistant.rules.int assistant.waits.int assistant.relay.int assistant.cost.int opencode.manager.int
 pnpm test:oc opencode.journey.oc opencode.manager.oc opencode.continuity.oc opencode.relay.oc
-pnpm exec playwright test assistant-continuity.browser shell-assistant-scroll.browser --project=browser
+pnpm exec playwright test message-results.browser assistant-continuity.browser shell-assistant-scroll.browser --project=browser
 pnpm build && pnpm exec playwright test assistant-continuity.electron --project=electron
 AW_OC_TEST_MODEL=deepseek/deepseek-flash pnpm test:live assistant-delegation.live assistant-session-exchange.live assistant-session-rule.live assistant-manager-quality.live
 ```
 
 - 单槽旅程的本地脚本驱动三个临时项目，覆盖反问、补充、合并续接及连续三次检查。一次记录中 38 个槽位观测最大为 1，9 条投递均完成。受限执行另检查实际物理会话、错误来源、范围外文件、原生工具及应用工具。
 - 中断恢复需检查物理会话、消息、父消息和片段归属。明确未发才允许重新派发。无法确认时从往来详情回到来源，核实后关闭或另发新请求。未核实的投递不会被近期历史挤掉。断开运行时后，私有会话的清理记录保留到后续重试。
+- 在同一轮提出两个操作，先处理一项。原回执会被另一项待决审批挡住。修复后，已处理项的确认或取消结果可以单独送达，其他自动消息继续排队。搜索定位后将窗口从 1500×900 缩至 1024×700，焦点留在历史消息，查看已创建任务的按钮仍完整可见。
 - 图表长历史在旧版可使外层移动 2113 CSS px。复测图表与无图表、知识分屏、上滚阅读、重新加载、改变窗口大小。macOS 开发版 Electron 放大至 125% 时，修复后外层位移 0，末尾偏差小于 1 CSS px。未在实体 Linux 或 Windows 设备验证。
 
 ## 升级与恢复

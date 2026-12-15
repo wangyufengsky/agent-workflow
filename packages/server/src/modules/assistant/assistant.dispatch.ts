@@ -8,7 +8,7 @@ import {
   DispatchStatus as S,
   transition,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, like, ne, notInArray, sql } from 'drizzle-orm';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
@@ -90,8 +90,12 @@ export function createDispatchQueue(
       .where(and(byOwner(id), eq(dispatches.status, S.Uncertain)))
       .get() !== undefined;
 
+  function available(c: Conversation) {
+    return !c.archived && !c.automationPaused && !uncertain(c.id);
+  }
+
   function eligible(c: Conversation) {
-    return !c.archived && !c.automationPaused && !uncertain(c.id) && !repo.pendingConfirmations(c.id).length;
+    return available(c) && !repo.pendingConfirmations(c.id).length;
   }
 
   function next(c: Conversation, enabled: (row: DispatchRecord) => boolean) {
@@ -231,6 +235,13 @@ export function createDispatchQueue(
     }
   }
   function messages(id: string) {
+    // 同一轮的操作逐项决策。其他审批未解时只回送用户已处理的卡片，不夹带任务、知识等自动消息。
+    const decisions = repo.pendingConfirmations(id).length
+      ? db
+          .select({ id: sql<number>`cast(${dispatches.subjectId} as integer)` })
+          .from(dispatches)
+          .where(and(byOwner(id), eq(dispatches.kind, K.Outbox), pending, like(dispatches.eventKey, 'decision:%')))
+      : undefined;
     const held = db
       .select({ id: sql<number>`cast(${dispatches.subjectId} as integer)` })
       .from(dispatches)
@@ -238,7 +249,9 @@ export function createDispatchQueue(
     return db
       .select({ id: outbox.id, text: outbox.text })
       .from(outbox)
-      .where(and(eq(outbox.conversationId, id), notInArray(outbox.id, held)))
+      .where(
+        and(eq(outbox.conversationId, id), notInArray(outbox.id, held), decisions && inArray(outbox.id, decisions)),
+      )
       .orderBy(asc(outbox.id))
       .all();
   }
@@ -331,6 +344,7 @@ export function createDispatchQueue(
     next,
     find,
     eligible,
+    available,
     uncertain,
     cancel,
     evidence,

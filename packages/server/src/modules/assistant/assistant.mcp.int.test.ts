@@ -420,6 +420,35 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     expect((await t.call(confirmAssistantCallOp, { id: String(body.confirmation_id) })).status).toBe(409);
   });
 
+  it.each(['confirm', 'cancel'] as const)('双确认中单独回送 %s 的结果，其他待发消息继续等候', async (decision) => {
+    const { project } = await addProject(t);
+    const ask = async (name: string) =>
+      String((await call('projects_update', { id: project.id, name })).body.confirmation_id);
+    const first = await ask('第一项');
+    const second = await ask('第二项');
+    const service = t.app.services.assistant;
+    service.queueMessage(conversationId, '其他任务的自动回送');
+    const prior = t.fake.prompts.length;
+    await service.flush(conversationId);
+    expect(t.fake.prompts).toHaveLength(prior);
+    const answer =
+      decision === 'confirm'
+        ? await t.call(confirmAssistantCallOp, { id: first })
+        : await t.call(cancelAssistantCallOp, { id: first });
+    expect(answer.status).toBe(200);
+    expect(t.fake.prompts).toHaveLength(prior + 1);
+    expect(t.fake.prompts.at(-1)?.text).toContain(first);
+    expect(t.fake.prompts.at(-1)?.text).not.toContain('其他任务的自动回送');
+    expect((await t.call(listConfirmationsOp, { id: conversationId })).body.items).toContainEqual(
+      expect.objectContaining({ id: second, status: 'pending' }),
+    );
+    await decide(second, 'cancel');
+    expect(t.fake.prompts).toHaveLength(prior + 2);
+    expect(t.fake.prompts.at(-1)?.text).toContain(second);
+    expect(t.fake.prompts.at(-1)?.text).toContain('其他任务的自动回送');
+    expect(t.fake.prompts.at(-1)?.text).not.toContain(first);
+  });
+
   it('write：在卡片上选「总是允许」后，同一操作直接执行', async () => {
     const { project } = await addProject(t);
     const first = await call('projects_update', { id: project.id, name: 'A' });
