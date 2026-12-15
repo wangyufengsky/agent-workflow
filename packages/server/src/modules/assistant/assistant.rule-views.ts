@@ -113,9 +113,14 @@ export function createRuleViews(db: Db) {
         status: rules.status,
         revision: rules.revision,
         nextRunAt: rules.nextRunAt,
-        latest: sql<
-          string | null
-        >`(SELECT id FROM ${runs} WHERE rule_id=${rules}.id AND revision=${rules}.revision ORDER BY ordinal DESC LIMIT 1)`,
+        // 满足条件、达到次数或一次性成功会推进版本号。只在这些终态回看引发停止的那版；
+        // 用户暂停、改版、过期后的在途回执均不能冒充当前结论。跳过的重叠期没有实际检查。
+        latest: sql<string | null>`(SELECT id FROM ${runs}
+          WHERE rule_id=${rules}.id AND status<>${S.Skipped}
+            AND revision=${rules}.revision - CASE
+              WHEN ${rules}.status=${R.Ended} AND ${rules}.problem IN ('satisfied','completed','limit')
+              THEN 1 ELSE 0 END
+          ORDER BY ordinal DESC LIMIT 1)`,
         problem: rules.problem,
         title: sql<string>`json_extract(${rules.spec}, '$.title')`,
       })
@@ -141,7 +146,12 @@ export function createRuleViews(db: Db) {
       more: items.length > 6,
       rules: items.slice(0, 6).map((item) => {
         const last = byId.get(item.latest ?? '');
-        return { ...item, disposition: last?.status, summary: last?.report?.summary.slice(0, 140) };
+        return {
+          ...item,
+          runRevision: last?.revision,
+          disposition: last?.status,
+          summary: last?.report?.summary.slice(0, 140),
+        };
       }),
     });
   }

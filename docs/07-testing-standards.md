@@ -244,3 +244,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 `pnpm test:live assistant-manager-quality.live` 用获准的真实模型和六条合成输入，在临时配置中固定 88,000 窗口与 8192 输出预留。要求连续三次采用不同的截止点、每条引用可达、无业务工具调用、最终事实完整。改变模型或上下文容量会影响阈值，应如实记录。设置 `AW_CONTEXT_EVIDENCE` 为临时报告路径可保存专用对照数据，不提交本地完整日志。
 
 `pnpm exec playwright test assistant-context-manager.browser --project browser` 从设置、工作区和输入区验证偏好保持、真实手动请求、缺测值、焦点恢复与失效来源。页面展示复杂历史的用例使用合成接口响应，原始调用和回查另以 OpenCode 套件验证。
+
+### 订单兼容的完整旅程
+
+`pnpm test:oc opencode.journey.oc` 在三个临时 Git 仓库中，使用 OpenCode、真实 MCP 与可控的本机模型端点。单槽下用一条消息发起两项请求，核对反问、补充、服务重启后的自动汇总、发送记录及双方原文。随后用应用时钟检查插话取消、离线补一次和按条件结束，在已应用旧摘要的请求中断言当前事实与权限。可设置 `AW_JOURNEY_EVIDENCE` 指定临时 JSON 路径，记录合成数据、槽位、物理调用、停止原因与摘要状态。此用例不衡量外部模型能力和价格。

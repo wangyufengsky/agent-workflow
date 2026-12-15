@@ -343,6 +343,16 @@ it('暂停后在途回执只写当前记录。一次失败可以手动重试，�
   await idle();
   expect((await list())[0]).toMatchObject({ id: second.id, used: 1, status: 'ended' });
   expect((await runs(second.id)).map((r) => r.status)).toEqual(['changed', 'failed']);
+  await t.call(sendAssistantMessageOp, {
+    id,
+    text: '当前还在运行吗？',
+    context: { page: AssistantPage.Home, params: {} },
+  });
+  await idle();
+  const state = t.fake.prompts.at(-1)?.system;
+  expect(state).toContain('重试成功');
+  expect(state).not.toContain('先暂停再返回');
+  expect(state).not.toContain('无停止条件，越权');
 });
 it('换时区后只重算日历，绝对时刻不动；过期时间和不带时区的绝对时刻被拒绝', async () => {
   const absolute = new Date(start + minute).toISOString();
