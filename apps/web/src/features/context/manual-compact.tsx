@@ -1,6 +1,7 @@
 import { type ContextDetailDTO, compactAssistantOp, getAssistantContextOp } from '@aw/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { callOperation } from '../../api/client.ts';
+import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY } from '../../copy/assistant-workbench.ts';
@@ -15,19 +16,23 @@ function report(data: ContextDetailDTO) {
   return state ? W.stage[state.stage] : W.noChange;
 }
 
+export async function readCompactResult(client: QueryClient, id: string, read: () => Promise<ContextDetailDTO>) {
+  const queryKey = ['context', 'assistant', id];
+  // 压缩完成事件可能早于 POST 返回。不能复用先前的读取，后续事件也可能取代本次刷新。
+  await refreshServerQueries(client, queryKey);
+  const state = client.getQueryState<ContextDetailDTO>(queryKey);
+  if (state?.status === 'success' && state.data && !state.isInvalidated && state.fetchStatus === 'idle')
+    return report(state.data);
+  // 面板未打开或刷新仍在进行时单独读取结果，不回填缓存，不重发压缩命令。
+  return report(await read());
+}
+
 export function useCompact() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
       await callOperation(compactAssistantOp, { id });
-      const queryKey = ['context', 'assistant', id];
-      await client.invalidateQueries({ queryKey, refetchType: 'none' });
-      const data = await client.fetchQuery({
-        queryKey,
-        queryFn: () => callOperation(getAssistantContextOp, { id }),
-        staleTime: 0,
-      });
-      return report(data);
+      return readCompactResult(client, id, () => callOperation(getAssistantContextOp, { id }));
     },
   });
 }
