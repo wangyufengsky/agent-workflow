@@ -81,7 +81,17 @@ export function createAssistantReturns(
       log.warn({ conversationId, messageId }, 'automatic response needs transcript recovery');
     }
   }
+  function save(conversationId: string, messageId: string, text: string, recovering = false) {
+    const saved = db
+      .insert(pending)
+      .values({ messageId, conversationId, text, createdAt: clock.now() })
+      .onConflictDoNothing()
+      .returning()
+      .get();
+    if (saved) unit.afterCommit(() => write(saved, recovering));
+  }
   return {
+    manualSummary: save,
     queue(row: DispatchRecord, text: string, recovering = false, fromReport = false) {
       if (
         !row.messageId ||
@@ -92,13 +102,7 @@ export function createAssistantReturns(
       )
         return;
       if (row.kind === K.Resume && db.select().from(waits).where(eq(waits.id, row.subjectId)).get()?.originId) return;
-      const saved = db
-        .insert(pending)
-        .values({ messageId: row.messageId, conversationId: row.conversationId, text, createdAt: clock.now() })
-        .onConflictDoNothing()
-        .returning()
-        .get();
-      if (saved) unit.afterCommit(() => write(saved, recovering));
+      save(row.conversationId, row.messageId, text, recovering);
     },
     recover() {
       for (const row of db.select().from(pending).orderBy(pending.createdAt).all()) write(row, true);

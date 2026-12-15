@@ -50,6 +50,7 @@ export const COLLABORATION_COPY = {
   clean: '独立工作区不包含未提交的改动。',
   write: '允许此 Agent 在独立工作区写入',
   summary: '汇总结果',
+  summaryLatest: (count: number) => '汇总最近 ' + count + ' 项结果',
   summaryText: '请汇总这些委派已返回的结果，注明各项来源与尚未解决的问题。',
   unavailable: '子对话已删除，返回记录仍保留。',
   queued: (position: number) => `排队第 ${position} 位`,

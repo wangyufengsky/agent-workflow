@@ -1,4 +1,5 @@
 import {
+  ASSISTANT_DELEGATION_BATCH_MAX,
   type AssistantConversationDTO,
   type CollaborationDTO,
   type DelegationDTO,
@@ -45,6 +46,9 @@ export function DelegationActions({
   const context = useAssistantPage();
   const chats = useQuery(conversationsQuery);
   if (!jobs.length) return null;
+  const ended = jobs.filter((job) => job.status !== 'running');
+  const delegationSummaryIds = ended.slice(0, ASSISTANT_DELEGATION_BATCH_MAX).map((job) => job.id);
+  const limited = ended.length > delegationSummaryIds.length;
   const parents = new Map(chats.data?.map((item) => [item.id, item.delegationParentId]));
   const active = chats.data?.some((item) => {
     if (!item.delegationActive) return false;
@@ -59,17 +63,17 @@ export function DelegationActions({
           {C.stopAll}
         </Button>
       )}
-      {showSummary && jobs.some((job) => job.status !== 'running') && (
+      {showSummary && ended.length > 0 && (
         <Button
           size="sm"
           disabled={c.busy}
           pending={send.isPending}
           onClick={() => {
             onSummary();
-            send.mutate({ id: c.id, text: C.summaryText, context });
+            send.mutate({ id: c.id, text: C.summaryText, context, delegationSummaryIds });
           }}
         >
-          {C.summary}
+          {limited ? C.summaryLatest(delegationSummaryIds.length) : C.summary}
         </Button>
       )}
       {stop.isError && <ErrorState error={stop.error} />}

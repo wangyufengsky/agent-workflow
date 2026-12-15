@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   AssistantToolName,
   ATTACHMENT_NAME_HEADER,
@@ -418,6 +419,42 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     expect(last?.text).toContain('"name": "订单服务"');
     // A second click cannot run it again.
     expect((await t.call(confirmAssistantCallOp, { id: String(body.confirmation_id) })).status).toBe(409);
+  });
+
+  it('有未决审批时，旧回送不主动派发，用户主动发言仍携带一次', async () => {
+    const { project } = await addProject(t);
+    const { body } = await call('projects_update', { id: project.id, name: '待决定的改名' });
+    expect(body).toMatchObject({ status: 'needs_confirmation' });
+    // 模拟升级前已写入、没有投递索引的回送。
+    const db = new DatabaseSync(join(t.dataDir, 'app.db'));
+    try {
+      db.prepare('insert into assistant_outbox(conversation_id,text,created_at) values (?,?,?)').run(
+        conversationId,
+        '升级时保留的旧回送',
+        1,
+      );
+    } finally {
+      db.close();
+    }
+    const previous = t.fake.prompts.length;
+    await t.app.services.assistant.flush(conversationId);
+    expect(t.fake.prompts).toHaveLength(previous);
+    for (const text of ['继续检查', '再问一次']) {
+      const idle = becomesIdle();
+      const sent = await t.call(sendAssistantMessageOp, {
+        id: conversationId,
+        text,
+        context: { page: 'home', params: {} },
+      });
+      expect(sent.status).toBe(200);
+      await idle;
+    }
+    const delivered = t.fake.prompts.slice(previous);
+    expect(delivered).toHaveLength(2);
+    expect(delivered[0]?.text).toContain('升级时保留的旧回送');
+    expect(delivered[0]?.text).toContain('继续检查');
+    expect(delivered[1]?.text).toBe('再问一次');
+    expect(t.app.services.assistant.get(conversationId).pendingConfirmationIds).toEqual([body.confirmation_id]);
   });
 
   it.each(['confirm', 'cancel'] as const)('双确认中单独回送 %s 的结果，其他待发消息继续等候', async (decision) => {

@@ -157,8 +157,12 @@ export type AssistantServiceDeps = {
 
 type TurnOutcome = Awaited<AssistantPrompt['completed']> | { requestError: unknown };
 type TurnSelection = { model: string | null; efforts: ModelEffort[] };
+// 两种来源均在独立物理会话运行。用户重新汇总不领取、不重放自动投递。
+type RestrictedWork =
+  | { batch: DispatchRecord[]; summary?: never }
+  | { summary: { ids: string[]; text: string }; batch?: never };
 type Turn = {
-  batch?: DispatchRecord[] | undefined;
+  restricted?: RestrictedWork | undefined;
   permitted?: string[];
   returned?: string;
   physicalId?: string;
@@ -588,8 +592,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     source: 'user' | 'app',
     send: (model: string | null, turn: Turn) => Promise<void>,
     onQueued: () => void = () => undefined,
-    batch?: DispatchRecord[],
+    work?: RestrictedWork,
   ): Promise<void> {
+    const batch = work?.batch;
     const state = liveOf(c.id);
     // 排队期间偏好可以变化，已经提交的消息仍使用接收时的模型和档位。
     const defaults = settings.getAll();
@@ -607,21 +612,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         flushLater(c.id);
         return;
       }
-      beginTurn(c, source, send, true, selection, batch).catch((err: unknown) =>
+      beginTurn(c, source, send, true, selection, work).catch((err: unknown) =>
         log.warn({ err, conversationId: c.id }, 'queued assistant turn did not start'),
       );
     };
     const requestModel = () => slots.request({ id: c.id, grant, moved: () => publish(c.id) });
     // 写入按实际目录先排队。等待目录时不占模型额度，也不启动模型或展开命令。
     const ready =
-      batch !== undefined ||
+      work !== undefined ||
       agentOf(c)?.role !== DevelopmentRole.Build ||
       development.writes.claim(c.id, runDirectory(c.id), () => {
         if (requestModel()) grant();
         else publish(c.id);
       });
     if (ready && requestModel()) {
-      await beginTurn(c, source, send, false, selection, batch);
+      await beginTurn(c, source, send, false, selection, work);
       return;
     }
     state.automaticQueue = source === 'app' ? (batch ?? []) : undefined;
@@ -646,10 +651,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     send: (model: string | null, turn: Turn) => Promise<void>,
     queued: boolean,
     selection: TurnSelection,
-    batch?: DispatchRecord[],
+    work?: RestrictedWork,
   ): Promise<void> {
+    const batch = work?.batch;
     const state = liveOf(c.id);
-    const agent = batch ? undefined : agentOf(c);
+    const agent = work ? undefined : agentOf(c);
     const messageId = createMessageId(clock.now());
     const variant = selection.efforts.find((e) => e.model === selection.model)?.variant ?? null;
     const started = unit.transact(() => {
@@ -671,7 +677,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     state.sending = true;
     state.busy = true;
     const turn: Turn = {
-      batch,
+      restricted: work,
       firstSeq: transcripts.nextSeq(c),
       agent,
       directory: filesDir(c.id),
@@ -732,12 +738,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   // 排队期间可能有新答复、审批或取消。只在真正发送时组装，受限回合仅得到本项证据。
   function atSend(id: string, turn: Turn, system: string) {
-    if (turn.batch)
+    if (turn.restricted)
       return (
         system +
         '\n' +
         JSON.stringify({
-          event: turn.batch.map((r) => ({ kind: r.kind, id: r.subjectId })),
+          event: turn.restricted.batch?.map((r) => ({ kind: r.kind, id: r.subjectId })),
           allowed: turn.permitted ?? [],
         })
       );
@@ -785,7 +791,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const input = {
       sessionId,
       directory,
-      agent: turn.batch ? OPENCODE_SESSION_AGENT : agentName(turn.agent),
+      agent: turn.restricted ? OPENCODE_SESSION_AGENT : agentName(turn.agent),
       ...(command !== undefined && { command }),
       efforts: turn.efforts,
       ...(model === null ? {} : { model: parseModelRef(model) }),
@@ -793,10 +799,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       text,
     };
     unit.transact(() => {
-      if (turn.batch && !readyToRun(c.id, turn.batch, DispatchStatus.Claimed))
+      if (turn.restricted?.batch && !readyToRun(c.id, turn.restricted.batch, DispatchStatus.Claimed))
         throw new AppError(ErrorCode.AssistantBusy, 'Automatic work is no longer current');
       automation.outboxBatch(c, turn.outbox ?? [], turn.id, turn.messageId);
-      for (const row of turn.batch ?? []) automatic.submit(row);
+      for (const row of turn.restricted?.batch ?? []) automatic.submit(row);
       automation.submit(turn.id, sessionId);
     });
     const request = opencode.promptAssistant({ ...input, messageId: turn.messageId });
@@ -887,7 +893,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // HTTP 传输中断不证明 Runner 已结束；保持占用，用户仍可明确停止。
     if (turn.confirmedStop === null && !confirmedOutcome(outcome)) {
       unit.transact(() => automation.markUnknown(turn.id, automatic.finish));
-      if (turn.batch) restricted.scrub(turn.messageId);
+      if (turn.restricted) restricted.scrub(turn.messageId);
       publish(c.id);
       return;
     }
@@ -897,7 +903,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     state.busy = false;
     state.permissions.clear();
     publish(c.id);
-    if (turn.batch || (!failed && turn.confirmedStop !== AssistantTurnEvent.Timeout)) flushLater(c.id);
+    if (turn.restricted?.batch || (!failed && turn.confirmedStop !== AssistantTurnEvent.Timeout)) flushLater(c.id);
   }
 
   // 等待额度不会占用发送入口。用户消息先撤下队列项，持久工作在本轮收尾时重新检查。
@@ -916,7 +922,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     return (
       !!c &&
       opencode.isConnected() &&
-      (rows.length ? automation.eligible(c) : automation.available(c) && automation.messages(id).length > 0) &&
+      (rows.length ? automation.eligible(c) : automation.available(c) && automation.messages(id, 'app').length > 0) &&
       rows.every(
         (row) =>
           row.generation === c.automationGeneration &&
@@ -950,30 +956,36 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       automatic.turnEnded(id, turn.id, reason);
       for (const row of finished) automatic.finish(row);
       const [first] = finished;
-      if (first?.status === DispatchStatus.Completed) {
-        const text = turn.outcome && 'visibleText' in turn.outcome ? turn.outcome.visibleText : turn.returned;
-        if (text) returns.queue(first, text);
-      }
+      const text = turn.outcome && 'visibleText' in turn.outcome ? turn.outcome.visibleText : turn.returned;
+      if (text && first?.status === DispatchStatus.Completed) returns.queue(first, text);
+      if (text && turn.restricted?.summary && reason === AssistantTurnEvent.Idle)
+        returns.manualSummary(id, turn.messageId, text);
     });
-    if (turn.batch) {
+    if (turn.restricted) {
       if (turn.physicalId) sessions.delete(turn.physicalId);
       restricted.finish(turn.messageId);
     }
   }
 
-  async function sendRestricted(c: Conversation, rows: DispatchRecord[], model: string | null, turn: Turn) {
+  function restrictedInput(id: string, work: RestrictedWork) {
+    const first = work.batch?.[0];
+    if (first && first.kind !== DispatchKind.Delegation) return automatic.prepare(first);
+    const ids = work.summary ? work.summary.ids : work.batch.map((row) => row.subjectId);
+    return {
+      system:
+        'Summarize the returned results once, with their sources and any incomplete work. Do not repeat the tasks.',
+      atSend: async () => {
+        const evidence = automation.evidence(id, ids);
+        return work.summary ? work.summary.text + '\n\n' + evidence : evidence;
+      },
+      tools: [],
+    };
+  }
+
+  async function sendRestricted(c: Conversation, model: string | null, turn: Turn) {
     const signal = turn.delegation.signal;
-    const [first] = rows;
-    if (!first) throw intentConflict();
-    const outcome =
-      first.kind === DispatchKind.Delegation
-        ? {
-            system:
-              'Summarize the returned results once, with their sources and any incomplete work. Do not repeat the tasks.',
-            atSend: async () => automation.evidence(rows),
-            tools: [],
-          }
-        : automatic.prepare(first);
+    if (!turn.restricted) throw intentConflict();
+    const outcome = restrictedInput(c.id, turn.restricted);
     signal.throwIfAborted();
     turn.permitted = outcome.tools;
     const sourceDirectory = turn.directory;
@@ -1021,10 +1033,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const c = repo.findConversation(id);
     if (!c || !automation.available(c)) return;
     const state = liveOf(id);
-    if (automation.messages(id).length === 0) {
+    if (automation.messages(id, 'app').length === 0) {
       const batch = automation.next(c, automatic.enabled);
       if (!batch.length) return;
-      await runTurn(c, 'app', (model, turn) => sendRestricted(c, batch, model, turn), undefined, batch);
+      await runTurn(c, 'app', (model, turn) => sendRestricted(c, model, turn), undefined, { batch });
       return;
     }
     await runTurn(c, 'app', async (model, turn) => {
@@ -1032,7 +1044,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (!usage.isRunning(id) || state.stopping || state.deleting)
         throw new AppError(ErrorCode.AssistantBusy, 'Assistant stopped before the message was sent');
       if (!readyToRun(id, [])) throw new AppError(ErrorCode.AssistantBusy, 'Automatic delivery is paused');
-      const queued = automation.messages(id);
+      const queued = automation.messages(id, 'app');
       turn.outbox = queued.map((m) => m.id);
       await prompt(c, sessionId, system(c, state.page, 'app'), queued.map((m) => m.text).join('\n\n'), model, turn);
     });
@@ -1114,7 +1126,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         });
       });
       if (action !== Action.Resume) yieldQueuedAutomation(id);
-      if (stop && state?.turn?.batch) await stopTurn(id, AssistantTurnEvent.Abort);
+      if (stop && state?.turn?.restricted?.batch) await stopTurn(id, AssistantTurnEvent.Abort);
     }
     publish(id);
     flushLater(id);
@@ -1362,7 +1374,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // 真实错误与结束统一由本轮同步 HTTP 的 completed 处理。
     if (event.type === OpencodeEventType.Error || event.type === OpencodeEventType.Idle) return;
     if (state.turn?.compacting) return;
-    if (state.turn?.batch) {
+    if (state.turn?.restricted) {
       if (state.turn.physicalId !== event.sessionId) return;
       if (event.type === OpencodeEventType.PermissionAsked) {
         opencode
@@ -1376,9 +1388,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       }
       if (event.type === OpencodeEventType.Tool || event.type === OpencodeEventType.PermissionReplied) return;
     }
-    const automaticKind = state.turn?.batch?.[0]?.kind;
-    if (!automaticKind) record(c, state.view.toEntries(event));
-    else if (state.turn) {
+    if (!state.turn?.restricted) record(c, state.view.toEntries(event));
+    else {
       for (const entry of state.view.toEntries(event))
         if (entry.kind === TranscriptEntryKind.Text)
           state.turn.returned = (state.turn.returned ?? '') + entry.data.text;
@@ -1599,10 +1610,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         !turn ||
         turn.delegation.signal.aborted ||
         sessions.get(sessionId) !== id ||
-        (turn.batch ? turn.physicalId !== sessionId : get(id).opencodeSessionId !== sessionId)
+        (turn.restricted ? turn.physicalId !== sessionId : get(id).opencodeSessionId !== sessionId)
       )
         return;
-      return { turnId: turn.id, dispatch: turn.batch?.[0] };
+      return { turnId: turn.id, dispatch: turn.restricted?.batch?.[0] };
     },
     withdrawAutomatic(id: string, subjectId: string) {
       const state = live.get(id);
@@ -1613,7 +1624,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           flushLater(id);
         }
       }
-      if (state?.turn?.batch?.some((row) => row.subjectId === subjectId) && !state.stopping && !state.deleting)
+      if (
+        state?.turn?.restricted?.batch?.some((row) => row.subjectId === subjectId) &&
+        !state.stopping &&
+        !state.deleting
+      )
         stopTurn(id, AssistantTurnEvent.Abort).catch(() =>
           log.warn({ conversationId: id }, 'cancelled work could not be stopped'),
         );
@@ -1832,12 +1847,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     findBySession(sessionId: string): Conversation | undefined {
       const id = sessions.get(sessionId);
       const turn = id ? live.get(id)?.turn : undefined;
-      if (id && turn?.batch) {
+      if (id && turn?.restricted) {
         if (turn.physicalId !== sessionId || turn.delegation.signal.aborted) return;
         return { ...get(id), opencodeSessionId: sessionId };
       }
       const c = repo.findBySession(sessionId);
-      if (c && !live.get(c.id)?.turn?.batch) return c;
+      if (c && !live.get(c.id)?.turn?.restricted) return c;
       return;
     },
     noteEffect(id: string, name: string) {
@@ -1854,7 +1869,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         (turn && automatic.blocks(c.id, turn.id))
       )
         return false;
-      if (turn?.batch) return !!turn.permitted?.includes(name) && turn.physicalId === c.opencodeSessionId;
+      if (turn?.restricted) return !!turn.permitted?.includes(name) && turn.physicalId === c.opencodeSessionId;
       if (c.workspaceId === null) return name !== AssistantToolName.DelegateWork;
       const agent = live.get(c.id)?.turn?.agent;
       return (
@@ -2258,6 +2273,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       skillIds = [],
       command,
       delegationId,
+      delegationSummaryIds,
       delivery,
     }: SendAssistantMessageRequest): Promise<AssistantConversationDTO> {
       const state = liveOf(id);
@@ -2266,6 +2282,33 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (!opencode.isConnected()) throw new AppError(ErrorCode.OpencodeNotReady, 'opencode is not ready');
       const reference = delegationId ? repo.delegationReference(id, delegationId) : undefined;
       const original = history.prepare(id);
+      if (delegationSummaryIds) {
+        // 先验证归属再改变等待和排队状态。授权进入模型时按同一组 ID 从库中重取。
+        automation.evidence(id, delegationSummaryIds);
+        unit.transact(() => {
+          automatic.userInput(id);
+          repo.updateConversation(id, { updatedAt: clock.now() });
+        });
+        yieldQueuedAutomation(id);
+        let seq: number | undefined;
+        const show = () => {
+          if (seq !== undefined) return seq;
+          seq = transcripts.nextSeq(original);
+          record(original, [{ kind: TranscriptEntryKind.UserMessage, data: { text } }]);
+          return seq;
+        };
+        await runTurn(
+          original,
+          'user',
+          async (model, turn) => {
+            turn.sourceSeq = show();
+            await sendRestricted(original, model, turn);
+          },
+          show,
+          { summary: { ids: delegationSummaryIds, text } },
+        );
+        return toDto(get(id));
+      }
       const plan = command || delegationId || delivery ? undefined : confirmedDevelopment(original, text);
       if (plan) {
         delivery = plan.proposal.delivery;
@@ -2346,7 +2389,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             turn.delegation.signal.throwIfAborted();
           }
           state.page = page;
-          const queued = c.automationPaused ? [] : automation.messages(id);
+          const queued = c.automationPaused ? [] : automation.messages(id, 'user');
           turn.outbox = queued.map((m) => m.id);
           const continuation = repo.findContinuation(id);
           const inherited =

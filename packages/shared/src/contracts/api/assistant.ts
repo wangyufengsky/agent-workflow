@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   ASSISTANT_CONTEXT_MAX_CHARS,
+  ASSISTANT_DELEGATION_BATCH_MAX,
   ASSISTANT_MESSAGE_MAX_CHARS,
   ASSISTANT_TITLE_MAX_CHARS,
 } from '../../constants/limits.ts';
@@ -197,18 +198,38 @@ export const createConversationRequestSchema = z.object({
   projectId: z.string().min(1).nullable().optional(),
 });
 
-export const sendAssistantMessageRequestSchema = z.object({
-  delivery: developmentDeliverySchema.optional(),
-  delegationId: z.string().min(1).optional(),
-  workspaceFiles: z.array(workspaceReferenceSchema).optional(),
-  command: assistantCommandSchema.optional(),
-  skillIds: assistantSkillIdsSchema.optional(),
-  id: z.string(),
-  text: z.string().trim().min(1).max(ASSISTANT_MESSAGE_MAX_CHARS),
-  context: assistantPageRefSchema,
-  /** Files attached to the message (30); the rest of the conversation can read them. */
-  attachmentIds: attachmentIdsSchema.optional(),
-});
+export const sendAssistantMessageRequestSchema = z
+  .object({
+    delivery: developmentDeliverySchema.optional(),
+    delegationId: z.string().min(1).optional(),
+    delegationSummaryIds: z
+      .array(z.string().min(1))
+      .min(1)
+      .max(ASSISTANT_DELEGATION_BATCH_MAX)
+      .refine((ids) => new Set(ids).size === ids.length)
+      .optional(),
+    workspaceFiles: z.array(workspaceReferenceSchema).optional(),
+    command: assistantCommandSchema.optional(),
+    skillIds: assistantSkillIdsSchema.optional(),
+    id: z.string(),
+    text: z.string().trim().min(1).max(ASSISTANT_MESSAGE_MAX_CHARS),
+    context: assistantPageRefSchema,
+    /** Files attached to the message (30); the rest of the conversation can read them. */
+    attachmentIds: attachmentIdsSchema.optional(),
+  })
+  .refine(
+    (input) =>
+      !input.delegationSummaryIds ||
+      !(
+        input.delegationId ||
+        input.delivery ||
+        input.command ||
+        input.workspaceFiles?.length ||
+        input.attachmentIds?.length ||
+        input.skillIds?.length
+      ),
+    'Delegation summaries cannot include commands, attachments, skills or delivery instructions',
+  );
 export type SendAssistantMessageRequest = z.infer<typeof sendAssistantMessageRequestSchema>;
 
 export const replyAssistantPermissionRequestSchema = z.object({

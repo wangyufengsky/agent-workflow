@@ -116,8 +116,9 @@ it('停在提交后或领取后可恢复，已收与未知不盲发，重启两�
     undefined,
   ]);
   expect(fake.prompts.map((p) => p.text).sort()).toEqual([pending, claimed].map((id) => 'payload-' + id).sort());
-  expect(queue.messages(unknown)).toEqual([]);
-  expect(queue.messages(legacy)).toMatchObject([{ text: 'pre-migration' }]);
+  expect(queue.messages(unknown, 'app')).toEqual([]);
+  expect(queue.messages(unknown, 'user')).toEqual([]);
+  expect(queue.messages(legacy, 'user')).toMatchObject([{ text: 'pre-migration' }]);
   await ask(unknown, '人工检查');
   await idle(unknown);
   expect(fake.prompts.at(-1)?.text).toBe('人工检查');
@@ -131,7 +132,8 @@ it('停在提交后或领取后可恢复，已收与未知不盲发，重启两�
   expect((await t.call(changeAssistantAutomationOp, { ...action, action: Action.Acknowledge })).body.uncertain).toBe(
     false,
   );
-  expect(queue.messages(unknown)).toEqual([]);
+  expect(queue.messages(unknown, 'app')).toEqual([]);
+  expect(queue.messages(unknown, 'user')).toEqual([]);
   expect(fake.prompts.at(-1)?.text).toBe('人工检查');
 });
 

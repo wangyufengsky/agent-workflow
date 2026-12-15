@@ -39,7 +39,7 @@ import {
   updateConversationOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -124,6 +124,81 @@ it('额度为一时复用开发会话槽位，两个来源的结果各回传一�
   app.fake.enqueue(script().text('继续'));
   expect(await ask()).not.toContain('Delegation result');
 });
+it('用户指定已返回的委派再汇总时只在无工具会话提供所选证据，不改变普通消息和自动投递', async () => {
+  app.fake.enqueue(script().text('普通人工对话'));
+  await ask();
+  const originalSession = app.fake.prompts.at(-1)?.sessionId;
+  app.fake.enqueue(script().text('核对结论甲，来源 a.ts:1'), { agent: DEVELOPMENT_AGENT_NAME[Role.Readonly] });
+  app.fake.enqueue(script().text('已自动汇总甲'), { agent: OPENCODE_SESSION_AGENT });
+  const a = (await app.call(delegateConversationOp, input('核对甲'))).body;
+  await wait(a.childId);
+  await wait(id);
+  app.fake.enqueue(script().text('核对结论乙，来源 b.ts:2'), { agent: DEVELOPMENT_AGENT_NAME[Role.Readonly] });
+  app.fake.enqueue(script().text('已自动汇总乙'), { agent: OPENCODE_SESSION_AGENT });
+  const b = (await app.call(delegateConversationOp, input('核对乙'))).body;
+  await wait(b.childId);
+  await wait(id);
+  const previous = app.fake.prompts.map((p) => p.sessionId);
+  const request = {
+    id,
+    text: '请汇总这些委派的结果',
+    context: { page: AssistantPage.Home, params: {} },
+    delegationSummaryIds: [a.id],
+  };
+  const create = vi.spyOn(app.fake, 'createSession');
+  // 私有临时会话可能在文本事件流送完前被清理。只应看到一次同步请求的完整结果。
+  const promptAssistant = app.fake.promptAssistant.bind(app.fake);
+  vi.spyOn(app.fake, 'promptAssistant').mockImplementationOnce((input) => {
+    const sent = promptAssistant(input);
+    return { ...sent, completed: sent.completed.then((value) => ({ ...value, visibleText: '甲项汇总与来源' })) };
+  });
+  app.fake.enqueue(script().text('甲项汇总'), { agent: OPENCODE_SESSION_AGENT });
+  expect((await app.call(sendAssistantMessageOp, request)).status).toBe(200);
+  await wait(id);
+  const prompt = app.fake.prompts.at(-1);
+  expect(prompt?.agent).toBe(OPENCODE_SESSION_AGENT);
+  expect(previous).not.toContain(prompt?.sessionId);
+  expect(create.mock.calls.at(-1)?.[0].permission).toEqual([{ permission: '*', pattern: '*', action: 'deny' }]);
+  expect(app.fake.sessions.some((s) => s.id === prompt?.sessionId)).toBe(false);
+  expect(prompt?.text).toContain(request.text);
+  expect(prompt?.text).toContain('核对结论甲');
+  expect(prompt?.text).toContain(a.childId);
+  expect(prompt?.text).not.toContain('核对结论乙');
+  const transcript = JSON.stringify(app.app.services.assistant.history(id).entries);
+  expect(transcript).toContain(request.text);
+  expect(transcript).toContain('甲项汇总与来源');
+  expect(transcript.split('甲项汇总')).toHaveLength(2);
+  expect(transcript).not.toContain('Delegation result');
+  app.fake.enqueue(script().text('普通人工对话'));
+  expect(await ask()).not.toContain('核对结论甲');
+  expect(app.fake.prompts.at(-1)?.agent).toBe(DEVELOPMENT_AGENT_NAME[Role.Build]);
+  expect(app.fake.prompts.at(-1)?.sessionId).toBe(originalSession);
+  expect(app.fake.prompts).toHaveLength(previous.length + 2);
+});
+
+it('手动汇总拒绝其他父对话、仍在运行的委派和混合指令，拒绝前不排队也不写入正文', async () => {
+  app.fake.enqueue(script().hang());
+  const job = (await app.call(delegateConversationOp, input('正在核对'))).body;
+  const request = {
+    id,
+    text: '限定范围内的汇总请求',
+    context: { page: AssistantPage.Home, params: {} },
+    delegationSummaryIds: [job.id],
+  };
+  expect((await app.call(sendAssistantMessageOp, request)).status).toBe(404);
+  await app.call(stopDelegationOp, { id, delegationId: job.id });
+  const other = (await app.call(createConversationOp, {})).body.id;
+  expect((await app.call(sendAssistantMessageOp, { ...request, id: other })).status).toBe(404);
+  expect((await app.call(sendAssistantMessageOp, { ...request, delegationId: job.id })).status).toBe(400);
+  expect((await app.call(sendAssistantMessageOp, { ...request, delegationSummaryIds: [job.id, job.id] })).status).toBe(
+    400,
+  );
+  for (const owner of [id, other]) {
+    expect(app.app.services.assistant.get(owner).busy).toBe(false);
+    expect(JSON.stringify(app.app.services.assistant.history(owner).entries)).not.toContain(request.text);
+  }
+});
+
 it('同键并发只创建一个委派，变更材料或目标与原调用冲突', async () => {
   const first = input('核对收据');
   app.fake.enqueue(script().text('收据正确'));

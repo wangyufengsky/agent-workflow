@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { OPENCODE_SESSION_AGENT } from '@aw/shared';
 import { type APIRequestContext, expect } from '@playwright/test';
 import { diagnosticServer } from '../packages/server/test/helpers/language-server.ts';
 import { test } from './assistant-fixtures.ts';
@@ -48,7 +49,7 @@ test('从自然语言发起委派、补充说明并返回主会话汇总，语�
   async function queue(agent: string, steps: FakeStep[]) {
     const response = await request.post(API_BASE + '/dev/fake-opencode/scripts', {
       headers: AUTH,
-      data: { match: { agent, directory }, steps },
+      data: { match: agent === OPENCODE_SESSION_AGENT ? { agent } : { agent, directory }, steps },
     });
     expect(response.ok()).toBeTruthy();
   }
@@ -103,9 +104,13 @@ test('从自然语言发起委派、补充说明并返回主会话汇总，语�
   await expect(stream).not.toContainText(/fixture-private-value|fixture-hidden-output/);
   await page.getByRole('link', { name: '返回主会话' }).click();
   await expect(row).toHaveCount(1);
-  await queue('aw-development-build', [{ type: 'text', text: '汇总完成，见第 3 行。' }]);
+  await queue(OPENCODE_SESSION_AGENT, [{ type: 'text', text: '汇总完成，见第 3 行。' }]);
   await button('更多协作操作').click();
+  const summary = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/assistant/conversations/' + id + '/messages'),
+  );
   await button('汇总结果').click();
+  expect((await summary).postDataJSON()).toMatchObject({ delegationSummaryIds: [delegationId] });
   await expect(stream).toContainText('汇总完成，见第 3 行。');
   await openWorkspaceTab(page, '工具');
   const paths = page.getByLabel('工作区相对路径，每行一个');

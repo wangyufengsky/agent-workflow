@@ -78,6 +78,8 @@ export const SCHEDULE_RUNS_SHOWN = 20;
 export const SCHEDULE_EVERY_HOURS = [1, 2, 3, 4, 6, 8, 12] as const;
 /** A conversation's title taken from its first message is cut to this length. */
 export const ASSISTANT_TITLE_MAX_CHARS = 40;
+/** 自动返回及按用户选择重新汇总时，每轮最多读取的委派条数。 */
+export const ASSISTANT_DELEGATION_BATCH_MAX = 64;
 /** One message to the assistant. */
 export const ASSISTANT_MESSAGE_MAX_CHARS = 20_000;
 /** Charts the assistant draws in a conversation (35 §3, D140). */
