@@ -393,6 +393,31 @@ it('K05 当前必需指令本身超限才阻断，缩小输入后原意图可继
   latest.content = '必须核对 A';
   expect(planWindow(wire, history, scope, L, 'retry').window.reason).toBeNull();
 });
+it('K07 目标与限制不占用事实名额，跨代追加新事实仍按上限退出旧事实', () => {
+  const { history } = fixture('text', 222872);
+  const first = history[0];
+  const next = history[2];
+  const body = first?.parts[0];
+  const added = next?.parts[0];
+  if (!first || !next || body?.type !== 'text' || added?.type !== 'text') throw new Error('Missing user input');
+  const constraints = Array.from({ length: 20 }, (_, i) => `禁止写入环境 ${i}。`);
+  const facts = Array.from({ length: 18 }, (_, i) => `项目事实 ${i} 已核实。`);
+  body.text = ['整理项目报告。', ...constraints, ...facts].join('\n');
+  added.text = '项目事实 18 已核实。';
+  const users = new Set([first.info.id, next.info.id]);
+  const start = checkpoint(history, 1, users, hash, 0)?.state;
+  if (!start) throw new Error('Missing first checkpoint');
+  expect(start.anchors.filter((a) => a.kind === 'fact')).toHaveLength(18);
+  const end = checkpoint(history, 3, users, hash, 1, start)?.state;
+  if (!end) throw new Error('Missing next checkpoint');
+  expect(end.anchors.filter((a) => a.kind === 'goal')).toHaveLength(1);
+  expect(end.anchors.filter((a) => a.kind === 'constraint')).toHaveLength(constraints.length);
+  const retained = end.anchors.filter((a) => a.kind === 'fact');
+  expect(retained).toHaveLength(18);
+  expect(retained.at(0)?.start).toBe(body.text.indexOf(facts[1] ?? ''));
+  expect(retained.at(-1)?.partId).toBe(added.id);
+});
+
 it('K08 追加只扫描增量，篡改、回撤、删除均不能应用旧水位', () => {
   const { history } = fixture('text', 222872);
   const first = checkpoint(history, 16, new Set(), hash, 0)?.state;

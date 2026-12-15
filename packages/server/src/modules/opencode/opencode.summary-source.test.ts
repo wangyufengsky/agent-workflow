@@ -284,6 +284,13 @@ it.each([
   ['禁止以下操作：\n１．自动退款。\n２．写入正式环境。', '２．写入正式环境。'],
   ['更正：不\n允许自动退款。', '允许自动退款。'],
   ['Do not\nsend the file.', 'send the file.'],
+  ['请勿\n向外网发布。', '向外网发布。'],
+  ['先别\r\n推送分支。', '推送分支。'],
+  ['不能\n覆盖原件。', '覆盖原件。'],
+  ['不准\n更新正式库。', '更新正式库。'],
+  ['Don’t\npublish this build.', 'publish this build.'],
+  ['本次仅限\n沙箱演练。', '沙箱演练。'],
+  ['不\npush 到生产。', 'push 到生产。'],
   ['禁止以下操作：\n- 自动退款。\n- 写入正式环境。', '- 写入正式环境。'],
   ['不得执行：\n1. 自动退款。\n2. 写入正式环境。', '写入正式环境。'],
 ])('R1 否定与其换行对象或列表保持同一原文范围（%s）', (directive, partial) => {
@@ -291,6 +298,9 @@ it.each([
   history[0] = entry('first', 'user', directive + '\n' + '样本。'.repeat(220));
   const plan = checked(history);
   expect.soft([...plan.menu.values()].some((p) => p.visible === partial)).toBe(false);
+  const decision = { kind: 'decision', ref: 'm1p1', quote: partial };
+  const fact = { kind: 'fact', ref: 'm2p2', quote: sentence };
+  expect.soft(approveSummary(plan, JSON.stringify({ version: 1, items: [decision, fact] })).candidate).toBeUndefined();
   const { candidate } = approveSummary(plan, JSON.stringify({ version: 2, refs: ['m2p2'] }));
   expect(candidate?.references).toContainEqual(
     expect.objectContaining({ kind: 'constraint', quote: directive, offset: 0 }),

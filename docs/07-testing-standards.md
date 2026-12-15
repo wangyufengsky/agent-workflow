@@ -267,7 +267,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 | 层次 | 常驻入口 | 断言 |
 | --- | --- | --- |
-| 单元 | `pnpm test packages/opencode-plugin/src/window.test legacy-history.test opencode.summary-source.test` | K02–K05、K07–K08、K10。只在本地组装超限基准，覆盖纯文本、混合工具、错误和长参数，核对连续序号、协议配对、否定与更正。 |
+| 单元 | `pnpm test packages/opencode-plugin/src/window.test legacy-history.test context/evidence.test opencode.summary-source.test` | K02–K05、K07–K08、K10。只在本地组装超限基准，覆盖纯文本、混合工具、错误和长参数，核对连续序号、协议配对、否定与更正。用中英文跨行限制核对摘要菜单与实际请求，检查去掉否定词后的动作不能独立入选。 |
 | 集成 | `pnpm test:int opencode.manager.int assistant.relay.int assistant.session-list.int assistant.session-checks.int assistant.rules.int` | 失去所有者、半页、重复提交、冷启、归档回滚、权限撤销、查询数量、同刻竞争、坏行、旧版释放和试跑。 |
 | 真实运行时 | `pnpm test:oc opencode.ownership.oc opencode.window.oc opencode.scale.oc opencode.permissions.oc opencode.discovery.oc opencode.pressure.oc opencode.evidence.oc opencode.recovery.oc` | K01–K12。受控 SDK 请求中检查实际工具、模型响应、分发与磁盘效果。单槽同轮按工具实际送达的完整源行重建校验文件，累计唯一新增字节，扣除包装、行号和换行。每次首次收到新分片才计有效一步，同批多片只计一步。分别核对压前和压后安全量、首中末代哨兵、回查失效及零原生代压。区分过长、认证、限流和无进展。恢复步成功读到失败日志时还要核实下一次模型请求收到该文件并完成，同时保留反复读不到文件的终止对照。 |
 | 业务 | `pnpm test:oc opencode.investigation.oc opencode.wake.oc opencode.journey.oc` | 固定提交检索、按行取证后再搜索并核对原始调用与回执配对、回信后收回、七次仅通知、撤权、同一检查 ID 跨等待和冷启、满足后再推进两个周期。 |

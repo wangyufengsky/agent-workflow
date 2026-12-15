@@ -7,6 +7,18 @@ function markerOnly(unit: string) {
   return listMarker.exec(end)?.[0] === end;
 }
 
+// 口语里的“别”要保留否定作用，但“分别”“识别”“别名”并非禁止事项。
+const imperative =
+  /(?:^|[\s，、：:；;,.。！？!?]|请|先|暂时|这次|本次|千万|切记|现在|也|还|都|可)别(?!名|人|的|处|扭)|别[再动]/u;
+function awaitsObject(text: string) {
+  return (
+    /(?:不|不[得能准许应可]|不允许|禁止|严禁|勿|不要|未经|拒绝|仅限|限于|只能|\b(?:no|not|never|without|except|forbidden|cannot|\w+n['’]t))$/iu.test(
+      text,
+    ) ||
+    (text.endsWith('别') && imperative.test(text))
+  );
+}
+
 // 拆句时不把小数、千位分隔符、冒号或相邻分句当作边界。
 export function statements(text: string) {
   const units = text
@@ -31,10 +43,7 @@ export function statements(text: string) {
     let restricted = restriction(unit);
     let previous = unit;
     while (next) {
-      const pending =
-        /(?:不|不得|禁止|严禁|切勿|不要|不许|不可|未经|拒绝|\b(?:not|never|without|except|forbidden|cannot))$/iu.test(
-          previous,
-        );
+      const pending = awaitsObject(previous);
       const numbered = markerOnly(previous) || (restricted && /\s\p{Nd}+\.$/u.test(previous));
       if (
         !pending &&
@@ -54,7 +63,8 @@ export function statements(text: string) {
   return result;
 }
 export function restriction(text: string) {
-  return /不\s*\p{Script=Han}|禁[止用]|严禁|尚未|无权|未[获准授确经]|免于|无须|只[能许可做读限在用对向]|仅|限于|最多|至少|上限|下限|撤[销回]|拒绝|无效|停[止用]|必须|[须需]经|须[在由人]|核准|务必|除非|不许|勿|别[再动]|未批准|允许|授权|审批|\b(?:no|never|not|only|must|forbid(?:den)?|cannot|without|(?:don|can|mustn|shouldn|mayn|won|isn|aren|couldn)['’]t|limit(?:ed)?|except|revoked?|denied|allowed?)\b/iu.test(
+  if (imperative.test(text)) return true;
+  return /不\s*[\p{Script=Han}A-Za-z]|禁[止用]|严禁|尚未|无权|未[获准授确经]|免于|无须|只[能许可做读限在用对向]|仅|限于|最多|至少|上限|下限|撤[销回]|拒绝|无效|停[止用]|必须|[须需]经|须[在由人]|核准|务必|除非|不许|勿|未批准|允许|授权|审批|\b(?:no|never|not|only|must|forbid(?:den)?|cannot|without|(?:don|can|mustn|shouldn|mayn|won|isn|aren|couldn)['’]t|limit(?:ed)?|except|revoked?|denied|allowed?)\b/iu.test(
     text,
   );
 }

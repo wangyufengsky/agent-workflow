@@ -6,6 +6,7 @@ type Digest = (value: unknown) => string;
 type Row = Messages[number];
 type Tool = Extract<Row['parts'][number], { type: 'tool' }>;
 const evidenceLimit = 18;
+const isEvidence = (a: SourceAnchor) => a.kind === 'fact' || a.kind === 'open' || a.kind === 'native';
 const recentActions = 10;
 export function closed(m: Row) {
   return (
@@ -140,6 +141,8 @@ export function receipt(p: Tool, hash: Digest): ActionReceipt {
 }
 function coordinates(m: Row, seq: number, user: boolean, goal: boolean, prior: SourceAnchor[]) {
   const anchors: SourceAnchor[] = [];
+  // 目标、限制与明确更正单独保留，不占用普通事实的名额。
+  let evidenceCount = 0;
   if (!user && m.info.role === 'user') return anchors;
   for (const p of m.parts) {
     if (p.type !== 'text' || p.ignored || p.synthetic) continue;
@@ -171,9 +174,7 @@ function coordinates(m: Row, seq: number, user: boolean, goal: boolean, prior: S
                   : undefined;
       if (!kind) continue;
       const a: SourceAnchor = { seq, messageId: m.info.id, partId: p.id, start, length: text.length, kind };
-      if (kind === 'fact' || kind === 'open' || kind === 'native') {
-        if (anchors.length >= evidenceLimit) continue;
-      }
+      if (isEvidence(a) && evidenceCount >= evidenceLimit) continue;
       const previous = anchors.at(-1);
       if (
         !user &&
@@ -185,8 +186,10 @@ function coordinates(m: Row, seq: number, user: boolean, goal: boolean, prior: S
         previous.length += a.length;
         continue;
       }
-      if (!prior.some((b) => b.messageId === a.messageId && b.partId === a.partId && b.start === a.start))
+      if (!prior.some((b) => b.messageId === a.messageId && b.partId === a.partId && b.start === a.start)) {
         anchors.push(a);
+        if (isEvidence(a)) evidenceCount++;
+      }
     }
   }
   return anchors;
@@ -299,7 +302,7 @@ export function checkpoint(
   state.last = target.info.id;
   state.generation = parent + 1;
   state.parent = parent;
-  const facts = state.anchors.filter((a) => ['fact', 'open', 'native'].includes(a.kind));
+  const facts = state.anchors.filter(isEvidence);
   const drop = new Set(facts.slice(0, -evidenceLimit));
   state.anchors = state.anchors.filter((a) => !drop.has(a));
   // 未知写入拥有单独的核对位置，不能被后续成功批次挤掉。完整来源仍按索引逐条回查。
