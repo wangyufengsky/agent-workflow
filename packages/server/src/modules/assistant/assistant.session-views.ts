@@ -38,6 +38,7 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
     const { id, projectName, branch, commit, goal, status, problem } = row;
     if (!access.available(row.grantId, row.ownerId, row.targetId))
       return { id, status, problem: problem ?? 'source_unavailable', result: null };
+    if (status === R.Cancelled) return { id, projectName, branch, commit, goal, status, problem, result: null };
     const result = db
       .select({
         text: messages.text,

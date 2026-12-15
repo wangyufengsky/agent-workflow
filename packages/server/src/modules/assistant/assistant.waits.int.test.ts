@@ -156,7 +156,13 @@ it.each(['any', 'cancel', 'timeout', 'continue', 'manual'] as const)(
     await settle();
     expect(t.fake.prompts).toHaveLength(1);
     expect(JSON.stringify(t.fake.prompts[0])).toContain('先到结论');
-    if (action !== 'cancel') expect((await two.reply('迟到结论')).body.late).toBe(true);
+    const late = await two.reply('迟到结论');
+    expect(late.status).toBe(201);
+    expect(late.body.late).toBe(true);
+    expect((await detail(two.requestId)).messages.at(-1)).toMatchObject({ late: true, text: '迟到结论' });
+    expect((await two.reply('再写一次')).status).toBe(409);
+    if (action === 'cancel') expect((await detail(two.requestId)).status).toBe('cancelled');
+    expect((await list()).lastWait?.received).toBe(1);
     clock.advance(120_000);
     await settle();
     expect(t.fake.prompts).toHaveLength(1);
@@ -166,6 +172,28 @@ it.each(['any', 'cancel', 'timeout', 'continue', 'manual'] as const)(
     );
   },
 );
+it.each(['any', 'continue', 'deadline'] as const)('结算后同毫秒的回复不改写尚未派发的汇总（%s）', async (mode) => {
+  const one = await request(a, b);
+  const two = await request(a, c);
+  const saved = await wait(a, [one.requestId, two.requestId], mode === 'any' ? 'any' : 'all');
+  await one.reply('结算内');
+  if (mode === 'continue') await t.call(changeSessionWaitOp, { id: a, waitId: saved.body.id, action: 'continue' });
+  if (mode === 'deadline') {
+    clock.advance(60_000);
+    await settle();
+  }
+  expect((await list()).lastWait?.received).toBe(1);
+  expect((await two.reply('结算外')).body.late).toBe(true);
+  const { dataDir } = t;
+  await t.close();
+  t = await createTestApp({ dataDir, clock });
+  await pause(a, A.Resume);
+  await settle();
+  expect(t.fake.prompts).toHaveLength(1);
+  expect(t.fake.prompts[0]?.text).toContain('结算内');
+  expect(t.fake.prompts[0]?.text).not.toContain('结算外');
+  expect((await list()).lastWait?.received).toBe(1);
+});
 it('拒绝跨三方的阻塞环，全部失败也只汇总一轮', async () => {
   const one = await request(a, b),
     two = await request(b, c),

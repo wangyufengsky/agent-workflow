@@ -14,7 +14,7 @@ import {
   transition,
   SessionWaitStatus as W,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { WorkInvocation } from './assistant.automatic.ts';
 import { intentConflict } from './assistant.dispatch.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
@@ -55,7 +55,7 @@ export function createSessionWaits(
       .select()
       .from(waits)
       .where(and(owner(id), isNotNull(waits.endedAt)))
-      .orderBy(desc(waits.endedAt))
+      .orderBy(desc(waits.endedAt), sql`rowid DESC`)
       .get();
   const byId = (id: string) => db.select().from(waits).where(eq(waits.id, id)).get();
   const forRequest = (id: string) =>
@@ -76,13 +76,23 @@ export function createSessionWaits(
       .all()
       .map((r) => r.request);
   const relevant = (wait: Wait, row: Request) =>
-    row.finishedAt !== null &&
-    row.finishedAt <= (wait.endedAt ?? Infinity) &&
-    row.finishedAt <= (wait.deadlineAt ?? Infinity);
+    wait.settledIds?.includes(row.id) ??
+    (row.finishedAt !== null &&
+      row.finishedAt <= (wait.endedAt ?? Infinity) &&
+      row.finishedAt <= (wait.deadlineAt ?? Infinity));
   function info(wait: Wait): SessionWaitDTO {
     const rows = items(wait.id);
     return {
-      ...wait,
+      id: wait.id,
+      ownerId: wait.ownerId,
+      mode: wait.mode,
+      status: wait.status,
+      reason: wait.reason,
+      resumeInstruction: wait.resumeInstruction,
+      deadlineAt: wait.deadlineAt,
+      createdAt: wait.createdAt,
+      endedAt: wait.endedAt,
+      problem: wait.problem,
       members: rows.map((row) => row.id),
       received: rows.filter((row) => relevant(wait, row) && row.status === R.Answered).length,
     };
@@ -100,9 +110,16 @@ export function createSessionWaits(
   function move(wait: Wait, event: E, problem: string | null = null) {
     const status = transition(sessionWaitMachine, wait.status, event);
     const endedAt = event === E.Activate ? null : clock.now();
+    // 同一毫秒可以有多个提交，派发时不能用结束时间反推当时已收到的成员。
+    const settledIds =
+      endedAt === null
+        ? null
+        : items(wait.id)
+            .filter((row) => relevant(wait, row))
+            .map((row) => row.id);
     const saved = db
       .update(waits)
-      .set({ status, endedAt, problem })
+      .set({ status, endedAt, problem, settledIds })
       .where(and(eq(waits.id, wait.id), eq(waits.status, wait.status), open))
       .returning()
       .get();

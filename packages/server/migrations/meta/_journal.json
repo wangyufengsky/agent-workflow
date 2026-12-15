@@ -575,6 +575,13 @@
       "when": 1797308174207,
       "tag": "0081_context_manager",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "6",
+      "when": 1797311906485,
+      "tag": "0082_freeze_wait_results",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,1 @@
+ALTER TABLE `assistant_session_waits` ADD `settled_ids` text;

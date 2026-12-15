@@ -221,7 +221,11 @@ export function createSessionExchange(
       const dispatch = invocation?.dispatch;
       if (dispatch && (dispatch.kind === K.Clarification ? dispatch.subjectId : waits.origin(invocation)) !== row.id)
         throw sessionDenied();
-      if (row.finishedAt !== null || lastMessage(row.id)?.id !== replyTo) throw intentConflict();
+      const cancelledAnswer =
+        row.status === R.Cancelled &&
+        (row.problem === 'user_cancel' || row.problem === 'assistant_cancel') &&
+        kind === M.Answer;
+      if ((row.finishedAt !== null && !cancelledAnswer) || lastMessage(row.id)?.id !== replyTo) throw intentConflict();
       if (supplement ? row.ownerId !== fromId || (dispatch && row.status !== R.Clarification) : row.targetId !== fromId)
         throw sessionDenied();
       authorize(row);
@@ -229,8 +233,10 @@ export function createSessionExchange(
       const now = clock.now();
       const all = waits.forRequest(row.id);
       const late =
-        all.length > 0 &&
-        all.every((wait) => wait.endedAt !== null || (wait.deadlineAt !== null && wait.deadlineAt < now));
+        cancelledAnswer ||
+        (!supplement &&
+          all.length > 0 &&
+          all.every((wait) => wait.endedAt !== null || (wait.deadlineAt !== null && wait.deadlineAt < now)));
       const message = db
         .insert(messages)
         .values({
@@ -251,6 +257,11 @@ export function createSessionExchange(
         .returning()
         .get();
       if (!message) throw intentConflict();
+      // 在途答复仍可查证，但取消后的终态、等待和自动投递均不再推进。
+      if (cancelledAnswer) {
+        changed(row.ownerId, row.targetId);
+        return message;
+      }
       // 正在排队的目标会在获得额度时取最新时间线。收件人已开始时，旧 replyTo 失效，另排一次。
       if (supplement && row.status === R.Pending) {
         db.update(requests).set({ updatedAt: now }).where(eq(requests.id, row.id)).run();

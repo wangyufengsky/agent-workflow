@@ -111,6 +111,8 @@ export const sessionWaits = sqliteTable(
     deadlineAt: integer('deadline_at'),
     createdAt: integer('created_at').notNull(),
     endedAt: integer('ended_at'),
+    // 结算时已终止的成员。只存引用，展示和派发时仍需重新核验授权。
+    settledIds: text('settled_ids', { mode: 'json' }).$type<string[]>(),
     problem: text('problem'),
   },
   (t) => [
