@@ -121,7 +121,7 @@ test('输入区的上下文详情区分候选与实际采用，核对锚点，�
           legacy: false,
           references: [ref],
           events: [
-            { ...audit, status: 'generated' },
+            { ...audit, status: 'generated', cacheRead: 372, cacheWrite: 0 },
             { ...audit, status: 'applied', at: audit.at - 100, before: 35000, after: 27500 },
             { ...audit, status: 'rejected', at: audit.at - 200, reason: 'not_smaller' },
             { ...audit, status: 'invalidated', at: audit.at - 300, reason: 'source_changed' },
@@ -148,10 +148,20 @@ test('输入区的上下文详情区分候选与实际采用，核对锚点，�
   const context = drawer(page);
   await expect(context).toContainText('已应用');
   await expect(context).toContainText('候选已生成');
+  const candidate = context
+    .locator('details')
+    .filter({ has: page.locator('summary').filter({ hasText: '候选已生成' }) })
+    .last();
+  await candidate.locator('summary').first().click();
+  await expect(candidate).toContainText('管理员未缓存输入 / 输出');
+  await expect(candidate).toContainText('缓存读取 / 写入');
+  await expect(candidate).toContainText('372 / 0');
+  await expect(context).toContainText('暂无测量 / 暂无测量');
   await expect(context).toContainText('上游报告费用');
   try {
     await patchSettings(request, { 'network.offline': true });
     await expect(context).not.toContainText('上游报告费用');
+    await expect(context).toContainText('372 / 0');
     await expect(context).toContainText('候选已生成');
   } finally {
     await patchSettings(request, { 'network.offline': false });

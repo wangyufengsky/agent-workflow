@@ -54,6 +54,12 @@ function Audit({ event, anchor }: { event: SummaryAudit; anchor?: string | undef
                 {fmt(event.inputTokens)} / {fmt(event.outputTokens)}
               </dd>
             </div>
+            <div>
+              <dt>{C.cache}</dt>
+              <dd>
+                {fmt(event.cacheRead ?? null)} / {fmt(event.cacheWrite ?? null)}
+              </dd>
+            </div>
             {!offline && (
               <div>
                 <dt>{C.cost}</dt>

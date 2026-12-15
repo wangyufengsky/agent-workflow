@@ -144,7 +144,10 @@ export type OpencodeClient = {
     input: SessionRequest &
       Pick<PromptInput, 'system' | 'model' | 'text' | 'efforts'> & {
         agent?: string;
-        onUsage?(tokens: { input: number; output: number }, cost: number): void;
+        onUsage?(
+          tokens: { input: number; output: number; cache?: { read: number; write: number } },
+          cost: number,
+        ): void;
       },
   ): Promise<string>;
   promptImage(input: ImagePromptInput): Promise<string>;

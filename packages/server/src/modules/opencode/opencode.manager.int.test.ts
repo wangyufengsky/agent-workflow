@@ -132,7 +132,7 @@ it('单槽合并预算意图，前台优先，按实际目录选定无工具角�
   let permission: unknown;
   const generated = vi.spyOn(t.fake, 'promptDocument').mockImplementation(async (input) => {
     permission = t.fake.sessions.find((s) => s.id === input.sessionId)?.permission;
-    input.onUsage?.({ input: 3122, output: 64 }, 0.014);
+    input.onUsage?.({ input: 3122, output: 64, cache: { read: 128, write: 96 } }, 0.014);
     return result;
   });
   await report({ after: 100 });
@@ -163,12 +163,20 @@ it('单槽合并预算意图，前台优先，按实际目录选定无工具角�
   expect((await detail()).management?.events[0]).toMatchObject({
     status: 'generated',
     inputTokens: 3122,
+    cacheRead: 128,
+    cacheWrite: 96,
     outputTokens: 64,
     cost: 0.014,
     model: manager,
   });
   await t.call(updateSettingsOp, { 'network.offline': true });
-  expect((await detail()).management?.events[0]).toMatchObject({ inputTokens: 3122, outputTokens: 64, cost: null });
+  expect((await detail()).management?.events[0]).toMatchObject({
+    inputTokens: 3122,
+    cacheRead: 128,
+    cacheWrite: 96,
+    outputTokens: 64,
+    cost: null,
+  });
   await t.call(updateSettingsOp, { 'network.offline': false });
   expect((await detail()).management?.events[0]?.cost).toBe(0.014);
   const finishNext = hold();

@@ -44,6 +44,8 @@ export const summaryAuditSchema = z.object({
   before: count.nullable(),
   after: count.nullable(),
   inputTokens: count.nullable(),
+  cacheRead: count.nullable().optional(),
+  cacheWrite: count.nullable().optional(),
   outputTokens: count.nullable(),
   cost: z.number().nonnegative().nullable(),
 });

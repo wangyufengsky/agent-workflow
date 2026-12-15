@@ -347,6 +347,8 @@ export function createAssistantManager(deps: Services) {
             text: selectionSource(plan),
             onUsage: (tokens, cost) => {
               usage.inputTokens = tokens.input;
+              usage.cacheRead = tokens.cache?.read ?? null;
+              usage.cacheWrite = tokens.cache?.write ?? null;
               usage.outputTokens = tokens.output;
               usage.cost = cost;
             },
