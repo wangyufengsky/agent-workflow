@@ -64,15 +64,27 @@ it(
       facts.answer = detail.status;
       facts.problem = detail.problem;
       facts.source = detail.citations?.some((c) => c.path === file && c.start <= 3 && c.end >= 3);
-      facts.keyReturned = final.includes(key) && result.includes(key);
-      facts.pathReturned = final.includes(file);
-      facts.commitReturned = final.includes(commit.slice(0, 7));
+      const reports = [result, final];
+      facts.keyReturned = reports.every((text) => text.includes(key));
+      facts.pathReturned = reports.every((text) => text.includes(file));
+      facts.commitReturned = reports.every((text) => text.includes(commit.slice(0, 7)));
+      // 排除哈希和随机文件名中的数字。报告可写成 L3、:3、第 3 行或行号 3。
+      facts.lineReturned = reports.every((text) =>
+        /(?:\bL|:|：|第|行号|行|line)\s*3(?![\da-f])|(?<![\da-f])3\s*行/iu.test(
+          text
+            .replaceAll(/[*#_`]/gu, '')
+            .replaceAll(file, '')
+            .replaceAll(key, '')
+            .replaceAll(commit, ''),
+        ),
+      );
       facts.wait = (await list()).lastWait?.status;
       facts.receivedFrom = detail.commit === commit;
       expect(facts).toMatchObject({
         answer: 'answered',
         source: true,
         keyReturned: true,
+        lineReturned: true,
         pathReturned: true,
         commitReturned: true,
         wait: 'satisfied',

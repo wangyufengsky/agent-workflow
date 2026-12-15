@@ -155,6 +155,7 @@ export function registerContextRoutes(
           permittedTools: deps.permittedTools(owner, sessionId),
           requested: allowed ? windows.requested(bound, userId) : [],
           kind: owner.kind,
+          ...(owner.temporary && { temporary: true }),
           ownerId: owner.id,
           epoch: bound.epoch,
           users: owner.kind === 'assistant' && !owner.temporary ? deps.userInputs(owner.id) : [],

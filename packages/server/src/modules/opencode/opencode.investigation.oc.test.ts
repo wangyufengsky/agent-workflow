@@ -36,7 +36,8 @@ it('@opencode R4a 已授权目录固定版本，独立会话搜索未预选文�
   const marker = 'investigate-' + randomUUID();
   let phase = 0,
     searched = false,
-    read = false;
+    read = false,
+    verified = false;
   const model = await startContinuityModel(({ messages, tools }) => {
     const input = String(messages.findLast((m) => m.role === 'user')?.content);
     if (!input.includes(marker)) return '已归档';
@@ -63,6 +64,14 @@ it('@opencode R4a 已授权目录固定版本，独立会话搜索未预选文�
     }
     if (phase === 5 && receipt.includes(key) && receipt.includes(commit) && receipt.includes('"start":3')) {
       read = true;
+      return call({ action: 'search', path: 'lib/checkout', query: 'function', requestId });
+    }
+    if (phase === 6 && receipt.includes(filename) && receipt.includes('"line":2') && !receipt.includes(key)) {
+      const source = messages.find((m) => m.role === 'tool' && String(m.content).includes(key));
+      const paired = messages.flatMap((m) => m.tool_calls ?? []).find((c) => c.id === source?.tool_call_id);
+      if (paired?.function.name !== inspect || field('action', paired.function.arguments) !== 'read')
+        return '缺少已核实的原文';
+      verified = true;
       return [
         {
           name: prefix + Tool.ReplySession,
@@ -123,7 +132,7 @@ it('@opencode R4a 已授权目录固定版本，独立会话搜索未预选文�
     const detail = (await t.call(sessionRequestOp, { id, requestId })).body;
     expect(model.errors).toEqual([]);
     expect(
-      { searched, read },
+      { searched, read, verified },
       JSON.stringify({
         phase,
         steps: model.requests.map((r) => [
@@ -135,8 +144,13 @@ it('@opencode R4a 已授权目录固定版本，独立会话搜索未预选文�
         status: detail.status,
         problem: detail.problem,
       }),
-    ).toEqual({ searched: true, read: true });
+    ).toEqual({ searched: true, read: true, verified: true });
     expect(detail.messages.at(-1)?.text).toContain(filename + ' L3 ' + key);
+    const afterReply = model.requests.find((r) =>
+      r.messages.some((m) => m.tool_calls?.some((c) => c.function.name === prefix + Tool.ReplySession)),
+    );
+    expect(afterReply).toBeDefined();
+    expect(afterReply?.messages.some((m) => m.role === 'tool' && String(m.content).includes(key))).toBe(false);
     expect(detail).toMatchObject({ commit, citations: [{ path: filename, start: 3, end: 3 }] });
     const observed = JSON.stringify(model.requests);
     for (const secret of hidden) expect(observed.includes(secret)).toBe(false);

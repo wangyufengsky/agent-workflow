@@ -963,3 +963,67 @@ it.each([true, false])('K10 明确委派文档处理员时仅优先提供获准�
   expect(select(false, goal)).not.toContain(process);
   expect(select(true, '读取附件剩余原文。')).not.toContain(process);
 });
+
+it('R4a 仅同一临时调查的连续取证可对照近期原文，换请求、失败、回信或撤权即收回', () => {
+  const inspect = 'agent-workflow-app_inspect_session_request';
+  const reply = 'agent-workflow-app_reply_session';
+  const sessionID = 'temporary';
+  const goal = '核实返回值和行号';
+  function check(steps: string[], change = {}) {
+    const history: Messages = [
+      {
+        info: { role: 'user', sessionID, id: 'u' },
+        parts: [{ id: 'p', type: 'text', messageID: 'u', sessionID, text: goal }],
+      } as unknown as Messages[number],
+    ];
+    const messages: Record<string, unknown>[] = [{ role: 'user', content: goal }];
+    for (const [i, step] of steps.entries()) {
+      const id = String(i);
+      const tool = step === 'reply' ? reply : inspect;
+      const input = {
+        action: step === 'other' || step === 'failed' ? 'search' : step,
+        requestId: step === 'other' ? 'b' : 'a',
+      };
+      const output = i ? 'result-' + id : 'EXACT_LINE';
+      const state =
+        step === 'failed' ? { status: 'error', error: output, input } : { status: 'completed', output, input };
+      history.push({
+        info: { role: 'assistant', id, sessionID, time: { completed: 1 } },
+        parts: [{ id: 'p' + id, type: 'tool', messageID: id, sessionID, tool, callID: id, state }],
+      } as unknown as Messages[number]);
+      messages.push(
+        { role: 'assistant', tool_calls: [{ id, function: { name: tool, arguments: JSON.stringify(input) } }] },
+        { role: 'tool', tool_call_id: id, content: output },
+      );
+    }
+    const tools = [inspect, reply].map((name) => ({ name }));
+    const plan = planWindow(
+      readWire(JSON.stringify({ messages, tools })),
+      history,
+      {
+        kind: 'assistant',
+        intent: 'u',
+        users: [],
+        epoch: 'aw',
+        generation: 0,
+        permittedTools: [inspect, reply],
+        temporary: true,
+        ...change,
+      },
+      L,
+      'r',
+    );
+    return JSON.stringify(plan.body);
+  }
+  const sequence = ['read', 'search'];
+  expect(check(sequence)).toContain('EXACT_LINE');
+  expect(check([...sequence, 'directory', 'read'])).toContain('EXACT_LINE');
+  expect(check([...sequence, 'directory', 'read', 'read'])).not.toContain('EXACT_LINE');
+  for (const change of [{ temporary: false }, { reset: true }, { permittedTools: [reply] }, { kind: 'attempt' }])
+    expect(check(sequence, change)).not.toContain('EXACT_LINE');
+  for (const action of ['detail', 'list', 'material']) expect(check([action, 'search'])).not.toContain('EXACT_LINE');
+  for (const action of ['other', 'failed', 'reply', 'detail', 'list', 'material']) {
+    expect(check([...sequence, action])).not.toContain('EXACT_LINE');
+    expect(check(['read', action, 'search'])).not.toContain('EXACT_LINE');
+  }
+});

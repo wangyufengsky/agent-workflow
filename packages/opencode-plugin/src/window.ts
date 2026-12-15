@@ -50,6 +50,7 @@ export type WindowScope = {
   smallerThan?: number;
   kind?: 'assistant' | 'attempt';
   permittedTools?: string[];
+  temporary?: boolean;
   sample?: UsageSample;
   recallTool?: string;
   summary?: Pick<Summary, 'uptoMessageId' | 'summaryText'>;
@@ -290,27 +291,51 @@ function withWork(wire: Wire, rows: JsonObject[], text: string) {
   const evidence = wire.key === 'contents' ? { role: 'user', parts: [{ text }] } : { role: 'user', content: text };
   return [...rows.slice(0, i), evidence, ...rows.slice(i)];
 }
+const inspectSession = 'agent-workflow-app_inspect_session_request';
 // 只有原文回查与收件材料需要在下一步后立即收回。工具发现没有原文，
 // 不能主动截掉刚取到的项目编号或技能，否则每次 load 后都得重新查找。
 function oneStepEvidence(p: Messages[number]['parts'][number]) {
   if (p.type !== 'tool') return false;
-  if (p.tool === 'agent-workflow-app_inspect_session_request') return true;
+  if (p.tool === inspectSession) return true;
   if (p.tool !== 'agent-workflow_recall' && p.tool !== 'agent-workflow-app_recall') return false;
   return !('query' in p.state.input || 'load' in p.state.input);
 }
-function cut(history: Messages, limit: number, minimal: boolean, prior: number, latestOnly = false) {
+// 搜索只返回命中位置。临时来信处理期间，允许连续核实同一请求的近期行文。
+// 混合批次、收件材料、失败和回复都结束对照，仍受原来的近端条数、字节和水位限制。
+function investigation(row: Messages[number] | undefined) {
+  let request: string | undefined;
+  for (const part of row?.parts ?? []) {
+    if (part.type !== 'tool') continue;
+    if (part.tool !== inspectSession || part.state.status !== 'completed') return;
+    const { requestId, action } = part.state.input;
+    if (typeof requestId !== 'string' || !requestId || (request && request !== requestId)) return;
+    if (action !== 'directory' && action !== 'search' && action !== 'read') return;
+    request = requestId;
+  }
+  return request;
+}
+function cut(
+  history: Messages,
+  limit: number,
+  minimal: boolean,
+  prior: number,
+  latestOnly: boolean,
+  investigating: boolean,
+) {
   const end = closedThrough(history, false, prior);
   const user = history.findLastIndex((m) => m.info.role === 'user');
   if (user < 0 || end <= user) return Math.max(0, end);
   const recall = history[end - 1]?.parts.some(oneStepEvidence);
+  let request = investigating && !minimal && !latestOnly ? investigation(history[end - 1]) : undefined;
   let first = end,
     size = 0;
   for (let i = end - 1; i > user && i >= prior; i--) {
     const row = history[i];
+    if (request && i < end - 1 && investigation(row) !== request) request = undefined;
     if (!row?.parts.some((p) => p.type === 'tool')) continue;
     // 回查是为了对照刚取得的证据。两条小批次可同投一次，下一步照常收回回查页。
     if (latestOnly && i < end - 1 && (!recall || i < end - 2)) break;
-    if (i < end - 1 && row.parts.some(oneStepEvidence)) break;
+    if (i < end - 1 && !request && row.parts.some(oneStepEvidence)) break;
     size += bytes(
       row.parts.flatMap((p) =>
         p.type === 'tool'
@@ -437,6 +462,7 @@ export function planWindow(
           minimal || band === 'emergency',
           prior?.through ?? 0,
           band === 'stalled' || band === 'overflow',
+          scope.kind === 'assistant' && scope.temporary === true && !scope.reset && !!permitted?.has(inspectSession),
         )
       : 0;
     const advance =
