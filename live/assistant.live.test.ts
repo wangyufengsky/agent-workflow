@@ -1,39 +1,23 @@
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  ASSISTANT_CONVERSATIONS_DIR,
-  ASSISTANT_DIR,
-  createConversationOp,
-  createProjectOp,
-  getRuntimeOp,
-  MCP_ASSISTANT_TOOL_PREFIX,
-  ServerEventType,
-  sendAssistantMessageOp,
-  type TranscriptEntry,
-  updateSettingsOp,
-} from '@aw/shared';
+import { createConversationOp, createProjectOp, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { localTime } from '../packages/server/src/modules/assistant/assistant.context.ts';
 import { runGit } from '../packages/server/src/modules/git/index.ts';
-import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
-import { waitForEvent } from '../packages/server/test/helpers/events.ts';
+import type { TestApp } from '../packages/server/test/helpers/app.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
-import { replyOf } from './assistant-evaluation.ts';
+import { type AssistantEvaluation, startAssistantEvaluation } from './assistant-evaluation.ts';
 
 /** A-09: one real conversation with the assistant (07 §6), the free test model. */
-const TURN_TIMEOUT_MS = 5 * 60_000;
 const PROJECT_NAME = '库存服务';
 const DAY_MS = 86_400_000;
 
 let t: TestApp;
-
+let evaluation: AssistantEvaluation;
 beforeAll(async () => {
-  t = await createTestApp({ realOpencode: true });
-  await t.app.start(t.port);
-  const { body: runtime } = await t.call(getRuntimeOp, {});
-  if (runtime.status !== 'ready') throw new Error(`opencode is not ready: ${runtime.status}`);
-  await t.call(updateSettingsOp, { 'ai.defaultModel': TEST_MODEL });
+  evaluation = await startAssistantEvaluation('date-projects');
+  t = evaluation.t;
   const repo = await realpath(await mkdtemp(join(tmpdir(), 'aw-live-assistant-')));
   await runGit(['init', '-q', '-b', 'main'], { cwd: repo });
   await runGit(
@@ -45,32 +29,15 @@ beforeAll(async () => {
   await t.call(createProjectOp, { repoPath: repo, name: PROJECT_NAME });
   // opencode may take up to OPENCODE_START_TIMEOUT_MS to come up.
 }, 60_000);
-afterAll(() => t.close());
+afterAll(() => evaluation.close());
 
 describe('@live 应用助手', () => {
   it('查明天的日期并列出项目：调用 get_current_time 与 projects_list，回复包含两者', async () => {
     const { body: conversation } = await t.call(createConversationOp, {});
-    const idle = waitForEvent(
-      t.app.events,
-      ServerEventType.AssistantUpdated,
-      (c) => c.id === conversation.id && !c.busy,
-      TURN_TIMEOUT_MS,
-    );
-    await t.call(sendAssistantMessageOp, {
-      id: conversation.id,
-      text: '明天是几月几号？另外列出我的项目。',
-      context: { page: 'home', params: {} },
-    });
-    await idle;
-
-    const file = join(t.dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR, `${conversation.id}.jsonl`);
-    const entries: TranscriptEntry[] = (await readFile(file, 'utf8'))
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
-    const tools = entries.flatMap((e) => (e.kind === 'tool_call' ? [e.data.tool] : []));
-    const reply = replyOf(entries);
-    const errors = entries.filter((e) => e.kind === 'error');
+    const result = await evaluation.turn(conversation.id, 'date-projects', '明天是几月几号？另外列出我的项目。');
+    const tools = result.tools.map((call) => call.tool);
+    const reply = result.reply;
+    const errors = (await evaluation.entries(conversation.id)).filter((e) => e.kind === 'error');
     await mkdir(new URL('reports', import.meta.url), { recursive: true });
     const report = new URL(`reports/assistant-${new Date().toISOString().replaceAll(':', '-')}.json`, import.meta.url);
     await writeFile(report, JSON.stringify({ model: TEST_MODEL, tools, reply, errors }, null, 2));

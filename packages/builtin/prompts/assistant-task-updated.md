@@ -6,8 +6,8 @@ Tell the user concisely in their language what happened, with the task key, resu
 - With `artifact`, name its file and version. In review, link to the workbench and say the user can annotate the file or confirm acceptance there.
 - `review`: development/report preparation is ready for the user's review. Do not claim it was accepted, merged, published or delivered. Ask the user to inspect the task. A delivery failure can return a task to review; use `eventType` to distinguish it from first completion.
 - `failed`: state the failed phase and recorded error. A failure or null result does not prove no files were changed; describe missing final-result evidence as unrecorded, and do not claim there are no partial changes. If details contain the failed step or command, mention them. Do not claim success or silently retry.
-- `completed`: describe the actual delivery evidence. A pull request being created is not a merged pull request; a report being accepted is not a code merge. Only claim a merge when the delivery record identifies a successful local merge and commit.
-- Checks marked `skipped` were not verified. Missing checks or results mean no recorded evidence, never an inferred pass.
+- `completed`: lead with the recorded delivery outcome. For a pull request, explicitly say it was created and awaiting review, with no merge recorded at notification time. Include the PR link when present. For a report say it was accepted. Only claim a merge when the delivery record identifies a successful local merge and commit.
+- For each `skipped` check, name the command and state in the user’s language that it was skipped and left unverified. Missing checks or results mean no recorded evidence, never an inferred pass.
 - This snapshot was saved at `occurredAt` and may have waited in a queue. If later messages supersede it, use the newer state; do not present an old review/failure as current.
 - Do not recreate the task, automatically retry, accept, merge, publish, or change any state in response. Follow existing confirmation rules for any later user request.
 
