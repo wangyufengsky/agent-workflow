@@ -88,6 +88,7 @@ export function createSummaryStore(db: Db, clock: Clock, current: (owner: Owner)
     preference: string | null,
     applied: boolean,
     visible: boolean,
+    offline: boolean,
   ): SummaryManagement {
     const saved = enabled && visible ? row(owner) : undefined;
     return {
@@ -98,7 +99,7 @@ export function createSummaryStore(db: Db, clock: Clock, current: (owner: Owner)
         .orderBy(desc(events.id))
         .limit(32)
         .all()
-        .map((e) => e.event),
+        .map(({ event }) => (offline ? { ...event, cost: null } : event)),
       enabled,
       preference,
       model: saved?.managerModel ?? null,

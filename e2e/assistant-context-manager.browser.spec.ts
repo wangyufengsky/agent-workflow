@@ -146,6 +146,15 @@ test('输入区的上下文详情区分候选与实际采用，核对锚点，�
   const context = drawer(page);
   await expect(context).toContainText('已应用');
   await expect(context).toContainText('候选已生成');
+  await expect(context).toContainText('上游报告费用');
+  try {
+    await patchSettings(request, { 'network.offline': true });
+    await expect(context).not.toContainText('上游报告费用');
+    await expect(context).toContainText('候选已生成');
+  } finally {
+    await patchSettings(request, { 'network.offline': false });
+  }
+  await expect(context).toContainText('上游报告费用');
   await expect(context).toContainText('未采用');
   await expect(context).toContainText('来源已变化');
   await expect(context).not.toContainText('"version"');

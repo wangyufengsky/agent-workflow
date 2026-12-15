@@ -7,6 +7,7 @@ import {
   createConversationOp,
   grantSessionAccessOp,
   ServerEventType,
+  sessionAccessOp,
   sessionRequestOp,
   updateSettingsOp,
 } from '@aw/shared';
@@ -78,6 +79,16 @@ it.each(['limit', 'unknown', 'below'] as const)(
       budgetHeld: held,
     });
     expect(t.app.services.assistant.get(id).activity?.needsAttention ?? false).toBe(held);
+    await t.call(updateSettingsOp, { 'network.offline': true });
+    expect(await detail()).toMatchObject({
+      reportedCostUsd: null,
+      costLimitUsd: null,
+      budgetHeld: held,
+      costHeld: held,
+      autoTurns: 1,
+      tokensOutput: mode === 'unknown' ? null : 7,
+    });
+    expect((await t.call(sessionAccessOp, { id })).body.items[0]?.costLimitUsd).toBeUndefined();
     const userDone = end(id);
     t.fake.enqueue(script().text('一次汇总').usage(15, 3, 0.02));
     await t.call(changeAssistantAutomationOp, { id, action: AutomationAction.Resume, generation: 0 });
@@ -89,7 +100,10 @@ it.each(['limit', 'unknown', 'below'] as const)(
       expect((await t.call(changeSessionRequestOp, extension)).status).toBe(200);
     }
     await userDone;
+    expect((await detail()).reportedCostUsd).toBeNull();
+    await t.call(updateSettingsOp, { 'network.offline': false });
     const after = await detail();
+    expect(after.costLimitUsd).toBe(0.05);
     expect(after.autoTurns).toBe(2);
     expect(after.reportedCostUsd).toBeCloseTo(mode === 'limit' ? 0.07 : mode === 'unknown' ? 0.02 : 0.03);
     expect(after.unknownCostTurns).toBe(mode === 'unknown' ? 1 : 0);

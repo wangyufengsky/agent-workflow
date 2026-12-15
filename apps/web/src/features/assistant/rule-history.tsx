@@ -5,10 +5,12 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY, formatDateTimeSeconds } from '../../copy/common.ts';
 import { EXCHANGE_COPY, workReason } from '../../copy/continuity.ts';
 import { RULES_COPY as C, RUN_STATUS, TRIGGER } from '../../copy/session-rules.ts';
+import { useSettings } from '../settings/settings.queries.ts';
 import s from './continuity.module.css';
 import { checksQuery } from './continuity.queries.ts';
 import { openPanel } from './workspace-state.ts';
 export function RuleHistory({ rule, runId }: { rule: Pick<SessionRuleDTO, 'id' | 'ownerId'>; runId?: string }) {
+  const offline = useSettings()['network.offline'];
   const query = useInfiniteQuery(checksQuery(rule.ownerId, rule.id, runId));
   const runs = query.data?.pages.flatMap((p) => p.items) ?? [];
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
@@ -50,8 +52,8 @@ export function RuleHistory({ rule, runId }: { rule: Pick<SessionRuleDTO, 'id' |
           )}
           <details>
             <summary className={s.quiet}>
-              {r.model} · {r.tokens === null ? C.unmeasured : r.tokens + ' token'} ·{' '}
-              {EXCHANGE_COPY.reportedCost(r.reportedCostUsd)}
+              {r.model} · {r.tokens === null ? C.unmeasured : r.tokens + ' token'}
+              {!offline && <> · {EXCHANGE_COPY.reportedCost(r.reportedCostUsd)}</>}
             </summary>
             <p className={s.text}>{r.spec.instruction}</p>
             <span className={s.quiet}>{r.id}</span>

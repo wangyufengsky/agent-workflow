@@ -92,7 +92,7 @@ function report(disposition: ReportDisposition, text: string, options: { forge?:
       evidence: '构建报告 #56',
     });
     if (options.hold) model.retry('等待测试屏障');
-    t.fake.enqueue(model.text('检查的草稿不应进入会话'));
+    t.fake.enqueue(model.text('检查的草稿不应进入会话').usage(100, 20, 0.017));
     return prompt(input);
   });
 }
@@ -158,6 +158,19 @@ it('09:00 起每小时，12:35 重启两次仅补 12:00，错过两次；截止�
     nextRunAt: null,
   });
 });
+it('离线时规则、记录和最近执行保留用量、隐藏报告费用，恢复联网显示原值', async () => {
+  const rule = (await create()).body;
+  report('changed', '进度变化');
+  await act(rule.id, rule.revision, 'run');
+  await idle();
+  for (const offline of [false, true, false]) {
+    await t.call(updateSettingsOp, { 'network.offline': offline });
+    const expected = { tokens: 120, reportedCostUsd: offline ? null : 0.017 };
+    expect((await runs(rule.id))[0]).toMatchObject(expected);
+    expect((await list())[0]?.latest).toMatchObject(expected);
+  }
+});
+
 it('手动试跑同键一次不计自动次数，失败的自动提交计次并暂停，旧修订不能重启', async () => {
   const rule = (await create({ ...spec, maxRuns: 2 })).body;
   const key = randomUUID();

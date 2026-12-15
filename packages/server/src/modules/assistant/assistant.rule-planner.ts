@@ -32,12 +32,14 @@ export const exhausted = (rule: Rule) => rule.spec.maxRuns !== undefined && rule
 const conflict = () => new AppError(ErrorCode.AssistantRuleConflict, 'The rule or run is no longer current');
 
 export function createRulePlanner(
-  { db, clock, unit, timeZone, log }: Pick<AssistantServiceDeps, 'db' | 'clock' | 'unit' | 'timeZone' | 'log'>,
+  deps: Pick<AssistantServiceDeps, 'db' | 'clock' | 'unit' | 'timeZone' | 'log' | 'settings'>,
   assistant: AssistantService,
   exchange: SessionExchange,
 ) {
+  const { db, clock, unit, log } = deps;
+  let timeZone = deps.timeZone;
   const queue = assistant.automation;
-  const view = createRuleViews(db);
+  const view = createRuleViews(deps);
   let refresh = () => {};
   const changed = (ownerId: string) =>
     unit.afterCommit(() => {

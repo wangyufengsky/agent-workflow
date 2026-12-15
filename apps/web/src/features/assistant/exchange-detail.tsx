@@ -15,6 +15,7 @@ import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY, formatDateTime } from '../../copy/common.ts';
 import { EXCHANGE_COPY as C, MESSAGE_LABEL, requestState, workReason } from '../../copy/continuity.ts';
+import { useSettings } from '../settings/settings.queries.ts';
 import { conversationsQuery } from './assistant.queries.ts';
 import s from './continuity.module.css';
 import { refreshContinuity, requestQuery, useCommandKey } from './continuity.queries.ts';
@@ -30,6 +31,7 @@ export function ExchangeDetail({
   conversation: AssistantConversationDTO;
   requestId: string;
 }) {
+  const offline = useSettings()['network.offline'];
   const { id } = conversation;
   const client = useQueryClient(),
     token = useCommandKey();
@@ -157,11 +159,15 @@ export function ExchangeDetail({
         {C.usage(row.autoTurns, row.turnLimit, row.tokensInput, row.tokensOutput)}{' '}
         {row.unknownTurns > 0 && C.notMeasured(row.unknownTurns)}
       </p>
-      <p className={s.quiet}>
-        {C.reportedCost(row.reportedCostUsd)} {row.unknownCostTurns > 0 && C.unknownCosts(row.unknownCostTurns)}{' '}
-        {row.costLimitUsd !== null && C.costLimit(row.costLimitUsd)}
-      </p>
-      {row.costHeld && <p className={s.warn}>{row.unknownCostTurns ? C.costMissing : C.costExceeded}</p>}
+      {!offline && (
+        <>
+          <p className={s.quiet}>
+            {C.reportedCost(row.reportedCostUsd)} {row.unknownCostTurns > 0 && C.unknownCosts(row.unknownCostTurns)}{' '}
+            {row.costLimitUsd !== null && C.costLimit(row.costLimitUsd)}
+          </p>
+          {row.costHeld && <p className={s.warn}>{row.unknownCostTurns ? C.costMissing : C.costExceeded}</p>}
+        </>
+      )}
       {row.budgetHeld && (
         <Button pending={action.isPending} onClick={() => action.mutate(A.Extend)}>
           {C.extend}

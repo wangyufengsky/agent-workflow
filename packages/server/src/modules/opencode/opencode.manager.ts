@@ -394,7 +394,7 @@ export function createAssistantManager(deps: Services) {
       return;
     },
     status: (owner: Owner, applied: boolean, visible: boolean) =>
-      store.status(owner, enabled(), preference(), applied, visible),
+      store.status(owner, enabled(), preference(), applied, visible, settings.get('network.offline')),
     close() {
       closed = true;
       unsubscribe();

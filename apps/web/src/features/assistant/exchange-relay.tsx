@@ -2,10 +2,12 @@ import { SESSION_MAX_RELAYS, type SessionAccessDTO } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ErrorState } from '../../components/error-state.tsx';
 import { EXCHANGE_COPY as C } from '../../copy/continuity.ts';
+import { useSettings } from '../settings/settings.queries.ts';
 import s from './continuity.module.css';
 import { accessQuery } from './continuity.queries.ts';
 
 function Scope({ item }: { item: SessionAccessDTO }) {
+  const offline = useSettings()['network.offline'];
   return (
     <span className={s.text}>
       {[
@@ -18,7 +20,9 @@ function Scope({ item }: { item: SessionAccessDTO }) {
         .filter(Boolean)
         .join(' · ')}
       <span className={s.quiet}> {C.readCount(item.returnPaths.length, item.returnHistory.length)}</span>
-      {item.costLimitUsd !== undefined && <span className={s.quiet}> · {C.costLimit(item.costLimitUsd)}</span>}
+      {!offline && item.costLimitUsd !== undefined && (
+        <span className={s.quiet}> · {C.costLimit(item.costLimitUsd)}</span>
+      )}
       {!!item.relayGrantIds?.length && <span className={s.warn}> · {C.relayFurther(item.relayGrantIds.length)}</span>}
     </span>
   );

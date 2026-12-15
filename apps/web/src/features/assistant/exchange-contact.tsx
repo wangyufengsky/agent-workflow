@@ -21,6 +21,7 @@ import { COMMON_COPY, formatDateTime } from '../../copy/common.ts';
 import { EXCHANGE_COPY as C } from '../../copy/continuity.ts';
 import { gitBranchesQuery } from '../git/git.queries.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
+import { useSettings } from '../settings/settings.queries.ts';
 import { conversationsQuery } from './assistant.queries.ts';
 import s from './continuity.module.css';
 import { accessQuery, refreshContinuity, useCommandKey } from './continuity.queries.ts';
@@ -53,6 +54,7 @@ export function ContactForm({
   proposal,
   onClose = close,
 }: Contact & { onClose?: () => void }) {
+  const offline = useSettings()['network.offline'];
   const plan = proposal ? proposeSessionContactOp.input.parse(proposal.input) : undefined;
   const candidate = plan?.selection;
   const client = useQueryClient();
@@ -119,7 +121,9 @@ export function ContactForm({
   const invalidCost =
     costLimitUsd !== undefined &&
     (!Number.isFinite(costLimitUsd) || costLimitUsd <= 0 || (!selected && !/^\d*\.?\d+$/.test(amount.trim())));
+  const reviewLimit = offline && !notice && !!amount.trim();
   const valid =
+    !reviewLimit &&
     !invalidCost &&
     !!project &&
     !!commit &&
@@ -394,7 +398,15 @@ export function ContactForm({
             </div>
           </details>
         )}
-        {!grantId && !notice && (
+        {reviewLimit && (
+          <div className={s.note}>
+            <p role="alert">{C.reviewLimit}</p>
+            <Button size="sm" onClick={() => changeAmount('')}>
+              {C.clearLimit}
+            </Button>
+          </div>
+        )}
+        {!offline && !grantId && !notice && (
           <details className={s.fold}>
             <summary>{C.limitTitle}</summary>
             <label className={s.field}>
@@ -442,7 +454,7 @@ export function ContactForm({
             {seqs.map((seq) => (
               <span key={seq}>{C.messageSeq(seq)} </span>
             ))}
-            {!notice && !invalidCost && costLimitUsd !== undefined && <p>{C.costLimit(costLimitUsd)}</p>}
+            {!offline && !notice && !invalidCost && costLimitUsd !== undefined && <p>{C.costLimit(costLimitUsd)}</p>}
             {target && relayGrantIds.length > 0 && <RelayPreview id={target.id} selected={relayGrantIds} />}
             {material && <div className={s.preview}>{material}</div>}
             <p>{C.allowHint}</p>

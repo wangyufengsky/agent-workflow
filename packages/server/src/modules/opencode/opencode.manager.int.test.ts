@@ -163,6 +163,10 @@ it('单槽合并预算意图，前台优先，按实际目录选定无工具角�
     cost: 0.014,
     model: manager,
   });
+  await t.call(updateSettingsOp, { 'network.offline': true });
+  expect((await detail()).management?.events[0]).toMatchObject({ inputTokens: 3122, outputTokens: 64, cost: null });
+  await t.call(updateSettingsOp, { 'network.offline': false });
+  expect((await detail()).management?.events[0]?.cost).toBe(0.014);
   const finishNext = hold();
   const req = await say();
   expect(req.status).toBe(200);

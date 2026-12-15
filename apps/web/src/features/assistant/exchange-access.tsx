@@ -7,10 +7,12 @@ import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { EXCHANGE_COPY as C } from '../../copy/continuity.ts';
+import { useSettings } from '../settings/settings.queries.ts';
 import s from './continuity.module.css';
 import { accessQuery, refreshContinuity } from './continuity.queries.ts';
 import { RelayPreview } from './exchange-relay.tsx';
 export function ContactAccess({ id }: { id: string }) {
+  const offline = useSettings()['network.offline'];
   const query = useQuery(accessQuery(id));
   const client = useQueryClient();
   const [grantId, select] = useState<string>();
@@ -33,7 +35,7 @@ export function ContactAccess({ id }: { id: string }) {
           <strong>{row.displayName || row.title || C.new}</strong>
           <p className={s.quiet}>{C.origin(row.projectName, row.branch, row.commit)}</p>
           <p className={s.text}>{[...row.returnPaths, ...row.returnHistory.map(C.messageSeq)].join(' · ')}</p>
-          {row.costLimitUsd !== undefined && <p className={s.quiet}>{C.costLimit(row.costLimitUsd)}</p>}
+          {!offline && row.costLimitUsd !== undefined && <p className={s.quiet}>{C.costLimit(row.costLimitUsd)}</p>}
           {row.available && row.targetId && !!row.relayGrantIds?.length && (
             <RelayPreview id={row.targetId} selected={row.relayGrantIds} />
           )}

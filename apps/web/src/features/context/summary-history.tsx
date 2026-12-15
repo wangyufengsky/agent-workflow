@@ -1,12 +1,14 @@
 import type { ContextDetailDTO, SummaryAudit, SummaryManagement } from '@aw/shared';
 import { formatDateTime } from '../../copy/common.ts';
 import { SUMMARY_COPY as C, summaryReason } from '../../copy/summary.ts';
+import { useSettings } from '../settings/settings.queries.ts';
 import styles from './context.module.css';
 import { CurrentWork } from './current-work.tsx';
 import { SummarySource } from './summary-source.tsx';
 
 const fmt = (n: number | null) => (n === null ? C.measured : n.toLocaleString());
 function Audit({ event, anchor }: { event: SummaryAudit; anchor?: string | undefined }) {
+  const offline = useSettings()['network.offline'];
   const usage =
     event.status === 'generated' ||
     event.status === 'generating' ||
@@ -52,14 +54,16 @@ function Audit({ event, anchor }: { event: SummaryAudit; anchor?: string | undef
                 {fmt(event.inputTokens)} / {fmt(event.outputTokens)}
               </dd>
             </div>
-            <div>
-              <dt>{C.cost}</dt>
-              <dd>
-                {event.cost === null
-                  ? C.measured
-                  : '$' + event.cost.toLocaleString('en-US', { maximumFractionDigits: 9 })}
-              </dd>
-            </div>
+            {!offline && (
+              <div>
+                <dt>{C.cost}</dt>
+                <dd>
+                  {event.cost === null
+                    ? C.measured
+                    : '$' + event.cost.toLocaleString('en-US', { maximumFractionDigits: 9 })}
+                </dd>
+              </div>
+            )}
           </>
         )}
       </dl>

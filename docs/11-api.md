@@ -952,3 +952,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 `assistant.readSummarySource` 使用 `POST /assistant/conversations/:id/context/source`，读取当前已核验的 messageId、partId。offset 和 limit 按 Unicode 字符计，返回 content、offset、totalLength、nextOffset。只读，凭据字段为空，命令面板和助手均不暴露。当前物理会话、可回查权限、有效摘要或引用不匹配时返回 NotFound。
 
 助手上下文的 `manual` 由服务端按当前物理会话和运行时连接返回 ready、missing 或 offline。界面结合会话的忙碌、归档状态和回合记录判断是否可以操作。手动执行仍由服务端检查。
+
+### 离线显示（D181）
+
+打开 `network.offline` 后，会话请求详情的 `reportedCostUsd` 和 `costLimitUsd`、规则的最近执行及运行历史中的 `reportedCostUsd`、上下文管理记录中的 `cost` 均返回 null，授权列表省略 `costLimitUsd`。已记录的用量、是否暂停和实际限制仍然有效。设置切换会通知已打开的页面重新读取。

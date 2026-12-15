@@ -61,7 +61,7 @@ async function snapshot(repo: string, commit: string, path: string) {
 }
 
 export function createSessionAccess(
-  deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'projects' | 'clock'>,
+  deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'projects' | 'clock' | 'settings'>,
   assistant: AssistantService,
 ) {
   const { db, clock, projects } = deps;
@@ -141,6 +141,8 @@ export function createSessionAccess(
     const { id, projectId, targetId, ownerId, branch, commit, dirty, createdAt } = grant;
     const title = targetId ? (repo.findConversation(targetId)?.title ?? '') : '';
     const projectName = projects.getRecord(projectId).name;
+    const scope = grantScope(grant);
+    if (deps.settings.get('network.offline')) delete scope.costLimitUsd;
     return {
       id,
       ownerId,
@@ -153,7 +155,7 @@ export function createSessionAccess(
       dirty,
       createdAt,
       available: available(id, ownerId),
-      ...grantScope(grant),
+      ...scope,
     };
   }
   async function prepare(input: GrantSessionAccess) {

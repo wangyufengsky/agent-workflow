@@ -8,9 +8,9 @@ import {
   type SessionRequestSummary,
 } from '@aw/shared';
 import { and, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
-import type { Db } from '../../core/db/database.ts';
 import { assistantDispatches as dispatches } from './assistant.dispatch.table.ts';
 import { createAssistantRepo } from './assistant.repo.ts';
+import type { AssistantServiceDeps } from './assistant.service.ts';
 import { type createSessionAccess, grantScope, sessionDenied } from './assistant.session-access.ts';
 import { sessionTurnCounts } from './assistant.session-budget.ts';
 import type { createSessionWaits } from './assistant.session-waits.ts';
@@ -24,7 +24,10 @@ import { assistantConversationsTable as chats, assistantTurnsTable as turns } fr
 
 export type SessionRequest = typeof requests.$inferSelect;
 export const party = (id: string) => or(eq(requests.ownerId, id), eq(requests.targetId, id));
-export function createSessionViews(db: Db, access: ReturnType<typeof createSessionAccess>) {
+export function createSessionViews(
+  { db, settings }: Pick<AssistantServiceDeps, 'db' | 'settings'>,
+  access: ReturnType<typeof createSessionAccess>,
+) {
   const repo = createAssistantRepo(db);
   const find = (id: string) => db.select().from(requests).where(eq(requests.id, id)).get();
   function requireRequest(id: string, requestId: string) {
@@ -166,6 +169,8 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
   function detail(id: string, requestId: string): SessionRequestDTO {
     const row = requireRequest(id, requestId);
     const result = item(row);
+    // D181 只影响返回内容。是否允许自动继续仍使用原始计量。
+    const offline = settings.get('network.offline');
     const grant = access.find(row.grantId);
     const scope = grant && result.available ? grantScope(grant) : undefined;
     const usage = db
@@ -183,9 +188,9 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
       material: row.material,
       autoTurns,
       turnLimit,
-      reportedCostUsd,
+      reportedCostUsd: offline ? null : reportedCostUsd,
       unknownCostTurns,
-      costLimitUsd,
+      costLimitUsd: offline ? null : costLimitUsd,
       unknownTurns: usage.filter((turn) => turn.input === null || turn.output === null).length,
       participants: [...new Set([row.ownerId, row.targetId, ...usage.map((r) => r.owner)])],
       tokensInput: sum('input'),

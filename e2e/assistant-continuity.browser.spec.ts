@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { appTool, createProject, openWorkspaceTab, queueAssistantTurn } from './helpers.ts';
+import { appTool, createProject, openWorkspaceTab, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 const chats = API_BASE + '/assistant/conversations';
 async function conversation(request: APIRequestContext, own: (id: string) => void, title: string, projectId?: string) {
@@ -66,11 +66,28 @@ test('独立对话以稳定标识选目标，暂停时反问、补充、答复�
   await expect(contact.getByRole('button', { name: '发起请求' })).toBeDisabled();
   await expect(contact.getByText('请输入大于零的金额')).toBeVisible();
   await limit.fill('0.05');
+  try {
+    await patchSettings(request, { 'network.offline': true });
+    await expect(contact.getByRole('button', { name: '移除本次限制' })).toBeVisible();
+    await expect(contact).not.toContainText(/费用|\$0.05/);
+    await expect(contact.getByRole('button', { name: '发起请求' })).toBeDisabled();
+  } finally {
+    await patchSettings(request, { 'network.offline': false });
+  }
+  await expect(limit).toHaveValue('0.05');
   await contact.getByRole('button', { name: '发起请求' }).click();
   const detail = page.getByRole('complementary', { name: '会话往来' });
   await expect(detail).toContainText('如何区分重复通知？');
   await expect(detail).toContainText('费用阈值 $0.05');
   await expect(detail).toContainText('报告费用未知');
+  try {
+    await patchSettings(request, { 'network.offline': true });
+    await expect(detail).not.toContainText(/费用|\$0.05/);
+    await expect(detail).toContainText('如何区分重复通知？');
+  } finally {
+    await patchSettings(request, { 'network.offline': false });
+  }
+  await expect(detail).toContainText('费用阈值 $0.05');
   await expect(composer).toHaveValue('保留当前讨论的草稿');
   const items = async (id: string) =>
     (await (await request.get(chats + '/' + id + '/exchange/requests', { headers: AUTH })).json()).items;

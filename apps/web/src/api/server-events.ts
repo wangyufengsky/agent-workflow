@@ -46,16 +46,20 @@ const refreshInsights = (qc: QueryClient) => qc.invalidateQueries({ queryKey: qu
 /** How each SSE event updates the cache; events are invalidation hints and increments, the queries stay the source of truth. */
 async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
   switch (event.type) {
-    case ServerEventType.SettingsUpdated:
-      // Attempts carry no cost in the offline environment (D181), so pages already showing them follow the switch.
-      if (event.data.keys.includes('network.offline')) await refreshAttempts(qc);
-      if (
-        event.data.keys.some(
-          (k) => k === 'ai.contextEngine' || k === 'ai.contextSummaryModel' || k === 'ai.defaultModel',
-        )
-      )
-        void qc.invalidateQueries({ queryKey: ['context', 'assistant'] });
-      return qc.invalidateQueries({ queryKey: queryKeys.settings });
+    case ServerEventType.SettingsUpdated: {
+      // D181 在切换时立即刷新已有页面。费用保留在库中，离线接口省略金额。
+      const networkChanged = event.data.keys.includes('network.offline');
+      const contextChanged = event.data.keys.some(
+        (k) => k === 'ai.contextEngine' || k === 'ai.contextSummaryModel' || k === 'ai.defaultModel',
+      );
+      await Promise.all([
+        refreshServerQueries(qc, queryKeys.settings),
+        networkChanged && refreshAttempts(qc),
+        networkChanged && refreshServerQueries(qc, ['conversation-work']),
+        (networkChanged || contextChanged) && refreshServerQueries(qc, ['context', 'assistant']),
+      ]);
+      return;
+    }
     case ServerEventType.ModelSlotsUpdated:
       qc.setQueryData(queryKeys.modelSlots, event.data);
       return;

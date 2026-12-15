@@ -1,7 +1,7 @@
 import { SessionRuleStatus as R, RuleRunStatus as S, type SessionRuleDTO, type SessionRuleRunDTO } from '@aw/shared';
 import { and, desc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
-import type { Db } from '../../core/db/database.ts';
 import { sessionRules as rules, sessionRuleRuns as runs } from './assistant.rules.table.ts';
+import type { AssistantServiceDeps } from './assistant.service.ts';
 import { sessionDenied } from './assistant.session-access.ts';
 import { assistantTurnsTable as turns } from './assistant.table.ts';
 
@@ -9,7 +9,7 @@ export type Rule = typeof rules.$inferSelect;
 export type Run = typeof runs.$inferSelect;
 const limit = 40;
 
-export function createRuleViews(db: Db) {
+export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db' | 'settings'>) {
   const find = (id: string) => db.select().from(rules).where(eq(rules.id, id)).get();
   const run = (id: string) => db.select().from(runs).where(eq(runs.id, id)).get();
   const open = (id: string) =>
@@ -37,6 +37,7 @@ export function createRuleViews(db: Db) {
       .leftJoin(turns, eq(runs.turnId, turns.id))
       .where(inArray(runs.id, ids))
       .all();
+    const offline = settings.get('network.offline');
     return new Map(
       entries.map(({ run, tokensInput, tokensOutput, model, reportedCostUsd }) => {
         const { reportKey, ...item } = run;
@@ -46,7 +47,7 @@ export function createRuleViews(db: Db) {
           {
             ...item,
             report,
-            reportedCostUsd,
+            reportedCostUsd: offline ? null : reportedCostUsd,
             tokens: tokensInput === null && tokensOutput === null ? null : (tokensInput ?? 0) + (tokensOutput ?? 0),
             model,
           },
