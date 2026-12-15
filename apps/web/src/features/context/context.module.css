@@ -89,6 +89,7 @@
   gap: var(--s-1);
   margin: var(--s-3) 0;
 }
+.warning,
 .filters button,
 .badge {
   font: inherit;
@@ -105,6 +106,13 @@
 }
 .badge {
   display: inline-block;
+}
+.warning {
+  color: var(--danger);
+  background: var(--danger-fill);
+}
+.stack span:nth-child(7) {
+  background: var(--ink);
 }
 .alert {
   color: var(--danger);

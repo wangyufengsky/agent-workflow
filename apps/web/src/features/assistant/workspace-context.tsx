@@ -2,7 +2,6 @@ import {
   type AssistantConversationDTO,
   AssistantTurnStatus,
   builtinSkillId,
-  compactAssistantOp,
   DevelopmentRole,
   EntityKind,
   getAssistantContextOp,
@@ -10,7 +9,7 @@ import {
   TranscriptEntryKind as Kind,
   type TranscriptEntry,
 } from '@aw/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
@@ -18,10 +17,12 @@ import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { WINDOW_COPY as K } from '../../copy/context-window.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { SUMMARY_COPY as S } from '../../copy/summary.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
+import { useCompact } from '../context/manual-compact.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { skillCatalogQuery, skillsQuery } from '../skills/skills.queries.ts';
 import { useAssistantHistory, useSendMessage, useUpdateConversation } from './assistant.queries.ts';
@@ -33,16 +34,6 @@ import { locateMessage, locationKey } from './reading-position.ts';
 import { describeTool } from './tool-label.ts';
 import s from './workspace.module.css';
 import { changesQuery, inWorkspace, revealConversation, useTabScroll } from './workspace-state.ts';
-
-export function useCompact() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => callOperation(compactAssistantOp, { id }),
-    onSuccess: async (_, id) => {
-      await client.invalidateQueries({ queryKey: ['context', 'assistant', id] });
-    },
-  });
-}
 
 export function ImplementationPlan({
   conversation: c,
@@ -158,7 +149,7 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
   );
   const data = context.data;
   const disabled =
-    c.busy || latest?.status === AssistantTurnStatus.Running
+    !data?.management?.enabled && (c.busy || latest?.status === AssistantTurnStatus.Running)
       ? S.manualBusy
       : c.archived
         ? S.manualArchived
@@ -166,11 +157,14 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
           ? S.manualEmpty
           : data?.manual === 'offline'
             ? S.manualOffline
-            : data?.manual === 'ready'
-              ? undefined
-              : S.manualUnavailable;
+            : data?.management?.checkpoint?.stage === 'building'
+              ? K.queued
+              : data?.manual === 'ready'
+                ? undefined
+                : S.manualUnavailable;
+  const help = data?.management?.enabled ? K.help : S.manualHelp;
   const used = data?.measuredInput,
-    limit = data?.limit;
+    limit = data?.lastSent?.limit ?? data?.limit;
   const { loaded, tools, error } = sessionData(entries, c.busy);
   const work = useQuery(collaborationsQuery(id));
   const tasks = work.data?.items.filter((item) => item.kind === EntityKind.Task) ?? [];
@@ -231,14 +225,16 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
             size="sm"
             pending={compact.isPending}
             disabled={!!disabled}
-            title={disabled ?? S.manualHelp}
+            title={disabled ?? help}
             onClick={() => compact.mutate(id)}
           >
-            {C.compact}
+            {data?.management?.enabled ? K.manual : C.compact}
           </Button>
         </div>
-        {compact.isSuccess && <p role="status">{C.compacted}</p>}
-        <p className="hint">{disabled ?? S.manualHelp}</p>
+        {(compact.isPending || compact.isSuccess) && (
+          <p role="status">{compact.isPending ? K.pending : compact.data}</p>
+        )}
+        <p className="hint">{disabled ?? help}</p>
         {data?.management && (
           <p className="hint">
             {!data.management.enabled

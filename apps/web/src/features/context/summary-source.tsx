@@ -8,7 +8,8 @@ import { SUMMARY_COPY as C } from '../../copy/summary.ts';
 import styles from './context.module.css';
 
 const size = 1600;
-function SourcePage({ id, citation }: { id: string; citation: SummaryCitation }) {
+type Source = Pick<SummaryCitation, 'messageId' | 'partId' | 'offset'> & { quote?: string };
+function SourcePage({ id, citation }: { id: string; citation: Source }) {
   const { messageId, partId, quote } = citation;
   const [offset, setOffset] = useState(Math.max(0, (citation.offset ?? 0) - 180));
   const q = useQuery({
@@ -29,12 +30,12 @@ function SourcePage({ id, citation }: { id: string; citation: SummaryCitation })
     );
   if (!q.data || q.isFetching) return <p role="status">{CONTEXT_COPY.loading}</p>;
   const { content, totalLength, nextOffset } = q.data;
-  const start = content.indexOf(quote);
+  const start = quote ? content.indexOf(quote) : -1;
   return (
     <div>
       <small>{C.position(offset, totalLength)}</small>
       <pre>
-        {start < 0 ? (
+        {start < 0 || !quote ? (
           content
         ) : (
           <>
@@ -59,19 +60,26 @@ function SourcePage({ id, citation }: { id: string; citation: SummaryCitation })
     </div>
   );
 }
-export function SummarySource({ id, citation }: { id: string; citation: SummaryCitation }) {
+export function SourceToggle({ id, citation }: { id: string; citation: Source }) {
   const [open, setOpen] = useState(false);
   const key = useId();
+  return (
+    <>
+      <Button size="sm" variant="ghost" aria-expanded={open} aria-controls={key} onClick={() => setOpen(!open)}>
+        {open ? C.hide : C.open}
+      </Button>
+      <div id={key}>{open && <SourcePage id={id} citation={citation} />}</div>
+    </>
+  );
+}
+export function SummarySource({ id, citation }: { id: string; citation: SummaryCitation }) {
   return (
     <li className={styles.citation}>
       <small>
         {C.kind[citation.kind]} · {citation.messageId} / {citation.partId}
       </small>
       <p>{citation.quote}</p>
-      <Button size="sm" variant="ghost" aria-expanded={open} aria-controls={key} onClick={() => setOpen(!open)}>
-        {open ? C.hide : C.open}
-      </Button>
-      <div id={key}>{open && <SourcePage id={id} citation={citation} />}</div>
+      <SourceToggle id={id} citation={citation} />
     </li>
   );
 }

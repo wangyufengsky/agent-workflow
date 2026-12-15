@@ -1,7 +1,8 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { longDrawer } from './assistant-window-sample.ts';
 import { answer, file, initial, inquiry } from './collaboration-samples.ts';
 import { appTool, createProject, queueAssistantTurn, queueResearchTurn } from './helpers.ts';
 
@@ -42,6 +43,18 @@ test('长会话里的图表不会让整页滚到输入框下方的空白处', as
   const latest = page.getByRole('button', { name: /回到最新/ });
   await expect(latest).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(feed).toBeInViewport();
+  await input.fill('保留阅读草稿');
+  await feed.scrollIntoViewIfNeeded();
+  const stats = await longDrawer(page);
+  const report = process.env.AW_ASSISTANT_HISTORY_SCREENSHOTS;
+  if (report) mkdirSync(report, { recursive: true });
+  if (report)
+    writeFileSync(
+      join(report, 'browser-long.json'),
+      JSON.stringify({ ...stats, displacement, input: await input.boundingBox() }),
+    );
+  await expect(input).toHaveValue('保留阅读草稿');
   await expect(feed).toBeInViewport();
   await expect(tail).not.toBeInViewport();
   await latest.click();
@@ -102,5 +115,26 @@ test('知识问答分屏时长历史只在消息区滚动，折叠绘图过程�
   await expect(history).toContainText('问答已回传。');
   await check();
   const previews = process.env.AW_ASSISTANT_HISTORY_SCREENSHOTS;
+  const second = panel.getByLabel('向项目提问');
+  await input.fill('主会话草稿');
+  await second.fill('分屏追问草稿');
+  const stats = await longDrawer(page, async () => {
+    if (previews) await page.screenshot({ path: join(previews, 'assistant-split-detail.png'), animations: 'disabled' });
+  });
+  await check();
+  await expect(input).toHaveValue('主会话草稿');
+  await expect(second).toBeInViewport();
+  await expect(second).toHaveValue('分屏追问草稿');
+  await expect(history.getByRole('table', { name: '图表数据' })).toContainText('处理中1');
+  if (previews)
+    writeFileSync(
+      join(previews, 'browser-split.json'),
+      JSON.stringify({
+        ...stats,
+        primary: await input.boundingBox(),
+        secondary: await second.boundingBox(),
+        viewport: page.viewportSize(),
+      }),
+    );
   if (previews) await page.screenshot({ path: join(previews, 'assistant-split.png'), animations: 'disabled' });
 });

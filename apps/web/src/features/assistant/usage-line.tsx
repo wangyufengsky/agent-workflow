@@ -69,7 +69,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
   });
   if (turn === null || usage.recordedFrom === null) return null;
   const used = context.data?.measuredInput;
-  const limit = context.data?.limit;
+  const limit = context.data?.lastSent?.limit ?? context.data?.limit;
   const percent = used != null && limit ? Math.round((100 * used) / limit) : null;
   const tip = [S.context, used != null && S.used(used), !!limit && S.capacity(limit), percent !== null && `${percent}%`]
     .filter(Boolean)

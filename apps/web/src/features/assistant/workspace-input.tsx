@@ -14,6 +14,7 @@ import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { SESSION_COPY } from '../../copy/sessions.ts';
 import { TABS_COPY } from '../../copy/workspace-tabs.ts';
+import { useCompact } from '../context/manual-compact.tsx';
 import type { AddMenuItem } from './add-menu.tsx';
 import { useUpdateConversation } from './assistant.queries.ts';
 import { DevelopmentControls, type DevelopmentHandle, workspaceLabel } from './development-controls.tsx';
@@ -22,7 +23,6 @@ import { HistoryActions } from './history-actions.tsx';
 import { StartCollaboration } from './session-start.tsx';
 import { type CommandAction, useCommands } from './use-commands.tsx';
 import s from './workspace.module.css';
-import { useCompact } from './workspace-context.tsx';
 import {
   addReference,
   fileQuery,
@@ -334,7 +334,7 @@ export function useWorkspaceInput(
         )}
         {attach.isError && <ErrorState error={attach.error} />}
         {compact.isError && <ErrorState error={compact.error} />}
-        {compact.isSuccess && <span role="status">{C.compacted}</span>}
+        {compact.isSuccess && <span role="status">{compact.data}</span>}
       </>
     ),
   };
