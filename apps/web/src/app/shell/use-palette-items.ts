@@ -13,8 +13,10 @@ import type { PaletteItem } from '../../components/command-palette.tsx';
 import { DESIGNS_COPY } from '../../copy/designs.ts';
 import { OPERATION_TITLE } from '../../copy/operations.ts';
 import { PALETTE_COPY } from '../../copy/palette.ts';
+import { RULES_COPY } from '../../copy/session-rules.ts';
 import { TASK_DISPLAY_LABEL } from '../../copy/tasks.ts';
 import { THEME_LABEL } from '../../copy/themes.ts';
+import { openPanel } from '../../features/assistant/workspace-state.ts';
 import { useRecheckEnvironment } from '../../features/onboarding/environment.queries.ts';
 import { projectsQuery } from '../../features/projects/projects.queries.ts';
 import { useRestartRuntime } from '../../features/runtime/runtime.queries.ts';
@@ -35,7 +37,7 @@ const paletteOperationsQuery = queryOptions({
  * palette-exposed operations (the backend leaves out critical ones). Operations with parameters
  * open the page or form that asks for them.
  */
-export function usePaletteItems(): PaletteItem[] {
+export function usePaletteItems(conversation?: string): PaletteItem[] {
   const navigate = useNavigate();
   const settings = useSettings();
   const update = useUpdateSettings();
@@ -51,6 +53,16 @@ export function usePaletteItems(): PaletteItem[] {
     label: item.label,
     run: () => void navigate({ to: item.route }),
   }));
+  if (conversation)
+    pages.push({
+      id: 'conversation.rules',
+      group: PALETTE_COPY.groupActions,
+      label: RULES_COPY.chatTab,
+      run: () => {
+        openPanel(conversation, 'rules');
+        void navigate({ to: ROUTES.home, search: { conversation } });
+      },
+    });
   const themes: PaletteItem[] = themePreferenceSchema.options
     .filter((t) => t !== settings['ui.theme'])
     .map((t: ThemePreference) => ({

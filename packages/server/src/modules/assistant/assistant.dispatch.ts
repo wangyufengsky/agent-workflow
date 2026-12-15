@@ -324,6 +324,14 @@ export function createDispatchQueue(
       for (const row of activeFor(turnId))
         if (row.status === S.Sending) move(row, E.Unverified, { problem: 'unknown_delivery' });
     },
+    cancelResume(rootId: string) {
+      for (const row of db
+        .select()
+        .from(dispatches)
+        .where(and(eq(dispatches.rootId, rootId), eq(dispatches.kind, K.Resume), pending))
+        .all())
+        move(row, E.Cancel);
+    },
     pendingOwners: () => db.selectDistinct({ id: dispatches.conversationId }).from(dispatches).where(pending).all(),
     list: (id: string) => db.select().from(dispatches).where(byOwner(id)).orderBy(desc(dispatches.id)).limit(50).all(),
     acknowledge(row: DispatchRecord) {

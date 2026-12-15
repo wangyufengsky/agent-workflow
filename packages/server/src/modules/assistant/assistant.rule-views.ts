@@ -47,12 +47,18 @@ export function createRuleViews(db: Db) {
       }),
     );
   }
-  function history(ownerId: string, ruleId: string, before?: number) {
+  function history(ownerId: string, ruleId: string, before?: number, runId?: string) {
     own(ownerId, ruleId);
     const rows = db
       .select({ id: runs.id, ordinal: runs.ordinal })
       .from(runs)
-      .where(and(eq(runs.ruleId, ruleId), before ? lt(runs.ordinal, before) : undefined))
+      .where(
+        and(
+          eq(runs.ruleId, ruleId),
+          runId ? eq(runs.id, runId) : undefined,
+          before ? lt(runs.ordinal, before) : undefined,
+        ),
+      )
       .orderBy(desc(runs.ordinal))
       .limit(limit + 1)
       .all();

@@ -6,10 +6,9 @@ import {
   ErrorCode,
   functionalTestScopeSchema,
 } from '@aw/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { type RefObject, useEffect, useRef } from 'react';
-
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { SidebarToggle } from '../../app/shell/sidebar-toggle.tsx';
 import { Button } from '../../components/button.tsx';
@@ -25,10 +24,12 @@ import { usePendingForm, useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery } from '../assistant/assistant.queries.ts';
 import { BrowserActivity } from '../assistant/browser-activity.tsx';
 import { collaborationsQuery } from '../assistant/collaboration.queries.ts';
+import { rulesQuery, sessionsQuery } from '../assistant/continuity.queries.ts';
 import { ConversationContinuation } from '../assistant/conversation-continuation.tsx';
 import { ConversationMenu } from '../assistant/conversation-menu.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { DevelopmentControls, type DevelopmentHandle } from '../assistant/development-controls.tsx';
+import { ExchangeWait } from '../assistant/exchange-wait.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
 import { SourceBar } from '../assistant/source-bar.tsx';
 import rail from '../assistant/workspace.module.css';
@@ -63,7 +64,10 @@ function HomeConversation({
   const navigate = useNavigate();
   const projects = useQuery(projectsQuery).data;
   const view = useWorkbench(conversation.id);
-  const count = useQuery(collaborationsQuery(conversation.id)).data?.items.length;
+  const count =
+    (useQuery(collaborationsQuery(conversation.id)).data?.items.length ?? 0) +
+    (useInfiniteQuery(sessionsQuery(conversation.id)).data?.pages[0]?.total ?? 0);
+  const rules = useInfiniteQuery(rulesQuery(conversation.id));
   const browser = view.open && currentTab(view)?.kind === 'browser';
   useEffect(() => {
     if (conversation.workspace) restoreWorkspace(conversation.id);
@@ -102,6 +106,9 @@ function HomeConversation({
                 {T.collaboration}
                 {count ? ` ${count}` : ''}
               </Button>
+              {!!rules.data?.pages[0]?.items.length && (
+                <IconButton label={T.rules} icon="clock" onClick={() => openPanel(conversation.id, 'rules')} />
+              )}
               <IconButton icon="folder" label={D.browse} onClick={() => openPanel(conversation.id, 'files')} />
               {conversation.workspace && (
                 <IconButton icon="layers" label={T.changes} onClick={() => openPanel(conversation.id, 'changes')} />
@@ -124,6 +131,7 @@ function HomeConversation({
             <div className={styles.stream} data-testid="home-messages">
               <MessageList key={conversation.id} conversation={conversation} />
             </div>
+            <ExchangeWait id={conversation.id} compact />
             {composer}
           </div>
           {view.open && <WorkspaceRail key={conversation.id} conversation={conversation} />}

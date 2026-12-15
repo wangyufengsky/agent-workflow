@@ -927,6 +927,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | 接口 | 用途 |
 | --- | --- |
 | GET / POST access、POST revoke | 查看、明确授权和撤销。新建调查省略 targetId。分别选择已提交相对文件、原话序号及两者中允许带回的子集。 |
+| POST begin | assistant.beginSessionContact。clientKey、目标、只读范围和问题同事务保存。已提交的相同请求返回原请求。 |
 | POST requests、proposal、reply | 用户提交、确认新目的地或材料、回应指定消息。clientKey 重试一致。只有通知无需答复。 |
 | GET requests、requests/:requestId | 双向列表以 before 游标分页。详情给出往来、提交、累计轮次、用量和可回查范围。 |
 | POST requests/:requestId/manage、source | 单独取消或追加一次额度。原文读取重新核验项目、授权和版本。 |
@@ -937,7 +938,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | 路径 | 契约 |
 | --- | --- |
 | GET /assistant/session-rules | 可选 id 限定会话。每页最多 40，before 接上一页 next，包含 latest 及 openRun |
-| GET /assistant/conversations/:id/rules/:ruleId/runs | 同一游标规则。每次检查显示修订、快照、证据、实际模型和已知用量 |
+| GET /assistant/conversations/:id/rules/:ruleId/runs | 可选 runId 定位单次检查，限定所属会话和规则。否则同一游标规则。每次显示修订、快照、证据、实际模型和已知用量 |
 | POST /assistant/conversations/:id/rules/change | Critical。每次带 clientKey。创建给 spec，其余携带 ruleId 和 revision。edit 传完整 spec，stop 指定 runId；run 代表手动试跑 |
 
 三项契约均不直接暴露给助手。规则变动和运行状态通过所属会话的 AssistantUpdated 失效。原确认操作只在批准创建或修改会话规则时可选传 ruleSpec 覆盖提议，不允许替换原会话、目标规则、修订、操作或请求键。
+
+确认未授权的联系提议时可传 contact，字段与 begin 相同，由提议提供会话和调用键。不可替换有既定授权的提议。无唯一目标且未传 contact 时拒绝，保留待审。Conversation 返回 automationPaused 和可选 activity，包含待处理、待核实、排队、等待模式与截止、有效规则数、是否存在暂停和下次运行，不含目标内容。

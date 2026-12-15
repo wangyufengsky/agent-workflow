@@ -13,7 +13,17 @@ import { callOperation } from '../../api/client.ts';
 
 import { type FileRoot, parents, type RepositoryRoot, rootKey, treeKey } from './file-scope.ts';
 
-type Panel = 'context' | 'files' | 'changes' | 'browser' | 'tools' | 'terminal' | 'tasks' | 'inbox' | 'collaboration';
+type Panel =
+  | 'context'
+  | 'files'
+  | 'changes'
+  | 'browser'
+  | 'tools'
+  | 'terminal'
+  | 'tasks'
+  | 'inbox'
+  | 'collaboration'
+  | 'rules';
 type Position = { line: number; column: number };
 type Location = { left: number; top: number; selection?: [number, number] };
 export type WorkspaceTab = (
@@ -23,6 +33,8 @@ export type WorkspaceTab = (
   | { kind: 'browser'; id?: string }
   | { kind: 'preview'; id: string }
   | { kind: 'task'; id: string; title?: string | undefined; inboxId?: string | undefined }
+  | { kind: 'exchange'; id: string }
+  | { kind: 'ruleRun'; id: string; ruleId: string }
   | { kind: 'delegation'; id: string; title?: string | undefined }
   | {
       kind: 'knowledge' | 'deck';

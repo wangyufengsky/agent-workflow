@@ -15,6 +15,7 @@ import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { AssistantPanel } from '../../features/assistant/assistant-panel.tsx';
 import { useAssistantRequests } from '../../features/assistant/assistant-requests.ts';
 import { CollaborationLauncher } from '../../features/assistant/collaboration-launcher.tsx';
+import { ContactHost } from '../../features/assistant/exchange-contact.tsx';
 import { useAssistantHandoff } from '../../features/assistant/handoff.ts';
 import { usePane, usePanelOpen, useWide } from '../../features/assistant/pane.tsx';
 import { PreviewBinding } from '../../features/assistant/preview-binding.tsx';
@@ -82,7 +83,7 @@ export function AppShell() {
   const sessions = useSessionRail(visit);
   const count = useInboxCount();
   const activeTasks = useQuery({ ...tasksQuery(), select: (page) => page.activeCount }).data;
-  const items = usePaletteItems();
+  const items = usePaletteItems(id);
   useAssistantRequests();
   useAssistantHandoff();
 
@@ -297,6 +298,7 @@ export function AppShell() {
               />
             </header>
           )}
+          <ContactHost />
           <CredentialsBanner />
           <PersonalBrowserGuard />
           <div className="work-area">

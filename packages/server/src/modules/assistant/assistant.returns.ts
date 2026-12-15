@@ -1,12 +1,18 @@
-import { DispatchKind as K, TranscriptEntryKind as T, type TranscriptPage } from '@aw/shared';
-import { eq } from 'drizzle-orm';
+import { type AutomaticOrigin, DispatchKind as K, TranscriptEntryKind as T, type TranscriptPage } from '@aw/shared';
+import { and, eq } from 'drizzle-orm';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { NewTranscriptEntry } from '../attempts/index.ts';
+import { assistantDispatches as journal } from './assistant.dispatch.table.ts';
 import type { DispatchRecord } from './assistant.dispatch.ts';
-import { assistantReturns as pending, sessionWaits as waits } from './assistant.sessions.table.ts';
+import { sessionRuleRuns as runs } from './assistant.rules.table.ts';
+import {
+  sessionMembers as members,
+  assistantReturns as pending,
+  sessionWaits as waits,
+} from './assistant.sessions.table.ts';
 
 // 临时物理会话可能在 SSE 最后一段送到前结束。以同步结果为准，事务提交后才追加可见正文。
 export function createAssistantReturns(
@@ -22,12 +28,54 @@ export function createAssistantReturns(
       after = page.lastSeq;
     }
   }
+  // 正文保留业务锚点，恢复时按同一投递重建，不靠解析模型文字或近期列表猜测来源。
+  function origin(id: string, messageId: string): AutomaticOrigin | undefined {
+    const rows = db
+      .select({ kind: journal.kind, subject: journal.subjectId })
+      .from(journal)
+      .where(and(eq(journal.conversationId, id), eq(journal.messageId, messageId)))
+      .all();
+    const first = rows[0];
+    if (!first) return;
+    const { kind, subject } = first;
+    if (kind === K.Schedule) {
+      const run = db.select({ ruleId: runs.ruleId }).from(runs).where(eq(runs.id, subject)).get();
+      if (run) return { kind, ruleId: run.ruleId, runId: subject };
+    }
+    if (kind === K.Result) return { kind, requestId: subject };
+    if (kind === K.Resume) {
+      const wait = db
+        .select()
+        .from(waits)
+        .where(and(eq(waits.id, subject), eq(waits.ownerId, id)))
+        .get();
+      if (wait)
+        return {
+          kind,
+          waitId: subject,
+          requests: db
+            .select()
+            .from(members)
+            .where(eq(members.waitId, subject))
+            .all()
+            .map((m) => m.requestId),
+          reason: wait.reason,
+        };
+    }
+    if (kind === K.Delegation) return { kind, requests: rows.map((r) => r.subject) };
+    return;
+  }
   function write(row: typeof pending.$inferSelect, recovering: boolean) {
     const { messageId, conversationId, text } = row;
     const partId = 'aw_return_' + messageId;
     try {
       if (!recovering || !exists(conversationId, partId))
-        transcripts.append(conversationId, { kind: T.Text, partId, data: { text, offset: 0 } });
+        transcripts.append(conversationId, {
+          kind: T.Text,
+          partId,
+          origin: origin(conversationId, messageId),
+          data: { text, offset: 0 },
+        });
       db.delete(pending).where(eq(pending.messageId, messageId)).run();
     } catch {
       log.warn({ conversationId, messageId }, 'automatic response needs transcript recovery');

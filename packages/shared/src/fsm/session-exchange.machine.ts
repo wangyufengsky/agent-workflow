@@ -14,7 +14,7 @@ export const sessionRequestMachine = defineMachine<R, E>({
   initial: [R.Pending, R.Notified],
   table: {
     [R.Pending]: { ...end, [E.Receive]: [R.Processing] },
-    [R.Processing]: { ...end, [E.Answer]: [R.Answered], [E.Clarify]: [R.Clarification] },
+    [R.Processing]: { ...end, [E.Supply]: [R.Pending], [E.Answer]: [R.Answered], [E.Clarify]: [R.Clarification] },
     [R.Clarification]: { ...end, [E.Supply]: [R.Pending] },
     [R.Answered]: {},
     [R.Notified]: {},

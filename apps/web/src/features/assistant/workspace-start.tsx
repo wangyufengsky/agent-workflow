@@ -108,6 +108,7 @@ export function WorkspaceStart({
   const recent = all.filter((t) => t.kind !== 'start').sort((a, b) => (b.recent ?? 0) - (a.recent ?? 0));
   const panels = [
     'collaboration',
+    'rules',
     'browser',
     'files',
     'terminal',

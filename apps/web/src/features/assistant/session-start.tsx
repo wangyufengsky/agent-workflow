@@ -2,8 +2,10 @@ import type { AssistantConversationDTO } from '@aw/shared';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
+import { EXCHANGE_COPY } from '../../copy/continuity.ts';
 import { HOME_COPY } from '../../copy/home.ts';
 import { SESSION_COPY as C } from '../../copy/sessions.ts';
+import { startContact } from './exchange-contact.tsx';
 import { startWork, type WorkRequest } from './transfer-request.ts';
 
 type Props = {
@@ -20,6 +22,17 @@ export function WorkChoices({ conversation, projectId, close, seq, text, welcome
   };
   return (
     <>
+      {conversation && !conversation.delegationParentId && !conversation.archived && (
+        <Button
+          icon="message"
+          onClick={() => {
+            close?.();
+            startContact(conversation.id, text);
+          }}
+        >
+          {EXCHANGE_COPY.contact}
+        </Button>
+      )}
       <Button icon="flow" onClick={() => start('task')}>
         {C.task}
       </Button>

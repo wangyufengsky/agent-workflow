@@ -1,5 +1,5 @@
 import { type AssistantConversationDTO, type CollaborationDTO, DeckStatus } from '@aw/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -24,8 +24,10 @@ import {
   stateOf,
   workFor,
 } from './collaboration-status.ts';
+import { sessionsQuery } from './continuity.queries.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
+import { ExchangeList } from './exchange-list.tsx';
 import { StartCollaboration, WorkChoices } from './session-start.tsx';
 import { startTransfer } from './transfer-request.ts';
 import { revealConversation } from './workspace-state.ts';
@@ -73,6 +75,7 @@ function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConv
 
 export function CollaborationPanel({ conversation: c }: { conversation: AssistantConversationDTO }) {
   const query = useQuery(collaborationsQuery(c.id));
+  const requests = useInfiniteQuery(sessionsQuery(c.id)).data?.pages[0]?.total ?? 0;
   const chats = useQuery(conversationsQuery);
   const [dialog, setDialog] = useState<'develop' | 'start'>();
   const [more, setMore] = useState(false);
@@ -96,7 +99,7 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
         </Button>
         <IconButton icon="more" label={C.more} aria-expanded={more} onClick={() => setMore(!more)} />
       </div>
-      {query.data && <p className={s.summary}>{C.total(titleOf(c), items.length)}</p>}
+      {query.data && <p className={s.summary}>{C.total(titleOf(c), items.length + requests)}</p>}
       <div className={s.actions}>
         {more && (
           <Button
@@ -134,7 +137,8 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
       </div>
       {query.isError && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
       {query.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
-      {query.isSuccess && !items.length && (
+      {!c.delegationParentId && <ExchangeList id={c.id} />}
+      {query.isSuccess && !items.length && !requests && (
         <div className={s.empty}>
           <p>{C.empty}</p>
           <WorkChoices conversation={c} projectId={c.projectId} />

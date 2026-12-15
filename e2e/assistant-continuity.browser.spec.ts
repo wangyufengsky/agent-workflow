@@ -1,0 +1,230 @@
+import { randomUUID } from 'node:crypto';
+import { type APIRequestContext, expect, type Page } from '@playwright/test';
+import { test } from './assistant-fixtures.ts';
+import { API_BASE, AUTH } from './env.ts';
+import { appTool, createProject, openWorkspaceTab, queueAssistantTurn } from './helpers.ts';
+
+const chats = API_BASE + '/assistant/conversations';
+async function conversation(request: APIRequestContext, own: (id: string) => void, title: string, projectId?: string) {
+  const response = await request.post(chats, { headers: AUTH, data: { title, projectId } });
+  await expect(response).toBeOK();
+  const { id } = await response.json();
+  own(id);
+  return id as string;
+}
+async function pause(request: APIRequestContext, id: string) {
+  await expect(
+    await request.post(chats + '/' + id + '/automation', { headers: AUTH, data: { action: 'pause', generation: 0 } }),
+  ).toBeOK();
+}
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+test('独立对话以稳定标识选目标，暂停时反问、补充、答复、追问、取消均留在同一往来', async ({
+  page,
+  request,
+  ownConversation,
+}) => {
+  const project = await createProject(request, null);
+  const source = await conversation(request, ownConversation, '兼容性核对');
+  const target = await conversation(request, ownConversation, '接口决定', project.id);
+  const other = await conversation(request, ownConversation, '接口决定', project.id);
+  await pause(request, source);
+  await pause(request, target);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const home = (id: string) => page.goto('/?conversation=' + id);
+  await home(source);
+  const composer = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await composer.fill('保留当前讨论的草稿');
+  await button(page, '协作').click();
+  await button(page, '发起协作').click();
+  await page.getByRole('dialog').getByRole('button', { name: '联系助手' }).click();
+  const contact = page.getByRole('dialog', { name: '联系助手' });
+  await contact.getByRole('combobox', { name: '目标项目', exact: true }).selectOption(project.id);
+  await contact.getByLabel('已有对话', { exact: true }).check();
+  await contact.getByRole('combobox', { name: '目标对话', exact: true }).selectOption(target);
+  await contact.getByLabel('问题或通知', { exact: true }).fill('如何区分重复通知？');
+  await contact.getByLabel('期望结果', { exact: true }).fill('只给字段');
+  await contact.getByRole('button', { name: '发起请求' }).click();
+  const detail = page.getByRole('complementary', { name: '会话往来' });
+  await expect(detail).toContainText('如何区分重复通知？');
+  await expect(composer).toHaveValue('保留当前讨论的草稿');
+  const items = async (id: string) =>
+    (await (await request.get(chats + '/' + id + '/exchange/requests', { headers: AUTH })).json()).items;
+  await detail.getByRole('button', { name: '返回协作' }).click();
+  await button(page, '等待回复').click();
+  const wait = page.getByRole('dialog', { name: '等待回复' });
+  await wait.getByLabel('等任一答复').check();
+  await wait.getByRole('button', { name: '开始等待' }).click();
+  await expect(wait).toBeHidden();
+  await expect(page.getByText('提前继续只使用已收到的结果，后续答复留在往来中。')).toBeVisible();
+  await button(page, '现在继续').first().click();
+  await expect(page.getByText('已提前继续', { exact: true })).toBeVisible();
+  expect(await items(other)).toHaveLength(0);
+  expect(await items(target)).toMatchObject([{ ownerId: source, status: 'pending' }]);
+  const visit = async (id: string) => {
+    await home(id);
+    await page
+      .getByTestId('home-messages')
+      .getByRole('button', { name: /如何区分重复通知/ })
+      .first()
+      .click();
+    await expect(detail).toBeVisible();
+  };
+  await visit(target);
+  await detail.getByLabel('回复内容').fill('线上还是测试环境？');
+  await detail.getByRole('button', { name: '反问', exact: true }).click();
+  await expect(detail).toContainText('线上还是测试环境？');
+  await visit(source);
+  await detail.getByLabel('补充说明').fill('只看线上');
+  await detail.getByRole('button', { name: '发送补充' }).click();
+  await expect(detail).toContainText('只看线上');
+  await visit(target);
+  await detail.getByLabel('回复内容').fill('使用通知序号');
+  await detail.getByRole('button', { name: '答复', exact: true }).click();
+  await expect(detail).toContainText('使用通知序号');
+  await visit(source);
+  await detail.getByLabel('继续追问').fill('序号能否复用？');
+  await detail.getByRole('button', { name: '发送追问' }).click();
+  await expect(detail).toContainText('序号能否复用？');
+  await detail.getByRole('button', { name: '取消请求', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '取消请求', exact: true }).click();
+  await expect(detail).toContainText('已取消');
+  expect(await items(source)).toMatchObject([{ status: 'cancelled' }, { status: 'answered' }]);
+});
+test('会话定时与全局管理共用版本，过期修改保留草稿，窄窗键盘退出', async ({ page, request, ownConversation }) => {
+  const id = await conversation(request, ownConversation, '上线检查');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?conversation=' + id);
+  await openWorkspaceTab(page, '定时任务');
+  const panel = page.getByRole('complementary', { name: '定时任务' });
+  await panel.getByRole('button', { name: '新建定时任务' }).click();
+  const editor = page.getByRole('dialog');
+  const name = editor.getByLabel('任务名称', { exact: true });
+  await name.fill('每小时检查');
+  await editor.getByLabel('执行内容', { exact: true }).fill('核对最新提交，工作区干净后停止。');
+  await editor.getByRole('combobox', { name: '重复方式', exact: true }).selectOption('hours');
+  await editor.getByLabel('间隔', { exact: true }).fill('3');
+  await editor.getByRole('button', { name: '创建', exact: true }).click();
+  await expect(editor).toBeHidden();
+  await panel.getByRole('button', { name: /每小时检查/ }).click();
+  await expect(editor.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+  const read = async () =>
+    (await (await request.get(API_BASE + '/assistant/session-rules?id=' + id, { headers: AUTH })).json()).items;
+  const [rule] = await read();
+  expect(rule.spec.frequency).toEqual({ kind: 'interval', minutes: 180 });
+  await name.fill('本地修改保留');
+  await expect(
+    await request.post(chats + '/' + id + '/rules/change', {
+      headers: AUTH,
+      data: { clientKey: randomUUID(), ruleId: rule.id, revision: rule.revision, action: 'pause' },
+    }),
+  ).toBeOK();
+  await expect(editor).toContainText('刷新');
+  await expect(editor.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+  await expect(name).toHaveValue('本地修改保留');
+  await page.keyboard.press('Escape');
+  await panel.getByRole('link', { name: '全部定时任务' }).click();
+  await page.getByRole('button', { name: /每小时检查/ }).click();
+  await name.fill('从全局修改');
+  await editor.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(await read()).toMatchObject([{ id: rule.id, title: '从全局修改', status: 'paused' }]);
+  await page.getByRole('link', { name: '回到原对话' }).first().click();
+  await expect(page).toHaveURL(new RegExp(id));
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await expect(panel).toContainText('从全局修改');
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+});
+
+test('自然语言重名提议由用户选定，切换项目清空附件，失败重试后只投递一次', async ({
+  page,
+  request,
+  ownConversation,
+}) => {
+  const project = await createProject(request, null),
+    other = await createProject(request, null);
+  const id = await conversation(request, ownConversation, '跨项目核对');
+  const target = await conversation(request, ownConversation, '支付', project.id);
+  const duplicate = await conversation(request, ownConversation, '支付', project.id);
+  await pause(request, target);
+  await page.goto('/?conversation=' + id);
+  const composer = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await queueAssistantTurn(request, [
+    appTool('contact_session', {
+      project: project.name,
+      target: '支付',
+      goal: '核实测试命令',
+      expected: '只给命令',
+      material: '旧材料',
+    }),
+    { type: 'text', text: '请核对收件人。' },
+  ]);
+  await composer.fill('联系支付，核实测试命令');
+  await composer.press('ControlOrMeta+Enter');
+  const card = page.getByTestId('confirmation-card').filter({ hasText: '核对目标和材料' }).first();
+  await expect(card).toContainText('请手动选择目标');
+  await card.getByRole('button', { name: '核对目标和材料' }).click();
+  const dialog = page.getByRole('dialog', { name: '联系助手' });
+  const projectSelect = dialog.getByRole('combobox', { name: '目标项目' });
+  const targetSelect = dialog.getByRole('combobox', { name: '目标对话' });
+  await projectSelect.selectOption(other.id);
+  await projectSelect.selectOption(project.id);
+  await targetSelect.selectOption(target);
+  await expect(dialog.getByLabel('问题或通知')).toHaveValue('核实测试命令');
+  await expect(dialog.locator('textarea').last()).toHaveValue('');
+  await dialog
+    .getByText(/资料与授权/)
+    .first()
+    .click();
+  await dialog.getByRole('checkbox', { name: 'package.json' }).check();
+  await page.route('**/confirmations/*/confirm', (r) => r.abort(), { times: 1 });
+  const send = dialog.getByRole('button', { name: '发起请求' });
+  await send.click();
+  await expect(dialog.getByRole('checkbox', { name: 'package.json' })).toBeChecked();
+  const result = page.waitForResponse(
+    (response) => response.url().endsWith('/confirm') && response.request().method() === 'POST',
+  );
+  await send.click();
+  expect((await (await result).json()).result.ok).toBe(true);
+  await expect(dialog).toBeHidden();
+  const items = async (c: string) =>
+    (await (await request.get(chats + '/' + c + '/exchange/requests', { headers: AUTH })).json()).items;
+  expect(await items(duplicate)).toHaveLength(0);
+  expect(await items(target)).toMatchObject([{ goal: '核实测试命令', targetId: target }]);
+  const detail = page.getByRole('complementary', { name: '会话往来' });
+  await detail.getByRole('button', { name: 'package.json' }).click();
+  await expect(page.getByRole('dialog')).toContainText('vitest run');
+});
+test('助手提议的定时任务在原卡编辑后执行，单次计划能从会话删除', async ({ page, request, ownConversation }) => {
+  const id = await conversation(request, ownConversation, '按时核对');
+  await page.goto('/?conversation=' + id);
+  const composer = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await queueAssistantTurn(request, [
+    appTool('manage_session_schedule', {
+      action: 'create',
+      spec: {
+        title: '稍后检查',
+        instruction: '报告时间',
+        frequency: { kind: 'once', delaySeconds: 3600 },
+        changesOnly: false,
+      },
+    }),
+    { type: 'text', text: '请确认本次检查。' },
+  ]);
+  await composer.fill('一小时后告诉我时间');
+  await composer.press('ControlOrMeta+Enter');
+  const card = page.getByTestId('confirmation-card').filter({ hasText: '核对并编辑规则' }).first();
+  await expect(card).toContainText('稍后检查');
+  await card.getByRole('button', { name: '核对并编辑规则' }).click();
+  const editor = page.getByRole('dialog');
+  await editor.getByLabel('任务名称').fill('只检查一次');
+  await editor.getByRole('button', { name: '确认并执行' }).click();
+  await expect(editor).toBeHidden();
+  await openWorkspaceTab(page, '定时任务');
+  const panel = page.getByRole('complementary', { name: '定时任务' });
+  await panel.getByRole('button', { name: /只检查一次/ }).click();
+  await editor.getByRole('button', { name: '删除任务' }).click();
+  await page.getByRole('dialog', { name: '删除任务' }).getByRole('button', { name: '删除任务' }).click();
+  await expect(panel.getByText('只检查一次')).toHaveCount(0);
+});

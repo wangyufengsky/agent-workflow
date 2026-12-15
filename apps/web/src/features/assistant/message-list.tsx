@@ -13,7 +13,7 @@ import {
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CatchBoundary, type ErrorComponentProps, useNavigate } from '@tanstack/react-router';
 import { Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
@@ -50,17 +50,20 @@ import { collaborationsQuery } from './collaboration.queries.ts';
 import { requests } from './collaboration-status.ts';
 import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
+import { sessionsQuery } from './continuity.queries.ts';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { ConversationLinks } from './conversation-links.tsx';
 import { DelegationSource } from './delegations.tsx';
 import { ProposalSummary } from './direct-development.tsx';
 import { EntityCard } from './entity-card.tsx';
+import { ExchangeRows } from './exchange-rows.tsx';
 import { executionHistory } from './execution-history.ts';
 import { FileCard } from './file-card.tsx';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
 import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
+import { ReturnOrigin } from './return-origin.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
 import { TurnResult } from './turn-result.tsx';
 import { ImplementationPlan } from './workspace-context.tsx';
@@ -235,6 +238,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
       return (
         <div className={ctx.writingKey === keyOf(entry) ? `${styles.reply} ${styles.streaming}` : styles.reply}>
           <ReplyMarkdown source={entry.data.text} />
+          {entry.origin && <ReturnOrigin id={ctx.conversation.id} origin={entry.origin} />}
         </div>
       );
     case TranscriptEntryKind.Reasoning:
@@ -430,6 +434,14 @@ function Stream({
   entries: readonly TranscriptEntry[];
   pages: ReturnType<typeof useAssistantHistory>['pages'];
 }) {
+  const exchange = useInfiniteQuery(sessionsQuery(conversation.id));
+  const bySeq = useMemo(() => {
+    const visible = new Set(entries.map((e) => e.seq));
+    return Map.groupBy((exchange.data?.pages[0]?.items ?? []).toReversed(), (r) =>
+      r.ownerId === conversation.id && r.sourceSeq && visible.has(r.sourceSeq) ? r.sourceSeq : 0,
+    );
+  }, [exchange.data, entries, conversation.id]);
+  const unlinked = bySeq.get(0);
   const messageError = useHistoryError(conversation.id, C.messageUnavailable);
   const { data: confirmations, isPending: loadingConfirmations } = useQuery(confirmationsQuery(conversation.id));
   const onContinue = useContinueConversation()?.start ?? null;
@@ -520,7 +532,7 @@ function Stream({
     }
   }, [oldest?.before, stick.ref]);
 
-  if (entries.length === 0 && !conversation.busy)
+  if (entries.length === 0 && !conversation.busy && !unlinked?.length)
     return (
       <div className={styles.feed}>
         <AssistantWelcome conversation={conversation} />
@@ -541,6 +553,7 @@ function Stream({
           return (
             <Fragment key={keyOf(entry)}>
               {!history.folded.has(entry.seq) && renderMessage(entry)}
+              {bySeq.has(entry.seq) && <ExchangeRows id={conversation.id} rows={bySeq.get(entry.seq) ?? []} compact />}
               {records && (
                 <details className={styles.execution} data-execution>
                   <summary>{CONFIRM.process}</summary>
@@ -556,6 +569,7 @@ function Stream({
           conversation.usage.latest?.agent?.role === DevelopmentRole.Build && (
             <TurnResult conversation={conversation} entries={entries} turnStart={turnStart} />
           )}
+        {unlinked && <ExchangeRows id={conversation.id} rows={unlinked} compact />}
         {thinking && <Thinking queuePosition={conversation.queuePosition} />}
       </div>
       {!stick.following && <LatestButton unseen={stick.unseen} onClick={stick.toLatest} />}

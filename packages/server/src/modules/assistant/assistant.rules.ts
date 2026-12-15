@@ -220,7 +220,7 @@ export function createSessionRules(
     operations: [
       change,
       implement(sessionRulesOp, ({ id, before }) => view.forPage(id, before)),
-      implement(sessionRuleRunsOp, ({ id, ruleId, before }) => view.history(id, ruleId, before)),
+      implement(sessionRuleRunsOp, ({ id, ruleId, before, runId }) => view.history(id, ruleId, before, runId)),
     ],
     onDeadlineChange(listener: () => void) {
       exchange.onDeadlineChange(listener);

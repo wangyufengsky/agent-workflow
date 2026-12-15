@@ -35,7 +35,10 @@ import { CollaborationPanel } from './collaboration-panel.tsx';
 import { kindOf } from './collaboration-status.ts';
 import { TaskDetail } from './collaboration-task.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
+import { ExchangeDetail } from './exchange-detail.tsx';
 import { usePane, useWide } from './pane.tsx';
+import { RuleHistory } from './rule-history.tsx';
+import { RulePanel } from './rule-panel.tsx';
 import { TerminalPanel, useTerminals } from './terminal-panel.tsx';
 import s from './workspace.module.css';
 import { WorkspaceChangesPane } from './workspace-changes.tsx';
@@ -212,6 +215,21 @@ export function WorkspaceRail({ conversation: c }: Props) {
           {tab.kind === 'collaboration' && (
             <div ref={scroll} className={s.column}>
               <CollaborationPanel conversation={c} />
+            </div>
+          )}
+          {tab.kind === 'exchange' && (
+            <div ref={scroll} className={s.column}>
+              <ExchangeDetail conversation={c} requestId={tab.id} />
+            </div>
+          )}
+          {tab.kind === 'ruleRun' && (
+            <div ref={scroll} className={s.column}>
+              <RuleHistory rule={{ id: tab.ruleId, ownerId: c.id }} runId={tab.id} />
+            </div>
+          )}
+          {tab.kind === 'rules' && (
+            <div ref={scroll} className={s.column}>
+              <RulePanel conversation={c} />
             </div>
           )}
           {tab.kind === 'delegation' && (

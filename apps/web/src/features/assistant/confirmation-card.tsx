@@ -26,6 +26,7 @@ import { useCancelCall, useConfirmCall } from './assistant.queries.ts';
 import styles from './cards.module.css';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { openCollaboration } from './collaboration-status.ts';
+import { ContinuityProposal, isContinuity, needsDestination } from './continuity-proposal.tsx';
 import { DelegationProposal } from './delegation-proposal.tsx';
 import { InputSummary } from './input-summary.tsx';
 import { RequirementsImpact } from './requirements-impact.tsx';
@@ -181,7 +182,9 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
           {C.status[confirmation.status]}
         </span>
       </header>
-      {isBrowser ? (
+      {isContinuity(confirmation) ? (
+        <ContinuityProposal confirmation={confirmation} />
+      ) : isBrowser ? (
         <BrowserActionProposal input={confirmation.input} />
       ) : confirmation.operationId === delegateConversationOp.id ? (
         <DelegationProposal input={confirmation.input} />
@@ -218,15 +221,17 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
                 : C.impact[confirmation.risk]}
           </p>
           <div className={styles.actions}>
-            <Button
-              variant="primary"
-              size="sm"
-              pending={confirm.isPending && confirm.variables?.alwaysAllow === false}
-              disabled={busy || awaitsPreview}
-              onClick={() => confirm.mutate({ id: confirmation.id, alwaysAllow: false })}
-            >
-              {C.confirm}
-            </Button>
+            {!needsDestination(confirmation) && (
+              <Button
+                variant="primary"
+                size="sm"
+                pending={confirm.isPending && confirm.variables?.alwaysAllow === false}
+                disabled={busy || awaitsPreview}
+                onClick={() => confirm.mutate({ id: confirmation.id, alwaysAllow: false })}
+              >
+                {C.confirm}
+              </Button>
+            )}
             {confirmation.risk === OperationRisk.Write && (
               <Button
                 size="sm"

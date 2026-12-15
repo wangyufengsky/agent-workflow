@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { conversationRef } from '../contracts/api/continuity.ts';
 import {
+  beginSessionContactSchema,
   grantSessionAccessSchema,
   proposeContactSchema,
   sessionAccessSchema,
@@ -51,6 +52,16 @@ export const revokeSessionAccessOp = defineOperationContract({
   output: z.void(),
   risk: OperationRisk.Critical,
   http: { method: 'POST', path: root + 'revoke', status: 204 },
+});
+export const beginSessionContactOp = defineOperationContract({
+  ...common,
+  id: 'assistant.beginSessionContact',
+  title: 'op.assistant.beginSessionContact',
+  description: 'Save an explicit scope and contact its pinned target atomically',
+  input: beginSessionContactSchema,
+  output: sessionRequestSummary,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: root + 'begin', status: 201 },
 });
 export const contactSessionOp = defineOperationContract({
   ...common,
@@ -147,6 +158,7 @@ export const sessionExchangeOperations = [
   grantSessionAccessOp,
   revokeSessionAccessOp,
   contactSessionOp,
+  beginSessionContactOp,
   proposeSessionContactOp,
   sessionRequestsOp,
   sessionRequestOp,

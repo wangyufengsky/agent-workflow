@@ -247,6 +247,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.assistant.sessionAccess': '查看联系范围',
   'op.assistant.grantSessionAccess': '授权联系助手',
   'op.assistant.revokeSessionAccess': '撤销联系授权',
+  'op.assistant.beginSessionContact': '授权并联系助手',
   'op.assistant.contactSession': '联系助手',
   'op.assistant.proposeSessionContact': '确认联系范围',
   'op.assistant.sessionRequests': '查看会话往来',

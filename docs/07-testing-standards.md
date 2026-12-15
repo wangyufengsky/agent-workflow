@@ -231,3 +231,8 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 ### 定时检查
 
 `pnpm test:int assistant.rules.int schedules.int` 使用同一 Clock 验证时区、离线合并、截止、试跑、重入、过期审批、会话归档及单槽与固定流程共存。真实模型使用 `pnpm test:live assistant-session-rule.live`。该入口先重建插件，避免旧构建缺少调用标识。对照同一合成项目和同一指令，检查提议次数、实际提交号、试跑计次和满足后停止。
+
+### 会话往来与定时界面
+
+- `assistant-continuity.browser.spec.ts` 通过桌面工作台交互核对双向往来、同名选择、未完成的请求、提前继续、断联重试、材料回查、自然语言审批、全局编辑与窄窗焦点。对齐会话、目标和实际回执，不以弹窗关闭判成功。
+- `rule-draft.test.ts` 覆盖周期往返和单次时间边界。`assistant.sessions.int.test.ts` 验证审批期间改名、人工反问撤回待发、追加材料、终结待发汇总。`assistant.rules.int.test.ts` 校验活动摘要与来源归属。

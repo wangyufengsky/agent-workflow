@@ -40,6 +40,7 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { liveTranscriptQuery, type TranscriptSource, transcriptEntries } from '../attempts/attempt.queries.ts';
+import { refreshContinuity } from './continuity.queries.ts';
 
 /** 与界面绑定更新串行：首次消息一定在它的当前预览关联写入后发送。 */
 export const PREVIEW_BINDING_SCOPE = { id: 'assistant-preview-binding' };
@@ -125,6 +126,7 @@ export async function updateConversation(qc: QueryClient, conversation: Assistan
   );
   await Promise.all([
     qc.invalidateQueries({ queryKey: key, exact: true }),
+    refreshContinuity(qc, conversation.id),
     qc.invalidateQueries({ queryKey: ['context', 'assistant', conversation.id] }),
     qc.invalidateQueries({ queryKey: ['todos', conversation.id] }),
     conversation.workspace && qc.invalidateQueries({ queryKey: ['workspace', conversation.id] }),

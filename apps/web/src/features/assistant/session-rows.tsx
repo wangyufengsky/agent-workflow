@@ -1,9 +1,10 @@
-import { type AssistantConversationDTO, AssistantTurnStatus, type ProjectDTO } from '@aw/shared';
+import { type AssistantConversationDTO, AssistantTurnStatus, type ProjectDTO, SessionWaitMode } from '@aw/shared';
 import { Link } from '@tanstack/react-router';
 import { useId, useRef } from 'react';
 import { ROUTES } from '../../app/routes.ts';
-import { Icon } from '../../components/icon.tsx';
+import { Icon, type IconName } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
+import { EXCHANGE_COPY as X } from '../../copy/continuity.ts';
 import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
@@ -14,19 +15,29 @@ import { useSessionActions } from './session-actions.tsx';
 import styles from './session-rail.module.css';
 import { WorkspaceOverview, waitingToWrite } from './workspace-activity.tsx';
 
-function status(c: AssistantConversationDTO) {
-  if (waitingFor(c)) return C.waiting;
-  if (waitingToWrite(c)) return W.waiting;
-  if (c.queuePosition !== null) return C.queued;
-  if (c.writeOwnerId) return W.writing;
-  if (c.busy) return C.running;
+function status(c: AssistantConversationDTO): [IconName, string] | null {
+  const a = c.activity;
+  if (waitingFor(c)) return ['alert', C.waiting];
+  if (waitingToWrite(c)) return ['alert', W.waiting];
+  if (a?.uncertain) return ['alert', X.unknown];
+  if (a?.needsAttention) return ['alert', X.attention];
   const state = c.usage.latest?.status;
   if (
-    state === AssistantTurnStatus.Failed ||
-    state === AssistantTurnStatus.TimedOut ||
-    state === AssistantTurnStatus.Interrupted
+    !c.busy &&
+    (state === AssistantTurnStatus.Failed ||
+      state === AssistantTurnStatus.TimedOut ||
+      state === AssistantTurnStatus.Interrupted)
   )
-    return C.failed;
+    return ['alert', C.failed];
+  if (c.automationPaused) return ['pause', X.paused];
+  if (c.queuePosition !== null) return ['list', C.queued];
+  if (c.writeOwnerId) return ['play', W.writing];
+  if (c.busy) return ['play', C.running];
+  if (a?.queued) return ['list', C.queued];
+  if (a?.waiting === SessionWaitMode.Time) return ['clock', X.timed(X.timer, a.deadlineAt)];
+  if (a?.waiting) return ['message', X.timed(a.waiting === SessionWaitMode.All ? X.waitAll : X.waitAny, a.deadlineAt)];
+  if (a?.nextAt) return ['clock', X.timed(X.scheduled, a.nextAt)];
+  if (a?.rulePaused) return ['pause', X.pausedRule];
   return null;
 }
 
@@ -52,6 +63,7 @@ export function SessionRow({
         className={styles.select}
         title={[
           titleOf(c),
+          label?.[1],
           owner,
           c.workspace?.branch && D.original(c.workspace.branch),
           c.workspace?.directory,
@@ -59,12 +71,17 @@ export function SessionRow({
         ]
           .filter(Boolean)
           .join('\n')}
+        aria-description={label?.[1]}
         aria-current={selected ? 'page' : undefined}
         onClick={visit}
       >
         <span className="ellipsis">{titleOf(c)}</span>
         {owner && <small className="ellipsis">{owner}</small>}
-        {label && <small>{label}</small>}
+        {label && (
+          <small>
+            <Icon name={label[0]} size="sm" />
+          </small>
+        )}
       </button>
       <IconButton icon="more" label={C.more(titleOf(c))} popoverTarget={id} className={styles.options} />
       <div ref={menu} id={id} popover="auto" className={styles.menu}>

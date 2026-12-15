@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   AutomationAction,
+  type BeginSessionContact,
+  beginSessionContactOp,
   changeSessionRequestOp,
   changeSessionWaitOp,
   contactSessionOp,
@@ -110,9 +112,8 @@ export function createSessionExchange(
     changed(row.ownerId, row.targetId);
     return saved;
   }
-  function contact(input: SessionContact, invocation?: WorkInvocation) {
+  function contact(input: SessionContact, invocation?: WorkInvocation, intentHash = digest(input)) {
     const { id: ownerId, clientKey, goal, expected, previousId, notice, material } = input;
-    const intentHash = digest(input);
     const prev = byKey(ownerId, clientKey);
     if (prev) {
       if (prev.intentHash !== intentHash) throw intentConflict();
@@ -210,14 +211,18 @@ export function createSessionExchange(
         return existing;
       }
       const previous = db.select().from(messages).where(eq(messages.id, replyTo)).get();
-      if (previous?.toId !== fromId) throw sessionDenied();
-      const row = views.requireRequest(fromId, previous.requestId);
       const supplement = kind === M.Supplement;
+      if (
+        !previous ||
+        (previous.toId !== fromId && !(supplement && previous.fromId === fromId && !invocation?.dispatch))
+      )
+        throw sessionDenied();
+      const row = views.requireRequest(fromId, previous.requestId);
       const dispatch = invocation?.dispatch;
       if (dispatch && (dispatch.kind === K.Clarification ? dispatch.subjectId : waits.origin(invocation)) !== row.id)
         throw sessionDenied();
       if (row.finishedAt !== null || lastMessage(row.id)?.id !== replyTo) throw intentConflict();
-      if (supplement ? row.ownerId !== fromId || row.status !== R.Clarification : row.targetId !== fromId)
+      if (supplement ? row.ownerId !== fromId || (dispatch && row.status !== R.Clarification) : row.targetId !== fromId)
         throw sessionDenied();
       authorize(row);
       const event = supplement ? E.Supply : kind === M.Clarify ? E.Clarify : kind === M.Answer ? E.Answer : E.Fail;
@@ -233,7 +238,7 @@ export function createSessionExchange(
           requestId: row.id,
           seq: previous.seq + 1,
           fromId,
-          toId: previous.fromId,
+          toId: supplement ? row.targetId : row.ownerId,
           clientKey,
           intentHash,
           kind,
@@ -246,6 +251,18 @@ export function createSessionExchange(
         .returning()
         .get();
       if (!message) throw intentConflict();
+      // 正在排队的目标会在获得额度时取最新时间线。收件人已开始时，旧 replyTo 失效，另排一次。
+      if (supplement && row.status === R.Pending) {
+        db.update(requests).set({ updatedAt: now }).where(eq(requests.id, row.id)).run();
+        changed(row.ownerId, row.targetId);
+        return message;
+      }
+      if (supplement && row.status === R.Processing && waits.current(row.targetId)?.originId === row.id)
+        waits.cancel(row.targetId, 'supplement');
+      if (row.status === R.Pending && event === E.Clarify) {
+        queue.cancel(row.targetId, K.Incoming, row.id);
+        unit.afterCommit(() => assistant.withdrawAutomatic(row.targetId, row.id));
+      }
       const active = row.status === R.Pending ? update(row, E.Receive) : row;
       const saved = update(active, event, event === E.Fail ? 'declined' : null);
       if (event === E.Clarify && !late) notify(saved, K.Clarification, message.id);
@@ -257,7 +274,13 @@ export function createSessionExchange(
     });
   }
   function cancel(row: SessionRequest, event: typeof E.Cancel | typeof E.Invalidate, problem: string) {
+    const held = views.item(row).budgetHeld;
     const saved = row.finishedAt === null ? update(row, event, problem) : row;
+    if (held) {
+      queue.cancel(row.ownerId, K.Result, row.id);
+      queue.cancelResume(row.rootId);
+      changed(row.ownerId, row.targetId);
+    }
     for (const id of [row.ownerId, row.targetId]) {
       const wait = waits.current(id);
       if (wait?.originId === row.id) waits.cancel(id, problem);
@@ -368,7 +391,9 @@ export function createSessionExchange(
     }
     if (
       topic.status === R.Clarification ||
-      (topic.status === R.Pending && lastMessage(topic.id)?.kind === M.Supplement && row.status === D.Completed)
+      (topic.status === R.Pending &&
+        lastMessage(topic.id)?.kind === M.Supplement &&
+        !row.eventKey.endsWith(':' + lastMessage(topic.id)?.id))
     )
       return;
     const wait = waits.current(row.conversationId);
@@ -431,8 +456,38 @@ export function createSessionExchange(
       unit.transact(waits.recover);
     },
   };
+  async function begin(input: BeginSessionContact) {
+    const { id, clientKey, title, goal, expected, material, notice, ...scope } = input;
+    const hash = digest(input);
+    const replay = () => {
+      const previous = byKey(id, clientKey);
+      if (previous && previous.intentHash !== hash) throw intentConflict();
+      return previous && views.item(previous);
+    };
+    const previous = replay();
+    if (previous) return previous;
+    const grant = await access.prepare({ id, ...scope });
+    return unit.transact(() => {
+      const concurrent = replay();
+      if (concurrent) return concurrent;
+      access.save(grant);
+      return contact({ id, clientKey, grantId: grant.id, title, goal, expected, material, notice }, undefined, hash);
+    });
+  }
+  // 只在提议时按名字匹配。批准时使用已展示的标识，重名须人工选择。
+  function selectDestination(id: string, project: string, target?: string) {
+    const match = projects.list().filter((p) => p.name === project);
+    const [found] = match;
+    if (!found || match.length !== 1) return;
+    if (!target) return { projectId: found.id };
+    const options = repo
+      .listConversations()
+      .filter((c) => c.projectId === found.id && c.title === target && c.id !== id && !c.archived);
+    if (options.length !== 1 || !options[0]) return;
+    return { projectId: found.id, targetId: options[0].id };
+  }
   const proposal = implement(proposeSessionContactOp, async (input) => {
-    const { id, clientKey, project, target, goal, title, expected, material, notice } = input;
+    const { id, clientKey, goal, title, expected, material, notice } = input;
     if (input.grantId)
       return contact({
         id,
@@ -445,19 +500,9 @@ export function createSessionExchange(
         notice,
         previousId: input.previousId,
       });
-    const match = projects.list().filter((p) => p.name === project);
-    const [found] = match;
-    if (!found || match.length !== 1) throw sessionDenied();
-    const options = repo
-      .listConversations()
-      .filter((c) => c.projectId === found.id && c.title === target && c.id !== id && !c.archived);
-    const targetId = options[0]?.id;
-    if (target && (!targetId || options.length !== 1)) throw sessionDenied();
-    const grant = await access.prepare({ id, projectId: found.id, targetId: target ? targetId : undefined });
-    return unit.transact(() => {
-      access.save(grant);
-      return contact({ id, clientKey, grantId: grant.id, goal, expected, title, material, notice });
-    });
+    if (input.approved) return begin({ id, clientKey, ...input.approved });
+    if (!input.selection) throw sessionDenied();
+    return begin({ id, clientKey, ...input.selection, goal, expected, title, material, notice });
   });
   const confirmedReply = implement(replySessionOp, (input) => reply(input));
   return {
@@ -470,6 +515,7 @@ export function createSessionExchange(
       });
     },
     views,
+    selectDestination,
     access,
     contact,
     reply,
@@ -499,6 +545,7 @@ export function createSessionExchange(
           }
         }),
       ),
+      implement(beginSessionContactOp, begin),
       implement(contactSessionOp, (input) => contact(input)),
       implement(sessionRequestsOp, ({ id, before }) => views.list(id, before, waits)),
       implement(sessionRequestOp, ({ id, requestId }) => views.detail(id, requestId)),

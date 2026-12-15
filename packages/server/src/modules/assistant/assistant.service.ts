@@ -96,6 +96,7 @@ import {
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
+import { conversationActivity } from './assistant.activity.ts';
 import type { AutomaticWork, WorkInvocation } from './assistant.automatic.ts';
 import { assertDelegationScope, jobFor, preserveDelegationScope } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
@@ -340,6 +341,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     c: Conversation,
     summary: AssistantUsageDTO = usage.get(c.id),
     continuationInfo?: {
+      activity: AssistantConversationDTO['activity'];
       sources: ReturnType<typeof sources.list>;
       pending: ReturnType<typeof repo.pendingConfirmations>;
       continuation: ReturnType<typeof repo.findContinuation>;
@@ -351,6 +353,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const continuation = continuationInfo === undefined ? repo.findContinuation(c.id) : continuationInfo.continuation;
     const job = continuationInfo ? continuationInfo.catalog.delegations.get(c.id) : jobFor(db, c.id);
     return {
+      automationPaused: c.automationPaused,
+      activity: continuationInfo ? continuationInfo.activity : conversationActivity(db, c.id).get(c.id),
       writeOwnerId: development.writes.owner(c.id),
       delegationParentId: job?.parentId,
       // 子对话可在委派完成后继续聊天。这些新轮次不属于整组停止范围。
@@ -405,12 +409,14 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const byConversation = Map.groupBy(sources.list(), (row) => row.conversationId);
     const continuations = new Map(repo.listContinuations().map((c) => [c.conversationId, c]));
     const catalog = development.catalog(conversations);
+    const activity = conversationActivity(db);
     return conversations.map((c) => {
       const summary = summaries.get(c.id);
       if (summary === undefined) throw new Error('Missing assistant usage summary');
       const continuation = continuations.get(c.id);
       return toDto(c, summary, {
         catalog,
+        activity: activity.get(c.id),
         continuation,
         sources: byConversation.get(c.id) ?? [],
         pending: pending.get(c.id) ?? [],

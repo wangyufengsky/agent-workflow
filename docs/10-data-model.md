@@ -1035,3 +1035,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 ### 会话计划及回执
 
 0080 只增表。assistant_session_rules 按 owner_id 指向独立对话，包含配置、权限范围指纹、修订、时区、计次、下一次和最早需处理时刻 wake_at。assistant_session_rule_runs 按规则保存配置快照、计划时间、合并期数、触发方式、turn_id、提交及结束时间和回执。每个规则至多一条未完成记录，每修订同一自动计划时刻唯一。assistant_session_rule_commands 以发起对话和请求键唯一，核对意图指纹。删除规则为墓碑，阻止投递并保留历史。删除会话级联清理三张表。历史工作流与 outbox 不迁为新计划。
+
+### 自动回送的可见来源
+
+对话 JSONL 的 text 条目可附带 origin。schedule 指向 ruleId 和 runId，result 指向 requestId，resume 保存本次等待标识、原因与成员，delegation 保存本批委派标识。在提交后用业务投递关联生成。老条目可缺省。来源是定位信息，不能代替读取时的权限和归属检查。

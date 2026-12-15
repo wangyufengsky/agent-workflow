@@ -148,6 +148,7 @@ export function sessionTools(
               id,
               clientKey,
               project: item?.projectName ?? project,
+              selection: !item && project ? exchange.selectDestination(id, project, target) : undefined,
               grantId,
               target: item ? (item.displayName ?? item.targetId?.slice(0, 8)) : target,
               material,

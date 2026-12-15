@@ -13,6 +13,7 @@ import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { SESSION_COPY } from '../../copy/sessions.ts';
+import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import type { AddMenuItem } from './add-menu.tsx';
 import { useUpdateConversation } from './assistant.queries.ts';
 import { DevelopmentControls, type DevelopmentHandle, workspaceLabel } from './development-controls.tsx';
@@ -71,6 +72,8 @@ export function useWorkspaceInput(
     },
     { icon: 'users', label: SESSION_COPY.collaborate, onSelect: () => show('collaboration') },
   ];
+  if (c && !c.delegationParentId && !c.archived)
+    items.push({ icon: 'clock', label: TABS_COPY.rules, onSelect: () => openPanel(c.id, 'rules') });
   const local = useRef<DevelopmentHandle>(null);
   const controls = header ?? local;
   const history = useRef<{ run(action: 'fork' | 'undo' | 'redo'): void }>(null);

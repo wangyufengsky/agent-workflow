@@ -17,6 +17,9 @@ import s from './workspace-tabs.module.css';
 
 export const tabIcon = {
   collaboration: 'users',
+  exchange: 'message',
+  rules: 'clock',
+  ruleRun: 'clock',
   task: 'list',
   knowledge: 'book',
   deck: 'slides',

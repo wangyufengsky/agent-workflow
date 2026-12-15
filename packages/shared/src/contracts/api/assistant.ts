@@ -14,6 +14,7 @@ import {
   externalMcpStatusSchema,
 } from '../../enums/assistant.ts';
 import { permissionDecisionSchema } from '../../enums/inbox.ts';
+import { SessionWaitMode } from '../../enums/session-exchange.ts';
 import { operationRiskSchema, permissionModeSchema } from '../../enums/system.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
 import { assistantCommandSchema } from './assistant-commands.ts';
@@ -28,6 +29,7 @@ import { workspaceReferenceSchema } from './assistant-workbench.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 import { transcriptEntrySchema } from './attempts.ts';
 import { bashGrantSchema } from './inbox.ts';
+import { contactApprovalSchema } from './session-exchange.ts';
 import { ruleSpecSchema } from './session-rules.ts';
 import { assistantSkillIdsSchema } from './skills.ts';
 
@@ -70,8 +72,22 @@ export const assistantUsageSchema = z.object({
 });
 export type AssistantUsageDTO = z.infer<typeof assistantUsageSchema>;
 
+const assistantActivitySchema = z.object({
+  needsAttention: z.boolean(),
+  uncertain: z.boolean(),
+  queued: z.boolean(),
+  waiting: z.enum(SessionWaitMode).nullable(),
+  deadlineAt: z.number().nullable(),
+  ruleCount: z.number().int().nonnegative(),
+  nextAt: z.number().nullable(),
+  rulePaused: z.boolean(),
+});
+export type AssistantActivityDTO = z.infer<typeof assistantActivitySchema>;
+
 /** `AssistantConversationDTO` (11 §13): `busy` while the assistant works on a turn. */
 export const assistantConversationSchema = z.object({
+  activity: assistantActivitySchema.optional(),
+  automationPaused: z.boolean().optional(),
   delegationParentId: z.string().optional(),
   delegationActive: z.boolean().optional(),
   writeOwnerId: z.string().optional(),
@@ -231,6 +247,7 @@ export type AssistantConfirmationDTO = z.infer<typeof assistantConfirmationSchem
 
 export const confirmAssistantCallRequestSchema = z.object({
   ruleSpec: ruleSpecSchema.optional(),
+  contact: contactApprovalSchema.optional(),
   id: z.string(),
   /** Also add the operation to `assistant.alwaysAllow`; write risk only (D27). */
   alwaysAllow: z.boolean().optional(),

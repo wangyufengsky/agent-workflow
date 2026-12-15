@@ -1,0 +1,414 @@
+import {
+  type AssistantConfirmationDTO,
+  beginSessionContactOp,
+  confirmAssistantCallOp,
+  contactSessionOp,
+  DevelopmentWorkspaceStatus,
+  grantSessionAccessOp,
+  proposeSessionContactOp,
+  type SessionAccessDTO,
+  StatusTone,
+} from '@aw/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { create } from 'zustand';
+import { callOperation } from '../../api/client.ts';
+import { Button } from '../../components/button.tsx';
+import { Dialog } from '../../components/dialog.tsx';
+import { ErrorState } from '../../components/error-state.tsx';
+import { toast } from '../../components/toast.tsx';
+import { COMMON_COPY, formatDateTime } from '../../copy/common.ts';
+import { EXCHANGE_COPY as C } from '../../copy/continuity.ts';
+import { gitBranchesQuery } from '../git/git.queries.ts';
+import { projectsQuery } from '../projects/projects.queries.ts';
+import { conversationsQuery } from './assistant.queries.ts';
+import s from './continuity.module.css';
+import { accessQuery, refreshContinuity, useCommandKey } from './continuity.queries.ts';
+import { ExchangeExcerpts } from './exchange-excerpts.tsx';
+import { ExchangeFiles } from './exchange-files.tsx';
+import { openWorkspaceTab } from './workspace-state.ts';
+
+type Contact = {
+  proposal?: AssistantConfirmationDTO;
+  id: string;
+  excerpt?: string | undefined;
+  project?: string | undefined;
+};
+const useContact = create<{ request: Contact | null }>(() => ({ request: null }));
+export const startContact = (id: string, excerpt?: string, project?: string) =>
+  useContact.setState({ request: { id, excerpt, project } });
+const close = () => useContact.setState({ request: null });
+export function ContactHost() {
+  const { request } = useContact();
+  return request ? <ContactForm key={request.id} {...request} /> : null;
+}
+
+export function ContactForm({
+  id,
+  excerpt,
+  project: initial,
+  proposal,
+  onClose = close,
+}: Contact & { onClose?: () => void }) {
+  const plan = proposal ? proposeSessionContactOp.input.parse(proposal.input) : undefined;
+  const candidate = plan?.selection;
+  const client = useQueryClient();
+  const key = useCommandKey();
+  const projects = useQuery(projectsQuery),
+    chats = useQuery(conversationsQuery),
+    grants = useQuery(accessQuery(id));
+  const [search, find] = useState(''),
+    [projectId, choose] = useState(initial ?? candidate?.projectId ?? ''),
+    [targetId, select] = useState(candidate?.targetId ?? '');
+  const [existing, mode] = useState(!!plan?.target),
+    [notice, notify] = useState(!!plan?.notice),
+    [grantId, reuse] = useState('');
+  const [title, name] = useState(plan?.title ?? ''),
+    [goal, ask] = useState(plan?.goal ?? ''),
+    [expected, want] = useState(plan?.expected ?? ''),
+    [material, attach] = useState(excerpt ?? plan?.material ?? ''),
+    [alias, label] = useState('');
+  const [files, changeFiles] = useState<string[]>([]),
+    [history, changeHistory] = useState<number[]>([]);
+  const [pinned, pin] = useState('');
+  const items = projects.data ?? [];
+  const project = items.find((p) => p.id === projectId);
+  const branches = useQuery({ ...gitBranchesQuery(projectId), enabled: !!projectId && !grantId });
+  const selected = grants.data?.find((g) => g.id === grantId && g.available);
+  const commit =
+    selected?.commit || pinned || branches.data?.find((b) => !b.remote && b.name === project?.defaultBranch)?.commit;
+  const options = (chats.data ?? []).filter(
+    (c) =>
+      c.id !== id &&
+      c.projectId === projectId &&
+      !c.delegationParentId &&
+      !c.archived &&
+      (!c.workspace || c.workspace.status === DevelopmentWorkspaceStatus.Ready),
+  );
+  const target = options.find((c) => c.id === targetId);
+  const paths = selected?.returnPaths ?? files,
+    seqs = selected?.returnHistory ?? history;
+  const selectedTitle = target?.title || title.trim() || goal.trim().split('\n')[0]?.slice(0, 80) || C.untitled;
+  function reset() {
+    select('');
+    reuse('');
+    notify(false);
+    pin('');
+    label('');
+    changeFiles([]);
+    changeHistory([]);
+  }
+  function pick(g?: SessionAccessDTO) {
+    reset();
+    if (!g) return;
+    find('');
+    choose(g.projectId);
+    mode(!!g.targetId);
+    select(g.targetId ?? '');
+    reuse(g.id);
+  }
+  const valid = !!project && !!commit && (!grantId || !!selected) && (!existing || !!target) && material.length <= 4000;
+  const action = useMutation({
+    mutationFn: async (saveOnly: boolean) => {
+      if (!valid || !project || !commit) throw new Error(C.selectAgain);
+      const grant = {
+        id,
+        projectId,
+        targetId: target?.id,
+        commit,
+        paths,
+        history: seqs,
+        returnPaths: paths,
+        returnHistory: seqs,
+        displayName: alias.trim() || undefined,
+      };
+      if (saveOnly) {
+        await callOperation(grantSessionAccessOp, grant);
+        return null;
+      }
+      const input = {
+        id,
+        goal: goal.trim(),
+        notice,
+        expected: expected.trim() || C.expectedDefault,
+        material: material.trim() || undefined,
+        title: existing ? undefined : selectedTitle,
+      };
+      if (proposal) {
+        const confirmed = await callOperation(confirmAssistantCallOp, {
+          id: proposal.id,
+          contact: { ...grant, ...input },
+        });
+        if (!confirmed.result?.ok) return undefined;
+        return contactSessionOp.output.parse(confirmed.result.output);
+      }
+      if (selected)
+        return callOperation(contactSessionOp, { ...input, grantId, clientKey: key.for({ input, grantId }) });
+      return callOperation(beginSessionContactOp, { ...input, ...grant, clientKey: key.for({ input, grant }) });
+    },
+    onSuccess: async (row) => {
+      key.clear();
+      await refreshContinuity(client, id);
+      if (row) openWorkspaceTab(id, { kind: 'exchange', id: row.id });
+      else if (row === null) toast(C.allowSaved, StatusTone.Ok);
+      if (proposal) {
+        onClose();
+        return;
+      }
+      if (useContact.getState().request?.id === id) close();
+    },
+  });
+  return (
+    <Dialog
+      open
+      title={C.contact}
+      description={C.explain}
+      onOpenChange={(open) => {
+        if (!open && !action.isPending) onClose();
+      }}
+      footer={
+        <>
+          <Button disabled={action.isPending} onClick={onClose}>
+            {COMMON_COPY.cancel}
+          </Button>
+          {!selected && !proposal && (
+            <Button variant="ghost" disabled={action.isPending || !valid} onClick={() => action.mutate(true)}>
+              {C.allow}
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            pending={action.isPending}
+            disabled={!valid || !goal.trim()}
+            onClick={() => action.mutate(false)}
+          >
+            {notice ? C.notice : C.first}
+          </Button>
+        </>
+      }
+    >
+      <div className={s.form}>
+        {!proposal && !!grants.data?.some((g) => g.available) && (
+          <label className={s.field}>
+            {C.useGrant}
+            <select
+              className="select"
+              value={grantId}
+              onChange={(e) => pick(grants.data?.find((g) => g.id === e.target.value))}
+            >
+              <option value="">{C.newScope}</option>
+              {grants.data
+                .filter((g) => g.available)
+                .map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {[g.projectName, g.displayName || g.title || C.new, g.commit.slice(0, 8), g.id.slice(0, 6)].join(
+                      ' · ',
+                    )}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+        {!grantId && (
+          <>
+            <input
+              className="input"
+              type="search"
+              value={search}
+              aria-label={C.search}
+              placeholder={C.search}
+              onChange={(e) => find(e.target.value)}
+            />
+            <label className={s.field}>
+              {C.project}
+              <select
+                className="select"
+                value={projectId}
+                onChange={(e) => {
+                  reset();
+                  choose(e.target.value);
+                  find('');
+                  if (projectId) attach('');
+                }}
+              >
+                <option value="">{C.choose}</option>
+                {items
+                  .filter(
+                    (p) =>
+                      p.id === projectId ||
+                      (p.name + ' ' + p.repoPath).toLowerCase().includes(search.toLowerCase().trim()),
+                  )
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {[p.name, p.repoPath.split(/[\\/]/).slice(-2).join('/'), p.id.slice(0, 6)].join(' · ')}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <div className={s.wrap}>
+              {[false, true].map((value) => (
+                <label key={String(value)}>
+                  <input
+                    type="radio"
+                    name="target"
+                    checked={existing === value}
+                    onChange={() => {
+                      reset();
+                      mode(value);
+                    }}
+                  />
+                  {value ? C.existing : C.new}
+                </label>
+              ))}
+              <span className={s.quiet}>{C.readOnly}</span>
+            </div>
+            {existing && (
+              <label className={s.field}>
+                {C.target}
+                <select
+                  className="select"
+                  disabled={!project}
+                  value={targetId}
+                  onChange={(e) => {
+                    reset();
+                    select(e.target.value);
+                    if (targetId) attach('');
+                  }}
+                >
+                  <option value="">{C.select}</option>
+                  {options.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {[
+                        c.title || C.untitled,
+                        c.agent?.name || C.readOnly,
+                        c.workspace?.branch,
+                        c.busy ? C.processing : formatDateTime(c.updatedAt),
+                        c.id.slice(0, 8),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </>
+        )}
+        {((projectId && projects.data && !project) ||
+          (targetId && chats.data && !target) ||
+          (grantId && !selected)) && <p role="alert">{C.selectAgain}</p>}
+        {target?.busy && <p className={s.warn}>{C.queued}</p>}
+        {!existing ? (
+          <label className={s.field}>
+            {C.name}
+            <input
+              className="input"
+              placeholder={C.lineTitle}
+              value={title}
+              maxLength={120}
+              onChange={(e) => name(e.target.value)}
+            />
+          </label>
+        ) : (
+          <label className={s.check}>
+            <input type="checkbox" checked={notice} onChange={(e) => notify(e.target.checked)} />
+            {C.onlyNotice}
+          </label>
+        )}
+        <label className={s.field}>
+          {C.question}
+          <textarea className="textarea" maxLength={4000} value={goal} onChange={(e) => ask(e.target.value)} />
+        </label>
+        {notice ? (
+          <p className={s.quiet}>{C.deliveryHint}</p>
+        ) : (
+          <label className={s.field}>
+            {C.expected}
+            <input
+              className="input"
+              maxLength={1200}
+              placeholder={C.expectedDefault}
+              value={expected}
+              onChange={(e) => want(e.target.value)}
+            />
+          </label>
+        )}
+        {project && commit && !grantId && (
+          <details className={s.fold}>
+            <summary>
+              {C.source} · {C.readCount(paths.length, seqs.length)}
+            </summary>
+            <div className={s.stack}>
+              <label className={s.field}>
+                {C.alias}
+                <input
+                  className="input"
+                  maxLength={80}
+                  placeholder={C.aliasHint}
+                  value={alias}
+                  onChange={(e) => label(e.target.value)}
+                />
+              </label>
+              <strong>{C.paths}</strong>
+              <p className={s.quiet}>{C.pathsHint}</p>
+              <ExchangeFiles
+                key={commit}
+                id={projectId}
+                commit={commit}
+                paths={paths}
+                change={(value) => {
+                  pin(commit);
+                  changeFiles(value);
+                }}
+              />
+              {target && (
+                <>
+                  <strong>
+                    {C.history} · {C.chosen(seqs.length)}
+                  </strong>
+                  <ExchangeExcerpts key={target.id} id={target.id} selection={seqs} onChange={changeHistory} />
+                </>
+              )}
+            </div>
+          </details>
+        )}
+        <details className={s.fold} open={!!excerpt || !!plan?.material || undefined}>
+          <summary>{C.material}</summary>
+          <textarea
+            className="textarea"
+            maxLength={4000}
+            value={material}
+            aria-label={C.outgoing}
+            onChange={(e) => attach(e.target.value)}
+          />
+          {material && (
+            <Button size="sm" onClick={() => attach('')}>
+              {C.remove}
+            </Button>
+          )}
+        </details>
+        {project && commit && (
+          <div className={s.note}>
+            <strong>
+              {C.preview} · {C.targetText(selectedTitle)}
+            </strong>
+            <p>{C.origin(project.name, selected?.branch ?? project.defaultBranch, commit)}</p>
+            <p>{paths.length || seqs.length ? C.readCount(paths.length, seqs.length) : !material && C.noAttachment}</p>
+            {paths.map((path) => (
+              <p key={path}>{path}</p>
+            ))}
+            {seqs.map((seq) => (
+              <span key={seq}>{C.messageSeq(seq)} </span>
+            ))}
+            {material && <div className={s.preview}>{material}</div>}
+            <p>{C.allowHint}</p>
+          </div>
+        )}
+        {[projects, chats, grants, branches].map(
+          (q) => q.isError && <ErrorState key={q.error.message} error={q.error} onRetry={() => void q.refetch()} />,
+        )}
+        {action.isError && <ErrorState error={action.error} />}
+      </div>
+    </Dialog>
+  );
+}

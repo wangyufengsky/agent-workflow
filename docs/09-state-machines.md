@@ -480,6 +480,7 @@ stateDiagram-v2
   pending --> failed: fail
   pending --> invalid: invalidate
   processing --> clarification: clarify
+  processing --> pending: supply
   processing --> answered: answer
   processing --> cancelled: cancel
   processing --> failed: fail

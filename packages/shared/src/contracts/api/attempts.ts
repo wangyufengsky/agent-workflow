@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DispatchKind as K } from '../../enums/continuity.ts';
 import { entityRefSchema } from '../../enums/entity.ts';
 import { permissionDecisionSchema } from '../../enums/inbox.ts';
 import { TranscriptEntryKind, transcriptSystemEventSchema } from '../../enums/system.ts';
@@ -48,6 +49,14 @@ const part = { ...entry, partId: z.string() };
  * A streamed text or reasoning line: the characters from `offset` on (D104). Lines written before D104 carry the whole
  * text and no offset, which is the same as offset 0.
  */
+const originSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal(K.Schedule), ruleId: z.string(), runId: z.string() }),
+  z.object({ kind: z.literal(K.Result), requestId: z.string() }),
+  z.object({ kind: z.literal(K.Resume), waitId: z.string(), requests: z.array(z.string()), reason: z.string() }),
+  z.object({ kind: z.literal(K.Delegation), requests: z.array(z.string()) }),
+]);
+export type AutomaticOrigin = z.infer<typeof originSchema>;
+
 const piece = z.object({ text: z.string(), offset: z.number().int().nonnegative().default(0) });
 
 /**
@@ -65,7 +74,7 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
       skills: z.array(skillRefSchema).optional(),
     }),
   }),
-  z.object({ ...part, kind: z.literal(TranscriptEntryKind.Text), data: piece }),
+  z.object({ ...part, kind: z.literal(TranscriptEntryKind.Text), data: piece, origin: originSchema.optional() }),
   z.object({ ...part, kind: z.literal(TranscriptEntryKind.Reasoning), data: piece }),
   z.object({
     ...entry,

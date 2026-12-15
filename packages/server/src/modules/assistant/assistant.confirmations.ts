@@ -10,6 +10,7 @@ import {
   AssistantToolName,
   assistantConfirmationMachine,
   assistantToolName,
+  type ContactApproval,
   changeSessionRuleOp,
   createTaskOp,
   delegateConversationOp,
@@ -202,8 +203,20 @@ export function createConfirmations(deps: ConfirmationsDeps) {
      * Confirmed before the operation runs, so a second click cannot run it twice; the result follows. `alwaysAllow`
      * is for write risk only; critical calls cannot create a persistent grant (D27).
      */
-    async confirm(id: string, alwaysAllow: boolean, ruleSpec?: RuleSpec): Promise<AssistantConfirmationDTO> {
+    async confirm(
+      id: string,
+      alwaysAllow: boolean,
+      ruleSpec?: RuleSpec,
+      contact?: ContactApproval,
+    ): Promise<AssistantConfirmationDTO> {
       const c = get(id);
+      if (contact) {
+        if (c.operationId !== proposeSessionContactOp.id || c.input.grantId)
+          throw new AppError(ErrorCode.ValidationFailed, 'Only an ungranted contact proposal can be edited');
+        c.input = proposeSessionContactOp.input.parse({ ...c.input, approved: contact });
+      }
+      if (c.operationId === proposeSessionContactOp.id && !c.input.grantId && !c.input.selection && !c.input.approved)
+        throw new AppError(ErrorCode.ValidationFailed, 'Select the destination before confirming');
       if (ruleSpec) {
         if (c.operationId !== changeSessionRuleOp.id || (c.input.action !== 'create' && c.input.action !== 'edit'))
           throw new AppError(ErrorCode.ValidationFailed, 'Only a rule proposal can be edited');

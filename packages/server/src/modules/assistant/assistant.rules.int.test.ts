@@ -137,6 +137,15 @@ it('09:00 起每小时，12:35 重启两次仅补 12:00，错过两次；截止�
   await idle();
   await advance(4 * hour);
   expect((await runs(rule.id)).map((r) => r.status)).toEqual(['satisfied', 'changed', 'unchanged']);
+  const [latest] = await runs(rule.id);
+  if (!latest) throw new Error('Missing run');
+  expect(t.app.services.assistant.transcript(id, 0).entries.at(-1)).toMatchObject({
+    origin: { kind: 'schedule', ruleId: rule.id, runId: latest.id },
+  });
+  expect((await t.call(sessionRuleRunsOp, { id, ruleId: rule.id, runId: latest.id })).body.items).toMatchObject([
+    { id: latest.id },
+  ]);
+  expect((await t.call(sessionRuleRunsOp, { id, ruleId: expired.id, runId: latest.id })).body.items).toHaveLength(0);
   const text = JSON.stringify(t.app.services.assistant.transcript(id, 0));
   expect(text).not.toMatch(/没有变化|检查的草稿/);
   expect(text.split('变更报告')).toHaveLength(2);
@@ -177,11 +186,13 @@ it('手动试跑同键一次不计自动次数，失败的自动提交计次并�
 });
 it.each(['missing', 'forged'] as const)('无合法回执必须暂停：%s', async (mode) => {
   const rule = (await create()).body;
+  expect(t.app.services.assistant.get(id).activity).toMatchObject({ ruleCount: 1, nextAt: start + hour });
   if (mode === 'forged') report('satisfied', '伪造的满足', { forge: true });
   else t.fake.enqueue(script().text('猜测已恢复'));
   await advance(hour);
   await idle();
   expect((await list())[0]).toMatchObject({ status: 'paused', used: 1 });
+  expect(t.app.services.assistant.get(id).activity).toMatchObject({ needsAttention: true, ruleCount: 1 });
   expect((await runs(rule.id))[0]).toMatchObject({ status: 'failed', problem: 'missing_report' });
   expect(JSON.stringify(t.app.services.assistant.transcript(id, 0))).not.toMatch(/猜测已恢复|伪造的满足/);
 });

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   AssistantPage,
   AutomationAction,
+  beginSessionContactOp,
   cancelAssistantCallOp,
   changeAssistantAutomationOp,
   changeSessionRequestOp,
@@ -21,12 +22,15 @@ import {
   openDevelopmentConversationOp,
   PermissionMode,
   readSessionSourceOp,
+  replySessionOp,
   revokeSessionAccessOp,
   SESSION_MAX_AUTOMATIC_TURNS,
   ServerEventType,
   sendAssistantMessageOp,
+  sessionAccessOp,
   sessionRequestOp,
   setConversationPermissionModeOp,
+  updateConversationOp,
   updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -229,6 +233,8 @@ it('反问换消息 ID 仍累计根预算，暂停后人工只加一次额度，
   await t.call(changeSessionRequestOp, extend);
   expect(await detail()).toMatchObject({ budgetHeld: true, status: 'answered', autoTurns: 13, turnLimit: 13 });
   expect(count).toBe(13);
+  await t.call(changeSessionRequestOp, { id: a, requestId, clientKey: randomUUID(), action: 'cancel' });
+  expect(await detail()).toMatchObject({ queued: false, budgetHeld: false, status: 'answered', autoTurns: 13 });
 });
 it('未授权材料不能增加带回范围，项目内重名也不可混发，准备失败不留空对话', async () => {
   const { project } = await addProject(t, { files: { 'ok.txt': 'ok', 'other.txt': 'private' } });
@@ -299,4 +305,112 @@ it('目标项目移除立即终止排队的收件。来源对话和另一个独�
   expect(t.app.services.assistant.get(a).busy).toBe(false);
   expect(t.app.services.assistant.get(targetId).busy).toBe(false);
   expect(t.fake.prompts).toHaveLength(0);
+});
+
+it('直接联系与批准范围同事务。失败不留授权，重放不新增，目标暂停时允许追加说明', async () => {
+  const { project } = await addProject(t);
+  const base = { id: a, projectId: project.id, goal: '核对行为', expected: '给出结论', clientKey: randomUUID() };
+  expect((await t.call(beginSessionContactOp, { ...base, notice: true })).status).toBe(403);
+  expect((await t.call(sessionAccessOp, { id: a })).body.items).toHaveLength(0);
+  const b = (await t.call(createConversationOp, { projectId: project.id, title: '旧讨论' })).body.id;
+  await t.call(changeAssistantAutomationOp, { id: b, action: AutomationAction.Pause, generation: 0 });
+  const input = { ...base, targetId: b };
+  const result = await t.call(beginSessionContactOp, input);
+  expect(result.status).toBe(201);
+  expect((await t.call(beginSessionContactOp, input)).body.id).toBe(result.body.id);
+  expect((await t.call(beginSessionContactOp, { ...input, goal: '其他' })).status).toBe(409);
+  expect((await t.call(sessionAccessOp, { id: a })).body.items).toHaveLength(1);
+  const list = async () => (await t.call(sessionRequestOp, { id: a, requestId: result.body.id })).body.messages;
+  const first = (await list())[0];
+  if (!first) throw new Error('Missing message');
+  const supplement = {
+    id: a,
+    clientKey: randomUUID(),
+    replyTo: first.id,
+    kind: 'supplement' as const,
+    text: '兼容旧版',
+  };
+  expect((await t.call(replySessionOp, supplement)).status).toBe(201);
+  expect(await list()).toMatchObject([{ kind: 'question' }, { kind: 'supplement' }]);
+  respond('可兼容');
+  await t.call(changeAssistantAutomationOp, { id: b, action: AutomationAction.Resume, generation: 0 });
+  await idle(b);
+  await idle(a);
+  expect(t.fake.prompts[0]?.text).toContain('兼容旧版');
+  expect((await list()).at(-1)?.text).toBe('可兼容');
+});
+
+it('提议时绑定具体对象。改名后审批不得转投同名对象，重名时只能显式选定', async () => {
+  const { project } = await addProject(t);
+  const add = async () => (await t.call(createConversationOp, { projectId: project.id, title: '核对' })).body.id;
+  const first = await add();
+  const propose = async () => {
+    t.fake.enqueue(
+      script()
+        .callAppTool('contact_session', {
+          project: project.name,
+          target: '核对',
+          goal: '提醒核对',
+          notice: true,
+          expected: '记录',
+        })
+        .text('请确认'),
+    );
+    await say(a, '通知核对');
+    const item = (await t.call(listConfirmationsOp, { id: a })).body.items.find((c) => c.status === 'pending');
+    if (!item) throw new Error('Missing confirmation');
+    return item;
+  };
+  const original = await propose();
+  await t.call(updateConversationOp, { id: first, title: '新的标题' });
+  const second = await add();
+  const approved = await t.call(confirmAssistantCallOp, { id: original.id });
+  expect(approved.body.result).toMatchObject({ ok: true, output: { targetId: first } });
+  await idle(a);
+  await add();
+  const ambiguous = await propose();
+  expect((await t.call(confirmAssistantCallOp, { id: ambiguous.id })).status).toBe(400);
+  const chosen = await t.call(confirmAssistantCallOp, {
+    id: ambiguous.id,
+    contact: { projectId: project.id, targetId: second, goal: '改成新的要求', notice: true, expected: '记录' },
+  });
+  expect(chosen.body.result).toMatchObject({ ok: true, output: { targetId: second, goal: '改成新的要求' } });
+});
+it('目标已人工反问时撤回待发原问题，补充后恰有一个新任务', async () => {
+  const { project } = await addProject(t);
+  const b = (await t.call(createConversationOp, { projectId: project.id })).body.id;
+  for (const id of [a, b])
+    await t.call(changeAssistantAutomationOp, { id, action: AutomationAction.Pause, generation: 0 });
+  const job = (
+    await t.call(beginSessionContactOp, {
+      id: a,
+      targetId: b,
+      projectId: project.id,
+      goal: '核对',
+      expected: '版本',
+      clientKey: randomUUID(),
+    })
+  ).body;
+  const original = (await t.call(sessionRequestOp, { id: b, requestId: job.id })).body.messages[0];
+  if (!original) throw new Error('Missing message');
+  const reply = await t.call(replySessionOp, {
+    id: b,
+    replyTo: original.id,
+    kind: 'clarify',
+    text: '哪个版本',
+    clientKey: randomUUID(),
+  });
+  expect(t.app.services.assistant.get(b).activity?.queued).not.toBe(true);
+  await t.call(replySessionOp, {
+    id: a,
+    replyTo: reply.body.id,
+    kind: 'supplement',
+    text: '最新版本',
+    clientKey: randomUUID(),
+  });
+  respond('2.0');
+  await t.call(changeAssistantAutomationOp, { id: b, action: AutomationAction.Resume, generation: 0 });
+  await idle(b);
+  expect(t.fake.prompts).toHaveLength(1);
+  expect(t.fake.prompts[0]?.text).toContain('最新版本');
 });

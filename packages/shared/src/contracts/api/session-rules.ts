@@ -97,6 +97,6 @@ export const sessionRuleSchema = z.object({
 export type SessionRuleDTO = z.infer<typeof sessionRuleSchema>;
 const before = z.coerce.number().int().positive().optional();
 export const sessionRulesInput = z.object({ id: id.optional(), before });
-export const sessionRuleRunsInput = conversationRef.extend({ ruleId: id, before });
+export const sessionRuleRunsInput = conversationRef.extend({ ruleId: id, before, runId: id.optional() });
 export const sessionRulesResult = z.object({ items: z.array(sessionRuleSchema), next: z.int().nullable() });
 export const sessionRuleRunsResult = z.object({ items: z.array(sessionRuleRunSchema), next: z.int().nullable() });

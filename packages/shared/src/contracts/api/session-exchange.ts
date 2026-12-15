@@ -58,10 +58,23 @@ export const sessionContactSchema = conversationRef.extend({
   ...sessionContactArgs.shape,
   material: publicText.optional(),
 });
+export const beginSessionContactSchema = grantSessionAccessSchema.extend({
+  clientKey: ref,
+  goal: publicText,
+  expected: sessionContactArgs.shape.expected,
+  title: sessionContactArgs.shape.title,
+  notice: sessionContactArgs.shape.notice,
+  material: publicText.optional(),
+});
+export type BeginSessionContact = z.infer<typeof beginSessionContactSchema>;
 export type SessionContact = z.infer<typeof sessionContactSchema>;
+export const contactApprovalSchema = beginSessionContactSchema.omit({ id: true, clientKey: true });
+export type ContactApproval = z.infer<typeof contactApprovalSchema>;
 export const proposeContactSchema = conversationRef.extend({
   clientKey: ref,
   project: ref,
+  selection: z.object({ projectId: ref, targetId: ref.optional() }).optional(),
+  approved: contactApprovalSchema.optional(),
   target: ref.optional(),
   grantId: ref.optional(),
   previousId: ref.optional(),

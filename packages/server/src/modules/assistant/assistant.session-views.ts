@@ -99,6 +99,7 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
       .from(dispatches)
       .where(and(inArray(dispatches.rootId, roots), eq(dispatches.status, D.Pending)))
       .all();
+    const availability = new Map<string, boolean>();
     return rows.map((row) => {
       const {
         id,
@@ -124,6 +125,9 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
       const { autoTurns, turnLimit } = countsOf(rootId);
       const grant = scopes.get(grantId);
       const label = grant ? grantScope(grant).displayName : undefined;
+      const key = JSON.stringify([grantId, ownerId, targetId]);
+      const available = availability.get(key) ?? access.available(grantId, ownerId, targetId);
+      availability.set(key, available);
       const queued = pending.some((p) => p.subject === id || (p.root === rootId && p.kind === K.Resume));
       return {
         id,
@@ -147,7 +151,7 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
         problem,
         ownerTitle: names.has(ownerId) ? ownerId.slice(0, 8) : '',
         targetTitle: names.has(targetId) ? (label ?? targetId.slice(0, 8)) : '',
-        available: access.available(grantId, ownerId, targetId),
+        available,
         queued,
         budgetHeld: queued && autoTurns >= turnLimit,
       };
