@@ -73,6 +73,7 @@ import { assistantMemoryOperations, proposeMemoryTool, saveConfirmedMemory } fro
 import { officeTools } from './assistant.office.ts';
 import { assistantOperations, confirmedBrowserOperation } from './assistant.operations.ts';
 import { registerAssistantRoutes } from './assistant.routes.ts';
+import { createSessionRules } from './assistant.rules.ts';
 import { type AssistantServiceDeps, createAssistantService } from './assistant.service.ts';
 import { sessionTools } from './assistant.session-tools.ts';
 import { createSessionExchange } from './assistant.sessions.ts';
@@ -94,6 +95,7 @@ export type AssistantModuleDeps = Omit<
   AssistantServiceDeps,
   'context' | 'memory' | 'workspaceRules' | 'cleanupDatabaseInvestigations'
 > & {
+  currentZone: () => string;
   /** Bearer token of `/mcp/assistant`, separate from the execution MCP's (D25). */
   token: string;
   prompts: Prompts;
@@ -137,7 +139,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     cleanupDatabaseInvestigations: deps.databaseInvestigations.cleanup,
   });
   const exchange = createSessionExchange(deps, conversations);
-  conversations.attachAutomaticWork(exchange.work);
+  const rules = createSessionRules(deps, conversations, exchange);
+  conversations.attachAutomaticWork(rules.work);
   deps.tasks.onProjectDeleted(conversations.projectDeleted);
   const collaboration = createCollaboration(deps, conversations);
   conversations.onBeforeRemove(collaboration.beforeRemove);
@@ -169,6 +172,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       [
         ...deps.operations,
         ...memoryOperations,
+        rules.change,
         exchange.proposal,
         exchange.confirmedReply,
         collaboration.delegated,
@@ -274,7 +278,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       }),
       proposeMemoryTool(confirmations, deps.projects),
       delegateWorkTool(conversations, confirmations),
-      ...sessionTools(conversations, exchange, confirmations),
+      ...sessionTools(conversations, exchange, confirmations, rules),
       {
         name: assistantToolName(actAssistantBrowserOp.id),
         description:
@@ -337,7 +341,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   );
   return {
     service: conversations,
-    exchange,
+    rules,
     stopWhisper: whisper.stop,
     async start() {
       await conversations.startAutomation();
@@ -347,6 +351,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     operations: [
       ...collaboration.operations,
       ...exchange.operations,
+      ...rules.operations,
       implement(assistantAutomationOp, ({ id }) => conversations.automationState(id)),
       implement(changeAssistantAutomationOp, conversations.changeAutomation),
       ...workspaceTools.operations(conversations),

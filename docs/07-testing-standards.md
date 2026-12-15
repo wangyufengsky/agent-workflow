@@ -227,3 +227,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 ### 跨项目核验
 
 `pnpm test:int assistant.sessions.int assistant.waits.int` 校验事务、等待、代次、12 轮上限及撤权。`pnpm test:oc opencode.continuity.oc` 启动真实 OpenCode 与本机受控模型，三份临时仓库中分别放入授权资料、工作区对照、未分享资料和旧决定。主动请求未授权原生读写及委派，检查实际模型请求、唯一 input ID、最终正文与 Git 状态。真实模型运行 `pnpm test:live assistant-session-exchange.live`，核对两项随机事实和一次自动汇总，仅在获准的测试环境执行。
+
+### 定时检查
+
+`pnpm test:int assistant.rules.int schedules.int` 使用同一 Clock 验证时区、离线合并、截止、试跑、重入、过期审批、会话归档及单槽与固定流程共存。真实模型使用 `pnpm test:live assistant-session-rule.live`。该入口先重建插件，避免旧构建缺少调用标识。对照同一合成项目和同一指令，检查提议次数、实际提交号、试跑计次和满足后停止。

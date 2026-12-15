@@ -2,7 +2,7 @@ import type { AssistantTurnEvent, AutomationAction } from '@aw/shared';
 import type { DispatchRecord } from './assistant.dispatch.ts';
 
 // 所有自动工作共用发送入口。事件归属模块负责业务校验，不能自行请求模型。
-export type AutomaticInput = { system: string; text: string; tools: string[] };
+export type AutomaticInput = { system: string; text: string; tools: string[]; atSend?: () => Promise<string> };
 export type WorkInvocation = { turnId: number; dispatch?: DispatchRecord | undefined };
 export type AutomaticWork = {
   enabled(row: DispatchRecord): boolean;

@@ -513,6 +513,54 @@ stateDiagram-v2
 ```
 <!-- /fsm:sessionWait -->
 
+### 会话定时规则及运行
+
+只有规则的当前修订能结束或暂停未来执行。未送出时取消不耗费自动次数，编辑不改变在途运行快照。
+
+<!-- fsm:sessionRule 由 pnpm gen:fsm-docs 生成，勿手改 -->
+```mermaid
+stateDiagram-v2
+  [*] --> active
+  active --> paused: pause
+  active --> ended: finish
+  active --> deleted: remove
+  paused --> active: resume
+  paused --> ended: finish
+  paused --> deleted: remove
+  ended --> deleted: remove
+  deleted --> [*]
+```
+<!-- /fsm:sessionRule -->
+
+<!-- fsm:ruleRun 由 pnpm gen:fsm-docs 生成，勿手改 -->
+```mermaid
+stateDiagram-v2
+  [*] --> pending
+  [*] --> skipped
+  [*] --> expired
+  pending --> running: start
+  pending --> failed: fail
+  pending --> cancelled: cancel
+  pending --> expired: expire
+  running --> unchanged: complete
+  running --> changed: complete
+  running --> satisfied: complete
+  running --> blocked: complete
+  running --> failed: complete
+  running --> failed: fail
+  running --> interrupted: interrupt
+  unchanged --> [*]
+  changed --> [*]
+  satisfied --> [*]
+  blocked --> [*]
+  failed --> [*]
+  interrupted --> [*]
+  cancelled --> [*]
+  skipped --> [*]
+  expired --> [*]
+```
+<!-- /fsm:ruleRun -->
+
 ## 15. 成员分析 TeamAnalysis（v1.3，33 §6.4）
 
 一个项目同时只运行一个分析，其余排队（不计入调度器并发，同 D68）；排队的首条消息只在内存里。

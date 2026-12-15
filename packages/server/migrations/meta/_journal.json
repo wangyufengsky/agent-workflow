@@ -561,6 +561,13 @@
       "when": 1797304701958,
       "tag": "0079_assistant_returns",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "6",
+      "when": 1797305478721,
+      "tag": "0080_session_rules",
+      "breakpoints": true
     }
   ]
 }

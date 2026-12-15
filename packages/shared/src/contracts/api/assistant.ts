@@ -28,6 +28,7 @@ import { workspaceReferenceSchema } from './assistant-workbench.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 import { transcriptEntrySchema } from './attempts.ts';
 import { bashGrantSchema } from './inbox.ts';
+import { ruleSpecSchema } from './session-rules.ts';
 import { assistantSkillIdsSchema } from './skills.ts';
 
 /** A permission request of the assistant's session, answered in the panel (15 §6). Kept in memory, like opencode's. */
@@ -229,6 +230,7 @@ export const assistantConfirmationSchema = z.object({
 export type AssistantConfirmationDTO = z.infer<typeof assistantConfirmationSchema>;
 
 export const confirmAssistantCallRequestSchema = z.object({
+  ruleSpec: ruleSpecSchema.optional(),
   id: z.string(),
   /** Also add the operation to `assistant.alwaysAllow`; write risk only (D27). */
   alwaysAllow: z.boolean().optional(),

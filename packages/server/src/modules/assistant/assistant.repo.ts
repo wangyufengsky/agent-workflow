@@ -173,12 +173,13 @@ export function createAssistantRepo(db: DbExecutor) {
       id: string,
       from: AssistantConfirmationStatus,
       to: AssistantConfirmationStatus,
-      changes: { result: AssistantConfirmationResult | null; resolvedAt: number },
+      changes: { result: AssistantConfirmationResult | null; resolvedAt: number; input?: Record<string, unknown> },
     ): void {
       const updated = db
         .update(confirmations)
         .set({
           status: to,
+          ...(changes.input && { input: JSON.stringify(changes.input) }),
           result: changes.result === null ? null : JSON.stringify(changes.result),
           resolvedAt: changes.resolvedAt,
         })

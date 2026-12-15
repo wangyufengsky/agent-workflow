@@ -68,12 +68,18 @@ describe('agent-workflow-bridge 插件', () => {
     if (before === undefined) throw new Error('hook missing');
     const ours = { args: { summary: 'x' } };
     const assistant = { args: {} };
-    const delegate = { args: { [MCP_CALL_ARG]: 'forged', [MCP_SESSION_ARG]: 'forged' } };
-    await before(
-      { tool: MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork, sessionID: 'ses_2', callID: 'call_3' },
-      delegate,
-    );
-    expect(delegate.args).toEqual({ [MCP_SESSION_ARG]: 'ses_2', [MCP_CALL_ARG]: 'call_3' });
+    for (const name of [
+      AssistantToolName.DelegateWork,
+      AssistantToolName.ReplySession,
+      AssistantToolName.ContactSession,
+      AssistantToolName.ManageSchedule,
+      AssistantToolName.ReportSchedule,
+      AssistantToolName.CancelSessionWork,
+    ]) {
+      const delegate = { args: { [MCP_CALL_ARG]: 'forged', [MCP_SESSION_ARG]: 'forged' } };
+      await before({ tool: MCP_ASSISTANT_TOOL_PREFIX + name, sessionID: 'ses_2', callID: 'call_3' }, delegate);
+      expect(delegate.args).toEqual({ [MCP_SESSION_ARG]: 'ses_2', [MCP_CALL_ARG]: 'call_3' });
+    }
     const native = { args: { command: 'ls' } };
     await before({ tool: `${MCP_TOOL_PREFIX}submit_result`, sessionID: 'ses_1', callID: 'c1' }, ours);
     await before({ tool: `${MCP_ASSISTANT_TOOL_PREFIX}projects_list`, sessionID: 'ses_2', callID: 'c2' }, assistant);

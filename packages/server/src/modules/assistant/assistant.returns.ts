@@ -34,8 +34,15 @@ export function createAssistantReturns(
     }
   }
   return {
-    queue(row: DispatchRecord, text: string, recovering = false) {
-      if (!row.messageId || (row.kind !== K.Resume && row.kind !== K.Delegation && row.kind !== K.Result)) return;
+    queue(row: DispatchRecord, text: string, recovering = false, fromReport = false) {
+      if (
+        !row.messageId ||
+        (row.kind !== K.Resume &&
+          row.kind !== K.Delegation &&
+          row.kind !== K.Result &&
+          !(row.kind === K.Schedule && fromReport))
+      )
+        return;
       if (row.kind === K.Resume && db.select().from(waits).where(eq(waits.id, row.subjectId)).get()?.originId) return;
       const saved = db
         .insert(pending)

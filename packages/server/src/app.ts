@@ -1028,6 +1028,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...(config.nodeEnv === 'production' ? [] : debug.operations),
   ];
   const assistant = createAssistantModule({
+    currentZone: () => deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     roles: roles.service,
     locks,
     functionalTests: functionalTests.service,
@@ -1072,8 +1073,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       blockingInbox: inbox.service.countBlocking(),
     }),
   });
-  schedules.attachSessions(assistant.exchange.waits);
-  assistant.exchange.onDeadlineChange(schedules.timer.rearm);
+  assistant.rules.onDeadlineChange(schedules.timer.rearm);
   assistant.register(server);
   mountOperations(server, [...operations, ...assistant.operations]);
 
@@ -1134,6 +1134,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       await startHostedRuntime();
       await databaseInvestigations.cleanup();
       await assistant.start();
+      schedules.attachSessions(assistant.rules);
     },
     close: () => server.close(),
   };

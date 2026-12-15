@@ -4,6 +4,7 @@ import { schedulesOperations } from './schedules.operations.ts';
 import { createSchedulesService, type SchedulesServiceDeps } from './schedules.service.ts';
 import { createScheduleTimer } from './schedules.timer.ts';
 
+export { foldDueTimes, nextRunAfter } from './schedules.next.ts';
 export type { SchedulesService } from './schedules.service.ts';
 export type { ScheduleTimer } from './schedules.timer.ts';
 

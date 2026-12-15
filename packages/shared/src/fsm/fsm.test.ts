@@ -135,6 +135,24 @@ const CASES: Array<{ name: string; machine: Machine<string, string>; illegal: Ar
     ],
   },
   {
+    name: 'sessionRule',
+    machine: MACHINES.sessionRule,
+    illegal: [
+      ['active', 'resume'],
+      ['ended', 'resume'],
+      ['deleted', 'pause'],
+    ],
+  },
+  {
+    name: 'ruleRun',
+    machine: MACHINES.ruleRun,
+    illegal: [
+      ['pending', 'complete'],
+      ['running', 'start'],
+      ['expired', 'start'],
+    ],
+  },
+  {
     name: 'assistantDispatch',
     machine: MACHINES.assistantDispatch,
     illegal: [

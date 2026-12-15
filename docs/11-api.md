@@ -931,3 +931,13 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET requests、requests/:requestId | 双向列表以 before 游标分页。详情给出往来、提交、累计轮次、用量和可回查范围。 |
 | POST requests/:requestId/manage、source | 单独取消或追加一次额度。原文读取重新核验项目、授权和版本。 |
 | POST wait、wait/manage | mode 为 any、all 或 time，deadline 由 delaySeconds 或带偏移的 at 确定。提前继续或取消按同一个 waitId 裁定。 |
+
+### 会话规则与执行
+
+| 路径 | 契约 |
+| --- | --- |
+| GET /assistant/session-rules | 可选 id 限定会话。每页最多 40，before 接上一页 next，包含 latest 及 openRun |
+| GET /assistant/conversations/:id/rules/:ruleId/runs | 同一游标规则。每次检查显示修订、快照、证据、实际模型和已知用量 |
+| POST /assistant/conversations/:id/rules/change | Critical。每次带 clientKey。创建给 spec，其余携带 ruleId 和 revision。edit 传完整 spec，stop 指定 runId；run 代表手动试跑 |
+
+三项契约均不直接暴露给助手。规则变动和运行状态通过所属会话的 AssistantUpdated 失效。原确认操作只在批准创建或修改会话规则时可选传 ruleSpec 覆盖提议，不允许替换原会话、目标规则、修订、操作或请求键。

@@ -10,6 +10,7 @@ import {
   AssistantToolName,
   assistantConfirmationMachine,
   assistantToolName,
+  changeSessionRuleOp,
   createTaskOp,
   delegateConversationOp,
   EntityKind,
@@ -17,6 +18,7 @@ import {
   type NeedsConfirmationOutput,
   OperationRisk,
   proposeSessionContactOp,
+  type RuleSpec,
   replySessionOp,
   ServerEventType,
   transition,
@@ -41,11 +43,13 @@ const isCreation = (impl: OperationImpl) =>
 const toolOf = (operationId: string) =>
   operationId === delegateConversationOp.id
     ? AssistantToolName.DelegateWork
-    : operationId === proposeSessionContactOp.id
-      ? AssistantToolName.ContactSession
-      : operationId === replySessionOp.id
-        ? AssistantToolName.ReplySession
-        : assistantToolName(operationId);
+    : operationId === changeSessionRuleOp.id
+      ? AssistantToolName.ManageSchedule
+      : operationId === proposeSessionContactOp.id
+        ? AssistantToolName.ContactSession
+        : operationId === replySessionOp.id
+          ? AssistantToolName.ReplySession
+          : assistantToolName(operationId);
 export type ConfirmationsDeps = {
   delegationProgress: (id: string, requestId: string, input?: Record<string, unknown>) => unknown;
   db: Db;
@@ -123,7 +127,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
 
   function resolve(c: Confirmation, event: AssistantConfirmationEvent): void {
     const to = transition(assistantConfirmationMachine, c.status, event);
-    repo.resolveConfirmation(c.id, c.status, to, { result: null, resolvedAt: clock.now() });
+    repo.resolveConfirmation(c.id, c.status, to, { result: null, resolvedAt: clock.now(), input: c.input });
     log.info({ confirmationId: c.id, operationId: c.operationId, to }, 'assistant confirmation resolved');
   }
 
@@ -198,8 +202,13 @@ export function createConfirmations(deps: ConfirmationsDeps) {
      * Confirmed before the operation runs, so a second click cannot run it twice; the result follows. `alwaysAllow`
      * is for write risk only; critical calls cannot create a persistent grant (D27).
      */
-    async confirm(id: string, alwaysAllow: boolean): Promise<AssistantConfirmationDTO> {
+    async confirm(id: string, alwaysAllow: boolean, ruleSpec?: RuleSpec): Promise<AssistantConfirmationDTO> {
       const c = get(id);
+      if (ruleSpec) {
+        if (c.operationId !== changeSessionRuleOp.id || (c.input.action !== 'create' && c.input.action !== 'edit'))
+          throw new AppError(ErrorCode.ValidationFailed, 'Only a rule proposal can be edited');
+        c.input = changeSessionRuleOp.input.parse({ ...c.input, spec: ruleSpec });
+      }
       const impl = implOf(c.operationId);
       if (alwaysAllow && assistantOperationPolicy(impl.contract, c.input).risk !== OperationRisk.Write) {
         throw new AppError(ErrorCode.ValidationFailed, `${c.operationId} cannot be always allowed`, {

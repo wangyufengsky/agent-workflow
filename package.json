@@ -23,7 +23,7 @@
     "test": "vitest run --project unit",
     "test:int": "vitest run --project int",
     "test:oc": "pnpm build:plugin && vitest run --project oc",
-    "test:live": "vitest run --project live",
+    "test:live": "pnpm build:plugin && vitest run --project live",
     "e2e": "playwright test --project browser",
     "e2e:electron": "playwright test --project electron",
     "e2e:smoke": "playwright test launch.electron credentials.electron --project electron",

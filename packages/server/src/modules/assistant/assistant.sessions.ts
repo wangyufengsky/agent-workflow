@@ -462,6 +462,13 @@ export function createSessionExchange(
   const confirmedReply = implement(replySessionOp, (input) => reply(input));
   return {
     work,
+    cancelOwned(id: string, requestId: string) {
+      return unit.transact(() => {
+        const row = views.requireRequest(id, requestId);
+        if (row.ownerId !== id) throw sessionDenied();
+        return cancel(row, E.Cancel, 'assistant_cancel').status;
+      });
+    },
     views,
     access,
     contact,

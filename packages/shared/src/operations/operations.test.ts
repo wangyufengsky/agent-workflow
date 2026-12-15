@@ -33,6 +33,7 @@ describe('操作清单的标注（M5-10）', () => {
       [
         'assistant.actBrowser',
         'assistant.changeAutomation',
+        'assistant.changeSessionRule',
         'assistant.grantSessionAccess',
         'assistant.revokeSessionAccess',
         'assistant.contactSession',

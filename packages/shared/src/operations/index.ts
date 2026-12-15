@@ -272,6 +272,7 @@ import {
   updateScheduleOp,
 } from './schedules.ts';
 import { sessionExchangeOperations } from './session-exchange.ts';
+import { sessionRulesOperations } from './session-rules.ts';
 import { getSettingsOp, updateSettingsOp } from './settings.ts';
 import { skillGenerationOperations } from './skill-generation.ts';
 import {
@@ -416,6 +417,7 @@ export * from './insights.ts';
 export * from './knowledge.ts';
 export * from './previews.ts';
 export * from './session-exchange.ts';
+export * from './session-rules.ts';
 export * from './skill-generation.ts';
 export * from './workspace-activity.ts';
 
@@ -695,6 +697,7 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   ...collaborationOperations,
   ...continuityOperations,
   ...sessionExchangeOperations,
+  ...sessionRulesOperations,
   ...transferOperations,
   ...assistantHistoryOperations,
   listAssistantCommandsOp,

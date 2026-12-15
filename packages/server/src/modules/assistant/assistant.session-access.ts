@@ -231,6 +231,8 @@ export function createSessionAccess(
       });
   }
   return {
+    conversation,
+    ownerHash,
     requireGrant,
     available,
     find,

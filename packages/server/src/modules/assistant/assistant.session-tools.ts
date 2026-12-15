@@ -1,6 +1,10 @@
 import {
+  changeSessionRuleOp,
   proposeSessionContactOp,
   replySessionOp,
+  ruleCommandSchema,
+  ruleReportSchema,
+  ruleSpecSchema,
   sessionContactArgs,
   sessionReplyArgs,
   sessionWaitArgs,
@@ -8,6 +12,7 @@ import {
 } from '@aw/shared';
 import { z } from 'zod';
 import type { Confirmations } from './assistant.confirmations.ts';
+import type { SessionRules } from './assistant.rules.ts';
 import type { AssistantService } from './assistant.service.ts';
 import { digest, sessionDenied } from './assistant.session-access.ts';
 import type { SessionExchange } from './assistant.sessions.ts';
@@ -26,13 +31,82 @@ const contactArgs = sessionContactArgs.extend({
   target: z.string().trim().min(1).max(160).optional(),
   material: z.string().trim().min(1).max(4000).optional(),
 });
+const manage = z.strictObject({
+  action: z.enum(['list', 'create', 'edit', 'pause', 'resume', 'delete']),
+  ruleId: z.string().optional(),
+  revision: z.int().positive().optional(),
+  spec: ruleSpecSchema.optional(),
+  before: z.int().positive().optional(),
+});
+const cancelWork = z.strictObject({ kind: z.enum(['request', 'wait']), id: z.string().min(1) });
 const inspectArgs = z.strictObject({ requestId: z.string().min(1) });
 export function sessionTools(
   assistant: AssistantService,
   exchange: SessionExchange,
   confirmations: Confirmations,
+  rules: SessionRules,
 ): AssistantTool[] {
   return [
+    {
+      name: Tool.ManageSchedule,
+      description:
+        'List or propose an independent check in the current conversation, separate from waiting or workflows. Manage by ruleId and revision. To create or edit, supply spec with title, instruction, changesOnly, optional stopWhen, endAt (epoch milliseconds) and maxRuns. frequency uses kind once (at ISO with offset or delaySeconds), interval (minutes), daily or weekly (local time HH:MM and weekdays 0..6). Checks can observe clock, project Git status and recent task IDs and statuses only. A proposal needs approval. Never claim a proposal is active.',
+      input: manage,
+      handler(input, ctx) {
+        const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.ManageSchedule);
+        if (invocation.dispatch) throw sessionDenied();
+        const { action, before, ...args } = manage.parse(input);
+        if (action === 'list') {
+          const page = rules.view.forPage(id, before);
+          return {
+            next: page.next,
+            items: page.items.map(({ id, revision, spec, status, nextRunAt, used }) => ({
+              ruleId: id,
+              revision,
+              spec,
+              status,
+              nextRunAt,
+              used,
+            })),
+          };
+        }
+        return confirmations.dispatch(
+          id,
+          changeSessionRuleOp.id,
+          ruleCommandSchema.parse({ action, id, clientKey, ...args }),
+          undefined,
+          clientKey,
+        );
+      },
+    },
+    {
+      name: Tool.ReportSchedule,
+      description:
+        'Only for the current scheduled check. Record the exact runId, revision, disposition, summary and specific evidence. Satisfied requires an explicit stop condition. End the turn after this call.',
+      input: ruleReportSchema,
+      handler(input, ctx) {
+        const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.ReportSchedule);
+        return rules.report(id, invocation, clientKey, ruleReportSchema.parse(input));
+      },
+    },
+    {
+      name: Tool.CancelSessionWork,
+      description:
+        'Cancel a request sent by this conversation, or cancel its own active wait, by exact ID. Does not cancel an independent rule.',
+      input: cancelWork,
+      handler(input, ctx) {
+        const { id, invocation } = checkedInvocation(assistant, ctx, Tool.CancelSessionWork);
+        if (invocation.dispatch) throw sessionDenied();
+        const args = cancelWork.parse(input);
+        return {
+          id: args.id,
+          status:
+            args.kind === 'wait'
+              ? exchange.waits.change(id, args.id, 'cancel').status
+              : exchange.cancelOwned(id, args.id),
+        };
+      },
+    },
     {
       name: Tool.SessionTargets,
       description:

@@ -822,3 +822,7 @@ class AppError extends Error {
 ### 独立请求和等待
 
 `SessionRequestStatus` 和 `SessionWaitStatus` 的合法路径见 [09](09-state-machines.md)。消息 question、notice、clarify、supplement、answer、decline 分别为问题、无需回应的通知、反问、补充、正式结论和无法完成。`DispatchKind` 增加 incoming、clarification、result、resume。`ASSISTANT_SESSION_SCOPE`（403）不区分来源不存在还是权限失效。`ASSISTANT_WAIT_CYCLE`（409）拒绝活动等待环和超过四层的阻塞依赖。请求携带预算受限、未答复、需用户补充等具体原因。
+
+### 会话规则
+
+`DispatchKind.schedule` 仅代表会话检查。SessionRuleStatus、RuleRunStatus 见 [09](09-state-machines.md)。RuleAction 包含 create、edit、pause、resume、delete、run、stop。ReportDisposition 只有 unchanged、changed、satisfied、blocked、failed。缺失合法回执记录 missing_report，过期记录 expired，在途重叠记录 overlap。修订已变、重复试跑和无效时间均返回 `ASSISTANT_RULE_CONFLICT`（409），保留草稿并刷新，不能自动重试覆盖。

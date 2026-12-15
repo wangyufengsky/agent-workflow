@@ -1,4 +1,5 @@
 import {
+  changeSessionRuleOp,
   createDeckOp,
   createDeckRequestSchema,
   createTaskOp,
@@ -37,7 +38,12 @@ const testScopes = createTaskRequestSchema.pick({ functionalTest: true, browserT
 
 /** 对话档位用于当前范围内的操作。其他会话的权限和独立测试目标需要各自的授权。 */
 function requestsNewGrant(operationId: string, input: Record<string, unknown>): boolean {
-  if (operationId === proposeSessionContactOp.id || operationId === replySessionOp.id) return true;
+  if (
+    operationId === changeSessionRuleOp.id ||
+    operationId === proposeSessionContactOp.id ||
+    operationId === replySessionOp.id
+  )
+    return true;
   if (operationId === resolveInboxOp.id) return permissionResponseSchema.safeParse(input.response).success;
   if (operationId !== createTaskOp.id) return false;
   const { functionalTest, browserTest } = testScopes.parse(input);

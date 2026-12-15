@@ -703,3 +703,9 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 - list_session_targets 只返回获准条目的稳定标识、项目、显式称呼或短标识、只读角色和忙碌状态。contact_session 发出一个问题或通知。非已授权目的地和增加材料经 proposal 审批，不能从全访问档位继承同意。
 - reply_session 只可回应投递给当前会话的最后一条消息，接收人由服务端决定。一般人工上下文中的模型回复额外走确认。inspect_session_request 只读本人参与的一项往来。
 - wait_for_sessions 支持 any、all 和临时定时。调用后结束轮次，桥接和应用两处都限制后继动作。真实物理会话和调用键由插件覆盖，审批不开放给自动模型。只有独立调查的受限临时会话可以调用协议允许的四种协作工具。自动汇总无工具。
+
+### 会话定时与取消
+
+- `manage_session_schedule` 列出本会话可见规则，或提议 create、edit、pause、resume、delete。写入走 Critical 单次确认，不接受永久批准。用户可修改待确认配置。
+- `report_schedule_result` 只有本轮专用物理会话可提交。包含 runId、revision、disposition、summary、evidence。第一份合法回执绑定实际调用，正式终态在轮次成功收尾后提交。没有 stopWhen 不能声明 satisfied。
+- `cancel_session_work` 只能取消本人发出的请求或当前等待。三项工具均校验桥接插件注入的会话和真实调用标识，检查轮次只开放结果工具。

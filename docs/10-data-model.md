@@ -1031,3 +1031,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 - assistant_session_requests 按发起者和调用键唯一，两方时间索引及自增游标支持分页。assistant_session_messages 按发送人和调用键、请求和顺序双重去重。回复由原消息推导目标。删除任一会话不会删除另一会话，权限失效后不再读源，已交付材料由另一端保留。
 - assistant_session_waits 以所有者、来源轮次、代次和截止时间判断是否可用，assistant_session_members 表达多方依赖。assistant_session_root_turns 按根链和模型轮次累计，assistant_session_extensions 按用户调用去重。自动轮次的实际用量从 assistant_turns 取，缺失保留为未知。
 - assistant_returns 将可见终态与业务操作同事务登记。提交后按稳定 partId 写入正文，再删除临时行。重启先检查原文，仅补齐未写入的正文。不会依赖模型响应与流式事件的到达顺序。
+
+### 会话计划及回执
+
+0080 只增表。assistant_session_rules 按 owner_id 指向独立对话，包含配置、权限范围指纹、修订、时区、计次、下一次和最早需处理时刻 wake_at。assistant_session_rule_runs 按规则保存配置快照、计划时间、合并期数、触发方式、turn_id、提交及结束时间和回执。每个规则至多一条未完成记录，每修订同一自动计划时刻唯一。assistant_session_rule_commands 以发起对话和请求键唯一，核对意图指纹。删除规则为墓碑，阻止投递并保留历史。删除会话级联清理三张表。历史工作流与 outbox 不迁为新计划。

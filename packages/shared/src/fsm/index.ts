@@ -11,6 +11,7 @@ import { projectModuleRunMachine } from './project-module-run.machine.ts';
 import { runtimeMachine } from './runtime.machine.ts';
 import { scheduleMachine } from './schedule.machine.ts';
 import { sessionRequestMachine, sessionWaitMachine } from './session-exchange.machine.ts';
+import { ruleRunMachine, sessionRuleMachine } from './session-rules.machine.ts';
 import { taskMachine } from './task.machine.ts';
 import { teamAnalysisMachine } from './team-analysis.machine.ts';
 import { worktreeMachine } from './worktree.machine.ts';
@@ -30,6 +31,7 @@ export * from './project-module-run.machine.ts';
 export * from './runtime.machine.ts';
 export * from './schedule.machine.ts';
 export * from './session-exchange.machine.ts';
+export * from './session-rules.machine.ts';
 export * from './task.machine.ts';
 export * from './team-analysis.machine.ts';
 export * from './worktree.machine.ts';
@@ -47,6 +49,8 @@ export const MACHINES = {
   assistantConfirmation: assistantConfirmationMachine,
   sessionRequest: sessionRequestMachine,
   sessionWait: sessionWaitMachine,
+  sessionRule: sessionRuleMachine,
+  ruleRun: ruleRunMachine,
   assistantDispatch: assistantDispatchMachine,
   assistantTurn: assistantTurnMachine,
   schedule: scheduleMachine,

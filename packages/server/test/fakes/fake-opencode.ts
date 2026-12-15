@@ -280,6 +280,9 @@ export function createFakeOpencode() {
               AssistantToolName.ContactSession,
               AssistantToolName.ReplySession,
               AssistantToolName.SessionWait,
+              AssistantToolName.ManageSchedule,
+              AssistantToolName.ReportSchedule,
+              AssistantToolName.CancelSessionWork,
             ]).has(step.name)
               ? { [MCP_CALL_ARG]: partId }
               : {}),

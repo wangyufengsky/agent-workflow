@@ -14,6 +14,7 @@ export const DispatchKind = {
   Clarification: 'clarification',
   Result: 'result',
   Resume: 'resume',
+  Schedule: 'schedule',
 } as const;
 export type DispatchKind = (typeof DispatchKind)[keyof typeof DispatchKind];
 

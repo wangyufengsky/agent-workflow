@@ -11,9 +11,15 @@ import { editReporter } from './edits.ts';
 const TOOL_PREFIXES = ['agent-workflow_', 'agent-workflow-app_'];
 const SESSION_ARG = '__aw_session';
 const KEYED_TOOLS = new Set(
-  ['delegate_work', 'contact_session', 'reply_session', 'wait_for_sessions'].map(
-    (name) => 'agent-workflow-app_' + name,
-  ),
+  [
+    'delegate_work',
+    'contact_session',
+    'reply_session',
+    'wait_for_sessions',
+    'manage_session_schedule',
+    'report_schedule_result',
+    'cancel_session_work',
+  ].map((name) => 'agent-workflow-app_' + name),
 );
 
 // 多个工作目录共用这一进程的一份启动快照。只读一次管道，头值不进入命令行、子进程环境或 OpenCode 配置。
