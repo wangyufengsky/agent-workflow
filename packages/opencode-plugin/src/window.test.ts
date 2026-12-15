@@ -1027,3 +1027,53 @@ it('R4a 仅同一临时调查的连续取证可对照近期原文，换请求、
     expect(check(['read', action, 'search'])).not.toContain('EXACT_LINE');
   }
 });
+
+it('K11 空目录和连续列联系人不能把已获准的读取挤出恢复步', () => {
+  const target = 'agent-workflow-app_list_session_targets';
+  const contact = 'agent-workflow-app_contact_session';
+  const wait = 'agent-workflow-app_wait_for_sessions';
+  const sessionID = 's';
+  const goal = '继续核对证据';
+  const tools = [target, contact, wait, 'agent-workflow-app_recall', 'read', 'grep'].map((name) => ({ name }));
+  function select(stalls: number, items: unknown[], allowed = true) {
+    const output = JSON.stringify({ items });
+    const history = [
+      { info: { id: 'u', role: 'user', sessionID }, parts: [{ type: 'text', text: goal }] },
+      {
+        info: { id: 'tool', role: 'assistant', sessionID, time: { completed: 1 } },
+        parts: [
+          {
+            type: 'tool',
+            callID: '1',
+            tool: target,
+            state: { status: 'completed', input: {}, output },
+          },
+        ],
+      },
+    ] as unknown as Messages;
+    const messages = [
+      { role: 'user', content: goal },
+      { role: 'assistant', tool_calls: [{ id: '1', function: { name: target, arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: '1', content: output },
+    ];
+    const progress = {
+      intent: 'u',
+      step: 'previous',
+      writes: 0,
+      last: '',
+      count: stalls - 1,
+      recovered: false,
+      seen: [],
+    };
+    return planWindow(
+      readWire(JSON.stringify({ messages, tools: tools.filter((t) => allowed || t.name !== 'read') })),
+      history,
+      { epoch: 'e', kind: 'assistant', users: ['u'], intent: 'u', progress, generation: 0 },
+      79808,
+      'next',
+    ).selected;
+  }
+  for (const misses of [5, 8]) expect.soft(select(misses, [])).toContain('read');
+  expect.soft(select(8, [{ grantId: 'known' }])).toContain('read');
+  expect.soft(select(8, [], false)).not.toContain('read');
+});

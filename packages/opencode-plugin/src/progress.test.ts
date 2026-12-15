@@ -114,3 +114,33 @@ it('K09 仅在相同用户意图内拦截未确认结果，恢复步骤也不重
   expect(recordedWrite(success, 'request', 'bash', key, true, 2)).toBe(true);
   expect(recordedWrite(success, 'missing', 'bash', key, true, 2)).toBe(true);
 });
+
+it('K11 成功读到失败日志仍是证据，工具本身失败时改变诊断文字也不会产生进展', () => {
+  let valid: ProgressRecord | undefined;
+  let failed: ProgressRecord | undefined;
+  for (let i = 1; i <= 10; i++) {
+    const record = { status: 'failed', isError: true, failed: true, part: i };
+    valid = next(
+      i,
+      'read',
+      { filePath: 'run.jsonl', offset: i },
+      '<content>' + JSON.stringify(record) + '</content>',
+      valid,
+    );
+    failed = next(i, 'business_import', {}, JSON.stringify(record), failed);
+  }
+  expect(valid?.count).toBe(0);
+  expect(failed?.count).toBe(10);
+  expect(next(1, 'read', { filePath: 'record.json' }, '{"status":"failed"}').count).toBe(0);
+  expect(
+    next(1, 'agent-workflow-app_inspect_session_request', { action: 'detail' }, '{"messages":[{"status":"failed"}]}')
+      .count,
+  ).toBe(0);
+  expect(
+    next(1, 'agent-workflow-app_inspect_session_request', { action: 'detail' }, '{"status":"failed","messages":[]}')
+      .count,
+  ).toBe(0);
+  expect(next(1, 'business_import', {}, '{"status":"completed","records":[{"failed":true}]}').count).toBe(0);
+  for (const error of [{ failed: true }, { isError: true }, { status: 'failed' }, { status: 'blocked' }])
+    expect(next(1, 'business_import', {}, JSON.stringify(error)).count).toBe(1);
+});

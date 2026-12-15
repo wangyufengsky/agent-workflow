@@ -31,7 +31,15 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
     step = 0,
     root = '';
   const proof: unknown[] = [];
-  let trace: { step: number; bytes: number; tools: number; tip: number; paired: boolean; result: boolean }[] = [];
+  let trace: {
+    step: number;
+    bytes: number;
+    tools: number;
+    tip: number;
+    paired: boolean;
+    result: boolean;
+    readLoaded: boolean;
+  }[] = [];
   const model = await startContinuityModel((body) => {
     const text = JSON.stringify(body.messages);
     if (!body.tools?.length || !text.includes(marker)) return 'title';
@@ -48,6 +56,7 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
       step,
       bytes: Buffer.byteLength(JSON.stringify(body)),
       tools: body.tools.length,
+      readLoaded: body.tools.some((tool) => tool.function.name === 'read'),
       tip,
       paired: body.messages.flatMap((m) => m.tool_calls ?? []).length === results.length,
       result: JSON.stringify(results.at(-1) ?? null).includes(which === 'interrupted' ? 'receipt' : 'constellation'),
@@ -90,7 +99,10 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
       'scheduler.maxConcurrentAttempts': 1,
       'ai.defaultModel': controlledModel,
     });
-    const { project, repo } = await addProject(t, { files: { 'evidence.txt': 'constellation' } });
+    // 读取成功取得的是失败日志。文件中的状态不能把有效恢复步变成一次失败调用。
+    const { project, repo } = await addProject(t, {
+      files: { 'evidence.txt': '{"status":"failed","id":"constellation"}' },
+    });
     root = repo.path;
     for (const scenario of cases) {
       which = scenario;
@@ -158,6 +170,8 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
         expect.soft(trace.map((x) => x.tip).filter(Boolean), which).toEqual([3, 5, 8]);
         expect.soft(trace[5]?.tools ?? Infinity, which).toBeLessThan(trace[0]?.tools ?? 0);
         if (which === 'continue') {
+          expect.soft(trace.find((x) => x.step === 9)?.readLoaded).toBe(true);
+          expect.soft(step).toBe(10);
           expect.soft(trace.at(-1)?.result).toBe(true);
           expect.soft(status).toBe(AssistantTurnStatus.Completed);
         } else {

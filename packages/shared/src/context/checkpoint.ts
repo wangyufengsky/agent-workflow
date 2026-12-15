@@ -104,13 +104,28 @@ export function unconfirmedWrite(p: Tool, write = writeAction(p.tool, p.state.in
       /timeout|timed out|interrupted|cancelled|aborted|disconnect|超时|中断|待核实/iu.test(toolResult(p)))
   );
 }
+// 工具终态与所读材料的业务状态分开判断。读取失败日志本身是一次成功取证，
+// 只认 SDK 报错或结果对象自身的失败字段，不在源码、日志或嵌套记录内搜状态。
+function failedResult(p: Tool, result: string) {
+  if (p.state.status === 'error') return true;
+  if (p.state.status !== 'completed' || p.tool === 'read' || p.tool === 'grep' || p.tool === 'glob') return false;
+  if (!/^\s*\{/u.test(result)) return false;
+  try {
+    const data: unknown = JSON.parse(result);
+    if (!data || typeof data !== 'object') return false;
+    if (('isError' in data && data.isError === true) || ('failed' in data && data.failed === true)) return true;
+    // 请求详情的 status 描述被查询的请求。查看已失败的请求仍是有效操作。
+    if (p.tool === 'agent-workflow-app_inspect_session_request' || !('status' in data)) return false;
+    return data.status === 'error' || data.status === 'failed' || data.status === 'blocked';
+  } catch {
+    return false;
+  }
+}
 export function receipt(p: Tool, hash: Digest): ActionReceipt {
-  const status = p.state.status;
   const result = toolResult(p);
   const write = writeAction(p.tool, p.state.input);
   const unknown = unconfirmedWrite(p, write);
-  const failed =
-    status === 'error' || /"(?:isError|failed)"\s*:\s*true|"status"\s*:\s*"(?:error|failed|blocked)"/u.test(result);
+  const failed = failedResult(p, result);
   return {
     messageId: p.messageID,
     partId: p.id,

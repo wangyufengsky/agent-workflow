@@ -365,6 +365,19 @@ function cut(
       : first,
   );
 }
+function hasTarget(part: Tool) {
+  if (part.state.status !== 'completed') return false;
+  try {
+    const result: unknown = JSON.parse(part.state.output);
+    return (
+      object(result) &&
+      Array.isArray(result.items) &&
+      result.items.some((row) => object(row) && typeof row.grantId === 'string' && row.grantId.length > 0)
+    );
+  } catch {
+    return false;
+  }
+}
 export function planWindow(
   wire: Wire,
   history: Messages,
@@ -386,12 +399,19 @@ export function planWindow(
   const userIndex = history.findLastIndex((m) => m.info.role === 'user');
   const current = history[userIndex]?.info.id;
   const loop = progress(history, scope.intent, scope.progress);
+  const latest = history.findLast(hasModelContent);
+  let listedTargets = false;
   const recent: string[] = [];
   const skillInstructions: string[] = [];
   // 只在本轮近期使用的技能中寻找前置工具。普通工具结果和上一轮的材料不能代替当前技能。
   for (const message of history.slice(Math.max(history.length - 3, prior?.through ?? 0, userIndex + 1))) {
     for (const p of message.parts) {
       if (p.type !== 'tool') continue;
+      // 空目录没有可供联络的对象。连续空转后的唯一恢复步也不能再由目录挤掉取证工具。
+      if (p.tool === 'agent-workflow-app_list_session_targets') {
+        if (loop.count >= 8 || !hasTarget(p)) continue;
+        if (message === latest) listedTargets = true;
+      }
       recent.push(p.tool);
       if (p.tool === 'skill' && p.state.status === 'completed') skillInstructions.push(p.state.output);
     }
@@ -413,11 +433,7 @@ export function planWindow(
     : wire;
   // 已拿到请求号后，最小工作集优先让用户指定的等待进入持久状态。
   // 不移除任何回执。若确有后续联系人，仍可通过授权目录重新装载。
-  const latest = history.findLast(hasModelContent)?.parts ?? [];
-  const listedTargets = latest.some(
-    (p) => p.type === 'tool' && p.tool === 'agent-workflow-app_list_session_targets' && p.state.status === 'completed',
-  );
-  const waitingForReplies = latest.some(
+  const waitingForReplies = (latest?.parts ?? []).some(
     (p) =>
       p.type === 'tool' &&
       ((p.tool === 'agent-workflow-app_contact_session' &&
