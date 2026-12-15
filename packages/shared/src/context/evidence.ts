@@ -1,7 +1,7 @@
 // 拆句时不把小数、千位分隔符、冒号或相邻分句当作边界。
 export function statements(text: string) {
   const units = text
-    .split(/(?<=[。！？!?])|(?<=\.)(?<!\d\.)\s+|(?<![：:、,，；;\r])\r?\n/u)
+    .split(/(?<=[。！？!?])|(?<=\.)\s+|(?<![：:、,，；;\r])\r?\n/u)
     .map((s) => s.trim())
     .filter(Boolean);
   // 短作用域标题和紧随的限制一同保留。跨行时按原始下标还原换行和空格。
@@ -27,7 +27,10 @@ export function statements(text: string) {
           previous,
         );
       const bullet = /^(?:[-*+•·]|[0-9]+[、)）.]|[一二三四五六七八九十]+、)\s*/u.test(next);
-      if (!pending && !(restricted && bullet) && !(previous === unit && heading && restriction(next))) break;
+      // “1. 动作”会先切出编号。只在编号位置把动作接回，保留普通数字句号后的独立证据。
+      const numbered = /(?:^|[：:\n]\s*)\d+\.$/u.test(previous) || (restricted && /\s\d+\.$/u.test(previous));
+      if (!pending && !numbered && !(restricted && bullet) && !(previous === unit && heading && restriction(next)))
+        break;
       offset = text.indexOf(next, offset) + next.length;
       restricted = restricted || restriction(next);
       previous = next;
