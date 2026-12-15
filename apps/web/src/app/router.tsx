@@ -163,6 +163,8 @@ const shellRoute = createRoute({
     const standalone =
       location.pathname === ROUTES.browser ||
       location.pathname === ROUTES.skills ||
+      // 通用对话也有定时任务。固定流程新建与详情页仍需要项目。
+      location.pathname === ROUTES.schedules ||
       (location.pathname === ROUTES.home &&
         (search.assistant === true ||
           typeof search.conversation === 'string' ||

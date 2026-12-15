@@ -51,11 +51,13 @@ export function tabLabel(tab: WorkspaceTab, names: ReadonlyMap<string, string>) 
 }
 export function WorkspaceTabs({
   id,
+  covering,
   refresh,
   close,
   names,
 }: {
   id: string;
+  covering: boolean;
   refresh?: (() => void) | undefined;
   close: () => void;
   names: ReadonlyMap<string, string>;
@@ -72,11 +74,13 @@ export function WorkspaceTabs({
     const selected = list.current?.querySelectorAll('button[role="tab"]').item(index);
     if (!(selected instanceof HTMLButtonElement)) return;
     selected.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    if (focus.current) {
+    // 从菜单打开或由分屏缩为覆盖时，焦点不能留在底下；面板内正在编辑的控件仍保留焦点。
+    const current = document.activeElement;
+    if (focus.current || (covering && (current === document.body || current?.closest('[inert]')))) {
       selected.focus();
       focus.current = false;
     }
-  }, [index, active, tabs]);
+  }, [index, active, tabs, covering]);
   function choose(tab: WorkspaceTab) {
     focus.current = true;
     activateTab(id, tab);

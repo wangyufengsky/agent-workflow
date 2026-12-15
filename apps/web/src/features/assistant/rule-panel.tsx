@@ -27,12 +27,9 @@ export function RulePanel({ conversation: c }: { conversation?: AssistantConvers
   const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
   const chatById = new Map(chats.data?.map((chat) => [chat.id, chat])),
     projectById = new Map(projects.data?.map((p) => [p.id, p]));
-  const caption = (id: string) => {
-    const chat = chatById.get(id);
-    return [
-      projectById.get(chat?.projectId ?? '')?.name ?? C.withoutProject,
-      chat ? titleOf(chat) : id.slice(0, 8),
-    ].join(' · ');
+  const ownerTitle = (id: string) => {
+    const chat = c?.id === id ? c : chatById.get(id);
+    return chat ? titleOf(chat) : id.slice(0, 8);
   };
   const rule = rows.find((row) => row.id === editing);
   const owner = rule?.ownerId ?? c?.id;
@@ -67,7 +64,13 @@ export function RulePanel({ conversation: c }: { conversation?: AssistantConvers
             </button>
             {!c && (
               <div className={s.meta}>
-                <span>{caption(row.ownerId)}</span>
+                <span>
+                  {row.projectId
+                    ? (projectById.get(row.projectId)?.name ?? row.projectId.slice(0, 8))
+                    : C.withoutProject}
+                  {' · '}
+                  {ownerTitle(row.ownerId)}
+                </span>
                 <Link
                   to={ROUTES.home}
                   search={originalSession({ id: row.ownerId })}
@@ -87,7 +90,15 @@ export function RulePanel({ conversation: c }: { conversation?: AssistantConvers
       )}
       {c && <Link to={ROUTES.schedules}>{C.all}</Link>}
       {owner && editing && (editing === 'new' || rule) && (
-        <RuleEditor key={editing} owner={owner} ownerTitle={caption(owner)} rule={rule} close={() => edit(undefined)} />
+        <RuleEditor
+          key={editing}
+          owner={owner}
+          ownerTitle={ownerTitle(owner)}
+          projectId={rule ? rule.projectId : c?.projectId}
+          fromList={!c}
+          rule={rule}
+          close={() => edit(undefined)}
+        />
       )}
     </section>
   );

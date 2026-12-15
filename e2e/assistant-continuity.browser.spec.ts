@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { API_PREFIX } from '@aw/shared';
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
@@ -58,6 +59,15 @@ test('独立对话以稳定标识选目标，暂停时反问、补充、答复�
   await contact.getByText(/允许转问/).click();
   await expect(onward).not.toBeChecked();
   await onward.check();
+  // 授权资料的数量要完整可读，不能紧跟一长串标识后从半截换行。
+  const scope = contact.locator('label').filter({ hasText: '核对公共接口' });
+  const count = scope.getByText('0 个文件 · 0 条消息', { exact: true });
+  await expect(count).toBeVisible();
+  await expect(onward).toHaveAccessibleName(/核对公共接口.*0 个文件 · 0 条消息/);
+  const lines = await count.evaluate(
+    (el) => el.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(el).lineHeight),
+  );
+  expect(lines).toBeLessThanOrEqual(1.1);
   await contact.getByLabel('问题或通知', { exact: true }).fill('如何区分重复通知？');
   await contact.getByLabel('期望结果', { exact: true }).fill('只给字段');
   await contact.getByText(/自动费用限制/).click();
@@ -141,6 +151,11 @@ test('独立对话以稳定标识选目标，暂停时反问、补充、答复�
   expect(await items(source)).toMatchObject([{ status: 'cancelled' }, { status: 'answered' }]);
 });
 test('会话定时与全局管理共用版本，过期修改保留草稿，窄窗键盘退出', async ({ page, request, ownConversation }) => {
+  // 与首次使用相同，即使同一套件的前序用例已创建项目，也以没有仓库的通用对话验证全局入口。
+  await page.route(
+    (url) => url.pathname === API_PREFIX + '/projects',
+    (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { items: [] } }) : route.fallback()),
+  );
   const id = await conversation(request, ownConversation, '上线检查');
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/?conversation=' + id);
@@ -149,6 +164,8 @@ test('会话定时与全局管理共用版本，过期修改保留草稿，窄�
   await panel.getByRole('button', { name: '新建定时任务' }).click();
   const editor = page.getByRole('dialog');
   const name = editor.getByLabel('任务名称', { exact: true });
+  await expect(editor).toHaveAccessibleDescription(/回到当前对话.*未关联项目.*上线检查.*当前时间和时区/);
+  await expect(editor).not.toContainText('Git');
   await name.fill('每小时检查');
   await editor.getByLabel('执行内容', { exact: true }).fill('核对最新提交，工作区干净后停止。');
   await editor.getByRole('combobox', { name: '重复方式', exact: true }).selectOption('hours');
@@ -173,7 +190,12 @@ test('会话定时与全局管理共用版本，过期修改保留草稿，窄�
   await expect(name).toHaveValue('本地修改保留');
   await page.keyboard.press('Escape');
   await panel.getByRole('link', { name: '全部定时任务' }).click();
+  await expect(page).toHaveURL(/\/schedules$/);
+  await expect(page.getByRole('link', { name: '新建定时任务' })).toHaveCount(0);
+  await page.reload();
   await page.getByRole('button', { name: /每小时检查/ }).click();
+  await expect(editor).toHaveAccessibleDescription(/回到原对话.*未关联项目.*上线检查.*当前时间和时区/);
+  await expect(editor).not.toContainText('Git');
   await name.fill('从全局修改');
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await expect(editor).toBeHidden();
@@ -267,6 +289,8 @@ test('助手提议的定时任务在原卡编辑后执行，单次计划能从�
   await expect(card).toContainText('稍后检查');
   await card.getByRole('button', { name: '核对并编辑规则' }).click();
   const editor = page.getByRole('dialog');
+  await expect(editor).toHaveAccessibleDescription(/回到当前对话.*未关联项目.*按时核对.*当前时间和时区/);
+  await expect(editor).not.toContainText('Git');
   await editor.getByLabel('任务名称').fill('只检查一次');
   await editor.getByRole('button', { name: '确认并执行' }).click();
   await expect(editor).toBeHidden();
@@ -276,6 +300,19 @@ test('助手提议的定时任务在原卡编辑后执行，单次计划能从�
   await editor.getByRole('button', { name: '删除任务' }).click();
   await page.getByRole('dialog', { name: '删除任务' }).getByRole('button', { name: '删除任务' }).click();
   await expect(panel.getByText('只检查一次')).toHaveCount(0);
+});
+
+test('项目定时说明标出结果所属对话和只读项目范围', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const id = await conversation(request, ownConversation, '分支复核', project.id);
+  await page.goto('/?conversation=' + id);
+  await openWorkspaceTab(page, '定时任务');
+  await button(page, '新建定时任务').click();
+  const editor = page.getByRole('dialog', { name: '新建定时任务' });
+  await expect(editor).toHaveAccessibleDescription(/回到当前对话.*分支复核.*Git.*近期任务.*不会修改文件/);
+  await expect(editor).toContainText(project.name);
+  await page.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
 });
 
 test('短窗与长内容可用键盘完成联系或返回，定时编辑退出后恢复发起处', async ({ page, request, ownConversation }) => {
@@ -310,6 +347,62 @@ test('短窗与长内容可用键盘完成联系或返回，定时编辑退出�
   await expect(dialog.getByRole('button', { name: '创建', exact: true })).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('Escape');
   await expect(create).toBeFocused();
+});
+
+test('工作台覆盖对话时焦点只能落在可见区域，还原分屏或快捷键返回后保留草稿', async ({
+  page,
+  request,
+  ownConversation,
+}) => {
+  const id = await conversation(request, ownConversation, '键盘使用工作台');
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await page.goto('/?conversation=' + id);
+  const input = page.getByRole('textbox', { name: '告诉助手，或开始任务', exact: true });
+  await input.fill('保留讨论草稿');
+  // 浏览器异步发送 toggle，在此之前已经选中的菜单项不能被首项抢走。
+  await button(page, '添加资料与上下文').evaluate(async (trigger) => {
+    if (!(trigger instanceof HTMLButtonElement)) throw new Error('Missing add button');
+    const menu = trigger.popoverTargetElement;
+    if (!menu) throw new Error('Missing add menu');
+    const toggled = new Promise<void>((resolve) => menu.addEventListener('toggle', () => resolve(), { once: true }));
+    trigger.click();
+    menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[1]?.focus();
+    await toggled;
+  });
+  await expect(page.getByRole('menuitem').nth(1)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await button(page, '添加资料与上下文').press('Enter');
+  await page.getByRole('menuitem', { name: '定时任务', exact: true }).press('Enter');
+  const panel = page.getByRole('complementary', { name: '定时任务', exact: true });
+  const tab = panel.getByRole('tab', { name: '定时任务', exact: true });
+  await expect(tab).toBeFocused();
+  await input.evaluate((el) => (el as HTMLElement).focus());
+  await expect(tab).toBeFocused();
+  await expect(input).toHaveValue('保留讨论草稿');
+  await page.keyboard.press('Tab');
+  await expect(panel.getByRole('button', { name: '关闭标签 定时任务', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(tab).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(input).toHaveValue('保留讨论草稿');
+  await input.focus();
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await expect(tab).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+j');
+  await expect(panel).toBeHidden();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('保留讨论草稿');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, '打开工作台').click();
+  await expect(input).toBeVisible();
+  await panel.getByRole('button', { name: '全屏' }).click();
+  await input.evaluate((el) => (el as HTMLElement).focus());
+  await expect(panel.getByRole('button', { name: '还原分屏' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(input).toHaveValue('保留讨论草稿');
+  await expect(tab).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(input).toBeFocused();
 });
 
 test('待核实投递可查原往来，重新核实与人工结束都不会自动重发', async ({ page, request, ownConversation }) => {

@@ -29,7 +29,9 @@ export function AddMenu({ items, onOpen }: { items: readonly AddMenuItem[]; onOp
     const el = menu.current;
     if (el === null) return;
     const onToggle = (e: Event) => {
-      if ((e as ToggleEvent).newState === 'open') el.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+      // toggle 异步到达，保留用户在菜单中已选中的项。
+      if ((e as ToggleEvent).newState !== 'open' || el.contains(document.activeElement)) return;
+      el.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
     };
     el.addEventListener('toggle', onToggle);
     return () => el.removeEventListener('toggle', onToggle);

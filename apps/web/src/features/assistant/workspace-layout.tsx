@@ -36,7 +36,7 @@ import { kindOf } from './collaboration-status.ts';
 import { TaskDetail } from './collaboration-task.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import { ExchangeDetail } from './exchange-detail.tsx';
-import { usePane, useWide } from './pane.tsx';
+import { usePane } from './pane.tsx';
 import { RuleHistory } from './rule-history.tsx';
 import { RulePanel } from './rule-panel.tsx';
 import { TerminalPanel, useTerminals } from './terminal-panel.tsx';
@@ -134,12 +134,11 @@ function Terminal({ conversation: c, list }: { list: ReturnType<typeof useTermin
     />
   );
 }
-export function WorkspaceRail({ conversation: c }: Props) {
+export function WorkspaceRail({ conversation: c, covering }: Props & { covering: boolean }) {
   const view = useWorkbench(c.id);
   const tab = currentTab(view);
   const scroll = useTabScroll(c.id);
   const pane = usePane('browser', Math.round(window.innerWidth * 0.39), 320, 960);
-  const wide = useWide(1040);
   const list = useTerminals(
     c.id,
     tab?.kind === 'terminal' ? tab.id : undefined,
@@ -194,9 +193,10 @@ export function WorkspaceRail({ conversation: c }: Props) {
     work.data?.items.find((item) => kindOf(item) === tab.kind && item.id === tab.id);
   return (
     <aside className={s.rail} aria-label={tabLabels[panel]} style={width} data-expanded={view.expanded || undefined}>
-      {!view.expanded && wide && pane.handle}
+      {!covering && pane.handle}
       <WorkspaceTabs
         id={c.id}
+        covering={covering}
         names={names}
         refresh={['files', 'changes', 'tools', 'context'].includes(panel) ? refresh : undefined}
         close={close}

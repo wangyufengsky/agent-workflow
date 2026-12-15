@@ -8,6 +8,7 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { SCHEDULES_COPY as C } from '../../copy/schedules.ts';
 import { RULES_COPY as R } from '../../copy/session-rules.ts';
 import { RulePanel } from '../assistant/rule-panel.tsx';
+import { projectsQuery } from '../projects/projects.queries.ts';
 import { ScheduleCard } from './schedule-card.tsx';
 import { schedulesQuery } from './schedules.queries.ts';
 
@@ -15,6 +16,7 @@ import { schedulesQuery } from './schedules.queries.ts';
 export function SchedulesPage() {
   const [tab, show] = useState<'all' | 'chats' | 'workflows'>('all');
   const schedules = useQuery(schedulesQuery());
+  const hasProjects = (useQuery(projectsQuery).data?.length ?? 0) > 0;
   return (
     <div className="page">
       <div className="page-head">
@@ -22,9 +24,11 @@ export function SchedulesPage() {
           <h1 className="title">{C.title}</h1>
           <p className="lede">{R.help}</p>
         </div>
-        <Link to={ROUTES.scheduleNew} className="btn primary">
-          {C.create}
-        </Link>
+        {hasProjects && (
+          <Link to={ROUTES.scheduleNew} className="btn primary">
+            {C.create}
+          </Link>
+        )}
       </div>
       <div className="row">
         {(['all', 'chats', 'workflows'] as const).map((k) => (

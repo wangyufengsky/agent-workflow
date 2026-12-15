@@ -61,7 +61,7 @@ import { executionHistory } from './execution-history.ts';
 import { FileCard } from './file-card.tsx';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { PermissionRecord, permissionHistory } from './permission-history.tsx';
-import { locationKey, useReadingPosition } from './reading-position.ts';
+import { locationKey, useReadingPosition, useResizeFollow } from './reading-position.ts';
 import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
 import { ReturnOrigin } from './return-origin.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
@@ -533,18 +533,7 @@ function Stream({
   }, [oldest?.before, stick.ref]);
 
   const welcome = entries.length === 0 && !conversation.busy && !unlinked?.length;
-  // 缩放、分屏或输入框换行只改变消息区尺寸，不一定产生新的消息版本。
-  useLayoutEffect(() => {
-    const feed = stick.ref.current;
-    if (welcome || !feed || !stick.following) return;
-    const observer = new ResizeObserver(() => {
-      // 显式定位的消息可能正好在跟随阈值内。缩窄窗口时保留这个阅读位置。
-      if (feed.querySelector('[data-message-key]:focus')) return;
-      feed.scrollTop = feed.scrollHeight;
-    });
-    observer.observe(feed);
-    return () => observer.disconnect();
-  }, [welcome, stick.following, stick.ref]);
+  const onScroll = useResizeFollow(stick, welcome, scroll);
 
   if (welcome)
     return (
@@ -554,7 +543,7 @@ function Stream({
     );
   return (
     <>
-      <div className={styles.feed} ref={stick.ref} onScroll={scroll}>
+      <div className={styles.feed} ref={stick.ref} onScroll={onScroll}>
         {pages.hasNextPage && (
           <Button size="sm" variant="ghost" pending={pages.isFetchingNextPage} onClick={loadOlder}>
             {C.earlierMessages}

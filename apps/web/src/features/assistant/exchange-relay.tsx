@@ -19,11 +19,11 @@ function Scope({ item }: { item: SessionAccessDTO }) {
       ]
         .filter(Boolean)
         .join(' · ')}
-      <span className={s.quiet}> {C.readCount(item.returnPaths.length, item.returnHistory.length)}</span>
-      {!offline && item.costLimitUsd !== undefined && (
-        <span className={s.quiet}> · {C.costLimit(item.costLimitUsd)}</span>
-      )}
-      {!!item.relayGrantIds?.length && <span className={s.warn}> · {C.relayFurther(item.relayGrantIds.length)}</span>}
+      <span className={s.meta}>
+        <span>{C.readCount(item.returnPaths.length, item.returnHistory.length)}</span>
+        {!offline && item.costLimitUsd !== undefined && <span>{C.costLimit(item.costLimitUsd)}</span>}
+        {!!item.relayGrantIds?.length && <span className={s.warn}>{C.relayFurther(item.relayGrantIds.length)}</span>}
+      </span>
     </span>
   );
 }

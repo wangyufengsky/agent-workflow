@@ -1,5 +1,5 @@
 import type { AssistantConversationDTO, TranscriptEntry } from '@aw/shared';
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import type { useStickToBottom } from '../stream/use-stick-to-bottom.ts';
 import type { useAssistantHistory } from './assistant.queries.ts';
@@ -29,6 +29,42 @@ export function locationKey(entry: TranscriptEntry) {
   if ('confirmationId' in entry.data) return entry.data.confirmationId;
   if ('permissionId' in entry.data) return entry.data.permissionId;
   return String(entry.seq);
+}
+
+/** 缩放、分屏或输入框换行只改变消息区尺寸，不一定产生新的消息版本。 */
+export function useResizeFollow(stick: ReturnType<typeof useStickToBottom>, welcome: boolean, onScroll: () => void) {
+  const pinned = useRef<{ width: number; height: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const feed = stick.ref.current;
+    if (welcome || !feed || !stick.following) return;
+    const remember = () => {
+      pinned.current = { width: feed.clientWidth, height: feed.clientHeight, top: feed.scrollTop };
+    };
+    remember();
+    const observer = new ResizeObserver(() => {
+      // 显式定位的消息可能正好在跟随阈值内。缩窄窗口时保留这个阅读位置。
+      if (!feed.querySelector('[data-message-key]:focus')) feed.scrollTop = feed.scrollHeight;
+      remember();
+    });
+    observer.observe(feed);
+    return () => {
+      observer.disconnect();
+      pinned.current = null;
+    };
+  }, [welcome, stick.following, stick.ref]);
+
+  return () => {
+    const feed = stick.ref.current;
+    const box = pinned.current;
+    if (feed && box) {
+      // 原生缩放时，滚动坐标的像素舍入可能先于 ResizeObserver 触发 scroll。
+      // 此时由尺寸回调继续跟随，真实上翻和显式定位仍按正常阅读处理。
+      const resized = feed.clientHeight !== box.height || feed.clientWidth !== box.width;
+      if (resized && Math.abs(feed.scrollTop - box.top) <= 1 && !feed.querySelector('[data-message-key]:focus')) return;
+      box.top = feed.scrollTop;
+    }
+    onScroll();
+  };
 }
 
 /** 滚动锚点相对消息保存，切到另一种面板宽度时仍能继续读。检索定位按历史游标补齐旧页。 */

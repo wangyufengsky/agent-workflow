@@ -1,10 +1,12 @@
 import { RuleAction as A, type RuleSpec, type SessionRuleDTO, SessionRuleStatus as Status } from '@aw/shared';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { RULES_COPY as C, ruleSummary } from '../../copy/session-rules.ts';
+import { projectsQuery } from '../projects/projects.queries.ts';
 import s from './continuity.module.css';
 import { useApproveRule, useRuleAction } from './continuity.queries.ts';
 import { ruleDraft, toRule } from './rule-draft.ts';
@@ -14,11 +16,22 @@ import { RuleHistory } from './rule-history.tsx';
 type Props = {
   owner: string;
   ownerTitle: string;
+  projectId: string | null | undefined;
+  fromList?: boolean;
   rule?: SessionRuleDTO | undefined;
   proposal?: { id: string; spec: RuleSpec } | undefined;
   close: () => void;
 };
-export function RuleEditor({ owner, ownerTitle, rule, proposal, close }: Props) {
+export function RuleEditor({ owner, ownerTitle, projectId, fromList, rule, proposal, close }: Props) {
+  const projects = useQuery(projectsQuery);
+  const project = projectId
+    ? (projects.data?.find((p) => p.id === projectId)?.name ?? projectId.slice(0, 8))
+    : C.withoutProject;
+  const destination = fromList ? C.back : C.owner;
+  const description =
+    projectId === undefined
+      ? [destination, ownerTitle, C.unknownProject]
+      : [destination, project, ownerTitle, projectId ? C.editorHelp : C.clockHelp];
   const [original, baseline] = useState(() => ({
     draft: ruleDraft(proposal?.spec ?? rule?.spec),
     revision: rule?.revision,
@@ -63,7 +76,7 @@ export function RuleEditor({ owner, ownerTitle, rule, proposal, close }: Props) 
       scrollBody
       open
       title={label}
-      description={ownerTitle + ' · ' + C.editorHelp}
+      description={description.join(' · ')}
       onOpenChange={(v) => {
         if (!v && !pending) close();
       }}

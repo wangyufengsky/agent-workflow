@@ -97,6 +97,10 @@ test('桌面原生缩放后，长历史滚动不影响联系助手和定时任�
     };
     try {
       await expect(tail).toBeInViewport();
+      await expect
+        .poll(async () => Math.abs((await sample()).targets[0]?.remaining ?? Infinity))
+        .toBeLessThanOrEqual(1);
+      await expect(page.getByRole('button', { name: /回到最新/ })).toHaveCount(0);
     } finally {
       if (report) {
         const after = await sample();
@@ -107,6 +111,24 @@ test('桌面原生缩放后，长历史滚动不影响联系助手和定时任�
         await capture('electron-history');
       }
     }
+    // 主动上翻后改变原生缩放比例，仍应留在旧段落，直到用户主动回到底部。
+    const older = history.getByText('逐项核对订单。', { exact: true }).first();
+    await older.scrollIntoViewIfNeeded();
+    const latest = history.getByRole('button', { name: /回到最新/ });
+    await expect(latest).toBeVisible();
+    for (const factor of [1, 1.25]) {
+      await app.evaluate(({ BrowserWindow }, zoom) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        if (!win) throw new Error('Missing window');
+        win.webContents.setZoomFactor(zoom);
+      }, factor);
+      await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(scale * factor, 1);
+      await expect(older).toBeInViewport();
+      await expect(tail).not.toBeInViewport();
+      await expect(latest).toBeVisible();
+    }
+    await latest.click();
+    await expect(tail).toBeInViewport();
     await input.fill('保留这份草稿');
     const plus = button('添加资料与上下文');
     await plus.press('Enter');
@@ -125,6 +147,11 @@ test('桌面原生缩放后，长历史滚动不影响联系助手和定时任�
     await capture('electron-edit');
     await page.keyboard.press('Escape');
     await expect(create).toBeFocused();
+    await expect(input).toHaveValue('保留这份草稿');
+    await input.evaluate((el) => (el as HTMLElement).focus());
+    await expect(create).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(input).toBeFocused();
     await expect(input).toHaveValue('保留这份草稿');
   } finally {
     await app.close();

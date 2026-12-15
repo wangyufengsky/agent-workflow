@@ -61,7 +61,8 @@ export function ContinuityProposal({ confirmation: c }: Props) {
       </div>
     );
   }
-  if (c.operationId === changeSessionRuleOp.id) return <ScheduleProposal confirmation={c} from={from} />;
+  if (c.operationId === changeSessionRuleOp.id)
+    return <ScheduleProposal confirmation={c} from={from} projectId={chat?.projectId} />;
   const plan = proposeSessionContactOp.input.parse(c.input);
   const selection = plan.approved ?? plan.selection;
   const content = plan.approved ?? plan;
@@ -118,7 +119,11 @@ function ContactRoute({ confirmation: c, from }: Props & { from: string }) {
     </div>
   );
 }
-function ScheduleProposal({ confirmation: c, from }: Props & { from: string }) {
+function ScheduleProposal({
+  confirmation: c,
+  from,
+  projectId,
+}: Props & { from: string; projectId: string | null | undefined }) {
   const [editing, edit] = useState(false);
   const { action, spec, ruleId, revision } = changeSessionRuleOp.input.parse(c.input);
   const { data } = useInfiniteQuery({ ...rulesQuery(c.conversationId), enabled: !!ruleId });
@@ -172,6 +177,7 @@ function ScheduleProposal({ confirmation: c, from }: Props & { from: string }) {
         <RuleEditor
           owner={c.conversationId}
           ownerTitle={from}
+          projectId={item ? item.projectId : projectId}
           proposal={{ id: c.id, spec }}
           close={() => edit(false)}
         />

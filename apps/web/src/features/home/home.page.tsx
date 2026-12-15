@@ -31,6 +31,7 @@ import { ConversationProjectSelect } from '../assistant/conversation-project-sel
 import { DevelopmentControls, type DevelopmentHandle } from '../assistant/development-controls.tsx';
 import { ExchangeWait } from '../assistant/exchange-wait.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
+import { useWide } from '../assistant/pane.tsx';
 import { SourceBar } from '../assistant/source-bar.tsx';
 import rail from '../assistant/workspace.module.css';
 import { WorkspaceRail } from '../assistant/workspace-layout.tsx';
@@ -68,7 +69,17 @@ function HomeConversation({
     (useQuery(collaborationsQuery(conversation.id)).data?.items.length ?? 0) +
     (useInfiniteQuery(sessionsQuery(conversation.id)).data?.pages[0]?.total ?? 0);
   const rules = useInfiniteQuery(rulesQuery(conversation.id));
-  const browser = view.open && currentTab(view)?.kind === 'browser';
+  const tab = view.open ? currentTab(view) : undefined;
+  const browser = tab?.kind === 'browser';
+  const wide = useWide(1040);
+  const covered = Boolean(tab && (!wide || view.expanded));
+  // 显式返回输入区时先收起遮挡它的工作台。并排浏览时不改变右栏。
+  useEffect(() => {
+    if (!covered) return;
+    return useUiStore.subscribe((state, previous) => {
+      if (state.homeInputFocus !== previous.homeInputFocus) openPanel(conversation.id, null);
+    });
+  }, [conversation.id, covered]);
   useEffect(() => {
     if (conversation.workspace) restoreWorkspace(conversation.id);
   }, [conversation.id, conversation.workspace]);
@@ -82,7 +93,7 @@ function HomeConversation({
     <ConversationContinuation conversation={conversation} onContinued={select}>
       <div className={rail.stack}>
         <div className={styles.conversation}>
-          <div className={styles.conversationMain}>
+          <div className={styles.conversationMain} inert={covered}>
             <section className={styles.header} data-window-bar aria-label={T.toolbar}>
               <SidebarToggle />
               <div className={styles.name}>
@@ -134,7 +145,7 @@ function HomeConversation({
             <ExchangeWait id={conversation.id} compact />
             {composer}
           </div>
-          {view.open && <WorkspaceRail key={conversation.id} conversation={conversation} />}
+          {view.open && <WorkspaceRail key={conversation.id} conversation={conversation} covering={covered} />}
         </div>
       </div>
     </ConversationContinuation>
