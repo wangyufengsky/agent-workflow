@@ -72,8 +72,6 @@ export function useWorkspaceInput(
     },
     { icon: 'users', label: SESSION_COPY.collaborate, onSelect: () => show('collaboration') },
   ];
-  if (c && !c.delegationParentId && !c.archived)
-    items.push({ icon: 'clock', label: TABS_COPY.rules, onSelect: () => openPanel(c.id, 'rules') });
   const local = useRef<DevelopmentHandle>(null);
   const controls = header ?? local;
   const history = useRef<{ run(action: 'fork' | 'undo' | 'redo'): void }>(null);
@@ -221,7 +219,15 @@ export function useWorkspaceInput(
     return true;
   }
   return {
-    items,
+    // 定时入口与会话操作相邻，保留末尾从协作向上到文字快照的键盘路径。
+    menuItems(context: readonly AddMenuItem[]): AddMenuItem[] {
+      if (!c || c.delegationParentId || c.archived) return [...context, ...items];
+      return [
+        { icon: 'clock', label: TABS_COPY.rules, onSelect: () => openPanel(c.id, 'rules') },
+        ...context,
+        ...items,
+      ];
+    },
     workspace: {
       icon: 'branch',
       label: workspaceLabel(c),

@@ -462,7 +462,7 @@ export function HomeComposer({
           setExamples(trigger);
         },
       });
-    addItems.push(...context.items, ...slash.items);
+    addItems.push(...slash.menuItems(context.items));
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.keyDown(e)) return;

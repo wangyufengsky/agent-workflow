@@ -141,8 +141,7 @@ export function Composer({
                       onSelect: pickers.pickProjectFile,
                     },
                   ]),
-              ...context.items,
-              ...slash.items,
+              ...slash.menuItems(context.items),
             ]}
             onOpen={context.capture}
           />

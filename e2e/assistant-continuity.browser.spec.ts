@@ -286,7 +286,10 @@ test('短窗与长内容可用键盘完成联系或返回，定时编辑退出�
   const plus = button(page, '添加资料与上下文');
   await plus.focus();
   await plus.press('Enter');
-  await page.getByRole('menuitem', { name: '发起协作' }).press('Enter');
+  await expect(page.getByRole('menuitem', { name: '上传文件…', exact: true })).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(page.getByRole('menuitem', { name: '发起协作', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
   await page.getByRole('dialog').getByRole('button', { name: '联系助手' }).press('Enter');
   const contact = page.getByRole('dialog', { name: '联系助手' });
   const launch = contact.getByRole('button', { name: '发起请求' });
@@ -296,6 +299,9 @@ test('短窗与长内容可用键盘完成联系或返回，定时编辑退出�
   await expect(launch).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('Escape');
   await expect(plus).toBeFocused();
+  await plus.press('Enter');
+  await page.getByRole('menuitem', { name: '定时任务', exact: true }).press('Enter');
+  await expect(page.getByRole('complementary', { name: '定时任务', exact: true })).toBeVisible();
   await openWorkspaceTab(page, '定时任务');
   const create = button(page, '新建定时任务');
   await create.press('Enter');
