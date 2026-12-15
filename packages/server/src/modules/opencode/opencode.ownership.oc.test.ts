@@ -1,18 +1,78 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   compactAssistantOp,
   createConversationOp,
+  createDbConnectionOp,
   getAssistantContextOp,
   ServerEventType,
   sendAssistantMessageOp,
+  setProjectDbConnectionsOp,
   updateSettingsOp,
+  whisperOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { testCipher } from '../../../test/helpers/cipher.ts';
 import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
+
+it('@opencode K01 数据目录别名下，数据库分析员与桌宠的独立请求都命中本目录握手', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'aw-alias-')));
+  const dataDir = join(root, 'link');
+  const physical = join(root, 'actual');
+  await mkdir(physical);
+  await symlink(physical, dataDir, 'junction');
+  const marker = randomUUID();
+  const sent: string[] = [];
+  const endpoint = await startContinuityModel((body) => {
+    const content = JSON.stringify(body.messages);
+    if (content.includes(marker)) {
+      sent.push('database');
+      return JSON.stringify({ action: 'finish', answer: '请指定日期。' });
+    }
+    if (content.includes('请随口说一句日常碎碎念')) sent.push('companion');
+    return '天气真好。';
+  }, 88000);
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env, dataDir, cipher: testCipher });
+  try {
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, {
+      'ai.defaultModel': controlledModel,
+      'ai.contextEngine': true,
+      'scheduler.maxConcurrentAttempts': 1,
+    });
+    const { project } = await addProject(t);
+    const { body: source } = await t.call(createDbConnectionOp, {
+      type: 'mysql',
+      name: 'sample',
+      host: '127.0.0.1',
+      port: 3306,
+      database: 'fixture',
+      username: 'reader',
+      password: 'fixture',
+      tlsMode: 'off',
+    });
+    await t.call(setProjectDbConnectionsOp, { id: project.id, connectionIds: [source.id] });
+    const { body: conversation } = await t.call(createConversationOp, { projectId: project.id });
+    // 只核对受管首次发送。未给出日期时分析员应先追问，不发 SQL。
+    const result = await t.app.services.databaseInvestigations.investigate({
+      owner: { kind: 'assistant', id: conversation.id },
+      projectId: project.id,
+      input: { connection: 'sample', question: `需要哪个日期？ ${marker}` },
+    });
+    expect.soft(result).toMatchObject({ status: 'completed', answer: '请指定日期。', evidence: [] });
+    expect.soft((await t.call(whisperOp, {})).body).toEqual({ text: '天气真好。' });
+    expect(sent).toEqual(['database', 'companion']);
+  } finally {
+    await t.close();
+    await endpoint.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60000);
 
 async function submit(t: TestApp, id: string, text: string) {
   const res = await t.call(sendAssistantMessageOp, { id, text, context: { page: 'home', params: {} } });

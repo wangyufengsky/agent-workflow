@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -129,7 +130,9 @@ export function createDatabaseInvestigations({
 }) {
   const lifecycle = new AbortController();
   const queues = new Map<string, { tail: Promise<void>; requests: Set<AbortController> }>();
-  const directoryFor = (id: string) => join(dataDir, 'database-investigations', id);
+  // OpenCode 用实际目录握手。创建、追问和回收必须始终使用同一个物理根。
+  const root = join(realpathSync(dataDir), 'database-investigations');
+  const directoryFor = (id: string) => join(root, id);
   const objectId = (id: string) => `database-investigation:${id}`;
   const native = (id: string) => db.select().from(sessionsTable).where(eq(sessionsTable.id, id)).get()?.sessionId;
   const decode = (result: string) => databaseInvestigationSchema.parse(JSON.parse(result));

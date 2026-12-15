@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -27,7 +28,7 @@ export function createWhisperService(deps: {
   dataDir: string;
 }) {
   const { opencode, settings, clock, sessions } = deps;
-  const directory = join(deps.dataDir, 'companion');
+  const directory = join(realpathSync(deps.dataDir), 'companion');
   let active: { abort: AbortController; settled: Promise<void> } | undefined;
   return {
     async generate(): Promise<{ text: string }> {
