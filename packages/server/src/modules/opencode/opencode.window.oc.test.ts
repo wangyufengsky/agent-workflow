@@ -291,7 +291,7 @@ it('@opencode K10 明确创建普通任务时查询流程和项目后可直接�
   }
 });
 
-it('@opencode K10 发现与加载互斥，参数错误后可分步加载，实际调用仍检查绑定', async () => {
+async function previewRequests(explicit: boolean) {
   const marker = randomUUID();
   const recall = MCP_ASSISTANT_TOOL_PREFIX + 'recall';
   const preview = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.ReadBrowser;
@@ -306,6 +306,10 @@ it('@opencode K10 发现与加载互斥，参数错误后可分步加载，实�
       (m) => m.role === 'system' && /query.*load.*separate calls/i.test(String(m.content)),
     );
     sent.push({ loaded: names.includes(preview), recall: names.includes(recall), last, separate });
+    if (explicit) {
+      if (sent.length === 1 && names.includes(preview)) return [{ name: preview, args: {} }];
+      return '请先选择预览。';
+    }
     if (sent.length === 1) return [{ name: recall, args: { query, load } }];
     if (sent.length === 2) return [{ name: recall, args: { query } }];
     if (sent.length === 3 && last.includes(preview)) return [{ name: recall, args: { load } }];
@@ -325,19 +329,32 @@ it('@opencode K10 发现与加载互斥，参数错误后可分步加载，实�
     );
     await t.call(sendAssistantMessageOp, {
       id,
-      text: '我选中的页面上有什么内容？' + marker,
+      text: (explicit ? '请只读我当前打开的任务预览，核对标题。' : '我选中的页面上有什么内容？') + marker,
       context: { page: AssistantPage.Home, params: {} },
     });
     await idle;
     expect(endpoint.errors).toEqual([]);
-    expect(sent[0]?.recall).toBe(true);
-    expect(sent[1]?.last).toContain(ErrorCode.ValidationFailed);
-    expect(sent[2]?.last).toContain(preview);
-    expect(sent.slice(0, 4).map((row) => row.loaded)).toEqual([false, false, false, true]);
-    expect(sent[4]?.last).toContain(ErrorCode.BrowserNotOpen);
-    expect(sent[0]?.separate).toBe(true);
+    return sent;
   } finally {
     await t.close();
     await endpoint.close();
   }
+}
+
+it('@opencode K10 明确要求当前预览时首发即有读取工具，实际分发检查用户绑定', async () => {
+  const sent = await previewRequests(true);
+  expect(sent[0]?.loaded).toBe(true);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]?.last).toContain(ErrorCode.BrowserNotOpen);
+});
+
+it('@opencode K10 发现与加载互斥，参数错误后可分步加载，实际调用仍检查绑定', async () => {
+  const sent = await previewRequests(false);
+  const preview = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.ReadBrowser;
+  expect(sent[0]?.recall).toBe(true);
+  expect(sent[1]?.last).toContain(ErrorCode.ValidationFailed);
+  expect(sent[2]?.last).toContain(preview);
+  expect(sent.slice(0, 4).map((row) => row.loaded)).toEqual([false, false, false, true]);
+  expect(sent[4]?.last).toContain(ErrorCode.BrowserNotOpen);
+  expect(sent[0]?.separate).toBe(true);
 });

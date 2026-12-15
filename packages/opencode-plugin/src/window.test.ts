@@ -1102,3 +1102,33 @@ it('K11 空目录和连续列联系人不能把已获准的读取挤出恢复步
   expect.soft(select(8, [{ grantId: 'known' }])).toContain('read');
   expect.soft(select(8, [], false)).not.toContain('read');
 });
+
+it.each([true, false])(
+  'K10 预览请求优先读取当前绑定，不提升同名前缀、页面控制和任意地址读取，最小工作集 %s',
+  (minimal) => {
+    const read = 'agent-workflow-app_browser_read';
+    const unrelated = [
+      'agent-workflow-app_browser_act',
+      'agent-workflow-app_browser_readUrl',
+      'agent-workflow-app_previews_stop',
+      'agent-workflow-app_alt_browser_read',
+    ];
+    const noise = Array.from({ length: 24 }, (_, i) => `agent-workflow-app_add_${i}`);
+    const select = (text: string, authorized = true) => {
+      const names = [...noise, ...unrelated, ...(authorized ? [read] : [])];
+      const wire = readWire(
+        JSON.stringify({
+          messages: [{ role: 'user', content: text }],
+          tools: names.map((name) => ({ name, description: 'x'.repeat(900) })),
+        }),
+      );
+      return workingSet(wire, text, 13000, [], minimal)
+        .map(nameOf)
+        .filter((name) => !noise.includes(name));
+    };
+    expect(select('请只读当前任务预览。')).toEqual([read]);
+    expect(select('Check my selected preview.')).toEqual([read]);
+    expect(select('只读当前预览。', false)).toEqual([]);
+    expect(select('总结上一次检查。')).toEqual([]);
+  },
+);

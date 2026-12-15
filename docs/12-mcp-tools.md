@@ -571,6 +571,8 @@ export const submitPlanTool = defineMcpTool({
 
 ### 前端开发任务
 
+用户提及预览或明确要求 `browser_read` 时，常规和最小工作集优先提供本轮已有权限的 `agent-workflow-app_browser_read`。不为此加载同名外部工具、页面控制、读取任意地址或启停预览。每次调用仍检查当前绑定，关闭或未选中预览时不返回页面内容。
+
 助手通过 `workflows_list` 选择「前端开发」并调用 `tasks_create`。绑定用户当前预览后的 `browser_read` 另给出页面宽高、滚动宽度和当前文档内最近点选元素。助手可将测量与结构证据写入 `tasks_requestChanges` 的反馈。用户确认后，修改继续在同一任务分支执行。用户表示页面满意时，`tasks_finishFrontend` 发起最终验收，可附当前本地页面路径。改前截图由用户的工作台保留。
 
 
