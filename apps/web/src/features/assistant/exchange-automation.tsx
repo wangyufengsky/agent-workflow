@@ -1,4 +1,4 @@
-import { AutomationAction as A, DispatchStatus as D } from '@aw/shared';
+import { AutomationAction as A, type AssistantDeliveryDTO, DispatchStatus as D, DispatchKind as K } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
@@ -8,6 +8,38 @@ import { COMMON_COPY, formatDateTime } from '../../copy/common.ts';
 import { EXCHANGE_COPY as C, DELIVERY_LABEL, DELIVERY_STATUS, workReason } from '../../copy/continuity.ts';
 import s from './continuity.module.css';
 import { automationQuery, useAutomationAction } from './continuity.queries.ts';
+
+import { startContact } from './exchange-contact.tsx';
+import { openWorkspaceTab } from './workspace-state.ts';
+
+function RelatedWork({ id, row }: { id: string; row: AssistantDeliveryDTO }) {
+  const requestId =
+    row.kind === K.Incoming || row.kind === K.Result || row.kind === K.Clarification ? row.subjectId : row.originId;
+  if (requestId)
+    return (
+      <Button size="sm" variant="ghost" onClick={() => openWorkspaceTab(id, { kind: 'exchange', id: requestId })}>
+        {C.relatedExchange}
+      </Button>
+    );
+  const ruleId = row.ruleId;
+  if (row.kind === K.Schedule && ruleId)
+    return (
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => openWorkspaceTab(id, { kind: 'ruleRun', id: row.subjectId, ruleId })}
+      >
+        {C.relatedCheck}
+      </Button>
+    );
+  if (row.kind === K.Delegation)
+    return (
+      <Button size="sm" variant="ghost" onClick={() => openWorkspaceTab(id, { kind: 'delegation', id: row.subjectId })}>
+        {C.relatedDelegation}
+      </Button>
+    );
+  return null;
+}
 
 export function AutomationControl({ id }: { id: string }) {
   const query = useQuery(automationQuery(id));
@@ -45,6 +77,16 @@ export function AutomationControl({ id }: { id: string }) {
         </Button>
       </div>
       {action.isError && !confirm && <ErrorState error={action.error} />}
+      {action.isSuccess && action.variables.id === id && action.variables.action === A.Acknowledge && (
+        <div className={s.wrap}>
+          <p role="status" className={s.quiet}>
+            {C.ackDone}
+          </p>
+          <Button size="sm" onClick={(event) => startContact(id, undefined, event.currentTarget)}>
+            {C.startNew}
+          </Button>
+        </div>
+      )}
       <details className={s.fold} open={uncertain || undefined}>
         <summary>{C.receipt}</summary>
         {!deliveries.length && <p className={s.quiet}>{C.noWork}</p>}
@@ -57,7 +99,9 @@ export function AutomationControl({ id }: { id: string }) {
               <time>{formatDateTime(row.updatedAt)}</time>
               <span>#{row.id}</span>
             </div>
+            {row.waitReason && <p className={s.text}>{row.waitReason}</p>}
             {row.problem && <p className={s.quiet}>{workReason(row.problem)}</p>}
+            {(row.status === D.Uncertain || row.problem === 'closed_by_user') && <RelatedWork id={id} row={row} />}
             {row.status === D.Uncertain && (
               <div className={s.wrap}>
                 <Button size="sm" pending={action.isPending} onClick={() => update(A.Verify, row.id)}>

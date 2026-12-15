@@ -224,6 +224,8 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 先运行 `pnpm test:int assistant.dispatch.int assistant.collaboration.int assistant.knowledge.int assistant.recovery.int`。在合成库注入发送边界的各状态，冷重启两次，核对实际输入、同一物理会话的答复与原 outbox。用 `pnpm test:oc opencode.delegation.oc` 验证单槽下无需下一条用户输入、只读汇总工具为空以及单次隔离写审批。浏览器 `shell-assistant-scroll.browser.spec.ts` 复验图表、重载及分屏。真实模型仅可用合成仓库，基线与实现使用相同模型和指令，单列接口、模型及运行环境故障。
 
+构建后用 `pnpm exec playwright test assistant-continuity.electron --project=electron` 复验原生窗口缩放到 125% 时的长图表、消息区末尾、键盘返回与草稿。桌面用构建后的页面、preload、真实临时后端和 FakeOpencode。可将 `AW_ASSISTANT_HISTORY_SCREENSHOTS` 设为已有空目录，记录窗口度量和截图。`shell-assistant-scroll.browser` 另验证上翻后缩放不会抢回阅读位置。
+
 ### 跨项目核验
 
 `pnpm test:int assistant.sessions.int assistant.waits.int` 校验事务、等待、代次、12 轮上限及撤权。`pnpm test:int assistant.relay.int` 专测转问、准备时补充或撤权和上游关闭。`pnpm test:int assistant.cost.int` 校验低于阈值、刚好达到、缺报和单次放行。`pnpm test:oc opencode.relay.oc` 单槽下运行三方逐级转问，核对授权可见性、四个物理会话、答复及根请求用量。`pnpm test:oc opencode.continuity.oc` 启动真实 OpenCode 与本机受控模型，三份临时仓库中分别放入授权资料、工作区对照、未分享资料和旧决定。主动请求未授权原生读写及委派，检查实际模型请求、唯一 input ID、最终正文与 Git 状态。真实模型运行 `pnpm test:live assistant-session-exchange.live`，核对两项随机事实和一次自动汇总，仅在获准的测试环境执行。
@@ -244,6 +246,10 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 `pnpm test:live assistant-manager-quality.live` 用获准的真实模型和六条合成输入，在临时配置中固定 88,000 窗口与 8192 输出预留。要求连续三次采用不同的截止点、每条引用可达、无业务工具调用、最终事实完整。改变模型或上下文容量会影响阈值，应如实记录。设置 `AW_CONTEXT_EVIDENCE` 为临时报告路径可保存专用对照数据，不提交本地完整日志。
 
 `pnpm exec playwright test assistant-context-manager.browser --project browser` 从设置、工作区和输入区验证偏好保持、真实手动请求、缺测值、焦点恢复与失效来源。页面展示复杂历史的用例使用合成接口响应，原始调用和回查另以 OpenCode 套件验证。
+
+### 中断、核实与临时会话
+
+`pnpm test opencode.client.test` 和 `pnpm test:int assistant.dispatch.int assistant.restricted.int opencode.private.int` 验证服务端异常、跨消息片段、两次重启、待核实项超过近期记录窗口、同批多项对账和清理失败重试。用 `pnpm exec playwright test assistant-continuity.browser --project=browser` 从协作面板键盘查看对应往来，核对与手动结束后打开新请求。浏览器拦截投递及对应往来的读取接口构造待核实状态。未核实项的实际写入、双向可见、手动结束后的结果回送与重启由临时 SQLite 用例检查。
 
 ### 订单兼容的完整旅程
 

@@ -230,10 +230,19 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       return await call();
     } catch (err) {
       if (err instanceof AppError) throw err;
+      const status = err instanceof Error ? responseCauseSchema.safeParse(err.cause).data?.status : undefined;
+      // 请求可能已落地。只有明确拒绝输入、认证失败或会话不存在，才能排除入站。
+      const rejected =
+        status === 400 ||
+        status === 401 ||
+        status === 403 ||
+        (err instanceof Error && sessionNotFoundCauseSchema.safeParse(err.cause).success);
       throw new AppError(ErrorCode.OpencodeRequestFailed, `opencode ${operation} failed`, {
         operation,
         error: err instanceof Error ? err.message : err,
-        responseReceived: err instanceof Error && responseCauseSchema.safeParse(err.cause).success,
+        responseReceived: status !== undefined,
+        ...((operation === 'session.prompt' || operation === 'session.command') &&
+          !rejected && { deliveryUncertain: true }),
         ...(err instanceof Error && sessionNotFoundCauseSchema.safeParse(err.cause).success
           ? { sessionMissing: true }
           : {}),
@@ -330,6 +339,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       throw new AppError(ErrorCode.OpencodeRequestFailed, describeOpencodeError(data.info.error), {
         operation: 'session.command',
         responseReceived: true,
+        deliveryUncertain: true,
       });
     }
   }
@@ -527,29 +537,37 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
               },
               { ...THROW, signal: abort.signal },
             ),
-          ).then(({ data }) => ({
-            error: 'error' in data.info ? data.info.error : undefined,
+          ).then(({ data }) => {
+            const info = data.info;
+            if (info.role !== 'assistant' || info.parentID !== messageId || info.sessionID !== sessionId) {
+              throw new AppError(ErrorCode.OpencodeRequestFailed, 'Response does not match this session input', {
+                operation: 'session.prompt',
+                responseReceived: true,
+                deliveryUncertain: true,
+              });
+            }
             // 私有会话在 HTTP 完成后可立即清理，末步事件流未必先到。按原始 part ID 与 SSE 去重。
-            steps:
-              data.info.role === 'assistant' && data.info.parentID === messageId && data.info.sessionID === sessionId
-                ? data.parts.flatMap((p) =>
-                    p.type === 'step-finish' && p.messageID === data.info.id && p.sessionID === sessionId
-                      ? [
-                          {
-                            messageId: p.messageID,
-                            parentMessageId: messageId,
-                            partId: p.id,
-                            tokens: p.tokens,
-                            cost: p.cost,
-                          },
-                        ]
-                      : [],
-                  )
-                : [],
-            visibleText: data.parts
-              .flatMap((p) => (p.type === 'text' && !p.synthetic && !p.ignored ? [p.text] : []))
-              .join('\n'),
-          }));
+            const parts = data.parts.filter((p) => p.messageID === info.id && p.sessionID === sessionId);
+            return {
+              error: info.error,
+              steps: parts.flatMap((p) =>
+                p.type === 'step-finish'
+                  ? [
+                      {
+                        messageId: p.messageID,
+                        parentMessageId: messageId,
+                        partId: p.id,
+                        tokens: p.tokens,
+                        cost: p.cost,
+                      },
+                    ]
+                  : [],
+              ),
+              visibleText: parts
+                .flatMap((p) => (p.type === 'text' && !p.synthetic && !p.ignored ? [p.text] : []))
+                .join('\n'),
+            };
+          });
       const completed = result
         .then(
           (response) => {
@@ -693,7 +711,19 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         if (message?.role === 'user') resolvedModel = `${message.model.providerID}/${message.model.modelID}`;
       }
       resolvedModel ??= source.model ?? null;
-      if (resolvedModel === null) return null;
+      const protection = privateSession
+        ? { share: 'disabled', autoshare: false, compaction: { auto: false, prune: false } }
+        : {};
+      const writeConfig = (config: object) =>
+        writeFile(join(targetDirectory, 'opencode.json'), JSON.stringify({ ...protection, ...config }), {
+          mode: 0o600,
+          flag: 'wx',
+          signal,
+        });
+      if (resolvedModel === null) {
+        if (privateSession) await writeConfig({});
+        return null;
+      }
       const { providerId } = parseModelRef(resolvedModel);
       const { data: global } = await request('config.get', () => sdk.config.get({}, requestOptions(signal)));
       const provider = source.provider?.[providerId];
@@ -707,18 +737,11 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       const disabledProvidersChanged = !isDeepStrictEqual(source.disabled_providers, global.disabled_providers);
       if (privateSession || localProvider || enabledProvidersChanged || disabledProvidersChanged) {
         // 使用运行时已解析的单个提供商。项目的指令、插件、MCP 和其他配置均不复制。
-        await writeFile(
-          join(targetDirectory, 'opencode.json'),
-          JSON.stringify({
-            ...(privateSession
-              ? { share: 'disabled', autoshare: false, compaction: { auto: false, prune: false } }
-              : {}),
-            ...(localProvider ? { provider: { [providerId]: provider } } : {}),
-            ...(enabledProvidersChanged ? { enabled_providers: source.enabled_providers ?? [] } : {}),
-            ...(disabledProvidersChanged ? { disabled_providers: source.disabled_providers ?? [] } : {}),
-          }),
-          { mode: 0o600, flag: 'wx', signal },
-        );
+        await writeConfig({
+          ...(localProvider ? { provider: { [providerId]: provider } } : {}),
+          ...(enabledProvidersChanged ? { enabled_providers: source.enabled_providers ?? [] } : {}),
+          ...(disabledProvidersChanged ? { disabled_providers: source.disabled_providers ?? [] } : {}),
+        });
       }
       return resolvedModel;
     },

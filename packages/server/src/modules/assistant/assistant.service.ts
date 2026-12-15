@@ -110,6 +110,7 @@ import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
 import { recoveryContext } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
+import { createRestrictedSessions } from './assistant.restricted.ts';
 import { createAssistantReturns } from './assistant.returns.ts';
 import { createConversationSearch } from './assistant.search.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
@@ -885,7 +886,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     }
     // HTTP 传输中断不证明 Runner 已结束；保持占用，用户仍可明确停止。
     if (turn.confirmedStop === null && !confirmedOutcome(outcome)) {
-      automation.markUnknown(turn.id);
+      unit.transact(() => automation.markUnknown(turn.id, automatic.finish));
+      if (turn.batch) restricted.scrub(turn.messageId);
       publish(c.id);
       return;
     }
@@ -924,34 +926,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     );
   }
 
-  const privateDirectory = (messageId: string) => {
-    if (!/^msg_[a-zA-Z0-9_-]+$/.test(messageId)) throw intentConflict();
-    return join(directory, 'automatic', messageId);
-  };
-  const cleaning = new Set<Promise<void>>();
-  function cleanRestricted(turn: Turn) {
-    if (!turn.batch) return;
-    const sessionId = turn.physicalId;
-    if (sessionId) sessions.delete(sessionId);
-    if (
-      turn.batch.some((row) => {
-        const status = automation.find(row.id)?.status;
-        return status === DispatchStatus.Sending || status === DispatchStatus.Uncertain;
-      })
-    )
-      return;
-    const path = privateDirectory(turn.messageId);
-    if (sessionId && opencode.isConnected()) {
-      const task = opencode
-        .deleteSession({ sessionId, directory: path })
-        .then(() => rmSync(path, { recursive: true, force: true }))
-        .catch(() => log.warn({ sessionId }, 'automatic session cleanup failed'))
-        .finally(() => {
-          cleaning.delete(task);
-        });
-      cleaning.add(task);
-    } else rmSync(path, { recursive: true, force: true });
-  }
+  const restricted = createRestrictedSessions(deps, directory);
 
   function finishUsage(id: string, reason: AssistantTurnEvent, problem?: string) {
     const turn = live.get(id)?.turn;
@@ -963,6 +938,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           usage.step(id, step.messageId, step.partId, step.tokens, step.cost);
         }
       }
+      if (
+        turn.outcome &&
+        'requestError' in turn.outcome &&
+        turn.outcome.requestError instanceof AppError &&
+        turn.outcome.requestError.details?.deliveryUncertain === true
+      )
+        automation.markUnknown(turn.id, automatic.finish);
       usage.finish(id, reason);
       const finished = automation.finish(turn.id, reason, problem);
       automatic.turnEnded(id, turn.id, reason);
@@ -973,7 +955,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (text) returns.queue(first, text);
       }
     });
-    cleanRestricted(turn);
+    if (turn.batch) {
+      if (turn.physicalId) sessions.delete(turn.physicalId);
+      restricted.finish(turn.messageId);
+    }
   }
 
   async function sendRestricted(c: Conversation, rows: DispatchRecord[], model: string | null, turn: Turn) {
@@ -993,8 +978,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     turn.permitted = outcome.tools;
     const sourceDirectory = turn.directory;
     if (c.projectId) deps.projects.getRecord(c.projectId);
-    turn.directory = privateDirectory(turn.messageId);
-    mkdirSync(turn.directory, { recursive: true, mode: 0o700 });
+    turn.directory = restricted.prepare(c.id, turn.id, turn.messageId);
     const actual = await opencode.prepareDelegationModel({
       sourceDirectory,
       sourceSessionId: c.opencodeSessionId,
@@ -1023,6 +1007,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       },
     });
     turn.physicalId = sessionId;
+    restricted.bind(turn.messageId, sessionId);
     signal.throwIfAborted();
     sessions.set(sessionId, c.id);
     // 取得临时会话时可能跨过下一个检查点。重新取合并后的到期时刻与有效证据。
@@ -1068,14 +1053,19 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       automatic.recover();
     }
     started = true;
-    if (!opencode.isConnected() || disposed) return;
+    if (disposed) return;
+    if (!opencode.isConnected()) {
+      restricted.sweep();
+      return;
+    }
     await reconcile();
+    if (!disposed) restricted.sweep();
     if (!disposed) for (const { id } of automation.pendingOwners()) flushLater(id);
   }
   function reconcile(check?: DispatchRecord) {
     return automation.reconcile(
       (row) =>
-        row.kind === DispatchKind.Outbox ? runDirectory(row.conversationId) : privateDirectory(row.messageId ?? ''),
+        row.kind === DispatchKind.Outbox ? runDirectory(row.conversationId) : restricted.path(row.messageId ?? ''),
       (row, text) => {
         automatic.finish(row);
         if (text) returns.queue(row, text, true);
@@ -1110,6 +1100,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           const ended = automation.acknowledge(row);
           if (ended) automatic.finish(ended);
         });
+      restricted.sweep(id);
     } else {
       if (action === Action.Resume && c.archived) throw intentConflict();
       const stop = action === Action.Stop;
@@ -1792,7 +1783,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         state.turn?.delegation.abort();
       }
       usage.dispose();
-      await Promise.allSettled(cleaning);
+      await restricted.dispose();
       await terminals.dispose();
     },
     /** The conversation an assistant MCP call comes from (15 §2). */
@@ -2232,6 +2223,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           automatic.remove(id);
           repo.deleteConversation(id);
         });
+        restricted.sweep(id);
         await deps
           .cleanupDatabaseInvestigations()
           .catch((err: unknown) => log.warn({ err, conversationId: id }, 'database investigation cleanup failed'));

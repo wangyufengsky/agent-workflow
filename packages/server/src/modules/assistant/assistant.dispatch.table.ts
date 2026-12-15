@@ -38,3 +38,11 @@ export const assistantKnowledgeRecipients = sqliteTable('assistant_knowledge_rec
     .notNull()
     .references(() => chats.id, { onDelete: 'cascade' }),
 });
+
+// 故意不级联删除。对话被删或运行时断开后仍须清理临时配置和专用物理会话。
+export const assistantRestrictedSessions = sqliteTable('assistant_restricted_sessions', {
+  messageId: text('message_id').primaryKey(),
+  ownerId: text('owner_id').notNull(),
+  turnId: integer('turn_id').notNull(),
+  sessionId: text('session_id'),
+});

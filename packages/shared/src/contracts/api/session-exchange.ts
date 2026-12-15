@@ -133,6 +133,7 @@ export const sessionRequestSummary = z.object({
   problem: z.string().nullable(),
   available: z.boolean(),
   queued: z.boolean(),
+  uncertainConversationId: ref.nullable(),
   budgetHeld: z.boolean(),
   costHeld: z.boolean(),
 });

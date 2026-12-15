@@ -437,7 +437,19 @@ export function createSessionExchange(
     return row.kind === K.Incoming || row.kind === K.Clarification || row.kind === K.Result || row.kind === K.Resume;
   }
   function finish(row: DispatchRecord) {
-    if (!isExchange(row) || row.status === D.Uncertain) return;
+    if (!isExchange(row)) return;
+    // 未核实的入站或回送也会改变双方时间线，不能只刷新当前运行的会话。
+    if (
+      row.status === D.Uncertain ||
+      row.kind === K.Result ||
+      row.kind === K.Resume ||
+      row.problem === 'closed_by_user'
+    ) {
+      const id = row.kind === K.Resume ? (waits.byId(row.subjectId)?.originId ?? row.rootId) : row.subjectId;
+      const related = id && views.find(id);
+      if (related) changed(related.ownerId, related.targetId);
+    }
+    if (row.status === D.Uncertain) return;
     const root = row.rootId;
     if (root)
       unit.afterCommit(() => {

@@ -2,14 +2,18 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AutomationAction as Action,
+  AppError,
   AssistantPage,
   abortAssistantOp,
   assistantAutomationOp,
+  beginSessionContactOp,
   changeAssistantAutomationOp,
   createConversationOp,
+  ErrorCode,
   DispatchStatus as S,
   ServerEventType,
   sendAssistantMessageOp,
+  sessionRequestOp,
   updateSettingsOp,
 } from '@aw/shared';
 import type { Messages } from '@aw/shared/context';
@@ -17,6 +21,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createFakeOpencode, script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
 afterEach(async () => {
@@ -195,4 +200,110 @@ it('排队时暂停不消耗消息或槽位，人工插话不带暂停资料，�
   await restart();
   expect(t.fake.prompts.map((p) => p.text)).toEqual(['占用', '人工插话', '暂停资料']);
   expect(t.app.services.assistant.automation.list(id).map((r) => r.status)).toEqual([S.Cancelled, S.Completed]);
+});
+
+it('超过最近五十条记录时仍能逐项处理更早的所有待核实投递', async () => {
+  t = await createTestApp();
+  const id = await owner();
+  const { dataDir, fake } = t;
+  await t.close();
+  const db = new DatabaseSync(join(dataDir, 'app.db'));
+  const add = db.prepare(
+    "insert into assistant_dispatches(conversation_id, event_key, kind, subject_id, generation, status, created_at, updated_at) values (?, ?, 'outbox', ?, 0, ?, 1, 1)",
+  );
+  for (let i = 1; i <= 60; i++) add.run(id, 'record:' + i, String(i), i <= 2 ? S.Uncertain : S.Completed);
+  db.close();
+  t = await createTestApp({ dataDir, fake });
+  const initial = (await t.call(assistantAutomationOp, { id })).body;
+  expect(initial.uncertain).toBe(true);
+  expect(initial.deliveries.slice(0, 3).map((row) => row.subjectId)).toEqual(['2', '1', '60']);
+  expect(initial.deliveries).toHaveLength(52);
+  for (const [i, row] of initial.deliveries.slice(0, 2).entries()) {
+    const result = await t.call(changeAssistantAutomationOp, {
+      id,
+      deliveryId: row.id,
+      generation: initial.generation,
+      action: Action.Acknowledge,
+    });
+    expect(result.body.uncertain).toBe(i === 0);
+  }
+  expect(fake.prompts).toHaveLength(0);
+});
+
+function failAfterSubmit() {
+  vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce(() => {
+    const failure = new AppError(ErrorCode.OpencodeRequestFailed, 'HTTP 500', {
+      responseReceived: true,
+      deliveryUncertain: true,
+    });
+    return {
+      accepted: Promise.reject(failure),
+      started: Promise.withResolvers<void>().promise,
+      isRunning: async () => false,
+      completed: Promise.reject(failure),
+    };
+  });
+}
+
+it('HTTP 返回错误但不能证明未提交时，后续人工消息不夹带旧回送', async () => {
+  t = await createTestApp();
+  const id = await owner();
+  const service = t.app.services.assistant;
+  failAfterSubmit();
+  service.queueMessage(id, '已经入站的回送');
+  await expect(service.flush(id)).rejects.toMatchObject({ code: ErrorCode.OpencodeRequestFailed });
+  await idle(id);
+  await restart();
+  await ask(id, '仅此消息');
+  await idle(id);
+  expect(t.fake.prompts.map((p) => p.text)).toEqual(['仅此消息']);
+  expect((await t.call(assistantAutomationOp, { id })).body.uncertain).toBe(true);
+});
+
+it('两端的往来能定位待核实投递，结束后不再显示正在执行', async () => {
+  t = await createTestApp();
+  const source = await owner();
+  const { project } = await addProject(t);
+  failAfterSubmit();
+  const first = await t.call(beginSessionContactOp, {
+    id: source,
+    clientKey: 'direct',
+    goal: '核对原文',
+    expected: '证据',
+    projectId: project.id,
+  });
+  expect(first.status).toBe(201);
+  const { id: requestId, targetId } = first.body;
+  await idle(targetId);
+  const read = async (id: string) => (await t.call(sessionRequestOp, { id, requestId })).body;
+  const receipt = (await t.call(assistantAutomationOp, { id: targetId })).body;
+  expect(receipt.uncertain).toBe(true);
+  for (const id of [source, targetId]) {
+    expect(await read(id)).toMatchObject({ uncertainConversationId: targetId, queued: false });
+  }
+  const closed = await t.call(changeAssistantAutomationOp, {
+    id: targetId,
+    deliveryId: receipt.deliveries[0]?.id,
+    generation: receipt.generation,
+    action: Action.Acknowledge,
+  });
+  expect(closed.body.uncertain).toBe(false);
+  await idle(source);
+  expect(await read(source)).toMatchObject({
+    uncertainConversationId: null,
+    status: 'failed',
+    problem: 'closed_by_user',
+  });
+  // 来源收到失败结果，原问题不再次投给目标。
+  expect(t.app.services.assistant.automation.list(targetId)).toMatchObject([
+    { kind: 'incoming', status: S.Interrupted },
+  ]);
+  expect(t.app.services.assistant.automation.list(source)).toMatchObject([{ kind: 'result', status: S.Completed }]);
+  expect(t.fake.prompts).toHaveLength(1);
+  expect(JSON.parse(t.fake.prompts[0]?.text ?? '{}')).toMatchObject({
+    id: requestId,
+    status: 'failed',
+    problem: 'closed_by_user',
+    result: null,
+  });
 });

@@ -16,7 +16,8 @@ import type { OpencodeClient } from '../opencode/index.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
 import { assistantDispatches as dispatches } from './assistant.dispatch.table.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
-import { sessionRootTurns as rootTurns } from './assistant.sessions.table.ts';
+import { sessionRuleRuns } from './assistant.rules.table.ts';
+import { sessionRootTurns as rootTurns, sessionWaits } from './assistant.sessions.table.ts';
 import { assistantOutboxTable as outbox } from './assistant.table.ts';
 
 export type DispatchRecord = typeof dispatches.$inferSelect;
@@ -297,7 +298,15 @@ export function createDispatchQueue(
             : undefined;
           completed = !!response;
           text = response?.parts
-            .flatMap((p) => (p.type === 'text' && !p.synthetic && !p.ignored ? [p.text] : []))
+            .flatMap((p) =>
+              p.type === 'text' &&
+              p.sessionID === row.sessionId &&
+              p.messageID === response.info.id &&
+              !p.synthetic &&
+              !p.ignored
+                ? [p.text]
+                : [],
+            )
             .join('\n');
         } catch {
           // 缺少或不能访问历史并不证明请求未曾到达。
@@ -332,9 +341,12 @@ export function createDispatchQueue(
     reconcile,
     outboxBatch,
     messages,
-    markUnknown(turnId: number) {
-      for (const row of activeFor(turnId))
-        if (row.status === S.Sending) move(row, E.Unverified, { problem: 'unknown_delivery' });
+    markUnknown(turnId: number, changed: (row: DispatchRecord) => void) {
+      for (const row of activeFor(turnId)) {
+        if (row.status !== S.Sending) continue;
+        const saved = move(row, E.Unverified, { problem: 'unknown_delivery' });
+        if (saved) changed(saved);
+      }
     },
     cancelResume(rootId: string) {
       for (const row of db
@@ -350,7 +362,29 @@ export function createDispatchQueue(
         .from(dispatches)
         .where(and(pending, rootId ? eq(dispatches.rootId, rootId) : undefined))
         .all(),
-    list: (id: string) => db.select().from(dispatches).where(byOwner(id)).orderBy(desc(dispatches.id)).limit(50).all(),
+    list(id: string) {
+      // 未核实项会挡住自动执行，不能被最近历史挤走。只联查运行与本会话等待的定位信息。
+      const records = db
+        .select({
+          row: dispatches,
+          ruleId: sessionRuleRuns.ruleId,
+          waitReason: sessionWaits.reason,
+          originId: sessionWaits.originId,
+        })
+        .from(dispatches)
+        .leftJoin(sessionRuleRuns, and(eq(dispatches.kind, K.Schedule), eq(dispatches.subjectId, sessionRuleRuns.id)))
+        .leftJoin(
+          sessionWaits,
+          and(eq(dispatches.kind, K.Resume), eq(sessionWaits.ownerId, id), eq(dispatches.subjectId, sessionWaits.id)),
+        )
+        .orderBy(desc(dispatches.id));
+      const unresolved = records.where(and(byOwner(id), eq(dispatches.status, S.Uncertain))).all();
+      const recent = records
+        .where(and(byOwner(id), ne(dispatches.status, S.Uncertain)))
+        .limit(50)
+        .all();
+      return [...unresolved, ...recent].map(({ row, ...detail }) => ({ ...row, ...detail }));
+    },
     acknowledge(row: DispatchRecord) {
       const closed = move(row, E.Acknowledge, { problem: 'closed_by_user' });
       if (closed?.kind === K.Outbox) repo.acknowledgeMessages([Number(row.subjectId)]);

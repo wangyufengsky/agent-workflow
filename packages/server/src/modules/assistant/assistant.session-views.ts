@@ -83,10 +83,16 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
     );
     const roots = rows.map((r) => r.rootId);
     const countsOf = counts(roots);
-    const pending = db
-      .select({ root: dispatches.rootId, subject: dispatches.subjectId, kind: dispatches.kind })
+    const live = db
+      .select({
+        root: dispatches.rootId,
+        subject: dispatches.subjectId,
+        kind: dispatches.kind,
+        owner: dispatches.conversationId,
+        status: dispatches.status,
+      })
       .from(dispatches)
-      .where(and(inArray(dispatches.rootId, roots), eq(dispatches.status, D.Pending)))
+      .where(and(inArray(dispatches.rootId, roots), inArray(dispatches.status, [D.Pending, D.Uncertain])))
       .all();
     const availability = new Map<string, boolean>();
     return rows.map((row) => {
@@ -117,7 +123,11 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
       const key = JSON.stringify([grantId, ownerId, targetId]);
       const available = availability.get(key) ?? access.available(grantId, ownerId, targetId);
       availability.set(key, available);
-      const queued = pending.some((p) => p.subject === id || (p.root === rootId && p.kind === K.Resume));
+      const related = live.filter((p) => p.subject === id || (p.root === rootId && p.kind === K.Resume));
+      const queued = related.some((p) => p.status === D.Pending);
+      // 只定位本条往来的两端。不能借共享额度跳进无权查看的下游对话。
+      const uncertainConversationId =
+        related.find((p) => p.status === D.Uncertain && (p.owner === ownerId || p.owner === targetId))?.owner ?? null;
       return {
         id,
         rootId,
@@ -142,6 +152,7 @@ export function createSessionViews(db: Db, access: ReturnType<typeof createSessi
         targetTitle: names.has(targetId) ? (label ?? targetId.slice(0, 8)) : '',
         available,
         queued,
+        uncertainConversationId,
         costHeld: queued && costHeld,
         budgetHeld: queued && (costHeld || autoTurns >= turnLimit),
       };

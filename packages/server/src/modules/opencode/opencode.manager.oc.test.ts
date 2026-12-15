@@ -6,6 +6,7 @@ import {
   readSummarySourceOp,
   ServerEventType,
   sendAssistantMessageOp,
+  TranscriptEntryKind,
   updateSettingsOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
@@ -113,14 +114,34 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
         }
         const latest = data.management?.events.find((event) => event.status === 'generated');
         if (latest?.last) citationsByVersion.set(latest.last, refs.length);
+        const sent = JSON.stringify(request.messages);
+        expect(sent).toContain(text);
+        for (const fact of facts.slice(0, i)) expect(sent).toContain(fact);
+        const executed = t.app.services.assistant
+          .history(id)
+          .entries.filter((row) => row.kind === TranscriptEntryKind.ToolCall).length;
+        expect(executed).toBe(0);
+        if (i < 2) {
+          expect(data.management?.events.some((event) => event.status === 'applied') ?? false).toBe(false);
+          records.push({
+            turn: i + 1,
+            applied: null,
+            generated: latest ?? null,
+            without: control[i],
+            with: bytes,
+            ratio: null,
+            facts: i,
+            citations: 0,
+            latestCitations: refs.length,
+            executed,
+            reserve: data.budget?.outputReserve,
+          });
+        }
         if (i >= 2) {
-          const actual = JSON.stringify(request.messages);
           const applied = data.management?.events.filter((e) => e.status === 'applied') ?? [];
           expect(applied).toHaveLength(i - 1);
-          expect(actual).toContain('[AW prior work]');
-          expect(actual).toContain(turns[0]);
-          expect(actual).toContain(text);
-          for (const fact of facts.slice(0, i)) expect(actual).toContain(fact);
+          expect(sent).toContain('[AW prior work]');
+          expect(sent).toContain(turns[0]);
           const original = control[i];
           if (!original) throw new Error('Missing control request');
           expect(bytes).toBeLessThan(original);
@@ -142,7 +163,7 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
             facts: i,
             citations,
             latestCitations: refs.length,
-            executed: 0,
+            executed,
             reserve: data.budget?.outputReserve,
           });
         }

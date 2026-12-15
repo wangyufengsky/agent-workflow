@@ -180,3 +180,42 @@ it.each(['old', 'failed', 'new'])('原生压缩仅接受本次新标记与配对
   if (result === 'new') await expect(summary).resolves.toBeUndefined();
   else await expect(summary).rejects.toMatchObject({ code: ErrorCode.AttemptContextBudget });
 });
+
+it.each(['server', 'other-session', 'other-parent'])('HTTP 返回 %s 时不能单凭响应确认接收', async (kind) => {
+  const runtime = {
+    onEvent: () => () => undefined,
+    onLost: () => () => undefined,
+    sdk: () => ({
+      session: {
+        prompt: async () => {
+          if (kind === 'server') throw new Error('after submission', { cause: { status: 500 } });
+          return {
+            data: {
+              info: {
+                id: 'reply',
+                role: 'assistant',
+                sessionID: kind === 'other-session' ? 'ses_other' : 'ses_current',
+                parentID: kind === 'other-parent' ? 'msg_other' : 'msg_current',
+              },
+              parts: [],
+            },
+          };
+        },
+      },
+    }),
+  } as unknown as OpencodeRuntime;
+  const client = createRuntimeClient(runtime, pino({ level: 'silent' }));
+  const request = client.promptAssistant({
+    sessionId: 'ses_current',
+    messageId: 'msg_current',
+    agent: 'probe',
+    directory: '/tmp/example',
+    text: 'probe',
+  });
+  const outcomes = await Promise.allSettled([request.accepted, request.completed]);
+  for (const result of outcomes)
+    expect(result).toMatchObject({
+      status: 'rejected',
+      reason: { details: { responseReceived: true, deliveryUncertain: true } },
+    });
+});

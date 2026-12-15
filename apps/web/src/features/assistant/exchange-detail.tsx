@@ -80,6 +80,23 @@ export function ExchangeDetail({
           </Link>
         )}
       </div>
+      {row.uncertainConversationId === id ? (
+        <Button size="sm" onClick={() => openPanel(id, 'collaboration')}>
+          {C.reviewDelivery}
+        </Button>
+      ) : (
+        row.uncertainConversationId === other &&
+        target &&
+        row.available && (
+          <Link
+            to={ROUTES.home}
+            search={originalSession({ id: other })}
+            onClick={() => openPanel(other, 'collaboration')}
+          >
+            {C.reviewDelivery}
+          </Link>
+        )
+      )}
       {row.dirty && <p className={s.quiet}>{C.changed}</p>}
       {row.problem && <p className={s.warn}>{workReason(row.problem)}</p>}
       {row.previousId && (

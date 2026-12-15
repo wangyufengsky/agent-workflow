@@ -19,8 +19,8 @@ function status(c: AssistantConversationDTO): [IconName, string] | null {
   const a = c.activity;
   if (waitingFor(c)) return ['alert', C.waiting];
   if (waitingToWrite(c)) return ['alert', W.waiting];
-  if (a?.uncertain) return ['alert', X.unknown];
   if (a?.needsAttention) return ['alert', X.attention];
+  if (a?.uncertain) return ['alert', X.unknown];
   const state = c.usage.latest?.status;
   if (
     !c.busy &&

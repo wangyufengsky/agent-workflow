@@ -451,7 +451,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 确认结果与待发通知持久化在同一事务；会话忙、运行时不可用或发送失败时保留通知，重启后可随下一条用户消息投递，投递成功才移除，不重新执行业务操作。应用回传结果时，若用户上一条消息所在页面的对象已被删除，system 明确说明该页面已失效，仍正常发送结果；用户主动发送消息时仍严格校验所报页面对象。
 
-助手通过 `tasks.create`（用户确认或已总是允许）创建的普通任务，后续 `review` / `failed` / `completed` 会回到原对话。HTTP 输入输出契约不变，不跟进界面直接创建、取消确认或其他对话的任务。通知带任务编号、页面链接、事件时间、已有结果及检查结论；失败带阶段与原因，完成带实际交付记录。`review` 仅表示等待验收；跳过的检查不算通过，创建 PR 不等于已合并。通知不触发重试或交付。应用启动与运行时恢复 ready 后尝试投递；助手忙时等本轮结束，发送失败仍可随下一条用户消息继续。外部已接收但本地未确认删除时的崩溃仍可能导致重复通知。
+助手通过 `tasks.create`（用户确认或已总是允许）创建的普通任务，后续 `review` / `failed` / `completed` 会回到原对话。HTTP 输入输出契约不变，不跟进界面直接创建、取消确认或其他对话的任务。通知带任务编号、页面链接、事件时间、已有结果及检查结论；失败带阶段与原因，完成带实际交付记录。`review` 仅表示等待验收；跳过的检查不算通过，创建 PR 不等于已合并。通知不触发重试或交付。应用启动与运行时恢复 ready 后尝试投递；助手忙时等本轮结束。明确拒绝的输入可随下一条用户消息继续。运行时已收则不再提交，接收情况未知时需先核实。
 
 `AssistantUsageDTO = { latest: AssistantTurnDTO | null, recordedFrom: number | null, turns, unknownTurns, tokensInput: number | null, tokensOutput: number | null }`。`latest` 包含 `id, source, status, endReason, model, startedAt, endedAt, elapsedMs, tokensInput, tokensOutput, timeoutMs`。未开始记录时 `latest` / `recordedFrom` / tokens 为 null；已有轮次但模型未报告的用量仍为 null，累计只加已知报告，`unknownTurns` 单独列出。`source` 区分 `user` / `app`；结束状态与原因见 08。后端重启中断的耗时未知，其他结束轮次记录 Clock 的实际墙钟耗时；运行中读取时计算至当前时刻。`assistant.updated` 同步这些值，三个聊天入口共用。
 
@@ -918,7 +918,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 ## 会话投递操作
 
-`GET /assistant/conversations/:id/automation`（assistant.automation）返回暂停、代次、排队、是否待核实及最近投递，包含来源 ID、输入 ID、轮次、状态和时间。`POST` 同路径（assistant.changeAutomation）仅供用户，必须带当前 generation。pause 暂停待发，resume 恢复检查，stop 取消本代并暂停，verify 按 deliveryId 重查原运行时，acknowledge 明确关闭该不确定项且不重发。归档后解档仍需显式恢复。
+`GET /assistant/conversations/:id/automation`（assistant.automation）返回暂停、代次、排队、是否待核实、全部待核实项及最近 50 条其他投递。两组各自按 ID 倒序，包含来源 ID、输入 ID、轮次、状态和时间。ruleId、waitReason、originId 分别给出可定位的检查规则、等待原因和转问来源，缺项返回 null。`POST` 同路径（assistant.changeAutomation）仅供用户，必须带当前 generation。pause 暂停待发，resume 恢复检查，stop 取消本代并暂停，verify 按 deliveryId 重查原运行时，acknowledge 明确关闭该不确定项且不重发。归档后解档仍需显式恢复。
 
 ## 独立会话与等待
 
@@ -929,7 +929,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET / POST access、POST revoke | 查看、明确授权和撤销。新建调查省略 targetId。分别选择已提交相对文件、原话序号及两者中允许带回的子集。已有收件人可选 relayGrantIds（最多 12 份收件人现有授权），默认不允许转问。costLimitUsd 为可选的正数，限制同根后续自动派发。 |
 | POST begin | assistant.beginSessionContact。clientKey、目标、只读范围和问题同事务保存。已提交的相同请求返回原请求。 |
 | POST requests、proposal、reply | 用户提交、确认新目的地或材料、回应指定消息。clientKey 重试一致。只有通知无需答复。 |
-| GET requests、requests/:requestId | 双向列表以 before 游标分页。详情给出往来、提交、累计轮次、用量和可回查范围。reportedCostUsd 只计已报告的轮次，缺报次数见 unknownCostTurns，无报告为 null。costLimitUsd 是同根最小费用阈值，costHeld 表示该项因费用暂停。 |
+| GET requests、requests/:requestId | 双向列表以 before 游标分页。待核实时 uncertainConversationId 指向本条往来需要核对的一方，其余为 null。详情给出往来、提交、累计轮次、用量和可回查范围。reportedCostUsd 只计已报告的轮次，缺报次数见 unknownCostTurns，无报告为 null。costLimitUsd 是同根最小费用阈值，costHeld 表示该项因费用暂停。 |
 | POST requests/:requestId/manage、source | 单独取消或追加一次额度。原文读取重新核验项目、授权和版本。 |
 | POST wait、wait/manage | mode 为 any、all 或 time，deadline 由 delaySeconds 或带偏移的 at 确定。提前继续或取消按同一个 waitId 裁定。 |
 

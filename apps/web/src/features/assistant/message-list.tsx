@@ -532,7 +532,19 @@ function Stream({
     }
   }, [oldest?.before, stick.ref]);
 
-  if (entries.length === 0 && !conversation.busy && !unlinked?.length)
+  const welcome = entries.length === 0 && !conversation.busy && !unlinked?.length;
+  // 缩放、分屏或输入框换行只改变消息区尺寸，不一定产生新的消息版本。
+  useLayoutEffect(() => {
+    const feed = stick.ref.current;
+    if (welcome || !feed || !stick.following) return;
+    const observer = new ResizeObserver(() => {
+      feed.scrollTop = feed.scrollHeight;
+    });
+    observer.observe(feed);
+    return () => observer.disconnect();
+  }, [welcome, stick.following, stick.ref]);
+
+  if (welcome)
     return (
       <div className={styles.feed}>
         <AssistantWelcome conversation={conversation} />

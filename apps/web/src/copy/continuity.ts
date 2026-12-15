@@ -107,11 +107,17 @@ export const EXCHANGE_COPY = {
   resume: '恢复自动继续',
   stopAuto: '停止自动工作',
   stopBody: '取消本对话未完成的请求和等待，暂停定时检查，并停止正在执行的自动轮次。用户发起的当前轮次不受影响。',
+  reviewDelivery: '查看投递记录',
+  relatedExchange: '查看相关往来',
+  relatedCheck: '查看本次检查',
+  relatedDelegation: '查看委派记录',
+  startNew: '发起新请求',
+  ackDone: '已结束这次投递。若仍需联系助手，请重新选择对话和可分享的内容。',
   check: '重新核实',
   verifyDelivery: '发送状态待核实',
   unknown: '上次发送状态无法确认，已停止自动重发。',
   ack: '结束这次投递',
-  ackBody: '请先核对原对话。此操作不会重发消息。如仍需结果，请明确发起新请求。',
+  ackBody: '请先核对原对话。此操作不会重发原消息。若有未完成的请求，发起方会收到中断结果。',
   held: '无人值守轮次已用尽',
   reviewBudget: '协作额度需要确认',
   costStopped: '费用已达阈值或有缺报',
@@ -188,6 +194,10 @@ export const REQUEST_STATUS = {
   invalid: '已失效',
 } satisfies Record<R, string>;
 export function requestState(r: SessionRequestSummary) {
+  if (r.uncertainConversationId)
+    return r.finishedAt === null
+      ? EXCHANGE_COPY.verifyDelivery
+      : REQUEST_STATUS[r.status] + ' · ' + EXCHANGE_COPY.verifyDelivery;
   if (r.costHeld) return EXCHANGE_COPY.costStopped;
   if (r.budgetHeld) return EXCHANGE_COPY.held;
   if (r.problem === 'needs_user') return EXCHANGE_COPY.needsUser;
@@ -250,6 +260,8 @@ const reasons: Record<string, string> = {
   cancelled: '本次已取消',
   zone_changed: '时区已改变',
   deleted: '规则已删除',
+  closed_by_user: '已手动结束，未重发',
+  backend_restart: '重启后未找到完整答复',
   unknown_delivery: '发送状态待核实',
 };
 export const workReason = (key: string) => reasons[key] ?? key;

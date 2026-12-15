@@ -288,3 +288,95 @@ test('短窗与长内容可用键盘完成联系或返回，定时编辑退出�
   await page.keyboard.press('Escape');
   await expect(create).toBeFocused();
 });
+
+test('待核实投递可查原往来，重新核实与人工结束都不会自动重发', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const source = await conversation(request, ownConversation, '核实来源');
+  const target = await conversation(request, ownConversation, '核实目标', project.id);
+  await pause(request, target);
+  const initial = await request.post(chats + '/' + source + '/exchange/begin', {
+    headers: AUTH,
+    data: {
+      clientKey: randomUUID(),
+      projectId: project.id,
+      targetId: target,
+      goal: '校验上一条核对记录',
+      expected: '核对依据',
+    },
+  });
+  await expect(initial).toBeOK();
+  const { id: subjectId, createdAt } = await initial.json();
+  const actions: string[] = [];
+  // 给真实的往来模拟提交后丢失回执的窗口。服务端用 SQLite 故障注入单独验证同一状态。
+  await page.route('**/assistant/conversations/' + target + '/exchange/requests**', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const row of body.items ?? [body]) {
+      if (row.id === subjectId && !actions.includes('acknowledge')) {
+        row.queued = false;
+        row.status = 'processing';
+        row.uncertainConversationId = target;
+      }
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.route('**/assistant/conversations/' + target + '/automation', async (route) => {
+    if (route.request().method() === 'POST') {
+      const { action, deliveryId, generation } = route.request().postDataJSON();
+      expect([deliveryId, generation]).toEqual([73, 0]);
+      actions.push(action);
+    }
+    const uncertain = !actions.includes('acknowledge');
+    await route.fulfill({
+      json: {
+        paused: true,
+        queued: false,
+        generation: 0,
+        uncertain,
+        deliveries: [
+          {
+            id: 73,
+            subjectId,
+            ruleId: null,
+            waitReason: null,
+            originId: null,
+            kind: 'incoming',
+            rootId: subjectId,
+            turnId: 23,
+            sessionId: 'ses_test',
+            messageId: 'msg_test',
+            status: uncertain ? 'uncertain' : 'interrupted',
+            problem: uncertain ? 'unknown_delivery' : 'closed_by_user',
+            createdAt,
+            updatedAt: createdAt,
+          },
+        ],
+      },
+    });
+  });
+  await page.goto('/?conversation=' + target);
+  await button(page, '协作').click();
+  const warning = page.getByText('上次发送状态无法确认，已停止自动重发。');
+  await expect(warning).toBeVisible();
+  await button(page, '查看相关往来').press('Enter');
+  const detail = page.getByRole('complementary', { name: '会话往来' });
+  await expect(detail).toContainText('校验上一条核对记录');
+  await expect(detail).toContainText('发送状态待核实');
+  await detail.getByRole('button', { name: '查看投递记录' }).click();
+  await button(page, '重新核实').click();
+  await expect.poll(() => actions.slice()).toEqual(['verify']);
+  await button(page, '结束这次投递').click();
+  const dialog = page.getByRole('dialog', { name: '结束这次投递' });
+  await expect(dialog).toContainText('不会重发');
+  await dialog.getByRole('button', { name: '结束这次投递' }).click();
+  await expect(warning).toHaveCount(0);
+  await button(page, '发起新请求').press('Enter');
+  const contact = page.getByRole('dialog', { name: '联系助手' });
+  await expect(contact).toBeVisible();
+  await expect(contact.getByRole('button', { name: '发起请求' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(button(page, '发起新请求')).toBeFocused();
+  expect(actions).toEqual(['verify', 'acknowledge']);
+  const after = await request.get(chats + '/' + target + '/exchange/requests', { headers: AUTH });
+  expect((await after.json()).items).toHaveLength(1);
+});

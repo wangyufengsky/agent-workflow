@@ -42,7 +42,7 @@ export function ExchangeRows({
                   {caption} · {formatDateTime(row.createdAt)}
                 </span>
               </span>
-              <span className={s.mark} data-alert={row.budgetHeld || !!row.problem}>
+              <span className={s.mark} data-alert={!!row.uncertainConversationId || row.budgetHeld || !!row.problem}>
                 {requestState(row)}
               </span>
               <Icon name="chevRight" size="sm" />

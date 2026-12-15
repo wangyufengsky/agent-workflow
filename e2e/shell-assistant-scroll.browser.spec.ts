@@ -6,6 +6,7 @@ import { answer, file, initial, inquiry } from './collaboration-samples.ts';
 import { appTool, createProject, queueAssistantTurn, queueResearchTurn } from './helpers.ts';
 
 test('长会话里的图表不会让整页滚到输入框下方的空白处', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   const project = await createProject(request, null);
   await queueAssistantTurn(request, [
     { type: 'text', text: '已经核对了订单的处理记录。\n\n'.repeat(64) },
@@ -32,7 +33,19 @@ test('长会话里的图表不会让整页滚到输入框下方的空白处', as
   });
   expect(displacement).toBeLessThanOrEqual(1);
   await expect(input).toBeInViewport();
-  await expect(history.getByText('还有两笔待处理。')).toBeInViewport();
+  const tail = history.getByText('还有两笔待处理。');
+  await expect(tail).toBeInViewport();
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await expect(tail).toBeInViewport();
+  const feed = history.getByText('已经核对了订单的处理记录。', { exact: true }).first();
+  await feed.scrollIntoViewIfNeeded();
+  const latest = page.getByRole('button', { name: /回到最新/ });
+  await expect(latest).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(feed).toBeInViewport();
+  await expect(tail).not.toBeInViewport();
+  await latest.click();
+  await expect(tail).toBeInViewport();
 });
 
 test('知识问答分屏时长历史只在消息区滚动，折叠绘图过程后两个输入框均可用', async ({ page, request }) => {
