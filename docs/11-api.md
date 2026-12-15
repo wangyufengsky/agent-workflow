@@ -947,9 +947,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 ## 会话上下文的可见证据
 
-`assistant.context` 沿用原入口，助手返回可选 `management`，含 enabled、preference、model、applied、legacy、references 和倒序 events。applied 指最近一次有回执的请求。最新候选可能在此后生成。历史记录不含凭据、提示或原始返回。任务详情保持原协议。
+助手与尝试的上下文详情使用 `budget` 表示最新预算，`lastSent` 表示最近收到 HTTP 响应的请求。按 `window.requestId`、generation、step、userId、model 核对投影、工具、状态、估算和账单。`measuredInput` 缺失时为 null。`messages[].sent` 与 projection 对应已发记录，redacted 隐去正文与不可回查来源。助手可选 `management` 还包括 enabled、preference、model、applied、legacy、references、checkpoint 和倒序 events。最新生成的版本可能晚于本次发送。手动压缩沿用原操作和 204 响应，通过详情区分处理中、已提交、无新增历史及实际采用。
 
-`assistant.readSummarySource` 使用 `POST /assistant/conversations/:id/context/source`，读取当前已核验的 messageId、partId。offset 和 limit 按 Unicode 字符计，返回 content、offset、totalLength、nextOffset。只读，凭据字段为空，命令面板和助手均不暴露。当前物理会话、可回查权限、有效摘要或引用不匹配时返回 NotFound。
+`assistant.readSummarySource` 通过 `POST /assistant/conversations/:id/context/source` 读取当前已核验的摘要或索引中可见的 messageId、partId。offset 和 limit 按 Unicode 码点计，返回 content、offset、totalLength、nextOffset。只读，命令面板和助手均不暴露。物理会话、回查权限、版本、可信来源或坐标不匹配时拒绝返回正文。
 
 助手上下文的 `manual` 由服务端按当前物理会话和运行时连接返回 ready、missing 或 offline。界面结合会话的忙碌、归档状态和回合记录判断是否可以操作。手动执行仍由服务端检查。
 

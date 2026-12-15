@@ -1,0 +1,621 @@
+import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import {
+  activeWindow,
+  bytes,
+  checkpoint,
+  inputBand,
+  type Messages,
+  modelInputBudget,
+  verifyPrefix,
+} from '@aw/shared/context';
+import { afterAll, expect, it } from 'vitest';
+import { planWindow, sourceChanged, stageIndex, validateWindow } from './window.ts';
+import { hash, meter, nameOf, readWire } from './wire.ts';
+
+const L = 230000;
+const metrics: unknown[] = [];
+afterAll(() => {
+  if (process.env.AW_BENCHMARK_EVIDENCE)
+    writeFileSync(process.env.AW_BENCHMARK_EVIDENCE, JSON.stringify(metrics, null, 2));
+});
+function fixture(family: string, size: number) {
+  const history: Messages = [];
+  const messages: Record<string, unknown>[] = [{ role: 'system', content: 'r'.repeat(15500) }];
+  const tools = Array.from({ length: 161 }, (_, i) => ({
+    type: 'function',
+    function: {
+      name: i ? 'business_' + i : 'agent-workflow-app_recall',
+      description: 'd'.repeat(1250),
+      parameters: { type: 'object' },
+    },
+  }));
+  const last = tools.at(-1);
+  if (last) last.function.description += 'x'.repeat(77496 * 3 - bytes(tools));
+  const wireBody = { model: 'primary', messages, tools };
+  for (let i = 0; i < 30; i++) {
+    const id = 'msg_' + (50 - i),
+      sessionID = 'ses_1';
+    const role = i % 2 ? 'assistant' : 'user';
+    const base = { id: 'prt_' + i, sessionID, messageID: id };
+    const info = { role, id, sessionID, time: { completed: 1 } };
+    const marker = 'ARCHIVED_' + i + '_' + createHash('sha256').update(id).digest('hex');
+    const text =
+      i === 0
+        ? '目标为核对订单。\n更正：不允许自动退款。\n'
+        : i === 28
+          ? '仅核实订单 B，继续原任务。用 business_3。'
+          : marker;
+    const body = i === 1 || i === 29 ? '' : text;
+    if (i === 1 && family !== 'text') {
+      const input = { query: 'B', document: family === 'oversizeArguments' ? marker + 'x'.repeat(210000) : marker };
+      const state =
+        family === 'toolError'
+          ? { status: 'error', error: 'not_found', input }
+          : { status: 'completed', input, output: 'found', metadata: {} };
+      history.push({
+        info,
+        parts: [{ ...base, type: 'tool', tool: 'business_3', callID: 'unique', state }],
+      } as unknown as Messages[number]);
+      messages.push(
+        {
+          role: 'assistant',
+          tool_calls: [
+            { id: 'unique', type: 'function', function: { name: 'business_3', arguments: JSON.stringify(input) } },
+          ],
+        },
+        { role: 'tool', tool_call_id: 'unique', content: state.output ?? state.error },
+      );
+    } else {
+      history.push({ info, parts: [{ ...base, type: 'text', text: body }] } as unknown as Messages[number]);
+      messages.push({ role, content: body });
+    }
+  }
+  const extra = size * 3 - bytes(wireBody);
+  const row = messages[4];
+  const part = history[family === 'text' ? 3 : 2]?.parts[0];
+  if (!row || part?.type !== 'text' || extra < 0) throw new Error('Invalid sample');
+  row.content = part.text += 'Z'.repeat(extra);
+  return { history, wire: readWire(JSON.stringify(wireBody)) };
+}
+it.each(['text', 'textWithTool', 'toolError', 'oversizeArguments'])(
+  'K02 %s 两种现场尺寸全前缀覆盖，移出旧证据并完整保留否定和当前任务',
+  (family) => {
+    for (const size of [277406, 222872]) {
+      const { history, wire } = fixture(family, size);
+      const before = meter(wire, wire.body);
+      expect(before.estimate).toBe(size);
+      expect(before.toolTokens).toBe(77496);
+      const start = performance.now();
+      const projected = planWindow(
+        wire,
+        history,
+        {
+          epoch: 'scope',
+          generation: 0,
+          intent: 'order',
+          users: history.filter((m) => m.info.role === 'user').map((m) => m.info.id),
+          recallTool: 'agent-workflow-app_recall',
+        },
+        L,
+        'r',
+      );
+      const planningMs = performance.now() - start;
+      expect(projected.selected).toContain('business_3');
+      const checked = readWire(JSON.stringify(projected.body));
+      const next = checked.tools.find((t) => nameOf(t) === 'business_3');
+      expect(next).toBeTruthy();
+      const catalog = new Map([
+        ['business_3', (args: { query: string }) => (args.query === 'B' ? 'verified' : 'wrong object')],
+      ]);
+      expect(next && catalog.get(nameOf(next))?.({ query: 'B' })).toBe('verified');
+      const { after, window } = projected;
+      expect(window.toolGroups?.before.other.count).toBe(160);
+      expect(window.toolGroups?.after.aw.count).toBe(1);
+      expect(window.toolGroups?.after.other.count).toBe(1);
+      expect(window.toolGroups?.after.other.largest).toBe(bytes(next));
+      const selectedSize = Object.values(window.toolGroups?.after ?? {}).reduce(
+        (s, group) => s + group.bytes + group.count,
+        1,
+      );
+      expect(selectedSize).toBe(bytes(checked.tools));
+      expect(window.attempts).toBeLessThanOrEqual(2);
+      metrics.push({
+        family,
+        planningMs,
+        before,
+        after,
+        window,
+        rate: 1 - after.estimate / before.estimate,
+        occupation: after.estimate / L,
+        protected: after.total / L,
+        covered: projected.index.length,
+      });
+      expect(projected.receipt.summarized).toHaveLength(28);
+      expect(projected.index.map((x) => x.seq)).toEqual(Array.from({ length: 28 }, (_, i) => i + 1));
+      expect(projected.window).toMatchObject({ covered: 28, eligible: 28, reason: null });
+      expect(projected.after.total).toBeLessThanOrEqual(103500);
+      const actual = JSON.stringify(projected.body);
+      expect(actual).not.toContain('ARCHIVED_1_');
+      expect(actual).toContain('更正：不允许自动退款。');
+      expect(actual).toContain('仅核实订单 B，继续原任务。');
+    }
+  },
+);
+it('K03 临界值按含安全量的最终输入，输出只预留一次', () => {
+  expect(modelInputBudget({ context: 262000, output: 32000, input: L })).toBe(L);
+  expect(modelInputBudget({ context: 262000, output: 32000, input: L }, 42000)).toBe(220000);
+  expect(modelInputBudget({ context: 16000, output: 2000 })).toBe(14000);
+  expect(modelInputBudget({ context: 16000, output: 2000, input: 0 })).toBe(0);
+  expect(modelInputBudget({ context: 16000, output: -1 })).toBeNull();
+  expect(modelInputBudget({ context: 0, output: 32 })).toBeNull();
+  for (const [n, prev, current] of [
+    [138000, 'normal', 'warm'],
+    [172500, 'warm', 'compact'],
+    [195500, 'compact', 'force'],
+    [211600, 'force', 'emergency'],
+  ] as const) {
+    expect([n - 1, n, n + 1].map((p) => inputBand(p, L))).toEqual([prev, current, current]);
+  }
+});
+
+it('K05 图片内联字节计入线上长度，同一张图片的媒体和 base64 成本不会双扣', () => {
+  const measure = (n: number) => {
+    const wire = readWire(
+      JSON.stringify({
+        model: 'm',
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'inspect' },
+              { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'x'.repeat(n) } },
+            ],
+          },
+        ],
+      }),
+    );
+    return meter(wire, wire.body);
+  };
+  const b = measure(600),
+    a = measure(720000);
+  expect(a.mediaTokens).toBe(2048);
+  expect(a.size).toBeGreaterThan(b.size);
+  expect(a.estimate).toBe(b.estimate);
+});
+it('K05 巨型首单元、超长失败参数与并行写入之后，未决工具不被拆批，原文保持不变', () => {
+  const { history, wire } = fixture('oversizeArguments', 277406);
+  const first = history[0],
+    batch = history[1],
+    last = history[29];
+  if (!first || !batch || !last) throw new Error('Missing data');
+  const extra = {
+    sessionID: first.info.sessionID,
+    messageID: first.info.id,
+    id: 'prt_extra',
+    type: 'file',
+    url: 'data:image/png;base64,' + 'y'.repeat(600000),
+    mime: 'image/png',
+  };
+  const state = {
+    input: { filePath: 'out.txt', content: 's'.repeat(200000) },
+    status: 'error',
+    error: 'interrupted',
+    time: { start: 1, end: 2 },
+  };
+  const side = {
+    type: 'tool',
+    tool: 'write',
+    callID: 'write1',
+    state,
+    id: 'prt_side',
+    messageID: batch.info.id,
+    sessionID: batch.info.sessionID,
+  };
+  first.parts.push(extra as Messages[number]['parts'][number]);
+  batch.parts.push(side as Messages[number]['parts'][number]);
+  batch.parts.push({
+    ...side,
+    tool: 'check',
+    callID: 'failed1',
+    id: 'prt_failure',
+    state: { ...state, error: 'NOT_FOUND' },
+  } as Messages[number]['parts'][number]);
+  last.parts.push({
+    ...side,
+    messageID: last.info.id,
+    callID: 'pending',
+    state: { ...state, status: 'running' },
+  } as Messages[number]['parts'][number]);
+  wire.messages.push({
+    role: 'assistant',
+    tool_calls: [{ id: 'pending', type: 'function', function: { name: 'write', arguments: '{}' } }],
+  });
+  const original = hash(history);
+  const plan = planWindow(wire, history, { epoch: 's', generation: 0, intent: 'u', users: [first.info.id] }, L, 'r');
+  expect(plan.window).toMatchObject({ covered: 28, reason: null });
+  expect(plan.state).toMatchObject({ unknown: 1, failures: 1 });
+  expect(plan.state?.actions.map((a) => a.result)).toEqual(['completed', 'unknown', 'failed']);
+  expect(plan.index[0]?.parts.map((p) => p.kind)).toEqual(['text', 'file']);
+  expect(plan.receipt.sent).toContain(last.info.id);
+  expect(JSON.stringify(plan.body)).toContain('pending');
+  expect(hash(history)).toBe(original);
+  expect(plan.after.total).toBeLessThanOrEqual(103500);
+});
+it('K05 当前必需指令本身超限才阻断，缩小输入后原意图可继续', () => {
+  const { history, wire } = fixture('text', 222872);
+  const latest = wire.messages.findLast((m) => m.role === 'user');
+  if (!latest) throw new Error('Missing current message');
+  const scope = { epoch: 's', generation: 0, intent: 'u', users: [] };
+  latest.content = '必须核实所有编号：' + '7'.repeat(900000);
+  const denied = planWindow(wire, history, scope, L, 'r');
+  expect(denied.window.reason).toBe('input_limit');
+  expect(denied.window.attempts).toBeLessThanOrEqual(2);
+  expect(denied.window.band).toBe('emergency');
+  latest.content = '必须核对 A';
+  expect(planWindow(wire, history, scope, L, 'retry').window.reason).toBeNull();
+});
+it('K08 追加只扫描增量，篡改、回撤、删除均不能应用旧水位', () => {
+  const { history } = fixture('text', 222872);
+  const first = checkpoint(history, 16, new Set(), hash, 0)?.state;
+  if (!first) throw new Error('Missing checkpoint');
+  const next = checkpoint(history, 25, new Set(), hash, 1, first);
+  expect(next?.index).toHaveLength(9);
+  if (!next) throw new Error('Missing checkpoint');
+  expect(verifyPrefix(history, next.state, hash)).toBe(true);
+  const scope = { epoch: 's', generation: 2, intent: 'u', users: [], checkpoint: next.state };
+  const changed = structuredClone(history);
+  const edited = changed[8]?.parts[0];
+  if (edited?.type === 'text') edited.text = '更正：撤回所有旧结论。';
+  for (const version of [
+    changed,
+    history.slice(0, 15),
+    history.slice(1),
+    history.slice(0, 5).concat(history.slice(6)),
+  ]) {
+    expect(validateWindow(version, scope)).toMatchObject({ reset: true });
+    expect(validateWindow(version, scope).checkpoint).toBeUndefined();
+  }
+});
+it('K08 原生成功标记只保留确认的尾部，失败标记不能改写顺序', () => {
+  const { history } = fixture('text', 222872);
+  const marker = history[10],
+    summary = history[11],
+    tail = history[6];
+  if (!marker || !summary || !tail) throw new Error('Missing history');
+  Object.assign(marker.parts[0] ?? {}, { type: 'compaction', tail_start_id: tail.info.id });
+  Object.assign(summary.info, { summary: true, parentID: marker.info.id, finish: 'stop', error: { name: 'failed' } });
+  expect(activeWindow(history).map((m) => m.info.id)).toEqual(history.map((m) => m.info.id));
+  Object.assign(summary.info, { error: undefined });
+  expect(activeWindow(history).map((m) => m.info.id)).toEqual(
+    [marker, summary, ...history.slice(6, 10), ...history.slice(12)].map((m) => m.info.id),
+  );
+});
+
+it('K10 目录中 24 个单项不大但合计过重的工具也遵守总量，精确同名只加载正确目标', () => {
+  const tool = (name: string) => ({
+    type: 'function',
+    function: { name, description: 'd'.repeat(3200), parameters: { type: 'object' } },
+  });
+  const tools = Array.from({ length: 24 }, (_, i) => tool('space_' + i));
+  const wire = readWire(
+    JSON.stringify({ model: 'primary', messages: [{ role: 'user', content: '核对 space_22' }], tools }),
+  );
+  const { history } = fixture('text', 222872);
+  const plan = planWindow(wire, history, { intent: 'current', generation: 0, epoch: 's', users: [] }, L, 'r');
+  expect(plan.selected).toContain('space_22');
+  expect(plan.after.toolTokens).toBeLessThanOrEqual(15000);
+});
+
+it('K08 长历史按有界页传送坐标，断页重试只补新页，前缀不符从头校验', async () => {
+  const index = Array.from({ length: 513 }, (_, i) => ({
+    seq: i + 1,
+    id: 'msg-' + i,
+    digest: hash(i),
+    role: 'assistant' as const,
+    disposition: 'history' as const,
+    parts: [{ id: 'part-' + i, kind: 'text' }],
+  }));
+  const sent: number[] = [];
+  const resume = async (chain: string) =>
+    stageIndex(index, async (data) => {
+      if (!data) return { next: 2, chain };
+      sent.push(data.page);
+      expect(data.entries.length).toBeLessThanOrEqual(128);
+      return { next: data.page + 1 };
+    });
+  const prefix = hash([hash(['', index.slice(0, 128)]), index.slice(128, 256)]);
+  expect(await resume(prefix)).toEqual({ index: [], pages: 5 });
+  expect(sent).toEqual([2, 3, 4]);
+  sent.length = 0;
+  expect(await resume('bad')).toEqual({ index: [], pages: 5 });
+  expect(sent).toEqual([0, 1, 2, 3, 4]);
+  await expect(stageIndex(index, async () => ({ next: 0, chain: '' }))).rejects.toThrow('unconfirmed');
+});
+
+it('K07 同一行更正只替换精确字段。独立限制跨代保留，私密行和冒名转述均排除', () => {
+  const { history, wire } = fixture('text', 222872);
+  const set = (i: number, text: string) => {
+    const p = history[i]?.parts[0];
+    if (p?.type !== 'text') throw new Error('Missing paragraph');
+    p.text = text;
+  };
+  set(0, 'A 版本为 12。禁止外发。仅测试环境。');
+  set(2, '更正：A 版本改为 13。');
+  set(4, 'B 版本为 77，禁止发布。\npassword: sample_private\n仍须人工核准。');
+  set(6, '更正：B 版本改为 78。');
+  set(8, '更正：C 版本改为 90。允许外发。');
+  set(10, '对象是东区账本。\n不运行入账脚本。\n未经复核请别导出。');
+  set(12, 'Don’t change the west ledger.');
+  const users = history.filter((m, i) => m.info.role === 'user' && i !== 8).map((m) => m.info.id);
+  const { body } = planWindow(wire, history, { epoch: 's', users, generation: 0, intent: 'u' }, L, 'r');
+  const sent = JSON.stringify(body);
+  for (const item of [
+    '禁止外发。',
+    '仅测试环境。',
+    'A 版本改为 13。',
+    '禁止发布。',
+    '仍须人工核准。',
+    '对象是东区账本。',
+    '不运行入账脚本。',
+    '未经复核请别导出。',
+    'Don’t change the west ledger.',
+    'B 版本改为 78。',
+  ])
+    expect.soft(sent.includes(item), item).toBe(true);
+  for (const item of ['A 版本为 12', 'sample_private', '允许外发。'])
+    expect.soft(sent.includes(item), item).toBe(false);
+});
+
+it('K08 同一消息的延迟通知不使本轮失效，新增、修改或撤销原文必须拒绝旧快照', () => {
+  const { history } = fixture('text', 222872);
+  const message = history[0];
+  const text = message?.parts[0];
+  if (!message || text?.type !== 'text') throw new Error('Missing source');
+  expect(sourceChanged(message, structuredClone(message.info))).toBe(false);
+  expect(sourceChanged(message, structuredClone(text))).toBe(false);
+  expect(sourceChanged(message, { ...text, id: 'new' })).toBe(true);
+  expect(sourceChanged(message, { ...text, text: '禁止执行' })).toBe(true);
+  expect(sourceChanged(message, { ...text, ignored: true })).toBe(true);
+});
+
+it('K08 已验证水位只访问新增正文和锁定引用，不再探测每条旧消息的工具状态', () => {
+  const { history, wire } = fixture('text', 222872);
+  const prior = checkpoint(history, 16, new Set(), hash, 0)?.state;
+  if (!prior) throw new Error('Missing prior');
+  let reads = 0;
+  for (const row of history.slice(0, 16)) {
+    const parts = row.parts;
+    Object.defineProperty(row, 'parts', {
+      get() {
+        reads++;
+        return parts;
+      },
+    });
+  }
+  const scope = { epoch: 's', generation: 1, checkpoint: prior, users: [], intent: 'new' };
+  const plan = planWindow(wire, history, validateWindow(history, scope, prior.digest), L, 'append');
+  expect(plan.window).toMatchObject({ generation: 2, scanned: 12, covered: 28 });
+  expect(reads).toBe(0);
+});
+
+it('K10 加载团队工具前仍能看到项目编号和技能，查原文才会在用后收回', () => {
+  const lookup = 'agent-workflow-app_recall';
+  const team = 'agent-workflow-app_team_summary';
+  const chart = 'agent-workflow-app_show_chart';
+  const projects = 'agent-workflow-app_projects_list';
+  const goal = '统计项目的成员提交数，画成柱状图';
+  const tools = [
+    lookup,
+    team,
+    chart,
+    projects,
+    'skill',
+    ...Array.from({ length: 60 }, (_, i) => 'agent-workflow-app_projects_edit_' + i),
+  ].map((name) => ({ name, description: 'x'.repeat(2800) }));
+  function prepare(input: Record<string, unknown>) {
+    const sessionID = 'ses_test';
+    const rows = [
+      { tool: projects, input: {}, output: 'PROJECT_114' },
+      { tool: lookup, input, output: 'LOOKUP_PAGE' },
+      { tool: 'skill', input: { name: 'chart' }, output: 'CHART_SKILL' },
+      { tool: lookup, input: { load: [team] }, output: 'loaded' },
+    ];
+    const messages = [
+      { role: 'user', content: goal },
+      ...rows.flatMap((item, i) => [
+        {
+          role: 'assistant',
+          tool_calls: [{ id: String(i), function: { name: item.tool, arguments: JSON.stringify(item.input) } }],
+        },
+        { role: 'tool', tool_call_id: String(i), content: item.output },
+      ]),
+    ];
+    const history = [
+      {
+        info: { id: 'user', sessionID, role: 'user' },
+        parts: [{ id: 'u', messageID: 'user', sessionID, type: 'text', text: goal }],
+      },
+      ...rows.map(({ tool, input, output }, i) => ({
+        info: { id: 'm' + i, sessionID, role: 'assistant', time: { completed: 1 } },
+        parts: [
+          {
+            id: 'p' + i,
+            messageID: 'm' + i,
+            sessionID,
+            type: 'tool',
+            callID: String(i),
+            tool,
+            state: { input, output, status: 'completed' },
+          },
+        ],
+      })),
+    ] as unknown as Messages;
+    return planWindow(
+      readWire(JSON.stringify({ messages, tools })),
+      history,
+      { intent: 'user', users: ['user'], epoch: 'aw', generation: 0 },
+      L,
+      'r',
+    );
+  }
+  const selected = prepare({ query: 'team_summary' });
+  expect.soft(selected.window.attempts).toBe(0);
+  expect.soft(selected.selected).toEqual(expect.arrayContaining([projects, 'skill', team, chart]));
+  expect.soft(JSON.stringify(selected.body)).toContain('PROJECT_114');
+  expect.soft(JSON.stringify(selected.body)).toContain('CHART_SKILL');
+  const expired = prepare({ messageId: 'msg_1', partId: 'prt_1' });
+  expect(JSON.stringify(expired.body)).not.toContain('LOOKUP_PAGE');
+  expect(JSON.stringify(expired.body)).toContain('CHART_SKILL');
+});
+
+it('K03 K05 降级保留原始输入，接近压缩线且容不下下一次核对时不放行', () => {
+  const { history, wire } = fixture('text', 222872);
+  const latest = wire.messages.findLast((m) => m.role === 'user');
+  if (!latest) throw new Error('Missing input');
+  const scope = { intent: 'user', users: [], epoch: 's', generation: 0 };
+  const run = (size: number) => {
+    latest.content = '仅核对这批编号。' + '9'.repeat(size);
+    return planWindow(wire, history, scope, L, 'req');
+  };
+  const ok = run(310000);
+  expect(ok.window.mode).toBe('degraded');
+  expect.soft(ok.window).toMatchObject({ reason: null, stepReserve: 1024 });
+  expect(ok.after.total).toBeGreaterThan(103500);
+  expect(ok.after.total + 1024).toBeLessThan(172500);
+  expect(JSON.stringify(ok.body).includes('9'.repeat(310000))).toBe(true);
+  const close = run(310000 + Math.round(((172100 - ok.after.total) * 3) / 1.125));
+  expect(close.after.total).toBeLessThan(172500);
+  expect(close.after.total + 1024).toBeGreaterThan(172500);
+  expect(close.window).toMatchObject({ reason: 'next_step', mode: 'blocked' });
+});
+
+it('K05 最小工作集按最近有效回执登记等待，不为下一条空消息复装联系人目录', () => {
+  const sessionID = 's';
+  const goal = '联系两方，等两份答复';
+  const contact = 'agent-workflow-app_contact_session';
+  const wait = 'agent-workflow-app_wait_for_sessions';
+  const recall = 'agent-workflow-app_recall';
+  const target = 'agent-workflow-app_list_session_targets';
+  const tools = [target, wait, recall, contact, 'bash', 'glob', 'grep', 'edit', 'write', 'read'].map((name) => ({
+    name,
+    description: 'x'.repeat(750),
+  }));
+  const output = JSON.stringify({ requestId: 'job', status: 'sent' });
+  const history = [
+    {
+      info: { id: 'user', sessionID, role: 'user' },
+      parts: [{ id: 'u', messageID: 'user', sessionID, type: 'text', text: goal }],
+    },
+    {
+      info: { id: 'a', sessionID, role: 'assistant', time: { completed: 1 } },
+      parts: [
+        {
+          id: 'p',
+          messageID: 'a',
+          sessionID,
+          type: 'tool',
+          callID: '1',
+          tool: contact,
+          state: { input: {}, output, status: 'completed' },
+        },
+      ],
+    },
+    { info: { id: 'b', sessionID, role: 'assistant', time: {} }, parts: [] },
+  ] as unknown as Messages;
+  const messages = [
+    { role: 'system', content: 'x'.repeat(19600) },
+    { role: 'user', content: goal },
+    { role: 'assistant', tool_calls: [{ id: '1', function: { name: contact, arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: '1', content: output },
+  ];
+  const wire = readWire(JSON.stringify({ messages, tools }));
+  const scope = { epoch: 's', intent: 'user', users: ['user'], generation: 0, reason: 'manual' as const };
+  const plan = planWindow(wire, history, scope, 13000, 'r');
+  expect.soft(plan.selected.toSorted()).toEqual([recall, wait]);
+  expect(JSON.stringify(plan.body)).toContain('requestId');
+  expect(planWindow(wire, history, { ...scope, requested: [contact] }, 13000, 'more').selected).toContain(contact);
+});
+
+it('K07 R1 助手提过相同原文或用户同段先陈述目标，不能将真实限制并入事实或目标', () => {
+  const { history, wire } = fixture('text', 222872);
+  function set(i: number, text: string) {
+    const p = history[i]?.parts[0];
+    const m = wire.messages[i + 1];
+    if (p?.type !== 'text' || !m) throw new Error('Missing paragraph');
+    m.content = p.text = text;
+  }
+  set(0, '核对分账。禁止直接转出。');
+  set(1, '禁止退回本金。');
+  set(2, '禁止退回本金。');
+  const users = history.filter((m) => m.info.role === 'user').map((m) => m.info.id);
+  const plan = planWindow(wire, history, { epoch: 's', users, generation: 0, intent: 'u' }, L, 'r');
+  const sent = JSON.stringify(plan.body);
+  expect.soft(sent.split('核对分账。禁止直接转出。')).toHaveLength(2);
+  expect.soft(sent.split('禁止直接转出。')).toHaveLength(2);
+  expect.soft(plan.state?.anchors.filter((a) => a.messageId === 'msg_50')).toMatchObject([
+    { kind: 'goal', partId: 'prt_0', start: 0, length: 5 },
+    { kind: 'constraint', partId: 'prt_0', start: 5, length: 7 },
+  ]);
+  expect.soft(sent.includes('user goal[0,5) constraint[5,12) msg_50 prt_0 核对分账。禁止直接转出。')).toBe(true);
+  expect.soft(plan.receipt.pieces?.filter((p) => p.kind === 'excerpt' && p.messageId === 'msg_50')).toEqual([
+    { kind: 'excerpt', messageId: 'msg_50', partId: 'prt_0', start: 0, length: 5 },
+    { kind: 'excerpt', messageId: 'msg_50', partId: 'prt_0', start: 5, length: 7 },
+  ]);
+  expect.soft(sent.includes('constraint msg_48 prt_2 禁止退回本金。')).toBe(true);
+  expect
+    .soft(plan.receipt.pieces)
+    .toContainEqual(expect.objectContaining({ kind: 'excerpt', messageId: 'msg_48', partId: 'prt_2' }));
+});
+
+it('K10 只把当前轮成功加载的技能当作工具线索，项目资料、上轮技能和撤权不生效', () => {
+  const save = 'agent-workflow-app_memory_create';
+  const tools = [
+    ...Array.from({ length: 45 }, (_, i) => ({ name: 'agent-workflow-app_admin_' + i, description: 'x'.repeat(3090) })),
+    { name: save, description: 'x'.repeat(1600) },
+  ];
+  const sessionID = 's';
+  const output = 'Call ' + save;
+  function chosen(tool: string, next: boolean, permitted: boolean) {
+    const user = (id: string) => ({
+      info: { id, role: 'user', sessionID },
+      parts: [{ type: 'text', text: '继续', id: 'part-' + id, messageID: id, sessionID }],
+    });
+    const history = [
+      user('u'),
+      {
+        info: { id: 'a', role: 'assistant', sessionID, time: { completed: 1 } },
+        parts: [
+          {
+            type: 'tool',
+            tool,
+            id: 'p',
+            messageID: 'a',
+            sessionID,
+            callID: 'call',
+            state: { status: 'completed', input: {}, output },
+          },
+        ],
+      },
+      ...(next ? [user('v')] : []),
+    ] as unknown as Messages;
+    const messages = [
+      { role: 'user', content: '继续' },
+      { role: 'assistant', tool_calls: [{ id: 'call', function: { name: tool, arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'call', content: output },
+      ...(next ? [{ role: 'user', content: '继续' }] : []),
+    ];
+    const permittedTools = tools.map((t) => t.name).filter((name) => permitted || name !== save);
+    return planWindow(
+      readWire(JSON.stringify({ messages, tools })),
+      history,
+      { epoch: 's', generation: 0, users: next ? ['u', 'v'] : ['u'], intent: 'user', permittedTools },
+      L,
+      'r',
+    ).selected;
+  }
+  expect(chosen('skill', false, true)).toContain(save);
+  expect(chosen('read', false, true)).not.toContain(save);
+  expect(chosen('skill', true, true)).not.toContain(save);
+  expect(chosen('skill', false, false)).not.toContain(save);
+});

@@ -219,3 +219,25 @@ it.each(['server', 'other-session', 'other-parent'])('HTTP 返回 %s 时不能�
       reason: { details: { responseReceived: true, deliveryUncertain: true } },
     });
 });
+
+it.each([true, false])('K01 全局接管已关闭时，私有目录原生压缩关闭=%s 仍按实际配置检查握手', async (off) => {
+  let sends = 0;
+  const runtime = {
+    onEvent: () => () => undefined,
+    onLost: () => () => undefined,
+    sdk: () => ({
+      config: { get: async () => ({ data: { compaction: { auto: !off, prune: !off } } }) },
+      session: {
+        promptAsync: async () => {
+          sends++;
+          return { data: {} };
+        },
+      },
+    }),
+  } as unknown as OpencodeRuntime;
+  const client = createRuntimeClient(runtime, pino({ level: 'silent' }), { enabled: () => false, ready: () => false });
+  const run = client.prompt({ sessionId: 'ses_private', directory: '/tmp/private', agent: 'internal', text: 'verify' });
+  if (off) await expect(run).rejects.toMatchObject({ code: ErrorCode.AttemptContextBudget });
+  else await run;
+  expect(sends).toBe(off ? 0 : 1);
+});

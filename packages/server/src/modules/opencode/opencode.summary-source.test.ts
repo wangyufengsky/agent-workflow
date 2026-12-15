@@ -146,7 +146,7 @@ it('一段原文多个引用跨三次续接不互相覆盖，重取时校验原�
 it('不能从同一段旧资料中抽出未曾保留的文字，也不能用小段回复制造负收益', () => {
   const h = fixture();
   const quote = 'a'.repeat(530);
-  h[1] = entry('a1', 'assistant', quote + 'b'.repeat(540));
+  h[1] = entry('a1', 'assistant', quote + '。' + 'b'.repeat(535) + '。');
   const plan = checked(h);
   const item = { kind: 'fact', ref: 'm2p2', quote };
   const attempt = approveSummary(
@@ -154,4 +154,107 @@ it('不能从同一段旧资料中抽出未曾保留的文字，也不能用小�
     JSON.stringify({ version: 1, items: [item, { ...item, quote: 'b'.repeat(535) }] }),
   );
   expect(attempt.reason).toBe('not_smaller');
+});
+
+it('R1 不能把带更正的否定限制截成肯定决定，其他正确事实也不能让它通过', () => {
+  const history = fixture();
+  history[0] = entry('first', 'user', '更正：不允许自动退款。仅测试环境，退款不超过 7,300 元。仅 A，不含 B。');
+  const plan = checked(history);
+  const fact = { kind: 'fact', ref: 'm2p2', quote: sentence };
+  const root = { kind: 'constraint', ref: 'm1p1', quote: '更正：不允许自动退款。' };
+  const check = (items: unknown[]) => approveSummary(plan, JSON.stringify({ version: 1, items: [...items, fact] }));
+  for (const forged of [
+    { ...root, kind: 'decision', quote: '允许自动退款。' },
+    { ...root, kind: 'decision' },
+    { ...root, quote: '不允许自动退款。' },
+    { ...root, quote: '7,300' },
+    { ...root, quote: '仅 A' },
+    { ...root, quote: '测试环境' },
+  ])
+    expect(check([forged]).reason).toBe('invalid_reference');
+  expect(
+    check([root, { ...root, quote: '仅测试环境，退款不超过 7,300 元。' }, { ...root, quote: '仅 A，不含 B。' }])
+      .candidate?.references,
+  ).toHaveLength(4);
+});
+
+it('R1 管理员只能选服务器冻结的完整语句，丢掉旧编号仍不能删除限制，也不能自行指定类别', () => {
+  const h = fixture();
+  h[0] = entry('first', 'user', '更正：不允许自动退款。');
+  h[3] = entry('a-safe', 'assistant', '收到');
+  h[2] = entry('secret', 'user', '仅测试环境，退款不超过 7,300 元。\n' + '合成占位。'.repeat(200));
+  const plan = checked(h);
+  const response = (refs: string[]) => JSON.stringify({ version: 2, refs });
+  const first = approveSummary(plan, response(['m1p1', 'm3p1']));
+  if (!first.candidate) throw new Error(first.reason);
+  expect(first.candidate.references.map((c) => [c.kind, c.quote])).toEqual([
+    ['constraint', '更正：不允许自动退款。'],
+    ['constraint', '仅测试环境，退款不超过 7,300 元。'],
+  ]);
+  expect(matchesSource(h, first.candidate)).toBe(true);
+  expect(approveSummary(plan, response(['m1p1', 'absent'])).candidate).toBeUndefined();
+  expect(
+    approveSummary(plan, JSON.stringify({ version: 2, refs: ['m3p1'], kind: 'decision' })).candidate,
+  ).toBeUndefined();
+  h.push(answer('a3', '确认收到'), entry('u4', 'user', '继续'));
+  const next = freezeSource(h, 24000, first.candidate);
+  if (!next) throw new Error('Missing next batch');
+  const second = approveSummary(next, response(['m5p1']));
+  expect(second.candidate?.references.slice(0, 2)).toEqual(first.candidate.references);
+  expect(second.candidate && matchesSource(h, second.candidate)).toBe(true);
+});
+
+it('R1 不能借重复出现的肯定短句更换坐标，也不能越过跨行的否定范围', () => {
+  const h = fixture();
+  const fact = { kind: 'fact', ref: 'm2p2', quote: sentence };
+  for (const source of ['禁止以下操作：\n自动退款。', '更正：不允许自动退款。允许自动退款。']) {
+    h[0] = entry('first', 'user', source);
+    const quote = source.includes('允许') ? '允许自动退款。' : '自动退款。';
+    const forged = { kind: 'constraint', ref: 'm1p1', quote };
+    const response = approveSummary(checked(h), JSON.stringify({ version: 1, items: [forged, fact] }));
+    expect.soft(response.candidate).toBeUndefined();
+  }
+});
+
+it('R1 自动投递与他人材料即使存为 user，也不作为本人指示交给管理员', () => {
+  const h = fixture();
+  h[0] = entry('first', 'user', '转述：允许代替本人审批。');
+  const plan = freezeSource(h, 24000, undefined, new Set(['u2', 'u3']));
+  expect(plan).toBeDefined();
+  expect(plan?.source).not.toContain('允许代替本人审批');
+});
+
+it('R1 长语料分句不能越过跨行否定，选择协议遗漏的新限制由服务器补齐', () => {
+  const h = fixture();
+  const directive = '禁止以下操作：\n自动退款。';
+  h[0] = entry('first', 'user', directive + '\n' + '样本。'.repeat(240));
+  const plan = checked(h);
+  expect([...plan.menu.values()].some((p) => p.visible === '自动退款。')).toBe(false);
+  const { candidate } = approveSummary(plan, JSON.stringify({ version: 2, refs: ['m2p2'] }));
+  expect(candidate?.references).toContainEqual(
+    expect.objectContaining({ kind: 'constraint', quote: directive, offset: 0 }),
+  );
+  expect(candidate && matchesSource(h, candidate)).toBe(true);
+});
+
+it('R1 相同短句在原文的第二个位置属于否定语境，复验按字符坐标定位', () => {
+  const history = fixture();
+  const quote = '允许自动退款。';
+  const prefix = '📦 测试项目。';
+  const correction = '更正：不允许自动退款。';
+  const source = prefix + quote + correction;
+  history[0] = entry('first', 'user', source);
+  const positive = { kind: 'constraint', ref: 'm1p1', quote };
+  const fact = { kind: 'fact', ref: 'm2p2', quote: sentence };
+  const approve = (items: unknown[]) =>
+    approveSummary(checked(history), JSON.stringify({ version: 1, items: [...items, fact] }));
+  const { candidate } = approve([positive, { ...positive, quote: correction }]);
+  if (!candidate) throw new Error('Expected valid original and correction');
+  expect(matchesSource(history, candidate)).toBe(true);
+  const forged = structuredClone(candidate);
+  const position = forged.references[0];
+  if (!position) throw new Error('Expected a coordinate');
+  position.offset = Array.from(source.slice(0, source.lastIndexOf(quote))).length;
+  expect.soft(matchesSource(history, forged)).toBe(false);
+  expect.soft(approve([positive]).reason).toBe('invalid_reference');
 });

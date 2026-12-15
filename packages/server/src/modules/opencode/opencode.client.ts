@@ -117,7 +117,16 @@ export type OpencodeClient = {
   forkSession(input: SessionRequest & { messageId?: string }): Promise<string>;
   sessionTodos(input: SessionRequest): Promise<Array<{ content: string; status: string; priority: string }>>;
   createTerminal: ReturnType<typeof terminalClient>;
-  readToolOutput(input: SessionRequest & { messageId: string; partId: string }): Promise<string | undefined>;
+  sessionMessage(
+    input: SessionRequest & { messageId: string },
+  ): Promise<import('@aw/shared/context').Messages[number] | undefined>;
+  readToolOutput(
+    input: SessionRequest & {
+      messageId: string;
+      partId: string;
+      allowSource?: (tool: string, input: unknown) => boolean;
+    },
+  ): Promise<string | undefined>;
   nativeToolBytes(directory: string, model: ModelRef): Promise<number>;
   sessionMessages(input: SessionRequest): Promise<import('@aw/shared/context').Messages>;
   summarizeSession(input: SessionRequest & { model: ModelRef }): Promise<void>;
@@ -193,7 +202,11 @@ export function parseModelRef(value: string): ModelRef {
 }
 
 /** OpencodeClient over the SDK of the hosted runtime. */
-export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): OpencodeClient {
+export function createRuntimeClient(
+  runtime: OpencodeRuntime,
+  log: Logger,
+  protection?: { enabled(): boolean; ready(directory: string): boolean },
+): OpencodeClient {
   const listeners = new Set<(event: OpencodeEvent) => void>();
   /**
    * Each subscriber handles each event on its own (D70): a defect in handling one event is logged with its stack and
@@ -282,6 +295,20 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     efforts: readonly ModelEffort[] = [],
     signal?: AbortSignal,
   ): Promise<{ model?: { providerID: string; modelID: string }; variant?: string }> {
+    // 所有同步/异步发送、斜杠指令、图像和无工具的内部处理器都经过 selection。
+    // 新进程首次访问已持久化会话时，config.get 初始化该目录的插件。
+    if (protection && !protection.ready(directory)) {
+      const { data } = await request('config.get', () =>
+        runtime.sdk().config.get({ directory }, requestOptions(signal)),
+      );
+      // 私有工作目录可能独立关闭原生能力。主界面开关不能代替实际配置。
+      const detached = data.compaction?.auto === false && data.compaction?.prune === false;
+      if ((detached || protection.enabled()) && !protection.ready(directory))
+        throw new AppError(
+          ErrorCode.AttemptContextBudget,
+          'AW request protection unavailable. Restart the supported OpenCode runtime before retrying.',
+        );
+    }
     const base = model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {};
     const explicit = model && model.providerId + '/' + model.modelId;
     if (!efforts.length || (explicit && !efforts.find((e) => e.model === explicit)?.variant)) return base;
@@ -384,7 +411,15 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       );
       return data.id;
     },
-    async readToolOutput({ sessionId, directory, messageId, partId, signal }) {
+    async sessionMessage({ sessionId, directory, messageId, signal }) {
+      return request('session.message', async () => {
+        const { data } = await runtime
+          .sdk()
+          .session.message({ sessionID: sessionId, directory, messageID: messageId }, requestOptions(signal));
+        return data.info.sessionID === sessionId && data.info.id === messageId ? data : undefined;
+      });
+    },
+    async readToolOutput({ sessionId, directory, messageId, partId, signal, allowSource }) {
       return request('session.message', async () => {
         try {
           const { data } = await runtime
@@ -399,6 +434,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
             part?.type === 'tool' &&
             part.state.status === 'completed' &&
             typeof part.state.output === 'string' &&
+            (!allowSource || allowSource(part.tool, part.state.input)) &&
             !part.state.attachments?.length
           )
             return part.state.output;

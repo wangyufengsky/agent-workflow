@@ -13,8 +13,8 @@ import bridge from './agent-workflow-bridge.ts';
 describe('agent-workflow-bridge 插件', () => {
   it('受管目录同时启用上下文压缩策略和本地 MCP、语言服务凭据隔离', async () => {
     const scope = createServer((req, res) => {
-      const enabled = req.url === '/scope?directory=%2Frepo' && req.headers.authorization === 'Bearer fixture';
-      res.end(JSON.stringify({ enabled }));
+      const enabled = req.url === '/policy?directory=%2Frepo' && req.headers.authorization === 'Bearer fixture';
+      res.end(JSON.stringify({ version: 2, enabled, accepted: req.url?.startsWith('/ready') }));
     });
     await new Promise<void>((resolve) => scope.listen(0, '127.0.0.1', resolve));
     try {

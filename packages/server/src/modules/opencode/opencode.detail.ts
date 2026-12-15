@@ -1,7 +1,8 @@
 import type { Prompts } from '@aw/builtin';
-import type { ContextDetailDTO } from '@aw/shared';
+import { budgetSnapshotSchema, type ContextDetailDTO } from '@aw/shared';
 import {
   activeWindow,
+  billedStep,
   DEFAULT_BYTES_PER_TOKEN,
   eligible,
   excessHistoryBytes,
@@ -17,22 +18,25 @@ import { type OpencodeClient, parseModelRef } from './opencode.client.ts';
 import { contextBasePrompt } from './opencode.config.ts';
 import type { createBudgetSnapshots } from './opencode.context.ts';
 import { type ContextOwner, recallToolName } from './opencode.context-owner.ts';
+import { sourcePolicy } from './opencode.source-policy.ts';
 import type { createContextSummaries } from './opencode.summaries.ts';
-
 import { sensitiveContext } from './opencode.summary-source.ts';
+import type { WindowStore } from './opencode.window-store.ts';
 
 const safe = (text: string) => (sensitiveContext.test(text) ? '…' : text);
 const PREVIEW_CHARS = 8192;
 function preview(text: string) {
   return { preview: text.slice(0, PREVIEW_CHARS), length: text.length, truncated: text.length > PREVIEW_CHARS };
 }
-function body(m: Messages[number]) {
+function body(m: Messages[number], managed = false) {
   return m.parts
     .flatMap((p) => {
-      if (p.type === 'text') return p.ignored ? [] : [safe(p.text)];
+      if (p.type === 'text')
+        return p.ignored || p.synthetic || p.text.includes('<system-reminder>') ? [] : [safe(p.text)];
+      if (p.type === 'tool' && (managed || !['read', 'grep', 'glob'].includes(p.tool))) return [safe(p.tool)];
       if (p.type === 'tool')
         return [
-          safe(`${p.tool} ${JSON.stringify(p.state.input)}`),
+          safe(p.tool),
           safe(
             p.state.status === 'completed'
               ? p.state.output
@@ -41,7 +45,7 @@ function body(m: Messages[number]) {
                 : p.state.status,
           ),
         ];
-      if (p.type === 'file') return [p.filename ?? p.mime];
+      if (p.type === 'file') return [p.mime];
       if (p.type === 'compaction') return ['compaction'];
       return [];
     })
@@ -51,6 +55,7 @@ export function createContextInspector(
   opencode: OpencodeClient,
   snapshots: ReturnType<typeof createBudgetSnapshots>,
   summaries: ReturnType<typeof createContextSummaries>,
+  windows: WindowStore,
   prompts: Prompts,
   mcpToolBytes: (execution: boolean) => number,
   canProject: (directory: string) => boolean,
@@ -89,8 +94,16 @@ export function createContextInspector(
     owner: ContextOwner;
   }): Promise<ContextDetailDTO> {
     const cached = sessionId ? snapshots.get(sessionId) : undefined;
-    const snapshot = cached?.ownerId === owner.id ? cached : undefined;
-    const budget = snapshot ?? null;
+    const saved = sessionId ? windows.latest(sessionId) : undefined;
+    const current =
+      saved && cached?.window?.requestId === saved.window.requestId
+        ? { ...saved, receipt: cached.receipt }
+        : (saved ?? cached);
+    const snapshot = current?.ownerId === owner.id ? current : undefined;
+    // 只有上游已响应的请求才能与账单、实际投影配对。预备中的新代永不覆盖前一回执。
+    const budget = snapshot ? budgetSnapshotSchema.parse(snapshot) : null;
+    const latest = snapshot?.window && sessionId ? windows.latest(sessionId, true) : undefined;
+    const delivered = latest?.ownerId === owner.id ? latest : undefined;
     const connected = sessionId && opencode.isConnected();
     const fallback = connected && !budget;
     const historyRequest = connected ? opencode.sessionMessages({ sessionId, directory }) : Promise.resolve([]);
@@ -133,7 +146,17 @@ export function createContextInspector(
         .filter(hasModelContent)
         .map((m) => m.info.id),
     );
-    const billed = reply?.role === 'assistant' ? reply.tokens : null;
+    const w = budget?.window;
+    const billed =
+      delivered && delivered.window.httpStatus !== null && (delivered.window.httpStatus ?? 0) < 400
+        ? billedStep(history, {
+            ...delivered.window,
+            model: delivered.model,
+            after: delivered.after,
+            limit: delivered.limit,
+          })
+        : undefined;
+    const legacy = !w && reply?.role === 'assistant' ? reply.tokens : undefined;
     const limit = budget
       ? budget.limit
       : (catalog?.available.find((m) => `${m.providerId}/${m.modelId}` === model)?.inputBudget ?? null);
@@ -145,11 +168,12 @@ export function createContextInspector(
         Buffer.byteLength(user?.system ?? '');
     const toolsBytes = budget ? 0 : mcpToolBytes(owner.kind === 'attempt') + native;
     // 有回执时展示当时实际发送的引用；重建才读取此物理会话当前的权限。
-    const recall = snapshot
-      ? recallToolName(owner.kind)
-      : connected
-        ? await recallTool(owner, sessionId, directory, user?.agent)
-        : undefined;
+    const recall =
+      snapshot && !w
+        ? recallToolName(owner.kind)
+        : connected
+          ? await recallTool(owner, sessionId, directory, user?.agent)
+          : undefined;
     const manager = owner.kind === 'assistant' ? summaries.manager : undefined;
     const subject = { conversationId: owner.id, sessionId: sessionId ?? '' };
     const summary = !sessionId
@@ -160,9 +184,53 @@ export function createContextInspector(
           : null
         : (summaries.get(sessionId, owner) ?? null);
     // 进程重启或快照淘汰后只能按当前规则重建，不能把后来发布的摘要冒充历史发送记录。
-    let receipt = snapshot?.receipt;
+    let receipt = w ? delivered?.receipt : snapshot?.receipt;
+    const pair = delivered?.window;
+    if (receipt && pair?.covered && active[pair.covered - 1]?.info.id === pair.last)
+      receipt = {
+        ...receipt,
+        summarized: active
+          .slice(0, pair.covered)
+          .map((m) => m.info.id)
+          .filter((id) => id !== pair.userId),
+      };
+    const readable = !!w && !!connected && !!recall && !!sessionId && windows.visible(owner, { sessionId, directory });
+    const sources = new Map<string, string[]>();
+    if (readable && sessionId && owner.kind === 'assistant') {
+      const at = windows.bind(owner, { sessionId, directory });
+      const checkpoint = windows.read(at).checkpoint;
+      if (checkpoint) {
+        const allowed = await sourcePolicy(opencode, { sessionId, directory }, user?.agent);
+        for (let from = 0; from < checkpoint.through; from += 128) {
+          for (const row of windows.list(sessionId, from, Math.min(128, checkpoint.through - from))) {
+            const m = active[row.seq - 1];
+            if (!m || m.info.id !== row.id || row.disposition === 'restricted') continue;
+            const parts = new Set(row.parts.map((p) => p.id));
+            sources.set(
+              row.id,
+              m.parts.flatMap((p) => {
+                if (!parts.has(p.id)) return [];
+                if (
+                  p.type === 'tool' &&
+                  allowed(p.tool, p.state.input) &&
+                  !(p.state.status === 'completed' && p.state.attachments?.length)
+                )
+                  return [p.id];
+                if (p.type === 'text' && !p.synthetic && !p.ignored && !sensitiveContext.test(p.text)) return [p.id];
+                return [];
+              }),
+            );
+          }
+        }
+      }
+    }
+    const projection =
+      receipt?.pieces?.map((p) => ({
+        ...p,
+        ...(p.partId && { source: sources.get(p.messageId)?.includes(p.partId) ?? false }),
+      })) ?? [];
     let countedWindow = active;
-    const reconstructed = !receipt && !!sessionId && (!!summary || canProject(directory));
+    const reconstructed = !w && !receipt && !!sessionId && (!!summary || canProject(directory));
     if (reconstructed) {
       const excess = excessHistoryBytes(historySize(active), limit, systemBytes + toolsBytes, 0, rate);
       const window = projectWindow(active, excess, requestRecallTool(recall, user?.tools), summary ?? undefined);
@@ -181,7 +249,17 @@ export function createContextInspector(
     const messages = history.map((m) => {
       const id = m.info.id;
       const archived = !live.has(id);
-      const hasSummary = !archived && (removed.has(id) || id === receipt?.anchor);
+      const hasSummary = !archived && (removed.has(id) || (!w && id === receipt?.anchor));
+      const redacted =
+        !!w &&
+        (!readable ||
+          m.parts.some(
+            (p) =>
+              (p.type === 'tool' && /_(?:recall|inspect_session_request|check_session_task)$/.test(p.tool)) ||
+              (p.type === 'text' &&
+                (p.synthetic || sensitiveContext.test(p.text) || p.text.includes('<system-reminder>'))),
+          ));
+      const fields = redacted ? [] : sources.get(id);
       const parts = m.parts.map((p) => {
         if (archived || hasSummary || !foldedIds.has(p.id) || p.type !== 'tool' || p.state.status !== 'completed')
           return p;
@@ -207,10 +285,11 @@ export function createContextInspector(
               : 'kept';
       const tokens = counted(m);
       const projectedTokens =
-        archived || removed.has(id)
+        archived || removed.has(id) || (w && !sent.has(id))
           ? 0
-          : id === receipt?.anchor
-            ? Math.ceil(Buffer.byteLength(SUMMARY_LABEL + receipt.summaryText) / rate)
+          : !w && id === receipt?.anchor
+            ? (budget?.summaryTokens ??
+              Math.ceil(Buffer.byteLength(SUMMARY_LABEL + (receipt.summaryText ?? '')) / rate))
             : counted({ ...m, parts });
       const firstText = m.parts.find((p) => p.type === 'text' && !p.ignored);
       const title =
@@ -219,7 +298,7 @@ export function createContextInspector(
           ? safe(firstText.text).slice(0, 72)
           : (m.parts.find((p) => p.type !== 'reasoning')?.type ?? m.info.role));
       const actual =
-        receipt?.anchor === id && (!manager || (!!summary && receipt.summaryText === summary.summaryText))
+        !w && receipt?.anchor === id && (!manager || (!!summary && receipt.summaryText === summary.summaryText))
           ? SUMMARY_LABEL + safe(receipt.summaryText ?? '')
           : status === 'folded'
             ? body({ ...m, parts })
@@ -231,9 +310,16 @@ export function createContextInspector(
         status,
         tokens,
         projectedTokens,
-        title,
-        ...preview(body(m)),
-        sent: !budget?.blocked && !archived && (receipt ? sent.has(id) : nativeSent.has(id)),
+        // 允许对账当前角色固定的回查工具名。即使可查也不展示回查参数、结果或可重放坐标。
+        title: redacted
+          ? readable && m.parts.some((p) => p.type === 'tool' && p.tool === recallToolName(owner.kind))
+            ? recallToolName(owner.kind)
+            : ''
+          : safe(title),
+        ...(redacted && { redacted: true }),
+        ...(fields?.length && { sources: fields }),
+        ...preview(redacted ? '' : body(m, !!w)),
+        sent: w ? sent.has(id) : !budget?.blocked && !archived && (receipt ? sent.has(id) : nativeSent.has(id)),
       } satisfies ContextDetailDTO['messages'][number];
     });
     const raw = historySize(countedWindow);
@@ -248,12 +334,13 @@ export function createContextInspector(
     return {
       reconstructed,
       budget,
+      ...(w && { lastSent: delivered ? budgetSnapshotSchema.parse(delivered) : null, projection }),
       historyEstimate: Object.values(historyParts).reduce((a, b) => a + b, 0),
       historyParts,
       model,
       limit,
-      cacheRead: billed?.cache.read ?? null,
-      measuredInput: billed ? billed.input + billed.cache.read + billed.cache.write : null,
+      cacheRead: billed?.cacheRead ?? legacy?.cache.read ?? null,
+      measuredInput: billed?.total ?? (legacy ? legacy.input + legacy.cache.read + legacy.cache.write : null),
       managed: !!snapshot || reconstructed || !!summary,
       stopped,
       compactionRequests: history.filter((m) => m.info.role === 'user' && m.parts.some((p) => p.type === 'compaction'))
@@ -264,7 +351,14 @@ export function createContextInspector(
       summary,
       ...(manager && {
         manual: !sessionId ? ('missing' as const) : connected ? ('ready' as const) : ('offline' as const),
-        management: manager.status(subject, !!snapshot?.receipt.anchor && !!summary, !!summary),
+        management: manager.status(
+          subject,
+          !!summary &&
+            (w
+              ? projection.some((p) => p.kind === 'summary' && p.messageId === summary.uptoMessageId)
+              : !!snapshot?.receipt.anchor),
+          !!summary,
+        ),
       }),
       folded,
       messages,

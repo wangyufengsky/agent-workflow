@@ -39,12 +39,15 @@ beforeAll(async () => {
           npm: '@ai-sdk/openai-compatible',
           name: 'Intranet',
           options: { baseURL: `https://${MODEL_HOST}:${(model.address() as AddressInfo).port}/v1`, apiKey: 'unused' },
-          models: { [MODEL]: { name: 'Intranet' } },
+          models: { [MODEL]: { name: 'Intranet', limit: { context: 131072, output: 8192 } } },
         },
       },
     }),
   );
-  t = await createTestApp({ realOpencode: true, env: { ...process.env, OPENCODE_CONFIG: configFile } });
+  t = await createTestApp({
+    realOpencode: true,
+    env: { ...process.env, OPENCODE_CONFIG: configFile, OPENCODE_DISABLE_MODELS_FETCH: '1' },
+  });
   await t.call(updateSettingsOp, { 'network.extraCaCerts': certificates.caPem, 'network.proxy': proxy.url });
   await t.app.start(t.port);
 });

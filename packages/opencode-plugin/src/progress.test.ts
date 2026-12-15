@@ -1,0 +1,85 @@
+import type { ProgressRecord } from '@aw/shared';
+import { type Messages, writeAction } from '@aw/shared/context';
+import { expect, it } from 'vitest';
+import { feedback, progress } from './progress.ts';
+import { nameOf, readWire, workingSet } from './wire.ts';
+
+function next(i: number, tool: string, input: unknown, output: string, prior?: ProgressRecord) {
+  const step = {
+    info: { id: 'm' + i, role: 'assistant' },
+    parts: [{ type: 'tool', tool, state: { status: 'completed', input, output } }],
+  };
+  return progress([step] as unknown as Messages, 'request', prior);
+}
+
+it('K11 跨重启连续查询时钟或目录不能靠变化的输出和调用说明清零', () => {
+  let prior: ProgressRecord | undefined;
+  const tips: number[] = [];
+  for (let i = 1; i <= 9; i++) {
+    const command = i % 2 ? 'date +%s' : 'pwd';
+    prior = next(
+      i,
+      'bash',
+      { command, description: String(i) },
+      i % 2 ? String(1000 + i) : '/demo',
+      prior && structuredClone(prior),
+    );
+    if (feedback(prior)) tips.push(i);
+  }
+  expect(tips).toEqual([3, 5, 8]);
+  expect(prior).toMatchObject({ count: 9, writes: 0 });
+});
+it('K11 不同文件和页码即使同文也有证据，调换参数顺序不能冒充新分页', () => {
+  let prior: ProgressRecord | undefined;
+  for (let i = 1; i <= 12; i++) {
+    prior = next(i, 'read', { filePath: 'file-' + (i % 2), offset: i }, 'ok', prior);
+    expect(prior.count).toBe(0);
+  }
+  const same = next(13, 'read', { offset: 12, filePath: 'file-0' }, 'ok', prior);
+  expect(same.count).toBe(1);
+  const wait = next(14, 'agent-workflow-app_wait_for_sessions', {}, '{"waitId":"turn"}', same);
+  expect(wait.count).toBe(0);
+});
+it('K11 变更动作与只读查询分开，保存回执、结束计划和撤回工作都须防重', () => {
+  const writes = (name: string, action: string) => writeAction('agent-workflow-app_' + name, { action });
+  expect(writes('check_session_task', 'check')).toBe(false);
+  expect(writes('check_session_task', 'save')).toBe(true);
+  expect(writes('manage_session_schedule', 'list')).toBe(false);
+  expect(writes('manage_session_schedule', 'edit')).toBe(true);
+  expect(writes('report_schedule_result', 'completed')).toBe(true);
+  expect(writes('cancel_session_work', 'stop')).toBe(true);
+});
+it('K10 同名后缀不享受内置工具豁免，按需加载只选完整名称', () => {
+  const extras = Array.from({ length: 40 }, (_, i) => ({
+    name: 'other_' + i + '_recall',
+    description: 'x'.repeat(5000),
+  }));
+  const tools = [{ name: 'agent-workflow-app_recall' }, { name: 'read' }, ...extras];
+  const wire = readWire(JSON.stringify({ messages: [], tools }));
+  const chosen = workingSet(wire, '读取历史', 230000, [], true, { requested: ['other_24_recall'] }).map(nameOf);
+  expect(chosen).toContain('agent-workflow-app_recall');
+  expect(chosen.filter((name) => name.startsWith('other_'))).toEqual(['other_24_recall']);
+});
+
+it('K10 系统点名的工具在授权目录中优先，不从指令合成未开放的工具', () => {
+  const prerequisite = 'agent-workflow-app_suggest_development';
+  const absent = 'agent-workflow-app_disabled';
+  const prompt = 'Call ' + prerequisite + ' before any inspection. Never use ' + absent + '.';
+  const tools = [
+    ...Array.from({ length: 45 }, (_, i) => ({ name: 'agent-workflow-app_admin_' + i, description: 'x'.repeat(3090) })),
+    { name: prerequisite, description: 'x'.repeat(1600) },
+  ];
+  for (const body of [
+    { messages: [{ role: 'system', content: prompt }] },
+    { messages: [{ role: 'developer', content: [{ type: 'text', text: prompt }] }] },
+    { messages: [], system: prompt },
+    { input: [], instructions: prompt },
+    { contents: [], systemInstruction: { parts: [{ text: prompt }] } },
+  ]) {
+    const wire = readWire(JSON.stringify({ ...body, tools }));
+    const chosen = workingSet(wire, '修改标题', 88000, [], false).map(nameOf);
+    expect(chosen).toContain(prerequisite);
+    expect(chosen).not.toContain(absent);
+    expect(chosen.length).toBeLessThan(tools.length);
+  }
+});

@@ -97,7 +97,15 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
         }
         await settleSummary(t, id);
         const data = await inspect();
-        expect(data.management?.events.filter((e) => e.status === 'generated')).toHaveLength(Math.min(i, 3));
+        expect(
+          data.management?.events.filter((e) => e.status === 'generated'),
+          JSON.stringify({
+            i,
+            calls: managers().length,
+            events: data.management?.events.map((e) => [e.status, e.reason]),
+            errors: t.logs.filter((l) => l.msg === 'context manager unavailable').map((l) => l.err?.message),
+          }),
+        ).toHaveLength(Math.min(i, 3));
         const refs = data.management?.references ?? [];
         expect(refs.length).toBe(Math.min(i, 3));
         for (const ref of refs) {

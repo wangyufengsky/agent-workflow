@@ -1,4 +1,27 @@
 import type { ProjectionReceipt } from '../contracts/api/context.ts';
+
+export {
+  anchorText,
+  checkpoint,
+  closed,
+  closedThrough,
+  receipt,
+  revision,
+  verifyPrefix,
+  writeAction,
+} from './checkpoint.ts';
+export { restriction, sensitiveContext, statements, verifiedExcerpt } from './evidence.ts';
+export {
+  billedStep,
+  EMERGENCY_RATIO,
+  FORCE_RATIO,
+  inputBand,
+  RECOVERY_RATIO,
+  type UsageSample,
+  WARM_RATIO,
+  windowMargin,
+} from './thresholds.ts';
+
 import { bytes, historySize, SUMMARY_LABEL } from './budget.ts';
 import { hasModelContent, type Messages } from './messages.ts';
 

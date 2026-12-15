@@ -56,6 +56,12 @@ export function watchSessions(
     settings: { get(key: 'ai.contextEngine'): boolean };
     taskPolicy(id: string): TaskPermissionPolicy;
     readonlyPolicy(kind: AttemptKind, id: string): ReadonlyPermissionPolicy | undefined;
+    recoverContext(
+      id: string,
+      taskId: string | null,
+      at: { directory: string; sessionId: string },
+      signal: AbortSignal,
+    ): Promise<void>;
     permissionReviewer: PermissionReviewer;
     opencode: OpencodeClient;
     prompts: Prompts;
@@ -108,7 +114,7 @@ export function watchSessions(
       if (session.contextModel) {
         if (session.recovery || !deps.settings.get('ai.contextEngine'))
           return blockContext(session.sessionId, attempt.id);
-        await recover(attempt, session, session.contextModel);
+        await recover(attempt, session);
       } else {
         failSession(attempt, session, session.contextOverflow);
         state.releaseSession(session);
@@ -373,7 +379,7 @@ export function watchSessions(
     });
   }
 
-  async function recover(attempt: Attempt, session: LiveSession, model: NonNullable<LiveSession['contextModel']>) {
+  async function recover(attempt: Attempt, session: LiveSession) {
     const { sessionId, directory } = session;
     const signal = session.delegation.signal;
     const messageId = createMessageId(deps.clock.now());
@@ -381,10 +387,10 @@ export function watchSessions(
     session.contextOverflow = null;
     deps.log.info({ attemptId: attempt.id, sessionId }, 'context overflow recovery started');
     try {
-      // V1 在失败的 runner 退出前已发布 idle；先等待其释放，否则 summarize.loop 会加入旧 runner。
+      // V1 在失败的 runner 退出前已发布 idle；先等待其释放，否则新请求会加入旧 runner。
       await state.stopSession(session, signal);
       if (signal.aborted) return;
-      await deps.opencode.summarizeSession({ sessionId, directory, model, signal });
+      await deps.recoverContext(attempt.id, attempt.taskId, { sessionId, directory }, signal);
       if (signal.aborted) return;
       if (!deps.settings.get('ai.contextEngine')) return blockContext(sessionId, attempt.id);
       session.recovery.phase = 'resuming';

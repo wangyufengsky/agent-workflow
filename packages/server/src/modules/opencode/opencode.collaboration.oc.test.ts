@@ -101,7 +101,7 @@ it('@opencode 同目录的真实 MCP 调用按会话可见，物理连接独立'
         [providerId]: {
           npm: '@ai-sdk/openai-compatible',
           options: { apiKey: 'unused', baseURL: 'http://127.0.0.1:' + address.port + '/v1' },
-          models: { sample: { name: 'Sample', tool_call: true } },
+          models: { sample: { name: 'Sample', tool_call: true, limit: { context: 131072, output: 8192 } } },
         },
       },
       lsp: {

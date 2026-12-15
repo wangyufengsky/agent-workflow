@@ -131,9 +131,10 @@ it.each(['png', 'jpeg'])(
               npm: '@ai-sdk/openai-compatible',
               options: { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: 'unused' },
               models: {
-                text: { name: 'Text', tool_call: true },
+                text: { name: 'Text', tool_call: true, limit: { context: 131072, output: 8192 } },
                 vision: {
                   name: 'Vision',
+                  limit: { context: 131072, output: 8192 },
                   attachment: true,
                   modalities: { input: ['text', 'image'], output: ['text'] },
                 },

@@ -122,7 +122,7 @@ beforeEach(async () => {
           npm: '@ai-sdk/openai-compatible',
           name: 'Scripted',
           options: { baseURL: 'http://127.0.0.1:' + (model.address() as AddressInfo).port + '/v1', apiKey: 'unused' },
-          models: { scripted: { name: 'Scripted', tool_call: true } },
+          models: { scripted: { name: 'Scripted', tool_call: true, limit: { context: 131072, output: 8192 } } },
         },
       },
     }),

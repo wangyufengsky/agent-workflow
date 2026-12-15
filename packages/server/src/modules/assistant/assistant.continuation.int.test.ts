@@ -24,6 +24,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { recordWindow } from '../../../test/helpers/window.ts';
 
 let t: TestApp;
 beforeEach(async () => {
@@ -270,16 +271,21 @@ it.each(['compaction fails', 'retry overflows'])('自动恢复后仍超窗时可
       completed: first.promise,
     }))
     .mockImplementation(original);
-  const compactor = vi.spyOn(t.fake, 'summarizeSession');
+  const native = vi.spyOn(t.fake, 'summarizeSession');
+  const compactor = vi.spyOn(t.fake, 'sessionMessages');
   if (scenario === 'compaction fails') compactor.mockRejectedValueOnce(new Error('compactor failed'));
   else t.fake.enqueue(script().error('ContextOverflowError', 'still too long'));
   const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (v) => v.id === c.id && !v.busy);
   const text = '继续核对这份资料';
   await t.call(sendAssistantMessageOp, { id: c.id, text, context: { page: 'home', params: {} } });
-  t.app.services.assistant.manageContext(c.id, 'opencode/fake-model');
+  const input = prompts.mock.calls[0]?.[0];
+  if (!input) throw new Error('Missing request');
+  await recordWindow(t, input);
   first.resolve({ error: { name: 'ContextOverflowError', data: { message: 'too long' } } });
   await idle;
-  expect(compactor).toHaveBeenCalledTimes(1);
+  // 首次取数失败不重读，发布前复核成功取得的全部闭合历史。
+  expect(compactor).toHaveBeenCalledTimes(scenario === 'compaction fails' ? 1 : 2);
+  expect(native).not.toHaveBeenCalled();
   expect(prompts).toHaveBeenCalledTimes(scenario === 'compaction fails' ? 1 : 2);
   expect(new Set(prompts.mock.calls.map(([p]) => p.sessionId)).size).toBe(1);
   const child = (

@@ -39,6 +39,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { recordWindow } from '../../../test/helpers/window.ts';
 
 let t: TestApp;
 let a: string;
@@ -425,8 +426,15 @@ it('发起联系审批后真实超窗恢复，重试换调用号也不能再次�
   const ask = { project: project.name, goal: '核实退单', expected: '数值' };
   const prompt = t.fake.promptAssistant.bind(t.fake);
   const prompts = vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
-    t.app.services.assistant.manageContext(a, 'opencode/fake-model');
-    return prompt(input);
+    const proof = recordWindow(t, input);
+    const original = prompt(input);
+    return {
+      ...original,
+      completed: original.completed.then(async (result) => {
+        await proof;
+        return result;
+      }),
+    };
   });
   t.fake.enqueue(script().callAppTool('contact_session', ask).error('ContextOverflowError', 'too long'));
   t.fake.enqueue(script().callAppTool('contact_session', ask).text('申请待用户确认'));

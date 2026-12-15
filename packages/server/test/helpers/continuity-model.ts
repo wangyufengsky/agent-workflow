@@ -1,31 +1,50 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 
-const schema = z.object({
+const schema = z.looseObject({
   stream: z.boolean().optional(),
   model: z.string(),
-  messages: z.array(z.object({ role: z.string(), content: z.unknown() })),
-  tools: z.array(z.object({ function: z.object({ name: z.string() }) })).optional(),
+  messages: z.array(
+    z.looseObject({
+      role: z.string(),
+      content: z.unknown(),
+      tool_call_id: z.string().optional(),
+      tool_calls: z
+        .array(z.looseObject({ id: z.string(), function: z.looseObject({ name: z.string(), arguments: z.string() }) }))
+        .optional(),
+    }),
+  ),
+  tools: z.array(z.looseObject({ function: z.looseObject({ name: z.string() }) })).optional(),
 });
-type Completion = z.infer<typeof schema>;
-type Call = { name: string; args: Record<string, unknown> };
+export type Completion = z.infer<typeof schema>;
+export type Call = { name: string; args: Record<string, unknown> };
+type Reply = string | Call[] | { status: number; message: string; code: string };
 export const controlledModel = 'aw-continuity/primary';
 export const managerModel = 'aw-reviewer/manager';
 /** 真实 OpenCode 连接的进程内兼容端点，记录线上请求形状；仅供合成数据使用。 */
 export async function startContinuityModel(
-  respond: (body: Completion) => string | Call[] | Promise<string | Call[]>,
+  respond: (body: Completion, toolDigest: string) => Reply | Promise<Reply>,
   primaryContext = 16000,
+  output = 3000,
 ) {
   const requests: Completion[] = [];
+  let inFlight = 0,
+    peak = 0;
+  const wire: { bytes: number; hasPrivateHeader: boolean }[] = [];
   const errors: unknown[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Uint8Array[] = [];
     for await (const chunk of req) chunks.push(chunk);
     try {
-      const body = schema.parse(JSON.parse(Buffer.concat(chunks).toString()));
+      const raw: unknown = JSON.parse(Buffer.concat(chunks).toString());
+      // zod 解析定义会重排键。对照插件时须从收到的对象直接计算指纹。
+      const body = schema.parse(raw);
+      const tools = typeof raw === 'object' && raw && 'tools' in raw ? raw.tools : [];
+      const toolDigest = createHash('sha256').update(JSON.stringify(tools)).digest('hex');
       if (
         body.model === 'manager' &&
         (req.headers.authorization !== 'Bearer test-only-review' || !req.url?.startsWith('/review/'))
@@ -48,8 +67,24 @@ export async function startContinuityModel(
         return;
       }
       requests.push(body);
+      wire.push({
+        bytes: Buffer.concat(chunks).byteLength,
+        hasPrivateHeader: Object.keys(req.headers).some((k) => k.startsWith('x-aw-')),
+      });
       const index = requests.length;
-      const answer = await respond(body);
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      res.once('finish', () => {
+        inFlight--;
+      });
+      const answer = await respond(body, toolDigest);
+      if (typeof answer === 'object' && !Array.isArray(answer)) {
+        res.writeHead(answer.status, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({ error: { message: answer.message, code: answer.code, type: 'invalid_request_error' } }),
+        );
+        return;
+      }
       const delta =
         typeof answer === 'string'
           ? { role: 'assistant', content: answer }
@@ -91,7 +126,7 @@ export async function startContinuityModel(
           name: 'Controlled',
           options: { baseURL: 'http://127.0.0.1:' + address.port + '/v1', apiKey: 'unused' },
           models: {
-            primary: { name: 'Primary', tool_call: true, limit: { context: primaryContext, output: 3000 } },
+            primary: { name: 'Primary', tool_call: true, limit: { context: primaryContext, output } },
           },
         },
         'aw-reviewer': {
@@ -107,6 +142,8 @@ export async function startContinuityModel(
   );
   return {
     requests,
+    peak: () => peak,
+    wire,
     errors,
     env: { ...process.env, OPENCODE_CONFIG: path },
     async close() {

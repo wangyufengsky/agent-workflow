@@ -17,13 +17,14 @@ import {
   updateRoleOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
 import { inboxOpens } from '../../../test/helpers/tasks.ts';
+import { recordWindow } from '../../../test/helpers/window.ts';
 import { OpencodeEventType } from '../opencode/index.ts';
 
 let t: TestApp;
@@ -153,22 +154,16 @@ describe('尝试的结束条件（12 §4.2）', () => {
     });
   });
 
-  it.each(['summary-fails', 'overflows-again'])('原生恢复失败后原尝试干净停止（%s）', async (scenario) => {
+  it.each(['summary-fails', 'overflows-again'])('受管恢复失败后原尝试干净停止（%s）', async (scenario) => {
     await t.call(updateSettingsOp, { 'ai.contextEngine': true });
     t.fake.enqueue(script().hang());
     const started = await startAttempt();
     const sessionId = started.opencodeSessionId;
     if (!sessionId) throw new Error('Missing session');
-    let summaries = 0;
-    t.fake.summarizeSession = async () => {
-      summaries++;
-      if (scenario === 'summary-fails') throw new Error('Compaction failed');
-      t.fake.replay([
-        { type: OpencodeEventType.Compacted, sessionId },
-        { type: OpencodeEventType.Idle, sessionId },
-      ]);
-    };
-    t.app.services.attempts.manageContext(sessionId, 'opencode/fake-model');
+    const native = vi.spyOn(t.fake, 'summarizeSession');
+    await recordWindow(t, { sessionId, directory: repo.path });
+    const reads = vi.spyOn(t.fake, 'sessionMessages');
+    if (scenario === 'summary-fails') reads.mockRejectedValueOnce(new Error('Checkpoint failed'));
     t.fake.enqueue(script().error('ContextOverflowError', 'context length exceeded'));
     const failed = reaches('failed');
     t.fake.replay([
@@ -184,7 +179,8 @@ describe('尝试的结束条件（12 §4.2）', () => {
       nudges: 0,
       error: { code: ErrorCode.AttemptContextBudget },
     });
-    expect(summaries).toBe(1);
+    expect(native).not.toHaveBeenCalled();
+    expect(reads).toHaveBeenCalledTimes(scenario === 'summary-fails' ? 1 : 2);
     expect(t.fake.prompts.map((p) => p.sessionId)).toEqual(
       scenario === 'summary-fails' ? [sessionId] : [sessionId, sessionId],
     );
@@ -216,10 +212,11 @@ describe('尝试的结束条件（12 §4.2）', () => {
         },
         { type: OpencodeEventType.Idle, sessionId },
       ]);
-    t.app.services.attempts.manageContext(sessionId, 'opencode/fake-model');
+    await recordWindow(t, { sessionId, directory: repo.path });
     t.fake.enqueue(script().hang());
     overflow();
     const messageId = await resumed.promise;
+    await recordWindow(t, { sessionId, directory: repo.path }, 200);
     unwatch();
     t.fake.replay([
       {
@@ -233,12 +230,13 @@ describe('尝试的结束条件（12 §4.2）', () => {
       },
     ]);
     const done = reaches('succeeded');
+    await recordWindow(t, { sessionId, directory: repo.path });
     t.fake.enqueue(script().callTool('submit_result', submit));
     overflow();
     expect((await done).attempt).toMatchObject({ id: started.id, nudges: 0 });
     expect(t.fake.prompts.map((p) => p.sessionId)).toEqual([sessionId, sessionId, sessionId]);
   });
-  it('原生恢复期间取消立即释放会话，迟到的摘要不能再发送', async () => {
+  it('受管恢复期间取消立即释放会话，迟到的读取不能再发送', async () => {
     await t.call(updateSettingsOp, { 'ai.contextEngine': true });
     t.fake.enqueue(script().hang());
     const started = await startAttempt(),
@@ -246,11 +244,12 @@ describe('尝试的结束条件（12 §4.2）', () => {
     if (!sessionId) throw new Error('Missing session');
     const entered = Promise.withResolvers<void>(),
       reply = Promise.withResolvers<void>();
-    t.fake.summarizeSession = async () => {
+    t.fake.sessionMessages = async () => {
       entered.resolve();
-      return reply.promise;
+      await reply.promise;
+      return [];
     };
-    t.app.services.attempts.manageContext(sessionId, 'opencode/fake-model');
+    await recordWindow(t, { sessionId, directory: repo.path });
     t.fake.replay([
       {
         type: OpencodeEventType.Error,

@@ -5,11 +5,26 @@ import ts from 'typescript';
 const source = new URL('../packages/opencode-plugin/src/', import.meta.url);
 const dist = new URL('../packages/opencode-plugin/dist/', import.meta.url);
 await mkdir(dist, { recursive: true });
-for (const name of ['agent-workflow-bridge', 'context', 'edits', 'projection', 'budget', 'messages', 'limits']) {
+for (const name of [
+  'agent-workflow-bridge',
+  'context',
+  'edits',
+  'projection',
+  'budget',
+  'messages',
+  'limits',
+  'evidence',
+  'transport',
+  'window',
+  'progress',
+  'wire',
+  'checkpoint',
+  'thresholds',
+]) {
   const { outputText } = ts.transpileModule(
     (
       await readFile(
-        ['projection', 'budget', 'messages', 'limits'].includes(name)
+        ['projection', 'budget', 'messages', 'limits', 'evidence', 'checkpoint', 'thresholds'].includes(name)
           ? new URL(`../../shared/src/context/${name}.ts`, source)
           : new URL(`${name}.ts`, source),
         'utf8',

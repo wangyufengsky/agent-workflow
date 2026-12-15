@@ -50,6 +50,7 @@ import {
   type PermissionRule,
   producedEntity,
   type RecallInput,
+  type RecallToolInput,
   RuntimeStatus,
   type SendAssistantMessageRequest,
   ServerEventType,
@@ -91,6 +92,7 @@ import {
   type SessionDispatcher,
   SessionPurpose,
   ToolCallStatus,
+  type WindowStore,
 } from '../opencode/index.ts';
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
@@ -134,12 +136,14 @@ export type AssistantServiceDeps = {
   settings: SettingsService;
   attachments: AttachmentsService;
   context: ContextRenderer;
+  queueManual(id: string, sessionId: string, directory: string): void;
   compactContext(
     id: string,
     input: Parameters<OpencodeClient['summarizeSession']>[0],
     reason: 'manual' | 'overflow',
   ): Promise<void>;
   cancelSummary(owner: { sessionId: string; conversationId: string }, reason: string): void;
+  windows(): WindowStore;
   summarySource: (
     conversationId: string,
     sessionId: string,
@@ -331,6 +335,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
   const terminals = createTerminals(opencode, workspaceOf, runDirectory);
   const history = createAssistantHistory({
+    userInputs: usage.userInputs,
     writes: development.writes,
     db,
     unit,
@@ -810,6 +815,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const signal = turn.delegation.signal;
     turn.completion = request.completed
       .then(async (outcome) => {
+        if (disposed) return outcome;
         if (
           outcome.error?.name !== CONTEXT_OVERFLOW_ERROR ||
           !turn.contextModel ||
@@ -850,6 +856,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
 
   function completeTurn(c: Conversation, turn: Turn, outcome: TurnOutcome): void {
+    // 关闭后的迟到回执由新实例通过持久化投递记录核实。旧实例不能再次结算。
+    if (disposed) return;
     turn.outcome = outcome;
     const state = live.get(c.id);
     // runtime lost、停止或旧请求迟到，不能借同一个 session 结束之后的新轮。
@@ -1529,6 +1537,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const state = liveOf(id);
     if (state.deleting) throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is being deleted`, { id });
     state.summaryLifetime.abort();
+    if (c.opencodeSessionId) deps.windows().cancelManual(c.opencodeSessionId);
     if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.queued) {
       if (state.automaticQueue) {
@@ -1696,6 +1705,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     isFilesDirectory(path: string) {
       return dirname(path) === join(directory, ASSISTANT_FILES_DIR);
     },
+    userInputs: history.userInputs,
+    retainsSession(sessionId: string) {
+      return sessions.has(sessionId) || !!repo.findBySession(sessionId);
+    },
     contextOwner(sessionId: string, path: string) {
       const id = sessions.get(sessionId);
       if (!id || live.get(id)?.turn?.directory !== path) return undefined;
@@ -1706,10 +1719,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         state.turn.compacting ||
         state.stopping ||
         state.deleting ||
-        get(id).opencodeSessionId !== sessionId
+        state.turn.delegation.signal.aborted ||
+        (state.turn.restricted ? state.turn.physicalId !== sessionId : get(id).opencodeSessionId !== sessionId)
       )
         return undefined;
-      return { kind: 'assistant' as const, id, taskId: null };
+      return { kind: 'assistant' as const, id, taskId: null, ...(state.turn.restricted && { temporary: true }) };
     },
     hasPhysicalSession(id: string, sessionId: string) {
       return repo.findConversation(id)?.opencodeSessionId === sessionId;
@@ -1750,7 +1764,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const turn = live.get(id)?.turn;
       if (turn) turn.contextModel = model;
     },
-    recall(c: Conversation, input: RecallInput, signal?: AbortSignal) {
+    recall(c: Conversation, input: RecallToolInput, signal?: AbortSignal) {
       if (!c.opencodeSessionId || sessions.get(c.opencodeSessionId) !== c.id || !c.isolated)
         throw new AppError(ErrorCode.NotFound, 'No current assistant session for recall');
       const physical = c.opencodeSessionId;
@@ -1764,7 +1778,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         },
         input,
         signal,
-        () => deps.summarySource(c.id, physical, input, signal),
+        deps.windows(),
+        { kind: 'assistant', id: c.id, taskId: null },
+        (coord) => deps.summarySource(c.id, physical, coord, signal),
       );
     },
     contextSource(id: string) {
@@ -2034,10 +2050,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     async compact(id: string) {
       if (get(id).archived || !opencode.isConnected())
         throw new AppError(ErrorCode.AssistantModelUnavailable, 'The conversation is archived or offline');
-      if (busy(id)) throw new AppError(ErrorCode.AssistantBusy, 'Conversation is busy');
       const source = this.contextSource(id);
+      if (busy(id)) {
+        if (!source.sessionId || !settings.get('ai.contextEngine') || live.get(id)?.stopping || live.get(id)?.deleting)
+          throw new AppError(ErrorCode.AssistantBusy, 'Conversation is busy');
+        deps.queueManual(id, source.sessionId, source.directory);
+        publish(id);
+        return;
+      }
       if (!source.sessionId) throw new AppError(ErrorCode.AssistantModelUnavailable, 'Missing active session');
       const state = liveOf(id);
+      if (state.summaryLifetime.signal.aborted) state.summaryLifetime = new AbortController();
+      const signal = state.summaryLifetime.signal;
       state.sending = true;
       publish(id);
       try {
@@ -2048,6 +2072,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           {
             directory: source.directory,
             sessionId: source.sessionId,
+            signal,
             model: parseModelRef(model),
           },
           'manual',

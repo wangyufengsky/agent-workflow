@@ -1,0 +1,282 @@
+import type { ActionReceipt, SourceAnchor, WindowCheckpoint, WindowIndexEntry } from '../contracts/api/window.ts';
+import { restriction, sensitiveContext, statements } from './evidence.ts';
+import type { Messages } from './messages.ts';
+
+type Digest = (value: unknown) => string;
+type Row = Messages[number];
+type Tool = Extract<Row['parts'][number], { type: 'tool' }>;
+const evidenceLimit = 18;
+const recentActions = 10;
+export function closed(m: Row) {
+  return (
+    (m.info.role === 'user' || m.info.time.completed !== undefined || !!m.info.error) &&
+    !m.parts.some((p) => p.type === 'tool' && (p.state.status === 'pending' || p.state.status === 'running'))
+  );
+}
+export function closedThrough(history: Messages, manual = false, through = 0) {
+  let end = through;
+  for (; end < history.length; end++) {
+    const row = history[end];
+    if (!row || !closed(row)) break;
+  }
+  const user = history.findLastIndex((m) => m.info.role === 'user');
+  // 当前 user 不单独归档，但已闭合的后续批次可以越过它。发送层始终另外保护正在执行的指令。
+  return !manual && end === user + 1 ? Math.max(through, user) : end;
+}
+// Bun 钩子与 HTTP SDK 的对象键顺序、计费元数据可能不同。只哈希会影响证据的字段。
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => [k, canonical(v)]),
+  );
+}
+function stablePart(p: Row['parts'][number]) {
+  switch (p.type) {
+    case 'text':
+      return [p.id, p.type, p.text, !!p.synthetic, !!p.ignored];
+    case 'tool':
+      return [
+        p.id,
+        p.type,
+        p.callID,
+        p.tool,
+        p.state.status,
+        canonical(p.state.input),
+        p.state.status === 'completed'
+          ? [p.state.output, canonical(p.state.attachments ?? []), p.state.time?.compacted]
+          : p.state.status === 'error'
+            ? p.state.error
+            : null,
+      ];
+    case 'file':
+      return [p.id, p.type, p.url, p.mime, p.filename];
+    case 'step-start':
+    case 'step-finish':
+    case 'reasoning':
+      return [p.id, p.type];
+    default:
+      return [p.id, p.type, canonical(p)];
+  }
+}
+export function revision(m: Row, hash: Digest) {
+  return hash([m.info.sessionID, m.info.id, m.info.role, closed(m), m.parts.map(stablePart)]);
+}
+export function verifyPrefix(history: Messages, prior: WindowCheckpoint, hash: Digest) {
+  if (history[prior.through - 1]?.info.id !== prior.last || history[0]?.info.id !== prior.first) return false;
+  let digest = '';
+  for (const m of history.slice(0, prior.through)) {
+    if (!closed(m)) return false;
+    digest = hash([digest, revision(m, hash)]);
+  }
+  return prior.digest === digest;
+}
+export function writeAction(tool: string, input?: unknown) {
+  const action = input && typeof input === 'object' && 'action' in input ? input.action : undefined;
+  if (tool === 'agent-workflow-app_check_session_task') return action === 'save';
+  if (tool === 'agent-workflow-app_manage_session_schedule') return action !== 'list';
+  if (/^agent-workflow-app_(?:report_schedule_result|cancel_session_work|wait_for_sessions)$/.test(tool)) return true;
+  return /(?:^|_)(?:write|save|edit|multiedit|apply_patch|append|create|update|delete|send|run|contact|delegate|reply|manage|submit|publish|commit|push|bash)(?:_|$)/iu.test(
+    tool,
+  );
+}
+function objectLabel(input: Record<string, unknown>) {
+  for (const key of ['filePath', 'path', 'buildId', 'taskId', 'requestId', 'offset', 'page', 'id']) {
+    const value = input[key];
+    if (typeof value !== 'string' && typeof value !== 'number') continue;
+    const label = String(value).split(/[\\/]/).at(-1);
+    if (label && label.length <= 96 && !sensitiveContext.test(label) && /^[\p{L}\p{N}_. -]+$/u.test(label))
+      return label;
+  }
+  return '';
+}
+export function receipt(p: Tool, hash: Digest): ActionReceipt {
+  const status = p.state.status;
+  const result = status === 'completed' ? p.state.output : status === 'error' ? p.state.error : '';
+  const write = writeAction(p.tool, p.state.input);
+  const unknown = write && /timeout|timed out|interrupted|cancelled|aborted|disconnect|超时|中断|待核实/iu.test(result);
+  const failed =
+    status === 'error' || /"(?:isError|failed)"\s*:\s*true|"status"\s*:\s*"(?:error|failed|blocked)"/u.test(result);
+  return {
+    messageId: p.messageID,
+    partId: p.id,
+    callId: p.callID,
+    tool: p.tool,
+    object: objectLabel(p.state.input),
+    result: unknown ? 'unknown' : failed ? 'failed' : 'completed',
+    write,
+    proof: hash([p.state.input, result]),
+    code: unknown ? 'unconfirmed' : failed ? (result.match(/\b[A-Z][A-Z_]{3,35}\b/u)?.[0] ?? 'tool_error') : 'ok',
+  };
+}
+function coordinates(m: Row, seq: number, user: boolean, goal: boolean, prior: SourceAnchor[]) {
+  const anchors: SourceAnchor[] = [];
+  if (!user && m.info.role === 'user') return anchors;
+  for (const p of m.parts) {
+    if (p.type !== 'text' || p.ignored || p.synthetic) continue;
+    // 敏感段不入窗，也不能让独立的安全限制一起消失。密钥块与推理块不分句提取。
+    if (sensitiveContext.test(p.text) && (!user || /-----BEGIN|<\/?(?:analysis|think|reasoning)>/iu.test(p.text)))
+      continue;
+    let offset = 0;
+    for (const text of statements(p.text)) {
+      const start = p.text.indexOf(text, offset);
+      offset = start + text.length;
+      if (sensitiveContext.test(text)) continue;
+      const update = user && /(?:更正|改为|撤销|以.+为准|correction|revoke)/iu.test(text);
+      const kind: SourceAnchor['kind'] | undefined =
+        user && restriction(text)
+          ? 'constraint'
+          : update
+            ? 'correction'
+            : goal && user && anchors.length === 0 && text.length <= 2048
+              ? 'goal'
+              : m.info.role === 'assistant' && m.info.summary && text.length <= 1200
+                ? 'native'
+                : text.length <= 600 &&
+                    /(?:核实|事实|上限|提交|版本|确认|等待|检查|项目|决定|结论|已停|已取消|限制|状态|禁止|尚未|不允许|未核实|参考|终止|停止|撤销|下一步|完成|待办|剩余|上次|ID[：: ]|build |commit |result |version )/iu.test(
+                      text,
+                    )
+                  ? /待|未[知核确]/u.test(text)
+                    ? 'open'
+                    : 'fact'
+                  : undefined;
+      if (!kind) continue;
+      const a: SourceAnchor = { seq, messageId: m.info.id, partId: p.id, start, length: text.length, kind };
+      if (kind === 'fact' || kind === 'open' || kind === 'native') {
+        if (anchors.length >= evidenceLimit) continue;
+      }
+      const previous = anchors.at(-1);
+      if (
+        !user &&
+        previous &&
+        previous.partId === p.id &&
+        previous.start + previous.length === start &&
+        previous.length + a.length <= 600
+      ) {
+        previous.length += a.length;
+        continue;
+      }
+      if (!prior.some((b) => b.messageId === a.messageId && b.partId === a.partId && b.start === a.start))
+        anchors.push(a);
+    }
+  }
+  return anchors;
+}
+export function anchorText(history: Messages, a: SourceAnchor) {
+  const p = history[a.seq - 1]?.parts.find((p) => p.id === a.partId);
+  return p?.type === 'text' ? p.text.slice(a.start, a.start + a.length) : '';
+}
+function reconcile(history: Messages, items: SourceAnchor[], next: SourceAnchor[]) {
+  for (const a of next) {
+    // 只有真实用户同一对象的显式字段更正能替换旧值。其他冲突保留两条原句。只接受不带其他分句的简单标量更正。
+    const key = (s: string) =>
+      s
+        .replace(/^(?:最新)?更正[：:]\s*/u, '')
+        .match(/^([^。，、；,;：:\n]{1,64}?)(?:改为|更改为|设为|为|=|：)\s*[a-zA-Z0-9_.-]+[。.]?$/u)?.[1]
+        ?.trim();
+    const text = anchorText(history, a);
+    if (a.kind === 'correction' || (a.kind === 'constraint' && /^(?:最新)?更正[：:]/u.test(text))) {
+      const field = key(text);
+      const old =
+        field &&
+        items.findLast(
+          (b) =>
+            !b.supersededBy &&
+            b.seq < a.seq &&
+            history[b.seq - 1]?.info.role === 'user' &&
+            b.kind !== 'constraint' &&
+            key(anchorText(history, b)) === field,
+        );
+      if (old) {
+        old.supersededBy = a.seq;
+        a.replaces = old.seq;
+      }
+    }
+    items.push(a);
+  }
+}
+/** 水位按原始序号而非 ID 比较。只处理新增单元，保存互斥去向及原文坐标，不复制大参数和输出。 */
+export function checkpoint(
+  history: Messages,
+  end: number,
+  userIds: ReadonlySet<string>,
+  hash: Digest,
+  parent: number,
+  prior?: WindowCheckpoint,
+) {
+  const root = history[0];
+  const target = history[end - 1];
+  if (!root || !target || end <= (prior?.through ?? 0)) return;
+  const state: WindowCheckpoint = prior
+    ? structuredClone(prior)
+    : {
+        version: 2,
+        generation: 0,
+        parent,
+        through: 0,
+        first: root.info.id,
+        last: root.info.id,
+        digest: '',
+        counts: { history: 0, receipt: 0, pinned: 0, restricted: 0 },
+        parts: 0,
+        anchors: [],
+        actions: [],
+        writes: 0,
+        failures: 0,
+        unknown: 0,
+      };
+  const index: WindowIndexEntry[] = [];
+  for (let i = state.through; i < end; i++) {
+    const m = history[i];
+    if (
+      !m ||
+      m.info.sessionID !== root.info.sessionID ||
+      !closed(m) ||
+      m.parts.some((p) => p.sessionID !== root.info.sessionID || p.messageID !== m.info.id)
+    )
+      return;
+    const seq = i + 1;
+    const actual = m.info.role === 'user' && userIds.has(m.info.id);
+    const pins = coordinates(m, seq, actual, !state.anchors.some((a) => a.kind === 'goal'), state.anchors);
+    reconcile(history, state.anchors, pins);
+    const actions = m.parts.flatMap((p) => (p.type === 'tool' ? [receipt(p, hash)] : []));
+    for (const a of actions) {
+      if (a.write && a.result === 'completed') state.writes++;
+      if (a.result === 'failed') state.failures++;
+      if (a.result === 'unknown') state.unknown++;
+    }
+    state.actions.push(...actions);
+    const disposition = actions.length
+      ? 'receipt'
+      : pins.length
+        ? 'pinned'
+        : m.parts.some((p) => p.type === 'text' && !p.ignored && !sensitiveContext.test(p.text))
+          ? 'history'
+          : 'restricted';
+    const digest = revision(m, hash);
+    state.digest = hash([state.digest, digest]);
+    state.parts += m.parts.length;
+    state.counts[disposition]++;
+    index.push({
+      seq,
+      id: m.info.id,
+      digest,
+      role: m.info.role,
+      disposition,
+      parts: m.parts.map((p) => ({ id: p.id, kind: p.type })),
+    });
+  }
+  state.through = end;
+  state.last = target.info.id;
+  state.generation = parent + 1;
+  state.parent = parent;
+  const facts = state.anchors.filter((a) => ['fact', 'open', 'native'].includes(a.kind));
+  const drop = new Set(facts.slice(0, -evidenceLimit));
+  state.anchors = state.anchors.filter((a) => !drop.has(a));
+  const preserve = state.actions.filter((a) => a.result === 'unknown' || a.write || a.result === 'failed').slice(-6);
+  const keep = new Set([...preserve, ...state.actions.slice(-recentActions)]);
+  state.actions = state.actions.filter((action) => keep.has(action));
+  return { state, index };
+}

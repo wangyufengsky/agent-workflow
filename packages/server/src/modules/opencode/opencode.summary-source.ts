@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type SummaryCitation, type SummaryManifest, summaryFactKind } from '@aw/shared';
-import { eligible, type Messages, SUMMARY_LABEL } from '@aw/shared/context';
+import { eligible, type Messages, restriction, SUMMARY_LABEL, statements, verifiedExcerpt } from '@aw/shared/context';
 import { z } from 'zod';
 
 export const MAX_SUMMARY_CHARS = 4000;
@@ -13,11 +13,13 @@ type Source = {
   partId: string;
   visible: string;
   offset?: number;
+  previousKind?: SummaryCitation['kind'];
   role: 'user' | 'assistant';
 };
 type Frozen = {
   root: string | null;
   source: string;
+  menu: Map<string, Source>;
   covered: string[];
   digest: string;
   anchors: Map<string, Source>;
@@ -25,8 +27,11 @@ type Frozen = {
   replacedBytes: number;
 };
 const digest = (values: unknown[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex');
-export const sensitiveContext =
-  /\b(?:bearer\s+\S+|(?:sk-[\w-]{12,}|gh[pousr]_[\w-]{12,}|github_pat_[\w-]+|AKIA[\dA-Z]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+))|-----BEGIN [^-\n]*PRIVATE KEY|(?:password|passwd|secret|credential|token|api[-_ ]?key|access[-_ ]?key|authorization|cookie|密码|密钥|令牌)["']?\s*[:=]\s*\S+|:\/\/[^\s/]+:[^\s/]+@|[?&](?:sig|signature|auth|key|code)=|(?:^|[/\\])(?:\.env|\.ssh|\.aws|\.npmrc|credentials|id_rsa)(?:\b|$)|<\/?(?:think|analysis|reasoning)>/iu;
+
+export { sensitiveContext } from '@aw/shared/context';
+
+import { sensitiveContext } from '@aw/shared/context';
+
 const safeTool = new Set(['read', 'grep', 'glob']);
 
 // 只把允许回查的可见文字送到独立角色。整批不合格就保留在原处。输入、元数据和隐藏推理不进源包。
@@ -79,13 +84,7 @@ export function matchesSource(history: Messages, candidate: SummaryManifest) {
     const index = history.findIndex((m) => m.info.id === cite.messageId);
     const message = history[index];
     const part = message && sources(message, index).find((p) => p.partId === cite.partId);
-    if (!part?.visible.includes(cite.quote)) return false;
-    return (
-      cite.offset === undefined ||
-      Array.from(part.visible)
-        .slice(cite.offset, cite.offset + Array.from(cite.quote).length)
-        .join('') === cite.quote
-    );
+    return !!part && verifiedExcerpt(part.visible, cite.quote, cite.kind, part.role === 'user', cite.offset);
   });
 }
 function protectedTail(history: Messages) {
@@ -94,13 +93,63 @@ function protectedTail(history: Messages) {
   return Math.min(user, reply);
 }
 // 前一版只继承已核验的引用。新来源按物理会话顺序冻结，超大单条保留原文，预算内只在完整回复处切断。
-export function freezeSource(history: Messages, budget: number, previous?: Candidate): Frozen | undefined {
+// 新版协议只准模型返回选中的编号。由应用决定句界、锁定限制和原始位置。
+// 较长段落以完整语句为单位，重复的无增量内容不反复占用管理员预算。
+function choices(anchors: Map<string, Source>, cap: number) {
+  const menu = new Map<string, Source>();
+  let size = 0;
+  for (const part of anchors.values()) {
+    const paragraphs = part.visible.split(/(?<=[。！？!?])\s+|[\r\n]+/u);
+    const units =
+      part.visible.length <= 600
+        ? [part.visible]
+        : part.role === 'user'
+          ? statements(part.visible)
+          : paragraphs.flatMap((text) => (text.length > 600 ? statements(text) : [text]));
+    let offset = 0,
+      ordinal = 0;
+    const unique = new Set<string>();
+    for (const visible of units) {
+      const start = part.visible.indexOf(visible, offset);
+      if (start < 0) break;
+      offset = start + visible.length;
+      if (visible.length > 600 || unique.has(visible)) continue;
+      unique.add(visible);
+      const ref = ordinal++ === 0 ? part.ref : part.ref + 's' + ordinal;
+      const item = {
+        ...part,
+        ref,
+        visible,
+        offset: (part.offset ?? 0) + Array.from(part.visible.slice(0, start)).length,
+      };
+      const cost = Buffer.byteLength(JSON.stringify(item)) + 4;
+      if (size + cost > cap) break;
+      menu.set(ref, item);
+      size += cost;
+    }
+  }
+  return menu;
+}
+export function selectionSource(plan: Frozen) {
+  return [...plan.menu.values()]
+    .map(({ ref, role, visible, previousKind }) => JSON.stringify([{ ref, role, visible, previousKind }]))
+    .join('\n');
+}
+
+export function freezeSource(
+  history: Messages,
+  budget: number,
+  previous?: Candidate,
+  users?: ReadonlySet<string>,
+): Frozen | undefined {
+  // OpenCode 的 user 角色也用于应用代投和协作唤醒。只有真实输入可以成为指令来源。
+  const visible = (m: Messages[number]) => m.info.role !== 'user' || !users || users.has(m.info.id);
   const cap = Math.min(limit, budget);
   if (history.some((m) => m.info.sessionID !== history[0]?.info.sessionID)) return;
   if (cap < MIN_SOURCE_BYTES || (previous && !matchesSource(history, previous))) return;
   const priorEnd = previous ? history.findIndex((m) => m.info.id === previous.uptoMessageId) : -1;
   const last = protectedTail(history);
-  const first = history.findIndex((m) => m.info.role === 'user');
+  const first = history.findIndex((m) => m.info.role === 'user' && visible(m));
   const tool = history.findLastIndex((m) => m.parts.some((p) => p.type === 'tool'));
   const lines: string[] = [];
   const anchors = new Map<string, Source>();
@@ -121,13 +170,14 @@ export function freezeSource(history: Messages, budget: number, previous?: Candi
     if (size + bytes > cap) return false;
     lines.push(line);
     size += bytes;
-    for (const part of parts) anchors.set(part.ref, part);
+    for (const part of parts) anchors.set(part.ref, previousKind ? { ...part, previousKind } : part);
     return true;
   }
   for (const [ordinal, cite] of (previous?.references ?? []).entries()) {
     const index = history.findIndex((m) => m.info.id === cite.messageId);
     const m = history[index];
-    const part = m && sources(m, index).find((p) => p.partId === cite.partId);
+    if (!m || !visible(m)) return;
+    const part = sources(m, index).find((p) => p.partId === cite.partId);
     if (!part?.visible.includes(cite.quote)) return;
     // 同一段可有多条相关摘录，每条单独寻址。模型只能继承此摘录内的文字。
     const ref = anchors.has(part.ref) ? part.ref + 'q' + (ordinal + 1) : part.ref;
@@ -146,7 +196,7 @@ export function freezeSource(history: Messages, budget: number, previous?: Candi
     replacedBytes = 0;
   for (let i = priorEnd + 1; i < last; i++) {
     const m = history[i];
-    if (!m || i === tool || i === first) continue;
+    if (!m || !visible(m) || i === tool || i === first) continue;
     const parts = sources(m, i);
     if (!parts.length) continue;
     if (!add(parts)) {
@@ -179,6 +229,7 @@ export function freezeSource(history: Messages, budget: number, previous?: Candi
   return {
     root: pinned,
     source: lines.slice(0, lineEnd).join('\n'),
+    menu: choices(anchors, cap),
     covered,
     digest: hash,
     anchors,
@@ -193,6 +244,31 @@ const output = z.strictObject({
     .min(1)
     .max(24),
 });
+const selection = z.strictObject({ version: z.literal(2), refs: z.array(z.string()).min(1).max(24) });
+function selected(plan: Frozen, refs: string[]) {
+  // 选择结果是追加证据的建议，之前的限制不参与投票，也不能因模型漏选而丢失。
+  const ids = new Set([...plan.anchors.values()].filter((p) => p.previousKind === 'constraint').map((p) => p.ref));
+  for (const p of plan.menu.values())
+    if (p.role === 'user' && !p.previousKind && restriction(p.visible)) ids.add(p.ref);
+  for (const ref of refs) ids.add(ref);
+  const items = [];
+  for (const ref of ids) {
+    const p = plan.menu.get(ref);
+    if (!p) return;
+    const quote = p.visible;
+    const kind =
+      p.previousKind ??
+      (p.role === 'user' && restriction(quote)
+        ? 'constraint'
+        : /待核实|未核实|不确定|尚未|未知/u.test(quote)
+          ? 'open'
+          : p.messageId === plan.root
+            ? 'objective'
+            : 'fact');
+    items.push({ kind, ref, quote });
+  }
+  return { version: 1, items };
+}
 export function approveSummary(plan: Frozen, response: string): { candidate?: Candidate; reason?: string } {
   if (Array.from(response).length > MAX_SUMMARY_CHARS) return { reason: 'too_long' };
   let json: unknown;
@@ -201,17 +277,40 @@ export function approveSummary(plan: Frozen, response: string): { candidate?: Ca
   } catch {
     return { reason: 'invalid_output' };
   }
-  const parsed = output.safeParse(json);
+  const pick = selection.safeParse(json);
+  const picked = pick.success ? selected(plan, pick.data.refs) : undefined;
+  if (pick.success && !picked) return { reason: 'invalid_reference' };
+  const parsed = output.safeParse(picked ?? json);
   if (!parsed.success) return { reason: 'invalid_output' };
   const references: SummaryCitation[] = [];
+  const locked = new Set([...plan.anchors.values()].filter((p) => p.previousKind === 'constraint').map((p) => p.ref));
   let fresh = false;
   for (const { kind, ref, quote } of parsed.data.items) {
-    const origin = plan.anchors.get(ref);
-    if (!origin?.visible.includes(quote) || untrusted.test(quote)) return { reason: 'invalid_reference' };
+    const origin = (picked ? plan.menu : plan.anchors).get(ref);
+    if (
+      !origin ||
+      untrusted.test(quote) ||
+      !verifiedExcerpt(origin.visible, quote, kind, origin.role === 'user') ||
+      (origin.previousKind && (origin.previousKind !== kind || origin.visible !== quote))
+    )
+      return { reason: 'invalid_reference' };
+    locked.delete(ref);
     if (plan.newIds.has(origin.messageId)) fresh = true;
     const offset = (origin.offset ?? 0) + Array.from(origin.visible.slice(0, origin.visible.indexOf(quote))).length;
     references.push({ kind, quote, messageId: origin.messageId, partId: origin.partId, offset });
   }
+  // 兼容旧版摘录时，选同一段里较早的许可却漏掉后文撤销，整份候选都不可信。
+  // 新协议由程序添加全部用户限制，旧协议同样不能让摘录覆盖原始语义。
+  if (!picked) {
+    for (const ref of new Set(parsed.data.items.map((item) => item.ref))) {
+      const origin = plan.anchors.get(ref);
+      if (origin?.role !== 'user' || origin.previousKind) continue;
+      const quotes = parsed.data.items.filter((item) => item.ref === ref && item.kind === 'constraint');
+      if (statements(origin.visible).some((s) => restriction(s) && !quotes.some((q) => q.quote.includes(s))))
+        return { reason: 'invalid_reference' };
+    }
+  }
+  if (locked.size) return { reason: 'invalid_reference' };
   const uptoMessageId = plan.covered.at(-1);
   if (!fresh || !uptoMessageId) return { reason: 'no_change' };
   const summaryText = JSON.stringify({ version: 1, items: references });

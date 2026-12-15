@@ -26,8 +26,8 @@ import {
   OPENCODE_FUNCTIONAL_TEST_AGENT,
   PermissionDecision,
   type PermissionPayload,
-  type RecallInput,
   type RecallOutput,
+  type RecallToolInput,
   RoleBaseAgent,
   SessionAgent,
   SKILL_PERMISSION,
@@ -47,6 +47,7 @@ import {
   type SessionDispatcher,
   SessionPurpose,
   sessionPermissionRules,
+  type WindowStore,
 } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
@@ -76,6 +77,13 @@ import {
   type TaskPermissionPolicy,
 } from '../permissions/index.ts';
 export type AttemptsServiceDeps = AttemptStateDeps & {
+  windows(): WindowStore;
+  recoverContext(
+    id: string,
+    taskId: string | null,
+    at: { directory: string; sessionId: string },
+    signal: AbortSignal,
+  ): Promise<void>;
   permissionReviewer: PermissionReviewer;
   effortsForRole(id: string | null): ModelEffort[];
   taskPolicy(id: string): TaskPermissionPolicy;
@@ -614,7 +622,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       const attempt = repo.findLatestPlan(taskId);
       return attempt === undefined ? undefined : toDto(attempt);
     },
-    async recall(attempt: AttemptDTO, input: RecallInput, signal?: AbortSignal): Promise<RecallOutput> {
+    async recall(attempt: AttemptDTO, input: RecallToolInput, signal?: AbortSignal): Promise<RecallOutput> {
       if (attempt.opencodeSessionId === null)
         throw new AppError(ErrorCode.McpAttemptUnresolved, 'Attempt has no physical session');
       return recallPage(
@@ -627,19 +635,24 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
         },
         input,
         signal,
+        deps.windows(),
+        { kind: 'attempt', id: attempt.id, taskId: attempt.taskId },
       );
     },
     hasActiveDirectory: repo.hasActiveDirectory,
     contextOwner(sessionId: string, directory: string) {
       const session = state.live.get(sessionId);
-      if (
-        !session ||
-        session.directory !== directory ||
-        session.recovery?.phase === 'compacting' ||
-        mustFind(session.attemptId).status !== AttemptStatus.Running
-      )
-        return undefined;
-      return { kind: 'attempt' as const, id: session.attemptId, taskId: session.taskId };
+      if (!session || session.directory !== directory || session.recovery?.phase === 'compacting') return undefined;
+      const status = mustFind(session.attemptId).status;
+      // 成功提交后仅在原结束命令运行期间继续保护原生请求，不重新开放任务 MCP。
+      const closing = status === AttemptStatus.Succeeded && session.finishingCommand && session.endCommand !== null;
+      if (!closing && status !== AttemptStatus.Running) return undefined;
+      return {
+        kind: 'attempt' as const,
+        id: session.attemptId,
+        taskId: session.taskId,
+        ...(closing && { temporary: true }),
+      };
     },
     contextSource(id: string) {
       const a = mustFind(id);

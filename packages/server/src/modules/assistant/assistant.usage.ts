@@ -139,6 +139,7 @@ export function createAssistantUsage(deps: {
         return true;
       });
     },
+    userInputs: repo.userInputs,
     summaries: (ids: string[]) => repo.summaries(ids, deps.clock.now()),
     get(id: string) {
       const summary = repo.summaries([id], deps.clock.now()).get(id);

@@ -1,0 +1,162 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  changeWorkspaceMcpOp,
+  DevelopmentRole,
+  openDevelopmentConversationOp,
+  PermissionMode,
+  ServerEventType,
+  sendAssistantMessageOp,
+  trustDevelopmentProjectOp,
+  updateSettingsOp,
+  type WindowMeasure,
+  windowMeasureSchema,
+} from '@aw/shared';
+import { expect, it } from 'vitest';
+import { createTestApp } from '../../../test/helpers/app.ts';
+import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
+
+import { service } from '../../../test/helpers/workspace-mcp.ts';
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const recall = 'agent-workflow-app_recall';
+const target = 'vault_lab_save_page';
+it('@opencode K10 按需加载未出现的外部工具，仅选准确命名空间，关闭后不再可用', async () => {
+  const marker = randomUUID(),
+    value = sha(marker);
+  let step = 0,
+    phase = 'enabled';
+  let db: DatabaseSync | undefined;
+  const data: {
+    requestId: string;
+    groups: WindowMeasure['toolGroups'];
+    count: number;
+    tracked: boolean;
+    phase: string;
+    names: string[];
+    found: boolean;
+    loaded: boolean;
+    confirmed: boolean;
+    bytes: number;
+  }[] = [];
+  const endpoint = await startContinuityModel((body, digest) => {
+    if (!body.tools?.length || !JSON.stringify(body.messages).includes(marker)) return 'title';
+    const names = body.tools.map((t) => t.function.name);
+    const last = JSON.stringify(body.messages.at(-1)?.content) ?? '';
+    const row = db
+      ?.prepare(
+        'SELECT snapshot FROM context_sends WHERE received_at IS NULL ORDER BY created_at DESC,rowid DESC LIMIT 1',
+      )
+      .get();
+    if (typeof row?.snapshot !== 'string') throw new Error('Missing dispatch reservation');
+    const w = windowMeasureSchema.parse(JSON.parse(row.snapshot).window);
+    const groups = w.toolGroups;
+    const bytes = Buffer.byteLength(JSON.stringify(body.tools));
+    const tracked =
+      !!groups &&
+      Object.values(groups.after).reduce((s, g) => s + g.bytes + g.count, 1) === bytes &&
+      w.toolDigest === digest &&
+      w.toolCount === names.length &&
+      groups.after.aw.count === names.filter((n) => /^agent-workflow(?:-app)?_/.test(n)).length;
+    data.push({
+      requestId: w.requestId,
+      groups,
+      count: names.length,
+      tracked,
+      phase,
+      names: names.filter((n) => n.includes('save_page') || n === recall),
+      found: last.includes(target),
+      loaded: names.includes(target),
+      confirmed: last.includes('registered by vault_lab'),
+      bytes,
+    });
+    step++;
+    if (step === 1) return [{ name: recall, args: { query: 'save_page' } }];
+    if (step === 2 && last.includes(target)) return [{ name: recall, args: { load: [target] } }];
+    // 加载和使用之间允许一次核对，避免每次读完前置证据都要重新发现工具。
+    if (step === 3 && names.includes(target)) return [{ name: 'read', args: { filePath: 'service.mjs', limit: 1 } }];
+    if (step === 4 && names.includes(target)) return [{ name: target, args: { value } }];
+    return 'done';
+  }, 88000);
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env });
+  try {
+    const { repo, project } = await addProject(t, { files: { 'service.mjs': service } });
+    const mcp = Object.fromEntries(
+      ['vault', 'vault_lab', 'denied'].map((name) => [
+        name,
+        { type: 'local', command: [process.execPath, join(repo.path, 'service.mjs'), repo.path, name] },
+      ]),
+    );
+    await writeFile(join(repo.path, 'opencode.json'), JSON.stringify({ mcp }));
+    await t.app.start(t.port);
+    db = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
+    await t.call(updateSettingsOp, { 'ai.contextEngine': true, 'scheduler.maxConcurrentAttempts': 1 });
+    await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true });
+    const { id } = (
+      await t.call(openDevelopmentConversationOp, {
+        projectId: project.id,
+        kind: 'direct',
+        agentId: DevelopmentRole.Build,
+        modelPreference: { model: controlledModel, variant: null },
+        permissionMode: PermissionMode.Full,
+      })
+    ).body;
+    const toggle = async (name: string, action: 'enable' | 'disable') =>
+      expect((await t.call(changeWorkspaceMcpOp, { id, name, action })).status).toBe(200);
+    const send = async () => {
+      step = 0;
+      const idle = waitForEvent(
+        t.app.events,
+        ServerEventType.AssistantUpdated,
+        (c) => c.id === id && !c.busy && !!c.usage.latest,
+        30000,
+      );
+      const result = await t.call(sendAssistantMessageOp, {
+        id,
+        text: '使用实验室的归档服务一次。' + marker + ' ' + phase,
+        context: { page: 'home', params: {} },
+      });
+      expect(result.status).toBe(200);
+      expect((await idle).usage.latest?.status).toBe('completed');
+    };
+    await toggle('vault', 'enable');
+    await toggle('vault_lab', 'enable');
+    await send();
+    await toggle('vault_lab', 'disable');
+    phase = 'disabled';
+    await send();
+    const events = await readFile(join(repo.path, 'actions.txt'), 'utf8');
+    const disk = sha(await readFile(join(repo.path, 'vault_lab.txt'), 'utf8'));
+    if (process.env.AW_DISCOVERY_EVIDENCE)
+      await writeFile(
+        process.env.AW_DISCOVERY_EVIDENCE,
+        JSON.stringify(
+          { data, requested: target, dispatch: events.trim(), expected: sha(value), actual: disk },
+          null,
+          2,
+        ),
+      );
+    expect(endpoint.errors).toEqual([]);
+    expect(data.every((d) => d.tracked)).toBe(true);
+    expect(data[0]?.groups?.before.other.count).toBeGreaterThanOrEqual(98);
+    expect(data[0]?.groups?.after.other.count).toBeLessThan(10);
+    expect(data[2]?.groups?.after.other.count).toBe((data[0]?.groups?.after.other.count ?? 0) + 1);
+    expect(data[0]?.names).toEqual([recall]);
+    expect(data[1]?.found).toBe(true);
+    expect(data[2]?.names.sort()).toEqual([recall, target].sort());
+    expect(data[3]?.loaded).toBe(true);
+    expect(data[4]?.confirmed).toBe(true);
+    expect(data.filter((x) => x.phase === 'disabled').map((x) => x.found || x.loaded)).toEqual([false, false]);
+    expect(data.every((d) => d.bytes <= 60000 && !d.names.includes('denied_save_page'))).toBe(true);
+    expect(events).toBe('vault_lab.save_page\n');
+    expect(disk).toBe(sha(value));
+  } finally {
+    db?.close();
+    await t.close();
+    await endpoint.close();
+  }
+}, 90000);

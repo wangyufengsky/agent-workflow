@@ -121,6 +121,15 @@ export function createTranscriptStore<S extends { id: string }>({
       };
     },
 
+    /** 同一来源的多段授权合并校验，保留与单页读取相同的文本锚点。 */
+    *pages(subject: S) {
+      const all = lines(fileOf(subject));
+      for (let i = 0; i < all.length; i += TRANSCRIPT_PAGE_SIZE)
+        yield mergeTranscriptParts(
+          all.slice(i, i + TRANSCRIPT_PAGE_SIZE).map((line) => transcriptEntrySchema.parse(JSON.parse(line))),
+        );
+    },
+
     /** 交接读取开始时固定字节边界；并发追加的消息留给源对话。 */
     async *snapshot(subject: S): AsyncGenerator<TranscriptEntry> {
       const file = fileOf(subject);

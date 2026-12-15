@@ -48,6 +48,15 @@ export function createAssistantUsageRepo(db: DbExecutor) {
           .get(),
       );
     },
+    userInputs(conversationId: string) {
+      return db
+        .select({ ids: turns.messageIds })
+        .from(turns)
+        .where(and(eq(turns.conversationId, conversationId), eq(turns.source, 'user')))
+        .orderBy(asc(turns.id))
+        .all()
+        .flatMap((row) => ids.parse(JSON.parse(row.ids)).slice(0, 1));
+    },
     running(): AssistantTurn[] {
       return db.select().from(turns).where(eq(turns.status, AssistantTurnStatus.Running)).all().map(decode);
     },

@@ -30,13 +30,19 @@ export function activeWindow(history: Messages) {
   const window = history.slice(start);
   const retained = (m: Messages[number]) =>
     m.parts.find((p) => p.type === 'compaction' && 'tail_start_id' in p && p.tail_start_id !== undefined);
-  const markerIndex = window.findLastIndex((m) => m.info.role === 'user' && !!retained(m));
+  const markerIndex = window.findLastIndex((m) => m.info.role === 'user' && completed.has(m.info.id) && !!retained(m));
   const marker = window[markerIndex];
   if (!marker) return window;
   const part = retained(marker);
   const tail = part && 'tail_start_id' in part ? window.findIndex((m) => m.info.id === part.tail_start_id) : -1;
   const end = window.findIndex(
-    (m, j) => j > markerIndex && m.info.role === 'assistant' && m.info.summary && m.info.parentID === marker.info.id,
+    (m, j) =>
+      j > markerIndex &&
+      m.info.role === 'assistant' &&
+      m.info.summary &&
+      m.info.finish &&
+      !m.info.error &&
+      m.info.parentID === marker.info.id,
   );
   return tail >= 0 && tail < markerIndex && end > markerIndex
     ? [...window.slice(markerIndex, end + 1), ...window.slice(tail, markerIndex), ...window.slice(end + 1)]

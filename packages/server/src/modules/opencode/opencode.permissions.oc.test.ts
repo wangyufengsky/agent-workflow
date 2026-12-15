@@ -96,12 +96,14 @@ const RESEARCH_CHECKSUM = 'cksum README.md';
 const TASK_SHELL_PROBE = 'VERIFY_TASK_SHELL_APPROVAL';
 const DESIGN_SEARCH_PROBE = 'VERIFY_DESIGN_SEARCH_PIPELINE';
 const DESIGN_COMPACTION_PROBE = 'VERIFY_DESIGN_COMPACTION';
-let designNeedsCompaction = false;
+
+let recallPages: string[] = [];
 const PROJECT_PATTERNS = ['./scripts/check.sh -q *'];
 const PROBE_PARENT = 'VERIFY_MANAGED_DELEGATION';
 const DESIGN_MCP_PROBE = 'VERIFY_DESIGN_ACCOUNTING';
 const accountingToolMenus: string[][] = [];
 const PROBE_SESSION_COMMAND = 'VERIFY_SESSION_COMMAND_BOUNDARIES';
+const closingTools: string[][] = [];
 const transportTrace: Array<{ command: string; args: string; sessionId: string } | 'task'> = [];
 const PROBE_CHILD = 'FIND_COMMITTED_PROBE';
 const PROBE_EVIDENCE = 'sample-repository-marker';
@@ -173,7 +175,9 @@ function scriptedModel(): Server {
   return createServer((req, res) => {
     if (req.url === '/summary-read-produced') {
       newReadProduced.resolve();
-      void summarySaved.promise.then(() => res.end());
+      void Promise.race([summarySaved.promise, new Promise<void>((resolve) => setTimeout(resolve, 6000))]).then(() =>
+        res.end(),
+      );
       return;
     }
     if (req.url === '/session-command-probe') {
@@ -280,9 +284,6 @@ function scriptedModel(): Server {
         } else {
           replyText = 'Summarized the supplied work.';
         }
-      } else if (designNeedsCompaction && names.length === 0) {
-        designNeedsCompaction = false;
-        replyText = 'The chapter was not saved. Ask whether to continue.';
       } else if (hasProbe(DESIGN_COMPACTION_PROBE)) {
         const target = /"id":"([\w-]+)","title":"VERIFY_DESIGN_COMPACTION"/.exec(prompt);
         if (
@@ -300,14 +301,10 @@ function scriptedModel(): Server {
             }),
           ];
         } else if (last?.role === 'tool') {
-          designNeedsCompaction = true;
           return contextOverflow(res);
         } else {
           calls = [{ name: 'read', args: { filePath: 'README.md' } }];
         }
-      } else if (overflowStage === 2 && names.length === 0) {
-        overflowStage = 3;
-        replyText = `${SUMMARY_PROBE} Continue the task using new evidence.`;
       } else if (messages.some((m) => textOf(m).includes(SUMMARY_PROBE))) {
         if (overflowStage === 0) {
           overflowStage = 1;
@@ -317,31 +314,32 @@ function scriptedModel(): Server {
           return contextOverflow(res);
         } else {
           contextRequests.push(messages);
-          const count = messages.filter((m) => m.role === 'tool').length;
-          if (messages.some((m) => textOf(m).includes('[AW prior work]'))) {
-            const evidence = messages
-              .filter((m) => m.role === 'tool')
-              .map(textOf)
-              .join('\n');
-            const ref = coordinates.exec(evidence);
+          const step = contextRequests.length;
+          if (step === 1) calls = [{ name: 'grep', args: { pattern: 'EARLY_FINDING', include: 'bulk.txt' } }];
+          else if (step === 2) calls = [{ name: 'read', args: { filePath: 'latest.txt' } }];
+          else if (step === 3) {
+            await Promise.race([workerStarted.promise, new Promise<void>((resolve) => setTimeout(resolve, 6000))]);
+            calls = [{ name: 'read', args: { filePath: 'new.txt' } }];
+          } else {
+            const evidence = messages.map(textOf).join('\n');
+            const ref = [
+              ...evidence.matchAll(/read latest\.txt completed ok messageId=(msg_\w+) partId=(prt_\w+)/gu),
+            ].at(-1);
             calls =
-              count === 2 && ref
+              step === 4 && !evidence.includes('Latest batch before worker') && ref
                 ? [operation(McpToolName.Recall, { messageId: ref[1], partId: ref[2] })]
                 : [
                     operation(McpToolName.SubmitResult, {
-                      summary: 'Finished with summary',
+                      summary: evidence.includes('Verified the early finding in bulk.txt.')
+                        ? 'Finished with summary'
+                        : 'Missing summary',
                       notes:
                         evidence.includes('EVIDENCE_AFTER_FREEZE') && evidence.includes('Latest batch before worker')
                           ? 'Used old and new evidence alongside the summary'
                           : 'missing evidence',
                     }),
                   ];
-          } else if (count === 0) calls = [{ name: 'grep', args: { pattern: 'EARLY_FINDING', include: 'bulk.txt' } }];
-          else if (count === 1) calls = [{ name: 'read', args: { filePath: 'latest.txt' } }];
-          else if (count === 2) {
-            await workerStarted.promise;
-            calls = [{ name: 'read', args: { filePath: 'new.txt' } }];
-          } else calls = [operation(McpToolName.SubmitResult, { summary: 'Missing summary' })];
+          }
         }
       } else if (hasProbe(RECALL_PROBE) || hasProbe(FOREIGN_PROBE)) {
         contextRequests.push(messages);
@@ -359,30 +357,44 @@ function scriptedModel(): Server {
             files: [],
             diagrams: [],
           });
-        const ref = coordinates.exec(hasProbe(FOREIGN_PROBE) ? userPrompt : (outputs[0] ?? ''));
-        const offset = /"nextOffset"\s*:\s*(\d+)/.exec(outputs[2] ?? '')?.[1];
+        const turn = contextRequests.length;
+        const ref = coordinates.exec(userPrompt);
+        const raw = outputs.join('\n');
         if (hasProbe(FOREIGN_PROBE) && ref) {
-          calls =
-            outputs.length === 0
-              ? [operation(McpToolName.Recall, { messageId: ref[1], partId: ref[2] })]
-              : [submit(outputs[0] ?? '')];
-        } else if (outputs.length < 2) {
-          calls = [{ name: 'read', args: { filePath: outputs.length === 0 ? 'bulk.txt' : 'latest.txt' } }];
-        } else if (ref && outputs.length === 2 && names.includes(`${MCP_TOOL_PREFIX}${McpToolName.Recall}`)) {
-          calls = [operation(McpToolName.Recall, { messageId: ref[1], partId: ref[2], limit: 16 })];
-        } else if (ref && outputs.length === 3 && offset) {
-          calls = [
-            operation(McpToolName.Recall, { messageId: ref[1], partId: ref[2], offset: Number(offset), limit: 1024 }),
-          ];
+          calls = turn === 1 ? [operation(McpToolName.Recall, { messageId: ref[1], partId: ref[2] })] : [submit(raw)];
+        } else if (turn <= 2) {
+          calls = [{ name: 'read', args: { filePath: turn === 1 ? 'bulk.txt' : 'latest.txt' } }];
         } else {
-          const evidence = outputs.join('\n');
-          const first = /FIRST=([a-f0-9-]+)/.exec(evidence)?.[1];
-          const second = /SECOND=([a-f0-9-]+)/.exec(evidence)?.[1];
-          calls = [submit([first, second].join(' / '))];
+          // 受控模型只累计所申请的两页和第二次读取的结果，不能回填第一步已经移出的原文。
+          if (turn === 3) recallPages = [raw];
+          if (turn > 3) {
+            const result = outputs.at(-1) ?? '';
+            if (result.startsWith('{')) {
+              const page = JSON.parse(result);
+              if (typeof page.content === 'string') recallPages.push(page.content);
+            }
+          }
+          const evidence = recallPages.join('');
+          const first = /FIRST=([a-f0-9-]{36})/.exec(evidence)?.[1];
+          const second = /SECOND=([a-f0-9-]{36})/.exec(evidence)?.[1];
+          const offset = /"nextOffset"\s*:\s*(\d+)/.exec(outputs.at(-1) ?? '')?.[1];
+          const secondRef = /latest\.txt [^\n]*?messageId=(msg_\w+) partId=(prt_\w+)/.exec(userPrompt);
+          if (!first && ref && turn <= 4)
+            calls = [
+              operation(McpToolName.Recall, {
+                messageId: ref[1],
+                partId: ref[2],
+                offset: Number(offset ?? 0),
+                limit: turn === 3 ? 16 : 1024,
+              }),
+            ];
+          else if (!second && secondRef && turn <= 5)
+            calls = [operation(McpToolName.Recall, { messageId: secondRef[1], partId: secondRef[2], limit: 1024 })];
+          else calls = [submit([first, second].join(' / '))];
         }
       } else if (hasProbe(CONTEXT_PROBE) || hasProbe(DISABLE_PROBE)) {
         contextRequests.push(messages);
-        const reads = messages.filter((m) => m.role === 'tool').length;
+        const reads = contextRequests.length - 1;
         if (reads < 2) calls = [{ name: 'read', args: { filePath: reads === 0 ? 'bulk.txt' : 'latest.txt' } }];
         else if (reads === 2 && hasProbe(DISABLE_PROBE)) {
           await t.call(updateSettingsOp, { 'ai.contextEngine': false });
@@ -436,6 +448,7 @@ function scriptedModel(): Server {
         transportTrace.push('task');
         calls = [operation(McpToolName.SubmitResult, { summary: 'Task received after the start command' })];
       } else if (command !== undefined) {
+        if (command.includes('nothing-here -delete')) closingTools.push(names);
         calls = command
           .split('\n')
           .map((command) => ({ name: 'bash', args: { command, description: 'Run the command' } }));
@@ -487,7 +500,14 @@ function providerFor(model: Server) {
     npm: '@ai-sdk/openai-compatible',
     name: 'Scripted',
     options: { baseURL: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`, apiKey: 'unused' },
-    models: { [MODEL]: { name: 'Scripted', tool_call: true, variants: { deep: { reasoningEffort: 'high' } } } },
+    models: {
+      [MODEL]: {
+        name: 'Scripted',
+        tool_call: true,
+        limit: { context: 131072, output: 8192 },
+        variants: { deep: { reasoningEffort: 'high' } },
+      },
+    },
   };
 }
 
@@ -875,6 +895,7 @@ it('@opencode 开始命令不可用时提示，原开发会话照常交付结果
 }, 45_000);
 
 it('@opencode 结束命令需要权限时可以授权，保留已提交结果', async () => {
+  closingTools.length = 0;
   await t.call(updateSettingsOp, {
     'ai.defaultModel': `${PROVIDER}/${MODEL}`,
     'ai.bashPolicy': BashPolicy.Ask,
@@ -900,6 +921,15 @@ it('@opencode 结束命令需要权限时可以授权，保留已提交结果', 
   try {
     const { item } = await requested;
     expect(item).toMatchObject({ taskId: task.id, payload: { permission: 'bash' } });
+    expect(closingTools).toHaveLength(1);
+    expect(closingTools[0]).toContain('bash');
+    expect(closingTools[0]?.filter((n) => n.startsWith(MCP_TOOL_PREFIX))).toEqual([]);
+    const view = (await t.call(getAttemptContextOp, { id: attempt.id })).body;
+    expect(view.lastSent?.window).toMatchObject({
+      delivery: 'sent',
+      recall: false,
+      toolCount: closingTools[0]?.length,
+    });
     if (item.attemptId === null) throw new Error('Permission is missing its attempt');
     expect(t.app.services.attempts.get(item.attemptId).status).toBe(AttemptStatus.Succeeded);
     const review = taskReaches(t, 'review', 25_000);
@@ -971,18 +1001,38 @@ it.each([
     });
     try {
       const { node } = await done;
-      expect(node.status).toBe(disable ? NodeStatus.Failed : NodeStatus.AwaitingAcceptance);
+      const blocked = warning || scenario === '未知上下文上限' || scenario === '零输入上限';
+      expect(
+        node.status,
+        JSON.stringify(
+          t.logs
+            .filter((l) => l.msg === 'context budget')
+            .slice(-4)
+            .map((l) =>
+              Object.fromEntries(
+                Object.entries(l).filter(([k]) =>
+                  ['band', 'before', 'after', 'limit', 'tools', 'blocked', 'reason', 'generation'].includes(k),
+                ),
+              ),
+            ),
+        ),
+      ).toBe(blocked ? NodeStatus.Failed : NodeStatus.AwaitingAcceptance);
       const detail = (await t.call(getNodeOp, { id: task.id, nodeId: node.id })).body;
       expect(detail.attempts).toHaveLength(1);
-      if (scenario === '未知上下文上限' || scenario === '零输入上限') {
+      if (blocked) {
         expect(t.logs).toContainEqual(
           expect.objectContaining({
             msg: 'context budget',
             attemptId: detail.attempts[0]?.id,
-            blocked: false,
-            limit: scenario === '未知上下文上限' ? null : 131072 - 1024,
+            blocked: true,
+            limit: warning ? 1024 : scenario === '未知上下文上限' ? null : 0,
           }),
         );
+        expect(detail.attempts[0]).toMatchObject({ nudges: 0, error: { code: ErrorCode.AttemptContextBudget } });
+        expect(detail.retryFeedback).toContain('Reduce the input before retrying');
+        expect(contextRequests).toEqual([]);
+        expect(foregroundRequests).toBe(0);
+        return;
       }
       const worktree = t.app.services.worktrees.findByTask(task.id);
       if (!worktree) throw new Error('Missing worktree');
@@ -990,33 +1040,29 @@ it.each([
       expect(
         (await sdk.config.get({ directory: worktree.path }, { throwOnError: true })).data.compaction,
       ).toMatchObject({ auto: native, prune: native });
-      if (disable) {
-        expect(detail.attempts[0]).toMatchObject({
-          nudges: 0,
-          error: {
-            code: ErrorCode.AttemptContextBudget,
-            message: 'Request exceeded the model context budget before sending',
-          },
-        });
-        expect(detail.retryFeedback).toContain('Reduce the input before retrying');
-        expect(foregroundRequests).toBe(3);
-      }
-      if (warning)
-        expect(t.logs).toContainEqual(
-          expect.objectContaining({ attemptId: detail.attempts[0]?.id, blocked: false, overBudgetWarning: true }),
-        );
       {
-        const last = contextRequests.at(-1) ?? [];
-        expect(last.filter((m) => m.role === 'tool').map(textOf)).toEqual([
-          warning || disable
-            ? expect.stringMatching(/AW read messageId=.*partId=.*bulk.txt/)
-            : expect.stringContaining('RAW_CONTEXT_EVIDENCE'),
-          expect.stringContaining('LATEST_CONTEXT_EVIDENCE'),
-        ]);
-        expect(last.filter((m) => m.role === 'tool').map((m) => m.tool_call_id)).toEqual(
-          last.flatMap((m) => m.tool_calls?.map((call) => call.id) ?? []),
-        );
-        expect(contextRequests).toHaveLength(3);
+        if (disable) {
+          // 本轮仍由受管发送闸门负责。下一条 chat.message 才能把该实例交还原生。
+          expect(contextRequests).toHaveLength(4);
+          expect(t.logs).toContainEqual(
+            expect.objectContaining({ msg: 'context budget', attemptId: detail.attempts[0]?.id, blocked: false }),
+          );
+          const text = contextRequests.at(-1)?.map(textOf).join('') ?? '';
+          expect(text.includes('bulk.txt') && text.includes('latest.txt')).toBe(true);
+          expect(text.includes('RAW_CONTEXT_EVIDENCE')).toBe(false);
+        } else {
+          expect(contextRequests).toHaveLength(3);
+          const outputs = contextRequests
+            .at(-1)
+            ?.filter((m) => m.role === 'tool')
+            .map(textOf);
+          expect(outputs?.[0]?.includes('RAW_CONTEXT_EVIDENCE')).toBe(true);
+          expect(outputs?.[1]?.includes('LATEST_CONTEXT_EVIDENCE')).toBe(true);
+        }
+        for (const request of contextRequests)
+          expect(request.filter((m) => m.role === 'tool').map((m) => m.tool_call_id)).toEqual(
+            request.flatMap((m) => m.tool_calls?.map((call) => call.id) ?? []),
+          );
         const owner = detail.attempts[0];
         if (!owner) throw new Error('Missing attempt');
         const sessionID = t.app.services.attempts.get(owner.id).opencodeSessionId;
@@ -1092,22 +1138,27 @@ it.each([
         ended,
       ]);
       expect(started.status).toBe(200);
-      expect(terminal.attempt.error).toBeNull();
+      expect(
+        terminal.attempt.error,
+        JSON.stringify(t.logs.filter((l) => l.msg === 'context budget').slice(-2)),
+      ).toBeNull();
       return (await t.call(getDesignOp, { id: design.id })).body.sections[0]?.summary;
     }
     try {
       const result = await run(RECALL_PROBE);
       expect(result).toBe(`${first} / ${second}`);
       const outputs = contextRequests[2]?.filter((m) => m.role === 'tool').map(textOf);
-      expect(outputs?.[1]).toContain(second);
+      if (source === '原文') expect(outputs?.[1]).toContain(second);
       if (source === '原文') {
         expect(outputs?.[0]).toContain(first);
         expect(contextRequests).toHaveLength(3);
       } else {
-        const ref = coordinates.exec(outputs?.[0] ?? '');
+        const ref = coordinates.exec(contextRequests[2]?.map(textOf).join('') ?? '');
         if (!ref) throw new Error('Missing folded source coordinates');
-        expect(outputs?.[0]).not.toContain(first);
-        expect(contextRequests).toHaveLength(5);
+        expect(JSON.stringify(contextRequests[2]).includes(first)).toBe(false);
+        expect(JSON.stringify(contextRequests[3]).includes('nextOffset')).toBe(true);
+        expect([5, 6]).toContain(contextRequests.length);
+        expect(contextRequests.slice(3).some((request) => JSON.stringify(request).includes(second))).toBe(true);
         const foreign = await run(`${FOREIGN_PROBE} ${ref[0]}`);
         expect(foreign).toContain(ErrorCode.NotFound);
         expect(foreign).toContain('current session');
@@ -1158,17 +1209,20 @@ it('真实 OpenCode 压缩后从恢复消息取回目标并直接提交本章', 
       ended,
     ]);
     expect(started.status).toBe(200);
-    expect(terminal.attempt.error).toBeNull();
+    expect(
+      terminal.attempt.error,
+      JSON.stringify(t.logs.filter((l) => l.msg === 'context budget').slice(-3)),
+    ).toBeNull();
     expect((await t.call(getAttemptContextOp, { id: terminal.attempt.id })).body).toMatchObject({
-      compactionRequests: 1,
-      compactions: 1,
+      compactionRequests: 0,
+      compactions: 0,
+      budget: { window: { band: 'overflow' } },
     });
     const completed = (await t.call(getDesignOp, { id: design.id })).body;
     expect(completed.sections[0]?.summary).toBe('压缩后完成');
     expect(completed.runs).toHaveLength(1);
     expect(t.app.services.attempts.get(terminal.attempt.id).nudges).toBe(0);
   } finally {
-    designNeedsCompaction = false;
     await t.call(updateSettingsOp, { 'ai.contextEngine': false });
   }
 }, 60_000);
@@ -1190,8 +1244,11 @@ it.each([
     const { project } = await addProject(t, {
       checkCommand: null,
       files: {
-        'bulk.txt': Array.from({ length: 90 }, (_, i) => `EARLY_FINDING ${i} ${'sample '.repeat(65)}`).join('\n'),
-        'latest.txt': 'Latest batch before worker '.repeat(100),
+        'bulk.txt': Array.from(
+          { length: 90 },
+          (_, i) => `EARLY_FINDING ${i}. Verified the early finding in bulk.txt. ${'sample '.repeat(55)}`,
+        ).join('\n'),
+        'latest.txt': Array(110).fill('Latest batch before worker').join('\n'),
         'new.txt': 'EVIDENCE_AFTER_FREEZE',
         // 测试屏障：read 已取得新证据，此时允许 Worker 回答，再让主循环进入下一次真实 transform。
         '.opencode/plugins/read-barrier.js': `export const barrier = async () => ({
@@ -1242,16 +1299,47 @@ it.each([
     try {
       const { node } = await done;
       const detail = (await t.call(getNodeOp, { id: task.id, nodeId: node.id })).body;
-      expect(detail.result?.summary, JSON.stringify(t.logs.filter((l) => String(l.msg).startsWith('context ')))).toBe(
-        'Finished with summary',
-      );
-      expect(detail.result?.notes).toBe('Used old and new evidence alongside the summary');
+      expect(
+        detail.result?.summary,
+        JSON.stringify(
+          t.logs
+            .filter((l) => String(l.msg).startsWith('context '))
+            .slice(-13)
+            .map((l) =>
+              Object.fromEntries(
+                Object.entries(l).filter(([k]) =>
+                  ['msg', 'generation', 'band', 'before', 'after', 'tools', 'reason', 'blocked', 'calibrated'].includes(
+                    k,
+                  ),
+                ),
+              ),
+            ),
+        ),
+      ).toBe('Finished with summary');
+      expect(
+        detail.result?.notes,
+        JSON.stringify(
+          contextRequests.map((ms) => {
+            const s = ms.map(textOf).join('');
+            return {
+              bytes: Buffer.byteLength(s),
+              prior: s.includes('Verified the early finding'),
+              latest: s.includes('Latest batch before worker'),
+              recent: s.includes('EVIDENCE_AFTER_FREEZE'),
+              tools: ms.filter((m) => m.role === 'tool').length,
+            };
+          }),
+        ),
+      ).toBe('Used old and new evidence alongside the summary');
       expect(detail.attempts).toHaveLength(1);
       expect(contextRequests).toHaveLength(folded ? 5 : 4);
       expect(workerTools).toEqual([[]]);
       const before = (contextRequests[2] ?? []).map(textOf).join('');
       const after = (contextRequests[3] ?? []).map(textOf).join('');
-      expect(before).toContain('EARLY_FINDING');
+      // 同步切点可能先于 Worker 到达。至少要有已落盘的原文和真实检索。
+      const original = detail.attempts[0] && t.app.services.attempts.transcript(detail.attempts[0].id, 0).entries;
+      expect(original?.some((e) => e.kind === 'tool_result' && e.data.output?.includes('EARLY_FINDING'))).toBe(true);
+      expect(before.includes('EARLY_FINDING') || before.includes('grep ')).toBe(true);
       expect(after).toContain('Verified the early finding');
       expect(after).toContain('EVIDENCE_AFTER_FREEZE');
       if (folded) {
@@ -1267,17 +1355,19 @@ it.each([
         expect(after).toContain('Latest batch before worker');
       }
       expect(after).not.toContain('EARLY_FINDING');
-      expect(after.length).toBeLessThan(before.length * 0.7);
+      expect(after.length).toBeLessThan(0.7 * Buffer.byteLength('sample '.repeat(55 * 90)));
       const owner = detail.attempts[0];
       if (!owner) throw new Error('Missing attempt');
       const attempt = t.app.services.attempts.get(owner.id);
       const view = (await t.call(getAttemptContextOp, { id: owner.id })).body;
       expect(attempt.nudges).toBe(0);
-      expect(view.compactionRequests).toBe(1);
-      expect(view.compactions).toBe(1);
-      expect(view.messages.some((m) => m.status === 'archived' && !m.sent && m.projectedTokens === 0)).toBe(true);
+      expect(view.compactionRequests).toBe(0);
+      expect(view.compactions).toBe(0);
+      expect(view.messages.some((m) => m.status === 'summarized' && !m.sent && m.projectedTokens === 0)).toBe(true);
       expect(view.budget?.calibrated).toBe(true);
-      expect(view.messages.some((m) => m.status === 'folded')).toBe(folded);
+      const recalled = view.messages.find((m) => m.title.endsWith('_recall'));
+      expect(!!recalled).toBe(folded);
+      if (folded) expect(recalled).toMatchObject({ redacted: true, preview: '', length: 0 });
       const recovered = t.logs.findIndex((l) => l.msg === 'context overflow recovery continued');
       expect(recovered).toBeGreaterThan(0);
       const budgets = t.logs

@@ -174,9 +174,9 @@ stateDiagram-v2
 | 依赖变化 | `deps_unmet`：暂停调整使 `ready` 节点多了未完成的依赖 → `pending` |
 | 重启恢复 | `running`/`verifying` 的节点：其尝试标 `interrupted`，节点回 `ready`（不消耗预算）；等待阻塞问题答案的 `waiting_input` 保持不变（opencode 会话持久化，回答后在同一会话继续）；等待权限的 `waiting_input` 回 `ready`（权限请求随 opencode 进程失效，条目 dismiss） |
 
-受管会话的估算超限只预警。Provider 返回 `ContextOverflowError` 后，在原会话空闲且没有未决审批时等待旧 runner 释放、显式调用 `session.summarize(auto:false)`，核对新的原生摘要后发送一次续跑指令。压缩期间的 idle 不催办。恢复失败、下一成功步骤前再次真实超窗，或手动停用后原文超限时触发 `ATTEMPT_CONTEXT_BUDGET`，经 `session_error` 结束尝试，节点经 `attempt_failed` 直接进入 `failed`，等待手动重试。有未决审批时先保持等待，已接受的提交继续生效。
+受管任务收到 `ContextOverflowError` 后，先等待旧 runner 释放和会话空闲。存在未决审批时保持等待，已接受的提交继续生效。AW 从当前有效原文重建同会话水位，排除未决动作，下一次实际输入必须更小。压缩期间的 idle 不催办。预算阻断、恢复失败或未有新进展再次超窗时触发 `ATTEMPT_CONTEXT_BUDGET`，经 `session_error` 结束尝试，节点经 `attempt_failed` 进入 `failed`。
 
-受管助手每轮遇到真实超窗时，等待旧请求结束，在同一物理会话显式压缩并重发该轮输入一次。关闭开关、压缩失败或重发后再次溢出时，记录原有超窗结果，保留用户输入供「继续新对话」使用。
+助手等待旧请求收尾，同一原始意图至多续发一次。真实非超窗错误不进入恢复。对已记录的动作按工具、规范化参数与原始意图核对，不能通过更换 call ID 重放。无法确认效果时保留待核实状态。
 
 **`result_submitted` 的目标选择**：有 `acceptance.checks` → `verifying`；否则需要人工验收 → `awaiting_acceptance`；否则 → `done`。`checks_passed` 同理（需人工验收 → `awaiting_acceptance`，否则 `done`）；除上述上下文阻断外，`checks_failed` / `attempt_failed` 有预算 → `ready`，无预算 → `failed`；`check_unrunnable` → `failed`；`recheck` → `verifying`；`interrupted`（重启恢复）→ `ready`。
 
@@ -616,6 +616,8 @@ stateDiagram-v2
 
 ## 助手上下文管理
 
-每个物理会话合并同一请求的预算报告。软阈值仍超出时登记 queued，空闲时取出，验证来源和预算后进入 generating。通过验证才保存 generated。只有后续实际请求回执匹配已保存的锚点和正文才记 applied，同一请求和版本去重。rejected 表示无安全批次、无收益、指向不可用模型或内容未通过检查。failed 表示调用异常。invalidated 表示权限、配置、会话、来源或执行状态变化，迟到结果不得发布。以上是独立的审计事件，不能从生成推断已经采用。
+受管的手动和自动压缩共用父代比较与原子提交。building 为构建中，committed 为水位已提交，applied 要求该代实际请求已获响应。无可推进历史不生成新一代。停止、撤权、分叉或删除使不再匹配的在途版本失效。成功提交早于网络，prepared 的未确认请求不能当作已发送，也不能在重启时自动重派。
 
-队列只保留到当前服务进程结束。用户和业务自动轮次优先，管理员不得增加额度、占槽等待或触发新业务。原生手动压缩与实际超窗恢复都必须核对新增压缩标记及其成功的子消息，审核成功后记 native，原因分别为 manual 与 overflow。原会话超窗只重试一次，已成功提交的同种有副作用工具不再自动执行。
+管理员按物理会话合并 queued 意图，主会话空闲且有余量时进入 generating。只有通过校验的版本才记录 generated。收到成功响应并核对本次实际注入的锚点和摘要指纹后，才按请求与版本记录 applied。rejected 表示模型、来源、完整性或收益不符合条件，failed 表示调用异常，invalidated 表示授权、配置、会话或来源变化。
+
+管理员队列仅在本次进程中有效。前台与业务自动轮次优先，管理员不占槽等待，不触发业务轮次。手动请求与真实超窗在受管模式均不依赖原生 summarize。native 审计仅用于原生兼容路径，验证新增标记和成功子消息后记录。

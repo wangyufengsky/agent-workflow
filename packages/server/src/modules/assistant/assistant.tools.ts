@@ -150,7 +150,7 @@ export function createAssistantToolRegistry(
     mayUseTool(c: Conversation, name: string): boolean;
     noteEffect?(id: string, name: string): void;
   },
-): McpTools & { permits(name: string): boolean } {
+): McpTools & { permits(name: string): boolean; permittedTools(sessionId: string): string[] } {
   const { log } = deps;
 
   function resolveConversation(sessionId: unknown): Conversation {
@@ -164,6 +164,10 @@ export function createAssistantToolRegistry(
   }
 
   return {
+    permittedTools(sessionId) {
+      const c = resolveConversation(sessionId);
+      return tools.filter((tool) => deps.mayUseTool(c, tool.name)).map((tool) => tool.name);
+    },
     permits: (name) => tools.some((tool) => tool.name === name),
     list: (): McpTool[] =>
       tools.map((t) =>

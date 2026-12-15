@@ -165,6 +165,10 @@ it.each(['attempt', 'assistant'] as const)(
       ).toMatchObject({ isError: true, body: { code: ErrorCode.McpToolNotAllowed } });
       await t.fake.setPermissions({ sessionId, directory, permission: [allDenied, allowRecall] });
       expect(await scope(t, directory, sessionId)).toHaveProperty('recallTool', recallTool);
+      // 保留 recall 并不等于保留原始工具的访问权。
+      expect(
+        await callTool(mcp, 'recall', { [MCP_SESSION_ARG]: sessionId, messageId: 'msg_source', partId: 'prt_source' }),
+      ).toMatchObject({ isError: true });
       await t.fake.setPermissions({ sessionId, directory, permission: storedRules });
       t.fake.promptDocument = async (input) => {
         expect(input.system).toContain(recallTool);
@@ -189,7 +193,7 @@ it.each(['attempt', 'assistant'] as const)(
                 sessionID: sessionId,
                 messageID: id,
                 id: 'p' + id,
-                text: 'summary evidence '.repeat(i === 1 ? 200 : 1),
+                text: 'summary evidence。'.repeat(i === 1 ? 200 : 1),
               },
             ],
           })) as unknown as Messages;

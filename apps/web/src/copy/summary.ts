@@ -66,6 +66,7 @@ export const SUMMARY_COPY = {
     queued: '等待空闲',
     generating: '正在生成',
     generated: '候选已生成',
+    committed: '已生成，待下次使用',
     applied: '已应用',
     rejected: '未采用',
     failed: '压缩失败',
@@ -82,6 +83,7 @@ export const SUMMARY_COPY = {
   } satisfies Record<SummaryCitation['kind'], string>,
 };
 const reasons: Record<string, string> = {
+  no_new_history: '没有新的可压缩内容',
   manual: '手动压缩',
   overflow: '超过模型窗口后自动恢复',
   native: '原生压缩已更新窗口',

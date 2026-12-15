@@ -1,272 +1,308 @@
-import type { ProjectionReceipt } from '@aw/shared';
-import {
-  bytes,
-  calibrate,
-  DEFAULT_BYTES_PER_TOKEN,
-  excessHistoryBytes,
-  freezePrefix,
-  historySize,
-  modelInputBudget,
-  projectWindow,
-  requestRecallTool,
-  type Sample,
-  SOFT_BUDGET_RATIO,
-  type Summary,
-} from '@aw/shared/context';
+import { randomUUID } from 'node:crypto';
+import type { ContextBudgetSnapshot } from '@aw/shared';
+import { DEFAULT_BYTES_PER_TOKEN, type Messages, modelInputBudget, writeAction } from '@aw/shared/context';
 import type { Hooks, PluginInput } from '@opencode-ai/plugin';
+import { actionKey } from './progress.ts';
+import { guardRequest, installTransport, WindowError } from './transport.ts';
+import { activeHistory, planWindow, sourceChanged, stageIndex, validateWindow, type WindowScope } from './window.ts';
+import { hash, object, readWire } from './wire.ts';
 
 export { historyBytes } from '@aw/shared/context';
 
-type Size = ReturnType<typeof historySize>;
-type RequestEstimate = {
-  receipt: ProjectionReceipt;
+type Scope = WindowScope & { ownerId?: string };
+type Step = {
+  messages: Messages;
   userId: string;
   agent: string;
-  ownerId: string;
-  before: Size;
-  after: Size;
-  system: number;
-  toolBytes: number;
-  externalTokens: number;
-  ratio: number;
-  calibrated: boolean;
-  model: string;
-  lastReply?: string;
-  sentBytes?: number;
-  requestBudget?: { limit: number | null; overheadBytes: number };
-  previousBill?: Sample;
-  cacheRead: number;
-  freeze?: () => ReturnType<typeof freezePrefix>;
+  scope: Scope;
+  watch: { stale: boolean };
+  reserve?: number;
+  dispatch?: { requestId: string; tools: Set<string>; actions: Set<string> };
 };
-
+function responseScope(value: unknown): value is Scope {
+  return (
+    object(value) &&
+    value.version === 2 &&
+    typeof value.epoch === 'string' &&
+    typeof value.intent === 'string' &&
+    Number.isSafeInteger(value.generation) &&
+    Array.isArray(value.users) &&
+    value.users.every((v) => typeof v === 'string') &&
+    (value.checkpoint === undefined ||
+      (object(value.checkpoint) &&
+        value.checkpoint.version === 2 &&
+        Array.isArray(value.checkpoint.anchors) &&
+        Array.isArray(value.checkpoint.actions)))
+  );
+}
 export function contextHooks(ctx: PluginInput, api: string, token: string): Hooks {
   let managed = false;
-  let externalServers = 0;
-  const estimates = new Map<string, RequestEstimate>();
-  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
-  async function scope(sessionId?: string) {
-    const url = new URL('scope', api);
+  const instance = randomUUID();
+  const readiness = (active: boolean) =>
+    request('ready', undefined, { directory: ctx.directory, version: 2, id: instance, active });
+  let applyPolicy: (() => Promise<void>) | undefined;
+  const steps = new Map<string, Step>();
+  // 已校验前缀仅缓存坐标。只有修改、删除既有内容才失效，追加新一轮无需重新扫描原文。
+  const verified = new Map<string, { digest: string; ids: Set<string> }>();
+  const reading = new Map<string, { stale: boolean; messages: Messages }>();
+  const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
+  const tickets = new Map<string, () => boolean>();
+  async function request(path: string, params?: Record<string, string>, body?: unknown) {
+    const url = new URL(path, api);
     url.searchParams.set('directory', ctx.directory);
-    if (sessionId) url.searchParams.set('sessionId', sessionId);
-    const res = await fetch(url, { headers });
-    if (!res.ok) throw new Error(`AW context scope unavailable: ${res.status}`);
-    return (await res.json()) as {
-      enabled: boolean;
-      kind?: 'attempt' | 'assistant';
-      ownerId?: string | null;
-      toolBytes?: number;
-      recallTool?: string;
-      summary?: Summary;
-    };
+    for (const [k, v] of Object.entries(params ?? {})) url.searchParams.set(k, v);
+    const res = await fetch(url, {
+      headers,
+      ...(body !== undefined && { method: 'POST', body: JSON.stringify(body) }),
+    });
+    if (!res.ok) throw new WindowError('bridge ' + path + ' unavailable (' + res.status + ')');
+    return res.json();
+  }
+  function forget(id: string) {
+    tickets.get(id)?.();
+    tickets.delete(id);
+    steps.delete(id);
+    reading.delete(id);
   }
   return {
+    dispose: async () => {
+      for (const id of tickets.keys()) forget(id);
+      steps.clear();
+      reading.clear();
+      verified.clear();
+      if (applyPolicy) await readiness(false).catch(() => undefined);
+    },
     event: async ({ event }) => {
-      if (event.type === 'session.compacted') estimates.delete(event.properties.sessionID);
-      if (event.type === 'session.deleted') estimates.delete(event.properties.info.id);
+      if (event.type === 'session.compacted' || event.type === 'session.idle') forget(event.properties.sessionID);
+      if (event.type === 'session.deleted') {
+        forget(event.properties.info.id);
+        verified.delete(event.properties.info.id);
+      }
+      if (
+        event.type === 'message.removed' ||
+        event.type === 'message.part.removed' ||
+        event.type === 'session.compacted'
+      ) {
+        const id = event.properties.sessionID;
+        verified.delete(id);
+        const watch = reading.get(id);
+        if (watch) watch.stale = true;
+      }
+      if (event.type === 'message.part.updated' || event.type === 'message.updated') {
+        const row = event.type === 'message.part.updated' ? event.properties.part : event.properties.info;
+        const id = 'messageID' in row ? row.messageID : row.id;
+        if (verified.get(row.sessionID)?.ids.has(id)) verified.delete(row.sessionID);
+        const watch = reading.get(row.sessionID);
+        const message = watch?.messages.find((m) => m.info.id === id);
+        if (watch && message && sourceChanged(message, row)) watch.stale = true;
+      }
     },
     config: async (cfg) => {
-      managed = (await scope()).enabled;
-      if (!managed) return;
-      externalServers = Object.entries(cfg.mcp ?? {}).filter(
-        ([name, server]) => !['agent-workflow', 'agent-workflow-app'].includes(name) && server.enabled !== false,
-      ).length;
-      Object.assign(cfg, {
-        compaction: {
-          ...('compaction' in cfg && typeof cfg.compaction === 'object' ? cfg.compaction : {}),
-          auto: false,
-          prune: false,
-        },
-      });
+      const prior = 'compaction' in cfg && object(cfg.compaction) ? cfg.compaction : {};
+      const explicit = 'compaction' in cfg;
+      applyPolicy = async () => {
+        const policy = await request('policy');
+        if (!object(policy) || policy.version !== 2 || typeof policy.enabled !== 'boolean')
+          throw new WindowError('unsupported AW protection protocol');
+        // auto/prune 属于目录，同目录其他会话的开关变动不能撤掉在途工具步的发送闸门。
+        managed =
+          policy.enabled || (prior.auto === false && prior.prune === false) || steps.size > 0 || reading.size > 0;
+        if (managed) Object.assign(cfg, { compaction: { ...prior, auto: false, prune: false } });
+        else if (explicit) Object.assign(cfg, { compaction: prior });
+        else Reflect.deleteProperty(cfg, 'compaction');
+      };
+      installTransport();
+      await applyPolicy();
+      const result = await readiness(true);
+      if (!object(result) || result.accepted !== true || result.version !== 2)
+        throw new WindowError('context handshake failed');
+    },
+    'chat.message': async ({ sessionID }) => {
+      forget(sessionID);
+      await applyPolicy?.();
+    },
+    'experimental.session.compacting': async () => {
+      // 1.19.0 手动原生压缩不触发 chat.message。必须在它选择的历史进入 transform 前交接。
+      await applyPolicy?.();
+      if (managed) throw new WindowError('Native compaction unavailable while AW protection is active');
     },
     'experimental.chat.messages.transform': async (_, { messages }) => {
       if (!managed) return;
       const user = messages.findLast((m) => m.info.role === 'user')?.info;
-      if (user?.role !== 'user') return;
-      const sessionId = user.sessionID;
-      const owner = await scope(sessionId);
-      if (
-        !owner.ownerId ||
-        (!owner.enabled && owner.kind === 'assistant') ||
-        messages.some((m) => m.info.sessionID !== sessionId)
-      ) {
-        estimates.delete(sessionId);
-        return;
-      }
-      const before = historySize(messages);
-      const toolBytes = owner.toolBytes ?? 0;
-      const model = `${user.model.providerID}/${user.model.modelID}`;
-      const prior = estimates.get(sessionId);
-      const previous = prior?.model === model ? prior : undefined;
-      let ratio = previous?.ratio ?? DEFAULT_BYTES_PER_TOKEN;
-      let calibrated = previous?.calibrated ?? false;
-      let externalTokens =
-        previous?.externalTokens ?? Math.ceil((externalServers * toolBytes) / DEFAULT_BYTES_PER_TOKEN);
-      let previousBill = previous?.previousBill;
-      let lastReply = previous?.lastReply;
-      let cacheRead = previous?.cacheRead ?? 0;
-      const reply = messages.findLast((m) => m.info.role === 'assistant' && m.info.time.completed !== undefined)?.info;
-      if (
-        previous?.sentBytes !== undefined &&
-        reply?.role === 'assistant' &&
-        !reply.error &&
-        !reply.summary &&
-        reply.parentID === previous.userId &&
-        reply.id !== lastReply &&
-        model === `${reply.providerID}/${reply.modelID}`
-      ) {
-        const used = reply.tokens.input + reply.tokens.cache.read + reply.tokens.cache.write;
-        if (used > 0) {
-          const sample = { bytes: previous.sentBytes, tokens: used - previous.after.media };
-          const next = calibrate(sample, previousBill, externalServers > 0);
-          if (next !== undefined) {
-            ratio = next;
-            calibrated = true;
-          }
-          if (externalServers && (!previousBill || next !== undefined))
-            externalTokens = Math.max(0, Math.round(sample.tokens - sample.bytes / ratio));
-          previousBill = sample;
-          cacheRead = reply.tokens.cache.read;
-          lastReply = reply.id;
-        }
-      }
-      const formatBytes = 'format' in user && user.format ? bytes(user.format) : 0;
-      // V1 的 messages.transform 先于 system.transform / chat.params。连续步骤使用同一模型实测的
-      // 系统提示、工具与输入额度；恢复旧历史或切换模型时，从该目录的模型目录重新取上限。
-      const recallTool = owner.enabled ? requestRecallTool(owner.recallTool, user.tools) : undefined;
-      let requestBudget =
-        previous?.userId === user.id && previous.agent === user.agent ? previous.requestBudget : undefined;
-      if (!requestBudget && recallTool && (before.toolOutput > 0 || owner.summary)) {
-        const query = { directory: ctx.directory };
-        const [catalog, tools] = await Promise.all([
-          ctx.client.config.providers({ query, throwOnError: true }),
-          ctx.client.tool.list({
-            query: { ...query, provider: user.model.providerID, model: user.model.modelID },
-            throwOnError: true,
-          }),
-        ]);
-        const spec = catalog.data.providers.find((provider) => provider.id === user.model.providerID)?.models[
-          user.model.modelID
-        ];
-        if (spec)
-          requestBudget = {
-            limit: modelInputBudget(spec.limit),
-            overheadBytes: bytes(user.system ?? '') + bytes(tools.data),
-          };
-      }
-      const excess = requestBudget
-        ? excessHistoryBytes(
-            before,
-            requestBudget.limit,
-            requestBudget.overheadBytes + toolBytes + formatBytes,
-            externalTokens,
-            ratio,
-          )
-        : 0;
-      const {
-        projected: candidate,
-        receipt,
-        summarySource,
-      } = projectWindow(messages, excess, recallTool, owner.summary);
-      // 下一钩子才决定是否启动无工具的摘要 Worker；即使主请求原地折叠，Worker 仍读原文。
-      const source = summarySource === messages && candidate !== messages ? messages.slice() : summarySource;
-      const after = candidate === messages ? before : historySize(candidate);
-      estimates.set(sessionId, {
-        receipt,
-        ownerId: owner.ownerId,
+      if (user?.role !== 'user' || messages.some((m) => m.info.sessionID !== user.sessionID))
+        throw new WindowError('invalid session source');
+      const source = messages.slice();
+      const watch = { messages: source, stale: false };
+      reading.set(user.sessionID, watch);
+      const proof = verified.get(user.sessionID)?.digest;
+      const scope = await request('window', {
+        sessionId: user.sessionID,
         userId: user.id,
-        agent: user.agent,
-        before,
-        after,
-        system: 0,
-        toolBytes,
-        externalTokens,
-        ratio,
-        calibrated,
-        model,
-        cacheRead,
-        ...(lastReply && { lastReply }),
-        ...(previousBill && { previousBill }),
-        ...(recallTool &&
-          owner.kind === 'attempt' && {
-            freeze: () => freezePrefix(source, receipt.anchor ?? undefined),
-          }),
+        ...(proof && { verified: proof }),
       });
-      if (candidate !== messages && after.text < before.text) {
-        // V1 持有原数组的引用。此处没有 await，下一步转换只能看到完整投影。
-        Object.assign(messages, candidate);
-        messages.length = candidate.length;
-      }
+      if (!responseScope(scope)) throw new WindowError('window verification unavailable');
+      if (watch.stale || reading.get(user.sessionID) !== watch)
+        throw new WindowError('session changed during transform');
+      if (scope.ownerId && !Array.isArray(scope.permittedTools)) throw new WindowError('missing owner tool scope');
+      if (scope.kind === 'attempt') scope.users = source.flatMap((m) => (m.info.role === 'user' ? [m.info.id] : []));
+      const current = validateWindow(source, scope, verified.get(user.sessionID)?.digest);
+      steps.set(user.sessionID, { messages: source, userId: user.id, agent: user.agent, scope: current, watch });
+      const active = new Set(activeHistory(source, current.checkpoint));
+      const kept = messages.filter((m) => active.has(m));
+      Object.assign(messages, kept);
+      messages.length = kept.length;
     },
-    'experimental.chat.system.transform': async ({ sessionID }, { system }) => {
-      const estimate = sessionID && estimates.get(sessionID);
-      if (estimate) estimate.system = bytes(system);
-    },
-    'chat.params': async ({ sessionID, model, message, agent }, params) => {
-      const estimate = estimates.get(sessionID);
-      if (!estimate || estimate.userId !== message.id || estimate.agent !== agent) return;
-      // V1 在传输错误后可重新进入 chat.params，同一轮重试仍需刹车。
-      const tools = await ctx.client.tool.list({
-        query: { directory: ctx.directory, provider: model.providerID, model: model.id },
-        throwOnError: true,
-      });
-      const formatBytes = 'format' in message && message.format ? bytes(message.format) : 0;
-      const nativeBytes = bytes(tools.data);
-      const overhead = estimate.system + estimate.toolBytes + nativeBytes + formatBytes;
-      // UTF-8 字节近似，输入上限与上下文减去本次输出预留二者取小。
-      const outputReserve = params.maxOutputTokens ?? model.limit.output;
-      const limit = modelInputBudget(model.limit, outputReserve);
-      estimate.requestBudget = { limit, overheadBytes: estimate.system + nativeBytes };
-      const ratio = estimate.ratio;
-      const tokens = (value: number) => Math.ceil(value / ratio);
-      const systemTokens = tokens(estimate.system + formatBytes);
-      const toolTokens = tokens(estimate.toolBytes + nativeBytes);
-      const total = (size: Size) =>
-        systemTokens +
-        toolTokens +
-        tokens(size.dialogue) +
-        tokens(size.toolOutput) +
-        tokens(size.summary) +
-        size.media +
-        estimate.externalTokens;
-      estimate.sentBytes = overhead + estimate.after.text;
-      const before = total(estimate.before),
-        after = total(estimate.after);
-      const breakdown = {
-        systemTokens,
-        toolTokens,
-        dialogueTokens: tokens(estimate.after.dialogue),
-        toolOutputTokens: tokens(estimate.after.toolOutput),
-        summaryTokens: tokens(estimate.after.summary),
-        mediaTokens: estimate.after.media,
-        externalTokens: estimate.externalTokens,
-        outputReserve,
-        bytesPerToken: ratio,
-        calibrated: estimate.calibrated,
-        cacheRead: estimate.cacheRead,
-        overBudgetWarning: limit !== null && after > limit,
-      };
-      const prefix = limit !== null && after > limit * SOFT_BUDGET_RATIO ? estimate.freeze?.() : undefined;
-      delete estimate.freeze;
-      const res = await fetch(new URL('budget', api), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          directory: ctx.directory,
+    'tool.execute.before': async ({ tool, sessionID }, { args }) => {
+      if (!managed && !steps.has(sessionID)) return;
+      const step = steps.get(sessionID);
+      const active = step?.dispatch;
+      if (!step) throw new WindowError('Expired turn. Resume the original task first.');
+      if (!active) throw new WindowError('Missing dispatch receipt. Check the session before continuing.');
+      if (!active.tools.has(tool))
+        throw new WindowError('Tool not loaded for this request. Discover and load it first.');
+      const { scope, messages, userId } = step;
+      if (scope.ownerId) {
+        const allowed = await request('authorize', undefined, {
+          requestId: active.requestId,
           sessionId: sessionID,
-          ownerId: estimate.ownerId,
-          requestId: estimate.userId,
-          ...breakdown,
-          model: `${model.providerID}/${model.id}`,
-          receipt: estimate.receipt,
-          before,
-          after,
+          directory: ctx.directory,
+          tool,
+        });
+        if (!object(allowed) || !allowed.permitted) throw new WindowError('Tool no longer available for this request');
+      }
+      if (!writeAction(tool, args)) return;
+      const key = actionKey(tool, args);
+      if (scope.intent !== userId || scope.reason === 'overflow' || scope.progress?.recovered) {
+        const first = messages.findIndex((m) => m.info.id === scope.intent);
+        if (
+          first < 0 ||
+          messages
+            .slice(first)
+            .some((m) =>
+              m.parts.some((p) => p.type === 'tool' && p.tool === tool && actionKey(tool, p.state.input) === key),
+            )
+        )
+          throw new WindowError('Earlier action already recorded. Verify the outcome instead of repeating the action.');
+      }
+      if (active.actions.has(key)) throw new WindowError('Duplicate action in this tool batch');
+      active.actions.add(key);
+    },
+    'chat.params': async ({ sessionID, message, agent, model }, params) => {
+      if (!managed && !steps.has(sessionID)) return;
+      const step = steps.get(sessionID);
+      if (step && step.userId === message.id && step.agent === agent)
+        step.reserve = params.maxOutputTokens ?? model.limit.output;
+    },
+    'chat.headers': async ({ sessionID, model, message, agent }, output) => {
+      if (!managed && !steps.has(sessionID)) return;
+      const step = steps.get(sessionID);
+      const current = step?.userId === message.id && step.agent === agent ? step : undefined;
+      // 标题由 OpenCode 直接发起，正文必须有同一轮的消息变换凭据。
+      if (!current && agent !== 'title') throw new WindowError('missing session transform');
+      function verifySource() {
+        if (
+          current &&
+          (steps.get(sessionID) !== current || current.watch.stale || reading.get(sessionID) !== current.watch)
+        )
+          throw new WindowError('session changed before dispatch');
+      }
+      const scope: Scope = current?.scope ?? { epoch: 'internal', generation: 0, intent: message.id, users: [] };
+      const source = current?.messages ?? [];
+      const requestId = randomUUID();
+      const dispose = guardRequest(output.headers, async (raw, signal) => {
+        signal?.throwIfAborted();
+        verifySource();
+        const wire = readWire(raw);
+        const reserve = current?.reserve ?? model.limit.output;
+        const limit = modelInputBudget(model.limit, reserve);
+        const route = hash([model.providerID, model.id, model.api, wire.key, reserve, DEFAULT_BYTES_PER_TOKEN]);
+        const plan = planWindow(wire, source, scope, limit ?? 0, requestId, route);
+        const { before, after, window, receipt, body, index, state, tools, selected, progress } = plan;
+        const budget: ContextBudgetSnapshot = {
+          model: model.providerID + '/' + model.id,
           limit,
-          ...(prefix && { summary: { ...prefix, model: `${model.providerID}/${model.id}` } }),
-        }),
+          before: before.estimate,
+          after: after.estimate,
+          window,
+          systemTokens: after.systemTokens,
+          toolTokens: after.toolTokens,
+          dialogueTokens: after.dialogueTokens,
+          toolOutputTokens: after.toolOutputTokens,
+          summaryTokens: after.summaryTokens,
+          mediaTokens: after.mediaTokens,
+          externalTokens: 0,
+          otherTokens: after.otherTokens,
+          outputReserve: reserve,
+          bytesPerToken: DEFAULT_BYTES_PER_TOKEN,
+          calibrated: plan.calibrated,
+          cacheRead: 0,
+          overBudgetWarning: !limit || after.total > limit,
+          blocked: !!window.reason,
+        };
+        if (scope.ownerId) {
+          const pageKey = {
+            directory: ctx.directory,
+            sessionId: sessionID,
+            epoch: scope.epoch,
+            parent: scope.generation,
+            root: state?.digest,
+          };
+          const indexed = await stageIndex(index, async (page) => {
+            signal?.throwIfAborted();
+            verifySource();
+            return request(page ? 'stage' : 'staged', undefined, { ...pageKey, ...page });
+          });
+          signal?.throwIfAborted();
+          verifySource();
+          const result = await request('reserve', undefined, {
+            directory: ctx.directory,
+            sessionId: sessionID,
+            epoch: scope.epoch,
+            parent: scope.generation,
+            reset: scope.reset ?? false,
+            checkpoint: index.length ? state : undefined,
+            ...indexed,
+            progress,
+            tools,
+            selected,
+            userId: message.id,
+            snapshot: { ...budget, ownerId: scope.ownerId, receipt },
+          });
+          if (!object(result) || result.blocked !== false)
+            throw new WindowError(window.reason ?? 'owner or authorization changed');
+          verifySource();
+          if (state) {
+            const previous = verified.get(sessionID);
+            const ids = previous && previous.digest === scope.checkpoint?.digest ? previous.ids : new Set<string>();
+            for (let i = ids.size; i < state.through; i++) {
+              const row = source[i];
+              if (row) ids.add(row.info.id);
+            }
+            verified.delete(sessionID);
+            verified.set(sessionID, { digest: state.digest, ids });
+            const oldest = verified.keys().next().value;
+            if (oldest && verified.size > 32) verified.delete(oldest);
+          } else verified.delete(sessionID);
+        }
+        verifySource();
+        if (current) reading.delete(sessionID);
+        if (window.reason) throw new WindowError(window.reason);
+        return {
+          body: JSON.stringify(body),
+          received: async (response) => {
+            if (scope.ownerId) {
+              const result = await request('received', undefined, {
+                sessionId: sessionID,
+                requestId,
+                status: response.status,
+              });
+              if (!object(result) || result.accepted !== true) throw new WindowError('dispatch receipt unconfirmed');
+            }
+            if (response.ok && current) current.dispatch = { requestId, tools: new Set(selected), actions: new Set() };
+          },
+        };
       });
-      if (!res.ok) throw new Error(`AW context budget unavailable: ${res.status}`);
-      const result = (await res.json()) as { blocked: boolean };
-      if (result.blocked) throw new Error('AW context budget exceeded');
+      tickets.set(sessionID, dispose);
     },
   };
 }

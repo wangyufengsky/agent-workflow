@@ -66,7 +66,7 @@ beforeAll(async () => {
             apiKey: 'unused',
             chunkTimeout: 1000,
           },
-          models: { [MODEL]: { name: 'Stalling', tool_call: true } },
+          models: { [MODEL]: { name: 'Stalling', tool_call: true, limit: { context: 131072, output: 8192 } } },
         },
       },
     }),

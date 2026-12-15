@@ -15,6 +15,8 @@ const KEYED_TOOLS = new Set(
     'delegate_work',
     'contact_session',
     'reply_session',
+    'inspect_session_request',
+    'check_session_task',
     'wait_for_sessions',
     'manage_session_schedule',
     'report_schedule_result',
@@ -101,8 +103,9 @@ const bridge: PluginModule = {
       'shell.env': async (_info, output) => {
         Object.assign(output.env, privateEnv);
       },
-      'chat.message': async ({ sessionID }) => {
-        waiting.delete(sessionID);
+      'chat.message': async (info, out) => {
+        waiting.delete(info.sessionID);
+        await context['chat.message']?.(info, out);
       },
       'chat.params': async (info, params) => {
         edits?.agent(info.sessionID, info.agent);
@@ -127,7 +130,12 @@ const bridge: PluginModule = {
         await context['experimental.chat.system.transform']?.(info, output);
       },
       'tool.execute.after': async (info, output) => {
-        if (waiting.get(info.sessionID) === info.callID && !output.output.includes('"waitId"'))
+        // MCP 返回 content / structuredContent，原生工具才返回 output。
+        if (
+          waiting.get(info.sessionID) === info.callID &&
+          (('isError' in output && output.isError === true) ||
+            (typeof output.output === 'string' && !output.output.includes('"waitId"')))
+        )
           waiting.delete(info.sessionID);
         await edits?.record(info, 'after', info.args);
         if (info.tool !== 'skill') return;
@@ -138,17 +146,19 @@ const bridge: PluginModule = {
         output.output = `<skill_content name="${name}">\n# Skill: ${name}\n\n${skill.body}\n\nBase directory for this skill: ${skill.directory}\n</skill_content>`;
       },
       'chat.headers': async (_input, output) => {
-        if (startupHeaders === undefined) return;
+        if (startupHeaders === undefined) return context['chat.headers']?.(_input, output);
         for (const key of Object.keys(output.headers)) {
           if (Object.hasOwn(startupHeaders, key.toLowerCase())) delete output.headers[key];
         }
         for (const [key, value] of Object.entries(startupHeaders)) {
           Object.defineProperty(output.headers, key, { value, enumerable: true, writable: true, configurable: true });
         }
+        await context['chat.headers']?.(_input, output);
       },
       'tool.execute.before': async (input, output) => {
         const wait = waiting.get(input.sessionID);
         if (wait && wait !== input.callID) throw new Error('Wait registered. End the turn before further actions.');
+        await context['tool.execute.before']?.(input, output);
         if (input.tool === 'agent-workflow-app_wait_for_sessions') waiting.set(input.sessionID, input.callID);
         await edits?.record(input, 'before', output.args);
         if (TOOL_PREFIXES.some((prefix) => input.tool.startsWith(prefix))) output.args[SESSION_ARG] = input.sessionID;

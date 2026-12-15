@@ -77,6 +77,7 @@ async function bodyOf(req: IncomingMessage) {
 }
 
 /** 本地模型仅指定工具调用；真实 opencode 决定文件边界，测试不替代工具或权限判断。 */
+const overflowRequests: number[] = [];
 function scriptedModel(): Server {
   let recovered = false;
   return createServer((req, res) => {
@@ -90,6 +91,8 @@ function scriptedModel(): Server {
         developmentMenus.push(tools.map((tool) => tool.function.name));
       if (last?.role === 'user' && text.includes('VERIFY_BOUND_MODEL'))
         modelRequests.push({ model, effort: reasoning_effort });
+      if (text.includes('VERIFY_ASSISTANT_OVERFLOW') && tools.length)
+        overflowRequests.push(Buffer.byteLength(JSON.stringify({ messages, tools })));
       if (!recovered && last?.role === 'user' && text.includes('VERIFY_ASSISTANT_OVERFLOW')) {
         recovered = true;
         res.writeHead(400, { 'content-type': 'application/json' });
@@ -170,8 +173,13 @@ beforeAll(async () => {
           npm: '@ai-sdk/openai-compatible',
           options: { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: 'unused' },
           models: {
-            model: { name: 'Scripted', tool_call: true },
-            second: { name: 'Second', tool_call: true, variants: { deep: { reasoningEffort: 'high' } } },
+            model: { name: 'Scripted', tool_call: true, limit: { context: 96000, output: 8192 } },
+            second: {
+              name: 'Second',
+              tool_call: true,
+              limit: { context: 96000, output: 8192 },
+              variants: { deep: { reasoningEffort: 'high' } },
+            },
           },
         },
       },
@@ -198,10 +206,15 @@ it('@opencode 受管助手真实超窗后在原会话压缩重发一次，抽屉
   await idle;
   expect(t.app.services.assistant.get(c.id).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
   const { body } = await t.call(getAssistantContextOp, { id: c.id });
-  expect(body).toMatchObject({ managed: true, compactions: 1, budget: { model: MODEL } });
-  expect(body.management?.events.filter((e) => e.status === 'native')).toEqual([
-    expect.objectContaining({ reason: 'overflow', model: MODEL }),
-  ]);
+  expect(body).toMatchObject({
+    managed: true,
+    compactions: 0,
+    compactionRequests: 0,
+    budget: { model: MODEL, window: { band: 'overflow' } },
+  });
+  expect(body.management?.events.filter((e) => e.status === 'native')).toEqual([]);
+  expect(overflowRequests).toHaveLength(2);
+  expect(overflowRequests[1]).toBeLessThan(overflowRequests[0] ?? 0);
   expect(t.logs.filter((l) => l.msg === 'assistant context recovery continued')).toHaveLength(1);
   expect(advertisedTools.has('agent-workflow-app_recall')).toBe(true);
 });

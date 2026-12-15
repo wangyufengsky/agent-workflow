@@ -199,7 +199,7 @@ beforeAll(async () => {
             baseURL: `http://127.0.0.1:${(model.server.address() as AddressInfo).port}/v1`,
             apiKey: 'unused',
           },
-          models: { [MODEL]: { name: 'Scripted', tool_call: true } },
+          models: { [MODEL]: { name: 'Scripted', tool_call: true, limit: { context: 131072, output: 8192 } } },
         },
       },
     }),

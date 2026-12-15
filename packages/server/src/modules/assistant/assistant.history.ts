@@ -46,6 +46,7 @@ type Live = { busy: boolean; sending: boolean; deleting: boolean; stopping: bool
 type Event = { sessionId: string; directory: string; phase: 'before' | 'after'; callId: string; paths: string[] };
 type Before = { files: Edit[]; dirty?: Map<string, string> };
 type Deps = {
+  userInputs(id: string): string[];
   writes: import('./assistant.writes.ts').WorkspaceWrites;
   db: Db;
   unit: UnitOfWork;
@@ -76,6 +77,33 @@ export function createAssistantHistory(deps: Deps) {
   const { db, unit, repo, clock, opencode, get, publish, transcripts, workspaceOf, runDirectory, liveOf } = deps;
   const store = createHistoryRepo(db);
   const calls = new WeakMap<Turn, Map<string, Before>>();
+
+  function userInputs(id: string) {
+    return [...deps.userInputs(id), ...store.copied(id)];
+  }
+  async function copies(id: string, sessionId: string, original: string) {
+    const directory = runDirectory(id);
+    const [past, current] = await Promise.all(
+      [original, sessionId].map((sessionId) => opencode.sessionMessages({ directory, sessionId })),
+    );
+    const authorized = new Set(userInputs(id));
+    const body = (m: import('@aw/shared/context').Messages[number]) =>
+      m.parts.flatMap((p) => (p.type === 'text' && !p.ignored && !p.synthetic ? [p.text] : []));
+    return (current ?? []).flatMap((m, i) => {
+      const source = past?.[i];
+      if (
+        !source ||
+        source.info.role !== 'user' ||
+        m.info.role !== 'user' ||
+        m.info.sessionID !== sessionId ||
+        source.info.sessionID !== original ||
+        !authorized.has(source.info.id) ||
+        !body(m).length
+      )
+        return [];
+      return JSON.stringify(body(m)) === JSON.stringify(body(source)) ? [m.info.id] : [];
+    });
+  }
 
   function idle(id: string) {
     const live = liveOf(id);
@@ -245,6 +273,7 @@ export function createAssistantHistory(deps: Deps) {
       );
       const child = { id: childId };
       try {
+        const verified = session && source.opencodeSessionId ? await copies(id, session, source.opencodeSessionId) : [];
         unit.transact(() => {
           repo.insertConversation({
             id: childId,
@@ -260,6 +289,7 @@ export function createAssistantHistory(deps: Deps) {
             updatedAt: now,
             isolated: true,
           });
+          if (session) store.recordCopies(childId, session, verified);
           store.fork({ conversationId: childId, parentId: id, cutoffSeq: seq });
           deps.attachments.bind(
             { kind: AttachmentOwnerKind.AssistantMessage, id: childId },
@@ -405,6 +435,7 @@ export function createAssistantHistory(deps: Deps) {
         // 创建上下文分支期间文件仍可改变。所有路径一起复验，冲突时不开始写入。
         const writes: Edit[] = [];
         try {
+          const verified = !redo && next ? await copies(id, next, first.sessionId) : [];
           for (const change of changes) {
             const actual = versionAt(root, change.path);
             if (continuing && same(actual, change.after)) continue;
@@ -429,6 +460,7 @@ export function createAssistantHistory(deps: Deps) {
             replaceVersion(root, change.path, change.after);
           }
           unit.transact(() => {
+            if (next) store.recordCopies(id, next, verified);
             if (redo) store.forget(action.id);
             else store.step(action.id, null, direction);
             repo.updateConversation(id, { opencodeSessionId: next, updatedAt: clock.now() });
@@ -461,6 +493,7 @@ export function createAssistantHistory(deps: Deps) {
     diff,
     preview,
     apply,
+    userInputs,
     fork,
     prepare,
     effective,

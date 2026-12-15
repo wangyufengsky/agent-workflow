@@ -19,7 +19,9 @@ import {
   getAttemptContextOp,
   isDesignAttemptKind,
   MCP_ASSISTANT_PATH,
+  MCP_ASSISTANT_TOOL_PREFIX,
   MCP_EXEC_PATH,
+  MCP_TOOL_PREFIX,
   McpToolName,
   type ModelEffort,
   modelEfforts,
@@ -104,6 +106,7 @@ import {
   createOpencodeRuntime,
   createRuntimeClient,
   createSessionDispatcher,
+  createWindowStore,
   type OpencodeClient,
   OpencodeEventType,
   type OpencodeRuntime,
@@ -333,7 +336,12 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     clock,
     logDir: join(config.dataDir, 'logs'),
   });
-  const opencode = deps.opencode ?? createRuntimeClient(runtime, log);
+  const contextEnabled = () => settings.service.get('ai.contextEngine');
+  const readyContexts = new Map<string, string>();
+  runtime.onLost(() => readyContexts.clear());
+  const opencode =
+    deps.opencode ??
+    createRuntimeClient(runtime, log, { enabled: contextEnabled, ready: (directory) => readyContexts.has(directory) });
   async function supportsEffort(effort: ModelEffort, selectedModel: () => string | null) {
     const { available, defaultModel } = await opencode.listModels();
     const selected = selectedModel() ?? defaultModel;
@@ -485,6 +493,11 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   server.addHook('preClose', async () => modelSlots.service.dispose());
   const attempts = createAttemptsModule({
+    windows: (): ReturnType<typeof createWindowStore> => windows,
+    async recoverContext(attemptId, taskId, at, signal): Promise<void> {
+      const bound = windows.bind({ kind: 'attempt', id: attemptId, taskId }, at);
+      await windows.compact(bound, 'overflow', signal);
+    },
     permissionReviewer,
     effortsForRole: (id) => modelEfforts(settings.service.getAll(), id ? roles.service.get(id) : undefined),
     taskPolicy: (id) => readTaskPermissionPolicy(database.db, id),
@@ -911,7 +924,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     log,
   });
   mcp.register(server);
-  const contextEnabled = () => settings.service.get('ai.contextEngine');
   const directoryManaged = (directory: string): boolean =>
     !!worktrees.service.taskAt(directory) ||
     projects.service.hasDirectory(directory) ||
@@ -919,7 +931,20 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     assistant.service.isFilesDirectory(directory) ||
     assistant.service.isWorkspaceDirectory(directory) ||
     attempts.service.hasActiveDirectory(directory);
+  const windows = createWindowStore(
+    database.db,
+    clock,
+    opencode,
+    (owner, sessionId) => {
+      if (owner.kind === 'attempt') return [owner.taskId, owner.id, attempts.service.get(owner.id).kind];
+      if (owner.temporary) return assistant.service.invocation(owner.id, sessionId)?.turnId;
+      return assistant.service.summaryState(owner.id, sessionId)?.scope;
+    },
+    (id) => assistant.service.userInputs(id),
+  );
   const manager = createAssistantManager({
+    userInputs: (id) => assistant.service.userInputs(id),
+    windows,
     db: database.db,
     clock,
     log,
@@ -963,6 +988,12 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
         ? mcp.registry.permits(McpToolName.Recall, attempts.service.get(owner.id))
         : assistant.registry.permits(McpToolName.Recall);
     if (!permitted) return undefined;
+    if (
+      owner.kind === 'assistant' &&
+      assistant.service.contextOwner(sessionId, directory) &&
+      !assistant.registry.permittedTools(sessionId).includes(McpToolName.Recall)
+    )
+      return undefined;
     const agent =
       messageAgent ?? (owner.kind === 'attempt' ? attempts.service.liveAgentOf(owner.id) : OPENCODE_ASSISTANT_AGENT);
     return visibleRecallTool(opencode, { kind: owner.kind, sessionId, directory, agent });
@@ -971,19 +1002,37 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     opencode,
     snapshots,
     summaries,
+    windows,
     prompts,
     mcpToolBytes,
     (directory) => contextEnabled() && directoryManaged(directory),
     currentRecallTool,
   );
   const stopWatchingContext = opencode.subscribe((event) => {
-    if (event.type === OpencodeEventType.Compacted || event.type === OpencodeEventType.Deleted)
+    if (event.type === OpencodeEventType.RuntimeLost) snapshots.pending.clear();
+    if (event.type === OpencodeEventType.Idle) snapshots.pending.delete(event.sessionId);
+    if (event.type === OpencodeEventType.Compacted || event.type === OpencodeEventType.Deleted) {
+      snapshots.pending.delete(event.sessionId);
       snapshots.delete(event.sessionId);
+      windows.forget(event.sessionId);
+    }
   });
   server.addHook('preClose', async () => {
     stopWatchingContext();
   });
   registerContextRoutes(server, {
+    readyContexts,
+    retainsSession: (sessionId) =>
+      assistant.service.retainsSession(sessionId) || !!attempts.service.findLatestBySession(sessionId),
+    permittedTools(owner, sessionId) {
+      if (owner.kind === 'assistant')
+        return assistant.registry.permittedTools(sessionId).map((name) => MCP_ASSISTANT_TOOL_PREFIX + name);
+      if (owner.temporary) return [];
+      const attempt = attempts.service.get(owner.id);
+      return mcp.registry.permittedTools(attempt).map((name) => MCP_TOOL_PREFIX + name);
+    },
+    windows,
+    userInputs: (id) => assistant.service.userInputs(id),
     recallTool: currentRecallTool,
     edit: (owner, event) => assistant.service.developmentHistory.edit(owner.id, event),
     manage: (owner, sessionId, model) =>
@@ -1007,8 +1056,19 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   attachments.registerRoutes(server);
   const operations: OperationImpl[] = [
     implement(readSummarySourceOp, async ({ id, ...input }) => {
-      const { sessionId } = assistant.service.contextSource(id);
-      const text = sessionId ? await manager.source(id, sessionId, input) : undefined;
+      const { sessionId, directory, owner } = assistant.service.contextSource(id);
+      let text = sessionId ? await manager.source(id, sessionId, input) : undefined;
+      if (
+        sessionId &&
+        text === undefined &&
+        contextEnabled() &&
+        assistant.service.summaryState(id, sessionId) &&
+        (await currentRecallTool(owner, sessionId, directory))
+      ) {
+        const bound = windows.bind(owner, { directory, sessionId });
+        text = await windows.source(bound, input.messageId, input.partId, undefined, OPENCODE_ASSISTANT_AGENT);
+        if (!(await currentRecallTool(owner, sessionId, directory))) text = undefined;
+      }
       if (text === undefined) throw new AppError(ErrorCode.NotFound, 'Summary source unavailable');
       return pageText(text, input.offset, input.limit);
     }),
@@ -1052,8 +1112,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...(config.nodeEnv === 'production' ? [] : debug.operations),
   ];
   const assistant = createAssistantModule({
+    windows: () => windows,
     summarySource: manager.source,
     compactContext: manager.compact,
+    queueManual: manager.queueManual,
     cancelSummary: manager.cancel,
     currentZone: () => deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     roles: roles.service,

@@ -1,5 +1,8 @@
+export * from './window.ts';
+
 import { z } from 'zod';
 import { MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from '../../context/limits.ts';
+import { projectionPieceSchema, windowMeasureSchema } from './window.ts';
 
 const count = z.number().int().nonnegative();
 export const summaryFactKind = z.enum(['objective', 'constraint', 'decision', 'fact', 'open', 'next']);
@@ -21,7 +24,17 @@ export const summaryManifestSchema = z.object({
 export type SummaryManifest = z.infer<typeof summaryManifestSchema>;
 
 export const summaryAuditSchema = z.object({
-  status: z.enum(['queued', 'generating', 'generated', 'applied', 'rejected', 'failed', 'invalidated', 'native']),
+  status: z.enum([
+    'queued',
+    'generating',
+    'generated',
+    'applied',
+    'rejected',
+    'failed',
+    'invalidated',
+    'native',
+    'committed',
+  ]),
   model: z.string().nullable(),
   at: count,
   reason: z.string().nullable(),
@@ -41,6 +54,20 @@ export const summaryManagementSchema = z.object({
   model: z.string().nullable(),
   events: z.array(summaryAuditSchema),
   references: z.array(summaryCitationSchema),
+  checkpoint: z
+    .object({
+      generation: count,
+      through: count,
+      parts: count,
+      first: z.string().nullable(),
+      last: z.string().nullable(),
+      stage: z.enum(['building', 'committed', 'applied', 'blocked', 'invalidated']),
+      reason: z.string().nullable(),
+      requestId: z.string().nullable(),
+      writes: count,
+      unknown: count,
+    })
+    .optional(),
   applied: z.boolean(),
   legacy: z.boolean(),
 });
@@ -52,7 +79,12 @@ export const projectionReceiptSchema = z.object({
   summarized: z.array(z.string()),
   anchor: z.string().nullable(),
   summaryText: z.string().nullable(),
+  appliedDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   protected: z.array(z.string()),
+  pieces: z.array(projectionPieceSchema).optional(),
 });
 export type ProjectionReceipt = z.infer<typeof projectionReceiptSchema>;
 export const budgetSnapshotSchema = z.object({
@@ -67,12 +99,14 @@ export const budgetSnapshotSchema = z.object({
   summaryTokens: count,
   mediaTokens: count,
   externalTokens: count,
+  otherTokens: count.optional(),
   outputReserve: count,
   cacheRead: count,
   bytesPerToken: z.number().min(MIN_BYTES_PER_TOKEN).max(MAX_BYTES_PER_TOKEN),
   calibrated: z.boolean(),
   overBudgetWarning: z.boolean(),
   blocked: z.boolean(),
+  window: windowMeasureSchema.optional(),
 });
 export type ContextBudgetSnapshot = z.infer<typeof budgetSnapshotSchema>;
 export const contextStatus = z.enum(['kept', 'folded', 'summarized', 'protected', 'archived']);
@@ -80,6 +114,8 @@ export const contextDetailSchema = z.object({
   management: summaryManagementSchema.optional(),
   manual: z.enum(['missing', 'offline', 'ready']).optional(),
   budget: budgetSnapshotSchema.nullable(),
+  lastSent: budgetSnapshotSchema.nullable().optional(),
+  projection: z.array(projectionPieceSchema).optional(),
   reconstructed: z.boolean(),
   historyEstimate: count,
   historyParts: z.object({
@@ -116,6 +152,8 @@ export const contextDetailSchema = z.object({
       role: z.enum(['assistant', 'user']),
       title: z.string(),
       status: contextStatus,
+      redacted: z.boolean().optional(),
+      sources: z.array(z.string()).optional(),
       sent: z.boolean(),
       tokens: count,
       projectedTokens: count,

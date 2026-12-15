@@ -4,6 +4,7 @@ import type { DbExecutor } from '../../core/db/database.ts';
 import { type Edit, editSchema } from './assistant.edits.ts';
 import {
   assistantChangesTable as changes,
+  copiedInputs,
   assistantForksTable as forks,
   assistantRestoresTable as restores,
 } from './assistant.history.table.ts';
@@ -13,6 +14,20 @@ const strings = z.array(z.string());
 const edits = z.array(editSchema);
 export function createHistoryRepo(db: DbExecutor) {
   return {
+    copied(id: string) {
+      return db
+        .select({ messageId: copiedInputs.messageId })
+        .from(copiedInputs)
+        .where(eq(copiedInputs.conversationId, id))
+        .all()
+        .map((r) => r.messageId);
+    },
+    recordCopies(conversationId: string, sessionId: string, ids: string[]) {
+      for (let i = 0; i < ids.length; i += 100)
+        db.insert(copiedInputs)
+          .values(ids.slice(i, i + 100).map((messageId) => ({ conversationId, sessionId, messageId })))
+          .run();
+    },
     parent: (id: string) => db.select().from(forks).where(eq(forks.conversationId, id)).get(),
     fork: (row: typeof forks.$inferInsert) => db.insert(forks).values(row).run(),
     start: (turnId: number, sessionId: string, startSeq: number, baseline: string) =>

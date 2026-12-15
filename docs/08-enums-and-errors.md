@@ -391,7 +391,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | --- | --- |
 | `ui.theme` | `system` |
 | `ui.introAnimation` | `true`（打开动画，下次启动生效；main 经 `launch.json` 读它，28 §5.3） |
-| `ai.contextEngine` | `true`（任务与助手会话的请求级上下文折叠） |
+| `ai.contextEngine` | `true`（接管运行时的请求预算、历史水位和工具工作集） |
 | `ai.contextSummaryModel` | `null` 跟随助手本次实际模型，或指定 `provider/model`。两项均只允许用户在设置中更改，关闭引擎保留选择 |
 | `ai.askOnUncertainty` | `false` |
 | `ai.defaultModel` | `null`（使用 opencode 默认模型） |
@@ -429,7 +429,9 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 升级旧库时，读取边界忽略已废弃的 `ui.mode` 行，保留原始行供回退使用。值的 schema 为 `settingsSchema`（strict：未知键拒绝），默认值为 `SETTING_DEFAULTS`。
 
-`ai.contextEngine` 在 OpenCode 1.19.0 初始化任务工作树、项目目录、空白演示文稿目录或助手对话目录时生效。委派等尝试使用独立目录时，按已登记的活动尝试认领。只有活动尝试与助手当前物理会话接受请求级投影。关闭后，新任务沿用原配置，已受管尝试下次发送前按完整历史检查预算，助手沿用超窗后的新对话续接。输入按 UTF-8 字节估算，计入系统提示、历史和工具定义，并为本次输出预留空间。V1 的工具清单接口未提供第三方 MCP 的完整 schema，其首轮按当前通道的 AW MCP 工具定义体积估算，连续执行时用 Provider 报告的输入与缓存账单修正。首轮按 3 字节/token，后续在 1.5–6 之间校准；图片单独估算。受管模式估算超限只预警。收到真实超窗并结束当前生成后，原会话至多显式压缩一次，待下一成功步骤才恢复重试资格。
+`ai.contextEngine` 在目录的插件初始化及新输入时读取。启用后设置 OpenCode 1.19.0 的 `compaction.auto=false` 与 `prune=false`。关闭时还原该目录的原设置，显式同时禁用自动压缩和裁剪的目录仍有预算保护。已进入发送流程的一步按原保护执行。再次接管先校验物理会话、原生有效尾部、授权和持久化水位。算法与支持的请求结构见 [12 §4.4](12-mcp-tools.md#44-受管任务的后台上下文摘要)。
+
+窗口分档为 normal、warm、compact、force、emergency，另有 manual、overflow、stalled。发送状态 prepared 表示已登记但没有提供方响应，sent 表示收到响应头，blocked 表示本地阻断。HTTP 错误、缺少账单和业务未完成仍分别显示。unknown_limit、input_limit、not_smaller、no_progress 分别表示预算未知、输入超限、恢复未变小、持续空转。
 
 ## 5. 错误码
 
@@ -518,7 +520,7 @@ class AppError extends Error {
 | `CHECK_COMMAND_UNRUNNABLE` | — | 节点的检查命令在应用环境里无法运行（D116，记录在任务的 `failure` 上，不作为 HTTP 错误，不消耗预算）；`details: { nodeKey, nodeTitle, command, program, reason }`，`reason` 为 `CheckUnrunnableReason` |
 | **尝试 / opencode** | | |
 | `ATTEMPT_NOT_FOUND` | 404 | |
-| `ATTEMPT_CONTEXT_BUDGET` | — | 停用后的原文超限，或真实超窗恢复失败／立即再次超窗；节点等待手动重试 |
+| `ATTEMPT_CONTEXT_BUDGET` | — | 无法证实输入可安全派发、受管预算不足、实际超窗无法安全续发或连续再次超窗。任务节点保留现场等待人工核查与重试。 |
 | `ATTEMPT_NO_RESULT` | — | 会话结束但未提交结果（记录在尝试上，不作为 HTTP 错误） |
 | `ATTEMPT_TIMEOUT` | — | 超过 `attempt.timeoutMinutes` |
 | `ATTEMPT_SESSION_ERROR` | — | opencode `session.error`；`message` 为「错误类名: 模型服务的原话」（外部原文，界面直接显示，D163），`details` 为原始错误。模型服务连不上、5xx、限流时 opencode 只重试、不报错，尝试等待而不是失败 |

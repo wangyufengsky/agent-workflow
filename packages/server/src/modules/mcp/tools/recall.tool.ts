@@ -1,14 +1,20 @@
-import { AttemptKind, ErrorCode, McpToolName, recallInputSchema, recallOutputSchema } from '@aw/shared';
+import {
+  AttemptKind,
+  ErrorCode,
+  McpToolName,
+  recallDescription,
+  recallOutputSchema,
+  recallToolInputSchema,
+} from '@aw/shared';
 import type { AttemptsService } from '../../attempts/index.ts';
 import { defineMcpTool } from '../mcp.registry.ts';
 
 export const recallTool = (attempts: AttemptsService) =>
   defineMcpTool({
     name: McpToolName.Recall,
-    description:
-      'Read a page of original tool output using the messageId and partId from a folded reference. Continue at nextOffset.',
+    description: recallDescription,
     allowedKinds: Object.values(AttemptKind),
-    input: recallInputSchema,
+    input: recallToolInputSchema,
     output: recallOutputSchema,
     hints: {
       [ErrorCode.NotFound]:

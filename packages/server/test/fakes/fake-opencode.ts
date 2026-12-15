@@ -598,18 +598,22 @@ export function createFakeOpencode() {
     async nativeToolBytes() {
       return 0;
     },
+    async sessionMessage() {
+      return undefined;
+    },
     async sessionMessages() {
       return [];
     },
     async summarizeSession({ sessionId }) {
       emit({ type: E.Compacted, sessionId });
     },
-    async readToolOutput({ sessionId, directory, messageId, partId }) {
+    async readToolOutput({ sessionId, directory, messageId, partId, allowSource }) {
       const part = toolParts.get(partId);
       if (
         sessionOf(sessionId).directory === directory &&
         part?.sessionId === sessionId &&
         part.messageId === messageId &&
+        (!allowSource || allowSource(part.tool, part.input)) &&
         part.status === ToolCallStatus.Completed
       )
         return part.output;

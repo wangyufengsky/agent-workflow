@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   AssistantPage,
   compactAssistantOp,
@@ -8,13 +12,13 @@ import {
   sendAssistantMessageOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { type Messages, projectWindow } from '@aw/shared/context';
+import { checkpoint, type Messages, projectWindow } from '@aw/shared/context';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-
 import { settleSummary } from '../../../test/helpers/summary-events.ts';
+import { recordWindow } from '../../../test/helpers/window.ts';
 
 const main = 'opencode/fake-model',
   manager = 'opencode/fake-model-2';
@@ -266,13 +270,17 @@ it('接续详情和浏览原文排除秘密、隐藏推理，回查撤销后不�
 });
 it('原生压缩记录真实方式，失败保留旧候选，成功才清理', async () => {
   await seed();
+  await t.call(updateSettingsOp, { 'ai.contextEngine': false });
   vi.spyOn(t.fake, 'summarizeSession').mockRejectedValueOnce(new Error('rejected by provider'));
   expect((await t.call(compactAssistantOp, { id })).status).toBeGreaterThanOrEqual(400);
+  await t.call(updateSettingsOp, { 'ai.contextEngine': true });
   const failed = await detail();
   expect(failed.manual).toBe('ready');
   expect(failed.summary).toBeTruthy();
   expect(failed.management?.events[0]).toMatchObject({ status: 'failed', reason: 'manual', model: main });
+  await t.call(updateSettingsOp, { 'ai.contextEngine': false });
   expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  await t.call(updateSettingsOp, { 'ai.contextEngine': true });
   const done = await detail();
   expect(done.summary).toBeNull();
   expect(done.management?.events[0]).toMatchObject({ status: 'native', reason: 'manual', model: main });
@@ -347,4 +355,275 @@ it('管理员中途让出单槽后保留一次需求，前台先完成，被打�
   const current = await detail();
   expect(current.management?.references[0]?.quote).toBe(answer);
   expect(current.management?.events.filter((e) => e.status === 'generated')).toHaveLength(1);
+});
+
+it('K03 受管手动压缩合并同一代，不调用模型，没有新的历史时不重复发布', async () => {
+  await finish();
+  const native = vi.spyOn(t.fake, 'summarizeSession');
+  const sent = t.fake.prompts.length;
+  const attempts = await Promise.all([t.call(compactAssistantOp, { id }), t.call(compactAssistantOp, { id })]);
+  expect(attempts.map((r) => r.status)).toEqual([204, 204]);
+  const first = await detail();
+  expect(first.management?.checkpoint).toMatchObject({ generation: 1, through: 5, stage: 'committed', last: 'latest' });
+  expect(first.management?.applied).toBe(false);
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  const after = await detail();
+  expect(after.management?.checkpoint).toMatchObject({ generation: 1, stage: 'committed', reason: 'no_new_history' });
+  expect(after.management?.events.filter((e) => e.status === 'committed')).toHaveLength(1);
+  expect(after.compactionRequests).toBe(0);
+  expect(native).not.toHaveBeenCalled();
+  expect(t.fake.prompts).toHaveLength(sent);
+});
+
+it('K08 K12 未确认的发送幂等，不把下一步预算或阻断冒充实测，进程重启后标识不变', async () => {
+  const sent = await recordWindow(t, { sessionId, directory, messageId: 'root' }, 200);
+  const reserved = await recordWindow(t, { sessionId, directory, messageId: 'latest' }, null);
+  const requestId = reserved.snapshot.window.requestId;
+  const verify = async () => {
+    const d = await detail();
+    expect(d.budget?.window).toMatchObject({ delivery: 'prepared', requestId });
+    expect(d.lastSent?.window).toMatchObject({ delivery: 'sent', requestId: sent.snapshot.window.requestId });
+    expect(d.messages.filter((m) => m.sent).map((m) => m.id)).toEqual(['root']);
+    expect(d.measuredInput).toBeNull();
+  };
+  await verify();
+  const duplicate = () =>
+    t.app.server.inject({ method: 'POST', url: '/internal/context/reserve', headers: headers(), payload: reserved });
+  expect((await duplicate()).statusCode).toBeGreaterThanOrEqual(400);
+  await finish();
+  for (let i = 0; i < 2; i++) {
+    const { dataDir, fake } = t;
+    await t.close();
+    t = await createTestApp({ dataDir, fake });
+    await verify();
+    const late = await t.app.server.inject({
+      method: 'POST',
+      url: '/internal/context/received',
+      headers: headers(),
+      payload: { sessionId, requestId, status: 200 },
+    });
+    expect(late.json()).toEqual({ accepted: false });
+  }
+});
+
+it.each(['correction', 'deletion', 'append', 'revoked', 'abort'])(
+  'K08 手动读取和发布之间出现 %s，不发布过时来源',
+  async (action) => {
+    await finish();
+    const ready = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    vi.mocked(t.fake.sessionMessages).mockImplementationOnce(async () => {
+      const stale = structuredClone(history);
+      ready.resolve();
+      await release.promise;
+      return stale;
+    });
+    const pending = t.call(compactAssistantOp, { id });
+    await ready.promise;
+    if (action === 'correction') history[2] = entry(sessionId, 'm3', 'user', '更正，不授权');
+    if (action === 'deletion') history.splice(2, 1);
+    if (action === 'append') history.push(entry(sessionId, 'm6', 'assistant', '新增证据'));
+    if (action === 'revoked') t.app.services.assistant.update({ id, archived: true });
+    if (action === 'abort') await t.app.services.assistant.abort(id);
+    release.resolve();
+    const response = await pending;
+    const state = (await detail()).management?.checkpoint;
+    if (action === 'append') {
+      expect(response.status).toBe(204);
+      expect(state).toMatchObject({ last: 'm6', through: 6 });
+    } else {
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(state?.through ?? 0).toBe(0);
+    }
+    const raw = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
+    try {
+      expect(raw.prepare('SELECT count(*) AS n FROM context_window_index WHERE session_id=?').get(sessionId)?.n).toBe(
+        action === 'append' ? 6 : 0,
+      );
+    } finally {
+      raw.close();
+    }
+  },
+);
+
+it.each(['checksum', 'index'])('K08 %s 损坏后从现存完整历史重建并继续增量，水位和回查坐标同代', async (fault) => {
+  await finish();
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  const raw = new DatabaseSync(join(t.dataDir, 'app.db'));
+  try {
+    raw
+      .prepare(
+        fault === 'checksum'
+          ? "UPDATE context_windows SET checkpoint='{' WHERE session_id=?"
+          : 'DELETE FROM context_window_index WHERE session_id=? AND seq=2',
+      )
+      .run(sessionId);
+    history.push(entry(sessionId, 'm6', 'assistant', '后续'));
+    expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+    expect((await detail()).management?.checkpoint).toMatchObject({ generation: 2, through: 6, last: 'm6' });
+    const read = () =>
+      raw
+        .prepare('SELECT seq FROM context_window_index WHERE session_id=? ORDER BY seq')
+        .all(sessionId)
+        .map((e) => e.seq);
+    expect(read()).toEqual([1, 2, 3, 4, 5, 6]);
+    history.push(entry(sessionId, 'm7', 'user', '继续核验'));
+    expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+    expect(read()).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect((await detail()).management?.checkpoint).toMatchObject({ generation: 3, through: 7 });
+  } finally {
+    raw.close();
+  }
+});
+
+it('K01 原持有者已退出或目录不符时拒绝读取并发送，不能降级成内部无状态请求', async () => {
+  const source = (path: string) =>
+    t.app.server.inject({
+      method: 'GET',
+      url: '/internal/context/window',
+      headers: headers(),
+      query: { sessionId, directory: path, userId: 'latest' },
+    });
+  const current = (await source(directory)).json();
+  expect(current).toMatchObject({ kind: 'assistant', ownerId: id });
+  expect(current.permittedTools).toContain('agent-workflow-app_recall');
+  expect(current.permittedTools).not.toContain('agent-workflow-app_check_session_task');
+  expect.soft((await source(directory + '/other')).statusCode).toBeGreaterThanOrEqual(400);
+  await finish();
+  expect((await source(directory)).statusCode).toBeGreaterThanOrEqual(400);
+});
+
+it('K08 大存量分页只暂存坐标，中断可从完整页续传，缺页和陈旧代都不能推进水位', async () => {
+  const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const long = Array.from({ length: 513 }, (_, i) => entry(sessionId, 'old' + i, 'assistant', '私有合成正文' + i));
+  history = [...long, entry(sessionId, 'latest', 'user', '继续')];
+  const started = performance.now();
+  const batch = checkpoint(history, long.length, new Set(), hash, 0);
+  const buildMs = performance.now() - started;
+  if (!batch) throw new Error('Invalid fixture');
+  const data = await recordWindow(t, { sessionId, directory, messageId: 'latest' }, null, true);
+  const { epoch, parent } = data;
+  const temp = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
+  const at = { sessionId, directory, epoch, parent, root: batch.state.digest };
+  const post = (path: string, payload: object) =>
+    t.app.server.inject({ method: 'POST', url: '/internal/context/' + path, headers: headers(), payload });
+  const pages = Array.from({ length: 5 }, (_, page) => batch.index.slice(page * 128, (page + 1) * 128));
+  const stage = (page: number) => post('stage', { ...at, page, entries: pages[page] });
+  const send = () =>
+    post('reserve', {
+      ...data,
+      checkpoint: batch.state,
+      pages: pages.length,
+      snapshot: {
+        ...data.snapshot,
+        window: {
+          ...data.snapshot.window,
+          generation: 1,
+          first: 'old0',
+          last: 'old512',
+          eligible: long.length,
+          covered: long.length,
+          scanned: long.length,
+          parts: long.length,
+        },
+      },
+    });
+  try {
+    expect((await stage(0)).json()).toEqual({ next: 1 });
+    expect((await stage(2)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await send()).statusCode).toBeGreaterThanOrEqual(400);
+    const count = () => temp.prepare('SELECT count(*) AS n FROM context_window_index').get()?.n;
+    expect(count()).toBe(0);
+    const resuming = performance.now();
+    const resume = await post('staged', at);
+    expect(resume.json()).toEqual({ next: 1, chain: hash(['', pages[0]]) });
+    expect(JSON.stringify(temp.prepare('SELECT * FROM context_window_pages').all())).not.toContain('私有合成正文');
+    for (let i = 1; i < pages.length; i++) expect((await stage(i)).json()).toEqual({ next: i + 1 });
+    expect((await send()).json()).toEqual({ blocked: false });
+    const publishMs = performance.now() - resuming;
+    expect(count()).toBe(long.length);
+    if (process.env.AW_INDEX_EVIDENCE) {
+      const size = temp
+        .prepare('SELECT sum(length(cast(entry AS BLOB))) AS bytes FROM context_window_index')
+        .get()?.bytes;
+      await writeFile(
+        process.env.AW_INDEX_EVIDENCE,
+        JSON.stringify(
+          {
+            rows: long.length,
+            pages: pages.length,
+            resumeAt: resume.json().next,
+            buildMs,
+            publishMs,
+            entryBytes: size,
+            checkpointBytes: Buffer.byteLength(JSON.stringify(batch.state)),
+          },
+          null,
+          2,
+        ),
+      );
+    }
+    expect((await stage(0)).statusCode).toBeGreaterThanOrEqual(400);
+    expect(temp.prepare('SELECT count(*) AS n FROM context_window_pages').get()?.n).toBe(0);
+  } finally {
+    temp.close();
+    await finish();
+  }
+});
+
+it.each(['idle', 'runtime_lost'] as const)(
+  'K08 %s 释放未确认的发送记录，迟到的回执不会给下次工具授权',
+  async (type) => {
+    const data = await recordWindow(t, { sessionId, directory, messageId: 'm4' }, null);
+    t.fake.replay([type === 'idle' ? { type, sessionId } : { type }]);
+    const late = await t.app.server.inject({
+      method: 'POST',
+      url: '/internal/context/received',
+      headers: headers(),
+      payload: { sessionId, requestId: data.snapshot.window.requestId, status: 200 },
+    });
+    expect(late.json()).toEqual({ accepted: false });
+    const raw = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
+    try {
+      expect(
+        raw
+          .prepare('SELECT received_at AS time FROM context_sends WHERE request_id=?')
+          .get(data.snapshot.window.requestId)?.time,
+      ).toBeNull();
+    } finally {
+      raw.close();
+    }
+  },
+);
+
+it('K08 稳定的纯文本摘要续发只核验一次，来源失效时重新查证且不下发全量坐标', async () => {
+  vi.spyOn(t.fake, 'promptDocument').mockResolvedValue(result);
+  await report();
+  await finish();
+  await settleSummary(t, id);
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  const finishNext = hold();
+  expect((await say()).status).toBe(200);
+  const next = async (verified?: string) =>
+    (
+      await t.app.server.inject({
+        method: 'GET',
+        url: '/internal/context/window',
+        headers: headers(),
+        query: { sessionId, directory, userId: 'latest', ...(verified && { verified }) },
+      })
+    ).json();
+  const { checkpoint: prior } = await next();
+  expect(prior?.through).toBe(5);
+  vi.mocked(t.fake.sessionMessages).mockClear();
+  for (let i = 0; i < 6; i++) {
+    const message = await next(prior.digest);
+    expect(message.summary?.summaryText).toContain(answer);
+    expect.soft(message.summary).not.toHaveProperty('covered');
+  }
+  expect.soft(vi.mocked(t.fake.sessionMessages).mock.calls.length).toBeLessThanOrEqual(1);
+  history[1] = entry(sessionId, 'm2', 'assistant', '撤销该来源');
+  expect((await next()).summary).toBeUndefined();
+  expect((await next(prior.digest)).summary).toBeUndefined();
+  await finishNext();
 });

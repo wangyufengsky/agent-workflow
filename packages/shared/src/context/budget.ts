@@ -10,8 +10,17 @@ export function modelInputBudget(
   limit: { context: number; output: number; input?: number },
   outputReserve = limit.output,
 ) {
-  const input = limit.input !== undefined && limit.input > 0 ? limit.input : limit.context;
-  return limit.context > 0 ? Math.max(0, Math.min(input, limit.context - outputReserve)) : null;
+  const input = limit.input ?? limit.context;
+  if (
+    !Number.isSafeInteger(limit.context) ||
+    limit.context <= 0 ||
+    !Number.isSafeInteger(input) ||
+    input < 0 ||
+    !Number.isSafeInteger(outputReserve) ||
+    outputReserve < 0
+  )
+    return null;
+  return Math.max(0, Math.min(input, limit.context - outputReserve));
 }
 
 /** 达到软预算所需释放的历史文本字节，媒体与外部工具独立按 token 计。 */

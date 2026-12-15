@@ -63,6 +63,7 @@ const COMMON_HINTS: Partial<Record<ErrorCode, string>> = {
 
 export type ToolRegistry = {
   list(): Tool[];
+  permittedTools(attempt: AttemptDTO): McpToolName[];
   permits(name: McpToolName, attempt: AttemptDTO): boolean;
   /** What the MCP tools page shows (11 §10). */
   info(): McpToolInfo[];
@@ -110,23 +111,29 @@ export function createToolRegistry(
     return attempt;
   }
 
-  function restriction(tool: McpToolDefinition, attempt: AttemptDTO): AppError | undefined {
+  function access(attempt: AttemptDTO) {
+    return {
+      agent: attempts.liveAgentOf(attempt.id),
+      phase: functionalPhase(attempt),
+      testSubmit: browserTestSubmit(attempt),
+    };
+  }
+  function restriction(
+    tool: McpToolDefinition,
+    attempt: AttemptDTO,
+    { agent, phase, testSubmit } = access(attempt),
+  ): AppError | undefined {
     // 这里只按尝试类型过滤；设计元数据工具的处理器再验证实际设计运行、模板和连接范围。
     if (isDesignAttemptKind(attempt.kind) && !designAttemptTools(attempt.kind, true).includes(tool.name))
       return new AppError(ErrorCode.McpToolNotAllowed, 'This project design attempt can only use its declared tools');
-    if (
-      attempts.liveAgentOf(attempt.id) === OPENCODE_AGENT_NAME[SessionAgent.DatabaseAnalyst] &&
-      !DATABASE_ANALYST_TOOLS.includes(tool.name)
-    )
+    if (agent === OPENCODE_AGENT_NAME[SessionAgent.DatabaseAnalyst] && !DATABASE_ANALYST_TOOLS.includes(tool.name))
       return new AppError(ErrorCode.McpToolNotAllowed, 'This database analysis step can only use its declared tools');
-    const phase = functionalPhase(attempt);
     if (phase !== undefined && isFunctionalTestNode(phase) && !functionalTestTools(phase).includes(tool.name)) {
       return new AppError(ErrorCode.McpToolNotAllowed, 'This functional test step can only use its declared tools');
     }
     if (tool.name.startsWith('test_') && (phase === undefined || !isFunctionalTestNode(phase))) {
       return new AppError(ErrorCode.McpToolNotAllowed, 'Only functional test steps can use this tool');
     }
-    const testSubmit = browserTestSubmit(attempt);
     if (tool.name === McpToolName.BrowserSubmitReport && testSubmit !== tool.name) {
       return new AppError(ErrorCode.McpToolNotAllowed, 'This tool is only for the browser test report step');
     }
@@ -161,6 +168,10 @@ export function createToolRegistry(
   }
 
   return {
+    permittedTools(attempt) {
+      const policy = access(attempt);
+      return tools.filter((tool) => !restriction(tool, attempt, policy)).map((tool) => tool.name);
+    },
     permits(name, attempt) {
       const tool = tools.find((t) => t.name === name);
       return tool !== undefined && restriction(tool, attempt) === undefined;

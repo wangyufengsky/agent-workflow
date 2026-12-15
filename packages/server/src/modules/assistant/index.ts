@@ -31,8 +31,9 @@ import {
   READ_PROJECT_DESIGN_SECTION_DESCRIPTION,
   readAssistantSourceOp,
   readProjectDesignSectionInputSchema,
-  recallInputSchema,
+  recallDescription,
   recallOutputSchema,
+  recallToolInputSchema,
   SEARCH_DESIGNS_DESCRIPTION,
   searchDesignsInputSchema,
   USER_SKILL_DESCRIPTION,
@@ -307,11 +308,12 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       },
       {
         name: McpToolName.Recall,
-        description:
-          'Read a page of original tool output from a folded reference in this conversation. Continue at nextOffset.',
-        input: recallInputSchema,
+        description: recallDescription,
+        input: recallToolInputSchema,
         handler: async (input, { conversation, signal }) =>
-          recallOutputSchema.parse(await conversations.recall(conversation, recallInputSchema.parse(input), signal)),
+          recallOutputSchema.parse(
+            await conversations.recall(conversation, recallToolInputSchema.parse(input), signal),
+          ),
       },
       {
         name: McpToolName.SearchDesigns,

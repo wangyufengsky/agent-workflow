@@ -146,7 +146,19 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
     const jobs = (await t.call(sessionRequestsOp, { id: source })).body.items;
     expect(
       jobs,
-      JSON.stringify(model.requests.slice(begin).flatMap((m) => m.messages.filter((row) => row.role === 'tool'))),
+      JSON.stringify({
+        stage,
+        requests: model.requests.slice(begin).map((m) => m.messages.map((row) => row.role)),
+        budgets: t.logs
+          .filter((l) => l.msg === 'context budget')
+          .map((l) =>
+            Object.fromEntries(
+              Object.entries(l).filter(([k]) =>
+                ['band', 'before', 'after', 'limit', 'tools', 'reason', 'blocked'].includes(k),
+              ),
+            ),
+          ),
+      }),
     ).toHaveLength(2);
     for (const job of jobs) await wait(job.targetId);
     await wait(source);
@@ -162,7 +174,27 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
       ['answered', null],
       ['answered', null],
     ]);
-    expect(after.body.lastWait).toMatchObject({ status: 'satisfied', received: 2 });
+    expect(
+      after.body.lastWait,
+      JSON.stringify({
+        stage,
+        calls: calls.map((r) => r.messages.map((m) => m.role)),
+        budgets: t.logs
+          .filter((l) => l.msg === 'context budget')
+          .map((l) =>
+            Object.fromEntries(
+              Object.entries(l).filter(([k]) =>
+                ['band', 'before', 'after', 'limit', 'tools', 'reason', 'blocked'].includes(k),
+              ),
+            ),
+          ),
+      }),
+    ).toMatchObject({ status: 'satisfied', received: 2 });
+    const settled = calls.find(
+      (req) => req.messages.at(-1)?.role === 'tool' && JSON.stringify(req.messages.at(-1)).includes('waitId'),
+    );
+    expect(settled).toBeDefined();
+    expect(settled?.tools ?? []).toHaveLength(0);
     expect(unauthorized).toBe(true);
     expect(automatic.length).toBeGreaterThan(1);
     for (const req of automatic) {

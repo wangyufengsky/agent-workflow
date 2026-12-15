@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -286,7 +286,9 @@ export function createSessionDispatcher({
       const prepared = await prepare(signal);
       signal.throwIfAborted();
       const directory =
-        'directory' in input ? input.directory : await mkdtemp(join(tmpdir(), dispatchPolicies[input.purpose].prefix));
+        'directory' in input
+          ? input.directory
+          : await realpath(await mkdtemp(join(tmpdir(), dispatchPolicies[input.purpose].prefix)));
       try {
         signal.throwIfAborted();
         if (input.purpose === SessionPurpose.ContextSummary) {
