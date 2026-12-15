@@ -92,8 +92,7 @@ export function createAssistantHistory(deps: Deps) {
     return (current ?? []).flatMap((m, i) => {
       const source = past?.[i];
       if (
-        !source ||
-        source.info.role !== 'user' ||
+        source?.info.role !== 'user' ||
         m.info.role !== 'user' ||
         m.info.sessionID !== sessionId ||
         source.info.sessionID !== original ||

@@ -172,7 +172,7 @@ export function createSessionChecks(
     const prev = invocation.dispatch;
     if (!invocation.followUp && !prev) return;
     const row = find(invocation.turnId);
-    if (!row || !row.sourceSeq || (prev && prev.kind !== DispatchKind.Resume)) throw sessionDenied();
+    if (!row?.sourceSeq || (prev && prev.kind !== DispatchKind.Resume)) throw sessionDenied();
     const plan = validate(row, id);
     const result = decodeEvidence(row.evidence);
     if (
