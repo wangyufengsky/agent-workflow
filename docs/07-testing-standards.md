@@ -266,10 +266,10 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 | 层次 | 常驻入口 | 断言 |
 | --- | --- | --- |
-| 单元 | `pnpm test packages/opencode-plugin/src/window.test opencode.summary-source.test` | K02–K05、K07–K08、K10。只在本地组装超限基准，覆盖纯文本、混合工具、错误和长参数，核对连续序号、协议配对、否定与更正。 |
+| 单元 | `pnpm test packages/opencode-plugin/src/window.test legacy-history.test opencode.summary-source.test` | K02–K05、K07–K08、K10。只在本地组装超限基准，覆盖纯文本、混合工具、错误和长参数，核对连续序号、协议配对、否定与更正。 |
 | 集成 | `pnpm test:int opencode.manager.int assistant.relay.int assistant.session-list.int assistant.session-checks.int assistant.rules.int` | 失去所有者、半页、重复提交、冷启、归档回滚、权限撤销、查询数量、同刻竞争、坏行、旧版释放和试跑。 |
 | 真实运行时 | `pnpm test:oc opencode.ownership.oc opencode.window.oc opencode.scale.oc opencode.permissions.oc opencode.discovery.oc opencode.pressure.oc opencode.evidence.oc opencode.recovery.oc` | K01–K12。受控 SDK 请求中检查实际工具、模型响应、分发与磁盘效果。单槽同轮累计唯一新增字节，压后逐代核对安全量、首中末代哨兵、回查失效及零原生代压。区分过长、认证、限流和无进展。 |
 | 业务 | `pnpm test:oc opencode.investigation.oc opencode.wake.oc opencode.journey.oc` | 固定提交检索、七次仅通知、撤权、同一检查 ID 跨等待和冷启、满足后再推进两个周期。 |
 | 交互 | `pnpm e2e` 和构建后的 `pnpm e2e:electron` | 主会话与分屏、读屏语义、缩放、键盘、焦点、浅深主题、实际发送筛选和无账单状态。 |
 
-用 AW_BENCHMARK_EVIDENCE 指定基准 JSON 路径。真实运行时的 AW_SCALE_EVIDENCE、AW_PRESSURE_EVIDENCE、AW_WIRE_EVIDENCE、AW_DISCOVERY_EVIDENCE、AW_FACT_EVIDENCE、AW_RECOVERY_EVIDENCE、AW_JOURNEY_EVIDENCE 分开保存脱敏观测。B 为同一请求裁前输入，E 为最终输入，U 单列，L 已扣输出预留。分别计算 (B−E)/B、E/L 与 (E+U)/L。受控端点报告的 usage 只用于关联验证。实模型另计主模型累计输入、缓存、管理员开销和业务成败。真实结果按代码版本、采样次数、失败与复跑记录，不用单次估算替代账单。
+用 AW_BENCHMARK_EVIDENCE 指定基准 JSON 路径。另用 AW_LEGACY_EVIDENCE 记录三组旧历史。按字段名排序后核对消息 SHA-256，旧分项按 4 字节换算，固定项重建为对应字节的系统消息和工具目录。压前和压后均使用当前完整请求的计量方式，禁止跨口径计算节省率。真实运行时的 AW_SCALE_EVIDENCE、AW_PRESSURE_EVIDENCE、AW_WIRE_EVIDENCE、AW_DISCOVERY_EVIDENCE、AW_FACT_EVIDENCE、AW_RECOVERY_EVIDENCE、AW_JOURNEY_EVIDENCE 分开保存脱敏观测。B 为同一请求裁前输入，E 为最终输入，U 单列，L 已扣输出预留。分别计算 (B−E)/B、E/L 与 (E+U)/L。受控端点报告的 usage 只用于关联验证。实模型另计主模型累计输入、缓存、管理员开销和业务成败。真实结果按代码版本、采样次数、失败与复跑记录，不用单次估算替代账单。
