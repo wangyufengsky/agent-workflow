@@ -43,7 +43,13 @@
 }
 
 .chart {
+  position: relative;
   margin: 0;
+}
+/* 读屏表格有自身最小高度，贴住图表末端，避免在长对话中撑出额外的页面滚动范围。 */
+.chart > :global(.sr) {
+  inset-block-end: 0;
+  inset-inline-end: 0;
 }
 
 /* 读数行：平时是图例，悬停或聚焦时是一枚等宽数字的读数胶囊 */
