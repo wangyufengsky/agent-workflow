@@ -83,6 +83,39 @@ test('一张历史确认卡片报错，可切换会话并在原处重试', async
   await expect(stream.getByRole('alert')).toHaveCount(0);
 });
 
+test('旧确认卡片报错后收到新状态，原位显示取消结果，不要求用户再试或重载', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await queueAssistantTurn(request, [
+    appTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
+    { type: 'text', text: '等待确认后执行。' },
+  ]);
+  await page.goto('/?projectId=' + project.id);
+  const input = page.getByRole('textbox', { name: '告诉助手，或开始任务' });
+  await input.fill('检查修改');
+  await input.press('ControlOrMeta+Enter');
+  const stream = page.getByTestId('home-messages');
+  const card = stream.getByTestId('confirmation-card');
+  await expect(card).toBeVisible();
+  const id = new URL(page.url()).searchParams.get('conversation');
+  const path = '/assistant/conversations/' + id + '/confirmations';
+  const result = await request.get(API_BASE + path, { headers: AUTH });
+  await expect(result).toBeOK();
+  const { items } = await result.json();
+  expect(items).toHaveLength(1);
+  await page.route('**' + path, (route) =>
+    route.fulfill({ json: { items: [{ ...items[0], operationId: 'removed.operation' }] } }),
+  );
+  await page.reload();
+  await expect(stream.getByRole('alert')).toContainText('这条消息暂时无法显示');
+  await page.unroute('**' + path);
+  await expect(
+    await request.post(API_BASE + '/assistant/confirmations/' + items[0].id + '/cancel', { headers: AUTH }),
+  ).toBeOK();
+  await expect(card).toContainText('已取消');
+  await expect(stream.getByRole('alert')).toHaveCount(0);
+  await expect(stream).toContainText('等待确认后执行。');
+});
+
 test('打开会话时整页加载失败，恢复后可直接返回主页', async ({ page, request }) => {
   await createProject(request, null);
   const settings = '**/api/v1/settings';

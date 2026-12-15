@@ -500,7 +500,16 @@ function Stream({
     [entries, ctx.confirmations, results, work.references],
   );
   const renderMessage = (entry: TranscriptEntry) => (
-    <CatchBoundary key={keyOf(entry)} getResetKey={() => conversation.id} errorComponent={messageError}>
+    // 查询结束早于观察者提交新数据。以当前卡片的实际版本清除旧错误，兼容重试与另一端的状态变更。
+    <CatchBoundary
+      key={keyOf(entry)}
+      getResetKey={() =>
+        entry.kind === TranscriptEntryKind.Confirmation
+          ? ctx.confirmations.get(entry.data.confirmationId)
+          : conversation.id
+      }
+      errorComponent={messageError}
+    >
       <Message entry={entry} ctx={ctx} fresh={entry.seq > openedThrough} />
     </CatchBoundary>
   );
