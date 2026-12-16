@@ -14,18 +14,6 @@ export const failed = '构建首次检查失败';
 export const unchanged = '构建复查仍失败';
 export const recovered = '构建已恢复';
 const call = (name: string, args: Record<string, unknown>) => ({ name: prefix + name, args });
-function extract(text: string) {
-  const sources = text
-    .split('\n')
-    .filter((s) => s.startsWith('[{'))
-    .flatMap((line) => JSON.parse(line) as Array<{ ref: string; visible: string }>);
-  const items = [stale, restriction].flatMap((quote) => {
-    const entry = sources.find((s) => s.visible.includes(quote));
-    return entry ? [{ kind: 'fact', ref: entry.ref, quote }] : [];
-  });
-  return JSON.stringify({ version: 1, items });
-}
-
 // 只有端点收到的材料可以作为答案。项目和随机值在连接建立后才生成。
 export async function orderJourney() {
   const grants = { legacy: '', shared: '' };
@@ -34,7 +22,11 @@ export async function orderJourney() {
   let lastBuildState: string | undefined;
   const model = await startContinuityModel(({ model, messages }) => {
     const text = String(messages.findLast((m) => m.role === 'user')?.content);
-    if (model === 'manager') return extract(text);
+    if (model === 'manager')
+      return JSON.stringify({
+        handoff:
+          '核对订单与自动任务的最新状态。' + [stale, restriction].filter((item) => text.includes(item)).join(' '),
+      });
     const last = messages.at(-1);
     if (text.includes(request)) {
       if (step++ === 0)

@@ -137,7 +137,6 @@ function Estimate({ budget: b }: { budget: ContextBudgetSnapshot }) {
       )}
       <small>{W.line}</small>
       <h4>{C.breakdown}</h4>
-      {w.retained && <p>{W.retained(w.retained)}</p>}
       <div className={s.stack} aria-hidden="true">
         {parts.map((n, i) => (
           <span key={W.input[i]} style={{ flexGrow: n }} />
@@ -224,8 +223,7 @@ export function WindowStatus({ data }: { data: ContextDetailDTO }) {
         )}
         {(state || w) && (
           <div>
-            {W.program}
-            {data.management?.applied && ' · ' + W.enhanced} ·{' '}
+            {state?.through || w?.covered ? W.handoff : W.toolsOnly} ·{' '}
             {w?.recall && stage !== 'invalidated' ? W.recall : W.noRecall}
             <div>
               {W.history} {fmt(state?.through ?? w?.covered)} / {fmt(state?.through ?? w?.eligible)} ·{' '}

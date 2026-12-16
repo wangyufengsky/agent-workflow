@@ -149,12 +149,6 @@
   white-space: pre-wrap;
   line-height: 1.65;
 }
-.citation mark {
-  background: var(--accent-fill);
-  color: var(--ink);
-  text-decoration: underline;
-  text-decoration-color: var(--accent);
-}
 .navigation {
   display: flex;
   gap: var(--s-2);

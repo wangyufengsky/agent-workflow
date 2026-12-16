@@ -21,7 +21,12 @@ import {
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
-import { controlledModel, managerModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import {
+  controlledModel,
+  handoffInput,
+  managerModel,
+  startContinuityModel,
+} from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { sessionProbe } from '../../../test/helpers/session-probe.ts';
 import { addProject, createTask } from '../../../test/helpers/tasks.ts';
@@ -69,6 +74,7 @@ it('@opencode R4b 原任务跨压缩、冷启和切换模型，两次单槽唤�
   const budgets: ReturnType<typeof measure>[] = [];
   let db: DatabaseSync | undefined;
   const model = await startContinuityModel((body) => {
+    if (handoffInput(body)) return JSON.stringify({ handoff: '等待核查原构建状态，按原定次数停止。' });
     const { messages, tools = [] } = body;
     const names = tools.map((t) => t.function.name);
     const current = String(messages.findLast((m) => m.role === 'user')?.content).replaceAll('\\', '');
@@ -258,7 +264,9 @@ it('@opencode R-F 普通用户消息跨冷启和压缩只核对原项目任务�
   let taskId = '',
     registered = 0,
     verified = 0;
-  const model = await startContinuityModel(({ messages, tools = [] }) => {
+  const model = await startContinuityModel((body) => {
+    if (handoffInput(body)) return JSON.stringify({ handoff: '原项目任务仍待核查，只确认该任务。' });
+    const { messages, tools = [] } = body;
     const user = String(messages.findLast((m) => m.role === 'user')?.content).replaceAll('\\', '');
     const last = messages.at(-1);
     const receipt = last?.role === 'tool' ? String(last.content).replaceAll('\\', '') : '';

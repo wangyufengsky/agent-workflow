@@ -23,7 +23,7 @@ import {
 import { expect, it, vi } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
-import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -43,6 +43,15 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
     rejected = false,
     unauthorized = false;
   const model = await startContinuityModel((body) => {
+    const packet = handoffInput(body);
+    if (packet) {
+      expect(body.tools ?? []).toHaveLength(0);
+      expect(JSON.stringify(packet)).not.toContain(privateValue);
+      expect(JSON.stringify(packet)).not.toContain('LOCAL-ONLY');
+      return JSON.stringify({
+        handoff: '已查看可联系目标，按回执核对已发请求。只分析双方授权的内容，不能跨项目转发。',
+      });
+    }
     const { messages } = body;
     const latest = messages.at(-1);
     const user = messages.findLast((m) => m.role === 'user')?.content;
@@ -170,7 +179,7 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
     await wait(source);
     const after = await t.call(sessionRequestsOp, { id: source });
     const receipts = after.body.items.map((i) => [i.status, i.problem]);
-    const calls = model.requests.slice(begin);
+    const calls = model.requests.slice(begin).filter((request) => !handoffInput(request));
     const automatic = calls.filter((b) => JSON.stringify(b.messages).includes('replyTo'));
     expect(model.errors).toEqual([]);
     expect(rejected, trace()).toBe(true);

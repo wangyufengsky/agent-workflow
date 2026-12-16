@@ -1,12 +1,5 @@
-import {
-  AppError,
-  budgetSnapshotSchema,
-  type ContextBudgetSnapshot,
-  ErrorCode,
-  type ProjectionReceipt,
-  projectionReceiptSchema,
-} from '@aw/shared';
-import { WARM_RATIO } from '@aw/shared/context';
+import { AppError, type ContextBudgetSnapshot, ErrorCode, type ProjectionReceipt } from '@aw/shared';
+
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { parseInput } from '../../core/http/errors.ts';
@@ -14,8 +7,7 @@ import { hasToken } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
 import { OPENCODE_CONTEXT_PATH } from './opencode.config.ts';
 import { type ContextOwner, ownerLog } from './opencode.context-owner.ts';
-import type { createContextSummaries } from './opencode.summaries.ts';
-import { pageInput, pageKey } from './opencode.window-pages.ts';
+import type { AssistantManager } from './opencode.manager.ts';
 import { reservation, type WindowStore } from './opencode.window-store.ts';
 
 const directoryQuery = z.object({ directory: z.string().min(1), sessionId: z.string().optional() });
@@ -26,17 +18,6 @@ const editEvent = z.object({
   phase: z.enum(['before', 'after']),
   paths: z.array(z.string()),
 });
-const report = budgetSnapshotSchema.omit({ blocked: true }).extend({
-  receipt: projectionReceiptSchema,
-  directory: z.string(),
-  ownerId: z.string(),
-  sessionId: z.string(),
-  requestId: z.string().min(1).optional(),
-  summary: z
-    .object({ uptoMessageId: z.string().min(1), source: z.string().min(1), model: z.string().min(1) })
-    .optional(),
-});
-
 export function createBudgetSnapshots() {
   const values = new Map<string, ContextBudgetSnapshot & { receipt: ProjectionReceipt; ownerId: string }>();
   return {
@@ -63,7 +44,7 @@ export function registerContextRoutes(
     retainsSession(sessionId: string): boolean;
     permittedTools(owner: ContextOwner, sessionId: string): string[];
     readyContexts: Map<string, string>;
-    userInputs(id: string): string[];
+
     snapshots: ReturnType<typeof createBudgetSnapshots>;
     manage(owner: ContextOwner, sessionId: string, model: string): void;
     token: string;
@@ -71,8 +52,8 @@ export function registerContextRoutes(
     directoryManaged(path: string): boolean;
     owner(sessionId: string, directory: string): ContextOwner | undefined;
     block(owner: ContextOwner, sessionId: string): void;
-    summaries: ReturnType<typeof createContextSummaries>;
-    toolBytes(execution: boolean): number;
+    manager: AssistantManager;
+
     log: Logger;
   },
 ): void {
@@ -105,14 +86,11 @@ export function registerContextRoutes(
         return { version: 2, enabled: deps.enabled(), managed: deps.directoryManaged(directory) };
       });
       routes.get('/window', async (req) => {
-        const { directory, sessionId, userId, verified } = parseInput(
+        const { directory, sessionId, userId, agent } = parseInput(
           directoryQuery.extend({
             sessionId: z.string(),
             userId: z.string(),
-            verified: z
-              .string()
-              .regex(/^[a-f0-9]{64}$/)
-              .optional(),
+            agent: z.string().optional(),
           }),
           req.query,
         );
@@ -120,22 +98,14 @@ export function registerContextRoutes(
         // 退出、停止和目录错配均不得把一个已有持有者的会话改判成独立内部调用。
         if (!owner && (deps.retainsSession(sessionId) || windows.has(sessionId)))
           throw new AppError(ErrorCode.McpToolNotAllowed, 'No active context owner in this directory');
-        if (!owner) return { version: 2, epoch: 'internal', intent: userId, generation: 0, users: [] };
+        if (!owner) return { version: 2, epoch: 'internal', intent: userId, generation: 0 };
         const bound = windows.bind(owner, { sessionId, directory });
-        const { generation, checkpoint, progress, manual, reset, recovery } = windows.read(bound);
+        const { generation, checkpoint, progress, manual, reset, recovery, summary } = await deps.manager.read(
+          bound,
+          agent,
+        );
         const recallTool = owner.temporary ? undefined : await deps.recallTool(owner, sessionId, directory);
         const allowed = !!recallTool && deps.enabled();
-        const summary =
-          allowed && owner.kind === 'assistant' && deps.summaries.manager
-            ? await deps.summaries.manager.read(
-                { conversationId: owner.id, sessionId },
-                directory,
-                undefined,
-                verified && checkpoint?.digest === verified ? checkpoint : undefined,
-              )
-            : allowed && owner.kind === 'attempt'
-              ? await deps.summaries.readAttempt(sessionId, directory, owner, bound.epoch)
-              : undefined;
         const previous = reset ? undefined : windows.latest(sessionId, true);
         const sample = previous
           ? {
@@ -158,16 +128,13 @@ export function registerContextRoutes(
           ...(owner.temporary && { temporary: true }),
           ownerId: owner.id,
           epoch: bound.epoch,
-          users: owner.kind === 'assistant' && !owner.temporary ? deps.userInputs(owner.id) : [],
           generation,
           checkpoint,
           progress,
           recallTool,
           reset,
           // 逐条坐标留在服务端。发送环节只需要已核对的一份内容与边界。
-          summary: summary?.covered?.length
-            ? { summaryText: summary.summaryText, uptoMessageId: summary.uptoMessageId }
-            : undefined,
+          summary: summary ? { summaryText: summary.summaryText, uptoMessageId: summary.uptoMessageId } : undefined,
           intent: resume && recovery ? recovery.intent : userId,
           ...(recovery && !recovery.used
             ? { reason: 'overflow', smallerThan: recovery.smallerThan }
@@ -176,13 +143,35 @@ export function registerContextRoutes(
               : {}),
         };
       });
-      function stage(input: z.infer<typeof pageKey> | z.infer<typeof pageInput>) {
-        const owner = deps.owner(input.sessionId, input.directory);
+      routes.post('/handoff', async (req, reply) => {
+        const { directory, sessionId, primary, ...proposal } = parseInput(
+          z.object({
+            directory: z.string(),
+            sessionId: z.string(),
+            primary: z.string().min(1),
+            through: z.number().int().positive(),
+            digest: z.string().regex(/^[a-f0-9]{64}$/),
+            parent: z.number().int().nonnegative(),
+            epoch: z.string(),
+          }),
+          req.body,
+        );
+        const owner = deps.owner(sessionId, directory);
         if (!owner) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active context owner');
-        return windows.stage(windows.bind(owner, { sessionId: input.sessionId, directory: input.directory }), input);
-      }
-      routes.post('/staged', async (req) => stage(parseInput(pageKey, req.body)));
-      routes.post('/stage', async (req) => stage(parseInput(pageInput, req.body)));
+        const stop = new AbortController();
+        const cancel = () => stop.abort();
+        reply.raw.once('close', cancel);
+        try {
+          return await deps.manager.handoff(
+            windows.bind(owner, { sessionId, directory }),
+            primary,
+            proposal,
+            stop.signal,
+          );
+        } finally {
+          reply.raw.off('close', cancel);
+        }
+      });
       routes.post('/reserve', async (req) => {
         const data = parseInput(reservation, req.body);
         const { sessionId, directory, snapshot } = data;
@@ -225,30 +214,6 @@ export function registerContextRoutes(
           return { blocked: true };
         }
         deps.manage(active, sessionId, snapshot.model);
-        if (
-          active.kind === 'attempt' &&
-          recall &&
-          deps.enabled() &&
-          limit &&
-          before + window.beforeMargin >= limit * WARM_RATIO &&
-          window.step !== window.userId
-        ) {
-          void deps.summaries.warm({
-            sessionId,
-            directory,
-            epoch: bound.epoch,
-            owner: active,
-            model,
-            recallTool: recall,
-            uptoMessageId: window.step,
-            limit,
-            current: async () => {
-              if (recall !== (await deps.recallTool(active, sessionId, directory))) return false;
-              const now = deps.owner(sessionId, directory);
-              return !!now && now.id === active.id && windows.bind(now, { sessionId, directory }).epoch === bound.epoch;
-            },
-          });
-        }
         current.set(sessionId, data);
         return { blocked: false };
       });
@@ -278,75 +243,9 @@ export function registerContextRoutes(
         if (!windows.received(sessionId, requestId, status)) return { accepted: false };
         if (status < 400) windows.delivered(pending);
         deps.snapshots.set(sessionId, snapshot);
-        if (owner.kind === 'assistant' && !owner.temporary && status < 400 && deps.enabled()) {
-          const recall = await deps.recallTool(owner, sessionId, directory);
-          deps.summaries.manager?.request(
-            { conversationId: owner.id, sessionId },
-            directory,
-            requestId,
-            snapshot,
-            snapshot.receipt,
-            recall,
-          );
-        }
+        if (status < 400 && deps.enabled())
+          deps.manager.received(windows.bind(owner, { sessionId, directory }), snapshot, snapshot.receipt);
         return { accepted: true };
-      });
-      routes.get('/scope', async (req) => {
-        const { directory, sessionId } = parseInput(directoryQuery, req.query);
-        if (!sessionId) return { enabled: deps.enabled() && deps.directoryManaged(directory) };
-        const owner = deps.owner(sessionId, directory);
-        if (!owner) return { enabled: false, ownerId: null };
-        const enabled = deps.enabled();
-        const recallTool = enabled ? await deps.recallTool(owner, sessionId, directory) : undefined;
-        return {
-          enabled,
-          kind: owner.kind,
-          ownerId: owner.id,
-          toolBytes: deps.toolBytes(owner.kind === 'attempt'),
-          recallTool,
-          ...(recallTool && {
-            summary:
-              owner.kind === 'assistant' && deps.summaries.manager
-                ? await deps.summaries.manager.read({ conversationId: owner.id, sessionId }, directory)
-                : deps.summaries.get(sessionId, owner),
-          }),
-        };
-      });
-      routes.post('/budget', async (req) => {
-        const { directory, summary, receipt, requestId, ...data } = parseInput(report, req.body);
-        const owner = deps.owner(data.sessionId, directory);
-        if (!owner || owner.id !== data.ownerId) return { blocked: true };
-        // 开关可在消息转换与最后一次预算检查之间关闭。
-        const enabled = deps.enabled();
-        const effective = enabled ? data.after : data.before;
-        const overBudgetWarning = data.limit !== null && effective > data.limit;
-        const blocked = owner.kind === 'attempt' && !enabled && overBudgetWarning;
-        if (enabled) deps.manage(owner, data.sessionId, data.model);
-        deps.snapshots.set(data.sessionId, { ...data, receipt, overBudgetWarning, blocked });
-        if (blocked) deps.block(owner, data.sessionId);
-        else if (enabled && owner.kind === 'assistant' && requestId) {
-          const recall = await deps.recallTool(owner, data.sessionId, directory);
-          deps.summaries.manager?.request(
-            { conversationId: owner.id, sessionId: data.sessionId },
-            directory,
-            requestId,
-            { ...data, blocked, overBudgetWarning },
-            receipt,
-            recall,
-          );
-        } else if (summary && enabled && owner.kind === 'attempt') {
-          const recallTool = await deps.recallTool(owner, data.sessionId, directory);
-          if (recallTool)
-            void deps.summaries.generate({
-              recallTool,
-              ...summary,
-              sessionId: data.sessionId,
-              owner,
-              directory,
-            });
-        }
-        deps.log.info({ ...data, ...ownerLog(owner), effective, overBudgetWarning, blocked }, 'context budget');
-        return { blocked };
       });
     },
     { prefix: OPENCODE_CONTEXT_PATH },

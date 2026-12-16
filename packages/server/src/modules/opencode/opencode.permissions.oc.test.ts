@@ -50,6 +50,7 @@ import {
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { handoffText } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
 import {
@@ -77,9 +78,6 @@ const COMPARISON_MUTATION = 'unexpected legacy mutation';
 const CONTEXT_PROBE = 'AW_CHECK_REQUEST_PROJECTION';
 const DISABLE_PROBE = 'AW_DISABLE_AFTER_PROJECTION';
 const SUMMARY_PROBE = 'AW_CHECK_BACKGROUND_SUMMARY';
-let workerStarted: PromiseWithResolvers<void>;
-let newReadProduced: PromiseWithResolvers<void>;
-let summarySaved: PromiseWithResolvers<void>;
 const workerTools: string[][] = [];
 const RECALL_PROBE = 'AW_CHECK_PAGED_RECALL';
 const FOREIGN_PROBE = 'AW_CHECK_FOREIGN_RECALL';
@@ -173,13 +171,6 @@ function contextOverflow(res: ServerResponse) {
 
 function scriptedModel(): Server {
   return createServer((req, res) => {
-    if (req.url === '/summary-read-produced') {
-      newReadProduced.resolve();
-      void Promise.race([summarySaved.promise, new Promise<void>((resolve) => setTimeout(resolve, 6000))]).then(() =>
-        res.end(),
-      );
-      return;
-    }
     if (req.url === '/session-command-probe') {
       void recordCommand(req).then(() => res.end());
       return;
@@ -196,13 +187,22 @@ function scriptedModel(): Server {
         args,
       });
       let calls: Array<{ name: string; args: Record<string, unknown> }> = [];
-      const summaryRequest = messages.some(
-        (m) => m.role === 'system' && textOf(m).includes('Summarize the supplied prior work'),
-      );
-      // 摘要由独立会话异步生成；停用投影的断言统计前台请求。
+      const summaryRequest = handoffText(prompt);
       if (!summaryRequest) foregroundRequests++;
       let replyText = 'done';
-      if (prompt.startsWith('{"userRequest":"VERIFY_RESEARCH_PERMISSION')) {
+      if (summaryRequest) {
+        const proof = 'Verified the early finding in bulk.txt.';
+        const data = JSON.stringify(summaryRequest);
+        workerTools.push(names);
+        const task = [SUMMARY_PROBE, RECALL_PROBE, DESIGN_COMPACTION_PROBE, CONTEXT_PROBE, DISABLE_PROBE].find((p) =>
+          data.includes(p),
+        );
+        replyText = JSON.stringify({
+          handoff: [task, data.includes(proof) ? proof : 'Continue the active task and verify prior receipts.'].join(
+            ' ',
+          ),
+        });
+      } else if (prompt.startsWith('{"userRequest":"VERIFY_RESEARCH_PERMISSION')) {
         replyText = JSON.stringify({ decision: 'once', reason: 'Verified repository checksum' });
       } else if (hasProbe(COMPARISON_PROBE)) {
         const outputs = messages.filter((message) => message.role === 'tool').map(textOf);
@@ -275,15 +275,6 @@ function scriptedModel(): Server {
         calls = messages.some((m) => m.role === 'tool')
           ? [operation(McpToolName.SubmitAnswer, { answer: 'Repository checked.', citations: [] })]
           : [{ name: 'bash', args: { command: RESEARCH_CHECKSUM, description: 'Read the repository checksum' } }];
-      } else if (summaryRequest) {
-        if (messages.some((m) => m.role === 'user' && textOf(m).includes('EARLY_FINDING'))) {
-          workerTools.push(names);
-          workerStarted.resolve();
-          await newReadProduced.promise;
-          replyText = 'Verified the early finding in bulk.txt.';
-        } else {
-          replyText = 'Summarized the supplied work.';
-        }
       } else if (hasProbe(DESIGN_COMPACTION_PROBE)) {
         const target = /"id":"([\w-]+)","title":"VERIFY_DESIGN_COMPACTION"/.exec(prompt);
         if (
@@ -318,7 +309,6 @@ function scriptedModel(): Server {
           if (step === 1) calls = [{ name: 'grep', args: { pattern: 'EARLY_FINDING', include: 'bulk.txt' } }];
           else if (step === 2) calls = [{ name: 'read', args: { filePath: 'latest.txt' } }];
           else if (step === 3) {
-            await Promise.race([workerStarted.promise, new Promise<void>((resolve) => setTimeout(resolve, 6000))]);
             calls = [{ name: 'read', args: { filePath: 'new.txt' } }];
           } else {
             const evidence = messages.map(textOf).join('\n');
@@ -1229,14 +1219,12 @@ it('真实 OpenCode 压缩后从恢复消息取回目标并直接提交本章', 
 
 // 工具说明也占预算。摘要后保留两次 read 的原文和需要按坐标召回前一次 read 两条路径都必须完成。
 it.each([
-  { context: 36000, folded: false },
-  { context: 30000, folded: true },
+  { context: 36000, rows: 110, folded: false },
+  { context: 30000, rows: 110, folded: false },
+  { context: 30000, rows: 480, folded: true },
 ])(
-  'M3 真实溢出压缩恢复后，主请求在途时生成无工具摘要，同一 Session 带新旧证据完成（$context）',
-  async ({ context, folded }) => {
-    workerStarted = Promise.withResolvers<void>();
-    newReadProduced = Promise.withResolvers<void>();
-    summarySaved = Promise.withResolvers<void>();
+  'M3 真实溢出压缩恢复后，单槽串行生成无工具交接，同一 Session 带新旧证据完成（$context，$rows 行）',
+  async ({ context, rows, folded }) => {
     workerTools.length = 0;
     overflowStage = 0;
     contextRequests.length = 0;
@@ -1248,15 +1236,8 @@ it.each([
           { length: 90 },
           (_, i) => `EARLY_FINDING ${i}. Verified the early finding in bulk.txt. ${'sample '.repeat(55)}`,
         ).join('\n'),
-        'latest.txt': Array(110).fill('Latest batch before worker').join('\n'),
+        'latest.txt': Array(rows).fill('Latest batch before worker').join('\n'),
         'new.txt': 'EVIDENCE_AFTER_FREEZE',
-        // 测试屏障：read 已取得新证据，此时允许 Worker 回答，再让主循环进入下一次真实 transform。
-        '.opencode/plugins/read-barrier.js': `export const barrier = async () => ({
-        'tool.execute.after': async ({tool}, result) => {
-          if (tool === 'read' && result.output.includes('EVIDENCE_AFTER_FREEZE'))
-            await fetch('http://127.0.0.1:${(model.address() as AddressInfo).port}/summary-read-produced');
-        }
-      })`,
         'opencode.json': JSON.stringify({
           model: `${PROJECT_PROVIDER}/${MODEL}`,
           compaction: { tail_turns: 0 },
@@ -1272,16 +1253,7 @@ it.each([
     await t.call(updateSettingsOp, {
       'ai.contextEngine': true,
       'ai.defaultModel': null,
-      'scheduler.maxConcurrentAttempts': 3,
-    });
-    const unsubscribe = t.app.services.opencode.subscribe((e) => {
-      if (
-        e.type === OpencodeEventType.Deleted &&
-        t.logs.some(
-          (l) => l.msg === 'context summary usage' && 'workerSessionId' in l && l.workerSessionId === e.sessionId,
-        )
-      )
-        summarySaved.resolve();
+      'scheduler.maxConcurrentAttempts': 1,
     });
     const done = waitForEvent(
       t.app.events,
@@ -1333,7 +1305,8 @@ it.each([
       ).toBe('Used old and new evidence alongside the summary');
       expect(detail.attempts).toHaveLength(1);
       expect(contextRequests).toHaveLength(folded ? 5 : 4);
-      expect(workerTools).toEqual([[]]);
+      // 首次超窗与后续退出 grep 都必须调用管理员；大批次退出时单独滚动一次。
+      expect(workerTools).toEqual(folded ? [[], [], []] : [[], []]);
       const before = (contextRequests[2] ?? []).map(textOf).join('');
       const after = (contextRequests[3] ?? []).map(textOf).join('');
       // 同步切点可能先于 Worker 到达。至少要有已落盘的原文和真实检索。
@@ -1364,7 +1337,7 @@ it.each([
       expect(view.compactionRequests).toBe(0);
       expect(view.compactions).toBe(0);
       expect(view.messages.some((m) => m.status === 'summarized' && !m.sent && m.projectedTokens === 0)).toBe(true);
-      expect(view.budget?.calibrated).toBe(true);
+      expect(view.budget?.window?.generation).toBe(workerTools.length);
       const recalled = view.messages.find((m) => m.title.endsWith('_recall'));
       expect(!!recalled).toBe(folded);
       if (folded) expect(recalled).toMatchObject({ redacted: true, preview: '', length: 0 });
@@ -1374,14 +1347,24 @@ it.each([
         .slice(recovered + 1)
         .filter((l) => l.msg === 'context budget' && 'sessionId' in l && l.sessionId === attempt.opencodeSessionId);
       expect(budgets[0]).toMatchObject({ calibrated: false, bytesPerToken: 3 });
-      expect(budgets.at(-1)).toMatchObject({ calibrated: true });
+      // 大批次回查后从最小工具清单切回常规清单，不能套用上一步的账单。
+      expect(budgets).toContainEqual(expect.objectContaining({ calibrated: true }));
+      expect(budgets.at(-1)).toMatchObject({ calibrated: !folded });
       const storage = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
       try {
+        const pair = storage
+          .prepare(
+            "SELECT json_extract(snapshot,'$.window.toolDigest') AS tools FROM context_sends WHERE session_id=? ORDER BY rowid DESC LIMIT 2",
+          )
+          .all(attempt.opencodeSessionId);
+        expect(pair).toHaveLength(2);
+        expect(pair[0]?.tools === pair[1]?.tools).toBe(!folded);
+        expect(view.budget?.calibrated).toBe(pair[0]?.tools === pair[1]?.tools);
         expect(
           storage
             .prepare('SELECT summary_text FROM context_summaries WHERE session_id=?')
             .all(attempt.opencodeSessionId),
-        ).toEqual([{ summary_text: 'Verified the early finding in bulk.txt.' }]);
+        ).toEqual([{ summary_text: expect.stringContaining('Verified the early finding in bulk.txt.') }]);
       } finally {
         storage.close();
       }
@@ -1403,10 +1386,6 @@ it.each([
         }),
       );
     } finally {
-      workerStarted.resolve();
-      newReadProduced.resolve();
-      summarySaved.resolve();
-      unsubscribe();
       await t.call(cancelTaskOp, { id: task.id });
       await t.call(updateSettingsOp, { 'ai.contextEngine': false });
     }

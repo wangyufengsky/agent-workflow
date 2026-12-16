@@ -49,8 +49,8 @@ const dispatchPolicies = {
   [SessionPurpose.Assistant]: { lifetime: 'object', slot: 'owner', agent: OPENCODE_ASSISTANT_AGENT },
   [SessionPurpose.ContextSummary]: {
     lifetime: 'call',
-    slot: 'exclusive',
-    agent: OPENCODE_DOCUMENT_AGENT,
+    slot: 'borrowOrExclusive',
+    agent: OPENCODE_CONTEXT_AGENT,
     prefix: 'aw-summary-',
   },
   [SessionPurpose.Approval]: {
@@ -108,7 +108,7 @@ type Call = { title: string; signal?: AbortSignal; parentSignal?: AbortSignal } 
       sourceDirectory: string;
       sourceSessionId: string;
       model: string;
-      manager?: boolean;
+
       requireGlobalProvider?: boolean;
     }
   | { purpose: typeof SessionPurpose.Companion; directory: string }
@@ -225,7 +225,6 @@ export function createSessionDispatcher({
 
   function slotFor(purpose: Purpose, parentSignal: AbortSignal | undefined): Slot {
     const slot = dispatchPolicies[purpose].slot;
-    if (slot === 'exclusive') return { kind: 'exclusive' };
     if (slot === 'optional') return { kind: 'optional' };
     if (slot === 'borrowOrExclusive')
       return parentSignal === undefined ? { kind: 'exclusive' } : { kind: 'delegated', parentSignal };
@@ -306,8 +305,7 @@ export function createSessionDispatcher({
         const sessionId = await opencode.createSession({
           directory,
           title: input.title,
-          agent:
-            input.purpose === SessionPurpose.ContextSummary && input.manager ? OPENCODE_CONTEXT_AGENT : policy.agent,
+          agent: policy.agent,
           permission: DENY_ALL,
           signal,
         });

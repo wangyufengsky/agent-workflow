@@ -18,7 +18,7 @@ import {
 } from '@aw/shared';
 import { afterAll, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { service } from '../../../test/helpers/workspace-mcp.ts';
@@ -66,7 +66,10 @@ async function seed(t: TestApp, id: string, marker: string, padding: number) {
 it('@opencode K05 用户引用工具附件提示时，重建后的请求仍带有本轮原文和限制', async () => {
   const retired = randomUUID();
   const text = '只解释日志 Attached media from tool result: 这一行，不得修改文件。编号 ' + randomUUID();
-  const endpoint = await startContinuityModel(() => 'ok', 88000);
+  const endpoint = await startContinuityModel(
+    (body) => (handoffInput(body) ? JSON.stringify({ handoff: '前面的日志已经核对完毕，继续检查。' }) : 'ok'),
+    88000,
+  );
   const t = await createTestApp({ realOpencode: true, env: endpoint.env });
   try {
     await t.app.start(t.port);
@@ -133,6 +136,12 @@ it.each(cases)(
     }[] = [];
     const endpoint = await startContinuityModel(
       (body) => {
+        const input = handoffInput(body);
+        if (input) {
+          if (!input.history.some((m) => m.role === 'user' && m.text.includes(restriction)))
+            throw new Error('Lost task');
+          return JSON.stringify({ handoff: '已核对订单，按当前要求保存结果。' + restriction });
+        }
         const payload = JSON.stringify(body.messages);
         if (!body.tools?.length || !payload.includes(marker)) return 'title';
         step++;

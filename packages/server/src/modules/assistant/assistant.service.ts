@@ -50,7 +50,6 @@ import {
   PermissionMode,
   type PermissionRule,
   producedEntity,
-  type RecallInput,
   type RecallToolInput,
   RuntimeStatus,
   type SendAssistantMessageRequest,
@@ -151,12 +150,6 @@ export type AssistantServiceDeps = {
   ): Promise<void>;
   cancelSummary(owner: { sessionId: string; conversationId: string }, reason: string): void;
   windows(): WindowStore;
-  summarySource: (
-    conversationId: string,
-    sessionId: string,
-    input: RecallInput,
-    signal?: AbortSignal,
-  ) => Promise<string | undefined>;
   cleanupDatabaseInvestigations(): Promise<void>;
   memory: AssistantMemory;
   projects: import('../projects/index.ts').ProjectsService;
@@ -1791,9 +1784,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         signal: sessions.get(sessionId) === id ? live.get(id)?.summaryLifetime.signal : undefined,
       };
     },
-    summarySignal(id: string, sessionId: string) {
-      return sessions.get(sessionId) === id ? live.get(id)?.summaryLifetime.signal : undefined;
-    },
     manageContext(id: string, model: string) {
       const turn = live.get(id)?.turn;
       if (turn) turn.contextModel = model;
@@ -1801,7 +1791,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     recall(c: Conversation, input: RecallToolInput, signal?: AbortSignal) {
       if (!c.opencodeSessionId || sessions.get(c.opencodeSessionId) !== c.id || !c.isolated)
         throw new AppError(ErrorCode.NotFound, 'No current assistant session for recall');
-      const physical = c.opencodeSessionId;
       return recallPage(
         opencode,
         {
@@ -1814,7 +1803,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         signal,
         deps.windows(),
         { kind: 'assistant', id: c.id, taskId: null },
-        (coord) => deps.summarySource(c.id, physical, coord, signal),
       );
     },
     contextSource(id: string) {

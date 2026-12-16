@@ -1,6 +1,6 @@
 import { posix, relative, resolve } from 'node:path';
 import { type PermissionRule, Platform } from '@aw/shared';
-import { type Messages, sensitiveContext } from '@aw/shared/context';
+import { sensitiveContext } from '@aw/shared/context';
 import { host } from '../../core/platform.ts';
 import type { OpencodeClient } from './opencode.client.ts';
 
@@ -22,8 +22,15 @@ export async function sourcePolicy(client: OpencodeClient, at: At, agent?: strin
     agent ? client.agentRules(at.directory, agent, signal) : [],
   ]);
   const rules = [...(role ?? []), ...session];
-  return (tool: string, input: unknown) => {
-    if (!role || !tool || /_(?:recall|inspect_session_request|check_session_task)$/.test(tool)) return false;
+  // OpenCode 以最后一条匹配为准。重启会再次追加角色规则，已被通配规则覆盖的旧项不再生效。
+  function effective(tool: string) {
+    const matches = rules.filter((rule) => covers(rule.permission, tool));
+    const start = matches.findLastIndex((rule) => rule.pattern === '*');
+    return matches.slice(Math.max(0, start));
+  }
+  function permits(tool: string, input: unknown) {
+    if (!role || !tool || /_(?:recall|inspect_session_request|check_session_task|read_attachment)$/.test(tool))
+      return false;
     if (sensitiveContext.test(JSON.stringify(input))) return false;
     const path =
       typeof input === 'object' && input
@@ -41,26 +48,13 @@ export async function sourcePolicy(client: OpencodeClient, at: At, agent?: strin
             normalize(resolve(at.directory, path)),
           ]
         : [];
-    function allowed(permission: string) {
-      const match = rules.findLast((rule) => {
-        if (!covers(rule.permission, permission)) return false;
-        if (rule.pattern === '*') return true;
-        if (!paths.length) return rule.action === 'deny';
-        const pattern = normalize(rule.pattern);
-        return paths.some((p) => p === pattern || posix.matchesGlob(p, pattern));
-      });
-      return match?.action !== 'deny';
-    }
-    return allowed(tool);
-  };
-}
-/** 保持消息位置，已无权使用的整个工具批次不得作为可选摘要证据。 */
-export async function summaryHistory(client: OpencodeClient, at: At, history: Messages, signal?: AbortSignal) {
-  if (!history.some((m) => m.parts.some((p) => p.type === 'tool'))) return history;
-  const user = history.findLast((m) => m.info.role === 'user')?.info;
-  const agent = user?.role === 'user' ? user.agent : undefined;
-  const allowed = await sourcePolicy(client, at, agent, signal);
-  return history.map((m) =>
-    m.parts.some((p) => p.type === 'tool' && !allowed(p.tool, p.state.input)) ? { ...m, parts: [] } : m,
-  );
+    const match = effective(tool).findLast((rule) => {
+      if (rule.pattern === '*') return true;
+      if (!paths.length) return rule.action === 'deny';
+      const pattern = normalize(rule.pattern);
+      return paths.some((p) => p === pattern || posix.matchesGlob(p, pattern));
+    });
+    return match?.action !== 'deny';
+  }
+  return Object.assign(permits, { scope: (tools: string[]) => [!!role, ...tools.map(effective)] });
 }

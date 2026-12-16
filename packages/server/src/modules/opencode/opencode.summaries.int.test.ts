@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   AttemptKind,
   cancelTaskOp,
@@ -13,38 +14,16 @@ import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { addProject, createTask } from '../../../test/helpers/tasks.ts';
-import { systemClock } from '../../core/clock.ts';
-import { DATABASE_FILE, openDatabase } from '../../core/db/database.ts';
-import { createModelSlotsModule } from '../model-slots/index.ts';
-import { createSettingsModule } from '../settings/index.ts';
-import { createSessionDispatcher, SessionPurpose } from './opencode.dispatch.ts';
-import { createContextSummaries } from './opencode.summaries.ts';
+import { handoffWindow, windowScope } from '../../../test/helpers/window.ts';
+import { SessionPurpose } from './opencode.dispatch.ts';
 
-it('同一物理会话单飞行，满槽跳过，切换尝试后释放 Worker 并丢弃迟到回复', async () => {
+it('单槽任务借用当前采样权，切换尝试后释放 Worker 并丢弃迟到回复，重用会话时只采用新结果', async () => {
   const t = await createTestApp();
   const { repo, project } = await addProject(t);
   const task = await createTask(t, { projectId: project.id, workflow: 'bugfix', start: false });
-  const database = openDatabase(join(t.dataDir, DATABASE_FILE), join(import.meta.dirname, '../../../migrations'));
-  const settings = createSettingsModule({
-    db: database.db,
-    clock: systemClock,
-    events: t.app.events,
-    validate: () => {},
-    validateEffort: async () => {},
-  }).service;
-  const slots = createModelSlotsModule({ settings, events: t.app.events, log: t.app.log }).service;
-  const sessions = createSessionDispatcher({ opencode: t.fake, clock: systemClock, log: t.app.log, slots });
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
   const attempts = t.app.services.attempts;
-  const deps = {
-    db: database.db,
-    clock: systemClock,
-    log: t.app.log,
-    opencode: t.fake,
-    sessions,
-    enabled: () => true,
-    ownerSignal: (owner: { id: string }, sessionId: string) => attempts.delegationSignal(owner.id, sessionId),
-  };
-  const summaries = createContextSummaries(deps);
+  const db = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
   const entered = Promise.withResolvers<{ sessionId: string; directory: string; signal: AbortSignal }>();
   const reply = Promise.withResolvers<string>();
   let requests = 0;
@@ -70,38 +49,34 @@ it('同一物理会话单飞行，满槽跳过，切换尝试后释放 Worker �
     });
     const sessionId = first.opencodeSessionId;
     if (!sessionId) throw new Error('Missing first session');
-    const job = {
-      recallTool: 'agent-workflow_recall',
-      owner: { kind: 'attempt' as const, id: first.id, taskId: task.id },
-      sessionId,
-      directory: repo.path,
-      model: 'opencode/fake-model',
-      source: 'prior evidence '.repeat(100),
-      uptoMessageId: 'msg_old',
-    };
-    slots.setBackgroundBusy(slots.usage().limit);
-    await summaries.generate(job);
-    expect(requests).toBe(0);
-    expect(slots.request({ id: 'waiting', grant: () => {}, moved: () => {} })).toBe(false);
-    slots.setBackgroundBusy(0);
-    await summaries.generate(job);
-    expect(requests).toBe(0);
-    slots.cancel('waiting');
-    const pending = summaries.generate(job);
+    const history = [
+      {
+        info: { id: 'u', sessionID: sessionId, role: 'user' },
+        parts: [{ id: 'p', sessionID: sessionId, messageID: 'u', type: 'text', text: 'Draft a plan' }],
+      },
+      {
+        info: { id: 'a', sessionID: sessionId, role: 'assistant', time: { completed: 1 } },
+        parts: [{ id: 'answer', sessionID: sessionId, messageID: 'a', type: 'text', text: 'Plan ready' }],
+      },
+      {
+        info: { id: 'latest', sessionID: sessionId, role: 'user' },
+        parts: [{ id: 'new', sessionID: sessionId, messageID: 'latest', type: 'text', text: 'Review it' }],
+      },
+    ] as unknown as Messages;
+    t.fake.sessionMessages = async () => history;
+    const run = () => handoffWindow(t, repo.path, sessionId, history, 2);
+    const pending = run();
     const worker = await entered.promise;
-    expect(slots.usage().inUse).toBe(1);
     expect(t.fake.sessions.find((s) => s.id === worker.sessionId)?.permission).toEqual([
       { permission: '*', pattern: '*', action: 'deny' },
     ]);
     expect(existsSync(worker.directory)).toBe(true);
-    await summaries.generate(job);
     expect(requests).toBe(1);
     await attempts.abort(first.id);
-    await pending;
+    expect((await pending).statusCode).toBeGreaterThanOrEqual(400);
     expect(worker.signal.aborted).toBe(true);
     expect(t.fake.aborts).toContain(worker.sessionId);
     expect(existsSync(worker.directory)).toBe(false);
-    expect(slots.usage().inUse).toBe(0);
     t.fake.enqueue(script().hang());
     const next = await attempts.dispatchObjectAttempt({
       purpose: SessionPurpose.PlanningRevision,
@@ -109,112 +84,25 @@ it('同一物理会话单飞行，满槽跳过，切换尝试后释放 Worker �
       followUp: () => ({ agent: RoleBaseAgent.Planner, system: undefined, prompt: 'Revise' }),
     });
     expect(next.opencodeSessionId).toBe(sessionId);
-    reply.resolve('late summary');
-    await summaries.generate(job);
-    expect(summaries.get(sessionId)).toBeUndefined();
-    t.fake.promptDocument = async ({ text }) => text.slice(0, text.indexOf(' '));
-    for (const id of ['msg_z', 'msg_a'])
-      await summaries.generate({
-        ...job,
-        owner: { ...job.owner, id: next.id },
-        uptoMessageId: id,
-        source: `${id} evidence`,
-      });
-    const reopened = createContextSummaries(deps);
-    try {
-      expect(reopened.get(sessionId)).toMatchObject({ uptoMessageId: 'msg_a', summaryText: 'msg_a' });
-    } finally {
-      reopened.close();
-    }
-    // 重启后仍能查看持久摘要；重建的窗口装得下原始证据。
-    t.fake.sessionMessages = async () =>
-      [
-        {
-          info: { id: 'msg_a', sessionID: sessionId, role: 'assistant', time: { completed: 1 } },
-          parts: [
-            {
-              type: 'tool',
-              tool: 'grep',
-              id: 'p',
-              messageID: 'msg_a',
-              sessionID: sessionId,
-              state: { status: 'completed', output: 'found '.repeat(900), time: {}, input: {} },
-            },
-          ],
-        },
-        { info: { id: 'latest', role: 'user', agent: 'aw-planner' }, parts: [{ type: 'text', text: 'continue' }] },
-        {
-          info: {
-            id: 'last-tool',
-            role: 'assistant',
-            time: { completed: 2 },
-            tokens: { input: 5, cache: { read: 0, write: 0 } },
-          },
-          parts: [{ type: 'tool', tool: 'grep', state: { status: 'completed', input: {}, output: 'ok' } }],
-        },
-      ] as unknown as Messages;
-    await t.call(updateSettingsOp, { 'ai.contextEngine': false });
+    reply.resolve(JSON.stringify({ handoff: '迟到回复，不能覆盖当前任务。' }));
+    expect((await windowScope(t, repo.path, sessionId)).json().summary).toBeUndefined();
+    const summaryText = '初稿完成，等待继续审阅当前设计。';
+    t.fake.promptDocument = async () => JSON.stringify({ handoff: summaryText });
+    expect((await run()).json()).toMatchObject({ summaryText, state: { through: 2, generation: 1 } });
     const { body: detail } = await t.call(getAttemptContextOp, { id: next.id });
-    expect(detail).toMatchObject({ budget: null, reconstructed: true, summary: { summaryText: 'msg_a' } });
-    expect(detail.historyParts.summary).toBe(0);
-    expect(detail.messages.find((message) => message.id === 'msg_a')).toMatchObject({
-      status: 'kept',
-      preview: expect.stringContaining('found found found'),
-    });
+    expect(detail.summary).toMatchObject({ summaryText, uptoMessageId: 'a' });
     expect(detail.historyParts.system).toBeGreaterThan(0);
     expect(detail.historyParts.tools).toBeGreaterThan(0);
-    const model = t.fake.models.find((m) => m.modelId === 'fake-model');
-    if (!model) throw new Error('Missing fake-model');
-    model.inputBudget = 2000;
-    const { body: tight } = await t.call(getAttemptContextOp, { id: next.id });
-    expect(tight.limit).toBe(2000);
-    expect(tight.messages.find((message) => message.id === 'msg_a')).toMatchObject({ status: 'summarized' });
-    const waiting = Promise.withResolvers<void>(),
-      late = Promise.withResolvers<string>();
-    t.fake.promptDocument = async () => {
-      waiting.resolve();
-      return late.promise;
-    };
-    const stale = summaries.generate({ ...job, owner: { ...job.owner, id: next.id }, uptoMessageId: 'old-window' });
-    await waiting.promise;
-    t.fake.replay([{ type: 'compacted', sessionId }]);
-    await stale;
-    late.resolve('late result from old window');
-    expect(summaries.get(sessionId)).toBeUndefined();
-    t.fake.promptDocument = async () => 'new window';
-    await summaries.generate({ ...job, owner: { ...job.owner, id: next.id }, uptoMessageId: 'new-window' });
-    expect(summaries.get(sessionId)?.summaryText).toBe('new window');
-    await t.fake.deleteSession({ sessionId, directory: repo.path });
-    expect(summaries.get(sessionId)).toBeUndefined();
+    const saved = () =>
+      db.prepare('SELECT task_id,attempt_id FROM context_summaries WHERE session_id=?').get(sessionId);
+    expect(saved()).toEqual({ task_id: task.id, attempt_id: next.id });
     await attempts.abort(next.id);
-    // 一个仍有保留会话的任务由实际任务删除入口级联清理。
-    t.fake.enqueue(script().hang());
-    const last = await attempts.start({
-      taskId: task.id,
-      projectId: project.id,
-      nodeId: null,
-      roleId: null,
-      kind: AttemptKind.Plan,
-      agent: RoleBaseAgent.Planner,
-      directory: repo.path,
-      title: 'Retained session',
-      model: null,
-      prompt: 'Plan',
-    });
-    const retainedId = last.opencodeSessionId;
-    if (!retainedId) throw new Error('Missing retained session');
-    await summaries.generate({ ...job, owner: { ...job.owner, id: last.id }, sessionId: retainedId });
-    expect(summaries.get(retainedId)).toBeDefined();
-    await attempts.abort(last.id);
     await t.call(cancelTaskOp, { id: task.id });
     expect((await t.call(deleteTaskOp, { id: task.id })).status).toBe(204);
-    expect(summaries.get(retainedId)).toBeUndefined();
+    expect(saved()).toBeUndefined();
   } finally {
-    reply.resolve('done');
-    summaries.close();
-    await sessions.close();
-    slots.dispose();
-    database.close();
+    reply.resolve('released');
+    db.close();
     await t.close();
   }
 });

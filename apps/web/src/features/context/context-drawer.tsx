@@ -19,9 +19,10 @@ type Status = ContextDetailDTO['messages'][number]['status'];
 const fmt = (n: number | null) => (n === null ? C.unknown : n.toLocaleString());
 export function ContextContents({ data, id }: { data: ContextDetailDTO; id?: string | undefined }) {
   const [filter, setFilter] = useState<Status | null>(null);
-  const [onlySent, setOnlySent] = useState(false);
+  const [sentFilter, setOnlySent] = useState(false);
   const { budget: b } = data;
   const windowed = !!b?.window || !!data.management?.checkpoint;
+  const onlySent = sentFilter && !data.reconstructed;
   const inspecting = !!b?.window && onlySent;
   const used = b
     ? b.blocked
@@ -143,7 +144,8 @@ export function ContextContents({ data, id }: { data: ContextDetailDTO; id?: str
                 {C.summary} · {fmt(data.summary.summaryText.length)} {C.chars}
               </summary>
               <small>
-                {data.summary.uptoMessageId} · {new Date(data.summary.updatedAt).toLocaleString()}
+                {data.summary.model} · {data.summary.uptoMessageId} ·{' '}
+                {new Date(data.summary.updatedAt).toLocaleString()}
               </small>
               <pre>{data.summary.summaryText}</pre>
             </details>
@@ -165,10 +167,11 @@ export function ContextContents({ data, id }: { data: ContextDetailDTO; id?: str
       )}
       <section>
         <h3>{C.messages}</h3>
-        <label>
-          <input type="checkbox" checked={onlySent} onChange={(e) => setOnlySent(e.target.checked)} />{' '}
-          {data.reconstructed && !b?.window ? C.projectedOnly : C.onlySent}
-        </label>
+        {!data.reconstructed && (
+          <label>
+            <input type="checkbox" checked={onlySent} onChange={(e) => setOnlySent(e.target.checked)} /> {C.onlySent}
+          </label>
+        )}
         {inspecting ? (
           <Projection id={id} data={data} />
         ) : (

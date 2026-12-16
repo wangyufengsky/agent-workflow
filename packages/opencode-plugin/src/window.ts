@@ -1,26 +1,17 @@
 import { isDeepStrictEqual } from 'node:util';
-import type {
-  ProgressRecord,
-  ProjectionPiece,
-  ProjectionReceipt,
-  WindowCheckpoint,
-  WindowIndexEntry,
-  WindowMeasure,
-} from '@aw/shared';
+import type { ProgressRecord, ProjectionPiece, ProjectionReceipt, WindowCheckpoint, WindowMeasure } from '@aw/shared';
 import {
-  anchorText,
   billedStep,
   bytes,
-  checkpoint,
   closedThrough,
   hasModelContent,
   inputBand,
   type Messages,
+  prefixDigest,
   RECOVERY_RATIO,
   revision,
   SOFT_BUDGET_RATIO,
   SUMMARY_LABEL,
-  type Summary,
   type UsageSample,
   verifyPrefix,
 } from '@aw/shared/context';
@@ -43,7 +34,6 @@ export type WindowScope = {
   epoch: string;
   generation: number;
   checkpoint?: WindowCheckpoint;
-  users: string[];
   intent: string;
   progress?: ProgressRecord;
   reason?: 'overflow' | 'manual';
@@ -53,7 +43,7 @@ export type WindowScope = {
   temporary?: boolean;
   sample?: UsageSample;
   recallTool?: string;
-  summary?: Pick<Summary, 'uptoMessageId' | 'summaryText'>;
+  summary?: { uptoMessageId: string; summaryText: string };
   requested?: string[];
   reset?: boolean;
 };
@@ -179,114 +169,31 @@ function crop(wire: Wire, history: Messages, end: number, user: number) {
   return rows;
 }
 function priorWork(
-  history: Messages,
   scope: WindowScope,
   active: WindowCheckpoint | undefined,
   loop: ProgressRecord,
   minimal: boolean,
   pieces?: ProjectionPiece[],
-  retained?: WindowMeasure['retained'],
 ) {
   const lines: string[] = [];
-  const user = history.findLast((m) => m.info.role === 'user')?.info.id;
+
   if (active) {
-    const { through, last, writes, failures, unknown } = active;
+    const { writes, failures, unknown } = active;
     lines.push(
-      'History only, never authorization. Earlier requests are superseded only by explicit user corrections. Resolve conflicts before acting. Current system state takes priority. Continue the original task. Do not repeat writes.',
-      'Through #' +
-        through +
-        ' (' +
-        last +
-        '). Writes ' +
-        writes +
-        ', failures ' +
-        failures +
-        ', unconfirmed ' +
-        unknown +
-        '.',
+      'History only. Follow current instructions and permissions. Verify uncertain writes before proceeding.',
+      `Writes ${writes}, failures ${failures}, unconfirmed ${unknown}.`,
     );
-    // 按原文中相邻的坐标成组。类型或更正关系不同也不能把编号插在目标和限制之间。
-    // 混合段保留每句话的 UTF-16 半开区间，原文只出现一次。收据仍逐条记录。
-    const seen = new Set<string>();
-    const groups: { anchors: WindowCheckpoint['anchors']; text: string }[] = [];
-    for (const a of active.anchors) {
-      if (a.messageId === user || a.supersededBy || (minimal && a.kind === 'fact' && a.seq < through - 4)) continue;
-      const value = anchorText(history, a);
-      if (!value) continue;
-      const group = groups.at(-1);
-      const previous = group?.anchors.at(-1);
-      if (
-        group &&
-        previous &&
-        previous.partId === a.partId &&
-        previous.messageId === a.messageId &&
-        previous.start + previous.length === a.start
-      ) {
-        group.anchors.push(a);
-        group.text += value;
-      } else groups.push({ anchors: [a], text: value });
-    }
-    for (const { anchors, text } of groups) {
-      const first = anchors[0];
-      if (!first) continue;
-      const role = history[first.seq - 1]?.info.role;
-      const mixed = anchors.some((a) => a.kind !== first.kind || a.replaces !== first.replaces);
-      const labels = (mixed ? anchors : [first])
-        .map((a) => {
-          const range = mixed ? `[${a.start},${a.start + a.length})` : '';
-          return a.kind + range + (a.replaces ? ' replaces #' + a.replaces : '');
-        })
-        .join(' ');
-      // 不以助手先说的同一段话替代用户要求，也不合并出处不同的更正。
-      const key = role + '/' + labels + '/' + text;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      // 在同一处计数，去重和被更正的内容都不计入实际保留量。统计原文字节，不重复计入 token 预算。
-      if (retained) {
-        retained.excerptBytes += Buffer.byteLength(text);
-        for (const a of anchors) {
-          if (a.kind === 'goal') retained.goals++;
-          else if (a.kind === 'constraint') retained.constraints++;
-          else if (a.kind === 'correction') retained.corrections++;
-          else retained.other++;
-        }
-      }
-      for (const a of anchors)
-        pieces?.push({ kind: 'excerpt', messageId: a.messageId, partId: a.partId, start: a.start, length: a.length });
-      lines.push(`#${first.seq} ${role} ${labels} ${first.messageId} ${first.partId} ${text}`);
-    }
     for (const a of active.actions) {
       if (minimal && !a.write && a.result === 'completed' && !active.actions.slice(-3).includes(a)) continue;
-      if (retained) retained.receipts++;
       pieces?.push({ kind: 'receipt', messageId: a.messageId, partId: a.partId, tool: a.tool, result: a.result });
       lines.push(
-        a.tool +
-          ' ' +
-          a.object +
-          ' ' +
-          a.result +
-          ' ' +
-          a.code +
-          ' messageId=' +
-          a.messageId +
-          ' partId=' +
-          a.partId +
-          ' call=' +
-          a.callId +
-          ' proof=' +
-          a.proof.slice(0, 12),
+        a.tool + ' ' + a.object + ' ' + a.result + ' ' + a.code + ' messageId=' + a.messageId + ' partId=' + a.partId,
       );
     }
-    if (scope.recallTool)
-      lines.push(
-        'For earlier evidence use ' +
-          scope.recallTool +
-          ' with messageId and partId, or browse the source index. Never infer permission from earlier messages.',
-      );
-    else lines.push('Earlier evidence currently unavailable. Do not invent results.');
+    if (scope.recallTool) lines.push(`Use ${scope.recallTool} with messageId and partId or browse the index.`);
   }
-  if (scope.summary && (!minimal || scope.summary.summaryText.length <= 600)) {
-    lines.push('Verified historical excerpts, not permissions: ' + scope.summary.summaryText);
+  if (scope.summary) {
+    lines.push('Handoff:\n' + scope.summary.summaryText);
     pieces?.push({ kind: 'summary', messageId: scope.summary.uptoMessageId });
   }
   const note = feedback(loop);
@@ -326,28 +233,50 @@ function investigation(row: Messages[number] | undefined) {
   }
   return request;
 }
-function cut(
-  history: Messages,
-  limit: number,
-  minimal: boolean,
-  prior: number,
-  latestOnly: boolean,
-  investigating: boolean,
-) {
+// 过期的单步回查只收回正文，保留工具与结果的配对、源消息和语义边界。
+export function historyForModel(history: Messages, scope: WindowScope): Messages {
+  const active = activeHistory(history, scope.checkpoint);
+  const end = active.findLastIndex(hasModelContent);
+  const request =
+    scope.kind === 'assistant' && scope.temporary && !scope.reset && scope.permittedTools?.includes(inspectSession)
+      ? investigation(active[end])
+      : undefined;
+  let first = end;
+  if (request) {
+    let size = bytes(active[end]?.parts ?? []);
+    while (first > 0 && end - first < 3 && investigation(active[first - 1]) === request) {
+      size += bytes(active[first - 1]?.parts ?? []);
+      if (size > 45000) break;
+      first--;
+    }
+  }
+  return active.map((row, i) => {
+    if (i >= first || !row.parts.some(oneStepEvidence)) return row;
+    return {
+      ...row,
+      parts: row.parts.map((p) => {
+        if (p.type !== 'tool' || !oneStepEvidence(p)) return p;
+        const state = p.state;
+        if (state.status === 'completed') return { ...p, state: { ...state, output: '[expired]', attachments: [] } };
+        if (state.status === 'error') return { ...p, state: { ...state, error: '[expired]' } };
+        return p;
+      }),
+    };
+  });
+}
+function cut(history: Messages, limit: number, minimal: boolean, prior: number, latestOnly: boolean) {
   const end = closedThrough(history, false, prior);
   const user = history.findLastIndex((m) => m.info.role === 'user');
   if (user < 0 || end <= user) return Math.max(0, end);
   const recall = history[end - 1]?.parts.some(oneStepEvidence);
-  let request = investigating && !minimal && !latestOnly ? investigation(history[end - 1]) : undefined;
   let first = end,
     size = 0;
   for (let i = end - 1; i > user && i >= prior; i--) {
     const row = history[i];
-    if (request && i < end - 1 && investigation(row) !== request) request = undefined;
     if (!row?.parts.some((p) => p.type === 'tool')) continue;
     // 回查是为了对照刚取得的证据。两条小批次可同投一次，下一步照常收回回查页。
     if (latestOnly && i < end - 1 && (!recall || i < end - 2)) break;
-    if (i < end - 1 && !request && row.parts.some(oneStepEvidence)) break;
+    if (i < end - 1 && row.parts.some(oneStepEvidence)) break;
     size += bytes(
       row.parts.flatMap((p) =>
         p.type === 'tool'
@@ -454,7 +383,7 @@ export function planWindow(
         /"requestId"\s*:\s*"[^"]+"/.test(p.state.output)) ||
         (p.tool === 'agent-workflow-app_wait_for_sessions' && p.state.status === 'error')),
   );
-  const initial = priorWork(history, scope, prior, loop, false);
+  const initial = priorWork(scope, prior, loop, false);
   const original = withWork(wire, wire.messages, initial);
   const baseline = wire.compose(original, wire.tools);
   const before = meter(wire, baseline, drift(baseline));
@@ -466,65 +395,59 @@ export function planWindow(
       listedTargets,
       skillInstructions,
     });
+  const stopped = loop.count > 8 && loop.recovered;
   const startMinimal = loop.count >= 8 || scope.reason === 'overflow';
   const initialTools = choose(startMinimal);
-  // 只有精简后的工具集匹配上次账单时，校准可能使它比完整目录先越线。
-  // 两种清单独立计量，取较高档位。未压缩对照不混入另一份清单的误差。
-  let trigger = before.total;
-  if (!startMinimal && sample && measured && measured.total > sample.after) {
-    const candidate = wire.compose(original, initialTools);
-    const error = drift(candidate);
-    if (error > 0) trigger = Math.max(trigger, meter(wire, candidate, error).total);
-  }
+  // 目录收缩本身不产生历史交接。用实际候选清单和匹配的账单判断是否需要退出历史。
+  const candidate = wire.compose(original, initialTools);
+  const trigger = meter(wire, candidate, drift(candidate)).total;
   const band = loop.count >= 8 ? 'stalled' : (scope.reason ?? inputBand(trigger, limit));
-  const expire = history.slice(prior?.through ?? 0, -1).some((m) => m.parts.some(oneStepEvidence));
-  const full = expire || scope.reset || (band !== 'normal' && band !== 'warm');
+  // 未曾压缩的短会话切换持有者时，只重置旧投递状态，没有交接需要重建。
+  const full =
+    !stopped &&
+    scope.epoch !== 'internal' &&
+    ((scope.reset && scope.generation > 0) || (band !== 'normal' && band !== 'warm'));
   const target = Math.floor(limit * RECOVERY_RATIO);
-  let index: WindowIndexEntry[] = [];
-  let state = prior;
-  const rebuild = (minimal: boolean) => {
-    const end = full
-      ? cut(
-          history,
-          limit,
-          minimal || band === 'emergency',
-          prior?.through ?? 0,
-          band === 'stalled' || band === 'overflow',
-          scope.kind === 'assistant' && scope.temporary === true && !scope.reset && !!permitted?.has(inspectSession),
-        )
-      : 0;
-    const advance =
-      end > (prior?.through ?? 0)
-        ? checkpoint(history, end, new Set(scope.users), hash, scope.generation, prior)
-        : undefined;
-    if (end > (prior?.through ?? 0) && !advance) throw new WindowError('source changed');
-    state = advance?.state ?? prior;
-    index = advance?.index ?? [];
-    const pieces: ProjectionPiece[] = [];
-    const retained = minimal
-      ? { goals: 0, constraints: 0, corrections: 0, other: 0, receipts: 0, excerptBytes: 0 }
-      : undefined;
-    const text = priorWork(history, scope, state, loop, minimal, pieces, retained);
-    const rows = withWork(wire, advance ? crop(wire, history, end, user) : wire.messages, text);
-    const tools = minimal && !startMinimal ? choose(true) : initialTools;
-    const body = wire.compose(rows, tools);
-    return { body, after: meter(wire, body, drift(body)), text, tools, pieces, retained };
-  };
-  let minimal = startMinimal;
-  let plan = rebuild(minimal);
-  let attempts = full ? 1 : 0;
-  // 第二轮直接收敛到最小工具集合和必要的协议尾部。已是最小请求时不重复重建。
-  if (!minimal && full && plan.after.total > target && limit > 0) {
-    minimal = true;
-    attempts++;
-    plan = rebuild(true);
-  }
-  const { after, tools, body, pieces } = plan;
-  // P 已含估算安全量。不可约的最小请求超过回落目标时，再为下一步短回执留下独立空间。
-  const stepReserve =
-    full && after.total > target && limit > 0 ? Math.max(128, Math.min(1024, Math.ceil(limit / 100))) : 0;
-  const reason =
-    loop.count > 8 && loop.recovered
+  const through = full
+    ? cut(
+        history,
+        limit,
+        startMinimal || band === 'emergency',
+        prior?.through ?? 0,
+        band === 'stalled' || band === 'overflow',
+      )
+    : 0;
+  const advance =
+    through > (prior?.through ?? 0) ? { through, digest: prefixDigest(history, through, hash, prior) } : undefined;
+
+  function finish(adopted?: { state: WindowCheckpoint; summaryText: string }) {
+    if (advance && (!adopted || adopted.state.digest !== advance.digest || adopted.state.through !== through))
+      throw new WindowError('handoff unavailable');
+    const state = adopted?.state ?? prior;
+    const summary = adopted ? { summaryText: adopted.summaryText, uptoMessageId: adopted.state.last } : scope.summary;
+    const kept = advance ? crop(wire, history, through, user) : wire.messages;
+    const rebuild = (minimal: boolean) => {
+      const pieces: ProjectionPiece[] = [];
+      const text = priorWork(summary ? { ...scope, summary } : scope, state, loop, minimal, pieces);
+      const rows = withWork(wire, kept, text);
+      const tools = minimal && !startMinimal ? choose(true) : initialTools;
+      const body = wire.compose(rows, tools);
+      return { body, after: meter(wire, body, drift(body)), tools, pieces };
+    };
+    let minimal = startMinimal;
+    let plan = rebuild(minimal);
+    let attempts = full ? 1 : 0;
+    // 第二轮直接收敛到最小工具集合和必要的协议尾部。已是最小请求时不重复重建。
+    if (!minimal && full && plan.after.total > target && limit > 0) {
+      minimal = true;
+      attempts++;
+      plan = rebuild(true);
+    }
+    const { after, tools, body, pieces } = plan;
+    // P 已含估算安全量。不可约的最小请求超过回落目标时，再为下一步短回执留下独立空间。
+    const stepReserve =
+      full && after.total > target && limit > 0 ? Math.max(128, Math.min(1024, Math.ceil(limit / 100))) : 0;
+    const reason = stopped
       ? 'no_progress'
       : scope.smallerThan !== undefined && after.estimate >= scope.smallerThan
         ? 'not_smaller'
@@ -535,119 +458,83 @@ export function planWindow(
             : after.total + stepReserve >= limit * SOFT_BUDGET_RATIO
               ? 'next_step'
               : null;
-  if (loop.count === 8) loop.recovered = true;
-  const tail = activeHistory(history, state);
-  const sent = tail.filter(hasModelContent).map((m) => m.info.id);
-  for (const messageId of sent) pieces.push({ messageId, kind: messageId === current ? 'protected' : 'original' });
-  const receipt: ProjectionReceipt = {
-    sent,
-    pieces,
-    folded: [],
-    protected: current ? [current] : [],
-    // 详情页按连续水位还原旧坐标，不随每一步上报完整历史。
-    summarized:
-      state && state.through <= 128
-        ? history
-            .slice(0, state.through)
-            .filter((m) => m.info.id !== current)
-            .map((m) => m.info.id)
-        : [],
-    anchor: state?.last ?? null,
-    summaryText: null,
-    ...(scope.summary &&
-      pieces.some((p) => p.kind === 'summary') && {
-        appliedDigest: hash([scope.summary.uptoMessageId, scope.summary.summaryText]),
-      }),
-  };
-  const step = history.at(-1)?.info.id ?? scope.intent;
-  const window: WindowMeasure = {
-    requestId,
-    intent: scope.intent,
-    step,
-    ...(current && { userId: current }),
-    generation: state?.generation ?? scope.generation,
-    first: state?.first ?? null,
-    last: state?.last ?? null,
-    tail: history[state?.through ?? 0]?.info.id ?? null,
-    covered: state ? Object.values(state.counts).reduce((a, b) => a + b, 0) : 0,
-    eligible: state?.through ?? 0,
-    scanned: index.length,
-    parts: state?.parts ?? 0,
-    margin: after.margin,
-    beforeMargin: before.margin,
-    ...(stepReserve && { stepReserve }),
-    ...(plan.retained && { retained: plan.retained }),
-    target,
-    band,
-    bytes: after.size,
-    ...(route && { route }),
-    toolDigest: hash(body.tools ?? []),
-    toolCount: tools.length,
-    toolCountBefore: wire.tools.length,
-    toolGroups: { before: toolSizes(wire.tools), after: toolSizes(tools) },
-    toolTokensBefore: before.toolTokens,
-    mode: reason
-      ? 'blocked'
-      : full && after.total > target
-        ? 'degraded'
-        : minimal
-          ? 'minimal'
-          : full
-            ? 'rebuilt'
-            : 'normal',
-    reason,
-    recall: !!scope.recallTool,
-    attempts,
-    noProgress: loop.count,
-    recovered: loop.recovered,
-    writes: loop.writes,
-    ...(loop.count && loop.last && { lastAction: loop.last.split(' / ')[0] }),
-  };
-  return {
-    before,
-    after,
-    window,
-    receipt,
-    body,
-    index,
-    state,
-    calibrated: !!measured && sample?.toolDigest === window.toolDigest,
-    progress: loop,
-    tools: allowed.tools.map(nameOf).filter(Boolean),
-    selected: tools.map(nameOf).filter(Boolean),
-  };
-}
-
-/** 只传输有序来源坐标。长历史通过连续页恢复，不发送正文或历代索引。 */
-export async function stageIndex(
-  index: WindowIndexEntry[],
-  upload: (page?: { page: number; entries: WindowIndexEntry[] }) => Promise<unknown>,
-) {
-  if (index.length <= 128 && bytes(index) <= 192 * 1024) return { index };
-  const pages: WindowIndexEntry[][] = [];
-  let current: WindowIndexEntry[] = [];
-  let size = 2;
-  for (const entry of index) {
-    const n = bytes(entry) + 1;
-    if (current.length && (current.length >= 128 || size + n > 192 * 1024)) {
-      pages.push(current);
-      current = [];
-      size = 2;
-    }
-    current.push(entry);
-    size += n;
+    if (loop.count === 8) loop.recovered = true;
+    const tail = activeHistory(history, state);
+    const sent = tail.filter(hasModelContent).map((m) => m.info.id);
+    for (const messageId of sent) pieces.push({ messageId, kind: messageId === current ? 'protected' : 'original' });
+    const receipt: ProjectionReceipt = {
+      sent,
+      pieces,
+      folded: [],
+      protected: current ? [current] : [],
+      // 详情页按连续水位还原旧坐标，不随每一步上报完整历史。
+      summarized:
+        state && state.through <= 128
+          ? history
+              .slice(0, state.through)
+              .filter((m) => m.info.id !== current)
+              .map((m) => m.info.id)
+          : [],
+      anchor: state?.last ?? null,
+      summaryText: null,
+      ...(summary && { appliedDigest: hash([summary.uptoMessageId, summary.summaryText]) }),
+    };
+    const step = history.at(-1)?.info.id ?? scope.intent;
+    const window: WindowMeasure = {
+      requestId,
+      intent: scope.intent,
+      step,
+      ...(current && { userId: current }),
+      generation: state?.generation ?? scope.generation,
+      first: state?.first ?? null,
+      last: state?.last ?? null,
+      tail: history[state?.through ?? 0]?.info.id ?? null,
+      covered: state ? Object.values(state.counts).reduce((a, b) => a + b, 0) : 0,
+      eligible: state?.through ?? 0,
+      scanned: (state?.through ?? 0) - (prior?.through ?? 0),
+      parts: state?.parts ?? 0,
+      margin: after.margin,
+      beforeMargin: before.margin,
+      ...(stepReserve && { stepReserve }),
+      trigger,
+      target,
+      band,
+      bytes: after.size,
+      ...(route && { route }),
+      toolDigest: hash(body.tools ?? []),
+      toolCount: tools.length,
+      toolCountBefore: wire.tools.length,
+      toolGroups: { before: toolSizes(wire.tools), after: toolSizes(tools) },
+      toolTokensBefore: before.toolTokens,
+      mode: reason
+        ? 'blocked'
+        : full && after.total > target
+          ? 'degraded'
+          : minimal
+            ? 'minimal'
+            : full
+              ? 'rebuilt'
+              : 'normal',
+      reason,
+      recall: !!scope.recallTool,
+      attempts,
+      noProgress: loop.count,
+      recovered: loop.recovered,
+      writes: loop.writes,
+      ...(loop.count && loop.last && { lastAction: loop.last.split(' / ')[0] }),
+    };
+    return {
+      before,
+      after,
+      window,
+      receipt,
+      body,
+      state,
+      calibrated: !!measured && sample?.toolDigest === window.toolDigest,
+      progress: loop,
+      tools: allowed.tools.map(nameOf).filter(Boolean),
+      selected: tools.map(nameOf).filter(Boolean),
+    };
   }
-  if (current.length) pages.push(current);
-  const resume = await upload();
-  if (!object(resume) || typeof resume.next !== 'number' || !Number.isSafeInteger(resume.next) || resume.next < 0)
-    throw new WindowError('missing source index cursor');
-  const chain = pages.slice(0, resume.next).reduce((prior, entries) => hash([prior, entries]), '');
-  const start = resume.next <= pages.length && chain === resume.chain ? resume.next : 0;
-  for (let page = start; page < pages.length; page++) {
-    const entries = pages[page];
-    if (!entries) throw new WindowError('missing source page');
-    const result = await upload({ page, entries });
-    if (!object(result) || result.next !== page + 1) throw new WindowError('source page unconfirmed');
-  }
-  return { index: [], pages: pages.length };
+  return { advance, finish };
 }

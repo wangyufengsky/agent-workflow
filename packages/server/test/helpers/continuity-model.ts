@@ -21,6 +21,33 @@ const schema = z.looseObject({
   tools: z.array(z.looseObject({ function: z.looseObject({ name: z.string() }) })).optional(),
 });
 export type Completion = z.infer<typeof schema>;
+const source = z.object({
+  messageId: z.string(),
+  partId: z.string(),
+  role: z.string(),
+  text: z.string(),
+  tool: z.string().optional(),
+  status: z.string().optional(),
+  offset: z.number(),
+});
+const packet = z.object({
+  previous: z.string().optional(),
+  history: z.array(source).min(1),
+  recent: z.array(source).optional(),
+});
+// 管理员可以沿用业务模型，按实际请求内容识别用途。
+export function handoffInput(body: Completion) {
+  const message = body.messages.at(-1);
+  return message?.role === 'user' ? handoffText(message.content) : undefined;
+}
+export function handoffText(text: unknown) {
+  if (typeof text !== 'string' || !text.startsWith('{')) return;
+  try {
+    return packet.safeParse(JSON.parse(text)).data;
+  } catch {
+    return;
+  }
+}
 export type Call = { name: string; args: Record<string, unknown> };
 type Reply = string | Call[] | { status: number; message: string; code: string };
 export const controlledModel = 'aw-continuity/primary';

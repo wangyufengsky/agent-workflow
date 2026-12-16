@@ -13,7 +13,7 @@ import {
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
-import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -41,6 +41,13 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
     readLoaded: boolean;
   }[] = [];
   const model = await startContinuityModel((body) => {
+    const input = handoffInput(body);
+    if (input) {
+      const current = JSON.stringify(input);
+      return JSON.stringify({
+        handoff: '继续核对资料，检查先前的回执，绝不重复写入。' + (current.includes(marker) ? marker : ''),
+      });
+    }
     const text = JSON.stringify(body.messages);
     if (!body.tools?.length || !text.includes(marker)) return 'title';
     step++;
@@ -72,7 +79,7 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
           {
             name: 'bash',
             args: {
-              command: 'printf receipt >> interrupted.txt && echo "Connection interrupted" && exit 1',
+              command: 'printf receipt >> interrupted.txt && exit 1',
               description: 'Append sample ' + step,
             },
           },

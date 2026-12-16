@@ -1,4 +1,4 @@
-import type { SummaryAudit, SummaryManifest } from '@aw/shared';
+import type { SummaryAudit } from '@aw/shared';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { assistantConversationsTable } from '../assistant/assistant.table.ts';
 import { attemptsTable } from '../attempts/attempts.table.ts';
@@ -11,7 +11,7 @@ export const contextSummaries = sqliteTable('context_summaries', {
   conversationId: text('conversation_id').references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
   uptoMessageId: text('upto_message_id').notNull(),
   summaryText: text('summary_text').notNull(),
-  manifest: text('manifest', { mode: 'json' }).$type<SummaryManifest>(),
+  manifest: text('manifest'),
   managerModel: text('manager_model'),
   scopeDigest: text('scope_digest'),
   updatedAt: integer('updated_at').notNull(),

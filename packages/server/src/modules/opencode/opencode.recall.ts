@@ -2,7 +2,6 @@ import {
   AppError,
   ErrorCode,
   RECALL_PAGE_MAX_CHARS,
-  type RecallInput,
   type RecallOutput,
   type RecallToolInput,
   type WindowIndexEntry,
@@ -35,7 +34,6 @@ export async function recallPage(
   signal: AbortSignal | undefined,
   windows: WindowStore,
   owner: ContextOwner,
-  citation?: (coordinate: RecallInput) => Promise<string | undefined>,
 ): Promise<RecallOutput> {
   const { messageId, partId, browse, query, load, offset, limit } = input;
   const bound = windows.bind(owner, session);
@@ -71,8 +69,7 @@ export async function recallPage(
       partId,
       allowSource: await sourcePolicy(opencode, session, session.agent, signal),
       ...(signal && { signal }),
-    })) ??
-    (await citation?.({ messageId, partId, offset, limit }));
+    }));
   if (text === undefined || sensitiveContext.test(text))
     throw new AppError(ErrorCode.NotFound, 'Original text not available in this session');
   await check();

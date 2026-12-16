@@ -11,18 +11,18 @@ import {
   windowCheckpointSchema,
   windowMeasureSchema,
 } from '@aw/shared';
-import { activeWindow, checkpoint, closedThrough, revision, sensitiveContext, verifyPrefix } from '@aw/shared/context';
-import { and, asc, desc, eq, gt, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { authoredText, revision, sensitiveContext } from '@aw/shared/context';
+import { and, asc, desc, eq, gt, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
-import { windowIndex as entries, windowSends as sends, windows } from './context-windows.table.ts';
+import { contextSummaries as summaries } from './context-summaries.table.ts';
+import { windowIndex as entries, windowSends as sends, windowPages, windows } from './context-windows.table.ts';
 import type { OpencodeClient } from './opencode.client.ts';
 import type { ContextOwner } from './opencode.context-owner.ts';
 import { sourcePolicy } from './opencode.source-policy.ts';
-import { createWindowPages, type pageInput, type pageKey } from './opencode.window-pages.ts';
 
-const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const snapshotSchema = budgetSnapshotSchema.extend({
   receipt: projectionReceiptSchema,
   ownerId: z.string(),
@@ -36,12 +36,14 @@ export const reservation = z.object({
   reset: z.boolean(),
   snapshot: snapshotSchema,
   progress: progressSchema,
-  checkpoint: windowCheckpointSchema.optional(),
-  index: z.array(indexEntrySchema),
-  pages: z.number().int().positive().optional(),
   tools: z.array(z.string().max(256)),
   selected: z.array(z.string().max(256)),
   userId: z.string(),
+});
+const manifestSchema = z.object({
+  version: z.literal(2),
+  digest: z.string(),
+  access: z.object({ tools: z.array(z.string()), digest: z.string() }),
 });
 const recoverySchema = z.object({
   intent: z.string(),
@@ -51,7 +53,7 @@ const recoverySchema = z.object({
 });
 type Reservation = z.infer<typeof reservation>;
 type Identity = { sessionId: string; directory: string };
-type Bound = Identity & { owner: ContextOwner; epoch: string };
+export type Bound = Identity & { owner: ContextOwner; epoch: string };
 const conflict = (why: string) => new AppError(ErrorCode.AttemptContextBudget, why);
 function parse<T>(schema: z.ZodType<T>, text: string | null | undefined) {
   if (!text) return;
@@ -68,7 +70,6 @@ export function createWindowStore(
   scope: (owner: ContextOwner, sessionId: string) => unknown,
   users: (id: string) => string[],
 ) {
-  const staging = createWindowPages(db);
   const catalogs = new Map<
     string,
     {
@@ -129,7 +130,14 @@ export function createWindowStore(
     return {
       ...at,
       owner,
-      epoch: digest([2, owner.kind, owner.taskId ?? owner.id, at.sessionId, at.directory, state]),
+      epoch: digest([
+        2,
+        owner.kind,
+        owner.kind === 'attempt' ? owner.taskId : owner.id,
+        at.sessionId,
+        at.directory,
+        state,
+      ]),
     };
   }
   const same = (bound: Bound) => bind(bound.owner, bound).epoch === bound.epoch;
@@ -140,95 +148,109 @@ export function createWindowStore(
       valid && saved.checkpoint && digest(saved.checkpoint) === saved.checksum
         ? parse(windowCheckpointSchema, saved.checkpoint)
         : undefined;
-    const checkpoint =
-      state && state.generation === saved?.generation && intact(bound.sessionId, state) ? state : undefined;
+    const stored = state && db.select().from(summaries).where(eq(summaries.sessionId, bound.sessionId)).get();
+    const manifest = parse(manifestSchema, stored?.manifest);
+    const summary =
+      state &&
+      stored?.managerModel &&
+      stored.scopeDigest === bound.epoch &&
+      stored.uptoMessageId === state.last &&
+      manifest &&
+      manifest.digest === digest([state.digest, stored.summaryText, stored.managerModel, manifest.access]) &&
+      state.generation === saved?.generation &&
+      intact(bound.sessionId, state)
+        ? {
+            summaryText: stored.summaryText,
+            uptoMessageId: stored.uptoMessageId,
+            updatedAt: stored.updatedAt,
+            model: stored.managerModel,
+            access: manifest.access,
+          }
+        : undefined;
+    const checkpoint = summary ? state : undefined;
     const recovery = valid ? parse(recoverySchema, saved.recovery) : undefined;
     const progress = valid ? parse(progressSchema, saved.progress) : undefined;
     return {
       generation: saved?.generation ?? 0,
       checkpoint,
+      summary,
       reset: !!saved && (!valid || (!!saved.checkpoint && !checkpoint)),
       manual: valid && !!saved?.manual,
       progress,
       recovery,
     };
   }
-  function save(
-    bound: Bound,
-    parent: number,
-    reset: boolean,
-    state: WindowCheckpoint | undefined,
-    index: WindowIndexEntry[],
-    pages?: number,
-  ) {
+  function clear(sessionId: string) {
+    verifiedIndex.delete(sessionId);
+    db.delete(entries).where(eq(entries.sessionId, sessionId)).run();
+    db.delete(summaries).where(eq(summaries.sessionId, sessionId)).run();
+    // 旧版本可能遗留未发布的索引页。
+    db.delete(windowPages).where(eq(windowPages.sessionId, sessionId)).run();
+  }
+  function ensure(bound: Bound, parent: number, reset: boolean) {
     const { owner, epoch, sessionId } = bound;
     const current = read(bound);
     if (!same(bound) || current.generation !== parent || (!reset && current.reset))
       throw conflict('Window changed while preparing request');
-    if ((pages && index.length) || (!state && (index.length || pages))) throw conflict('Unexpected index');
-    const encoded = state ? JSON.stringify(state) : null;
     const write = {
       epoch,
       conversationId: owner.kind === 'assistant' ? owner.id : null,
       attemptId: owner.kind === 'attempt' ? owner.id : null,
       updatedAt: clock.now(),
-      ...(reset || state
-        ? { checkpoint: encoded, generation: state?.generation ?? parent, checksum: encoded ? digest(encoded) : null }
-        : {}),
+      ...(reset && { checkpoint: null, checksum: null, progress: null, recovery: null, manual: false }),
     };
     db.insert(windows)
-      .values({ sessionId, ...write, generation: state?.generation ?? parent })
+      .values({ sessionId, ...write, generation: parent })
       .onConflictDoUpdate({ target: windows.sessionId, set: write })
       .run();
-    if (reset) {
-      verifiedIndex.delete(sessionId);
-    }
-    if (reset) db.delete(entries).where(eq(entries.sessionId, sessionId)).run();
-    if (!state) {
-      if (reset) staging.clear(sessionId);
-      return;
-    }
-    // 在同一事务逐页验链、写入。任一页失效都会回滚水位、历史索引和发送凭据。
-    const batches = pages ? staging.read({ ...bound, root: state.digest, parent }, pages) : [index];
-    const prior = reset ? undefined : current.checkpoint;
-    let seq = prior?.through ?? 0;
-    let chain = prior?.digest ?? '';
-    let first = prior?.first;
-    let last: string | undefined;
-    const counts = { history: 0, receipt: 0, pinned: 0, restricted: 0, ...prior?.counts };
-    let parts = prior?.parts ?? 0;
-    for (const batch of batches) {
-      for (const e of batch) {
-        if (e.seq !== ++seq) throw conflict('Non-contiguous history');
-        first ??= e.id;
-        last = e.id;
-        chain = digest([chain, e.digest]);
-        counts[e.disposition]++;
-        parts += e.parts.length;
-      }
-      for (let i = 0; i < batch.length; i += 100)
+    if (reset) clear(sessionId);
+    return current;
+  }
+  // 边界、摘要与索引属于同一版。源数据和模型调用均在进入这个事务前完成。
+  function commit(
+    bound: Bound,
+    parent: number,
+    reset: boolean,
+    plan: { state: WindowCheckpoint; index: WindowIndexEntry[] } | undefined,
+    handoff: { summaryText: string; model: string; access: z.infer<typeof manifestSchema>['access'] } | undefined,
+    recovery: z.infer<typeof recoverySchema> | undefined,
+  ) {
+    const { sessionId, owner } = bound;
+    const current = ensure(bound, parent, reset);
+    if (recovery && current.recovery?.intent === recovery.intent) throw conflict('Overflow already handled');
+    if (plan && handoff) {
+      const { state, index } = plan;
+      for (let i = 0; i < index.length; i += 100)
         db.insert(entries)
           .values(
-            batch.slice(i, i + 100).map((e) => ({ sessionId, seq: e.seq, messageId: e.id, entry: JSON.stringify(e) })),
+            index.slice(i, i + 100).map((e) => ({ sessionId, seq: e.seq, messageId: e.id, entry: JSON.stringify(e) })),
           )
           .run();
+      const encoded = JSON.stringify(state);
+      db.update(windows)
+        .set({ checkpoint: encoded, generation: state.generation, checksum: digest(encoded) })
+        .where(eq(windows.sessionId, sessionId))
+        .run();
+      const { summaryText, model, access } = handoff;
+      const value = {
+        sessionId,
+        taskId: owner.taskId,
+        attemptId: owner.kind === 'attempt' ? owner.id : null,
+        conversationId: owner.kind === 'assistant' ? owner.id : null,
+        updatedAt: clock.now(),
+        summaryText,
+        uptoMessageId: state.last,
+        managerModel: model,
+        scopeDigest: bound.epoch,
+        manifest: JSON.stringify({ version: 2, digest: digest([state.digest, summaryText, model, access]), access }),
+      };
+      db.insert(summaries).values(value).onConflictDoUpdate({ target: summaries.sessionId, set: value }).run();
+      remember(sessionId, state);
     }
-    if (
-      state.parent !== parent ||
-      state.generation !== parent + 1 ||
-      state.through !== seq ||
-      chain !== state.digest ||
-      state.last !== last ||
-      state.first !== first ||
-      state.parts !== parts ||
-      state.counts.pinned !== counts.pinned ||
-      state.counts.receipt !== counts.receipt ||
-      state.counts.history !== counts.history ||
-      state.counts.restricted !== counts.restricted
-    )
-      throw conflict('Unverified coverage');
-    staging.clear(sessionId);
-    remember(sessionId, state);
+    db.update(windows)
+      .set({ manual: false, ...(recovery && { recovery: JSON.stringify(recovery) }) })
+      .where(eq(windows.sessionId, sessionId))
+      .run();
   }
   function latest(sessionId: string, onlySent = false) {
     const value = db
@@ -253,17 +275,24 @@ export function createWindowStore(
       data.epoch !== bound.epoch ||
       owner.id !== data.snapshot.ownerId ||
       w.covered !== w.eligible ||
-      w.generation !== (data.checkpoint?.generation ?? data.parent) ||
+      w.generation !== data.parent ||
       (!blocked && (!limit || after + w.margin + (w.stepReserve ?? 0) >= limit * 0.75)) ||
       data.selected.some((n) => !data.tools.includes(n))
     )
       throw conflict('Invalid send proof');
     return db.transaction(() => {
-      const prior = read(bound);
-      const recovery = prior.recovery;
+      const prior = ensure(bound, data.parent, data.reset);
+      const { receipt } = data.snapshot;
+      if (
+        !data.reset &&
+        (w.eligible !== (prior.checkpoint?.through ?? 0) ||
+          (prior.summary && receipt.appliedDigest !== digest([prior.summary.uptoMessageId, prior.summary.summaryText])))
+      )
+        throw conflict('Unverified handoff');
+      const recovery = data.reset ? undefined : prior.recovery;
       if (recovery && !recovery.used && !blocked && (after >= recovery.smallerThan || w.band !== 'overflow'))
         throw conflict('Overflow request did not shrink');
-      save(bound, data.parent, data.reset, data.checkpoint, data.index, data.pages);
+
       const key = digest([bound.epoch, data.userId, w.step]);
       const snapshot = { ...data.snapshot, receipt: { ...data.snapshot.receipt, summarized: [], summaryText: null } };
       const old = db
@@ -318,68 +347,6 @@ export function createWindowStore(
       .returning({ id: sends.requestId })
       .get();
   }
-  async function compact(bound: Bound, reason: 'manual' | 'overflow', signal?: AbortSignal) {
-    const { sessionId, directory, owner } = bound;
-    const saved = read(bound);
-    const readHistory = async () =>
-      activeWindow(await opencode.sessionMessages({ sessionId, directory, ...(signal && { signal }) }));
-    const pending = await readHistory();
-    signal?.throwIfAborted();
-    // 不能把异步读取时旧的副本当作当前会话。纯追加可并入本次，撤回或更正则放弃。
-    const previousRevision = pending.map((m) => revision(m, digest));
-    const history = await readHistory();
-    signal?.throwIfAborted();
-    if (
-      history.length < pending.length ||
-      previousRevision.some((v, i) => !history[i] || revision(history[i], digest) !== v) ||
-      history.slice(pending.length).some((m) => m.info.role === 'user')
-    )
-      throw conflict('Session changed during compaction');
-    const valid = saved.checkpoint && verifyPrefix(history, saved.checkpoint, digest);
-    const actual =
-      owner.kind === 'assistant'
-        ? users(owner.id)
-        : history.filter((m) => m.info.role === 'user').map((m) => m.info.id);
-    const plan = checkpoint(
-      history,
-      closedThrough(history, true),
-      new Set(actual),
-      digest,
-      saved.generation,
-      valid ? saved.checkpoint : undefined,
-    );
-    const previous = latest(sessionId, true);
-    if (
-      reason === 'overflow' &&
-      (!previous ||
-        saved.recovery?.intent === previous.window.intent ||
-        plan?.state.unknown ||
-        saved.checkpoint?.unknown ||
-        history.some((m) => m.parts.some((p) => p.type === 'tool' && ['pending', 'running'].includes(p.state.status))))
-    )
-      throw conflict('Unsafe overflow replay');
-    return db.transaction(() => {
-      if (read(bound).generation !== saved.generation) {
-        if (reason === 'manual' && read(bound).checkpoint?.last === plan?.state.last) return false;
-        throw conflict('Newer checkpoint already committed');
-      }
-      signal?.throwIfAborted();
-      if (!same(bound)) throw conflict('Authorization changed during compaction');
-      if (!plan && reason === 'manual') {
-        if (saved.reset || valid === false) save(bound, saved.generation, true, undefined, []);
-        return false;
-      }
-      save(bound, saved.generation, saved.reset || valid === false, plan?.state, plan?.index ?? []);
-      if (reason === 'overflow' && previous)
-        db.update(windows)
-          .set({
-            recovery: JSON.stringify({ intent: previous.window.intent, smallerThan: previous.after, used: false }),
-          })
-          .where(eq(windows.sessionId, sessionId))
-          .run();
-      return true;
-    });
-  }
   function verified(bound: Bound) {
     const saved = row(bound.sessionId);
     if (!same(bound) || (saved && saved.epoch !== bound.epoch)) throw conflict('Authorization changed');
@@ -404,19 +371,27 @@ export function createWindowStore(
   }
   return {
     bind,
-    stage(bound: Bound, input: z.infer<typeof pageKey> | z.infer<typeof pageInput>) {
-      return db.transaction(() => {
-        if (input.epoch !== bound.epoch || input.parent !== read(bound).generation || !same(bound))
-          throw conflict('Outdated source page');
-        return 'entries' in input ? staging.stage(bound.owner, input) : staging.resume(input);
-      });
-    },
+    commit,
     has: (id: string) => !!row(id),
     read,
     reserve,
     received,
+    firstUse(sessionId: string, generation: number, requestId: string) {
+      return !db
+        .select({ id: sends.requestId })
+        .from(sends)
+        .where(
+          and(
+            eq(sends.sessionId, sessionId),
+            eq(sends.generation, generation),
+            ne(sends.requestId, requestId),
+            lt(sends.httpStatus, 400),
+          ),
+        )
+        .get();
+    },
     latest,
-    compact,
+
     verified,
     entry,
     visible(owner: ContextOwner, at: Identity) {
@@ -483,7 +458,7 @@ export function createWindowStore(
         !sensitiveContext.test(p.text) &&
         (row.info.role === 'assistant' || (owner.kind === 'assistant' && users(owner.id).includes(id)))
       )
-        return p.text;
+        return authoredText(row.info.role, p).text;
       if (
         p?.type === 'tool' &&
         !p.tool.endsWith('_recall') &&
@@ -519,7 +494,7 @@ export function createWindowStore(
     queue(bound: Bound) {
       db.transaction(() => {
         const s = read(bound);
-        save(bound, s.generation, s.reset, undefined, []);
+        ensure(bound, s.generation, s.reset);
         db.update(windows).set({ manual: true }).where(eq(windows.sessionId, bound.sessionId)).run();
       });
     },
@@ -534,8 +509,7 @@ export function createWindowStore(
         .map((e) => indexEntrySchema.parse(JSON.parse(e.entry)));
     },
     forget(sessionId: string) {
-      staging.clear(sessionId);
-      verifiedIndex.delete(sessionId);
+      clear(sessionId);
       catalogs.delete(sessionId);
       db.delete(windows).where(eq(windows.sessionId, sessionId)).run();
     },

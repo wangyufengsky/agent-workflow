@@ -248,17 +248,12 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
                     : S.noReceipt}
           </p>
         )}
-        {data?.summary && (!data.management || data.management.legacy) && <p>{data.summary.summaryText}</p>}
-        {!!data?.management?.references.length && (
+        {data?.summary && (
           <details>
             <summary>
-              {S.latest} · {data.management.references.length}
+              {S.latest} · {data.summary.model}
             </summary>
-            {data.management.references.map((r) => (
-              <p key={r.messageId + r.partId + r.quote}>
-                {S.kind[r.kind]} · {r.quote}
-              </p>
-            ))}
+            <p>{data.summary.summaryText}</p>
           </details>
         )}
         {compact.isError && <ErrorState error={compact.error} />}

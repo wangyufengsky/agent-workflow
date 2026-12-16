@@ -1,18 +1,23 @@
 import { writeFile } from 'node:fs/promises';
 import {
   AssistantPage,
+  compactAssistantOp,
   createConversationOp,
   getAssistantContextOp,
   readSummarySourceOp,
   ServerEventType,
   sendAssistantMessageOp,
-  TranscriptEntryKind,
   updateSettingsOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
-import { controlledModel, managerModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import {
+  controlledModel,
+  handoffInput,
+  managerModel,
+  startContinuityModel,
+} from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 
 import { settleSummary } from '../../../test/helpers/summary-events.ts';
@@ -32,21 +37,15 @@ const facts = [
 ];
 const filler = ' 合成日志样本。'.repeat(370);
 const messageBytes = (messages: unknown) => Buffer.byteLength(JSON.stringify(messages));
-function extract(text: string) {
-  const entries = text
-    .split('\n')
-    .filter((line) => line.startsWith('[{'))
-    .flatMap((line) => JSON.parse(line) as Array<{ ref: string; visible: string }>);
-  const items = facts.flatMap((quote) => {
-    const source = entries.find((e) => e.visible.includes(quote));
-    return source ? [{ kind: 'fact', quote, ref: source.ref }] : [];
-  });
-  return JSON.stringify({ version: 1, items });
-}
 it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有无摘要的实际主模型入参', async () => {
   const model = await startContinuityModel((body) => {
     const text = String(body.messages.findLast((m) => m.role === 'user')?.content);
-    if (body.model === 'manager') return extract(text);
+    const packet = handoffInput(body);
+    if (packet) {
+      const data = [packet.previous, ...packet.history.map((p) => p.text)].join('\n');
+      const known = facts.filter((f) => data.includes(f));
+      return JSON.stringify({ handoff: '仅分析，不提交。联合核对进度 ' + known.length + '。' + known.join('\n') });
+    }
     const i = turns.findIndex((turn) => text.includes(turn));
     if (i < 0) return 'synthetic title';
     return (facts[i] ?? '收到更正') + (i < 3 ? filler : '');
@@ -61,7 +60,7 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
       );
     const managers = () => model.requests.filter((r) => r.model === 'manager');
     const control: number[] = [];
-    const citationsByVersion = new Map<string, number>();
+    let previous: string | undefined;
     for (const enabled of [false, true]) {
       expect(
         (
@@ -96,85 +95,50 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
           continue;
         }
         await settleSummary(t, id);
-        const data = await inspect();
-        expect(
-          data.management?.events.filter((e) => e.status === 'generated'),
-          JSON.stringify({
-            i,
-            calls: managers().length,
-            events: data.management?.events.map((e) => [e.status, e.reason]),
-            errors: t.logs.filter((l) => l.msg === 'context manager unavailable').map((l) => l.err?.message),
-          }),
-        ).toHaveLength(Math.min(i, 3));
-        const refs = data.management?.references ?? [];
-        expect(refs.length).toBe(Math.min(i, 3));
-        for (const ref of refs) {
-          expect(data.messages.find((m) => m.id === ref.messageId)?.preview).toContain(ref.quote);
-          const source = await t.call(readSummarySourceOp, {
-            id,
-            messageId: ref.messageId,
-            partId: ref.partId,
-            offset: 0,
-            limit: 1200,
-          });
-          expect(source.status).toBe(200);
-          expect(source.body.content).toContain(ref.quote);
-        }
-        const latest = data.management?.events.find((event) => event.status === 'generated');
-        if (latest?.last) citationsByVersion.set(latest.last, refs.length);
         const sent = JSON.stringify(request.messages);
         expect(sent).toContain(text);
         for (const fact of facts.slice(0, i)) expect(sent).toContain(fact);
-        const executed = t.app.services.assistant
-          .history(id)
-          .entries.filter((row) => row.kind === TranscriptEntryKind.ToolCall).length;
-        expect(executed).toBe(0);
-        if (i < 2) {
-          expect(data.management?.events.some((event) => event.status === 'applied') ?? false).toBe(false);
-          records.push({
-            turn: i + 1,
-            applied: null,
-            generated: latest ?? null,
-            without: control[i],
-            with: bytes,
-            ratio: null,
-            facts: i,
-            citations: 0,
-            latestCitations: refs.length,
-            executed,
-            reserve: data.budget?.outputReserve,
-          });
-        }
-        if (i >= 2) {
-          const applied = data.management?.events.filter((e) => e.status === 'applied') ?? [];
-          expect(applied).toHaveLength(i - 1);
+        const data = await inspect();
+        const applied = data.management?.events.filter((e) => e.status === 'applied') ?? [];
+        if (i === 0) expect(applied).toHaveLength(0);
+        if (i > 0) {
+          expect(data.management?.applied).toBe(true);
           expect(sent).toContain('[AW prior work]');
-          expect(sent).toContain(turns[0]);
-          const original = control[i];
-          if (!original) throw new Error('Missing control request');
-          expect(bytes).toBeLessThan(original);
+          expect(sent).toContain('联合核对进度 ' + Math.min(i, 3));
+          expect(sent).not.toContain(filler);
+          expect(sent).not.toContain(turns[0]);
+          const initial = control[i];
+          if (!initial) throw new Error('Missing control');
+          expect(bytes).toBeLessThan(initial);
           const generated = data.management?.events.find(
             (e) => e.status === 'generated' && e.last === applied[0]?.last,
           );
-          // 当前模型用的是上一版。新摘要可能在本轮结束后生成，引用不能提前归入本轮。
-          const citations = citationsByVersion.get(applied[0]?.last ?? '');
-          expect(citations).toBe(i - 1);
           expect(generated?.first).toBe(applied[0]?.first);
           expect(generated?.last).toBeTruthy();
-          records.push({
-            turn: i + 1,
-            applied: applied[0],
-            generated,
-            without: original,
-            with: bytes,
-            ratio: 1 - bytes / original,
-            facts: i,
-            citations,
-            latestCitations: refs.length,
-            executed,
-            reserve: data.budget?.outputReserve,
-          });
+          records.push({ turn: i + 1, applied: applied[0], generated, without: initial, with: bytes });
         }
+        if (i >= 3) continue;
+        expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+        const published = await inspect();
+        expect(published.management?.checkpoint).toMatchObject({ generation: i + 1, stage: 'committed' });
+        expect(published.management?.applied).toBe(false);
+        const worker = managers().at(-1);
+        const packet = worker && handoffInput(worker);
+        expect(packet?.previous).toEqual(previous);
+        expect(packet?.history.map((p) => p.role)).toEqual(['user', 'assistant']);
+        const reply = packet?.history.at(-1);
+        if (!reply) throw new Error('Missing history');
+        const source = await t.call(readSummarySourceOp, {
+          id,
+          messageId: reply.messageId,
+          partId: reply.partId,
+          offset: 0,
+          limit: 500,
+        });
+        expect(source.status).toBe(200);
+        expect(source.body.content).toContain(facts[i]);
+        previous = published.summary?.summaryText;
+        expect(previous).toContain('联合核对进度 ' + (i + 1));
       }
       if (enabled) {
         expect(
@@ -197,6 +161,58 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
     expect(model.errors).toEqual([]);
     if (process.env.AW_CONTEXT_EVIDENCE)
       await writeFile(process.env.AW_CONTEXT_EVIDENCE, JSON.stringify(records, null, 2));
+  } finally {
+    await t.close();
+    await model.close();
+  }
+});
+
+it('@opencode 交接失败只尝试一次，保留原文和水位，不发送未交接的业务请求', async () => {
+  const source = '原始凭据编号 B-19。' + 'sample '.repeat(17500);
+  let foreground = 0;
+  const model = await startContinuityModel(
+    (body) => {
+      if (handoffInput(body)) return 'ok';
+      if (!body.tools?.length) return 'title';
+      foreground++;
+      return source;
+    },
+    88000,
+    8192,
+  );
+  const t = await createTestApp({ realOpencode: true, env: model.env });
+  try {
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, {
+      'scheduler.maxConcurrentAttempts': 1,
+      'ai.defaultModel': controlledModel,
+      'ai.contextEngine': true,
+    });
+    const {
+      body: { id },
+    } = await t.call(createConversationOp, { title: '交接错误' });
+    const send = async (text: string) => {
+      const idle = waitForEvent(
+        t.app.events,
+        ServerEventType.AssistantUpdated,
+        (c) => c.id === id && !c.busy && !!c.usage.latest,
+        20000,
+      );
+      expect(
+        (await t.call(sendAssistantMessageOp, { id, text, context: { page: AssistantPage.Home, params: {} } })).status,
+      ).toBe(200);
+      return (await idle).usage.latest?.status;
+    };
+    expect(await send('分析这批记录。')).toBe('completed');
+    expect(await send('继续。')).toBe('failed');
+    expect(foreground).toBe(1);
+    expect(model.requests.filter(handoffInput)).toHaveLength(1);
+    const { body } = await t.call(getAssistantContextOp, { id });
+    expect(body.management?.events[0]).toMatchObject({ status: 'rejected', reason: 'invalid_summary' });
+    expect(body.summary).toBeNull();
+    expect(body.budget?.window?.generation).toBe(0);
+    expect(body.messages.some((m) => m.preview.includes('B-19'))).toBe(true);
+    expect(body.compactionRequests).toBe(0);
   } finally {
     await t.close();
     await model.close();

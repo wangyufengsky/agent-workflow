@@ -20,7 +20,7 @@ import {
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
-import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -191,7 +191,15 @@ it('@opencode R5 七次仅通知不唤醒，冷启分页发现第一条及末条
     foreign = false;
   let pending = async () => {};
   const pages: number[] = [];
-  const model = await startContinuityModel(async ({ messages, tools }) => {
+  const model = await startContinuityModel(async (body) => {
+    const packet = handoffInput(body);
+    if (packet) {
+      expect(body.tools ?? []).toHaveLength(0);
+      expect(JSON.stringify(packet)).not.toContain(first);
+      expect(JSON.stringify(packet)).not.toContain(last);
+      return JSON.stringify({ handoff: '已分页查看通知。继续前须重新核对当前会话的查阅权限。' });
+    }
+    const { messages, tools } = body;
     const input = String(messages.findLast((m) => m.role === 'user')?.content);
     if (!input.includes(marker) || !tools?.length) return '已收到';
     const receipt = String(messages.at(-1)?.content).replaceAll('\\', '');
@@ -293,6 +301,7 @@ it('@opencode R5 七次仅通知不唤醒，冷启分页发现第一条及末条
     const rows = (await t.call(sessionRequestsOp, { id: targetId })).body.items;
     expect(rows.filter((r) => 'retrievedAt' in r && r.retrievedAt).map((r) => r.id)).toEqual([seventh, firstId]);
     expect((await t.call(compactAssistantOp, { id: targetId })).status).toBe(204);
+    expect(model.requests.filter(handoffInput)).toHaveLength(1);
     revoked = true;
     await check(await create());
     expect(rejected).toBe(true);

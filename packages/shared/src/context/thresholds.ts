@@ -1,12 +1,12 @@
 import { SOFT_BUDGET_RATIO } from './limits.ts';
-export const WARM_RATIO = 0.6;
-export const RECOVERY_RATIO = 0.45;
-export const FORCE_RATIO = 0.85;
+export const WARM_RATIO = 0.5;
+export const RECOVERY_RATIO = 0.4;
+export const FORCE_RATIO = SOFT_BUDGET_RATIO;
 export const EMERGENCY_RATIO = 0.92;
 export function inputBand(total: number, limit: number) {
   if (total >= Math.ceil(limit * EMERGENCY_RATIO)) return 'emergency';
   if (total >= Math.ceil(limit * FORCE_RATIO)) return 'force';
-  if (total >= Math.ceil(limit * SOFT_BUDGET_RATIO)) return 'compact';
+  if (total >= Math.ceil(limit * 0.65)) return 'compact';
   return total >= Math.ceil(limit * WARM_RATIO) ? 'warm' : 'normal';
 }
 export function windowMargin(estimate: number, observedError = 0) {

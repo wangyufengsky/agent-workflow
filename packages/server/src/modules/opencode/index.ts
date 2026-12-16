@@ -42,5 +42,5 @@ export { createAssistantManager } from './opencode.manager.ts';
 export { createMessageId } from './opencode.message-id.ts';
 export { pageText, recallPage, visibleRecallTool } from './opencode.recall.ts';
 export { createOpencodeRuntime, type OpencodeRuntime, type OpencodeRuntimeDeps } from './opencode.runtime.ts';
-export { createContextSummaries } from './opencode.summaries.ts';
+
 export { createWindowStore, type WindowStore } from './opencode.window-store.ts';

@@ -2,26 +2,25 @@ import type { Prompts } from '@aw/builtin';
 import { budgetSnapshotSchema, type ContextDetailDTO } from '@aw/shared';
 import {
   activeWindow,
+  authoredText,
   billedStep,
+  closed,
   DEFAULT_BYTES_PER_TOKEN,
-  eligible,
-  excessHistoryBytes,
   hasModelContent,
   historySize,
   type Messages,
-  projectWindow,
   referenceText,
-  requestRecallTool,
   SUMMARY_LABEL,
+  sensitiveContext,
 } from '@aw/shared/context';
 import { type OpencodeClient, parseModelRef } from './opencode.client.ts';
 import { contextBasePrompt } from './opencode.config.ts';
 import type { createBudgetSnapshots } from './opencode.context.ts';
 import { type ContextOwner, recallToolName } from './opencode.context-owner.ts';
+import type { AssistantManager } from './opencode.manager.ts';
 import { sourcePolicy } from './opencode.source-policy.ts';
-import type { createContextSummaries } from './opencode.summaries.ts';
-import { sensitiveContext } from './opencode.summary-source.ts';
 import type { WindowStore } from './opencode.window-store.ts';
+import { digest } from './opencode.window-store.ts';
 
 const safe = (text: string) => (sensitiveContext.test(text) ? '…' : text);
 const PREVIEW_CHARS = 8192;
@@ -32,7 +31,9 @@ function body(m: Messages[number], managed = false) {
   return m.parts
     .flatMap((p) => {
       if (p.type === 'text')
-        return p.ignored || p.synthetic || p.text.includes('<system-reminder>') ? [] : [safe(p.text)];
+        return p.ignored || p.synthetic || p.text.includes('<system-reminder>')
+          ? []
+          : [safe(authoredText(m.info.role, p).text)];
       if (p.type === 'tool' && (managed || !['read', 'grep', 'glob'].includes(p.tool))) return [safe(p.tool)];
       if (p.type === 'tool')
         return [
@@ -54,7 +55,7 @@ function body(m: Messages[number], managed = false) {
 export function createContextInspector(
   opencode: OpencodeClient,
   snapshots: ReturnType<typeof createBudgetSnapshots>,
-  summaries: ReturnType<typeof createContextSummaries>,
+  manager: AssistantManager,
   windows: WindowStore,
   prompts: Prompts,
   mcpToolBytes: (execution: boolean) => number,
@@ -174,15 +175,19 @@ export function createContextInspector(
         : connected
           ? await recallTool(owner, sessionId, directory, user?.agent)
           : undefined;
-    const manager = owner.kind === 'assistant' ? summaries.manager : undefined;
     const subject = { conversationId: owner.id, sessionId: sessionId ?? '' };
-    const summary = !sessionId
-      ? null
-      : manager
-        ? connected
-          ? ((await manager.read(subject, directory, active)) ?? null)
-          : null
-        : (summaries.get(sessionId, owner) ?? null);
+    const published =
+      connected && sessionId && recall && windows.visible(owner, { sessionId, directory })
+        ? (await manager.read(windows.bind(owner, { sessionId, directory }), user?.agent, active)).summary
+        : undefined;
+    const summary = published
+      ? {
+          summaryText: published.summaryText,
+          uptoMessageId: published.uptoMessageId,
+          updatedAt: published.updatedAt,
+          model: published.model,
+        }
+      : null;
     // 进程重启或快照淘汰后只能按当前规则重建，不能把后来发布的摘要冒充历史发送记录。
     let receipt = w ? delivered?.receipt : snapshot?.receipt;
     const pair = delivered?.window;
@@ -229,14 +234,8 @@ export function createContextInspector(
         ...p,
         ...(p.partId && { source: sources.get(p.messageId)?.includes(p.partId) ?? false }),
       })) ?? [];
-    let countedWindow = active;
+    // 旧会话缺少发送回执时，只能估计历史体积，不能推断一次并未观测的压缩或发送。
     const reconstructed = !w && !receipt && !!sessionId && (!!summary || canProject(directory));
-    if (reconstructed) {
-      const excess = excessHistoryBytes(historySize(active), limit, systemBytes + toolsBytes, 0, rate);
-      const window = projectWindow(active, excess, requestRecallTool(recall, user?.tools), summary ?? undefined);
-      countedWindow = window.projected;
-      receipt = window.receipt;
-    }
     const sent = new Set(receipt?.sent);
     const removed = new Set(receipt?.summarized);
     const protectedIds = new Set(receipt?.protected);
@@ -280,7 +279,7 @@ export function createContextInspector(
           ? 'summarized'
           : parts.some((p, i) => p !== m.parts[i])
             ? 'folded'
-            : protectedIds.has(id) || !eligible(m) || m.info.role === 'user'
+            : protectedIds.has(id) || !closed(m) || (!receipt && (m.info.role === 'user' || m.info.summary))
               ? 'protected'
               : 'kept';
       const tokens = counted(m);
@@ -295,10 +294,10 @@ export function createContextInspector(
       const title =
         m.parts.find((p) => p.type === 'tool')?.tool ??
         (firstText?.type === 'text'
-          ? safe(firstText.text).slice(0, 72)
+          ? safe(authoredText(m.info.role, firstText).text).slice(0, 72)
           : (m.parts.find((p) => p.type !== 'reasoning')?.type ?? m.info.role));
       const actual =
-        !w && receipt?.anchor === id && (!manager || (!!summary && receipt.summaryText === summary.summaryText))
+        !w && receipt?.anchor === id && summary && receipt.summaryText === summary.summaryText
           ? SUMMARY_LABEL + safe(receipt.summaryText ?? '')
           : status === 'folded'
             ? body({ ...m, parts })
@@ -319,10 +318,12 @@ export function createContextInspector(
         ...(redacted && { redacted: true }),
         ...(fields?.length && { sources: fields }),
         ...preview(redacted ? '' : body(m, !!w)),
-        sent: w ? sent.has(id) : !budget?.blocked && !archived && (receipt ? sent.has(id) : nativeSent.has(id)),
+        sent: w
+          ? sent.has(id)
+          : !reconstructed && !budget?.blocked && !archived && (receipt ? sent.has(id) : nativeSent.has(id)),
       } satisfies ContextDetailDTO['messages'][number];
     });
-    const raw = historySize(countedWindow);
+    const raw = historySize(active);
     const historyParts = {
       system: budget?.systemTokens ?? Math.ceil(systemBytes / rate),
       tools: budget ? budget.toolTokens + budget.externalTokens : Math.ceil(toolsBytes / rate),
@@ -349,15 +350,16 @@ export function createContextInspector(
         (m) => m.info.role === 'assistant' && m.info.summary && m.info.finish && !m.info.error,
       ).length,
       summary,
-      ...(manager && {
+      ...(owner.kind === 'assistant' && {
         manual: !sessionId ? ('missing' as const) : connected ? ('ready' as const) : ('offline' as const),
         management: manager.status(
           subject,
           !!summary &&
-            (w
-              ? projection.some((p) => p.kind === 'summary' && p.messageId === summary.uptoMessageId)
-              : !!snapshot?.receipt.anchor),
-          !!summary,
+            !!delivered &&
+            delivered.window.httpStatus !== null &&
+            (delivered.window.httpStatus ?? 0) < 400 &&
+            delivered.receipt.appliedDigest === digest([summary.uptoMessageId, summary.summaryText]),
+          published?.model ?? null,
         ),
       }),
       folded,

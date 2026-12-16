@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   AssistantPage,
   changeSessionRuleOp,
+  compactAssistantOp,
   confirmAssistantCallOp,
   createConversationOp,
   DevelopmentRole,
@@ -237,6 +238,7 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
     await settleSummary(t, id);
     await say(id, restriction);
     await settleSummary(t, id);
+    expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
     await advance(25 * minute);
     await idle(id);
     const records = await runs();

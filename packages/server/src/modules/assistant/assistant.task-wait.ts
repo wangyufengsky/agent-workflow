@@ -6,8 +6,8 @@ import {
   needsSpecificCheck,
   TASK_KEY_PREFIX,
 } from '@aw/shared';
-import { userPassages } from '@aw/shared/context';
 import { z } from 'zod';
+import { userPassages } from './assistant.task-passages.ts';
 
 // 这个标记只写入服务端的计划快照，不是工具入参。首次登记不算已检查。
 export const workPlanSchema = followUpSchema.extend({

@@ -88,17 +88,18 @@ it('K09 仅在相同用户意图内拦截未确认结果，恢复步骤也不重
   const user = { info: { role: 'user', id: 'request' }, parts: [] };
   const input = { command: 'save', workdir: 'demo', description: 'first' };
   const key = actionKey('bash', { workdir: 'demo', description: 'reconcile', command: 'save' });
-  const attempt = (status: string, output = '') =>
+  const attempt = (status: string, output = '', exit?: number) =>
     [
       user,
       {
         info: { role: 'assistant', id: 'step' },
-        parts: [{ type: 'tool', tool: 'bash', state: { status, input, output, error: output } }],
+        parts: [{ type: 'tool', tool: 'bash', state: { status, input, output, error: output, metadata: { exit } } }],
       },
     ] as unknown as Messages;
   for (const history of [
     attempt('error', 'Connection interrupted'),
     attempt('completed', '待核实'),
+    attempt('completed', '(no output)', 1),
     attempt('running'),
     attempt('pending'),
   ]) {
@@ -109,7 +110,8 @@ it('K09 仅在相同用户意图内拦截未确认结果，恢复步骤也不重
     const later = [...history, { ...user, info: { ...user.info, id: 'next' } }] as unknown as Messages;
     expect(recordedWrite(later, 'next', 'bash', key, true, 0)).toBe(false);
   }
-  const success = attempt('completed', 'saved');
+  const success = attempt('completed', 'saved', 0);
+  expect(recordedWrite(attempt('completed', 'sample: interrupted', 0), 'request', 'bash', key, false, 0)).toBe(false);
   expect(recordedWrite(success, 'request', 'bash', key, false, 0)).toBe(false);
   expect(recordedWrite(success, 'request', 'bash', key, true, 2)).toBe(true);
   expect(recordedWrite(success, 'missing', 'bash', key, true, 2)).toBe(true);

@@ -24,45 +24,22 @@ import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { handoffWindow, recordWindow, windowScope } from '../../../test/helpers/window.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
 import { SessionPurpose } from './opencode.dispatch.ts';
 import { OpencodeEventType } from './opencode.events.ts';
 
 const model = 'opencode/fake-model';
-const budget = {
-  before: 1600,
-  after: 800,
-  limit: 1000,
-  model,
-  systemTokens: 100,
-  toolTokens: 100,
-  dialogueTokens: 200,
-  toolOutputTokens: 400,
-  summaryTokens: 0,
-  mediaTokens: 0,
-  externalTokens: 0,
-  outputReserve: 100,
-  bytesPerToken: 3,
-  calibrated: false,
-  cacheRead: 0,
-  overBudgetWarning: false,
-  receipt: {
-    sent: ['latest'],
-    folded: ['prt_source'],
-    protected: ['latest'],
-    summarized: [],
-    anchor: null,
-    summaryText: null,
-  },
-};
-function scope(t: TestApp, directory: string, sessionId?: string) {
-  return t.app.server
-    .inject({
-      url: '/internal/context/scope',
-      query: { directory, ...(sessionId && { sessionId }) },
-      headers: { authorization: `Bearer ${t.app.mcpToken}` },
+async function scope(t: TestApp, directory: string, sessionId?: string) {
+  if (sessionId) return (await windowScope(t, directory, sessionId)).json();
+  return (
+    await t.app.server.inject({
+      method: 'GET',
+      url: '/internal/context/policy',
+      query: { directory },
+      headers: { authorization: 'Bearer ' + t.app.mcpToken },
     })
-    .then((r) => r.json());
+  ).json();
 }
 it.each(['attempt', 'assistant'] as const)(
   '%s 在自己的物理会话回查原文，发布摘要后抽屉仍读取同一归属',
@@ -121,15 +98,14 @@ it.each(['attempt', 'assistant'] as const)(
         directory = source.directory;
       }
       const recallTool = kind === 'attempt' ? 'agent-workflow_recall' : 'agent-workflow-app_recall';
-      expect(await scope(t, directory)).toEqual({ enabled: true });
+      expect(await scope(t, directory)).toMatchObject({ enabled: true, managed: true });
       expect(await scope(t, directory, sessionId)).toMatchObject({
-        enabled: true,
         ownerId,
         kind,
         recallTool,
-        toolBytes: expect.any(Number),
+        permittedTools: expect.arrayContaining([recallTool]),
       });
-      expect(await scope(t, t.dataDir, sessionId)).toMatchObject({ enabled: false, ownerId: null });
+      expect((await windowScope(t, t.dataDir, sessionId)).statusCode).toBeGreaterThanOrEqual(400);
       t.fake.replay([
         {
           type: OpencodeEventType.Tool,
@@ -171,65 +147,55 @@ it.each(['attempt', 'assistant'] as const)(
       ).toMatchObject({ isError: true });
       await t.fake.setPermissions({ sessionId, directory, permission: storedRules });
       t.fake.promptDocument = async (input) => {
-        expect(input.system).toContain(recallTool);
+        expect(input.agent).toBe('aw-context-manager');
+        expect(input.text).toContain('summary evidence');
+        expect(input.text).not.toContain(recallTool);
         if (!input.signal) throw Error('Missing worker signal');
         worker.resolve({ sessionId: input.sessionId, signal: input.signal });
         return release.promise;
       };
-      // 对话管理员从原始会话重建来源，完成当前轮后才启动；任务仍沿用原有同步报告。
-      if (kind === 'assistant')
-        t.fake.sessionMessages = async () =>
-          ['first', 'msg_source', 'u2', 'a2', 'latest'].map((id, i) => ({
-            info: {
-              sessionID: sessionId,
-              id,
-              role: i % 2 ? 'assistant' : 'user',
-              time: { completed: 1 },
-              tokens: { input: 2, cache: { read: 0, write: 0 } },
-            },
-            parts: [
-              {
-                type: 'text',
-                sessionID: sessionId,
-                messageID: id,
-                id: 'p' + id,
-                text: 'summary evidence。'.repeat(i === 1 ? 200 : 1),
-              },
-            ],
-          })) as unknown as Messages;
-      const report = await t.app.server.inject({
-        method: 'POST',
-        url: '/internal/context/budget',
-        headers: { authorization: `Bearer ${t.app.mcpToken}` },
-        payload: {
-          ...budget,
-          ownerId,
-          sessionId,
-          directory,
-          ...(kind === 'assistant'
-            ? { requestId: 'latest' }
-            : { summary: { model, source: 'closed evidence '.repeat(100), uptoMessageId: 'msg_source' } }),
+      const history = ['first', 'msg_source', 'u2', 'a2', 'latest'].map((id, i) => ({
+        info: {
+          sessionID: sessionId,
+          id,
+          role: i % 2 ? 'assistant' : 'user',
+          time: { completed: 1 },
+          tokens: { input: 2, cache: { read: 0, write: 0 } },
         },
-      });
-      expect(report.json()).toEqual({ blocked: false });
-      if (kind === 'assistant') {
-        const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === ownerId && !c.busy);
-        done.resolve({ error: undefined });
-        await idle;
-      }
-      const running = await worker.promise;
+        parts: [
+          {
+            type: 'text',
+            sessionID: sessionId,
+            messageID: id,
+            id: 'p' + id,
+            text: 'summary evidence。'.repeat(i === 1 ? 200 : 1),
+          },
+        ],
+      })) as unknown as Messages;
+      t.fake.sessionMessages = async () => history;
+      const report = handoffWindow(t, directory, sessionId, history, 2);
+      const running = await Promise.race([
+        worker.promise,
+        report.then((r) => {
+          throw new Error('Manager never started: ' + r.statusCode);
+        }),
+      ]);
       expect(running.signal.aborted).toBe(false);
       const closed = Promise.withResolvers<void>();
       const unsubscribe = t.fake.subscribe((e) => {
         if (e.type === OpencodeEventType.Deleted && e.sessionId === running.sessionId) closed.resolve();
       });
-      release.resolve(
-        kind === 'assistant'
-          ? JSON.stringify({ version: 1, items: [{ kind: 'fact', quote: 'summary evidence', ref: 'm2p1' }] })
-          : 'summary evidence',
-      );
+      const summaryText = '已核实首条材料，下一步复查剩余证据。';
+      release.resolve(JSON.stringify({ handoff: summaryText }));
+      expect((await report).json()).toMatchObject({ state: { through: 2, generation: 1 }, summaryText });
       await closed.promise;
       unsubscribe();
+      await recordWindow(t, { sessionId, directory, messageId: 'latest' }, 200);
+      if (kind === 'assistant') {
+        const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === ownerId && !c.busy);
+        done.resolve({ error: undefined });
+        await idle;
+      }
       const row = () =>
         db
           .prepare('SELECT task_id,attempt_id,conversation_id FROM context_summaries WHERE session_id=?')
@@ -246,25 +212,8 @@ it.each(['attempt', 'assistant'] as const)(
       expect(detail.body).toMatchObject({
         managed: true,
         reconstructed: false,
-        budget: { after: 800 },
-        summary: {
-          uptoMessageId: 'msg_source',
-          summaryText:
-            kind === 'assistant'
-              ? JSON.stringify({
-                  version: 1,
-                  items: [
-                    {
-                      kind: 'fact',
-                      quote: 'summary evidence',
-                      messageId: 'msg_source',
-                      partId: 'pmsg_source',
-                      offset: 0,
-                    },
-                  ],
-                })
-              : 'summary evidence',
-        },
+        budget: { after: 8000, window: { generation: 1, covered: 2, delivery: 'sent' } },
+        summary: { uptoMessageId: 'msg_source', summaryText },
       });
       if (kind === 'assistant') {
         expect((await t.call(deleteConversationOp, { id: ownerId })).status).toBe(204);
@@ -283,7 +232,10 @@ it.each(['attempt', 'assistant'] as const)(
         });
         expect(next.id).not.toBe(ownerId);
         expect(next.opencodeSessionId).toBe(sessionId);
-        expect(await scope(t, directory, sessionId)).toMatchObject({ ownerId: next.id, summary: detail.body.summary });
+        expect(await scope(t, directory, sessionId)).toMatchObject({
+          ownerId: next.id,
+          summary: { uptoMessageId: 'msg_source', summaryText },
+        });
         const followUp = await t.call(getAttemptContextOp, { id: next.id });
         expect(followUp.body.summary).toEqual(detail.body.summary);
         expect(followUp.body.budget).toBeNull();
@@ -314,8 +266,8 @@ it('内部会话没有投影归属，Companion 共用项目目录时也直接透
       const shared = purpose === 'Companion';
       const directory = shared ? project.repoPath : join(t.dataDir, purpose);
       const sessionId = await t.fake.createSession({ directory, title: purpose, agent, permission: [] });
-      expect(await scope(t, directory)).toEqual({ enabled: shared });
-      expect(await scope(t, directory, sessionId)).toEqual({ enabled: false, ownerId: null });
+      expect(await scope(t, directory)).toMatchObject({ enabled: true, managed: shared });
+      expect(await scope(t, directory, sessionId)).toMatchObject({ epoch: 'internal', generation: 0 });
     }
   } finally {
     await t.close();

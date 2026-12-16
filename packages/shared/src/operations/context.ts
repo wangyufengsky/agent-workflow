@@ -34,7 +34,7 @@ export const readSummarySourceOp = defineOperationContract({
   ...contextRead,
   id: 'assistant.readSummarySource',
   title: 'op.assistant.readSummarySource',
-  description: 'Read a verified citation from the current summary',
+  description: 'Read a verified part of the current handoff history',
   input: recallInputSchema.extend({ id: z.string().min(1) }),
   output: recallOutputSchema,
   http: { method: 'POST', path: '/assistant/conversations/:id/context/source' },

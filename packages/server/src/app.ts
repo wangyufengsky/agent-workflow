@@ -102,7 +102,6 @@ import {
   createAssistantManager,
   createBudgetSnapshots,
   createContextInspector,
-  createContextSummaries,
   createOpencodeRuntime,
   createRuntimeClient,
   createSessionDispatcher,
@@ -496,7 +495,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     windows: (): ReturnType<typeof createWindowStore> => windows,
     async recoverContext(attemptId, taskId, at, signal): Promise<void> {
       const bound = windows.bind({ kind: 'attempt', id: attemptId, taskId }, at);
-      await windows.compact(bound, 'overflow', signal);
+      await manager.recover(bound, signal);
     },
     permissionReviewer,
     effortsForRole: (id) => modelEfforts(settings.service.getAll(), id ? roles.service.get(id) : undefined),
@@ -936,9 +935,16 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     clock,
     opencode,
     (owner, sessionId) => {
-      if (owner.kind === 'attempt') return [owner.taskId, owner.id, attempts.service.get(owner.id).kind];
-      if (owner.temporary) return assistant.service.invocation(owner.id, sessionId)?.turnId;
-      return assistant.service.summaryState(owner.id, sessionId)?.scope;
+      // 同一物理会话可接续同一任务的下一次尝试，正在生成的请求仍由原尝试的取消信号约束。
+      const attempt = owner.kind === 'attempt' ? attempts.service.get(owner.id) : undefined;
+      const scope = attempt
+        ? [attempt.nodeId, attempt.kind, attempt.model]
+        : owner.temporary
+          ? assistant.service.invocation(owner.id, sessionId)?.turnId
+          : assistant.service.summaryState(owner.id, sessionId)?.scope;
+      return scope === undefined
+        ? undefined
+        : [scope, settings.service.get('ai.contextSummaryModel'), settings.service.get('ai.defaultModel')];
     },
     (id) => assistant.service.userInputs(id),
   );
@@ -955,24 +961,15 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     opencode,
     state: (id, sessionId) => assistant.service.summaryState(id, sessionId),
     current: ({ conversationId, sessionId }) => assistant.service.hasPhysicalSession(conversationId, sessionId),
-    recall: currentRecallTool,
+
     changed: (id) => assistant.service.publish(id),
-  });
-  const summaries = createContextSummaries({
-    manager,
-    db: database.db,
-    clock,
-    log,
-    sessions,
-    opencode,
-    enabled: contextEnabled,
     ownerSignal: (owner, sessionId): AbortSignal | undefined =>
       owner.kind === 'attempt'
         ? attempts.service.delegationSignal(owner.id, sessionId)
-        : assistant.service.summarySignal(owner.id, sessionId),
+        : assistant.service.delegationSignal(owner.id, sessionId),
   });
   server.addHook('preClose', async () => {
-    summaries.close();
+    manager.close();
   });
   const mcpSizes = new Map<boolean, number>();
   function mcpToolBytes(execution: boolean): number {
@@ -1001,7 +998,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   const inspectContext = createContextInspector(
     opencode,
     snapshots,
-    summaries,
+    manager,
     windows,
     prompts,
     mcpToolBytes,
@@ -1014,6 +1011,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     if (event.type === OpencodeEventType.Compacted || event.type === OpencodeEventType.Deleted) {
       snapshots.pending.delete(event.sessionId);
       snapshots.delete(event.sessionId);
+      manager.cancel({ sessionId: event.sessionId }, 'native');
       windows.forget(event.sessionId);
     }
   });
@@ -1032,7 +1030,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       return mcp.registry.permittedTools(attempt).map((name) => MCP_TOOL_PREFIX + name);
     },
     windows,
-    userInputs: (id) => assistant.service.userInputs(id),
     recallTool: currentRecallTool,
     edit: (owner, event) => assistant.service.developmentHistory.edit(owner.id, event),
     manage: (owner, sessionId, model) =>
@@ -1040,14 +1037,14 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
         ? attempts.service.manageContext(sessionId, model)
         : assistant.service.manageContext(owner.id, model),
     snapshots,
-    summaries,
+    manager,
     token: mcpToken,
     enabled: contextEnabled,
     directoryManaged,
     owner: (sessionId, directory) =>
       attempts.service.contextOwner(sessionId, directory) ?? assistant.service.contextOwner(sessionId, directory),
     block: (owner, sessionId) => attempts.service.blockContext(sessionId, owner.id),
-    toolBytes: mcpToolBytes,
+
     log,
   });
   attempts.registerRoutes(server);
@@ -1057,10 +1054,9 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   const operations: OperationImpl[] = [
     implement(readSummarySourceOp, async ({ id, ...input }) => {
       const { sessionId, directory, owner } = assistant.service.contextSource(id);
-      let text = sessionId ? await manager.source(id, sessionId, input) : undefined;
+      let text: string | undefined;
       if (
         sessionId &&
-        text === undefined &&
         contextEnabled() &&
         assistant.service.summaryState(id, sessionId) &&
         (await currentRecallTool(owner, sessionId, directory))
@@ -1113,7 +1109,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   ];
   const assistant = createAssistantModule({
     windows: () => windows,
-    summarySource: manager.source,
+
     compactContext: manager.compact,
     queueManual: manager.queueManual,
     cancelSummary: manager.cancel,

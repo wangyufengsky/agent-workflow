@@ -1,4 +1,4 @@
-// 原话中另附的资料保留在原消息，历史保护只在正文段内连句。所有偏移仍指向原始 UTF-16 文本。
+// 仅用于本地识别跟进任务的目标，避免命中用户随附的资料。
 const materialTitle =
   /(?:日志|报错信息|记录|输出|代码|片段|表格|清单数据|资料|材料|引用|原文|数据|响应体|json|csv|logs?|output|records?|data|payload|snippet|table|quote)(?:如下|如下所示)?\s*[：:]$/iu;
 const instruction =

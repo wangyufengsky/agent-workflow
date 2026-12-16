@@ -9,21 +9,10 @@ export const indexEntrySchema = z.object({
   id,
   digest,
   role: z.enum(['user', 'assistant']),
-  disposition: z.enum(['pinned', 'receipt', 'history', 'restricted']),
+  disposition: z.enum(['receipt', 'history', 'restricted']),
   parts: z.array(z.object({ id, kind: id })),
 });
 export type WindowIndexEntry = z.infer<typeof indexEntrySchema>;
-const anchor = z.object({
-  messageId: id,
-  partId: id,
-  start: n,
-  length: n,
-  seq: n,
-  kind: z.enum(['goal', 'constraint', 'correction', 'fact', 'open', 'native']),
-  replaces: n.optional(),
-  supersededBy: n.optional(),
-});
-export type SourceAnchor = z.infer<typeof anchor>;
 const action = z.object({
   messageId: id,
   partId: id,
@@ -31,7 +20,6 @@ const action = z.object({
   tool: id,
   object: z.string(),
   result: z.enum(['completed', 'failed', 'unknown']),
-  proof: digest,
   code: z.string(),
   write: z.boolean(),
 });
@@ -44,9 +32,8 @@ export const windowCheckpointSchema = z.object({
   first: id,
   last: id,
   digest,
-  counts: z.object({ pinned: n, receipt: n, history: n, restricted: n }),
+  counts: z.object({ receipt: n, history: n, restricted: n }),
   parts: n,
-  anchors: z.array(anchor),
   actions: z.array(action),
   writes: n,
   failures: n,
@@ -96,7 +83,7 @@ export const windowMeasureSchema = z.object({
   parts: n,
   beforeMargin: n,
   stepReserve: n.optional(),
-  retained: z.object({ goals: n, constraints: n, corrections: n, other: n, receipts: n, excerptBytes: n }).optional(),
+  trigger: n.optional(),
   margin: n,
   target: n,
   band: z.enum(['normal', 'warm', 'compact', 'force', 'emergency', 'manual', 'overflow', 'stalled']),

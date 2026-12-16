@@ -4,7 +4,6 @@ import { SUMMARY_COPY as C, summaryReason } from '../../copy/summary.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import styles from './context.module.css';
 import { CurrentWork } from './current-work.tsx';
-import { SummarySource } from './summary-source.tsx';
 
 const fmt = (n: number | null) => (n === null ? C.measured : n.toLocaleString());
 function Audit({ event, anchor }: { event: SummaryAudit; anchor?: string | undefined }) {
@@ -46,7 +45,7 @@ function Audit({ event, anchor }: { event: SummaryAudit; anchor?: string | undef
             <dd>{C.time(event.elapsedMs)}</dd>
           </div>
         )}
-        {usage && event.reason !== 'manual' && event.reason !== 'overflow' && (
+        {usage && (
           <>
             <div>
               <dt>{C.amount}</dt>
@@ -86,7 +85,7 @@ export function SummaryHistory({
   data: ContextDetailDTO;
   management: SummaryManagement;
 }) {
-  const { events, references } = m;
+  const { events } = m;
   const latest = events.find((r) => r.status === 'applied');
   const keys = new Map<string, number>();
   const unique = (key: string) => {
@@ -116,29 +115,17 @@ export function SummaryHistory({
       </section>
       <section>
         <h3>{C.history}</h3>
-        {references.length > 0 && (
-          <div>
-            <h4>{C.latest}</h4>
-            <small>
-              {m.model} · {data.summary && formatDateTime(data.summary.updatedAt)}
-              {(!m.applied || latest?.last !== data.summary?.uptoMessageId) && ' · ' + C.pending}
-            </small>
-            <p className={styles.meta}>{C.evidence}</p>
-            <ol className={styles.references}>
-              {references.map((r) => (
-                <SummarySource
-                  key={unique(r.messageId + '/' + r.partId + '/' + r.offset + '/' + r.kind)}
-                  id={id}
-                  citation={r}
-                />
-              ))}
-            </ol>
-          </div>
-        )}
-        {m.legacy && data.summary && (
+        {data.summary && (
           <details>
-            <summary>{C.legacy}</summary>
+            <summary>
+              {C.latest} · {m.model}
+              {!m.applied && ' · ' + C.pending}
+            </summary>
+            <small>
+              {formatDateTime(data.summary.updatedAt)} · {data.summary.uptoMessageId}
+            </small>
             <pre>{data.summary.summaryText}</pre>
+            <p className={styles.meta}>{C.evidence}</p>
           </details>
         )}
         {!events.length && <p>{C.noEvents}</p>}

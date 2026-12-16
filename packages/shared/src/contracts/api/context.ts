@@ -5,24 +5,6 @@ import { MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from '../../context/limits.t
 import { projectionPieceSchema, windowMeasureSchema } from './window.ts';
 
 const count = z.number().int().nonnegative();
-export const summaryFactKind = z.enum(['objective', 'constraint', 'decision', 'fact', 'open', 'next']);
-export const summaryCitationSchema = z.strictObject({
-  kind: summaryFactKind,
-  quote: z.string().min(1).max(600),
-  messageId: z.string(),
-  partId: z.string(),
-  offset: count.optional(),
-});
-export type SummaryCitation = z.infer<typeof summaryCitationSchema>;
-export const summaryManifestSchema = z.object({
-  version: z.literal(1),
-  root: z.string().nullable(),
-  covered: z.array(z.string()).min(1),
-  digest: z.string(),
-  references: z.array(summaryCitationSchema).min(1).max(24),
-});
-export type SummaryManifest = z.infer<typeof summaryManifestSchema>;
-
 export const summaryAuditSchema = z.object({
   status: z.enum([
     'queued',
@@ -55,7 +37,6 @@ export const summaryManagementSchema = z.object({
   preference: z.string().nullable(),
   model: z.string().nullable(),
   events: z.array(summaryAuditSchema),
-  references: z.array(summaryCitationSchema),
   checkpoint: z
     .object({
       generation: count,
@@ -71,7 +52,6 @@ export const summaryManagementSchema = z.object({
     })
     .optional(),
   applied: z.boolean(),
-  legacy: z.boolean(),
 });
 export type SummaryManagement = z.infer<typeof summaryManagementSchema>;
 
@@ -136,7 +116,9 @@ export const contextDetailSchema = z.object({
   compactionRequests: count,
   managed: z.boolean(),
   stopped: z.boolean(),
-  summary: z.object({ uptoMessageId: z.string(), summaryText: z.string(), updatedAt: count }).nullable(),
+  summary: z
+    .object({ uptoMessageId: z.string(), summaryText: z.string(), updatedAt: count, model: z.string().optional() })
+    .nullable(),
   folded: z.array(
     z.object({
       path: z.string(),

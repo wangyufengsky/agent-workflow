@@ -1,14 +1,11 @@
-import type { ActionReceipt, SourceAnchor, WindowCheckpoint, WindowIndexEntry } from '../contracts/api/window.ts';
-import { restriction, sensitiveContext, statements } from './evidence.ts';
+import type { ActionReceipt, WindowCheckpoint, WindowIndexEntry } from '../contracts/api/window.ts';
+import { sensitiveContext } from './evidence.ts';
 import { CHECKPOINT_VERSION } from './limits.ts';
 import type { Messages } from './messages.ts';
-import { userPassages } from './passages.ts';
 
 type Digest = (value: unknown) => string;
 type Row = Messages[number];
 type Tool = Extract<Row['parts'][number], { type: 'tool' }>;
-const evidenceLimit = 18;
-const isEvidence = (a: SourceAnchor) => a.kind === 'fact' || a.kind === 'open' || a.kind === 'native';
 const recentActions = 10;
 export function closed(m: Row) {
   return (
@@ -56,7 +53,7 @@ function stablePart(p: Row['parts'][number]) {
         p.state.status,
         canonical(p.state.input),
         p.state.status === 'completed'
-          ? [p.state.output, canonical(p.state.attachments ?? []), p.state.time?.compacted]
+          ? [p.state.output, canonical(p.state.attachments ?? []), p.state.time?.compacted, p.state.metadata?.exit]
           : p.state.status === 'error'
             ? p.state.error
             : null,
@@ -74,14 +71,20 @@ function stablePart(p: Row['parts'][number]) {
 export function revision(m: Row, hash: Digest) {
   return hash([m.info.sessionID, m.info.id, m.info.role, closed(m), m.parts.map(stablePart)]);
 }
-export function verifyPrefix(history: Messages, prior: WindowCheckpoint, hash: Digest) {
-  if (history[prior.through - 1]?.info.id !== prior.last || history[0]?.info.id !== prior.first) return false;
-  let digest = '';
-  for (const m of history.slice(0, prior.through)) {
-    if (!closed(m)) return false;
+export function prefixDigest(history: Messages, end: number, hash: Digest, prior?: WindowCheckpoint) {
+  let digest = prior?.digest ?? '';
+  for (const m of history.slice(prior?.through ?? 0, end)) {
+    if (!closed(m)) return;
     digest = hash([digest, revision(m, hash)]);
   }
-  return prior.digest === digest;
+  return digest;
+}
+export function verifyPrefix(history: Messages, prior: WindowCheckpoint, hash: Digest) {
+  return (
+    history[prior.through - 1]?.info.id === prior.last &&
+    history[0]?.info.id === prior.first &&
+    prior.digest === prefixDigest(history, prior.through, hash)
+  );
 }
 // 这些调用的成功回执代表已经启动的业务工作，重复同一请求会创建新对象或再次投递。
 export function startsWork(tool: string) {
@@ -112,14 +115,11 @@ function objectLabel(input: Record<string, unknown>) {
 function toolResult({ state }: Tool) {
   return state.status === 'completed' ? state.output : state.status === 'error' ? state.error : '';
 }
-// 写入前只判定结果，不为同一意图下每份历史回执重复序列化参数和全文。
+// OC1 的 completed 只表示工具返回了。非零退出前可能已写入，标准输出不能证明成败。
 export function unconfirmedWrite(p: Tool, write = writeAction(p.tool, p.state.input)) {
-  return (
-    write &&
-    (p.state.status === 'pending' ||
-      p.state.status === 'running' ||
-      /timeout|timed out|interrupted|cancelled|aborted|disconnect|超时|中断|待核实/iu.test(toolResult(p)))
-  );
+  if (!write) return false;
+  if (p.state.status === 'completed') return p.tool === 'bash' && p.state.metadata?.exit !== 0;
+  return p.state.status !== 'error' || !startsWork(p.tool);
 }
 // 工具终态与所读材料的业务状态分开判断。读取失败日志本身是一次成功取证，
 // 只认 SDK 报错或结果对象自身的失败字段，不在源码、日志或嵌套记录内搜状态。
@@ -138,25 +138,36 @@ function failedResult(p: Tool, result: string) {
     return false;
   }
 }
-export function receipt(p: Tool, hash: Digest): ActionReceipt {
+export function toolOutcome(p: Tool, write = writeAction(p.tool, p.state.input)) {
+  return unconfirmedWrite(p, write) ? 'unknown' : failedResult(p, toolResult(p)) ? 'failed' : 'completed';
+}
+export function receipt(p: Tool): ActionReceipt {
   const result = toolResult(p);
   const write = writeAction(p.tool, p.state.input);
-  const unknown = unconfirmedWrite(p, write);
-  const failed = failedResult(p, result);
+  const outcome = toolOutcome(p, write);
   return {
     messageId: p.messageID,
     partId: p.id,
     callId: p.callID,
     tool: p.tool,
     object: objectLabel(p.state.input),
-    result: unknown ? 'unknown' : failed ? 'failed' : 'completed',
+    result: outcome,
     write,
-    proof: hash([p.state.input, result]),
-    code: unknown ? 'unconfirmed' : failed ? (result.match(/\b[A-Z][A-Z_]{3,35}\b/u)?.[0] ?? 'tool_error') : 'ok',
+    code:
+      outcome === 'unknown'
+        ? 'unconfirmed'
+        : outcome === 'failed'
+          ? (result.match(/\b[A-Z][A-Z_]{3,35}\b/u)?.[0] ?? 'tool_error')
+          : 'ok',
   };
 }
-// 只有 AW 组装消息时写入的坐标能区分原话和资料。普通历史文字仍按整段分析。
-function authoredText(text: string, range: unknown) {
+// 只有 AW 组装消息时写入的坐标能区分原话和资料。旧存量消息没有坐标时使用完整正文。
+export function authoredText(
+  role: Messages[number]['info']['role'],
+  part: Extract<Messages[number]['parts'][number], { type: 'text' }>,
+) {
+  const { text } = part;
+  const range: unknown = role === 'user' ? part.metadata?.awUserRange : undefined;
   if (range === undefined) return { text, start: 0 };
   if (typeof range === 'object' && range && 'start' in range && 'end' in range) {
     const { start, end } = range;
@@ -172,96 +183,6 @@ function authoredText(text: string, range: unknown) {
       return { text: text.slice(start, end), start };
   }
   throw new Error('Invalid user text range');
-}
-function coordinates(m: Row, seq: number, user: boolean, goal: boolean, prior: SourceAnchor[]) {
-  const anchors: SourceAnchor[] = [];
-  // 目标、限制与明确更正单独保留，不占用普通事实的名额。
-  let evidenceCount = 0;
-  if (!user && m.info.role === 'user') return anchors;
-  for (const p of m.parts) {
-    if (p.type !== 'text' || p.ignored || p.synthetic) continue;
-    // 仅真实用户原话按范围提取，助手文本的敏感部件整段排除。
-    const source = authoredText(p.text, user ? p.metadata?.awUserRange : undefined);
-    if (!user && sensitiveContext.test(source.text)) continue;
-    for (const passage of user ? userPassages(source.text) : [{ start: 0, text: source.text }]) {
-      let offset = source.start + passage.start;
-      for (const text of statements(passage.text)) {
-        const start = p.text.indexOf(text, offset);
-        offset = start + text.length;
-        if (sensitiveContext.test(text)) continue;
-        const update = user && /(?:更正|改为|撤销|以.+为准|correction|revoke)/iu.test(text);
-        const kind: SourceAnchor['kind'] | undefined =
-          user && restriction(text)
-            ? 'constraint'
-            : update
-              ? 'correction'
-              : goal && user && !anchors.some((a) => a.kind === 'goal') && text.length <= 2048
-                ? 'goal'
-                : m.info.role === 'assistant' && m.info.summary && text.length <= 1200
-                  ? 'native'
-                  : text.length <= 600 &&
-                      /(?:核实|事实|上限|提交|版本|确认|等待|检查|项目|决定|结论|已停|已取消|限制|状态|禁止|尚未|不允许|未核实|参考|终止|停止|撤销|下一步|完成|待办|剩余|上次|ID[：: ]|build |commit |result |version )/iu.test(
-                        text,
-                      )
-                    ? /待|未[知核确]/u.test(text)
-                      ? 'open'
-                      : 'fact'
-                    : undefined;
-        if (!kind) continue;
-        const a: SourceAnchor = { seq, messageId: m.info.id, partId: p.id, start, length: text.length, kind };
-        if (isEvidence(a) && evidenceCount >= evidenceLimit) continue;
-        const previous = anchors.at(-1);
-        if (
-          !user &&
-          previous &&
-          previous.partId === p.id &&
-          previous.start + previous.length === start &&
-          previous.length + a.length <= 600
-        ) {
-          previous.length += a.length;
-          continue;
-        }
-        if (!prior.some((b) => b.messageId === a.messageId && b.partId === a.partId && b.start === a.start)) {
-          anchors.push(a);
-          if (isEvidence(a)) evidenceCount++;
-        }
-      }
-    }
-  }
-  return anchors;
-}
-export function anchorText(history: Messages, a: SourceAnchor) {
-  const p = history[a.seq - 1]?.parts.find((p) => p.id === a.partId);
-  return p?.type === 'text' ? p.text.slice(a.start, a.start + a.length) : '';
-}
-function reconcile(history: Messages, items: SourceAnchor[], next: SourceAnchor[]) {
-  for (const a of next) {
-    // 只有真实用户同一对象的显式字段更正能替换旧值。其他冲突保留两条原句。只接受不带其他分句的简单标量更正。
-    const key = (s: string) =>
-      s
-        .replace(/^(?:最新)?更正[：:]\s*/u, '')
-        .match(/^([^。，、；,;：:\n]{1,64}?)(?:改为|更改为|设为|为|=|：)\s*[a-zA-Z0-9_.-]+[。.]?$/u)?.[1]
-        ?.trim();
-    const text = anchorText(history, a);
-    if (a.kind === 'correction' || (a.kind === 'constraint' && /^(?:最新)?更正[：:]/u.test(text))) {
-      const field = key(text);
-      const old =
-        field &&
-        items.findLast(
-          (b) =>
-            !b.supersededBy &&
-            b.seq < a.seq &&
-            history[b.seq - 1]?.info.role === 'user' &&
-            b.kind !== 'constraint' &&
-            key(anchorText(history, b)) === field,
-        );
-      if (old) {
-        old.supersededBy = a.seq;
-        a.replaces = old.seq;
-      }
-    }
-    items.push(a);
-  }
 }
 /** 水位按原始序号而非 ID 比较。只处理新增单元，保存互斥去向及原文坐标，不复制大参数和输出。 */
 export function checkpoint(
@@ -285,9 +206,8 @@ export function checkpoint(
         first: root.info.id,
         last: root.info.id,
         digest: '',
-        counts: { history: 0, receipt: 0, pinned: 0, restricted: 0 },
+        counts: { history: 0, receipt: 0, restricted: 0 },
         parts: 0,
-        anchors: [],
         actions: [],
         writes: 0,
         failures: 0,
@@ -305,9 +225,7 @@ export function checkpoint(
       return;
     const seq = i + 1;
     const actual = m.info.role === 'user' && userIds.has(m.info.id);
-    const pins = coordinates(m, seq, actual, !state.anchors.some((a) => a.kind === 'goal'), state.anchors);
-    reconcile(history, state.anchors, pins);
-    const actions = m.parts.flatMap((p) => (p.type === 'tool' ? [receipt(p, hash)] : []));
+    const actions = m.parts.flatMap((p) => (p.type === 'tool' ? [receipt(p)] : []));
     for (const a of actions) {
       if (a.write && a.result === 'completed') state.writes++;
       if (a.result === 'failed') state.failures++;
@@ -316,8 +234,8 @@ export function checkpoint(
     state.actions.push(...actions);
     const disposition = actions.length
       ? 'receipt'
-      : pins.length
-        ? 'pinned'
+      : m.info.role === 'user' && !actual
+        ? 'restricted'
         : m.parts.some((p) => p.type === 'text' && !p.ignored && !sensitiveContext.test(p.text))
           ? 'history'
           : 'restricted';
@@ -338,9 +256,6 @@ export function checkpoint(
   state.last = target.info.id;
   state.generation = parent + 1;
   state.parent = parent;
-  const facts = state.anchors.filter(isEvidence);
-  const drop = new Set(facts.slice(0, -evidenceLimit));
-  state.anchors = state.anchors.filter((a) => !drop.has(a));
   // 未知写入拥有单独的核对位置，不能被后续成功批次挤掉。完整来源仍按索引逐条回查。
   const pending = state.actions.filter((a) => a.result === 'unknown');
   const preserve = state.actions.filter((a) => a.result !== 'unknown' && (a.write || a.result === 'failed')).slice(-6);

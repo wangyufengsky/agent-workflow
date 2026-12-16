@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest';
-import { calibrate } from './budget.ts';
+import { modelInputBudget } from './budget.ts';
 
-it('用实测文本 token 校准，媒体单算；外部工具用相邻斜率消除固定体积', () => {
-  expect(calibrate({ bytes: 12000, tokens: 3000 }, undefined, false)).toBe(4);
-  expect(calibrate({ bytes: 18000, tokens: 12000 }, { bytes: 10000, tokens: 10000 }, true)).toBe(4);
-  expect(calibrate({ bytes: 18000, tokens: 12000 }, { bytes: 17000, tokens: 11000 }, true)).toBeUndefined();
-  expect(calibrate({ bytes: 1000, tokens: 2000 }, undefined, false)).toBe(1.5);
-  expect(calibrate({ bytes: 10000, tokens: 100 }, undefined, false)).toBe(6);
+it('输入上限与扣除输出预留后的上下文取较小值。显式零容量不会变成无限大', () => {
+  const model = { context: 262000, output: 32000 };
+  expect(modelInputBudget(model)).toBe(230000);
+  expect(modelInputBudget({ ...model, input: 64000 })).toBe(64000);
+  expect(modelInputBudget({ ...model, input: 0 })).toBe(0);
+  expect(modelInputBudget(model, 262000)).toBe(0);
+  expect(modelInputBudget({ ...model, context: 0 })).toBeNull();
 });

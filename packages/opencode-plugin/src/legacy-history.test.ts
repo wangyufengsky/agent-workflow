@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { bytes, historySize, type Messages } from '@aw/shared/context';
+import { bytes, checkpoint, historySize, type Messages } from '@aw/shared/context';
 import { afterAll, expect, it } from 'vitest';
 import { planWindow } from './window.ts';
-import { type JsonObject, object, readWire } from './wire.ts';
+import { hash, type JsonObject, object, readWire } from './wire.ts';
 
 const recallTool = 'agent-workflow-app_recall';
 const searchTool = 'agent-workflow-app_search_designs';
@@ -99,15 +99,19 @@ it.each(samples)('K02 逐字复用旧历史 %s，按线上协议覆盖到最后�
   expect(bytes(wire.tools)).toBe(77496 * 4);
   expect(bytes(wire.messages[0])).toBe(5184 * 4);
   const start = performance.now();
-  const plan = planWindow(
+  const { advance, finish } = planWindow(
     wire,
     history,
-    { epoch: 'scope', generation: 0, intent: 'msg31', users: ['msg0', 'msg31'], recallTool },
+    { epoch: 'scope', generation: 0, intent: 'msg31', recallTool },
     230000,
     'legacy-' + family,
   );
+  const covered = advance && checkpoint(history, advance.through, new Set(['msg0', 'msg31']), hash, 0);
+  if (!covered) throw new Error('Missing coverage');
+  const summaryText = '沿用合成任务约束，继续对照检查结果。';
+  const plan = finish({ state: covered.state, summaryText });
   const planningMs = performance.now() - start;
-  const { before, after, window, index, state, selected, receipt } = plan;
+  const { before, after, window, state, selected, receipt } = plan;
   expect(before.estimate).toBeGreaterThan(230000);
   expect(window).toMatchObject({
     eligible: 31,
@@ -118,13 +122,14 @@ it.each(samples)('K02 逐字复用旧历史 %s，按线上协议覆盖到最后�
     reason: null,
   });
   expect(after.total).toBeLessThanOrEqual(103500);
-  expect(index.map((p) => [p.seq, p.id])).toEqual(history.slice(0, -1).map((m, i) => [i + 1, m.info.id]));
+  expect(covered.index.map((p) => [p.seq, p.id])).toEqual(history.slice(0, -1).map((m, i) => [i + 1, m.info.id]));
   expect(state?.counts.receipt).toBe(family === 'text' ? 0 : 30);
   expect(state?.failures).toBe(family === 'toolError' ? 30 : 0);
   expect(receipt.sent).toEqual(['msg31']);
   expect(selected).toContain(recallTool);
   const body = JSON.stringify(plan.body);
-  expect(body).toContain('合成任务，保留限制');
+  expect(body).not.toContain('合成任务，保留限制');
+  expect(body).toContain(summaryText);
   expect(body).toContain('继续');
   expect(body).not.toContain('合成记录');
   expect(body).not.toContain('tool_calls');

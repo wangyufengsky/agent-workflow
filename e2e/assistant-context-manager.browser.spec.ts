@@ -59,7 +59,7 @@ test('设置跟随与指定，关闭后保留偏好，工作区仍可手动原�
     await expect(context.getByRole('heading', { name: '本次续接' })).toBeVisible();
     await expect(context.getByRole('heading', { name: '最近压缩' })).toBeVisible();
     await expect(context).toContainText('暂无测量');
-    await expect(context).toContainText('后台摘要已关闭');
+    await expect(context).toContainText('AW 上下文管理已关闭');
     await context.locator('summary').filter({ hasText: '原生压缩' }).first().click();
     await expect(context).toContainText('手动压缩');
     await expect(context).toContainText('opencode/fake-model');
@@ -74,7 +74,7 @@ test('设置跟随与指定，关闭后保留偏好，工作区仍可手动原�
   }
 });
 
-test('输入区的上下文详情区分候选与实际采用，核对锚点，权限过期不再展示缓存正文', async ({
+test('输入区的上下文详情区分候选与实际采用，回查原文，权限过期不再展示缓存正文', async ({
   page,
   request,
   ownConversation,
@@ -86,7 +86,7 @@ test('输入区的上下文详情区分候选与实际采用，核对锚点，�
   ownConversation(id);
   const path = '**/assistant/conversations/' + id + '/context';
   let expired = false;
-  const ref = { kind: 'constraint', messageId: 'msg_test', partId: 'prt_test', quote: '保持只读', offset: 2 };
+  const handoff = '当前核对 b72f113，保持只读，等待下一条指示。';
   const audit = {
     model: 'control/second',
     at: Date.UTC(2026, 1, 1),
@@ -109,17 +109,30 @@ test('输入区的上下文详情区分候选与实际采用，核对锚点，�
         ...actual,
         managed: true,
         summary: {
-          summaryText: JSON.stringify({ version: 1, items: [ref] }),
+          summaryText: handoff,
           updatedAt: audit.at,
-          uptoMessageId: ref.messageId,
+          uptoMessageId: audit.last,
         },
+        messages: [
+          {
+            id: audit.last,
+            role: 'user',
+            title: '核对版本要求',
+            status: 'summarized',
+            sources: ['prt_test'],
+            sent: false,
+            tokens: 50,
+            projectedTokens: 0,
+            preview: '只读核对',
+            length: 17,
+            truncated: true,
+          },
+        ],
         management: {
           enabled: true,
           preference: 'control/second',
           model: 'control/second',
           applied: true,
-          legacy: false,
-          references: [ref],
           events: [
             { ...audit, status: 'generated', cacheRead: 372, cacheWrite: 0 },
             { ...audit, status: 'applied', at: audit.at - 100, before: 35000, after: 27500 },
@@ -170,11 +183,14 @@ test('输入区的上下文详情区分候选与实际采用，核对锚点，�
   await expect(context).toContainText('未采用');
   await expect(context).toContainText('来源已变化');
   await expect(context).not.toContainText('"version"');
+  await context.locator('summary').filter({ hasText: '当前交接' }).click();
+  await expect(context.getByText(handoff)).toBeVisible();
+  await context.locator('summary').filter({ hasText: '核对版本要求' }).click();
   const anchor = context.getByRole('button', { name: '查看原文', exact: true });
   await anchor.focus();
   await anchor.press('Enter');
   await expect(context.getByText(/版本 b72f113/)).toBeVisible();
-  await expect(context.locator('mark')).toHaveText('保持只读');
+  await expect(context.getByText('更正保持只读，版本 b72f113')).toBeVisible();
   await context.getByRole('button', { name: '收起原文' }).click();
   expired = true;
   await anchor.click();
@@ -214,7 +230,6 @@ for (const theme of ['codex', 'dracula'] as const)
                 sentAt: null,
                 margin: blocked ? 21125 : 15000,
                 stepReserve: 1024,
-                retained: { goals: 1, constraints: 3, corrections: 2, other: 4, receipts: 6, excerptBytes: 8960 },
                 reason: blocked ? 'input_limit' : null,
                 mode: blocked ? 'blocked' : 'degraded',
                 noProgress: blocked ? 8 : 0,
@@ -253,9 +268,7 @@ for (const theme of ['codex', 'dracula'] as const)
             enabled: true,
             model: null,
             preference: null,
-            references: [],
             events: [],
-            legacy: false,
             applied: phase === 'applied',
             checkpoint: {
               generation: budget.window.generation,
@@ -312,9 +325,9 @@ for (const theme of ['codex', 'dracula'] as const)
       for (const value of [
         '87,000',
         '143,000',
-        '277,406 → 88,000',
-        '103,500',
-        '11,000',
+        '277,406 → 80,000',
+        '92,000',
+        '10,000',
         '8,192',
         '77,496 → 14,400',
         '164 / 164',
@@ -348,16 +361,16 @@ for (const theme of ['codex', 'dracula'] as const)
       await expect(view).toContainText('未返回');
       await expect(view).toContainText('req_candidate');
       await expect(view).toContainText('req_applied');
-      await expect(view).toContainText('高于回落目标 31,500');
-      await expect(view).toContainText('目标 1 条、限制 3 条、更正 2 条');
-      await expect(view).toContainText('8,960 字节');
+      await expect(view).toContainText('高于回落目标 43,000');
+      await expect(view).toContainText('模型交接 · 可按权限回查');
+      await expect(view).toContainText('msg_old → msg_receipt');
       await expect(view).toContainText('预留 1,024');
       await refresh('building');
       await expect(view).toContainText('预备中');
       await refresh('blocked');
       await expect(view).toContainText('需处理');
       await expect(view).toContainText('17,626');
-      await expect(view).toContainText('工具回执 6 条');
+      await expect(view).toContainText('已确认写入 1 次，待核实 0 次');
       await expect(view).toContainText('list_files');
       await expect(view).toContainText('对话与工具参数');
       await view.getByRole('heading', { name: '最近实际发送' }).scrollIntoViewIfNeeded();

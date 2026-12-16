@@ -21,7 +21,12 @@ import {
 import { expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
-import { controlledModel, managerModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import {
+  controlledModel,
+  handoffInput,
+  managerModel,
+  startContinuityModel,
+} from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { sessionProbe } from '../../../test/helpers/session-probe.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
@@ -77,6 +82,15 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
       .join('');
   const retired = new Set<number>();
   const traces: unknown[] = [];
+  const handoffs: {
+    first?: string | undefined;
+    last?: string | undefined;
+    marker: string;
+    reads: number[];
+    previous: boolean;
+    applied: number | null;
+  }[] = [];
+  const summarized = new Set<number>();
   const problems = new Set<string>();
   let dir = '',
     next = 0,
@@ -95,10 +109,40 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
   const finish = proof(Object.values(files).join(''));
   const model = await startContinuityModel(
     (body) => {
-      if (body.model === 'manager') {
+      const input = handoffInput(body);
+      if (input) {
+        if (body.model !== 'manager' || body.tools?.length) problems.add('wrong destination or tool access');
+        if (handoffs.at(-1)?.marker !== input.previous) problems.add('lost predecessor');
+        if (!managerCalls && !input.history.some((row) => row.role === 'user' && row.text.includes(seed)))
+          problems.add('missing initial goal');
+        const reads = input.history.flatMap((row) => {
+          if (row.tool !== 'read' || row.status !== 'completed') return [];
+          const n = owner.get(row.text.match(/[a-f0-9]{64}/u)?.[0] ?? '');
+          if (n === undefined || summarized.has(n)) problems.add('missing or repeated read');
+          if (n === undefined) return [];
+          summarized.add(n);
+          return [n];
+        });
         managerCalls++;
-        return 'invalid summary';
+        const marker =
+          (JSON.stringify(input).includes(seed) && JSON.stringify(input).includes('更正：不允许自动退款。')
+            ? '订单 ' + seed + ' 更正：不允许自动退款。'
+            : '') +
+          '已核对 ' +
+          summarized.size +
+          ' 个分片，继续核对其余分片。交接凭据 ' +
+          randomUUID();
+        handoffs.push({
+          first: input.history[0]?.messageId,
+          last: input.history.at(-1)?.messageId,
+          marker,
+          reads,
+          previous: !!input.previous,
+          applied: null,
+        });
+        return JSON.stringify({ handoff: marker });
       }
+      if (body.model === 'manager') problems.add('missing manager input');
       const payload = JSON.stringify(body.messages);
       if (!payload.includes(seed) || (!body.tools?.length && !payload.includes('waitId'))) return 'title';
       calls++;
@@ -111,12 +155,23 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
       const w = snapshot.window;
       if (w.bytes !== Buffer.byteLength(JSON.stringify(body)) || snapshot.after !== Math.ceil(w.bytes / 3))
         problems.add('wire size');
-      if (snapshot.before + w.beforeMargin >= 172500 && !w.attempts) problems.add('missed compression');
+      if ((w.trigger ?? Infinity) >= 149500 && !w.attempts) problems.add('missed compression');
       const p = snapshot.after + w.margin;
       if (snapshot.limit !== 230000 || p >= 172500 || (w.attempts > 0 && p > 103500) || w.covered !== w.eligible)
         problems.add('budget or coverage');
       if (!wake) {
         if (w.generation < gen) problems.add('reverted checkpoint');
+        const latest = handoffs.at(-1);
+        if (w.generation !== gen) {
+          if (!latest || !latest.reads.length || latest.applied || latest.last !== w.last || w.generation !== gen + 1)
+            problems.add('uncovered boundary');
+          if (latest) latest.applied = calls;
+        }
+        if (
+          w.generation &&
+          (!latest || !payload.includes(latest.marker) || handoffs.slice(0, -1).some((h) => payload.includes(h.marker)))
+        )
+          problems.add('incorrect handoff on wire');
         gen = w.generation;
       }
       const ids = body.messages.flatMap((m) => m.tool_calls?.map((c) => c.id) ?? []);
@@ -147,7 +202,10 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
         if (wake && present) problems.add('workspace text in isolated wake');
         if (present && retired.has(i)) problems.add('archived payload returned');
         if (retired.has(i) && args.includes(file(i))) problems.add('archived call arguments returned');
-        if (!wake && !present && verified.has(i)) retired.add(i);
+        if (!wake && !present && verified.has(i)) {
+          if (!summarized.has(i)) problems.add('retired without coverage');
+          retired.add(i);
+        }
       }
       traces.push({
         step: calls,
@@ -324,6 +382,9 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
     expect(writes).toBe(1);
     expect(proof(received())).toBe(finish);
     expect(retired.size).toBeGreaterThan(90);
+    expect(managerCalls).toBe(gen);
+    expect(summarized).toEqual(retired);
+    expect(handoffs.every((h) => h.applied)).toBe(true);
   } finally {
     if (process.env.AW_PRESSURE_EVIDENCE)
       await writeFile(
@@ -334,6 +395,7 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
             elapsedMs: Date.now() - started,
             peak: model.peak(),
             managerCalls,
+            handoffs,
             calls,
             gen,
             writes,

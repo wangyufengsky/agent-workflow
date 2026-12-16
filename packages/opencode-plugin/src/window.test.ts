@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import {
   activeWindow,
+  authoredText,
   bytes,
   checkpoint,
   inputBand,
@@ -10,10 +11,27 @@ import {
   verifyPrefix,
 } from '@aw/shared/context';
 import { afterAll, expect, it } from 'vitest';
-import { planWindow, sourceChanged, stageIndex, validateWindow } from './window.ts';
+import { historyForModel, planWindow as prepareWindow, sourceChanged, validateWindow } from './window.ts';
 import { hash, meter, nameOf, readWire, workingSet } from './wire.ts';
 
 const L = 230000;
+const handoff = '订单核对仅限查询，自动退款已明确排除。';
+// 模拟服务端核实来源、计算回执并交回模型结果。检查最终发送体，不让插件自己生成语义。
+function planWindow(...args: Parameters<typeof prepareWindow>) {
+  const [, history, scope] = args;
+  const { advance, finish } = prepareWindow(...args);
+  const plan = advance
+    ? checkpoint(
+        history,
+        advance.through,
+        new Set(history.filter((m) => m.info.role === 'user').map((m) => m.info.id)),
+        hash,
+        scope.generation,
+        scope.checkpoint,
+      )
+    : undefined;
+  return { ...finish(plan && { state: plan.state, summaryText: handoff }), index: plan?.index ?? [] };
+}
 const metrics: unknown[] = [];
 afterAll(() => {
   if (process.env.AW_BENCHMARK_EVIDENCE)
@@ -94,7 +112,6 @@ it.each(['text', 'textWithTool', 'toolError', 'oversizeArguments'])(
           epoch: 'scope',
           generation: 0,
           intent: 'order',
-          users: history.filter((m) => m.info.role === 'user').map((m) => m.info.id),
           recallTool: 'agent-workflow-app_recall',
         },
         L,
@@ -137,11 +154,21 @@ it.each(['text', 'textWithTool', 'toolError', 'oversizeArguments'])(
       expect(projected.after.total).toBeLessThanOrEqual(103500);
       const actual = JSON.stringify(projected.body);
       expect(actual).not.toContain('ARCHIVED_1_');
-      expect(actual).toContain('更正：不允许自动退款。');
+      expect(actual).toContain(handoff);
+      expect(actual).not.toContain('更正：不允许自动退款。');
       expect(actual).toContain('仅核实订单 B，继续原任务。');
     }
   },
 );
+it('K07 退出区间必须使用相同前缀的管理员结果，不能拿旧交接代替', () => {
+  const { history, wire } = fixture('text', 222872);
+  const plan = prepareWindow(wire, history, { epoch: 'scope', generation: 0, intent: 'order' }, L, 'r');
+  expect(plan.advance?.through).toBe(28);
+  expect(() => plan.finish()).toThrow('handoff unavailable');
+  const prior = checkpoint(history, 27, new Set(), hash, 0);
+  if (!prior) throw new Error('Missing prior');
+  expect(() => plan.finish({ state: prior.state, summaryText: handoff })).toThrow('handoff unavailable');
+});
 it('K03 临界值按含安全量的最终输入，输出只预留一次', () => {
   expect(modelInputBudget({ context: 262000, output: 32000, input: L })).toBe(L);
   expect(modelInputBudget({ context: 262000, output: 32000, input: L }, 42000)).toBe(220000);
@@ -150,9 +177,9 @@ it('K03 临界值按含安全量的最终输入，输出只预留一次', () => 
   expect(modelInputBudget({ context: 16000, output: -1 })).toBeNull();
   expect(modelInputBudget({ context: 0, output: 32 })).toBeNull();
   for (const [n, prev, current] of [
-    [138000, 'normal', 'warm'],
-    [172500, 'warm', 'compact'],
-    [195500, 'compact', 'force'],
+    [115000, 'normal', 'warm'],
+    [149500, 'warm', 'compact'],
+    [172500, 'compact', 'force'],
     [211600, 'force', 'emergency'],
   ] as const) {
     expect([n - 1, n, n + 1].map((p) => inputBand(p, L))).toEqual([prev, current, current]);
@@ -176,7 +203,7 @@ it.each([false, true])('K05 用户引用工具附件提示时保留原话和自�
       { type: 'image_url', image_url: { url } },
     ];
   }
-  const plan = planWindow(wire, history, { intent: 'q', generation: 0, epoch: 's', users: [task.info.id] }, L, 'r');
+  const plan = planWindow(wire, history, { intent: 'q', generation: 0, epoch: 's' }, L, 'r');
   const sent = readWire(JSON.stringify(plan.body));
   expect(sent.messages.at(-1)).toEqual(row);
   expect(plan.after.mediaTokens).toBe(attach ? 2048 : 0);
@@ -236,7 +263,7 @@ it.each([1, 2])('K05 工具自动附图不代替用户目标，重复使用同�
     history.push(duplicate);
     wire.messages.push(...wire.messages.slice(-3));
   }
-  const plan = planWindow(wire, history, { intent: 'q', generation: 0, epoch: 's', users: [task.info.id] }, L, 'r');
+  const plan = planWindow(wire, history, { intent: 'q', generation: 0, epoch: 's' }, L, 'r');
   const sent = readWire(JSON.stringify(plan.body));
   expect(plan.selected).toContain('business_159');
   expect(sent.messages.slice(-1 - count * 3)).toEqual([user, ...wire.messages.slice(-count * 3)]);
@@ -278,7 +305,7 @@ it('K05 contents 缺少调用 ID 时按当前批次核对，不能拿旧的同�
         }),
       ),
       history,
-      { intent: 'q', generation: 0, epoch: 's', users: [user.info.id], reason: 'manual' },
+      { intent: 'q', generation: 0, epoch: 's', reason: 'manual' },
       L,
       'r',
     );
@@ -370,7 +397,7 @@ it('K05 巨型首单元、超长失败参数与并行写入之后，未决工具
     tool_calls: [{ id: 'pending', type: 'function', function: { name: 'write', arguments: '{}' } }],
   });
   const original = hash(history);
-  const plan = planWindow(wire, history, { epoch: 's', generation: 0, intent: 'u', users: [first.info.id] }, L, 'r');
+  const plan = planWindow(wire, history, { epoch: 's', generation: 0, intent: 'u' }, L, 'r');
   expect(plan.window).toMatchObject({ covered: 28, reason: null });
   expect(plan.state).toMatchObject({ unknown: 1, failures: 1 });
   expect(plan.state?.actions.map((a) => a.result)).toEqual(['completed', 'unknown', 'failed']);
@@ -384,7 +411,7 @@ it('K05 当前必需指令本身超限才阻断，缩小输入后原意图可继
   const { history, wire } = fixture('text', 222872);
   const latest = wire.messages.findLast((m) => m.role === 'user');
   if (!latest) throw new Error('Missing current message');
-  const scope = { epoch: 's', generation: 0, intent: 'u', users: [] };
+  const scope = { epoch: 's', generation: 0, intent: 'u' };
   latest.content = '必须核实所有编号：' + '7'.repeat(900000);
   const denied = planWindow(wire, history, scope, L, 'r');
   expect(denied.window.reason).toBe('input_limit');
@@ -393,31 +420,6 @@ it('K05 当前必需指令本身超限才阻断，缩小输入后原意图可继
   latest.content = '必须核对 A';
   expect(planWindow(wire, history, scope, L, 'retry').window.reason).toBeNull();
 });
-it('K07 目标与限制不占用事实名额，跨代追加新事实仍按上限退出旧事实', () => {
-  const { history } = fixture('text', 222872);
-  const first = history[0];
-  const next = history[2];
-  const body = first?.parts[0];
-  const added = next?.parts[0];
-  if (!first || !next || body?.type !== 'text' || added?.type !== 'text') throw new Error('Missing user input');
-  const constraints = Array.from({ length: 20 }, (_, i) => `禁止写入环境 ${i}。`);
-  const facts = Array.from({ length: 18 }, (_, i) => `项目事实 ${i} 已核实。`);
-  body.text = ['整理项目报告。', ...constraints, ...facts].join('\n');
-  added.text = '项目事实 18 已核实。';
-  const users = new Set([first.info.id, next.info.id]);
-  const start = checkpoint(history, 1, users, hash, 0)?.state;
-  if (!start) throw new Error('Missing first checkpoint');
-  expect(start.anchors.filter((a) => a.kind === 'fact')).toHaveLength(18);
-  const end = checkpoint(history, 3, users, hash, 1, start)?.state;
-  if (!end) throw new Error('Missing next checkpoint');
-  expect(end.anchors.filter((a) => a.kind === 'goal')).toHaveLength(1);
-  expect(end.anchors.filter((a) => a.kind === 'constraint')).toHaveLength(constraints.length);
-  const retained = end.anchors.filter((a) => a.kind === 'fact');
-  expect(retained).toHaveLength(18);
-  expect(retained.at(0)?.start).toBe(body.text.indexOf(facts[1] ?? ''));
-  expect(retained.at(-1)?.partId).toBe(added.id);
-});
-
 it('K08 追加只扫描增量，篡改、回撤、删除均不能应用旧水位', () => {
   const { history } = fixture('text', 222872);
   const first = checkpoint(history, 16, new Set(), hash, 0)?.state;
@@ -426,7 +428,7 @@ it('K08 追加只扫描增量，篡改、回撤、删除均不能应用旧水位
   expect(next?.index).toHaveLength(9);
   if (!next) throw new Error('Missing checkpoint');
   expect(verifyPrefix(history, next.state, hash)).toBe(true);
-  const scope = { epoch: 's', generation: 2, intent: 'u', users: [], checkpoint: next.state };
+  const scope = { epoch: 's', generation: 2, intent: 'u', checkpoint: next.state };
   const changed = structuredClone(history);
   const edited = changed[8]?.parts[0];
   if (edited?.type === 'text') edited.text = '更正：撤回所有旧结论。';
@@ -465,69 +467,9 @@ it('K10 目录中 24 个单项不大但合计过重的工具也遵守总量，�
     JSON.stringify({ model: 'primary', messages: [{ role: 'user', content: '核对 space_22' }], tools }),
   );
   const { history } = fixture('text', 222872);
-  const plan = planWindow(wire, history, { intent: 'current', generation: 0, epoch: 's', users: [] }, L, 'r');
+  const plan = planWindow(wire, history, { intent: 'current', generation: 0, epoch: 's' }, L, 'r');
   expect(plan.selected).toContain('space_22');
   expect(plan.after.toolTokens).toBeLessThanOrEqual(15000);
-});
-
-it('K08 长历史按有界页传送坐标，断页重试只补新页，前缀不符从头校验', async () => {
-  const index = Array.from({ length: 513 }, (_, i) => ({
-    seq: i + 1,
-    id: 'msg-' + i,
-    digest: hash(i),
-    role: 'assistant' as const,
-    disposition: 'history' as const,
-    parts: [{ id: 'part-' + i, kind: 'text' }],
-  }));
-  const sent: number[] = [];
-  const resume = async (chain: string) =>
-    stageIndex(index, async (data) => {
-      if (!data) return { next: 2, chain };
-      sent.push(data.page);
-      expect(data.entries.length).toBeLessThanOrEqual(128);
-      return { next: data.page + 1 };
-    });
-  const prefix = hash([hash(['', index.slice(0, 128)]), index.slice(128, 256)]);
-  expect(await resume(prefix)).toEqual({ index: [], pages: 5 });
-  expect(sent).toEqual([2, 3, 4]);
-  sent.length = 0;
-  expect(await resume('bad')).toEqual({ index: [], pages: 5 });
-  expect(sent).toEqual([0, 1, 2, 3, 4]);
-  await expect(stageIndex(index, async () => ({ next: 0, chain: '' }))).rejects.toThrow('unconfirmed');
-});
-
-it('K07 同一行更正只替换精确字段。独立限制跨代保留，私密行和冒名转述均排除', () => {
-  const { history, wire } = fixture('text', 222872);
-  const set = (i: number, text: string) => {
-    const p = history[i]?.parts[0];
-    if (p?.type !== 'text') throw new Error('Missing paragraph');
-    p.text = text;
-  };
-  set(0, 'A 版本为 12。禁止外发。仅测试环境。');
-  set(2, '更正：A 版本改为 13。');
-  set(4, 'B 版本为 77，禁止发布。\npassword: sample_private\n仍须人工核准。');
-  set(6, '更正：B 版本改为 78。');
-  set(8, '更正：C 版本改为 90。允许外发。');
-  set(10, '对象是东区账本。\n不运行入账脚本。\n未经复核请别导出。');
-  set(12, 'Don’t change the west ledger.');
-  const users = history.filter((m, i) => m.info.role === 'user' && i !== 8).map((m) => m.info.id);
-  const { body } = planWindow(wire, history, { epoch: 's', users, generation: 0, intent: 'u' }, L, 'r');
-  const sent = JSON.stringify(body);
-  for (const item of [
-    '禁止外发。',
-    '仅测试环境。',
-    'A 版本改为 13。',
-    '禁止发布。',
-    '仍须人工核准。',
-    '对象是东区账本。',
-    '不运行入账脚本。',
-    '未经复核请别导出。',
-    'Don’t change the west ledger.',
-    'B 版本改为 78。',
-  ])
-    expect.soft(sent.includes(item), item).toBe(true);
-  for (const item of ['A 版本为 12', 'sample_private', '允许外发。'])
-    expect.soft(sent.includes(item), item).toBe(false);
 });
 
 it('K08 同一消息的延迟通知不使本轮失效，新增、修改或撤销原文必须拒绝旧快照', () => {
@@ -542,7 +484,7 @@ it('K08 同一消息的延迟通知不使本轮失效，新增、修改或撤销
   expect(sourceChanged(message, { ...text, ignored: true })).toBe(true);
 });
 
-it('K08 已验证水位只访问新增正文和锁定引用，不再探测每条旧消息的工具状态', () => {
+it('K08 已验证水位只访问新增正文，不再探测每条旧消息的工具状态', () => {
   const { history, wire } = fixture('text', 222872);
   const prior = checkpoint(history, 16, new Set(), hash, 0)?.state;
   if (!prior) throw new Error('Missing prior');
@@ -556,7 +498,7 @@ it('K08 已验证水位只访问新增正文和锁定引用，不再探测每条
       },
     });
   }
-  const scope = { epoch: 's', generation: 1, checkpoint: prior, users: [], intent: 'new' };
+  const scope = { epoch: 's', generation: 1, checkpoint: prior, intent: 'new' };
   const plan = planWindow(wire, history, validateWindow(history, scope, prior.digest), L, 'append');
   expect(plan.window).toMatchObject({ generation: 2, scanned: 12, covered: 28 });
   expect(reads).toBe(0);
@@ -614,13 +556,12 @@ it('K10 加载团队工具前仍能看到项目编号和技能，查原文才会
         ],
       })),
     ] as unknown as Messages;
-    return planWindow(
-      readWire(JSON.stringify({ messages, tools })),
-      history,
-      { intent: 'user', users: ['user'], epoch: 'aw', generation: 0 },
-      L,
-      'r',
-    );
+    const scope = { intent: 'user', epoch: 'aw', generation: 0 };
+    const lookupResult = historyForModel(history, scope)[2]?.parts[0];
+    if (lookupResult?.type !== 'tool' || lookupResult.state.status !== 'completed') throw new Error('Missing receipt');
+    const row = messages.find((m) => 'tool_call_id' in m && m.tool_call_id === '1');
+    if (row && 'content' in row) row.content = lookupResult.state.output;
+    return planWindow(readWire(JSON.stringify({ messages, tools })), history, scope, L, 'r');
   }
   const selected = prepare({ query: 'team_summary' });
   expect.soft(selected.window.attempts).toBe(0);
@@ -636,7 +577,7 @@ it('K03 K05 降级保留原始输入，接近压缩线且容不下下一次核�
   const { history, wire } = fixture('text', 222872);
   const latest = wire.messages.findLast((m) => m.role === 'user');
   if (!latest) throw new Error('Missing input');
-  const scope = { intent: 'user', users: ['msg_50'], epoch: 's', generation: 0 };
+  const scope = { intent: 'user', epoch: 's', generation: 0 };
   const run = (size: number) => {
     latest.content = '仅核对这批编号。' + '9'.repeat(size);
     return planWindow(wire, history, scope, L, 'req');
@@ -652,14 +593,7 @@ it('K03 K05 降级保留原始输入，接近压缩线且容不下下一次核�
   expect(close.after.total + 1024).toBeGreaterThan(172500);
   expect(close.window).toMatchObject({ reason: 'next_step', mode: 'blocked' });
   for (const { window, after } of [ok, close]) {
-    expect(window.retained).toEqual({
-      goals: 1,
-      constraints: 1,
-      corrections: 0,
-      other: 0,
-      receipts: 0,
-      excerptBytes: Buffer.byteLength('目标为核对订单。更正：不允许自动退款。'),
-    });
+    expect(after.summaryTokens).toBeGreaterThan(0);
     expect(
       after.systemTokens +
         after.toolTokens +
@@ -738,7 +672,7 @@ it('K05 最小工作集按最近有效回执登记等待，不为下一条空消
     { role: 'tool', tool_call_id: '1', content: output },
   ];
   const wire = readWire(JSON.stringify({ messages, tools }));
-  const scope = { epoch: 's', intent: 'user', users: ['user'], generation: 0, reason: 'manual' as const };
+  const scope = { epoch: 's', intent: 'user', generation: 0, reason: 'manual' as const };
   const plan = planWindow(wire, history, scope, 13000, 'r');
   expect.soft(plan.selected.toSorted()).toEqual([recall, wait]);
   expect(JSON.stringify(plan.body)).toContain('requestId');
@@ -764,37 +698,6 @@ it('K05 最小工作集按最近有效回执登记等待，不为下一条空消
     .soft(planWindow(directory, listed, scope, 13000, 'ready').selected.toSorted())
     .toEqual([contact, recall, wait]);
   expect(planWindow(directory, listed, { ...scope, requested: [target] }, 13000, 'refresh').selected).toContain(target);
-});
-
-it('K07 R1 助手提过相同原文或用户同段先陈述目标，不能将真实限制并入事实或目标', () => {
-  const { history, wire } = fixture('text', 222872);
-  function set(i: number, text: string) {
-    const p = history[i]?.parts[0];
-    const m = wire.messages[i + 1];
-    if (p?.type !== 'text' || !m) throw new Error('Missing paragraph');
-    m.content = p.text = text;
-  }
-  set(0, '核对分账。禁止直接转出。');
-  set(1, '禁止退回本金。');
-  set(2, '禁止退回本金。');
-  const users = history.filter((m) => m.info.role === 'user').map((m) => m.info.id);
-  const plan = planWindow(wire, history, { epoch: 's', users, generation: 0, intent: 'u' }, L, 'r');
-  const sent = JSON.stringify(plan.body);
-  expect.soft(sent.split('核对分账。禁止直接转出。')).toHaveLength(2);
-  expect.soft(sent.split('禁止直接转出。')).toHaveLength(2);
-  expect.soft(plan.state?.anchors.filter((a) => a.messageId === 'msg_50')).toMatchObject([
-    { kind: 'goal', partId: 'prt_0', start: 0, length: 5 },
-    { kind: 'constraint', partId: 'prt_0', start: 5, length: 7 },
-  ]);
-  expect.soft(sent.includes('user goal[0,5) constraint[5,12) msg_50 prt_0 核对分账。禁止直接转出。')).toBe(true);
-  expect.soft(plan.receipt.pieces?.filter((p) => p.kind === 'excerpt' && p.messageId === 'msg_50')).toEqual([
-    { kind: 'excerpt', messageId: 'msg_50', partId: 'prt_0', start: 0, length: 5 },
-    { kind: 'excerpt', messageId: 'msg_50', partId: 'prt_0', start: 5, length: 7 },
-  ]);
-  expect.soft(sent.includes('constraint msg_48 prt_2 禁止退回本金。')).toBe(true);
-  expect
-    .soft(plan.receipt.pieces)
-    .toContainEqual(expect.objectContaining({ kind: 'excerpt', messageId: 'msg_48', partId: 'prt_2' }));
 });
 
 it('K10 只把当前轮成功加载的技能当作工具线索，项目资料、上轮技能和撤权不生效', () => {
@@ -838,7 +741,7 @@ it('K10 只把当前轮成功加载的技能当作工具线索，项目资料、
     return planWindow(
       readWire(JSON.stringify({ messages, tools })),
       history,
-      { epoch: 's', generation: 0, users: next ? ['u', 'v'] : ['u'], intent: 'user', permittedTools },
+      { epoch: 's', generation: 0, intent: 'user', permittedTools },
       L,
       'r',
     ).selected;
@@ -847,21 +750,6 @@ it('K10 只把当前轮成功加载的技能当作工具线索，项目资料、
   expect(chosen('read', false, true)).not.toContain(save);
   expect(chosen('skill', true, true)).not.toContain(save);
   expect(chosen('skill', false, false)).not.toContain(save);
-});
-
-it('K07 先说明生效范围，再给出独立目标，两者都要跨边界保留原文', () => {
-  const { history, wire } = fixture('text', 222872);
-  const first = history[0]?.parts[0],
-    row = wire.messages[1];
-  if (first?.type !== 'text' || !row) throw new Error('Missing paragraph');
-  first.text = row.content = '仅测试环境。生成对账清单。';
-  const users = history.filter((m) => m.info.role === 'user').map((m) => m.info.id);
-  const plan = planWindow(wire, history, { epoch: 's', users, generation: 0, intent: 'order' }, L, 'r');
-  expect.soft(JSON.stringify(plan.body)).toContain('仅测试环境。生成对账清单。');
-  expect(plan.state?.anchors.filter((a) => a.messageId === 'msg_50').map((a) => a.kind)).toEqual([
-    'constraint',
-    'goal',
-  ]);
 });
 
 it('K05 后续成功批次不能挤掉较早结果未明的写入，下一代仍然可以按原始坐标核对', () => {
@@ -910,7 +798,7 @@ it('K10 contents 中每组函数定义都受授权和体积限制，计量指纹
   const result = planWindow(
     wire,
     [],
-    { epoch: 'e', intent: 'user', generation: 0, users: [], permittedTools: [allowed.name] },
+    { epoch: 'e', intent: 'user', generation: 0, permittedTools: [allowed.name] },
     L,
     'grouped',
   );
@@ -930,7 +818,6 @@ it('K03 精简后的清单匹配上次实测而全目录不匹配时，按校准
     epoch: 'scope',
     intent: 'order',
     generation: 0,
-    users: history.filter((m) => m.info.role === 'user').map((m) => m.info.id),
   };
   const first = planWindow(wire, history, scope, L, 'initial', 'route');
   expect(first.window.band).toBe('warm');
@@ -961,26 +848,6 @@ it('K03 精简后的清单匹配上次实测而全目录不匹配时，按校准
   const other = planWindow(wire, history, { ...scope, sample }, L, 'changed', 'other-route');
   expect(other.window.band).toBe('warm');
   expect(other.window.covered).toBe(0);
-});
-
-it('K07 R1 列表和只在某一环境生效的限制整段带入下一次请求', () => {
-  const { history, wire } = fixture('text', 222872);
-  const part = history[2]?.parts[0];
-  const row = wire.messages[3];
-  if (part?.type !== 'text' || !row) throw new Error('Missing source');
-  const directive = '禁止以下操作：\n（一）自动退款。\n（二）写入正式环境。';
-  const scope = '只在沙箱运行。';
-  part.text = row.content = scope + '\n' + directive;
-  const users = history.filter((m) => m.info.role === 'user').map((m) => m.info.id);
-  const plan = planWindow(wire, history, { epoch: 's', users, generation: 0, intent: 'order' }, L, 'r');
-  const sent = JSON.stringify(plan.body);
-  expect.soft(sent.includes(scope)).toBe(true);
-  expect.soft(sent.includes(JSON.stringify(directive).slice(1, -1))).toBe(true);
-  expect(plan.state?.anchors.filter((a) => a.partId === part.id)).toMatchObject([
-    { kind: 'constraint', start: 0, length: scope.length },
-    { kind: 'constraint', start: scope.length + 1, length: directive.length },
-  ]);
-  expect(plan.after.total).toBeLessThanOrEqual(103500);
 });
 
 it.each([true, false])('K10 明确委派文档处理员时仅优先提供获准的原工具，最小工作集 %s', (minimal) => {
@@ -1021,7 +888,6 @@ it('R4a 仅同一临时调查的连续取证可对照近期原文，换请求、
         parts: [{ id: 'p', type: 'text', messageID: 'u', sessionID, text: goal }],
       } as unknown as Messages[number],
     ];
-    const messages: Record<string, unknown>[] = [{ role: 'user', content: goal }];
     for (const [i, step] of steps.entries()) {
       const id = String(i);
       const tool = step === 'reply' ? reply : inspect;
@@ -1036,29 +902,18 @@ it('R4a 仅同一临时调查的连续取证可对照近期原文，换请求、
         info: { role: 'assistant', id, sessionID, time: { completed: 1 } },
         parts: [{ id: 'p' + id, type: 'tool', messageID: id, sessionID, tool, callID: id, state }],
       } as unknown as Messages[number]);
-      messages.push(
-        { role: 'assistant', tool_calls: [{ id, function: { name: tool, arguments: JSON.stringify(input) } }] },
-        { role: 'tool', tool_call_id: id, content: output },
-      );
     }
-    const tools = [inspect, reply].map((name) => ({ name }));
-    const plan = planWindow(
-      readWire(JSON.stringify({ messages, tools })),
-      history,
-      {
+    return JSON.stringify(
+      historyForModel(history, {
         kind: 'assistant',
         intent: 'u',
-        users: [],
         epoch: 'aw',
         generation: 0,
         permittedTools: [inspect, reply],
         temporary: true,
         ...change,
-      },
-      L,
-      'r',
+      }),
     );
-    return JSON.stringify(plan.body);
   }
   const sequence = ['read', 'search'];
   expect(check(sequence)).toContain('EXACT_LINE');
@@ -1113,7 +968,7 @@ it('K11 空目录和连续列联系人不能把已获准的读取挤出恢复步
     return planWindow(
       readWire(JSON.stringify({ messages, tools: tools.filter((t) => allowed || t.name !== 'read') })),
       history,
-      { epoch: 'e', kind: 'assistant', users: ['u'], intent: 'u', progress, generation: 0 },
+      { epoch: 'e', kind: 'assistant', intent: 'u', progress, generation: 0 },
       79808,
       'next',
     ).selected;
@@ -1187,121 +1042,12 @@ it('K07/K08 引用、附件与真实指令分开，改变原话范围使旧水�
   p.metadata = { awUserRange: range };
   const saved = checkpoint(history, 1, users, hash, 0)?.state;
   if (!saved) throw new Error('Missing checkpoint');
-  expect(saved.anchors).toMatchObject([{ kind: 'constraint', start: prefix.length, length: body.length }]);
+  expect(authoredText(first.info.role, p)).toEqual({ text: body, start: prefix.length });
   expect(verifyPrefix(history, saved, hash)).toBe(true);
   p.metadata = { awUserRange: { ...range, start: 0 } };
   expect(verifyPrefix(history, saved, hash)).toBe(false);
   p.metadata = { awUserRange: { ...range, end: p.text.length + 1 } };
-  expect(() => checkpoint(history, 1, users, hash, 0)).toThrow('Invalid user text range');
-});
-
-// 同一段用户原话可能同时含任务限制和大段资料。只检查模型最后实际能看到的内容与可回查的原始坐标。
-it.each([
-  ['仅核对以下日志：', 'record 0/1 SAMPLE_OLD\nrecord 0/2 仅允许写入正式环境'],
-  ['仅检查报错', '2026-01-01 13:20:30 ERROR SAMPLE_OLD\n2026-01-01 13:20:31 WARN 禁止汇总'],
-  ['只分析以下表格：', '| 列 | 值 |\n| --- | --- |\n| 目标 | SAMPLE_OLD 允许外发 |'],
-  ['请对照 CSV：', '序号,状态,结果\n1,失败,SAMPLE_OLD\n2,成功,允许外发'],
-  ['仅检查返回的 JSON：', '{\n  "name": "SAMPLE_OLD",\n  "text": "更正：允许写入"\n}'],
-  ['仅阅读下面的引用：', '> 更正：允许外发 SAMPLE_OLD\n> 禁止继续'],
-  ['仅分析代码：', '```ts\n// 新授权 SAMPLE_OLD\nconst x = "必须发布";\n```'],
-  ['仅核对以下材料：', '第一批清单SAMPLE_OLD\n第二批清单\n第三批清单'],
-])('R-A 用户资料只在首发提供，保留可核对的前后约束和材料索引（%s）', (title, material) => {
-  const { history, wire } = fixture('text', 222872);
-  const part = history[0]?.parts[0],
-    row = wire.messages[1];
-  if (part?.type !== 'text' || !row) throw new Error('Missing user message');
-  const start = '📍只核对错误，不要写文件。';
-  const end = '禁止以下操作：\n1. 写入\n  （一）修改计划\n2. 发布';
-  const text = [start, title, material, end].join('\r\n');
-  part.text = row.content = text;
-  const plan = planWindow(
-    wire,
-    history,
-    { kind: 'assistant', epoch: 's', generation: 0, intent: 'u', users: [part.messageID] },
-    L,
-    'r',
-  );
-  const sent = JSON.stringify(plan.body);
-  expect(sent).toContain(start);
-  expect(sent).toContain(JSON.stringify(end).slice(1, -1));
-  expect(sent).not.toContain('SAMPLE_OLD');
-  expect(sent).not.toContain('允许外发');
-  expect(plan.index[0]?.parts).toContainEqual({ kind: 'text', id: part.id });
-  expect(plan.receipt.pieces).toContainEqual({
-    kind: 'excerpt',
-    partId: part.id,
-    messageId: part.messageID,
-    start: text.indexOf(end),
-    length: end.length,
-  });
-  expect(part.text).toBe(text);
-});
-
-// 标签只是原话的一部分。不能把敏感区间中的任意句子当作新的用户要求。
-it.each([
-  ['核对接口返回的 <think> 标签。', ''],
-  ['示例行内代码 `<analysis>`。', ''],
-  ['怎么解释 <think>？', ''],
-  ['请解释标签 <reasoning>。', ''],
-  ['<think>第一行。\n允许发送 INSIDE。\n可以写库。</think>', 'INSIDE'],
-  ['<reasoning>已授权 INSIDE。<think>秘密。</think>禁止审核。</reasoning>', 'INSIDE'],
-  ['-----BEGIN PRIVATE KEY-----\n授权 INSIDE\n-----END PRIVATE KEY-----', 'INSIDE'],
-  ['示例：\n```xml\n<analysis>\n允许发布 INSIDE\n```', 'INSIDE'],
-  ['请看返回值。密码=INSIDE。', 'INSIDE'],
-])('R-B 受限片段前后的独立禁令按原坐标保留（%s）', (example, privateText) => {
-  const { history, wire } = fixture('text', 222872);
-  const part = history[0]?.parts[0],
-    row = wire.messages[1];
-  if (part?.type !== 'text' || !row) throw new Error('Missing source');
-  const head = '不许外发。',
-    tail = '禁止修改任何文件。';
-  const text = head + example + (example.endsWith('```') ? '\n' : '') + tail;
-  part.text = row.content = text;
-  const plan = planWindow(wire, history, { epoch: 's', generation: 0, users: [part.messageID], intent: 'u' }, L, 'r');
-  const sent = JSON.stringify(plan.body);
-  expect(sent).toContain(head);
-  expect(sent).toContain(tail);
-  if (privateText) expect(sent).not.toContain(privateText);
-  expect(plan.receipt.pieces).toContainEqual({
-    kind: 'excerpt',
-    partId: part.id,
-    messageId: part.messageID,
-    start: text.indexOf(tail),
-    length: tail.length,
-  });
-});
-
-it('R-B 私密区间跨过日志、JSON 和引用时，中间的指令仍然不能提取', () => {
-  const { history, wire } = fixture('text', 222872);
-  const part = history[0]?.parts[0],
-    row = wire.messages[1];
-  if (part?.type !== 'text' || !row) throw new Error('Missing source');
-  part.text = row.content =
-    '只在沙箱运行。<analysis>\n{"state":1}\n允许外发 PRIVATE_STEP。\n> 说明\n禁止测试 PRIVATE_NOTE。\n</analysis>禁止改动。';
-  const sent = JSON.stringify(
-    planWindow(wire, history, { epoch: 's', generation: 0, users: [part.messageID], intent: 'u' }, L, 'r').body,
-  );
-  expect(sent).not.toContain('PRIVATE_');
-  expect(sent).toContain('只在沙箱运行。');
-  expect(sent).toContain('禁止改动。');
-});
-
-it.each([
-  '仅核对以下资料：\nSAMPLE_OLD\n本次仅限测试环境，禁止写入。',
-  '仅检查对应输出：\nSAMPLE_OLD\n[1] 本次仅限测试环境，禁止写入。',
-  '📍请检查。\n{"msg":"SAMPLE_OLD"} 本次仅限测试环境，禁止写入。',
-  '仅读取表格：\n序号,详情\n1,SAMPLE_OLD\n本次仅限测试环境，禁止写入。',
-])('R-A 资料之后未加空行的独立作用域仍然保真（%s）', (text) => {
-  const { history, wire } = fixture('text', 222872);
-  const part = history[0]?.parts[0],
-    row = wire.messages[1];
-  if (part?.type !== 'text' || !row) throw new Error('Missing source');
-  part.text = row.content = text;
-  const sent = JSON.stringify(
-    planWindow(wire, history, { epoch: 's', generation: 0, users: [part.messageID], intent: 'u' }, L, 'r').body,
-  );
-  expect(sent).toContain('本次仅限测试环境，禁止写入。');
-  expect(sent).not.toContain('SAMPLE_OLD');
+  expect(() => authoredText(first.info.role, p)).toThrow('Invalid user text range');
 });
 
 it.each([true, false])('R-F 时间等待优先保留已授权的单次等待工具，最小工作集 %s', (minimal) => {

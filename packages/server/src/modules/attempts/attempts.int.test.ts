@@ -24,7 +24,7 @@ import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts'
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
 import { inboxOpens } from '../../../test/helpers/tasks.ts';
-import { recordWindow } from '../../../test/helpers/window.ts';
+import { closedStep, recordWindow } from '../../../test/helpers/window.ts';
 import { OpencodeEventType } from '../opencode/index.ts';
 
 let t: TestApp;
@@ -162,7 +162,7 @@ describe('尝试的结束条件（12 §4.2）', () => {
     if (!sessionId) throw new Error('Missing session');
     const native = vi.spyOn(t.fake, 'summarizeSession');
     await recordWindow(t, { sessionId, directory: repo.path });
-    const reads = vi.spyOn(t.fake, 'sessionMessages');
+    const { reads, manager } = closedStep(t, sessionId);
     if (scenario === 'summary-fails') reads.mockRejectedValueOnce(new Error('Checkpoint failed'));
     t.fake.enqueue(script().error('ContextOverflowError', 'context length exceeded'));
     const failed = reaches('failed');
@@ -180,6 +180,7 @@ describe('尝试的结束条件（12 §4.2）', () => {
       error: { code: ErrorCode.AttemptContextBudget },
     });
     expect(native).not.toHaveBeenCalled();
+    expect(manager).toHaveBeenCalledTimes(scenario === 'summary-fails' ? 0 : 1);
     expect(reads).toHaveBeenCalledTimes(scenario === 'summary-fails' ? 1 : 2);
     expect(t.fake.prompts.map((p) => p.sessionId)).toEqual(
       scenario === 'summary-fails' ? [sessionId] : [sessionId, sessionId],

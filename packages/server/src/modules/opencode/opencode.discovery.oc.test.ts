@@ -24,7 +24,7 @@ import {
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
-import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -366,6 +366,12 @@ it('@opencode K11 清单仅更新观测时间，3/5/8 干预后只给一次恢�
     timestamps: number[] = [];
   let calls = 0;
   const endpoint = await startContinuityModel((body) => {
+    const packet = handoffInput(body);
+    if (packet) {
+      expect(body.tools ?? []).toHaveLength(0);
+      expect(packet.history.some((p) => p.tool === name)).toBe(true);
+      return JSON.stringify({ handoff: '盘点未发现新记录，只有采样时间发生了变化。' });
+    }
     const text = JSON.stringify(body.messages);
     if (!body.tools?.length || !text.includes(marker)) return 'title';
     if (text.includes('3 steps')) tips.push(3);
@@ -422,6 +428,7 @@ it('@opencode K11 清单仅更新观测时间，3/5/8 干预后只给一次恢�
     expect.soft(tips).toEqual([3, 5, 8]);
     expect.soft(timestamps).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect.soft(calls).toBe(10);
+    expect.soft(endpoint.requests.filter(handoffInput)).toHaveLength(1);
     expect.soft(status).toBe('failed');
     expect.soft(body.budget?.window?.reason).toBe('no_progress');
     expect((await readFile(join(repo.path, 'actions.txt'), 'utf8')).trim().split('\n')).toEqual(

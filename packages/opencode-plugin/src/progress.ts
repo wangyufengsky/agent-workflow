@@ -37,7 +37,7 @@ export function recordedWrite(
       if (part.type !== 'tool' || part.tool !== tool) continue;
       if (!recovery && !creation && !unconfirmedWrite(part)) continue;
       if (actionKey(tool, part.state.input) !== key) continue;
-      if (recovery || !creation || receipt(part, hash).result !== 'failed') return true;
+      if (recovery || !creation || receipt(part).result !== 'failed') return true;
     }
   }
   return recovery;
@@ -84,7 +84,7 @@ export function progress(history: Messages, intent: string, prior?: ProgressReco
   let advanced = false;
   for (const p of step.parts) {
     if (p.type !== 'tool' || (p.state.status !== 'completed' && p.state.status !== 'error')) continue;
-    const action = receipt(p, hash);
+    const action = receipt(p);
     state.last = action.tool + ' / ' + action.code;
     if (action.result !== 'completed' || p.state.status !== 'completed') continue;
     // 查询时钟、同一目录的重复枚举和交替探测不产生新证据。

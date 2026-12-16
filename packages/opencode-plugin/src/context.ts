@@ -10,7 +10,7 @@ import {
 import type { Hooks, PluginInput } from '@opencode-ai/plugin';
 import { actionKey, recordedWrite } from './progress.ts';
 import { guardRequest, installTransport, WindowError } from './transport.ts';
-import { activeHistory, planWindow, sourceChanged, stageIndex, validateWindow, type WindowScope } from './window.ts';
+import { historyForModel, planWindow, sourceChanged, validateWindow, type WindowScope } from './window.ts';
 import { hash, object, readWire } from './wire.ts';
 
 export { historyBytes } from '@aw/shared/context';
@@ -25,6 +25,16 @@ type Step = {
   reserve?: number;
   dispatch?: { requestId: string; tools: Set<string>; actions: Set<string> };
 };
+function handoffResponse(
+  value: unknown,
+): value is { state: NonNullable<WindowScope['checkpoint']>; summaryText: string } {
+  return (
+    object(value) &&
+    object(value.state) &&
+    value.state.version === CHECKPOINT_VERSION &&
+    typeof value.summaryText === 'string'
+  );
+}
 function responseScope(value: unknown): value is Scope {
   return (
     object(value) &&
@@ -32,12 +42,9 @@ function responseScope(value: unknown): value is Scope {
     typeof value.epoch === 'string' &&
     typeof value.intent === 'string' &&
     Number.isSafeInteger(value.generation) &&
-    Array.isArray(value.users) &&
-    value.users.every((v) => typeof v === 'string') &&
     (value.checkpoint === undefined ||
       (object(value.checkpoint) &&
         value.checkpoint.version === CHECKPOINT_VERSION &&
-        Array.isArray(value.checkpoint.anchors) &&
         Array.isArray(value.checkpoint.actions)))
   );
 }
@@ -53,15 +60,17 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
   const reading = new Map<string, { stale: boolean; messages: Messages }>();
   const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
   const tickets = new Map<string, () => boolean>();
-  async function request(path: string, params?: Record<string, string>, body?: unknown) {
+  async function request(path: string, params?: Record<string, string>, body?: unknown, signal?: AbortSignal | null) {
     const url = new URL(path, api);
     url.searchParams.set('directory', ctx.directory);
     for (const [k, v] of Object.entries(params ?? {})) url.searchParams.set(k, v);
     const res = await fetch(url, {
       headers,
+      ...(signal && { signal }),
       ...(body !== undefined && { method: 'POST', body: JSON.stringify(body) }),
     });
-    if (!res.ok) throw new WindowError('bridge ' + path + ' unavailable (' + res.status + ')');
+    // OC1 从响应正文识别可重试的提供方错误。内部状态码留在 AW 日志，不能触发再次采样。
+    if (!res.ok) throw new WindowError('bridge ' + path + ' rejected');
     return res.json();
   }
   function forget(id: string) {
@@ -140,21 +149,19 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
       const source = messages.slice();
       const watch = { messages: source, stale: false };
       reading.set(user.sessionID, watch);
-      const proof = verified.get(user.sessionID)?.digest;
+
       const scope = await request('window', {
         sessionId: user.sessionID,
         userId: user.id,
-        ...(proof && { verified: proof }),
+        agent: user.agent,
       });
       if (!responseScope(scope)) throw new WindowError('window verification unavailable');
       if (watch.stale || reading.get(user.sessionID) !== watch)
         throw new WindowError('session changed during transform');
       if (scope.ownerId && !Array.isArray(scope.permittedTools)) throw new WindowError('missing owner tool scope');
-      if (scope.kind === 'attempt') scope.users = source.flatMap((m) => (m.info.role === 'user' ? [m.info.id] : []));
       const current = validateWindow(source, scope, verified.get(user.sessionID)?.digest);
       steps.set(user.sessionID, { messages: source, userId: user.id, agent: user.agent, scope: current, watch });
-      const active = new Set(activeHistory(source, current.checkpoint));
-      const kept = messages.filter((m) => active.has(m));
+      const kept = historyForModel(source, current);
       Object.assign(messages, kept);
       messages.length = kept.length;
     },
@@ -204,7 +211,7 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
         )
           throw new WindowError('session changed before dispatch');
       }
-      const scope: Scope = current?.scope ?? { epoch: 'internal', generation: 0, intent: message.id, users: [] };
+      const scope: Scope = current?.scope ?? { epoch: 'internal', generation: 0, intent: message.id };
       const source = current?.messages ?? [];
       const requestId = randomUUID();
       const dispose = guardRequest(output.headers, async (raw, signal) => {
@@ -214,8 +221,29 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
         const reserve = current?.reserve ?? model.limit.output;
         const limit = modelInputBudget(model.limit, reserve);
         const route = hash([model.providerID, model.id, model.api, wire.key, reserve, DEFAULT_BYTES_PER_TOKEN]);
-        const plan = planWindow(wire, source, scope, limit ?? 0, requestId, route);
-        const { before, after, window, receipt, body, index, state, tools, selected, progress } = plan;
+        const { advance, finish } = planWindow(wire, source, scope, limit ?? 0, requestId, route);
+        let adopted: Parameters<typeof finish>[0];
+        if (advance) {
+          if (!scope.ownerId) throw new WindowError('No owner for managed history');
+          const result = await request(
+            'handoff',
+            undefined,
+            {
+              directory: ctx.directory,
+              sessionId: sessionID,
+              primary: model.providerID + '/' + model.id,
+              ...advance,
+              parent: scope.generation,
+              epoch: scope.epoch,
+            },
+            signal,
+          );
+          verifySource();
+          if (!handoffResponse(result)) throw new WindowError('invalid handoff response');
+          adopted = result;
+        }
+        const plan = finish(adopted);
+        const { before, after, window, receipt, body, state, tools, selected, progress } = plan;
         const budget: ContextBudgetSnapshot = {
           model: model.providerID + '/' + model.id,
           limit,
@@ -238,28 +266,14 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
           blocked: !!window.reason,
         };
         if (scope.ownerId) {
-          const pageKey = {
-            directory: ctx.directory,
-            sessionId: sessionID,
-            epoch: scope.epoch,
-            parent: scope.generation,
-            root: state?.digest,
-          };
-          const indexed = await stageIndex(index, async (page) => {
-            signal?.throwIfAborted();
-            verifySource();
-            return request(page ? 'stage' : 'staged', undefined, { ...pageKey, ...page });
-          });
           signal?.throwIfAborted();
           verifySource();
           const result = await request('reserve', undefined, {
             directory: ctx.directory,
             sessionId: sessionID,
             epoch: scope.epoch,
-            parent: scope.generation,
-            reset: scope.reset ?? false,
-            checkpoint: index.length ? state : undefined,
-            ...indexed,
+            parent: state?.generation ?? scope.generation,
+            reset: !state && (scope.reset ?? false),
             progress,
             tools,
             selected,

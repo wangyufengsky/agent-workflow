@@ -11,9 +11,7 @@ export const WINDOW_COPY = {
   cached: '缓存读取',
   budget: '本次发送前估算',
   target: '回落目标',
-  retained: (r: NonNullable<WindowMeasure['retained']>) =>
-    `最小重建保留的历史原文共 ${r.excerptBytes.toLocaleString('zh-CN')} 字节，含目标 ${r.goals} 条、限制 ${r.constraints} 条、更正 ${r.corrections} 条及其他摘录 ${r.other} 条。另保留工具回执 ${r.receipts} 条。`,
-  line: '60% 预热 · 75% 压缩 · 85% 强制重建 · 92% 紧急处理',
+  line: '50% 预热 · 65% 压缩 · 75% 强制重建 · 92% 紧急处理',
   guard: '安全量',
   sum: '含安全量',
   measure: '按请求正文估算，图片单独计量。输入上限已扣除适用的输出预留。',
@@ -41,7 +39,7 @@ export const WINDOW_COPY = {
     NonNullable<WindowMeasure['delivery']>,
     string
   >,
-  title: '全量压缩',
+  title: '上下文压缩',
   ready: '已准备，待下次发送采用',
   stage: {
     building: '预备中',
@@ -66,8 +64,8 @@ export const WINDOW_COPY = {
   tail: '保留尾部',
   recall: '可按权限回查',
   noRecall: '当前无法回查',
-  program: '程序重建',
-  enhanced: '管理员增强',
+  toolsOnly: '按需加载工具',
+  handoff: '模型交接',
   queued: '已登记，等待下一个安全边界',
   pending: '正在核验可压缩的历史…',
   manual: '立即压缩',
