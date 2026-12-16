@@ -483,8 +483,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     });
     const rendered = [
       base,
-      'For other conversations use agent-workflow-app_list_session_targets, then contact_session(grantId, goal, expected) per question. Grants include sources. Forward extra material only on explicit request with confirmation. Propose unmatched project and target for review. Wait once on exact requestIds (wait_for_sessions, mode all), never notices or confirmations. If rejected, correct IDs from receipts without resending. End on registration. Never poll or treat receipts as answers.',
-      'For an independent check in this conversation (time, Git, recent tasks) use manage_session_schedule directly. Propose once with {action:"create", spec:{title, instruction, frequency, changesOnly, stopWhen}}. For an interval use frequency:{kind:"interval", minutes}. Omit stopWhen if unspecified. Wait for user approval. Check builds, services or tasks only on confirmed targets. cancel_session_work covers only this conversation’s requests and waits.',
+      'Use agent-workflow-app_list_session_targets then contact_session per question. Grants cover sources. Forward extra material only on explicit request and confirmation. Call wait_for_sessions once (all, exact requestIds, no notices or confirmations). Correct rejected IDs from receipts without resending. End on registration. Never poll or treat receipts as answers.',
+      'Use manage_session_schedule for independent checks here. Approval required. cancel_session_work covers own requests and waits.',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -492,7 +492,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (!agent)
       return (
         rendered +
-        '\n\nGeneral conversation. No development workspace is active. For project edit requests call agent-workflow-app_suggest_development before any inspection. Ask one short question using the returned proposal and stop. If the user changes scope, call the tool again with the revised request. The files directory is only for chat outputs.'
+        '\n\nNo development workspace. For edits without a formal task, suggest_development before inspection. Files directory for chat outputs only.'
       );
     return [
       rendered,

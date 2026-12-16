@@ -225,7 +225,10 @@ it('@opencode K10 会话定时检查首发携带规则定义，纠正错误参�
     expect(endpoint.errors).toEqual([]);
     expect.soft(available).toEqual([true, true, true, true]);
     const first = endpoint.requests.find((b) => b.tools?.length && JSON.stringify(b.messages).includes(marker));
-    expect(first?.tools?.find((tool) => tool.function.name === name)?.function.parameters).toMatchObject({
+    const schedule = first?.tools?.find((tool) => tool.function.name === name)?.function;
+    expect(schedule?.description).toContain('spec:');
+    expect(schedule?.description).toContain('frequency:');
+    expect(schedule?.parameters).toMatchObject({
       properties: { spec: { properties: { frequency: expect.any(Object), changesOnly: expect.any(Object) } } },
     });
     expect.soft(errors).toHaveLength(2);

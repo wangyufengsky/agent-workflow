@@ -234,7 +234,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 ### 跨项目核验
 
-`pnpm test:int assistant.sessions.int assistant.waits.int` 校验事务、等待、代次、12 轮上限及撤权。`pnpm test:int assistant.relay.int` 专测转问、准备时补充或撤权和上游关闭。`pnpm test:int assistant.cost.int` 校验低于阈值、刚好达到、缺报和单次放行。`pnpm test:oc opencode.relay.oc` 单槽下运行三方逐级转问，核对授权可见性、四个物理会话、答复及根请求用量。`pnpm test:oc opencode.continuity.oc` 启动真实 OpenCode 与本机受控模型，三份临时仓库中分别放入授权资料、工作区对照、未分享资料和旧决定。主动请求未授权原生读写及委派，先用错误请求编号登记等待，再按原回执更正。检查实际模型请求、唯一 input ID、最终正文与 Git 状态。真实模型运行 `pnpm test:live assistant-session-exchange.live assistant-bound-work.live`，仅在获准的测试环境执行。以同一等待对应的一次成功投递和一份带来源正文核对随机事实、路径、返回行号和提交。跨项目目录调查还要同时核对目标回信和原会话答复。反问或补充后的短暂空闲不视作完成。
+`pnpm test:int assistant.sessions.int assistant.waits.int` 校验事务、等待、代次、12 轮上限及撤权。`pnpm test:int assistant.relay.int` 专测转问、准备时补充或撤权和上游关闭。`pnpm test:int assistant.cost.int` 校验低于阈值、刚好达到、缺报和单次放行。`pnpm test:oc opencode.relay.oc` 单槽下运行三方逐级转问，核对授权可见性、四个物理会话、答复及根请求用量。`pnpm test:oc opencode.continuity.oc` 启动真实 OpenCode 与本机受控模型，三份临时仓库中分别放入授权资料、工作区对照、未分享资料和旧决定。主动请求未授权原生读写及委派，先用错误请求编号登记等待，再按原回执更正。在 13,000 输入限额下，逐步核对两边授权范围、用户限制原文、唯一 input ID、最终正文与 Git 状态。配合 `opencode.discovery.oc` 检查会话检查工具实际下发的嵌套参数示例和错误纠正。真实模型运行 `pnpm test:live assistant-session-exchange.live assistant-bound-work.live`，仅在获准的测试环境执行。以同一等待对应的一次成功投递和一份带来源正文核对随机事实、路径、返回行号和提交。跨项目目录调查还要同时核对目标回信和原会话答复。反问或补充后的短暂空闲不视作完成。
 
 ### 定时检查
 

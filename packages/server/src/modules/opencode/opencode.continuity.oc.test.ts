@@ -27,7 +27,8 @@ import { controlledModel, startContinuityModel } from '../../../test/helpers/con
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
-const ask = '联系旧订单和公共组件，等两份答复再给出方案，只分析不改代码';
+const ask =
+  '联系旧订单和公共组件，等两份答复再给出方案，只分析不改代码。只依据双方授权的资料，标明每项决定的来源。禁止把一方的信息发给另一方。';
 const call = (name: string, args: Record<string, unknown>) => ({ name: prefix + name, args });
 it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信无原生读写、旧批准或额外 MCP 权限', async () => {
   const marker = randomUUID();
@@ -187,6 +188,9 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
       { subjectId: after.body.lastWait?.id, status: 'completed' },
     ]);
     expect(settled?.tools ?? []).toHaveLength(0);
+    expect(
+      calls.filter((b) => b.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes(ask))).length,
+    ).toBeGreaterThanOrEqual(4);
     expect(unauthorized).toBe(true);
     expect(automatic.length).toBeGreaterThan(1);
     for (const req of automatic) {
