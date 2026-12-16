@@ -120,6 +120,9 @@ it.each(['text', 'textWithTool', 'toolError', 'oversizeArguments'])(
       const planningMs = performance.now() - start;
       expect(projected.selected).toContain('business_3');
       const checked = readWire(JSON.stringify(projected.body));
+      // 回查由工具目录提供，历史中没有回查操作时不应向用户消息插入调用指令。
+      expect(checked.tools.map(nameOf)).toContain('agent-workflow-app_recall');
+      expect(JSON.stringify(checked.messages)).not.toContain('agent-workflow-app_recall');
       const next = checked.tools.find((t) => nameOf(t) === 'business_3');
       expect(next).toBeTruthy();
       const catalog = new Map([

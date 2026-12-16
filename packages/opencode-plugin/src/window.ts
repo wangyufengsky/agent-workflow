@@ -190,7 +190,6 @@ function priorWork(
         a.tool + ' ' + a.object + ' ' + a.result + ' ' + a.code + ' messageId=' + a.messageId + ' partId=' + a.partId,
       );
     }
-    if (scope.recallTool) lines.push(`Use ${scope.recallTool} with messageId and partId or browse the index.`);
   }
   if (scope.summary) {
     lines.push('Handoff:\n' + scope.summary.summaryText);
