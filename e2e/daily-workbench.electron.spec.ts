@@ -240,6 +240,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
   if (!addr || typeof addr === 'string') throw new Error('Expected TCP address');
   const origin = `http://127.0.0.1:${addr.port}`;
   const config = join(root, 'opencode.json');
+  const limit = { context: 88000, output: 8192 };
   writeFileSync(
     config,
     JSON.stringify({
@@ -250,14 +251,19 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
           npm: '@ai-sdk/openai-compatible',
           name: 'Daily',
           options: { apiKey: 'unused', baseURL: `${origin}/v1` },
-          models: { review: { name: '审查', tool_call: true }, chat: { name: '日常', tool_call: true } },
+          models: { review: { name: '审查', tool_call: true, limit }, chat: { name: '日常', tool_call: true, limit } },
         },
       },
     }),
   );
   const app = await electron.launch({
     args: ['apps/desktop', `--user-data-dir=${data}`],
-    env: { ...process.env, OPENCODE_CONFIG: config },
+    env: {
+      ...process.env,
+      OPENCODE_CONFIG: config,
+      OPENCODE_DB: join(root, 'oc.db'),
+      XDG_DATA_HOME: join(root, 'xdg'),
+    },
   });
   try {
     const page = await app.firstWindow();

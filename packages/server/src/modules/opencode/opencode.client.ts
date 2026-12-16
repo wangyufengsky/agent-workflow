@@ -93,6 +93,8 @@ export type PromptInput = {
   /** Appended to the agent prompt for this message (role prompt, 12 §2). */
   system?: string;
   command?: string;
+  /** 用户原话在混合消息中的 UTF-16 半开区间。附件、引用和自动更新只作材料。 */
+  userRange?: { start: number; end: number };
   text: string;
 };
 
@@ -530,7 +532,7 @@ export function createRuntimeClient(
       );
     },
     runCommand,
-    promptAssistant({ command, sessionId, directory, agent, model, efforts, system, text, messageId }) {
+    promptAssistant({ command, userRange, sessionId, directory, agent, model, efforts, system, text, messageId }) {
       const accepted = Promise.withResolvers<void>();
       const started = Promise.withResolvers<void>();
       let running = false;
@@ -572,7 +574,7 @@ export function createRuntimeClient(
                 agent,
                 ...(await selection(directory, model, efforts, abort.signal)),
                 ...(system === undefined ? {} : { system }),
-                parts: [{ type: 'text', text }],
+                parts: [{ type: 'text', text, ...(userRange && { metadata: { awUserRange: userRange } }) }],
               },
               { ...THROW, signal: abort.signal },
             ),

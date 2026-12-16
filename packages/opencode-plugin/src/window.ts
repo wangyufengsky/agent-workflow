@@ -292,11 +292,11 @@ function withWork(wire: Wire, rows: JsonObject[], text: string) {
   return [...rows.slice(0, i), evidence, ...rows.slice(i)];
 }
 const inspectSession = 'agent-workflow-app_inspect_session_request';
-// 只有原文回查与收件材料需要在下一步后立即收回。工具发现没有原文，
+// 原文回查、附件分页与收件材料需要在下一步后立即收回。工具发现没有原文，
 // 不能主动截掉刚取到的项目编号或技能，否则每次 load 后都得重新查找。
 function oneStepEvidence(p: Messages[number]['parts'][number]) {
   if (p.type !== 'tool') return false;
-  if (p.tool === inspectSession) return true;
+  if (p.tool === inspectSession || /^agent-workflow(?:-app)?_read_attachment$/.test(p.tool)) return true;
   if (p.tool !== 'agent-workflow_recall' && p.tool !== 'agent-workflow-app_recall') return false;
   return !('query' in p.state.input || 'load' in p.state.input);
 }

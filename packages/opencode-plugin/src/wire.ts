@@ -238,6 +238,7 @@ export function workingSet(
     recent.some((n) => n.endsWith('_inspect_session_request'));
   const preview =
     /预览|\bpreview\b/iu.test(goal) || words.has('browser_read') || words.has('agent-workflow-app_browser_read');
+  const attached = goal.includes('<attachment attachment_id=');
   const documentProcessor =
     /文档处理员|\bdocument processor\b/iu.test(goal) ||
     words.has('process_document') ||
@@ -266,6 +267,7 @@ export function workingSet(
     if (inspect && name === 'agent-workflow-app_inspect_session_request') return 0;
     // 只提升当前绑定的只读入口。是否已选中页面仍由服务端在每次调用时检查。
     if (preview && name === 'agent-workflow-app_browser_read') return 0;
+    if (attached && name === 'agent-workflow-app_read_attachment') return 0;
     // 用户点名处理员时，直接读附件不能代替这份委派。仍只在本轮授权集合里选择。
     if (documentProcessor && /^agent-workflow(?:-app)?_process_document$/.test(name)) return 0;
     if (

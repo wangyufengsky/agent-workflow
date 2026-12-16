@@ -37,7 +37,14 @@ function canonical(value: unknown): unknown {
 function stablePart(p: Row['parts'][number]) {
   switch (p.type) {
     case 'text':
-      return [p.id, p.type, p.text, !!p.synthetic, !!p.ignored];
+      return [
+        p.id,
+        p.type,
+        p.text,
+        !!p.synthetic,
+        !!p.ignored,
+        ...(p.metadata?.awUserRange === undefined ? [] : [canonical(p.metadata.awUserRange)]),
+      ];
     case 'tool':
       return [
         p.id,
@@ -146,6 +153,24 @@ export function receipt(p: Tool, hash: Digest): ActionReceipt {
     code: unknown ? 'unconfirmed' : failed ? (result.match(/\b[A-Z][A-Z_]{3,35}\b/u)?.[0] ?? 'tool_error') : 'ok',
   };
 }
+// 只有 AW 组装消息时写入的坐标能区分原话和资料。普通历史文字仍按整段分析。
+function authoredText(text: string, range: unknown) {
+  if (range === undefined) return { text, start: 0 };
+  if (typeof range === 'object' && range && 'start' in range && 'end' in range) {
+    const { start, end } = range;
+    if (
+      typeof start === 'number' &&
+      typeof end === 'number' &&
+      Number.isInteger(start) &&
+      Number.isInteger(end) &&
+      start >= 0 &&
+      end >= start &&
+      end <= text.length
+    )
+      return { text: text.slice(start, end), start };
+  }
+  throw new Error('Invalid user text range');
+}
 function coordinates(m: Row, seq: number, user: boolean, goal: boolean, prior: SourceAnchor[]) {
   const anchors: SourceAnchor[] = [];
   // 目标、限制与明确更正单独保留，不占用普通事实的名额。
@@ -154,10 +179,14 @@ function coordinates(m: Row, seq: number, user: boolean, goal: boolean, prior: S
   for (const p of m.parts) {
     if (p.type !== 'text' || p.ignored || p.synthetic) continue;
     // 敏感段不入窗，也不能让独立的安全限制一起消失。密钥块与推理块不分句提取。
-    if (sensitiveContext.test(p.text) && (!user || /-----BEGIN|<\/?(?:analysis|think|reasoning)>/iu.test(p.text)))
+    const source = authoredText(p.text, user ? p.metadata?.awUserRange : undefined);
+    if (
+      sensitiveContext.test(source.text) &&
+      (!user || /-----BEGIN|<\/?(?:analysis|think|reasoning)>/iu.test(source.text))
+    )
       continue;
-    let offset = 0;
-    for (const text of statements(p.text)) {
+    let offset = source.start;
+    for (const text of statements(source.text)) {
       const start = p.text.indexOf(text, offset);
       offset = start + text.length;
       if (sensitiveContext.test(text)) continue;

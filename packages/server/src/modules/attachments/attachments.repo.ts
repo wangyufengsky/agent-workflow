@@ -1,5 +1,5 @@
 import { type AttachmentDTO, type AttachmentOwnerKind, attachmentOriginSchema, officeMetaSchema } from '@aw/shared';
-import { and, asc, eq, inArray, lt, notExists } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, notExists } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { attachmentRefsTable, attachmentsTable } from './attachments.table.ts';
 
@@ -73,6 +73,16 @@ export function createAttachmentsRepo(db: DbExecutor) {
         .orderBy(asc(r.createdAt), asc(r.ordinal))
         .all()
         .map(({ attachment }) => toAttachment(attachment));
+    },
+    recentNames(owner: Owner, limit: number) {
+      return db
+        .select({ id: a.id, name: a.name })
+        .from(r)
+        .innerJoin(a, eq(a.id, r.attachmentId))
+        .where(and(eq(r.ownerKind, owner.kind), eq(r.ownerId, owner.id)))
+        .orderBy(desc(r.createdAt), desc(r.ordinal), desc(a.id))
+        .limit(limit)
+        .all();
     },
     deleteRefs(kind: AttachmentOwnerKind, ownerIds: readonly string[]): void {
       db.delete(r)

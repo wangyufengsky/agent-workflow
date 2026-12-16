@@ -793,6 +793,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     text: string,
     model: string | null,
     turn: Turn,
+    userRange?: { start: number; end: number },
   ): Promise<void> {
     const directory = turn.directory;
     const commandText = turn.command;
@@ -811,6 +812,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       efforts: turn.efforts,
       ...(model === null ? {} : { model: parseModelRef(model) }),
       system: atSend(c.id, turn, systemText),
+      ...(userRange && { userRange }),
       text,
     };
     unit.transact(() => {
@@ -2483,7 +2485,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
               : [];
           for (const file of plan?.user.attachments ?? []) inherited.push(attachments.get(file.id));
           const selected = [...new Map([...inherited, ...sent].map((a) => [a.id, a])).values()];
-          const section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX);
+          const section = selected.length
+            ? attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX)
+            : settings.get('ai.contextEngine') &&
+                /附件|上传|资料|证据|原件|截图|已发.{0,8}文件|attachment|uploaded|evidence/iu.test(text)
+              ? attachments.recentReferences({ kind: AttachmentOwnerKind.AssistantMessage, id })
+              : '';
           const memory = deps.memory.context(c.projectId, turn.intent);
           const baseSystem = `${systemText}\n\n${memory}`;
           const updates = queued.map((m) => m.text);
@@ -2528,13 +2535,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
               ErrorCode.AssistantBusy,
               'Assistant stopped before the message was sent; your draft is retained',
             );
+          // 以组装时的位置为准，不在用户正文中搜索附件标题或猜测分隔符。
+          if (handoff) updates.push(handoff);
+          const prefix = updates.length ? updates.join('\n\n') + '\n\n' : '';
           await prompt(
             c,
             sessionId,
             turnSystem,
-            [...updates, ...(handoff === '' ? [] : [handoff]), text, ...(section === '' ? [] : [section])].join('\n\n'),
+            prefix + text + (section ? '\n\n' + section : ''),
             model,
             turn,
+            prefix || section ? { start: prefix.length, end: prefix.length + text.length } : undefined,
           );
           if (continuation !== undefined && continuation.consumedAt === null) repo.consumeContinuation(id, clock.now());
         },
