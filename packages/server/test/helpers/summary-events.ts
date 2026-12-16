@@ -13,7 +13,7 @@ export async function settleSummary(t: TestApp, id: string, timeoutMs = 20000) {
     );
     const settled = () => {
       const status = last.get(id)?.status;
-      return status !== 'queued' && status !== 'generating';
+      return status !== 'queued' && status !== 'generating' && status !== 'generated';
     };
     if (!settled())
       await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && settled(), timeoutMs);

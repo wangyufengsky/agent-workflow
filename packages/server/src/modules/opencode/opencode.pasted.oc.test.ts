@@ -38,16 +38,21 @@ it.each([
       if (input) {
         if (body.tools?.length) throw new Error('Manager received tools');
         const text = input.history.map((p) => p.text).join('\n');
-        const source = [...text.matchAll(/(?:record |\/api\/batch\/)(\d+)\/(?:179|279) /gu)].map(
-          (m) => Number(m[1]) + (access ? 1 : 0),
+        const source = new Set(
+          [...text.matchAll(/(?:record |\/api\/batch\/)(\d+)\/(?:179|279) /gu)].map(
+            (m) => Number(m[1]) + (access ? 1 : 0),
+          ),
         );
-        for (const n of new Set(source)) {
+        const count = Number(input.previous?.split(' ')[1] ?? 0);
+        if (count !== batches.size) throw new Error('Missing previous handoff');
+        for (const n of source) {
           if (batches.has(n)) throw new Error('Repeated batch');
           batches.add(n);
         }
-        steps.push({ source: [...new Set(source)], previous: !!input.previous, model: body.model });
+        steps.push({ source: [...source], previous: !!input.previous, model: body.model });
         return JSON.stringify({
-          handoff: '已核对 ' + batches.size + ' 组日志。只统计错误。' + (text.includes(forbidden) ? forbidden : ''),
+          handoff:
+            '已核对 ' + (count + source.size) + ' 组日志。只统计错误。' + (text.includes(forbidden) ? forbidden : ''),
         });
       }
       if (!body.tools?.length || body.model !== 'primary') return 'title';
@@ -100,6 +105,31 @@ it.each([
     };
     const rows = [];
     let advances = 0;
+    const observe = async (turn: number, sent: string) => {
+      const { budget } = (await t.call(getAssistantContextOp, { id })).body;
+      const w = budget?.window;
+      if (!w || !budget) throw new Error('No budget');
+      const total = budget.after + w.margin;
+      if (w.generation > advances) {
+        advances++;
+        expect(sent).toContain('已核对 ' + (turn - 1) + ' 组日志');
+        expect(total).toBeLessThanOrEqual(103500);
+      }
+      expect(w.generation).toBe(advances);
+      const retained = sent.includes(salt);
+      expect(retained).toBe(advances === 0);
+      expect(total).toBeLessThan(172500);
+      return {
+        turn,
+        retained,
+        after: budget.after,
+        margin: w.margin,
+        total,
+        generation: w.generation,
+        covered: w.covered,
+        requestId: w.requestId,
+      };
+    };
     for (let turn = 1; turn <= 28; turn++) {
       const records = Array.from({ length: access ? 180 : 280 }, (_, i) =>
         access
@@ -115,36 +145,19 @@ it.each([
         : '只统计本批次错误，不要写文件。\n' + verb + (access ? '核对以下日志中的超时请求：\n' : '核对以下日志：\n');
       const sent = await send(prompt + records);
       expect(sent).toContain(access ? '/api/batch/' + (turn - 1) + '/179 ' : 'record ' + turn + '/279 ');
-      const { budget } = (await t.call(getAssistantContextOp, { id })).body;
-      const w = budget?.window;
-      if (!w || !budget) throw new Error('No budget');
-      const total = budget.after + w.margin;
-      if (w.generation > advances) {
-        advances++;
-        expect(sent).toContain('已核对 ' + (turn - 1) + ' 组日志');
-        expect(total).toBeLessThanOrEqual(103500);
-      }
-      expect(w.generation).toBe(advances);
-      const retained = sent.includes(salt);
-      expect(retained).toBe(advances === 0);
-      expect(total).toBeLessThan(172500);
-      rows.push({
-        turn,
-        retained,
-        after: budget.after,
-        margin: w.margin,
-        total,
-        generation: w.generation,
-        covered: w.covered,
-        requestId: w.requestId,
-      });
+      rows.push(await observe(turn, sent));
     }
-    expect(advances).toBeGreaterThanOrEqual(2);
+    // 第 28 批也可能正好触发空闲交接。此时本次已发请求仍属于前一代。
+    expect(steps.length).toBeGreaterThanOrEqual(2);
     if (access) expect(counts).toEqual(Array(28).fill(180));
-    await send('核对接口返回的 <think> 标签。' + forbidden);
+    const followUp = await observe(29, await send('核对接口返回的 <think> 标签。' + forbidden));
+    expect(advances).toBe(steps.length);
+    expect(advances).toBeGreaterThanOrEqual(2);
     expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
     reviewing = true;
-    expect(await send('只回查第一轮日志的开头。')).toContain(forbidden);
+    const lookup = await send('只回查第一轮日志的开头。');
+    expect(lookup).toContain(forbidden);
+    expect(lookup).toContain('已核对 28 组日志');
     expect(await send('继续。')).toContain(forbidden);
     expect(recent).toEqual([false, false, true, false]);
     expect([...batches]).toEqual(Array.from({ length: 28 }, (_, i) => i + 1));
@@ -154,7 +167,7 @@ it.each([
     if (process.env.AW_PASTE_EVIDENCE)
       await writeFile(
         process.env.AW_PASTE_EVIDENCE + '-' + name + '.json',
-        JSON.stringify({ rows, recent, advances, steps, counts, peak: model.peak() }),
+        JSON.stringify({ rows, followUp, recent, advances, steps, counts, peak: model.peak() }),
       );
   } finally {
     await t.close();

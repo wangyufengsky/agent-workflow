@@ -163,7 +163,7 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
         if (w.generation < gen) problems.add('reverted checkpoint');
         const latest = handoffs.at(-1);
         if (w.generation !== gen) {
-          if (!latest || !latest.reads.length || latest.applied || latest.last !== w.last || w.generation !== gen + 1)
+          if (!latest?.reads.length || latest.applied || latest.last !== w.last || w.generation !== gen + 1)
             problems.add('uncovered boundary');
           if (latest) latest.applied = calls;
         }

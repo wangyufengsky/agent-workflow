@@ -40,6 +40,7 @@ import {
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { handoffText } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { assistantPermissionRules } from '../opencode/index.ts';
@@ -77,7 +78,9 @@ async function bodyOf(req: IncomingMessage) {
 }
 
 /** 本地模型仅指定工具调用；真实 opencode 决定文件边界，测试不替代工具或权限判断。 */
-const overflowRequests: number[] = [];
+const overflowRequests: string[] = [];
+const handoffMarker = '用户的核验请求尚未完成，接下来继续核对。';
+const handoffTools: string[][] = [];
 function scriptedModel(): Server {
   let recovered = false;
   return createServer((req, res) => {
@@ -87,12 +90,14 @@ function scriptedModel(): Server {
       const last = messages.at(-1);
       const text =
         typeof last?.content === 'string' ? last.content : (last?.content ?? []).map((p) => p.text ?? '').join('');
+      const packet = last?.role === 'user' ? handoffText(text) : undefined;
+      if (packet) handoffTools.push(tools.map((t) => t.function.name));
       if (last?.role === 'user' && text.includes('VERIFY_DEVELOPMENT'))
         developmentMenus.push(tools.map((tool) => tool.function.name));
       if (last?.role === 'user' && text.includes('VERIFY_BOUND_MODEL'))
         modelRequests.push({ model, effort: reasoning_effort });
       if (text.includes('VERIFY_ASSISTANT_OVERFLOW') && tools.length)
-        overflowRequests.push(Buffer.byteLength(JSON.stringify({ messages, tools })));
+        overflowRequests.push(JSON.stringify({ messages, tools }));
       if (!recovered && last?.role === 'user' && text.includes('VERIFY_ASSISTANT_OVERFLOW')) {
         recovered = true;
         res.writeHead(400, { 'content-type': 'application/json' });
@@ -121,14 +126,23 @@ function scriptedModel(): Server {
         !review && last?.role === 'user' && tools.length > 0 && text.includes(TOOL_PREFIX) && text.endsWith('}')
           ? callSchema.parse(JSON.parse(text.slice(text.lastIndexOf(TOOL_PREFIX) + TOOL_PREFIX.length)))
           : undefined;
-      const delta =
-        instruction === undefined
+      const workspace = 'WORKSPACE_FACT_7182';
+      const delta = packet
+        ? {
+            role: 'assistant',
+            content: JSON.stringify({
+              handoff: packet.history.some((p) => p.text.includes(workspace))
+                ? '核对工作区的待办，已确认事实 ' + workspace
+                : handoffMarker,
+            }),
+          }
+        : instruction === undefined
           ? {
               role: 'assistant',
               content:
                 review && !text.includes('MALFORMED_REVIEW')
                   ? JSON.stringify({ decision: 'once', reason: '用户要求查看工作目录。' })
-                  : JSON.stringify(messages).includes('WORKSPACE_FACT_7182')
+                  : JSON.stringify(messages).includes(workspace)
                     ? '记住工作区事实 WORKSPACE_FACT_7182'
                     : 'done',
             }
@@ -214,7 +228,11 @@ it('@opencode 受管助手真实超窗后在原会话压缩重发一次，抽屉
   });
   expect(body.management?.events.filter((e) => e.status === 'native')).toEqual([]);
   expect(overflowRequests).toHaveLength(2);
-  expect(overflowRequests[1]).toBeLessThan(overflowRequests[0] ?? 0);
+  expect(handoffTools).toEqual([[]]);
+  expect(body.management?.applied).toBe(true);
+  expect(overflowRequests[0]).not.toContain(handoffMarker);
+  expect(overflowRequests[1]).toContain(handoffMarker);
+  expect(Buffer.byteLength(overflowRequests[1] ?? '')).toBeLessThan(Buffer.byteLength(overflowRequests[0] ?? ''));
   expect(t.logs.filter((l) => l.msg === 'assistant context recovery continued')).toHaveLength(1);
   expect(advertisedTools.has('agent-workflow-app_recall')).toBe(true);
 });
@@ -605,7 +623,7 @@ it('@opencode 开发会话待办从进行中到已完成，手动压缩后保留
   const current = continuationRequests.length;
   await ask(`${CONTINUATION_TEST} 工作区的事实是什么？`);
   expect(continuationRequests.length).toBeGreaterThan(current);
-  expect(JSON.stringify(continuationRequests.at(-1))).toContain('WORKSPACE_FACT_7182');
+  expect(JSON.stringify(continuationRequests.at(-1))).toContain('核对工作区的待办，已确认事实 WORKSPACE_FACT_7182');
 });
 
 it('@opencode 按消息分支只保留当时上下文，连续撤销与恢复保留原索引，冲突不写其他路径', async () => {
