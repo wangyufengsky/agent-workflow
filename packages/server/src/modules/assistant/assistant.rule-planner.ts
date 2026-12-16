@@ -14,7 +14,7 @@ import {
   ScheduleRunTrigger as T,
   transition,
 } from '@aw/shared';
-import { and, asc, desc, eq, isNotNull, isNull, lte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, lte, ne, sql } from 'drizzle-orm';
 import { intentConflict } from './assistant.dispatch.ts';
 import {
   corruptedRule,
@@ -133,6 +133,20 @@ export function createRulePlanner(
       wakeAt: null,
       nextRunAt: null,
     });
+  }
+  // 手动试跑也能多次重试。暂停会推进修订，只有同规则向前追溯到实际到期的一次，才可结算该时刻。
+  function scheduledOrigin(run: Run) {
+    if (!run.retryOf) return run.trigger !== T.Manual;
+    const origin = db.get<{ trigger: T }>(sql`
+    WITH RECURSIVE chain(ordinal, retry_of, run_trigger) AS (
+      SELECT ordinal, retry_of, run_trigger FROM ${runs} WHERE id=${run.id}
+      UNION ALL
+      SELECT earlier.ordinal, earlier.retry_of, earlier.run_trigger
+      FROM ${runs} AS earlier JOIN chain ON earlier.id=chain.retry_of
+      WHERE earlier.rule_id=${run.ruleId} AND earlier.ordinal<chain.ordinal
+    ) SELECT run_trigger AS "trigger" FROM chain WHERE retry_of IS NULL
+   `);
+    return origin?.trigger === T.OnTime || origin?.trigger === T.CatchUp;
   }
   function record(row: Rule, dueAt: number, missed: number, trigger: T, status: S = S.Pending, retryOf?: string) {
     const id = randomUUID();
@@ -284,10 +298,7 @@ export function createRulePlanner(
             : undefined;
         if (runId && runId !== retry?.id) throw conflict();
         const failedOnce =
-          row.status === R.Paused &&
-          row.spec.frequency.kind === 'once' &&
-          !!retry &&
-          (retry.trigger !== T.Manual || !!retry.retryOf);
+          row.status === R.Paused && row.spec.frequency.kind === 'once' && !!retry && scheduledOrigin(retry);
         if (
           row.status === R.Active &&
           row.spec.frequency.kind === 'once' &&
@@ -434,6 +445,7 @@ export function createRulePlanner(
   }
   return {
     view,
+    scheduledOrigin,
     patch,
     move,
     halt,

@@ -1,4 +1,4 @@
-import { needsSpecificCheck } from '@aw/shared';
+import { checkCondition, needsSpecificCheck } from '@aw/shared';
 import { WEEKDAYS_SHOWN, weekdayLabel } from '../../copy/schedules.ts';
 import { RULES_COPY as C } from '../../copy/session-rules.ts';
 import { CheckFields } from './check-fields.tsx';
@@ -21,6 +21,7 @@ export function RuleFields({
   endError?: string | undefined;
 }) {
   const set = (changes: Partial<RuleDraft>) => update({ ...d, ...changes });
+  const unsupported = d.targetKind !== 'none' && checkCondition(d.targetKind, d.stopWhen) === 'unsupported';
   const calendar = d.kind === 'daily' || d.kind === 'weekly';
   const once = d.kind === 'at' || d.kind === 'delay';
   return (
@@ -177,13 +178,26 @@ export function RuleFields({
             <textarea
               className="textarea"
               rows={2}
-              placeholder={C.conditionHint}
+              aria-invalid={unsupported || undefined}
+              aria-describedby={d.targetKind !== 'none' ? 'rule-check-condition' : undefined}
+              placeholder={d.targetKind === 'none' ? C.conditionHint : C.stopExample}
               maxLength={2000}
               value={d.stopWhen}
               onChange={(e) => set({ stopWhen: e.target.value })}
             />
           </label>
-          <p className={s.quiet}>{C.ends}</p>
+          {d.targetKind === 'none' ? (
+            <p className={s.quiet}>{C.ends}</p>
+          ) : (
+            <p
+              id="rule-check-condition"
+              role={unsupported ? 'alert' : undefined}
+              className={unsupported ? s.warn : s.quiet}
+            >
+              {unsupported && C.conditionUnsupported}
+              {d.targetKind === 'service' ? C.statusCondition : C.stateCondition}
+            </p>
+          )}
         </div>
       </details>
       {!once && !d.max && !d.end && !d.stopWhen.trim() && <p className={s.quiet}>{C.continuous}</p>}

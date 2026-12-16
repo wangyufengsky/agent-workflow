@@ -101,7 +101,7 @@ function Editor({
   const label = proposal ? C.proposal : rule ? C.edit : C.create;
   const submit = (type: A) => {
     if (proposal && spec) {
-      approve.mutate({ id: proposal.id, ruleSpec: spec }, { onSuccess: close });
+      approve.mutate({ id: proposal.id, ruleSpec: spec, expectedZone: zone }, { onSuccess: close });
       return;
     }
     action.mutate(
@@ -229,16 +229,27 @@ function Editor({
             {confirmedZone !== zone && (
               <div role="alert" className={s.warn}>
                 {C.zoneChanged}
-                <Button size="sm" onClick={() => confirmZone(zone)}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    confirmZone(zone);
+                    approve.reset();
+                    action.reset();
+                  }}
+                >
                   {C.applyZone}
                 </Button>
               </div>
             )}
-            {!preview?.spec && !endError && !!draft.title.trim() && !!draft.instruction.trim() && (
-              <p role="alert" className={s.warn}>
-                {draft.at || draft.end ? C.noTime : C.invalid}
-              </p>
-            )}
+            {!preview?.spec &&
+              preview?.validCondition !== false &&
+              !endError &&
+              !!draft.title.trim() &&
+              !!draft.instruction.trim() && (
+                <p role="alert" className={s.warn}>
+                  {draft.at || draft.end ? C.noTime : C.invalid}
+                </p>
+              )}
           </>
         )}
       </div>

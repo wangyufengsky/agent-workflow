@@ -45,6 +45,7 @@ export const checkEvidenceSchema = z.object({
     .enum([
       'offline',
       'target',
+      'condition',
       'redirect',
       'mismatch',
       'unavailable',

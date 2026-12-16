@@ -164,39 +164,47 @@ it('R4b 目标错配或跳转时，模型无法以 unchanged 或 satisfied 冒�
   expect(probe.hits).toHaveLength(1);
 });
 
-it.each(['检查 CI 构建 #118 并核对测试服务是否恢复', '按固定编号核对测试构建，在恢复时通知我。'])(
-  'R4b 不能用本地时钟、最近任务和模型断言代替检查 %s',
-  async (instruction) => {
-    const spec = {
-      title: '未绑定',
-      instruction,
-      frequency: { kind: 'once' as const, delaySeconds: 1 },
-      changesOnly: true,
-    };
-    const rule = (await t.call(changeSessionRuleOp, { id, clientKey: randomUUID(), action: 'create', spec })).body;
-    const prompt = t.fake.promptAssistant.bind(t.fake);
-    vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
-      const { runId, revision } = JSON.parse(input.text);
-      t.fake.enqueue(
-        script()
-          .callAppTool('report_schedule_result', {
-            runId,
-            revision,
-            disposition: 'unchanged',
-            summary: '无变化',
-            evidence: '本地时间',
-          })
-          .text('无变化'),
-      );
-      return prompt(input);
-    });
-    await advance(1000);
-    const get = async () => (await t.call(sessionRuleRunsOp, { id, ruleId: rule.id })).body.items[0];
-    await vi.waitFor(async () => expect((await get())?.finishedAt).toBeTypeOf('number'));
-    expect(await get()).toMatchObject({ status: 'blocked', observation: { state: 'blocked', problem: 'target' } });
-    expect(probe.hits).toEqual([]);
-  },
-);
+it.each([
+  '检查 CI 构建 #118 并核对测试服务是否恢复',
+  '按固定编号核对测试构建，在恢复时通知我。',
+  '每小时检查支付网关接口能否访问，恢复就通知我',
+  '核对收单通道能否连通。',
+  'Monitor the upstream endpoint for availability',
+  '检查工单 ABC-419 是否已处理，恢复就通知',
+  '每小时查看支付通道有没有响应，附上本地时间。',
+  '检查订单 PAY-774 的发货进度。',
+  '核对 staging.payments.internal:8900 还能访问吗',
+  '检查远端交易服务的响应延迟，同时报告 Git 分支',
+])('R4b 不能用本地时钟、最近任务和模型断言代替检查 %s', async (instruction) => {
+  const spec = {
+    title: '未绑定',
+    instruction,
+    frequency: { kind: 'once' as const, delaySeconds: 1 },
+    changesOnly: true,
+  };
+  const rule = (await t.call(changeSessionRuleOp, { id, clientKey: randomUUID(), action: 'create', spec })).body;
+  const prompt = t.fake.promptAssistant.bind(t.fake);
+  vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
+    const { runId, revision } = JSON.parse(input.text);
+    t.fake.enqueue(
+      script()
+        .callAppTool('report_schedule_result', {
+          runId,
+          revision,
+          disposition: 'unchanged',
+          summary: '无变化',
+          evidence: '本地时间',
+        })
+        .text('无变化'),
+    );
+    return prompt(input);
+  });
+  await advance(1000);
+  const get = async () => (await t.call(sessionRuleRunsOp, { id, ruleId: rule.id })).body.items[0];
+  await vi.waitFor(async () => expect((await get())?.finishedAt).toBeTypeOf('number'));
+  expect(await get()).toMatchObject({ status: 'blocked', observation: { state: 'blocked', problem: 'target' } });
+  expect(probe.hits).toEqual([]);
+});
 
 it('R4b 规则清单在模型中显示检查对象与类型，已授权的完整地址只保留在用户侧', async () => {
   const spec = {
@@ -213,4 +221,72 @@ it('R4b 规则清单在模型中显示检查对象与类型，已授权的完整
   const output = t.fake.toolCalls[0]?.result;
   expect(output).toMatchObject({ items: [{ spec: { check: { kind: 'service', id: probe.service.id } } }] });
   expect(JSON.stringify(output)).not.toContain(probe.origin);
+});
+
+it.each([
+  [503, '首次 HTTP 503 就通知并停止', 'satisfied'],
+  [200, '首次 HTTP 503 就通知并停止', 'failed'],
+  [503, '服务恢复', 'failed'],
+  [200, '服务恢复', 'satisfied'],
+  [503, 'HTTP 状态码为 503', 'satisfied'],
+  [200, 'HTTP 200', 'satisfied'],
+  [503, 'HTTP 503', 'failed', 'unchanged'],
+] as const)(
+  'R-D 停止条件绑定本次实际返回 HTTP %i，%s，结果 %s',
+  async (http, stopWhen, expected, disposition: 'satisfied' | 'unchanged' = 'satisfied') => {
+    if (http === 200) await (await fetch(probe.service.url)).text();
+    const spec = {
+      title: '支付网关',
+      instruction: '只检查这项网关',
+      stopWhen,
+      check: probe.service,
+      changesOnly: true,
+      frequency: { kind: 'once' as const, delaySeconds: 1 },
+    };
+    const rule = await t.call(changeSessionRuleOp, { id, action: 'create', spec, clientKey: randomUUID() });
+    expect(rule.status).toBe(200);
+    const prompt = t.fake.promptAssistant.bind(t.fake);
+    vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
+      const { runId, revision } = JSON.parse(input.text);
+      t.fake.enqueue(
+        script()
+          .callAppTool('report_schedule_result', {
+            runId,
+            revision,
+            disposition,
+            summary: '达到停止条件',
+            evidence: 'HTTP ' + (stopWhen.includes('503') ? 503 : 200),
+          })
+          .text('完成'),
+      );
+      return prompt(input);
+    });
+    await advance(1000);
+    const get = async () => (await t.call(sessionRuleRunsOp, { id, ruleId: rule.body.id })).body.items[0];
+    await vi.waitFor(async () => expect((await get())?.finishedAt).toBeTypeOf('number'));
+    expect(await get()).toMatchObject({ status: expected, observation: { id: probe.service.id, http } });
+    expect(t.fake.toolCalls[0]?.isError).toBe(expected !== 'satisfied');
+    expect(probe.hits).toHaveLength(http === 200 ? 2 : 1);
+    expect(t.fake.prompts[0]?.text).not.toContain(probe.origin);
+  },
+);
+it.each([
+  '连续两次 HTTP 503',
+  'HTTP 200 或 HTTP 503',
+  '平均耗时低于 100ms',
+  'HTTP 302',
+  '响应正文里有 ok',
+  '没有出现 HTTP 503',
+])('R-D 拒绝不能按一次观测判定的停止条件 %s', async (stopWhen) => {
+  const spec = {
+    title: '核对服务',
+    instruction: '只查询当前授权的地址',
+    frequency: { kind: 'interval' as const, minutes: 10 },
+    changesOnly: false,
+    check: probe.service,
+    stopWhen,
+  };
+  const result = await t.call(changeSessionRuleOp, { id, clientKey: randomUUID(), action: 'create', spec });
+  expect(result.status).toBe(400);
+  expect(probe.hits).toEqual([]);
 });

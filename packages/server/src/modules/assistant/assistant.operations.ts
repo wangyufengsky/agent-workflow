@@ -131,8 +131,8 @@ export function assistantOperations(
       conversations.get(id);
       return { items: confirmations.list(id) };
     }),
-    implement(confirmAssistantCallOp, ({ id, alwaysAllow, ruleSpec, contact }) =>
-      confirmations.confirm(id, alwaysAllow === true, ruleSpec, contact),
+    implement(confirmAssistantCallOp, ({ id, alwaysAllow, ruleSpec, contact, expectedZone }) =>
+      confirmations.confirm(id, alwaysAllow === true, ruleSpec, contact, expectedZone),
     ),
     implement(cancelAssistantCallOp, ({ id }) => confirmations.cancel(id)),
   ];

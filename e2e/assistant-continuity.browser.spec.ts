@@ -734,3 +734,104 @@ for (const theme of ['codex', 'dracula'] as const)
       await patchSettings(request, { 'ui.theme': original['ui.theme'] });
     }
   });
+
+for (const theme of ['codex', 'dracula'] as const)
+  test(
+    'R-E R-H 核对目标，时区冲突保留待确认与草稿，按新预览提交 ' + theme,
+    async ({ page, request, ownConversation }) => {
+      const original = await (await request.get(API_BASE + '/settings', { headers: AUTH })).json();
+      const id = await conversation(request, ownConversation, '网关排查');
+      const url = 'https://sample.example.invalid/payments/health';
+      const endpoint = API_BASE + '/assistant/session-rules?view=clock';
+      const actual = await (await request.get(endpoint, { headers: AUTH })).json();
+      const staleZone = actual.zone === 'Asia/Tokyo' ? 'America/New_York' : 'Asia/Tokyo';
+      let stale = true;
+      await page.route('**/assistant/session-rules?view=clock', async (r) => {
+        const response = await r.fetch();
+        const data = await response.json();
+        await r.fulfill({ response, json: { ...data, zone: stale ? staleZone : data.zone } });
+      });
+      const approved: string[] = [];
+      await page.route('**/confirmations/*/confirm', async (r) => {
+        approved.push(r.request().postDataJSON().expectedZone);
+        stale = false;
+        await r.continue();
+      });
+      const dir = process.env.AW_ASSISTANT_HISTORY_SCREENSHOTS;
+      const shot = async (name: string) => {
+        if (dir) await page.screenshot({ path: join(dir, name + '-' + theme + '.png'), animations: 'disabled' });
+      };
+      try {
+        await patchSettings(request, { 'ui.theme': theme });
+        await page.setViewportSize(theme === 'codex' ? { width: 1280, height: 880 } : { width: 1024, height: 700 });
+        await page.goto('/?conversation=' + id);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        const composer = page.getByLabel('告诉助手，或开始任务', { exact: true });
+        await queueAssistantTurn(request, [
+          appTool('manage_session_schedule', {
+            action: 'create',
+            spec: {
+              title: '支付网关检查',
+              instruction: '核对授权的网关',
+              changesOnly: true,
+              frequency: { kind: 'daily', time: '15:00' },
+              stopWhen: '首次 HTTP 503 就通知并停止',
+              check: { kind: 'service', id: 'payments', url },
+            },
+          }),
+          { type: 'text', text: '请核对目标。' },
+        ]);
+        await composer.fill('每天检查网关');
+        await composer.press('ControlOrMeta+Enter');
+        const card = page.getByTestId('confirmation-card').filter({ hasText: '核对并编辑规则' }).first();
+        await expect(card).toContainText(url);
+        await expect(card).toContainText('payments');
+        await expect(card).toContainText('GET');
+        await expect(card).toContainText(staleZone);
+        await expect(card).toContainText('15:00:00');
+        await shot('RH-card');
+        const direct = theme === 'codex';
+        const editor = page.getByRole('dialog');
+        const confirm = direct
+          ? card.getByRole('button', { name: '确认', exact: true })
+          : editor.getByRole('button', { name: '确认并执行' });
+        if (!direct) {
+          await card.getByRole('button', { name: '核对并编辑规则' }).press('Enter');
+          await editor.getByLabel('任务名称').fill('重试保留的修改');
+          const stop = editor.getByLabel('满足以下条件时停止');
+          await stop.fill('连续两次 HTTP 503');
+          await expect(confirm).toBeDisabled();
+          await expect(stop).toHaveAccessibleDescription(/一次检查/);
+          await stop.fill('HTTP 503');
+        }
+        const response = () =>
+          page.waitForResponse((r) => r.url().endsWith('/confirm') && r.request().method() === 'POST');
+        const rejected = response();
+        await confirm.press('Enter');
+        expect((await rejected).status()).toBe(409);
+        expect(approved).toEqual([staleZone]);
+        const container = direct ? card : editor;
+        await expect(container).toContainText(actual.zone);
+        if (!direct) {
+          await expect(editor.getByLabel('任务名称')).toHaveValue('重试保留的修改');
+          await expect(editor.getByLabel('只读检查地址')).toHaveValue(url);
+          await expect(confirm).toBeDisabled();
+          await editor.getByRole('button', { name: '使用新时区' }).press('Enter');
+        }
+        await shot('RH-recheck');
+        const accepted = response();
+        await confirm.press('Enter');
+        expect((await (await accepted).json()).result.ok).toBe(true);
+        expect(approved).toEqual([staleZone, actual.zone]);
+        await expect(editor).toBeHidden();
+        const rules = await (
+          await request.get(API_BASE + '/assistant/session-rules?id=' + id, { headers: AUTH })
+        ).json();
+        expect(rules.items).toMatchObject([
+          { title: direct ? '支付网关检查' : '重试保留的修改', zone: actual.zone, spec: { check: { url } } },
+        ]);
+      } finally {
+        await patchSettings(request, { 'ui.theme': original['ui.theme'] });
+      }
+    },
+  );

@@ -26,7 +26,13 @@ import { useCancelCall, useConfirmCall } from './assistant.queries.ts';
 import styles from './cards.module.css';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { openCollaboration } from './collaboration-status.ts';
-import { ContinuityProposal, canReviewFailedContact, isContinuity, needsDestination } from './continuity-proposal.tsx';
+import {
+  ContinuityProposal,
+  canReviewFailedContact,
+  isContinuity,
+  needsDestination,
+  useSchedulePreview,
+} from './continuity-proposal.tsx';
 import { DelegationProposal } from './delegation-proposal.tsx';
 import { InputSummary } from './input-summary.tsx';
 import { RequirementsImpact } from './requirements-impact.tsx';
@@ -138,6 +144,7 @@ function BrowserActionProposal({ input }: { input: Record<string, unknown> }) {
 /** A write or critical call of the assistant waiting for the user (15 §4): what it does, to what, in words. */
 export function ConfirmationCard({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   const confirm = useConfirmCall();
+  const schedule = useSchedulePreview(confirmation);
   const cancel = useCancelCall();
   const pending = confirmation.status === AssistantConfirmationStatus.Pending;
   const critical = confirmation.risk === OperationRisk.Critical;
@@ -155,7 +162,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
     ...gitInitPreviewQuery(gitInitPath ?? ''),
     enabled: pending && gitInitPath !== undefined,
   });
-  const awaitsPreview = gitInitPath !== undefined && !gitInit.isSuccess;
+  const awaitsPreview = (gitInitPath !== undefined && !gitInit.isSuccess) || schedule.blocked;
   if (confirmation.executing)
     return (
       <section className={styles.outcome} role="status" data-testid="confirmation-card">
@@ -183,7 +190,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         </span>
       </header>
       {isContinuity(confirmation) ? (
-        <ContinuityProposal confirmation={confirmation} />
+        <ContinuityProposal confirmation={confirmation} preview={schedule} />
       ) : isBrowser ? (
         <BrowserActionProposal input={confirmation.input} />
       ) : confirmation.operationId === delegateConversationOp.id ? (
@@ -227,7 +234,12 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
                 size="sm"
                 pending={confirm.isPending && confirm.variables?.alwaysAllow === false}
                 disabled={busy || awaitsPreview}
-                onClick={() => confirm.mutate({ id: confirmation.id, alwaysAllow: false })}
+                onClick={() =>
+                  confirm.mutate(
+                    { id: confirmation.id, alwaysAllow: false, ...(schedule.zone && { expectedZone: schedule.zone }) },
+                    { onError: schedule.refresh },
+                  )
+                }
               >
                 {C.confirm}
               </Button>

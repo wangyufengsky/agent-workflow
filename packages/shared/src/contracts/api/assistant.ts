@@ -272,6 +272,7 @@ export type AssistantConfirmationDTO = z.infer<typeof assistantConfirmationSchem
 
 export const confirmAssistantCallRequestSchema = z.object({
   ruleSpec: ruleSpecSchema.optional(),
+  expectedZone: z.string().min(1).max(120).optional(),
   contact: contactApprovalSchema.optional(),
   id: z.string(),
   /** Also add the operation to `assistant.alwaysAllow`; write risk only (D27). */

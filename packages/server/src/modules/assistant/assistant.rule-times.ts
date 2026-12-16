@@ -1,4 +1,4 @@
-import { AppError, ErrorCode, previewCheck, type RuleFrequency, type RuleSpec } from '@aw/shared';
+import { AppError, checkCondition, ErrorCode, previewCheck, type RuleFrequency, type RuleSpec } from '@aw/shared';
 
 export { nextCheck } from '@aw/shared';
 
@@ -6,6 +6,8 @@ import { foldDueTimes, nextRunAfter } from '../schedules/index.ts';
 
 // 一次性延迟只在服务端接收时解释一次。日历按系统时区，间隔按 UTC 锚点。
 export function planCheck(spec: RuleSpec, now: number, zone: string, used = 0) {
+  if (spec.check && checkCondition(spec.check.kind, spec.stopWhen) === 'unsupported')
+    throw new AppError(ErrorCode.ValidationFailed, 'This stop condition cannot be verified from a single observation');
   const { first: nextRunAt, conflict } = previewCheck(spec.frequency, now, zone, spec.endAt);
   if (
     !Number.isSafeInteger(nextRunAt) ||

@@ -82,6 +82,7 @@ export const RULES_COPY = {
       o.problem
         ? {
             target: '缺少检查目标',
+            condition: '无法判断停止条件',
             offline: '离线模式',
             redirect: '目标发生跳转',
             unavailable: '目标不可用',
@@ -130,6 +131,10 @@ export const RULES_COPY = {
   continuous: '持续运行，直到暂停',
   notify: '仅变化时通知',
   stopWhen: '满足以下条件时停止',
+  stopExample: '例如，恢复时停止。',
+  conditionUnsupported: '这项条件无法用一次检查核实。',
+  statusCondition: '可以填写“服务恢复”“服务不可用”或单个状态码，例如“HTTP 503”。重定向和鉴权失败会阻止检查。',
+  stateCondition: '可以填写“成功”或“失败”。检查按任务或构建的实际结果判断。',
   conditionHint: '例如，工作区干净时报告提交号并停止。',
   ends: '停止条件由本次检查根据证据判断。应用强制执行时间与次数上限。',
   offline: '应用退出期间不运行，重新打开最多补一次。',

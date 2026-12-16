@@ -35,15 +35,72 @@ export const ruleSpecSchema = z.object({
   stopWhen: note.optional(),
 });
 export type RuleSpec = z.infer<typeof ruleSpecSchema>;
-export function needsSpecificCheck(spec: Pick<RuleSpec, 'title' | 'instruction' | 'stopWhen' | 'check'>) {
-  // 兼容旧版文字计划。明确指向外部对象但没有绑定读入口时，只能报告缺少授权目标。
-  const text = [spec.title, spec.instruction, spec.stopWhen ?? ''].join(' ');
-  return (
-    !spec.check &&
-    /(?:\bCI(?:\/CD)?\b|https?:\/\/|流水线|(?:指定|测试)构建|(?:固定|指定)编号.{0,12}构建|构建\s*(?:#|编号|ID|[A-Z]+[-_0-9]|[0-9])|\bbuild[ #:_-]+\w|(?:指定|测试|健康检查)服务|服务(?:是否|状态|可用性|健康|端点)|health[ -]?check)/iu.test(
+type CheckIntent = Pick<RuleSpec, 'title' | 'instruction' | 'stopWhen' | 'check'>;
+export function needsSpecificCheck(spec: CheckIntent) {
+  if (spec.check) return false;
+  const text = [spec.title, spec.instruction, spec.stopWhen].join(' ');
+  // 未绑定的旧计划只能看到时钟、Git 工作区和近期项目任务。外部对象不能靠无关的项目近况作证。
+  if (
+    /(?:\bCI(?:\/CD)?\b|\b(?:https?|api|rpc|endpoint|gateway|server|uptime|availability|webhook)\b|流水线|(?:指定|测试)构建|(?:固定|指定)编号.{0,12}构建|构建\s*(?:#|编号|ID|[A-Z]+[-_0-9]|[0-9])|\bbuild[ #:_-]+\w|(?:指定|测试|健康检查)服务|服务(?:是否|状态|可用性|健康|端点|恢复)|网关|接口|站点|网址|域名|连通|健康检查|响应码|状态码|网页|health[ -]?check)/iu.test(
       text,
     )
-  );
+  )
+    return true;
+  // 按子句分别判定，附带的时区或分支要求不能替另一个对象提供证据。
+  const local =
+    /(?:当前时间|本地时间|时区|星期|日期|工作区|分支|提交号|干净|近期任务|最近任务|项目概况|\b(?:git|workspace|commit|branch|clock|time zone)\b)/iu;
+  const monitor = /(?:监测|监控|探测|可用性|能否|是否|有没有|恢复就|恢复后|\b(?:monitor|probe|reachable)\b)/iu;
+  const query = /(?:检查|核对|查询|查看|\bcheck\b)/iu;
+  function needsTarget(part: string, instruction = false) {
+    return part.split(/[，,。；;\n]|同时|并且|并(?=检查|核对|查询|查看)/u).some((clause) => {
+      if (!monitor.test(clause) && !(instruction && query.test(clause))) return false;
+      // 一般进度检查可采用项目近况。未知的指定对象必须先绑定，不以当前时钟兜底。
+      if (
+        /(?:检查|查看|核对|查询)(?:一下)?(?:项目)?(?:进度|近况|构建|状态|时间)$|^(?:构建|状态|进度|定时|例行)?检查$/u.test(
+          clause.trim(),
+        )
+      )
+        return false;
+      return !local.test(clause);
+    });
+  }
+  return needsTarget(spec.instruction, true) || needsTarget(spec.title) || needsTarget(spec.stopWhen ?? '');
+}
+
+// 服务响应码与业务成功是独立条件。只接受一次观察可以完整验证的表达式，
+// 否定、多次采样和多个状态码不能靠抽取文本里的第一个数字解释。
+export function checkCondition(kind: NonNullable<RuleSpec['check']>['kind'], stopWhen?: string) {
+  if (!stopWhen?.trim()) return;
+  const value = stopWhen
+    .trim()
+    .replace(/[。.!！]$/u, '')
+    .trim()
+    .replace(/^(?:首次|第一次|一旦|当)\s*/u, '')
+    .replace(/\s*(?:时|后|就|即)?(?:通知(?:我)?(?:并|后)?(?:停止|结束)?|停止|结束)$/u, '')
+    .trim();
+  const code = /^(?:返回\s*)?(?:HTTP\s*(?:状态码)?|状态码)\s*(?:为|等于|=|:|：)?\s*([245]\d{2})$/iu.exec(value);
+  if (code && kind === 'service') {
+    const http = Number(code[1]);
+    if (http !== 401 && http !== 403) return http;
+  }
+  if (
+    /^(?:服务|接口|网关|构建|任务)?(?:已)?(?:恢复(?:正常|可用)?|成功|完成|通过|可用|就绪|正常)$|^(?:healthy|available|success|successful|passed|completed)$/iu.test(
+      value,
+    )
+  )
+    return 'success' as const;
+  if (/^(?:服务|接口|网关|构建|任务)?(?:失败|不可用|异常)$|^(?:failed|failure|unavailable)$/iu.test(value))
+    return 'failure' as const;
+  return 'unsupported' as const;
+}
+export function ruleEvidenceSource(spec: CheckIntent) {
+  if (!spec.check)
+    return needsSpecificCheck(spec)
+      ? { kind: 'missing' as const, problem: 'target' as const }
+      : { kind: 'local' as const };
+  const condition = checkCondition(spec.check.kind, spec.stopWhen);
+  if (condition === 'unsupported') return { kind: 'missing' as const, problem: 'condition' as const };
+  return { kind: 'bound' as const, target: spec.check, condition };
 }
 
 export const ruleCommandSchema = conversationRef

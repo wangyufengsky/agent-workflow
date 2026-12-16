@@ -1,5 +1,6 @@
 import {
   type CheckTarget,
+  checkCondition,
   offsetAt,
   previewCheck,
   type RuleFrequency,
@@ -114,7 +115,12 @@ export function previewDraft(d: RuleDraft, now: number, zone = currentZone()) {
     maxRuns,
     stopWhen: d.stopWhen.trim() || undefined,
   });
-  return { ...plan, spec: result.success && !plan.conflict ? result.data : undefined };
+  const validCondition = d.targetKind === 'none' || checkCondition(d.targetKind, d.stopWhen) !== 'unsupported';
+  return {
+    ...plan,
+    validCondition,
+    spec: result.success && !plan.conflict && validCondition ? result.data : undefined,
+  };
 }
 export function toRule(d: RuleDraft, now: number, zone = currentZone()) {
   return previewDraft(d, now, zone)?.spec;

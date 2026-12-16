@@ -1,4 +1,4 @@
-import type { RuleSpec } from '@aw/shared';
+import { needsSpecificCheck, type RuleSpec } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { localDate, ruleDraft, toRule } from './rule-draft.ts';
 
@@ -67,4 +67,30 @@ it('R6 多选星期按服务端时区，今天已过跨周，缺失时刻前移�
     expect(toRule(input, Date.parse(now), zone)).toBeUndefined();
     expect(toRule({ ...input, end: end + ':01' }, Date.parse(now), zone)).toBeDefined();
   }
+});
+
+it('R-D 外部检查只提交可由实际观察判定的单次条件', () => {
+  const draft = ruleDraft({ ...base, check: { kind: 'service', id: 'health', url: 'https://example.invalid/ready' } });
+  for (const stopWhen of ['恢复时停止', 'HTTP 503', '首次 HTTP 502 就通知并停止', '服务不可用'])
+    expect(toRule({ ...draft, stopWhen }, now)?.stopWhen).toBe(stopWhen);
+  for (const stopWhen of ['连续两次超时', 'HTTP 200 或 201', 'HTTP 403', '未出现 HTTP 503'])
+    expect(toRule({ ...draft, stopWhen }, now)).toBeUndefined();
+  expect(toRule({ ...draft, targetKind: 'build', stopWhen: 'HTTP 200' }, now)).toBeUndefined();
+});
+
+it('R-D 核对每个事实来源，项目近况和普通提醒仍可直接安排', () => {
+  for (const instruction of [
+    '核对 Git 工作区是否干净，干净后报告提交号',
+    '检查最近任务是否有进展',
+    '查看本地时间和时区',
+    '明天提醒我给同事打电话',
+    '检查构建，只汇报变化',
+  ])
+    expect(needsSpecificCheck({ ...base, instruction })).toBe(false);
+  for (const instruction of [
+    '检查支付通道的响应延时，同时附上近期任务',
+    '查看未知对象的处理结果',
+    '查看 Git 分支，并核对上游订单有没有完成',
+  ])
+    expect(needsSpecificCheck({ ...base, instruction })).toBe(true);
 });

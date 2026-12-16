@@ -247,8 +247,11 @@ function useConfirmationMutation<I>(fn: (input: I) => Promise<AssistantConfirmat
 }
 
 export const useConfirmCall = () =>
-  useConfirmationMutation((input: { id: string; alwaysAllow: boolean }) =>
-    callOperation(confirmAssistantCallOp, input.alwaysAllow ? input : { id: input.id }),
+  useConfirmationMutation((input: { id: string; alwaysAllow: boolean; expectedZone?: string }) =>
+    callOperation(
+      confirmAssistantCallOp,
+      input.alwaysAllow ? input : { id: input.id, ...(input.expectedZone && { expectedZone: input.expectedZone }) },
+    ),
   );
 export const useCancelCall = () =>
   useConfirmationMutation((id: string) => callOperation(cancelAssistantCallOp, { id }));

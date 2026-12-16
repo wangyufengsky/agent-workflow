@@ -115,8 +115,9 @@ export function useAutomationAction() {
 export function useApproveRule(owner: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ruleSpec }: { id: string; ruleSpec: RuleSpec }) =>
-      callOperation(confirmAssistantCallOp, { id, ruleSpec }),
+    mutationFn: (input: { id: string; ruleSpec: RuleSpec; expectedZone: string }) =>
+      callOperation(confirmAssistantCallOp, input),
+    onError: () => client.invalidateQueries({ queryKey: ['assistant-rule-clock'] }),
     onSettled: () => refreshContinuity(client, owner),
   });
 }

@@ -3,7 +3,7 @@ import { and, desc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { sessionRules as rules, sessionRuleRuns as runs } from './assistant.rules.table.ts';
 import type { AssistantServiceDeps } from './assistant.service.ts';
 import { sessionDenied } from './assistant.session-access.ts';
-import { decodeEvidence } from './assistant.session-checks.ts';
+import { decodeEvidence, ruleTextForModel } from './assistant.session-checks.ts';
 import { sessionObservations as checks } from './assistant.sessions.table.ts';
 import { assistantTurnsTable as turns } from './assistant.table.ts';
 
@@ -180,7 +180,7 @@ export function createRuleViews({ db, settings }: Pick<AssistantServiceDeps, 'db
         const last = byId.get(item.latest ?? '');
         return {
           ...item,
-          ...('issue' in spec ? { issue: spec.issue } : { title: spec.title }),
+          ...('issue' in spec ? { issue: spec.issue } : { title: ruleTextForModel(spec.title) }),
           runRevision: last?.revision,
           disposition: last?.status,
           summary: last?.report?.summary.slice(0, 140),

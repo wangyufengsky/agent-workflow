@@ -2,12 +2,16 @@ import {
   type AssistantConfirmationDTO,
   AssistantConfirmationStatus,
   changeSessionRuleOp,
+  checkCondition,
+  needsSpecificCheck,
+  previewCheck,
   proposeSessionContactOp,
   replySessionOp,
 } from '@aw/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
+import { ErrorState } from '../../components/error-state.tsx';
 import { EXCHANGE_COPY as C, MESSAGE_LABEL } from '../../copy/continuity.ts';
 import { describeRule, RULES_COPY as R } from '../../copy/session-rules.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
@@ -16,9 +20,37 @@ import s from './continuity.module.css';
 import { accessQuery, rulesQuery } from './continuity.queries.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { ContactForm } from './exchange-contact.tsx';
+import { useRuleClock } from './rule-clock.ts';
+import { localDate } from './rule-draft.ts';
 import { RuleEditor } from './rule-editor.tsx';
 
-type Props = { confirmation: AssistantConfirmationDTO };
+export function useSchedulePreview(c: AssistantConfirmationDTO) {
+  const schedule =
+    c.operationId === changeSessionRuleOp.id && c.status === AssistantConfirmationStatus.Pending
+      ? changeSessionRuleOp.input.parse(c.input)
+      : undefined;
+  const spec = schedule?.spec;
+  const enabled = !!spec || schedule?.action === 'resume';
+  const { now, zone, query } = useRuleClock(enabled);
+  const preview = spec && zone ? previewCheck(spec.frequency, now, zone, spec.endAt) : undefined;
+  const unsupported = spec?.check && checkCondition(spec.check.kind, spec.stopWhen) === 'unsupported';
+  const blocked =
+    enabled &&
+    (!zone || query.isError || !!unsupported || !!preview?.conflict || (preview !== undefined && preview.first <= now));
+  return {
+    zone: enabled ? zone : undefined,
+    first: preview?.first,
+    blocked,
+    loading: enabled && query.isPending,
+    error: enabled && query.isError ? query.error : undefined,
+    timing: preview?.conflict ? R.endConflict : preview && preview.first <= now ? R.noTime : undefined,
+    unsupported,
+    refresh: () => {
+      if (enabled) void query.refetch();
+    },
+  };
+}
+type Props = { confirmation: AssistantConfirmationDTO; preview?: ReturnType<typeof useSchedulePreview> | undefined };
 export function isContinuity(c: AssistantConfirmationDTO) {
   return (
     c.operationId === changeSessionRuleOp.id ||
@@ -39,7 +71,7 @@ export function canReviewFailedContact(c: AssistantConfirmationDTO) {
   );
 }
 
-export function ContinuityProposal({ confirmation: c }: Props) {
+export function ContinuityProposal({ confirmation: c, preview }: Props) {
   const { data: chats } = useQuery(conversationsQuery);
   const [editing, edit] = useState(false);
   const chat = chats?.find((x) => x.id === c.conversationId);
@@ -62,7 +94,7 @@ export function ContinuityProposal({ confirmation: c }: Props) {
     );
   }
   if (c.operationId === changeSessionRuleOp.id)
-    return <ScheduleProposal confirmation={c} from={from} projectId={chat?.projectId} />;
+    return <ScheduleProposal confirmation={c} preview={preview} from={from} projectId={chat?.projectId} />;
   const plan = proposeSessionContactOp.input.parse(c.input);
   const selection = plan.approved ?? plan.selection;
   const content = plan.approved ?? plan;
@@ -124,6 +156,7 @@ function ContactRoute({ confirmation: c, from }: Props & { from: string }) {
 }
 function ScheduleProposal({
   confirmation: c,
+  preview,
   from,
   projectId,
 }: Props & { from: string; projectId: string | null | undefined }) {
@@ -138,12 +171,37 @@ function ScheduleProposal({
         {from} · {R.action[action]}
       </strong>
       {ruleId && <p>{R.ruleId(ruleId, revision)}</p>}
+      {preview?.error && <ErrorState error={preview.error} onRetry={preview.refresh} />}
+      {preview?.loading && <p className={s.quiet}>{R.loadingTime}</p>}
+      {preview?.timing && <p className={s.warn}>{preview.timing}</p>}
       {details && (
         <>
           <strong>
             {details.title} · {describeRule(details.frequency)}
           </strong>
           <p className={s.text}>{details.instruction}</p>
+          {preview?.zone && (
+            <p className={s.text}>
+              {R.zone(preview.zone)}
+              {preview.first &&
+                Number.isFinite(preview.first) &&
+                ' · ' + R.draftFirst + ' ' + localDate(preview.first, preview.zone).replace('T', ' ')}
+            </p>
+          )}
+          {details.check ? (
+            <div className={s.note}>
+              <strong>
+                {R.targetKinds[details.check.kind]} · {details.check.id}
+              </strong>
+              {details.check.kind !== 'task' && <p className={s.text}>{details.check.url}</p>}
+              <p>{details.check.kind === 'task' ? R.taskHelp : R.checkHelp}</p>
+              {details.check.kind === 'build' && <p>{R.buildHelp}</p>}
+            </div>
+          ) : (
+            <p className={s.quiet}>{projectId ? R.editorHelp : R.clockHelp}</p>
+          )}
+          {needsSpecificCheck(details) && <p className={s.warn}>{R.unbound}</p>}
+          {preview?.unsupported && <p className={s.warn}>{R.conditionUnsupported}</p>}
           {details.stopWhen && (
             <p className={s.text}>
               {R.stopWhen} · {details.stopWhen}

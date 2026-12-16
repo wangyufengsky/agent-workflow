@@ -9,6 +9,7 @@ import {
   type FollowUpView,
   followUpSchema,
   type RuleSpec,
+  type SessionRuleDTO,
   TaskStatus,
   TranscriptEntryKind,
   SessionWaitStatus as W,
@@ -36,9 +37,25 @@ const failed = new Set(['failure', 'failed', 'cancelled', 'timed_out', 'aborted'
 const unconfirmed = () => sessionDenied();
 
 // 外部检查地址只供已授权的读适配器使用，规则目录和模型上下文只提供类型与编号。
+export function ruleTextForModel(text: string) {
+  return text.replace(/https?:\/\/[^\s，。；！？、<>]+/giu, '[configured address]');
+}
 export function ruleForModel(spec: RuleSpec | null) {
-  const check = spec?.check;
-  return check ? { ...spec, check: { kind: check.kind, id: check.id } } : spec;
+  if (!spec) return null;
+  const { title, instruction, frequency, changesOnly, stopWhen, maxRuns, endAt, check } = spec;
+  return {
+    title: ruleTextForModel(title),
+    instruction: ruleTextForModel(instruction),
+    frequency,
+    changesOnly,
+    ...(stopWhen && { stopWhen: ruleTextForModel(stopWhen) }),
+    maxRuns,
+    endAt,
+    ...(check && { check: { kind: check.kind, id: check.id } }),
+  };
+}
+export function ruleReceipt({ id, revision, spec, status, nextRunAt, used }: SessionRuleDTO) {
+  return { ruleId: id, revision, spec: ruleForModel(spec), status, nextRunAt, used };
 }
 export function decodeEvidence(text: string | null) {
   if (!text) return;
@@ -330,8 +347,8 @@ export function createSessionChecks(
     run,
     resume,
     evidence,
-    missing(ownerId: string, turnId: number, ruleId: string): CheckEvidence {
-      const value: CheckEvidence = { id: ruleId, state: 'blocked', problem: 'target', checkedAt: clock.now() };
+    missing(ownerId: string, turnId: number, ruleId: string, problem: 'target' | 'condition'): CheckEvidence {
+      const value: CheckEvidence = { id: ruleId, state: 'blocked', problem, checkedAt: clock.now() };
       db.insert(checks)
         .values({ ownerId, turnId, rootTurn: turnId, checkedAt: value.checkedAt, evidence: JSON.stringify(value) })
         .run();

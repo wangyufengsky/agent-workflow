@@ -12,6 +12,7 @@ import {
   assistantToolName,
   type ContactApproval,
   changeSessionRuleOp,
+  checkCondition,
   createTaskOp,
   delegateConversationOp,
   EntityKind,
@@ -36,6 +37,7 @@ import { intentConflict } from './assistant.dispatch.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
+import { ruleReceipt } from './assistant.session-checks.ts';
 import type { TaskRelay } from './assistant.tasks.ts';
 
 const collaborationKinds = new Set<EntityKind>([EntityKind.Task, EntityKind.KnowledgeConversation, EntityKind.Deck]);
@@ -51,7 +53,11 @@ const toolOf = (operationId: string) =>
         : operationId === replySessionOp.id
           ? AssistantToolName.ReplySession
           : assistantToolName(operationId);
+function modelOutput(operationId: string, output: unknown) {
+  return operationId === changeSessionRuleOp.id ? ruleReceipt(changeSessionRuleOp.output.parse(output)) : output;
+}
 export type ConfirmationsDeps = {
+  currentZone(): string;
   delegationProgress: (id: string, requestId: string, input?: Record<string, unknown>) => unknown;
   db: Db;
   unit: UnitOfWork;
@@ -92,6 +98,19 @@ export function createConfirmations(deps: ConfirmationsDeps) {
   const repo = createAssistantRepo(deps.db);
   // 一次确认可以在模型空闲时执行，同一会话也可能有多项确认。只认该次调用本身。
   const executing = new Set<string>();
+
+  // 用户侧保存操作的完整结果。给模型的确认消息与工具直接返回使用同一份规则字段清单。
+  function modelResult(c: Confirmation, result: AssistantConfirmationResult) {
+    if (c.operationId === changeSessionRuleOp.id)
+      return result.ok
+        ? { ok: true, output: modelOutput(c.operationId, result.output) }
+        : { ok: false, error: { code: result.error.code } };
+    if (result.ok && c.operationId === delegateConversationOp.id)
+      return { ok: true, output: deps.delegationProgress(c.conversationId, c.id) ?? result.output };
+    if (!result.ok && c.operationId === createTaskOp.id && c.input.functionalTest !== undefined)
+      return { ...result, retryInput: c.input };
+    return result;
+  }
 
   function implOf(operationId: string): OperationImpl {
     const impl = operations.get(operationId);
@@ -167,7 +186,9 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       )
         throw intentConflict();
       if (previous && previous.status !== AssistantConfirmationStatus.Pending)
-        return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
+        return previous.result?.ok
+          ? modelOutput(operationId, previous.result.output)
+          : { status: previous.status, confirmation_id: previous.id };
       if (!previous && approved) {
         const linked = deps.linkedTool(impl, { id: conversationId, seq: sourceSeq });
         const output = linked ? await linked.run(input) : await deps.run(conversationId, impl, input);
@@ -175,7 +196,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
         if (requestId && operationId === delegateConversationOp.id)
           return deps.delegationProgress(conversationId, requestId) ?? output;
-        return deferred ? deferred(conversationId, output) : output;
+        return deferred ? deferred(conversationId, output) : modelOutput(operationId, output);
       }
       const id = requestId ?? randomUUID();
       if (!previous) {
@@ -208,6 +229,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       alwaysAllow: boolean,
       ruleSpec?: RuleSpec,
       contact?: ContactApproval,
+      expectedZone?: string,
     ): Promise<AssistantConfirmationDTO> {
       const c = get(id);
       if (contact) {
@@ -222,6 +244,18 @@ export function createConfirmations(deps: ConfirmationsDeps) {
           throw new AppError(ErrorCode.ValidationFailed, 'Only a rule proposal can be edited');
         c.input = changeSessionRuleOp.input.parse({ ...c.input, spec: ruleSpec });
       }
+      if (c.operationId === changeSessionRuleOp.id) {
+        const command = changeSessionRuleOp.input.parse(c.input);
+        const spec = command.spec;
+        const calendar = spec?.frequency.kind === 'daily' || spec?.frequency.kind === 'weekly';
+        // 先核对用户看见的预览。冲突时保留原提议，执行器提交前还会再次检查。
+        if ((calendar || expectedZone !== undefined) && expectedZone !== deps.currentZone())
+          throw new AppError(ErrorCode.AssistantRuleConflict, 'Review the new time zone before confirming');
+        if (spec?.check && checkCondition(spec.check.kind, spec.stopWhen) === 'unsupported')
+          throw new AppError(ErrorCode.ValidationFailed, 'Review the check condition before confirming');
+        if (expectedZone) c.input = { ...command, expectedZone };
+      } else if (expectedZone !== undefined)
+        throw new AppError(ErrorCode.ValidationFailed, 'Only schedule confirmations accept a time zone');
       const impl = implOf(c.operationId);
       if (alwaysAllow && assistantOperationPolicy(impl.contract, c.input).risk !== OperationRisk.Write) {
         throw new AppError(ErrorCode.ValidationFailed, `${c.operationId} cannot be always allowed`, {
@@ -255,15 +289,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
             renderTemplate(prompts[PromptName.AssistantConfirmed], {
               tool: toolOf(c.operationId),
               confirmationId: id,
-              result: JSON.stringify(
-                result.ok && c.operationId === delegateConversationOp.id
-                  ? { ok: true, output: deps.delegationProgress(c.conversationId, c.id) ?? result.output }
-                  : !result.ok && c.operationId === createTaskOp.id && c.input.functionalTest !== undefined
-                    ? { ...result, retryInput: c.input }
-                    : result,
-                null,
-                2,
-              ),
+              result: JSON.stringify(modelResult(c, result), null, 2),
             }),
             { decisionId: c.id },
           );

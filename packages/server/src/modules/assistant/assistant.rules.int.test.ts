@@ -703,3 +703,115 @@ it('S3 旧库误记跳过的唯一时刻，冷启修复且保留跳过审计', a
   await advance(hour);
   expect(t.fake.prompts).toHaveLength(0);
 });
+
+it.each(['trial', 'scheduled'] as const)('S-B 两次重试按最早触发结算，冷启不重排唯一时刻（%s）', async (origin) => {
+  const trial = origin === 'trial';
+  const rule = (await create(once(600))).body;
+  const due = start + 600000;
+  report('failed', '第一次失败');
+  if (trial) expect((await act(rule.id, rule.revision, 'run')).status).toBe(200);
+  else await advance(600000);
+  await idle();
+  if (trial) expect((await act(rule.id, rule.revision, 'pause')).status).toBe(200);
+  for (const result of ['failed', 'unchanged'] as const) {
+    const [failed] = await runs(rule.id),
+      [paused] = await list();
+    if (!failed || !paused) throw new Error('Missing run');
+    expect(paused.status).toBe('paused');
+    report(result, '重新核对');
+    const sent = await t.call(changeSessionRuleOp, {
+      id,
+      action: 'run',
+      revision: paused.revision,
+      ruleId: rule.id,
+      runId: failed.id,
+      clientKey: randomUUID(),
+    });
+    expect(sent.status).toBe(200);
+    await idle();
+    expect((await runs(rule.id))[0]).toMatchObject({ trigger: 'manual', retryOf: failed.id, status: result });
+    await restart(minute);
+  }
+  const [after] = await list();
+  if (!after) throw new Error('Missing rule');
+  expect(after).toMatchObject({ status: trial ? 'paused' : 'ended', used: trial ? 0 : 1 });
+  if (trial) {
+    const resumed = await act(rule.id, after.revision, 'resume');
+    expect(resumed.body.nextRunAt).toBe(due);
+    report('changed', '正式核对');
+    await advance(due - clock.now());
+    await idle();
+    expect((await runs(rule.id))[0]).toMatchObject({ dueAt: due, status: 'changed', trigger: 'on_time' });
+  }
+  await advance(hour);
+  expect((await runs(rule.id)).filter((r) => r.trigger !== 'manual')).toHaveLength(1);
+  expect((await list())[0]).toMatchObject({ used: 1, status: 'ended' });
+});
+
+it('R-E 用户确认时新增的地址只保存在用户侧，回执和后续查询均不含该地址', async () => {
+  t.fake.enqueue(script().callAppTool('manage_session_schedule', { action: 'create', spec }).text('待确认'));
+  await t.call(sendAssistantMessageOp, { id, text: '定时核对', context: { page: 'home', params: {} } });
+  await idle();
+  const [approval] = (await t.call(listConfirmationsOp, { id })).body.items;
+  if (!approval) throw new Error('Missing proposal');
+  const unique = randomUUID(),
+    address = 'https://example.invalid/' + unique;
+  const check = { kind: 'service' as const, id: 'gateway', url: address };
+  const confirmed = await t.call(confirmAssistantCallOp, {
+    id: approval.id,
+    ruleSpec: { ...spec, title: '检查服务', instruction: '定时核对 ' + address, stopWhen: '服务恢复', check },
+  });
+  expect(confirmed.body.result).toMatchObject({ ok: true, output: { spec: { check } } });
+  await idle();
+  expect((await list())[0]?.spec?.check).toEqual(check);
+  t.fake.enqueue(script().callAppTool('manage_session_schedule', { action: 'list' }).text('核对完毕'));
+  await t.call(sendAssistantMessageOp, { id, text: '看计划', context: { page: 'home', params: {} } });
+  await idle();
+  expect(t.fake.prompts.length).toBeGreaterThanOrEqual(3);
+  expect(t.fake.prompts[1]?.text).toContain('gateway');
+  expect(JSON.stringify(t.fake.prompts.map((p) => [p.text, p.system]))).not.toContain(unique);
+  expect(JSON.stringify(t.fake.toolCalls.map((c) => c.result))).not.toContain(unique);
+});
+it.each(['direct', 'edit'] as const)(
+  'R-H 日历提议按预览时区确认，冲突不消耗提议，切到新时区后只创建一次（%s）',
+  async (mode) => {
+    const proposed = { ...spec, frequency: { kind: 'daily' as const, time: '20:00' } };
+    t.fake.enqueue(
+      script().callAppTool('manage_session_schedule', { action: 'create', spec: proposed }).text('请核对'),
+    );
+    await t.call(sendAssistantMessageOp, { id, text: '每天核对', context: { page: 'home', params: {} } });
+    await idle();
+    const [approval] = (await t.call(listConfirmationsOp, { id })).body.items;
+    if (!approval) throw new Error('Missing confirmation');
+    const { dataDir, fake } = t;
+    const before = fake.prompts.length;
+    await t.close();
+    t = await createTestApp({ dataDir, clock, timeZone: 'Asia/Tokyo', fake });
+    const input = {
+      id: approval.id,
+      ...(mode === 'edit' && {
+        ruleSpec: { ...spec, title: '改后标题', frequency: { kind: 'weekly' as const, time: '19:00', weekdays: [1] } },
+      }),
+    };
+    expect((await t.call(confirmAssistantCallOp, { ...input, expectedZone: 'UTC' })).status).toBe(409);
+    expect((await t.call(confirmAssistantCallOp, input)).status).toBe(409);
+    expect(await list()).toHaveLength(0);
+    expect((await t.call(listConfirmationsOp, { id })).body.items).toMatchObject([
+      { id: approval.id, status: 'pending', input: { spec: proposed } },
+    ]);
+    expect(t.fake.prompts).toHaveLength(before);
+    const fresh = { ...input, expectedZone: 'Asia/Tokyo' };
+    const confirmed = await t.call(confirmAssistantCallOp, fresh);
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.result?.ok).toBe(true);
+    await idle();
+    expect((await t.call(confirmAssistantCallOp, fresh)).status).toBe(409);
+    expect(await list()).toMatchObject([
+      {
+        title: mode === 'edit' ? '改后标题' : spec.title,
+        zone: 'Asia/Tokyo',
+        nextRunAt: start + (mode === 'edit' ? 1 : 2) * hour,
+      },
+    ]);
+  },
+);

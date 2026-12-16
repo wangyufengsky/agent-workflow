@@ -437,7 +437,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | GET | `/assistant/external-mcp` | `assistant.externalMcp`（read，仅界面）：`{ items: Array<{ name, status: ExternalMcpStatus, error: string \| null }> }`：opencode `mcp.status`（助手目录）报告的 MCP 服务器，去掉应用自己的 `agent-workflow` 与 `agent-workflow-app`，按名称排序；opencode 没就绪 503 `OPENCODE_NOT_READY`（28 §4） |
 | GET | `/assistant/conversations/:id/files` | `{ items: Array<{ path, absolutePath, size, modifiedAt }> }`：`files/<id>/` 下助手写的文件 |
 | GET | `/assistant/conversations/:id/confirmations` | `{ items: AssistantConfirmationDTO[] }`，按创建时间；`AssistantConfirmationDTO = { id, conversationId, operationId, title, risk, input, status, executing?: true, producedId?: string, result: { ok: true, output } \| { ok: false, error } \| null, createdAt, resolvedAt }`；无返回值的成功操作及旧版缺失 output 的成功记录均返回 `output: null` |
-| POST | `/assistant/confirmations/:id/confirm` | `{ alwaysAllow? }`：执行操作并把结果作为下一条消息发回会话；`alwaysAllow` 只允许 write 级（critical 400 `VALIDATION_FAILED`），同时把操作加入 `assistant.alwaysAllow`；已处理 409 `STATE_TRANSITION_INVALID`；不存在 404 `ASSISTANT_CONFIRMATION_NOT_FOUND` |
+| POST | `/assistant/confirmations/:id/confirm` | `{ alwaysAllow?, ruleSpec?, expectedZone?, contact? }`：执行操作并把结果作为下一条消息发回会话；`alwaysAllow` 只允许 write 级（critical 400 `VALIDATION_FAILED`），同时把操作加入 `assistant.alwaysAllow`；已处理 409 `STATE_TRANSITION_INVALID`；不存在 404 `ASSISTANT_CONFIRMATION_NOT_FOUND` |
 | POST | `/assistant/confirmations/:id/cancel` | 会话收到「用户取消了该操作」 |
 | GET | `/assistant/memories` | `memory.list`，read，返回 `{ items: AssistantMemoryDTO[] }`，按更新倒序。 |
 | POST | `/assistant/memories` | `memory.create`，critical，`{ projectId: string \| null, content }` → 201。用户可直接保存；助手另走提议和确认流程。 |
@@ -941,7 +941,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET /assistant/conversations/:id/rules/:ruleId/runs | 可选 runId 定位单次检查，限定所属会话和规则。否则同一游标规则。每次显示修订、快照、证据、实际模型和已知用量 |
 | POST /assistant/conversations/:id/rules/change | Critical。每次带 clientKey。创建给 spec，其余携带 ruleId 和 revision。edit 传完整 spec，stop 指定 runId；run 代表手动试跑 |
 
-三项契约均不直接暴露给助手。规则变动和运行状态通过所属会话的 AssistantUpdated 失效。原确认操作只在批准创建或修改会话规则时可选传 ruleSpec 覆盖提议，不允许替换原会话、目标规则、修订、操作或请求键。
+三项契约均不直接暴露给助手。规则变动和运行状态通过所属会话的 AssistantUpdated 失效。原确认操作只在批准创建或修改会话规则时可选传 ruleSpec 覆盖提议，不允许替换原会话、目标规则、修订、操作或请求键。日、周提议无论直接确认还是编辑后确认，均要携带预览用的 `expectedZone`。服务端先校验最终草稿和时区，时区缺失或与当前不符时返回 409，保留待确认记录。客户端重新获取时钟，保留已填字段并展示新的首次执行时间。外部目标的停止条件无法由一次检查验证时返回 400。
 
 确认未授权的联系提议时可传 contact，字段与 begin 相同，由提议提供会话和调用键。不可替换有既定授权的提议。无唯一目标且未传 contact 时拒绝，保留待审。Conversation 返回 automationPaused 和可选 activity，包含待处理、待核实、排队、等待模式与截止、有效规则数、是否存在暂停和下次运行。activity.requests 只给出需要用户补充或追加额度的 { requestId, budgetHeld } 列表，不含问题或目标正文。
 
