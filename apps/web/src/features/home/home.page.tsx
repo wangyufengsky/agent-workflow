@@ -8,7 +8,7 @@ import {
 } from '@aw/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
-import { type RefObject, useEffect, useRef } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { SidebarToggle } from '../../app/shell/sidebar-toggle.tsx';
 import { Button } from '../../components/button.tsx';
@@ -72,14 +72,18 @@ function HomeConversation({
   const tab = view.open ? currentTab(view) : undefined;
   const browser = tab?.kind === 'browser';
   const wide = useWide(1040);
-  const covered = Boolean(tab && (!wide || view.expanded));
-  // 显式返回输入区时先收起遮挡它的工作台。并排浏览时不改变右栏。
-  useEffect(() => {
-    if (!covered) return;
-    return useUiStore.subscribe((state, previous) => {
-      if (state.homeInputFocus !== previous.homeInputFocus) openPanel(conversation.id, null);
-    });
-  }, [conversation.id, covered]);
+  // 窗口刚变宽或变窄时，媒体查询的 change 可能晚于快捷键。按这次聚焦请求重新读取宽度，
+  // 同一次提交就让输入区可聚焦，绘制前只收起会遮住它的工作台。
+  const focus = useUiStore((s) => s.homeInputFocus);
+  const [handled, setHandled] = useState(focus);
+  const returning = focus !== handled;
+  const overlay = Boolean(tab && (!wide || view.expanded));
+  const covered = overlay && !returning;
+  useLayoutEffect(() => {
+    if (!returning) return;
+    if (overlay) openPanel(conversation.id, null);
+    setHandled(focus);
+  }, [conversation.id, focus, returning, overlay]);
   useEffect(() => {
     if (conversation.workspace) restoreWorkspace(conversation.id);
   }, [conversation.id, conversation.workspace]);

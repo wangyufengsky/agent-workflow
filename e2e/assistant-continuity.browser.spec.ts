@@ -352,6 +352,22 @@ test('短窗与长内容可用键盘完成联系或返回，定时编辑退出�
   await expect(create).toBeFocused();
 });
 
+// 在 resize 回调里按键，覆盖 CSS 已经换栏而媒体查询还未发 change 的时间段。
+async function resizeAndReturn(page: Page, width: number) {
+  await page.evaluate((mac) => {
+    window.addEventListener(
+      'resize',
+      () => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'j', ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }),
+        );
+      },
+      { once: true },
+    );
+  }, process.platform === 'darwin');
+  await page.setViewportSize({ width, height: 800 });
+}
+
 test('工作台覆盖对话时焦点只能落在可见区域，还原分屏或快捷键返回后保留草稿', async ({
   page,
   request,
@@ -388,7 +404,10 @@ test('工作台覆盖对话时焦点只能落在可见区域，还原分屏或�
   await expect(tab).toBeFocused();
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(input).toHaveValue('保留讨论草稿');
+  const split = page.getByRole('slider', { name: '调整右栏宽度' });
+  await expect(split).toBeVisible();
   await input.focus();
+  await expect(input).toBeFocused();
   await page.setViewportSize({ width: 1024, height: 700 });
   await expect(tab).toBeFocused();
   await page.keyboard.press('ControlOrMeta+j');
@@ -398,6 +417,19 @@ test('工作台覆盖对话时焦点只能落在可见区域，还原分屏或�
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, '打开工作台').click();
   await expect(input).toBeVisible();
+  await expect(split).toBeVisible();
+  await tab.focus();
+  await expect(tab).toBeFocused();
+  await resizeAndReturn(page, 1024);
+  await expect(panel).toBeHidden();
+  await expect(input).toBeFocused();
+  await button(page, '打开工作台').click();
+  await expect(tab).toBeFocused();
+  await resizeAndReturn(page, 1440);
+  await expect(split).toBeVisible();
+  await expect(panel).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('保留讨论草稿');
   await panel.getByRole('button', { name: '全屏' }).click();
   await input.evaluate((el) => (el as HTMLElement).focus());
   await expect(panel.getByRole('button', { name: '还原分屏' })).toBeFocused();
