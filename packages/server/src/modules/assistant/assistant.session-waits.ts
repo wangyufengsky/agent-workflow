@@ -231,7 +231,12 @@ export function createSessionWaits(
       const deadlineAt = at ? Date.parse(at) : delaySeconds ? now + 1000 * delaySeconds : null;
       if (deadlineAt !== null && (!Number.isSafeInteger(deadlineAt) || deadlineAt <= now)) throw invalid();
       const ids = input.members ?? [];
-      if (mode === Mode.Time ? ids.length > 0 || !deadlineAt : ids.length === 0) throw invalid();
+      if (mode === Mode.Time && ids.length)
+        throw new AppError(
+          ErrorCode.ValidationFailed,
+          'For mode time, omit members. Task IDs are bound from the original user request. Retry with only mode, delaySeconds or at, reason and resumeInstruction.',
+        );
+      if (mode === Mode.Time ? !deadlineAt : ids.length === 0) throw invalid();
       const rows = ids.length
         ? db
             .select()
@@ -243,7 +248,7 @@ export function createSessionWaits(
       const parentId = origin(invocation);
       const task =
         mode === Mode.Time && deadlineAt && invocation && !parentId
-          ? checks.registration(ownerId, invocation, deadlineAt)
+          ? checks.registration(ownerId, invocation, now, deadlineAt)
           : undefined;
       if (invocation?.dispatch && !task) {
         if (!parentId || rows.some((row) => row.parentId !== parentId)) throw sessionDenied();

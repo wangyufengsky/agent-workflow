@@ -5,9 +5,7 @@ import {
   type CheckTarget,
   checkEvidenceSchema,
   DispatchKind,
-  type FollowUp,
   type FollowUpView,
-  followUpSchema,
   type RuleSpec,
   type SessionRuleDTO,
   TaskStatus,
@@ -23,6 +21,7 @@ import type { AssistantService, AssistantServiceDeps } from './assistant.service
 import { type createSessionAccess, digest, sessionDenied } from './assistant.session-access.ts';
 import { sessionObservations as checks, sessionWaits as waits } from './assistant.sessions.table.ts';
 import { assistantTurnsTable as turns } from './assistant.table.ts';
+import { mayContinue, planTaskWait, reserved, type WorkPlan, workPlanSchema } from './assistant.task-wait.ts';
 
 type RecordRow = typeof checks.$inferSelect;
 type Wait = typeof waits.$inferSelect;
@@ -81,7 +80,7 @@ export function createSessionChecks(
     return item.data.text;
   }
   // 不用模型复述的编号或权限重建工作。来源、授权、会话、项目可信状态变化时原链失效。
-  function stamp(owner: string, seq: number, plan: FollowUp) {
+  function stamp(owner: string, seq: number, plan: WorkPlan) {
     const c = access.conversation(owner);
     return digest([
       owner,
@@ -99,12 +98,12 @@ export function createSessionChecks(
   function parse(row: RecordRow) {
     if (!row.plan || !row.sourceSeq) throw sessionDenied();
     try {
-      return followUpSchema.parse(JSON.parse(row.plan));
+      return workPlanSchema.parse(JSON.parse(row.plan));
     } catch {
       throw sessionDenied();
     }
   }
-  function history(rootTurn: number) {
+  function history(rootTurn: number, plan: WorkPlan) {
     const costs = db
       .select({ cost: turns.reportedCostUsd })
       .from(checks)
@@ -112,7 +111,7 @@ export function createSessionChecks(
       .where(eq(checks.rootTurn, rootTurn))
       .all();
     return {
-      used: costs.length,
+      used: costs.length - Number(plan.repeatAfterMs !== undefined),
       cost: costs.some((r) => r.cost === null) ? null : costs.reduce((n, r) => n + (r.cost ?? 0), 0),
     };
   }
@@ -130,31 +129,33 @@ export function createSessionChecks(
   function view(wait: Wait): FollowUpView | undefined {
     const row = wait.workId ? latest(wait.workId) : undefined;
     if (!row || row.ownerId !== wait.ownerId) return;
-    let plan: FollowUp;
+    let plan: WorkPlan;
     try {
       plan = parse(row);
     } catch {
       return;
     }
     const { target, maxChecks, expiresAt, saveReceipt, costLimitUsd } = plan;
-    const result: CheckEvidence = decodeEvidence(row.evidence) ?? {
-      id: target.id,
-      state: 'blocked',
-      checkedAt: row.checkedAt,
-      problem: 'unconfirmed',
-    };
+    const result: CheckEvidence = reserved(plan, row.turnId, row.rootTurn)
+      ? { id: target.id, state: 'pending', checkedAt: row.checkedAt }
+      : (decodeEvidence(row.evidence) ?? {
+          id: target.id,
+          state: 'blocked',
+          checkedAt: row.checkedAt,
+          problem: 'unconfirmed',
+        });
     return {
       ...result,
       kind: target.kind,
       maxChecks,
-      used: history(row.rootTurn).used,
+      used: history(row.rootTurn, plan).used,
       expiresAt,
       saveReceipt,
       ...(!settings.get('network.offline') && costLimitUsd !== undefined && { costLimitUsd }),
       ...(row.file && { file: row.file }),
     };
   }
-  function resume(wait: Wait) {
+  function resume(wait: Wait, submittingTurn?: number) {
     if (
       !wait.workId ||
       !wait.turnId ||
@@ -166,37 +167,65 @@ export function createSessionChecks(
     )
       throw sessionDenied();
     const row = find(wait.turnId);
-    if (
-      !row ||
-      row.rootTurn !== wait.workId ||
-      row.sourceSeq !== wait.sourceSeq ||
-      row.turnId !== latest(row.rootTurn)?.turnId
-    )
-      throw sessionDenied();
+    if (!row || row.rootTurn !== wait.workId || row.sourceSeq !== wait.sourceSeq) throw sessionDenied();
     const plan = validate(row, wait.ownerId);
+    // 普通任务到点先取证再发给模型。提交前仅允许这一轮自己刚登记的观察，不能重放旧等待。
+    const last = latest(row.rootTurn);
+    const observed =
+      plan.repeatAfterMs !== undefined &&
+      submittingTurn !== undefined &&
+      last?.turnId === submittingTurn &&
+      last.ownerId === wait.ownerId &&
+      last.authority === row.authority &&
+      last.sourceSeq === row.sourceSeq &&
+      last.evidence !== null;
+    if (!observed && last?.turnId !== row.turnId) throw sessionDenied();
     const previous = decodeEvidence(row.evidence);
-    const { used, cost } = history(row.rootTurn);
+    const { used, cost } = history(row.rootTurn, plan);
     if (
-      !previous ||
-      !['pending', 'failure'].includes(previous.state) ||
-      used >= plan.maxChecks ||
+      (!reserved(plan, row.turnId, row.rootTurn) && (!previous || !mayContinue(plan, previous))) ||
+      used - Number(observed) >= plan.maxChecks ||
       (plan.costLimitUsd !== undefined && (cost === null || cost >= plan.costLimitUsd))
     )
       throw sessionDenied();
     return { plan, row };
   }
-  function registration(id: string, invocation: WorkInvocation, deadline: number) {
+  function registration(id: string, invocation: WorkInvocation, now: number, deadline: number) {
     const prev = invocation.dispatch;
-    if (!invocation.followUp && !prev) return;
+    if (!invocation.followUp && !prev) {
+      const { sourceSeq, turnId } = invocation;
+      if (!sourceSeq) return;
+      const plan = planTaskWait(
+        source(id, sourceSeq),
+        now,
+        deadline,
+        access.conversation(id).projectId,
+        (pid, key) => tasks.statusInProject(pid, key)?.id,
+      );
+      if (!plan) return;
+      db.insert(checks)
+        .values({
+          ownerId: id,
+          turnId,
+          rootTurn: turnId,
+          checkedAt: now,
+          sourceSeq,
+          plan: JSON.stringify(plan),
+          authority: stamp(id, sourceSeq, plan),
+        })
+        .run();
+      return { sourceSeq, workId: turnId };
+    }
     const row = find(invocation.turnId);
     if (!row?.sourceSeq || (prev && prev.kind !== DispatchKind.Resume)) throw sessionDenied();
     const plan = validate(row, id);
     const result = decodeEvidence(row.evidence);
     if (
       !result ||
-      !['pending', 'failure'].includes(result.state) ||
+      !mayContinue(plan, result) ||
+      (plan.repeatAfterMs !== undefined && deadline - now !== plan.repeatAfterMs) ||
       deadline >= plan.expiresAt ||
-      history(row.rootTurn).used >= plan.maxChecks
+      history(row.rootTurn, plan).used >= plan.maxChecks
     )
       throw sessionDenied();
     return { sourceSeq: row.sourceSeq, workId: row.rootTurn };
@@ -211,9 +240,8 @@ export function createSessionChecks(
     try {
       if (target.kind === 'task') {
         const projectId = access.conversation(id).projectId;
-        const task = tasks.detail(target.id);
-        if (!projectId || projectId !== task.project.id || task.archivedAt !== null)
-          return record('blocked', { problem: 'scope' });
+        const task = projectId && tasks.statusInProject(projectId, target.id);
+        if (!task || task.id !== target.id) return record('blocked', { problem: 'unavailable' });
         return record(
           task.status === TaskStatus.Completed
             ? 'success'

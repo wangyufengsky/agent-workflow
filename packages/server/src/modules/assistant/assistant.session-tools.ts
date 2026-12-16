@@ -15,7 +15,7 @@ import type { Confirmations } from './assistant.confirmations.ts';
 import type { SessionRules } from './assistant.rules.ts';
 import type { AssistantService } from './assistant.service.ts';
 import { digest, sessionDenied } from './assistant.session-access.ts';
-import { ruleForModel } from './assistant.session-checks.ts';
+import { ruleReceipt } from './assistant.session-checks.ts';
 import { inspectArgs } from './assistant.session-files.ts';
 import type { SessionExchange } from './assistant.sessions.ts';
 import type { AssistantTool, AssistantToolContext } from './assistant.tools.ts';
@@ -74,14 +74,7 @@ export function sessionTools(
           const page = rules.view.forPage(id, before);
           return {
             next: page.next,
-            items: page.items.map(({ id, revision, spec, status, nextRunAt, used }) => ({
-              ruleId: id,
-              revision,
-              spec: ruleForModel(spec),
-              status,
-              nextRunAt,
-              used,
-            })),
+            items: page.items.map(ruleReceipt),
           };
         }
         return confirmations.dispatch(
@@ -210,7 +203,7 @@ export function sessionTools(
     {
       name: Tool.SessionWait,
       description:
-        'Wait once. any/all: copy exact request IDs into members. time: require delaySeconds or at (ISO with offset), optional deadline for replies. Give reason and resumeInstruction. On registration end this turn without further tools. Starts only on turn success.',
+        'Wait once. For a timer or project task use only {mode:"time",delaySeconds,reason,resumeInstruction}. Omit members. The app binds the task ID and limits from the user, not from tool arguments. Use at (ISO with offset) instead of delaySeconds for an exact time. For replies only, set mode any/all and members to exact request IDs, optional deadline. End your turn immediately on registration. Starts only on turn success.',
       input: sessionWaitArgs,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.SessionWait);

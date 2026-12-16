@@ -835,3 +835,37 @@ for (const theme of ['codex', 'dracula'] as const)
       }
     },
   );
+
+test('R-F 普通任务的等待条展示对象、次数和截止，取消后不再唤醒', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const id = await conversation(request, ownConversation, '项目复查', project.id);
+  const target = randomUUID();
+  await page.setViewportSize({ width: 1220, height: 820 });
+  await page.goto('/?conversation=' + id);
+  await queueAssistantTurn(request, [
+    appTool('wait_for_sessions', {
+      mode: 'time',
+      delaySeconds: 900,
+      reason: '等待项目进度',
+      resumeInstruction: '到点读取这项任务的状态',
+    }),
+    { type: 'text', text: '已登记等待。' },
+  ]);
+  const composer = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await composer.fill('等15分钟后再看本项目的任务 ' + target + ' 是否完成，未完成再等15分钟，最多两次。');
+  await composer.press('ControlOrMeta+Enter');
+  await expect(page.getByRole('button', { name: '现在继续', exact: true })).toBeVisible();
+  await openWorkspaceTab(page, '定时任务');
+  const panel = page.getByRole('complementary', { name: '定时任务', exact: true });
+  await expect(panel).toContainText(target);
+  await expect(panel).toContainText('等待首次检查');
+  await expect(panel).toContainText('已检查 0 / 2 次');
+  await expect(panel).toContainText('第 1 次检查');
+  await expect(panel).toContainText('提前检查也会计入次数');
+  await expect(panel).not.toContainText('迟到答复');
+  const dir = process.env.AW_ASSISTANT_HISTORY_SCREENSHOTS;
+  if (dir) await page.screenshot({ path: join(dir, 'RF-project-wait.png'), animations: 'disabled' });
+  await panel.getByRole('button', { name: '取消等待', exact: true }).press('Enter');
+  await expect(panel.getByRole('button', { name: '取消等待', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: '现在继续', exact: true })).toBeHidden();
+});

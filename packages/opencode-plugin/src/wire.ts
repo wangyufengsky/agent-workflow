@@ -230,6 +230,11 @@ export function workingSet(
   const contact =
     /等待|等两|汇总|联系|答复|会话|调查|询问|补充|只读对话|既有助手/u.test(goal) ||
     recent.some((n) => n === 'agent-workflow-app_list_session_targets' || n.endsWith('_contact_session'));
+  // 用户可直接说“等 15 秒再看”。只给已有的临时等待能力排序，不引入未授权的检查或定时规则。
+  const delayed =
+    /(?:等\s*[一二三四五六七八九十两\d]{1,8}\s*(?:秒|分钟|小时)|(?<!\d)[一二三四五六七八九十两\d]{1,8}\s*(?:秒钟?|分钟|小时|天)(?:之|以)?后|\b(?:in|wait(?: for)?|after)\s+\d{1,8}\s+(?:seconds?|minutes?|hours?)\b)/iu.test(
+      goal,
+    );
   const follow =
     /构建|检查|等候|回执|等待|check_session_task|CI/u.test(goal) ||
     recent.some((n) => n.endsWith('_check_session_task'));
@@ -265,7 +270,7 @@ export function workingSet(
   function rank(t: JsonObject) {
     const name = nameOf(t);
     if (!minimal && collaboration.has(name)) return 0;
-    if (contact && name === 'agent-workflow-app_wait_for_sessions') return 0;
+    if ((contact || delayed) && name === 'agent-workflow-app_wait_for_sessions') return 0;
     // 目录刚读完时，最小请求应给具体提问留空间。显式重新装载和未成功的目录查询除外。
     if (minimal && listedTargets && name === 'agent-workflow-app_list_session_targets' && !requested.includes(name))
       return 3;

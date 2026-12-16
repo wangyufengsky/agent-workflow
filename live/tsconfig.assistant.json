@@ -9,6 +9,7 @@
     "attachments.live.test.ts",
     "document-processing.live.test.ts",
     "assistant-bound-work.live.test.ts",
+    "assistant-timed-check.live.test.ts",
     "assistant-session-exchange.live.test.ts",
     "knowledge.live.test.ts",
     "assistant-turn-evidence.ts",

@@ -531,14 +531,22 @@ export function createSessionExchange(
       const origin = wait.originId;
       if (!origin) {
         if (wait.workId) {
-          checks.resume(wait);
+          const { plan } = checks.resume(wait);
           return {
             system:
-              'Continue this same user task only. Never switch targets. Run agent-workflow-app_check_session_task action check once. If pending or failed and within the original deadline and count, call agent-workflow-app_wait_for_sessions mode time again and end the turn. If successful and saveReceipt was approved, call check_session_task action save. Report only verified evidence and stop. Never claim success on a blocked check.',
+              plan.repeatAfterMs !== undefined
+                ? 'Continue only the original user’s project task. wait.task is the current verified observation. The read-only check_session_task tool returns that same observation. Do not change targets or save files. If still pending or temporarily unavailable and used < maxChecks, call agent-workflow-app_wait_for_sessions using {mode:"time",delaySeconds:repeatDelaySeconds,reason,resumeInstruction}. Omit members and end the turn. At the limit or on a terminal task state, report the task ID, status and count in the user’s language and stop. Missing evidence never proves completion.'
+                : 'Continue this same user task only. Never switch targets. Run agent-workflow-app_check_session_task action check once. If pending or failed and within the original deadline and count, call agent-workflow-app_wait_for_sessions mode time again and end the turn. If successful and saveReceipt was approved, call check_session_task action save. Report only verified evidence and stop. Never claim success on a blocked check.',
             tools: [Tool.CheckWork, Tool.SessionWait],
             atSend: async () => {
-              checks.resume(wait);
-              return waits.assemble(wait);
+              if (plan.repeatAfterMs === undefined) {
+                checks.resume(wait);
+                return waits.assemble(wait);
+              }
+              const turnId = queue.find(row.id)?.turnId;
+              if (!turnId) throw sessionDenied();
+              await checks.run(wait.ownerId, { turnId, dispatch: row }, 'check');
+              return { ...waits.assemble(wait), repeatDelaySeconds: plan.repeatAfterMs / 1000 };
             },
           };
         }
@@ -680,7 +688,7 @@ export function createSessionExchange(
       if (row.kind === K.Resume) {
         const wait = waits.byId(row.subjectId);
         if (!wait || wait.ownerId !== row.conversationId || wait.generation !== row.generation) throw sessionDenied();
-        if (wait.workId) checks.resume(wait);
+        if (wait.workId) checks.resume(wait, queue.find(row.id)?.turnId ?? undefined);
         if (wait.originId) authorize(views.requireRequest(wait.ownerId, wait.originId));
         return;
       }

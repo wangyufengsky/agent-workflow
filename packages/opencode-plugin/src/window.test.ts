@@ -1303,3 +1303,27 @@ it.each([
   expect(sent).toContain('本次仅限测试环境，禁止写入。');
   expect(sent).not.toContain('SAMPLE_OLD');
 });
+
+it.each([true, false])('R-F 时间等待优先保留已授权的单次等待工具，最小工作集 %s', (minimal) => {
+  const wait = 'agent-workflow-app_wait_for_sessions';
+  const noise = ['agent-workflow-app_recall', 'StructuredOutput'];
+  const select = (text: string, allowed = true) => {
+    const names = [...noise, 'agent-workflow-app_manage_session_schedule', ...(allowed ? [wait] : [])];
+    const wire = readWire(
+      JSON.stringify({
+        messages: [{ role: 'user', content: text }],
+        tools: names.map((name) => ({ name, description: 'x'.repeat(3100) })),
+      }),
+    );
+    return workingSet(wire, text, 13000, [], minimal).map(nameOf);
+  };
+  for (const text of [
+    '等15秒后再帮我看本项目的任务 T-15 是否完成',
+    '十分钟后提醒我休息',
+    'In 5 minutes, look at task T-2 again.',
+  ]) {
+    expect.soft(select(text)).toContain(wait);
+    expect.soft(select(text, false)).not.toContain(wait);
+  }
+  expect(select('用 15 秒作为请求延迟的上限。')).not.toContain(wait);
+});

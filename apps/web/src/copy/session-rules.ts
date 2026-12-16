@@ -73,6 +73,7 @@ export const RULES_COPY = {
   checkMinutes: '最长跟进时间（分钟）',
   checkCount: '最多检查次数（含首次）',
   cost: '总费用上限（美元，可选）',
+  pendingCheck: (id: string) => id + ' · 等待首次检查',
   taskCount: (used: number, total: number) => '已检查 ' + used + ' / ' + total + ' 次',
   proof: (o: CheckEvidence) =>
     [

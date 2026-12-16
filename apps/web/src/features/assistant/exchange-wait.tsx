@@ -80,7 +80,7 @@ export function ExchangeWait({
       <p className={s.text}>{wait.resumeInstruction}</p>
       {wait.task && (
         <>
-          <p>{R.proof(wait.task)}</p>
+          <p>{wait.task.used === 0 ? R.pendingCheck(wait.task.id) : R.proof(wait.task)}</p>
           <p>
             {R.taskCount(wait.task.used, wait.task.maxChecks)} · {R.until} {formatDateTimeSeconds(wait.task.expiresAt)}
           </p>
@@ -90,7 +90,7 @@ export function ExchangeWait({
         </>
       )}
       <WaitMembers rows={rows} wait={wait} />
-      {active && <p>{C.continueHint}</p>}
+      {active && <p>{wait.task ? C.checkHint : wait.mode === W.Time ? C.timerHint : C.continueHint}</p>}
       {manage.isError && <ErrorState error={manage.error} />}
       <div className={s.actions}>{controls}</div>
     </div>

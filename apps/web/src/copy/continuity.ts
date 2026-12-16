@@ -7,7 +7,7 @@ import {
   type SessionWaitDTO,
   SessionWaitMode as W,
 } from '@aw/shared';
-import { formatDateTime } from './common.ts';
+import { formatDateTime, formatDateTimeSeconds } from './common.ts';
 
 const dollars = (n: number) => '$' + n.toLocaleString('en-US', { maximumSignificantDigits: 10 });
 export const EXCHANGE_COPY = {
@@ -173,6 +173,8 @@ export const EXCHANGE_COPY = {
   now: '现在继续',
   drop: '取消等待',
   continueHint: '提前继续只使用已收到的结果，后续答复留在往来中。',
+  checkHint: '提前检查也会计入次数。取消后不再自动检查。',
+  timerHint: '现在继续会提前结束这次等待。',
   lateWait: '等待已结束，迟到答复不会再次唤醒。',
   waitReason: '等待原因',
   resumeTask: '继续时要做什么',
@@ -194,11 +196,20 @@ export const EXCHANGE_COPY = {
   usage: (n: number, limit: number, input: number | null, output: number | null) =>
     `自动轮次 ${n}/${limit} · ${input === null && output === null ? '暂无用量' : (input ?? 0) + (output ?? 0) + ' token'}`,
   notMeasured: (n: number) => `另有 ${n} 轮用量未返回`,
-  waitSummary: (w: SessionWaitDTO) =>
-    (w.mode === W.Time
-      ? '只唤醒一次'
-      : (w.mode === W.Any ? '等任一答复' : '等全部回复') + ' ' + w.received + '/' + w.members.length) +
-    (w.deadlineAt ? ' · ' + (w.mode === W.Time ? '' : '最晚 ') + formatDateTime(w.deadlineAt) : ''),
+  waitSummary: (w: SessionWaitDTO) => {
+    if (w.mode === W.Time) {
+      const next = w.task ? '第 ' + (w.task.used + 1) + ' 次检查' : '只唤醒一次';
+      return w.deadlineAt ? next + ' · ' + formatDateTimeSeconds(w.deadlineAt) : next;
+    }
+    return (
+      (w.mode === W.Any ? '等任一答复' : '等全部回复') +
+      ' ' +
+      w.received +
+      '/' +
+      w.members.length +
+      (w.deadlineAt ? ' · 最晚 ' + formatDateTime(w.deadlineAt) : '')
+    );
+  },
   origin: (project: string, branch: string, commit: string) => [project, branch, commit.slice(0, 10)].join(' · '),
 };
 export const REQUEST_STATUS = {

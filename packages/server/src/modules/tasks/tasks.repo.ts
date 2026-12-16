@@ -196,6 +196,14 @@ export function createTasksRepo(db: DbExecutor) {
         })
         .run();
     },
+    // 自动复查不读取任务正文、项目名称或其他项目中的同名对象。
+    statusInProject(projectId: string, reference: string) {
+      return db
+        .select({ id: t.id, status: t.status })
+        .from(t)
+        .where(and(eq(t.projectId, projectId), isNull(t.archivedAt), or(eq(t.id, reference), eq(t.key, reference))))
+        .get();
+    },
     find(id: string): Task | undefined {
       const row = select(eq(t.id, id)).get();
       return row === undefined ? undefined : toTask(row);

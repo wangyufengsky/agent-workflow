@@ -533,6 +533,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     listByStatus: (statuses: readonly TaskStatus[]) => state.repo.list({ statuses }),
     /** Every task of a project, for the Git console. */
     listByProject: (projectId: string) => state.repo.list({ projectId }),
+    statusInProject: state.repo.statusInProject,
     /** What the preview tab can show besides the user's own preview (29 §8.1). */
     previewSessions(id: string): PreviewSessions {
       const task = state.get(id);

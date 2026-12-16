@@ -931,7 +931,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | POST requests、proposal、reply | 用户提交、确认新目的地或材料、回应指定消息。clientKey 重试一致。只有通知无需答复。 |
 | GET requests、requests/:requestId | 双向列表以 before 游标分页。待核实时 uncertainConversationId 指向本条往来需要核对的一方，其余为 null。详情给出往来、提交、累计轮次、用量和可回查范围。reportedCostUsd 只计已报告的轮次，缺报次数见 unknownCostTurns，无报告为 null。costLimitUsd 是同根最小费用阈值，costHeld 表示该项因费用暂停。 |
 | POST requests/:requestId/manage、source | 取消、追加一次额度或回查原文。读取前复核参与方、授权和版本。已读取且可回传的引用带路径、提交与起止行，撤权后无法再次取阅。 |
-| POST wait、wait/manage | mode 为 any、all 或 time，deadline 由 delaySeconds 或带偏移的 at 确定。提前继续或取消按同一个 waitId 裁定。 |
+| POST wait、wait/manage | mode 为 any、all 或 time，deadline 由 delaySeconds 或带偏移的 at 确定。提前继续或取消按同一个 waitId 裁定。time 不传 members。对话直接指定唯一项目任务的延迟复查时，服务端把目标与剩余额度绑定到原用户轮。等待详情中的 task 会给出已检查次数、上限和截止时间。首次检查前 used 为 0。 |
 
 ### 会话规则与执行
 

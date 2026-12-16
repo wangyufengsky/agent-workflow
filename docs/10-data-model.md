@@ -1064,7 +1064,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 | 0088 | `assistant_dispatches.content_message_id` 记录该投递实际承载的内容版本。旧数据可空，合并补充时同步更新。 |
 | 0089 | `assistant_session_rule_runs.retry_of` 保留重试来源。自动时刻唯一索引隔离旧版重叠的跳过记录。原始规则和历史 JSON 按字段单独解码，坏行保留供定位。 |
 | 0090 | `assistant_session_citations` 将读到的路径、提交、行段与所属请求关联。请求的 retrieved_at 记录模型取阅材料，单纯列出或打开界面不写。 |
-| 0091 | `assistant_session_observations` 记录经授权的检查、来源和结果。等待的 source_seq 与 work_id 关联同一用户输入和任务，不把运行时会话当作授权。 |
+| 0091 | `assistant_session_observations` 记录经授权的检查、来源和结果。等待的 source_seq 与 work_id 关联同一用户输入和任务。普通消息延后检查项目任务时，在 plan 中保存固定的 repeatAfterMs，根轮仅登记预约，不计检查次数。每次到点在各自轮次按同一 root_turn 保存观察结果。授权摘要覆盖原话、目标、限额、会话和项目状态。 |
 | 0092 | `context_window_pages` 只暂存未发布的分批索引坐标。按会话、授权、父代、目标指纹和页序复核。提交事务清除暂存，缺页、断链或竞态回滚整个发布。 |
 
 升级验证应保留升级前一致的数据库副本和配套版本，分别冷启两次核验原文、授权、计划、索引、使用量、回执与工作区。回退时关闭新进程，另开隔离目录，使用旧程序和配套旧库副本。不要把新库交给旧程序或手工逆改迁移。

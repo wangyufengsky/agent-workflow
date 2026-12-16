@@ -24,6 +24,7 @@ import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { controlledModel, managerModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { sessionProbe } from '../../../test/helpers/session-probe.ts';
+import { addProject, createTask } from '../../../test/helpers/tasks.ts';
 
 // 单槽时，核对当前 SDK 实际请求和 AW 发送前保存的预算，不能沿用之前的模型或窗口。
 function measure(db: DatabaseSync | undefined, body: { model: string }) {
@@ -249,3 +250,94 @@ it('@opencode R4b 原任务跨压缩、冷启和切换模型，两次单槽唤�
     await probe.close();
   }
 }, 180000);
+
+it('@opencode R-F 普通用户消息跨冷启和压缩只核对原项目任务，真正再等一次，按次数停下', async () => {
+  const clock = createFakeClock();
+  const checks: string[][] = [];
+  const delayed = { ...args, delaySeconds: 15, reason: '核对项目任务', resumeInstruction: '只查原任务' };
+  let taskId = '',
+    registered = 0,
+    verified = 0;
+  const model = await startContinuityModel(({ messages, tools = [] }) => {
+    const user = String(messages.findLast((m) => m.role === 'user')?.content).replaceAll('\\', '');
+    const last = messages.at(-1);
+    const receipt = last?.role === 'tool' ? String(last.content).replaceAll('\\', '') : '';
+    if (!taskId || !user.includes(taskId)) return '无关请求';
+    if (receipt.includes('"waitId"')) {
+      registered++;
+      return '已登记';
+    }
+    if (!user.includes('"wait"')) {
+      if (receipt || !tools.some((t) => t.function.name === wait)) return '缺少登记条件';
+      return [{ name: wait, args: delayed }];
+    }
+    if (!user.includes('"taskStatus":"draft"') || !user.includes('"maxChecks":2')) return '未看到当次任务状态';
+    if (!receipt) {
+      checks.push(tools.map((t) => t.function.name).sort());
+      return [{ name: check, args: { action: 'check' } }];
+    }
+    if (!receipt.includes(taskId) || !receipt.includes('draft')) return '没有核实结果';
+    verified++;
+    if (user.includes('"used":1')) return [{ name: wait, args: delayed }];
+    return '任务仍为草稿，已检查两次。';
+  }, 88000);
+  const open = (dataDir?: string) =>
+    createTestApp({
+      clock,
+      realOpencode: true,
+      ...(dataDir && { dataDir }),
+      env: { ...model.env, OPENCODE_DISABLE_MODELS_FETCH: '1' },
+    });
+  let t = await open();
+  try {
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, {
+      'ai.contextEngine': true,
+      'scheduler.maxConcurrentAttempts': 1,
+      'ai.defaultModel': controlledModel,
+    });
+    const { project } = await addProject(t);
+    taskId = (await createTask(t, { projectId: project.id, workflow: 'feature', start: false })).id;
+    const { id } = (await t.call(createConversationOp, { projectId: project.id })).body;
+    const idle = (n: number) =>
+      waitForEvent(
+        t.app.events,
+        ServerEventType.AssistantUpdated,
+        (c) => c.id === id && !c.busy && c.usage.turns >= n,
+        40000,
+      );
+    const state = async () => (await t.call(sessionRequestsOp, { id })).body;
+    const first = idle(1);
+    expect(
+      (
+        await t.call(sendAssistantMessageOp, {
+          id,
+          text: '等15秒后再帮我看本项目的任务 ' + taskId + ' 是否完成，未完成再等15秒，最多两次。',
+          context: { page: 'home', params: {} },
+        })
+      ).status,
+    ).toBe(200);
+    await first;
+    expect((await state()).wait?.task).toMatchObject({ id: taskId, used: 0, maxChecks: 2 });
+    expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+    const { dataDir } = t;
+    await t.close();
+    t = await open(dataDir);
+    await t.app.start(t.port);
+    for (const n of [2, 3]) {
+      const done = idle(n);
+      clock.advance(15000);
+      await t.app.services.schedules.settled();
+      await done;
+      if (n === 2)
+        expect((await state()).wait).toMatchObject({ status: 'waiting', task: { id: taskId, used: 1, maxChecks: 2 } });
+    }
+    expect(await state()).toMatchObject({ wait: null, lastWait: { task: { id: taskId, used: 2, maxChecks: 2 } } });
+    expect(checks).toEqual([[check, wait].sort(), [check, wait].sort()]);
+    expect({ registered, verified, peak: model.peak() }).toEqual({ registered: 2, verified: 2, peak: 1 });
+    expect(t.app.services.assistant.files(id)).toEqual([]);
+  } finally {
+    await t.close();
+    await model.close();
+  }
+}, 160000);
