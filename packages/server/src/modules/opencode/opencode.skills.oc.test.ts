@@ -104,6 +104,7 @@ function scriptedModel() {
       const last = body.messages.at(-1);
       const draft = last?.role === 'user' && JSON.stringify(last.content).includes('DRAFT_PACKAGE_PROBE');
       if (draft) documents.push(body);
+      const capped = draft && JSON.stringify(last.content).includes('DRAFT_PACKAGE_PROBE_LIMIT');
       const run =
         last?.role === 'user' &&
         JSON.stringify(last.content).includes('RUN_PACKAGE_PROBE') &&
@@ -166,7 +167,9 @@ function scriptedModel() {
       send({ ...chunk, choices: [{ index: 0, delta, finish_reason: null }] });
       send({
         ...chunk,
-        choices: [{ index: 0, delta: {}, finish_reason: run || native || paged ? 'tool_calls' : 'stop' }],
+        choices: [
+          { index: 0, delta: {}, finish_reason: run || native || paged ? 'tool_calls' : capped ? 'length' : 'stop' },
+        ],
         usage,
       });
       res.end('data: [DONE]\n\n');
@@ -384,6 +387,20 @@ it('同名目录在原生清单中合为一项，未授权包不出现在角色�
     expect(tool).not.toContain(marker + '-shadow');
     expect(data.filter((s) => s.name === 'daily')).toMatchObject([{ content: expect.stringContaining(marker) }]);
   }
+});
+
+it('无工具生成触及输出上限，即使最后一个文件恰好闭合也不返回部分草稿或重发', async () => {
+  await t.call(updateSettingsOp, { 'ai.defaultModel': PROVIDER + '/' + MODEL });
+  const count = model.documents.length;
+  const result = await t.call(generateSkillOp, {
+    requestId: randomUUID(),
+    instruction: 'DRAFT_PACKAGE_PROBE_LIMIT',
+    materials: ['请把示例、脚本和报告模板都放进包内。'],
+  });
+  expect(result.status).toBe(422);
+  expect(result.body).toMatchObject({ error: { code: ErrorCode.SkillGenerationInvalid } });
+  expect(model.documents).toHaveLength(count + 1);
+  expect(model.documents.at(-1)?.tools ?? []).toEqual([]);
 });
 
 it('真实 OpenCode 无工具生成目录包，ZIP 重导入后由助手授权运行本项目副本，另一项目无权选用', async () => {

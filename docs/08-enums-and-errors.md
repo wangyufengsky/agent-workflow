@@ -811,7 +811,7 @@ class AppError extends Error {
 | `ASSISTANT_DELEGATION_SCOPE` | 403 | 调整可见材料、子角色、独立写入授权或父级范围 |
 | `ASSISTANT_DELEGATION_MISSING` | 404 | 此委派已移除或不属于指定对话 |
 | `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE` | 409 | 服务不存在或未连接时核对配置。读取工具清单失败或工具重名时，按下文的服务名定位。 |
-| `SKILL_GENERATION_INVALID` | 422 | 模型未生成有效的单份 Skill 包，修订材料或生成要求 |
+| `SKILL_GENERATION_INVALID` | 422 | 模型报告达到输出上限，或未生成有效的单份 Skill 包。修订材料或生成要求后可重新生成 |
 
 工作区的外部 MCP 分开显示物理连接、工具清单和本对话授权。检查或启用时按以下方式解释 `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE`，失败均不改写已有授权。
 

@@ -149,6 +149,7 @@ export type OpencodeClient = {
         onUsage?(
           tokens: { input: number; output: number; cache?: { read: number; write: number } },
           cost: number,
+          finish?: string,
         ): void;
       },
   ): Promise<string>;
@@ -669,7 +670,7 @@ export function createRuntimeClient(
             ? 'The database investigator model returned an error'
             : 'The document model returned an error',
         );
-      if (data.info.role === 'assistant') onUsage?.(data.info.tokens, data.info.cost);
+      if (data.info.role === 'assistant') onUsage?.(data.info.tokens, data.info.cost, data.info.finish);
       return data.parts
         .flatMap((p) => (p.type === 'text' ? [p.text] : []))
         .join('\n')
