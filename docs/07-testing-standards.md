@@ -169,6 +169,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 - 助手画图 `live/assistant-charts.live.test.ts`（V-06，35 §10）：三位成员（3 / 2 / 1 个提交）的仓库，让助手统计最近 30 天每个成员的提交数并画柱状图，断言调用了 `team_summary` 与 `show_chart`、柱状图里各成员的数值与提交历史一致；再让它把内置「修 Bug」流程画成流程图，断言调用了 `show_flowchart` 且至少 3 个节点、2 条连线。报告写到 `live/reports/assistant-charts-<时间>.json`。
 - 助手创建功能测试时，用 `live/assistant-project-compound.live.test.ts` 在临时双服务项目验收。用户只要求请求一次时，按实际 HTTP 动作计数，并核对同一次执行、同一步的状态与金额。不得跨请求拼接证据。
 - 功能测试 `live/functional-testing.live.test.ts`：导入原用例，用已提交的 OpenAPI 契约纠正转写字段后复测，保留另一个真实失败，核对 Skill、各阶段工具、报告计数和版本。
+- 桌宠 `live/companion.live.test.ts`：先验证独立生成不创建工作会话，再从 desktop 发送固定请求。核对本轮原生终态、流式正文收齐、无工具、无错误，并比较落盘答复和会话接口。报告在 `live/reports/assistant-companion-<时间>/report.json`。
 - 文档处理 `live/document-processing.live.test.ts`：应用助手和任务评审员分别委派对原附件的条款提取，两端都检查工具回执和结果中的随机条款编号。助手等待该轮原生终态与事件收齐，按 partId 与 offset 还原流式分片，分别核对本轮落盘答复和应用接口返回的正文。
 - 识图（U-04，`live/image-analysis.live.test.ts`）：把随机错误码写进 Chromium 生成的 PNG，用纯文本模型提问，断言通过图像处理员返回同一错误码。默认使用 `opencode-go/glm-5.3` 发起，由 `opencode-go/deepseek-v4.1-flash` 读图；可用 `AW_LIVE_TEXT_MODEL`、`AW_LIVE_IMAGE_MODEL` 指定其他模型。
 - 不作为通过/失败的硬门槛（模型有随机性），但内置提示词改动的 PR 必须附 live 报告对比。

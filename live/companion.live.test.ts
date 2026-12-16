@@ -1,60 +1,37 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import {
-  createConversationOp,
-  getRuntimeOp,
-  listConversationsOp,
-  ServerEventType,
-  sendAssistantMessageOp,
-  updateSettingsOp,
-  whisperOp,
-} from '@aw/shared';
+import { createConversationOp, listConversationsOp, type TranscriptPage, whisperOp } from '@aw/shared';
 import { expect, it } from 'vitest';
-import { createTestApp } from '../packages/server/test/helpers/app.ts';
-import { waitForEvent } from '../packages/server/test/helpers/events.ts';
-import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { replyOf, startAssistantEvaluation } from './assistant-evaluation.ts';
 
 it('@live 桌宠碎碎念与 desktop 来源真实助手对话', async () => {
-  const t = await createTestApp({ realOpencode: true });
+  const run = await startAssistantEvaluation('companion');
+  const { t } = run;
   try {
-    await t.app.start(t.port);
-    expect((await t.call(getRuntimeOp, {})).body.status).toBe('ready');
-    await t.call(updateSettingsOp, { 'ai.defaultModel': TEST_MODEL });
     const whisper = await t.call(whisperOp, {});
     expect(whisper.status).toBe(200);
     expect(whisper.body.text.length).toBeGreaterThan(0);
     expect((await t.call(listConversationsOp, {})).body.items).toEqual([]);
+    run.facts.whisperChars = whisper.body.text.length;
+
     const { body: conversation } = await t.call(createConversationOp, {});
-    const idle = waitForEvent(
-      t.app.events,
-      ServerEventType.AssistantUpdated,
-      (c) => c.id === conversation.id && !c.busy,
-      120_000,
+    // 独立生成与工作会话分别核对。空闲通知可能早于本轮的正文事件。
+    const turn = await run.turn(
+      conversation.id,
+      'desktop',
+      '这是桌宠连接测试，请只回复：桌宠对话已连通。不需要调用工具。',
+      { context: { page: 'desktop', params: {} } },
     );
-    const sent = await t.call(sendAssistantMessageOp, {
-      id: conversation.id,
-      text: '这是桌宠连接测试，请只回复：桌宠对话已连通。不需要调用工具。',
-      context: { page: 'desktop', params: {} },
-    });
-    expect(sent.status).toBe(200);
-    await idle;
+    expect(turn.reply).toContain('桌宠对话已连通');
+    expect(turn.tools).toEqual([]);
     const transcript = await t.request({
       method: 'GET',
       url: `/assistant/conversations/${conversation.id}/transcript`,
     });
-    const result = transcript.json();
-    expect(result.entries.some((entry: { kind: string }) => entry.kind === 'error')).toBe(false);
-    expect(
-      result.entries.some(
-        (entry: { kind: string; data: { text?: string } }) =>
-          entry.kind === 'text' && entry.data.text?.includes('桌宠对话已连通'),
-      ),
-    ).toBe(true);
-    await mkdir(new URL('reports/', import.meta.url), { recursive: true });
-    await writeFile(
-      new URL('reports/companion.json', import.meta.url),
-      JSON.stringify({ model: TEST_MODEL, whisper: whisper.body, transcript: result }, null, 2),
-    );
+    expect(transcript.statusCode).toBe(200);
+    const { entries } = transcript.json<TranscriptPage>();
+    expect(entries.some((entry) => entry.kind === 'error')).toBe(false);
+    expect(replyOf(entries)).toBe(turn.reply);
+    run.facts.desktopTextPieces = entries.filter((entry) => entry.kind === 'text').length;
   } finally {
-    await t.close();
+    await run.close();
   }
 }, 180_000);
