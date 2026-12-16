@@ -5,14 +5,17 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   ATTACHMENT_NAME_HEADER,
   attachmentSchema,
+  changeSessionRuleOp,
   changeWorkspaceMcpOp,
   createConversationOp,
   DevelopmentRole,
   listCollaborationsOp,
+  listConfirmationsOp,
   openDevelopmentConversationOp,
   PermissionMode,
   ServerEventType,
   sendAssistantMessageOp,
+  sessionRulesOp,
   trustDevelopmentProjectOp,
   updateSettingsOp,
   type WindowMeasure,
@@ -164,6 +167,78 @@ it('@opencode K10 按需加载未出现的外部工具，仅选准确命名空�
     await endpoint.close();
   }
 }, 90000);
+
+it('@opencode K10 会话定时检查首发携带规则定义，纠正错误参数后仅提请一次确认', async () => {
+  const marker = randomUUID();
+  const name = 'agent-workflow-app_manage_session_schedule';
+  const spec = {
+    title: '检查 Git 工作区',
+    instruction: '只报告本项目工作区状态',
+    frequency: { kind: 'interval', minutes: 120 },
+    changesOnly: true,
+    stopWhen: '首次干净时结束',
+  };
+  const available: boolean[] = [];
+  const errors: string[] = [];
+  let attempts = 0;
+  const endpoint = await startContinuityModel(
+    (body) => {
+      if (!body.tools?.length || !JSON.stringify(body.messages).includes(marker)) return 'title';
+      const tool = body.tools.find((t) => t.function.name === name);
+      available.push(!!tool);
+      if (available.length === 1 && !tool) return [{ name: recall, args: { load: [name] } }];
+      if (!tool) return 'missing';
+      const last = JSON.stringify(body.messages.at(-1)?.content);
+      if (last?.includes('VALIDATION_FAILED')) errors.push(last);
+      attempts++;
+      if (attempts === 1) return [{ name, args: { action: 'create', ...spec } }];
+      if (attempts === 2) return [{ name, args: { action: 'create', proposal: spec } }];
+      if (attempts === 3) return [{ name, args: { action: 'create', spec } }];
+      return 'done';
+    },
+    88000,
+    8192,
+  );
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env });
+  try {
+    const { project } = await addProject(t);
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, {
+      'ai.contextEngine': true,
+      'ai.defaultModel': controlledModel,
+      'scheduler.maxConcurrentAttempts': 1,
+    });
+    const { id } = (await t.call(createConversationOp, { title: '定时查看', projectId: project.id })).body;
+    const idle = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && !c.busy && !!c.usage.latest,
+      40000,
+    );
+    const sent = await t.call(sendAssistantMessageOp, {
+      id,
+      text: `在当前会话安排独立的定时检查，每两小时看项目 Git 工作区，有变化才通知，干净后停止。只提交一个计划让我确认。参考号 ${marker}。`,
+      context: { page: 'home', params: {} },
+    });
+    expect(sent.status).toBe(200);
+    expect((await idle).usage.latest?.status).toBe('completed');
+    expect(endpoint.errors).toEqual([]);
+    expect.soft(available).toEqual([true, true, true, true]);
+    const first = endpoint.requests.find((b) => b.tools?.length && JSON.stringify(b.messages).includes(marker));
+    expect(first?.tools?.find((tool) => tool.function.name === name)?.function.parameters).toMatchObject({
+      properties: { spec: { properties: { frequency: expect.any(Object), changesOnly: expect.any(Object) } } },
+    });
+    expect.soft(errors).toHaveLength(2);
+    for (const error of errors) expect.soft(error).toContain('spec.frequency');
+    const pending = (await t.call(listConfirmationsOp, { id })).body.items;
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ operationId: changeSessionRuleOp.id, status: 'pending' });
+    expect((await t.call(sessionRulesOp, { id })).body.items).toHaveLength(0);
+  } finally {
+    await t.close();
+    await endpoint.close();
+  }
+}, 60000);
 
 it('@opencode K10 要求文档处理员时首步就提供委派工具', async () => {
   const marker = randomUUID();

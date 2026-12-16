@@ -484,7 +484,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const rendered = [
       base,
       'For other conversations use agent-workflow-app_list_session_targets, then contact_session(grantId, goal, expected) per question. Grants include sources. Forward extra material only on explicit request with confirmation. Propose unmatched project and target for review. Wait once on exact requestIds (wait_for_sessions, mode all), never notices or confirmations. If rejected, correct IDs from receipts without resending. End on registration. Never poll or treat receipts as answers.',
-      'manage_session_schedule proposes one-time or periodic checks here (time, Git, recent tasks), separate from workflows. User approval required. Check builds, services or tasks only on confirmed targets. cancel_session_work covers only this conversation’s requests and waits.',
+      'For an independent check in this conversation (time, Git, recent tasks) use manage_session_schedule directly. Propose once with {action:"create", spec:{title, instruction, frequency, changesOnly, stopWhen}}. For an interval use frequency:{kind:"interval", minutes}. Omit stopWhen if unspecified. Wait for user approval. Check builds, services or tasks only on confirmed targets. cancel_session_work covers only this conversation’s requests and waits.',
     ]
       .filter(Boolean)
       .join('\n\n');

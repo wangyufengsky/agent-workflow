@@ -1,9 +1,11 @@
 ---
 name: aw-recurring-work
-description: "Use when the user wants work to run on a schedule (every night, every Monday, every few hours) or the same work done on several targets at once (each module, each directory): the schedules_* and batches_* tools. Covers frequencies, the time zone, missed and skipped runs, and how to choose batch targets."
+description: "Use when the user wants a fixed workflow task to run on a schedule (every night, every Monday, every few hours) or the same work done on several targets at once (each module, each directory): the schedules_* and batches_* tools. Covers frequencies, the time zone, missed and skipped runs, and how to choose batch targets."
 ---
 
 # Scheduled tasks and batches
+
+For an independent check in this conversation, use `manage_session_schedule` with `action: "create"` and a single `spec` containing the instruction, title, frequency, changesOnly and any stopWhen. Periodic checks use `frequency.kind: "interval"` with minutes. Submit the proposal once for confirmation. Leave workflow tasks and batches alone in this case.
 
 Both run a **fixed** workflow (`planning: fixed` in `agent-workflow-app_workflows_list`, such as bug fix, unit tests, code review); AI-planned workflows are refused. Every run or target is an ordinary task with its own branch and worktree, and its result waits for the user's review and merge like any other. Write each requirement as the skill `aw-task-requirement` says.
 

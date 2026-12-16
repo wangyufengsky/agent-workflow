@@ -33,6 +33,7 @@ export type AssistantTool = {
   changesState?(input: Record<string, unknown>): boolean;
   /** English, for the model. */
   description: string;
+  invalidInputHint?: string;
   input: z.ZodType<Record<string, unknown>>;
   handler(input: Record<string, unknown>, ctx: AssistantToolContext): unknown | Promise<unknown>;
 };
@@ -203,7 +204,8 @@ export function createAssistantToolRegistry(
       } catch (err) {
         if (err instanceof AppError) {
           log.info({ tool: name, code: err.code }, 'assistant tool failed');
-          return errorResult(err.toInfo(), COMMON_HINTS[err.code]);
+          const hint = err.code === ErrorCode.ValidationFailed ? tool.invalidInputHint : undefined;
+          return errorResult(err.toInfo(), hint ?? COMMON_HINTS[err.code]);
         }
         log.error({ err, tool: name }, 'assistant tool crashed');
         return errorResult({ code: ErrorCode.InternalError, message: 'Internal error' }, undefined);

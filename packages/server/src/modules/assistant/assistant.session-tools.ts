@@ -63,6 +63,8 @@ export function sessionTools(
       changesState: (input) => input.action !== 'list',
       description:
         'List or propose an independent check in the current conversation, separate from waiting or workflows. Manage by ruleId and revision. To create or edit, supply spec with title, instruction, changesOnly, optional stopWhen, endAt (epoch milliseconds) and maxRuns. frequency uses kind once (at ISO with offset or delaySeconds), interval (minutes), daily or weekly (local time HH:MM and weekdays 0..6). Ordinary checks see the clock, project Git status and recent tasks. A specific build, test service or task needs a user-confirmed check target. Ask for missing details, never invent addresses or infer CI status. A proposal needs approval. Never claim a proposal is active.',
+      invalidInputHint:
+        'For create or edit, place title, instruction, frequency, changesOnly and any stopWhen inside spec. Use spec.frequency.kind and spec.frequency.minutes for an interval. Keep action and any ruleId and revision outside spec. Correct the request once using the tool schema.',
       input: manage,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.ManageSchedule);

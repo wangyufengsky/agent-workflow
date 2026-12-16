@@ -233,6 +233,14 @@ export function workingSet(
   const follow =
     /构建|检查|等候|回执|等待|check_session_task|CI/u.test(goal) ||
     recent.some((n) => n.endsWith('_check_session_task'));
+  // 会话自己的检查使用规则工具。固定流程的定时任务仍按原有目录选择。
+  const schedule =
+    words.has('agent-workflow-app_manage_session_schedule') ||
+    words.has('manage_session_schedule') ||
+    (/(?:定时|定期|每隔|每(?:[一二三四五六七八九十两\d]+)?(?:分钟|小时|天|日|周|月)|周期|到点|延时|\bevery\b|\b(?:schedule|hourly|daily|weekly)\b)/iu.test(
+      goal,
+    ) &&
+      /(?:检查|核对|跟踪|提醒|观察|监测|\b(?:check|monitor|remind)\b)/iu.test(goal));
   const inspect =
     /通知|收件箱|调查|来信|inspect_session_request/u.test(goal) ||
     recent.some((n) => n.endsWith('_inspect_session_request'));
@@ -264,6 +272,7 @@ export function workingSet(
     if (contact && /^agent-workflow-app_(?:list_session_targets|contact_session)$/.test(name))
       return minimal && waitingForReplies && !requested.includes(name) ? 3 : 0;
     if (follow && /^agent-workflow-app_(?:check_session_task|wait_for_sessions)$/.test(name)) return 0;
+    if (schedule && name === 'agent-workflow-app_manage_session_schedule') return 0;
     if (inspect && name === 'agent-workflow-app_inspect_session_request') return 0;
     // 只提升当前绑定的只读入口。是否已选中页面仍由服务端在每次调用时检查。
     if (preview && name === 'agent-workflow-app_browser_read') return 0;

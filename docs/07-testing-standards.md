@@ -238,7 +238,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 ### 定时检查
 
-`pnpm test:int assistant.rules.int schedules.int` 使用同一 Clock 验证时区、离线合并、截止、试跑、重入、过期审批、会话归档及单槽与固定流程共存。真实模型使用 `pnpm test:live assistant-session-rule.live`。该入口先重建插件，避免旧构建缺少调用标识。对照同一合成项目和同一指令，检查提议次数、实际提交号、试跑计次和满足后停止。
+`pnpm test:int assistant.rules.int schedules.int` 使用同一 Clock 验证时区、离线合并、截止、试跑、重入、过期审批、会话归档及单槽与固定流程共存。真实模型使用 `pnpm test:live assistant-session-rule.live`。该入口先重建插件，避免旧构建缺少调用标识。`opencode.discovery.oc.test.ts` 另核对独立检查首发与续发的授权工具和参数结构，分别拒绝顶层规则字段和错误的 proposal 包装。更正后恰有一张待确认卡，批准前计划数为零。对照同一合成项目和同一指令，检查提议次数、实际提交号、试跑计次和满足后停止。
 
 ### 会话往来与定时界面
 

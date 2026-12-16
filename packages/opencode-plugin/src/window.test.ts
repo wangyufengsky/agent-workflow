@@ -1133,6 +1133,27 @@ it.each([true, false])(
   },
 );
 
+it.each([true, false])('K10 会话检查优先使用本对话的规则，固定流程不受影响，最小工作集 %s', (minimal) => {
+  const name = 'agent-workflow-app_manage_session_schedule';
+  const noise = ['agent-workflow-app_recall', 'StructuredOutput'];
+  const select = (text: string, authorized = true) => {
+    const names = [...noise, ...(authorized ? [name] : []), 'agent-workflow-app_schedules_create'];
+    const wire = readWire(
+      JSON.stringify({
+        messages: [{ role: 'user', content: text }],
+        tools: names.map((n) => ({ name: n, description: 'x'.repeat(3100) })),
+      }),
+    );
+    return workingSet(wire, text, 13000, [], minimal)
+      .map(nameOf)
+      .filter((n) => !noise.includes(n));
+  };
+  expect.soft(select('以后请每小时检查当前项目的工作区。')).toEqual([name]);
+  expect.soft(select('Schedule a check here every 30 minutes.')).toEqual([name]);
+  expect.soft(select('定时检查项目。', false)).toEqual([]);
+  expect.soft(select('创建每天运行的固定工作流任务。')).toEqual([]);
+});
+
 it('K07/K08 引用、附件与真实指令分开，改变原话范围使旧水位失效', () => {
   const { history } = fixture('text', 222872);
   const first = history[0];
