@@ -277,4 +277,6 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 | 业务 | `pnpm test:oc opencode.investigation.oc opencode.wake.oc opencode.journey.oc` | 固定提交检索、按行取证后再搜索并核对原始调用与回执配对、回信后收回、七次仅通知、撤权、同一检查 ID 跨等待、冷启和切换前台模型。逐次核对请求字节、模型路由、有效窗口及唯一回执，满足后再推进两个周期。 |
 | 交互 | `pnpm e2e` 和构建后的 `pnpm e2e:electron` | 主会话与分屏、读屏语义、缩放、键盘、焦点、浅深主题、实际发送筛选和无账单状态。 |
 
+- 用 `pnpm test:int decks.int` 模拟工具先返回、消息稍后结束，并行调用仍在运行，核对中删除、取消、超时及迟到成功。用 `pnpm test opencode.client.test` 核对首次读取仅取一条。用 `pnpm test:oc opencode.window.oc` 在单槽下提交一页大纲后立即制页，核对物理会话不变、两次提交与成品。用 `pnpm test:live ppt.live` 走完五页合成仓库说明，检查版式和真实函数名。
+
 用 AW_BENCHMARK_EVIDENCE 指定基准 JSON 路径。另用 AW_LEGACY_EVIDENCE 记录三组旧历史。按字段名排序后核对消息 SHA-256，旧分项按 4 字节换算，固定项重建为对应字节的系统消息和工具目录。压前和压后均使用当前完整请求的计量方式，禁止跨口径计算节省率。真实运行时的 AW_SCALE_EVIDENCE、AW_PRESSURE_EVIDENCE、AW_WIRE_EVIDENCE、AW_DISCOVERY_EVIDENCE、AW_FACT_EVIDENCE、AW_RECOVERY_EVIDENCE、AW_JOURNEY_EVIDENCE、AW_WAKE_EVIDENCE、AW_TASK_MENU_EVIDENCE 分开保存脱敏观测。B 为同一请求裁前输入，E 为最终输入，U 单列，L 已扣输出预留。分别计算 (B−E)/B、E/L 与 (E+U)/L。受控端点报告的 usage 只用于关联验证。实模型另计主模型累计输入、缓存、管理员开销和业务成败。真实结果按代码版本、采样次数、失败与复跑记录，不用单次估算替代账单。

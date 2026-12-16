@@ -4,9 +4,15 @@ import { SkillName } from '@aw/builtin';
 import {
   AssistantPage,
   AssistantToolName,
+  AttemptKind,
+  AttemptStatus,
   createConversationOp,
+  createDeckOp,
+  DeckStatus,
   ErrorCode,
+  generateDeckOp,
   getAssistantContextOp,
+  getDeckOp,
   listAssistantMemoriesOp,
   listConfirmationsOp,
   listDevelopmentWorkspacesOp,
@@ -14,6 +20,7 @@ import {
   MCP_ASSISTANT_TOOL_PREFIX,
   readDevelopmentProposal,
   ServerEventType,
+  SlideLayout,
   sendAssistantMessageOp,
   TranscriptEntryKind,
   updateSettingsOp,
@@ -23,6 +30,69 @@ import { createTestApp } from '../../../test/helpers/app.ts';
 import { controlledModel, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
+
+it('K05 同一受管会话的大纲刚提交就生成正文，不拆开旧回执或重复写入', async () => {
+  const title = '交付验证';
+  const calls: string[] = [];
+  let writing = false;
+  const endpoint = await startContinuityModel((body) => {
+    if (body.model !== 'primary' || !body.tools?.length) return 'title';
+    const name = writing ? 'agent-workflow_submit_slide' : 'agent-workflow_submit_outline';
+    if (calls.includes(name) || !body.tools.some((t) => t.function.name === name)) return 'done';
+    calls.push(name);
+    const layout = SlideLayout.Cover;
+    return [
+      {
+        name,
+        args: writing
+          ? { page: 1, content: { layout, title, subtitle: '核对回执' } }
+          : {
+              title,
+              understanding: { audience: '同事', duration: '1 分钟', assumptions: [] },
+              slides: [{ layout, title, points: ['核对回执'] }],
+            },
+      },
+    ];
+  }, 88000);
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env });
+  try {
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, {
+      'ai.defaultModel': controlledModel,
+      'scheduler.maxConcurrentAttempts': 1,
+      'ai.contextEngine': true,
+    });
+    const ended = (kind: AttemptKind) =>
+      waitForEvent(
+        t.app.events,
+        ServerEventType.AttemptUpdated,
+        (d) => d.attempt.kind === kind && d.attempt.endedAt !== null,
+        40000,
+      );
+    const outline = ended(AttemptKind.DeckOutline);
+    const { body: deck } = await t.call(createDeckOp, { brief: '写一页交付验证说明', slideCount: 1 });
+    const first = (await outline).attempt;
+    expect(first.status).toBe(AttemptStatus.Succeeded);
+    writing = true;
+    const slides = ended(AttemptKind.DeckSlides);
+    await t.call(generateDeckOp, { id: deck.id });
+    const next = (await slides).attempt;
+    expect(next.error).toBeNull();
+    expect(next.status).toBe(AttemptStatus.Succeeded);
+    const session = t.app.services.attempts.get(first.id).opencodeSessionId;
+    expect(session).toBeTruthy();
+    expect(t.app.services.attempts.get(next.id).opencodeSessionId).toBe(session);
+    const result = (await t.call(getDeckOp, { id: deck.id })).body;
+    expect(result.status).toBe(DeckStatus.Ready);
+    expect(result.runs).toHaveLength(2);
+    expect(result.slides.map((s) => s.content)).toEqual([expect.objectContaining({ title })]);
+    expect(calls).toEqual(['agent-workflow_submit_outline', 'agent-workflow_submit_slide']);
+    expect(endpoint.errors).toEqual([]);
+  } finally {
+    await t.close();
+    await endpoint.close();
+  }
+});
 
 const clock = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.GetCurrentTime;
 it('@opencode 受管首发和同一用户轮的续发都核算 SDK 实际消息和定义，仍完成下一步', async () => {

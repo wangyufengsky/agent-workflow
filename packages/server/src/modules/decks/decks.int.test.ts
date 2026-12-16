@@ -29,12 +29,15 @@ import {
   updateOutlineOp,
   updateSlideOp,
 } from '@aw/shared';
+import type { Messages } from '@aw/shared/context';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject, createTask, taskInReview, taskReaches } from '../../../test/helpers/tasks.ts';
+import { OpencodeEventType } from '../opencode/index.ts';
 
 const WRITER = { agent: 'aw-slides' };
 const UNDERSTANDING = { audience: '团队同事', duration: '约 10 分钟', assumptions: ['听众了解项目背景'] };
@@ -113,6 +116,84 @@ async function made(): Promise<DeckDTO> {
 }
 
 const toolResults = (name: string) => t.fake.toolCalls.filter((c) => c.name === name);
+
+// OpenCode 1.19 可在 submit_outline 的工具回执之后，先报 idle，再写回上一条 assistant 的终态。
+it('K05 复用大纲会话先核实整批工具与消息均已收尾，只发送一次正文请求', async () => {
+  const deck = await outlined({ brief: '说明问候模块' });
+  const sessionId = t.fake.prompts[0]?.sessionId;
+  if (!sessionId) throw new Error('Missing deck session');
+  const reads: string[] = [];
+  const row = (done: boolean, parallel: string) =>
+    ({
+      info: { role: 'assistant', sessionID: sessionId, id: 'outline', time: done ? { completed: 2 } : {} },
+      parts: [
+        { type: 'tool', tool: 'agent-workflow_submit_outline', state: { status: 'completed' } },
+        { type: 'tool', tool: 'read', state: { status: parallel } },
+      ],
+    }) as unknown as Messages[number];
+  t.fake.sessionMessages = async (request) => {
+    expect(request).toMatchObject({ sessionId, limit: 1 });
+    reads.push('tail');
+    return [row(false, 'completed')];
+  };
+  t.fake.sessionMessage = async (request) => {
+    expect(request).toMatchObject({ sessionId, messageId: 'outline' });
+    expect(t.fake.prompts).toHaveLength(1);
+    reads.push('message');
+    if (reads.length !== 2) return row(true, 'completed');
+    t.fake.replay([{ type: OpencodeEventType.Message, sessionId, messageId: 'outline', role: 'assistant' }]);
+    return row(true, 'running');
+  };
+  t.fake.enqueue(
+    script()
+      .callTool('submit_slide', { page: 1, content: cover() })
+      .callTool('submit_slide', { page: 2, content: bullets() })
+      .callTool('submit_slide', { page: 3, content: steps }),
+    WRITER,
+  );
+  await work(() => t.call(generateDeckOp, { id: deck.id }));
+  expect(reads).toEqual(['tail', 'message', 'message']);
+  expect(t.fake.prompts.map((p) => p.sessionId)).toEqual([sessionId, sessionId]);
+  expect(toolResults('submit_outline')).toHaveLength(1);
+  expect((await get(deck.id)).status).toBe(DeckStatus.Ready);
+});
+
+it.each(['deleted', 'cancel', 'timeout', 'late-read'])(
+  'K05 收尾期间中止（%s），迟到消息不会重提大纲或启动正文',
+  async (reason) => {
+    const clock = createFakeClock();
+    await t.close();
+    t = await createTestApp({ clock });
+    const deck = await outlined({ brief: '介绍模块' });
+    const sessionId = t.fake.prompts[0]?.sessionId;
+    if (!sessionId) throw new Error('Missing deck session');
+    const reading = Promise.withResolvers<void>();
+    const row = {
+      info: { role: 'assistant', sessionID: sessionId, id: 'outline', time: {} },
+      parts: [{ type: 'tool', tool: 'agent-workflow_submit_outline', state: { status: 'completed' } }],
+    } as unknown as Messages[number];
+    t.fake.sessionMessages = async () => [row];
+    t.fake.sessionMessage = async () => {
+      if (reason === 'late-read') {
+        clock.advance(5000);
+        return { ...row, info: { ...row.info, time: { created: 1, completed: 2 } } } as Messages[number];
+      }
+      reading.resolve();
+      return reason === 'deleted' ? undefined : row;
+    };
+    t.fake.enqueue(script().error('APIError', 'Unexpected dispatch'), WRITER);
+    const run = t.call(generateDeckOp, { id: deck.id });
+    await Promise.race([reading.promise, run]);
+    if (reason === 'cancel') expect((await t.call(stopDeckOp, { id: deck.id })).status).toBe(200);
+    if (reason === 'timeout') clock.advance(5000);
+    await run;
+    t.fake.replay([{ type: OpencodeEventType.Message, sessionId, messageId: 'outline', role: 'assistant' }]);
+    await t.fake.settled();
+    expect(t.fake.prompts).toHaveLength(1);
+    expect(toolResults('submit_outline')).toHaveLength(1);
+    expect((await get(deck.id)).runs.at(-1)?.attempt.status).toBe(reason === 'cancel' ? 'aborted' : 'failed');
+  },
+);
 
 describe('指定版本作为 PPT 资料', () => {
   const drafts = [

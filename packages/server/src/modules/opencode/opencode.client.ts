@@ -130,7 +130,7 @@ export type OpencodeClient = {
     },
   ): Promise<string | undefined>;
   nativeToolBytes(directory: string, model: ModelRef): Promise<number>;
-  sessionMessages(input: SessionRequest): Promise<import('@aw/shared/context').Messages>;
+  sessionMessages(input: SessionRequest & { limit?: number }): Promise<import('@aw/shared/context').Messages>;
   summarizeSession(input: SessionRequest & { model: ModelRef }): Promise<void>;
   agentRules(directory: string, agent: string, signal?: AbortSignal): Promise<PermissionRule[] | undefined>;
   sessionRules(input: SessionRequest): Promise<PermissionRule[]>;
@@ -456,10 +456,15 @@ export function createRuntimeClient(
       );
       return Buffer.byteLength(JSON.stringify(result.data));
     },
-    async sessionMessages({ sessionId, directory, signal }) {
+    async sessionMessages({ sessionId, directory, signal, limit }) {
       return (
         await request('session.messages', () =>
-          runtime.sdk().session.messages({ sessionID: sessionId, directory }, requestOptions(signal)),
+          runtime
+            .sdk()
+            .session.messages(
+              { sessionID: sessionId, directory, ...(limit === undefined ? {} : { limit }) },
+              requestOptions(signal),
+            ),
         )
       ).data;
     },

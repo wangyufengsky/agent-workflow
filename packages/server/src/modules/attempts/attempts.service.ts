@@ -38,10 +38,12 @@ import {
   TranscriptSystemEvent,
   type UserSkillInput,
 } from '@aw/shared';
+import { closed } from '@aw/shared/context';
 import type { ModelSlots } from '../model-slots/index.ts';
 import {
   createMessageId,
   type ObjectAttemptPurpose,
+  OpencodeEventType,
   parseModelRef,
   recallPage,
   type SessionDispatcher,
@@ -67,7 +69,7 @@ import {
   systemEntry,
 } from './attempts.state.ts';
 
-const SESSION_COMMAND_CLEANUP_TIMEOUT_MS = 5_000;
+const SESSION_CLEANUP_TIMEOUT_MS = 5_000;
 
 import {
   grantKey,
@@ -298,10 +300,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
   /** 请求超时或连接断开后，OpenCode 可能仍在执行命令。 */
   async function stopUnfinishedStartCommand(session: LiveSession, cancelled: AbortSignal): Promise<void> {
     try {
-      await state.stopSession(
-        session,
-        AbortSignal.any([cancelled, AbortSignal.timeout(SESSION_COMMAND_CLEANUP_TIMEOUT_MS)]),
-      );
+      await state.stopSession(session, AbortSignal.any([cancelled, AbortSignal.timeout(SESSION_CLEANUP_TIMEOUT_MS)]));
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
       log.warn({ err, attemptId: session.attemptId }, 'session start command cleanup failed');
@@ -432,6 +431,53 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     }
   }
 
+  // 1.19 的 idle 可能早于最后一条工具消息的终态。只读一次尾部，遇到仍在收尾的
+  // 批次时按同一 ID 对账，不能让下一条用户指令跨过它，也不能提前推进压缩水位。
+  async function settleSubmission(attempt: Attempt, sessionId: string) {
+    const controller = new AbortController();
+    const request = { sessionId, directory: attempt.directory, signal: controller.signal };
+    let change = Promise.withResolvers<void>();
+    const stop = () => {
+      controller.abort(new AppError(ErrorCode.AttemptSessionError, 'Previous tool batch verification stopped'));
+      change.resolve();
+    };
+    const cancel = clock.schedule(SESSION_CLEANUP_TIMEOUT_MS, stop);
+    const unsubscribe = state.onSignal((event) => {
+      if (event.type === 'ended' && event.attempt.id === attempt.id) stop();
+    });
+    try {
+      const last = (await opencode.sessionMessages({ ...request, limit: 1 })).at(-1);
+      controller.signal.throwIfAborted();
+      if (last?.info.role !== 'assistant' || closed(last) || !last.parts.some((p) => p.type === 'tool')) return;
+      const messageId = last.info.id;
+      // 在按 ID 读取前订阅，避免终态恰好在第一次查询与订阅之间落盘。
+      const off = opencode.subscribe((event) => {
+        if (
+          (event.type === OpencodeEventType.Message || event.type === OpencodeEventType.Tool) &&
+          event.sessionId === sessionId &&
+          event.messageId === messageId
+        )
+          change.resolve();
+      });
+      try {
+        while (!controller.signal.aborted) {
+          change = Promise.withResolvers<void>();
+          const row = await opencode.sessionMessage({ ...request, messageId });
+          controller.signal.throwIfAborted();
+          if (row?.info.role !== 'assistant') break;
+          if (closed(row)) return;
+          await change.promise;
+        }
+        throw new AppError(ErrorCode.AttemptSessionError, 'Previous tool batch could not be verified');
+      } finally {
+        off();
+      }
+    } finally {
+      cancel();
+      unsubscribe();
+    }
+  }
+
   /** Follows the earlier attempt's session again for a started (or just granted) attempt and sends the next message. */
   async function relaunch(
     id: string,
@@ -454,8 +500,12 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     const attempt = mustFind(id);
     // Cancelled while waiting.
     if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
-    if (input.agent === SessionAgent.Researcher) {
-      try {
+    try {
+      if (previous.status === AttemptStatus.Succeeded && settings.get('ai.contextEngine')) {
+        await settleSubmission(attempt, sessionId);
+        if (mustFind(id).status !== AttemptStatus.Starting) return toDto(mustFind(id));
+      }
+      if (input.agent === SessionAgent.Researcher) {
         await opencode.setPermissions({
           sessionId,
           directory: attempt.directory,
@@ -465,13 +515,13 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
             offline: settings.get('network.offline'),
           }),
         });
-      } catch (error) {
-        const current = mustFind(id);
-        return toDto(
-          current.status === AttemptStatus.Starting ? move(current, AttemptEvent.StartFailed, errorOf(error)) : current,
-        );
-      }
-    } else await restorePermissionRules(attempt, input);
+      } else await restorePermissionRules(attempt, input);
+    } catch (error) {
+      const current = mustFind(id);
+      return toDto(
+        current.status === AttemptStatus.Starting ? move(current, AttemptEvent.StartFailed, errorOf(error)) : current,
+      );
+    }
     if (mustFind(id).status !== AttemptStatus.Starting) return toDto(mustFind(id));
     const session = track(
       attempt,

@@ -242,7 +242,9 @@
 3. `outline`：一次成功的 `submit_outline` 即完成。`slides`：每个目标页都成功提交过 `submit_slide` 即完成（`attempts.markSubmitted`）。
 4. 尝试结束（任何终态）时经 `attempts.onSignal('ended')` 更新 `decks.updated_at` 并推送 `deck.updated`。
 
-同一份 PPT 同时只有一次 AI 工作（`DECK_BUSY`）。PPT 的 AI 工作与知识问答一样不计入调度器的并发上限（D68 的理由：用户当场发起、等着看）。
+受管会话中，用户可在大纲入库后立即确认制作。新尝试按 [提交收尾规则](12-mcp-tools.md#42-结束条件) 核实上一批工具及其所属消息的终态，再在原会话发送制作请求。等待时停止制作会取消这次请求，保留已保存的大纲。
+
+同一份 PPT 同时只有一次 AI 工作（`DECK_BUSY`）。PPT 与知识问答共用模型并发名额，无空位时排队，轮到后才开始工作（D186）。
 
 ### 4.2 各步骤
 

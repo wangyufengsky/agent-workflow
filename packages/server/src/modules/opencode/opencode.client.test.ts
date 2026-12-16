@@ -138,6 +138,30 @@ it('Recall 仅返回指定消息下已完成、无附件的工具文本', async 
   for (const id of ['prt_text', 'prt_attachment', 'prt_failed']) expect(await read(id)).toBeUndefined();
 });
 
+it('K05 交接只读取最后一条工具消息，完整历史读取仍不带条数', async () => {
+  const requests: unknown[] = [];
+  const runtime = {
+    onEvent: () => () => undefined,
+    onLost: () => () => undefined,
+    sdk: () => ({
+      session: {
+        messages: async (params: unknown) => {
+          requests.push(params);
+          return { data: [] };
+        },
+      },
+    }),
+  } as unknown as OpencodeRuntime;
+  const client = createRuntimeClient(runtime, pino({ level: 'silent' }));
+  const target = { sessionId: 'ses_one', directory: '/repo' };
+  await client.sessionMessages({ ...target, limit: 1 });
+  await client.sessionMessages(target);
+  expect(requests).toStrictEqual([
+    { sessionID: 'ses_one', directory: '/repo', limit: 1 },
+    { sessionID: 'ses_one', directory: '/repo' },
+  ]);
+});
+
 it.each(['old', 'failed', 'new'])('原生压缩仅接受本次新标记与配对的成功结果 %s', async (result) => {
   let sent = false;
   const runtime = {
