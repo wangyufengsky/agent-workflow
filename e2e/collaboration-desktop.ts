@@ -50,7 +50,7 @@ export async function desktop(root: string, profile: string, site: string, reque
           npm: '@ai-sdk/openai-compatible',
           name: 'Local',
           options: { apiKey: 'unused', baseURL: `${site}/v1` },
-          models: { chat: { name: '本地演练', tool_call: true } },
+          models: { chat: { name: '本地演练', tool_call: true, limit: { context: 88000, output: 8192 } } },
         },
       },
     }),

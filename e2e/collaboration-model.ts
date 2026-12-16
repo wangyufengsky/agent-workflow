@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
+import { SUMMARY_LABEL } from '@aw/shared/context';
 import {
   answer,
   file,
@@ -37,6 +38,22 @@ async function readInput(req: IncomingMessage): Promise<Input> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(Buffer.from(chunk));
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+// 本场景从空会话开始。被移出窗口的协作从已完成回执计数，近端只数这次请求中可见的调用。
+// 不使用脚本服务器的调用日志推进步骤，丢失回执时测试必须失败。
+function earlierCreations(messages: Message[]) {
+  const work = messages.find(
+    (m) => m.role === 'user' && typeof m.content === 'string' && m.content.startsWith(SUMMARY_LABEL),
+  )?.content;
+  if (typeof work !== 'string') return 0;
+  return work
+    .split('\n')
+    .filter((line) =>
+      /^agent-workflow-app_(?:delegate_work|knowledge_ask|decks_create|tasks_create) .* completed ok messageId=/.test(
+        line,
+      ),
+    ).length;
 }
 
 /** 根据真实 OpenCode 发来的用户消息、可用工具和工具返回继续当前轮。 */
@@ -78,15 +95,17 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId }: Con
     }
   }
   if (text.includes(prompt) && available(assistant('delegate_work'))) {
-    const goal = jobs[step]?.goal;
+    const dispatched = earlierCreations(messages.slice(0, user)) + step;
+    const goal = jobs[dispatched]?.goal;
     if (goal) return { name: assistant('delegate_work'), args: { goal, expected: '检查结论', role: 'readonly' } };
-    if (step === 2)
+    if (dispatched === 2)
       return {
         name: assistant('knowledge_ask'),
         args: { projectId, question: inquiry, sources: { code: true, docs: true, database: false, web: false } },
       };
-    if (step === 3) return { name: assistant('decks_create'), args: { projectId, brief: subject, materials: [] } };
-    if (step === 4)
+    if (dispatched === 3)
+      return { name: assistant('decks_create'), args: { projectId, brief: subject, materials: [] } };
+    if (dispatched === 4)
       return { name: assistant('tasks_create'), args: { projectId, workflowId, requirement, baseBranch: 'main' } };
     return '已发起两项核查和知识问答，请确认 PPT 和任务。';
   }

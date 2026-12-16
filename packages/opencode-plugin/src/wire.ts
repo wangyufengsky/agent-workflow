@@ -246,8 +246,16 @@ export function workingSet(
   const project = /项目|project|仓库/iu.test(goal);
   const chart = /图表|图形|柱状|折线|饼图|数据对比|统计|chart/iu.test(goal);
   const flow = /流程|工作流|workflow|flowchart/iu.test(goal);
+  // 同一次请求可以安排多种协作。优先选择已授权的创建入口，避免被同前缀的配置操作挤掉。
+  const collaboration = new Set<string>();
+  if (/委派|子智能体|子代理|subagent/iu.test(goal)) collaboration.add('agent-workflow-app_delegate_work');
+  if (/知识库|知识问答|knowledge base/iu.test(goal)) collaboration.add('agent-workflow-app_knowledge_ask');
+  if (/PPT|幻灯片|演示文稿|slide deck/iu.test(goal)) collaboration.add('agent-workflow-app_decks_create');
+  if (/(?:创建|新建|发起|提交|建立|安排)(?:一个|一项)?任务|create (?:a )?task/iu.test(goal))
+    collaboration.add('agent-workflow-app_tasks_create');
   function rank(t: JsonObject) {
     const name = nameOf(t);
+    if (!minimal && collaboration.has(name)) return 0;
     if (contact && name === 'agent-workflow-app_wait_for_sessions') return 0;
     // 目录刚读完时，最小请求应给具体提问留空间。显式重新装载和未成功的目录查询除外。
     if (minimal && listedTargets && name === 'agent-workflow-app_list_session_targets' && !requested.includes(name))

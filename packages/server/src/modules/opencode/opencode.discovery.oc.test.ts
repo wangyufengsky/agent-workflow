@@ -8,6 +8,7 @@ import {
   changeWorkspaceMcpOp,
   createConversationOp,
   DevelopmentRole,
+  listCollaborationsOp,
   openDevelopmentConversationOp,
   PermissionMode,
   ServerEventType,
@@ -199,6 +200,80 @@ it('@opencode K10 要求文档处理员时首步就提供委派工具', async ()
     const names = first?.tools?.map((tool) => tool.function.name) ?? [];
     expect(names).toContain('agent-workflow-app_process_document');
     expect(endpoint.errors).toEqual([]);
+  } finally {
+    await t.close();
+    await endpoint.close();
+  }
+}, 60000);
+
+it('@opencode K10/K11 并行工作按需提供入口，同轮重复提交同一问题只启动一次研究', async () => {
+  const ask = 'agent-workflow-app_knowledge_ask';
+  const marker = randomUUID();
+  const names: string[][] = [];
+  const outcomes: string[] = [];
+  let attempts = 0,
+    projectId = '';
+  const endpoint = await startContinuityModel(
+    (body) => {
+      const user = JSON.stringify(body.messages.findLast((m) => m.role === 'user')?.content ?? '');
+      if (!body.tools?.length || !user.includes(marker)) return 'done';
+      const available = body.tools.map((t) => t.function.name);
+      names.push(available);
+      const last = body.messages.at(-1);
+      if (last?.role === 'tool') outcomes.push(JSON.stringify(last.content));
+      if (names.length === 1 && !available.includes(ask)) return [{ name: recall, args: { load: [ask] } }];
+      if (attempts >= 2 || !available.includes(ask)) return 'done';
+      attempts++;
+      const question = '合成开关最初是什么值？';
+      return [{ name: ask, args: attempts === 1 ? { question, projectId } : { projectId, question } }];
+    },
+    88000,
+    8192,
+  );
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env });
+  try {
+    const { project } = await addProject(t, { files: { 'switch.ts': 'export const enabled = false;' } });
+    projectId = project.id;
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, {
+      'ai.defaultModel': controlledModel,
+      'ai.contextEngine': true,
+      'scheduler.maxConcurrentAttempts': 1,
+    });
+    const {
+      body: { id },
+    } = await t.call(openDevelopmentConversationOp, {
+      projectId,
+      kind: 'direct',
+      agentId: DevelopmentRole.Build,
+    });
+    const idle = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && !c.busy && !!c.usage.latest,
+      40000,
+    );
+    const sent = await t.call(sendAssistantMessageOp, {
+      id,
+      text: `安排只读子智能体确认开关，再查知识库，制作说明 PPT，创建任务。${marker}`,
+      context: { page: 'home', params: {} },
+    });
+    expect(sent.status).toBe(200);
+    expect((await idle).usage.latest?.status).toBe('completed');
+    expect(endpoint.errors).toEqual([]);
+    const items = (await t.call(listCollaborationsOp, { id })).body.items;
+    expect(attempts).toBe(2);
+    expect.soft(items.filter((i) => i.kind === 'knowledge_conversation')).toHaveLength(1);
+    expect.soft(outcomes.filter((s) => s.includes('knowledge_conversation_id'))).toHaveLength(1);
+    expect.soft(outcomes.at(-1)).toContain('Earlier action already recorded');
+    expect(names[0]).toEqual(
+      expect.arrayContaining([
+        ask,
+        'agent-workflow-app_delegate_work',
+        'agent-workflow-app_decks_create',
+        'agent-workflow-app_tasks_create',
+      ]),
+    );
   } finally {
     await t.close();
     await endpoint.close();

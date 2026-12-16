@@ -144,3 +144,37 @@ it('K11 成功读到失败日志仍是证据，工具本身失败时改变诊断
   for (const error of [{ failed: true }, { isError: true }, { status: 'failed' }, { status: 'blocked' }])
     expect(next(1, 'business_import', {}, JSON.stringify(error)).count).toBe(1);
 });
+
+it('K09 同一意图下已派发的协作不可重复创建，新问题、新一轮和明确失败后仍可继续', () => {
+  const input = { projectId: 'p', question: 'q' };
+  for (const name of [
+    'knowledge_ask',
+    'knowledge_followUp',
+    'delegate_work',
+    'decks_create',
+    'tasks_create',
+    'contact_session',
+  ]) {
+    const tool = 'agent-workflow-app_' + name;
+    expect(writeAction(tool, input), name).toBe(true);
+    const key = actionKey(tool, { question: 'q', projectId: 'p' });
+    const prior = (status: string, output = '{"status":"researching"}') =>
+      [
+        { info: { id: 'intent', role: 'user' }, parts: [] },
+        {
+          info: { id: 'created', role: 'assistant' },
+          parts: [{ type: 'tool', tool, state: { input, status, output, error: 'Rejected' } }],
+        },
+      ] as unknown as Messages;
+    const history = prior('completed');
+    expect(recordedWrite(history, 'intent', tool, key, false, history.length), name).toBe(true);
+    expect(recordedWrite(history, 'intent', tool, actionKey(tool, { ...input, question: 'next' }), false, 0)).toBe(
+      false,
+    );
+    expect(recordedWrite(prior('error'), 'intent', tool, key, false, 0)).toBe(false);
+    expect(recordedWrite(prior('completed', '{"isError":true}'), 'intent', tool, key, false, 0)).toBe(false);
+    const next = [...history, { info: { id: 'next', role: 'user' }, parts: [] }] as unknown as Messages;
+    expect(recordedWrite(next, 'next', tool, key, false, history.length)).toBe(false);
+  }
+  expect(writeAction('other_knowledge_ask', input)).toBe(false);
+});

@@ -7,6 +7,7 @@ export {
   closedThrough,
   receipt,
   revision,
+  startsWork,
   unconfirmedWrite,
   verifyPrefix,
   writeAction,

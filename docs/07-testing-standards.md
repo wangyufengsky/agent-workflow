@@ -142,6 +142,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 - 旧设置与授权用 `assistant.unified.int.test.ts` 对照新库、旧 simple 和 pro 库。保留旧键可供旧版读取，新版不接受写该键。通过 MCP 列举与调用，验证角色仍约束写操作。真实模型用 `pnpm test:live assistant-branches.live` 在临时仓库中列出新建的随机分支，同时核对工具名和实际结果。
 - 浏览器用 `unified-navigation`、`unified-conversation`、`assistant-tabs` 和 `workspace-acceptance` 逐项验证业务页、项目、消息、快捷键、标签、阅读位置与控件边界。J9 覆盖全部主题。六态路由用契约响应验证，`runtime-status.electron` 单独重启临时应用托管的真实服务，验证状态变化与返回草稿。
+- `collaboration-journey.electron` 的 C05 使用声明上下文上限的本地模型。脚本根据已压缩的成功回执与当前仍可见的调用推进，不能从端点私有计数恢复步骤。检查同一轮恰好两个委派、一项知识问答、一份 PPT 和一个任务，重启后仍可核对。另用 `opencode.discovery.oc` 反复提交参数顺序不同的同一问题，核对模型实际收到的已授权入口、一次成功、一次防重提示与唯一协作记录。
 - `daily-workbench.electron` 用真实 OpenCode、本地脚本模型、临时浏览器站点与 Git 串起待授权、跨会话搜索、中文草稿、登录交还、切主题、终端续输、转任务和返回。`browser-evidence`、`personal-browser`、`user-preview` 和登录交接覆盖原生页签。J28 的历史画面和跟随最新只证明回放。
 
 ### 会话协作（52 · C01–C05）

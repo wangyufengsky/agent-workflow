@@ -74,7 +74,14 @@ export function verifyPrefix(history: Messages, prior: WindowCheckpoint, hash: D
   }
   return prior.digest === digest;
 }
+// 这些调用的成功回执代表已经启动的业务工作，重复同一请求会创建新对象或再次投递。
+export function startsWork(tool: string) {
+  return /^agent-workflow-app_(?:knowledge_ask|knowledge_followUp|delegate_work|decks_create|tasks_create|contact_session)$/u.test(
+    tool,
+  );
+}
 export function writeAction(tool: string, input?: unknown) {
+  if (startsWork(tool)) return true;
   const action = input && typeof input === 'object' && 'action' in input ? input.action : undefined;
   if (tool === 'agent-workflow-app_check_session_task') return action === 'save';
   if (tool === 'agent-workflow-app_manage_session_schedule') return action !== 'list';
