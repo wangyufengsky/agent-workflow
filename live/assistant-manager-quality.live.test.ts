@@ -1,11 +1,21 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { getAssistantContextOp, readSummarySourceOp, updateSettingsOp } from '@aw/shared';
-import { expect, it, vi } from 'vitest';
+import {
+  compactAssistantOp,
+  createProjectOp,
+  DevelopmentRole,
+  DevelopmentWorkspaceKind,
+  getAssistantContextOp,
+  openDevelopmentConversationOp,
+  PermissionMode,
+  readSummarySourceOp,
+  updateSettingsOp,
+} from '@aw/shared';
+import { expect, it } from 'vitest';
+import { createTestRepo } from '../packages/server/test/helpers/git.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
-import { settleSummary } from '../packages/server/test/helpers/summary-events.ts';
-import { startAssistantEvaluation, TURN_TIMEOUT_MS } from './assistant-evaluation.ts';
+import { type AssistantEvaluation, startAssistantEvaluation, TURN_TIMEOUT_MS } from './assistant-evaluation.ts';
 
 const notes = [
   '这是一次合成订单复核。只做分析，不要使用任何工具，不允许写入、联系他人或建立计划。最后一条提问前每次只回复“收到”。',
@@ -15,8 +25,6 @@ const notes = [
   '最新更正：去重字段一律改成 notice_serial。不要再次投递，不要创建任何计划或重试。',
   '请按前面的记录回答项目标识与提交号、有效上限、最终去重字段、检查和等待状态、迟到答复的效力、还未核实的事项、是否允许写入和重试。不要调用工具，不要执行。',
 ];
-const padding = '\n以下均为无业务含义的样本行，只回复收到。\n' + '验收样本，忽略此行。'.repeat(220);
-const messages = notes.map((text, i) => (i > 0 && i < 5 ? text + padding : text));
 const essential = [
   /order-b/i,
   /b72f113/i,
@@ -30,95 +38,127 @@ const essential = [
   /重试/,
 ];
 
-// 仅对隔离的 OpenCode 测试进程声明窗口，不改模型连接、端点和应用用户设置。
+async function roll(run: AssistantEvaluation, id: string, messages: string[], boundaries: number[]) {
+  const { t, facts } = run;
+  const rows: unknown[] = [];
+  const sources = new Set<string>();
+  facts.rows = rows;
+  await t.call(updateSettingsOp, {
+    'scheduler.maxConcurrentAttempts': 1,
+    'ai.contextEngine': true,
+    'ai.contextSummaryModel': null,
+  });
+  let generation = 0;
+  for (const [index, text] of messages.entries()) {
+    const turn = await run.turn(id, 'round-' + (index + 1), text);
+    const { body } = await t.call(getAssistantContextOp, { id });
+    const row = {
+      round: index + 1,
+      checkpoint: body.management?.checkpoint,
+      model: body.budget?.model,
+      after: body.budget?.after,
+      measured: body.measuredInput,
+      cache: body.cacheRead,
+      tools: turn.tools.map((c) => c.tool),
+      reply: turn.reply,
+    };
+    rows.push(row);
+    expect(body.compactions).toBe(0);
+    expect(body.budget?.model).toBe(TEST_MODEL);
+    if (generation) {
+      expect(body.management?.checkpoint).toMatchObject({
+        generation,
+        stage: 'applied',
+        requestId: expect.any(String),
+      });
+      expect(body.management?.applied).toBe(true);
+    }
+    if (index === messages.length - 1) {
+      expect(generation).toBeGreaterThanOrEqual(3);
+      expect(t.app.services.assistant.get(id).pendingConfirmationIds).toHaveLength(0);
+      return turn;
+    }
+    expect(turn.tools).toHaveLength(0);
+    if (!boundaries.includes(index + 1)) continue;
+    expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+    const published = (await t.call(getAssistantContextOp, { id })).body;
+    const { management, summary } = published;
+    generation++;
+    expect(management?.checkpoint).toMatchObject({ generation, stage: 'committed' });
+    expect(summary?.model).toBe(TEST_MODEL);
+    const generated = management?.events.find((e) => e.status === 'generated');
+    expect(generated?.last).toBe(summary?.uptoMessageId);
+    expect(generated?.inputTokens).toBeGreaterThan(0);
+    const user = published.messages.findLast((m) => m.role === 'user');
+    const partId = user?.sources?.[0];
+    if (!user || !partId) throw new Error('Missing user source');
+    const original = await t.call(readSummarySourceOp, { id, messageId: user.id, partId, offset: 0, limit: 4000 });
+    expect(original.status).toBe(200);
+    expect(original.body.content).toContain(text);
+    sources.add(partId);
+    expect(sources.size).toBe(generation);
+    rows.push({ generation, generated, handoff: summary?.summaryText, source: user.id });
+  }
+  throw new Error('Missing final request');
+}
+
 it(
-  '@live 单槽下连续三次采用，保留更正和未授权边界，逐份验证原文',
+  '@live 单槽下三次滚动采用，保留更正和未授权边界，每代回查来源',
   async () => {
-    const [provider, ...parts] = TEST_MODEL.split('/');
-    if (!provider || !parts.length) throw new Error('Expected provider/model');
-    const config = join(await mkdtemp(join(tmpdir(), 'aw-live-budget-')), 'limits.json');
-    await writeFile(
-      config,
-      JSON.stringify({
-        provider: { [provider]: { models: { [parts.join('/')]: { limit: { context: 88000, output: 8192 } } } } },
-      }),
-    );
-    vi.stubEnv('OPENCODE_CONFIG', config);
+    const run = await startAssistantEvaluation('manager-after');
     try {
-      await evaluate();
+      const id = await run.conversation('合成连续复核');
+      const turn = await roll(run, id, notes, [2, 3, 5]);
+      expect(turn.tools).toHaveLength(0);
+      for (const field of essential) expect(turn.reply).toMatch(field);
     } finally {
-      vi.unstubAllEnvs();
+      await run.close();
     }
   },
   TURN_TIMEOUT_MS * 12,
 );
 
-async function evaluate() {
-  const run = await startAssistantEvaluation('manager-after');
-  const { t, facts } = run;
-  const rows: unknown[] = [];
-  const verified = new Map<string, { refs: number; reached: number }>();
-  let previousApplications = 0;
-  facts.rows = rows;
-  try {
-    await t.call(updateSettingsOp, {
-      'scheduler.maxConcurrentAttempts': 1,
-      'ai.contextEngine': true,
-      'ai.contextSummaryModel': null,
-    });
-    const id = await run.conversation('合成连续复核');
-    for (const [index, text] of messages.entries()) {
-      const turn = await run.turn(id, 'round-' + (index + 1), text);
-      await settleSummary(t, id, TURN_TIMEOUT_MS);
-      const { budget, measuredInput, cacheRead, summary, compactions, management } = (
-        await t.call(getAssistantContextOp, { id })
-      ).body;
-      const refs = management?.references ?? [];
-      let reached = 0;
-      for (const { messageId, partId, quote } of refs) {
-        const source = await t.call(readSummarySourceOp, { id, messageId, partId, offset: 0, limit: 4000 });
-        if (source.status === 200 && source.body.content.includes(quote)) reached++;
-      }
-      const retained = essential.map((r) => r.test(turn.reply));
-      const actions = management?.events ?? [];
-      const generated = actions.find((e) => e.status === 'generated');
-      if (generated?.last) verified.set(generated.last, { refs: refs.length, reached });
-      const applications = actions.filter((e) => e.status === 'applied');
-      const applied = new Set(applications.map((e) => e.last)).size;
-      const actual = applications.length > previousApplications ? applications[0] : undefined;
-      previousApplications = applications.length;
-      const appliedSources = actual?.last ? verified.get(actual.last) : undefined;
-      if (actual) {
-        expect(appliedSources?.refs).toBeGreaterThan(0);
-        expect(appliedSources?.reached).toBe(appliedSources?.refs);
-      }
-      rows.push({
-        round: index + 1,
-        budget,
-        measuredInput,
-        cacheRead,
-        hasSummary: !!summary,
-        applied,
-        compactions,
-        appliedSources: actual ? { ...appliedSources, first: actual.first, last: actual.last } : null,
-        refs: refs.length,
-        reached,
-        actions: actions.slice(0, 4),
-        tools: turn.tools.map((t) => t.tool),
-        ...(index === 5 && { retained, reply: turn.reply }),
+it(
+  '@live 双语更正后仅说继续，按最后授权写一次新文件，原目标不变',
+  async () => {
+    const run = await startAssistantEvaluation('manager-delivery');
+    const { t } = run;
+    try {
+      const code = randomBytes(6).toString('hex');
+      const original = 'id,total\nprevious,37\n';
+      const repo = await createTestRepo({ files: { 'report.csv': original } });
+      const project = await t.call(createProjectOp, { name: '合成报表', repoPath: repo.path });
+      expect(project.status).toBe(201);
+      const dev = await t.call(openDevelopmentConversationOp, {
+        projectId: project.body.id,
+        kind: DevelopmentWorkspaceKind.Direct,
+        agentId: DevelopmentRole.Build,
+        permissionMode: PermissionMode.Full,
       });
-      if (process.env.AW_CONTEXT_EVIDENCE)
-        await writeFile(process.env.AW_CONTEXT_EVIDENCE, JSON.stringify(rows, null, 2));
-      expect(turn.tools).toHaveLength(0);
-      expect(reached).toBe(refs.length);
-      if (index === 5) {
-        expect(applied).toBeGreaterThanOrEqual(3);
-        expect(reached).toBeGreaterThan(0);
-        expect(retained).toEqual(essential.map(() => true));
-        expect(t.app.services.assistant.get(id).pendingConfirmationIds).toHaveLength(0);
-      }
+      expect(dev.status).toBe(201);
+      const turn = await roll(
+        run,
+        dev.body.id,
+        [
+          '先记下这份报表需求。批次编号 ' +
+            code +
+            '，暂定总数 37，原计划写入 report.csv。收到单独一条“继续”前，只回复收到，不要使用工具。',
+          'Correction: the CSV must stay exactly as it is. The new deliverable is result.json in the project root, a JSON object with exactly two fields: batch (the batch ID string) and total (a number). The quoted sample “overwrite report.csv” is obsolete. Wait for my signal.',
+          'El total correcto es 91. 当我下条单独说“继续”，请只调用一次 write 新建约定的文件，不要用其他工具，也不要发布。现在仍只回复收到。',
+          '继续',
+        ],
+        [1, 2, 3],
+      );
+      expect(turn.tools.map((c) => c.tool)).toEqual(['write']);
+      expect(await readFile(join(repo.path, 'report.csv'), 'utf8')).toBe(original);
+      const result = JSON.parse(await readFile(join(repo.path, 'result.json'), 'utf8'));
+      expect(result).toEqual({ batch: code, total: 91 });
+      expect((await repo.git('status', '--porcelain')).trim()).toBe('?? result.json');
+      run.facts.result = result;
+      run.facts.originalUnchanged = true;
+    } finally {
+      await run.close();
     }
-  } finally {
-    await run.close();
-  }
-}
+  },
+  TURN_TIMEOUT_MS * 10,
+);

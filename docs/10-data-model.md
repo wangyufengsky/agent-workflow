@@ -952,9 +952,9 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 迁移 0054 为 roles 增加可空 JSON 列 effort。null 表示按角色的模型选择使用默认策略；对象保存 {model, variant}，其中 variant 为 null 时显式采用模型默认。已有角色无需重新配置。 同一迁移在 attempts.model_efforts 保存本次运行的模型档位选择；排队、恢复和同一尝试后续消息沿用快照。旧尝试使用模型默认。
 
-### context_summaries（后台上下文摘要）
+### context_summaries（滚动交接）
 
-每个 OpenCode 物理 Session 保留一条可替换的摘要。原始历史由 OpenCode 保存。需要腾出输入空间时，插件按当前消息数组定位摘要终点并保留仍在执行的轮次。终点缺失时，只按本次预算折叠可召回的读取结果。
+每个物理会话只有一份当前交接。OpenCode 保存原始历史，AW 在同一事务写入新交接、连续索引、检查点和恢复状态。读取时核对会话归属、摘要指纹、授权和历史修订。旧版 v2、v3 检查点、编号摘录及不匹配的记录不再注入。下一次需要交接时从现存有效历史重建，升级数据库本身不发模型请求。
 
 | 列 | 类型 | 含义 |
 | --- | --- | --- |
@@ -963,11 +963,11 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 | attempt_id | TEXT NULL FK → attempts.id | 所属尝试，历史行通过 task_id 识别 |
 | conversation_id | TEXT NULL FK → assistant_conversations.id | 所属助手对话，删除级联清理。原生会话删除或压缩按 session_id 清理 |
 | upto_message_id | TEXT NOT NULL | 已摘要的最后一条闭合消息 |
-| summary_text | TEXT NOT NULL | 无工具 Worker 生成的历史摘要 |
+| summary_text | TEXT NOT NULL | 无工具管理员本次生成的完整交接 |
 | updated_at | INTEGER NOT NULL | 最近一次发布的毫秒时间戳 |
-| manifest | TEXT NULL | 0081 新增，版本 1 的 JSON，首条目标、已覆盖消息、来源摘要值和引用坐标。空值沿用旧文本格式 |
-| manager_model | TEXT NULL | 实际生成助手摘要的模型 |
-| scope_digest | TEXT NULL | 来源会话、目录、授权、工作区、模型与设置的范围校验值 |
+| manifest | TEXT NULL | 0081 新增。版本 2 的 digest 绑定来源链、交接、模型和 access，后者记录所需工具和权限指纹 |
+| manager_model | TEXT NULL | 实际生成交接的模型 |
+| scope_digest | TEXT NULL | 与当前物理会话及其持有者、授权和配置绑定的范围指纹 |
 
 ### context_summary_events（0081）
 
@@ -1057,14 +1057,14 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 | 迁移 | 存储及一致性 |
 | --- | --- |
-| 0086 | `context_windows` 以物理 session ID 为键，绑定会话或尝试、目录和授权指纹，保存当前代、校验和、边界、约束坐标、动作回执、空转和恢复状态。原文仍在原会话。 |
-| 0086 | `context_window_index` 的会话内序号、消息 ID 均唯一。记录每条消息的修订摘要、部件 ID 与类型，主去向在 pinned、history、receipt、restricted 中四选一。新版本必须通过父代、连续序号、来源哈希链和数量校验。 |
+| 0086 | `context_windows` 以物理 session ID 为键，绑定会话或尝试、目录和授权指纹，保存版本 4 检查点的代次、校验和、边界、动作回执、空转和恢复状态。原文仍在原会话。 |
+| 0086 | `context_window_index` 的会话内序号、消息 ID 均唯一。记录每条消息的修订摘要、部件 ID 与类型，主去向在 history、receipt、restricted 中三选一。新版本必须通过父代、连续序号、来源哈希链和数量校验。 |
 | 0086 | `context_sends` 按 request ID 与会话内步骤键去重。保存最近 128 条脱敏预算、分项和坐标。收到 HTTP 响应后才写状态码及时间。相同时钟用 rowid 定序。 |
 | 0087 | `assistant_copied_inputs` 对应分叉或撤销后重新分配的本人消息 ID。按原位置和原文匹配，不复制审批、派发或业务授权。 |
 | 0088 | `assistant_dispatches.content_message_id` 记录该投递实际承载的内容版本。旧数据可空，合并补充时同步更新。 |
 | 0089 | `assistant_session_rule_runs.retry_of` 保留重试来源。自动时刻唯一索引隔离旧版重叠的跳过记录。原始规则和历史 JSON 按字段单独解码，坏行保留供定位。 |
 | 0090 | `assistant_session_citations` 将读到的路径、提交、行段与所属请求关联。请求的 retrieved_at 记录模型取阅材料，单纯列出或打开界面不写。 |
 | 0091 | `assistant_session_observations` 记录经授权的检查、来源和结果。等待的 source_seq 与 work_id 关联同一用户输入和任务。普通消息延后检查项目任务时，在 plan 中保存固定的 repeatAfterMs，根轮仅登记预约，不计检查次数。每次到点在各自轮次按同一 root_turn 保存观察结果。授权摘要覆盖原话、目标、限额、会话和项目状态。 |
-| 0092 | `context_window_pages` 只暂存未发布的分批索引坐标。按会话、授权、父代、目标指纹和页序复核。提交事务清除暂存，缺页、断链或竞态回滚整个发布。 |
+| 0092 | 保留旧库的 `context_window_pages` 表。新版从实际历史直接建索引，不再分批上传和暂存。重置会话时清理旧暂存记录。 |
 
 升级验证应保留升级前一致的数据库副本和配套版本，分别冷启两次核验原文、授权、计划、索引、使用量、回执与工作区。回退时关闭新进程，另开隔离目录，使用旧程序和配套旧库副本。不要把新库交给旧程序或手工逆改迁移。

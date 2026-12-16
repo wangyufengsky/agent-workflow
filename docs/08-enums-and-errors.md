@@ -429,9 +429,9 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 升级旧库时，读取边界忽略已废弃的 `ui.mode` 行，保留原始行供回退使用。值的 schema 为 `settingsSchema`（strict：未知键拒绝），默认值为 `SETTING_DEFAULTS`。
 
-`ai.contextEngine` 在目录的插件初始化及新输入时读取。启用后设置 OpenCode 1.19.0 的 `compaction.auto=false` 与 `prune=false`。关闭时还原该目录的原设置，显式同时禁用自动压缩和裁剪的目录仍有预算保护。已进入发送流程的一步按原保护执行。再次接管先校验物理会话、原生有效尾部、授权和持久化水位。算法与支持的请求结构见 [12 §4.4](12-mcp-tools.md#44-受管任务的后台上下文摘要)。
+`ai.contextEngine` 在目录的插件初始化及新输入时读取。启用后设置 OpenCode 1.19.0 的 `compaction.auto=false` 与 `prune=false`。关闭时还原该目录的原设置，显式同时禁用自动压缩和裁剪的目录仍有预算保护。已进入发送流程的一步按原保护执行。再次接管先校验物理会话、原生有效尾部、授权和持久化水位。算法与支持的请求结构见 [12 §4.4](12-mcp-tools.md#44-受管会话的滚动交接)。
 
-窗口分档为 normal、warm、compact、force、emergency，另有 manual、overflow、stalled。发送状态 prepared 表示已登记但没有提供方响应，sent 表示收到响应头，blocked 表示本地阻断。HTTP 错误、缺少账单和业务未完成仍分别显示。unknown_limit、input_limit、not_smaller、no_progress 分别表示预算未知、输入超限、恢复未变小、持续空转。
+窗口分档为 normal、warm、compact、force、emergency，另有 manual、overflow、stalled。发送状态 prepared 表示已登记但没有提供方响应，sent 表示收到响应头，blocked 表示本地阻断。HTTP 错误、缺少账单和业务未完成仍分别显示。unknown_limit、input_limit、not_smaller、no_progress 分别表示预算未知、输入超限、恢复未变小、持续空转。 管理员的 no_new_history 表示无新增闭合历史，no_eligible_history 表示没有可交接的材料，insufficient_capacity 表示窗口不足。invalid_summary 与 incomplete_response 分别表示内容校验失败和生成未完整结束。
 
 ## 5. 错误码
 

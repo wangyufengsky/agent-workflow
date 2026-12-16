@@ -249,9 +249,9 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 ### 上下文管理的复核
 
-`pnpm test opencode.summary-source.test opencode.client.test` 检查旧标记、来源、边界和无收益。`pnpm test:int opencode.manager.int assistant.waits.int assistant.sessions.int` 检查权限撤销、排队、真实记录与重试。`pnpm test:oc opencode.manager.oc assistant.lifecycle.oc` 使用真实 OpenCode 与受控端点，单槽下对照同一历史和同一模型的原始请求与实际投影后请求，逐轮核对来源。采用记录按本轮实际使用的版本终点匹配已回查的引用，分开记录同轮结束后新生成的版本。端点的合成用量不能作为账单。
+`pnpm test opencode.summary-source.test opencode.client.test` 验证有效历史、用户正文坐标、脱敏、协议校验和超窗分段。用 `pnpm test:int opencode.manager.int opencode.summaries.int` 验证单槽、空闲预热、并发、撤权、追加与编辑。第二段失败仍保留上一代，分段中间结果不能发布。用 `pnpm test:oc opencode.manager.oc opencode.pressure.oc opencode.pasted.oc` 连接真实 OpenCode 与受控端点。按请求用途区分同名模型，逐次核对上一份交接、新增区间、下一次业务请求中的新交接与旧资料退出。中英文访问日志每组 28 轮、每轮 180 行，检查换表达、跨周期回落、原件回查和统计结果。端点合成用量只验证关联。
 
-`pnpm test:live assistant-manager-quality.live` 用获准的真实模型和六条合成输入，在临时配置中固定 88,000 窗口与 8192 输出预留。要求连续三次采用不同的截止点、每条引用可达、无业务工具调用、最终事实完整。改变模型或上下文容量会影响阈值，应如实记录。设置 `AW_CONTEXT_EVIDENCE` 为临时报告路径可保存专用对照数据，不提交本地完整日志。
+仅在已核对模型、授权和计费路由后，用 `pnpm test:live assistant-manager-quality.live` 发送合成输入。第一组检查三个不同截止点的生成、采用、实际模型、用量与原件回查，核对最终事实且不执行工具。第二组在多次更正后只发「继续」，核实工具、随机标识、新文件内容、原件未改与写入次数。记录运行时、模型、采样及失败。用 `AW_CONTEXT_EVIDENCE` 保存受控端点的对照数据，不提交完整本地日志。
 
 `pnpm exec playwright test assistant-context-manager.browser --project browser` 从设置、工作区和输入区验证偏好保持、真实手动请求、缺测值、焦点恢复与失效来源。页面展示复杂历史的用例使用合成接口响应，原始调用和回查另以 OpenCode 套件验证。
 
@@ -273,9 +273,9 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 | 层次 | 常驻入口 | 断言 |
 | --- | --- | --- |
-| 单元 | `pnpm test packages/opencode-plugin/src/window.test legacy-history.test context/evidence.test opencode.summary-source.test` | K02–K05、K07–K08、K10。只在本地组装超限基准，覆盖纯文本、混合工具、错误和长参数，核对连续序号、协议配对、否定与更正。用中英文跨行限制核对摘要菜单与实际请求，检查去掉否定词后的动作不能独立入选。覆盖没有编号的多行禁令、句中换行、空行和敏感行分隔。 |
-| 集成 | `pnpm test:int opencode.manager.int assistant.relay.int assistant.session-list.int assistant.session-checks.int assistant.rules.int` | 失去所有者、半页、重复提交、冷启、归档回滚、权限撤销、查询数量、同刻竞争、坏行、旧版释放和试跑。 |
-| 真实运行时 | `pnpm test:oc opencode.ownership.oc opencode.window.oc opencode.scale.oc opencode.permissions.oc opencode.discovery.oc opencode.pressure.oc opencode.evidence.oc opencode.recovery.oc` | K01–K12。通过目录链接启动应用，核对分析员和桌宠分别只发出一次受管请求。另用 `pnpm test:live database-investigation.live companion.live` 核对单槽同一调查的查询证据、追问和桌宠独立生成。受控 SDK 请求中检查实际工具、模型响应、分发与磁盘效果。明确建单时检查每次请求中的任务指引、技能及项目与流程回执，核对只有一张待确认卡，未创建任务或修改仓库。混用发现和加载参数时不得加载，纠正后检查工具定义和未绑定预览的拒绝回执。明确要求读预览时另查第一步就有读取工具，仍受页面绑定限制。单槽同轮按工具实际送达的完整源行重建校验文件，累计唯一新增字节，扣除包装、行号和换行。每次首次收到新分片才计有效一步，同批多片只计一步。分别核对压前和压后安全量、首中末代哨兵、回查失效及零原生代压。区分过长、认证、限流和无进展。恢复步成功读到失败日志时还要核实下一次模型请求收到该文件并完成，同时保留反复读不到文件的终止对照。 |
+| 单元 | `pnpm test packages/opencode-plugin/src/window.test legacy-history.test context/evidence.test opencode.summary-source.test` | K02–K05、K07–K08、K10。只在本地组装超限基准，覆盖纯文本、混合工具、错误和长参数，核对连续序号、工具配对和计量。中英文更正、连续长文、引用和其他语言须按真实来源完整进入管理员。用超大单条和嵌套转义核对分段容量及拼接顺序。 |
+| 集成 | `pnpm test:int opencode.manager.int assistant.relay.int assistant.session-list.int assistant.session-checks.int assistant.rules.int` | 失去所有者、分段未完成、重复提交、冷启、归档回滚、权限撤销、查询数量、同刻竞争、坏行、旧版释放和试跑。 |
+| 真实运行时 | `pnpm test:oc opencode.ownership.oc opencode.window.oc opencode.scale.oc opencode.permissions.oc opencode.discovery.oc opencode.pressure.oc opencode.evidence.oc opencode.recovery.oc` | K01–K12。通过目录链接启动应用，核对分析员和桌宠分别只发出一次受管请求。另用 `pnpm test:live database-investigation.live companion.live` 核对单槽同一调查的查询证据、追问和桌宠独立生成。受控 SDK 请求中检查实际工具、模型响应、分发与磁盘效果。明确建单时检查每次请求中的任务指引、技能及项目与流程回执，核对只有一张待确认卡，未创建任务或修改仓库。混用发现和加载参数时不得加载，纠正后检查工具定义和未绑定预览的拒绝回执。明确要求读预览时另查第一步就有读取工具，仍受页面绑定限制。单槽同轮按工具实际送达的完整源行重建校验文件，累计唯一新增字节，扣除包装、行号和换行。每次首次收到新分片才计有效一步，同批多片只计一步。累计超过百万 token 等价值、至少 100 个实际进展步与 5 次同轮交接，冷启后收尾且只写一次。逐代核对压前和压后安全量、交接区间、回查失效及零原生代压。区分过长、认证、限流和无进展。恢复步成功读到失败日志时还要核实下一次模型请求收到该文件并完成，同时保留反复读不到文件的终止对照。 |
 | 业务 | `pnpm test:oc opencode.investigation.oc opencode.wake.oc opencode.journey.oc` | 固定提交检索、按行取证后再搜索并核对原始调用与回执配对、回信后收回、七次仅通知、撤权、同一检查 ID 跨等待、冷启和切换前台模型。逐次核对请求字节、模型路由、有效窗口及唯一回执，满足后再推进两个周期。 |
 | 交互 | `pnpm e2e` 和构建后的 `pnpm e2e:electron` | 主会话与分屏、读屏语义、缩放、键盘、焦点、浅深主题、实际发送筛选和无账单状态。 |
 
