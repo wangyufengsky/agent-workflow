@@ -38,13 +38,79 @@ export function createSessionViews(
   }
   const history = (requestId: string) =>
     db.select().from(messages).where(eq(messages.requestId, requestId)).orderBy(messages.seq).all();
-  function summary(row: SessionRequest) {
-    const { id, projectName, branch, commit, goal, status, problem } = row;
-    if (!access.available(row.grantId, row.ownerId, row.targetId))
-      return { id, status, problem: problem ?? 'source_unavailable', result: null };
-    if (status === R.Cancelled) return { id, projectName, branch, commit, goal, status, problem, result: null };
-    const result = db
+  // 同一批往来共用一份即时授权视图。只有历史通知可在停止自动工作后读取，
+  // 转问链仍须逐级核对实际的发送双方、根请求、提交及当前授权。
+  function permissions(rows: SessionRequest[]) {
+    const relayRoots = rows.filter((r) => r.status === R.Notified && r.parentId).map((r) => r.rootId);
+    const parents = relayRoots.length
+      ? db
+          .select({
+            id: requests.id,
+            ownerId: requests.ownerId,
+            targetId: requests.targetId,
+            parentId: requests.parentId,
+            grantId: requests.grantId,
+            rootId: requests.rootId,
+            ordinal: requests.ordinal,
+            commit: requests.commit,
+          })
+          .from(requests)
+          .where(inArray(requests.rootId, relayRoots))
+          .all()
+      : [];
+    const byId = new Map(parents.map((p) => [p.id, p]));
+    const involved = [...rows, ...parents];
+    const scopes = new Map(
+      db
+        .select()
+        .from(grants)
+        .where(inArray(grants.id, [...new Set(involved.map((r) => r.grantId))]))
+        .all()
+        .map((g) => [g.id, g]),
+    );
+    const batchAccess = access.page(
+      [...scopes.values()],
+      involved.flatMap((r) => [r.ownerId, r.targetId]),
+    );
+    function granted(row: (typeof parents)[number]) {
+      const grant = scopes.get(row.grantId);
+      return grant && grant.commit === row.commit && batchAccess.available(grant, row.ownerId, row.targetId)
+        ? grant
+        : undefined;
+    }
+    function available(row: SessionRequest) {
+      const grant = granted(row);
+      if (!grant || row.status !== R.Notified) return grant;
+      let child: (typeof parents)[number] = row;
+      while (child.parentId) {
+        const parent = byId.get(child.parentId);
+        if (
+          !parent ||
+          parent.ordinal >= child.ordinal ||
+          parent.rootId !== child.rootId ||
+          parent.targetId !== child.ownerId
+        )
+          return;
+        const link = granted(parent);
+        if (!link || !grantScope(link).relayGrantIds?.includes(child.grantId)) return;
+        child = parent;
+      }
+      return grant;
+    }
+    return { scopes, people: batchAccess.people, available };
+  }
+  function noticeGrant(row: SessionRequest) {
+    if (row.status !== R.Notified) throw sessionDenied();
+    const grant = permissions([row]).available(row);
+    if (!grant) throw sessionDenied();
+    return grant;
+  }
+  function summaries(rows: SessionRequest[]) {
+    if (!rows.length) return [];
+    const { available } = permissions(rows);
+    const answers = db
       .select({
+        requestId: messages.requestId,
         text: messages.text,
         unverified: messages.unverified,
         seq: messages.seq,
@@ -52,9 +118,36 @@ export function createSessionViews(
         fromId: messages.fromId,
       })
       .from(messages)
-      .where(and(eq(messages.requestId, id), inArray(messages.kind, ['answer', 'decline'])))
-      .get();
-    return { id, projectName, branch, commit, goal, status, problem, result: result ?? null };
+      .where(
+        and(
+          inArray(
+            messages.requestId,
+            rows.map((r) => r.id),
+          ),
+          inArray(messages.kind, ['answer', 'decline']),
+        ),
+      )
+      .all();
+    const results = new Map(answers.map(({ requestId, ...result }) => [requestId, result]));
+    return rows.map((row) => {
+      const { id, projectName, branch, commit, goal, status, problem } = row;
+      if (!available(row)) return { id, status, problem: problem ?? 'source_unavailable', result: null };
+      return {
+        id,
+        projectName,
+        branch,
+        commit,
+        goal,
+        status,
+        problem,
+        result: status === R.Cancelled ? null : (results.get(id) ?? null),
+      };
+    });
+  }
+  function summary(row: SessionRequest) {
+    const [item] = summaries([row]);
+    if (!item) throw sessionDenied();
+    return item;
   }
   const counts = (ids: string[]) => sessionTurnCounts(db, ids);
   const full = (rootId: string) => {
@@ -63,20 +156,8 @@ export function createSessionViews(
   };
   function batch(rows: SessionRequest[]): SessionRequestSummary[] {
     if (!rows.length) return [];
-    const ids = rows.flatMap((row) => [row.ownerId, row.targetId]);
-    const scopes = new Map(
-      db
-        .select()
-        .from(grants)
-        .where(
-          inArray(
-            grants.id,
-            rows.map((row) => row.grantId),
-          ),
-        )
-        .all()
-        .map((r) => [r.id, r]),
-    );
+    const batchAccess = permissions(rows);
+    const { scopes } = batchAccess;
     const roots = rows.map((r) => r.rootId);
     const countsOf = counts(roots);
     const live = db
@@ -90,7 +171,6 @@ export function createSessionViews(
       .from(dispatches)
       .where(and(inArray(dispatches.rootId, roots), inArray(dispatches.status, [D.Pending, D.Uncertain])))
       .all();
-    const batchAccess = access.page([...scopes.values()], ids);
     return rows.map((row) => {
       const {
         id,
@@ -116,7 +196,7 @@ export function createSessionViews(
       const { autoTurns, turnLimit, costHeld } = countsOf(rootId);
       const grant = scopes.get(grantId);
       const label = grant ? grantScope(grant).displayName : undefined;
-      const available = !!grant && batchAccess.available(grant, ownerId, targetId);
+      const available = !!batchAccess.available(row);
       const related = live.filter((p) => p.subject === id || (p.root === rootId && p.kind === K.Resume));
       const queued = related.some((p) => p.status === D.Pending);
       // 只定位本条往来的两端。不能借共享额度跳进无权查看的下游对话。
@@ -234,7 +314,7 @@ export function createSessionViews(
     return {
       total,
       next: rows.length > page.length ? page.at(-1)?.ordinal : null,
-      items: batch(page).map((r) =>
+      items: batch(page).map((r, i) =>
         r.available
           ? {
               requestId: r.id,
@@ -244,7 +324,7 @@ export function createSessionViews(
               subject: r.goal.slice(0, 100),
               deliveredAt: r.createdAt,
               retrievedAt: r.retrievedAt,
-              action: 'material',
+              action: page[i]?.material ? 'material' : 'detail',
             }
           : { requestId: r.id, available: false },
       ),
@@ -275,6 +355,7 @@ export function createSessionViews(
       topics.length < 7
         ? topics.length
         : db.select({ n: sql<number>`count(*)` }).from(requests).where(party(id)).get()?.n;
+    const infoById = new Map(summaries(topics.slice(0, 6)).map((r) => [r.id, r]));
     const clip = (text: string) => (text.length > 240 ? text.slice(0, 239) + '…' : text);
     return JSON.stringify({
       currentWait: current
@@ -292,9 +373,10 @@ export function createSessionViews(
       more: topics.length > 6,
       lookup: 'inspect_session_request',
       inbox:
-        'For notifications use action=list, before=next, then action=material with requestId, offset=next. Previews do not mark retrieval.',
+        'For notifications use action=list, before=next. Read each available requestId with the returned action. Use detail for the message or material with offset=next. Previews do not mark retrieval.',
       contacts: topics.slice(0, 6).map((row) => {
-        const info = summary(row);
+        const info = infoById.get(row.id);
+        if (!info) throw sessionDenied();
         const result = info.result;
         return {
           ...info,
@@ -309,5 +391,20 @@ export function createSessionViews(
       }),
     });
   }
-  return { inbox, counts, find, requireRequest, history, summary, item, detail, list, full, state, summaryScope };
+  return {
+    inbox,
+    summaries,
+    noticeGrant,
+    counts,
+    find,
+    requireRequest,
+    history,
+    summary,
+    item,
+    detail,
+    list,
+    full,
+    state,
+    summaryScope,
+  };
 }

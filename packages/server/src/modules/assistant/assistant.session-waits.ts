@@ -41,7 +41,8 @@ export function createSessionWaits(
   callbacks: {
     changed(id: string): void;
     refresh(): void;
-    summary(row: Request): unknown;
+    summaries(rows: Request[]): { id: string; goal?: string | undefined }[];
+    abandon(row: Wait, problem: string): void;
   },
 ) {
   const { db, clock, unit } = deps;
@@ -104,15 +105,17 @@ export function createSessionWaits(
     };
   }
   function assemble(wait: Wait) {
+    const rows = items(wait.id);
+    const summaries = new Map(callbacks.summaries(rows).map((item) => [item.id, item]));
     return {
       wait: info(wait),
       ...(wait.mode === Mode.Time &&
         !wait.originId &&
         wait.sourceSeq && { userTask: checks.source(wait.ownerId, wait.sourceSeq), sourceSeq: wait.sourceSeq }),
-      results: items(wait.id).map((row) =>
+      results: rows.map((row) =>
         relevant(wait, row)
-          ? callbacks.summary(row)
-          : { id: row.id, goal: row.goal, status: 'no_result_at_settlement' },
+          ? summaries.get(row.id)
+          : { id: row.id, goal: summaries.get(row.id)?.goal, status: 'no_result_at_settlement' },
       ),
     };
   }
@@ -148,6 +151,11 @@ export function createSessionWaits(
         subjectId: wait.id,
         eventKey: 'resume:' + wait.id,
       });
+    return saved;
+  }
+  function abandon(wait: Wait, event: typeof E.Cancel | typeof E.Continue, problem: string) {
+    const saved = end(wait, event, false, problem);
+    if (saved.originId) callbacks.abandon(saved, problem);
     return saved;
   }
   function evaluate(wait: Wait) {
@@ -255,7 +263,8 @@ export function createSessionWaits(
       if (old) {
         if (invocation?.dispatch && old.originId !== parentId) throw sessionDenied();
         if (old.status === W.Proposed && old.turnId !== invocation?.turnId) throw intentConflict();
-        end(old, E.Cancel, false, 'replaced');
+        if (old.originId && old.originId !== parentId) abandon(old, E.Cancel, 'replaced');
+        else end(old, E.Cancel, false, 'replaced');
       }
       const created = db
         .insert(waits)
@@ -339,7 +348,7 @@ export function createSessionWaits(
       }
       const wait = current(id);
       if (!wait || wait.status !== W.Waiting) return queued.at(-1)?.id;
-      const saved = end(wait, E.Continue, false, 'user_message');
+      const saved = abandon(wait, E.Continue, 'user_message');
       return saved.id;
     },
     change(id: string, waitId: string, action: 'continue' | 'cancel') {
@@ -347,15 +356,31 @@ export function createSessionWaits(
         const wait = current(id);
         if (wait?.id !== waitId || wait.status !== W.Waiting) throw intentConflict();
         return info(
-          action === 'continue'
-            ? end(wait, E.Continue, true, 'user_resume')
-            : end(wait, E.Cancel, false, 'user_cancel'),
+          action === 'continue' ? end(wait, E.Continue, true, 'user_resume') : abandon(wait, E.Cancel, 'user_cancel'),
         );
       });
     },
     recover() {
       for (const wait of db.select().from(waits).where(eq(waits.status, W.Proposed)).all())
         end(wait, E.Cancel, false, 'backend_restart');
+      // 旧版本只结束了等待。每份仍在处理的来信仅检查最后一次交接，不能用更早的取消覆盖新等待。
+      const recent = db
+        .select({ wait: waits })
+        .from(waits)
+        .innerJoin(requests, eq(requests.id, waits.originId))
+        .where(eq(requests.status, R.Processing))
+        .orderBy(desc(sql`${waits}.rowid`))
+        .all();
+      const seen = new Set<string>();
+      for (const { wait } of recent) {
+        if (!wait.originId || seen.has(wait.originId)) continue;
+        seen.add(wait.originId);
+        if (
+          (wait.status === W.Cancelled || wait.status === W.Continued) &&
+          (wait.problem === 'user_cancel' || wait.problem === 'user_message' || wait.problem === 'replaced')
+        )
+          callbacks.abandon(wait, wait.problem);
+      }
     },
     nextDue: () =>
       db

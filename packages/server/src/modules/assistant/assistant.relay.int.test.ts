@@ -11,6 +11,7 @@ import {
   replySessionOp,
   revokeSessionAccessOp,
   ServerEventType,
+  sendAssistantMessageOp,
   sessionRequestOp,
   sessionRequestsOp,
   sessionRulesOp,
@@ -283,3 +284,42 @@ it.each(['assistant_session_waits', 'assistant_session_requests', 'assistant_dis
     expect((await archive(a)).status).toBe(200);
   },
 );
+
+it('R-G 自动转交通知的上游授权撤销后，下游不显示正文或读取入口', async () => {
+  const second = (await setup(b, c)).body.id;
+  const first = (await setup(a, b, [second])).body.id;
+  const job = await send(a, first);
+  const marker = randomUUID();
+  const replyTo = (await detail(a, job.id)).messages[0]?.id;
+  t.fake.enqueue(
+    script()
+      .callAppTool('contact_session', { grantId: second, goal: marker, expected: '阅知', notice: true })
+      .callAppTool('reply_session', { replyTo, kind: 'answer', text: '已转达' }),
+  );
+  await resume(b);
+  expect(t.fake.toolCalls.map((r) => r.isError)).toEqual([false, false]);
+  const notice = (await get(c)).items[0];
+  if (!notice) throw new Error('Missing notification');
+  expect(notice).toMatchObject({ status: 'notified', available: true });
+  expect(t.fake.prompts).toHaveLength(1);
+  const read = async () => {
+    t.fake.enqueue(
+      script()
+        .callAppTool('inspect_session_request', { action: 'list' })
+        .callAppTool('inspect_session_request', { action: 'detail', requestId: notice.id })
+        .text('已检查'),
+    );
+    expect(
+      (await t.call(sendAssistantMessageOp, { id: c, text: '读通知', context: { page: 'home', params: {} } })).status,
+    ).toBe(200);
+    await t.fake.settled();
+    return t.fake.toolCalls.slice(-2);
+  };
+  expect(JSON.stringify((await read())[1]?.result)).toContain(marker);
+  await t.call(revokeSessionAccessOp, { id: a, grantId: first });
+  expect((await get(c)).items[0]?.available).toBe(false);
+  const checked = await read();
+  expect(checked[1]?.isError).toBe(true);
+  expect(JSON.stringify(checked)).not.toContain(marker);
+  expect(t.fake.prompts.at(-1)?.system).not.toContain(marker);
+});

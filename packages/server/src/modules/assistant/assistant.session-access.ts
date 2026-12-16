@@ -186,14 +186,6 @@ export function createSessionAccess(
     if (!grant) throw sessionDenied();
     return validate(grant, ownerId, targetId);
   }
-  function available(grantId: string, ownerId: string, targetId?: string) {
-    try {
-      requireGrant(grantId, ownerId, targetId);
-      return true;
-    } catch {
-      return false;
-    }
-  }
   function dto(
     grant: SessionGrant,
     batch = page([grant]),
@@ -310,7 +302,6 @@ export function createSessionAccess(
     conversation,
     ownerHash,
     requireGrant,
-    available,
     find,
     page,
     prepare,

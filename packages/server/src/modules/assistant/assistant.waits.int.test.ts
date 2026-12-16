@@ -397,3 +397,118 @@ it.each(['live', 'cancelled', 'old_generation'] as const)('S1 旧轮中断只允
   expect(entries(a)).toMatchObject([{ kind: 'resume', status: 'pending' }]);
   expect((await list()).wait).toBeNull();
 });
+
+async function delegateWait() {
+  const item = await request(a, b);
+  const upstream = await forever(item.requestId);
+  t.fake.enqueue(
+    script()
+      .callAppTool('wait_for_sessions', {
+        mode: 'time',
+        delaySeconds: 60,
+        reason: '等待材料',
+        resumeInstruction: '核对后回复',
+      })
+      .text('等待检查'),
+  );
+  await pause(b, A.Resume);
+  await vi.waitFor(async () => expect((await list(b)).wait?.status).toBe('waiting'));
+  const downstream = (await list(b)).wait;
+  if (!downstream) throw new Error('Missing dependent wait');
+  expect((await detail(item.requestId)).status).toBe('processing');
+  return { item, upstream, downstream };
+}
+it.each(['cancel', 'message', 'replace'] as const)(
+  'S-A 接收方结束等待同步结算上游，重复与冷启不重投（%s）',
+  async (action) => {
+    const unrelated = await request(a, c);
+    const { item, upstream, downstream } = await delegateWait();
+    const cancel = () => t.call(changeSessionWaitOp, { id: b, waitId: downstream.id, action: 'cancel' });
+    if (action === 'message') {
+      t.fake.enqueue(script().text('已切回手动'));
+      expect((await say(b, '我自己来。')).status).toBe(200);
+      await t.fake.settled();
+    } else if (action === 'replace') {
+      expect(
+        (
+          await t.call(waitForSessionOp, {
+            id: b,
+            mode: 'time',
+            delaySeconds: 120,
+            reason: '新等待',
+            resumeInstruction: '检查其他任务',
+            clientKey: randomUUID(),
+          })
+        ).status,
+      ).toBe(201);
+      expect((await list(b)).wait?.reason).toBe('新等待');
+    } else expect((await cancel()).status).toBe(200);
+    expect((await cancel()).status).toBe(409);
+    expect(await detail(item.requestId)).toMatchObject({
+      status: 'failed',
+      queued: true,
+      problem: action === 'message' ? 'user_message' : action === 'replace' ? 'replaced' : 'user_cancel',
+    });
+    expect((await item.reply('迟到的答复')).status).toBe(409);
+    expect((await list()).wait).toBeNull();
+    expect((await list()).lastWait).toMatchObject({ id: upstream, status: 'unfulfilled', problem: 'no_answer' });
+    expect((await detail(unrelated.requestId)).status).toBe('pending');
+    expect(entries(a).filter((d) => d.subjectId === upstream)).toMatchObject([{ status: 'pending', kind: 'resume' }]);
+    const { dataDir } = t;
+    await t.close();
+    t = await createTestApp({ dataDir, clock });
+    expect((await detail(item.requestId)).status).toBe('failed');
+    expect((await list()).wait).toBeNull();
+    expect((await detail(unrelated.requestId)).status).toBe('pending');
+    expect(entries(a).filter((d) => d.subjectId === upstream)).toHaveLength(1);
+    expect(t.fake.prompts).toHaveLength(0);
+    t.fake.enqueue(script().text('本次未能取得答复。'));
+    await pause(a, A.Resume);
+    await vi.waitFor(() =>
+      expect(entries(a).filter((d) => d.subjectId === upstream)).toMatchObject([{ status: 'completed' }]),
+    );
+    expect(await detail(item.requestId)).toMatchObject({ status: 'failed', queued: false });
+    expect(t.fake.prompts).toHaveLength(1);
+    expect((await detail(unrelated.requestId)).status).toBe('pending');
+    clock.advance(61000);
+    await settle();
+    expect(t.fake.prompts).toHaveLength(1);
+  },
+);
+it('S-A 补充接替原等待后旧取消无权终止新一轮', async () => {
+  const { item, downstream } = await delegateWait();
+  await pause(b);
+  const extra = await supply(item);
+  expect((await t.call(changeSessionWaitOp, { id: b, waitId: downstream.id, action: 'cancel' })).status).toBe(409);
+  expect((await detail(item.requestId)).status).toBe('pending');
+  t.fake.enqueue(script().callAppTool('reply_session', { replyTo: extra.id, kind: 'answer', text: '已核实补充' }));
+  await pause(b, A.Resume);
+  await vi.waitFor(async () => expect((await detail(item.requestId)).status).toBe('answered'));
+  expect((await list()).lastWait?.status).toBe('satisfied');
+});
+
+it('S-A 冷启核对旧版取消后未结算的来源，不重排已结算的上游', async () => {
+  const { item, upstream, downstream } = await delegateWait();
+  const { dataDir } = t;
+  await t.close();
+  // 模拟修复前的持久态，原等待已取消，来源依然 processing。
+  const db = new DatabaseSync(join(dataDir, 'app.db'));
+  try {
+    expect(
+      db
+        .prepare(
+          "UPDATE assistant_session_waits SET status='cancelled',ended_at=?,problem='user_cancel',settled_ids='[]' WHERE id=?",
+        )
+        .run(clock.now(), downstream.id).changes,
+    ).toBe(1);
+  } finally {
+    db.close();
+  }
+  for (const n of [1, 2]) {
+    t = await createTestApp({ dataDir, clock });
+    expect(await detail(item.requestId)).toMatchObject({ status: 'failed', problem: 'user_cancel' });
+    expect((await list()).lastWait).toMatchObject({ id: upstream, status: 'unfulfilled' });
+    expect(entries(a).filter((d) => d.subjectId === upstream)).toHaveLength(1);
+    if (n === 1) await t.close();
+  }
+});

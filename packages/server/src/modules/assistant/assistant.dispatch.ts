@@ -395,7 +395,11 @@ export function createDispatchQueue(
         .returning({ id: dispatches.id })
         .all().length;
     },
-    hasSuccessor(row: DispatchRecord, requestId: string, contentMessageId: string | undefined) {
+    hasSuccessor(
+      row: Pick<DispatchRecord, 'conversationId' | 'generation' | 'rootId'> & { id?: number },
+      requestId: string,
+      contentMessageId: string | undefined,
+    ) {
       // 一条投递可以合并多份补充。只有实际存在、代次一致的后继能接替旧轮。
       const later = db
         .select({ delivery: dispatches, turn: turns.id, ended: turns.endedAt, owner: turns.conversationId })
@@ -407,7 +411,7 @@ export function createDispatchQueue(
             eq(dispatches.subjectId, requestId),
             eq(dispatches.kind, K.Incoming),
             eq(dispatches.generation, row.generation),
-            gt(dispatches.id, row.id),
+            row.id === undefined ? undefined : gt(dispatches.id, row.id),
             inArray(dispatches.status, [S.Pending, ...inFlight]),
           ),
         )

@@ -508,3 +508,53 @@ it('停在领取后、发送前，恢复两次都不占用根请求的自动额�
     expect(t.fake.prompts).toHaveLength(0);
   }
 });
+
+it.each([true, false])(
+  'R-G 停止和恢复自动工作后，通知可按列表指引读取，撤权立即失效（附材料 %s）',
+  async (attached) => {
+    const { project } = await addProject(t);
+    const b = (await t.call(createConversationOp, { title: '接收方', projectId: project.id })).body.id;
+    const grantId = (await t.call(grantSessionAccessOp, { id: a, targetId: b, projectId: project.id })).body.id;
+    const marker = randomUUID();
+    const receipt = await t.call(contactSessionOp, {
+      id: a,
+      grantId,
+      clientKey: randomUUID(),
+      notice: true,
+      expected: '知悉',
+      goal: attached ? '看共享材料' : '项目说明'.repeat(76) + marker,
+      ...(attached && { material: '附带材料' + marker }),
+    });
+    expect(receipt.status).toBe(201);
+    const requestId = receipt.body.id;
+    for (const [generation, action] of [AutomationAction.Stop, AutomationAction.Resume].entries())
+      expect((await t.call(changeAssistantAutomationOp, { id: b, generation, action })).status).toBe(200);
+    await t.fake.settled();
+    expect(t.fake.prompts).toHaveLength(0);
+    const inspect = 'inspect_session_request';
+    const action = attached ? 'material' : 'detail';
+    t.fake.enqueue(
+      script()
+        .callAppTool(inspect, { action: 'list' })
+        .callAppTool(inspect, { requestId, action })
+        .callAppTool(inspect, { requestId, action: 'material' })
+        .text('收到'),
+    );
+    await say(b, '检查刚送来的通知');
+    const [list, read, compat] = t.fake.toolCalls;
+    expect.soft(JSON.stringify(list?.result)).toContain('"action":"' + action + '"');
+    expect.soft(JSON.stringify(read?.result)).toContain(marker);
+    expect.soft(JSON.stringify(compat?.result)).toContain(marker);
+    expect((await t.call(sessionRequestOp, { id: b, requestId })).body.retrievedAt).not.toBeNull();
+    expect((await t.call(revokeSessionAccessOp, { id: a, grantId })).status).toBe(204);
+    t.fake.enqueue(
+      script().callAppTool(inspect, { action: 'list' }).callAppTool(inspect, { action, requestId }).text('已撤权'),
+    );
+    await say(b, '按原来编号再核对');
+    const second = t.fake.toolCalls.slice(3);
+    expect(JSON.stringify(second[0]?.result)).toContain('"available":false');
+    expect(second[1]?.isError).toBe(true);
+    expect(JSON.stringify(second)).not.toContain(marker);
+    expect(t.fake.prompts.at(-1)?.system).not.toContain(marker);
+  },
+);

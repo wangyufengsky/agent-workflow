@@ -77,7 +77,23 @@ export function createSessionExchange(
   const waits = createSessionWaits(deps, assistant, checks, {
     changed,
     refresh: () => refresh(),
-    summary: views.summary,
+    summaries: views.summaries,
+    abandon(wait, problem) {
+      if (!wait.originId) return;
+      const row = views.find(wait.originId);
+      // 只收尾交给这份等待的来信。补充说明可能已经安排了同代的新投递。
+      if (
+        !row ||
+        row.targetId !== wait.ownerId ||
+        row.rootId !== wait.rootId ||
+        row.status !== R.Processing ||
+        row.targetGeneration !== wait.generation ||
+        !current(row)
+      )
+        return;
+      const owner = { conversationId: wait.ownerId, generation: wait.generation, rootId: wait.rootId };
+      if (!queue.hasSuccessor(owner, row.id, lastMessage(row.id)?.id)) update(row, E.Fail, problem);
+    },
   });
   const byKey = (ownerId: string, key: string) =>
     db
@@ -421,7 +437,9 @@ export function createSessionExchange(
           !['detail', 'directory', 'search', 'read'].includes(action))
       )
         throw sessionDenied();
-      const grant = authorize(topic);
+      const notice =
+        !invocation.dispatch && topic.status === R.Notified && (action === 'material' || action === 'detail');
+      const grant = notice ? views.noticeGrant(topic) : authorize(topic);
       if (grant.commit !== topic.commit || topic.status === R.Cancelled) throw sessionDenied();
       return { grant, topic };
     };
@@ -433,10 +451,12 @@ export function createSessionExchange(
       return { requestId, commit: topic.commit, directories, actions: ['directory', 'search', 'read'] };
     }
     if (action === 'detail' || action === 'material') {
-      const material = Array.from(topic.material ?? '');
+      // 老版客户端可能仍按 material 打开纯正文通知，沿用相同分页与实际读取登记。
+      const bodyOnly = action === 'material' && topic.material === null && topic.status === R.Notified;
+      const material = Array.from(bodyOnly ? topic.goal : (topic.material ?? ''));
       if (offset > material.length) throw sessionDenied();
       const page = material.slice(offset, offset + 700);
-      if (action === 'material' && topic.material === null) throw sessionDenied();
+      if (action === 'material' && topic.material === null && !bodyOnly) throw sessionDenied();
       if (topic.targetId === id && topic.status === R.Notified && topic.retrievedAt === null) {
         unit.transact(() => {
           db.update(requests)

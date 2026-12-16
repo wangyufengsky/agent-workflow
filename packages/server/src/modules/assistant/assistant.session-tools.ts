@@ -221,7 +221,7 @@ export function sessionTools(
     {
       name: Tool.InspectSession,
       description:
-        'Inspect by requestId (default detail). During a directory investigation, detail gives the authorized roots and commit. Notification inbox: action list, pass next as before; action material with requestId, next as offset. Only for explicitly shared directories use directory or search with path, literal query for search, next as offset, then read with path, start (1-based), lines, next as start. Each investigation action requires requestId. Read-only, fixed commit. Never poll.',
+        'Inspect by requestId (default detail). During a directory investigation, detail gives the authorized roots and commit. List notifications with action list and pass next as before. Use each available requestId and its returned action, detail for the message or material with next as offset. Only for explicitly shared directories use directory or search with path, literal query for search, next as offset, then read with path, start (1-based), lines, next as start. Each investigation action requires requestId. Read-only, fixed commit. Never poll.',
       input: inspectArgs,
       handler(input, ctx) {
         const { id, invocation } = checkedInvocation(assistant, ctx, Tool.InspectSession);

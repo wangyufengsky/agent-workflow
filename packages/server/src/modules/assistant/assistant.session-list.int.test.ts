@@ -33,7 +33,16 @@ async function measured<T>(list: () => Promise<T>) {
     const executed = [...get.mock.contexts, ...all.mock.contexts, ...run.mock.contexts].filter(
       (s) => s instanceof StatementSync && select.test(s.sourceSQL),
     ).length;
-    return { result, prepared, executed, ms: Math.round(elapsed * 1000) / 1000 };
+    const table = (name: string) =>
+      prepare.mock.calls.filter(([s]) => select.test(s) && s.includes('from "assistant_session_' + name + '"')).length;
+    return {
+      result,
+      prepared,
+      executed,
+      grants: table('grants'),
+      answers: table('messages'),
+      ms: Math.round(elapsed * 1000) / 1000,
+    };
   } finally {
     prepare.mockRestore();
     get.mockRestore();
@@ -147,3 +156,61 @@ it.each(['shared', 'distinct', 'history'] as const)(
     }
   },
 );
+
+it.each([true, false])('S-C 普通轮发出前一次核对所有往来授权和回执，通知共享来源 %s', async (shared) => {
+  const t = await createTestApp();
+  try {
+    const { project } = await addProject(t);
+    const create = async (title: string) =>
+      (await t.call(createConversationOp, { title, projectId: project.id })).body.id;
+    const id = await create('当前用户'),
+      target = await create('共同来源');
+    const counts = [];
+    let revoke = '';
+    for (let n = 1; n <= 6; n++) {
+      const targetId = shared ? target : await create('来源 ' + n);
+      const link = await t.call(grantSessionAccessOp, { id, targetId, projectId: project.id });
+      if (n === 1) revoke = link.body.id;
+      const job = await t.call(contactSessionOp, {
+        id,
+        grantId: link.body.id,
+        goal: '版本_' + n,
+        expected: '记录',
+        clientKey: randomUUID(),
+        notice: true,
+      });
+      expect(job.status).toBe(201);
+      if (![1, 3, 6].includes(n)) continue;
+      t.fake.enqueue(script().text('已读'));
+      const { result, ...stats } = await measured(async () => {
+        const response = await t.call(sendAssistantMessageOp, {
+          id,
+          text: '查刚才发的通知',
+          context: { page: 'home', params: {} },
+        });
+        await t.fake.settled();
+        return response.status;
+      });
+      expect(result).toBe(200);
+      expect(t.fake.prompts.at(-1)?.system).toContain('版本_' + n);
+      counts.push({ n, ...stats });
+    }
+    if (process.env.AW_SESSION_SQL)
+      await appendFile(
+        process.env.AW_SESSION_SQL,
+        JSON.stringify({ variant: shared ? 'promptShared' : 'promptDistinct', stats: counts }) + '\n',
+      );
+    expect(counts.map((c) => c.grants)).toEqual([1, 1, 1]);
+    expect(counts.map((c) => c.answers)).toEqual([1, 1, 1]);
+    for (const key of ['prepared', 'executed'] as const)
+      expect(new Set(counts.map((s) => s[key])).size, JSON.stringify(counts)).toBe(1);
+    expect((await t.call(revokeSessionAccessOp, { id, grantId: revoke })).status).toBe(204);
+    t.fake.enqueue(script().text('重新核对'));
+    await t.call(sendAssistantMessageOp, { id, text: '再查一下', context: { page: 'home', params: {} } });
+    await t.fake.settled();
+    expect(t.fake.prompts.at(-1)?.system).not.toContain('版本_1');
+    expect(t.fake.prompts.at(-1)?.system).toContain('版本_6');
+  } finally {
+    await t.close();
+  }
+});

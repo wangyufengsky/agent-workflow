@@ -262,6 +262,8 @@ const reasons: Record<string, string> = {
   declined: '对方无法完成',
   needs_user: '等待你补充说明',
   user_cancel: '由用户取消',
+  user_message: '用户已接手，结束本次等待',
+  replaced: '原等待已被替换',
   removed: '会话已删除',
   project_removed: '项目已删除',
   workspace_released: '工作区已释放',
