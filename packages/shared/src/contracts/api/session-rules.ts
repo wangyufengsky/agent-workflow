@@ -36,6 +36,23 @@ export const ruleSpecSchema = z.object({
 });
 export type RuleSpec = z.infer<typeof ruleSpecSchema>;
 type CheckIntent = Pick<RuleSpec, 'title' | 'instruction' | 'stopWhen' | 'check'>;
+// 把括号里的补充说明独立分句。项目编号、仓库路径间的逗号不会截断外层对象，
+// 补充说明中的查询也不能借用外层的本地证据。
+function checkClauses(text: string) {
+  const parents: string[] = [];
+  const groups: string[] = [];
+  let current = '';
+  for (const part of text.split(/([()（）])/u)) {
+    if (part === '(' || part === '（') {
+      parents.push(current);
+      current = '';
+    } else if ((part === ')' || part === '）') && parents.length) {
+      groups.push(current);
+      current = parents.pop() + '()';
+    } else current += part;
+  }
+  return [...parents, current, ...groups].join('\n').split(/[，,。；;\n]|同时|并且|并(?=检查|核对|查询|查看)/u);
+}
 export function needsSpecificCheck(spec: CheckIntent) {
   if (spec.check) return false;
   const text = [spec.title, spec.instruction, spec.stopWhen].join(' ');
@@ -51,13 +68,20 @@ export function needsSpecificCheck(spec: CheckIntent) {
     /(?:当前时间|本地时间|时区|星期|日期|工作区|分支|提交号|干净|近期任务|最近任务|项目概况|\b(?:git|workspace|commit|branch|clock|time zone)\b)/iu;
   const monitor = /(?:监测|监控|探测|可用性|能否|是否|有没有|恢复就|恢复后|\b(?:monitor|probe|reachable)\b)/iu;
   const query = /(?:检查|核对|查询|查看|\bcheck\b)/iu;
+  // “检查结果的变化”和“首次检查时”描述本规则，不为它新增取证对象。
+  const reference =
+    /(?:检查|核对|查询)结果(?=相|变化|发生|有|未|无|的变化|与|和|不变|$)|(?:首次|每次|本次|上次|下次)检查(?=时|后|$)/gu;
+  // 只去掉句末对计划本身的操作。“继续检查订单”仍要核实订单，不能把整句当作计划操作。
+  const scheduleAction =
+    /(?:(?:停止|结束|暂停|取消|继续|终止)(?:此|该|本次|本|这次|这个|后续)?(?:定时|周期性?)?检查|\b(?:stop|end|pause|cancel|continue) (?:(?:this|the) )?(?:scheduled )?check)[.!！]?$/iu;
   function needsTarget(part: string, instruction = false) {
-    return part.split(/[，,。；;\n]|同时|并且|并(?=检查|核对|查询|查看)/u).some((clause) => {
+    return checkClauses(part).some((raw) => {
+      const clause = raw.trim().replace(scheduleAction, '').replace(reference, '').trimEnd();
       if (!monitor.test(clause) && !(instruction && query.test(clause))) return false;
       // 一般进度检查可采用项目近况。未知的指定对象必须先绑定，不以当前时钟兜底。
       if (
         /(?:检查|查看|核对|查询)(?:一下)?(?:项目)?(?:进度|近况|构建|状态|时间)$|^(?:构建|状态|进度|定时|例行)?检查$/u.test(
-          clause.trim(),
+          clause,
         )
       )
         return false;

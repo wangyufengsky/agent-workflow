@@ -23,6 +23,11 @@ export function mayContinue(plan: WorkPlan, result: CheckEvidence) {
   return result.state === 'pending' || (result.state === 'blocked' && result.problem === 'unavailable');
 }
 
+// 唤醒时给模型的下一步和实际登记必须遵守同一个复查上限与截止时刻。
+export function canRepeat(plan: WorkPlan, result: CheckEvidence, used: number, deadline: number) {
+  return used < plan.maxChecks && deadline < plan.expiresAt && mayContinue(plan, result);
+}
+
 const configure = () =>
   new AppError(
     ErrorCode.ValidationFailed,

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
   changeSessionRuleOp,
+  DispatchKind,
   ServerEventType,
   sessionRequestsOp,
   sessionRuleRunsOp,
   sessionRulesOp,
   TaskStatus,
+  TranscriptEntryKind,
   updateSettingsOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
@@ -54,13 +56,24 @@ it(
       const end = await state();
       const transcript = await run.entries(id);
       facts.calls = toolCalls(transcript).map((c) => c.tool);
-      facts.reportedStatus = /草稿|草案|draft/iu.test(replyOf(transcript));
+      const final = replyOf(
+        transcript.filter(
+          (e) =>
+            e.kind === TranscriptEntryKind.Text &&
+            e.origin?.kind === DispatchKind.Resume &&
+            e.origin.waitId === end.lastWait?.id,
+        ),
+      );
+      facts.reportedStatus = /草稿|草案|draft/iu.test(final);
+      const count = final.replaceAll(task.id, '').replace(/[*_~\x60\s]/gu, '');
+      facts.reportedCount = /(?:[2两二]次|2\/2|(?:检查|核对|次数)(?:次数)?[：:为共]*2(?!\d))/u.test(count);
       facts.checks = end.lastWait?.task?.used;
       expect(end).toMatchObject({
         wait: null,
         lastWait: { status: 'satisfied', task: { id: task.id, taskStatus: TaskStatus.Draft, used: 2, maxChecks: 2 } },
       });
       expect(facts.reportedStatus).toBe(true);
+      expect(facts.reportedCount).toBe(true);
       expect((await t.call(sessionRulesOp, { id })).body.items).toEqual([]);
       expect(t.app.services.assistant.files(id)).toEqual([]);
       expect((await repo.git('status', '--porcelain')).trim()).toBe('');

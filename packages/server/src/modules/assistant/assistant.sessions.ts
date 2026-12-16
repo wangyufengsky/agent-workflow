@@ -48,6 +48,7 @@ import {
   sessionRequests as requests,
   sessionRootTurns as rootTurns,
 } from './assistant.sessions.table.ts';
+import { canRepeat } from './assistant.task-wait.ts';
 
 const tools = [Tool.ReplySession, Tool.SessionTargets, Tool.ContactSession, Tool.SessionWait];
 const replyPrompt =
@@ -535,7 +536,7 @@ export function createSessionExchange(
           return {
             system:
               plan.repeatAfterMs !== undefined
-                ? 'Continue only the original user’s project task. wait.task is the current verified observation. The read-only check_session_task tool returns that same observation. Do not change targets or save files. If still pending or temporarily unavailable and used < maxChecks, call agent-workflow-app_wait_for_sessions using {mode:"time",delaySeconds:repeatDelaySeconds,reason,resumeInstruction}. Omit members and end the turn. At the limit or on a terminal task state, report the task ID, status and count in the user’s language and stop. Missing evidence never proves completion.'
+                ? 'Continue only this project task. wait.task is verified. Never switch targets or save files. Follow nextAction. For wait, call agent-workflow-app_wait_for_sessions with {mode:"time",delaySeconds:repeatDelaySeconds,reason,resumeInstruction}, omit members and end the turn. For report, give wait.task.id, quote wait.task.taskStatus exactly and state wait.task.used checks in the user’s language, then stop. The state field only controls retries. If taskStatus is absent say unavailable. Never infer completion.'
                 : 'Continue this same user task only. Never switch targets. Run agent-workflow-app_check_session_task action check once. If pending or failed and within the original deadline and count, call agent-workflow-app_wait_for_sessions mode time again and end the turn. If successful and saveReceipt was approved, call check_session_task action save. Report only verified evidence and stop. Never claim success on a blocked check.',
             tools: [Tool.CheckWork, Tool.SessionWait],
             atSend: async () => {
@@ -546,7 +547,12 @@ export function createSessionExchange(
               const turnId = queue.find(row.id)?.turnId;
               if (!turnId) throw sessionDenied();
               await checks.run(wait.ownerId, { turnId, dispatch: row }, 'check');
-              return { ...waits.assemble(wait), repeatDelaySeconds: plan.repeatAfterMs / 1000 };
+              const input = waits.assemble(wait);
+              const task = input.wait.task;
+              if (!task) throw sessionDenied();
+              return canRepeat(plan, task, task.used, clock.now() + plan.repeatAfterMs)
+                ? { ...input, nextAction: 'wait', repeatDelaySeconds: plan.repeatAfterMs / 1000 }
+                : { ...input, nextAction: 'report' };
             },
           };
         }

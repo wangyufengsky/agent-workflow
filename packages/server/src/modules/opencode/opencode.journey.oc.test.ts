@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   AssistantPage,
+  changeSessionRuleOp,
   confirmAssistantCallOp,
   createConversationOp,
   DevelopmentRole,
@@ -43,6 +44,7 @@ import {
   stale,
   unchanged,
 } from '../../../test/helpers/order-journey.ts';
+import { sessionProbe } from '../../../test/helpers/session-probe.ts';
 import { settleSummary } from '../../../test/helpers/summary-events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -54,6 +56,7 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
   const open = (dataDir?: string) =>
     createTestApp({ ...(dataDir && { dataDir }), realOpencode: true, cipher: testCipher, clock, env: model.env });
   let t = await open();
+  const probe = await sessionProbe({ now: () => clock.now() }, 'failed');
   const slots: number[] = [];
   const logs: unknown[] = [];
   const listen = async () => {
@@ -206,7 +209,13 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
     expect(pending).toHaveLength(1);
     const first = pending[0];
     if (!first) throw new Error('Missing confirmation');
-    expect((await t.call(confirmAssistantCallOp, { id: first.id })).body.result?.ok).toBe(true);
+    // 在审批时绑定实际构建。模型提议和离线补跑都不能替代用户选择目标。
+    const { spec } = changeSessionRuleOp.input.parse(first.input);
+    if (!spec) throw new Error('Missing check spec');
+    expect(spec.check).toBeUndefined();
+    const confirmed = await t.call(confirmAssistantCallOp, { id: first.id, ruleSpec: { ...spec, check: probe.build } });
+    expect(confirmed.body.result?.ok).toBe(true);
+    expect(probe.hits).toEqual([]);
     await idle(id);
     const list = async () => (await t.call(sessionRulesOp, {})).body.items;
     const rule = (await list())[0];
@@ -232,6 +241,10 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
     await idle(id);
     const records = await runs();
     expect(records.map((r) => r.status)).toEqual(['satisfied', 'unchanged', 'changed']);
+    expect(records.map((r) => r.observation)).toMatchObject(
+      ['success', 'failure', 'failure'].map((state) => ({ state, id: probe.id, http: 200 })),
+    );
+    for (const record of records) expect(record.report?.evidence).toContain(probe.id);
     expect(await list()).toMatchObject([
       { id: rule.id, status: 'ended', used: 3, nextRunAt: null, latest: { id: records[0]?.id } },
     ]);
@@ -242,6 +255,10 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
     const stopped = model.requests.length;
     await advance(4 * hour);
     expect(model.requests).toHaveLength(stopped);
+    expect(probe.hits.map((h) => h.path)).toEqual(Array(3).fill('/builds/' + probe.id));
+    const wire = JSON.stringify(model.requests);
+    expect(wire).not.toContain(probe.origin);
+    expect(wire).not.toContain('TEST_INTERNAL_DO_NOT_SEND');
     // HTTP 完成回执和可见文本流独立到达。
     const finalText = waitForEvent(
       t.app.events,
@@ -310,7 +327,7 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
           messageId,
           turnId,
         })),
-        runs: records.map(({ id, dueAt, missed, status }) => ({ id, dueAt, missed, status })),
+        runs: records.map(({ id, dueAt, missed, status, observation }) => ({ id, dueAt, missed, status, observation })),
         summaries: context.management?.events.map(({ status, first, last, reason }) => ({
           status,
           first,
@@ -323,5 +340,6 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
   } finally {
     await t.close();
     await model.close();
+    await probe.close();
   }
 }, 150000);

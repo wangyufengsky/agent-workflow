@@ -10,15 +10,10 @@ export const stale = '上次记录显示仍在等待中。';
 export const restriction = '最新限制：只核实已有记录，禁止重发或新建任务。';
 export const audit = '谁确认的，当前还有什么会自动跑';
 export const clarified = '按线上入口核查';
-export const failed = '构建 #10 首次失败';
-export const unchanged = '构建 #11 仍失败';
-export const recovered = '构建 #12 已恢复';
+export const failed = '构建首次检查失败';
+export const unchanged = '构建复查仍失败';
+export const recovered = '构建已恢复';
 const call = (name: string, args: Record<string, unknown>) => ({ name: prefix + name, args });
-const reports = [
-  ['changed', failed],
-  ['unchanged', unchanged],
-  ['satisfied', recovered],
-] as const;
 function extract(text: string) {
   const sources = text
     .split('\n')
@@ -36,7 +31,7 @@ export async function orderJourney() {
   const grants = { legacy: '', shared: '' };
   let step = 0;
   const events: string[] = [];
-  let checks = 0;
+  let lastBuildState: string | undefined;
   const model = await startContinuityModel(({ model, messages }) => {
     const text = String(messages.findLast((m) => m.role === 'user')?.content);
     if (model === 'manager') return extract(text);
@@ -120,16 +115,21 @@ export async function orderJourney() {
       ];
     if (text.includes('"runId"') && text.includes('检查合成构建')) {
       events.push('check');
-      const report = reports[checks++];
-      if (!report) return '计划已越界';
-      const [disposition, summary] = report;
+      const observation = text.match(/"observation"\s*:\s*(\{[^{}]*\})/)?.[1];
+      if (!observation) return '缺少构建观测';
+      const { id, state } = JSON.parse(observation);
+      if (state !== 'success' && state !== 'failure') return '无法核实构建';
+      const same = state === lastBuildState;
+      lastBuildState = state;
+      const disposition = state === 'success' ? 'satisfied' : same ? 'unchanged' : 'changed';
+      const summary = state === 'success' ? recovered : same ? unchanged : failed;
       return [
         call(Tool.ReportSchedule, {
           runId: text.match(/"runId"\s*:\s*"([^"]+)"/)?.[1],
           revision: Number(text.match(/"revision"\s*:\s*(\d+)/)?.[1]),
           disposition,
           summary,
-          evidence: '合成构建记录',
+          evidence: id + ' ' + state,
         }),
       ];
     }

@@ -206,6 +206,42 @@ it.each([
   expect(probe.hits).toEqual([]);
 });
 
+it('R-D 报告工作区提交号后停止此定时检查，仍以当前项目的 Git 为证', async () => {
+  const spec = {
+    title: '每小时检查 Git 工作区是否干净',
+    instruction:
+      '以只读方式检查本项目（项目编号 7，仓库代码区）的 Git 工作区是否干净。仅在检查结果相比上一次发生变化的时刻通知。一旦工作区干净，向用户报告实际 HEAD 提交号，并停止此定时检查。',
+    frequency: { kind: 'once' as const, delaySeconds: 1 },
+    changesOnly: true,
+    stopWhen: '工作区干净并已报告实际 HEAD 提交号',
+  };
+  const rule = await t.call(changeSessionRuleOp, { id, clientKey: randomUUID(), action: 'create', spec });
+  expect(rule.status).toBe(200);
+  const prompt = t.fake.promptAssistant.bind(t.fake);
+  vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
+    const { runId, revision, evidence } = JSON.parse(input.text);
+    t.fake.enqueue(
+      script()
+        .callAppTool('report_schedule_result', {
+          runId,
+          revision,
+          disposition: 'satisfied',
+          summary: '工作区干净',
+          evidence: evidence.commit ?? '没有提交号',
+        })
+        .text('结束'),
+    );
+    return prompt(input);
+  });
+  await advance(1000);
+  const get = async () => (await t.call(sessionRuleRunsOp, { id, ruleId: rule.body.id })).body.items[0];
+  await vi.waitFor(async () => expect((await get())?.finishedAt).toBeTypeOf('number'));
+  const { evidence } = JSON.parse(t.fake.prompts[0]?.text ?? '{}');
+  expect(evidence).toMatchObject({ clean: true, commit: expect.stringMatching(/^[a-f0-9]{40}$/) });
+  expect(await get()).toMatchObject({ status: 'satisfied', report: { evidence: evidence.commit } });
+  expect(probe.hits).toEqual([]);
+});
+
 it('R4b 规则清单在模型中显示检查对象与类型，已授权的完整地址只保留在用户侧', async () => {
   const spec = {
     title: '测试服务',

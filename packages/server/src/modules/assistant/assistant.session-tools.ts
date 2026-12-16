@@ -203,7 +203,7 @@ export function sessionTools(
     {
       name: Tool.SessionWait,
       description:
-        'Wait once. For a timer or project task use only {mode:"time",delaySeconds,reason,resumeInstruction}. Omit members. The app binds the task ID and limits from the user, not from tool arguments. Use at (ISO with offset) instead of delaySeconds for an exact time. For replies only, set mode any/all and members to exact request IDs, optional deadline. End your turn immediately on registration. Starts only on turn success.',
+        'Wait once. Timer/task: {mode:"time",delaySeconds,reason,resumeInstruction}, omit members. Use at (ISO offset) for exact time. Replies: any/all, optional deadline. End turn on registration.',
       input: sessionWaitArgs,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.SessionWait);

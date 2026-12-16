@@ -238,7 +238,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 ### 定时检查
 
-`pnpm test:int assistant.task-waits.int` 从普通用户原文登记，验证任务编号、归属、实际状态、暂停、竞争与次数。用 `pnpm test:oc opencode.wake.oc` 在单槽下核对实际工具、跨压缩和冷启后两次观察。浏览器的 assistant-continuity 用例检查计数、截止、取消及审批时区。用 `pnpm test:live assistant-timed-check.live` 分别验证真实模型的项目任务复查和指定 HTTP 503 停止。只使用临时项目与本地测试服务。
+`pnpm test:int assistant.task-waits.int` 从普通用户原文登记，验证任务编号、归属、实际状态、暂停、竞争与次数。用 `pnpm test:oc opencode.wake.oc` 在单槽下核对实际工具、跨压缩和冷启后两次观察。浏览器的 assistant-continuity 用例检查计数、截止、取消及审批时区。用 `pnpm test:live assistant-timed-check.live` 分别验证真实模型的项目任务复查和指定 HTTP 503 停止。按最后一次等待编号读取最终回复，核对实际任务状态与检查次数。只使用临时项目与本地测试服务。
 
 `pnpm test:int assistant.rules.int schedules.int` 使用同一 Clock 验证时区、离线合并、截止、试跑、重入、过期审批、会话归档及单槽与固定流程共存。真实模型使用 `pnpm test:live assistant-session-rule.live`。该入口先重建插件，避免旧构建缺少调用标识。`opencode.discovery.oc.test.ts` 另核对独立检查首发与续发的授权工具和参数结构，分别拒绝顶层规则字段和错误的 proposal 包装。更正后恰有一张待确认卡，批准前计划数为零。对照同一合成项目和同一指令，检查提议次数、实际提交号、试跑计次和满足后停止。
 
@@ -261,7 +261,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 ### 订单兼容的完整旅程
 
-`pnpm test:oc opencode.journey.oc` 在三个临时 Git 仓库中，使用 OpenCode、真实 MCP 与可控的本机模型端点。单槽下用一条消息发起两项请求，核对反问、补充、服务重启后的自动汇总、发送记录及双方原文。随后用应用时钟检查插话取消、离线补一次和按条件结束，在已应用旧摘要的请求中断言当前事实与权限。可设置 `AW_JOURNEY_EVIDENCE` 指定临时 JSON 路径，记录合成数据、槽位、物理调用、停止原因与摘要状态。此用例不衡量外部模型能力和价格。
+`pnpm test:oc opencode.journey.oc` 在三个临时 Git 仓库中，使用 OpenCode、真实 MCP 与可控的本机模型端点。单槽下用一条消息发起两项请求，核对反问、补充、服务重启后的自动汇总、发送记录及双方原文。随后用应用时钟检查插话取消、离线补一次和按条件结束。审批时给计划绑定本机合成构建，按三次实际查询的失败、仍失败和成功结果核对通知、停止与地址隔离。在已应用旧摘要的请求中断言当前事实与权限。可设置 `AW_JOURNEY_EVIDENCE` 指定临时 JSON 路径，记录合成数据、槽位、物理调用、停止原因与摘要状态。此用例不衡量外部模型能力和价格。
 
 离线切换还需覆盖 `assistant.cost.int`、`assistant.rules.int`、`opencode.manager.int` 与两个会话浏览器用例。核实费用从当前页面消失，用量保留，受限请求仍暂停，恢复联网后能看到原值。
 

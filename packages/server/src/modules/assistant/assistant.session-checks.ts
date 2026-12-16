@@ -21,7 +21,14 @@ import type { AssistantService, AssistantServiceDeps } from './assistant.service
 import { type createSessionAccess, digest, sessionDenied } from './assistant.session-access.ts';
 import { sessionObservations as checks, sessionWaits as waits } from './assistant.sessions.table.ts';
 import { assistantTurnsTable as turns } from './assistant.table.ts';
-import { mayContinue, planTaskWait, reserved, type WorkPlan, workPlanSchema } from './assistant.task-wait.ts';
+import {
+  canRepeat,
+  mayContinue,
+  planTaskWait,
+  reserved,
+  type WorkPlan,
+  workPlanSchema,
+} from './assistant.task-wait.ts';
 
 type RecordRow = typeof checks.$inferSelect;
 type Wait = typeof waits.$inferSelect;
@@ -222,10 +229,8 @@ export function createSessionChecks(
     const result = decodeEvidence(row.evidence);
     if (
       !result ||
-      !mayContinue(plan, result) ||
       (plan.repeatAfterMs !== undefined && deadline - now !== plan.repeatAfterMs) ||
-      deadline >= plan.expiresAt ||
-      history(row.rootTurn, plan).used >= plan.maxChecks
+      !canRepeat(plan, result, history(row.rootTurn, plan).used, deadline)
     )
       throw sessionDenied();
     return { sourceSeq: row.sourceSeq, workId: row.rootTurn };

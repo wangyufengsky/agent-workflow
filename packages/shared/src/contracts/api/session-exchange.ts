@@ -171,12 +171,7 @@ export const sessionLinkSchema = sessionRequestRef.extend({
 export type SessionLink = z.infer<typeof sessionLinkSchema>;
 export const sessionWaitArgs = z.strictObject({
   mode: z.enum(SessionWaitMode),
-  members: z
-    .array(ref)
-    .min(1)
-    .max(32)
-    .optional()
-    .describe('Only for any/all. Conversation request IDs only. Omit for time, even for task checks.'),
+  members: z.array(ref).min(1).max(32).optional().describe('Exact request IDs for any/all. Omit for time.'),
   delaySeconds: z
     .int()
     .positive()

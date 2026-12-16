@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { Clock } from '../../src/core/clock.ts';
 
-export async function sessionProbe(clock: Pick<Clock, 'now'>) {
+export async function sessionProbe(clock: Pick<Clock, 'now'>, initialBuild: 'pending' | 'failed' = 'pending') {
   const id = randomUUID();
   const hits: { path: string; at: number }[] = [];
   let service = 0,
@@ -13,7 +13,7 @@ export async function sessionProbe(clock: Pick<Clock, 'now'>) {
     res.setHeader('content-type', 'application/json');
     if (req.method === 'GET' && path === '/builds/' + id) {
       res.end(
-        JSON.stringify({ id, status: ++build < 3 ? 'pending' : 'success', internal: 'TEST_INTERNAL_DO_NOT_SEND' }),
+        JSON.stringify({ id, status: ++build < 3 ? initialBuild : 'success', internal: 'TEST_INTERNAL_DO_NOT_SEND' }),
       );
     } else if (req.method === 'GET' && path === '/ready') {
       res.statusCode = ++service < 2 ? 503 : 200;

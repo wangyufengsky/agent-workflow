@@ -278,7 +278,8 @@ it('@opencode R-F 普通用户消息跨冷启和压缩只核对原项目任务�
     }
     if (!receipt.includes(taskId) || !receipt.includes('draft')) return '没有核实结果';
     verified++;
-    if (user.includes('"used":1')) return [{ name: wait, args: delayed }];
+    if (user.includes('"nextAction":"wait"') && user.includes('"used":1')) return [{ name: wait, args: delayed }];
+    if (!user.includes('"nextAction":"report"') || !user.includes('"used":2')) return '缺少最终观测';
     return '任务仍为草稿，已检查两次。';
   }, 88000);
   const open = (dataDir?: string) =>
@@ -335,6 +336,7 @@ it('@opencode R-F 普通用户消息跨冷启和压缩只核对原项目任务�
     expect(await state()).toMatchObject({ wait: null, lastWait: { task: { id: taskId, used: 2, maxChecks: 2 } } });
     expect(checks).toEqual([[check, wait].sort(), [check, wait].sort()]);
     expect({ registered, verified, peak: model.peak() }).toEqual({ registered: 2, verified: 2, peak: 1 });
+    expect(JSON.stringify(t.app.services.assistant.transcript(id, 0))).toContain('任务仍为草稿，已检查两次。');
     expect(t.app.services.assistant.files(id)).toEqual([]);
   } finally {
     await t.close();

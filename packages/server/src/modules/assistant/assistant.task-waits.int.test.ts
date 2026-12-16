@@ -72,6 +72,8 @@ it.each(['id', 'key'] as const)('R-F 通过 %s 绑定本项目任务，重启后
   const prompt = JSON.parse(t.fake.prompts.at(-1)?.text ?? '{}');
   expect(prompt).toMatchObject({
     userTask: text,
+    nextAction: 'wait',
+    repeatDelaySeconds: 15,
     wait: { task: { id: task.id, used: 1, taskStatus: TaskStatus.Draft, state: 'pending' } },
   });
   expect(t.fake.toolCalls.at(-1)?.isError).toBe(false);
@@ -90,6 +92,12 @@ it.each(['id', 'key'] as const)('R-F 通过 %s 绑定本项目任务，重启后
   );
   await wake();
   expect(t.fake.prompts).toHaveLength(3);
+  const final = JSON.parse(t.fake.prompts.at(-1)?.text ?? '{}');
+  expect(final).toMatchObject({
+    nextAction: 'report',
+    wait: { task: { id: task.id, used: 2, taskStatus: TaskStatus.Draft, state: 'pending' } },
+  });
+  expect(final).not.toHaveProperty('repeatDelaySeconds');
   expect(t.fake.toolCalls.slice(-3).map((x) => x.isError)).toEqual([false, true, true]);
   expect(t.fake.toolCalls.at(-3)?.result).toMatchObject({ id: task.id, taskStatus: TaskStatus.Draft });
   expect(await status()).toMatchObject({ wait: null, lastWait: { task: { used: 2, maxChecks: 2 } } });
@@ -183,6 +191,20 @@ it('R-F 普通一次性提醒和引用中的任务没有新增权限', async () 
   expect((await status()).wait).toBeNull();
 });
 
+it('R-F 唤醒时已没有完整的下次等待间隔，仅报告本次结果', async () => {
+  const task = await createTask(t, { projectId, workflow: 'feature', start: false });
+  await start(request(task.id));
+  const pending = (await status()).wait;
+  if (!pending?.task) throw new Error('Missing bound work');
+  t.fake.enqueue(arm());
+  await wake(pending.task.expiresAt - clock.now() - 15000);
+  const input = JSON.parse(t.fake.prompts.at(-1)?.text ?? '{}');
+  expect(input).toMatchObject({ nextAction: 'report', wait: { task: { used: 1, taskStatus: TaskStatus.Draft } } });
+  expect(input).not.toHaveProperty('repeatDelaySeconds');
+  expect(t.fake.toolCalls.at(-1)?.isError).toBe(true);
+  expect((await status()).wait).toBeNull();
+});
+
 it('R-F 登记后临时项目任务完成，按新状态停止，不得再等', async () => {
   const task = await taskInReview(t, projectId, { 'sample.ts': 'export const n = 7;\n' });
   await start(request(task.id));
@@ -191,6 +213,10 @@ it('R-F 登记后临时项目任务完成，按新状态停止，不得再等', 
   expect(done.body.status).toBe(TaskStatus.Completed);
   t.fake.enqueue(script().callAppTool(check, { action: 'check' }).callAppTool(wait, args).text('核对完成'));
   await wake();
+  expect(JSON.parse(t.fake.prompts.at(-1)?.text ?? '{}')).toMatchObject({
+    nextAction: 'report',
+    wait: { task: { used: 1, taskStatus: TaskStatus.Completed } },
+  });
   expect(t.fake.toolCalls.at(-2)?.result).toMatchObject({
     id: task.id,
     taskStatus: TaskStatus.Completed,
