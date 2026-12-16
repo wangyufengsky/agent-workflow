@@ -214,6 +214,7 @@ for (const theme of ['codex', 'dracula'] as const)
                 sentAt: null,
                 margin: blocked ? 21125 : 15000,
                 stepReserve: 1024,
+                retained: { goals: 1, constraints: 3, corrections: 2, other: 4, receipts: 6, excerptBytes: 8960 },
                 reason: blocked ? 'input_limit' : null,
                 mode: blocked ? 'blocked' : 'degraded',
                 noProgress: blocked ? 8 : 0,
@@ -348,12 +349,15 @@ for (const theme of ['codex', 'dracula'] as const)
       await expect(view).toContainText('req_candidate');
       await expect(view).toContainText('req_applied');
       await expect(view).toContainText('高于回落目标 31,500');
+      await expect(view).toContainText('目标 1 条、限制 3 条、更正 2 条');
+      await expect(view).toContainText('8,960 字节');
       await expect(view).toContainText('预留 1,024');
       await refresh('building');
       await expect(view).toContainText('预备中');
       await refresh('blocked');
       await expect(view).toContainText('需处理');
       await expect(view).toContainText('17,626');
+      await expect(view).toContainText('工具回执 6 条');
       await expect(view).toContainText('list_files');
       await expect(view).toContainText('对话与工具参数');
       await view.getByRole('heading', { name: '最近实际发送' }).scrollIntoViewIfNeeded();

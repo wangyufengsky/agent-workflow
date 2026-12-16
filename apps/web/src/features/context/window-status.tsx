@@ -137,6 +137,7 @@ function Estimate({ budget: b }: { budget: ContextBudgetSnapshot }) {
       )}
       <small>{W.line}</small>
       <h4>{C.breakdown}</h4>
+      {w.retained && <p>{W.retained(w.retained)}</p>}
       <div className={s.stack} aria-hidden="true">
         {parts.map((n, i) => (
           <span key={W.input[i]} style={{ flexGrow: n }} />

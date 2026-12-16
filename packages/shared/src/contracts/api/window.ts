@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CHECKPOINT_VERSION } from '../../context/limits.ts';
 
 const n = z.number().int().nonnegative();
 const id = z.string().min(1);
@@ -36,7 +37,7 @@ const action = z.object({
 });
 export type ActionReceipt = z.infer<typeof action>;
 export const windowCheckpointSchema = z.object({
-  version: z.literal(2),
+  version: z.literal(CHECKPOINT_VERSION),
   generation: n,
   parent: n,
   through: n,
@@ -95,6 +96,7 @@ export const windowMeasureSchema = z.object({
   parts: n,
   beforeMargin: n,
   stepReserve: n.optional(),
+  retained: z.object({ goals: n, constraints: n, corrections: n, other: n, receipts: n, excerptBytes: n }).optional(),
   margin: n,
   target: n,
   band: z.enum(['normal', 'warm', 'compact', 'force', 'emergency', 'manual', 'overflow', 'stalled']),

@@ -1,6 +1,8 @@
 import type { ActionReceipt, SourceAnchor, WindowCheckpoint, WindowIndexEntry } from '../contracts/api/window.ts';
 import { restriction, sensitiveContext, statements } from './evidence.ts';
+import { CHECKPOINT_VERSION } from './limits.ts';
 import type { Messages } from './messages.ts';
+import { userPassages } from './passages.ts';
 
 type Digest = (value: unknown) => string;
 type Row = Messages[number];
@@ -178,53 +180,51 @@ function coordinates(m: Row, seq: number, user: boolean, goal: boolean, prior: S
   if (!user && m.info.role === 'user') return anchors;
   for (const p of m.parts) {
     if (p.type !== 'text' || p.ignored || p.synthetic) continue;
-    // 敏感段不入窗，也不能让独立的安全限制一起消失。密钥块与推理块不分句提取。
+    // 仅真实用户原话按范围提取，助手文本的敏感部件整段排除。
     const source = authoredText(p.text, user ? p.metadata?.awUserRange : undefined);
-    if (
-      sensitiveContext.test(source.text) &&
-      (!user || /-----BEGIN|<\/?(?:analysis|think|reasoning)>/iu.test(source.text))
-    )
-      continue;
-    let offset = source.start;
-    for (const text of statements(source.text)) {
-      const start = p.text.indexOf(text, offset);
-      offset = start + text.length;
-      if (sensitiveContext.test(text)) continue;
-      const update = user && /(?:更正|改为|撤销|以.+为准|correction|revoke)/iu.test(text);
-      const kind: SourceAnchor['kind'] | undefined =
-        user && restriction(text)
-          ? 'constraint'
-          : update
-            ? 'correction'
-            : goal && user && !anchors.some((a) => a.kind === 'goal') && text.length <= 2048
-              ? 'goal'
-              : m.info.role === 'assistant' && m.info.summary && text.length <= 1200
-                ? 'native'
-                : text.length <= 600 &&
-                    /(?:核实|事实|上限|提交|版本|确认|等待|检查|项目|决定|结论|已停|已取消|限制|状态|禁止|尚未|不允许|未核实|参考|终止|停止|撤销|下一步|完成|待办|剩余|上次|ID[：: ]|build |commit |result |version )/iu.test(
-                      text,
-                    )
-                  ? /待|未[知核确]/u.test(text)
-                    ? 'open'
-                    : 'fact'
-                  : undefined;
-      if (!kind) continue;
-      const a: SourceAnchor = { seq, messageId: m.info.id, partId: p.id, start, length: text.length, kind };
-      if (isEvidence(a) && evidenceCount >= evidenceLimit) continue;
-      const previous = anchors.at(-1);
-      if (
-        !user &&
-        previous &&
-        previous.partId === p.id &&
-        previous.start + previous.length === start &&
-        previous.length + a.length <= 600
-      ) {
-        previous.length += a.length;
-        continue;
-      }
-      if (!prior.some((b) => b.messageId === a.messageId && b.partId === a.partId && b.start === a.start)) {
-        anchors.push(a);
-        if (isEvidence(a)) evidenceCount++;
+    if (!user && sensitiveContext.test(source.text)) continue;
+    for (const passage of user ? userPassages(source.text) : [{ start: 0, text: source.text }]) {
+      let offset = source.start + passage.start;
+      for (const text of statements(passage.text)) {
+        const start = p.text.indexOf(text, offset);
+        offset = start + text.length;
+        if (sensitiveContext.test(text)) continue;
+        const update = user && /(?:更正|改为|撤销|以.+为准|correction|revoke)/iu.test(text);
+        const kind: SourceAnchor['kind'] | undefined =
+          user && restriction(text)
+            ? 'constraint'
+            : update
+              ? 'correction'
+              : goal && user && !anchors.some((a) => a.kind === 'goal') && text.length <= 2048
+                ? 'goal'
+                : m.info.role === 'assistant' && m.info.summary && text.length <= 1200
+                  ? 'native'
+                  : text.length <= 600 &&
+                      /(?:核实|事实|上限|提交|版本|确认|等待|检查|项目|决定|结论|已停|已取消|限制|状态|禁止|尚未|不允许|未核实|参考|终止|停止|撤销|下一步|完成|待办|剩余|上次|ID[：: ]|build |commit |result |version )/iu.test(
+                        text,
+                      )
+                    ? /待|未[知核确]/u.test(text)
+                      ? 'open'
+                      : 'fact'
+                    : undefined;
+        if (!kind) continue;
+        const a: SourceAnchor = { seq, messageId: m.info.id, partId: p.id, start, length: text.length, kind };
+        if (isEvidence(a) && evidenceCount >= evidenceLimit) continue;
+        const previous = anchors.at(-1);
+        if (
+          !user &&
+          previous &&
+          previous.partId === p.id &&
+          previous.start + previous.length === start &&
+          previous.length + a.length <= 600
+        ) {
+          previous.length += a.length;
+          continue;
+        }
+        if (!prior.some((b) => b.messageId === a.messageId && b.partId === a.partId && b.start === a.start)) {
+          anchors.push(a);
+          if (isEvidence(a)) evidenceCount++;
+        }
       }
     }
   }
@@ -278,7 +278,7 @@ export function checkpoint(
   const state: WindowCheckpoint = prior
     ? structuredClone(prior)
     : {
-        version: 2,
+        version: CHECKPOINT_VERSION,
         generation: 0,
         parent,
         through: 0,

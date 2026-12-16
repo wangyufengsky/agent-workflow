@@ -13,6 +13,8 @@ export {
   writeAction,
 } from './checkpoint.ts';
 export { restriction, sensitiveContext, statements, verifiedExcerpt } from './evidence.ts';
+export { CHECKPOINT_VERSION } from './limits.ts';
+export { userPassages } from './passages.ts';
 export {
   billedStep,
   EMERGENCY_RATIO,

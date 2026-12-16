@@ -185,6 +185,7 @@ function priorWork(
   loop: ProgressRecord,
   minimal: boolean,
   pieces?: ProjectionPiece[],
+  retained?: WindowMeasure['retained'],
 ) {
   const lines: string[] = [];
   const user = history.findLast((m) => m.info.role === 'user')?.info.id;
@@ -240,12 +241,23 @@ function priorWork(
       const key = role + '/' + labels + '/' + text;
       if (seen.has(key)) continue;
       seen.add(key);
+      // 在同一处计数，去重和被更正的内容都不计入实际保留量。统计原文字节，不重复计入 token 预算。
+      if (retained) {
+        retained.excerptBytes += Buffer.byteLength(text);
+        for (const a of anchors) {
+          if (a.kind === 'goal') retained.goals++;
+          else if (a.kind === 'constraint') retained.constraints++;
+          else if (a.kind === 'correction') retained.corrections++;
+          else retained.other++;
+        }
+      }
       for (const a of anchors)
         pieces?.push({ kind: 'excerpt', messageId: a.messageId, partId: a.partId, start: a.start, length: a.length });
       lines.push(`#${first.seq} ${role} ${labels} ${first.messageId} ${first.partId} ${text}`);
     }
     for (const a of active.actions) {
       if (minimal && !a.write && a.result === 'completed' && !active.actions.slice(-3).includes(a)) continue;
+      if (retained) retained.receipts++;
       pieces?.push({ kind: 'receipt', messageId: a.messageId, partId: a.partId, tool: a.tool, result: a.result });
       lines.push(
         a.tool +
@@ -489,11 +501,14 @@ export function planWindow(
     state = advance?.state ?? prior;
     index = advance?.index ?? [];
     const pieces: ProjectionPiece[] = [];
-    const text = priorWork(history, scope, state, loop, minimal, pieces);
+    const retained = minimal
+      ? { goals: 0, constraints: 0, corrections: 0, other: 0, receipts: 0, excerptBytes: 0 }
+      : undefined;
+    const text = priorWork(history, scope, state, loop, minimal, pieces, retained);
     const rows = withWork(wire, advance ? crop(wire, history, end, user) : wire.messages, text);
     const tools = minimal && !startMinimal ? choose(true) : initialTools;
     const body = wire.compose(rows, tools);
-    return { body, after: meter(wire, body, drift(body)), text, tools, pieces };
+    return { body, after: meter(wire, body, drift(body)), text, tools, pieces, retained };
   };
   let minimal = startMinimal;
   let plan = rebuild(minimal);
@@ -561,6 +576,7 @@ export function planWindow(
     margin: after.margin,
     beforeMargin: before.margin,
     ...(stepReserve && { stepReserve }),
+    ...(plan.retained && { retained: plan.retained }),
     target,
     band,
     bytes: after.size,

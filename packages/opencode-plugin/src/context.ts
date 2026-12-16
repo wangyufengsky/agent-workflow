@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { ContextBudgetSnapshot } from '@aw/shared';
-import { DEFAULT_BYTES_PER_TOKEN, type Messages, modelInputBudget, writeAction } from '@aw/shared/context';
+import {
+  CHECKPOINT_VERSION,
+  DEFAULT_BYTES_PER_TOKEN,
+  type Messages,
+  modelInputBudget,
+  writeAction,
+} from '@aw/shared/context';
 import type { Hooks, PluginInput } from '@opencode-ai/plugin';
 import { actionKey, recordedWrite } from './progress.ts';
 import { guardRequest, installTransport, WindowError } from './transport.ts';
@@ -30,7 +36,7 @@ function responseScope(value: unknown): value is Scope {
     value.users.every((v) => typeof v === 'string') &&
     (value.checkpoint === undefined ||
       (object(value.checkpoint) &&
-        value.checkpoint.version === 2 &&
+        value.checkpoint.version === CHECKPOINT_VERSION &&
         Array.isArray(value.checkpoint.anchors) &&
         Array.isArray(value.checkpoint.actions)))
   );

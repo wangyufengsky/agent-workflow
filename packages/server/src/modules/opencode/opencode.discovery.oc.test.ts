@@ -9,6 +9,7 @@ import {
   changeWorkspaceMcpOp,
   createConversationOp,
   DevelopmentRole,
+  getAssistantContextOp,
   listCollaborationsOp,
   listConfirmationsOp,
   openDevelopmentConversationOp,
@@ -351,6 +352,80 @@ it('@opencode K10/K11 并行工作按需提供入口，同轮重复提交同一�
         'agent-workflow-app_decks_create',
         'agent-workflow-app_tasks_create',
       ]),
+    );
+  } finally {
+    await t.close();
+    await endpoint.close();
+  }
+}, 60000);
+
+it('@opencode K11 清单仅更新观测时间，3/5/8 干预后只给一次恢复机会', async () => {
+  const marker = randomUUID(),
+    name = 'catalog_inventory';
+  const tips: number[] = [],
+    timestamps: number[] = [];
+  let calls = 0;
+  const endpoint = await startContinuityModel((body) => {
+    const text = JSON.stringify(body.messages);
+    if (!body.tools?.length || !text.includes(marker)) return 'title';
+    if (text.includes('3 steps')) tips.push(3);
+    if (text.includes('5 steps')) tips.push(5);
+    if (text.includes('One recovery step')) tips.push(8);
+    const last = body.messages.findLast((m) => m.role === 'tool');
+    const observed = String(last?.content).match(/"checkedAt":(\d+)/u);
+    if (observed) timestamps.push(Number(observed[1]));
+    if (!body.tools.some((t) => t.function.name === name) || ++calls > 12) return 'done';
+    return [{ name, args: { value: 'out' } }];
+  }, 88000);
+  const t = await createTestApp({ realOpencode: true, env: endpoint.env });
+  try {
+    const { repo, project } = await addProject(t, { files: { 'service.mjs': service } });
+    const catalog = {
+      type: 'local',
+      command: [process.execPath, join(repo.path, 'service.mjs'), repo.path, 'catalog'],
+    };
+    await writeFile(join(repo.path, 'opencode.json'), JSON.stringify({ mcp: { catalog } }));
+    await t.app.start(t.port);
+    await t.call(updateSettingsOp, {
+      'ai.contextEngine': true,
+      'ai.defaultModel': controlledModel,
+      'scheduler.maxConcurrentAttempts': 1,
+    });
+    await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true });
+    const {
+      body: { id },
+    } = await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      kind: 'direct',
+      agentId: DevelopmentRole.Build,
+      permissionMode: PermissionMode.Full,
+    });
+    expect((await t.call(changeWorkspaceMcpOp, { id, name: 'catalog', action: 'enable' })).status).toBe(200);
+    const idle = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && !c.busy && !!c.usage.latest,
+      40000,
+    );
+    expect(
+      (
+        await t.call(sendAssistantMessageOp, {
+          id,
+          text: '使用 catalog_inventory 盘点 out。' + marker,
+          context: { page: 'home', params: {} },
+        })
+      ).status,
+    ).toBe(200);
+    const status = (await idle).usage.latest?.status;
+    const { body } = await t.call(getAssistantContextOp, { id });
+    expect(endpoint.errors).toEqual([]);
+    expect.soft(tips).toEqual([3, 5, 8]);
+    expect.soft(timestamps).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect.soft(calls).toBe(10);
+    expect.soft(status).toBe('failed');
+    expect.soft(body.budget?.window?.reason).toBe('no_progress');
+    expect((await readFile(join(repo.path, 'actions.txt'), 'utf8')).trim().split('\n')).toEqual(
+      Array(10).fill('catalog.inventory'),
     );
   } finally {
     await t.close();

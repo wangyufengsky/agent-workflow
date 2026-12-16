@@ -635,3 +635,27 @@ it('K08 稳定的纯文本摘要续发只核验一次，来源失效时重新查
   expect((await next(prior.digest)).summary).toBeUndefined();
   await finishNext();
 });
+
+it('R-A/B 旧版检查点即使校验值有效也须重读原文，连续两次手动压缩只重建一次', async () => {
+  await finish();
+  const compact = () => t.call(compactAssistantOp, { id });
+  expect((await compact()).status).toBe(204);
+  const db = new DatabaseSync(join(t.dataDir, 'app.db'));
+  try {
+    const json = db.prepare('SELECT checkpoint FROM context_windows WHERE session_id=?').get(sessionId)?.checkpoint;
+    if (typeof json !== 'string') throw new Error('Missing persisted checkpoint');
+    const encoded = JSON.stringify({ ...JSON.parse(json), version: 2 });
+    const checksum = createHash('sha256').update(JSON.stringify(encoded)).digest('hex');
+    db.prepare('UPDATE context_windows SET checkpoint=?,checksum=? WHERE session_id=?').run(
+      encoded,
+      checksum,
+      sessionId,
+    );
+    expect((await compact()).status).toBe(204);
+    expect((await detail()).management?.checkpoint).toMatchObject({ generation: 2, through: 5, last: 'latest' });
+    expect((await compact()).status).toBe(204);
+    expect((await detail()).management?.checkpoint?.generation).toBe(2);
+  } finally {
+    db.close();
+  }
+});

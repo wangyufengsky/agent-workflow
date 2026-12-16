@@ -178,3 +178,40 @@ it('K09 同一意图下已派发的协作不可重复创建，新问题、新一
   }
   expect(writeAction('other_knowledge_ask', input)).toBe(false);
 });
+
+it.each(['catalog_inventory', 'workspace_list_files', 'office_list_directory', 'agent-workflow-app_get_app_status'])(
+  'K11 %s 仅观察时间变化不能抵消空转，换页、换对象和新记录可以继续',
+  (tool) => {
+    let prior: ProgressRecord | undefined;
+    const tips: number[] = [];
+    const sample = (i: number, path: string, page: number, files: unknown[] = [], status = 'ready') => {
+      const evidence = { status, files, checkedAt: i, traceId: 'trace-' + i, request_id: i };
+      prior = next(
+        i,
+        tool,
+        { path, page, description: 'sample' + i },
+        JSON.stringify(evidence),
+        prior && structuredClone(prior),
+      );
+      if (feedback(prior)) tips.push(prior.count);
+      return prior.count;
+    };
+    for (let i = 1; i <= 10; i++) expect(sample(i, 'src', 1)).toBe(i - 1);
+    expect(tips).toEqual([3, 5, 8]);
+    expect(sample(11, 'src', 2)).toBe(0);
+    expect(sample(12, 'src', 1)).toBe(1);
+    expect(sample(13, 'lib', 1)).toBe(0);
+    expect(sample(14, 'lib', 1, [{ id: 1, checkedAt: 1 }])).toBe(0);
+    expect(sample(15, 'lib', 1, [{ id: 1, checkedAt: 2 }])).toBe(0);
+    expect(sample(16, 'lib', 1, [{ id: 1, checkedAt: 2 }], 'archived')).toBe(0);
+    expect(sample(17, 'lib', 1, [{ id: 1, checkedAt: 2 }], 'archived')).toBe(1);
+  },
+);
+it('K11 不改写文件正文和未知工具的业务数据，追踪字段剔除只用于已知清单与状态查询', () => {
+  for (const tool of ['read', 'order_lookup', 'ingest']) {
+    const a = next(1, tool, {}, '{"checkedAt":1}');
+    expect(next(2, tool, {}, '{"checkedAt":2}', a).count).toBe(0);
+  }
+  const a = next(1, 'catalog_inventory', {}, 'changed at: 1');
+  expect(next(2, 'catalog_inventory', {}, 'changed at: 2', a).count).toBe(0);
+});

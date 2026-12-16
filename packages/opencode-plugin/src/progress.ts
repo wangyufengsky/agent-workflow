@@ -43,6 +43,34 @@ export function recordedWrite(
   return recovery;
 }
 
+// 清单和状态查询常在结果最外层附带本次采样信息。仅对这类查询忽略外层追踪字段，
+// 记录里的时间、真实状态、游标和不同查询对象仍算证据。文件正文和写入回执始终保真。
+const listing = /(?:^|_)(?:inventory|list_(?:files|directory|folders|entries|items|records)|get_(?:app_)?status)$/iu;
+const tracking =
+  /^(?:(?:checked|observed|generated|queried)_?at|timestamp|(?:request|trace|correlation)_?id|duration_?ms)$/iu;
+function businessFields(input: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.keys(input)
+      .sort()
+      .filter((k) => !tracking.test(k))
+      .map((k) => [k, input[k]]),
+  );
+}
+function observation(tool: string, input: Record<string, unknown>, output: string) {
+  let result: unknown = output;
+  if (/^\s*\{/u.test(output)) {
+    try {
+      const parsed: unknown = JSON.parse(output);
+      if (object(parsed)) result = businessFields(parsed);
+    } catch {
+      // 外部工具也可返回以左括号开头的普通文本，保留其原文。
+    }
+  }
+  const parameters = businessFields(input);
+  delete parameters.description;
+  return hash([actionKey(tool, parameters), result]);
+}
+
 export function progress(history: Messages, intent: string, prior?: ProgressRecord) {
   const state: ProgressRecord =
     prior?.intent === intent
@@ -60,17 +88,17 @@ export function progress(history: Messages, intent: string, prior?: ProgressReco
     state.last = action.tool + ' / ' + action.code;
     if (action.result !== 'completed' || p.state.status !== 'completed') continue;
     // 查询时钟、同一目录的重复枚举和交替探测不产生新证据。
-    const noise =
-      /(?:^|_)(?:get_current_time|time|clock|list_files|list_directory|list_session_targets|get_app_status|pwd|ls)$/i.test(
-        p.tool,
-      );
+    const noise = /(?:^|_)(?:get_current_time|time|clock|list_session_targets|pwd|ls)$/i.test(p.tool);
     const waiting = p.tool.endsWith('_wait_for_sessions') && p.state.output.includes('"waitId"');
     // 即使结果相同，另一个文件或下一页的阅读也可证实新事实。忽略仅影响展示的参数。
     const input = p.state.input;
     const command = p.tool === 'bash' && typeof input.command === 'string' ? input.command.trim() : '';
     const probe = /^(?:date|pwd|ls)(?:\s+[\w%+./:\-=]+)*$/u.test(command);
     const reads = /(?:^|_)(?:read|read_file|read_attachment|recall|inspect_session_request|grep|glob)$/u.test(p.tool);
-    const key = hash([p.tool, action.write || reads ? actionKey(p.tool, input) : null, p.state.output]);
+    const key =
+      !action.write && listing.test(p.tool)
+        ? observation(p.tool, input, p.state.output)
+        : hash([p.tool, action.write || reads ? actionKey(p.tool, input) : null, p.state.output]);
     if (!noise && !probe && (!state.seen.includes(key) || waiting)) {
       advanced = true;
       if (action.write) state.writes++;

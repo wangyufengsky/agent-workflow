@@ -1,6 +1,14 @@
 import { createHash } from 'node:crypto';
 import { type SummaryCitation, type SummaryManifest, summaryFactKind } from '@aw/shared';
-import { eligible, type Messages, restriction, SUMMARY_LABEL, statements, verifiedExcerpt } from '@aw/shared/context';
+import {
+  eligible,
+  type Messages,
+  restriction,
+  SUMMARY_LABEL,
+  statements,
+  userPassages,
+  verifiedExcerpt,
+} from '@aw/shared/context';
 import { z } from 'zod';
 
 export const MAX_SUMMARY_CHARS = 4000;
@@ -41,8 +49,11 @@ function sources(m: Messages[number], index: number) {
   const out: Source[] = [];
   for (const [j, p] of m.parts.entries()) {
     let visible: string;
-    if (p.type === 'text') visible = p.text;
-    else if (p.type === 'tool' && p.state.status === 'completed') {
+    if (p.type === 'text') {
+      visible = p.text;
+      // 用户混合材料里的话不能变成管理员选取的指令。限制由同一份原文的程序检查点保护。
+      if (m.info.role === 'user' && userPassages(visible)[0]?.text !== visible) return [];
+    } else if (p.type === 'tool' && p.state.status === 'completed') {
       if (
         !safeTool.has(p.tool) ||
         untrusted.test(JSON.stringify(p.state.input)) ||
