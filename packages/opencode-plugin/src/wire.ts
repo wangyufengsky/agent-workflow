@@ -323,10 +323,12 @@ export function workingSet(
   const selected: JsonObject[] = [];
   const seen = new Set<string>();
   let size = 2;
-  // 同级先提供当前技能明确使用的工具，仍按实际定义大小计入预算。
+  // 同级优先保留当前工作的工具。精简时沿用最近调用，常规请求优先提供技能明确的前置项。
+  const active = minimal ? new Set(recent) : skill;
   const scored = tools.map((t) => ({ t, name: nameOf(t), rank: rank(t) }));
   scored.sort(
-    (a, b) => a.rank - b.rank || Number(skill.has(b.name)) - Number(skill.has(a.name)) || a.name.localeCompare(b.name),
+    (a, b) =>
+      a.rank - b.rank || Number(active.has(b.name)) - Number(active.has(a.name)) || a.name.localeCompare(b.name),
   );
   for (const { t, name, rank: priority } of scored) {
     if (name && seen.has(name)) throw new WindowError('ambiguous tool name');

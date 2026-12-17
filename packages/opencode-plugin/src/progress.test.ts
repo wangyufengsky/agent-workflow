@@ -61,6 +61,20 @@ it('K10 同名后缀不享受内置工具豁免，按需加载只选完整名称
   expect(chosen.filter((name) => name.startsWith('other_'))).toEqual(['other_24_recall']);
 });
 
+it('K10 收缩目录后优先保留本轮实际使用的工具，同级常用项不按字母挤掉它', () => {
+  const tools = ['bash', 'glob', 'grep', 'read', 'workspace_ledger'].map((name) => ({
+    name,
+    description: 'x'.repeat(4600),
+  }));
+  const wire = readWire(JSON.stringify({ messages: [], tools }));
+  for (const current of ['read', 'workspace_ledger']) {
+    const selected = workingSet(wire, '继续', 230000, [current, 'disabled'], true);
+    expect(selected.map(nameOf)).toContain(current);
+    expect(selected.map(nameOf)).not.toContain('disabled');
+    expect(Buffer.byteLength(JSON.stringify(selected))).toBeLessThanOrEqual(18000);
+  }
+});
+
 it('K10 系统点名的工具在授权目录中优先，不从指令合成未开放的工具', () => {
   const prerequisite = 'agent-workflow-app_suggest_development';
   const absent = 'agent-workflow-app_disabled';
