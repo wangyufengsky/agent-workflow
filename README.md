@@ -53,6 +53,12 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### 多库浏览和角色 Skill 按需加载（v2.0.4）
+
+- **一个连接浏览多个库。** 数据库名可以留空。打开「浏览表结构」即可选库，切换时保留连接设置。SQL Server 使用登录账号的默认库。其他类型见[初始库与多库浏览](docs/24-databases.md#初始库与多库浏览)。
+- **AI 可以按次选库。** 已有和新建的项目关联都允许 AI 只读查询该账号有权限的库。若只希望开放一个库，请使用权限限定在该库的账号。知识问答的数据库引用保留查询时指定的库名。
+- **任务角色按需读取 Skill。** 新建任务时，角色先看名称和说明，需要时再读取正文。已有授权无需重新勾选，已创建的任务沿用原设置。
+
 ### 主会话开发、ClickHouse 配置和任务等待优化（v2.0.3）
 
 - **小改动直接在对话里完成。** 在主会话或侧栏说出需求，助手会说明在哪个项目和分支修改、如何交付。确认后即可开始，无需选择模式或另开任务。默认只在本地修改，也可以约定新建分支、使用独立工作区、提交、合并或推送。
@@ -171,7 +177,7 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 | **流程编排器** | 自定义流程：固定步骤，或 AI 规划 + 约束（规划指引、必经步骤）；可以把别的固定流程的步骤插进来。 |
 | **角色** | 规划师、开发工程师、测试工程师、评审员、文档处理员和图像处理员。助手与流程角色可委托文档处理员读取、起草或修订文字，也可调用图像处理员分析图片。 |
 | **Git 工作台** | 在主工作区里暂存、提交、推送、拉取，建 / 切 / 删分支，查看提交与 diff、浏览文件、worktree 总览，合并（冲突可交给 AI），以及 AI 只读审查改动。 |
-| **数据库** | 连接 MySQL、PostgreSQL、openGauss / GaussDB、SQL Server、GoldenDB，浏览表结构；关联到项目后，AI 可以只读查询。 |
+| **数据库** | 连接 MySQL、PostgreSQL、openGauss / GaussDB、SQL Server、GoldenDB 和 ClickHouse。可切换数据库浏览表结构，关联到项目后 AI 可以按次选库并只读查询。 |
 | **系统** | 运行环境（opencode 状态、日志、重启）、MCP 工具清单、存储空间统计与清理旧日志。 |
 
 ### 外观
@@ -305,16 +311,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.3** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.4** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-2.0.3-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.3_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.3_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-2.0.3-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-2.0.3-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-2.0.3-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.0.4-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.4_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.4_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.0.4-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.0.4-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.0.4-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -361,7 +367,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_2.0.3_amd64.deb
+sudo apt install ./agent-workflow_2.0.4_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -369,8 +375,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-2.0.3-x86_64.AppImage
-./agent-workflow-2.0.3-x86_64.AppImage
+chmod +x agent-workflow-2.0.4-x86_64.AppImage
+./agent-workflow-2.0.4-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。
