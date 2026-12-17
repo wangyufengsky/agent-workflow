@@ -37,7 +37,7 @@ afterEach(async () => {
 const workflow = ARTIFACT_WORKFLOW_KEY;
 const source = (name: string, body: string) => `---\nname: ${name}\ndescription: 必须核对${name}\n---\n${body}`;
 
-it('手选和强制绑定的五份大包按固定版本分页读取，首包只携带必读指引', async () => {
+it('五份大包按固定版本分页读取，助手手选为必读，任务角色按需加载', async () => {
   const { project } = await addProject(t);
   const skillIds: string[] = [];
   const padding = 'q'.repeat(USER_SKILL_MAX_CHARS - 128);
@@ -72,16 +72,17 @@ it('手选和强制绑定的五份大包按固定版本分页读取，首包只�
   const review = taskReaches(t, TaskStatus.Review);
   await t.call(startTaskOp, { id: task.id });
   await review;
-  const prompts = [assistant, t.fake.prompts.at(-1)?.system];
-  for (const prompt of prompts) {
+  const role = t.fake.prompts.at(-1)?.system;
+  expect(assistant).toContain('nextOffset');
+  expect(role).not.toContain('Required: procedure-');
+  for (const prompt of [assistant, role]) {
     if (!prompt) throw new Error('Missing model prompt');
     expect(Buffer.byteLength(prompt)).toBeLessThan(16_384);
     expect(prompt).not.toContain('END_');
-    expect(prompt).toContain('nextOffset');
-    for (let i = 0; i < SKILL_SELECTION_MAX; i++) {
-      expect(prompt).toContain(`Required: procedure-${i} (v1)`);
-      expect(prompt).toContain(`必须核对procedure-${i}`);
-    }
+  }
+  for (let i = 0; i < SKILL_SELECTION_MAX; i++) {
+    expect(assistant).toContain(`Required: procedure-${i} (v1) — 必须核对procedure-${i}`);
+    expect(role).toContain(`Optional: procedure-${i} — 必须核对procedure-${i}`);
   }
   expect(t.fake.toolCalls.filter((c) => c.name === McpToolName.UserSkill).map((c) => c.result)).toMatchObject([
     { version: 1, content: 'END_0' },

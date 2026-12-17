@@ -19,6 +19,7 @@ import { toast } from '../../components/toast.tsx';
 import { ARTIFACT_COPY } from '../../copy/artifacts.ts';
 import { formatDateTime } from '../../copy/common.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
+import { SKILLS_COPY } from '../../copy/skills.ts';
 import { TASK_CODE_REVIEW_COPY } from '../../copy/task-code-review.ts';
 import { TASK_COPY as C, COMPARISON_COPY } from '../../copy/tasks.ts';
 import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
@@ -144,7 +145,7 @@ export function TaskHeader({ task, details, onDetailsChange }: Props) {
           </span>
         </div>
       )}
-      {task.skills !== undefined && <UsedSkills skills={task.skills} />}
+      {task.skills !== undefined && <UsedSkills label={SKILLS_COPY.available} skills={task.skills} />}
       <CollaborationOrigin kind="task" id={task.id} />
       <SkillGenerator task={task} />
       {/* In the header, which stays as the task moves on: the main area below changes its layout by state. */}

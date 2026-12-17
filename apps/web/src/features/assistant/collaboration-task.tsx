@@ -10,6 +10,7 @@ import { Markdown } from '../../components/markdown.tsx';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
 import { MATERIALS_COPY as M } from '../../copy/collaboration-materials.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { SKILLS_COPY } from '../../copy/skills.ts';
 import { NODE_STATUS_LABEL, TASK_COPY } from '../../copy/tasks.ts';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { InboxCard } from '../inbox/inbox-card.tsx';
@@ -118,7 +119,7 @@ function Details({ conversationId, tab, task }: Props & { task: TaskDetailDTO })
       </ResultDetails>
       <ResultDetails label={C.requirement}>
         <Markdown source={task.requirement} />
-        {task.skills && <UsedSkills skills={task.skills} />}
+        {task.skills && <UsedSkills label={SKILLS_COPY.available} skills={task.skills} />}
         {task.attachments.length > 0 && <SentAttachments attachments={task.attachments} />}
       </ResultDetails>
       {node && <NodeDrawer taskId={task.id} nodeId={node.id} tab={node.tab} onClose={() => select(undefined)} />}
