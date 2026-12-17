@@ -48,6 +48,7 @@ it(
       );
       facts.firstTools = first.tools.map((t) => t.tool);
       const initial = await state();
+      expect(facts.firstTools).toEqual([expect.stringContaining('wait_for_sessions')]);
       expect((initial.wait ?? initial.lastWait)?.task).toMatchObject({ id: task.id, maxChecks: 2 });
       await settled(t, id, 2);
       const second = await state();
@@ -116,6 +117,7 @@ it.each([
       const registered = await state();
       const current = registered.wait ?? registered.lastWait;
       facts.registered = current;
+      expect(facts.firstTools).toEqual([expect.stringContaining('wait_for_sessions')]);
       expect(current?.mode).toBe('time');
       if (delegated) expect(current?.task).toMatchObject({ id: task.id, maxChecks: 1 });
       else expect(current?.task).toBeUndefined();
@@ -131,7 +133,6 @@ it.each([
       if (delegated) expect(end.lastWait?.task).toMatchObject({ id: task.id, taskStatus: TaskStatus.Draft, used: 1 });
       else {
         expect(end.lastWait?.task).toBeUndefined();
-        expect(first.tools.map((c) => c.tool)).toEqual([expect.stringContaining('wait_for_sessions')]);
         expect(facts.final).not.toMatch(/draft|草稿/iu);
       }
       expect(facts.final).toBeTruthy();

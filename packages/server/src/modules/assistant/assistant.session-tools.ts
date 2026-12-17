@@ -119,7 +119,7 @@ export function sessionTools(
     {
       name: Tool.SessionTargets,
       description:
-        'List only the destinations authorized for this conversation. Use the grantId. A null targetId opens a new read-only investigation in the named project. Never infer ambiguous matches.',
+        'List authorized destinations by grantId. A null targetId opens a new read-only investigation. Clarify ambiguous matches.',
       input: z.strictObject({}),
       handler(_, { conversation }) {
         return {
@@ -141,7 +141,7 @@ export function sessionTools(
     {
       name: Tool.ContactSession,
       description:
-        'Ask an authorized question with grantId, goal and expected. For a question with a grant omit project, target and material. Use previousId for a follow-up, notice=true only for a notification. Extra material or a new destination by exact project and optional target title requires confirmation. Never copy secrets. Wait only on actual requestIds.',
+        'Ask with grantId, goal and expected. Use previousId to follow up, notice=true for notification only. Extra material or a new destination by exact project and optional target title needs confirmation. Never copy secrets. Receipts are not answers.',
       input: contactArgs,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.ContactSession);
@@ -205,7 +205,7 @@ export function sessionTools(
     {
       name: Tool.SessionWait,
       description:
-        'Wait once. For time choose delaySeconds OR at (ISO offset) and omit members. New timer: onWake=remind alone or onWake=check with exact taskId from the latest direct request. Checks start at wake. For other scopes or custom deadlines ask for follow-up settings. Replies: any/all with members. End the turn on registration.',
+        'Replies: any/all. Time: delaySeconds or at. New timers require onWake. repeatAfterSeconds defaults to delay.',
       input: wait,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.SessionWait);

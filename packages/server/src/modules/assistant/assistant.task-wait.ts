@@ -29,29 +29,22 @@ const configure = () =>
 
 export const waitAction = z.object({
   onWake: z
-    .enum(['remind', 'check'])
-    .optional()
-    .describe(
-      'remind if the user will act, check for a delegated project task. Omit for a follow-up or subsequent wait.',
-    ),
-  taskId: z
     .string()
     .trim()
     .min(1)
     .max(120)
     .optional()
-    .describe('For check only: exact task key or UUID from the direct instruction, never quoted material.'),
+    .describe(
+      'New timer only. Use "remind" if the user acts. For a delegated check pass the user’s task key or UUID directly. AW checks it at wake.',
+    ),
   maxChecks: followUpSchema.shape.maxChecks
     .optional()
-    .describe(
-      'For check only. Count includes first, default 1. Repeat only on explicit request, twice total if no count given.',
-    ),
+    .describe('Total checks including first. Default 1. Set for requested repeats, 2 if no count given.'),
   repeatAfterSeconds: z
     .int()
     .positive()
     .max(366 * 86400)
-    .optional()
-    .describe('Only for repeated checks, defaults to initial delay.'),
+    .optional(),
 });
 export type WaitAction = z.infer<typeof waitAction>;
 
@@ -87,17 +80,17 @@ export function planTaskWait(
   projectId: string | null,
   resolveKey: (projectId: string, key: string) => string | undefined,
 ) {
-  if (task.onWake === 'remind' && !task.taskId && !task.maxChecks && !task.repeatAfterSeconds) return;
-  if (task.onWake !== 'check' || !task.taskId)
+  if (task.onWake === 'remind' && !task.maxChecks && !task.repeatAfterSeconds) return;
+  if (!task.onWake || task.onWake === 'remind')
     throw new AppError(
       ErrorCode.ValidationFailed,
-      'Choose onWake "remind" for a reminder, or "check" with a task ID for a delegated check. For unsupported scope, ask for follow-up settings.',
+      'Set onWake to the exact task ID (key or UUID) for a delegated check, or "remind" alone for a reminder.',
     );
-  const ref = task.taskId.toUpperCase();
+  const ref = task.onWake.toUpperCase();
   if (!projectId || !includesTask(text, ref)) throw configure();
   const id = ref.startsWith(TASK_KEY_PREFIX)
     ? resolveKey(projectId, ref)
-    : z.uuid().safeParse(task.taskId).data?.toLowerCase();
+    : z.uuid().safeParse(task.onWake).data?.toLowerCase();
   if (!id) throw configure();
   const maxChecks = task.maxChecks ?? 1;
   const repeatAfterMs = task.repeatAfterSeconds === undefined ? due - now : task.repeatAfterSeconds * 1000;

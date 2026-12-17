@@ -35,7 +35,7 @@ const remind = () =>
     .text('已登记提醒');
 const delegate = (id: string, maxChecks?: number) =>
   script()
-    .callAppTool(wait, { ...args, onWake: 'check', taskId: id, maxChecks })
+    .callAppTool(wait, { ...args, onWake: id, maxChecks })
     .text('已登记检查');
 const status = async () => (await t.call(sessionRequestsOp, { id })).body;
 async function tick(ms = 0) {
@@ -237,7 +237,7 @@ it.each(['once', 'different', 'faster', 'later', 'rebind'] as const)(
     );
     const attempt =
       mode === 'rebind'
-        ? { ...args, onWake: 'check', taskId: target, maxChecks: 12 }
+        ? { ...args, onWake: target, maxChecks: 12 }
         : mode === 'different'
           ? { ...args, resumeInstruction: '现在换个任务 ' + randomUUID(), delaySeconds: 150000 }
           : { ...args, delaySeconds: mode === 'faster' ? 1 : mode === 'later' ? 60 : 15 };

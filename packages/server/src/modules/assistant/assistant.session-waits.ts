@@ -246,7 +246,7 @@ export function createSessionWaits(
       if (rows.length !== ids.length || rows.some((row) => row.status === R.Notified)) throw sessionDenied();
       const parentId = origin(invocation);
       if (
-        (input.onWake || input.taskId || input.maxChecks || input.repeatAfterSeconds) &&
+        (input.onWake || input.maxChecks || input.repeatAfterSeconds) &&
         (mode !== Mode.Time || !invocation?.sourceSeq || invocation.followUp || invocation.dispatch)
       )
         throw sessionDenied();

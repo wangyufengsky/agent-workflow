@@ -987,8 +987,7 @@ test('R-F 普通任务的等待条展示对象、次数和截止，取消后不�
     appTool('wait_for_sessions', {
       mode: 'time',
       delaySeconds: 900,
-      onWake: 'check',
-      taskId: target,
+      onWake: target,
       maxChecks: 2,
       reason: '等待项目进度',
       resumeInstruction: '到点读取这项任务的状态',
