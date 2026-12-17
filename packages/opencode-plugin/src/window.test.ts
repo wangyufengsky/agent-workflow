@@ -412,11 +412,12 @@ it('K05 巨型首单元、超长失败参数与并行写入之后，未决工具
   expect(plan.after.total).toBeLessThanOrEqual(103500);
 });
 it.each([
-  ['messages', 60000, 7, '文'.repeat(9000), '', 2],
-  ['input', 80000, 5, 'n'.repeat(39000), '', 2],
-  ['messages', 40000, 3, '核对', 'a'.repeat(33000), 1],
-] as const)('K05 %s 上限 %i，按完整消息保留 %i 批中的近期原文', (key, limit, count, text, data, keep) => {
-  const goal = 'Read each file. Keep the project unchanged.';
+  ['messages', 60000, 7, '文'.repeat(9000), '', 2, ''],
+  ['input', 80000, 5, 'n'.repeat(39000), '', 2, ''],
+  ['messages', 40000, 3, '核对', 'a'.repeat(33000), 1, ''],
+  ['messages', 230000, 4, 'A'.repeat(156700), '', 0, 'g'.repeat(300000)],
+] as const)('K05 %s 上限 %i，按完整消息保留 %i 批中的近期原文', (key, limit, count, text, data, keep, input) => {
+  const goal = 'Read each file. Keep the project unchanged.' + input;
   const rows: unknown[] = [
     { role: 'system', content: 'policy' },
     { role: 'user', content: goal },
@@ -462,7 +463,9 @@ it.each([
     'r',
   );
   const sent = JSON.stringify(plan.body);
-  expect(plan.after.total).toBeLessThanOrEqual(limit * 0.4);
+  expect(plan.window.reason).toBeNull();
+  if (input) expect(plan.after.total + (plan.window.stepReserve ?? 0)).toBeLessThan(limit * 0.75);
+  else expect(plan.after.total).toBeLessThanOrEqual(limit * 0.4);
   expect(sent).toContain(goal);
   expect(plan.receipt.summarized).toHaveLength(count - keep);
   for (let i = 0; i < count; i++) {
@@ -533,6 +536,38 @@ it('K10 目录中 24 个单项不大但合计过重的工具也遵守总量，�
   const plan = planWindow(wire, history, { intent: 'current', generation: 0, epoch: 's' }, L, 'r');
   expect(plan.selected).toContain('space_22');
   expect(plan.after.toolTokens).toBeLessThanOrEqual(15000);
+});
+
+it('K07 首次采用已提交的预热结果也按回落目标选工具，后续正常请求恢复目录', () => {
+  const { history } = fixture('text', 222872);
+  const prior = checkpoint(history, 28, new Set(), hash, 0)?.state;
+  if (!prior) throw new Error('Missing checkpoint');
+  const limit = 41000;
+  const tools = Array.from({ length: 20 }, (_, i) => ({
+    type: 'function',
+    function: { name: 'space_' + i, description: 'd'.repeat(1200), parameters: { type: 'object' } },
+  }));
+  const messages = [{ role: 'user', content: '使用 space_5 ' + 'x'.repeat(24000) }];
+  const wire = readWire(JSON.stringify({ model: 'primary', messages, tools }));
+  const run = (generation: number) => {
+    const sample = { generation, model: 'primary', step: 'past', limit, after: 1, toolDigest: 'past' };
+    const scope = {
+      epoch: 's',
+      intent: 'resume',
+      generation: prior.generation,
+      checkpoint: prior,
+      summary: { summaryText: handoff, uptoMessageId: prior.last },
+      sample,
+    };
+    const plan = prepareWindow(wire, history, scope, limit, 'next');
+    expect(plan.advance).toBeUndefined();
+    return plan.finish();
+  };
+  const first = run(0);
+  expect(first.after.total).toBeLessThanOrEqual(limit * 0.4);
+  expect(first.selected).toContain('space_5');
+  expect(JSON.stringify(first.body)).toContain(handoff);
+  expect(run(prior.generation).selected).toHaveLength(tools.length);
 });
 
 it('K08 同一消息的延迟通知不使本轮失效，新增、修改或撤销原文必须拒绝旧快照', () => {
@@ -922,6 +957,7 @@ it('K03 精简后的清单匹配上次实测而全目录不匹配时，按校准
   });
   const sample = {
     step: userId,
+    generation: first.window.generation,
     userId,
     model: 'test/primary',
     limit: L,

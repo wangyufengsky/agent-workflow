@@ -110,6 +110,7 @@ export function registerContextRoutes(
         const sample = previous
           ? {
               model: previous.model,
+              generation: previous.window.generation,
               toolDigest: previous.window.toolDigest,
               route: previous.window.route,
               limit: previous.limit,

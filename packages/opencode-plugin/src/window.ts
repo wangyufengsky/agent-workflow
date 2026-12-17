@@ -41,7 +41,7 @@ export type WindowScope = {
   kind?: 'assistant' | 'attempt';
   permittedTools?: string[];
   temporary?: boolean;
-  sample?: UsageSample;
+  sample?: UsageSample & { generation: number };
   recallTool?: string;
   summary?: { uptoMessageId: string; summaryText: string };
   requested?: string[];
@@ -280,17 +280,18 @@ function cut(
     if (batches.length && row.parts.some(oneStepEvidence)) break;
     batches.push(i);
   }
-  if (!batches.length) return Math.max(prior, user);
-  // 越靠前的批次包含越长的后缀。对很多小调用也不逐批序列化整份请求。
+  const oldest = batches.at(-1);
+  if (oldest === undefined) return Math.max(prior, user);
+  // 原有窗口整体能保留时无需为新交接计费。否则只在需要推进的批次间二分。
+  if (fits(oldest, batches.length === 1)) return oldest === user + 1 ? Math.max(prior, user) : oldest;
   let lo = 0,
-    hi = batches.length;
+    hi = batches.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (fits(batches[mid] ?? end, mid === 0)) lo = mid + 1;
     else hi = mid;
   }
-  const first = batches[lo - 1] ?? end;
-  return first === user + 1 ? Math.max(prior, user) : first;
+  return batches[lo - 1] ?? end;
 }
 function hasTarget(part: Tool) {
   if (part.state.status !== 'completed') return false;
@@ -395,7 +396,9 @@ export function planWindow(
     ((scope.reset && scope.generation > 0) || (band !== 'normal' && band !== 'warm'));
   const target = Math.floor(limit * RECOVERY_RATIO);
   const nextStep = Math.max(128, Math.min(1024, Math.ceil(limit / 100)));
-  const reduced = full && !startMinimal ? choose(true) : initialTools;
+  // 手动或预热已提交的交接也在首次采用时回落，下一步按普通工作集选择工具。
+  const recover = full || (prior !== undefined && prior.generation !== sample?.generation);
+  const reduced = recover && !startMinimal ? choose(true) : initialTools;
   const start = prior?.through ?? 0;
   const end = full ? closedThrough(history, false, start) : 0;
   const cost = (from: number) => {
@@ -403,13 +406,14 @@ export function planWindow(
     const body = wire.compose(rows, reduced);
     return meter(wire, body, drift(body)).total;
   };
-  // 先量出不能退出的部分。固定项本身已超过回落目标时，在剩余容量内保留相邻回执。
-  const aboveTarget = userIndex >= 0 && end > userIndex && cost(end) > target;
+  // 固定输入超过目标时，只在无需新交接的情况下用剩余容量容纳本轮回执。
+  // 需要推进时，仍按回落目标选完整后缀，给新交接和动作回执留下空间。
+  const fixed = userIndex >= 0 && userIndex <= start && end > start && cost(end) > target;
   const through = cut(history, userIndex, start, end, (from, latest) => {
     if (band === 'stalled' && !latest) return false;
-    // 主动压缩时不提前收回唯一一批新结果。到强制线或已有其他历史时正常回落。
-    const fresh = band === 'compact' && latest && from === Math.max(start, userIndex + 1);
-    return aboveTarget || fresh ? cost(from) + nextStep < limit * SOFT_BUDGET_RATIO : cost(from) <= target;
+    const whole = from === Math.max(start, userIndex + 1);
+    if (whole && (fixed || (band === 'compact' && latest))) return cost(from) + nextStep < limit * SOFT_BUDGET_RATIO;
+    return cost(from) <= target;
   });
   const advance =
     through > (prior?.through ?? 0) ? { through, digest: prefixDigest(history, through, hash, prior) } : undefined;
@@ -432,14 +436,14 @@ export function planWindow(
     let plan = rebuild(minimal);
     let attempts = full ? 1 : 0;
     // 第二轮直接收敛到最小工具集合和必要的协议尾部。已是最小请求时不重复重建。
-    if (!minimal && full && plan.after.total > target && limit > 0) {
+    if (!minimal && recover && plan.after.total > target && limit > 0) {
       minimal = true;
       attempts++;
       plan = rebuild(true);
     }
     const { after, tools, body, pieces } = plan;
     // P 已含估算安全量。不可约的最小请求超过回落目标时，再为下一步短回执留下独立空间。
-    const stepReserve = full && after.total > target && limit > 0 ? nextStep : 0;
+    const stepReserve = recover && after.total > target && limit > 0 ? nextStep : 0;
     const reason = stopped
       ? 'no_progress'
       : scope.smallerThan !== undefined && after.estimate >= scope.smallerThan
@@ -501,7 +505,7 @@ export function planWindow(
       toolTokensBefore: before.toolTokens,
       mode: reason
         ? 'blocked'
-        : full && after.total > target
+        : recover && after.total > target
           ? 'degraded'
           : minimal
             ? 'minimal'
