@@ -141,7 +141,7 @@ export function sessionTools(
     {
       name: Tool.ContactSession,
       description:
-        'Ask with grantId, goal and expected. Use previousId to follow up, notice=true for notification only. Extra material or a new destination by exact project and optional target title needs confirmation. Never copy secrets. Receipts are not answers.',
+        'Ask only for requested facts via goal and expected. Every listed destination uses grantId alone, without project or target. An unlisted project and optional target need approval. previousId follows up a request. No secrets. notice=true needs no reply. Receipts are not answers.',
       input: contactArgs,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.ContactSession);
@@ -205,7 +205,7 @@ export function sessionTools(
     {
       name: Tool.SessionWait,
       description:
-        'Replies: any/all. Time: delaySeconds or at. New timers require onWake. repeatAfterSeconds defaults to delay.',
+        'Replies: any/all. Time: delaySeconds or at. Standalone timer: onWake="remind" for the user, or pass their task key or UUID verbatim in onWake with maxChecks (total, 1 unless asked to repeat, then specified count or 2). repeatAfterSeconds defaults to delay. Omit these options for approved follow-ups or resumed waits.',
       input: wait,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.SessionWait);

@@ -281,11 +281,8 @@ it('@opencode R-F 普通用户消息跨冷启和压缩只核对原项目任务�
       return [{ name: wait, args: { ...delayed, onWake: taskId, maxChecks: 2 } }];
     }
     if (!user.includes('"taskStatus":"draft"') || !user.includes('"maxChecks":2')) return '未看到当次任务状态';
-    if (!receipt) {
-      checks.push(tools.map((t) => t.function.name).sort());
-      return [{ name: check, args: { action: 'check' } }];
-    }
-    if (!receipt.includes(taskId) || !receipt.includes('draft')) return '没有核实结果';
+    if (receipt) return '重复核实';
+    checks.push(tools.map((t) => t.function.name));
     verified++;
     if (user.includes('"nextAction":"wait"') && user.includes('"used":1')) return [{ name: wait, args: delayed }];
     if (!user.includes('"nextAction":"report"') || !user.includes('"used":2')) return '缺少最终观测';
@@ -343,7 +340,7 @@ it('@opencode R-F 普通用户消息跨冷启和压缩只核对原项目任务�
         expect((await state()).wait).toMatchObject({ status: 'waiting', task: { id: taskId, used: 1, maxChecks: 2 } });
     }
     expect(await state()).toMatchObject({ wait: null, lastWait: { task: { id: taskId, used: 2, maxChecks: 2 } } });
-    expect(checks).toEqual([[check, wait].sort(), [check, wait].sort()]);
+    expect(checks).toEqual([[wait], [wait]]);
     expect({ registered, verified, peak: model.peak() }).toEqual({ registered: 2, verified: 2, peak: 1 });
     expect(JSON.stringify(t.app.services.assistant.transcript(id, 0))).toContain('任务仍为草稿，已检查两次。');
     expect(t.app.services.assistant.files(id)).toEqual([]);

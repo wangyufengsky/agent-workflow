@@ -103,7 +103,8 @@ it.each(['before', 'reserved', 'observed'])('R-F 领取中断于 %s，重启后�
   await vi.waitFor(() => expect(fake.prompts).toHaveLength(baseline + 1));
   await tick();
   const expected = { id: task.id, taskStatus: TaskStatus.Draft, checkedAt: at === 'observed' ? due : clock.now() };
-  expect(fake.toolCalls.at(-1)?.result).toMatchObject(expected);
+  expect(JSON.parse(fake.prompts.at(-1)?.text ?? '{}').wait.task).toMatchObject(expected);
+  expect(fake.toolCalls.at(-1)?.isError).toBe(true);
   expect(await status()).toMatchObject({
     wait: null,
     lastWait: { status: 'satisfied', task: { ...expected, used: 1, maxChecks: 2 } },
@@ -170,8 +171,8 @@ it.each(['id', 'key'] as const)('R-F 通过 %s 绑定本项目任务，重启后
     wait: { task: { id: task.id, used: 2, taskStatus: TaskStatus.Draft, state: 'pending' } },
   });
   expect(final).not.toHaveProperty('repeatDelaySeconds');
-  expect(t.fake.toolCalls.slice(-3).map((x) => x.isError)).toEqual([false, true, true]);
-  expect(t.fake.toolCalls.at(-3)?.result).toMatchObject({ id: task.id, taskStatus: TaskStatus.Draft });
+  expect(t.fake.toolCalls.slice(-3).map((x) => x.isError)).toEqual([true, true, true]);
+  expect(final.wait.task).toMatchObject({ id: task.id, taskStatus: TaskStatus.Draft });
   expect(await status()).toMatchObject({ wait: null, lastWait: { task: { used: 2, maxChecks: 2 } } });
   expect(t.app.services.assistant.files(id)).toHaveLength(0);
   await tick(60000);
@@ -202,7 +203,11 @@ it.each(['missing', 'other'] as const)(
     expect((await status()).wait?.task).toMatchObject({ id: ref, state: 'blocked', problem: 'unavailable', used: 1 });
     t.fake.enqueue(script().callAppTool(check, { action: 'check' }).callAppTool(wait, args).text('无法核实'));
     await wake();
-    expect(t.fake.toolCalls.at(-2)?.result).toMatchObject({ state: 'blocked', problem: 'unavailable' });
+    expect(JSON.parse(t.fake.prompts.at(-1)?.text ?? '{}').wait.task).toMatchObject({
+      state: 'blocked',
+      problem: 'unavailable',
+    });
+    expect(t.fake.toolCalls.at(-2)?.isError).toBe(true);
     expect(t.fake.toolCalls.at(-1)?.isError).toBe(true);
     expect((await status()).wait).toBeNull();
     expect(JSON.stringify(t.fake.prompts)).not.toContain(secret);
@@ -303,7 +308,8 @@ it('R-F 登记后临时项目任务完成，按新状态停止，不得再等', 
     nextAction: 'report',
     wait: { task: { used: 1, taskStatus: TaskStatus.Completed } },
   });
-  expect(t.fake.toolCalls.at(-2)?.result).toMatchObject({
+  expect(t.fake.toolCalls.at(-2)?.isError).toBe(true);
+  expect(JSON.parse(t.fake.prompts.at(-1)?.text ?? '{}').wait.task).toMatchObject({
     id: task.id,
     taskStatus: TaskStatus.Completed,
     state: 'success',
@@ -331,7 +337,11 @@ it('R-F 暂停期间不检查。恢复后只能继续原任务，提议里的其
   expect((await status()).wait?.task).toMatchObject({ id: task.id, used: 1, maxChecks: 2 });
   t.fake.enqueue(script().callAppTool(check, { action: 'check' }).text('次数已用完'));
   await wake();
-  expect(t.fake.toolCalls.at(-1)?.result).toMatchObject({ id: task.id, taskStatus: TaskStatus.Draft });
+  expect(t.fake.toolCalls.at(-1)?.isError).toBe(true);
+  expect(JSON.parse(t.fake.prompts.at(-1)?.text ?? '{}').wait.task).toMatchObject({
+    id: task.id,
+    taskStatus: TaskStatus.Draft,
+  });
   expect((await status()).wait).toBeNull();
 });
 

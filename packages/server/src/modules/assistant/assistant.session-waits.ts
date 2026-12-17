@@ -234,7 +234,7 @@ export function createSessionWaits(
       if (deadlineAt !== null && (!Number.isSafeInteger(deadlineAt) || deadlineAt <= now)) throw invalid();
       const ids = input.members ?? [];
       if (mode === Mode.Time && ids.length)
-        throw new AppError(ErrorCode.ValidationFailed, 'For mode time, omit members. Use onWake for a new timer.');
+        throw new AppError(ErrorCode.ValidationFailed, 'For mode time, omit members.');
       if (mode === Mode.Time ? !deadlineAt : ids.length === 0) throw invalid();
       const rows = ids.length
         ? db

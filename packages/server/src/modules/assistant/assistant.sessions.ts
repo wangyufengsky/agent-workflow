@@ -540,7 +540,8 @@ export function createSessionExchange(
               plan.repeatAfterMs !== undefined
                 ? 'Continue only this project task. wait.task is verified. Never switch targets or save files. Follow nextAction. For wait, call agent-workflow-app_wait_for_sessions with {mode:"time",delaySeconds:repeatDelaySeconds,reason,resumeInstruction}, omit members and end the turn. For report, give wait.task.id, quote wait.task.taskStatus exactly and state wait.task.used checks in the user’s language, then stop. The state field only controls retries. If taskStatus is absent say unavailable. Never infer completion.'
                 : 'Continue this same user task only. Never switch targets. Run agent-workflow-app_check_session_task action check once. If pending or failed and within the original deadline and count, call agent-workflow-app_wait_for_sessions mode time again and end the turn. If successful and saveReceipt was approved, call check_session_task action save. Report only verified evidence and stop. Never claim success on a blocked check.',
-            tools: [Tool.CheckWork, Tool.SessionWait],
+            // 普通任务在发送前已由 AW 核实。重复展示检查入口会把同一份观测误作下一次检查。
+            tools: plan.repeatAfterMs === undefined ? [Tool.CheckWork, Tool.SessionWait] : [Tool.SessionWait],
             atSend: async () => {
               if (plan.repeatAfterMs === undefined) {
                 checks.resume(wait);

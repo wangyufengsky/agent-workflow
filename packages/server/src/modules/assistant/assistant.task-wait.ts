@@ -28,18 +28,8 @@ const configure = () =>
   );
 
 export const waitAction = z.object({
-  onWake: z
-    .string()
-    .trim()
-    .min(1)
-    .max(120)
-    .optional()
-    .describe(
-      'New timer only. Use "remind" if the user acts. For a delegated check pass the user’s task key or UUID directly. AW checks it at wake.',
-    ),
-  maxChecks: followUpSchema.shape.maxChecks
-    .optional()
-    .describe('Total checks including first. Default 1. Set for requested repeats, 2 if no count given.'),
+  onWake: z.string().trim().min(1).max(120).optional(),
+  maxChecks: followUpSchema.shape.maxChecks.optional(),
   repeatAfterSeconds: z
     .int()
     .positive()

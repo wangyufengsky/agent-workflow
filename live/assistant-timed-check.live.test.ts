@@ -57,6 +57,10 @@ it(
       const end = await state();
       const transcript = await run.entries(id);
       facts.calls = toolCalls(transcript).map((c) => c.tool);
+      expect(facts.calls).toEqual([
+        expect.stringContaining('wait_for_sessions'),
+        expect.stringContaining('wait_for_sessions'),
+      ]);
       const final = replyOf(
         transcript.filter(
           (e) =>
