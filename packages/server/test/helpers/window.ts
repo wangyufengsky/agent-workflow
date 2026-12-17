@@ -3,6 +3,7 @@ import { type Messages, prefixDigest } from '@aw/shared/context';
 import { expect, vi } from 'vitest';
 import { digest } from '../../src/modules/opencode/opencode.window-store.ts';
 import type { TestApp } from './app.ts';
+import { handoffReply } from './continuity-model.ts';
 
 // 默认替身没有会话内容。恢复测试需要真实的闭合步骤，才能区分模型交接与仅缩小工具目录。
 export function closedStep(t: TestApp, sessionID: string) {
@@ -16,7 +17,7 @@ export function closedStep(t: TestApp, sessionID: string) {
     reads: vi.spyOn(t.fake, 'sessionMessages').mockResolvedValue(history),
     manager: vi
       .spyOn(t.fake, 'promptDocument')
-      .mockResolvedValue(JSON.stringify({ handoff: '继续核对第二份资料，然后汇报两份结果。' })),
+      .mockResolvedValue(handoffReply('继续核对第二份资料，然后汇报两份结果。')),
   };
 }
 

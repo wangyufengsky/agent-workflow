@@ -16,7 +16,12 @@ import {
 import { expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
-import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import {
+  controlledModel,
+  handoffInput,
+  handoffReply,
+  startContinuityModel,
+} from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -116,7 +121,7 @@ it('@opencode K01 同一目录受管关闭与重开，恢复原始 auto/prune，
   const retired = randomUUID();
   const evidence: { size: number; old: boolean }[] = [];
   const endpoint = await startContinuityModel((b) => {
-    if (handoffInput(b)) return JSON.stringify({ handoff: '只需核实数据，禁止进行任何修改。' });
+    if (handoffInput(b)) return handoffReply('只需核实数据，禁止进行任何修改。');
     if (b.tools?.length && JSON.stringify(b.messages).includes(marker))
       evidence.push({ size: b.tools.length, old: JSON.stringify(b.messages).includes(retired) });
     return '核实完毕';
@@ -155,8 +160,7 @@ it('@opencode K01 同一目录受管关闭与重开，恢复原始 auto/prune，
 it('@opencode K01 关闭接管后无需先发用户消息即可手动原生压缩，再开启不回灌旧原文', async () => {
   const marker = randomUUID();
   const endpoint = await startContinuityModel(
-    (body) =>
-      handoffInput(body) ? JSON.stringify({ handoff: '已核实旧材料，继续核对后续方案。' }) : '已核实，保留任务。',
+    (body) => (handoffInput(body) ? handoffReply('已核实旧材料，继续核对后续方案。') : '已核实，保留任务。'),
     262000,
   );
   const path = endpoint.env.OPENCODE_CONFIG;

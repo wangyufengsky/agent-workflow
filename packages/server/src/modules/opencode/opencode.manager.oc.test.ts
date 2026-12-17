@@ -15,6 +15,7 @@ import { testCipher } from '../../../test/helpers/cipher.ts';
 import {
   controlledModel,
   handoffInput,
+  handoffReply,
   managerModel,
   startContinuityModel,
 } from '../../../test/helpers/continuity-model.ts';
@@ -45,9 +46,7 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
       const data = [packet.previous, ...packet.history.map((p) => p.text)].join('\n');
       const known = facts.filter((f) => data.includes(f));
       const limits = ['Do not write.', 'Wait for approval.'].filter((s) => data.includes(s));
-      return JSON.stringify({
-        handoff: '仅分析，不提交。联合核对进度 ' + known.length + '。' + [...known, ...limits].join('\n'),
-      });
+      return handoffReply('仅分析，不提交。联合核对进度 ' + known.length + '。' + [...known, ...limits].join('\n'));
     }
     const i = turns.findIndex((turn) => text.includes(turn));
     if (i < 0) return 'synthetic title';

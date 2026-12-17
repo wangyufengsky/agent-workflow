@@ -23,7 +23,12 @@ import {
 import { expect, it, vi } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
-import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import {
+  controlledModel,
+  handoffInput,
+  handoffReply,
+  startContinuityModel,
+} from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -48,9 +53,7 @@ it('@opencode 单槽使用两份获准来源，已有完全访问会话的来信
       expect(body.tools ?? []).toHaveLength(0);
       expect(JSON.stringify(packet)).not.toContain(privateValue);
       expect(JSON.stringify(packet)).not.toContain('LOCAL-ONLY');
-      return JSON.stringify({
-        handoff: '已查看可联系目标，按回执核对已发请求。只分析双方授权的内容，不能跨项目转发。',
-      });
+      return handoffReply('已查看可联系目标，按回执核对已发请求。只分析双方授权的内容，不能跨项目转发。');
     }
     const { messages } = body;
     const latest = messages.at(-1);

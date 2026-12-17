@@ -50,7 +50,7 @@ import {
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { handoffText } from '../../../test/helpers/continuity-model.ts';
+import { handoffReply, handoffText } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
 import {
@@ -197,11 +197,9 @@ function scriptedModel(): Server {
         const task = [SUMMARY_PROBE, RECALL_PROBE, DESIGN_COMPACTION_PROBE, CONTEXT_PROBE, DISABLE_PROBE].find((p) =>
           data.includes(p),
         );
-        replyText = JSON.stringify({
-          handoff: [task, data.includes(proof) ? proof : 'Continue the active task and verify prior receipts.'].join(
-            ' ',
-          ),
-        });
+        replyText = handoffReply(
+          [task, data.includes(proof) ? proof : 'Continue the active task and verify prior receipts.'].join(' '),
+        );
       } else if (prompt.startsWith('{"userRequest":"VERIFY_RESEARCH_PERMISSION')) {
         replyText = JSON.stringify({ decision: 'once', reason: 'Verified repository checksum' });
       } else if (hasProbe(COMPARISON_PROBE)) {

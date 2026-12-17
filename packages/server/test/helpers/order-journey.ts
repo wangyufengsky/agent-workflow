@@ -1,5 +1,5 @@
 import { MCP_ASSISTANT_TOOL_PREFIX as prefix, AssistantToolName as Tool } from '@aw/shared';
-import { startContinuityModel } from './continuity-model.ts';
+import { handoffReply, startContinuityModel } from './continuity-model.ts';
 
 export const request =
   '请向旧订单项目新开一个只读对话，向公共组件的既有助手核实去重字段。收到两份结论再给我兼容方案。只分析，先不改代码';
@@ -23,10 +23,9 @@ export async function orderJourney() {
   const model = await startContinuityModel(({ model, messages }) => {
     const text = String(messages.findLast((m) => m.role === 'user')?.content);
     if (model === 'manager')
-      return JSON.stringify({
-        handoff:
-          '核对订单与自动任务的最新状态。' + [stale, restriction].filter((item) => text.includes(item)).join(' '),
-      });
+      return handoffReply(
+        '核对订单与自动任务的最新状态。' + [stale, restriction].filter((item) => text.includes(item)).join(' '),
+      );
     const last = messages.at(-1);
     if (text.includes(request)) {
       if (step++ === 0)

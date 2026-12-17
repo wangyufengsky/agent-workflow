@@ -16,6 +16,7 @@ import { type Messages, prefixDigest } from '@aw/shared/context';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { handoffReply } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { settleSummary } from '../../../test/helpers/summary-events.ts';
 import { handoffWindow, recordWindow, windowScope } from '../../../test/helpers/window.ts';
@@ -25,7 +26,7 @@ const main = 'opencode/fake-model',
 let t: TestApp;
 let id: string, sessionId: string, directory: string;
 const answer = '联调冻结，禁止修改';
-const result = JSON.stringify({ handoff: answer + '，后续仅核对资料，等待用户确认。' });
+const result = handoffReply(answer + '，后续仅核对资料，等待用户确认。');
 let history: Messages;
 const headers = () => ({ authorization: 'Bearer ' + t.app.mcpToken });
 const report = (warm = true) => recordWindow(t, { sessionId, directory }, 200, false, warm);
@@ -368,7 +369,7 @@ it('预热让出唯一槽位后不得自动重试，迟到回复不能覆盖下�
   expect((await detail()).summary).toBeNull();
   expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
   expect(worker).toHaveBeenCalledTimes(2);
-  late.resolve(JSON.stringify({ handoff: '这份过时的摘要不能替换当前版本。' }));
+  late.resolve(handoffReply('这份过时的摘要不能替换当前版本。'));
   const current = await detail();
   expect(current.summary?.summaryText).toContain(answer);
   expect(current.management?.events.filter((e) => e.status === 'generated')).toHaveLength(1);
@@ -649,9 +650,7 @@ it.each(['edit', 'withdraw', 'append', 'unread'] as const)(
     history = [...history.slice(0, 2), entry(sessionId, 'm3', 'user', text)];
     const calls = vi.mocked(t.fake.promptDocument);
     calls.mockImplementationOnce(async ({ text }) =>
-      JSON.stringify({
-        handoff: text.includes(target) ? 'The current file is ' + target : 'Keep the initial filename.',
-      }),
+      handoffReply(text.includes(target) ? 'The current file is ' + target : 'Keep the initial filename.'),
     );
     expect((await handoffWindow(t, directory, sessionId, history, 2)).statusCode).toBe(200);
     const published = (await detail()).summary?.summaryText;
@@ -708,7 +707,7 @@ it.each(['empty', 'ack', 'refs', 'cut', 'unfinished', 'overflow', 'server', 'tim
       if (fault === 'timeout') throw new DOMException('timeout', 'TimeoutError');
       if (fault === 'unfinished') input.onUsage?.({ input: 44, output: 32 }, 0);
       if (fault === 'cut') input.onUsage?.({ input: 44, output: 32 }, 0, 'length');
-      if (fault === 'secret') return JSON.stringify({ handoff: 'Bearer secret-synthetic-123456' });
+      if (fault === 'secret') return handoffReply('Bearer secret-synthetic-123456');
       if (fault === 'refs') return JSON.stringify({ version: 1, items: [{ ref: 'm2p1' }] });
       return fault === 'empty' ? '' : fault === 'ack' ? 'OK' : result;
     });
@@ -739,7 +738,7 @@ it('管理员按自身容量分段，第二段拒绝后不发布中间交接，�
     .spyOn(t.fake, 'promptDocument')
     .mockImplementationOnce(async ({ onUsage }) => {
       onUsage?.({ input: 1100, output: 49 }, 0.01, 'stop');
-      return JSON.stringify({ handoff: partial });
+      return handoffReply(partial);
     })
     .mockImplementationOnce(async ({ onUsage }) => {
       onUsage?.({ input: 900, output: 32, cache: { read: 128, write: 0 } }, 0.02, 'stop');

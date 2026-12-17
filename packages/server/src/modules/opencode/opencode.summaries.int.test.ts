@@ -13,6 +13,7 @@ import type { Messages } from '@aw/shared/context';
 import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
+import { handoffReply } from '../../../test/helpers/continuity-model.ts';
 import { addProject, createTask } from '../../../test/helpers/tasks.ts';
 import { handoffWindow, windowScope } from '../../../test/helpers/window.ts';
 import { SessionPurpose } from './opencode.dispatch.ts';
@@ -84,10 +85,10 @@ it('单槽任务借用当前采样权，切换尝试后释放 Worker 并丢弃�
       followUp: () => ({ agent: RoleBaseAgent.Planner, system: undefined, prompt: 'Revise' }),
     });
     expect(next.opencodeSessionId).toBe(sessionId);
-    reply.resolve(JSON.stringify({ handoff: '迟到回复，不能覆盖当前任务。' }));
+    reply.resolve(handoffReply('迟到回复，不能覆盖当前任务。'));
     expect((await windowScope(t, repo.path, sessionId)).json().summary).toBeUndefined();
     const summaryText = '初稿完成，等待继续审阅当前设计。';
-    t.fake.promptDocument = async () => JSON.stringify({ handoff: summaryText });
+    t.fake.promptDocument = async () => handoffReply(summaryText);
     expect((await run()).json()).toMatchObject({ summaryText, state: { through: 2, generation: 1 } });
     const { body: detail } = await t.call(getAttemptContextOp, { id: next.id });
     expect(detail.summary).toMatchObject({ summaryText, uptoMessageId: 'a' });

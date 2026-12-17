@@ -1,6 +1,7 @@
 import { AppError, ErrorCode } from '@aw/shared';
 import type { Messages } from '@aw/shared/context';
 import { expect, it } from 'vitest';
+import { handoffReply } from '../../../test/helpers/continuity-model.ts';
 import { material, parseHandoff, roll } from './opencode.summary-source.ts';
 
 const sentence = '退款上限改为 9100。';
@@ -122,7 +123,7 @@ it('正常续压只收到上一份交接、本段可用历史和近期纠正。�
   const result = '在本地生成 PDF，取消原定发布，等待确认。';
   const next = await roll([history], [recent], previous, 4000, async (raw) => {
     expect(JSON.parse(raw)).toEqual({ previous, history, recent });
-    return JSON.stringify({ handoff: result });
+    return handoffReply(result);
   });
   expect(next).toEqual({ summaryText: result, usedRecent: true });
 });
@@ -138,19 +139,29 @@ it('单条超过管理员自己的容量时连续覆盖原文，含转义与 Uni
     expect(part.offset).toBe(seen.join('').length);
     expect(part.text.isWellFormed()).toBe(true);
     seen.push(part.text);
-    return JSON.stringify({ handoff: handoff(seen.length) });
+    return handoffReply(handoff(seen.length));
   });
   expect(seen.length).toBeGreaterThan(3);
   expect(seen.join('')).toBe(text);
   expect(answer).toEqual({ summaryText: handoff(seen.length), usedRecent: false });
 });
+it('单份交接中的原样引号、代码块和换行不需要第二层转义', () => {
+  const handoff = '批次 "01f0962597" 和路径 C:\\notes。\n```json\n{"files":{"a":"0002"}}\n```';
+  expect(parseHandoff('<handoff>\n' + handoff + '\n</handoff>')).toBe(handoff);
+});
+
 it.each([
   '',
   'ok',
+  '<handoff>ok</handoff>',
+  '<handoff>Authorization: Bearer SECRET</handoff>',
+  '<handoff>尚未写完的交接，保留全部历史。',
+  '<handoff>保留第一份交接，新旧不得拼接。</handoff><handoff>第二份。</handoff>',
+  '<handoff>交接内容需要由正文单独组成。</handoff> extra',
   '{"handoff":"ok"}',
-  '{"handoff":"Authorization: Bearer SECRET"}',
+  '{"handoff":"只接受一份交接正文，不能另走旧协议。"}',
   '{"version":1,"items":[{"ref":"m2p1"}]}',
-  JSON.stringify({ handoff: '界'.repeat(4001) }),
+  handoffReply('界'.repeat(4001)),
 ])('拒绝不完整、旧编号或违规的模型响应 %#', (text) => {
   expect(() => parseHandoff(text)).toThrow();
 });
@@ -172,7 +183,7 @@ it('只为明确的容量拒绝缩小当前段，前段不重发，后续按原�
     }
     if (accepted.length === 1) expect(size).toBeLessThan(rejected[1] ?? 0);
     accepted.push(piece);
-    return JSON.stringify({ handoff: final });
+    return handoffReply(final);
   });
   expect(answer).toEqual({ summaryText: final, usedRecent: false });
   expect(rejected[1]).toBeLessThan(rejected[0] ?? 0);

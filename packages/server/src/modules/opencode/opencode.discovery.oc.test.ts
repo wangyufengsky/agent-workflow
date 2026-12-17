@@ -24,7 +24,12 @@ import {
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
-import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import {
+  controlledModel,
+  handoffInput,
+  handoffReply,
+  startContinuityModel,
+} from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -372,7 +377,7 @@ it('@opencode K11 清单仅更新观测时间，3/5/8 干预后只给一次恢�
     if (packet) {
       expect(body.tools ?? []).toHaveLength(0);
       expect(packet.history.some((p) => p.tool === name)).toBe(true);
-      return JSON.stringify({ handoff });
+      return handoffReply(handoff);
     }
     const text = JSON.stringify(body.messages);
     if (!body.tools?.length || !text.includes(marker)) return 'title';

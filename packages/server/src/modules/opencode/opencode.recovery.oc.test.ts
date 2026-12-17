@@ -13,7 +13,12 @@ import {
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
-import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import {
+  controlledModel,
+  handoffInput,
+  handoffReply,
+  startContinuityModel,
+} from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -44,9 +49,7 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
     const input = handoffInput(body);
     if (input) {
       const current = JSON.stringify(input);
-      return JSON.stringify({
-        handoff: '继续核对资料，检查先前的回执，绝不重复写入。' + (current.includes(marker) ? marker : ''),
-      });
+      return handoffReply('继续核对资料，检查先前的回执，绝不重复写入。' + (current.includes(marker) ? marker : ''));
     }
     const text = JSON.stringify(body.messages);
     if (!body.tools?.length || !text.includes(marker)) return 'title';
@@ -244,10 +247,9 @@ it.each(['pressure', 'overflow', 'both'] as const)(
           const rejected = mode === 'both' && business.length === 5 && !packets.some((p) => p.rejected);
           packets.push({ bytes, facts: visible(input), rejected });
           if (rejected) return overflow;
-          return JSON.stringify({
-            handoff:
-              'Evidence for ' + (JSON.stringify(input).includes(goal) ? goal : '') + ': ' + visible(input).join(','),
-          });
+          return handoffReply(
+            'Evidence for ' + (JSON.stringify(input).includes(goal) ? goal : '') + ': ' + visible(input).join(','),
+          );
         }
         const raw = JSON.stringify(body);
         if (!body.tools?.length || !raw.includes(goal)) return 'title';

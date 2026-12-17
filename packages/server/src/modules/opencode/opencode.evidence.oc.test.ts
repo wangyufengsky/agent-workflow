@@ -20,6 +20,7 @@ import { createTestApp } from '../../../test/helpers/app.ts';
 import {
   controlledModel,
   handoffInput,
+  handoffReply,
   managerModel,
   startContinuityModel,
 } from '../../../test/helpers/continuity-model.ts';
@@ -66,7 +67,7 @@ it('@opencode K06/07 独立管理员三代更正、冷启查随机原文、一�
       const latest = '更正：A 项目版本改为 13。';
       const version = visible.includes(latest) ? latest : 'A 项目版本为 12。';
       const selected = [...restrictions, ...facts, version, 'B 项目版本为 12。'].filter((p) => visible.includes(p));
-      return JSON.stringify({ handoff: selected.join('\n') });
+      return handoffReply(selected.join('\n'));
     }
     const all = JSON.stringify(body.messages);
     if (!body.tools?.length || !all.includes(marker)) return 'title';
@@ -238,7 +239,7 @@ it('@opencode K05/K07 压缩后按当前会话的附件编号取回原文，附�
     if (input) {
       const data = JSON.stringify(input);
       if (data.includes(salt) || !data.includes(denial)) throw new Error('Untrusted attachment or missing correction');
-      return JSON.stringify({ handoff: '仅核对用户授权的附件。' + denial });
+      return handoffReply('仅核对用户授权的附件。' + denial);
     }
     const text = JSON.stringify(body.messages).replaceAll('\\"', '"');
     if (!body.tools?.length || !text.includes(marker)) return 'done';

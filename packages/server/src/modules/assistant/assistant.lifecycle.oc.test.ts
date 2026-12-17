@@ -40,7 +40,7 @@ import {
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { handoffText } from '../../../test/helpers/continuity-model.ts';
+import { handoffReply, handoffText } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { assistantPermissionRules } from '../opencode/index.ts';
@@ -130,11 +130,11 @@ function scriptedModel(): Server {
       const delta = packet
         ? {
             role: 'assistant',
-            content: JSON.stringify({
-              handoff: packet.history.some((p) => p.text.includes(workspace))
+            content: handoffReply(
+              packet.history.some((p) => p.text.includes(workspace))
                 ? '核对工作区的待办，已确认事实 ' + workspace
                 : handoffMarker,
-            }),
+            ),
           }
         : instruction === undefined
           ? {

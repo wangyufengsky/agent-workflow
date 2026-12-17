@@ -21,6 +21,7 @@ import type { Messages } from '@aw/shared/context';
 import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { handoffReply } from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
@@ -186,7 +187,7 @@ it.each(['attempt', 'assistant'] as const)(
         if (e.type === OpencodeEventType.Deleted && e.sessionId === running.sessionId) closed.resolve();
       });
       const summaryText = '已核实首条材料，下一步复查剩余证据。';
-      release.resolve(JSON.stringify({ handoff: summaryText }));
+      release.resolve(handoffReply(summaryText));
       expect((await report).json()).toMatchObject({ state: { through: 2, generation: 1 }, summaryText });
       await closed.promise;
       unsubscribe();

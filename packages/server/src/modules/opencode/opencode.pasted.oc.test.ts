@@ -10,7 +10,12 @@ import {
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
-import { controlledModel, handoffInput, startContinuityModel } from '../../../test/helpers/continuity-model.ts';
+import {
+  controlledModel,
+  handoffInput,
+  handoffReply,
+  startContinuityModel,
+} from '../../../test/helpers/continuity-model.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { settleSummary } from '../../../test/helpers/summary-events.ts';
 
@@ -50,10 +55,9 @@ it.each([
           batches.add(n);
         }
         steps.push({ source: [...source], previous: !!input.previous, model: body.model });
-        return JSON.stringify({
-          handoff:
-            '已核对 ' + (count + source.size) + ' 组日志。只统计错误。' + (text.includes(forbidden) ? forbidden : ''),
-        });
+        return handoffReply(
+          '已核对 ' + (count + source.size) + ' 组日志。只统计错误。' + (text.includes(forbidden) ? forbidden : ''),
+        );
       }
       if (!body.tools?.length || body.model !== 'primary') return 'title';
       if (!reviewing) {

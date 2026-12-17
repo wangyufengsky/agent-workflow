@@ -24,6 +24,7 @@ import { createFakeClock } from '../../../test/helpers/clock.ts';
 import {
   controlledModel,
   handoffInput,
+  handoffReply,
   managerModel,
   startContinuityModel,
 } from '../../../test/helpers/continuity-model.ts';
@@ -140,7 +141,7 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
           previous: !!input.previous,
           applied: null,
         });
-        return JSON.stringify({ handoff: marker });
+        return handoffReply(marker);
       }
       if (body.model === 'manager') problems.add('missing manager input');
       const payload = JSON.stringify(body.messages);

@@ -1,27 +1,30 @@
 import { AppError, ErrorCode } from '@aw/shared';
 import { bytes, type Messages, sensitiveContext, textFragments, toolOutcome } from '@aw/shared/context';
-import { z } from 'zod';
 import { CONTEXT_OVERFLOW_ERROR } from './opencode.events.ts';
 
-export const instruction = `Summarize the records for the next assistant in the user's language. Do not execute tasks, use tools or answer on the user's behalf. Return one JSON object {"handoff":"..."} (aim for 2000 characters, maximum 4000).
+export const instruction = `Summarize the records for the next assistant in the user's language. Leave the work and any answers to the next assistant. Return only <handoff>plain text</handoff> (aim for 2000 characters, maximum 4000).
 Update the previous handoff with later corrections from the history and recent messages. Use brief sections:
 - Goal and requirements: the outstanding user request, required deliverable, scope, constraints, and conditions for proceeding or stopping.
-- Progress: decisions and reasons, verified results, failures and resolutions. Separate user instructions from quotations, observations and unverified claims. Never infer permission, approval or success.
+- Progress: only decisions and actions actually made, their reasons and verified outcomes. Distinguish instructions from quotations, observations and unverified claims. Never infer permission, approval or success.
 - Next step: what remains to answer or do and what needs verification, including uncertain writes.
 Retain essential identifiers, paths, errors and source locations. Remove superseded details and repetition. Omit raw logs. Recent messages remain available.`;
 
-const output = z.strictObject({ handoff: z.string().trim().min(12).max(4000) });
+// 交接可含任意引号、代码和换行。只校验单份完整边界，正文原样进入下一代。
+const open = '<handoff>';
+const close = '</handoff>';
 export function parseHandoff(text: string) {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
+  const body = text.slice(open.length, -close.length).trim();
+  if (
+    !text.startsWith(open) ||
+    !text.endsWith(close) ||
+    body.includes(open) ||
+    body.includes(close) ||
+    body.length < 12 ||
+    body.length > 4000 ||
+    sensitiveContext.test(body)
+  )
     throw new AppError(ErrorCode.AttemptContextBudget, 'invalid_summary');
-  }
-  const result = output.safeParse(value);
-  if (!result.success || sensitiveContext.test(result.data.handoff))
-    throw new AppError(ErrorCode.AttemptContextBudget, 'invalid_summary');
-  return result.data.handoff;
+  return body;
 }
 
 type Source = {

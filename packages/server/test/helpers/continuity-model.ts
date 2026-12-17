@@ -36,6 +36,10 @@ const packet = z.object({
   recent: z.array(source).optional(),
 });
 // 管理员可以沿用业务模型，按实际请求内容识别用途。
+export function handoffReply(text: string) {
+  return `<handoff>${text}</handoff>`;
+}
+
 export function handoffInput(body: Completion) {
   const message = body.messages.at(-1);
   return message?.role === 'user' ? handoffText(message.content) : undefined;
