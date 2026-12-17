@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { API_PREFIX, addDays, localDateIn, offsetAt } from '@aw/shared';
+import { API_PREFIX, addDays, localDateIn, OPENCODE_SESSION_AGENT, offsetAt } from '@aw/shared';
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
@@ -280,6 +280,7 @@ test('助手提议的定时任务在原卡编辑后执行，单次计划能从�
       spec: {
         title: '稍后检查',
         instruction: '报告时间',
+        local: 'clock',
         frequency: { kind: 'once', delaySeconds: 3600 },
         changesOnly: false,
       },
@@ -836,6 +837,67 @@ for (const theme of ['codex', 'dracula'] as const)
     },
   );
 
+for (const theme of ['codex', 'dracula'] as const)
+  test('S4 未绑定对象的回执从实际检查打开历史，重载保留原结论 ' + theme, async ({ page, request, ownConversation }) => {
+    const original = await (await request.get(API_BASE + '/settings', { headers: AUTH })).json();
+    const id = await conversation(request, ownConversation, '支付服务监测');
+    const change = async (data: Record<string, unknown>) => {
+      const response = await request.post(chats + '/' + id + '/rules/change', {
+        headers: AUTH,
+        data: { clientKey: randomUUID(), ...data },
+      });
+      await expect(response).toBeOK();
+      return response.json();
+    };
+    const spec = {
+      title: '支付网关',
+      instruction: '核实服务可用性并报告当前时间',
+      changesOnly: true,
+      frequency: { kind: 'interval', minutes: 60 },
+    };
+    const rule = await change({ action: 'create', spec });
+    try {
+      await patchSettings(request, { 'ui.theme': theme });
+      await page.setViewportSize({ width: theme === 'codex' ? 1100 : 920, height: 720 });
+      await page.goto('/?conversation=' + id);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await expect(
+        await request.post(API_BASE + '/dev/fake-opencode/scripts', {
+          headers: AUTH,
+          data: { match: { agent: OPENCODE_SESSION_AGENT }, steps: [{ type: 'text', text: '服务已恢复 HTTP 200' }] },
+        }),
+      ).toBeOK();
+      await change({ action: 'run', ruleId: rule.id, revision: rule.revision });
+      const result = page.getByText('请在任务设置中绑定指定的检查对象。', { exact: true });
+      await expect(result).toBeVisible();
+      const state = await request.get(API_BASE + '/assistant/session-rules?id=' + id + '&ruleId=' + rule.id, {
+        headers: AUTH,
+      });
+      const [item] = (await state.json()).items;
+      expect(item).toMatchObject({ status: 'paused', latest: { status: 'blocked' } });
+      await change({
+        action: 'edit',
+        ruleId: rule.id,
+        revision: item.revision,
+        spec: { ...spec, title: '修订后的任务' },
+      });
+      await page.reload();
+      await expect(result).toBeVisible();
+      await expect(page.getByText('手动试跑 · 支付网关 · 需要处理', { exact: true })).toBeVisible();
+      await expect(page.getByText(/服务已恢复|HTTP 200/)).toHaveCount(0);
+      const history = button(page, '运行记录').first();
+      await history.focus();
+      expect(await result.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      const dir = process.env.AW_ASSISTANT_HISTORY_SCREENSHOTS;
+      if (dir) await page.screenshot({ path: join(dir, 'S4-observation-' + theme + '.png'), animations: 'disabled' });
+      await history.press('Enter');
+      await expect(page.getByText(/缺少检查目标/).last()).toBeVisible();
+      await expect(page.getByText(/缺少检查目标/)).toHaveCount(2);
+    } finally {
+      await patchSettings(request, { 'ui.theme': original['ui.theme'] });
+    }
+  });
+
 for (const [theme, count] of [
   ['codex', 0],
   ['dracula', 40],
@@ -868,6 +930,7 @@ for (const [theme, count] of [
         spec: {
           title: '定时提醒 ' + i,
           instruction: '查看时间',
+          local: 'clock',
           frequency: { kind: 'interval', minutes: 300 },
           changesOnly: true,
         },

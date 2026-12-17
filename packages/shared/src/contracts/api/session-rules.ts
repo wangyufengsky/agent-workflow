@@ -24,77 +24,35 @@ export const ruleFrequencySchema = z.discriminatedUnion('kind', [
   scheduleFrequencySchema.options[1],
 ]);
 export type RuleFrequency = z.infer<typeof ruleFrequencySchema>;
-export const ruleSpecSchema = z.object({
-  title: z.string().trim().min(1).max(100),
-  instruction: note,
-  frequency: ruleFrequencySchema,
-  changesOnly: z.boolean(),
-  check: checkTargetSchema.optional(),
-  endAt: z.int().positive().max(8640000000000000).optional(),
-  maxRuns: z.int().positive().max(100000).optional(),
-  stopWhen: note.optional(),
-});
+export const localCheckSchema = z.enum(['reminder', 'clock', 'git', 'recent']);
+export type LocalCheck = z.infer<typeof localCheckSchema>;
+export const ruleSpecSchema = z
+  .object({
+    title: z.string().trim().min(1).max(100),
+    instruction: note,
+    frequency: ruleFrequencySchema,
+    changesOnly: z.boolean(),
+    check: checkTargetSchema.optional(),
+    local: localCheckSchema
+      .optional()
+      .describe(
+        'Local source only. Omit when a specific task, build or service must be bound. For git use stopWhen clean or dirty.',
+      ),
+    endAt: z.int().positive().max(8640000000000000).optional(),
+    maxRuns: z.int().positive().max(100000).optional(),
+    stopWhen: note.optional(),
+  })
+  .refine((s) => !s.check || !s.local, 'Choose one evidence source');
 export type RuleSpec = z.infer<typeof ruleSpecSchema>;
-type CheckIntent = Pick<RuleSpec, 'title' | 'instruction' | 'stopWhen' | 'check'>;
-// 把括号里的补充说明独立分句。项目编号、仓库路径间的逗号不会截断外层对象，
-// 补充说明中的查询也不能借用外层的本地证据。
-function checkClauses(text: string) {
-  const parents: string[] = [];
-  const groups: string[] = [];
-  let current = '';
-  for (const part of text.split(/([()（）])/u)) {
-    if (part === '(' || part === '（') {
-      parents.push(current);
-      current = '';
-    } else if ((part === ')' || part === '）') && parents.length) {
-      groups.push(current);
-      current = parents.pop() + '()';
-    } else current += part;
-  }
-  return [...parents, current, ...groups].join('\n').split(/[，,。；;\n]|同时|并且|并(?=检查|核对|查询|查看)/u);
-}
-export function needsSpecificCheck(spec: CheckIntent) {
-  if (spec.check) return false;
-  const text = [spec.title, spec.instruction, spec.stopWhen].join(' ');
-  // 未绑定的旧计划只能看到时钟、Git 工作区和近期项目任务。外部对象不能靠无关的项目近况作证。
-  if (
-    /(?:\bCI(?:\/CD)?\b|\b(?:https?|api|rpc|endpoint|gateway|server|uptime|availability|webhook)\b|流水线|(?:指定|测试)构建|(?:固定|指定)编号.{0,12}构建|构建\s*(?:#|编号|ID|[A-Z]+[-_0-9]|[0-9])|\bbuild[ #:_-]+\w|(?:指定|测试|健康检查)服务|服务(?:是否|状态|可用性|健康|端点|恢复)|网关|接口|站点|网址|域名|连通|健康检查|响应码|状态码|网页|health[ -]?check)/iu.test(
-      text,
-    )
-  )
-    return true;
-  // 按子句分别判定，附带的时区或分支要求不能替另一个对象提供证据。
-  const local =
-    /(?:当前时间|本地时间|时区|星期|日期|工作区|分支|提交号|干净|近期任务|最近任务|项目概况|\b(?:git|workspace|commit|branch|clock|time zone)\b)/iu;
-  const monitor = /(?:监测|监控|探测|可用性|能否|是否|有没有|恢复就|恢复后|\b(?:monitor|probe|reachable)\b)/iu;
-  const query = /(?:检查|核对|查询|查看|\bcheck\b)/iu;
-  // “检查结果的变化”和“首次检查时”描述本规则，不为它新增取证对象。
-  const reference =
-    /(?:检查|核对|查询)结果(?=相|变化|发生|有|未|无|的变化|与|和|不变|$)|(?:首次|每次|本次|上次|下次)检查(?=时|后|$)/gu;
-  // 只去掉句末对计划本身的操作。“继续检查订单”仍要核实订单，不能把整句当作计划操作。
-  const scheduleAction =
-    /(?:(?:停止|结束|暂停|取消|继续|终止)(?:此|该|本次|本|这次|这个|后续)?(?:定时|周期性?)?检查|\b(?:stop|end|pause|cancel|continue) (?:(?:this|the) )?(?:scheduled )?check)[.!！]?$/iu;
-  function needsTarget(part: string, instruction = false) {
-    return checkClauses(part).some((raw) => {
-      const clause = raw.trim().replace(scheduleAction, '').replace(reference, '').trimEnd();
-      if (!monitor.test(clause) && !(instruction && query.test(clause))) return false;
-      // 一般进度检查可采用项目近况。未知的指定对象必须先绑定，不以当前时钟兜底。
-      if (
-        /(?:检查|查看|核对|查询)(?:一下)?(?:项目)?(?:进度|近况|构建|状态|时间)$|^(?:构建|状态|进度|定时|例行)?检查$/u.test(
-          clause,
-        )
-      )
-        return false;
-      return !local.test(clause);
-    });
-  }
-  return needsTarget(spec.instruction, true) || needsTarget(spec.title) || needsTarget(spec.stopWhen ?? '');
-}
-
 // 服务响应码与业务成功是独立条件。只接受一次观察可以完整验证的表达式，
 // 否定、多次采样和多个状态码不能靠抽取文本里的第一个数字解释。
-export function checkCondition(kind: NonNullable<RuleSpec['check']>['kind'], stopWhen?: string) {
-  if (!stopWhen?.trim()) return;
+export function checkCondition(
+  kind: NonNullable<RuleSpec['check']>['kind'] | LocalCheck | undefined,
+  stopWhen?: string,
+) {
+  if (!stopWhen?.trim() || !kind) return;
+  if (kind === 'git') return stopWhen === 'clean' ? 'success' : stopWhen === 'dirty' ? 'failure' : 'unsupported';
+  if (kind === 'reminder' || kind === 'clock' || kind === 'recent') return 'unsupported';
   const value = stopWhen
     .trim()
     .replace(/[。.!！]$/u, '')
@@ -117,14 +75,12 @@ export function checkCondition(kind: NonNullable<RuleSpec['check']>['kind'], sto
     return 'failure' as const;
   return 'unsupported' as const;
 }
-export function ruleEvidenceSource(spec: CheckIntent) {
-  if (!spec.check)
-    return needsSpecificCheck(spec)
-      ? { kind: 'missing' as const, problem: 'target' as const }
-      : { kind: 'local' as const };
-  const condition = checkCondition(spec.check.kind, spec.stopWhen);
+export function ruleEvidenceSource(spec: RuleSpec) {
+  const condition = checkCondition(spec.check?.kind ?? spec.local, spec.stopWhen);
   if (condition === 'unsupported') return { kind: 'missing' as const, problem: 'condition' as const };
-  return { kind: 'bound' as const, target: spec.check, condition };
+  if (spec.check) return { kind: 'bound' as const, target: spec.check, condition };
+  if (spec.local) return { kind: 'local' as const, local: spec.local, condition };
+  return { kind: 'missing' as const, problem: 'target' as const };
 }
 
 export const ruleCommandSchema = conversationRef

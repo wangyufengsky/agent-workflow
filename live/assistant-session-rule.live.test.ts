@@ -51,7 +51,7 @@ it(
       const [rule] = await list();
       if (!rule) throw new Error('Missing rule');
       expect(rule.spec).toMatchObject({ frequency: { kind: 'interval', minutes: 60 }, changesOnly: true });
-      expect(rule.spec.stopWhen).toBeTruthy();
+      expect(rule.spec).toMatchObject({ local: 'git', stopWhen: 'clean' });
       expect(
         (
           await t.call(changeSessionRuleOp, {
@@ -71,6 +71,7 @@ it(
       facts.commitInReport = JSON.stringify(end?.latest?.report ?? null).includes(commit.slice(0, 7));
       expect(facts).toMatchObject({ ended: 'ended', disposition: 'satisfied', commitInReport: true });
       expect(end?.used).toBe(0);
+      expect(end?.latest?.observation).toMatchObject({ commit, clean: true });
       expect((await repo.git('status', '--porcelain')).trim()).toBe('');
     } finally {
       await run.close();

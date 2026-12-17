@@ -1,9 +1,9 @@
-import { checkCondition, needsSpecificCheck } from '@aw/shared';
+import { checkCondition } from '@aw/shared';
 import { WEEKDAYS_SHOWN, weekdayLabel } from '../../copy/schedules.ts';
 import { RULES_COPY as C } from '../../copy/session-rules.ts';
 import { CheckFields } from './check-fields.tsx';
 import s from './continuity.module.css';
-import type { RuleDraft } from './rule-draft.ts';
+import { isLocal, type RuleDraft } from './rule-draft.ts';
 
 export function RuleFields({
   draft: d,
@@ -11,6 +11,7 @@ export function RuleFields({
   zone,
   first,
   next,
+  hasProject,
   endError,
 }: {
   draft: RuleDraft;
@@ -18,10 +19,12 @@ export function RuleFields({
   zone: string;
   first?: string | undefined;
   next?: string | undefined;
+  hasProject: boolean;
   endError?: string | undefined;
 }) {
   const set = (changes: Partial<RuleDraft>) => update({ ...d, ...changes });
   const unsupported = d.targetKind !== 'none' && checkCondition(d.targetKind, d.stopWhen) === 'unsupported';
+  const local = isLocal(d.targetKind);
   const calendar = d.kind === 'daily' || d.kind === 'weekly';
   const once = d.kind === 'at' || d.kind === 'delay';
   return (
@@ -41,7 +44,7 @@ export function RuleFields({
           onChange={(e) => set({ instruction: e.target.value })}
         />
       </label>
-      <CheckFields draft={d} update={set} unbound={d.targetKind === 'none' && needsSpecificCheck(d)} />
+      <CheckFields draft={d} update={set} hasProject={hasProject} />
       <div className={s.pair}>
         <label className={s.field}>
           {C.repeat}
@@ -173,31 +176,46 @@ export function RuleFields({
             <input type="checkbox" checked={d.changesOnly} onChange={(e) => set({ changesOnly: e.target.checked })} />
             {C.notify}
           </label>
-          <label className={s.field}>
-            {C.stopWhen}
-            <textarea
-              className="textarea"
-              rows={2}
-              aria-invalid={unsupported || undefined}
-              aria-describedby={d.targetKind !== 'none' ? 'rule-check-condition' : undefined}
-              placeholder={d.targetKind === 'none' ? C.conditionHint : C.stopExample}
-              maxLength={2000}
-              value={d.stopWhen}
-              onChange={(e) => set({ stopWhen: e.target.value })}
-            />
-          </label>
-          {d.targetKind === 'none' ? (
-            <p className={s.quiet}>{C.ends}</p>
+          {d.targetKind === 'git' ? (
+            <label className={s.field}>
+              {C.stopWhen}
+              <select className="select" value={d.stopWhen} onChange={(e) => set({ stopWhen: e.target.value })}>
+                {Object.entries(C.gitConditions).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
           ) : (
-            <p
-              id="rule-check-condition"
-              role={unsupported ? 'alert' : undefined}
-              className={unsupported ? s.warn : s.quiet}
-            >
-              {unsupported && C.conditionUnsupported}
-              {d.targetKind === 'service' ? C.statusCondition : C.stateCondition}
-            </p>
+            (!local || d.stopWhen) && (
+              <label className={s.field}>
+                {C.stopWhen}
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  aria-invalid={unsupported || undefined}
+                  aria-describedby="rule-check-condition"
+                  placeholder={d.targetKind === 'none' ? C.conditionHint : C.stopExample}
+                  maxLength={2000}
+                  value={d.stopWhen}
+                  onChange={(e) => set({ stopWhen: e.target.value })}
+                />
+              </label>
+            )
           )}
+          <p
+            id="rule-check-condition"
+            role={unsupported ? 'alert' : undefined}
+            className={unsupported ? s.warn : s.quiet}
+          >
+            {unsupported && C.conditionUnsupported}
+            {d.targetKind === 'none' || local
+              ? C.ends
+              : d.targetKind === 'service'
+                ? C.statusCondition
+                : C.stateCondition}
+          </p>
         </div>
       </details>
       {!once && !d.max && !d.end && !d.stopWhen.trim() && <p className={s.quiet}>{C.continuous}</p>}

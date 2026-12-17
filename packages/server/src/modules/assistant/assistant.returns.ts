@@ -7,8 +7,11 @@ import type { Logger } from '../../core/logger.ts';
 import type { NewTranscriptEntry } from '../attempts/index.ts';
 import { assistantDispatches as journal } from './assistant.dispatch.table.ts';
 import type { DispatchRecord } from './assistant.dispatch.ts';
+import { validRun } from './assistant.rule-state.ts';
 import { sessionRuleRuns as runs } from './assistant.rules.table.ts';
+import { decodeEvidence } from './assistant.session-checks.ts';
 import {
+  sessionObservations as checks,
   sessionMembers as members,
   assistantReturns as pending,
   sessionWaits as waits,
@@ -39,8 +42,20 @@ export function createAssistantReturns(
     if (!first) return;
     const { kind, subject } = first;
     if (kind === K.Schedule) {
-      const run = db.select({ ruleId: runs.ruleId }).from(runs).where(eq(runs.id, subject)).get();
-      if (run) return { kind, ruleId: run.ruleId, runId: subject };
+      const entry = db
+        .select({ run: runs, proof: checks.evidence })
+        .from(runs)
+        .leftJoin(checks, eq(runs.turnId, checks.turnId))
+        .where(eq(runs.id, subject))
+        .get();
+      if (!entry) return;
+      const { run, proof } = entry;
+      const observation = decodeEvidence(proof);
+      const result =
+        validRun(run) && run.report && observation
+          ? { title: run.spec.title, trigger: run.trigger, disposition: run.report.disposition, observation }
+          : undefined;
+      return { kind, ruleId: run.ruleId, runId: subject, result };
     }
     if (kind === K.Result) return { kind, requestId: subject };
     if (kind === K.Resume) {

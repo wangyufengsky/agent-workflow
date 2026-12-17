@@ -240,6 +240,8 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 `pnpm test:int assistant.task-waits.int` 验证模型对原话选择提醒或委托后的登记、项目归属、实际状态、暂停、竞争与次数。仅提醒时不得查询或附加任务状态，单次检查后拒绝续等。用 `pnpm test:oc opencode.wake.oc` 在单槽下核对实际工具、跨压缩和冷启后两次观察。浏览器的 assistant-continuity 用例检查计数、截止、取消及审批时区。用 `pnpm test:live assistant-timed-check.live` 分别验证真实模型的项目任务复查和指定 HTTP 503 停止。按最后一次等待编号读取最终回复，核对实际任务状态与检查次数。只使用临时项目与本地测试服务。
 
+`pnpm test:int assistant.session-checks.int` 用本地 HTTP、真实 Git 和受控回执验证缺少目标、工作区有改动、观测值与报告相反、匹配及不匹配。浏览器从受阻回执用键盘打开原检查，核对改名和重载后的历史。
+
 `pnpm test:int assistant.rules.int schedules.int` 使用同一 Clock 验证时区、离线合并、截止、试跑、重入、过期审批、会话归档及单槽与固定流程共存。真实模型使用 `pnpm test:live assistant-session-rule.live`。该入口先重建插件，避免旧构建缺少调用标识。`opencode.discovery.oc.test.ts` 另核对独立检查首发与续发的授权工具和参数结构，分别拒绝顶层规则字段和错误的 proposal 包装。更正后恰有一张待确认卡，批准前计划数为零。对照同一合成项目和同一指令，检查提议次数、实际提交号、试跑计次和满足后停止。
 
 ### 会话往来与定时界面

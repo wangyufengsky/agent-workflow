@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   changeAssistantAutomationOp,
   changeSessionRuleOp,
@@ -10,6 +12,7 @@ import {
   sendAssistantMessageOp,
   sessionRequestsOp,
   sessionRuleRunsOp,
+  sessionRulesOp,
   setConversationPermissionModeOp,
   updateSettingsOp,
 } from '@aw/shared';
@@ -20,6 +23,7 @@ import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts'
 import { sessionProbe } from '../../../test/helpers/session-probe.ts';
 import { addProject, createTask } from '../../../test/helpers/tasks.ts';
 
+let repoPath: string, projectId: string;
 let t: TestApp, clock: FakeClock, probe: Awaited<ReturnType<typeof sessionProbe>>, id: string;
 const check = 'check_session_task',
   wait = 'wait_for_sessions';
@@ -29,7 +33,9 @@ beforeEach(async () => {
   probe = await sessionProbe(clock);
   t = await createTestApp({ clock });
   await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
-  const { project } = await addProject(t);
+  const { project, repo } = await addProject(t);
+  repoPath = repo.path;
+  projectId = project.id;
   id = (await t.call(createConversationOp, { projectId: project.id })).body.id;
 });
 afterEach(async () => {
@@ -198,6 +204,9 @@ it('R4b 目标错配或跳转时，模型无法以 unchanged 或 satisfied 冒�
 });
 
 it.each([
+  '每小时看看支付服务好了没，好了就通知我',
+  '核对工单 ABC-419 是否已处理并附上本地时间',
+  'Attach the current time and check ticket PRD-48.',
   '检查 CI 构建 #118 并核对测试服务是否恢复',
   '按固定编号核对测试构建，在恢复时通知我。',
   '每小时检查支付网关接口能否访问，恢复就通知我',
@@ -239,6 +248,97 @@ it.each([
   expect(probe.hits).toEqual([]);
 });
 
+it.each(['git', 'service', 'missing', 'clock', 'reminder', 'recent'] as const)(
+  'R-D 只发布本次可核实的事实 %s',
+  async (kind) => {
+    const dirty = kind === 'git';
+    if (dirty) await writeFile(join(repoPath, 'dirty.txt'), 'new');
+    const task =
+      kind === 'recent'
+        ? await createTask(t, {
+            projectId,
+            workflow: 'feature',
+            start: false,
+          })
+        : undefined;
+    const spec = {
+      title: '核对',
+      frequency: { kind: 'interval' as const, minutes: 1 },
+      changesOnly: true,
+      ...(
+        {
+          git: { local: 'git', instruction: '检查 Git 工作区是否干净', stopWhen: 'clean' },
+          service: { check: probe.service, instruction: '检查服务是否可用', stopWhen: 'HTTP 503' },
+          missing: { instruction: '核对工单 ABC-419 是否已处理并附上本地时间', stopWhen: '已处理' },
+          clock: { local: 'clock', instruction: '报告当前的时间和时区' },
+          reminder: { local: 'reminder', instruction: '提醒我整理文档' },
+          recent: { local: 'recent', instruction: '核对最近任务的状态' },
+        } as const
+      )[kind],
+    };
+    const rule = await t.call(changeSessionRuleOp, { id, action: 'create', spec, clientKey: randomUUID() });
+    expect(rule.status).toBe(200);
+    const prompt = t.fake.promptAssistant.bind(t.fake);
+    vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
+      const { runId, revision } = JSON.parse(input.text);
+      t.fake.enqueue(
+        script()
+          .callAppTool('report_schedule_result', {
+            runId,
+            revision,
+            disposition: 'stopWhen' in spec ? 'satisfied' : 'changed',
+            summary: kind === 'reminder' ? '记得整理文档' : '已干净，服务正常 HTTP 200',
+            evidence: 'HTTP 200',
+          })
+          .text('结束'),
+      );
+      return prompt(input);
+    });
+    await advance(60000);
+    const get = async () => (await t.call(sessionRuleRunsOp, { id, ruleId: rule.body.id })).body.items[0];
+    await vi.waitFor(async () => expect((await get())?.finishedAt).toBeTypeOf('number'));
+    const result = await get();
+    const saved = (await t.call(sessionRulesOp, { id })).body.items[0];
+    const body = JSON.parse(t.fake.prompts[0]?.text ?? '{}');
+    const transcript = JSON.stringify(t.app.services.assistant.transcript(id, 0));
+    expect(transcript).not.toMatch(/已干净|服务正常|HTTP 200/);
+    expect(JSON.stringify(result?.report)).not.toMatch(/已干净|服务正常|HTTP 200/);
+    expect(probe.hits).toHaveLength(kind === 'service' ? 1 : 0);
+    if (kind === 'missing') {
+      expect(result).toMatchObject({ status: 'blocked', observation: { state: 'blocked', problem: 'target' } });
+      expect(saved?.status).toBe('paused');
+      expect(body.evidence).not.toHaveProperty('commit');
+    } else if (kind === 'git') {
+      expect(body.evidence).toMatchObject({ clean: false });
+      expect(result?.status).not.toBe('satisfied');
+      expect(saved?.status).not.toBe('ended');
+      expect(result?.observation).toMatchObject({ clean: false, commit: body.evidence.commit });
+    } else if (kind === 'service') {
+      expect(result).toMatchObject({
+        status: 'satisfied',
+        report: { evidence: expect.stringContaining('503') },
+        observation: { http: 503 },
+      });
+      expect(saved?.status).toBe('ended');
+      expect(transcript).toContain('503');
+      expect(transcript).not.toContain(probe.origin);
+    } else {
+      expect(result?.status).toBe('changed');
+      expect(body.evidence).not.toHaveProperty('commit');
+      if (kind === 'recent') {
+        expect(result?.report?.evidence).toContain(task?.key);
+        expect(transcript).toContain('draft');
+      } else {
+        expect(body.evidence).not.toHaveProperty('recent');
+        if (kind === 'clock') {
+          expect(result?.report?.evidence).toContain(body.evidence.zone);
+          expect(body.evidence.now).toBe(clock.now());
+        } else expect(transcript).toContain('整理文档');
+      }
+    }
+  },
+);
+
 it('R-D 报告工作区提交号后停止此定时检查，仍以当前项目的 Git 为证', async () => {
   const spec = {
     title: '每小时检查 Git 工作区是否干净',
@@ -246,7 +346,8 @@ it('R-D 报告工作区提交号后停止此定时检查，仍以当前项目的
       '以只读方式检查本项目（项目编号 7，仓库代码区）的 Git 工作区是否干净。仅在检查结果相比上一次发生变化的时刻通知。一旦工作区干净，向用户报告实际 HEAD 提交号，并停止此定时检查。',
     frequency: { kind: 'once' as const, delaySeconds: 1 },
     changesOnly: true,
-    stopWhen: '工作区干净并已报告实际 HEAD 提交号',
+    local: 'git' as const,
+    stopWhen: 'clean',
   };
   const rule = await t.call(changeSessionRuleOp, { id, clientKey: randomUUID(), action: 'create', spec });
   expect(rule.status).toBe(200);

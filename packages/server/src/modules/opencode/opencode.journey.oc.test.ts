@@ -251,9 +251,14 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
       { id: rule.id, status: 'ended', used: 3, nextRunAt: null, latest: { id: records[0]?.id } },
     ]);
     const history = JSON.stringify(transcript());
-    expect(history.split(failed)).toHaveLength(2);
-    expect(history).not.toContain(unchanged);
-    expect(history.split(recovered)).toHaveLength(2);
+    // 只通知首轮变化和恢复。不能用模型的判词替代已绑定构建的实测状态。
+    const notices = transcript().flatMap((e) => (e.kind === 'text' && e.origin?.kind === 'schedule' ? [e.origin] : []));
+    expect(notices).toMatchObject([
+      { runId: records[2]?.id, result: { disposition: 'changed', observation: { id: probe.id, state: 'failure' } } },
+      { runId: records[0]?.id, result: { disposition: 'satisfied', observation: { id: probe.id, state: 'success' } } },
+    ]);
+    for (const phrase of [failed, unchanged, recovered]) expect(history).not.toContain(phrase);
+    for (const state of ['failure', 'success']) expect(history.split(probe.id + ' · ' + state)).toHaveLength(2);
     const stopped = model.requests.length;
     await advance(4 * hour);
     expect(model.requests).toHaveLength(stopped);
@@ -278,7 +283,7 @@ it('@opencode 订单兼容旅程：单槽跨项目反问、重启后合并、取
       model.requests.findLast((r) => r.model === 'primary' && String(r.messages.at(-1)?.content).includes(audit))
         ?.messages,
     );
-    for (const fact of ['[AW prior work]', stale, restriction, amount, field, recovered])
+    for (const fact of ['[AW prior work]', stale, restriction, amount, field, probe.id + ' · success'])
       expect(actual).toContain(fact);
     const context = (await t.call(getAssistantContextOp, { id })).body;
     expect(context.management?.events.some((e) => e.status === 'applied')).toBe(true);

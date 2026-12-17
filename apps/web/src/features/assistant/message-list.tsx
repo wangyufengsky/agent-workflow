@@ -63,7 +63,7 @@ import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition, useResizeFollow } from './reading-position.ts';
 import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
-import { ReturnOrigin } from './return-origin.tsx';
+import { ReturnOrigin, RuleResult } from './return-origin.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
 import { TurnResult } from './turn-result.tsx';
 import { ImplementationPlan } from './workspace-context.tsx';
@@ -237,7 +237,11 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
     case TranscriptEntryKind.Text:
       return (
         <div className={ctx.writingKey === keyOf(entry) ? `${styles.reply} ${styles.streaming}` : styles.reply}>
-          <ReplyMarkdown source={entry.data.text} />
+          {entry.origin?.kind === 'schedule' && entry.origin.result ? (
+            <RuleResult result={entry.origin.result} text={entry.data.text} />
+          ) : (
+            <ReplyMarkdown source={entry.data.text} />
+          )}
           {entry.origin && <ReturnOrigin id={ctx.conversation.id} origin={entry.origin} />}
         </div>
       );

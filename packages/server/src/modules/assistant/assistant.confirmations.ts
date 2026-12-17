@@ -258,7 +258,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         // 先核对用户看见的预览。冲突时保留原提议，执行器提交前还会再次检查。
         if ((calendar || expectedZone !== undefined) && expectedZone !== deps.currentZone())
           throw new AppError(ErrorCode.AssistantRuleConflict, 'Review the new time zone before confirming');
-        if (spec?.check && checkCondition(spec.check.kind, spec.stopWhen) === 'unsupported')
+        if (spec && checkCondition(spec.check?.kind ?? spec.local, spec.stopWhen) === 'unsupported')
           throw new AppError(ErrorCode.ValidationFailed, 'Review the check condition before confirming');
         if (expectedZone) c.input = { ...command, expectedZone };
       } else if (expectedZone !== undefined)

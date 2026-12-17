@@ -3,7 +3,6 @@ import {
   AssistantConfirmationStatus,
   changeSessionRuleOp,
   checkCondition,
-  needsSpecificCheck,
   previewCheck,
   proposeSessionContactOp,
   replySessionOp,
@@ -41,7 +40,7 @@ export function useSchedulePreview(c: AssistantConfirmationDTO) {
       (schedule?.action === 'resume' && item?.status !== 'paused'));
   const spec = schedule?.spec ?? (schedule?.action === 'resume' ? item?.spec : undefined);
   const preview = spec && zone ? previewCheck(spec.frequency, now, zone, spec.endAt) : undefined;
-  const unsupported = spec?.check && checkCondition(spec.check.kind, spec.stopWhen) === 'unsupported';
+  const unsupported = spec && checkCondition(spec.check?.kind ?? spec.local, spec.stopWhen) === 'unsupported';
   const blocked =
     enabled &&
     (!zone ||
@@ -221,13 +220,18 @@ function ScheduleProposal({
               {details.check.kind === 'build' && <p>{R.buildHelp}</p>}
             </div>
           ) : (
-            <p className={s.quiet}>{projectId ? R.editorHelp : R.clockHelp}</p>
+            <p className={s.quiet}>
+              {details.local ? R.targetKinds[details.local] : projectId ? R.editorHelp : R.clockHelp}
+            </p>
           )}
-          {needsSpecificCheck(details) && <p className={s.warn}>{R.unbound}</p>}
+          {!details.check && !details.local && <p className={s.warn}>{R.unbound}</p>}
           {preview?.unsupported && <p className={s.warn}>{R.conditionUnsupported}</p>}
           {details.stopWhen && (
             <p className={s.text}>
-              {R.stopWhen} · {details.stopWhen}
+              {R.stopWhen} ·{' '}
+              {details.local === 'git' && (details.stopWhen === 'clean' || details.stopWhen === 'dirty')
+                ? R.gitConditions[details.stopWhen]
+                : details.stopWhen}
             </p>
           )}
           {details.maxRuns && (

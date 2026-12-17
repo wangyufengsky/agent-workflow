@@ -728,7 +728,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ### 会话定时与取消
 
-- `manage_session_schedule` 列出本会话可见规则，或提议 create、edit、pause、resume、delete。写入走 Critical 单次确认，不接受永久批准。用户可修改待确认配置。列计划、确认结果、重复调用的回执都按模型可见字段生成。用户补填的服务或构建地址仅供用户界面和只读检查器使用。模型接收目标类型与编号，文本中的 URL 也被遮除。
+- `manage_session_schedule` 列出本会话可见规则，或提议 create、edit、pause、resume、delete。写入走 Critical 单次确认，不接受永久批准。用户可修改待确认配置。提醒、时钟、项目 Git、最近任务使用 spec.local 的 reminder、clock、git、recent。Git 可按 clean 或 dirty 停止。具体对象用 spec.check，不能把附带的时区或工作区要求当作检查目标。列计划、确认结果、重复调用的回执都按模型可见字段生成。用户补填的服务或构建地址仅供用户界面和只读检查器使用。模型接收目标类型与编号，文本中的 URL 也被遮除。
 - 明确安排会话检查时，常规与最小请求都优先保留当前已授权的规则工具。会话常驻提示只指明入口和审批要求。参数示例随工具定义按需下发，其他操作无需为检查计划的字段和频率示例占用输入空间。create 和 edit 的 title、instruction、frequency、changesOnly 和可选 stopWhen 均放在 `spec` 中。间隔用 `spec.frequency.kind = "interval"` 和 `spec.frequency.minutes`。字段错误时提示正确层级，仍须重新校验，不能把无效调用视为已提议或已获批。
-- `report_schedule_result` 只有本轮专用物理会话可提交。包含 runId、revision、disposition、summary、evidence。第一份合法回执绑定实际调用，正式终态在轮次成功收尾后提交。没有 stopWhen 不能声明 satisfied。绑定了检查对象和停止条件时，服务端按当次观察给出 `stopMatched` 并复核回执。返回的 HTTP 状态码与服务是否可用分开判断。缺少目标、条件无法评估或当前访问受阻时，只接受 blocked，用户能在记录中看到原因。
+- `report_schedule_result` 只有本轮专用物理会话可提交。包含 runId、revision、disposition、summary、evidence。第一份合法回执绑定实际调用，正式终态在轮次成功收尾后提交。没有 stopWhen 不能声明 satisfied。绑定了检查对象和停止条件时，服务端按当次观察给出 `stopMatched` 并复核回执。返回的 HTTP 状态码与服务是否可用分开判断。缺少目标、条件无法评估或当前访问受阻时，只接受 blocked，用户能在记录中看到原因。模型负责判断变化。已核实的事实按同一投递的观测入库，模型复述的编号、状态或响应码不会替换它们。
 - `cancel_session_work` 只能取消本人发出的请求或当前等待。三项工具均校验桥接插件注入的会话和真实调用标识，检查轮次只开放结果工具。

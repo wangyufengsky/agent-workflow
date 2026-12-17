@@ -29,6 +29,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { sessionProbe } from '../../../test/helpers/session-probe.ts';
 import { addProject, taskReaches } from '../../../test/helpers/tasks.ts';
 import { OpencodeEventType } from '../opencode/index.ts';
 
@@ -36,12 +37,14 @@ const minute = 60_000,
   hour = 60 * minute;
 const start = Date.parse('2026-02-02T09:00:00Z');
 let t: TestApp, id: string, clock: FakeClock;
-const spec: RuleSpec = {
-  title: '构建检查',
-  instruction: '检查构建，只汇报变化',
+let probe: Awaited<ReturnType<typeof sessionProbe>>;
+let spec: RuleSpec;
+const base: RuleSpec = {
+  title: '健康检查',
+  instruction: '检查服务，只汇报变化',
   frequency: { kind: 'interval', minutes: 60 },
   changesOnly: true,
-  stopWhen: '构建恢复',
+  stopWhen: '服务恢复',
 };
 const create = (input: RuleSpec = spec, clientKey = randomUUID()) =>
   t.call(changeSessionRuleOp, { id, clientKey, action: 'create', spec: input });
@@ -87,6 +90,7 @@ function report(
   text: string,
   options: { forge?: boolean; hold?: boolean; fake?: TestApp['fake'] } = {},
 ) {
+  probe.respond(disposition === 'satisfied' ? 200 : 503);
   const fake = options.fake ?? t.fake;
   const prompt = fake.promptAssistant.bind(fake);
   vi.spyOn(fake, 'promptAssistant').mockImplementationOnce((input) => {
@@ -96,7 +100,7 @@ function report(
       revision,
       disposition,
       summary: text,
-      evidence: '构建报告 #56',
+      evidence: 'HTTP ' + (disposition === 'satisfied' ? 200 : 503),
     });
     if (options.hold) model.retry('等待测试屏障');
     fake.enqueue(model.text('检查的草稿不应进入会话').usage(100, 20, 0.017));
@@ -105,6 +109,8 @@ function report(
 }
 beforeEach(async () => {
   clock = createFakeClock(start);
+  probe = await sessionProbe(clock);
+  spec = { ...base, check: probe.service };
   t = await createTestApp({ clock });
   await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
   id = (await t.call(createConversationOp, { title: '监测' })).body.id;
@@ -112,6 +118,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await t.close();
+  await probe.close();
 });
 
 it('09:00 起每小时，12:35 重启两次仅补 12:00，错过两次；截止本身不可启动', async () => {
@@ -155,11 +162,16 @@ it('09:00 起每小时，12:35 重启两次仅补 12:00，错过两次；截止�
   expect((await t.call(sessionRuleRunsOp, { id, ruleId: expired.id, runId: latest.id })).body.items).toHaveLength(0);
   const text = JSON.stringify(t.app.services.assistant.transcript(id, 0));
   expect(text).not.toMatch(/没有变化|检查的草稿/);
-  expect(text.split('变更报告')).toHaveLength(2);
-  expect(text.split('服务恢复')).toHaveLength(2);
+  expect(text.split('HTTP 503')).toHaveLength(2);
+  expect(text.split('HTTP 200')).toHaveLength(2);
+  expect(text).not.toMatch(/变更报告|服务恢复/);
   expect(t.fake.prompts).toHaveLength(2);
   expect((await list()).find((r) => r.id === rule.id)).toMatchObject({
-    latest: { status: 'satisfied', report: { summary: '服务恢复' } },
+    latest: {
+      status: 'satisfied',
+      report: { summary: 'health · success', evidence: expect.stringContaining('HTTP 200') },
+      observation: { http: 200 },
+    },
     used: 3,
     status: 'ended',
     nextRunAt: null,
@@ -244,7 +256,7 @@ it('修改时已开始的执行按旧快照结束，旧结果不能停掉新规�
   await advance(hour);
   await held;
   expect((await runs(rule.id))[0]?.status).toBe('running');
-  const next = (await act(rule.id, rule.revision, 'edit', { ...spec, title: '修订', stopWhen: '全新条件' })).body;
+  const next = (await act(rule.id, rule.revision, 'edit', { ...spec, title: '修订', stopWhen: 'HTTP 502' })).body;
   t.fake.recoverModel();
   await idle();
   expect((await runs(rule.id))[0]?.status).toBe('satisfied');
@@ -371,7 +383,8 @@ it('暂停后在途回执只写当前记录。一次失败可以手动重试，�
   });
   await idle();
   const state = t.fake.prompts.at(-1)?.system;
-  expect(state).toContain('重试成功');
+  expect(state).toContain('health · failure');
+  expect(state).not.toContain('重试成功');
   expect(state).not.toContain('先暂停再返回');
   expect(state).not.toContain('无停止条件，越权');
 });
@@ -750,7 +763,7 @@ it.each(['trial', 'scheduled'] as const)('S-B 两次重试按最早触发结算�
 });
 
 it('R-E 用户确认时新增的地址只保存在用户侧，回执和后续查询均不含该地址', async () => {
-  t.fake.enqueue(script().callAppTool('manage_session_schedule', { action: 'create', spec }).text('待确认'));
+  t.fake.enqueue(script().callAppTool('manage_session_schedule', { action: 'create', spec: base }).text('待确认'));
   await t.call(sendAssistantMessageOp, { id, text: '定时核对', context: { page: 'home', params: {} } });
   await idle();
   const [approval] = (await t.call(listConfirmationsOp, { id })).body.items;

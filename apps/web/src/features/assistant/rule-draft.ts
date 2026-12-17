@@ -1,6 +1,8 @@
 import {
   type CheckTarget,
   checkCondition,
+  type LocalCheck,
+  localCheckSchema,
   offsetAt,
   previewCheck,
   type RuleFrequency,
@@ -27,16 +29,23 @@ export function localTime(value: string, zone: string) {
   const timestamp = zonedInstant(date, minutes, zone) + Number(local.slice(-2)) * 1000;
   return localDate(timestamp, zone) === local ? timestamp : NaN;
 }
-export type CheckDraft = { targetKind: 'none' | CheckTarget['kind']; targetId: string; targetAddress: string };
-export function checkDraft(target?: CheckTarget): CheckDraft {
+export type CheckDraft = {
+  targetKind: 'none' | CheckTarget['kind'] | LocalCheck;
+  targetId: string;
+  targetAddress: string;
+};
+export function checkDraft(target?: CheckTarget, local?: LocalCheck): CheckDraft {
   return {
-    targetKind: target?.kind ?? 'none',
+    targetKind: target?.kind ?? local ?? 'none',
     targetId: target?.id ?? '',
     targetAddress: target && 'url' in target ? target.url : '',
   };
 }
+export function isLocal(kind: string): kind is LocalCheck {
+  return localCheckSchema.safeParse(kind).success;
+}
 export function targetValue(d: CheckDraft) {
-  if (d.targetKind === 'none') return;
+  if (d.targetKind === 'none' || isLocal(d.targetKind)) return;
   return { kind: d.targetKind, id: d.targetId, ...(d.targetKind !== 'task' && { url: d.targetAddress.trim() }) };
 }
 export function ruleDraft(spec?: RuleSpec, zone = currentZone()) {
@@ -54,7 +63,7 @@ export function ruleDraft(spec?: RuleSpec, zone = currentZone()) {
       : (f?.kind ?? 'hours');
   const count = once ? (f.delaySeconds ?? 1) : f?.kind === 'interval' ? f.minutes / (hours ? 60 : 1) : 1;
   return {
-    ...checkDraft(spec?.check),
+    ...checkDraft(spec?.check, spec?.local),
     title: spec?.title ?? '',
     instruction: spec?.instruction ?? '',
     kind: kind as Kind,
@@ -107,6 +116,7 @@ export function previewDraft(d: RuleDraft, now: number, zone = currentZone()) {
   const plan = previewCheck(valid.data, now, zone, endAt);
   const result = ruleSpecSchema.safeParse({
     check: targetValue(d),
+    local: isLocal(d.targetKind) ? d.targetKind : undefined,
     title: d.title,
     instruction: d.instruction,
     frequency,

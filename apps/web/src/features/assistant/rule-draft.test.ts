@@ -1,4 +1,4 @@
-import { needsSpecificCheck, type RuleSpec } from '@aw/shared';
+import { type LocalCheck, type RuleSpec, ruleEvidenceSource } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { localDate, ruleDraft, toRule } from './rule-draft.ts';
 
@@ -78,24 +78,31 @@ it('R-D 外部检查只提交可由实际观察判定的单次条件', () => {
   expect(toRule({ ...draft, targetKind: 'build', stopWhen: 'HTTP 200' }, now)).toBeUndefined();
 });
 
-it('R-D 核对每个事实来源，项目近况和普通提醒仍可直接安排', () => {
+it('R-D 需要明确的事实来源，本地目标往返不变。提到时间或分支不能授予其他目标', () => {
+  const localCases: [LocalCheck, string][] = [
+    ['git', '核对 Git 工作区是否干净，干净后报告提交号'],
+    ['recent', '检查最近任务是否有进展'],
+    ['git', '检查本项目 Git 工作区是否干净，报告实际 HEAD 提交号，并停止此定时检查。'],
+    ['git', '检查本项目（项目编号 12，仓库 /tmp/demo）的 Git 工作区是否干净。报告实际提交号并停止该检查。'],
+    ['git', '检查本项目 (project id 12, repo demo) 的 Git 分支。'],
+    ['git', '检查本项目（项目名“订单”（旧版、测试），仓库 /tmp/demo）的 Git 工作区是否干净。'],
+    ['git', '检查 Git 分支。没有变化时继续检查，有变化就结束本次检查。'],
+    [
+      'git',
+      '检查 Git 工作区是否干净。仅在检查结果相比上一次发生变化的时刻通知；一旦干净，报告实际提交号并停止此后继续检查。',
+    ],
+    ['recent', '查看最近任务，首次检查时记录基线，仅通知检查结果的变化。'],
+    ['git', 'Check whether the Git workspace is clean, then stop this scheduled check.'],
+    ['clock', '查看本地时间和时区'],
+    ['reminder', '明天提醒我给同事打电话'],
+  ];
+  for (const [local, instruction] of localCases) {
+    const rule = toRule(ruleDraft({ ...base, instruction, local }), now);
+    expect(rule).toMatchObject({ instruction, local });
+    if (rule) expect(ruleEvidenceSource(rule)).toMatchObject({ kind: 'local', local });
+  }
   for (const instruction of [
-    '核对 Git 工作区是否干净，干净后报告提交号',
-    '检查最近任务是否有进展',
-    '检查本项目 Git 工作区是否干净，报告实际 HEAD 提交号，并停止此定时检查。',
-    '检查本项目（项目编号 12，仓库 /tmp/demo）的 Git 工作区是否干净。报告实际提交号并停止该检查。',
-    '检查本项目 (project id 12, repo demo) 的 Git 分支。',
-    '检查本项目（项目名“订单”（旧版、测试），仓库 /tmp/demo）的 Git 工作区是否干净。',
-    '检查 Git 分支。没有变化时继续检查，有变化就结束本次检查。',
-    '检查 Git 工作区是否干净。仅在检查结果相比上一次发生变化的时刻通知；一旦干净，报告实际提交号并停止此后继续检查。',
-    '查看最近任务，首次检查时记录基线，仅通知检查结果的变化。',
-    'Check whether the Git workspace is clean, then stop this scheduled check.',
-    '查看本地时间和时区',
-    '明天提醒我给同事打电话',
     '检查构建，只汇报变化',
-  ])
-    expect(needsSpecificCheck({ ...base, instruction })).toBe(false);
-  for (const instruction of [
     '检查支付通道的响应延时，同时附上近期任务',
     '检查本项目 Git 工作区（并核对订单 PAY-321 是否已经处理），只读。',
     '检查上游订单（当前时间，分支名称）的处理进度。',
@@ -107,6 +114,10 @@ it('R-D 核对每个事实来源，项目近况和普通提醒仍可直接安排
     '检查上游订单状态后停止检查，附上当前时间。',
     '检查 Git 工作区，继续检查订单是否已到货。',
     '查看 Git 分支，并核对上游订单有没有完成',
-  ])
-    expect(needsSpecificCheck({ ...base, instruction })).toBe(true);
+  ]) {
+    expect(ruleEvidenceSource({ ...base, instruction })).toMatchObject({ kind: 'missing', problem: 'target' });
+  }
+  const draft = ruleDraft({ ...base, local: 'git', stopWhen: 'clean' });
+  expect(toRule(draft, now)).toMatchObject({ local: 'git', stopWhen: 'clean' });
+  expect(toRule({ ...draft, targetKind: 'clock' }, now)).toBeUndefined();
 });

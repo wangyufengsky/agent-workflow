@@ -218,6 +218,7 @@ function Editor({
               </p>
             )}
             <RuleFields
+              hasProject={!!projectId}
               draft={draft}
               update={change}
               zone={zone}

@@ -5,6 +5,7 @@ import type { Clock } from '../../src/core/clock.ts';
 export async function sessionProbe(clock: Pick<Clock, 'now'>, initialBuild: 'pending' | 'failed' = 'pending') {
   const id = randomUUID();
   const hits: { path: string; at: number }[] = [];
+  let response: number | undefined;
   let service = 0,
     build = 0;
   const server = createServer((req, res) => {
@@ -16,7 +17,7 @@ export async function sessionProbe(clock: Pick<Clock, 'now'>, initialBuild: 'pen
         JSON.stringify({ id, status: ++build < 3 ? initialBuild : 'success', internal: 'TEST_INTERNAL_DO_NOT_SEND' }),
       );
     } else if (req.method === 'GET' && path === '/ready') {
-      res.statusCode = ++service < 2 ? 503 : 200;
+      res.statusCode = response ?? (++service < 2 ? 503 : 200);
       res.end('{"internal":"TEST_INTERNAL_DO_NOT_SEND"}');
     } else if (path === '/move') {
       res.writeHead(302, { Location: '/ready' });
@@ -34,6 +35,9 @@ export async function sessionProbe(clock: Pick<Clock, 'now'>, initialBuild: 'pen
   const origin = 'http://127.0.0.1:' + address.port;
   return {
     hits,
+    respond(status: number) {
+      response = status;
+    },
     id,
     origin,
     build: { kind: 'build' as const, id, url: origin + '/builds/' + id },

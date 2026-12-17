@@ -41,6 +41,14 @@ export const checkEvidenceSchema = z.object({
   checkedAt: z.int(),
   http: z.int().optional(),
   taskStatus: z.string().optional(),
+  zone: z.string().optional(),
+  commit: z.string().nullable().optional(),
+  branch: z.string().nullable().optional(),
+  clean: z.boolean().optional(),
+  recent: z
+    .array(z.object({ id, key: id, status: z.string(), updatedAt: z.number() }))
+    .max(10)
+    .optional(),
   problem: z
     .enum([
       'offline',

@@ -2,12 +2,15 @@ import { z } from 'zod';
 import { DispatchKind as K } from '../../enums/continuity.ts';
 import { entityRefSchema } from '../../enums/entity.ts';
 import { permissionDecisionSchema } from '../../enums/inbox.ts';
+import { scheduleRunTriggerSchema } from '../../enums/schedule.ts';
+import { ReportDisposition } from '../../enums/session-rules.ts';
 import { TranscriptEntryKind, transcriptSystemEventSchema } from '../../enums/system.ts';
 import { attemptKindSchema, attemptStatusSchema } from '../../enums/task.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
 import { chartSpecSchema } from '../chart.ts';
 import { designReadEvidenceSchema } from '../design/citation.ts';
 import { officeLossSchema } from '../mcp/office-write.ts';
+import { checkEvidenceSchema } from './session-check.ts';
 import { skillRefSchema } from './skills.ts';
 
 /** `AttemptSummaryDTO` (11 §6): one AI session working for a node, a plan or a review. */
@@ -50,7 +53,19 @@ const part = { ...entry, partId: z.string() };
  * text and no offset, which is the same as offset 0.
  */
 const originSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal(K.Schedule), ruleId: z.string(), runId: z.string() }),
+  z.object({
+    kind: z.literal(K.Schedule),
+    ruleId: z.string(),
+    runId: z.string(),
+    result: z
+      .object({
+        title: z.string(),
+        trigger: scheduleRunTriggerSchema,
+        disposition: z.enum(ReportDisposition),
+        observation: checkEvidenceSchema,
+      })
+      .optional(),
+  }),
   z.object({ kind: z.literal(K.Result), requestId: z.string() }),
   z.object({ kind: z.literal(K.Resume), waitId: z.string(), requests: z.array(z.string()), reason: z.string() }),
   z.object({ kind: z.literal(K.Delegation), requests: z.array(z.string()) }),

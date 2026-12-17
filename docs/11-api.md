@@ -960,5 +960,6 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 ### 检查目标和损坏记录
 
 - 用户发送操作可带 followUp。target 指定 service、build 或 task 与固定 id。前两种使用精确的无凭据 HTTP(S) 地址，后一种查同项目任务。expiresAt 为 UTC 毫秒，maxChecks 为 1–12，costLimitUsd 可选，saveReceipt 指定是否允许保存结果。独立规则可用 spec.check 绑定同类检查目标。自动模型不得自行追加地址。
+- 会话规则的 spec.local 可取 reminder、clock、git、recent，与 spec.check 互斥。git 的 stopWhen 选 clean 或 dirty，其他本地来源使用截止、次数或单次计划结束。两种来源都缺少时记录 blocked 和 target。检查记录的 observation 只包含实际读取的那项证据。定时返回正文的 origin.result 可选，保存标题、触发方式、结论和本次观测。未携带该字段的历史沿用原正文。
 - 规则与运行分别返回可选 issue。损坏定义以 spec=null 表示，详情和编辑器显示问题，运行仍可独立查询。retryOf 对应原失败运行。编辑、恢复、停止和重试均须复核所属会话、修订和当前状态。
 - 插件私有服务位于 `/internal/context`。policy、ready 核对初始化，window 获取当前所有者和权限，staged、stage 续传坐标，reserve 校验并提交，received 登记实际 HTTP 结果，authorize 在工具调用前复核。仅接受进程桥接令牌，不能从助手操作或网页直接调用。

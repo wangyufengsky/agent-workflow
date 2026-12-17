@@ -57,10 +57,20 @@ export const RULES_COPY = {
   createAction: '创建',
   back: '回到原对话',
   editorHelp: '可检查当前时间、Git 状态和近期任务状态，也可指定检查对象。定时检查不会修改文件。',
-  clockHelp: '默认检查当前时间和时区。也可以指定构建或测试服务，不会读取项目或修改文件。',
+  clockHelp: '可选择提醒、当前时间和时区。也可以指定构建或测试服务，不会读取项目或修改文件。',
   target: '检查对象',
-  unbound: '请指定检查对象。仅凭时间和项目概况无法核实指定的构建或服务，缺少对象时任务将显示为受阻。',
-  targetKinds: { none: '时间与当前项目概况', build: '指定构建', service: '测试服务', task: '当前项目中的任务' },
+  unbound: '请指定检查对象。只需提醒时选择“仅提醒”。未指定对象的检查会显示为受阻。',
+  gitConditions: { '': '不按状态停止', clean: '工作区干净', dirty: '工作区有改动' },
+  targetKinds: {
+    none: '未指定',
+    reminder: '仅提醒',
+    clock: '当前时间与时区',
+    git: 'Git 工作区',
+    recent: '最近项目任务',
+    build: '指定构建',
+    service: '测试服务',
+    task: '当前项目中的任务',
+  },
   address: '只读检查地址',
   checkId: '对象编号',
   checkHelp: '只向这个地址发送 GET，不带凭据、查询参数或重定向。请仅选择已获授权的只读状态接口。',
@@ -76,9 +86,14 @@ export const RULES_COPY = {
   cost: '总费用上限（美元，可选）',
   pendingCheck: (id: string) => id + ' · 等待首次检查',
   taskCount: (used: number, total: number) => '已检查 ' + used + ' / ' + total + ' 次',
-  proof: (o: CheckEvidence) =>
-    [
-      o.id,
+  proof: (o: CheckEvidence) => {
+    const when = formatDateTimeSeconds(o.checkedAt);
+    if (o.clean !== undefined)
+      return [o.clean ? '工作区干净' : '工作区有改动', o.branch, o.commit, when].filter(Boolean).join(' · ');
+    if (o.recent) return [o.recent.map((t) => t.key + ' ' + t.status).join('，') || '暂无任务', when].join(' · ');
+    if (o.zone) return [when, o.zone].join(' · ');
+    return [
+      o.problem === 'target' || o.problem === 'condition' ? null : o.id,
       { pending: '尚未完成', success: '检查通过', failure: '未通过', blocked: '无法核实' }[o.state],
       o.http ? 'HTTP ' + o.http : o.taskStatus,
       o.problem
@@ -95,10 +110,15 @@ export const RULES_COPY = {
             unconfirmed: '结果未确认',
           }[o.problem]
         : null,
-      formatDateTimeSeconds(o.checkedAt),
+      when,
     ]
       .filter(Boolean)
-      .join(' · '),
+      .join(' · ');
+  },
+  advice: {
+    target: '请在任务设置中绑定指定的检查对象。',
+    condition: '请修改无法按本次观测判断的停止条件。',
+  },
   draftFirst: '草稿首次执行',
   resumedFirst: '恢复后首次执行',
   following: '之后一次',
@@ -138,7 +158,7 @@ export const RULES_COPY = {
   conditionUnsupported: '这项条件无法用一次检查核实。',
   statusCondition: '可以填写“服务恢复”“服务不可用”或单个状态码，例如“HTTP 503”。重定向和鉴权失败会阻止检查。',
   stateCondition: '可以填写“成功”或“失败”。检查按任务或构建的实际结果判断。',
-  conditionHint: '例如，工作区干净时报告提交号并停止。',
+  conditionHint: '选择检查对象后可设置停止条件。',
   ends: '停止条件由本次检查根据证据判断。应用强制执行时间与次数上限。',
   offline: '应用退出期间不运行，重新打开最多补一次。',
   plan: '下次',

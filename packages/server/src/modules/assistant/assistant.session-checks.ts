@@ -49,7 +49,7 @@ export function ruleTextForModel(text: string) {
 }
 export function ruleForModel(spec: RuleSpec | null) {
   if (!spec) return null;
-  const { title, instruction, frequency, changesOnly, stopWhen, maxRuns, endAt, check } = spec;
+  const { title, instruction, frequency, changesOnly, stopWhen, maxRuns, endAt, check, local } = spec;
   return {
     title: ruleTextForModel(title),
     instruction: ruleTextForModel(instruction),
@@ -58,6 +58,7 @@ export function ruleForModel(spec: RuleSpec | null) {
     ...(stopWhen && { stopWhen: ruleTextForModel(stopWhen) }),
     maxRuns,
     endAt,
+    local,
     ...(check && { check: { kind: check.kind, id: check.id } }),
   };
 }
@@ -288,20 +289,21 @@ export function createSessionChecks(
   }
   async function once(
     data: typeof checks.$inferInsert & { turnId: number },
-    target: CheckTarget,
+    target: CheckTarget | (() => Promise<CheckEvidence>),
     verify: () => void,
     signal?: AbortSignal,
   ) {
     const existing = find(data.turnId);
     if (existing) {
       const result = decodeEvidence(existing.evidence);
-      if (existing.ownerId !== data.ownerId || result?.id !== target.id) throw unconfirmed();
+      if (existing.ownerId !== data.ownerId || !result || (typeof target !== 'function' && result.id !== target.id))
+        throw unconfirmed();
       verify();
       return result;
     }
     verify();
     db.insert(checks).values(data).run();
-    const result = await observe(data.ownerId, target, signal);
+    const result = await (typeof target === 'function' ? target() : observe(data.ownerId, target, signal));
     signal?.throwIfAborted();
     verify();
     db.update(checks)
@@ -382,16 +384,11 @@ export function createSessionChecks(
     run,
     resume,
     evidence,
-    missing(ownerId: string, turnId: number, ruleId: string, problem: 'target' | 'condition'): CheckEvidence {
-      const existing = evidence(turnId);
-      if (existing) return existing;
-      const value: CheckEvidence = { id: ruleId, state: 'blocked', problem, checkedAt: clock.now() };
-      db.insert(checks)
-        .values({ ownerId, turnId, rootTurn: turnId, checkedAt: value.checkedAt, evidence: JSON.stringify(value) })
-        .run();
-      return value;
-    },
-    scheduled: (ownerId: string, turnId: number, target: CheckTarget, verify: () => void) =>
-      once({ ownerId, turnId, rootTurn: turnId, checkedAt: clock.now() }, target, verify),
+    scheduled: (
+      ownerId: string,
+      turnId: number,
+      target: CheckTarget | (() => Promise<CheckEvidence>),
+      verify: () => void,
+    ) => once({ ownerId, turnId, rootTurn: turnId, checkedAt: clock.now() }, target, verify),
   };
 }

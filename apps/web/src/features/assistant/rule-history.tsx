@@ -42,9 +42,12 @@ export function RuleHistory({ rule, runId }: { rule: Pick<SessionRuleDTO, 'id' |
           </p>
           {r.missed > 0 && <p className={s.quiet}>{C.missed(r.missed)}</p>}
           {r.observation && <p className={s.text}>{C.proof(r.observation)}</p>}
+          {r.observation?.zone && r.spec?.local === 'reminder' && r.report && (
+            <p className={s.text}>{r.report.summary}</p>
+          )}
           {r.issue && <p className={s.warn}>{C.issue(r.issue)}</p>}
           {!r.issue && r.problem && <p className={s.warn}>{workReason(r.problem)}</p>}
-          {r.report && (
+          {r.report && !r.observation && (
             <>
               <p className={s.text}>{r.report.summary}</p>
               <p className={s.text}>
@@ -57,6 +60,11 @@ export function RuleHistory({ rule, runId }: { rule: Pick<SessionRuleDTO, 'id' |
               {r.model} · {r.tokens === null ? C.unmeasured : r.tokens + ' token'}
               {!offline && <> · {EXCHANGE_COPY.reportedCost(r.reportedCostUsd)}</>}
             </summary>
+            {r.observation && r.report && !r.spec?.local && (
+              <p className={s.text}>
+                {r.report.summary} · {r.report.evidence}
+              </p>
+            )}
             <p className={s.text}>{r.spec?.instruction}</p>
             <span className={s.quiet}>{r.id}</span>
           </details>

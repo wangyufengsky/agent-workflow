@@ -1,21 +1,23 @@
 import { checkTargetSchema } from '@aw/shared';
 import { RULES_COPY as C } from '../../copy/session-rules.ts';
 import s from './continuity.module.css';
-import { type CheckDraft, targetValue } from './rule-draft.ts';
+import { type CheckDraft, isLocal, targetValue } from './rule-draft.ts';
 
 export function CheckFields({
   draft,
   update,
   required = false,
-  unbound = false,
+  hasProject = false,
 }: {
   draft: CheckDraft;
   update: (changes: Partial<CheckDraft>) => void;
   required?: boolean;
-  unbound?: boolean;
+  hasProject?: boolean;
 }) {
   const { targetKind, targetId, targetAddress } = draft;
-  const valid = targetKind === 'none' || checkTargetSchema.safeParse(targetValue(draft)).success;
+  const unbound = targetKind === 'none';
+  const target = targetValue(draft);
+  const valid = !target || checkTargetSchema.safeParse(target).success;
   return (
     <>
       <label className={s.field}>
@@ -26,12 +28,20 @@ export function CheckFields({
           aria-describedby={unbound ? 'rule-unbound' : undefined}
           onChange={(e) => {
             const targetKind = e.target.value;
-            if (targetKind === 'none' || targetKind === 'task' || targetKind === 'build' || targetKind === 'service')
+            if (
+              isLocal(targetKind) ||
+              targetKind === 'none' ||
+              targetKind === 'task' ||
+              targetKind === 'build' ||
+              targetKind === 'service'
+            )
               update({ targetKind, targetId: '', targetAddress: '' });
           }}
         >
           {Object.entries(C.targetKinds)
-            .filter(([key]) => !required || key !== 'none')
+            .filter(([key]) =>
+              required ? key !== 'none' && !isLocal(key) : hasProject || (key !== 'git' && key !== 'recent'),
+            )
             .map(([key, label]) => (
               <option key={key} value={key}>
                 {label}
@@ -44,7 +54,7 @@ export function CheckFields({
           {C.unbound}
         </small>
       )}
-      {targetKind !== 'none' && (
+      {target && (
         <>
           <label className={s.field}>
             {C.checkId}
