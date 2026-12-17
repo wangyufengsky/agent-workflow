@@ -214,14 +214,20 @@ export function sessionTools(
       input: wait,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.SessionWait);
-        const { mode, ...args } = wait.parse(input);
+        // 目标和次数只属于首次登记。续等沿用已批准的计划，工具参数不能改写它。
+        const { mode, taskId, maxChecks, repeatAfterSeconds, ...args } = wait.parse(input);
         const entry = exchange.waits.register(
           {
             id,
             clientKey,
             ...args,
             mode: mode === SessionWaitMode.Any || mode === SessionWaitMode.All ? mode : SessionWaitMode.Time,
-            ...((mode === 'remind_user' || mode === 'check_task') && { onWake: mode }),
+            ...((mode === 'remind_user' || mode === 'check_task') && {
+              onWake: mode,
+              taskId,
+              maxChecks,
+              repeatAfterSeconds,
+            }),
           },
           invocation,
         );

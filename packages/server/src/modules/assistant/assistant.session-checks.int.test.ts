@@ -103,6 +103,23 @@ it.each(['user', 'cancel', 'stop', 'early', 'pause', 'race', 'revoked'] as const
     expect(t.app.services.assistant.files(id)).toHaveLength(0);
   },
 );
+it('R4b 续等使用审批时的目标与总次数，模型复述或改大次数都不能重置计划', async () => {
+  const follow = (maxChecks: number) =>
+    script()
+      .callAppTool(check, { action: 'check' })
+      .callAppTool(wait, { ...args, maxChecks })
+      .text('核对');
+  t.fake.enqueue(follow(2));
+  await begin({ maxChecks: 2 });
+  expect((await page()).wait?.task).toMatchObject({ id: probe.id, used: 1, maxChecks: 2 });
+  t.fake.enqueue(follow(12));
+  await advance(15000);
+  expect(t.fake.toolCalls.at(-1)?.isError).toBe(true);
+  expect((await page()).wait).toBeNull();
+  await advance(15000);
+  expect(probe.hits).toHaveLength(2);
+});
+
 it.each(['budget', 'deadline', 'wrong', 'move', 'write', 'repeat', 'cost'] as const)(
   'R4b 精确范围与审批不能由模型扩大（%s）',
   async (mode) => {
