@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { readProbeJson, scopedRequest } from '../functional-tests/index.ts';
 import type { TasksService } from '../tasks/index.ts';
 import type { WorkInvocation } from './assistant.automatic.ts';
+import { decodeEvidence } from './assistant.rule-json.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { type createSessionAccess, digest, sessionDenied } from './assistant.session-access.ts';
 import { sessionObservations as checks, sessionWaits as waits } from './assistant.sessions.table.ts';
@@ -64,14 +65,6 @@ export function ruleForModel(spec: RuleSpec | null) {
 }
 export function ruleReceipt({ id, revision, spec, status, nextRunAt, used }: SessionRuleDTO) {
   return { ruleId: id, revision, spec: ruleForModel(spec), status, nextRunAt, used };
-}
-export function decodeEvidence(text: string | null) {
-  if (!text) return;
-  try {
-    return checkEvidenceSchema.safeParse(JSON.parse(text)).data;
-  } catch {
-    return;
-  }
 }
 export function createSessionChecks(
   deps: Deps,

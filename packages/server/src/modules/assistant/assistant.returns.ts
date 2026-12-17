@@ -7,9 +7,9 @@ import type { Logger } from '../../core/logger.ts';
 import type { NewTranscriptEntry } from '../attempts/index.ts';
 import { assistantDispatches as journal } from './assistant.dispatch.table.ts';
 import type { DispatchRecord } from './assistant.dispatch.ts';
+import { decodeEvidence } from './assistant.rule-json.ts';
 import { validRun } from './assistant.rule-state.ts';
 import { sessionRuleRuns as runs } from './assistant.rules.table.ts';
-import { decodeEvidence } from './assistant.session-checks.ts';
 import {
   sessionObservations as checks,
   sessionMembers as members,

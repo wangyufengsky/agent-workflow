@@ -1,6 +1,15 @@
-import { AppError, ErrorCode, type RuleIssue, type RuleReport, type RuleSpec } from '@aw/shared';
+import { AppError, checkEvidenceSchema, ErrorCode, type RuleIssue, type RuleReport, type RuleSpec } from '@aw/shared';
 import { customType } from 'drizzle-orm/sqlite-core';
 import type { z } from 'zod';
+
+export function decodeEvidence(text: string | null) {
+  if (!text) return;
+  try {
+    return checkEvidenceSchema.safeParse(JSON.parse(text)).data;
+  } catch {
+    return;
+  }
+}
 
 type Corrupt = { issue: RuleIssue };
 /** 每列先独立解码，避免 ORM 在处理整页前因一条坏行中断。失效对象只保留字段与原因。 */
