@@ -16,6 +16,7 @@ import { hash, object, readWire } from './wire.ts';
 export { historyBytes } from '@aw/shared/context';
 
 type Scope = WindowScope & { ownerId?: string };
+type Handoff = { state: NonNullable<WindowScope['checkpoint']>; summaryText: string };
 type Step = {
   messages: Messages;
   userId: string;
@@ -23,11 +24,10 @@ type Step = {
   scope: Scope;
   watch: { stale: boolean };
   reserve?: number;
+  handoff?: Handoff;
   dispatch?: { requestId: string; tools: Set<string>; actions: Set<string> };
 };
-function handoffResponse(
-  value: unknown,
-): value is { state: NonNullable<WindowScope['checkpoint']>; summaryText: string } {
+function handoffResponse(value: unknown): value is Handoff {
   return (
     object(value) &&
     object(value.state) &&
@@ -222,9 +222,8 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
         const limit = modelInputBudget(model.limit, reserve);
         const route = hash([model.providerID, model.id, model.api, wire.key, reserve, DEFAULT_BYTES_PER_TOKEN]);
         const { advance, finish } = planWindow(wire, source, scope, limit ?? 0, requestId, route);
-        let adopted: Parameters<typeof finish>[0];
-        if (advance) {
-          if (!scope.ownerId) throw new WindowError('No owner for managed history');
+        if (advance && !current?.handoff) {
+          if (!current?.scope.ownerId) throw new WindowError('No owner for managed history');
           const result = await request(
             'handoff',
             undefined,
@@ -240,9 +239,9 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
           );
           verifySource();
           if (!handoffResponse(result)) throw new WindowError('invalid handoff response');
-          adopted = result;
+          current.handoff = result;
         }
-        const plan = finish(adopted);
+        const plan = finish(advance && current?.handoff);
         const { before, after, window, receipt, body, state, tools, selected, progress } = plan;
         const budget: ContextBudgetSnapshot = {
           model: model.providerID + '/' + model.id,
@@ -297,7 +296,7 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
           } else verified.delete(sessionID);
         }
         verifySource();
-        if (current) reading.delete(sessionID);
+        if (current && !scope.ownerId) reading.delete(sessionID);
         if (window.reason) throw new WindowError(window.reason);
         return {
           body: JSON.stringify(body),
@@ -310,7 +309,11 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
               });
               if (!object(result) || result.accepted !== true) throw new WindowError('dispatch receipt unconfirmed');
             }
-            if (response.ok && current) current.dispatch = { requestId, tools: new Set(selected), actions: new Set() };
+            // OC1 在服务拒绝后可重发同一步，不会再做消息变换。保留来源监听和本步交接直到业务请求成功。
+            if (response.ok && current) {
+              if (reading.get(sessionID) === current.watch) reading.delete(sessionID);
+              current.dispatch = { requestId, tools: new Set(selected), actions: new Set() };
+            }
           },
         };
       });

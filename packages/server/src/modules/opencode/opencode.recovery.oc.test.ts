@@ -203,9 +203,13 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
           .soft({ status, retries, writes, step }, which)
           .toEqual({ status: AssistantTurnStatus.Completed, retries: 0, writes: 1, step: 4 });
       } else if (which === 'auth' || which === 'rate') {
-        expect.soft(retries, which).toBe(0);
-        expect.soft(step, which).toBeLessThanOrEqual(which === 'auth' ? 1 : 2);
-        if (which === 'auth') expect.soft(status).toBe(AssistantTurnStatus.Failed);
+        expect
+          .soft({ status, retries, step }, which)
+          .toEqual(
+            which === 'auth'
+              ? { status: AssistantTurnStatus.Failed, retries: 0, step: 1 }
+              : { status: AssistantTurnStatus.Completed, retries: 0, step: 2 },
+          );
       } else {
         expect.soft(trace.map((x) => x.tip).filter(Boolean), which).toEqual([3, 5, 8]);
         expect.soft(trace[5]?.tools ?? Infinity, which).toBeLessThan(trace[0]?.tools ?? 0);
@@ -228,7 +232,7 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
   }
 }, 150000);
 
-it.each(['pressure', 'overflow', 'both'] as const)(
+it.each(['pressure', 'overflow', 'both', 'overload'] as const)(
   '@opencode K05/K09 同轮长正文和四个短读取结果，%s 后根据实际可见事实收尾',
   async (mode) => {
     const goal = randomUUID();
@@ -262,7 +266,10 @@ it.each(['pressure', 'overflow', 'both'] as const)(
             calls: [{ name: 'read', args: { filePath: join(root, 'case' + index + '.txt') } }],
             ...(mode === 'pressure' && { usage: { input: count, output: 22000 } }),
           };
-        if (mode !== 'pressure' && index === 4) return overflow;
+        if (mode !== 'pressure' && index === 4)
+          return mode === 'overload'
+            ? { status: 503, message: 'Provider is overloaded', code: 'overloaded' }
+            : overflow;
         return 'Result ' + visible(body).join(',');
       },
       262000,
@@ -320,6 +327,11 @@ it.each(['pressure', 'overflow', 'both'] as const)(
       expect(model.peak()).toBe(1);
       expect(body.compactionRequests).toBe(0);
       expect(model.errors).toEqual([]);
+      if (mode === 'overload') {
+        expect(packets).toHaveLength(1);
+        expect(business[4]).toEqual(business[5]);
+        expect(body.management?.checkpoint?.generation).toBe(1);
+      }
       if (mode === 'both') {
         const rejected = packets.findIndex((p) => p.rejected);
         expect(rejected).toBeGreaterThanOrEqual(0);
