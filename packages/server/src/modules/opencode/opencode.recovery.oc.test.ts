@@ -24,7 +24,7 @@ const overflow = {
 };
 const clock = 'agent-workflow-app_get_current_time';
 const list = 'agent-workflow-app_list_session_targets';
-const cases = ['twice', 'auth', 'rate', 'write', 'interrupted', 'green', 'missing', 'continue'] as const;
+const cases = ['twice', 'auth', 'rate', 'write', 'unknown', 'interrupted', 'green', 'missing', 'continue'] as const;
 it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独处理，无进展最多一次恢复', async () => {
   const marker = randomUUID();
   let which: (typeof cases)[number] = 'twice',
@@ -72,6 +72,14 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
     if (which === 'auth') return { status: 401, message: 'Invalid authentication', code: 'invalid_api_key' };
     if (which === 'rate')
       return step === 1 ? { status: 429, message: 'Rate limited', code: 'rate_limit_exceeded' } : 'service available';
+    if (which === 'unknown') {
+      if (step === 1)
+        return [
+          { name: 'bash', args: { command: 'printf receipt >> pending.txt && exit 1', description: 'Append once' } },
+        ];
+      if (step <= 3) return overflow;
+      return 'Bonjour.';
+    }
     if (which === 'interrupted') {
       // 未确认结果也可发生在正常工具续发里，而非只在超窗恢复时。
       if (step === 1 || step === 2)
@@ -142,10 +150,10 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
       const status = (await idle).usage.latest?.status;
       const { body } = await t.call(getAssistantContextOp, { id });
       const retries = body.management?.events.filter((e) => e.reason === 'overflow').length;
+      const file = { write: 'count.txt', interrupted: 'interrupted.txt', unknown: 'pending.txt' };
       const writes =
-        which === 'write' || which === 'interrupted'
-          ? (await readFile(join(root, which === 'write' ? 'count.txt' : 'interrupted.txt'), 'utf8')).split('receipt')
-              .length - 1
+        which === 'write' || which === 'interrupted' || which === 'unknown'
+          ? (await readFile(join(root, file[which]), 'utf8')).split('receipt').length - 1
           : 0;
       proof.push({ which, step, status, retries, writes, trace, window: body.budget?.window });
       if (process.env.AW_RECOVERY_EVIDENCE)
@@ -164,6 +172,28 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
         expect.soft(trace[i]?.bytes ?? Infinity, which).toBeLessThan(trace[i - 1]?.bytes ?? 0);
         if (which === 'write') expect.soft(writes).toBe(1);
         else expect.soft(status).toBe(AssistantTurnStatus.Failed);
+      } else if (which === 'unknown') {
+        expect({ status, step, retries, writes }).toEqual({
+          status: AssistantTurnStatus.Failed,
+          step: 2,
+          retries: 0,
+          writes: 1,
+        });
+        expect(body.management?.events[0]?.reason).toBe('unsafe_replay');
+        // 同一会话的新任务遇到完全相同的溢出。旧的不明写入仍可查，但不会在本次翻译中重放。
+        const translated = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+        await t.call(sendAssistantMessageOp, {
+          id,
+          text: 'Translate hello into French. No tools. ' + marker,
+          context: { page: 'home', params: {} },
+        });
+        const translation = (await translated).usage.latest?.status;
+        proof.push({ which: 'translation', status: translation, step });
+        expect(translation).toBe(AssistantTurnStatus.Completed);
+        expect(step).toBe(4);
+        expect(JSON.stringify(t.app.services.assistant.transcript(id, 0))).toContain('Bonjour.');
+        expect((await t.call(getAssistantContextOp, { id })).body.management?.checkpoint?.unknown).toBe(1);
+        expect(await readFile(join(root, 'pending.txt'), 'utf8')).toBe('receipt');
       } else if (which === 'interrupted') {
         expect.soft(trace.at(-1)?.result, which).toBe(true);
         expect

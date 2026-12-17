@@ -16,6 +16,7 @@ import {
   type Messages,
   revision,
   SOFT_BUDGET_RATIO,
+  unconfirmedWrite,
   verifyPrefix,
   WARM_RATIO,
   windowMargin,
@@ -135,17 +136,21 @@ export function createAssistantManager(deps: Services) {
       )
         throw conflict('source_changed');
       const previous = reason === 'overflow' ? windows.latest(sessionId, true) : undefined;
-      if (
-        reason === 'overflow' &&
-        (!previous ||
-          recovery?.intent === previous.window.intent ||
-          plan?.state.unknown ||
-          prior?.unknown ||
-          initial.some((m) =>
-            m.parts.some((p) => p.type === 'tool' && ['pending', 'running'].includes(p.state.status)),
-          ))
-      )
-        throw conflict('unsafe_replay');
+      if (reason === 'overflow') {
+        if (!previous || recovery?.intent === previous.window.intent) throw conflict('unsafe_replay');
+        // 只重发本次意图。原始动作仍在物理会话中，累计回执包含其他工作，不能据此阻断。
+        const start = initial.findLastIndex((m) => m.info.id === previous.window.intent);
+        for (const row of initial.slice(start + 1)) {
+          if (
+            row.parts.some(
+              (p) =>
+                p.type === 'tool' &&
+                (p.state.status === 'pending' || p.state.status === 'running' || unconfirmedWrite(p)),
+            )
+          )
+            throw conflict('unsafe_replay');
+        }
+      }
       const resume = previous
         ? { intent: previous.window.intent, smallerThan: previous.after, used: false }
         : undefined;
