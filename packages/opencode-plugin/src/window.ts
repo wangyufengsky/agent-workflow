@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ProgressRecord, ProjectionPiece, ProjectionReceipt, WindowCheckpoint, WindowMeasure } from '@aw/shared';
 import {
+  actionReceipts,
   billedStep,
   bytes,
   closedThrough,
@@ -171,7 +172,7 @@ function crop(wire: Wire, history: Messages, end: number, user: number) {
 }
 function priorWork(
   scope: WindowScope,
-  active: WindowCheckpoint | undefined,
+  active: ReturnType<typeof actionReceipts> | undefined,
   loop: ProgressRecord,
   minimal: boolean,
   pieces?: ProjectionPiece[],
@@ -283,7 +284,8 @@ function cut(
   const oldest = batches.at(-1);
   if (oldest === undefined) return Math.max(prior, user);
   // 原有窗口整体能保留时无需为新交接计费。否则只在需要推进的批次间二分。
-  if (fits(oldest, batches.length === 1)) return oldest === user + 1 ? Math.max(prior, user) : oldest;
+  const first = oldest === user + 1 ? Math.max(prior, user) : oldest;
+  if (fits(first, batches.length === 1)) return first;
   let lo = 0,
     hi = batches.length - 1;
   while (lo < hi) {
@@ -401,19 +403,23 @@ export function planWindow(
   const reduced = recover && !startMinimal ? choose(true) : initialTools;
   const start = prior?.through ?? 0;
   const end = full ? closedThrough(history, false, start) : 0;
-  const cost = (from: number) => {
-    const rows = withWork(wire, crop(wire, history, from, user), initial);
+  // 只有推进水位才会增加动作回执。交接正文按上代计量，首代按一次短回复预留。
+  // finish 仍以管理员实际生成的正文复核完整请求。
+  const cost = (from: number, advancing = false) => {
+    const state = advancing ? actionReceipts(history, from, prior) : prior;
+    const rows = withWork(wire, crop(wire, history, from, user), priorWork(scope, state, loop, true));
     const body = wire.compose(rows, reduced);
-    return meter(wire, body, drift(body)).total;
+    return meter(wire, body, drift(body)).total + (advancing && !scope.summary ? nextStep : 0);
   };
-  // 固定输入超过目标时，只在无需新交接的情况下用剩余容量容纳本轮回执。
-  // 需要推进时，仍按回落目标选完整后缀，给新交接和动作回执留下空间。
-  const fixed = userIndex >= 0 && userIndex <= start && end > start && cost(end) > target;
+  const first = Math.max(start, userIndex);
+  const fixed = userIndex >= 0 && end > first && cost(end) > target;
   const through = cut(history, userIndex, start, end, (from, latest) => {
     if (band === 'stalled' && !latest) return false;
-    const whole = from === Math.max(start, userIndex + 1);
-    if (whole && (fixed || (band === 'compact' && latest))) return cost(from) + nextStep < limit * SOFT_BUDGET_RATIO;
-    return cost(from) <= target;
+    const total = cost(from, from > start);
+    // 固定输入本身已超目标时，在扣除下一步预留后的空间内保留连续的完整批次。
+    return fixed || (from === first && band === 'compact' && latest)
+      ? total + nextStep < limit * SOFT_BUDGET_RATIO
+      : total <= target;
   });
   const advance =
     through > (prior?.through ?? 0) ? { through, digest: prefixDigest(history, through, hash, prior) } : undefined;

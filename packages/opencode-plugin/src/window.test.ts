@@ -416,6 +416,7 @@ it.each([
   ['input', 80000, 5, 'n'.repeat(39000), '', 2, ''],
   ['messages', 40000, 3, '核对', 'a'.repeat(33000), 1, ''],
   ['messages', 230000, 4, 'A'.repeat(156700), '', 0, 'g'.repeat(300000)],
+  ['messages', 13000, 6, 'reply'.repeat(100), '', 2, 'g'.repeat(23000)],
 ] as const)('K05 %s 上限 %i，按完整消息保留 %i 批中的近期原文', (key, limit, count, text, data, keep, input) => {
   const goal = 'Read each file. Keep the project unchanged.' + input;
   const rows: unknown[] = [

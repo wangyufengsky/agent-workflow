@@ -210,6 +210,29 @@ export function visibleText(role: Row['info']['role'], part: Extract<Row['parts'
     .join('…');
 }
 
+// 试算与提交使用同一份动作回执规则。试算不构造历史索引，也不扫描正文。
+export function actionReceipts(history: Messages, end: number, prior?: WindowCheckpoint) {
+  const actions = prior?.actions.slice() ?? [];
+  let writes = prior?.writes ?? 0,
+    failures = prior?.failures ?? 0,
+    unknown = prior?.unknown ?? 0;
+  for (const row of history.slice(prior?.through ?? 0, end)) {
+    for (const part of row.parts) {
+      if (part.type !== 'tool') continue;
+      const a = receipt(part);
+      actions.push(a);
+      if (a.write && a.result === 'completed') writes++;
+      if (a.result === 'failed') failures++;
+      if (a.result === 'unknown') unknown++;
+    }
+  }
+  // 未知写入拥有单独的核对位置，不能被后续成功批次挤掉。完整来源仍按索引逐条回查。
+  const pending = actions.filter((a) => a.result === 'unknown');
+  const preserve = actions.filter((a) => a.result !== 'unknown' && (a.write || a.result === 'failed')).slice(-6);
+  const keep = new Set([...pending.slice(0, 1), ...pending.slice(-8), ...preserve, ...actions.slice(-recentActions)]);
+  return { writes, failures, unknown, actions: actions.filter((action) => keep.has(action)) };
+}
+
 /** 水位按原始序号而非 ID 比较。只处理新增单元，保存互斥去向及原文坐标，不复制大参数和输出。 */
 export function checkpoint(
   history: Messages,
@@ -222,26 +245,11 @@ export function checkpoint(
   const root = history[0];
   const target = history[end - 1];
   if (!root || !target || end <= (prior?.through ?? 0)) return;
-  const state: WindowCheckpoint = prior
-    ? structuredClone(prior)
-    : {
-        version: CHECKPOINT_VERSION,
-        generation: 0,
-        parent,
-        through: 0,
-        first: root.info.id,
-        last: root.info.id,
-        digest: '',
-        counts: { history: 0, receipt: 0, restricted: 0 },
-        parts: 0,
-        actions: [],
-        recent: [],
-        writes: 0,
-        failures: 0,
-        unknown: 0,
-      };
+  const counts = prior ? { ...prior.counts } : { history: 0, receipt: 0, restricted: 0 };
+  let prefix = prior?.digest ?? '';
+  let parts = prior?.parts ?? 0;
   const index: WindowIndexEntry[] = [];
-  for (let i = state.through; i < end; i++) {
+  for (let i = prior?.through ?? 0; i < end; i++) {
     const m = history[i];
     if (
       !m ||
@@ -252,14 +260,7 @@ export function checkpoint(
       return;
     const seq = i + 1;
     const actual = m.info.role === 'user' && userIds.has(m.info.id);
-    const actions = m.parts.flatMap((p) => (p.type === 'tool' ? [receipt(p)] : []));
-    for (const a of actions) {
-      if (a.write && a.result === 'completed') state.writes++;
-      if (a.result === 'failed') state.failures++;
-      if (a.result === 'unknown') state.unknown++;
-    }
-    state.actions.push(...actions);
-    const disposition = actions.length
+    const disposition = m.parts.some((p) => p.type === 'tool')
       ? 'receipt'
       : m.info.role === 'user' && !actual
         ? 'restricted'
@@ -267,9 +268,9 @@ export function checkpoint(
           ? 'history'
           : 'restricted';
     const digest = revision(m, hash);
-    state.digest = hash([state.digest, digest]);
-    state.parts += m.parts.length;
-    state.counts[disposition]++;
+    prefix = hash([prefix, digest]);
+    parts += m.parts.length;
+    counts[disposition]++;
     index.push({
       seq,
       id: m.info.id,
@@ -279,20 +280,18 @@ export function checkpoint(
       parts: m.parts.map((p) => ({ id: p.id, kind: p.type })),
     });
   }
-  state.recent = state.recent.filter((r) => r.seq > end);
-  state.through = end;
-  state.last = target.info.id;
-  state.generation = parent + 1;
-  state.parent = parent;
-  // 未知写入拥有单独的核对位置，不能被后续成功批次挤掉。完整来源仍按索引逐条回查。
-  const pending = state.actions.filter((a) => a.result === 'unknown');
-  const preserve = state.actions.filter((a) => a.result !== 'unknown' && (a.write || a.result === 'failed')).slice(-6);
-  const keep = new Set([
-    ...pending.slice(0, 1),
-    ...pending.slice(-8),
-    ...preserve,
-    ...state.actions.slice(-recentActions),
-  ]);
-  state.actions = state.actions.filter((action) => keep.has(action));
+  const state: WindowCheckpoint = {
+    version: CHECKPOINT_VERSION,
+    generation: parent + 1,
+    parent,
+    through: end,
+    first: prior?.first ?? root.info.id,
+    last: target.info.id,
+    digest: prefix,
+    counts,
+    parts,
+    recent: prior?.recent.filter((r) => r.seq > end) ?? [],
+    ...actionReceipts(history, end, prior),
+  };
   return { state, index };
 }
