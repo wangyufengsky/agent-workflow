@@ -253,7 +253,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 `pnpm test opencode.summary-source.test opencode.client.test` 验证有效历史、用户正文坐标、脱敏、协议校验和超窗分段。用 `pnpm test:int opencode.manager.int opencode.summaries.int` 验证单槽、空闲预热、并发、撤权、追加与编辑。第二段失败仍保留上一代，分段中间结果不能发布。用 `pnpm test:oc opencode.manager.oc opencode.pressure.oc opencode.pasted.oc` 连接真实 OpenCode 与受控端点。按请求用途区分同名模型，逐次核对上一份交接、新增区间、下一次业务请求中的新交接与旧资料退出。用 `opencode.recovery.oc` 对同一工具步先输出长正文再读取短文件，核对四个真实读取结果中的随机事实。单独注入业务超限和业务、管理员接连超限。管理员缩小被拒段后，核对完整新交接、实际业务请求、会话最终答案与原生代压次数。中英文访问日志每组 28 轮、每轮 180 行，检查换表达、跨周期回落、原件回查和统计结果。端点合成用量只验证关联。
 
-仅在已核对模型、授权和计费路由后，用 `pnpm test:live assistant-manager-quality.live` 发送合成输入。第一组检查三个不同截止点的生成、采用、实际模型、用量与原件回查，核对最终事实且不执行工具。第二组在多次更正后只发「继续」，核实工具、随机标识、新文件内容、原件未改与写入次数。记录运行时、模型、采样及失败。用 `AW_CONTEXT_EVIDENCE` 保存受控端点的对照数据，不提交完整本地日志。
+仅在已核对模型、授权和计费路由后，用 `pnpm test:live assistant-manager-quality.live` 发送合成输入。各组检查三个不同截止点的生成、采用、实际模型、用量与原件回查。订单复核逐字段核对最终事实、否定及是否应当作答，每一项单独颠倒都必须失败。分开验证更正后的文件交付、伪造通知与撤权后的环境和审批、四次读取及随机封签。末轮只发「继续」时核对实际工具、磁盘内容、原件未改与写入回执次数。记录运行时、模型、采样、原答及失败。单槽只限制并发，默认同模型和显式分模型的压力数据分开记录。用 `AW_CONTEXT_EVIDENCE` 保存受控端点的对照数据，不提交完整本地日志。
 
 `pnpm exec playwright test assistant-context-manager.browser --project browser` 从设置、工作区和输入区验证偏好保持、真实手动请求、缺测值、焦点恢复与失效来源。页面展示复杂历史的用例使用合成接口响应，原始调用和回查另以 OpenCode 套件验证。
 
