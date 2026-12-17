@@ -13,6 +13,7 @@ import { errorInfoSchema } from '../../errors/codes.ts';
 import { designCitationExcerptSchema, designCitationInputFields } from '../design/citation.ts';
 import { dbQueryOutputSchema } from '../mcp/db-tools.ts';
 import { attemptSummarySchema } from './attempts.ts';
+import { dbSelectionSchema } from './databases.ts';
 
 /** What a conversation's questions may draw on (18 §2.1); fixed once the conversation starts (D67). */
 export const knowledgeSourcesSchema = z
@@ -61,7 +62,12 @@ export const citationSchema = z.discriminatedUnion('type', [
     /** The cited lines when the answer was given, cut to `KNOWLEDGE_EXCERPT_MAX_CHARS`. */
     excerpt: z.string(),
   }),
-  z.object({ type: z.literal(CitationType.Database), connection: z.string(), sql: z.string() }),
+  z.object({
+    type: z.literal(CitationType.Database),
+    connection: z.string(),
+    database: dbSelectionSchema,
+    sql: z.string(),
+  }),
   z.object({
     type: z.literal(CitationType.Web),
     url: z.string(),
@@ -174,6 +180,7 @@ export const citationSourceSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal(CitationType.Database),
     connection: z.string(),
+    database: dbSelectionSchema,
     sql: z.string(),
     result: dbQueryOutputSchema,
   }),

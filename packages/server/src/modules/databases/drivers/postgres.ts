@@ -82,7 +82,7 @@ const columnRowSchema = z.object({
   comment: z.string().nullable(),
 });
 const indexRowSchema = z.object({ name: z.string(), columnName: z.string(), unique: z.boolean() });
-const versionRowSchema = z.array(z.object({ version: z.string() }));
+const versionRowSchema = z.array(z.object({ version: z.string(), database: z.string() }));
 
 /** PostgreSQL protocol drivers: PostgreSQL through pg, openGauss / GaussDB through Huawei's fork of it (D97). */
 function createPostgresDriver({ Client, Cursor }: PostgresLibrary): DbDriver {
@@ -93,7 +93,8 @@ function createPostgresDriver({ Client, Cursor }: PostgresLibrary): DbDriver {
       port: target.port,
       user: target.username,
       password: target.password,
-      database: target.database,
+      // 显式指定初始库，避免本机 PGDATABASE 或同名用户库改变连接目标。
+      database: target.database || 'postgres',
       ssl: sslOf(target.tlsMode),
       connectionTimeoutMillis: DB_CONNECT_TIMEOUT_MS,
       types,
@@ -115,15 +116,31 @@ function createPostgresDriver({ Client, Cursor }: PostgresLibrary): DbDriver {
   }
 
   return {
-    serverVersion: (target) =>
+    probe: (target) =>
       withClient(target, async (client) => {
-        const [row] = versionRowSchema.parse(await run(client, 'SELECT version() AS version'));
+        const [row] = versionRowSchema.parse(
+          await run(client, 'SELECT version() AS version, current_database() AS database'),
+        );
         if (row === undefined) throw new Error('SELECT version() returned no row');
         // Product and version without the build details: "PostgreSQL 17.6 (Debian …) on aarch64-…, compiled by …",
         // "(openGauss 7.0.0-RC3 build f08516a2) compiled at …".
         const [product = row.version] = row.version.split(/ on | compiled at /);
-        return product.replace(/^\((.*)\)$/, '$1');
+        return { serverVersion: product.replace(/^\((.*)\)$/, '$1'), database: row.database };
       }),
+
+    catalogs: (target) =>
+      withClient(target, async (client) =>
+        z
+          .array(z.object({ name: z.string() }))
+          .parse(
+            await run(
+              client,
+              `SELECT datname AS name FROM pg_catalog.pg_database
+          WHERE datallowconn AND NOT datistemplate AND has_database_privilege(datname, 'CONNECT') ORDER BY datname`,
+            ),
+          )
+          .map((row) => row.name),
+      ),
 
     tables: (target) =>
       withClient(target, async (client) => {

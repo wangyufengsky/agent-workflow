@@ -4,6 +4,7 @@ import {
   ASSISTANT_CONTEXT_MAX_CHARS,
   type AssistantSource,
   BrowserCaseOutcome,
+  databaseCitationLabel,
   ErrorCode,
   InboxKind,
   type KnowledgeConversationDTO,
@@ -64,7 +65,11 @@ function knowledgeContext(
     references: t.citations.map((citation, i) => ({
       link: knowledgeLink(c.id, { turnId: t.id, index: i + 1 }),
       source:
-        citation.type === 'file' ? citation.path : citation.type === 'database' ? citation.connection : citation.title,
+        citation.type === 'file'
+          ? citation.path
+          : citation.type === 'database'
+            ? databaseCitationLabel(citation)
+            : citation.title,
     })),
   }));
   // 长对话保留最初约束、近期完整答案和中段轮次目录；任何原文可从 knowledge_get 读取。

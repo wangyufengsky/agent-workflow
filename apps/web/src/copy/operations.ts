@@ -106,6 +106,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.databases.update': '修改数据库连接',
   'op.databases.delete': '删除数据库连接',
   'op.databases.test': '测试数据库连接',
+  'op.databases.catalogs': '列出可用数据库',
   'op.databases.schema': '浏览表结构',
   'op.databases.query': '只读查询数据库',
   'op.attempts.context': '查看步骤上下文',

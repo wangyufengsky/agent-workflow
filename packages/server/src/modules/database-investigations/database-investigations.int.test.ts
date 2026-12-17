@@ -25,7 +25,8 @@ it('persists evidence and reuses the same restricted native session after restar
   source.exec('CREATE TABLE rates (amount INTEGER); INSERT INTO rates VALUES (23), (42);');
   const statements: string[] = [];
   const driver: DbDriver = {
-    serverVersion: async () => 'SQLite fixture',
+    probe: async () => ({ serverVersion: 'SQLite fixture', database: null }),
+    catalogs: async () => ['main'],
     tables: async () => [{ name: 'rates' }],
     columns: async () => [{ table: 'rates', name: 'amount', type: 'integer', nullable: false }],
     indexes: async () => [],
@@ -48,9 +49,10 @@ it('persists evidence and reuses the same restricted native session after restar
   let app = await createTestApp(options);
   const messages: Array<{ sessionId: string; directory: string; text: string }> = [];
   const responses = [
-    '{"action":"describe","table":"rates"}',
+    '{"action":"describe","listDatabases":true}',
+    '{"action":"describe","database":"main","table":"rates"}',
     '{"action":"query","sql":"DELETE FROM rates"}',
-    '{"action":"query","sql":"SELECT COUNT(*) AS total FROM rates"}',
+    '{"action":"query","database":"main","sql":"SELECT COUNT(*) AS total FROM rates"}',
     '{"action":"finish","answer":"There are 2 rates."}',
     JSON.stringify({ action: 'query', sql: "SELECT MIN(amount) AS minimum, printf('%0401d', 0) AS detail FROM rates" }),
     '{"action":"finish","answer":"The minimum is 23."}',
@@ -91,9 +93,11 @@ it('persists evidence and reuses the same restricted native session after restar
       status: 'completed',
       answer: 'There are 2 rates.',
       evidence: [
-        { kind: 'describe', sql: null, rowCount: null },
+        { kind: 'describe', sql: null, truncated: false },
+        { kind: 'describe', database: 'main', sql: null, rowCount: null },
         {
           kind: 'query',
+          database: 'main',
           sql: 'SELECT COUNT(*) AS total FROM rates',
           rowCount: 1,
           truncated: false,
@@ -102,8 +106,9 @@ it('persists evidence and reuses the same restricted native session after restar
       ],
     });
     expect(statements).toEqual(['SELECT COUNT(*) AS total FROM rates']);
-    expect(messages[2]?.text).toContain(ErrorCode.DbQueryRejected);
-    expect(messages[3]?.text).toContain('[[2]]');
+    expect(messages[1]?.text).toContain('"databases":["main"]');
+    expect(messages[3]?.text).toContain(ErrorCode.DbQueryRejected);
+    expect(messages[4]?.text).toContain('[[2]]');
     expect(JSON.stringify(messages)).not.toContain('fixture-password');
     const session = fake.sessions.find(({ id }) => id === messages[0]?.sessionId);
     expect(session).toMatchObject({ permission: [{ permission: '*', pattern: '*', action: 'deny' }] });
@@ -186,7 +191,7 @@ it('persists evidence and reuses the same restricted native session after restar
       'The maximum is 42.',
       'The cached amounts are 23 and 42.',
     ]);
-    expect(fourth.evidence).toHaveLength(4);
+    expect(fourth.evidence).toHaveLength(5);
     expect(new Set(messages.map(({ sessionId, directory }) => [sessionId, directory].join('/'))).size).toBe(1);
     expect(statements).toEqual([
       'SELECT COUNT(*) AS total FROM rates',

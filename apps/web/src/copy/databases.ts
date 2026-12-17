@@ -2,7 +2,7 @@ import type { DbTlsMode, DbType } from '@aw/shared';
 
 export const DATABASES_COPY = {
   title: '数据库',
-  lede: '项目的 AI 会话可以查询关联的数据库。每次仅允许一条只读查询，并限制行数与时间。密码加密保存，不会发给 AI。',
+  lede: '关联后，项目 AI 可只读查询该账号有权访问的各个库。每次仅允许一条只读查询，并限制行数与时间。密码加密保存，不会发给 AI。',
   add: '添加连接',
   addTitle: '添加数据库连接',
   editTitle: (name: string) => `修改「${name}」`,
@@ -19,7 +19,7 @@ export const DATABASES_COPY = {
   } satisfies Record<DbType, string>,
   /** Below the type select: what differs for that database (24 §2). */
   typeHint: {
-    mysql: '浏览表结构时显示所填数据库中的表。',
+    mysql: '可以先连接服务器，再选择要浏览的库。',
     postgresql: '浏览表结构时显示当前 schema（通常是 public）中的表；其他 schema 可在查询中写全名。',
     opengauss: '支持 openGauss 默认的 sha256 密码认证。GaussDB 的端口通常是 8000。浏览表结构时显示当前 schema 中的表。',
     sqlserver:
@@ -33,6 +33,21 @@ export const DATABASES_COPY = {
   host: '主机',
   port: '端口',
   database: '数据库',
+  initialHint: {
+    mysql: '选填，留空后可在浏览时选库',
+    goldendb: '选填，留空后可在浏览时选库',
+    sqlserver: '选填，留空使用登录账号的默认库',
+    postgresql: '选填，留空先连接 postgres',
+    opengauss: '选填，留空先连接 postgres',
+    clickhouse: '选填，留空使用 JDBC 默认库',
+  } satisfies Record<DbType, string>,
+  initialScope: '这里设置初始库。切换浏览或查询的库不会修改此设置。',
+  defaultDatabase: '未指定初始库',
+  initialFailure: '如果账号无法访问默认库，请在连接设置中填写有权限的数据库名。',
+  browseDatabase: '浏览数据库',
+  chooseDatabase: '请选择数据库',
+  noCatalogs: '当前账号没有可见的数据库。',
+  browseHint: '仅切换本次浏览的数据库，不修改连接设置。',
   username: '用户名',
   password: '密码',
   passwordKeep: '留空表示不修改',
@@ -56,7 +71,8 @@ export const DATABASES_COPY = {
     no_verify: 'TLS · 不校验证书',
   } satisfies Record<Exclude<DbTlsMode, 'off'>, string>,
   test: '测试连接',
-  testOk: (version: string) => `连接成功 · 服务器版本 ${version}`,
+  testOk: (version: string, database: string | null) =>
+    `连接成功 · 服务器版本 ${version} · ${database === null ? '未选库' : `当前库 ${database}`}`,
   testFailed: (error: string) => `连接失败：${error}`,
   schema: '浏览表结构',
   schemaTitle: (name: string) => `${name} 的表结构`,
@@ -70,7 +86,7 @@ export const DATABASES_COPY = {
   deleted: '连接已删除',
   saved: '连接已保存',
   projectSection: '关联数据库',
-  projectHint: '这个项目的 AI 会话可以只读查询勾选的数据库。',
+  projectHint: '勾选后，项目 AI 可只读查询该连接账号有权访问的所有库。请使用权限合适的账号。',
   projectNone: '还没有数据库连接，先到「数据库」页面添加。',
   projectSaved: '已更新关联的数据库',
 } as const;

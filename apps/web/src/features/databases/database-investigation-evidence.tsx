@@ -45,10 +45,11 @@ export function DatabaseInvestigationEvidence({ investigation }: { investigation
       {investigation.answer !== '' && <p className={styles.answer}>{investigation.answer}</p>}
       {currentEvidence.length > 0 && (
         <ol className={styles.queries}>
-          {currentEvidence.map(({ id, kind, sql, rowCount, durationMs, truncated, summary }) => (
+          {currentEvidence.map(({ id, kind, database, sql, rowCount, durationMs, truncated, summary }) => (
             <li key={id} className="col">
               <div className="row wrap">
                 <strong>{C.kind[kind]}</strong>
+                {database && <code>{database}</code>}
                 <span className="hint">
                   {rowCount !== null ? C.rows(rowCount) : C.rowsUnknown} · {C.duration(durationMs)}
                 </span>

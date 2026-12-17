@@ -90,7 +90,7 @@
 | id | TEXT PK | |
 | name | TEXT UNIQUE | AI 的数据库工具按名称找连接 |
 | type | TEXT | `DbType`（v1.2 起五种，24 §1） |
-| host / port / database / username | TEXT / INTEGER / TEXT / TEXT | |
+| host / port / database / username | TEXT / INTEGER / TEXT / TEXT | `database` 只保存初始库，空串表示未指定。临时选库不写入此列 |
 | credential_id | TEXT → credentials | 密码；删除连接后删除凭据 |
 | tls_mode | TEXT | `DbTlsMode`（D166）；迁移 `0030_db_tls_mode` 把原来的 `tls = 1` 改为 `verify`，其余为 `off` |
 | created_at / updated_at | INTEGER | |

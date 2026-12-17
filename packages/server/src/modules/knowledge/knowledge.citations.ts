@@ -199,7 +199,7 @@ async function checkCitation(
         report(CitationProblemCode.QueryNotReadonly, err.message);
         return undefined;
       }
-      return { type: CitationType.Database, connection: citation.connection, sql: citation.sql };
+      return citation;
     }
     case CitationType.Web:
       if (!scope.sources.web) {

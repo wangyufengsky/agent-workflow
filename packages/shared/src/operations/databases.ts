@@ -2,8 +2,10 @@ import { z } from 'zod';
 import { settingsSchema } from '../constants/settings.ts';
 import {
   createDbConnectionRequestSchema,
+  dbCatalogsSchema,
   dbConnectionSchema,
   dbSchemaSchema,
+  dbSelectionSchema,
   dbTestResultSchema,
   updateDbConnectionRequestSchema,
 } from '../contracts/api/databases.ts';
@@ -84,7 +86,7 @@ export const testDbConnectionOp = defineOperationContract({
   ...common,
   id: 'databases.test',
   title: 'op.databases.test',
-  description: 'Connect to the database and report the server version or the error',
+  description: 'Connect to the database and report the server version and actual database or the error',
   input: byId,
   output: dbTestResultSchema,
   risk: OperationRisk.Read,
@@ -92,12 +94,24 @@ export const testDbConnectionOp = defineOperationContract({
   credentialFields: [],
 });
 
+export const dbCatalogsOp = defineOperationContract({
+  ...common,
+  id: 'databases.catalogs',
+  title: 'op.databases.catalogs',
+  description: 'List databases visible to the connection account and the initial database (null when none selected)',
+  input: byId,
+  output: dbCatalogsSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/db-connections/:id/catalogs' },
+  credentialFields: [],
+});
+
 export const dbSchemaOp = defineOperationContract({
   ...common,
   id: 'databases.schema',
   title: 'op.databases.schema',
-  description: 'Tables and columns of the connection database',
-  input: byId,
+  description: 'Tables and columns of the requested database. Use databases.catalogs to list choices.',
+  input: byId.extend({ database: dbSelectionSchema }),
   output: dbSchemaSchema,
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/db-connections/:id/schema' },
@@ -110,7 +124,12 @@ export const queryDbOp = defineOperationContract({
   title: 'op.databases.query',
   description:
     "Run one read-only statement in the connection's dialect (SELECT, and SHOW / DESCRIBE / EXPLAIN where the database has them) on a connection; rows and time are limited",
-  input: z.object({ id: z.string(), sql: dbQueryInputSchema.shape.sql, limit: dbQueryInputSchema.shape.limit }),
+  input: z.object({
+    id: z.string(),
+    database: dbSelectionSchema,
+    sql: dbQueryInputSchema.shape.sql,
+    limit: dbQueryInputSchema.shape.limit,
+  }),
   output: dbQueryOutputSchema,
   risk: OperationRisk.Read,
   http: { method: 'POST', path: '/db-connections/:id/query' },

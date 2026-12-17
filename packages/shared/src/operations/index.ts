@@ -103,6 +103,7 @@ import {
 import {
   checkClickhouseDriverOp,
   createDbConnectionOp,
+  dbCatalogsOp,
   dbSchemaOp,
   deleteDbConnectionOp,
   listDatabaseInvestigationsOp,
@@ -542,6 +543,7 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   updateDbConnectionOp,
   deleteDbConnectionOp,
   testDbConnectionOp,
+  dbCatalogsOp,
   dbSchemaOp,
   queryDbOp,
   getAttemptOp,

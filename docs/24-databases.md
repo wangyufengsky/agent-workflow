@@ -31,7 +31,7 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 源码运行前用 JDK 运行 `node scripts/prepare-clickhouse-jdbc.mjs`。脚本编译桥接类并从 Maven Central 获取锁定版本的 SLF4J 文件。离线构建可预先将 `slf4j-api-2.0.17.jar` 和 `slf4j-nop-2.0.17.jar` 放入 `packages/server/jdbc/build/`，校验通过后复用。
 
 - 填写 ClickHouse HTTP(S) 端口，默认 8123，HTTPS 常用 8443。TLS 证书由 Java 信任库校验，连接仅支持 `off` 或 `verify`。
-- 支持连接测试、浏览所填数据库的表和列、查看主键表达式。ClickHouse 主键不保证唯一。
+- 支持连接测试、列出可见库、浏览所选库的表和列、查看主键表达式。ClickHouse 主键不保证唯一。
 - 允许单条 `SELECT`、`SHOW`、`DESCRIBE`、`DESC` 或 `EXPLAIN`，拒绝 `INTO` 和 SQL 内的 `SETTINGS`。JDBC 请求发送 `readonly=1`，达到行数上限时关闭连接。应用限制套接字等待时间和桥接进程总运行时间。可在服务器的只读账号配置档中设置 `max_execution_time`，并仅授予业务数据和所需元数据权限。
 - 大整数、定点数、日期时间和复杂值按 JDBC 文本返回，以保留数值精度。密码经子进程标准输入传递。
 
@@ -80,9 +80,28 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 
 **不支持**：SQL Server 的 Windows / Azure AD 登录与命名实例（需 SQL Browser，请填端口）；PostgreSQL 的 Unix socket；按连接指定 schema（D99）。
 
+### 初始库与多库浏览
+
+所有类型都可以留空数据库名。测试连接显示实际进入的库。默认入口不可访问时，请填写账号有权访问的库名。
+
+| 类型 | 未指定初始库时 | 列库方式 |
+| --- | --- | --- |
+| SQL Server | 使用登录账号的默认库 | `sys.databases` 中在线且 `HAS_DBACCESS` 为 1 的库 |
+| MySQL / GoldenDB | 只连服务器，浏览表结构前先选库 | `information_schema.SCHEMATA` |
+| PostgreSQL / openGauss / GaussDB | 应用先连接 `postgres` | `pg_database` 中允许连接且账号有 CONNECT 权限的非模板库 |
+| ClickHouse | 由 JDBC 选择默认库 | `SHOW DATABASES` |
+
+在「浏览表结构」中切换数据库只影响本次浏览。项目关联以连接为单位，已有和新增关联都允许 AI 访问该账号有权访问的库。若只希望开放单个库，请使用只对该库有权限的账号。
+
+任务和知识问答用 `db_describe({ connection, listDatabases: true })` 列库，随后在每次查结构、只读查询和对应的引用中传入 `database`。助手用 `databases.catalogs` 列库。选库通过驱动参数传入，每次请求独立连接，保持原有项目授权、只读和查询限制。库可见不保证有表的读取权限，访问失败时返回错误，不自动改查其他库。
+
+| 浅色 | 深色 |
+| --- | --- |
+| ![浅色下浏览业务库](assets/24-databases/databases-light.png) | ![深色下浏览业务库](assets/24-databases/databases-dark.png) |
+
 ## 3. 表结构读取
 
-`tables` / `columns` / `indexes` 的范围是**连接的默认 schema**（D99）：MySQL / GoldenDB 为所填数据库；PostgreSQL / openGauss 为 `current_schema()`（通常是 `public`，openGauss 中与用户同名的 schema 存在时为它）；SQL Server 为 `SCHEMA_NAME()`（登录用户的默认 schema，通常是 `dbo`）。其他 schema 的表 AI 仍可在 `db_query` 中写全名查询。
+`tables` / `columns` / `indexes` 的范围是**所选库的默认 schema**（D99）：MySQL / GoldenDB / ClickHouse 为当前数据库；PostgreSQL / openGauss 为 `current_schema()`（通常是 `public`，openGauss 中与用户同名的 schema 存在时为它）；SQL Server 为 `SCHEMA_NAME()`（登录用户的默认 schema，通常是 `dbo`）。其他 schema 的表 AI 仍可在 `db_query` 中写全名查询。
 
 | | MySQL / GoldenDB | PostgreSQL / openGauss | SQL Server |
 | --- | --- | --- | --- |
@@ -185,7 +204,7 @@ openGauss 的口令存储方式由 `password_encryption_type` 决定：0 为 md5
 | 单元 | `databases.sql.test.ts` | 三种方言各自的放行与拒绝（引号、注释、美元引号、方括号、不带分号的第二条语句、拒绝表） |
 | 集成 | `databases.int.test.ts` | MySQL 8.4（原有）；GoldenDB 类型的连接指向同一个 MySQL 容器：测试连接、浏览、只读事务拒绝写入的函数 |
 | 集成 | `databases.engines.int.test.ts` | PostgreSQL 17.6、openGauss 7（只用 sha256 认证）、SQL Server 2022，表驱动的同一组用例：测试连接与版本、浏览表结构（注释、行数、列、主键）、`db_describe` 的列与索引、值的 JSON 表示、`limit` 截断、写语句被拒绝（PostgreSQL 一族另测会写入的函数被只读事务拒绝）、超时、SQL 错误 |
-| E2E | `pro-databases.browser.spec.ts`（J21） | 浏览器：添加 PostgreSQL 连接（切换类型后端口变为 5432）→ 测试连接显示版本 → 浏览表结构 → 关联项目 → 知识问答勾选数据库，研究员（FakeOpencode）调用 `db_query` 并引用 → 打开引用看到在 PostgreSQL 上重新执行的行 |
+| E2E | `pro-databases.browser.spec.ts`（J21） | 浏览器：添加 PostgreSQL 连接（切换类型后端口变为 5432）→ 不填库名，测试连接显示版本和实际库 → 切到业务库浏览表结构并切回 → 关联项目 → 知识问答勾选数据库，研究员（FakeOpencode）调用 `db_query` 并引用 → 打开引用看到在 PostgreSQL 上重新执行的行 |
 
 容器镜像需要先拉取：
 
@@ -210,6 +229,6 @@ MySQL 为必需（`pnpm verify`，与原来相同）。另外三个镜像没有�
 
 项目助手或工作流步骤在项目已绑定的数据库上发起调查。调查固定在该项目、调用者所属的任务或对话，以及当时有效的连接授权。任务内各步骤可持调查 ID 追问，实际发起步骤的尝试 ID 随该轮记录。助手只能在原对话内续问。修改连接设置（包括密码）或移除连接授权后，原调查仍保留证据，续问须新建调查。重新绑定同一连接会生成新的授权标识。
 
-每项调查在应用数据目录拥有独立的 OpenCode 会话和工作目录，禁止原生工具。追问沿用此会话。后端验证分析员提出的数据库动作，并通过现有只读驱动执行，沿用语句限制和超时。每轮最多处理 8 个模型动作，单次查询向模型提供最多 20 行的有限样本。查询证据记录实际 SQL、返回行数、耗时和截断状态。返回行数反映取回的样本，表中记录总数需要用显式的计数查询确认。表描述最多向模型传递 100 项。应用调查历史保留最近 20 轮和证据摘要，数据库原始结果行留在分析员会话上下文中。
+每项调查在应用数据目录拥有独立的 OpenCode 会话和工作目录，禁止原生工具。追问沿用此会话。后端验证分析员提出的数据库动作，并通过现有只读驱动执行，沿用语句限制和超时。每轮最多处理 8 个模型动作，单次查询向模型提供最多 20 行的有限样本。调查可以列出可见库，再按次指定库名。查询证据记录指定的库名、实际 SQL、返回行数、耗时和截断状态。返回行数反映取回的样本，表中记录总数需要用显式的计数查询确认。库名列表和表描述每次最多向模型传递 100 项。应用调查历史保留最近 20 轮和证据摘要，数据库原始结果行留在分析员会话上下文中。
 
 取消会停止模型及后续数据库动作。已经发送给数据库的只读查询仍受驱动的惯常超时约束。应用重启时，未完成的轮次标为中断，之前记录的证据仍可读取。原生会话缺失时显示提示，由用户新建调查。删除任务、对话、项目或数据库连接时级联清理调查记录，应用清理相应的原生会话。运行时离线时保留清理记录，恢复后继续。

@@ -55,7 +55,7 @@ async function open(target: DbTarget, requestTimeoutMs: number): Promise<Connect
     authentication: { type: 'default', options: { userName: target.username, password: target.password } },
     options: {
       port: target.port,
-      database: target.database,
+      ...(target.database ? { database: target.database } : {}),
       // Without encryption tedious still encrypts the login packet. `no_verify` takes any certificate (D166).
       encrypt: target.tlsMode !== DbTlsMode.Off,
       trustServerCertificate: target.tlsMode === DbTlsMode.NoVerify,
@@ -183,14 +183,32 @@ const OBJECT_OF = (schema: string, table: string) => `OBJECT_ID(QUOTENAME(${sche
  * writes (24 §4.3) and the batch runs in a transaction that is never committed.
  */
 export const sqlServerDriver: DbDriver = {
-  serverVersion: (target) =>
+  probe: (target) =>
     withConnection(target, INTROSPECTION_TIMEOUT_MS, async (connection) => {
       const [row] = z
-        .array(z.object({ version: z.string() }))
-        .parse(await run(connection, `SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)) AS version`));
+        .array(z.object({ version: z.string(), database: z.string() }))
+        .parse(
+          await run(
+            connection,
+            `SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)) AS version, DB_NAME() AS [database]`,
+          ),
+        );
       if (row === undefined) throw new Error('SERVERPROPERTY returned no row');
-      return row.version;
+      return { serverVersion: row.version, database: row.database };
     }),
+
+  catalogs: (target) =>
+    withConnection(target, INTROSPECTION_TIMEOUT_MS, async (connection) =>
+      z
+        .array(z.object({ name: z.string() }))
+        .parse(
+          await run(
+            connection,
+            'SELECT name FROM sys.databases WHERE state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY name',
+          ),
+        )
+        .map((row) => row.name),
+    ),
 
   tables: (target) =>
     withConnection(target, INTROSPECTION_TIMEOUT_MS, async (connection) => {
