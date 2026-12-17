@@ -27,6 +27,7 @@ import {
   sessionRequests as requests,
   sessionWaits as waits,
 } from './assistant.sessions.table.ts';
+import type { WaitAction } from './assistant.task-wait.ts';
 
 type Wait = typeof waits.$inferSelect;
 type Request = typeof requests.$inferSelect;
@@ -109,6 +110,7 @@ export function createSessionWaits(
     const summaries = new Map(callbacks.summaries(rows).map((item) => [item.id, item]));
     return {
       wait: info(wait),
+      ...(wait.mode === Mode.Time && { now: clock.now() }),
       ...(wait.mode === Mode.Time &&
         !wait.originId &&
         wait.sourceSeq && { userTask: checks.source(wait.ownerId, wait.sourceSeq), sourceSeq: wait.sourceSeq }),
@@ -212,7 +214,7 @@ export function createSessionWaits(
         ? row.subjectId
         : null;
   }
-  function register(input: SessionWaitInput, invocation?: WorkInvocation) {
+  function register(input: SessionWaitInput & WaitAction, invocation?: WorkInvocation) {
     return unit.transact(() => {
       const { id: ownerId, clientKey, mode, reason, resumeInstruction, delaySeconds, at } = input;
       const intentHash = digest(input);
@@ -232,10 +234,7 @@ export function createSessionWaits(
       if (deadlineAt !== null && (!Number.isSafeInteger(deadlineAt) || deadlineAt <= now)) throw invalid();
       const ids = input.members ?? [];
       if (mode === Mode.Time && ids.length)
-        throw new AppError(
-          ErrorCode.ValidationFailed,
-          'For mode time, omit members. Task IDs are bound from the original user request. Retry with only mode, delaySeconds or at, reason and resumeInstruction.',
-        );
+        throw new AppError(ErrorCode.ValidationFailed, 'For mode time, omit members. Use onWake for a new timer.');
       if (mode === Mode.Time ? !deadlineAt : ids.length === 0) throw invalid();
       const rows = ids.length
         ? db
@@ -246,9 +245,14 @@ export function createSessionWaits(
         : [];
       if (rows.length !== ids.length || rows.some((row) => row.status === R.Notified)) throw sessionDenied();
       const parentId = origin(invocation);
+      if (
+        (input.onWake || input.taskId || input.maxChecks || input.repeatAfterSeconds) &&
+        (mode !== Mode.Time || !invocation?.sourceSeq || invocation.followUp || invocation.dispatch)
+      )
+        throw sessionDenied();
       const task =
         mode === Mode.Time && deadlineAt && invocation && !parentId
-          ? checks.registration(ownerId, invocation, now, deadlineAt)
+          ? checks.registration(ownerId, invocation, now, deadlineAt, input)
           : undefined;
       if (invocation?.dispatch && !task) {
         if (!parentId || rows.some((row) => row.parentId !== parentId)) throw sessionDenied();

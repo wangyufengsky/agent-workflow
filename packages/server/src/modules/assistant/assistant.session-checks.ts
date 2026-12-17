@@ -26,6 +26,7 @@ import {
   mayContinue,
   planTaskWait,
   reserved,
+  type WaitAction,
   type WorkPlan,
   workPlanSchema,
 } from './assistant.task-wait.ts';
@@ -197,13 +198,14 @@ export function createSessionChecks(
       throw sessionDenied();
     return { plan, row };
   }
-  function registration(id: string, invocation: WorkInvocation, now: number, deadline: number) {
+  function registration(id: string, invocation: WorkInvocation, now: number, deadline: number, task: WaitAction) {
     const prev = invocation.dispatch;
     if (!invocation.followUp && !prev) {
       const { sourceSeq, turnId } = invocation;
-      if (!sourceSeq) return;
+      if (!sourceSeq) throw sessionDenied();
       const plan = planTaskWait(
         source(id, sourceSeq),
+        task,
         now,
         deadline,
         access.conversation(id).projectId,

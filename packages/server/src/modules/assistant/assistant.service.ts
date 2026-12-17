@@ -476,8 +476,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     });
     const rendered = [
       base,
-      'Use agent-workflow-app_list_session_targets then contact_session per question. Grants cover sources. Forward extra material only on explicit request and confirmation. Call wait_for_sessions once (all, exact requestIds, no notices or confirmations). Correct rejected IDs from receipts without resending. End on registration. Never poll or treat receipts as answers.',
-      'Use manage_session_schedule for independent checks here. Approval required. cancel_session_work covers own requests and waits.',
+      'For other sessions, use agent-workflow-app_list_session_targets then contact_session per question. Grants cover sources. Forward extra material only on explicit request and confirmation. Await replies once with wait_for_sessions (all, exact request IDs, no notices or confirmations). Correct rejected IDs from receipts without resending. Never poll or treat receipts as answers.',
+      'For a one-off delay in this conversation use agent-workflow-app_wait_for_sessions (time). End the turn on registration. Independent schedules use manage_session_schedule and require approval. cancel_session_work covers own requests and waits.',
     ]
       .filter(Boolean)
       .join('\n\n');

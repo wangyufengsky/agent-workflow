@@ -220,7 +220,7 @@ it('拒绝跨三方的阻塞环，全部失败也只汇总一轮', async () => {
 });
 it('模型拟定等待后不能再派任务，失败轮次不会激活等待；成功轮次在指定时刻唤醒', async () => {
   await pause(a, A.Resume);
-  const args = { mode: 'time', delaySeconds: 10, reason: '检查构建', resumeInstruction: '只分析' };
+  const args = { mode: 'time', onWake: 'remind', delaySeconds: 10, reason: '检查构建', resumeInstruction: '只分析' };
   t.fake.enqueue(
     script().callAppTool('wait_for_sessions', args).callAppTool('projects_list', {}).error('APIError', 'synthetic'),
   );

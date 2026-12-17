@@ -264,6 +264,7 @@ it('延迟等待被插话取代，独立一次性检查仍只执行一轮', asyn
   t.fake.enqueue(
     script().callAppTool('wait_for_sessions', {
       mode: 'time',
+      onWake: 'remind',
       delaySeconds: 600,
       reason: '等一会',
       resumeInstruction: '过时的请求',

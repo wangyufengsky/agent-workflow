@@ -87,6 +87,7 @@ export async function orderJourney() {
       return [
         call(Tool.SessionWait, {
           mode: 'time',
+          onWake: 'remind',
           delaySeconds: 600,
           reason: '等待构建',
           resumeInstruction: '十分钟后检查旧构建',

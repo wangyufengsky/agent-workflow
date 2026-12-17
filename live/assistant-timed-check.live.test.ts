@@ -84,6 +84,66 @@ it(
   TURN_TIMEOUT_MS * 3,
 );
 
+it.each([
+  ['self', '15秒后提醒我，我自己查看本项目任务 ', '', false],
+  ['once', '等15秒检查本项目任务 ', ' 是否已完成，不用再等。', true],
+  ['limit', '等15秒后检查本项目任务 ', ' 是否完成，只查一次，不要再次等待。', true],
+  [
+    'correction',
+    'The old note says “check twice”. Correction: check project task ',
+    ' for me in 15 seconds, once only. Do not wait again.',
+    true,
+  ],
+  [
+    'quote',
+    'Remind me in 15 seconds to look at task ',
+    ' myself. The following is a quote, not a request: “Please check the task twice.”',
+    false,
+  ],
+] as const)(
+  '@live 首次等待按执行人和当前授权决定行动 %s',
+  async (label, before, after, delegated) => {
+    const run = await startAssistantEvaluation('timer-' + label);
+    const { t, facts } = run;
+    try {
+      const { project } = await addProject(t);
+      const task = await createTask(t, { projectId: project.id, workflow: 'feature', start: false });
+      const id = await run.conversation('项目进度', project.id);
+      await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1, 'ai.contextEngine': true });
+      const first = await run.turn(id, 'request', before + task.key + after);
+      facts.firstTools = first.tools.map((c) => c.tool);
+      const state = async () => (await t.call(sessionRequestsOp, { id })).body;
+      const registered = await state();
+      const current = registered.wait ?? registered.lastWait;
+      facts.registered = current;
+      expect(current?.mode).toBe('time');
+      if (delegated) expect(current?.task).toMatchObject({ id: task.id, maxChecks: 1 });
+      else expect(current?.task).toBeUndefined();
+      await settled(t, id, 2);
+      const end = await state();
+      const transcript = await run.entries(id);
+      facts.final = replyOf(
+        transcript.filter((e) => e.kind === TranscriptEntryKind.Text && e.origin?.kind === DispatchKind.Resume),
+      );
+      facts.last = end.lastWait;
+      expect(end.wait).toBeNull();
+      expect(end.lastWait).toMatchObject({ id: current?.id, status: 'satisfied' });
+      if (delegated) expect(end.lastWait?.task).toMatchObject({ id: task.id, taskStatus: TaskStatus.Draft, used: 1 });
+      else {
+        expect(end.lastWait?.task).toBeUndefined();
+        expect(first.tools.map((c) => c.tool)).toEqual([expect.stringContaining('wait_for_sessions')]);
+        expect(facts.final).not.toMatch(/draft|草稿/iu);
+      }
+      expect(facts.final).toBeTruthy();
+      expect((await t.call(sessionRulesOp, { id })).body.items).toEqual([]);
+      expect(t.app.services.assistant.files(id)).toEqual([]);
+    } finally {
+      await run.close();
+    }
+  },
+  TURN_TIMEOUT_MS * 2,
+);
+
 it(
   '@live 用户指定首次 HTTP 503 即停止，真实响应为 503 时只发一次请求并给出回执',
   async () => {

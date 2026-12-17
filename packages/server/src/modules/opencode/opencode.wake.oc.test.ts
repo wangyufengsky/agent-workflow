@@ -277,7 +277,7 @@ it('@opencode R-F 普通用户消息跨冷启和压缩只核对原项目任务�
     }
     if (!user.includes('"wait"')) {
       if (receipt || !tools.some((t) => t.function.name === wait)) return '缺少登记条件';
-      return [{ name: wait, args: delayed }];
+      return [{ name: wait, args: { ...delayed, onWake: 'check', taskId, maxChecks: 2 } }];
     }
     if (!user.includes('"taskStatus":"draft"') || !user.includes('"maxChecks":2')) return '未看到当次任务状态';
     if (!receipt) {

@@ -14,7 +14,7 @@ export {
   visibleText,
   writeAction,
 } from './checkpoint.ts';
-export { sensitiveContext } from './evidence.ts';
+export { publicText, sensitiveContext } from './evidence.ts';
 export { CHECKPOINT_VERSION } from './limits.ts';
 
 export {

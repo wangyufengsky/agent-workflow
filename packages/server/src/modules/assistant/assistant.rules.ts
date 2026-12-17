@@ -11,7 +11,6 @@ import {
   type RuleReport,
   ruleEvidenceSource,
   RuleRunStatus as S,
-  SessionWaitMode,
   sessionRuleRunsOp,
   sessionRulesOp,
   ScheduleRunTrigger as T,
@@ -260,23 +259,7 @@ export function createSessionRules(
   const base = exchange.work;
   const work: AutomaticWork = {
     ...base,
-    prepare(row) {
-      if (row.kind === K.Schedule) return prepare(row);
-      const input = base.prepare(row);
-      if (row.kind === K.Resume) {
-        const wait = exchange.waits.byId(row.subjectId);
-        if (wait?.mode === SessionWaitMode.Time && !wait.originId && !wait.workId) {
-          return {
-            ...input,
-            atSend: async () => {
-              const evidence = await facts(row.conversationId);
-              return { ...(await input.atSend()), evidence };
-            },
-          };
-        }
-      }
-      return input;
-    },
+    prepare: (row) => (row.kind === K.Schedule ? prepare(row) : base.prepare(row)),
     submit: (row) => (row.kind === K.Schedule ? submit(row) : base.submit(row)),
     finish: (row) => (row.kind === K.Schedule ? finish(row) : base.finish(row)),
     currentState: (id) => [base.currentState(id), view.state(id)].filter(Boolean).join('\n'),

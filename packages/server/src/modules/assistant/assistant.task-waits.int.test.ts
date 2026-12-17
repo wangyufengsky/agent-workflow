@@ -29,6 +29,14 @@ const arm = (seconds = 15) =>
   script()
     .callAppTool(wait, { ...args, delaySeconds: seconds })
     .text('已登记');
+const remind = () =>
+  script()
+    .callAppTool(wait, { ...args, onWake: 'remind' })
+    .text('已登记提醒');
+const delegate = (id: string, maxChecks?: number) =>
+  script()
+    .callAppTool(wait, { ...args, onWake: 'check', taskId: id, maxChecks })
+    .text('已登记检查');
 const status = async () => (await t.call(sessionRequestsOp, { id })).body;
 async function tick(ms = 0) {
   clock.advance(ms);
@@ -57,7 +65,7 @@ afterEach(async () => t.close());
 
 it.each(['before', 'reserved', 'observed'])('R-F 领取中断于 %s，重启后同次观察只续做一次', async (at) => {
   const task = await createTask(t, { projectId, workflow: 'feature', start: false });
-  await start(request(task.key));
+  await start(request(task.key), delegate(task.key, 2));
   const { dataDir, fake } = t;
   const file = join(dataDir, 'app.db');
   const backup = join(dataDir, 'checkpoint.db');
@@ -119,7 +127,7 @@ it.each(['before', 'reserved', 'observed'])('R-F 领取中断于 %s，重启后�
 it.each(['id', 'key'] as const)('R-F 通过 %s 绑定本项目任务，重启后在回复前核实并限制到两次', async (by) => {
   const task = await createTask(t, { projectId, workflow: 'feature', start: false });
   const text = request(task[by]);
-  await start(text);
+  await start(text, delegate(task[by], 2));
   const first = (await status()).wait;
   expect(first).toMatchObject({
     status: 'waiting',
@@ -185,7 +193,7 @@ it.each(['missing', 'other'] as const)(
               requirement: secret,
             })
           ).id;
-    await start(request(ref));
+    await start(request(ref), delegate(ref, 2));
     t.fake.enqueue(arm());
     await wake();
     expect(t.fake.prompts).toHaveLength(2);
@@ -206,7 +214,7 @@ it.each(['stop', 'cancel', 'revoke', 'user', 'expired'] as const)(
   'R-F 普通时间等待在 %s 后不再取得任务状态',
   async (mode) => {
     const task = await createTask(t, { projectId, workflow: 'feature', start: false });
-    await start(request(task.id));
+    await start(request(task.id), delegate(task.id, 2));
     const pending = (await status()).wait;
     if (!pending?.task) throw new Error('Missing bound work');
     if (mode === 'cancel') await t.call(changeSessionWaitOp, { id, waitId: pending.id, action: 'cancel' });
@@ -219,15 +227,20 @@ it.each(['stop', 'cancel', 'revoke', 'user', 'expired'] as const)(
     expect(t.fake.prompts).toHaveLength(mode === 'user' ? 2 : 1);
   },
 );
-it.each(['once', 'different', 'faster', 'later'] as const)(
+it.each(['once', 'different', 'faster', 'later', 'rebind'] as const)(
   'R-F 不得在恢复时扩大用户给出的次数或间隔（%s）',
   async (mode) => {
     const target = randomUUID();
-    await start(mode === 'once' ? '15秒后只查一次本项目的任务 ' + target + ' 是否完成' : request(target));
+    await start(
+      mode === 'once' ? '15秒后只查一次本项目的任务 ' + target + ' 是否完成' : request(target),
+      delegate(target, mode === 'once' ? 1 : 2),
+    );
     const attempt =
-      mode === 'different'
-        ? { ...args, resumeInstruction: '现在换个任务 ' + randomUUID(), delaySeconds: 150000 }
-        : { ...args, delaySeconds: mode === 'faster' ? 1 : mode === 'later' ? 60 : 15 };
+      mode === 'rebind'
+        ? { ...args, onWake: 'check', taskId: target, maxChecks: 12 }
+        : mode === 'different'
+          ? { ...args, resumeInstruction: '现在换个任务 ' + randomUUID(), delaySeconds: 150000 }
+          : { ...args, delaySeconds: mode === 'faster' ? 1 : mode === 'later' ? 60 : 15 };
     t.fake.enqueue(script().callAppTool(wait, attempt).text('本次结束'));
     await wake();
     expect(t.fake.prompts).toHaveLength(2);
@@ -246,8 +259,17 @@ it.each([
   expect(JSON.stringify(t.fake.toolCalls[0]?.result)).toMatch(/target|task ID/i);
   expect((await status()).wait).toBeNull();
 });
+it.each(['> ', '\x60\x60\x60\n', '~~~\n', 'password =\n', 'X-', ''])(
+  'R-F 来源不含该任务或超出检查次数时拒绝登记（%s）',
+  async (prefix) => {
+    const task = await createTask(t, { projectId, workflow: 'feature', start: false });
+    await start('Check in 15 seconds.\n' + prefix + task.key, delegate(task.key, prefix ? 1 : 13));
+    expect(t.fake.toolCalls[0]?.isError).toBe(true);
+    expect((await status()).wait).toBeNull();
+  },
+);
 it('R-F 普通一次性提醒和引用中的任务没有新增权限', async () => {
-  await start('15秒后提醒我休息。\n> ' + request(randomUUID()));
+  await start('15秒后提醒我休息。\n> ' + request(randomUUID()), remind());
   expect((await status()).wait?.task).toBeUndefined();
   t.fake.enqueue(script().callAppTool(check, { action: 'check' }).callAppTool(wait, args).text('到了'));
   await wake();
@@ -257,7 +279,7 @@ it('R-F 普通一次性提醒和引用中的任务没有新增权限', async () 
 
 it('R-F 唤醒时已没有完整的下次等待间隔，仅报告本次结果', async () => {
   const task = await createTask(t, { projectId, workflow: 'feature', start: false });
-  await start(request(task.id));
+  await start(request(task.id), delegate(task.id, 2));
   const pending = (await status()).wait;
   if (!pending?.task) throw new Error('Missing bound work');
   t.fake.enqueue(arm());
@@ -271,7 +293,7 @@ it('R-F 唤醒时已没有完整的下次等待间隔，仅报告本次结果', 
 
 it('R-F 登记后临时项目任务完成，按新状态停止，不得再等', async () => {
   const task = await taskInReview(t, projectId, { 'sample.ts': 'export const n = 7;\n' });
-  await start(request(task.id));
+  await start(request(task.id), delegate(task.id, 2));
   expect((await status()).wait?.task).toMatchObject({ id: task.id, used: 0 });
   const done = await t.call(deliverTaskOp, { id: task.id, strategy: 'squash' });
   expect(done.body.status).toBe(TaskStatus.Completed);
@@ -293,7 +315,7 @@ it('R-F 登记后临时项目任务完成，按新状态停止，不得再等', 
 it('R-F 暂停期间不检查。恢复后只能继续原任务，提议里的其他编号不产生授权', async () => {
   const task = await createTask(t, { projectId, workflow: 'feature', start: false });
   const decoy = randomUUID();
-  await start(request(task.id));
+  await start(request(task.id), delegate(task.id, 2));
   const change = (action: 'pause' | 'resume') => t.call(changeAssistantAutomationOp, { id, generation: 0, action });
   expect((await change('pause')).status).toBe(200);
   await tick(15000);
@@ -327,16 +349,28 @@ it('R-F 时间等待不能把任务 ID 用作来信成员，错误说明可直�
 });
 
 it.each([
+  '15秒后提醒我，我自己查看本项目任务 ',
+  'I will check it myself. In fifteen seconds just remind me about ',
   '等15秒提醒我自己查看本项目的任务 ',
   '15秒后提醒我去查本项目任务 ',
   '15秒后提醒我，别自动查询任务 ',
   'Remind me in 15 seconds to check task ',
 ])('R-F 用户自己要查的普通提醒不授予检查工具 %s', async (reminder) => {
   const task = await createTask(t, { projectId, workflow: 'feature', start: false });
-  await start(reminder + task.id);
+  await start(reminder + task.id, remind());
   const active = (await status()).wait;
   expect(active?.status).toBe('waiting');
   expect(active?.task).toBeUndefined();
+  const read = vi.spyOn(t.app.services.tasks, 'statusInProject');
+  const list = vi.spyOn(t.app.services.tasks, 'list');
+  t.fake.enqueue(script().text('到时间了'));
+  await wake();
+  expect(read).not.toHaveBeenCalled();
+  expect(list).not.toHaveBeenCalled();
+  const notice = JSON.parse(t.fake.prompts.at(-1)?.text ?? '{}');
+  expect(notice.wait.task).toBeUndefined();
+  expect(notice.evidence?.recent).toBeUndefined();
+  expect(JSON.stringify(notice)).not.toContain(TaskStatus.Draft);
 });
 it.each(['截止到 15:30', '仅允许检查到今天中午', '最多 13 次', '最多三次，绝对不要自动检查'])(
   'R-F 无法落实的截止、次数或禁止要求不产生跟进授权 %s',
@@ -348,6 +382,25 @@ it.each(['截止到 15:30', '仅允许检查到今天中午', '最多 13 次', '
 );
 it('R-F 日常中文时长与项目任务短编号可直接登记，不把指令中的无关数字算进次数', async () => {
   const task = await createTask(t, { projectId, workflow: 'feature', start: false });
-  await start('十五秒后核对 ' + task.key + ' 的状态，未完成再等十五秒，最多检查两次。');
+  await start('十五秒后核对 ' + task.key + ' 的状态，未完成再等十五秒，最多检查两次。', delegate(task.key, 2));
   expect((await status()).wait?.task).toMatchObject({ id: task.id, used: 0, maxChecks: 2 });
 });
+
+it.each(['只查一次，不要再次等待', '不用再等', 'Check once only. No further waits.'])(
+  'R-F 委托读取一次，后继不能增加检查（%s）',
+  async (limit) => {
+    const task = await createTask(t, { projectId, workflow: 'feature', start: false });
+    await start('等15秒后检查本项目任务 ' + task.key + ' 是否完成，' + limit, delegate(task.key));
+    expect((await status()).wait?.task).toMatchObject({ id: task.id, maxChecks: 1, used: 0 });
+    t.fake.enqueue(arm());
+    await wake();
+    expect(JSON.parse(t.fake.prompts.at(-1)?.text ?? '{}')).toMatchObject({
+      nextAction: 'report',
+      wait: { task: { taskStatus: TaskStatus.Draft, used: 1 } },
+    });
+    expect(t.fake.toolCalls.at(-1)?.isError).toBe(true);
+    expect((await status()).wait).toBeNull();
+    await tick(15000);
+    expect(t.fake.prompts).toHaveLength(2);
+  },
+);

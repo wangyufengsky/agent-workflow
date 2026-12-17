@@ -18,6 +18,7 @@ import { digest, sessionDenied } from './assistant.session-access.ts';
 import { ruleReceipt } from './assistant.session-checks.ts';
 import { inspectArgs } from './assistant.session-files.ts';
 import type { SessionExchange } from './assistant.sessions.ts';
+import { waitAction } from './assistant.task-wait.ts';
 import type { AssistantTool, AssistantToolContext } from './assistant.tools.ts';
 
 export function checkedInvocation(assistant: AssistantService, ctx: AssistantToolContext, tool: string) {
@@ -48,6 +49,7 @@ const manage = z.strictObject({
   spec: ruleSpecSchema.optional(),
   before: z.int().positive().optional(),
 });
+const wait = sessionWaitArgs.extend(waitAction.shape);
 const checkWork = z.strictObject({ action: z.enum(['check', 'save']) });
 const cancelWork = z.strictObject({ kind: z.enum(['request', 'wait']), id: z.string().min(1) });
 
@@ -203,12 +205,17 @@ export function sessionTools(
     {
       name: Tool.SessionWait,
       description:
-        'Wait once. Timer/task: {mode:"time",delaySeconds,reason,resumeInstruction}, omit members. Use at (ISO offset) for exact time. Replies: any/all, optional deadline. End turn on registration.',
-      input: sessionWaitArgs,
+        'Wait once. For time choose delaySeconds OR at (ISO offset) and omit members. New timer: onWake=remind alone or onWake=check with exact taskId from the latest direct request. Checks start at wake. For other scopes or custom deadlines ask for follow-up settings. Replies: any/all with members. End the turn on registration.',
+      input: wait,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.SessionWait);
-        const wait = exchange.waits.register({ id, clientKey, ...sessionWaitArgs.parse(input) }, invocation);
-        return { waitId: wait.id, status: wait.status, deadlineAt: wait.deadlineAt, instruction: 'End your turn now.' };
+        const entry = exchange.waits.register({ id, clientKey, ...wait.parse(input) }, invocation);
+        return {
+          waitId: entry.id,
+          status: entry.status,
+          deadlineAt: entry.deadlineAt,
+          instruction: 'End your turn now.',
+        };
       },
     },
     {
