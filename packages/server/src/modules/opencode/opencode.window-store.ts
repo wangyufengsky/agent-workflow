@@ -156,7 +156,8 @@ export function createWindowStore(
       stored.scopeDigest === bound.epoch &&
       stored.uptoMessageId === state.last &&
       manifest &&
-      manifest.digest === digest([state.digest, stored.summaryText, stored.managerModel, manifest.access]) &&
+      manifest.digest ===
+        digest([state.digest, state.recent, stored.summaryText, stored.managerModel, manifest.access]) &&
       state.generation === saved?.generation &&
       intact(bound.sessionId, state)
         ? {
@@ -242,7 +243,11 @@ export function createWindowStore(
         uptoMessageId: state.last,
         managerModel: model,
         scopeDigest: bound.epoch,
-        manifest: JSON.stringify({ version: 2, digest: digest([state.digest, summaryText, model, access]), access }),
+        manifest: JSON.stringify({
+          version: 2,
+          digest: digest([state.digest, state.recent, summaryText, model, access]),
+          access,
+        }),
       };
       db.insert(summaries).values(value).onConflictDoUpdate({ target: summaries.sessionId, set: value }).run();
       remember(sessionId, state);

@@ -8,6 +8,7 @@ import {
   inputBand,
   type Messages,
   modelInputBudget,
+  revision,
   verifyPrefix,
 } from '@aw/shared/context';
 import { afterAll, expect, it } from 'vitest';
@@ -544,6 +545,28 @@ it('K08 同一消息的延迟通知不使本轮失效，新增、修改或撤销
   expect(sourceChanged(message, { ...text, id: 'new' })).toBe(true);
   expect(sourceChanged(message, { ...text, text: '禁止执行' })).toBe(true);
   expect(sourceChanged(message, { ...text, ignored: true })).toBe(true);
+});
+
+it('K08 退出前缀已核验时仍核对参与生成的近期更正，追加不影响采用', () => {
+  const { history } = fixture('text', 222872);
+  const prior = checkpoint(history, 2, new Set(), hash, 0)?.state;
+  const correction = history[2];
+  if (!prior || !correction) throw new Error('Missing history');
+  const checkpointWithTail = { ...prior, recent: [{ seq: 3, digest: revision(correction, hash) }] };
+  const scope = {
+    epoch: 's',
+    generation: 1,
+    checkpoint: checkpointWithTail,
+    intent: 'request',
+    summary: { summaryText: 'Use violet-report.pdf', uptoMessageId: prior.last },
+  };
+  expect(validateWindow(history, scope, prior.digest).summary).toEqual(scope.summary);
+  correction.parts.length = 0;
+  for (const cached of [prior.digest, undefined]) {
+    const next = validateWindow(history, scope, cached);
+    expect(next.reset).toBe(true);
+    expect(next.summary).toBeUndefined();
+  }
 });
 
 it('K08 已验证水位只访问新增正文，不再探测每条旧消息的工具状态', () => {

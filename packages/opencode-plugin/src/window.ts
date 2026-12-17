@@ -78,14 +78,7 @@ export function activeHistory(history: Messages, prior?: WindowCheckpoint) {
 }
 export function validateWindow(history: Messages, scope: WindowScope, verified?: string) {
   const prior = scope.checkpoint;
-  if (!prior) return scope;
-  if (
-    (prior.digest === verified &&
-      history[prior.through - 1]?.info.id === prior.last &&
-      history[0]?.info.id === prior.first) ||
-    verifyPrefix(history, prior, hash)
-  )
-    return scope;
+  if (!prior || verifyPrefix(history, prior, hash, verified)) return scope;
   const { checkpoint: _, summary: __, ...reset } = scope;
   return { ...reset, reset: true };
 }

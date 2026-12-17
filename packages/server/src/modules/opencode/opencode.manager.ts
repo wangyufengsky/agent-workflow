@@ -172,21 +172,18 @@ export function createAssistantManager(deps: Services) {
         throw conflict('destination_not_allowed');
       const permit = await sourcePolicy(opencode, bound, agent, signal);
       const groups = material(initial.slice(prior?.through ?? 0, end), users, permit, crossProvider);
-      const recent = material(initial.slice(end), users, permit, crossProvider);
-      const tools = [
-        ...new Set([
-          recallToolName(owner.kind),
-          ...(summary?.access.tools ?? []),
-          ...groups.concat(recent).flatMap((group) => group.flatMap((row) => (row.tool ? [row.tool] : []))),
-        ]),
-      ];
-      const access = { tools, digest: digest(permit.scope(tools)) };
+      const tail = initial.slice(end);
+      const recent = material(tail, users, permit, crossProvider);
+      const seen = new Set(recent.flat().map((p) => p.messageId));
+      const versions = tail.flatMap((row, i) =>
+        seen.has(row.info.id) ? [{ seq: end + i + 1, digest: revision(row, digest) }] : [],
+      );
       // 管理员同样通过最终请求闸门。按其净输入和安全量分段，另留原生模板空间。
       const max = Math.floor(target.inputBudget * SOFT_BUDGET_RATIO);
       const capacity = (max - windowMargin(max) - 2048) * DEFAULT_BYTES_PER_TOKEN - Buffer.byteLength(instruction);
       ensureCurrent();
       audit('generating');
-      const summaryText = await roll(groups, recent, summary?.summaryText, capacity, async (text) => {
+      const { summaryText, usedRecent } = await roll(groups, recent, summary?.summaryText, capacity, async (text) => {
         ensureCurrent();
         return deps.sessions.call(
           {
@@ -232,16 +229,16 @@ export function createAssistantManager(deps: Services) {
         );
       });
       audit('generated');
-      // 新到的消息留在水位之后。管理员读过的来源包括未归档的近期段。
-      const fresh = await history();
-      if (
-        !verifyPrefix(fresh, state, digest) ||
-        initial.slice(end).some((m, i) => {
-          const current = fresh[end + i];
-          return !current || revision(m, digest) !== revision(current, digest);
-        })
-      )
-        throw conflict('source_changed');
+      if (usedRecent) state.recent = versions;
+      const tools = [
+        ...new Set([
+          recallToolName(owner.kind),
+          ...(summary?.access.tools ?? []),
+          ...groups.concat(usedRecent ? recent : []).flatMap((group) => group.flatMap((p) => (p.tool ? [p.tool] : []))),
+        ]),
+      ];
+      const access = { tools, digest: digest(permit.scope(tools)) };
+      if (!verifyPrefix(await history(), state, digest)) throw conflict('source_changed');
       if (access.digest !== digest((await sourcePolicy(opencode, bound, agent, signal)).scope(tools)))
         throw conflict('scope_changed');
       ensureCurrent();

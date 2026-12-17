@@ -603,7 +603,65 @@ it('K08 稳定的纯文本摘要续发只核验一次，来源失效时重新查
   await finishNext();
 });
 
-it.each([2, 3])('R-A/B 旧版 v%i 检查点即使校验值有效也须重读原文，连续两次手动压缩只重建一次', async (version) => {
+it('K08 生成时近期更正被编辑，保留原水位，不得用已撤销的材料发布', async () => {
+  const part = history[2]?.parts[0];
+  if (part?.type !== 'text') throw new Error('Missing user input');
+  vi.mocked(t.fake.promptDocument).mockImplementationOnce(async ({ text }) => {
+    expect(JSON.parse(text).recent[0].text).toBe(part.text);
+    part.text = '撤回，改为只看原件';
+    return result;
+  });
+  const response = await handoffWindow(t, directory, sessionId, history, 2);
+  expect(response.statusCode).toBeGreaterThanOrEqual(400);
+  expect((await detail()).summary).toBeNull();
+  await finish();
+});
+
+it('K08 重启后仍核验近期更正，撤销后不得再次交接', async () => {
+  expect((await handoffWindow(t, directory, sessionId, history, 2)).statusCode).toBe(200);
+  await finish();
+  const { dataDir, fake } = t;
+  await t.close();
+  t = await createTestApp({ dataDir, fake });
+  expect((await detail()).summary?.summaryText).toContain(answer);
+  history.splice(2, 1);
+  expect((await detail()).summary).toBeNull();
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  expect(JSON.parse(vi.mocked(t.fake.promptDocument).mock.calls.at(-1)?.[0].text ?? '{}')).not.toHaveProperty(
+    'previous',
+  );
+});
+
+it.each(['edit', 'withdraw', 'append', 'unread'] as const)(
+  'K08 只有管理员实际采用的近期消息影响交接（%s）',
+  async (action) => {
+    const target = 'violet-report.pdf';
+    const corrected = 'Change target to ' + target;
+    const text = action === 'unread' ? corrected.repeat(10000) : corrected;
+    history = [...history.slice(0, 2), entry(sessionId, 'm3', 'user', text)];
+    const calls = vi.mocked(t.fake.promptDocument);
+    calls.mockImplementationOnce(async ({ text }) =>
+      JSON.stringify({
+        handoff: text.includes(target) ? 'The current file is ' + target : 'Keep the initial filename.',
+      }),
+    );
+    expect((await handoffWindow(t, directory, sessionId, history, 2)).statusCode).toBe(200);
+    const published = (await detail()).summary?.summaryText;
+    expect(published?.includes(target)).toBe(action !== 'unread');
+    if (action === 'withdraw') history.splice(2, 1);
+    else if (action !== 'append') history[2] = entry(sessionId, 'm3', 'user', 'Keep the original name.');
+    history.push(entry(sessionId, 'm4', 'assistant', 'Ready for review.'));
+    const valid = action === 'append' || action === 'unread';
+    expect((await detail()).summary?.summaryText).toBe(valid ? published : undefined);
+    expect((await handoffWindow(t, directory, sessionId, history, history.length)).statusCode).toBe(200);
+    const request = JSON.parse(calls.mock.calls[1]?.[0].text ?? '{}');
+    expect(request.previous).toBe(valid ? published : undefined);
+    expect(request.history[0].messageId).toBe(valid ? 'm3' : 'root');
+    if (!valid) expect(JSON.stringify(request)).not.toContain(target);
+    await finish();
+  },
+);
+it.each([2, 3, 4])('R-A/B 旧版 v%i 检查点即使校验值有效也须重读原文，连续两次手动压缩只重建一次', async (version) => {
   await finish();
   const compact = () => t.call(compactAssistantOp, { id });
   expect((await compact()).status).toBe(204);

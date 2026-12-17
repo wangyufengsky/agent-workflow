@@ -83,6 +83,7 @@ export async function roll(
 ) {
   if (!groups.length) throw new AppError(ErrorCode.AttemptContextBudget, 'no_eligible_history');
   const queue = groups.slice().reverse();
+  let usedRecent = false;
   while (queue.length) {
     const history: Source[] = [];
     const packet = { previous, history };
@@ -122,6 +123,7 @@ export async function roll(
     const request = full && wireBytes(full) <= capacity ? full : packet;
     try {
       previous = parseHandoff(await sample(JSON.stringify(request)));
+      usedRecent = 'recent' in request;
     } catch (error) {
       if (
         !(
@@ -143,5 +145,5 @@ export async function roll(
     }
   }
   if (!previous) throw new AppError(ErrorCode.AttemptContextBudget, 'Missing handoff');
-  return previous;
+  return { summaryText: previous, usedRecent };
 }

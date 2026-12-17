@@ -32,6 +32,7 @@ export const windowCheckpointSchema = z.object({
   first: id,
   last: id,
   digest,
+  recent: z.array(z.object({ seq: z.number().int().positive(), digest })),
   counts: z.object({ receipt: n, history: n, restricted: n }),
   parts: n,
   actions: z.array(action),

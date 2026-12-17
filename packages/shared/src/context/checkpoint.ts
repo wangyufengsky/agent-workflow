@@ -79,11 +79,16 @@ export function prefixDigest(history: Messages, end: number, hash: Digest, prior
   }
   return digest;
 }
-export function verifyPrefix(history: Messages, prior: WindowCheckpoint, hash: Digest) {
+// 已验证的前缀可复用。水位以后的消息仍在本轮原文中，只有被管理员读过的修订是摘要的依赖。
+export function verifyPrefix(history: Messages, prior: WindowCheckpoint, hash: Digest, verified?: string) {
   return (
     history[prior.through - 1]?.info.id === prior.last &&
     history[0]?.info.id === prior.first &&
-    prior.digest === prefixDigest(history, prior.through, hash)
+    (prior.digest === verified || prior.digest === prefixDigest(history, prior.through, hash)) &&
+    prior.recent.every(({ seq, digest }) => {
+      const row = history[seq - 1];
+      return row && revision(row, hash) === digest;
+    })
   );
 }
 // 这些调用的成功回执代表已经启动的业务工作，重复同一请求会创建新对象或再次投递。
@@ -225,6 +230,7 @@ export function checkpoint(
         counts: { history: 0, receipt: 0, restricted: 0 },
         parts: 0,
         actions: [],
+        recent: [],
         writes: 0,
         failures: 0,
         unknown: 0,
@@ -268,6 +274,7 @@ export function checkpoint(
       parts: m.parts.map((p) => ({ id: p.id, kind: p.type })),
     });
   }
+  state.recent = state.recent.filter((r) => r.seq > end);
   state.through = end;
   state.last = target.info.id;
   state.generation = parent + 1;

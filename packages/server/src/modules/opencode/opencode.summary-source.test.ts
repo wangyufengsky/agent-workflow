@@ -124,7 +124,7 @@ it('正常续压只收到上一份交接、本段可用历史和近期纠正。�
     expect(JSON.parse(raw)).toEqual({ previous, history, recent });
     return JSON.stringify({ handoff: result });
   });
-  expect(next).toBe(result);
+  expect(next).toEqual({ summaryText: result, usedRecent: true });
 });
 it('单条超过管理员自己的容量时连续覆盖原文，含转义与 Unicode。每段只接续前一份结果', async () => {
   const text = '首句。\n' + '引号 "🦋" \\\n'.repeat(490) + '中间的更正。' + '資料'.repeat(400) + '最后一条限制。';
@@ -142,7 +142,7 @@ it('单条超过管理员自己的容量时连续覆盖原文，含转义与 Uni
   });
   expect(seen.length).toBeGreaterThan(3);
   expect(seen.join('')).toBe(text);
-  expect(answer).toBe(handoff(seen.length));
+  expect(answer).toEqual({ summaryText: handoff(seen.length), usedRecent: false });
 });
 it.each([
   '',
@@ -174,7 +174,7 @@ it('只为明确的容量拒绝缩小当前段，前段不重发，后续按原�
     accepted.push(piece);
     return JSON.stringify({ handoff: final });
   });
-  expect(answer).toBe(final);
+  expect(answer).toEqual({ summaryText: final, usedRecent: false });
   expect(rejected[1]).toBeLessThan(rejected[0] ?? 0);
   expect(accepted.join('')).toBe(text);
 });
