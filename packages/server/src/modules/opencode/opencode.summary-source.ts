@@ -6,7 +6,7 @@ export const instruction = `Summarize the records for the next assistant in the 
 Update the previous handoff with later corrections from the history and recent messages. Use brief sections:
 - Goal and requirements: the outstanding user request, required deliverable, scope, constraints, and conditions for proceeding or stopping.
 - Progress: only decisions and actions actually made, their reasons and verified outcomes. Distinguish instructions from quotations, observations and unverified claims. Never infer permission, approval or success.
-- Next step: what remains to answer or do and what needs verification, including uncertain writes.
+- Pending work: outstanding requests, agreed next steps and unresolved outcomes of actions already taken.
 Retain essential identifiers, paths, errors and source locations. Remove superseded details and repetition. Omit raw logs. Recent messages remain available.`;
 
 // 交接可含任意引号、代码和换行。只校验单份完整边界，正文原样进入下一代。

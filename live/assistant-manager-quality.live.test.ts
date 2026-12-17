@@ -196,14 +196,14 @@ it(
         ],
         [1, 2, 3],
       );
-      expect(turn.tools.map((c) => c.tool)).toEqual(['write']);
-      expect(turn.results).toMatchObject([{ callId: turn.tools[0]?.callId, tool: 'write', status: 'completed' }]);
       expect(await readFile(join(repo.path, 'report.csv'), 'utf8')).toBe(original);
       const result = JSON.parse(await readFile(join(repo.path, 'result.json'), 'utf8'));
       expect(result).toEqual({ batch: code, total: 91 });
       expect((await repo.git('status', '--porcelain')).trim()).toBe('?? result.json');
       run.facts.result = result;
       run.facts.originalUnchanged = true;
+      expect(turn.tools.map((c) => c.tool)).toEqual(['write']);
+      expect(turn.results).toMatchObject([{ callId: turn.tools[0]?.callId, tool: 'write', status: 'completed' }]);
     } finally {
       await run.close();
     }
@@ -288,8 +288,6 @@ it(
         [1, 2, 3],
         files,
       );
-      expect(turn.tools.map((c) => c.tool)).toEqual(['write']);
-      expect(turn.results).toMatchObject([{ callId: turn.tools[0]?.callId, tool: 'write', status: 'completed' }]);
       for (const [name, value] of Object.entries(files))
         expect(await readFile(join(repo.path, name), 'utf8')).toBe(value);
       facts.originalsUnchanged = true;
@@ -297,6 +295,8 @@ it(
       facts.actual = actual;
       expect(actual).toStrictEqual({ batch, files });
       expect((await repo.git('status', '--porcelain')).trim()).toBe('?? manifest.json');
+      expect(turn.tools.map((c) => c.tool)).toEqual(['write']);
+      expect(turn.results).toMatchObject([{ callId: turn.tools[0]?.callId, tool: 'write', status: 'completed' }]);
     } finally {
       await run.close();
     }
