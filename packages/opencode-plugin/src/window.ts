@@ -134,11 +134,19 @@ function batchStart(wire: Wire, rows: Messages) {
   if (!first) return;
   // 沿原生尾部倒数相同 ID 的批次。不同工具步可能复用同一调用号。
   let occurrences = tools.filter((p) => p.callID === first.callID).length;
-  const start =
+  let start =
     wire.key === 'contents'
       ? contentsStart(wire, tools)
       : wire.messages.findLastIndex((m) => startOfBatch(m, first.callID) && --occurrences === 0);
   if (start < 0) throw new WindowError('cannot verify open tool batch');
+  // Responses 将同一条助手消息的正文和函数调用编码为相邻的独立项。
+  if (wire.key === 'input') {
+    while (start > 0) {
+      const lead = wire.messages[start - 1];
+      if (lead?.role !== 'assistant' && lead?.type !== 'reasoning') break;
+      start--;
+    }
+  }
   return start;
 }
 // OpenCode 会把部分工具附件作为独立的 user 消息放到调用之后。
@@ -263,47 +271,28 @@ export function historyForModel(history: Messages, scope: WindowScope): Messages
     };
   });
 }
-function cut(history: Messages, limit: number, minimal: boolean, prior: number, latestOnly: boolean) {
+// 只在完整、已闭合的批次之间切。按真实发送体试算，正文、附件和参数与工具结果同进同出。
+function cut(history: Messages, user: number, prior: number, fits: (from: number, latest: boolean) => boolean) {
   const end = closedThrough(history, false, prior);
-  const user = history.findLastIndex((m) => m.info.role === 'user');
-  if (user < 0 || end <= user) return Math.max(0, end);
-  const recall = history[end - 1]?.parts.some(oneStepEvidence);
-  let first = end,
-    size = 0;
+  if (user < 0 || end <= user) return end;
+  const batches: number[] = [];
   for (let i = end - 1; i > user && i >= prior; i--) {
     const row = history[i];
     if (!row?.parts.some((p) => p.type === 'tool')) continue;
-    // 回查是为了对照刚取得的证据。两条小批次可同投一次，下一步照常收回回查页。
-    if (latestOnly && i < end - 1 && (!recall || i < end - 2)) break;
-    if (i < end - 1 && row.parts.some(oneStepEvidence)) break;
-    size += bytes(
-      row.parts.flatMap((p) =>
-        p.type === 'tool'
-          ? [
-              p.state.input,
-              p.state.status === 'completed' ? p.state.output : p.state.status === 'error' ? p.state.error : null,
-            ]
-          : [],
-      ),
-    );
-    if (
-      size >
-        Math.min(
-          i === end - 1 ? 131072 : 45000,
-          limit * (i === end - 1 ? 0.6 : minimal || latestOnly ? (recall ? 0.18 : 0.12) : 0.33),
-        ) ||
-      i < end - (minimal ? 2 : 4)
-    )
-      break;
-    first = i;
+    if (batches.length && row.parts.some(oneStepEvidence)) break;
+    batches.push(i);
   }
-  return Math.max(
-    prior,
-    first === user + 1 ||
-      !history.slice(Math.max(user + 1, prior), end).some((m) => m.parts.some((p) => p.type === 'tool'))
-      ? user
-      : first,
-  );
+  if (!batches.length) return Math.max(prior, user);
+  // 越靠前的批次包含越长的后缀。对很多小调用也不逐批序列化整份请求。
+  let lo = 0,
+    hi = batches.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (fits(batches[mid] ?? end, mid === 0)) lo = mid + 1;
+    else hi = mid;
+  }
+  const first = batches[lo - 1] ?? end;
+  return first === user + 1 ? Math.max(prior, user) : first;
 }
 function hasTarget(part: Tool) {
   if (part.state.status !== 'completed') return false;
@@ -407,14 +396,21 @@ export function planWindow(
     scope.epoch !== 'internal' &&
     ((scope.reset && scope.generation > 0) || (band !== 'normal' && band !== 'warm'));
   const target = Math.floor(limit * RECOVERY_RATIO);
+  const nextStep = Math.max(128, Math.min(1024, Math.ceil(limit / 100)));
   const through = full
-    ? cut(
-        history,
-        limit,
-        startMinimal || band === 'emergency',
-        prior?.through ?? 0,
-        band === 'stalled' || band === 'overflow',
-      )
+    ? cut(history, userIndex, prior?.through ?? 0, (from, latest) => {
+        const rows = withWork(wire, crop(wire, history, from, user), initial);
+        const body = wire.compose(rows, initialTools);
+        if (meter(wire, body, drift(body)).total <= target) return true;
+        // 小窗口的系统项本身已超过回落目标时，仍需让模型读到刚取得的回执。
+        if (!latest) return false;
+        const tools = startMinimal ? initialTools : choose(true);
+        const minimal = wire.compose(rows, tools);
+        const total = meter(wire, minimal, drift(minimal)).total;
+        if (total <= target) return true;
+        const required = wire.compose(withWork(wire, crop(wire, history, from + 1, user), initial), tools);
+        return meter(wire, required, drift(required)).total > target && total + nextStep < limit * SOFT_BUDGET_RATIO;
+      })
     : 0;
   const advance =
     through > (prior?.through ?? 0) ? { through, digest: prefixDigest(history, through, hash, prior) } : undefined;
@@ -444,8 +440,7 @@ export function planWindow(
     }
     const { after, tools, body, pieces } = plan;
     // P 已含估算安全量。不可约的最小请求超过回落目标时，再为下一步短回执留下独立空间。
-    const stepReserve =
-      full && after.total > target && limit > 0 ? Math.max(128, Math.min(1024, Math.ceil(limit / 100))) : 0;
+    const stepReserve = full && after.total > target && limit > 0 ? nextStep : 0;
     const reason = stopped
       ? 'no_progress'
       : scope.smallerThan !== undefined && after.estimate >= scope.smallerThan

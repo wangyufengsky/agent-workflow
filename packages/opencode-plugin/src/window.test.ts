@@ -410,6 +410,65 @@ it('K05 巨型首单元、超长失败参数与并行写入之后，未决工具
   expect(hash(history)).toBe(original);
   expect(plan.after.total).toBeLessThanOrEqual(103500);
 });
+it.each([
+  ['messages', 60000, 7, '文'.repeat(9000), '', 2],
+  ['input', 80000, 5, 'n'.repeat(39000), '', 2],
+  ['messages', 40000, 3, '核对', 'a'.repeat(33000), 1],
+] as const)('K05 %s 上限 %i，按完整消息保留 %i 批中的近期原文', (key, limit, count, text, data, keep) => {
+  const goal = 'Read each file. Keep the project unchanged.';
+  const rows: unknown[] = [
+    { role: 'system', content: 'policy' },
+    { role: 'user', content: goal },
+  ];
+  const sessionID = 's';
+  const history = [
+    {
+      info: { id: 'user', sessionID, role: 'user' },
+      parts: [{ id: 'p', messageID: 'user', sessionID, type: 'text', text: goal }],
+    },
+  ] as unknown as Messages;
+  for (let i = 0; i < count; i++) {
+    const id = 'read-' + i;
+    const content = 'body-' + i + text;
+    const input = { filePath: 'file-' + i + '/source.txt', data };
+    const output = 'result-' + i;
+    const call = { name: 'read', arguments: JSON.stringify(input) };
+    const part = { sessionID, messageID: id };
+    history.push({
+      info: { role: 'assistant', id, sessionID, time: { completed: 1 } },
+      parts: [
+        { ...part, id: 't' + i, type: 'text', text: content },
+        { ...part, id: 'p' + i, type: 'tool', tool: 'read', callID: id, state: { input, output, status: 'completed' } },
+      ],
+    } as unknown as Messages[number]);
+    if (key === 'input')
+      rows.push(
+        { role: 'assistant', content },
+        { type: 'function_call', call_id: id, ...call },
+        { type: 'function_call_output', call_id: id, output },
+      );
+    else
+      rows.push(
+        { role: 'assistant', content, tool_calls: [{ id, function: call }] },
+        { role: 'tool', tool_call_id: id, content: output },
+      );
+  }
+  const plan = planWindow(
+    readWire(JSON.stringify({ [key]: rows })),
+    history,
+    { epoch: 's', intent: 'user', generation: 0 },
+    limit,
+    'r',
+  );
+  const sent = JSON.stringify(plan.body);
+  expect(plan.after.total).toBeLessThanOrEqual(limit * 0.4);
+  expect(sent).toContain(goal);
+  expect(plan.receipt.summarized).toHaveLength(count - keep);
+  for (let i = 0; i < count; i++) {
+    for (const prefix of ['body-', 'file-', 'result-']) expect(sent.includes(prefix + i)).toBe(i >= count - keep);
+  }
+});
+
 it('K05 当前必需指令本身超限才阻断，缩小输入后原意图可继续', () => {
   const { history, wire } = fixture('text', 222872);
   const latest = wire.messages.findLast((m) => m.role === 'user');

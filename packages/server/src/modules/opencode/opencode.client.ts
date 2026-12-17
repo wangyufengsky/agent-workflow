@@ -669,6 +669,7 @@ export function createRuntimeClient(
           agent === OPENCODE_DATABASE_INVESTIGATOR_AGENT
             ? 'The database investigator model returned an error'
             : 'The document model returned an error',
+          { opencodeErrorName: data.info.error.name },
         );
       if (data.info.role === 'assistant') onUsage?.(data.info.tokens, data.info.cost, data.info.finish);
       return data.parts

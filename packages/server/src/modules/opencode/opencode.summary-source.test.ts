@@ -1,3 +1,4 @@
+import { AppError, ErrorCode } from '@aw/shared';
 import type { Messages } from '@aw/shared/context';
 import { expect, it } from 'vitest';
 import { material, parseHandoff, roll } from './opencode.summary-source.ts';
@@ -136,4 +137,38 @@ it.each([
   JSON.stringify({ handoff: '界'.repeat(4001) }),
 ])('拒绝不完整、旧编号或违规的模型响应 %#', (text) => {
   expect(() => parseHandoff(text)).toThrow();
+});
+
+it('只为明确的容量拒绝缩小当前段，前段不重发，后续按原文偏移完整覆盖', async () => {
+  const text = '第一段，"🦋"\n'.repeat(180) + '最后的更正。';
+  const accepted: string[] = [];
+  const rejected: number[] = [];
+  const final = '已经确认当前段，继续按顺序处理。';
+  const answer = await roll([visible(text)], [], undefined, 1500, async (raw) => {
+    const packet = JSON.parse(raw);
+    expect(packet.previous).toBe(accepted.length ? final : undefined);
+    const { offset, text: piece } = packet.history[0];
+    expect(offset).toBe(accepted.join('').length);
+    const size = Buffer.byteLength(JSON.stringify(raw));
+    if (accepted.length === 1 && rejected.length < 2) {
+      rejected.push(size);
+      throw new AppError(ErrorCode.OpencodeRequestFailed, undefined, { opencodeErrorName: 'ContextOverflowError' });
+    }
+    if (accepted.length === 1) expect(size).toBeLessThan(rejected[1] ?? 0);
+    accepted.push(piece);
+    return JSON.stringify({ handoff: final });
+  });
+  expect(answer).toBe(final);
+  expect(rejected[1]).toBeLessThan(rejected[0] ?? 0);
+  expect(accepted.join('')).toBe(text);
+});
+it('单个码点没有可缩空间时保留失败，不重复发同一包', async () => {
+  const requests: string[] = [];
+  await expect(
+    roll([visible('🦋')], [], undefined, 1500, async (raw) => {
+      requests.push(raw);
+      throw new AppError(ErrorCode.OpencodeRequestFailed, undefined, { opencodeErrorName: 'ContextOverflowError' });
+    }),
+  ).rejects.toMatchObject({ code: ErrorCode.AttemptContextBudget, message: 'insufficient_capacity' });
+  expect(requests).toHaveLength(1);
 });

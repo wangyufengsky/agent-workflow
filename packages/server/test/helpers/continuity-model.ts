@@ -49,7 +49,11 @@ export function handoffText(text: unknown) {
   }
 }
 export type Call = { name: string; args: Record<string, unknown> };
-type Reply = string | Call[] | { status: number; message: string; code: string };
+type Reply =
+  | string
+  | Call[]
+  | { text: string; calls: Call[]; usage?: { input: number; output: number } }
+  | { status: number; message: string; code: string };
 export const controlledModel = 'aw-continuity/primary';
 export const managerModel = 'aw-reviewer/manager';
 /** 真实 OpenCode 连接的进程内兼容端点，记录线上请求形状；仅供合成数据使用。 */
@@ -104,14 +108,28 @@ export async function startContinuityModel(
       res.once('finish', () => {
         inFlight--;
       });
-      const answer = await respond(body, toolDigest);
-      if (typeof answer === 'object' && !Array.isArray(answer)) {
-        res.writeHead(answer.status, { 'content-type': 'application/json' });
+      const response = await respond(body, toolDigest);
+      if (typeof response === 'object' && 'status' in response) {
+        res.writeHead(response.status, { 'content-type': 'application/json' });
         res.end(
-          JSON.stringify({ error: { message: answer.message, code: answer.code, type: 'invalid_request_error' } }),
+          JSON.stringify({ error: { message: response.message, code: response.code, type: 'invalid_request_error' } }),
         );
         return;
       }
+      res.setHeader('content-type', 'text/event-stream');
+      const send = (event: unknown) => res.write('data: ' + JSON.stringify(event) + '\n\n');
+      const header = { ...base, object: 'chat.completion.chunk' };
+      let answer: string | Call[];
+      if (typeof response === 'object' && 'calls' in response) {
+        answer = response.calls;
+        if (response.usage) {
+          usage.prompt_tokens = response.usage.input;
+          usage.completion_tokens = response.usage.output;
+          usage.total_tokens = response.usage.input + response.usage.output;
+        }
+        const lead = { role: 'assistant', content: response.text };
+        send({ ...header, choices: [{ index: 0, delta: lead, finish_reason: null }] });
+      } else answer = response;
       const delta =
         typeof answer === 'string'
           ? { role: 'assistant', content: answer }
@@ -124,9 +142,6 @@ export async function startContinuityModel(
                 function: { name, arguments: JSON.stringify(args) },
               })),
             };
-      res.setHeader('content-type', 'text/event-stream');
-      const send = (event: unknown) => res.write('data: ' + JSON.stringify(event) + '\n\n');
-      const header = { ...base, object: 'chat.completion.chunk' };
       send({ ...header, choices: [{ index: 0, delta, finish_reason: null }] });
       send({
         ...header,

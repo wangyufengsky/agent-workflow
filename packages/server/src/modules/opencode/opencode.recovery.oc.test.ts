@@ -194,3 +194,109 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
     await model.close();
   }
 }, 150000);
+
+it.each(['pressure', 'overflow', 'both'] as const)(
+  '@opencode K05/K09 同轮长正文和四个短读取结果，%s 后根据实际可见事实收尾',
+  async (mode) => {
+    const goal = randomUUID();
+    const facts = Array.from({ length: 4 }, () => 'fact-' + randomUUID());
+    const visible = (data: unknown) => [...new Set(JSON.stringify(data).match(/fact-[\da-f-]{36}/gu))];
+    const packets: { bytes: number; facts: string[]; rejected: boolean }[] = [];
+    const business: { facts: string[]; bytes: number; handoff: boolean }[] = [];
+    const inputs = [18000, 60000, 110000, 180000];
+    const narrative = (i: number) => ('batch-' + i + ' ').padEnd(mode === 'pressure' ? 120000 : 110000, 'list ');
+    let root = '';
+    const model = await startContinuityModel(
+      (body) => {
+        const input = handoffInput(body);
+        const bytes = Buffer.byteLength(JSON.stringify(body));
+        if (input) {
+          const rejected = mode === 'both' && business.length === 5 && !packets.some((p) => p.rejected);
+          packets.push({ bytes, facts: visible(input), rejected });
+          if (rejected) return overflow;
+          return JSON.stringify({
+            handoff:
+              'Evidence for ' + (JSON.stringify(input).includes(goal) ? goal : '') + ': ' + visible(input).join(','),
+          });
+        }
+        const raw = JSON.stringify(body);
+        if (!body.tools?.length || !raw.includes(goal)) return 'title';
+        const index = business.length;
+        business.push({ bytes, facts: visible(body), handoff: raw.includes('Evidence for ') });
+        const count = inputs[index];
+        if (count)
+          return {
+            text: narrative(index),
+            calls: [{ name: 'read', args: { filePath: join(root, 'case' + index + '.txt') } }],
+            ...(mode === 'pressure' && { usage: { input: count, output: 22000 } }),
+          };
+        if (mode !== 'pressure' && index === 4) return overflow;
+        return 'Result ' + visible(body).join(',');
+      },
+      262000,
+      32000,
+    );
+    const t = await createTestApp({ realOpencode: true, env: model.env });
+    try {
+      await t.app.start(t.port);
+      await t.call(updateSettingsOp, {
+        'ai.contextEngine': true,
+        'ai.defaultModel': controlledModel,
+        'scheduler.maxConcurrentAttempts': 1,
+      });
+      const { project, repo } = await addProject(t, {
+        files: Object.fromEntries(facts.map((value, i) => ['case' + i + '.txt', value])),
+      });
+      root = repo.path;
+      const { id } = (
+        await t.call(openDevelopmentConversationOp, {
+          projectId: project.id,
+          kind: 'direct',
+          agentId: DevelopmentRole.Build,
+          permissionMode: PermissionMode.Full,
+        })
+      ).body;
+      const idle = waitForEvent(
+        t.app.events,
+        ServerEventType.AssistantUpdated,
+        (c) => c.id === id && !c.busy && !!c.usage.latest,
+        40000,
+      );
+      expect(
+        (
+          await t.call(sendAssistantMessageOp, {
+            id,
+            text: 'Read case0.txt through case3.txt in order and report all four facts. ' + goal,
+            context: { page: 'home', params: {} },
+          })
+        ).status,
+      ).toBe(200);
+      const status = (await idle).usage.latest?.status;
+      const { body } = await t.call(getAssistantContextOp, { id });
+      if (process.env.AW_RECOVERY_EVIDENCE)
+        await writeFile(
+          process.env.AW_RECOVERY_EVIDENCE + '.' + mode + '.json',
+          JSON.stringify({ mode, status, facts, packets, business, budget: body.budget, peak: model.peak() }, null, 2),
+        );
+      expect(status).toBe(AssistantTurnStatus.Completed);
+      expect(business).toHaveLength(mode === 'pressure' ? 5 : 6);
+      expect(business.at(-1)).toMatchObject({ handoff: true, facts });
+      expect(visible(body.summary?.summaryText)).toEqual(facts);
+      expect(packets.some((p) => !p.rejected && p.facts.length === facts.length)).toBe(true);
+      expect(JSON.stringify(t.app.services.assistant.transcript(id, 0))).toContain('Result ' + facts.join(','));
+      expect(JSON.stringify(model.requests.at(-1))).not.toContain(narrative(0));
+      expect(model.peak()).toBe(1);
+      expect(body.compactionRequests).toBe(0);
+      expect(model.errors).toEqual([]);
+      if (mode === 'both') {
+        const rejected = packets.findIndex((p) => p.rejected);
+        expect(rejected).toBeGreaterThanOrEqual(0);
+        expect(packets[rejected + 1]?.bytes).toBeLessThan(packets[rejected]?.bytes ?? 0);
+      }
+    } finally {
+      await t.close();
+      await model.close();
+    }
+  },
+  100000,
+);
