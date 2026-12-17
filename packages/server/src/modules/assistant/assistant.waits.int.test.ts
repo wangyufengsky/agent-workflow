@@ -218,6 +218,29 @@ it('拒绝跨三方的阻塞环，全部失败也只汇总一轮', async () => {
   expect((await list()).lastWait).toMatchObject({ status: 'unfulfilled', received: 0, problem: 'no_answer' });
   expect(t.fake.prompts.filter((p) => p.text.includes('证据不足'))).toHaveLength(1);
 });
+it('相对时长与绝对时刻互斥，只按纠正后的时刻唤醒一次', async () => {
+  await pause(a, A.Resume);
+  const at = new Date(clock.now() + 30000).toISOString();
+  const args = { mode: 'remind_user', at, reason: '开会', resumeInstruction: '提醒我' };
+  t.fake.enqueue(
+    script()
+      .callAppTool('wait_for_sessions', { ...args, delaySeconds: 15 })
+      .callAppTool('wait_for_sessions', args)
+      .text('已登记'),
+  );
+  await say(a, '请在 ' + at + ' 提醒我开会');
+  await settle();
+  expect(t.fake.toolCalls.map((c) => c.isError)).toEqual([true, false]);
+  expect((await list()).wait?.deadlineAt).toBe(Date.parse(at));
+  clock.advance(15000);
+  await settle();
+  expect(t.fake.prompts).toHaveLength(1);
+  clock.advance(15000);
+  await settle();
+  expect(t.fake.prompts).toHaveLength(2);
+  expect((await list()).wait).toBeNull();
+});
+
 it('模型拟定等待后不能再派任务，失败轮次不会激活等待；成功轮次在指定时刻唤醒', async () => {
   await pause(a, A.Resume);
   const args = { mode: 'remind_user', delaySeconds: 10, reason: '检查构建', resumeInstruction: '只分析' };

@@ -210,7 +210,7 @@ export function sessionTools(
     {
       name: Tool.SessionWait,
       description:
-        'One reply summary: all waits for every result, any for the first answer. delaySeconds/at is an optional deadline for replies, required for timers. check_task reads project taskId (key/UUID) with check limits, remind_user only notifies, resume keeps the plan.',
+        'One summary: all waits for every result, any for the first answer. Use either delaySeconds or at for timers. Reply waits may omit the deadline. check_task checks project taskId (key or UUID), remind_user only notifies, resume keeps the plan.',
       input: wait,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.SessionWait);
