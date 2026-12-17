@@ -1,6 +1,7 @@
 import {
   checkClickhouseDriverOp,
   createDbConnectionOp,
+  dbCatalogsOp,
   dbSchemaOp,
   deleteDbConnectionOp,
   listDbConnectionsOp,
@@ -19,7 +20,8 @@ export function databasesOperations(databases: DatabasesService) {
     implement(updateDbConnectionOp, (input) => databases.update(input)),
     implement(deleteDbConnectionOp, ({ id }) => databases.delete(id)),
     implement(testDbConnectionOp, ({ id }) => databases.test(id)),
-    implement(dbSchemaOp, ({ id }) => databases.schema(id)),
-    implement(queryDbOp, ({ id, sql, limit }) => databases.queryById(id, sql, limit)),
+    implement(dbCatalogsOp, ({ id }) => databases.catalogs(id)),
+    implement(dbSchemaOp, ({ id, database }) => databases.schema(id, database)),
+    implement(queryDbOp, ({ id, sql, limit, database }) => databases.queryById(id, sql, limit, database)),
   ];
 }

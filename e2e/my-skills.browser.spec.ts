@@ -82,6 +82,7 @@ test('新建和导入 Skill，按项目和角色授权，在助手里选用并�
 
   await library.getByRole('button', { name: /weekly-report-e2e/ }).click();
   await details.getByRole('button', { name: '编辑使用范围' }).click();
+  await expect(editor.getByText(/当前步骤需要时才加载正文/)).toBeVisible();
   await editor.getByRole('checkbox', { name: '允许助手在对话中手动选用' }).uncheck();
   await editor.getByRole('button', { name: '添加角色授权' }).click();
   await expect(editor.getByRole('combobox', { name: '流程' })).toHaveCount(0);
@@ -116,6 +117,7 @@ test('新建和导入 Skill，按项目和角色授权，在助手里选用并�
   await expect(editor).toBeHidden();
   await expect(page.getByText(project.name + ' · 评审员')).toBeVisible();
   await page.goto(`/?projectId=${project.id}&workflow=feature`);
+  await expect(page.getByText('任务可用的 Skill')).toBeVisible();
   await expect(page.getByText('weekly-report-e2e · v1', { exact: true })).toBeVisible();
 
   await queueAssistantTurn(request, [{ type: 'text', text: '已按约定整理。' }]);

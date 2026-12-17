@@ -4,7 +4,9 @@ import {
   type CreateDbConnectionRequest,
   CredentialKind,
   DB_QUERY_MAX_ROWS,
+  type DbCatalogs,
   type DbConnectionDTO,
+  type DbDescribeInput,
   type DbDescribeOutput,
   type DbQueryOutput,
   type DbSchemaDTO,
@@ -80,11 +82,11 @@ export function createDatabasesService({
   }
 
   /** The connection's driver and where to connect, with its password. */
-  async function access(connection: DbConnection): Promise<{ driver: DbDriver; target: DbTarget }> {
+  async function access(connection: DbConnection, database?: string): Promise<{ driver: DbDriver; target: DbTarget }> {
     const target = {
       host: connection.host,
       port: connection.port,
-      database: connection.database,
+      database: database ?? connection.database,
       username: connection.username,
       password: await credentials.reveal(connection.credentialId),
       tlsMode: connection.tlsMode,
@@ -103,9 +105,9 @@ export function createDatabasesService({
     return connection;
   }
 
-  async function readOnlyQuery(connection: DbConnection, sql: string, limit: number | undefined) {
+  async function readOnlyQuery(connection: DbConnection, sql: string, limit: number | undefined, database?: string) {
     assertReadOnlySql(sql, connection.type);
-    const { driver, target } = await access(connection);
+    const { driver, target } = await access(connection, database);
     const started = clock.now();
     const result = await driver.readOnlyQuery(target, sql, {
       maxRows: limit ?? DB_QUERY_MAX_ROWS,
@@ -120,8 +122,34 @@ export function createDatabasesService({
     return connection;
   }
 
-  async function describe(connection: DbConnection, table: string | undefined): Promise<DbDescribeOutput> {
+  async function catalogs(connection: DbConnection): Promise<DbCatalogs> {
     const { driver, target } = await access(connection);
+    const [{ database }, databases] = await Promise.all([driver.probe(target), driver.catalogs(target)]);
+    return { database, databases };
+  }
+
+  function schemaAccess(connection: DbConnection, database?: string) {
+    if (
+      !(database ?? connection.database) &&
+      (connection.type === DbType.Mysql || connection.type === DbType.Goldendb)
+    ) {
+      throw new AppError(ErrorCode.ValidationFailed, 'Select a database before browsing tables', {
+        issues: [{ path: ['database'], message: 'List visible databases first and pass database to browse tables' }],
+      });
+    }
+    return access(connection, database);
+  }
+
+  async function describe(
+    connection: DbConnection,
+    { table, database, listDatabases }: Omit<DbDescribeInput, 'connection'>,
+  ): Promise<DbDescribeOutput> {
+    if (listDatabases) {
+      if (table !== undefined || database !== undefined)
+        throw new AppError(ErrorCode.ValidationFailed, 'Omit database and table when listing databases');
+      return catalogs(connection);
+    }
+    const { driver, target } = await schemaAccess(connection, database);
     if (table === undefined) return { tables: await driver.tables(target) };
     const [columns, indexes] = await Promise.all([driver.columns(target, table), driver.indexes(target, table)]);
     if (columns.length === 0) {
@@ -140,13 +168,13 @@ export function createDatabasesService({
     list: (): DbConnectionDTO[] => repo.list().map(toDto),
     get: (id: string): DbConnectionDTO => toDto(get(id)),
 
-    async create({ password, ...fields }: CreateDbConnectionRequest): Promise<DbConnectionDTO> {
+    async create({ password, database = '', ...fields }: CreateDbConnectionRequest): Promise<DbConnectionDTO> {
       assertConnectionTls(fields.type, fields.tlsMode);
       assertNameFree(fields.name);
       const credentialId = await credentials.create(CredentialKind.DbPassword, password);
       const now = clock.now();
       const id = randomUUID();
-      repo.insert({ ...fields, id, credentialId, createdAt: now, updatedAt: now });
+      repo.insert({ ...fields, database, id, credentialId, createdAt: now, updatedAt: now });
       log.info({ connectionId: id }, 'database connection added');
       return toDto(get(id));
     },
@@ -174,16 +202,23 @@ export function createDatabasesService({
     async test(id: string): Promise<DbTestResultDTO> {
       const { driver, target } = await access(get(id));
       try {
-        return { ok: true, serverVersion: await driver.serverVersion(target), error: null };
+        return { ok: true, ...(await driver.probe(target)), error: null };
       } catch (err) {
         if (!(err instanceof AppError && err.code === ErrorCode.DbConnectionFailed)) throw err;
         const message = err.details?.driverMessage;
-        return { ok: false, serverVersion: null, error: typeof message === 'string' ? message : err.message };
+        return {
+          ok: false,
+          serverVersion: null,
+          database: null,
+          error: typeof message === 'string' ? message : err.message,
+        };
       }
     },
 
-    async schema(id: string): Promise<DbSchemaDTO> {
-      const { driver, target } = await access(get(id));
+    catalogs: (id: string) => catalogs(get(id)),
+
+    async schema(id: string, database?: string): Promise<DbSchemaDTO> {
+      const { driver, target } = await schemaAccess(get(id), database);
       const [tables, columns] = await Promise.all([driver.tables(target), driver.columns(target)]);
       const byTable = Map.groupBy(columns, (c) => c.table);
       return {
@@ -217,21 +252,37 @@ export function createDatabasesService({
     },
 
     /** `db_describe` (12 §6.10): the tables, or one table's columns and indexes. */
-    describe: (projectId: string, name: string, table: string | undefined): Promise<DbDescribeOutput> =>
-      describe(linked(projectId, name), table),
-    describeByLink: (projectId: string, id: string, table: string | undefined): Promise<DbDescribeOutput> =>
-      describe(linkedById(projectId, id), table),
+    describe: (
+      projectId: string,
+      name: string,
+      input: Omit<DbDescribeInput, 'connection'>,
+    ): Promise<DbDescribeOutput> => describe(linked(projectId, name), input),
+    describeByLink: (
+      projectId: string,
+      id: string,
+      input: Omit<DbDescribeInput, 'connection'>,
+    ): Promise<DbDescribeOutput> => describe(linkedById(projectId, id), input),
 
     /** `db_query` (12 §6.11): one read-only statement, row and time limited. */
-    query: (projectId: string, name: string, sql: string, limit: number | undefined): Promise<DbQueryOutput> =>
-      readOnlyQuery(linked(projectId, name), sql, limit),
+    query: (
+      projectId: string,
+      name: string,
+      sql: string,
+      limit: number | undefined,
+      database?: string,
+    ): Promise<DbQueryOutput> => readOnlyQuery(linked(projectId, name), sql, limit, database),
 
-    queryByLink: (projectId: string, id: string, sql: string, limit: number | undefined): Promise<DbQueryOutput> =>
-      readOnlyQuery(linkedById(projectId, id), sql, limit),
+    queryByLink: (
+      projectId: string,
+      id: string,
+      sql: string,
+      limit: number | undefined,
+      database?: string,
+    ): Promise<DbQueryOutput> => readOnlyQuery(linkedById(projectId, id), sql, limit, database),
 
     /** The same read-only query on any connection, for the user's assistant (`databases.query`, 15 §3). */
-    queryById: (id: string, sql: string, limit: number | undefined): Promise<DbQueryOutput> =>
-      readOnlyQuery(get(id), sql, limit),
+    queryById: (id: string, sql: string, limit: number | undefined, database?: string): Promise<DbQueryOutput> =>
+      readOnlyQuery(get(id), sql, limit, database),
   };
 }
 export type DatabasesService = ReturnType<typeof createDatabasesService>;

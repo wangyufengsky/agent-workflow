@@ -352,13 +352,14 @@ type AttemptDTO = AttemptSummaryDTO & {
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/db-connections` | `{ items: DbConnectionDTO[] }`（`{ id, name, type, host, port, database, username, tlsMode, createdAt, updatedAt }`，不含密码；`tlsMode` 为 `DbTlsMode`，D166） |
-| POST | `/db-connections` | `{ name, type, host, port, database, username, password, tlsMode }`（`password` 为凭据字段，可为空串）→ 201；密码经 credentials 模块加密保存；名称已被使用 409 `DB_CONNECTION_ALREADY_EXISTS`（AI 的工具按名称找连接） |
-| PATCH | `/db-connections/:id` | 部分字段；传 `password` 时替换密码 |
+| POST | `/db-connections` | `{ name, type, host, port, database?, username, password, tlsMode }`（省略 `database` 或传空串均不指定初始库）（`password` 为凭据字段，可为空串）→ 201；密码经 credentials 模块加密保存；名称已被使用 409 `DB_CONNECTION_ALREADY_EXISTS`（AI 的工具按名称找连接） |
+| PATCH | `/db-connections/:id` | 部分字段。省略 `database` 保持原值，传空串清除初始库。传 `password` 时替换密码 |
 | DELETE | `/db-connections/:id` | 204；删除密码，项目关联随之删除 |
 | POST | `/databases/clickhouse/check-driver` | `databases.checkClickhouseDriver` 仅界面可用。输入 `databases.clickhouseJdbcJar`、`databases.clickhouseMavenRepository`（均允许 null），按 24 检查本机文件，返回 `{ driverPath, java }`，不保存、不启动 Java、不连接数据库。无效输入返回 400，驱动不可用返回 503（08） |
-| POST | `/db-connections/:id/test` | `{ ok, serverVersion, error }`：连接并读取服务器版本（MySQL / GoldenDB / ClickHouse `version()`，PostgreSQL / openGauss `version()` 去掉构建信息，SQL Server `SERVERPROPERTY('ProductVersion')`）；连不上时 `ok: false`、`error` 为连接错误信息（不作为 HTTP 错误） |
-| GET | `/db-connections/:id/schema` | `{ tables: Array<{ name, comment?, rows?, columns: Array<{ name, type, nullable, key?, default?, comment? }> }> }`（只读浏览；范围与各类型的差异见 24 §3） |
-| POST | `/db-connections/:id/query` | `{ sql, limit? }` → `{ columns, rows, truncated, elapsedMs }`：与 AI 的 `db_query` 同样的只读四道关（12 §6.11），但可用于任意连接；供应用助手使用（v1.1，15 §3） |
+| POST | `/db-connections/:id/test` | `{ ok, serverVersion, database, error }` 返回实际库名（未选库或失败为 `null`）及服务器版本（MySQL / GoldenDB / ClickHouse `version()`，PostgreSQL / openGauss `version()` 去掉构建信息，SQL Server `SERVERPROPERTY('ProductVersion')`）；连不上时 `ok: false`、`error` 为连接错误信息（不作为 HTTP 错误） |
+| GET | `/db-connections/:id/catalogs` | `{ database: string \| null, databases: string[] }` 返回实际初始库和账号可见的库名 |
+| GET | `/db-connections/:id/schema` | 可选查询参数 `database` 指定本次浏览的库，返回 `{ tables: Array<{ name, comment?, rows?, columns: Array<{ name, type, nullable, key?, default?, comment? }> }> }`（只读浏览；范围与各类型的差异见 24 §3） |
+| POST | `/db-connections/:id/query` | `{ sql, limit?, database? }` → `{ columns, rows, truncated, elapsedMs }`：与 AI 的 `db_query` 同样的只读四道关（12 §6.11），但可用于任意连接；供应用助手使用（v1.1，15 §3） |
 
 `type` 为 `DbType` 的六种之一（24）。每次访问数据库都单独建立连接、用完关闭（连接超时 `DB_CONNECT_TIMEOUT_MS`）。连不上返回 502 `DB_CONNECTION_FAILED`（`details.driverMessage`）。ClickHouse 的本地 Java 或 JDBC 依赖不可用时，测试连接、查看表结构和查询返回 503 `DB_CLICKHOUSE_DRIVER_UNAVAILABLE`。
 
@@ -703,7 +704,7 @@ type PdfExport = { ok: true; path: string | null } | { ok: false; error: ErrorIn
 | `skills.listProjectBindings` | GET `/projects/:projectId/skill-bindings` | 兼容原流程绑定，返回 `{items}`，每项有 `projectId`、`workflowKey`、`skillIds`。完整授权见 `skills.catalog` |
 | `skills.setProjectBinding` | PUT `/projects/:projectId/skill-bindings/:workflowKey` | 仅替换原流程绑定，用有序 `{skillIds}` 设置，传空数组解除。跨流程的角色授权独立保留 |
 
-每个 Skill 的每个项目范围只允许一组角色。所有项目、指定项目和原流程授权取并集，同一 Skill 只加载一次。项目来源不匹配时返回 `SKILL_ASSISTANT_DISABLED`，角色不存在或为审批员时返回 `ROLE_NOT_FOUND`。助手发送消息可传允许选用的 `skillIds`。任务详情的可选 `skills` 返回创建时绑定的 Skill ID、名称和版本。角色范围保存在任务快照里。助手的任务页面上下文可携带 `params.artifactVersionId`，仅在该版本属于当前任务时描述它。
+每个 Skill 的每个项目范围只允许一组角色。所有项目、指定项目和原流程授权取并集，同一 Skill 只列一次。新建任务按角色提供按需候选，任务详情的列表不代表实际调用记录。项目来源不匹配时返回 `SKILL_ASSISTANT_DISABLED`，角色不存在或为审批员时返回 `ROLE_NOT_FOUND`。助手发送消息可传允许选用的 `skillIds`。任务详情的可选 `skills` 返回创建时绑定的 Skill ID、名称和版本。角色范围保存在任务快照里。助手的任务页面上下文可携带 `params.artifactVersionId`，仅在该版本属于当前任务时描述它。
 
 ## 功能测试运行与报告
 

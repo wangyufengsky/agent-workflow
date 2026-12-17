@@ -1,4 +1,10 @@
-import { type CitationDTO, type CitationSourceDTO, CitationType, DesignCitationState } from '@aw/shared';
+import {
+  type CitationDTO,
+  type CitationSourceDTO,
+  CitationType,
+  DesignCitationState,
+  databaseCitationLabel,
+} from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
@@ -73,6 +79,7 @@ function SourceBody({ source }: { source: CitationSourceDTO }) {
     case CitationType.Database:
       return (
         <>
+          {source.database && <p className="hint mono">{databaseCitationLabel(source)}</p>}
           <pre className={styles.sql}>{source.sql}</pre>
           <p className="hint">{C.runQuery}</p>
           <div className={styles.tableWrap}>

@@ -1,4 +1,4 @@
-import { type CitationDTO, CitationType, citationMarkers } from '@aw/shared';
+import { type CitationDTO, CitationType, citationMarkers, databaseCitationLabel } from '@aw/shared';
 
 const CITATION_EXCERPT_CHARS = 800;
 
@@ -24,7 +24,7 @@ function citationText(citation: CitationDTO): string {
         .join('\n');
     case CitationType.Database:
       // 保留查询来源。生成素材时不重新执行查询，也不把实时结果当成回答时的证据。
-      return `数据库：${citation.connection}\n查询：${citation.sql}`;
+      return `数据库：${databaseCitationLabel(citation)}\n查询：${citation.sql}`;
   }
 }
 

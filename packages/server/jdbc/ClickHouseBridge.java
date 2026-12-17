@@ -44,7 +44,8 @@ public final class ClickHouseBridge {
         BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String url = read(input);
         Properties properties = new Properties();
-        properties.setProperty("database", read(input));
+        String database = read(input);
+        if (!database.isEmpty()) properties.setProperty("database", database);
         properties.setProperty("user", read(input));
         properties.setProperty("password", read(input));
         properties.setProperty("connection_timeout", read(input));

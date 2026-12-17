@@ -1,6 +1,7 @@
 import {
   type CreateDbConnectionRequest,
   createDbConnectionOp,
+  dbCatalogsOp,
   dbSchemaOp,
   deleteDbConnectionOp,
   listDbConnectionsOp,
@@ -18,8 +19,15 @@ export const dbConnectionsQuery = queryOptions({
   queryFn: async () => (await callOperation(listDbConnectionsOp, {})).items,
 });
 
-export const dbSchemaQuery = (id: string) =>
-  queryOptions({ queryKey: queryKeys.dbSchema(id), queryFn: () => callOperation(dbSchemaOp, { id }) });
+export const dbCatalogsQuery = (id: string) =>
+  queryOptions({ queryKey: queryKeys.dbCatalogs(id), queryFn: () => callOperation(dbCatalogsOp, { id }) });
+
+export const dbSchemaQuery = (id: string, database: string) =>
+  queryOptions({
+    queryKey: queryKeys.dbSchema(id, database),
+    queryFn: () => callOperation(dbSchemaOp, { id, database }),
+    enabled: database !== '',
+  });
 
 function useConnectionsMutation<I, O>(run: (input: I) => Promise<O>) {
   const queryClient = useQueryClient();

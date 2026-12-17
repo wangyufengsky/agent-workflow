@@ -140,7 +140,7 @@ export function createSkillsService(deps: {
     return selected([...allowed.keys()]).map((skill) => {
       const roleIds = allowed.get(skill.id);
       if (roleIds === undefined) throw notFound(skill.id);
-      return { ...snapshotSkill(skill), roleIds: roleIds === null ? null : [...roleIds] };
+      return { ...snapshotSkill(skill), automatic: true, roleIds: roleIds === null ? null : [...roleIds] };
     });
   }
 

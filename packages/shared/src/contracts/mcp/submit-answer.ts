@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { KNOWLEDGE_ANSWER_MAX_CHARS, KNOWLEDGE_MAX_CITATIONS } from '../../constants/limits.ts';
 import { CitationType } from '../../enums/knowledge.ts';
+import { dbSelectionSchema } from '../api/databases.ts';
 import { designCitationExcerptSchema, designCitationInputFields } from '../design/citation.ts';
 
 const line = z.number().int().min(1);
@@ -21,6 +22,7 @@ export const submittedCitationSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal(CitationType.Database),
     connection: z.string().min(1).describe('Connection name from db_list_connections'),
+    database: dbSelectionSchema.describe('Repeat the database override from db_query when one was used'),
     sql: z.string().min(1).describe('The read-only query whose result supports the statement'),
   }),
   z.object({

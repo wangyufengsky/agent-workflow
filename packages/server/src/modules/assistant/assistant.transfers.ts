@@ -56,7 +56,7 @@ function mergeSkills(bound: SkillSnapshot[], selected: SkillSnapshot[]) {
   for (const item of selected) {
     const existing = all.get(item.name);
     if (existing && (existing.id !== item.id || existing.version !== item.version)) throw changed();
-    // 强制绑定可能仅给某一角色。再次手选同一版本不能移除该限制。
+    // 同一版本已有角色授权时，保留角色范围和按需加载方式。
     if (!existing) all.set(item.name, item);
   }
   return [...all.values()];

@@ -17,7 +17,8 @@ export type DbQueryLimits = { maxRows: number; timeoutMs: number };
  * are AppErrors: DB_CONNECTION_FAILED, DB_QUERY_FAILED, DB_QUERY_TIMEOUT, DB_QUERY_REJECTED.
  */
 export interface DbDriver {
-  serverVersion(target: DbTarget): Promise<string>;
+  probe(target: DbTarget): Promise<{ serverVersion: string; database: string | null }>;
+  catalogs(target: DbTarget): Promise<string[]>;
   tables(target: DbTarget): Promise<DbTable[]>;
   /** Columns of every table (`table` omitted) or of one; an unknown table has none. */
   columns(target: DbTarget, table?: string): Promise<Array<DbColumn & { table: string }>>;

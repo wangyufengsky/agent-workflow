@@ -53,7 +53,7 @@
 - 点击引用编号或引用卡，右侧推入原文面板（宽 520，主区域收窄，不遮住回答）；回答中对应编号同步高亮。
 - 文件：路径、行号区间、原文窗口（引用区间前后各 `KNOWLEDGE_SOURCE_CONTEXT_LINES` 行，带行号），被引用的行高亮并滚动到可见；文件在回答之后被改过时显示「这段原文在回答之后有改动，以下为当前内容」。文件已删除或移出项目时显示错误态。
 - 项目设计：显示章节标题和回答时保存的原摘录。内容更新或章节被移除时分别显示「原文已更新」「原文已删除」。现有章节可通过「打开设计章节」跳转。
-- 数据库：连接名、SQL；打开时以只读方式重新执行（`KNOWLEDGE_QUERY_ROWS` 行），显示列与行；连接失败按错误码显示。
+- 数据库引用保留连接名、查询时指定的库名和 SQL。打开时按原选库以只读方式重新执行（`KNOWLEDGE_QUERY_ROWS` 行），显示列与行；连接失败按错误码显示。
 - 网页：标题与网址，「在浏览器中打开」（`openExternal`）。
 - 「上一处 / 下一处」在这一轮的引用之间切换；`Esc` 或关闭按钮收起，焦点回到原编号。
 
@@ -74,7 +74,7 @@
 
 ### 2.4 据此开始任务
 
-已校验回答提供「据此开始任务」。用户选取原文与引用、修改需求并选择流程，再进入预填的主页任务表单。任务表单展示已保存的资料，可在来源项目内切换流程或移除资料。选择的引用按原编号保留。文件、设计和网页使用回答时已存的摘录，数据库保留连接名及 SQL 作为出处。
+已校验回答提供「据此开始任务」。用户选取原文与引用、修改需求并选择流程，再进入预填的主页任务表单。任务表单展示已保存的资料，可在来源项目内切换流程或移除资料。选择的引用按原编号保留。文件、设计和网页使用回答时已存的摘录，数据库保留连接名、指定的库名及 SQL 作为出处。
 
 资料按已有附件机制绑定。任务页可以查看这份快照并打开来源问答的具体轮次。删除问答后，已经绑定的资料仍可查看。取消对话框时不会保存资料，进入表单后放弃的未绑定附件由现有清理任务回收。
 
@@ -270,7 +270,7 @@ type KnowledgeConversationSummaryDTO = {
   citations: Array<               // 0…KNOWLEDGE_MAX_CITATIONS
     | { type: 'file'; path: string; start_line: number; end_line: number }   // 代码与文档：相对仓库根的路径 + 行号区间（含两端，从 1 起）
     | { type: 'design'; designId: string; sectionId: string; contentVersion: string; excerpt: string }
-    | { type: 'database'; connection: string; sql: string }                 // 数据库：连接名称 + 只读查询
+    | { type: 'database'; connection: string; database?: string; sql: string }                 // 数据库：连接名称 + 只读查询
     | { type: 'web'; url: string; title?: string }                          // 网页（仅网络开关打开时）
   >;
 }
@@ -314,7 +314,7 @@ type CitationSourceDTO =
       firstLine: number; lines: string[]; lineCount: number; changed: boolean }   // 窗口：区间前后各 KNOWLEDGE_SOURCE_CONTEXT_LINES 行
   | { type: 'design'; projectId: string; designId: string; sectionId: string; contentVersion: string;
       title: string; excerpt: string; state: 'current' | 'updated' | 'deleted' }
-  | { type: 'database'; connection: string; sql: string; result: DbQueryOutput }   // 只读重新执行，KNOWLEDGE_QUERY_ROWS 行
+  | { type: 'database'; connection: string; database?: string; sql: string; result: DbQueryOutput }   // 只读重新执行，KNOWLEDGE_QUERY_ROWS 行
   | { type: 'web'; url: string; title: string | null; excerpt: string | null };   // excerpt 为回答时存下的正文摘录（v1.3）
 ```
 

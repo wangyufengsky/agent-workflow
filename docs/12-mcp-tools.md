@@ -380,13 +380,15 @@ type HandoffOutput = {
 
 ### 6.10 `db_describe`
 
-输入：`{ connection: string; table?: string }`（`connection` 为连接名称，须是任务项目关联的连接）
+输入：`{ connection: string; listDatabases?: boolean; database?: string; table?: string }`（`connection` 为连接名称，须是任务项目关联的连接）
+`listDatabases: true` 只与 `connection` 一起传，返回 `{ database: string | null, databases: string[] }`。初始库可能为空，按需选库后每次传入 `database`，连接设置不变。已有项目关联同样允许访问该账号有权限的其他库。
+
 输出：无 table 时 `{ tables: Array<{ name; comment?; rows?: number }> }`（`rows` 为服务器的估计值）；有 table 时 `{ columns: Array<{ name; type; nullable; key?; default?; comment? }>, indexes: Array<{ name; columns: string[]; unique: boolean }> }`（`type` 为完整列类型如 `varchar(64)`，索引按名称排序）
 错误：`DB_CONNECTION_NOT_FOUND`、`DB_CONNECTION_FAILED`、`DB_CLICKHOUSE_DRIVER_UNAVAILABLE`（请用户配置本机驱动）、`VALIDATION_FAILED`（表不存在）、`CREDENTIAL_LOCKED`（数据库密码由主密码保护、本次启动还没解锁，D178：hint 让能用 `ask_user` 的步骤请用户在应用顶部解锁后再调用，否则不用数据库继续并在结果里说明）。
 
 ### 6.11 `db_query`
 
-输入：`{ connection: string; sql: string; limit?: number }`（limit ≤ `DB_QUERY_MAX_ROWS`，默认即上限）
+输入：`{ connection: string; database?: string; sql: string; limit?: number }`（limit ≤ `DB_QUERY_MAX_ROWS`，默认即上限）
 行为（只读的四道关，`modules/databases`；下面是 MySQL / GoldenDB 的做法，其他方言见 [24 · 数据库](24-databases.md)）：
 
 1. **单条语句**：`databases.sql.ts` 的 `assertReadOnlySql` 去掉字符串、引号标识符与注释后检查：只允许末尾一个分号；`/*! … */` 可执行注释直接拒绝。驱动连接关闭 `multipleStatements`。
@@ -400,7 +402,7 @@ type HandoffOutput = {
 
 ### 6.12 `submit_answer`（v1.1）
 
-只用于 `research` 尝试（知识问答，18 §5–§6）。输入：`{ answer: string; citations: Array<{ type: 'file'; path; start_line; end_line } | { type: 'design'; designId; sectionId; contentVersion; excerpt } | { type: 'database'; connection; sql } | { type: 'web'; url; title? }> }`（`answer` 为 Markdown，用 `[n]` 标注引用，n 为 citations 中的位置，从 1 起）。
+只用于 `research` 尝试（知识问答，18 §5–§6）。输入：`{ answer: string; citations: Array<{ type: 'file'; path; start_line; end_line } | { type: 'design'; designId; sectionId; contentVersion; excerpt } | { type: 'database'; connection; database?; sql } | { type: 'web'; url; title? }> }`（`answer` 为 Markdown，用 `[n]` 标注引用，n 为 citations 中的位置，从 1 起）。
 行为：后端校验每处引用与每个标注（18 §6.2）：通过 → 写入这一轮的回答与引用（文件和设计引用保存原摘录）并使尝试 `succeeded`；不通过 → `KNOWLEDGE_CITATION_INVALID`，`details.problems[]` 每项带子码、编号与 hint，什么都不写。
 设计引用须启用项目设计来源，且同一问答会话通过 `read_design_section` 读取过所引版本的完整摘录。
 输出：`{ accepted: true }`
@@ -679,7 +681,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 `load` 和 `read` 都接受 `offset`。未读完时返回 `nextOffset`、全文长度 `totalChars` 和可直接传给同一工具的 `nextCall`，包含原 `action`、`name` 和下一页的 `offset`，读文件时还保留 `path`。长度和偏移均按 UTF-16 码元计，偏移从 0 开始。指令正文已去掉 YAML 头，不能把正文偏移用于读取原始文件。
 
-手选和任务绑定共用[首包预算](41-skills.md#122-使用和执行)。标为 Required 的包保留名称、固定版本和续读方法，须在执行相应操作前通过 `load` 读完指令。已选内置指令取应用内的正文快照，未选择的内置包仍按 OpenCode 原生白名单加载。
+手选和任务绑定共用[首包预算](41-skills.md#122-使用和执行)。新任务的角色授权包标为 Optional，按当前步骤需要调用 `load`。仅查看 `list` 不计入加载记录。标为 Required 的包保留名称、固定版本和续读方法，须在执行相应操作前通过 `load` 读完指令。已选内置指令取应用内的正文快照，未选择的内置包仍按 OpenCode 原生白名单加载。
 
 只读角色能读绑定资料，无权执行。可执行的助手与任务执行者复用现有授权档位。完全访问可直接执行，其他档位没有匹配授权时显示版本、命令和输出目录。会话授权匹配具体包、版本、解释器、参数与目录。取消时关闭对应申请并向执行进程发送中止信号。执行副本避免脚本原地改写库内资源，本机进程仍拥有用户权限。开发工具继承应用已加载的用户启动环境，应用保留变量与桌面令牌不会传给脚本。
 

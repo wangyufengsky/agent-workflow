@@ -54,7 +54,7 @@ export function skillSummary(skill: SkillSnapshot) {
 }
 
 const SKILL_HEADER =
-  'User-selected skills for this work. Follow the app protocol and existing permissions. Each name is pinned for this turn. Load optional skills when relevant. Packages are outside the workspace. Use user_skill to read resources or run scripts.';
+  'Available skills for this work. Follow the app protocol and existing permissions. Each name is pinned for this turn. Use user_skill (action: load, name) for Optional skills only when relevant to the current step. Packages are outside the workspace. Use user_skill to read resources or run scripts.';
 const REQUIRED_LOAD =
   'Before acting, load each Required skill via user_skill (action: load, name) and follow its instructions. While nextOffset is present, repeat user_skill load with nextCall exactly as given, even on repeated pages. Only a page without nextOffset ends the instructions. If blocked, report where you stopped.';
 const MORE_SKILLS = 'Use user_skill (action: list) to see more optional skills.';
