@@ -112,3 +112,36 @@
 .work[data-state="active"] .mark {
   color: var(--wait);
 }
+
+.peer {
+  min-width: 0;
+  padding-block: var(--s-2);
+  overflow-wrap: anywhere;
+}
+.pill {
+  display: inline-block;
+  max-width: 100%;
+  padding: var(--s-1) var(--s-3);
+  border-radius: var(--r-pill);
+  background: var(--accent-fill);
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.5;
+  text-decoration: none;
+}
+.pill[data-outgoing="true"] {
+  background: var(--fill-2);
+  color: var(--ink);
+}
+.pill:hover {
+  text-decoration: underline;
+}
+.peer p {
+  margin-top: var(--s-1);
+  white-space: pre-wrap;
+  color: var(--sub);
+}
+.group .peer + .peer {
+  border-top: 1px solid var(--line);
+}

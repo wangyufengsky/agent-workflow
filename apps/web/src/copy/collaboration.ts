@@ -1,5 +1,7 @@
 import { AssistantTurnStatus } from '@aw/shared';
 export const COLLABORATION_COPY = {
+  exchanges: '会话往来',
+  peer: (outgoing: boolean, project: string, title: string) => `${outgoing ? '发给' : '来自'} · ${project} / ${title}`,
   sourceRemoved: '原讨论已删除，仍可在这里继续。',
   launchHelp: '选择一项工作，再核对要带上的资料。',
   develop: '进入开发对话',

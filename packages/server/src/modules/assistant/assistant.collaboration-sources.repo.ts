@@ -1,14 +1,16 @@
 import { EntityKind, InboxStatus } from '@aw/shared';
-import { and, count, eq, inArray, isNotNull, max, or } from 'drizzle-orm';
+import { and, count, eq, inArray, isNotNull, max, or, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { attemptsTable as attempts } from '../attempts/index.ts';
 import { decksTable as decks, deckRunsTable as runs, deckSlidesTable as slides } from '../decks/index.ts';
 import { inboxItemsTable as inbox } from '../inbox/index.ts';
 import { knowledgeConversationsTable as topics, knowledgeTurnsTable as turns } from '../knowledge/index.ts';
 import { nodesTable as nodes } from '../nodes/index.ts';
+import { projectsTable as projects } from '../projects/index.ts';
 import { tasksTable as tasks } from '../tasks/index.ts';
 import {
   assistantDelegationsTable as jobs,
+  assistantSessionMessages as messages,
   assistantCollaborationSourcesTable as origins,
 } from './assistant.collaboration.table.ts';
 
@@ -176,12 +178,34 @@ export function collaborationRepo(db: DbExecutor) {
 
       return { rows, counts };
     },
+    messages(id: string) {
+      const outgoing = eq(messages.fromConversationId, id);
+      const peer = sql`case when ${outgoing} then ${messages.toConversationId} else ${messages.fromConversationId} end`;
+      return db
+        .select({
+          id: messages.id,
+          peerId: chats.id,
+          peerTitle: chats.title,
+          projectName: projects.name,
+          outgoing: outgoing.mapWith(Boolean),
+          content: messages.content,
+          expectReply: messages.expectReply,
+          createdAt: messages.createdAt,
+        })
+        .from(messages)
+        .innerJoin(chats, eq(chats.id, peer))
+        .leftJoin(projects, eq(chats.projectId, projects.id))
+        .where(or(outgoing, eq(messages.toConversationId, id)))
+        .orderBy(messages.createdAt, sql`${messages}.rowid`)
+        .all();
+    },
     // 父会话已删除时仅为子会话保留来源，不再作为工作命中搜索。
     jobs(id?: string) {
       return db
         .select({
           id: jobs.id,
           childId: jobs.childId,
+          targetProjectName: projects.name,
           conversationId: jobs.parentId,
           seq: jobs.sourceSeq,
           title: jobs.goal,
@@ -192,6 +216,7 @@ export function collaborationRepo(db: DbExecutor) {
         })
         .from(jobs)
         .leftJoin(chats, eq(jobs.childId, chats.id))
+        .leftJoin(projects, eq(jobs.targetProjectId, projects.id))
         .where(
           and(id ? eq(jobs.parentId, id) : undefined, inArray(jobs.parentId, db.select({ id: chats.id }).from(chats))),
         )

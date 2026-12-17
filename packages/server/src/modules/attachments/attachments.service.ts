@@ -522,11 +522,8 @@ export function createAttachmentsService({
       await serialized(() => rm(dirOf(id), { recursive: true, force: true }));
     },
 
-    /**
-     * Gives `owner` the attachments in this order; called inside the owner's transaction (30 §5). The owner decides
-     * which ids its caller may use (e.g. only the conversation's own).
-     */
-    bind(owner: Owner, attachmentIds: readonly string[], projectId: string | null): void {
+    /** 委派前先核对项目范围，避免在无效材料上先创建会话或工作树。 */
+    assertBindable(attachmentIds: readonly string[], projectId: string | null): void {
       if (attachmentIds.length > ATTACHMENTS_PER_INPUT_MAX) {
         throw tooLarge(AttachmentLimit.Count, ATTACHMENTS_PER_INPUT_MAX);
       }
@@ -556,6 +553,11 @@ export function createAttachmentsService({
       ) {
         throw new AppError(ErrorCode.AttachmentSourceInvalid, 'Knowledge answer belongs to a different project');
       }
+    },
+
+    /** 按输入顺序在所有者的事务内绑定。允许转交哪些附件由调用方决定（30 §5）。 */
+    bind(owner: Owner, attachmentIds: readonly string[], projectId: string | null): void {
+      this.assertBindable(attachmentIds, projectId);
       repo.insertRefs(owner, attachmentIds, clock.now());
     },
     listByOwner: (owner: Owner): AttachmentDTO[] => repo.listByOwner(owner),

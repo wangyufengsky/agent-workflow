@@ -102,6 +102,7 @@ export const transcriptEntryKindSchema = z.enum(TranscriptEntryKind);
 
 /** What a `system` transcript entry records; the renderer words it (web/src/copy). */
 export const TranscriptSystemEvent = {
+  SessionMessage: 'session_message',
   SessionWaitCancelled: 'session_wait_cancelled',
   SkillLoaded: 'skill_loaded',
   PermissionReview: 'permission_review',

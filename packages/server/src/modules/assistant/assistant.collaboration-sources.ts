@@ -194,7 +194,8 @@ export function createCollaborationSources(
           item.title.toLowerCase().includes(term) ||
           (item.kind === EntityKind.Task && item.key.toLowerCase().includes(term)),
       );
-      return { items: items.sort((a, b) => b.updatedAt - a.updatedAt) };
+      const messages = id ? repo.messages(id) : [];
+      return { items: items.sort((a, b) => b.updatedAt - a.updatedAt), ...(messages.length && { messages }) };
     }),
     implement(collaborationSourceOp, ({ id, kind }) => ({ source: source(kind, id) })),
     implement(askFromConversationOp, async ({ source, question }) => {

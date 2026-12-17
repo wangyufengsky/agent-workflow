@@ -13,6 +13,7 @@ import { conversationsQuery } from './assistant.queries.ts';
 import s from './collaboration.module.css';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { DelegationActions } from './collaboration-delegation.tsx';
+import { PeerMessage } from './collaboration-origin.tsx';
 import {
   groupOf,
   groups,
@@ -57,6 +58,7 @@ function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConv
       </span>
       <span className={s.description}>
         <strong>{item.title}</strong>
+        {item.kind === 'delegation' && item.targetProjectName && <span>{item.targetProjectName}</span>}
         <span>
           {item.kind === 'task' ? `${SESSION_COPY.task} ${item.key}` : tabLabels[kind]} · {progress}
           {count > 0 && <span className={s.pending}> · {C.requests(count)}</span>}
@@ -80,6 +82,7 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
   const byId = new Map(chats.data?.map((c) => [c.id, c]));
   const child = (item: CollaborationDTO) => (item.kind === 'delegation' ? byId.get(item.childId) : undefined);
   const items = workFor(c.id, query.data?.items ?? []);
+  const messages = query.data?.messages;
   const grouped = Map.groupBy(items, (item) => groupOf(item, child(item)));
   return (
     <div className={s.panel}>
@@ -134,7 +137,7 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
       </div>
       {query.isError && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
       {query.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
-      {query.isSuccess && !items.length && (
+      {query.isSuccess && !items.length && !messages?.length && (
         <div className={s.empty}>
           <p>{C.empty}</p>
           <WorkChoices conversation={c} projectId={c.projectId} />
@@ -154,6 +157,16 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
           </section>
         );
       })}
+      {!!messages?.length && (
+        <section aria-label={C.exchanges} className={s.group}>
+          <h3>
+            {C.exchanges} · {messages.length}
+          </h3>
+          {messages.map((message) => (
+            <PeerMessage key={message.id} message={message} />
+          ))}
+        </section>
+      )}
       {dialog === 'develop' && <WorkspaceDialog initialProjectId={c.projectId} close={close} />}
       {dialog === 'start' && <StartCollaboration conversation={c} projectId={c.projectId} close={close} />}
     </div>

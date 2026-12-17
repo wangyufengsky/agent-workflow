@@ -1,14 +1,38 @@
-import { collaborationSourceOp } from '@aw/shared';
+import { collaborationSourceOp, type SessionMessageDTO } from '@aw/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { callOperation } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
+import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { TRANSFER_COPY as C } from '../../copy/task-transfer.ts';
 import { conversationsQuery } from './assistant.queries.ts';
+import styles from './collaboration.module.css';
 import { locateMessage, originalSession } from './reading-position.ts';
 import { openPanel, revealConversation } from './workspace-state.ts';
+
+export function PeerMessage({ message }: { message: SessionMessageDTO }) {
+  const label = COLLABORATION_COPY.peer(
+    message.outgoing,
+    message.projectName ?? ASSISTANT_COPY.generalConversation,
+    message.peerTitle || ASSISTANT_COPY.untitled,
+  );
+  return (
+    <div className={styles.peer}>
+      <Link
+        to={ROUTES.home}
+        search={{ conversation: message.peerId, original: true }}
+        className={styles.pill}
+        data-outgoing={message.outgoing}
+        title={label}
+      >
+        {label}
+      </Link>
+      <p>{message.content}</p>
+    </div>
+  );
+}
 
 export function CollaborationOrigin({
   kind,

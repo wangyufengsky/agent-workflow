@@ -8,6 +8,7 @@ export const assistantDelegationsTable = sqliteTable(
   {
     id: text('id').primaryKey(),
     sourceSeq: integer('source_seq'),
+    targetProjectId: text('target_project_id'),
     parentId: text('parent_id').notNull(),
     childId: text('child_id').notNull().unique(),
     goal: text('goal').notNull(),
@@ -24,6 +25,27 @@ export const assistantDelegationsTable = sqliteTable(
     problem: text('problem'),
   },
   (t) => [index('assistant_delegations_parent_idx').on(t.parentId, t.createdAt)],
+);
+
+export const assistantSessionMessages = sqliteTable(
+  'assistant_session_messages',
+  {
+    id: text('id').primaryKey(),
+    fromConversationId: text('from_conversation_id')
+      .notNull()
+      .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
+    toConversationId: text('to_conversation_id')
+      .notNull()
+      .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
+    content: text('content').notNull(),
+    expectReply: integer('expect_reply', { mode: 'boolean' }).notNull().default(false),
+    autoHop: integer('auto_hop').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [
+    index('assistant_session_messages_from_idx').on(t.fromConversationId),
+    index('assistant_session_messages_to_idx').on(t.toConversationId),
+  ],
 );
 
 export const assistantMcpGrantsTable = sqliteTable(

@@ -2,6 +2,8 @@ import { pathToFileURL } from 'node:url';
 import { AGENT_SKILLS, ASSISTANT_SKILLS, PromptName, type Prompts, SkillName, WORKFLOW_SKILLS } from '@aw/builtin';
 import {
   AssistantToolName,
+  askKnowledgeOp,
+  assistantToolName,
   BASH_PERMISSION_PRESETS,
   BashPolicy,
   BROWSER_TEST_TOOLS,
@@ -196,6 +198,13 @@ const skillPermission = (skills: SkillName[]) =>
 
 export const developmentReadMcp = [
   AssistantToolName.DelegateWork,
+  AssistantToolName.SessionSpawn,
+  AssistantToolName.SessionList,
+  AssistantToolName.SessionSend,
+  AssistantToolName.SessionRead,
+  assistantToolName(askKnowledgeOp.id),
+  McpToolName.SearchDesigns,
+  McpToolName.ReadDesignSection,
   AssistantToolName.SessionWait,
   AssistantToolName.SessionWaitCancel,
   AssistantToolName.SessionScheduleCreate,

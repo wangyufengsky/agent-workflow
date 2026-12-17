@@ -36,7 +36,9 @@ export function createAssistantUsage(deps: {
   const active = new Map<string, Active>();
 
   function finishTurn(turn: AssistantTurn, event: AssistantTurnEvent) {
-    repo.finish(turn, transition(assistantTurnMachine, turn.status, event), event, deps.clock.now());
+    const status = transition(assistantTurnMachine, turn.status, event);
+    repo.finish(turn, status, event, deps.clock.now());
+    return status;
   }
   // 创建服务发生在处理请求前；上次未结束的轮次只标中断，不自动重新发送。
   for (const turn of repo.running()) finishTurn(turn, AssistantTurnEvent.BackendRestart);
@@ -102,9 +104,10 @@ export function createAssistantUsage(deps: {
       const state = active.get(id);
       if (state === undefined) return;
       state.cancel();
-      finishTurn(state.turn, event);
+      const status = finishTurn(state.turn, event);
       active.delete(id);
       deps.onChange();
+      return status;
     },
     /** Turns using the model now: running, not waiting for the user or the model service. */
     usingModel: () => [...active.values()].filter((state) => state.armedAt !== null).length,

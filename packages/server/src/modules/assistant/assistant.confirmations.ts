@@ -34,8 +34,10 @@ import type { TaskRelay } from './assistant.tasks.ts';
 const collaborationKinds = new Set<EntityKind>([EntityKind.Task, EntityKind.KnowledgeConversation, EntityKind.Deck]);
 const isCreation = (impl: OperationImpl) =>
   impl.contract.produces !== undefined && collaborationKinds.has(impl.contract.produces.kind);
-const toolOf = (operationId: string) =>
-  operationId === delegateConversationOp.id ? AssistantToolName.DelegateWork : assistantToolName(operationId);
+function toolOf({ operationId, input }: Confirmation) {
+  if (operationId !== delegateConversationOp.id) return assistantToolName(operationId);
+  return input.targetProjectId ? AssistantToolName.SessionSpawn : AssistantToolName.DelegateWork;
+}
 export type ConfirmationsDeps = {
   delegationProgress: (id: string, requestId: string) => unknown;
   db: Db;
@@ -210,7 +212,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
           conversations.queueMessage(
             c.conversationId,
             renderTemplate(prompts[PromptName.AssistantConfirmed], {
-              tool: toolOf(c.operationId),
+              tool: toolOf(c),
               confirmationId: id,
               result: JSON.stringify(
                 result.ok && c.operationId === delegateConversationOp.id
@@ -245,7 +247,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         conversations.queueMessage(
           c.conversationId,
           renderTemplate(prompts[PromptName.AssistantCancelled], {
-            tool: toolOf(c.operationId),
+            tool: toolOf(c),
             confirmationId: id,
           }),
         );

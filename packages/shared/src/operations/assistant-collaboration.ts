@@ -6,6 +6,7 @@ import {
   conversationOriginSchema,
   delegationInputSchema,
   delegationSchema,
+  sessionMessageSchema,
   workspaceDiagnosticsSchema,
   workspaceMcpInputSchema,
   workspaceToolsSchema,
@@ -87,7 +88,7 @@ export const listCollaborationsOp = defineOperationContract({
   input: z
     .object({ id: z.string().min(1).optional(), query: z.string().trim().min(1).optional() })
     .refine((v) => v.id !== undefined || v.query !== undefined),
-  output: z.object({ items: z.array(collaborationSchema) }),
+  output: z.object({ items: z.array(collaborationSchema), messages: z.array(sessionMessageSchema).optional() }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/collaborations' },
 });

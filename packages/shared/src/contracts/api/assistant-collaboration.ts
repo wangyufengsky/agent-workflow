@@ -22,7 +22,26 @@ export const delegationInputSchema = z.object({
   attachmentIds: attachmentIdsSchema.optional(),
 });
 export type DelegationInput = z.infer<typeof delegationInputSchema>;
+/** 仅 MCP 委派与确认卡携带目标项目和原消息定位。 */
+export const delegationCallSchema = delegationInputSchema.extend({
+  sourceSeq: z.int().positive().optional(),
+  targetProjectId: key.optional(),
+  title: key.optional(),
+});
+export const sessionMessageSchema = z.object({
+  id: key,
+  peerId: key,
+  peerTitle: z.string(),
+  projectName: z.string().nullable(),
+  outgoing: z.boolean(),
+  content: key,
+  expectReply: z.boolean(),
+  createdAt: z.number(),
+});
+export type SessionMessageDTO = z.infer<typeof sessionMessageSchema>;
+
 export const delegationSchema = z.object({
+  targetProjectId: key.nullable().optional(),
   id: key,
   childId: key,
   goal: key,
@@ -146,6 +165,7 @@ export const collaborationSchema = z.discriminatedUnion('kind', [
   }),
   summary.extend({
     kind: z.literal('delegation'),
+    targetProjectName: z.string().nullable().optional(),
     status: assistantTurnStatusSchema,
     queuePosition: z.int().positive().nullable(),
     childId: key,

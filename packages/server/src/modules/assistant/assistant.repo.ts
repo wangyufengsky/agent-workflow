@@ -5,10 +5,13 @@ import {
   assistantConfirmationResultSchema,
   ErrorCode,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray, notInArray, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
-import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
+import {
+  assistantDelegationsTable as jobs,
+  assistantSessionMessages as peers,
+} from './assistant.collaboration.table.ts';
 import {
   assistantConfirmationsTable,
   assistantContinuationsTable,
@@ -141,6 +144,17 @@ export function createAssistantRepo(db: DbExecutor) {
         .all()
         .map(readMessage);
     },
+    // 多条并到同一轮时，短链不能重置长链已经消耗的自动轮数。
+    peerHop(id: string, messages: ReturnType<typeof readMessage>[]): number {
+      const ids = messages.flatMap((m) => (m.kind === 'peer' && m.sourceId ? [m.sourceId] : []));
+      if (!ids.length) return 0;
+      const row = db
+        .select({ hop: max(peers.autoHop) })
+        .from(peers)
+        .where(and(eq(peers.toConversationId, id), inArray(peers.id, ids)))
+        .get();
+      return row?.hop ?? 0;
+    },
     acknowledgeMessages(ids: number[]): void {
       db.delete(outbox).where(inArray(outbox.id, ids)).run();
     },
@@ -184,7 +198,16 @@ export function createAssistantRepo(db: DbExecutor) {
         )
         .run();
       db.update(jobs)
-        .set({ sourceSeq: null, goal: '', expected: '', directory: '', agent: '', result: null, problem: null })
+        .set({
+          sourceSeq: null,
+          targetProjectId: null,
+          goal: '',
+          expected: '',
+          directory: '',
+          agent: '',
+          result: null,
+          problem: null,
+        })
         .where(eq(jobs.parentId, id))
         .run();
     },

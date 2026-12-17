@@ -8,13 +8,22 @@ import {
   ErrorCode,
   getConversationOp,
   getProjectOp,
+  listCollaborationsOp,
   listConfirmationsOp,
+  listDelegationsOp,
   MCP_SESSION_ARG,
+  ServerEventType,
+  AssistantTurnStatus as Status,
   sendAssistantMessageOp,
+  stopDelegationOp,
+  AssistantToolName as Tool,
   updateProjectOp,
+  updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, expect, it, vi } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
@@ -24,6 +33,79 @@ afterEach(async () => {
   await t?.close();
 });
 const HOME = { page: 'home', params: {} } as const;
+
+it('子会话运行时断线即结束委派，重连后独立对话不会回给父会话', async () => {
+  t = await createTestApp();
+  const app = t;
+  const { project } = await addProject(app);
+  const { id } = (await app.call(createConversationOp, {})).body;
+  const started = waitForEvent(
+    app.app.events,
+    ServerEventType.AssistantTranscript,
+    (e) => e.conversationId !== id && e.entries.some((v) => v.kind === 'text'),
+  );
+  app.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { projectId: project.id, goal: '核对字段' }));
+  app.fake.enqueue(script().text('开始查证').retry('interrupted'));
+  await app.call(sendAssistantMessageOp, { id, text: '查旧版', context: HOME });
+  const { conversationId: child } = await started;
+  app.fake.crash();
+  app.fake.recoverModel();
+  await app.fake.settled();
+  const jobs = async () => (await app.call(listDelegationsOp, { id })).body.items;
+  const interrupted = await jobs();
+  expect
+    .soft(interrupted)
+    .toMatchObject([{ childId: child, outcome: Status.Interrupted, finishedAt: expect.any(Number) }]);
+  app.fake.reconnect();
+  app.fake.enqueue(script().text('独立回复'));
+  expect((await app.call(sendAssistantMessageOp, { id: child, text: '另一个问题', context: HOME })).status).toBe(200);
+  await app.fake.settled();
+  expect(await jobs()).toEqual(interrupted);
+  expect((await app.call(listCollaborationsOp, { id })).body.messages).toHaveLength(1);
+  expect(app.app.services.assistant.get(id).usage.turns).toBe(1);
+});
+
+it.each([false, true])('停止排队委派后只投递第三个会话的独立消息（离线 %s）', async (offline) => {
+  t = await createTestApp();
+  const app = t;
+  const { project, repo } = await addProject(app);
+  await app.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+  const third = (await app.call(createConversationOp, {})).body.id;
+  await app.call(sendAssistantMessageOp, { id: third, text: '新讨论', context: HOME });
+  await app.fake.settled();
+  const { id } = (await app.call(createConversationOp, {})).body;
+  const queued = waitForEvent(
+    app.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.delegationParentId === id && c.queuePosition !== null,
+  );
+  app.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { projectId: project.id, goal: '已撤回的调查' }).hang());
+  await app.call(sendAssistantMessageOp, { id, text: '查旧版', context: HOME });
+  const child = await queued;
+  const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
+  try {
+    const sent = await callTool(mcp, Tool.SessionSend, {
+      targetSessionId: child.id,
+      message: '独立消息',
+      [MCP_SESSION_ARG]: app.fake.sessions[0]?.id,
+    });
+    expect(sent.isError).toBe(false);
+  } finally {
+    await mcp.close();
+  }
+  if (offline) app.fake.crash();
+  expect((await app.call(stopDelegationOp, { id })).status).toBe(204);
+  expect((await app.call(listDelegationsOp, { id })).body.items).toMatchObject([{ outcome: Status.Aborted }]);
+  await app.close();
+  t = await createTestApp({ dataDir: app.dataDir });
+  if (t.app.services.assistant.get(child.id).busy)
+    await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === child.id && !c.busy);
+  await t.fake.settled();
+  const requests = t.fake.prompts.filter((p) => p.directory === repo.path);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.text).toContain('独立消息');
+  expect(requests[0]?.text).not.toContain('已撤回的调查');
+});
 
 it('同一新对话的并发首条消息只能创建一个会话，另一条应拒绝为 busy', async () => {
   t = await createTestApp();

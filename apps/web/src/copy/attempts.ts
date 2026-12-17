@@ -44,6 +44,7 @@ export const TRANSCRIPT_SYSTEM_LABEL: Record<TranscriptSystemEvent, string> = {
   [TranscriptSystemEvent.TimedOut]: '超过时限，已中止会话',
   [TranscriptSystemEvent.Aborted]: '已中止会话',
   [TranscriptSystemEvent.RuntimeLost]: 'opencode 已退出，会话中断',
+  [TranscriptSystemEvent.SessionMessage]: '会话消息',
   [TranscriptSystemEvent.SessionWaitCancelled]: '收到新消息，已取消等待',
   [TranscriptSystemEvent.SkillLoaded]: '已加载 Skill',
   [TranscriptSystemEvent.PermissionReview]: '权限审批',

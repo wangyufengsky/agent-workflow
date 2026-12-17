@@ -693,6 +693,21 @@ OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同�
 
 用户发送消息时自动取消等待并写入系统事件。到期由应用唤醒原会话，忙碌或有待确认项时先入队。定时任务达成目标后，助手可调用 complete 提前结束。无效时间或规格报 `VALIDATION_FAILED`。唤醒保留会话原有权限和工具审批要求。
 
+### 会话间沟通
+
+四个助手工具使用 `agent-workflow-app_` 前缀，由桥接插件注入来源。通用与开发对话均可使用。
+
+| 工具 | 输入和行为 |
+| --- | --- |
+| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。目标项目决定工作目录、设计文档与知识问答范围。默认 readonly，也可选 plan，两者直接创建。build 要求用户逐次确认，使用独立工作树。已派发立即返回 `{ delegationId, sessionId, projectId, projectName, status: 'running' }` |
+| `session_list` | `{ projectId?, query?, limit? }`，标题或项目名匹配。按最近更新时间列出其他未归档会话，默认 20、最多 50。每项含 sessionId、title、projectId、projectName、busy、updatedAt |
+| `session_send` | `{ targetSessionId, message, expectReply? }`。目标须存在、非自身且未归档。返回 `{ messageId, targetSessionId, delivered: true, targetBusy }`，表示消息已入队。空闲时唤醒，忙碌或待用户确认时延后。有待回复的工作可以先结束本轮，释放模型槽 |
+| `session_read` | `{ targetSessionId, limit? }`，返回会话状态与最近的用户、助手可见文字，默认 5、最多 20。过滤可识别的凭据，排除系统提示、思考和工具原文 |
+
+`session_spawn` 与 `delegate_work` 共用委派和重放键。只读和 Plan 父角色不能委派 Build。新工具的写入在完全访问模式下仍返回 `needs_confirmation`，确认卡展示目标项目与目录。附件须来自当前会话并符合项目范围。子会话从询问权限模式开始。
+
+收到的消息带来源标题、ID 和项目名，仅供参考，不能授权操作。子会话向父会话发送 `expectReply: true` 的追问后，委派保持进行中，等待补充。发送 `expectReply: false` 的答复后，本轮结束时结案，避免重复回传。未主动发送时，结案只自动回传一次最终可见答复或失败、中止原因。删除父会话时跳过中止回信。委派结束后的独立对话不会改写结果或自动唤醒原父会话。首次唤醒计 1 轮，同批消息取最大轮数，再发送加 1。超过 10 轮报 `ASSISTANT_PEER_TURN_LIMIT`，由用户介入。
+
 ### 开发助手发起的委派（52 §6）
 
 `agent-workflow-app_delegate_work` 只接受目标 `goal`、预期输出 `expected` 和可选的 `role`、`material`、`attachmentIds`。默认 `readonly`，可选 `plan` 或 `build`。模型只能提供必要摘录和当前对话已有附件。通用会话调用会被拒绝，开发角色按现有应用工具清单及当前工作区校验。原生子 Agent 与任务委派协议保持原约束。

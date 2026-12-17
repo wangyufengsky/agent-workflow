@@ -2,6 +2,7 @@ import type { Prompts } from '@aw/builtin';
 import {
   AppError,
   actAssistantBrowserOp,
+  askKnowledgeOp,
   assistantBrowserActionSchema,
   assistantBrowserConfirmationSchema,
   assistantToolName,
@@ -62,7 +63,7 @@ import { createCollaboration } from './assistant.collaboration.ts';
 import { createCollaborationSources } from './assistant.collaboration-sources.ts';
 import { createConfirmations } from './assistant.confirmations.ts';
 import { createContextRenderer } from './assistant.context.ts';
-import { delegateWorkTool } from './assistant.delegate-tool.ts';
+import { delegationTools } from './assistant.delegate-tool.ts';
 import { helperTools } from './assistant.helpers.ts';
 import { assistantHistoryOperations } from './assistant.history-operations.ts';
 import { createKnowledgeRelay, KNOWLEDGE_QUESTION_OPS } from './assistant.knowledge.ts';
@@ -72,6 +73,7 @@ import { officeTools } from './assistant.office.ts';
 import { assistantOperations, confirmedBrowserOperation } from './assistant.operations.ts';
 import { registerAssistantRoutes } from './assistant.routes.ts';
 import { type AssistantServiceDeps, createAssistantService } from './assistant.service.ts';
+import { SessionPeers } from './assistant.session-messages.ts';
 import { createAssistantSnapshots } from './assistant.snapshots.ts';
 import { createSourceHandoff } from './assistant.sources.ts';
 import { completeAssistantTaskInput } from './assistant.task-input.ts';
@@ -133,7 +135,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     memory,
     cleanupDatabaseInvestigations: deps.databaseInvestigations.cleanup,
   });
-  const collaboration = createCollaboration(deps, conversations);
+  const peers = new SessionPeers(deps, conversations);
+  const collaboration = createCollaboration(deps, conversations, peers);
   conversations.onBeforeRemove(collaboration.beforeRemove);
   const taskRelay = createTaskRelay({ ...deps, conversations });
   const analysisRelay = createAnalysisRelay({ ...deps, conversations });
@@ -201,6 +204,17 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
           ),
         ]),
         prechecks: new Map([
+          [
+            askKnowledgeOp.id,
+            (id, input) => {
+              const chat = conversations.get(id);
+              if (chat.workspace && chat.projectId !== input.projectId)
+                throw new AppError(
+                  ErrorCode.ValidationFailed,
+                  'Use the development conversation’s bound project for knowledge questions',
+                );
+            },
+          ],
           ...[
             functionalTestRepairOp,
             functionalTestRerunOp,
@@ -263,7 +277,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         ]),
       }),
       proposeMemoryTool(confirmations, deps.projects),
-      delegateWorkTool(conversations, confirmations),
+      ...delegationTools(conversations, confirmations, deps),
+      ...peers.tools,
       ...sessionTimerTools(conversations.timers),
       {
         name: assistantToolName(actAssistantBrowserOp.id),
