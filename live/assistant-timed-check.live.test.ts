@@ -56,10 +56,17 @@ it(
       await settled(t, id, 3);
       const end = await state();
       const transcript = await run.entries(id);
-      facts.calls = toolCalls(transcript).map((c) => c.tool);
-      expect(facts.calls).toEqual([
-        expect.stringContaining('wait_for_sessions'),
-        expect.stringContaining('wait_for_sessions'),
+      expect(toolCalls(transcript)).toEqual(first.tools);
+      const calls = run.toolExecutions();
+      facts.calls = calls.map((c) => c.tool);
+      expect(calls).toMatchObject([
+        { tool: expect.stringContaining('wait_for_sessions'), status: 'completed' },
+        { tool: expect.stringContaining('wait_for_sessions'), status: 'completed' },
+      ]);
+      expect(new Set(calls.map((c) => c.sessionId)).size).toBe(2);
+      expect(calls.map((c) => JSON.parse(c.output ?? '').waitId)).toEqual([
+        (initial.wait ?? initial.lastWait)?.id,
+        end.lastWait?.id,
       ]);
       const final = replyOf(
         transcript.filter(
@@ -132,6 +139,9 @@ it.each([
         transcript.filter((e) => e.kind === TranscriptEntryKind.Text && e.origin?.kind === DispatchKind.Resume),
       );
       facts.last = end.lastWait;
+      expect(run.toolExecutions()).toMatchObject([
+        { tool: expect.stringContaining('wait_for_sessions'), status: 'completed' },
+      ]);
       expect(end.wait).toBeNull();
       expect(end.lastWait).toMatchObject({ id: current?.id, status: 'satisfied' });
       if (delegated) expect(end.lastWait?.task).toMatchObject({ id: task.id, taskStatus: TaskStatus.Draft, used: 1 });

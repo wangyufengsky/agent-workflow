@@ -5,6 +5,7 @@ import {
   ruleCommandSchema,
   ruleReportSchema,
   ruleSpecSchema,
+  SessionWaitMode,
   sessionContactArgs,
   sessionReplyArgs,
   sessionWaitArgs,
@@ -49,7 +50,11 @@ const manage = z.strictObject({
   spec: ruleSpecSchema.optional(),
   before: z.int().positive().optional(),
 });
-const wait = sessionWaitArgs.extend(waitAction.shape);
+const wait = z.strictObject({
+  mode: z.enum(['check_task', 'remind_user', 'resume', SessionWaitMode.Any, SessionWaitMode.All]),
+  ...waitAction.shape,
+  ...sessionWaitArgs.omit({ mode: true }).shape,
+});
 const checkWork = z.strictObject({ action: z.enum(['check', 'save']) });
 const cancelWork = z.strictObject({ kind: z.enum(['request', 'wait']), id: z.string().min(1) });
 
@@ -205,11 +210,21 @@ export function sessionTools(
     {
       name: Tool.SessionWait,
       description:
-        'Replies: any/all. Time: delaySeconds or at. Standalone timer: onWake="remind" for the user, or pass their task key or UUID verbatim in onWake with maxChecks (total, 1 unless asked to repeat, then specified count or 2). repeatAfterSeconds defaults to delay. Omit these options for approved follow-ups or resumed waits.',
+        'Timers use delaySeconds or at. check_task reads project task status on wake using the exact taskId (key or UUID). remind_user sends a reminder only. resume continues bound work. any/all await replies.',
       input: wait,
       handler(input, ctx) {
         const { id, clientKey, invocation } = checkedInvocation(assistant, ctx, Tool.SessionWait);
-        const entry = exchange.waits.register({ id, clientKey, ...wait.parse(input) }, invocation);
+        const { mode, ...args } = wait.parse(input);
+        const entry = exchange.waits.register(
+          {
+            id,
+            clientKey,
+            ...args,
+            mode: mode === SessionWaitMode.Any || mode === SessionWaitMode.All ? mode : SessionWaitMode.Time,
+            ...((mode === 'remind_user' || mode === 'check_task') && { onWake: mode }),
+          },
+          invocation,
+        );
         return {
           waitId: entry.id,
           status: entry.status,

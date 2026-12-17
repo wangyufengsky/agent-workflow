@@ -57,7 +57,7 @@ const check = prefix + 'check_session_task';
 const wait = prefix + Tool.SessionWait;
 const report = prefix + Tool.ReportSchedule;
 const args = {
-  mode: 'time',
+  mode: 'resume',
   delaySeconds: 60,
   reason: '等构建结果',
   resumeInstruction: '继续核对；未完成再等，成功后保存凭据',
@@ -278,7 +278,7 @@ it('@opencode R-F 普通用户消息跨冷启和压缩只核对原项目任务�
     }
     if (!user.includes('"wait"')) {
       if (receipt || !tools.some((t) => t.function.name === wait)) return '缺少登记条件';
-      return [{ name: wait, args: { ...delayed, onWake: taskId, maxChecks: 2 } }];
+      return [{ name: wait, args: { ...delayed, mode: 'check_task', taskId, maxChecks: 2 } }];
     }
     if (!user.includes('"taskStatus":"draft"') || !user.includes('"maxChecks":2')) return '未看到当次任务状态';
     if (receipt) return '重复核实';

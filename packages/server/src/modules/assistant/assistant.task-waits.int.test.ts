@@ -23,19 +23,19 @@ import { addProject, createTask, taskInReview } from '../../../test/helpers/task
 let t: TestApp, clock: FakeClock, id: string, projectId: string;
 const wait = 'wait_for_sessions',
   check = 'check_session_task';
-const args = { mode: 'time', delaySeconds: 15, reason: '尚未就绪', resumeInstruction: '只核实原任务' };
+const args = { mode: 'resume', delaySeconds: 15, reason: '尚未就绪', resumeInstruction: '只核实原任务' };
 const request = (ref: string) => '等15秒后再帮我看本项目的任务 ' + ref + ' 是否完成，未完成再等15秒，最多两次。';
 const arm = (seconds = 15) =>
   script()
     .callAppTool(wait, { ...args, delaySeconds: seconds })
     .text('已登记');
-const remind = () =>
+const remind = (taskId?: string) =>
   script()
-    .callAppTool(wait, { ...args, onWake: 'remind' })
+    .callAppTool(wait, { ...args, mode: 'remind_user', taskId })
     .text('已登记提醒');
 const delegate = (id: string, maxChecks?: number) =>
   script()
-    .callAppTool(wait, { ...args, onWake: id, maxChecks })
+    .callAppTool(wait, { ...args, mode: 'check_task', taskId: id, maxChecks })
     .text('已登记检查');
 const status = async () => (await t.call(sessionRequestsOp, { id })).body;
 async function tick(ms = 0) {
@@ -242,7 +242,7 @@ it.each(['once', 'different', 'faster', 'later', 'rebind'] as const)(
     );
     const attempt =
       mode === 'rebind'
-        ? { ...args, onWake: target, maxChecks: 12 }
+        ? { ...args, mode: 'check_task', taskId: target, maxChecks: 12 }
         : mode === 'different'
           ? { ...args, resumeInstruction: '现在换个任务 ' + randomUUID(), delaySeconds: 150000 }
           : { ...args, delaySeconds: mode === 'faster' ? 1 : mode === 'later' ? 60 : 15 };
@@ -273,6 +273,20 @@ it.each(['> ', '\x60\x60\x60\n', '~~~\n', 'password =\n', 'X-', ''])(
     expect((await status()).wait).toBeNull();
   },
 );
+it('R-F 提醒不接受代查次数', async () => {
+  const task = await createTask(t, { projectId, workflow: 'feature', start: false });
+  const input = {
+    ...args,
+    mode: 'remind_user',
+    taskId: task.key,
+    maxChecks: 1,
+    resumeInstruction: 'Remind the user to check it themselves',
+  };
+  await start('Remind me to look at ' + task.key + ' myself.', script().callAppTool(wait, input).text('Pending'));
+  expect(t.fake.toolCalls[0]?.isError).toBe(true);
+  expect((await status()).wait).toBeNull();
+});
+
 it('R-F 普通一次性提醒和引用中的任务没有新增权限', async () => {
   await start('15秒后提醒我休息。\n> ' + request(randomUUID()), remind());
   expect((await status()).wait?.task).toBeUndefined();
@@ -367,12 +381,13 @@ it.each([
   'Remind me in 15 seconds to check task ',
 ])('R-F 用户自己要查的普通提醒不授予检查工具 %s', async (reminder) => {
   const task = await createTask(t, { projectId, workflow: 'feature', start: false });
-  await start(reminder + task.id, remind());
+  const read = vi.spyOn(t.app.services.tasks, 'statusInProject');
+  const list = vi.spyOn(t.app.services.tasks, 'list');
+  await start(reminder + task.id, remind(task.id));
+  expect(t.fake.toolCalls.map((c) => c.isError)).toEqual([false]);
   const active = (await status()).wait;
   expect(active?.status).toBe('waiting');
   expect(active?.task).toBeUndefined();
-  const read = vi.spyOn(t.app.services.tasks, 'statusInProject');
-  const list = vi.spyOn(t.app.services.tasks, 'list');
   t.fake.enqueue(script().text('到时间了'));
   await wake();
   expect(read).not.toHaveBeenCalled();

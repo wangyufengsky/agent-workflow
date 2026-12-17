@@ -275,8 +275,7 @@ it('修改时已开始的执行按旧快照结束，旧结果不能停掉新规�
 it('延迟等待被插话取代，独立一次性检查仍只执行一轮', async () => {
   t.fake.enqueue(
     script().callAppTool('wait_for_sessions', {
-      mode: 'time',
-      onWake: 'remind',
+      mode: 'remind_user',
       delaySeconds: 600,
       reason: '等一会',
       resumeInstruction: '过时的请求',

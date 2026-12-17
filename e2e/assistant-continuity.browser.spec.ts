@@ -985,9 +985,9 @@ test('R-F 普通任务的等待条展示对象、次数和截止，取消后不�
   await page.goto('/?conversation=' + id);
   await queueAssistantTurn(request, [
     appTool('wait_for_sessions', {
-      mode: 'time',
+      mode: 'check_task',
       delaySeconds: 900,
-      onWake: target,
+      taskId: target,
       maxChecks: 2,
       reason: '等待项目进度',
       resumeInstruction: '到点读取这项任务的状态',

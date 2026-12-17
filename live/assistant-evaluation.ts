@@ -217,6 +217,9 @@ async function evaluateAssistant(name: string, t: TestApp, mode: 'own' | 'observ
   return {
     t,
     events,
+    // 唤醒在单独的物理会话执行，主对话只收回正文。跨轮动作以各会话的终态回执为准。
+    toolExecutions: () =>
+      nativeEvents.filter((e) => e.type === 'tool').filter((e) => e.status === 'completed' || e.status === 'error'),
     facts,
     tasks,
     reportDir,

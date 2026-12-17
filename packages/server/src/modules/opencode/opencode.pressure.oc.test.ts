@@ -283,7 +283,7 @@ it('@opencode K04 单槽一轮跨百万 token 等价值后同会话冷启动，�
           {
             name: wait,
             args: {
-              mode: 'time',
+              mode: 'resume',
               delaySeconds: 60,
               reason: '服务恢复',
               resumeInstruction: '检查 health，成功后保存回执，不要重复写入分片结果。',

@@ -475,8 +475,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     });
     const rendered = [
       base,
-      'Contact via agent-workflow-app_list_session_targets then contact_session. Wait once for all request IDs except notices. Correct IDs from receipts without resending or polling.',
-      'Use wait_for_sessions for replies, reminders and deferred checks. Register deferred checks before any lookup. End the turn after registration. Independent schedules need manage_session_schedule and approval. cancel_session_work cancels own work.',
+      'Register timers directly with agent-workflow-app_wait_for_sessions before any lookup. End on registration.',
+      'Use agent-workflow-app_list_session_targets then contact_session. Await all non-notice IDs once. Correct from receipts.',
+      'Independent rules need manage_session_schedule and approval. cancel_session_work stops own work.',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -2388,7 +2389,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         ...(submittedState ? ['The user ended the prior wait, id ' + submittedState] : []),
         ...(followUp
           ? [
-              'Approved for this task only. Start with agent-workflow-app_check_session_task action check. Recheck only through a bounded time wait (wait_for_sessions). On success save only if permitted. ' +
+              'Approved for this task only. Start with agent-workflow-app_check_session_task action check. Recheck only through wait_for_sessions mode resume. On success save only if permitted. ' +
                 JSON.stringify({
                   kind: followUp.target.kind,
                   id: followUp.target.id,

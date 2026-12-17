@@ -27,7 +27,7 @@ let repoPath: string, projectId: string;
 let t: TestApp, clock: FakeClock, probe: Awaited<ReturnType<typeof sessionProbe>>, id: string;
 const check = 'check_session_task',
   wait = 'wait_for_sessions';
-const args = { mode: 'time', delaySeconds: 15, reason: '未就绪', resumeInstruction: '复查' };
+const args = { mode: 'resume', delaySeconds: 15, reason: '未就绪', resumeInstruction: '复查' };
 beforeEach(async () => {
   clock = createFakeClock();
   probe = await sessionProbe(clock);

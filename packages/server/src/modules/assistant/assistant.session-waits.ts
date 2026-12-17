@@ -233,8 +233,7 @@ export function createSessionWaits(
       const deadlineAt = at ? Date.parse(at) : delaySeconds ? now + 1000 * delaySeconds : null;
       if (deadlineAt !== null && (!Number.isSafeInteger(deadlineAt) || deadlineAt <= now)) throw invalid();
       const ids = input.members ?? [];
-      if (mode === Mode.Time && ids.length)
-        throw new AppError(ErrorCode.ValidationFailed, 'For mode time, omit members.');
+      if (mode === Mode.Time && ids.length) throw new AppError(ErrorCode.ValidationFailed, 'For timers, omit members.');
       if (mode === Mode.Time ? !deadlineAt : ids.length === 0) throw invalid();
       const rows = ids.length
         ? db
@@ -246,7 +245,7 @@ export function createSessionWaits(
       if (rows.length !== ids.length || rows.some((row) => row.status === R.Notified)) throw sessionDenied();
       const parentId = origin(invocation);
       if (
-        (input.onWake || input.maxChecks || input.repeatAfterSeconds) &&
+        (input.onWake || input.taskId || input.maxChecks || input.repeatAfterSeconds) &&
         (mode !== Mode.Time || !invocation?.sourceSeq || invocation.followUp || invocation.dispatch)
       )
         throw sessionDenied();

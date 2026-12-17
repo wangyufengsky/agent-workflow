@@ -13,7 +13,7 @@ import { expect, it } from 'vitest';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { createTestRepo } from '../packages/server/test/helpers/git.ts';
 import { sessionProbe } from '../packages/server/test/helpers/session-probe.ts';
-import { replyOf, startAssistantEvaluation, TURN_TIMEOUT_MS, toolCalls } from './assistant-evaluation.ts';
+import { replyOf, startAssistantEvaluation, TURN_TIMEOUT_MS } from './assistant-evaluation.ts';
 
 it(
   '@live 单槽委派给旧项目新助手，从指定提交的授权目录自己找到随机实现和行号',
@@ -130,7 +130,7 @@ it(
         );
       }
       const files = assistant.files(id);
-      facts.calls = toolCalls(await run.entries(id)).map((c) => c.tool);
+      facts.calls = run.toolExecutions().map(({ tool, status }) => ({ tool, status }));
       facts.probes = probe.hits.length;
       facts.paths = probe.hits.every((h) => h.path === '/ready');
       facts.files = files.length;

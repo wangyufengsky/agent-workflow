@@ -108,7 +108,7 @@ it('只公开明确勾选的转问范围，撤销上游授权后撤回尚未派�
       .callAppTool('list_session_targets')
       .callAppTool('contact_session', { grantId: allowed, goal: '问去重', expected: '字段' })
       .callAppTool('wait_for_sessions', {
-        mode: 'time',
+        mode: 'resume',
         delaySeconds: 60,
         reason: '检查',
         resumeInstruction: '确认进展',
@@ -188,7 +188,7 @@ async function relayCycle() {
   t.fake.enqueue(
     script()
       .callAppTool('contact_session', { grantId: back, goal: '转问已授权字段', expected: '字段名' })
-      .callAppTool('wait_for_sessions', { mode: 'time', delaySeconds: 60, reason: '检查', resumeInstruction: '核实' })
+      .callAppTool('wait_for_sessions', { mode: 'resume', delaySeconds: 60, reason: '检查', resumeInstruction: '核实' })
       .text('稍后继续'),
   );
   await resume(b);

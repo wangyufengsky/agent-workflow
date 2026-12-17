@@ -85,8 +85,7 @@ export async function orderJourney() {
     if (text.includes(delay))
       return [
         call(Tool.SessionWait, {
-          mode: 'time',
-          onWake: 'remind',
+          mode: 'remind_user',
           delaySeconds: 600,
           reason: '等待构建',
           resumeInstruction: '十分钟后检查旧构建',

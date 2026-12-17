@@ -28,15 +28,17 @@ const configure = () =>
   );
 
 export const waitAction = z.object({
-  onWake: z.string().trim().min(1).max(120).optional(),
-  maxChecks: followUpSchema.shape.maxChecks.optional(),
+  taskId: z.string().trim().min(1).max(120).optional(),
+  maxChecks: followUpSchema.shape.maxChecks
+    .optional()
+    .describe('Total authorized checks including the first. Default 1.'),
   repeatAfterSeconds: z
     .int()
     .positive()
     .max(366 * 86400)
     .optional(),
 });
-export type WaitAction = z.infer<typeof waitAction>;
+export type WaitAction = z.infer<typeof waitAction> & { onWake?: 'check_task' | 'remind_user' };
 
 // 只检查任务标识符的来源和边界。Markdown 引用与围栏里的标识符不能单独授予读取权。
 function includesTask(text: string, ref: string) {
@@ -70,17 +72,17 @@ export function planTaskWait(
   projectId: string | null,
   resolveKey: (projectId: string, key: string) => string | undefined,
 ) {
-  if (task.onWake === 'remind' && !task.maxChecks && !task.repeatAfterSeconds) return;
-  if (!task.onWake || task.onWake === 'remind')
+  // 提醒可指明用户自己要查看的任务。不要为此解析、查找或绑定该任务。
+  if (task.onWake === 'remind_user' && !task.maxChecks && !task.repeatAfterSeconds) return;
+  if (task.onWake !== 'check_task' || !task.taskId)
     throw new AppError(
       ErrorCode.ValidationFailed,
-      'Set onWake to the exact task ID (key or UUID) for a delegated check, or "remind" alone for a reminder.',
+      'Only check_task may request checks. Supply the exact task ID for a delegated check.',
     );
-  const ref = task.onWake.toUpperCase();
+  const key = task.taskId;
+  const ref = key.toUpperCase();
   if (!projectId || !includesTask(text, ref)) throw configure();
-  const id = ref.startsWith(TASK_KEY_PREFIX)
-    ? resolveKey(projectId, ref)
-    : z.uuid().safeParse(task.onWake).data?.toLowerCase();
+  const id = ref.startsWith(TASK_KEY_PREFIX) ? resolveKey(projectId, ref) : z.uuid().safeParse(key).data?.toLowerCase();
   if (!id) throw configure();
   const maxChecks = task.maxChecks ?? 1;
   const repeatAfterMs = task.repeatAfterSeconds === undefined ? due - now : task.repeatAfterSeconds * 1000;
