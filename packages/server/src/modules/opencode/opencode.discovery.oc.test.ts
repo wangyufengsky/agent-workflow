@@ -177,7 +177,8 @@ it('@opencode K10 会话定时检查首发携带规则定义，纠正错误参�
     instruction: '只报告本项目工作区状态',
     frequency: { kind: 'interval', minutes: 120 },
     changesOnly: true,
-    stopWhen: '首次干净时结束',
+    local: 'git',
+    stopWhen: 'clean',
   };
   const available: boolean[] = [];
   const errors: string[] = [];
@@ -364,19 +365,24 @@ it('@opencode K11 清单仅更新观测时间，3/5/8 干预后只给一次恢�
     name = 'catalog_inventory';
   const tips: number[] = [],
     timestamps: number[] = [];
+  const handoff = '盘点未发现新记录，只有采样时间发生了变化。';
   let calls = 0;
   const endpoint = await startContinuityModel((body) => {
     const packet = handoffInput(body);
     if (packet) {
       expect(body.tools ?? []).toHaveLength(0);
       expect(packet.history.some((p) => p.tool === name)).toBe(true);
-      return JSON.stringify({ handoff: '盘点未发现新记录，只有采样时间发生了变化。' });
+      return JSON.stringify({ handoff });
     }
     const text = JSON.stringify(body.messages);
     if (!body.tools?.length || !text.includes(marker)) return 'title';
     if (text.includes('3 steps')) tips.push(3);
     if (text.includes('5 steps')) tips.push(5);
-    if (text.includes('One recovery step')) tips.push(8);
+    if (text.includes('One recovery step')) {
+      tips.push(8);
+      expect(text).toContain(handoff);
+      expect(body.messages.filter((m) => m.role === 'tool')).toHaveLength(1);
+    }
     const last = body.messages.findLast((m) => m.role === 'tool');
     const observed = String(last?.content).match(/"checkedAt":(\d+)/u);
     if (observed) timestamps.push(Number(observed[1]));

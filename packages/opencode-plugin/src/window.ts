@@ -392,6 +392,8 @@ export function planWindow(
   const nextStep = Math.max(128, Math.min(1024, Math.ceil(limit / 100)));
   const through = full
     ? cut(history, userIndex, prior?.through ?? 0, (from, latest) => {
+        // 空转恢复需要退出重复调用，即使整段都能放下。只给恢复步留下刚完成的工具回执。
+        if (band === 'stalled' && !latest) return false;
         const rows = withWork(wire, crop(wire, history, from, user), initial);
         const body = wire.compose(rows, initialTools);
         if (meter(wire, body, drift(body)).total <= target) return true;
