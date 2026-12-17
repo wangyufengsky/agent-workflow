@@ -39,6 +39,7 @@ export const reservation = z.object({
   tools: z.array(z.string().max(256)),
   selected: z.array(z.string().max(256)),
   userId: z.string(),
+  retryOf: z.string().optional(),
 });
 const manifestSchema = z.object({
   version: z.literal(2),
@@ -307,8 +308,10 @@ export function createWindowStore(
         .get();
       if (old) {
         const previous = parse(snapshotSchema, old.snapshot);
-        if (!previous?.blocked && !(old.httpStatus && old.httpStatus >= 400)) throw conflict('Step already dispatched');
-        db.delete(sends).where(eq(sends.requestId, old.requestId)).run();
+        const refused = old.httpStatus && (old.httpStatus >= 400 || old.requestId === data.retryOf);
+        if (!previous?.blocked && !refused) throw conflict('Step already dispatched');
+        // 保留原回执供首次采用核对，同一步的唯一键交给本次发送。
+        db.update(sends).set({ stepKey: old.requestId }).where(eq(sends.requestId, old.requestId)).run();
       }
       db.insert(sends)
         .values({
@@ -410,7 +413,9 @@ export function createWindowStore(
       // 以实际收到响应的定义为准。换用户轮、换授权或移出目录后立即失效。
       const prior = catalogs.get(data.sessionId);
       const same = prior && prior.epoch === data.epoch && prior.userId === data.userId;
-      const remaining = same ? (prior.requested.size ? 2 : Math.max(0, prior.remaining - 1)) : 0;
+      let remaining = same ? prior.remaining : 0;
+      if (same && prior.requested.size) remaining = 2;
+      else if (remaining && prior?.requestId !== data.retryOf) remaining--;
       const names = same && remaining ? (prior.requested.size ? [...prior.requested] : prior.loaded) : [];
       catalogs.delete(data.sessionId);
       catalogs.set(data.sessionId, {

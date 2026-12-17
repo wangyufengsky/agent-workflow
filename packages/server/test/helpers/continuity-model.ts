@@ -57,6 +57,7 @@ type Reply =
   | string
   | Call[]
   | { text: string; calls: Call[]; usage?: { input: number; output: number } }
+  | { streamError: string }
   | { status: number; message: string; code: string };
 export const controlledModel = 'aw-continuity/primary';
 export const managerModel = 'aw-reviewer/manager';
@@ -122,6 +123,11 @@ export async function startContinuityModel(
       }
       res.setHeader('content-type', 'text/event-stream');
       const send = (event: unknown) => res.write('data: ' + JSON.stringify(event) + '\n\n');
+      if (typeof response === 'object' && 'streamError' in response) {
+        send({ error: { type: 'server_error', message: response.streamError } });
+        res.end('data: [DONE]\n\n');
+        return;
+      }
       const header = { ...base, object: 'chat.completion.chunk' };
       let answer: string | Call[];
       if (typeof response === 'object' && 'calls' in response) {

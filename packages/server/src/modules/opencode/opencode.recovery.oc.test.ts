@@ -232,7 +232,7 @@ it('@opencode K09/K11 拒绝复写，二次溢出停止，认证与限流单独�
   }
 }, 150000);
 
-it.each(['pressure', 'overflow', 'both', 'overload'] as const)(
+it.each(['pressure', 'overflow', 'both', 'overload', 'stream'] as const)(
   '@opencode K05/K09 同轮长正文和四个短读取结果，%s 后根据实际可见事实收尾',
   async (mode) => {
     const goal = randomUUID();
@@ -266,6 +266,7 @@ it.each(['pressure', 'overflow', 'both', 'overload'] as const)(
             calls: [{ name: 'read', args: { filePath: join(root, 'case' + index + '.txt') } }],
             ...(mode === 'pressure' && { usage: { input: count, output: 22000 } }),
           };
+        if (mode === 'stream' && index === 4) return { streamError: 'Overloaded' };
         if (mode !== 'pressure' && index === 4)
           return mode === 'overload'
             ? { status: 503, message: 'Provider is overloaded', code: 'overloaded' }
@@ -327,10 +328,11 @@ it.each(['pressure', 'overflow', 'both', 'overload'] as const)(
       expect(model.peak()).toBe(1);
       expect(body.compactionRequests).toBe(0);
       expect(model.errors).toEqual([]);
-      if (mode === 'overload') {
+      if (mode === 'overload' || mode === 'stream') {
         expect(packets).toHaveLength(1);
         expect(business[4]).toEqual(business[5]);
         expect(body.management?.checkpoint?.generation).toBe(1);
+        expect(body.management?.events.filter((e) => e.status === 'applied')).toHaveLength(1);
       }
       if (mode === 'both') {
         const rejected = packets.findIndex((p) => p.rejected);

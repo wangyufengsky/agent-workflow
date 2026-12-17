@@ -25,6 +25,7 @@ type Step = {
   watch: { stale: boolean };
   reserve?: number;
   handoff?: Handoff;
+  retryOf?: string;
   dispatch?: { requestId: string; tools: Set<string>; actions: Set<string> };
 };
 function handoffResponse(value: unknown): value is Handoff {
@@ -89,6 +90,15 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
     },
     event: async ({ event }) => {
       if (event.type === 'session.compacted' || event.type === 'session.idle') forget(event.properties.sessionID);
+      // HTTP 200 后的流仍可能拒绝请求。只有 OC1 明确重发且尚未开始工具执行，才能接替这次发送。
+      if (event.type === 'session.status' && event.properties.status.type === 'retry') {
+        const id = event.properties.sessionID;
+        const step = steps.get(id);
+        if (step?.dispatch && reading.get(id) === step.watch) {
+          step.retryOf = step.dispatch.requestId;
+          delete step.dispatch;
+        }
+      }
       if (event.type === 'session.deleted') {
         forget(event.properties.info.id);
         verified.delete(event.properties.info.id);
@@ -171,6 +181,7 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
       const active = step?.dispatch;
       if (!step) throw new WindowError('Expired turn. Resume the original task first.');
       if (!active) throw new WindowError('Missing dispatch receipt. Check the session before continuing.');
+      reading.delete(sessionID);
       if (!active.tools.has(tool))
         throw new WindowError('Tool not loaded for this request. Discover and load it first.');
       const { scope, messages, userId } = step;
@@ -217,6 +228,7 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
       const dispose = guardRequest(output.headers, async (raw, signal) => {
         signal?.throwIfAborted();
         verifySource();
+        if (current?.dispatch) throw new WindowError('Step already dispatched');
         const wire = readWire(raw);
         const reserve = current?.reserve ?? model.limit.output;
         const limit = modelInputBudget(model.limit, reserve);
@@ -277,6 +289,7 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
             tools,
             selected,
             userId: message.id,
+            retryOf: current?.retryOf,
             snapshot: { ...budget, ownerId: scope.ownerId, receipt },
           });
           if (!object(result) || result.blocked !== false)
@@ -309,11 +322,7 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
               });
               if (!object(result) || result.accepted !== true) throw new WindowError('dispatch receipt unconfirmed');
             }
-            // OC1 在服务拒绝后可重发同一步，不会再做消息变换。保留来源监听和本步交接直到业务请求成功。
-            if (response.ok && current) {
-              if (reading.get(sessionID) === current.watch) reading.delete(sessionID);
-              current.dispatch = { requestId, tools: new Set(selected), actions: new Set() };
-            }
+            if (response.ok && current) current.dispatch = { requestId, tools: new Set(selected), actions: new Set() };
           },
         };
       });

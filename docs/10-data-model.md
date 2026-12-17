@@ -1059,7 +1059,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 | --- | --- |
 | 0086 | `context_windows` 以物理 session ID 为键，绑定会话或尝试、目录和授权指纹，保存版本 5 检查点的代次、校验和、边界、动作回执、空转和恢复状态。水位之后只记录管理员实际读过的消息序号和修订指纹，原文仍在原会话。 |
 | 0086 | `context_window_index` 的会话内序号、消息 ID 均唯一。记录每条消息的修订摘要、部件 ID 与类型，主去向在 history、receipt、restricted 中三选一。新版本必须通过父代、连续序号、来源哈希链和数量校验。 |
-| 0086 | `context_sends` 按 request ID 与会话内步骤键去重。保存最近 128 条脱敏预算、分项和坐标。收到 HTTP 响应后才写状态码及时间。相同时钟用 rowid 定序。 |
+| 0086 | `context_sends` 按 request ID 与会话内步骤键去重。保存最近 128 条脱敏预算、分项和坐标。收到 HTTP 响应后才写状态码及时间。同一步获准重发时，原回执按自身请求号保留，活动步骤键交给新请求。相同时钟用 rowid 定序。 |
 | 0087 | `assistant_copied_inputs` 对应分叉或撤销后重新分配的本人消息 ID。按原位置和原文匹配，不复制审批、派发或业务授权。 |
 | 0088 | `assistant_dispatches.content_message_id` 记录该投递实际承载的内容版本。旧数据可空，合并补充时同步更新。 |
 | 0089 | `assistant_session_rule_runs.retry_of` 保留重试来源。自动时刻唯一索引隔离旧版重叠的跳过记录。原始规则和历史 JSON 按字段单独解码，坏行保留供定位。 |
