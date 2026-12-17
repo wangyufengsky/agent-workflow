@@ -196,6 +196,10 @@ const skillPermission = (skills: SkillName[]) =>
 
 export const developmentReadMcp = [
   AssistantToolName.DelegateWork,
+  AssistantToolName.SessionWait,
+  AssistantToolName.SessionWaitCancel,
+  AssistantToolName.SessionScheduleCreate,
+  AssistantToolName.SessionScheduleManage,
   AssistantToolName.ReadBrowser,
   AssistantToolName.AnalyzeImage,
   AssistantToolName.ReadAttachment,

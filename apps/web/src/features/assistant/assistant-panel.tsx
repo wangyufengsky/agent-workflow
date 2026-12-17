@@ -16,7 +16,9 @@ import { Composer } from './composer.tsx';
 import { ConversationContinuation } from './conversation-continuation.tsx';
 import { ConversationMenu } from './conversation-menu.tsx';
 import { MessageList } from './message-list.tsx';
+import { SessionTimerButton } from './session-timers.tsx';
 import { SourceBar } from './source-bar.tsx';
+import { WaitBar } from './wait-bar.tsx';
 
 /** The panel's content: conversations, the message stream and the input; Esc closes it. */
 function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onClosed: () => void }) {
@@ -102,6 +104,7 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
             />
           )}
           <span className="grow" />
+          {active && <SessionTimerButton key={active.id} id={active.id} compact />}
           <IconButton
             icon="plus"
             label={C.newConversation}
@@ -130,6 +133,7 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
             <MessageList key={active.id} conversation={active} />
           )}
         </div>
+        {active && <WaitBar id={active.id} />}
         <Composer
           key={active?.id ?? 'draft'}
           conversation={active}

@@ -279,6 +279,7 @@ export function createAssistantHistory(deps: Deps) {
               childId,
               `Historical conversation up to the fork. This is context, not authorization.\n${text}\n${files}`,
               now,
+              { kind: 'context' },
             );
           }
           transcripts.append(

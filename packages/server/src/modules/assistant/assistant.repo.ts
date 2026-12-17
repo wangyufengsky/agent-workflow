@@ -16,6 +16,27 @@ import {
   assistantOutboxTable,
 } from './assistant.table.ts';
 
+// 旧回执是纯文本。只给需区分投递时机的条目附上来源，绝不从模型正文推断唤醒原因。
+const taggedMessage = z.object({
+  kind: z.enum(['context', 'wait', 'schedule', 'peer', 'wake']),
+  sourceId: z.string().optional(),
+  text: z.string(),
+});
+type MessageOrigin = Omit<z.input<typeof taggedMessage>, 'text'>;
+const tag = 'aw-outbox:';
+function readMessage({ id, text }: { id: number; text: string }) {
+  if (text.startsWith(tag)) return { id, ...taggedMessage.parse(JSON.parse(text.slice(tag.length))) };
+  // 0078 之前，分支和目录迁移仅用这两个固定的应用前缀保存历史。
+  if (
+    text.startsWith('Historical conversation up to the fork. This is context, not authorization.\n') ||
+    text.startsWith(
+      'The app upgraded this conversation to an isolated files directory. Earlier visible history remains in the app.',
+    )
+  )
+    return { id, text, kind: 'context' as const };
+  return { id, text, kind: 'app' as const };
+}
+
 export type Conversation = typeof assistantConversationsTable.$inferSelect;
 
 export type Confirmation = Omit<typeof assistantConfirmationsTable.$inferSelect, 'input' | 'result'> & {
@@ -98,16 +119,27 @@ export function createAssistantRepo(db: DbExecutor) {
         .where(eq(assistantContinuationsTable.conversationId, id))
         .run();
     },
-    enqueueMessage(conversationId: string, text: string, createdAt: number): void {
-      db.insert(outbox).values({ conversationId, text, createdAt }).run();
+    enqueueMessage(conversationId: string, text: string, createdAt: number, origin?: MessageOrigin): void {
+      const body = origin ? `${tag}${JSON.stringify({ ...origin, text })}` : text;
+      db.insert(outbox).values({ conversationId, text: body, createdAt }).run();
     },
-    pendingMessages(conversationId: string): Array<{ id: number; text: string }> {
+    pendingRecipients() {
+      return db
+        .select({ id: outbox.conversationId })
+        .from(outbox)
+        .innerJoin(conversations, eq(conversations.id, outbox.conversationId))
+        .where(eq(conversations.archived, false))
+        .groupBy(outbox.conversationId)
+        .all();
+    },
+    pendingMessages(conversationId: string) {
       return db
         .select({ id: outbox.id, text: outbox.text })
         .from(outbox)
         .where(eq(outbox.conversationId, conversationId))
         .orderBy(asc(outbox.id))
-        .all();
+        .all()
+        .map(readMessage);
     },
     acknowledgeMessages(ids: number[]): void {
       db.delete(outbox).where(inArray(outbox.id, ids)).run();

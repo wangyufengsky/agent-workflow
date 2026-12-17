@@ -44,6 +44,7 @@ import {
   type PermissionRule,
   producedEntity,
   type RecallInput,
+  RuntimeStatus,
   type SendAssistantMessageRequest,
   ServerEventType,
   SKILL_PERMISSION,
@@ -106,6 +107,7 @@ import { createConversationSearch } from './assistant.search.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
 import { specialistHistory } from './assistant.specialists.ts';
 import { createTerminals } from './assistant.terminals.ts';
+import { AssistantTimers, type InternalMessageMeta } from './assistant.timers.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
 import { readAssistantHistory } from './assistant-history.ts';
@@ -206,6 +208,7 @@ const titleOf = (text: string) =>
 export function createAssistantService(deps: AssistantServiceDeps) {
   const { db, unit, clock, log, opencode, settings, attachments, context, slots, sessions: dispatch } = deps;
   const repo = createAssistantRepo(db);
+  const timers = new AssistantTimers(deps, deliverInternalMessage);
   const sources = createSourceRepo(db);
   // opencode 使用真实路径判断目录边界，macOS 的 /var 等别名也必须先规范化。
   const directory = join(realpathSync(deps.dataDir), ASSISTANT_DIR);
@@ -486,7 +489,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const recovery = recoveryContext(history.tail(c));
       unit.transact(() => {
         repo.updateConversation(c.id, { isolated: true, retiredSessionId: previousSession, opencodeSessionId: null });
-        if (previousSession !== null) repo.enqueueMessage(c.id, recovery, clock.now());
+        if (previousSession !== null) repo.enqueueMessage(c.id, recovery, clock.now(), { kind: 'context' });
       });
       if (previousSession !== null)
         record(c, [{ kind: TranscriptEntryKind.System, data: { event: TranscriptSystemEvent.AssistantIsolated } }]);
@@ -654,7 +657,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       publish(c.id);
     }
     // 空闲事件可能早于请求响应，此时补发请求期间入队的消息。
-    if (!state.busy && usage.get(c.id).latest?.status === AssistantTurnStatus.Completed) flushLater(c.id);
+    if (!state.busy) flushLater(c.id);
   }
 
   async function prompt(
@@ -793,15 +796,25 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     state.busy = false;
     state.permissions.clear();
     publish(c.id);
-    if (!failed && turn.confirmedStop !== AssistantTurnEvent.Timeout) flushLater(c.id);
+    // 请求未被接受时，保留本批消息供下次发送，不能在失败回调里重发同一批。
+    if (!('requestError' in outcome)) flushLater(c.id);
+  }
+
+  function readyMessages(id: string) {
+    const messages = repo.pendingMessages(id);
+    if (!messages.length || !repo.pendingConfirmations(id).length) return messages;
+    // 多张确认卡可分别回传结果。主动唤醒要等最后一张解决。
+    return messages.filter((m) => m.kind === 'app' || m.kind === 'context');
   }
 
   /** Sends what waits in the outbox, once the session can take it. */
-  async function flush(id: string): Promise<void> {
-    const state = liveOf(id);
-    if (state.busy || state.sending || state.deleting || state.stopping || !opencode.isConnected()) return;
-    if (repo.pendingMessages(id).length === 0) return;
+  async function drainOutbox(id: string): Promise<void> {
+    if (busy(id) || !opencode.isConnected()) return;
+    // 附在下一轮的分支历史和目录升级说明自身不发起新请求。
+    if (!readyMessages(id).some((m) => m.kind !== 'context')) return;
     const c = get(id);
+    if (c.archived) return;
+    const state = liveOf(id);
     await runTurn(c, 'app', async (model, turn) => {
       const sessionId = await sessionOf(c);
       if (!usage.isRunning(id) || state.stopping || state.deleting)
@@ -809,14 +822,36 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           ErrorCode.AssistantBusy,
           'Assistant stopped before the message was sent; your draft is retained',
         );
-      const queued = repo.pendingMessages(id);
+      const queued = readyMessages(id);
       await prompt(c, sessionId, system(c, state.page, 'app'), queued.map((m) => m.text).join('\n\n'), model, turn);
       repo.acknowledgeMessages(queued.map((m) => m.id));
     });
   }
 
   function flushLater(id: string): void {
-    flush(id).catch((err: unknown) => log.error({ err, conversationId: id }, 'assistant message not sent'));
+    drainOutbox(id).catch((err: unknown) => log.error({ err, conversationId: id }, 'assistant message not sent'));
+  }
+
+  // 重连只恢复确实需要唤醒的会话。普通确认结果仍可随用户下一条消息送达。
+  const offlineWakes = new Set<string>();
+  function wakeWhenReady(id: string) {
+    if (opencode.isConnected()) flushLater(id);
+    else offlineWakes.add(id);
+  }
+  deps.events.subscribe((event) => {
+    if (event.type !== ServerEventType.RuntimeUpdated || event.data.status !== RuntimeStatus.Ready) return;
+    for (const id of offlineWakes) flushLater(id);
+    offlineWakes.clear();
+  });
+
+  function deliverInternalMessage(id: string, text: string, meta?: InternalMessageMeta): void {
+    unit.transact(() => {
+      repo.enqueueMessage(id, text, clock.now(), meta ?? { kind: 'wake' });
+      unit.afterCommit(() => {
+        log.debug({ conversationId: id, ...meta }, 'internal assistant message queued');
+        wakeWhenReady(id);
+      });
+    });
   }
 
   function queueMessage(id: string, text: string): void {
@@ -866,6 +901,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     for (const [id, state] of live) {
       state.permissions.clear();
       if (!state.busy) continue;
+      // 忙碌时已入队的唤醒不能再等原轮结束，重连后从待发队列恢复。
+      if (repo.pendingMessages(id).some((m) => m.kind !== 'app' && m.kind !== 'context')) offlineWakes.add(id);
       slots.cancel(id);
       state.queued = false;
       state.busy = false;
@@ -1244,6 +1281,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   let beforeRemove: (id: string) => Promise<void>;
   return {
+    timers,
+    deliverInternalMessage,
+    resumeOutbox() {
+      for (const { id } of repo.pendingRecipients()) wakeWhenReady(id);
+    },
     onBeforeRemove(cleanup: typeof beforeRemove) {
       beforeRemove = cleanup;
     },
@@ -1358,6 +1400,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     },
     list: () => list(),
     async dispose() {
+      timers.timer.stop();
+      await timers.timer.settled();
       development.writes.clear();
       for (const state of live.values()) {
         state.turn?.delegation.abort();
@@ -1436,17 +1480,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'A development workspace is required');
         assertDelegationScope(db, id, development.agents.find(agentId, c.projectId).role, c.permissionMode);
       }
-      repo.updateConversation(id, {
-        ...(agentId !== undefined && { agentId }),
-        ...(title !== undefined && { title }),
-        ...(pinned !== undefined && { pinned }),
-        ...(archived !== undefined && { archived }),
-        ...(modelPreference !== undefined && {
-          model: modelPreference?.model ?? null,
-          variant: modelPreference?.variant ?? null,
-        }),
-        updatedAt: clock.now(),
+      unit.transact(() => {
+        repo.updateConversation(id, {
+          ...(agentId !== undefined && { agentId }),
+          ...(title !== undefined && { title }),
+          ...(pinned !== undefined && { pinned }),
+          ...(archived !== undefined && { archived }),
+          ...(modelPreference !== undefined && {
+            model: modelPreference?.model ?? null,
+            variant: modelPreference?.variant ?? null,
+          }),
+          updatedAt: clock.now(),
+        });
+        if (archived) timers.archive(id);
       });
+      if (archived === false && c.archived) flushLater(id);
       return publish(id);
     },
     setPermissionMode(id: string, permissionMode: PermissionMode) {
@@ -1581,6 +1629,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       } finally {
         state.sending = false;
         publish(id);
+        flushLater(id);
       }
     },
     async continueConversation({
@@ -1759,6 +1808,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           const agent = agentOf(current);
           if (agent) preserveDelegationScope(db, id, agent.role, current.permissionMode);
           repo.deleteConversation(id);
+          timers.changed(id);
         });
         await deps
           .cleanupDatabaseInvestigations()
@@ -1846,6 +1896,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         shown = { sent, seq };
         return shown;
       };
+      if (timers.cancel({ conversationId: id }))
+        record(c, [{ kind: TranscriptEntryKind.System, data: { event: TranscriptSystemEvent.SessionWaitCancelled } }]);
       await runTurn(
         titled,
         'user',
@@ -1879,7 +1931,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             turn.delegation.signal.throwIfAborted();
           }
           state.page = page;
-          const queued = repo.pendingMessages(id);
+          const queued = readyMessages(id);
           const continuation = repo.findContinuation(id);
           const inherited =
             continuation !== undefined && continuation.consumedAt === null
@@ -1965,11 +2017,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     /** A message from the app (a confirmation's result): now if the session can take it, else when it can. */
     async deliver(id: string, text: string): Promise<void> {
       queueMessage(id, text);
-      await flush(id);
+      await drainOutbox(id);
     },
     /** 确认结果与待发消息由调用者在同一事务提交，提交后才能发送。 */
     queueMessage,
-    flush,
+    flush: drainOutbox,
     flushLater,
     publish,
 

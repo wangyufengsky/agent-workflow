@@ -44,10 +44,23 @@ export const ExternalMcpStatus = {
 export type ExternalMcpStatus = (typeof ExternalMcpStatus)[keyof typeof ExternalMcpStatus];
 export const externalMcpStatusSchema = z.enum(ExternalMcpStatus);
 
+export const SessionWaitStatus = { Pending: 'pending', Fired: 'fired', Cancelled: 'cancelled' } as const;
+export type SessionWaitStatus = (typeof SessionWaitStatus)[keyof typeof SessionWaitStatus];
+
+export const SessionScheduleKind = { Once: 'once', Interval: 'interval', Cron: 'cron' } as const;
+export type SessionScheduleKind = (typeof SessionScheduleKind)[keyof typeof SessionScheduleKind];
+
+export const SessionScheduleStatus = { Active: 'active', Paused: 'paused', Completed: 'completed' } as const;
+export type SessionScheduleStatus = (typeof SessionScheduleStatus)[keyof typeof SessionScheduleStatus];
+
 /** Assistant-only MCP tools (15 §3); the other assistant tools come from the operation registry. */
 export const AssistantToolName = {
   GetCurrentTime: 'get_current_time',
   DelegateWork: 'delegate_work',
+  SessionWait: 'session_wait',
+  SessionWaitCancel: 'session_wait_cancel',
+  SessionScheduleCreate: 'session_schedule_create',
+  SessionScheduleManage: 'session_schedule_manage',
   GetAppStatus: 'get_app_status',
   OpenPage: 'open_page',
   OpenForm: 'open_form',

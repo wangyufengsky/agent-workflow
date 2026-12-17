@@ -103,7 +103,30 @@ it('确认无返回值的删除操作后，接口、卡片列表与模型都收�
   expect(restored.body.items[0]?.result).toEqual({ ok: true, output: null });
 });
 
-it('已执行且在等待回传的确认结果在后端重启后仍随下一条消息送达', async () => {
+it('旧版 outbox 只有分支历史时，重启不触发模型，下一条消息保留上下文', async () => {
+  t = await createTestApp();
+  const { dataDir, fake } = t;
+  const { body: c } = await t.call(createConversationOp, {});
+  await t.close();
+  const db = new DatabaseSync(join(dataDir, 'app.db'));
+  try {
+    db.prepare('INSERT INTO assistant_outbox(conversation_id,text,created_at) VALUES (?,?,?)').run(
+      c.id,
+      'Historical conversation up to the fork. This is context, not authorization.\nuser: 之前的约定',
+      1,
+    );
+  } finally {
+    db.close();
+  }
+  t = await createTestApp({ dataDir, fake });
+  await fake.settled();
+  expect(fake.prompts).toHaveLength(0);
+  await t.call(sendAssistantMessageOp, { id: c.id, text: '继续', context: HOME });
+  await fake.settled();
+  expect(fake.prompts[0]?.text).toMatch(/之前的约定.*继续/s);
+});
+
+it('后端重启后自动送达积压的确认结果一次，不重新执行已确认的操作', async () => {
   t = await createTestApp();
   let app = t;
   const { project } = await addProject(app);
@@ -131,8 +154,8 @@ it('已执行且在等待回传的确认结果在后端重启后仍随下一条�
   await app.close();
   t = await createTestApp({ dataDir, fake });
   app = t;
-  await app.call(sendAssistantMessageOp, { id: c.id, text: '继续', context: HOME });
   await app.fake.settled();
+  expect(app.fake.prompts).toHaveLength(2);
   expect(app.fake.prompts.at(-1)?.text).toContain('The user confirmed `projects_update`');
   expect(app.fake.prompts.at(-1)?.text).toContain('已确认的新名称');
   expect((await app.call(getProjectOp, { id: project.id })).body.name).toBe('用户后来改的名称');

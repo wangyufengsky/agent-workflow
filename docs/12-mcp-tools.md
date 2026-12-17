@@ -680,6 +680,19 @@ OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同�
 
 明确选择的自定义命令走 `aw-explicit`，由助手的消息操作调用。命令预览、终端输入、分支、撤销和恢复只供界面使用。真实 SDK 观测与权限回归见 [07](07-testing-standards.md)。
 
+### 会话等待与定时
+
+以下四个助手专用工具由当前会话直接执行，无确认卡片。目标始终是调用方自己的会话。全局管理接口只供用户界面使用。
+
+| 工具 | 输入和结果 |
+| --- | --- |
+| `session_wait` | `{ reason, delaySeconds?, until? }`，秒数或绝对时间二选一，范围 5 秒至 7 天。替换原等待，返回 waitId、wakeAt 及立即结束本轮释放模型槽的提示 |
+| `session_wait_cancel` | `{ waitId? }`，省略时取消本会话当前等待，返回 `{ cancelled }` |
+| `session_schedule_create` | `{ title, prompt, kind, spec, maxRuns? }`，立即创建 active 任务并返回包括 nextRunAt 的完整对象。once 使用未来的 ISO 时间或毫秒时间戳字符串，interval 使用正整数分钟字符串，cron 使用本地五段表达式 |
+| `session_schedule_manage` | `{ action, scheduleId?, title?, prompt?, kind?, spec?, maxRuns? }`。list 返回 `{ items }`，其余操作需 scheduleId。update、pause、resume、complete 返回当前任务，delete 返回 `{ deleted: true }` |
+
+用户发送消息时自动取消等待并写入系统事件。到期由应用唤醒原会话，忙碌或有待确认项时先入队。定时任务达成目标后，助手可调用 complete 提前结束。无效时间或规格报 `VALIDATION_FAILED`。唤醒保留会话原有权限和工具审批要求。
+
 ### 开发助手发起的委派（52 §6）
 
 `agent-workflow-app_delegate_work` 只接受目标 `goal`、预期输出 `expected` 和可选的 `role`、`material`、`attachmentIds`。默认 `readonly`，可选 `plan` 或 `build`。模型只能提供必要摘录和当前对话已有附件。通用会话调用会被拒绝，开发角色按现有应用工具清单及当前工作区校验。原生子 Agent 与任务委派协议保持原约束。

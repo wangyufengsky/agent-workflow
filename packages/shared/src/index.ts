@@ -16,6 +16,7 @@ export * from './contracts/api/assistant-history.ts';
 export * from './contracts/api/assistant-memory.ts';
 export * from './contracts/api/assistant-source.ts';
 export * from './contracts/api/assistant-terminals.ts';
+export * from './contracts/api/assistant-timers.ts';
 export * from './contracts/api/assistant-transfers.ts';
 export * from './contracts/api/assistant-workbench.ts';
 export * from './contracts/api/attachments.ts';
