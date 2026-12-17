@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import {
   changeAssistantAutomationOp,
   changeSessionWaitOp,
@@ -51,6 +54,67 @@ beforeEach(async () => {
   id = (await t.call(createConversationOp, { projectId })).body.id;
 });
 afterEach(async () => t.close());
+
+it.each(['before', 'reserved', 'observed'])('R-F 领取中断于 %s，重启后同次观察只续做一次', async (at) => {
+  const task = await createTask(t, { projectId, workflow: 'feature', start: false });
+  await start(request(task.key));
+  const { dataDir, fake } = t;
+  const file = join(dataDir, 'app.db');
+  const backup = join(dataDir, 'checkpoint.db');
+  const original = StatementSync.prototype.run;
+  const statement =
+    at === 'observed' ? 'update "assistant_session_observations"' : 'insert into "assistant_session_observations"';
+  let captured = false;
+  const run = vi.spyOn(StatementSync.prototype, 'run').mockImplementation(function (this: StatementSync, ...params) {
+    if (captured || !this.sourceSQL.startsWith(statement)) return original.apply(this, params);
+    captured = true;
+    const saved = at === 'before' ? undefined : original.apply(this, params);
+    const db = new DatabaseSync(file);
+    try {
+      db.prepare('VACUUM INTO ?').run(backup);
+    } finally {
+      db.close();
+    }
+    return saved ?? original.apply(this, params);
+  });
+  try {
+    fake.enqueue(script().text('已读'));
+    await wake();
+  } finally {
+    run.mockRestore();
+  }
+  expect(captured).toBe(true);
+  const due = clock.now();
+  await t.close();
+  copyFileSync(backup, file);
+  const baseline = fake.prompts.length;
+  clock.advance(1000);
+  fake.enqueue(script().callAppTool(check, { action: 'check' }).text('核实完成'));
+  t = await createTestApp({ dataDir, clock, fake });
+  await tick();
+  await vi.waitFor(() => expect(fake.prompts).toHaveLength(baseline + 1));
+  await tick();
+  const expected = { id: task.id, taskStatus: TaskStatus.Draft, checkedAt: at === 'observed' ? due : clock.now() };
+  expect(fake.toolCalls.at(-1)?.result).toMatchObject(expected);
+  expect(await status()).toMatchObject({
+    wait: null,
+    lastWait: { status: 'satisfied', task: { ...expected, used: 1, maxChecks: 2 } },
+  });
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    expect(
+      db
+        .prepare(
+          'SELECT d.status, d.problem, o.evidence FROM assistant_dispatches d LEFT JOIN assistant_session_observations o ON o.turn_id=d.turn_id',
+        )
+        .all(),
+    ).toEqual([{ status: 'completed', problem: null, evidence: expect.any(String) }]);
+  } finally {
+    db.close();
+  }
+  await tick(60000);
+  expect(fake.prompts).toHaveLength(baseline + 1);
+});
 
 it.each(['id', 'key'] as const)('R-F 通过 %s 绑定本项目任务，重启后在回复前核实并限制到两次', async (by) => {
   const task = await createTask(t, { projectId, workflow: 'feature', start: false });

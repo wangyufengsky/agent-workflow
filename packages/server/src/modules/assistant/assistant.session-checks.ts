@@ -246,7 +246,7 @@ export function createSessionChecks(
       if (target.kind === 'task') {
         const projectId = access.conversation(id).projectId;
         const task = projectId && tasks.statusInProject(projectId, target.id);
-        if (!task || task.id !== target.id) return record('blocked', { problem: 'unavailable' });
+        if (!task) return record('blocked', { problem: 'unavailable' });
         return record(
           task.status === TaskStatus.Completed
             ? 'success'
@@ -381,6 +381,8 @@ export function createSessionChecks(
     resume,
     evidence,
     missing(ownerId: string, turnId: number, ruleId: string, problem: 'target' | 'condition'): CheckEvidence {
+      const existing = evidence(turnId);
+      if (existing) return existing;
       const value: CheckEvidence = { id: ruleId, state: 'blocked', problem, checkedAt: clock.now() };
       db.insert(checks)
         .values({ ownerId, turnId, rootTurn: turnId, checkedAt: value.checkedAt, evidence: JSON.stringify(value) })

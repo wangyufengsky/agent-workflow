@@ -18,7 +18,11 @@ import { assistantDelegationsTable as jobs } from './assistant.collaboration.tab
 import { assistantDispatches as dispatches } from './assistant.dispatch.table.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { sessionRuleRuns } from './assistant.rules.table.ts';
-import { sessionRootTurns as rootTurns, sessionWaits } from './assistant.sessions.table.ts';
+import {
+  sessionObservations as checks,
+  sessionRootTurns as rootTurns,
+  sessionWaits,
+} from './assistant.sessions.table.ts';
 import { assistantOutboxTable as outbox, assistantTurnsTable as turns } from './assistant.table.ts';
 
 export type DispatchRecord = typeof dispatches.$inferSelect;
@@ -159,9 +163,25 @@ export function createDispatchQueue(
       .from(dispatches)
       .where(and(eq(dispatches.turnId, turnId), inArray(dispatches.status, inFlight)))
       .all();
-  function claim(rows: DispatchRecord[], turn: Pick<Stamp, 'turnId' | 'messageId'>) {
+  // 仅领取、未发送时，检查结果属于这条投递。保留关联直到下一次领取，读操作还没有结果时释放预约。
+  function release(row: DispatchRecord) {
+    const turnId = row.kind === K.Resume || row.kind === K.Schedule ? row.turnId : null;
+    const saved = move(row, E.Release, { turnId, messageId: null });
+    if (saved && turnId !== null) {
+      db.delete(checks)
+        .where(and(eq(checks.turnId, turnId), isNull(checks.evidence)))
+        .run();
+    }
+    return saved;
+  }
+  function claim(rows: DispatchRecord[], turn: { turnId: number; messageId: string }) {
     for (const row of rows) {
       if (!move(row, E.Claim, turn)) throw intentConflict();
+      if (row.turnId !== null)
+        db.update(checks)
+          .set({ turnId: turn.turnId })
+          .where(and(eq(checks.turnId, row.turnId), eq(checks.ownerId, row.conversationId)))
+          .run();
     }
   }
   function submit(turnId: number, sessionId: string) {
@@ -206,11 +226,8 @@ export function createDispatchQueue(
                   ? E.Fail
                   : E.Interrupt
               : E.Fail;
-      const saved = move(
-        current,
-        event,
-        event === E.Release ? { turnId: null, messageId: null } : { problem: problem ?? (done ? null : reason) },
-      );
+      const saved =
+        event === E.Release ? release(current) : move(current, event, { problem: problem ?? (done ? null : reason) });
       if (saved && saved.status !== S.Pending) ended.push(saved);
     }
     return ended;
@@ -294,7 +311,7 @@ export function createDispatchQueue(
       if (current(row)) continue;
       // 运行时从未接触过已领取但尚未跨过发送边界的工作。
       if (row.status === S.Claimed) {
-        unit.transact(() => move(row, E.Release, { turnId: null, messageId: null }));
+        unit.transact(() => release(row));
         continue;
       }
       let received = row.status === S.Accepted;

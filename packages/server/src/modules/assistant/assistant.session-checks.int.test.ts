@@ -18,7 +18,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts';
 import { sessionProbe } from '../../../test/helpers/session-probe.ts';
-import { addProject } from '../../../test/helpers/tasks.ts';
+import { addProject, createTask } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp, clock: FakeClock, probe: Awaited<ReturnType<typeof sessionProbe>>, id: string;
 const check = 'check_session_task',
@@ -145,6 +145,39 @@ it('R4b 受限来信猜测工作编号，不能借用接收会话的检查和成
   expect(probe.hits).toHaveLength(1);
   expect(t.app.services.assistant.files(id)).toHaveLength(0);
 });
+it.each(['key', 'id', 'foreign', 'foreignKey', 'missing'] as const)(
+  'R4b 定时按项目核验任务 %s，同号不跨项目',
+  async (by) => {
+    const projectId = t.app.services.assistant.get(id).projectId;
+    if (!projectId) throw new Error('Missing project');
+    const other = await createTask(t, {
+      projectId: (await addProject(t)).project.id,
+      workflow: 'feature',
+      start: false,
+    });
+    const task = await createTask(t, { projectId, workflow: 'feature', start: false });
+    const ref = by === 'foreign' ? other.id : by === 'foreignKey' ? other.key : by === 'missing' ? 'T-404' : task[by];
+    const spec = {
+      title: '检查项目任务',
+      instruction: '检查任务 ' + ref + ' 是否完成',
+      frequency: { kind: 'once' as const, delaySeconds: 1 },
+      changesOnly: true,
+      check: { kind: 'task' as const, id: ref },
+    };
+    const rule = await t.call(changeSessionRuleOp, { id, clientKey: randomUUID(), action: 'create', spec });
+    expect(rule.status).toBe(200);
+    t.fake.enqueue(script().text('已核实'));
+    await advance(1000);
+    const get = async () => (await t.call(sessionRuleRunsOp, { id, ruleId: rule.body.id })).body.items[0];
+    await vi.waitFor(async () => expect((await get())?.finishedAt).toBeTypeOf('number'));
+    const observation = (await get())?.observation;
+    if (by === 'foreign' || by === 'foreignKey' || by === 'missing') {
+      expect(observation).toMatchObject({ state: 'blocked', problem: 'unavailable' });
+      expect(observation?.taskStatus).toBeUndefined();
+    } else expect(observation).toMatchObject({ state: 'pending', taskStatus: 'draft' });
+  },
+);
+
 it('R4b 目标错配或跳转时，模型无法以 unchanged 或 satisfied 冒充检查成功', async () => {
   const spec = {
     title: '测试构建',

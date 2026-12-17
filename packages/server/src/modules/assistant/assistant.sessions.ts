@@ -532,7 +532,9 @@ export function createSessionExchange(
       const origin = wait.originId;
       if (!origin) {
         if (wait.workId) {
-          const { plan } = checks.resume(wait);
+          const turnId = queue.find(row.id)?.turnId;
+          if (!turnId) throw sessionDenied();
+          const { plan } = checks.resume(wait, turnId);
           return {
             system:
               plan.repeatAfterMs !== undefined
@@ -544,8 +546,6 @@ export function createSessionExchange(
                 checks.resume(wait);
                 return waits.assemble(wait);
               }
-              const turnId = queue.find(row.id)?.turnId;
-              if (!turnId) throw sessionDenied();
               await checks.run(wait.ownerId, { turnId, dispatch: row }, 'check');
               const input = waits.assemble(wait);
               const task = input.wait.task;
