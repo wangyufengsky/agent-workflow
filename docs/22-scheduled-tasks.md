@@ -229,3 +229,10 @@ SSE：新增 `schedule.updated { scheduleId }`（创建、修改、暂停 / 恢�
 未明确本地来源且没有绑定对象的定义（包括旧定义）在执行时记录受阻，提示编辑确认实际目标。原有记录和正文保留。回执中的检查值及后续使用的事实来自该次观测，模型给出的描述不能改写它们。提醒的内容使用模型回复。
 
 已绑定的对象按本次 GET 或项目任务的结果判断。规则和等待共用当前项目的任务查询，短号和 UUID 都能定位同一未归档任务。另一个项目即便传入相同短号也不能读取这项任务。任务和构建可用“成功”“失败”等单次状态，服务还可指定单个 HTTP 状态码。例如“首次 HTTP 503 就通知并停止”只在实际返回 503 时成立，“服务恢复”则要求成功响应。重定向和鉴权拒绝都视为受阻。连续多次、组合条件、正文匹配等要求无法通过单次观察核实时，编辑器提示修正，服务端拒绝保存。旧规则遇到此类条件时会暂停并说明原因。
+
+## 界面核对
+
+| 场景 | 浅色 | 深色 |
+| --- | --- | --- |
+| 恢复前核对当前修订、服务地址、时区、下次执行和停止条件 | [Codex](review/session-continuity/resume-light.png) | [Dracula](review/session-continuity/resume-dark.png) |
+| 缺少检查对象时显示受阻依据，键盘可进入运行记录 | [Codex](review/session-continuity/blocked-light.png) | [Dracula](review/session-continuity/blocked-dark.png) |
