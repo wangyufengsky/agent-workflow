@@ -40,7 +40,7 @@ it('原生助手显示账单与归档状态，受管模式显示摘要', () => {
   expect(native).toContain('<dd>41</dd>');
   expect(native).toContain('<dd>59</dd>');
   expect(native).toContain('原生压缩已完成 1 次');
-  expect(native).not.toContain('后台语义摘要');
+  expect(native).not.toContain('上下文交接摘要');
   const managed = renderToStaticMarkup(
     <ContextContents
       data={{

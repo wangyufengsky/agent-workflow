@@ -28,8 +28,12 @@ const shown = (entries: TranscriptEntry[]) => entries.map((e) => [e.seq, e.kind 
 describe('会话流的显示顺序', () => {
   it('分页与实时推送重叠的行只算一次；流式片段留在首次出现的位置，按增量接成全文', () => {
     // Page 1 holds part p's lines up to seq 2 and a call; page 2 continues p; SSE repeated seq 4 and brought 5–6.
-    const pages = [page([text(2, 'p', 'ab', 0), call(3)], 3, true), page([text(4, 'p', 'c', 2)], 4, false)];
+    const pages = [
+      page([{ ...text(2, 'p', 'ab', 0), messageId: 'msg' }, call(3)], 3, true),
+      page([text(4, 'p', 'c', 2)], 4, false),
+    ];
     const live = [text(6, 'p', 'd', 3), text(4, 'p', 'c', 2), call(5)];
+    expect(transcriptEntries(pages, live)[0]?.messageId).toBe('msg');
     expect(shown(transcriptEntries(pages, live))).toEqual([
       [6, 'abcd'],
       [3, 'tool_call'],

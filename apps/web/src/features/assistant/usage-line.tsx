@@ -12,12 +12,14 @@ import { Elapsed } from '../../components/elapsed.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_USAGE_COPY as C } from '../../copy/assistant.ts';
+import { DEV_COPY } from '../../copy/assistant-workbench.ts';
 import { CONTEXT_COPY } from '../../copy/context.ts';
 import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
 import { PERMISSIONS_COPY } from '../../copy/permissions.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
 import styles from './assistant.module.css';
+import { useCompact } from './workspace-context.tsx';
 
 /** 首轮返回前没有可靠的用量，保留上下文入口并说明原因。 */
 export function EmptyUsage() {
@@ -60,6 +62,7 @@ function turnLine(turn: AssistantTurnDTO): string {
 export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDTO; conversationId: string }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const compact = useCompact();
   const turn = usage.latest;
   const context = useQuery({
     queryKey: ['context', 'assistant', conversationId],
@@ -143,6 +146,15 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
         >
           {CONTEXT_COPY.open}
         </button>
+        <button
+          type="button"
+          disabled={compact.isPending || turn.status === AssistantTurnStatus.Running}
+          onClick={() => compact.mutate(conversationId)}
+        >
+          {DEV_COPY.compact}
+        </button>
+        {compact.isError && <ErrorState error={compact.error} />}
+        {compact.isSuccess && <span role="status">{DEV_COPY.compacted}</span>}
       </div>
       <ContextDrawer source="assistant" id={conversationId} open={open} onOpenChange={setOpen} />
     </>

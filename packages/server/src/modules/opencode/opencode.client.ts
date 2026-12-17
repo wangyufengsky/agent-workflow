@@ -110,7 +110,6 @@ export type OpencodeClient = {
   readToolOutput(input: SessionRequest & { messageId: string; partId: string }): Promise<string | undefined>;
   nativeToolBytes(directory: string, model: ModelRef): Promise<number>;
   sessionMessages(input: SessionRequest): Promise<import('@aw/shared/context').Messages>;
-  summarizeSession(input: SessionRequest & { model: ModelRef }): Promise<void>;
   agentRules(directory: string, agent: string, signal?: AbortSignal): Promise<PermissionRule[] | undefined>;
   sessionRules(input: SessionRequest): Promise<PermissionRule[]>;
   setPermissions(input: SessionRequest & { permission: PermissionRule[] }): Promise<void>;
@@ -125,7 +124,6 @@ export type OpencodeClient = {
     input: SessionRequest &
       Pick<PromptInput, 'system' | 'model' | 'text' | 'efforts'> & {
         agent?: string;
-        onUsage?(tokens: { input: number; output: number }, cost: number): void;
       },
   ): Promise<string>;
   promptImage(input: ImagePromptInput): Promise<string>;
@@ -164,6 +162,7 @@ export type OpencodeModel = {
   modelId: string;
   name: string;
   contextLimit: number | null;
+  outputLimit?: number;
   inputBudget?: number;
   supportsImage?: boolean;
   variants?: string[];
@@ -246,6 +245,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
           modelId: m.id,
           name: m.name,
           contextLimit: m.limit.context > 0 ? m.limit.context : null,
+          outputLimit: m.limit.output,
           ...(inputBudget !== null && { inputBudget }),
           supportsImage: m.capabilities.input.image,
           variants: Object.keys(m.variants ?? {}),
@@ -401,34 +401,6 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         )
       ).data;
     },
-    async summarizeSession({ sessionId, directory, model, signal }) {
-      const params = { sessionID: sessionId, directory };
-      await request('session.summarize', () =>
-        runtime
-          .sdk()
-          .session.summarize(
-            { ...params, providerID: model.providerId, modelID: model.modelId, auto: false },
-            requestOptions(signal),
-          ),
-      );
-      // V1 的 HTTP true 也可能是摘要模型失败，须核对本次 compaction 标记对应的结果。
-      const { data } = await request('session.messages', () =>
-        runtime.sdk().session.messages({ ...params, limit: 2 }, requestOptions(signal)),
-      );
-      const marker = data.findLast((m) => m.parts.some((p) => p.type === 'compaction'));
-      if (
-        !marker ||
-        !data.some(
-          (m) =>
-            m.info.role === 'assistant' &&
-            m.info.parentID === marker.info.id &&
-            m.info.summary &&
-            m.info.finish &&
-            !m.info.error,
-        )
-      )
-        throw new AppError(ErrorCode.AttemptContextBudget, 'Native compaction did not produce a completed summary');
-    },
     async agentRules(directory, agent, signal) {
       const { data } = await request('app.agents', () =>
         runtime.sdk().app.agents({ directory }, requestOptions(signal)),
@@ -543,7 +515,6 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       text,
       signal,
       agent = OPENCODE_DOCUMENT_AGENT,
-      onUsage,
     }) {
       const { data } = await request('session.prompt', async () =>
         runtime.sdk().session.prompt(
@@ -565,7 +536,6 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
             ? 'The database investigator model returned an error'
             : 'The document model returned an error',
         );
-      if (data.info.role === 'assistant') onUsage?.(data.info.tokens, data.info.cost);
       return data.parts
         .flatMap((p) => (p.type === 'text' ? [p.text] : []))
         .join('\n')

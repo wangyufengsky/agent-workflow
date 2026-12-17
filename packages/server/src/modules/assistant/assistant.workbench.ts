@@ -11,6 +11,7 @@ import {
   getAssistantTodosOp,
   getWorkspaceChangesOp,
   getWorkspaceDiffOp,
+  listCompactionsOp,
   listWorkspaceFilesOp,
   readWorkspaceFileOp,
   type SendAssistantMessageRequest,
@@ -214,6 +215,7 @@ export function workbenchOperations(
     ),
     implement(getWorkspaceDiffOp, (input) => scoped(input, (cwd) => diff(cwd, input.path, input.side))),
     implement(getAssistantTodosOp, ({ id }) => todos(id)),
+    implement(listCompactionsOp, ({ id }) => conversations.listCompactions(id)),
     implement(compactAssistantOp, ({ id }) => conversations.compact(id)),
   ];
 }

@@ -2,6 +2,18 @@ import { z } from 'zod';
 import { MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from '../../context/limits.ts';
 
 const count = z.number().int().nonnegative();
+export const contextCompactionSchema = z.object({
+  id: z.string(),
+  boundaryMessageId: z.string(),
+  summaryText: z.string(),
+  model: z.string(),
+  trigger: z.enum(['auto', 'manual']),
+  tokensBefore: count.nullable(),
+  tokensAfter: count.nullable(),
+  createdAt: count,
+});
+export type ContextCompactionDTO = z.infer<typeof contextCompactionSchema>;
+
 export const projectionReceiptSchema = z.object({
   sent: z.array(z.string()),
   folded: z.array(z.string()),
@@ -70,6 +82,7 @@ export const contextDetailSchema = z.object({
       role: z.enum(['assistant', 'user']),
       title: z.string(),
       status: contextStatus,
+      boundaryParts: z.array(z.string()).optional(),
       sent: z.boolean(),
       tokens: count,
       projectedTokens: count,

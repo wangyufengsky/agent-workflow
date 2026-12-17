@@ -2,9 +2,8 @@ import type { Prompts } from '@aw/builtin';
 import type { ContextDetailDTO } from '@aw/shared';
 import {
   activeWindow,
+  compactionBudget,
   DEFAULT_BYTES_PER_TOKEN,
-  eligible,
-  excessHistoryBytes,
   hasModelContent,
   historySize,
   type Messages,
@@ -14,10 +13,10 @@ import {
   SUMMARY_LABEL,
 } from '@aw/shared/context';
 import { type OpencodeClient, parseModelRef } from './opencode.client.ts';
+import type { ContextCompactions } from './opencode.compaction.ts';
 import { contextBasePrompt } from './opencode.config.ts';
 import type { createBudgetSnapshots } from './opencode.context.ts';
 import { type ContextOwner, recallToolName } from './opencode.context-owner.ts';
-import type { createContextSummaries } from './opencode.summaries.ts';
 
 const PREVIEW_CHARS = 8192;
 function preview(text: string) {
@@ -41,7 +40,7 @@ function body(m: Messages[number]) {
 export function createContextInspector(
   opencode: OpencodeClient,
   snapshots: ReturnType<typeof createBudgetSnapshots>,
-  summaries: ReturnType<typeof createContextSummaries>,
+  compactions: ContextCompactions,
   prompts: Prompts,
   mcpToolBytes: (execution: boolean) => number,
   canProject: (directory: string) => boolean,
@@ -141,14 +140,30 @@ export function createContextInspector(
       : connected
         ? await recallTool(owner, sessionId, directory, user?.agent)
         : undefined;
-    const summary = sessionId ? (summaries.get(sessionId, owner) ?? null) : null;
+    const records = sessionId ? compactions.list(sessionId, owner) : [];
+    const enabled = canProject(directory);
+    const latest = records.at(-1);
+    const current = enabled || latest?.trigger === 'manual' ? latest : undefined;
+    const summary = current
+      ? {
+          uptoMessageId: current.boundaryMessageId,
+          summaryText: current.summaryText,
+          updatedAt: current.createdAt,
+        }
+      : null;
     // 进程重启或快照淘汰后只能按当前规则重建，不能把后来发布的摘要冒充历史发送记录。
     let receipt = snapshot?.receipt;
     let countedWindow = active;
-    const reconstructed = !receipt && !!sessionId && (!!summary || canProject(directory));
+    const reconstructed = !receipt && !!sessionId && (!!summary || enabled);
     if (reconstructed) {
-      const excess = excessHistoryBytes(historySize(active), limit, systemBytes + toolsBytes, 0, rate);
-      const window = projectWindow(active, excess, requestRecallTool(recall, user?.tools), summary ?? undefined);
+      const spec = catalog?.available.find((m) => `${m.providerId}/${m.modelId}` === model);
+      const { usableContext } = compactionBudget(spec?.contextLimit, spec?.outputLimit);
+      const window = projectWindow(
+        active,
+        enabled ? usableContext : Infinity,
+        requestRecallTool(recall, user?.tools),
+        current,
+      );
       countedWindow = window.projected;
       receipt = window.receipt;
     }
@@ -161,6 +176,7 @@ export function createContextInspector(
       const n = historySize([m]);
       return Math.ceil(n.text / rate) + n.media;
     };
+    const boundaries = new Set(records.map((record) => record.boundaryMessageId));
     const messages = history.map((m) => {
       const id = m.info.id;
       const archived = !live.has(id);
@@ -169,7 +185,6 @@ export function createContextInspector(
         if (archived || hasSummary || !foldedIds.has(p.id) || p.type !== 'tool' || p.state.status !== 'completed')
           return p;
         const reference = referenceText(p, id, recall);
-        if (!reference) return p;
         folded.push({
           messageId: id,
           partId: p.id,
@@ -185,7 +200,7 @@ export function createContextInspector(
           ? 'summarized'
           : parts.some((p, i) => p !== m.parts[i])
             ? 'folded'
-            : protectedIds.has(id) || !eligible(m) || m.info.role === 'user'
+            : protectedIds.has(id) || m.info.role === 'user' || m.info.summary
               ? 'protected'
               : 'kept';
       const tokens = counted(m);
@@ -207,6 +222,10 @@ export function createContextInspector(
             ? body({ ...m, parts })
             : undefined;
       return {
+        // 升级前写入的 JSONL 只有正文 partId 和工具 callId。
+        ...(boundaries.has(id) && {
+          boundaryParts: m.parts.map((part) => (part.type === 'tool' ? part.callID : part.id)),
+        }),
         ...(actual !== undefined && { projectedPreview: preview(actual).preview }),
         id,
         role: m.info.role,
@@ -238,11 +257,12 @@ export function createContextInspector(
       measuredInput: billed ? billed.input + billed.cache.read + billed.cache.write : null,
       managed: !!snapshot || reconstructed || !!summary,
       stopped,
-      compactionRequests: history.filter((m) => m.info.role === 'user' && m.parts.some((p) => p.type === 'compaction'))
-        .length,
-      compactions: history.filter(
-        (m) => m.info.role === 'assistant' && m.info.summary && m.info.finish && !m.info.error,
-      ).length,
+      compactionRequests:
+        records.length +
+        history.filter((m) => m.info.role === 'user' && m.parts.some((p) => p.type === 'compaction')).length,
+      compactions:
+        records.length +
+        history.filter((m) => m.info.role === 'assistant' && m.info.summary && m.info.finish && !m.info.error).length,
       summary,
       folded,
       messages,

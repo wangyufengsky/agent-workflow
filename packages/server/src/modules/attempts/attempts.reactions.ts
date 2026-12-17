@@ -21,6 +21,7 @@ import type { Logger } from '../../core/logger.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
 import {
   CONTEXT_OVERFLOW_ERROR,
+  type ContextCompactions,
   createMessageId,
   describeOpencodeError,
   MESSAGE_ABORTED_ERROR,
@@ -58,6 +59,7 @@ export function watchSessions(
     readonlyPolicy(kind: AttemptKind, id: string): ReadonlyPermissionPolicy | undefined;
     permissionReviewer: PermissionReviewer;
     opencode: OpencodeClient;
+    compactions: ContextCompactions;
     prompts: Prompts;
     clock: Clock;
     slots: Pick<ModelSlots, 'changed'>;
@@ -381,10 +383,18 @@ export function watchSessions(
     session.contextOverflow = null;
     deps.log.info({ attemptId: attempt.id, sessionId }, 'context overflow recovery started');
     try {
-      // V1 在失败的 runner 退出前已发布 idle；先等待其释放，否则 summarize.loop 会加入旧 runner。
+      // V1 在失败的 runner 退出前已发布 idle，续跑要等它释放。
       await state.stopSession(session, signal);
       if (signal.aborted) return;
-      await deps.opencode.summarizeSession({ sessionId, directory, model, signal });
+      await deps.compactions.compact({
+        sessionId,
+        directory,
+        model,
+        parentSignal: signal,
+        owner: { kind: 'attempt', id: attempt.id, taskId: attempt.taskId },
+        trigger: 'auto',
+        recovery: true,
+      });
       if (signal.aborted) return;
       if (!deps.settings.get('ai.contextEngine')) return blockContext(sessionId, attempt.id);
       session.recovery.phase = 'resuming';
@@ -423,18 +433,9 @@ export function watchSessions(
     if (event.type === OpencodeEventType.Busy && session.stall?.continued === true) session.stall = null;
     switch (event.type) {
       case OpencodeEventType.StepFinished:
-        if (
-          session.recovery?.phase === 'spent' &&
-          event.messageId === session.recovery.replyId &&
-          (event.reason === 'stop' || event.reason === 'tool-calls') &&
-          !session.contextOverflow
-        )
-          delete session.recovery;
         repo.addUsage(attempt.id, { ...event.tokens, cost: event.cost });
         return;
       case OpencodeEventType.Message:
-        if (session.recovery && event.parentMessageId === session.recovery.messageId)
-          session.recovery.replyId = event.messageId;
         if (
           session.recovery?.phase === 'resuming' &&
           (event.messageId === session.recovery.messageId || event.parentMessageId === session.recovery.messageId)

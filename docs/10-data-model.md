@@ -952,19 +952,24 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 迁移 0054 为 roles 增加可空 JSON 列 effort。null 表示按角色的模型选择使用默认策略；对象保存 {model, variant}，其中 variant 为 null 时显式采用模型默认。已有角色无需重新配置。 同一迁移在 attempts.model_efforts 保存本次运行的模型档位选择；排队、恢复和同一尝试后续消息沿用快照。旧尝试使用模型默认。
 
-### context_summaries（后台上下文摘要）
+### context_compactions（上下文交接历史）
 
-每个 OpenCode 物理 Session 保留一条可替换的摘要。原始历史由 OpenCode 保存。需要腾出输入空间时，插件按当前消息数组定位摘要终点并保留仍在执行的轮次。终点缺失时，只按本次预算折叠可召回的读取结果。
+迁移 0077 删除旧的单条摘要缓存 `context_summaries`，保留 OpenCode 原始会话与本地消息历史。新的每次压缩成功后追加一行，按物理 Session 和任务或会话归属读取。同一毫秒可压缩多次，按插入顺序取最新结果。原生会话删除或原生压缩后清空该窗口的记录。
 
 | 列 | 类型 | 含义 |
 | --- | --- | --- |
-| session_id | TEXT PK | 主任务的物理会话 |
+| id | TEXT PK | 本次交接 ID |
+| session_id | TEXT NOT NULL，索引 | OpenCode 物理会话 |
+| conversation_id | TEXT NULL FK → assistant_conversations.id | 助手对话，删除级联清理 |
 | task_id | TEXT NULL FK → tasks.id | 所属任务，删除级联清理 |
-| attempt_id | TEXT NULL FK → attempts.id | 所属尝试，历史行通过 task_id 识别 |
-| conversation_id | TEXT NULL FK → assistant_conversations.id | 所属助手对话，删除级联清理。原生会话删除或压缩按 session_id 清理 |
-| upto_message_id | TEXT NOT NULL | 已摘要的最后一条闭合消息 |
-| summary_text | TEXT NOT NULL | 无工具 Worker 生成的历史摘要 |
-| updated_at | INTEGER NOT NULL | 最近一次发布的毫秒时间戳 |
+| boundary_message_id | TEXT NOT NULL | 最后一条被替换的完整消息 ID |
+| summary_text | TEXT NOT NULL | 完整交接摘要 |
+| model | TEXT NOT NULL | 上下文管理员使用的 provider/model |
+| trigger | TEXT NOT NULL | `auto` 或 `manual` |
+| tokens_before、tokens_after | INTEGER NULL | 交接前后历史的估算输入量，未含系统和工具定义 |
+| created_at | INTEGER NOT NULL | 完成毫秒时间戳 |
+
+助手消息 JSONL 保留可选的 OpenCode `messageId`，供对话中定位压缩分隔条。早期记录可按正文 partId 或工具 callId 定位。
 
 ## 工作区交接来源
 

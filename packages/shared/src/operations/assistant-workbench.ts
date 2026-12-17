@@ -5,6 +5,7 @@ import {
   workspaceDiffSideSchema,
   workspaceFileSchema,
 } from '../contracts/api/assistant-workbench.ts';
+import { contextCompactionSchema } from '../contracts/api/context.ts';
 import { fileDiffSchema } from '../contracts/api/git.ts';
 import { OperationRisk } from '../enums/system.ts';
 import { defineOperationContract } from './define.ts';
@@ -82,6 +83,17 @@ export const getAssistantTodosOp = defineOperationContract({
   output: z.object({ items: z.array(assistantTodoSchema) }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/conversations/:id/todos' },
+});
+
+export const listCompactionsOp = defineOperationContract({
+  ...common,
+  id: 'assistant.listCompactions',
+  title: 'op.assistant.listCompactions',
+  description: 'Read handoffs for this conversation in chronological order',
+  input: conversation,
+  output: z.object({ items: z.array(contextCompactionSchema) }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/assistant/conversations/:id/compactions' },
 });
 
 export const compactAssistantOp = defineOperationContract({

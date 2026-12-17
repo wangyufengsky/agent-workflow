@@ -1,5 +1,6 @@
 import {
   APPROVER_ROLE_KEY,
+  CONTEXT_MANAGER_ROLE_KEY,
   DEFINITION_KEY_PATTERN,
   IMAGE_PROCESSOR_ROLE_KEY,
   type ModelEffort,
@@ -34,16 +35,17 @@ function ModelSelect({
   onChange,
   effort,
   onEffort,
-  image = false,
+  roleKey,
   disabled = false,
 }: {
   effort: ModelEffort | null;
   onEffort: (v: ModelEffort | null) => void;
-  image?: boolean;
+  roleKey?: string;
   disabled?: boolean;
   value: string | null;
   onChange: (model: string | null) => void;
 }) {
+  const image = roleKey === IMAGE_PROCESSOR_ROLE_KEY;
   const modelId = useId();
   const environment = useQuery(environmentQuery);
   // A role's model applies in every project: only the global configuration's (D162).
@@ -66,8 +68,11 @@ function ModelSelect({
           onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
         >
           <option value="" disabled={incompatible}>
-            {C.defaultModel}
-            {inherited ? ' · ' + inherited : ''}
+            {roleKey === CONTEXT_MANAGER_ROLE_KEY
+              ? C.sessionDefault
+              : inherited
+                ? `${C.defaultModel} · ${inherited}`
+                : C.defaultModel}
           </option>
           {value !== null && !ids.includes(value) && (
             <option disabled value={value}>
@@ -302,7 +307,7 @@ export function RolesPage() {
                 value={active.model}
                 effort={active.effort}
                 onEffort={(effort) => update.mutate({ id: active.id, effort })}
-                image={active.key === IMAGE_PROCESSOR_ROLE_KEY}
+                roleKey={active.key}
                 disabled={update.isPending}
                 onChange={(model) => update.mutate({ id: active.id, model })}
               />

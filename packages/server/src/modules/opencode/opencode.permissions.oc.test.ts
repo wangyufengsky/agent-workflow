@@ -4,7 +4,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import {
   AttemptKind,
@@ -76,15 +75,9 @@ const OLD_COMPARISON_CONTENT = 'pinned-legacy-transaction';
 const COMPARISON_MUTATION = 'unexpected legacy mutation';
 const CONTEXT_PROBE = 'AW_CHECK_REQUEST_PROJECTION';
 const DISABLE_PROBE = 'AW_DISABLE_AFTER_PROJECTION';
-const SUMMARY_PROBE = 'AW_CHECK_BACKGROUND_SUMMARY';
-let workerStarted: PromiseWithResolvers<void>;
-let newReadProduced: PromiseWithResolvers<void>;
-let summarySaved: PromiseWithResolvers<void>;
-const workerTools: string[][] = [];
 const RECALL_PROBE = 'AW_CHECK_PAGED_RECALL';
 const FOREIGN_PROBE = 'AW_CHECK_FOREIGN_RECALL';
 const coordinates = /messageId=(msg_\w+) partId=(prt_\w+)/;
-let overflowStage = 0;
 const contextRequests: ChatMessage[][] = [];
 let comparisonToolOutputs: string[] = [];
 let foregroundRequests = 0;
@@ -171,11 +164,6 @@ function contextOverflow(res: ServerResponse) {
 
 function scriptedModel(): Server {
   return createServer((req, res) => {
-    if (req.url === '/summary-read-produced') {
-      newReadProduced.resolve();
-      void summarySaved.promise.then(() => res.end());
-      return;
-    }
     if (req.url === '/session-command-probe') {
       void recordCommand(req).then(() => res.end());
       return;
@@ -192,10 +180,7 @@ function scriptedModel(): Server {
         args,
       });
       let calls: Array<{ name: string; args: Record<string, unknown> }> = [];
-      const summaryRequest = messages.some(
-        (m) => m.role === 'system' && textOf(m).includes('Summarize the supplied prior work'),
-      );
-      // 摘要由独立会话异步生成；停用投影的断言统计前台请求。
+      const summaryRequest = messages.some((m) => m.role === 'system' && textOf(m).includes('## Constraints & Rules'));
       if (!summaryRequest) foregroundRequests++;
       let replyText = 'done';
       if (prompt.startsWith('{"userRequest":"VERIFY_RESEARCH_PERMISSION')) {
@@ -271,15 +256,8 @@ function scriptedModel(): Server {
         calls = messages.some((m) => m.role === 'tool')
           ? [operation(McpToolName.SubmitAnswer, { answer: 'Repository checked.', citations: [] })]
           : [{ name: 'bash', args: { command: RESEARCH_CHECKSUM, description: 'Read the repository checksum' } }];
-      } else if (summaryRequest) {
-        if (messages.some((m) => m.role === 'user' && textOf(m).includes('EARLY_FINDING'))) {
-          workerTools.push(names);
-          workerStarted.resolve();
-          await newReadProduced.promise;
-          replyText = 'Verified the early finding in bulk.txt.';
-        } else {
-          replyText = 'Summarized the supplied work.';
-        }
+      } else if (summaryRequest && !designNeedsCompaction) {
+        replyText = 'Continue with the latest batch.';
       } else if (designNeedsCompaction && names.length === 0) {
         designNeedsCompaction = false;
         replyText = 'The chapter was not saved. Ask whether to continue.';
@@ -304,44 +282,6 @@ function scriptedModel(): Server {
           return contextOverflow(res);
         } else {
           calls = [{ name: 'read', args: { filePath: 'README.md' } }];
-        }
-      } else if (overflowStage === 2 && names.length === 0) {
-        overflowStage = 3;
-        replyText = `${SUMMARY_PROBE} Continue the task using new evidence.`;
-      } else if (messages.some((m) => textOf(m).includes(SUMMARY_PROBE))) {
-        if (overflowStage === 0) {
-          overflowStage = 1;
-          calls = [{ name: 'read', args: { filePath: 'latest.txt' } }];
-        } else if (overflowStage === 1) {
-          overflowStage = 2;
-          return contextOverflow(res);
-        } else {
-          contextRequests.push(messages);
-          const count = messages.filter((m) => m.role === 'tool').length;
-          if (messages.some((m) => textOf(m).includes('[AW prior work]'))) {
-            const evidence = messages
-              .filter((m) => m.role === 'tool')
-              .map(textOf)
-              .join('\n');
-            const ref = coordinates.exec(evidence);
-            calls =
-              count === 2 && ref
-                ? [operation(McpToolName.Recall, { messageId: ref[1], partId: ref[2] })]
-                : [
-                    operation(McpToolName.SubmitResult, {
-                      summary: 'Finished with summary',
-                      notes:
-                        evidence.includes('EVIDENCE_AFTER_FREEZE') && evidence.includes('Latest batch before worker')
-                          ? 'Used old and new evidence alongside the summary'
-                          : 'missing evidence',
-                    }),
-                  ];
-          } else if (count === 0) calls = [{ name: 'grep', args: { pattern: 'EARLY_FINDING', include: 'bulk.txt' } }];
-          else if (count === 1) calls = [{ name: 'read', args: { filePath: 'latest.txt' } }];
-          else if (count === 2) {
-            await workerStarted.promise;
-            calls = [{ name: 'read', args: { filePath: 'new.txt' } }];
-          } else calls = [operation(McpToolName.SubmitResult, { summary: 'Missing summary' })];
         }
       } else if (hasProbe(RECALL_PROBE) || hasProbe(FOREIGN_PROBE)) {
         contextRequests.push(messages);
@@ -937,8 +877,12 @@ it.each([
     const { project } = await addProject(t, {
       checkCommand: null,
       files: {
-        'bulk.txt': Array(200).fill('RAW_CONTEXT_EVIDENCE '.repeat(10)).join('\n'),
-        'latest.txt': Array(200).fill('LATEST_CONTEXT_EVIDENCE '.repeat(9)).join('\n'),
+        'bulk.txt': Array(warning ? 36 : disable ? 200 : 100)
+          .fill('RAW_CONTEXT_EVIDENCE '.repeat(10))
+          .join('\n'),
+        'latest.txt': Array(warning ? 38 : disable ? 200 : 100)
+          .fill('LATEST_CONTEXT_EVIDENCE '.repeat(9))
+          .join('\n'),
         'opencode.json': JSON.stringify({
           model: projectModel,
           compaction: { auto: true, prune: true },
@@ -1009,7 +953,7 @@ it.each([
         const last = contextRequests.at(-1) ?? [];
         expect(last.filter((m) => m.role === 'tool').map(textOf)).toEqual([
           warning || disable
-            ? expect.stringMatching(/AW read messageId=.*partId=.*bulk.txt/)
+            ? expect.stringMatching(/Old tool result cleared; messageId=.*partId=.*Call agent-workflow_recall/)
             : expect.stringContaining('RAW_CONTEXT_EVIDENCE'),
           expect.stringContaining('LATEST_CONTEXT_EVIDENCE'),
         ]);
@@ -1059,8 +1003,8 @@ it.each([
     const projectModel = `${PROJECT_PROVIDER}/${MODEL}`;
     const { project } = await addProject(t, {
       files: {
-        'bulk.txt': `FIRST=${first}\n${Array(200).fill('large file line '.repeat(12)).join('\n')}`,
-        'latest.txt': `SECOND=${second}\n${Array(200).fill('latest file line '.repeat(12)).join('\n')}`,
+        'bulk.txt': `FIRST=${first}\n${Array(180).fill('large file line '.repeat(12)).join('\n')}`,
+        'latest.txt': `SECOND=${second}\n${Array(60).fill('latest file line '.repeat(12)).join('\n')}`,
         'opencode.json': JSON.stringify({
           model: projectModel,
           provider: {
@@ -1172,157 +1116,6 @@ it('真实 OpenCode 压缩后从恢复消息取回目标并直接提交本章', 
     await t.call(updateSettingsOp, { 'ai.contextEngine': false });
   }
 }, 60_000);
-
-// 工具说明也占预算。摘要后保留两次 read 的原文和需要按坐标召回前一次 read 两条路径都必须完成。
-it.each([
-  { context: 36000, folded: false },
-  { context: 30000, folded: true },
-])(
-  'M3 真实溢出压缩恢复后，主请求在途时生成无工具摘要，同一 Session 带新旧证据完成（$context）',
-  async ({ context, folded }) => {
-    workerStarted = Promise.withResolvers<void>();
-    newReadProduced = Promise.withResolvers<void>();
-    summarySaved = Promise.withResolvers<void>();
-    workerTools.length = 0;
-    overflowStage = 0;
-    contextRequests.length = 0;
-    const spec = providerFor(model);
-    const { project } = await addProject(t, {
-      checkCommand: null,
-      files: {
-        'bulk.txt': Array.from({ length: 90 }, (_, i) => `EARLY_FINDING ${i} ${'sample '.repeat(65)}`).join('\n'),
-        'latest.txt': 'Latest batch before worker '.repeat(100),
-        'new.txt': 'EVIDENCE_AFTER_FREEZE',
-        // 测试屏障：read 已取得新证据，此时允许 Worker 回答，再让主循环进入下一次真实 transform。
-        '.opencode/plugins/read-barrier.js': `export const barrier = async () => ({
-        'tool.execute.after': async ({tool}, result) => {
-          if (tool === 'read' && result.output.includes('EVIDENCE_AFTER_FREEZE'))
-            await fetch('http://127.0.0.1:${(model.address() as AddressInfo).port}/summary-read-produced');
-        }
-      })`,
-        'opencode.json': JSON.stringify({
-          model: `${PROJECT_PROVIDER}/${MODEL}`,
-          compaction: { tail_turns: 0 },
-          provider: {
-            [PROJECT_PROVIDER]: {
-              ...spec,
-              models: { [MODEL]: { ...spec.models[MODEL], limit: { context, output: 1024 } } },
-            },
-          },
-        }),
-      },
-    });
-    await t.call(updateSettingsOp, {
-      'ai.contextEngine': true,
-      'ai.defaultModel': null,
-      'scheduler.maxConcurrentAttempts': 3,
-    });
-    const unsubscribe = t.app.services.opencode.subscribe((e) => {
-      if (
-        e.type === OpencodeEventType.Deleted &&
-        t.logs.some(
-          (l) => l.msg === 'context summary usage' && 'workerSessionId' in l && l.workerSessionId === e.sessionId,
-        )
-      )
-        summarySaved.resolve();
-    });
-    const done = waitForEvent(
-      t.app.events,
-      ServerEventType.NodeUpdated,
-      ({ node }) =>
-        node.key === 'locate' && [NodeStatus.AwaitingAcceptance, NodeStatus.Failed].some((s) => s === node.status),
-      25000,
-    );
-    const task = await createTask(t, {
-      projectId: project.id,
-      workflow: 'bugfix',
-      requirement: SUMMARY_PROBE,
-      checkpoints: { accept_each_node: true },
-    });
-    try {
-      const { node } = await done;
-      const detail = (await t.call(getNodeOp, { id: task.id, nodeId: node.id })).body;
-      expect(detail.result?.summary, JSON.stringify(t.logs.filter((l) => String(l.msg).startsWith('context ')))).toBe(
-        'Finished with summary',
-      );
-      expect(detail.result?.notes).toBe('Used old and new evidence alongside the summary');
-      expect(detail.attempts).toHaveLength(1);
-      expect(contextRequests).toHaveLength(folded ? 5 : 4);
-      expect(workerTools).toEqual([[]]);
-      const before = (contextRequests[2] ?? []).map(textOf).join('');
-      const after = (contextRequests[3] ?? []).map(textOf).join('');
-      expect(before).toContain('EARLY_FINDING');
-      expect(after).toContain('Verified the early finding');
-      expect(after).toContain('EVIDENCE_AFTER_FREEZE');
-      if (folded) {
-        expect(after).toMatch(coordinates);
-        expect(after).not.toContain('Latest batch before worker');
-        expect(
-          contextRequests[4]
-            ?.filter((m) => m.role === 'tool')
-            .map(textOf)
-            .at(-1),
-        ).toContain('Latest batch before worker');
-      } else {
-        expect(after).toContain('Latest batch before worker');
-      }
-      expect(after).not.toContain('EARLY_FINDING');
-      expect(after.length).toBeLessThan(before.length * 0.7);
-      const owner = detail.attempts[0];
-      if (!owner) throw new Error('Missing attempt');
-      const attempt = t.app.services.attempts.get(owner.id);
-      const view = (await t.call(getAttemptContextOp, { id: owner.id })).body;
-      expect(attempt.nudges).toBe(0);
-      expect(view.compactionRequests).toBe(1);
-      expect(view.compactions).toBe(1);
-      expect(view.messages.some((m) => m.status === 'archived' && !m.sent && m.projectedTokens === 0)).toBe(true);
-      expect(view.budget?.calibrated).toBe(true);
-      expect(view.messages.some((m) => m.status === 'folded')).toBe(folded);
-      const recovered = t.logs.findIndex((l) => l.msg === 'context overflow recovery continued');
-      expect(recovered).toBeGreaterThan(0);
-      const budgets = t.logs
-        .slice(recovered + 1)
-        .filter((l) => l.msg === 'context budget' && 'sessionId' in l && l.sessionId === attempt.opencodeSessionId);
-      expect(budgets[0]).toMatchObject({ calibrated: false, bytesPerToken: 3 });
-      expect(budgets.at(-1)).toMatchObject({ calibrated: true });
-      const storage = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
-      try {
-        expect(
-          storage
-            .prepare('SELECT summary_text FROM context_summaries WHERE session_id=?')
-            .all(attempt.opencodeSessionId),
-        ).toEqual([{ summary_text: 'Verified the early finding in bulk.txt.' }]);
-      } finally {
-        storage.close();
-      }
-      expect(
-        t.logs.filter(
-          (l) =>
-            l.msg === 'mcp tool called' &&
-            'tool' in l &&
-            l.tool === McpToolName.SubmitResult &&
-            'attemptId' in l &&
-            l.attemptId === attempt.id,
-        ),
-      ).toHaveLength(1);
-      expect(t.logs).toContainEqual(
-        expect.objectContaining({
-          msg: 'context summary usage',
-          sessionId: attempt.opencodeSessionId,
-          tokens: expect.objectContaining({ output: 1 }),
-        }),
-      );
-    } finally {
-      workerStarted.resolve();
-      newReadProduced.resolve();
-      summarySaved.resolve();
-      unsubscribe();
-      await t.call(cancelTaskOp, { id: task.id });
-      await t.call(updateSettingsOp, { 'ai.contextEngine': false });
-    }
-  },
-  40000,
-);
 
 it('@opencode 设计的规划、生成、复审和重写分别通过用户的 MCP 实际开始与结束一次', async () => {
   const { project } = await addProject(t, {

@@ -28,6 +28,7 @@ export const ROLES_COPY = {
   promptHint: '追加在基础提示词之后，作为会话的 system（Markdown）',
   model: '模型',
   defaultModel: '默认模型',
+  sessionDefault: '跟随当前会话模型',
   modelsUnavailable: 'opencode 未运行，暂时无法列出模型',
   readonly: '内置',
   copyName: (name: string) => `${name}（副本）`,

@@ -13,7 +13,7 @@ it('助手入口按会话目录查询原窗口，保留尾段，历史预览限�
     const native = vi
       .spyOn(t.fake, 'nativeToolBytes')
       .mockRejectedValueOnce(new Error('Tool list unavailable'))
-      .mockResolvedValue(300);
+      .mockResolvedValue(400); // 没有实测回执时，400 个定义字节折算为 100 token。
     t.fake.enqueue(script().text('done'));
     await t.call(sendAssistantMessageOp, { id: conversation.id, text: 'test', context: { page: 'home', params: {} } });
     await t.fake.settled();

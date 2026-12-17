@@ -40,6 +40,7 @@ import {
 } from '@aw/shared';
 import type { ModelSlots } from '../model-slots/index.ts';
 import {
+  type ContextCompactions,
   createMessageId,
   type ObjectAttemptPurpose,
   parseModelRef,
@@ -87,6 +88,7 @@ export type AttemptsServiceDeps = AttemptStateDeps & {
   projects: Pick<ProjectsService, 'allowedBash' | 'rememberBash'>;
   slots: ModelSlots;
   sessions: SessionDispatcher;
+  compactions: ContextCompactions;
 };
 
 export type StartAttemptInput = {
@@ -654,7 +656,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     },
     manageContext(sessionId: string, model: string) {
       const s = state.live.get(sessionId);
-      if (s) s.contextModel = parseModelRef(model);
+      if (s) s.contextModel = model;
     },
     blockContext: reactions.blockContext,
     useSkill(id: string, input: UserSkillInput, signal?: AbortSignal) {

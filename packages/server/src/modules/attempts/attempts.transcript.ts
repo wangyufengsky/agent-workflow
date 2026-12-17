@@ -174,7 +174,7 @@ export function mergeTranscriptParts(page: TranscriptEntry[]): TranscriptEntry[]
       const before = merged[at];
       // Only text and reasoning lines have a partId.
       if (before !== undefined && 'partId' in before && 'partId' in entry)
-        merged[at] = { ...entry, data: mergePiece(before.data, entry.data) };
+        merged[at] = { ...before, ...entry, data: mergePiece(before.data, entry.data) };
       continue;
     }
     if (partId !== undefined) indexOfPart.set(partId, merged.length);

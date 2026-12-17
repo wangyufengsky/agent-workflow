@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
-  APPROVER_ROLE_KEY,
   AppError,
   builtinSkillId,
   type ContextBudgetSnapshot,
   ErrorCode,
+  isWorkflowRole,
   type ProjectSkillBinding,
   type RoleSkillScope,
   type SaveSkill,
@@ -102,7 +102,7 @@ export function createSkillsService(deps: {
     const roleIds = new Set(
       roles
         .list()
-        .filter((r) => r.key !== APPROVER_ROLE_KEY)
+        .filter(isWorkflowRole)
         .map(({ id }) => id),
     );
     const projectIds = new Set(projects.list().map(({ id }) => id));

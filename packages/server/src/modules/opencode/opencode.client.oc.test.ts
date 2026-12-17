@@ -145,12 +145,21 @@ describe('@opencode 客户端与配置注入', () => {
 
     expect((await opencode.listModels()).available.filter((m) => m.providerId === 'aw-lan')).toEqual([]);
     expect((await opencode.listModels(repo.path)).available.filter((m) => m.providerId === 'aw-lan')).toEqual([
-      { providerId: 'aw-lan', modelId: 'bare', name: 'Bare', contextLimit: null, supportsImage: false, variants: [] },
+      {
+        providerId: 'aw-lan',
+        modelId: 'bare',
+        name: 'Bare',
+        contextLimit: null,
+        outputLimit: 0,
+        supportsImage: false,
+        variants: [],
+      },
       {
         providerId: 'aw-lan',
         modelId: 'sized',
         name: 'Sized',
         contextLimit: 32_768,
+        outputLimit: 4096,
         inputBudget: 12_000,
         supportsImage: false,
         variants: ['deep'],

@@ -48,6 +48,7 @@ import cards from './cards.module.css';
 import { ChartCard } from './chart-card.tsx';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { requests } from './collaboration-status.ts';
+import { CompactionMarker, useCompactions } from './compaction-history.tsx';
 import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
@@ -430,6 +431,7 @@ function Stream({
   entries: readonly TranscriptEntry[];
   pages: ReturnType<typeof useAssistantHistory>['pages'];
 }) {
+  const compactions = useCompactions(conversation.id, entries);
   const messageError = useHistoryError(conversation.id, C.messageUnavailable);
   const { data: confirmations, isPending: loadingConfirmations } = useQuery(confirmationsQuery(conversation.id));
   const onContinue = useContinueConversation()?.start ?? null;
@@ -535,9 +537,13 @@ function Stream({
           </Button>
         )}
         {summary.isError && <ErrorState error={summary.error} onRetry={() => void summary.refetch()} />}
+        {compactions.query.isError && (
+          <ErrorState error={compactions.query.error} onRetry={() => void compactions.query.refetch()} />
+        )}
         {pages.isFetchNextPageError && <ErrorState error={pages.error} onRetry={loadOlder} />}
         {entries.map((entry) => {
           const records = history.groups.get(entry.seq);
+          const marker = compactions.markers.get(entry.seq);
           return (
             <Fragment key={keyOf(entry)}>
               {!history.folded.has(entry.seq) && renderMessage(entry)}
@@ -547,6 +553,7 @@ function Stream({
                   {records.map(renderMessage)}
                 </details>
               )}
+              {marker && compactions.items && <CompactionMarker current={marker} items={compactions.items} />}
             </Fragment>
           );
         })}

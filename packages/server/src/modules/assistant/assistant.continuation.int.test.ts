@@ -270,7 +270,20 @@ it.each(['compaction fails', 'retry overflows'])('自动恢复后仍超窗时可
       completed: first.promise,
     }))
     .mockImplementation(original);
-  const compactor = vi.spyOn(t.fake, 'summarizeSession');
+  t.fake.sessionMessages = async ({ sessionId: sessionID }) => [
+    {
+      info: {
+        id: 'u',
+        role: 'user',
+        sessionID,
+        time: { created: 1 },
+        agent: OPENCODE_ASSISTANT_AGENT,
+        model: { providerID: 'opencode', modelID: 'fake-model' },
+      },
+      parts: [{ type: 'text', id: 'p', sessionID, messageID: 'u', text }],
+    },
+  ];
+  const compactor = vi.spyOn(t.fake, 'promptDocument').mockResolvedValue('handoff');
   if (scenario === 'compaction fails') compactor.mockRejectedValueOnce(new Error('compactor failed'));
   else t.fake.enqueue(script().error('ContextOverflowError', 'still too long'));
   const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (v) => v.id === c.id && !v.busy);

@@ -97,8 +97,8 @@ import { createOffice } from './modules/office/index.ts';
 import {
   type ContextOwner,
   createBudgetSnapshots,
+  createContextCompactions,
   createContextInspector,
-  createContextSummaries,
   createOpencodeRuntime,
   createRuntimeClient,
   createSessionDispatcher,
@@ -415,6 +415,18 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   const modelSlots = createModelSlotsModule({ settings: settings.service, events, log });
   const sessions = createSessionDispatcher({ opencode, slots: modelSlots.service, clock, log });
   const snapshots = createBudgetSnapshots();
+  const compactions = createContextCompactions({
+    db: database.db,
+    clock,
+    opencode,
+    sessions,
+    roles: roles.service,
+    settings: settings.service,
+    published(owner, sessionId) {
+      snapshots.delete(sessionId);
+      if (owner.kind === 'assistant') assistant.service.publish(owner.id);
+    },
+  });
   const skills = createSkillsModule({
     budget: snapshots.get,
     toolBytes: mcpToolBytes,
@@ -482,6 +494,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   server.addHook('preClose', async () => modelSlots.service.dispose());
   const attempts = createAttemptsModule({
+    compactions,
     permissionReviewer,
     effortsForRole: (id) => modelEfforts(settings.service.getAll(), id ? roles.service.get(id) : undefined),
     taskPolicy: (id) => readTaskPermissionPolicy(database.db, id),
@@ -916,21 +929,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     assistant.service.isFilesDirectory(directory) ||
     assistant.service.isWorkspaceDirectory(directory) ||
     attempts.service.hasActiveDirectory(directory);
-  const summaries = createContextSummaries({
-    db: database.db,
-    clock,
-    log,
-    sessions,
-    opencode,
-    enabled: contextEnabled,
-    ownerSignal: (owner, sessionId): AbortSignal | undefined =>
-      owner.kind === 'attempt'
-        ? attempts.service.delegationSignal(owner.id, sessionId)
-        : assistant.service.summarySignal(owner.id, sessionId),
-  });
-  server.addHook('preClose', async () => {
-    summaries.close();
-  });
   const mcpSizes = new Map<boolean, number>();
   function mcpToolBytes(execution: boolean): number {
     const cached = mcpSizes.get(execution);
@@ -952,15 +950,17 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   const inspectContext = createContextInspector(
     opencode,
     snapshots,
-    summaries,
+    compactions,
     prompts,
     mcpToolBytes,
     (directory) => contextEnabled() && directoryManaged(directory),
     currentRecallTool,
   );
   const stopWatchingContext = opencode.subscribe((event) => {
-    if (event.type === OpencodeEventType.Compacted || event.type === OpencodeEventType.Deleted)
+    if (event.type === OpencodeEventType.Compacted || event.type === OpencodeEventType.Deleted) {
       snapshots.delete(event.sessionId);
+      compactions.clear(event.sessionId);
+    }
   });
   server.addHook('preClose', async () => {
     stopWatchingContext();
@@ -973,7 +973,11 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
         ? attempts.service.manageContext(sessionId, model)
         : assistant.service.manageContext(owner.id, model),
     snapshots,
-    summaries,
+    compactions,
+    signal: (owner, sessionId) =>
+      owner.kind === 'attempt'
+        ? attempts.service.delegationSignal(owner.id, sessionId)
+        : assistant.service.delegationSignal(owner.id, sessionId),
     token: mcpToken,
     enabled: contextEnabled,
     directoryManaged,
@@ -1028,6 +1032,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...(config.nodeEnv === 'production' ? [] : debug.operations),
   ];
   const assistant = createAssistantModule({
+    compactions,
     roles: roles.service,
     locks,
     functionalTests: functionalTests.service,

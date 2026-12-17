@@ -1,10 +1,218 @@
-import { MCP_TOOL_PREFIX, McpToolName, SETTING_DEFAULTS } from '@aw/shared';
-import { applySummary, freezePrefix, projectHistory, projectWindow } from '@aw/shared/context';
-import type { Hooks } from '@opencode-ai/plugin';
+import { SETTING_DEFAULTS } from '@aw/shared';
+import {
+  compactionBudget,
+  estimatedTokens,
+  filterCompacted,
+  historyBytes,
+  isOverflow,
+  type Messages,
+  projectWindow,
+  prune,
+  SUMMARY_LABEL,
+  selectCompactionBoundary,
+} from '@aw/shared/context';
 import { expect, it } from 'vitest';
-import { historyBytes } from './context.ts';
 
-type Messages = Parameters<NonNullable<Hooks['experimental.chat.messages.transform']>>[1]['messages'];
+function user(id: string, text = id): Messages[number] {
+  return {
+    info: {
+      id,
+      role: 'user',
+      sessionID: 's',
+      time: { created: 0 },
+      agent: 'build',
+      model: { providerID: 'p', modelID: 'm' },
+    },
+    parts: [{ type: 'text', text, id: `p${id}`, sessionID: 's', messageID: id }],
+  };
+}
+
+function step(id: string, size = 2000, tool = 'bash', path = '/repo/code.ts', input = 0): Messages[number] {
+  return {
+    info: {
+      id,
+      role: 'assistant',
+      sessionID: 's',
+      time: { created: 1, completed: 2 },
+      parentID: 'u',
+      cost: 0,
+      mode: 'build',
+      agent: 'build',
+      path: { cwd: '.', root: '.' },
+      modelID: 'm',
+      providerID: 'p',
+      tokens: { input, output: 30, reasoning: 0, cache: { read: input && 3, write: input && 2 } },
+    },
+    parts: [
+      {
+        id: `p${id}`,
+        type: 'tool',
+        tool,
+        callID: `call${id}`,
+        sessionID: 's',
+        messageID: id,
+        state: {
+          status: 'completed',
+          metadata: {},
+          title: tool,
+          input: { filePath: path },
+          output: 'x'.repeat(size),
+          time: { start: 1, end: 2 },
+        },
+      },
+    ],
+  };
+}
+
+it('模型窗口、预留上下限与溢出边界，账单包含缓存且优先于估算', () => {
+  expect(compactionBudget()).toEqual({ outputReserve: 8192, compactionReserve: 19200, usableContext: 100608 });
+  expect(compactionBudget(200000, 64000)).toEqual({
+    outputReserve: 32000,
+    compactionReserve: 20000,
+    usableContext: 148000,
+  });
+  expect(compactionBudget(9000, 2000).usableContext).toBe(8000);
+  const recent = [step('previous', 60000, 'bash', '', 10000), step('latest', 2, 'bash', '', 7995)];
+  expect(isOverflow(recent, 8000)).toBe(true);
+  expect(isOverflow(recent, 8001)).toBe(false);
+  const fresh = [user('u', '历史'.repeat(5000))];
+  expect(isOverflow(fresh, Math.ceil(historyBytes(fresh) / 4))).toBe(true);
+  expect(isOverflow(fresh, estimatedTokens(fresh) + 1)).toBe(false);
+  expect(projectWindow([...recent, ...fresh], 8000).overflow).toBe(true);
+  expect(projectWindow([...recent, ...fresh], 8001).overflow).toBe(false);
+});
+
+it('裁剪已释放足够空间时，不以旧回复的超窗账单触发压缩', () => {
+  const messages = [
+    user('a'),
+    step('old', 24000),
+    step('protected', 12800),
+    user('b'),
+    step('b1'),
+    user('c'),
+    step('c1', 100, 'bash', '', 8000),
+  ];
+  expect(estimatedTokens(messages)).toBeGreaterThan(8000);
+  const { projected, receipt, overflow } = projectWindow(messages, 8000);
+  expect(receipt.folded).toEqual(['pold']);
+  expect(estimatedTokens(projected)).toBeLessThan(8000);
+  expect(overflow).toBe(false);
+});
+
+it('交接后保留的回复仍有旧账单，只有新投影超窗才需要再次压缩', () => {
+  const messages = [user('a'), step('old', 36000), user('b'), step('b1', 100, 'bash', '', 8000), user('c')];
+  const handoff = { id: 'h', boundaryMessageId: 'old', summaryText: '交接' };
+  const { projected, receipt, overflow } = projectWindow(messages, 8000, undefined, handoff);
+  expect(estimatedTokens(projected)).toBeLessThan(8000);
+  expect(overflow).toBe(false);
+  expect(receipt.summarized).toEqual(['a']);
+  expect(receipt.anchor).toBe('old');
+  const next = [...messages, step('large', 36000)];
+  expect(projectWindow(next, 8000, undefined, handoff).overflow).toBe(true);
+});
+
+it('裁剪旧工具输出保持调用和原文，跳过最近两轮、技能、规则和保护区', () => {
+  expect(SETTING_DEFAULTS['ai.contextEngine']).toBe(true);
+  const messages = [
+    user('u'),
+    step('old', 8000, 'grep'),
+    step('skill', 12000, 'skill'),
+    step('rule', 12000, 'read', '/repo/AGENTS.md'),
+    step('protect', 12800),
+    user('v'),
+    step('b'),
+    user('w'),
+    step('c'),
+  ];
+  const original = structuredClone(messages);
+  const tool = 'agent-workflow-app_recall';
+  const { projected, receipt } = projectWindow(messages, 8000, tool);
+  expect(receipt.folded).toEqual(['pold']);
+  expect(projected[1]?.parts[0]).toMatchObject({
+    callID: 'callold',
+    state: {
+      status: 'completed',
+      output: '[Old tool result cleared; messageId=old partId=pold. Call agent-workflow-app_recall if needed.]',
+    },
+  });
+  expect(projected.slice(2)).toEqual(original.slice(2));
+  expect(messages).toEqual(original);
+});
+
+it('不足最小释放量时只在紧急路径裁剪，没有回查工具时不用虚构的引用', () => {
+  const messages = [step('old'), step('recent', 12800), user('b'), user('c')];
+  expect(prune(messages, 8000)).toBe(messages);
+  expect(prune(messages, 8000, undefined, true)[0]?.parts[0]).toMatchObject({
+    state: { output: '[Old tool result cleared]' },
+  });
+  expect(prune(messages, 128000, undefined, true)).toBe(messages);
+});
+
+it('未完成工具不计入阈值，工具提醒和加载的规则保持原样', () => {
+  const protectedSteps = [
+    read('reminder', undefined, [], { output: `<system-reminder>${'rule'.repeat(500)}` }),
+    read('failed', undefined, [], { status: 'error', error: 'read failed' }),
+    read('pending', undefined, [], { status: 'running' }),
+    read('nested', undefined, ['/repo/CLAUDE.md']),
+    read('attachment', undefined, [], { attachments: [{ mime: 'image/png', url: 'data:image/png;base64,AA' }] }),
+  ] as unknown as Messages;
+  const messages = [...protectedSteps, step('protect', 12800), user('b'), user('c')];
+  expect(prune(messages, 8000, undefined, true)).toBe(messages);
+});
+
+it('手动保留最新轮，单轮交接到其最后完成消息，自动按窗口保留多轮', () => {
+  const single = [user('a'), step('last')];
+  const three = [...single, user('b'), step('2'), user('c'), step('3')];
+  expect(selectCompactionBoundary(single, 8000, 'manual')).toBe(1);
+  expect(selectCompactionBoundary(three, 8000, 'manual')).toBe(3);
+  expect(selectCompactionBoundary(three, 8000, 'auto')).toBe(1);
+  const unfinished = step('running');
+  if (unfinished.info.role === 'assistant') delete unfinished.info.time.completed;
+  expect(selectCompactionBoundary([...single, unfinished], 8000, 'manual')).toBe(1);
+  expect(selectCompactionBoundary([], 8000, 'manual')).toBe(-1);
+});
+
+it('超长单轮先清理前面步骤，仍太大时保留最后一次完整并行批次', () => {
+  const last = step('parallel');
+  last.parts.push(...step('second').parts.map((part) => ({ ...part, messageID: 'parallel' })));
+  const messages = [user('u', 'a'.repeat(20000)), step('old', 35000), last];
+  const projected = prune(messages, 8000);
+  expect(projected[1]?.parts[0]).toMatchObject({ state: { output: '[Old tool result cleared]' } });
+  expect(projected[2]).toEqual(last);
+  expect(selectCompactionBoundary(messages, 8000, 'auto')).toBe(1);
+  const tail = filterCompacted(messages, { id: '1', boundaryMessageId: 'old', summaryText: 'handoff' });
+  expect(tail.map((m) => m.info.role)).toEqual(['user', 'assistant']);
+  expect(tail[0]?.parts).toMatchObject([{ text: `${SUMMARY_LABEL}handoff` }]);
+  expect(tail[1]?.parts).toEqual(last.parts);
+  expect(selectCompactionBoundary([user('a'), step('giant', 48000)], 8000, 'auto')).toBe(1);
+});
+
+it('长工具流裁剪最早一批时，近期回查与后续步骤都能继续使用', () => {
+  const steps = [user('u'), step('bulk', 10000), step('later'), step('page', 200, 'recall'), step('last', 600)];
+  const view = prune(steps, 8000, 'recall');
+  expect(view[1]?.parts[0]).toMatchObject({ state: { output: expect.stringContaining('Call recall') } });
+  expect(view.slice(2)).toEqual(steps.slice(2));
+});
+
+it('连续交接以用户消息开头且角色交替，只保留一份摘要和未修改的尾部，忽略失效边界', () => {
+  const messages = [user('a'), step('z'), user('b'), step('y'), user('c'), step('x'), user('d')];
+  const original = structuredClone(messages);
+  for (const [i, id] of ['z', 'y', 'x'].entries()) {
+    const projected = filterCompacted(messages, { id, boundaryMessageId: id, summaryText: `handoff ${id}` });
+    const roles = projected.map((m) => m.info.role);
+    expect(roles[0]).toBe('user');
+    expect(roles.every((role, index) => role !== roles[index + 1])).toBe(true);
+    expect(projected[0]?.parts).toMatchObject([{ text: 'Continue from the handoff summary below.' }]);
+    expect(projected[1]?.info).toMatchObject({ role: 'assistant', summary: true, parentID: projected[0]?.info.id });
+    expect(projected[1]?.parts).toMatchObject([{ text: `${SUMMARY_LABEL}handoff ${id}` }]);
+    expect(projected.slice(2)).toEqual(original.slice(2 * (i + 1)));
+  }
+  const only = filterCompacted(messages, { id: 'end', boundaryMessageId: 'd', summaryText: 'done' });
+  expect(only).toMatchObject([{ info: { role: 'user' }, parts: [{ text: `${SUMMARY_LABEL}done` }] }]);
+  expect(filterCompacted(messages, { id: '1', boundaryMessageId: 'absent', summaryText: '-' })).toBe(messages);
+  expect(messages).toEqual(original);
+});
+
 function read(id: string, path = '/repo/large.txt', loaded: string[] = [], state: Record<string, unknown> = {}) {
   const metadata = { loaded, display: { type: 'file', path } };
   return {
@@ -29,99 +237,6 @@ function read(id: string, path = '/repo/large.txt', loaded: string[] = [], state
     ],
   };
 }
-const executionRecall = MCP_TOOL_PREFIX + McpToolName.Recall;
-
-it('预算充足或当前会话不能回查时保留所有批次的原文', () => {
-  const messages = [read('a'), read('b'), read('c')] as unknown as Messages;
-  const summary = { uptoMessageId: 'a', summaryText: 'Prior reference → agent-workflow_recall' };
-  for (const [excess, recallTool] of [
-    [0, executionRecall],
-    [10000, undefined],
-  ] as const) {
-    const window = projectWindow(messages, excess, recallTool, summary);
-    expect(window.projected).toEqual(messages);
-    expect(window.receipt).toMatchObject({ folded: [], summarized: [], anchor: null });
-  }
-});
-
-it('预算紧张时先折最旧的文件，已腾出所需空间就保留后续批次', () => {
-  const messages = [read('a'), read('b'), read('c')] as unknown as Messages;
-  const { projected, summarySource, receipt } = projectWindow(messages, 2000, executionRecall);
-  expect(receipt.folded).toEqual(['pa']);
-  expect(freezePrefix(summarySource)?.source).toContain('evidence'.repeat(300));
-  expect(projected[0]?.parts[0]).toMatchObject({
-    state: { output: expect.stringContaining('→ agent-workflow_recall]') },
-  });
-  expect(projected.slice(1)).toEqual(messages.slice(1));
-});
-
-it('只投影早期普通文件正文，保留标识、最新批次和局部规则', () => {
-  const source = [read('a'), read('b', '/repo/AGENTS.md'), read('c', '/repo/x', ['/repo/CLAUDE.md']), read('d')];
-  const original = structuredClone(source);
-  const projected = projectHistory(source as unknown as Messages, executionRecall, Number.POSITIVE_INFINITY);
-  expect(projected.slice(1)).toEqual(original.slice(1));
-  expect(projected[0]?.parts[0]).toMatchObject({
-    callID: 'ca',
-    state: { output: `[AW read messageId=a partId=pa path=/repo/large.txt → ${MCP_TOOL_PREFIX}${McpToolName.Recall}]` },
-  });
-  expect(source).toEqual(original);
-});
-
-it('规则提醒、失败调用、附件与未完成调用所在的证据保持原样', () => {
-  const source = [
-    read('reminder', undefined, [], { output: `<system-reminder>${'rule'.repeat(500)}` }),
-    read('failed', undefined, [], { status: 'error', error: 'read failed' }),
-    read('attachment', undefined, [], { attachments: [{ mime: 'image/png' }] }),
-    read('pending', undefined, [], { status: 'running' }),
-    read('latest'),
-  ];
-  expect(projectHistory(source as unknown as Messages, executionRecall, Number.POSITIVE_INFINITY)).toEqual(source);
-});
-
-it('按数组中的终点替换完整前缀，保留规则、新指令和最新工具批次，失效终点回退', () => {
-  const user = (id: string) => ({
-    info: { role: 'user', id, sessionID: 's' },
-    parts: [{ id: `p${id}`, type: 'text', sessionID: 's', messageID: id, text: id }],
-  });
-  const evidence = read('z');
-  for (const part of evidence.parts) part.tool = 'grep';
-  const root = user('original goal');
-  const rule = read('rules', '/repo/AGENTS.md');
-  const latest = read('b');
-  const during = [root, evidence, rule, latest] as unknown as Messages;
-  const frozen = freezePrefix(during);
-  expect(frozen?.uptoMessageId).toBe('z');
-  expect(frozen?.source).toContain('original goal');
-  expect(frozen?.source).toContain('"partId":"pz"');
-  const summary = { uptoMessageId: 'z', summaryText: 'Found the evidence' };
-  const newer = user('new instruction');
-  const tail = read('a');
-  const history = [...during, newer, tail] as unknown as Messages;
-  const projected = applySummary(history, summary);
-  expect(projected[0]).toEqual(root);
-  expect(projected[1]?.parts).toMatchObject([{ type: 'text', text: expect.stringContaining(summary.summaryText) }]);
-  expect(projected.slice(2)).toEqual(history.slice(2));
-  expect(applySummary(history, { ...summary, uptoMessageId: 'absent' })).toBe(history);
-  expect(applySummary(history, { ...summary, uptoMessageId: 'a' })).toBe(history);
-  expect(applySummary(during, summary)[0]).toEqual(root);
-});
-
-it('后一轮摘要继承已发布摘要并包含新增证据，只有原摘要时不重跑', () => {
-  const tool = (id: string) => {
-    const m = read(id);
-    for (const p of m.parts) p.tool = 'grep';
-    return m;
-  };
-  const history = [tool('z'), tool('b'), tool('a')] as unknown as Messages;
-  const prior = { uptoMessageId: 'z', summaryText: 'Previous conclusion' };
-  const projected = applySummary(history, prior);
-  const next = freezePrefix(projected, prior.uptoMessageId);
-  expect(next?.uptoMessageId).toBe('b');
-  expect(next?.source).toContain('Previous conclusion');
-  expect(next?.source).toContain('"partId":"pb"');
-  expect(next?.source).not.toContain('"partId":"pz"');
-  expect(freezePrefix(applySummary(history.slice(0, 2), prior), prior.uptoMessageId)).toBeUndefined();
-});
 
 it('内联图片按张估算，直接附件和工具截图的预算独立于 base64 长度', () => {
   const estimate = (encoded: string, tool: boolean, count = 1, output = '') => {
@@ -136,12 +251,4 @@ it('内联图片按张估算，直接附件和工具截图的预算独立于 bas
     expect(estimate('AAAA', tool, 2) - one).toBeGreaterThan(100);
   }
   expect(estimate('AAAA', true, 1, 'a'.repeat(10000)) - estimate('AAAA', true)).toBe(10000);
-});
-
-it('默认开启，助手折叠引用指向自己的 Recall 通道', () => {
-  expect(SETTING_DEFAULTS['ai.contextEngine']).toBe(true);
-  const messages = [read('old'), read('new')] as unknown as Messages;
-  expect(projectHistory(messages, 'agent-workflow-app_recall', 2000)[0]?.parts[0]).toMatchObject({
-    state: { output: expect.stringContaining('→ agent-workflow-app_recall]') },
-  });
 });

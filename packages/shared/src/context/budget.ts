@@ -1,4 +1,4 @@
-import { DEFAULT_BYTES_PER_TOKEN, MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from './limits.ts';
+import { DEFAULT_BYTES_PER_TOKEN, MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from './limits.ts';
 import type { Messages } from './messages.ts';
 
 export { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from './limits.ts';
@@ -14,18 +14,29 @@ export function modelInputBudget(
   return limit.context > 0 ? Math.max(0, Math.min(input, limit.context - outputReserve)) : null;
 }
 
-/** 达到软预算所需释放的历史文本字节，媒体与外部工具独立按 token 计。 */
-export function excessHistoryBytes(
-  size: ReturnType<typeof historySize>,
-  limit: number | null,
-  overheadBytes: number,
-  externalTokens: number,
-  ratio: number,
-) {
-  if (limit === null) return 0;
-  const textBudget = Math.floor((limit * SOFT_BUDGET_RATIO - size.media - externalTokens) * ratio - overheadBytes);
-  return Math.max(0, size.text - textBudget);
+export function compactionBudget(contextLimit?: number | null, outputLimit?: number | null) {
+  const context = contextLimit && contextLimit > 0 ? contextLimit : 128_000;
+  const outputReserve = Math.min(outputLimit && outputLimit > 0 ? outputLimit : 8_192, 32_000);
+  const compactionReserve = Math.min(20_000, Math.floor(context * 0.15));
+  return {
+    outputReserve,
+    compactionReserve,
+    usableContext: Math.max(8_000, context - outputReserve - compactionReserve),
+  };
 }
+
+export const estimatedTokens = (messages: Messages) => Math.ceil(historyBytes(messages) / DEFAULT_BYTES_PER_TOKEN);
+
+/** 已完成的回复才有真实账单。交接消息不继承原消息的计量。 */
+export function isOverflow(messages: Messages, usableContext: number) {
+  const reply = messages.findLast(
+    ({ info }) => info.role === 'assistant' && !info.error && !info.summary && info.time.completed !== undefined,
+  )?.info;
+  const used =
+    reply?.role === 'assistant' ? reply.tokens.input + reply.tokens.cache.read + reply.tokens.cache.write : 0;
+  return (used > 0 ? used : estimatedTokens(messages)) >= usableContext;
+}
+
 export type Sample = { bytes: number; tokens: number };
 /** 外部 MCP 定义在相邻轮次固定；相邻实测的差分消去这项未知常数。 */
 export function calibrate(sample: Sample, previous: Sample | undefined, external: boolean): number | undefined {
@@ -51,7 +62,7 @@ export function historySize(messages: Messages) {
         dialogue += bytes([p.tool, p.callID, p.state.input, p.metadata]);
         toolOutput += bytes(p.state.output);
         for (const file of p.state.attachments ?? []) dialogue += fileSize(file);
-      } else if (p.type === 'text' && info.role === 'assistant' && (info.summary || p.text.startsWith(SUMMARY_LABEL)))
+      } else if (p.type === 'text' && ((info.role === 'assistant' && info.summary) || p.text.startsWith(SUMMARY_LABEL)))
         summary += bytes(p);
       else dialogue += p.type === 'file' ? fileSize(p) : bytes(p);
     }

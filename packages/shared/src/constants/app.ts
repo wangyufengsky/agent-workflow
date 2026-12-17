@@ -69,6 +69,10 @@ export const OPENCODE_AGENT_NAME = {
 export const OPENCODE_ASSISTANT_AGENT = 'aw-assistant';
 export const OPENCODE_FUNCTIONAL_TEST_AGENT = 'aw-functional-tester';
 export const APPROVER_ROLE_KEY = 'aw-approver';
+export const CONTEXT_MANAGER_ROLE_KEY = 'context_manager';
+/** 临时审批和交接角色仅配置模型，不可分配工作流步骤或绑定执行技能。 */
+export const isWorkflowRole = ({ key }: { key: string }) =>
+  key !== APPROVER_ROLE_KEY && key !== CONTEXT_MANAGER_ROLE_KEY;
 export const IMAGE_PROCESSOR_ROLE_KEY = 'image_processor';
 export const OPENCODE_APPROVER_AGENT = 'aw-approver';
 export const OPENCODE_DOCUMENT_AGENT = 'aw-document-processor';

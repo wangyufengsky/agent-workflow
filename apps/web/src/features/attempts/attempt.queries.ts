@@ -77,7 +77,7 @@ export function transcriptEntries(
       entries.push(entry);
       return;
     }
-    entries[at] = { ...entry, data: mergePiece(before.data, entry.data) };
+    entries[at] = { ...before, ...entry, data: mergePiece(before.data, entry.data) };
   };
   for (const page of pages) for (const entry of page.entries) add(entry);
   const covered = pages.at(-1)?.lastSeq ?? 0;

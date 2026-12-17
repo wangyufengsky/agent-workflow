@@ -46,7 +46,7 @@ const dispatchPolicies = {
   [SessionPurpose.Assistant]: { lifetime: 'object', slot: 'owner', agent: OPENCODE_ASSISTANT_AGENT },
   [SessionPurpose.ContextSummary]: {
     lifetime: 'call',
-    slot: 'exclusive',
+    slot: 'borrowOrExclusive',
     agent: OPENCODE_DOCUMENT_AGENT,
     prefix: 'aw-summary-',
   },
@@ -214,7 +214,6 @@ export function createSessionDispatcher({
 
   function slotFor(purpose: Purpose, parentSignal: AbortSignal | undefined): Slot {
     const slot = dispatchPolicies[purpose].slot;
-    if (slot === 'exclusive') return { kind: 'exclusive' };
     if (slot === 'optional') return { kind: 'optional' };
     if (slot === 'borrowOrExclusive')
       return parentSignal === undefined ? { kind: 'exclusive' } : { kind: 'delegated', parentSignal };

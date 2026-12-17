@@ -14,6 +14,7 @@ import {
   MCP_TOOL_PREFIX,
   type PermissionDecision,
 } from '@aw/shared';
+import type { Messages } from '@aw/shared/context';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -184,9 +185,69 @@ export function createFakeOpencode() {
 
   const nextId = (prefix: string) => `${prefix}_${++counter}`;
   const toolParts = new Map<string, Extract<OpencodeEvent, { type: typeof E.Tool }>>();
+  const histories = new Map<string, Messages>();
+  function rememberPrompt(input: PromptInput) {
+    const sessionID = input.sessionId;
+    const items = histories.get(sessionID) ?? [];
+    const id = input.messageId ?? nextId('msg_user');
+    const model = { providerID: input.model?.providerId ?? 'opencode', modelID: input.model?.modelId ?? 'fake-model' };
+    items.push({
+      info: { id, sessionID, role: 'user', agent: input.agent, model, time: { created: items.length } },
+      parts: [{ id: `prt_${id}`, type: 'text', text: input.text, sessionID, messageID: id }],
+    });
+    histories.set(sessionID, items);
+  }
+  function rememberPart(event: Extract<OpencodeEvent, { type: typeof E.Text | typeof E.Tool }>) {
+    const { sessionId: sessionID, messageId: messageID, partId: id } = event;
+    const items = histories.get(sessionID);
+    if (!items) return;
+    const user = items.at(-1)?.info;
+    if (user?.role === 'user') {
+      items.push({
+        info: {
+          id: messageID,
+          role: 'assistant',
+          sessionID,
+          time: { created: items.length, completed: items.length },
+          parentID: user.id,
+          agent: user.agent,
+          mode: user.agent,
+          ...user.model,
+          path: { cwd: '.', root: '.' },
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        },
+        parts: [],
+      });
+    }
+    const parts = items.at(-1)?.parts;
+    if (event.type === E.Text) parts?.push({ type: 'text', text: event.text, sessionID, messageID, id });
+    else
+      parts?.push({
+        type: 'tool',
+        id,
+        messageID,
+        sessionID,
+        tool: event.tool,
+        callID: event.callId,
+        state: {
+          status: 'completed',
+          input: event.input,
+          output: event.output ?? '',
+          metadata: {},
+          title: event.tool,
+          time: { start: 0, end: 1 },
+        },
+      });
+  }
   const emit = (event: OpencodeEvent) => {
     if (closed) return;
     if (event.type === E.Tool) toolParts.set(event.partId, event);
+    if (
+      (event.type === E.Tool && event.status === ToolCallStatus.Completed) ||
+      (event.type === E.Text && event.done && event.kind === 'text')
+    )
+      rememberPart(event);
     for (const listener of listeners) listener(event);
   };
 
@@ -529,6 +590,7 @@ export function createFakeOpencode() {
       }
       const session = sessionOf(input.sessionId);
       prompts.push(input);
+      rememberPrompt(input);
       const index = queue.findIndex((q) => matches(session, q.match));
       const steps = index === -1 ? [] : (queue.splice(index, 1)[0]?.script.steps ?? []);
       // Like prompt_async: return at once, the turn plays out as events.
@@ -588,11 +650,8 @@ export function createFakeOpencode() {
     async nativeToolBytes() {
       return 0;
     },
-    async sessionMessages() {
-      return [];
-    },
-    async summarizeSession({ sessionId }) {
-      emit({ type: E.Compacted, sessionId });
+    async sessionMessages({ sessionId }) {
+      return histories.get(sessionId) ?? [];
     },
     async readToolOutput({ sessionId, directory, messageId, partId }) {
       const part = toolParts.get(partId);
