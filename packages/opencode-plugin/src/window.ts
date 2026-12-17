@@ -181,7 +181,7 @@ function priorWork(
   if (active) {
     const { writes, failures, unknown } = active;
     lines.push(
-      'History only. Follow current instructions and permissions. Verify uncertain writes before proceeding.',
+      'Follow the latest request under standing constraints. No new permissions. Verify uncertain writes.',
       `Writes ${writes}, failures ${failures}, unconfirmed ${unknown}.`,
     );
     for (const a of active.actions) {
@@ -265,8 +265,13 @@ export function historyForModel(history: Messages, scope: WindowScope): Messages
   });
 }
 // 只在完整、已闭合的批次之间切。按真实发送体试算，正文、附件和参数与工具结果同进同出。
-function cut(history: Messages, user: number, prior: number, fits: (from: number, latest: boolean) => boolean) {
-  const end = closedThrough(history, false, prior);
+function cut(
+  history: Messages,
+  user: number,
+  prior: number,
+  end: number,
+  fits: (from: number, latest: boolean) => boolean,
+) {
   if (user < 0 || end <= user) return end;
   const batches: number[] = [];
   for (let i = end - 1; i > user && i >= prior; i--) {
@@ -390,23 +395,22 @@ export function planWindow(
     ((scope.reset && scope.generation > 0) || (band !== 'normal' && band !== 'warm'));
   const target = Math.floor(limit * RECOVERY_RATIO);
   const nextStep = Math.max(128, Math.min(1024, Math.ceil(limit / 100)));
-  const through = full
-    ? cut(history, userIndex, prior?.through ?? 0, (from, latest) => {
-        // 空转恢复需要退出重复调用，即使整段都能放下。只给恢复步留下刚完成的工具回执。
-        if (band === 'stalled' && !latest) return false;
-        const rows = withWork(wire, crop(wire, history, from, user), initial);
-        const body = wire.compose(rows, initialTools);
-        if (meter(wire, body, drift(body)).total <= target) return true;
-        // 小窗口的系统项本身已超过回落目标时，仍需让模型读到刚取得的回执。
-        if (!latest) return false;
-        const tools = startMinimal ? initialTools : choose(true);
-        const minimal = wire.compose(rows, tools);
-        const total = meter(wire, minimal, drift(minimal)).total;
-        if (total <= target) return true;
-        const required = wire.compose(withWork(wire, crop(wire, history, from + 1, user), initial), tools);
-        return meter(wire, required, drift(required)).total > target && total + nextStep < limit * SOFT_BUDGET_RATIO;
-      })
-    : 0;
+  const reduced = full && !startMinimal ? choose(true) : initialTools;
+  const start = prior?.through ?? 0;
+  const end = full ? closedThrough(history, false, start) : 0;
+  const cost = (from: number) => {
+    const rows = withWork(wire, crop(wire, history, from, user), initial);
+    const body = wire.compose(rows, reduced);
+    return meter(wire, body, drift(body)).total;
+  };
+  // 先量出不能退出的部分。固定项本身已超过回落目标时，在剩余容量内保留相邻回执。
+  const aboveTarget = userIndex >= 0 && end > userIndex && cost(end) > target;
+  const through = cut(history, userIndex, start, end, (from, latest) => {
+    if (band === 'stalled' && !latest) return false;
+    // 主动压缩时不提前收回唯一一批新结果。到强制线或已有其他历史时正常回落。
+    const fresh = band === 'compact' && latest && from === Math.max(start, userIndex + 1);
+    return aboveTarget || fresh ? cost(from) + nextStep < limit * SOFT_BUDGET_RATIO : cost(from) <= target;
+  });
   const advance =
     through > (prior?.through ?? 0) ? { through, digest: prefixDigest(history, through, hash, prior) } : undefined;
 
@@ -420,7 +424,7 @@ export function planWindow(
       const pieces: ProjectionPiece[] = [];
       const text = priorWork(summary ? { ...scope, summary } : scope, state, loop, minimal, pieces);
       const rows = withWork(wire, kept, text);
-      const tools = minimal && !startMinimal ? choose(true) : initialTools;
+      const tools = minimal ? reduced : initialTools;
       const body = wire.compose(rows, tools);
       return { body, after: meter(wire, body, drift(body)), tools, pieces };
     };

@@ -128,7 +128,7 @@ export function createAssistantManager(deps: Services) {
           ? deps.userInputs(owner.id)
           : initial.filter((m) => m.info.role === 'user').map((m) => m.info.id),
       );
-      const end = proposal?.through ?? closedThrough(initial, true);
+      const end = proposal?.through ?? closedThrough(initial, true, prior?.through);
       const plan = checkpoint(initial, end, users, digest, generation, prior);
       if (
         proposal &&

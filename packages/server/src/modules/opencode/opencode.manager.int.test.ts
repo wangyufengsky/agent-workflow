@@ -387,6 +387,14 @@ it('K03 受管手动压缩同一代只调用一次模型，没有新的历史时
   const after = await detail();
   expect(after.management?.checkpoint).toMatchObject({ generation: 1, stage: 'committed', reason: 'no_new_history' });
   expect(after.management?.events.filter((e) => e.status === 'committed')).toHaveLength(1);
+  // 超窗失败可能只留下空的回复，不能把空壳当作新的交接材料。
+  history.push({ ...entry(sessionId, 'failed', 'assistant', ''), parts: [] });
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  expect((await detail()).management?.checkpoint).toMatchObject({
+    generation: 1,
+    through: 5,
+    reason: 'no_new_history',
+  });
   expect(after.compactionRequests).toBe(0);
   expect(native).not.toHaveBeenCalled();
   expect(t.fake.promptDocument).toHaveBeenCalledTimes(1);

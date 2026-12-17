@@ -1,7 +1,7 @@
 import type { ActionReceipt, WindowCheckpoint, WindowIndexEntry } from '../contracts/api/window.ts';
 import { publicText, sensitiveContext } from './evidence.ts';
 import { CHECKPOINT_VERSION } from './limits.ts';
-import type { Messages } from './messages.ts';
+import { hasModelContent, type Messages } from './messages.ts';
 
 type Digest = (value: unknown) => string;
 type Row = Messages[number];
@@ -20,8 +20,13 @@ export function closedThrough(history: Messages, manual = false, through = 0) {
     if (!row || !closed(row)) break;
   }
   const user = history.findLastIndex((m) => m.info.role === 'user');
-  // 当前 user 不单独归档，但已闭合的后续批次可以越过它。发送层始终另外保护正在执行的指令。
-  return !manual && end === user + 1 ? Math.max(through, user) : end;
+  // 当前 user 由发送层单独保护。只有空的超窗错误时沿用上次交接，实际动作仍须记账。
+  if (!manual && end === user + 1) end = Math.max(through, user);
+  for (let i = through; i < end; i++) {
+    const row = history[i];
+    if (row && (hasModelContent(row) || row.parts.some((p) => p.type === 'tool'))) return end;
+  }
+  return through;
 }
 // Bun 钩子与 HTTP SDK 的对象键顺序、计费元数据可能不同。只哈希会影响证据的字段。
 function canonical(value: unknown): unknown {
