@@ -209,17 +209,15 @@ export function workingSet(
   const words = new Set(goal.match(/[A-Za-z0-9_-]+/g));
   // 例如通用会话明确要求先提议开发。常规工作集要在可选目录前提供已获准的前置工具。
   // 只匹配系统区或本轮技能说明中的完整 AW 名称。不会把被禁用的定义装回来，最小模式仍聚焦当前动作。
-  const instructed = new Set(
-    minimal
-      ? []
-      : JSON.stringify([
-          wire.body.system,
-          wire.body.instructions,
-          wire.body.systemInstruction,
-          ...wire.messages.filter(isSystem),
-          ...skillInstructions,
-        ]).match(/(?<![\w-])agent-workflow(?:-app)?_[\w-]+/g),
-  );
+  const namesIn = (parts: unknown[]) =>
+    new Set(minimal ? [] : JSON.stringify(parts).match(/(?<![\w-])agent-workflow(?:-app)?_[\w-]+/g));
+  const skill = namesIn(skillInstructions);
+  const instructed = namesIn([
+    wire.body.system,
+    wire.body.instructions,
+    wire.body.systemInstruction,
+    ...wire.messages.filter(isSystem),
+  ]);
   const hints = [
     ...new Set(
       goal.match(
@@ -304,7 +302,13 @@ export function workingSet(
     if (project && name === 'agent-workflow-app_projects_list') return 1;
     if (chart && /^agent-workflow-app_(?:team_summary|show_chart)$/.test(name)) return 1;
     if (flow && /^agent-workflow-app_(?:workflows_list|workflows_get|show_flowchart)$/.test(name)) return 1;
-    if (instructed.has(name) || words.has(name) || words.has(name.replace(/^agent-workflow(?:-app)?_/, ''))) return 1;
+    if (
+      skill.has(name) ||
+      instructed.has(name) ||
+      words.has(name) ||
+      words.has(name.replace(/^agent-workflow(?:-app)?_/, ''))
+    )
+      return 1;
     if (!minimal && !large && !name.startsWith('agent-workflow') && name.includes('_') && bytes(t) <= 4096) return 2;
     if (relevance(name, hints)) return 2;
     if (
@@ -319,8 +323,12 @@ export function workingSet(
   const selected: JsonObject[] = [];
   const seen = new Set<string>();
   let size = 2;
+  // 同级先提供当前技能明确使用的工具，仍按实际定义大小计入预算。
   const scored = tools.map((t) => ({ t, name: nameOf(t), rank: rank(t) }));
-  for (const { t, name, rank: priority } of scored.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name))) {
+  scored.sort(
+    (a, b) => a.rank - b.rank || Number(skill.has(b.name)) - Number(skill.has(a.name)) || a.name.localeCompare(b.name),
+  );
+  for (const { t, name, rank: priority } of scored) {
     if (name && seen.has(name)) throw new WindowError('ambiguous tool name');
     seen.add(name);
     const cost = bytes(t) + 1;

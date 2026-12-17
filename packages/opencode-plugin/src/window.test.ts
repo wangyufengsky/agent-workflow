@@ -823,8 +823,13 @@ it('K10 只把当前轮成功加载的技能当作工具线索，项目资料、
       ...(next ? [{ role: 'user', content: '继续' }] : []),
     ];
     const permittedTools = tools.map((t) => t.name).filter((name) => permitted || name !== save);
+    // 系统通用说明里的工具本身就能占满预算。不能让字母顺序决定下一步能否执行。
+    const system = tools
+      .slice(0, -1)
+      .map((t) => t.name)
+      .join(' ');
     return planWindow(
-      readWire(JSON.stringify({ messages, tools })),
+      readWire(JSON.stringify({ messages, tools, system })),
       history,
       { epoch: 's', generation: 0, intent: 'user', permittedTools },
       L,
