@@ -33,7 +33,7 @@ const scope = async () => (await windowScope(t, directory, sessionId)).json();
 const detail = async () => (await t.call(getAssistantContextOp, { id })).body;
 const say = async (key = id) =>
   t.call(sendAssistantMessageOp, { id: key, text: '继续', context: { page: AssistantPage.Home, params: {} } });
-function entry(sessionID: string, id: string, role: string, text: string) {
+function entry(sessionID: string, id: string, role: string, text: string, partId = 'p' + id) {
   return {
     info: {
       role,
@@ -42,7 +42,7 @@ function entry(sessionID: string, id: string, role: string, text: string) {
       time: { completed: 10 },
       tokens: { input: 500, output: 50, cache: { read: 0, write: 0 } },
     },
-    parts: [{ id: 'p' + id, messageID: id, sessionID, type: 'text', text }],
+    parts: [{ id: partId, messageID: id, sessionID, type: 'text', text }],
   } as unknown as Messages[number];
 }
 function hold() {
@@ -206,13 +206,20 @@ async function seed() {
 it('接续详情和浏览原文排除秘密、隐藏推理，回查撤销后不再显示或投影存量候选', async () => {
   const root = entry(sessionId, 'msg_root', 'user', '核对资料');
   history[0] = root;
-  vi.mocked(t.app.services.assistant.userInputs).mockReturnValue(['msg_root', 'm3', 'latest']);
+  vi.mocked(t.app.services.assistant.userInputs).mockReturnValue(['msg_root', 'msg_mixed', 'latest']);
   const user = root.parts[0];
   if (user?.type !== 'text') throw new Error('Missing user input');
   user.id = 'prt_root';
   const prefix = 'WORKSPACE_UPDATE\n';
   user.metadata = { awUserRange: { start: prefix.length, end: prefix.length + user.text.length } };
   user.text = prefix + user.text + '\nATTACHMENT_NOTE';
+  history[2] = entry(
+    sessionId,
+    'msg_mixed',
+    'user',
+    'Do not write. Token=DUMMY_REVIEW. Wait for approval.',
+    'prt_mixed',
+  );
   const secret = 'Bearer abcdef123456-secret';
   history.splice(2, 0, entry(sessionId, 'private', 'user', secret));
   const row = history[1];
@@ -243,6 +250,25 @@ it('接续详情和浏览原文排除秘密、隐藏推理，回查撤销后不�
   expect(original.status).toBe(200);
   expect.soft(original.body.content).toBe('核对资料');
   expect.soft(before.messages.find((m) => m.id === root.info.id)?.preview).toBe('核对资料');
+  const mixed = before.messages.find((m) => m.id === 'msg_mixed');
+  expect(mixed?.sources).toEqual(['prt_mixed']);
+  const publicSource = await t.call(readSummarySourceOp, {
+    id,
+    messageId: 'msg_mixed',
+    partId: 'prt_mixed',
+    offset: 0,
+    limit: 512,
+  });
+  expect(publicSource.status).toBe(200);
+  for (const shown of [
+    mixed?.preview,
+    publicSource.body.content,
+    vi.mocked(t.fake.promptDocument).mock.calls[0]?.[0].text,
+  ]) {
+    expect(shown).toContain('Do not write.');
+    expect(shown).toContain('Wait for approval.');
+    expect(shown).not.toContain('DUMMY_REVIEW');
+  }
   expect.soft(JSON.stringify(before)).not.toContain('WORKSPACE_UPDATE');
   expect(JSON.stringify(before)).not.toContain('private hidden reasoning');
   expect(JSON.stringify(before)).not.toContain(secret);

@@ -2,7 +2,6 @@ import type { Prompts } from '@aw/builtin';
 import { budgetSnapshotSchema, type ContextDetailDTO } from '@aw/shared';
 import {
   activeWindow,
-  authoredText,
   billedStep,
   closed,
   DEFAULT_BYTES_PER_TOKEN,
@@ -12,6 +11,7 @@ import {
   referenceText,
   SUMMARY_LABEL,
   sensitiveContext,
+  visibleText,
 } from '@aw/shared/context';
 import { type OpencodeClient, parseModelRef } from './opencode.client.ts';
 import { contextBasePrompt } from './opencode.config.ts';
@@ -30,10 +30,7 @@ function preview(text: string) {
 function body(m: Messages[number], managed = false) {
   return m.parts
     .flatMap((p) => {
-      if (p.type === 'text')
-        return p.ignored || p.synthetic || p.text.includes('<system-reminder>')
-          ? []
-          : [safe(authoredText(m.info.role, p).text)];
+      if (p.type === 'text') return p.text.includes('<system-reminder>') ? [] : [visibleText(m.info.role, p)];
       if (p.type === 'tool' && (managed || !['read', 'grep', 'glob'].includes(p.tool))) return [safe(p.tool)];
       if (p.type === 'tool')
         return [
@@ -221,7 +218,7 @@ export function createContextInspector(
                   !(p.state.status === 'completed' && p.state.attachments?.length)
                 )
                   return [p.id];
-                if (p.type === 'text' && !p.synthetic && !p.ignored && !sensitiveContext.test(p.text)) return [p.id];
+                if (p.type === 'text' && visibleText(m.info.role, p)) return [p.id];
                 return [];
               }),
             );
@@ -256,7 +253,9 @@ export function createContextInspector(
             (p) =>
               (p.type === 'tool' && /_(?:recall|inspect_session_request|check_session_task)$/.test(p.tool)) ||
               (p.type === 'text' &&
-                (p.synthetic || sensitiveContext.test(p.text) || p.text.includes('<system-reminder>'))),
+                (p.synthetic ||
+                  (sensitiveContext.test(p.text) && !visibleText(m.info.role, p)) ||
+                  p.text.includes('<system-reminder>'))),
           ));
       const fields = redacted ? [] : sources.get(id);
       const parts = m.parts.map((p) => {
@@ -294,7 +293,7 @@ export function createContextInspector(
       const title =
         m.parts.find((p) => p.type === 'tool')?.tool ??
         (firstText?.type === 'text'
-          ? safe(authoredText(m.info.role, firstText).text).slice(0, 72)
+          ? visibleText(m.info.role, firstText).slice(0, 72)
           : (m.parts.find((p) => p.type !== 'reasoning')?.type ?? m.info.role));
       const actual =
         !w && receipt?.anchor === id && summary && receipt.summaryText === summary.summaryText

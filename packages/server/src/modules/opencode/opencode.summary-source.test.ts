@@ -99,6 +99,22 @@ it.each([
   expect(JSON.stringify(source)).not.toMatch(/INSIDE|秘密|可以写库|禁止审核|PRIVATE KEY|<think>|<analysis>/u);
   for (const p of source) expect(text.slice(p.offset, p.offset + p.text.length)).toBe(p.text);
 });
+it.each([
+  'password =\n DUMMY_REVIEW\n',
+  'Token=DUMMY_REVIEW. ',
+  'A sample ends in </think>. ',
+  'Authorization: Bearer DUMMY_REVIEW\n',
+  'https://example.invalid/?signature=DUMMY_REVIEW ',
+  'api_key="two words DUMMY_REVIEW" ',
+])('敏感区间不跨越两侧有效指令，保留 UTF-16 原文坐标（%s）', (example) => {
+  const text = '🧩 Do not write. ' + example + 'Wait for approval.';
+  const sources = visible(text);
+  for (const part of sources) expect(text.slice(part.offset, part.offset + part.text.length)).toBe(part.text);
+  const shown = sources.map((p) => p.text).join('');
+  expect(shown).toContain('Do not write.');
+  expect(shown).toContain('Wait for approval.');
+  expect(shown).not.toMatch(/DUMMY_REVIEW|<\/think>/u);
+});
 it('正常续压只收到上一份交接、本段可用历史和近期纠正。产物允许独立概括，不拼回原句', async () => {
   const previous = '旧目标，收到 CSV 后直接发布。';
   const history = visible('不得再发布。改用 PDF。');

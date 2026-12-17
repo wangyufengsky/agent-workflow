@@ -44,7 +44,10 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
     if (packet) {
       const data = [packet.previous, ...packet.history.map((p) => p.text)].join('\n');
       const known = facts.filter((f) => data.includes(f));
-      return JSON.stringify({ handoff: '仅分析，不提交。联合核对进度 ' + known.length + '。' + known.join('\n') });
+      const limits = ['Do not write.', 'Wait for approval.'].filter((s) => data.includes(s));
+      return JSON.stringify({
+        handoff: '仅分析，不提交。联合核对进度 ' + known.length + '。' + [...known, ...limits].join('\n'),
+      });
     }
     const i = turns.findIndex((turn) => text.includes(turn));
     if (i < 0) return 'synthetic title';
@@ -75,6 +78,7 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
       const id = (await t.call(createConversationOp, { title: '核对资料' })).body.id;
       const inspect = async () => (await t.call(getAssistantContextOp, { id })).body;
       for (const [i, text] of turns.entries()) {
+        const input = i === 0 ? text + ' Do not write. Token=DUMMY_REVIEW. Wait for approval.' : text;
         const old = main().length;
         const idle = waitForEvent(
           t.app.events,
@@ -83,7 +87,7 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
           40000,
         );
         expect(
-          (await t.call(sendAssistantMessageOp, { id, text, context: { page: AssistantPage.Home, params: {} } }))
+          (await t.call(sendAssistantMessageOp, { id, text: input, context: { page: AssistantPage.Home, params: {} } }))
             .status,
         ).toBe(200);
         await idle;
@@ -104,6 +108,9 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
         if (i > 0) {
           expect(data.management?.applied).toBe(true);
           expect(sent).toContain('[AW prior work]');
+          expect(sent).toContain('Do not write.');
+          expect(sent).toContain('Wait for approval.');
+          expect(JSON.stringify(request)).not.toContain('DUMMY_REVIEW');
           expect(sent).toContain('联合核对进度 ' + Math.min(i, 3));
           expect(sent).not.toContain(filler);
           expect(sent).not.toContain(turns[0]);
@@ -125,7 +132,10 @@ it('@opencode 单槽连续三轮应用可追溯的独立模型摘要，记录有
         const worker = managers().at(-1);
         const packet = worker && handoffInput(worker);
         expect(packet?.previous).toEqual(previous);
-        expect(packet?.history.map((p) => p.role)).toEqual(['user', 'assistant']);
+        expect(JSON.stringify(worker)).not.toContain('DUMMY_REVIEW');
+        expect(packet?.history.map((p) => p.role)).toEqual(
+          i === 0 ? ['user', 'user', 'assistant'] : ['user', 'assistant'],
+        );
         const reply = packet?.history.at(-1);
         if (!reply) throw new Error('Missing history');
         const source = await t.call(readSummarySourceOp, {

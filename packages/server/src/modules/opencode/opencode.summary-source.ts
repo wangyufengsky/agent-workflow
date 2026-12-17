@@ -1,5 +1,5 @@
 import { AppError, ErrorCode } from '@aw/shared';
-import { authoredText, bytes, type Messages, sensitiveContext, toolOutcome } from '@aw/shared/context';
+import { bytes, type Messages, sensitiveContext, textFragments, toolOutcome } from '@aw/shared/context';
 import { z } from 'zod';
 import { CONTEXT_OVERFLOW_ERROR } from './opencode.events.ts';
 
@@ -30,54 +30,6 @@ type Source = {
   tool?: string;
   status?: string;
 };
-// 先隔离整段私密块，再按字段隔离凭据。保留原坐标，不把两侧拼成新句子。
-function publicText(text: string, authored: boolean) {
-  if (!sensitiveContext.test(text)) return [{ text, offset: 0 }];
-  const out: { text: string; offset: number }[] = [];
-  let from = 0;
-  function keep(end: number) {
-    for (const part of text.slice(from, end).matchAll(/[^\n。；]+[。；]?|\n/gu)) {
-      if (sensitiveContext.test(part[0])) continue;
-      const offset = from + part.index;
-      const last = out.at(-1);
-      if (last && last.offset + last.text.length === offset) last.text += part[0];
-      else out.push({ text: part[0], offset });
-    }
-  }
-  const stack: string[] = [];
-  let fenced = false;
-  const marker = /<(\/?)(think|reasoning|analysis)>|-----(BEGIN|END) ([^-\n]*PRIVATE KEY)-----|^\x60{3}/gimu;
-  for (const token of text.matchAll(marker)) {
-    const end = token.index + token[0].length;
-    if (token[0].startsWith('\x60')) {
-      fenced = !fenced;
-      if (!fenced && stack.length) {
-        stack.length = 0;
-        from = end;
-      }
-      continue;
-    }
-    const name = (token[2] ?? token[4] ?? '').toLowerCase();
-    if (token[1] || token[3]?.toUpperCase() === 'END') {
-      if (stack.at(-1) === name) stack.pop();
-      if (!stack.length) from = end;
-    } else {
-      if (!stack.length) keep(token.index);
-      // 用户原话单行提及未配对的标签时，标签本身不进入模型输入。
-      if (
-        authored &&
-        token[2] &&
-        !stack.length &&
-        !text.includes('\n') &&
-        !text.toLowerCase().includes('</' + name + '>', end)
-      ) {
-        from = end;
-      } else stack.push(name);
-    }
-  }
-  if (!stack.length) keep(text.length);
-  return out;
-}
 export function material(
   history: Messages,
   users: ReadonlySet<string>,
@@ -90,12 +42,8 @@ export function material(
     if (info.role === 'user' && !users.has(info.id)) continue;
     for (const p of parts) {
       const location = { messageId: info.id, partId: p.id };
-      if (p.type === 'text' && !p.synthetic && !p.ignored) {
-        const { text, start } = authoredText(info.role, p);
-        for (const fragment of publicText(text, info.role === 'user')) {
-          if (fragment.text.trim())
-            group.push({ ...location, role: info.role, offset: start + fragment.offset, text: fragment.text });
-        }
+      if (p.type === 'text') {
+        for (const fragment of textFragments(info.role, p)) group.push({ ...location, role: info.role, ...fragment });
       }
       if (
         p.type === 'tool' &&

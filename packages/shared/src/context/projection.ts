@@ -7,9 +7,11 @@ export {
   receipt,
   revision,
   startsWork,
+  textFragments,
   toolOutcome,
   unconfirmedWrite,
   verifyPrefix,
+  visibleText,
   writeAction,
 } from './checkpoint.ts';
 export { sensitiveContext } from './evidence.ts';

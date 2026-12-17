@@ -11,7 +11,7 @@ import {
   windowCheckpointSchema,
   windowMeasureSchema,
 } from '@aw/shared';
-import { authoredText, revision, sensitiveContext } from '@aw/shared/context';
+import { revision, sensitiveContext, visibleText } from '@aw/shared/context';
 import { and, asc, desc, eq, gt, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Clock } from '../../core/clock.ts';
@@ -453,12 +453,11 @@ export function createWindowStore(
       const p = row.parts.find((p) => p.id === partId && p.messageID === id && p.sessionID === sessionId);
       if (
         p?.type === 'text' &&
-        !p.ignored &&
-        !p.synthetic &&
-        !sensitiveContext.test(p.text) &&
         (row.info.role === 'assistant' || (owner.kind === 'assistant' && users(owner.id).includes(id)))
-      )
-        return authoredText(row.info.role, p).text;
+      ) {
+        const text = visibleText(row.info.role, p);
+        if (text) return text;
+      }
       if (
         p?.type === 'tool' &&
         !p.tool.endsWith('_recall') &&

@@ -1,5 +1,5 @@
 import type { ActionReceipt, WindowCheckpoint, WindowIndexEntry } from '../contracts/api/window.ts';
-import { sensitiveContext } from './evidence.ts';
+import { publicText, sensitiveContext } from './evidence.ts';
 import { CHECKPOINT_VERSION } from './limits.ts';
 import type { Messages } from './messages.ts';
 
@@ -184,6 +184,22 @@ export function authoredText(
   }
   throw new Error('Invalid user text range');
 }
+export function textFragments(role: Row['info']['role'], part: Extract<Row['parts'][number], { type: 'text' }>) {
+  if (part.ignored || part.synthetic) return [];
+  const { text, start } = authoredText(role, part);
+  return publicText(text, role === 'user')
+    .filter((f) => f.text.trim())
+    .map((f) => ({
+      text: f.text,
+      offset: f.offset + start,
+    }));
+}
+export function visibleText(role: Row['info']['role'], part: Extract<Row['parts'][number], { type: 'text' }>) {
+  return textFragments(role, part)
+    .map((f) => f.text)
+    .join('…');
+}
+
 /** 水位按原始序号而非 ID 比较。只处理新增单元，保存互斥去向及原文坐标，不复制大参数和输出。 */
 export function checkpoint(
   history: Messages,
@@ -236,7 +252,7 @@ export function checkpoint(
       ? 'receipt'
       : m.info.role === 'user' && !actual
         ? 'restricted'
-        : m.parts.some((p) => p.type === 'text' && !p.ignored && !sensitiveContext.test(p.text))
+        : m.parts.some((p) => p.type === 'text' && textFragments(m.info.role, p).length)
           ? 'history'
           : 'restricted';
     const digest = revision(m, hash);
