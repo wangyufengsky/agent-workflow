@@ -557,9 +557,12 @@ export function createFakeOpencode() {
       const accepted = Promise.withResolvers<void>();
       const started = Promise.withResolvers<void>();
       let running = false;
+      const texts = new Map<string, string>();
       const lost = Promise.withResolvers<never>();
       const unsubscribe = fake.subscribe((event) => {
         if (event.type === E.RuntimeLost) lost.reject(new Error('opencode runtime lost'));
+        if (event.type === E.Text && event.sessionId === input.sessionId && event.kind === 'text' && event.done)
+          texts.set(event.partId, event.text);
         if (event.type === E.Message && event.sessionId === input.sessionId && event.messageId === input.messageId)
           accepted.resolve();
         if (
@@ -575,7 +578,7 @@ export function createFakeOpencode() {
         .then(
           (error) => {
             accepted.resolve();
-            return { error };
+            return { error, visibleText: [...texts.values()].join('\n') };
           },
           (error: unknown) => {
             accepted.reject(error);

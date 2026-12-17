@@ -170,7 +170,6 @@ type Turn = {
   followUp?: import('@aw/shared').FollowUp;
   restricted?: RestrictedWork | undefined;
   permitted?: string[];
-  returned?: string;
   physicalId?: string;
   outbox?: number[];
   knowledgeHandoff?: boolean;
@@ -969,7 +968,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       automatic.turnEnded(id, turn.id, reason);
       for (const row of finished) automatic.finish(row);
       const [first] = finished;
-      const text = turn.outcome && 'visibleText' in turn.outcome ? turn.outcome.visibleText : turn.returned;
+      const text = turn.outcome && 'visibleText' in turn.outcome ? turn.outcome.visibleText : undefined;
       if (text && first?.status === DispatchStatus.Completed) returns.queue(first, text);
       if (text && turn.restricted?.summary && reason === AssistantTurnEvent.Idle)
         returns.manualSummary(id, turn.messageId, text);
@@ -1393,6 +1392,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // 真实错误与结束统一由本轮同步 HTTP 的 completed 处理。
     if (event.type === OpencodeEventType.Error || event.type === OpencodeEventType.Idle) return;
     if (state.turn?.compacting) return;
+    // 主会话的最后几条 SSE 可能晚于 HTTP 完成，甚至晚于私有唤醒的开始。
+    // 只把主会话事件记入正文，私有会话只投递已核对的同步结果。
+    if (event.sessionId === c.opencodeSessionId) record(c, state.view.toEntries(event));
     if (state.turn?.restricted) {
       if (state.turn.physicalId !== event.sessionId) return;
       if (event.type === OpencodeEventType.PermissionAsked) {
@@ -1406,12 +1408,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         return;
       }
       if (event.type === OpencodeEventType.Tool || event.type === OpencodeEventType.PermissionReplied) return;
-    }
-    if (!state.turn?.restricted) record(c, state.view.toEntries(event));
-    else {
-      for (const entry of state.view.toEntries(event))
-        if (entry.kind === TranscriptEntryKind.Text)
-          state.turn.returned = (state.turn.returned ?? '') + entry.data.text;
     }
     if (event.type === OpencodeEventType.Retry) usage.waitForModel(id);
     else usage.modelAnswering(id);

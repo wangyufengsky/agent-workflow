@@ -245,6 +245,46 @@ it('模型拟定等待后不能再派任务，失败轮次不会激活等待；�
   expect(t.fake.prompts.at(-1)?.text).toContain('只分析');
 });
 
+it('私有唤醒已开始时，主会话原有流式正文的末段仍只落一次', async () => {
+  t.fake.enqueue(script().text('主会话'));
+  await say(a, '先答复我');
+  await settle();
+  const sessionId = t.fake.prompts[0]?.sessionId;
+  if (!sessionId) throw new Error('Missing conversation');
+  const ids = { sessionId, messageId: randomUUID(), partId: randomUUID() };
+  const prefix = 'x'.repeat(180);
+  t.fake.replay([
+    { ...ids, type: 'message', role: 'assistant' },
+    { ...ids, type: 'text', kind: 'text', text: '', done: false },
+    { ...ids, type: 'text_delta', delta: prefix },
+  ]);
+  await t.call(waitForSessionOp, {
+    id: a,
+    clientKey: randomUUID(),
+    mode: 'time',
+    delaySeconds: 10,
+    reason: '提醒',
+    resumeInstruction: '发提醒',
+  });
+  const text = prefix + '完成';
+  const end = { ...ids, type: 'text', kind: 'text', text, done: true } as const;
+  t.fake.subscribe((e) => {
+    if (e.type === 'text' && e.done && e.sessionId !== sessionId) t.fake.replay([end, end]);
+  });
+  t.fake.enqueue(script().text('独立提醒'));
+  await pause(a, A.Resume);
+  clock.advance(10000);
+  await settle();
+  const rows = t.app.services.assistant.transcript(a, 0).entries.filter((e) => e.kind === 'text');
+  expect(
+    rows
+      .filter((e) => e.partId === ids.partId)
+      .map((e) => e.data.text)
+      .join(''),
+  ).toBe(text);
+  expect(rows.filter((e) => e.data.text === '独立提醒')).toHaveLength(1);
+});
+
 it('用户排队时迟到的跨项目答复取自提交时的真实记录；旧等待不复活', async () => {
   const item = await request(a, b);
   await wait(a, [item.requestId]);
