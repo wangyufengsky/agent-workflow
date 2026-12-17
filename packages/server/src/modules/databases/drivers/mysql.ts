@@ -60,7 +60,7 @@ async function open(target: DbTarget): Promise<Connection> {
     port: target.port,
     user: target.username,
     password: target.password,
-    database: target.database,
+    ...(target.database ? { database: target.database } : {}),
     ...sslOf(target.tlsMode),
     connectTimeout: DB_CONNECT_TIMEOUT_MS,
     // Values must survive JSON: dates and big numbers as strings.
@@ -157,14 +157,23 @@ const indexRowSchema = z.object({ name: z.string(), columnName: z.string().nulla
 
 /** MySQL and GoldenDB (MySQL protocol) through mysql2 (D07, D97). */
 export const mysqlDriver: DbDriver = {
-  serverVersion: (target) =>
+  probe: (target) =>
     withConnection(target, async (connection) => {
       const [row] = z
-        .array(z.object({ version: z.string() }))
-        .parse(await run(connection, 'SELECT VERSION() AS version'));
+        .array(z.object({ version: z.string(), database: z.string().nullable() }))
+        .parse(await run(connection, 'SELECT VERSION() AS version, DATABASE() AS `database`'));
       if (row === undefined) throw new Error('SELECT VERSION() returned no row');
-      return row.version;
+      return { serverVersion: row.version, database: row.database };
     }),
+
+  catalogs: (target) =>
+    withConnection(target, async (connection) =>
+      fieldsSchema
+        .parse(
+          await run(connection, 'SELECT SCHEMA_NAME AS name FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME'),
+        )
+        .map((row) => row.name),
+    ),
 
   tables: (target) =>
     withConnection(target, async (connection) => {

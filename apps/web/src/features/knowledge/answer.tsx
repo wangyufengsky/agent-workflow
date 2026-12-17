@@ -1,4 +1,4 @@
-import { type CitationDTO, CitationType, citationMarkers } from '@aw/shared';
+import { type CitationDTO, CitationType, citationMarkers, databaseCitationLabel } from '@aw/shared';
 import { useMemo } from 'react';
 import type { Components } from 'react-markdown';
 import { ExternalLink } from '../../components/external-link.tsx';
@@ -51,7 +51,7 @@ export function citationLabel(citation: CitationDTO): string {
     case CitationType.File:
       return `${citation.path} · ${C.lines(citation.startLine, citation.endLine)}`;
     case CitationType.Database:
-      return `${citation.connection} · ${citation.sql}`;
+      return `${databaseCitationLabel(citation)} · ${citation.sql}`;
     case CitationType.Web:
       return citation.title ?? citation.url;
   }

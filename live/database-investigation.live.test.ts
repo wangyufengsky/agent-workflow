@@ -38,7 +38,6 @@ it('@live 项目助手在单槽下委派实际查询，追问沿用调查', asyn
         name: 'sales-fixture',
         host: db.host,
         port: db.port,
-        database: db.database,
         username: db.username,
         password: db.password,
         tlsMode: 'off',
@@ -65,13 +64,13 @@ it('@live 项目助手在单槽下委派实际查询，追问沿用调查', asyn
         return (await t.call(listDatabaseInvestigationsOp, { kind: 'assistant', id: conversation.id })).body.items;
       }
       const first = await ask(
-        '请委托数据库分析员调查项目关联的 sales-fixture。查 sales 的结构，然后查每个城市的销售总额，告诉我上海的总额和依据。',
+        '请委托数据库分析员调查项目关联的 sales-fixture。该连接未指定初始库，请先列库，再用 database 参数指定业务库查 sales 的结构，然后查每个城市的销售总额，告诉我上海的总额和依据。',
       );
       expect(first).toHaveLength(1);
       expect(first[0]).toMatchObject({
         status: 'completed',
         answer: expect.stringContaining('82'),
-        evidence: expect.arrayContaining([expect.objectContaining({ kind: 'query' })]),
+        evidence: expect.arrayContaining([expect.objectContaining({ kind: 'query', database: db.database })]),
       });
       const next = await ask('请同一位数据库分析员继续刚才的调查，对成都也核实一次，告诉我总额。');
       expect(next).toHaveLength(1);

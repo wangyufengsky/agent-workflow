@@ -4,6 +4,7 @@ import {
   type AttemptDTO,
   AttemptKind,
   AttemptStatus,
+  type DbDescribeInput,
   DesignReviewState,
   ErrorCode,
   type ListDesignFilesInput,
@@ -125,10 +126,10 @@ export function createDesignSubmissions({
       if (connections.length === 0) throw noDatabase();
       return { connections: connections.map(({ name, type, database }) => ({ name, type, database })) };
     },
-    async dbDescribe(attempt: AttemptDTO, connection: string, table: string | undefined) {
+    async dbDescribe(attempt: AttemptDTO, { connection, ...input }: DbDescribeInput) {
       const projectId = databaseProject(attempt);
       const grant = databaseGrant(projectId, connection);
-      const result = await databases.describeByLink(projectId, grant.id, table);
+      const result = await databases.describeByLink(projectId, grant.id, input);
       // 读取期间可能解绑、替换连接，也可能结束设计会话。结果须再次通过原范围检查才可返回。
       if (databaseGrant(databaseProject(attempt), connection).fingerprint !== grant.fingerprint)
         throw inaccessible(connection);

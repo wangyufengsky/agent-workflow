@@ -22,7 +22,11 @@ const fields = {
   type: dbTypeSchema,
   host: z.string().trim().min(1),
   port: z.number().int().min(1).max(65535),
-  database: z.string().trim().min(1),
+  database: z
+    .string()
+    .trim()
+    .refine((name) => !name.includes('\0'))
+    .optional(),
   username: z.string().trim().min(1),
   /** May be empty (a local server without a password). */
   password: z.string(),
@@ -42,6 +46,7 @@ export type UpdateDbConnectionRequest = z.infer<typeof updateDbConnectionRequest
 export const dbTestResultSchema = z.object({
   ok: z.boolean(),
   serverVersion: z.string().nullable(),
+  database: z.string().nullable(),
   /** The driver's message when the connection failed. */
   error: z.string().nullable(),
 });
@@ -69,6 +74,16 @@ export type DbTable = z.infer<typeof dbTableSchema>;
 
 export const dbIndexSchema = z.object({ name: z.string(), columns: z.array(z.string()), unique: z.boolean() });
 export type DbIndex = z.infer<typeof dbIndexSchema>;
+
+/** 单次请求选择的库名作为驱动参数传递，保留库名中的空格。 */
+export const dbSelectionSchema = z
+  .string()
+  .min(1)
+  .refine((name) => !name.includes('\0') && name.trim() !== '')
+  .optional()
+  .describe('Target database for this request only. Omit to use the connection default.');
+export const dbCatalogsSchema = z.object({ database: z.string().nullable(), databases: z.array(z.string()) });
+export type DbCatalogs = z.infer<typeof dbCatalogsSchema>;
 
 /** `GET /db-connections/:id/schema`: tables with their columns, for browsing. */
 export const dbSchemaSchema = z.object({ tables: z.array(dbTableSchema.extend({ columns: z.array(dbColumnSchema) })) });

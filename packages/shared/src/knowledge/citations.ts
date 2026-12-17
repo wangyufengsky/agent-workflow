@@ -1,6 +1,17 @@
 import { KNOWLEDGE_DOC_DIRS, KNOWLEDGE_DOC_EXTENSIONS } from '../constants/app.ts';
 import { KnowledgeSourceKind } from '../enums/knowledge.ts';
 
+/** 同一连接可以访问多个库，转交引用时保留查询选中的库。 */
+export function databaseCitationLabel({
+  connection,
+  database,
+}: {
+  connection: string;
+  database?: string | undefined;
+}): string {
+  return database ? `${connection} / ${database}` : connection;
+}
+
 /** A citation marker `[n]` in an answer: its number and where it stands in the text. */
 export type CitationMarker = { n: number; start: number; end: number };
 

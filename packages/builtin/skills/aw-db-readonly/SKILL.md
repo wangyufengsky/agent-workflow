@@ -7,15 +7,16 @@ description: Use when checking schema metadata for a data-explorer design or whe
 
 ## Project designer
 
-In a data-explorer chapter generation or revision, when the tools are available and the design needs schema verification, call `agent-workflow_db_list_connections` for linked connections and `agent-workflow_db_describe` with `{ connection, table? }` for the required table names, columns, keys or indexes. Record the connection and table names as schema evidence. Cite repository DDL and mapping lines separately for design graph evidence. If the tools, connection or schema metadata are unavailable, finish from the authorized repository material and identify the unverified structure. End the database work at metadata. The remaining query instructions apply only to roles with query access.
+In a data-explorer chapter generation or revision, when the tools are available and the design needs schema verification, call `agent-workflow_db_list_connections` for linked connections and `agent-workflow_db_describe` with `{ connection, database?, table? }` for the required table names, columns, keys or indexes. Record the connection and table names as schema evidence. Cite repository DDL and mapping lines separately for design graph evidence. If the tools, connection or schema metadata are unavailable, finish from the authorized repository material and identify the unverified structure. End the database work at metadata. The remaining query instructions apply only to roles with query access.
 
 Every query is checked to be one read-only statement (`SELECT`, and `SHOW` / `DESCRIBE` / `EXPLAIN` where the database has them) and runs in a read-only transaction. A query returns at most 200 rows and is stopped after 15 seconds.
 
 | | Task sessions and the knowledge researcher | The assistant |
 | --- | --- | --- |
 | Connections | `agent-workflow_db_list_connections` (the project's linked ones) | `agent-workflow-app_databases_list` |
-| Tables and columns | `agent-workflow_db_describe` `{ connection, table? }` | `agent-workflow-app_databases_schema` `{ id }` |
-| Query | `agent-workflow_db_query` `{ connection, sql, limit? }` | `agent-workflow-app_databases_query` `{ id, sql, limit? }` |
+| Available databases | `agent-workflow_db_describe` `{ connection, listDatabases: true }` | `agent-workflow-app_databases_catalogs` `{ id }` |
+| Tables and columns | `agent-workflow_db_describe` `{ connection, database?, table? }` | `agent-workflow-app_databases_schema` `{ id, database? }` |
+| Query | `agent-workflow_db_query` `{ connection, database?, sql, limit? }` | `agent-workflow-app_databases_query` `{ id, database?, sql, limit? }` |
 
 ## Delegate an investigation
 
@@ -24,7 +25,7 @@ For a question requiring several dependent schema checks or queries, use `agent-
 ## Steps
 
 1. List the connections and note each one's `type`: it decides the SQL dialect.
-2. Find the tables: describe without a table (names, comments, estimated rows), then the tables you need (columns, types, indexes). Do not guess column names.
+2. When the initial database is unspecified or another database is needed, list the available databases first. Pass the exact `database` name on each describe, query and corresponding database citation. This choice applies only to that request. Never use USE or change the saved connection. Find the tables: describe without a table (names, comments, estimated rows), then the tables you need (columns, types, indexes). Do not guess column names.
 3. Count before you read: `SELECT COUNT(*) FROM … WHERE …` for the rows that matter.
 4. Look at a few rows with a limit, selecting only the columns you need. On large tables, filter on indexed columns.
 5. Answer with aggregates (`COUNT`, `SUM`, `MIN` / `MAX`, `GROUP BY`) instead of reading many rows.
@@ -58,4 +59,4 @@ Do not copy personal data (names, phone numbers, ID numbers, email or postal add
 
 ## Citing a query (knowledge researcher)
 
-Cite a database result as `{ "type": "database", "connection": "<name>", "sql": "<the exact query>" }`, the query whose result supports the statement.
+Cite a database result as `{ "type": "database", "connection": "<name>", "database": "<selected database>", "sql": "<the exact query>" }`. Omit `database` only if it was omitted from the query.

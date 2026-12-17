@@ -217,6 +217,44 @@ for (const engine of ENGINES) {
     const call = (name: string, args: Record<string, unknown>) =>
       callTool(mcp, name, { connection: 'shop-db', ...args, __aw_session: session });
 
+    it('清空库名后连接到默认入口，返回实际库名', async () => {
+      expect((await t.call(updateDbConnectionOp, { id: connectionId, database: '' })).status).toBe(200);
+      const database = engine.type === DbType.Sqlserver ? 'master' : 'postgres';
+      expect((await t.call(testDbConnectionOp, { id: connectionId })).body).toMatchObject({ ok: true, database });
+      expect((await call('db_describe', { listDatabases: true })).body).toMatchObject({
+        database,
+        databases: expect.arrayContaining([database, server.database]),
+      });
+      expect((await call('db_describe', { database: server.database })).body).toMatchObject({
+        tables: [{ name: 'items' }],
+      });
+      expect(
+        (await call('db_query', { database: server.database, sql: 'SELECT id FROM items WHERE id=1' })).body,
+      ).toMatchObject({ rows: [[1]] });
+      expect((await t.call(dbSchemaOp, { id: connectionId, database: server.database })).body.tables[0]?.name).toBe(
+        'items',
+      );
+      expect((await t.call(testDbConnectionOp, { id: connectionId })).body).toMatchObject({ database });
+    });
+
+    if (engine.type === DbType.Sqlserver) {
+      it('SQL Server 采用登录账号配置的业务库，过滤无权限的库', async () => {
+        const username = 'aw_reader';
+        await server.exec(
+          `CREATE LOGIN aw_reader WITH PASSWORD = '${server.password}', DEFAULT_DATABASE = [${server.database}]`,
+        );
+        await server.exec('CREATE USER aw_reader FOR LOGIN aw_reader');
+        await server.exec('CREATE DATABASE aw_private');
+        await t.call(updateDbConnectionOp, { id: connectionId, database: '', username });
+        const { body } = await call('db_describe', { listDatabases: true });
+        expect(body).toMatchObject({ database: server.database, databases: expect.arrayContaining([server.database]) });
+        expect(body).toMatchObject({ databases: expect.not.arrayContaining(['aw_private']) });
+        expect((await call('db_query', { database: 'aw_private', sql: 'SELECT 1' })).body).toMatchObject({
+          code: ErrorCode.DbConnectionFailed,
+        });
+      });
+    }
+
     it('测试连接、浏览表结构、查看表与索引', async () => {
       expect((await t.call(testDbConnectionOp, { id: connectionId })).body).toMatchObject({
         ok: true,

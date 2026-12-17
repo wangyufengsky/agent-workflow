@@ -365,13 +365,15 @@ type HandoffOutput = {
 
 ### 6.10 `db_describe`
 
-输入：`{ connection: string; table?: string }`（`connection` 为连接名称，须是任务项目关联的连接）
+输入：`{ connection: string; listDatabases?: boolean; database?: string; table?: string }`（`connection` 为连接名称，须是任务项目关联的连接）
+`listDatabases: true` 只与 `connection` 一起传，返回 `{ database: string | null, databases: string[] }`。初始库可能为空，按需选库后每次传入 `database`，连接设置不变。已有项目关联同样允许访问该账号有权限的其他库。
+
 输出：无 table 时 `{ tables: Array<{ name; comment?; rows?: number }> }`（`rows` 为服务器的估计值）；有 table 时 `{ columns: Array<{ name; type; nullable; key?; default?; comment? }>, indexes: Array<{ name; columns: string[]; unique: boolean }> }`（`type` 为完整列类型如 `varchar(64)`，索引按名称排序）
 错误：`DB_CONNECTION_NOT_FOUND`、`DB_CONNECTION_FAILED`、`DB_CLICKHOUSE_DRIVER_UNAVAILABLE`（请用户配置本机驱动）、`VALIDATION_FAILED`（表不存在）、`CREDENTIAL_LOCKED`（数据库密码由主密码保护、本次启动还没解锁，D178：hint 让能用 `ask_user` 的步骤请用户在应用顶部解锁后再调用，否则不用数据库继续并在结果里说明）。
 
 ### 6.11 `db_query`
 
-输入：`{ connection: string; sql: string; limit?: number }`（limit ≤ `DB_QUERY_MAX_ROWS`，默认即上限）
+输入：`{ connection: string; database?: string; sql: string; limit?: number }`（limit ≤ `DB_QUERY_MAX_ROWS`，默认即上限）
 行为（只读的四道关，`modules/databases`；下面是 MySQL / GoldenDB 的做法，其他方言见 [24 · 数据库](24-databases.md)）：
 
 1. **单条语句**：`databases.sql.ts` 的 `assertReadOnlySql` 去掉字符串、引号标识符与注释后检查：只允许末尾一个分号；`/*! … */` 可执行注释直接拒绝。驱动连接关闭 `multipleStatements`。
@@ -385,7 +387,7 @@ type HandoffOutput = {
 
 ### 6.12 `submit_answer`（v1.1）
 
-只用于 `research` 尝试（知识问答，18 §5–§6）。输入：`{ answer: string; citations: Array<{ type: 'file'; path; start_line; end_line } | { type: 'design'; designId; sectionId; contentVersion; excerpt } | { type: 'database'; connection; sql } | { type: 'web'; url; title? }> }`（`answer` 为 Markdown，用 `[n]` 标注引用，n 为 citations 中的位置，从 1 起）。
+只用于 `research` 尝试（知识问答，18 §5–§6）。输入：`{ answer: string; citations: Array<{ type: 'file'; path; start_line; end_line } | { type: 'design'; designId; sectionId; contentVersion; excerpt } | { type: 'database'; connection; database?; sql } | { type: 'web'; url; title? }> }`（`answer` 为 Markdown，用 `[n]` 标注引用，n 为 citations 中的位置，从 1 起）。
 行为：后端校验每处引用与每个标注（18 §6.2）：通过 → 写入这一轮的回答与引用（文件和设计引用保存原摘录）并使尝试 `succeeded`；不通过 → `KNOWLEDGE_CITATION_INVALID`，`details.problems[]` 每项带子码、编号与 hint，什么都不写。
 设计引用须启用项目设计来源，且同一问答会话通过 `read_design_section` 读取过所引版本的完整摘录。
 输出：`{ accepted: true }`

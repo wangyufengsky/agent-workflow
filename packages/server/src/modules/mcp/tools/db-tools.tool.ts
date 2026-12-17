@@ -28,7 +28,7 @@ const LOCKED_HINT =
 export const dbListConnectionsTool = (tasks: TasksService, knowledge: KnowledgeService, designs: DesignSubmissions) =>
   defineMcpTool({
     name: McpToolName.DbListConnections,
-    description: `List the databases of the project that you may query read-only, with their type (${dbTypeSchema.options.join(', ')}): write SQL in that dialect.`,
+    description: `List project connections with the initial database (empty if unspecified) and type (${dbTypeSchema.options.join(', ')}). Use that SQL dialect. Call db_describe with listDatabases=true for visible databases.`,
     allowedKinds: METADATA_KINDS,
     input: dbListConnectionsInputSchema,
     output: dbListConnectionsOutputSchema,
@@ -42,21 +42,23 @@ export const dbListConnectionsTool = (tasks: TasksService, knowledge: KnowledgeS
 export const dbDescribeTool = (tasks: TasksService, knowledge: KnowledgeService, designs: DesignSubmissions) =>
   defineMcpTool({
     name: McpToolName.DbDescribe,
-    description: 'List the tables of a database, or show the columns and indexes of one table.',
+    description:
+      'List visible databases with listDatabases=true, list tables in a selected database, or inspect columns and indexes of one table.',
     allowedKinds: METADATA_KINDS,
     input: dbDescribeInputSchema,
     output: dbDescribeOutputSchema,
     hints: {
       [ErrorCode.DbConnectionNotFound]: UNKNOWN_CONNECTION_HINT,
-      [ErrorCode.ValidationFailed]: 'Call db_describe without table to list the tables, then pick one.',
+      [ErrorCode.ValidationFailed]:
+        'Call db_describe with just connection and listDatabases=true, then pass database to list its tables.',
       [ErrorCode.DbConnectionFailed]: 'The database cannot be reached; continue without it and say so in your result.',
       [ErrorCode.DbClickhouseDriverUnavailable]: 'Ask the user to configure the local ClickHouse JDBC driver.',
       [ErrorCode.CredentialLocked]: LOCKED_HINT,
     },
-    handler: ({ connection, table }, { attempt }) => {
-      if (isDesignAttemptKind(attempt.kind)) return designs.dbDescribe(attempt, connection, table);
-      if (attempt.kind === AttemptKind.Research) return knowledge.dbDescribe(attempt, connection, table);
-      return tasks.dbDescribe(attempt, connection, table);
+    handler: (input, { attempt }) => {
+      if (isDesignAttemptKind(attempt.kind)) return designs.dbDescribe(attempt, input);
+      if (attempt.kind === AttemptKind.Research) return knowledge.dbDescribe(attempt, input);
+      return tasks.dbDescribe(attempt, input);
     },
   });
 

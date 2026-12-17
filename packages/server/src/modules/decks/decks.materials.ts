@@ -7,6 +7,7 @@ import {
   type DeckMaterialInput,
   DeckMaterialKind,
   type DesignDTO,
+  databaseCitationLabel,
   ErrorCode,
   type GitReviewDTO,
   type KnowledgeConversationDTO,
@@ -80,7 +81,7 @@ function citationLine(c: CitationDTO, i: number): string {
     case CitationType.File:
       return `[${i + 1}] ${c.path} lines ${c.startLine}–${c.endLine}\n\n\`\`\`\n${c.excerpt}\n\`\`\``;
     case CitationType.Database:
-      return `[${i + 1}] database ${c.connection}: ${c.sql}`;
+      return `[${i + 1}] database ${databaseCitationLabel(c)}: ${c.sql}`;
     case CitationType.Web:
       return c.excerpt === null
         ? `[${i + 1}] ${c.title ?? c.url} (${c.url})`

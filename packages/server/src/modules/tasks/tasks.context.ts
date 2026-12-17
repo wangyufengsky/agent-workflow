@@ -5,6 +5,7 @@ import {
   AskUserStatus,
   type AttemptDTO,
   AttemptKind,
+  type DbDescribeInput,
   type DbDescribeOutput,
   type DbQueryInput,
   type DbQueryOutput,
@@ -213,13 +214,13 @@ export function createTaskContext(deps: TasksServiceDeps, state: TaskState) {
     },
 
     /** `db_describe` (12 §6.10). */
-    dbDescribe(attempt: AttemptDTO, connection: string, table: string | undefined): Promise<DbDescribeOutput> {
-      return databases.describe(projectOf(attempt), connection, table);
+    dbDescribe(attempt: AttemptDTO, { connection, ...input }: DbDescribeInput): Promise<DbDescribeOutput> {
+      return databases.describe(projectOf(attempt), connection, input);
     },
 
     /** `db_query` (12 §6.11). */
-    dbQuery(attempt: AttemptDTO, { connection, sql, limit }: DbQueryInput): Promise<DbQueryOutput> {
-      return databases.query(projectOf(attempt), connection, sql, limit);
+    dbQuery(attempt: AttemptDTO, { connection, sql, limit, database }: DbQueryInput): Promise<DbQueryOutput> {
+      return databases.query(projectOf(attempt), connection, sql, limit, database);
     },
 
     /** `get_node_output` (12 §6.2). */

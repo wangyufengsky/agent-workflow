@@ -3,6 +3,7 @@ import {
   askKnowledgeOp,
   type CitationDTO,
   CitationType,
+  databaseCitationLabel,
   followUpKnowledgeOp,
   type KnowledgeConversationDTO,
   KnowledgeTurnStatus,
@@ -32,7 +33,7 @@ function describeCitation(citation: CitationDTO): string {
         ? `${citation.path} line ${citation.startLine}`
         : `${citation.path} lines ${citation.startLine}-${citation.endLine}`;
     case CitationType.Database:
-      return `database ${citation.connection}: ${citation.sql}`;
+      return `database ${databaseCitationLabel(citation)}: ${citation.sql}`;
     case CitationType.Web:
       return `${citation.title ?? 'web page'}: ${citation.url}`;
   }

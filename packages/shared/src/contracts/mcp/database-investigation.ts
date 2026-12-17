@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { dbSelectionSchema } from '../api/databases.ts';
 
 export const investigateDatabaseDescription =
   'Delegate a multi-step, read-only investigation to the database analyst. Use a linked project connection name and a business question. Reuse investigation_id only for a follow-up on the same investigation. Returns an answer, limitations and query evidence. Use the direct database tools for simple queries.';
@@ -13,6 +14,7 @@ export type InvestigateDatabaseInput = z.infer<typeof investigateDatabaseInputSc
 export const databaseInvestigationEvidenceSchema = z.object({
   id: z.string(),
   sql: z.string().nullable(),
+  database: dbSelectionSchema,
   kind: z.enum(['query', 'describe']),
   durationMs: z.number().nonnegative(),
   rowCount: z.number().int().nonnegative().nullable(),

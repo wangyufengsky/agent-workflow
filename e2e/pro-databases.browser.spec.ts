@@ -44,7 +44,7 @@ test('J21 添加 PostgreSQL 连接 → 测试连接 → 浏览表结构 → 关�
   await dialog.getByLabel('名称').fill('pg-shop');
   await dialog.getByLabel('主机').fill(server.host);
   await dialog.getByLabel('端口').fill(String(server.port));
-  await dialog.getByLabel('数据库').fill(server.database);
+  await expect(dialog.getByLabel('数据库', { exact: true })).toHaveValue('');
   await dialog.getByLabel('用户名').fill(server.username);
   await dialog.getByLabel('密码').fill(server.password);
   await dialog.getByRole('button', { name: '保存' }).click();
@@ -54,12 +54,24 @@ test('J21 添加 PostgreSQL 连接 → 测试连接 → 浏览表结构 → 关�
   await expect(card).toContainText('PostgreSQL');
   await card.getByRole('button', { name: '测试连接' }).click();
   await expect(card.getByRole('status')).toHaveText(/连接成功 · 服务器版本 PostgreSQL 17\./);
+  await expect(card.getByRole('status')).toContainText('当前库 postgres');
   await card.getByRole('button', { name: '浏览表结构' }).click();
   const drawer = page.getByRole('dialog', { name: 'pg-shop 的表结构' });
+  const picker = drawer.getByRole('combobox', { name: '浏览数据库' });
+  await expect(picker).toHaveValue('postgres');
+  await picker.selectOption(server.database);
   await drawer.getByText('items').click();
   await expect(drawer).toContainText('商品');
   await expect(drawer).toContainText('character varying(64)');
   await expect(drawer).toContainText('名称');
+  await drawer.screenshot({ path: test.info().outputPath('databases-light.png'), animations: 'disabled' });
+  await patchSettings(request, { 'ui.theme': 'default' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'default');
+  await drawer.screenshot({ path: test.info().outputPath('databases-dark.png'), animations: 'disabled' });
+  await patchSettings(request, { 'ui.theme': 'codex' });
+  await picker.selectOption('postgres');
+  await expect(drawer.getByText('这个数据库没有表。')).toBeVisible();
+  await expect(drawer.getByText('items')).toHaveCount(0);
   await page.keyboard.press('Escape');
 
   await page.goto(`/projects/${project.id}`);
@@ -73,11 +85,14 @@ test('J21 添加 PostgreSQL 连接 → 测试连接 → 浏览表结构 → 关�
   const sql = "SELECT name, price FROM items WHERE name = 'a'";
   await queueResearchTurn(request, project, [
     { type: 'callTool', name: 'db_list_connections', args: {} },
-    { type: 'callTool', name: 'db_query', args: { connection: 'pg-shop', sql } },
+    { type: 'callTool', name: 'db_query', args: { connection: 'pg-shop', database: server.database, sql } },
     {
       type: 'callTool',
       name: 'submit_answer',
-      args: { answer: '商品 a 的价格是 1.50 [1]。', citations: [{ type: 'database', connection: 'pg-shop', sql }] },
+      args: {
+        answer: '商品 a 的价格是 1.50 [1]。',
+        citations: [{ type: 'database', connection: 'pg-shop', database: server.database, sql }],
+      },
     },
   ]);
   await page.goto(`/knowledge?projectId=${project.id}`);
@@ -89,6 +104,7 @@ test('J21 添加 PostgreSQL 连接 → 测试连接 → 浏览表结构 → 关�
   const turn = page.getByTestId('knowledge-turn').first();
   await turn.getByRole('button', { name: '引用 1' }).click();
   const panel = page.getByRole('complementary', { name: '引用原文' });
+  await expect(panel).toContainText(`pg-shop / ${server.database}`);
   await expect(panel).toContainText(sql);
   await expect(panel.getByRole('row')).toHaveText([/name\s*price/, /a\s*1\.50/]);
 });

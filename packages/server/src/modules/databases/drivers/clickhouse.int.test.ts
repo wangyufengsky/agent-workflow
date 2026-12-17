@@ -89,10 +89,13 @@ it.runIf(clickhousePort !== undefined)('ClickHouse 只读账号可读取版本�
   const port = Number(clickhousePort);
   const url = `http://${target.host}:${port}`;
   for (const sql of [
+    'CREATE DATABASE other',
+    'CREATE TABLE other.more_items (id Int32) ENGINE = MergeTree ORDER BY id',
     'CREATE TABLE aw_items (id Int32) ENGINE = MergeTree ORDER BY id',
     'INSERT INTO aw_items VALUES (1), (2), (3)',
     "CREATE USER aw_reader IDENTIFIED BY 'aw-reader-fixture' SETTINGS readonly = 1, max_execution_time = 5",
     'GRANT SELECT ON default.aw_items TO aw_reader',
+    'GRANT SELECT ON other.more_items TO aw_reader',
     'GRANT SELECT ON system.tables TO aw_reader',
     'GRANT SELECT ON system.columns TO aw_reader',
   ]) {
@@ -104,7 +107,16 @@ it.runIf(clickhousePort !== undefined)('ClickHouse 只读账号可读取版本�
     expect(response.status, await response.text()).toBe(200);
   }
   const reader = { ...target, port, username: 'aw_reader', password: 'aw-reader-fixture' };
-  expect(await clickhouseDriver.serverVersion(reader)).toMatch(/^\d+\.\d+\.\d+/);
+  expect(await clickhouseDriver.probe({ ...reader, database: '' })).toMatchObject({
+    serverVersion: expect.stringMatching(/^\d+\.\d+\.\d+/),
+    database: 'default',
+  });
+  expect(await clickhouseDriver.catalogs(reader)).toEqual(expect.arrayContaining(['default', 'other']));
+  const other = { ...reader, database: 'other' };
+  expect(await clickhouseDriver.tables(other)).toMatchObject([{ name: 'more_items' }]);
+  expect(
+    (await clickhouseDriver.readOnlyQuery(other, 'SELECT currentDatabase()', { maxRows: 1, timeoutMs: 3000 })).rows,
+  ).toEqual([['other']]);
   expect(await clickhouseDriver.tables(reader)).toContainEqual({ name: 'aw_items', rows: 3 });
   expect(await clickhouseDriver.columns(reader, 'aw_items')).toEqual([
     { table: 'aw_items', name: 'id', type: 'Int32', nullable: false, key: 'PRI' },

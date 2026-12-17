@@ -39,7 +39,7 @@ export function ProjectDatabases({ project }: { project: ProjectDetailDTO }) {
               }
             />
             <span>
-              {c.name} <span className="hint mono">{c.database}</span>
+              {c.name} <span className="hint mono">{c.database || C.defaultDatabase}</span>
             </span>
           </label>
         ))}

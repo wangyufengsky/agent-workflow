@@ -7,6 +7,7 @@ import {
   DbType,
   DesignStatus,
   databaseInvestigationSchema,
+  dbCatalogsOp,
   dbSchemaOp,
   deleteDbConnectionOp,
   ErrorCode,
@@ -84,6 +85,29 @@ const connectionInput = (name: string, password = mysql.password, type: DbType =
 });
 
 describe('数据库连接（11 §9）', () => {
+  it('MySQL 协议可不选库，修改时区分清空和保持原值', async () => {
+    for (const type of [DbType.Mysql, DbType.Goldendb]) {
+      const input = connectionInput(type, mysql.password, type);
+      const { database, ...withoutDatabase } = input;
+      const created = await t.call(createDbConnectionOp, withoutDatabase);
+      expect(created.status).toBe(201);
+      const { id } = created.body;
+      expect((await t.call(testDbConnectionOp, { id })).body).toMatchObject({ ok: true, database: null });
+      expect((await t.call(dbCatalogsOp, { id })).body).toMatchObject({
+        database: null,
+        databases: expect.arrayContaining([database]),
+      });
+      expect((await t.call(dbSchemaOp, { id })).body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
+      expect((await t.call(queryDbOp, { id, database, sql: 'SELECT DATABASE()' })).body).toMatchObject({
+        rows: [[database]],
+      });
+      await t.call(updateDbConnectionOp, { id, database });
+      expect((await t.call(updateDbConnectionOp, { id, name: `${type}-renamed` })).body.database).toBe(database);
+      expect((await t.call(testDbConnectionOp, { id })).body).toMatchObject({ ok: true, database });
+      expect((await t.call(updateDbConnectionOp, { id, database: '  ' })).body.database).toBe('');
+    }
+  });
+
   it('增改删、测试连接、浏览表结构、项目关联；DTO 不含密码', async () => {
     const created = await t.call(createDbConnectionOp, connectionInput('shop-db'));
     expect(created.status).toBe(201);
@@ -253,6 +277,31 @@ describe('数据库工具（12 §6.9–6.11）', () => {
 
   const call = (name: string, args: Record<string, unknown> = {}) =>
     callTool(mcp, name, { ...args, __aw_session: session });
+
+  it('任务可列库和按次切库，不影响并发查询、项目关联或只读限制', async () => {
+    const connection = 'shop-db';
+    const database = 'information_schema';
+    expect((await call('db_describe', { connection, listDatabases: true })).body).toMatchObject({
+      database: 'shop',
+      databases: expect.arrayContaining(['shop', database]),
+    });
+    const sql = 'SELECT DATABASE()';
+    const [other, original] = await Promise.all([
+      call('db_query', { connection, database, sql }),
+      call('db_query', { connection, sql }),
+    ]);
+    expect(other.body).toMatchObject({ rows: [[database]] });
+    expect(original.body).toMatchObject({ rows: [['shop']] });
+    expect((await call('db_describe', { connection: 'other-db', listDatabases: true })).body).toMatchObject({
+      code: ErrorCode.DbConnectionNotFound,
+    });
+    expect((await call('db_query', { connection, database, sql: 'DELETE FROM items' })).body).toMatchObject({
+      code: ErrorCode.DbQueryRejected,
+    });
+    expect((await call('db_query', { connection, database: 'aw_missing', sql })).body).toMatchObject({
+      code: ErrorCode.DbConnectionFailed,
+    });
+  });
 
   it('只列出项目关联的连接（不含主机、用户、密码），任务上下文也列出它们', async () => {
     expect((await call('db_list_connections')).body).toEqual({

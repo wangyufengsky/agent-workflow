@@ -26,6 +26,7 @@ import { clearPendingForm, usePendingForm } from '../../state/ui.store.ts';
 import { projectQuery } from '../projects/projects.queries.ts';
 import styles from './databases.module.css';
 import {
+  dbCatalogsQuery,
   dbConnectionsQuery,
   dbSchemaQuery,
   useCreateDbConnection,
@@ -64,8 +65,7 @@ function ConnectionDialog({
   const update = useUpdateDbConnection();
   const mutation = connection === undefined ? create : update;
   const portNumber = Number(port);
-  const valid =
-    [name, host, database, username].every((v) => v.trim() !== '') && Number.isInteger(portNumber) && portNumber > 0;
+  const valid = [name, host, username].every((v) => v.trim() !== '') && Number.isInteger(portNumber) && portNumber > 0;
   /** A port still at the old type's default follows the new type; one the user typed stays. */
   const changeType = (next: DbType) => {
     if (port === String(DB_DEFAULT_PORT[type])) setPort(String(DB_DEFAULT_PORT[next]));
@@ -156,8 +156,10 @@ function ConnectionDialog({
             id="db-database"
             className="input mono"
             value={database}
+            placeholder={C.initialHint[type]}
             onChange={(e) => setDatabase(e.target.value)}
           />,
+          C.initialScope,
         )}
         {field(
           'db-username',
@@ -211,37 +213,77 @@ function ConnectionDialog({
   );
 }
 
+function initialFailureHint(connection: DbConnectionDTO) {
+  return !connection.database && connection.type !== DbType.Mysql && connection.type !== DbType.Goldendb
+    ? C.initialFailure
+    : '';
+}
+
 function SchemaDrawer({ connection, onClose }: { connection: DbConnectionDTO; onClose: () => void }) {
-  const schema = useQuery(dbSchemaQuery(connection.id));
+  const catalogs = useQuery(dbCatalogsQuery(connection.id));
+  const [selected, setSelected] = useState<string>();
+  const initial = catalogs.data?.database ?? connection.database;
+  const database = selected ?? initial;
+  const choices = new Set(catalogs.data?.databases);
+  if (initial) choices.add(initial);
+  const schema = useQuery(dbSchemaQuery(connection.id, database));
   return (
     <Drawer open onOpenChange={(open) => !open && onClose()} title={C.schemaTitle(connection.name)} size="lg">
-      {schema.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
-      {schema.isError && <ErrorState error={schema.error} onRetry={() => void schema.refetch()} />}
-      {schema.data?.tables.length === 0 && <p className="hint">{C.schemaEmpty}</p>}
       <div className="col">
-        {schema.data?.tables.map((table) => (
-          <details key={table.name} className={styles.table}>
-            <summary className="row">
-              <span className="mono grow">{table.name}</span>
-              {table.comment !== undefined && <span className="hint">{table.comment}</span>}
-              {table.rows !== undefined && <span className="hint">{C.rows(table.rows)}</span>}
-            </summary>
-            <table className={styles.columns}>
-              <tbody>
-                {table.columns.map((column) => (
-                  <tr key={column.name}>
-                    <td className="mono">{column.name}</td>
-                    <td className="mono hint">{column.type}</td>
-                    <td className="hint">
-                      {[column.key, column.nullable ? C.nullable : ''].filter(Boolean).join(' ')}
-                    </td>
-                    <td className="hint">{column.comment ?? ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </details>
-        ))}
+        <div className="field">
+          <label className="label" htmlFor="browse-database">
+            {C.browseDatabase}
+          </label>
+          <select
+            id="browse-database"
+            className="select"
+            value={database}
+            disabled={!choices.size}
+            onChange={(event) => setSelected(event.target.value)}
+          >
+            {!initial && (
+              <option value="" disabled>
+                {catalogs.isPending ? COMMON_COPY.loading : C.chooseDatabase}
+              </option>
+            )}
+            {[...choices].map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <span className="hint">{catalogs.isSuccess && !choices.size ? C.noCatalogs : C.browseHint}</span>
+        </div>
+        {catalogs.isError && initialFailureHint(connection)}
+        {catalogs.isError && <ErrorState error={catalogs.error} onRetry={() => void catalogs.refetch()} />}
+        {database !== '' && schema.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
+        {schema.isError && <ErrorState error={schema.error} onRetry={() => void schema.refetch()} />}
+        {schema.data?.tables.length === 0 && <p className="hint">{C.schemaEmpty}</p>}
+        <div className="col" key={database}>
+          {schema.data?.tables.map((table) => (
+            <details key={table.name} className={styles.table}>
+              <summary className="row">
+                <span className="mono grow">{table.name}</span>
+                {table.comment !== undefined && <span className="hint">{table.comment}</span>}
+                {table.rows !== undefined && <span className="hint">{C.rows(table.rows)}</span>}
+              </summary>
+              <table className={styles.columns}>
+                <tbody>
+                  {table.columns.map((column) => (
+                    <tr key={column.name}>
+                      <td className="mono">{column.name}</td>
+                      <td className="mono hint">{column.type}</td>
+                      <td className="hint">
+                        {[column.key, column.nullable ? C.nullable : ''].filter(Boolean).join(' ')}
+                      </td>
+                      <td className="hint">{column.comment ?? ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+          ))}
+        </div>
       </div>
     </Drawer>
   );
@@ -270,11 +312,15 @@ function ConnectionCard({
         {connection.tlsMode !== DbTlsMode.Off && <span className="chip">{C.tlsChip[connection.tlsMode]}</span>}
       </span>
       <span className="hint mono ellipsis">
-        {connection.username}@{connection.host}:{connection.port}/{connection.database}
+        {connection.username}@{connection.host}:{connection.port}
+        {connection.database ? `/${connection.database}` : ` · ${C.defaultDatabase}`}
       </span>
       {test.data !== undefined && (
         <span className={test.data.ok ? styles.ok : 'error-text'} role="status">
-          {test.data.ok ? C.testOk(test.data.serverVersion ?? '') : C.testFailed(test.data.error ?? '')}
+          {test.data.ok
+            ? C.testOk(test.data.serverVersion ?? '', test.data.database)
+            : C.testFailed(test.data.error ?? '')}
+          {!test.data.ok && initialFailureHint(connection)}
         </span>
       )}
       {test.isError && <ErrorState error={test.error} />}
@@ -339,7 +385,7 @@ export function DatabasesPage() {
       <div className="grid-2">
         {connections.data?.map((c) => (
           <ConnectionCard
-            key={c.id}
+            key={`${c.id}:${c.updatedAt}`}
             connection={c}
             onEdit={() => setOpen({ what: 'edit', connection: c })}
             onSchema={() => setOpen({ what: 'schema', connection: c })}

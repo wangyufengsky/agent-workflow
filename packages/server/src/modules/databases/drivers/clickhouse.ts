@@ -86,9 +86,17 @@ async function executeBridge(
 export function createClickhouseDriver(getSettings: () => ClickhouseSettings, env: NodeJS.ProcessEnv): DbDriver {
   const execute = executeBridge.bind(undefined, env, getSettings);
   return {
-    async serverVersion(target) {
-      const { rows } = await execute(target, 'SELECT version()', { probe: true, maxRows: 1 });
-      return z.string().parse(rows[0]?.[0]);
+    async probe(target) {
+      const { rows } = await execute(target, 'SELECT version(), currentDatabase()', { probe: true, maxRows: 1 });
+      const [serverVersion, database] = z.tuple([z.string(), z.string()]).parse(rows[0]);
+      return { serverVersion, database };
+    },
+    async catalogs(target) {
+      const { rows } = await execute(target, 'SHOW DATABASES');
+      return z
+        .array(z.tuple([z.string()]))
+        .parse(rows)
+        .map(([name]) => name);
     },
     async tables(target) {
       const { rows } = await execute(

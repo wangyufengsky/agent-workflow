@@ -10,6 +10,7 @@ import {
   type CitationSourceDTO,
   CitationType,
   citationMarkers,
+  type DbDescribeInput,
   type DbDescribeOutput,
   type DbQueryInput,
   type DbQueryOutput,
@@ -557,7 +558,13 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         case CitationType.Database:
           return {
             ...citation,
-            result: await databases.query(projectId, citation.connection, citation.sql, KNOWLEDGE_QUERY_ROWS),
+            result: await databases.query(
+              projectId,
+              citation.connection,
+              citation.sql,
+              KNOWLEDGE_QUERY_ROWS,
+              citation.database,
+            ),
           };
         case CitationType.Web:
           return citation;
@@ -603,11 +610,11 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
       const connections = projectId === undefined ? [] : databases.forProject(projectId);
       return { connections: connections.map((c) => ({ name: c.name, type: c.type, database: c.database })) };
     },
-    dbDescribe(attempt: AttemptDTO, connection: string, table: string | undefined): Promise<DbDescribeOutput> {
-      return databases.describe(requireDatabaseProject(attempt, connection), connection, table);
+    dbDescribe(attempt: AttemptDTO, { connection, ...input }: DbDescribeInput): Promise<DbDescribeOutput> {
+      return databases.describe(requireDatabaseProject(attempt, connection), connection, input);
     },
-    dbQuery(attempt: AttemptDTO, { connection, sql, limit }: DbQueryInput): Promise<DbQueryOutput> {
-      return databases.query(requireDatabaseProject(attempt, connection), connection, sql, limit);
+    dbQuery(attempt: AttemptDTO, { connection, sql, limit, database }: DbQueryInput): Promise<DbQueryOutput> {
+      return databases.query(requireDatabaseProject(attempt, connection), connection, sql, limit, database);
     },
   };
 }
