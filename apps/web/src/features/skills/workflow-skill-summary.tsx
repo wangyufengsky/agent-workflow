@@ -18,5 +18,5 @@ export function WorkflowSkillSummary({ projectId, workflowKey }: { projectId: st
   );
   const library = useQuery({ ...skillsQuery, enabled: ids.size > 0 });
   const skills = library.data?.filter((s) => ids.has(s.id)) ?? [];
-  return skills.length === 0 ? null : <UsedSkills label={C.willUse} skills={skills} />;
+  return skills.length === 0 ? null : <UsedSkills label={C.available} skills={skills} />;
 }

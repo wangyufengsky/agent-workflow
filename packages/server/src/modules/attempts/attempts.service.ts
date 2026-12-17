@@ -232,6 +232,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
             .taskSkills(attempt.taskId)
             .filter(({ roleIds }) => roleIds == null || (attempt.roleId !== null && roleIds.includes(attempt.roleId)));
     for (const skill of skills) {
+      if (skill.automatic) continue;
       record(attempt, [systemEntry(TranscriptSystemEvent.SkillLoaded, `${skill.name} · v${skill.version}`)]);
     }
     const tracked: LiveSession = {

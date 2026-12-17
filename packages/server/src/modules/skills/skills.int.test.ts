@@ -20,6 +20,7 @@ import {
   listProjectSkillBindingsOp,
   listRolesOp,
   listSkillsOp,
+  McpToolName,
   ServerEventType,
   SKILL_SELECTION_MAX,
   sendAssistantMessageOp,
@@ -29,6 +30,7 @@ import {
   startTaskOp,
   TaskStatus,
   TranscriptEntryKind,
+  TranscriptSystemEvent,
   updateSkillOp,
   updateWorkflowOp,
   WorkflowDeliverable,
@@ -111,6 +113,7 @@ describe('我的 Skill', () => {
 
     app.fake.enqueue(
       script()
+        .callTool(McpToolName.UserSkill, { action: 'list' })
         .callTool('write_task_text', { file: 'report.md', text: '# 结论' })
         .callTool('submit_result', { summary: '已生成报告' }),
       { title: '生成首版产物' },
@@ -119,8 +122,14 @@ describe('我的 Skill', () => {
     await app.call(startTaskOp, { id: task.id });
     await review;
     const prompt = app.fake.prompts.at(-1)?.system;
-    expect(prompt).toContain('report-style (v1)');
-    expect(prompt).toContain('版本一：先写结论。');
+    expect(prompt).toContain('Optional: report-style');
+    expect(app.fake.toolCalls.find((c) => c.name === McpToolName.UserSkill)?.result).toMatchObject({
+      skills: [{ name: one.name, version: 1, description: one.description }],
+    });
+    expect(prompt).not.toContain('版本一：先写结论。');
+    const { attempts } = app.app.services;
+    const entries = attempts.listByTask(task.id).flatMap(({ id }) => attempts.transcript(id, 0).entries);
+    expect(entries.some((e) => 'event' in e.data && e.data.event === TranscriptSystemEvent.SkillLoaded)).toBe(false);
     expect(prompt).not.toContain('版本二：先写范围。');
     const reread = (await app.call(getTaskOp, { id: task.id })).body.skills;
     expect(reread).toEqual(task.skills);
@@ -322,7 +331,7 @@ describe('我的 Skill', () => {
     expect((await app.call(listProjectSkillBindingsOp, { projectId: project.id })).body.items).toEqual([]);
   });
 
-  it('同为执行角色时仍按角色 ID 隔离，并在任务创建时冻结绑定', async () => {
+  it('角色按需读取创建时授权的 Skill，同为执行角色的其他角色不可见', async () => {
     const { project } = await addProject(app);
     const { body: listed } = await app.call(listRolesOp, {});
     const developer = listed.items.find(({ key }) => key === 'developer');
@@ -372,17 +381,37 @@ describe('我的 Skill', () => {
     };
     expect((await app.call(setSkillScopeOp, otherRole)).body).toEqual(otherRole);
     const review = taskReaches(app, TaskStatus.Review);
-    app.fake.enqueue(script().callTool('submit_result', { summary: '已实现' }), { title: '实现步骤' });
-    app.fake.enqueue(script().callTool('submit_result', { summary: '已复核' }), { title: '测试步骤' });
+    const load = { action: 'load', name: skill.name };
+    app.fake.enqueue(
+      script()
+        .callTool(McpToolName.UserSkill, load)
+        .callTool(McpToolName.UserSkill, load)
+        .callTool('submit_result', { summary: '已实现' }),
+      { title: '实现步骤' },
+    );
+    app.fake.enqueue(script().callTool(McpToolName.UserSkill, load).callTool('submit_result', { summary: '已复核' }), {
+      title: '测试步骤',
+    });
     expect((await app.call(startTaskOp, { id: task.id })).status).toBe(200);
     await review;
     const getPrompt = (title: string) => {
       const session = app.fake.sessions.find((item) => item.title.endsWith(title));
       return app.fake.prompts.find((item) => item.sessionId === session?.id)?.system;
     };
-    expect(getPrompt('实现步骤')).toContain('仅指定角色执行口径确认。');
+    expect(getPrompt('实现步骤')).toContain('Optional: role-procedure — 用于编写运营复盘。');
+    expect(getPrompt('实现步骤')).not.toContain('仅指定角色执行口径确认。');
     expect(getPrompt('测试步骤')).toBeDefined();
-    expect(getPrompt('测试步骤')).not.toContain('仅指定角色执行口径确认。');
+    expect(getPrompt('测试步骤')).not.toContain(skill.name);
+    expect(app.fake.toolCalls.filter((c) => c.name === McpToolName.UserSkill).map((c) => c.result)).toMatchObject([
+      { content: '仅指定角色执行口径确认。' },
+      { content: '仅指定角色执行口径确认。' },
+      { code: ErrorCode.McpToolNotAllowed },
+    ]);
+    const { attempts } = app.app.services;
+    const entries = attempts.listByTask(task.id).flatMap(({ id }) => attempts.transcript(id, 0).entries);
+    expect(entries.filter((e) => 'event' in e.data && e.data.event === TranscriptSystemEvent.SkillLoaded)).toHaveLength(
+      1,
+    );
 
     const { body: conversation } = await app.call(createConversationOp, {});
     expect(
