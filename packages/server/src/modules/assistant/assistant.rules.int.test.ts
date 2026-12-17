@@ -815,3 +815,40 @@ it.each(['direct', 'edit'] as const)(
     ]);
   },
 );
+
+it.each(['edit', 'delete', 'scope'] as const)(
+  'R5 恢复提议只确认原会话仍有权限的该版规则，%s 后冲突不消费提议',
+  async (action) => {
+    const first = (
+      await create({ ...spec, check: { kind: 'service', id: 'payment', url: 'https://payments.example.invalid/' } })
+    ).body;
+    const paused = (await act(first.id, first.revision, 'pause')).body;
+    t.fake.enqueue(
+      script()
+        .callAppTool('manage_session_schedule', { action: 'resume', ruleId: first.id, revision: paused.revision })
+        .text('请核对'),
+    );
+    await t.call(sendAssistantMessageOp, { id, text: '恢复检查', context: { page: 'home', params: {} } });
+    await idle();
+    const [approval] = (await t.call(listConfirmationsOp, { id })).body.items;
+    if (!approval) throw new Error('Missing confirmation');
+    const preview = () => t.call(sessionRulesOp, { id, ruleId: first.id });
+    const initial = await preview();
+    expect(initial.body.items).toMatchObject([{ revision: paused.revision, spec: paused.spec }]);
+    const other = (await t.call(createConversationOp, {})).body.id;
+    expect((await t.call(sessionRulesOp, { id: other, ruleId: first.id })).status).toBeGreaterThanOrEqual(400);
+    if (action === 'scope') mutate('UPDATE assistant_session_rules SET scope_hash=? WHERE id=?', 'expired', first.id);
+    else await act(first.id, paused.revision, action, action === 'edit' ? { ...spec, title: '新对象' } : undefined);
+    expect(
+      (await t.call(confirmAssistantCallOp, { id: approval.id, expectedZone: initial.body.zone })).status,
+    ).toBeGreaterThanOrEqual(400);
+    expect((await t.call(listConfirmationsOp, { id })).body.items).toMatchObject([
+      { id: approval.id, status: 'pending' },
+    ]);
+    if (action === 'edit')
+      expect((await preview()).body.items).toMatchObject([
+        { status: 'paused', title: '新对象', revision: paused.revision + 1 },
+      ]);
+    else expect((await preview()).status).toBeGreaterThanOrEqual(400);
+  },
+);

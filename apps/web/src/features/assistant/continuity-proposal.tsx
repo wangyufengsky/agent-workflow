@@ -8,7 +8,7 @@ import {
   proposeSessionContactOp,
   replySessionOp,
 } from '@aw/shared';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -17,7 +17,7 @@ import { describeRule, RULES_COPY as R } from '../../copy/session-rules.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery } from './assistant.queries.ts';
 import s from './continuity.module.css';
-import { accessQuery, rulesQuery } from './continuity.queries.ts';
+import { accessQuery } from './continuity.queries.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { ContactForm } from './exchange-contact.tsx';
 import { useRuleClock } from './rule-clock.ts';
@@ -29,16 +29,32 @@ export function useSchedulePreview(c: AssistantConfirmationDTO) {
     c.operationId === changeSessionRuleOp.id && c.status === AssistantConfirmationStatus.Pending
       ? changeSessionRuleOp.input.parse(c.input)
       : undefined;
-  const spec = schedule?.spec;
-  const enabled = !!spec || schedule?.action === 'resume';
-  const { now, zone, query } = useRuleClock(enabled);
+  const ruleId = schedule?.ruleId;
+  const target = ruleId ? { id: c.conversationId, ruleId } : undefined;
+  const enabled = !!schedule;
+  const { now, zone, query } = useRuleClock(enabled, target);
+  const item = target && query.isSuccess ? query.data.item : undefined;
+  const stale =
+    !!target &&
+    (item?.id !== ruleId ||
+      item?.revision !== schedule?.revision ||
+      (schedule?.action === 'resume' && item?.status !== 'paused'));
+  const spec = schedule?.spec ?? (schedule?.action === 'resume' ? item?.spec : undefined);
   const preview = spec && zone ? previewCheck(spec.frequency, now, zone, spec.endAt) : undefined;
   const unsupported = spec?.check && checkCondition(spec.check.kind, spec.stopWhen) === 'unsupported';
   const blocked =
     enabled &&
-    (!zone || query.isError || !!unsupported || !!preview?.conflict || (preview !== undefined && preview.first <= now));
+    (!zone ||
+      query.isError ||
+      stale ||
+      (!!target && query.isFetching) ||
+      !!unsupported ||
+      !!preview?.conflict ||
+      (preview !== undefined && preview.first <= now));
   return {
-    zone: enabled ? zone : undefined,
+    item,
+    stale: stale && query.isSuccess,
+    zone: spec ? zone : undefined,
     first: preview?.first,
     blocked,
     loading: enabled && query.isPending,
@@ -162,8 +178,7 @@ function ScheduleProposal({
 }: Props & { from: string; projectId: string | null | undefined }) {
   const [editing, edit] = useState(false);
   const { action, spec, ruleId, revision } = changeSessionRuleOp.input.parse(c.input);
-  const { data } = useInfiniteQuery({ ...rulesQuery(c.conversationId), enabled: !!ruleId });
-  const item = data?.pages.flatMap((p) => p.items).find((x) => x.id === ruleId);
+  const item = preview?.item;
   const details = spec ?? item?.spec;
   return (
     <div className={s.stack}>
@@ -172,6 +187,11 @@ function ScheduleProposal({
       </strong>
       {ruleId && <p>{R.ruleId(ruleId, revision)}</p>}
       {preview?.error && <ErrorState error={preview.error} onRetry={preview.refresh} />}
+      {preview?.stale && (
+        <p role="alert" className={s.warn}>
+          {R.outdated} {item && R.ruleId(item.id, item.revision)}
+        </p>
+      )}
       {preview?.loading && <p className={s.quiet}>{R.loadingTime}</p>}
       {preview?.timing && <p className={s.warn}>{preview.timing}</p>}
       {details && (
@@ -185,7 +205,10 @@ function ScheduleProposal({
               {R.zone(preview.zone)}
               {preview.first &&
                 Number.isFinite(preview.first) &&
-                ' · ' + R.draftFirst + ' ' + localDate(preview.first, preview.zone).replace('T', ' ')}
+                ' · ' +
+                  (action === 'resume' ? R.resumedFirst : R.draftFirst) +
+                  ' ' +
+                  localDate(preview.first, preview.zone).replace('T', ' ')}
             </p>
           )}
           {details.check ? (

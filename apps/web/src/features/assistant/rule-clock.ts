@@ -2,18 +2,19 @@ import { sessionRulesOp } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
+import { rulesQuery } from './continuity.queries.ts';
 
 // 草稿在本地同步计算，只校准服务端时间和时区。旧网络响应不会带回已过时的表单值。
-export function useRuleClock(enabled = true) {
+export function useRuleClock(enabled = true, target?: { id: string; ruleId: string }) {
   const [tick, setTick] = useState(Date.now);
   const query = useQuery({
-    queryKey: ['assistant-rule-clock'],
+    queryKey: target ? [...rulesQuery(target.id).queryKey, target.ruleId] : ['assistant-rule-clock'],
     enabled,
     queryFn: async () => {
       const sent = Date.now();
-      const { now, zone } = await callOperation(sessionRulesOp, { view: 'clock' });
+      const { now, zone, items } = await callOperation(sessionRulesOp, target ?? { view: 'clock' });
       const received = Date.now();
-      return { zone, offset: now - Math.floor((sent + received) / 2) };
+      return { zone, item: items[0], offset: now - Math.floor((sent + received) / 2) };
     },
     refetchOnWindowFocus: 'always',
     staleTime: 5000,

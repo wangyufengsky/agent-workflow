@@ -39,6 +39,7 @@ export const RULES_COPY = {
   repairHelp: '请重新填写任务设置。保存后仍会暂停，确认无误后可以恢复。',
   missingRun: '这条运行记录已不可用，原结论仍保留在对话中。',
   review: '核对并编辑规则',
+  outdated: '规则已变更，原提议已失效。请核对最新设置。',
   ruleId: (id: string, n?: number) => '任务 ' + id.slice(0, 8) + ' · 第 ' + n + ' 版',
   title: '定时任务',
   all: '全部定时任务',
@@ -99,6 +100,7 @@ export const RULES_COPY = {
       .filter(Boolean)
       .join(' · '),
   draftFirst: '草稿首次执行',
+  resumedFirst: '恢复后首次执行',
   following: '之后一次',
   endConflict: '结束时间须晚于首次执行时间。',
   invalidEnd: '请输入当前时区内有效的日期和时间。',

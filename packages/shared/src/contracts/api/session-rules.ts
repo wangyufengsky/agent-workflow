@@ -201,7 +201,9 @@ export const sessionRuleSchema = z.object({
 });
 export type SessionRuleDTO = z.infer<typeof sessionRuleSchema>;
 const before = z.coerce.number().int().positive().optional();
-export const sessionRulesInput = z.object({ id: id.optional(), before, view: z.literal('clock').optional() });
+export const sessionRulesInput = z
+  .object({ id: id.optional(), before, ruleId: id.optional(), view: z.literal('clock').optional() })
+  .refine((q) => !q.ruleId || (!!q.id && !q.before && !q.view), 'A rule preview needs its conversation');
 export const sessionRuleRunsInput = conversationRef.extend({ ruleId: id, before, runId: id.optional() });
 export const sessionRulesResult = z.object({
   now: z.int(),

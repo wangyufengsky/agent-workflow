@@ -830,4 +830,4 @@ class AppError extends Error {
 
 ### 会话规则
 
-`DispatchKind.schedule` 仅代表会话检查。SessionRuleStatus、RuleRunStatus 见 [09](09-state-machines.md)。RuleAction 包含 create、edit、pause、resume、delete、run、stop。ReportDisposition 只有 unchanged、changed、satisfied、blocked、failed。缺失合法回执记录 missing_report，过期记录 expired，在途重叠记录 overlap。修订已变、重复试跑和无效时间均返回 `ASSISTANT_RULE_CONFLICT`（409），保留草稿并刷新，不能自动重试覆盖。
+`DispatchKind.schedule` 仅代表会话检查。GET `/assistant/session-rules` 可用 `id` 与 `ruleId` 读取指定会话中有权预览的单条规则、当前修订和服务端时区，不能同时分页。SessionRuleStatus、RuleRunStatus 见 [09](09-state-machines.md)。RuleAction 包含 create、edit、pause、resume、delete、run、stop。ReportDisposition 只有 unchanged、changed、satisfied、blocked、failed。缺失合法回执记录 missing_report，过期记录 expired，在途重叠记录 overlap。修订已变、重复试跑和无效时间均返回 `ASSISTANT_RULE_CONFLICT`（409），保留草稿并刷新，不能自动重试覆盖。

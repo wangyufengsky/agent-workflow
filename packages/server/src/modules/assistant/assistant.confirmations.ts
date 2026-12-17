@@ -58,6 +58,7 @@ function modelOutput(operationId: string, output: unknown) {
 }
 export type ConfirmationsDeps = {
   currentZone(): string;
+  previewRule: import('./assistant.rules.ts').SessionRules['preview'];
   delegationProgress: (id: string, requestId: string, input?: Record<string, unknown>) => unknown;
   db: Db;
   unit: UnitOfWork;
@@ -246,7 +247,13 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       }
       if (c.operationId === changeSessionRuleOp.id) {
         const command = changeSessionRuleOp.input.parse(c.input);
-        const spec = command.spec;
+        const resume =
+          command.action === 'resume' && command.ruleId
+            ? deps.previewRule(c.conversationId, command.ruleId)
+            : undefined;
+        if (resume && (resume.status !== 'paused' || resume.revision !== command.revision))
+          throw new AppError(ErrorCode.AssistantRuleConflict, 'Review the current version of this rule');
+        const spec = resume?.spec ?? command.spec;
         const calendar = spec?.frequency.kind === 'daily' || spec?.frequency.kind === 'weekly';
         // 先核对用户看见的预览。冲突时保留原提议，执行器提交前还会再次检查。
         if ((calendar || expectedZone !== undefined) && expectedZone !== deps.currentZone())

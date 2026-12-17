@@ -297,6 +297,12 @@ export function createSessionRules(
       unit.transact(planner.recover);
     },
   };
+  function preview(ownerId: string, ruleId: string) {
+    const row = view.own(ownerId, ruleId);
+    if (row.status === R.Deleted) throw sessionDenied();
+    planner.authorize(row);
+    return row;
+  }
   const change = implement(changeSessionRuleOp, (input) => {
     planner.refreshZone(deps.currentZone());
     return planner.execute(input);
@@ -304,15 +310,19 @@ export function createSessionRules(
   return {
     work,
     view,
+    preview,
     change,
     report,
     operations: [
       change,
-      implement(sessionRulesOp, ({ id, before, view: mode }) => ({
-        now: clock.now(),
-        zone: deps.currentZone(),
-        ...(mode === 'clock' ? { items: [], next: null } : view.forPage(id, before)),
-      })),
+      implement(sessionRulesOp, ({ id, before, ruleId, view: mode }) => {
+        if (id && ruleId) preview(id, ruleId);
+        return {
+          now: clock.now(),
+          zone: deps.currentZone(),
+          ...(mode === 'clock' ? { items: [], next: null } : view.forPage(id, before, ruleId)),
+        };
+      }),
       implement(sessionRuleRunsOp, ({ id, ruleId, before, runId }) => view.history(id, ruleId, before, runId)),
     ],
     onDeadlineChange(listener: () => void) {

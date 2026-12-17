@@ -836,6 +836,84 @@ for (const theme of ['codex', 'dracula'] as const)
     },
   );
 
+for (const [theme, count] of [
+  ['codex', 0],
+  ['dracula', 40],
+] as const)
+  test('R5 恢复卡按目标预览，键盘确认与版本变化 ' + theme, async ({ page, request, ownConversation }) => {
+    const original = await (await request.get(API_BASE + '/settings', { headers: AUTH })).json();
+    const id = await conversation(request, ownConversation, '服务监测');
+    const url = 'https://sample.example.invalid/payments/health';
+    const change = async (args: Record<string, unknown>) => {
+      const response = await request.post(chats + '/' + id + '/rules/change', {
+        headers: AUTH,
+        data: { clientKey: randomUUID(), ...args },
+      });
+      await expect(response).toBeOK();
+      return response.json();
+    };
+    const spec = {
+      title: '支付服务检查',
+      instruction: '只检查授权的测试服务',
+      frequency: { kind: 'daily', time: '15:00' },
+      changesOnly: true,
+      stopWhen: 'HTTP 503',
+      check: { kind: 'service', id: 'payments', url },
+    };
+    const created = await change({ action: 'create', spec });
+    const paused = await change({ action: 'pause', ruleId: created.id, revision: created.revision });
+    for (let i = 0; i < count; i++)
+      await change({
+        action: 'create',
+        spec: {
+          title: '定时提醒 ' + i,
+          instruction: '查看时间',
+          frequency: { kind: 'interval', minutes: 300 },
+          changesOnly: true,
+        },
+      });
+    try {
+      await patchSettings(request, { 'ui.theme': theme });
+      await page.setViewportSize({ width: count ? 960 : 1280, height: 800 });
+      await page.goto('/?conversation=' + id);
+      const composer = page.getByLabel('告诉助手，或开始任务', { exact: true });
+      await queueAssistantTurn(request, [
+        appTool('manage_session_schedule', { action: 'resume', ruleId: paused.id, revision: paused.revision }),
+        { type: 'text', text: '请核对目标。' },
+      ]);
+      await composer.fill('恢复最早的规则');
+      await composer.press('ControlOrMeta+Enter');
+      const card = page.getByTestId('confirmation-card').filter({ hasText: '恢复定时任务' }).first();
+      const confirm = card.getByRole('button', { name: '确认', exact: true });
+      await expect(confirm).toBeEnabled();
+      await expect(card).toContainText(url);
+      await expect(card).toContainText('GET');
+      await expect(card).toContainText(paused.zone);
+      await expect(card).toContainText('恢复后首次执行');
+      await expect(card).toContainText('15:00:00');
+      expect(await card.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+      await confirm.focus();
+      const dir = process.env.AW_ASSISTANT_HISTORY_SCREENSHOTS;
+      if (dir) await card.screenshot({ path: join(dir, 'R5-preview-' + theme + '.png'), animations: 'disabled' });
+      if (count) {
+        await change({
+          action: 'edit',
+          ruleId: paused.id,
+          revision: paused.revision,
+          spec: { ...spec, title: '版本已变更' },
+        });
+        await expect(card).toContainText('版本已变更');
+        await expect(confirm).toBeDisabled();
+      } else {
+        const outcome = page.waitForResponse((r) => r.url().endsWith('/confirm') && r.request().method() === 'POST');
+        await confirm.press('Enter');
+        expect((await (await outcome).json()).result.output.status).toBe('active');
+      }
+    } finally {
+      await patchSettings(request, { 'ui.theme': original['ui.theme'] });
+    }
+  });
+
 test('R-F 普通任务的等待条展示对象、次数和截止，取消后不再唤醒', async ({ page, request, ownConversation }) => {
   const project = await createProject(request, null);
   const id = await conversation(request, ownConversation, '项目复查', project.id);

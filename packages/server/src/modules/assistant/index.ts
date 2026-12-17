@@ -165,6 +165,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const relay = createKnowledgeRelay({ ...deps, conversations, handoff });
   const sources = createCollaborationSources(deps, conversations, relay.researching);
   const confirmations = createConfirmations({
+    previewRule: rules.preview,
     linkedTool: sources.linkedTool,
     delegationProgress: collaboration.progress,
     run,
