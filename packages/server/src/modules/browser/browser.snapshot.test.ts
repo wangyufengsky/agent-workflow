@@ -45,4 +45,47 @@ describe('formatSnapshot', () => {
     expect(tailCut.length).toBeLessThanOrEqual(250);
     expect(tailCut).toMatch(/…（截断：省略了后面 \d+ 行）$/);
   });
+
+  it('为非语义可聚焦控件分配 clickable ref，并渲染子 iframe 内容', () => {
+    const nodes = [
+      axNodeSchema.parse({
+        nodeId: '1',
+        ignored: false,
+        role: { value: 'RootWebArea' },
+        properties: [{ name: 'focusable', value: { value: true } }],
+        childIds: ['2'],
+      }),
+      axNodeSchema.parse({
+        nodeId: '2',
+        parentId: '1',
+        ignored: false,
+        role: { value: 'generic' },
+        properties: [{ name: 'focusable', value: { value: true } }],
+        backendDOMNodeId: 101,
+        childIds: ['3'],
+      }),
+      axNodeSchema.parse({
+        nodeId: '3',
+        parentId: '2',
+        ignored: false,
+        role: { value: 'StaticText' },
+        name: { value: '自定义卡片' },
+      }),
+    ];
+    const childFrame = [
+      axNodeSchema.parse({ nodeId: 'f1', ignored: false, role: { value: 'RootWebArea' }, childIds: ['f2'] }),
+      axNodeSchema.parse({
+        nodeId: 'f2',
+        parentId: 'f1',
+        ignored: false,
+        role: { value: 'button' },
+        name: { value: '内嵌确认' },
+        backendDOMNodeId: 202,
+      }),
+    ];
+    const snapshot = formatSnapshot(nodes, 12_000, [{ label: '审批表单', nodes: childFrame }]);
+    expect(snapshot.text).toBe('clickable "自定义卡片" [ref=e1]\niframe "审批表单"\n  button "内嵌确认" [ref=e2]');
+    expect(snapshot.refs.get('e1')).toBe(101);
+    expect(snapshot.refs.get('e2')).toBe(202);
+  });
 });

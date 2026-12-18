@@ -284,7 +284,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         name: assistantToolName(actAssistantBrowserOp.id),
         description:
           "Act on the active task preview or AW's built-in browser tab directly (no user pre-grant needed for the built-in browser). First call browser_open or browser_read for refs. " +
-          'Filtering, viewing, same-origin links, typing and selecting run directly. ' +
+          'Supports click, type (optional submit), select (native select or ARIA combobox/listbox), press, scroll, hover, wait (text/textGone), and navigate (back/forward/reload). ' +
+          'Scrolling, hovering, waiting, history navigation, filtering, viewing, same-origin links, typing (without submit) and selecting run directly. ' +
           'Submitting, sending, deleting, unrecognized buttons, keystrokes and explicit writes follow the conversation approval mode. ' +
           'If the user has taken control, let them finish. Use write only when the method and ' +
           'path are known. Never retry a blocked request on your own. The user handles credentials and verification codes.',

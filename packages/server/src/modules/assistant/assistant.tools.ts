@@ -104,12 +104,23 @@ const COMMON_HINTS: Partial<Record<ErrorCode, string>> = {
     'Tokens and database passwords are protected by the master password, not entered since the app started. Tell the user to enter it in the bar at the top of the window, then try again.',
 };
 
+export const ASSISTANT_MCP_IMAGES = Symbol('assistant-mcp-images');
+export type AssistantToolImage = { data: string; mimeType: string };
+
 function toolResult(output: unknown): CallToolResult {
   const isObject = typeof output === 'object' && output !== null && !Array.isArray(output);
+  const rawImages = isObject ? (output as Record<symbol, unknown>)[ASSISTANT_MCP_IMAGES] : undefined;
+  const images = Array.isArray(rawImages)
+    ? (rawImages as AssistantToolImage[]).map((image) => ({
+        type: 'image' as const,
+        data: image.data,
+        mimeType: image.mimeType,
+      }))
+    : [];
   // Operations without output (204) still answer the model with something to read.
   const body = output === undefined ? { done: true } : output;
   return {
-    content: [{ type: 'text', text: JSON.stringify(body) }],
+    content: [{ type: 'text', text: JSON.stringify(body) }, ...images],
     ...(isObject ? { structuredContent: Object.fromEntries(Object.entries(output)) } : {}),
   };
 }

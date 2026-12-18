@@ -709,7 +709,7 @@ packages/builtin/prompts/         protocol-execute / protocol-review / protocol-
 
 AW 内置浏览器自带会话读写与操作权限，不再需要用户预先点击「允许读取 / 允许操作」，也不受「设置 → 网站」默认只读规则或页面隐藏密码框/401 子请求的误拦。
 
-- 主会话可直接调用 `browser_open`（无已开标签时自动新建内置浏览器标签并跳转）、「`browser_read`」读取当前页结构与交互引用、以及 `assistant_actBrowser` 点击、填写、选择或按键。首次启用控制时不再强制刷新页面，保留既有页面状态与元素引用。
-- 网页上的写操作（提交、删除、未识别按钮、按键与显式写请求）仍按当前对话的审批档位（询问 / 辅助 / 全自动）处理，敏感输入框（密码、验证码、文件选择）继续禁止 AI 直接填写。
+- 主会话可直接调用 `browser_open`（支持打开/跳转网址、`newTab` 新建页签或按 `tabId` 切换页签）、`browser_tabs`（列出已开页签与当前归属）、`browser_read`（读取页面结构、交互引用、子 `iframe` 内容、输入框当前值及控制台报错/失败请求明细）、`browser_screenshot`（以 MCP 图像返回视口/整页/单元素截图供视觉模型直接查看），以及 `assistant_actBrowser`（支持 `click`、`type` 含 `submit`、`select` 兼容原生 `<select>` 与 ARIA 自定义下拉、`press`、`scroll`、`hover`、`wait`、`navigate` 后退/前进/刷新）。首次启用控制时不再强制刷新页面，保留既有页面状态与元素引用。
+- 网页上的写操作（提交、删除、未识别按钮、按键与显式写请求）仍按当前对话的审批档位（询问 / 辅助 / 全自动）处理；敏感输入框（密码、验证码、文件选择）及含可见密码/验证码字段的表单提交继续禁止 AI 直接操作，同一表单内含普通文件上传控件或隐藏密码框不再误拦普通字段与按钮。
 - 会话打开、读取或操作内置浏览器时，对话右侧工作台自动展开对应实时标签页；用户可随时点顶部「我来接管」暂停 AI 访问并在页面中手动操作（如登录、处理验证码），完成后点「交回助手」恢复（即使期间发生跨站跳转也自动同步新来源），或点「停止控制」断开当前绑定。
 - 真实 Chromium 的直连打开、读取、操作、接管交回与脱敏验证见 `browser.evidence.int.test.ts`。Electron 联验见 `e2e/browser-evidence.electron.spec.ts` 与 `e2e/assistant-browser.electron.spec.ts`。视觉模型输入验证见 `image-analysis.oc.test.ts`。

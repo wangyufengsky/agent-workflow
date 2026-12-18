@@ -11,6 +11,7 @@ import { createTaskOp, getPlanOp } from '../../operations/tasks.ts';
 import { assistantPageRefSchema } from '../api/assistant.ts';
 import { developmentDeliverySchema, openDevelopmentConversationSchema } from '../api/assistant-development.ts';
 import { readWebsiteRequestSchema } from '../api/browser.ts';
+import { browserScreenshotInputSchema } from './browser.ts';
 
 /** `get_current_time` (15 §3): the user's local time, so the model can answer「明天几号」without guessing. */
 export const getCurrentTimeInputSchema = z.object({});
@@ -94,11 +95,25 @@ export const getAppStatusOutputSchema = z.object({
 });
 export type GetAppStatusOutput = z.infer<typeof getAppStatusOutputSchema>;
 
-/** 在内置浏览器中打开或跳转到 http(s) 页面；拒绝 URL 内嵌凭据。 */
-export const openBrowserInputSchema = z.strictObject({ url: readWebsiteRequestSchema.shape.url });
+/** 在内置浏览器中打开、新建或切换 http(s) 页签；拒绝 URL 内嵌凭据。 */
+export const openBrowserInputSchema = z
+  .strictObject({
+    url: readWebsiteRequestSchema.shape.url.optional().describe('http(s) URL to open or navigate to'),
+    tabId: z.string().min(1).optional().describe('Existing built-in browser tabId from browser_tabs to switch to'),
+    newTab: z.boolean().optional().describe('Open a new tab instead of reusing the current tab'),
+  })
+  .refine((input) => input.url !== undefined || input.tabId !== undefined, {
+    message: 'Provide url or tabId',
+  });
 
 /** 当前用户预览或内置浏览器页签由后端自动解析，模型不能用参数自行挑选页签。 */
 export const readBrowserInputSchema = z.strictObject({});
+
+/** 截取当前预览或内置浏览器画面（支持整页或单元素），以 MCP 图像返回供视觉模型直接查看。 */
+export const screenshotBrowserInputSchema = browserScreenshotInputSchema;
+
+/** 列出当前已打开的内置浏览器页签及当前会话连接状态。 */
+export const browserTabsInputSchema = z.strictObject({});
 
 /** desktop 只是消息来源，主窗口不能导航成桌宠窗口。 */
 export const openPageInputSchema = assistantPageRefSchema.safeExtend({

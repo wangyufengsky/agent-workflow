@@ -211,6 +211,8 @@ export const developmentReadMcp = [
   AssistantToolName.SessionScheduleManage,
   AssistantToolName.OpenBrowser,
   AssistantToolName.ReadBrowser,
+  AssistantToolName.ScreenshotBrowser,
+  AssistantToolName.BrowserTabs,
   AssistantToolName.AnalyzeImage,
   AssistantToolName.ReadAttachment,
   AssistantToolName.ReadSheet,

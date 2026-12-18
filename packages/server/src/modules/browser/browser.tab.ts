@@ -17,9 +17,8 @@ import { z } from 'zod';
 import type { Clock } from '../../core/clock.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { BrowserHost } from './browser.host.ts';
-import { redact } from './browser.redact.ts';
 import { createNetworkTracker } from './browser.settle.ts';
-import { axNodeSchema, formatSnapshot } from './browser.snapshot.ts';
+import { axNodeSchema, type ChildFrameSnapshot, formatSnapshot } from './browser.snapshot.ts';
 
 export type ConsoleEntry = { level: 'error' | 'warning'; text: string; source: string | null };
 export type ExceptionEntry = { message: string; source: string | null };
@@ -66,6 +65,40 @@ const responseSchema = z.object({ requestId: z.string(), response: z.object({ st
 const loadingFailedSchema = z.object({ requestId: z.string(), errorText: z.string() });
 const loadingFinishedSchema = z.object({ requestId: z.string() });
 const evaluateSchema = z.object({ result: z.object({ value: z.unknown().optional() }) });
+type FrameTreeNode = {
+  frame: { id: string; url: string; name?: string | undefined };
+  childFrames?: FrameTreeNode[] | undefined;
+};
+const frameTreeNodeSchema: z.ZodType<FrameTreeNode> = z.lazy(() =>
+  z.object({
+    frame: z.object({ id: z.string(), url: z.string(), name: z.string().optional() }),
+    childFrames: z.array(frameTreeNodeSchema).optional(),
+  }),
+);
+const frameTreeSchema = z.object({ frameTree: frameTreeNodeSchema });
+const MAX_CHILD_FRAMES = 6;
+
+function collectChildFrames(root: FrameTreeNode): Array<{ id: string; label: string }> {
+  const out: Array<{ id: string; label: string }> = [];
+  const visit = (children: readonly FrameTreeNode[] | undefined) => {
+    for (const child of children ?? []) {
+      if (out.length >= MAX_CHILD_FRAMES) return;
+      const rawUrl = child.frame.url;
+      if (rawUrl !== '' && rawUrl !== 'about:blank') {
+        const label =
+          child.frame.name && child.frame.name.trim() !== ''
+            ? child.frame.name.trim()
+            : URL.canParse(rawUrl)
+              ? new URL(rawUrl).pathname || rawUrl
+              : rawUrl;
+        out.push({ id: child.frame.id, label });
+      }
+      visit(child.childFrames);
+    }
+  };
+  visit(root.childFrames);
+  return out;
+}
 
 /** Removed from websites' pages for the AI: write channels the request filter cannot see (29 §5.4). */
 export const NO_REALTIME =
@@ -496,17 +529,20 @@ export async function openTab({
       const location = z
         .object({ url: z.string(), title: z.string() })
         .parse(await evaluate('({ url: location.href, title: document.title })'));
-      if (personal) for (const node of nodes) delete node.value;
-      const formatted = formatSnapshot(nodes, BROWSER_SNAPSHOT_MAX_CHARS);
+      const childFrames: ChildFrameSnapshot[] = [];
+      const frameTree = frameTreeSchema.safeParse(await cdp('Page.getFrameTree').catch(() => null));
+      if (frameTree.success) {
+        for (const frame of collectChildFrames(frameTree.data.frameTree)) {
+          const childRaw = await cdp('Accessibility.getFullAXTree', { frameId: frame.id }).catch(() => null);
+          const parsed = z.object({ nodes: z.array(axNodeSchema) }).safeParse(childRaw);
+          if (!parsed.success || parsed.data.nodes.length === 0) continue;
+          childFrames.push({ label: frame.label, nodes: parsed.data.nodes });
+        }
+      }
+      const formatted = formatSnapshot(nodes, BROWSER_SNAPSHOT_MAX_CHARS, childFrames);
       refs = formatted.refs;
       const { width, height } = VIEWPORT_SIZES[viewport.preset];
       const header = `页面 ${new URL(location.url).pathname} · ${location.title} · ${viewport.preset} ${width}×${height} · 控制台错误 ${consoleErrors()} · 失败请求 ${failedRequests().length}`;
-      if (personal)
-        return {
-          url: redact(location.url),
-          title: redact(location.title),
-          page: redact(`${header}\n${formatted.text}`),
-        };
       return { ...location, page: `${header}\n${formatted.text}` };
     },
 

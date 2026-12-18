@@ -6,6 +6,7 @@ import {
   AssistantBrowserActivityKind,
   AssistantBrowserActivityOutcome,
   AssistantBrowserMode,
+  BROWSER_WAIT_FOR_MAX_MS,
   type BrowserPolicy,
   type BrowserWriteRule,
   browserWriteRuleSchema,
@@ -159,8 +160,36 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
     check(grant, epoch);
     const url = grant.tab.url();
     const version = grant.tab.documentVersion();
-    const element = await actions.describeControl(grant.tab, 'ref' in action ? action.ref : null);
-    if (element.sensitive || grant.tab.credentialsAsked() !== null) {
+    const ref = 'ref' in action ? action.ref : undefined;
+    const needsElement =
+      action.kind === 'click' ||
+      action.kind === 'type' ||
+      action.kind === 'select' ||
+      action.kind === 'hover' ||
+      action.kind === 'press' ||
+      (action.kind === 'scroll' && ref !== undefined);
+    if (!needsElement) {
+      if (grant.tab.credentialsAsked() !== null) {
+        throw new AppError(
+          ErrorCode.BrowserLoginRequired,
+          'The user handles passwords, verification codes and file inputs',
+        );
+      }
+      return {
+        url,
+        version,
+        element: null,
+        state: createHash('sha256')
+          .update(JSON.stringify([action.kind, url, version]))
+          .digest('hex'),
+      };
+    }
+    const element = await actions.describeControl(grant.tab, ref ?? null);
+    const submits =
+      (action.kind === 'click' && element.submit) ||
+      (action.kind === 'press' && action.key === 'Enter') ||
+      (action.kind === 'type' && action.submit);
+    if (element.sensitive || (submits && element.sensitiveAuthForm) || grant.tab.credentialsAsked() !== null) {
       throw new AppError(
         ErrorCode.BrowserLoginRequired,
         'The user handles passwords, verification codes and file inputs',
@@ -175,7 +204,7 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       version,
       element,
       state: createHash('sha256')
-        .update(JSON.stringify([element, 'ref' in action ? grant.tab.refOf(action.ref) : null]))
+        .update(JSON.stringify([element, ref !== undefined ? grant.tab.refOf(ref) : null]))
         .digest('hex'),
     };
   }
@@ -214,10 +243,41 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
             await actions.press(tab, action.key);
             break;
           case 'type':
-            await actions.type(tab, action.ref, { ...action, submit: false }, beforeInput);
+            await actions.type(tab, action.ref, action, beforeInput);
             break;
           case 'select':
             await actions.select(tab, action.ref, action.values, beforeInput);
+            break;
+          case 'hover':
+            await actions.hover(tab, action.ref, beforeInput);
+            break;
+          case 'scroll':
+            await actions.scroll(
+              tab,
+              {
+                direction: action.direction,
+                amount: action.amount,
+                ...(action.ref === undefined ? {} : { ref: action.ref }),
+              },
+              beforeInput,
+            );
+            break;
+          case 'wait': {
+            await beforeInput();
+            const met = await actions.waitFor(tab, {
+              text: action.text ?? action.textGone ?? '',
+              gone: action.text === undefined,
+              timeoutMs: action.timeoutMs ?? BROWSER_WAIT_FOR_MAX_MS,
+            });
+            return await tab.result(met);
+          }
+          case 'navigate':
+            await beforeInput();
+            await actions.navigateHistory(
+              tab,
+              action.to,
+              grant.unrestricted ? undefined : (targetUrl) => urlAccess(targetUrl, restricted(grant)) !== null,
+            );
             break;
         }
         return await tab.result(await tab.settle());
@@ -383,8 +443,27 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       if (current(conversationId) !== grant) stale('The preview authorization changed');
       delete grant.pending;
       const { action } = input;
+      const readOnlyAction =
+        action.kind === 'scroll' || action.kind === 'hover' || action.kind === 'wait' || action.kind === 'navigate';
+      const label =
+        action.kind === 'press'
+          ? `${action.key} · ${element?.label ?? ''}`
+          : action.kind === 'scroll'
+            ? `${action.direction} ${action.amount}${element ? ` · ${element.label}` : ''}`
+            : action.kind === 'wait'
+              ? (action.text ?? `gone:${action.textGone ?? ''}`)
+              : action.kind === 'navigate'
+                ? action.to
+                : (element?.label ?? action.kind);
+      const target = grant.redact?.(label) ?? label;
+      const pending = { requestId: randomUUID(), url, version, state, input, epoch, target };
+      if (readOnlyAction || element === null) {
+        return { output: await run(grant, pending) } as const;
+      }
       const submits =
-        (action.kind === 'click' && element.submit) || (action.kind === 'press' && action.key === 'Enter');
+        (action.kind === 'click' && element.submit) ||
+        (action.kind === 'press' && action.key === 'Enter') ||
+        (action.kind === 'type' && action.submit);
       if (
         input.write === undefined &&
         submits &&
@@ -397,17 +476,15 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
         });
         if (inferred.success) input = { ...input, write: inferred.data };
       }
-      const label = action.kind === 'press' ? `${action.key} · ${element.label}` : element.label;
-      const target = grant.redact?.(label) ?? label;
-      const pending = { requestId: randomUUID(), url, version, state, input, epoch, target };
+      const pendingWithWrite = { ...pending, input };
       const fill =
-        (action.kind === 'type' || action.kind === 'select') &&
+        ((action.kind === 'type' && !action.submit) || action.kind === 'select') &&
         !element.download &&
         ![element.label, ...element.signals].some(looksLikeBrowserMutation);
       if (input.write === undefined && (fill || (action.kind === 'click' && safeReadClick(grant, element)))) {
-        return { output: await run(grant, pending) } as const;
+        return { output: await run(grant, pendingWithWrite) } as const;
       }
-      grant.pending = pending;
+      grant.pending = pendingWithWrite;
       activity.record(conversationId, {
         kind: action.kind,
         outcome: AssistantBrowserActivityOutcome.Confirmation,
@@ -420,7 +497,7 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       if (action.kind === 'select') fields.push(...action.values.map((value) => value.slice(0, 200)));
       return {
         confirmation: {
-          requestId: pending.requestId,
+          requestId: pendingWithWrite.requestId,
           page: pageAddress(url),
           target,
           fields,
