@@ -5,6 +5,8 @@ import { EmptyState } from '../../components/empty-state.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { SCHEDULES_COPY as C } from '../../copy/schedules.ts';
+import { TIMER_COPY } from '../../copy/session-timers.ts';
+import { SessionSchedules } from '../assistant/session-timers.tsx';
 import { ScheduleCard } from './schedule-card.tsx';
 import { schedulesQuery } from './schedules.queries.ts';
 
@@ -30,6 +32,10 @@ export function SchedulesPage() {
           <ScheduleCard key={s.id} schedule={s} />
         ))}
       </div>
+      <section className="col" aria-label={TIMER_COPY.global}>
+        <h2 className="section-title">{TIMER_COPY.global}</h2>
+        <SessionSchedules />
+      </section>
     </div>
   );
 }

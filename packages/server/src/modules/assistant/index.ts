@@ -76,6 +76,7 @@ import { createAssistantSnapshots } from './assistant.snapshots.ts';
 import { createSourceHandoff } from './assistant.sources.ts';
 import { completeAssistantTaskInput } from './assistant.task-input.ts';
 import { createTaskRelay } from './assistant.tasks.ts';
+import { sessionTimerTools, timerOperations } from './assistant.timer-api.ts';
 import { createAssistantToolRegistry, operationTools } from './assistant.tools.ts';
 import { createTransferOperations } from './assistant.transfers.ts';
 import { createWhisperService } from './assistant.whisper.ts';
@@ -263,6 +264,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       }),
       proposeMemoryTool(confirmations, deps.projects),
       delegateWorkTool(conversations, confirmations),
+      ...sessionTimerTools(conversations.timers),
       {
         name: assistantToolName(actAssistantBrowserOp.id),
         description:
@@ -328,10 +330,13 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     stopWhisper: whisper.stop,
     async start() {
       await Promise.all([analysisRelay.start(), breakdownRelay.start(), taskRelay.start()]);
+      conversations.timers.timer.start();
+      conversations.resumeOutbox();
     },
     registry,
     operations: [
       ...collaboration.operations,
+      ...timerOperations(conversations.timers),
       ...workspaceTools.operations(conversations),
       ...sources.operations,
       ...workspaceActivityOperations(conversations),

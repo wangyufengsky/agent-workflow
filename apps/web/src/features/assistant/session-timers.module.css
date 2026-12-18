@@ -1,0 +1,50 @@
+.wait {
+  container-type: inline-size;
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+  gap: var(--s-2);
+  padding: var(--s-1) var(--s-4);
+  color: var(--sub);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.wait time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.compact {
+  display: none;
+}
+
+@container (max-width: 400px) {
+  .full {
+    display: none;
+  }
+
+  .compact {
+    display: inline;
+  }
+}
+
+@container (max-width: 320px) {
+  .wait > :global(.i) {
+    display: none;
+  }
+}
+
+.prompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 10em;
+  overflow: auto;
+}
+
+@container (max-width: 840px) {
+  .label {
+    display: none;
+  }
+}

@@ -46,6 +46,7 @@ import {
   updateAssistantTerminalOp,
   writeAssistantTerminalOp,
 } from './assistant-terminals.ts';
+import { sessionTimerOperations } from './assistant-timers.ts';
 import { transferOperations } from './assistant-transfers.ts';
 import {
   compactAssistantOp,
@@ -391,6 +392,7 @@ export * from './assistant-development.ts';
 export * from './assistant-history.ts';
 export * from './assistant-memory.ts';
 export * from './assistant-terminals.ts';
+export * from './assistant-timers.ts';
 export * from './assistant-transfers.ts';
 export * from './assistant-workbench.ts';
 export * from './attachments.ts';
@@ -695,6 +697,7 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   ...collaborationOperations,
   ...transferOperations,
   ...assistantHistoryOperations,
+  ...sessionTimerOperations,
   listAssistantCommandsOp,
   listAssistantTerminalsOp,
   createAssistantTerminalOp,

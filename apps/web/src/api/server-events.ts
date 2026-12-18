@@ -111,6 +111,8 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       await updateInbox(qc, event.data.blockingCount);
       // Questions and permission requests are counted as interruptions, a knowledge researcher's too.
       return refreshInsights(qc);
+    case ServerEventType.SessionTimersUpdated:
+      return qc.invalidateQueries({ queryKey: queryKeys.sessionTimers });
     case ServerEventType.AssistantUpdated:
       void refreshCollaborations(qc, 'conversation', event.data.id);
       if (!event.data.busy) void qc.invalidateQueries({ queryKey: ['file-index', event.data.id] });

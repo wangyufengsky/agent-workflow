@@ -547,6 +547,13 @@
       "when": 1797519929361,
       "tag": "0077_context_compactions",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1797524980750,
+      "tag": "0078_session_timers",
+      "breakpoints": true
     }
   ]
 }

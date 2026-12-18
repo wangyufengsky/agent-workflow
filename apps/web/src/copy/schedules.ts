@@ -59,11 +59,11 @@ export const SCHEDULE_KIND_LABEL: Record<ScheduleFrequencyKind, string> = {
 
 export const SCHEDULES_COPY = {
   title: '定时任务',
-  lede: '按时自动运行一个固定流程；每次开一个任务，结果在「需要你处理」等你确认，合并要你点。',
+  lede: '流程定时会按时新建任务，结果在「需要你处理」等你确认。会话定时会唤醒原会话执行指令。',
   newTitle: '新建定时任务',
   editTitle: '修改定时任务',
   create: '新建定时任务',
-  empty: '还没有定时任务',
+  empty: '还没有流程定时任务',
   emptyBody: '在主页的流程卡片上点「定时」，让它每天或每周自动运行。',
   /** The「定时」button on a fixed workflow card of the home page. */
   schedule: '定时',

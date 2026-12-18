@@ -70,6 +70,9 @@ export const BATCH_TARGETS_MAX = 20;
 export const BATCH_TARGET_MAX_CHARS = 500;
 /** Scheduled tasks (22): due schedules are looked for at least this often, so a computer waking up finds them soon. */
 export const SCHEDULE_CHECK_INTERVAL_MS = 60_000;
+/** 助手主动等待的两端均可取，用绝对唤醒时间与当前时刻的差值校验。 */
+export const SESSION_WAIT_MIN_MS = 5_000;
+export const SESSION_WAIT_MAX_MS = 7 * 24 * 60 * 60_000;
 /** A run handled this long after its time is a catch-up (22 §4). */
 export const SCHEDULE_CATCH_UP_AFTER_MS = 300_000;
 /** Runs listed on a schedule's page, newest first. */

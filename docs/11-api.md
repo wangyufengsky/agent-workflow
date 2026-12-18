@@ -392,6 +392,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | `runtime.updated` | `RuntimeDTO` | 运行环境指示 |
 | `model_slots.updated` | `ModelSlotsDTO` | 模型额度的占用、上限或排队变化（D186），开发工作区概览显示「使用模型的会话 3 / 4 · 排队 2」 |
 | `settings.updated` | `{ keys: SettingKey[] }` | 重新拉设置（主题、模式即时生效） |
+| `assistant.timers.updated` | `{ conversationId }` | 刷新会话等待条、定时抽屉及全局「会话定时」分区 |
 | `assistant.updated` | `AssistantConversationDTO` | 对话列表与面板（忙碌、待回复的权限请求） |
 | `assistant.transcript` | `{ conversationId, entries: TranscriptEntry[] }` | 追加到面板的消息流；含 `confirmation`（确认卡片）、`attachment`（文件）、`entity_ref`（`{ kind, id, title }`，产出对象的导航卡片，D66）、`chart`（`{ chart: ChartSpec }`，助手画的图，35 §4）条目（10 §3） |
 | `assistant.confirmation` | `AssistantConfirmationDTO` | 确认卡片的状态与结果 |
@@ -418,6 +419,10 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
+| GET | `/assistant/timers?conversationId` | `assistant.listSessionTimers` 返回 `{ waits, schedules }`，只列 pending 等待，任务含已暂停和已完成。省略 conversationId 则查全部 |
+| PUT | `/assistant/session-schedules/:scheduleId` | `assistant.updateSessionSchedule` 接受部分字段 `title, prompt, kind, spec, maxRuns, status`，maxRuns 传 null 取消上限，status 可为 active 或 paused。返回更新后的任务 |
+| DELETE | `/assistant/session-schedules/:scheduleId` | `assistant.deleteSessionSchedule` 删除会话定时任务，成功返回 204 |
+| POST | `/assistant/waits/:waitId/cancel` | `assistant.cancelSessionWait` 取消指定等待，成功返回 204 |
 | GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, delegationActive?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和待处理权限请求只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
 | POST | `/assistant/conversations` | `{ title?, projectId? }` → 201；`projectId` 可空，未知项目返回 404 `PROJECT_NOT_FOUND`。opencode 会话在第一条消息时创建 |
 | POST | `/assistant/conversations/:id/continuations` | `assistant.continue`，`{ requestId, attachmentIds }` → 201 新对话。同 UUID 与来源返回同一结果；来源忙碌返回 409 `ASSISTANT_BUSY`。附件须属于来源会话，仅勾选项绑定到新会话 |

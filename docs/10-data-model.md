@@ -481,16 +481,27 @@ payload / response：
 
 ### assistant_outbox
 
-迁移 `0018_assistant_outbox`；保存尚未成功交给 opencode 的应用消息（确认结果、取消通知或普通任务状态回报）。
+迁移 `0018_assistant_outbox`；保存尚未成功交给 opencode 的应用消息（确认结果、取消通知、普通任务状态回报、等待与定时唤醒）。
 
 | 列 | 类型 | 说明 |
 | --- | --- | --- |
 | id | INTEGER PK AUTOINCREMENT | 入队顺序 |
 | conversation_id | TEXT → assistant_conversations，CASCADE | 删除对话时清理待发消息 |
-| text | TEXT | 已渲染的结果消息 |
+| text | TEXT | 普通回执用原始文本。新写入的上下文与内部唤醒用 `aw-outbox:` 加 JSON，包含 kind、text 和可选 sourceId，读取时校验并剥离元数据 |
 | created_at | INTEGER | 入队时间 |
 
-索引：`(conversation_id, id)`。确认结果与入队在同一事务保存；取消状态与入队也在同一事务保存。按 id 顺序发送，只在发送成功后删除本次读取的消息，期间新入队的消息继续保留。断线、发送失败与后端重启不会丢失队列，待下一次发送时恢复；恢复只投递消息，不重新执行业务操作。若外部已接受消息而本地尚未删除队列时进程退出，恢复可能重复通知，不承诺跨进程的恰好一次投递。
+索引：`(conversation_id, id)`。确认结果与入队在同一事务保存；取消状态与入队也在同一事务保存。按 id 顺序发送，只在发送成功后删除本次读取的消息，期间新入队的消息继续保留。断线或发送失败时保留队列。服务启动时扫描未归档会话的非空队列。只含分支历史或目录升级上下文的条目随下次请求带入。空闲且没有待确认项的会话合并发送一轮应用消息，繁忙或等待确认时延后至本轮结束或确认解决。同轮多张确认卡可分别回传已处理的结果。恢复只投递消息，不重新执行业务操作。若外部已接受消息而本地尚未删除队列时进程退出，恢复可能重复通知，不承诺跨进程的恰好一次投递。
+
+### assistant_waits 与 assistant_session_schedules
+
+迁移 `0078_session_timers`。两表均用 `id TEXT` 作主键，`conversation_id` 外键级联删除并建索引。时间为整数毫秒。
+
+| 表 | 字段与约束 |
+| --- | --- |
+| assistant_waits | wake_at、reason、status、created_at、settled_at（可空）。按 (status, wake_at) 查询到期记录。每个会话最多一条 pending，新的等待在同一事务中取消旧记录 |
+| assistant_session_schedules | title、prompt、kind、spec、status、next_run_at 与 last_run_at（均可空）、run_count（默认 0）、max_runs（可空）、created_at、updated_at。按 (status, next_run_at) 查询到期记录 |
+
+调度与流程定时共用 `createScheduleTimer`。每批到期记录的状态变化与写入 `assistant_outbox` 同事务提交。休眠错过多个周期时只补发一次，间隔按原计划对齐，cron 取本地时区中严格晚于当前时间的下一次。一次任务和达到次数上限的任务进入 completed。暂停或完成后清空 next_run_at。归档会取消等待并暂停活动任务，取消归档后需要手动恢复任务。
 
 ### assistant_task_followups
 

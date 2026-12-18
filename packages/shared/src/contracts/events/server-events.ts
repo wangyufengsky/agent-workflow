@@ -49,6 +49,7 @@ export const serverEventSchema = z.discriminatedUnion('type', [
     type: z.literal(ServerEventType.AttemptTranscript),
     data: z.object({ attemptId: z.string(), entries: z.array(transcriptEntrySchema) }),
   }),
+  z.object({ type: z.literal(ServerEventType.SessionTimersUpdated), data: z.object({ conversationId: z.string() }) }),
   z.object({ type: z.literal(ServerEventType.AssistantUpdated), data: assistantConversationSchema }),
   z.object({
     type: z.literal(ServerEventType.AssistantBrowserUpdated),
