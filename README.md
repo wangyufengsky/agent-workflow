@@ -53,6 +53,12 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### 内置浏览器直连操控和视觉模型直读图片（v2.0.6）
+
+- **内置浏览器开箱即用。** 主会话可直接调用 `browser_open` 打开或切换内置浏览器页签，右侧工作台自动跟随显示，不再需要预先点击「允许读取 / 允许操作」。写操作按当前对话权限审批，密码/验证码/文件输入框继续受保护，随时可点「我来接管」暂停 AI 并手动操作。详见[浏览器直连操作与接管](docs/29-browser.md#164-会话直连操作与接管)。
+- **完整的浏览器交互与视觉查看。** 主会话支持截取视口、整页或单元素画面（`browser_screenshot`），支持滚动、悬停、等待、前进/后退/刷新与输入后提交，兼容子 `iframe`、自定义 ARIA 下拉与非语义可聚焦控件，并可列出/新建/切换页签（`browser_tabs`）及查看控制台报错和失败请求明细。
+- **图像识别更灵活。** 设置页新增「图像识别超时」配置（默认 180 秒）；当主会话所选模型本身支持图像输入时，可直接读取随对话附带的 PNG / JPEG 图片，无需绕道图像处理员。
+
 ### 跨项目会话、定时唤醒和长对话（v2.0.5）
 
 - **跨项目查证。** 让助手到旧项目核对实现。子会话默认只读，能追问和回传结论。助手也能查找已有会话、读取最近的可见对话并发消息。点击「来自」或「发给」即可切换。委派结束后，在子会话里发消息或刷新页面，都会留在子会话。新内容不会自动发回父会话。详见[跨项目会话](docs/15-assistant.md#跨项目会话)。
@@ -317,16 +323,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.5** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.6** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-2.0.5-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.5_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.5_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-2.0.5-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-2.0.5-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-2.0.5-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.0.6-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.6_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.6_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.0.6-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.0.6-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.0.6-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -373,7 +379,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_2.0.5_amd64.deb
+sudo apt install ./agent-workflow_2.0.6_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -381,8 +387,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-2.0.5-x86_64.AppImage
-./agent-workflow-2.0.5-x86_64.AppImage
+chmod +x agent-workflow-2.0.6-x86_64.AppImage
+./agent-workflow-2.0.6-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。
