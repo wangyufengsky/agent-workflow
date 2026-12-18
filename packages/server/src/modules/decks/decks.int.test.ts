@@ -5,9 +5,11 @@ import {
   AssistantPage,
   createConversationOp,
   createDeckOp,
+  DEFAULT_DECK_THEME,
   type DeckDTO,
   DeckRunKind,
   DeckStatus,
+  DeckThemeId,
   deleteDeckOp,
   deleteProjectOp,
   ErrorCode,
@@ -25,8 +27,10 @@ import {
   sendAssistantMessageOp,
   stopDeckOp,
   TaskStatus,
+  ThemePreference,
   updateDeckOp,
   updateOutlineOp,
+  updateSettingsOp,
   updateSlideOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -212,6 +216,39 @@ describe('指定版本作为 PPT 资料', () => {
 });
 
 describe('PPT', () => {
+  it('省略风格时默认浦发银行，不受应用主题影响', async () => {
+    expect((await t.call(updateSettingsOp, { 'ui.theme': ThemePreference.Dracula })).status).toBe(200);
+    const deck = await outlined({ brief: '季度经营汇报' });
+    expect(deck.theme).toBe(DEFAULT_DECK_THEME);
+    expect(deck.theme).toBe(DeckThemeId.SpdbBank);
+    const summaries = (await t.call(listDecksOp, {})).body.items;
+    expect(summaries.find((item) => item.id === deck.id)?.theme).toBe(DeckThemeId.SpdbBank);
+  });
+
+  it('显式选择新旧风格均有效，非法风格返回校验错误', async () => {
+    const current = await outlined({ brief: '新版模板', theme: DeckThemeId.SpdbBank });
+    expect(current.theme).toBe(DeckThemeId.SpdbBank);
+
+    const legacy = await outlined({ brief: '旧版模板', theme: DeckThemeId.ClaudeCode });
+    expect(legacy.theme).toBe(DeckThemeId.ClaudeCode);
+
+    const before = (await t.call(listDecksOp, {})).body.items.length;
+    const invalid = await t.call(createDeckOp, {
+      brief: '非法风格',
+      theme: 'not_a_theme' as DeckThemeId,
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
+    expect((await t.call(listDecksOp, {})).body.items).toHaveLength(before);
+  });
+
+  it('旧稿只改标题时保留已保存的风格', async () => {
+    const legacy = await outlined({ brief: '沿用旧风格的文稿', theme: DeckThemeId.Codex });
+    const renamed = (await t.call(updateDeckOp, { id: legacy.id, title: '改过的标题' })).body;
+    expect(renamed).toMatchObject({ title: '改过的标题', theme: DeckThemeId.Codex });
+    expect((await get(legacy.id)).theme).toBe(DeckThemeId.Codex);
+  });
+
   it('从任务结果出大纲：只读会话、资料快照、页数校验；确认后逐页制作直到完成', async () => {
     const { project, repo } = await addProject(t, { files: { 'src/greet.ts': 'export const greet = () => "hi";\n' } });
     const task = await taskInReview(t, project.id, { 'src/greet.ts': 'export const greet = () => "hello";\n' });

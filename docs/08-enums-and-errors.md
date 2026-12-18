@@ -197,6 +197,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 | 枚举 | 值 | 说明 |
 | --- | --- | --- |
+| `DeckThemeId` | `spdb_bank` · `default` · `claude_code` · `codex` · `deepseek` · `dracula` | PPT 专用风格；`spdb_bank` 为浦发银行且是新建默认值，其余五项沿用应用主题的幻灯片调色板（`DECK_SLIDE_PALETTES`）。不扩展 `ThemeId`、`ThemePreference` 或 `ui.theme`（23 §5.2） |
 | `DeckStatus` | `outlining` · `outline_ready` · `failed` · `generating` · `incomplete` · `ready` | PPT 的显示状态，由页面与最近一次 AI 工作的尝试状态推导（`deckStatusOf`，`shared/deck/status.ts`，23 §4.3），不存储 |
 | `DeckRunKind` | `outline` · `slides` | 一次 AI 工作做什么，由其尝试的 kind 推导（`deckRunKindOf`） |
 | `DeckExportFormat` | `pptx` · `pdf` | PPT 导出的文件（23 §6）；`pdf` 只在桌面应用；助手 `export_deck` 的 `format` |
@@ -369,6 +370,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `GIT_REVIEW_FINDINGS_MAX` | 50（一次审查的问题数，27 §4.4） |
 | `GIT_REVIEW_SUMMARY_MAX_CHARS` / `GIT_REVIEW_FINDING_TITLE_MAX_CHARS` / `GIT_REVIEW_FINDING_TEXT_MAX_CHARS` | 2000 / 120 / 2000 |
 | `COMMIT_DRAFT_DIFF_MAX_BYTES` | 60000（草拟提交信息时交给 AI 的 diff，27 §7.3） |
+| `DEFAULT_DECK_THEME` | `spdb_bank`（未指定风格的新 PPT；`decks.create` 与助手/协作创建共用，前端也引用同一个参数值） |
 | `DECK_BRIEF_MAX_CHARS` | 4000（PPT 的要求） |
 | `DECK_TITLE_MAX_CHARS` | 60（PPT 标题；创建时取要求的首行，大纲返回后用 AI 给的标题） |
 | `DECK_MATERIALS_MAX` | 10（一份 PPT 的资料数） |

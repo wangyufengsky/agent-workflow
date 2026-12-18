@@ -1,4 +1,15 @@
 import { z } from 'zod';
+import { ThemeId } from './ui.ts';
+
+/** A PPT's visual theme. Banking is a deck-only theme and does not alter the application's appearance. */
+export const DeckThemeId = {
+  SpdbBank: 'spdb_bank',
+  ...ThemeId,
+} as const;
+export type DeckThemeId = (typeof DeckThemeId)[keyof typeof DeckThemeId];
+export const DECK_THEME_IDS = Object.values(DeckThemeId);
+export const DEFAULT_DECK_THEME = DeckThemeId.SpdbBank;
+export const deckThemeIdSchema = z.enum(DeckThemeId);
 
 /** A PPT's status, derived from its pages and its latest AI work (23 §4.3); not stored. */
 export const DeckStatus = {

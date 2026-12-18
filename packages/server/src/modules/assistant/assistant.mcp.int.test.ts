@@ -15,6 +15,7 @@ import {
   createProjectOp,
   createTaskOp,
   DeckMaterialKind,
+  DeckThemeId,
   DesignSectionKind,
   DesignStatus,
   ErrorCode,
@@ -356,7 +357,10 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
 
       const ordinary = await call('decks_create', { ...request, materials: [text] });
       expect(ordinary.isError).toBe(false);
-      expect(createDeckOp.output.parse(ordinary.body)).toMatchObject({ brief: request.brief });
+      expect(createDeckOp.output.parse(ordinary.body)).toMatchObject({
+        brief: request.brief,
+        theme: DeckThemeId.SpdbBank,
+      });
       expect((await t.call(listConfirmationsOp, { id: conversationId })).body.items).toHaveLength(cards.length);
       await t.fake.settled();
     },

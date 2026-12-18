@@ -7,6 +7,7 @@ import { ROUTE_IDS } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import styles from './ppt.module.css';
 import { deckQuery } from './ppt.queries.ts';
+import { waitForPrintImages } from './print-assets.ts';
 import { SLIDE_WIDTH } from './slide/geometry.ts';
 import { SlideView } from './slide/slide-view.tsx';
 
@@ -33,8 +34,25 @@ export function PptPrintPage() {
   const deck = useQuery(deckQuery(deckId));
   const { isSuccess, error } = deck;
   useEffect(() => {
-    if (isSuccess) void document.fonts.ready.then(() => window.aw?.printSettled({ ok: true }));
-    else if (error !== null) window.aw?.printSettled({ ok: false, error: errorInfoOf(error) });
+    if (error !== null) {
+      window.aw?.printSettled({ ok: false, error: errorInfoOf(error) });
+      return;
+    }
+    if (!isSuccess) return;
+    void Promise.all([
+      document.fonts.ready,
+      waitForPrintImages([...document.querySelectorAll<HTMLImageElement>('img[data-spdb-asset]')]),
+    ])
+      .then(() => window.aw?.printSettled({ ok: true }))
+      .catch((reason: unknown) =>
+        window.aw?.printSettled({
+          ok: false,
+          error: {
+            code: ErrorCode.InternalError,
+            message: reason instanceof Error ? reason.message : 'PPT print assets could not be loaded',
+          },
+        }),
+      );
   }, [isSuccess, error]);
 
   if (deck.isError) return <ErrorState error={deck.error} />;

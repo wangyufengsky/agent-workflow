@@ -609,13 +609,13 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 
 ## 13e. PPT（v1.2）
 
-见 [23-ppt.md §8](23-ppt.md#8-api操作清单)。全部 `expose.assistant = true`、不进命令面板（D96）；改动内容的 write 操作在有 AI 工作进行中时 409 `DECK_BUSY`；发起 AI 工作时 opencode 未就绪 503。`model` 同知识问答（`provider/model`、`null` 或省略）。
+见 [23-ppt.md §8](23-ppt.md#8-api操作清单)。全部 `expose.assistant = true`、不进命令面板（D96）；改动内容的 write 操作在有 AI 工作进行中时 409 `DECK_BUSY`；发起 AI 工作时 opencode 未就绪 503。`model` 同知识问答（`provider/model`、`null` 或省略）。`theme` 使用 `DeckThemeId`（`spdb_bank` 与原五个应用主题值）；`POST /decks` 省略时由服务端保存 `DEFAULT_DECK_THEME`（`spdb_bank`），不跟随 `ui.theme`。`PATCH` 显式提供时才改变已保存的风格。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
 | GET | `/decks?projectId&query&limit&cursor` | `decks.list` | read | `{ items: DeckSummaryDTO[], nextCursor }`，按 `updated_at` 倒序；`query` 匹配标题 |
 | GET | `/decks/:id` | `decks.get` | read | `DeckDTO`（要求、资料、理解、全部页、AI 工作记录、显示状态）；404 `DECK_NOT_FOUND` |
-| POST | `/decks` | `decks.create` | write | `{ brief, projectId?, materials, slideCount?, theme?, model? }` → 201 `DeckDTO` 并开始写大纲；`materials` 的 `{ kind: web, url }` 由后端按网站规则只读打开并存正文快照（同 `browser.readUrl`）：不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`、打不开、超时或页面本身返回 HTTP 错误（`details.status`；页面里的图片、脚本失败不算）`BROWSER_READ_FAILED`；`{ kind: design, refId }` 冻结有已完成章节的设计，`{ kind: git_review, refId }` 冻结已成功的审查或对比报告。两者正文各按资料字符上限截断，后续修改来源不影响快照；资料来自多个项目、任务没有结果、对话没有回答、资料超过 `DECK_MATERIALS_MAX_CHARS` 为 400；`produces: deck` |
+| POST | `/decks` | `decks.create` | write | `{ brief, projectId?, materials, slideCount?, theme?, model? }` → 201 `DeckDTO` 并开始写大纲；`theme` 为 `DeckThemeId`，省略默认为 `spdb_bank`；`materials` 的 `{ kind: web, url }` 由后端按网站规则只读打开并存正文快照（同 `browser.readUrl`）：不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`、打不开、超时或页面本身返回 HTTP 错误（`details.status`；页面里的图片、脚本失败不算）`BROWSER_READ_FAILED`；`{ kind: design, refId }` 冻结有已完成章节的设计，`{ kind: git_review, refId }` 冻结已成功的审查或对比报告。两者正文各按资料字符上限截断，后续修改来源不影响快照；资料来自多个项目、任务没有结果、对话没有回答、资料超过 `DECK_MATERIALS_MAX_CHARS` 为 400；`produces: deck` |
 | PATCH | `/decks/:id` | `decks.update` | write | `{ title?, theme? }`，不调用 AI |
 | POST | `/decks/:id/outline/revise` | `decks.reviseOutline` | write | `{ instruction?, model? }`：按意见重写大纲；不带意见为重新写（大纲失败后重试）；已确认大纲 409 `STATE_TRANSITION_INVALID` |
 | PUT | `/decks/:id/outline` | `decks.updateOutline` | write | `{ slides: [{ id?, layout, title, points }] }`：整体替换；已确认 409 |

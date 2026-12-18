@@ -1,5 +1,5 @@
-import { STATUS_TONES, THEME_IDS } from '@aw/shared';
-import { DESIGN_CODE_TOKENS } from '@aw/shared/theme';
+import { DECK_THEME_IDS, STATUS_TONES, THEME_IDS } from '@aw/shared';
+import { DECK_SLIDE_PALETTES, DESIGN_CODE_TOKENS } from '@aw/shared/theme';
 import { describe, expect, it } from 'vitest';
 import { THEMES } from './registry.ts';
 import type { ThemeTokenName } from './tokens.ts';
@@ -142,10 +142,18 @@ describe.each(THEME_IDS)('主题 %s 对比度', (id) => {
       expect(contrast(color('on-brand'), color(fill)), `on-brand on ${fill}`).toBeGreaterThanOrEqual(MIN);
     }
   });
+});
 
-  it('PPT 调色板：正文、次要文字与强调色在页面与卡片底上，填充上的文字，代码 ≥ 4.5:1（23 §5.2）', () => {
-    const p = THEMES[id].slides;
-    const c = (value: string) => parseColor(value);
+it('应用主题仍为五套，浦发银行只用于 PPT', () => {
+  expect(THEME_IDS).toHaveLength(5);
+  expect([...THEME_IDS]).not.toContain('spdb_bank');
+});
+
+describe.each(DECK_THEME_IDS)('PPT 主题 %s 调色板', (id) => {
+  const p = DECK_SLIDE_PALETTES[id];
+  const c = (value: string) => parseColor(value);
+
+  it('正文、次要文字与强调色在页面与卡片底上，填充上的文字，代码 ≥ 4.5:1（23 §5.2）', () => {
     for (const background of ['bg', 'surface'] as const) {
       for (const text of ['ink', 'sub', 'accent'] as const) {
         expect(contrast(c(p[text]), c(p[background])), `${text} on ${background}`).toBeGreaterThanOrEqual(MIN);
@@ -153,7 +161,10 @@ describe.each(THEME_IDS)('主题 %s 对比度', (id) => {
     }
     expect(contrast(c(p.onFill), c(p.fill)), 'onFill on fill').toBeGreaterThanOrEqual(MIN);
     expect(contrast(c(p.codeInk), c(p.codeBg)), 'codeInk on codeBg').toBeGreaterThanOrEqual(MIN);
-    for (const value of Object.values(p)) expect(value, 'opaque #rrggbb').toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it('所有颜色均为不透明 #rrggbb', () => {
+    for (const value of Object.values(p)) expect(value).toMatch(/^#[0-9a-f]{6}$/);
   });
 });
 

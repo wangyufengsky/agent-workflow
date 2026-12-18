@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { inflateRawSync } from 'node:zlib';
+import { ErrorCode } from '@aw/shared';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { API_BASE, AUTH } from './env.ts';
+import { API_BASE, AUTH, E2E_TOKEN } from './env.ts';
 import {
   appTool,
   box,
@@ -23,20 +25,34 @@ const tool = (name: string, args: Record<string, unknown>): FakeStep => ({ type:
 const slide = (page: number, content: Record<string, unknown>, notes = ''): FakeStep =>
   tool('submit_slide', { page, content, notes });
 
-/** File names inside a zip, read from its local file headers (they are stored uncompressed). */
-function zipEntries(bytes: Buffer): string[] {
-  const names: string[] = [];
-  for (
-    let at = bytes.indexOf('PK\u0003\u0004', 0, 'latin1');
-    at >= 0;
-    at = bytes.indexOf('PK\u0003\u0004', at + 4, 'latin1')
-  ) {
-    const length = bytes.readUInt16LE(at + 26);
-    const extra = bytes.readUInt16LE(at + 28);
-    names.push(bytes.toString('utf8', at + 30, at + 30 + length));
-    at += 30 + length + extra;
+/** Entries of an OOXML zip, inflated, so the test checks what PowerPoint will actually read. */
+function unzipEntries(bytes: Buffer): Map<string, Buffer> {
+  const directoryEnd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (directoryEnd < 0) throw new Error('Missing ZIP directory');
+  const count = bytes.readUInt16LE(directoryEnd + 10);
+  let position = bytes.readUInt32LE(directoryEnd + 16);
+  const entries = new Map<string, Buffer>();
+  for (let i = 0; i < count; i += 1) {
+    if (bytes.readUInt32LE(position) !== 0x02014b50) throw new Error('Invalid ZIP directory entry');
+    const method = bytes.readUInt16LE(position + 10);
+    const compressed = bytes.readUInt32LE(position + 20);
+    const nameLength = bytes.readUInt16LE(position + 28);
+    const extraLength = bytes.readUInt16LE(position + 30);
+    const commentLength = bytes.readUInt16LE(position + 32);
+    const local = bytes.readUInt32LE(position + 42);
+    const name = bytes.toString('utf8', position + 46, position + 46 + nameLength);
+    const localNameLength = bytes.readUInt16LE(local + 26);
+    const localExtraLength = bytes.readUInt16LE(local + 28);
+    const payload = bytes.subarray(
+      local + 30 + localNameLength + localExtraLength,
+      local + 30 + localNameLength + localExtraLength + compressed,
+    );
+    if (method === 0) entries.set(name, payload);
+    else if (method === 8) entries.set(name, inflateRawSync(payload));
+    else throw new Error(`Unexpected ZIP compression method ${method}`);
+    position += 46 + nameLength + extraLength + commentLength;
   }
-  return names;
+  return entries;
 }
 
 test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
@@ -63,6 +79,12 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   await page.getByRole('link', { name: '做成 PPT' }).click();
   await expect(page.getByRole('heading', { name: '做一份 PPT' })).toBeVisible();
   await expect(page.getByLabel('项目代码')).toHaveValue(project.id);
+  const themePicker = page.getByRole('radiogroup', { name: '风格' });
+  const themeChoices = themePicker.getByRole('radio');
+  await expect(themeChoices).toHaveCount(6);
+  await expect(themeChoices.first()).toBeChecked();
+  await expect(themePicker).toContainText('浦发银行');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'codex');
   await page.getByLabel('这份 PPT 讲什么').fill('向团队汇报退款改造');
   await page.getByRole('button', { name: '文字或文件' }).click();
   await page.getByLabel('添加文字').fill('退款列表超过 10 万条时接口要 8 秒。\n改成分页后 200 毫秒。');
@@ -74,6 +96,9 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
 
   // The outline, with what the AI understood.
   await expect(page).toHaveURL(/\/ppt\/[0-9a-f-]+$/);
+  const deckId = new URL(page.url()).pathname.split('/')[2];
+  const storedOutline = await (await request.get(`${API_BASE}/decks/${deckId}`, { headers: AUTH })).json();
+  expect(storedOutline.theme).toBe('spdb_bank');
   await expect(page.getByRole('region', { name: 'AI 的理解' })).toContainText('团队同事 · 约 10 分钟');
   await expect(page.getByRole('heading', { name: '订单服务退款改造' })).toBeVisible();
   const pages = page.getByTestId('outline-page');
@@ -113,12 +138,21 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
     const button = await box(thumb);
     expect((await box(thumb.getByTestId('slide-canvas'))).right).toBeLessThanOrEqual(button.right - 2);
   }
-  await expect(page.getByTestId('slide-preview')).toContainText('订单服务退款改造');
+  const preview = page.getByTestId('slide-preview');
+  await expect(preview).toContainText('订单服务退款改造');
   await expect(page.getByRole('button', { name: '导出 PowerPoint' })).toBeEnabled();
+  const canvasTheme = preview.getByTestId('slide-canvas');
+  await expect(canvasTheme).toHaveAttribute('data-deck-theme', 'spdb_bank');
+  await expect
+    .poll(() => canvasTheme.evaluate((el) => getComputedStyle(el).backgroundColor))
+    .toBe('rgb(255, 255, 255)');
+  const coverArt = preview.locator('img[data-spdb-asset="cover"]');
+  await expect(coverArt).toBeVisible();
+  await expect.poll(() => coverArt.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(1280);
 
   // A page edited by hand: the preview follows.
   await page.getByRole('button', { name: '第 2 页 接口为什么慢' }).click();
-  const preview = page.getByTestId('slide-preview');
+  await expect(preview.locator('img[data-spdb-asset="footer"]')).toBeVisible();
   await expect(preview).toContainText('超过 10 万条时 8 秒');
   const bullets = page.getByLabel('要点（每行一条）');
   await bullets.fill('超过 10 万条时 **8 秒**\n导出只能半夜跑');
@@ -151,20 +185,57 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   await page.getByRole('button', { name: '恢复上一版' }).click();
   await expect(preview).toContainText('客服 经常收到投诉');
 
-  // Another theme: shown at once, nothing is made again.
+  // The default bank template exports first: brand artwork lives in the masters, text stays native and notes remain.
+  const spdbDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出 PowerPoint' }).click();
+  const spdbFile = await spdbDownload;
+  expect(spdbFile.suggestedFilename()).toBe('订单服务退款改造.pptx');
+  const spdbEntries = unzipEntries(readFileSync(await spdbFile.path()));
+  const spdbSlideXml = [...spdbEntries]
+    .filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+    .map(([, bytes]) => bytes.toString('utf8'))
+    .join('\n');
+  expect(spdbSlideXml).toContain('订单服务退款改造');
+  expect(spdbSlideXml).toContain('客服 经常收到投诉');
+  expect(spdbSlideXml).not.toContain('<p:pic>');
+  expect([...spdbEntries.keys()].filter((name) => /^ppt\/media\/image-\d+-\d+\.png$/.test(name))).toHaveLength(4);
+  const spdbNotesXml = [...spdbEntries]
+    .filter(([name]) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(name))
+    .map(([, bytes]) => bytes.toString('utf8'))
+    .join('\n');
+  expect(spdbNotesXml).toContain('先讲现象');
+
+  // Another theme: shown at once, nothing is made again; the chosen theme survives a reload.
   await page.getByLabel('风格').selectOption('default');
   await expect
     .poll(() => preview.getByTestId('slide-canvas').evaluate((el) => getComputedStyle(el).backgroundColor))
     .toBe('rgb(14, 15, 18)');
+  await expect(preview.locator('img[data-spdb-asset]')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel('风格')).toHaveValue('default');
+  await expect(preview.getByTestId('slide-canvas')).toHaveAttribute('data-deck-theme', 'default');
+  await expect(preview.locator('img[data-spdb-asset]')).toHaveCount(0);
+  await page.getByRole('button', { name: '第 2 页 接口为什么慢' }).click();
+  await expect(preview).toContainText('客服 经常收到投诉');
 
-  // PowerPoint: one slide per page, with notes.
+  // PowerPoint in another theme: one slide per page, with notes and no bank artwork.
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出 PowerPoint' }).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe('订单服务退款改造.pptx');
-  const entries = zipEntries(readFileSync(await file.path()));
-  expect(entries.filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))).toHaveLength(3);
-  expect(entries.filter((n) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(n)).length).toBeGreaterThan(0);
+  const entries = unzipEntries(readFileSync(await file.path()));
+  expect([...entries.keys()].filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))).toHaveLength(3);
+  expect(
+    [...entries.keys()].filter((name) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(name)).length,
+  ).toBeGreaterThan(0);
+  expect([...entries.keys()].filter((name) => /^ppt\/media\/.+/.test(name))).toHaveLength(0);
+
+  // Back to the bank template for the show and the print view.
+  await page.getByLabel('风格').selectOption('spdb_bank');
+  await expect
+    .poll(() => preview.getByTestId('slide-canvas').evaluate((el) => getComputedStyle(el).backgroundColor))
+    .toBe('rgb(255, 255, 255)');
+  await expect(preview.locator('img[data-spdb-asset="footer"]')).toBeVisible();
 
   // The show: arrows page through, Esc goes back to the page shown.
   await page.getByRole('button', { name: '放映' }).click();
@@ -175,10 +246,15 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('slide-preview')).toContainText('客服 经常收到投诉');
 
-  // The print view the desktop app prints to PDF: every page once.
-  const deckId = new URL(page.url()).pathname.split('/')[2];
+  // The print view the desktop app prints to PDF: every page once, with its decoded brand artwork.
   await page.goto(`/ppt/${deckId}/print`);
-  await expect(page.getByTestId('ppt-print').getByTestId('slide-canvas')).toHaveCount(3);
+  const print = page.getByTestId('ppt-print');
+  await expect(print.getByTestId('slide-canvas')).toHaveCount(3);
+  const printImages = print.locator('img[data-spdb-asset]');
+  await expect(printImages).toHaveCount(3);
+  await expect
+    .poll(() => printImages.evaluateAll((images) => images.map((image) => (image as HTMLImageElement).naturalWidth)))
+    .toEqual([1280, 1280, 1280]);
 
   // The list shows it with its first page.
   await page.goto('/ppt');
@@ -191,6 +267,7 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   await page.getByRole('link', { name: '← PPT' }).click();
   await expect(page).toHaveURL(/\/ppt$/);
   const stored = await (await request.get(`${API_BASE}/decks/${deckId}`, { headers: AUTH })).json();
+  expect(stored.theme).toBe('spdb_bank');
   const [cover] = stored.slides;
   const changed = await request.put(`${API_BASE}/decks/${deckId}/slides/${cover.id}`, {
     headers: AUTH,
@@ -211,8 +288,53 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   await panel.getByLabel('发给助手的消息').press('ControlOrMeta+Enter');
   const assistantFile = await exported;
   expect(assistantFile.suggestedFilename()).toBe('订单服务退款改造.pptx');
-  expect(readFileSync(await assistantFile.path()).toString('utf8')).toContain('助手导出前改的封面');
+  const assistantEntries = unzipEntries(readFileSync(await assistantFile.path()));
+  const assistantSlideXml = [...assistantEntries]
+    .filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+    .map(([, bytes]) => bytes.toString('utf8'))
+    .join('\n');
+  expect(assistantSlideXml).toContain('助手导出前改的封面');
+  expect([...assistantEntries.keys()].filter((name) => /^ppt\/media\/.+\.png$/.test(name))).toHaveLength(4);
   await expect(page).toHaveURL(new RegExp(`/ppt/${deckId}$`));
+
+  // A new deck still starts from the bank template, even under another app theme.
+  await page.goto('/ppt/new');
+  await expect(page.getByRole('heading', { name: '做一份 PPT' })).toBeVisible();
+  const nextThemeChoices = page.getByRole('radiogroup', { name: '风格' }).getByRole('radio');
+  await expect(nextThemeChoices).toHaveCount(6);
+  await expect(nextThemeChoices.first()).toBeChecked();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'codex');
+
+  // If a brand image cannot be decoded, the print view reports failure instead of allowing a partial PDF.
+  await page.addInitScript((apiToken) => {
+    const probe = window as unknown as {
+      aw: {
+        apiToken: string;
+        browser: { onShortcut: () => () => void };
+        companion: { surface: null };
+        printSettled: (result: unknown) => void;
+        setLaunchPreferences: () => void;
+      };
+      __printSettled?: unknown;
+    };
+    probe.aw = {
+      apiToken,
+      browser: { onShortcut: () => () => undefined },
+      companion: { surface: null },
+      printSettled: (result) => {
+        probe.__printSettled = result;
+      },
+      setLaunchPreferences: () => undefined,
+    };
+    HTMLImageElement.prototype.decode = () => Promise.reject(new Error('forced image decode failure'));
+  }, E2E_TOKEN);
+  await page.goto(`/ppt/${deckId}/print`);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __printSettled?: unknown }).__printSettled))
+    .toEqual({
+      ok: false,
+      error: { code: ErrorCode.InternalError, message: 'forced image decode failure' },
+    });
 });
 
 test('J32 网页资料：输入地址添加网页 → 生成大纲，网页正文按网站规则只读读取一次并保存（29 §2.8）', async ({

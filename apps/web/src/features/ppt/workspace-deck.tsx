@@ -1,4 +1,4 @@
-import { type DeckSlideDTO, DeckStatus, isAttemptActive, type ThemeId } from '@aw/shared';
+import { type DeckSlideDTO, DeckStatus, type DeckThemeId, isAttemptActive } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useRef } from 'react';
@@ -24,7 +24,7 @@ function revealEditor(editor: HTMLDivElement | null) {
   editor?.scrollIntoView({ block: 'nearest' });
 }
 
-function PagePreview({ page, theme }: { page: DeckSlideDTO; theme: ThemeId }) {
+function PagePreview({ page, theme }: { page: DeckSlideDTO; theme: DeckThemeId }) {
   const ref = useRef<HTMLDivElement>(null);
   const width = useWidth(ref);
   return (

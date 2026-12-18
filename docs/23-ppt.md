@@ -1,6 +1,6 @@
-# 23 · PPT 制作（v1.2）
+# 23 · PPT 制作（v1.2，2026-12-18 增加浦发银行默认模板）
 
-> 状态：**v1.2 已实现**（P-01…P-10，见 [05](05-dev-plan.md#v12--ppt-制作)）。设计已由用户确认（D93–D96，2026-10-22，按推荐方案）。
+> 状态：**v1.2 已实现**（P-01…P-10，见 [05](05-dev-plan.md#v12--ppt-制作)）；2026-12-18 按 [55](55-ppt-spdb-default.md) 增加默认浦发银行模板（P-11…P-15，D239）。设计已由用户确认（D93–D96，2026-10-22，按推荐方案）。
 >
 > 实现说明（与最初设计的差异，正文已按实现改写）：尝试分为 `deck_outline` 与 `deck_slides` 两类（同一会话中 `continueSession` 换 kind），`deck_runs` 不另存类型；`submit_slide` 按**页码**提交（`page`），不用页 id，校验失败统一为 `VALIDATION_FAILED`（`details.issues` 指出字段与上限），不另设 `DECK_OUTLINE_INVALID` / `DECK_SLIDE_INVALID`；删除项目不检查进行中的 PPT 工作（PPT 的 `project_id` 置空，会话照常在原目录中只读）；「这一页」面板只按字段改文字，换版式交给「让 AI 改」；代码版式为等宽纯文字（不做语法高亮，PPT 主题与应用主题无关，shiki 的配色取应用令牌）；删除在工作台页头而不是列表卡片的菜单；导出为页头的两个按钮；按意见重写大纲的意见可以省略（大纲失败后的「重试」即重新写）；PPT 的用量暂不计入「质量与用量」（19 只统计任务与知识问答，见 §11）；打印视图向 main 报告「可以打印 / 失败原因」而不是只报告完成（评审发现：PPT 读不出来时导出会一直等待）。
 
@@ -26,7 +26,7 @@
 
 ### 1.3 原则
 
-- **AI 写内容，应用负责排版**（D93）：AI 只产出结构化的幻灯片内容（选哪种版式、每个位置写什么字），由应用的内置版式与应用主题渲染。AI 不写 HTML / CSS，所以每一页都整齐、可校验、换主题不用重新生成。
+- **AI 写内容，应用负责排版**（D93）：AI 只产出结构化的幻灯片内容（选哪种版式、每个位置写什么字），由应用的内置版式与所选 PPT 模板渲染。AI 不写 HTML / CSS，所以每一页都整齐、可校验、换风格不用重新生成。
 - **大纲先过目**（D95）：生成大纲后停下来等你确认或修改，确认后才逐页制作——大纲阶段改一句话的成本远低于做完再返工。
 - **全程只读**：AI 可以读项目代码，但不能改文件、不能跑写命令，与知识问答的研究员同一套只读边界（18 §5.1）。
 - **不是第二套执行机制**：每次 AI 工作（出大纲、做页面、改页面）= 一次 `deck_outline` 或 `deck_slides` 类尝试，会话、超时、提醒、中断、会话流、权限请求、用量统计都复用尝试模块（09 §4、12）。
@@ -64,7 +64,7 @@
 │         📁 订单服务（读取代码）  ✕                                 │
 │         ✅ T-12 退款单分页查询与导出（任务结果）  ✕                  │
 │  页数   ◉ 让 AI 决定  ○ [ 8 ] 页                                  │
-│  风格   [默认] [Claude Code] [Codex] [DeepSeek] [Dracula] ← 封面缩略图│
+│  风格   [浦发银行] [默认] [Claude Code] [Codex] [DeepSeek] [Dracula] ← 封面缩略图│
 │                                     模型 [默认 ▾]   [生成大纲 ⌘↵] │
 └────────────────────────────────────────────────────────────────┘
 ```
@@ -78,7 +78,7 @@
   - **网页**（v1.3，29 §2.8）：输入 http(s) 地址。点「生成大纲」时应用用网站会话只读打开（与助手读网页 `browser.readUrl` 相同：按设置里的网站规则一律只读、沿用「网站登录」的登录状态、30 秒期限），快照标题、最终地址与页面正文。不允许的地址、要登录、打不开或页面本身返回 HTTP 错误（如 404，页面里的图片、脚本失败不算）时创建失败并显示对应错误，不建 PPT。不关联项目。
   - 资料都在**创建时快照**进 PPT（§3），之后任务、对话或网页变化不影响这份 PPT。资料总字数超过 `DECK_MATERIALS_MAX_CHARS` 时不能提交，并提示去掉哪一项。
 - **页数**：默认「让 AI 决定」（AI 在 `DECK_AUTO_SLIDES_MIN`–`DECK_AUTO_SLIDES_MAX` 页之间选），或指定 1–`DECK_MAX_SLIDES` 页。
-- **风格**：五套主题（与应用主题同名、同色系，§5.2），默认当前应用主题；之后随时可换，不需要重新生成。
+- **风格**：六套 PPT 风格（§5.2）。首项「浦发银行」默认选中，不随应用当前主题变化；其余五套与应用主题同名、同色系。新建后随时可换，不需要重新生成。
 - **模型**：与知识问答相同的模型选择（D67 ④），默认 `ai.defaultModel`。
 - 点「生成大纲」→ 创建 PPT 并立即跳到工作台（「正在写大纲」）。opencode 未就绪时按钮下方显示原因，什么都不创建。
 
@@ -175,7 +175,7 @@
 | title_edited | INTEGER(bool) | 用户改过名 |
 | brief | TEXT | 要求原文 |
 | slide_count_target | INTEGER NULL | 指定的页数；NULL = 让 AI 决定 |
-| theme | TEXT | `ThemeId` |
+| theme | TEXT | `DeckThemeId`：新文稿默认 `spdb_bank`；旧文稿保留已保存的 `default` / `claude_code` / `codex` / `deepseek` / `dracula` |
 | understanding | TEXT(JSON) NULL | `DeckUnderstanding`：`{ audience, duration, assumptions: string[] }`，随大纲提交 |
 | outline_confirmed_at | INTEGER NULL | 确认大纲的时间；只写一次。之前为大纲阶段，之后为制作阶段 |
 | created_at / updated_at | INTEGER | 列表按 `updated_at` 倒序 |
@@ -295,12 +295,15 @@ AI 提交、应用保存与渲染的都是 `SlideContent`（`shared/contracts/de
 - 每页另有 `notes`（讲稿，≤ `SLIDE_NOTES_MAX_CHARS`）。
 - 没有配图、图标与图表（D93 的代价；§11）。流程与架构用 `steps` / `cards` 表达。
 
-### 5.2 主题（与应用主题相同，D152、D154）
+### 5.2 模板与调色板（PPT 专用，D152、D154、D239）
 
-- 每套应用主题（`ThemeDefinition`，14 §4）新增一组**幻灯片调色板** `slides: SlidePalette`：`bg` `surface` `ink` `sub` `accent` `onAccent` `line` `codeBg` `codeInk`，全部为不透明的 `#rrggbb`（PPTX 只接受纯色；应用令牌里有半透明色与渐变，不能直接用）。调色板只在主题文件里定义，界面渲染与 PPTX 导出都读它（一处定义，06 §1.4）。
-- 一份 PPT 的主题与应用当前主题无关：渲染时把该 PPT 主题的调色板写成幻灯片容器上的 CSS 变量（`--slide-bg` 等，不写 `:root`），所以应用是深色主题时也能正确预览一份浅色主题的 PPT。
+- `DeckThemeId`（`shared/enums/deck.ts`）是 PPT 专用的六个值：`spdb_bank`（浦发银行）与原来的 `default`、`claude_code`、`codex`、`deepseek`、`dracula`。`DEFAULT_DECK_THEME` 为 `spdb_bank`；前端新建页与服务端省略 `theme` 的创建共用它。应用自己的 `ThemeId`、`ThemePreference` 与 `ui.theme` 仍只有原来的五套，D154 不移除或改写。
+- 不再从应用主题文件读取 PPT 颜色：`DECK_SLIDE_PALETTES`（`shared/theme/deck-palettes.ts`）按 `DeckThemeId` 映射。浦发模板使用白底、深蓝文字与 `#00529b` 蓝主色；另外五个值继续引用 `THEMES[id].slides`。`SlidePalette` 的 `bg` `surface` `ink` `sub` `accent` `fill` `onFill` `line` `codeBg` `codeInk` 全为不透明 `#rrggbb`，界面渲染与 PPTX 导出读同一份定义。
+- 一份 PPT 的风格与应用当前主题无关：渲染时把该 PPT 风格的调色板写成幻灯片容器上的 CSS 变量（`--slide-bg` 等，不写 `:root`），所以应用是深色主题时也能正确预览一份白底浦发模板，换应用主题不影响新建默认值或已保存的作品。
+- **浦发银行的固定装饰**来自仓库根目录两份业务样稿中核对过的母版图形，只是业务样稿，尚未核实为现行官方标准母版。`features/ppt/slide/assets/` 只保留四张品牌 PNG：封面横幅与竖线、蓝红渐变章节背景、白色章节页脚标识、正文底部标识条；样稿文件、业务正文、讲稿、截图、作者信息与外部链接不进入应用包。`spdb-assets.ts` 以 Vite `?inline` 在构建时转成 data URL，预览、放映、打印和导出离线共用。
+- 十种版式仍由 `SlideView` / `SlideBody` 渲染；浦发风格下封面用封面装饰，章节页用渐变背景与白色标识，其余版式与尚未制作的占位页用底部标识。正文安全区为 `x=88, y=64, w=1104`，标题区高 `112`，正文与底栏间隔 `24`，底部保留 `90` 像素，最大内容到 `y=630`，不遮住 `y=660` 起的底部标识条。封面、章节、正文、表格、流程、数字与引言的预览尺寸与 PPTX 映射保持对应；`slide.module.css` 中新增规则全部限定在 `.spdbBank` 或装饰类。
 - 字体：标题与正文用系统中文字体栈（与应用相同），代码用等宽字体栈；PPTX 中写 Microsoft YaHei / Consolas（§6.2）。
-- 单测校验每套调色板：`ink` / `sub` 在 `bg` 与 `surface` 上、`onAccent` 在 `accent` 上、`codeInk` 在 `codeBg` 上对比度 ≥ 4.5:1。
+- 单测校验六套调色板：`ink` / `sub` / `accent` 在 `bg` 与 `surface` 上、`onFill` 在 `fill` 上、`codeInk` 在 `codeBg` 上对比度 ≥ 4.5:1，且全部为不透明 `#rrggbb`。
 
 ### 5.3 渲染
 
@@ -318,14 +321,15 @@ AI 提交、应用保存与渲染的都是 `SlideContent`（`shared/contracts/de
 
 ### 6.1 PDF
 
-- 桌面版：preload 新增 `exportPdf(deckId, fileName)` → Electron main 用一个隐藏窗口（同一 preload、同源）加载 `/ppt/:deckId/print`；打印视图渲染完全部页面并等字体加载完（`document.fonts.ready`）后经 preload 告诉 main「可以打印」（`printSettled({ ok: true })`）；PPT 读不出来（已删除、后端出错）时告诉 main 原因（`{ ok: false, error }`），隐藏窗口的渲染进程退出时 main 也按失败结束，所以导出总会返回：成功为保存路径，失败为 `ErrorInfo`，界面按错误码显示。main 在任何情况下都移除监听并销毁隐藏窗口。main 调 `webContents.printToPDF({ pageSize: 13.333×7.5 英寸, margins: 0, printBackground: true, preferCSSPageSize: true })`，弹出保存对话框写文件，关闭隐藏窗口；返回 `{ ok: true, path }`（取消为 `path: null`），界面提示「已导出」。渲染进程的资源路径是绝对的（`base: '/'`，覆盖 electron-vite 为 file:// 页面设的 `./`），否则直接打开 `/ppt/:id/print` 这样的多级地址时脚本加载失败（应用内刷新任意多级页面同理）。
+- 桌面版：preload 新增 `exportPdf(deckId, fileName)` → Electron main 用一个隐藏窗口（同一 preload、同源）加载 `/ppt/:deckId/print`；打印视图渲染完全部页面并等字体（`document.fonts.ready`）与全部 `img[data-spdb-asset]` 加载、解码完成后经 preload 告诉 main「可以打印」（`printSettled({ ok: true })`）。PPT 读不出来（已删除、后端出错）或任一模板图片加载、解码失败时告诉 main 原因（`{ ok: false, error }`），不会让缺图的页面进入 PDF；隐藏窗口的渲染进程退出时 main 也按失败结束，所以导出总会返回：成功为保存路径，失败为 `ErrorInfo`，界面按错误码显示。main 在任何情况下都移除监听并销毁隐藏窗口。main 调 `webContents.printToPDF({ pageSize: 13.333×7.5 英寸, margins: 0, printBackground: true, preferCSSPageSize: true })`，弹出保存对话框写文件，关闭隐藏窗口；返回 `{ ok: true, path }`（取消为 `path: null`），界面提示「已导出」。渲染进程的资源路径是绝对的（`base: '/'`，覆盖 electron-vite 为 file:// 页面设的 `./`），否则直接打开 `/ppt/:id/print` 这样的多级地址时脚本加载失败（应用内刷新任意多级页面同理）。
 - 打印视图用 `@page { size: 1280px 720px; margin: 0 }`，每页一张，与预览像素一致；文字是矢量、可选中。
 - 浏览器开发模式（没有 preload）不显示「导出 PDF」，与 `reveal_file` 相同。
 - 不需要新依赖。
 
 ### 6.2 PowerPoint（.pptx）
 
-- 用 **pptxgenjs 4.0.1**（MIT）在渲染进程生成：点「导出 PowerPoint」时按需加载（动态 `import()`，不进首屏包），每种版式一个映射函数 `toPptxSlide(content, palette)`（`features/ppt/export/pptx.ts`），把标题、要点、卡片、步骤、表格等写成 PowerPoint 原生的文本框、形状与表格，讲稿写入备注页；版面 16:9（13.333×7.5 英寸，与画布 1280×720 按 96 像素 / 英寸换算），颜色取幻灯片调色板。
+- 用 **pptxgenjs 4.0.1**（MIT）在渲染进程生成：点「导出 PowerPoint」时按需加载（动态 `import()`，不进首屏包），每种版式一个映射函数（`features/ppt/export/pptx.ts`），把标题、要点、卡片、步骤、表格等写成 PowerPoint 原生的文本框、形状与表格，讲稿写入备注页；版面 16:9（13.333×7.5 英寸，与画布 1280×720 按 96 像素 / 英寸换算），颜色取 `DECK_SLIDE_PALETTES`。
+- 浦发模板在 PPTX 中用 `defineSlideMaster` 建立正文、封面、章节三种命名版式，固定品牌 PNG 放在版式的图片对象里，因此可复用于同种页面且不会成为每页散落的图片；幻灯片本身仍只有原生文本、形状和表格，页数与讲稿保持原规则。对应地使用 `SPDB_FRAME`（`x=88, y=64, w=1104, titleH=112, gap=24, bottom=90`）以及封面、章节、引用与表格的浦发尺寸；其余五种风格继续使用原普通母版与原坐标，不产生品牌媒体。
 - 生成的字节交给保存：桌面版经 preload `saveFile(fileName, bytes)`（main 弹保存对话框并写入），浏览器开发模式用 `<a download>`（E2E 由此断言下载）。
 - **保真度**：文字都可在 PowerPoint / Keynote / WPS 中继续编辑，版面与预览接近但不完全相同——收件人机器上没有指定字体时由办公软件替换、自动换行的位置可能不同、`**强调**` 变成加粗着色的文字段、代码没有语法高亮（等宽纯文字）。界面在导出菜单的说明里写明「可在 PowerPoint 中继续编辑，版式可能略有差异；要和预览完全一致请导出 PDF」。
 
@@ -373,8 +377,8 @@ AI 提交、应用保存与渲染的都是 `SlideContent`（`shared/contracts/de
 | --- | --- | --- | --- |
 | `decks.list` | `GET /decks?projectId&query&limit&cursor` | read | 列表（`DeckSummaryDTO`），按 `updated_at` 倒序，游标分页 |
 | `decks.get` | `GET /decks/:id` | read | 详情：要求、资料（标题与类型，不含正文）、理解、全部页、显示状态、最近的工作 |
-| `decks.create` | `POST /decks` `{ brief, projectId?, materials, slideCount?, theme?, model? }` | write | 创建并开始出大纲（201）；`produces: deck`。`materials` 为 `{ kind: text, title?, content }` / `{ kind: file, title, content }` / `{ kind: task, taskId }` / `{ kind: knowledge, conversationId }` / `{ kind: artifact, taskId, artifactVersionId }` / `{ kind: web, url }` / `{ kind: design, refId }` / `{ kind: git_review, refId }`。引用类素材由后端生成快照（网页按网站规则只读读取，错误同 `browser.readUrl`）；任务或对话所属项目与 `projectId` 不一致 → `VALIDATION_FAILED` |
-| `decks.update` | `PATCH /decks/:id` `{ title?, theme? }` | write | 改名、换主题（不调用 AI） |
+| `decks.create` | `POST /decks` `{ brief, projectId?, materials, slideCount?, theme?, model? }` | write | 创建并开始出大纲（201）；`produces: deck`。`theme` 为 `DeckThemeId`，省略时保存 `DEFAULT_DECK_THEME`（`spdb_bank`），不读取 `ui.theme`；显式其他风格优先，非法值 `VALIDATION_FAILED`。`materials` 为 `{ kind: text, title?, content }` / `{ kind: file, title, content }` / `{ kind: task, taskId }` / `{ kind: knowledge, conversationId }` / `{ kind: artifact, taskId, artifactVersionId }` / `{ kind: web, url }` / `{ kind: design, refId }` / `{ kind: git_review, refId }`。引用类素材由后端生成快照（网页按网站规则只读读取，错误同 `browser.readUrl`）；任务或对话所属项目与 `projectId` 不一致 → `VALIDATION_FAILED` |
+| `decks.update` | `PATCH /decks/:id` `{ title?, theme? }` | write | 改名、换风格（不调用 AI）；只更新显式提供的字段，只改标题时保留原风格 |
 | `decks.reviseOutline` | `POST /decks/:id/outline/revise` `{ instruction, model? }` | write | 按意见重写大纲；已确认大纲后 → `STATE_TRANSITION_INVALID` |
 | `decks.updateOutline` | `PUT /decks/:id/outline` `{ slides: [{ id?, layout, title, points }] }` | write | 保存手改的大纲（整体替换；有 id 的保留，没有的新建）；已确认后 → `STATE_TRANSITION_INVALID` |
 | `decks.generate` | `POST /decks/:id/generate` `{ model? }` | write | 第一次调用时确认大纲；制作全部未制作的页（也用于「继续制作」）；没有未制作的页 → `STATE_TRANSITION_INVALID` |
@@ -393,7 +397,7 @@ AI 提交、应用保存与渲染的都是 `SlideContent`（`shared/contracts/de
 
 ```ts
 type DeckDTO = {
-  id: string; title: string; brief: string; theme: ThemeId;
+  id: string; title: string; brief: string; theme: DeckThemeId;
   status: DeckStatus; slideCountTarget: number | null;
   project: { id: string; name: string } | null;
   materials: { id: string; kind: DeckMaterialKind; title: string; refId: string | null; chars: number }[];
@@ -432,7 +436,7 @@ type SlideDTO = { id: string; seq: number; layout: SlideLayout; title: string; p
 | 多人协作、在线分享、评论 | 本地桌面应用（04 §5.3） |
 | 自由画布编辑：拖动元素位置、改字号、改单个元素的颜色 | 版式化是 D93 的核心；需要自由排版的用户导出 PPTX 后在办公软件里改 |
 | 配图、AI 生成图片、图标、数据图表 | 模型不能可靠地生成与内容一致的图；图表需要新依赖与数据来源（D80 精神）。流程与结构用 `steps` / `cards` |
-| 导入已有的 .pptx、自定义模板与品牌 | 需要解析 PPTX；五套主题已覆盖常见风格 |
+| 导入已有的 .pptx、自定义模板与品牌 | 需要解析 PPTX；当前内置六套 PPT 风格（含浦发银行品牌模板），不支持用户另行导入母版或编辑品牌 |
 | 解析 PDF / Word 等二进制资料 | 需要新依赖；文本资料与项目代码覆盖主要场景 |
 | 「讨论需求」阶段（设计稿中 AI 先提问） | 大纲本身就是最好的问题：AI 写明理解与假设，你直接改（D95） |
 | 版本历史、修订号、方案冲突（设计稿中的修订 r8、自动保存冲突） | 本地单用户，同步写库（D11）；只保留「恢复上一版」一步 |
@@ -462,9 +466,12 @@ packages/server/src/modules/decks/
 packages/server/src/modules/mcp/tools/submit-outline.tool.ts、submit-slide.tool.ts
 packages/builtin/prompts/protocol-slides.md、deck-context.md、deck-outline.md、deck-outline-revise.md、deck-slides.md、deck-slides-revise.md
 apps/web/src/features/ppt/             列表、新建、工作台（大纲、缩略图栏、预览、这一页面板）、放映、打印视图
-apps/web/src/features/ppt/slide/       十种版式组件、溢出检查
-apps/web/src/features/ppt/export/      pptx 映射（按需加载）、保存
-packages/shared/src/theme/themes/*.ts         各主题的 slides 调色板
+apps/web/src/features/ppt/slide/       十种版式组件、溢出检查、浦发品牌装饰与离线素材
+apps/web/src/features/ppt/print-assets.ts     打印前等待模板图片解码，失败显式拒绝
+apps/web/src/features/ppt/slide/assets/       四张浦发银行品牌 PNG（不含样稿正文）
+apps/web/src/features/ppt/export/      pptx 映射（按需加载）、浦发命名版式、保存
+packages/shared/src/theme/themes/*.ts         五套应用主题原有的 slides 调色板
+packages/shared/src/theme/deck-palettes.ts    DeckThemeId → SlidePalette（含浦发银行）
 apps/desktop/src/main/export.ts        exportPdf（隐藏窗口 + printToPDF）、saveFile
 ```
 
@@ -478,23 +485,28 @@ apps/desktop/src/main/export.ts        exportPdf（隐藏窗口 + printToPDF）�
 | P-02 | 表与迁移、repo；资料快照（任务、知识对话） |
 | P-03 | `aw-slides` agent、`deck_outline` / `deck_slides` 尝试、提示词；`submit_outline` / `submit_slide` |
 | P-04 | decks 服务与操作清单：创建、大纲、制作、修改、页操作、停止、删除；SSE |
-| P-05 | 幻灯片版式组件与四套调色板（对比度单测）、溢出检查 |
+| P-05 | 幻灯片版式组件与当时五套应用主题的幻灯片调色板（对比度单测）、溢出检查；现由 `DECK_SLIDE_PALETTES` 汇总，见 P-12 |
 | P-06 | 列表与新建页、其他页面的「做成 PPT」入口 |
 | P-07 | 工作台：大纲编辑、缩略图栏、预览、这一页面板、让 AI 改、恢复上一版、放映 |
 | P-08 | 导出：PDF（main + preload + 打印视图）、PPTX（pptxgenjs 映射与保存） |
 | P-09 | 助手：导航卡片、页面上下文、`AssistantPage` |
 | P-10 | 测试（§13）、J9 走查、live |
+| P-11 | 模板依据：从用户提供样稿只提取四张浦发品牌 PNG，核实封面、章节、正文与表格的几何、颜色和安全区，不携带业务内容 |
+| P-12 | 共享契约：`DeckThemeId`、六项 `DECK_THEME_IDS`、`DEFAULT_DECK_THEME`、`deckThemeIdSchema`、`DECK_SLIDE_PALETTES`；创建、更新、读取与助手入口共用，应用主题与旧稿兼容不变 |
+| P-13 | 预览与入口：新建页首项默认浦发，工作台六项可选，放映、打印、列表和缩略图使用同一调色板与装饰层，应用换肤不影响默认值 |
+| P-14 | 导出：PPTX 的浦发命名版式与原生可编辑内容，打印等待模板图解码并在失败时显式报错，旧五套导出保持原样 |
+| P-15 | 回归与发布：补充共享、集成、单元、浏览器与 Electron 验证，更新 05 / 08 / 10 / 11 / 12 / 23 与决策 D239 |
 
 ## 13. 测试
 
 | 层 | 覆盖 |
 | --- | --- |
-| 单元 | `SlideContent` 校验（每种版式的条数与字数边界、问题列表的路径与 hint）、`deckStatusOf`（每个状态）、调色板对比度、`toPptxSlide`：生成的 .pptx 用 jszip 读回，页数、每页文字与讲稿正确（测输出不测调用）、配置快照（`aw-slides` 权限）、溢出检查的缩放逻辑 |
-| 集成 | `decks.int.test.ts`（FakeOpencode）：创建 → 会话目录 / agent / 只读规则正确、首条消息含资料快照 → `submit_outline` 通过后大纲与理解写入、页数不符被拒且有 hint → 改大纲 → 生成 → 逐页 `submit_slide`（非目标页、字数超限被拒，修正后通过）→ `ready`；按意见重写大纲沿用同一会话；修改一页写 `previous`、恢复上一版；停止 → `incomplete` → 继续制作只做剩下的页；制作中改内容 `DECK_BUSY`；未提交 → 提醒 → 失败；删除 PPT 清理尝试与会话流；删除项目后 `project` 置空；没有项目时会话目录为空白目录；任务结果快照的内容；PPT 尝试不能调用 `submit_result` / `ask_user`。`decks.web.int.test.ts`（真实 Chromium + 本地网页）：网页资料按只读读取一次、正文快照写入首条消息；不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`，不建 PPT |
-| 集成（助手） | `decks_create` 需确认，确认后出现 `deck` 导航卡片；`decks_delete` 为 critical |
+| 单元 | `SlideContent` 校验（每种版式的条数与字数边界、问题列表的路径与 hint）、`deckStatusOf`（每个状态）、六套 PPT 调色板对比度与不透明色、共享 `DeckThemeId` 契约与默认值、`pptx.test.ts` 用含十种版式与满行表格的虚构文稿生成 .pptx 并解压读回（页数、品牌媒体、共享母版、原生文本/形状/表格、两页讲稿，旧主题不带品牌媒体）、`print-assets.test.ts`（等待加载、已加载、加载失败、解码失败）、配置快照（`aw-slides` 权限）、溢出检查的缩放逻辑 |
+| 集成 | `decks.int.test.ts`（FakeOpencode）：创建 → 会话目录 / agent / 只读规则正确、首条消息含资料快照 → `submit_outline` 通过后大纲与理解写入、页数不符被拒且有 hint → 改大纲 → 生成 → 逐页 `submit_slide`（非目标页、字数超限被拒，修正后通过）→ `ready`；按意见重写大纲沿用同一会话；修改一页写 `previous`、恢复上一版；停止 → `incomplete` → 继续制作只做剩下的页；制作中改内容 `DECK_BUSY`；未提交 → 提醒 → 失败；删除 PPT 清理尝试与会话流；删除项目后 `project` 置空；没有项目时会话目录为空白目录；任务结果快照的内容；PPT 尝试不能调用 `submit_result` / `ask_user`；省略风格默认浦发且不受 `ui.theme` 影响、显式新旧风格、非法值被拒、旧稿只改标题保留风格。`decks.web.int.test.ts`（真实 Chromium + 本地网页）：网页资料按只读读取一次、正文快照写入首条消息；不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`，不建 PPT |
+| 集成（助手） | `decks_create` 需确认，确认后出现 `deck` 导航卡片；不传风格时返回的文稿为 `spdb_bank`；`decks_delete` 为 critical |
 | 来源故障 | `assistant.collaboration-sources.recovery.int.test.ts` 验证追加失败回滚文稿、材料、首轮和来源，满额时撤销排队。旧文稿保留来源和材料，重启后仅在用户主动操作时生成一次大纲。 |
 | 工作台协作 | `collaboration-materials.browser.spec.ts` 验证选材、核对大纲、制作、跳页、改页并从完整页查看。`collaboration-journey.electron.spec.ts` 验证跨项目、浏览器和设置返回后的第二页草稿，核对保存内容与备注以及重启后的来源。 |
 | `@opencode` | 注入后 `aw-slides` 在 opencode 配置中可见（`pnpm test:oc`） |
-| E2E | **J20**（FakeOpencode，`ppt.browser.spec.ts`）：项目页「做成 PPT」→ 新建页预选项目 → 加一段文字、指定 3 页 → 生成大纲 → 改一页、删一页、加一页 → 确认制作 → 逐页出现 → 选中第 2 页手动改要点、预览同步 → 让 AI 改本页 → 恢复上一版 → 换主题（页面底色即时变化）→ 导出 PowerPoint（下载的 .pptx 有 3 张幻灯片与备注页）→ 放映翻页与 `Esc`；打印视图每页一张。J9 走查加入列表、新建、大纲、预览与全部版式的打印视图（四套应用主题、axe 对比度；预览的 PPT 用深色调色板） |
-| Electron | `ppt-export.electron.spec.ts`（`pnpm e2e:electron`，不需要 opencode 与模型）：第一次启动建库后关闭应用，直接写入一份做好的 PPT，再启动；在 main 中应答保存对话框，导出的文件以 `%PDF` 开头且页数等于 PPT 的页数；不存在的 PPT 返回 `{ ok: false, error: DECK_NOT_FOUND }` 而不是一直等待 |
+| E2E | **J20**（FakeOpencode，`ppt.browser.spec.ts`）：项目页「做成 PPT」→ 新建页在应用 Codex 主题下仍预选浦发、六个选项 → 加一段文字、指定 3 页 → 生成大纲并确认保存 `spdb_bank` → 改一页、删一页、加一页 → 确认制作 → 逐页出现并核对封面/正文实际品牌图解码与白底 → 选中第 2 页手动改要点、预览同步 → 让 AI 改本页 → 恢复上一版 → 先导出浦发版 PowerPoint（解压读回 3 张幻灯片、4 个品牌 PNG、原生文字、无幻灯片内图片、备注页）→ 切到默认风格（底色即时变化、品牌图消失）→ 刷新后仍为默认 → 导出旧风格无品牌媒体 → 切回浦发后放映翻页与 `Esc` → 打印视图每页一张且三张品牌图解码 → 图片解码失败时向桥接报告 `{ ok: false, error }` → 助手导出仍是浦发版 → 再进新建页仍默认浦发。J9 走查加入列表、新建、大纲、预览与全部版式的打印视图（五套应用主题、axe 对比度；预览的 PPT 用深色调色板） |
+| Electron | `ppt-export.electron.spec.ts`（`pnpm e2e:electron`，不需要 opencode 与模型）：第一次启动建库后关闭应用，分别写入旧 `claude_code` 与 `spdb_bank` 做好的 PPT，再启动；在 main 中应答保存对话框，两份 PDF 都以 `%PDF` 开头且页数等于幻灯片数；旧主题不含位图对象，浦发版含至少四个品牌图片对象；不存在的 PPT 返回 `{ ok: false, error: DECK_NOT_FOUND }` 而不是一直等待 |
 | live | `live/ppt.live.test.ts`：对 `ts-stats` 做一份 5 页介绍，断言大纲 5 页、每页都通过校验、内容提到仓库里真实存在的函数名，报告写到 `live/reports/ppt-*.json` |

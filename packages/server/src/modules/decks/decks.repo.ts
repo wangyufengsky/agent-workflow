@@ -1,14 +1,14 @@
 import {
   type DeckMaterialKind,
+  type DeckThemeId,
   type DeckUnderstanding,
   deckMaterialKindSchema,
+  deckThemeIdSchema,
   deckUnderstandingSchema,
   type SlideContent,
   type SlideLayout,
   slideContentSchema,
   slideLayoutSchema,
-  type ThemeId,
-  themeIdSchema,
 } from '@aw/shared';
 import { and, asc, desc, eq, inArray, lt, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -21,7 +21,7 @@ type RunRow = typeof deckRunsTable.$inferSelect;
 type MaterialRow = typeof deckMaterialsTable.$inferSelect;
 
 export type Deck = Omit<DeckRow, 'theme' | 'understanding'> & {
-  theme: ThemeId;
+  theme: DeckThemeId;
   understanding: DeckUnderstanding | null;
 };
 /** What「恢复上一版」brings back. */
@@ -43,7 +43,7 @@ const versionSchema = z.object({ content: slideContentSchema, notes: z.string() 
 const json = <T>(schema: z.ZodType<T>, value: string): T => schema.parse(JSON.parse(value));
 const toDeck = ({ theme, understanding, ...row }: DeckRow): Deck => ({
   ...row,
-  theme: themeIdSchema.parse(theme),
+  theme: deckThemeIdSchema.parse(theme),
   understanding: understanding === null ? null : json(deckUnderstandingSchema, understanding),
 });
 const toSlide = ({ layout, points, content, previous, ...row }: SlideRow): Slide => ({

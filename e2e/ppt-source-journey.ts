@@ -1,4 +1,4 @@
-import { type DeckMaterialKind, DeckStatus, deckSchema, McpToolName, type ThemeId } from '@aw/shared';
+import { type DeckMaterialKind, DeckStatus, DeckThemeId, deckSchema, McpToolName, type ThemeId } from '@aw/shared';
 import { type APIRequestContext, expect, type Page, type TestInfo } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import { type E2EProject, queueWriterTurn } from './helpers.ts';
@@ -26,6 +26,7 @@ export async function createPptFromSource(
   await expect(page.getByRole('list', { name: '资料' })).toContainText(source.title);
   const brief = page.getByLabel('这份 PPT 讲什么');
   await expect(brief).toHaveValue(source.brief);
+  await expect(page.getByRole('radiogroup', { name: '风格' }).getByRole('radio').first()).toBeChecked();
   const requestedBrief = `${await brief.inputValue()} 重点注明上线前需要复核的内容。`;
   await brief.fill(requestedBrief);
   await expect(page.locator('html')).toHaveAttribute('data-theme', source.theme);
@@ -60,6 +61,7 @@ export async function createPptFromSource(
   expect(deck).toMatchObject({
     status: DeckStatus.OutlineReady,
     brief: requestedBrief,
+    theme: DeckThemeId.SpdbBank,
     project: { id: project.id },
     materials: [{ kind: source.kind, refId: source.refId, title: source.title }],
   });

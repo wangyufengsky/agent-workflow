@@ -1,8 +1,9 @@
-import { type DeckDTO, type SlideContent, type SlideContentOf, SlideLayout } from '@aw/shared';
+import { type DeckDTO, DeckThemeId, type SlideContent, type SlideContentOf, SlideLayout } from '@aw/shared';
+import { DECK_SLIDE_PALETTES } from '@aw/shared/theme';
 import type PptxGenJS from 'pptxgenjs';
-import { THEMES } from '../../../theme/registry.ts';
 import type { SlidePalette } from '../../../theme/theme-definition.ts';
-import { emphasisRuns, SLIDE_PX_PER_INCH } from '../slide/geometry.ts';
+import { emphasisRuns, SLIDE_HEIGHT, SLIDE_PX_PER_INCH, SLIDE_WIDTH } from '../slide/geometry.ts';
+import { SPDB_ASSETS } from '../slide/spdb-assets.ts';
 
 /*
  * The PowerPoint export (23 §6.2, D94): each layout as native text boxes, shapes and tables at the canvas's own
@@ -24,18 +25,29 @@ const pt = (px: number) => px * 0.75;
 const hex = (color: string) => color.slice(1);
 
 /** The canvas's content frame (`.frame` in slide.module.css). */
-const FRAME = { x: 88, y: 64, w: 1280 - 2 * 88, titleH: 120, gap: 36, bottom: 56 };
-const BODY_Y = FRAME.y + FRAME.titleH + FRAME.gap;
-const BODY_H = 720 - BODY_Y - FRAME.bottom;
+const FRAME = { x: 88, y: 64, w: SLIDE_WIDTH - 2 * 88, titleH: 120, gap: 36, bottom: 56 };
+const SPDB_FRAME = { x: 88, y: 64, w: 1104, titleH: 112, gap: 24, bottom: 90 };
+type Frame = typeof FRAME;
+
+type RenderStyle = {
+  palette: SlidePalette;
+  spdb: boolean;
+  frame: Frame;
+};
+
+function renderStyleOf(theme: DeckThemeId): RenderStyle {
+  const spdb = theme === DeckThemeId.SpdbBank;
+  return { palette: DECK_SLIDE_PALETTES[theme], spdb, frame: spdb ? SPDB_FRAME : FRAME };
+}
 
 /** Text with its `**…**` runs bold in the accent colour; `paragraph` options start a new paragraph. */
-function runs(text: string, p: SlidePalette, paragraph: PptxGenJS.TextPropsOptions = {}): Runs {
+function runs(text: string, p: SlidePalette, paragraph: PptxGenJS.TextPropsOptions = {}, strongColor = p.accent): Runs {
   const parts = emphasisRuns(text);
   return parts.map((run, i) => ({
     text: run.text,
     options: {
       ...(i === 0 ? paragraph : {}),
-      ...(run.strong ? { bold: true, color: hex(p.accent) } : {}),
+      ...(run.strong ? { bold: true, color: hex(strongColor) } : {}),
       ...(i === parts.length - 1 ? { breakLine: true } : {}),
     },
   }));
@@ -66,13 +78,14 @@ function text(
   });
 }
 
-function title(slide: Slide, value: string, p: SlidePalette): void {
+function title(slide: Slide, value: string, style: RenderStyle): void {
+  const { palette: p, frame } = style;
   text(
     slide,
     runs(value, p),
-    { x: FRAME.x, y: FRAME.y, w: FRAME.w, h: FRAME.titleH },
+    { x: frame.x, y: frame.y, w: frame.w, h: frame.titleH },
     {
-      fontSize: pt(46),
+      fontSize: pt(style.spdb ? 44 : 46),
       bold: true,
       color: hex(p.ink),
     },
@@ -101,14 +114,45 @@ function textHeight(text: string, width: number, size: number, lineHeight = 1.4)
 }
 
 /** `n` equal columns across the body with `gap` pixels between them. */
-const columns = (n: number, gap: number) =>
+const columns = (n: number, gap: number, frame: Frame) =>
   Array.from({ length: n }, (_, i) => {
-    const w = (FRAME.w - gap * (n - 1)) / n;
-    return { x: FRAME.x + i * (w + gap), w };
+    const w = (frame.w - gap * (n - 1)) / n;
+    return { x: frame.x + i * (w + gap), w };
   });
 
-function cover(slide: Slide, c: SlideContentOf<'cover'> | SlideContentOf<'section'>, p: SlidePalette): void {
+function cover(slide: Slide, c: SlideContentOf<'cover'> | SlideContentOf<'section'>, style: RenderStyle): void {
+  const p = style.palette;
   const section = c.layout === SlideLayout.Section;
+  if (style.spdb) {
+    if (section) {
+      text(
+        slide,
+        runs(c.title, p, {}, p.bg),
+        { x: 100, y: 96, w: 900, h: 180 },
+        { fontSize: pt(58), bold: true, color: hex(p.bg), valign: 'middle' },
+      );
+      if (c.subtitle !== undefined) {
+        text(
+          slide,
+          runs(c.subtitle, p, {}, p.bg),
+          { x: 100, y: 310, w: 900, h: 104 },
+          { fontSize: pt(28), color: hex(p.bg) },
+        );
+      }
+      return;
+    }
+    text(
+      slide,
+      runs(c.title, p),
+      { x: 100, y: 210, w: 1000, h: 185 },
+      { fontSize: pt(60), bold: true, color: hex(p.ink), valign: 'middle' },
+    );
+    if (c.subtitle !== undefined) {
+      text(slide, runs(c.subtitle, p), { x: 100, y: 419, w: 1000, h: 104 }, { fontSize: pt(28), color: hex(p.sub) });
+    }
+    return;
+  }
+
   if (section) {
     slide.background = { color: hex(p.surface) };
     slide.addShape('rect', { x: 0, y: 0, w: inch(24), h: inch(720), fill: { color: hex(p.fill) } });
@@ -134,27 +178,30 @@ function cover(slide: Slide, c: SlideContentOf<'cover'> | SlideContentOf<'sectio
     text(slide, runs(c.subtitle, p), at, { fontSize: pt(30), color: hex(p.sub) });
   }
 }
-
-function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
+function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
+  const p = style.palette;
+  const frame = style.frame;
+  const bodyY = frame.y + frame.titleH + frame.gap;
+  const bodyH = SLIDE_HEIGHT - bodyY - frame.bottom;
   switch (c.layout) {
     case SlideLayout.Cover:
     case SlideLayout.Section:
-      cover(slide, c, p);
+      cover(slide, c, style);
       return;
     case SlideLayout.Bullets:
-      title(slide, c.title, p);
+      title(slide, c.title, style);
       text(
         slide,
         bulletList(c.bullets, p, 30, 22),
-        { x: FRAME.x, y: BODY_Y, w: FRAME.w, h: BODY_H },
+        { x: frame.x, y: bodyY, w: frame.w, h: bodyH },
         {
           color: hex(p.ink),
         },
       );
       return;
     case SlideLayout.TwoColumn: {
-      title(slide, c.title, p);
-      const [left, right] = columns(2, 32);
+      title(slide, c.title, style);
+      const [left, right] = columns(2, 32, frame);
       for (const [column, at] of [
         [c.left, left],
         [c.right, right],
@@ -162,11 +209,11 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
         if (at === undefined) continue;
         const inner = { x: at.x + 36, w: at.w - 72 };
         const bullets = column.bullets.reduce((h, b) => h + textHeight(b, inner.w - 26, 26) + 16, 0);
-        box(slide, { x: at.x, y: BODY_Y, w: at.w, h: Math.min(BODY_H, 100 + bullets + 32) }, p);
+        box(slide, { x: at.x, y: bodyY, w: at.w, h: Math.min(bodyH, 100 + bullets + 32) }, p);
         text(
           slide,
           runs(column.heading, p),
-          { ...inner, y: BODY_Y + 32, h: 48 },
+          { ...inner, y: bodyY + 32, h: 48 },
           {
             fontSize: pt(30),
             bold: true,
@@ -176,7 +223,7 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
         text(
           slide,
           bulletList(column.bullets, p, 26, 16),
-          { ...inner, y: BODY_Y + 100, h: BODY_H - 132 },
+          { ...inner, y: bodyY + 100, h: bodyH - 132 },
           {
             color: hex(p.ink),
           },
@@ -185,20 +232,20 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
       return;
     }
     case SlideLayout.Cards: {
-      title(slide, c.title, p);
-      columns(c.cards.length, 32).forEach((at, i) => {
+      title(slide, c.title, style);
+      columns(c.cards.length, 32, frame).forEach((at, i) => {
         const card = c.cards[i];
         if (card === undefined) return;
         const inner = { x: at.x + 36, w: at.w - 72 };
         box(
           slide,
-          { x: at.x, y: BODY_Y, w: at.w, h: Math.min(BODY_H, 100 + textHeight(card.body, inner.w, 24) + 32) },
+          { x: at.x, y: bodyY, w: at.w, h: Math.min(bodyH, 100 + textHeight(card.body, inner.w, 24) + 32) },
           p,
         );
         text(
           slide,
           runs(card.heading, p),
-          { ...inner, y: BODY_Y + 32, h: 48 },
+          { ...inner, y: bodyY + 32, h: 48 },
           {
             fontSize: pt(30),
             bold: true,
@@ -208,7 +255,7 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
         text(
           slide,
           runs(card.body, p),
-          { ...inner, y: BODY_Y + 100, h: BODY_H - 132 },
+          { ...inner, y: bodyY + 100, h: bodyH - 132 },
           {
             fontSize: pt(24),
             color: hex(p.sub),
@@ -218,9 +265,9 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
       return;
     }
     case SlideLayout.Steps: {
-      title(slide, c.title, p);
-      const top = BODY_Y + 60;
-      columns(c.steps.length, 28).forEach((at, i, all) => {
+      title(slide, c.title, style);
+      const top = bodyY + 60;
+      columns(c.steps.length, 28, frame).forEach((at, i, all) => {
         const step = c.steps[i];
         if (step === undefined) return;
         const next = all[i + 1];
@@ -278,9 +325,9 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
       return;
     }
     case SlideLayout.Stats: {
-      title(slide, c.title, p);
-      const top = BODY_Y + 80;
-      columns(c.stats.length, 40).forEach((at, i) => {
+      title(slide, c.title, style);
+      const top = bodyY + 80;
+      columns(c.stats.length, 40, frame).forEach((at, i) => {
         const stat = c.stats[i];
         if (stat === undefined) return;
         slide.addShape('rect', { x: inch(at.x), y: inch(top), w: inch(6), h: inch(170), fill: { color: hex(p.fill) } });
@@ -307,7 +354,7 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
       return;
     }
     case SlideLayout.Table: {
-      title(slide, c.title, p);
+      title(slide, c.title, style);
       const cell = (value: string, header: boolean): PptxGenJS.TableCell => ({
         text: runs(value, p),
         options: header
@@ -316,18 +363,25 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
       });
       slide.addTable(
         [c.columns.map((column) => cell(column, true)), ...c.rows.map((row) => row.map((value) => cell(value, false)))],
-        { x: inch(FRAME.x), y: inch(BODY_Y), w: inch(FRAME.w), fontFace: FONT_FACE, fontSize: pt(22), margin: pt(12) },
+        {
+          x: inch(frame.x),
+          y: inch(bodyY),
+          w: inch(frame.w),
+          fontFace: FONT_FACE,
+          fontSize: pt(style.spdb ? 18 : 22),
+          margin: pt(style.spdb ? 8 : 12),
+        },
       );
       return;
     }
     case SlideLayout.Code: {
-      title(slide, c.title, p);
-      const h = Math.min(c.caption === undefined ? BODY_H : BODY_H - 56, c.code.split('\n').length * 33 + 56);
-      box(slide, { x: FRAME.x, y: BODY_Y, w: FRAME.w, h }, p, p.codeBg);
+      title(slide, c.title, style);
+      const h = Math.min(c.caption === undefined ? bodyH : bodyH - 56, c.code.split('\n').length * 33 + 56);
+      box(slide, { x: frame.x, y: bodyY, w: frame.w, h }, p, p.codeBg);
       text(
         slide,
         c.code,
-        { x: FRAME.x + 32, y: BODY_Y + 28, w: FRAME.w - 64, h: h - 56 },
+        { x: frame.x + 32, y: bodyY + 28, w: frame.w - 64, h: h - 56 },
         {
           fontFace: MONO_FONT_FACE,
           fontSize: pt(22),
@@ -337,7 +391,7 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
       text(
         slide,
         c.language,
-        { x: FRAME.x + FRAME.w - 220, y: BODY_Y + 10, w: 200, h: 28 },
+        { x: frame.x + frame.w - 220, y: bodyY + 10, w: 200, h: 28 },
         {
           fontFace: MONO_FONT_FACE,
           fontSize: pt(18),
@@ -349,7 +403,7 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
         text(
           slide,
           runs(c.caption, p),
-          { x: FRAME.x, y: BODY_Y + h + 20, w: FRAME.w, h: 36 },
+          { x: frame.x, y: bodyY + h + 20, w: frame.w, h: 36 },
           {
             fontSize: pt(22),
             color: hex(p.sub),
@@ -359,14 +413,20 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
       return;
     }
     case SlideLayout.Quote: {
-      text(slide, '“', { x: 136, y: 110, w: 200, h: 140 }, { fontSize: pt(160), bold: true, color: hex(p.accent) });
-      const quoteH = Math.min(380, textHeight(c.quote, 1008, 50, 1.35));
+      const mark = style.spdb
+        ? { x: 136, y: 82, w: 180, h: 126, font: 144 }
+        : { x: 136, y: 110, w: 200, h: 140, font: 160 };
+      const quoteTop = style.spdb ? 212 : 250;
+      const quoteSize = style.spdb ? 46 : 50;
+      const quoteMax = style.spdb ? 340 : 380;
+      text(slide, '“', mark, { fontSize: pt(mark.font), bold: true, color: hex(p.accent) });
+      const quoteH = Math.min(quoteMax, textHeight(c.quote, 1008, quoteSize, 1.35));
       text(
         slide,
         runs(c.quote, p),
-        { x: 136, y: 250, w: 1008, h: quoteH },
+        { x: 136, y: quoteTop, w: 1008, h: quoteH },
         {
-          fontSize: pt(50),
+          fontSize: pt(quoteSize),
           bold: true,
           color: hex(p.ink),
         },
@@ -375,13 +435,43 @@ function body(slide: Slide, c: SlideContent, p: SlidePalette): void {
         text(
           slide,
           runs(c.attribution, p),
-          { x: 136, y: 250 + quoteH + 24, w: 1008, h: 50 },
-          { fontSize: pt(26), color: hex(p.sub) },
+          { x: 136, y: quoteTop + quoteH + (style.spdb ? 20 : 24), w: 1008, h: style.spdb ? 44 : 50 },
+          { fontSize: pt(style.spdb ? 24 : 26), color: hex(p.sub) },
         );
       }
       return;
     }
   }
+}
+
+const SPDB_CONTENT_MASTER = 'SPDB_BANK_CONTENT';
+const SPDB_COVER_MASTER = 'SPDB_BANK_COVER';
+const SPDB_SECTION_MASTER = 'SPDB_BANK_SECTION';
+
+function defineSpdbMasters(pptx: Pptx, style: RenderStyle): void {
+  const p = style.palette;
+  const full = { x: 0, y: 0, w: inch(SLIDE_WIDTH), h: inch(SLIDE_HEIGHT) };
+  pptx.defineSlideMaster({
+    title: SPDB_CONTENT_MASTER,
+    background: { color: hex(p.bg) },
+    objects: [{ image: { ...full, data: SPDB_ASSETS.footer } }],
+  });
+  pptx.defineSlideMaster({
+    title: SPDB_COVER_MASTER,
+    background: { color: hex(p.bg) },
+    objects: [{ image: { ...full, data: SPDB_ASSETS.cover } }],
+  });
+  pptx.defineSlideMaster({
+    title: SPDB_SECTION_MASTER,
+    background: { color: hex(p.fill) },
+    objects: [{ image: { ...full, data: SPDB_ASSETS.section } }, { image: { ...full, data: SPDB_ASSETS.sectionLogo } }],
+  });
+}
+
+function spdbMasterOf(layout: SlideLayout): string {
+  if (layout === SlideLayout.Cover) return SPDB_COVER_MASTER;
+  if (layout === SlideLayout.Section) return SPDB_SECTION_MASTER;
+  return SPDB_CONTENT_MASTER;
 }
 
 /** The PPT as .pptx bytes, in its own theme; pptxgenjs is loaded only now (not part of the first screen). */
@@ -390,12 +480,13 @@ export async function deckToPptx(deck: DeckDTO): Promise<Uint8Array> {
   const pptx = new PptxGenJSClass();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.title = deck.title;
-  const palette = THEMES[deck.theme].slides;
+  const style = renderStyleOf(deck.theme);
+  if (style.spdb) defineSpdbMasters(pptx, style);
   for (const page of deck.slides) {
     if (page.content === null) continue;
-    const slide = pptx.addSlide();
-    slide.background = { color: hex(palette.bg) };
-    body(slide, page.content, palette);
+    const slide = style.spdb ? pptx.addSlide(spdbMasterOf(page.content.layout)) : pptx.addSlide();
+    if (!style.spdb) slide.background = { color: hex(style.palette.bg) };
+    body(slide, page.content, style);
     if (page.notes !== '') slide.addNotes(page.notes);
   }
   const bytes = await pptx.write({ outputType: 'uint8array' });

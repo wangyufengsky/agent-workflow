@@ -355,3 +355,160 @@
   color: var(--slide-sub);
   font-size: 26px;
 }
+
+/* 浦发银行：品牌素材作为装饰层，坐标与 export/pptx.ts 的 SPDB_FRAME 和版面常量对应。 */
+.spdbChrome {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.spdbAsset {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 1280px;
+  height: 720px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.spdbCover,
+.spdbFooter,
+.spdbSectionLogo {
+  z-index: 2;
+}
+
+.spdbSection {
+  z-index: 0;
+}
+
+.spdbBank .placeholder,
+.spdbBank .frame,
+.spdbBank .cover,
+.spdbBank .section,
+.spdbBank .quoteFrame {
+  position: relative;
+  z-index: 1;
+}
+
+.spdbBank .placeholder {
+  padding-bottom: 140px;
+}
+
+/* 正文：x=88、y=64、w=1104，标题固定 112，间距 24，下边距 90，正文最大到 y=630。 */
+.spdbBank .frame {
+  gap: 24px;
+  padding: 64px 88px 90px;
+}
+
+.spdbBank .title {
+  flex: none;
+  height: 112px;
+  max-height: 112px;
+  font-size: calc(44px * var(--fit));
+}
+
+/* 封面：标题 y=210、高 185、60px 且垂直居中；副标题从 y=419 起，28px。 */
+.spdbBank .cover {
+  justify-content: flex-start;
+  gap: 24px;
+  padding: 210px 100px 120px;
+}
+
+.spdbBank .coverTitle {
+  flex: none;
+  width: 1000px;
+  height: 185px;
+  max-height: 185px;
+  align-content: center;
+  font-size: calc(60px * var(--fit));
+}
+
+.spdbBank .coverSubtitle {
+  width: 1000px;
+  font-size: 28px;
+}
+
+.spdbBank .coverBar {
+  display: none;
+}
+
+/* 章节：标题从 y=96 起，高 180、58px 且垂直居中；副标题位于 y=310，28px。 */
+.spdbBank .section {
+  justify-content: flex-start;
+  gap: 34px;
+  border-left: 0;
+  background: transparent;
+  color: var(--slide-bg);
+  padding: 96px 100px 120px;
+}
+
+.spdbBank .sectionTitle {
+  flex: none;
+  width: 900px;
+  height: 180px;
+  max-height: 180px;
+  align-content: center;
+  color: var(--slide-bg);
+  font-size: calc(58px * var(--fit));
+}
+
+.spdbBank .section .em {
+  color: var(--slide-bg);
+}
+
+.spdbBank .sectionSubtitle {
+  width: 900px;
+  color: var(--slide-bg);
+  font-size: 28px;
+}
+
+/* 流程和数字沿用导出中以正文顶部为基准的固定上移量，避免底部页脚遮住内容。 */
+.spdbBank .steps {
+  align-content: start;
+  padding-top: 60px;
+}
+
+.spdbBank .stats {
+  align-content: start;
+  padding-top: 80px;
+}
+
+/* 表格的 18px 字号与 11px 左右内边距对应导出的 8pt 单元格 margin。 */
+.spdbBank .table {
+  font-size: calc(18px * var(--fit));
+}
+
+.spdbBank .table th,
+.spdbBank .table td {
+  padding: 10px 11px;
+}
+
+/* 引用：mark y=82/h=126/144px，quote y=212/46px/最高 340，attribution 间隔 20、24px。 */
+.spdbBank .quoteFrame {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0;
+  padding: 82px 136px 0;
+}
+
+.spdbBank .quoteMark {
+  flex: none;
+  width: 180px;
+  height: 126px;
+  font-size: 144px;
+  line-height: 126px;
+}
+
+.spdbBank .quote {
+  margin-top: 4px;
+  max-height: 340px;
+  font-size: calc(46px * var(--fit));
+}
+
+.spdbBank .attribution {
+  margin-top: 20px;
+  font-size: 24px;
+}

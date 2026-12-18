@@ -1,4 +1,11 @@
-import { ARTIFACT_WORKFLOW_KEY, artifactTaskSchema, deckSchema, TaskStatus, taskDetailSchema } from '@aw/shared';
+import {
+  ARTIFACT_WORKFLOW_KEY,
+  artifactTaskSchema,
+  DeckThemeId,
+  deckSchema,
+  TaskStatus,
+  taskDetailSchema,
+} from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import { addFromMenu, createProject, type FakeStep, queueTurn, submitResult, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
@@ -266,6 +273,7 @@ for (const item of cases) {
       await expect(page).toHaveURL(/\/ppt\/[0-9a-f-]+$/);
       const deckPath = new URL(page.url()).pathname.replace('/ppt/', '/decks/');
       const deck = deckSchema.parse(await (await request.get(`${API_BASE}${deckPath}`, { headers: AUTH })).json());
+      expect(deck.theme).toBe(DeckThemeId.SpdbBank);
       expect(deck.materials).toMatchObject([
         { kind: 'artifact', title: source, refId: reviewed.id, artifactVersionId: earlier.id },
       ]);

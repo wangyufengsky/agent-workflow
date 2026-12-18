@@ -1,12 +1,13 @@
 import {
   DECK_MATERIALS_MAX_CHARS,
   DECK_MAX_SLIDES,
+  DECK_THEME_IDS,
+  DEFAULT_DECK_THEME,
   type DeckMaterialInput,
   DeckMaterialKind,
+  type DeckThemeId,
   GitReviewTarget,
   SlideLayout,
-  THEME_IDS,
-  type ThemeId,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -18,8 +19,7 @@ import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
-import { THEME_LABEL } from '../../copy/themes.ts';
-import { resolveTheme } from '../../theme/apply-theme.ts';
+import { DECK_THEME_LABEL } from '../../copy/themes.ts';
 import { designQuery } from '../designs/designs.queries.ts';
 import { gitReviewQuery } from '../git/git.queries.ts';
 import { knowledgeConversationQuery } from '../knowledge/knowledge.queries.ts';
@@ -76,9 +76,7 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
   const [chosenProject, setChosenProject] = useState<string | null>();
   const [autoCount, setAutoCount] = useState(true);
   const [count, setCount] = useState(8);
-  const [theme, setTheme] = useState<ThemeId>(() =>
-    resolveTheme(settings['ui.theme'], window.matchMedia('(prefers-color-scheme: dark)').matches),
-  );
+  const [theme, setTheme] = useState<DeckThemeId>(DEFAULT_DECK_THEME);
   const [model, setModel] = useState(settings['ai.defaultModel']);
   const create = useCreateDeck();
 
@@ -202,7 +200,7 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
         <div className="field">
           <span className="label">{C.theme}</span>
           <div className={styles.themes} role="radiogroup" aria-label={C.theme}>
-            {THEME_IDS.map((id) => (
+            {DECK_THEME_IDS.map((id) => (
               <label key={id} className={theme === id ? `${styles.themeOption} ${styles.themeOn}` : styles.themeOption}>
                 <input
                   className="sr"
@@ -212,11 +210,11 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
                   onChange={() => setTheme(id)}
                 />
                 <SlideView
-                  content={{ layout: SlideLayout.Cover, title: THEME_LABEL[id], subtitle: C.title }}
+                  content={{ layout: SlideLayout.Cover, title: DECK_THEME_LABEL[id], subtitle: C.title }}
                   theme={id}
                   width={THEME_THUMB_WIDTH}
                 />
-                <span className="hint">{THEME_LABEL[id]}</span>
+                <span className="hint">{DECK_THEME_LABEL[id]}</span>
               </label>
             ))}
           </div>

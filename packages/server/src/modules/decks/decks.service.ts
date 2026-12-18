@@ -11,10 +11,12 @@ import {
   DECK_MATERIALS_MAX_CHARS,
   DECK_MAX_SLIDES,
   DECK_TITLE_MAX_CHARS,
+  DEFAULT_DECK_THEME,
   type DeckDTO,
   type DeckRunDTO,
   type DeckSlideDTO,
   type DeckSummaryDTO,
+  type DeckThemeId,
   deckRunKindOf,
   deckStatusOf,
   ErrorCode,
@@ -26,9 +28,6 @@ import {
   type SlideContent,
   type SubmitOutlineInput,
   type SubmitSlideInput,
-  SYSTEM_THEME_MAP,
-  type ThemeId,
-  ThemePreference,
   type UpdateOutlineRequest,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
@@ -298,12 +297,6 @@ export function createDecksService(deps: DecksServiceDeps) {
   const makeStep = (pages: readonly Slide[]) =>
     renderTemplate(prompts[PromptName.DeckSlides], { pages: describePagesToMake(pages), layouts: describeLayouts() });
 
-  /** A PPT's theme when none is chosen: the app's; the light one for「跟随系统」, as PPTs are mostly projected. */
-  function defaultTheme(): ThemeId {
-    const preference = settings.get('ui.theme');
-    return preference === ThemePreference.System ? SYSTEM_THEME_MAP.light : preference;
-  }
-
   /** Renumbers pages from 1 in the given order. */
   function renumber(slides: readonly Slide[], now: number): void {
     slides.forEach((slide, i) => {
@@ -395,7 +388,7 @@ export function createDecksService(deps: DecksServiceDeps) {
         titleEdited: false,
         brief: request.brief,
         slideCountTarget: request.slideCount ?? null,
-        theme: request.theme ?? defaultTheme(),
+        theme: request.theme ?? DEFAULT_DECK_THEME,
         understanding: null,
         outlineConfirmedAt: null,
         createdAt: now,
@@ -423,7 +416,7 @@ export function createDecksService(deps: DecksServiceDeps) {
     },
 
     /** Rename, or show in another theme; no AI work. */
-    update(id: string, patch: { title?: string | undefined; theme?: ThemeId | undefined }): DeckDTO {
+    update(id: string, patch: { title?: string | undefined; theme?: DeckThemeId | undefined }): DeckDTO {
       const deck = mustFind(id);
       return change(deck, () =>
         repo.updateDeck(id, {

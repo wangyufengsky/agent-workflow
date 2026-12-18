@@ -1,11 +1,11 @@
 import {
+  DECK_THEME_IDS,
   type DeckDTO,
   DeckExportFormat,
   DeckStatus,
+  deckThemeIdSchema,
   isAttemptActive,
   StatusTone,
-  THEME_IDS,
-  themeIdSchema,
 } from '@aw/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -17,7 +17,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { toast } from '../../components/toast.tsx';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
-import { THEME_LABEL } from '../../copy/themes.ts';
+import { DECK_THEME_LABEL } from '../../copy/themes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { canExportPdf, exportPdf, exportPptx, type Saved } from './export/save.ts';
 import styles from './ppt.module.css';
@@ -134,11 +134,11 @@ export function DeckHeader({ deck, details }: { deck: DeckDTO; details: boolean 
             className="select"
             aria-label={C.theme}
             value={deck.theme}
-            onChange={(e) => update.mutate({ id: deck.id, theme: themeIdSchema.parse(e.target.value) })}
+            onChange={(e) => update.mutate({ id: deck.id, theme: deckThemeIdSchema.parse(e.target.value) })}
           >
-            {THEME_IDS.map((id) => (
+            {DECK_THEME_IDS.map((id) => (
               <option key={id} value={id}>
-                {THEME_LABEL[id]}
+                {DECK_THEME_LABEL[id]}
               </option>
             ))}
           </select>

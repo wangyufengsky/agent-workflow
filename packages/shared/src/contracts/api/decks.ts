@@ -14,9 +14,9 @@ import {
   deckMaterialKindSchema,
   deckRunKindSchema,
   deckStatusSchema,
+  deckThemeIdSchema,
   slideLayoutSchema,
 } from '../../enums/deck.ts';
-import { themeIdSchema } from '../../enums/ui.ts';
 import { slideContentSchema, slideNotesSchema } from '../deck/slide.ts';
 import { deckUnderstandingSchema, outlineSlideSchema } from '../mcp/submit-outline.ts';
 import { attemptSummarySchema } from './attempts.ts';
@@ -74,7 +74,7 @@ export const deckSchema = z.object({
   id: z.string(),
   title: z.string(),
   brief: z.string(),
-  theme: themeIdSchema,
+  theme: deckThemeIdSchema,
   status: deckStatusSchema,
   slideCountTarget: z.number().nullable(),
   project: projectRef.nullable(),
@@ -92,7 +92,7 @@ export type DeckDTO = z.infer<typeof deckSchema>;
 export const deckSummarySchema = z.object({
   id: z.string(),
   title: z.string(),
-  theme: themeIdSchema,
+  theme: deckThemeIdSchema,
   status: deckStatusSchema,
   project: projectRef.nullable(),
   slideCount: z.number(),
@@ -139,8 +139,8 @@ export const createDeckRequestSchema = z.object({
   materials: z.array(deckMaterialInputSchema).max(DECK_MATERIALS_MAX).default([]),
   /** Left out: the AI decides. */
   slideCount: z.number().int().min(1).max(DECK_MAX_SLIDES).optional(),
-  /** Left out: the app's current theme. */
-  theme: themeIdSchema.optional(),
+  /** Left out: the default PPT theme. */
+  theme: deckThemeIdSchema.optional(),
   model: modelChoiceSchema,
 });
 export type CreateDeckRequest = z.infer<typeof createDeckRequestSchema>;
@@ -148,7 +148,7 @@ export type CreateDeckRequest = z.infer<typeof createDeckRequestSchema>;
 export const updateDeckRequestSchema = z.object({
   id: z.string(),
   title: z.string().trim().min(1).max(DECK_TITLE_MAX_CHARS).optional(),
-  theme: themeIdSchema.optional(),
+  theme: deckThemeIdSchema.optional(),
 });
 
 /** Without an instruction the outline is written again from the brief (after a failed outline). */
