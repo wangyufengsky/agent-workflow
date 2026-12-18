@@ -785,7 +785,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 `GET /api/v1/attempts/:id/context` 与 `GET /api/v1/assistant/conversations/:id/context` 为只读操作，返回同一 `ContextDetailDTO`。服务端从所属记录定位物理 Session 与目录。无 Session 时返回空历史。按 V1 已完成的原生摘要、父 compaction 标记与保留尾段定位活跃窗口，归档消息的有效 token 为零。
 
-`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。后台摘要来自现有摘要表。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前通道的 AW MCP 与可获取的原生工具定义，historyEstimate 为各分类之和。原生工具不可用时仍统计 AW MCP。
+`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前通道的 AW MCP 与可获取的原生工具定义，historyEstimate 为各分类之和。原生工具不可用时仍统计 AW MCP。
+
+受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText）。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，在返回前完成压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算。
 
 ## 项目设计
 
@@ -861,7 +863,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET C/workspace/files | 读目录或按 q 搜索。传 workspaceId 限定开发工作区，或传 projectId 限定普通对话当前所选项目。可传 path 逐层列目录，mode=paths 仅列可检索的相对文件路径 |
 | GET C/workspace/file | 只读预览 path。workspaceId、projectId、source=conversation 三者选一。前两者与目录接口范围一致，最后一种只读当前对话文件目录。文本返回内容与版本，二进制或超限返回对应类型 |
 | GET C/workspace/changes、diff | 在指定 workspaceId 下分层查看 Git 状态与差异。读 |
-| GET C/todos、POST C/compact | 读取会话待办，发起手动压缩。分别为读与写 |
+| GET C/todos | 只读查看会话待办 |
+| POST C/compact | `assistant.compact` 写操作。会话忙碌时报 `ASSISTANT_BUSY`。同步完成交接后广播会话更新并返回 204 |
+| GET C/compactions | `assistant.listCompactions` 只读，按最早到最新返回 `{ items }`，每条包含 `id, boundaryMessageId, summaryText, model, trigger, tokensBefore, tokensAfter, createdAt` |
 | GET /assistant/commands | 按来源列出可用命令、参数和模板。读 |
 | GET、POST C/terminals | 列出当前对话终端或新建一个。后端与 OpenCode 连接失败时等对应 PTY 清理后报告错误，运行中失联也会释放。分别为读与写 |
 | PATCH C/terminals/:terminalId | 改名或调整尺寸。写 |

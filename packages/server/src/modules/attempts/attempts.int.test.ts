@@ -153,20 +153,17 @@ describe('尝试的结束条件（12 §4.2）', () => {
     });
   });
 
-  it.each(['summary-fails', 'overflows-again'])('原生恢复失败后原尝试干净停止（%s）', async (scenario) => {
+  it.each(['summary-fails', 'overflows-again'])('交接恢复失败后原尝试干净停止（%s）', async (scenario) => {
     await t.call(updateSettingsOp, { 'ai.contextEngine': true });
     t.fake.enqueue(script().hang());
     const started = await startAttempt();
     const sessionId = started.opencodeSessionId;
     if (!sessionId) throw new Error('Missing session');
     let summaries = 0;
-    t.fake.summarizeSession = async () => {
+    t.fake.promptDocument = async () => {
       summaries++;
       if (scenario === 'summary-fails') throw new Error('Compaction failed');
-      t.fake.replay([
-        { type: OpencodeEventType.Compacted, sessionId },
-        { type: OpencodeEventType.Idle, sessionId },
-      ]);
+      return 'First handoff';
     };
     t.app.services.attempts.manageContext(sessionId, 'opencode/fake-model');
     t.fake.enqueue(script().error('ContextOverflowError', 'context length exceeded'));
@@ -191,7 +188,7 @@ describe('尝试的结束条件（12 §4.2）', () => {
     expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
   });
 
-  it('续跑得到成功工具步骤后，下一次真实超窗可再次恢复', async () => {
+  it('同一轮即使续跑已完成工具步骤，二次超窗也停止并释放模型槽', async () => {
     await t.call(updateSettingsOp, { 'ai.contextEngine': true });
     t.fake.enqueue(script().hang());
     const started = await startAttempt(),
@@ -217,6 +214,7 @@ describe('尝试的结束条件（12 §4.2）', () => {
         { type: OpencodeEventType.Idle, sessionId },
       ]);
     t.app.services.attempts.manageContext(sessionId, 'opencode/fake-model');
+    t.fake.enqueue(script().text('First handoff'), { title: 'Context summary' });
     t.fake.enqueue(script().hang());
     overflow();
     const messageId = await resumed.promise;
@@ -232,13 +230,17 @@ describe('尝试的结束条件（12 §4.2）', () => {
         cost: 0,
       },
     ]);
-    const done = reaches('succeeded');
-    t.fake.enqueue(script().callTool('submit_result', submit));
+    const failed = reaches('failed');
     overflow();
-    expect((await done).attempt).toMatchObject({ id: started.id, nudges: 0 });
-    expect(t.fake.prompts.map((p) => p.sessionId)).toEqual([sessionId, sessionId, sessionId]);
+    expect((await failed).attempt).toMatchObject({
+      id: started.id,
+      nudges: 0,
+      error: { code: ErrorCode.AttemptContextBudget },
+    });
+    expect(t.fake.prompts.map((p) => p.sessionId)).toEqual([sessionId, sessionId]);
+    expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
   });
-  it('原生恢复期间取消立即释放会话，迟到的摘要不能再发送', async () => {
+  it('交接恢复期间取消立即释放会话，迟到的摘要不能再发送', async () => {
     await t.call(updateSettingsOp, { 'ai.contextEngine': true });
     t.fake.enqueue(script().hang());
     const started = await startAttempt(),
@@ -246,9 +248,10 @@ describe('尝试的结束条件（12 §4.2）', () => {
     if (!sessionId) throw new Error('Missing session');
     const entered = Promise.withResolvers<void>(),
       reply = Promise.withResolvers<void>();
-    t.fake.summarizeSession = async () => {
+    t.fake.promptDocument = async () => {
       entered.resolve();
-      return reply.promise;
+      await reply.promise;
+      return 'late handoff';
     };
     t.app.services.attempts.manageContext(sessionId, 'opencode/fake-model');
     t.fake.replay([

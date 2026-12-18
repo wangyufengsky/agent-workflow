@@ -19,6 +19,7 @@ import {
   updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
@@ -205,6 +206,7 @@ it('按当前会话读取待办的真实进度，手动压缩保留消息序号�
   }
   const before = t.app.services.assistant.transcript(id, 0).entries;
   expect((await t.call(getAssistantContextOp, { id })).body.measuredInput).toBeNull();
+  t.fake.enqueue(script().text('保留事实 7182'), { title: 'Context summary' });
   expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
   expect(t.app.services.assistant.transcript(id, 0).entries).toEqual(expect.arrayContaining(before));
   expect(t.app.services.assistant.contextSource(id).sessionId).toBe(session);

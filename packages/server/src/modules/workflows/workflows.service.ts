@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkflowSeed } from '@aw/builtin';
 import {
-  APPROVER_ROLE_KEY,
   AppError,
   type CreateWorkflowRequest,
   ErrorCode,
+  isWorkflowRole,
   type UpdateWorkflowRequest,
   type ValidateWorkflowResponse,
   validateWorkflowDefinition,
@@ -62,10 +62,7 @@ export function createWorkflowsService({ db, unit, clock, log, roles }: Workflow
   }
 
   const validate = (shape: WorkflowShape): ValidateWorkflowResponse => ({
-    problems: validateWorkflowDefinition(
-      shape,
-      roles.list().filter((r) => r.key !== APPROVER_ROLE_KEY),
-    ),
+    problems: validateWorkflowDefinition(shape, roles.list().filter(isWorkflowRole)),
   });
 
   function assertValid(shape: WorkflowShape): void {

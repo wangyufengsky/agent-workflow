@@ -1,5 +1,4 @@
 import {
-  APPROVER_ROLE_KEY,
   type ArtifactRevision,
   acceptNodeOp,
   archiveFinishedTasksOp,
@@ -22,6 +21,7 @@ import {
   getPlanOp,
   getTaskOp,
   getWorkflowOp,
+  isWorkflowRole,
   listRolesOp,
   listTasksOp,
   listWorkflowsOp,
@@ -144,7 +144,7 @@ export const rolesQuery = queryOptions({
 
 export const workflowRolesQuery = {
   ...rolesQuery,
-  select: (roles: RoleDTO[]) => roles.filter((r) => r.key !== APPROVER_ROLE_KEY),
+  select: (roles: RoleDTO[]) => roles.filter(isWorkflowRole),
 };
 
 export type TaskFilter = { projectId?: string; displayGroup?: TaskDisplayGroup; archived?: boolean; limit?: number };

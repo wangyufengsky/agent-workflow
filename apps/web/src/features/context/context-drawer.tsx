@@ -56,11 +56,8 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
           <>
             <div className={styles.track}>
               <span style={{ width: `${Math.min(100, ratio * 100)}%` }} />
-              <i />
             </div>
-            <small>
-              {Math.round(ratio * 100)}% · {C.soft}
-            </small>
+            <small>{Math.round(ratio * 100)}%</small>
           </>
         )}
         {b && b.before > b.after && <p className={styles.badge}>{C.saved(fmt(b.before - b.after))}</p>}

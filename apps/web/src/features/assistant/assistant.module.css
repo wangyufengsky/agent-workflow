@@ -723,6 +723,30 @@
   font-size: var(--fs-sm);
   min-width: 0;
 }
+.handoff {
+  min-width: 0;
+  color: var(--sub);
+  font-size: var(--fs-sm);
+  border-block-start: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+.handoff summary {
+  padding-block: var(--s-2);
+  cursor: pointer;
+}
+.handoff > summary {
+  text-align: center;
+}
+.handoff summary:hover,
+.handoff p {
+  color: var(--ink);
+}
+.handoff p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  max-height: 40vh;
+  overflow: auto;
+}
 .execution > summary {
   width: fit-content;
   cursor: pointer;

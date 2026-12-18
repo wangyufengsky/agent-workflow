@@ -391,7 +391,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | --- | --- |
 | `ui.theme` | `system` |
 | `ui.introAnimation` | `true`（打开动画，下次启动生效；main 经 `launch.json` 读它，28 §5.3） |
-| `ai.contextEngine` | `true`（任务与助手会话的请求级上下文折叠） |
+| `ai.contextEngine` | `true`（任务与助手会话的工具裁剪与自动压缩） |
 | `ai.askOnUncertainty` | `false` |
 | `ai.defaultModel` | `null`（使用 opencode 默认模型） |
 | `ai.bashPolicy` | `auto`（助手不能修改，D65） |
@@ -428,7 +428,9 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 升级旧库时，读取边界忽略已废弃的 `ui.mode` 行，保留原始行供回退使用。值的 schema 为 `settingsSchema`（strict：未知键拒绝），默认值为 `SETTING_DEFAULTS`。
 
-`ai.contextEngine` 在 OpenCode 1.19.0 初始化任务工作树、项目目录、空白演示文稿目录或助手对话目录时生效。委派等尝试使用独立目录时，按已登记的活动尝试认领。只有活动尝试与助手当前物理会话接受请求级投影。关闭后，新任务沿用原配置，已受管尝试下次发送前按完整历史检查预算，助手沿用超窗后的新对话续接。输入按 UTF-8 字节估算，计入系统提示、历史和工具定义，并为本次输出预留空间。V1 的工具清单接口未提供第三方 MCP 的完整 schema，其首轮按当前通道的 AW MCP 工具定义体积估算，连续执行时用 Provider 报告的输入与缓存账单修正。首轮按 3 字节/token，后续在 1.5–6 之间校准；图片单独估算。受管模式估算超限只预警。收到真实超窗并结束当前生成后，原会话至多显式压缩一次，待下一成功步骤才恢复重试资格。
+`ai.contextEngine` 在 OpenCode 1.19.0 初始化任务工作树、项目目录、空白演示文稿目录或助手对话目录时生效。只有活动尝试与助手当前物理会话接受请求级投影。受管会话关闭 OpenCode 的自动压缩与原生裁剪。自动压缩由请求前的投影大小和上次完成回复的输入账单触发，真实超窗时同轮只允许压缩后重试一次。关闭开关后，新任务沿用原配置，已受管尝试按完整历史检查预算，助手沿用超窗后的新对话续接。手动压缩要求会话空闲，关闭自动压缩仍可手动交接。
+
+`context_manager` 是内置角色「上下文管理员」。模型和档位在角色设置中指定，未选择模型时依次使用会话模型、`ai.defaultModel` 和 OpenCode 默认模型。请求估算初值为 4 字节/token，图片单独估算。详情中的分类估算还计入系统提示与工具定义，首轮用 AW 工具体积估计第三方 MCP 用量，后续按输入与缓存账单在 1.5–6 字节/token 间校准。
 
 ## 5. 错误码
 

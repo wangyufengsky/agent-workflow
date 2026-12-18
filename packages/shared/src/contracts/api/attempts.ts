@@ -41,7 +41,7 @@ export const attemptSchema = attemptSummarySchema.extend({
 });
 export type AttemptDTO = z.infer<typeof attemptSchema>;
 
-const entry = { seq: z.number(), ts: z.number() };
+const entry = { seq: z.number(), ts: z.number(), messageId: z.string().optional() };
 const part = { ...entry, partId: z.string() };
 
 /**

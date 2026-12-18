@@ -11,11 +11,9 @@ import { z } from 'zod';
 import { parseInput } from '../../core/http/errors.ts';
 import { hasToken } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
-
+import type { ContextCompactions } from './opencode.compaction.ts';
 import { OPENCODE_CONTEXT_PATH } from './opencode.config.ts';
-
 import { type ContextOwner, ownerLog } from './opencode.context-owner.ts';
-import type { createContextSummaries } from './opencode.summaries.ts';
 
 const directoryQuery = z.object({ directory: z.string().min(1), sessionId: z.string().optional() });
 const editEvent = z.object({
@@ -30,9 +28,11 @@ const report = budgetSnapshotSchema.omit({ blocked: true }).extend({
   directory: z.string(),
   ownerId: z.string(),
   sessionId: z.string(),
-  summary: z
-    .object({ uptoMessageId: z.string().min(1), source: z.string().min(1), model: z.string().min(1) })
-    .optional(),
+});
+const compactRequest = directoryQuery.extend({
+  sessionId: z.string().min(1),
+  ownerId: z.string().min(1),
+  model: z.string().min(1),
 });
 
 export function createBudgetSnapshots() {
@@ -49,24 +49,40 @@ export function createBudgetSnapshots() {
   };
 }
 
+type ContextRoutes = {
+  recallTool(owner: ContextOwner, sessionId: string, directory: string): Promise<string | undefined>;
+  edit(owner: ContextOwner, event: z.infer<typeof editEvent>): Promise<void>;
+  snapshots: ReturnType<typeof createBudgetSnapshots>;
+  manage(owner: ContextOwner, sessionId: string, model: string): void;
+  token: string;
+  enabled(): boolean;
+  directoryManaged(path: string): boolean;
+  owner(sessionId: string, directory: string): ContextOwner | undefined;
+  block(owner: ContextOwner, sessionId: string): void;
+  compactions: ContextCompactions;
+  signal(owner: ContextOwner, sessionId: string): AbortSignal | undefined;
+  toolBytes(execution: boolean): number;
+  log: Logger;
+};
+
 /** 插件在抛错前等待登记完成，idle/error 不再通过错误文案猜测阻断原因。 */
-export function registerContextRoutes(
-  server: FastifyInstance,
-  deps: {
-    recallTool(owner: ContextOwner, sessionId: string, directory: string): Promise<string | undefined>;
-    edit(owner: ContextOwner, event: z.infer<typeof editEvent>): Promise<void>;
-    snapshots: ReturnType<typeof createBudgetSnapshots>;
-    manage(owner: ContextOwner, sessionId: string, model: string): void;
-    token: string;
-    enabled(): boolean;
-    directoryManaged(path: string): boolean;
-    owner(sessionId: string, directory: string): ContextOwner | undefined;
-    block(owner: ContextOwner, sessionId: string): void;
-    summaries: ReturnType<typeof createContextSummaries>;
-    toolBytes(execution: boolean): number;
-    log: Logger;
-  },
-): void {
+function recordBudget(deps: ContextRoutes, body: unknown) {
+  const { directory, receipt, ...data } = parseInput(report, body);
+  const owner = deps.owner(data.sessionId, directory);
+  if (!owner || owner.id !== data.ownerId) return { blocked: true };
+  // 开关可在消息转换与最后一次预算检查之间关闭。
+  const enabled = deps.enabled();
+  const effective = enabled ? data.after : data.before;
+  const overBudgetWarning = data.limit !== null && effective > data.limit;
+  const blocked = owner.kind === 'attempt' && !enabled && overBudgetWarning;
+  if (enabled) deps.manage(owner, data.sessionId, data.model);
+  deps.snapshots.set(data.sessionId, { ...data, receipt, overBudgetWarning, blocked });
+  if (blocked) deps.block(owner, data.sessionId);
+  deps.log.info({ ...data, ...ownerLog(owner), effective, overBudgetWarning, blocked }, 'context budget');
+  return { blocked };
+}
+
+export function registerContextRoutes(server: FastifyInstance, deps: ContextRoutes): void {
   server.register(
     async (routes) => {
       routes.addHook('onRequest', async (req) => {
@@ -82,46 +98,36 @@ export function registerContextRoutes(
       });
       routes.get('/scope', async (req) => {
         const { directory, sessionId } = parseInput(directoryQuery, req.query);
-        if (!sessionId) return { enabled: deps.enabled() && deps.directoryManaged(directory) };
+        if (!sessionId) {
+          const managed = deps.directoryManaged(directory);
+          return { enabled: managed && deps.enabled(), managed };
+        }
         const owner = deps.owner(sessionId, directory);
         if (!owner) return { enabled: false, ownerId: null };
         const enabled = deps.enabled();
         const recallTool = enabled ? await deps.recallTool(owner, sessionId, directory) : undefined;
+        const row = deps.compactions.latest(sessionId, owner);
         return {
           enabled,
           kind: owner.kind,
           ownerId: owner.id,
           toolBytes: deps.toolBytes(owner.kind === 'attempt'),
           recallTool,
-          ...(recallTool && { summary: deps.summaries.get(sessionId, owner) }),
+          ...(row &&
+            (enabled || row.trigger === 'manual') && {
+              compaction: { id: row.id, boundaryMessageId: row.boundaryMessageId, summaryText: row.summaryText },
+            }),
         };
       });
-      routes.post('/budget', async (req) => {
-        const { directory, summary, receipt, ...data } = parseInput(report, req.body);
-        const owner = deps.owner(data.sessionId, directory);
-        if (!owner || owner.id !== data.ownerId) return { blocked: true };
-        // 开关可在消息转换与最后一次预算检查之间关闭。
-        const enabled = deps.enabled();
-        const effective = enabled ? data.after : data.before;
-        const overBudgetWarning = data.limit !== null && effective > data.limit;
-        const blocked = owner.kind === 'attempt' && !enabled && overBudgetWarning;
-        if (enabled) deps.manage(owner, data.sessionId, data.model);
-        deps.snapshots.set(data.sessionId, { ...data, receipt, overBudgetWarning, blocked });
-        if (blocked) deps.block(owner, data.sessionId);
-        else if (summary && enabled) {
-          const recallTool = await deps.recallTool(owner, data.sessionId, directory);
-          if (recallTool)
-            void deps.summaries.generate({
-              recallTool,
-              ...summary,
-              sessionId: data.sessionId,
-              owner,
-              directory,
-            });
-        }
-        deps.log.info({ ...data, ...ownerLog(owner), effective, overBudgetWarning, blocked }, 'context budget');
-        return { blocked };
+      routes.post('/compact', async (req) => {
+        const { sessionId, directory, model, ownerId } = parseInput(compactRequest, req.body);
+        const owner = deps.owner(sessionId, directory);
+        const parentSignal = owner && deps.signal(owner, sessionId);
+        if (!deps.enabled() || !owner || owner.id !== ownerId || !parentSignal)
+          throw new AppError(ErrorCode.McpToolNotAllowed, 'No active owner for compaction');
+        return deps.compactions.compact({ sessionId, directory, model, owner, parentSignal, trigger: 'auto' });
       });
+      routes.post('/budget', async (req) => recordBudget(deps, req.body));
     },
     { prefix: OPENCODE_CONTEXT_PATH },
   );

@@ -208,6 +208,8 @@ it('工作区交接不携带已撤销轮次的内容', async () => {
   await send(id, '从这里分支');
   const latest = (await state()).turns.at(-1);
   if (!latest) throw new Error('Missing fork point');
+  // 这里验证原生历史无法定位切点时的文字交接。可直接 fork 的路径由真实 OpenCode 覆盖。
+  t.fake.sessionMessages = async () => [];
   const { body: fork } = await t.call(forkAssistantMessageOp, { id, seq: latest.startSeq });
   await send(fork.id, '分支新消息');
   const request = t.fake.prompts.at(-1)?.text;

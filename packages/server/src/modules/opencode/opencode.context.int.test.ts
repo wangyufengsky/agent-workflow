@@ -69,8 +69,6 @@ it.each(['attempt', 'assistant'] as const)(
     const t = await createTestApp();
     const db = new DatabaseSync(join(t.dataDir, DATABASE_FILE), { readOnly: true });
     const done = Promise.withResolvers<{ error: undefined }>();
-    const worker = Promise.withResolvers<{ sessionId: string; signal: AbortSignal }>();
-    const release = Promise.withResolvers<string>();
     const mcp = await connectMcp(
       kind === 'attempt' ? t.mcpUrl : t.assistantMcpUrl,
       kind === 'attempt' ? t.app.mcpToken : t.app.assistantMcpToken,
@@ -120,7 +118,7 @@ it.each(['attempt', 'assistant'] as const)(
         directory = source.directory;
       }
       const recallTool = kind === 'attempt' ? 'agent-workflow_recall' : 'agent-workflow-app_recall';
-      expect(await scope(t, directory)).toEqual({ enabled: true });
+      expect(await scope(t, directory)).toEqual({ enabled: true, managed: true });
       expect(await scope(t, directory, sessionId)).toMatchObject({
         enabled: true,
         ownerId,
@@ -165,46 +163,84 @@ it.each(['attempt', 'assistant'] as const)(
       await t.fake.setPermissions({ sessionId, directory, permission: [allDenied, allowRecall] });
       expect(await scope(t, directory, sessionId)).toHaveProperty('recallTool', recallTool);
       await t.fake.setPermissions({ sessionId, directory, permission: storedRules });
+      t.fake.sessionMessages = async () => [
+        {
+          info: {
+            id: 'msg_source',
+            sessionID: sessionId,
+            role: 'assistant',
+            agent: 'build',
+            mode: 'build',
+            parentID: 'u',
+            modelID: 'fake-model',
+            providerID: 'opencode',
+            path: { cwd: directory, root: directory },
+            time: { created: 0, completed: 1 },
+            cost: 0,
+            tokens: { input: 12, output: 3, reasoning: 0, cache: { read: 0, write: 0 } },
+          },
+          parts: [
+            {
+              type: 'tool',
+              id: 'prt_source',
+              sessionID: sessionId,
+              messageID: 'msg_source',
+              tool: 'read',
+              callID: 'call_read',
+              state: {
+                status: 'completed',
+                title: 'read',
+                metadata: {},
+                input: {},
+                output: 'first evidence',
+                time: { start: 0, end: 1 },
+              },
+            },
+          ],
+        },
+        {
+          info: {
+            id: 'latest',
+            sessionID: sessionId,
+            role: 'user',
+            agent: 'build',
+            time: { created: 2 },
+            model: { providerID: 'opencode', modelID: 'fake-model' },
+          },
+          parts: [{ id: 'p', type: 'text', sessionID: sessionId, messageID: 'latest', text: 'Next request' }],
+        },
+      ];
       t.fake.promptDocument = async (input) => {
-        expect(input.system).toContain(recallTool);
-        if (!input.signal) throw Error('Missing worker signal');
-        worker.resolve({ sessionId: input.sessionId, signal: input.signal });
-        return release.promise;
+        expect(input.system).toContain('## Constraints & Rules');
+        expect(input.text).toContain('first evidence');
+        expect(input.directory).not.toBe(directory);
+        expect(input.signal?.aborted).toBe(false);
+        return 'summary evidence';
       };
+      const headers = { authorization: `Bearer ${t.app.mcpToken}` };
+      const compact = await t.app.server.inject({
+        method: 'POST',
+        url: '/internal/context/compact',
+        headers,
+        payload: { ownerId, sessionId, directory, model },
+      });
+      expect(compact.json()).toMatchObject({ boundaryMessageId: 'msg_source', summaryText: 'summary evidence' });
       const report = await t.app.server.inject({
         method: 'POST',
         url: '/internal/context/budget',
-        headers: { authorization: `Bearer ${t.app.mcpToken}` },
-        payload: {
-          ...budget,
-          ownerId,
-          sessionId,
-          directory,
-          summary: { model, source: 'closed evidence '.repeat(100), uptoMessageId: 'msg_source' },
-        },
+        headers,
+        payload: { ...budget, ownerId, sessionId, directory },
       });
       expect(report.json()).toEqual({ blocked: false });
-      const running = await worker.promise;
       if (kind === 'assistant') {
         const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === ownerId && !c.busy);
         done.resolve({ error: undefined });
         await idle;
-        expect(running.signal.aborted).toBe(false);
       }
-      const closed = Promise.withResolvers<void>();
-      const unsubscribe = t.fake.subscribe((e) => {
-        if (e.type === OpencodeEventType.Deleted && e.sessionId === running.sessionId) closed.resolve();
-      });
-      release.resolve('summary evidence');
-      await closed.promise;
-      unsubscribe();
       const row = () =>
-        db
-          .prepare('SELECT task_id,attempt_id,conversation_id FROM context_summaries WHERE session_id=?')
-          .get(sessionId);
+        db.prepare('SELECT task_id,conversation_id FROM context_compactions WHERE session_id=?').get(sessionId);
       expect(row()).toEqual({
         task_id: null,
-        attempt_id: kind === 'attempt' ? ownerId : null,
         conversation_id: kind === 'assistant' ? ownerId : null,
       });
       const detail =
@@ -234,7 +270,7 @@ it.each(['attempt', 'assistant'] as const)(
         });
         expect(next.id).not.toBe(ownerId);
         expect(next.opencodeSessionId).toBe(sessionId);
-        expect(await scope(t, directory, sessionId)).toMatchObject({ ownerId: next.id, summary: detail.body.summary });
+        expect(await scope(t, directory, sessionId)).toMatchObject({ ownerId: next.id, compaction: compact.json() });
         const followUp = await t.call(getAttemptContextOp, { id: next.id });
         expect(followUp.body.summary).toEqual(detail.body.summary);
         expect(followUp.body.budget).toBeNull();
@@ -242,7 +278,6 @@ it.each(['attempt', 'assistant'] as const)(
       }
     } finally {
       done.resolve({ error: undefined });
-      release.resolve('released');
       await mcp.close();
       db.close();
       await t.close();
@@ -265,7 +300,7 @@ it('内部会话没有投影归属，Companion 共用项目目录时也直接透
       const shared = purpose === 'Companion';
       const directory = shared ? project.repoPath : join(t.dataDir, purpose);
       const sessionId = await t.fake.createSession({ directory, title: purpose, agent, permission: [] });
-      expect(await scope(t, directory)).toEqual({ enabled: shared });
+      expect(await scope(t, directory)).toEqual({ enabled: shared, managed: shared });
       expect(await scope(t, directory, sessionId)).toEqual({ enabled: false, ownerId: null });
     }
   } finally {

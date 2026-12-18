@@ -72,6 +72,7 @@ import {
   type AssistantPrompt,
   assistantPermissionRules,
   CONTEXT_OVERFLOW_ERROR,
+  type ContextCompactions,
   createMessageId,
   developmentPermissionRules,
   developmentReadMcp,
@@ -120,6 +121,7 @@ export type AssistantServiceDeps = {
   log: Logger;
   opencode: OpencodeClient;
   sessions: SessionDispatcher;
+  compactions: ContextCompactions;
   settings: SettingsService;
   attachments: AttachmentsService;
   context: ContextRenderer;
@@ -162,7 +164,6 @@ type Turn = {
 /** What we keep about a conversation while the app runs; lost on restart like the session's turn (D46). */
 type Live = {
   specialists?: ReturnType<typeof specialistHistory>;
-  summaryLifetime: AbortController;
   busy: boolean;
   /** 外部请求尚未返回时，空闲事件也不能放行下一次发送。 */
   sending: boolean;
@@ -243,7 +244,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     let state = live.get(id);
     if (state === undefined) {
       state = {
-        summaryLifetime: new AbortController(),
         busy: false,
         sending: false,
         deleting: false,
@@ -461,7 +461,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         opencodeSessionId: null,
         updatedAt: clock.now(),
       });
-      state.summaryLifetime.abort();
       state.view = createSessionView();
       state.grants.clear();
       if (c.opencodeSessionId) sessions.delete(c.opencodeSessionId);
@@ -617,7 +616,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       completion: null,
       outcome: null,
     };
-    if (state.summaryLifetime.signal.aborted) state.summaryLifetime = new AbortController();
     state.turn = turn;
     publish(c.id);
     try {
@@ -680,13 +678,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       sessionId,
       directory,
       agent: agentName(turn.agent),
-      ...(command !== undefined && { command }),
       efforts: turn.efforts,
       ...(model === null ? {} : { model: parseModelRef(model) }),
       system: systemText,
       text,
     };
-    const request = opencode.promptAssistant({ ...input, messageId: turn.messageId });
+    const request = opencode.promptAssistant({
+      ...input,
+      ...(command !== undefined && { command }),
+      messageId: turn.messageId,
+    });
     turn.request = request;
     const signal = turn.delegation.signal;
     turn.completion = request.completed
@@ -703,7 +704,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           const at = { sessionId, directory, signal };
           await opencode.abort(at);
           signal.throwIfAborted();
-          await opencode.summarizeSession({ ...at, model: parseModelRef(turn.contextModel) });
+          await deps.compactions.compact({
+            sessionId,
+            directory,
+            model: turn.contextModel,
+            parentSignal: signal,
+            owner: { kind: 'assistant', id: c.id, taskId: null },
+            trigger: 'auto',
+            recovery: true,
+          });
           signal.throwIfAborted();
           if (!settings.get('ai.contextEngine')) return outcome;
         } catch (err) {
@@ -715,7 +724,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         const messageId = createMessageId(clock.now());
         usage.message(c.id, messageId, turn.messageId);
         log.info({ conversationId: c.id, sessionId }, 'assistant context recovery continued');
-        const retry = opencode.promptAssistant({ ...input, messageId });
+        const retry = opencode.promptAssistant({
+          ...input,
+          messageId,
+          text: 'Continue the current request from the handoff and recent messages.',
+        });
         turn.request = retry;
         // accepted 与 completed 可能同时拒绝；本轮终态仍由同步请求的 completed 决定。
         const [, result] = await Promise.all([retry.accepted, retry.completed]);
@@ -1035,7 +1048,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // 真实错误与结束统一由本轮同步 HTTP 的 completed 处理。
     if (event.type === OpencodeEventType.Error || event.type === OpencodeEventType.Idle) return;
     if (state.turn?.compacting) return;
-    record(c, state.view.toEntries(event));
+    const entries = state.view.toEntries(event);
+    // 流式正文只在首个片段保存原生消息 ID，翻页和 SSE 合并时沿用。
+    if ('messageId' in event) {
+      for (const entry of entries)
+        if (!('partId' in entry) || entry.data.offset === 0) entry.messageId = event.messageId;
+    }
+    record(c, entries);
     if (event.type === OpencodeEventType.Retry) usage.waitForModel(id);
     else usage.modelAnswering(id);
     switch (event.type) {
@@ -1170,7 +1189,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const c = get(id);
     const state = liveOf(id);
     if (state.deleting) throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is being deleted`, { id });
-    state.summaryLifetime.abort();
     if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.queued) {
       slots.cancel(id);
@@ -1296,9 +1314,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         return undefined;
       return { kind: 'assistant' as const, id, taskId: null };
     },
-    summarySignal(id: string, sessionId: string) {
-      return sessions.get(sessionId) === id ? live.get(id)?.summaryLifetime.signal : undefined;
-    },
     manageContext(id: string, model: string) {
       const turn = live.get(id)?.turn;
       if (turn) turn.contextModel = model;
@@ -1345,7 +1360,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     async dispose() {
       development.writes.clear();
       for (const state of live.values()) {
-        state.summaryLifetime.abort();
         state.turn?.delegation.abort();
       }
       usage.dispose();
@@ -1551,6 +1565,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       });
       return publish(id);
     },
+    listCompactions(id: string) {
+      const { sessionId, owner } = this.contextSource(id);
+      return { items: sessionId ? deps.compactions.list(sessionId, owner) : [] };
+    },
     async compact(id: string) {
       if (busy(id)) throw new AppError(ErrorCode.AssistantBusy, 'Conversation is busy');
       const source = this.contextSource(id);
@@ -1559,13 +1577,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       state.sending = true;
       publish(id);
       try {
-        const model = source.model ?? (await opencode.listModels(source.directory)).defaultModel;
-        if (!model) throw new AppError(ErrorCode.AssistantModelUnavailable, 'Missing session model');
-        await opencode.summarizeSession({
-          directory: source.directory,
-          sessionId: source.sessionId,
-          model: parseModelRef(model),
-        });
+        await deps.compactions.compact({ ...source, sessionId: source.sessionId, trigger: 'manual' });
       } finally {
         state.sending = false;
         publish(id);
@@ -1705,7 +1717,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         state.busy = false;
       }
       state.deleting = true;
-      state.summaryLifetime.abort();
       turn?.delegation.abort();
       usage.pause(id);
       try {
@@ -1822,6 +1833,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         record(c, [
           {
             kind: TranscriptEntryKind.UserMessage,
+            messageId: state.turn?.messageId,
             data: {
               text,
               ...(sent.length === 0 ? {} : { attachments: sent.map((a) => ({ id: a.id, name: a.name })) }),

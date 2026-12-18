@@ -52,6 +52,7 @@ import {
   getAssistantTodosOp,
   getWorkspaceChangesOp,
   getWorkspaceDiffOp,
+  listCompactionsOp,
   listWorkspaceFilesOp,
   readWorkspaceFileOp,
 } from './assistant-workbench.ts';
@@ -688,6 +689,7 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   getWorkspaceDiffOp,
   getAssistantTodosOp,
   compactAssistantOp,
+  listCompactionsOp,
   ...skillGenerationOperations,
   listWorkspaceActivityOp,
   ...collaborationOperations,

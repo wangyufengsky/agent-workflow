@@ -29,13 +29,14 @@ afterEach(() => t.close());
 const promptsDir = loadConfig({ AW_API_TOKEN: 'x'.repeat(32), AW_DATA_DIR: '/tmp' }).promptsDir;
 
 describe('内置流程与角色', () => {
-  it('首次启动写入 8 个角色与 18 个流程，按内置顺序列出', async () => {
+  it('首次启动写入 9 个角色与 18 个流程，按内置顺序列出', async () => {
     const roles = (await t.call(listRolesOp, {})).body.items;
     expect(roles.map((r) => [r.key, r.kind, r.baseAgent])).toEqual([
       ['planner', 'builtin', 'planner'],
       ['developer', 'builtin', 'executor'],
       ['tester', 'builtin', 'executor'],
       ['document_processor', 'builtin', 'executor'],
+      ['context_manager', 'builtin', 'reviewer'],
       ['image_processor', 'builtin', 'executor'],
       ['database_analyst', 'builtin', 'database_analyst'],
       ['reviewer', 'builtin', 'reviewer'],
@@ -108,18 +109,18 @@ describe('内置流程与角色', () => {
     expect(roles.getByKey('tester')).toMatchObject({ prompt: 'p2', baseAgent: 'reviewer' });
   });
 
-  it('固定模板使用不存在的角色时给出问题并拒绝保存', async () => {
+  it.each(['missing_role', 'context_manager'])('固定模板使用不可分配的角色 %s 时给出问题并拒绝保存', async (role) => {
     const source = await builtin('bugfix');
     const definition = {
       ...source.definition,
-      allowedRoles: ['missing_role'],
+      allowedRoles: [role],
       template: {
-        nodes: [{ key: 'work', title: '工作', roleKey: 'missing_role', instructions: '完成工作', dependsOn: [] }],
+        nodes: [{ key: 'work', title: '工作', roleKey: role, instructions: '完成工作', dependsOn: [] }],
       },
     };
     const validation = await t.call(validateWorkflowOp, { planning: 'fixed', definition });
     expect(validation.body.problems).toEqual(
-      expect.arrayContaining([expect.objectContaining({ code: 'ROLE_NOT_FOUND', details: { role: 'missing_role' } })]),
+      expect.arrayContaining([expect.objectContaining({ code: 'ROLE_NOT_FOUND', details: { role } })]),
     );
     const saved = await t.call(createWorkflowOp, {
       key: 'missing_role_test',

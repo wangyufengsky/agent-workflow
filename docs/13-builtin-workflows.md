@@ -57,6 +57,7 @@ packages/builtin/
 | `document_processor` | 文档处理员 | executor | 读取文档与表格、保留来源和歧义、发布并核对文档版本。功能测试中负责导入案例及发布报告 |
 | `database_analyst` | 数据库分析员 | database_analyst | 只读调查项目绑定的数据库；按 SQL、调查编号和限制引用脱敏结论 |
 | `image_processor` | 图像处理员 | executor | 识别图像和截图的文字与布局，引用原图或区域，标记无法确定的细节 |
+| `context_manager` | 上下文管理员 | reviewer | 为长会话生成结构化交接摘要，保留目标、约束、关键进展与未完成事项。仅在禁用工具的临时压缩会话中运行，不接收工作流节点或技能绑定 |
 | `reviewer` | 评审员 | reviewer | 对照需求与本节点指令评审；只报真实问题并给出位置；区分 blocker / major / minor；不提风格偏好类意见 |
 
 数据库分析员可承担工作流节点，使用角色指定的模型，未指定时沿用项目任务的默认模型。其会话只放行受控数据库工具、必要的上下文与结论提交。进行多轮调查时由应用启动独立的 `aw-database-investigator` 会话，应用负责验证并执行数据库操作；临时会话不列入角色库。

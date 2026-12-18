@@ -11,6 +11,7 @@ export {
   parseModelRef,
   type WorkspaceIntegrations,
 } from './opencode.client.ts';
+export { type ContextCompactions, createContextCompactions } from './opencode.compaction.ts';
 export {
   assistantPermissionRules,
   developmentPermissionRules,
@@ -41,4 +42,3 @@ export {
 export { createMessageId } from './opencode.message-id.ts';
 export { recallPage, visibleRecallTool } from './opencode.recall.ts';
 export { createOpencodeRuntime, type OpencodeRuntime, type OpencodeRuntimeDeps } from './opencode.runtime.ts';
-export { createContextSummaries } from './opencode.summaries.ts';
