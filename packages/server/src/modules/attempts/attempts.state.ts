@@ -24,7 +24,7 @@ import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { InboxService } from '../inbox/index.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
-import type { ModelRef, OpencodeClient, OpencodeEvent, OpencodeEventType } from '../opencode/index.ts';
+import type { ModelRef, OpencodeClient, OpencodeEvent, OpencodeEventType, PromptImage } from '../opencode/index.ts';
 import type { SkillRuntime } from '../skills/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import { type Attempt, createAttemptsRepo } from './attempts.repo.ts';
@@ -300,7 +300,7 @@ export function createAttemptState({ db, unit, clock, log, opencode, inbox, tran
     },
 
     /** Sends a message to the session and records it as ours. */
-    async send(session: LiveSession, text: string, messageId?: string): Promise<void> {
+    async send(session: LiveSession, text: string, messageId?: string, images?: readonly PromptImage[]): Promise<void> {
       session.idle = false;
       transcripts.append(mustFind(session.attemptId), [{ kind: TranscriptEntryKind.UserMessage, data: { text } }]);
       const system = session.skills.prompt
@@ -322,6 +322,7 @@ export function createAttemptState({ db, unit, clock, log, opencode, inbox, tran
         ...(session.model === undefined ? {} : { model: session.model }),
         ...(system === undefined ? {} : { system }),
         text,
+        ...(images?.length ? { images } : {}),
       });
     },
 

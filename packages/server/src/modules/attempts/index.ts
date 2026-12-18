@@ -36,7 +36,13 @@ function runDirOf(kind: AttemptKind): string {
   return DEBUG_RUN_DIR;
 }
 
-export type { AttemptSignal, AttemptsService, ResumeInput, StartAttemptInput } from './attempts.service.ts';
+export type {
+  AttemptSignal,
+  AttemptsService,
+  PromptImageSource,
+  ResumeInput,
+  StartAttemptInput,
+} from './attempts.service.ts';
 
 export function createAttemptsModule(
   deps: Omit<AttemptsServiceDeps, 'transcripts'> & { dataDir: string; events: EventBus },

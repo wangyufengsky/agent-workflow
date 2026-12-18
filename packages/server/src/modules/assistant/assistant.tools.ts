@@ -89,7 +89,7 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
 
 const COMMON_HINTS: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.BrowserNotOpen]:
-    'Ask the user to open their task preview in the desktop app. Do not substitute an AI-owned tab or the most recent task.',
+    'No preview or built-in browser tab is currently open, or the user has taken manual control. Call browser_open with an http(s) URL to open a page in the built-in browser, or wait if the user took control.',
   [ErrorCode.BrowserSiteNotAllowed]: 'The website rules do not allow this address. Do not bypass the rules.',
   [ErrorCode.BrowserLoginRequired]:
     'Ask the user to log in under Settings > Websites, then read the address again. Never ask for or enter credentials.',

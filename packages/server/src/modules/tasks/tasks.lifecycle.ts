@@ -523,6 +523,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       }
       const planner = roles.getByKey(plannerRole);
       const { directory } = state.runContext(task);
+      const images = state.imageSources(task);
       const start = attempts.start({
         kind: AttemptKind.Plan,
         taskId,
@@ -535,13 +536,15 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         model: planner.model ?? settings.get('ai.defaultModel'),
         system: planner.prompt,
         checkCommands: checkCommandsOf(projects.getRecord(task.projectId).checkCommand),
-        prompt: renderTemplate(prompts[PromptName.StartPlan], {
-          taskKey: task.key,
-          taskTitle: task.title,
-          workflowName: workflow.name,
-          requirement: state.promptRequirement(task),
-          uncertaintyRule: prompts[task.checkpoints.ask_on_uncertainty ? PromptName.RuleAsk : PromptName.RuleAssume],
-        }),
+        ...(images.length === 0 ? {} : { images }),
+        prompt: (directImages) =>
+          renderTemplate(prompts[PromptName.StartPlan], {
+            taskKey: task.key,
+            taskTitle: task.title,
+            workflowName: workflow.name,
+            requirement: state.promptRequirement(task, directImages),
+            uncertaintyRule: prompts[task.checkpoints.ask_on_uncertainty ? PromptName.RuleAsk : PromptName.RuleAssume],
+          }),
       });
       inBackground(taskId, async () => {
         try {

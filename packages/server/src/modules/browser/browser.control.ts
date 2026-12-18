@@ -30,6 +30,8 @@ type Target = {
   visible?: () => boolean;
   verify?: () => Promise<void>;
   redact?: (text: string) => string;
+  /** 内置个人浏览器自带完整站点权限，启用控制时不强制刷新页签、不收窄站点策略。 */
+  unrestricted?: boolean;
 };
 type Actions = ReturnType<typeof createActions>;
 type Pending = {
@@ -112,16 +114,18 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       grant.tab.changeOwnership();
       delete grant.pending;
       activity.updated(conversationId);
-      const restrictedNow = grant.tab
-        .setPolicy(restricted(grant))
-        .catch((err: unknown) => log.warn({ err }, 'could not restrict the revoked preview'));
+      const restrictedNow = grant.unrestricted
+        ? Promise.resolve()
+        : grant.tab
+            .setPolicy(restricted(grant))
+            .catch((err: unknown) => log.warn({ err }, 'could not restrict the revoked preview'));
       pending.push(
         Promise.allSettled([grant.work, restrictedNow])
           .then(async () => {
             if (grant.script !== undefined) {
               await grant.tab.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: grant.script });
             }
-            await grant.tab.setPolicy(grant.restore());
+            if (!grant.unrestricted) await grant.tab.setPolicy(grant.restore());
           })
           .catch((err: unknown) => log.warn({ err }, 'could not restore the preview policy'))
           .finally(() => grants.delete(grant.tab.tabId)),
@@ -132,11 +136,10 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
 
   function check(grant: Grant, epoch = grant.tab.ownershipVersion()): void {
     if (epoch !== grant.tab.ownershipVersion()) stale('The preview ownership changed');
-    if (
-      grant.state !== 'ready' ||
-      grant.visible?.() === false ||
-      urlAccess(grant.tab.url(), restricted(grant)) === null
-    ) {
+    const urlOk = grant.unrestricted
+      ? URL.canParse(grant.tab.url()) && /^https?:$/i.test(new URL(grant.tab.url()).protocol)
+      : urlAccess(grant.tab.url(), restricted(grant)) !== null;
+    if (grant.state !== 'ready' || grant.visible?.() === false || !urlOk) {
       throw new AppError(ErrorCode.BrowserNotOpen, 'Enable control on the selected project preview first');
     }
   }
@@ -195,7 +198,7 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       // 核对页面和目标后，仅在这次动作执行期间放行已确认的写请求。
       const beforeInput = async () => {
         await verify();
-        if (confirmed)
+        if (confirmed && !grant.unrestricted)
           await tab.setPolicy(
             restricted(grant, pending.input.write === undefined ? [] : [pending.input.write], 'confirmed'),
           );
@@ -220,7 +223,7 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
         return await tab.result(await tab.settle());
       } finally {
         tab.indicate(null);
-        if (confirmed) await tab.setPolicy(restricted(grant));
+        if (confirmed && !grant.unrestricted) await tab.setPolicy(restricted(grant));
       }
     })();
     grant.action = action.kind;
@@ -286,8 +289,15 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       if (grant?.conversationId !== conversationId || grant.state !== (manual ? 'ready' : 'manual')) {
         throw new AppError(ErrorCode.StateTransitionInvalid, 'The preview ownership already changed');
       }
-      if (!manual && urlAccess(grant.tab.url(), restricted(grant)) === null)
-        throw new AppError(ErrorCode.BrowserNotOpen, 'Return to the project preview before giving back control');
+      if (!manual) {
+        if (grant.unrestricted) {
+          if (!URL.canParse(grant.tab.url()) || !/^https?:$/i.test(new URL(grant.tab.url()).protocol))
+            throw new AppError(ErrorCode.BrowserNotOpen, 'Open a web page before giving back control');
+          grant.origin = new URL(grant.tab.url()).origin;
+        } else if (urlAccess(grant.tab.url(), restricted(grant)) === null) {
+          throw new AppError(ErrorCode.BrowserNotOpen, 'Return to the project preview before giving back control');
+        }
+      }
       const transition = manual ? 'taking' : 'returning';
       const inFlight = grant.work;
       grant.state = transition;
@@ -295,10 +305,11 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
       delete grant.pending;
       grant.work = (async () => {
         // 先收窄请求权限，再等正在执行的手势收尾；接管时开放同源手动提交。
-        await grant.tab.setPolicy(restricted(grant));
+        if (!grant.unrestricted) await grant.tab.setPolicy(restricted(grant));
         await Promise.allSettled([inFlight]);
         if (grant.state !== transition) stale('The preview authorization changed');
-        if (manual) await grant.tab.setPolicy(grant.verify ? grant.restore() : restricted(grant, [], 'manual'));
+        if (manual && !grant.unrestricted)
+          await grant.tab.setPolicy(grant.verify ? grant.restore() : restricted(grant, [], 'manual'));
         if (grant.state !== transition) stale('The preview authorization changed');
         grant.tab.changeOwnership();
         grant.state = manual ? 'manual' : 'ready';
@@ -321,29 +332,37 @@ export function createBrowserControl(actions: Actions, log: Logger, activity: Br
     async enable(conversationId: string, target: Target) {
       const { tab } = target;
       const existing = grants.get(tab.tabId);
-      if (existing?.conversationId === conversationId && existing.state === 'ready') return;
+      if (existing?.conversationId === conversationId && existing.state === 'ready') {
+        if (target.unrestricted && URL.canParse(tab.url())) existing.origin = new URL(tab.url()).origin;
+        return;
+      }
       if (existing !== undefined)
         throw new AppError(ErrorCode.BrowserActionFailed, 'Preview control is being released');
-      if (urlAccess(tab.url(), restricted(target)) === null)
-        throw new AppError(ErrorCode.BrowserNotOpen, 'Open a page on the project preview origin first');
+      const urlOk = target.unrestricted
+        ? URL.canParse(tab.url()) && /^https?:$/i.test(new URL(tab.url()).protocol)
+        : urlAccess(tab.url(), restricted(target)) !== null;
+      if (!urlOk) throw new AppError(ErrorCode.BrowserNotOpen, 'Open a page on the project preview origin first');
       const grant: Grant = { ...target, conversationId, state: 'starting', work: Promise.resolve() };
       grants.set(tab.tabId, grant);
-      tab.changeOwnership();
+      // 内置浏览器由同一会话从读取无缝升为控制，保留刚 snapshot 得到的 refs；任务预览仍重置归属并重载。
+      if (!grant.unrestricted) tab.changeOwnership();
       grant.work = (async () => {
-        await tab.setPolicy(restricted(grant));
-        const result = await tab.cdp('Page.addScriptToEvaluateOnNewDocument', { source: NO_REALTIME });
-        if (
-          typeof result === 'object' &&
-          result !== null &&
-          'identifier' in result &&
-          typeof result.identifier === 'string'
-        )
-          grant.script = result.identifier;
-        tab.begin();
-        const previous = tab.documentVersion();
-        await tab.cdp('Page.reload', { ignoreCache: true });
-        if (!(await tab.waitForDocument(previous))) stale('The selected preview could not reload');
-        await tab.settle();
+        if (!grant.unrestricted) {
+          await tab.setPolicy(restricted(grant));
+          const result = await tab.cdp('Page.addScriptToEvaluateOnNewDocument', { source: NO_REALTIME });
+          if (
+            typeof result === 'object' &&
+            result !== null &&
+            'identifier' in result &&
+            typeof result.identifier === 'string'
+          )
+            grant.script = result.identifier;
+          tab.begin();
+          const previous = tab.documentVersion();
+          await tab.cdp('Page.reload', { ignoreCache: true });
+          if (!(await tab.waitForDocument(previous))) stale('The selected preview could not reload');
+          await tab.settle();
+        }
         if (grant.state !== 'starting') throw new AppError(ErrorCode.BrowserNotOpen, 'The selected preview changed');
         grant.state = 'ready';
         check(grant);

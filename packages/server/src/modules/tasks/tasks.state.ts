@@ -217,9 +217,13 @@ export function createTaskState(deps: TasksServiceDeps) {
   }
 
   /** The requirement as the task's AI sessions read it: followed by the attached files (30 §3.2). */
-  function promptRequirement(task: Task): string {
-    const section = deps.attachments.promptSection(attachmentsOf(task), MCP_TOOL_PREFIX);
+  function promptRequirement(task: Task, directImages = false): string {
+    const section = deps.attachments.promptSection(attachmentsOf(task), MCP_TOOL_PREFIX, { directImages });
     return section === '' ? task.requirement : `${task.requirement}\n\n${section}`;
+  }
+
+  function imageSources(task: Task) {
+    return deps.attachments.imageSources(attachmentsOf(task));
   }
 
   function acceptanceProject(task: Task) {
@@ -261,7 +265,8 @@ export function createTaskState(deps: TasksServiceDeps) {
       browserTest: task.browserTest !== null,
       functionalTest: task.functionalTest !== null,
       ...(task.browserCase === null ? {} : { browserCase: task.browserCase }),
-      requirement: promptRequirement(task),
+      requirement: (directImages = false) => promptRequirement(task, directImages),
+      images: imageSources(task),
       directory: worktree.path,
       ...(worktree.oldRepoPath === null ? {} : { comparisonSnapshot: comparisonSnapshotPath(worktree) }),
       repoPath: project.repoPath,
@@ -281,6 +286,7 @@ export function createTaskState(deps: TasksServiceDeps) {
     move,
     fail,
     attachmentsOf,
+    imageSources,
     promptRequirement,
     performanceTargetBranch,
     runContext,

@@ -223,6 +223,18 @@ export function ExecutionSettings({ settings, set }: { settings: Settings; set: 
           />
           <p className="hint">{C.timeoutHint}</p>
         </div>
+        <div className="field">
+          <label className="label" htmlFor="setting-image-analysis-timeout">
+            {C.imageAnalysisTimeout}
+          </label>
+          <NumberSetting
+            key={settings['ai.imageAnalysisTimeoutSeconds']}
+            id="setting-image-analysis-timeout"
+            value={settings['ai.imageAnalysisTimeoutSeconds']}
+            onCommit={(n) => set({ 'ai.imageAnalysisTimeoutSeconds': n })}
+          />
+          <p className="hint">{C.imageAnalysisTimeoutHint}</p>
+        </div>
       </section>
       <section className={styles.group}>
         <h3>{C.deliveryGroup}</h3>

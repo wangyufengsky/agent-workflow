@@ -405,6 +405,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `scheduler.maxConcurrentNodesPerTask` | `2` |
 | `node.maxAttempts` | `3` |
 | `attempt.timeoutMinutes` | `60`（任务尝试与助手单轮时限。等待用户（权限、提问）与等待模型服务（opencode 重试失败的模型请求，D163）的时间不算，之后继续剩余时长；助手超时停止且不自动重试） |
+| `ai.imageAnalysisTimeoutSeconds` | `180`（图像处理员单次读图的超时上限，超时即中止并返回 `IMAGE_ANALYSIS_FAILED`，30 §7；本地视觉模型较慢时调大） |
 | `git.commitDraftTimeoutSeconds` | `120`（Git 工作台「AI 草拟」提交信息的时限，超时即中止，请求返回 `COMMIT_DRAFT_FAILED`，27 §7.3；本地模型较慢时调大，D184） |
 | `git.commitIdentity` | `null`（任务的节点提交与交付时的合并、squash、变基所用的作者与提交者 `{ name, email }`；`null` 用 `GIT_COMMIT_IDENTITY`。名字非空，两项都不能含换行与尖括号，邮箱形如 `name@host`；设置页「任务的提交人」，D227） |
 | `worktree.rootDir` | `null`（使用 `<数据目录>/worktrees`；助手不能修改，D65） |

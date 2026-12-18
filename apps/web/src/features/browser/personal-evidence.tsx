@@ -6,9 +6,8 @@ import {
   type PersonalEvidence,
   pickFrontendElementOp,
   searchPersonalSourcesOp,
-  setPersonalAccessOp,
 } from '@aw/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useState } from 'react';
 import { callOperation } from '../../api/client.ts';
@@ -24,18 +23,15 @@ import { titleOf } from '../assistant/conversation-menu.tsx';
 import { openFile, openWorkspaceTab, useWorkbench } from '../assistant/workspace-state.ts';
 import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import styles from './evidence.module.css';
-import { personalKey } from './personal-access.tsx';
-
-type Mode = 'open' | 'read' | 'control';
 
 export function PersonalTools({ tabId, armed }: { tabId: string; armed: boolean }) {
-  const [mode, setMode] = useState<Mode>();
+  const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState<string>();
   const pick = useMutation({
     mutationFn: ({ requestId, cancel }: { requestId: string; cancel: boolean }) =>
       callOperation(pickFrontendElementOp, { tabId, requestId, cancel }),
     onSuccess: ({ element }) => {
-      if (element) setMode('open');
+      if (element) setOpen(true);
     },
     onSettled: () => setPicking(undefined),
   });
@@ -52,20 +48,17 @@ export function PersonalTools({ tabId, armed }: { tabId: string; armed: boolean 
       >
         {picking ? C.picking : C.pick}
       </Button>
-      {(['open', 'read', 'control'] as const).map((action) => (
-        <Button size="sm" key={action} disabled={Boolean(picking)} onClick={() => setMode(action)}>
-          {C[action]}
-        </Button>
-      ))}
+      <Button size="sm" disabled={Boolean(picking)} onClick={() => setOpen(true)}>
+        {C.open}
+      </Button>
       {armed && <span className="hint">{C.armed}</span>}
       {pick.isError && <ErrorState error={pick.error} />}
-      {mode && <EvidencePanel tabId={tabId} mode={mode} close={() => setMode(undefined)} />}
+      {open && <EvidencePanel tabId={tabId} close={() => setOpen(false)} />}
     </>
   );
 }
 
-export function EvidencePanel({ tabId, mode, close }: { tabId: string; mode: Mode; close: () => void }) {
-  const qc = useQueryClient();
+export function EvidencePanel({ tabId, close }: { tabId: string; close: () => void }) {
   const navigate = useNavigate();
   const home = useRouterState({ select: (s) => s.location.pathname === ROUTES.home });
   const conversations = useQuery(conversationsQuery);
@@ -90,27 +83,14 @@ export function EvidencePanel({ tabId, mode, close }: { tabId: string; mode: Mod
       void navigate({ to: ROUTES.home, search: { conversation: id } });
     } else useUiStore.setState({ assistantOpen: true });
   };
-  const allow = useMutation({
-    mutationFn: async (action: 'read' | 'control') => {
-      if (!conversation || !page.data) return;
-      const id = conversation.id;
-      useUiStore.setState({ activeConversationId: id });
-      await callOperation(setPersonalAccessOp, {
-        tabId,
-        change: { action, conversationId: id, documentId: page.data.documentId },
-      });
-      await qc.invalidateQueries({ queryKey: personalKey });
-      show(id);
-    },
-  });
-  const error = page.error ?? conversations.error ?? create.error ?? allow.error;
+  const error = page.error ?? conversations.error ?? create.error;
   return (
     <Drawer
       open
       size="lg"
-      title={C[mode]}
-      onOpenChange={(open) => {
-        if (!open) close();
+      title={C.open}
+      onOpenChange={(next) => {
+        if (!next) close();
       }}
     >
       <div className={styles.stack}>
@@ -140,29 +120,15 @@ export function EvidencePanel({ tabId, mode, close }: { tabId: string; mode: Mod
         {page.data && (
           <>
             <p className="hint">{C.caption(page.data.title, page.data.url, page.data.at)}</p>
-            {mode === 'open' ? (
-              <EvidenceOptions
-                key={page.dataUpdatedAt}
-                page={page.data}
-                tabId={tabId}
-                id={conversation?.id}
-                workspace={conversation?.workspace?.status === 'ready'}
-                show={show}
-                refresh={() => void page.refetch()}
-              />
-            ) : (
-              <>
-                <p>{mode === 'read' ? C.readHint : C.controlHint}</p>
-                <Button
-                  variant="primary"
-                  pending={allow.isPending}
-                  disabled={!conversation}
-                  onClick={() => allow.mutate(mode)}
-                >
-                  {C[mode]}
-                </Button>
-              </>
-            )}
+            <EvidenceOptions
+              key={page.dataUpdatedAt}
+              page={page.data}
+              tabId={tabId}
+              id={conversation?.id}
+              workspace={conversation?.workspace?.status === 'ready'}
+              show={show}
+              refresh={() => void page.refetch()}
+            />
           </>
         )}
       </div>

@@ -16,7 +16,7 @@ import {
 import { execa } from 'execa';
 import type { Clock } from '../../core/clock.ts';
 import type { Logger } from '../../core/logger.ts';
-import type { AttemptsService } from '../attempts/index.ts';
+import type { AttemptsService, PromptImageSource } from '../attempts/index.ts';
 import type { BrowserService, PageCheckRequest, PageCheckResult } from '../browser/index.ts';
 import { locateShell } from '../git/index.ts';
 import type { RolesService } from '../roles/index.ts';
@@ -45,7 +45,8 @@ export type ReviewRequest = {
   projectId: string;
   taskKey: string;
   taskTitle: string;
-  requirement: string;
+  requirement: string | ((directImages?: boolean) => string);
+  images?: readonly PromptImageSource[];
   nodeTitle: string;
   instructions: string;
   resultSummary: string;
@@ -195,15 +196,18 @@ export function createAcceptanceService({
           model: reviewer.model ?? settings.get('ai.defaultModel'),
           system: reviewer.prompt,
           checkCommands: request.checkCommands,
-          prompt: renderTemplate(prompts[PromptName.StartReview], {
-            taskKey: request.taskKey,
-            taskTitle: request.taskTitle,
-            requirement: request.requirement,
-            nodeTitle: request.nodeTitle,
-            instructions: request.instructions,
-            resultSummary: request.resultSummary,
-            focus: request.focus ?? FOCUS_DEFAULT,
-          }),
+          ...(request.images?.length ? { images: request.images } : {}),
+          prompt: (directImages) =>
+            renderTemplate(prompts[PromptName.StartReview], {
+              taskKey: request.taskKey,
+              taskTitle: request.taskTitle,
+              requirement:
+                typeof request.requirement === 'function' ? request.requirement(directImages) : request.requirement,
+              nodeTitle: request.nodeTitle,
+              instructions: request.instructions,
+              resultSummary: request.resultSummary,
+              focus: request.focus ?? FOCUS_DEFAULT,
+            }),
         });
         attemptId = attempt.id;
       } catch (err) {

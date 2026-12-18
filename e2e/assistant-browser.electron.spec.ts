@@ -30,7 +30,6 @@ test('同一原生网页跟随会话首个动作，接管、交还、收起及�
       data: { title: '订单查看', projectId: null },
     });
     await expect(create).toBeOK();
-    const { id } = await create.json();
     const page = await app.firstWindow();
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await page.getByRole('link', { name: '浏览器', exact: true }).click();
@@ -51,11 +50,6 @@ test('同一原生网页跟随会话首个动作，接管、交还、收起及�
         tab,
         script,
       });
-    await button('允许操作').click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('目标对话').selectOption(id);
-    await dialog.getByRole('button', { name: '允许操作' }).click();
-    await expect(button('我来接管')).toBeVisible();
     const marker = await run('window.sessionMarker');
     expect(marker).toEqual(expect.any(String));
     await page.getByRole('navigation').getByRole('button', { name: '订单查看', exact: true }).click();
@@ -115,10 +109,8 @@ test('同一原生网页跟随会话首个动作，接管、交还、收起及�
     await expect.poll(attached).toBeNull();
     await page.keyboard.press('Escape');
     await expect.poll(attached).toBe(tab);
-    await button('撤销授权').click();
+    await button('停止控制').click();
     await expect(button('我来接管')).toHaveCount(0);
-    await fill('已撤销');
-    expect(await field()).toBe('广东');
     expect(await run('window.sessionMarker')).toBe(marker);
   } finally {
     await app.close();
@@ -242,7 +234,7 @@ test('点击行内网址直接在对话右侧打开个人浏览器，保留查�
     await messages.getByRole('link', { name: url }).click();
     await expect(page.getByRole('tab', { name: '示例站点' })).toBeVisible();
     await expect(page.getByRole('textbox', { name: '地址栏' })).toHaveValue(url);
-    await expect(page.getByRole('button', { name: '允许操作', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '网页证据', exact: true })).toBeVisible();
     await expect(messages).toBeVisible();
     await expect(page).toHaveURL(new RegExp(id));
   } finally {

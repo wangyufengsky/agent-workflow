@@ -10,6 +10,7 @@ import { createSkillOp } from '../../operations/skills.ts';
 import { createTaskOp, getPlanOp } from '../../operations/tasks.ts';
 import { assistantPageRefSchema } from '../api/assistant.ts';
 import { developmentDeliverySchema, openDevelopmentConversationSchema } from '../api/assistant-development.ts';
+import { readWebsiteRequestSchema } from '../api/browser.ts';
 
 /** `get_current_time` (15 §3): the user's local time, so the model can answer「明天几号」without guessing. */
 export const getCurrentTimeInputSchema = z.object({});
@@ -93,7 +94,10 @@ export const getAppStatusOutputSchema = z.object({
 });
 export type GetAppStatusOutput = z.infer<typeof getAppStatusOutputSchema>;
 
-/** 当前用户预览只能由界面关联，模型不能用参数自行选择页签。 */
+/** 在内置浏览器中打开或跳转到 http(s) 页面；拒绝 URL 内嵌凭据。 */
+export const openBrowserInputSchema = z.strictObject({ url: readWebsiteRequestSchema.shape.url });
+
+/** 当前用户预览或内置浏览器页签由后端自动解析，模型不能用参数自行挑选页签。 */
 export const readBrowserInputSchema = z.strictObject({});
 
 /** desktop 只是消息来源，主窗口不能导航成桌宠窗口。 */

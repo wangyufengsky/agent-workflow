@@ -29,7 +29,7 @@ export function SharePage({
   });
   const result = snapshot.data;
   const body = result === undefined || !result.text.trim() ? '' : C.body(result.title, result.url, result.text);
-  if (evidence) return <EvidencePanel tabId={tabId} mode="open" close={close} />;
+  if (evidence) return <EvidencePanel tabId={tabId} close={close} />;
   return (
     <Dialog
       open

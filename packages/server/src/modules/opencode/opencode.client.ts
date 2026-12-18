@@ -72,6 +72,7 @@ export type CreateSessionInput = {
   permission: PermissionRule[];
   signal?: AbortSignal;
 };
+export type PromptImage = { mime: string; filename: string; data: Buffer };
 export type PromptInput = {
   efforts?: readonly ModelEffort[];
   sessionId: string;
@@ -84,6 +85,8 @@ export type PromptInput = {
   system?: string;
   command?: string;
   text: string;
+  /** 主会话模型声明支持图片输入时，随本条消息直接附带的 PNG / JPEG 原图（30 §3.2）。 */
+  images?: readonly PromptImage[];
 };
 
 /**
@@ -179,6 +182,29 @@ export function parseModelRef(value: string): ModelRef {
   }
   return { providerId: value.slice(0, slash), modelId: value.slice(slash + 1) };
 }
+
+/** 判断指定目录与模型引用（null 时取 opencode 默认模型）是否声明支持图片输入。 */
+export async function modelSupportsImage(
+  opencode: Pick<OpencodeClient, 'listModels'>,
+  directory: string,
+  model: string | null,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const { available, defaultModel } = await opencode.listModels(directory, signal);
+  const ref = model ?? defaultModel;
+  return (
+    ref !== undefined &&
+    available.some((item) => `${item.providerId}/${item.modelId}` === ref && item.supportsImage === true)
+  );
+}
+
+const imageParts = (images?: readonly PromptImage[]) =>
+  (images ?? []).map((image) => ({
+    type: 'file' as const,
+    mime: image.mime,
+    filename: image.filename,
+    url: `data:${image.mime};base64,${image.data.toString('base64')}`,
+  }));
 
 /** OpencodeClient over the SDK of the hosted runtime. */
 export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): OpencodeClient {
@@ -285,9 +311,23 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       signal,
     }: Parameters<OpencodeClient['runCommand']>[0],
     context?: string,
+    images?: readonly PromptImage[],
   ) {
     const selected = await selection(directory, model, efforts, signal);
     const separator = text.search(/\s/);
+    const parts = [
+      ...(context
+        ? [
+            {
+              type: 'file' as const,
+              mime: 'text/plain',
+              filename: 'context.txt',
+              url: 'data:text/plain;base64,' + Buffer.from(context).toString('base64'),
+            },
+          ]
+        : []),
+      ...imageParts(images),
+    ];
     const { data } = await request('session.command', () =>
       runtime.sdk().session.command(
         {
@@ -298,18 +338,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
           ...(selected.variant ? { variant: selected.variant } : {}),
           command: text.slice(1, separator === -1 ? undefined : separator),
           ...(messageId === undefined ? {} : { messageID: messageId }),
-          ...(context
-            ? {
-                parts: [
-                  {
-                    type: 'file' as const,
-                    mime: 'text/plain',
-                    filename: 'context.txt',
-                    url: 'data:text/plain;base64,' + Buffer.from(context).toString('base64'),
-                  },
-                ],
-              }
-            : {}),
+          ...(parts.length > 0 ? { parts } : {}),
           arguments: separator === -1 ? '' : text.slice(separator).trimStart(),
         },
         requestOptions(signal),
@@ -418,7 +447,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         runtime.sdk().session.update({ sessionID: sessionId, directory, permission }, requestOptions(signal)),
       );
     },
-    async prompt({ sessionId, directory, agent, model, efforts, system, text, messageId }) {
+    async prompt({ sessionId, directory, agent, model, efforts, system, text, images, messageId }) {
       await request('session.promptAsync', async () =>
         runtime.sdk().session.promptAsync(
           {
@@ -427,7 +456,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
             agent,
             ...(await selection(directory, model, efforts)),
             ...(system === undefined ? {} : { system }),
-            parts: [{ type: 'text', text }],
+            parts: [{ type: 'text', text }, ...imageParts(images)],
             ...(messageId === undefined ? {} : { messageID: messageId }),
           },
           THROW,
@@ -435,7 +464,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       );
     },
     runCommand,
-    promptAssistant({ command, sessionId, directory, agent, model, efforts, system, text, messageId }) {
+    promptAssistant({ command, sessionId, directory, agent, model, efforts, system, text, images, messageId }) {
       const accepted = Promise.withResolvers<void>();
       const started = Promise.withResolvers<void>();
       let running = false;
@@ -467,6 +496,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
               signal: abort.signal,
             },
             [system, command, text].filter(Boolean).join('\n\n'),
+            images,
           ).then(() => ({ error: undefined }))
         : request('session.prompt', async () =>
             runtime.sdk().session.prompt(
@@ -477,7 +507,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
                 agent,
                 ...(await selection(directory, model, efforts, abort.signal)),
                 ...(system === undefined ? {} : { system }),
-                parts: [{ type: 'text', text }],
+                parts: [{ type: 'text', text }, ...imageParts(images)],
               },
               { ...THROW, signal: abort.signal },
             ),

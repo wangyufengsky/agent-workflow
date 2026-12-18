@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { relative } from 'node:path';
 import type { Prompts } from '@aw/builtin';
 import {
@@ -42,7 +43,9 @@ import type { ModelSlots } from '../model-slots/index.ts';
 import {
   type ContextCompactions,
   createMessageId,
+  modelSupportsImage,
   type ObjectAttemptPurpose,
+  type PromptImage,
   parseModelRef,
   recallPage,
   type SessionDispatcher,
@@ -91,6 +94,8 @@ export type AttemptsServiceDeps = AttemptStateDeps & {
   compactions: ContextCompactions;
 };
 
+export type PromptImageSource = { mime: string; filename: string; path: string };
+
 export type StartAttemptInput = {
   /** Given by an owner that records the attempt before the session can call back (a knowledge turn, 18 §5.3). */
   id?: string;
@@ -111,8 +116,10 @@ export type StartAttemptInput = {
   model: string | null;
   /** Role prompt appended to the agent prompt (12 §2). */
   system?: string;
-  /** First message. */
-  prompt: string;
+  /** First message; a function receives whether the attempt's model accepts direct image inputs (30 §3.2). */
+  prompt: string | ((directImages: boolean) => string);
+  /** PNG / JPEG attachments on this task or initiative; attached directly when the model supports image input. */
+  images?: readonly PromptImageSource[];
   /** Check commands a read-only session may run without asking (12 §2). */
   checkCommands?: readonly string[];
   /** The researcher may use the web (18 §5.1). */
@@ -304,7 +311,12 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
   }
 
   /** 任务提示发送失败仍按原流程结束尝试。 */
-  async function sendOrFail(session: LiveSession, text: string, startCommand: string | null = null): Promise<void> {
+  async function sendOrFail(
+    session: LiveSession,
+    prompt: string | ((directImages: boolean) => string),
+    startCommand: string | null = null,
+    imageSources?: readonly PromptImageSource[],
+  ): Promise<void> {
     try {
       let messageId: string | undefined;
       if (startCommand !== null) {
@@ -321,7 +333,25 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
         firstPrompt.messageId = messageId;
         reactions.arm(session, session.timeoutMs);
       }
-      await state.send(session, text, messageId);
+      let directImages = false;
+      let images: PromptImage[] | undefined;
+      if (imageSources?.length) {
+        const model = session.model ? `${session.model.providerId}/${session.model.modelId}` : null;
+        directImages = await modelSupportsImage(opencode, session.directory, model);
+        if (mustFind(session.attemptId).status !== AttemptStatus.Running) return;
+        if (directImages) {
+          images = await Promise.all(
+            imageSources.map(async ({ mime, filename, path }) => ({
+              mime,
+              filename,
+              data: await readFile(path),
+            })),
+          );
+          if (mustFind(session.attemptId).status !== AttemptStatus.Running) return;
+        }
+      }
+      const text = typeof prompt === 'function' ? prompt(directImages) : prompt;
+      await state.send(session, text, messageId, images);
     } catch (err) {
       const current = mustFind(session.attemptId);
       if (current.status !== AttemptStatus.Running) return;
@@ -401,7 +431,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     // Running before the first prompt, so every event of the session finds the attempt active.
     move(attempt, AttemptEvent.SessionStarted);
     const startCommand = usesSessionCommands(attempt, agent) ? settings.get('ai.sessionStartCommand') : null;
-    await sendOrFail(session, input.prompt, startCommand);
+    await sendOrFail(session, input.prompt, startCommand, input.images);
     return toDto(mustFind(id));
   }
 

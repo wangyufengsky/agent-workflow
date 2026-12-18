@@ -15,7 +15,7 @@ import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { AcceptanceService } from '../acceptance/index.ts';
-import type { AttemptsService } from '../attempts/index.ts';
+import type { AttemptsService, PromptImageSource } from '../attempts/index.ts';
 import type { RepoLocks } from '../git/index.ts';
 import type { InboxService } from '../inbox/index.ts';
 import type { RolesService } from '../roles/index.ts';
@@ -68,7 +68,8 @@ export type NodeRunContext = {
   browserTest?: boolean;
   functionalTest?: boolean;
   browserCase?: BrowserCase;
-  requirement: string;
+  requirement: (directImages?: boolean) => string;
+  images: readonly PromptImageSource[];
   /** The task worktree. */
   directory: string;
   comparisonSnapshot?: string;

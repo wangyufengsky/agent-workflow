@@ -193,7 +193,18 @@ export function createFakeOpencode() {
     const model = { providerID: input.model?.providerId ?? 'opencode', modelID: input.model?.modelId ?? 'fake-model' };
     items.push({
       info: { id, sessionID, role: 'user', agent: input.agent, model, time: { created: items.length } },
-      parts: [{ id: `prt_${id}`, type: 'text', text: input.text, sessionID, messageID: id }],
+      parts: [
+        { id: `prt_${id}`, type: 'text', text: input.text, sessionID, messageID: id },
+        ...(input.images ?? []).map((image, index) => ({
+          id: `prt_${id}_img_${index}`,
+          type: 'file' as const,
+          mime: image.mime,
+          filename: image.filename,
+          url: `data:${image.mime};base64,${image.data.toString('base64')}`,
+          sessionID,
+          messageID: id,
+        })),
+      ],
     });
     histories.set(sessionID, items);
   }
