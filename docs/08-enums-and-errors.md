@@ -119,7 +119,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `CredentialSeal` | `system` · `master_password` · `discarded` | 凭据由什么加密（D167）：系统密钥服务、主密码；`discarded` 为主密码重置后已清除、需要重新填写 |
 | `MasterPasswordState` | `none` · `locked` · `unlocked` | 主密码（D167）：没设置、设置了但本次启动还没输入、已解锁 |
 | `TranscriptEntryKind` | `user_message` · `text` · `reasoning` · `tool_call` · `tool_result` · `file_edit` · `permission` · `system` · `error` · `confirmation` · `attachment` · `entity_ref` · `chart` · `permission_reply`（后五种仅助手对话，10 §3；`chart` 见 35 §4）；`design_read` 为知识问答成功读取设计章节的服务端凭证（18 §6） |
-| `TranscriptSystemEvent` | `attempt_started` · `nudged` · `retrying` · `context_overflow`（等待 OpenCode 尝试压缩上下文）· `model_stalled`（模型服务长时间不返回数据，这次输出中断，D217）· `result_submitted` · `session_start_command_failed`（开始命令失败，任务继续）· `session_end_command_failed`（结束命令失败）· `awaiting_input`（等待用户回答或授权）· `timed_out` · `aborted` · `runtime_lost` · `session_wait_cancelled`（用户发送消息时取消了待唤醒的等待）· `assistant_isolated`（旧助手会话切换到独立目录；`system` 会话流条目记录的事件，文案在前端） |
+| `TranscriptSystemEvent` | `attempt_started` · `nudged` · `retrying` · `context_overflow`（等待 OpenCode 尝试压缩上下文）· `model_stalled`（模型服务长时间不返回数据，这次输出中断，D217）· `result_submitted` · `session_start_command_failed`（开始命令失败，任务继续）· `session_end_command_failed`（结束命令失败）· `awaiting_input`（等待用户回答或授权）· `timed_out` · `aborted` · `runtime_lost` · `session_wait_cancelled`（用户发送消息时取消了待唤醒的等待）· `session_message`（会话往来，sessionMessageId 定位消息）· `assistant_isolated`（旧助手会话切换到独立目录；`system` 会话流条目记录的事件，文案在前端） |
 | `McpToolName` | 执行 MCP 工具名（12 §6）；`ATTEMPT_SUBMIT_TOOL` 为每种尝试的提交工具 |
 | `BashPolicy` | `auto`（默认放行，禁止 Git 写操作）· `ask`（只读命令放行，其余询问） |
 | `OperationRisk` | `read` · `write` · `critical`（操作清单风险等级，决定助手确认行为，见 15 §4） |
@@ -136,7 +136,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `SessionWaitStatus` | `pending` · `fired` · `cancelled` | 会话的一次等待，终态保留结算时间 |
 | `SessionScheduleKind` | `once` · `interval` · `cron` | 指定时间、间隔分钟或本地五段 cron |
 | `SessionScheduleStatus` | `active` · `paused` · `completed` | 已完成的任务不能再恢复 |
-| `AssistantToolName` | `session_wait` · `session_wait_cancel` · `session_schedule_create` · `session_schedule_manage` · `get_current_time` · `get_app_status` · `open_page` · `open_form` · `suggest_development` · `list_files` · `reveal_file` · `read_attachment` · `browser_read` · `show_chart` · `show_flowchart`（35） · `export_deck`（28 §4） · `delegate_work`（52 §6） | 助手专用工具（15 §3）；其余工具由操作清单生成 |
+| `AssistantToolName` | `session_spawn` · `session_list` · `session_send` · `session_read` · `session_wait` · `session_wait_cancel` · `session_schedule_create` · `session_schedule_manage` · `get_current_time` · `get_app_status` · `open_page` · `open_form` · `suggest_development` · `list_files` · `reveal_file` · `read_attachment` · `browser_read` · `show_chart` · `show_flowchart`（35） · `export_deck`（28 §4） · `delegate_work`（52 §6） | 助手专用工具（15 §3）；其余工具由操作清单生成 |
 | `AssistantPage` | `desktop`（桌宠来源，不带任务参数） · `home` · `tasks` · `task` · `task_preview`（任务页的预览页签，v1.3 B3，29 §2.6） · `node` · `inbox` · `projects` · `project` · `assistant_memory` · `settings` · `git` · `git_project` · `git_review`（某次 AI 审查，27 §4；地址跳到工作台里显示它的视图） · `workflows` · `workflow` · `roles` · `databases` · `tools` · `runtime` · `knowledge` · `knowledge_conversation` · `knowledge_history` · `insights` · `ppt` · `ppt_new` · `ppt_deck`（23 §9） · `designs` · `design_new` · `design_workbench`（44 §2.1） · `batches` · `batch_new` · `batch` · `schedules` · `schedule_new` · `schedule` · `schedule_edit` · `environment`（28 §4） · `initiatives` · `initiative`（34 §10） · `initiative_templates` · `initiative_template_new` · `initiative_template`（34 §15.6） | 当前页面与 `open_page` 的目标；每个页面需要的参数为常量 `ASSISTANT_PAGE_PARAMS`（`taskId` / `nodeId` / `projectId` / `workflowKey` / `knowledgeConversationId` / `deckId` / `designId` / `batchId` / `scheduleId` / `initiativeId` / `templateKey` / `gitReviewId` / `teamMember`；PPT 工作台另可带选中的页 `slideId`）。界面里除引导页、只做跳转的团队入口 `/team`、全屏的放映与打印页、开发用组件页之外，每个路由都对应一个页面（`assistant-page.ts` 编译期检查），否则用户会被当成在主页 |
 | `EntityKind` | `task` · `project` · `workflow` · `role` · `db_connection` · `knowledge_conversation` · `batch`（20 §8） · `schedule`（22 §10） · `deck`（23 §9） · `design`（44 §9） · `git_review`（27 §7.1） · `initiative`（34 §10） | 操作契约 `produces` 的对象类型（`enums/entity.ts`）；`entity_ref` 条目的 `kind`；`workflow` 的 id 为流程 key（D66） |
 | `InputRef` | `EntityKind` 的全部取值 · `inbox_item` · `node`（同一输入中 `id` 所指任务的步骤） · `attempt` | 操作契约 `refs`：输入字段指向的对象（`enums/entity.ts`）；助手确认卡片据此把 id 显示为对象名称，标签为对象类型（D84）；`workflow` 字段可以是流程 id 或 key |
@@ -293,7 +293,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `MCP_TOOL_PREFIX` | `agent-workflow_` | opencode 中本项目 MCP 工具名的前缀 |
 | `MCP_ASSISTANT_TOOL_PREFIX` | `agent-workflow-app_` | 助手 MCP 工具名的前缀；bridge 插件对两种前缀都注入会话 id |
 | `MCP_SESSION_ARG` | `__aw_session` | bridge 插件注入的会话 id 参数名（12 §3） |
-| `MCP_CALL_ARG` | `__aw_call` | bridge 仅为开发委派注入的 OpenCode 调用 ID，不属于模型输入 |
+| `MCP_CALL_ARG` | `__aw_call` | bridge 为 `delegate_work` 和 `session_spawn` 注入的 OpenCode 调用 ID，不属于模型输入 |
 | `BASH_PERMISSION_PRESETS` | `auto` / `ask` 两套规则 | 执行者的会话级 bash 规则（12 §2） |
 | `readonlyBashRules(checkCommands, allowedBash)` | 函数 | 规划与评审会话的会话级 bash 规则，`ask` 策略即不带检查命令的这一套；`allowedBash` 为项目中总是允许的模式（12 §2，D64、D100、D101） |
 | `BASH_PERMISSION` | `bash` | opencode 中 shell 命令的权限类型 |
@@ -345,6 +345,8 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `SCHEDULE_CATCH_UP_AFTER_MS` | 300 000（晚于计划时刻超过它即为补跑） |
 | `SCHEDULE_RUNS_SHOWN` | 20（定时任务页列出的最近运行数） |
 | `SCHEDULE_EVERY_HOURS` | `[1, 2, 3, 4, 6, 8, 12]`（`hourly` 可选的间隔，24 的约数，D90） |
+| `MAX_AUTO_PEER_TURNS` | 10（连续跨会话自动唤醒上限） |
+| `SESSION_LIST_LIMIT` / `SESSION_READ_LIMIT` | 50 / 20（单次检索会话数、单次读取可见消息数上限） |
 | `ASSISTANT_TITLE_MAX_CHARS` | 40（助手对话标题取第一条消息的首行） |
 | `ASSISTANT_MESSAGE_MAX_CHARS` | 20000（一条发给助手的消息） |
 | `CHART_TITLE_MAX_CHARS` / `CHART_LABEL_MAX_CHARS` / `CHART_CAPTION_MAX_CHARS` / `CHART_UNIT_MAX_CHARS` | 60 / 40 / 200 / 8（助手画图的标题、类别 / 系列 / 节点标签、口径说明、单位，35 §3） |
@@ -810,6 +812,7 @@ class AppError extends Error {
 | 错误码 | HTTP | 处理方式 |
 | --- | --- | --- |
 | `ASSISTANT_TRANSFER_CHANGED` | 409 | 重新核对来源、项目、提交、角色和绑定版本 |
+| `ASSISTANT_PEER_TURN_LIMIT` | 409 | 已达跨会话自动唤醒上限，需要用户主动发言后继续 |
 | `ASSISTANT_DELEGATION_SCOPE` | 403 | 调整可见材料、子角色、独立写入授权或父级范围 |
 | `ASSISTANT_DELEGATION_MISSING` | 404 | 此委派已移除或不属于指定对话 |
 | `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE` | 409 | 服务不存在或未连接时核对配置。读取工具清单失败或工具重名时，按下文的服务名定位。 |

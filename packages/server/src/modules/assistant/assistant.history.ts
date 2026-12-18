@@ -128,17 +128,13 @@ export function createAssistantHistory(deps: Deps) {
     return (seq: number) => !undone.some(({ from, to }) => seq >= from && seq <= to);
   }
 
-  async function start(id: string, turnId: number, sessionId: string) {
-    const c = get(id);
-    if (!c.workspaceId) return;
-    const entry = transcripts.tail(c, 1)[0];
-    if (!entry || entry.kind !== TranscriptEntryKind.UserMessage)
-      throw new Error('Missing user message for development turn');
+  // 用户消息可能先入队，外部消息也可独立唤醒。由发起轮次给出边界，不假定最后一条是用户消息。
+  async function start(id: string, turnId: number, sessionId: string, startSeq: number) {
     const snapshot = await baseline(workspaceOf(id).directory);
     if (get(id).opencodeSessionId !== sessionId) throw conflict([]);
     unit.transact(() => {
       store.close(id, clock.now());
-      store.start(turnId, sessionId, entry.seq, snapshot);
+      store.start(turnId, sessionId, startSeq, snapshot);
     });
   }
 

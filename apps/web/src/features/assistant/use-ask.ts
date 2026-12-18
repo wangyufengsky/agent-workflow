@@ -12,6 +12,7 @@ import { ROUTES } from '../../app/routes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useCreateConversation, useSendMessage } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
+import { originalSession } from './reading-position.ts';
 import { updateWorkbench, workspaceFiles } from './workspace-state.ts';
 
 /** 正文和侧栏共享未发出的会话选项。切到另一个项目时不能沿用原项目的授权。 */
@@ -78,7 +79,7 @@ export function useAsk() {
         onSuccess: () => {
           sent();
           useUiStore.setState({ activeConversationId: target.id });
-          void navigate({ to: ROUTES.home, search: (s) => ({ projectId: s.projectId, conversation: target.id }) });
+          void navigate({ to: ROUTES.home, search: (s) => ({ projectId: s.projectId, ...originalSession(target) }) });
         },
       });
       return;

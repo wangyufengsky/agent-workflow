@@ -57,6 +57,10 @@ export type SessionScheduleStatus = (typeof SessionScheduleStatus)[keyof typeof 
 export const AssistantToolName = {
   GetCurrentTime: 'get_current_time',
   DelegateWork: 'delegate_work',
+  SessionSpawn: 'session_spawn',
+  SessionList: 'session_list',
+  SessionSend: 'session_send',
+  SessionRead: 'session_read',
   SessionWait: 'session_wait',
   SessionWaitCancel: 'session_wait_cancel',
   SessionScheduleCreate: 'session_schedule_create',

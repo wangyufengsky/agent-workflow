@@ -336,7 +336,9 @@ export function createFakeOpencode() {
           const input = {
             ...step.args,
             [MCP_SESSION_ARG]: sessionId,
-            ...(step.name === AssistantToolName.DelegateWork ? { [MCP_CALL_ARG]: partId } : {}),
+            ...(step.name === AssistantToolName.DelegateWork || step.name === AssistantToolName.SessionSpawn
+              ? { [MCP_CALL_ARG]: partId }
+              : {}),
           };
           emit({ type: E.Tool, ...ids, callId: partId, tool, status: ToolCallStatus.Running, input });
           const request = client(server).then((c) => c.callTool({ name: step.name, arguments: input }));

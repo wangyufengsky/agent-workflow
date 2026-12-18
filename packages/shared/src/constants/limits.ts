@@ -81,6 +81,10 @@ export const SCHEDULE_RUNS_SHOWN = 20;
 export const SCHEDULE_EVERY_HOURS = [1, 2, 3, 4, 6, 8, 12] as const;
 /** A conversation's title taken from its first message is cut to this length. */
 export const ASSISTANT_TITLE_MAX_CHARS = 40;
+/** 首次会话间投递启动第一个自动回合，用户发言或人工批准后重新计数。 */
+export const MAX_AUTO_PEER_TURNS = 10;
+export const SESSION_LIST_LIMIT = 50;
+export const SESSION_READ_LIMIT = 20;
 /** One message to the assistant. */
 export const ASSISTANT_MESSAGE_MAX_CHARS = 20_000;
 /** Charts the assistant draws in a conversation (35 §3, D140). */

@@ -5,6 +5,7 @@ import { type BrowserServiceDeps, createBrowserService } from './browser.service
 
 export type { PageCheckResult } from './browser.check.ts';
 export { BROWSER_CDP_EVENTS, type BrowserHost, unavailableBrowserHost } from './browser.host.ts';
+export { redact } from './browser.redact.ts';
 export type { BrowserOwner, BrowserService, PageCheckRequest } from './browser.service.ts';
 export { type BrowserTransport, createPortBrowserHost, parentPortBrowserTransport } from './host.port.ts';
 

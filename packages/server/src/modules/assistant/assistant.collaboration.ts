@@ -1,12 +1,15 @@
 import {
   AppError,
+  ASSISTANT_TITLE_MAX_CHARS,
   AssistantPage,
   type DelegationDTO,
-  type DelegationInput,
   delegateConversationOp,
+  delegationCallSchema,
   ErrorCode,
   DevelopmentWorkspaceKind as Kind,
   listDelegationsOp,
+  MAX_AUTO_PEER_TURNS,
+  PermissionMode,
   DevelopmentRole as Role,
   ServerEventType,
   AssistantTurnStatus as Status,
@@ -14,25 +17,24 @@ import {
   TranscriptEntryKind,
 } from '@aw/shared';
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { implement } from '../../core/operations/operations.ts';
 import { readHead } from '../git/index.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
 import { denied, jobFor } from './assistant.collaboration-scope.ts';
 import { visibleAssistantMessages } from './assistant.recovery-context.ts';
-import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
+import type { AssistantService, AssistantServiceDeps, PeerTurn } from './assistant.service.ts';
+import type { SessionPeers } from './assistant.session-messages.ts';
 import { assistantConversationsTable as chats } from './assistant.table.ts';
 
-// 只有服务端工具上下文带原消息序号，REST 管理接口仍按原始契约解析。
-const delegated = {
-  ...delegateConversationOp,
-  input: delegateConversationOp.input.extend({ sourceSeq: z.int().positive().optional() }),
-};
-type Delegation = DelegationInput & { sourceSeq?: number | undefined };
+// REST 仍按原始契约解析，只有工具上下文可以请求跨项目委派。
+const delegated = { ...delegateConversationOp, input: delegationCallSchema };
+type Delegation = z.output<typeof delegationCallSchema>;
 type Job = typeof jobs.$inferSelect;
 export function createCollaboration(
   deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'clock' | 'events' | 'slots'>,
   assistant: AssistantService,
+  peers: SessionPeers,
 ) {
   const { db, unit, clock, events } = deps;
   const starting = new Map<string, { parentId: string; request: Promise<DelegationDTO>; cancel: AbortController }>();
@@ -67,6 +69,7 @@ export function createCollaboration(
     return {
       id,
       childId,
+      targetProjectId: job.targetProjectId,
       goal,
       expected,
       directory,
@@ -80,21 +83,26 @@ export function createCollaboration(
       removed,
     };
   }
-  function finish(job: Job, outcome: Status, reason?: string) {
+  function output(job: Job, firstSeq = 1) {
     const entries = [];
-    let page = assistant.transcript(job.childId, 0);
+    let page = assistant.transcript(job.childId, firstSeq - 1);
     entries.push(...page.entries);
     while (page.hasMore) {
       page = assistant.transcript(job.childId, page.lastSeq);
       entries.push(...page.entries);
     }
-    const result =
-      visibleAssistantMessages(entries)
-        .filter((m) => m.role === 'Assistant')
-        .map((m) => m.text)
-        .join('\n\n') || null;
+    const text = visibleAssistantMessages(entries)
+      .filter((m) => m.role === 'Assistant')
+      .map((m) => m.text);
     const error = entries.findLast((e) => e.kind === TranscriptEntryKind.Error);
-    const problem = reason ?? error?.data.message ?? null;
+    return { result: (job.targetProjectId ? text.at(-1) : text.join('\n\n')) || null, error: error?.data.message };
+  }
+
+  function finish(job: Job, outcome: Status, reason?: string, turn?: PeerTurn) {
+    const { result, error } = output(job, turn?.firstSeq);
+    const blocked = turn && turn.autoHop >= MAX_AUTO_PEER_TURNS && !turn.sentToParent;
+    const problem = blocked ? '已达到会话自动往返上限，请用户介入。' : (reason ?? error ?? null);
+    const parent = db.select({ archived: chats.archived }).from(chats).where(eq(chats.id, job.parentId)).get();
     unit.transact(() => {
       const [saved] = db
         .update(jobs)
@@ -103,8 +111,19 @@ export function createCollaboration(
         .returning()
         .all();
       if (!saved) return;
-      // 取消的中间输出只留在卡片和子会话。成功结果和来源在下一次父消息投递时合并。
-      if (outcome === Status.Completed) {
+      if (job.targetProjectId && outcome !== Status.Completed) assistant.cancelPeerRequest(job.childId, job.id);
+      if (!parent) return;
+      if (job.targetProjectId) {
+        const autoReply = !turn?.sentToParent && !blocked && outcome !== Status.Interrupted;
+        if (autoReply && !parent.archived && !assistant.isDeleting(job.parentId))
+          peers.send(job.childId, {
+            targetSessionId: job.parentId,
+            message:
+              outcome === Status.Completed ? (result ?? '调查完成，未返回文字。') : (problem ?? `Session ${outcome}.`),
+            expectReply: false,
+          });
+      } else if (outcome === Status.Completed) {
+        // 原有委派的成功结果仍随下一次父消息投递。
         const evidence = {
           id: job.id,
           source: job.childId,
@@ -125,41 +144,65 @@ export function createCollaboration(
       });
     });
   }
-  // 服务重建时轮次已经完成恢复。没有轮次的委派仍在排队，不能重新提交。
+  assistant.onTurnEnd((id, status, turn, reason) => {
+    if (status === Status.Completed && turn.sentToParent === 'question') return;
+    const job = jobFor(db, id);
+    if (job?.targetProjectId && job.finishedAt === null) finish(job, status, reason, turn);
+  });
+  // 未结束的跨项目委派可能还在排队，也可能已经追问，正在等父会话补充。
   for (const job of db.select().from(jobs).where(isNull(jobs.finishedAt)).all()) {
     const status = assistant.get(job.childId).usage.latest?.status;
+    if (job.targetProjectId && (!status || status === Status.Completed)) continue;
     finish(job, status ?? Status.Interrupted);
   }
   events.subscribe((event) => {
     if (event.type !== ServerEventType.AssistantUpdated || event.data.busy) return;
     onIdle.get(event.data.id)?.(event.data.usage.latest?.status);
   });
-  async function create(input: Delegation, signal: AbortSignal) {
-    const { id, requestId, agentId, goal, expected, attachmentIds } = input;
+  async function openChild(input: Delegation) {
+    const { id, agentId, targetProjectId, attachmentIds } = input;
     const parent = assistant.get(id);
-    const mode = assistant.permissionMode(id);
-    const workspace = assistant.workspaceOf(id);
-    const agent = assistant.development.agents.find(agentId, workspace.projectId);
-    const write = agent.role === Role.Build;
-    if (write && (!input.isolated || !input.allowWrite || parent.agent?.role !== Role.Build)) throw denied();
+    const workspace =
+      parent.workspace && (!targetProjectId || targetProjectId === parent.projectId)
+        ? assistant.workspaceOf(id)
+        : undefined;
+    const projectId = targetProjectId ?? workspace?.projectId;
+    if (!projectId) throw denied();
+    if (targetProjectId) peers.nextHop(id);
+    const mode = targetProjectId ? PermissionMode.Ask : assistant.permissionMode(id);
+    const agent = assistant.development.agents.find(agentId, projectId);
+    if (
+      agent.role === Role.Build &&
+      (!input.isolated || !input.allowWrite || (parent.agent && parent.agent.role !== Role.Build))
+    )
+      throw denied();
     if (attachmentIds?.length) {
       const owned = new Set(assistant.listAttachments(id).map((a) => a.id));
       if (attachmentIds.some((a) => !owned.has(a))) throw denied();
     }
     const target = input.isolated
-      ? { kind: Kind.Isolated, ref: (await readHead(workspace.directory)).commit }
-      : { kind: workspace.kind, workspaceId: workspace.id };
+      ? { kind: Kind.Isolated, ref: workspace ? (await readHead(workspace.directory)).commit : 'HEAD' }
+      : workspace
+        ? { kind: workspace.kind, workspaceId: workspace.id }
+        : { kind: Kind.Direct };
     const child = await assistant.openDevelopment({
       ...target,
-      projectId: workspace.projectId,
+      projectId,
       agentId,
       modelPreference: agent.modelPreference ?? parent.modelPreference,
       permissionMode: mode,
     });
+    return { child, mode, agent };
+  }
+
+  async function create(input: Delegation, signal: AbortSignal) {
+    const { id, requestId, targetProjectId, goal, expected } = input;
+    const { child, mode, agent } = await openChild(input);
     const childWorkspace = assistant.workspaceOf(child.id);
     const row = {
       id: requestId,
       parentId: id,
+      targetProjectId,
       sourceSeq: input.sourceSeq,
       childId: child.id,
       goal,
@@ -170,13 +213,20 @@ export function createCollaboration(
       mode,
       createdAt: clock.now(),
     };
-    const [job] = unit.transact(() => db.insert(jobs).values(row).returning().all());
+    const [job] = unit.transact(() => {
+      const saved = db.insert(jobs).values(row).returning().all();
+      if (targetProjectId && !signal.aborted) {
+        assistant.update({ id: child.id, title: (input.title ?? goal).slice(0, ASSISTANT_TITLE_MAX_CHARS) });
+        peers.start(child, input);
+      }
+      return saved;
+    });
     if (!job) throw new Error('Missing inserted delegation');
     // Git 准备期间可能收到停止。先保留请求标识和真实终态，重复请求也不会再次占槽或回送。
     if (signal.aborted) {
       finish(job, Status.Aborted);
       if (input.isolated) await assistant.development.release(childWorkspace.id);
-    } else await dispatch(job, input);
+    } else if (!targetProjectId) await dispatch(job, input);
     const saved = find(requestId);
     if (!saved) throw new AppError(ErrorCode.AssistantDelegationMissing, 'Delegation was removed');
     return dto(saved);
@@ -234,7 +284,7 @@ export function createCollaboration(
     assistant.get(id);
     const cancel = async (job: Job) => {
       await assistant.abort(job.childId);
-      if (onIdle.has(job.childId)) finish(job, Status.Aborted);
+      if (find(job.id)?.finishedAt === null) finish(job, Status.Aborted);
     };
     if (delegationId) {
       const job = find(delegationId);
@@ -262,6 +312,14 @@ export function createCollaboration(
       const row = find(requestId);
       if (!row) return;
       if (row.parentId !== parentId) throw denied();
+      if (row.targetProjectId)
+        return {
+          delegationId: row.id,
+          sessionId: row.childId,
+          projectId: row.targetProjectId,
+          projectName: peers.projectName(row.targetProjectId),
+          status: row.outcome ?? Status.Running,
+        };
       return {
         id: row.id,
         childId: row.childId,

@@ -1,4 +1,4 @@
-import { DevelopmentRole, delegateConversationOp } from '@aw/shared';
+import { DevelopmentRole, delegationCallSchema } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
@@ -15,9 +15,11 @@ function Material({ id }: { id: string }) {
   return <span>{query.data?.name ?? COMMON_COPY.loading}</span>;
 }
 export function DelegationProposal({ input }: { input: Record<string, unknown> }) {
-  const job = delegateConversationOp.input.parse(input);
+  const job = delegationCallSchema.parse(input);
   const parent = useQuery(conversationsQuery).data?.find((item) => item.id === job.id);
-  const project = useQuery(projectsQuery).data?.find((p) => p.id === parent?.projectId);
+  const project = useQuery(projectsQuery).data?.find((p) => p.id === (job.targetProjectId ?? parent?.projectId));
+  const sameProject = project?.id === parent?.projectId;
+  const directory = sameProject ? (parent?.workspace?.directory ?? project?.repoPath) : project?.repoPath;
   const role = Object.values(DevelopmentRole).find((role) => role === job.agentId);
   return (
     <dl className={styles.params}>
@@ -36,7 +38,7 @@ export function DelegationProposal({ input }: { input: Record<string, unknown> }
       <div className={styles.param}>
         <dt>{C.location}</dt>
         <dd>
-          {project?.name} {parent?.workspace?.directory}
+          {project?.name} {directory}
           <p>{job.isolated ? C.separate : C.shared}</p>
           {job.isolated && <p>{C.clean}</p>}
         </dd>

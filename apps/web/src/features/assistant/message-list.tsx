@@ -10,6 +10,7 @@ import {
   needsConfirmationOutputSchema,
   PermissionDecision,
   readDevelopmentProposal,
+  type SessionMessageDTO,
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
@@ -47,6 +48,7 @@ import { AssistantWelcome } from './assistant-welcome.tsx';
 import cards from './cards.module.css';
 import { ChartCard } from './chart-card.tsx';
 import { collaborationsQuery } from './collaboration.queries.ts';
+import { PeerMessage } from './collaboration-origin.tsx';
 import { requests } from './collaboration-status.ts';
 import { CompactionMarker, useCompactions } from './compaction-history.tsx';
 import { ConfirmationCard } from './confirmation-card.tsx';
@@ -68,7 +70,7 @@ import { ImplementationPlan } from './workspace-context.tsx';
 import { inWorkspace, openPanel } from './workspace-state.ts';
 
 /** 确认卡承担审批。同轮汇总只合并成功返回且在当前历史中确实有定位的委派。 */
-function representedByCard(tool: string, result: ToolResult | undefined, delegated: ReadonlySet<string>): boolean {
+function representedByCard(tool: string, result: ToolResult | undefined, ctx: Rendered): boolean {
   if (!tool.startsWith(MCP_ASSISTANT_TOOL_PREFIX)) return false;
   if (result?.data.status !== 'completed' || result.data.output === undefined) return false;
   let output: unknown;
@@ -79,15 +81,14 @@ function representedByCard(tool: string, result: ToolResult | undefined, delegat
     if (error instanceof SyntaxError) return false;
     throw error;
   }
-  if (
-    tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork &&
-    output &&
-    typeof output === 'object' &&
-    'id' in output &&
-    typeof output.id === 'string' &&
-    delegated.has(output.id)
-  )
-    return true;
+  if (!output || typeof output !== 'object') return false;
+  const name = tool.slice(MCP_ASSISTANT_TOOL_PREFIX.length);
+  if (name === AssistantToolName.DelegateWork && 'id' in output)
+    return typeof output.id === 'string' && ctx.work.delegated.has(output.id);
+  if (name === AssistantToolName.SessionSpawn && 'delegationId' in output)
+    return typeof output.delegationId === 'string' && ctx.work.delegated.has(output.delegationId);
+  if (name === AssistantToolName.SessionSend && 'messageId' in output)
+    return typeof output.messageId === 'string' && ctx.peers.has(output.messageId);
   return needsConfirmationOutputSchema.safeParse(output).success;
 }
 
@@ -199,6 +200,7 @@ function workByMessage(entries: readonly TranscriptEntry[], items: Collaboration
 }
 
 type Rendered = {
+  peers: ReadonlyMap<string, SessionMessageDTO>;
   work: ReturnType<typeof workByMessage>;
   loadingWork: boolean;
   permissions: ReturnType<typeof permissionHistory>;
@@ -256,7 +258,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
         const plan = readDevelopmentProposal(result.data.output);
         if (plan) return <ProposalSummary plan={plan} />;
       }
-      if (representedByCard(entry.data.tool, result, ctx.work.delegated)) return null;
+      if (representedByCard(entry.data.tool, result, ctx)) return null;
       // Only a call of the turn in progress can still run; one left without a result earlier was stopped.
       const running = ctx.conversation.busy && entry.seq > ctx.turnStart;
       if (
@@ -316,6 +318,10 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
     case TranscriptEntryKind.Chart:
       return <ChartCard chart={entry.data.chart} fresh={fresh} />;
     case TranscriptEntryKind.System: {
+      if (entry.data.sessionMessageId) {
+        const message = ctx.peers.get(entry.data.sessionMessageId);
+        return message ? <PeerMessage message={message} /> : null;
+      }
       // Same notice as a task step's stream, e.g. why opencode is retrying the model request (D163).
       const label = TRANSCRIPT_SYSTEM_LABEL[entry.data.event];
       if (entry.data.skill) return <UsedSkills skills={[entry.data.skill]} label={label} />;
@@ -455,6 +461,8 @@ function Stream({
       : undefined;
   const summary = useQuery(collaborationsQuery(conversation.id));
   const items = summary.data?.items;
+  const messages = summary.data?.messages;
+  const peers = useMemo(() => new Map(messages?.map((m) => [m.id, m])), [messages]);
   const loadingWork = summary.isPending;
   const work = useMemo(() => workByMessage(entries, items ?? []), [entries, items]);
   const ctx = useMemo<Rendered>(
@@ -462,6 +470,7 @@ function Stream({
       conversation,
       work,
       loadingWork,
+      peers,
       permissions,
       confirmations: new Map((confirmations ?? []).map((c) => [c.id, c])),
       results,
@@ -475,6 +484,7 @@ function Stream({
       conversation,
       work,
       loadingWork,
+      peers,
       permissions,
       confirmations,
       results,

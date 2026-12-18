@@ -94,6 +94,7 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.AssistantTerminalClosed]: '这个终端已退出，请新建终端。',
   [ErrorCode.AssistantHistoryConflict]: '文件或对话已发生变化，请查看冲突后再操作。',
   [ErrorCode.AssistantHistoryInterrupted]: '文件操作中断，请先恢复未完成的操作。',
+  [ErrorCode.AssistantPeerTurnLimit]: '会话间自动往来已达上限，请手动发送消息后继续。',
   [ErrorCode.AssistantDelegationScope]: '子会话不能超出委派时的角色、目录或权限范围。',
   [ErrorCode.AssistantDelegationMissing]: '找不到这次委派，请刷新会话。',
   [ErrorCode.AssistantWorkspaceToolUnavailable]: '当前工作区无法使用此工具，请检查连接和配置。',
