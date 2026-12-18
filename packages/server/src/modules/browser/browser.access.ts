@@ -92,11 +92,11 @@ export function createPersonalAccess({ control }: PersonalDependencies, clock: C
   }
 
   async function attach(tab: Tab, conversationId: string, mode: 'read' | 'control') {
+    if (current !== null && current.info.mode === 'manual') {
+      throw new AppError(ErrorCode.BrowserNotOpen, 'Return the browser to the assistant before continuing');
+    }
     const origin = httpOrigin(tab.url());
     if (current !== null && current.tab === tab && current.info.conversationId === conversationId) {
-      if (current.info.mode === 'manual') {
-        throw new AppError(ErrorCode.BrowserNotOpen, 'Return the browser to the assistant before continuing');
-      }
       if (current.info.origin !== origin) {
         current.info = { ...current.info, origin };
         changed();
@@ -133,7 +133,7 @@ export function createPersonalAccess({ control }: PersonalDependencies, clock: C
     recheckSite() {},
     info: () => current?.info ?? null,
     has: (id: string) => current?.info.conversationId === id,
-    isManual: (id: string) => current?.info.conversationId === id && current.info.mode === 'manual',
+    isManual: (tab?: Tab) => current?.info.mode === 'manual' && (tab === undefined || current.tab === tab),
     tabOf: (id: string) => (current?.info.conversationId === id ? current.tab : undefined),
     attach,
     async beforeNavigation(tab: Tab, _url: string) {

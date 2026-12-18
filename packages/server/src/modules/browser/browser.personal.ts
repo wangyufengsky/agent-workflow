@@ -215,14 +215,22 @@ export function createPersonalBrowser(
     },
     /** 主会话直接打开或跳转内置浏览器页签并等待页面稳定，供右侧工作台实时跟随。 */
     async openForAssistant(conversationId: string, url: string, signal: AbortSignal) {
-      if (access.isManual(conversationId)) {
+      if (access.isManual()) {
         throw new AppError(ErrorCode.BrowserNotOpen, 'Return the browser to the assistant before navigating');
       }
       let tab = access.tabOf(conversationId) ?? [...live.values()].at(-1)?.tab;
       if (tab === undefined) {
         const opened = await this.open();
         signal.throwIfAborted();
+        if (access.isManual()) {
+          throw new AppError(ErrorCode.BrowserNotOpen, 'Return the browser to the assistant before navigating');
+        }
         tab = current(opened.tabId).tab;
+      }
+      // 跨会话复用页签前先撤销旧会话控制权，避免导航期间冲突或在快照后再清空元素引用。
+      if (access.info()?.tabId === tab.tabId && !access.has(conversationId)) {
+        await access.revoke();
+        signal.throwIfAborted();
       }
       const previous = tab.documentVersion();
       const { errorText, isDownload, loaderId } = navigationSchema.parse(await tab.cdp('Page.navigate', { url }));
@@ -236,13 +244,19 @@ export function createPersonalBrowser(
       signal.throwIfAborted();
       const settled = await tab.settle();
       signal.throwIfAborted();
+      // 先完成归属绑定再生成快照，保证返回的元素 ref 在新归属版本下立即可用于操作。
+      await access.attach(tab, conversationId, 'read');
+      signal.throwIfAborted();
+      const version = tab.ownershipVersion();
       const snapshot = await tab.snapshot();
       signal.throwIfAborted();
+      if (version !== tab.ownershipVersion() || !access.has(conversationId)) {
+        throw new AppError(ErrorCode.BrowserNotOpen, 'Personal access changed');
+      }
       const meta = tabs.get(tab.tabId);
       if (meta !== undefined && (meta.url === '' || meta.url !== tab.url())) {
         tabs.set(tab.tabId, { ...meta, url: tab.url(), title: snapshot.title || meta.title });
       }
-      await access.attach(tab, conversationId, 'read');
       changed();
       return { ...snapshot, settled, tab: BrowserTabKind.Site, tabId: tab.tabId, viewport: tab.viewport.preset };
     },

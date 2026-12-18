@@ -284,3 +284,67 @@ it('不把网页回显的客户端证书、表单口令、分隔符中的令牌�
   expect(body.text).toContain('retained');
   expect(body.text).not.toContain('fake-');
 });
+it('人工接管跨会话拦截读写跳页，跨会话 browser_open 返回的 ref 可直接操作', async () => {
+  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+  try {
+    const startSession = async (text: string) => {
+      const { id } = (await t.call(createConversationOp, {})).body;
+      await t.call(sendAssistantMessageOp, { id, text, context: { page: 'home', params: {} } });
+      await t.fake.settled();
+      const session = t.fake.sessions.at(-1);
+      if (!session) throw new Error('Missing session');
+      return {
+        id,
+        call: (name: string, args: Record<string, unknown> = {}) =>
+          callTool(mcp, name, { ...args, [MCP_SESSION_ARG]: session.id }),
+      };
+    };
+    const first = await startSession('会话 A 操作浏览器');
+    const second = await startSession('会话 B 访问浏览器');
+
+    // 会话 A 读页并点击进入控制态。
+    const firstRead = await first.call('browser_read');
+    expect(firstRead.isError).toBe(false);
+    const firstPage = z.object({ page: z.string() }).parse(firstRead.body).page;
+    const firstFilterRef = /button "筛选" \[ref=(e\d+)\]/.exec(firstPage)?.[1];
+    expect(firstFilterRef).toBeTruthy();
+    expect((await first.call('assistant_actBrowser', { action: { kind: 'click', ref: firstFilterRef } })).isError).toBe(
+      false,
+    );
+
+    // 用户在会话 A 上点击「我来接管」后，会话 B 的 browser_open / browser_read / assistant_actBrowser 均被拒绝。
+    const grant = (await t.call(listPersonalBrowserOp, {})).body.access;
+    if (!grant) throw new Error('Missing grant');
+    expect((await t.call(setPersonalAccessOp, { tabId, change: { grantId: grant.id, action: 'take' } })).status).toBe(
+      204,
+    );
+    expect((await second.call('browser_open', { url: `${origin}/next` })).isError).toBe(true);
+    expect((await second.call('browser_read')).isError).toBe(true);
+    expect(
+      (await second.call('assistant_actBrowser', { action: { kind: 'click', ref: firstFilterRef } })).isError,
+    ).toBe(true);
+    expect((await t.call(listPersonalBrowserOp, {})).body.access).toMatchObject({
+      conversationId: first.id,
+      tabId,
+      mode: 'manual',
+    });
+    expect((await t.call(listPersonalBrowserOp, {})).body.tabs.find((item) => item.tabId === tabId)?.url).toBe(
+      `${origin}/`,
+    );
+
+    // 交回助手后，会话 B 调用 browser_open 复用页签，返回的 ref 可直接用于首次点击（不触发 BROWSER_REF_STALE）。
+    expect((await t.call(setPersonalAccessOp, { tabId, change: { grantId: grant.id, action: 'return' } })).status).toBe(
+      204,
+    );
+    const reopened = await second.call('browser_open', { url: `${origin}/` });
+    expect(reopened.isError).toBe(false);
+    const secondPage = z.object({ page: z.string() }).parse(reopened.body).page;
+    const secondFilterRef = /button "筛选" \[ref=(e\d+)\]/.exec(secondPage)?.[1];
+    expect(secondFilterRef).toBeTruthy();
+    const acted = await second.call('assistant_actBrowser', { action: { kind: 'click', ref: secondFilterRef } });
+    expect(acted.isError).toBe(false);
+    expect(acted.body).toMatchObject({ page: expect.stringContaining('筛选完成') });
+  } finally {
+    await mcp.close();
+  }
+});
