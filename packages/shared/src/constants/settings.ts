@@ -69,6 +69,8 @@ export const settingsSchema = z.strictObject({
   'scheduler.maxConcurrentNodesPerTask': z.number().int().min(1),
   'node.maxAttempts': z.number().int().min(1),
   'attempt.timeoutMinutes': z.number().int().min(1),
+  /** 图像处理员读图请求的超时上限（秒，30 §7）。 */
+  'ai.imageAnalysisTimeoutSeconds': z.number().int().min(1),
   /** An AI commit message draft is stopped after this long (27 §7.3); the request waits for it. */
   'git.commitDraftTimeoutSeconds': z.number().int().min(1),
   /** Who task commits are made as (D227); null: `GIT_COMMIT_IDENTITY`. */
@@ -139,6 +141,7 @@ export const SETTING_DEFAULTS: Settings = {
   'scheduler.maxConcurrentNodesPerTask': 2,
   'node.maxAttempts': 3,
   'attempt.timeoutMinutes': 60,
+  'ai.imageAnalysisTimeoutSeconds': 180,
   'git.commitDraftTimeoutSeconds': 120,
   'git.commitIdentity': null,
   'worktree.rootDir': null,

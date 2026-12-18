@@ -228,6 +228,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
               taskKey: ctx.taskKey,
               taskTitle: ctx.taskTitle,
               requirement: ctx.requirement,
+              images: ctx.images,
               nodeTitle: node.title,
               instructions: node.instructions,
               resultSummary: node.result.summary,
@@ -468,23 +469,24 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
         ctx.workflowKey === BuiltinWorkflowKey.DetailedDesign && node.dependsOn.length === 0
           ? deps.projectDesignContext(ctx.projectId, ctx.baseCommit)
           : '';
-      const prompt = renderTemplate(prompts[PromptName.StartExecute], {
-        taskKey: ctx.taskKey,
-        taskTitle: ctx.taskTitle,
-        requirement: ctx.requirement,
-        nodeTitle: node.title,
-        // 已确认的旧测试计划仍可能引用通用提交工具。
-        instructions:
-          submitTool === McpToolName.BrowserSubmitReport
-            ? node.instructions.replaceAll(
-                `${MCP_TOOL_PREFIX}${McpToolName.SubmitResult}`,
-                `${MCP_TOOL_PREFIX}${submitTool}`,
-              )
-            : node.instructions + scope,
-        submitTool,
-        retryFeedback: node.retryFeedback ?? EMPTY_SECTION,
-        uncertaintyRule: prompts[ctx.askOnUncertainty ? PromptName.RuleAsk : PromptName.RuleAssume],
-      });
+      const prompt = (directImages: boolean) =>
+        renderTemplate(prompts[PromptName.StartExecute], {
+          taskKey: ctx.taskKey,
+          taskTitle: ctx.taskTitle,
+          requirement: ctx.requirement(directImages),
+          nodeTitle: node.title,
+          // 已确认的旧测试计划仍可能引用通用提交工具。
+          instructions:
+            submitTool === McpToolName.BrowserSubmitReport
+              ? node.instructions.replaceAll(
+                  `${MCP_TOOL_PREFIX}${McpToolName.SubmitResult}`,
+                  `${MCP_TOOL_PREFIX}${submitTool}`,
+                )
+              : node.instructions + scope,
+          submitTool,
+          retryFeedback: node.retryFeedback ?? EMPTY_SECTION,
+          uncertaintyRule: prompts[ctx.askOnUncertainty ? PromptName.RuleAsk : PromptName.RuleAssume],
+        }) + designContext;
       const start = attempts.start({
         kind: AttemptKind.Execute,
         taskId: ctx.taskId,
@@ -497,7 +499,8 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
         title: `${ctx.taskKey} · ${node.title}`,
         model: role.model ?? settings.get('ai.defaultModel'),
         system: role.prompt,
-        prompt: prompt + designContext,
+        ...(ctx.images.length === 0 ? {} : { images: ctx.images }),
+        prompt,
         ...(ctx.browserTest === true ? { browserTestSubmit: submitTool } : {}),
         ...(ctx.functionalTest === true && isFunctionalTestNode(node.key) ? { functionalTestNode: node.key } : {}),
         // A step of a read-only role (the code review's reviewer) may run the project check like a review (D51).

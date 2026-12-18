@@ -558,12 +558,14 @@ export function createInitiativesService({
     const planner = roles.getByKey(BuiltinRoleKey.Planner);
     const model = planner.model ?? settings.get('ai.defaultModel');
     const attemptId = randomUUID();
-    const first = () =>
+    const attached = attachments.listByOwner(owner(initiative.id));
+    const images = attachments.imageSources(attached);
+    const first = (directImages: boolean) =>
       startMessage(prompts, {
         projectName: project.name,
         baseBranch: initiative.baseBranch,
         requirement: initiative.requirement,
-        attachments: attachments.promptSection(attachments.listByOwner(owner(initiative.id)), MCP_TOOL_PREFIX),
+        attachments: attachments.promptSection(attached, MCP_TOOL_PREFIX, { directImages }),
         workflows: allowedWorkflowsOf(initiative),
       }) + designContext;
     const started = attempts.dispatchObjectAttempt({
@@ -588,7 +590,8 @@ export function createInitiativesService({
         directory: project.repoPath,
         title: `${SESSION_TITLE_PREFIX} · ${INITIATIVE_KEY_PREFIX}${initiative.seq}`,
         model,
-        prompt: step === '' ? first() : `${first()}\n\n${step}`,
+        ...(images.length === 0 ? {} : { images }),
+        prompt: (directImages) => (step === '' ? first(directImages) : `${first(directImages)}\n\n${step}`),
       }),
     });
     const now = clock.now();

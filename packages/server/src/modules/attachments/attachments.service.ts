@@ -343,6 +343,24 @@ export function createAttachmentsService({
       }
       return { name: attachment.name, mime, path: originalPath(id) };
     },
+    /** 列出附件中的 PNG / JPEG 原图元数据，供支持图片输入的主会话直接发送（30 §3.2）。 */
+    imageSources(attachments: readonly AttachmentDTO[]) {
+      return attachments.flatMap((attachment) => {
+        const mime = imageMimeByFormat[attachment.format];
+        return mime === undefined ? [] : [{ mime, filename: attachment.name, path: originalPath(attachment.id) }];
+      });
+    },
+    /** 读取附件中的 PNG / JPEG 原图字节，供支持图片输入的主会话直接发送（30 §3.2）。 */
+    async readPromptImages(attachments: readonly AttachmentDTO[], signal?: AbortSignal) {
+      const sources = this.imageSources(attachments);
+      return Promise.all(
+        sources.map(async ({ mime, filename, path }) => ({
+          mime,
+          filename,
+          data: await readFile(path, signal === undefined ? undefined : { signal }),
+        })),
+      );
+    },
 
     /**
      * One upload (11 §14.1): the body is read up to the larger, Word and Excel limit; what it is decides its own
@@ -577,7 +595,11 @@ export function createAttachmentsService({
      * `ATTACHMENT_PROMPT_MAX_CHARS`; otherwise each gets an equal share and the model reads the rest with the tools,
      * named with `toolPrefix` (the execution or the assistant MCP's).
      */
-    promptSection(attachments: readonly AttachmentDTO[], toolPrefix: string): string {
+    promptSection(
+      attachments: readonly AttachmentDTO[],
+      toolPrefix: string,
+      { directImages = false }: { directImages?: boolean } = {},
+    ): string {
       if (attachments.length === 0) return '';
       const withText = attachments.map((attachment) => ({
         attachment,
@@ -598,12 +620,15 @@ export function createAttachmentsService({
       const sheets = attachments.some((a) => a.format === AttachmentFormat.Xlsx)
         ? `An Excel workbook (\`format="xlsx"\`) is shown as an overview: each sheet's range and size and its first and last rows, under column letters with row numbers on the left. Read more rows with ${tool(McpToolName.ReadSheet)}, and filter, group, total or sort the rows with ${tool(McpToolName.QuerySheet)} instead of reading them all; name cells like \`C17\`.\n\n`
         : '';
+      const hasImages = attachments.some((a) => imageMimeByFormat[a.format] !== undefined);
       return renderTemplate(prompts[PromptName.Attachments], {
         readTool: `${toolPrefix}${McpToolName.ReadAttachment}`,
         sheets,
-        images: attachments.some((a) => imageMimeByFormat[a.format] !== undefined)
-          ? `For PNG or JPEG attachments, load the aw-image-analysis skill and call ${tool(McpToolName.AnalyzeImage)} when you need evidence from the image.\n\n`
-          : '',
+        images: !hasImages
+          ? ''
+          : directImages
+            ? `PNG or JPEG attachments are included directly in this message so you can inspect them yourself without calling ${tool(McpToolName.AnalyzeImage)}.\n\n`
+            : `For PNG or JPEG attachments, load the aw-image-analysis skill and call ${tool(McpToolName.AnalyzeImage)} when you need evidence from the image.\n\n`,
         items,
       });
     },

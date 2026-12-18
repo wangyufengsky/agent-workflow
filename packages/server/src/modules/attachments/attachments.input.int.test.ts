@@ -12,13 +12,13 @@ import {
   getAttachmentOp,
   getModelSlotsOp,
   IMAGE_ANALYSIS_CLEANUP_TIMEOUT_MS,
-  IMAGE_ANALYSIS_TIMEOUT_MS,
   IMAGE_PROCESSOR_ROLE_KEY,
   listCollaborationsOp,
   listTasksOp,
   OPENCODE_ASSISTANT_AGENT,
   OPENCODE_IMAGE_AGENT,
   requestChangesOp,
+  SETTING_DEFAULTS,
   ServerEventType,
   sendAssistantMessageOp,
   startTaskOp,
@@ -266,6 +266,58 @@ describe('助手消息的附件（30 §5）', () => {
     expect(api).toHaveBeenCalledTimes(1);
   });
 
+  it('任务步骤模型支持图片输入时直接随提示附带 PNG 原图，不引导调用图像处理员', async () => {
+    const { project } = await addProject(t);
+    const png = Buffer.from(WHITE_PNG_BASE64, 'base64');
+    const shot = await uploaded(png, '页面截图.png');
+    await t.call(updateSettingsOp, { 'ai.defaultModel': 'opencode/fake-model-2' });
+
+    const { body: task } = await t.call(createTaskOp, {
+      projectId: project.id,
+      workflowId: await workflowId(t, 'bugfix'),
+      requirement: '按截图修复按钮错位',
+      start: false,
+      attachmentIds: [shot.id],
+    });
+    const directory = `/${task.key}`;
+    t.fake.enqueue(script().callTool('submit_result', { summary: '已看图定位' }), { title: '· 定位根因', directory });
+    t.fake.enqueue(script().callTool('submit_result', { summary: '已修复' }), { title: '· 修复', directory });
+    t.fake.enqueue(script().callTool('submit_review', { verdict: 'pass', summary: '一致' }), {
+      agent: 'aw-reviewer',
+      directory,
+    });
+    const review = reaches(task.id, 'review');
+    await t.call(startTaskOp, { id: task.id });
+    await review;
+    await t.fake.settled();
+
+    const locateSession = t.fake.sessions.find((s) => s.title.includes('· 定位根因'));
+    const locatePrompt = t.fake.prompts.find((p) => p.sessionId === locateSession?.id);
+    expect(locatePrompt?.images).toEqual([{ mime: 'image/png', filename: '页面截图.png', data: png }]);
+    expect(locatePrompt?.text).toContain('included directly in this message');
+    expect(locatePrompt?.text).not.toContain('load the aw-image-analysis skill');
+
+    const reviewSession = t.fake.sessions.find((s) => s.agent === 'aw-reviewer');
+    const reviewPrompt = t.fake.prompts.find((p) => p.sessionId === reviewSession?.id);
+    expect(reviewPrompt?.images).toEqual([{ mime: 'image/png', filename: '页面截图.png', data: png }]);
+  });
+
+  it('助手模型支持图片输入时直接随消息发送原图，无需配置图像处理员', async () => {
+    await t.call(updateSettingsOp, { 'ai.defaultModel': 'opencode/fake-model-2' });
+    const png = Buffer.from(WHITE_PNG_BASE64, 'base64');
+    const image = await uploaded(png, '直接读图.png');
+    const { body: conversation } = await t.call(createConversationOp, {});
+    t.fake.enqueue(script().text('图里是白色'), { agent: OPENCODE_ASSISTANT_AGENT });
+
+    await say(conversation.id, '这是什么颜色', [image.id]);
+
+    const sent = t.fake.prompts.find((p) => p.text.includes('这是什么颜色'));
+    expect(sent?.images).toEqual([{ mime: 'image/png', filename: '直接读图.png', data: png }]);
+    expect(sent?.text).toContain('included directly in this message');
+    expect(sent?.text).not.toContain('load the aw-image-analysis skill');
+    expect(t.fake.toolCalls.filter((c) => c.name === 'analyze_image')).toEqual([]);
+  });
+
   it('助手从当前对话委派 PNG 给单独配置的模型，其他对话不能读图', async () => {
     await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
     const model = { providerId: 'local', modelId: 'vision' };
@@ -318,9 +370,52 @@ describe('助手消息的附件（30 §5）', () => {
       }),
     );
     expect(t.fake.sessions.some((s) => s.agent === OPENCODE_IMAGE_AGENT)).toBe(false);
-    const prompt = t.fake.prompts.find((p) => p.text.includes('aw-image-analysis'))?.text;
-    expect(prompt).toContain(`attachment_id="${image.id}"`);
-    expect(prompt).not.toContain(png.toString('base64'));
+    const prompt = t.fake.prompts.find((p) => p.text.includes('aw-image-analysis'));
+    expect(prompt?.text).toContain(`attachment_id="${image.id}"`);
+    expect(prompt?.text).not.toContain(png.toString('base64'));
+    expect(prompt?.images).toBeUndefined();
+  });
+
+  it('图像处理员超时上限默认 180 秒，且按设置 ai.imageAnalysisTimeoutSeconds 生效', async () => {
+    expect(SETTING_DEFAULTS['ai.imageAnalysisTimeoutSeconds']).toBe(180);
+    t.fake.models.push({
+      providerId: 'local',
+      modelId: 'vision',
+      name: 'Vision',
+      contextLimit: null,
+      supportsImage: true,
+    });
+    await t.call(updateRoleOp, {
+      id: t.app.services.roles.getByKey(IMAGE_PROCESSOR_ROLE_KEY).id,
+      model: 'local/vision',
+    });
+    await t.call(updateSettingsOp, { 'ai.imageAnalysisTimeoutSeconds': 240 });
+    const image = await uploaded(Buffer.from(WHITE_PNG_BASE64, 'base64'), 'slow.png');
+    const { body: conversation } = await t.call(createConversationOp, {});
+    const started = Promise.withResolvers<void>();
+    vi.spyOn(t.fake, 'promptImage').mockImplementation(({ signal }) => {
+      started.resolve();
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    });
+    t.fake.enqueue(
+      script().callAppTool('analyze_image', {
+        source: { attachment_id: image.id },
+        question: 'Describe slowly',
+      }),
+      { agent: OPENCODE_ASSISTANT_AGENT },
+    );
+
+    const result = say(conversation.id, '慢慢读图', [image.id]);
+    await started.promise;
+    clock.advance(180_000);
+    expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(1);
+    clock.advance(60_000);
+    await result;
+    expect(toolResult('analyze_image')).toMatchObject({
+      isError: true,
+      result: { code: ErrorCode.ImageAnalysisFailed, message: 'Image analysis timed out' },
+    });
+    expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
   });
 
   it.each([
@@ -369,7 +464,7 @@ describe('助手消息的附件（30 §5）', () => {
     const work = async () => (await t.call(listCollaborationsOp, { id: conversation.id })).body.items;
     expect(await work()).toMatchObject([{ kind: 'specialist', title: '图像处理员', status: 'running' }]);
     expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(1);
-    clock.advance(IMAGE_ANALYSIS_TIMEOUT_MS);
+    clock.advance(SETTING_DEFAULTS['ai.imageAnalysisTimeoutSeconds'] * 1000);
     if (stalled !== null) {
       await cleaning.promise;
       clock.advance(IMAGE_ANALYSIS_CLEANUP_TIMEOUT_MS);

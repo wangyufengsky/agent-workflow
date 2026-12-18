@@ -438,6 +438,7 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   'scheduler.maxConcurrentNodesPerTask': SETTINGS_COPY.nodesPerTask,
   'node.maxAttempts': SETTINGS_COPY.maxAttempts,
   'attempt.timeoutMinutes': SETTINGS_COPY.timeoutMinutes,
+  'ai.imageAnalysisTimeoutSeconds': SETTINGS_COPY.imageAnalysisTimeout,
   'git.commitDraftTimeoutSeconds': SETTINGS_COPY.commitDraftTimeout,
   'git.commitIdentity': SETTINGS_COPY.commitIdentity,
   'delivery.defaultStrategy': SETTINGS_COPY.defaultStrategy,

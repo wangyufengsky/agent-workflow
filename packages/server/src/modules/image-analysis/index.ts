@@ -6,7 +6,6 @@ import {
   ATTACHMENT_BYTES_MAX,
   ErrorCode,
   IMAGE_ANALYSIS_MAX_CHARS,
-  IMAGE_ANALYSIS_TIMEOUT_MS,
   modelEfforts,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
@@ -39,7 +38,7 @@ export function createImageAnalysis({
     const configured = role.model ?? settings.get('ai.defaultModel');
 
     const deadline = new AbortController();
-    const cancelTimeout = clock.schedule(IMAGE_ANALYSIS_TIMEOUT_MS, () => deadline.abort());
+    const cancelTimeout = clock.schedule(settings.get('ai.imageAnalysisTimeoutSeconds') * 1000, () => deadline.abort());
     const signal = requestSignal === undefined ? deadline.signal : AbortSignal.any([deadline.signal, requestSignal]);
     try {
       const analysis = await sessions.callPrepared<string, { data: Buffer; model: ReturnType<typeof parseModelRef> }>(

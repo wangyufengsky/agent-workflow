@@ -235,3 +235,132 @@ it.each(['png', 'jpeg'])(
   },
   90_000,
 );
+
+it('@opencode 主会话模型支持图片输入时，直接随用户消息收到 PNG 原图且无需调用图像处理员', async () => {
+  const seen: Array<z.infer<typeof bodySchema>> = [];
+  const requestErrors: string[] = [];
+  const server = createServer((req, res) => {
+    void (async () => {
+      const body = await requestBody(req);
+      seen.push(body);
+      const hasImage = body.messages.some(
+        (message) =>
+          message.role === 'user' &&
+          Array.isArray(message.content) &&
+          message.content.some(
+            (part) => part.type === 'image_url' && part.image_url?.url === `data:image/png;base64,${WHITE_PNG_BASE64}`,
+          ),
+      );
+      const reply = hasImage ? OBSERVATION : 'No image part received';
+      const base = { id: 'vision-direct', created: 0, model: body.model, object: 'chat.completion.chunk' };
+      res.setHeader('content-type', 'text/event-stream');
+      res.write(
+        `data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: 'assistant', content: reply }, finish_reason: null }] })}\n\n`,
+      );
+      res.write(
+        `data: ${JSON.stringify({
+          ...base,
+          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+        })}\n\n`,
+      );
+      res.end('data: [DONE]\n\n');
+    })().catch((err: unknown) => {
+      requestErrors.push(String(err));
+      res.destroy(err instanceof Error ? err : new Error(String(err)));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  let t: TestApp | undefined;
+  try {
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('Expected a TCP address');
+    const config = join(await mkdtemp(join(tmpdir(), 'aw-vision-direct-')), 'opencode.json');
+    await writeFile(
+      config,
+      JSON.stringify({
+        enabled_providers: ['aw-image-test'],
+        provider: {
+          'aw-image-test': {
+            npm: '@ai-sdk/openai-compatible',
+            options: { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: 'unused' },
+            models: {
+              vision: {
+                name: 'Vision',
+                tool_call: true,
+                attachment: true,
+                modalities: { input: ['text', 'image'], output: ['text'] },
+              },
+            },
+          },
+        },
+      }),
+    );
+    t = await createTestApp({
+      realOpencode: true,
+      env: { ...process.env, OPENCODE_CONFIG: config },
+    });
+    await t.app.start(t.port);
+    expect((await t.call(updateSettingsOp, { 'ai.defaultModel': VISION_MODEL })).status).toBe(200);
+    const uploaded = await t.request({
+      method: 'POST',
+      url: '/attachments',
+      headers: { 'content-type': 'application/octet-stream', [ATTACHMENT_NAME_HEADER]: 'direct.png' },
+      payload: Buffer.from(WHITE_PNG_BASE64, 'base64'),
+    });
+    expect(uploaded.statusCode).toBe(201);
+    const attachmentId = z.object({ id: z.string() }).parse(uploaded.json()).id;
+    const { body: conversation } = await t.call(createConversationOp, {});
+    const replied = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantTranscript,
+      (e) => e.conversationId === conversation.id && e.entries.some((entry) => entry.kind === 'text'),
+      60_000,
+    );
+    const idle = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === conversation.id && !c.busy,
+      60_000,
+    );
+    expect(
+      (
+        await t.call(sendAssistantMessageOp, {
+          id: conversation.id,
+          text: QUESTION,
+          attachmentIds: [attachmentId],
+          context: { page: 'home', params: {} },
+        })
+      ).status,
+    ).toBe(200);
+    await Promise.all([idle, replied]);
+    const transcript: TranscriptPage = (
+      await t.request({
+        method: 'GET',
+        url: `/assistant/conversations/${conversation.id}/transcript`,
+      })
+    ).json();
+    expect(requestErrors).toEqual([]);
+    expect(seen.some((body) => body.model === 'vision')).toBe(true);
+    expect(
+      seen.some((body) =>
+        body.messages.some(
+          (message) =>
+            message.role === 'user' &&
+            Array.isArray(message.content) &&
+            message.content.some(
+              (part) =>
+                part.type === 'image_url' && part.image_url?.url === `data:image/png;base64,${WHITE_PNG_BASE64}`,
+            ),
+        ),
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(transcript.entries)).toContain(OBSERVATION);
+    const work = (await t.call(listCollaborationsOp, { id: conversation.id })).body.items;
+    expect(work).toEqual([]);
+  } finally {
+    await t?.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 90_000);

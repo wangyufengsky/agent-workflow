@@ -109,6 +109,9 @@ export const SETTINGS_COPY = {
   timeoutMinutes: '任务尝试／助手单轮的时限（分钟）',
   timeoutHint:
     '等待你确认权限、回答问题，以及模型服务不可用、opencode 重试期间都暂停计时，之后继续剩余时限；助手超时停止，不会自动重试。修改后从下一轮生效。',
+  imageAnalysisTimeout: '图像处理员读图时限（秒）',
+  imageAnalysisTimeoutHint:
+    '纯文本模型委派图像处理员读图的最长等待时间，超过即中止；默认 180 秒，本地视觉模型较慢时调大。主会话模型支持图片输入时会直接读图，无需调用图像处理员。',
   commitDraftTimeout: 'AI 草拟提交信息的时限（秒）',
   commitDraftTimeoutHint: 'Git 工作台「AI 草拟」等待 AI 写完的最长时间，超过就停止；本地模型较慢时调大。',
   commitIdentity: '任务的提交人',

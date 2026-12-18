@@ -77,11 +77,13 @@ import {
   createMessageId,
   developmentPermissionRules,
   developmentReadMcp,
+  modelSupportsImage,
   type OpencodeClient,
   type OpencodeError,
   type OpencodeEvent,
   OpencodeEventType,
   type OpencodeModel,
+  type PromptImage,
   parseModelRef,
   recallPage,
   type SessionDispatcher,
@@ -674,6 +676,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     text: string,
     model: string | null,
     turn: Turn,
+    images: readonly PromptImage[] = [],
   ): Promise<void> {
     const directory = runDirectory(c.id);
     const commandText = turn.command;
@@ -695,6 +698,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     };
     const request = opencode.promptAssistant({
       ...input,
+      ...(images.length === 0 ? {} : { images }),
       ...(command !== undefined && { command }),
       messageId: turn.messageId,
     });
@@ -1999,7 +2003,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
               : [];
           for (const file of plan?.user.attachments ?? []) inherited.push(attachments.get(file.id));
           const selected = [...new Map([...inherited, ...sent].map((a) => [a.id, a])).values()];
-          const section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX);
+          const hasImages = attachments.imageSources(selected).length > 0;
+          const directImages = hasImages
+            ? turn.selectedModel !== undefined
+              ? turn.selectedModel.supportsImage === true
+              : await modelSupportsImage(opencode, turn.directory, model, turn.delegation.signal)
+            : false;
+          turn.delegation.signal.throwIfAborted();
+          const section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX, { directImages });
+          const images = directImages ? await attachments.readPromptImages(selected, turn.delegation.signal) : [];
+          turn.delegation.signal.throwIfAborted();
           const memory = deps.memory.context(c.projectId, turn.intent);
           const baseSystem = memory === '' ? systemText : `${systemText}\n\n${memory}`;
           const updates = queued.map((m) => m.text);
@@ -2051,6 +2064,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             [...updates, ...(handoff === '' ? [] : [handoff]), text, ...(section === '' ? [] : [section])].join('\n\n'),
             model,
             turn,
+            images,
           );
           repo.acknowledgeMessages(queued.map((m) => m.id));
           if (continuation !== undefined && continuation.consumedAt === null) repo.consumeContinuation(id, clock.now());
