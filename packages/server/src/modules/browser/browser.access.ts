@@ -197,7 +197,14 @@ export function createPersonalAccess({ control }: PersonalDependencies, clock: C
       const snapshot = await tab.snapshot();
       syncOrigin(grant);
       if (version !== tab.ownershipVersion()) throw new AppError(ErrorCode.BrowserNotOpen, 'Personal access changed');
-      return { ...snapshot, settled, tab: BrowserTabKind.Site, viewport: tab.viewport.preset };
+      return {
+        ...snapshot,
+        settled,
+        tab: BrowserTabKind.Site,
+        tabId: tab.tabId,
+        viewport: tab.viewport.preset,
+        logs: tab.logs('open'),
+      };
     },
   };
 }

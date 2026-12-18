@@ -1348,10 +1348,76 @@ export function createBrowserService({
       await control.handoff(conversationId, tabId, manual);
     },
 
-    openPersonalForAssistant(conversationId: string, url: string) {
+    listPersonalTabsForAssistant: (conversationId: string) => personal.listTabsForAssistant(conversationId),
+
+    openPersonalForAssistant(conversationId: string, input: { url?: string; tabId?: string; newTab?: boolean }) {
       return withinDeadline(async (signal) => {
-        const result = await personal.openForAssistant(conversationId, url, signal);
+        const result = await personal.openForAssistant(conversationId, input, signal);
         activity.updated(conversationId);
+        return result;
+      });
+    },
+
+    /** 截取当前绑定任务预览或内置浏览器页签的 JPEG 画面（支持单元素 ref 或整页），供主会话视觉模型查看。 */
+    async screenshotPreview(conversationId: string, input: { ref?: string; fullPage: boolean }) {
+      const captureTab = async (tab: Tab, isPersonal: boolean, taskId?: string) => {
+        const version = tab.ownershipVersion();
+        const clip = input.ref === undefined ? undefined : await actions.screenshotClip(tab, input.ref);
+        const { data } = z.object({ data: z.string() }).parse(
+          await tab.cdp('Page.captureScreenshot', {
+            format: 'jpeg',
+            quality: 70,
+            captureBeyondViewport: input.fullPage || clip !== undefined,
+            ...(clip === undefined ? {} : { clip }),
+          }),
+        );
+        if (tab.ownershipVersion() !== version) {
+          throw new AppError(ErrorCode.BrowserNotOpen, 'The browser tab changed while taking a screenshot');
+        }
+        if (isPersonal && (!personal.access.has(conversationId) || personal.access.isManual(tab))) {
+          throw new AppError(ErrorCode.BrowserNotOpen, 'Personal access changed while taking a screenshot');
+        }
+        return {
+          url: tab.url(),
+          tab: isPersonal ? BrowserTabKind.Site : BrowserTabKind.Preview,
+          tabId: tab.tabId,
+          ...(taskId === undefined ? {} : { taskId }),
+          viewport: tab.viewport.preset,
+          mimeType: 'image/jpeg' as const,
+          data,
+        };
+      };
+      const boundTabId = visiblePreview(conversationId);
+      if (boundTabId === undefined) {
+        const owned = personal.access.tabOf(conversationId);
+        if (owned !== undefined) {
+          if (personal.access.isManual(owned)) {
+            throw new AppError(
+              ErrorCode.BrowserNotOpen,
+              'Return the browser to the assistant before taking a screenshot',
+            );
+          }
+          return withinDeadline(() => captureTab(owned, true));
+        }
+        const active = personal.activeTab();
+        if (active !== undefined) {
+          return withinDeadline(async () => {
+            await personal.access.attach(active, conversationId, 'read');
+            return captureTab(active, true);
+          });
+        }
+        throw new AppError(ErrorCode.BrowserNotOpen, 'No preview or built-in browser tab is open');
+      }
+      const entry = userTabs.get(boundTabId);
+      if (entry === undefined) throw new AppError(ErrorCode.BrowserNotOpen, 'No user preview tab is open');
+      control.assertReadable(boundTabId);
+      runningPreviewUrl(entry.taskId);
+      return withinDeadline(async () => {
+        const result = await captureTab(entry.tab, false, entry.taskId);
+        control.assertReadable(boundTabId);
+        if (visiblePreview(conversationId) !== boundTabId || !userTabs.has(boundTabId)) {
+          throw new AppError(ErrorCode.BrowserNotOpen, 'The selected preview changed while taking a screenshot');
+        }
         return result;
       });
     },

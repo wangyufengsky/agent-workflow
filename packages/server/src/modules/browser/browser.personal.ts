@@ -213,35 +213,74 @@ export function createPersonalBrowser(
       changed();
       return { tabId };
     },
-    /** 主会话直接打开或跳转内置浏览器页签并等待页面稳定，供右侧工作台实时跟随。 */
-    async openForAssistant(conversationId: string, url: string, signal: AbortSignal) {
+    /** 列出内置浏览器当前已打开的页签及当前会话的连接状态。 */
+    listTabsForAssistant(conversationId: string) {
+      const grant = access.info();
+      return {
+        tabs: [...tabs.values()].map((item) => {
+          const liveUrl = live.get(item.tabId)?.tab.url() ?? item.url;
+          return {
+            tabId: item.tabId,
+            url: liveUrl || item.url,
+            title: item.title,
+            loading: item.loading,
+            attached: grant?.tabId === item.tabId && grant.conversationId === conversationId,
+          };
+        }),
+        attachedTabId: grant?.conversationId === conversationId ? grant.tabId : null,
+        manualTakeover: grant?.mode === 'manual',
+      };
+    },
+    /** 主会话直接打开、新建或切换内置浏览器页签并等待页面稳定，供右侧工作台实时跟随。 */
+    async openForAssistant(
+      conversationId: string,
+      input: { url?: string; tabId?: string; newTab?: boolean },
+      signal: AbortSignal,
+    ) {
       if (access.isManual()) {
         throw new AppError(ErrorCode.BrowserNotOpen, 'Return the browser to the assistant before navigating');
       }
-      let tab = access.tabOf(conversationId) ?? [...live.values()].at(-1)?.tab;
-      if (tab === undefined) {
+      let tab: Tab | undefined;
+      if (input.tabId !== undefined) {
+        tab = current(input.tabId).tab;
+      } else if (input.newTab === true) {
         const opened = await this.open();
         signal.throwIfAborted();
         if (access.isManual()) {
           throw new AppError(ErrorCode.BrowserNotOpen, 'Return the browser to the assistant before navigating');
         }
         tab = current(opened.tabId).tab;
+      } else {
+        tab = access.tabOf(conversationId) ?? [...live.values()].at(-1)?.tab;
+        if (tab === undefined) {
+          const opened = await this.open();
+          signal.throwIfAborted();
+          if (access.isManual()) {
+            throw new AppError(ErrorCode.BrowserNotOpen, 'Return the browser to the assistant before navigating');
+          }
+          tab = current(opened.tabId).tab;
+        }
       }
-      // 跨会话复用页签前先撤销旧会话控制权，避免导航期间冲突或在快照后再清空元素引用。
-      if (access.info()?.tabId === tab.tabId && !access.has(conversationId)) {
+      // 跨会话或跨页签切换前先撤销旧归属，避免导航期间冲突或在快照后再清空元素引用。
+      const existingGrant = access.info();
+      if (existingGrant !== null && (existingGrant.tabId !== tab.tabId || !access.has(conversationId))) {
         await access.revoke();
         signal.throwIfAborted();
       }
-      const previous = tab.documentVersion();
-      const { errorText, isDownload, loaderId } = navigationSchema.parse(await tab.cdp('Page.navigate', { url }));
-      signal.throwIfAborted();
-      if (errorText !== undefined && !isDownload) {
-        throw new AppError(ErrorCode.BrowserReadFailed, 'Web page could not be opened', { reason: errorText });
+      if (input.url !== undefined) {
+        const previous = tab.documentVersion();
+        const { errorText, isDownload, loaderId } = navigationSchema.parse(
+          await tab.cdp('Page.navigate', { url: input.url }),
+        );
+        signal.throwIfAborted();
+        if (errorText !== undefined && !isDownload) {
+          throw new AppError(ErrorCode.BrowserReadFailed, 'Web page could not be opened', { reason: errorText });
+        }
+        if (loaderId !== undefined && !(await tab.waitForDocument(previous))) {
+          throw new AppError(ErrorCode.BrowserReadFailed, 'Web page document did not commit');
+        }
+        signal.throwIfAborted();
       }
-      if (loaderId !== undefined && !(await tab.waitForDocument(previous))) {
-        throw new AppError(ErrorCode.BrowserReadFailed, 'Web page document did not commit');
-      }
-      signal.throwIfAborted();
       const settled = await tab.settle();
       signal.throwIfAborted();
       // 先完成归属绑定再生成快照，保证返回的元素 ref 在新归属版本下立即可用于操作。
@@ -258,7 +297,14 @@ export function createPersonalBrowser(
         tabs.set(tab.tabId, { ...meta, url: tab.url(), title: snapshot.title || meta.title });
       }
       changed();
-      return { ...snapshot, settled, tab: BrowserTabKind.Site, tabId: tab.tabId, viewport: tab.viewport.preset };
+      return {
+        ...snapshot,
+        settled,
+        tab: BrowserTabKind.Site,
+        tabId: tab.tabId,
+        viewport: tab.viewport.preset,
+        logs: tab.logs('open'),
+      };
     },
     async navigate(tabId: string, url: string) {
       await access.beforeNavigation(current(tabId).tab, url);

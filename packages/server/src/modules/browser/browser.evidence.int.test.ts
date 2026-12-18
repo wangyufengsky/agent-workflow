@@ -50,13 +50,53 @@ beforeEach(async () => {
       return res.end();
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end(
-      req.url === '/account'
-        ? '<input type=password><button onclick="document.body.dataset.ok=1">筛选</button>'
-        : `
+    if (req.url === '/account') {
+      return res.end('<input type=password><button onclick="document.body.dataset.ok=1">筛选</button>');
+    }
+    if (req.url === '/workbench') {
+      return res.end(`
+        <title>综合工作台</title>
+        <h1>工作台首页</h1>
+        <a href="/subpage" target="_blank">打开子页</a>
+        <div id="hover-area" tabindex="0" onmouseenter="document.getElementById('hover-tip').textContent='悬停菜单已展开'">悬停触发</div>
+        <div id="hover-tip"></div>
+        <div tabindex="0" onclick="document.getElementById('card-state').textContent='卡片已点中'">自定义卡片</div>
+        <div id="card-state"></div>
+        <div role="combobox" aria-label="状态选择" aria-expanded="false" aria-controls="status-list" tabindex="0"
+          onclick="const l=document.getElementById('status-list');const open=l.style.display==='none';l.style.display=open?'block':'none';this.setAttribute('aria-expanded',String(open));">待处理</div>
+        <div id="status-list" role="listbox" style="display:none">
+          <div role="option" onclick="document.getElementById('combo-state').textContent='已选已完成'">已完成</div>
+          <div role="option" onclick="document.getElementById('combo-state').textContent='已选已关闭'">已关闭</div>
+        </div>
+        <div id="combo-state"></div>
+        <button onclick="setTimeout(()=>{document.getElementById('async-box').textContent='异步加载完成'},150)">触发异步</button>
+        <div id="async-box"></div>
+        <form id="mixed-form" onsubmit="event.preventDefault();document.getElementById('form-state').textContent='表单已提交:'+document.getElementById('title-input').value">
+          <input id="title-input" aria-label="标题" value="初始标题" />
+          <input aria-label="验证码" autocomplete="one-time-code" value="fake-otp-999" />
+          <button type="submit">提交验证</button>
+        </form>
+        <form id="ticket-form" onsubmit="event.preventDefault();document.getElementById('ticket-state').textContent='工单已提交:'+document.getElementById('ticket-input').value">
+          <input id="ticket-input" aria-label="工单名" value="原始工单" />
+          <input type="password" style="display:none" value="fake-hidden-pwd" />
+          <input type="file" aria-label="上传附件" />
+          <button type="submit">保存工单</button>
+        </form>
+        <div id="form-state"></div>
+        <div id="ticket-state"></div>
+        <iframe name="内嵌区" srcdoc="<html><body><button onclick=&quot;document.body.dataset.done='1';this.textContent='内嵌已点击'&quot;>内嵌按钮</button></body></html>"></iframe>
+        <div style="height:2200px"></div>
+        <p id="bottom-marker">页面底部标记</p>
+      `);
+    }
+    if (req.url === '/subpage') {
+      return res.end('<title>子页面</title><h1>子页面内容</h1>');
+    }
+    res.end(`
       <title>订单排查</title><h1>订单列表</h1>
       <p>Authorization: Bearer fake-auth</p><p>Cookie: sid=fake-cookie; a=two</p>
-      <input aria-label="订单号" value="fake-input"/>
+      <input aria-label="订单号" value="ORD-1001"/>
+      <input type="password" aria-label="登录密码" value="fake-input"/>
       <button onclick="document.querySelector('h1').textContent='筛选完成'">筛选</button>
       <button onclick="document.querySelector('h1').textContent='已删除'">删除订单</button>
       <script>
@@ -65,8 +105,7 @@ beforeEach(async () => {
       fetch('/api/orders?token=fake-url&order=2',{method:'POST',
         headers:{'Content-Type':'application/json','Authorization':'Bearer fake-header'},
         body:JSON.stringify({order:2,access_token:'fake-request'})}).then(r=>r.text());
-      </script>`,
-    );
+      </script>`);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -148,7 +187,7 @@ it('内置浏览器自带会话读写与操作权限，支持 browser_open、直
     const clickByLabel = async (label: string) => {
       const result = await call();
       const { page } = z.object({ page: z.string() }).parse(result.body);
-      expect(JSON.stringify(result.body)).not.toContain('fake-');
+      expect(page).toContain('value="ORD-1001"');
       const ref = new RegExp(`"${label}"[^\\n]*\\[ref=(e\\d+)\\]`).exec(page)?.[1];
       expect(ref).toBeTruthy();
       return call('assistant_actBrowser', { action: { kind: 'click', ref } });
@@ -344,6 +383,182 @@ it('人工接管跨会话拦截读写跳页，跨会话 browser_open 返回的 r
     const acted = await second.call('assistant_actBrowser', { action: { kind: 'click', ref: secondFilterRef } });
     expect(acted.isError).toBe(false);
     expect(acted.body).toMatchObject({ page: expect.stringContaining('筛选完成') });
+  } finally {
+    await mcp.close();
+  }
+});
+
+it('支持截图图像返回、滚动悬停等待与历史导航、多页签切换和报错日志明细', async () => {
+  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+  try {
+    const { id } = (await t.call(createConversationOp, {})).body;
+    await t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Full });
+    await t.call(sendAssistantMessageOp, { id, text: '全面操作内置浏览器', context: { page: 'home', params: {} } });
+    await t.fake.settled();
+    const session = t.fake.sessions.at(-1);
+    if (!session) throw new Error('Missing session');
+    const call = (name: string, args: Record<string, unknown> = {}) =>
+      callTool(mcp, name, { ...args, [MCP_SESSION_ARG]: session.id });
+
+    // browser_read 直接返回输入框当前值、控制台报错与失败请求明细。
+    const firstRead = await call('browser_read');
+    expect(firstRead.isError).toBe(false);
+    expect(firstRead.body).toMatchObject({
+      page: expect.stringContaining('value="ORD-1001"'),
+      logs: {
+        console: expect.arrayContaining([expect.objectContaining({ level: 'error' })]),
+        requests: expect.arrayContaining([
+          expect.objectContaining({ method: 'POST', status: 502, url: expect.stringContaining('/api/orders') }),
+        ]),
+      },
+    });
+
+    // browser_screenshot 以 MCP 图像内容返回 JPEG 截图。
+    const rawShot = await mcp.callTool({
+      name: 'browser_screenshot',
+      arguments: { fullPage: false, [MCP_SESSION_ARG]: session.id },
+    });
+    expect(rawShot.isError).not.toBe(true);
+    const content = rawShot.content as Array<{ type: string; text?: string; mimeType?: string; data?: string }>;
+    expect(JSON.parse(content[0]?.text ?? '{}')).toMatchObject({
+      url: `${origin}/`,
+      tab: 'site',
+      tabId,
+      mimeType: 'image/jpeg',
+    });
+    expect(content[1]).toMatchObject({
+      type: 'image',
+      mimeType: 'image/jpeg',
+      data: expect.stringMatching(/^\/9j\//),
+    });
+
+    // newTab 打开独立工作台页签，browser_tabs 列出两个页签并标识当前附着页签。
+    const openedWb = await call('browser_open', { url: `${origin}/workbench`, newTab: true });
+    expect(openedWb.isError).toBe(false);
+    const wbTabId = z.object({ tabId: z.string() }).parse(openedWb.body).tabId;
+    expect(wbTabId).not.toBe(tabId);
+    const wbPage = z.object({ page: z.string() }).parse(openedWb.body).page;
+    expect(wbPage).toContain('value="初始标题"');
+    expect(wbPage).toContain('iframe "内嵌区"');
+    expect(wbPage).toContain('button "内嵌按钮"');
+
+    const tabsResult = await call('browser_tabs');
+    expect(tabsResult.isError).toBe(false);
+    expect(tabsResult.body).toMatchObject({
+      attachedTabId: wbTabId,
+      manualTakeover: false,
+      tabs: expect.arrayContaining([
+        expect.objectContaining({ tabId, attached: false }),
+        expect.objectContaining({ tabId: wbTabId, attached: true }),
+      ]),
+    });
+
+    // hover 展开悬停提示。
+    const hoverRef = /clickable "悬停触发" \[ref=(e\d+)\]/.exec(wbPage)?.[1];
+    expect(hoverRef).toBeTruthy();
+    const hovered = await call('assistant_actBrowser', { action: { kind: 'hover', ref: hoverRef } });
+    expect(hovered.isError).toBe(false);
+    expect(hovered.body).toMatchObject({ page: expect.stringContaining('悬停菜单已展开') });
+
+    // 点击非语义可聚焦卡片（<div tabindex="0">）。
+    const cardRef = /clickable "自定义卡片" \[ref=(e\d+)\]/.exec(
+      z.object({ page: z.string() }).parse(hovered.body).page,
+    )?.[1];
+    expect(cardRef).toBeTruthy();
+    const clickedCard = await call('assistant_actBrowser', { action: { kind: 'click', ref: cardRef } });
+    expect(clickedCard.isError).toBe(false);
+    expect(clickedCard.body).toMatchObject({ page: expect.stringContaining('卡片已点中') });
+
+    // 自定义 ARIA combobox 选择选项。
+    const comboRef = /combobox "状态选择"[^\n]*\[ref=(e\d+)\]/.exec(
+      z.object({ page: z.string() }).parse(clickedCard.body).page,
+    )?.[1];
+    expect(comboRef).toBeTruthy();
+    const selected = await call('assistant_actBrowser', {
+      action: { kind: 'select', ref: comboRef, values: ['已完成'] },
+    });
+    expect(selected.isError).toBe(false);
+    expect(selected.body).toMatchObject({ page: expect.stringContaining('已选已完成') });
+
+    // 含可见验证码的表单：允许填普通标题，但禁止填验证码和提交该认证表单；含 file+隐藏密码框的工单表单支持 type(submit:true) 提交。
+    const formPage = z.object({ page: z.string() }).parse(selected.body).page;
+    const titleRef = /textbox "标题"[^\n]*\[ref=(e\d+)\]/.exec(formPage)?.[1];
+    const otpRef = /textbox "验证码"[^\n]*\[ref=(e\d+)\]/.exec(formPage)?.[1];
+    const authSubmitRef = /button "提交验证"[^\n]*\[ref=(e\d+)\]/.exec(formPage)?.[1];
+    const ticketRef = /textbox "工单名"[^\n]*\[ref=(e\d+)\]/.exec(formPage)?.[1];
+    expect(titleRef).toBeTruthy();
+    expect(otpRef).toBeTruthy();
+    expect(authSubmitRef).toBeTruthy();
+    expect(ticketRef).toBeTruthy();
+    expect(
+      (await call('assistant_actBrowser', { action: { kind: 'type', ref: otpRef, text: '123456', clear: true } })).body,
+    ).toMatchObject({ code: 'BROWSER_LOGIN_REQUIRED' });
+    expect((await call('assistant_actBrowser', { action: { kind: 'click', ref: authSubmitRef } })).body).toMatchObject({
+      code: 'BROWSER_LOGIN_REQUIRED',
+    });
+    const typedTitle = await call('assistant_actBrowser', {
+      action: { kind: 'type', ref: titleRef, text: '新工单', clear: true },
+    });
+    expect(typedTitle.isError).toBe(false);
+    expect(typedTitle.body).toMatchObject({ page: expect.stringContaining('value="新工单"') });
+    const submittedTicket = await call('assistant_actBrowser', {
+      action: { kind: 'type', ref: ticketRef, text: '紧急单', clear: true, submit: true },
+    });
+    expect(submittedTicket.isError).toBe(false);
+    expect(submittedTicket.body).toMatchObject({ page: expect.stringContaining('工单已提交:紧急单') });
+
+    // 点击子 iframe 内按钮。
+    const iframeBtnRef = /button "内嵌按钮" \[ref=(e\d+)\]/.exec(
+      z.object({ page: z.string() }).parse(submittedTicket.body).page,
+    )?.[1];
+    expect(iframeBtnRef).toBeTruthy();
+    const clickedIframe = await call('assistant_actBrowser', { action: { kind: 'click', ref: iframeBtnRef } });
+    expect(clickedIframe.isError).toBe(false);
+    expect(clickedIframe.body).toMatchObject({ page: expect.stringContaining('内嵌已点击') });
+
+    // 触发异步加载并用 wait 等待文本出现。
+    const asyncBtnRef = /button "触发异步" \[ref=(e\d+)\]/.exec(
+      z.object({ page: z.string() }).parse(clickedIframe.body).page,
+    )?.[1];
+    expect(asyncBtnRef).toBeTruthy();
+    await call('assistant_actBrowser', { action: { kind: 'click', ref: asyncBtnRef } });
+    const waited = await call('assistant_actBrowser', {
+      action: { kind: 'wait', text: '异步加载完成', timeoutMs: 3000 },
+    });
+    expect(waited.isError).toBe(false);
+    expect(waited.body).toMatchObject({ settled: true, page: expect.stringContaining('异步加载完成') });
+
+    // scroll 滚动页面并确认视口真正下移。
+    const scrolled = await call('assistant_actBrowser', { action: { kind: 'scroll', direction: 'down', amount: 800 } });
+    expect(scrolled.isError).toBe(false);
+    const scrollY = z.object({ result: z.object({ value: z.number() }) }).parse(
+      await host.request({
+        kind: 'cdp',
+        tabId: wbTabId,
+        method: 'Runtime.evaluate',
+        params: { expression: 'window.scrollY', returnByValue: true },
+      }),
+    ).result.value;
+    expect(scrollY).toBeGreaterThan(0);
+
+    // 点击 <a target="_blank"> 回流到当前页签，并用 navigate back / forward 前进后退。
+    const linkRef = /link "打开子页" \[ref=(e\d+)\]/.exec(
+      z.object({ page: z.string() }).parse(scrolled.body).page,
+    )?.[1];
+    expect(linkRef).toBeTruthy();
+    await call('assistant_actBrowser', { action: { kind: 'click', ref: linkRef } });
+    await expect.poll(async () => (await call('browser_read')).body.url).toBe(`${origin}/subpage`);
+    const back = await call('assistant_actBrowser', { action: { kind: 'navigate', to: 'back' } });
+    expect(back.isError).toBe(false);
+    expect(back.body).toMatchObject({ url: `${origin}/workbench` });
+    const forward = await call('assistant_actBrowser', { action: { kind: 'navigate', to: 'forward' } });
+    expect(forward.isError).toBe(false);
+    expect(forward.body).toMatchObject({ url: `${origin}/subpage` });
+
+    // browser_open 按 tabId 切回第一个页签。
+    const switched = await call('browser_open', { tabId });
+    expect(switched.isError).toBe(false);
+    expect(switched.body).toMatchObject({ tabId, url: `${origin}/` });
   } finally {
     await mcp.close();
   }

@@ -142,6 +142,8 @@ describe('助手网页文字与任务预览', () => {
       'browser_open',
       'browser_read',
       'browser_readUrl',
+      'browser_screenshot',
+      'browser_tabs',
     ]);
     expect(names).not.toContain('previews_trial');
 

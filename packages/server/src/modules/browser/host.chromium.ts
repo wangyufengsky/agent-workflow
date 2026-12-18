@@ -122,6 +122,17 @@ export function createChromiumHost(): BrowserHost & { close(): Promise<void> } {
     await page.addInitScript({
       content: 'window.open = (url) => { if (url !== undefined) location.href = String(url); return null; };',
     });
+    // `<a target="_blank">` 会触发 popup 页；与 Electron 宿主保持一致，回流到当前页签加载。
+    page.on('popup', (popup) => {
+      void (async () => {
+        await popup.waitForLoadState('domcontentloaded').catch(() => undefined);
+        const targetUrl = popup.url();
+        await popup.close().catch(() => undefined);
+        if (targetUrl && targetUrl !== 'about:blank' && !page.isClosed()) {
+          await page.goto(targetUrl).catch(() => undefined);
+        }
+      })();
+    });
     for (const method of BROWSER_CDP_EVENTS) {
       tab.session.on(method, (params: unknown) => emit({ type: 'browser.cdpEvent', tabId: op.tabId, method, params }));
     }

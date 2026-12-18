@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { browserWriteRuleSchema } from '../../browser/policy.ts';
+import { BROWSER_WAIT_FOR_MAX_MS } from '../../constants/limits.ts';
 import { viewportPresetSchema } from '../../enums/browser.ts';
 import { attemptKindSchema, attemptStatusSchema } from '../../enums/task.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
@@ -42,15 +43,44 @@ export const readPreviewSchema = browserPageSchema.extend({
   logs: browserLogsOutputSchema,
 });
 
-export const assistantBrowserActionSchema = z.object({
-  action: z.discriminatedUnion('kind', [
-    browserClickInputSchema.extend({ kind: z.literal('click') }),
-    browserTypeInputSchema.omit({ submit: true }).extend({ kind: z.literal('type'), text: z.string().max(4000) }),
-    browserSelectInputSchema.extend({ kind: z.literal('select') }),
-    browserPressInputSchema.extend({ kind: z.literal('press') }),
-  ]),
-  write: browserWriteRuleSchema.optional().describe('Exact same-origin HTTP write needed for this action, if known'),
-});
+export const assistantBrowserActionSchema = z
+  .object({
+    action: z.discriminatedUnion('kind', [
+      browserClickInputSchema.extend({ kind: z.literal('click') }),
+      browserTypeInputSchema.extend({ kind: z.literal('type'), text: z.string().max(4000) }),
+      browserSelectInputSchema.extend({ kind: z.literal('select') }),
+      browserPressInputSchema.extend({ kind: z.literal('press') }),
+      z.object({
+        kind: z.literal('scroll'),
+        direction: z.enum(['up', 'down', 'left', 'right']),
+        amount: z.number().int().min(100).max(5000).default(600),
+        ref: browserClickInputSchema.shape.ref
+          .optional()
+          .describe('Optional scrollable container ref; omit to scroll page'),
+      }),
+      browserClickInputSchema.extend({ kind: z.literal('hover') }),
+      z.object({
+        kind: z.literal('wait'),
+        text: z.string().min(1).optional().describe('Wait until this text appears'),
+        textGone: z.string().min(1).optional().describe('Wait until this text disappears'),
+        timeoutMs: z.number().int().min(1).max(BROWSER_WAIT_FOR_MAX_MS).optional(),
+      }),
+      z.object({
+        kind: z.literal('navigate'),
+        to: z.enum(['back', 'forward', 'reload']),
+      }),
+    ]),
+    write: browserWriteRuleSchema.optional().describe('Exact same-origin HTTP write needed for this action, if known'),
+  })
+  .superRefine((data, ctx) => {
+    if (data.action.kind === 'wait' && (data.action.text === undefined) === (data.action.textGone === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['action'],
+        message: 'Give exactly one of text and textGone for wait',
+      });
+    }
+  });
 export type AssistantBrowserAction = z.infer<typeof assistantBrowserActionSchema>;
 
 export const assistantBrowserConfirmationSchema = z.object({
@@ -68,6 +98,10 @@ export const AssistantBrowserActivityKind = {
   Type: 'type',
   Select: 'select',
   Press: 'press',
+  Scroll: 'scroll',
+  Hover: 'hover',
+  Wait: 'wait',
+  Navigate: 'navigate',
   Take: 'take',
   Return: 'return',
 } as const;

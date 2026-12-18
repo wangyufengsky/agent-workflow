@@ -17,6 +17,7 @@ export type AxNode = z.infer<typeof axNodeSchema>;
 
 /** The page as text (29 §5.6) and what each ref stands for (a backend DOM node id). */
 export type Snapshot = { text: string; refs: Map<string, number> };
+export type ChildFrameSnapshot = { label: string; nodes: readonly AxNode[] };
 
 /** Elements the AI acts on; each gets a ref. */
 const INTERACTIVE = new Set([
@@ -97,10 +98,16 @@ function attributes(node: AxNode, role: string): string {
   return parts.join('');
 }
 
-function render(nodes: readonly AxNode[], itemsShown: number): Snapshot {
+const NON_CLICKABLE_ROOTS = new Set(['RootWebArea', 'WebArea', 'Iframe', 'IframePresentational', 'document']);
+
+function renderTree(
+  nodes: readonly AxNode[],
+  itemsShown: number,
+  refs: Map<string, number>,
+  baseDepth: number,
+): string[] {
   const byId = new Map(nodes.map((n) => [n.nodeId, n]));
   const lines: string[] = [];
-  const refs = new Map<string, number>();
   const children = (node: AxNode) =>
     (node.childIds ?? []).flatMap((id) => {
       const child = byId.get(id);
@@ -110,6 +117,21 @@ function render(nodes: readonly AxNode[], itemsShown: number): Snapshot {
     children(node).reduce((sum, c) => sum + (str(c.role) === 'option' ? 1 : countOptions(c)), 0);
   const hasInteractive = (node: AxNode): boolean =>
     children(node).some((c) => INTERACTIVE.has(str(c.role)) || hasInteractive(c));
+  const leafText = (node: AxNode): string => {
+    const own = str(node.name);
+    if (own !== '') return own;
+    const texts: string[] = [];
+    const collect = (cur: AxNode) => {
+      if (str(cur.role) === 'StaticText' && !cur.ignored) {
+        const t = str(cur.name);
+        if (t !== '') texts.push(t);
+        return;
+      }
+      for (const c of children(cur)) collect(c);
+    };
+    collect(node);
+    return texts.join(' ').trim();
+  };
   /** A row of plain cells reads as one line: `row "R-1001 · 张三 · ¥120.00"`. */
   const plainRow = (node: AxNode): string | null => {
     const cells = children(node);
@@ -133,6 +155,7 @@ function render(nodes: readonly AxNode[], itemsShown: number): Snapshot {
     }
     let inner = depth;
     let collapsed = false;
+    let consumedText = false;
     if (!node.ignored && (INTERACTIVE.has(role) || STRUCTURE.has(role))) {
       const name = clip(str(node.name), NAME_MAX);
       let ref = '';
@@ -146,6 +169,22 @@ function render(nodes: readonly AxNode[], itemsShown: number): Snapshot {
       const options = collapsed ? ` (${countOptions(node)} 个选项)` : '';
       lines.push(`${indent}${role}${name === '' ? '' : ` "${name}"`}${attributes(node, role)}${ref}${options}`);
       inner = depth + 1;
+    } else if (
+      !node.ignored &&
+      !NON_CLICKABLE_ROOTS.has(role) &&
+      prop(node, 'focusable') === true &&
+      node.backendDOMNodeId !== undefined &&
+      !hasInteractive(node)
+    ) {
+      // 非语义可聚焦自定义控件（如 <div tabindex="0">），发 clickable ref 以便直接点击。
+      const label = clip(leafText(node), NAME_MAX);
+      if (label !== '') {
+        const id = `e${refs.size + 1}`;
+        refs.set(id, node.backendDOMNodeId);
+        lines.push(`${indent}clickable "${label}"${attributes(node, role)} [ref=${id}]`);
+        consumedText = true;
+        inner = depth + 1;
+      }
     }
     if (collapsed) return;
     const kids = children(node);
@@ -153,12 +192,28 @@ function render(nodes: readonly AxNode[], itemsShown: number): Snapshot {
     let shown = 0;
     for (const child of kids) {
       if (ITEMS.has(str(child.role)) && ++shown > itemsShown) continue;
-      walk(child, inner, textInName || TEXT_IN_NAME.has(role));
+      walk(child, inner, textInName || consumedText || TEXT_IN_NAME.has(role));
     }
     if (items > itemsShown) lines.push(`${'  '.repeat(inner)}…（共 ${items} 项，只显示前 ${itemsShown} 项）`);
   };
   const root = nodes.find((n) => n.parentId === undefined);
-  if (root !== undefined) walk(root, 0, false);
+  if (root !== undefined) walk(root, baseDepth, false);
+  return lines;
+}
+
+function render(
+  nodes: readonly AxNode[],
+  itemsShown: number,
+  childFrames: readonly ChildFrameSnapshot[] = [],
+): Snapshot {
+  const refs = new Map<string, number>();
+  const lines = renderTree(nodes, itemsShown, refs, 0);
+  for (const frame of childFrames) {
+    const frameLines = renderTree(frame.nodes, itemsShown, refs, 1);
+    if (frameLines.length === 0) continue;
+    lines.push(`iframe "${clip(frame.label, NAME_MAX)}"`);
+    lines.push(...frameLines);
+  }
   return { text: lines.join('\n'), refs };
 }
 
@@ -167,10 +222,14 @@ function render(nodes: readonly AxNode[], itemsShown: number): Snapshot {
  * quoted lines. Too long for `maxChars`, lists and tables keep their first items; still too long, the end is cut
  * with a note of what was left out.
  */
-export function formatSnapshot(nodes: readonly AxNode[], maxChars: number): Snapshot {
-  const full = render(nodes, Number.POSITIVE_INFINITY);
+export function formatSnapshot(
+  nodes: readonly AxNode[],
+  maxChars: number,
+  childFrames: readonly ChildFrameSnapshot[] = [],
+): Snapshot {
+  const full = render(nodes, Number.POSITIVE_INFINITY, childFrames);
   if (full.text.length <= maxChars) return full;
-  const short = render(nodes, ITEMS_WHEN_LONG);
+  const short = render(nodes, ITEMS_WHEN_LONG, childFrames);
   if (short.text.length <= maxChars) return short;
   const lines = short.text.split('\n');
   const kept: string[] = [];
