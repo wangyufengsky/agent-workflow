@@ -43,7 +43,14 @@
 }
 
 .chart {
+  position: relative;
   margin: 0;
+}
+
+/* 读屏表格的绝对定位限制在图内，避免长消息撑高外层滚动区。 */
+.chart > :global(.sr) {
+  inset-block-end: 0;
+  inset-inline-end: 0;
 }
 
 /* 读数行：平时是图例，悬停或聚焦时是一枚等宽数字的读数胶囊 */
