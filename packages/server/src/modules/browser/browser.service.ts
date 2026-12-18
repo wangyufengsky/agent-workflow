@@ -612,6 +612,17 @@ export function createBrowserService({
       previews.release(session.owner.taskId);
   }
 
+  async function fullPageClip(tab: Tab) {
+    const { cssContentSize } = layoutSchema.parse(await tab.cdp('Page.getLayoutMetrics'));
+    return {
+      x: 0,
+      y: 0,
+      width: Math.max(1, cssContentSize.width),
+      height: Math.max(1, Math.min(cssContentSize.height, PAGE_CHECK_SHOT_MAX_HEIGHT)),
+      scale: 1,
+    };
+  }
+
   /**
    * One page at one viewport (29 §7.2): its facts judged, and its full page captured into `dir` as `shot` when it
    * loaded.
@@ -632,19 +643,12 @@ export function createBrowserService({
     const overflow = (await tab.evaluate(OVERFLOW)) === true;
     await tab.evaluate(axe.source);
     const a11y = a11ySchema.parse(await tab.evaluate(AXE_RUN));
-    const { cssContentSize } = layoutSchema.parse(await tab.cdp('Page.getLayoutMetrics'));
     const { data } = z.object({ data: z.string() }).parse(
       await tab.cdp('Page.captureScreenshot', {
         format: 'jpeg',
         quality: 70,
         captureBeyondViewport: true,
-        clip: {
-          x: 0,
-          y: 0,
-          width: cssContentSize.width,
-          height: Math.min(cssContentSize.height, PAGE_CHECK_SHOT_MAX_HEIGHT),
-          scale: 1,
-        },
+        clip: await fullPageClip(tab),
       }),
     );
     await writeFile(join(dir, shot), Buffer.from(data, 'base64'));
@@ -1113,7 +1117,12 @@ export function createBrowserService({
     async screenshot(owner: BrowserOwner, input: { ref?: string; fullPage: boolean }) {
       const tab = current(owner);
       const session = sessionOf(owner);
-      const clip = input.ref === undefined ? undefined : await actions.screenshotClip(tab, input.ref);
+      const clip =
+        input.ref !== undefined
+          ? await actions.screenshotClip(tab, input.ref)
+          : input.fullPage
+            ? await fullPageClip(tab)
+            : undefined;
       const { data } = z.object({ data: z.string() }).parse(
         await tab.cdp('Page.captureScreenshot', {
           format: 'jpeg',
@@ -1362,7 +1371,12 @@ export function createBrowserService({
     async screenshotPreview(conversationId: string, input: { ref?: string; fullPage: boolean }) {
       const captureTab = async (tab: Tab, isPersonal: boolean, taskId?: string) => {
         const version = tab.ownershipVersion();
-        const clip = input.ref === undefined ? undefined : await actions.screenshotClip(tab, input.ref);
+        const clip =
+          input.ref !== undefined
+            ? await actions.screenshotClip(tab, input.ref)
+            : input.fullPage
+              ? await fullPageClip(tab)
+              : undefined;
         const { data } = z.object({ data: z.string() }).parse(
           await tab.cdp('Page.captureScreenshot', {
             format: 'jpeg',

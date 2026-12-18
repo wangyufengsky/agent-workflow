@@ -432,7 +432,7 @@ it('支持截图图像返回、滚动悬停等待与历史导航、多页签切�
       data: expect.stringMatching(/^\/9j\//),
     });
 
-    // newTab 打开独立工作台页签，browser_tabs 列出两个页签并标识当前附着页签。
+    // newTab 打开独立工作台页签，browser_tabs 列出两个页签并标识当前附着页签；fullPage 截图覆盖超出视口的完整高度。
     const openedWb = await call('browser_open', { url: `${origin}/workbench`, newTab: true });
     expect(openedWb.isError).toBe(false);
     const wbTabId = z.object({ tabId: z.string() }).parse(openedWb.body).tabId;
@@ -441,6 +441,25 @@ it('支持截图图像返回、滚动悬停等待与历史导航、多页签切�
     expect(wbPage).toContain('value="初始标题"');
     expect(wbPage).toContain('iframe "内嵌区"');
     expect(wbPage).toContain('button "内嵌按钮"');
+
+    const jpegHeight = (base64: string) => {
+      const buf = Buffer.from(base64, 'base64');
+      let i = 2;
+      while (i + 9 < buf.length) {
+        if (buf[i] !== 0xff) break;
+        const marker = buf[i + 1];
+        if (marker === 0xc0 || marker === 0xc2) return buf.readUInt16BE(i + 5);
+        i += 2 + buf.readUInt16BE(i + 2);
+      }
+      return 0;
+    };
+    const vpShot = (
+      await mcp.callTool({ name: 'browser_screenshot', arguments: { fullPage: false, [MCP_SESSION_ARG]: session.id } })
+    ).content as Array<{ type: string; data?: string }>;
+    const fullShot = (
+      await mcp.callTool({ name: 'browser_screenshot', arguments: { fullPage: true, [MCP_SESSION_ARG]: session.id } })
+    ).content as Array<{ type: string; data?: string }>;
+    expect(jpegHeight(fullShot[1]?.data ?? '')).toBeGreaterThan(jpegHeight(vpShot[1]?.data ?? ''));
 
     const tabsResult = await call('browser_tabs');
     expect(tabsResult.isError).toBe(false);
