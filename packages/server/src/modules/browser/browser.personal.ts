@@ -21,7 +21,7 @@ import type { Clock } from '../../core/clock.ts';
 import type { DbExecutor } from '../../core/db/database.ts';
 import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
-import { createPersonalAccess, type PersonalDependencies, personalPolicy, watchLogin } from './browser.access.ts';
+import { createPersonalAccess, type PersonalDependencies, personalPolicy } from './browser.access.ts';
 import { isolatedValue, isolatedWorld } from './browser.capture.ts';
 import { personalEvidence } from './browser.evidence.ts';
 import type { createFrontendPreview } from './browser.frontend.ts';
@@ -30,7 +30,11 @@ import { redact, withoutCredentials } from './browser.redact.ts';
 import { openTab, type Tab } from './browser.tab.ts';
 import { personalPages as pages } from './browser.table.ts';
 
-const navigationSchema = z.object({ errorText: z.string().optional(), isDownload: z.boolean().optional() });
+const navigationSchema = z.object({
+  errorText: z.string().optional(),
+  isDownload: z.boolean().optional(),
+  loaderId: z.string().optional(),
+});
 
 /** 只读取页面文字，不读取输入值、HTML、存储、请求头或凭据。来源和内容取自同一次求值。 */
 function captureText(selection: boolean): string {
@@ -161,9 +165,17 @@ export function createPersonalBrowser(
       return current(tabId).evidence.search(workspace.directory, requestId);
     },
     setAccess({ tabId, change }: z.infer<typeof setPersonalAccessOp.input>) {
-      const { tab, evidence } = current(tabId);
-      if ('documentId' in change) evidence.ensure(change.documentId);
+      const { tab } = current(tabId);
       return access.set(tab, change);
+    },
+    /** 返回最近打开且已加载 http(s) 页面的内置浏览器页签，供主会话直接读取或操作。 */
+    activeTab(): Tab | undefined {
+      const items = [...live.values()].reverse();
+      return items.find(({ tab }) => URL.canParse(tab.url()) && /^https?:$/i.test(new URL(tab.url()).protocol))?.tab;
+    },
+    /** 返回最近打开的任意内置浏览器页签（含空白页签），供 `browser_open` 复用。 */
+    anyTab(): Tab | undefined {
+      return [...live.values()].at(-1)?.tab;
     },
     has: (tabId: string) => tabs.has(tabId),
     list: () => ({
@@ -186,12 +198,6 @@ export function createPersonalBrowser(
         network: network(),
         integratedAuthServers: integratedAuthServers(),
       });
-      try {
-        await watchLogin(tab);
-      } catch (error) {
-        await tab.close();
-        throw error;
-      }
       live.set(tabId, { tab, evidence: personalEvidence(tab, clock) });
       tabs.set(tabId, {
         tabId,
@@ -206,6 +212,39 @@ export function createPersonalBrowser(
       });
       changed();
       return { tabId };
+    },
+    /** 主会话直接打开或跳转内置浏览器页签并等待页面稳定，供右侧工作台实时跟随。 */
+    async openForAssistant(conversationId: string, url: string, signal: AbortSignal) {
+      if (access.isManual(conversationId)) {
+        throw new AppError(ErrorCode.BrowserNotOpen, 'Return the browser to the assistant before navigating');
+      }
+      let tab = access.tabOf(conversationId) ?? [...live.values()].at(-1)?.tab;
+      if (tab === undefined) {
+        const opened = await this.open();
+        signal.throwIfAborted();
+        tab = current(opened.tabId).tab;
+      }
+      const previous = tab.documentVersion();
+      const { errorText, isDownload, loaderId } = navigationSchema.parse(await tab.cdp('Page.navigate', { url }));
+      signal.throwIfAborted();
+      if (errorText !== undefined && !isDownload) {
+        throw new AppError(ErrorCode.BrowserReadFailed, 'Web page could not be opened', { reason: errorText });
+      }
+      if (loaderId !== undefined && !(await tab.waitForDocument(previous))) {
+        throw new AppError(ErrorCode.BrowserReadFailed, 'Web page document did not commit');
+      }
+      signal.throwIfAborted();
+      const settled = await tab.settle();
+      signal.throwIfAborted();
+      const snapshot = await tab.snapshot();
+      signal.throwIfAborted();
+      const meta = tabs.get(tab.tabId);
+      if (meta !== undefined && (meta.url === '' || meta.url !== tab.url())) {
+        tabs.set(tab.tabId, { ...meta, url: tab.url(), title: snapshot.title || meta.title });
+      }
+      await access.attach(tab, conversationId, 'read');
+      changed();
+      return { ...snapshot, settled, tab: BrowserTabKind.Site, tabId: tab.tabId, viewport: tab.viewport.preset };
     },
     async navigate(tabId: string, url: string) {
       await access.beforeNavigation(current(tabId).tab, url);

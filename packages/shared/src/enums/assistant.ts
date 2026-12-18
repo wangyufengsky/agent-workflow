@@ -85,6 +85,7 @@ export const AssistantToolName = {
   /** A changed copy of a workbook, or a Word document rewritten with its source's styles (39 §7.2). */
   EditXlsx: 'edit_xlsx',
   ReviseDocx: 'revise_docx',
+  OpenBrowser: 'browser_open',
   ReadBrowser: 'browser_read',
   /** A bar, line or pie chart in the conversation (35 §3.1). */
   SuggestDevelopment: 'suggest_development',

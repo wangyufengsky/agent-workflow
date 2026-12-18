@@ -428,8 +428,15 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await toolbar.getByRole('button', { name: '分屏浏览网页' }).click();
     await expect(url).toHaveValue(origin + '/');
     expect(await access()).toBeNull();
-    await button('允许操作').click();
-    await dialog.getByRole('button', { name: '允许操作' }).click();
+    const browserState = await (await request.get(api + '/browser/personal', { headers })).json();
+    const personalTab = browserState.tabs.find((tab: { url: string }) => tab.url === origin + '/')?.tabId;
+    expect(personalTab).toBeTruthy();
+    await expect(
+      await request.post(`${api}/browser/personal/tabs/${personalTab}/access`, {
+        headers,
+        data: { change: { action: 'control', conversationId: current, documentId: '1' } },
+      }),
+    ).toBeOK();
     await button('我来接管').click();
     await expect(button('交回助手')).toBeVisible();
     const guest = await app.evaluate(({ webContents }, root) => {
@@ -461,7 +468,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await expect(url).toHaveValue(origin + '/');
     expect(await label()).toBe('订单服务已登录');
     expect(await access()).toMatchObject({ id: granted.id, conversationId: current, mode: 'control' });
-    await button('撤销授权').click();
+    await button('停止控制').click();
     await expect.poll(access).toBeNull();
     await rail.getByText('第二个对话', { exact: true }).click();
     await expect(input).toHaveValue(note);

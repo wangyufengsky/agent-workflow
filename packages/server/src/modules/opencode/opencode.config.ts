@@ -209,6 +209,7 @@ export const developmentReadMcp = [
   AssistantToolName.SessionWaitCancel,
   AssistantToolName.SessionScheduleCreate,
   AssistantToolName.SessionScheduleManage,
+  AssistantToolName.OpenBrowser,
   AssistantToolName.ReadBrowser,
   AssistantToolName.AnalyzeImage,
   AssistantToolName.ReadAttachment,

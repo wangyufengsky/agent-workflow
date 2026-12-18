@@ -140,10 +140,6 @@ test('从个人页选择元素、截图和失败请求，定位开发源码，�
     for (const file of files) expect(await transcript()).toContain(file.id);
     const access = async () => (await (await request.get(`${api}/browser/personal`, { headers })).json()).access;
     expect(await access()).toBeNull();
-    await button('允许操作').click();
-    await page.getByRole('dialog').getByRole('button', { name: '允许操作' }).click();
-    await expect(button('我来接管')).toBeVisible();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.getByLabel('网页缩放').selectOption('125');
     await expect.poll(() => run('document.querySelector("#orders").textContent')).toBe('筛选');
     const indicator = () =>
@@ -224,18 +220,10 @@ test('从个人页选择元素、截图和失败请求，定位开发源码，�
     await expect(button('交回助手')).toBeVisible();
     await button('交回助手').click();
     await expect(button('我来接管')).toBeVisible();
-    await button('撤销授权').click();
+    await button('停止控制').click();
     await expect.poll(access).toBeNull();
     await run("document.querySelector('#popup').click()");
     await expect(addressBar).toHaveValue(`${origin}/popup`);
-    await button('允许读取').click();
-    await page.getByRole('dialog').getByRole('button', { name: '允许读取' }).click();
-    await expect(button('撤销授权')).toBeVisible();
-    await page
-      .getByRole('complementary', { name: '应用助手' })
-      .getByRole('button', { name: '新对话', exact: true })
-      .click();
-    await expect.poll(access).toBeNull();
   } finally {
     showResults.resolve();
     await app.close();

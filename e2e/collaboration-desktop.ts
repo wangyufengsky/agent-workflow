@@ -153,12 +153,12 @@ export async function handoff({ page, app, read }: Session, site: string, a: str
       id,
       script,
     });
-  await button('允许操作').click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('目标对话').selectOption(a);
-  await dialog.getByRole('button', { name: '允许操作' }).click();
-  // 首次授权会重载一次页面以应用站点规则。接管和交还都应保留此后同一份文档。
-  await expect(dialog).toHaveCount(0);
+  const tabsBefore = listPersonalBrowserOp.output.parse(await read('/browser/personal')).tabs;
+  const personalTabId = tabsBefore.find((t) => t.url === `${site}/`)?.tabId;
+  if (!personalTabId) throw new Error('Missing personal tab id');
+  await post(`/browser/personal/tabs/${personalTabId}/access`, {
+    change: { action: 'control', conversationId: a, documentId: '1' },
+  });
   await expect(button('我来接管')).toBeVisible();
   const grant = async (mode: string) => {
     const { tabs, access } = listPersonalBrowserOp.output.parse(await read('/browser/personal'));

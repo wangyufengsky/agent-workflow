@@ -15,7 +15,6 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_BROWSER_COPY as A } from '../../copy/assistant.ts';
 import { EVIDENCE_COPY as C } from '../../copy/browser-evidence.ts';
 import { TABS_COPY } from '../../copy/workspace-tabs.ts';
-import { useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery } from '../assistant/assistant.queries.ts';
 import { BrowserActivityDrawer } from '../assistant/browser-activity-drawer.tsx';
 import { titleOf } from '../assistant/conversation-menu.tsx';
@@ -36,7 +35,6 @@ function GrantBar({ grant }: { grant: PersonalAccess }) {
   const { mode, conversationId: id, tabId } = grant;
   const [history, setHistory] = useState(false);
   const qc = useQueryClient();
-  const selected = useUiStore((s) => s.activeConversationId);
   const route = useRouterState({ select: (s) => s.location });
   const conversations = useQuery(conversationsQuery);
   const owner = conversations.data?.find((c) => c.id === id);
@@ -51,13 +49,13 @@ function GrantBar({ grant }: { grant: PersonalAccess }) {
   });
   const action = info.data?.action;
   const watching = route.pathname === ROUTES.home && route.search.conversation === id;
+  // 会话首次打开、读取或操控内置浏览器时，在对话右侧自动展开对应页签；用户手动收起后不再抢焦点。
   useEffect(() => {
-    if (watching && action && mode === 'control') followBrowser(id, tabId);
-  }, [watching, action, id, mode, tabId]);
-  const drafting = route.pathname === ROUTES.home && route.search.assistant === true && !route.search.conversation;
+    if (watching && mode !== 'manual') followBrowser(id, tabId);
+  }, [watching, id, mode, tabId]);
   useEffect(() => {
-    if (selected !== id || drafting || (conversations.isSuccess && (!owner || owner.archived))) mutate('revoke');
-  }, [selected, id, drafting, mutate, conversations.isSuccess, owner]);
+    if (conversations.isSuccess && (!owner || owner.archived)) mutate('revoke');
+  }, [mutate, conversations.isSuccess, owner]);
   useEffect(() => {
     const stop = () => mutate('revoke');
     window.addEventListener('aw:personal-stop', stop);
@@ -75,16 +73,14 @@ function GrantBar({ grant }: { grant: PersonalAccess }) {
         </Button>
       )}
       <span className="ellipsis">{C.label(owner ? titleOf(owner) : '', grant.origin)}</span>
-      {mode !== 'read' && (
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={isPending}
-          onClick={() => mutate(mode === 'manual' ? 'return' : 'take')}
-        >
-          {mode === 'manual' ? C.giveBack : C.take}
-        </Button>
-      )}
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={isPending}
+        onClick={() => mutate(mode === 'manual' ? 'return' : 'take')}
+      >
+        {mode === 'manual' ? C.giveBack : C.take}
+      </Button>
       <Button size="sm" onClick={() => mutate('revoke')}>
         {C.stop}
       </Button>

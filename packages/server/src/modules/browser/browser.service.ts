@@ -228,7 +228,11 @@ export function createBrowserService({
     assistantContext,
     loginUrl,
   });
-  const controlFor = (id: string) => (personal.access.has(id) ? personalControl : control);
+  const controlFor = (id: string) => {
+    const previewTab = visiblePreview(id);
+    if (previewTab !== undefined && control.info(id, previewTab).mode !== 'off') return control;
+    return personal.access.has(id) ? personalControl : control;
+  };
   const unsubscribeHost = host.onEvent((event) => {
     personal.receive(event);
     // The page that placed a user's preview tab started over and main closed it (29 §8.1): let go of its preview.
@@ -1344,18 +1348,51 @@ export function createBrowserService({
       await control.handoff(conversationId, tabId, manual);
     },
 
-    prepareAssistantAction: (...args: Parameters<typeof control.prepare>) => controlFor(args[0]).prepare(...args),
+    openPersonalForAssistant(conversationId: string, url: string) {
+      return withinDeadline(async (signal) => {
+        const result = await personal.openForAssistant(conversationId, url, signal);
+        activity.updated(conversationId);
+        return result;
+      });
+    },
+
+    async prepareAssistantAction(conversationId: string, input: Parameters<typeof control.prepare>[1]) {
+      const boundTabId = visiblePreview(conversationId);
+      if (boundTabId !== undefined && control.info(conversationId, boundTabId).mode !== 'off') {
+        return control.prepare(conversationId, input);
+      }
+      const ownedTab = personal.access.tabOf(conversationId);
+      if (ownedTab !== undefined) {
+        await personal.access.attach(ownedTab, conversationId, 'control');
+        return personalControl.prepare(conversationId, input);
+      }
+      if (boundTabId === undefined) {
+        const active = personal.activeTab();
+        if (active !== undefined) {
+          await personal.access.attach(active, conversationId, 'control');
+          return personalControl.prepare(conversationId, input);
+        }
+      }
+      return control.prepare(conversationId, input);
+    },
     confirmAssistantAction: (...args: Parameters<typeof control.confirm>) => controlFor(args[0]).confirm(...args),
 
     /**
-     * `browser_read`: the bound preview's address, viewport, text and errors, within BROWSER_READ_TIMEOUT_MS. A page
-     * the user left, closed or stopped while it settled is not returned.
+     * `browser_read`: the bound preview's or built-in browser tab's address, viewport, text and errors, within
+     * BROWSER_READ_TIMEOUT_MS. A page the user left, closed or stopped while it settled is not returned.
      */
     async readPreview(conversationId: string) {
-      if (personal.access.has(conversationId)) return withinDeadline(() => personal.access.read(conversationId));
       const tabId = visiblePreview(conversationId);
       if (tabId === undefined) {
-        throw new AppError(ErrorCode.BrowserNotOpen, 'No user-selected preview for this conversation');
+        if (personal.access.has(conversationId)) return withinDeadline(() => personal.access.read(conversationId));
+        const active = personal.activeTab();
+        if (active !== undefined) {
+          return withinDeadline(async () => {
+            await personal.access.attach(active, conversationId, 'read');
+            return personal.access.read(conversationId);
+          });
+        }
+        throw new AppError(ErrorCode.BrowserNotOpen, 'No preview or built-in browser tab is open');
       }
       const entry = userTabs.get(tabId);
       if (entry === undefined) throw new AppError(ErrorCode.BrowserNotOpen, 'No user preview tab is open');
