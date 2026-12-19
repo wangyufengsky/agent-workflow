@@ -75,6 +75,7 @@ export const deckSchema = z.object({
   title: z.string(),
   brief: z.string(),
   theme: themeIdSchema,
+  templateId: z.string().nullable(),
   status: deckStatusSchema,
   slideCountTarget: z.number().nullable(),
   project: projectRef.nullable(),
@@ -93,6 +94,7 @@ export const deckSummarySchema = z.object({
   id: z.string(),
   title: z.string(),
   theme: themeIdSchema,
+  templateId: z.string().nullable(),
   status: deckStatusSchema,
   project: projectRef.nullable(),
   slideCount: z.number(),
@@ -139,8 +141,10 @@ export const createDeckRequestSchema = z.object({
   materials: z.array(deckMaterialInputSchema).max(DECK_MATERIALS_MAX).default([]),
   /** Left out: the AI decides. */
   slideCount: z.number().int().min(1).max(DECK_MAX_SLIDES).optional(),
-  /** Left out: the app's current theme. */
+  /** Left out: the default template when configured, otherwise the app's current theme. */
   theme: themeIdSchema.optional(),
+  /** Omitted: use default imported template if configured; null: explicitly use a built-in theme. */
+  templateId: z.string().min(1).nullable().optional(),
   model: modelChoiceSchema,
 });
 export type CreateDeckRequest = z.infer<typeof createDeckRequestSchema>;
@@ -149,6 +153,7 @@ export const updateDeckRequestSchema = z.object({
   id: z.string(),
   title: z.string().trim().min(1).max(DECK_TITLE_MAX_CHARS).optional(),
   theme: themeIdSchema.optional(),
+  templateId: z.string().min(1).nullable().optional(),
 });
 
 /** Without an instruction the outline is written again from the brief (after a failed outline). */

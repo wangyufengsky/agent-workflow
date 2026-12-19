@@ -170,6 +170,7 @@ export const PPT_COPY = {
     [SlideLayout.Table]: '表格',
     [SlideLayout.Code]: '代码',
     [SlideLayout.Quote]: '结论',
+    [SlideLayout.Ending]: '尾页',
   } satisfies Record<SlideLayout, string>,
   field: {
     title: '标题',
@@ -195,4 +196,38 @@ export const PPT_COPY = {
   // 放映
   exitPlay: '退出放映',
   playHint: '← → 翻页 · Esc 退出',
+
+  // 自定义模板
+  templates: {
+    manage: '模板管理',
+    importButton: '导入 PPT 模板',
+    dialogTitle: 'PPT 模板库',
+    dialogDesc: '导入公司或个人的 .pptx / .potx 模板，自动识别首页、章节页、讲解页与尾页，导入后可一直复用。',
+    empty: '还没有导入自定义模板，点击上方按钮上传 .pptx 或 .potx 即可自动解析。',
+    pickFile: '选择 .pptx / .potx 文件',
+    parsing: '正在自动解析母版、配色与四类页面……',
+    name: '模板名称',
+    setAsDefault: '设为新建 PPT 默认模板',
+    defaultBadge: '默认',
+    setDefault: '设为默认',
+    unsetDefault: '取消默认',
+    saveTemplate: '保存模板',
+    reupload: '重新选择文件',
+    deleteConfirmTitle: '删除这个 PPT 模板？',
+    deleteConfirmBody: (name: string) => `删除「${name}」后不可恢复，已使用该模板的 PPT 会自动回退为内置风格。`,
+    customGroup: '已导入模板',
+    builtinGroup: '内置风格',
+    roleLabels: {
+      cover: '首页模版（封面）',
+      section: '标题模版（章节）',
+      content: '讲解模版（正文）',
+      ending: '尾页模版（致谢/封底）',
+    },
+    endingNone: '不使用尾页模版',
+    paletteTitle: '自动提取的配色',
+    previewAllTitle: '全部版式实时预览',
+    sourcePrefix: '来源：',
+    savedToast: '模板已保存，现在制作 PPT 可以一直复用',
+    deletedToast: '模板已删除',
+  },
 } as const;

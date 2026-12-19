@@ -63,7 +63,7 @@ import {
 import { createDatabaseInvestigations, type DatabaseInvestigations } from './modules/database-investigations/index.ts';
 import { createDatabasesModule, createDbDrivers, type DbDriver } from './modules/databases/index.ts';
 import { createDebugModule } from './modules/debug/index.ts';
-import { createDecksModule, type DecksService } from './modules/decks/index.ts';
+import { createDecksModule, type DecksService, type DeckTemplatesService } from './modules/decks/index.ts';
 import { createDeliveryModule } from './modules/delivery/index.ts';
 import {
   createDesignsModule,
@@ -193,6 +193,7 @@ export type App = {
     assistant: AssistantService;
     knowledge: KnowledgeService;
     decks: DecksService;
+    deckTemplates: DeckTemplatesService;
     designs: DesignsService;
     schedules: SchedulesService & { settled(): Promise<void> };
     initiatives: InitiativesService;
@@ -991,6 +992,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   tasks.registerRoutes(server);
   browser.registerRoutes(server);
   attachments.registerRoutes(server);
+  decks.registerRoutes(server);
   const operations: OperationImpl[] = [
     implement(getAssistantContextOp, ({ id }) => inspectContext(assistant.service.contextSource(id))),
     implement(getAttemptContextOp, ({ id }) => inspectContext(attempts.service.contextSource(id))),
@@ -1120,6 +1122,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       assistant: assistant.service,
       knowledge: knowledge.service,
       decks: decks.service,
+      deckTemplates: decks.templates,
       designs: designs.service,
       schedules: { ...schedules.service, settled: schedules.timer.settled },
       initiatives: initiatives.service,

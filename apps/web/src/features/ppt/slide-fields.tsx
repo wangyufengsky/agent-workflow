@@ -104,7 +104,9 @@ export function SlideFields({
       aria-label={C.content}
     >
       {titleField}
-      {(draft.layout === SlideLayout.Cover || draft.layout === SlideLayout.Section) && (
+      {(draft.layout === SlideLayout.Cover ||
+        draft.layout === SlideLayout.Section ||
+        draft.layout === SlideLayout.Ending) && (
         <Text
           label={draftKey ? M.summary : F.subtitle}
           initial={draft.subtitle ?? ''}

@@ -206,5 +206,19 @@ export function SlideBody({ content }: { content: SlideContent }) {
           )}
         </div>
       );
+    case SlideLayout.Ending:
+      return (
+        <div className={styles.ending}>
+          <span className={styles.coverBar} />
+          <h1 className={styles.endingTitle} data-fit>
+            <Emphasis text={content.title} />
+          </h1>
+          {content.subtitle !== undefined && (
+            <p className={styles.endingSubtitle}>
+              <Emphasis text={content.subtitle} />
+            </p>
+          )}
+        </div>
+      );
   }
 }

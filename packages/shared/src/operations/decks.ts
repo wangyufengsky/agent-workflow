@@ -14,6 +14,11 @@ import {
   updateOutlineRequestSchema,
   updateSlideRequestSchema,
 } from '../contracts/api/decks.ts';
+import {
+  createDeckTemplateRequestSchema,
+  deckTemplateSchema,
+  updateDeckTemplateRequestSchema,
+} from '../contracts/deck/template.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { OperationRisk } from '../enums/system.ts';
 import { defineOperationContract } from './define.ts';
@@ -208,4 +213,61 @@ export const deleteDeckOp = defineOperationContract({
   output: z.void(),
   risk: OperationRisk.Critical,
   http: { method: 'DELETE', path: '/decks/:id' },
+});
+
+const templateCommon = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
+
+export const listDeckTemplatesOp = defineOperationContract({
+  ...templateCommon,
+  id: 'deckTemplates.list',
+  title: 'op.deckTemplates.list',
+  description: 'List imported PPT templates',
+  input: z.object({}),
+  output: z.object({ items: z.array(deckTemplateSchema) }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/deck-templates' },
+});
+
+export const getDeckTemplateOp = defineOperationContract({
+  ...templateCommon,
+  id: 'deckTemplates.get',
+  title: 'op.deckTemplates.get',
+  description: 'Get one imported PPT template',
+  input: byId,
+  output: deckTemplateSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/deck-templates/:id' },
+});
+
+export const createDeckTemplateOp = defineOperationContract({
+  ...templateCommon,
+  id: 'deckTemplates.create',
+  title: 'op.deckTemplates.create',
+  description: 'Save a parsed PPT template into the reusable library',
+  input: createDeckTemplateRequestSchema,
+  output: deckTemplateSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/deck-templates', status: 201 },
+});
+
+export const updateDeckTemplateOp = defineOperationContract({
+  ...templateCommon,
+  id: 'deckTemplates.update',
+  title: 'op.deckTemplates.update',
+  description: 'Update an imported PPT template name, palette, roles, or default status',
+  input: updateDeckTemplateRequestSchema,
+  output: deckTemplateSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'PATCH', path: '/deck-templates/:id' },
+});
+
+export const deleteDeckTemplateOp = defineOperationContract({
+  ...templateCommon,
+  id: 'deckTemplates.delete',
+  title: 'op.deckTemplates.delete',
+  description: 'Delete an imported PPT template',
+  input: byId,
+  output: z.void(),
+  risk: OperationRisk.Critical,
+  http: { method: 'DELETE', path: '/deck-templates/:id' },
 });

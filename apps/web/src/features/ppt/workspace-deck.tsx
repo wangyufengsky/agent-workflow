@@ -19,23 +19,35 @@ import { RunBanner } from './run-banner.tsx';
 import { SlideView } from './slide/slide-view.tsx';
 import { useWidth } from './slide/use-width.ts';
 import { clearPageDraft, hasPageDraft, SlideFields } from './slide-fields.tsx';
+import { type ResolvedDeckTemplate, useResolvedDeckTemplate } from './template-queries.ts';
 
 function revealEditor(editor: HTMLDivElement | null) {
   editor?.scrollIntoView({ block: 'nearest' });
 }
 
-function PagePreview({ page, theme }: { page: DeckSlideDTO; theme: ThemeId }) {
+function PagePreview({
+  page,
+  theme,
+  template,
+}: {
+  page: DeckSlideDTO;
+  theme: ThemeId;
+  template: ResolvedDeckTemplate | null;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const width = useWidth(ref);
   return (
     <div className={styles.previewPage} ref={ref}>
-      {width > 0 && <SlideView width={width} content={page.content} theme={theme} placeholder={page.title} />}
+      {width > 0 && (
+        <SlideView width={width} content={page.content} theme={theme} template={template} placeholder={page.title} />
+      )}
     </div>
   );
 }
 
 export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
   const data = useQuery(deckQuery(id));
+  const { resolved: resolvedTemplate } = useResolvedDeckTemplate(data.data?.templateId);
   const current = currentTab(useWorkbench(owner));
   const generate = useGenerateDeck();
   const edit = useUpdateSlide();
@@ -70,7 +82,7 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
           (slide ? (
             <>
               {slide.content ? (
-                <PagePreview theme={deck.theme} page={slide} />
+                <PagePreview theme={deck.theme} template={resolvedTemplate} page={slide} />
               ) : (
                 <div>
                   <strong>{slide.title}</strong>

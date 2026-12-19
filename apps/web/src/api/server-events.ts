@@ -155,6 +155,8 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.DeckUpdated:
       void refreshCollaborations(qc, 'deck', event.data.deckId);
       return refreshDecks(qc);
+    case ServerEventType.DeckTemplatesUpdated:
+      return qc.invalidateQueries({ queryKey: queryKeys.deckTemplates });
     case ServerEventType.DesignUpdated:
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.knowledgeCitations }),

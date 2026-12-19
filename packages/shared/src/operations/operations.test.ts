@@ -50,6 +50,7 @@ describe('操作清单的标注（M5-10）', () => {
         'browser.clearPersonalHistory',
         'credentials.resetMasterPassword',
         'databases.delete',
+        'deckTemplates.delete',
         'decks.delete',
         'designs.delete',
         'git.createPullRequest',

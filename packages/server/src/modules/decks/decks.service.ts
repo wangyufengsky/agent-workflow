@@ -42,6 +42,7 @@ import { SessionPurpose } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import type { TasksService } from '../tasks/index.ts';
+import { createDeckTemplatesService, type DeckTemplatesService } from './deck-templates.service.ts';
 import { describeMaterials, type MaterialSources, snapshotMaterials } from './decks.materials.ts';
 import {
   describeLayouts,
@@ -96,9 +97,18 @@ const newSlide = (deckId: string, seq: number, page: OutlineSlide, now: number):
 });
 
 /** PPT (23): an outline the user confirms, pages the AI makes and revises, all on one read-only writer session. */
-export function createDecksService(deps: DecksServiceDeps) {
+export function createDecksService(deps: DecksServiceDeps, templates?: DeckTemplatesService) {
   const { unit, clock, attempts, projects, tasks, knowledge, browser, inbox, settings, prompts } = deps;
   const repo = createDecksRepo(deps.db);
+  const templateService =
+    templates ??
+    createDeckTemplatesService({
+      db: deps.db,
+      unit: deps.unit,
+      clock: deps.clock,
+      settings: deps.settings,
+      dataDir: deps.dataDir,
+    });
   const blankDir = join(realpathSync(deps.dataDir), ...BLANK_DIR);
   mkdirSync(blankDir, { recursive: true });
 
@@ -189,6 +199,7 @@ export function createDecksService(deps: DecksServiceDeps) {
       title: deck.title,
       brief: deck.brief,
       theme: deck.theme,
+      templateId: deck.templateId,
       status: statusOf(deck, slides, runDtos.at(-1)?.attempt),
       slideCountTarget: deck.slideCountTarget,
       project: projectRef(deck.projectId),
@@ -288,11 +299,18 @@ export function createDecksService(deps: DecksServiceDeps) {
   }
 
   /** Writes the outline from the brief (`decks.create`, a retry after a failed outline). */
-  const outlineStep = (deck: Deck) =>
-    renderTemplate(prompts[PromptName.DeckOutline], {
+  const outlineStep = (deck: Deck) => {
+    const template = deck.templateId === null ? undefined : templateService.findRecord(deck.templateId);
+    const endingHint =
+      template !== undefined && template.roles.ending !== null
+        ? ' This template includes an ending slide: conclude with an `ending` page when appropriate.'
+        : '';
+    return renderTemplate(prompts[PromptName.DeckOutline], {
       slideCount: describeSlideCount(deck.slideCountTarget),
       layouts: describeLayouts(),
+      endingHint,
     });
+  };
 
   /** Makes these pages (`decks.generate`, `decks.insertSlide`): the step lists them as they will be numbered. */
   const makeStep = (pages: readonly Slide[]) =>
@@ -302,6 +320,18 @@ export function createDecksService(deps: DecksServiceDeps) {
   function defaultTheme(): ThemeId {
     const preference = settings.get('ui.theme');
     return preference === ThemePreference.System ? SYSTEM_THEME_MAP.light : preference;
+  }
+
+  /** Resolves which imported template (if any) a new PPT should use. */
+  function resolveTemplateId(requested: string | null | undefined): string | null {
+    if (requested === null) return null;
+    if (requested !== undefined) {
+      templateService.get(requested);
+      return requested;
+    }
+    const configured = settings.get('ppt.defaultTemplateId');
+    if (configured === null) return null;
+    return templateService.findRecord(configured)?.id ?? null;
   }
 
   /** Renumbers pages from 1 in the given order. */
@@ -354,6 +384,7 @@ export function createDecksService(deps: DecksServiceDeps) {
           id: deck.id,
           title: deck.title,
           theme: deck.theme,
+          templateId: deck.templateId,
           status: statusOf(deck, own, latest === undefined ? undefined : summaryOf(summaries, latest)),
           project: project === undefined ? null : { id: project.id, name: project.name },
           slideCount: own.length,
@@ -386,6 +417,7 @@ export function createDecksService(deps: DecksServiceDeps) {
       if (chars > DECK_MATERIALS_MAX_CHARS) {
         throw invalid(['materials'], `The material has ${chars} characters, more than ${DECK_MATERIALS_MAX_CHARS}`);
       }
+      const templateId = resolveTemplateId(request.templateId);
       attempts.requireReady();
       const now = clock.now();
       const deck: Deck = {
@@ -396,6 +428,7 @@ export function createDecksService(deps: DecksServiceDeps) {
         brief: request.brief,
         slideCountTarget: request.slideCount ?? null,
         theme: request.theme ?? defaultTheme(),
+        templateId,
         understanding: null,
         outlineConfirmedAt: null,
         createdAt: now,
@@ -422,13 +455,18 @@ export function createDecksService(deps: DecksServiceDeps) {
       return detail(deck.id);
     },
 
-    /** Rename, or show in another theme; no AI work. */
-    update(id: string, patch: { title?: string | undefined; theme?: ThemeId | undefined }): DeckDTO {
+    /** Rename, or show in another theme or imported template; no AI work. */
+    update(
+      id: string,
+      patch: { title?: string | undefined; theme?: ThemeId | undefined; templateId?: string | null | undefined },
+    ): DeckDTO {
       const deck = mustFind(id);
+      if (typeof patch.templateId === 'string') templateService.get(patch.templateId);
       return change(deck, () =>
         repo.updateDeck(id, {
           ...(patch.title === undefined ? {} : { title: patch.title, titleEdited: true }),
           ...(patch.theme === undefined ? {} : { theme: patch.theme }),
+          ...(patch.templateId === undefined ? {} : { templateId: patch.templateId }),
         }),
       );
     },

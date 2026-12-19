@@ -57,7 +57,19 @@ export const SlideLayout = {
   Table: 'table',
   Code: 'code',
   Quote: 'quote',
+  Ending: 'ending',
 } as const;
 export type SlideLayout = (typeof SlideLayout)[keyof typeof SlideLayout];
 export const SLIDE_LAYOUTS = Object.values(SlideLayout);
 export const slideLayoutSchema = z.enum(SlideLayout);
+
+/** The four slide roles of an imported PPT template: cover, section divider, body content, and optional ending. */
+export const DeckTemplateRole = {
+  Cover: 'cover',
+  Section: 'section',
+  Content: 'content',
+  Ending: 'ending',
+} as const;
+export type DeckTemplateRole = (typeof DeckTemplateRole)[keyof typeof DeckTemplateRole];
+export const DECK_TEMPLATE_ROLES = Object.values(DeckTemplateRole);
+export const deckTemplateRoleSchema = z.enum(DeckTemplateRole);

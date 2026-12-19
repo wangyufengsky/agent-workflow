@@ -719,6 +719,21 @@ payload / response：
 
 见 [23-ppt.md §3](23-ppt.md#3-数据模型)，迁移 `0013_decks`。PPT 没有状态列，显示状态由页面与最近一次 AI 工作的尝试推导（23 §4.3）。
 
+### deck_templates
+
+用户导入的可复用 PPT 模板（迁移 `0080_deck_templates`）；各角色的视觉装饰图存放在 `<数据目录>/deck-templates/<id>/<role>.<png|svg>`。
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | TEXT PK | |
+| name | TEXT | 模板名称 |
+| source_file_name | TEXT NULL | 导入时的原 `.pptx` / `.potx` 文件名 |
+| palette | TEXT(JSON) | `DeckTemplatePalette`（自动提取并经对比度校验的 10 色调色板） |
+| roles | TEXT(JSON) | `DeckTemplateRoles`（`cover` / `section` / `content` 与可选 `ending` 的安全区、字号、文字颜色与素材元信息） |
+| created_at / updated_at | INTEGER | |
+
+索引：`(updated_at)`。
+
 ### decks
 
 | 列 | 类型 | 说明 |
@@ -730,6 +745,7 @@ payload / response：
 | brief | TEXT | 要求原文 |
 | slide_count_target | INTEGER NULL | 指定的页数；NULL = AI 决定 |
 | theme | TEXT | `ThemeId`（D152 改名时由迁移 `0024_theme_ids` 换成新 ID；D154 删除 SPDB，迁移 `0025_drop_spdb_theme` 改为 `deepseek`） |
+| template_id | TEXT NULL → deck_templates，SET NULL | 可选的用户导入 PPT 模板（迁移 `0080_deck_templates`）；删除模板时置空并回退到 `theme` |
 | understanding | TEXT(JSON) NULL | `DeckUnderstanding`，随大纲提交 |
 | outline_confirmed_at | INTEGER NULL | 只写一次：之前为大纲阶段，之后为制作阶段 |
 | created_at / updated_at | INTEGER | 列表按 `updated_at` 倒序 |

@@ -12,12 +12,14 @@ import { projectsQuery } from '../projects/projects.queries.ts';
 import { DeckCard } from './deck-card.tsx';
 import styles from './ppt.module.css';
 import { deckPagesQuery } from './ppt.queries.ts';
+import { TemplateManagerDialog } from './template-manager-dialog.tsx';
 
 /** Every PPT, most recently updated first (23 §2.2). */
 export function PptListPage() {
   const projects = useQuery(projectsQuery).data ?? [];
   const [query, setQuery] = useState('');
   const [projectId, setProjectId] = useState('');
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const filter = {
     ...(query.trim() === '' ? {} : { query: query.trim() }),
     ...(projectId === '' ? {} : { projectId }),
@@ -33,10 +35,15 @@ export function PptListPage() {
           <h1 className="title">{C.title}</h1>
           <p className="lede">{C.lede}</p>
         </div>
-        <Link to={ROUTES.pptNew} className="btn primary">
-          <Icon name="plus" />
-          {C.newDeck}
-        </Link>
+        <div className="row">
+          <Button icon="layers" onClick={() => setTemplatesOpen(true)}>
+            {C.templates.manage}
+          </Button>
+          <Link to={ROUTES.pptNew} className="btn primary">
+            <Icon name="plus" />
+            {C.newDeck}
+          </Link>
+        </div>
       </div>
       <div className={styles.toolbar}>
         <div className="input-wrap grow">
@@ -108,6 +115,7 @@ export function PptListPage() {
           </Button>
         </div>
       )}
+      <TemplateManagerDialog open={templatesOpen} onOpenChange={setTemplatesOpen} />
     </div>
   );
 }

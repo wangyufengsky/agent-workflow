@@ -2,6 +2,23 @@ import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { attemptsTable } from '../attempts/attempts.table.ts';
 import { projectsTable } from '../projects/projects.table.ts';
 
+/** 10 §deck_templates: reusable user-imported PPT templates parsed from .pptx/.potx files. */
+export const deckTemplatesTable = sqliteTable(
+  'deck_templates',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    sourceFileName: text('source_file_name'),
+    /** JSON `DeckTemplatePalette`. */
+    palette: text('palette').notNull(),
+    /** JSON `DeckTemplateRoles` (cover, section, content, optional ending). */
+    roles: text('roles').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('deck_templates_updated_idx').on(t.updatedAt)],
+);
+
 /** 10 §decks (23 §3): a PPT, its brief and theme; its status is derived (23 §4.3). */
 export const decksTable = sqliteTable(
   'decks',
@@ -16,6 +33,8 @@ export const decksTable = sqliteTable(
     /** Pages asked for; null = the AI decides. */
     slideCountTarget: integer('slide_count_target'),
     theme: text('theme').notNull(),
+    /** Optional imported PPT template; deleting the template reverts existing decks to their built-in theme. */
+    templateId: text('template_id').references(() => deckTemplatesTable.id, { onDelete: 'set null' }),
     /** JSON `DeckUnderstanding`, with the outline. */
     understanding: text('understanding'),
     /** Written once: before it the PPT is an outline, after it pages are made. */

@@ -201,9 +201,10 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `DeckRunKind` | `outline` · `slides` | 一次 AI 工作做什么，由其尝试的 kind 推导（`deckRunKindOf`） |
 | `DeckExportFormat` | `pptx` · `pdf` | PPT 导出的文件（23 §6）；`pdf` 只在桌面应用；助手 `export_deck` 的 `format` |
 | `DeckMaterialKind` | `text` · `file` · `task` · `artifact` · `knowledge` · `web` · `design` · `git_review` | 创建时快照的资料（23 §2.3）；`web` 为按网站规则只读读取一次的网页（29 §2.8） |
-| `SlideLayout` | `cover` · `section` · `bullets` · `two_column` · `cards` · `steps` · `stats` · `table` · `code` · `quote` | 内置版式（23 §5.1，D93）；每种版式的字段与字数上限为 `slideContentSchema`（`shared/contracts/deck/slide.ts`） |
+| `SlideLayout` | `cover` · `section` · `bullets` · `two_column` · `cards` · `steps` · `stats` · `table` · `code` · `quote` · `ending` | 内置版式（23 §5.1，D93）；每种版式的字段与字数上限为 `slideContentSchema`（`shared/contracts/deck/slide.ts`） |
+| `DeckTemplateRole` | `cover` · `section` · `content` · `ending` | 用户导入 PPT 模板的四类页面角色：首页、标题/章节、讲解正文与可选尾页（`shared/contracts/deck/template.ts`） |
 
-`ServerEventType` 另有 `deck.updated` 与 `design.updated`（11 §11）。
+`ServerEventType` 另有 `deck.updated`、`deck_templates.updated` 与 `design.updated`（11 §11）。
 
 ### 2.13 页面预览与浏览器（v1.3，`enums/browser.ts`，29）
 
@@ -396,6 +397,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | --- | --- |
 | `ui.theme` | `system` |
 | `ui.introAnimation` | `true`（打开动画，下次启动生效；main 经 `launch.json` 读它，28 §5.3） |
+| `ppt.defaultTemplateId` | `null`（默认使用的已导入 PPT 模板 ID；为 `null` 时沿用应用主题） |
 | `ai.contextEngine` | `true`（任务与助手会话的工具裁剪与自动压缩） |
 | `ai.askOnUncertainty` | `false` |
 | `ai.defaultModel` | `null`（使用 opencode 默认模型） |
@@ -573,6 +575,10 @@ class AppError extends Error {
 | `DECK_NOT_STARTED` | 409 | 旧文稿无执行记录可停止。保留素材，可由用户重试大纲 |
 | `DECK_BUSY` | 409 | 有 AI 工作进行中时又修改页面、发起 AI 工作或删除 PPT（先等它完成或停止） |
 | `DECK_NOT_READY` | 409 | 助手 `export_deck` 的 PPT 还没有全部做好（状态不是 `ready`） |
+| `DECK_TEMPLATE_NOT_FOUND` | 404 | PPT 模板或模板素材不存在 |
+| `DECK_TEMPLATE_INVALID` | 400 | 上传文件不是有效的 `.pptx` / `.potx` 演示文稿模板 |
+| `DECK_TEMPLATE_TOO_LARGE` | 413 | 上传模板或解压后体积超过上限 |
+| `DECK_TEMPLATE_DRAFT_NOT_FOUND` | 404 | 模板导入解析草稿不存在或已过期 |
 | **Inbox** | | |
 | `INBOX_ITEM_NOT_FOUND` | 404 | |
 | `INBOX_ITEM_CLOSED` | 409 | 条目已处理 |

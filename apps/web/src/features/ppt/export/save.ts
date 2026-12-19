@@ -1,5 +1,6 @@
 import type { DeckDTO } from '@aw/shared';
 import { type Saved, saveBytes } from '../../../app/save-file.ts';
+import type { ResolvedDeckTemplate } from '../template-queries.ts';
 import { deckToPptx } from './pptx.ts';
 
 /** Characters no file system accepts in a name; the PPT's title is the file name (23 §6). */
@@ -9,8 +10,8 @@ export const exportFileName = (title: string, extension: 'pdf' | 'pptx') =>
 
 export type { Saved };
 
-export async function exportPptx(deck: DeckDTO): Promise<Saved> {
-  return saveBytes(exportFileName(deck.title, 'pptx'), await deckToPptx(deck));
+export async function exportPptx(deck: DeckDTO, template?: ResolvedDeckTemplate | null): Promise<Saved> {
+  return saveBytes(exportFileName(deck.title, 'pptx'), await deckToPptx(deck, template));
 }
 
 /** Desktop only: main prints the print view in a hidden window (23 §6.1). */

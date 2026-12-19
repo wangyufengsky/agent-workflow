@@ -355,3 +355,158 @@
   color: var(--slide-sub);
   font-size: 26px;
 }
+
+/* 尾页 / 封底 */
+.ending {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 24px;
+  height: 100%;
+  padding: 88px 112px;
+  background: var(--slide-surface);
+  text-align: center;
+}
+
+.endingTitle {
+  margin: 0;
+  max-height: 260px;
+  overflow: hidden;
+  font-size: calc(64px * var(--fit));
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.endingSubtitle {
+  margin: 0;
+  color: var(--slide-sub);
+  font-size: calc(28px * var(--fit));
+}
+
+/* 用户导入的自定义 PPT 模板：装饰图层与自动解析的安全区坐标（由 --tpl-* 变量驱动，不含硬编码色值）。 */
+.templateChrome {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.templateAsset {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 1280px;
+  height: 720px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.customTemplate .placeholder,
+.customTemplate .frame,
+.customTemplate .cover,
+.customTemplate .section,
+.customTemplate .ending,
+.customTemplate .quoteFrame {
+  position: relative;
+  z-index: 1;
+}
+
+.customTemplate .placeholder {
+  padding-bottom: calc(var(--tpl-pad-bottom, 90px) + 50px);
+}
+
+.customTemplate .frame {
+  gap: var(--tpl-gap, 24px);
+  padding: var(--tpl-pad-top, 64px) var(--tpl-pad-right, 88px) var(--tpl-pad-bottom, 90px) var(--tpl-pad-left, 88px);
+}
+
+.customTemplate .title {
+  flex: none;
+  height: var(--tpl-title-h, 112px);
+  max-height: var(--tpl-title-h, 112px);
+  font-size: calc(var(--tpl-content-title-size, 44px) * var(--fit));
+}
+
+.customTemplate .coverBar {
+  display: none;
+}
+
+.customTemplate .cover,
+.customTemplate .section,
+.customTemplate .ending {
+  justify-content: flex-start;
+  align-items: var(--tpl-align-items, flex-start);
+  text-align: var(--tpl-align, left);
+  gap: 24px;
+  border-left: 0;
+  background: transparent;
+  padding: var(--tpl-hero-top, 180px) var(--tpl-pad-right, 100px) var(--tpl-pad-bottom, 100px)
+    var(--tpl-hero-left, 100px);
+}
+
+.customTemplate .coverTitle,
+.customTemplate .sectionTitle,
+.customTemplate .endingTitle {
+  flex: none;
+  width: var(--tpl-hero-w, 1000px);
+  max-width: 100%;
+  height: var(--tpl-hero-h, 185px);
+  max-height: var(--tpl-hero-h, 185px);
+  align-content: center;
+  color: var(--slide-ink);
+  font-size: calc(var(--tpl-title-size, 58px) * var(--fit));
+}
+
+.customTemplate .coverSubtitle,
+.customTemplate .sectionSubtitle,
+.customTemplate .endingSubtitle {
+  width: var(--tpl-hero-w, 1000px);
+  max-width: 100%;
+  color: var(--slide-sub);
+  font-size: calc(var(--tpl-sub-size, 28px) * var(--fit));
+}
+
+.customTemplate .steps {
+  align-content: start;
+  padding-top: 52px;
+}
+
+.customTemplate .stats {
+  align-content: start;
+  padding-top: 72px;
+}
+
+.customTemplate .table {
+  font-size: calc(var(--tpl-table-size, 18px) * var(--fit));
+}
+
+.customTemplate .table th,
+.customTemplate .table td {
+  padding: 10px 12px;
+}
+
+.customTemplate .quoteFrame {
+  justify-content: flex-start;
+  gap: 0;
+  padding: calc(var(--tpl-pad-top, 64px) + 16px) var(--tpl-pad-right, 120px) var(--tpl-pad-bottom, 90px)
+    var(--tpl-pad-left, 120px);
+}
+
+.customTemplate .quoteMark {
+  flex: none;
+  height: 120px;
+  font-size: 140px;
+  line-height: 120px;
+}
+
+.customTemplate .quote {
+  margin-top: 4px;
+  max-height: 340px;
+  font-size: calc(44px * var(--fit));
+}
+
+.customTemplate .attribution {
+  margin-top: 20px;
+  font-size: 24px;
+}

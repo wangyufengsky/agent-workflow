@@ -120,6 +120,8 @@ export const queryKeys = {
   decks: ['decks'],
   deck: (id: string) => ['decks', 'detail', id],
   deckPages: (filter: Record<string, string | undefined>) => ['decks', 'list', filter],
+  deckTemplates: ['deck-templates'],
+  deckTemplateAssets: (id: string, updatedAt: number) => ['deck-templates', 'assets', id, updatedAt],
   /** Every quality and usage query shares this prefix; task updates refresh them. */
   insightsAll: ['insights'],
   insights: (view: 'summary' | 'tasks', query: Record<string, string | undefined>) => ['insights', view, query],
