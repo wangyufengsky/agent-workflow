@@ -34,6 +34,13 @@ function customTemplateStyle(
   const p = resolved.template.palette;
   const frame = contentFrameOf(spec);
   const heroBox = spec.titleBox ?? spec.frame;
+  const heroH = Math.max(120, Math.min(220, heroBox.h));
+  const subBox = spec.subtitleBox ?? {
+    x: heroBox.x,
+    y: heroBox.y + heroH + 24,
+    w: heroBox.w,
+    h: 120,
+  };
   const align = spec.align ?? 'left';
 
   const style = {
@@ -57,7 +64,11 @@ function customTemplateStyle(
     '--tpl-hero-top': `${heroBox.y}px`,
     '--tpl-hero-left': `${heroBox.x}px`,
     '--tpl-hero-w': `${heroBox.w}px`,
-    '--tpl-hero-h': `${Math.max(120, Math.min(220, heroBox.h))}px`,
+    '--tpl-hero-h': `${heroH}px`,
+    '--tpl-sub-top': `${subBox.y}px`,
+    '--tpl-sub-left': `${subBox.x}px`,
+    '--tpl-sub-w': `${subBox.w}px`,
+    '--tpl-sub-h': `${Math.max(48, subBox.h)}px`,
     '--tpl-title-size': `${spec.titleSize ?? 58}px`,
     '--tpl-sub-size': `${spec.subtitleSize ?? 28}px`,
     '--tpl-align': align,

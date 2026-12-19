@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import {
   AppError,
@@ -502,11 +503,39 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
   // Map layoutPath -> representative sample slide text boxes so layouts without placeholders inherit real text styling.
   const layoutSampleHints = new Map<string, { boxes: TextBoxInfo[]; hasTable: boolean; textSummary: string }>();
 
-  // 1. Inspect sample slides first (up to cap) to gather real text styling, accents, and slide-level chrome.
-  const slideLimit = Math.min(slidePaths.length, DECK_TEMPLATE_MAX_CANDIDATES);
-  for (let i = 0; i < slideLimit; i++) {
+  const slideChromeKey = (c: InternalCandidate): string => {
+    const assetHash =
+      c.assetBytes === null ? 'none' : createHash('sha256').update(c.assetBytes).digest('hex').slice(0, 16);
+    const bandKey = `${Math.round(c.bands.topOccupied)},${Math.round(c.bands.bottomOccupied)},${Math.round(c.bands.leftOccupied)},${Math.round(c.bands.rightOccupied)}`;
+    const boxKey = c.boxes
+      .slice(0, 2)
+      .map(
+        (b) =>
+          `${b.phType ?? 'tx'}:${Math.round(b.box.x / 10)},${Math.round(b.box.y / 10)},${Math.round(b.box.w / 10)}`,
+      )
+      .join('|');
+    return `${c.layoutPath ?? 'none'}:${c.bgColor}:${assetHash}:${bandKey}:${boxKey}`;
+  };
+
+  // Reserve budget for slide layouts so decks with > 40 slides never starve unused layouts or the closing slide.
+  const reservedForLayouts = Math.min(layouts.size, Math.floor(DECK_TEMPLATE_MAX_CANDIDATES / 2));
+  const slideCandidateBudget = Math.max(2, DECK_TEMPLATE_MAX_CANDIDATES - reservedForLayouts);
+
+  // Always inspect slide 1 and the last slide first, then fill with intermediate slides.
+  const orderedSlideIndices: number[] = [];
+  if (slidePaths.length > 0) orderedSlideIndices.push(0);
+  if (slidePaths.length > 1) orderedSlideIndices.push(slidePaths.length - 1);
+  for (let i = 1; i < slidePaths.length - 1; i++) orderedSlideIndices.push(i);
+
+  // 1. Inspect sample slides, deduplicating visually identical intermediate slides as we go.
+  const seenIntermediateChrome = new Set<string>();
+  const slideCandidates: InternalCandidate[] = [];
+  for (const i of orderedSlideIndices) {
     const slidePath = slidePaths[i];
     if (slidePath === undefined) continue;
+    const isEndpoint = i === 0 || i === slidePaths.length - 1;
+    if (!isEndpoint && slideCandidates.length >= slideCandidateBudget) break;
+
     const xml = await readText(slidePath);
     const root = xml !== null ? parseXml(xml) : null;
     if (root === null) continue;
@@ -539,7 +568,7 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
     const layoutSuffix = layout !== undefined ? `（${layout.name}）` : '';
     const titlePart = headline.length > 0 ? ` · ${headline}` : '';
 
-    candidates.push({
+    const candidate: InternalCandidate = {
       id: `slide-${i + 1}`,
       kind: 'slide',
       name: `第 ${i + 1} 页${titlePart}${layoutSuffix}`,
@@ -556,8 +585,18 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
       assetBytes: chrome.assetBytes,
       assetMime: chrome.assetMime,
       layoutPath,
-    });
+    };
+
+    if (!isEndpoint) {
+      const key = slideChromeKey(candidate);
+      if (seenIntermediateChrome.has(key)) continue;
+      seenIntermediateChrome.add(key);
+    }
+    slideCandidates.push(candidate);
   }
+  // Restore natural page order for slide candidates.
+  slideCandidates.sort((a, b) => (a.slideIndex ?? 0) - (b.slideIndex ?? 0));
+  candidates.push(...slideCandidates);
 
   // 2. Inspect slide layouts (essential for .potx templates with 0 slides and layouts not used by sample slides).
   let layoutIdx = 0;
@@ -598,17 +637,7 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
     throw new AppError(ErrorCode.DeckTemplateInvalid, 'No slide layouts or slides found in PPTX template');
   }
 
-  // Deduplicate repetitive body slides sharing the exact same layout (keep first, last, and distinct ones).
-  const seenLayoutSlides = new Set<string>();
-  const deduped = candidates.filter((c) => {
-    if (c.kind === 'layout') return true;
-    if (c.slideIndex === 1 || c.slideIndex === c.totalSlides) return true;
-    if (c.layoutPath === null) return true;
-    const key = `${c.layoutPath}:${c.bgColor}:${c.hasImage ? 1 : 0}`;
-    if (seenLayoutSlides.has(key)) return false;
-    seenLayoutSlides.add(key);
-    return true;
-  });
+  const deduped = candidates;
 
   // Classify best candidate for each of the 4 template roles.
   const pickBest = (role: DeckTemplateRole, exclude: ReadonlySet<string>): InternalCandidate | null => {

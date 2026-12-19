@@ -461,8 +461,12 @@
 .customTemplate .coverSubtitle,
 .customTemplate .sectionSubtitle,
 .customTemplate .endingSubtitle {
-  width: var(--tpl-hero-w, 1000px);
-  max-width: 100%;
+  position: absolute;
+  top: var(--tpl-sub-top, 410px);
+  left: var(--tpl-sub-left, 100px);
+  width: var(--tpl-sub-w, 1000px);
+  max-height: var(--tpl-sub-h, 120px);
+  overflow: hidden;
   color: var(--slide-sub);
   font-size: calc(var(--tpl-sub-size, 28px) * var(--fit));
 }

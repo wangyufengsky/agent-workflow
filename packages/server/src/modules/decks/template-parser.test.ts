@@ -363,4 +363,76 @@ describe('parsePptxTemplate', () => {
       parsePptxTemplate(await nonPptZip.generateAsync({ type: 'nodebuffer' }), 'plain.zip'),
     ).rejects.toMatchObject({ code: ErrorCode.DeckTemplateInvalid });
   });
+
+  it('超过 40 页的演示文稿仍保留最后一页尾页与未使用的母版版式', async () => {
+    const zip = new JSZip();
+    const total = 45;
+    const sldIds = Array.from({ length: total }, (_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 1}"/>`).join('');
+    const rels = Array.from(
+      { length: total },
+      (_, i) =>
+        `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${i + 1}.xml"/>`,
+    ).join('');
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst>${sldIds}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/slideLayout1.xml',
+      `<?xml version="1.0"?><p:sldLayout type="obj" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld name="正文版式"><p:spTree/></p:cSld></p:sldLayout>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/slideLayout2.xml',
+      `<?xml version="1.0"?><p:sldLayout type="secHead" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld name="未使用的章节版式"><p:bg><p:bgPr><a:solidFill><a:srgbClr val="003A70"/></a:solidFill></p:bgPr></p:bg><p:spTree/></p:cSld></p:sldLayout>`,
+    );
+    const bodyRel = `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`;
+    for (let i = 1; i <= total; i++) {
+      const text = i === total ? '感谢聆听 · Q&amp;A' : `正文第 ${i} 页`;
+      zip.file(
+        `ppt/slides/slide${i}.xml`,
+        `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="838200" y="609600"/><a:ext cx="10515600" cy="1066800"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      );
+      zip.file(`ppt/slides/_rels/slide${i}.xml.rels`, bodyRel);
+    }
+
+    const parsed = await parsePptxTemplate(await zip.generateAsync({ type: 'nodebuffer' }), 'big.pptx');
+    const ids = parsed.result.candidates.map((c) => c.id);
+    expect(ids).toContain('slide-45');
+    expect(ids).toContain('layout-2');
+    expect(parsed.result.assignments.ending).toBe('slide-45');
+    expect(parsed.result.assignments.section).toBe('layout-2');
+  });
+
+  it('同版式同底色但页面级装饰不同的中间页不会被误去重', async () => {
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/><p:sldId id="258" r:id="rId3"/><p:sldId id="259" r:id="rId4"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide3.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide4.xml"/></Relationships>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/slideLayout1.xml',
+      `<?xml version="1.0"?><p:sldLayout type="obj" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld name="通用"><p:spTree/></p:cSld></p:sldLayout>`,
+    );
+    const rel = `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`;
+    const slideWithBar = (barColor: string) =>
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="9" name="Bar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="500000"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="${barColor}"/></a:solidFill></p:spPr></p:sp></p:spTree></p:cSld></p:sld>`;
+    zip.file('ppt/slides/slide1.xml', slideWithBar('00529B'));
+    zip.file('ppt/slides/slide2.xml', slideWithBar('00529B'));
+    zip.file('ppt/slides/slide3.xml', slideWithBar('D9261C'));
+    zip.file('ppt/slides/slide4.xml', slideWithBar('00529B'));
+    for (let i = 1; i <= 4; i++) zip.file(`ppt/slides/_rels/slide${i}.xml.rels`, rel);
+
+    const parsed = await parsePptxTemplate(await zip.generateAsync({ type: 'nodebuffer' }), 'multi-chrome.pptx');
+    const ids = parsed.result.candidates.map((c) => c.id);
+    expect(ids).toContain('slide-2');
+    expect(ids).toContain('slide-3');
+  });
 });
