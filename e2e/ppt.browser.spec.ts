@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { inflateRawSync } from 'node:zlib';
+import { crc32 } from 'node:zlib';
 import { ErrorCode } from '@aw/shared';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
@@ -16,6 +17,7 @@ import {
   queueAssistantTurn,
   queueWriterTurn,
 } from './helpers.ts';
+import { unzipEntries } from './ppt-zip.ts';
 
 // J20 (23 §13): from a project to a PPT — the outline written, edited and confirmed, the pages made one by one, a page
 // edited by hand, revised by the AI and restored, another theme, the PowerPoint export, the show and the print view.
@@ -25,35 +27,151 @@ const tool = (name: string, args: Record<string, unknown>): FakeStep => ({ type:
 const slide = (page: number, content: Record<string, unknown>, notes = ''): FakeStep =>
   tool('submit_slide', { page, content, notes });
 
-/** Entries of an OOXML zip, inflated, so the test checks what PowerPoint will actually read. */
-function unzipEntries(bytes: Buffer): Map<string, Buffer> {
-  const directoryEnd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  if (directoryEnd < 0) throw new Error('Missing ZIP directory');
-  const count = bytes.readUInt16LE(directoryEnd + 10);
-  let position = bytes.readUInt32LE(directoryEnd + 16);
-  const entries = new Map<string, Buffer>();
-  for (let i = 0; i < count; i += 1) {
-    if (bytes.readUInt32LE(position) !== 0x02014b50) throw new Error('Invalid ZIP directory entry');
-    const method = bytes.readUInt16LE(position + 10);
-    const compressed = bytes.readUInt32LE(position + 20);
-    const nameLength = bytes.readUInt16LE(position + 28);
-    const extraLength = bytes.readUInt16LE(position + 30);
-    const commentLength = bytes.readUInt16LE(position + 32);
-    const local = bytes.readUInt32LE(position + 42);
-    const name = bytes.toString('utf8', position + 46, position + 46 + nameLength);
-    const localNameLength = bytes.readUInt16LE(local + 26);
-    const localExtraLength = bytes.readUInt16LE(local + 28);
-    const payload = bytes.subarray(
-      local + 30 + localNameLength + localExtraLength,
-      local + 30 + localNameLength + localExtraLength + compressed,
-    );
-    if (method === 0) entries.set(name, payload);
-    else if (method === 8) entries.set(name, inflateRawSync(payload));
-    else throw new Error(`Unexpected ZIP compression method ${method}`);
-    position += 46 + nameLength + extraLength + commentLength;
+/** A stored (uncompressed) ZIP with the minimal parts the backend imports as a custom PPTX template. */
+function templatePptx(): Buffer {
+  const background =
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAARSURBVBhXYxDRCPgPwgwwBgAxzAYtTNY4swAAAABJRU5ErkJggg==';
+  const foreground =
+    '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDyqiiivij+6z//2Q==';
+  const entries: Array<[string, string | Buffer]> = [
+    [
+      '[Content_Types].xml',
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Default Extension="png" ContentType="image/png"/>' +
+        '<Default Extension="jpeg" ContentType="image/jpeg"/>' +
+        '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>' +
+        '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>' +
+        '<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' +
+        '</Types>',
+    ],
+    [
+      '_rels/.rels',
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>' +
+        '</Relationships>',
+    ],
+    [
+      'ppt/presentation.xml',
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
+        'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+        '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>' +
+        '<p:sldSz cx="12192000" cy="6858000"/>' +
+        '</p:presentation>',
+    ],
+    [
+      'ppt/_rels/presentation.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>' +
+        '</Relationships>',
+    ],
+    [
+      'ppt/theme/theme1.xml',
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="E2E Template">' +
+        '<a:themeElements><a:clrScheme name="E2E Template">' +
+        '<a:dk1><a:sysClr val="windowText" lastClr="202020"/></a:dk1>' +
+        '<a:lt1><a:srgbClr val="F7F1E3"/></a:lt1>' +
+        '<a:dk2><a:srgbClr val="23343B"/></a:dk2>' +
+        '<a:lt2><a:srgbClr val="FFFFFF"/></a:lt2>' +
+        '<a:accent1><a:srgbClr val="9C3D18"/></a:accent1>' +
+        '</a:clrScheme><a:fontScheme name="E2E Template">' +
+        '<a:majorFont><a:latin typeface="Aptos"/><a:ea typeface="SimSun"/></a:majorFont>' +
+        '<a:minorFont><a:latin typeface="Aptos"/><a:ea typeface="SimSun"/></a:minorFont>' +
+        '</a:fontScheme></a:themeElements></a:theme>',
+    ],
+    [
+      'ppt/slideMasters/slideMaster1.xml',
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
+        'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+        '<p:cSld name="E2E Template Master">' +
+        '<p:bg><p:bgPr><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:bgPr></p:bg>' +
+        '<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
+        '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>' +
+        '<p:pic><p:nvPicPr><p:cNvPr id="2" name="Foreground"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>' +
+        '<p:blipFill><a:blip r:embed="rId3"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
+        '<p:spPr><a:xfrm><a:off x="838200" y="457200"/><a:ext cx="1524000" cy="762000"/></a:xfrm>' +
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>' +
+        '</p:spTree></p:cSld></p:sldMaster>',
+    ],
+    [
+      'ppt/slideMasters/_rels/slideMaster1.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>' +
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>' +
+        '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image2.jpeg"/>' +
+        '</Relationships>',
+    ],
+    ['ppt/media/image1.png', Buffer.from(background, 'base64')],
+    ['ppt/media/image2.jpeg', Buffer.from(foreground, 'base64')],
+  ];
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, content] of entries) {
+    const fileName = Buffer.from(name, 'utf8');
+    const data = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
+    const checksum = crc32(data) >>> 0;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(0, 10);
+    local.writeUInt16LE(0x0021, 12);
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(fileName.length, 26);
+    local.writeUInt16LE(0, 28);
+    locals.push(local, fileName, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt16LE(0, 12);
+    central.writeUInt16LE(0x0021, 14);
+    central.writeUInt32LE(checksum, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(fileName.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, fileName);
+    offset += local.length + fileName.length + data.length;
   }
-  return entries;
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0, 4);
+  end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(0, 20);
+  return Buffer.concat([...locals, directory, end]);
 }
+
+const rgbOf = (hex: string): string => {
+  const value = Number.parseInt(hex.slice(1), 16);
+  return `rgb(${(value >> 16) & 0xff}, ${(value >> 8) & 0xff}, ${value & 0xff})`;
+};
 
 test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
 
@@ -206,13 +324,13 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   expect(spdbNotesXml).toContain('先讲现象');
 
   // Another theme: shown at once, nothing is made again; the chosen theme survives a reload.
-  await page.getByLabel('风格').selectOption('default');
+  await page.getByLabel('风格').selectOption('theme:default');
   await expect
     .poll(() => preview.getByTestId('slide-canvas').evaluate((el) => getComputedStyle(el).backgroundColor))
     .toBe('rgb(14, 15, 18)');
   await expect(preview.locator('img[data-spdb-asset]')).toHaveCount(0);
   await page.reload();
-  await expect(page.getByLabel('风格')).toHaveValue('default');
+  await expect(page.getByLabel('风格')).toHaveValue('theme:default');
   await expect(preview.getByTestId('slide-canvas')).toHaveAttribute('data-deck-theme', 'default');
   await expect(preview.locator('img[data-spdb-asset]')).toHaveCount(0);
   await page.getByRole('button', { name: '第 2 页 接口为什么慢' }).click();
@@ -231,7 +349,7 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   expect([...entries.keys()].filter((name) => /^ppt\/media\/.+/.test(name))).toHaveLength(0);
 
   // Back to the bank template for the show and the print view.
-  await page.getByLabel('风格').selectOption('spdb_bank');
+  await page.getByLabel('风格').selectOption('theme:spdb_bank');
   await expect
     .poll(() => preview.getByTestId('slide-canvas').evaluate((el) => getComputedStyle(el).backgroundColor))
     .toBe('rgb(255, 255, 255)');
@@ -335,6 +453,283 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
       ok: false,
       error: { code: ErrorCode.InternalError, message: 'forced image decode failure' },
     });
+});
+
+// J20b (23 §13, D240): a saved PPTX becomes a reusable custom template. Its palette, font and master pictures show in
+// the new-PP builder, survive creation and reload, switch cleanly with built-in themes, export as native PPTX layers,
+// print from the same snapshot, and remain on the deck after the catalog entry is deleted.
+test('J20b 上传已有 PPTX 生成自定义模板 → 自动选中 → 新建与切换 → 导出、打印 → 删除后保留文稿快照', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  const templateName = `客户模板 E2E ${randomUUID().slice(0, 8)}`;
+  type TemplateListItem = {
+    id: string;
+    name: string;
+    fontFamily: string | null;
+    palette: Record<string, string>;
+    decorations: Array<{
+      dataUrl: string;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      layer: string;
+    }>;
+  };
+  const listTemplates = async (): Promise<TemplateListItem[]> => {
+    const response = await request.get(`${API_BASE}/deck-templates`, { headers: AUTH });
+    expect(response.ok()).toBe(true);
+    return ((await response.json()) as { items: TemplateListItem[] }).items;
+  };
+  const existing = await listTemplates();
+  const beforeIds = new Set(existing.map((template) => template.id));
+  const project = await createProject(request, null);
+
+  try {
+    await page.goto(`/ppt/new?projectId=${project.id}`);
+    await expect(page.getByRole('heading', { name: '做一份 PPT' })).toBeVisible();
+    const picker = page.getByRole('radiogroup', { name: '风格' });
+    const upload = page.getByLabel('添加已有 PPT 生成模板');
+    await expect(picker.getByRole('radio')).toHaveCount(6);
+    await expect(picker.getByRole('radio').first()).toBeChecked();
+
+    // An invalid upload reports the template error and leaves both the picker and catalog untouched.
+    await upload.setInputFiles({
+      name: '损坏的模板.pptx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      buffer: Buffer.from('not a PowerPoint package'),
+    });
+    await expect(page.getByRole('alert').filter({ hasText: '无法生成模板' })).toBeVisible();
+    await expect(picker.getByRole('radio')).toHaveCount(6);
+    expect((await listTemplates()).map((template) => template.id).sort()).toEqual([...beforeIds].sort());
+
+    // A valid 16:9 PPTX supplies a system theme colour, a CJK font and two master pictures.
+    const sourcePptx = templatePptx();
+    await upload.setInputFiles({
+      name: `${templateName}.pptx`,
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      buffer: sourcePptx,
+    });
+    await expect(picker.getByRole('radio')).toHaveCount(7);
+    const customRadio = picker.getByRole('radio').last();
+    await expect(customRadio).toBeChecked();
+    const created = (await listTemplates()).find((template) => template.name === templateName);
+    if (created === undefined) throw new Error('Expected the uploaded template in the catalog');
+    expect(created.fontFamily).toBe('SimSun');
+    expect(created.decorations).toMatchObject([
+      { layer: 'background', x: 0, y: 0, w: 1280, h: 720 },
+      { layer: 'foreground', x: 88, y: 48, w: 160, h: 80 },
+    ]);
+    expect(created.decorations[0]?.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(created.decorations[1]?.dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+
+    const customCard = customRadio.locator('..');
+    await expect(customCard).toContainText(templateName);
+    const templateCanvas = customCard.getByTestId('slide-canvas');
+    await expect(templateCanvas).toHaveAttribute('data-deck-template', created.id);
+    await expect(templateCanvas).toHaveAttribute('data-deck-theme', 'default');
+    await expect(customCard.locator('img[data-deck-asset="background"]')).toHaveCount(1);
+    await expect(customCard.locator('img[data-deck-asset="foreground"]')).toHaveCount(1);
+    await expect
+      .poll(() => templateCanvas.evaluate((el) => getComputedStyle(el).backgroundColor))
+      .toBe(rgbOf(created.palette.bg ?? ''));
+    await expect.poll(() => templateCanvas.evaluate((el) => getComputedStyle(el).fontFamily)).toContain('SimSun');
+
+    // Create a deck from the auto-selected custom template and confirm its snapshot through the API.
+    await queueWriterTurn(request, project, [
+      tool('submit_outline', {
+        title: '自定义模板验收',
+        understanding: { audience: '项目团队', duration: '约 5 分钟', assumptions: [] },
+        slides: [
+          { layout: 'cover', title: '自定义模板验收', points: ['母版配色与前景装饰'] },
+          { layout: 'table', title: '原生内容核对', points: ['表格保持可编辑'] },
+        ],
+      }),
+    ]);
+    await page.getByLabel('这份 PPT 讲什么').fill('验证导入 PPT 的自定义模板从预览到导出');
+    await page.getByRole('button', { name: /^生成大纲/ }).click();
+    await expect(page).toHaveURL(/\/ppt\/[0-9a-f-]+$/);
+    const deckId = new URL(page.url()).pathname.split('/').at(-1);
+    if (deckId === undefined || deckId === '') throw new Error('Expected the created deck id');
+    const storedResponse = await request.get(`${API_BASE}/decks/${deckId}`, { headers: AUTH });
+    expect(storedResponse.ok()).toBe(true);
+    const stored = await storedResponse.json();
+    expect(stored).toMatchObject({
+      id: deckId,
+      theme: 'default',
+      template: { id: created.id, name: templateName, fontFamily: 'SimSun', palette: created.palette },
+    });
+    expect(stored.template.decorations).toHaveLength(2);
+
+    await queueWriterTurn(request, project, [
+      slide(1, { layout: 'cover', title: '自定义模板验收', subtitle: '从已有 PPT 生成模板' }, '先展示模板外观。'),
+      slide(
+        2,
+        {
+          layout: 'table',
+          title: '原生内容核对',
+          columns: ['检查项', '结果'],
+          rows: [
+            ['正文', '原生文本'],
+            ['表格', '原生可编辑'],
+          ],
+        },
+        '逐项核对表格数据。',
+      ),
+    ]);
+    await page.getByRole('button', { name: '确认大纲，开始制作' }).click();
+    await expect(page.getByTestId('slide-thumb')).toHaveCount(2);
+
+    const preview = page.getByTestId('slide-preview');
+    let previewCanvas = preview.getByTestId('slide-canvas');
+    await expect(previewCanvas).toHaveAttribute('data-deck-template', created.id);
+    await expect(previewCanvas).toHaveAttribute('data-deck-theme', 'default');
+    await expect(preview.locator('img[data-spdb-asset]')).toHaveCount(0);
+    await expect(preview.locator('img[data-deck-asset="background"]')).toHaveCount(1);
+    await expect(preview.locator('img[data-deck-asset="foreground"]')).toHaveCount(1);
+    await expect
+      .poll(() =>
+        preview
+          .locator('img[data-deck-asset]')
+          .evaluateAll((images) => images.every((image) => (image as HTMLImageElement).naturalWidth > 0)),
+      )
+      .toBe(true);
+    await expect
+      .poll(() => previewCanvas.evaluate((el) => getComputedStyle(el).backgroundColor))
+      .toBe(rgbOf(created.palette.bg ?? ''));
+    await expect.poll(() => previewCanvas.evaluate((el) => getComputedStyle(el).fontFamily)).toContain('SimSun');
+    expect(
+      await previewCanvas.evaluate((canvas) => {
+        const background = canvas.querySelector<HTMLElement>('img[data-deck-asset="background"]');
+        const content = background?.parentElement?.nextElementSibling ?? null;
+        const foreground = canvas.querySelector<HTMLElement>('img[data-deck-asset="foreground"]');
+        return [background, content, foreground].map((element) =>
+          element === null ? null : getComputedStyle(element).zIndex,
+        );
+      }),
+    ).toEqual(['0', '1', '2']);
+
+    const style = page.getByLabel('风格');
+    await expect(style).toHaveValue(`template:${created.id}`);
+    await page.reload();
+    previewCanvas = page.getByTestId('slide-preview').getByTestId('slide-canvas');
+    await expect(previewCanvas).toHaveAttribute('data-deck-template', created.id);
+    await expect(page.getByLabel('风格')).toHaveValue(`template:${created.id}`);
+    await expect(page.locator('img[data-deck-asset]').first()).toBeVisible();
+
+    // Switching to a built-in style clears the snapshot; selecting the saved template restores it.
+    await page.getByLabel('风格').selectOption('theme:default');
+    await expect(page.getByLabel('风格')).toHaveValue('theme:default');
+    await expect(previewCanvas).not.toHaveAttribute('data-deck-template', created.id);
+    await expect(previewCanvas).toHaveAttribute('data-deck-theme', 'default');
+    await expect(page.getByTestId('slide-preview').locator('img[data-deck-asset]')).toHaveCount(0);
+    const builtInResponse = await request.get(`${API_BASE}/decks/${deckId}`, { headers: AUTH });
+    expect((await builtInResponse.json()).template).toBeNull();
+    await page.getByLabel('风格').selectOption(`template:${created.id}`);
+    await expect(previewCanvas).toHaveAttribute('data-deck-template', created.id);
+    await expect(page.getByTestId('slide-preview').locator('img[data-deck-asset]')).toHaveCount(2);
+
+    // Export keeps both decoration layers and the native text/table while deduplicating repeated slide media.
+    const exportButton = page.getByRole('button', { name: '导出 PowerPoint' });
+    await expect(exportButton).toBeEnabled();
+    const downloaded = page.waitForEvent('download');
+    await exportButton.click();
+    const file = await downloaded;
+    expect(file.suggestedFilename()).toBe('自定义模板验收.pptx');
+    const entries = unzipEntries(readFileSync(await file.path()));
+    const slides = [...entries.entries()].filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name));
+    expect(slides).toHaveLength(2);
+    const slideXml = slides.map(([, bytes]) => bytes.toString('utf8')).join('\n');
+    expect(slideXml).toContain('自定义模板验收');
+    expect(slideXml).toContain('原生可编辑');
+    expect(slideXml.match(/<a:tbl>/g)).toHaveLength(1);
+    expect(slideXml).toContain('SimSun');
+    expect(slideXml.toUpperCase()).toContain((created.palette.ink ?? '').slice(1).toUpperCase());
+    expect(slideXml).not.toContain('SPDB_BANK');
+    for (const [name, bytes] of slides) {
+      const xml = bytes.toString('utf8');
+      const objects = xml.match(/<p:(?:sp|graphicFrame|pic|grpSp|cxnSp)>/g) ?? [];
+      expect(objects.filter((object) => object === '<p:pic>')).toHaveLength(1);
+      expect(objects.at(-1)).toBe('<p:pic>');
+      if (name.endsWith('slide2.xml')) expect(objects).toContain('<p:graphicFrame>');
+      const rels = entries.get(`${name.replace('slides/', 'slides/_rels/')}.rels`)?.toString('utf8') ?? '';
+      expect(rels).toContain('Target="../slideLayouts/slideLayout2.xml"');
+      expect(rels).toMatch(/Target="\.\.\/media\/image-\d+-\d+\.jpeg"/);
+      expect(rels).not.toMatch(/Target="\.\.\/media\/image-\d+-\d+\.png"/);
+    }
+    const customLayout = [...entries.entries()].find(
+      ([name, bytes]) =>
+        name.startsWith('ppt/slideLayouts/slideLayout') &&
+        bytes.toString('utf8').includes('name="CUSTOM_TEMPLATE_BODY"'),
+    );
+    if (customLayout === undefined) throw new Error('Expected the custom template layout');
+    const layoutXml = customLayout[1].toString('utf8');
+    expect(layoutXml.match(/<p:pic>/g)).toHaveLength(1);
+    expect(layoutXml.toUpperCase()).toContain((created.palette.bg ?? '').slice(1).toUpperCase());
+    expect(layoutXml).not.toContain('SPDB_BANK');
+    const media = [...entries.entries()].filter(([name]) => /^ppt\/media\/.+/.test(name));
+    expect(media).toHaveLength(2);
+    expect(media.map(([name]) => name.split('.').at(-1)).sort()).toEqual(['jpeg', 'png']);
+    expect(media.find(([name]) => name.endsWith('.png'))?.[1].subarray(0, 8)).toEqual(
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    );
+    expect(media.find(([name]) => name.endsWith('.jpeg'))?.[1].subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    const notesXml = [...entries.entries()]
+      .filter(([name]) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(name))
+      .map(([, bytes]) => bytes.toString('utf8'))
+      .join('\n');
+    expect(notesXml).toContain('逐项核对表格数据。');
+
+    // Print renders the same snapshot and waits for both master layers on every page.
+    await page.goto(`/ppt/${deckId}/print`);
+    const print = page.getByTestId('ppt-print');
+    await expect(print.getByTestId('slide-canvas')).toHaveCount(2);
+    const printedAssets = print.locator('img[data-deck-asset]');
+    await expect(printedAssets).toHaveCount(4);
+    await expect(print.locator('img[data-spdb-asset]')).toHaveCount(0);
+    await expect
+      .poll(() =>
+        printedAssets.evaluateAll((images) => images.every((image) => (image as HTMLImageElement).naturalWidth > 0)),
+      )
+      .toBe(true);
+
+    // Delete the selected template in the new-PP builder: it falls back to the default bank theme.
+    await page.goto(`/ppt/new?projectId=${project.id}`);
+    const freshPicker = page.getByRole('radiogroup', { name: '风格' });
+    await expect(freshPicker.getByRole('radio')).toHaveCount(7);
+    const selectedCustom = freshPicker.getByRole('radio').last();
+    await selectedCustom.locator('..').click();
+    await expect(selectedCustom).toBeChecked();
+    await page.getByRole('button', { name: `删除模板 ${templateName}` }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(templateName);
+    await dialog.getByRole('button', { name: '删除', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(freshPicker.getByRole('radio')).toHaveCount(6);
+    await expect(freshPicker.getByRole('radio').first()).toBeChecked();
+    expect((await listTemplates()).some((template) => template.id === created.id)).toBe(false);
+
+    // The existing deck keeps its immutable snapshot and shows the saved-in-deck option after catalog deletion.
+    await page.goto(`/ppt/${deckId}`);
+    previewCanvas = page.getByTestId('slide-preview').getByTestId('slide-canvas');
+    await expect(previewCanvas).toHaveAttribute('data-deck-template', created.id);
+    await expect(page.getByTestId('slide-preview').locator('img[data-deck-asset]')).toHaveCount(2);
+    await expect
+      .poll(() => previewCanvas.evaluate((el) => getComputedStyle(el).backgroundColor))
+      .toBe(rgbOf(created.palette.bg ?? ''));
+    const savedStyle = page.getByLabel('风格');
+    await expect(savedStyle).toHaveValue(`template:${created.id}`);
+    await expect(savedStyle.locator('option:checked')).toHaveText(`${templateName}（已保存到这份 PPT）`);
+  } finally {
+    const remaining = await listTemplates();
+    for (const template of remaining) {
+      if (!beforeIds.has(template.id) || template.name === templateName) {
+        await request.delete(`${API_BASE}/deck-templates/${template.id}`, { headers: AUTH });
+      }
+    }
+  }
 });
 
 test('J32 网页资料：输入地址添加网页 → 生成大纲，网页正文按网站规则只读读取一次并保存（29 §2.8）', async ({

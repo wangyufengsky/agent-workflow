@@ -1,8 +1,16 @@
-import { createInflateRaw, inflateRawSync } from 'node:zlib';
+import { crc32, createInflateRaw, inflateRawSync } from 'node:zlib';
 import { AppError, AttachmentLimit, AttachmentParseFailure, ErrorCode } from '@aw/shared';
 
 /** One file in a zip, as its central directory describes it. */
-export type ZipEntry = { name: string; method: number; compressedSize: number; size: number; localOffset: number };
+export type ZipEntry = {
+  name: string;
+  method: number;
+  compressedSize: number;
+  size: number;
+  localOffset: number;
+  /** Central-directory CRC-32; optional for hand-built test entries. */
+  crc32?: number;
+};
 
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_FILE_HEADER = 0x02014b50;
@@ -42,6 +50,7 @@ export function zipEntries(bytes: Buffer): ZipEntry[] {
       method: bytes.readUInt16LE(at + 10),
       compressedSize: bytes.readUInt32LE(at + 20),
       size: bytes.readUInt32LE(at + 24),
+      crc32: bytes.readUInt32LE(at + 16),
       localOffset: bytes.readUInt32LE(at + 42),
       name: bytes.toString('utf8', at + 46, at + 46 + nameLength),
     };
@@ -76,6 +85,41 @@ export function readZipEntry(bytes: Buffer, entry: ZipEntry, maxBytes: number): 
   }
 }
 
+/**
+ * Same as `readZipEntry`, but an entry whose real content exceeds `maxBytes` reports `AttachmentTooLarge`
+ * instead of corruption. The central directory can lie about the size, so templates need the actual bound.
+ */
+export function readZipEntryWithinLimit(bytes: Buffer, entry: ZipEntry, maxBytes: number): Buffer {
+  const data = packedData(bytes, entry);
+  const verify = (result: Buffer): Buffer => {
+    if (entry.crc32 !== undefined && crc32(result) >>> 0 !== entry.crc32) {
+      throw corrupt(`CRC mismatch for ${entry.name}`);
+    }
+    return result;
+  };
+  if (entry.method === STORED) {
+    if (data.length > maxBytes) {
+      throw new AppError(ErrorCode.AttachmentTooLarge, 'Stored zip entry exceeds its limit', {
+        reason: AttachmentLimit.Bytes,
+        limit: maxBytes,
+      });
+    }
+    return verify(data);
+  }
+  try {
+    return verify(inflateRawSync(data, { maxOutputLength: maxBytes }));
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    if (err instanceof Error && 'code' in err && err.code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new AppError(ErrorCode.AttachmentTooLarge, 'Inflated zip entry exceeds its limit', {
+        reason: AttachmentLimit.Bytes,
+        limit: maxBytes,
+      });
+    }
+    throw corrupt(`Cannot inflate ${entry.name}: ${String(err)}`);
+  }
+}
+
 export function assertUnzippedSize(size: number, limit: number): void {
   if (size > limit) {
     throw new AppError(ErrorCode.AttachmentTooLarge, 'Unzipped size limit exceeded', {
@@ -100,16 +144,26 @@ export async function assertUnzipsWithin(bytes: Buffer, entries: readonly ZipEnt
     const data = packedData(bytes, entry);
     if (entry.method === STORED) {
       count(data.length);
+      if (entry.crc32 !== undefined && crc32(data) >>> 0 !== entry.crc32) {
+        throw corrupt(`CRC mismatch for ${entry.name}`);
+      }
       continue;
     }
     const inflate = createInflateRaw();
     inflate.end(data);
+    let checksum = 0;
     try {
       // Leaving the loop early (over the limit) destroys the stream.
-      for await (const chunk of inflate as AsyncIterable<Buffer>) count(chunk.length);
+      for await (const chunk of inflate as AsyncIterable<Buffer>) {
+        count(chunk.length);
+        checksum = crc32(chunk, checksum);
+      }
     } catch (err) {
       if (err instanceof AppError) throw err;
       throw corrupt(`Cannot inflate ${entry.name}: ${String(err)}`);
+    }
+    if (entry.crc32 !== undefined && checksum >>> 0 !== entry.crc32) {
+      throw corrupt(`CRC mismatch for ${entry.name}`);
     }
   }
   return total;

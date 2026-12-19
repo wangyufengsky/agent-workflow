@@ -1,8 +1,10 @@
 import {
   type DeckMaterialKind,
+  type DeckTemplateSnapshotDTO,
   type DeckThemeId,
   type DeckUnderstanding,
   deckMaterialKindSchema,
+  deckTemplateSnapshotSchema,
   deckThemeIdSchema,
   deckUnderstandingSchema,
   type SlideContent,
@@ -20,8 +22,9 @@ type SlideRow = typeof deckSlidesTable.$inferSelect;
 type RunRow = typeof deckRunsTable.$inferSelect;
 type MaterialRow = typeof deckMaterialsTable.$inferSelect;
 
-export type Deck = Omit<DeckRow, 'theme' | 'understanding'> & {
+export type Deck = Omit<DeckRow, 'theme' | 'template' | 'understanding'> & {
   theme: DeckThemeId;
+  template: DeckTemplateSnapshotDTO | null;
   understanding: DeckUnderstanding | null;
 };
 /** What「恢复上一版」brings back. */
@@ -41,9 +44,10 @@ const versionSchema = z.object({ content: slideContentSchema, notes: z.string() 
 
 // JSON columns are parsed at the boundary (06 §9).
 const json = <T>(schema: z.ZodType<T>, value: string): T => schema.parse(JSON.parse(value));
-const toDeck = ({ theme, understanding, ...row }: DeckRow): Deck => ({
+const toDeck = ({ theme, template, understanding, ...row }: DeckRow): Deck => ({
   ...row,
   theme: deckThemeIdSchema.parse(theme),
+  template: template === null ? null : json(deckTemplateSnapshotSchema, template),
   understanding: understanding === null ? null : json(deckUnderstandingSchema, understanding),
 });
 const toSlide = ({ layout, points, content, previous, ...row }: SlideRow): Slide => ({
@@ -71,10 +75,12 @@ export function createDecksRepo(db: DbExecutor) {
 
   return {
     insertDeck(deck: Deck): void {
+      const { template, understanding, ...rest } = deck;
       db.insert(d)
         .values({
-          ...deck,
-          understanding: deck.understanding === null ? null : JSON.stringify(deck.understanding),
+          ...rest,
+          template: template === null ? null : JSON.stringify(template),
+          understanding: understanding === null ? null : JSON.stringify(understanding),
         })
         .run();
     },
@@ -85,13 +91,17 @@ export function createDecksRepo(db: DbExecutor) {
     updateDeck(
       id: string,
       patch: Partial<
-        Pick<Deck, 'title' | 'titleEdited' | 'theme' | 'understanding' | 'outlineConfirmedAt' | 'updatedAt'>
+        Pick<
+          Deck,
+          'title' | 'titleEdited' | 'theme' | 'template' | 'understanding' | 'outlineConfirmedAt' | 'updatedAt'
+        >
       >,
     ): void {
-      const { understanding, ...rest } = patch;
+      const { template, understanding, ...rest } = patch;
       db.update(d)
         .set({
           ...rest,
+          ...(template === undefined ? {} : { template: template === null ? null : JSON.stringify(template) }),
           ...(understanding === undefined
             ? {}
             : { understanding: understanding === null ? null : JSON.stringify(understanding) }),

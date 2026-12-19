@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { defineOperationContract } from './define.ts';
+import { assistantOutputOf, defineOperationContract } from './define.ts';
 
 const base = {
   id: 'things.create',
@@ -24,5 +24,19 @@ describe('defineOperationContract', () => {
 
     const op = defineOperationContract({ ...base, risk: 'write', credentialFields: ['token'] });
     expect(op.credentialFields).toEqual(['token']);
+  });
+
+  it('assistantOutputOf 只投影助手看到的输出，不影响原始结果', () => {
+    const output = { id: 'thing-1', images: ['data:image/png;base64,AAAA'] };
+    const plain = defineOperationContract({ ...base, risk: 'read', credentialFields: [] });
+    const projected = defineOperationContract({
+      ...base,
+      risk: 'read',
+      credentialFields: [],
+      assistantOutput: ({ id }) => ({ id, images: [] }),
+    });
+    expect(assistantOutputOf(plain, output)).toBe(output);
+    expect(assistantOutputOf(projected, output)).toEqual({ id: 'thing-1', images: [] });
+    expect(output.images).toHaveLength(1);
   });
 });

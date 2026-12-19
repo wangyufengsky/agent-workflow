@@ -717,7 +717,7 @@ payload / response：
 
 ## 4d. PPT（v1.2）
 
-见 [23-ppt.md §3](23-ppt.md#3-数据模型)，迁移 `0013_decks`。PPT 没有状态列，显示状态由页面与最近一次 AI 工作的尝试推导（23 §4.3）。
+见 [23-ppt.md §3](23-ppt.md#3-数据模型)，迁移 `0013_decks`。自定义模板导入由 `0080_crazy_nick_fury` 为 `decks` 增加可空 `template` 并创建 `deck_templates`。PPT 没有状态列，显示状态由页面与最近一次 AI 工作的尝试推导（23 §4.3）。
 
 ### decks
 
@@ -729,12 +729,28 @@ payload / response：
 | title_edited | INTEGER(bool) | 用户改过名 |
 | brief | TEXT | 要求原文 |
 | slide_count_target | INTEGER NULL | 指定的页数；NULL = AI 决定 |
-| theme | TEXT | `DeckThemeId`：`spdb_bank` 或原五项 `ThemeId`。新值无需迁移，旧稿保存的值继续按原样读取；D154 已将旧 `spdb` 迁移为 `deepseek`，本次保留该历史迁移 |
+| theme | TEXT | `DeckThemeId`：`spdb_bank` 或原五项 `ThemeId`。使用自定义模板时底层保存 `default`，外观由非空 `template` 覆盖；新值无需迁移，旧稿保存的值继续按原样读取；D154 已将旧 `spdb` 迁移为 `deepseek`，本次保留该历史迁移 |
+| template | TEXT(JSON) NULL | `DeckTemplateSnapshotDTO`：`{ id, name, palette, fontFamily, decorations }`。创建或切换自定义模板时保存的不可变外观快照；使用内置主题时为 NULL。目录模板删除或改名不影响此列 |
 | understanding | TEXT(JSON) NULL | `DeckUnderstanding`，随大纲提交 |
 | outline_confirmed_at | INTEGER NULL | 只写一次：之前为大纲阶段，之后为制作阶段 |
 | created_at / updated_at | INTEGER | 列表按 `updated_at` 倒序 |
 
 索引：`(project_id)`、`(updated_at)`。
+
+### deck_templates
+
+应用级自定义模板目录，由上传的 16:9 `.pptx` 在内存中提取，不关联项目。原始文件不落盘。
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | TEXT PK | |
+| name | TEXT | 模板名称，取自 URL 编码的上传文件名。去掉路径和控制字符，最多 80 个 UTF-16 单元；空名称使用 `自定义模板` |
+| palette | TEXT(JSON) | 十色 `DeckSlidePaletteDTO`：`bg` `surface` `ink` `sub` `accent` `fill` `onFill` `line` `codeBg` `codeInk`，均为不透明 `#rrggbb` 且满足对比度要求 |
+| font_family | TEXT NULL | 提取出的参考字体名，最多 `DECK_TEMPLATE_FONT_MAX_CHARS`；只存名称，不嵌入字体文件 |
+| decorations | TEXT(JSON) | `DeckTemplateDecorationDTO[]`：去重后最多 4 张母版 PNG/JPEG 的 data URL、1280×720 画布上的 `x` / `y` / `w` / `h` 与 `layer`（`background` / `foreground`）；单张 ≤ 512 KiB、总量 ≤ 1 MiB、边长 ≤ 8192 且总像素 ≤ 16,777,216 |
+| created_at | INTEGER | 创建时间 |
+
+索引：`(created_at)`。模板目录最多 50 项。`decks.template` 保存创建或切换时从本表复制的快照，两处不设外键，因此删除目录项不会破坏已有 PPT。
 
 ### deck_materials
 
@@ -884,6 +900,7 @@ payload / response：
 - 删除定时任务：删除其运行记录，关闭其未处理的 `schedule_failure` 条目（dismissed）；开出的任务保留。
 - 删除知识对话：要求没有研究中的一轮；删除轮次、其尝试（权限条目随之级联）与 `runs/knowledge/<attemptId>.jsonl`。
 - 删除 PPT：要求没有进行中的 AI 工作（`DECK_BUSY`）；删除其尝试（会话流 `runs/ppt/<attemptId>.jsonl` 随之删除，权限条目级联），再删除 PPT（页面、资料、工作记录级联）。删除项目时 PPT 的 `project_id` 置空。
+- 删除自定义模板：只删除 `deck_templates` 的目录项并释放一个模板名额。已有 PPT 的 `decks.template` 是独立快照，不随删除变化。删除 PPT 或项目也不删除全局模板目录。
 - 删除助手对话：先停止并删除底层 opencode 会话（含待清理旧会话），失败保留本地对话；成功后级联删除其确认，并删除 `assistant/conversations/<id>.jsonl` 与 `assistant/files/<id>/`。
 - 任务终态后 worktree 删除，但任务、计划、节点、尝试、会话流保留（供回看）。
 - 不做自动过期清理（v1）。设置页显示数据目录占用。

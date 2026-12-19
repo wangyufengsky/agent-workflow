@@ -14,6 +14,7 @@ import {
   createDesignOp,
   createProjectOp,
   createTaskOp,
+  DECK_TEMPLATE_NAME_HEADER,
   DeckMaterialKind,
   DeckThemeId,
   DesignSectionKind,
@@ -23,6 +24,7 @@ import {
   GitReviewTarget,
   generateDeckOp,
   generateDesignOp,
+  getDeckOp,
   getGitReviewOp,
   getProjectOp,
   getRequirementsOp,
@@ -54,6 +56,7 @@ import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo } from '../../../test/helpers/git.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { makePptx, ONE_BY_ONE_PNG } from '../../../test/helpers/pptx.ts';
 import { addProject, taskReaches, workflowId } from '../../../test/helpers/tasks.ts';
 import { runGit } from '../git/index.ts';
 
@@ -308,6 +311,54 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     });
     const cards = (await t.call(listConfirmationsOp, { id: conversationId })).body.items;
     expect(cards).toMatchObject([{ operationId: 'decks.create', status: 'pending', input }]);
+  });
+
+  it('自定义模板的母版图片不会进入助手工具结果、确认记录或模型消息', async () => {
+    const upload = await t.request({
+      method: 'POST',
+      url: '/deck-templates',
+      headers: {
+        'content-type': 'application/octet-stream',
+        [DECK_TEMPLATE_NAME_HEADER]: encodeURIComponent('品牌母版.pptx'),
+      },
+      payload: makePptx({
+        media: [{ id: 'logo', bytes: ONE_BY_ONE_PNG }],
+        masterBackgroundEmbed: 'logo',
+      }),
+    });
+    expect(upload.statusCode, upload.body).toBe(201);
+    const template = upload.json() as { id: string; name: string };
+
+    t.fake.enqueue(script().hang(), { agent: 'aw-slides' });
+    const created = await t.call(createDeckOp, { brief: '模板外观检查', templateId: template.id });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.template?.decorations).toHaveLength(1);
+    expect(created.body.template?.decorations[0]?.dataUrl).toMatch(/^data:image\/png;base64,/);
+
+    const read = await call('decks_get', { id: created.body.id });
+    expect(read.isError).toBe(false);
+    expect(read.body).toMatchObject({
+      template: { id: template.id, name: template.name, decorations: [] },
+    });
+    expect(JSON.stringify(read)).not.toContain('data:image/');
+
+    const asked = await call('decks_update', { id: created.body.id, title: '助手改名' });
+    expect(asked.body).toMatchObject({ status: 'needs_confirmation' });
+    const confirmed = await decide(String(asked.body.confirmation_id), 'confirm');
+    expect(confirmed.body).toMatchObject({
+      result: {
+        ok: true,
+        output: {
+          title: '助手改名',
+          template: { id: template.id, name: template.name, decorations: [] },
+        },
+      },
+    });
+    expect(JSON.stringify(confirmed.body)).not.toContain('data:image/');
+    expect(t.fake.prompts.at(-1)?.text).toContain('The user confirmed `decks_update`');
+    expect(t.fake.prompts.at(-1)?.text).not.toContain('data:image/');
+
+    expect((await t.call(getDeckOp, { id: created.body.id })).body.template?.decorations).toHaveLength(1);
   });
 
   it.each([PermissionMode.Full, PermissionMode.Ask])(

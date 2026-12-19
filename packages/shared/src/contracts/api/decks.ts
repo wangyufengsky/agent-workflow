@@ -5,6 +5,12 @@ import {
   DECK_MATERIALS_MAX,
   DECK_MATERIALS_MAX_CHARS,
   DECK_MAX_SLIDES,
+  DECK_TEMPLATE_CANVAS_HEIGHT,
+  DECK_TEMPLATE_CANVAS_WIDTH,
+  DECK_TEMPLATE_DECORATIONS_MAX,
+  DECK_TEMPLATE_FONT_MAX_CHARS,
+  DECK_TEMPLATE_IMAGE_DATA_URL_MAX_CHARS,
+  DECK_TEMPLATE_NAME_MAX_CHARS,
   DECK_TITLE_MAX_CHARS,
   LIST_PAGE_DEFAULT,
   LIST_PAGE_MAX,
@@ -14,6 +20,7 @@ import {
   deckMaterialKindSchema,
   deckRunKindSchema,
   deckStatusSchema,
+  deckTemplateLayerSchema,
   deckThemeIdSchema,
   slideLayoutSchema,
 } from '../../enums/deck.ts';
@@ -70,11 +77,69 @@ export const deckMaterialSchema = z.object({
 });
 export type DeckMaterialDTO = z.infer<typeof deckMaterialSchema>;
 
+const hexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/);
+
+/** The opaque colours an imported PPT theme maps to (23 §5.2). */
+export const deckSlidePaletteSchema = z.object({
+  bg: hexColorSchema,
+  surface: hexColorSchema,
+  ink: hexColorSchema,
+  sub: hexColorSchema,
+  accent: hexColorSchema,
+  fill: hexColorSchema,
+  onFill: hexColorSchema,
+  line: hexColorSchema,
+  codeBg: hexColorSchema,
+  codeInk: hexColorSchema,
+});
+export type DeckSlidePaletteDTO = z.infer<typeof deckSlidePaletteSchema>;
+
+/** The small, self-contained look of a custom template; summary lists omit the decorative images. */
+export const deckTemplateAppearanceSchema = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(DECK_TEMPLATE_NAME_MAX_CHARS),
+  palette: deckSlidePaletteSchema,
+  fontFamily: z.string().max(DECK_TEMPLATE_FONT_MAX_CHARS).nullable(),
+});
+export type DeckTemplateAppearanceDTO = z.infer<typeof deckTemplateAppearanceSchema>;
+
+/** One safe raster picture copied from the selected slide master, positioned on the 1280×720 canvas. */
+export const deckTemplateDecorationSchema = z.object({
+  dataUrl: z
+    .string()
+    .max(DECK_TEMPLATE_IMAGE_DATA_URL_MAX_CHARS)
+    .regex(/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/),
+  x: z.number().min(0).max(DECK_TEMPLATE_CANVAS_WIDTH),
+  y: z.number().min(0).max(DECK_TEMPLATE_CANVAS_HEIGHT),
+  w: z.number().positive().max(DECK_TEMPLATE_CANVAS_WIDTH),
+  h: z.number().positive().max(DECK_TEMPLATE_CANVAS_HEIGHT),
+  layer: deckTemplateLayerSchema,
+});
+export type DeckTemplateDecorationDTO = z.infer<typeof deckTemplateDecorationSchema>;
+
+export const deckTemplateSnapshotSchema = deckTemplateAppearanceSchema.extend({
+  decorations: z.array(deckTemplateDecorationSchema).max(DECK_TEMPLATE_DECORATIONS_MAX),
+});
+export type DeckTemplateSnapshotDTO = z.infer<typeof deckTemplateSnapshotSchema>;
+
+/** A saved custom template in the user's library. */
+export const deckTemplateSchema = deckTemplateSnapshotSchema.extend({
+  createdAt: z.number(),
+});
+export type DeckTemplateDTO = z.infer<typeof deckTemplateSchema>;
+
+export const listDeckTemplatesOutputSchema = z.object({ items: z.array(deckTemplateSchema) });
+export type ListDeckTemplatesOutput = z.infer<typeof listDeckTemplatesOutputSchema>;
+
+export const deleteDeckTemplateRequestSchema = z.object({ id: z.string().min(1) });
+
 export const deckSchema = z.object({
   id: z.string(),
   title: z.string(),
   brief: z.string(),
   theme: deckThemeIdSchema,
+  /** Immutable copy of the custom template used by this deck; null for a built-in theme. */
+  template: deckTemplateSnapshotSchema.nullable(),
   status: deckStatusSchema,
   slideCountTarget: z.number().nullable(),
   project: projectRef.nullable(),
@@ -93,6 +158,8 @@ export const deckSummarySchema = z.object({
   id: z.string(),
   title: z.string(),
   theme: deckThemeIdSchema,
+  /** Palette and font only: list pages stay small even when a deck has custom master images. */
+  template: deckTemplateAppearanceSchema.nullable(),
   status: deckStatusSchema,
   project: projectRef.nullable(),
   slideCount: z.number(),
@@ -141,6 +208,8 @@ export const createDeckRequestSchema = z.object({
   slideCount: z.number().int().min(1).max(DECK_MAX_SLIDES).optional(),
   /** Left out: the default PPT theme. */
   theme: deckThemeIdSchema.optional(),
+  /** A saved custom template; takes the place of a built-in theme when given. */
+  templateId: z.string().min(1).optional(),
   model: modelChoiceSchema,
 });
 export type CreateDeckRequest = z.infer<typeof createDeckRequestSchema>;
@@ -148,7 +217,10 @@ export type CreateDeckRequest = z.infer<typeof createDeckRequestSchema>;
 export const updateDeckRequestSchema = z.object({
   id: z.string(),
   title: z.string().trim().min(1).max(DECK_TITLE_MAX_CHARS).optional(),
+  /** A built-in theme clears any custom template snapshot. */
   theme: deckThemeIdSchema.optional(),
+  /** A saved template replaces the deck's look; null clears it and restores the default bank theme. */
+  templateId: z.string().min(1).nullable().optional(),
 });
 
 /** Without an instruction the outline is written again from the brief (after a failed outline). */

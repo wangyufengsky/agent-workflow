@@ -27,6 +27,34 @@
   text-align: left;
 }
 
+.slideContent {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+}
+
+.templateDecorations {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.templateAsset {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.templateBackground {
+  z-index: 0;
+}
+
+.templateForeground {
+  z-index: 2;
+}
+
 .placeholder {
   display: grid;
   place-items: center;
@@ -511,4 +539,9 @@
 .spdbBank .attribution {
   margin-top: 20px;
   font-size: 24px;
+}
+
+/* 自定义模板的背景图和底色需要延续到章节页，不能被整页的 surface 色块遮住。 */
+.canvas[data-deck-template] .section {
+  background: transparent;
 }

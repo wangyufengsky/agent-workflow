@@ -16,6 +16,8 @@ export const decksTable = sqliteTable(
     /** Pages asked for; null = the AI decides. */
     slideCountTarget: integer('slide_count_target'),
     theme: text('theme').notNull(),
+    /** JSON `DeckTemplateSnapshotDTO`; null when the deck uses a built-in theme. */
+    template: text('template'),
     /** JSON `DeckUnderstanding`, with the outline. */
     understanding: text('understanding'),
     /** Written once: before it the PPT is an outline, after it pages are made. */

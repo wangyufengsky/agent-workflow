@@ -8,6 +8,7 @@ import {
   AssistantConfirmationStatus,
   AssistantToolName,
   assistantConfirmationMachine,
+  assistantOutputOf,
   assistantToolName,
   createTaskOp,
   delegateConversationOp,
@@ -62,7 +63,7 @@ export async function runOperation(
 ): Promise<AssistantConfirmationResult> {
   try {
     const output = await execute();
-    return { ok: true, output: output === undefined ? null : output };
+    return { ok: true, output: output === undefined ? null : assistantOutputOf(impl.contract, output) };
   } catch (err) {
     if (err instanceof AppError) return { ok: false, error: err.toInfo() };
     log.error({ err, operationId: impl.contract.id }, 'assistant operation crashed');
@@ -144,14 +145,17 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         (delivered || (await conversations.approveOperation(conversationId, operationId, risk, input)));
       const previous = requestId === undefined ? undefined : repo.findConfirmation(requestId);
       if (previous && previous.status !== AssistantConfirmationStatus.Pending)
-        return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
+        return previous.result?.ok
+          ? assistantOutputOf(impl.contract, previous.result.output)
+          : { status: previous.status, confirmation_id: previous.id };
       if (!previous && approved) {
         const linked = deps.linkedTool(impl, { id: conversationId, seq: sourceSeq });
         const output = linked ? await linked.run(input) : await deps.run(conversationId, impl, input);
         delivered?.(output);
         if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
-        if (requestId) return deps.delegationProgress(conversationId, requestId) ?? output;
-        return deferred ? deferred(conversationId, output) : output;
+        if (requestId)
+          return deps.delegationProgress(conversationId, requestId) ?? assistantOutputOf(impl.contract, output);
+        return deferred ? deferred(conversationId, output) : assistantOutputOf(impl.contract, output);
       }
       const id = requestId ?? randomUUID();
       if (!previous) {

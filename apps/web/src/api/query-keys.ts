@@ -118,6 +118,8 @@ export const queryKeys = {
   knowledgeCitation: (turnId: string, index: number) => ['knowledge', 'citation', turnId, index],
   /** Every PPT query shares this prefix; `deck.updated` refreshes them all. */
   decks: ['decks'],
+  /** Saved custom PPT templates, separate from decks so deck events never refetch the library. */
+  deckTemplates: ['deck-templates'],
   deck: (id: string) => ['decks', 'detail', id],
   deckPages: (filter: Record<string, string | undefined>) => ['decks', 'list', filter],
   /** Every quality and usage query shares this prefix; task updates refresh them. */

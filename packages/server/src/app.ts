@@ -991,6 +991,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   tasks.registerRoutes(server);
   browser.registerRoutes(server);
   attachments.registerRoutes(server);
+  decks.registerRoutes(server);
   const operations: OperationImpl[] = [
     implement(getAssistantContextOp, ({ id }) => inspectContext(assistant.service.contextSource(id))),
     implement(getAttemptContextOp, ({ id }) => inspectContext(attempts.service.contextSource(id))),

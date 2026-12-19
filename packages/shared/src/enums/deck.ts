@@ -56,6 +56,14 @@ export const DeckMaterialKind = {
 export type DeckMaterialKind = (typeof DeckMaterialKind)[keyof typeof DeckMaterialKind];
 export const deckMaterialKindSchema = z.enum(DeckMaterialKind);
 
+/** How an imported master/layout picture is layered relative to the built-in slide body. */
+export const DeckTemplateLayer = {
+  Background: 'background',
+  Foreground: 'foreground',
+} as const;
+export type DeckTemplateLayer = (typeof DeckTemplateLayer)[keyof typeof DeckTemplateLayer];
+export const deckTemplateLayerSchema = z.enum(DeckTemplateLayer);
+
 /** The built-in layouts a page is written in (23 §5.1, D93). */
 export const SlideLayout = {
   Cover: 'cover',

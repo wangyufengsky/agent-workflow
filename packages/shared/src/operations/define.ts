@@ -41,6 +41,11 @@ export type OperationContract<I extends z.ZodObject = z.ZodObject, O extends z.Z
    * navigation card once the operation ran (D66).
    */
   produces?: { kind: EntityKind; ref(output: z.output<O>): { id: string; title: string } };
+  /**
+   * Projection of an operation's output before it reaches the assistant. REST responses and the UI keep the full
+   * output. Used for payloads that must not enter assistant transcripts or model context, such as imported template images.
+   */
+  assistantOutput?: (output: z.output<O>) => unknown;
 };
 
 export function defineOperationContract<I extends z.ZodObject, O extends z.ZodType>(
@@ -53,6 +58,11 @@ export function defineOperationContract<I extends z.ZodObject, O extends z.ZodTy
 export function producedEntity(contract: OperationContract, output: unknown): EntityRef | undefined {
   if (contract.produces === undefined) return undefined;
   return { kind: contract.produces.kind, ...contract.produces.ref(output) };
+}
+
+/** The operation output the assistant may see; unchanged unless the contract defines a projection. */
+export function assistantOutputOf(contract: OperationContract, output: unknown): unknown {
+  return contract.assistantOutput === undefined ? output : contract.assistantOutput(output);
 }
 
 /** Input fields the assistant never sees or sets (15 §5). */

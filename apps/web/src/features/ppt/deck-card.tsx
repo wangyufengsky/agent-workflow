@@ -17,7 +17,15 @@ export function DeckCard({ deck }: { deck: DeckSummaryDTO }) {
   return (
     <Link to={ROUTES.pptDeck} params={{ deckId: deck.id }} className={styles.deckCard} data-testid="deck-card">
       <div ref={thumb} className={styles.deckThumb}>
-        {width > 0 && <SlideView content={deck.cover} placeholder={deck.title} theme={deck.theme} width={width} />}
+        {width > 0 && (
+          <SlideView
+            content={deck.cover}
+            placeholder={deck.title}
+            theme={deck.theme}
+            template={deck.template}
+            width={width}
+          />
+        )}
       </div>
       <span className={`${styles.deckTitle} ellipsis`}>{deck.title}</span>
       <span className="row">

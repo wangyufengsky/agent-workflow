@@ -62,6 +62,19 @@
   gap: var(--s-3);
 }
 
+.themeItem {
+  position: relative;
+  display: flex;
+}
+
+.themeDelete {
+  position: absolute;
+  top: var(--s-2);
+  right: var(--s-2);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+}
+
 .themeOption {
   display: flex;
   flex-direction: column;

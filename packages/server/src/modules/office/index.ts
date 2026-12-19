@@ -22,6 +22,13 @@ import type { SheetPage, SheetPageRequest, SheetQuery, SheetQueryResult } from '
 export { detectFormat } from './office.detect.ts';
 export { OFFICE_TEXT_FILE, type OfficeFormat, OVERVIEW_FILE, WORKBOOK_FILE } from './office.job.ts';
 export type { SheetPage, SheetPageRequest, SheetQuery, SheetQueryResult } from './office.sheets.ts';
+export {
+  assertUnzipsWithin,
+  readZipEntry,
+  readZipEntryWithinLimit,
+  type ZipEntry,
+  zipEntries,
+} from './office.zip.ts';
 
 export type OfficeDeps = {
   clock: Clock;

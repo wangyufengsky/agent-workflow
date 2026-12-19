@@ -4,9 +4,11 @@ import {
   deckSchema,
   deckSlideRefSchema,
   deckSummarySchema,
+  deleteDeckTemplateRequestSchema,
   generateDeckRequestSchema,
   insertSlideRequestSchema,
   listDecksQuerySchema,
+  listDeckTemplatesOutputSchema,
   moveSlideRequestSchema,
   reviseOutlineRequestSchema,
   reviseSlidesRequestSchema,
@@ -23,6 +25,35 @@ const byId = z.object({ id: z.string() });
 const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 const deckRef = { id: InputRef.Deck } as const;
 const produces = { kind: EntityKind.Deck, ref: (d: z.output<typeof deckSchema>) => ({ id: d.id, title: d.title }) };
+const templateExposure = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
+/** Imported master images stay out of model context and assistant transcripts; UI and REST still receive the snapshot. */
+const deckForAssistant = (deck: z.output<typeof deckSchema>) => ({
+  ...deck,
+  template: deck.template === null ? null : { ...deck.template, decorations: [] },
+});
+const deckResult = { ...common, assistantOutput: deckForAssistant } as const;
+
+export const listDeckTemplatesOp = defineOperationContract({
+  ...templateExposure,
+  id: 'deckTemplates.list',
+  title: 'op.deckTemplates.list',
+  description: 'Saved custom PPT templates built from user-provided PowerPoint files, newest first',
+  input: z.object({}),
+  output: listDeckTemplatesOutputSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/deck-templates' },
+});
+
+export const deleteDeckTemplateOp = defineOperationContract({
+  ...templateExposure,
+  id: 'deckTemplates.delete',
+  title: 'op.deckTemplates.delete',
+  description: 'Delete a saved custom PPT template; PPTs already using it keep their saved appearance',
+  input: deleteDeckTemplateRequestSchema,
+  output: z.void(),
+  risk: OperationRisk.Write,
+  http: { method: 'DELETE', path: '/deck-templates/:id' },
+});
 
 export const listDecksOp = defineOperationContract({
   ...common,
@@ -36,7 +67,7 @@ export const listDecksOp = defineOperationContract({
 });
 
 export const getDeckOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.get',
   refs: deckRef,
   title: 'op.decks.get',
@@ -48,7 +79,7 @@ export const getDeckOp = defineOperationContract({
 });
 
 export const createDeckOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.create',
   refs: { projectId: InputRef.Project },
   title: 'op.decks.create',
@@ -56,6 +87,7 @@ export const createDeckOp = defineOperationContract({
     'Create a PPT from a brief and material such as pasted text, a task result, a specific document or spreadsheet ' +
     'version (artifact with taskId and artifactVersionId), a knowledge conversation, a project design (design with refId), ' +
     'or a completed Git review or comparison (git_review with refId). ' +
+    'A saved custom template can be selected with templateId; otherwise the default bank theme is used. ' +
     'The user confirms the outline before pages are made.',
   input: createDeckRequestSchema,
   output: deckSchema,
@@ -65,11 +97,11 @@ export const createDeckOp = defineOperationContract({
 });
 
 export const updateDeckOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.update',
   refs: deckRef,
   title: 'op.decks.update',
-  description: 'Rename a PPT or change its theme (no AI work; the pages are shown in the new theme at once)',
+  description: 'Rename a PPT or change its theme or custom template (no AI work; pages update their look at once)',
   input: updateDeckRequestSchema,
   output: deckSchema,
   risk: OperationRisk.Write,
@@ -77,7 +109,7 @@ export const updateDeckOp = defineOperationContract({
 });
 
 export const reviseOutlineOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.reviseOutline',
   refs: deckRef,
   title: 'op.decks.reviseOutline',
@@ -90,7 +122,7 @@ export const reviseOutlineOp = defineOperationContract({
 });
 
 export const updateOutlineOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.updateOutline',
   refs: deckRef,
   title: 'op.decks.updateOutline',
@@ -102,7 +134,7 @@ export const updateOutlineOp = defineOperationContract({
 });
 
 export const generateDeckOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.generate',
   refs: deckRef,
   title: 'op.decks.generate',
@@ -115,7 +147,7 @@ export const generateDeckOp = defineOperationContract({
 });
 
 export const reviseSlidesOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.reviseSlides',
   refs: deckRef,
   title: 'op.decks.reviseSlides',
@@ -127,7 +159,7 @@ export const reviseSlidesOp = defineOperationContract({
 });
 
 export const updateSlideOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.updateSlide',
   refs: deckRef,
   title: 'op.decks.updateSlide',
@@ -139,7 +171,7 @@ export const updateSlideOp = defineOperationContract({
 });
 
 export const restoreSlideOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.restoreSlide',
   refs: deckRef,
   title: 'op.decks.restoreSlide',
@@ -151,7 +183,7 @@ export const restoreSlideOp = defineOperationContract({
 });
 
 export const insertSlideOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.insertSlide',
   refs: deckRef,
   title: 'op.decks.insertSlide',
@@ -163,7 +195,7 @@ export const insertSlideOp = defineOperationContract({
 });
 
 export const moveSlideOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.moveSlide',
   refs: deckRef,
   title: 'op.decks.moveSlide',
@@ -175,7 +207,7 @@ export const moveSlideOp = defineOperationContract({
 });
 
 export const deleteSlideOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.deleteSlide',
   refs: deckRef,
   title: 'op.decks.deleteSlide',
@@ -187,7 +219,7 @@ export const deleteSlideOp = defineOperationContract({
 });
 
 export const stopDeckOp = defineOperationContract({
-  ...common,
+  ...deckResult,
   id: 'decks.stop',
   refs: deckRef,
   title: 'op.decks.stop',

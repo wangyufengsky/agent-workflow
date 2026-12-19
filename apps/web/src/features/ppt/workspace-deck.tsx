@@ -1,4 +1,10 @@
-import { type DeckSlideDTO, DeckStatus, type DeckThemeId, isAttemptActive } from '@aw/shared';
+import {
+  type DeckSlideDTO,
+  DeckStatus,
+  type DeckTemplateSnapshotDTO,
+  type DeckThemeId,
+  isAttemptActive,
+} from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useRef } from 'react';
@@ -24,12 +30,22 @@ function revealEditor(editor: HTMLDivElement | null) {
   editor?.scrollIntoView({ block: 'nearest' });
 }
 
-function PagePreview({ page, theme }: { page: DeckSlideDTO; theme: DeckThemeId }) {
+function PagePreview({
+  page,
+  theme,
+  template,
+}: {
+  page: DeckSlideDTO;
+  theme: DeckThemeId;
+  template: DeckTemplateSnapshotDTO | null;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const width = useWidth(ref);
   return (
     <div className={styles.previewPage} ref={ref}>
-      {width > 0 && <SlideView width={width} content={page.content} theme={theme} placeholder={page.title} />}
+      {width > 0 && (
+        <SlideView width={width} content={page.content} theme={theme} template={template} placeholder={page.title} />
+      )}
     </div>
   );
 }
@@ -70,7 +86,7 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
           (slide ? (
             <>
               {slide.content ? (
-                <PagePreview theme={deck.theme} page={slide} />
+                <PagePreview theme={deck.theme} template={deck.template} page={slide} />
               ) : (
                 <div>
                   <strong>{slide.title}</strong>

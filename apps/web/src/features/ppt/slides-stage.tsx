@@ -59,6 +59,7 @@ function Thumb({
             content={slide.content}
             placeholder={slide.title}
             theme={deck.theme}
+            template={deck.template}
             width={width}
             onOverflow={report}
           />
@@ -268,6 +269,7 @@ export function SlidesStage({
             content={slide.content}
             placeholder={slide.title}
             theme={deck.theme}
+            template={deck.template}
             width={width}
             onOverflow={reportPreview}
           />

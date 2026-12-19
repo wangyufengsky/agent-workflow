@@ -117,6 +117,12 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.DeckSlideNotFound]: '这一页不存在，可能已被删除。',
   [ErrorCode.DeckBusy]: 'AI 正在处理这份 PPT，等它做完或先停止。',
   [ErrorCode.DeckNotReady]: '这份 PPT 的页面还没有全部做好，做好后才能导出。',
+  [ErrorCode.DeckTemplateNotFound]: '这个自定义模板不存在或已被删除。',
+  [ErrorCode.DeckTemplateInvalid]:
+    '这份 PPT 无法生成模板。请确认是 16:9 的 .pptx，文件未损坏、未加密，且母版里的图片为 PNG 或 JPEG。',
+  [ErrorCode.DeckTemplateTooLarge]:
+    'PPT 文件太大或内容过多：原文件不超过 20 MB，解压后不超过 200 MB，单张母版图片不超过 512 KB，且边长不超过 8192、总像素不超过 1677 万。',
+  [ErrorCode.DeckTemplateLimitReached]: '最多保存 50 个自定义模板，请先删除不再使用的模板。',
   [ErrorCode.DesignNotFound]: '这份项目设计不存在，可能已被删除。',
   [ErrorCode.DesignSectionNotFound]: '这个章节不存在，可能已被删除。',
   [ErrorCode.DesignBusy]: 'AI 正在处理这份项目设计，请等待完成或先停止。',

@@ -197,14 +197,17 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 | 枚举 | 值 | 说明 |
 | --- | --- | --- |
-| `DeckThemeId` | `spdb_bank` · `default` · `claude_code` · `codex` · `deepseek` · `dracula` | PPT 专用风格；`spdb_bank` 为浦发银行且是新建默认值，其余五项沿用应用主题的幻灯片调色板（`DECK_SLIDE_PALETTES`）。不扩展 `ThemeId`、`ThemePreference` 或 `ui.theme`（23 §5.2） |
+| `DeckThemeId` | `spdb_bank` · `default` · `claude_code` · `codex` · `deepseek` · `dracula` | 六个闭合的内置 PPT 主题；`spdb_bank` 为浦发银行且是新建默认值，其余五项沿用应用主题的幻灯片调色板（`DECK_SLIDE_PALETTES`）。自定义模板独立存放在 `deck_templates`，通过 `templateId` 选择，不扩展本枚举、`ThemeId`、`ThemePreference` 或 `ui.theme`（23 §5.2，56） |
 | `DeckStatus` | `outlining` · `outline_ready` · `failed` · `generating` · `incomplete` · `ready` | PPT 的显示状态，由页面与最近一次 AI 工作的尝试状态推导（`deckStatusOf`，`shared/deck/status.ts`，23 §4.3），不存储 |
 | `DeckRunKind` | `outline` · `slides` | 一次 AI 工作做什么，由其尝试的 kind 推导（`deckRunKindOf`） |
 | `DeckExportFormat` | `pptx` · `pdf` | PPT 导出的文件（23 §6）；`pdf` 只在桌面应用；助手 `export_deck` 的 `format` |
 | `DeckMaterialKind` | `text` · `file` · `task` · `artifact` · `knowledge` · `web` · `design` · `git_review` | 创建时快照的资料（23 §2.3）；`web` 为按网站规则只读读取一次的网页（29 §2.8） |
 | `SlideLayout` | `cover` · `section` · `bullets` · `two_column` · `cards` · `steps` · `stats` · `table` · `code` · `quote` | 内置版式（23 §5.1，D93）；每种版式的字段与字数上限为 `slideContentSchema`（`shared/contracts/deck/slide.ts`） |
+| `DeckTemplateLayer` | `background` · `foreground` | 导入模板的母版装饰相对内置版式正文的层级（`deckTemplateLayerSchema`，56 §5.2） |
 
 `ServerEventType` 另有 `deck.updated` 与 `design.updated`（11 §11）。
+
+导入模板的契约类型在 `contracts/api/decks.ts`：`DeckTemplateAppearanceDTO`（`id`、`name`、`palette`、`fontFamily`）、`DeckTemplateSnapshotDTO`（外观加 `decorations`）、`DeckTemplateDTO`（快照加 `createdAt`）与 `DeckTemplateDecorationDTO`（`dataUrl`、`x`、`y`、`w`、`h`、`layer`）。`DeckSummaryDTO.template` 使用外观，`DeckDTO.template` 使用完整快照，内置主题下均为 `null`。
 
 ### 2.13 页面预览与浏览器（v1.3，`enums/browser.ts`，29）
 
@@ -285,6 +288,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `MASTER_PASSWORD_SCRYPT` | `{ N: 2^17, r: 8, p: 1 }` | 新设主密码时的 scrypt 参数（约 128 MiB、半秒一次，D167）；每个主密码记下自己用的参数 |
 | `GIT_COMMIT_IDENTITY` | `agent-workflow <agent-workflow@localhost>` | 节点完成时后端提交的作者与提交者（09 §3），设置 `git.commitIdentity` 时改用设置（D227）；为没有 Git 的目录初始化时，git 没有配置身份也用它（D153） |
 | `GIT_INIT_BRANCH` / `GIT_INIT_COMMIT_MESSAGE` | `main` / `Initial commit` | 为没有 Git 的目录初始化时的分支与第一个提交的说明（D153，11 §3） |
+| `DECK_TEMPLATE_NAME_HEADER` | `x-deck-template-name` | 原始二进制上传自定义 PPT 模板时的模板名请求头，值为 URL 编码的文件名（11 §13e） |
 
 `constants/opencode.ts`：
 
@@ -371,6 +375,13 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `GIT_REVIEW_SUMMARY_MAX_CHARS` / `GIT_REVIEW_FINDING_TITLE_MAX_CHARS` / `GIT_REVIEW_FINDING_TEXT_MAX_CHARS` | 2000 / 120 / 2000 |
 | `COMMIT_DRAFT_DIFF_MAX_BYTES` | 60000（草拟提交信息时交给 AI 的 diff，27 §7.3） |
 | `DEFAULT_DECK_THEME` | `spdb_bank`（未指定风格的新 PPT；`decks.create` 与助手/协作创建共用，前端也引用同一个参数值） |
+| `DECK_TEMPLATE_BYTES_MAX` / `DECK_TEMPLATE_UNZIPPED_BYTES_MAX` / `DECK_TEMPLATE_XML_BYTES_MAX` | 20 MiB / 200 MiB / 8 MiB（上传 `.pptx` 的压缩大小、解压总量与单个 XML 大小上限） |
+| `DECK_TEMPLATE_COUNT_MAX` | 50（保存的自定义模板数上限） |
+| `DECK_TEMPLATE_NAME_MAX_CHARS` / `DECK_TEMPLATE_FONT_MAX_CHARS` | 80 / 80（模板名称、参考字体名字符数） |
+| `DECK_TEMPLATE_DECORATIONS_MAX` / `DECK_TEMPLATE_IMAGE_BYTES_MAX` / `DECK_TEMPLATE_IMAGES_BYTES_MAX` | 4 / 512 KiB / 1 MiB（母版装饰图张数、单张大小与总量上限） |
+| `DECK_TEMPLATE_IMAGE_MAX_DIMENSION` / `DECK_TEMPLATE_IMAGE_MAX_PIXELS` | 8192 / 16,777,216（单张母版图片边长与总像素上限） |
+| `DECK_TEMPLATE_CANVAS_WIDTH` / `DECK_TEMPLATE_CANVAS_HEIGHT` | 1280 / 720（母版装饰归一化画布） |
+| `DECK_TEMPLATE_IMAGE_DATA_URL_MAX_CHARS` | 由单图上限推导的 data URL 最大字符数（`ceil(512 KiB / 3) × 4 + 64`） |
 | `DECK_BRIEF_MAX_CHARS` | 4000（PPT 的要求） |
 | `DECK_TITLE_MAX_CHARS` | 60（PPT 标题；创建时取要求的首行，大纲返回后用 AI 给的标题） |
 | `DECK_MATERIALS_MAX` | 10（一份 PPT 的资料数） |
@@ -575,6 +586,10 @@ class AppError extends Error {
 | `DECK_NOT_STARTED` | 409 | 旧文稿无执行记录可停止。保留素材，可由用户重试大纲 |
 | `DECK_BUSY` | 409 | 有 AI 工作进行中时又修改页面、发起 AI 工作或删除 PPT（先等它完成或停止） |
 | `DECK_NOT_READY` | 409 | 助手 `export_deck` 的 PPT 还没有全部做好（状态不是 `ready`） |
+| `DECK_TEMPLATE_NOT_FOUND` | 404 | 自定义模板不存在或已删除（删除目录模板，或创建、更新 PPT 时引用该模板） |
+| `DECK_TEMPLATE_INVALID` | 400 | 上传文件不能生成模板：非 16:9 的有效 `.pptx`、损坏、加密、旧 `.ppt`、ZIP64、ZIP 中央目录 CRC 不匹配、禁止的 XML 声明、必需关系断裂或不安全、损坏或不允许的图片格式等解析不合规 |
+| `DECK_TEMPLATE_TOO_LARGE` | 413 | 上传 `.pptx` 压缩大小、真实解压总量、实际读取的单个 XML 部件、去重后的母版装饰超过 4 张、单张母版装饰图或装饰图总量超过上限 |
+| `DECK_TEMPLATE_LIMIT_REACHED` | 409 | 已保存 50 个自定义模板，继续上传被拒绝 |
 | **Inbox** | | |
 | `INBOX_ITEM_NOT_FOUND` | 404 | |
 | `INBOX_ITEM_CLOSED` | 409 | 条目已处理 |

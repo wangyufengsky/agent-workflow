@@ -211,7 +211,7 @@ OpenCode 1.19.0 的消息转换钩子只修改本次发给模型的副本。按�
 
 工具名在 opencode 中显示为 `agent-workflow_<name>`（名称常量 `McpToolName`）。输入/输出 schema 位于 `shared/contracts/mcp/<tool>.ts`；下文用 TS 类型描述。
 
-应用助手的 `decks_create` 复用 `decks.create` 请求：`theme` 可省略，省略时由服务端采用 `DEFAULT_DECK_THEME`（`spdb_bank`）；显式值必须是 `DeckThemeId` 之一，旧稿的已保存主题不受影响（23 §2.3）。
+应用助手的 `decks_create` 复用 `decks.create` 请求：`theme` 与 `templateId` 最多提供一个；二者都省略时由服务端采用 `DEFAULT_DECK_THEME`（`spdb_bank`）。`theme` 必须是闭合的 `DeckThemeId` 之一，`templateId` 必须引用已保存的自定义模板并存成文稿快照。`decks_update` 同样可传 `templateId` 或 `templateId: null` 切换、清空自定义外观。旧稿的已保存主题或快照不受影响（23 §2.3、56 §4）。模板的原始上传、目录列表与删除只供界面使用，不注册为助手工具。`decks.get/create/update` 等操作对助手投影输出时只保留模板名称、ID、调色板与字体，`template.decorations` 为空数组，母版图片不进入工具结果与模型上下文。
 
 M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07。调试尝试（开发构建，不属于任务）仍可用 `get_task_context`（返回任务编号 `DEBUG`）、`report_progress`、`submit_result`（直接使尝试 `succeeded`，返回 `next: 'done'`）；调试尝试不属于任何项目，`db_list_connections` 返回空列表，其他数据库工具返回 `DB_CONNECTION_NOT_FOUND`。知识问答的 `research` 尝试（v1.1）用对话的项目；对话的资料范围不含数据库时与调试尝试相同。PPT 的尝试（v1.2）与 Git 工作台的 `git_review` / `commit_message` 尝试（v1.2）与团队页的 `team_analysis` 尝试（v1.3，三者都用 agent `aw-code-reviewer`，权限同研究员，会话目录为项目主仓库）不能用数据库工具与任务工具（`MCP_TOOL_NOT_ALLOWED`）。
 

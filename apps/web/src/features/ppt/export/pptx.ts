@@ -1,7 +1,15 @@
-import { type DeckDTO, DeckThemeId, type SlideContent, type SlideContentOf, SlideLayout } from '@aw/shared';
-import { DECK_SLIDE_PALETTES } from '@aw/shared/theme';
+import {
+  type DeckDTO,
+  DeckTemplateLayer,
+  type DeckTemplateSnapshotDTO,
+  DeckThemeId,
+  type SlideContent,
+  type SlideContentOf,
+  SlideLayout,
+} from '@aw/shared';
 import type PptxGenJS from 'pptxgenjs';
 import type { SlidePalette } from '../../../theme/theme-definition.ts';
+import { deckPaletteOf } from '../deck-appearance.ts';
 import { emphasisRuns, SLIDE_HEIGHT, SLIDE_PX_PER_INCH, SLIDE_WIDTH } from '../slide/geometry.ts';
 import { SPDB_ASSETS } from '../slide/spdb-assets.ts';
 
@@ -32,12 +40,22 @@ type Frame = typeof FRAME;
 type RenderStyle = {
   palette: SlidePalette;
   spdb: boolean;
+  customTemplate: boolean;
+  templateMaster: boolean;
   frame: Frame;
+  font: string;
 };
 
-function renderStyleOf(theme: DeckThemeId): RenderStyle {
-  const spdb = theme === DeckThemeId.SpdbBank;
-  return { palette: DECK_SLIDE_PALETTES[theme], spdb, frame: spdb ? SPDB_FRAME : FRAME };
+function renderStyleOf(theme: DeckThemeId, template: DeckTemplateSnapshotDTO | null): RenderStyle {
+  const spdb = template === null && theme === DeckThemeId.SpdbBank;
+  return {
+    palette: deckPaletteOf({ theme, template }),
+    spdb,
+    customTemplate: template !== null,
+    templateMaster: template !== null && template.decorations.length > 0,
+    frame: spdb ? SPDB_FRAME : FRAME,
+    font: template?.fontFamily ?? FONT_FACE,
+  };
 }
 
 /** Text with its `**…**` runs bold in the accent colour; `paragraph` options start a new paragraph. */
@@ -64,13 +82,14 @@ function text(
   content: Runs | string,
   box: { x: number; y: number; w: number; h: number },
   options: PptxGenJS.TextPropsOptions,
+  fontFace: string,
 ) {
   slide.addText(content, {
     x: inch(box.x),
     y: inch(box.y),
     w: inch(box.w),
     h: inch(box.h),
-    fontFace: FONT_FACE,
+    fontFace,
     valign: 'top',
     margin: 0,
     fit: 'shrink',
@@ -89,6 +108,7 @@ function title(slide: Slide, value: string, style: RenderStyle): void {
       bold: true,
       color: hex(p.ink),
     },
+    style.font,
   );
 }
 
@@ -130,6 +150,7 @@ function cover(slide: Slide, c: SlideContentOf<'cover'> | SlideContentOf<'sectio
         runs(c.title, p, {}, p.bg),
         { x: 100, y: 96, w: 900, h: 180 },
         { fontSize: pt(58), bold: true, color: hex(p.bg), valign: 'middle' },
+        style.font,
       );
       if (c.subtitle !== undefined) {
         text(
@@ -137,6 +158,7 @@ function cover(slide: Slide, c: SlideContentOf<'cover'> | SlideContentOf<'sectio
           runs(c.subtitle, p, {}, p.bg),
           { x: 100, y: 310, w: 900, h: 104 },
           { fontSize: pt(28), color: hex(p.bg) },
+          style.font,
         );
       }
       return;
@@ -146,15 +168,22 @@ function cover(slide: Slide, c: SlideContentOf<'cover'> | SlideContentOf<'sectio
       runs(c.title, p),
       { x: 100, y: 210, w: 1000, h: 185 },
       { fontSize: pt(60), bold: true, color: hex(p.ink), valign: 'middle' },
+      style.font,
     );
     if (c.subtitle !== undefined) {
-      text(slide, runs(c.subtitle, p), { x: 100, y: 419, w: 1000, h: 104 }, { fontSize: pt(28), color: hex(p.sub) });
+      text(
+        slide,
+        runs(c.subtitle, p),
+        { x: 100, y: 419, w: 1000, h: 104 },
+        { fontSize: pt(28), color: hex(p.sub) },
+        style.font,
+      );
     }
     return;
   }
 
   if (section) {
-    slide.background = { color: hex(p.surface) };
+    if (!style.customTemplate) slide.background = { color: hex(p.surface) };
     slide.addShape('rect', { x: 0, y: 0, w: inch(24), h: inch(720), fill: { color: hex(p.fill) } });
   } else {
     slide.addShape('roundRect', {
@@ -172,10 +201,11 @@ function cover(slide: Slide, c: SlideContentOf<'cover'> | SlideContentOf<'sectio
     runs(c.title, p),
     { x: 112, y: 270, w: 1056, h: titleH },
     { fontSize: pt(68), bold: true, color: hex(p.ink) },
+    style.font,
   );
   if (c.subtitle !== undefined) {
     const at = { x: 112, y: 270 + titleH + 28, w: 1056, h: 100 };
-    text(slide, runs(c.subtitle, p), at, { fontSize: pt(30), color: hex(p.sub) });
+    text(slide, runs(c.subtitle, p), at, { fontSize: pt(30), color: hex(p.sub) }, style.font);
   }
 }
 function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
@@ -197,6 +227,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
         {
           color: hex(p.ink),
         },
+        style.font,
       );
       return;
     case SlideLayout.TwoColumn: {
@@ -219,6 +250,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
             bold: true,
             color: hex(p.accent),
           },
+          style.font,
         );
         text(
           slide,
@@ -227,6 +259,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
           {
             color: hex(p.ink),
           },
+          style.font,
         );
       }
       return;
@@ -251,6 +284,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
             bold: true,
             color: hex(p.accent),
           },
+          style.font,
         );
         text(
           slide,
@@ -260,6 +294,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
             fontSize: pt(24),
             color: hex(p.sub),
           },
+          style.font,
         );
       });
       return;
@@ -298,6 +333,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
             align: 'center',
             valign: 'middle',
           },
+          style.font,
         );
         const labelH = textHeight(step.label, at.w, 28);
         text(
@@ -309,6 +345,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
             bold: true,
             color: hex(p.ink),
           },
+          style.font,
         );
         if (step.detail !== undefined) {
           text(
@@ -319,6 +356,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
               fontSize: pt(22),
               color: hex(p.sub),
             },
+            style.font,
           );
         }
       });
@@ -340,6 +378,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
             bold: true,
             color: hex(p.accent),
           },
+          style.font,
         );
         text(
           slide,
@@ -349,6 +388,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
             fontSize: pt(26),
             color: hex(p.sub),
           },
+          style.font,
         );
       });
       return;
@@ -367,7 +407,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
           x: inch(frame.x),
           y: inch(bodyY),
           w: inch(frame.w),
-          fontFace: FONT_FACE,
+          fontFace: style.font,
           fontSize: pt(style.spdb ? 18 : 22),
           margin: pt(style.spdb ? 8 : 12),
         },
@@ -387,6 +427,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
           fontSize: pt(22),
           color: hex(p.codeInk),
         },
+        style.font,
       );
       text(
         slide,
@@ -398,6 +439,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
           color: hex(p.codeInk),
           align: 'right',
         },
+        style.font,
       );
       if (c.caption !== undefined) {
         text(
@@ -408,6 +450,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
             fontSize: pt(22),
             color: hex(p.sub),
           },
+          style.font,
         );
       }
       return;
@@ -419,7 +462,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
       const quoteTop = style.spdb ? 212 : 250;
       const quoteSize = style.spdb ? 46 : 50;
       const quoteMax = style.spdb ? 340 : 380;
-      text(slide, '“', mark, { fontSize: pt(mark.font), bold: true, color: hex(p.accent) });
+      text(slide, '“', mark, { fontSize: pt(mark.font), bold: true, color: hex(p.accent) }, style.font);
       const quoteH = Math.min(quoteMax, textHeight(c.quote, 1008, quoteSize, 1.35));
       text(
         slide,
@@ -430,6 +473,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
           bold: true,
           color: hex(p.ink),
         },
+        style.font,
       );
       if (c.attribution !== undefined) {
         text(
@@ -437,6 +481,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
           runs(c.attribution, p),
           { x: 136, y: quoteTop + quoteH + (style.spdb ? 20 : 24), w: 1008, h: style.spdb ? 44 : 50 },
           { fontSize: pt(style.spdb ? 24 : 26), color: hex(p.sub) },
+          style.font,
         );
       }
       return;
@@ -447,6 +492,7 @@ function body(slide: Slide, c: SlideContent, style: RenderStyle): void {
 const SPDB_CONTENT_MASTER = 'SPDB_BANK_CONTENT';
 const SPDB_COVER_MASTER = 'SPDB_BANK_COVER';
 const SPDB_SECTION_MASTER = 'SPDB_BANK_SECTION';
+const CUSTOM_TEMPLATE_MASTER = 'CUSTOM_TEMPLATE_BODY';
 
 function defineSpdbMasters(pptx: Pptx, style: RenderStyle): void {
   const p = style.palette;
@@ -468,6 +514,53 @@ function defineSpdbMasters(pptx: Pptx, style: RenderStyle): void {
   });
 }
 
+type Decoration = DeckTemplateSnapshotDTO['decorations'][number];
+
+const decorationImage = (decoration: Decoration) => ({
+  x: inch(decoration.x),
+  y: inch(decoration.y),
+  w: inch(decoration.w),
+  h: inch(decoration.h),
+  data: decoration.dataUrl,
+});
+
+/** Background artwork belongs to the master; foreground artwork is added to each slide above its native objects. */
+function defineTemplateMaster(
+  pptx: Pptx,
+  style: RenderStyle,
+  decorations: DeckTemplateSnapshotDTO['decorations'],
+): void {
+  const backgrounds = decorations.filter((decoration) => decoration.layer === DeckTemplateLayer.Background);
+  pptx.defineSlideMaster({
+    title: CUSTOM_TEMPLATE_MASTER,
+    background: { color: hex(style.palette.bg) },
+    ...(backgrounds.length === 0
+      ? {}
+      : { objects: backgrounds.map((decoration) => ({ image: decorationImage(decoration) })) }),
+  });
+}
+
+type PptxMediaRel = { data?: string; Target?: string };
+type PptxMediaOwner = { _relsMedia?: PptxMediaRel[] };
+
+/**
+ * PptxGenJS 4.0.1 gives every `addImage` call its own media target even when the data URL repeats across slides.
+ * The version is pinned: share each decoration's first target so foreground layers do not duplicate the media part.
+ */
+function shareDecorationMedia(pptx: Pptx, decorations: DeckTemplateSnapshotDTO['decorations']): void {
+  const assetData = new Set(decorations.map((decoration) => decoration.dataUrl));
+  const targets = new Map<string, string>();
+  const internals = pptx as unknown as { slideLayouts?: PptxMediaOwner[]; slides?: PptxMediaOwner[] };
+  for (const owner of [...(internals.slideLayouts ?? []), ...(internals.slides ?? [])]) {
+    for (const rel of owner._relsMedia ?? []) {
+      if (rel.data === undefined || rel.Target === undefined || !assetData.has(rel.data)) continue;
+      const shared = targets.get(rel.data);
+      if (shared === undefined) targets.set(rel.data, rel.Target);
+      else rel.Target = shared;
+    }
+  }
+}
+
 function spdbMasterOf(layout: SlideLayout): string {
   if (layout === SlideLayout.Cover) return SPDB_COVER_MASTER;
   if (layout === SlideLayout.Section) return SPDB_SECTION_MASTER;
@@ -480,15 +573,24 @@ export async function deckToPptx(deck: DeckDTO): Promise<Uint8Array> {
   const pptx = new PptxGenJSClass();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.title = deck.title;
-  const style = renderStyleOf(deck.theme);
+  const style = renderStyleOf(deck.theme, deck.template);
   if (style.spdb) defineSpdbMasters(pptx, style);
+  if (style.templateMaster && deck.template !== null) defineTemplateMaster(pptx, style, deck.template.decorations);
   for (const page of deck.slides) {
     if (page.content === null) continue;
-    const slide = style.spdb ? pptx.addSlide(spdbMasterOf(page.content.layout)) : pptx.addSlide();
-    if (!style.spdb) slide.background = { color: hex(style.palette.bg) };
+    const slide = style.spdb
+      ? pptx.addSlide(spdbMasterOf(page.content.layout))
+      : style.templateMaster
+        ? pptx.addSlide(CUSTOM_TEMPLATE_MASTER)
+        : pptx.addSlide();
+    if (!style.spdb && !style.templateMaster) slide.background = { color: hex(style.palette.bg) };
     body(slide, page.content, style);
+    for (const decoration of deck.template?.decorations ?? []) {
+      if (decoration.layer === DeckTemplateLayer.Foreground) slide.addImage(decorationImage(decoration));
+    }
     if (page.notes !== '') slide.addNotes(page.notes);
   }
+  if (deck.template !== null) shareDecorationMedia(pptx, deck.template.decorations);
   const bytes = await pptx.write({ outputType: 'uint8array' });
   if (!(bytes instanceof Uint8Array)) throw new Error('pptxgenjs did not return bytes');
   return bytes;

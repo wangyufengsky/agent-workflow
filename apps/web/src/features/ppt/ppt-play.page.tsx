@@ -1,4 +1,3 @@
-import { DECK_SLIDE_PALETTES } from '@aw/shared/theme';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -6,6 +5,7 @@ import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
+import { deckPaletteOf } from './deck-appearance.ts';
 import styles from './ppt.module.css';
 import { deckQuery } from './ppt.queries.ts';
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from './slide/geometry.ts';
@@ -70,7 +70,7 @@ export function PptPlayPage() {
     <div
       ref={stage}
       className={styles.play}
-      style={{ background: DECK_SLIDE_PALETTES[deck.data.theme].bg }}
+      style={{ background: deckPaletteOf(deck.data).bg }}
       onClick={() => {
         const next = pages[index + 1];
         if (next !== undefined)
@@ -79,7 +79,7 @@ export function PptPlayPage() {
       data-testid="ppt-play"
     >
       {current !== undefined && shown > 0 && (
-        <SlideView content={current.content} theme={deck.data.theme} width={shown} />
+        <SlideView content={current.content} theme={deck.data.theme} template={deck.data.template} width={shown} />
       )}
       <span className={styles.playHint}>
         {index + 1} / {pages.length} · {C.playHint}

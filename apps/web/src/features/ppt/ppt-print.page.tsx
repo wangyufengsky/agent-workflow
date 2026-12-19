@@ -41,7 +41,9 @@ export function PptPrintPage() {
     if (!isSuccess) return;
     void Promise.all([
       document.fonts.ready,
-      waitForPrintImages([...document.querySelectorAll<HTMLImageElement>('img[data-spdb-asset]')]),
+      waitForPrintImages([
+        ...document.querySelectorAll<HTMLImageElement>('img[data-spdb-asset], img[data-deck-asset]'),
+      ]),
     ])
       .then(() => window.aw?.printSettled({ ok: true }))
       .catch((reason: unknown) =>
@@ -62,7 +64,7 @@ export function PptPrintPage() {
         .filter((s) => s.content !== null)
         .map((s) => (
           <div key={s.id} className={styles.printPage}>
-            <SlideView content={s.content} theme={deck.data.theme} width={SLIDE_WIDTH} />
+            <SlideView content={s.content} theme={deck.data.theme} template={deck.data.template} width={SLIDE_WIDTH} />
           </div>
         ))}
     </div>

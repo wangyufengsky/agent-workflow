@@ -3,11 +3,13 @@ import {
   createDeckOp,
   type DeckDTO,
   deleteDeckOp,
+  deleteDeckTemplateOp,
   deleteSlideOp,
   generateDeckOp,
   getDeckOp,
   insertSlideOp,
   listDecksOp,
+  listDeckTemplatesOp,
   moveSlideOp,
   restoreSlideOp,
   reviseOutlineOp,
@@ -25,7 +27,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import type { z } from 'zod';
-import { callOperation } from '../../api/client.ts';
+import { callOperation, uploadDeckTemplate } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
 import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 
@@ -33,6 +35,11 @@ const FIRST_PAGE = '';
 
 export const deckQuery = (id: string) =>
   queryOptions({ queryKey: queryKeys.deck(id), queryFn: () => callOperation(getDeckOp, { id }) });
+
+export const deckTemplatesQuery = queryOptions({
+  queryKey: queryKeys.deckTemplates,
+  queryFn: () => callOperation(listDeckTemplatesOp, {}),
+});
 
 export const deckPagesQuery = (filter: { projectId?: string; query?: string }) =>
   infiniteQueryOptions({
@@ -45,6 +52,7 @@ export const deckPagesQuery = (filter: { projectId?: string; query?: string }) =
 
 /** SSE `deck.updated` and PPT attempts' updates: the PPTs and their lists are read again. */
 export const refreshDecks = (qc: QueryClient) => refreshServerQueries(qc, queryKeys.decks);
+export const refreshDeckTemplates = (qc: QueryClient) => refreshServerQueries(qc, queryKeys.deckTemplates);
 
 /** Every change returns the PPT: it replaces the cached one at once, the lists follow. */
 function useDeckMutation<I>(mutationFn: (input: I) => Promise<DeckDTO>) {
@@ -82,6 +90,22 @@ export const useMoveSlide = () =>
 export const useDeleteSlide = () =>
   useDeckMutation((input: Input<typeof deleteSlideOp>) => callOperation(deleteSlideOp, input));
 export const useStopDeck = () => useDeckMutation((id: string) => callOperation(stopDeckOp, { id }));
+
+export function useUploadDeckTemplate() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: uploadDeckTemplate,
+    onSuccess: () => refreshDeckTemplates(queryClient),
+  });
+}
+
+export function useDeleteDeckTemplate() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => callOperation(deleteDeckTemplateOp, { id }),
+    onSuccess: () => refreshDeckTemplates(queryClient),
+  });
+}
 
 export function useDeleteDeck() {
   const queryClient = useQueryClient();

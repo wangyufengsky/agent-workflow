@@ -609,14 +609,16 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 
 ## 13e. PPT（v1.2）
 
-见 [23-ppt.md §8](23-ppt.md#8-api操作清单)。全部 `expose.assistant = true`、不进命令面板（D96）；改动内容的 write 操作在有 AI 工作进行中时 409 `DECK_BUSY`；发起 AI 工作时 opencode 未就绪 503。`model` 同知识问答（`provider/model`、`null` 或省略）。`theme` 使用 `DeckThemeId`（`spdb_bank` 与原五个应用主题值）；`POST /decks` 省略时由服务端保存 `DEFAULT_DECK_THEME`（`spdb_bank`），不跟随 `ui.theme`。`PATCH` 显式提供时才改变已保存的风格。
+见 [23-ppt.md §8](23-ppt.md#8-api操作清单) 与 [56](56-ppt-template-import.md#4-api-与失败语义)。原有 `decks` 操作全部 `expose.assistant = true`、不进命令面板（D96）；`deckTemplates.list` 与 `deckTemplates.delete` 只供界面使用，`expose.assistant = false`。上传已有 PPTX 使用独立的原始二进制路由，不注册为操作。改动页面或发起 AI 工作的 write 操作在有 AI 工作进行中时 409 `DECK_BUSY`；`decks.update` 只改标题或外观，不修改页面。发起 AI 工作时 opencode 未就绪 503。`model` 同知识问答（`provider/model`、`null` 或省略）。`theme` 使用闭合的 `DeckThemeId`（`spdb_bank` 与原五个应用主题值），自定义模板单独使用 `templateId`。`POST /decks` 省略 `theme` 与 `templateId` 时由服务端保存 `DEFAULT_DECK_THEME`（`spdb_bank`），不跟随 `ui.theme`。`PATCH` 显式提供字段时才改变已保存的外观。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
+| GET | `/deck-templates` | `deckTemplates.list` | read | `{ items: DeckTemplateDTO[] }`，按 `createdAt` 倒序，含装饰图；界面专用，不暴露给助手 |
+| DELETE | `/deck-templates/:id` | `deckTemplates.delete` | write | 204；只删除自定义模板目录项，不改已有 PPT 的快照；不存在 404 `DECK_TEMPLATE_NOT_FOUND`；界面专用 |
 | GET | `/decks?projectId&query&limit&cursor` | `decks.list` | read | `{ items: DeckSummaryDTO[], nextCursor }`，按 `updated_at` 倒序；`query` 匹配标题 |
 | GET | `/decks/:id` | `decks.get` | read | `DeckDTO`（要求、资料、理解、全部页、AI 工作记录、显示状态）；404 `DECK_NOT_FOUND` |
-| POST | `/decks` | `decks.create` | write | `{ brief, projectId?, materials, slideCount?, theme?, model? }` → 201 `DeckDTO` 并开始写大纲；`theme` 为 `DeckThemeId`，省略默认为 `spdb_bank`；`materials` 的 `{ kind: web, url }` 由后端按网站规则只读打开并存正文快照（同 `browser.readUrl`）：不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`、打不开、超时或页面本身返回 HTTP 错误（`details.status`；页面里的图片、脚本失败不算）`BROWSER_READ_FAILED`；`{ kind: design, refId }` 冻结有已完成章节的设计，`{ kind: git_review, refId }` 冻结已成功的审查或对比报告。两者正文各按资料字符上限截断，后续修改来源不影响快照；资料来自多个项目、任务没有结果、对话没有回答、资料超过 `DECK_MATERIALS_MAX_CHARS` 为 400；`produces: deck` |
-| PATCH | `/decks/:id` | `decks.update` | write | `{ title?, theme? }`，不调用 AI |
+| POST | `/decks` | `decks.create` | write | `{ brief, projectId?, materials, slideCount?, theme?, templateId?, model? }` → 201 `DeckDTO` 并开始写大纲；`theme` 为 `DeckThemeId`，`templateId` 为已保存的自定义模板。两者都省略默认为 `spdb_bank`；传 `templateId` 时复制目录模板为文稿快照；`theme` 与 `templateId` 同时提交为 400 `VALIDATION_FAILED`，模板不存在为 404 `DECK_TEMPLATE_NOT_FOUND`。`materials` 的 `{ kind: web, url }` 由后端按网站规则只读打开并存正文快照（同 `browser.readUrl`）：不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`、打不开、超时或页面本身返回 HTTP 错误（`details.status`；页面里的图片、脚本失败不算）`BROWSER_READ_FAILED`；`{ kind: design, refId }` 冻结有已完成章节的设计，`{ kind: git_review, refId }` 冻结已成功的审查或对比报告。两者正文各按资料字符上限截断，后续修改来源不影响快照；资料来自多个项目、任务没有结果、对话没有回答、资料超过 `DECK_MATERIALS_MAX_CHARS` 为 400；`produces: deck` |
+| PATCH | `/decks/:id` | `decks.update` | write | `{ title?, theme?, templateId? }`，不调用 AI。传 `templateId` 切到对应自定义模板并存快照；传 `templateId: null` 清空自定义快照并回到默认浦发银行；传 `theme` 切到该内置主题并清空快照。`theme` 与 `templateId` 同时提交为 400 `VALIDATION_FAILED`，模板不存在为 404 `DECK_TEMPLATE_NOT_FOUND`；只改标题保持原外观 |
 | POST | `/decks/:id/outline/revise` | `decks.reviseOutline` | write | `{ instruction?, model? }`：按意见重写大纲；不带意见为重新写（大纲失败后重试）；已确认大纲 409 `STATE_TRANSITION_INVALID` |
 | PUT | `/decks/:id/outline` | `decks.updateOutline` | write | `{ slides: [{ id?, layout, title, points }] }`：整体替换；已确认 409 |
 | POST | `/decks/:id/generate` | `decks.generate` | write | `{ model? }`：第一次调用时确认大纲，制作全部未制作的页（也用于继续制作）；没有未制作的页 409 |
@@ -628,6 +630,10 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 | DELETE | `/decks/:id/slides/:slideId` | `decks.deleteSlide` | write | 最后一页不能删（409） |
 | POST | `/decks/:id/stop` | `decks.stop` | write | 中止进行中的 AI 工作；已结束 409 |
 | DELETE | `/decks/:id` | `decks.delete` | critical | 204；AI 工作中 409 `DECK_BUSY` |
+
+`POST /deck-templates` 是上传路由，不是 JSON 操作。请求体为原始 `.pptx` 字节，`Content-Type: application/octet-stream`，`x-deck-template-name` 为 URL 编码的文件名。成功返回 201 `DeckTemplateDTO`（与目录列表项同形）。只接受 16:9 `.pptx`，按实际内容校验压缩原件 ≤ 20 MiB、解压总量 ≤ 200 MiB、实际读取的单个 XML 部件 ≤ 8 MiB；服务端只在内存解析，不保存原文件、不进附件库或模型。缺少名称请求头或 URL 编码非法返回 400 `VALIDATION_FAILED`；非法格式、损坏、加密、ZIP64、CRC 不匹配或禁止内容返回 400 `DECK_TEMPLATE_INVALID`，大小、去重后的装饰数量或媒体超限返回 413 `DECK_TEMPLATE_TOO_LARGE`，已有 50 个模板返回 409 `DECK_TEMPLATE_LIMIT_REACHED`。完整提取边界见 [56 §5](56-ppt-template-import.md#5-解析与安全检查)。
+
+`DeckDTO.template` 是完整 `DeckTemplateSnapshotDTO`，含 `decorations`；`DeckSummaryDTO.template` 仅为 `DeckTemplateAppearanceDTO`（`id`、`name`、`palette`、`fontFamily`），列表响应不重复携带大图。使用内置主题时两处均为 `null`。`deckTemplates.list/delete`、上传与外观切换没有新增 SSE 事件，前端在成功响应后刷新模板或文稿查询。
 
 资料支持 `{ kind: "artifact", taskId, artifactVersionId }`，创建时读取该版正文或表格数据。PPT 详情的资料项返回来源任务 `refId` 和 `artifactVersionId`。
 
@@ -644,7 +650,7 @@ interface AwBridge {
   appVersion: string;
   exportPdf(deckId: string, fileName: string): Promise<PdfExport>;       // 隐藏窗口打印 /ppt/:id/print，保存到用户选择的位置（23 §6.1）
   saveFile(fileName: string, bytes: Uint8Array): Promise<string | null>; // 渲染进程生成的文件（.pptx，23 §6.2）；取消为 null
-  printSettled(result: PrintSettled): void;                              // 打印视图告诉隐藏窗口：可以打印，或为什么不能显示
+  printSettled(result: PrintSettled): void;                              // 打印视图等待浦发与导入模板图片后告诉隐藏窗口：可以打印，或为什么不能显示
   setLaunchPreferences(preferences: LaunchPreferences): void;           // 应用的主题与是否播放打开动画，main 写入 launch.json 供下次启动（28 §5.3）
   browser: {                                                             // 用户自己的浏览器标签页（v1.3，29 §8.1）；标签页由后端打开，非用户标签页不响应
     onShortcut(listener: (key: 'j' | 'k') => void): () => void;          // 用户页聚焦时转发 ⌘/Ctrl+J/K；卸载时取消监听

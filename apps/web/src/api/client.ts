@@ -1,4 +1,8 @@
 import {
+  API_PREFIX,
+  DECK_TEMPLATE_NAME_HEADER,
+  type DeckTemplateDTO,
+  deckTemplateSchema,
   type ErrorCode,
   type ErrorInfo,
   errorResponseSchema,
@@ -46,6 +50,21 @@ export async function callOperation<I extends z.ZodObject, O extends z.ZodType>(
   });
   if (!res.ok) throw new ApiError(res.status, errorResponseSchema.parse(await res.json()).error);
   return op.output.parse(res.status === 204 ? undefined : await res.json());
+}
+
+/** Uploads a user PPTX to the dedicated raw-byte template route; the server extracts a safe template. */
+export async function uploadDeckTemplate(file: File): Promise<DeckTemplateDTO> {
+  const res = await fetch(`${API_PREFIX}/deck-templates`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiToken()}`,
+      'Content-Type': 'application/octet-stream',
+      [DECK_TEMPLATE_NAME_HEADER]: encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  if (!res.ok) throw new ApiError(res.status, errorResponseSchema.parse(await res.json()).error);
+  return deckTemplateSchema.parse(await res.json());
 }
 
 /** A file of a non-operation endpoint (a screenshot), with the same auth and error handling. */

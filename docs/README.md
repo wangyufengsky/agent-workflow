@@ -27,7 +27,7 @@ agent-workflow 是一个本地桌面应用。用户可以先和助手讨论，�
 | [20-batch-tasks.md](20-batch-tasks.md) | 固定模板批量任务（v1.1）：创建、目标、并发、批量视图与批量交付 | 全员 |
 | [21-review-feedback.md](21-review-feedback.md) | PR 审查意见回流（v1.2）：取回意见、按意见修改、推送回同一个 PR | 全员 |
 | [22-scheduled-tasks.md](22-scheduled-tasks.md) | 定时任务（v1.2）：频率与时区、到点运行、补跑与跳过、失败暂停、页面、数据与 API | 全员 |
-| [23-ppt.md](23-ppt.md) | PPT 制作（v1.2）：场景、大纲与逐页制作、版式与主题、导出、与助手 | 全员 |
+| [23-ppt.md](23-ppt.md) | PPT 制作（v1.2）：场景、大纲与逐页制作、版式与主题、自定义模板导入、导出、与助手 | 全员 |
 | [25-conversation-stream.md](25-conversation-stream.md) | 会话流重设计（v1.2 体验修正）：共用的固定高度会话流、思考显示、结束后收起、增量存储（D102–D104） | 开发 / 设计 |
 | [26-canvas.md](26-canvas.md) | 流程画布与流程页重设计：视图控件、自动布局、节点卡片、+ / − 编辑、流程编辑页 | 开发 / 设计 |
 | [27-git-workbench.md](27-git-workbench.md) | Git 工作台（重做，v1.2）：手动提交 / 推送 / 合并、AI 审查、与任务 worktree 的边界、三栏界面 | 全员 |
@@ -54,6 +54,7 @@ agent-workflow 是一个本地桌面应用。用户可以先和助手讨论，�
 | [53-assistant-workspace-goal.md](53-assistant-workspace-goal.md) | A 版 Goal 提示词、三批三个 PR 的分工、验收与独立审查交接 | 开发 / 测试 |
 | [54-assistant-workspace-refinement.md](54-assistant-workspace-refinement.md) | 助手工作区复审后的三批改造计划，含十项审查观察、六项体验目标和视觉验收 | 产品 / 开发 / 测试 |
 | [55-ppt-spdb-default.md](55-ppt-spdb-default.md) | 新建 PPT 默认使用浦发银行模板的实施计划，含模板依据、历史作品兼容和导出验收 | 产品 / 开发 / 测试 |
+| [56-ppt-template-import.md](56-ppt-template-import.md) | 根据已有 16:9 PPTX 生成自定义模板的契约与边界，含快照、原始上传、内存解析、安全限制、打印导出与验证计划 | 产品 / 开发 / 测试 |
 
 ## 维护规则
 

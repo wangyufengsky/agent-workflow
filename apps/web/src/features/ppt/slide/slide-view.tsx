@@ -1,6 +1,7 @@
-import { DeckThemeId, SLIDE_FIT_MIN_SCALE, type SlideContent, SlideLayout } from '@aw/shared';
-import { DECK_SLIDE_PALETTES } from '@aw/shared/theme';
+import { DeckTemplateLayer, DeckThemeId, SLIDE_FIT_MIN_SCALE, type SlideContent, SlideLayout } from '@aw/shared';
 import { type CSSProperties, useLayoutEffect, useRef } from 'react';
+import type { SlidePalette } from '../../../theme/theme-definition.ts';
+import { type DeckTemplateLikeness, deckPaletteOf } from '../deck-appearance.ts';
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from './geometry.ts';
 import styles from './slide.module.css';
 import { SlideBody } from './slide-body.tsx';
@@ -9,8 +10,7 @@ import { SPDB_ASSETS } from './spdb-assets.ts';
 const FIT_STEP = 0.05;
 
 /** The PPT's theme as variables on the page itself, not :root: a PPT keeps its theme in any app theme (23 §5.2). */
-function paletteStyle(theme: DeckThemeId): CSSProperties {
-  const p = DECK_SLIDE_PALETTES[theme];
+function paletteStyle(p: SlidePalette): CSSProperties {
   return {
     '--slide-bg': p.bg,
     '--slide-surface': p.surface,
@@ -23,6 +23,35 @@ function paletteStyle(theme: DeckThemeId): CSSProperties {
     '--slide-code-bg': p.codeBg,
     '--slide-code-ink': p.codeInk,
   } as CSSProperties;
+}
+
+/** Decorative master images of an imported template: backgrounds go behind the body, brand marks above it. */
+function TemplateDecorations({ template }: { template: DeckTemplateLikeness | null }) {
+  if (template === null || !('decorations' in template) || template.decorations.length === 0) return null;
+  return (
+    <div className={styles.templateDecorations} aria-hidden="true">
+      {template.decorations.map((decoration) => (
+        <img
+          key={`${template.id}:${decoration.layer}:${decoration.x}:${decoration.y}:${decoration.w}:${decoration.h}:${decoration.dataUrl}`}
+          className={
+            decoration.layer === DeckTemplateLayer.Background
+              ? `${styles.templateAsset} ${styles.templateBackground}`
+              : `${styles.templateAsset} ${styles.templateForeground}`
+          }
+          src={decoration.dataUrl}
+          alt=""
+          draggable={false}
+          data-deck-asset={decoration.layer}
+          style={{
+            left: decoration.x,
+            top: decoration.y,
+            width: decoration.w,
+            height: decoration.h,
+          }}
+        />
+      ))}
+    </div>
+  );
 }
 
 const overflows = (el: Element) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
@@ -92,36 +121,48 @@ export function SlideView({
   content,
   placeholder,
   theme,
+  template = null,
   width,
   onOverflow,
 }: {
   content: SlideContent | null;
   placeholder?: string;
   theme: DeckThemeId;
+  template?: DeckTemplateLikeness | null;
   width: number;
   onOverflow?(overflow: boolean): void;
 }) {
   const canvas = useRef<HTMLDivElement>(null);
-  // Theme changes the slide's padding and type scale, so fit the same content again after switching.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: theme changes the CSS layout measured by this effect
+  // Theme or imported font changes the slide's metrics, so fit the same content again after switching.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: theme/template changes the CSS layout measured by this effect
   useLayoutEffect(() => {
     if (canvas.current === null || content === null) return;
     const overflow = fitText(canvas.current);
     onOverflow?.(overflow);
-  }, [content, onOverflow, theme]);
+  }, [content, onOverflow, theme, template]);
   const scale = width / SLIDE_WIDTH;
-  const isSpdbBank = theme === DeckThemeId.SpdbBank;
+  const palette = deckPaletteOf({ theme, template });
+  const isSpdbBank = template === null && theme === DeckThemeId.SpdbBank;
+  const fontFamily = template?.fontFamily ? `${JSON.stringify(template.fontFamily)}, var(--font)` : undefined;
   return (
     <div className={styles.frameBox} style={{ width, height: SLIDE_HEIGHT * scale }}>
       <div
         ref={canvas}
         className={isSpdbBank ? [styles.canvas, styles.spdbBank].join(' ') : styles.canvas}
-        style={{ ...paletteStyle(theme), transform: `scale(${scale})` }}
+        style={{
+          ...paletteStyle(palette),
+          ...(fontFamily === undefined ? {} : { fontFamily }),
+          transform: `scale(${scale})`,
+        }}
         data-deck-theme={theme}
+        data-deck-template={template?.id}
         data-testid="slide-canvas"
       >
         {isSpdbBank && <SpdbBankDecoration content={content} />}
-        {content === null ? <div className={styles.placeholder}>{placeholder}</div> : <SlideBody content={content} />}
+        <TemplateDecorations template={template} />
+        <div className={styles.slideContent}>
+          {content === null ? <div className={styles.placeholder}>{placeholder}</div> : <SlideBody content={content} />}
+        </div>
       </div>
     </div>
   );

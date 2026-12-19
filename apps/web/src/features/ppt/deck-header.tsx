@@ -7,7 +7,7 @@ import {
   isAttemptActive,
   StatusTone,
 } from '@aw/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
@@ -21,7 +21,7 @@ import { DECK_THEME_LABEL } from '../../copy/themes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { canExportPdf, exportPdf, exportPptx, type Saved } from './export/save.ts';
 import styles from './ppt.module.css';
-import { deckQuery, useDeleteDeck, useUpdateDeck } from './ppt.queries.ts';
+import { deckQuery, deckTemplatesQuery, useDeleteDeck, useUpdateDeck } from './ppt.queries.ts';
 
 /** 大纲 → 制作 → 完成, by how far the PPT is (23 §2.4). */
 function stepOf(deck: DeckDTO): number {
@@ -73,6 +73,7 @@ export function DeckHeader({ deck, details }: { deck: DeckDTO; details: boolean 
   const navigate = useNavigate();
   const update = useUpdateDeck();
   const remove = useDeleteDeck();
+  const templates = useQuery(deckTemplatesQuery);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const queryClient = useQueryClient();
   const exporting = useMutation({
@@ -133,14 +134,30 @@ export function DeckHeader({ deck, details }: { deck: DeckDTO; details: boolean 
           <select
             className="select"
             aria-label={C.theme}
-            value={deck.theme}
-            onChange={(e) => update.mutate({ id: deck.id, theme: deckThemeIdSchema.parse(e.target.value) })}
+            value={deck.template === null ? `theme:${deck.theme}` : `template:${deck.template.id}`}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value.startsWith('template:')) {
+                update.mutate({ id: deck.id, templateId: value.slice('template:'.length) });
+              } else {
+                update.mutate({ id: deck.id, theme: deckThemeIdSchema.parse(value.slice('theme:'.length)) });
+              }
+            }}
           >
             {DECK_THEME_IDS.map((id) => (
-              <option key={id} value={id}>
+              <option key={id} value={`theme:${id}`}>
                 {DECK_THEME_LABEL[id]}
               </option>
             ))}
+            {(templates.data?.items ?? []).map((template) => (
+              <option key={template.id} value={`template:${template.id}`}>
+                {template.name}
+              </option>
+            ))}
+            {deck.template !== null &&
+              !(templates.data?.items ?? []).some((template) => template.id === deck.template?.id) && (
+                <option value={`template:${deck.template.id}`}>{C.savedInDeck(deck.template.name)}</option>
+              )}
           </select>
         </label>
         <span className="grow" />
@@ -189,6 +206,7 @@ export function DeckHeader({ deck, details }: { deck: DeckDTO; details: boolean 
         </Button>
       </div>
       {exporting.isError && <ErrorState error={exporting.error} />}
+      {templates.isError && <ErrorState error={templates.error} onRetry={() => void templates.refetch()} />}
       {exporting.data !== undefined && exporting.data !== null && 'failed' in exporting.data && (
         <ErrorState error={exporting.data.failed} />
       )}

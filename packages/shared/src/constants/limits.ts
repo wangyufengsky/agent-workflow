@@ -241,6 +241,21 @@ export const OFFICE_UNZIPPED_BYTES_MAX = 200 * 1024 * 1024;
 export const OFFICE_CELLS_MAX = 500_000;
 export const OFFICE_WORKER_TIMEOUT_MS = 30_000;
 export const OFFICE_WORKER_HEAP_MB = 1024;
+/** PPT 模板导入：只接受 16:9 的 .pptx，解析后只保留调色板与有限母版位图。 */
+export const DECK_TEMPLATE_BYTES_MAX = 20 * 1024 * 1024;
+export const DECK_TEMPLATE_UNZIPPED_BYTES_MAX = 200 * 1024 * 1024;
+export const DECK_TEMPLATE_XML_BYTES_MAX = 8 * 1024 * 1024;
+export const DECK_TEMPLATE_COUNT_MAX = 50;
+export const DECK_TEMPLATE_NAME_MAX_CHARS = 80;
+export const DECK_TEMPLATE_FONT_MAX_CHARS = 80;
+export const DECK_TEMPLATE_DECORATIONS_MAX = 4;
+export const DECK_TEMPLATE_IMAGE_BYTES_MAX = 512 * 1024;
+export const DECK_TEMPLATE_IMAGES_BYTES_MAX = 1024 * 1024;
+export const DECK_TEMPLATE_IMAGE_MAX_DIMENSION = 8192;
+export const DECK_TEMPLATE_IMAGE_MAX_PIXELS = 16_777_216;
+export const DECK_TEMPLATE_CANVAS_WIDTH = 1280;
+export const DECK_TEMPLATE_CANVAS_HEIGHT = 720;
+export const DECK_TEMPLATE_IMAGE_DATA_URL_MAX_CHARS = Math.ceil(DECK_TEMPLATE_IMAGE_BYTES_MAX / 3) * 4 + 64;
 /**
  * A sheet spanning more columns than this is written cell by cell instead of as a grid (39 §5.3), so the text grows
  * with its cells, not with rows × columns: one value in XFD1 must not pad every row to 16,384 columns.

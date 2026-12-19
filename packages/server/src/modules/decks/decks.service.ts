@@ -16,7 +16,7 @@ import {
   type DeckRunDTO,
   type DeckSlideDTO,
   type DeckSummaryDTO,
-  type DeckThemeId,
+  DeckThemeId,
   deckRunKindOf,
   deckStatusOf,
   ErrorCode,
@@ -41,6 +41,7 @@ import { SessionPurpose } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import type { TasksService } from '../tasks/index.ts';
+import type { DeckTemplatesService } from './deck-templates.service.ts';
 import { describeMaterials, type MaterialSources, snapshotMaterials } from './decks.materials.ts';
 import {
   describeLayouts,
@@ -66,6 +67,7 @@ export type DecksServiceDeps = Pick<MaterialSources, 'design' | 'gitReview'> & {
   settings: SettingsService;
   prompts: Prompts;
   dataDir: string;
+  templates: DeckTemplatesService;
 };
 
 /** Prefix of the opencode session titles of PPTs (the titles show only in opencode). */
@@ -188,6 +190,7 @@ export function createDecksService(deps: DecksServiceDeps) {
       title: deck.title,
       brief: deck.brief,
       theme: deck.theme,
+      template: deck.template,
       status: statusOf(deck, slides, runDtos.at(-1)?.attempt),
       slideCountTarget: deck.slideCountTarget,
       project: projectRef(deck.projectId),
@@ -347,6 +350,15 @@ export function createDecksService(deps: DecksServiceDeps) {
           id: deck.id,
           title: deck.title,
           theme: deck.theme,
+          template:
+            deck.template === null
+              ? null
+              : {
+                  id: deck.template.id,
+                  name: deck.template.name,
+                  palette: deck.template.palette,
+                  fontFamily: deck.template.fontFamily,
+                },
           status: statusOf(deck, own, latest === undefined ? undefined : summaryOf(summaries, latest)),
           project: project === undefined ? null : { id: project.id, name: project.name },
           slideCount: own.length,
@@ -361,6 +373,10 @@ export function createDecksService(deps: DecksServiceDeps) {
 
     /** A new PPT from its brief and material; the writer starts on the outline (`decks.create`). */
     async create(request: CreateDeckRequest, linkSource?: LinkSource): Promise<DeckDTO> {
+      if (request.theme !== undefined && request.templateId !== undefined) {
+        throw invalid(['templateId'], 'Choose either a built-in theme or a custom template');
+      }
+      const template = request.templateId === undefined ? null : deps.templates.snapshot(request.templateId);
       const snapshots = await snapshotMaterials(request.materials, {
         task: tasks.detail,
         artifact: tasks.artifacts.textAt,
@@ -388,7 +404,8 @@ export function createDecksService(deps: DecksServiceDeps) {
         titleEdited: false,
         brief: request.brief,
         slideCountTarget: request.slideCount ?? null,
-        theme: request.theme ?? DEFAULT_DECK_THEME,
+        theme: request.theme ?? (template === null ? DEFAULT_DECK_THEME : DeckThemeId.Default),
+        template,
         understanding: null,
         outlineConfirmedAt: null,
         createdAt: now,
@@ -415,13 +432,31 @@ export function createDecksService(deps: DecksServiceDeps) {
       return detail(deck.id);
     },
 
-    /** Rename, or show in another theme; no AI work. */
-    update(id: string, patch: { title?: string | undefined; theme?: DeckThemeId | undefined }): DeckDTO {
+    /** Rename, use a built-in theme, or switch to a saved custom template; no AI work. */
+    update(
+      id: string,
+      patch: {
+        title?: string | undefined;
+        theme?: DeckThemeId | undefined;
+        templateId?: string | null | undefined;
+      },
+    ): DeckDTO {
       const deck = mustFind(id);
+      if (patch.theme !== undefined && patch.templateId !== undefined) {
+        throw invalid(['templateId'], 'Choose either a built-in theme or a custom template');
+      }
+      const appearance =
+        patch.templateId === null
+          ? { theme: DEFAULT_DECK_THEME, template: null }
+          : typeof patch.templateId === 'string'
+            ? { theme: DeckThemeId.Default, template: deps.templates.snapshot(patch.templateId) }
+            : patch.theme === undefined
+              ? {}
+              : { theme: patch.theme, template: null };
       return change(deck, () =>
         repo.updateDeck(id, {
           ...(patch.title === undefined ? {} : { title: patch.title, titleEdited: true }),
-          ...(patch.theme === undefined ? {} : { theme: patch.theme }),
+          ...appearance,
         }),
       );
     },
