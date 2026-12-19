@@ -184,6 +184,12 @@ export const SLIDE_TEXT_LIMITS = {
 } as const;
 /** Text that does not fit is shrunk down to this scale before the page is flagged (23 §5.4). */
 export const SLIDE_FIT_MIN_SCALE = 0.8;
+/** Imported PPT templates: display name, upload size, unzipped size, draft lifetime and parsed candidate cap. */
+export const DECK_TEMPLATE_NAME_MAX_CHARS = 60;
+export const DECK_TEMPLATE_BYTES_MAX = 20 * 1024 * 1024;
+export const DECK_TEMPLATE_UNZIPPED_BYTES_MAX = 100 * 1024 * 1024;
+export const DECK_TEMPLATE_DRAFT_TTL_MS = 30 * 60 * 1000;
+export const DECK_TEMPLATE_MAX_CANDIDATES = 40;
 /** Git workbench (27): a commit message, the commits a push confirmation lists, a review's focus. */
 export const COMMIT_MESSAGE_MAX_CHARS = 10_000;
 export const GIT_PUSH_COMMITS_SHOWN = 20;

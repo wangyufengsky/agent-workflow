@@ -57,6 +57,8 @@ export const settingsSchema = z.strictObject({
   'ui.theme': themePreferenceSchema,
   /** Play the opening animation when the app starts (28 §5, D113); takes effect at the next start. */
   'ui.introAnimation': z.boolean(),
+  /** Default imported PPT template for new decks; null falls back to the app theme. */
+  'ppt.defaultTemplateId': z.string().min(1).nullable(),
   'ai.contextEngine': z.boolean(),
   'ai.askOnUncertainty': z.boolean(),
   /** `provider/model`; null uses opencode's default model. */
@@ -130,6 +132,7 @@ export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 export const SETTING_DEFAULTS: Settings = {
   'ui.theme': ThemePreference.System,
   'ui.introAnimation': true,
+  'ppt.defaultTemplateId': null,
   'ai.contextEngine': true,
   'ai.askOnUncertainty': false,
   'ai.defaultModel': null,

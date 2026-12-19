@@ -13,6 +13,7 @@ const LAYOUT_FIELDS: Record<SlideLayout, string> = {
   [SlideLayout.Table]: `title, columns: ${L.tableColumnsMin}–${L.tableColumnsMax} headers (≤${L.tableHeader}), rows: 1–${L.tableRows} rows with one cell (≤${L.tableCell}) per column`,
   [SlideLayout.Code]: `a short code excerpt: title, language, code (≤${L.codeLines} lines of ≤${L.codeLineChars} characters), caption? (≤${L.caption})`,
   [SlideLayout.Quote]: `one conclusion or quote: quote (≤${L.quote}), attribution? (≤${L.attribution}); no title`,
+  [SlideLayout.Ending]: `closing / thank-you page: title (≤${L.title}, e.g. "感谢聆听"), subtitle? (≤${L.subtitle})`,
 };
 
 /** The layout catalogue in the writer's messages. */

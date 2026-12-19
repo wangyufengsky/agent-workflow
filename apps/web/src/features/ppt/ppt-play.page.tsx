@@ -11,6 +11,7 @@ import { deckQuery } from './ppt.queries.ts';
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from './slide/geometry.ts';
 import { SlideView } from './slide/slide-view.tsx';
 import { useWidth } from './slide/use-width.ts';
+import { useResolvedDeckTemplate } from './template-queries.ts';
 
 const route = getRouteApi(ROUTE_IDS.pptPlay);
 const NEXT_KEYS = ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'];
@@ -22,6 +23,7 @@ export function PptPlayPage() {
   const { slide } = route.useSearch();
   const navigate = useNavigate();
   const deck = useQuery(deckQuery(deckId));
+  const { resolved: resolvedTemplate } = useResolvedDeckTemplate(deck.data?.templateId);
   const stage = useRef<HTMLDivElement>(null);
   const width = useWidth(stage);
   const [height, setHeight] = useState(window.innerHeight);
@@ -70,7 +72,7 @@ export function PptPlayPage() {
     <div
       ref={stage}
       className={styles.play}
-      style={{ background: THEMES[deck.data.theme].slides.bg }}
+      style={{ background: resolvedTemplate?.template.palette.bg ?? THEMES[deck.data.theme].slides.bg }}
       onClick={() => {
         const next = pages[index + 1];
         if (next !== undefined)
@@ -79,7 +81,7 @@ export function PptPlayPage() {
       data-testid="ppt-play"
     >
       {current !== undefined && shown > 0 && (
-        <SlideView content={current.content} theme={deck.data.theme} width={shown} />
+        <SlideView content={current.content} theme={deck.data.theme} template={resolvedTemplate} width={shown} />
       )}
       <span className={styles.playHint}>
         {index + 1} / {pages.length} · {C.playHint}

@@ -498,3 +498,68 @@
     margin: 0;
   }
 }
+
+/* 自定义 PPT 模板库与四角色导入预览 */
+.tplCard {
+  display: flex;
+  gap: var(--s-3);
+  align-items: flex-start;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+.tplThumb {
+  flex: none;
+}
+
+.tplSlotGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-3);
+}
+
+.tplSlot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+
+.tplEmptySlot {
+  display: grid;
+  place-items: center;
+  width: 220px;
+  height: 124px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-xs);
+  color: var(--sub);
+  font-size: var(--fs-xs);
+}
+
+.tplPaletteRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.tplSwatch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  font-size: var(--fs-xs);
+  color: var(--sub);
+}
+
+.tplSwatchDot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line);
+}

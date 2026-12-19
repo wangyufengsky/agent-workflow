@@ -76,6 +76,7 @@ export const slideContentSchema = z.discriminatedUnion('layout', [
       path: ['code'],
     }),
   z.object({ layout: z.literal(SlideLayout.Quote), quote: text(L.quote), attribution: text(L.attribution).optional() }),
+  z.object({ layout: z.literal(SlideLayout.Ending), title, subtitle: text(L.subtitle).optional() }),
 ]);
 export type SlideContent = z.infer<typeof slideContentSchema>;
 /** One layout's content. */

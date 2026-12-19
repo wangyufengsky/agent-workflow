@@ -85,7 +85,10 @@ export function createDecksRepo(db: DbExecutor) {
     updateDeck(
       id: string,
       patch: Partial<
-        Pick<Deck, 'title' | 'titleEdited' | 'theme' | 'understanding' | 'outlineConfirmedAt' | 'updatedAt'>
+        Pick<
+          Deck,
+          'title' | 'titleEdited' | 'theme' | 'templateId' | 'understanding' | 'outlineConfirmedAt' | 'updatedAt'
+        >
       >,
     ): void {
       const { understanding, ...rest } = patch;

@@ -21,9 +21,11 @@ import { useDeleteSlide, useInsertSlide, useMoveSlide } from './ppt.queries.ts';
 import { SlideView } from './slide/slide-view.tsx';
 import { useWidth } from './slide/use-width.ts';
 import { SlidePanel } from './slide-panel.tsx';
+import { type ResolvedDeckTemplate, useResolvedDeckTemplate } from './template-queries.ts';
 
 function Thumb({
   deck,
+  template,
   slide,
   selected,
   making,
@@ -32,6 +34,7 @@ function Thumb({
   onOverflow,
 }: {
   deck: DeckDTO;
+  template: ResolvedDeckTemplate | null;
   slide: DeckSlideDTO;
   selected: boolean;
   making: boolean;
@@ -59,6 +62,7 @@ function Thumb({
             content={slide.content}
             placeholder={slide.title}
             theme={deck.theme}
+            template={template}
             width={width}
             onOverflow={report}
           />
@@ -171,6 +175,7 @@ export function SlidesStage({
   model: string | null;
 }) {
   const navigate = useNavigate();
+  const { resolved: resolvedTemplate } = useResolvedDeckTemplate(deck.templateId);
   const preview = useRef<HTMLElement>(null);
   const width = useWidth(preview);
   const move = useMoveSlide();
@@ -218,6 +223,7 @@ export function SlidesStage({
           <Thumb
             key={s.id}
             deck={deck}
+            template={resolvedTemplate}
             slide={s}
             selected={s.id === slide.id}
             making={busy && run.targets.includes(s.id) && !run.done.includes(s.id)}
@@ -268,6 +274,7 @@ export function SlidesStage({
             content={slide.content}
             placeholder={slide.title}
             theme={deck.theme}
+            template={resolvedTemplate}
             width={width}
             onOverflow={reportPreview}
           />

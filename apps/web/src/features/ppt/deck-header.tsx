@@ -7,7 +7,7 @@ import {
   THEME_IDS,
   themeIdSchema,
 } from '@aw/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
@@ -22,6 +22,7 @@ import { useUiStore } from '../../state/ui.store.ts';
 import { canExportPdf, exportPdf, exportPptx, type Saved } from './export/save.ts';
 import styles from './ppt.module.css';
 import { deckQuery, useDeleteDeck, useUpdateDeck } from './ppt.queries.ts';
+import { deckTemplatesQuery, fetchResolvedDeckTemplate } from './template-queries.ts';
 
 /** 大纲 → 制作 → 完成, by how far the PPT is (23 §2.4). */
 function stepOf(deck: DeckDTO): number {
@@ -73,13 +74,16 @@ export function DeckHeader({ deck, details }: { deck: DeckDTO; details: boolean 
   const navigate = useNavigate();
   const update = useUpdateDeck();
   const remove = useDeleteDeck();
+  const templates = useQuery(deckTemplatesQuery).data ?? [];
   const [confirmDelete, setConfirmDelete] = useState(false);
   const queryClient = useQueryClient();
   const exporting = useMutation({
     // The PPT as stored now: the page may still show a cached version, e.g. one the assistant has since finished.
     mutationFn: async (format: DeckExportFormat) => {
       const latest = await queryClient.fetchQuery({ ...deckQuery(deck.id), staleTime: 0 });
-      return format === DeckExportFormat.Pdf ? exportPdf(latest) : exportPptx(latest);
+      if (format === DeckExportFormat.Pdf) return exportPdf(latest);
+      const template = await fetchResolvedDeckTemplate(queryClient, latest.templateId);
+      return exportPptx(latest, template);
     },
     onSuccess: (saved: Saved) => {
       if (saved !== null && !('failed' in saved)) toast(C.exported);
@@ -133,14 +137,33 @@ export function DeckHeader({ deck, details }: { deck: DeckDTO; details: boolean 
           <select
             className="select"
             aria-label={C.theme}
-            value={deck.theme}
-            onChange={(e) => update.mutate({ id: deck.id, theme: themeIdSchema.parse(e.target.value) })}
+            value={deck.templateId !== null ? `tpl:${deck.templateId}` : deck.theme}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value.startsWith('tpl:')) {
+                update.mutate({ id: deck.id, templateId: value.slice(4) });
+              } else {
+                update.mutate({ id: deck.id, theme: themeIdSchema.parse(value), templateId: null });
+              }
+            }}
           >
-            {THEME_IDS.map((id) => (
-              <option key={id} value={id}>
-                {THEME_LABEL[id]}
-              </option>
-            ))}
+            {templates.length > 0 && (
+              <optgroup label={C.templates.customGroup}>
+                {templates.map((tpl) => (
+                  <option key={tpl.id} value={`tpl:${tpl.id}`}>
+                    {tpl.name}
+                    {tpl.isDefault ? `（${C.templates.defaultBadge}）` : ''}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label={C.templates.builtinGroup}>
+              {THEME_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {THEME_LABEL[id]}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </label>
         <span className="grow" />

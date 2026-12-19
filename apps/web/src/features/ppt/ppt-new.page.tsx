@@ -3,10 +3,11 @@ import {
   DECK_MAX_SLIDES,
   type DeckMaterialInput,
   DeckMaterialKind,
+  type DeckTemplateDTO,
   GitReviewTarget,
   SlideLayout,
   THEME_IDS,
-  type ThemeId,
+  ThemeId,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -31,8 +32,37 @@ import { MaterialsPicker, typedChars } from './materials-picker.tsx';
 import styles from './ppt.module.css';
 import { useCreateDeck } from './ppt.queries.ts';
 import { SlideView } from './slide/slide-view.tsx';
+import { TemplateManagerDialog } from './template-manager-dialog.tsx';
+import { deckTemplatesQuery, useResolvedDeckTemplate } from './template-queries.ts';
 
 const THEME_THUMB_WIDTH = 168;
+
+function TemplateThumbOption({
+  template,
+  selected,
+  onSelect,
+}: {
+  template: DeckTemplateDTO;
+  selected: boolean;
+  onSelect(): void;
+}) {
+  const { resolved } = useResolvedDeckTemplate(template.id);
+  return (
+    <label className={selected ? `${styles.themeOption} ${styles.themeOn}` : styles.themeOption}>
+      <input className="sr" type="radio" name="deck-theme" checked={selected} onChange={onSelect} />
+      <SlideView
+        content={{ layout: SlideLayout.Cover, title: template.name, subtitle: C.title }}
+        theme={ThemeId.Default}
+        template={resolved}
+        width={THEME_THUMB_WIDTH}
+      />
+      <span className="hint">
+        {template.name}
+        {template.isDefault ? `（${C.templates.defaultBadge}）` : ''}
+      </span>
+    </label>
+  );
+}
 
 export const newDeckSearchSchema = z.object({
   projectId: z.string().optional(),
@@ -71,6 +101,8 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
   const navigate = useNavigate();
   const settings = useSettings();
   const projects = useQuery(projectsQuery).data ?? [];
+  const templates = useQuery(deckTemplatesQuery).data ?? [];
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [briefDraft, setBrief] = useState<string>();
   const [materials, setMaterials] = useState<DeckMaterialInput[]>(() => prefilled(search));
   const [chosenProject, setChosenProject] = useState<string | null>();
@@ -79,6 +111,10 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
   const [theme, setTheme] = useState<ThemeId>(() =>
     resolveTheme(settings['ui.theme'], window.matchMedia('(prefers-color-scheme: dark)').matches),
   );
+  // undefined = follow configured default imported template (if any); null = built-in theme; string = explicit template.
+  const [chosenTemplateId, setChosenTemplateId] = useState<string | null | undefined>(undefined);
+  const defaultTemplateId = templates.find((t) => t.isDefault)?.id ?? null;
+  const selectedTemplateId = chosenTemplateId === undefined ? defaultTemplateId : chosenTemplateId;
   const [model, setModel] = useState(settings['ai.defaultModel']);
   const create = useCreateDeck();
 
@@ -124,6 +160,7 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
         materials,
         ...(autoCount ? {} : { slideCount: count }),
         theme,
+        templateId: selectedTemplateId,
         model,
       },
       { onSuccess: (deck) => void navigate({ to: ROUTES.pptDeck, params: { deckId: deck.id } }) },
@@ -200,16 +237,40 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
           </div>
         </div>
         <div className="field">
-          <span className="label">{C.theme}</span>
+          <div className="row">
+            <span className="label">{C.theme}</span>
+            <span className="grow" />
+            <Button type="button" size="sm" variant="ghost" icon="layers" onClick={() => setTemplatesOpen(true)}>
+              {C.templates.importButton}
+            </Button>
+          </div>
           <div className={styles.themes} role="radiogroup" aria-label={C.theme}>
+            {templates.map((tpl) => (
+              <TemplateThumbOption
+                key={tpl.id}
+                template={tpl}
+                selected={selectedTemplateId === tpl.id}
+                onSelect={() => setChosenTemplateId(tpl.id)}
+              />
+            ))}
             {THEME_IDS.map((id) => (
-              <label key={id} className={theme === id ? `${styles.themeOption} ${styles.themeOn}` : styles.themeOption}>
+              <label
+                key={id}
+                className={
+                  selectedTemplateId === null && theme === id
+                    ? `${styles.themeOption} ${styles.themeOn}`
+                    : styles.themeOption
+                }
+              >
                 <input
                   className="sr"
                   type="radio"
                   name="deck-theme"
-                  checked={theme === id}
-                  onChange={() => setTheme(id)}
+                  checked={selectedTemplateId === null && theme === id}
+                  onChange={() => {
+                    setTheme(id);
+                    setChosenTemplateId(null);
+                  }}
                 />
                 <SlideView
                   content={{ layout: SlideLayout.Cover, title: THEME_LABEL[id], subtitle: C.title }}
@@ -247,6 +308,11 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
           </Button>
         </div>
       </form>
+      <TemplateManagerDialog
+        open={templatesOpen}
+        onOpenChange={setTemplatesOpen}
+        onImported={(tpl) => setChosenTemplateId(tpl.id)}
+      />
     </div>
   );
 }

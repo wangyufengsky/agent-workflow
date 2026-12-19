@@ -1,14 +1,16 @@
 import { SLIDE_FIT_MIN_SCALE, type SlideContent, type ThemeId } from '@aw/shared';
 import { type CSSProperties, useLayoutEffect, useRef } from 'react';
 import { THEMES } from '../../../theme/registry.ts';
+import type { ResolvedDeckTemplate } from '../template-queries.ts';
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from './geometry.ts';
 import styles from './slide.module.css';
 import { SlideBody } from './slide-body.tsx';
+import { contentFrameOf, templateRoleOf } from './template-layout.ts';
 
 const FIT_STEP = 0.05;
 
 /** The PPT's theme as variables on the page itself, not `:root`: a PPT keeps its theme in any app theme (23 §5.2). */
-function paletteStyle(theme: ThemeId): CSSProperties {
+function builtInPaletteStyle(theme: ThemeId): CSSProperties {
   const p = THEMES[theme].slides;
   return {
     '--slide-bg': p.bg,
@@ -22,6 +24,59 @@ function paletteStyle(theme: ThemeId): CSSProperties {
     '--slide-code-bg': p.codeBg,
     '--slide-code-ink': p.codeInk,
   } as CSSProperties;
+}
+
+function customTemplateStyle(
+  resolved: ResolvedDeckTemplate,
+  content: SlideContent | null,
+): { style: CSSProperties; assetUrl: string | undefined; role: string } {
+  const { role, spec } = templateRoleOf(resolved.template, content?.layout ?? null);
+  const p = resolved.template.palette;
+  const frame = contentFrameOf(spec);
+  const heroBox = spec.titleBox ?? spec.frame;
+  const heroH = Math.max(120, Math.min(220, heroBox.h));
+  const subBox = spec.subtitleBox ?? {
+    x: heroBox.x,
+    y: heroBox.y + heroH + 24,
+    w: heroBox.w,
+    h: 120,
+  };
+  const align = spec.align ?? 'left';
+
+  const style = {
+    '--slide-bg': spec.bg,
+    '--slide-surface': p.surface,
+    '--slide-ink': spec.ink,
+    '--slide-sub': spec.sub,
+    '--slide-accent': spec.accent,
+    '--slide-fill': p.fill,
+    '--slide-on-fill': p.onFill,
+    '--slide-line': p.line,
+    '--slide-code-bg': p.codeBg,
+    '--slide-code-ink': p.codeInk,
+    '--tpl-pad-top': `${frame.y}px`,
+    '--tpl-pad-right': `${frame.padRight}px`,
+    '--tpl-pad-bottom': `${frame.padBottom}px`,
+    '--tpl-pad-left': `${frame.x}px`,
+    '--tpl-gap': `${frame.gap}px`,
+    '--tpl-title-h': `${frame.titleH}px`,
+    '--tpl-content-title-size': `${Math.min(46, spec.titleSize ?? 44)}px`,
+    '--tpl-hero-top': `${heroBox.y}px`,
+    '--tpl-hero-left': `${heroBox.x}px`,
+    '--tpl-hero-w': `${heroBox.w}px`,
+    '--tpl-hero-h': `${heroH}px`,
+    '--tpl-sub-top': `${subBox.y}px`,
+    '--tpl-sub-left': `${subBox.x}px`,
+    '--tpl-sub-w': `${subBox.w}px`,
+    '--tpl-sub-h': `${Math.max(48, subBox.h)}px`,
+    '--tpl-title-size': `${spec.titleSize ?? 58}px`,
+    '--tpl-sub-size': `${spec.subtitleSize ?? 28}px`,
+    '--tpl-align': align,
+    '--tpl-align-items': align === 'center' ? 'center' : 'flex-start',
+    '--tpl-table-size': `${frame.compactTable ? 18 : 21}px`,
+  } as CSSProperties;
+
+  return { style, assetUrl: resolved.assets[role], role };
 }
 
 const overflows = (el: Element) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
@@ -47,30 +102,45 @@ export function SlideView({
   content,
   placeholder,
   theme,
+  template,
   width,
   onOverflow,
 }: {
   content: SlideContent | null;
   placeholder?: string;
   theme: ThemeId;
+  template?: ResolvedDeckTemplate | null;
   width: number;
   onOverflow?(overflow: boolean): void;
 }) {
   const canvas = useRef<HTMLDivElement>(null);
+  const templateId = template?.template.id ?? null;
+  const templateUpdatedAt = template?.template.updatedAt ?? 0;
+  // Theme or template changes the slide's safe frame and type scale, so re-fit on switch.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: theme and template alter the CSS layout measured here
   useLayoutEffect(() => {
     if (canvas.current === null || content === null) return;
     const overflow = fitText(canvas.current);
     onOverflow?.(overflow);
-  }, [content, onOverflow]);
+  }, [content, onOverflow, theme, templateId, templateUpdatedAt]);
+
   const scale = width / SLIDE_WIDTH;
+  const custom = template !== undefined && template !== null ? customTemplateStyle(template, content) : null;
+
   return (
     <div className={styles.frameBox} style={{ width, height: SLIDE_HEIGHT * scale }}>
       <div
         ref={canvas}
-        className={styles.canvas}
-        style={{ ...paletteStyle(theme), transform: `scale(${scale})` }}
+        className={custom !== null ? `${styles.canvas} ${styles.customTemplate}` : styles.canvas}
+        style={{ ...(custom !== null ? custom.style : builtInPaletteStyle(theme)), transform: `scale(${scale})` }}
         data-testid="slide-canvas"
+        data-deck-template={templateId ?? undefined}
       >
+        {custom !== null && custom.assetUrl !== undefined && (
+          <div className={styles.templateChrome} aria-hidden="true">
+            <img className={styles.templateAsset} src={custom.assetUrl} alt="" data-template-asset={custom.role} />
+          </div>
+        )}
         {content === null ? <div className={styles.placeholder}>{placeholder}</div> : <SlideBody content={content} />}
       </div>
     </div>

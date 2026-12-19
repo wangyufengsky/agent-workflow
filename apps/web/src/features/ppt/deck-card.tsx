@@ -9,15 +9,25 @@ import { deckStatusLabel } from './deck-status.ts';
 import styles from './ppt.module.css';
 import { SlideView } from './slide/slide-view.tsx';
 import { useWidth } from './slide/use-width.ts';
+import { useResolvedDeckTemplate } from './template-queries.ts';
 
 /** A PPT in the list (23 §2.2): its first page, title, status, project and time. */
 export function DeckCard({ deck }: { deck: DeckSummaryDTO }) {
   const thumb = useRef<HTMLDivElement>(null);
   const width = useWidth(thumb);
+  const { resolved: resolvedTemplate } = useResolvedDeckTemplate(deck.templateId);
   return (
     <Link to={ROUTES.pptDeck} params={{ deckId: deck.id }} className={styles.deckCard} data-testid="deck-card">
       <div ref={thumb} className={styles.deckThumb}>
-        {width > 0 && <SlideView content={deck.cover} placeholder={deck.title} theme={deck.theme} width={width} />}
+        {width > 0 && (
+          <SlideView
+            content={deck.cover}
+            placeholder={deck.title}
+            theme={deck.theme}
+            template={resolvedTemplate}
+            width={width}
+          />
+        )}
       </div>
       <span className={`${styles.deckTitle} ellipsis`}>{deck.title}</span>
       <span className="row">
