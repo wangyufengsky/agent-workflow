@@ -290,7 +290,7 @@ AI 提交、应用保存与渲染的都是 `SlideContent`（`shared/contracts/de
 | `table` | 表格 | `title`，`columns`（2–5 列），`rows`（1–8 行，每行与列数相同） |
 | `code` | 代码 | `title`，`language`，`code`（≤ `SLIDE_CODE_MAX_LINES` 行），`caption?` |
 | `quote` | 结论 / 引言 | `quote`，`attribution?` |
-| `ending` | 尾页 / 封底 | `title`，`subtitle?`（如「感谢聆听」与汇报人/日期；当所用模板含尾页模版时大纲默认引导使用） |
+| `ending` | 尾页 / 封底 | `title`，`subtitle?`（如「感谢聆听」与汇报人/日期；当所用模板含尾页模版时大纲默认引导使用；若尾页底图已含致谢画面则可设为纯画面 `staticVisual`，预览与导出均不叠加文字） |
 
 - 文本是纯文字，只支持一种行内标记 `**强调**`（渲染为强调色加粗）；不支持 Markdown 的其他语法、链接、图片与 HTML。
 - 每页另有 `notes`（讲稿，≤ `SLIDE_NOTES_MAX_CHARS`）。

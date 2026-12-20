@@ -215,4 +215,32 @@ describe('PowerPoint 导出（含自定义四角色模板与尾页版式）', ()
     expect([...entries.keys()].filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))).toHaveLength(PAGES.length);
     expect([...entries.keys()].filter((n) => /^ppt\/media\/.+/.test(n))).toHaveLength(0);
   });
+
+  it('尾页标记 staticVisual 时不叠加动态标题文字，仍保留母版底图与讲稿（#300）', async () => {
+    const baseEnding = SAMPLE_TEMPLATE.roles.ending;
+    if (baseEnding === null) throw new Error('expected sample ending role');
+    const staticEndingTemplate: DeckTemplateDTO = {
+      ...SAMPLE_TEMPLATE,
+      roles: {
+        ...SAMPLE_TEMPLATE.roles,
+        ending: {
+          ...baseEnding,
+          staticVisual: true,
+        },
+      },
+    };
+    const resolved: ResolvedDeckTemplate = {
+      template: staticEndingTemplate,
+      assets: { cover: TINY_PNG, section: TINY_PNG, content: TINY_PNG, ending: TINY_PNG },
+    };
+    const entries = unzip(await deckToPptx(makeDeck(staticEndingTemplate.id), resolved));
+    const lastSlideXml = entries.get(`ppt/slides/slide${PAGES.length}.xml`)?.toString('utf8') ?? '';
+    expect(lastSlideXml).not.toContain('感谢聆听');
+    expect(lastSlideXml).not.toContain('欢迎交流与指正');
+    const notes = [...entries.entries()]
+      .filter(([name]) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(name))
+      .map(([, b]) => b.toString('utf8'))
+      .join('\n');
+    expect(notes).toContain('致谢收尾。');
+  });
 });

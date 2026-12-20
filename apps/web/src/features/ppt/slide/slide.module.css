@@ -441,7 +441,7 @@
   gap: 24px;
   border-left: 0;
   background: transparent;
-  padding: var(--tpl-hero-top, 180px) var(--tpl-pad-right, 100px) var(--tpl-pad-bottom, 100px)
+  padding: var(--tpl-hero-top, 180px) var(--tpl-hero-right, var(--tpl-pad-right, 100px)) var(--tpl-pad-bottom, 100px)
     var(--tpl-hero-left, 100px);
 }
 

@@ -136,6 +136,12 @@ export function isDarkColor(hex: string): boolean {
   return relativeLuminance(hex) < 0.35;
 }
 
+/** Max RGB channel spread (`0..255`): low values are neutral greys/blacks/whites, high values are saturated accents. */
+export function colorSpread(hex: string): number {
+  const [r, g, b] = hexToRgb(hex);
+  return Math.max(r, g, b) - Math.min(r, g, b);
+}
+
 export function mixHex(a: string, b: string, weightB: number): string {
   const [r1, g1, b1] = hexToRgb(a);
   const [r2, g2, b2] = hexToRgb(b);
