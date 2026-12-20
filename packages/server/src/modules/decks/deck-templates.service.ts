@@ -173,6 +173,7 @@ export function createDeckTemplatesService(deps: DeckTemplatesServiceDeps) {
           ...(override?.titleSize !== undefined ? { titleSize: override.titleSize } : {}),
           ...(override?.subtitleSize !== undefined ? { subtitleSize: override.subtitleSize } : {}),
           ...(override?.align !== undefined ? { align: override.align } : {}),
+          ...(override?.staticVisual !== undefined ? { staticVisual: override.staticVisual } : {}),
           ...(override?.sourceLabel !== undefined ? { sourceLabel: override.sourceLabel } : {}),
           hasImage: asset !== undefined,
           ...(asset !== undefined ? { imageMime: asset.mime } : {}),

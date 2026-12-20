@@ -41,6 +41,8 @@ export type ExtractedChrome = {
   bgColor: string;
   /** Whether the visual chrome has non-trivial imagery or decorative shapes. */
   hasVisual: boolean;
+  /** True when a full-canvas raster image (PNG/JPEG) forms the slide's background or full overlay. */
+  hasFullCanvasRaster: boolean;
   /** Encoded image asset (`image/png` pass-through or `image/svg+xml` composite). */
   assetBytes: Buffer | null;
   assetMime: DeckTemplateAssetMime | null;
@@ -66,6 +68,36 @@ export function readPngInfo(bytes: Buffer): PngInfo | null {
   const colorType = bytes[25] ?? 2;
   const hasAlpha = colorType === 4 || colorType === 6 || bytes.includes(Buffer.from('tRNS'));
   return { width, height, hasAlpha, colorType, bitDepth };
+}
+
+/** Reads width and height from a JPEG SOF0/SOF1/SOF2 header; returns null if not a standard JPEG. */
+export function readJpegSize(bytes: Buffer): { width: number; height: number } | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let offset = 2;
+  while (offset + 9 <= bytes.length) {
+    if (bytes[offset] !== 0xff) return null;
+    while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+    if (offset >= bytes.length) return null;
+    const marker = bytes[offset++] ?? 0;
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (offset + 2 > bytes.length) break;
+    const segLen = bytes.readUInt16BE(offset);
+    if (segLen < 2 || offset + segLen > bytes.length) break;
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf);
+    if (isSof && segLen >= 7) {
+      const height = bytes.readUInt16BE(offset + 3);
+      const width = bytes.readUInt16BE(offset + 5);
+      if (width > 0 && height > 0) return { width, height };
+      return null;
+    }
+    offset += segLen;
+  }
+  return null;
 }
 
 /**
@@ -108,6 +140,14 @@ export function inspectPngVisual(bytes: Buffer): {
   const cur = new Uint8Array(stride);
   const rowOpaque = new Uint32Array(info.height);
   const colOpaque = new Uint32Array(info.width);
+  const leftLimit = Math.floor(info.width * 0.12);
+  const rightStart = Math.floor(info.width * 0.65);
+  const stepX = Math.max(1, Math.floor(info.width / 160));
+  const rightBins = Math.max(8, Math.min(32, Math.floor((info.width - rightStart) / stepX)));
+  const rightBinR = new Float64Array(rightBins);
+  const rightBinG = new Float64Array(rightBins);
+  const rightBinB = new Float64Array(rightBins);
+  const rightBinN = new Uint32Array(rightBins);
   let rSum = 0;
   let gSum = 0;
   let bSum = 0;
@@ -136,19 +176,35 @@ export function inspectPngVisual(bytes: Buffer): {
       }
       cur[i] = val;
     }
-    const stepX = Math.max(1, Math.floor(info.width / 160));
+    const inMidY = y >= info.height * 0.15 && y <= info.height * 0.85;
+    // Scan left 12% edge at full 1px resolution so thin vertical accent stripes are never skipped.
+    for (let x = 0; x < leftLimit; x++) {
+      const p = x * bpp;
+      const alpha = bpp === 4 ? (cur[p + 3] ?? 255) : 255;
+      if (alpha > 32) colOpaque[x] = (colOpaque[x] ?? 0) + 1;
+    }
     for (let x = 0; x < info.width; x += stepX) {
       const p = x * bpp;
       const alpha = bpp === 4 ? (cur[p + 3] ?? 255) : 255;
       if (alpha > 32) {
         rowOpaque[y] = (rowOpaque[y] ?? 0) + stepX;
-        colOpaque[x] = (colOpaque[x] ?? 0) + 1;
-        // Sample the central 60% of the canvas for dominant background colour.
-        if (y >= info.height * 0.15 && y <= info.height * 0.8 && x >= info.width * 0.08 && x <= info.width * 0.72) {
+        if (x >= leftLimit) colOpaque[x] = (colOpaque[x] ?? 0) + 1;
+        // Sample the primary content area (excluding a possible right accent panel) for dominant background colour.
+        if (inMidY && x >= info.width * 0.08 && x <= info.width * 0.62) {
           rSum += cur[p] ?? 0;
           gSum += cur[p + 1] ?? 0;
           bSum += cur[p + 2] ?? 0;
           sampleCount++;
+        }
+        if (inMidY && x >= rightStart) {
+          const bin = Math.min(
+            rightBins - 1,
+            Math.floor(((x - rightStart) / Math.max(1, info.width - rightStart)) * rightBins),
+          );
+          rightBinR[bin] = (rightBinR[bin] ?? 0) + (cur[p] ?? 0);
+          rightBinG[bin] = (rightBinG[bin] ?? 0) + (cur[p + 1] ?? 0);
+          rightBinB[bin] = (rightBinB[bin] ?? 0) + (cur[p + 2] ?? 0);
+          rightBinN[bin] = (rightBinN[bin] ?? 0) + 1;
         }
       } else {
         transparentPixels += stepX;
@@ -157,9 +213,12 @@ export function inspectPngVisual(bytes: Buffer): {
     prev.set(cur);
   }
 
-  const totalSampled = Math.ceil(info.width / Math.max(1, Math.floor(info.width / 160))) * info.height;
+  const totalSampled = Math.ceil(info.width / stepX) * info.height;
   const isFullOpaque = transparentPixels / Math.max(1, totalSampled) < 0.05;
-  const dominantColor = sampleCount > 0 ? rgbToHex([rSum / sampleCount, gSum / sampleCount, bSum / sampleCount]) : null;
+  const domR = sampleCount > 0 ? rSum / sampleCount : 255;
+  const domG = sampleCount > 0 ? gSum / sampleCount : 255;
+  const domB = sampleCount > 0 ? bSum / sampleCount : 255;
+  const dominantColor = sampleCount > 0 ? rgbToHex([domR, domG, domB]) : null;
 
   const bands: EdgeBands = { topOccupied: 0, bottomOccupied: 0, leftOccupied: 0, rightOccupied: 0 };
   if (!isFullOpaque) {
@@ -176,12 +235,33 @@ export function inspectPngVisual(bytes: Buffer): {
         bands.bottomOccupied = Math.max(bands.bottomOccupied, ((info.height - y) / info.height) * CANVAS_H);
       }
     }
-    // Thin vertical accent bar along the left edge (like SPDB cover's blue/red stripe).
-    const leftLimit = Math.floor(info.width * 0.12);
+    // Thin vertical accent bar along the left edge (like corporate cover blue/red stripes).
     for (let x = 0; x < leftLimit; x++) {
       if ((colOpaque[x] ?? 0) >= info.height * 0.25) {
         bands.leftOccupied = Math.max(bands.leftOccupied, ((x + 1) / info.width) * CANVAS_W);
       }
+    }
+  } else if (sampleCount > 0) {
+    // Detect a contrasting solid colour panel along the right edge of opaque section/ending slides.
+    let panelBins = 0;
+    let seenNonEmpty = 0;
+    for (let bin = rightBins - 1; bin >= 0; bin--) {
+      const n = rightBinN[bin] ?? 0;
+      if (n === 0) continue;
+      seenNonEmpty++;
+      const dr = (rightBinR[bin] ?? 0) / n - domR;
+      const dg = (rightBinG[bin] ?? 0) / n - domG;
+      const db = (rightBinB[bin] ?? 0) / n - domB;
+      const dist = Math.hypot(dr, dg, db);
+      if (dist >= 110) {
+        panelBins = rightBins - bin;
+      } else {
+        break;
+      }
+    }
+    if (seenNonEmpty > 0 && panelBins >= Math.max(2, Math.floor(rightBins * 0.12))) {
+      const panelFrac = (panelBins / rightBins) * (1 - rightStart / info.width);
+      bands.rightOccupied = Math.min(CANVAS_W * 0.32, Math.round(panelFrac * CANVAS_W));
     }
   }
   return { info, bands, dominantColor, isFullOpaque };
@@ -200,20 +280,48 @@ function emuToPx(emu: number, slideExtentEmu: number, canvasPx: number): number 
   return (emu / slideExtentEmu) * canvasPx;
 }
 
+export type GroupTransform = {
+  offX: number;
+  offY: number;
+  extW: number;
+  extH: number;
+  chOffX: number;
+  chOffY: number;
+  chExtW: number;
+  chExtH: number;
+};
+
+/** Composes an inner `<p:grpSp>` transform through its parent group so arbitrarily nested groups stay aligned. */
+export function composeGroupTransform(xfrm: XmlNode | undefined, parent?: GroupTransform): GroupTransform | undefined {
+  if (xfrm === undefined) return parent;
+  const off = child(xfrm, 'off');
+  const ext = child(xfrm, 'ext');
+  const chOff = child(xfrm, 'chOff');
+  const chExt = child(xfrm, 'chExt');
+  if (off === undefined || ext === undefined || chOff === undefined || chExt === undefined) return parent;
+  let offX = Number(off.attrs.x);
+  let offY = Number(off.attrs.y);
+  let extW = Number(ext.attrs.cx);
+  let extH = Number(ext.attrs.cy);
+  const chOffX = Number(chOff.attrs.x);
+  const chOffY = Number(chOff.attrs.y);
+  const chExtW = Number(chExt.attrs.cx);
+  const chExtH = Number(chExt.attrs.cy);
+  if (![offX, offY, extW, extH, chOffX, chOffY, chExtW, chExtH].every(Number.isFinite)) return parent;
+  if (parent !== undefined && parent.chExtW > 0 && parent.chExtH > 0) {
+    offX = parent.offX + ((offX - parent.chOffX) / parent.chExtW) * parent.extW;
+    offY = parent.offY + ((offY - parent.chOffY) / parent.chExtH) * parent.extH;
+    extW = (extW / parent.chExtW) * parent.extW;
+    extH = (extH / parent.chExtH) * parent.extH;
+  }
+  return { offX, offY, extW, extH, chOffX, chOffY, chExtW, chExtH };
+}
+
 export function readXfrm(
   xfrm: XmlNode | undefined,
   slideW: number,
   slideH: number,
-  parent?: {
-    offX: number;
-    offY: number;
-    extW: number;
-    extH: number;
-    chOffX: number;
-    chOffY: number;
-    chExtW: number;
-    chExtH: number;
-  },
+  parent?: GroupTransform,
 ): Transform2d | null {
   if (xfrm === undefined) return null;
   const off = child(xfrm, 'off');
@@ -241,12 +349,16 @@ export function readXfrm(
   };
 }
 
+type SrcRect = { l: number; t: number; r: number; b: number };
+
 type SvgRenderCtx = {
   defs: string[];
   elements: string[];
   gradSeq: number;
+  clipSeq: number;
   bands: EdgeBands;
   singleFullPng: Buffer | null;
+  hasFullCanvasRaster: boolean;
   elementCount: number;
   bgColor: string;
   bgFromImage: string | null;
@@ -289,21 +401,69 @@ function renderFill(
   props: XmlNode | undefined,
   themeColors: ThemeColors,
   ctx: SvgRenderCtx,
+  styleRef?: XmlNode,
 ): { svgFill: string; opacity: number; solidHex: string | null } {
-  if (props === undefined || child(props, 'noFill') !== undefined) {
+  if (props !== undefined && child(props, 'noFill') !== undefined) {
     return { svgFill: 'none', opacity: 1, solidHex: null };
   }
-  const solid = child(props, 'solidFill');
-  if (solid !== undefined) {
-    const color = resolveColorNode(solid, themeColors);
+  if (props !== undefined) {
+    const solid = child(props, 'solidFill');
+    if (solid !== undefined) {
+      const color = resolveColorNode(solid, themeColors);
+      if (color !== null) return { svgFill: color.hex, opacity: color.alpha, solidHex: color.hex };
+    }
+    const grad = child(props, 'gradFill');
+    if (grad !== undefined) {
+      const def = renderGradientDef(grad, themeColors, ctx);
+      if (def !== null) return { svgFill: `url(#${def.id})`, opacity: 1, solidHex: def.primaryColor };
+    }
+  }
+  // PowerPoint shapes often inherit their fill or line colour from `<p:style><a:fillRef|lnRef>` when `idx > 0`.
+  if (styleRef !== undefined && styleRef.attrs.idx !== '0') {
+    const color = resolveColorNode(styleRef, themeColors);
     if (color !== null) return { svgFill: color.hex, opacity: color.alpha, solidHex: color.hex };
   }
-  const grad = child(props, 'gradFill');
-  if (grad !== undefined) {
-    const def = renderGradientDef(grad, themeColors, ctx);
-    if (def !== null) return { svgFill: `url(#${def.id})`, opacity: 1, solidHex: def.primaryColor };
-  }
   return { svgFill: 'none', opacity: 1, solidHex: null };
+}
+
+function resolveMedia(
+  mediaByPath: ReadonlyMap<string, MediaAsset>,
+  target: string | undefined,
+): MediaAsset | undefined {
+  if (target === undefined) return undefined;
+  return mediaByPath.get(target) ?? mediaByPath.get(target.toLowerCase());
+}
+
+function readSrcRect(blipFill: XmlNode | undefined): SrcRect | null {
+  const node = child(blipFill, 'srcRect');
+  if (node === undefined) return null;
+  const l = (Number(node.attrs.l) || 0) / 100000;
+  const t = (Number(node.attrs.t) || 0) / 100000;
+  const r = (Number(node.attrs.r) || 0) / 100000;
+  const b = (Number(node.attrs.b) || 0) / 100000;
+  if (Math.max(Math.abs(l), Math.abs(t), Math.abs(r), Math.abs(b)) < 0.005) return null;
+  if (1 - l - r <= 0.02 || 1 - t - b <= 0.02) return null;
+  return { l, t, r, b };
+}
+
+function resolveBlipMedia(
+  blipFill: XmlNode | undefined,
+  rels: ReadonlyMap<string, string>,
+  mediaByPath: ReadonlyMap<string, MediaAsset>,
+): { media: MediaAsset; srcRect: SrcRect | null } | null {
+  if (blipFill === undefined) return null;
+  const blip = child(blipFill, 'blip');
+  if (blip === undefined) return null;
+  const rId = blip.attrs.embed ?? blip.attrs['r:embed'];
+  let media = rId !== undefined ? resolveMedia(mediaByPath, rels.get(rId)) : undefined;
+  if (media === undefined) {
+    // Fall back to Office 365 `<a14:svgBlip>` when the primary blip points to an unsupported format (e.g. EMF/WMF).
+    const svgBlip = findDescendant(blip, 'svgBlip');
+    const svgId = svgBlip?.attrs.embed ?? svgBlip?.attrs['r:embed'];
+    if (svgId !== undefined) media = resolveMedia(mediaByPath, rels.get(svgId));
+  }
+  if (media === undefined) return null;
+  return { media, srcRect: readSrcRect(blipFill) };
 }
 
 function recordShapeBand(box: Transform2d, bands: EdgeBands): void {
@@ -321,11 +481,124 @@ function recordShapeBand(box: Transform2d, bands: EdgeBands): void {
   }
 }
 
+function renderRasterBox(box: Transform2d, media: MediaAsset, srcRect: SrcRect | null, ctx: SvgRenderCtx): void {
+  const inspected = media.mime === 'image/png' ? inspectPngVisual(media.bytes) : null;
+  const jpegSize = media.mime === 'image/jpeg' ? readJpegSize(media.bytes) : null;
+  const isFullCanvas = box.x <= 8 && box.y <= 8 && box.w >= CANVAS_W - 16 && box.h >= CANVAS_H - 16;
+  if (isFullCanvas) ctx.hasFullCanvasRaster = true;
+
+  const isWideBanner = !isFullCanvas && box.w >= CANVAS_W * 0.6 && box.h <= CANVAS_H * 0.35;
+  const isVerticalStripe = !isFullCanvas && box.w <= CANVAS_W * 0.12 && box.h >= CANVAS_H * 0.25;
+
+  let preserve = 'none';
+  let ratioMismatch = false;
+  if (srcRect === null && inspected !== null) {
+    const imgRatio = inspected.info.width / Math.max(1, inspected.info.height);
+    const boxRatio = box.w / Math.max(1, box.h);
+    ratioMismatch = Math.abs(imgRatio - boxRatio) / Math.max(imgRatio, boxRatio) > 0.1;
+    let topBand = inspected.bands.topOccupied;
+    let bottomBand = inspected.bands.bottomOccupied;
+    const leftBand = inspected.bands.leftOccupied;
+    const rightBand = inspected.bands.rightOccupied;
+
+    if (ratioMismatch) {
+      if (isFullCanvas) {
+        if (inspected.isFullOpaque) {
+          preserve = 'xMidYMid slice';
+        } else if (topBand > 0 && bottomBand === 0) {
+          // Full-width transparent top banner (e.g. 4:3 corporate cover): fill 100% width anchored to top.
+          preserve = 'xMidYMin slice';
+          if (boxRatio > imgRatio) topBand *= boxRatio / imgRatio;
+        } else if (bottomBand > 0 && topBand === 0) {
+          // Full-width transparent footer bar: fill 100% width anchored to bottom.
+          preserve = 'xMidYMax slice';
+          if (boxRatio > imgRatio) bottomBand *= boxRatio / imgRatio;
+        } else if (topBand > 0 && bottomBand > 0) {
+          // Both top and bottom bars live in one PNG: stretch cleanly so neither bar is clipped off.
+          preserve = 'none';
+        } else {
+          // Corner logo sheet (e.g. 4:3 transparent logo overlay): keep aspect ratio without stretching.
+          preserve = 'xMinYMax meet';
+        }
+      } else if (isWideBanner || isVerticalStripe) {
+        preserve = 'none';
+      } else if (inspected.isFullOpaque) {
+        preserve = 'xMidYMid slice';
+      } else {
+        const alignX = box.x + box.w / 2 > CANVAS_W / 2 ? 'xMax' : 'xMin';
+        const alignY = box.y + box.h / 2 > CANVAS_H / 2 ? 'YMax' : 'YMin';
+        preserve = `${alignX}${alignY} meet`;
+      }
+    }
+
+    if (isFullCanvas) {
+      if (inspected.isFullOpaque && inspected.dominantColor !== null) {
+        ctx.bgColor = inspected.dominantColor;
+        ctx.bgFromImage = inspected.dominantColor;
+      }
+      ctx.bands.topOccupied = Math.max(ctx.bands.topOccupied, Math.min(CANVAS_H * 0.35, topBand));
+      ctx.bands.bottomOccupied = Math.max(ctx.bands.bottomOccupied, Math.min(CANVAS_H * 0.32, bottomBand));
+      ctx.bands.leftOccupied = Math.max(ctx.bands.leftOccupied, leftBand);
+      ctx.bands.rightOccupied = Math.max(ctx.bands.rightOccupied, rightBand);
+    } else {
+      recordShapeBand(box, ctx.bands);
+    }
+
+    // Pass through raw 16:9 PNG directly when it is the sole visual layer and matches aspect ratio.
+    if (isFullCanvas && !ratioMismatch && ctx.elementCount === 0 && media.mime === 'image/png') {
+      ctx.singleFullPng = media.bytes;
+    } else {
+      ctx.singleFullPng = null;
+    }
+  } else if (srcRect === null && jpegSize !== null) {
+    ctx.singleFullPng = null;
+    const imgRatio = jpegSize.width / Math.max(1, jpegSize.height);
+    const boxRatio = box.w / Math.max(1, box.h);
+    ratioMismatch = Math.abs(imgRatio - boxRatio) / Math.max(imgRatio, boxRatio) > 0.1;
+    if (ratioMismatch && (isFullCanvas || (!isWideBanner && !isVerticalStripe))) {
+      preserve = 'xMidYMid slice';
+    }
+    if (!isFullCanvas) recordShapeBand(box, ctx.bands);
+  } else {
+    ctx.singleFullPng = null;
+    if (!isFullCanvas) recordShapeBand(box, ctx.bands);
+  }
+
+  const uri = `data:${media.mime};base64,${media.bytes.toString('base64')}`;
+  const rot =
+    box.rotDeg !== undefined
+      ? ` transform="rotate(${box.rotDeg.toFixed(1)} ${(box.x + box.w / 2).toFixed(1)} ${(box.y + box.h / 2).toFixed(1)})"`
+      : '';
+
+  if (srcRect !== null) {
+    const clipId = `c${++ctx.clipSeq}`;
+    ctx.defs.push(
+      `<clipPath id="${clipId}"><rect x="${box.x.toFixed(1)}" y="${box.y.toFixed(1)}" width="${box.w.toFixed(1)}" height="${box.h.toFixed(1)}"/></clipPath>`,
+    );
+    const visW = 1 - srcRect.l - srcRect.r;
+    const visH = 1 - srcRect.t - srcRect.b;
+    const imgW = box.w / visW;
+    const imgH = box.h / visH;
+    const imgX = box.x - srcRect.l * imgW;
+    const imgY = box.y - srcRect.t * imgH;
+    ctx.elements.push(
+      `<g clip-path="url(#${clipId})"${rot}><image href="${uri}" x="${imgX.toFixed(1)}" y="${imgY.toFixed(1)}" width="${imgW.toFixed(1)}" height="${imgH.toFixed(1)}" preserveAspectRatio="none"/></g>`,
+    );
+  } else {
+    ctx.elements.push(
+      `<image href="${uri}" x="${box.x.toFixed(1)}" y="${box.y.toFixed(1)}" width="${box.w.toFixed(1)}" height="${box.h.toFixed(1)}" preserveAspectRatio="${preserve}"${rot}/>`,
+    );
+  }
+  ctx.elementCount++;
+}
+
 export type LayerInput = {
   root: XmlNode;
   rels: ReadonlyMap<string, string>;
   /** True for an actual sample slide: exclude text-bearing shapes that look like business content. */
   isSampleSlide: boolean;
+  /** True when a child layout/slide sets `showMasterSp="0"`: still allow `<p:bg>` fallback, skip `<p:spTree>`. */
+  skipShapes?: boolean;
   /** Optional set of shape names/ids already recognized as sample content boxes (to strip cleanly). */
   contentShapeIds?: ReadonlySet<string>;
 };
@@ -345,8 +618,10 @@ export function extractChromeFromLayers(
     defs: [],
     elements: [],
     gradSeq: 0,
+    clipSeq: 0,
     bands: { topOccupied: 0, bottomOccupied: 0, leftOccupied: 0, rightOccupied: 0 },
     singleFullPng: null,
+    hasFullCanvasRaster: false,
     elementCount: 0,
     bgColor: themeColors.lt1 ?? '#ffffff',
     bgFromImage: null,
@@ -362,22 +637,9 @@ export function extractChromeFromLayers(
     const bgPr = child(bg, 'bgPr');
     const bgRef = child(bg, 'bgRef');
     if (bgPr !== undefined) {
-      const blipFill = child(bgPr, 'blipFill');
-      const blip = child(blipFill, 'blip');
-      const rId = blip?.attrs.embed ?? blip?.attrs['r:embed'];
-      const target = rId !== undefined ? layer.rels.get(rId) : undefined;
-      const media = target !== undefined ? mediaByPath.get(target) : undefined;
-      if (media !== undefined) {
-        const inspected = media.mime === 'image/png' ? inspectPngVisual(media.bytes) : null;
-        if (inspected?.dominantColor !== null && inspected?.dominantColor !== undefined) {
-          ctx.bgColor = inspected.dominantColor;
-          ctx.bgFromImage = inspected.dominantColor;
-        }
-        const uri = `data:${media.mime};base64,${media.bytes.toString('base64')}`;
-        ctx.elements.push(
-          `<image href="${uri}" x="0" y="0" width="${CANVAS_W}" height="${CANVAS_H}" preserveAspectRatio="xMidYMid slice"/>`,
-        );
-        ctx.elementCount++;
+      const resolvedBg = resolveBlipMedia(child(bgPr, 'blipFill'), layer.rels, mediaByPath);
+      if (resolvedBg !== null) {
+        renderRasterBox({ x: 0, y: 0, w: CANVAS_W, h: CANVAS_H }, resolvedBg.media, resolvedBg.srcRect, ctx);
         break;
       }
       const fill = renderFill(bgPr, themeColors, ctx);
@@ -401,33 +663,19 @@ export function extractChromeFromLayers(
   }
 
   // 2. Decorative pictures and shapes back-to-front (master -> layout -> sample slide).
-  const walkTree = (
-    container: XmlNode | undefined,
-    layer: LayerInput,
-    groupCtx?: Parameters<typeof readXfrm>[3],
-  ): void => {
+  const walkTree = (container: XmlNode | undefined, layer: LayerInput, groupCtx?: GroupTransform): void => {
     if (container === undefined) return;
     for (const node of container.children) {
+      if (node.tag === 'AlternateContent') {
+        // Prefer standard OOXML `<mc:Fallback>` (PNG/vector shapes) over Office-extension `<mc:Choice>`.
+        const branch = child(node, 'Fallback') ?? child(node, 'Choice');
+        walkTree(branch, layer, groupCtx);
+        continue;
+      }
+
       if (node.tag === 'grpSp') {
         const grpPr = child(node, 'grpSpPr');
-        const xfrm = child(grpPr, 'xfrm');
-        const off = child(xfrm, 'off');
-        const ext = child(xfrm, 'ext');
-        const chOff = child(xfrm, 'chOff');
-        const chExt = child(xfrm, 'chExt');
-        const nextGroup =
-          off !== undefined && ext !== undefined && chOff !== undefined && chExt !== undefined
-            ? {
-                offX: Number(off.attrs.x),
-                offY: Number(off.attrs.y),
-                extW: Number(ext.attrs.cx),
-                extH: Number(ext.attrs.cy),
-                chOffX: Number(chOff.attrs.x),
-                chOffY: Number(chOff.attrs.y),
-                chExtW: Number(chExt.attrs.cx),
-                chExtH: Number(chExt.attrs.cy),
-              }
-            : groupCtx;
+        const nextGroup = composeGroupTransform(child(grpPr, 'xfrm'), groupCtx);
         walkTree(node, layer, nextGroup);
         continue;
       }
@@ -438,56 +686,32 @@ export function extractChromeFromLayers(
         if (child(nvPr, 'ph') !== undefined) continue; // Placeholder image slot, not chrome.
         const spPr = child(node, 'spPr');
         const box = readXfrm(child(spPr, 'xfrm'), slideW, slideH, groupCtx);
-        const blipFill = child(node, 'blipFill');
-        const blip = child(blipFill, 'blip');
-        const rId = blip?.attrs.embed ?? blip?.attrs['r:embed'];
-        const target = rId !== undefined ? layer.rels.get(rId) : undefined;
-        const media = target !== undefined ? mediaByPath.get(target) : undefined;
-        if (box === null || media === undefined || box.w <= 1 || box.h <= 1) continue;
+        const resolved = resolveBlipMedia(child(node, 'blipFill'), layer.rels, mediaByPath);
+        if (box === null || resolved === null || box.w <= 1 || box.h <= 1) continue;
+        renderRasterBox(box, resolved.media, resolved.srcRect, ctx);
+        continue;
+      }
 
-        const inspected = media.mime === 'image/png' ? inspectPngVisual(media.bytes) : null;
-        const isFullCanvas = box.x <= 8 && box.y <= 8 && box.w >= CANVAS_W - 16 && box.h >= CANVAS_H - 16;
-
-        // Preserve aspect ratio when a transparent overlay PNG (e.g. a 4:3 logo sheet) is placed on a 16:9 canvas.
-        let preserve = 'none';
-        if (inspected !== null) {
-          const imgRatio = inspected.info.width / Math.max(1, inspected.info.height);
-          const boxRatio = box.w / Math.max(1, box.h);
-          const ratioMismatch = Math.abs(imgRatio - boxRatio) / Math.max(imgRatio, boxRatio) > 0.1;
-          if (ratioMismatch) {
-            preserve = inspected.isFullOpaque ? 'xMidYMid slice' : 'xMinYMax meet';
-          }
-          if (isFullCanvas) {
-            if (inspected.isFullOpaque && inspected.dominantColor !== null) {
-              ctx.bgColor = inspected.dominantColor;
-              ctx.bgFromImage = inspected.dominantColor;
-            }
-            ctx.bands.topOccupied = Math.max(ctx.bands.topOccupied, inspected.bands.topOccupied);
-            ctx.bands.bottomOccupied = Math.max(ctx.bands.bottomOccupied, inspected.bands.bottomOccupied);
-            ctx.bands.leftOccupied = Math.max(ctx.bands.leftOccupied, inspected.bands.leftOccupied);
-          } else {
-            recordShapeBand(box, ctx.bands);
-          }
-          // Pass through raw 16:9 PNG directly when it is the sole visual layer and matches aspect ratio.
-          if (isFullCanvas && !ratioMismatch && ctx.elementCount === 0 && media.mime === 'image/png') {
-            ctx.singleFullPng = media.bytes;
-          } else {
-            ctx.singleFullPng = null;
-          }
-        } else {
-          ctx.singleFullPng = null;
-          if (!isFullCanvas) recordShapeBand(box, ctx.bands);
-        }
-
-        const uri = `data:${media.mime};base64,${media.bytes.toString('base64')}`;
+      if (node.tag === 'cxnSp') {
+        const spPr = child(node, 'spPr');
+        const box = readXfrm(child(spPr, 'xfrm'), slideW, slideH, groupCtx);
+        if (box === null || (box.w <= 0.5 && box.h <= 0.5)) continue;
+        const ln = child(spPr, 'ln');
+        const styleNode = child(node, 'style');
+        const lnFill = renderFill(ln, themeColors, ctx, child(styleNode, 'lnRef'));
+        if (lnFill.svgFill === 'none') continue;
+        const lnWidth = Number(ln?.attrs.w);
+        const strokeW = Number.isFinite(lnWidth) && lnWidth > 0 ? Math.max(1.5, emuToPx(lnWidth, slideW, CANVAS_W)) : 2;
+        ctx.singleFullPng = null;
         const rot =
           box.rotDeg !== undefined
             ? ` transform="rotate(${box.rotDeg.toFixed(1)} ${(box.x + box.w / 2).toFixed(1)} ${(box.y + box.h / 2).toFixed(1)})"`
             : '';
         ctx.elements.push(
-          `<image href="${uri}" x="${box.x.toFixed(1)}" y="${box.y.toFixed(1)}" width="${box.w.toFixed(1)}" height="${box.h.toFixed(1)}" preserveAspectRatio="${preserve}"${rot}/>`,
+          `<line x1="${box.x.toFixed(1)}" y1="${box.y.toFixed(1)}" x2="${(box.x + box.w).toFixed(1)}" y2="${(box.y + box.h).toFixed(1)}" stroke="${lnFill.svgFill}" stroke-width="${strokeW.toFixed(1)}" stroke-opacity="${lnFill.opacity.toFixed(2)}"${rot}/>`,
         );
         ctx.elementCount++;
+        recordShapeBand(box, ctx.bands);
         continue;
       }
 
@@ -503,19 +727,36 @@ export function extractChromeFromLayers(
         const box = readXfrm(child(spPr, 'xfrm'), slideW, slideH, groupCtx);
         if (box === null || (box.w <= 0.5 && box.h <= 0.5)) continue;
 
-        const texts = paragraphTexts(child(node, 'txBody'));
-        const fill = renderFill(spPr, themeColors, ctx);
-        const ln = child(spPr, 'ln');
-        const lnFill = renderFill(ln, themeColors, ctx);
-        const lnWidth = Number(ln?.attrs.w);
-        const strokeW = Number.isFinite(lnWidth) && lnWidth > 0 ? Math.max(1, emuToPx(lnWidth, slideW, CANVAS_W)) : 0;
+        // Picture-filled decorative shape (`<p:spPr><a:blipFill>`) — common for brand headers/footers.
+        const spBlip = resolveBlipMedia(child(spPr, 'blipFill'), layer.rels, mediaByPath);
+        if (spBlip !== null && box.w > 1 && box.h > 1) {
+          renderRasterBox(box, spBlip.media, spBlip.srcRect, ctx);
+          continue;
+        }
 
-        // On sample slides, skip text boxes that carry business prose (no decorative fill/border, or multi-line body).
+        const texts = paragraphTexts(child(node, 'txBody'));
+        const styleNode = child(node, 'style');
+        const fill = renderFill(spPr, themeColors, ctx, child(styleNode, 'fillRef'));
+        const ln = child(spPr, 'ln');
+        const lnFill = renderFill(ln, themeColors, ctx, child(styleNode, 'lnRef'));
+        const lnWidth = Number(ln?.attrs.w);
+        const strokeW =
+          Number.isFinite(lnWidth) && lnWidth > 0
+            ? Math.max(1, emuToPx(lnWidth, slideW, CANVAS_W))
+            : lnFill.svgFill !== 'none' && child(styleNode, 'lnRef')?.attrs.idx !== '0'
+              ? 1.5
+              : 0;
+
+        // On sample slides, only keep filled text badges located in top/bottom header/footer edge bands
+        // so mid-slide filled KPI or content cards (e.g. "Revenue +20%") are always stripped cleanly.
         if (layer.isSampleSlide && texts.length > 0) {
-          const isStaticBadge = fill.svgFill !== 'none' && texts.join('').length <= 16 && box.h <= 120;
+          const inEdgeBand = box.y + box.h <= CANVAS_H * 0.28 || box.y >= CANVAS_H * 0.72;
+          const isStaticBadge = inEdgeBand && fill.svgFill !== 'none' && texts.join('').length <= 24 && box.h <= 120;
           if (!isStaticBadge) continue;
         }
-        if (fill.svgFill === 'none' && (lnFill.svgFill === 'none' || strokeW === 0) && texts.length === 0) continue;
+        const hasShapeChrome = fill.svgFill !== 'none' || (lnFill.svgFill !== 'none' && strokeW > 0);
+        // Never bake un-filled text boxes (e.g. layout-level "感谢聆听 / Thanks" placeholders) into SVG chrome.
+        if (!hasShapeChrome) continue;
 
         ctx.singleFullPng = null;
         const prst = child(spPr, 'prstGeom')?.attrs.prst ?? 'rect';
@@ -556,8 +797,8 @@ export function extractChromeFromLayers(
           }
         }
 
-        // Static brand text on master/layout (e.g. slogan on a banner) is preserved as SVG text.
-        if (texts.length > 0 && texts.join(' ').length <= 36) {
+        // Preserve compact brand slogans inside filled chrome bars (e.g. footer bar / top banner badge).
+        if (texts.length > 0 && box.h <= 120 && texts.join(' ').length <= 36) {
           const label = texts.join(' ');
           const runPr = findDescendant(child(node, 'txBody'), 'rPr');
           const textColor =
@@ -575,6 +816,7 @@ export function extractChromeFromLayers(
   };
 
   for (const layer of layers) {
+    if (layer.skipShapes) continue;
     const spTree = child(child(layer.root, 'cSld'), 'spTree');
     walkTree(spTree, layer);
   }
@@ -583,6 +825,7 @@ export function extractChromeFromLayers(
     return {
       bgColor: ctx.bgColor,
       hasVisual: false,
+      hasFullCanvasRaster: false,
       assetBytes: null,
       assetMime: null,
       bands: ctx.bands,
@@ -593,6 +836,7 @@ export function extractChromeFromLayers(
     return {
       bgColor: ctx.bgColor,
       hasVisual: true,
+      hasFullCanvasRaster: true,
       assetBytes: ctx.singleFullPng,
       assetMime: 'image/png',
       bands: ctx.bands,
@@ -604,6 +848,7 @@ export function extractChromeFromLayers(
   return {
     bgColor: ctx.bgColor,
     hasVisual: true,
+    hasFullCanvasRaster: ctx.hasFullCanvasRaster,
     assetBytes: Buffer.from(svg, 'utf8'),
     assetMime: 'image/svg+xml',
     bands: ctx.bands,

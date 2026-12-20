@@ -39,7 +39,7 @@ export function SlideBody({ content }: { content: SlideContent }) {
             <Emphasis text={content.title} />
           </h1>
           {content.subtitle !== undefined && (
-            <p className={styles.coverSubtitle}>
+            <p className={styles.coverSubtitle} data-fit>
               <Emphasis text={content.subtitle} />
             </p>
           )}
@@ -52,7 +52,7 @@ export function SlideBody({ content }: { content: SlideContent }) {
             <Emphasis text={content.title} />
           </h1>
           {content.subtitle !== undefined && (
-            <p className={styles.sectionSubtitle}>
+            <p className={styles.sectionSubtitle} data-fit>
               <Emphasis text={content.subtitle} />
             </p>
           )}
@@ -214,7 +214,7 @@ export function SlideBody({ content }: { content: SlideContent }) {
             <Emphasis text={content.title} />
           </h1>
           {content.subtitle !== undefined && (
-            <p className={styles.endingSubtitle}>
+            <p className={styles.endingSubtitle} data-fit>
               <Emphasis text={content.subtitle} />
             </p>
           )}

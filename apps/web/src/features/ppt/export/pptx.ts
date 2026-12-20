@@ -11,7 +11,7 @@ import type PptxGenJS from 'pptxgenjs';
 import { THEMES } from '../../../theme/registry.ts';
 import type { SlidePalette } from '../../../theme/theme-definition.ts';
 import { emphasisRuns, SLIDE_HEIGHT, SLIDE_PX_PER_INCH, SLIDE_WIDTH } from '../slide/geometry.ts';
-import { contentFrameOf, templateRoleOf } from '../slide/template-layout.ts';
+import { contentFrameOf, heroBoxesOf, templateRoleOf } from '../slide/template-layout.ts';
 import type { ResolvedDeckTemplate } from '../template-queries.ts';
 
 /*
@@ -141,28 +141,24 @@ function hero(
 ): void {
   const { palette: p, roleSpec } = style;
   if (roleSpec !== null) {
-    const heroBox = roleSpec.titleBox ?? roleSpec.frame;
+    if (c.layout === SlideLayout.Ending && roleSpec.staticVisual === true && roleSpec.hasImage) {
+      return;
+    }
+    const heroBox = heroBoxesOf(roleSpec);
     const titleSize = roleSpec.titleSize ?? 58;
     const subSize = roleSpec.subtitleSize ?? 28;
-    const align = roleSpec.align ?? 'left';
-    const titleH = Math.max(120, Math.min(220, heroBox.h));
-    text(
-      slide,
-      runs(c.title, p, {}, roleSpec.accent),
-      { x: heroBox.x, y: heroBox.y, w: heroBox.w, h: titleH },
-      { fontSize: pt(titleSize), bold: true, color: hex(roleSpec.ink), valign: 'middle', align },
-    );
+    text(slide, runs(c.title, p, {}, roleSpec.accent), heroBox.title, {
+      fontSize: pt(titleSize),
+      bold: true,
+      color: hex(roleSpec.ink),
+      valign: 'middle',
+      align: heroBox.align,
+    });
     if (c.subtitle !== undefined) {
-      const subBox = roleSpec.subtitleBox ?? {
-        x: heroBox.x,
-        y: heroBox.y + titleH + 24,
-        w: heroBox.w,
-        h: 96,
-      };
-      text(slide, runs(c.subtitle, p, {}, roleSpec.accent), subBox, {
+      text(slide, runs(c.subtitle, p, {}, roleSpec.accent), heroBox.subtitle, {
         fontSize: pt(subSize),
         color: hex(roleSpec.sub),
-        align,
+        align: heroBox.align,
       });
     }
     return;

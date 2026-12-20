@@ -435,4 +435,263 @@ describe('parsePptxTemplate', () => {
     expect(ids).toContain('slide-2');
     expect(ids).toContain('slide-3');
   });
+
+  it('4:3 透明封面通栏横幅铺满宽度、居中标题与窄副标题同轴对齐、单段红字不染红正文墨色（#300）', async () => {
+    // 4:3 transparent cover PNG with a full-width top banner and a thin left vertical stripe.
+    const coverPng = makePng(64, 48, 6, (x, y) => {
+      if (y >= 2 && y <= 7 && x >= 2 && x <= 61) return [0, 82, 155, 255];
+      if (x === 2 && y >= 12 && y <= 38) return [0, 45, 98, 255];
+      return [0, 0, 0, 0];
+    });
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000" type="screen4x3"/></p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/></Relationships>`,
+    );
+    zip.file('ppt/media/Cover.PNG', coverPng);
+    zip.file(
+      'ppt/slideLayouts/slideLayout1.xml',
+      `<?xml version="1.0"?><p:sldLayout type="title" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld name="封面"><p:spTree><p:pic><p:nvPicPr><p:cNvPr id="1" name="cover"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9144000" cy="6858000"/></a:xfrm></p:spPr></p:pic></p:spTree></p:cSld></p:sldLayout>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/_rels/slideLayout1.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="..\\media\\cover.png"/></Relationships>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/slideLayout2.xml',
+      `<?xml version="1.0"?><p:sldLayout type="obj" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld name="正文"><p:spTree/></p:cSld></p:sldLayout>`,
+    );
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="600000" y="1800000"/><a:ext cx="7800000" cy="1400000"/></a:xfrm></p:spPr><p:txBody><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="4200"/><a:t>任务分配优化改动复盘汇报</a:t></a:r><a:r><a:rPr sz="4200"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:rPr><a:t>重点</a:t></a:r></a:p></p:txBody></p:sp>
+        <p:sp><p:nvSpPr><p:cNvPr id="3" name="S"/><p:cNvSpPr/><p:nvPr><p:ph type="subTitle"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="500000" y="3600000"/><a:ext cx="3600000" cy="700000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="2200"/><a:t>汇报人</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/_rels/slide1.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`,
+    );
+    zip.file(
+      'ppt/slides/slide2.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="4" name="T"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="600000" y="400000"/><a:ext cx="7800000" cy="900000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="3200"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:rPr><a:t>红色标题不应染红正文</a:t></a:r></a:p></p:txBody></p:sp>
+        <p:sp><p:nvSpPr><p:cNvPr id="5" name="B"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="600000" y="1500000"/><a:ext cx="7800000" cy="4000000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="2000"/><a:t>正常正文内容</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/_rels/slide2.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout2.xml"/></Relationships>`,
+    );
+
+    const parsed = await parsePptxTemplate(await zip.generateAsync({ type: 'nodebuffer' }), 'bank-4x3.pptx');
+    const byId = new Map(parsed.result.candidates.map((c) => [c.id, c]));
+    const cover = byId.get(parsed.result.assignments.cover);
+    const content = byId.get(parsed.result.assignments.content);
+    const coverSvg = parsed.assets.get(parsed.result.assignments.cover)?.bytes.toString('utf8') ?? '';
+
+    // 4:3 transparent cover banner must fill 100% width anchored to top (not shrink to 75% via meet).
+    expect(coverSvg).toContain('preserveAspectRatio="xMidYMin slice"');
+    expect(coverSvg).not.toContain('xMinYMax meet');
+
+    // Centered cover title & subtitle must share the exact same horizontal bounds and clear the left vertical stripe.
+    expect(cover?.roleSpec.align).toBe('center');
+    expect(cover?.roleSpec.titleBox).toBeDefined();
+    expect(cover?.roleSpec.subtitleBox).toBeDefined();
+    expect(cover?.roleSpec.titleBox?.x).toBeGreaterThanOrEqual(100);
+    expect(cover?.roleSpec.subtitleBox?.x).toBe(cover?.roleSpec.titleBox?.x);
+    expect(cover?.roleSpec.subtitleBox?.w).toBe(cover?.roleSpec.titleBox?.w);
+    expect(cover?.roleSpec.subtitleBox?.y).toBeGreaterThanOrEqual(
+      (cover?.roleSpec.titleBox?.y ?? 0) + (cover?.roleSpec.titleBox?.h ?? 0) + 20,
+    );
+
+    // Saturated crimson title/highlight must never turn body ink crimson red.
+    expect(parsed.result.palette.ink).not.toBe('#c00000');
+    expect(content?.roleSpec.ink).not.toBe('#c00000');
+  });
+
+  it('保留嵌套组、fillRef、blipFill+srcRect、AlternateContent、连接线与示例页带字底栏（#300）', async () => {
+    const stripPng = makePng(64, 16, 2, () => [200, 22, 29, 255]);
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>`,
+    );
+    zip.file('ppt/media/strip.png', stripPng);
+    zip.file(
+      'ppt/slideLayouts/slideLayout1.xml',
+      `<?xml version="1.0"?><p:sldLayout type="obj" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld name="正文"><p:spTree>
+        <p:grpSp>
+          <p:grpSpPr><a:xfrm><a:off x="0" y="6172200"/><a:ext cx="12192000" cy="685800"/><a:chOff x="0" y="0"/><a:chExt cx="1000" cy="100"/></a:xfrm></p:grpSpPr>
+          <p:grpSp>
+            <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="800" cy="100"/><a:chOff x="0" y="0"/><a:chExt cx="800" cy="100"/></a:xfrm></p:grpSpPr>
+            <p:sp>
+              <p:nvSpPr><p:cNvPr id="11" name="NestedFooter"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="800" cy="100"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+              <p:style><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef></p:style>
+            </p:sp>
+          </p:grpSp>
+          <p:sp>
+            <p:nvSpPr><p:cNvPr id="12" name="CroppedRight"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="800" y="0"/><a:ext cx="200" cy="100"/></a:xfrm><a:prstGeom prst="rect"/><a:blipFill><a:blip r:embed="rId1"/><a:srcRect l="25000" t="0" r="0" b="0"/></a:blipFill></p:spPr>
+          </p:sp>
+        </p:grpSp>
+        <mc:AlternateContent><mc:Fallback><p:cxnSp><p:nvCxnSpPr><p:cNvPr id="13" name="Rule"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="0" y="6100000"/><a:ext cx="12192000" cy="0"/></a:xfrm><a:ln w="19050"><a:solidFill><a:srgbClr val="00529B"/></a:solidFill></a:ln></p:spPr></p:cxnSp></mc:Fallback></mc:AlternateContent>
+      </p:spTree></p:cSld></p:sldLayout>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/_rels/slideLayout1.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/strip.png"/></Relationships>`,
+    );
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="20" name="SampleBrandFooter"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="6286500"/><a:ext cx="12192000" cy="571500"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="003A70"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:rPr sz="1400"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>浦发银行 SPD BANK</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/_rels/slide1.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`,
+    );
+
+    const parsed = await parsePptxTemplate(await zip.generateAsync({ type: 'nodebuffer' }), 'footer-rich.pptx');
+    const slide1Svg = parsed.assets.get('slide-1')?.bytes.toString('utf8') ?? '';
+    const slide1 = parsed.result.candidates.find((c) => c.id === 'slide-1');
+
+    expect(slide1Svg).toContain('fill="#00529b"'); // nested grpSp + style/fillRef
+    expect(slide1Svg).toContain('<clipPath'); // spPr/blipFill + srcRect
+    expect(slide1Svg).toContain('<line '); // mc:AlternateContent -> cxnSp
+    expect(slide1Svg).toContain('浦发银行 SPD BANK'); // sample slide bottom edge bar not stripped by contentShapeIds
+    expect((slide1?.roleSpec.frame.y ?? 0) + (slide1?.roleSpec.frame.h ?? 720)).toBeLessThanOrEqual(630);
+  });
+
+  it('无文本占位符的满幅尾页底图自动标记 staticVisual 且避开右侧异色色块，版式无填充致谢文字不焊进底图（#300）', async () => {
+    // 4:3 opaque ending slide PNG: navy left 80%, crimson red right 20% (with baked-in artwork).
+    const endingPng = makePng(80, 60, 2, (x) => (x >= 64 ? [200, 22, 29, 255] : [0, 63, 132, 255]));
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/></Relationships>`,
+    );
+    zip.file('ppt/media/ending.png', endingPng);
+    zip.file(
+      'ppt/slideLayouts/slideLayout1.xml',
+      `<?xml version="1.0"?><p:sldLayout type="obj" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld name="正文"><p:spTree/></p:cSld></p:sldLayout>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/slideLayout2.xml',
+      `<?xml version="1.0"?><p:sldLayout type="blank" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld name="尾页封底"><p:spTree>
+        <p:pic><p:nvPicPr><p:cNvPr id="1" name="endbg"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/></a:xfrm></p:spPr></p:pic>
+      </p:spTree></p:cSld></p:sldLayout>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/_rels/slideLayout2.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/ending.png"/></Relationships>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/slideLayout3.xml',
+      `<?xml version="1.0"?><p:sldLayout type="blank" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld name="文字尾页"><p:bg><p:bgPr><a:solidFill><a:srgbClr val="003F84"/></a:solidFill></p:bgPr></p:bg><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="9" name="StaticThanks"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="1200000" y="2400000"/><a:ext cx="7000000" cy="1200000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="4800"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>感谢聆听</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sldLayout>`,
+    );
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/_rels/slide1.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`,
+    );
+    zip.file(
+      'ppt/slides/slide2.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/_rels/slide2.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout2.xml"/></Relationships>`,
+    );
+
+    const parsed = await parsePptxTemplate(await zip.generateAsync({ type: 'nodebuffer' }), 'ending-test.pptx');
+    const ending = parsed.result.candidates.find((c) => c.id === parsed.result.assignments.ending);
+    expect(ending?.roleSpec.staticVisual).toBe(true);
+    // Safe frame clears the 20% crimson right panel (~256px + margin).
+    expect((ending?.roleSpec.frame.x ?? 0) + (ending?.roleSpec.frame.w ?? 1280)).toBeLessThanOrEqual(1020);
+
+    // Unfilled layout-level "感谢聆听" text box must NOT be baked into SVG chrome.
+    const textEndingLayout = parsed.result.candidates.find((c) => c.name === '版式：文字尾页');
+    const textEndingSvg = parsed.assets.get(textEndingLayout?.id ?? '')?.bytes.toString('utf8') ?? '';
+    expect(textEndingSvg).not.toContain('感谢聆听');
+  });
+
+  it('示例页中部填充业务卡片被剥离，继承版式占位符的尾页不误标 staticVisual', async () => {
+    const endingBg = makePng(80, 45, 2, () => [11, 37, 69, 255]);
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/></Relationships>`,
+    );
+    zip.file('ppt/media/ending-bg.png', endingBg);
+    zip.file(
+      'ppt/slideLayouts/slideLayout1.xml',
+      `<?xml version="1.0"?><p:sldLayout type="obj" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld name="正文"><p:spTree/></p:cSld></p:sldLayout>`,
+    );
+    // Ending layout has a full-bleed background image AND a title placeholder whose xfrm is inherited by slide2.
+    zip.file(
+      'ppt/slideLayouts/slideLayout2.xml',
+      `<?xml version="1.0"?><p:sldLayout type="title" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld name="致谢尾页"><p:spTree>
+        <p:pic><p:nvPicPr><p:cNvPr id="1" name="bg"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/></a:xfrm></p:spPr></p:pic>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="EndingTitle"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="1500000" y="2400000"/><a:ext cx="9000000" cy="1400000"/></a:xfrm></p:spPr><p:txBody><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="4800"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t/></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sldLayout>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/_rels/slideLayout2.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/ending-bg.png"/></Relationships>`,
+    );
+    // Slide 1 contains a mid-slide filled KPI card ("Revenue +20%") that must be stripped from template chrome.
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="10" name="KpiCard"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="2000000" y="2600000"/><a:ext cx="3000000" cy="900000"/></a:xfrm><a:prstGeom prst="roundRect"/><a:solidFill><a:srgbClr val="00529B"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>Revenue +20%</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/_rels/slide1.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`,
+    );
+    // Slide 2 uses the ending layout's title placeholder WITHOUT local `<a:xfrm>`.
+    zip.file(
+      'ppt/slides/slide2.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:r><a:t>感谢聆听</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/_rels/slide2.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout2.xml"/></Relationships>`,
+    );
+
+    const parsed = await parsePptxTemplate(await zip.generateAsync({ type: 'nodebuffer' }), 'inherited-ending.pptx');
+    const slide1Svg = parsed.assets.get('slide-1')?.bytes.toString('utf8') ?? '';
+    expect(slide1Svg).not.toContain('Revenue +20%');
+
+    const ending = parsed.result.candidates.find((c) => c.id === parsed.result.assignments.ending);
+    expect(ending?.roleSpec.staticVisual).not.toBe(true);
+    expect(ending?.roleSpec.titleBox).toBeDefined();
+  });
 });

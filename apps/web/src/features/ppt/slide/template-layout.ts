@@ -48,3 +48,37 @@ export function contentFrameOf(spec: DeckTemplateRoleSpec): {
   const bodyH = Math.max(240, SLIDE_HEIGHT - bodyY - padBottom);
   return { x, y, w, h, padRight, padBottom, titleH, gap, bodyY, bodyH, compactTable: compact };
 }
+
+/**
+ * Derived title and subtitle boxes for hero roles (cover / section / ending), shared by SlideView and PPTX export.
+ * Guarantees the subtitle never overlaps the title and stays inside the bottom safe area.
+ */
+export function heroBoxesOf(spec: DeckTemplateRoleSpec): {
+  title: { x: number; y: number; w: number; h: number };
+  subtitle: { x: number; y: number; w: number; h: number };
+  padRight: number;
+  align: 'left' | 'center';
+} {
+  const frame = contentFrameOf(spec);
+  const rawHero = spec.titleBox ?? spec.frame;
+  const titleH = Math.max(120, Math.min(220, rawHero.h));
+  const title = { x: rawHero.x, y: rawHero.y, w: rawHero.w, h: titleH };
+  const align = spec.align ?? 'left';
+
+  const rawSub = spec.subtitleBox ?? {
+    x: title.x,
+    y: title.y + title.h + 24,
+    w: title.w,
+    h: 120,
+  };
+  const subY = Math.max(title.y + title.h + 20, rawSub.y);
+  const maxSubH = Math.max(48, SLIDE_HEIGHT - frame.padBottom - subY);
+  const subtitle = {
+    x: align === 'center' ? title.x : rawSub.x,
+    y: subY,
+    w: align === 'center' ? title.w : rawSub.w,
+    h: Math.min(maxSubH, Math.max(48, rawSub.h)),
+  };
+  const padRight = Math.max(40, SLIDE_WIDTH - title.x - title.w);
+  return { title, subtitle, padRight, align };
+}
