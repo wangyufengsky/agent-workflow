@@ -10,6 +10,7 @@ import {
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../core/db/database.ts';
+import { buildFtsTrigramQuery } from '../../core/db/fts.ts';
 import { assistantCollaborationSourcesTable as origins } from './assistant.collaboration.table.ts';
 import { assistantConversationsTable as conversations, assistantSearchTable as messages } from './assistant.table.ts';
 import { readAssistantHistory } from './assistant-history.ts';
@@ -115,17 +116,46 @@ export function createConversationSearch(db: Db, fileOf: (c: { id: string }) => 
 
   const search = (q: string, offset: number) => {
     refresh();
-    const hits = db.all<{ id: string; seq: number | null; partId: string | null; snippet: string }>(sql`
-      WITH visible(id, seq, partId, content) AS (
-        SELECT id, NULL, NULL, title FROM ${conversations}
-        UNION ALL SELECT conversation_id, seq, part_id, content FROM ${messages}
-      ), matches AS (
-        SELECT *, instr(lower(content),lower(${q})) AS pos FROM visible
-      )
-      SELECT m.id, seq, partId, substr(content,max(1,pos-30),length(${q})+80) AS snippet
-      FROM matches AS m JOIN ${conversations} AS c ON c.id=m.id
-      WHERE pos>0 ORDER BY c.updated_at DESC, c.id, seq IS NOT NULL, seq DESC LIMIT ${PAGE_SIZE + 1} OFFSET ${offset}
-    `);
+    const ftsQuery = buildFtsTrigramQuery(q);
+    const hits =
+      ftsQuery !== null
+        ? db.all<{ id: string; seq: number | null; partId: string | null; snippet: string }>(sql`
+            WITH title_hits(id, seq, partId, content) AS (
+              SELECT id, NULL, NULL, title
+              FROM ${conversations}
+              WHERE instr(lower(title), lower(${q})) > 0
+            ),
+            body_hits(id, seq, partId, content) AS (
+              SELECT conversation_id, seq, part_id, content
+              FROM assistant_search_fts
+              WHERE assistant_search_fts MATCH ${ftsQuery}
+            ),
+            combined AS (
+              SELECT * FROM title_hits
+              UNION ALL
+              SELECT * FROM body_hits
+            ),
+            positioned AS (
+              SELECT *, instr(lower(content), lower(${q})) AS pos FROM combined
+            )
+            SELECT m.id, seq, partId,
+              CASE WHEN pos > 0 THEN substr(content, max(1, pos - 30), length(${q}) + 80) ELSE substr(content, 1, 110) END AS snippet
+            FROM positioned AS m
+            JOIN ${conversations} AS c ON c.id = m.id
+            ORDER BY c.updated_at DESC, c.id, seq IS NOT NULL, seq DESC
+            LIMIT ${PAGE_SIZE + 1} OFFSET ${offset}
+          `)
+        : db.all<{ id: string; seq: number | null; partId: string | null; snippet: string }>(sql`
+            WITH visible(id, seq, partId, content) AS (
+              SELECT id, NULL, NULL, title FROM ${conversations}
+              UNION ALL SELECT conversation_id, seq, part_id, content FROM ${messages}
+            ), matches AS (
+              SELECT *, instr(lower(content),lower(${q})) AS pos FROM visible
+            )
+            SELECT m.id, seq, partId, substr(content,max(1,pos-30),length(${q})+80) AS snippet
+            FROM matches AS m JOIN ${conversations} AS c ON c.id=m.id
+            WHERE pos>0 ORDER BY c.updated_at DESC, c.id, seq IS NOT NULL, seq DESC LIMIT ${PAGE_SIZE + 1} OFFSET ${offset}
+          `);
     return { items: hits.slice(0, PAGE_SIZE), nextOffset: hits.length > PAGE_SIZE ? offset + PAGE_SIZE : null };
   };
   return { search, refresh };

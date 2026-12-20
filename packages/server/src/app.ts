@@ -90,6 +90,7 @@ import {
   readKnowledgePermissionPolicy,
 } from './modules/knowledge/index.ts';
 import { createMcpModule } from './modules/mcp/index.ts';
+import { createMcpServersModule, type McpServersService } from './modules/mcp-servers/index.ts';
 import { createModelSlotsModule } from './modules/model-slots/index.ts';
 import { createNetworkModule, validateNetworkSettings } from './modules/network/index.ts';
 import { createNodesModule, type NodesService } from './modules/nodes/index.ts';
@@ -121,6 +122,7 @@ import { createRequirementsModule } from './modules/requirements/index.ts';
 import { createRolesModule, type RolesService } from './modules/roles/index.ts';
 import { createScheduler } from './modules/scheduler/index.ts';
 import { createSchedulesModule, type SchedulesService } from './modules/schedules/index.ts';
+import { createSearchModule, type SearchService } from './modules/search/index.ts';
 import { createSettingsModule } from './modules/settings/index.ts';
 import { createSkillsModule } from './modules/skills/index.ts';
 import { createStartupEnvironmentModule, type StartupEnvironmentService } from './modules/startup-environment/index.ts';
@@ -197,6 +199,8 @@ export type App = {
     designs: DesignsService;
     schedules: SchedulesService & { settled(): Promise<void> };
     initiatives: InitiativesService;
+    search: SearchService;
+    mcpServers: McpServersService;
   };
   /** Bearer token of the execution MCP at `/mcp/exec`. */
   mcpToken: string;
@@ -281,6 +285,15 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   }
   const network = await createNetworkModule({ settings: settings.service, events, env, dataDir: config.dataDir, log });
   server.addHook('onClose', async () => network.close());
+  const mcpServers = createMcpServersModule({
+    db: database.db,
+    unit,
+    clock,
+    credentials: credentials.service,
+    env,
+    log,
+  });
+  const search = createSearchModule({ db: database.db });
   const prompts = loadPrompts(config.promptsDir);
   // Per-launch secrets of the two MCP endpoints, separate from the renderer token and from each other (D25).
   const mcpToken = randomBytes(32).toString('hex');
@@ -304,6 +317,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
         throw error;
       }
       const hasHeaders = Object.keys(headers).length > 0;
+      const managedMcp = await mcpServers.service.opencodeEntries();
       const launchEnv = opencodeLaunchEnv({
         runtimeVersion: version,
         readHeaderInput: hasHeaders,
@@ -311,6 +325,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
         mcpToken,
         assistantMcpUrl: `${api}${MCP_ASSISTANT_PATH}`,
         assistantMcpToken,
+        managedMcp,
         pluginFile: config.opencodePluginFile,
         skillsDir: config.skillsDir,
         prompts,
@@ -1001,6 +1016,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...system.operations,
     ...modelSlots.operations,
     ...credentials.operations,
+    ...mcpServers.operations,
+    ...search.operations,
     ...storage.operations,
     ...projects.operations,
     ...projectModules.operations,
@@ -1126,6 +1143,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       designs: designs.service,
       schedules: { ...schedules.service, settled: schedules.timer.settled },
       initiatives: initiatives.service,
+      search: search.service,
+      mcpServers: mcpServers.service,
     },
     mcpToken,
     assistantMcpToken,

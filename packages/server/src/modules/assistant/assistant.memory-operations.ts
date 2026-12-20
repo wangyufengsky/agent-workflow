@@ -1,12 +1,15 @@
 import {
   AppError,
+  acceptMemoryCandidateOp,
   assistantMemoryContentSchema,
   assistantMemoryInputSchema,
   assistantToolName,
   createAssistantMemoryOp,
   deleteAssistantMemoryOp,
+  dismissMemoryCandidateOp,
   ErrorCode,
   listAssistantMemoriesOp,
+  listMemoryCandidatesOp,
   updateAssistantMemoryOp,
 } from '@aw/shared';
 import { z } from 'zod';
@@ -15,14 +18,18 @@ import { implement } from '../../core/operations/operations.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
+import type { MemoryCandidatesService } from './assistant.memory-candidates.ts';
 import type { AssistantTool } from './assistant.tools.ts';
 
-export function assistantMemoryOperations(memory: AssistantMemory) {
+export function assistantMemoryOperations(memory: AssistantMemory, candidates: MemoryCandidatesService) {
   return [
     implement(listAssistantMemoriesOp, () => ({ items: memory.list() })),
     implement(createAssistantMemoryOp, ({ projectId, content }) => memory.create(projectId, content)),
     implement(updateAssistantMemoryOp, ({ id, content }) => memory.update(id, content)),
     implement(deleteAssistantMemoryOp, ({ id }) => memory.delete(id)),
+    implement(listMemoryCandidatesOp, (query) => ({ items: candidates.list(query) })),
+    implement(acceptMemoryCandidateOp, ({ id, content }) => candidates.accept(id, content)),
+    implement(dismissMemoryCandidateOp, ({ id }) => candidates.dismiss(id)),
   ];
 }
 

@@ -68,6 +68,7 @@ import { helperTools } from './assistant.helpers.ts';
 import { assistantHistoryOperations } from './assistant.history-operations.ts';
 import { createKnowledgeRelay, KNOWLEDGE_QUESTION_OPS } from './assistant.knowledge.ts';
 import { createAssistantMemory } from './assistant.memory.ts';
+import { createMemoryCandidatesService } from './assistant.memory-candidates.ts';
 import { assistantMemoryOperations, proposeMemoryTool, saveConfirmedMemory } from './assistant.memory-operations.ts';
 import { officeTools } from './assistant.office.ts';
 import { assistantOperations, confirmedBrowserOperation } from './assistant.operations.ts';
@@ -126,7 +127,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const whisper = createWhisperService(deps);
   const context = createContextRenderer(deps);
   const memory = createAssistantMemory(deps);
-  const memoryOperations = assistantMemoryOperations(memory);
+  const memoryCandidates = createMemoryCandidatesService({ ...deps, memory });
+  const memoryOperations = assistantMemoryOperations(memory, memoryCandidates);
   const workspaceTools = createWorkspaceTools(deps);
   const conversations = createAssistantService({
     workspaceRules: workspaceTools.rules,

@@ -1,7 +1,6 @@
-import { InsightsPeriod, insightsDrillSchema, insightsPeriodSchema } from '@aw/shared';
+import { InsightsPeriod } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi } from '@tanstack/react-router';
-import { z } from 'zod';
 import { ROUTE_IDS } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -12,16 +11,7 @@ import { DetailedInsights } from './detailed-insights.tsx';
 import { insightsSummaryQuery } from './insights.queries.ts';
 import { StatCard } from './stat-card.tsx';
 
-/** `/insights` search (19 §3.2): the period, and the metric whose tasks the table shows. */
-export const insightsSearchSchema = z.object({
-  details: z.boolean().optional(),
-  period: insightsPeriodSchema.optional(),
-  from: z.iso.date().optional(),
-  to: z.iso.date().optional(),
-  drill: insightsDrillSchema.optional(),
-  key: z.string().optional(),
-});
-export type InsightsSearch = z.infer<typeof insightsSearchSchema>;
+export { type InsightsSearch, insightsSearchSchema } from './insights-search.ts';
 
 /** Quality and usage (19 §3): three figures this week, with a link to the detailed breakdown. */
 export function InsightsPage() {

@@ -12,7 +12,6 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { type FormEvent, type KeyboardEvent, useState } from 'react';
-import { z } from 'zod';
 import { ApiError } from '../../api/client.ts';
 import { MOD_KEY } from '../../app/platform.ts';
 import { ROUTES } from '../../app/routes.ts';
@@ -64,16 +63,9 @@ function TemplateThumbOption({
   );
 }
 
-export const newDeckSearchSchema = z.object({
-  projectId: z.string().optional(),
-  taskId: z.string().optional(),
-  artifactVersionId: z.uuid().optional(),
-  knowledgeConversationId: z.string().optional(),
-  kind: z.enum([DeckMaterialKind.Design, DeckMaterialKind.GitReview]).optional(),
-  refId: z.string().min(1).optional(),
-});
+import type { NewDeckSearch } from './ppt-search.ts';
 
-type NewDeckSearch = z.infer<typeof newDeckSearchSchema>;
+export { newDeckSearchSchema } from './ppt-search.ts';
 
 /** Materials given in the address (23 §2.5). */
 function prefilled(search: NewDeckSearch): DeckMaterialInput[] {

@@ -39,9 +39,9 @@ import { WorktreesTab } from './worktrees-tab.tsx';
 
 const route = getRouteApi(ROUTE_IDS.gitProject);
 
-export const GIT_VIEWS = ['changes', 'commits', 'branches', 'files', 'worktrees', 'review'] as const;
-export type GitView = (typeof GIT_VIEWS)[number];
-export const DETAIL_TABS = ['files', 'review'] as const;
+import { DETAIL_TABS, GIT_VIEWS, type GitView } from './git-search.ts';
+
+export { DETAIL_TABS, GIT_VIEWS, type GitView };
 
 type Search = ReturnType<typeof route.useSearch>;
 type Go = (next: Partial<Search>) => void;

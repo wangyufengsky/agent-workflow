@@ -1,11 +1,12 @@
-import { searchConversationsOp } from '@aw/shared';
+import { searchConversationsOp, unifiedSearchOp } from '@aw/shared';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ApiError, callOperation } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
-import { ASSISTANT_COPY as A } from '../../copy/assistant.ts';
+import { ASSISTANT_COPY as A, MEMORY_COPY } from '../../copy/assistant.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
+import { PALETTE_COPY } from '../../copy/palette.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
@@ -45,8 +46,14 @@ export function useSessionSearch(query: string) {
     getNextPageParam: (page) => page.nextOffset,
   });
   const work = useQuery(collaborationSearchQuery(q));
+  const unified = useQuery({
+    queryKey: ['search', 'unified', q],
+    enabled: q !== '',
+    queryFn: () => callOperation(unifiedSearchOp, { q, limit: 6 }),
+  });
   const conversations = useQuery(conversationsQuery);
   const projects = useQuery(projectsQuery);
+  const navigate = useNavigate();
   const visit = useVisitSession();
   if (!q) return [];
   const byId = new Map(conversations.data?.map((c) => [c.id, c]));
@@ -115,5 +122,48 @@ export function useSessionSearch(query: string) {
       keywords: q,
       run: () => void work.refetch(),
     });
+
+  for (const hit of unified.data?.memories ?? []) {
+    const scope = hit.projectId === null ? MEMORY_COPY.personal : (owners.get(hit.projectId) ?? MEMORY_COPY.project);
+    items.push({
+      id: `memory-${hit.id}`,
+      group: PALETTE_COPY.groupMemories,
+      label: hit.snippet,
+      hint: scope,
+      keywords: q,
+      run: () => void navigate({ to: ROUTES.assistantMemory, search: { id: hit.id } }),
+    });
+  }
+  for (const hit of unified.data?.knowledge ?? []) {
+    const owner = owners.get(hit.projectId) ?? A.deletedProject;
+    items.push({
+      id: `knowledge-${hit.conversationId}-${hit.turnId ?? 'title'}`,
+      group: PALETTE_COPY.groupKnowledge,
+      label: hit.snippet,
+      hint: [hit.turnId !== null && hit.title, owner].filter(Boolean).join(' · '),
+      keywords: q,
+      run: () =>
+        void navigate({
+          to: ROUTES.knowledgeConversation,
+          params: { conversationId: hit.conversationId },
+          search: hit.turnId === null ? {} : { turn: hit.turnId },
+        }),
+    });
+  }
+  for (const hit of unified.data?.designs ?? []) {
+    const owner = hit.projectId === null ? undefined : (owners.get(hit.projectId) ?? A.deletedProject);
+    items.push({
+      id: `design-${hit.designId}-${hit.sectionId ?? 'title'}`,
+      group: PALETTE_COPY.groupDesigns,
+      label: hit.sectionTitle ? `${hit.sectionTitle} · ${hit.snippet}` : hit.designTitle,
+      hint: [hit.designTitle, owner].filter(Boolean).join(' · '),
+      keywords: q,
+      run: () =>
+        void navigate({
+          to: ROUTES.designWorkbench,
+          params: { designId: hit.designId },
+        }),
+    });
+  }
   return items;
 }

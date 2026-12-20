@@ -1,4 +1,10 @@
-import type { AssistantConfirmationStatus, AssistantTurnEvent, AssistantTurnStatus } from '@aw/shared';
+import type {
+  AssistantConfirmationStatus,
+  AssistantTurnEvent,
+  AssistantTurnStatus,
+  MemoryCandidateSourceKind,
+  MemoryCandidateStatus,
+} from '@aw/shared';
 import { PermissionMode } from '@aw/shared';
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { initiativesTable } from '../initiatives/initiatives.table.ts';
@@ -204,6 +210,31 @@ export const assistantMemoriesTable = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (t) => [index('assistant_memories_project_updated_idx').on(t.projectId, t.updatedAt)],
+);
+
+/** 从任务复盘与代码审查自动提炼的项目经验候选，经用户确认后转为正式项目记忆。 */
+export const assistantMemoryCandidatesTable = sqliteTable(
+  'assistant_memory_candidates',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projectsTable.id, { onDelete: 'cascade' }),
+    sourceKind: text('source_kind').$type<MemoryCandidateSourceKind>().notNull(),
+    sourceId: text('source_id').notNull(),
+    sourceLabel: text('source_label').notNull(),
+    content: text('content').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    status: text('status').$type<MemoryCandidateStatus>().notNull(),
+    memoryId: text('memory_id').references(() => assistantMemoriesTable.id, { onDelete: 'set null' }),
+    createdAt: integer('created_at').notNull(),
+    resolvedAt: integer('resolved_at'),
+  },
+  (t) => [
+    index('assistant_memory_candidates_project_status_idx').on(t.projectId, t.status, t.createdAt),
+    index('assistant_memory_candidates_source_idx').on(t.sourceKind, t.sourceId),
+    uniqueIndex('assistant_memory_candidates_dedupe_idx').on(t.sourceKind, t.sourceId, t.fingerprint),
+  ],
 );
 
 /** 从 JSONL 按需重建，只索引用户和助手的可见正文。 */

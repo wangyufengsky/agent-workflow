@@ -1055,3 +1055,13 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 老数据从任务交接、任务跟进和实体记录恢复。旧问答的追问也会产出实体卡，须同一轮有对应 `knowledge_ask` 完整成功回执。仅浏览、残缺回执或无可靠依据时不推断来源。新记录以服务端操作标识区分创建与追问。新建协作的确认卡可带当前用户提问的 sourceSeq，延迟确认后仍指向原提问。应用自动回送没有用户提问时取真实确认卡或实体记录。
 
 转入的任务用原 tasks.base_commit 保存已确认的 SHA，原角色、Skill 快照、附件关联和任务跟进机制继续有效。回退先退出应用，另存新数据、外部工作区与仓库，再用旧程序打开升级前同一时间点的完整文件和数据库备份。不要在新库上直接删表。
+
+## 统一检索（FTS5）、经验候选与自管外部 MCP
+
+迁移 `0081_memory_candidates_and_mcp_servers` 与 `0082_fts5_unified_search` 新增两张业务表与四张 SQLite FTS5 `trigram` 虚表（由插入/更新/删除触发器与原表自动同步，并回填存量数据）：
+
+| 表 / 虚表 | 列、索引与生命周期 |
+| --- | --- |
+| `assistant_memory_candidates` | 任务评审、重试复盘与 Git 代码审查自动提炼的项目经验候选（零额外模型调用）。包含 `project_id`（级联删）、`source_kind`、`source_id`、`source_label`、`content`、`fingerprint`（按 `(source_kind, source_id, fingerprint)` 唯一去重）、`status`、`memory_id`（采纳后关联正式记忆）、`created_at`、`resolved_at`。 |
+| `managed_mcp_servers` | 应用自管的外部 MCP 服务器。包含唯一 `name`、`transport`（`local` / `remote`）、`command`（JSON）、`cwd`、`url`、`env_keys`、`env_credential_id`、`header_keys`、`header_credential_id`、`timeout_ms`、`enabled`、`created_at`、`updated_at`。敏感环境变量与请求头经 `credentials` 模块加密保存，不在本表明文落盘。 |
+| `assistant_search_fts` / `assistant_memories_fts` / `knowledge_turns_fts` / `design_sections_fts` | 使用 SQLite 内置 FTS5 `tokenize='trigram'` 虚表索引对话正文、助手记忆、知识问答轮次与项目设计章节；查询词不足 3 个 Unicode 字符时后端自动回退到精确大小写不敏感子串匹配。 |
