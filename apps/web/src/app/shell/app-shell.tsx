@@ -2,7 +2,7 @@ import { Platform } from '@aw/shared';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
-import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, Suspense, useEffect, useRef, useState } from 'react';
 import { CommandPalette, type PaletteItem } from '../../components/command-palette.tsx';
 import { Drawer } from '../../components/drawer.tsx';
 import { Icon } from '../../components/icon.tsx';
@@ -302,7 +302,9 @@ export function AppShell() {
           <div className="work-area">
             <main className="content">
               <PreviewBinding />
-              <Outlet />
+              <Suspense fallback={null}>
+                <Outlet />
+              </Suspense>
             </main>
           </div>
         </div>

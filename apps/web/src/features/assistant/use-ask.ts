@@ -5,7 +5,7 @@ import {
   type ModelEffort,
   PermissionMode,
 } from '@aw/shared';
-import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { create } from 'zustand';
 import { ROUTES } from '../../app/routes.ts';
@@ -41,6 +41,7 @@ export function useAsk() {
   const page = useAssistantPage();
   const onDesktop = window.location.pathname === '/companion';
   const onHome = useRouterState({ select: (s) => s.location.pathname === ROUTES.home });
+  const router = useRouter();
   const navigate = useNavigate();
   const create = useCreateConversation();
   const send = useSendMessage();
@@ -79,7 +80,11 @@ export function useAsk() {
         onSuccess: () => {
           sent();
           useUiStore.setState({ activeConversationId: target.id });
-          void navigate({ to: ROUTES.home, search: (s) => ({ projectId: s.projectId, ...originalSession(target) }) });
+          // The assistant's `open_page` / `open_form` SSE event may already have navigated (or opened the panel via
+          // `followAssistant` while a lazy route is loading) before this HTTP response settles; stay out of its way.
+          if (router.state.location.pathname === ROUTES.home && !useUiStore.getState().assistantOpen) {
+            void navigate({ to: ROUTES.home, search: (s) => ({ projectId: s.projectId, ...originalSession(target) }) });
+          }
         },
       });
       return;
