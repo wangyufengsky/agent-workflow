@@ -935,3 +935,17 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 - `specialist` 仅在指定对话 id 时返回。助手调用图像处理员、文档处理员或数据库分析员时，每次调用对应一项。id 由会话 ID 和调用序号组成，seq 定位原工具记录，title 为角色名。执行中为 running，按回执标记 completed 或 failed。轮次结束仍无回执时为 aborted。摘要不含参数和输出，problem 为 null，inboxIds 为空。跨对话搜索不扫描每个会话的专员调用。
 
 用户从讨论点击创建的三个操作只供客户端使用，沿用原业务校验与授权。提交前选取的 seq 须指向当前对话中的用户消息或助手回复。没有原消息时，成功创建的实体记录提供回跳位置。工具发起按原权限策略处理。
+
+## 统一检索、经验候选与自管外部 MCP
+
+| 路径 | 操作 ID | 输入与结果 | 风险 |
+| --- | --- | --- | --- |
+| `GET /search` | `search.unified` | `q`、`limit?`（默认 8，最大 20）；基于 FTS5 `trigram`（1–2 字回退子串）返回 `{ memories, knowledge, designs }` 命中摘录，供 `⌘K` 统一跳转 | 读 |
+| `GET /assistant/memory-candidates` | `memory.listCandidates` | 可按 `projectId`、`sourceId`、`status` 筛选，返回待确认/已处理的项目经验候选列表 | 读 |
+| `POST /assistant/memory-candidates/:id/accept` | `memory.acceptCandidate` | 可传编辑后的 `content`，在同一事务中写入项目记忆并标记候选已采纳，返回 `{ candidate, memory }` | 写 |
+| `POST /assistant/memory-candidates/:id/dismiss` | `memory.dismissCandidate` | 忽略该候选条目，返回更新后的候选记录 | 写 |
+| `GET /mcp-servers` | `mcpServers.list` | 列出应用管理的外部 MCP 服务器（仅返回键名与 `has*Secrets` 标志，不返回凭据值） | 读 |
+| `POST /mcp-servers` | `mcpServers.create` | 新建本地 `local`（stdio）或远程 `remote`（HTTP）MCP 服务器，凭据字段 `env` / `headers` 加密存储，201 返回 DTO | 写 |
+| `PATCH /mcp-servers/:id` | `mcpServers.update` | 修改配置或启停；省略 `env` / `headers` 保持原凭据不变，传空对象清空 | 写 |
+| `DELETE /mcp-servers/:id` | `mcpServers.delete` | 删除服务器及关联凭据，返回 204 | 高风险 |
+| `POST /mcp-servers/:id/test` | `mcpServers.test` | 实时建立 MCP 客户端连接并列出工具，返回 `{ ok: true, tools, latencyMs }`；失败脱敏返回 502 `MCP_SERVER_CONNECT_FAILED` | 读 |

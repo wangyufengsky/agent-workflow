@@ -40,6 +40,23 @@ import {
 
 export const OPENCODE_CONTEXT_PATH = '/internal/context';
 
+export type ManagedOpencodeMcpConfig =
+  | {
+      type: 'local';
+      command: string[];
+      cwd?: string;
+      environment?: Record<string, string>;
+      timeout?: number;
+      enabled: true;
+    }
+  | {
+      type: 'remote';
+      url: string;
+      headers?: Record<string, string>;
+      timeout?: number;
+      enabled: true;
+    };
+
 export type OpencodeConfigInput = {
   /** `http://127.0.0.1:<apiPort>/mcp/exec` */
   mcpUrl: string;
@@ -47,6 +64,8 @@ export type OpencodeConfigInput = {
   /** `http://127.0.0.1:<apiPort>/mcp/assistant`, with its own token (D25). */
   assistantMcpUrl: string;
   assistantMcpToken: string;
+  /** Enabled app-managed external MCP servers injected alongside the built-in MCPs. */
+  managedMcp?: Record<string, ManagedOpencodeMcpConfig>;
   pluginFile: string;
   runtimeVersion?: string;
   readHeaderInput?: boolean;
@@ -326,6 +345,7 @@ export function buildOpencodeConfig(input: OpencodeConfigInput) {
   });
   return {
     mcp: {
+      ...(input.managedMcp ?? {}),
       [MCP_SERVER_NAME]: remote(input.mcpUrl, input.mcpToken),
       [MCP_ASSISTANT_SERVER_NAME]: remote(input.assistantMcpUrl, input.assistantMcpToken),
     },

@@ -44,6 +44,32 @@ export const ExternalMcpStatus = {
 export type ExternalMcpStatus = (typeof ExternalMcpStatus)[keyof typeof ExternalMcpStatus];
 export const externalMcpStatusSchema = z.enum(ExternalMcpStatus);
 
+/** Transport type for an app-managed external MCP server. */
+export const ExternalMcpTransport = {
+  Local: 'local',
+  Remote: 'remote',
+} as const;
+export type ExternalMcpTransport = (typeof ExternalMcpTransport)[keyof typeof ExternalMcpTransport];
+export const externalMcpTransportSchema = z.enum(ExternalMcpTransport);
+
+/** Where a zero-AI memory candidate was extracted from. */
+export const MemoryCandidateSourceKind = {
+  TaskReview: 'task_review',
+  TaskRetry: 'task_retry',
+  GitReview: 'git_review',
+} as const;
+export type MemoryCandidateSourceKind = (typeof MemoryCandidateSourceKind)[keyof typeof MemoryCandidateSourceKind];
+export const memoryCandidateSourceKindSchema = z.enum(MemoryCandidateSourceKind);
+
+/** Review status of an extracted project memory candidate. */
+export const MemoryCandidateStatus = {
+  Pending: 'pending',
+  Accepted: 'accepted',
+  Dismissed: 'dismissed',
+} as const;
+export type MemoryCandidateStatus = (typeof MemoryCandidateStatus)[keyof typeof MemoryCandidateStatus];
+export const memoryCandidateStatusSchema = z.enum(MemoryCandidateStatus);
+
 export const SessionWaitStatus = { Pending: 'pending', Fired: 'fired', Cancelled: 'cancelled' } as const;
 export type SessionWaitStatus = (typeof SessionWaitStatus)[keyof typeof SessionWaitStatus];
 

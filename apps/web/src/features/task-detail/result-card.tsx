@@ -27,6 +27,7 @@ import { MATERIALS_COPY } from '../../copy/collaboration-materials.ts';
 import { DELIVERY_COPY as D } from '../../copy/delivery.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
 import { BROWSER_TEST_COPY, TASK_COPY as C } from '../../copy/tasks.ts';
+import { TaskMemoryCandidates } from '../assistant/memory-candidates.tsx';
 import { ResultDetails } from '../assistant/result-details.tsx';
 import { BrowserCaseReport } from '../browser-cases/browser-case-report.tsx';
 import { attemptFileUrl, previewSessionsQuery, useImage } from '../preview/preview.queries.ts';
@@ -345,6 +346,9 @@ export function TaskResult({
         {embedded && reverify}
         {embedded && delivery}
         {task.status === TaskStatus.Completed && task.pullRequest !== null && <ReviewComments task={task} />}
+        {(task.status === TaskStatus.Review || task.status === TaskStatus.Completed) && (
+          <TaskMemoryCandidates taskId={task.id} />
+        )}
         {task.functionalTest === undefined && task.status === TaskStatus.Review && <DeliveryActions task={task} />}
       </div>
       {browsable && (

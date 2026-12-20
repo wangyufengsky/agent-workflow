@@ -34,9 +34,12 @@ import { listAssistantCommandsOp } from './assistant-commands.ts';
 import { developmentOperations } from './assistant-development.ts';
 import { assistantHistoryOperations } from './assistant-history.ts';
 import {
+  acceptMemoryCandidateOp,
   createAssistantMemoryOp,
   deleteAssistantMemoryOp,
+  dismissMemoryCandidateOp,
   listAssistantMemoriesOp,
+  listMemoryCandidatesOp,
   updateAssistantMemoryOp,
 } from './assistant-memory.ts';
 import {
@@ -241,6 +244,13 @@ import {
   snapshotKnowledgeTaskMaterialOp,
   stopKnowledgeOp,
 } from './knowledge.ts';
+import {
+  createManagedMcpServerOp,
+  deleteManagedMcpServerOp,
+  listManagedMcpServersOp,
+  testManagedMcpServerOp,
+  updateManagedMcpServerOp,
+} from './mcp-servers.ts';
 import { getPreviewOp, startPreviewOp, stopPreviewOp, trialPreviewOp } from './previews.ts';
 import {
   clearProjectHostingOp,
@@ -278,6 +288,7 @@ import {
   runScheduleOp,
   updateScheduleOp,
 } from './schedules.ts';
+import { unifiedSearchOp } from './search.ts';
 import { getSettingsOp, updateSettingsOp } from './settings.ts';
 import { skillGenerationOperations } from './skill-generation.ts';
 import {
@@ -420,7 +431,9 @@ export * from './inbox.ts';
 export * from './initiatives.ts';
 export * from './insights.ts';
 export * from './knowledge.ts';
+export * from './mcp-servers.ts';
 export * from './previews.ts';
+export * from './search.ts';
 export * from './skill-generation.ts';
 export * from './workspace-activity.ts';
 
@@ -743,6 +756,15 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   createAssistantMemoryOp,
   updateAssistantMemoryOp,
   deleteAssistantMemoryOp,
+  listMemoryCandidatesOp,
+  acceptMemoryCandidateOp,
+  dismissMemoryCandidateOp,
+  unifiedSearchOp,
+  listManagedMcpServersOp,
+  createManagedMcpServerOp,
+  updateManagedMcpServerOp,
+  deleteManagedMcpServerOp,
+  testManagedMcpServerOp,
   listKnowledgeOp,
   getKnowledgeOp,
   getKnowledgeSourceOptionsOp,

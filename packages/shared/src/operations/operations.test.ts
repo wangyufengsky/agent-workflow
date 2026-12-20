@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { OperationRisk } from '../enums/system.ts';
 import {
+  createManagedMcpServerOp,
   OPERATION_CONTRACTS,
   setOpencodeHeadersOp,
   setStartupEnvironmentOp,
+  updateManagedMcpServerOp,
   writeAssistantTerminalOp,
 } from './index.ts';
 
@@ -20,7 +22,9 @@ describe('操作清单的标注（M5-10）', () => {
           (field) =>
             SECRET_FIELD.test(field) ||
             (op.id === writeAssistantTerminalOp.id && field === 'data') ||
-            ((op.id === setStartupEnvironmentOp.id || op.id === setOpencodeHeadersOp.id) && field === 'items'),
+            ((op.id === setStartupEnvironmentOp.id || op.id === setOpencodeHeadersOp.id) && field === 'items') ||
+            ((op.id === createManagedMcpServerOp.id || op.id === updateManagedMcpServerOp.id) &&
+              (field === 'env' || field === 'headers')),
         )
         .sort(),
     ]);
@@ -63,6 +67,7 @@ describe('操作清单的标注（M5-10）', () => {
         'initiatives.deliverPhase',
         'knowledge.delete',
         'knowledge.setPermissionMode',
+        'mcpServers.delete',
         'memory.create',
         'memory.delete',
         'projects.delete',

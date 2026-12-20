@@ -53,6 +53,7 @@ export const CredentialKind = {
   DbPassword: 'db_password',
   StartupEnvironment: 'startup_environment',
   OpencodeHeader: 'opencode_header',
+  ExternalMcpSecret: 'external_mcp_secret',
 } as const;
 export type CredentialKind = (typeof CredentialKind)[keyof typeof CredentialKind];
 export const credentialKindSchema = z.enum(CredentialKind);

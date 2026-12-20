@@ -262,8 +262,44 @@ export const ASSISTANT_SETTINGS_COPY = {
     [ExternalMcpStatus.NeedsClientRegistration]: '需要注册客户端',
   } satisfies Record<ExternalMcpStatus, string>,
   externalMcpHowTo:
-    '怎样添加：在 ~/.config/opencode/opencode.json 的 mcp 里加上服务器，然后在「运行环境」页重启 opencode。',
+    '怎样添加：可直接上方「添加 MCP 服务器」（应用加密保存，不改本机配置文件）；也可在 ~/.config/opencode/opencode.json 中手动配置。',
   externalMcpDocs: 'opencode 的 MCP 说明',
+  managedMcpTitle: '应用管理的 MCP 服务器',
+  managedMcpHint:
+    '由本应用集中管理并注入 opencode，敏感环境变量与请求头通过系统凭据加密保存，不会修改你的本机配置文件。',
+  managedMcpEmpty: '还没有在应用内添加 MCP 服务器。',
+  managedMcpAdd: '添加 MCP 服务器',
+  managedMcpEdit: '编辑 MCP 服务器',
+  managedMcpEditAction: '编辑',
+  managedMcpDelete: '删除',
+  managedMcpDeleteConfirm: (name: string) => `确定删除 MCP 服务器「${name}」及其保存的凭据吗？`,
+  managedMcpTest: '测试连接',
+  managedMcpTesting: '测试中…',
+  managedMcpTestOk: (count: number, ms: number) => `连接正常 · 发现 ${count} 个工具（${ms} ms）`,
+  managedMcpToolsTitle: '可用工具',
+  managedMcpNoTools: '服务器连接成功，但未暴露工具。',
+  managedMcpRestartNotice: 'MCP 服务器配置已更新，重启运行环境后对后续对话与任务生效。',
+  managedMcpRestartNow: '立即重启运行环境',
+  managedMcpRestarting: '正在重启…',
+  managedMcpFromOpencode: '来自 OpenCode 配置文件的 MCP',
+  managedMcpName: '名称',
+  managedMcpNameHint: '字母或数字开头，支持 . _ -，不能与内置服务重名。',
+  managedMcpTransport: '连接方式',
+  managedMcpTransportLocal: '本地命令（stdio）',
+  managedMcpTransportRemote: '远程服务（HTTP / SSE）',
+  managedMcpCommand: '启动命令与参数（每行一段或空格分隔）',
+  managedMcpCommandPlaceholder: 'npx -y @modelcontextprotocol/server-filesystem /path/to/dir',
+  managedMcpCwd: '工作目录（可选）',
+  managedMcpUrl: '服务地址（HTTP / HTTPS）',
+  managedMcpUrlPlaceholder: 'https://mcp.internal.example.com/mcp',
+  managedMcpEnv: '环境变量（每行 KEY=VALUE，加密保存）',
+  managedMcpHeaders: '请求头（每行 Header: Value，加密保存）',
+  managedMcpSecretsKept: (keys: readonly string[]) =>
+    `已加密保存 ${keys.join('、')}；留空则保持不变，填写将替换全部条目。`,
+  managedMcpEnabled: '启用',
+  managedMcpDisabled: '已停用',
+  managedMcpDisableAction: '停用',
+  managedMcpTimeout: '连接超时（毫秒，可选）',
 } as const;
 
 /** Navigation cards of the objects the assistant's calls produced (D66). */
@@ -335,6 +371,21 @@ export const MEMORY_COPY = {
   noMatches: '没有找到匹配的记忆。',
   approval: '确认后保存，适用范围内的后续对话可以使用这条记忆。',
   local: '存储在本机',
+  candidatesTab: '待确认经验',
+  candidatesTitle: '从任务与审查提炼的项目经验',
+  candidatesSubtitle:
+    '系统在任务进入待合并或代码审查完成后自动整理候选经验（零额外模型消耗），确认后才会写入项目记忆。',
+  candidatesEmpty: '当前没有待确认的项目经验。',
+  candidatesAccept: '入库为项目记忆',
+  candidatesDismiss: '忽略',
+  candidatesSourceKind: {
+    task_review: '任务评审',
+    task_retry: '重试复盘',
+    git_review: '代码审查',
+  },
+  candidatesOpenSource: '查看来源',
+  candidatesTaskTitle: '提炼的项目经验（待确认）',
+  candidatesTaskHint: '以下条目根据本次任务的评审与重试记录自动整理，可编辑后一键入库为项目记忆。',
 } as const;
 
 export const ASSISTANT_BROWSER_COPY = {

@@ -2,6 +2,7 @@
 export const queryKeys = {
   settings: ['settings'],
   externalMcp: ['assistant', 'external-mcp'],
+  managedMcpServers: ['mcp-servers'],
   environment: ['system', 'environment'],
   projects: ['projects'],
   designs: ['designs'],
@@ -92,6 +93,8 @@ export const queryKeys = {
   /** Highlighted tokens of a diff: derived in the renderer, cached like server data. */
   syntax: (path: string, digest: string) => ['syntax', path, digest],
   assistantMemories: ['assistant-memories'],
+  memoryCandidates: (filter: Record<string, string | undefined> = {}) => ['assistant-memory-candidates', filter],
+  memoryCandidatesAll: ['assistant-memory-candidates'],
   sessionTimers: ['session-timers'],
   assistantConversations: ['assistant', 'conversations'],
   assistantTranscript: (id: string) => ['assistant', id, 'transcript'],
