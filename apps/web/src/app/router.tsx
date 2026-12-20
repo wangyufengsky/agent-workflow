@@ -40,6 +40,7 @@ import { newDeckSearchSchema } from '../features/ppt/ppt-search.ts';
 import { projectsQuery } from '../features/projects/projects.queries.ts';
 import { settingsQuery, useSettings } from '../features/settings/settings.queries.ts';
 import { NodeTab } from '../features/task-detail/node-tab.ts';
+import { TaskPage } from '../features/task-detail/task.page.tsx';
 import { teamSearchSchema } from '../features/team/team-search.ts';
 import { useAppliedTheme } from '../theme/use-applied-theme.ts';
 import { ROUTES } from './routes.ts';
@@ -126,7 +127,6 @@ const SchedulePage = lazyRouteComponent(() => import('../features/schedules/sche
 const SchedulesPage = lazyRouteComponent(() => import('../features/schedules/schedules.page.tsx'), 'SchedulesPage');
 const SettingsPage = lazyRouteComponent(() => import('../features/settings/settings.page.tsx'), 'SettingsPage');
 const SkillLibraryPage = lazyRouteComponent(() => import('../features/skills/skill-library.tsx'), 'SkillLibraryPage');
-const TaskPage = lazyRouteComponent(() => import('../features/task-detail/task.page.tsx'), 'TaskPage');
 const TasksPage = lazyRouteComponent(() => import('../features/tasks/tasks.page.tsx'), 'TasksPage');
 const TeamMemberPage = lazyRouteComponent(() => import('../features/team/member.page.tsx'), 'TeamMemberPage');
 const TeamIndexPage = lazyRouteComponent(() => import('../features/team/team.page.tsx'), 'TeamIndexPage');
