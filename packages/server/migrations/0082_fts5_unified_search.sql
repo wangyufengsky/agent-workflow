@@ -6,24 +6,22 @@ CREATE VIRTUAL TABLE `assistant_search_fts` USING fts5(
 	tokenize='trigram'
 );
 --> statement-breakpoint
-INSERT INTO `assistant_search_fts` (`conversation_id`, `seq`, `part_id`, `content`)
-SELECT `conversation_id`, `seq`, `part_id`, `content` FROM `assistant_search`;
+INSERT INTO `assistant_search_fts` (`rowid`, `conversation_id`, `seq`, `part_id`, `content`)
+SELECT `rowid`, `conversation_id`, `seq`, `part_id`, `content` FROM `assistant_search`;
 --> statement-breakpoint
 CREATE TRIGGER `assistant_search_fts_ai` AFTER INSERT ON `assistant_search` BEGIN
-	INSERT INTO `assistant_search_fts` (`conversation_id`, `seq`, `part_id`, `content`)
-	VALUES (new.`conversation_id`, new.`seq`, new.`part_id`, new.`content`);
+	INSERT INTO `assistant_search_fts` (`rowid`, `conversation_id`, `seq`, `part_id`, `content`)
+	VALUES (new.`rowid`, new.`conversation_id`, new.`seq`, new.`part_id`, new.`content`);
 END;
 --> statement-breakpoint
 CREATE TRIGGER `assistant_search_fts_ad` AFTER DELETE ON `assistant_search` BEGIN
-	DELETE FROM `assistant_search_fts`
-	WHERE `conversation_id` = old.`conversation_id` AND `seq` = old.`seq`;
+	DELETE FROM `assistant_search_fts` WHERE `rowid` = old.`rowid`;
 END;
 --> statement-breakpoint
 CREATE TRIGGER `assistant_search_fts_au` AFTER UPDATE ON `assistant_search` BEGIN
-	DELETE FROM `assistant_search_fts`
-	WHERE `conversation_id` = old.`conversation_id` AND `seq` = old.`seq`;
-	INSERT INTO `assistant_search_fts` (`conversation_id`, `seq`, `part_id`, `content`)
-	VALUES (new.`conversation_id`, new.`seq`, new.`part_id`, new.`content`);
+	DELETE FROM `assistant_search_fts` WHERE `rowid` = old.`rowid`;
+	INSERT INTO `assistant_search_fts` (`rowid`, `conversation_id`, `seq`, `part_id`, `content`)
+	VALUES (new.`rowid`, new.`conversation_id`, new.`seq`, new.`part_id`, new.`content`);
 END;
 --> statement-breakpoint
 CREATE VIRTUAL TABLE `assistant_memories_fts` USING fts5(
@@ -33,22 +31,22 @@ CREATE VIRTUAL TABLE `assistant_memories_fts` USING fts5(
 	tokenize='trigram'
 );
 --> statement-breakpoint
-INSERT INTO `assistant_memories_fts` (`memory_id`, `project_id`, `content`)
-SELECT `id`, `project_id`, `content` FROM `assistant_memories`;
+INSERT INTO `assistant_memories_fts` (`rowid`, `memory_id`, `project_id`, `content`)
+SELECT `rowid`, `id`, `project_id`, `content` FROM `assistant_memories`;
 --> statement-breakpoint
 CREATE TRIGGER `assistant_memories_fts_ai` AFTER INSERT ON `assistant_memories` BEGIN
-	INSERT INTO `assistant_memories_fts` (`memory_id`, `project_id`, `content`)
-	VALUES (new.`id`, new.`project_id`, new.`content`);
+	INSERT INTO `assistant_memories_fts` (`rowid`, `memory_id`, `project_id`, `content`)
+	VALUES (new.`rowid`, new.`id`, new.`project_id`, new.`content`);
 END;
 --> statement-breakpoint
 CREATE TRIGGER `assistant_memories_fts_ad` AFTER DELETE ON `assistant_memories` BEGIN
-	DELETE FROM `assistant_memories_fts` WHERE `memory_id` = old.`id`;
+	DELETE FROM `assistant_memories_fts` WHERE `rowid` = old.`rowid`;
 END;
 --> statement-breakpoint
 CREATE TRIGGER `assistant_memories_fts_au` AFTER UPDATE ON `assistant_memories` BEGIN
-	DELETE FROM `assistant_memories_fts` WHERE `memory_id` = old.`id`;
-	INSERT INTO `assistant_memories_fts` (`memory_id`, `project_id`, `content`)
-	VALUES (new.`id`, new.`project_id`, new.`content`);
+	DELETE FROM `assistant_memories_fts` WHERE `rowid` = old.`rowid`;
+	INSERT INTO `assistant_memories_fts` (`rowid`, `memory_id`, `project_id`, `content`)
+	VALUES (new.`rowid`, new.`id`, new.`project_id`, new.`content`);
 END;
 --> statement-breakpoint
 CREATE VIRTUAL TABLE `knowledge_turns_fts` USING fts5(
@@ -59,22 +57,22 @@ CREATE VIRTUAL TABLE `knowledge_turns_fts` USING fts5(
 	tokenize='trigram'
 );
 --> statement-breakpoint
-INSERT INTO `knowledge_turns_fts` (`turn_id`, `conversation_id`, `question`, `answer`)
-SELECT `id`, `conversation_id`, `question`, COALESCE(`answer`, '') FROM `knowledge_turns`;
+INSERT INTO `knowledge_turns_fts` (`rowid`, `turn_id`, `conversation_id`, `question`, `answer`)
+SELECT `rowid`, `id`, `conversation_id`, `question`, COALESCE(`answer`, '') FROM `knowledge_turns`;
 --> statement-breakpoint
 CREATE TRIGGER `knowledge_turns_fts_ai` AFTER INSERT ON `knowledge_turns` BEGIN
-	INSERT INTO `knowledge_turns_fts` (`turn_id`, `conversation_id`, `question`, `answer`)
-	VALUES (new.`id`, new.`conversation_id`, new.`question`, COALESCE(new.`answer`, ''));
+	INSERT INTO `knowledge_turns_fts` (`rowid`, `turn_id`, `conversation_id`, `question`, `answer`)
+	VALUES (new.`rowid`, new.`id`, new.`conversation_id`, new.`question`, COALESCE(new.`answer`, ''));
 END;
 --> statement-breakpoint
 CREATE TRIGGER `knowledge_turns_fts_ad` AFTER DELETE ON `knowledge_turns` BEGIN
-	DELETE FROM `knowledge_turns_fts` WHERE `turn_id` = old.`id`;
+	DELETE FROM `knowledge_turns_fts` WHERE `rowid` = old.`rowid`;
 END;
 --> statement-breakpoint
 CREATE TRIGGER `knowledge_turns_fts_au` AFTER UPDATE ON `knowledge_turns` BEGIN
-	DELETE FROM `knowledge_turns_fts` WHERE `turn_id` = old.`id`;
-	INSERT INTO `knowledge_turns_fts` (`turn_id`, `conversation_id`, `question`, `answer`)
-	VALUES (new.`id`, new.`conversation_id`, new.`question`, COALESCE(new.`answer`, ''));
+	DELETE FROM `knowledge_turns_fts` WHERE `rowid` = old.`rowid`;
+	INSERT INTO `knowledge_turns_fts` (`rowid`, `turn_id`, `conversation_id`, `question`, `answer`)
+	VALUES (new.`rowid`, new.`id`, new.`conversation_id`, new.`question`, COALESCE(new.`answer`, ''));
 END;
 --> statement-breakpoint
 CREATE VIRTUAL TABLE `design_sections_fts` USING fts5(
@@ -85,20 +83,20 @@ CREATE VIRTUAL TABLE `design_sections_fts` USING fts5(
 	tokenize='trigram'
 );
 --> statement-breakpoint
-INSERT INTO `design_sections_fts` (`section_id`, `design_id`, `title`, `summary`)
-SELECT `id`, `design_id`, `title`, `summary` FROM `design_sections`;
+INSERT INTO `design_sections_fts` (`rowid`, `section_id`, `design_id`, `title`, `summary`)
+SELECT `rowid`, `id`, `design_id`, `title`, `summary` FROM `design_sections`;
 --> statement-breakpoint
 CREATE TRIGGER `design_sections_fts_ai` AFTER INSERT ON `design_sections` BEGIN
-	INSERT INTO `design_sections_fts` (`section_id`, `design_id`, `title`, `summary`)
-	VALUES (new.`id`, new.`design_id`, new.`title`, new.`summary`);
+	INSERT INTO `design_sections_fts` (`rowid`, `section_id`, `design_id`, `title`, `summary`)
+	VALUES (new.`rowid`, new.`id`, new.`design_id`, new.`title`, new.`summary`);
 END;
 --> statement-breakpoint
 CREATE TRIGGER `design_sections_fts_ad` AFTER DELETE ON `design_sections` BEGIN
-	DELETE FROM `design_sections_fts` WHERE `section_id` = old.`id`;
+	DELETE FROM `design_sections_fts` WHERE `rowid` = old.`rowid`;
 END;
 --> statement-breakpoint
 CREATE TRIGGER `design_sections_fts_au` AFTER UPDATE ON `design_sections` BEGIN
-	DELETE FROM `design_sections_fts` WHERE `section_id` = old.`id`;
-	INSERT INTO `design_sections_fts` (`section_id`, `design_id`, `title`, `summary`)
-	VALUES (new.`id`, new.`design_id`, new.`title`, new.`summary`);
+	DELETE FROM `design_sections_fts` WHERE `rowid` = old.`rowid`;
+	INSERT INTO `design_sections_fts` (`rowid`, `section_id`, `design_id`, `title`, `summary`)
+	VALUES (new.`rowid`, new.`id`, new.`design_id`, new.`title`, new.`summary`);
 END;

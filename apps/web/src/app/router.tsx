@@ -549,6 +549,7 @@ const assistantMemoryRoute = createRoute({
     id: z.string().optional(),
     tab: z.enum(['memories', 'candidates']).optional(),
   }),
+  remountDeps: ({ search }) => search,
   component: MemoryPage,
 });
 const companionRoute = createRoute({ getParentRoute: () => rootRoute, path: COMPANION_PATH, component: CompanionPage });

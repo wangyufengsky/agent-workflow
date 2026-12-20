@@ -15,14 +15,68 @@ import { ASSISTANT_SETTINGS_COPY as C } from '../../copy/assistant.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import styles from './external-mcp.module.css';
 
-function parseCommand(raw: string): string[] {
+function splitSingleLineCommand(line: string): string[] {
+  const args: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  let hasToken = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i] ?? '';
+    if (quote !== null) {
+      if (quote === '"' && ch === '\\' && i + 1 < line.length) {
+        const next = line[i + 1] ?? '';
+        if (next === '"' || next === '\\') {
+          current += next;
+          i += 1;
+          continue;
+        }
+      }
+      if (ch === quote) {
+        quote = null;
+        continue;
+      }
+      current += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (/\s/u.test(ch)) {
+      if (hasToken) {
+        args.push(current);
+        current = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    current += ch;
+    hasToken = true;
+  }
+  if (hasToken) args.push(current);
+  return args;
+}
+
+export function formatManagedMcpCommand(command: readonly string[] | null | undefined): string {
+  if (!command || command.length === 0) return '';
+  if (command.length === 1) {
+    const [only] = command;
+    if (!only) return '';
+    return /[\s"'\\]/u.test(only) ? `"${only.replace(/\\/gu, '\\\\').replace(/"/gu, '\\"')}"` : only;
+  }
+  if (command.some((part) => /[\s"'\\]/u.test(part))) return command.join('\n');
+  return command.join(' ');
+}
+
+export function parseManagedMcpCommand(raw: string): string[] {
   const lines = raw
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter(Boolean);
   if (lines.length === 0) return [];
   if (lines.length > 1) return lines;
-  return (lines[0] ?? '').split(/\s+/u).filter(Boolean);
+  return splitSingleLineCommand(lines[0] ?? '');
 }
 
 function parseKeyValues(raw: string, separator: '=' | ':'): Record<string, string> | undefined {
@@ -54,7 +108,7 @@ export function ManagedMcpDialog({
   const client = useQueryClient();
   const [name, setName] = useState(server?.name ?? '');
   const [transport, setTransport] = useState<ExternalMcpTransport>(server?.transport ?? ExternalMcpTransport.Local);
-  const [commandText, setCommandText] = useState(server?.command?.join(' ') ?? '');
+  const [commandText, setCommandText] = useState(formatManagedMcpCommand(server?.command));
   const [cwd, setCwd] = useState(server?.cwd ?? '');
   const [url, setUrl] = useState(server?.url ?? '');
   const [envText, setEnvText] = useState('');
@@ -73,7 +127,7 @@ export function ManagedMcpDialog({
           transport,
           ...(transport === ExternalMcpTransport.Local
             ? {
-                command: parseCommand(commandText),
+                command: parseManagedMcpCommand(commandText),
                 ...(cwd.trim() ? { cwd: cwd.trim() } : {}),
                 ...(env ? { env } : {}),
               }
@@ -91,7 +145,7 @@ export function ManagedMcpDialog({
         transport,
         ...(transport === ExternalMcpTransport.Local
           ? {
-              command: parseCommand(commandText),
+              command: parseManagedMcpCommand(commandText),
               cwd: cwd.trim() || null,
               url: null,
               ...(env !== undefined ? { env } : {}),
@@ -114,7 +168,7 @@ export function ManagedMcpDialog({
 
   const canSubmit =
     name.trim().length > 0 &&
-    (transport === ExternalMcpTransport.Local ? parseCommand(commandText).length > 0 : url.trim().length > 0);
+    (transport === ExternalMcpTransport.Local ? parseManagedMcpCommand(commandText).length > 0 : url.trim().length > 0);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -203,9 +257,7 @@ export function ManagedMcpDialog({
                 onChange={(event) => setEnvText(event.target.value)}
                 placeholder="API_TOKEN=..."
               />
-              {server !== null && server.hasEnvSecrets && (
-                <span className="hint">{C.managedMcpSecretsKept(server.envKeys)}</span>
-              )}
+              {server?.hasEnvSecrets && <span className="hint">{C.managedMcpSecretsKept(server.envKeys)}</span>}
             </label>
           </>
         ) : (
@@ -229,9 +281,7 @@ export function ManagedMcpDialog({
                 onChange={(event) => setHeadersText(event.target.value)}
                 placeholder="Authorization: Bearer ..."
               />
-              {server !== null && server.hasHeaderSecrets && (
-                <span className="hint">{C.managedMcpSecretsKept(server.headerKeys)}</span>
-              )}
+              {server?.hasHeaderSecrets && <span className="hint">{C.managedMcpSecretsKept(server.headerKeys)}</span>}
             </label>
           </>
         )}
