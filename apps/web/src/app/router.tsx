@@ -11,11 +11,13 @@ import {
   createRoute,
   createRouter,
   Link,
+  lazyRouteComponent,
   Navigate,
   Outlet,
+  type RouteComponent,
   redirect,
 } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { z } from 'zod';
 import { ApiError } from '../api/client.ts';
 import { useServerEvents } from '../api/server-events.ts';
@@ -25,66 +27,120 @@ import { COMMON_COPY } from '../copy/common.ts';
 import { conversationsQuery } from '../features/assistant/assistant.queries.ts';
 import { BrowserSurface } from '../features/assistant/browser-surface.tsx';
 import { delegationsQuery } from '../features/assistant/collaboration.queries.ts';
-import { MemoryPage } from '../features/assistant/memory-page.tsx';
 import { locateMessage } from '../features/assistant/reading-position.ts';
 import { openWorkspaceTab } from '../features/assistant/workspace-state.ts';
-import { BatchPage } from '../features/batches/batch.page.tsx';
-import { BatchesPage } from '../features/batches/batches.page.tsx';
-import { NewBatchPage } from '../features/batches/new-batch.page.tsx';
-import { CompanionPage } from '../features/companion/companion.page.tsx';
 import { CompanionNoticeHost } from '../features/companion/companion-notice.tsx';
 import { useCompanionSync } from '../features/companion/use-companion-sync.ts';
-import { DatabasesPage } from '../features/databases/databases.page.tsx';
-import { DesignNewPage } from '../features/designs/design-new.page.tsx';
-import { DesignWorkbenchPage } from '../features/designs/design-workbench.page.tsx';
 import { designPagesQuery, designQuery } from '../features/designs/designs.queries.ts';
-import { DesignsListPage } from '../features/designs/designs-list.page.tsx';
-import { ComponentGalleryPage } from '../features/dev/component-gallery.page.tsx';
-import { GitConsolePage, GitReviewRedirect } from '../features/git/git-console.page.tsx';
-import { DETAIL_TABS, GIT_VIEWS, GitProjectPage } from '../features/git/git-project.page.tsx';
+import { DETAIL_TABS, GIT_VIEWS } from '../features/git/git-search.ts';
 import { HomePage } from '../features/home/home.page.tsx';
-import { InboxPage } from '../features/inbox/inbox.page.tsx';
-import { InitiativePage } from '../features/initiatives/initiative.page.tsx';
-import {
-  InitiativeTemplateEditorPage,
-  NewInitiativeTemplatePage,
-} from '../features/initiatives/initiative-template-editor.page.tsx';
-import { InitiativeTemplatesPage } from '../features/initiatives/initiative-templates.page.tsx';
-import { InitiativesPage } from '../features/initiatives/initiatives.page.tsx';
-import { InsightsPage, insightsSearchSchema } from '../features/insights/insights.page.tsx';
+import { insightsSearchSchema } from '../features/insights/insights-search.ts';
 import { KnowledgeConversationPage, KnowledgeWelcomePage } from '../features/knowledge/knowledge.page.tsx';
-import { KnowledgeHistoryPage } from '../features/knowledge/knowledge-history.page.tsx';
-import { NodePage } from '../features/node-detail/node.page.tsx';
-import { EnvironmentPage, OnboardingPage } from '../features/onboarding/onboarding.page.tsx';
-import { PptDeckPage } from '../features/ppt/ppt-deck.page.tsx';
-import { PptListPage } from '../features/ppt/ppt-list.page.tsx';
-import { newDeckSearchSchema, PptNewPage } from '../features/ppt/ppt-new.page.tsx';
-import { PptPlayPage } from '../features/ppt/ppt-play.page.tsx';
-import { PptPrintPage } from '../features/ppt/ppt-print.page.tsx';
-import { ProjectDetailPage } from '../features/projects/project-detail.page.tsx';
-import { ProjectsPage } from '../features/projects/projects.page.tsx';
+import { newDeckSearchSchema } from '../features/ppt/ppt-search.ts';
 import { projectsQuery } from '../features/projects/projects.queries.ts';
-import { RolesPage } from '../features/roles/roles.page.tsx';
-import { RuntimePage } from '../features/runtime/runtime.page.tsx';
-import { EditSchedulePage } from '../features/schedules/edit-schedule.page.tsx';
-import { NewSchedulePage } from '../features/schedules/new-schedule.page.tsx';
-import { SchedulePage } from '../features/schedules/schedule.page.tsx';
-import { SchedulesPage } from '../features/schedules/schedules.page.tsx';
-import { SettingsPage } from '../features/settings/settings.page.tsx';
 import { settingsQuery, useSettings } from '../features/settings/settings.queries.ts';
-import { SkillLibraryPage } from '../features/skills/skill-library.tsx';
-import { NodeTab } from '../features/task-detail/node-drawer.tsx';
-import { TaskPage } from '../features/task-detail/task.page.tsx';
-import { TasksPage } from '../features/tasks/tasks.page.tsx';
-import { TeamMemberPage } from '../features/team/member.page.tsx';
-import { TeamIndexPage, TeamPage } from '../features/team/team.page.tsx';
+import { NodeTab } from '../features/task-detail/node-tab.ts';
 import { teamSearchSchema } from '../features/team/team-search.ts';
-import { ToolsPage } from '../features/tools/tools.page.tsx';
-import { NewWorkflowFromPlanPage, WorkflowEditorPage } from '../features/workflows/workflow-editor.page.tsx';
-import { WorkflowsPage } from '../features/workflows/workflows.page.tsx';
 import { useAppliedTheme } from '../theme/use-applied-theme.ts';
 import { ROUTES } from './routes.ts';
 import { AppShell } from './shell/app-shell.tsx';
+
+// Secondary feature pages are code-split by route so the initial renderer bundle stays small.
+const BatchPage = lazyRouteComponent(() => import('../features/batches/batch.page.tsx'), 'BatchPage');
+const BatchesPage = lazyRouteComponent(() => import('../features/batches/batches.page.tsx'), 'BatchesPage');
+const NewBatchPage = lazyRouteComponent(() => import('../features/batches/new-batch.page.tsx'), 'NewBatchPage');
+const CompanionPage = lazyRouteComponent(() => import('../features/companion/companion.page.tsx'), 'CompanionPage');
+const DatabasesPage = lazyRouteComponent(() => import('../features/databases/databases.page.tsx'), 'DatabasesPage');
+const DesignNewPage = lazyRouteComponent(() => import('../features/designs/design-new.page.tsx'), 'DesignNewPage');
+const DesignWorkbenchPage = lazyRouteComponent(
+  () => import('../features/designs/design-workbench.page.tsx'),
+  'DesignWorkbenchPage',
+);
+const DesignsListPage = lazyRouteComponent(
+  () => import('../features/designs/designs-list.page.tsx'),
+  'DesignsListPage',
+);
+const ComponentGalleryPage = lazyRouteComponent(
+  () => import('../features/dev/component-gallery.page.tsx'),
+  'ComponentGalleryPage',
+);
+const GitConsolePage = lazyRouteComponent(() => import('../features/git/git-console.page.tsx'), 'GitConsolePage');
+const LazyGitReviewRedirect = lazy(() =>
+  import('../features/git/git-console.page.tsx').then((m) => ({ default: m.GitReviewRedirect })),
+);
+const GitProjectPage = lazyRouteComponent(() => import('../features/git/git-project.page.tsx'), 'GitProjectPage');
+const InboxPage = lazyRouteComponent(() => import('../features/inbox/inbox.page.tsx'), 'InboxPage');
+const InitiativePage = lazyRouteComponent(
+  () => import('../features/initiatives/initiative.page.tsx'),
+  'InitiativePage',
+);
+const InitiativeTemplateEditorPage = lazyRouteComponent(
+  () => import('../features/initiatives/initiative-template-editor.page.tsx'),
+  'InitiativeTemplateEditorPage',
+);
+const NewInitiativeTemplatePage = lazyRouteComponent(
+  () => import('../features/initiatives/initiative-template-editor.page.tsx'),
+  'NewInitiativeTemplatePage',
+);
+const InitiativeTemplatesPage = lazyRouteComponent(
+  () => import('../features/initiatives/initiative-templates.page.tsx'),
+  'InitiativeTemplatesPage',
+);
+const InitiativesPage = lazyRouteComponent(
+  () => import('../features/initiatives/initiatives.page.tsx'),
+  'InitiativesPage',
+);
+const InsightsPage = lazyRouteComponent(() => import('../features/insights/insights.page.tsx'), 'InsightsPage');
+const KnowledgeHistoryPage = lazyRouteComponent(
+  () => import('../features/knowledge/knowledge-history.page.tsx'),
+  'KnowledgeHistoryPage',
+);
+const MemoryPage = lazyRouteComponent(() => import('../features/assistant/memory-page.tsx'), 'MemoryPage');
+const NodePage = lazyRouteComponent(() => import('../features/node-detail/node.page.tsx'), 'NodePage');
+const EnvironmentPage = lazyRouteComponent(
+  () => import('../features/onboarding/onboarding.page.tsx'),
+  'EnvironmentPage',
+);
+const OnboardingPage = lazyRouteComponent(() => import('../features/onboarding/onboarding.page.tsx'), 'OnboardingPage');
+const PptDeckPage = lazyRouteComponent(() => import('../features/ppt/ppt-deck.page.tsx'), 'PptDeckPage');
+const PptListPage = lazyRouteComponent(() => import('../features/ppt/ppt-list.page.tsx'), 'PptListPage');
+const LazyPptNewPage = lazy(() => import('../features/ppt/ppt-new.page.tsx').then((m) => ({ default: m.PptNewPage })));
+const PptPlayPage = lazyRouteComponent(() => import('../features/ppt/ppt-play.page.tsx'), 'PptPlayPage');
+const PptPrintPage = lazyRouteComponent(() => import('../features/ppt/ppt-print.page.tsx'), 'PptPrintPage');
+const ProjectDetailPage = lazyRouteComponent(
+  () => import('../features/projects/project-detail.page.tsx'),
+  'ProjectDetailPage',
+);
+const ProjectsPage = lazyRouteComponent(() => import('../features/projects/projects.page.tsx'), 'ProjectsPage');
+const RolesPage = lazyRouteComponent(() => import('../features/roles/roles.page.tsx'), 'RolesPage');
+const RuntimePage = lazyRouteComponent(() => import('../features/runtime/runtime.page.tsx'), 'RuntimePage');
+const EditSchedulePage = lazyRouteComponent(
+  () => import('../features/schedules/edit-schedule.page.tsx'),
+  'EditSchedulePage',
+);
+const NewSchedulePage = lazyRouteComponent(
+  () => import('../features/schedules/new-schedule.page.tsx'),
+  'NewSchedulePage',
+);
+const SchedulePage = lazyRouteComponent(() => import('../features/schedules/schedule.page.tsx'), 'SchedulePage');
+const SchedulesPage = lazyRouteComponent(() => import('../features/schedules/schedules.page.tsx'), 'SchedulesPage');
+const SettingsPage = lazyRouteComponent(() => import('../features/settings/settings.page.tsx'), 'SettingsPage');
+const SkillLibraryPage = lazyRouteComponent(() => import('../features/skills/skill-library.tsx'), 'SkillLibraryPage');
+const TaskPage = lazyRouteComponent(() => import('../features/task-detail/task.page.tsx'), 'TaskPage');
+const TasksPage = lazyRouteComponent(() => import('../features/tasks/tasks.page.tsx'), 'TasksPage');
+const TeamMemberPage = lazyRouteComponent(() => import('../features/team/member.page.tsx'), 'TeamMemberPage');
+const TeamIndexPage = lazyRouteComponent(() => import('../features/team/team.page.tsx'), 'TeamIndexPage');
+const TeamPage = lazyRouteComponent(() => import('../features/team/team.page.tsx'), 'TeamPage');
+const ToolsPage = lazyRouteComponent(() => import('../features/tools/tools.page.tsx'), 'ToolsPage');
+const NewWorkflowFromPlanPage = lazyRouteComponent(
+  () => import('../features/workflows/workflow-editor.page.tsx'),
+  'NewWorkflowFromPlanPage',
+);
+const WorkflowEditorPage = lazyRouteComponent(
+  () => import('../features/workflows/workflow-editor.page.tsx'),
+  'WorkflowEditorPage',
+);
+const WorkflowsPage = lazyRouteComponent(() => import('../features/workflows/workflows.page.tsx'), 'WorkflowsPage');
 
 export type RouterContext = { queryClient: QueryClient };
 
@@ -177,7 +233,7 @@ const shellRoute = createRoute({
   },
 });
 
-const page = <P extends string>(path: P, component: () => React.ReactNode) =>
+const page = <P extends string>(path: P, component: RouteComponent) =>
   createRoute({ getParentRoute: () => shellRoute, path, component });
 // 存为组合模板 opens it with the initiative (`?initiative=`), 复制 with the template copied (`?copy=`).
 const initiativeTemplateNewRoute = createRoute({
@@ -356,7 +412,11 @@ const gitReviewRoute = createRoute({
   path: ROUTES.gitReview,
   component: function GitReviewRoute() {
     const { reviewId } = gitReviewRoute.useParams();
-    return <GitReviewRedirect reviewId={reviewId} />;
+    return (
+      <Suspense fallback={null}>
+        <LazyGitReviewRedirect reviewId={reviewId} />
+      </Suspense>
+    );
   },
 });
 // Knowledge Q&A (18 §2): the first screen keeps the chosen project in the address; a conversation keeps the open
@@ -443,7 +503,11 @@ const pptNewRoute = createRoute({
   validateSearch: newDeckSearchSchema,
   remountDeps: ({ search }) => search,
   component: function PptNewRoute() {
-    return <PptNewPage search={pptNewRoute.useSearch()} />;
+    return (
+      <Suspense fallback={null}>
+        <LazyPptNewPage search={pptNewRoute.useSearch()} />
+      </Suspense>
+    );
   },
 });
 const deckNewRoute = createRoute({
@@ -452,7 +516,11 @@ const deckNewRoute = createRoute({
   validateSearch: newDeckSearchSchema,
   remountDeps: ({ search }) => search,
   component: function DeckNewRoute() {
-    return <PptNewPage search={deckNewRoute.useSearch()} />;
+    return (
+      <Suspense fallback={null}>
+        <LazyPptNewPage search={deckNewRoute.useSearch()} />
+      </Suspense>
+    );
   },
 });
 const pptDeckRoute = createRoute({
@@ -474,6 +542,15 @@ const projectRoute = createRoute({
   component: ProjectDetailPage,
 });
 
+const assistantMemoryRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: ROUTES.assistantMemory,
+  validateSearch: z.object({
+    id: z.string().optional(),
+    tab: z.enum(['memories', 'candidates']).optional(),
+  }),
+  component: MemoryPage,
+});
 const companionRoute = createRoute({ getParentRoute: () => rootRoute, path: COMPANION_PATH, component: CompanionPage });
 
 const routeTree = rootRoute.addChildren([
@@ -512,7 +589,7 @@ const routeTree = rootRoute.addChildren([
     pptNewRoute,
     deckNewRoute,
     pptDeckRoute,
-    page(ROUTES.assistantMemory, MemoryPage),
+    assistantMemoryRoute,
     page(ROUTES.skills, SkillLibraryPage),
     page(ROUTES.browser, () => <BrowserSurface />),
     page(ROUTES.settings, SettingsPage),

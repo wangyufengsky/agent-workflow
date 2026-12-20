@@ -29,11 +29,10 @@ import { AutoAcceptanceEvidence, autoAcceptanceLabel } from '../tasks/auto-accep
 import { noAutomaticCheck } from '../tasks/skipped-checks.ts';
 import { NodeBadge } from '../tasks/task-badge.tsx';
 import { nodeDiffFileQuery, nodeDiffQuery, nodeQuery, taskQuery } from '../tasks/tasks.queries.ts';
+import { NodeTab } from './node-tab.ts';
 import styles from './task-page.module.css';
 
-/** The tabs of a step's details (14 §3.4); the task page's `?tab=` opens the drawer on one. */
-export const NodeTab = { Output: 'output', Changes: 'changes', Process: 'process' } as const;
-export type NodeTab = (typeof NodeTab)[keyof typeof NodeTab];
+export { NodeTab };
 
 /**
  * A check's outcome; a command or page check may also have been skipped, or not run in the app's environment (D116).

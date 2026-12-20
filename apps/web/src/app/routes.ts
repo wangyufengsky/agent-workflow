@@ -98,6 +98,7 @@ export const ROUTE_IDS = {
   designWorkbench: '/_shell/designs/$designId',
   ppt: '/_shell/ppt',
   pptDeck: '/_shell/ppt/$deckId',
+  assistantMemory: '/_shell/assistant/memories',
   pptPlay: '/ppt/$deckId/play',
   pptPrint: '/ppt/$deckId/print',
 } as const;
