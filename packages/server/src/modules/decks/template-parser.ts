@@ -136,11 +136,12 @@ function extractTextBoxes(
   themeColors: ThemeColors,
   slideW: number,
   slideH: number,
-): { boxes: TextBoxInfo[]; accentCandidates: string[]; hasTable: boolean } {
+): { boxes: TextBoxInfo[]; accentCandidates: string[]; hasTable: boolean; hasEditableText: boolean } {
   const spTree = child(child(root, 'cSld'), 'spTree');
   const boxes: TextBoxInfo[] = [];
   const accentCandidates: string[] = [];
   let hasTable = false;
+  let hasEditableText = false;
 
   const inspectFillAccent = (container: XmlNode | undefined) => {
     const color = resolveColorNode(child(container, 'solidFill'), themeColors)?.hex;
@@ -231,16 +232,24 @@ function extractTextBoxes(
         }
       }
 
+      // Record editable placeholders/text even when `<a:xfrm>` is omitted and inherited from the slide layout.
+      const isNonContentPh = phType === 'dt' || phType === 'ftr' || phType === 'sldNum';
+      const isEdgeBrandBar =
+        phType === null &&
+        rawBox !== null &&
+        hasShapeDecorativeFill(node, spPr) &&
+        (rawBox.y + rawBox.h <= CANVAS_H * 0.28 || rawBox.y >= CANVAS_H * 0.72) &&
+        (rawBox.w >= CANVAS_W * 0.45 || (text.length <= 24 && rawBox.h <= 120));
+
+      if (!isNonContentPh && !isEdgeBrandBar && (phType !== null || text.length > 0)) {
+        hasEditableText = true;
+      }
+
       if (rawBox !== null && (phType !== null || text.length > 0)) {
         // Skip tiny footer/date/slide-number placeholders.
-        if (phType === 'dt' || phType === 'ftr' || phType === 'sldNum') continue;
-        // Keep filled edge brand banners/footers and compact badges in chrome instead of stripping them as content.
-        if (phType === null && hasShapeDecorativeFill(node, spPr)) {
-          const isEdgeBanner =
-            rawBox.w >= CANVAS_W * 0.45 && (rawBox.y + rawBox.h <= CANVAS_H * 0.28 || rawBox.y >= CANVAS_H * 0.72);
-          const isCompactBadge = text.length <= 24 && rawBox.h <= 120;
-          if (isEdgeBanner || isCompactBadge) continue;
-        }
+        if (isNonContentPh) continue;
+        // Keep filled top/bottom edge brand banners and edge badges in chrome; mid-slide filled cards stay strippable.
+        if (isEdgeBrandBar) continue;
         boxes.push({
           shapeId: cNvPr?.attrs.id ?? '',
           phType,
@@ -255,7 +264,7 @@ function extractTextBoxes(
   };
 
   walk(spTree);
-  return { boxes, accentCandidates, hasTable };
+  return { boxes, accentCandidates, hasTable, hasEditableText };
 }
 
 function buildRoleSpec(params: {
@@ -263,13 +272,25 @@ function buildRoleSpec(params: {
   bgColor: string;
   bands: EdgeBands;
   boxes: readonly TextBoxInfo[];
+  hasEditableText: boolean;
   palette: DeckTemplatePalette;
   hasImage: boolean;
   hasFullCanvasRaster: boolean;
   imageMime: DeckTemplateAssetMime | null;
   sourceLabel: string;
 }): DeckTemplateRoleSpec {
-  const { roleHint, bgColor, bands, boxes, palette, hasImage, hasFullCanvasRaster, imageMime, sourceLabel } = params;
+  const {
+    roleHint,
+    bgColor,
+    bands,
+    boxes,
+    hasEditableText,
+    palette,
+    hasImage,
+    hasFullCanvasRaster,
+    imageMime,
+    sourceLabel,
+  } = params;
   const darkBg = isDarkColor(bgColor);
 
   // Pick the most prominent title & subtitle boxes from OOXML placeholders or sample text shapes.
@@ -397,8 +418,9 @@ function buildRoleSpec(params: {
         : 58;
   const rawSubSize = subtitleCandidate?.fontSizePx;
   const subtitleSize = rawSubSize !== null && rawSubSize !== undefined ? Math.max(20, Math.min(36, rawSubSize)) : 28;
-  // A full-bleed raster ending slide with zero text placeholders/boxes typically already carries baked-in "Thanks" art.
-  const staticVisual = roleHint === DeckTemplateRole.Ending && hasFullCanvasRaster && boxes.length === 0;
+  // A full-bleed raster ending slide with no local or layout-inherited editable text/placeholders carries baked-in art.
+  const staticVisual =
+    roleHint === DeckTemplateRole.Ending && hasFullCanvasRaster && boxes.length === 0 && !hasEditableText;
 
   return {
     frame,
@@ -431,6 +453,7 @@ type InternalCandidate = {
   bgColor: string;
   bands: EdgeBands;
   boxes: TextBoxInfo[];
+  hasEditableText: boolean;
   hasImage: boolean;
   hasFullCanvasRaster: boolean;
   assetBytes: Buffer | null;
@@ -634,6 +657,14 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
   if (slidePaths.length > 1) orderedSlideIndices.push(slidePaths.length - 1);
   for (let i = 1; i < slidePaths.length - 1; i++) orderedSlideIndices.push(i);
 
+  // Pre-extract layout text placeholders so sample slides that omit `<a:xfrm>` inherit layout placeholder geometry.
+  const layoutTextMeta = new Map<string, { boxes: TextBoxInfo[]; hasEditableText: boolean }>();
+  for (const layout of layouts.values()) {
+    const extracted = extractTextBoxes(layout.root, themeColors, slideW, slideH);
+    allAccents.push(...extracted.accentCandidates);
+    layoutTextMeta.set(layout.path, { boxes: extracted.boxes, hasEditableText: extracted.hasEditableText });
+  }
+
   // 1. Inspect sample slides, deduplicating visually identical intermediate slides as we go.
   const seenIntermediateChrome = new Set<string>();
   const slideCandidates: InternalCandidate[] = [];
@@ -652,10 +683,18 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
     const master =
       layout?.masterPath !== null && layout?.masterPath !== undefined ? masters.get(layout.masterPath) : undefined;
 
-    const { boxes, accentCandidates, hasTable } = extractTextBoxes(root, themeColors, slideW, slideH);
+    const {
+      boxes: rawBoxes,
+      accentCandidates,
+      hasTable,
+      hasEditableText: slideEditable,
+    } = extractTextBoxes(root, themeColors, slideW, slideH);
     allAccents.push(...accentCandidates);
+    const layoutMeta = layoutPath !== null ? layoutTextMeta.get(layoutPath) : undefined;
+    const boxes = rawBoxes.length > 0 ? rawBoxes : (layoutMeta?.boxes ?? []);
+    const hasEditableText = slideEditable || (layoutMeta?.hasEditableText ?? false);
     const headline =
-      boxes
+      rawBoxes
         .find((b) => b.text.length > 0)
         ?.text.split('\n')[0]
         ?.slice(0, 28) ?? '';
@@ -665,7 +704,7 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
       layoutSampleHints.set(layoutPath, { boxes, hasTable, textSummary });
     }
 
-    const contentShapeIds = new Set(boxes.map((b) => b.shapeId).filter((id) => id.length > 0));
+    const contentShapeIds = new Set(rawBoxes.map((b) => b.shapeId).filter((id) => id.length > 0));
     const skipMasterShapes = root.attrs.showMasterSp === '0' || layout?.root.attrs.showMasterSp === '0';
     const layerChain = [
       ...(master !== undefined
@@ -691,6 +730,7 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
       bgColor: chrome.bgColor,
       bands: chrome.bands,
       boxes,
+      hasEditableText,
       hasImage: chrome.hasVisual && chrome.assetBytes !== null,
       hasFullCanvasRaster: chrome.hasFullCanvasRaster,
       assetBytes: chrome.assetBytes,
@@ -715,10 +755,11 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
     if (candidates.length >= DECK_TEMPLATE_MAX_CANDIDATES) break;
     layoutIdx++;
     const master = layout.masterPath !== null ? masters.get(layout.masterPath) : undefined;
-    const { boxes: layoutBoxes, accentCandidates } = extractTextBoxes(layout.root, themeColors, slideW, slideH);
-    allAccents.push(...accentCandidates);
+    const layoutMeta = layoutTextMeta.get(layout.path);
+    const layoutBoxes = layoutMeta?.boxes ?? [];
     const hint = layoutSampleHints.get(layout.path);
     const boxes = layoutBoxes.length > 0 ? layoutBoxes : (hint?.boxes ?? []);
+    const hasEditableText = (layoutMeta?.hasEditableText ?? false) || (hint?.boxes.length ?? 0) > 0;
     const skipMasterShapes = layout.root.attrs.showMasterSp === '0';
     const layerChain = [
       ...(master !== undefined
@@ -740,6 +781,7 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
       bgColor: chrome.bgColor,
       bands: chrome.bands,
       boxes,
+      hasEditableText,
       hasImage: chrome.hasVisual && chrome.assetBytes !== null,
       hasFullCanvasRaster: chrome.hasFullCanvasRaster,
       assetBytes: chrome.assetBytes,
@@ -839,6 +881,7 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
         bgColor: c.bgColor,
         bands: c.bands,
         boxes: c.boxes,
+        hasEditableText: c.hasEditableText,
         palette,
         hasImage: c.assetBytes !== null && c.assetMime !== null,
         hasFullCanvasRaster: c.hasFullCanvasRaster,

@@ -634,4 +634,64 @@ describe('parsePptxTemplate', () => {
     const textEndingSvg = parsed.assets.get(textEndingLayout?.id ?? '')?.bytes.toString('utf8') ?? '';
     expect(textEndingSvg).not.toContain('感谢聆听');
   });
+
+  it('示例页中部填充业务卡片被剥离，继承版式占位符的尾页不误标 staticVisual', async () => {
+    const endingBg = makePng(80, 45, 2, () => [11, 37, 69, 255]);
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/></Relationships>`,
+    );
+    zip.file('ppt/media/ending-bg.png', endingBg);
+    zip.file(
+      'ppt/slideLayouts/slideLayout1.xml',
+      `<?xml version="1.0"?><p:sldLayout type="obj" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld name="正文"><p:spTree/></p:cSld></p:sldLayout>`,
+    );
+    // Ending layout has a full-bleed background image AND a title placeholder whose xfrm is inherited by slide2.
+    zip.file(
+      'ppt/slideLayouts/slideLayout2.xml',
+      `<?xml version="1.0"?><p:sldLayout type="title" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld name="致谢尾页"><p:spTree>
+        <p:pic><p:nvPicPr><p:cNvPr id="1" name="bg"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/></a:xfrm></p:spPr></p:pic>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="EndingTitle"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="1500000" y="2400000"/><a:ext cx="9000000" cy="1400000"/></a:xfrm></p:spPr><p:txBody><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="4800"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t/></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sldLayout>`,
+    );
+    zip.file(
+      'ppt/slideLayouts/_rels/slideLayout2.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/ending-bg.png"/></Relationships>`,
+    );
+    // Slide 1 contains a mid-slide filled KPI card ("Revenue +20%") that must be stripped from template chrome.
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="10" name="KpiCard"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="2000000" y="2600000"/><a:ext cx="3000000" cy="900000"/></a:xfrm><a:prstGeom prst="roundRect"/><a:solidFill><a:srgbClr val="00529B"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>Revenue +20%</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/_rels/slide1.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`,
+    );
+    // Slide 2 uses the ending layout's title placeholder WITHOUT local `<a:xfrm>`.
+    zip.file(
+      'ppt/slides/slide2.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:r><a:t>感谢聆听</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/_rels/slide2.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout2.xml"/></Relationships>`,
+    );
+
+    const parsed = await parsePptxTemplate(await zip.generateAsync({ type: 'nodebuffer' }), 'inherited-ending.pptx');
+    const slide1Svg = parsed.assets.get('slide-1')?.bytes.toString('utf8') ?? '';
+    expect(slide1Svg).not.toContain('Revenue +20%');
+
+    const ending = parsed.result.candidates.find((c) => c.id === parsed.result.assignments.ending);
+    expect(ending?.roleSpec.staticVisual).not.toBe(true);
+    expect(ending?.roleSpec.titleBox).toBeDefined();
+  });
 });

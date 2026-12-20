@@ -747,9 +747,11 @@ export function extractChromeFromLayers(
               ? 1.5
               : 0;
 
-        // On sample slides, skip text boxes that carry business prose (no decorative fill/border, or multi-line body).
+        // On sample slides, only keep filled text badges located in top/bottom header/footer edge bands
+        // so mid-slide filled KPI or content cards (e.g. "Revenue +20%") are always stripped cleanly.
         if (layer.isSampleSlide && texts.length > 0) {
-          const isStaticBadge = fill.svgFill !== 'none' && texts.join('').length <= 24 && box.h <= 120;
+          const inEdgeBand = box.y + box.h <= CANVAS_H * 0.28 || box.y >= CANVAS_H * 0.72;
+          const isStaticBadge = inEdgeBand && fill.svgFill !== 'none' && texts.join('').length <= 24 && box.h <= 120;
           if (!isStaticBadge) continue;
         }
         const hasShapeChrome = fill.svgFill !== 'none' || (lnFill.svgFill !== 'none' && strokeW > 0);
