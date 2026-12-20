@@ -26,7 +26,7 @@ test.beforeAll(async () => {
   `);
 });
 test.afterAll(async () => {
-  if (available) await server.stop();
+  await server?.stop();
 });
 
 test('J21 添加 PostgreSQL 连接 → 测试连接 → 浏览表结构 → 关联项目 → AI 只读查询并引用', async ({ page, request }) => {

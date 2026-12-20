@@ -20,7 +20,7 @@ beforeAll(async () => {
   await mysql.exec(`CREATE USER '${TLS_USER}'@'%' IDENTIFIED BY '${TLS_PASSWORD}' REQUIRE SSL;
     GRANT SELECT ON shop.* TO '${TLS_USER}'@'%';`);
 }, 180_000);
-afterAll(() => mysql.stop());
+afterAll(() => mysql?.stop());
 
 beforeEach(async () => {
   t = await createTestApp({ cipher: testCipher });

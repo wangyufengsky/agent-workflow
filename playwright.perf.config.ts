@@ -1,4 +1,3 @@
-import { rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { devPorts } from '@aw/shared';
 import { defineConfig } from '@playwright/test';
@@ -13,7 +12,6 @@ import { redirectTmpdir } from './packages/server/test/helpers/temp.ts';
 if (process.env.AW_PERF_HOME === undefined) {
   const temp = redirectTmpdir('aw-perf-home-');
   process.env.AW_PERF_HOME = temp.dir;
-  process.on('exit', () => rmSync(temp.dir, { recursive: true }));
 }
 const home = process.env.AW_PERF_HOME;
 const webDir = join(home, 'web');

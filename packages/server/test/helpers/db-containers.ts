@@ -63,6 +63,14 @@ function outputMatches(command: string[], ready: RegExp, what: string): Promise<
       child.kill();
       resolve();
     };
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once('close', () => {
+      clearTimeout(timer);
+      reject(new Error(`${what} stopped reporting before it was ready`));
+    });
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
   });
@@ -81,10 +89,19 @@ type ContainerSpec = {
   volumes?: string[];
   /** Arguments after the image: options of the server command. */
   command?: string[];
+  initialize?: (container: { id: string; port: number }) => Promise<void>;
 };
 
 /** Starts the container on a random local port and waits until it is ready; returns its id and port. */
-async function startContainer({ image, env, port, ready, volumes = [], command = [] }: ContainerSpec) {
+export async function startContainer({
+  image,
+  env,
+  port,
+  ready,
+  volumes = [],
+  command = [],
+  initialize,
+}: ContainerSpec) {
   const health = 'healthCmd' in ready ? ['--health-cmd', ready.healthCmd, '--health-interval', '1s'] : [];
   const envArgs = Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
   const { stdout } = await run('docker', [
@@ -100,18 +117,24 @@ async function startContainer({ image, env, port, ready, volumes = [], command =
     ...command,
   ]);
   const id = stdout.trim();
-  if ('log' in ready) await outputMatches(['docker', 'logs', '-f', id], ready.log, `${image} in ${id}`);
-  else {
-    const events = ['docker', 'events', '--filter', `container=${id}`, '--filter', 'event=health_status'];
-    await outputMatches(events, /health_status: healthy/, `${image} in ${id}`);
-  }
-  const mapped = (await run('docker', ['port', id, `${port}/tcp`])).stdout.trim();
-  return {
-    port: Number(mapped.split(':').at(-1)),
-    stop: async () => {
-      await run('docker', ['rm', '-f', id]);
-    },
+  // 强制删除时必须显式移除匿名卷。只操作本次启动的容器，保留命名卷和宿主机挂载。
+  const stop = async () => {
+    await run('docker', ['rm', '-f', '-v', id]);
   };
+  try {
+    if ('log' in ready) await outputMatches(['docker', 'logs', '-f', id], ready.log, `${image} in ${id}`);
+    else {
+      const events = ['docker', 'events', '--filter', `container=${id}`, '--filter', 'event=health_status'];
+      await outputMatches(events, /health_status: healthy/, `${image} in ${id}`);
+    }
+    const mapped = (await run('docker', ['port', id, `${port}/tcp`])).stdout.trim();
+    const container = { id, port: Number(mapped.split(':').at(-1)) };
+    if (initialize) await initialize(container);
+    return { ...container, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }
 
 /**
@@ -191,6 +214,10 @@ export async function startOpenGauss(): Promise<TestDatabase> {
   const password = 'Aw-test#2026';
   const { port, stop } = await startContainer({
     image: DB_IMAGE.opengauss,
+    initialize: ({ port }) =>
+      pgExec(gaussdb.Client, { host: '127.0.0.1', port, user: 'gaussdb', password, database: 'postgres' })(
+        `CREATE DATABASE ${DATABASE}`,
+      ),
     env: { GS_PASSWORD: password, GS_HOST_AUTH_METHOD: 'sha256', OTHER_PG_CONF: 'password_encryption_type = 2' },
     port: 5432,
     // The server logs to files. The entrypoint's temporary server also listens, but PID 1 becomes gaussdb only after.
@@ -199,7 +226,6 @@ export async function startOpenGauss(): Promise<TestDatabase> {
     },
   });
   const config = { host: '127.0.0.1', port, user: 'gaussdb', password, database: DATABASE };
-  await pgExec(gaussdb.Client, { ...config, database: 'postgres' })(`CREATE DATABASE ${DATABASE}`);
   return { ...config, username: config.user, exec: pgExec(gaussdb.Client, config), stop };
 }
 
@@ -227,12 +253,12 @@ export async function startSqlServer(): Promise<TestDatabase> {
   const password = 'Aw-test#2026';
   const { port, stop } = await startContainer({
     image: DB_IMAGE.sqlserver,
+    initialize: ({ port }) => tsqlExec(port, password, 'master')(`CREATE DATABASE ${DATABASE}`),
     env: { ACCEPT_EULA: 'Y', MSSQL_SA_PASSWORD: password, MSSQL_PID: 'Developer' },
     port: 1433,
     // "ready for client connections" comes before the system databases are recovered; logins fail until this line.
     ready: { log: /Recovery is complete/ },
   });
-  await tsqlExec(port, password, 'master')(`CREATE DATABASE ${DATABASE}`);
   return {
     host: '127.0.0.1',
     port,

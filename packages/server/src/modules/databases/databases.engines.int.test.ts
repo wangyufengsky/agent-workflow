@@ -182,7 +182,7 @@ for (const engine of ENGINES) {
       server = await engine.start();
       for (const sql of engine.fixture) await server.exec(sql);
     }, 300_000);
-    afterAll(() => server.stop());
+    afterAll(() => server?.stop());
 
     /** An execute attempt of a task whose project is linked to `shop-db`. */
     beforeEach(async () => {

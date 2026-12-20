@@ -1,4 +1,3 @@
-import { rmSync } from 'node:fs';
 import { redirectTmpdir } from '../helpers/temp.ts';
 
 /**
@@ -8,5 +7,5 @@ import { redirectTmpdir } from '../helpers/temp.ts';
  */
 export function setup(): () => void {
   const temp = redirectTmpdir('aw-vitest-');
-  return () => rmSync(temp.dir, { recursive: true });
+  return temp.cleanup;
 }
