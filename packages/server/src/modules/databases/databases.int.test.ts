@@ -66,7 +66,7 @@ beforeAll(async () => {
     BEGIN INSERT INTO items (name) VALUES ('bumped'); RETURN 1; END
   `);
 }, 180_000);
-afterAll(() => mysql.stop());
+afterAll(() => mysql?.stop());
 
 beforeEach(async () => {
   t = await createTestApp({ cipher: testCipher, dbQueryTimeoutMs: QUERY_TIMEOUT_MS });

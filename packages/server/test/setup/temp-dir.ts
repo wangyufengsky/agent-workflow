@@ -1,4 +1,3 @@
-import { rmSync } from 'node:fs';
 import { afterAll } from 'vitest';
 import { redirectTmpdir } from '../helpers/temp.ts';
 
@@ -9,8 +8,4 @@ import { redirectTmpdir } from '../helpers/temp.ts';
 // left in the run's (temp-root.ts).
 const temp = redirectTmpdir('aw-test-');
 
-afterAll(() => {
-  // A worker may run another file next, whose setup starts from the run's directory again.
-  temp.restore();
-  rmSync(temp.dir, { recursive: true });
-});
+afterAll(temp.cleanup);

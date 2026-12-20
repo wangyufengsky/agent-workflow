@@ -1,6 +1,6 @@
 import { execSync, fork } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { DEV_PORT_ENV, devPorts } from '@aw/shared';
@@ -25,6 +25,22 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   // those of the processes they start) lands in one directory, which workers inherit with the environment and which
   // goes once the backend has exited.
   const temp = redirectTmpdir('aw-e2e-');
+  try {
+    const stop = await startBackend();
+    return async () => {
+      try {
+        await stop();
+      } finally {
+        temp.cleanup();
+      }
+    };
+  } catch (error) {
+    temp.cleanup();
+    throw error;
+  }
+}
+
+async function startBackend(): Promise<() => Promise<void>> {
   const home = mkdtempSync(join(tmpdir(), 'aw-e2e-home-'));
   const webDir = join(home, 'web');
   // In CI the backend's log goes to the job log, next to a failing spec.
@@ -69,6 +85,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     stdio: ['ignore', stdout, 'inherit', 'ipc'],
   });
   const port = await new Promise<number>((done, fail) => {
+    backend.once('error', fail);
     backend.once('exit', (code) => fail(new Error(`E2E backend exited before it was ready (code ${code})`)));
     backend.on('message', (message: { type: string; port: number }) => {
       if (message.type === 'ready') done(message.port);
@@ -78,9 +95,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
   return async () => {
     // The backend shuts down when its channel closes (stopping opencode first, D73) and is awaited.
+    if (backend.exitCode !== null || backend.signalCode !== null) return;
     const exited = once(backend, 'exit');
-    backend.disconnect();
+    if (backend.connected) backend.disconnect();
     await exited;
-    rmSync(temp.dir, { recursive: true });
   };
 }
