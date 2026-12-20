@@ -147,12 +147,16 @@ function DraftSlotPreview({
   draft,
   role,
   candidateId,
+  staticVisual,
   onChange,
+  onStaticVisualChange,
 }: {
   draft: DeckTemplateParseResultDTO;
   role: DeckTemplateRole;
   candidateId: string | null;
+  staticVisual?: boolean;
   onChange(next: string | null): void;
+  onStaticVisualChange?(next: boolean): void;
 }) {
   const candidate = candidateId === null ? null : (draft.candidates.find((c) => c.id === candidateId) ?? null);
   const preview = useQuery({
@@ -167,7 +171,7 @@ function DraftSlotPreview({
 
   const resolved = useMemo<ResolvedDeckTemplate | null>(() => {
     if (candidate === null) return null;
-    const spec = candidate.roleSpec;
+    const spec = staticVisual === undefined ? candidate.roleSpec : { ...candidate.roleSpec, staticVisual };
     return {
       template: {
         id: draft.draftId,
@@ -186,7 +190,7 @@ function DraftSlotPreview({
       },
       assets: preview.data !== undefined ? { [role]: preview.data } : {},
     };
-  }, [candidate, draft, preview.data, role]);
+  }, [candidate, draft, preview.data, role, staticVisual]);
 
   return (
     <div className={styles.tplSlot}>
@@ -211,6 +215,16 @@ function DraftSlotPreview({
       ) : (
         <div className={styles.tplEmptySlot}>{T.endingNone}</div>
       )}
+      {role === DeckTemplateRole.Ending && candidate !== null && candidate.roleSpec.hasImage && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={staticVisual === true}
+            onChange={(e) => onStaticVisualChange?.(e.target.checked)}
+          />
+          {T.endingStaticVisual}
+        </label>
+      )}
     </div>
   );
 }
@@ -234,6 +248,7 @@ export function TemplateManagerDialog({
   const [draft, setDraft] = useState<DeckTemplateParseResultDTO | null>(null);
   const [name, setName] = useState('');
   const [assignments, setAssignments] = useState<DeckTemplateAssignments | null>(null);
+  const [endingStaticVisual, setEndingStaticVisual] = useState(false);
   const [setAsDefault, setSetAsDefault] = useState(true);
 
   const parse = useMutation({
@@ -242,6 +257,11 @@ export function TemplateManagerDialog({
       setDraft(result);
       setName(result.suggestedName);
       setAssignments(result.assignments);
+      const endingCandidate =
+        result.assignments.ending === null
+          ? undefined
+          : result.candidates.find((c) => c.id === result.assignments.ending);
+      setEndingStaticVisual(endingCandidate?.roleSpec.staticVisual === true);
       setSetAsDefault((templates.data?.length ?? 0) === 0);
     },
   });
@@ -255,6 +275,7 @@ export function TemplateManagerDialog({
   const resetDraft = () => {
     setDraft(null);
     setAssignments(null);
+    setEndingStaticVisual(false);
     parse.reset();
     createTemplate.reset();
   };
@@ -271,6 +292,9 @@ export function TemplateManagerDialog({
         name: name.trim(),
         draftId: draft.draftId,
         assignments,
+        ...(assignments.ending !== null
+          ? { roleOverrides: { [DeckTemplateRole.Ending]: { staticVisual: endingStaticVisual } } }
+          : {}),
         setAsDefault,
       },
       {
@@ -389,9 +413,17 @@ export function TemplateManagerDialog({
                 draft={draft}
                 role={role}
                 candidateId={assignments[role]}
+                {...(role === DeckTemplateRole.Ending
+                  ? {
+                      staticVisual: endingStaticVisual,
+                      onStaticVisualChange: setEndingStaticVisual,
+                    }
+                  : {})}
                 onChange={(next) => {
                   if (role === DeckTemplateRole.Ending) {
                     setAssignments({ ...assignments, ending: next });
+                    const picked = next === null ? undefined : draft.candidates.find((c) => c.id === next);
+                    setEndingStaticVisual(picked?.roleSpec.staticVisual === true);
                   } else if (next !== null) {
                     setAssignments({ ...assignments, [role]: next });
                   }

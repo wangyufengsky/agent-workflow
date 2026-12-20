@@ -20,8 +20,10 @@ import JSZip from 'jszip';
 import {
   CANVAS_H,
   CANVAS_W,
+  composeGroupTransform,
   type EdgeBands,
   extractChromeFromLayers,
+  type GroupTransform,
   type MediaAsset,
   readXfrm,
 } from './pptx-chrome.ts';
@@ -29,6 +31,7 @@ import {
   allText,
   child,
   children,
+  colorSpread,
   contrastRatio,
   derivePalette,
   ensureContrast,
@@ -73,8 +76,9 @@ const DEFAULT_EMU_W = 12_192_000;
 const DEFAULT_EMU_H = 6_858_000;
 
 function resolveRelPath(baseFile: string, target: string): string {
-  if (target.startsWith('/')) return target.slice(1);
-  return posix.normalize(posix.join(posix.dirname(baseFile), target));
+  const normalized = target.replaceAll('\\', '/');
+  if (normalized.startsWith('/')) return normalized.slice(1);
+  return posix.normalize(posix.join(posix.dirname(baseFile), normalized));
 }
 
 function relsPathOf(partPath: string): string {
@@ -113,90 +117,154 @@ function clampRect(r: DeckTemplateRect): DeckTemplateRect {
   return { x, y, w, h };
 }
 
+function hasShapeDecorativeFill(node: XmlNode, spPr: XmlNode | undefined): boolean {
+  if (spPr !== undefined && child(spPr, 'noFill') !== undefined) return false;
+  if (
+    spPr !== undefined &&
+    (child(spPr, 'solidFill') !== undefined ||
+      child(spPr, 'gradFill') !== undefined ||
+      child(spPr, 'blipFill') !== undefined)
+  ) {
+    return true;
+  }
+  const fillRef = child(child(node, 'style'), 'fillRef');
+  return fillRef !== undefined && fillRef.attrs.idx !== '0' && fillRef.children.length > 0;
+}
+
 function extractTextBoxes(
   root: XmlNode,
   themeColors: ThemeColors,
   slideW: number,
   slideH: number,
-): { boxes: TextBoxInfo[]; accentCandidates: string[]; hasTable: boolean } {
+): { boxes: TextBoxInfo[]; accentCandidates: string[]; hasTable: boolean; hasEditableText: boolean } {
   const spTree = child(child(root, 'cSld'), 'spTree');
   const boxes: TextBoxInfo[] = [];
   const accentCandidates: string[] = [];
   let hasTable = false;
+  let hasEditableText = false;
 
   const inspectFillAccent = (container: XmlNode | undefined) => {
     const color = resolveColorNode(child(container, 'solidFill'), themeColors)?.hex;
     if (color === undefined) return;
     // Ignore near-white and near-black greys when hunting for brand accent colours.
-    const r = Number.parseInt(color.slice(1, 3), 16);
-    const g = Number.parseInt(color.slice(3, 5), 16);
-    const b = Number.parseInt(color.slice(5, 7), 16);
-    const spread = Math.max(r, g, b) - Math.min(r, g, b);
-    if (spread >= 38) accentCandidates.push(color);
+    if (colorSpread(color) >= 38) accentCandidates.push(color);
   };
 
-  for (const node of spTree?.children ?? []) {
-    if (node.tag === 'graphicFrame') {
-      if (findDescendant(node, 'tbl') !== undefined) {
-        hasTable = true;
-        for (const tcPr of findAllDescendants(node, 'tcPr')) inspectFillAccent(tcPr);
+  const walk = (container: XmlNode | undefined, groupCtx?: GroupTransform): void => {
+    if (container === undefined) return;
+    for (const node of container.children) {
+      if (node.tag === 'AlternateContent') {
+        walk(child(node, 'Fallback') ?? child(node, 'Choice'), groupCtx);
+        continue;
       }
-      continue;
-    }
-    if (node.tag !== 'sp') continue;
-    const nvSpPr = child(node, 'nvSpPr');
-    const cNvPr = child(nvSpPr, 'cNvPr');
-    const ph = child(child(nvSpPr, 'nvPr'), 'ph');
-    const phType = ph === undefined ? null : (ph.attrs.type ?? 'body');
-    const spPr = child(node, 'spPr');
-    inspectFillAccent(spPr);
-    const rawBox = readXfrm(child(spPr, 'xfrm'), slideW, slideH);
-    const txBody = child(node, 'txBody');
-    const lines = paragraphTexts(txBody);
-    const text = lines.join('\n');
-
-    // Collect coloured emphasis runs too (e.g. accent highlights in body/quote text).
-    let firstSize: number | null = null;
-    let firstColor: string | null = null;
-    let firstAlign: 'left' | 'center' | null = null;
-
-    for (const p of findAllDescendants(txBody, 'p')) {
-      const algn = child(p, 'pPr')?.attrs.algn;
-      if (firstAlign === null && (algn === 'ctr' || algn === 'l')) {
-        firstAlign = algn === 'ctr' ? 'center' : 'left';
+      if (node.tag === 'grpSp') {
+        const nextGroup = composeGroupTransform(child(child(node, 'grpSpPr'), 'xfrm'), groupCtx);
+        walk(node, nextGroup);
+        continue;
       }
-      for (const rPr of findAllDescendants(p, 'rPr')) {
-        const sz = Number(rPr.attrs.sz);
-        if (firstSize === null && Number.isFinite(sz) && sz > 0) {
-          firstSize = Math.round((sz / 100) * (96 / 72));
+      if (node.tag === 'graphicFrame') {
+        if (findDescendant(node, 'tbl') !== undefined) {
+          hasTable = true;
+          for (const tcPr of findAllDescendants(node, 'tcPr')) inspectFillAccent(tcPr);
         }
-        const c = resolveColorNode(child(rPr, 'solidFill'), themeColors)?.hex ?? null;
-        if (firstColor === null && c !== null) firstColor = c;
-        if (c !== null && rPr.attrs.b === '1') inspectFillAccent(rPr);
+        continue;
+      }
+      if (node.tag !== 'sp') continue;
+      const nvSpPr = child(node, 'nvSpPr');
+      const cNvPr = child(nvSpPr, 'cNvPr');
+      const ph = child(child(nvSpPr, 'nvPr'), 'ph');
+      const phType = ph === undefined ? null : (ph.attrs.type ?? 'body');
+      const spPr = child(node, 'spPr');
+      inspectFillAccent(spPr);
+      const styleFill = child(child(node, 'style'), 'fillRef');
+      if (styleFill !== undefined && styleFill.attrs.idx !== '0') {
+        const styleHex = resolveColorNode(styleFill, themeColors)?.hex;
+        if (styleHex !== undefined && colorSpread(styleHex) >= 38) accentCandidates.push(styleHex);
+      }
+      const rawBox = readXfrm(child(spPr, 'xfrm'), slideW, slideH, groupCtx);
+      const txBody = child(node, 'txBody');
+      const lines = paragraphTexts(txBody);
+      const text = lines.join('\n');
+
+      // Weight explicit run colours by character count so a single highlighted keyword doesn't colour the entire box.
+      let firstSize: number | null = null;
+      let firstAlign: 'left' | 'center' | null = null;
+      const colorWeights = new Map<string, number>();
+      let totalChars = 0;
+
+      for (const p of findAllDescendants(txBody, 'p')) {
+        const algn = child(p, 'pPr')?.attrs.algn;
+        if (firstAlign === null && (algn === 'ctr' || algn === 'l')) {
+          firstAlign = algn === 'ctr' ? 'center' : 'left';
+        }
+        for (const r of children(p, 'r')) {
+          const rPr = child(r, 'rPr');
+          const runText = allText(r).trim();
+          const weight = Math.max(1, runText.length);
+          totalChars += weight;
+          if (rPr !== undefined) {
+            const sz = Number(rPr.attrs.sz);
+            if (firstSize === null && Number.isFinite(sz) && sz > 0) {
+              firstSize = Math.round((sz / 100) * (96 / 72));
+            }
+            const c = resolveColorNode(child(rPr, 'solidFill'), themeColors)?.hex ?? null;
+            if (c !== null) {
+              colorWeights.set(c, (colorWeights.get(c) ?? 0) + weight);
+              if (rPr.attrs.b === '1') inspectFillAccent(rPr);
+            }
+          }
+        }
+      }
+
+      let majorityColor: string | null = null;
+      if (totalChars > 0) {
+        const top = [...colorWeights.entries()].sort((a, b) => b[1] - a[1])[0];
+        if (top !== undefined && top[1] / totalChars >= 0.5) majorityColor = top[0];
+      }
+      if (firstSize === null || majorityColor === null) {
+        const defRPr = findDescendant(child(txBody, 'lstStyle'), 'defRPr');
+        if (firstSize === null) {
+          const sz = Number(defRPr?.attrs.sz);
+          if (Number.isFinite(sz) && sz > 0) firstSize = Math.round((sz / 100) * (96 / 72));
+        }
+        if (majorityColor === null && totalChars === 0) {
+          majorityColor = resolveColorNode(child(defRPr, 'solidFill'), themeColors)?.hex ?? null;
+        }
+      }
+
+      // Record editable placeholders/text even when `<a:xfrm>` is omitted and inherited from the slide layout.
+      const isNonContentPh = phType === 'dt' || phType === 'ftr' || phType === 'sldNum';
+      const isEdgeBrandBar =
+        phType === null &&
+        rawBox !== null &&
+        hasShapeDecorativeFill(node, spPr) &&
+        (rawBox.y + rawBox.h <= CANVAS_H * 0.28 || rawBox.y >= CANVAS_H * 0.72) &&
+        (rawBox.w >= CANVAS_W * 0.45 || (text.length <= 24 && rawBox.h <= 120));
+
+      if (!isNonContentPh && !isEdgeBrandBar && (phType !== null || text.length > 0)) {
+        hasEditableText = true;
+      }
+
+      if (rawBox !== null && (phType !== null || text.length > 0)) {
+        // Skip tiny footer/date/slide-number placeholders.
+        if (isNonContentPh) continue;
+        // Keep filled top/bottom edge brand banners and edge badges in chrome; mid-slide filled cards stay strippable.
+        if (isEdgeBrandBar) continue;
+        boxes.push({
+          shapeId: cNvPr?.attrs.id ?? '',
+          phType,
+          box: clampRect({ x: rawBox.x, y: rawBox.y, w: rawBox.w, h: rawBox.h }),
+          text,
+          fontSizePx: firstSize,
+          color: majorityColor,
+          align: firstAlign,
+        });
       }
     }
-    if (firstSize === null) {
-      const defRPr = findDescendant(child(txBody, 'lstStyle'), 'defRPr');
-      const sz = Number(defRPr?.attrs.sz);
-      if (Number.isFinite(sz) && sz > 0) firstSize = Math.round((sz / 100) * (96 / 72));
-      if (firstColor === null) firstColor = resolveColorNode(child(defRPr, 'solidFill'), themeColors)?.hex ?? null;
-    }
+  };
 
-    if (rawBox !== null && (phType !== null || text.length > 0)) {
-      // Skip tiny footer/date/slide-number placeholders.
-      if (phType === 'dt' || phType === 'ftr' || phType === 'sldNum') continue;
-      boxes.push({
-        shapeId: cNvPr?.attrs.id ?? '',
-        phType,
-        box: clampRect({ x: rawBox.x, y: rawBox.y, w: rawBox.w, h: rawBox.h }),
-        text,
-        fontSizePx: firstSize,
-        color: firstColor,
-        align: firstAlign,
-      });
-    }
-  }
-  return { boxes, accentCandidates, hasTable };
+  walk(spTree);
+  return { boxes, accentCandidates, hasTable, hasEditableText };
 }
 
 function buildRoleSpec(params: {
@@ -204,12 +272,25 @@ function buildRoleSpec(params: {
   bgColor: string;
   bands: EdgeBands;
   boxes: readonly TextBoxInfo[];
+  hasEditableText: boolean;
   palette: DeckTemplatePalette;
   hasImage: boolean;
+  hasFullCanvasRaster: boolean;
   imageMime: DeckTemplateAssetMime | null;
   sourceLabel: string;
 }): DeckTemplateRoleSpec {
-  const { roleHint, bgColor, bands, boxes, palette, hasImage, imageMime, sourceLabel } = params;
+  const {
+    roleHint,
+    bgColor,
+    bands,
+    boxes,
+    hasEditableText,
+    palette,
+    hasImage,
+    hasFullCanvasRaster,
+    imageMime,
+    sourceLabel,
+  } = params;
   const darkBg = isDarkColor(bgColor);
 
   // Pick the most prominent title & subtitle boxes from OOXML placeholders or sample text shapes.
@@ -233,8 +314,8 @@ function buildRoleSpec(params: {
   // Safe margins derived from detected top/bottom/left/right chrome bands.
   const safeTop = Math.max(64, Math.min(240, Math.round(bands.topOccupied + 24)));
   const safeBottom = Math.max(56, Math.min(180, Math.round(bands.bottomOccupied + 26)));
-  const safeLeft = Math.max(88, Math.min(180, Math.round(bands.leftOccupied + 28)));
-  const safeRight = Math.max(88, Math.min(280, Math.round(bands.rightOccupied + 28)));
+  const safeLeft = bands.leftOccupied > 0 ? Math.max(100, Math.min(200, Math.round(bands.leftOccupied + 48))) : 88;
+  const safeRight = bands.rightOccupied > 0 ? Math.max(100, Math.min(340, Math.round(bands.rightOccupied + 40))) : 88;
 
   let frame: DeckTemplateRect;
   if (roleHint === DeckTemplateRole.Content) {
@@ -247,38 +328,80 @@ function buildRoleSpec(params: {
     frame = clampRect({
       x: safeLeft,
       y: safeTop,
-      w: Math.max(700, CANVAS_W - safeLeft - safeRight),
+      w: Math.max(600, CANVAS_W - safeLeft - safeRight),
       h: Math.max(360, CANVAS_H - safeTop - safeBottom),
     });
   }
+
+  const align = titleCandidate?.align ?? 'left';
+  const maxHeroW = Math.max(480, CANVAS_W - safeLeft - safeRight);
 
   let titleBox: DeckTemplateRect | undefined;
   let subtitleBox: DeckTemplateRect | undefined;
   if (roleHint !== DeckTemplateRole.Content) {
     if (titleCandidate !== undefined && titleCandidate.box.w >= 320 && titleCandidate.box.y < CANVAS_H - 120) {
+      const targetW = Math.min(maxHeroW, Math.max(560, titleCandidate.box.w));
+      const targetX =
+        align === 'center'
+          ? Math.round(safeLeft + Math.max(0, (maxHeroW - targetW) / 2))
+          : Math.max(safeLeft, Math.min(safeLeft + 160, titleCandidate.box.x));
+      const clampedW = Math.min(CANVAS_W - targetX - safeRight, targetW);
       titleBox = clampRect({
-        x: Math.max(safeLeft, titleCandidate.box.x),
+        x: targetX,
         y: Math.max(roleHint === DeckTemplateRole.Cover ? Math.max(safeTop, 160) : 72, titleCandidate.box.y),
-        w: Math.min(CANVAS_W - Math.max(safeLeft, titleCandidate.box.x) - 60, Math.max(560, titleCandidate.box.w)),
-        h: Math.max(120, Math.min(240, titleCandidate.box.h)),
+        w: Math.max(480, clampedW),
+        h: Math.max(120, Math.min(220, titleCandidate.box.h)),
       });
     }
     if (subtitleCandidate !== undefined && subtitleCandidate.box.w >= 260) {
-      subtitleBox = clampRect({
-        x: Math.max(safeLeft, subtitleCandidate.box.x),
-        y: Math.max((titleBox?.y ?? 200) + (titleBox?.h ?? 140) + 12, subtitleCandidate.box.y),
-        w: Math.min(
-          CANVAS_W - Math.max(safeLeft, subtitleCandidate.box.x) - 60,
-          Math.max(520, subtitleCandidate.box.w),
-        ),
-        h: Math.max(48, Math.min(140, subtitleCandidate.box.h)),
-      });
+      const subY = Math.max((titleBox?.y ?? 200) + (titleBox?.h ?? 140) + 20, subtitleCandidate.box.y);
+      const maxSubH = Math.max(48, CANVAS_H - safeBottom - subY);
+      if (align === 'center' && titleBox !== undefined) {
+        // Keep centered subtitle aligned to the exact same horizontal axis and width as the title.
+        subtitleBox = clampRect({
+          x: titleBox.x,
+          y: subY,
+          w: titleBox.w,
+          h: Math.min(maxSubH, Math.max(48, Math.min(140, subtitleCandidate.box.h))),
+        });
+      } else {
+        const rawSubX = Math.max(safeLeft, subtitleCandidate.box.x);
+        const subX = titleBox !== undefined && Math.abs(rawSubX - titleBox.x) <= 80 ? titleBox.x : rawSubX;
+        const maxSubW = Math.max(440, CANVAS_W - subX - safeRight);
+        const targetSubW = Math.min(maxSubW, Math.max(titleBox?.w ?? 560, subtitleCandidate.box.w));
+        subtitleBox = clampRect({
+          x: subX,
+          y: subY,
+          w: targetSubW,
+          h: Math.min(maxSubH, Math.max(48, Math.min(140, subtitleCandidate.box.h))),
+        });
+      }
     }
   }
 
-  const rawInk = titleCandidate?.color ?? (darkBg ? '#ffffff' : palette.ink);
+  // Keep content body ink neutral; never let a saturated highlight (e.g. red title) tint every bullet red.
+  const neutralBodyInk =
+    bodyCandidate?.color !== null && bodyCandidate?.color !== undefined && colorSpread(bodyCandidate.color) < 75
+      ? bodyCandidate.color
+      : undefined;
+  const candidateTitleInk =
+    titleCandidate?.color !== null &&
+    titleCandidate?.color !== undefined &&
+    (darkBg || colorSpread(titleCandidate.color) < 95)
+      ? titleCandidate.color
+      : undefined;
+  const rawInk =
+    roleHint === DeckTemplateRole.Content
+      ? (neutralBodyInk ?? (darkBg ? '#ffffff' : palette.ink))
+      : (candidateTitleInk ?? (darkBg ? '#ffffff' : palette.ink));
   const ink = ensureContrast(rawInk, bgColor, 4.5);
-  const rawSub = subtitleCandidate?.color ?? (darkBg ? mixHex(ink, bgColor, 0.16) : palette.sub);
+  const candidateSubInk =
+    subtitleCandidate?.color !== null &&
+    subtitleCandidate?.color !== undefined &&
+    (darkBg || colorSpread(subtitleCandidate.color) < 85)
+      ? subtitleCandidate.color
+      : undefined;
+  const rawSub = candidateSubInk ?? (darkBg ? mixHex(ink, bgColor, 0.16) : palette.sub);
   const sub = ensureContrast(rawSub, bgColor, 4.5);
   const accent = darkBg
     ? contrastRatio(palette.accent, bgColor) >= 4.5
@@ -295,7 +418,9 @@ function buildRoleSpec(params: {
         : 58;
   const rawSubSize = subtitleCandidate?.fontSizePx;
   const subtitleSize = rawSubSize !== null && rawSubSize !== undefined ? Math.max(20, Math.min(36, rawSubSize)) : 28;
-  const align = titleCandidate?.align ?? 'left';
+  // A full-bleed raster ending slide with no local or layout-inherited editable text/placeholders carries baked-in art.
+  const staticVisual =
+    roleHint === DeckTemplateRole.Ending && hasFullCanvasRaster && boxes.length === 0 && !hasEditableText;
 
   return {
     frame,
@@ -308,6 +433,7 @@ function buildRoleSpec(params: {
     titleSize,
     subtitleSize,
     align,
+    ...(staticVisual ? { staticVisual: true } : {}),
     hasImage,
     ...(imageMime !== null ? { imageMime } : {}),
     sourceLabel: sourceLabel.slice(0, 120),
@@ -327,7 +453,9 @@ type InternalCandidate = {
   bgColor: string;
   bands: EdgeBands;
   boxes: TextBoxInfo[];
+  hasEditableText: boolean;
   hasImage: boolean;
+  hasFullCanvasRaster: boolean;
   assetBytes: Buffer | null;
   assetMime: DeckTemplateAssetMime | null;
   layoutPath: string | null;
@@ -363,7 +491,7 @@ function scoreForRole(c: InternalCandidate, role: DeckTemplateRole): number {
     if (CONTENT_RE.test(label)) score += 70;
     if (c.hasTable || c.boxCount >= 3) score += 35;
     if (!dark) score += 20;
-    if (c.bands.bottomOccupied > 20) score += 20;
+    if (c.bands.bottomOccupied > 20) score += 30;
     if (COVER_RE.test(label)) score -= 55;
     if (SECTION_RE.test(label)) score -= 55;
     if (ENDING_RE.test(label)) score -= 55;
@@ -437,15 +565,17 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
     warnings.push('原模板不是 16:9 比例，已自动按比例适配至 16:9 画布并保持素材不拉伸。');
   }
 
-  // Load media assets (images only).
+  // Load media assets (images only), indexed case-insensitively for Windows-authored `.pptx` packages.
   const mediaByPath = new Map<string, MediaAsset>();
   for (const [path, file] of Object.entries(zip.files)) {
-    if (file.dir || !path.startsWith('ppt/media/')) continue;
+    if (file.dir || !/^ppt\/media\//i.test(path)) continue;
     const ext = posix.extname(path).toLowerCase();
     const mime = MEDIA_MIME[ext];
     if (mime === undefined) continue;
     const buf = await file.async('nodebuffer');
-    mediaByPath.set(path, { path, mime, bytes: buf });
+    const asset: MediaAsset = { path, mime, bytes: buf };
+    mediaByPath.set(path, asset);
+    mediaByPath.set(path.toLowerCase(), asset);
   }
 
   // Parse theme colours from the first available theme XML.
@@ -527,6 +657,14 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
   if (slidePaths.length > 1) orderedSlideIndices.push(slidePaths.length - 1);
   for (let i = 1; i < slidePaths.length - 1; i++) orderedSlideIndices.push(i);
 
+  // Pre-extract layout text placeholders so sample slides that omit `<a:xfrm>` inherit layout placeholder geometry.
+  const layoutTextMeta = new Map<string, { boxes: TextBoxInfo[]; hasEditableText: boolean }>();
+  for (const layout of layouts.values()) {
+    const extracted = extractTextBoxes(layout.root, themeColors, slideW, slideH);
+    allAccents.push(...extracted.accentCandidates);
+    layoutTextMeta.set(layout.path, { boxes: extracted.boxes, hasEditableText: extracted.hasEditableText });
+  }
+
   // 1. Inspect sample slides, deduplicating visually identical intermediate slides as we go.
   const seenIntermediateChrome = new Set<string>();
   const slideCandidates: InternalCandidate[] = [];
@@ -545,10 +683,18 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
     const master =
       layout?.masterPath !== null && layout?.masterPath !== undefined ? masters.get(layout.masterPath) : undefined;
 
-    const { boxes, accentCandidates, hasTable } = extractTextBoxes(root, themeColors, slideW, slideH);
+    const {
+      boxes: rawBoxes,
+      accentCandidates,
+      hasTable,
+      hasEditableText: slideEditable,
+    } = extractTextBoxes(root, themeColors, slideW, slideH);
     allAccents.push(...accentCandidates);
+    const layoutMeta = layoutPath !== null ? layoutTextMeta.get(layoutPath) : undefined;
+    const boxes = rawBoxes.length > 0 ? rawBoxes : (layoutMeta?.boxes ?? []);
+    const hasEditableText = slideEditable || (layoutMeta?.hasEditableText ?? false);
     const headline =
-      boxes
+      rawBoxes
         .find((b) => b.text.length > 0)
         ?.text.split('\n')[0]
         ?.slice(0, 28) ?? '';
@@ -558,9 +704,12 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
       layoutSampleHints.set(layoutPath, { boxes, hasTable, textSummary });
     }
 
-    const contentShapeIds = new Set(boxes.map((b) => b.shapeId).filter((id) => id.length > 0));
+    const contentShapeIds = new Set(rawBoxes.map((b) => b.shapeId).filter((id) => id.length > 0));
+    const skipMasterShapes = root.attrs.showMasterSp === '0' || layout?.root.attrs.showMasterSp === '0';
     const layerChain = [
-      ...(master !== undefined ? [{ root: master.root, rels: master.rels, isSampleSlide: false }] : []),
+      ...(master !== undefined
+        ? [{ root: master.root, rels: master.rels, isSampleSlide: false, skipShapes: skipMasterShapes }]
+        : []),
       ...(layout !== undefined ? [{ root: layout.root, rels: layout.rels, isSampleSlide: false }] : []),
       { root, rels, isSampleSlide: true, contentShapeIds },
     ];
@@ -581,7 +730,9 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
       bgColor: chrome.bgColor,
       bands: chrome.bands,
       boxes,
+      hasEditableText,
       hasImage: chrome.hasVisual && chrome.assetBytes !== null,
+      hasFullCanvasRaster: chrome.hasFullCanvasRaster,
       assetBytes: chrome.assetBytes,
       assetMime: chrome.assetMime,
       layoutPath,
@@ -604,12 +755,16 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
     if (candidates.length >= DECK_TEMPLATE_MAX_CANDIDATES) break;
     layoutIdx++;
     const master = layout.masterPath !== null ? masters.get(layout.masterPath) : undefined;
-    const { boxes: layoutBoxes, accentCandidates } = extractTextBoxes(layout.root, themeColors, slideW, slideH);
-    allAccents.push(...accentCandidates);
+    const layoutMeta = layoutTextMeta.get(layout.path);
+    const layoutBoxes = layoutMeta?.boxes ?? [];
     const hint = layoutSampleHints.get(layout.path);
     const boxes = layoutBoxes.length > 0 ? layoutBoxes : (hint?.boxes ?? []);
+    const hasEditableText = (layoutMeta?.hasEditableText ?? false) || (hint?.boxes.length ?? 0) > 0;
+    const skipMasterShapes = layout.root.attrs.showMasterSp === '0';
     const layerChain = [
-      ...(master !== undefined ? [{ root: master.root, rels: master.rels, isSampleSlide: false }] : []),
+      ...(master !== undefined
+        ? [{ root: master.root, rels: master.rels, isSampleSlide: false, skipShapes: skipMasterShapes }]
+        : []),
       { root: layout.root, rels: layout.rels, isSampleSlide: false },
     ];
     const chrome = extractChromeFromLayers(layerChain, mediaByPath, themeColors, slideW, slideH);
@@ -626,7 +781,9 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
       bgColor: chrome.bgColor,
       bands: chrome.bands,
       boxes,
+      hasEditableText,
       hasImage: chrome.hasVisual && chrome.assetBytes !== null,
+      hasFullCanvasRaster: chrome.hasFullCanvasRaster,
       assetBytes: chrome.assetBytes,
       assetMime: chrome.assetMime,
       layoutPath: layout.path,
@@ -672,7 +829,12 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
   const accentFreq = new Map<string, number>();
   for (const color of allAccents) accentFreq.set(color, (accentFreq.get(color) ?? 0) + 1);
   const topAccent = [...accentFreq.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const contentInk = contentPick.boxes.find((b) => b.color !== null)?.color ?? undefined;
+  // Prefer neutral body text colour for content ink so a bright red accent title never dyes all bullets red.
+  const bodyInk = contentPick.boxes.find(
+    (b) => (b.phType === 'body' || b.phType === 'obj') && b.color !== null && colorSpread(b.color) < 75,
+  )?.color;
+  const anyNeutralInk = contentPick.boxes.find((b) => b.color !== null && colorSpread(b.color) < 75)?.color;
+  const contentInk = bodyInk ?? anyNeutralInk ?? undefined;
   const palette = derivePalette(themeColors, {
     contentBg: contentPick.bgColor,
     ...(topAccent !== undefined ? { preferredAccent: topAccent } : {}),
@@ -719,8 +881,10 @@ export async function parsePptxTemplate(bytes: Buffer, fileName: string): Promis
         bgColor: c.bgColor,
         bands: c.bands,
         boxes: c.boxes,
+        hasEditableText: c.hasEditableText,
         palette,
         hasImage: c.assetBytes !== null && c.assetMime !== null,
+        hasFullCanvasRaster: c.hasFullCanvasRaster,
         imageMime: c.assetMime,
         sourceLabel: c.name,
       }),

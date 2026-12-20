@@ -43,6 +43,8 @@ export const deckTemplateRoleSpecSchema = z.object({
   titleSize: z.number().int().min(24).max(96).optional(),
   subtitleSize: z.number().int().min(16).max(48).optional(),
   align: z.enum(['left', 'center']).optional(),
+  /** True when the role's visual artwork already carries baked-in copy (e.g. a graphic "Thanks" ending slide). */
+  staticVisual: z.boolean().optional(),
   hasImage: z.boolean(),
   imageMime: deckTemplateAssetMimeSchema.optional(),
   sourceLabel: z.string().max(120).optional(),

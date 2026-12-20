@@ -224,6 +224,7 @@ export const PPT_COPY = {
       ending: '尾页模版（致谢/封底）',
     },
     endingNone: '不使用尾页模版',
+    endingStaticVisual: '底图已含致谢文字（仅显示模板画面，不叠加文字）',
     paletteTitle: '自动提取的配色',
     previewAllTitle: '全部版式实时预览',
     sourcePrefix: '来源：',

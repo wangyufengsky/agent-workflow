@@ -303,7 +303,9 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
     const template = deck.templateId === null ? undefined : templateService.findRecord(deck.templateId);
     const endingHint =
       template !== undefined && template.roles.ending !== null
-        ? ' This template includes an ending slide: conclude with an `ending` page when appropriate.'
+        ? template.roles.ending.staticVisual === true
+          ? ' This template includes a graphic ending slide (its artwork already shows the closing message): conclude with a brief `ending` page (e.g. "感谢聆听") and put any closing remarks in speaker notes.'
+          : ' This template includes an ending slide: conclude with a concise `ending` page (e.g. "感谢聆听" and an optional brief subtitle).'
         : '';
     return renderTemplate(prompts[PromptName.DeckOutline], {
       slideCount: describeSlideCount(deck.slideCountTarget),

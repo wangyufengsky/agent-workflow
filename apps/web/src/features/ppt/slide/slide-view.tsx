@@ -1,11 +1,11 @@
-import { SLIDE_FIT_MIN_SCALE, type SlideContent, type ThemeId } from '@aw/shared';
+import { SLIDE_FIT_MIN_SCALE, type SlideContent, SlideLayout, type ThemeId } from '@aw/shared';
 import { type CSSProperties, useLayoutEffect, useRef } from 'react';
 import { THEMES } from '../../../theme/registry.ts';
 import type { ResolvedDeckTemplate } from '../template-queries.ts';
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from './geometry.ts';
 import styles from './slide.module.css';
 import { SlideBody } from './slide-body.tsx';
-import { contentFrameOf, templateRoleOf } from './template-layout.ts';
+import { contentFrameOf, heroBoxesOf, templateRoleOf } from './template-layout.ts';
 
 const FIT_STEP = 0.05;
 
@@ -29,19 +29,12 @@ function builtInPaletteStyle(theme: ThemeId): CSSProperties {
 function customTemplateStyle(
   resolved: ResolvedDeckTemplate,
   content: SlideContent | null,
-): { style: CSSProperties; assetUrl: string | undefined; role: string } {
+): { style: CSSProperties; assetUrl: string | undefined; role: string; staticVisual: boolean } {
   const { role, spec } = templateRoleOf(resolved.template, content?.layout ?? null);
   const p = resolved.template.palette;
   const frame = contentFrameOf(spec);
-  const heroBox = spec.titleBox ?? spec.frame;
-  const heroH = Math.max(120, Math.min(220, heroBox.h));
-  const subBox = spec.subtitleBox ?? {
-    x: heroBox.x,
-    y: heroBox.y + heroH + 24,
-    w: heroBox.w,
-    h: 120,
-  };
-  const align = spec.align ?? 'left';
+  const hero = heroBoxesOf(spec);
+  const staticVisual = content?.layout === SlideLayout.Ending && spec.staticVisual === true && spec.hasImage;
 
   const style = {
     '--slide-bg': spec.bg,
@@ -61,22 +54,23 @@ function customTemplateStyle(
     '--tpl-gap': `${frame.gap}px`,
     '--tpl-title-h': `${frame.titleH}px`,
     '--tpl-content-title-size': `${Math.min(46, spec.titleSize ?? 44)}px`,
-    '--tpl-hero-top': `${heroBox.y}px`,
-    '--tpl-hero-left': `${heroBox.x}px`,
-    '--tpl-hero-w': `${heroBox.w}px`,
-    '--tpl-hero-h': `${heroH}px`,
-    '--tpl-sub-top': `${subBox.y}px`,
-    '--tpl-sub-left': `${subBox.x}px`,
-    '--tpl-sub-w': `${subBox.w}px`,
-    '--tpl-sub-h': `${Math.max(48, subBox.h)}px`,
+    '--tpl-hero-top': `${hero.title.y}px`,
+    '--tpl-hero-left': `${hero.title.x}px`,
+    '--tpl-hero-right': `${hero.padRight}px`,
+    '--tpl-hero-w': `${hero.title.w}px`,
+    '--tpl-hero-h': `${hero.title.h}px`,
+    '--tpl-sub-top': `${hero.subtitle.y}px`,
+    '--tpl-sub-left': `${hero.subtitle.x}px`,
+    '--tpl-sub-w': `${hero.subtitle.w}px`,
+    '--tpl-sub-h': `${hero.subtitle.h}px`,
     '--tpl-title-size': `${spec.titleSize ?? 58}px`,
     '--tpl-sub-size': `${spec.subtitleSize ?? 28}px`,
-    '--tpl-align': align,
-    '--tpl-align-items': align === 'center' ? 'center' : 'flex-start',
+    '--tpl-align': hero.align,
+    '--tpl-align-items': hero.align === 'center' ? 'center' : 'flex-start',
     '--tpl-table-size': `${frame.compactTable ? 18 : 21}px`,
   } as CSSProperties;
 
-  return { style, assetUrl: resolved.assets[role], role };
+  return { style, assetUrl: resolved.assets[role], role, staticVisual };
 }
 
 const overflows = (el: Element) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
@@ -141,7 +135,11 @@ export function SlideView({
             <img className={styles.templateAsset} src={custom.assetUrl} alt="" data-template-asset={custom.role} />
           </div>
         )}
-        {content === null ? <div className={styles.placeholder}>{placeholder}</div> : <SlideBody content={content} />}
+        {content === null ? (
+          <div className={styles.placeholder}>{placeholder}</div>
+        ) : custom?.staticVisual ? null : (
+          <SlideBody content={content} />
+        )}
       </div>
     </div>
   );
