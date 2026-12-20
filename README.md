@@ -53,6 +53,13 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### 统一全文检索、经验候选提炼与外部 MCP 管理（v2.0.8）
+
+- **全站统一全文检索（`⌘K`）。** 基于 SQLite FTS5 `trigram` 建立对话历史、项目记忆、知识问答与项目设计章节的统一全文索引（1–2 字中文短词自动回退精确子串匹配，避免漏召回），按 `⌘K` 即可跨对话、记忆、问答与设计一键检索并直达原文。
+- **零 AI 经验候选提炼。** 任务交付与代码评审完成后，系统在本地自动归纳可复用的项目经验候选（零模型调用），展示在任务结果卡与「助手记忆 → 待确认候选」页，经你确认后写入项目记忆，不自动静默入库。
+- **应用托管外部 MCP 可视化管理。** 在「设置 → 工具与外部 MCP」新增外部 MCP 服务器管理，支持本地 `stdio` 与远程 `http`/`sse` 两种方式；环境变量与请求头敏感凭据经系统密钥服务加密保存，启动 OpenCode 时自动合并注入，并支持一键真实连接测试与工具列表发现。
+- **前端路由代码拆分与 PPT 模板渲染打磨。** 二级功能页按路由拆分为按需加载分包，首屏主包体积大幅下降；同时改进导入 PPT 模板的封面缩放、页脚解析、继承占位符识别与尾页叠层渲染。
+
 ### PPT 自定义模板导入与自动解析（v2.0.7）
 
 - **导入一次，永久复用。** 在 PPT 列表页与新建页新增「模板管理 / 导入 PPT 模板」，支持直接上传企业或个人的 `.pptx` / `.potx` 文件，离线自动解析主题配色、装饰图层与文字安全区，并自动识别**首页（封面）、标题（章节）、讲解（正文）、尾页（致谢/封底）**四类页面角色。
@@ -329,16 +336,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.7** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.8** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-2.0.7-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.7_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.7_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-2.0.7-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-2.0.7-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-2.0.7-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.0.8-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.8_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.8_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.0.8-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.0.8-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.0.8-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -385,7 +392,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_2.0.7_amd64.deb
+sudo apt install ./agent-workflow_2.0.8_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -393,8 +400,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-2.0.7-x86_64.AppImage
-./agent-workflow-2.0.7-x86_64.AppImage
+chmod +x agent-workflow-2.0.8-x86_64.AppImage
+./agent-workflow-2.0.8-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。
