@@ -1,13 +1,28 @@
-import { API_PREFIX } from '@aw/shared';
+import { API_PREFIX, MCP_PROGRESS_INTERVAL_MS } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts';
 import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { parseInput } from './errors.ts';
 import { registerMcpEndpoint } from './mcp-endpoint.ts';
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 let t: TestApp;
+let mcpClock: FakeClock;
+let slowToolStarted: ReturnType<typeof deferred>;
+let slowToolRelease: ReturnType<typeof deferred>;
 beforeEach(async () => {
+  mcpClock = createFakeClock();
+  slowToolStarted = deferred();
+  slowToolRelease = deferred();
   t = await createTestApp({
     routes: (server) => {
       server.post(`${API_PREFIX}/__test/echo`, async (req) => parseInput(z.object({ n: z.number() }), req.body));
@@ -18,7 +33,7 @@ beforeEach(async () => {
         path: '/mcp/__test_slow',
         name: 'test-slow',
         token: 'slow-token',
-        progressIntervalMs: 40,
+        clock: mcpClock,
         tools: {
           list: () => [
             {
@@ -28,16 +43,18 @@ beforeEach(async () => {
             },
           ],
           async call(_name, _args, signal) {
+            slowToolStarted.resolve();
             await new Promise<void>((resolve, reject) => {
-              const timer = setTimeout(resolve, 260);
-              signal?.addEventListener(
-                'abort',
-                () => {
-                  clearTimeout(timer);
-                  reject(new Error('aborted'));
-                },
-                { once: true },
-              );
+              if (signal?.aborted) {
+                reject(new Error('aborted'));
+                return;
+              }
+              const onAbort = () => reject(new Error('aborted'));
+              signal?.addEventListener('abort', onAbort, { once: true });
+              void slowToolRelease.promise.then(() => {
+                signal?.removeEventListener('abort', onAbort);
+                resolve();
+              });
             });
             return { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] };
           },
@@ -111,22 +128,54 @@ describe('长耗时 MCP 工具超时与保活', () => {
     expect(t.app.server.server.requestTimeout).toBe(0);
   });
 
-  it('携带 progressToken 的慢速工具调用定期推送进度心跳，配合 resetTimeoutOnProgress 保活成功返回', async () => {
+  it('携带 progressToken 的慢速工具调用按可控时钟推送进度心跳，结束后停止心跳并返回结果', async () => {
     const base = new URL(t.mcpUrl);
     const mcp = await connectMcp(`${base.origin}/mcp/__test_slow`, 'slow-token');
     try {
-      let progressCount = 0;
-      const result = await mcp.callTool({ name: 'slow_op', arguments: {} }, undefined, {
-        timeout: 150,
+      const progresses: number[] = [];
+      let nextProgressWaiter: (() => void) | undefined;
+      const waitForProgress = (expectedCount: number) =>
+        new Promise<void>((resolve) => {
+          if (progresses.length >= expectedCount) {
+            resolve();
+            return;
+          }
+          nextProgressWaiter = () => {
+            if (progresses.length >= expectedCount) {
+              nextProgressWaiter = undefined;
+              resolve();
+            }
+          };
+        });
+
+      const callPromise = mcp.callTool({ name: 'slow_op', arguments: {} }, undefined, {
         resetTimeoutOnProgress: true,
-        onprogress: () => {
-          progressCount += 1;
+        onprogress: (p) => {
+          progresses.push(p.progress);
+          nextProgressWaiter?.();
         },
       });
+
+      await slowToolStarted.promise;
+
+      const firstProgress = waitForProgress(1);
+      mcpClock.advance(MCP_PROGRESS_INTERVAL_MS);
+      await firstProgress;
+
+      const secondProgress = waitForProgress(2);
+      mcpClock.advance(MCP_PROGRESS_INTERVAL_MS);
+      await secondProgress;
+
+      slowToolRelease.resolve();
+      const result = await callPromise;
       expect(result.isError).not.toBe(true);
-      expect(progressCount).toBeGreaterThanOrEqual(2);
+      expect(progresses).toEqual([1, 2]);
       const [first] = result.content as Array<{ type: 'text'; text: string }>;
       expect(JSON.parse(first?.text ?? '{}')).toEqual({ ok: true });
+
+      // 工具结束后再推进时钟，不应再发送多余心跳
+      mcpClock.advance(MCP_PROGRESS_INTERVAL_MS * 5);
+      expect(progresses).toEqual([1, 2]);
     } finally {
       await mcp.close();
     }
