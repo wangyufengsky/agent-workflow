@@ -2,7 +2,9 @@ import { API_PREFIX } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { parseInput } from './errors.ts';
+import { registerMcpEndpoint } from './mcp-endpoint.ts';
 
 let t: TestApp;
 beforeEach(async () => {
@@ -11,6 +13,35 @@ beforeEach(async () => {
       server.post(`${API_PREFIX}/__test/echo`, async (req) => parseInput(z.object({ n: z.number() }), req.body));
       server.get(`${API_PREFIX}/__test/boom`, async () => {
         throw new Error('kaboom');
+      });
+      registerMcpEndpoint(server, {
+        path: '/mcp/__test_slow',
+        name: 'test-slow',
+        token: 'slow-token',
+        progressIntervalMs: 40,
+        tools: {
+          list: () => [
+            {
+              name: 'slow_op',
+              description: 'slow test tool',
+              inputSchema: { type: 'object', properties: {} },
+            },
+          ],
+          async call(_name, _args, signal) {
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(resolve, 260);
+              signal?.addEventListener(
+                'abort',
+                () => {
+                  clearTimeout(timer);
+                  reject(new Error('aborted'));
+                },
+                { once: true },
+              );
+            });
+            return { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] };
+          },
+        },
       });
     },
   });
@@ -72,5 +103,32 @@ describe('统一错误出口', () => {
     const res = await t.request({ url: '/nope' });
     expect(res.statusCode).toBe(404);
     expect(res.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+  });
+});
+
+describe('长耗时 MCP 工具超时与保活', () => {
+  it('关闭 Node 默认 300s requestTimeout，避免提前截断长耗时 MCP 与 SSE 请求', () => {
+    expect(t.app.server.server.requestTimeout).toBe(0);
+  });
+
+  it('携带 progressToken 的慢速工具调用定期推送进度心跳，配合 resetTimeoutOnProgress 保活成功返回', async () => {
+    const base = new URL(t.mcpUrl);
+    const mcp = await connectMcp(`${base.origin}/mcp/__test_slow`, 'slow-token');
+    try {
+      let progressCount = 0;
+      const result = await mcp.callTool({ name: 'slow_op', arguments: {} }, undefined, {
+        timeout: 150,
+        resetTimeoutOnProgress: true,
+        onprogress: () => {
+          progressCount += 1;
+        },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(progressCount).toBeGreaterThanOrEqual(2);
+      const [first] = result.content as Array<{ type: 'text'; text: string }>;
+      expect(JSON.parse(first?.text ?? '{}')).toEqual({ ok: true });
+    } finally {
+      await mcp.close();
+    }
   });
 });

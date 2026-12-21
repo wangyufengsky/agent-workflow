@@ -22,6 +22,7 @@ import {
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_SERVER_NAME,
   MCP_TOOL_PREFIX,
+  MCP_TOOL_TIMEOUT_MS,
   McpToolName,
   OPENCODE_AGENT_NAME,
   OPENCODE_APPROVER_AGENT,
@@ -64,6 +65,8 @@ export type OpencodeConfigInput = {
   /** `http://127.0.0.1:<apiPort>/mcp/assistant`, with its own token (D25). */
   assistantMcpUrl: string;
   assistantMcpToken: string;
+  /** OpenCode 侧内置 MCP 请求超时（毫秒），默认 60 分钟，避免 60s 默认值截断图像/文档/数据库等长耗时工具。 */
+  mcpTimeoutMs?: number;
   /** Enabled app-managed external MCP servers injected alongside the built-in MCPs. */
   managedMcp?: Record<string, ManagedOpencodeMcpConfig>;
   pluginFile: string;
@@ -336,11 +339,13 @@ export function buildOpencodeConfig(input: OpencodeConfigInput) {
       },
     },
   ]);
+  const mcpTimeout = input.mcpTimeoutMs ?? MCP_TOOL_TIMEOUT_MS;
   const remote = (url: string, token: string) => ({
     type: 'remote',
     url,
     headers: { Authorization: `Bearer ${token}` },
     oauth: false,
+    timeout: mcpTimeout,
     enabled: true,
   });
   return {

@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { AppError, ErrorCode } from '@aw/shared';
+import { AppError, ErrorCode, MCP_PROGRESS_INTERVAL_MS } from '@aw/shared';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -30,18 +30,39 @@ export function hasToken(req: FastifyRequest, token: string): boolean {
  */
 export function registerMcpEndpoint(
   server: FastifyInstance,
-  options: { path: string; name: string; token: string; tools: McpTools },
+  options: { path: string; name: string; token: string; tools: McpTools; progressIntervalMs?: number },
 ): void {
-  const { path, name, token, tools } = options;
+  const { path, name, token, tools, progressIntervalMs = MCP_PROGRESS_INTERVAL_MS } = options;
 
   server.post(path, async (req, reply) => {
     if (!hasToken(req, token)) throw new AppError(ErrorCode.Unauthorized, 'Missing or invalid MCP token');
     const mcp = new Server({ name, version: '1' }, { capabilities: { tools: {} } });
     mcp.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.list() }));
     const connection = new AbortController();
-    mcp.setRequestHandler(CallToolRequestSchema, (request, { signal }) =>
-      tools.call(request.params.name, request.params.arguments ?? {}, AbortSignal.any([signal, connection.signal])),
-    );
+    mcp.setRequestHandler(CallToolRequestSchema, async (request, { signal, sendNotification }) => {
+      const progressToken = request.params._meta?.progressToken;
+      let progress = 0;
+      // 长耗时工具（读图、文档、数据库调查等）定期推送进度心跳，配合客户端 resetTimeoutOnProgress 保活。
+      const heartbeat =
+        progressToken === undefined || progressIntervalMs <= 0
+          ? undefined
+          : setInterval(() => {
+              void sendNotification({
+                method: 'notifications/progress',
+                params: { progressToken, progress: ++progress },
+              }).catch(() => {});
+            }, progressIntervalMs);
+      heartbeat?.unref();
+      try {
+        return await tools.call(
+          request.params.name,
+          request.params.arguments ?? {},
+          AbortSignal.any([signal, connection.signal]),
+        );
+      } finally {
+        if (heartbeat !== undefined) clearInterval(heartbeat);
+      }
+    });
     // No session id generator: stateless mode.
     const transport = new StreamableHTTPServerTransport({});
     reply.hijack();

@@ -228,6 +228,9 @@ export const PAGE_CHECK_SHOT_MAX_HEIGHT = 8000;
 /** Attachments (30): one input's count, one file's size, a display name, and how long an unsent one is kept. */
 export const ATTACHMENTS_PER_INPUT_MAX = 10;
 export const ATTACHMENT_BYTES_MAX = 5 * 1024 * 1024;
+/** 内置 MCP 工具调用在 OpenCode 侧的默认超时上限与长耗时心跳间隔；具体超时由各工具自身定时器精确控制。 */
+export const MCP_TOOL_TIMEOUT_MS = 60 * 60 * 1000;
+export const MCP_PROGRESS_INTERVAL_MS = 15_000;
 /** 图像处理员的会话清理时限及提示词、结果长度（30 §7）；分析时限由设置 `ai.imageAnalysisTimeoutSeconds` 控制。 */
 export const IMAGE_ANALYSIS_CLEANUP_TIMEOUT_MS = 5_000;
 export const IMAGE_ANALYSIS_QUESTION_MAX_CHARS = 1_000;

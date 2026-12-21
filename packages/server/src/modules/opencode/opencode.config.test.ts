@@ -5,7 +5,10 @@ import {
   BashPolicy,
   DESIGN_ATTEMPT_KINDS,
   FUNCTIONAL_TEST_NODE,
+  MCP_ASSISTANT_SERVER_NAME,
+  MCP_SERVER_NAME,
   MCP_TOOL_PREFIX,
+  MCP_TOOL_TIMEOUT_MS,
   McpToolName,
   OPENCODE_AGENT_NAME,
   OPENCODE_ASSISTANT_AGENT,
@@ -65,6 +68,16 @@ describe('opencode 配置生成', () => {
     const { plugin, ...rest } = config(undefined);
     expect(plugin).toEqual([[pathToFileURL(PLUGIN_FILE).href, editOptions]]);
     expect(rest).toMatchSnapshot();
+  });
+
+  it('内置 MCP 服务显式配置长超时，避免 OpenCode 默认 60s 截断读图、文档与数据库调查工具', () => {
+    const defaultCfg = config(undefined);
+    expect(defaultCfg.mcp[MCP_SERVER_NAME].timeout).toBe(MCP_TOOL_TIMEOUT_MS);
+    expect(defaultCfg.mcp[MCP_ASSISTANT_SERVER_NAME].timeout).toBe(MCP_TOOL_TIMEOUT_MS);
+
+    const extended = buildOpencodeConfig({ ...configInput(undefined, false), mcpTimeoutMs: 5_400_000 });
+    expect(extended.mcp[MCP_SERVER_NAME].timeout).toBe(5_400_000);
+    expect(extended.mcp[MCP_ASSISTANT_SERVER_NAME].timeout).toBe(5_400_000);
   });
 
   it('预算回调只注入通过预研的运行时，其他可托管版本照常启动', () => {

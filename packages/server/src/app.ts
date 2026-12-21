@@ -20,6 +20,7 @@ import {
   isDesignAttemptKind,
   MCP_ASSISTANT_PATH,
   MCP_EXEC_PATH,
+  MCP_TOOL_TIMEOUT_MS,
   McpToolName,
   type ModelEffort,
   modelEfforts,
@@ -224,9 +225,11 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
 
   const fastifyLog: FastifyBaseLogger = log;
   // Per-request lines would drown the state-transition log (06 §10); errors are logged by the error handler.
+  // 关闭 Node 默认 300s requestTimeout，避免截断图像/文档/数据库等长耗时 MCP 工具与 SSE 流；超时由各工具与会话定时器控制。
   const server = Fastify({
     loggerInstance: fastifyLog,
     logController: new LogController({ disableRequestLogging: true }),
+    requestTimeout: 0,
   });
   // Chromium 可能只建立 TCP 预连接。Node 的 HTTP 空闲连接回收不会关闭从未发出请求的连接。
   const preconnections = new Set<Socket>();
@@ -318,6 +321,11 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       }
       const hasHeaders = Object.keys(headers).length > 0;
       const managedMcp = await mcpServers.service.opencodeEntries();
+      const mcpTimeoutMs = Math.max(
+        MCP_TOOL_TIMEOUT_MS,
+        settings.service.get('attempt.timeoutMinutes') * 60_000,
+        settings.service.get('ai.imageAnalysisTimeoutSeconds') * 1000 + 30_000,
+      );
       const launchEnv = opencodeLaunchEnv({
         runtimeVersion: version,
         readHeaderInput: hasHeaders,
@@ -325,6 +333,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
         mcpToken,
         assistantMcpUrl: `${api}${MCP_ASSISTANT_PATH}`,
         assistantMcpToken,
+        mcpTimeoutMs,
         managedMcp,
         pluginFile: config.opencodePluginFile,
         skillsDir: config.skillsDir,
