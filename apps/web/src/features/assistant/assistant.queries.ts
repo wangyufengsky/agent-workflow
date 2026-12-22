@@ -39,7 +39,12 @@ import { ApiError, apiToken, callOperation, getJson } from '../../api/client.ts'
 import { queryKeys } from '../../api/query-keys.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
-import { liveTranscriptQuery, type TranscriptSource, transcriptEntries } from '../attempts/attempt.queries.ts';
+import {
+  liveTranscriptQuery,
+  partStartTimes,
+  type TranscriptSource,
+  transcriptEntries,
+} from '../attempts/attempt.queries.ts';
 
 /** 与界面绑定更新串行：首次消息一定在它的当前预览关联写入后发送。 */
 export const PREVIEW_BINDING_SCOPE = { id: 'assistant-preview-binding' };
@@ -107,7 +112,14 @@ export function useAssistantHistory(id: string) {
     () => (pages.data === undefined ? [] : transcriptEntries([...pages.data.pages].reverse(), live.data ?? [])),
     [pages.data, live.data],
   );
-  return { pages, entries };
+  const partStarts = useMemo(
+    () =>
+      pages.data === undefined
+        ? new Map<string, number>()
+        : partStartTimes([...pages.data.pages].reverse(), live.data ?? []),
+    [pages.data, live.data],
+  );
+  return { pages, entries, partStarts };
 }
 
 /**

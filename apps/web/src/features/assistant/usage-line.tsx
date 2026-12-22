@@ -73,6 +73,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
   const used = context.data?.measuredInput;
   const limit = context.data?.limit;
   const percent = used != null && limit ? Math.round((100 * used) / limit) : null;
+  const level = percent === null ? 'normal' : percent >= 90 ? 'danger' : percent >= 70 ? 'warn' : 'normal';
   const tip = [S.context, used != null && S.used(used), !!limit && S.capacity(limit), percent !== null && `${percent}%`]
     .filter(Boolean)
     .join(' · ');
@@ -81,7 +82,8 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
       <div className={styles.usage}>
         <button
           type="button"
-          className={styles.footIcon}
+          className={percent !== null && percent >= 70 ? styles.usageChip : styles.footIcon}
+          data-level={level}
           popoverTarget={id}
           aria-label={C.label}
           aria-describedby={`${id}-tip`}
@@ -89,7 +91,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
           {percent === null ? (
             <Icon name="gauge" size="sm" />
           ) : (
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" strokeWidth="3">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" strokeWidth="3">
               <circle cx="10" cy="10" r="8" stroke="var(--line-2)" />
               <circle
                 cx="10"
@@ -102,6 +104,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
               />
             </svg>
           )}
+          {percent !== null && percent >= 70 && <span>{percent}%</span>}
         </button>
         <span id={`${id}-tip`} role="tooltip">
           {tip}

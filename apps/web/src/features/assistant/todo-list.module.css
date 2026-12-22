@@ -1,0 +1,319 @@
+/* 待办双形态：消息流内联卡片、输入框上方常驻折叠条与右侧上下文面板共用。 */
+.card {
+  flex: none;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 9px var(--s-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--fill-1);
+  font-size: var(--fs-sm);
+}
+
+.cardTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink);
+  flex: none;
+}
+
+.count {
+  font: 500 var(--fs-xs) / 1 var(--font-mono);
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.bar {
+  flex: 1;
+  max-width: 120px;
+  min-width: 36px;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--fill-3);
+  overflow: hidden;
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--ok);
+  transition: width var(--t-mid) var(--ease);
+}
+
+.delta {
+  margin-left: auto;
+  flex: none;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  background: var(--ok-fill);
+  color: var(--ok);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 5px var(--s-2);
+  border-radius: var(--r-xs);
+  font-size: 13px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.item[data-change="added"] {
+  background: var(--accent-fill);
+}
+
+.item[data-change="done"] {
+  background: var(--ok-fill);
+}
+
+.check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+}
+
+.item[data-status="completed"] .check {
+  background: var(--ok-fill);
+  color: var(--ok);
+}
+
+.item[data-status="pending"] .check {
+  box-shadow: inset 0 0 0 1.5px var(--line-3);
+}
+
+.item[data-status="in_progress"] .check {
+  background: var(--accent-fill);
+}
+
+.item[data-status="cancelled"] .check {
+  background: var(--fill-3);
+  color: var(--muted);
+}
+
+.ring {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  border-top-color: transparent;
+  animation: todo-spin 0.9s linear infinite;
+}
+
+@keyframes todo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+}
+
+.item[data-status="in_progress"] .text {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.item[data-status="completed"] .text {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-3);
+}
+
+.item[data-status="cancelled"] .text {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.tag {
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  font-size: 10.5px;
+  line-height: 16px;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.tag[data-tone="high"] {
+  color: var(--danger);
+  background: var(--danger-fill);
+  border-color: var(--danger-line);
+}
+
+.tag[data-tone="medium"] {
+  color: var(--warn);
+  background: var(--warn-fill);
+  border-color: var(--warn-line);
+}
+
+.tag[data-tone="low"] {
+  color: var(--muted);
+  background: var(--fill-2);
+  border-color: var(--line);
+}
+
+.tag[data-tone="added"] {
+  color: var(--accent-ink);
+  background: var(--accent-fill);
+  border-color: var(--accent-line);
+}
+
+.tag[data-tone="done"] {
+  color: var(--ok);
+  background: var(--ok-fill);
+  border-color: var(--ok-line);
+}
+
+/* 输入框上方常驻折叠待办条 */
+.pinnedWrap {
+  flex: none;
+  padding: var(--s-1) var(--s-3) 0;
+}
+
+.pinned {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.pinned[data-done="true"] {
+  background: var(--fill-1);
+  border-color: var(--line);
+}
+
+.pinnedTrigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px var(--s-3);
+  font-size: var(--fs-sm);
+  text-align: left;
+  min-width: 0;
+  transition: background var(--t-fast);
+}
+
+.pinnedTrigger:hover {
+  background: var(--fill-2);
+}
+
+.pinnedLead {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--ok);
+}
+
+.pinnedPendingDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--line-3);
+}
+
+.pinnedLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.pinned[data-done="true"] .pinnedLabel {
+  color: var(--sub);
+  font-weight: 400;
+}
+
+.pinnedProgress {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 var(--fs-xs) / 1 var(--font-mono);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.miniBar {
+  width: 48px;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--fill-3);
+  overflow: hidden;
+}
+
+.chev {
+  display: inline-flex;
+  color: var(--muted);
+  transition: transform var(--t-fast) var(--ease);
+}
+
+.pinnedTrigger[aria-expanded="true"] .chev {
+  transform: rotate(90deg);
+}
+
+.drawer {
+  border-top: 1px solid var(--line);
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+/* 右侧上下文栏里的待办容器 */
+.railHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring {
+    animation: none;
+  }
+  .barFill,
+  .chev {
+    transition: none;
+  }
+}

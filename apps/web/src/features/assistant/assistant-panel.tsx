@@ -16,6 +16,7 @@ import { Composer } from './composer.tsx';
 import { ConversationContinuation } from './conversation-continuation.tsx';
 import { ConversationMenu } from './conversation-menu.tsx';
 import { MessageList } from './message-list.tsx';
+import { PinnedTodoBar } from './pinned-todo-bar.tsx';
 import { SessionTimerButton } from './session-timers.tsx';
 import { SourceBar } from './source-bar.tsx';
 import { WaitBar } from './wait-bar.tsx';
@@ -133,6 +134,7 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
             <MessageList key={active.id} conversation={active} />
           )}
         </div>
+        {active && <PinnedTodoBar key={`todo-${active.id}`} conversation={active} />}
         {active && <WaitBar id={active.id} />}
         <Composer
           key={active?.id ?? 'draft'}

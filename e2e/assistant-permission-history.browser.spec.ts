@@ -58,7 +58,7 @@ test('原生权限答复与申请一一对应，刷新后可核对范围，缺�
     await expect(scope).toBeInViewport();
     await page.screenshot({ path: info.outputPath('permissions-dark.png'), animations: 'disabled' });
 
-    // 同范围再次询问应复用已有授权，明确标出自动处理，不再申请当前会话权限。
+    // 同范围再次询问应复用已有授权，自动允许记录并入对应工具行并显示「自动允许」角标，展开仍可核对明细。
     await queueAssistantTurn(request, [
       { type: 'permission', permission: 'bash', patterns: ['echo session'], input: { command: 'echo session' } },
       { type: 'text', text: '已复用' },
@@ -66,11 +66,17 @@ test('原生权限答复与申请一一对应，刷新后可核对范围，缺�
     await input.fill('再次测试');
     await input.press('Enter');
     await expect(stream.getByText('已复用', { exact: true })).toBeVisible();
-    await expect(rows).toHaveCount(4);
-    await expect(rows.last()).toContainText('自动处理（已允许本次操作）');
+    await expect(rows).toHaveCount(3);
+    const mergedTool = stream.getByTestId('assistant-action').filter({ hasText: '自动允许' });
+    await expect(mergedTool).toHaveCount(1);
+    const mergedSummary = mergedTool.locator(':scope > summary');
+    await expect(mergedSummary).toContainText('echo session');
     await expect(card).toHaveCount(0);
     await page.reload();
-    await expect(rows.last()).toContainText('自动处理（已允许本次操作）');
+    await expect(rows).toHaveCount(3);
+    await expect(mergedTool).toHaveCount(1);
+    await mergedSummary.click();
+    await expect(mergedTool).toContainText('自动处理（已允许本次操作）');
     await expect(rows.filter({ hasText: '已允许当前会话' })).toHaveCount(1);
     await page.route('**/assistant/conversations/*/history', async (route) => {
       const response = await route.fetch();

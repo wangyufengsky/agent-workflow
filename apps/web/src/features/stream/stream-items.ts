@@ -141,15 +141,29 @@ export const GROUP_MIN_ACTIONS = 3;
 
 const isProgress = (tool: string) => tool === `${MCP_TOOL_PREFIX}${McpToolName.ReportProgress}`;
 
-/** Seconds a reasoning part took: from the line before it to its last line. */
-const secondsOf = (entry: TranscriptEntry, before: TranscriptEntry | undefined) =>
-  Math.max(1, Math.round((entry.ts - (before?.ts ?? entry.ts)) / 1000));
+/** Seconds a reasoning part took: real streaming span when `firstTs < entry.ts`, otherwise gap from previous entry. */
+const secondsOf = (
+  entry: TranscriptEntry,
+  before: TranscriptEntry | undefined,
+  partStarts?: ReadonlyMap<string, number>,
+) => {
+  if ('partId' in entry) {
+    const start = partStarts?.get(entry.partId);
+    if (start !== undefined && start < entry.ts) {
+      return Math.max(1, Math.round((entry.ts - start) / 1000));
+    }
+  }
+  return Math.max(1, Math.round((entry.ts - (before?.ts ?? entry.ts)) / 1000));
+};
 
 /** How long each reasoning part of a stream took, by `partId` (the assistant panel's thinking blocks). */
-export function thinkingSeconds(entries: readonly TranscriptEntry[]): Map<string, number> {
+export function thinkingSeconds(
+  entries: readonly TranscriptEntry[],
+  partStarts?: ReadonlyMap<string, number>,
+): Map<string, number> {
   const out = new Map<string, number>();
   entries.forEach((e, i) => {
-    if (e.kind === TranscriptEntryKind.Reasoning) out.set(e.partId, secondsOf(e, entries[i - 1]));
+    if (e.kind === TranscriptEntryKind.Reasoning) out.set(e.partId, secondsOf(e, entries[i - 1], partStarts));
   });
   return out;
 }
@@ -184,7 +198,12 @@ function grouped(items: StreamItem[]): StreamItem[] {
  */
 export function streamItems(
   entries: readonly TranscriptEntry[],
-  { directory, detailed, ended }: { directory: string; detailed: boolean; ended: boolean },
+  {
+    directory,
+    detailed,
+    ended,
+    partStarts,
+  }: { directory: string; detailed: boolean; ended: boolean; partStarts?: ReadonlyMap<string, number> },
 ): StreamItem[] {
   const relative = relativeTo(directory);
   const results = new Map<string, Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.ToolResult }>>();
@@ -202,7 +221,7 @@ export function streamItems(
             kind: 'thinking',
             key,
             text: e.data.text,
-            seconds: secondsOf(e, entries[i - 1]),
+            seconds: secondsOf(e, entries[i - 1], partStarts),
             writing: false,
           });
         break;

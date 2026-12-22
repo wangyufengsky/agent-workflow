@@ -146,6 +146,7 @@ const NATIVE_TOOL: Readonly<Record<string, string>> = {
   websearch: '搜索网页',
   codesearch: '搜索代码',
   todowrite: '整理待办',
+  todoread: '查看待办',
 };
 
 /** What each tool of the assistant does, as a verb phrase; operations use their titles (copy/operations.ts). */
@@ -200,6 +201,7 @@ export const CONFIRMATION_COPY = {
     [PermissionDecision.Reject]: '已拒绝操作',
   } satisfies Record<PermissionDecision, string>,
   automaticDecision: (decision: string) => `自动处理（${decision}）`,
+  autoAllowed: '自动允许',
   cancelled: '已取消，本次操作没有执行。',
   retry: '请核对参数和权限后，重新告诉助手要做什么。',
   title: '需要你确认',

@@ -23,6 +23,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C, CONFIRMATION_COPY as CONFIRM, ENTITY_COPY } from '../../copy/assistant.ts';
 import { ASSISTANT_CONTINUATION_COPY } from '../../copy/assistant-continuation.ts';
+import { DEV_COPY } from '../../copy/assistant-workbench.ts';
 import { ATTEMPT_COPY, STREAM_COPY, TRANSCRIPT_SYSTEM_LABEL } from '../../copy/attempts.ts';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
@@ -57,13 +58,18 @@ import { useContinueConversation } from './conversation-continuation.tsx';
 import { ConversationLinks } from './conversation-links.tsx';
 import { DelegationSource } from './delegations.tsx';
 import { ProposalSummary } from './direct-development.tsx';
+import { ElapsedSeconds } from './elapsed-seconds.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { executionHistory } from './execution-history.ts';
+import { segmentExploration } from './exploration-group.ts';
+import { ExplorationGroup } from './exploration-group.tsx';
 import { FileCard } from './file-card.tsx';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
 import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
+import { type TodoSnapshot, todoCounts, todoSnapshots } from './todo-list.ts';
+import { TodoCard } from './todo-list.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
 import { TurnResult } from './turn-result.tsx';
 import { ImplementationPlan } from './workspace-context.tsx';
@@ -110,7 +116,10 @@ function PermissionCard({
   const open =
     permissions.pending.get(permissionId) === entry.seq &&
     conversation.pendingPermissions.find((p) => p.permissionId === permissionId);
-  if (!open) return <PermissionRecord request={entry.data} decision={permissions.replies.get(entry.seq)} />;
+  if (!open) {
+    if (permissions.foldedPermissionSeqs.has(entry.seq)) return null;
+    return <PermissionRecord request={entry.data} decision={permissions.replies.get(entry.seq)} />;
+  }
   const answer = (decision: PermissionDecision) => reply.mutate({ id: conversation.id, permissionId, reply: decision });
   return (
     <section className={cards.card} data-tone="wait" aria-label={C.permissionTitle}>
@@ -215,6 +224,8 @@ type Rendered = {
   writingKey: string | number | undefined;
   /** How long each thinking part took, by `partId`. */
   seconds: ReadonlyMap<string, number>;
+  /** Valid `todowrite` snapshots by ToolCall `seq`. */
+  todos: ReadonlyMap<number, TodoSnapshot>;
 };
 
 const keyOf = (entry: TranscriptEntry) => ('partId' in entry ? entry.partId : entry.seq);
@@ -266,7 +277,20 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
         entry.data.tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork
       )
         return <DelegatedTool tool={entry.data.tool} status={result?.data.status} busy={running} />;
-      const action = <ToolRow call={entry} conversationId={ctx.conversation.id} result={result} busy={running} />;
+      const todoSnapshot = entry.data.tool === 'todowrite' ? ctx.todos.get(entry.seq) : undefined;
+      if (todoSnapshot !== undefined) {
+        return <TodoCard items={todoSnapshot.items} previous={todoSnapshot.previous} />;
+      }
+      const action = (
+        <ToolRow
+          call={entry}
+          conversationId={ctx.conversation.id}
+          directory={ctx.conversation.workspace?.directory}
+          result={result}
+          busy={running}
+          autoPermissions={ctx.permissions.mergedByToolSeq.get(entry.seq)}
+        />
+      );
       return charts.has(entry.data.tool) && result?.data.status === 'completed' ? (
         <details className="hint">
           <summary>{S.chart}</summary>
@@ -419,11 +443,23 @@ const Message = memo(function Message({
 });
 
 /** The working indicator (15 §6): the assistant's mark turning and a line of light passing over the words. */
-function Thinking({ queuePosition }: { queuePosition: number | null }) {
+function Thinking({
+  queuePosition,
+  label,
+  startedAt,
+}: {
+  queuePosition: number | null;
+  label?: string | undefined;
+  startedAt?: number | undefined;
+}) {
+  const text = queuePosition !== null ? ATTEMPT_COPY.queued(queuePosition) : (label ?? C.thinking);
   return (
     <div className={`${styles.message} ${styles.thinking}`} role="status" data-testid="assistant-thinking">
       <Character mood="thinking" />
-      <span className="shimmer">{queuePosition === null ? C.thinking : ATTEMPT_COPY.queued(queuePosition)}</span>
+      <span className="shimmer">{text}</span>
+      {queuePosition === null && startedAt !== undefined && (
+        <ElapsedSeconds since={startedAt} className={cards.actionDuration} />
+      )}
     </div>
   );
 }
@@ -431,10 +467,12 @@ function Thinking({ queuePosition }: { queuePosition: number | null }) {
 function Stream({
   conversation,
   entries,
+  partStarts,
   pages,
 }: {
   conversation: AssistantConversationDTO;
   entries: readonly TranscriptEntry[];
+  partStarts: ReadonlyMap<string, number>;
   pages: ReturnType<typeof useAssistantHistory>['pages'];
 }) {
   const compactions = useCompactions(conversation.id, entries);
@@ -449,10 +487,11 @@ function Stream({
     [entries],
   );
   const permissions = useMemo(() => permissionHistory(entries), [entries]);
+  const todos = useMemo(() => todoSnapshots(entries), [entries]);
   const turnStart = entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq ?? -1;
   const writingKey =
     conversation.busy && last !== undefined && 'partId' in last && last.data.text !== '' ? keyOf(last) : undefined;
-  const seconds = useMemo(() => thinkingSeconds(entries), [entries]);
+  const seconds = useMemo(() => thinkingSeconds(entries, partStarts), [entries, partStarts]);
   const planSeq =
     !conversation.busy &&
     conversation.usage.latest?.agent?.role === DevelopmentRole.Plan &&
@@ -479,6 +518,7 @@ function Stream({
       planSeq,
       writingKey,
       seconds,
+      todos,
     }),
     [
       conversation,
@@ -493,17 +533,60 @@ function Stream({
       planSeq,
       writingKey,
       seconds,
+      todos,
     ],
   );
   const history = useMemo(
     () => executionHistory(entries, ctx.confirmations, results, work.references),
     [entries, ctx.confirmations, results, work.references],
   );
+  const segments = useMemo(
+    () =>
+      segmentExploration(entries, {
+        busy: conversation.busy,
+        results,
+        seconds,
+        mergedByToolSeq: permissions.mergedByToolSeq,
+        foldedPermissions: permissions.foldedPermissionSeqs,
+        foldedHistory: history.folded,
+      }),
+    [
+      entries,
+      conversation.busy,
+      results,
+      seconds,
+      permissions.mergedByToolSeq,
+      permissions.foldedPermissionSeqs,
+      history.folded,
+    ],
+  );
+  const latestTodo = todos.size > 0 ? [...todos.values()].at(-1) : undefined;
+  const activeTodoSummary = latestTodo === undefined ? undefined : todoCounts(latestTodo.items);
+  const thinkingLabel =
+    activeTodoSummary?.active !== undefined
+      ? DEV_COPY.runningTodo(activeTodoSummary.active.content, activeTodoSummary.completed, activeTodoSummary.total)
+      : undefined;
   const renderMessage = (entry: TranscriptEntry) => (
     <CatchBoundary key={keyOf(entry)} getResetKey={() => conversation.id} errorComponent={messageError}>
       <Message entry={entry} ctx={ctx} fresh={entry.seq > openedThrough} />
     </CatchBoundary>
   );
+  const renderEntry = (entry: TranscriptEntry) => {
+    const records = history.groups.get(entry.seq);
+    const marker = compactions.markers.get(entry.seq);
+    return (
+      <Fragment key={keyOf(entry)}>
+        {!history.folded.has(entry.seq) && renderMessage(entry)}
+        {records && (
+          <details className={styles.execution} data-execution>
+            <summary>{CONFIRM.process}</summary>
+            {records.map(renderMessage)}
+          </details>
+        )}
+        {marker && compactions.items && <CompactionMarker current={marker} items={compactions.items} />}
+      </Fragment>
+    );
+  };
   // Writing text or thinking shows itself and a running call its own shimmer; otherwise the panel shows it is thinking.
   const runningCall = last?.kind === TranscriptEntryKind.ToolCall && !results.has(last.data.callId);
   const thinking = conversation.busy && writingKey === undefined && !runningCall;
@@ -551,29 +634,28 @@ function Stream({
           <ErrorState error={compactions.query.error} onRetry={() => void compactions.query.refetch()} />
         )}
         {pages.isFetchNextPageError && <ErrorState error={pages.error} onRetry={loadOlder} />}
-        {entries.map((entry) => {
-          const records = history.groups.get(entry.seq);
-          const marker = compactions.markers.get(entry.seq);
-          return (
-            <Fragment key={keyOf(entry)}>
-              {!history.folded.has(entry.seq) && renderMessage(entry)}
-              {records && (
-                <details className={styles.execution} data-execution>
-                  <summary>{CONFIRM.process}</summary>
-                  {records.map(renderMessage)}
-                </details>
-              )}
-              {marker && compactions.items && <CompactionMarker current={marker} items={compactions.items} />}
-            </Fragment>
-          );
-        })}
+        {segments.map((segment) =>
+          segment.kind === 'exploration' ? (
+            <ExplorationGroup key={segment.group.key} group={segment.group}>
+              {segment.group.entries.map(renderEntry)}
+            </ExplorationGroup>
+          ) : (
+            renderEntry(segment.entry)
+          ),
+        )}
         {!conversation.busy &&
           inWorkspace(conversation) &&
           !conversation.delegationParentId &&
           conversation.usage.latest?.agent?.role === DevelopmentRole.Build && (
             <TurnResult conversation={conversation} entries={entries} turnStart={turnStart} />
           )}
-        {thinking && <Thinking queuePosition={conversation.queuePosition} />}
+        {thinking && (
+          <Thinking
+            queuePosition={conversation.queuePosition}
+            label={thinkingLabel}
+            startedAt={conversation.usage.latest?.startedAt}
+          />
+        )}
       </div>
       {!stick.following && <LatestButton unseen={stick.unseen} onClick={stick.toLatest} />}
     </>
@@ -582,7 +664,7 @@ function Stream({
 
 /** The conversation's message stream (15 §6), kept scrolled to the newest message. */
 function ConversationHistory({ conversation }: { conversation: AssistantConversationDTO }) {
-  const { pages, entries } = useAssistantHistory(conversation.id);
+  const { pages, entries, partStarts } = useAssistantHistory(conversation.id);
   if (pages.data === undefined)
     return (
       <div className={styles.feed}>
@@ -600,7 +682,7 @@ function ConversationHistory({ conversation }: { conversation: AssistantConversa
       )}
       <ContinuationSource conversation={conversation} />
       <ConversationLinks conversation={conversation}>
-        <Stream conversation={conversation} entries={entries} pages={pages} />
+        <Stream conversation={conversation} entries={entries} partStarts={partStarts} pages={pages} />
       </ConversationLinks>
     </>
   );

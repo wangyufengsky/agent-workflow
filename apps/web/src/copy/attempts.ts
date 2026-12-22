@@ -218,7 +218,10 @@ export const STREAM_COPY = {
   detailed: (model: string, tokens: string | null, nudges: number) =>
     [model, tokens ?? '', `提醒 ${nudges} 次`].filter((p) => p !== '').join(' · '),
   thinking: '正在思考',
-  thought: (seconds: number) => `思考了 ${seconds} 秒`,
+  thought: (seconds: number) =>
+    seconds < 60
+      ? `思考了 ${seconds} 秒`
+      : `思考了 ${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, '0')} 秒`,
   thinkingDone: '思考',
   prompt: '发给 AI 的消息',
   more: '展开全部',

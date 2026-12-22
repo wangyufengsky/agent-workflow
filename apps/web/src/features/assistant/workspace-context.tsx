@@ -6,7 +6,6 @@ import {
   DevelopmentRole,
   EntityKind,
   getAssistantContextOp,
-  getAssistantTodosOp,
   TranscriptEntryKind as Kind,
   type TranscriptEntry,
 } from '@aw/shared';
@@ -28,7 +27,11 @@ import { useAssistantPage } from './assistant-page.ts';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { useDelivery } from './development-delivery.tsx';
 import { EntityCard } from './entity-card.tsx';
+import { useAssistantTodos } from './pinned-todo-bar.tsx';
 import { locateMessage, locationKey } from './reading-position.ts';
+import todoStyles from './todo-list.module.css';
+import { todoCounts } from './todo-list.ts';
+import { TodoItems } from './todo-list.tsx';
 import { describeTool } from './tool-label.ts';
 import s from './workspace.module.css';
 import { changesQuery, inWorkspace, revealConversation, useTabScroll } from './workspace-state.ts';
@@ -106,8 +109,6 @@ export function ImplementationPlan({
   );
 }
 
-const todoStatus = (name: string) =>
-  name === 'pending' || name === 'in_progress' || name === 'completed' || name === 'cancelled' ? C[name] : name;
 function sessionData(entries: TranscriptEntry[], busy: boolean) {
   const last = entries.findLast((e) => e.kind === Kind.UserMessage);
   const turn = entries.filter((e) => e.seq > (last?.seq ?? 0));
@@ -140,11 +141,7 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
     queryKey: ['context', 'assistant', id],
     queryFn: () => callOperation(getAssistantContextOp, { id }),
   });
-  const todoEvent = entries.findLast((e) => e.kind === Kind.ToolResult && e.data.tool === 'todowrite');
-  const todos = useQuery({
-    queryKey: ['todos', id, todoEvent?.seq],
-    queryFn: () => callOperation(getAssistantTodosOp, { id }),
-  });
+  const todos = useAssistantTodos(id, entries);
   const [selected] = useSkillDraft(id);
   const library = useQuery({ ...skillsQuery, enabled: selected.length > 0 });
   const catalog = useQuery({ ...skillCatalogQuery, enabled: selected.length > 0 });
@@ -227,7 +224,22 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
         {compact.isError && <ErrorState error={compact.error} />}
         {context.isError && <ErrorState error={context.error} onRetry={() => void context.refetch()} />}
         <ContextDrawer open={details} onOpenChange={show} source="assistant" id={id} />
-        <h3>{C.todo}</h3>
+        <div className={todoStyles.railHeader}>
+          <h3>{C.todo}</h3>
+          {todos.data &&
+            todos.data.items.length > 0 &&
+            (() => {
+              const { completed, total, percent } = todoCounts(todos.data.items);
+              return (
+                <>
+                  <span className={todoStyles.count}>{C.todoProgress(completed, total)}</span>
+                  <span className={todoStyles.bar} aria-hidden="true">
+                    <span className={todoStyles.barFill} style={{ width: `${percent}%` }} />
+                  </span>
+                </>
+              );
+            })()}
+        </div>
         {todos.isPending ? (
           <p>{COMMON_COPY.loading}</p>
         ) : todos.isError ? (
@@ -235,13 +247,7 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
         ) : !todos.data.items.length ? (
           <p className="hint">{C.emptyTodo}</p>
         ) : (
-          <ol>
-            {todos.data.items.map((todo) => (
-              <li key={todo.content}>
-                {todoStatus(todo.status)} · {todo.content}
-              </li>
-            ))}
-          </ol>
+          <TodoItems items={todos.data.items} />
         )}
         <h3>{C.related}</h3>
         {tasks.map((task) => (

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Icon } from '../../components/icon.tsx';
+import { Markdown } from '../../components/markdown.tsx';
 import { STREAM_COPY as C } from '../../copy/attempts.ts';
 import styles from './stream.module.css';
 
@@ -50,7 +51,11 @@ export function ThinkingBlock({
           <Icon name="chevRight" size="sm" />
         </span>
       </button>
-      {open && <p className={styles.thinkingBody}>{text}</p>}
+      {open && (
+        <div className={styles.thinkingBody}>
+          <Markdown source={text} />
+        </div>
+      )}
     </div>
   );
 }

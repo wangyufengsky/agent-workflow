@@ -30,6 +30,7 @@ import { ConversationMenu } from '../assistant/conversation-menu.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { DevelopmentControls, type DevelopmentHandle } from '../assistant/development-controls.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
+import { PinnedTodoBar } from '../assistant/pinned-todo-bar.tsx';
 import { SessionTimerButton } from '../assistant/session-timers.tsx';
 import { SourceBar } from '../assistant/source-bar.tsx';
 import { WaitBar } from '../assistant/wait-bar.tsx';
@@ -127,6 +128,7 @@ function HomeConversation({
             <div className={styles.stream} data-testid="home-messages">
               <MessageList key={conversation.id} conversation={conversation} />
             </div>
+            <PinnedTodoBar key={`todo-${conversation.id}`} conversation={conversation} />
             <WaitBar id={conversation.id} />
             {composer}
           </div>
