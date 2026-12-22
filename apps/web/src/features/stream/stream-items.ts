@@ -4,6 +4,7 @@ import {
   McpToolName,
   type TranscriptEntry,
   TranscriptEntryKind,
+  type TranscriptPage,
   TranscriptSystemEvent,
 } from '@aw/shared';
 
@@ -191,6 +192,15 @@ function grouped(items: StreamItem[]): StreamItem[] {
   return out;
 }
 
+const itemKey = (entry: TranscriptEntry) => ('partId' in entry ? entry.partId : String(entry.seq));
+
+/** 续写会改变 seq，按展示条目的键排除跨页和实时推送重叠的记录。 */
+export function existingItemKeys(opened: readonly string[], pages: readonly Pick<TranscriptPage, 'entries'>[]) {
+  const keys = new Set(opened);
+  for (const page of pages) for (const entry of page.entries) keys.add(itemKey(entry));
+  return keys;
+}
+
 /**
  * The session as the stream shows it (25 §3.1, §5): text, thinking, one action per tool call with its outcome,
  * permission requests, progress lines, notices and errors; what we sent the session only in the expanded view. While the
@@ -210,7 +220,7 @@ export function streamItems(
   for (const e of entries) if (e.kind === TranscriptEntryKind.ToolResult) results.set(e.data.callId, e);
   const items: StreamItem[] = [];
   entries.forEach((e, i) => {
-    const key = 'partId' in e ? e.partId : String(e.seq);
+    const key = itemKey(e);
     switch (e.kind) {
       case TranscriptEntryKind.Text:
         if (e.data.text.trim() !== '') items.push({ kind: 'text', key, text: e.data.text, writing: false });

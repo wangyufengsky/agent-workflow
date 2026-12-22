@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { type ReactNode, useId } from 'react';
+import { memo, type ReactNode, useId } from 'react';
 import type { Components, ExtraProps } from 'react-markdown';
 import { ROUTES } from '../../app/routes.ts';
 import { ExternalLink } from '../../components/external-link.tsx';
@@ -150,7 +150,7 @@ export function MessageText({ text }: { text: string }) {
   });
 }
 
-export function ReplyMarkdown({ source }: { source: string }) {
+export const ReplyMarkdown = memo(function ReplyMarkdown({ source }: { source: string }) {
   const { index } = useMessageLinks();
   return <Markdown source={source} components={components} rehypePlugins={[messageLinks(index), taskLinks]} />;
-}
+});
