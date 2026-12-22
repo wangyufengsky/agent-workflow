@@ -67,12 +67,16 @@ export function annotateTodoChanges(
   return { items, addedCount, doneCount };
 }
 
-/** Builds a lookup from each valid `todowrite` ToolCall `seq` to its items and preceding snapshot. */
-export function todoSnapshots(entries: readonly TranscriptEntry[]): Map<number, TodoSnapshot> {
+/** Builds a lookup from each completed valid `todowrite` ToolCall `seq` to its items and preceding snapshot. */
+export function todoSnapshots(
+  entries: readonly TranscriptEntry[],
+  results?: ReadonlyMap<string, Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.ToolResult }>>,
+): Map<number, TodoSnapshot> {
   const snapshots = new Map<number, TodoSnapshot>();
   let previous: AssistantTodoItem[] | undefined;
   for (const entry of entries) {
     if (entry.kind !== TranscriptEntryKind.ToolCall || entry.data.tool !== 'todowrite') continue;
+    if (results !== undefined && results.get(entry.data.callId)?.data.status !== 'completed') continue;
     const items = parseTodosInput(entry.data.input);
     if (items === null) continue;
     snapshots.set(entry.seq, previous === undefined ? { items } : { items, previous });

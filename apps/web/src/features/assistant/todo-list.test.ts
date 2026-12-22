@@ -82,4 +82,44 @@ describe('待办清单解析与变更对比', () => {
     expect(snapshots.get(1)?.previous).toBeUndefined();
     expect(snapshots.get(3)?.previous).toEqual([{ content: 'A', status: 'pending', priority: 'high' }]);
   });
+
+  it('提供工具结果时跳过失败或未完成的 todowrite，不污染后续快照对比基线', () => {
+    const entries: TranscriptEntry[] = [
+      todoCall(1, [{ content: 'A', status: 'pending', priority: 'high' }]),
+      todoCall(2, [{ content: '未保存', status: 'completed', priority: 'high' }]),
+      todoCall(3, [{ content: 'A', status: 'completed', priority: 'high' }]),
+    ];
+    const results = new Map<string, Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.ToolResult }>>([
+      [
+        'c1',
+        {
+          seq: 11,
+          ts: 11000,
+          kind: TranscriptEntryKind.ToolResult,
+          data: { tool: 'todowrite', callId: 'c1', status: 'completed', output: 'ok' },
+        },
+      ],
+      [
+        'c2',
+        {
+          seq: 12,
+          ts: 12000,
+          kind: TranscriptEntryKind.ToolResult,
+          data: { tool: 'todowrite', callId: 'c2', status: 'error', error: 'failed' },
+        },
+      ],
+      [
+        'c3',
+        {
+          seq: 13,
+          ts: 13000,
+          kind: TranscriptEntryKind.ToolResult,
+          data: { tool: 'todowrite', callId: 'c3', status: 'completed', output: 'ok' },
+        },
+      ],
+    ]);
+    const snapshots = todoSnapshots(entries, results);
+    expect(snapshots.has(2)).toBe(false);
+    expect(snapshots.get(3)?.previous).toEqual([{ content: 'A', status: 'pending', priority: 'high' }]);
+  });
 });

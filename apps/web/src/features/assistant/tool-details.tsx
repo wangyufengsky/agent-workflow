@@ -37,7 +37,7 @@ function RawJsonToggle({ json }: { json: string }) {
   );
 }
 
-function OutputBlock({ text, failed }: { text: string; failed: boolean }) {
+function OutputBlock({ text, failed, label }: { text: string; failed: boolean; label?: string | undefined }) {
   const [expanded, setExpanded] = useState(false);
   const lines = text.split('\n');
   const needsFold = !failed && lines.length > OUTPUT_PREVIEW_LINES;
@@ -46,7 +46,7 @@ function OutputBlock({ text, failed }: { text: string; failed: boolean }) {
   return (
     <div className={styles.detailBlock} data-tone={failed ? 'danger' : undefined}>
       <div className={styles.detailHead}>
-        <span>{failed ? D.toolErrorOutput : D.toolOutput}</span>
+        <span>{label ?? (failed ? D.toolErrorOutput : D.toolOutput)}</span>
         <CopyButton text={text} />
       </div>
       <pre className={styles.detailPre}>{shown}</pre>
@@ -158,13 +158,7 @@ export function ReadDetails({
   return (
     <>
       {output !== undefined && output !== '' && (
-        <div className={styles.detailBlock} data-tone={failed ? 'danger' : undefined}>
-          <div className={styles.detailHead}>
-            <span>{failed ? D.toolErrorOutput : D.toolSnippet}</span>
-            <CopyButton text={output} />
-          </div>
-          <pre className={styles.detailPre}>{output.split('\n').slice(0, OUTPUT_PREVIEW_LINES).join('\n')}</pre>
-        </div>
+        <OutputBlock text={output} failed={failed} label={failed ? D.toolErrorOutput : D.toolSnippet} />
       )}
       <RawJsonToggle json={rawJson} />
     </>

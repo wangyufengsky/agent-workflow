@@ -20,6 +20,7 @@ export function ExplorationGroup({ group, children }: { group: ExplorationGroupD
   return (
     <details
       className={styles.group}
+      data-exploration
       data-failed={hasFailed || undefined}
       data-testid="exploration-group"
       open={hasFailed || undefined}

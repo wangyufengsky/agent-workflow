@@ -54,10 +54,17 @@ export function useReadingPosition(
       return;
     }
     if (item) {
-      const history = item.closest<HTMLDetailsElement>('details[data-execution]:not([open])');
-      // 仅显式定位打开历史。切换会话后恢复阅读位置时，停在折叠摘要。
+      const foldedSelector = 'details[data-execution]:not([open]), details[data-exploration]:not([open])';
+      const foldedAncestors: HTMLDetailsElement[] = [];
+      let ancestor = item.closest<HTMLDetailsElement>(foldedSelector);
+      while (ancestor) {
+        foldedAncestors.push(ancestor);
+        ancestor = ancestor.parentElement?.closest<HTMLDetailsElement>(foldedSelector) ?? null;
+      }
+      const outermostFolded = foldedAncestors.at(-1);
+      // 仅显式定位打开历史或探索分组。切换会话后恢复阅读位置时，停在折叠摘要。
       if (position.offset === undefined) {
-        if (history) history.open = true;
+        for (const group of foldedAncestors) group.open = true;
         if (position.expandTool) {
           const tool = item.querySelector<HTMLDetailsElement>('details[data-tool]');
           if (tool) {
@@ -71,7 +78,7 @@ export function useReadingPosition(
         if (!item.closest('[aria-hidden="true"]')) item.focus({ preventScroll: true });
       } else
         feed.scrollTop +=
-          (history ?? item).getBoundingClientRect().top - feed.getBoundingClientRect().top - position.offset;
+          (outermostFolded ?? item).getBoundingClientRect().top - feed.getBoundingClientRect().top - position.offset;
       stick.onScroll();
     }
     setResume(undefined);

@@ -277,7 +277,8 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
         entry.data.tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork
       )
         return <DelegatedTool tool={entry.data.tool} status={result?.data.status} busy={running} />;
-      const todoSnapshot = entry.data.tool === 'todowrite' ? ctx.todos.get(entry.seq) : undefined;
+      const todoSnapshot =
+        entry.data.tool === 'todowrite' && result?.data.status === 'completed' ? ctx.todos.get(entry.seq) : undefined;
       if (todoSnapshot !== undefined) {
         return <TodoCard items={todoSnapshot.items} previous={todoSnapshot.previous} />;
       }
@@ -487,7 +488,7 @@ function Stream({
     [entries],
   );
   const permissions = useMemo(() => permissionHistory(entries), [entries]);
-  const todos = useMemo(() => todoSnapshots(entries), [entries]);
+  const todos = useMemo(() => todoSnapshots(entries, results), [entries, results]);
   const turnStart = entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq ?? -1;
   const writingKey =
     conversation.busy && last !== undefined && 'partId' in last && last.data.text !== '' ? keyOf(last) : undefined;
