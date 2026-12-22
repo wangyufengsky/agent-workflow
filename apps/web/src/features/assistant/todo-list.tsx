@@ -1,0 +1,100 @@
+import { Icon } from '../../components/icon.tsx';
+import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
+import styles from './todo-list.module.css';
+import { type AssistantTodoItem, annotateTodoChanges, todoCounts } from './todo-list.ts';
+
+const priorityLabel = (priority: string) =>
+  priority === 'high' || priority === 'medium' || priority === 'low' ? C.todoPriority[priority] : priority;
+
+const priorityTone = (priority: string) =>
+  priority === 'high' || priority === 'medium' || priority === 'low' ? priority : 'low';
+
+export function TodoStatusMark({ status }: { status: string }) {
+  if (status === 'completed') return <Icon name="check" size="sm" />;
+  if (status === 'in_progress') return <span className={styles.ring} aria-hidden="true" />;
+  if (status === 'cancelled') return <Icon name="minus" size="sm" />;
+  return null;
+}
+
+export function TodoItems({
+  items,
+  previous,
+  showPriority = true,
+}: {
+  items: readonly AssistantTodoItem[];
+  previous?: readonly AssistantTodoItem[] | undefined;
+  showPriority?: boolean;
+}) {
+  const { items: annotated } = annotateTodoChanges(items, previous);
+  return (
+    <ul className={styles.list}>
+      {annotated.map(({ todo, key, change }) => {
+        const label =
+          todo.status === 'pending' ||
+          todo.status === 'in_progress' ||
+          todo.status === 'completed' ||
+          todo.status === 'cancelled'
+            ? C[todo.status]
+            : todo.status;
+        return (
+          <li
+            key={key}
+            className={styles.item}
+            data-status={todo.status}
+            data-change={change}
+            aria-label={`${label} · ${todo.content}`}
+          >
+            <span className={styles.check} aria-hidden="true">
+              <TodoStatusMark status={todo.status} />
+            </span>
+            <span className={styles.text}>{todo.content}</span>
+            {change === 'added' && (
+              <span className={styles.tag} data-tone="added">
+                {C.todoAdded}
+              </span>
+            )}
+            {change === 'done' && (
+              <span className={styles.tag} data-tone="done">
+                {C.todoJustDone}
+              </span>
+            )}
+            {showPriority && change === undefined && todo.status !== 'completed' && todo.status !== 'cancelled' && (
+              <span className={styles.tag} data-tone={priorityTone(todo.priority)}>
+                {priorityLabel(todo.priority)}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Inline snapshot card rendered for each `todowrite` tool call inside the conversation stream. */
+export function TodoCard({
+  items,
+  previous,
+}: {
+  items: readonly AssistantTodoItem[];
+  previous?: readonly AssistantTodoItem[] | undefined;
+}) {
+  const { completed, total, percent } = todoCounts(items);
+  const { addedCount, doneCount } = annotateTodoChanges(items, previous);
+  const delta = C.todoDelta(addedCount, doneCount);
+  return (
+    <section className={styles.card} aria-label={C.todoList} data-testid="assistant-todo-card">
+      <div className={styles.cardHead}>
+        <span className={styles.cardTitle}>
+          <Icon name="list" size="sm" />
+          {C.todoList}
+        </span>
+        <span className={styles.count}>{C.todoProgress(completed, total)}</span>
+        <span className={styles.bar} aria-hidden="true">
+          <span className={styles.barFill} style={{ width: `${percent}%` }} />
+        </span>
+        {delta !== '' && <span className={styles.delta}>{delta}</span>}
+      </div>
+      <TodoItems items={items} previous={previous} />
+    </section>
+  );
+}

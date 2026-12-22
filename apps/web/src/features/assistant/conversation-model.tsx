@@ -66,7 +66,7 @@ export function useConversationModel(
   const follow =
     agent && conversation?.agent ? D.followAgent(D.agent(conversation.agent), agent.model) : C.follow(global ?? '');
   const label = preference ? preference.model : follow;
-  const followLabel = home && selected && !preference && !agent ? `${selected.name} · ${C.follow('')}` : follow;
+  const followLabel = home && selected && !preference && !agent ? selected.name : follow;
   const picker = (
     <>
       <select

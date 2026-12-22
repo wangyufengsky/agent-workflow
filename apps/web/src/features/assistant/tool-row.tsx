@@ -6,13 +6,18 @@ import {
   type TranscriptEntryKind,
 } from '@aw/shared';
 import { Icon, type IconName } from '../../components/icon.tsx';
-import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
+import { ASSISTANT_COPY as C, CONFIRMATION_COPY as CONFIRM } from '../../copy/assistant.ts';
+import { ATTEMPT_COPY } from '../../copy/attempts.ts';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { isDatabaseInvestigationTool } from '../databases/database-investigation-evidence.tsx';
 import { DatabaseInvestigationPayload } from '../databases/database-investigation-payload.tsx';
+import { lineDelta } from '../stream/stream-items.ts';
 import styles from './cards.module.css';
 import { FileLink } from './conversation-links.tsx';
+import { ElapsedSeconds, formatToolDuration } from './elapsed-seconds.tsx';
 import { InputSummary } from './input-summary.tsx';
+import type { MergedPermission } from './permission-history.tsx';
+import { BashDetails, EditDiffDetails, GenericDetails, ReadDetails } from './tool-details.tsx';
 import { describeTool } from './tool-label.ts';
 
 type ToolCall = Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.ToolCall }>;
@@ -54,25 +59,50 @@ const rawInput = (input: Record<string, unknown>) =>
     2,
   );
 
-/** 工具默认折叠。展开可核对真实名称、输入与返回值。 */
+function editDelta(tool: string, input: Record<string, unknown>): { added: number; removed: number } | undefined {
+  if (tool === 'edit') {
+    const before = typeof input.oldString === 'string' ? input.oldString : '';
+    const after = typeof input.newString === 'string' ? input.newString : '';
+    if (before === '' && after === '') return undefined;
+    return lineDelta(before, after);
+  }
+  if (tool === 'write' && typeof input.content === 'string') {
+    const count = input.content === '' ? 0 : input.content.replace(/\n$/, '').split('\n').length;
+    return { added: count, removed: 0 };
+  }
+  return undefined;
+}
+
+/** 工具默认折叠。展开可核对结构化详情或原始参数与返回值。 */
 export function ToolRow({
   call,
   conversationId,
+  directory,
   result,
   busy,
+  autoPermissions,
 }: {
   call: ToolCall;
   conversationId?: string;
+  /** Workspace root used to render relative shortened file paths. */
+  directory?: string | undefined;
   result: ToolResult | undefined;
   /** The conversation is still working: a call without a result runs rather than was stopped. */
   busy: boolean;
+  /** Auto-allowed permissions merged into this tool call so they do not clutter the stream. */
+  autoPermissions?: readonly MergedPermission[] | undefined;
 }) {
   const { tool, input } = call.data;
-  const info = describeTool(tool, input);
+  const info = describeTool(tool, input, directory);
   const path = input.filePath ?? input.path;
   const state: RowState =
     result === undefined ? (busy ? 'running' : 'stopped') : result.data.status === 'error' ? 'failed' : 'done';
+  const delta = editDelta(tool, input);
+  const completedDuration =
+    result !== undefined && state !== 'running' ? formatToolDuration(result.ts - call.ts) : null;
   const investigates = isDatabaseInvestigationTool(tool);
+  const output = result?.data.status === 'error' ? result.data.error : result?.data.output;
+  const raw = rawInput(input);
   // Writes ran without a card only when always allowed; their input reads like the card's.
   const summarized =
     info.operation?.risk === OperationRisk.Write || info.operation?.risk === OperationRisk.Critical
@@ -85,12 +115,25 @@ export function ToolRow({
       </span>
       <span className={state === 'running' ? `${styles.actionTitle} shimmer` : styles.actionTitle}>{info.title}</span>
       {info.subject !== undefined && (
-        <span className={styles.actionSubject}>
+        <span className={styles.actionSubject} title={typeof path === 'string' ? path : info.subject}>
           {typeof path === 'string' ? <FileLink name={path}>{info.subject}</FileLink> : info.subject}
+        </span>
+      )}
+      {delta !== undefined && (
+        <span className={styles.actionDelta}>
+          <span className={styles.deltaAdd}>+{delta.added}</span>
+          {delta.removed > 0 && <span className={styles.deltaDel}>−{delta.removed}</span>}
         </span>
       )}
       {state === 'failed' && <span className={styles.actionNote}>{C.toolFailed}</span>}
       {state === 'stopped' && <span className={styles.actionNote}>{C.toolStopped}</span>}
+      {autoPermissions !== undefined && autoPermissions.length > 0 && (
+        <span className={styles.actionAuto}>{CONFIRM.autoAllowed}</span>
+      )}
+      {state === 'running' && (
+        <ElapsedSeconds since={call.ts} className={`${styles.actionDuration} ${styles.actionDurationLive}`} />
+      )}
+      {completedDuration !== null && <span className={styles.actionDuration}>{completedDuration}</span>}
     </>
   );
   return (
@@ -102,6 +145,18 @@ export function ToolRow({
         </span>
       </summary>
       <div className={styles.actionBody}>
+        {autoPermissions?.map(({ seq, request, decision }) => (
+          <div key={seq} className={styles.actionPerm}>
+            <span className={styles.actionMeta}>
+              {CONFIRM.automaticDecision(CONFIRM.permissionDecision[decision.reply])}
+            </span>
+            <pre className={styles.json}>{ATTEMPT_COPY.permission(request.permission, request.patterns.join(' '))}</pre>
+            {decision.command !== undefined && !request.patterns.includes(decision.command) && (
+              <pre className={styles.json}>{decision.command}</pre>
+            )}
+            {decision.directory !== undefined && <p className="hint">{decision.directory}</p>}
+          </div>
+        ))}
         {summarized !== undefined && <InputSummary operation={summarized} input={input} />}
         {investigates && (
           <DatabaseInvestigationPayload
@@ -118,11 +173,19 @@ export function ToolRow({
             <p className={styles.actionMeta}>
               {C.toolName} <span className="mono">{tool}</span>
             </p>
-            <pre className={styles.json}>{rawInput(input)}</pre>
-            {result !== undefined && (
-              <pre className={styles.json}>
-                {result.data.status === 'error' ? result.data.error : result.data.output}
-              </pre>
+            {tool === 'bash' && typeof input.command === 'string' ? (
+              <BashDetails command={input.command} output={output} failed={state === 'failed'} rawJson={raw} />
+            ) : tool === 'edit' ? (
+              <EditDiffDetails
+                before={typeof input.oldString === 'string' ? input.oldString : ''}
+                after={typeof input.newString === 'string' ? input.newString : ''}
+                error={state === 'failed' ? output : undefined}
+                rawJson={raw}
+              />
+            ) : tool === 'read' ? (
+              <ReadDetails output={output} failed={state === 'failed'} rawJson={raw} />
+            ) : (
+              <GenericDetails output={output} failed={state === 'failed'} rawJson={raw} />
             )}
           </>
         )}

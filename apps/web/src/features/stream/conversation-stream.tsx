@@ -136,6 +136,7 @@ const versionOf = (entries: readonly TranscriptEntry[]) => {
 function Box({
   attempt,
   entries,
+  partStarts,
   more,
   title,
   summary,
@@ -150,6 +151,7 @@ function Box({
 }: {
   attempt: AttemptDTO;
   entries: readonly TranscriptEntry[];
+  partStarts: ReadonlyMap<string, number>;
   more: ReactNode;
 } & StreamProps) {
   const state = boxState(attempt);
@@ -160,8 +162,8 @@ function Box({
   const [openedRunning] = useState(initiallyExpanded === true || !ended);
   const open = stored ?? (foldOnEnd === true ? !ended : openedRunning);
   const items = useMemo(
-    () => streamItems(entries, { directory: attempt.directory, detailed, ended }),
-    [entries, attempt.directory, detailed, ended],
+    () => streamItems(entries, { directory: attempt.directory, detailed, ended, partStarts }),
+    [entries, attempt.directory, detailed, ended, partStarts],
   );
   // Items there when the box opened are shown at once; later ones fade in.
   const [initial] = useState(() => new Set(items.map((i) => i.key)));
@@ -260,7 +262,7 @@ type StreamProps = {
  */
 export function ConversationStream({ attemptId, showLastActivity, ...props }: { attemptId: string } & StreamProps) {
   const attempt = useQuery(attemptQuery(attemptId));
-  const { pages, entries } = useTranscript(attemptTranscript(attemptId));
+  const { pages, entries, partStarts } = useTranscript(attemptTranscript(attemptId));
   if (attempt.isError) return <ErrorState error={attempt.error} onRetry={() => void attempt.refetch()} />;
   if (pages.isError && pages.data === undefined)
     return <ErrorState error={pages.error} onRetry={() => void pages.refetch()} />;
@@ -277,6 +279,7 @@ export function ConversationStream({ attemptId, showLastActivity, ...props }: { 
       <Box
         attempt={attempt.data}
         entries={entries}
+        partStarts={partStarts}
         more={more}
         {...props}
         meta={lastActivity > 0 ? C.lastActivity(formatTime(lastActivity)) : props.meta}

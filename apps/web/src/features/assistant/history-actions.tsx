@@ -322,8 +322,8 @@ export function HistoryActions({ conversation: c, ref }: Props & { ref?: Ref<{ r
         </Button>
       ) : (
         <>
-          {last && (
-            <Button size="sm" variant="ghost" disabled={c.busy} onClick={() => setAction('undo')}>
+          {last && !c.busy && (
+            <Button size="sm" variant="ghost" onClick={() => setAction('undo')}>
               {C.undo}
             </Button>
           )}

@@ -1,6 +1,6 @@
 import { AssistantToolName, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
 import { describe, expect, it } from 'vitest';
-import { describeTool } from './tool-label.ts';
+import { describeTool, shortenPath, summarizeCommand } from './tool-label.ts';
 
 const app = (name: string) => `${MCP_ASSISTANT_TOOL_PREFIX}${name}`;
 
@@ -18,6 +18,26 @@ describe('助手工具调用的显示', () => {
       subject: '周报.md',
     });
     expect(describeTool('bash', { command: 'ls src' }).subject).toBe('ls src');
+    expect(describeTool('todoread', {}).title).toBe('查看待办');
+  });
+
+  it('工作区内深路径按相对路径中段省略，工作区外路径只保留文件名', () => {
+    expect(shortenPath('/repo/src/main/java/com/example/Codec.java', '/repo')).toBe('src/main/…/example/Codec.java');
+    expect(shortenPath('/repo/src/app.ts', '/repo')).toBe('src/app.ts');
+    expect(shortenPath('/data/assistant/files/c1/报告.md', '/repo')).toBe('报告.md');
+    expect(summarizeCommand('grep -n foo src/\necho done')).toBe('grep -n foo src/');
+    expect(
+      summarizeCommand(
+        'grep -n "reqid\\|reqId\\|ReqId\\|addHeaderDataFromInnerMap\\|innerKey->reqId" src/main/java/com/spdb/upfs/unionpay/',
+      ),
+    ).toBe('grep "reqid|reqId|ReqId|addHeade… · src/main/…/upfs/unionpay/');
+    expect(summarizeCommand('mvn -pl codec-core test -Dtest=CompareCommandTest -DfailIfNoTests=false')).toBe(
+      'mvn codec-core test · CompareCommandTest',
+    );
+    expect(summarizeCommand('pnpm --filter @aw/web exec vitest run apps/web/src/features/assistant/')).toBe(
+      'pnpm vitest run apps/web/…/features/assistant/',
+    );
+    expect(summarizeCommand('git status --short --branch')).toBe('git status --short --branch');
   });
 
   it('用户自己的 MCP 工具显示为外部工具', () => {

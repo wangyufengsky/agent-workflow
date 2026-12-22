@@ -1,7 +1,8 @@
 import { type TranscriptEntry, TranscriptEntryKind, TranscriptSystemEvent } from '@aw/shared';
 import { describe, expect, it } from 'vitest';
 import { actionGroupSummary, toolActionLabel } from '../../copy/attempts.ts';
-import { lineDelta, type StreamItem, streamItems } from './stream-items.ts';
+import { partStartTimes } from '../attempts/attempt.queries.ts';
+import { lineDelta, type StreamItem, streamItems, thinkingSeconds } from './stream-items.ts';
 
 let seq = 0;
 const at = (s: number) => s * 1000;
@@ -178,5 +179,33 @@ describe('lineDelta', () => {
     expect(lineDelta('', 'x\ny\n')).toEqual({ added: 2, removed: 0 });
     expect(lineDelta('a\nb\nc\n', 'a\nc\n')).toEqual({ added: 0, removed: 1 });
     expect(lineDelta('same', 'same')).toEqual({ added: 0, removed: 0 });
+  });
+});
+
+describe('thinkingSeconds', () => {
+  it('有首条分片时间时按实际流式跨度计时，不包含前置等待', () => {
+    const firstChunk: TranscriptEntry = {
+      seq: 10,
+      ts: 234_000,
+      partId: 'think-1',
+      kind: TranscriptEntryKind.Reasoning,
+      data: { text: 'Start ', offset: 0 },
+    };
+    const lastChunk: TranscriptEntry = {
+      seq: 11,
+      ts: 276_000,
+      partId: 'think-1',
+      kind: TranscriptEntryKind.Reasoning,
+      data: { text: 'End', offset: 6 },
+    };
+    const prev: TranscriptEntry = {
+      seq: 9,
+      ts: 0,
+      kind: TranscriptEntryKind.UserMessage,
+      data: { text: 'hi' },
+    };
+    const starts = partStartTimes([{ entries: [prev, firstChunk, lastChunk], lastSeq: 11 }], []);
+    expect(thinkingSeconds([prev, lastChunk], starts).get('think-1')).toBe(42);
+    expect(thinkingSeconds([prev, lastChunk]).get('think-1')).toBe(276);
   });
 });

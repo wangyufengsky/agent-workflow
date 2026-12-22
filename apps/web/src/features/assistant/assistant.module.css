@@ -480,6 +480,30 @@
   background: var(--fill-3);
   color: var(--ink-2);
 }
+.usageChip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  font: 500 var(--fs-xs) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+  transition: background var(--t-fast);
+}
+.usageChip[data-level="warn"] {
+  color: var(--warn);
+  background: var(--warn-fill);
+}
+.usageChip[data-level="danger"] {
+  color: var(--danger);
+  background: var(--danger-fill);
+}
+.usageChip:hover {
+  filter: brightness(0.96);
+}
 /* Both open upwards from their button (the implicit anchor of popovertarget), flipping down when there is no room. */
 .addMenu,
 .usagePop {

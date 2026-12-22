@@ -90,6 +90,22 @@ export function transcriptEntries(
   return entries;
 }
 
+/** Tracks the earliest timestamp seen for each streamed `partId` across history pages and live chunks. */
+export function partStartTimes(
+  pages: readonly Pick<TranscriptPage, 'entries' | 'lastSeq'>[],
+  live: readonly TranscriptEntry[],
+): Map<string, number> {
+  const starts = new Map<string, number>();
+  const record = (entry: TranscriptEntry) => {
+    if (!('partId' in entry)) return;
+    const prev = starts.get(entry.partId);
+    if (prev === undefined || entry.ts < prev) starts.set(entry.partId, entry.ts);
+  };
+  for (const page of pages) for (const entry of page.entries) record(entry);
+  for (const entry of live) record(entry);
+  return starts;
+}
+
 /** SSE: lines of a stream someone has open are kept until its pages are read again. */
 export function appendTranscript(qc: QueryClient, source: TranscriptSource, entries: readonly TranscriptEntry[]): void {
   if (qc.getQueryCache().find({ queryKey: source.key, exact: false }) === undefined) return;
@@ -109,7 +125,11 @@ export function useTranscript(source: TranscriptSource, enabled = true) {
     () => (pages.data === undefined ? [] : transcriptEntries(pages.data.pages, live.data ?? [])),
     [pages.data, live.data],
   );
-  return { pages, entries };
+  const partStarts = useMemo(
+    () => (pages.data === undefined ? new Map<string, number>() : partStartTimes(pages.data.pages, live.data ?? [])),
+    [pages.data, live.data],
+  );
+  return { pages, entries, partStarts };
 }
 
 /**
