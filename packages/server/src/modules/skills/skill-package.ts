@@ -43,6 +43,7 @@ export function checkFiles(files: SkillFile[], directories = new Set<string>()) 
 }
 
 export async function unzipSkill(zip: string, filename: string) {
+  checkSize(Buffer.byteLength(zip, 'base64'), 1, filename);
   const files: SkillFile[] = [];
   const directories = new Set<string>();
   let size = 0;

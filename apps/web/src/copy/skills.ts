@@ -1,5 +1,12 @@
 import { SKILL_PACKAGE_MAX_BYTES, SKILL_PACKAGE_MAX_FILES, type SkillIssue, USER_SKILL_MAX_CHARS } from '@aw/shared';
 
+const MIB = 1024 * 1024;
+const packageLimit = `${SKILL_PACKAGE_MAX_BYTES / MIB} MiB`;
+const packageSize = (bytes: number) => {
+  const size = Number((bytes / MIB).toFixed(2));
+  return size * MIB > SKILL_PACKAGE_MAX_BYTES ? `${size} MiB` : `${bytes.toLocaleString('zh-CN')} 字节`;
+};
+
 const issueReasons: Record<SkillIssue['reason'], string> = {
   frontmatter: '请用两行 --- 包住 YAML 头，并在下方填写 Markdown 正文。',
   yaml: 'YAML 格式有误，请检查缩进、冒号和引号。',
@@ -10,7 +17,7 @@ const issueReasons: Record<SkillIssue['reason'], string> = {
   link: '请将链接或特殊文件替换成普通文件。',
   path: '请使用包内相对路径，以 / 分隔目录，去掉 .. 和盘符。',
   conflict: '文件重名或与目录同名，请改名后重试。',
-  size: `展开后最多 ${SKILL_PACKAGE_MAX_FILES} 个文件、共 ${SKILL_PACKAGE_MAX_BYTES / 1024 / 1024} MiB。`,
+  size: `超出 Skill 包限制。展开后总大小不能超过 ${packageLimit}，最多 ${SKILL_PACKAGE_MAX_FILES} 个文件。`,
   utf8: '请将入口另存为 UTF-8 编码。',
   length: `入口正文和 YAML 头合计最多 ${USER_SKILL_MAX_CHARS} 个字符。`,
   missing: '未找到此文件，请核对包内路径和文件名。',
@@ -118,7 +125,9 @@ export const SKILLS_COPY = {
   rename: '改名或移动',
   removeFile: '移除文件',
   duplicateFile: '这个路径已经有文件，请换一个路径或选择原文件进行替换。',
-  maxPackage: (mb: number, count: number) => `每次导入最多 ${count} 个文件，展开后合计不超过 ${mb} MB。`,
+  tooManyFiles: (count: number) => `选中了 ${count} 个文件，最多可导入 ${SKILL_PACKAGE_MAX_FILES} 个文件。`,
+  tooLarge: (bytes: number, zip?: string) =>
+    `${zip ? `「${zip}」` : '所选文件合计'}为 ${packageSize(bytes)}，超过 ${packageLimit} 上限。请缩小技能包后重试。`,
   pathError: ({ path, reason }: SkillIssue) => `「${path}」${issueReasons[reason]}`,
   importFailed: '读取文件失败，请检查文件权限后重试。',
   editFiles: '编辑文件',
@@ -129,6 +138,7 @@ export const SKILLS_COPY = {
   deleteTitle: (name: string) => `删除 ${name}？`,
   deleteHint: '删除后会解除角色授权和原流程绑定，新的任务和对话无法再选用。已有任务和消息仍可查看原版本。',
   save: '保存 Skill',
+  saved: (name: string, version: number) => `已保存 ${name} · v${version}`,
   cancel: '取消',
   source: 'SKILL.md',
   sourceHint: '在 YAML 头中填写英文短名和用途，再用 Markdown 写下可复用的步骤。',

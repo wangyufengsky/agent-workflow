@@ -34,7 +34,7 @@ export const userSkillSchema = skillRefSchema.extend({
 export type UserSkillDTO = z.infer<typeof userSkillSchema>;
 
 export const skillIdsSchema = z.array(z.uuid()).max(SKILL_SELECTION_MAX);
-export const SKILL_PACKAGE_MAX_BYTES = 32 * 1024 * 1024;
+export const SKILL_PACKAGE_MAX_BYTES = 128 * 1024 * 1024;
 export const SKILL_PACKAGE_MAX_FILES = 2048;
 // Base64 正文外另有转义后的入口、路径和 JSON 元数据。
 export const SKILL_REQUEST_MAX_BYTES = SKILL_PACKAGE_MAX_BYTES * 2;

@@ -14,6 +14,7 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { toast } from '../../components/toast.tsx';
 import { GENERATE_COPY as G } from '../../copy/skill-generation.ts';
 import { SKILLS_COPY as C } from '../../copy/skills.ts';
 import { fileContent, SkillFiles } from './skill-files.tsx';
@@ -83,10 +84,8 @@ export function SkillEditor({
   const cache = useQueryClient();
   const [conflict, setConflict] = useState(draft.name);
   const existing = draft.id === undefined ? library.find((skill) => skill.name === conflict) : undefined;
-  const queries = existing ? [skillVersionQuery(existing.id, existing.version)] : [];
-  const [previous] = useQueries({ queries });
-  const changes = changeList(draft.id ? draft : previous?.data, source, files);
   const save = useMutation({
+    gcTime: 0,
     mutationFn: (update: boolean) => {
       const payload = { source, files, origin: draft.origin, projectId: draft.projectId };
       const target = update ? existing : draft;
@@ -102,12 +101,17 @@ export function SkillEditor({
       )
         setConflict(error.details.name);
     },
-    onSuccess: async ({ id }) => {
+    onSuccess: async ({ id, name, version }) => {
       await cache.invalidateQueries({ queryKey: queryKeys.skills });
       onSaved(id);
       onClose();
+      toast(C.saved(name, version));
     },
   });
+  // 保存后列表先刷新、编辑器再关闭，此时同名条目就是刚保存的包，无需再下载一遍。
+  const queries = existing ? [{ ...skillVersionQuery(existing.id, existing.version), enabled: !save.isPending }] : [];
+  const [previous] = useQueries({ queries });
+  const changes = changeList(draft.id ? draft : previous?.data, source, files);
   const invalid = source.trim() === '' || source.length > USER_SKILL_MAX_CHARS;
   return (
     <Dialog

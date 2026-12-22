@@ -853,9 +853,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | 操作 | 方法与路径 | 输入、结果与风险 |
 | --- | --- | --- |
 | `skills.discover` | GET `/skills/discover` | 可选 projectId。读候选 items 与 issues（路径和原因），不启用。 |
-| `skills.preview` | POST `/skills/preview` | 读。input 接受 files、zip 与 filename，或 location 与可选 projectId。返回按入口拆分的 items。 |
+| `skills.preview` | POST `/skills/preview` | 读。input 接受 files、zip 与 filename，或 location 与可选 projectId。ZIP 本身和展开后总大小各限 128 MiB，最多 2,048 个文件。返回按入口拆分的 items。 |
 | `skills.getVersion` | GET `/skills/:id/versions/:version` | 读指定版本的 source、files、来源、名称和版本列表。删除后仍能从历史消息和任务按原 ID 读取已发布版本。 |
-| `skills.create`、`skills.update` | POST `/skills`、PUT `/skills/:id` | 写。入口 source 之外可传 files（相对 path 和 Base64 data）、origin、projectId。更新可带 baseVersion 阻止覆盖已发布的新版本。范围设置另接受 assistantAuto。 |
+| `skills.create`、`skills.update` | POST `/skills`、PUT `/skills/:id` | 写。入口 source 之外可传 files（相对 path 和 Base64 data）、origin、projectId。合计大小和文件数与预览相同，预览、创建和更新的请求体上限均为 256 MiB。更新可带 baseVersion 阻止覆盖已发布的新版本。范围设置另接受 assistantAuto。 |
 | `assistant.update` | PATCH `/assistant/conversations/:id` | 按需改 title、pinned、archived、modelPreference，返回最新对话。偏好为 model 与 variant，传 null 恢复跟随全局。创建对话也可指定偏好。 |
 | `assistant.search` | GET `/assistant/search` | 读。q 为普通文本，offset 从 0 开始，每页 30 条。返回 items（id、seq、partId、snippet）与 nextOffset。标题命中的 seq 为空。 |
 | `browser.listPersonalBrowser` | GET `/browser/personal` | 读 tabs 与 downloads。 |
