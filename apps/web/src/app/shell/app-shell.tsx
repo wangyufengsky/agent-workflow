@@ -108,11 +108,26 @@ export function AppShell() {
       id: 'newConversation',
       group: PALETTE_COPY.groupActions,
       label: C.newConversation,
+      icon: 'edit',
+      ...(home ? { shortcut: `${MOD_KEY}N` } : {}),
       run: sessions.newConversation,
     },
-    { id: 'sidebar', group: PALETTE_COPY.groupActions, label: open ? C.closeSidebar : C.openSidebar, run: toggle },
-    { id: 'terminal', group: PALETTE_COPY.groupActions, label: C.terminal, run: () => tool('terminal') },
-    { id: 'archive', group: PALETTE_COPY.groupActions, label: C.archive, run: sessions.archive },
+    {
+      id: 'sidebar',
+      group: PALETTE_COPY.groupActions,
+      label: open ? C.closeSidebar : C.openSidebar,
+      icon: 'layers',
+      shortcut: `${MOD_KEY}B`,
+      run: toggle,
+    },
+    {
+      id: 'terminal',
+      group: PALETTE_COPY.groupActions,
+      label: C.terminal,
+      icon: 'terminal',
+      run: () => tool('terminal'),
+    },
+    { id: 'archive', group: PALETTE_COPY.groupActions, label: C.archive, icon: 'archive', run: sessions.archive },
   ];
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

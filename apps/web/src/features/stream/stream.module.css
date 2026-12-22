@@ -312,9 +312,9 @@ button.thinkingHead:hover {
 }
 .thinkingBody,
 .thinkingTail {
-  margin: 4px 0 6px 8px;
-  padding: 2px 0 2px 12px;
-  box-shadow: inset 2px 0 0 var(--line-2);
+  margin: 4px 0 6px 9px;
+  padding: 4px 0 4px var(--s-3);
+  border-left: 1.5px solid var(--line-2);
   font-size: 13px;
   line-height: 1.65;
   color: var(--sub);
@@ -340,15 +340,19 @@ button.thinkingHead:hover {
   align-items: center;
   gap: var(--s-2);
   min-height: 30px;
-  padding: 0 var(--s-2);
+  padding: 2px var(--s-2);
   border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   color: var(--ink-2);
   text-align: left;
   min-width: 0;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
 }
 button.actionHead:hover {
   background: var(--fill-2);
+  color: var(--ink);
 }
 .actionMark {
   flex: none;
@@ -393,8 +397,12 @@ button.actionHead:hover {
 .subject {
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
   color: var(--sub);
+  background: var(--fill-2);
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -425,7 +433,9 @@ button.actionHead:hover {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin: 2px 0 6px 34px;
+  margin: var(--s-1) 0 6px 16px;
+  padding: 2px 0 2px var(--s-3);
+  border-left: 1.5px solid var(--line-2);
 }
 .rawLabel {
   font-size: var(--fs-xs);
@@ -472,9 +482,12 @@ button.actionHead:hover {
   color: var(--ok);
 }
 .groupBody {
-  margin-left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 4px 15px;
   padding-left: var(--s-2);
-  box-shadow: inset 1px 0 0 var(--line-2);
+  border-left: 1.5px solid var(--line-2);
 }
 
 /* 其他 */

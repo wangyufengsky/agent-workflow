@@ -47,6 +47,18 @@
 .box[data-mode="ask"] {
   border-radius: var(--r-xl);
   background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--shadow-card),
+    0 6px 24px color-mix(in srgb, var(--shade) 45%, transparent),
+    0 1px 3px color-mix(in srgb, var(--shade-2) 38%, transparent);
+}
+.box[data-mode="ask"]:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--accent-line),
+    var(--ring),
+    var(--shadow-card),
+    0 8px 30px color-mix(in srgb, var(--shade) 50%, transparent);
 }
 .box[data-mode="ask"] .input {
   min-height: var(--s-12);

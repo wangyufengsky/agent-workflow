@@ -10,4 +10,7 @@ export const PALETTE_COPY = {
   groupKnowledge: '知识问答',
   groupDesigns: '项目设计',
   switchTheme: '切换主题：',
+  hintSelect: '选择',
+  hintOpen: '打开',
+  hintClose: '关闭',
 } as const;

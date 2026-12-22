@@ -173,7 +173,8 @@
   .statusDot {
     animation: none;
   }
-  .projectCount {
+  .projectCount,
+  .resize {
     transition: none;
   }
 }
@@ -232,23 +233,28 @@
   appearance: none;
   position: absolute;
   inset-block: 0;
-  left: -3px;
-  width: 6px;
+  left: -4px;
+  width: 8px;
   height: 100%;
   margin: 0;
-  background: transparent;
+  /* pane.tsx renders <input type="range"> where ::after is suppressed; draw the centered 2px rail directly. */
+  background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
   cursor: col-resize;
   touch-action: none;
   z-index: 1;
 }
 .resize[data-left] {
   left: auto;
-  right: -3px;
+  right: -4px;
 }
 .resize::-webkit-slider-thumb {
   appearance: none;
 }
 .resize:hover,
-.resize:focus-visible {
-  background: var(--accent-line);
+.resize:focus-visible,
+.resize:active {
+  opacity: 0.65;
+  outline-offset: 0;
 }

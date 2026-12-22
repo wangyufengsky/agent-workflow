@@ -1,8 +1,7 @@
-import { type Settings, themePreferenceSchema } from '@aw/shared';
+import type { Settings } from '@aw/shared';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Panel } from '../../components/panel.tsx';
 import { SETTINGS_COPY as C } from '../../copy/settings.ts';
-import { THEME_LABEL } from '../../copy/themes.ts';
 import { AboutPanel } from './about-panel.tsx';
 import { AssistantSettings } from './assistant-settings.tsx';
 import { ClickhouseSettings } from './clickhouse-settings.tsx';
@@ -12,6 +11,7 @@ import { HostingAccountsSettings } from './hosting-accounts.tsx';
 import { NetworkSettings } from './network-settings.tsx';
 import { Segmented } from './setting-inputs.tsx';
 import { useSettings, useUpdateSettings } from './settings.queries.ts';
+import { ThemePicker } from './theme-picker.tsx';
 import { WebsiteSettings } from './website-settings.tsx';
 
 export function SettingsPage() {
@@ -28,12 +28,7 @@ export function SettingsPage() {
         <Panel title={C.appearance}>
           <div className="field">
             <span className="label">{C.theme}</span>
-            <Segmented
-              label={C.theme}
-              value={settings['ui.theme']}
-              options={themePreferenceSchema.options.map((t) => ({ value: t, label: THEME_LABEL[t] }))}
-              onChange={(t) => set({ 'ui.theme': t })}
-            />
+            <ThemePicker label={C.theme} value={settings['ui.theme']} onChange={(t) => set({ 'ui.theme': t })} />
             <p className="hint">{C.themeHint}</p>
           </div>
           <div className="row">

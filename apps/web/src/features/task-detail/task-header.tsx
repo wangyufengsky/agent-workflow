@@ -76,53 +76,83 @@ export function TaskHeader({ task, details, onDetailsChange }: Props) {
         {C.back}
       </Link>
       <div className={styles.titleRow}>
-        <h1 className="title grow">{task.title}</h1>
-        <TaskBadge
-          group={task.displayGroup}
-          archived={task.archivedAt !== null}
-          label={task.status === TaskStatus.Review ? reviewLabel : undefined}
-        />
-        <PermissionPicker
-          scope="task"
-          disabled={finished || permission.isPending}
-          value={task.permissionMode ?? PermissionMode.Ask}
-          onChange={(permissionMode) => permission.mutate({ id: task.id, permissionMode })}
-        />
-        {permission.isError && <ErrorState error={permission.error} />}
-        <Button variant="ghost" size="sm" icon="layers" onClick={() => onDetailsChange(!details)}>
-          {details ? C.hideDetails : C.showDetails}
-        </Button>
-        <TaskRunActions task={task} />
-        {finished && task.archivedAt === null && (
-          <Button
-            variant="ghost"
-            icon="archive"
-            pending={archive.isPending}
-            onClick={() => archive.mutate(task.id, { onSuccess: () => toast(C.archived) })}
-          >
-            {C.archive}
+        <div className={styles.titleGroup}>
+          <h1 className="title">{task.title}</h1>
+          <TaskBadge
+            group={task.displayGroup}
+            archived={task.archivedAt !== null}
+            label={task.status === TaskStatus.Review ? reviewLabel : undefined}
+          />
+        </div>
+        <div className={styles.titleActions}>
+          <PermissionPicker
+            scope="task"
+            disabled={finished || permission.isPending}
+            value={task.permissionMode ?? PermissionMode.Ask}
+            onChange={(permissionMode) => permission.mutate({ id: task.id, permissionMode })}
+          />
+          {permission.isError && <ErrorState error={permission.error} />}
+          <Button variant="ghost" size="sm" icon="layers" onClick={() => onDetailsChange(!details)}>
+            {details ? C.hideDetails : C.showDetails}
           </Button>
-        )}
-        {task.archivedAt !== null && (
-          <Button
-            variant="ghost"
-            icon="undo"
-            pending={unarchive.isPending}
-            onClick={() => unarchive.mutate(task.id, { onSuccess: () => toast(C.unarchived) })}
-          >
-            {C.unarchive}
-          </Button>
-        )}
-        {finished && (
-          <Button variant="ghost" icon="trash" onClick={() => setDeleting(true)}>
-            {C.delete}
-          </Button>
-        )}
+          <TaskRunActions task={task} />
+          {finished && task.archivedAt === null && (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="archive"
+              pending={archive.isPending}
+              onClick={() => archive.mutate(task.id, { onSuccess: () => toast(C.archived) })}
+            >
+              {C.archive}
+            </Button>
+          )}
+          {task.archivedAt !== null && (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="undo"
+              pending={unarchive.isPending}
+              onClick={() => unarchive.mutate(task.id, { onSuccess: () => toast(C.unarchived) })}
+            >
+              {C.unarchive}
+            </Button>
+          )}
+          {finished && (
+            <Button variant="ghost" size="sm" icon="trash" onClick={() => setDeleting(true)}>
+              {C.delete}
+            </Button>
+          )}
+        </div>
       </div>
-      <span className="hint">
-        {C.meta(task.key, task.project.name, task.workflow.name)}
-        {task.archivedAt !== null && ` · ${C.archivedOn(formatDateTime(task.archivedAt))}`}
-      </span>
+      <div className={styles.metaRow}>
+        <div className={styles.metaInfo}>
+          <span className="hint">
+            {C.meta(task.key, task.project.name, task.workflow.name)}
+            {task.archivedAt !== null && ` · ${C.archivedOn(formatDateTime(task.archivedAt))}`}
+          </span>
+          <CollaborationOrigin kind="task" id={task.id} />
+        </div>
+        <div className={styles.metaActions}>
+          <SkillGenerator task={task} />
+          {task.attachments.map(
+            ({ id, origin }) =>
+              origin !== null &&
+              'kind' in origin &&
+              origin.kind === AttachmentSource.KnowledgeAnswer && (
+                <Link
+                  key={id}
+                  to={ROUTES.knowledgeConversation}
+                  params={{ conversationId: origin.conversationId }}
+                  search={{ turn: origin.turnId }}
+                  className="btn ghost sm"
+                >
+                  {KNOWLEDGE_COPY.openTaskSource}
+                </Link>
+              ),
+          )}
+        </div>
+      </div>
       {details && (
         <span className="hint">
           {C.executionDetails(
@@ -146,26 +176,8 @@ export function TaskHeader({ task, details, onDetailsChange }: Props) {
         </div>
       )}
       {task.skills !== undefined && <UsedSkills label={SKILLS_COPY.available} skills={task.skills} />}
-      <CollaborationOrigin kind="task" id={task.id} />
-      <SkillGenerator task={task} />
       {/* In the header, which stays as the task moves on: the main area below changes its layout by state. */}
       {task.attachments.length > 0 && <SentAttachments attachments={task.attachments} />}
-      {task.attachments.map(
-        ({ id, origin }) =>
-          origin !== null &&
-          'kind' in origin &&
-          origin.kind === AttachmentSource.KnowledgeAnswer && (
-            <Link
-              key={id}
-              to={ROUTES.knowledgeConversation}
-              params={{ conversationId: origin.conversationId }}
-              search={{ turn: origin.turnId }}
-              className="btn ghost sm"
-            >
-              {KNOWLEDGE_COPY.openTaskSource}
-            </Link>
-          ),
-      )}
       {WORKING.includes(task.status) && <Progress task={task} doing={doing} />}
       {task.status === TaskStatus.Draft && <span className="hint">{C.draft}</span>}
       {archive.isError && <ErrorState error={archive.error} />}

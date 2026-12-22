@@ -17,7 +17,7 @@
   max-height: min(70dvh, var(--reader-available-height, 70dvh));
   padding: var(--s-2);
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--panel);
 }
 
@@ -110,7 +110,7 @@
   overflow: auto;
   max-height: 70vh;
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--panel);
 }
 
@@ -154,9 +154,15 @@
 }
 
 .hunk td {
-  padding: 2px var(--s-3);
-  background: var(--fill-2);
-  color: var(--sub);
+  padding: 5px var(--s-3);
+  background: var(--surface);
+  color: var(--muted);
+  border-block: 1px solid var(--line);
+  font-size: var(--fs-xs);
+}
+
+.hunk:first-child td {
+  border-top: 0;
 }
 
 .no {
@@ -194,6 +200,20 @@
 
 .code[data-kind="none"] {
   background: var(--fill-1);
+}
+
+.inlineAdd {
+  background: color-mix(in srgb, var(--ok) 26%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.inlineDel {
+  background: color-mix(in srgb, var(--danger) 26%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
 }
 
 /* Review findings on lines (27 §4.5): a dot by the line number, a bar along the code; the focused line is tinted. */
@@ -349,9 +369,17 @@
 }
 
 .editLabel {
+  display: inline-block;
   margin-inline-start: var(--s-3);
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--fill-2);
   color: var(--sub);
-  font-size: var(--fs-xs);
+  font-family: var(--font);
+  font-size: 11px;
+  line-height: 1.5;
+  user-select: none;
+  vertical-align: middle;
 }
 
 .reviewNote {
