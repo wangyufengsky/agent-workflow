@@ -223,7 +223,7 @@
   min-width: 0;
 }
 .item[data-enter="true"] {
-  animation: item-in 0.32s var(--ease) both;
+  animation: item-in 0.32s var(--ease) backwards;
 }
 @keyframes item-in {
   from {
