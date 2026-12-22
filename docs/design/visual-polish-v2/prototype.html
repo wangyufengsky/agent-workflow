@@ -1,0 +1,2277 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="aw-light" data-serif="off" data-align="left" data-inline-diff="on">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Workflow · 界面视觉精修交互稿</title>
+<style>
+/* ==========================================================================
+   Agent Workflow Design Tokens — Original Brand Identity (Indigo Slate)
+   借鉴克制排版、文档流层次与微交互质感，保留 Agent Workflow 自身品牌色与三节点标志
+   ========================================================================== */
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "DM Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "New York", "Newsreader", "Source Serif 4", "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
+  --r-pill: 999px;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-spring: cubic-bezier(0.32, 1.24, 0.52, 1);
+  --t-fast: 150ms;
+  --t-mid: 240ms;
+
+  --sidebar-w: 246px;
+  --diff-w: 470px;
+  --header-h: 52px;
+}
+
+/* ---------- Agent Workflow Light（素纸浅色 · 沉稳靛蓝） ---------- */
+[data-theme="aw-light"] {
+  color-scheme: light;
+  --bg: #f9f9fb;
+  --bg-sunken: #f2f3f7;
+  --sidebar: #f2f3f6;
+  --surface: #f4f5f8;
+  --panel: #ffffff;
+  --raised: #ffffff;
+  --overlay: #ffffff;
+  --bubble: #eff1f6;
+  --bubble-border: rgba(24, 30, 48, 0.06);
+
+  --fill-1: rgba(24, 30, 48, 0.025);
+  --fill-2: rgba(24, 30, 48, 0.048);
+  --fill-3: rgba(24, 30, 48, 0.075);
+  --fill-4: rgba(24, 30, 48, 0.11);
+
+  --line: rgba(24, 30, 48, 0.085);
+  --line-2: rgba(24, 30, 48, 0.13);
+  --line-3: rgba(24, 30, 48, 0.22);
+
+  --ink: #171a24;
+  --ink-2: #313647;
+  --sub: #5c6378;
+  --muted: #7c8396;
+  --faint: #a4abb8;
+
+  /* Agent Workflow signature indigo */
+  --accent: #3d5be0;
+  --accent-ink: #2c46bd;
+  --accent-hover: #324ecc;
+  --accent-fill: rgba(61, 91, 224, 0.09);
+  --accent-line: rgba(61, 91, 224, 0.30);
+
+  --primary-bg: #171a24;
+  --primary-ink: #ffffff;
+  --primary-hover: #2c3142;
+
+  --ok: #1f7a4c;
+  --ok-fill: rgba(31, 122, 76, 0.095);
+  --ok-strong: rgba(31, 122, 76, 0.22);
+  --ok-line: rgba(31, 122, 76, 0.28);
+
+  --warn: #a46012;
+  --warn-fill: rgba(164, 96, 18, 0.095);
+  --warn-line: rgba(164, 96, 18, 0.28);
+
+  --danger: #c43d44;
+  --danger-fill: rgba(196, 61, 68, 0.09);
+  --danger-strong: rgba(196, 61, 68, 0.20);
+  --danger-line: rgba(196, 61, 68, 0.28);
+
+  --wait: #6d4ec2;
+  --wait-fill: rgba(109, 78, 194, 0.095);
+
+  --shadow-composer: 0 4px 20px rgba(23, 26, 36, 0.05), 0 1px 2px rgba(23, 26, 36, 0.04);
+  --shadow-composer-focus: 0 6px 26px rgba(61, 91, 224, 0.09), 0 0 0 3px rgba(61, 91, 224, 0.12);
+  --shadow-pop: 0 18px 46px rgba(18, 22, 34, 0.13), 0 0 0 1px rgba(18, 22, 34, 0.06);
+  --shadow-card: 0 1px 2px rgba(18, 22, 34, 0.03);
+  --scrim: rgba(18, 22, 34, 0.28);
+  --frost: rgba(255, 255, 255, 0.88);
+  --rail-line: rgba(24, 30, 48, 0.12);
+
+  --syn-kw: #3652c9;
+  --syn-str: #1f7a4c;
+  --syn-fn: #6d4ec2;
+  --syn-num: #a46012;
+  --syn-com: #8a91a4;
+}
+
+/* ---------- Agent Workflow Dark（墨岩深色 · 柔和电靛） ---------- */
+[data-theme="aw-dark"] {
+  color-scheme: dark;
+  --bg: #111216;
+  --bg-sunken: #0b0c0f;
+  --sidebar: #15171c;
+  --surface: #181a20;
+  --panel: #1b1d24;
+  --raised: #22252e;
+  --overlay: #22252e;
+  --bubble: #1f222b;
+  --bubble-border: rgba(232, 237, 255, 0.07);
+
+  --fill-1: rgba(232, 237, 255, 0.025);
+  --fill-2: rgba(232, 237, 255, 0.05);
+  --fill-3: rgba(232, 237, 255, 0.08);
+  --fill-4: rgba(232, 237, 255, 0.125);
+
+  --line: rgba(232, 237, 255, 0.08);
+  --line-2: rgba(232, 237, 255, 0.13);
+  --line-3: rgba(232, 237, 255, 0.22);
+
+  --ink: #eef0f6;
+  --ink-2: #d2d6e3;
+  --sub: #9aa1b4;
+  --muted: #788096;
+  --faint: #555c70;
+
+  --accent: #7f9bff;
+  --accent-ink: #a8bcff;
+  --accent-hover: #91a9ff;
+  --accent-fill: rgba(127, 155, 255, 0.13);
+  --accent-line: rgba(127, 155, 255, 0.36);
+
+  --primary-bg: #eef0f6;
+  --primary-ink: #111216;
+  --primary-hover: #ffffff;
+
+  --ok: #65c795;
+  --ok-fill: rgba(101, 199, 149, 0.12);
+  --ok-strong: rgba(101, 199, 149, 0.26);
+  --ok-line: rgba(101, 199, 149, 0.34);
+
+  --warn: #ebb966;
+  --warn-fill: rgba(235, 185, 102, 0.12);
+  --warn-line: rgba(235, 185, 102, 0.32);
+
+  --danger: #f08088;
+  --danger-fill: rgba(240, 128, 136, 0.12);
+  --danger-strong: rgba(240, 128, 136, 0.26);
+  --danger-line: rgba(240, 128, 136, 0.34);
+
+  --wait: #bca4f2;
+  --wait-fill: rgba(188, 164, 242, 0.13);
+
+  --shadow-composer: 0 8px 28px rgba(0, 0, 0, 0.36), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  --shadow-composer-focus: 0 10px 34px rgba(0, 0, 0, 0.42), 0 0 0 3px rgba(127, 155, 255, 0.18);
+  --shadow-pop: 0 22px 58px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(232, 237, 255, 0.08);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+  --scrim: rgba(0, 0, 0, 0.56);
+  --frost: rgba(24, 26, 32, 0.90);
+  --rail-line: rgba(232, 237, 255, 0.12);
+
+  --syn-kw: #9db4ff;
+  --syn-str: #74cf9f;
+  --syn-fn: #c5b0f8;
+  --syn-num: #ebb966;
+  --syn-com: #70788d;
+}
+
+/* ---------- 暖纸浅色（保留原有可选暖纸皮肤，使用中性青石绿/棕点缀） ---------- */
+[data-theme="aw-paper"] {
+  color-scheme: light;
+  --bg: #f8f7f3;
+  --bg-sunken: #f0eee8;
+  --sidebar: #eeede7;
+  --surface: #f3f1eb;
+  --panel: #fffefa;
+  --raised: #fffefa;
+  --overlay: #ffffff;
+  --bubble: #eeece5;
+  --bubble-border: rgba(45, 42, 37, 0.06);
+
+  --fill-1: rgba(45, 42, 37, 0.025);
+  --fill-2: rgba(45, 42, 37, 0.045);
+  --fill-3: rgba(45, 42, 37, 0.07);
+  --fill-4: rgba(45, 42, 37, 0.105);
+
+  --line: rgba(45, 42, 37, 0.09);
+  --line-2: rgba(45, 42, 37, 0.14);
+  --line-3: rgba(45, 42, 37, 0.22);
+
+  --ink: #252420;
+  --ink-2: #3b3933;
+  --sub: #656159;
+  --muted: #827d74;
+  --faint: #a7a197;
+
+  /* Sage-teal / pine accent — warm paper without looking like another product */
+  --accent: #276e5c;
+  --accent-ink: #1e5749;
+  --accent-hover: #205c4d;
+  --accent-fill: rgba(39, 110, 92, 0.095);
+  --accent-line: rgba(39, 110, 92, 0.30);
+
+  --primary-bg: #252420;
+  --primary-ink: #ffffff;
+  --primary-hover: #3a3832;
+
+  --ok: #276e5c;
+  --ok-fill: rgba(39, 110, 92, 0.10);
+  --ok-strong: rgba(39, 110, 92, 0.23);
+  --ok-line: rgba(39, 110, 92, 0.30);
+
+  --warn: #945916;
+  --warn-fill: rgba(148, 89, 22, 0.10);
+  --warn-line: rgba(148, 89, 22, 0.30);
+
+  --danger: #ad413a;
+  --danger-fill: rgba(173, 65, 58, 0.095);
+  --danger-strong: rgba(173, 65, 58, 0.22);
+  --danger-line: rgba(173, 65, 58, 0.30);
+
+  --wait: #65528d;
+  --wait-fill: rgba(101, 82, 141, 0.10);
+
+  --shadow-composer: 0 4px 20px rgba(45, 42, 37, 0.055), 0 1px 2px rgba(45, 42, 37, 0.04);
+  --shadow-composer-focus: 0 6px 26px rgba(39, 110, 92, 0.09), 0 0 0 3px rgba(39, 110, 92, 0.12);
+  --shadow-pop: 0 18px 46px rgba(37, 36, 32, 0.13), 0 0 0 1px rgba(37, 36, 32, 0.07);
+  --shadow-card: 0 1px 2px rgba(37, 36, 32, 0.035);
+  --scrim: rgba(37, 36, 32, 0.28);
+  --frost: rgba(255, 254, 250, 0.90);
+  --rail-line: rgba(45, 42, 37, 0.13);
+
+  --syn-kw: #1e5749;
+  --syn-str: #3b6b3a;
+  --syn-fn: #46578c;
+  --syn-num: #945916;
+  --syn-com: #8d877d;
+}
+
+/* ==========================================================================
+   Base Reset & Typography
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 14px/1.6 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  transition: background var(--t-mid) var(--ease), color var(--t-mid) var(--ease);
+}
+button, input, textarea, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+h1, h2, h3, p { margin: 0; }
+code, pre { font-family: var(--font-mono); }
+* { scrollbar-width: thin; scrollbar-color: var(--fill-4) transparent; }
+
+.editorial {
+  font-family: var(--font-sans);
+  letter-spacing: -0.025em;
+}
+[data-serif="on"] .editorial {
+  font-family: var(--font-serif);
+  letter-spacing: -0.015em;
+}
+
+svg.ic {
+  width: 16px; height: 16px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.65;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+svg.ic.sm { width: 14px; height: 14px; }
+svg.ic.xs { width: 12px; height: 12px; }
+svg.ic.lg { width: 22px; height: 22px; }
+
+.mono { font-family: var(--font-mono); font-size: 0.9em; }
+.num { font-variant-numeric: tabular-nums; }
+.ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* Agent Workflow original 3-node rising flow animation (when running) */
+.wf-live-mark .n1 { animation: wf-node 1.5s var(--ease) infinite; }
+.wf-live-mark .n2 { animation: wf-node 1.5s var(--ease) 0.25s infinite; }
+.wf-live-mark .n3 { animation: wf-node 1.5s var(--ease) 0.5s infinite; }
+@keyframes wf-node {
+  0%, 100% { opacity: 0.35; }
+  40% { opacity: 1; }
+}
+
+/* ==========================================================================
+   App Shell
+   ========================================================================== */
+.app {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  height: 100vh;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ---------- Sidebar ---------- */
+.sidebar {
+  position: relative;
+  display: flex; flex-direction: column;
+  height: 100%; min-height: 0;
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+  padding: 10px;
+  user-select: none;
+  transition: background var(--t-mid) var(--ease);
+}
+
+.resize-handle {
+  position: absolute; top: 0; right: -4px; bottom: 0; width: 8px;
+  cursor: col-resize; z-index: 20;
+}
+.resize-handle::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px;
+  background: var(--accent); opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.resize-handle:hover::after,
+.resize-handle.dragging::after { opacity: 0.72; }
+
+.sb-top {
+  display: flex; align-items: center; gap: 6px;
+  padding: 2px 4px 10px 6px;
+}
+.brand {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-weight: 600; font-size: 14px; letter-spacing: -0.02em;
+  color: var(--ink); margin-right: auto;
+}
+.brand-mark {
+  width: 24px; height: 24px; border-radius: 7px;
+  display: grid; place-items: center;
+  background: var(--accent-fill);
+  color: var(--accent);
+}
+.ic-btn {
+  width: 28px; height: 28px; border-radius: var(--r-sm);
+  display: inline-grid; place-items: center;
+  color: var(--sub);
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.ic-btn:hover { background: var(--fill-3); color: var(--ink); }
+.ic-btn.active { background: var(--accent-fill); color: var(--accent-ink); }
+
+.sb-nav { display: flex; flex-direction: column; gap: 2px; }
+.nav-item {
+  width: 100%; display: flex; align-items: center; gap: 9px;
+  height: 33px; padding: 0 9px; border-radius: var(--r-sm);
+  color: var(--sub); font-size: 13.5px;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.nav-item:hover { background: var(--fill-2); color: var(--ink); }
+.nav-item.active { background: var(--fill-3); color: var(--ink); font-weight: 500; }
+.nav-kbd { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--faint); }
+
+/* Restrained neutral count; accent dot only for real blockers */
+.nav-count {
+  margin-left: auto;
+  font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums;
+  color: var(--muted); padding: 1px 6px; border-radius: var(--r-pill);
+  background: var(--fill-2);
+}
+.nav-count.urgent {
+  display: inline-flex; align-items: center; gap: 4px;
+  color: var(--accent-ink); background: var(--accent-fill);
+}
+.nav-count.urgent::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
+}
+
+.sb-scroll {
+  flex: 1; min-height: 0; overflow-y: auto;
+  margin-top: 12px; padding-right: 2px;
+  mask-image: linear-gradient(to bottom, black calc(100% - 18px), transparent 100%);
+}
+.sb-section { margin-bottom: 14px; }
+.sb-section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 4px 8px; font-size: 11.5px; font-weight: 500;
+  color: var(--muted); letter-spacing: 0.03em;
+}
+.sb-proj {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; height: 30px; padding: 0 8px; border-radius: var(--r-sm);
+  color: var(--ink-2); font-size: 13px; font-weight: 500;
+  transition: background var(--t-fast);
+}
+.sb-proj:hover { background: var(--fill-2); }
+.sb-proj .chev { color: var(--muted); transition: transform var(--t-fast) var(--ease); }
+.sb-proj.open .chev { transform: rotate(90deg); }
+.sb-proj .proj-cnt { margin-left: auto; font-size: 11px; font-family: var(--font-mono); color: var(--faint); }
+
+.sb-sessions { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 4px; }
+.sb-session {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  width: 100%; height: 31px; padding: 0 9px 0 24px; border-radius: var(--r-sm);
+  color: var(--sub); font-size: 13px;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.sb-session:hover { background: var(--fill-2); color: var(--ink); }
+.sb-session.active { background: var(--accent-fill); color: var(--accent-ink); font-weight: 500; }
+.sb-session.active::before {
+  content: ""; position: absolute; left: 3px; top: 7px; bottom: 7px;
+  width: 2.5px; border-radius: var(--r-pill); background: var(--accent);
+}
+.sb-session.plain { padding-left: 10px; }
+.sb-dot { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+.sb-dot.run { color: var(--ok); }
+.sb-dot.wait { color: var(--accent-ink); }
+.sb-dot i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.sb-dot.run i { animation: pulse-dot 1.8s var(--ease) infinite; }
+@keyframes pulse-dot { 50% { opacity: 0.35; transform: scale(0.8); } }
+
+.sb-foot {
+  margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line);
+  display: flex; align-items: center; gap: 6px;
+}
+.runtime-pill {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
+  height: 34px; padding: 0 10px; border-radius: var(--r-md);
+  background: var(--fill-1); border: 1px solid var(--line);
+  color: var(--sub); font-size: 12.5px; transition: background var(--t-fast);
+}
+.runtime-pill:hover { background: var(--fill-2); color: var(--ink); }
+.rt-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+
+/* ==========================================================================
+   Main Workspace & Minimal Header
+   ========================================================================== */
+.main {
+  display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; height: 100%;
+  background: var(--bg); position: relative;
+}
+.topbar {
+  flex: none; height: var(--header-h); padding: 0 18px;
+  display: flex; align-items: center; gap: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.topbar-title {
+  font-size: 14px; font-weight: 500; color: var(--ink);
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.meta-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 9px; border-radius: var(--r-pill);
+  background: var(--fill-2); color: var(--sub); font-size: 12px;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.meta-pill:hover { background: var(--fill-3); color: var(--ink); }
+.meta-pill.branch { font-family: var(--font-mono); font-size: 11.5px; }
+
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.top-seg {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 10px; border-radius: var(--r-sm);
+  color: var(--sub); font-size: 12.5px;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.top-seg:hover { background: var(--fill-2); color: var(--ink); }
+.top-seg.active { background: var(--accent-fill); color: var(--accent-ink); font-weight: 500; }
+.top-seg .badge-num {
+  font-family: var(--font-mono); font-size: 11px;
+  padding: 0 5px; border-radius: var(--r-pill);
+  background: var(--fill-3); color: var(--ink-2);
+}
+.top-seg.active .badge-num { background: var(--accent); color: #fff; }
+
+.popover-menu {
+  position: absolute; top: 48px; right: 56px; min-width: 190px;
+  padding: 5px; border-radius: var(--r-md);
+  background: var(--overlay); box-shadow: var(--shadow-pop);
+  z-index: 40; animation: pop-in 150ms var(--ease) both;
+}
+.popover-menu[hidden] { display: none; }
+.popover-menu button {
+  width: 100%; display: flex; align-items: center; gap: 9px;
+  padding: 7px 10px; border-radius: var(--r-sm);
+  font-size: 13px; color: var(--ink-2); transition: background var(--t-fast);
+}
+.popover-menu button:hover { background: var(--fill-2); color: var(--ink); }
+.popover-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+
+.view { display: none; flex: 1; min-height: 0; }
+.view.active { display: flex; }
+
+/* ==========================================================================
+   VIEW 1: Welcome (New Chat)
+   ========================================================================== */
+.welcome-wrap {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  padding: 24px 28px 64px; overflow-y: auto;
+}
+.welcome-inner { width: 100%; max-width: 740px; display: flex; flex-direction: column; align-items: center; }
+.aw-emblem {
+  width: 48px; height: 48px; border-radius: 14px;
+  display: grid; place-items: center;
+  background: var(--accent-fill);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-line), 0 8px 28px color-mix(in srgb, var(--accent) 16%, transparent);
+  margin-bottom: 18px;
+}
+.welcome-h1 { font-size: 30px; font-weight: 600; line-height: 1.25; color: var(--ink); text-align: center; }
+.welcome-sub { margin-top: 8px; font-size: 13.5px; color: var(--muted); text-align: center; }
+.welcome-proj {
+  margin-top: 16px; display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 12px; border-radius: var(--r-pill);
+  background: var(--fill-2); color: var(--sub); font-size: 12.5px;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.welcome-proj:hover { background: var(--fill-3); color: var(--ink); }
+.welcome-composer-slot { width: 100%; margin-top: 22px; }
+
+.choice-grid {
+  width: 100%; margin-top: 16px;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+}
+.choice-card {
+  display: flex; align-items: flex-start; gap: 11px;
+  padding: 13px 14px; border-radius: var(--r-md);
+  background: var(--panel); border: 1px solid var(--line);
+  box-shadow: var(--shadow-card); text-align: left;
+  transition: border-color var(--t-fast), transform var(--t-mid) var(--ease-spring), box-shadow var(--t-fast);
+}
+.choice-card:hover {
+  border-color: var(--accent-line); transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(18, 22, 34, 0.06);
+}
+.choice-ico {
+  width: 30px; height: 30px; border-radius: var(--r-sm);
+  display: grid; place-items: center; flex: none;
+  background: var(--accent-fill); color: var(--accent-ink);
+}
+.choice-ico.teal { background: var(--ok-fill); color: var(--ok); }
+.choice-ico.plum { background: var(--wait-fill); color: var(--wait); }
+.choice-title { font-size: 13.5px; font-weight: 500; color: var(--ink); }
+.choice-desc { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+
+/* ==========================================================================
+   Shared Composer — Subtle Lifted Elevation
+   ========================================================================== */
+.composer-box {
+  position: relative; display: flex; flex-direction: column; gap: 8px;
+  padding: 13px 12px 10px 16px; border-radius: 18px;
+  background: var(--panel); border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-composer);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.composer-box:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow-composer-focus);
+}
+.composer-input {
+  width: 100%; min-height: 44px; max-height: 160px;
+  border: 0; background: transparent; resize: none; outline: none;
+  font-size: 14.5px; line-height: 1.55; color: var(--ink);
+}
+.composer-input::placeholder { color: var(--faint); }
+.composer-foot { display: flex; align-items: center; gap: 4px; }
+.c-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 9px; border-radius: var(--r-pill);
+  color: var(--sub); font-size: 12.5px;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.c-btn:hover { background: var(--fill-2); color: var(--ink); }
+.c-btn.round { width: 28px; padding: 0; justify-content: center; }
+.c-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.ctx-ring {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 8px; border-radius: var(--r-pill);
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--sub);
+  transition: background var(--t-fast);
+}
+.ctx-ring:hover { background: var(--fill-2); color: var(--ink); }
+.send-btn {
+  width: 30px; height: 30px; border-radius: var(--r-pill);
+  display: grid; place-items: center;
+  background: var(--primary-bg); color: var(--primary-ink);
+  transition: background var(--t-fast), transform var(--t-mid) var(--ease-spring);
+}
+.send-btn:hover { background: var(--primary-hover); transform: translateY(-1px); }
+
+.slash-pop {
+  position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px);
+  padding: 6px; border-radius: var(--r-md);
+  background: var(--overlay); box-shadow: var(--shadow-pop);
+  z-index: 30; animation: pop-in 140ms var(--ease) both;
+}
+.slash-pop[hidden] { display: none; }
+.slash-item {
+  width: 100%; display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border-radius: var(--r-sm);
+  font-size: 13px; color: var(--ink-2); text-align: left;
+}
+.slash-item:hover, .slash-item.sel { background: var(--accent-fill); color: var(--accent-ink); }
+.slash-cmd { font-family: var(--font-mono); font-weight: 500; min-width: 90px; }
+.slash-desc { color: var(--muted); font-size: 12px; }
+
+/* ==========================================================================
+   VIEW 2: Conversation Stream + Right Diff Split
+   ========================================================================== */
+.conv-layout {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; overflow: hidden;
+}
+.conv-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.feed {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 26px max(24px, (100% - 750px) / 2) 32px;
+  display: flex; flex-direction: column; gap: 16px;
+}
+
+.turn-user { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+[data-align="right"] .turn-user { align-items: flex-end; }
+.user-block {
+  position: relative; max-width: 100%; width: 100%;
+  padding: 13px 16px; border-radius: var(--r-md);
+  background: var(--bubble); border: 1px solid var(--bubble-border);
+  color: var(--ink); font-size: 14.5px; line-height: 1.65;
+  transition: all var(--t-mid) var(--ease);
+}
+[data-align="right"] .user-block {
+  width: auto; max-width: 82%; padding: 10px 15px;
+  border-radius: 16px 16px 5px 16px;
+}
+.user-tag-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 7px; }
+.file-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 22px; padding: 0 8px; border-radius: var(--r-xs);
+  background: var(--panel); border: 1px solid var(--line);
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--sub);
+}
+
+.turn-ai { display: flex; flex-direction: column; gap: 12px; position: relative; }
+
+/* Execution Timeline Rail */
+.rail {
+  position: relative; display: flex; flex-direction: column; gap: 4px;
+  padding-left: 20px;
+}
+.rail::before {
+  content: ""; position: absolute; left: 6px; top: 10px; bottom: 10px;
+  width: 1px; background: var(--rail-line);
+}
+.rail-node { position: relative; }
+.rail-dot {
+  position: absolute; left: -18px; top: 9px;
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--bg); border: 1.5px solid var(--line-3); z-index: 1;
+}
+.rail-dot.ok { border-color: var(--ok); background: var(--ok-fill); }
+.rail-dot.accent { border-color: var(--accent); background: var(--accent-fill); }
+
+.think-details > summary,
+.tool-details > summary {
+  list-style: none; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+  min-height: 28px; padding: 2px 8px; margin-left: -8px;
+  border-radius: var(--r-sm); font-size: 13px; color: var(--sub);
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.think-details > summary::-webkit-details-marker,
+.tool-details > summary::-webkit-details-marker { display: none; }
+.think-details > summary:hover,
+.tool-details > summary:hover { background: var(--fill-2); color: var(--ink); }
+
+.think-label { font-weight: 500; color: var(--ink-2); flex: none; }
+.think-preview {
+  flex: 1; min-width: 0; color: var(--muted); font-size: 12px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.think-body {
+  margin: 4px 0 8px 2px; padding: 6px 12px;
+  border-left: 2px solid var(--line-2);
+  color: var(--sub); font-size: 13px; line-height: 1.65;
+}
+
+.tool-verb { font-weight: 500; color: var(--ink-2); flex: none; }
+.tool-pill {
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--sub);
+  background: var(--fill-2); padding: 1px 7px; border-radius: var(--r-xs);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px;
+}
+.tool-delta {
+  margin-left: auto; display: inline-flex; gap: 5px;
+  font-family: var(--font-mono); font-size: 11.5px; font-variant-numeric: tabular-nums;
+}
+.d-add { color: var(--ok); }
+.d-del { color: var(--danger); }
+.tool-dur { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.tool-chev { color: var(--faint); transition: transform var(--t-fast) var(--ease); }
+details[open] > summary .tool-chev { transform: rotate(90deg); }
+
+.tool-expand {
+  margin: 6px 0 8px; border: 1px solid var(--line);
+  border-radius: var(--r-sm); background: var(--bg-sunken); overflow: hidden;
+}
+.tool-expand-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 10px; background: var(--fill-1);
+  border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--muted);
+}
+.tool-expand pre {
+  margin: 0; padding: 10px 12px; font-size: 12px; line-height: 1.6;
+  color: var(--ink-2); overflow-x: auto;
+}
+.mini-act {
+  font-size: 11.5px; color: var(--sub); padding: 2px 7px; border-radius: var(--r-xs);
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.mini-act:hover { background: var(--fill-3); color: var(--ink); }
+
+/* Live Working Banner using Agent Workflow's 3-Node Pulse */
+.live-work {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px; border-radius: var(--r-md);
+  background: var(--accent-fill); border: 1px solid var(--accent-line);
+  color: var(--accent-ink); font-size: 13px;
+}
+.live-verb { font-weight: 500; }
+.live-time { margin-left: auto; font-family: var(--font-mono); font-size: 11.5px; opacity: 0.85; }
+
+.prose { font-size: 14.5px; line-height: 1.75; color: var(--ink); }
+.prose p + p, .prose p + .code-card, .prose .code-card + p { margin-top: 11px; }
+.prose code {
+  font-size: 0.88em; padding: 1.5px 5.5px; border-radius: 5px;
+  background: var(--fill-2); color: var(--ink);
+}
+.cite-pill {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 17px; height: 17px; padding: 0 5px; margin: 0 2px;
+  border-radius: var(--r-pill); background: var(--accent-fill); color: var(--accent-ink);
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; vertical-align: 1px;
+}
+
+.code-card {
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--bg-sunken); overflow: hidden;
+}
+.code-card-head {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 32px; padding: 0 8px 0 12px;
+  background: var(--fill-1); border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);
+}
+.code-card pre {
+  margin: 0; padding: 12px 14px; font-size: 12.5px; line-height: 1.65;
+  overflow-x: auto; color: var(--ink-2);
+}
+.kw { color: var(--syn-kw); }
+.str { color: var(--syn-str); }
+.fn { color: var(--syn-fn); }
+.num-t { color: var(--syn-num); }
+.com { color: var(--syn-com); font-style: italic; }
+
+.turn-summary {
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--panel); box-shadow: var(--shadow-card); overflow: hidden;
+}
+.ts-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px; background: var(--fill-1);
+  border-bottom: 1px solid var(--line); font-size: 13px;
+}
+.ts-file {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; padding: 8px 12px; font-size: 12.5px; text-align: left;
+  transition: background var(--t-fast);
+}
+.ts-file + .ts-file { border-top: 1px solid var(--line); }
+.ts-file:hover { background: var(--fill-1); }
+.ts-path-dir { color: var(--muted); font-family: var(--font-mono); }
+.ts-path-name { color: var(--ink); font-family: var(--font-mono); font-weight: 500; }
+
+.confirm-card {
+  position: relative; display: flex; flex-direction: column; gap: 11px;
+  padding: 14px 16px 14px 18px; border-radius: var(--r-md);
+  background: var(--panel); border: 1px solid var(--accent-line);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--accent) 8%, transparent);
+  overflow: hidden;
+}
+.confirm-card::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 3.5px; background: var(--accent);
+}
+.confirm-card.done { border-color: var(--line); box-shadow: none; background: var(--surface); }
+.confirm-card.done::before { background: var(--ok); }
+.confirm-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.confirm-eyebrow { font-size: 11.5px; color: var(--accent-ink); font-weight: 500; }
+.confirm-title { font-size: 14px; font-weight: 600; color: var(--ink); }
+.kv-grid {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 14px; font-size: 12.5px;
+}
+.kv-grid dt { color: var(--muted); }
+.kv-grid dd { margin: 0; font-family: var(--font-mono); color: var(--ink-2); }
+.btn-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 31px; padding: 0 13px; border-radius: var(--r-sm);
+  font-size: 13px; font-weight: 500;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+.btn-primary { background: var(--primary-bg); color: var(--primary-ink); }
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-accent { background: var(--accent); color: #fff; }
+.btn-accent:hover { background: var(--accent-hover); }
+.btn-subtle { background: var(--fill-2); color: var(--ink-2); border: 1px solid var(--line); }
+.btn-subtle:hover { background: var(--fill-3); color: var(--ink); }
+.btn-ghost { color: var(--sub); }
+.btn-ghost:hover { background: var(--fill-2); color: var(--ink); }
+
+.msg-actions { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+.turn-user:hover .msg-actions,
+.turn-ai:hover .msg-actions,
+.msg-actions.latest { opacity: 0.72; }
+.msg-actions:hover { opacity: 1 !important; }
+
+.conv-dock {
+  flex: none; padding: 0 max(24px, (100% - 750px) / 2) 18px;
+  display: flex; flex-direction: column;
+}
+.pinned-todo {
+  margin: 0 12px -4px; padding: 8px 13px 12px;
+  border-radius: 13px 13px 0 0; background: var(--surface);
+  border: 1px solid var(--line); border-bottom: 0; font-size: 12.5px;
+}
+.pt-head { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--ink-2); }
+.pt-bar { width: 68px; height: 4px; border-radius: var(--r-pill); background: var(--fill-3); overflow: hidden; }
+.pt-bar > span { display: block; height: 100%; background: var(--ok); border-radius: var(--r-pill); }
+.pt-list {
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 5px;
+}
+.pt-list[hidden] { display: none; }
+.pt-item { display: flex; align-items: center; gap: 8px; color: var(--sub); }
+.pt-item.done { color: var(--muted); text-decoration: line-through; }
+.pt-item.now { color: var(--ink); font-weight: 500; }
+
+/* ---------- Right Diff Pane ---------- */
+.diff-pane {
+  position: relative; width: var(--diff-w); height: 100%;
+  display: flex; flex-direction: column;
+  background: var(--surface); border-left: 1px solid var(--line); min-height: 0;
+}
+.diff-pane[hidden] { display: none; }
+.diff-resize { position: absolute; top: 0; left: -4px; bottom: 0; width: 8px; cursor: col-resize; z-index: 20; }
+.diff-resize::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px;
+  background: var(--accent); opacity: 0; transition: opacity var(--t-fast);
+}
+.diff-resize:hover::after { opacity: 0.72; }
+
+.diff-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px; border-bottom: 1px solid var(--line); gap: 8px;
+}
+.seg-control { display: inline-flex; padding: 2px; border-radius: var(--r-sm); background: var(--fill-2); }
+.seg-control button {
+  height: 25px; padding: 0 10px; border-radius: 6px;
+  font-size: 12px; color: var(--sub); transition: color var(--t-fast);
+}
+.seg-control button.active {
+  background: var(--panel); color: var(--ink); font-weight: 500;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.diff-files {
+  display: flex; gap: 4px; padding: 8px 12px;
+  border-bottom: 1px solid var(--line); overflow-x: auto;
+}
+.diff-file-tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 10px; border-radius: var(--r-sm);
+  font-family: var(--font-mono); font-size: 12px; color: var(--sub); white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.diff-file-tab:hover { background: var(--fill-2); color: var(--ink); }
+.diff-file-tab.active { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+
+.diff-body { flex: 1; min-height: 0; overflow: auto; background: var(--panel); }
+.diff-table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 12px; line-height: 1.65; }
+.diff-hunk-row td {
+  padding: 5px 12px; background: var(--surface); color: var(--muted);
+  border-block: 1px solid var(--line); font-size: 11.5px;
+}
+.hunk-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--accent-ink); font-family: var(--font-sans); font-size: 11.5px;
+  padding: 1px 7px; border-radius: var(--r-xs); background: var(--accent-fill); margin-right: 8px;
+}
+.hunk-btn:hover { background: var(--accent-line); color: var(--ink); }
+.diff-ln { width: 36px; padding: 0 8px; text-align: right; color: var(--faint); user-select: none; font-variant-numeric: tabular-nums; }
+.diff-sign { width: 16px; text-align: center; user-select: none; color: var(--muted); }
+.diff-code { padding: 0 10px 0 4px; white-space: pre-wrap; word-break: break-word; color: var(--ink-2); }
+tr.d-row-add td { background: var(--ok-fill); }
+tr.d-row-add .diff-sign { color: var(--ok); font-weight: 600; }
+tr.d-row-del td { background: var(--danger-fill); }
+tr.d-row-del .diff-sign { color: var(--danger); font-weight: 600; }
+
+mark.ch-add { background: var(--ok-strong); color: inherit; border-radius: 3px; padding: 1px 2px; }
+mark.ch-del { background: var(--danger-strong); color: inherit; border-radius: 3px; padding: 1px 2px; }
+[data-inline-diff="off"] mark.ch-add,
+[data-inline-diff="off"] mark.ch-del { background: transparent; padding: 0; }
+
+/* ==========================================================================
+   VIEW 3 & 4: Tasks List & Task Detail (Borderless Layering)
+   ========================================================================== */
+.page-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 28px max(28px, (100% - 920px) / 2) 64px; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.page-h1 { font-size: 26px; font-weight: 600; line-height: 1.2; color: var(--ink); }
+.stat-strip { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; color: var(--sub); }
+.stat-dot { color: var(--faint); }
+.toolbar-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 6px;
+}
+.filter-chip {
+  height: 30px; padding: 0 11px; border-radius: var(--r-pill);
+  font-size: 12.5px; color: var(--sub); transition: background var(--t-fast), color var(--t-fast);
+}
+.filter-chip:hover { background: var(--fill-2); color: var(--ink); }
+.filter-chip.active { background: var(--fill-3); color: var(--ink); font-weight: 500; }
+
+.task-list { display: flex; flex-direction: column; }
+.task-row {
+  display: grid; grid-template-columns: 52px minmax(0, 1fr) 150px 92px 104px 82px;
+  align-items: center; gap: 12px; padding: 12px 10px;
+  border-radius: var(--r-md); text-align: left; transition: background var(--t-fast);
+}
+.task-row + .task-row { border-top: 1px solid var(--line); }
+.task-row:hover { background: var(--fill-2); }
+.t-id { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.t-title { font-size: 14px; font-weight: 500; color: var(--ink); }
+.t-proj { font-family: var(--font-mono); font-size: 12px; color: var(--sub); }
+.t-wf { font-size: 12.5px; color: var(--muted); }
+.t-time { font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 23px; padding: 0 9px; border-radius: var(--r-pill);
+  font-size: 11.5px; font-weight: 500; white-space: nowrap;
+}
+.badge::before { content: ""; width: 5.5px; height: 5.5px; border-radius: 50%; background: currentColor; }
+.badge.run { background: var(--ok-fill); color: var(--ok); }
+.badge.merge { background: var(--accent-fill); color: var(--accent-ink); }
+.badge.wait { background: var(--wait-fill); color: var(--wait); }
+.badge.fail { background: var(--danger-fill); color: var(--danger); }
+.badge.done { background: var(--fill-2); color: var(--sub); }
+
+.back-link { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+.back-link:hover { color: var(--ink); }
+.td-header {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  padding-bottom: 18px; border-bottom: 1px solid var(--line);
+}
+.td-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.td-section { margin-top: 24px; }
+.td-sec-title {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 10px; font-size: 12.5px; font-weight: 600; color: var(--sub);
+}
+.summary-surface {
+  padding: 16px 18px; border-radius: var(--r-md); background: var(--surface);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.check-list { display: flex; flex-direction: column; gap: 8px; }
+.check-item {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 13px 16px 13px 18px; border-radius: var(--r-md);
+  background: var(--panel); box-shadow: 0 0 0 1px var(--line), var(--shadow-card);
+  overflow: hidden; transition: background var(--t-fast);
+}
+.check-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--warn); }
+.check-item.passed::before { background: var(--ok); }
+.check-item.rejected::before { background: var(--danger); }
+.check-item.passed { background: var(--surface); }
+.check-name { font-size: 13.5px; font-weight: 500; color: var(--ink); }
+.check-exp { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.delivery-bar {
+  margin-top: 20px; padding: 14px 16px; border-radius: var(--r-md); background: var(--surface);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   VIEW 5: Settings (Left Nav + Visual Theme Swatches)
+   ========================================================================== */
+.settings-layout {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr);
+  max-width: 960px; width: 100%; margin: 0 auto; padding: 28px 24px; gap: 32px; overflow-y: auto;
+}
+.set-nav { display: flex; flex-direction: column; gap: 2px; }
+.set-nav button {
+  height: 34px; padding: 0 11px; border-radius: var(--r-sm);
+  display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: var(--sub); text-align: left;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.set-nav button:hover { background: var(--fill-2); color: var(--ink); }
+.set-nav button.active { background: var(--accent-fill); color: var(--accent-ink); font-weight: 500; }
+.set-content { display: flex; flex-direction: column; gap: 24px; max-width: 640px; }
+.set-group { display: flex; flex-direction: column; gap: 14px; }
+.set-group h2 { font-size: 15px; font-weight: 600; color: var(--ink); }
+
+.swatch-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.swatch-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  border-radius: var(--r-md); background: var(--panel); border: 1.5px solid var(--line);
+  text-align: left; transition: border-color var(--t-fast), transform var(--t-mid) var(--ease-spring);
+}
+.swatch-card:hover { border-color: var(--line-3); transform: translateY(-1px); }
+.swatch-card.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
+.swatch-preview {
+  height: 54px; border-radius: 7px; display: grid; grid-template-columns: 28% 1fr;
+  overflow: hidden; border: 1px solid rgba(128, 128, 128, 0.16);
+}
+.sw-sb { padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.sw-sb i { height: 4px; border-radius: 2px; opacity: 0.45; }
+.sw-main { padding: 7px 8px; display: flex; flex-direction: column; justify-content: space-between; }
+.sw-line { height: 5px; width: 65%; border-radius: 3px; opacity: 0.7; }
+.sw-dot { width: 14px; height: 6px; border-radius: 99px; }
+.sw-name { font-size: 12.5px; font-weight: 500; color: var(--ink); display: flex; justify-content: space-between; align-items: center; }
+.sw-tag { font-size: 10.5px; color: var(--accent-ink); background: var(--accent-fill); padding: 1px 6px; border-radius: 99px; }
+
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 0; border-top: 1px solid var(--line); }
+.set-row-label { font-size: 13.5px; font-weight: 500; color: var(--ink); }
+.set-row-desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+.toggle {
+  width: 38px; height: 22px; border-radius: 99px; background: var(--fill-4);
+  position: relative; flex: none; transition: background var(--t-fast);
+}
+.toggle::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform var(--t-fast) var(--ease);
+}
+.toggle[aria-checked="true"] { background: var(--accent); }
+.toggle[aria-checked="true"]::after { transform: translateX(16px); }
+
+/* ==========================================================================
+   Command Palette (⌘K) & Floating Cross-Page Assistant
+   ========================================================================== */
+.scrim {
+  position: fixed; inset: 0; background: var(--scrim); backdrop-filter: blur(4px);
+  z-index: 60; display: grid; place-items: start center; padding-top: 12vh;
+}
+.scrim[hidden] { display: none; }
+.palette {
+  width: min(610px, calc(100vw - 32px)); max-height: 66vh;
+  display: flex; flex-direction: column; border-radius: var(--r-lg);
+  background: var(--overlay); box-shadow: var(--shadow-pop);
+  overflow: hidden; animation: pop-in 160ms var(--ease) both;
+}
+.pal-search {
+  display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 50px;
+  border-bottom: 1px solid var(--line); color: var(--muted);
+}
+.pal-search input { flex: 1; border: 0; outline: none; background: transparent; font-size: 15px; color: var(--ink); }
+.pal-list { flex: 1; overflow-y: auto; padding: 8px; }
+.pal-group { padding: 8px 10px 4px; font-size: 11px; font-weight: 500; color: var(--muted); letter-spacing: 0.04em; }
+.pal-item {
+  width: 100%; display: flex; align-items: center; gap: 10px;
+  height: 38px; padding: 0 10px; border-radius: var(--r-sm);
+  font-size: 13.5px; color: var(--ink-2); text-align: left; transition: background var(--t-fast);
+}
+.pal-item:hover, .pal-item.active { background: var(--accent-fill); color: var(--accent-ink); }
+.pal-kbd {
+  margin-left: auto; font-family: var(--font-mono); font-size: 11px;
+  padding: 2px 6px; border-radius: 5px; background: var(--fill-2); border: 1px solid var(--line); color: var(--muted);
+}
+.pal-foot {
+  display: flex; align-items: center; gap: 14px; padding: 8px 14px;
+  border-top: 1px solid var(--line); background: var(--surface); font-size: 11.5px; color: var(--muted);
+}
+.pal-foot kbd {
+  font-family: var(--font-mono); font-size: 10.5px; padding: 1px 5px;
+  border-radius: 4px; background: var(--panel); border: 1px solid var(--line); margin-right: 3px;
+}
+
+.float-assistant {
+  position: fixed; top: 62px; right: 16px; bottom: 64px;
+  width: min(390px, calc(100vw - 32px)); border-radius: var(--r-xl);
+  background: var(--frost); backdrop-filter: blur(24px) saturate(140%);
+  box-shadow: var(--shadow-pop); border: 1px solid var(--line-2);
+  display: flex; flex-direction: column; z-index: 45;
+  animation: pop-in 200ms var(--ease-spring) both;
+}
+.float-assistant[hidden] { display: none; }
+.fa-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.fa-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; gap: 10px; }
+.fa-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
+.fa-pill {
+  padding: 6px 11px; border-radius: var(--r-pill); background: var(--panel);
+  border: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2);
+  transition: border-color var(--t-fast), transform var(--t-fast);
+}
+.fa-pill:hover { border-color: var(--accent-line); transform: translateY(-1px); }
+
+/* Prototype Comparison Floating Bar */
+.proto-bar {
+  position: fixed; bottom: 12px; right: 16px; z-index: 55;
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 8px 5px 12px; border-radius: var(--r-pill);
+  background: var(--overlay); border: 1px solid var(--accent-line);
+  box-shadow: var(--shadow-pop); font-size: 12px;
+}
+.proto-tag { font-weight: 600; color: var(--accent-ink); display: inline-flex; align-items: center; gap: 5px; margin-right: 4px; }
+.proto-btn {
+  height: 26px; padding: 0 9px; border-radius: var(--r-pill);
+  background: var(--fill-2); color: var(--ink-2); font-size: 11.5px; white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.proto-btn:hover { background: var(--fill-3); color: var(--ink); }
+.proto-btn.on { background: var(--accent-fill); color: var(--accent-ink); font-weight: 500; }
+
+.toast {
+  position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
+  padding: 8px 15px; border-radius: var(--r-pill);
+  background: var(--ink); color: var(--bg); font-size: 12.5px;
+  z-index: 80; box-shadow: var(--shadow-pop); animation: pop-in 160ms var(--ease) both;
+}
+.toast[hidden] { display: none; }
+
+@media (max-width: 980px) {
+  .diff-pane { position: absolute; right: 0; top: 0; bottom: 0; z-index: 30; width: min(500px, 92vw); box-shadow: var(--shadow-pop); }
+  .choice-grid, .swatch-grid { grid-template-columns: 1fr; }
+  .task-row { grid-template-columns: 48px 1fr 94px; }
+  .t-proj, .t-wf, .t-time { display: none; }
+}
+</style>
+</head>
+<body>
+
+<div class="app" id="app">
+  <!-- ==================== SIDEBAR ==================== -->
+  <aside class="sidebar" id="sidebar">
+    <div class="resize-handle" id="sbResize" title="拖动调整侧栏宽度"></div>
+
+    <div class="sb-top">
+      <button class="brand" onclick="switchView('welcome')">
+        <!-- Agent Workflow 原创三节点上升标志 (icon.tsx: logo) -->
+        <span class="brand-mark">
+          <svg class="ic sm" viewBox="0 0 24 24"><path d="M5 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM12 15.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM19 8.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM6.9 15.9l3.2-1.8M13.6 11.4l3.6-3.6"/></svg>
+        </span>
+        Agent Workflow
+      </button>
+      <button class="ic-btn" title="命令面板 (⌘K)" onclick="openPalette()">
+        <svg class="ic sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </button>
+    </div>
+
+    <nav class="sb-nav">
+      <button class="nav-item" data-nav="welcome" onclick="switchView('welcome')">
+        <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        新对话
+        <span class="nav-kbd">⌘N</span>
+      </button>
+      <button class="nav-item" data-nav="tasks" onclick="switchView('tasks')">
+        <svg class="ic sm" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+        任务
+        <span class="nav-count" title="进行中任务（中性灰降噪）">9</span>
+      </button>
+      <button class="nav-item" data-nav="task-detail" onclick="switchView('task-detail')">
+        <svg class="ic sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 13h5l2 3h4l2-3h5"/></svg>
+        待处理
+        <span class="nav-count urgent" title="仅真实阻塞项显示品牌强调点">2</span>
+      </button>
+    </nav>
+
+    <div class="sb-scroll">
+      <div class="sb-section">
+        <div class="sb-section-head">
+          <span>项目</span>
+          <button class="ic-btn" style="width:22px;height:22px" onclick="showToast('已打开添加项目对话框')">
+            <svg class="ic xs" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+
+        <button class="sb-proj open" onclick="this.classList.toggle('open');this.nextElementSibling.hidden=!this.classList.contains('open')">
+          <svg class="ic xs chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+          <span class="ell">order-service</span>
+          <span class="proj-cnt">3</span>
+        </button>
+        <div class="sb-sessions">
+          <button class="sb-session active" data-nav="conversation" onclick="switchView('conversation')">
+            <span class="ell">修复 UTC 订单时间偏移</span>
+            <span class="sb-dot wait"><i></i>待确认</span>
+          </button>
+          <button class="sb-session" onclick="switchView('conversation');showToast('切换到会话：退款单导出性能优化')">
+            <span class="ell">退款单导出性能优化</span>
+            <span class="sb-dot run"><i></i></span>
+          </button>
+          <button class="sb-session" onclick="switchView('conversation');showToast('切换到会话：梳理支付回调重试逻辑')">
+            <span class="ell">梳理支付回调重试逻辑</span>
+          </button>
+        </div>
+
+        <button class="sb-proj" onclick="this.classList.toggle('open');this.nextElementSibling.hidden=!this.classList.contains('open')">
+          <svg class="ic xs chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+          <span class="ell">agent-workflow-dev</span>
+          <span class="proj-cnt">2</span>
+        </button>
+        <div class="sb-sessions" hidden>
+          <button class="sb-session" onclick="switchView('conversation')"><span class="ell">前端视觉精修方案</span></button>
+          <button class="sb-session" onclick="switchView('conversation')"><span class="ell">上下文压缩账单核对</span></button>
+        </div>
+
+        <button class="sb-proj" onclick="this.classList.toggle('open');this.nextElementSibling.hidden=!this.classList.contains('open')">
+          <svg class="ic xs chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+          <span class="ell">billing-core</span>
+          <span class="proj-cnt">1</span>
+        </button>
+        <div class="sb-sessions" hidden>
+          <button class="sb-session" onclick="switchView('conversation')"><span class="ell">手续费四舍五入核验</span></button>
+        </div>
+      </div>
+
+      <div class="sb-section">
+        <div class="sb-section-head"><span>普通对话</span></div>
+        <div class="sb-sessions">
+          <button class="sb-session plain" onclick="switchView('welcome')"><span class="ell">本周研发周报草稿</span></button>
+          <button class="sb-session plain" onclick="switchView('welcome')"><span class="ell">ClickHouse 慢查询排查思路</span></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sb-foot">
+      <button class="runtime-pill" onclick="showToast('OpenCode 1.19.0 运行正常 · 延迟 18ms')">
+        <span class="rt-dot"></span>
+        <span class="ell">OpenCode 就绪</span>
+      </button>
+      <button class="ic-btn" data-nav="settings" title="设置 (⌘,)" onclick="switchView('settings')">
+        <svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ==================== MAIN WORKSPACE ==================== -->
+  <div class="main">
+    <header class="topbar">
+      <span class="topbar-title" id="topTitle">修复 UTC 订单时间偏移</span>
+      <button class="meta-pill" id="topProj" onclick="showToast('项目路径：~/workspace/order-service')">
+        <svg class="ic xs" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+        order-service
+      </button>
+      <button class="meta-pill branch" id="topBranch" onclick="showToast('当前独立工作区分支：fix/utc-order-time')">
+        <svg class="ic xs" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M6 9v6M18 9c0 4.5-6 4.5-12 6"/></svg>
+        fix/utc-order-time
+      </button>
+
+      <div class="topbar-right">
+        <button class="top-seg active" id="diffToggleBtn" onclick="toggleDiffPane()">
+          <svg class="ic sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
+          改动 Diff
+          <span class="badge-num">2</span>
+        </button>
+        <button class="top-seg" id="simRunBtn" onclick="simulateLiveTurn()">
+          <svg class="ic sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          模拟运行态
+        </button>
+        <button class="ic-btn" title="更多操作（定时任务、协作等低频项收纳于此）" onclick="toggleMoreMenu()">
+          <svg class="ic sm" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></svg>
+        </button>
+        <!-- 使用 Agent Workflow 自身的三节点上升工作流标志打开跨页助手 -->
+        <button class="ic-btn" title="应用助手 (⌘J)" onclick="toggleFloatAssistant()">
+          <svg class="ic sm" viewBox="0 0 24 24"><path d="M5 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM12 15.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM19 8.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM6.9 15.9l3.2-1.8M13.6 11.4l3.6-3.6"/></svg>
+        </button>
+      </div>
+
+      <div class="popover-menu" id="moreMenu" hidden>
+        <button onclick="toggleMoreMenu();showToast('已打开协作面板（2 个子智能体）')">
+          <svg class="ic sm" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          跨会话协作
+        </button>
+        <button onclick="toggleMoreMenu();showToast('已创建定时任务草稿')">
+          <svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          设为定时任务
+        </button>
+        <hr>
+        <button onclick="toggleMoreMenu();showToast('已打开工作区终端')">
+          <svg class="ic sm" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          打开终端
+        </button>
+        <button onclick="toggleMoreMenu();showToast('已提炼为个人 Skill 草稿')">
+          <svg class="ic sm" viewBox="0 0 24 24"><path d="M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v2.5A3.5 3.5 0 0 0 10 15h4"/></svg>
+          提炼为 Skill
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== VIEW 1: WELCOME ==================== -->
+    <section class="view" id="view-welcome">
+      <div class="welcome-wrap">
+        <div class="welcome-inner">
+          <div class="aw-emblem">
+            <svg class="ic lg" viewBox="0 0 24 24"><path d="M5 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM12 15.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM19 8.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM6.9 15.9l3.2-1.8M13.6 11.4l3.6-3.6"/></svg>
+          </div>
+          <h1 class="welcome-h1 editorial">今天想做什么？</h1>
+          <p class="welcome-sub">直接提问、粘贴报错，或输入 / 选择工作流与工具</p>
+          <button class="welcome-proj" onclick="showToast('已切换目标项目：order-service')">
+            <svg class="ic xs" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+            order-service
+            <svg class="ic xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+
+          <div class="welcome-composer-slot">
+            <div class="composer-box">
+              <div class="slash-pop" id="welcomeSlash" hidden>
+                <button class="slash-item sel" onclick="pickSlash('welcomeInput', '/fix ')"><span class="slash-cmd">/fix</span><span class="slash-desc">修 Bug 工作流 · 自动定位根因、修复并补测</span></button>
+                <button class="slash-item" onclick="pickSlash('welcomeInput', '/review ')"><span class="slash-cmd">/review</span><span class="slash-desc">代码审查 · 审查未提交改动与潜在风险</span></button>
+                <button class="slash-item" onclick="pickSlash('welcomeInput', '/design ')"><span class="slash-cmd">/design</span><span class="slash-desc">项目设计工作台 · 对照仓库生成详细设计</span></button>
+                <button class="slash-item" onclick="pickSlash('welcomeInput', '/compact')"><span class="slash-cmd">/compact</span><span class="slash-desc">压缩上下文 · 保留摘要释放 token 空间</span></button>
+              </div>
+              <textarea id="welcomeInput" class="composer-input" rows="2" placeholder="输入消息，或键入 / 体验斜杠命令浮层…" oninput="handleSlashInput(this, 'welcomeSlash')" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();switchView('conversation');showToast('已开始新会话');}"></textarea>
+              <div class="composer-foot">
+                <button class="c-btn round" title="添加文件、Skill 或工作流" onclick="showToast('可上传文件、引用项目代码或选择 Skill')">
+                  <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+                <button class="c-btn" onclick="showToast('权限模式：始终询问 → 编辑自动允许')">
+                  <svg class="ic xs" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+                  始终询问
+                </button>
+                <div class="c-right">
+                  <button class="c-btn" onclick="showToast('已切换思考强度：高')">
+                    跟随全局 · 中
+                    <svg class="ic xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                  </button>
+                  <button class="send-btn" title="发送" onclick="switchView('conversation');showToast('已进入对话流')">
+                    <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="choice-grid">
+            <button class="choice-card" onclick="switchView('conversation')">
+              <span class="choice-ico"><svg class="ic sm" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
+              <div>
+                <div class="choice-title">开发任务</div>
+                <div class="choice-desc">拆解需求、独立 worktree 编码与验证</div>
+              </div>
+            </button>
+            <button class="choice-card" onclick="switchView('tasks')">
+              <span class="choice-ico teal"><svg class="ic sm" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
+              <div>
+                <div class="choice-title">知识问答</div>
+                <div class="choice-desc">结合仓库代码与文档精准溯源引用</div>
+              </div>
+            </button>
+            <button class="choice-card" onclick="switchView('task-detail')">
+              <span class="choice-ico plum"><svg class="ic sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
+              <div>
+                <div class="choice-title">PPT 演示</div>
+                <div class="choice-desc">基于任务产出生成大纲并精修幻灯片</div>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: CONVERSATION + DIFF ==================== -->
+    <section class="view active" id="view-conversation">
+      <div class="conv-layout">
+        <div class="conv-main">
+          <div class="feed" id="chatFeed">
+            <div class="turn-user">
+              <div class="user-block">
+                <div class="user-tag-row">
+                  <span class="file-chip"><svg class="ic xs" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/></svg>src/time.ts</span>
+                  <span class="file-chip"><svg class="ic xs" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/></svg>src/time.test.ts</span>
+                </div>
+                线上部署在 UTC+8 时区后，订单详情页的下单时间比实际早了 8 小时。帮我定位根因、统一按 UTC 换算，并补一条跨时区回归测试。
+              </div>
+              <div class="msg-actions">
+                <button class="ic-btn" title="复制" onclick="showToast('已复制消息')"><svg class="ic xs" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                <button class="ic-btn" title="从此处分叉" onclick="showToast('已分叉到新会话')"><svg class="ic xs" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M6 9v3a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V9"/></svg></button>
+              </div>
+            </div>
+
+            <div class="turn-ai">
+              <div class="rail">
+                <div class="rail-node">
+                  <span class="rail-dot accent"></span>
+                  <details class="think-details">
+                    <summary>
+                      <span class="think-label">思考了 4 秒</span>
+                      <span class="think-preview">toLocal() 使用了 Date.getTimezoneOffset() 依赖宿主机本地时区，应改用固定 UTC 偏移计算…</span>
+                      <svg class="ic xs tool-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+                    </summary>
+                    <div class="think-body">
+                      首先检查 <code>src/time.ts</code> 中订单时间戳的序列化逻辑。如果在 UTC+8 容器内调用 <code>getTimezoneOffset()</code>，会把本就是 UTC epoch 的数值再次按服务器时区偏移 8 小时。需要在不破坏现有调用方的前提下，改为基于 UTC 字段构造 ISO 字符串，并让单测显式固定 <code>TZ=Asia/Shanghai</code> 验证。
+                    </div>
+                  </details>
+                </div>
+
+                <div class="rail-node">
+                  <span class="rail-dot ok"></span>
+                  <details class="tool-details">
+                    <summary>
+                      <span class="tool-verb">探索代码</span>
+                      <span class="tool-pill">读取 3 个文件 · 搜索 2 次</span>
+                      <span class="tool-dur">0.6s</span>
+                      <svg class="ic xs tool-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+                    </summary>
+                    <div class="tool-expand">
+                      <div class="tool-expand-head"><span>只读探索轨迹</span><span>3 项完成</span></div>
+                      <pre>✓ 读取 src/time.ts (1–48 行)
+✓ 搜索 toLocal — 命中 src/order/format.ts, src/time.test.ts
+✓ 读取 src/time.test.ts (1–32 行)</pre>
+                    </div>
+                  </details>
+                </div>
+
+                <div class="rail-node">
+                  <span class="rail-dot ok"></span>
+                  <details class="tool-details">
+                    <summary onclick="selectDiffFile('time.ts')">
+                      <span class="tool-verb">编辑</span>
+                      <span class="tool-pill">src/time.ts</span>
+                      <span class="tool-delta"><span class="d-add">+10</span><span class="d-del">−4</span></span>
+                      <svg class="ic xs tool-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+                    </summary>
+                    <div class="tool-expand">
+                      <div class="tool-expand-head">
+                        <span>src/time.ts · 已在右侧 Diff 面板定位</span>
+                        <button class="mini-act" onclick="openDiffFile('time.ts')">在右侧打开</button>
+                      </div>
+                      <pre>- export function toLocal(epochMs: number): string {
++ export function formatUtcTime(epochMs: number, offsetHours = 8): string {</pre>
+                    </div>
+                  </details>
+                </div>
+
+                <div class="rail-node">
+                  <span class="rail-dot ok"></span>
+                  <details class="tool-details">
+                    <summary>
+                      <span class="tool-verb">运行命令</span>
+                      <span class="tool-pill">TZ=Asia/Shanghai pnpm test src/time.test.ts</span>
+                      <span class="tool-dur">1.4s ✓</span>
+                      <svg class="ic xs tool-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+                    </summary>
+                    <div class="tool-expand">
+                      <div class="tool-expand-head">
+                        <span>命令输出 · 退出码 0</span>
+                        <button class="mini-act" onclick="showToast('已复制命令输出')">复制</button>
+                      </div>
+                      <pre> ✓ src/time.test.ts (3 tests) 14ms
+   ✓ formats in UTC whatever the server time zone
+   ✓ preserves cross-day boundary under Asia/Shanghai
+   ✓ keeps legacy toLocal alias compatible</pre>
+                    </div>
+                  </details>
+                </div>
+              </div>
+
+              <div class="prose">
+                <p>根因已定位并修复：原 <code>src/time.ts</code> 中的 <code>toLocal()</code> 直接调用了依赖服务器本地时区的 <code>getTimezoneOffset()</code> <span class="cite-pill">1</span>，部署到 UTC+8 环境时导致结果提前 8 小时。</p>
+                <div class="code-card">
+                  <div class="code-card-head">
+                    <span>typescript · src/time.ts</span>
+                    <button class="mini-act" onclick="copyBtnFeedback(this)">复制</button>
+                  </div>
+                  <pre><span class="kw">export function</span> <span class="fn">formatUtcTime</span>(epochMs: <span class="kw">number</span>, offsetHours = <span class="num-t">8</span>): <span class="kw">string</span> {
+  <span class="com">// 始终以 UTC 纪元毫秒加显式偏移，不受宿主机 TZ 环境变量影响</span>
+  <span class="kw">const</span> shifted = <span class="kw">new</span> Date(epochMs + offsetHours * <span class="num-t">3600_000</span>);
+  <span class="kw">return</span> shifted.<span class="fn">toISOString</span>().<span class="fn">replace</span>(<span class="str">'Z'</span>, <span class="str">`+0${offsetHours}:00`</span>);
+}</pre>
+                </div>
+                <p>已保留 <code>toLocal</code> 兼容导出，并在 <code>TZ=Asia/Shanghai</code> 下通过了全部 3 条单元测试。</p>
+              </div>
+
+              <div class="turn-summary">
+                <div class="ts-head">
+                  <svg class="ic sm" style="color:var(--sub)" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  <span style="font-weight:500">本次改动 2 个文件</span>
+                  <span class="tool-delta"><span class="d-add">+18</span><span class="d-del">−5</span></span>
+                </div>
+                <button class="ts-file" onclick="openDiffFile('time.ts')">
+                  <span class="ell"><span class="ts-path-dir">src/</span><span class="ts-path-name">time.ts</span></span>
+                  <span class="tool-delta"><span class="d-add">+10</span><span class="d-del">−4</span></span>
+                </button>
+                <button class="ts-file" onclick="openDiffFile('time.test.ts')">
+                  <span class="ell"><span class="ts-path-dir">src/</span><span class="ts-path-name">time.test.ts</span></span>
+                  <span class="tool-delta"><span class="d-add">+8</span><span class="d-del">−1</span></span>
+                </button>
+              </div>
+
+              <div class="confirm-card" id="permCard">
+                <div class="confirm-head">
+                  <div>
+                    <div class="confirm-eyebrow">需要你确认 · 修改项目配置</div>
+                    <div class="confirm-title">将项目默认检查命令设为跨时区测试</div>
+                  </div>
+                  <span class="badge wait" id="permBadge">等待确认</span>
+                </div>
+                <dl class="kv-grid">
+                  <dt>项目</dt><dd>order-service</dd>
+                  <dt>检查命令</dt><dd>TZ=Asia/Shanghai pnpm test</dd>
+                </dl>
+                <div class="btn-row" id="permBtns">
+                  <button class="btn btn-primary" onclick="resolveConfirm('已确认并更新检查命令')">确认</button>
+                  <button class="btn btn-subtle" onclick="resolveConfirm('已确认，后续同类操作自动允许')">确认并总是允许</button>
+                  <button class="btn btn-ghost" onclick="resolveConfirm('已取消修改', true)">取消</button>
+                </div>
+              </div>
+
+              <div id="liveDemoSlot"></div>
+
+              <div class="msg-actions latest">
+                <button class="ic-btn" title="复制全文" onclick="showToast('已复制回复内容')"><svg class="ic xs" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                <button class="ic-btn" title="分叉会话" onclick="showToast('已从该回复分叉新会话')"><svg class="ic xs" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M6 9v3a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V9"/></svg></button>
+                <button class="ic-btn" title="移交到开发任务" onclick="switchView('task-detail')"><svg class="ic xs" viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7"/></svg></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="conv-dock">
+            <div class="pinned-todo">
+              <div class="pt-head" onclick="document.getElementById('ptList').hidden=!document.getElementById('ptList').hidden">
+                <svg class="ic xs" style="color:var(--ok)" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+                <span style="font-weight:500">当前待办</span>
+                <span class="mono" style="color:var(--muted)">2 / 3</span>
+                <span class="pt-bar"><span style="width:67%"></span></span>
+                <span class="ell" style="color:var(--muted);margin-left:4px">等待确认项目检查命令</span>
+                <svg class="ic xs" style="margin-left:auto;color:var(--muted)" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+              </div>
+              <div class="pt-list" id="ptList" hidden>
+                <div class="pt-item done">✓ 定位 toLocal() 时区偏移根因并改为 UTC 换算</div>
+                <div class="pt-item done">✓ 补充 TZ=Asia/Shanghai 跨日回归测试并通过</div>
+                <div class="pt-item now">● 确认是否同步更新项目默认检查命令</div>
+              </div>
+            </div>
+
+            <div class="composer-box">
+              <div class="slash-pop" id="convSlash" hidden>
+                <button class="slash-item sel" onclick="pickSlash('convInput', '/review ')"><span class="slash-cmd">/review</span><span class="slash-desc">审查当前工作区全部改动</span></button>
+                <button class="slash-item" onclick="pickSlash('convInput', '/compact')"><span class="slash-cmd">/compact</span><span class="slash-desc">手动压缩历史上下文</span></button>
+                <button class="slash-item" onclick="pickSlash('convInput', '/pr ')"><span class="slash-cmd">/pr</span><span class="slash-desc">生成 PR 描述并推送分支</span></button>
+              </div>
+              <textarea id="convInput" class="composer-input" rows="1" placeholder="继续对话，或输入 / 选择命令（按 Enter 发送体验实时回复）…" oninput="handleSlashInput(this, 'convSlash')" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatMessage();}"></textarea>
+              <div class="composer-foot">
+                <button class="c-btn round" title="添加附件或 Skill" onclick="showToast('添加文件、项目代码或 Skill')">
+                  <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+                <button class="c-btn" onclick="showToast('当前权限：始终询问')">
+                  <svg class="ic xs" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+                  始终询问
+                </button>
+                <div class="c-right">
+                  <button class="ctx-ring" title="已用 46,776 / 120,000 tokens" onclick="showToast('上下文容量 39% · 距自动压缩还有 73k tokens')">
+                    <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke-width="2.6">
+                      <circle cx="10" cy="10" r="7.5" stroke="var(--line-2)"/>
+                      <circle cx="10" cy="10" r="7.5" stroke="var(--accent)" pathLength="100" stroke-dasharray="39 100" transform="rotate(-90 10 10)"/>
+                    </svg>
+                    39%
+                  </button>
+                  <button class="c-btn" onclick="showToast('模型：跟随全局 · 思考强度：中')">
+                    跟随全局 · 中
+                    <svg class="ic xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                  </button>
+                  <button class="send-btn" title="发送" onclick="sendChatMessage()">
+                    <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== RIGHT DIFF PANE ==================== -->
+        <aside class="diff-pane" id="diffPane">
+          <div class="diff-resize" id="diffResize" title="拖动调整 Diff 宽度"></div>
+          <div class="diff-head">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0">
+              <span style="font-size:13px;font-weight:600">工作区改动</span>
+              <span class="tool-delta"><span class="d-add">+18</span><span class="d-del">−5</span></span>
+            </div>
+            <div class="seg-control">
+              <button class="active" onclick="setDiffMode(this, 'unified')">合并</button>
+              <button onclick="setDiffMode(this, 'split')">并排</button>
+            </div>
+          </div>
+
+          <div class="diff-files">
+            <button class="diff-file-tab active" data-file="time.ts" onclick="selectDiffFile('time.ts')">
+              src/time.ts <span class="d-add">+10</span><span class="d-del">−4</span>
+            </button>
+            <button class="diff-file-tab" data-file="time.test.ts" onclick="selectDiffFile('time.test.ts')">
+              src/time.test.ts <span class="d-add">+8</span><span class="d-del">−1</span>
+            </button>
+          </div>
+
+          <div class="diff-body" id="diffBody"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: TASKS LIST ==================== -->
+    <section class="view" id="view-tasks">
+      <div class="page-scroll">
+        <div class="page-head">
+          <div>
+            <h1 class="page-h1 editorial">任务</h1>
+            <div class="stat-strip">
+              <span>本周完成 <strong>4</strong> 项</span>
+              <span class="stat-dot">·</span>
+              <span class="num">消耗 <strong>12,480</strong> tokens</span>
+              <span class="stat-dot">·</span>
+              <span>仅打扰你 <strong>2</strong> 次</span>
+            </div>
+          </div>
+          <button class="btn btn-primary" onclick="switchView('welcome')">
+            <svg class="ic xs" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            开始任务
+          </button>
+        </div>
+
+        <div class="toolbar-row">
+          <button class="filter-chip active" onclick="filterTasks(this, 'all')">全部 (6)</button>
+          <button class="filter-chip" onclick="filterTasks(this, 'merge')">待合并 (2)</button>
+          <button class="filter-chip" onclick="filterTasks(this, 'run')">执行中 (2)</button>
+          <button class="filter-chip" onclick="filterTasks(this, 'wait')">待处理 (1)</button>
+          <button class="filter-chip" onclick="filterTasks(this, 'fail')">失败 (1)</button>
+          <button class="btn btn-ghost" style="margin-left:auto;font-size:12.5px" onclick="showToast('已归档所有已完成任务')">归档已结束</button>
+        </div>
+
+        <div class="task-list" id="taskList">
+          <button class="task-row" data-status="merge" onclick="switchView('task-detail')">
+            <span class="t-id">T-12</span>
+            <span class="t-title ell">订单时间显示早了 8 小时</span>
+            <span class="t-proj ell">order-service</span>
+            <span class="t-wf">修 Bug</span>
+            <span><span class="badge merge">待合并</span></span>
+            <span class="t-time">2 分钟前</span>
+          </button>
+          <button class="task-row" data-status="run" onclick="switchView('task-detail')">
+            <span class="t-id">T-11</span>
+            <span class="t-title ell">退款单分页查询与 Excel 导出</span>
+            <span class="t-proj ell">order-service</span>
+            <span class="t-wf">新功能开发</span>
+            <span><span class="badge run">执行中</span></span>
+            <span class="t-time">14 分钟前</span>
+          </button>
+          <button class="task-row" data-status="wait" onclick="switchView('task-detail')">
+            <span class="t-id">T-10</span>
+            <span class="t-title ell">订单列表在窄屏移动端显示不全</span>
+            <span class="t-proj ell">merchant-web</span>
+            <span class="t-wf">前端开发</span>
+            <span><span class="badge wait">需要处理</span></span>
+            <span class="t-time">1 小时前</span>
+          </button>
+          <button class="task-row" data-status="merge" onclick="switchView('task-detail')">
+            <span class="t-id">T-9</span>
+            <span class="t-title ell">每周审查 src/order/ 模块改动</span>
+            <span class="t-proj ell">order-service</span>
+            <span class="t-wf">代码审查</span>
+            <span><span class="badge merge">待合并</span></span>
+            <span class="t-time">今天 10:20</span>
+          </button>
+          <button class="task-row" data-status="run" onclick="switchView('task-detail')">
+            <span class="t-id">T-8</span>
+            <span class="t-title ell">核对新老系统清分交易规则差异</span>
+            <span class="t-proj ell">billing-core</span>
+            <span class="t-wf">业务比对</span>
+            <span><span class="badge run">执行中</span></span>
+            <span class="t-time">今天 09:45</span>
+          </button>
+          <button class="task-row" data-status="fail" onclick="switchView('task-detail')">
+            <span class="t-id">T-6</span>
+            <span class="t-title ell">支付回调偶发超时重试幂等修复</span>
+            <span class="t-proj ell">billing-core</span>
+            <span class="t-wf">修 Bug</span>
+            <span><span class="badge fail">失败</span></span>
+            <span class="t-time">昨天</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: TASK DETAIL ==================== -->
+    <section class="view" id="view-task-detail">
+      <div class="page-scroll">
+        <button class="back-link" onclick="switchView('tasks')">
+          <svg class="ic xs" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+          返回任务列表
+        </button>
+
+        <div class="td-header">
+          <div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <h1 class="page-h1 editorial" style="font-size:24px">订单时间显示早了 8 小时</h1>
+              <span class="badge merge">待合并</span>
+            </div>
+            <div class="td-meta">
+              <span class="mono">T-12</span>
+              <span>·</span>
+              <span class="mono">order-service</span>
+              <span>·</span>
+              <span>修 Bug</span>
+              <span>·</span>
+              <span>已完成 2 步 · 改动 2 个文件 <span class="d-add">+18</span> <span class="d-del">−5</span></span>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-subtle" onclick="switchView('conversation')">查看改动 Diff</button>
+            <button class="btn btn-ghost" onclick="showToast('已将本次修复过程提炼为 Skill')">提炼为 Skill</button>
+          </div>
+        </div>
+
+        <div class="td-section">
+          <div class="td-sec-title"><span>结果摘要</span><span style="font-weight:400;color:var(--ok)">✓ 自动化检查全部通过</span></div>
+          <div class="summary-surface">
+            <div class="prose" style="font-size:13.5px">
+              <p><strong>根因：</strong><code>src/time.ts:14</code> 直接使用服务器本地时区偏移，在 UTC+8 容器下早了 8 小时。</p>
+              <p><strong>修复：</strong>改为基于 UTC 纪元毫秒加显式时区偏移计算，并保留原导出别名兼容；已在 <code>TZ=Asia/Shanghai</code> 下通过全部单元测试。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="td-section">
+          <div class="td-sec-title">
+            <span>验收清单 · <span id="checkProgress">0 / 2 必需项已通过</span></span>
+            <button class="mini-act" onclick="showToast('正在重新运行自动化核验…')">↻ 重新核验</button>
+          </div>
+          <div class="check-list">
+            <div class="check-item" id="chk1">
+              <div>
+                <div class="check-name">订单时间按用户所在时区正确显示</div>
+                <div class="check-exp">预期：东八区看到的下单时间与实际一致，跨日订单日期无偏移 · AI 核验</div>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-subtle" style="height:28px;font-size:12px" onclick="markCheck('chk1', 'passed')">通过</button>
+                <button class="btn btn-ghost" style="height:28px;font-size:12px" onclick="markCheck('chk1', 'rejected')">不通过</button>
+              </div>
+            </div>
+            <div class="check-item" id="chk2">
+              <div>
+                <div class="check-name">单元测试在 UTC 与 Asia/Shanghai 双时区通过</div>
+                <div class="check-exp">预期：TZ=Asia/Shanghai pnpm test 退出码 0 · 命令检查</div>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-subtle" style="height:28px;font-size:12px" onclick="markCheck('chk2', 'passed')">通过</button>
+                <button class="btn btn-ghost" style="height:28px;font-size:12px" onclick="markCheck('chk2', 'rejected')">不通过</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="delivery-bar">
+            <span id="deliveryHint" style="font-size:13px;color:var(--sub)">请先确认上方 2 项必需验收要求（点击「通过」体验状态联动）</span>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="mergeBtn" onclick="showToast('已将 fix/utc-order-time 合并到 main 分支')">合并到 main</button>
+              <button class="btn btn-subtle" onclick="showToast('已打开创建 PR 对话框')">创建 PR</button>
+              <button class="btn btn-ghost" onclick="switchView('conversation')">让 AI 再改改…</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 5: SETTINGS ==================== -->
+    <section class="view" id="view-settings">
+      <div class="settings-layout">
+        <div class="set-nav">
+          <button class="active" onclick="selectSettingsTab(this)"><svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>外观与排版</button>
+          <button onclick="selectSettingsTab(this)"><svg class="ic sm" viewBox="0 0 24 24"><path d="M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v2.5A3.5 3.5 0 0 0 10 15h4"/></svg>模型与执行</button>
+          <button onclick="selectSettingsTab(this)"><svg class="ic sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>权限与助手</button>
+          <button onclick="selectSettingsTab(this)"><svg class="ic sm" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>数据库与凭据</button>
+          <button onclick="selectSettingsTab(this)"><svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>关于</button>
+        </div>
+
+        <div class="set-content">
+          <h1 class="page-h1 editorial" style="font-size:25px">外观与排版</h1>
+
+          <div class="set-group">
+            <h2>主题色系（点击卡片实时预览）</h2>
+            <div class="swatch-grid">
+              <button class="swatch-card active" data-swatch="aw-light" onclick="setTheme('aw-light')">
+                <div class="swatch-preview">
+                  <div class="sw-sb" style="background:#f2f3f6"><i style="background:#171a24"></i><i style="background:#3d5be0;opacity:.85"></i><i style="background:#171a24"></i></div>
+                  <div class="sw-main" style="background:#f9f9fb"><div class="sw-line" style="background:#171a24"></div><div class="sw-dot" style="background:#3d5be0"></div></div>
+                </div>
+                <div class="sw-name"><span>素纸浅色</span><span class="sw-tag">默认浅</span></div>
+              </button>
+
+              <button class="swatch-card" data-swatch="aw-dark" onclick="setTheme('aw-dark')">
+                <div class="swatch-preview">
+                  <div class="sw-sb" style="background:#15171c"><i style="background:#eef0f6"></i><i style="background:#7f9bff;opacity:.9"></i><i style="background:#eef0f6"></i></div>
+                  <div class="sw-main" style="background:#111216"><div class="sw-line" style="background:#eef0f6"></div><div class="sw-dot" style="background:#7f9bff"></div></div>
+                </div>
+                <div class="sw-name"><span>墨岩深色</span><span class="sw-tag">默认深</span></div>
+              </button>
+
+              <button class="swatch-card" data-swatch="aw-paper" onclick="setTheme('aw-paper')">
+                <div class="swatch-preview">
+                  <div class="sw-sb" style="background:#eeede7"><i style="background:#252420"></i><i style="background:#276e5c;opacity:.85"></i><i style="background:#252420"></i></div>
+                  <div class="sw-main" style="background:#f8f7f3"><div class="sw-line" style="background:#252420"></div><div class="sw-dot" style="background:#276e5c"></div></div>
+                </div>
+                <div class="sw-name"><span>暖纸松青</span><span class="sw-tag">护眼</span></div>
+              </button>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="set-row">
+              <div>
+                <div class="set-row-label">左对齐工程文档流</div>
+                <div class="set-row-desc">用户消息与 AI 回复、工具轨迹共用同一条左对齐阅读轴（关闭则恢复右对齐气泡）</div>
+              </div>
+              <button class="toggle" id="setAlignToggle" role="switch" aria-checked="true" onclick="toggleAlign()"></button>
+            </div>
+
+            <div class="set-row">
+              <div>
+                <div class="set-row-label">Diff 词级内联差异高亮</div>
+                <div class="set-row-desc">在整行增删底色之上，用加深高亮标出具体改动的单词与字符</div>
+              </div>
+              <button class="toggle" id="setInlineDiffToggle" role="switch" aria-checked="true" onclick="toggleInlineDiff()"></button>
+            </div>
+
+            <div class="set-row">
+              <div>
+                <div class="set-row-label">大标题衬线混排（可选）</div>
+                <div class="set-row-desc">默认使用干净无衬线体；开启后在欢迎语与一级页头切换人文衬线体</div>
+              </div>
+              <button class="toggle" id="setSerifToggle" role="switch" aria-checked="false" onclick="toggleSerif()"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ==================== COMMAND PALETTE (⌘K) ==================== -->
+<div class="scrim" id="paletteScrim" hidden onclick="if(event.target===this)closePalette()">
+  <div class="palette" role="dialog" aria-label="命令面板">
+    <div class="pal-search">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="palInput" placeholder="搜索页面、会话、任务或切换视觉选项…" oninput="renderPalette(this.value)">
+    </div>
+    <div class="pal-list" id="palList"></div>
+    <div class="pal-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+      <span><kbd>↵</kbd> 执行</span>
+      <span><kbd>Esc</kbd> 关闭</span>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== FLOATING CROSS-PAGE ASSISTANT ==================== -->
+<div class="float-assistant" id="floatAssistant" hidden>
+  <div class="fa-head">
+    <div style="display:flex;align-items:center;gap:8px;font-weight:500;font-size:13.5px">
+      <span class="brand-mark"><svg class="ic xs" viewBox="0 0 24 24"><path d="M5 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM12 15.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM19 8.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM6.9 15.9l3.2-1.8M13.6 11.4l3.6-3.6"/></svg></span>
+      应用助手
+    </div>
+    <button class="ic-btn" onclick="toggleFloatAssistant()"><svg class="ic sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div class="fa-body">
+    <div class="aw-emblem" style="margin-bottom:6px">
+      <svg class="ic lg" viewBox="0 0 24 24"><path d="M5 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM12 15.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM19 8.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM6.9 15.9l3.2-1.8M13.6 11.4l3.6-3.6"/></svg>
+    </div>
+    <h2 class="editorial" style="font-size:20px;font-weight:600">有什么可以帮你？</h2>
+    <p style="font-size:12.5px;color:var(--muted);max-width:260px">统一使用 Agent Workflow 自身的三节点上升标志，与主界面视觉体系保持一致。</p>
+    <div class="fa-pills">
+      <button class="fa-pill" onclick="toggleFloatAssistant();switchView('tasks')">有哪些待处理任务？</button>
+      <button class="fa-pill" onclick="toggleFloatAssistant();switchView('conversation')">帮我审查最新改动</button>
+      <button class="fa-pill" onclick="toggleFloatAssistant();openPalette()">打开命令面板 ⌘K</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== PROTOTYPE COMPARISON BAR ==================== -->
+<div class="proto-bar" title="交互稿实时对比工具条">
+  <span class="proto-tag">交互对比</span>
+  <button class="proto-btn on" id="pbTheme" onclick="cycleTheme()">素纸浅色</button>
+  <button class="proto-btn on" id="pbAlign" onclick="toggleAlign()">左对齐流</button>
+  <button class="proto-btn on" id="pbDiff" onclick="toggleInlineDiff()">词级 Diff</button>
+  <button class="proto-btn" id="pbSerif" onclick="toggleSerif()">衬线标题: 关</button>
+  <button class="proto-btn" onclick="openPalette()">⌘K 面板</button>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script>
+const root = document.documentElement;
+let currentDiffFile = 'time.ts';
+let currentDiffMode = 'unified';
+let expandedHunk = false;
+let toastTimer = null;
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
+}
+
+const VIEW_TITLES = {
+  welcome: ['新对话', false],
+  conversation: ['修复 UTC 订单时间偏移', true],
+  tasks: ['任务', false],
+  'task-detail': ['T-12 · 订单时间显示早了 8 小时', false],
+  settings: ['设置', false],
+};
+
+function switchView(id) {
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${id}`));
+  document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('active', b.dataset.nav === id));
+  const [title, showRepo] = VIEW_TITLES[id] || ['Agent Workflow', false];
+  document.getElementById('topTitle').textContent = title;
+  document.getElementById('topProj').style.display = showRepo ? '' : 'none';
+  document.getElementById('topBranch').style.display = showRepo ? '' : 'none';
+  document.getElementById('diffToggleBtn').style.display = id === 'conversation' ? '' : 'none';
+  document.getElementById('simRunBtn').style.display = id === 'conversation' ? '' : 'none';
+  document.getElementById('moreMenu').hidden = true;
+}
+
+const THEMES = [
+  ['aw-light', '素纸浅色'],
+  ['aw-dark', '墨岩深色'],
+  ['aw-paper', '暖纸松青'],
+];
+function setTheme(theme) {
+  root.dataset.theme = theme;
+  document.querySelectorAll('[data-swatch]').forEach((el) => {
+    el.classList.toggle('active', el.dataset.swatch === theme);
+  });
+  const found = THEMES.find(([id]) => id === theme);
+  document.getElementById('pbTheme').textContent = found ? found[1] : theme;
+}
+function cycleTheme() {
+  const idx = THEMES.findIndex(([id]) => id === root.dataset.theme);
+  const next = THEMES[(idx + 1) % THEMES.length];
+  setTheme(next[0]);
+  showToast(`已切换主题：${next[1]}`);
+}
+function toggleSerif() {
+  const on = root.dataset.serif === 'on';
+  root.dataset.serif = on ? 'off' : 'on';
+  document.getElementById('pbSerif').classList.toggle('on', !on);
+  document.getElementById('pbSerif').textContent = !on ? '衬线标题: 开' : '衬线标题: 关';
+  document.getElementById('setSerifToggle').setAttribute('aria-checked', String(!on));
+  showToast(!on ? '已开启大标题衬线混排' : '已切换为全无衬线');
+}
+function toggleAlign() {
+  const left = root.dataset.align === 'left';
+  root.dataset.align = left ? 'right' : 'left';
+  document.getElementById('pbAlign').classList.toggle('on', !left);
+  document.getElementById('pbAlign').textContent = left ? '右对齐气泡' : '左对齐流';
+  document.getElementById('setAlignToggle').setAttribute('aria-checked', String(!left));
+  showToast(left ? '对比现版：右对齐 IM 气泡' : '新版：左对齐工程文档流');
+}
+function toggleInlineDiff() {
+  const on = root.dataset.inlineDiff === 'on';
+  root.dataset.inlineDiff = on ? 'off' : 'on';
+  document.getElementById('pbDiff').classList.toggle('on', !on);
+  document.getElementById('setInlineDiffToggle').setAttribute('aria-checked', String(!on));
+  showToast(!on ? '已开启词/字符级内联差异高亮' : '对比现版：仅整行背景色');
+}
+
+const DIFF_DATA = {
+  'time.ts': {
+    hunk: '@@ -12,7 +12,13 @@ export function formatUtcTime',
+    hiddenLines: [
+      { o: 9, n: 9, kind: 'ctx', html: 'const MS_PER_HOUR = 3_600_000;' },
+      { o: 10, n: 10, kind: 'ctx', html: '' },
+      { o: 11, n: 11, kind: 'ctx', html: '/** Format an order timestamp independent of host TZ. */' },
+    ],
+    lines: [
+      { o: 12, n: 12, kind: 'ctx', html: 'import { assertFinite } from "./assert";' },
+      { o: 13, n: null, kind: 'del', html: 'export function <mark class="ch-del">toLocal</mark>(epochMs: number): string {' },
+      { o: 14, n: null, kind: 'del', html: '  const d = new Date(epochMs <mark class="ch-del">- new Date().getTimezoneOffset() * 60_000</mark>);' },
+      { o: 15, n: null, kind: 'del', html: '  return d.toISOString().replace(<mark class="ch-del">"Z", ""</mark>);' },
+      { o: null, n: 13, kind: 'add', html: 'export function <mark class="ch-add">formatUtcTime</mark>(epochMs: number, <mark class="ch-add">offsetHours = 8</mark>): string {' },
+      { o: null, n: 14, kind: 'add', html: '  assertFinite(epochMs);' },
+      { o: null, n: 15, kind: 'add', html: '  const d = new Date(epochMs <mark class="ch-add">+ offsetHours * MS_PER_HOUR</mark>);' },
+      { o: null, n: 16, kind: 'add', html: '  const sign = offsetHours >= 0 ? "+" : "-";' },
+      { o: null, n: 17, kind: 'add', html: '  const pad = String(Math.abs(offsetHours)).padStart(2, "0");' },
+      { o: null, n: 18, kind: 'add', html: '  return d.toISOString().replace(<mark class="ch-add">"Z", `${sign}${pad}:00`</mark>);' },
+      { o: 16, n: 19, kind: 'ctx', html: '}' },
+      { o: null, n: 20, kind: 'add', html: 'export const toLocal = formatUtcTime;' },
+    ],
+  },
+  'time.test.ts': {
+    hunk: '@@ -1,5 +1,12 @@ describe("order time formatting")',
+    hiddenLines: [],
+    lines: [
+      { o: 1, n: null, kind: 'del', html: 'import { <mark class="ch-del">toLocal</mark> } from "./time";' },
+      { o: null, n: 1, kind: 'add', html: 'import { <mark class="ch-add">formatUtcTime, toLocal</mark> } from "./time";' },
+      { o: 2, n: 2, kind: 'ctx', html: '' },
+      { o: 3, n: 3, kind: 'ctx', html: 'test("formats in UTC whatever the server time zone", () => {' },
+      { o: null, n: 4, kind: 'add', html: '  expect(formatUtcTime(1700000000000, 0)).toBe("2023-11-14T22:13:20.000+00:00");' },
+      { o: null, n: 5, kind: 'add', html: '  expect(toLocal(1700000000000)).toBe("2023-11-15T06:13:20.000+08:00");' },
+      { o: 4, n: 6, kind: 'ctx', html: '});' },
+    ],
+  },
+};
+
+function renderDiff() {
+  const file = DIFF_DATA[currentDiffFile];
+  const rows = [];
+  rows.push(`<tr class="diff-hunk-row"><td colspan="4">${
+    file.hiddenLines.length && !expandedHunk
+      ? `<button class="hunk-btn" onclick="expandedHunk=true;renderDiff()">↕ 展开上方 ${file.hiddenLines.length} 行</button>`
+      : ''
+  }<span>${file.hunk}</span></td></tr>`);
+
+  const allLines = expandedHunk ? [...file.hiddenLines, ...file.lines] : file.lines;
+  for (const l of allLines) {
+    const cls = l.kind === 'add' ? 'd-row-add' : l.kind === 'del' ? 'd-row-del' : '';
+    const sign = l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' ';
+    rows.push(`<tr class="${cls}">
+      <td class="diff-ln">${l.o ?? ''}</td>
+      <td class="diff-ln">${l.n ?? ''}</td>
+      <td class="diff-sign">${sign}</td>
+      <td class="diff-code">${l.html}</td>
+    </tr>`);
+  }
+  document.getElementById('diffBody').innerHTML = `<table class="diff-table"><tbody>${rows.join('')}</tbody></table>`;
+}
+
+function selectDiffFile(name) {
+  currentDiffFile = name;
+  expandedHunk = false;
+  document.querySelectorAll('.diff-file-tab').forEach((b) => b.classList.toggle('active', b.dataset.file === name));
+  renderDiff();
+}
+function openDiffFile(name) {
+  document.getElementById('diffPane').hidden = false;
+  document.getElementById('diffToggleBtn').classList.add('active');
+  selectDiffFile(name);
+}
+function toggleDiffPane() {
+  const pane = document.getElementById('diffPane');
+  pane.hidden = !pane.hidden;
+  document.getElementById('diffToggleBtn').classList.toggle('active', !pane.hidden);
+}
+function setDiffMode(btn, mode) {
+  currentDiffMode = mode;
+  btn.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+  showToast(mode === 'split' ? '并排视图（宽屏或放大对话框中双栏展开）' : '已切换为合并视图');
+}
+
+function resolveConfirm(msg, cancelled = false) {
+  const card = document.getElementById('permCard');
+  card.classList.add('done');
+  document.getElementById('permBtns').innerHTML = `<span style="font-size:12.5px;color:${cancelled ? 'var(--muted)' : 'var(--ok)'}">✓ ${msg}</span>`;
+  const badge = document.getElementById('permBadge');
+  badge.className = cancelled ? 'badge done' : 'badge run';
+  badge.textContent = cancelled ? '已取消' : '已确认';
+  showToast(msg);
+}
+
+/* 原创三节点工作流脉动运行动画 */
+const WF_LIVE_SVG = `<svg class="ic wf-live-mark" viewBox="0 0 24 24" style="color:var(--accent)">
+  <path d="M6.9 15.9l3.2-1.8M13.6 11.4l3.6-3.6" opacity="0.45"/>
+  <circle class="n1" cx="5" cy="17" r="2.2" fill="currentColor" stroke="none"/>
+  <circle class="n2" cx="12" cy="13" r="2.2" fill="currentColor" stroke="none"/>
+  <circle class="n3" cx="19" cy="6" r="2.5" fill="currentColor" stroke="none"/>
+</svg>`;
+
+const LIVE_VERBS = ['正在梳理改动上下文…', '正在核对调用方兼容性…', '正在执行跨时区单测…'];
+function simulateLiveTurn() {
+  switchView('conversation');
+  const slot = document.getElementById('liveDemoSlot');
+  let step = 0;
+  let sec = 1;
+  slot.innerHTML = `<div class="live-work">
+    ${WF_LIVE_SVG}
+    <span class="live-verb" id="liveVerb">${LIVE_VERBS[0]}</span>
+    <span class="live-time" id="liveSec">1s</span>
+  </div>`;
+  const feed = document.getElementById('chatFeed');
+  feed.scrollTop = feed.scrollHeight;
+  const timer = setInterval(() => {
+    sec++;
+    step = Math.min(LIVE_VERBS.length - 1, Math.floor(sec / 2));
+    const v = document.getElementById('liveVerb');
+    const s = document.getElementById('liveSec');
+    if (v) v.textContent = LIVE_VERBS[step];
+    if (s) s.textContent = `${sec}s`;
+    if (sec >= 6) {
+      clearInterval(timer);
+      slot.innerHTML = '';
+      showToast('模拟运行完成');
+    }
+  }, 900);
+}
+
+function sendChatMessage() {
+  const input = document.getElementById('convInput');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  document.getElementById('convSlash').hidden = true;
+  const feed = document.getElementById('chatFeed');
+  const userEl = document.createElement('div');
+  userEl.className = 'turn-user';
+  userEl.innerHTML = `<div class="user-block"></div>`;
+  userEl.firstChild.textContent = text;
+  feed.appendChild(userEl);
+  const aiEl = document.createElement('div');
+  aiEl.className = 'turn-ai';
+  aiEl.innerHTML = `<div class="live-work">${WF_LIVE_SVG}<span class="live-verb">正在处理你的要求…</span></div>`;
+  feed.appendChild(aiEl);
+  feed.scrollTop = feed.scrollHeight;
+  setTimeout(() => {
+    aiEl.innerHTML = `<div class="rail">
+      <div class="rail-node"><span class="rail-dot ok"></span><details class="tool-details"><summary><span class="tool-verb">检查工作区</span><span class="tool-pill">git status --short</span><span class="tool-dur">0.2s ✓</span></summary></details></div>
+    </div>
+    <div class="prose"><p>收到！现在保留了 Agent Workflow 自己的三节点品牌标记与靛蓝/墨岩/暖纸松青色系，只借鉴了克制的层级、左对齐文档流、轨迹线和词级 Diff 质感。</p></div>`;
+    feed.scrollTop = feed.scrollHeight;
+  }, 1100);
+}
+
+function handleSlashInput(el, popId) {
+  document.getElementById(popId).hidden = !el.value.startsWith('/');
+}
+function pickSlash(inputId, cmd) {
+  const input = document.getElementById(inputId);
+  input.value = cmd;
+  input.focus();
+  document.querySelectorAll('.slash-pop').forEach((p) => { p.hidden = true; });
+}
+
+function filterTasks(btn, status) {
+  btn.parentElement.querySelectorAll('.filter-chip').forEach((c) => c.classList.toggle('active', c === btn));
+  document.querySelectorAll('#taskList .task-row').forEach((row) => {
+    row.style.display = status === 'all' || row.dataset.status === status ? '' : 'none';
+  });
+}
+
+const checkStates = { chk1: null, chk2: null };
+function markCheck(id, state) {
+  checkStates[id] = state;
+  const el = document.getElementById(id);
+  el.classList.remove('passed', 'rejected');
+  el.classList.add(state);
+  const passed = Object.values(checkStates).filter((s) => s === 'passed').length;
+  document.getElementById('checkProgress').textContent = `${passed} / 2 必需项已通过`;
+  document.getElementById('deliveryHint').textContent =
+    passed === 2 ? '✓ 全部必需验收项已满足，可以直接合并到 main' : `还有 ${2 - passed} 项必需验收待确认`;
+}
+
+function selectSettingsTab(btn) {
+  btn.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+  showToast(`已切换设置分组：${btn.textContent.trim()}`);
+}
+function copyBtnFeedback(btn) {
+  btn.textContent = '✓ 已复制';
+  setTimeout(() => { btn.textContent = '复制'; }, 1400);
+}
+function toggleMoreMenu() {
+  const m = document.getElementById('moreMenu');
+  m.hidden = !m.hidden;
+}
+function toggleFloatAssistant() {
+  const fa = document.getElementById('floatAssistant');
+  fa.hidden = !fa.hidden;
+}
+
+const PALETTE_ITEMS = [
+  { group: '页面', label: '新对话（欢迎页）', kbd: '⌘N', action: () => switchView('welcome') },
+  { group: '页面', label: '当前对话：修复 UTC 订单时间偏移', kbd: '', action: () => switchView('conversation') },
+  { group: '页面', label: '任务列表', kbd: '', action: () => switchView('tasks') },
+  { group: '页面', label: '任务验收详情（T-12）', kbd: '', action: () => switchView('task-detail') },
+  { group: '页面', label: '设置与主题预览', kbd: '⌘,', action: () => switchView('settings') },
+  { group: '视觉实验', label: '切换主题：素纸浅色 / 墨岩深色 / 暖纸松青', kbd: '', action: () => cycleTheme() },
+  { group: '视觉实验', label: '切换布局：左对齐流 / 右对齐气泡', kbd: '', action: () => toggleAlign() },
+  { group: '视觉实验', label: '切换 Diff：词级高亮 / 整行高亮', kbd: '', action: () => toggleInlineDiff() },
+  { group: '视觉实验', label: '打开跨页应用助手', kbd: '⌘J', action: () => toggleFloatAssistant() },
+];
+let palIdx = 0;
+let palFiltered = PALETTE_ITEMS;
+
+function openPalette() {
+  document.getElementById('paletteScrim').hidden = false;
+  const inp = document.getElementById('palInput');
+  inp.value = '';
+  renderPalette('');
+  inp.focus();
+}
+function closePalette() {
+  document.getElementById('paletteScrim').hidden = true;
+}
+function renderPalette(q) {
+  const kw = q.trim().toLowerCase();
+  palFiltered = PALETTE_ITEMS.filter((i) => i.label.toLowerCase().includes(kw) || i.group.toLowerCase().includes(kw));
+  palIdx = 0;
+  let lastGroup = '';
+  const html = palFiltered.map((item, idx) => {
+    const g = item.group !== lastGroup ? `<div class="pal-group">${lastGroup = item.group}</div>` : '';
+    return `${g}<button class="pal-item ${idx === palIdx ? 'active' : ''}" data-idx="${idx}" onclick="execPalette(${idx})">
+      <svg class="ic xs" viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+      <span>${item.label}</span>
+      ${item.kbd ? `<span class="pal-kbd">${item.kbd}</span>` : ''}
+    </button>`;
+  }).join('') || `<div style="padding:24px;text-align:center;color:var(--muted)">没有匹配的命令</div>`;
+  document.getElementById('palList').innerHTML = html;
+}
+function execPalette(idx) {
+  const item = palFiltered[idx];
+  closePalette();
+  if (item) item.action();
+}
+
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    document.getElementById('paletteScrim').hidden ? openPalette() : closePalette();
+  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+    e.preventDefault();
+    toggleFloatAssistant();
+  } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+    e.preventDefault();
+    switchView('settings');
+  } else if (e.key === 'Escape') {
+    closePalette();
+    document.getElementById('moreMenu').hidden = true;
+    document.getElementById('floatAssistant').hidden = true;
+  } else if (!document.getElementById('paletteScrim').hidden) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); palIdx = (palIdx + 1) % Math.max(1, palFiltered.length); updatePalActive(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); palIdx = (palIdx - 1 + palFiltered.length) % Math.max(1, palFiltered.length); updatePalActive(); }
+    if (e.key === 'Enter') { e.preventDefault(); execPalette(palIdx); }
+  }
+});
+function updatePalActive() {
+  document.querySelectorAll('.pal-item').forEach((el) => el.classList.toggle('active', Number(el.dataset.idx) === palIdx));
+}
+
+function bindResize(handleId, cssVar, min, max, invert = false) {
+  const handle = document.getElementById(handleId);
+  handle.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    handle.classList.add('dragging');
+    const startX = e.clientX;
+    const startW = parseInt(getComputedStyle(root).getPropertyValue(cssVar), 10);
+    const onMove = (ev) => {
+      const dx = invert ? startX - ev.clientX : ev.clientX - startX;
+      root.style.setProperty(cssVar, `${Math.max(min, Math.min(max, startW + dx))}px`);
+    };
+    const onUp = () => {
+      handle.classList.remove('dragging');
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+}
+bindResize('sbResize', '--sidebar-w', 190, 340, false);
+bindResize('diffResize', '--diff-w', 320, 680, true);
+
+renderDiff();
+setTheme('aw-light');
+</script>
+</body>
+</html>

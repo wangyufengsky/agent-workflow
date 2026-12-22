@@ -1,9 +1,68 @@
+details:has(> .toggle) {
+  overflow: hidden;
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+details:has(> .toggle):hover {
+  border-color: var(--line-2);
+}
+
+details[open]:has(> .toggle) {
+  border-color: var(--line-2);
+}
+
 .toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
   padding: var(--s-4) var(--s-5);
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--ink-strong);
   cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
 }
+
+.toggle::-webkit-details-marker {
+  display: none;
+}
+
+.toggle::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-right: 1.75px solid var(--muted);
+  border-bottom: 1.75px solid var(--muted);
+  transform: rotate(-45deg);
+  transition:
+    transform var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+
 .toggle:hover {
   background: var(--fill-2);
+}
+
+.toggle:hover::after {
+  border-color: var(--ink-2);
+}
+
+details[open] > .toggle {
+  border-bottom: 1px solid var(--line);
+}
+
+details[open] > .toggle::after {
+  transform: rotate(45deg);
+  border-color: var(--ink-2);
 }

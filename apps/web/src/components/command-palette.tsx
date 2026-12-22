@@ -3,7 +3,7 @@ import { type KeyboardEvent, useRef, useState } from 'react';
 import { PALETTE_COPY } from '../copy/palette.ts';
 import { useSessionSearch } from '../features/assistant/session-rail.tsx';
 import styles from './command-palette.module.css';
-import { Icon } from './icon.tsx';
+import { Icon, type IconName } from './icon.tsx';
 
 export type PaletteItem = {
   id: string;
@@ -11,6 +11,8 @@ export type PaletteItem = {
   label: string;
   hint?: string;
   keywords?: string;
+  icon?: IconName;
+  shortcut?: string;
   run(): void;
   keepOpen?: boolean;
   disabled?: boolean;
@@ -116,12 +118,39 @@ export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProp
                     onMouseEnter={() => setActive(index)}
                     onClick={() => run(item)}
                   >
-                    {item.label}
-                    {item.hint !== undefined && <span className={styles.hint}>{item.hint}</span>}
+                    <span className={styles.itemIcon} aria-hidden="true">
+                      <Icon name={item.icon ?? 'chevRight'} size="sm" />
+                    </span>
+                    <span className={styles.label}>{item.label}</span>
+                    {(item.hint !== undefined || item.shortcut !== undefined) && (
+                      <span className={styles.meta}>
+                        {item.hint !== undefined && <span className={styles.hint}>{item.hint}</span>}
+                        {item.shortcut !== undefined && <kbd className={styles.kbd}>{item.shortcut}</kbd>}
+                      </span>
+                    )}
                   </button>
                 </div>
               );
             })}
+          </div>
+          <div className={styles.footer} aria-hidden="true">
+            <span className={styles.footerGroup}>
+              <span className={styles.footerKeys}>
+                <kbd>↑</kbd>
+                <kbd>↓</kbd>
+              </span>
+              {PALETTE_COPY.hintSelect}
+            </span>
+            <span className={styles.footerSep}>·</span>
+            <span className={styles.footerGroup}>
+              <kbd>↵</kbd>
+              {PALETTE_COPY.hintOpen}
+            </span>
+            <span className={styles.footerSep}>·</span>
+            <span className={styles.footerGroup}>
+              <kbd>Esc</kbd>
+              {PALETTE_COPY.hintClose}
+            </span>
           </div>
         </RadixDialog.Content>
       </RadixDialog.Portal>

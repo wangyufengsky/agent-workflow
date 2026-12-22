@@ -62,8 +62,8 @@ test('首次启动：环境检测通过 → 添加项目 → 切换主题无需�
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click();
   const html = page.locator('html');
   for (const [label, id, bg] of [
-    ['默认', 'default', '#0a0a0a'],
-    ['Claude Code', 'claude_code', '#f8f7f3'],
+    ['默认', 'default', '#0f1014'],
+    ['Claude Code', 'claude_code', '#f8f6f1'],
     ['Codex', 'codex', '#ffffff'],
     ['DeepSeek', 'deepseek', '#ffffff'],
     ['Dracula', 'dracula', '#282a36'],

@@ -1,31 +1,134 @@
+.pageHead {
+  margin-bottom: var(--s-4);
+}
+
+.headText {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-2) 0 var(--s-3);
+  margin-bottom: var(--s-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.navLinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-left: auto;
+}
+
+.filterSelect {
+  width: auto;
+  min-width: 120px;
+  height: 30px;
+  font-size: var(--fs-sm);
+}
+
 .table {
   width: 100%;
-  border-collapse: collapse;
-  font-size: 13.5px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-md);
 }
 
 .table th {
   text-align: left;
   font-weight: 500;
-  font-size: 12px;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.02em;
   color: var(--muted);
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-2);
 }
 
 .table td {
-  padding: 12px;
+  padding: 14px 12px;
   border-bottom: 1px solid var(--line);
   color: var(--ink-2);
+  vertical-align: middle;
+  transition: background var(--t-fast) var(--ease);
 }
 
-.table tr:hover td {
-  background: var(--fill-1);
+.table tbody tr:hover td {
+  background: var(--fill-2);
 }
 
-.filters {
-  display: flex;
-  gap: 8px;
+.table tbody tr:hover td:first-child {
+  border-radius: var(--r-md) 0 0 var(--r-md);
+}
+
+.table tbody tr:hover td:last-child {
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.taskLink {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  transition: color var(--t-fast) var(--ease);
+}
+
+.taskKey {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.taskTitle {
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.taskLink:hover .taskTitle {
+  color: var(--accent-ink);
+}
+
+.cellMeta {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--sub);
+}
+
+.cellMuted {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.colTime,
+.table th.colTime {
+  text-align: right;
+}
+
+.cellTime {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* A task on one line (D119): the title keeps its room, the rest gives way first. */

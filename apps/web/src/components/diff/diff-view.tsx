@@ -1,11 +1,12 @@
 import type { FileDiffDTO } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Fragment, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react';
 import { queryKeys } from '../../api/query-keys.ts';
 import { DIFF_COPY as C } from '../../copy/diff.ts';
 import { revealInPane, sizeReadingPane } from '../reveal-in-pane.ts';
 import styles from './diff.module.css';
 import { highlight, type ThemedToken } from './highlight.ts';
+import { computeInlineDiffRanges, type InlineRange, splitTextByRanges, splitTokensByRanges } from './inline-diff.ts';
 import { type DiffHunk, type DiffLine, parseUnifiedDiff, toSplitRows } from './parse-diff.ts';
 
 export type DiffMode = 'unified' | 'split';
@@ -45,28 +46,110 @@ async function tokenize(path: string, hunks: readonly DiffHunk[]): Promise<Token
 const FONT_ITALIC = 1;
 const FONT_BOLD = 2;
 
-function Code({ line, tokens }: { line: DiffLine; tokens: Tokens | null | undefined }) {
+function renderTokenSpan(token: ThemedToken, content: string, key: number) {
+  return (
+    <span
+      key={key}
+      style={{
+        color: token.color,
+        fontStyle: (token.fontStyle ?? 0) & FONT_ITALIC ? 'italic' : undefined,
+        fontWeight: (token.fontStyle ?? 0) & FONT_BOLD ? 600 : undefined,
+      }}
+    >
+      {content}
+    </span>
+  );
+}
+
+function pairInlineDiffs(lines: readonly DiffLine[]) {
+  const splitRows = toSplitRows(lines);
+  const replacements = new Set<DiffLine>();
+  const inlineRanges = new Map<DiffLine, InlineRange[]>();
+
+  for (const row of splitRows) {
+    if (row.left?.kind === 'del' && row.right?.kind === 'add') {
+      replacements.add(row.right);
+      const { oldRanges, newRanges } = computeInlineDiffRanges(row.left.text, row.right.text);
+      if (oldRanges.length > 0) inlineRanges.set(row.left, oldRanges);
+      if (newRanges.length > 0) inlineRanges.set(row.right, newRanges);
+    }
+  }
+
+  return { splitRows, replacements, inlineRanges };
+}
+
+function Code({
+  line,
+  tokens,
+  inlineRanges,
+}: {
+  line: DiffLine;
+  tokens: Tokens | null | undefined;
+  inlineRanges?: readonly InlineRange[] | undefined;
+}) {
   const lineTokens =
     line.newNo !== null && line.kind !== 'del' ? tokens?.new.get(line.newNo) : tokens?.old.get(line.oldNo ?? -1);
-  if (lineTokens === undefined) return <>{line.text}</>;
-  return (
-    <>
-      {lineTokens.map((token, i) => (
-        <span
+  const inlineClass = line.kind === 'add' ? styles.inlineAdd : line.kind === 'del' ? styles.inlineDel : undefined;
+  const hasInlineRanges = inlineClass !== undefined && inlineRanges !== undefined && inlineRanges.length > 0;
+
+  if (lineTokens === undefined) {
+    if (!hasInlineRanges) return <>{line.text}</>;
+    return (
+      <>
+        {splitTextByRanges(line.text, inlineRanges).map((seg, i) =>
+          seg.changed ? (
+            // Segments of a line never reorder.
+            // biome-ignore lint/suspicious/noArrayIndexKey: position is the segment's identity
+            <mark key={i} className={inlineClass}>
+              {seg.text}
+            </mark>
+          ) : (
+            // biome-ignore lint/suspicious/noArrayIndexKey: position is the segment's identity
+            <Fragment key={i}>{seg.text}</Fragment>
+          ),
+        )}
+      </>
+    );
+  }
+
+  if (!hasInlineRanges) {
+    return (
+      <>
+        {lineTokens.map((token, i) =>
           // Tokens of a line never reorder.
-          // biome-ignore lint/suspicious/noArrayIndexKey: position is the token's identity
-          key={i}
-          style={{
-            color: token.color,
-            fontStyle: (token.fontStyle ?? 0) & FONT_ITALIC ? 'italic' : undefined,
-            fontWeight: (token.fontStyle ?? 0) & FONT_BOLD ? 600 : undefined,
-          }}
-        >
-          {token.content}
-        </span>
-      ))}
-    </>
-  );
+          renderTokenSpan(token, token.content, i),
+        )}
+      </>
+    );
+  }
+
+  const segments = splitTokensByRanges(lineTokens, inlineRanges);
+  const nodes: ReactNode[] = [];
+  let i = 0;
+  while (i < segments.length) {
+    const seg = segments[i];
+    if (seg === undefined) break;
+    if (!seg.changed) {
+      nodes.push(renderTokenSpan(seg.token, seg.content, i));
+      i++;
+      continue;
+    }
+    // Group adjacent changed slices inside a single <mark> so cross-token words render as one pill.
+    const markKey = i;
+    const markChildren: ReactNode[] = [];
+    while (i < segments.length) {
+      const current = segments[i];
+      if (current === undefined || !current.changed) break;
+      markChildren.push(renderTokenSpan(current.token, current.content, i));
+      i++;
+    }
+    nodes.push(
+      <mark key={`m-${markKey}`} className={inlineClass}>
+        {markChildren}
+      </mark>,
+    );
+  }
+  return <>{nodes}</>;
 }
 
 const SIGN = { context: ' ', add: '+', del: '−' } as const;
@@ -84,13 +167,7 @@ function UnifiedRows({
   marks: readonly DiffMark[];
   focus: DiffFocus | undefined;
 }) {
-  const replacements = annotate
-    ? new Set(
-        toSplitRows(hunk.lines)
-          .filter((row) => row.left?.kind === 'del' && row.right?.kind === 'add')
-          .map((row) => row.right),
-      )
-    : undefined;
+  const { replacements, inlineRanges } = useMemo(() => pairInlineDiffs(hunk.lines), [hunk.lines]);
   return hunk.lines.map((line) => {
     const matching = marks.filter((m) => atLine(line, m));
     const mark = matching[0];
@@ -108,7 +185,7 @@ function UnifiedRows({
         </td>
         <td className={styles.sign}>{SIGN[line.kind]}</td>
         <td className={styles.code}>
-          <Code line={line} tokens={tokens} />
+          <Code line={line} tokens={tokens} inlineRanges={inlineRanges.get(line)} />
           {matching
             .filter((m) => m.description)
             .map((m) => (
@@ -118,7 +195,7 @@ function UnifiedRows({
             ))}
           {annotate && line.kind !== 'context' && (
             <small className={styles.editLabel}>
-              {C.status[line.kind === 'del' ? 'deleted' : replacements?.has(line) ? 'modified' : 'added']}
+              {C.status[line.kind === 'del' ? 'deleted' : replacements.has(line) ? 'modified' : 'added']}
             </small>
           )}
         </td>
@@ -136,7 +213,8 @@ function SplitRows({
   tokens: Tokens | null | undefined;
   focus?: DiffFocus | undefined;
 }) {
-  return toSplitRows(hunk.lines).map(({ left, right }) => (
+  const { splitRows, inlineRanges } = useMemo(() => pairInlineDiffs(hunk.lines), [hunk.lines]);
+  return splitRows.map(({ left, right }) => (
     <tr
       key={`${left?.oldNo}-${right?.newNo}`}
       className={styles.line}
@@ -144,11 +222,11 @@ function SplitRows({
     >
       <td className={styles.no}>{left?.oldNo}</td>
       <td className={styles.code} data-kind={left === null ? 'none' : left.kind}>
-        {left !== null && <Code line={left} tokens={tokens} />}
+        {left !== null && <Code line={left} tokens={tokens} inlineRanges={inlineRanges.get(left)} />}
       </td>
       <td className={styles.no}>{right?.newNo}</td>
       <td className={styles.code} data-kind={right === null ? 'none' : right.kind}>
-        {right !== null && <Code line={right} tokens={tokens} />}
+        {right !== null && <Code line={right} tokens={tokens} inlineRanges={inlineRanges.get(right)} />}
       </td>
     </tr>
   ));

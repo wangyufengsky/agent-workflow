@@ -48,24 +48,28 @@ export function TasksPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div className="grow">
+      <div className={styles.pageHead}>
+        <div className={styles.headText}>
           <h1 className="title">{C.title}</h1>
           <p className="lede">{C.lede}</p>
           <WeekSummaryLine />
         </div>
-        <div className={styles.filters}>
-          <Link to={ROUTES.initiatives} className="btn ghost">
+      </div>
+      <div className={styles.toolbar}>
+        <div className={styles.navLinks}>
+          <Link to={ROUTES.initiatives} className="btn ghost sm">
             {INITIATIVES_COPY.title}
           </Link>
-          <Link to={ROUTES.batches} className="btn ghost">
+          <Link to={ROUTES.batches} className="btn ghost sm">
             {BATCHES_COPY.title}
           </Link>
-          <Link to={ROUTES.schedules} className="btn ghost">
+          <Link to={ROUTES.schedules} className="btn ghost sm">
             {SCHEDULES_COPY.title}
           </Link>
+        </div>
+        <div className={styles.filters}>
           <select
-            className="select"
+            className={`select ctl ${styles.filterSelect}`}
             aria-label={C.allProjects}
             value={projectId ?? ''}
             onChange={(e) => setFilter({ projectId: e.target.value === '' ? undefined : e.target.value })}
@@ -78,7 +82,7 @@ export function TasksPage() {
             ))}
           </select>
           <select
-            className="select"
+            className={`select ctl ${styles.filterSelect}`}
             aria-label={C.allStates}
             value={archived === true ? ARCHIVED : (displayGroup ?? '')}
             onChange={(e) => {
@@ -99,7 +103,7 @@ export function TasksPage() {
             ))}
             <option value={ARCHIVED}>{C.archivedFilter}</option>
           </select>
-          <Button variant="ghost" icon="archive" onClick={() => setArchiving(true)}>
+          <Button variant="ghost" size="sm" icon="archive" onClick={() => setArchiving(true)}>
             {C.archiveFinished}
           </Button>
         </div>
@@ -120,23 +124,24 @@ export function TasksPage() {
               <th>{C.columns.project}</th>
               <th>{C.columns.workflow}</th>
               <th>{C.columns.status}</th>
-              <th>{C.columns.updated}</th>
+              <th className={styles.colTime}>{C.columns.updated}</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((t) => (
               <tr key={t.id}>
                 <td>
-                  <Link to={ROUTES.task} params={{ taskId: t.id }} search={{}}>
-                    <span className="mono hint">{t.key}</span> {t.title}
+                  <Link to={ROUTES.task} params={{ taskId: t.id }} search={{}} className={styles.taskLink}>
+                    <span className={`mono ${styles.taskKey}`}>{t.key}</span>{' '}
+                    <span className={styles.taskTitle}>{t.title}</span>
                   </Link>
                 </td>
-                <td>{t.project.name}</td>
-                <td>{t.workflow.name}</td>
+                <td className={styles.cellMeta}>{t.project.name}</td>
+                <td className={styles.cellMuted}>{t.workflow.name}</td>
                 <td>
                   <TaskBadge group={t.displayGroup} />
                 </td>
-                <td className="hint">{formatDateTime(t.updatedAt)}</td>
+                <td className={styles.cellTime}>{formatDateTime(t.updatedAt)}</td>
               </tr>
             ))}
           </tbody>
