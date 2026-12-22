@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { COMMON_COPY } from '../copy/common.ts';
 import { highlightCode, type ThemedToken } from './diff/highlight.ts';
+import { ErrorState } from './error-state.tsx';
 import { ExternalLink } from './external-link.tsx';
 import { Icon } from './icon.tsx';
 import styles from './markdown.module.css';
@@ -68,7 +69,7 @@ function renderTokens(lines: readonly ThemedToken[][]): ReactNode {
   ));
 }
 
-function CopyButton({ text }: { text: string }) {
+function CopyButton({ text, onError }: { text: string; onError: (error: unknown) => void }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | undefined>(undefined);
 
@@ -80,6 +81,7 @@ function CopyButton({ text }: { text: string }) {
   );
 
   const handleCopy = async () => {
+    onError(null);
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -88,8 +90,9 @@ function CopyButton({ text }: { text: string }) {
         setCopied(false);
         timerRef.current = undefined;
       }, COPY_RESET_MS);
-    } catch {
-      // Clipboard may be unavailable or denied in restricted contexts.
+    } catch (error) {
+      setCopied(false);
+      onError(error);
     }
   };
 
@@ -112,6 +115,7 @@ function CodeBlock({ children }: { children: ReactNode }) {
   const { className, language, text } = extractCodeBlock(children);
   const tokenKey = language === undefined ? undefined : `${language}\0${text}`;
   const [highlighted, setHighlighted] = useState<{ key: string; tokens: ThemedToken[][] } | null>(null);
+  const [copyError, setCopyError] = useState<unknown>(null);
 
   useEffect(() => {
     if (language === undefined || tokenKey === undefined) return;
@@ -133,8 +137,9 @@ function CodeBlock({ children }: { children: ReactNode }) {
     <div className={styles.codeBlock}>
       <div className={styles.codeHead}>
         <span className={styles.codeLang}>{language ?? COMMON_COPY.code}</span>
-        <CopyButton text={copyText} />
+        <CopyButton text={copyText} onError={setCopyError} />
       </div>
+      {copyError !== null && <ErrorState error={copyError} message={COMMON_COPY.copyFailed} />}
       <pre>
         <code className={className}>{tokens === null ? text : renderTokens(tokens)}</code>
       </pre>

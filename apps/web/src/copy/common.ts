@@ -42,6 +42,7 @@ export const COMMON_COPY = {
   saved: '已保存',
   copy: '复制',
   copied: '已复制',
+  copyFailed: '无法写入剪贴板',
   code: '代码',
   confirm: '确定',
   errorDetails: '技术详情',
