@@ -2,7 +2,7 @@ import { type TranscriptEntry, TranscriptEntryKind, TranscriptSystemEvent } from
 import { describe, expect, it } from 'vitest';
 import { actionGroupSummary, toolActionLabel } from '../../copy/attempts.ts';
 import { partStartTimes } from '../attempts/attempt.queries.ts';
-import { lineDelta, type StreamItem, streamItems, thinkingSeconds } from './stream-items.ts';
+import { existingItemKeys, lineDelta, type StreamItem, streamItems, thinkingSeconds } from './stream-items.ts';
 
 let seq = 0;
 const at = (s: number) => s * 1000;
@@ -55,6 +55,20 @@ const items = (entries: TranscriptEntry[], opts: { detailed?: boolean; ended?: b
   streamItems(entries, { directory: '/wt/T-1', detailed: opts.detailed ?? false, ended: opts.ended ?? false });
 
 describe('streamItems', () => {
+  it('展开时已有的记录、后补的历史和同一段的续写都不重新入场', () => {
+    const opened = part('text', '打开时可见');
+    const history = part('reasoning', '历史思考');
+    const tool = call('read-1', 'read', { filePath: 'a.ts' });
+    const revision = { ...history, seq: ++seq };
+    const fresh = part('text', '实时新增');
+    const existing = existingItemKeys(
+      items([opened]).map((item) => item.key),
+      [{ entries: [history, tool] }],
+    );
+    const entering = items([opened, revision, tool, fresh]).filter((item) => !existing.has(item.key));
+    expect(shown(entering)).toEqual(['实时新增▍']);
+  });
+
   it('opencode 重试模型请求时，通知带上模型服务给出的原因（D163）', () => {
     const retrying: TranscriptEntry = {
       seq: ++seq,

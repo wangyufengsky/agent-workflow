@@ -1,4 +1,11 @@
-import { type AttemptDTO, AttemptStatus, ErrorCode, type TranscriptEntry, TranscriptEntryKind } from '@aw/shared';
+import {
+  type AttemptDTO,
+  AttemptStatus,
+  ErrorCode,
+  type TranscriptEntry,
+  TranscriptEntryKind,
+  type TranscriptPage,
+} from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { memo, type ReactNode, useMemo, useState } from 'react';
@@ -16,7 +23,7 @@ import { ActionBar, ActionGroup, StreamAttemptContext } from './action-bar.tsx';
 import { ClampedText } from './clamped-text.tsx';
 import { LatestButton } from './latest-button.tsx';
 import styles from './stream.module.css';
-import { type StreamItem, streamItems } from './stream-items.ts';
+import { existingItemKeys, type StreamItem, streamItems } from './stream-items.ts';
 import { ThinkingBlock } from './thinking-block.tsx';
 import { useStickToBottom } from './use-stick-to-bottom.ts';
 
@@ -45,6 +52,9 @@ function Prompt({ text }: { text: string }) {
   );
 }
 
+const StreamMarkdown = memo(Markdown);
+const StreamThinking = memo(ThinkingBlock);
+
 const Item = memo(function Item({
   item,
   detailed,
@@ -58,11 +68,11 @@ const Item = memo(function Item({
     case 'text':
       return (
         <div className={styles.text} data-writing={item.writing}>
-          <Markdown source={item.text} />
+          <StreamMarkdown source={item.text} />
         </div>
       );
     case 'thinking':
-      return <ThinkingBlock text={item.text} seconds={item.seconds} writing={item.writing} />;
+      return <StreamThinking text={item.text} seconds={item.seconds} writing={item.writing} />;
     case 'action':
       return <ActionBar item={item} detailed={detailed || expandActions} />;
     case 'group':
@@ -127,6 +137,27 @@ const Item = memo(function Item({
   }
 });
 
+function StreamRows({
+  items,
+  history,
+  detailed,
+  expandActions,
+}: {
+  items: readonly StreamItem[];
+  history: readonly TranscriptPage[] | null;
+  detailed: boolean;
+  expandActions: boolean;
+}) {
+  // 每次展开重新记录已有条目。历史补页直接显示，只有运行中新到的条目才入场。
+  const [opened] = useState(() => items.map((item) => item.key));
+  const existing = useMemo(() => history && existingItemKeys(opened, history), [opened, history]);
+  return items.map((item) => (
+    <div key={item.key} className={styles.item} data-enter={existing !== null && !existing.has(item.key)}>
+      <Item item={item} detailed={detailed} expandActions={expandActions} />
+    </div>
+  ));
+}
+
 /** Text grows without a new item, so following the bottom watches the last entry's length too. */
 const versionOf = (entries: readonly TranscriptEntry[]) => {
   const last = entries.at(-1);
@@ -136,6 +167,7 @@ const versionOf = (entries: readonly TranscriptEntry[]) => {
 function Box({
   attempt,
   entries,
+  pages,
   partStarts,
   more,
   title,
@@ -151,6 +183,7 @@ function Box({
 }: {
   attempt: AttemptDTO;
   entries: readonly TranscriptEntry[];
+  pages: readonly TranscriptPage[];
   partStarts: ReadonlyMap<string, number>;
   more: ReactNode;
 } & StreamProps) {
@@ -165,8 +198,6 @@ function Box({
     () => streamItems(entries, { directory: attempt.directory, detailed, ended, partStarts }),
     [entries, attempt.directory, detailed, ended, partStarts],
   );
-  // Items there when the box opened are shown at once; later ones fade in.
-  const [initial] = useState(() => new Set(items.map((i) => i.key)));
   const stick = useStickToBottom(`${open}:${versionOf(entries)}`, items.length);
   const counted = {
     thoughts: entries.filter((e) => e.kind === TranscriptEntryKind.Reasoning).length,
@@ -223,11 +254,12 @@ function Box({
             )}
             {items.length === 0 && <p className="hint">{C.empty}</p>}
             <StreamAttemptContext.Provider value={attempt}>
-              {items.map((item) => (
-                <div key={item.key} className={styles.item} data-enter={!initial.has(item.key)}>
-                  <Item item={item} detailed={detailed} expandActions={expandActions} />
-                </div>
-              ))}
+              <StreamRows
+                items={items}
+                history={ended ? null : pages}
+                detailed={detailed}
+                expandActions={expandActions}
+              />
             </StreamAttemptContext.Provider>
             {more}
           </div>
@@ -279,6 +311,7 @@ export function ConversationStream({ attemptId, showLastActivity, ...props }: { 
       <Box
         attempt={attempt.data}
         entries={entries}
+        pages={pages.data.pages}
         partStarts={partStarts}
         more={more}
         {...props}
