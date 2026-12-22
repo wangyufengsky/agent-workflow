@@ -251,6 +251,7 @@ test('会话标题按可用空间展示，长标题在窄窗和侧栏可查看�
   await expectTitleBefore('分屏浏览网页');
   await page.keyboard.press('ControlOrMeta+,');
   await expect(page).toHaveURL(/settings/);
+  await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+j');
   await expectTitleBefore('新对话');
 });
