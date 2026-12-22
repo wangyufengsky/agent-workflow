@@ -1,6 +1,7 @@
 import {
   answerDraft,
   ErrorCode,
+  KNOWLEDGE_MANAGER_ROLE_KEY,
   type KnowledgeConversationDTO,
   type KnowledgeSources,
   type KnowledgeTurnDTO,
@@ -28,6 +29,7 @@ import { attemptQuery, attemptTranscript, useTranscript } from '../attempts/atte
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
+import { rolesQuery } from '../tasks/tasks.queries.ts';
 import { Answer, DraftAnswer } from './answer.tsx';
 import { Composer } from './composer.tsx';
 import styles from './knowledge.module.css';
@@ -114,7 +116,11 @@ export function KnowledgeWelcomePage() {
         ? undefined
         : C.needSource;
   const [example, setExample] = useState<string | undefined>(undefined);
-  const [model, setModel] = useState(useSettings()['ai.defaultModel']);
+  const roles = useQuery(rolesQuery).data ?? [];
+  const roleModel = roles.find((r) => r.key === KNOWLEDGE_MANAGER_ROLE_KEY)?.model ?? null;
+  const defaultModel = useSettings()['ai.defaultModel'];
+  const [pickedModel, setPickedModel] = useState<string | null | undefined>(undefined);
+  const model = pickedModel === undefined ? (roleModel ?? defaultModel) : pickedModel;
   const ask = useAskKnowledge();
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(PermissionMode.Ask);
 
@@ -158,7 +164,7 @@ export function KnowledgeWelcomePage() {
             pending={ask.isPending}
             tools={
               <>
-                <ModelPicker value={model} projectId={projectId ?? null} onChange={setModel} />
+                <ModelPicker value={model} projectId={projectId ?? null} onChange={setPickedModel} />
                 <PermissionPicker
                   scope="knowledge"
                   value={permissionMode}

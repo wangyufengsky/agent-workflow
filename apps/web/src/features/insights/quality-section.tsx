@@ -14,6 +14,7 @@ const ENDED = [
 export function QualitySection({ summary, onDrill }: { summary: InsightsSummaryDTO; onDrill: Drill }) {
   const q = summary.quality;
   const ended = q.ended.completed + q.ended.cancelled + q.ended.failed;
+  const maxReason = Math.max(1, ...q.failureReasons.map((r) => r.count));
   const open = (drill: InsightsDrill) => (ended === 0 ? undefined : () => onDrill(drill, null));
   const drillable = (drill: InsightsDrill) => {
     const onOpen = open(drill);
@@ -29,13 +30,15 @@ export function QualitySection({ summary, onDrill }: { summary: InsightsSummaryD
         <StatCard
           label={C.completionRate}
           value={formatPercent(q.completionRate)}
+          icon="check"
+          tone="ok"
           sub={
             <span className={styles.endedLinks}>
               {ENDED.map(([drill, label]) => (
                 <button
                   key={drill}
                   type="button"
-                  className={styles.link}
+                  className={styles.endedChip}
                   disabled={q.ended[drill] === 0}
                   onClick={() => onDrill(drill, null)}
                 >
@@ -48,31 +51,42 @@ export function QualitySection({ summary, onDrill }: { summary: InsightsSummaryD
         <StatCard
           label={C.firstPassRate}
           value={formatPercent(q.firstPassRate)}
+          icon="target"
+          tone="accent"
           sub={C.firstPassCounts(q.firstPassNodes, q.doneNodes)}
           {...drillable(InsightsDrill.FirstPassMissed)}
         />
         <StatCard
           label={C.avgRetries}
           value={formatAverage(q.avgRetries)}
+          icon="refresh"
+          tone="warn"
           sub={C.retryCounts(q.retries, q.finishedNodes)}
           {...drillable(InsightsDrill.Retried)}
         />
         <StatCard
           label={C.avgInterruptions}
           value={formatAverage(q.avgInterruptions)}
+          icon="inbox"
+          tone="wait"
           sub={C.interruptionCounts(q.interruptions)}
           {...drillable(InsightsDrill.Interrupted)}
         />
         <StatCard
           label={C.reviewDuration}
           value={formatDuration(q.reviewDurationMedianMs)}
+          icon="clock"
+          tone="done"
           sub={C.reviewDurationHint}
           {...drillable(InsightsDrill.ReviewDuration)}
         />
       </div>
-      <div className={`card ${styles.failures}`}>
+      <div className={`${styles.surfaceCard} ${styles.failures}`}>
         <div className="card-head">
           <h3 className="section-title grow">{C.failuresTitle}</h3>
+          {q.failureReasons.length > 0 && (
+            <span className={styles.countChip}>{C.times(q.failureReasons.reduce((sum, r) => sum + r.count, 0))}</span>
+          )}
         </div>
         <div className="card-body">
           {q.failureReasons.length === 0 ? (
@@ -80,7 +94,7 @@ export function QualitySection({ summary, onDrill }: { summary: InsightsSummaryD
           ) : (
             <ul className={styles.reasons}>
               {q.failureReasons.map((reason) => (
-                <li key={failureKey(reason)}>
+                <li key={failureKey(reason)} className={styles.reasonRow}>
                   <button
                     type="button"
                     className={styles.link}
@@ -88,7 +102,10 @@ export function QualitySection({ summary, onDrill }: { summary: InsightsSummaryD
                   >
                     {failureName(reason)}
                   </button>
-                  <span className="num">{C.times(reason.count)}</span>
+                  <span className={styles.reasonTrack} aria-hidden="true">
+                    <i style={{ width: `${(reason.count / maxReason) * 100}%` }} />
+                  </span>
+                  <span className={styles.reasonCount}>{C.times(reason.count)}</span>
                 </li>
               ))}
             </ul>

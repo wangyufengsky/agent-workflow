@@ -1,15 +1,21 @@
 import { AttachmentFormat } from '@aw/shared';
+import { useQuery } from '@tanstack/react-query';
 import { type ClipboardEvent, type DragEvent, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { ATTACHMENTS_COPY as C } from '../../copy/attachments.ts';
 import { AttachmentPreview } from './attachment-preview.tsx';
-import { failureMessage } from './attachments.api.ts';
+import { attachmentContentQuery, failureMessage } from './attachments.api.ts';
 import styles from './attachments.module.css';
 import { FileName } from './file-name.tsx';
 import { ProjectFileDialog, type ProjectFileSource } from './project-file-dialog.tsx';
-import { type AttachmentDraft, type DraftAttachment, looksLikeOffice } from './use-attachment-draft.ts';
+import {
+  type AttachmentDraft,
+  type DraftAttachment,
+  isImageAttachment,
+  looksLikeOffice,
+} from './use-attachment-draft.ts';
 
 /** Drop targets of an input with attachments: files dropped anywhere on it are attached (30 §2). */
 export function dropFilesInto(draft: AttachmentDraft) {
@@ -135,6 +141,13 @@ function DraftCard({
   onOpen: (target: { id: string; name: string }) => void;
   onRemove: () => void;
 }) {
+  const isImage =
+    item.state === 'uploading'
+      ? item.previewUrl !== undefined
+      : item.state === 'ready' && isImageAttachment(item.attachment);
+  if (isImage && item.state !== 'failed') {
+    return <DraftImageCard item={item} onOpen={onOpen} onRemove={onRemove} />;
+  }
   return (
     <li className={styles.draft} data-state={item.state}>
       <div className={styles.card}>
@@ -164,6 +177,77 @@ function DraftCard({
         <IconButton icon="x" label={C.remove(item.name)} className={styles.remove} onClick={onRemove} />
       </div>
       {item.state === 'failed' && <ErrorState error={item.error} message={failureMessage(item.error)} />}
+    </li>
+  );
+}
+
+function DraftImageCard({
+  item,
+  onOpen,
+  onRemove,
+}: {
+  item: Exclude<DraftAttachment, { state: 'failed' }>;
+  onOpen: (target: { id: string; name: string }) => void;
+  onRemove: () => void;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const remote = useQuery({
+    ...attachmentContentQuery(item.state === 'ready' ? item.attachment.id : '', true),
+    enabled: item.state === 'ready' && item.previewUrl === undefined,
+  });
+  const src = item.previewUrl ?? remote.data;
+  const failed = imgFailed || (item.previewUrl === undefined && remote.isError);
+
+  if (failed && item.state === 'ready') {
+    return (
+      <li className={styles.draft} data-state={item.state}>
+        <div className={styles.card}>
+          <Icon name="file" size="sm" />
+          <button
+            type="button"
+            className={styles.open}
+            aria-label={C.open(item.name)}
+            onClick={() => onOpen({ id: item.attachment.id, name: item.name })}
+          >
+            <FileName name={item.name} />
+          </button>
+          <span className={styles.meta}>{metaOf(item)}</span>
+          <IconButton icon="x" label={C.remove(item.name)} className={styles.remove} onClick={onRemove} />
+        </div>
+      </li>
+    );
+  }
+
+  return (
+    <li className={styles.draftThumb} data-state={item.state}>
+      {item.state === 'ready' ? (
+        <button
+          type="button"
+          className={styles.draftThumbBtn}
+          aria-label={C.open(item.name)}
+          title={item.name}
+          onClick={() => onOpen({ id: item.attachment.id, name: item.name })}
+        >
+          {src !== undefined ? (
+            <img className={styles.draftThumbImg} src={src} alt="" onError={() => setImgFailed(true)} />
+          ) : (
+            <span className={styles.draftThumbOverlay} aria-hidden="true">
+              <span className="spin" />
+            </span>
+          )}
+        </button>
+      ) : (
+        <div className={styles.draftThumbBtn} title={item.name} aria-busy="true">
+          {src !== undefined && !imgFailed && (
+            <img className={styles.draftThumbImg} src={src} alt="" onError={() => setImgFailed(true)} />
+          )}
+          <span className={styles.draftThumbOverlay} aria-hidden="true">
+            <span className="spin" />
+          </span>
+          <span className="sr">{metaOf(item)}</span>
+        </div>
+      )}
+      <IconButton icon="x" label={C.remove(item.name)} className={styles.draftThumbRemove} onClick={onRemove} />
     </li>
   );
 }

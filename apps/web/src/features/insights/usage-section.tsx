@@ -39,16 +39,17 @@ export function UsageSection({
         <h2 className="section-title">{C.usageTitle}</h2>
       </div>
       <div className="grid-4" data-testid="insights-usage">
-        <StatCard label={C.tokensTotal} value={formatTokens(total(usage))} />
-        <StatCard label={C.tokensInput} value={formatTokens(usage.tokensInput)} />
-        <StatCard label={C.tokensOutput} value={formatTokens(usage.tokensOutput)} />
-        <StatCard label={C.attempts} value={formatTokens(usage.attempts)} />
+        <StatCard label={C.tokensTotal} value={formatTokens(total(usage))} icon="gauge" tone="accent" />
+        <StatCard label={C.tokensInput} value={formatTokens(usage.tokensInput)} icon="arrowDown" tone="done" />
+        <StatCard label={C.tokensOutput} value={formatTokens(usage.tokensOutput)} icon="arrowUp" tone="wait" />
+        <StatCard label={C.attempts} value={formatTokens(usage.attempts)} icon="message" tone="ok" />
       </div>
-      <p className="hint">{C.assistantNotCounted}</p>
+      <p className={`hint ${styles.sectionNote}`}>{C.assistantNotCounted}</p>
 
-      <div className={`card ${styles.trend}`}>
+      <div className={`${styles.surfaceCard} ${styles.trend}`}>
         <div className="card-head">
           <h3 className="section-title grow">{C.trendTitle}</h3>
+          <span className={styles.countChip}>{C.sessionsCount(usage.attempts)}</span>
         </div>
         <div className="card-body">
           <BarChart
@@ -67,7 +68,7 @@ export function UsageSection({
         </div>
       </div>
 
-      <div className={`card ${styles.breakdown}`}>
+      <div className={`${styles.surfaceCard} ${styles.breakdown}`}>
         <div className="card-head">
           <h3 className="section-title grow">{C.breakdownTitle}</h3>
         </div>
@@ -99,47 +100,49 @@ function GroupTable({
   const groups = summary.usage.groups[dimension];
   const most = Math.max(1, ...groups.map(total));
   return (
-    <table className={styles.table}>
-      <thead>
-        <tr>
-          <th>{C.name}</th>
-          <th className={styles.num}>{C.tokensTotal}</th>
-          <th className={styles.num}>{C.tokensInput}</th>
-          <th className={styles.num}>{C.tokensOutput}</th>
-          <th className={styles.num}>{C.attempts}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {groups.map((group) => {
-          const name = groupName(dimension, group.key, group.name);
-          // Knowledge Q&A has usage but no tasks to show.
-          const hasTasks = rows.some(drillFilter(dimension, group.key));
-          return (
-            <tr key={String(group.key)}>
-              <td>
-                {hasTasks ? (
-                  <button type="button" className={styles.link} onClick={() => onDrill(dimension, group.key)}>
-                    {name}
-                  </button>
-                ) : (
-                  name
-                )}
-              </td>
-              <td className={styles.num}>
-                <span className={styles.barCell}>
-                  <span className={styles.barTrack} aria-hidden="true">
-                    <i style={{ width: `${(total(group) / most) * 100}%` }} />
+    <div className={styles.tableWrap}>
+      <table className={styles.table}>
+        <thead>
+          <tr>
+            <th>{C.name}</th>
+            <th className={styles.num}>{C.tokensTotal}</th>
+            <th className={styles.num}>{C.tokensInput}</th>
+            <th className={styles.num}>{C.tokensOutput}</th>
+            <th className={styles.num}>{C.attempts}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((group) => {
+            const name = groupName(dimension, group.key, group.name);
+            // Knowledge Q&A has usage but no tasks to show.
+            const hasTasks = rows.some(drillFilter(dimension, group.key));
+            return (
+              <tr key={String(group.key)}>
+                <td>
+                  {hasTasks ? (
+                    <button type="button" className={styles.link} onClick={() => onDrill(dimension, group.key)}>
+                      {name}
+                    </button>
+                  ) : (
+                    name
+                  )}
+                </td>
+                <td className={styles.num}>
+                  <span className={styles.barCell}>
+                    <span className={styles.barTrack} aria-hidden="true">
+                      <i style={{ width: `${(total(group) / most) * 100}%` }} />
+                    </span>
+                    {formatTokens(total(group))}
                   </span>
-                  {formatTokens(total(group))}
-                </span>
-              </td>
-              <td className={styles.num}>{formatTokens(group.tokensInput)}</td>
-              <td className={styles.num}>{formatTokens(group.tokensOutput)}</td>
-              <td className={styles.num}>{group.attempts}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+                </td>
+                <td className={styles.num}>{formatTokens(group.tokensInput)}</td>
+                <td className={styles.num}>{formatTokens(group.tokensOutput)}</td>
+                <td className={styles.num}>{group.attempts}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

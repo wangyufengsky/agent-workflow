@@ -206,6 +206,7 @@ type KnowledgeConversationSummaryDTO = {
 - 会话 `directory` = 项目仓库路径（主工作区，只读）；`external_directory: deny` 挡住仓库外的读取。
 - 网络开关打开时，研究员还能用执行 MCP 的浏览器工具读需要登录或需要浏览器渲染的网页（v1.3，29 §2.8、12 §6.17）：只能打开网站（按设置的网站规则，默认只读），不能打开预览；开关关闭时这些工具返回 `MCP_TOOL_NOT_ALLOWED`。
 - 尝试模块的 `agent` 参数从 `RoleBaseAgent` 扩为 `SessionAgent`（`planner | executor | reviewer | researcher`，`OPENCODE_AGENT_NAME` 随之扩展）；角色的基础类型仍只有前三个。
+- 知识问答使用内置角色 `knowledge_manager`（「知识管理员」，仅配置模型、思考强度与提示词，不可分配工作流步骤或绑定执行技能）。单轮未显式指定模型时优先使用该角色的模型与思考强度，角色未配置模型时回退到 `ai.defaultModel`；单轮显式指定其他模型时覆盖角色模型。
 
 ### 研究员权限范围
 

@@ -1,8 +1,9 @@
 import { type AssistantConversationDTO, ATTACHMENTS_PER_INPUT_MAX, ErrorCode, type WorkspaceFile } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useDeferredValue, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { ErrorState } from '../../components/error-state.tsx';
+import { Markdown } from '../../components/markdown.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
@@ -10,8 +11,14 @@ import { useUiStore } from '../../state/ui.store.ts';
 import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { assistantFilesQuery } from './assistant.queries.ts';
+import {
+  getCachedWorkspaceHighlight,
+  type HighlightLine,
+  highlightWorkspaceFile,
+  isMarkdownFile,
+} from './code-highlight.ts';
 import { OfficeContent, officeKind } from './file-card.tsx';
-import { type FileRoot, generated, portablePath, repositoryRoot } from './file-scope.ts';
+import { type FileRoot, generated, portablePath, repositoryRoot, rootKey } from './file-scope.ts';
 import { FileTree } from './file-tree.tsx';
 import s from './workspace.module.css';
 import {
@@ -28,6 +35,29 @@ import {
 } from './workspace-state.ts';
 
 type Props = { conversation: AssistantConversationDTO };
+
+function useFileHighlight(path: string, content: string): HighlightLine[] | null {
+  const tokenKey = `${path}\0${content.length}\0${content}`;
+  const syncTokens = useMemo(() => getCachedWorkspaceHighlight(path, content), [path, content]);
+  const [asyncResult, setAsyncResult] = useState<{ key: string; tokens: HighlightLine[] } | null>(null);
+
+  useEffect(() => {
+    if (syncTokens !== undefined) return;
+    let cancelled = false;
+    const load = async () => {
+      const tokens = await highlightWorkspaceFile(path, content);
+      if (!cancelled && tokens !== null) setAsyncResult({ key: tokenKey, tokens });
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [path, content, syncTokens, tokenKey]);
+
+  if (syncTokens !== undefined) return syncTokens;
+  return asyncResult?.key === tokenKey ? asyncResult.tokens : null;
+}
+
 function Code({
   workspaceId,
   conversation: c,
@@ -36,16 +66,31 @@ function Code({
 }: { workspaceId?: string | undefined; path: string; file: Extract<WorkspaceFile, { kind: 'text' }> } & Props) {
   const text = useRef<HTMLTextAreaElement>(null);
   const numbers = useRef<HTMLPreElement>(null);
+  const overlay = useRef<HTMLPreElement>(null);
   const tab = currentTab(useWorkbench(c.id));
   const position = tab?.kind === 'file' ? tab.position : undefined;
   const scroll = useTabScroll(c.id);
+  const tokens = useFileHighlight(path, file.content);
+  const [focusLine, setFocusLine] = useState<number | undefined>(() => position?.line);
+
+  const syncScroll = useCallback((area: HTMLTextAreaElement) => {
+    if (numbers.current) numbers.current.scrollTop = area.scrollTop;
+    if (overlay.current) {
+      overlay.current.scrollTop = area.scrollTop;
+      overlay.current.scrollLeft = area.scrollLeft;
+    }
+  }, []);
+
   const attach = useCallback(
     (area: HTMLTextAreaElement | null) => {
       text.current = area;
-      return scroll(area);
+      const cleanup = scroll(area);
+      if (area) syncScroll(area);
+      return cleanup;
     },
-    [scroll],
+    [scroll, syncScroll],
   );
+
   useLayoutEffect(() => {
     const area = text.current;
     if (!position || !area) return;
@@ -56,18 +101,25 @@ function Code({
     area.setSelectionRange(offset, offset + 1);
     const height = Number.parseFloat(getComputedStyle(area).lineHeight);
     area.scrollTop = Math.max(0, height * (position.line - 1) - area.clientHeight / 2);
+    syncScroll(area);
     const index = lines.slice(0, position.line - 1).length + 1;
+    setFocusLine(index);
     start(index);
     end(index);
     // 仅当次跳转定位，返回标签时按退出时的滚动与选区恢复。
     if (tab?.kind === 'file') openWorkspaceTab(c.id, { ...tab, position: undefined });
-  }, [position, c.id, tab]);
+  }, [position, c.id, tab, syncScroll]);
+
+  useLayoutEffect(() => {
+    if (tokens && text.current) syncScroll(text.current);
+  }, [tokens, syncScroll]);
+
   const [from, start] = useState(1);
   const [to, end] = useState(1);
   const refs = useWorkbench(c.id).refs ?? [];
   const full = useAttachmentDraft(refs.length, c.id).items.length + refs.length >= ATTACHMENTS_PER_INPUT_MAX;
-  const lines = file.content.split(/\r?\n/);
-  if (lines.at(-1) === '') lines.pop();
+  const rawLines = useMemo(() => file.content.split(/\r?\n/), [file.content]);
+  const lines = rawLines.at(-1) === '' ? rawLines.slice(0, -1) : rawLines;
   const invalid = from < 1 || to < from || to > lines.length || !Number.isInteger(from) || !Number.isInteger(to);
   const add = (selected: boolean) => {
     if (!workspaceId) return;
@@ -124,20 +176,57 @@ function Code({
         </details>
       )}
       <div className={s.code}>
-        <pre aria-hidden ref={numbers}>
-          {lines.map((_, i) => i + 1).join('\n')}
+        <pre aria-hidden="true" className={s.lineNumbers} ref={numbers}>
+          {lines.map((_, i) => {
+            const lineNo = i + 1;
+            return (
+              <span key={lineNo} className={s.lineNumber} data-focus={focusLine === lineNo ? 'true' : undefined}>
+                {lineNo}
+              </span>
+            );
+          })}
         </pre>
-        <textarea
-          aria-label={C.file}
-          ref={attach}
-          readOnly
-          wrap="off"
-          value={file.content}
-          onSelect={select}
-          onScroll={(e) => {
-            if (numbers.current) numbers.current.scrollTop = e.currentTarget.scrollTop;
-          }}
-        />
+        <div className={s.codeLayer}>
+          <pre aria-hidden="true" className={s.highlight} data-plain={tokens ? undefined : 'true'} ref={overlay}>
+            {rawLines.map((rawLine, i) => {
+              const lineNo = i + 1;
+              const lineTokens = tokens?.[i];
+              return (
+                <span
+                  // Line order matches textarea content line by line.
+                  // biome-ignore lint/suspicious/noArrayIndexKey: line index is the line's identity
+                  key={i}
+                  className={s.codeLine}
+                  data-focus={focusLine === lineNo ? 'true' : undefined}
+                >
+                  {lineTokens
+                    ? lineTokens.map((token, k) => (
+                        <span
+                          // Tokens within a line never reorder.
+                          // biome-ignore lint/suspicious/noArrayIndexKey: position is the token's identity
+                          key={k}
+                          style={token.color ? { color: token.color } : undefined}
+                        >
+                          {token.content}
+                        </span>
+                      ))
+                    : rawLine}
+                </span>
+              );
+            })}
+          </pre>
+          <textarea
+            aria-label={C.file}
+            ref={attach}
+            readOnly
+            wrap="off"
+            spellCheck={false}
+            value={file.content}
+            data-highlighted={tokens ? 'true' : undefined}
+            onSelect={select}
+            onScroll={(e) => syncScroll(e.currentTarget)}
+          />
+        </div>
       </div>
     </>
   );
@@ -145,6 +234,17 @@ function Code({
 
 function Preview({ conversation: c, root, path }: Props & { root: FileRoot; path: string }) {
   const office = 'source' in root && officeKind(path);
+  const markdown = isMarkdownFile(path);
+  const tab = currentTab(useWorkbench(c.id));
+  const position = tab?.kind === 'file' ? tab.position : undefined;
+  const fileKey = `${rootKey(root)}:${path}`;
+  const [modeByPath, setModeByPath] = useState<{ key: string; mode: 'preview' | 'source' } | null>(null);
+  const mode = position ? 'source' : modeByPath?.key === fileKey ? modeByPath.mode : markdown ? 'preview' : 'source';
+
+  useLayoutEffect(() => {
+    if (markdown && position) setModeByPath({ key: fileKey, mode: 'source' });
+  }, [markdown, position, fileKey]);
+
   const result = useQuery({ ...previewQuery(c.id, root, path), enabled: !office });
   const projects = useQuery({ ...projectsQuery, enabled: 'projectId' in root });
   const files = useQuery({ ...assistantFilesQuery(c.id), enabled: 'source' in root });
@@ -186,6 +286,26 @@ function Preview({ conversation: c, root, path }: Props & { root: FileRoot; path
             {C.show}
           </button>
         )}
+        {markdown && result.data?.kind === 'text' && (
+          <fieldset className={s.modeSwitch} aria-label={C.fileViewMode}>
+            <button
+              type="button"
+              className="btn sm"
+              aria-pressed={mode === 'preview'}
+              onClick={() => setModeByPath({ key: fileKey, mode: 'preview' })}
+            >
+              {C.previewMode}
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              aria-pressed={mode === 'source'}
+              onClick={() => setModeByPath({ key: fileKey, mode: 'source' })}
+            >
+              {C.sourceMode}
+            </button>
+          </fieldset>
+        )}
       </div>
       <div className={s.previewTree}>
         <FileTree id={c.id} root={root} selected={path} />
@@ -211,13 +331,20 @@ function Preview({ conversation: c, root, path }: Props & { root: FileRoot; path
           onRetry={() => void result.refetch()}
         />
       ) : result.data.kind === 'text' ? (
-        <Code
-          key={result.data.version}
-          conversation={c}
-          file={result.data}
-          path={path}
-          workspaceId={'workspaceId' in root ? root.workspaceId : undefined}
-        />
+        markdown && mode === 'preview' ? (
+          <div className={s.markdownPreview}>
+            <Markdown source={result.data.content} />
+            <textarea aria-label={C.file} readOnly tabIndex={-1} className="sr" value={result.data.content} />
+          </div>
+        ) : (
+          <Code
+            key={result.data.version}
+            conversation={c}
+            file={result.data}
+            path={path}
+            workspaceId={'workspaceId' in root ? root.workspaceId : undefined}
+          />
+        )
       ) : (
         <p className="hint">{result.data.kind === 'large' ? C.large(result.data.size) : C.binary}</p>
       )}

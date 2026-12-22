@@ -31,6 +31,8 @@ export const COLLABORATION_COPY = {
   process: '处理子会话请求',
   note: '补充说明',
   result: '执行结果',
+  steps: '流程步骤',
+  replayGroup: (count: number) => `操作回放（${count} 次）`,
   missing: '没有找到这项委派记录。',
   sendNote: '发给主助手',
   noteText: (goal: string, text: string) => `关于委派「${goal}」的补充说明\n${text}`,

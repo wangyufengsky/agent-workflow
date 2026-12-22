@@ -1,0 +1,453 @@
+/* 任务卡片点开后的右侧工作台：概要卡、待处理焦点、流程节点时间线、操作回放折叠组与执行结果。 */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+/* 1. 顶部任务概要卡 */
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.heroHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--sub);
+  min-width: 0;
+}
+
+.key,
+.ref {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
+  background: var(--fill-2);
+  color: var(--ink-2);
+}
+
+.sep {
+  color: var(--faint);
+}
+
+.progressNote {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  padding: 5px 9px;
+  border-radius: var(--r-sm);
+  background: var(--fill-1);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.progressNote[data-active="true"] {
+  background: var(--run-fill);
+  border-color: var(--run-line);
+  color: var(--ink);
+}
+
+.progressDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--sub);
+}
+
+.progressNote[data-active="true"] .progressDot {
+  background: var(--run);
+  animation: task-node-pulse 1.6s var(--ease) infinite;
+}
+
+.progressText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+
+.actions :global(.btn) {
+  height: 28px;
+  padding-inline: 10px;
+  font-size: var(--fs-xs);
+  border-radius: var(--r-sm);
+}
+
+.actions > a:not(:global(.btn)) {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding-inline: 8px;
+  border-radius: var(--r-sm);
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  transition: background var(--t-fast) var(--ease);
+}
+
+.actions > a:not(:global(.btn)):hover {
+  background: var(--accent-fill);
+}
+
+/* 2. 待处理焦点 */
+.focusItem {
+  min-width: 0;
+  outline: none;
+}
+
+.focusItem:focus-visible {
+  border-radius: var(--r-md);
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+/* 3. 流程节点时间线卡片 */
+.stepsCard,
+.resultCard {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 9px var(--s-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--fill-1);
+  font-size: var(--fs-sm);
+}
+
+.cardTitle {
+  flex: none;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.bar {
+  flex: 1;
+  min-width: 36px;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--fill-3);
+  overflow: hidden;
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--ok);
+  transition: width var(--t-mid) var(--ease);
+}
+
+.stepsCount {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.stepItem {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.stepItem::before {
+  content: "";
+  position: absolute;
+  left: 17px;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--line-2);
+  pointer-events: none;
+}
+
+.stepItem:first-child::before {
+  top: 50%;
+}
+
+.stepItem:last-child::before {
+  bottom: 50%;
+}
+
+.stepItem:only-child::before {
+  display: none;
+}
+
+.stepBtn {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: var(--r-sm);
+  text-align: start;
+  min-width: 0;
+  transition: background var(--t-fast) var(--ease);
+}
+
+.stepBtn:hover,
+.stepBtn:focus-visible {
+  background: var(--fill-2);
+}
+
+.nodeDot {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--panel);
+  box-shadow: 0 0 0 3px var(--panel);
+  color: var(--sub);
+}
+
+.nodeDot[data-state="done"],
+.nodeDot[data-state="skipped"] {
+  background: var(--ok-fill);
+  color: var(--ok);
+}
+
+.nodeDot[data-state="running"] {
+  background: var(--accent-fill);
+  color: var(--accent);
+}
+
+.nodeDot[data-state="waiting"] {
+  background: var(--warn-fill);
+  color: var(--warn);
+}
+
+.nodeDot[data-state="failed"] {
+  background: var(--danger-fill);
+  color: var(--danger);
+}
+
+.nodeDot[data-state="idle"] {
+  box-shadow:
+    inset 0 0 0 1.5px var(--line-3),
+    0 0 0 3px var(--panel);
+}
+
+.innerDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.nodeDot[data-state="running"] .innerDot {
+  animation: task-node-pulse 1.5s var(--ease) infinite;
+}
+
+.stepBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.stepTitle {
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.stepBtn[data-state="idle"] .stepTitle {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.stepMeta {
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.stepBtn[data-state="running"] .stepMeta {
+  color: var(--accent-ink);
+}
+
+.stepBtn[data-state="waiting"] .stepMeta {
+  color: var(--warn);
+}
+
+.stepBtn[data-state="failed"] .stepMeta {
+  color: var(--danger);
+}
+
+.stepChevron {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+  transition:
+    color var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
+}
+
+.stepBtn:hover .stepChevron,
+.stepBtn:focus-visible .stepChevron {
+  color: var(--sub);
+  transform: translateX(1px);
+}
+
+/* 4. 浏览器操作回放折叠组 */
+.attemptGroup {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.attemptSummary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 8px var(--s-3);
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--ink-2);
+  list-style: none;
+  transition: background var(--t-fast) var(--ease);
+}
+
+.attemptSummary::-webkit-details-marker {
+  display: none;
+}
+
+.attemptSummary:hover {
+  background: var(--fill-1);
+  color: var(--ink);
+}
+
+.attemptSummaryChev {
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  transition: transform var(--t-fast) var(--ease);
+}
+
+.attemptGroup[open] .attemptSummaryChev {
+  transform: rotate(90deg);
+}
+
+.attemptList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-2);
+  border-top: 1px solid var(--line);
+  background: var(--fill-1);
+}
+
+.attemptList > :global(.btn) {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+/* 5. 执行结果与补充信息 */
+.resultBody {
+  padding: var(--s-3) var(--s-4);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.detailsGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding-top: var(--s-1);
+  border-top: 1px solid var(--line);
+}
+
+@keyframes task-node-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.28);
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progressNote[data-active="true"] .progressDot,
+  .nodeDot[data-state="running"] .innerDot {
+    animation: none;
+  }
+}

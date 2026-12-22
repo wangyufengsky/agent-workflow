@@ -1,4 +1,10 @@
-import { APPROVER_ROLE_KEY, CONTEXT_MANAGER_ROLE_KEY, IMAGE_PROCESSOR_ROLE_KEY, RoleBaseAgent } from '@aw/shared';
+import {
+  APPROVER_ROLE_KEY,
+  CONTEXT_MANAGER_ROLE_KEY,
+  IMAGE_PROCESSOR_ROLE_KEY,
+  KNOWLEDGE_MANAGER_ROLE_KEY,
+  RoleBaseAgent,
+} from '@aw/shared';
 
 /** Built-in role (13 §2); its prompt is `prompts/roles/<key>.md`. */
 export type BuiltinRole = { key: string; name: string; baseAgent: RoleBaseAgent; description: string };
@@ -10,6 +16,7 @@ export const BuiltinRoleKey = {
   Reviewer: 'reviewer',
   DocumentProcessor: 'document_processor',
   ContextManager: CONTEXT_MANAGER_ROLE_KEY,
+  KnowledgeManager: KNOWLEDGE_MANAGER_ROLE_KEY,
   ImageProcessor: IMAGE_PROCESSOR_ROLE_KEY,
   Approver: APPROVER_ROLE_KEY,
   DatabaseAnalyst: 'database_analyst',
@@ -46,6 +53,12 @@ export const BUILTIN_ROLES: readonly BuiltinRole[] = [
     name: '上下文管理员',
     baseAgent: RoleBaseAgent.Reviewer,
     description: '理解长对话并生成结构化交接摘要，保留目标、约束、关键进展与未完成事项',
+  },
+  {
+    key: BuiltinRoleKey.KnowledgeManager,
+    name: '知识管理员',
+    baseAgent: RoleBaseAgent.Reviewer,
+    description: '检索并核验项目代码、文档、设计与数据库，生成带精准溯源引用的知识问答回复',
   },
   {
     key: BuiltinRoleKey.ImageProcessor,

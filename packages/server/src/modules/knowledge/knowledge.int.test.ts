@@ -14,6 +14,7 @@ import {
   followUpKnowledgeOp,
   getAttemptOp,
   getKnowledgeOp,
+  KNOWLEDGE_MANAGER_ROLE_KEY,
   type KnowledgeConversationDTO,
   type KnowledgeSources,
   KnowledgeTurnStatus,
@@ -28,6 +29,7 @@ import {
   snapshotKnowledgeTaskMaterialOp,
   stopKnowledgeOp,
   type TranscriptPage,
+  updateRoleOp,
   updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -574,6 +576,59 @@ describe('知识问答', () => {
     expect(list.items[0]?.latest.model).toBeNull();
     const invalid = await t.call(followUpKnowledgeOp, { id: body.id, question: 'five', model: 'no-slash' });
     expect(invalid.status).toBe(400);
+  });
+
+  it('配置内置角色「知识管理员」的模型与思考强度后，未指定单轮模型时自动生效，显式指定时覆盖角色模型', async () => {
+    const { project: p } = await project();
+    const role = t.app.services.roles.getByKey(KNOWLEDGE_MANAGER_ROLE_KEY);
+    const effort = { model: 'opencode/fake-model', variant: 'deep' };
+    await t.call(updateSettingsOp, { 'ai.defaultModel': 'opencode/fake-model-2' });
+    const updated = await t.call(updateRoleOp, { id: role.id, model: 'opencode/fake-model', effort });
+    expect(updated.status).toBe(200);
+
+    // 未指定单轮模型（省略 model）→ 使用角色模型、思考强度与角色提示词
+    t.fake.enqueue(answering(), RESEARCHER);
+    const first = await ask(p.id, 'role model default');
+    expect(first.turns[0]?.model).toBe('opencode/fake-model');
+    expect(t.app.services.attempts.roleIdOf(first.turns[0]?.attempt.id ?? '')).toBe(role.id);
+    expect(t.fake.prompts[0]).toMatchObject({
+      model: { providerId: 'opencode', modelId: 'fake-model' },
+      efforts: [effort],
+      system: role.prompt,
+    });
+
+    // 传入 model: null（前端「默认模型」选项）→ 仍使用知识管理员角色模型与思考强度
+    t.fake.enqueue(answering(), RESEARCHER);
+    const secondEnded = turnEnds();
+    await t.call(followUpKnowledgeOp, { id: first.id, question: 'follow up null', model: null });
+    await secondEnded;
+    await t.fake.settled();
+    expect(t.fake.prompts[1]).toMatchObject({
+      model: { providerId: 'opencode', modelId: 'fake-model' },
+      efforts: [effort],
+      system: role.prompt,
+    });
+
+    // 单轮显式指定其他模型 → 覆盖角色模型
+    t.fake.enqueue(answering(), RESEARCHER);
+    const thirdEnded = turnEnds();
+    await t.call(followUpKnowledgeOp, {
+      id: first.id,
+      question: 'override model',
+      model: 'opencode/fake-model-2',
+    });
+    await thirdEnded;
+    await t.fake.settled();
+    const final = (await t.call(getKnowledgeOp, { id: first.id })).body;
+    expect(final.turns.map((turn) => turn.model)).toEqual([
+      'opencode/fake-model',
+      'opencode/fake-model',
+      'opencode/fake-model-2',
+    ]);
+    expect(t.fake.prompts[2]).toMatchObject({
+      model: { providerId: 'opencode', modelId: 'fake-model-2' },
+      system: role.prompt,
+    });
   });
 
   it('项目没有关联数据库时不能把数据库选为资料来源', async () => {

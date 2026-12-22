@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PromptName, type Prompts, renderTemplate } from '@aw/builtin';
+import { BuiltinRoleKey, PromptName, type Prompts, renderTemplate } from '@aw/builtin';
 import {
   AppError,
   type AskKnowledgeRequest,
@@ -45,6 +45,7 @@ import type { DesignsService } from '../designs/index.ts';
 import type { InboxService } from '../inbox/index.ts';
 import { SessionPurpose } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
+import type { RolesService } from '../roles/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { readCitedFile, validateCitations } from './knowledge.citations.ts';
 import { type Conversation, createKnowledgeRepo, type Turn } from './knowledge.repo.ts';
@@ -61,6 +62,7 @@ export type KnowledgeServiceDeps = {
   projects: ProjectsService;
   databases: DatabasesService;
   inbox: InboxService;
+  roles: Pick<RolesService, 'getByKey'>;
   settings: SettingsService;
   prompts: Prompts;
   projectDesignContext: (projectId: string) => string;
@@ -92,7 +94,7 @@ function plainExcerpt(answer: string): string {
 
 /** Knowledge Q&A (18): conversations of research attempts in the project repository, answers with checked citations. */
 export function createKnowledgeService(deps: KnowledgeServiceDeps) {
-  const { unit, clock, attempts, projects, databases, inbox, settings, prompts } = deps;
+  const { unit, clock, attempts, projects, databases, inbox, roles, settings, prompts } = deps;
   const repo = createKnowledgeRepo(deps.db);
 
   function mustFind(id: string): Conversation {
@@ -214,7 +216,9 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     requested: string | null | undefined,
     creation?: { linkSource: LinkSource | undefined },
   ): Promise<void> {
-    const model = requested === undefined ? settings.get('ai.defaultModel') : requested;
+    const role = roles.getByKey(BuiltinRoleKey.KnowledgeManager);
+    // 显式传入单轮模型优先；省略时走角色模型→全局默认；前端「默认模型」传 null，未配角色模型时保持 opencode 默认。
+    const model = requested === undefined ? (role.model ?? settings.get('ai.defaultModel')) : (requested ?? role.model);
     const project = projects.getRecord(conversation.projectId);
     const turns = repo.listTurns(conversation.id);
     const previous = turns.at(-1);
@@ -228,7 +232,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         prompt: renderTemplate(prompts[PromptName.ResearchFollowUp], { question }),
         model,
         agent: SessionAgent.Researcher,
-        system: undefined,
+        system: role.prompt,
         web: conversation.sources.web,
         restrictProjectFiles,
       }),
@@ -239,10 +243,11 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         taskId: null,
         projectId: project.id,
         nodeId: null,
-        roleId: null,
+        roleId: role.id,
         directory: project.repoPath,
         title: `${SESSION_TITLE_PREFIX} · ${conversation.title}`,
         model,
+        system: role.prompt,
         prompt:
           renderTemplate(prompts[PromptName.StartResearch], {
             projectName: project.name,

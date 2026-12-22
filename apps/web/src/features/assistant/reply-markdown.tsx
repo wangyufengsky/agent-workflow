@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useId } from 'react';
-import type { Components } from 'react-markdown';
+import type { Components, ExtraProps } from 'react-markdown';
 import { ROUTES } from '../../app/routes.ts';
 import { ExternalLink } from '../../components/external-link.tsx';
 import { Markdown } from '../../components/markdown.tsx';
@@ -11,15 +11,62 @@ import styles from './assistant.module.css';
 import { FileLink, useMessageLinks } from './conversation-links.tsx';
 import { followAssistant } from './handoff.ts';
 import { isWebUrl, linkParts, messageLinks } from './message-links.ts';
+import { TaskLinkCard } from './task-link-card.tsx';
 import { openPanel } from './workspace-state.ts';
 
 /** A knowledge answer cites as `[[n]](link)` (18 §4a): the mark reads as a small numbered chip. */
 const CITATION = /^\[(\d+)\]$/;
+const TASK_LINK = /^\/tasks\/([0-9a-fA-F-]+)$/;
+const TASK_PATH_TEXT =
+  /(?<![\w/:-])\/tasks\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?![\w/-])/g;
+
+type HastElement = NonNullable<ExtraProps['node']>;
+type HastNode = HastElement['children'][number];
+
+/** Promotes bare `/tasks/<uuid>` paths in prose into links so `InAppLink` renders them as task cards. */
+function taskLinks() {
+  function transform(node: HastNode): HastNode[] {
+    if (node.type === 'element') {
+      if (node.tagName === 'pre' || node.tagName === 'code' || node.tagName === 'a') return [node];
+      node.children = node.children.flatMap(transform);
+      return [node];
+    }
+    if (node.type !== 'text') return [node];
+    const parts: HastNode[] = [];
+    let end = 0;
+    for (const match of node.value.matchAll(TASK_PATH_TEXT)) {
+      const start = match.index;
+      const value = match[0];
+      if (start > end) parts.push({ type: 'text', value: node.value.slice(end, start) });
+      parts.push({
+        type: 'element',
+        tagName: 'a',
+        properties: { href: value },
+        children: [{ type: 'text', value }],
+      });
+      end = start + value.length;
+    }
+    if (end === 0) return [node];
+    if (end < node.value.length) parts.push({ type: 'text', value: node.value.slice(end) });
+    return parts;
+  }
+  return (root: Pick<HastElement, 'children'>) => {
+    root.children = root.children.flatMap(transform);
+  };
+}
 
 /** A link to a page of the app (a knowledge answer's citations and conversation, 18 §4a): opens beside the panel. */
 function InAppLink({ href, children }: { href: string; children: ReactNode }) {
   const navigate = useNavigate();
   const citation = typeof children === 'string' ? CITATION.exec(children)?.[1] : undefined;
+  const taskId = citation === undefined ? TASK_LINK.exec(href)?.[1] : undefined;
+  if (taskId !== undefined) {
+    return (
+      <TaskLinkCard href={href} taskId={taskId}>
+        {children}
+      </TaskLinkCard>
+    );
+  }
   return (
     <a
       href={href}
@@ -105,5 +152,5 @@ export function MessageText({ text }: { text: string }) {
 
 export function ReplyMarkdown({ source }: { source: string }) {
   const { index } = useMessageLinks();
-  return <Markdown source={source} components={components} rehypePlugins={[messageLinks(index)]} />;
+  return <Markdown source={source} components={components} rehypePlugins={[messageLinks(index), taskLinks]} />;
 }
