@@ -77,9 +77,13 @@ export async function desktop(root: string, profile: string, site: string, reque
       await expect(response).toBeOK();
       return response.json();
     };
-    const create = async (path: string, data: Record<string, unknown>): Promise<string> => {
+    const post = async (path: string, data: Record<string, unknown>) => {
       const response = await request.post(api + path, { headers, data });
       await expect(response).toBeOK();
+      return response;
+    };
+    const create = async (path: string, data: Record<string, unknown>): Promise<string> => {
+      const response = await post(path, data);
       return (await response.json()).id;
     };
     const patch = async (path: string, data: Record<string, unknown>) => {
@@ -125,7 +129,7 @@ export async function desktop(root: string, profile: string, site: string, reque
       expect(removed.status()).toBe(204);
       expect((await request.get(`${api}/assistant/conversations/${id}`, { headers })).status()).toBe(404);
     };
-    return { app, page, origin, prepare, items, source, material, duplicate, remove, read };
+    return { app, page, origin, prepare, items, source, material, duplicate, remove, read, post };
   } catch (error) {
     await app.close();
     throw error;
@@ -133,7 +137,7 @@ export async function desktop(root: string, profile: string, site: string, reque
 }
 
 type Session = Awaited<ReturnType<typeof desktop>>;
-export async function handoff({ page, app, read }: Session, site: string, a: string, deck: string) {
+export async function handoff({ page, app, read, post }: Session, site: string, a: string, deck: string) {
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await page
     .getByRole('navigation', { name: 'Agent Workflow' })
