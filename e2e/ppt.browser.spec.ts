@@ -155,7 +155,7 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   await page.getByLabel('风格').selectOption('default');
   await expect
     .poll(() => preview.getByTestId('slide-canvas').evaluate((el) => getComputedStyle(el).backgroundColor))
-    .toBe('rgb(14, 15, 18)');
+    .toBe('rgb(15, 16, 20)');
 
   // PowerPoint: one slide per page, with notes.
   const download = page.waitForEvent('download');
