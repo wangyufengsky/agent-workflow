@@ -36,6 +36,7 @@ export function TurnMinimap({
   const [cardTop, setCardTop] = useState<number>(0);
   const [feedWidth, setFeedWidth] = useState<number>(MIN_CONTAINER_WIDTH);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const railRef = useRef<HTMLElement>(null);
   const tickRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const computeActive = useCallback(() => {
@@ -93,6 +94,16 @@ export function TurnMinimap({
   const safeActiveIndex = turns.length === 0 ? 0 : Math.min(activeIndex, turns.length - 1);
   const safeHoveredIndex =
     hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < turns.length ? hoveredIndex : null;
+
+  // Keep the active turn's tick visible when a long conversation overflows the rail's height.
+  useEffect(() => {
+    if (turns.length < MIN_TURNS_TO_SHOW || safeHoveredIndex !== null) return;
+    const rail = railRef.current;
+    const activeTick = tickRefs.current[safeActiveIndex];
+    if (!rail || !activeTick || rail.scrollHeight <= rail.clientHeight) return;
+    const targetTop = activeTick.offsetTop - (rail.clientHeight - activeTick.offsetHeight) / 2;
+    rail.scrollTop = Math.max(0, Math.min(rail.scrollHeight - rail.clientHeight, targetTop));
+  }, [safeActiveIndex, safeHoveredIndex, turns.length]);
 
   const updatePreviewAnchor = useCallback(
     (index: number) => {
@@ -176,7 +187,15 @@ export function TurnMinimap({
           </div>
         </div>
       )}
-      <nav className={styles.rail} aria-label={C.turnNav.label} onMouseLeave={() => setHoveredIndex(null)}>
+      <nav
+        ref={railRef}
+        className={styles.rail}
+        aria-label={C.turnNav.label}
+        onMouseLeave={() => setHoveredIndex(null)}
+        onScroll={() => {
+          if (safeHoveredIndex !== null) updatePreviewAnchor(safeHoveredIndex);
+        }}
+      >
         {turns.map((turn, index) => {
           const isActive = index === safeActiveIndex;
           const isHovered = index === safeHoveredIndex;
