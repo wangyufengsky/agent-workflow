@@ -2,6 +2,8 @@ import {
   ATTACHMENT_BYTES_MAX,
   ATTACHMENTS_PER_INPUT_MAX,
   type AttachmentDTO,
+  type AttachmentFormat,
+  imageMimeByFormat,
   OFFICE_ATTACHMENT_BYTES_MAX,
   type SnapshotProjectFileRequest,
 } from '@aw/shared';
@@ -10,16 +12,39 @@ import { ATTACHMENTS_COPY as C } from '../../copy/attachments.ts';
 import { createDraftList } from '../../state/use-text-draft.ts';
 import { removeAttachment, snapshotProjectFile, tooLargeError, uploadAttachment } from './attachments.api.ts';
 
+const IMAGE_NAME_RE = /\.(png|jpe?g|webp|gif)$/i;
+
 /**
  * Names the backend may read as Word or Excel (39 §4). Only for the size checked before uploading and the
  * card's「正在读取…」: the backend decides by content.
  */
 export const looksLikeOffice = (name: string) => /\.(docx|docm|xlsx|xlsm)$/i.test(name);
 
+/** Whether an attachment should render as an image preview; prefers the backend format when known. */
+export function isImageAttachment(attachment: { name: string; format?: AttachmentFormat | undefined }): boolean {
+  if (attachment.format !== undefined) return imageMimeByFormat[attachment.format] !== undefined;
+  return IMAGE_NAME_RE.test(attachment.name);
+}
+
+const looksLikeImageFile = (file: File) => file.type.startsWith('image/') || IMAGE_NAME_RE.test(file.name);
+
+/** Reads a local image as a CSP-compatible `data:image/...` URL (`img-src 'self' data:` disallows `blob:`). */
+function readImageDataUrl(file: File): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      resolve(typeof result === 'string' && result.startsWith('data:image/') ? result : undefined);
+    };
+    reader.onerror = () => resolve(undefined);
+    reader.readAsDataURL(file);
+  });
+}
+
 /** One attachment of the input being written: uploading, ready to send, or failed with the backend's error. */
 export type DraftAttachment =
-  | { key: string; name: string; state: 'uploading' }
-  | { key: string; name: string; state: 'ready'; attachment: AttachmentDTO }
+  | { key: string; name: string; state: 'uploading'; image?: boolean | undefined; previewUrl?: string | undefined }
+  | { key: string; name: string; state: 'ready'; attachment: AttachmentDTO; previewUrl?: string | undefined }
   | { key: string; name: string; state: 'failed'; error: unknown };
 
 const useDraftItems = createDraftList<DraftAttachment>();
@@ -41,15 +66,44 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     name: string,
     work: () => Promise<AttachmentDTO>,
     onReady?: (attachment: AttachmentDTO) => void,
+    imageFile?: File,
   ): void {
     const key = crypto.randomUUID();
     pending.current.add(key);
-    setItems((list) => [...list, { key, name, state: 'uploading' }]);
+    setItems((list) => [
+      ...list,
+      { key, name, state: 'uploading', ...(imageFile === undefined ? {} : { image: true }) },
+    ]);
+    if (imageFile !== undefined) {
+      void readImageDataUrl(imageFile).then((previewUrl) => {
+        if (previewUrl === undefined) return;
+        setItems((list) =>
+          list.map((item) => {
+            if (item.key !== key || item.state === 'failed') return item;
+            if (item.state === 'ready' && !isImageAttachment(item.attachment)) return item;
+            return { ...item, previewUrl };
+          }),
+        );
+      });
+    }
     work().then(
       (attachment) => {
         // 移除正在生成的快照后，迟到的响应不能重开预览；未引用的原件由附件清理回收。
         if (!pending.current.delete(key)) return;
-        settle(key, { key, name: attachment.name, state: 'ready', attachment });
+        const keepPreview = isImageAttachment(attachment);
+        setItems((list) =>
+          list.map((item) => {
+            if (item.key !== key) return item;
+            const previewUrl = keepPreview && item.state !== 'failed' ? item.previewUrl : undefined;
+            return {
+              key,
+              name: attachment.name,
+              state: 'ready',
+              attachment,
+              ...(previewUrl === undefined ? {} : { previewUrl }),
+            };
+          }),
+        );
         onReady?.(attachment);
       },
       (error: unknown) => {
@@ -70,7 +124,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
           { key: crypto.randomUUID(), name: file.name, state: 'failed', error: tooLargeError(limit) },
         ]);
       } else {
-        track(file.name, () => uploadAttachment(file));
+        track(file.name, () => uploadAttachment(file), undefined, looksLikeImageFile(file) ? file : undefined);
       }
     }
   }

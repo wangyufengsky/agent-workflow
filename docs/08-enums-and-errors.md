@@ -440,6 +440,8 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 `context_manager` 是内置角色「上下文管理员」。模型和档位在角色设置中指定，未选择模型时依次使用会话模型、`ai.defaultModel` 和 OpenCode 默认模型。请求估算初值为 4 字节/token，图片单独估算。详情中的分类估算还计入系统提示与工具定义，首轮用 AW 工具体积估计第三方 MCP 用量，后续按输入与缓存账单在 1.5–6 字节/token 间校准。
 
+`knowledge_manager` 是内置角色「知识管理员」（不进入工作流步骤分配与执行技能绑定），用于知识问答（`aw-researcher`）：模型与思考强度在角色设置中指定，单轮未显式指定模型时使用该角色模型，未配置时回退到 `ai.defaultModel`。
+
 ## 5. 错误码
 
 ### 5.1 结构

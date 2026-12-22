@@ -2,12 +2,15 @@ import { ACTIVE_ATTEMPT_STATUSES, TaskStatus } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { Icon } from '../../components/icon.tsx';
+import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { TABS_COPY as C } from '../../copy/workspace-tabs.ts';
 import { previewSessionsQuery } from '../preview/preview.queries.ts';
 import { BrowserTestPane, FramesViewer } from '../preview/preview-pane.tsx';
 import { taskQuery } from '../tasks/tasks.queries.ts';
 import { collaborationsQuery } from './collaboration.queries.ts';
+import styles from './collaboration-task.module.css';
 import { openWorkspaceTab, type WorkspaceTab } from './workspace-state.ts';
 
 type AttemptTab = Extract<WorkspaceTab, { taskId: string }>;
@@ -46,22 +49,38 @@ export function AttemptLinks({
   if (testOnly && query.isPending) return <span className="hint">{COMMON_COPY.loading}</span>;
   const sessions = query.data;
   if (testOnly && !sessions?.attempts.length) return <span className="hint">{C.attemptMissing}</span>;
-  return sessions?.attempts.map((attempt, index) => {
+  if (!sessions) return null;
+  const items = sessions.attempts.flatMap((attempt, index) => {
     const live = sessions.testTab?.attemptId === attempt.attemptId;
-    const kind = live || attempt.actions !== undefined ? 'test' : 'replay';
-    if (!live && !attempt.actions && !attempt.frames) return null;
-    if (activeOnly && !ACTIVE_ATTEMPT_STATUSES.includes(attempt.status)) return null;
-    return (
-      <Button
-        key={attempt.attemptId}
-        size="sm"
-        icon="browser"
-        onClick={() => openWorkspaceTab(id, { kind, taskId, id: attempt.attemptId })}
-      >
-        {activeOnly ? C.checking(title) : C.attempt(index + 1)} · {live ? C.live : C[kind]}
-      </Button>
-    );
+    const kind: 'test' | 'replay' = live || attempt.actions !== undefined ? 'test' : 'replay';
+    if (!live && !attempt.actions && !attempt.frames) return [];
+    if (activeOnly && !ACTIVE_ATTEMPT_STATUSES.includes(attempt.status)) return [];
+    return [{ attempt, index, live, kind }];
   });
+  if (items.length === 0) return null;
+  const renderButton = ({ attempt, index, live, kind }: (typeof items)[number]) => (
+    <Button
+      key={attempt.attemptId}
+      size="sm"
+      icon="browser"
+      onClick={() => openWorkspaceTab(id, { kind, taskId, id: attempt.attemptId })}
+    >
+      {activeOnly ? C.checking(title) : C.attempt(index + 1)} · {live ? C.live : C[kind]}
+    </Button>
+  );
+  if (activeOnly || items.length === 1) return items.map(renderButton);
+  return (
+    <details className={styles.attemptGroup}>
+      <summary className={styles.attemptSummary}>
+        <Icon name="browser" size="sm" />
+        <span>{COLLABORATION_COPY.replayGroup(items.length)}</span>
+        <span className={styles.attemptSummaryChev} aria-hidden="true">
+          <Icon name="chevRight" size="sm" />
+        </span>
+      </summary>
+      <div className={styles.attemptList}>{items.map(renderButton)}</div>
+    </details>
+  );
 }
 
 /** 只订阅当前会话发起的运行中任务，真实页签与逐动作回放使用不同标签。 */

@@ -6,6 +6,7 @@ import { ROUTE_IDS } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { EmptyState } from '../../components/empty-state.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { Icon } from '../../components/icon.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { INSIGHTS_COPY as C, PERIOD_LABEL } from '../../copy/insights.ts';
 import { TASK_COPY } from '../../copy/tasks.ts';
@@ -54,47 +55,66 @@ export function DetailedInsights() {
 
   return (
     <div className="page">
-      <div className="page-head">
+      <div className={`page-head ${styles.pageHead}`}>
         <div className="grow">
           <h1 className="title">{C.title}</h1>
           <p className="lede">{C.lede}</p>
         </div>
-        <Button onClick={() => void navigate({ search: {} })}>{TASK_COPY.hideDetails}</Button>
+        <div className={styles.headActions}>
+          <Button icon="chevLeft" onClick={() => void navigate({ search: {} })}>
+            {TASK_COPY.hideDetails}
+          </Button>
+        </div>
       </div>
+
       <div className={styles.toolbar}>
-        <fieldset className="seg" aria-label={C.periodLabel}>
-          {INSIGHTS_PERIODS.map((p) => (
-            <button key={p} type="button" aria-pressed={p === period} onClick={() => choose(p)}>
-              {PERIOD_LABEL[p]}
-            </button>
-          ))}
-        </fieldset>
-        {query.period === InsightsPeriod.Custom && (
-          <>
-            <input
-              type="date"
-              className="input"
-              aria-label={C.from}
-              value={query.from}
-              max={query.to}
-              onChange={(e) => setDates({ from: e.target.value })}
-            />
-            <input
-              type="date"
-              className="input"
-              aria-label={C.to}
-              value={query.to}
-              min={query.from}
-              max={today}
-              onChange={(e) => setDates({ to: e.target.value })}
-            />
-          </>
+        <div className={styles.toolbarGroup}>
+          <fieldset className="seg" aria-label={C.periodLabel}>
+            {INSIGHTS_PERIODS.map((p) => (
+              <button key={p} type="button" aria-pressed={p === period} onClick={() => choose(p)}>
+                {PERIOD_LABEL[p]}
+              </button>
+            ))}
+          </fieldset>
+          {query.period === InsightsPeriod.Custom && (
+            <div className={styles.dateRange}>
+              <input
+                type="date"
+                className="input"
+                aria-label={C.from}
+                value={query.from}
+                max={query.to}
+                onChange={(e) => setDates({ from: e.target.value })}
+              />
+              <span className={styles.dateSep}>{C.rangeSep}</span>
+              <input
+                type="date"
+                className="input"
+                aria-label={C.to}
+                value={query.to}
+                min={query.from}
+                max={today}
+                onChange={(e) => setDates({ to: e.target.value })}
+              />
+            </div>
+          )}
+        </div>
+        {summary.data !== undefined && (
+          <span className={styles.periodBadge}>
+            <Icon name="clock" size="sm" />
+            {summary.data.period.from} {C.rangeSep} {summary.data.period.to}
+          </span>
         )}
       </div>
+
       {(summary.isPending || tasks.isPending) && <p className="hint">{COMMON_COPY.loading}</p>}
       {summary.isError && <ErrorState error={summary.error} onRetry={() => void summary.refetch()} />}
       {tasks.isError && <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} />}
-      {isEmpty && <EmptyState icon="chart" title={C.emptyTitle} body={C.emptyBody} />}
+      {isEmpty && (
+        <div className={styles.emptyPanel}>
+          <EmptyState icon="chart" title={C.emptyTitle} body={C.emptyBody} />
+        </div>
+      )}
       {!isEmpty && summary.data !== undefined && tasks.data !== undefined && (
         <>
           <UsageSection summary={summary.data} rows={tasks.data.items} onDrill={drill} />

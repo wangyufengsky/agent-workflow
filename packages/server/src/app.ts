@@ -708,6 +708,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     projects: projects.service,
     databases: databases.service,
     inbox: inbox.service,
+    roles: roles.service,
     settings: settings.service,
     prompts,
     browser: browser.service,

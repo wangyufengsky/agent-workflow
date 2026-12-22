@@ -1,0 +1,231 @@
+/* Uses theme tokens only (scripts/lint-css.mjs). */
+/* Attribute selector [href] beats .markdown a (0,1,1) without !important. */
+.card[href] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  width: 100%;
+  max-width: 520px;
+  margin-top: 6px;
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--shadow-card);
+  color: var(--sub);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: start;
+  text-decoration: none;
+  transition:
+    background var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+.card[href]:hover {
+  background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1px var(--accent-line),
+    var(--shadow-card);
+}
+
+.card[href]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px var(--s-2);
+  min-width: 0;
+}
+
+.badgeWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  flex: none;
+}
+
+.key {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.meta {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.customLabel {
+  display: block;
+  font-size: var(--fs-xs);
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.arrow {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+  transition:
+    transform var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+
+.card[href]:hover .arrow {
+  transform: translateX(2px);
+  color: var(--accent);
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.bar {
+  flex: 1;
+  min-width: 48px;
+  height: 3px;
+  border-radius: var(--r-pill);
+  background: var(--fill-4);
+  overflow: hidden;
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  transition: width var(--t-mid) var(--ease);
+}
+
+.barFill[data-tone="run"] {
+  background: var(--run);
+}
+
+.barFill[data-tone="done"] {
+  background: var(--done);
+}
+
+.barFill[data-tone="ok"] {
+  background: var(--ok);
+}
+
+.barFill[data-tone="wait"],
+.barFill[data-tone="warn"] {
+  background: var(--wait);
+}
+
+.barFill[data-tone="danger"] {
+  background: var(--danger);
+}
+
+.progressText {
+  flex: none;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* Loading state: compact pill card with gentle shimmer */
+.loading[href] {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s-2);
+  width: auto;
+  max-width: min(100%, 520px);
+  padding: 6px var(--s-3);
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.skeletonDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--fill-4);
+  animation: task-card-pulse 1.4s var(--ease) infinite;
+}
+
+.skeletonBar {
+  flex: none;
+  width: 44px;
+  height: 10px;
+  border-radius: var(--r-pill);
+  background: var(--fill-4);
+  animation: task-card-pulse 1.4s var(--ease) infinite;
+}
+
+.loadingText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+@keyframes task-card-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card[href],
+  .arrow,
+  .barFill {
+    transition: none;
+  }
+
+  .card[href]:hover .arrow {
+    transform: none;
+  }
+
+  .skeletonDot,
+  .skeletonBar {
+    animation: none;
+  }
+}
