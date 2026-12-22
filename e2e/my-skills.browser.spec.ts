@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, truncate, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { skillCatalogSchema } from '@aw/shared';
 import { expect } from '@playwright/test';
@@ -185,6 +186,49 @@ test('修改助手开关保留旧流程限制，主动改为跨流程授权时�
   await save.click();
   await expect(editor).toBeHidden();
   expect(await bindings()).toEqual([{ projectId: project.id, roleIds: [expect.any(String)] }]);
+});
+
+test('超限 ZIP 提示实际大小和上限', async ({ page }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'aw-skill-'));
+  const archive = join(dir, 'large.zip');
+  await writeFile(archive, '');
+  await truncate(archive, 129 * 1024 * 1024);
+  await page.goto('/skills');
+  const library = page.locator('#my-skills');
+  await library.getByLabel('导入 ZIP').setInputFiles(archive);
+  await expect(library.getByRole('alert')).toContainText(/large\.zip.*129 MiB.*128 MiB/);
+});
+
+test('保存后在长列表中显示新技能', async ({ page, request }) => {
+  const ids: string[] = [];
+  try {
+    for (let i = 0; i < 16; i++) {
+      const created = await request.post(API_BASE + '/skills', {
+        headers: AUTH,
+        data: { source: source('catalog-example-' + i, '核对表格。') },
+      });
+      expect(created.status()).toBe(201);
+      ids.push((await created.json()).id);
+    }
+    await page.goto('/skills');
+    const library = page.locator('#my-skills');
+    const name = 'report-converter-e2e';
+    const folder = await mkdtemp(join(tmpdir(), 'aw-skill-'));
+    await mkdir(join(folder, 'lib'), { recursive: true });
+    await writeFile(join(folder, 'SKILL.md'), source(name, '转换报表。'));
+    await writeFile(join(folder, 'lib', 'converter.jar'), Buffer.from([0, 255]));
+    await library.getByLabel('导入文件夹').setInputFiles(folder);
+    const saved = page.waitForResponse((r) => r.url() === API_BASE + '/skills' && r.request().method() === 'POST');
+    await page.getByRole('dialog').getByRole('button', { name: '保存 Skill' }).click();
+    ids.push((await (await saved).json()).id);
+    await expect(library.getByRole('alert')).toHaveCount(0);
+    const row = library.getByRole('button', { name: new RegExp(name) });
+    await expect(row).toHaveAttribute('aria-pressed', 'true');
+    await expect(row).toBeInViewport();
+    await expect(page.getByRole('status').getByText('已保存 report-converter-e2e · v1')).toBeVisible();
+  } finally {
+    for (const id of ids) await request.delete(API_BASE + '/skills/' + id, { headers: AUTH });
+  }
 });
 
 test('文件夹导入可取消，编辑引用文件后可回看原版并下载二进制模板', async ({ page, request }) => {

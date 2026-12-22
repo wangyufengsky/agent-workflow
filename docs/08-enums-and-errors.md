@@ -791,7 +791,7 @@ class AppError extends Error {
 
 - `TranscriptSystemEvent.SkillLoaded` 为 `skill_loaded`，记录任务绑定或本轮自动加载的名称和版本。自动加载时，系统消息的 skill 含固定包的 id、name 和 version。手动选择沿用用户消息的 `skills`。脚本在原权限事件中使用 `skill_script`，不新增审批状态。
 - `ServerEventType.PersonalBrowserUpdated` 为 `browser.personal_updated`，载荷为空对象，仅提示刷新个人页面或下载列表。操作不通过助手 MCP 暴露。
-- `McpToolName.UserSkill` 为 `user_skill`，见 [12](12-mcp-tools.md)。包处理错误沿用 `SKILL_INVALID`。入口最多 1,048,576 个字符，解包后文件最多 2,048 个、共 32 MiB。仅预览、保存和更新包的 HTTP 请求体允许 64 MiB，以容纳 Base64 与元数据。
+- `McpToolName.UserSkill` 为 `user_skill`，见 [12](12-mcp-tools.md)。包处理错误沿用 `SKILL_INVALID`。入口最多 1,048,576 个字符。ZIP 本身和展开后的文件总大小各限 128 MiB，最多 2,048 个文件。预览、保存和更新包的 HTTP 请求体上限为 256 MiB，以容纳 Base64 与元数据。生成草稿的文本请求上限仍为 64 MiB。
 - `ASSISTANT_MODEL_UNAVAILABLE`（409）表示所选模型或强度在会话目录不可用。重新选择后再发送，不代用户改换模型。
 
 ## 项目开发（50 · 07–14）

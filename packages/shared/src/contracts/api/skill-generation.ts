@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { SKILL_PACKAGE_MAX_FILES } from './skills.ts';
 
+// 生成请求只带用户选中的文本，限额独立于含二进制资源的导入包。
+export const SKILL_GENERATION_REQUEST_MAX_BYTES = 64 * 1024 * 1024;
+
 export const skillGenerationSchema = z.object({
   requestId: z.uuid(),
   materials: z.array(z.string().trim().min(1)).min(1),

@@ -47,8 +47,11 @@ export function SkillImportButtons({
     onDraft({ ...draft, title: C.importDraft });
   }
   const preview = useMutation({
+    // 草稿接管资源后释放上传的 Base64 和预览副本，避免连续导入时留存多个大包。
+    gcTime: 0,
     mutationFn: async (input: SkillImport) => callOperation(previewSkillOp, { input }),
     onSuccess: ({ items }) => {
+      preview.reset();
       if (items.length === 1 && items[0]) choose(items[0]);
       else setCandidates(items);
     },
@@ -56,19 +59,21 @@ export function SkillImportButtons({
   async function upload(event: ChangeEvent<HTMLInputElement>, archive: boolean) {
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
-    if (!files.length) return;
+    const first = files[0];
+    if (!first) return;
     setProblem(undefined);
     preview.reset();
-    if (
-      files.length > SKILL_PACKAGE_MAX_FILES ||
-      files.reduce((sum, file) => sum + file.size, 0) > SKILL_PACKAGE_MAX_BYTES
-    ) {
-      setProblem(C.maxPackage(SKILL_PACKAGE_MAX_BYTES / 1024 / 1024, SKILL_PACKAGE_MAX_FILES));
+    if (files.length > SKILL_PACKAGE_MAX_FILES) {
+      setProblem(C.tooManyFiles(files.length));
+      return;
+    }
+    const bytes = files.reduce((sum, file) => sum + file.size, 0);
+    if (bytes > SKILL_PACKAGE_MAX_BYTES) {
+      setProblem(C.tooLarge(bytes, archive ? first.name : undefined));
       return;
     }
     try {
-      const first = files[0];
-      if (archive && first) preview.mutate({ zip: await readUpload(first), filename: first.name });
+      if (archive) preview.mutate({ zip: await readUpload(first), filename: first.name });
       else
         preview.mutate({
           files: await Promise.all(
@@ -117,7 +122,7 @@ export function SkillImportButtons({
         {C.discover}
       </Button>
       {problem && (
-        <p className="hint" role="alert">
+        <p className="banner danger" role="alert">
           {problem}
         </p>
       )}

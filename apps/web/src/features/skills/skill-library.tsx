@@ -37,6 +37,13 @@ export function SkillLibraryPage() {
   const [search, setSearch] = useState('');
   const [audience, setAudience] = useState('');
   const [selected, setSelected] = useState<string>();
+  const revealAfterSave = useRef(false);
+  function revealSaved(row: HTMLButtonElement | null) {
+    if (row && revealAfterSave.current) {
+      row.scrollIntoView({ block: 'center' });
+      revealAfterSave.current = false;
+    }
+  }
   const upload = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string>();
   const edit = useMutation({
@@ -191,6 +198,7 @@ export function SkillLibraryPage() {
                 return (
                   <button
                     key={entry.id}
+                    ref={entry.id === selected ? revealSaved : undefined}
                     type="button"
                     className={styles.entry}
                     aria-pressed={active?.id === entry.id}
@@ -233,6 +241,7 @@ export function SkillLibraryPage() {
           draft={editing}
           library={library.data ?? []}
           onSaved={(id) => {
+            revealAfterSave.current = true;
             setFilter('mine');
             setSearch('');
             setAudience('');

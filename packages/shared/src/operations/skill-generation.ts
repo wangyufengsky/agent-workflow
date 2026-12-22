@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { skillGenerationSchema } from '../contracts/api/skill-generation.ts';
-import { getSkillVersionSchema, SKILL_REQUEST_MAX_BYTES, skillPackageSchema } from '../contracts/api/skills.ts';
+import { SKILL_GENERATION_REQUEST_MAX_BYTES, skillGenerationSchema } from '../contracts/api/skill-generation.ts';
+import { getSkillVersionSchema, skillPackageSchema } from '../contracts/api/skills.ts';
 import { OperationRisk } from '../enums/system.ts';
 import { defineOperationContract } from './define.ts';
 
@@ -14,7 +14,7 @@ export const generateSkillOp = defineOperationContract({
   input: skillGenerationSchema,
   output: skillPackageSchema,
   risk: OperationRisk.Write,
-  http: { method: 'POST', path: '/skills/generate', bodyLimit: SKILL_REQUEST_MAX_BYTES },
+  http: { method: 'POST', path: '/skills/generate', bodyLimit: SKILL_GENERATION_REQUEST_MAX_BYTES },
 });
 export const cancelSkillGenerationOp = defineOperationContract({
   ...common,
