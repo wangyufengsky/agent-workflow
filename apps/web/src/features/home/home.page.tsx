@@ -128,8 +128,10 @@ function HomeConversation({
             <div className={styles.stream} data-testid="home-messages">
               <MessageList key={conversation.id} conversation={conversation} />
             </div>
-            <PinnedTodoBar key={`todo-${conversation.id}`} conversation={conversation} />
-            <WaitBar id={conversation.id} />
+            <div className={styles.pinnedDock}>
+              <PinnedTodoBar key={`todo-${conversation.id}`} conversation={conversation} />
+              <WaitBar id={conversation.id} />
+            </div>
             {composer}
           </div>
           {view.open && <WorkspaceRail key={conversation.id} conversation={conversation} />}

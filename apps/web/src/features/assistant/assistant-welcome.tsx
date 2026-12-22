@@ -20,8 +20,11 @@ type Props = {
 export function HomeWelcome({ children, ...props }: Props & { text?: string; children?: ReactNode }) {
   return (
     <div className={styles.homeWelcome}>
-      <Icon name="logo" />
+      <div className={styles.homeLogo} aria-hidden="true">
+        <Icon name="logo" />
+      </div>
       <h2>{HOME_COPY.welcome}</h2>
+      <p className={styles.homeHint}>{HOME_COPY.welcomeHint}</p>
       {children}
       <div className={styles.choices}>
         <WorkChoices welcome {...props} />

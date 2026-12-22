@@ -33,7 +33,9 @@
   margin: 0;
   padding-inline-start: var(--s-2);
   font-weight: 500;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  color: var(--muted);
 }
 .group a {
   padding: var(--s-2);
@@ -41,6 +43,17 @@
 .item[data-active] {
   background: var(--accent-fill);
   color: var(--accent-ink);
+}
+.item[data-active]::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  pointer-events: none;
 }
 .item:hover,
 .more:hover,
@@ -58,7 +71,27 @@
   padding: var(--s-2);
 }
 .project {
+  color: var(--ink-2);
   font-weight: 500;
+}
+.projectCount {
+  position: absolute;
+  inset-inline-end: var(--s-2);
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--fill-2);
+  line-height: 1.5;
+  pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.item:where(:hover, :focus-within, :has(:popover-open)) .projectCount {
+  opacity: 0;
 }
 .project small {
   display: block;
@@ -81,8 +114,68 @@
   white-space: nowrap;
   max-width: 40%;
 }
-.select span {
+.select > span {
   flex: 1;
+}
+.item[data-active] .select {
+  font-weight: 500;
+}
+.select .status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex: none;
+  max-width: none;
+}
+.select .status[data-tone="running"] {
+  color: var(--run);
+  background: linear-gradient(var(--run-fill), var(--run-fill)), var(--panel);
+}
+.select .status[data-tone="waiting"] {
+  color: var(--wait);
+  background: linear-gradient(var(--wait-fill), var(--wait-fill)), var(--panel);
+  box-shadow: inset 0 0 0 1px var(--wait-line);
+}
+.select .status[data-tone="failed"] {
+  color: var(--danger);
+  background: linear-gradient(var(--danger-fill), var(--danger-fill)), var(--panel);
+}
+.select .status[data-tone="queued"] {
+  color: var(--sub);
+  background: linear-gradient(var(--fill-3), var(--fill-3)), var(--panel);
+}
+.statusDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: currentColor;
+  animation: statusPulse 1.8s var(--ease) infinite;
+}
+@keyframes statusPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .statusDot {
+    animation: none;
+  }
+  .projectCount {
+    transition: none;
+  }
 }
 .options {
   flex: none;

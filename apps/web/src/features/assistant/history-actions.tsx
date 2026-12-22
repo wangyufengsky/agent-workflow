@@ -238,7 +238,8 @@ export function MessageActions({
   seq,
   text,
   reply,
-}: MessageProps & { text: string; reply?: boolean }) {
+  latest,
+}: MessageProps & { text: string; reply?: boolean; latest?: boolean }) {
   const [start, show] = useState(false);
   const copy = useMutation({ mutationFn: () => navigator.clipboard.writeText(text), onSuccess: () => toast(S.copied) });
   const [action, setAction] = useState<Action | null>(null);
@@ -247,7 +248,7 @@ export function MessageActions({
   const close = () => setAction(null);
   if (undone(data, seq)) return null;
   return (
-    <div className={styles.actions} data-source-seq={seq} tabIndex={-1}>
+    <div className={styles.actions} data-source-seq={seq} data-latest={latest || undefined} tabIndex={-1}>
       <MessageAction icon="copy" label={S.copy} onClick={() => copy.mutate()} />
       {copy.isError && <ErrorState error={copy.error} />}
       {reply && <MessageAction icon="users" label={S.collaborate} onClick={() => show(true)} />}

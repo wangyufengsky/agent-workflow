@@ -1,9 +1,12 @@
 import type { AssistantConversationDTO } from '@aw/shared';
+import { useId } from 'react';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
+import { Icon } from '../../components/icon.tsx';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { HOME_COPY } from '../../copy/home.ts';
 import { SESSION_COPY as C } from '../../copy/sessions.ts';
+import styles from './assistant.module.css';
 import { startWork, type WorkRequest } from './transfer-request.ts';
 
 type Props = {
@@ -13,11 +16,66 @@ type Props = {
   text?: string;
   close?: () => void;
 };
+
+const WELCOME_ITEMS = [
+  {
+    kind: 'task',
+    icon: 'flow',
+    tone: 'accent',
+    label: C.task,
+    desc: HOME_COPY.welcomeChoices.task,
+  },
+  {
+    kind: 'knowledge',
+    icon: 'book',
+    tone: 'done',
+    label: C.knowledge,
+    desc: HOME_COPY.welcomeChoices.knowledge,
+  },
+  {
+    kind: 'deck',
+    icon: 'slides',
+    tone: 'wait',
+    label: HOME_COPY.deck,
+    desc: HOME_COPY.welcomeChoices.deck,
+  },
+] as const;
+
 export function WorkChoices({ conversation, projectId, close, seq, text, welcome }: Props & { welcome?: boolean }) {
+  const baseId = useId();
   const start = (kind: WorkRequest['kind']) => {
     close?.();
     startWork({ kind, id: conversation?.id, projectId, seq, text });
   };
+  if (welcome) {
+    return (
+      <>
+        {WELCOME_ITEMS.map((item) => {
+          const descId = `${baseId}-${item.kind}`;
+          return (
+            <button
+              key={item.kind}
+              type="button"
+              className={styles.choiceCard}
+              aria-label={item.label}
+              aria-describedby={descId}
+              onClick={() => start(item.kind)}
+            >
+              <span className={styles.choiceIcon} data-tone={item.tone} aria-hidden="true">
+                <Icon name={item.icon} />
+              </span>
+              <span className={styles.choiceText}>
+                <span className={styles.choiceTitle}>{item.label}</span>
+                <span id={descId} className={styles.choiceDesc}>
+                  {item.desc}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </>
+    );
+  }
   return (
     <>
       <Button icon="flow" onClick={() => start('task')}>
@@ -27,7 +85,7 @@ export function WorkChoices({ conversation, projectId, close, seq, text, welcome
         {C.knowledge}
       </Button>
       <Button icon="slides" onClick={() => start('deck')}>
-        {welcome ? HOME_COPY.deck : C.ppt}
+        {C.ppt}
       </Button>
     </>
   );

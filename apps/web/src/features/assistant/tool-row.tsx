@@ -181,6 +181,7 @@ export function ToolRow({
                 after={typeof input.newString === 'string' ? input.newString : ''}
                 error={state === 'failed' ? output : undefined}
                 rawJson={raw}
+                filePath={typeof path === 'string' ? path : undefined}
               />
             ) : tool === 'read' ? (
               <ReadDetails output={output} failed={state === 'failed'} rawJson={raw} />

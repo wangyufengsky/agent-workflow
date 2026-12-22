@@ -4,6 +4,12 @@ export const HOME_COPY = {
   mark: { lead: 'Everything is a', emphasis: 'Workflow.' },
   tagline: '万事皆流程，执行由你掌控。',
   welcome: '今天想做什么？',
+  welcomeHint: '直接提问，或选择一个工作流立即启动',
+  welcomeChoices: {
+    task: '拆解需求、自动编码与验证',
+    knowledge: '结合仓库代码与文档精准溯源',
+    deck: '基于资料生成大纲并精修演示',
+  },
   deck: 'PPT',
   placeholder: '输入消息，或输入 / 选择工具或发起协作',
   conversationPlaceholder: '继续对话，输入 / 选择工具或发起协作',

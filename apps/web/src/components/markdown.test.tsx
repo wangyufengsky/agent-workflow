@@ -10,7 +10,27 @@ describe('Markdown', () => {
     expect(out).toContain('<h2>根因</h2>');
     expect(out).toContain('<strong>原因</strong>');
     expect(out).toContain('<code>src/stats.ts:10</code>');
+    expect(out).toContain('codeBlock');
+    expect(out).toContain('>ts<');
+    expect(out).toContain('复制');
     expect(out).toMatch(/<pre><code class="language-ts">\[10, 9, 1\]\.sort\(\)\n<\/code><\/pre>/);
+  });
+
+  it('uses fallback label for fenced code blocks without a language', () => {
+    const out = html('```\nplain text\n```');
+    expect(out).toContain('codeBlock');
+    expect(out).toContain('>代码<');
+    expect(out).toContain('复制');
+    expect(out).toContain('<pre><code>plain text\n</code></pre>');
+  });
+
+  it('wraps GFM tables in a scrollable container and escapes raw HTML inside cells', () => {
+    const out = html('| 名称 | 值 |\n| --- | --- |\n| 项 | <script>x()</script> |');
+    expect(out).toContain('tableWrap');
+    expect(out).toContain('<thead>');
+    expect(out).toContain('<th>名称</th>');
+    expect(out).not.toContain('<script');
+    expect(out).toContain('&lt;script&gt;x()&lt;/script&gt;');
   });
 
   it('shows raw HTML as text instead of running it', () => {

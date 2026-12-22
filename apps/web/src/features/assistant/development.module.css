@@ -59,3 +59,108 @@
   background: var(--fill-2);
   color: var(--ink);
 }
+.turnCard {
+  min-width: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.turnHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 9px var(--s-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--fill-1);
+  font-size: var(--fs-sm);
+}
+.turnHeadIcon {
+  flex: none;
+  display: inline-flex;
+  color: var(--sub);
+}
+.turnTitle {
+  min-width: 0;
+  flex: 1;
+  font-weight: 500;
+  color: var(--ink);
+}
+.turnDelta {
+  flex: none;
+  display: inline-flex;
+  gap: 5px;
+  font: 500 var(--fs-xs) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.deltaAdd {
+  color: var(--ok);
+}
+.deltaDel {
+  color: var(--danger);
+}
+.turnFiles {
+  display: flex;
+  flex-direction: column;
+}
+.turnFile + .turnFile {
+  border-top: 1px solid var(--line);
+}
+.turnFileHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  padding: var(--s-2) var(--s-3);
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-xs);
+  transition: background var(--t-fast);
+}
+.turnFileHead::-webkit-details-marker {
+  display: none;
+}
+.turnFileHead:hover {
+  background: var(--fill-1);
+}
+.turnFileChevron {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
+  transition: transform var(--t-fast) var(--ease);
+}
+.turnFile[open] > .turnFileHead .turnFileChevron {
+  transform: rotate(90deg);
+}
+.turnFilePath {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-xs);
+}
+.turnFilePath :global(.path-head) {
+  color: var(--muted);
+}
+.turnFilePath :global(.path-tail) {
+  color: var(--ink);
+  font-weight: 500;
+}
+.turnDiff {
+  padding: 0 var(--s-3) var(--s-3);
+}
+.turnFoot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-top: 1px solid var(--line);
+  background: var(--fill-1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .turnFileHead,
+  .turnFileChevron {
+    transition: none;
+  }
+}
