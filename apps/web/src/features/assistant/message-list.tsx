@@ -220,6 +220,8 @@ type Rendered = {
   /** Where the latest turn starts: the last user message's `seq`. */
   turnStart: number;
   planSeq: number | undefined;
+  /** The `seq` of the last assistant text reply in `entries`. */
+  latestReplySeq: number | undefined;
   /** The text or thinking the assistant is writing right now (a typing caret, the thinking's last lines). */
   writingKey: string | number | undefined;
   /** How long each thinking part took, by `partId`. */
@@ -426,7 +428,13 @@ const Message = memo(function Message({
       <UndoneMessage conversation={ctx.conversation} seq={entry.seq}>
         {body}
         {entry.kind === TranscriptEntryKind.Text && (!ctx.conversation.busy || entry.seq < ctx.turnStart) && (
-          <MessageActions conversation={ctx.conversation} seq={entry.seq} text={entry.data.text} reply />
+          <MessageActions
+            conversation={ctx.conversation}
+            seq={entry.seq}
+            text={entry.data.text}
+            reply
+            latest={entry.seq === ctx.latestReplySeq}
+          />
         )}
         {entry.kind === TranscriptEntryKind.Text && ctx.planSeq === entry.seq && (
           <ImplementationPlan conversation={ctx.conversation} source={entry.data.text} seq={entry.seq} />
@@ -490,6 +498,7 @@ function Stream({
   const permissions = useMemo(() => permissionHistory(entries), [entries]);
   const todos = useMemo(() => todoSnapshots(entries, results), [entries, results]);
   const turnStart = entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage)?.seq ?? -1;
+  const latestReplySeq = entries.findLast((e) => e.kind === TranscriptEntryKind.Text)?.seq;
   const writingKey =
     conversation.busy && last !== undefined && 'partId' in last && last.data.text !== '' ? keyOf(last) : undefined;
   const seconds = useMemo(() => thinkingSeconds(entries, partStarts), [entries, partStarts]);
@@ -517,6 +526,7 @@ function Stream({
       onContinue,
       turnStart,
       planSeq,
+      latestReplySeq,
       writingKey,
       seconds,
       todos,
@@ -532,6 +542,7 @@ function Stream({
       onContinue,
       turnStart,
       planSeq,
+      latestReplySeq,
       writingKey,
       seconds,
       todos,

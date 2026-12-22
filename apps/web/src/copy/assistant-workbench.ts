@@ -115,6 +115,7 @@ export const DEV_COPY = {
   toolErrorOutput: '错误输出',
   toolExitOk: '成功',
   toolRawJson: '查看原始 JSON',
+  toolJson: 'JSON',
   toolParams: '参数',
   toolResult: '返回值',
   toolExpandLines: (n: number) => `展开剩余 ${n} 行`,

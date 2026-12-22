@@ -327,6 +327,20 @@ details[open] > .actionHead .actionChevron {
   border-radius: var(--r-sm);
   background: var(--bg-sunken);
   overflow: hidden;
+  --syntax-foreground: var(--ink-2);
+  --syntax-background: transparent;
+  --syntax-token-keyword: var(--accent);
+  --syntax-token-string: var(--ok);
+  --syntax-token-string-expression: var(--ok);
+  --syntax-token-comment: var(--muted);
+  --syntax-token-constant: var(--warn);
+  --syntax-token-function: var(--run);
+  --syntax-token-parameter: var(--ink);
+  --syntax-token-punctuation: var(--sub);
+  --syntax-token-link: var(--accent);
+  --syntax-token-inserted: var(--ok);
+  --syntax-token-deleted: var(--danger);
+  --syntax-token-changed: var(--warn);
 }
 .detailBlock[data-tone="danger"] {
   border-color: var(--danger-line);
@@ -343,15 +357,32 @@ details[open] > .actionHead .actionChevron {
   font-size: 11px;
   color: var(--muted);
 }
+.detailActions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .blockBtn {
   padding: 1px 6px;
   border-radius: 4px;
   font-size: 11px;
   color: var(--sub);
 }
-.blockBtn:hover {
+.blockBtn:hover,
+.blockBtn[data-active="true"] {
   background: var(--fill-3);
   color: var(--ink);
+}
+.jsonDrawer {
+  border-top: 1px dashed var(--line-2);
+  background: var(--bg-sunken);
+  padding: var(--s-2) 10px;
+}
+.jsonDrawer > .json {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
 }
 .detailPre {
   margin: 0;
@@ -374,19 +405,56 @@ details[open] > .actionHead .actionChevron {
 .detailMore:hover {
   background: var(--fill-2);
 }
-.diffCtx {
-  display: block;
+.diffWrap {
+  overflow: auto;
+  max-height: 280px;
+}
+.diffTable {
+  width: 100%;
+  border-collapse: collapse;
+  font: 12px / 1.55 var(--font-mono);
+  color: var(--syntax-foreground);
+}
+.diffNoCol {
+  width: 34px;
+}
+.diffSignCol {
+  width: 18px;
+}
+.diffRow[data-kind="context"] {
   color: var(--muted);
 }
-.diffAdd {
-  display: block;
+.diffRow[data-kind="add"] {
   background: var(--ok-fill);
+}
+.diffRow[data-kind="del"] {
+  background: var(--danger-fill);
+}
+.diffNo {
+  padding: 0 6px 0 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  user-select: none;
+  vertical-align: top;
+}
+.diffSign {
+  padding: 0 2px;
+  text-align: center;
+  user-select: none;
+  vertical-align: top;
+  color: var(--muted);
+}
+.diffRow[data-kind="add"] .diffSign {
   color: var(--ok);
 }
-.diffDel {
-  display: block;
-  background: var(--danger-fill);
+.diffRow[data-kind="del"] .diffSign {
   color: var(--danger);
+}
+.diffCode {
+  padding: 0 10px 0 4px;
+  white-space: pre;
+  vertical-align: top;
 }
 .rawToggle {
   font-size: var(--fs-xs);

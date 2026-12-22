@@ -124,51 +124,91 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
       </div>
       <div id={id} popover="auto" role="dialog" aria-label={C.label} className={styles.usagePop}>
         {context.isError && <ErrorState error={context.error} onRetry={() => void context.refetch()} />}
-        {estimated && <div>{tip}</div>}
-        <div>
-          {turnLine(turn)} · {C.elapsed}{' '}
-          {turn.status === AssistantTurnStatus.Running ? (
-            <Elapsed since={turn.startedAt} />
-          ) : turn.elapsedMs === null ? (
-            C.unknownElapsed
-          ) : (
-            C.duration(turn.elapsedMs)
+        <div className={styles.usageMeter}>
+          <div className={styles.usageMeterHead}>
+            <span className={styles.usageMeterLabel}>{estimated ? CONTEXT_COPY.afterCompaction : S.context}</span>
+            {percent !== null && used != null && limit ? (
+              <span className={styles.usageMeterPct} data-level={level}>
+                {estimated && '≈'}
+                {percent}%
+              </span>
+            ) : (
+              <span className={styles.usageMeterUnknown}>{CONTEXT_COPY.unknown}</span>
+            )}
+          </div>
+          {percent !== null && used != null && limit && (
+            <>
+              <div className={styles.usageMeterBar} aria-hidden="true">
+                <span
+                  className={styles.usageMeterFill}
+                  data-level={level}
+                  style={{ width: `${Math.min(100, percent)}%` }}
+                />
+              </div>
+              <div className={styles.usageMeterMeta}>
+                {S.used(used)} / {S.capacity(limit)}
+              </div>
+            </>
           )}
         </div>
-        <div title={C.since(usage.recordedFrom)}>
-          {C.total(usage.tokensInput, usage.tokensOutput, usage.unknownTurns)} · {C.recordedSince(usage.recordedFrom)}
+        <div className={styles.usageDetails}>
+          <div className={styles.usageRow}>
+            {turnLine(turn)} · {C.elapsed}{' '}
+            {turn.status === AssistantTurnStatus.Running ? (
+              <Elapsed since={turn.startedAt} />
+            ) : turn.elapsedMs === null ? (
+              C.unknownElapsed
+            ) : (
+              C.duration(turn.elapsedMs)
+            )}
+          </div>
+          <div className={styles.usageRow} title={C.since(usage.recordedFrom)}>
+            {C.total(usage.tokensInput, usage.tokensOutput, usage.unknownTurns)} · {C.recordedSince(usage.recordedFrom)}
+          </div>
+          {turn.agent && (
+            <details className={styles.usageAgent}>
+              <summary>
+                {D.agent(turn.agent)} · {D.tools}
+              </summary>
+              <div className={styles.usageAgentMeta}>
+                {D.names[turn.agent.role]} · {turn.permissionMode && PERMISSIONS_COPY[turn.permissionMode].name}
+              </div>
+              <code className={styles.usageAgentTools}>{turn.agent.tools.join(', ')}</code>
+            </details>
+          )}
+          <div className={styles.usageMetaRow}>
+            {turn.model && <span>{[turn.model, turn.variant].filter(Boolean).join(' · ')}</span>}
+            <span>{C.limit(turn.timeoutMs)}</span>
+          </div>
         </div>
-        {turn.agent && (
-          <details>
-            <summary>
-              {D.agent(turn.agent)} · {D.tools}
-            </summary>
-            <div>
-              {D.names[turn.agent.role]} · {turn.permissionMode && PERMISSIONS_COPY[turn.permissionMode].name}
-            </div>
-            <code>{turn.agent.tools.join(', ')}</code>
-          </details>
-        )}
-        {turn.model && <div>{[turn.model, turn.variant].filter(Boolean).join(' · ')}</div>}
-        <div>{C.limit(turn.timeoutMs)}</div>
-        <button
-          type="button"
-          onClick={() => {
-            document.getElementById(id)?.hidePopover();
-            setOpen(true);
-          }}
-        >
-          {CONTEXT_COPY.open}
-        </button>
-        <button
-          type="button"
-          disabled={compact.isPending || turn.status === AssistantTurnStatus.Running}
-          onClick={() => compact.mutate(conversationId)}
-        >
-          {DEV_COPY.compact}
-        </button>
+        <div className={styles.usageActions}>
+          <button
+            type="button"
+            className="btn sm secondary"
+            onClick={() => {
+              document.getElementById(id)?.hidePopover();
+              setOpen(true);
+            }}
+          >
+            <Icon name="layers" size="sm" />
+            {CONTEXT_COPY.open}
+          </button>
+          <button
+            type="button"
+            className="btn sm ghost"
+            disabled={compact.isPending || turn.status === AssistantTurnStatus.Running}
+            onClick={() => compact.mutate(conversationId)}
+          >
+            <Icon name="archive" size="sm" />
+            {DEV_COPY.compact}
+          </button>
+        </div>
         {compact.isError && <ErrorState error={compact.error} />}
-        {compact.isSuccess && <span role="status">{DEV_COPY.compacted}</span>}
+        {compact.isSuccess && (
+          <span className={styles.usageStatus} role="status">
+            {DEV_COPY.compacted}
+          </span>
+        )}
       </div>
       <ContextDrawer source="assistant" id={conversationId} open={open} onOpenChange={setOpen} />
     </>

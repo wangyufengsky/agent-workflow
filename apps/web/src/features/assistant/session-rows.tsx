@@ -14,19 +14,21 @@ import { useSessionActions } from './session-actions.tsx';
 import styles from './session-rail.module.css';
 import { WorkspaceOverview, waitingToWrite } from './workspace-activity.tsx';
 
-function status(c: AssistantConversationDTO) {
-  if (waitingFor(c)) return C.waiting;
-  if (waitingToWrite(c)) return W.waiting;
-  if (c.queuePosition !== null) return C.queued;
-  if (c.writeOwnerId) return W.writing;
-  if (c.busy) return C.running;
+type StatusTone = 'running' | 'waiting' | 'queued' | 'failed';
+
+function status(c: AssistantConversationDTO): { label: string; tone: StatusTone } | null {
+  if (waitingFor(c)) return { label: C.waiting, tone: 'waiting' };
+  if (waitingToWrite(c)) return { label: W.waiting, tone: 'waiting' };
+  if (c.queuePosition !== null) return { label: C.queued, tone: 'queued' };
+  if (c.writeOwnerId) return { label: W.writing, tone: 'running' };
+  if (c.busy) return { label: C.running, tone: 'running' };
   const state = c.usage.latest?.status;
   if (
     state === AssistantTurnStatus.Failed ||
     state === AssistantTurnStatus.TimedOut ||
     state === AssistantTurnStatus.Interrupted
   )
-    return C.failed;
+    return { label: C.failed, tone: 'failed' };
   return null;
 }
 
@@ -44,7 +46,7 @@ export function SessionRow({
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const { items, dialogs } = useSessionActions(c);
-  const label = status(c);
+  const state = status(c);
   return (
     <div className={styles.item} data-active={selected || undefined}>
       <button
@@ -64,7 +66,12 @@ export function SessionRow({
       >
         <span className="ellipsis">{titleOf(c)}</span>
         {owner && <small className="ellipsis">{owner}</small>}
-        {label && <small>{label}</small>}
+        {state && (
+          <small className={styles.status} data-tone={state.tone}>
+            {state.tone === 'running' && <span className={styles.statusDot} aria-hidden="true" />}
+            {state.label}
+          </small>
+        )}
       </button>
       <IconButton icon="more" label={C.more(titleOf(c))} popoverTarget={id} className={styles.options} />
       <div ref={menu} id={id} popover="auto" className={styles.menu}>
@@ -146,6 +153,11 @@ export function ProjectRow({
           {duplicate && <small className="ellipsis">{p.repoPath}</small>}
         </span>
         {pinned && <Icon name="target" size="sm" />}
+        {count > 0 && (
+          <span className={styles.projectCount} aria-hidden="true">
+            {count}
+          </span>
+        )}
       </button>
       <IconButton icon="branch" label={D.developIn(p.name)} className={styles.options} onClick={develop} />
       <button

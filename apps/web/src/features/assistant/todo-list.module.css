@@ -202,12 +202,13 @@
 /* 输入框上方常驻折叠待办条 */
 .pinnedWrap {
   flex: none;
-  padding: var(--s-1) var(--s-3) 0;
+  padding: var(--s-1) calc(var(--s-3) + 10px) 0;
 }
 
 .pinned {
   border: 1px solid var(--line-2);
-  border-radius: var(--r-md);
+  border-bottom: 0;
+  border-radius: var(--r-md) var(--r-md) 0 0;
   background: var(--panel);
   box-shadow: var(--shadow-card);
   overflow: hidden;

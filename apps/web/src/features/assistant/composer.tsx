@@ -129,59 +129,61 @@ export function Composer({
         />
         <AttachmentList draft={files} />
         <div className={styles.inputRow}>
-          <AddMenu
-            items={[
-              { label: ATTACHMENTS_COPY.menuUpload, icon: 'paperclip', onSelect: pickers.pickFile },
-              ...(pickers.pickProjectFile === undefined
-                ? []
-                : [
-                    {
-                      label: ATTACHMENTS_COPY.menuProjectFile,
-                      icon: 'folder' as const,
-                      onSelect: pickers.pickProjectFile,
-                    },
-                  ]),
-              ...context.items,
-              ...slash.items,
-            ]}
-            onOpen={context.capture}
-          />
-          {slash.controls}
-          <PermissionPicker
-            value={chatMode}
-            disabled={changeMode.isPending}
-            onChange={(permissionMode) =>
-              conversation ? changeMode.mutate({ id: conversation.id, permissionMode }) : setDraftMode(permissionMode)
-            }
-          />
-          {changeMode.isError && <ErrorState error={changeMode.error} />}
-          <span className="grow" />
-          {conversation !== undefined && <UsageButton conversationId={conversation.id} usage={conversation.usage} />}
-          {model.picker}
-
-          {busy && conversation !== undefined ? (
-            <button
-              type="button"
-              className={styles.send}
-              data-variant="stop"
-              aria-label={C.stop}
-              title={C.stop}
-              disabled={abort.isPending}
-              onClick={() => abort.mutate(conversation.id)}
-            >
-              <Icon name="stop" size="sm" />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className={styles.send}
-              aria-label={C.send}
-              title={C.send}
-              disabled={empty || isPending || disabled || model.pending || files.blocked}
-            >
-              {isPending ? <span className="spin" aria-hidden="true" /> : <Icon name="arrowUp" size="sm" />}
-            </button>
-          )}
+          <div className={styles.inputTools}>
+            <AddMenu
+              items={[
+                { label: ATTACHMENTS_COPY.menuUpload, icon: 'paperclip', onSelect: pickers.pickFile },
+                ...(pickers.pickProjectFile === undefined
+                  ? []
+                  : [
+                      {
+                        label: ATTACHMENTS_COPY.menuProjectFile,
+                        icon: 'folder' as const,
+                        onSelect: pickers.pickProjectFile,
+                      },
+                    ]),
+                ...context.items,
+                ...slash.items,
+              ]}
+              onOpen={context.capture}
+            />
+            {slash.controls}
+            <PermissionPicker
+              value={chatMode}
+              disabled={changeMode.isPending}
+              onChange={(permissionMode) =>
+                conversation ? changeMode.mutate({ id: conversation.id, permissionMode }) : setDraftMode(permissionMode)
+              }
+            />
+            {changeMode.isError && <ErrorState error={changeMode.error} />}
+            {model.picker}
+          </div>
+          <div className={styles.inputEnd}>
+            {conversation !== undefined && <UsageButton conversationId={conversation.id} usage={conversation.usage} />}
+            {busy && conversation !== undefined ? (
+              <button
+                type="button"
+                className={styles.send}
+                data-variant="stop"
+                aria-label={C.stop}
+                title={C.stop}
+                disabled={abort.isPending}
+                onClick={() => abort.mutate(conversation.id)}
+              >
+                <Icon name="stop" size="sm" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className={styles.send}
+                aria-label={C.send}
+                title={C.send}
+                disabled={empty || isPending || disabled || model.pending || files.blocked}
+              >
+                {isPending ? <span className="spin" aria-hidden="true" /> : <Icon name="arrowUp" size="sm" />}
+              </button>
+            )}
+          </div>
         </div>
       </div>
       {pickers.elements}

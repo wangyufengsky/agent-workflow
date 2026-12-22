@@ -181,11 +181,12 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--s-3) var(--s-4) var(--s-4);
+  padding: var(--s-4);
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
   overflow-wrap: anywhere;
+  mask-image: linear-gradient(to bottom, transparent 0, black 14px, black calc(100% - 14px), transparent 100%);
 }
 /* Back to the newest content, once the user scrolled up. */
 .latest {

@@ -12,6 +12,27 @@
   align-items: center;
   gap: var(--s-1);
   margin-top: var(--s-1);
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.actions[data-latest="true"] {
+  opacity: 0.72;
+}
+[data-kind]:hover .actions,
+[data-kind]:focus-within .actions,
+.actions:hover,
+.actions:focus-within {
+  opacity: 1;
+}
+@media (hover: none) {
+  .actions {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .actions {
+    transition: none;
+  }
 }
 .action {
   display: grid;
