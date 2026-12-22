@@ -53,6 +53,12 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### 长对话、任务过程与命令面板性能优化（v2.0.12）
+
+- **长对话。** 助手逐段回复时复用未变化的历史正文。新增的文件链接仍会更新，表格、知识引用和复制功能保持原样。
+- **任务过程。** 展开或补载历史记录时直接显示已有内容，复用未变化的正文和思考内容。运行中新出现的条目保留原来的淡入和上移动画，续写同一条时不重复播放。
+- **命令面板。** 本地命令随输入即时筛选。连续输入时，停顿约 150 毫秒后再检索会话、协作和其他内容。修改关键词后立即隐藏旧结果，避免回车误跳转。
+
 ### 工作台视觉与交互焕新、知识管理员角色、用量页重塑与长对话轮次导航（v2.0.11）
 
 - **全界面视觉精修与主题打磨。** 精修 Claude Code 暖陶土色皮肤与默认深色主题、左对齐阅读流、行内词级 Diff 高亮、`⌘K` 命令面板图标/快捷键底栏、任务页/验收清单细节以及设置页可视化主题预览卡片。
@@ -354,16 +360,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.11** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.12** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-2.0.11-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.11_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.11_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-2.0.11-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-2.0.11-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-2.0.11-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.0.12-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.12_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.12_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.0.12-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.0.12-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.0.12-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -410,7 +416,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_2.0.11_amd64.deb
+sudo apt install ./agent-workflow_2.0.12_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -418,8 +424,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-2.0.11-x86_64.AppImage
-./agent-workflow-2.0.11-x86_64.AppImage
+chmod +x agent-workflow-2.0.12-x86_64.AppImage
+./agent-workflow-2.0.12-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。
