@@ -1,4 +1,4 @@
-import { existsSync, watch } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,19 +27,9 @@ function service() {
   return createAcceptanceService(deps);
 }
 
-/** Resolves once `file` exists in `dir` (event-driven, 07 §1). */
-function created(file: string): Promise<void> {
-  return new Promise((resolve) => {
-    const watcher = watch(dir, () => {
-      if (!existsSync(join(dir, file))) return;
-      watcher.close();
-      resolve();
-    });
-    if (existsSync(join(dir, file))) {
-      watcher.close();
-      resolve();
-    }
-  });
+// 文件落盘即表示子进程已启动，macOS 的目录变更通知可能迟到或缺失。
+async function waitForStart() {
+  await expect.poll(() => existsSync(join(dir, 'started')), { timeout: 10_000 }).toBe(true);
 }
 
 /** A shell whose command keeps running in a child process; the child holds the output pipe until it ends. */
@@ -72,7 +62,7 @@ describe('检查命令', () => {
 
   it('超时后结束命令及其子进程，结果为超时未通过', async () => {
     const running = service().runCommand(dir, LONG_RUNNING, new AbortController().signal);
-    await created('started');
+    await waitForStart();
     clock.advance(ACCEPTANCE_COMMAND_TIMEOUT_MS);
     expect(await running).toMatchObject({ passed: false, exitCode: null, timedOut: true });
   });
@@ -90,7 +80,7 @@ describe('检查命令', () => {
   it('中止时结束命令及其子进程', async () => {
     const controller = new AbortController();
     const running = service().runCommand(dir, LONG_RUNNING, controller.signal);
-    await created('started');
+    await waitForStart();
     controller.abort();
     expect(await running).toMatchObject({ passed: false, exitCode: null, timedOut: false });
   });
