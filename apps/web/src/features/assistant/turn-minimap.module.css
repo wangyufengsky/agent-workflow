@@ -1,0 +1,171 @@
+/*
+ * 对话右侧极简横线刻度迷你导航条（悬停波浪渐长 + 向左弹出轮次预览卡）。
+ * 全量使用设计 token，不写死颜色字面量。
+ */
+.wrap {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.rail {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-height: min(62vh, 360px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  padding: 6px 4px 6px 10px;
+  border-radius: var(--r-md);
+  transition: opacity var(--t-fast) var(--ease);
+}
+
+.rail::-webkit-scrollbar {
+  display: none;
+}
+
+.tick {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 28px;
+  height: 11px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: var(--r-xs);
+}
+
+.tick:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.bar {
+  display: block;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+  transition:
+    width 170ms var(--ease-spring),
+    height 140ms var(--ease),
+    background-color 140ms var(--ease),
+    opacity 140ms var(--ease);
+}
+
+.tick[data-near="true"] .bar {
+  background: color-mix(in srgb, var(--ink) 42%, transparent);
+}
+
+.tick[data-active="true"] .bar {
+  height: 2.5px;
+  background: var(--ink);
+}
+
+.tick[data-hovered="true"] .bar {
+  height: 3px;
+  background: var(--accent);
+}
+
+.tick[data-active="true"][data-hovered="true"] .bar {
+  height: 3px;
+  background: var(--accent);
+}
+
+/* 向左弹出的悬浮轮次预览卡（只读提示，不拦截下方点击） */
+.card {
+  position: absolute;
+  right: calc(100% + 10px);
+  transform: translateY(-50%);
+  width: min(300px, var(--minimap-card-max, 300px));
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line-2);
+  background: var(--raised);
+  box-shadow:
+    inset 0 1px 0 var(--frost-edge),
+    var(--shadow-pop);
+  pointer-events: none;
+  animation: minimap-card-in 130ms var(--ease) both;
+}
+
+@keyframes minimap-card-in {
+  from {
+    opacity: 0;
+    transform: translate(6px, -50%) scale(0.98);
+  }
+}
+
+.prompt {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.reply {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--sub);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.replyEmpty {
+  margin: 6px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-style: italic;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.counter {
+  font-weight: 500;
+  color: var(--sub);
+}
+
+@media (max-width: 600px) {
+  .wrap {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar,
+  .card {
+    animation: none;
+    transition: none;
+  }
+}

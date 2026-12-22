@@ -103,6 +103,14 @@ export const ASSISTANT_COPY = {
     open: '问助手',
     suggestionsLabel: '试试问助手',
   },
+  turnNav: {
+    label: '对话轮次导航',
+    itemLabel: (index: number, total: number, prompt: string) => `跳到第 ${index} / ${total} 轮：${prompt}`,
+    counter: (index: number, total: number) => `第 ${index} / ${total} 轮`,
+    noReply: '等待回复…',
+    attachmentsOnly: (names: readonly string[]) =>
+      names.length === 1 ? `附件：${names[0]}` : `附件：${names[0]} 等 ${names.length} 项`,
+  },
 } as const;
 
 export const ASSISTANT_USAGE_COPY = {

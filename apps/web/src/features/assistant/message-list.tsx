@@ -71,6 +71,7 @@ import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
 import { type TodoSnapshot, todoCounts, todoSnapshots } from './todo-list.ts';
 import { TodoCard } from './todo-list.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
+import { TurnMinimap } from './turn-minimap.tsx';
 import { TurnResult } from './turn-result.tsx';
 import { ImplementationPlan } from './workspace-context.tsx';
 import { inWorkspace, openPanel } from './workspace-state.ts';
@@ -669,6 +670,7 @@ function Stream({
           />
         )}
       </div>
+      <TurnMinimap entries={entries} feedRef={stick.ref} onJump={stick.onScroll} />
       {!stick.following && <LatestButton unseen={stick.unseen} onClick={stick.toLatest} />}
     </>
   );
