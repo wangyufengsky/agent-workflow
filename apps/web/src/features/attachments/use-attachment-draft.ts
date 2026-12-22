@@ -28,17 +28,24 @@ export function isImageAttachment(attachment: { name: string; format?: Attachmen
 
 const looksLikeImageFile = (file: File) => file.type.startsWith('image/') || IMAGE_NAME_RE.test(file.name);
 
+/** Reads a local image as a CSP-compatible `data:image/...` URL (`img-src 'self' data:` disallows `blob:`). */
+function readImageDataUrl(file: File): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      resolve(typeof result === 'string' && result.startsWith('data:image/') ? result : undefined);
+    };
+    reader.onerror = () => resolve(undefined);
+    reader.readAsDataURL(file);
+  });
+}
+
 /** One attachment of the input being written: uploading, ready to send, or failed with the backend's error. */
 export type DraftAttachment =
-  | { key: string; name: string; state: 'uploading'; previewUrl?: string | undefined }
+  | { key: string; name: string; state: 'uploading'; image?: boolean | undefined; previewUrl?: string | undefined }
   | { key: string; name: string; state: 'ready'; attachment: AttachmentDTO; previewUrl?: string | undefined }
   | { key: string; name: string; state: 'failed'; error: unknown };
-
-const revokePreviewUrl = (item: DraftAttachment | undefined) => {
-  if (item !== undefined && item.state !== 'failed' && item.previewUrl !== undefined) {
-    URL.revokeObjectURL(item.previewUrl);
-  }
-};
 
 const useDraftItems = createDraftList<DraftAttachment>();
 
@@ -59,28 +66,47 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     name: string,
     work: () => Promise<AttachmentDTO>,
     onReady?: (attachment: AttachmentDTO) => void,
-    previewUrl?: string,
+    imageFile?: File,
   ): void {
     const key = crypto.randomUUID();
     pending.current.add(key);
     setItems((list) => [
       ...list,
-      { key, name, state: 'uploading', ...(previewUrl === undefined ? {} : { previewUrl }) },
+      { key, name, state: 'uploading', ...(imageFile === undefined ? {} : { image: true }) },
     ]);
+    if (imageFile !== undefined) {
+      void readImageDataUrl(imageFile).then((previewUrl) => {
+        if (previewUrl === undefined) return;
+        setItems((list) =>
+          list.map((item) => {
+            if (item.key !== key || item.state === 'failed') return item;
+            if (item.state === 'ready' && !isImageAttachment(item.attachment)) return item;
+            return { ...item, previewUrl };
+          }),
+        );
+      });
+    }
     work().then(
       (attachment) => {
         // 移除正在生成的快照后，迟到的响应不能重开预览；未引用的原件由附件清理回收。
-        if (!pending.current.delete(key)) {
-          if (previewUrl !== undefined) URL.revokeObjectURL(previewUrl);
-          return;
-        }
-        const keepPreview = previewUrl !== undefined && isImageAttachment(attachment);
-        if (previewUrl !== undefined && !keepPreview) URL.revokeObjectURL(previewUrl);
-        settle(key, { key, name: attachment.name, state: 'ready', attachment, ...(keepPreview ? { previewUrl } : {}) });
+        if (!pending.current.delete(key)) return;
+        const keepPreview = isImageAttachment(attachment);
+        setItems((list) =>
+          list.map((item) => {
+            if (item.key !== key) return item;
+            const previewUrl = keepPreview && item.state !== 'failed' ? item.previewUrl : undefined;
+            return {
+              key,
+              name: attachment.name,
+              state: 'ready',
+              attachment,
+              ...(previewUrl === undefined ? {} : { previewUrl }),
+            };
+          }),
+        );
         onReady?.(attachment);
       },
       (error: unknown) => {
-        if (previewUrl !== undefined) URL.revokeObjectURL(previewUrl);
         if (pending.current.delete(key)) settle(key, { key, name, state: 'failed', error });
       },
     );
@@ -98,8 +124,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
           { key: crypto.randomUUID(), name: file.name, state: 'failed', error: tooLargeError(limit) },
         ]);
       } else {
-        const previewUrl = looksLikeImageFile(file) ? URL.createObjectURL(file) : undefined;
-        track(file.name, () => uploadAttachment(file), undefined, previewUrl);
+        track(file.name, () => uploadAttachment(file), undefined, looksLikeImageFile(file) ? file : undefined);
       }
     }
   }
@@ -132,14 +157,12 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     remove(key: string): void {
       pending.current.delete(key);
       const item = items.find((i) => i.key === key);
-      revokePreviewUrl(item);
       setItems((list) => list.filter((i) => i.key !== key));
       if (item?.state !== 'ready') return;
       removeAttachment(item.attachment.id).catch(() => setNotice(C.removeFailed));
     },
     clear: () => {
       pending.current.clear();
-      for (const item of items) revokePreviewUrl(item);
       setItems([]);
       setNotice(undefined);
     },

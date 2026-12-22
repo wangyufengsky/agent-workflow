@@ -143,7 +143,7 @@ function DraftCard({
 }) {
   const isImage =
     item.state === 'uploading'
-      ? item.previewUrl !== undefined
+      ? item.image === true || item.previewUrl !== undefined
       : item.state === 'ready' && isImageAttachment(item.attachment);
   if (isImage && item.state !== 'failed') {
     return <DraftImageCard item={item} onOpen={onOpen} onRemove={onRemove} />;
@@ -190,13 +190,24 @@ function DraftImageCard({
   onOpen: (target: { id: string; name: string }) => void;
   onRemove: () => void;
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedLocalSrc, setFailedLocalSrc] = useState<string>();
+  const [failedRemoteSrc, setFailedRemoteSrc] = useState<string>();
+  const localUrl = item.previewUrl !== undefined && item.previewUrl !== failedLocalSrc ? item.previewUrl : undefined;
   const remote = useQuery({
     ...attachmentContentQuery(item.state === 'ready' ? item.attachment.id : '', true),
-    enabled: item.state === 'ready' && item.previewUrl === undefined,
+    enabled: item.state === 'ready' && localUrl === undefined,
   });
-  const src = item.previewUrl ?? remote.data;
-  const failed = imgFailed || (item.previewUrl === undefined && remote.isError);
+  const remoteUrl = remote.data !== undefined && remote.data !== failedRemoteSrc ? remote.data : undefined;
+  const src = localUrl ?? remoteUrl;
+  const failed =
+    item.state === 'ready' &&
+    localUrl === undefined &&
+    (remote.isError || (remote.data !== undefined && remoteUrl === undefined));
+  const handleImgError = () => {
+    if (src === undefined) return;
+    if (src === item.previewUrl) setFailedLocalSrc(src);
+    else setFailedRemoteSrc(src);
+  };
 
   if (failed && item.state === 'ready') {
     return (
@@ -229,7 +240,7 @@ function DraftImageCard({
           onClick={() => onOpen({ id: item.attachment.id, name: item.name })}
         >
           {src !== undefined ? (
-            <img className={styles.draftThumbImg} src={src} alt="" onError={() => setImgFailed(true)} />
+            <img className={styles.draftThumbImg} src={src} alt="" onError={handleImgError} />
           ) : (
             <span className={styles.draftThumbOverlay} aria-hidden="true">
               <span className="spin" />
@@ -238,9 +249,7 @@ function DraftImageCard({
         </button>
       ) : (
         <div className={styles.draftThumbBtn} title={item.name} aria-busy="true">
-          {src !== undefined && !imgFailed && (
-            <img className={styles.draftThumbImg} src={src} alt="" onError={() => setImgFailed(true)} />
-          )}
+          {src !== undefined && <img className={styles.draftThumbImg} src={src} alt="" onError={handleImgError} />}
           <span className={styles.draftThumbOverlay} aria-hidden="true">
             <span className="spin" />
           </span>
