@@ -53,6 +53,12 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### 对话流可视化、前端视觉精修与上下文压缩账单修复（v2.0.10）
+
+- **对话流可视化重构。** 连续只读探索动作（文件读取、检索、查询命令）与思考过程自动折叠为探索组，待办事项提供消息流快照卡与输入框上方吸附折叠条双形态，工具展开呈现结构化命令输出、带行号与 Shiki 语法着色的代码变更 Diff、实时耗时及右上角原始 JSON 切换，自动允许的权限记录归并至对应工具行。
+- **前端阅读质感与工作台精修。** Markdown 围栏代码块复用 Shiki 懒加载高亮并新增语言顶栏与一键复制（剪贴板失败经 `ErrorState` 显式提示），GFM 表格支持圆角横向滚动与表头区分；悬浮面板输入框底栏锁定右下角发送区不折行；用量浮层升级为含进度条与标准操作按钮的迷你上下文仪表板；历史消息操作栏悬停浮现、本轮代码改动卡片化、左侧会话栏新增语义状态胶囊与选中指示条、主页欢迎态升级为微光 Logo 与三列轻质感入口卡片。
+- **上下文交接账单与用量圆环修复。** 压缩摘要发布时作废历史账单并按与上一投影的变化量及提供方输入上限重新评估压缩阈值，解决交接后漏压缩问题；新账单到达前用量圆环展示带标注的「压缩后估算」占用。
+
 ### 长耗时内置 MCP 工具超时解除与进度心跳保活（v2.0.9）
 
 - **解除 60 秒 / 5 分钟隐藏截断。** 为内置的 `agent-workflow` 与 `agent-workflow-app` MCP 服务显式配置调用超时（默认 60 分钟，并随「图像识别超时」与「单次尝试超时」动态联动），同时关闭 Fastify / Node 24 默认的 300 秒 `requestTimeout`，让图像识别（`analyze_image`）、文档处理（`process_document`）、数据库调查（`investigate_database`）和预览启动等长耗时工具按自身超时完整执行。
@@ -341,16 +347,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.9** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.10** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-2.0.9-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.9_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.9_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-2.0.9-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-2.0.9-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-2.0.9-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.0.10-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.10_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.10_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.0.10-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.0.10-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.0.10-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -397,7 +403,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_2.0.9_amd64.deb
+sudo apt install ./agent-workflow_2.0.10_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -405,8 +411,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-2.0.9-x86_64.AppImage
-./agent-workflow-2.0.9-x86_64.AppImage
+chmod +x agent-workflow-2.0.10-x86_64.AppImage
+./agent-workflow-2.0.10-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。
