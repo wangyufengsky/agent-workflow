@@ -2,8 +2,10 @@ import type { Prompts } from '@aw/builtin';
 import type { ContextDetailDTO } from '@aw/shared';
 import {
   activeWindow,
+  billedInput,
   compactionBudget,
   DEFAULT_BYTES_PER_TOKEN,
+  estimatedTokens,
   hasModelContent,
   historySize,
   type Messages,
@@ -123,7 +125,6 @@ export function createContextInspector(
         .filter(hasModelContent)
         .map((m) => m.info.id),
     );
-    const billed = reply?.role === 'assistant' ? reply.tokens : null;
     const limit = budget
       ? budget.limit
       : (catalog?.available.find((m) => `${m.providerId}/${m.modelId}` === model)?.inputBudget ?? null);
@@ -154,19 +155,25 @@ export function createContextInspector(
     // 进程重启或快照淘汰后只能按当前规则重建，不能把后来发布的摘要冒充历史发送记录。
     let receipt = snapshot?.receipt;
     let countedWindow = active;
+    let toolEstimate = Math.ceil(toolsBytes / rate);
     const reconstructed = !receipt && !!sessionId && (!!summary || enabled);
     if (reconstructed) {
       const spec = catalog?.available.find((m) => `${m.providerId}/${m.modelId}` === model);
-      const { usableContext } = compactionBudget(spec?.contextLimit, spec?.outputLimit);
-      const window = projectWindow(
-        active,
-        enabled ? usableContext : Infinity,
-        requestRecallTool(recall, user?.tools),
-        current,
-      );
+      const { usableContext } = compactionBudget(spec?.contextLimit, spec?.outputLimit, spec?.inputBudget);
+      const usable = enabled ? usableContext : Infinity;
+      const tool = requestRecallTool(recall, user?.tools);
+      const window = projectWindow(active, usable, tool, current);
       countedWindow = window.projected;
       receipt = window.receipt;
+      // 工具目录包含未向当前角色开放的工具。压缩前的实测输入扣除当时的历史和系统提示，限定工具开销。
+      const before = billedInput(reply);
+      if (current && receipt.anchor && before && billedInput(reply, current.createdAt) === null) {
+        const prior = projectWindow(active.slice(0, lastRequest), usable, tool, records.at(-2));
+        const overhead = before - estimatedTokens(prior.projected) - Math.ceil(systemBytes / rate);
+        toolEstimate = Math.min(toolEstimate, Math.max(0, overhead));
+      }
     }
+    const measuredInput = billedInput(reply, receipt?.anchor ? current?.createdAt : undefined);
     const sent = new Set(receipt?.sent);
     const removed = new Set(receipt?.summarized);
     const protectedIds = new Set(receipt?.protected);
@@ -240,7 +247,7 @@ export function createContextInspector(
     const raw = historySize(countedWindow);
     const historyParts = {
       system: budget?.systemTokens ?? Math.ceil(systemBytes / rate),
-      tools: budget ? budget.toolTokens + budget.externalTokens : Math.ceil(toolsBytes / rate),
+      tools: budget ? budget.toolTokens + budget.externalTokens : toolEstimate,
       dialogue: Math.ceil(raw.dialogue / rate),
       toolOutput: Math.ceil(raw.toolOutput / rate),
       summary: Math.ceil(raw.summary / rate),
@@ -253,8 +260,8 @@ export function createContextInspector(
       historyParts,
       model,
       limit,
-      cacheRead: billed?.cache.read ?? null,
-      measuredInput: billed ? billed.input + billed.cache.read + billed.cache.write : null,
+      cacheRead: measuredInput !== null && reply?.role === 'assistant' ? reply.tokens.cache.read : null,
+      measuredInput,
       managed: !!snapshot || reconstructed || !!summary,
       stopped,
       compactionRequests:

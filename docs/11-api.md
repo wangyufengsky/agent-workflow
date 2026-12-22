@@ -802,7 +802,9 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 `budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前通道的 AW MCP 与可获取的原生工具定义，historyEstimate 为各分类之和。原生工具不可用时仍统计 AW MCP。
 
-受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText）。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，在返回前完成压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算。
+交接生效后，`measuredInput` 与 `cacheRead` 只接受最新摘要发布后完成的模型账单。尚无新账单时两者返回 `null`。重建该窗口时，如果有交接前的账单，从中扣除此前请求的历史与基础提示估算，限制工具定义估算，避免把目录中未发给该角色的工具都计入占用。
+
+受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，在返回前完成压缩并返回含发布时间的摘要。`POST /internal/context/budget` 记录实际投影的回执及分类估算。
 
 ## 项目设计
 

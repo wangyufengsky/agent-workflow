@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import {
   AssistantTurnStatus,
   CONTEXT_MANAGER_ROLE_KEY,
+  compactAssistantOp,
   createConversationOp,
+  getAssistantContextOp,
   listCompactionsOp,
   ServerEventType,
   sendAssistantMessageOp,
@@ -63,17 +65,30 @@ async function scripted(req: IncomingMessage, res: ServerResponse) {
   const prior = history.includes(archive) || history.includes('<previous_summary>');
   const content = model === 'manager' && history.includes(constraint) && prior ? summary : '已核对';
   const base = { id: 'chatcmpl-context', created: 0, model, object: 'chat.completion.chunk' };
-  // 每轮都报告高于小窗口可用量的账单，交接后的短追问不应重复触发。
-  const tokens = model === 'metered' ? 28000 : 9000;
+  const tool = model === 'rolling' && messages.at(-1)?.role === 'user' && history.includes('CHECK_TIME');
+  // 小窗口交接后账单随原文移除而下降。rolling 在保留轮和后续工具步骤分别报告 91%。
+  let tokens = 9000;
+  if (model === 'tight' && !JSON.stringify(messages).includes(archive)) tokens = 4000;
+  if (model === 'metered') tokens = 28000;
+  if (model === 'rolling' && (tool || history.includes(recent))) tokens = 28200;
+  const delta = tool
+    ? {
+        role: 'assistant',
+        tool_calls: [
+          {
+            index: 0,
+            id: 'call_time',
+            type: 'function',
+            function: { name: 'agent-workflow-app_get_current_time', arguments: '{}' },
+          },
+        ],
+      }
+    : { role: 'assistant', content };
   const usage = { prompt_tokens: tokens, completion_tokens: 4, total_tokens: tokens + 4 };
   res.setHeader('content-type', 'text/event-stream');
+  res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
   res.write(
-    'data: ' +
-      JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }] }) +
-      '\n\n',
-  );
-  res.write(
-    `data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage })}\n\n`,
+    `data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: tool ? 'tool_calls' : 'stop' }], usage })}\n\n`,
   );
   res.end('data: [DONE]\n\n');
 }
@@ -99,6 +114,7 @@ beforeAll(async () => {
             wide: spec(128000),
             tight: spec(11000),
             metered: spec(32000),
+            rolling: { ...spec(128000), limit: { context: 128000, input: 30976, output: 1024 } },
             overflow: spec(32000),
             manager: spec(64000),
           },
@@ -213,6 +229,29 @@ it('@opencode 首次按账单交接，之后新历史再次超窗才滚动合并
     expect(sent.match(/\[AW prior work\]/g)).toHaveLength(1);
   }
 }, 120000);
+
+it('@opencode 手动压缩后，保留轮的旧账单失效，工具步骤的新账单达到 91% 时先交接再续跑', async () => {
+  const { id } = await run('rolling', turns.slice(0, 2));
+  const context = async () => (await t.call(getAssistantContextOp, { id })).body;
+  expect(await context()).toMatchObject({ measuredInput: 28200, limit: 30976 });
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  const after = await context();
+  expect(after.historyEstimate).toBeLessThan(28200);
+  expect(after.measuredInput).toBeNull();
+  const start = requests.length;
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 30000);
+  await t.call(sendAssistantMessageOp, { id, text: 'CHECK_TIME', context: { page: 'home', params: {} } });
+  expect((await idle).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
+  const sequence = requests.slice(start);
+  expect(sequence.map((r) => r.model)).toEqual(['rolling', 'manager', 'rolling']);
+  expect(JSON.stringify(sequence[0]?.messages)).toContain(recent);
+  expect(JSON.stringify(sequence[1]?.messages)).toContain('<previous_summary>');
+  const sent = sequence[2]?.messages;
+  expect(JSON.stringify(sent)).not.toContain(recent);
+  expect(JSON.stringify(sent)).toContain('CHECK_TIME');
+  expect(sent?.at(-1)?.role).toBe('tool');
+  expect(await context()).toMatchObject({ measuredInput: 9000, compactions: 2 });
+});
 
 it('@opencode 服务商实际拒绝输入后在原会话交接一次，重发不再带超长请求', async () => {
   const start = requests.length;

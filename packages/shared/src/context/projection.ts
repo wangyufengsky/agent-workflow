@@ -1,9 +1,10 @@
 import type { ProjectionReceipt } from '../contracts/api/context.ts';
-import { estimatedTokens, isOverflow, SUMMARY_LABEL } from './budget.ts';
+import { estimatedTokens, isOverflow, type PreviousInput, SUMMARY_LABEL } from './budget.ts';
 import { type Compaction, prune } from './compaction.ts';
 import { hasModelContent, type Messages } from './messages.ts';
 
 export {
+  billedInput,
   bytes,
   calibrate,
   compactionBudget,
@@ -26,7 +27,7 @@ export function requestRecallTool(tool: string | undefined, tools: Record<string
 }
 
 /** 首条可见消息必须是用户。保留段从用户开始时，用一问一答承载交接。 */
-export function filterCompacted(messages: Messages, compaction?: Compaction): Messages {
+export function filterCompacted(messages: Messages, compaction?: Omit<Compaction, 'createdAt'>): Messages {
   if (!compaction) return messages;
   const end = messages.findIndex((m) => m.info.id === compaction.boundaryMessageId);
   const anchor = messages[end];
@@ -75,13 +76,25 @@ export function filterCompacted(messages: Messages, compaction?: Compaction): Me
 }
 
 /** 发送和重建共用同一投影，回执只记录实际留下的消息及被裁掉的原文坐标。 */
-export function projectWindow(messages: Messages, usable: number, recallTool?: string, compaction?: Compaction) {
+export function projectWindow(
+  messages: Messages,
+  usable: number,
+  recallTool?: string,
+  compaction?: Compaction,
+  previous?: PreviousInput,
+) {
   const base = filterCompacted(messages, compaction);
   const anchor = base !== messages && compaction ? compaction.boundaryMessageId : null;
-  // 旧账单只描述未改动的请求，截断或裁剪后按当前投影重新估算。
-  const beforePrune = base === messages ? isOverflow(base, usable) : estimatedTokens(base) >= usable;
+  const since = anchor === null ? undefined : compaction?.createdAt;
+  const sent = previous?.anchor === anchor ? previous : undefined;
+  const beforePrune = isOverflow(base, usable, since, sent);
   const projected = Number.isFinite(usable) ? prune(base, usable, recallTool, beforePrune) : base;
-  const overflow = projected === base ? beforePrune : estimatedTokens(projected) >= usable;
+  const overflow =
+    projected === base
+      ? beforePrune
+      : sent
+        ? isOverflow(projected, usable, since, sent)
+        : estimatedTokens(projected) >= usable;
   const boundary = anchor === null ? 0 : messages.findIndex((m) => m.info.id === anchor);
   const latestTool = projected.findLast((m) => m.parts.some((p) => p.type === 'tool'))?.info.id;
   const receipt: ProjectionReceipt = {

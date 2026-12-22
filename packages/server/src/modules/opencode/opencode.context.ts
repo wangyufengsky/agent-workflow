@@ -115,7 +115,12 @@ export function registerContextRoutes(server: FastifyInstance, deps: ContextRout
           recallTool,
           ...(row &&
             (enabled || row.trigger === 'manual') && {
-              compaction: { id: row.id, boundaryMessageId: row.boundaryMessageId, summaryText: row.summaryText },
+              compaction: {
+                id: row.id,
+                boundaryMessageId: row.boundaryMessageId,
+                summaryText: row.summaryText,
+                createdAt: row.createdAt,
+              },
             }),
         };
       });

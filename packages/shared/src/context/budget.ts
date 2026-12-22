@@ -4,37 +4,54 @@ import type { Messages } from './messages.ts';
 export { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from './limits.ts';
 export const SUMMARY_LABEL = '[AW prior work]\n';
 const IMAGE_TOKEN_ESTIMATE = 2048;
+const outputReserveFor = (limit?: number | null) => Math.min(limit && limit > 0 ? limit : 8_192, 32_000);
 const encoder = new TextEncoder();
 export const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
 export function modelInputBudget(
   limit: { context: number; output: number; input?: number },
-  outputReserve = limit.output,
+  outputReserve = outputReserveFor(limit.output),
 ) {
   const input = limit.input !== undefined && limit.input > 0 ? limit.input : limit.context;
   return limit.context > 0 ? Math.max(0, Math.min(input, limit.context - outputReserve)) : null;
 }
 
-export function compactionBudget(contextLimit?: number | null, outputLimit?: number | null) {
+export function compactionBudget(
+  contextLimit?: number | null,
+  outputLimit?: number | null,
+  inputBudget?: number | null,
+) {
   const context = contextLimit && contextLimit > 0 ? contextLimit : 128_000;
-  const outputReserve = Math.min(outputLimit && outputLimit > 0 ? outputLimit : 8_192, 32_000);
+  const outputReserve = outputReserveFor(outputLimit);
   const compactionReserve = Math.min(20_000, Math.floor(context * 0.15));
+  const input = Math.min(context - outputReserve, inputBudget ?? Infinity);
   return {
     outputReserve,
     compactionReserve,
-    usableContext: Math.max(8_000, context - outputReserve - compactionReserve),
+    usableContext: Math.max(8_000, Math.min(context - outputReserve - compactionReserve, Math.floor(input * 0.9))),
   };
 }
 
 export const estimatedTokens = (messages: Messages) => Math.ceil(historyBytes(messages) / DEFAULT_BYTES_PER_TOKEN);
 
-/** 已完成的回复才有真实账单。交接消息不继承原消息的计量。 */
-export function isOverflow(messages: Messages, usableContext: number) {
+export function billedInput(info: Messages[number]['info'] | undefined, since?: number) {
+  if (info?.role !== 'assistant' || info.error || info.summary || info.time.completed === undefined) return null;
+  if (since !== undefined && info.time.completed <= since) return null;
+  return info.tokens.input + info.tokens.cache.read + info.tokens.cache.write;
+}
+
+export type PreviousInput = { anchor: string | null; size: ReturnType<typeof historySize>; ratio: number };
+
+/** 已完成的回复只计量了上次发送的输入。新增工具结果、追问和本次释放的旧输出按差量计入。 */
+export function isOverflow(messages: Messages, usableContext: number, since?: number, previous?: PreviousInput) {
   const reply = messages.findLast(
     ({ info }) => info.role === 'assistant' && !info.error && !info.summary && info.time.completed !== undefined,
   )?.info;
-  const used =
-    reply?.role === 'assistant' ? reply.tokens.input + reply.tokens.cache.read + reply.tokens.cache.write : 0;
-  return (used > 0 ? used : estimatedTokens(messages)) >= usableContext;
+  const used = billedInput(reply, since);
+  if (!used) return estimatedTokens(messages) >= usableContext;
+  if (!previous) return used >= usableContext;
+  const size = historySize(messages);
+  const delta = Math.ceil((size.text - previous.size.text) / previous.ratio) + size.media - previous.size.media;
+  return used + delta >= usableContext;
 }
 
 export type Sample = { bytes: number; tokens: number };
