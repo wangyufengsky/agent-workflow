@@ -1,6 +1,7 @@
 import { searchConversationsOp, unifiedSearchOp } from '@aw/shared';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 import { ApiError, callOperation } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { ASSISTANT_COPY as A, MEMORY_COPY } from '../../copy/assistant.ts';
@@ -16,6 +17,8 @@ import { kindOf, openCollaboration } from './collaboration-status.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { locateMessage } from './reading-position.ts';
 import { openWorkspaceTab } from './workspace-state.ts';
+
+const SEARCH_DELAY_MS = 150;
 
 export function useVisitSession() {
   const navigate = useNavigate();
@@ -37,7 +40,19 @@ export function useVisitSession() {
 }
 
 export function useSessionSearch(query: string) {
-  const q = query.trim();
+  const input = query.trim();
+  const [settled, setSettled] = useState('');
+  useEffect(() => {
+    if (!input) {
+      setSettled('');
+      return;
+    }
+    const timer = window.setTimeout(() => setSettled(input), SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [input]);
+
+  // 改词后立刻离开旧查询，等待期间只保留本地命令和不可选的加载提示。
+  const q = input === settled ? input : '';
   const results = useInfiniteQuery({
     queryKey: ['assistant', 'search', q],
     enabled: q !== '',
@@ -55,7 +70,7 @@ export function useSessionSearch(query: string) {
   const projects = useQuery(projectsQuery);
   const navigate = useNavigate();
   const visit = useVisitSession();
-  if (!q) return [];
+  if (!input) return [];
   const byId = new Map(conversations.data?.map((c) => [c.id, c]));
   const owners = new Map(projects.data?.map((p) => [p.id, p.name]));
   const items = [];
@@ -90,7 +105,7 @@ export function useSessionSearch(query: string) {
       label,
       keywords: q,
       keepOpen: true,
-      disabled: results.isFetching,
+      disabled: results.isPending || results.isFetching,
       run: () => void (results.hasNextPage ? results.fetchNextPage() : results.refetch()),
     });
   }
