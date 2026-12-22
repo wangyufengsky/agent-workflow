@@ -19,6 +19,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
+import { systemClock } from '../../src/core/clock.ts';
 import {
   type CreateSessionInput,
   OpencodeEventType as E,
@@ -129,7 +130,7 @@ const DELTA_CHARS = 8;
  * Stands in for opencode in integration and browser E2E tests (07 §4): implements OpencodeClient and plays one
  * script per prompt (first queued, first used; no script = the model ends its turn without doing anything).
  */
-export function createFakeOpencode() {
+export function createFakeOpencode(clock = systemClock) {
   const listeners = new Set<(event: OpencodeEvent) => void>();
   const queue: Array<{ script: Pick<FakeScript, 'steps'>; match: ScriptMatch | undefined }> = [];
   /** Resolvers of `retry` steps, per session, released by recoverModel() or abort(). */
@@ -192,7 +193,7 @@ export function createFakeOpencode() {
     const id = input.messageId ?? nextId('msg_user');
     const model = { providerID: input.model?.providerId ?? 'opencode', modelID: input.model?.modelId ?? 'fake-model' };
     items.push({
-      info: { id, sessionID, role: 'user', agent: input.agent, model, time: { created: items.length } },
+      info: { id, sessionID, role: 'user', agent: input.agent, model, time: { created: clock.now() } },
       parts: [
         { id: `prt_${id}`, type: 'text', text: input.text, sessionID, messageID: id },
         ...(input.images ?? []).map((image, index) => ({
@@ -219,7 +220,7 @@ export function createFakeOpencode() {
           id: messageID,
           role: 'assistant',
           sessionID,
-          time: { created: items.length, completed: items.length },
+          time: { created: clock.now() },
           parentID: user.id,
           agent: user.agent,
           mode: user.agent,
@@ -433,6 +434,12 @@ export function createFakeOpencode() {
           emit({ type: E.Compacted, sessionId });
           break;
       }
+    }
+    const reply = histories.get(sessionId)?.at(-1)?.info;
+    if (reply?.role === 'assistant' && reply.id === messageId) {
+      reply.time.completed = clock.now();
+      reply.tokens.input = used.input;
+      reply.tokens.output = used.output;
     }
     emit({
       type: E.StepFinished,

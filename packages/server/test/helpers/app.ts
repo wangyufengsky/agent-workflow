@@ -72,7 +72,7 @@ export async function createTestApp({
     NODE_ENV: 'test',
     ...configEnv,
   });
-  const fake = reusedFake ?? createFakeOpencode();
+  const fake = reusedFake ?? createFakeOpencode(deps.clock);
   // A backend starting again has its own runtime (the previous one may have been shut down with it).
   fake.reconnect();
   const app = await buildApp(config, { ...deps, logDestination, ...(realOpencode ? {} : { opencode: fake }) });

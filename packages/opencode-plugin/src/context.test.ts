@@ -4,6 +4,7 @@ import {
   estimatedTokens,
   filterCompacted,
   historyBytes,
+  historySize,
   isOverflow,
   type Messages,
   projectWindow,
@@ -82,6 +83,11 @@ it('模型窗口、预留上下限与溢出边界，账单包含缓存且优先�
   expect(projectWindow([...recent, ...fresh], 8001).overflow).toBe(false);
 });
 
+it('大窗口和另设输入上限的模型都在输入用量达到 90% 前预留交接空间', () => {
+  expect(compactionBudget(262144, 8192).usableContext).toBeLessThanOrEqual((262144 - 8192) * 0.9);
+  expect(compactionBudget(128000, 8192, 32000).usableContext).toBeLessThanOrEqual(28800);
+});
+
 it('裁剪已释放足够空间时，不以旧回复的超窗账单触发压缩', () => {
   const messages = [
     user('a'),
@@ -101,7 +107,7 @@ it('裁剪已释放足够空间时，不以旧回复的超窗账单触发压缩'
 
 it('交接后保留的回复仍有旧账单，只有新投影超窗才需要再次压缩', () => {
   const messages = [user('a'), step('old', 36000), user('b'), step('b1', 100, 'bash', '', 8000), user('c')];
-  const handoff = { id: 'h', boundaryMessageId: 'old', summaryText: '交接' };
+  const handoff = { id: 'h', boundaryMessageId: 'old', summaryText: '交接', createdAt: 3 };
   const { projected, receipt, overflow } = projectWindow(messages, 8000, undefined, handoff);
   expect(estimatedTokens(projected)).toBeLessThan(8000);
   expect(overflow).toBe(false);
@@ -109,6 +115,17 @@ it('交接后保留的回复仍有旧账单，只有新投影超窗才需要再�
   expect(receipt.anchor).toBe('old');
   const next = [...messages, step('large', 36000)];
   expect(projectWindow(next, 8000, undefined, handoff).overflow).toBe(true);
+});
+
+it('交接后用新账单和本步工具增量判断，已有裁剪只扣除本次新释放的部分', () => {
+  const handoff = { id: 'h', boundaryMessageId: 'old', summaryText: '交接', createdAt: 1 };
+  const prefix = [user('a'), step('old'), user('u'), step('bulk', 16000), step('retained', 2000)];
+  const previous = projectWindow(prefix, 8000, undefined, handoff);
+  expect(previous.receipt.folded).toEqual(['pbulk']);
+  const next = [...prefix, step('page', 2000, 'read', '', 7700)];
+  const sent = { anchor: 'old', size: historySize(previous.projected), ratio: 4 };
+  expect(projectWindow(next, 8000, undefined, handoff, sent).overflow).toBe(true);
+  expect(projectWindow(next, 8000, undefined, { ...handoff, createdAt: 3 }, sent).overflow).toBe(false);
 });
 
 it('裁剪旧工具输出保持调用和原文，跳过最近两轮、技能、规则和保护区', () => {

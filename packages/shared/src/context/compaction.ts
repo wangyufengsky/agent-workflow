@@ -2,7 +2,7 @@ import { estimatedTokens } from './budget.ts';
 import { DEFAULT_BYTES_PER_TOKEN } from './limits.ts';
 import { hasModelContent, type Messages } from './messages.ts';
 
-export type Compaction = { id: string; boundaryMessageId: string; summaryText: string };
+export type Compaction = { id: string; boundaryMessageId: string; summaryText: string; createdAt: number };
 type Part = Messages[number]['parts'][number];
 const keepTokens = (usable: number) => Math.min(15_000, Math.floor(usable * 0.25));
 const rules = /(?:^|[/\\])(?:agents\.md|claude\.md|context\.md|copilot-instructions\.md)$/i;

@@ -15,23 +15,41 @@ test('原文保留在各次交接线上方，展开最新摘要可回看之前�
   const input = page.getByRole('textbox', { name: '告诉助手，或开始任务' });
   const stream = page.getByTestId('home-messages');
   const usage = page.getByRole('dialog', { name: '助手用量' }).and(page.locator(':popover-open'));
+  const meter = page.getByRole('button', { name: '助手用量', exact: true });
   for (let i = 1; i <= 3; i++) {
-    await queueAssistantTurn(request, [{ type: 'text', text: `原始答复 ${i}${'。核对过数据'.repeat(7)}` }]);
+    await queueAssistantTurn(request, [
+      { type: 'text', text: `原始答复 ${i}${'。核对过数据'.repeat(7)}` },
+      { type: 'usage', input: i === 2 ? 109200 : 24000, output: 20 },
+    ]);
     await input.fill(`核对任务 ${i}`);
     await input.press('ControlOrMeta+Enter');
     await expect(stream.getByText(`原始答复 ${i}`)).toBeVisible();
     if (i === 1) continue;
+    await expect(meter).toHaveAccessibleDescription(i === 2 ? /91%/ : /20%/);
     const result = await request.post(`${API_BASE}/dev/fake-opencode/scripts`, {
       headers: AUTH,
       data: { match: { title: 'Context summary' }, steps: [{ type: 'text', text: `核对结果 v${i - 1}` }] },
     });
     expect(result.ok()).toBe(true);
-    await page.getByRole('button', { name: '助手用量', exact: true }).click();
+    await meter.click();
     await usage.getByRole('button', { name: '压缩上下文' }).click();
     await expect(stream.getByText(/此处以上上下文已压缩/)).toHaveCount(i - 1);
+    await expect(meter).toHaveAccessibleDescription(/压缩后估算.*\d+%/);
+    await expect(meter).toHaveText(/^≈\d+%$/);
+    await expect(meter).not.toContainText('91%');
+    const previews = process.env.AW_ASSISTANT_HISTORY_SCREENSHOTS;
+    if (i === 2 && previews) {
+      for (const theme of ['codex', 'default']) {
+        await patchSettings(request, { 'ui.theme': theme });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({ path: join(previews, `meter-${theme}.png`), animations: 'disabled' });
+      }
+      await patchSettings(request, { 'ui.theme': 'codex' });
+    }
     await page.keyboard.press('Escape');
   }
   await page.reload();
+  await expect(meter).toHaveAccessibleDescription(/压缩后估算.*\d+%/);
   const markers = stream.getByText('此处以上上下文已压缩 · 查看摘要（共 2 次）');
   await expect(markers).toHaveCount(2);
   await expect(stream).toHaveText(/原始答复 1.*查看摘要.*核对任务 2.*原始答复 2.*查看摘要.*核对任务 3.*原始答复 3/s);

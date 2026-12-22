@@ -1,5 +1,6 @@
 import type { ProjectionReceipt } from '@aw/shared';
 import {
+  billedInput,
   bytes,
   type Compaction,
   calibrate,
@@ -61,8 +62,8 @@ function measurement(previous: Estimate | undefined, messages: Messages, externa
     reply.id !== lastReply &&
     previous.model === `${reply.providerID}/${reply.modelID}`
   ) {
-    const used = reply.tokens.input + reply.tokens.cache.read + reply.tokens.cache.write;
-    if (used > 0) {
+    const used = billedInput(reply);
+    if (used) {
       const sample = { bytes: previous.sentBytes, tokens: used - previous.after.media };
       const next = calibrate(sample, previousBill, external > 0);
       if (next !== undefined) {
@@ -146,7 +147,8 @@ function contextBridge(ctx: PluginInput, api: string, token: string) {
   async function windowFor(model: { providerID: string; modelID: string }) {
     const catalog = await ctx.client.config.providers({ query: { directory }, throwOnError: true });
     const spec = catalog.data.providers.find((p) => p.id === model.providerID)?.models[model.modelID];
-    return compactionBudget(spec?.limit.context, spec?.limit.output).usableContext;
+    const input = spec && modelInputBudget(spec.limit);
+    return compactionBudget(spec?.limit.context, spec?.limit.output, input).usableContext;
   }
 
   return { scope, post, windowFor, automatic: false, estimates: new Map<string, Estimate>() };
@@ -177,14 +179,19 @@ async function transform(
   const previous = prior?.model === model ? prior : undefined;
   const usable = previous?.userId === user.id ? previous.usable : await windowFor(user.model);
   const tool = requestRecallTool(recallTool, user.tools);
-  const project = (boundary?: Compaction) => projectWindow(messages, enabled ? usable : Infinity, tool, boundary);
+  const sample = measurement(previous, messages, externalServers, toolBytes);
+  const sent =
+    previous && sample.lastReply !== previous.lastReply
+      ? { anchor: previous.receipt.anchor, size: previous.after, ratio: sample.ratio }
+      : undefined;
+  const project = (boundary?: Compaction) => projectWindow(messages, enabled ? usable : Infinity, tool, boundary, sent);
   let view = project(compaction);
   if (enabled && view.overflow) {
-    const next: Compaction = await post('compact', { sessionId, ownerId, model });
+    const next = await post<Compaction>('compact', { sessionId, ownerId, model });
     view = project(next);
   }
   estimates.set(sessionId, {
-    ...measurement(previous, messages, externalServers, toolBytes),
+    ...sample,
     model,
     usable,
     userId: user.id,

@@ -7,6 +7,7 @@ export const CONTEXT_COPY = {
   input: '当前输入',
   unknown: '未知',
   estimated: '最近一次发送前估算',
+  afterCompaction: '压缩后估算',
   measured: '最近一次活跃窗口的模型账单',
   historyEstimate: '基于历史消息及基础系统与工具定义估算',
   saved: (n: string) => `已节省 ${n} tokens`,

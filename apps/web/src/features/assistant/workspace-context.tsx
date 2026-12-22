@@ -17,6 +17,7 @@ import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { CONTEXT_COPY } from '../../copy/context.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
@@ -25,6 +26,7 @@ import { skillCatalogQuery, skillsQuery } from '../skills/skills.queries.ts';
 import { useAssistantHistory, useSendMessage, useUpdateConversation } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import { collaborationsQuery } from './collaboration.queries.ts';
+import { contextUsage } from './context-usage.ts';
 import { useDelivery } from './development-delivery.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { useAssistantTodos } from './pinned-todo-bar.tsx';
@@ -152,8 +154,7 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
       key,
   );
   const data = context.data;
-  const used = data?.measuredInput,
-    limit = data?.limit;
+  const { used, limit, percent, estimated } = contextUsage(data);
   const { loaded, tools, error } = sessionData(entries, c.busy);
   const work = useQuery(collaborationsQuery(id));
   const tasks = work.data?.items.filter((item) => item.kind === EntityKind.Task) ?? [];
@@ -188,10 +189,10 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
               <dd>{latest.agent.tools.join('、') || C.none}</dd>
             </>
           )}
-          <dt>{C.usage}</dt>
+          <dt>{estimated ? CONTEXT_COPY.afterCompaction : C.usage}</dt>
           <dd>
             {used?.toLocaleString() ?? C.unknown} / {limit?.toLocaleString() ?? C.unknown}{' '}
-            {used != null && limit ? `${Math.round((100 * used) / limit)}%` : ''}
+            {percent !== null && `${percent}%`}
           </dd>
           <dt>{C.selected}</dt>
           <dd>{names.join('、') || C.none}</dd>

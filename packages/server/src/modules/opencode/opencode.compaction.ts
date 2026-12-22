@@ -95,7 +95,7 @@ function inputText(summary: string | undefined, history: string) {
 }
 
 function windowSize(spec?: OpencodeModel) {
-  return compactionBudget(spec?.contextLimit, spec?.outputLimit).usableContext;
+  return compactionBudget(spec?.contextLimit, spec?.outputLimit, spec?.inputBudget).usableContext;
 }
 
 function ownerFilter(sessionId: string, owner: ContextOwner) {
@@ -179,7 +179,7 @@ async function compact(deps: Deps, job: Job, previous: Compaction | undefined) {
   parentSignal?.throwIfAborted();
   if (trigger === 'auto' && !settings.get('ai.contextEngine'))
     throw new AppError(ErrorCode.AttemptContextBudget, 'Context management was disabled');
-  const value = { id: randomUUID(), boundaryMessageId: boundary.info.id, summaryText };
+  const value = { id: randomUUID(), boundaryMessageId: boundary.info.id, summaryText, createdAt: clock.now() };
   db.insert(table)
     .values({
       ...value,
@@ -188,7 +188,6 @@ async function compact(deps: Deps, job: Job, previous: Compaction | undefined) {
       trigger,
       conversationId: owner.kind === 'assistant' ? owner.id : null,
       taskId: owner.taskId,
-      createdAt: clock.now(),
       tokensBefore: estimatedTokens(filterCompacted(active, prior)),
       tokensAfter: estimatedTokens(filterCompacted(active, value)),
     })

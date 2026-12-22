@@ -19,6 +19,7 @@ import { PERMISSIONS_COPY } from '../../copy/permissions.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
 import styles from './assistant.module.css';
+import { contextUsage } from './context-usage.ts';
 import { useCompact } from './workspace-context.tsx';
 
 /** 首轮返回前没有可靠的用量，保留上下文入口并说明原因。 */
@@ -70,11 +71,15 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
     enabled: turn !== null && turn.status !== AssistantTurnStatus.Running,
   });
   if (turn === null || usage.recordedFrom === null) return null;
-  const used = context.data?.measuredInput;
-  const limit = context.data?.limit;
-  const percent = used != null && limit ? Math.round((100 * used) / limit) : null;
+  const { used, limit, percent, estimated } = contextUsage(context.data);
+  const showPercent = percent !== null && (estimated || percent >= 70);
   const level = percent === null ? 'normal' : percent >= 90 ? 'danger' : percent >= 70 ? 'warn' : 'normal';
-  const tip = [S.context, used != null && S.used(used), !!limit && S.capacity(limit), percent !== null && `${percent}%`]
+  const tip = [
+    estimated ? CONTEXT_COPY.afterCompaction : S.context,
+    percent !== null && `${percent}%`,
+    used != null && S.used(used),
+    !!limit && S.capacity(limit),
+  ]
     .filter(Boolean)
     .join(' · ');
   return (
@@ -82,7 +87,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
       <div className={styles.usage}>
         <button
           type="button"
-          className={percent !== null && percent >= 70 ? styles.usageChip : styles.footIcon}
+          className={showPercent ? styles.usageChip : styles.footIcon}
           data-level={level}
           popoverTarget={id}
           aria-label={C.label}
@@ -104,7 +109,12 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
               />
             </svg>
           )}
-          {percent !== null && percent >= 70 && <span>{percent}%</span>}
+          {showPercent && (
+            <span>
+              {estimated && '≈'}
+              {percent}%
+            </span>
+          )}
         </button>
         <span id={`${id}-tip`} role="tooltip">
           {tip}
@@ -114,6 +124,7 @@ export function UsageButton({ usage, conversationId }: { usage: AssistantUsageDT
       </div>
       <div id={id} popover="auto" role="dialog" aria-label={C.label} className={styles.usagePop}>
         {context.isError && <ErrorState error={context.error} onRetry={() => void context.refetch()} />}
+        {estimated && <div>{tip}</div>}
         <div>
           {turnLine(turn)} · {C.elapsed}{' '}
           {turn.status === AssistantTurnStatus.Running ? (
