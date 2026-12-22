@@ -209,7 +209,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
-  padding: var(--s-4) max(var(--s-5), (100% - 792px) / 2) var(--s-5);
+  padding: var(--s-4) max(var(--s-8), (100% - 792px) / 2) var(--s-5) max(var(--s-5), (100% - 792px) / 2);
 }
 .message {
   display: flex;
