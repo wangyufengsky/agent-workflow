@@ -266,8 +266,7 @@ function AllChanges({
   const selected =
     filteredRows.find((r) => r.path === pick?.path && r.side === pick.side) ??
     filteredRows.find((r) => r.path === pick?.path) ??
-    allRows.find((r) => r.path === pick?.path && r.side === pick.side) ??
-    allRows[0];
+    filteredRows[0];
 
   const isCardOpen = (key: string, index: number) => {
     const explicit = foldState.get(key);
@@ -558,8 +557,7 @@ function TurnChanges({
   }
   const { files, turnId } = turn.data;
   const filteredFiles = filterChangeRows(files, filter);
-  const selected =
-    filteredFiles.find((f) => f.path === pick?.path) ?? files.find((f) => f.path === pick?.path) ?? filteredFiles[0];
+  const selected = filteredFiles.find((f) => f.path === pick?.path) ?? filteredFiles[0];
   const visibleFiles = layout === 'focus' ? (selected ? [selected] : []) : filteredFiles;
 
   const isCardOpen = (path: string, index: number) => {

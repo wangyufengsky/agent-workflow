@@ -199,9 +199,9 @@ export function useSessionRail(onVisit: () => void) {
       <div className={styles.treeChildren}>
         {delegations.map((child) => {
           if (seen.has(child.id)) return null;
+          const nested = treeStateFor(child.id, seen);
           const nextSeen = new Set(seen);
           nextSeen.add(child.id);
-          const nested = treeStateFor(child.id, nextSeen);
           const node = (
             <NestedDelegationRow
               key={child.id}
@@ -241,7 +241,7 @@ export function useSessionRail(onVisit: () => void) {
     );
   }
   function row(c: AssistantConversationDTO) {
-    const nested = c.archived ? undefined : treeStateFor(c.id, new Set([c.id]));
+    const nested = c.archived ? undefined : treeStateFor(c.id, new Set());
     const mainRow = (
       <SessionRow
         key={c.id}

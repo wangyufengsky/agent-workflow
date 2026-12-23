@@ -30,7 +30,7 @@ import { WorkspaceDialog } from './development-workspaces.tsx';
 import { StartCollaboration, WorkChoices } from './session-start.tsx';
 import { startTransfer } from './transfer-request.ts';
 import { revealConversation } from './workspace-state.ts';
-import { tabIcon } from './workspace-tabs.tsx';
+import { tabIcon, tabLabels } from './workspace-tabs.tsx';
 
 const marks = { waiting: 'alert', active: 'clock', completed: 'check', stopped: 'stop', failed: 'alert' } as const;
 
@@ -60,7 +60,7 @@ function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConv
         <span className={s.titleRow}>
           <strong className="ellipsis">{item.title}</strong>
           <span className={s.kindPill} data-kind={kind}>
-            {C.kindLabel[kind]}
+            {item.kind === 'specialist' ? tabLabels[kind] : C.kindLabel[kind]}
           </span>
         </span>
         {item.kind === 'delegation' && item.targetProjectName && (
@@ -108,7 +108,7 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
             </div>
             {query.data && (
               <div className={s.rootMeta}>
-                <span>{C.totalCount(items.length)}</span>
+                <span>{C.total(titleOf(c), items.length)}</span>
                 {waitingCount > 0 && (
                   <span className={s.summaryChip} data-tone="waiting">
                     <span className={s.chipDot} aria-hidden="true" />
