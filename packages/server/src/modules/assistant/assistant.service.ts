@@ -27,8 +27,12 @@ import {
   DevelopmentWorkspaceStatus,
   EntityKind,
   ErrorCode,
+  type ExcelProgress,
+  type ExcelReceipt,
   type ExternalMcpServerDTO,
   DevelopmentWorkspaceKind as Kind,
+  LOCAL_EXCEL_DIR,
+  LOCAL_EXCEL_PREFIX,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_SERVER_NAME,
@@ -171,6 +175,7 @@ type Turn = PeerTurn & {
 
 /** What we keep about a conversation while the app runs; lost on restart like the session's turn (D46). */
 type Live = {
+  excelProgress?: ExcelProgress | undefined;
   specialists?: ReturnType<typeof specialistHistory>;
   busy: boolean;
   /** 外部请求尚未返回时，空闲事件也不能放行下一次发送。 */
@@ -242,10 +247,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     clock,
   });
 
+  // 受限表格与原生工具的工作目录分开，只有会话文件 API 和同权限脚本能解析这个虚拟前缀。
+  const localDir = (id: string) => join(realpathSync(deps.dataDir), LOCAL_EXCEL_DIR, id);
   const filesDir = (id: string) => join(directory, ASSISTANT_FILES_DIR, id);
   /** A real path (links followed) that is the conversation's files directory or inside it; `directory` is real. */
-  const within = (id: string, real: string) => {
-    const inside = relative(filesDir(id), real);
+  const within = (dir: string, real: string) => {
+    const inside = relative(dir, real);
     return !inside.startsWith('..') && !isAbsolute(inside);
   };
 
@@ -380,6 +387,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       busy: state.busy || state.sending || state.deleting || state.stopping,
       queuePosition: slots.position(c.id),
       pendingPermissions: [...state.permissions.values()],
+      ...(state.excelProgress && { excelProgress: state.excelProgress }),
       pendingConfirmationIds: (continuationInfo?.pending ?? repo.pendingConfirmations(c.id)).map((row) => row.id),
       usage: summary,
       createdAt: c.createdAt,
@@ -883,25 +891,31 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
 
   /** A file the assistant wrote with an app tool: a card in the message stream, like one its own tools wrote. */
-  function recordFile(id: string, path: string, lost: readonly OfficeLossItem[]): void {
+  function recordFile(id: string, path: string, lost: readonly OfficeLossItem[], excel?: ExcelReceipt): void {
     live.get(id)?.attached.add(path);
     record(get(id), [
-      { kind: TranscriptEntryKind.Attachment, data: lost.length === 0 ? { path } : { path, lost: [...lost] } },
+      {
+        kind: TranscriptEntryKind.Attachment,
+        data: { path, ...(lost.length ? { lost: [...lost] } : {}), ...(excel ? { excel } : {}) },
+      },
     ]);
   }
 
   function files(id: string): AssistantFileDTO[] {
     get(id);
-    const dir = filesDir(id);
-    if (!existsSync(dir)) return [];
+    return [...listFiles(filesDir(id), ''), ...listFiles(localDir(id), LOCAL_EXCEL_PREFIX)].sort((a, b) =>
+      a.path.localeCompare(b.path),
+    );
+  }
+  function listFiles(dir: string, prefix: string): AssistantFileDTO[] {
+    if (!existsSync(dir) || !within(dir, realpathSync(dir))) return [];
     return readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => {
         const absolutePath = join(entry.parentPath, entry.name);
         const stat = statSync(absolutePath);
-        return { path: relative(dir, absolutePath), absolutePath, size: stat.size, modifiedAt: stat.mtimeMs };
-      })
-      .sort((a, b) => a.path.localeCompare(b.path));
+        return { path: prefix + relative(dir, absolutePath), absolutePath, size: stat.size, modifiedAt: stat.mtimeMs };
+      });
   }
 
   function onToolEvent(
@@ -1320,6 +1334,49 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (reason === AssistantTurnEvent.Abort) flushLater(id);
   }
 
+  function skillSession(c: Conversation, signal: AbortSignal | undefined, execute: boolean) {
+    const state = liveOf(c.id);
+    const turn = state.turn;
+    if (turn?.agent && turn.agent.role !== DevelopmentRole.Build && execute)
+      throw new AppError(ErrorCode.McpToolNotAllowed, 'This agent cannot execute scripts');
+    if (!turn?.skills) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active user turn');
+    const context: Parameters<typeof turn.skills.use>[1] = {
+      directory: turn.directory,
+      outputDirectory: filesDir(c.id),
+      signal: signal ? AbortSignal.any([signal, turn.delegation.signal]) : turn.delegation.signal,
+      onLoad: ({ id, name, version }) =>
+        record(c, [
+          {
+            kind: TranscriptEntryKind.System,
+            data: { event: TranscriptSystemEvent.SkillLoaded, skill: { id, name, version } },
+          },
+        ]),
+      access: {
+        mode: c.permissionMode,
+        grants: state.grants,
+        // 脚本没有原生 write 事件。只检查会话文件，获准执行后再取基准。
+        watchOutputs() {
+          const before = new Map(files(c.id).map((file) => [file.path, file]));
+          return () => {
+            for (const { path, size, modifiedAt } of files(c.id)) {
+              const old = before.get(path);
+              if (old && old.size === size && old.modifiedAt === modifiedAt) continue;
+              if (!state.attached.has(path)) recordFile(c.id, path, []);
+            }
+          };
+        },
+        expire: (permissionId) => completePermission(c.id, permissionId),
+        ask(request) {
+          usage.pause(c.id);
+          state.permissions.set(request.permissionId, request);
+          record(c, [{ kind: TranscriptEntryKind.Permission, data: request }]);
+          publish(c.id);
+        },
+      },
+    };
+    return { runtime: turn.skills, context };
+  }
+
   let beforeRemove: (id: string) => Promise<void>;
   return {
     timers,
@@ -1475,45 +1532,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     },
     /** The conversation an assistant MCP call comes from (15 §2). */
     useSkill(c: Conversation, input: UserSkillInput, signal?: AbortSignal) {
-      const state = liveOf(c.id);
-      const turn = state.turn;
-      if (turn?.agent && turn.agent.role !== DevelopmentRole.Build && input.action === 'run')
-        throw new AppError(ErrorCode.McpToolNotAllowed, 'This agent cannot execute scripts');
-      if (!turn?.skills) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active user turn');
-      return turn.skills.use(input, {
-        directory: turn.directory,
-        outputDirectory: filesDir(c.id),
-        signal: signal ? AbortSignal.any([signal, turn.delegation.signal]) : turn.delegation.signal,
-        onLoad: ({ id, name, version }) =>
-          record(c, [
-            {
-              kind: TranscriptEntryKind.System,
-              data: { event: TranscriptSystemEvent.SkillLoaded, skill: { id, name, version } },
-            },
-          ]),
-        access: {
-          mode: c.permissionMode,
-          grants: state.grants,
-          // 脚本没有原生 write 事件。只检查会话文件，获准执行后再取基准。
-          watchOutputs() {
-            const before = new Map(files(c.id).map((file) => [file.path, file]));
-            return () => {
-              for (const { path, size, modifiedAt } of files(c.id)) {
-                const old = before.get(path);
-                if (old && old.size === size && old.modifiedAt === modifiedAt) continue;
-                if (!state.attached.has(path)) recordFile(c.id, path, []);
-              }
-            };
-          },
-          expire: (permissionId) => completePermission(c.id, permissionId),
-          ask(request) {
-            usage.pause(c.id);
-            state.permissions.set(request.permissionId, request);
-            record(c, [{ kind: TranscriptEntryKind.Permission, data: request }]);
-            publish(c.id);
-          },
-        },
-      });
+      const { runtime, context } = skillSession(c, signal, input.action === 'run');
+      return runtime.use(input, context);
+    },
+    excelSkills(c: Conversation, signal?: AbortSignal) {
+      const { runtime, context } = skillSession(c, signal, true);
+      return runtime.excel(context);
     },
     findBySession: (sessionId: string): Conversation | undefined => repo.findBySession(sessionId),
     mayUseTool(c: Conversation, name: string) {
@@ -1886,6 +1910,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         transcripts.forget(c);
         rmSync(join(directory, ASSISTANT_CONVERSATIONS_DIR, `${id}.jsonl`), { force: true });
         rmSync(filesDir(id), { recursive: true, force: true });
+        rmSync(localDir(id), { recursive: true, force: true });
         log.info({ conversationId: id }, 'assistant conversation deleted');
       } finally {
         state.aborting = false;
@@ -1932,7 +1957,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         throw new AppError(ErrorCode.ValidationFailed, 'Delivery requires a Build workspace');
       const systemText = [
         system(c, page, 'user'),
-        ...(delivery ? ['User-selected delivery for this turn only: ' + deliveryInstruction(delivery)] : []),
+        ...(delivery ? [`User-selected delivery for this turn only: ${deliveryInstruction(delivery)}`] : []),
       ].join('\n\n');
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
       repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
@@ -2168,10 +2193,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
      * A file of this conversation by its path relative to the files directory: paths come from the model and the
      * user (06 §11), so anything outside it, through a symbolic link too, or not a file is `VALIDATION_FAILED`.
      */
+    isLocalExcel: (path: string) => path.startsWith(LOCAL_EXCEL_PREFIX),
     fileOf(id: string, path: string): string {
       get(id);
-      const absolutePath = resolve(filesDir(id), path);
-      if (!existsSync(absolutePath) || !within(id, realpathSync(absolutePath)) || !statSync(absolutePath).isFile()) {
+      const local = path.startsWith(LOCAL_EXCEL_PREFIX);
+      const dir = local ? localDir(id) : filesDir(id);
+      const absolutePath = resolve(dir, local ? path.slice(LOCAL_EXCEL_PREFIX.length) : path);
+      if (!existsSync(absolutePath) || !within(dir, realpathSync(absolutePath)) || !statSync(absolutePath).isFile()) {
         throw new AppError(ErrorCode.ValidationFailed, `${path} is not a file of this conversation`, {
           issues: [{ path: ['path'], message: 'not a file of this conversation; call list_files' }],
         });
@@ -2184,20 +2212,27 @@ export function createAssistantService(deps: AssistantServiceDeps) {
      * gets a number before the extension (「周报 (2).docx」), so nothing is overwritten. The folder it lands in must be
      * inside the directory once symbolic links are followed: the worker writes through them.
      */
-    newFile(id: string, path: string): { path: string; absolutePath: string } {
+    newFile(id: string, path: string, local = false): { path: string; absolutePath: string } {
       get(id);
-      const dir = filesDir(id);
+      const dir = local ? localDir(id) : filesDir(id);
+      if (local) mkdirSync(dir, { recursive: true });
       const wanted = resolve(dir, path);
       const outside = () =>
         new AppError(ErrorCode.ValidationFailed, `${path} is outside this conversation's files directory`, {
           issues: [{ path: ['file'], message: 'a path inside the files directory, such as report.docx' }],
         });
       const inside = relative(dir, wanted);
-      if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw outside();
+      if (
+        inside === '' ||
+        inside.startsWith('..') ||
+        isAbsolute(inside) ||
+        inside.replaceAll('\\', '/').startsWith(LOCAL_EXCEL_PREFIX)
+      )
+        throw outside();
       // The nearest folder that exists decides where the missing ones are made.
       let existing = dirname(wanted);
       while (!existsSync(existing)) existing = dirname(existing);
-      if (!within(id, realpathSync(existing))) throw outside();
+      if (!within(dir, realpathSync(existing))) throw outside();
       mkdirSync(dirname(wanted), { recursive: true });
       const extension = extname(wanted);
       const stem = wanted.slice(0, wanted.length - extension.length);
@@ -2206,11 +2241,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       for (let n = 2; lstatSync(absolutePath, { throwIfNoEntry: false }) !== undefined; n++) {
         absolutePath = `${stem} (${n})${extension}`;
       }
-      return { path: relative(dir, absolutePath), absolutePath };
+      return { path: (local ? LOCAL_EXCEL_PREFIX : '') + relative(dir, absolutePath), absolutePath };
     },
 
     recordFile,
     files,
+    excelProgress(id: string, progress: ExcelProgress | undefined) {
+      const state = live.get(id);
+      if (!state || state.deleting) return;
+      state.excelProgress = progress;
+      publish(id);
+    },
 
     // 只认当前用户轮次。应用自动回送不借用上一次提问，旧卡没有提问定位时使用卡片本身。
     requestSource(id: string, confirmationId?: string): number | undefined {

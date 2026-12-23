@@ -270,6 +270,27 @@ export const OFFICE_WRITE_BLOCKS_MAX = 2000;
 export const OFFICE_WRITE_CELLS_MAX = 200_000;
 /** One `edit_xlsx` call's operations (39 §7.2). */
 export const OFFICE_EDIT_OPERATIONS_MAX = 1000;
+/** 本地 Excel 批处理。脚本堆与 ExcelJS 所在的 worker 堆分别限制。 */
+export const EXCEL_SCRIPT = {
+  sourceChars: 48_000,
+  memoryBytes: 192 * 1024 * 1024,
+  stackBytes: 512 * 1024,
+  inputBytes: 48 * 1024 * 1024,
+  outputBytes: 32 * 1024 * 1024,
+  timeoutMs: 15_000,
+  actionTimeoutMs: 5 * 60_000,
+  batchRows: 1000,
+  maxSources: 20,
+  maxActions: 8,
+  maxColumns: 256,
+  maxRow: 1_048_576,
+  maxColumn: 16_384,
+  maxCellChars: 32_767,
+  sampleSize: 8,
+  issueSamples: 50,
+  planTtlMs: 30 * 60_000,
+  maxPlans: 50,
+} as const;
 /** A task's acceptance checklist (31): items per version, and the lengths of an item's texts and of a note. */
 export const REQUIREMENTS_MAX = 30;
 export const REQUIREMENT_TITLE_MAX_CHARS = 120;

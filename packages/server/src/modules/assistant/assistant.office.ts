@@ -1,18 +1,30 @@
+import { constants } from 'node:fs';
+import { copyFile, unlink } from 'node:fs/promises';
 import {
+  AppError,
   AssistantToolName,
   createDocxInputSchema,
   createXlsxInputSchema,
+  ErrorCode,
   editXlsxInputSchema,
+  excelScriptDescription,
+  excelScriptInputSchema,
   type OfficeFileWritten,
   type OfficeSource,
   reviseDocxInputSchema,
 } from '@aw/shared';
 import type { AttachmentsService } from '../attachments/index.ts';
+import type { ExcelScripts } from '../excel/index.ts';
 import type { Office } from '../office/index.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { AssistantTool } from './assistant.tools.ts';
 
-export type OfficeToolDeps = { conversations: AssistantService; attachments: AttachmentsService; office: Office };
+export type OfficeToolDeps = {
+  conversations: AssistantService;
+  attachments: AttachmentsService;
+  office: Office;
+  excel: ExcelScripts;
+};
 
 const KEPT_AS_IS = 'The source stays as it was. The result lists what the new file lacks of it (lost); tell the user';
 
@@ -20,10 +32,14 @@ const KEPT_AS_IS = 'The source stays as it was. The result lists what the new fi
  * Word and Excel files the assistant writes (39 §7.2): always a new file in the conversation's files directory, never
  * one of the user's, so of read risk like its own file tools. Each appears as a file card in the conversation.
  */
-export function officeTools({ conversations, attachments, office }: OfficeToolDeps): AssistantTool[] {
+export function officeTools({ conversations, attachments, office, excel }: OfficeToolDeps): AssistantTool[] {
   /** A source the conversation may use: one of its attachments, or one of its files (39 §7.2). */
   function sourcePath(conversationId: string, source: OfficeSource): string {
-    if ('file' in source) return conversations.fileOf(conversationId, source.file);
+    if ('file' in source) {
+      if (conversations.isLocalExcel(source.file))
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'Use run_excel_script for local workbooks');
+      return conversations.fileOf(conversationId, source.file);
+    }
     conversations.assertOwnAttachments(conversationId, [source.attachment_id]);
     return attachments.originalPath(source.attachment_id);
   }
@@ -41,6 +57,42 @@ export function officeTools({ conversations, attachments, office }: OfficeToolDe
   }
 
   return [
+    {
+      name: AssistantToolName.RunExcelScript,
+      input: excelScriptInputSchema,
+      description: excelScriptDescription,
+      handler(input, { conversation, signal }) {
+        const { id } = conversation;
+        const skills = conversations.excelSkills(conversation, signal);
+        return excel.run(excelScriptInputSchema.parse(input), {
+          owner: `conversation:${id}`,
+          skills,
+          locate(source) {
+            if ('file' in source)
+              return {
+                name: source.file,
+                path: conversations.fileOf(id, source.file),
+                structureOnly: conversations.isLocalExcel(source.file),
+              };
+            conversations.assertOwnAttachments(id, [source.attachment_id]);
+            return attachments.excelSource(source.attachment_id);
+          },
+          progress: (progress) => conversations.excelProgress(id, progress),
+          async publish(staged, name, receipt, lost) {
+            const target = conversations.newFile(id, name, receipt.structureOnly);
+            await copyFile(staged, target.absolutePath, constants.COPYFILE_EXCL);
+            try {
+              skills.signal.throwIfAborted();
+              conversations.recordFile(id, target.path, lost, receipt);
+              return { file: target.path };
+            } catch (error) {
+              await unlink(target.absolutePath);
+              throw error;
+            }
+          },
+        });
+      },
+    },
     {
       name: AssistantToolName.CreateDocx,
       description:

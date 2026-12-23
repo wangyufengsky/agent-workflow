@@ -6,6 +6,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
+import { EXCEL_COPY } from '../../copy/excel-script.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { useSetConversationPermission } from '../assistant/assistant.queries.ts';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
@@ -108,6 +109,11 @@ export function Composer({
   return (
     <form className={styles.composer} onSubmit={submit} {...dropFilesInto(files)}>
       {error !== null && <ErrorState error={error} />}
+      {conversation?.excelProgress && (
+        <span className="hint" role="status">
+          {EXCEL_COPY.progress(conversation.excelProgress)}
+        </span>
+      )}
       <div className={styles.inputBox}>
         <ConversationProjectSelect value={boundId} projects={projects} onChange={onProjectChange} />
         {slash.panel}

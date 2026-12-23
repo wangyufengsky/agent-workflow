@@ -47,6 +47,7 @@ import type { BrowserService } from '../browser/index.ts';
 import type { DatabaseInvestigations } from '../database-investigations/index.ts';
 import type { DecksService } from '../decks/index.ts';
 import type { DocumentProcessor } from '../document-processor/index.ts';
+import type { ExcelScripts } from '../excel/index.ts';
 import type { GitReviewsService } from '../git-reviews/index.ts';
 import type { ImageAnalysis } from '../image-analysis/index.ts';
 import type { InitiativesService } from '../initiatives/index.ts';
@@ -117,6 +118,7 @@ export type AssistantModuleDeps = Omit<
   databaseInvestigations: DatabaseInvestigations;
   /** Word and Excel files: writing them, and the previews of the files cards (39 §7.2, §8.2). */
   office: Office;
+  excel: ExcelScripts;
   /** Every other operation of the app; the assistant's tools are generated from them (15 §3). */
   operations: readonly OperationImpl[];
   appStatus(): Promise<GetAppStatusOutput>;

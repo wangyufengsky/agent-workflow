@@ -11,6 +11,7 @@ import {
   PermissionDecision,
   readDevelopmentProposal,
   type SessionMessageDTO,
+  SKILL_PERMISSION,
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
@@ -133,8 +134,10 @@ function PermissionCard({
         </span>
       </header>
       {open.reason && <p>{open.reason}</p>}
+      {permission === SKILL_PERMISSION && <p className="hint">{C.skillPermissionNotice}</p>}
       <pre className={cards.json}>
-        {open.bashGrant?.command ?? ATTEMPT_COPY.permission(permission, patterns.join(' '))}
+        {open.bashGrant?.command ??
+          ATTEMPT_COPY.permission(permission, patterns.join(permission === SKILL_PERMISSION ? '\n' : ' '))}
       </pre>
       {open.bashGrant && <p className="hint">{open.bashGrant.directory}</p>}
       <div className={cards.actions}>
@@ -197,12 +200,12 @@ function workByMessage(entries: readonly TranscriptEntry[], items: Collaboration
   for (const entry of entries) {
     if (entry.kind === TranscriptEntryKind.UserMessage) turns.add(entry.seq);
     if (entry.kind !== TranscriptEntryKind.EntityRef) continue;
-    const key = entry.data.kind + ':' + entry.data.id;
+    const key = `${entry.data.kind}:${entry.data.id}`;
     if (!references.has(key)) references.set(key, entry.seq);
   }
   const cards = new Map<number, CollaborationDTO[]>();
   for (const item of items) {
-    const seq = references.get(item.kind + ':' + item.id) ?? item.seq;
+    const seq = references.get(`${item.kind}:${item.id}`) ?? item.seq;
     if (seq !== null) cards.set(seq, [...(cards.get(seq) ?? []), item]);
     if (item.kind === 'delegation' && seq !== null && turns.has(seq)) delegated.add(item.id);
   }
@@ -316,12 +319,20 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
       return confirmation === undefined ? null : <ConfirmationCard confirmation={confirmation} />;
     }
     case TranscriptEntryKind.Attachment:
-      return <FileCard conversationId={ctx.conversation.id} path={entry.data.path} lost={entry.data.lost ?? []} />;
+      return (
+        <FileCard
+          conversationId={ctx.conversation.id}
+          projectId={ctx.conversation.projectId}
+          excel={entry.data.excel}
+          path={entry.data.path}
+          lost={entry.data.lost ?? []}
+        />
+      );
     case TranscriptEntryKind.EntityRef: {
       const work = ctx.work.cards
         .get(entry.seq)
         ?.find((item) => item.kind === entry.data.kind && item.id === entry.data.id);
-      const first = ctx.work.references.get(entry.data.kind + ':' + entry.data.id);
+      const first = ctx.work.references.get(`${entry.data.kind}:${entry.data.id}`);
       if (
         first !== entry.seq &&
         first !== undefined &&
@@ -445,7 +456,7 @@ const Message = memo(function Message({
         work.map(
           (item) =>
             item.kind !== 'delegation' &&
-            item.kind !== 'specialist' && <EntityCard key={item.kind + ':' + item.id} entity={item} work={item} />,
+            item.kind !== 'specialist' && <EntityCard key={`${item.kind}:${item.id}`} entity={item} work={item} />,
         )}
       {jobs.length > 0 && <DelegatedTurn id={ctx.conversation.id} jobs={jobs} />}
     </div>

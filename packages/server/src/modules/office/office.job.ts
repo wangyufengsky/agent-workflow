@@ -8,6 +8,7 @@ import type {
   ReadOfficeFileInput,
   ReviseDocxInput,
 } from '@aw/shared';
+import type { ExcelSelection, ExcelWork } from './excel.types.ts';
 import type { SheetPageRequest, SheetQuery } from './office.sheets.ts';
 
 /** What the model reads of a Word or Excel attachment, next to its original (39 §5). */
@@ -24,6 +25,9 @@ export type OfficeFormat = typeof AttachmentFormat.Docx | typeof AttachmentForma
  * query a sheet of a parsed workbook, so large workbooks never load on the backend's own thread.
  */
 export type OfficeJob =
+  | { kind: 'excel_structure'; workbook: string; headers: boolean }
+  | { kind: 'excel_select'; work: ExcelWork }
+  | { kind: 'excel_evaluate'; work: ExcelWork; selection: ExcelSelection; preview: boolean }
   | { kind: 'parse'; format: OfficeFormat; source: string; outDir: string }
   | { kind: 'read_sheet'; workbook: string; request: SheetPageRequest }
   | { kind: 'query_sheet'; workbook: string; query: SheetQuery }

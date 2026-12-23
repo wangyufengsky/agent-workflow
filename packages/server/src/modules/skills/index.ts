@@ -18,6 +18,7 @@ import { implement } from '../../core/operations/operations.ts';
 import { createSkillGeneration, type GenerationDeps } from './skill-generation.ts';
 import { createSkillsService } from './skills.service.ts';
 
+export type { ExcelSkills } from './skill-excel.ts';
 export { createSkillRuntime, type SkillRuntime } from './skill-runtime.ts';
 export type { SkillsService } from './skills.service.ts';
 

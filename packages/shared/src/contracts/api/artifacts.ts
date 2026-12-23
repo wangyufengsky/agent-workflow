@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { NodeStatus } from '../../enums/task.ts';
 import { NodeKind, WorkflowKind } from '../../enums/workflow.ts';
+import { artifactNameSchema } from '../artifact-name.ts';
+import { excelReceiptSchema } from '../mcp/excel-script.ts';
 import { officeLossSchema } from '../mcp/office-write.ts';
 import { officeFilePreviewSchema } from './attachments.ts';
 
@@ -38,15 +40,6 @@ export const ARTIFACT_PREVIEW_CHARS = 200_000;
 export const ARTIFACT_NOTE_LIMIT = 1000;
 export const ARTIFACT_NOTES_MAX = 12;
 
-export const artifactNameSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(180)
-  .regex(/^[^/\\:<>"|?*]+\.(docx|xlsx|md|txt)$/i, 'Use a file name ending in .docx, .xlsx, .md or .txt')
-  .refine((name) => Array.from(name).every((char) => char.charCodeAt(0) >= 32), 'Use a printable file name')
-  .refine((name) => !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(name), 'Use a portable file name');
-
 export const artifactVersionSchema = z.object({
   id: z.uuid(),
   number: z.number().int().positive(),
@@ -56,6 +49,7 @@ export const artifactVersionSchema = z.object({
   nodeId: z.string(),
   createdAt: z.number(),
   lost: z.array(officeLossSchema),
+  excel: excelReceiptSchema.optional(),
   repository: z
     .object({
       path: z.string(),

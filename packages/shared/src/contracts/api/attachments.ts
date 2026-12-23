@@ -69,8 +69,13 @@ export const sheetMetaSchema = z.object({
 });
 
 /** What an Excel attachment holds (39 §5); charts, pictures and pivot tables are counted but not read. */
+export const ExcelVisibility = { Standard: 'standard', Structure: 'structure', Headers: 'headers' } as const;
+export type ExcelVisibility = (typeof ExcelVisibility)[keyof typeof ExcelVisibility];
+
 export const xlsxMetaSchema = z.object({
   format: z.literal(AttachmentFormat.Xlsx),
+  visibility: z.enum(ExcelVisibility).optional(),
+  modelStructure: z.string().optional(),
   sheets: z.array(sheetMetaSchema),
   formulas: z.number(),
   charts: z.number(),

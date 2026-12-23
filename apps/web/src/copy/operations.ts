@@ -115,6 +115,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.attempts.abort': '中止 AI 会话',
   'op.attachments.get': '查看资料',
   'op.attachments.remove': '移除资料',
+  'op.attachments.setExcelVisibility': '设置 Excel 数据范围',
   'op.attachments.previewSheet': '预览表格',
   'op.assistant.previewFile': '预览助手生成的文件',
   'op.attachments.snapshotProjectFile': '添加项目文件',

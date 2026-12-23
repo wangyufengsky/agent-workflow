@@ -77,6 +77,7 @@ import {
   syncBuiltinDesignTemplates,
 } from './modules/designs/index.ts';
 import { createDocumentProcessor } from './modules/document-processor/index.ts';
+import { createExcelScripts } from './modules/excel/index.ts';
 import { createFunctionalTestsModule, type FunctionalTestsService } from './modules/functional-tests/index.ts';
 import { createRepoLocks, locateOpencodeShell } from './modules/git/index.ts';
 import { createGitReviewsModule } from './modules/git-reviews/index.ts';
@@ -359,7 +360,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   async function supportsEffort(effort: ModelEffort, selectedModel: () => string | null) {
     const { available, defaultModel } = await opencode.listModels();
     const selected = selectedModel() ?? defaultModel;
-    const model = available.find((m) => m.providerId + '/' + m.modelId === selected);
+    const model = available.find((m) => `${m.providerId}/${m.modelId}` === selected);
     return (
       selected === effort.model && !!model && (effort.variant === null || !!model.variants?.includes(effort.variant))
     );
@@ -430,7 +431,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     supportsEffort,
     defaultModel: () => settings.service.get('ai.defaultModel'),
     supportsImage: async (model) =>
-      (await opencode.listModels()).available.some((m) => m.supportsImage && model === m.providerId + '/' + m.modelId),
+      (await opencode.listModels()).available.some((m) => m.supportsImage && model === `${m.providerId}/${m.modelId}`),
   });
   roles.service.syncBuiltin(loadBuiltinRoles(config.promptsDir));
   const workflows = createWorkflowsModule({ db: database.db, unit, clock, log, roles: roles.service });
@@ -564,6 +565,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     dataDir: config.dataDir,
   });
   const office = createOffice({ clock, workerFile: config.officeWorkerFile });
+  const excel = createExcelScripts(office, clock);
   const attachments = createAttachmentsModule({
     env,
     db: database.db,
@@ -922,6 +924,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     dataDir: config.dataDir,
   });
   const mcp = createMcpModule({
+    excel,
     databaseInvestigations,
     events,
     token: mcpToken,
@@ -1061,6 +1064,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...(config.nodeEnv === 'production' ? [] : debug.operations),
   ];
   const assistant = createAssistantModule({
+    excel,
     compactions,
     roles: roles.service,
     locks,

@@ -3,14 +3,23 @@ import {
   ATTACHMENTS_PER_INPUT_MAX,
   type AttachmentDTO,
   type AttachmentFormat,
+  type ExcelVisibility,
   imageMimeByFormat,
   OFFICE_ATTACHMENT_BYTES_MAX,
   type SnapshotProjectFileRequest,
 } from '@aw/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
+import { queryKeys } from '../../api/query-keys.ts';
 import { ATTACHMENTS_COPY as C } from '../../copy/attachments.ts';
 import { createDraftList } from '../../state/use-text-draft.ts';
-import { removeAttachment, snapshotProjectFile, tooLargeError, uploadAttachment } from './attachments.api.ts';
+import {
+  removeAttachment,
+  setExcelVisibility,
+  snapshotProjectFile,
+  tooLargeError,
+  uploadAttachment,
+} from './attachments.api.ts';
 
 const IMAGE_NAME_RE = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -54,6 +63,7 @@ const useDraftItems = createDraftList<DraftAttachment>();
  * the text they live in memory only; one never sent is removed by the backend's cleanup (30 §4).
  */
 export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
+  const cache = useQueryClient();
   const [items, setItems] = useDraftItems(conversationId);
   const [notice, setNotice] = useState<string>();
   const pending = useRef(new Set<string>());
@@ -144,6 +154,21 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     notice,
     addFiles,
     addProjectFile,
+    setVisibility(item: Extract<DraftAttachment, { state: 'ready' }>, visibility: ExcelVisibility) {
+      const { key, name, attachment } = item;
+      if (pending.current.has(key)) return;
+      pending.current.add(key);
+      settle(key, { key, name, state: 'uploading' });
+      setExcelVisibility(attachment.id, visibility).then(
+        (updated) => {
+          cache.setQueryData(queryKeys.attachment(updated.id), updated);
+          if (pending.current.delete(key)) settle(key, { ...item, attachment: updated });
+        },
+        (error: unknown) => {
+          if (pending.current.delete(key)) settle(key, { key, name, state: 'failed', error });
+        },
+      );
+    },
     /** 应用生成的文字快照复用上传中、失败、预览和清理行为；不会绕过每条消息的数量上限。 */
     addSnapshot(name: string, work: () => Promise<AttachmentDTO>, onReady: (attachment: AttachmentDTO) => void): void {
       if (items.length >= availableSlots) {

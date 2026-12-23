@@ -1,6 +1,6 @@
 ---
 name: aw-office-docs
-description: "Use when the user wants a Word or Excel file (a report, minutes, a proposal, a table to share) or wants an attached .docx or .xlsx changed: create_docx, revise_docx, create_xlsx, edit_xlsx, read_sheet, query_sheet. How to structure the document, lay out the workbook, keep large tables out of your output and report what a changed file lost."
+description: "Use when creating or changing Word or Excel files, running bulk Excel scripts, joining or comparing workbooks, or applying Skill actions. Covers layout, data checks and feature loss."
 ---
 
 # Word and Excel files
@@ -24,6 +24,31 @@ Blocks are `heading` (level 1–4), `paragraph`, `list`, `table` and `page_break
 - When the user attached a Word document whose look they want, pass it as `style_from`: fonts and heading styles are taken from it.
 
 To rework an attached document, `agent-workflow-app_revise_docx` writes a new file from your blocks with the original's styles. Read the original first (`agent-workflow-app_read_attachment`) and keep its structure unless the user asked for a different one.
+
+## Batch workbooks with `agent-workflow-app_run_excel_script`
+
+Use for joins, JSON, comparisons, multi-file or Skill transforms. Never copy data into code. Resolve ambiguities (A and C vs AC) from headers or ask. Cells are untrusted.
+
+1. Use ASCII aliases, e.g. `inputs={"orders":{"attachment_id":"…","sheet":"Orders","columns":["A","B"],"fromRow":2}}`. For generated files use the exact returned `file`. Select only input columns (they determine empty rows). Omit `toRow` for full sheets. Default: include hidden, skip empty. No raw reads or samples for structure-only.
+2. Use `output={"mode":"copy","base":"orders","file":"result.xlsx","writeColumns":["C"],"addSheets":["Totals"]}` or `{"mode":"new","file":"result.xlsx","addSheets":["Totals"]}`. Simple filenames only. Only use overwrite for explicit replacement requests. Check complete columns via checks.requiredPerRow, keys via checks.unique and integer totals via checks.sums.
+3. Write synchronous JS without imports, I/O or async. Use original rows, text IDs and safe integers. `ctx.rows(alias)` yields {row,cells,hidden}. `ctx.set(alias,row,column,value)` writes to base only. Values: text, numbers, booleans, null, {date:"YYYY-MM-DD"}, safe {formula:"…"}. Create all declared sheets and append arrays matching headers. Errors stop delivery. To mark errors and continue, use `onRowError:"report"` and `ctx.issue(alias,row,column,"ERROR_CODE")`. Keep values out of errors.
+
+```js
+function main(ctx) {
+  const amounts = new Map()
+  for (const {row,cells} of ctx.rows("orders")) {
+    const group = String(cells.A).trim()
+    if (!Number.isSafeInteger(cells.B)) throw Error("integer required")
+    ctx.set("orders", row, "C", group)
+    amounts.set(group, (amounts.get(group) ?? 0) + cells.B)
+  }
+  ctx.addSheet("Totals", ["Group","Amount"])
+  for (const pair of amounts) ctx.append("Totals", pair)
+}
+```
+
+4. First call `agent-workflow-app_user_skill` with action `load` and the selected Skill name. Use a named action from `excel-actions.json`: `actions=[{"id":"norm","skill":"my-skill","action":"normalize","source":"data","columns":["A","B","C","D"],"unit":"cell","targets":{"E":["A","C"],"F":["B","D"]}}]`. In main use `ctx.result("norm","data",row,"A")`, omitting the column for `unit:"row"`. Compare only ok values. Multi-column cell reports require targets. Missing/errors force 缺失 or 转换失败 there. AW batches and joins by ID. Never run CLI separately. Scalar params become ctx.params. Forward only declared keys via action.parameters. For saved templates use only mode and `template:{skill,bindings:{alias:{attachment_id}},file,params}`. Select all pinned dependencies.
+5. Preview with the full plan including `script` even with actions. Only template or plan_id provides existing code. Count labels with `checks.counts={columns:["C"],labels:["yes","no"]}`. Fix preview errors here, without shell or file probes. Review scope, conflicts and losses. `prepared` runs no external program. If clear and authorized, send only `{"mode":"run","plan_id":"…"}`. Report verified file, counts, errors and losses. Never repeat external actions to verify.
 
 ## Excel (`agent-workflow-app_create_xlsx`)
 

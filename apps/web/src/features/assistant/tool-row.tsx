@@ -1,4 +1,6 @@
 import {
+  EXCEL_TOOL,
+  MCP_ASSISTANT_TOOL_PREFIX,
   MCP_CALL_ARG,
   MCP_SESSION_ARG,
   OperationRisk,
@@ -11,6 +13,7 @@ import { ATTEMPT_COPY } from '../../copy/attempts.ts';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { isDatabaseInvestigationTool } from '../databases/database-investigation-evidence.tsx';
 import { DatabaseInvestigationPayload } from '../databases/database-investigation-payload.tsx';
+import { ExcelTrial } from '../excel/excel-trial.tsx';
 import { lineDelta } from '../stream/stream-items.ts';
 import styles from './cards.module.css';
 import { FileLink } from './conversation-links.tsx';
@@ -157,6 +160,9 @@ export function ToolRow({
             {decision.directory !== undefined && <p className="hint">{decision.directory}</p>}
           </div>
         ))}
+        {tool === MCP_ASSISTANT_TOOL_PREFIX + EXCEL_TOOL && state === 'done' && output && (
+          <ExcelTrial output={output} />
+        )}
         {summarized !== undefined && <InputSummary operation={summarized} input={input} />}
         {investigates && (
           <DatabaseInvestigationPayload

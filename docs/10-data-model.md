@@ -915,6 +915,10 @@ payload / response：
 | attachments | id、source、name（显示名）、size_bytes、origin JSON（快照来源见下文）、format（`AttachmentFormat`，默认 text）、meta JSON（Word / Excel 的 `OfficeMeta`）、created_at。索引为 created_at。原文件按 id 存在 `attachments/<id>/original`（迁移 0017）。PNG / JPEG 只增加 `format` 的值，原图保留在同一路径，`meta` 为 null。Word / Excel 另有模型读取的 `text.md`，Excel 还有单元格 `workbook.json`（迁移 0032，39 §5）。 |
 | attachment_refs | owner_kind、owner_id、attachment_id FK、ordinal、created_at；主键 (owner_kind, owner_id, attachment_id)，索引 attachment_id |
 
+Excel 的 `attachments.meta` 新增可选 `visibility`、`modelStructure`。旧记录没有这两个字段时使用原有概览模式。切换为受限模式时保存按所选策略生成的结构摘要，`original`、`text.md`、`workbook.json` 仍留在本机。更改与引用检查在同一条更新语句中完成。
+
+助手 JSONL 的附件项和文档任务的产物版本 JSON 可带 `excel: ExcelReceipt`，包含统计、异常位置、创建时间、输入和代码摘要、可复用规则及动作版本。可选参数只保留名称和类型。原始记录、转换结果、授权决定和临时文件路径不放入模板。普通副本沿用会话文件目录，模型仅见结构或表头的副本存于 `excel-output/<conversationId>/`，随对话删除。任务副本仍存于 `runs/<taskId>/artifacts/<versionId>/`。计划令牌只存内存。沿用既有表和事件，无数据库迁移。
+
 项目文件的 `origin` 保存 `projectId`、`taskId`、相对路径、行范围和读取时间。知识问答的 `origin` 保存 `kind = knowledge_answer`、`projectId`、`conversationId`、`turnId`、`answeredAt` 和 `readAt`，旧附件仍按原格式解析。快照保存回答时选中的原文和引用，任务从附件归属读取，删除问答不会删除已绑定的快照。项目约定证据快照的 `origin` 保存 `kind = convention_evidence`、`projectId` 与 `readAt`；来源文本作为只读附件保存，任务绑定时检查项目归属。节点新产生的检查失败、无法运行、执行失败及拒绝事件在 payload 中保存检查类型与通过状态，不记录命令或输出；历史事件未保存的详情不能重建。
 
 - 所有者在自己的事务里创建／删除引用：删除任务时删除该任务（task_input）与其节点（task_feedback）的引用；删除助手对话时删除 assistant_message 引用。多态 owner 没有外键，由所有者模块负责。

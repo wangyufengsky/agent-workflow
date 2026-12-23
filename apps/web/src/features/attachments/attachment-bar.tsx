@@ -1,4 +1,4 @@
-import { AttachmentFormat } from '@aw/shared';
+import { AttachmentFormat, ExcelVisibility } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type ClipboardEvent, type DragEvent, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -82,7 +82,13 @@ export function AttachmentList({ draft }: { draft: AttachmentDraft }) {
       {draft.items.length > 0 && (
         <ul className={styles.list} aria-label={C.listLabel}>
           {draft.items.map((item) => (
-            <DraftCard key={item.key} item={item} onOpen={setOpen} onRemove={() => draft.remove(item.key)} />
+            <DraftCard
+              setVisibility={draft.setVisibility}
+              key={item.key}
+              item={item}
+              onOpen={setOpen}
+              onRemove={() => draft.remove(item.key)}
+            />
           ))}
         </ul>
       )}
@@ -133,14 +139,20 @@ function metaOf(item: DraftAttachment): string {
 }
 
 function DraftCard({
+  setVisibility,
   item,
   onOpen,
   onRemove,
 }: {
+  setVisibility: AttachmentDraft['setVisibility'];
   item: DraftAttachment;
   onOpen: (target: { id: string; name: string }) => void;
   onRemove: () => void;
 }) {
+  const visibility =
+    item.state === 'ready' && item.attachment.meta?.format === AttachmentFormat.Xlsx
+      ? (item.attachment.meta.visibility ?? ExcelVisibility.Standard)
+      : undefined;
   const isImage =
     item.state === 'uploading'
       ? item.image === true || item.previewUrl !== undefined
@@ -176,6 +188,28 @@ function DraftCard({
         <span className={styles.meta}>{metaOf(item)}</span>
         <IconButton icon="x" label={C.remove(item.name)} className={styles.remove} onClick={onRemove} />
       </div>
+      {item.state === 'ready' && visibility !== undefined && (
+        <div className={styles.excelVisibility}>
+          <label>
+            {C.visibilityLabel}
+            <select
+              aria-label={C.visibility(item.name)}
+              value={visibility}
+              onChange={(e) => {
+                const selected = Object.values(ExcelVisibility).find((v) => v === e.target.value);
+                if (selected) setVisibility(item, selected);
+              }}
+            >
+              <option value={ExcelVisibility.Standard}>{C.standard}</option>
+              <option value={ExcelVisibility.Structure}>{C.structure}</option>
+              <option value={ExcelVisibility.Headers}>{C.headers}</option>
+            </select>
+          </label>
+          {visibility !== ExcelVisibility.Standard && (
+            <span>{visibility === ExcelVisibility.Headers ? C.headersNote : C.localNote}</span>
+          )}
+        </div>
+      )}
       {item.state === 'failed' && <ErrorState error={item.error} message={failureMessage(item.error)} />}
     </li>
   );

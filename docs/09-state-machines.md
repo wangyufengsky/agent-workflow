@@ -408,6 +408,7 @@ stateDiagram-v2
 设计登记，源码尚未实现。
 
 - 附件没有状态机：校验通过才写入记录，记录存在即可用（30 §3.1）。删除只有「无引用且超过保留时间」的清理，见 10 §6。
+- Excel 附件的模型可见性只允许在未绑定时改变，由更新语句原子检查引用。批量计算的 `reading → action（可选） → checking → publishing` 是运行进度。预检、试算、拒绝和失败不创建产物。成功发布沿用会话文件卡或文档产物的现有版本流。取消、失败和完成均移除运行进度，不新增持久状态机。
 - 独立编辑清单仍在 `draft`、`plan_review`、`review`；人工结论在 `review`。UX-01 的修改并重新核验将清单更新和核验调度放在同一事务。待合并时沿用 `changes_requested` → `running` 并追加核验节点；有可核验结果且核验节点失败时沿用 `retry` → `running` 恢复该核验节点。时间线的 `requirements_reverified` 记录本次使用的提交及清单新旧版本。
 - `NodeStatus` 与转换不变。`NodeKind.Verify` 的节点在 `verifying` 时运行全部检查（不在第一个失败处停止），失败也走 `checks_passed` 到 `done`（结果记为该项未通过；命令无法运行记为未核验），不进入失败重试，也不因 `CHECK_COMMAND_UNRUNNABLE` 让任务失败；它的执行尝试失败仍按既有规则重试。（Q-02 已实现：`nodes.run.ts` 的 `finishVerifyStep`，完成时在同一事务里通知 `tasks` 写结论）
 - `RequirementDisplayStatus` 是纯函数的计算值（31 §3），没有 setStatus 操作。

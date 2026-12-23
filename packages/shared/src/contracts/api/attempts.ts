@@ -6,6 +6,7 @@ import { attemptKindSchema, attemptStatusSchema } from '../../enums/task.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
 import { chartSpecSchema } from '../chart.ts';
 import { designReadEvidenceSchema } from '../design/citation.ts';
+import { excelReceiptSchema } from '../mcp/excel-script.ts';
 import { officeLossSchema } from '../mcp/office-write.ts';
 import { skillRefSchema } from './skills.ts';
 
@@ -124,7 +125,11 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
   z.object({
     ...entry,
     kind: z.literal(TranscriptEntryKind.Attachment),
-    data: z.object({ path: z.string(), lost: z.array(officeLossSchema).optional() }),
+    data: z.object({
+      path: z.string(),
+      lost: z.array(officeLossSchema).optional(),
+      excel: excelReceiptSchema.optional(),
+    }),
   }),
   z.object({
     ...entry,

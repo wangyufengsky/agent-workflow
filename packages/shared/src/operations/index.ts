@@ -60,7 +60,13 @@ import {
   listWorkspaceFilesOp,
   readWorkspaceFileOp,
 } from './assistant-workbench.ts';
-import { getAttachmentOp, previewAttachmentSheetOp, removeAttachmentOp, snapshotProjectFileOp } from './attachments.ts';
+import {
+  getAttachmentOp,
+  previewAttachmentSheetOp,
+  removeAttachmentOp,
+  setExcelVisibilityOp,
+  snapshotProjectFileOp,
+} from './attachments.ts';
 import { abortAttemptOp, getAttemptOp } from './attempts.ts';
 import { createBatchOp, deliverBatchOp, getBatchOp, listBatchesOp } from './batches.ts';
 import {
@@ -573,6 +579,7 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   getAssistantContextOp,
   getAttachmentOp,
   previewAttachmentSheetOp,
+  setExcelVisibilityOp,
   removeAttachmentOp,
   snapshotProjectFileOp,
   getRequirementsOp,

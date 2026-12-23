@@ -83,6 +83,7 @@ describe('执行 MCP（/mcp/exec）', () => {
       McpToolName.WriteTaskDocx,
       McpToolName.WriteTaskXlsx,
       McpToolName.EditTaskXlsx,
+      McpToolName.RunExcelScript,
       McpToolName.SubmitPlan,
       McpToolName.SubmitResult,
       McpToolName.TestCaseSave,

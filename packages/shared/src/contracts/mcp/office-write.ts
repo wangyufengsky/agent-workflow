@@ -65,13 +65,13 @@ export const xlsxCellSchema = z.union([
   z.number(),
   z.boolean(),
   z.null(),
-  z.object({
+  z.strictObject({
     date: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .describe('YYYY-MM-DD'),
   }),
-  z.object({
+  z.strictObject({
     formula: z
       .string()
       .min(1)
@@ -90,7 +90,7 @@ export const XlsxColumnType = {
 } as const;
 export type XlsxColumnType = (typeof XlsxColumnType)[keyof typeof XlsxColumnType];
 
-const sheetName = z
+export const sheetName = z
   .string()
   .min(1)
   .max(31)

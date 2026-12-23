@@ -14,6 +14,7 @@ import {
   artifactRoundSchema,
   artifactVersionSchema,
   ErrorCode,
+  type ExcelReceipt,
   isArtifactWorkflow,
   OFFICE_ATTACHMENT_BYTES_MAX,
   type OfficeFileWritten,
@@ -89,23 +90,38 @@ export function createTaskArtifacts(deps: TasksServiceDeps, state: TaskState) {
     );
   }
 
-  function source(attempt: AttemptDTO, value: OfficeSource): string {
+  function resolveSource(attempt: AttemptDTO, value: OfficeSource) {
     const { task } = permitted(attempt);
     if ('attachment_id' in value) {
       if (!state.attachmentsOf(task).some((attachment) => attachment.id === value.attachment_id))
         throw new AppError(ErrorCode.AttachmentNotFound, 'The attachment is not part of this task');
-      return deps.attachments.originalPath(value.attachment_id);
+      return { attachment: value.attachment_id };
     }
     const version = latestFor(attempt);
     if (version === undefined || version.name !== value.file)
       throw new AppError(ErrorCode.NotFound, 'The source file must be the current task artifact');
-    return original(task.id, version);
+    return {
+      name: version.name,
+      path: original(task.id, version),
+      structureOnly: version.excel?.structureOnly === true,
+    };
+  }
+
+  function source(attempt: AttemptDTO, value: OfficeSource): string {
+    const current = resolveSource(attempt, value);
+    if (current.attachment !== undefined) return deps.attachments.originalPath(current.attachment);
+    if (current.structureOnly) throw restricted();
+    return current.path;
+  }
+  function restricted() {
+    return new AppError(ErrorCode.McpToolNotAllowed, 'This workbook is structure-only. Use run_excel_script.');
   }
 
   async function write(
     attempt: AttemptDTO,
     name: string,
     writer: (path: string) => Promise<OfficeFileWritten['lost']>,
+    excel?: ExcelReceipt,
   ): Promise<ArtifactVersion> {
     const { task, nodeId } = permitted(attempt);
     assertWriting(task.id, attempt.id, nodeId);
@@ -137,6 +153,7 @@ export function createTaskArtifacts(deps: TasksServiceDeps, state: TaskState) {
           attemptId: attempt.id,
           createdAt: deps.clock.now(),
           lost,
+          ...(excel && { excel }),
         };
         recordTaskEvent(deps.db, {
           taskId: task.id,
@@ -213,6 +230,18 @@ export function createTaskArtifacts(deps: TasksServiceDeps, state: TaskState) {
 
   return {
     source,
+    excelSource(attempt: AttemptDTO, value: OfficeSource) {
+      const current = resolveSource(attempt, value);
+      if (current.attachment !== undefined) return deps.attachments.excelSource(current.attachment);
+      return current;
+    },
+    assertExcelWriting(attempt: AttemptDTO, name: string) {
+      const { task, nodeId } = permitted(attempt);
+      assertWriting(task.id, attempt.id, nodeId);
+      const previous = latestFor(attempt);
+      if (previous && previous.name !== name)
+        throw new AppError(ErrorCode.ValidationFailed, `Keep the current artifact name: ${previous.name}`);
+    },
     latestFor,
     write,
     writeText: (attempt: AttemptDTO, name: string, text: string) =>
@@ -245,6 +274,7 @@ export function createTaskArtifacts(deps: TasksServiceDeps, state: TaskState) {
     },
     async textAt(taskId: string, id: string, limit: number) {
       const version = versionOf(taskId, id);
+      if (version.excel?.structureOnly) throw restricted();
       const format = formatOf(version);
       const path = original(taskId, version);
       if (format === 'docx' || format === 'xlsx') return { version, ...(await deps.office.fileText(path, limit)) };
@@ -267,6 +297,7 @@ export function createTaskArtifacts(deps: TasksServiceDeps, state: TaskState) {
       const { task } = permitted(attempt);
       const version = latestFor(attempt);
       if (version === undefined) throw new AppError(ErrorCode.NotFound, 'This task has no artifact yet');
+      if (version.excel?.structureOnly) throw restricted();
       const format = formatOf(version);
       const file = original(task.id, version);
       if (format === 'docx' || format === 'xlsx') return deps.office.readFile(file, { ...input, path: version.name });

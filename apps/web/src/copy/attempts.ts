@@ -94,6 +94,7 @@ const APP_TOOL_LABEL: Record<McpToolName, string> = {
   [McpToolName.WriteTaskDocx]: '发布 Word 产物',
   [McpToolName.WriteTaskXlsx]: '发布 Excel 产物',
   [McpToolName.EditTaskXlsx]: '修改 Excel 产物',
+  [McpToolName.RunExcelScript]: '运行 Excel 脚本',
   [McpToolName.ReadOfficeFile]: '读取 Word / Excel 文件',
   [McpToolName.SubmitPlan]: '提交计划',
   [McpToolName.SubmitResult]: '提交结果',

@@ -612,6 +612,57 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     return queued ? toDto(mustFind(id)) : relaunch(id, previous, sessionId, model, input);
   }
 
+  function skillSession(id: string, signal?: AbortSignal) {
+    const session = state.sessionOf(id);
+    const attempt = mustFind(id);
+    if (!session || !attempt.taskId || attempt.status !== AttemptStatus.Running)
+      throw new AppError(ErrorCode.McpAttemptUnresolved, 'No active task session');
+    const policy = deps.taskPolicy(attempt.taskId);
+    const context: Parameters<typeof session.skills.use>[1] = {
+      directory: session.directory,
+      outputDirectory: session.directory,
+      signal: signal ? AbortSignal.any([signal, session.permissionStop.signal]) : session.permissionStop.signal,
+      onLoad: (skill) =>
+        record(attempt, [systemEntry(TranscriptSystemEvent.SkillLoaded, `${skill.name} · v${skill.version}`)]),
+      ...(attempt.permissionBaseline !== null &&
+      session.agent === OPENCODE_AGENT_NAME[SessionAgent.Executor] &&
+      attempt.kind === AttemptKind.Execute
+        ? {
+            access: {
+              mode: policy.mode,
+              grants: session.grants,
+              expire: (permissionId) => {
+                state.inbox.completePermission(id, permissionId, undefined);
+                if (state.sessionOf(id) === session && mustFind(id).status === AttemptStatus.Running)
+                  reactions.resume(session);
+              },
+              ask({ permissionId, permission, patterns }) {
+                record(attempt, [
+                  { kind: TranscriptEntryKind.Permission, data: { permissionId, permission, patterns } },
+                ]);
+                state.inbox.create({
+                  kind: InboxKind.Permission,
+                  taskId: attempt.taskId,
+                  nodeId: attempt.nodeId,
+                  attemptId: id,
+                  title: patterns.join(' '),
+                  payload: {
+                    opencodePermissionId: permissionId,
+                    sessionId: session.sessionId,
+                    directory: session.directory,
+                    permission,
+                    patterns,
+                  },
+                });
+                state.park(session, attempt);
+              },
+            },
+          }
+        : {}),
+    };
+    return { runtime: session.skills, context };
+  }
+
   return {
     get: (id: string): AttemptDTO => toDto(mustFind(id)),
     /** The project the attempt's session works in (none for debug attempts and PPTs without a project). */
@@ -690,53 +741,12 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     },
     blockContext: reactions.blockContext,
     useSkill(id: string, input: UserSkillInput, signal?: AbortSignal) {
-      const session = state.sessionOf(id);
-      const attempt = mustFind(id);
-      if (!session || !attempt.taskId || attempt.status !== AttemptStatus.Running)
-        throw new AppError(ErrorCode.McpAttemptUnresolved, 'No active task session');
-      const policy = deps.taskPolicy(attempt.taskId);
-      return session.skills.use(input, {
-        directory: session.directory,
-        outputDirectory: session.directory,
-        signal: signal ? AbortSignal.any([signal, session.permissionStop.signal]) : session.permissionStop.signal,
-        onLoad: (skill) =>
-          record(attempt, [systemEntry(TranscriptSystemEvent.SkillLoaded, `${skill.name} · v${skill.version}`)]),
-        ...(attempt.permissionBaseline !== null &&
-        session.agent === OPENCODE_AGENT_NAME[SessionAgent.Executor] &&
-        attempt.kind === AttemptKind.Execute
-          ? {
-              access: {
-                mode: policy.mode,
-                grants: session.grants,
-                expire: (permissionId) => {
-                  state.inbox.completePermission(id, permissionId, undefined);
-                  if (state.sessionOf(id) === session && mustFind(id).status === AttemptStatus.Running)
-                    reactions.resume(session);
-                },
-                ask({ permissionId, permission, patterns }) {
-                  record(attempt, [
-                    { kind: TranscriptEntryKind.Permission, data: { permissionId, permission, patterns } },
-                  ]);
-                  state.inbox.create({
-                    kind: InboxKind.Permission,
-                    taskId: attempt.taskId,
-                    nodeId: attempt.nodeId,
-                    attemptId: id,
-                    title: patterns.join(' '),
-                    payload: {
-                      opencodePermissionId: permissionId,
-                      sessionId: session.sessionId,
-                      directory: session.directory,
-                      permission,
-                      patterns,
-                    },
-                  });
-                  state.park(session, attempt);
-                },
-              },
-            }
-          : {}),
-      });
+      const { runtime, context } = skillSession(id, signal);
+      return runtime.use(input, context);
+    },
+    excelSkills(id: string, signal?: AbortSignal) {
+      const { runtime, context } = skillSession(id, signal);
+      return runtime.excel(context);
     },
     liveAgentOf: (attemptId: string): string | undefined => state.sessionOf(attemptId)?.agent,
     roleIdOf: (attemptId: string): string | null => mustFind(attemptId).roleId,

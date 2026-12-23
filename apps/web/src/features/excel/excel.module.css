@@ -1,0 +1,61 @@
+.run,
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-2);
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.run {
+  padding: var(--s-2) 0;
+}
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--s-3);
+  font-variant-numeric: tabular-nums;
+}
+.stats strong,
+.run summary:hover {
+  color: var(--ink);
+}
+.stats [data-error="true"] {
+  color: var(--danger);
+}
+.run summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.body {
+  margin-top: var(--s-2);
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--fill-1);
+}
+.issues,
+.run pre {
+  max-height: 18em;
+  overflow: auto;
+  margin: 0;
+}
+.issues {
+  padding-inline-start: var(--s-4);
+}
+.run pre {
+  white-space: pre-wrap;
+  font: var(--fs-xs) / 1.6 var(--font-mono);
+}
+
+.samples {
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+.samples th,
+.samples td {
+  padding: var(--s-1) var(--s-2);
+  border-bottom: 1px solid var(--line);
+}

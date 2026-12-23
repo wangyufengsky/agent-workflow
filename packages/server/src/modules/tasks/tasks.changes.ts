@@ -270,6 +270,8 @@ export function createTaskChanges(
       );
     const confirmed = plans.confirmed(id);
     if (confirmed === undefined) throw new Error(`Task ${task.key} has no confirmed plan`);
+    // 本机工作簿的选区引文含单元格正文。只保留用户的说明和位置，避免经步骤指令或任务详情回传。
+    if (version.excel?.structureOnly) notes = notes.map((item) => ({ ...item, quote: '' }));
     const key = nextKey(id, ARTIFACT_REVISION_PREFIX);
     const step: PlanNodeSpec = {
       key,
@@ -279,7 +281,9 @@ export function createTaskChanges(
         ...(version.repository === undefined
           ? [
               `After reading the task context, load ${SkillName.ArtifactRevision} with the skill tool for this revision.`,
-              'Read the existing artifact, apply the user notes to that version, and verify the new version before submitting.',
+              version.excel?.structureOnly
+                ? 'Structure-only workbook. Use run_excel_script with the current file and the marked sheet and range. Readback is verified locally. Do not request cell data.'
+                : 'Read the existing artifact, apply the user notes to that version, and verify the new version before submitting.',
             ]
           : [
               'Read the repository document at the given path in your task worktree, and edit that same file in place.',

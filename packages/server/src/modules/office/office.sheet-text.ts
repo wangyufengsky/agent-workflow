@@ -1,4 +1,5 @@
 import {
+  ATTACHMENT_READ_MAX_CHARS,
   columnName,
   SHEET_GRID_MAX_COLUMNS,
   SHEET_OVERVIEW_HEAD_ROWS,
@@ -133,4 +134,33 @@ export function pageText(page: SheetPage): string {
     lines.push(`| ${row.row}${row.hidden ? '（隐藏）' : ''} | ${row.values.map((_, i) => cell(row, i)).join(' | ')} |`);
   }
   return lines.join('\n');
+}
+
+/** 只读列类型与表的几何信息。只在用户点选首行表头时取第 1 行，绝不回退到首个非空行。 */
+export function workbookStructure(book: Workbook, headers: boolean) {
+  const descriptions: string[] = [];
+  for (const sheet of book.sheets) {
+    const types = new Map<number, Set<string>>();
+    const titles = new Map<number, string>();
+    for (const row of sheet.rows) {
+      for (const cell of row.cells) {
+        const column = types.get(cell.c) ?? new Set<string>();
+        column.add(cell.f !== undefined ? 'formula' : cell.v === null ? 'empty' : typeof cell.v);
+        types.set(cell.c, column);
+        if (headers && row.r === 1 && cell.v !== null) titles.set(cell.c, JSON.stringify(String(cell.v).slice(0, 80)));
+      }
+    }
+    const fields = [...types]
+      .sort(([a], [b]) => a - b)
+      .map(([c, kinds]) => [columnName(c), titles.get(c), [...kinds].join('/')].filter(Boolean).join(' '));
+    descriptions.push(
+      JSON.stringify(sheet.name) +
+        ' (' +
+        (sheet.range ?? 'empty') +
+        (sheet.hidden ? ', hidden' : '') +
+        '): ' +
+        fields.join(', '),
+    );
+  }
+  return descriptions.join('\n').slice(0, ATTACHMENT_READ_MAX_CHARS);
 }

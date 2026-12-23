@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EXCEL_TOOL } from '../constants/excel.ts';
 
 /** `assistant_confirmations.status` (09 §10): a write or critical call waits for the user (15 §4). */
 export const AssistantConfirmationStatus = {
@@ -110,6 +111,7 @@ export const AssistantToolName = {
   CreateXlsx: 'create_xlsx',
   /** A changed copy of a workbook, or a Word document rewritten with its source's styles (39 §7.2). */
   EditXlsx: 'edit_xlsx',
+  RunExcelScript: EXCEL_TOOL,
   ReviseDocx: 'revise_docx',
   OpenBrowser: 'browser_open',
   ReadBrowser: 'browser_read',

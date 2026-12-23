@@ -81,6 +81,12 @@ export const workbookParts = (entries: readonly ZipEntry[]) => ({
   pivotTables: countOf(entries, /^xl\/pivotTables\/[^/]+\.xml$/),
 });
 
+export function workbookData(book: ExcelJS.Workbook) {
+  const counted = { cells: 0, formulas: 0 };
+  const workbook: Workbook = { sheets: book.worksheets.map((sheet) => readSheet(sheet, counted)) };
+  return { workbook, formulas: counted.formulas };
+}
+
 /**
  * An Excel workbook's cells, its full text and the prompt's overview of it (39 §5.3, §6.1); formulas are not
  * recalculated.
@@ -94,15 +100,14 @@ export async function readXlsx(
   // exceljs declares its own Buffer type, which Node's Buffer satisfies at runtime.
   const compatible = await compatibleXlsxBytes(bytes, entries, unzippedBytes);
   await book.xlsx.load(compatible as unknown as ExcelJS.Buffer);
-  const counted = { cells: 0, formulas: 0 };
-  const workbook: Workbook = { sheets: book.worksheets.map((sheet) => readSheet(sheet, counted)) };
+  const { workbook, formulas } = workbookData(book);
   const meta: XlsxMeta = {
     format: AttachmentFormat.Xlsx,
     sheets: workbook.sheets.map((sheet) => {
       const { rows, columns } = extentOf(sheet);
       return { name: sheet.name, range: sheet.range, rows, columns, hidden: sheet.hidden };
     }),
-    formulas: counted.formulas,
+    formulas,
     ...workbookParts(entries),
   };
   return { text: workbookText(workbook), overview: workbookOverview(workbook, meta), workbook, meta };

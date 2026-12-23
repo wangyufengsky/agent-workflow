@@ -69,6 +69,7 @@ export const TOOLS_COPY = {
     [McpToolName.WriteTaskDocx]: '发布 Word 产物',
     [McpToolName.WriteTaskXlsx]: '发布 Excel 产物',
     [McpToolName.EditTaskXlsx]: '修改 Excel 产物',
+    [McpToolName.RunExcelScript]: '运行 Excel 脚本',
     [McpToolName.ReadOfficeFile]:
       '读取工作目录里的 Word / Excel 文件：Word 分页读正文，Excel 先看概览再按工作表分页读行。',
     [McpToolName.SubmitPlan]: '提交计划：步骤、角色、指令与依赖。计划不合规时返回问题，AI 修改后再提交。',

@@ -1,3 +1,6 @@
+import { columnNumber } from '@aw/shared';
+
+export { columnNumber };
 /** A cell as the model reads it: dates are ISO 8601, errors their text (`#DIV/0!`), rich text plain. */
 export type WorkbookValue = string | number | boolean | null;
 /** `c` is the 1-based column; `f` the formula, whose value is what the file cached (null when it cached none). */
@@ -14,10 +17,6 @@ export type WorkbookSheet = {
 };
 /** `workbook.json` of an Excel attachment (39 §5): what previews and the sheet tools read. */
 export type Workbook = { sheets: WorkbookSheet[] };
-
-/** `A` → `1`, `AA` → `27`. */
-export const columnNumber = (letters: string) =>
-  [...letters].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0);
 
 /** `C17` → row 17, column 3. */
 export function cellRef(ref: string): { row: number; column: number } {
