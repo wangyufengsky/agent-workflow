@@ -12,6 +12,7 @@ import {
   workspaceMcpInputSchema,
   workspaceToolsSchema,
 } from '../contracts/api/assistant-collaboration.ts';
+import { workspaceChangesSchema } from '../contracts/api/assistant-workbench.ts';
 import { createDeckRequestSchema, deckSchema } from '../contracts/api/decks.ts';
 import { askKnowledgeRequestSchema, knowledgeConversationSchema } from '../contracts/api/knowledge.ts';
 import { OperationRisk } from '../enums/system.ts';
@@ -51,6 +52,16 @@ export const stopDelegationOp = defineOperationContract({
   risk: OperationRisk.Write,
   http: { method: 'POST', path: path + '/stop', status: 204 },
 });
+export const getDelegationChangesOp = defineOperationContract({
+  ...common,
+  id: 'assistant.getDelegationChanges',
+  title: 'op.assistant.getDelegationChanges',
+  description: 'List committed and uncommitted changes of an isolated delegation worktree relative to its baseline',
+  input: ref.extend({ delegationId: z.string().min(1) }),
+  output: workspaceChangesSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: `${path}/:delegationId/changes` },
+});
 export const applyDelegationOp = defineOperationContract({
   ...common,
   id: 'assistant.applyDelegation',
@@ -59,7 +70,7 @@ export const applyDelegationOp = defineOperationContract({
   input: ref.extend({ delegationId: z.string().min(1), release: z.boolean().optional() }),
   output: applyDelegationResultSchema,
   risk: OperationRisk.Write,
-  http: { method: 'POST', path: path + '/:delegationId/apply' },
+  http: { method: 'POST', path: `${path}/:delegationId/apply` },
 });
 export const discardDelegationWorktreeOp = defineOperationContract({
   ...common,
@@ -69,7 +80,7 @@ export const discardDelegationWorktreeOp = defineOperationContract({
   input: ref.extend({ delegationId: z.string().min(1) }),
   output: z.void(),
   risk: OperationRisk.Write,
-  http: { method: 'POST', path: path + '/:delegationId/discard', status: 204 },
+  http: { method: 'POST', path: `${path}/:delegationId/discard`, status: 204 },
 });
 export const workspaceToolsOp = defineOperationContract({
   ...common,
@@ -149,6 +160,7 @@ export const collaborationOperations = [
   listDelegationsOp,
   delegateConversationOp,
   stopDelegationOp,
+  getDelegationChangesOp,
   applyDelegationOp,
   discardDelegationWorktreeOp,
   workspaceToolsOp,

@@ -19,6 +19,7 @@ export {
   diffWorktreeFile,
   fileChangedBetween,
   limitDiff,
+  parseNameStatus,
   parseNumstat,
   pathsOutsideDiffScope,
 } from './git.diff.ts';

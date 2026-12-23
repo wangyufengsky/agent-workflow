@@ -18,6 +18,7 @@ import {
   ErrorCode,
   forkAssistantMessageOp,
   getConversationOp,
+  getDelegationChangesOp,
   DevelopmentWorkspaceKind as Kind,
   listCollaborationsOp,
   listConfirmationsOp,
@@ -843,6 +844,16 @@ it('隔离工作树 applyDelegationOp 应用已提交、未提交与未跟踪改
   await writeFile(join(job.directory, 'tracked.txt'), 'line1\nchild edit\n');
   await writeFile(join(job.directory, 'untracked.txt'), 'brand new\n');
 
+  // getDelegationChangesOp 与 apply 同口径，同时包含已提交、未提交与未跟踪改动
+  const preview = await app.call(getDelegationChangesOp, { id, delegationId: job.id });
+  expect(preview.status).toBe(200);
+  expect(preview.body.files.map((f) => f.path).sort()).toEqual(['committed.txt', 'tracked.txt', 'untracked.txt']);
+  expect(preview.body.files.find((f) => f.path === 'committed.txt')).toMatchObject({
+    code: 'A ',
+    additions: 1,
+    deletions: 0,
+  });
+
   // 制造冲突，验证不会污染目标工作区
   await writeFile(trackedPath, 'line1\nparent conflict\n');
   const conflict = await app.call(applyDelegationOp, { id, delegationId: job.id });
@@ -906,4 +917,50 @@ it('discardDelegationWorktreeOp 可丢弃含未提交改动的隔离工作树并
   const retryApply = await app.call(applyDelegationOp, { id, delegationId: job.id });
   expect(retryApply.status).toBeGreaterThanOrEqual(400);
   expect(retryApply.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+});
+
+it('父会话自身处于隔离工作区时，共享工作区子会话不标记为独立工作树且禁止丢弃或应用', async () => {
+  const projectId = app.app.services.assistant.workspaceOf(id).projectId;
+  const isoParent = (
+    await app.call(openDevelopmentConversationOp, {
+      projectId,
+      kind: Kind.Isolated,
+      agentId: Role.Build,
+      permissionMode: PermissionMode.Full,
+    })
+  ).body;
+  const parentDir = app.app.services.assistant.workspaceOf(isoParent.id).directory;
+  const parentDraft = join(parentDir, 'parent-wip.txt');
+  await writeFile(parentDraft, 'do not delete\n');
+
+  const sharedChild = (
+    await app.call(delegateConversationOp, {
+      ...input('同隔离工作区协作'),
+      id: isoParent.id,
+      agentId: Role.Build,
+      allowWrite: true,
+      isolated: false,
+    })
+  ).body;
+  await wait(sharedChild.childId);
+  expect(sharedChild.directory).toBe(parentDir);
+  expect(sharedChild.isolated).toBe(false);
+  expect(sharedChild.workspaceReleased).toBe(false);
+  expect((await app.call(listDelegationsOp, { id: isoParent.id })).body.items[0]).toMatchObject({
+    id: sharedChild.id,
+    isolated: false,
+    workspaceReleased: false,
+  });
+
+  for (const call of [
+    app.call(getDelegationChangesOp, { id: isoParent.id, delegationId: sharedChild.id }),
+    app.call(applyDelegationOp, { id: isoParent.id, delegationId: sharedChild.id, release: true }),
+    app.call(discardDelegationWorktreeOp, { id: isoParent.id, delegationId: sharedChild.id }),
+  ]) {
+    const res = await call;
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  }
+  expect(existsSync(parentDir)).toBe(true);
+  expect(await readFile(parentDraft, 'utf8')).toBe('do not delete\n');
 });

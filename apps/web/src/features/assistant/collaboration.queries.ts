@@ -1,4 +1,4 @@
-import { type CollaborationDTO, getWorkspaceChangesOp, listCollaborationsOp, listDelegationsOp } from '@aw/shared';
+import { type CollaborationDTO, getDelegationChangesOp, listCollaborationsOp, listDelegationsOp } from '@aw/shared';
 import { type QueryClient, queryOptions } from '@tanstack/react-query';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
@@ -25,10 +25,10 @@ export const delegationsQuery = (id: string) =>
     queryKey: ['delegations', id],
     queryFn: () => callOperation(listDelegationsOp, { id }),
   });
-export const delegationChangesQuery = (childId: string, workspaceId: string) =>
+export const delegationChangesQuery = (parentId: string, delegationId: string) =>
   queryOptions({
-    queryKey: ['workspace', childId, workspaceId, 'changes'] as const,
-    queryFn: () => callOperation(getWorkspaceChangesOp, { id: childId, workspaceId }),
+    queryKey: ['delegations', parentId, delegationId, 'changes'] as const,
+    queryFn: () => callOperation(getDelegationChangesOp, { id: parentId, delegationId }),
   });
 
 /** 应用或丢弃隔离工作树后，同步刷新父会话差异侧栏、子会话工作树、委派与会话列表。 */
@@ -40,7 +40,7 @@ export function refreshDelegationWorktree(
 ) {
   const tasks = [
     refreshServerQueries(client, ['workspace', childId]),
-    refreshServerQueries(client, delegationsQuery(parentId).queryKey),
+    refreshServerQueries(client, ['delegations', parentId]),
     refreshServerQueries(client, collaborationsQuery(parentId).queryKey),
     refreshServerQueries(client, queryKeys.assistantConversations),
     refreshCollaborations(client, 'conversation', parentId),

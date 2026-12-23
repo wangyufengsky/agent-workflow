@@ -342,17 +342,20 @@ export function createDevelopment(
       }
     });
   }
-  async function discard(id: string) {
+  async function discard(id: string, allowedConversationId?: string) {
     const row = get(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
+    const blocked = () =>
+      terminalOwners(id).length > 0 ||
+      associated(id).some((c) => c.busy || (allowedConversationId !== undefined && c.id !== allowedConversationId));
     await locks.run(row.repoPath, async () => {
       active(id, row.projectId);
-      if (terminalOwners(id).length || associated(id).some((c) => c.busy)) throw occupied(id);
+      if (blocked()) throw occupied(id);
       releasing.add(id);
       try {
         if (identity(row.directory) !== row.identity) throw unavailable(id);
         const { junctions } = await workspaceOutputs(row.directory);
-        if (terminalOwners(id).length || associated(id).some((c) => c.busy)) throw occupied(id);
+        if (blocked()) throw occupied(id);
         // 在最终检查后单独解除 Windows 依赖目录联接。只删除链接本身，不递归清理链接目标。
         for (const [file, target] of junctions) {
           if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || readlinkSync(file) !== target)

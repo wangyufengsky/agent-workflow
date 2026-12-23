@@ -254,6 +254,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.assistant.listDelegations': '查看委派进度',
   'op.assistant.delegateConversation': '委派给子智能体',
   'op.assistant.stopDelegation': '停止委派',
+  'op.assistant.getDelegationChanges': '查看子会话隔离改动',
   'op.assistant.applyDelegation': '应用子会话改动到工作区',
   'op.assistant.discardDelegationWorktree': '丢弃子会话隔离工作树',
   'op.assistant.workspaceTools': '查看工作区工具',

@@ -145,16 +145,14 @@ function ActiveWorktreeChanges({
   conversation: c,
   job,
   child,
-  workspaceId,
   onNotice,
 }: Props & {
   job: DelegationDTO;
   child: AssistantConversationDTO | undefined;
-  workspaceId: string;
   onNotice(notice: WorktreeNotice): void;
 }) {
   const client = useQueryClient();
-  const changes = useQuery(delegationChangesQuery(job.childId, workspaceId));
+  const changes = useQuery(delegationChangesQuery(c.id, job.id));
   const apply = useMutation({
     mutationFn: (release: boolean) => callOperation(applyDelegationOp, { id: c.id, delegationId: job.id, release }),
     onSuccess: (result) => {
@@ -230,7 +228,7 @@ function ActiveWorktreeChanges({
             variant="primary"
             size="sm"
             pending={apply.isPending && apply.variables === true}
-            disabled={busy && !(apply.isPending && apply.variables === true)}
+            disabled={isLoadedEmpty || (busy && !(apply.isPending && apply.variables === true))}
             onClick={() => apply.mutate(true)}
           >
             {C.worktreeApplyAndRelease}
@@ -239,7 +237,7 @@ function ActiveWorktreeChanges({
             variant="secondary"
             size="sm"
             pending={apply.isPending && apply.variables === false}
-            disabled={busy && !(apply.isPending && apply.variables === false)}
+            disabled={isLoadedEmpty || (busy && !(apply.isPending && apply.variables === false))}
             onClick={() => apply.mutate(false)}
           >
             {C.worktreeApplyKeep}
@@ -265,14 +263,11 @@ function IsolatedWorktreeCard({
   conversation: c,
   job,
   child,
-  chatsPending,
 }: Props & {
   job: DelegationDTO;
   child: AssistantConversationDTO | undefined;
-  chatsPending: boolean;
 }) {
   const [notice, setNotice] = useState<WorktreeNotice | null>(null);
-  const workspaceId = job.workspaceId ?? child?.workspace?.id ?? null;
 
   return (
     <section className={s.worktreeCard} aria-label={C.worktreeCardTitle}>
@@ -295,18 +290,8 @@ function IsolatedWorktreeCard({
       )}
       {job.workspaceReleased ? (
         !notice && <p className={s.worktreeHint}>{C.worktreeReleased}</p>
-      ) : workspaceId ? (
-        <ActiveWorktreeChanges
-          conversation={c}
-          job={job}
-          child={child}
-          workspaceId={workspaceId}
-          onNotice={setNotice}
-        />
-      ) : chatsPending ? (
-        <p className="hint">{COMMON_COPY.loading}</p>
       ) : (
-        <p className={s.worktreeHint}>{C.worktreeNoChanges}</p>
+        <ActiveWorktreeChanges conversation={c} job={job} child={child} onNotice={setNotice} />
       )}
     </section>
   );
@@ -421,9 +406,7 @@ export function DelegationDetail({ conversation: c, id }: Props & { id: string }
         <p className={s.detailGoal}>{job.goal}</p>
       </section>
 
-      {job.isolated && !job.removed && (
-        <IsolatedWorktreeCard key={job.id} conversation={c} job={job} child={child} chatsPending={chats.isPending} />
-      )}
+      {job.isolated && !job.removed && <IsolatedWorktreeCard key={job.id} conversation={c} job={job} child={child} />}
 
       {problem && (
         <div className={s.detailAlert} role="alert">
