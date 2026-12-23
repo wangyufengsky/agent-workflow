@@ -45,7 +45,7 @@ function requestsNewGrant(operationId: string, input: Record<string, unknown>): 
 export function assistantOperationPolicy(contract: OperationContract, input: Record<string, unknown>) {
   if (contract.id === delegateConversationOp.id && input.allowWrite === false)
     return { risk: OperationRisk.Read, requiresGrant: false };
-  if (contract.id === delegateConversationOp.id && input.targetProjectId)
+  if (contract.id === delegateConversationOp.id && input.crossProject === true)
     return { risk: OperationRisk.Critical, requiresGrant: true };
   if (requestsNewGrant(contract.id, input)) return { risk: OperationRisk.Critical, requiresGrant: true };
   // 任务创建的常规放行记录不能授权新的测试目标、写入接口或后续动作。

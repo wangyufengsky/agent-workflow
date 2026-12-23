@@ -292,7 +292,7 @@ test('委派行随子会话的授权请求更新，处理后可以复查当时�
   };
   await queue(
     [
-      appTool('delegate_work', { goal: '完善退款说明', expected: '列出改动', role: 'build' }),
+      appTool('delegate_work', { goal: '完善退款说明', expected: '列出改动', role: 'build', isolated: true }),
       { type: 'text', text: '请批准委派。' },
     ],
     project.repoPath,

@@ -1,4 +1,4 @@
-import { type CollaborationDTO, listCollaborationsOp, listDelegationsOp } from '@aw/shared';
+import { type CollaborationDTO, getDelegationChangesOp, listCollaborationsOp, listDelegationsOp } from '@aw/shared';
 import { type QueryClient, queryOptions } from '@tanstack/react-query';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
@@ -25,6 +25,29 @@ export const delegationsQuery = (id: string) =>
     queryKey: ['delegations', id],
     queryFn: () => callOperation(listDelegationsOp, { id }),
   });
+export const delegationChangesQuery = (parentId: string, delegationId: string) =>
+  queryOptions({
+    queryKey: ['delegations', parentId, delegationId, 'changes'] as const,
+    queryFn: () => callOperation(getDelegationChangesOp, { id: parentId, delegationId }),
+  });
+
+/** 应用或丢弃隔离工作树后，同步刷新父会话差异侧栏、子会话工作树、委派与会话列表。 */
+export function refreshDelegationWorktree(
+  client: QueryClient,
+  parentId: string,
+  childId: string,
+  appliedChanges = false,
+) {
+  const tasks = [
+    refreshServerQueries(client, ['workspace', childId]),
+    refreshServerQueries(client, ['delegations', parentId]),
+    refreshServerQueries(client, collaborationsQuery(parentId).queryKey),
+    refreshServerQueries(client, queryKeys.assistantConversations),
+    refreshCollaborations(client, 'conversation', parentId),
+  ];
+  if (appliedChanges) tasks.push(refreshServerQueries(client, ['workspace', parentId]));
+  return Promise.all(tasks);
+}
 
 /** 更新原会话或正在展示这个对象的摘要。首读尚未完成时仍要补读，不能让迟到的旧结果盖住事件。 */
 export function refreshCollaborations(

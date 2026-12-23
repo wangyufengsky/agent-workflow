@@ -22,10 +22,11 @@ export const delegationInputSchema = z.object({
   attachmentIds: attachmentIdsSchema.optional(),
 });
 export type DelegationInput = z.infer<typeof delegationInputSchema>;
-/** 仅 MCP 委派与确认卡携带目标项目和原消息定位。 */
+/** 仅 MCP 委派与确认卡携带目标项目、跨项目标记和原消息定位。 */
 export const delegationCallSchema = delegationInputSchema.extend({
   sourceSeq: z.int().positive().optional(),
   targetProjectId: key.optional(),
+  crossProject: z.boolean().optional(),
   title: key.optional(),
 });
 export const sessionMessageSchema = z.object({
@@ -49,6 +50,9 @@ export const delegationSchema = z.object({
   agent: key,
   role: z.enum(DevelopmentRole),
   directory: key,
+  isolated: z.boolean(),
+  workspaceId: key.nullable().optional(),
+  workspaceReleased: z.boolean().optional(),
   createdAt: z.number(),
   finishedAt: z.number().nullable(),
   outcome: assistantTurnStatusSchema.nullable(),
@@ -57,6 +61,12 @@ export const delegationSchema = z.object({
   removed: z.boolean(),
 });
 export type DelegationDTO = z.infer<typeof delegationSchema>;
+export const applyDelegationResultSchema = z.object({
+  appliedFiles: z.array(z.string()),
+  released: z.boolean(),
+  empty: z.boolean(),
+});
+export type ApplyDelegationResultDTO = z.infer<typeof applyDelegationResultSchema>;
 export const workspaceToolNamesSchema = z.array(key);
 export const workspaceToolsSchema = z.object({
   directory: key,
@@ -177,6 +187,7 @@ export const delegateWorkInputSchema = z.strictObject({
   goal: key,
   expected: key,
   role: z.enum(DevelopmentRole).optional(),
+  isolated: z.boolean().optional(),
   material: z.string().optional(),
   attachmentIds: attachmentIdsSchema.optional(),
 });

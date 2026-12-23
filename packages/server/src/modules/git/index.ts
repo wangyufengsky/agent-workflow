@@ -4,6 +4,7 @@ export {
   type GitOptions,
   type GitResult,
   gitFailure,
+  gitProcessEnvironment,
   installGitProcessEnvironment,
   runGit,
 } from './git.cli.ts';
@@ -18,6 +19,7 @@ export {
   diffWorktreeFile,
   fileChangedBetween,
   limitDiff,
+  parseNameStatus,
   parseNumstat,
   pathsOutsideDiffScope,
 } from './git.diff.ts';

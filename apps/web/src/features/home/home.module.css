@@ -514,6 +514,7 @@
   border: 1px solid var(--line);
   color: var(--sub);
   font-size: var(--fs-sm);
+  text-decoration: none;
   transition:
     background var(--t-fast) var(--ease),
     color var(--t-fast) var(--ease);

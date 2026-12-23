@@ -18,6 +18,7 @@ import { DEV_COPY as D } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { HOME_COPY as C } from '../../copy/home.ts';
+import { SESSION_COPY } from '../../copy/sessions.ts';
 import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { TABS_COPY as T } from '../../copy/workspace-tabs.ts';
 import { usePendingForm, useUiStore } from '../../state/ui.store.ts';
@@ -30,6 +31,7 @@ import { ConversationProjectSelect } from '../assistant/conversation-project-sel
 import { DevelopmentControls, type DevelopmentHandle } from '../assistant/development-controls.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
 import { PinnedTodoBar } from '../assistant/pinned-todo-bar.tsx';
+import { originalSession } from '../assistant/reading-position.ts';
 import { SessionTimerButton } from '../assistant/session-timers.tsx';
 import { SourceBar } from '../assistant/source-bar.tsx';
 import { WaitBar } from '../assistant/wait-bar.tsx';
@@ -98,15 +100,17 @@ function HomeConversation({
               <div className={styles.name}>
                 {parent && (
                   <>
-                    <button
-                      type="button"
+                    <Link
                       className={styles.breadcrumbParent}
+                      to={ROUTES.home}
+                      search={originalSession(parent)}
+                      aria-label={SESSION_COPY.parent}
                       title={titleOf(parent)}
-                      onClick={() => select(parent.id)}
+                      onClick={() => openPanel(parent.id, 'collaboration')}
                     >
                       <Icon name="chevLeft" size="sm" />
                       <span className="ellipsis">{titleOf(parent)}</span>
-                    </button>
+                    </Link>
                     <span className={styles.breadcrumbSep} aria-hidden="true">
                       /
                     </span>

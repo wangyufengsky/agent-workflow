@@ -238,7 +238,7 @@ it('即使父会话是完全授权，跨项目 Build 也要用户确认后才创
     projectId: old.project.id,
     agent: { role: Role.Build },
     workspace: { kind: Kind.Isolated },
-    permissionMode: PermissionMode.Ask,
+    permissionMode: PermissionMode.Full,
   });
   expect(job.directory).not.toBe(old.repo.path);
   expect(await readFile(join(job.directory, 'fields.txt'), 'utf8')).toBe('accountNumber');

@@ -73,13 +73,18 @@ beforeEach(async () => {
     const last = body.messages.at(-1);
     const text = JSON.stringify(last?.content ?? '');
     const names = body.tools?.map((t) => t.function.name) ?? [];
-    const calls: { name: string; args: Record<string, string> }[] = [];
+    const calls: { name: string; args: Record<string, unknown> }[] = [];
     if (last?.role === 'user' && text.includes(request) && names.includes(tool)) {
       for (const goal of goals) calls.push({ name: tool, args: { goal, expected: '列出核查证据' } });
     } else if (last?.role === 'user' && text.includes(writeRequest) && names.includes(tool)) {
       calls.push({
         name: tool,
-        args: { goal: '改动核对标记', expected: '写入 change.txt', role: DevelopmentRole.Build },
+        args: {
+          goal: '改动核对标记',
+          expected: '写入 change.txt',
+          role: DevelopmentRole.Build,
+          ...(text.includes('需要独立目录') ? { isolated: true } : {}),
+        },
       });
     } else if (
       last?.role === 'user' &&
