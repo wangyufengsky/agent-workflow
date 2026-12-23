@@ -21,19 +21,23 @@ export function DelegationSource({ childId, parentId }: { childId: string; paren
   const problem = delegationProblem(job?.outcome ?? null);
   return (
     <section className={s.block} aria-label={SESSION_COPY.child}>
-      <div className={s.row}>
-        <strong>{SESSION_COPY.child}</strong>
-        {job && (
-          <span className="ellipsis" title={job.goal}>
-            {job.agent} · {job.goal}
-          </span>
-        )}
-        <Link to={ROUTES.home} search={originalSession(parent)} onClick={() => openPanel(parentId, 'collaboration')}>
+      <div className={s.delegationHead}>
+        <div className={s.delegationTitle}>
+          <strong>{SESSION_COPY.child}</strong>
+          {job && <span className={s.delegationAgent}>{job.agent}</span>}
+        </div>
+        <Link
+          className={s.delegationLink}
+          to={ROUTES.home}
+          search={originalSession(parent)}
+          onClick={() => openPanel(parentId, 'collaboration')}
+        >
           {SESSION_COPY.parent}
         </Link>
       </div>
+      {job && <p className={s.delegationGoal}>{job.goal}</p>}
       {job && (
-        <details>
+        <details className={s.delegationDetails}>
           <summary>
             {C.expected} · {job.expected}
           </summary>

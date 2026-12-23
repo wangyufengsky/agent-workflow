@@ -11,6 +11,8 @@
   padding: var(--s-3);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .block[data-selected] {
   border-color: var(--accent);
@@ -21,6 +23,55 @@
   align-items: center;
   gap: var(--s-2);
   flex-wrap: wrap;
+  min-width: 0;
+}
+.delegationHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.delegationTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.delegationAgent {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--fill-2);
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+.delegationLink {
+  flex: none;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.delegationLink:hover {
+  text-decoration: underline;
+}
+.delegationGoal {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.delegationDetails {
+  min-width: 0;
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
 }
 .block summary,
 .row label {
