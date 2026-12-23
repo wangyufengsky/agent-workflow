@@ -59,15 +59,15 @@ function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConv
       <span className={s.description}>
         <span className={s.titleRow}>
           <strong className="ellipsis">{item.title}</strong>
-          <span className={s.kindPill} data-kind={kind}>
-            {item.kind === 'specialist' ? tabLabels[kind] : C.kindLabel[kind]}
-          </span>
         </span>
         {item.kind === 'delegation' && item.targetProjectName && (
           <span className={s.meta}>{item.targetProjectName}</span>
         )}
         <span className={s.meta}>
-          {item.kind === 'task' ? `${SESSION_COPY.task} ${item.key} · ` : ''}
+          <span className={s.kindPill} data-kind={kind}>
+            {item.kind === 'task' ? `${SESSION_COPY.task} ${item.key}` : tabLabels[kind]}
+          </span>
+          {' · '}
           {progress}
           {count > 0 && <span className={s.pendingPill}>{C.requests(count)}</span>}
         </span>
@@ -190,6 +190,7 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
             <h3 className={s.groupHeading} data-group={group}>
               <span className={s.groupDot} data-group={group} aria-hidden="true" />
               <span>{C.group[group]}</span>
+              {' · '}
               <span className={s.groupCount}>{entries.length}</span>
             </h3>
             <div className={s.groupList}>
