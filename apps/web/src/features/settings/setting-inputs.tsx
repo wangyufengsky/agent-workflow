@@ -23,12 +23,22 @@ export function Segmented<T extends string>({
   );
 }
 
-/** A positive integer, saved on blur or Enter; anything else falls back to the saved value. */
-export function NumberSetting({ id, value, onCommit }: { id: string; value: number; onCommit: (n: number) => void }) {
+/** 失焦或按回车时保存，输入无效时恢复原值。 */
+export function NumberSetting({
+  id,
+  value,
+  onCommit,
+  min = 1,
+}: {
+  id: string;
+  value: number;
+  min?: number;
+  onCommit: (n: number) => void;
+}) {
   const [text, setText] = useState(String(value));
   const commit = () => {
     const n = Number(text);
-    if (Number.isInteger(n) && n >= 1) {
+    if (text.trim() !== '' && Number.isInteger(n) && n >= min) {
       if (n !== value) onCommit(n);
     } else setText(String(value));
   };
@@ -37,7 +47,7 @@ export function NumberSetting({ id, value, onCommit }: { id: string; value: numb
       id={id}
       className="input narrow"
       type="number"
-      min={1}
+      min={min}
       value={text}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}

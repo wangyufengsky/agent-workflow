@@ -157,6 +157,7 @@ type Turn = PeerTurn & {
   selectedModel?: OpencodeModel;
   efforts: ModelEffort[];
   contextModel?: string;
+  nativeFallback?: { reason: string; unsent: boolean };
   compacting?: boolean;
   delegation: AbortController;
   intent: string;
@@ -180,6 +181,7 @@ type Live = {
   busy: boolean;
   /** 外部请求尚未返回时，空闲事件也不能放行下一次发送。 */
   sending: boolean;
+  manualCompaction?: boolean;
   /** 删除外部会话期间禁止新发送和自动回传。 */
   deleting: boolean;
   /** The user asked to stop: the abort's own error is not the conversation's. */
@@ -712,33 +714,50 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     });
     turn.request = request;
     const signal = turn.delegation.signal;
-    turn.completion = request.completed
-      .then(async (outcome) => {
-        if (
-          outcome.error?.name !== CONTEXT_OVERFLOW_ERROR ||
-          !turn.contextModel ||
-          signal.aborted ||
-          !settings.get('ai.contextEngine')
-        )
-          return outcome;
+    async function followThrough(): Promise<TurnOutcome> {
+      let outcome: TurnOutcome = await request.completed.catch((requestError: unknown) => ({ requestError }));
+      let resumed = false;
+      // 真实超窗只补发一次。续跑已产生工具结果后，新的预压缩失败仍属于原回合。
+      while (
+        turn.contextModel &&
+        !signal.aborted &&
+        settings.get('ai.contextEngine') &&
+        (turn.nativeFallback || (!resumed && 'error' in outcome && outcome.error?.name === CONTEXT_OVERFLOW_ERROR))
+      ) {
+        const fallback = turn.nativeFallback;
+        delete turn.nativeFallback;
+        let restoreInput = false;
         turn.compacting = true;
         try {
           const at = { sessionId, directory, signal };
           await opencode.abort(at);
           signal.throwIfAborted();
-          await deps.compactions.compact({
-            sessionId,
-            directory,
-            model: turn.contextModel,
-            parentSignal: signal,
-            owner: { kind: 'assistant', id: c.id, taskId: null },
-            trigger: 'auto',
-            recovery: true,
-          });
+          const native = await deps.compactions.whileIdle(
+            {
+              sessionId,
+              directory,
+              model: turn.contextModel,
+              parentSignal: signal,
+              owner: { kind: 'assistant', id: c.id, taskId: null },
+              trigger: 'auto',
+              recovery: true,
+            },
+            fallback?.reason,
+          );
+          // 新问题可能在首次调用模型前就被原生摘要收走。保留尾段或已有工具执行时无需重发。
+          restoreInput = !!fallback?.unsent && native?.retainedInput === false;
           signal.throwIfAborted();
           if (!settings.get('ai.contextEngine')) return outcome;
         } catch (err) {
-          if (!signal.aborted) log.warn({ err, conversationId: c.id, sessionId }, 'assistant context recovery failed');
+          if (signal.aborted) return outcome;
+          log.warn({ err, conversationId: c.id, sessionId }, 'assistant context recovery failed');
+          if (err instanceof AppError && err.code === ErrorCode.OpencodeRequestFailed) {
+            const name =
+              'error' in outcome && outcome.error?.name === CONTEXT_OVERFLOW_ERROR
+                ? CONTEXT_OVERFLOW_ERROR
+                : 'ContextCompactionError';
+            return { error: { name, data: { message: err.message } } };
+          }
           return outcome;
         } finally {
           turn.compacting = false;
@@ -749,17 +768,22 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         const retry = opencode.promptAssistant({
           ...input,
           messageId,
-          text: 'Continue the current request from the handoff and recent messages.',
+          text: restoreInput ? text : 'Continue the current request from the handoff and recent messages.',
+          ...(restoreInput && images.length && { images }),
         });
         turn.request = retry;
-        // accepted 与 completed 可能同时拒绝；本轮终态仍由同步请求的 completed 决定。
-        const [, result] = await Promise.all([retry.accepted, retry.completed]);
-        return result;
-      })
-      .then(
-        (outcome) => completeTurn(c, turn, outcome),
-        (requestError: unknown) => completeTurn(c, turn, { requestError }),
-      );
+        resumed = true;
+        outcome = await Promise.all([retry.accepted, retry.completed]).then(
+          ([, result]) => result,
+          (requestError: unknown) => ({ requestError }),
+        );
+      }
+      return outcome;
+    }
+    turn.completion = followThrough().then(
+      (outcome) => completeTurn(c, turn, outcome),
+      (requestError: unknown) => completeTurn(c, turn, { requestError }),
+    );
     await request.accepted;
   }
 
@@ -1121,7 +1145,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // 裸 session 终止事件没有请求 id；原生 abort 甚至会发多个迟到 Idle。
     // 真实错误与结束统一由本轮同步 HTTP 的 completed 处理。
     if (event.type === OpencodeEventType.Error || event.type === OpencodeEventType.Idle) return;
-    if (state.turn?.compacting) return;
+    if (state.turn?.compacting || state.manualCompaction) return;
     const entries = state.view.toEntries(event);
     // 流式正文只在首个片段保存原生消息 ID，翻页和 SSE 合并时沿用。
     if ('messageId' in event) {
@@ -1477,9 +1501,14 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         return undefined;
       return { kind: 'assistant' as const, id, taskId: null };
     },
-    manageContext(id: string, model: string) {
+    contextNotice(id: string, event: TranscriptSystemEvent, detail?: string) {
+      record(get(id), [{ kind: TranscriptEntryKind.System, data: { event, ...(detail && { detail }) } }]);
+    },
+    manageContext(id: string, model: string, nativeReason?: string) {
       const turn = live.get(id)?.turn;
-      if (turn) turn.contextModel = model;
+      if (!turn) return;
+      if (nativeReason) turn.nativeFallback = { reason: nativeReason, unsent: !turn.contextModel };
+      turn.contextModel = model;
     },
     recall(c: Conversation, input: RecallInput, signal?: AbortSignal) {
       if (!c.opencodeSessionId || sessions.get(c.opencodeSessionId) !== c.id || !c.isolated)
@@ -1711,10 +1740,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (!source.sessionId) throw new AppError(ErrorCode.AssistantModelUnavailable, 'Missing active session');
       const state = liveOf(id);
       state.sending = true;
+      state.manualCompaction = true;
       publish(id);
       try {
-        await deps.compactions.compact({ ...source, sessionId: source.sessionId, trigger: 'manual' });
+        await deps.compactions.whileIdle({ ...source, sessionId: source.sessionId, trigger: 'manual' });
       } finally {
+        state.manualCompaction = false;
         state.sending = false;
         publish(id);
         flushLater(id);

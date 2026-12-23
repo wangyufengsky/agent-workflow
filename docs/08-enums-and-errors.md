@@ -119,7 +119,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `CredentialSeal` | `system` · `master_password` · `discarded` | 凭据由什么加密（D167）：系统密钥服务、主密码；`discarded` 为主密码重置后已清除、需要重新填写 |
 | `MasterPasswordState` | `none` · `locked` · `unlocked` | 主密码（D167）：没设置、设置了但本次启动还没输入、已解锁 |
 | `TranscriptEntryKind` | `user_message` · `text` · `reasoning` · `tool_call` · `tool_result` · `file_edit` · `permission` · `system` · `error` · `confirmation` · `attachment` · `entity_ref` · `chart` · `permission_reply`（后五种仅助手对话，10 §3；`chart` 见 35 §4）；`design_read` 为知识问答成功读取设计章节的服务端凭证（18 §6） |
-| `TranscriptSystemEvent` | `attempt_started` · `nudged` · `retrying` · `context_overflow`（等待 OpenCode 尝试压缩上下文）· `model_stalled`（模型服务长时间不返回数据，这次输出中断，D217）· `result_submitted` · `session_start_command_failed`（开始命令失败，任务继续）· `session_end_command_failed`（结束命令失败）· `awaiting_input`（等待用户回答或授权）· `timed_out` · `aborted` · `runtime_lost` · `session_wait_cancelled`（用户发送消息时取消了待唤醒的等待）· `session_message`（会话往来，sessionMessageId 定位消息）· `assistant_isolated`（旧助手会话切换到独立目录；`system` 会话流条目记录的事件，文案在前端） |
+| `TranscriptSystemEvent` | `attempt_started` · `nudged` · `retrying` · `context_overflow`（实际超窗）· `context_resplit`（管理员输入超限，缩小当前批次）· `context_native`（AW 交接失败，切换原生压缩）· `context_recovered`（原生压缩完成）· `context_failed`（原生压缩失败）· `model_stalled`（模型服务长时间不返回数据，这次输出中断，D217）· `result_submitted` · `session_start_command_failed`（开始命令失败，任务继续）· `session_end_command_failed`（结束命令失败）· `awaiting_input`（等待用户回答或授权）· `timed_out` · `aborted` · `runtime_lost` · `session_wait_cancelled`（用户发送消息时取消了待唤醒的等待）· `session_message`（会话往来，sessionMessageId 定位消息）· `assistant_isolated`（旧助手会话切换到独立目录；`system` 会话流条目记录的事件，文案在前端） |
 | `McpToolName` | 执行 MCP 工具名（12 §6）；`ATTEMPT_SUBMIT_TOOL` 为每种尝试的提交工具 |
 | `BashPolicy` | `auto`（默认放行，禁止 Git 写操作）· `ask`（只读命令放行，其余询问） |
 | `OperationRisk` | `read` · `write` · `critical`（操作清单风险等级，决定助手确认行为，见 15 §4） |
@@ -399,6 +399,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `ui.introAnimation` | `true`（打开动画，下次启动生效；main 经 `launch.json` 读它，28 §5.3） |
 | `ppt.defaultTemplateId` | `null`（默认使用的已导入 PPT 模板 ID；为 `null` 时沿用应用主题） |
 | `ai.contextEngine` | `true`（任务与助手会话的工具裁剪与自动压缩） |
+| `ai.compactionTimeoutSeconds` | `0`（上下文管理员单批不限时，正整数按秒计，任务或助手原有时限照常生效） |
 | `ai.askOnUncertainty` | `false` |
 | `ai.defaultModel` | `null`（使用 opencode 默认模型） |
 | `ai.bashPolicy` | `auto`（助手不能修改，D65） |
@@ -436,7 +437,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 
 升级旧库时，读取边界忽略已废弃的 `ui.mode` 行，保留原始行供回退使用。值的 schema 为 `settingsSchema`（strict：未知键拒绝），默认值为 `SETTING_DEFAULTS`。
 
-`ai.contextEngine` 在 OpenCode 1.19.0 初始化任务工作树、项目目录、空白演示文稿目录或助手对话目录时生效。只有活动尝试与助手当前物理会话接受请求级投影。受管会话关闭 OpenCode 的自动压缩与原生裁剪。自动压缩由请求前的投影大小和上次完成回复的输入账单触发，真实超窗时同轮只允许压缩后重试一次。关闭开关后，新任务沿用原配置，已受管尝试按完整历史检查预算，助手沿用超窗后的新对话续接。手动压缩要求会话空闲，关闭自动压缩仍可手动交接。
+`ai.contextEngine` 在 OpenCode 1.19.0 初始化任务工作树、项目目录、空白演示文稿目录或助手对话目录时生效。只有活动尝试与助手当前物理会话接受请求级投影。受管会话关闭 OpenCode 的自动压缩与原生裁剪。AW 交接失败时仍可在原会话显式调用 OpenCode 压缩。自动压缩由请求前的投影大小和上次完成回复的输入账单触发，真实超窗时同轮只允许压缩后重试一次。关闭开关后，新任务沿用原配置，已受管尝试按完整历史检查预算，助手沿用超窗后的新对话续接。手动压缩要求会话空闲，关闭自动压缩仍可手动交接。
 
 `context_manager` 是内置角色「上下文管理员」。模型和档位在角色设置中指定，未选择模型时依次使用会话模型、`ai.defaultModel` 和 OpenCode 默认模型。请求估算初值为 4 字节/token，图片单独估算。详情中的分类估算还计入系统提示与工具定义，首轮用 AW 工具体积估计第三方 MCP 用量，后续按输入与缓存账单在 1.5–6 字节/token 间校准。
 

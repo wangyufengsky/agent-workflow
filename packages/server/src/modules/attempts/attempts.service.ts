@@ -53,7 +53,6 @@ import {
   sessionPermissionRules,
 } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
-import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillsService } from '../skills/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import { watchSessions } from './attempts.reactions.ts';
@@ -86,7 +85,6 @@ export type AttemptsServiceDeps = AttemptStateDeps & {
   readonlyPolicy(kind: AttemptKind, id: string): ReadonlyPermissionPolicy | undefined;
   skills: SkillsService;
   taskSkills(taskId: string): SkillSnapshot[];
-  settings: SettingsService;
   prompts: Prompts;
   projects: Pick<ProjectsService, 'allowedBash' | 'rememberBash'>;
   slots: ModelSlots;
@@ -735,9 +733,15 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
         stopped: a.error?.code === ErrorCode.AttemptContextBudget,
       };
     },
-    manageContext(sessionId: string, model: string) {
+    contextNotice(id: string, event: TranscriptSystemEvent, detail?: string) {
+      record(mustFind(id), [systemEntry(event, detail)]);
+    },
+    manageContext(sessionId: string, model: string, nativeReason?: string) {
       const s = state.live.get(sessionId);
-      if (s) s.contextModel = model;
+      if (!s) return;
+      s.contextModel = model;
+      if (nativeReason) s.nativeReason = nativeReason;
+      else delete s.pendingPrompt;
     },
     blockContext: reactions.blockContext,
     useSkill(id: string, input: UserSkillInput, signal?: AbortSignal) {

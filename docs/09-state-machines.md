@@ -174,9 +174,9 @@ stateDiagram-v2
 | 依赖变化 | `deps_unmet`：暂停调整使 `ready` 节点多了未完成的依赖 → `pending` |
 | 重启恢复 | `running`/`verifying` 的节点：其尝试标 `interrupted`，节点回 `ready`（不消耗预算）；等待阻塞问题答案的 `waiting_input` 保持不变（opencode 会话持久化，回答后在同一会话继续）；等待权限的 `waiting_input` 回 `ready`（权限请求随 opencode 进程失效，条目 dismiss） |
 
-受管会话请求前若触及可用窗口，先同步压缩。Provider 返回 `ContextOverflowError` 后，在原会话空闲且没有未决审批时等待旧 runner 释放，调用上下文管理员压缩并发送一次续跑指令。压缩期间的 idle 不催办。恢复失败、同一轮再次真实超窗，或手动停用后原文超限时触发 `ATTEMPT_CONTEXT_BUDGET`，经 `session_error` 结束尝试，节点经 `attempt_failed` 直接进入 `failed`，等待手动重试。有未决审批时先保持等待，已接受的提交继续生效。
+受管会话请求前若触及可用窗口，先同步压缩。Provider 返回 `ContextOverflowError` 后，在原会话空闲且没有未决审批时等待旧 runner 释放，调用上下文管理员压缩并发送一次续跑指令。压缩期间的 idle 不催办。管理员输入超限可缩批。交接失败时显式调用原会话的原生压缩，等成功摘要落地再发送续跑消息。预压缩失败也走这条路径，先登记原因并退出旧请求。两种压缩均失败时，记录双方诊断并按会话错误结束。恢复后同一轮再次真实超窗，或手动停用后原文超限时触发 `ATTEMPT_CONTEXT_BUDGET`，经 `session_error` 结束尝试，节点经 `attempt_failed` 直接进入 `failed`，等待手动重试。有未决审批时先保持等待，已接受的提交继续生效。
 
-受管助手每轮遇到真实超窗时，等待旧请求结束，在同一物理会话使用交接摘要和近期原文续跑一次。关闭开关、压缩失败或重发后再次溢出时，记录原有超窗结果，保留用户输入供「继续新对话」使用。
+受管助手每轮遇到真实超窗时，等待旧请求结束，在同一物理会话使用交接摘要和近期原文续跑一次。管理员交接失败时沿用原生压缩路径。续跑产生新工具结果后再次触发的预压缩独立处理，同一请求不会因估算偏大重复压缩。关闭开关、压缩失败或重发后再次溢出时，记录原有超窗结果，保留用户输入供「继续新对话」使用。
 
 **`result_submitted` 的目标选择**：有 `acceptance.checks` → `verifying`；否则需要人工验收 → `awaiting_acceptance`；否则 → `done`。`checks_passed` 同理（需人工验收 → `awaiting_acceptance`，否则 `done`）；除上述上下文阻断外，`checks_failed` / `attempt_failed` 有预算 → `ready`，无预算 → `failed`；`check_unrunnable` → `failed`；`recheck` → `verifying`；`interrupted`（重启恢复）→ `ready`。
 

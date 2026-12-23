@@ -448,6 +448,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     sessions,
     roles: roles.service,
     settings: settings.service,
+    notify(owner, event, detail) {
+      if (owner.kind === 'assistant') assistant.service.contextNotice(owner.id, event, detail);
+      else attempts.service.contextNotice(owner.id, event, detail);
+    },
     published(owner, sessionId) {
       snapshots.delete(sessionId);
       if (owner.kind === 'assistant') assistant.service.publish(owner.id);
@@ -988,7 +992,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   const stopWatchingContext = opencode.subscribe((event) => {
     if (event.type === OpencodeEventType.Compacted || event.type === OpencodeEventType.Deleted) {
       snapshots.delete(event.sessionId);
-      compactions.clear(event.sessionId);
+      if (event.type === OpencodeEventType.Deleted) compactions.clear(event.sessionId);
+      else compactions.onCompacted(event.sessionId);
     }
   });
   server.addHook('preClose', async () => {
@@ -997,10 +1002,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   registerContextRoutes(server, {
     recallTool: currentRecallTool,
     edit: (owner, event) => assistant.service.developmentHistory.edit(owner.id, event),
-    manage: (owner, sessionId, model) =>
+    manage: (owner, sessionId, model, reason) =>
       owner.kind === 'attempt'
-        ? attempts.service.manageContext(sessionId, model)
-        : assistant.service.manageContext(owner.id, model),
+        ? attempts.service.manageContext(sessionId, model, reason)
+        : assistant.service.manageContext(owner.id, model, reason),
     snapshots,
     compactions,
     signal: (owner, sessionId) =>

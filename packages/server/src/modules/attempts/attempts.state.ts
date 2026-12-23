@@ -25,6 +25,7 @@ import type { Logger } from '../../core/logger.ts';
 import type { InboxService } from '../inbox/index.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
 import type { ModelRef, OpencodeClient, OpencodeEvent, OpencodeEventType, PromptImage } from '../opencode/index.ts';
+import type { SettingsService } from '../settings/index.ts';
 import type { SkillRuntime } from '../skills/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import { type Attempt, createAttemptsRepo } from './attempts.repo.ts';
@@ -77,7 +78,10 @@ export type LiveSession = {
   /** 发送已被预算阻断。未决审批完成后结束尝试。 */
   budgetBlocked: boolean;
   contextModel?: string;
-  recovery?: { phase: 'compacting' | 'resuming' | 'spent'; messageId: string };
+  nativeReason?: string;
+  /** 只有首次预算上报之前的输入尚未到达模型。 */
+  pendingPrompt?: { text: string; images: readonly PromptImage[] | undefined };
+  recovery?: { phase: 'compacting' } | { phase: 'resuming' | 'spent'; messageId: string };
   /** OpenCode may recover from this error by compacting before the session goes idle. */
   contextOverflow: Extract<OpencodeEvent, { type: typeof OpencodeEventType.Error }> | null;
   /** Answers to send at the next opportunity (the session was busy, or other questions are still open). */
@@ -108,6 +112,7 @@ export type AttemptSignal = {
 };
 
 export type AttemptStateDeps = {
+  settings: SettingsService;
   db: Db;
   unit: UnitOfWork;
   clock: Clock;
@@ -130,7 +135,17 @@ export const systemEntry = (event: TranscriptSystemEvent, detail?: string): NewT
 });
 
 /** What the attempt service and its session reactions share: records, live sessions and the transition helper. */
-export function createAttemptState({ db, unit, clock, log, opencode, inbox, transcripts, slots }: AttemptStateDeps) {
+export function createAttemptState({
+  db,
+  unit,
+  clock,
+  log,
+  opencode,
+  inbox,
+  transcripts,
+  slots,
+  settings,
+}: AttemptStateDeps) {
   const repo = createAttemptsRepo(db);
   /** By opencode session id. */
   const live = new Map<string, LiveSession>();
@@ -313,6 +328,7 @@ export function createAttemptState({ db, unit, clock, log, opencode, inbox, tran
             signal: session.permissionStop.signal,
           })
         : session.system;
+      if (settings.get('ai.contextEngine')) session.pendingPrompt = { text, images };
       await opencode.prompt({
         ...(messageId === undefined ? {} : { messageId }),
         sessionId: session.sessionId,

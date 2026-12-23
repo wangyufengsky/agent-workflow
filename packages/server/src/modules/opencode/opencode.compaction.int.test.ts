@@ -1,4 +1,5 @@
 import {
+  AppError,
   abortAssistantOp,
   CONTEXT_MANAGER_ROLE_KEY,
   compactAssistantOp,
@@ -6,6 +7,7 @@ import {
   deleteConversationOp,
   ErrorCode,
   getModelSlotsOp,
+  getSettingsOp,
   listCompactionsOp,
   MCP_SESSION_ARG,
   ServerEventType,
@@ -17,17 +19,20 @@ import { estimatedTokens, filterCompacted } from '@aw/shared/context';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { createFakeClock } from '../../../test/helpers/clock.ts';
+import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { OpencodeEventType } from './opencode.events.ts';
 
 let t: TestApp;
+let clock: FakeClock;
 let id: string;
 const main = 'opencode/fake-model-2';
 const manager = 'opencode/fake-model';
 
 beforeEach(async () => {
-  t = await createTestApp({ clock: createFakeClock() });
+  clock = createFakeClock();
+  t = await createTestApp({ clock });
   await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1, 'ai.defaultModel': manager });
   id = (await t.call(createConversationOp, { modelPreference: { model: main, variant: null } })).body.id;
 });
@@ -122,6 +127,7 @@ it('同一时刻连续三次滚动，只折叠新增区间且原文保留，管�
     expect(request).toMatchObject({ model: { providerId: 'opencode', modelId: 'fake-model' }, efforts: [effort] });
     expect(request?.text).toContain(`source-${n - 1}`);
     expect(request?.text).not.toContain(`source-${n}`);
+    expect(request?.text).toMatch(/<\/(?:new_)?history>$/);
     if (n === 1) expect(request?.text).toMatch(/^<history>/);
     else {
       expect(request?.text).toContain(`<previous_summary>handoff-${n - 1}</previous_summary>\n<new_history>`);
@@ -187,4 +193,96 @@ it('管理员窗口小于源文本时分批交接，中途失败不发布半份�
   }
   expect(await list()).toMatchObject([{ summaryText: `summary-${calls.mock.calls.length}` }]);
   expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+});
+
+it('中间批超限仅拆分未交接的字符，已成功的批次不重做，最终整份发布', async () => {
+  const spec = t.fake.models.find((m) => m.modelId === 'fake-model-2');
+  if (!spec) throw new Error('Missing model');
+  spec.contextLimit = 10000;
+  spec.inputBudget = 8000;
+  const content = '一段🍉mixed材料𠮷'.repeat(1460);
+  await completed(content);
+  const accepted: string[] = [];
+  const rejected: number[] = [];
+  t.fake.promptDocument = async ({ text }) => {
+    // 目录中的窗口大于真实入口。第二批开始只接受比原分块小得多的输入。
+    if (accepted.length && Buffer.byteLength(text) > 2600) {
+      rejected.push(Buffer.byteLength(text));
+      throw new AppError(ErrorCode.OpencodeRequestFailed, 'ContextOverflowError', { overflow: true });
+    }
+    if (accepted.length) expect(text).toContain(`<previous_summary>step${accepted.length}</previous_summary>`);
+    // 历史可能只有半条消息。末尾的交接要求要在资料区之外，避免执行片段自身的指令。
+    expect(text).toMatch(/<\/(?:new_)?history>\n.*交接摘要/);
+    const block = /<(?:new_)?history>([\s\S]+)<\/(?:new_)?history>/.exec(text)?.[1];
+    if (!block) throw new Error('Missing history');
+    accepted.push(block);
+    return `step${accepted.length}`;
+  };
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  expect(rejected.length).toBeGreaterThan(1);
+  expect(accepted.slice(1).every((s) => Buffer.byteLength(s) < 2600)).toBe(true);
+  expect(accepted.join('').split(content)).toHaveLength(2);
+  expect(accepted.join('')).not.toContain('\uFFFD');
+  expect(await list()).toMatchObject([{ summaryText: `step${accepted.length}` }]);
+});
+
+it('单批时限默认不额外限制，显式设定后中止私有会话，原生交接仍可使用唯一名额', async () => {
+  await completed('history');
+  expect((await t.call(getSettingsOp, {})).body['ai.compactionTimeoutSeconds']).toBe(0);
+  await t.call(updateSettingsOp, { 'ai.compactionTimeoutSeconds': 120 });
+  const entered = Promise.withResolvers<AbortSignal>();
+  t.fake.promptDocument = ({ signal }) => {
+    if (!signal) throw new Error('Missing signal');
+    entered.resolve(signal);
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  };
+  const origin = source();
+  const native = vi.spyOn(t.fake, 'summarize').mockResolvedValue({ retainedInput: false });
+  const waiting = t.call(compactAssistantOp, { id });
+  const signal = await entered.promise;
+  clock.advance(119999);
+  expect(signal.aborted).toBe(false);
+  clock.advance(1);
+  expect(signal.aborted).toBe(true);
+  expect((await waiting).status).toBe(204);
+  expect(native.mock.calls.map(([request]) => request.sessionId)).toEqual([origin.sessionId]);
+  expect(JSON.stringify(t.app.services.assistant.transcript(id, 0))).toContain('timed out after 120s');
+  expect(await list()).toEqual([]);
+  expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+});
+
+it('原生事件先到但摘要无效时保留上一交接，显示双方诊断并释放模型名额', async () => {
+  await completed('first');
+  await completed('recent');
+  t.fake.enqueue(script().text('saved handoff'), { title: 'Context summary' });
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  const saved = await list();
+  expect(saved).toHaveLength(1);
+  await completed('new evidence');
+  t.fake.promptDocument = async () => {
+    throw new AppError(ErrorCode.OpencodeRequestFailed, 'Service refused: key missing');
+  };
+  t.fake.summarize = async ({ sessionId }) => {
+    t.fake.replay([{ type: OpencodeEventType.Compacted, sessionId }]);
+    throw new AppError(ErrorCode.OpencodeRequestFailed, 'Empty native summary');
+  };
+  const result = await t.call(compactAssistantOp, { id });
+  expect(result.status).toBe(502);
+  expect(result.body).toMatchObject({
+    error: { message: expect.stringMatching(/Service refused.*Empty native summary/) },
+  });
+  expect(await list()).toEqual(saved);
+  expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+});
+
+it('单独配置的管理员模型引用无效，仍由当前主模型原生压缩', async () => {
+  await completed('history');
+  const role = t.app.services.roles.getByKey(CONTEXT_MANAGER_ROLE_KEY);
+  expect((await t.call(updateRoleOp, { id: role.id, model: 'old-invalid-name' })).status).toBe(200);
+  const native = vi.spyOn(t.fake, 'summarize').mockResolvedValue({ retainedInput: false });
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  expect(native).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ model: { providerId: 'opencode', modelId: 'fake-model-2' } }),
+  );
+  expect(JSON.stringify(t.app.services.assistant.transcript(id, 0))).toContain('Model must be provider/model');
 });

@@ -1,15 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { BuiltinRoleKey } from '@aw/builtin';
-import { AppError, ErrorCode, modelEfforts } from '@aw/shared';
+import { AppError, ErrorCode, modelEfforts, type RoleDTO, TranscriptSystemEvent } from '@aw/shared';
 import {
   activeWindow,
   type Compaction,
   compactionBudget,
   estimatedTokens,
   filterCompacted,
-  hasModelContent,
-  MAX_SUMMARY_CHARS,
-  type Messages,
   selectCompactionBoundary,
 } from '@aw/shared/context';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
@@ -19,8 +16,11 @@ import type { RolesService } from '../roles/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { contextCompactions as table } from './context-compactions.table.ts';
 import { type OpencodeClient, type OpencodeModel, parseModelRef } from './opencode.client.ts';
+import { fold } from './opencode.compaction-batches.ts';
+import { canUseNative, compactionReason, failureReason, summaryFailure } from './opencode.compaction-errors.ts';
 import type { ContextOwner } from './opencode.context-owner.ts';
 import { type SessionDispatcher, SessionPurpose } from './opencode.dispatch.ts';
+import { OpencodeEventType } from './opencode.events.ts';
 
 type Job = {
   owner: ContextOwner;
@@ -39,60 +39,9 @@ type Deps = {
   sessions: SessionDispatcher;
   roles: RolesService;
   settings: SettingsService;
+  notify(owner: ContextOwner, event: TranscriptSystemEvent, detail?: string): void;
   published(owner: ContextOwner, sessionId: string): void;
 };
-
-function shortened(output: string, limit: number) {
-  const chars = Array.from(output);
-  if (chars.length <= limit) return output;
-  const side = Math.floor((limit - 10) / 2);
-  return `${chars.slice(0, side).join('')}\n[…省略…]\n${chars.slice(-side).join('')}`;
-}
-
-/** 只提供实际对话和工具材料。历史里的结束标签不能关闭外层数据区。 */
-function formatMessage({ info, parts }: Messages[number]) {
-  const content = [];
-  for (const p of parts) {
-    if (p.type === 'text' && !p.ignored) content.push({ text: p.text });
-    if (p.type === 'file') content.push({ file: p.filename, mime: p.mime });
-    if (p.type !== 'tool') continue;
-    const { state } = p;
-    const output = state.status === 'completed' ? state.output : state.status === 'error' ? state.error : state.status;
-    content.push({ partId: p.id, tool: p.tool, input: state.input, output: shortened(output, 4000) });
-  }
-  return `${JSON.stringify({ role: info.role, messageId: info.id, content }).replaceAll('<', '\\u003c')}\n`;
-}
-
-function* blocks(messages: Messages, capacity: number) {
-  let block = '',
-    size = 0;
-  for (const message of messages) {
-    if (!hasModelContent(message)) continue;
-    const line = formatMessage(message);
-    if (size + Buffer.byteLength(line) <= capacity) {
-      size += Buffer.byteLength(line);
-      block += line;
-      continue;
-    }
-    for (const char of line) {
-      const bytes = Buffer.byteLength(char);
-      if (size + bytes > capacity) {
-        yield block;
-        block = '';
-        size = 0;
-      }
-      size += bytes;
-      block += char;
-    }
-  }
-  if (block) yield block;
-}
-
-function inputText(summary: string | undefined, history: string) {
-  return summary === undefined
-    ? `<history>${history}</history>`
-    : `<previous_summary>${summary.replaceAll('</previous_summary>', '&lt;/previous_summary>')}</previous_summary>\n<new_history>${history}</new_history>`;
-}
 
 function windowSize(spec?: OpencodeModel) {
   return compactionBudget(spec?.contextLimit, spec?.outputLimit, spec?.inputBudget).usableContext;
@@ -106,52 +55,79 @@ function ownerFilter(sessionId: string, owner: ContextOwner) {
   );
 }
 
-async function fold(
-  { roles, sessions, opencode, settings }: Deps,
-  job: Job,
-  messages: Messages,
-  previous: Compaction | undefined,
+/** 重试属于压缩请求，不能把原生摘要正文或空闲事件当作任务进度。 */
+function watchRetries(
+  deps: Deps,
+  owner: ContextOwner,
+  sessionId: string,
   model: string,
-  spec?: OpencodeModel,
+  fail?: (reason: string) => void,
 ) {
-  const role = roles.getByKey(BuiltinRoleKey.ContextManager);
-  const system = role.prompt;
-  const available = Math.min(windowSize(spec), spec?.inputBudget ?? Infinity) * 4 - Buffer.byteLength(system) - 256;
-  // 每批都给上一份完整交接留空间。中间结果不落库、不提供给主模型。
-  const limit = Math.min(MAX_SUMMARY_CHARS, Math.floor(available / 8));
-  const capacity = available - Math.max(limit * 4, Buffer.byteLength(previous?.summaryText ?? ''));
-  if (limit <= 10 || capacity < 4)
-    throw new AppError(ErrorCode.AttemptContextBudget, 'No context available for history');
-  let summary = previous?.summaryText;
-  for (const block of blocks(messages, capacity)) {
-    const text = inputText(summary, block);
-    if (Buffer.byteLength(text) > available)
-      throw new AppError(ErrorCode.AttemptContextBudget, 'Handoff exceeds the context manager input budget');
-    const result = await sessions.call(
+  let retries = 0;
+  let last: string | undefined;
+  return deps.opencode.subscribe((event) => {
+    if (event.type !== OpencodeEventType.Retry && event.type !== OpencodeEventType.Stalled) return;
+    if (event.sessionId !== sessionId) return;
+    const reason =
+      event.type === OpencodeEventType.Stalled
+        ? 'SSE read timed out'
+        : compactionReason(event.message || 'Model request failed');
+    // 私有会话持续重试会耗尽主任务剩余时间。原生压缩沿用 OpenCode 的重试策略。
+    if (fail && ++retries > 2) return fail(reason);
+    if (last === reason) return;
+    last = reason;
+    deps.notify(owner, TranscriptSystemEvent.Retrying, `${model} · ${reason}`);
+  });
+}
+
+async function summarize(deps: Deps, job: Job, role: RoleDTO, model: string, text: string) {
+  const { sessions, opencode, settings, clock } = deps;
+  const stop = new AbortController();
+  const seconds = settings.get('ai.compactionTimeoutSeconds');
+  try {
+    return await sessions.call(
       {
         purpose: SessionPurpose.ContextSummary,
         title: 'Context summary',
         sourceDirectory: job.directory,
         sourceSessionId: job.sessionId,
         model,
+        signal: stop.signal,
         ...(job.parentSignal && { parentSignal: job.parentSignal }),
       },
-      async (worker) =>
-        opencode.promptDocument({
-          ...worker,
-          system,
-          text,
-          model: parseModelRef(model),
-          efforts: modelEfforts(settings.getAll(), role),
-        }),
+      async (worker) => {
+        const fail = (cause: string) => stop.abort(new AppError(ErrorCode.OpencodeRequestFailed, cause));
+        const cancel = seconds
+          ? clock.schedule(seconds * 1000, () => fail(`Context manager timed out after ${seconds}s`))
+          : undefined;
+        const unsubscribe = watchRetries(deps, job.owner, worker.sessionId, model, fail);
+        try {
+          const result = await opencode.promptDocument({
+            ...worker,
+            contextSummary: true,
+            system: role.prompt,
+            text,
+            model: parseModelRef(model),
+            efforts: modelEfforts(settings.getAll(), role),
+          });
+          worker.signal.throwIfAborted();
+          if (!result.trim())
+            throw new AppError(ErrorCode.OpencodeRequestFailed, 'The context manager returned an empty handoff');
+          return result;
+        } finally {
+          cancel?.();
+          unsubscribe();
+        }
+      },
     );
+  } catch (error) {
     job.parentSignal?.throwIfAborted();
-    if (!result.trim())
-      throw new AppError(ErrorCode.OpencodeRequestFailed, 'The context manager returned an empty handoff');
-    summary = shortened(result, limit);
+    stop.signal.throwIfAborted();
+    // 旧配置可能只保存了模型名。仅把私有管理员会话的模型配置错误交回主模型。
+    if (role.model && error instanceof AppError && error.code === ErrorCode.ValidationFailed)
+      throw new AppError(ErrorCode.AssistantModelUnavailable, error.message);
+    throw summaryFailure(error);
   }
-  if (!summary) throw new AppError(ErrorCode.AttemptContextBudget, 'No completed history to compact');
-  return summary;
 }
 
 async function compact(deps: Deps, job: Job, previous: Compaction | undefined) {
@@ -162,7 +138,8 @@ async function compact(deps: Deps, job: Job, previous: Compaction | undefined) {
     opencode.listModels(directory, parentSignal),
   ]);
   const sessionModel = job.model ?? settings.get('ai.defaultModel') ?? catalog.defaultModel;
-  const model = roles.getByKey(BuiltinRoleKey.ContextManager).model ?? sessionModel;
+  const role = roles.getByKey(BuiltinRoleKey.ContextManager);
+  const model = role.model ?? sessionModel;
   if (!model) throw new AppError(ErrorCode.AssistantModelUnavailable, 'Missing context manager model');
   const spec = (name?: string) => catalog.available.find((m) => `${m.providerId}/${m.modelId}` === name);
   const active = activeWindow(history);
@@ -175,7 +152,20 @@ async function compact(deps: Deps, job: Job, previous: Compaction | undefined) {
   const boundary = fresh[end];
   if (!boundary) throw new AppError(ErrorCode.AttemptContextBudget, 'No new completed messages to compact');
   const prior = start > 0 ? previous : undefined;
-  const summaryText = await fold(deps, job, fresh.slice(0, end + 1), prior, model, spec(model));
+  const manager = spec(model);
+  const inputLimit = Math.min(windowSize(manager), manager?.inputBudget ?? Infinity);
+  const summaryText = await fold(fresh.slice(0, end + 1), {
+    previous: prior?.summaryText,
+    system: role.prompt,
+    inputLimit,
+    summarize: (text) => summarize(deps, job, role, model, text),
+    resplit: (error, before, after) =>
+      deps.notify(
+        owner,
+        TranscriptSystemEvent.ContextResplit,
+        `${model} · ${before} B → ${after} B · ${failureReason(error)}`,
+      ),
+  });
   parentSignal?.throwIfAborted();
   if (trigger === 'auto' && !settings.get('ai.contextEngine'))
     throw new AppError(ErrorCode.AttemptContextBudget, 'Context management was disabled');
@@ -201,10 +191,69 @@ export function createContextCompactions(deps: Deps) {
   const latest = (sessionId: string, owner: ContextOwner) =>
     db.select().from(table).where(ownerFilter(sessionId, owner)).orderBy(desc(sql`rowid`)).limit(1).get();
 
+  const nativeJobs = new Map<string, Job>();
+  const resuming = new WeakSet<AbortSignal>();
+  const clear = (sessionId: string) => db.delete(table).where(eq(table.sessionId, sessionId)).run();
+  const run = (job: Job) => compact(deps, job, latest(job.sessionId, job.owner));
+  // transform 钩子仍占着原生 runner。只有完成或中止该请求后才能在同一会话调用 summarize。
+  async function whileIdle(job: Job, failure?: string) {
+    const { owner, sessionId, directory, parentSignal } = job;
+    if (!failure) {
+      try {
+        await run(job);
+        if (parentSignal) resuming.add(parentSignal);
+        return;
+      } catch (error) {
+        if (!canUseNative(error)) throw error;
+        failure = failureReason(error);
+      }
+    }
+    parentSignal?.throwIfAborted();
+    if (job.trigger === 'auto' && !deps.settings.get('ai.contextEngine'))
+      throw new AppError(ErrorCode.AttemptContextBudget, 'Context management was disabled');
+    deps.notify(owner, TranscriptSystemEvent.ContextNative, failure);
+    let native: { retainedInput: boolean };
+    let unsubscribe: (() => void) | undefined;
+    try {
+      const model =
+        job.model ??
+        deps.settings.get('ai.defaultModel') ??
+        (await deps.opencode.listModels(directory, parentSignal)).defaultModel;
+      if (!model) throw new AppError(ErrorCode.AssistantModelUnavailable, 'Missing native compaction model');
+      nativeJobs.set(sessionId, job);
+      unsubscribe = watchRetries(deps, owner, sessionId, model);
+      native = await deps.sessions.summarize({ sessionId, directory, model: parseModelRef(model) }, parentSignal);
+      parentSignal?.throwIfAborted();
+    } catch (error) {
+      parentSignal?.throwIfAborted();
+      const reason = failureReason(error);
+      deps.notify(owner, TranscriptSystemEvent.ContextFailed, reason);
+      throw new AppError(ErrorCode.OpencodeRequestFailed, `AW · ${failure} / OpenCode · ${reason}`);
+    } finally {
+      unsubscribe?.();
+      nativeJobs.delete(sessionId);
+    }
+    if (parentSignal) resuming.add(parentSignal);
+    // 成功后只使用原生边界，即便全局 SSE 的 session.compacted 还未到达。
+    clear(sessionId);
+    deps.published(owner, sessionId);
+    deps.notify(owner, TranscriptSystemEvent.ContextRecovered);
+    return native;
+  }
   return {
-    compact: (job: Job) => compact(deps, job, latest(job.sessionId, job.owner)),
+    compact: run,
+    whileIdle,
+    nativeOwner(sessionId: string, directory: string) {
+      const job = nativeJobs.get(sessionId);
+      return job?.directory === directory ? job.owner : undefined;
+    },
+    resuming,
     latest,
-    clear: (sessionId: string) => db.delete(table).where(eq(table.sessionId, sessionId)).run(),
+    clear,
+    onCompacted(sessionId: string) {
+      // 自己发起的原生压缩还需核实返回消息，不能只凭 SSE 提前丢掉上一份交接。
+      if (!nativeJobs.has(sessionId)) clear(sessionId);
+    },
     list: (sessionId: string, owner: ContextOwner) =>
       db.select().from(table).where(ownerFilter(sessionId, owner)).orderBy(sql`rowid`).all(),
   };

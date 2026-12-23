@@ -12,6 +12,7 @@ import { parseInput } from '../../core/http/errors.ts';
 import { hasToken } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { ContextCompactions } from './opencode.compaction.ts';
+import { canUseNative, failureReason } from './opencode.compaction-errors.ts';
 import { OPENCODE_CONTEXT_PATH } from './opencode.config.ts';
 import { type ContextOwner, ownerLog } from './opencode.context-owner.ts';
 
@@ -53,7 +54,7 @@ type ContextRoutes = {
   recallTool(owner: ContextOwner, sessionId: string, directory: string): Promise<string | undefined>;
   edit(owner: ContextOwner, event: z.infer<typeof editEvent>): Promise<void>;
   snapshots: ReturnType<typeof createBudgetSnapshots>;
-  manage(owner: ContextOwner, sessionId: string, model: string): void;
+  manage(owner: ContextOwner, sessionId: string, model: string, nativeReason?: string): void;
   token: string;
   enabled(): boolean;
   directoryManaged(path: string): boolean;
@@ -76,6 +77,8 @@ function recordBudget(deps: ContextRoutes, body: unknown) {
   const overBudgetWarning = data.limit !== null && effective > data.limit;
   const blocked = owner.kind === 'attempt' && !enabled && overBudgetWarning;
   if (enabled) deps.manage(owner, data.sessionId, data.model);
+  const signal = deps.signal(owner, data.sessionId);
+  if (signal) deps.compactions.resuming.delete(signal);
   deps.snapshots.set(data.sessionId, { ...data, receipt, overBudgetWarning, blocked });
   if (blocked) deps.block(owner, data.sessionId);
   deps.log.info({ ...data, ...ownerLog(owner), effective, overBudgetWarning, blocked }, 'context budget');
@@ -102,19 +105,23 @@ export function registerContextRoutes(server: FastifyInstance, deps: ContextRout
           const managed = deps.directoryManaged(directory);
           return { enabled: managed && deps.enabled(), managed };
         }
-        const owner = deps.owner(sessionId, directory);
+        const native = deps.compactions.nativeOwner(sessionId, directory);
+        const owner = native ?? deps.owner(sessionId, directory);
         if (!owner) return { enabled: false, ownerId: null };
-        const enabled = deps.enabled();
+        const enabled = !native && deps.enabled();
+        const signal = enabled && deps.signal(owner, sessionId);
         const recallTool = enabled ? await deps.recallTool(owner, sessionId, directory) : undefined;
         const row = deps.compactions.latest(sessionId, owner);
         return {
           enabled,
+          ...(native && { native: true }),
+          ...(signal && deps.compactions.resuming.has(signal) && { resuming: true }),
           kind: owner.kind,
           ownerId: owner.id,
           toolBytes: deps.toolBytes(owner.kind === 'attempt'),
           recallTool,
           ...(row &&
-            (enabled || row.trigger === 'manual') && {
+            (enabled || native || row.trigger === 'manual') && {
               compaction: {
                 id: row.id,
                 boundaryMessageId: row.boundaryMessageId,
@@ -130,7 +137,15 @@ export function registerContextRoutes(server: FastifyInstance, deps: ContextRout
         const parentSignal = owner && deps.signal(owner, sessionId);
         if (!deps.enabled() || !owner || owner.id !== ownerId || !parentSignal)
           throw new AppError(ErrorCode.McpToolNotAllowed, 'No active owner for compaction');
-        return deps.compactions.compact({ sessionId, directory, model, owner, parentSignal, trigger: 'auto' });
+        try {
+          return await deps.compactions.compact({ sessionId, directory, model, owner, parentSignal, trigger: 'auto' });
+        } catch (error) {
+          if (!canUseNative(error) || parentSignal.aborted || !deps.enabled()) throw error;
+          // 与预算阻断一样，先登记再让插件退出，不能靠 UnknownError 的字符串或事件顺序判断。
+          const reason = failureReason(error);
+          deps.manage(owner, sessionId, model, reason);
+          throw new AppError(ErrorCode.OpencodeRequestFailed, reason);
+        }
       });
       routes.post('/budget', async (req) => recordBudget(deps, req.body));
     },

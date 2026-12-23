@@ -85,7 +85,13 @@ export function projectWindow(
 ) {
   const base = filterCompacted(messages, compaction);
   const anchor = base !== messages && compaction ? compaction.boundaryMessageId : null;
-  const since = anchor === null ? undefined : compaction?.createdAt;
+  // V1 把保留尾段移到原生摘要之后，尾段里的旧账单不能再次触发压缩。
+  const native =
+    anchor === null
+      ? messages.findLast(({ info }) => info.role === 'assistant' && info.summary && info.finish && !info.error)?.info
+      : undefined;
+  const since =
+    native?.role === 'assistant' ? native.time.completed : anchor === null ? undefined : compaction?.createdAt;
   const sent = previous?.anchor === anchor ? previous : undefined;
   const beforePrune = isOverflow(base, usable, since, sent);
   const projected = Number.isFinite(usable) ? prune(base, usable, recallTool, beforePrune) : base;
