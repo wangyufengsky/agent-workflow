@@ -106,6 +106,8 @@ export const SETTINGS_COPY = {
   bashAsk: '只放行只读命令，其余询问我',
   nodesPerTask: '每个任务同时进行的步骤数',
   maxAttempts: '每个步骤最多尝试次数',
+  compactionTimeout: '上下文管理员单批时限（秒）',
+  compactionTimeoutHint: '设为 0 时不额外限时。超时后改用 OpenCode 在原会话压缩，任务或对话原有的时限仍然生效。',
   timeoutMinutes: '任务尝试／助手单轮的时限（分钟）',
   timeoutHint:
     '等待你确认权限、回答问题，以及模型服务不可用、opencode 重试期间都暂停计时，之后继续剩余时限；助手超时停止，不会自动重试。修改后从下一轮生效。',

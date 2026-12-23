@@ -6,6 +6,7 @@ import {
   calibrate,
   compactionBudget,
   DEFAULT_BYTES_PER_TOKEN,
+  filterCompacted,
   historySize,
   type Messages,
   modelInputBudget,
@@ -19,6 +20,8 @@ type Size = ReturnType<typeof historySize>;
 type Scope = {
   enabled: boolean;
   managed?: boolean;
+  native?: boolean;
+  resuming?: boolean;
   kind?: 'attempt' | 'assistant';
   ownerId?: string | null;
   toolBytes?: number;
@@ -140,7 +143,13 @@ function contextBridge(ctx: PluginInput, api: string, token: string) {
       headers,
       body: JSON.stringify({ directory, ...data }),
     });
-    if (!res.ok) throw new Error(`AW context ${path} unavailable: ${res.status}`);
+    if (!res.ok) {
+      if (path === 'compact' && res.headers.get('content-type')?.includes('application/json')) {
+        const { error } = (await res.json()) as { error?: { message?: string } };
+        if (error?.message) throw new Error(`AW context compact: ${error.message}`);
+      }
+      throw new Error(`AW context ${path} unavailable: ${res.status}`);
+    }
     return (await res.json()) as T;
   }
 
@@ -154,6 +163,13 @@ function contextBridge(ctx: PluginInput, api: string, token: string) {
   return { scope, post, windowFor, automatic: false, estimates: new Map<string, Estimate>() };
 }
 type ContextBridge = ReturnType<typeof contextBridge>;
+
+// V1 持有数组引用。完整投影准备就绪后再原地替换，不触碰原消息对象。
+function replaceWindow(messages: Messages, projected: Messages) {
+  if (projected === messages) return;
+  Object.assign(messages, projected);
+  messages.length = projected.length;
+}
 
 async function transform(
   messages: Messages,
@@ -174,6 +190,12 @@ async function transform(
     estimates.delete(sessionId);
     return;
   }
+  if (state.native) {
+    // 原生压缩也调用 transform。沿用有效交接，避免把已退出窗口的全部历史重新塞回压缩模型。
+    estimates.delete(sessionId);
+    replaceWindow(messages, filterCompacted(messages, compaction));
+    return;
+  }
   const model = `${user.model.providerID}/${user.model.modelID}`;
   const prior = estimates.get(sessionId);
   const previous = prior?.model === model ? prior : undefined;
@@ -186,7 +208,8 @@ async function transform(
       : undefined;
   const project = (boundary?: Compaction) => projectWindow(messages, enabled ? usable : Infinity, tool, boundary, sent);
   let view = project(compaction);
-  if (enabled && view.overflow) {
+  // 恢复后的首个请求仍做裁剪和计量，避免因估算偏大在发出前反复交接。
+  if (enabled && view.overflow && !state.resuming) {
     const next = await post<Compaction>('compact', { sessionId, ownerId, model });
     view = project(next);
   }
@@ -203,11 +226,7 @@ async function transform(
     after: historySize(view.projected),
     system: 0,
   });
-  // V1 持有数组引用。完整投影准备就绪后再原地替换，不触碰原消息对象。
-  if (view.projected !== messages) {
-    Object.assign(messages, view.projected);
-    messages.length = view.projected.length;
-  }
+  replaceWindow(messages, view.projected);
 }
 
 export function contextHooks(ctx: PluginInput, api: string, token: string): Hooks {

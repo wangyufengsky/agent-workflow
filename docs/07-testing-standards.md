@@ -121,6 +121,10 @@ Node 24 的集成测试进程暂用 `--no-wasm-code-gc`：Office 源码 worker �
 | J43 | 统一导航与任务创建（52，`unified-workflows.browser.spec.ts`）核对侧栏、常用六个流程、更多流程、浏览器测试授权范围随输入变化而失效、切到安全审查及「更多」里的原业务入口。J16 另查任务页的本周一行 | 浏览器 |
 | J44 | 项目的 AGENTS.md（40，AM-02，`project-agents-md.browser.spec.ts`）：项目详情没有 AGENTS.md → 预览规则 → 写补充说明 →「让 AI 生成」→ 任务页 → FakeOpencode 两步与评审完成 → 合并到 main → 面板显示默认分支上的新内容、按钮变为「让 AI 补充」 | 浏览器 |
 
+`opencode.compaction-recovery.oc.test.ts` 使用真实 OpenCode、独立数据库和本机脚本模型，验证超限缩批、暂时与持续故障、原生压缩成功和失败、单批超时、同会话连续工具执行、首条指令恢复、章节提交、手动交接和取消后重新提问。`settings-compaction.browser.spec.ts` 验证时限启用和恢复零值。构建后运行 `pnpm exec playwright test context-recovery.electron --project electron`，用真实桌面和 OpenCode 核对脱敏诊断、压缩后用量、原会话回复与刷新后的记录。
+
+单独运行 `pnpm test:live context-recovery` 可验证真实推理。临时管理员接口返回 401，原生摘要和后续回答都必须包含本次随机标记，并且会话 ID 保持不变。使用 `AW_OC_TEST_MODEL` 选择本机已配置的模型，需给该模型预留足以容纳助手工具定义的输入空间。
+
 UX-01…UX-03 回归：`task.browser.spec.ts` 验证流程图前置、键盘折叠、跳转及三种窗口尺寸下的长流程；`task-requirements.browser.spec.ts` 验证保存并重验；`task-delivery.browser.spec.ts` 和 `task-page-check.browser.spec.ts` 验证交付后 diff、读取当次命令输出和放大核验截图。真实 OpenCode 的任务诊断 skill 加载用本地脚本模型验证。
 
 UX-04、UX-05、UX-08 回归：`shell-assistant-project.browser.spec.ts` 验证项目预选、主页到侧栏保留归属和返回原会话；`shell-assistant-continuation.browser.spec.ts` 验证明确溢出后续接、选择附件、重载后编辑输入、来源回看和侧栏主动续接；`project-overview.browser.spec.ts` 验证按项目筛选、近期状态更新、旧待处理任务优先显示，以及窄屏和详情入口。助手的 SQLite / FakeOpencode 集成验证历史截止、连续续接、来源删除、重启、原权限和确认卡隔离。

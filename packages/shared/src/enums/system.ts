@@ -114,6 +114,10 @@ export const TranscriptSystemEvent = {
   Retrying: 'retrying',
   /** The request overflowed; OpenCode can still compact and continue in this session. */
   ContextOverflow: 'context_overflow',
+  ContextResplit: 'context_resplit',
+  ContextNative: 'context_native',
+  ContextRecovered: 'context_recovered',
+  ContextFailed: 'context_failed',
   /** The model service sent nothing for opencode's chunk timeout and the reply was cut off (D217). */
   ModelStalled: 'model_stalled',
   ResultSubmitted: 'result_submitted',

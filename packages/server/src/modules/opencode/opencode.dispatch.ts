@@ -15,7 +15,7 @@ import {
 import type { Clock } from '../../core/clock.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
-import type { CreateSessionInput, OpencodeClient } from './opencode.client.ts';
+import type { CreateSessionInput, ModelRef, OpencodeClient } from './opencode.client.ts';
 import { OpencodeEventType } from './opencode.events.ts';
 
 export const SessionPurpose = {
@@ -329,6 +329,12 @@ export function createSessionDispatcher({
       return callPrepared(input, run, async () => undefined);
     },
     callPrepared,
+    // 原生压缩使用已有会话，手动操作独占名额，自动操作借用主会话名额。
+    summarize(input: { sessionId: string; directory: string; model: ModelRef }, parentSignal?: AbortSignal) {
+      return dispatch({ slot: slotFor(SessionPurpose.ContextSummary, parentSignal) }, (signal) =>
+        opencode.summarize({ ...input, signal }),
+      );
+    },
     /** The owner persists one session ID. Serialize actual requests, including first creation, by that owner. */
     objectTurn<T>(input: ObjectTurn, run: (session: Session) => Promise<T>): Promise<T> {
       shutdown.signal.throwIfAborted();
