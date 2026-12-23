@@ -53,6 +53,13 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
+### 全场景 Diff 侧栏、嵌套会话树、可写子会话与 Excel 脚本工作流（v2.0.13）
+
+- **全场景 Diff 侧栏升级。** 覆盖直连开发工作区、普通项目绑定会话与任务侧栏内嵌 Diff；提供紧凑增删行概览与 5 格比例条、`工作区 / 本轮` 范围切换、`流式全部 / 单文件` 视图、`统一 / 分栏` Diff 切换、文件实时筛选、可折叠清单、吸顶文件头（「查看当前文件」/「引用到对话」），并在 AI 改动文件后自动展开（手动关闭后同会话内不再反复弹出）。
+- **右上角顶栏收整与父子嵌套会话树。** 顶栏工具归并为清晰胶囊分组，进入子会话时顶栏展示可点击返回的父子面包屑（移除冗余的「委派详情」横幅）；左侧会话栏与右侧协作面板升级为可展开的树状嵌套视图，将委派子会话与关联的知识问答会话统一归拢至父会话下，委派详情支持直接内联追问子会话。
+- **可写嵌套会话对齐 Claude Code / Codex。** 同项目 `build` 子会话默认共享当前开发工作区（自动按目录排队避免并发写冲突）并继承父会话权限模式，同时支持 `isolated: true` 开启独立 Git 工作树；隔离工作树支持按基准提交全量预览（覆盖已提交、未提交与未跟踪改动）以及一键「应用并清理」「应用到当前工作区」「丢弃工作树」闭环；跨项目写操作仍保留一次人工确认。
+- **Excel 脚本工作流与上下文压缩恢复。** 支持经受管脚本工具与带版本 Skill 动作执行可核验的 Excel 批量处理；上下文压缩失败时自动在当前 OpenCode 会话恢复，减少对话中断。
+
 ### 长对话、任务过程与命令面板性能优化（v2.0.12）
 
 - **长对话。** 助手逐段回复时复用未变化的历史正文。新增的文件链接仍会更新，表格、知识引用和复制功能保持原样。
@@ -362,16 +369,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.12** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.13** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-2.0.12-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.12_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.12_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-2.0.12-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-2.0.12-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-2.0.12-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.0.13-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.13_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.13_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.0.13-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.0.13-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.0.13-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -418,7 +425,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_2.0.12_amd64.deb
+sudo apt install ./agent-workflow_2.0.13_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -426,8 +433,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-2.0.12-x86_64.AppImage
-./agent-workflow-2.0.12-x86_64.AppImage
+chmod +x agent-workflow-2.0.13-x86_64.AppImage
+./agent-workflow-2.0.13-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。
