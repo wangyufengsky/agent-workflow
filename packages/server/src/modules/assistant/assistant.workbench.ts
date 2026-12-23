@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { relative, sep } from 'node:path';
+import { lstat, readdir, readFile, stat } from 'node:fs/promises';
+import { relative, resolve, sep } from 'node:path';
 import {
   AppError,
   ATTACHMENT_BYTES_MAX,
@@ -22,7 +22,7 @@ import {
 import { implement } from '../../core/operations/operations.ts';
 import { linesOf, locateRepoFile } from '../../core/repo-files.ts';
 import { attachmentText } from '../attachments/index.ts';
-import { diffChangeFile, limitDiff, readStatus, runGit } from '../git/index.ts';
+import { diffChangeFile, limitDiff, parseNumstat, readStatus, runGit } from '../git/index.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 
 type Dependencies = Pick<AssistantServiceDeps, 'locks' | 'projects' | 'attachments'>;
@@ -150,18 +150,74 @@ export async function prepareAssistantMessage<
   return { ...message, attachmentIds: [...ids, ...saved.map((file) => file.id)] };
 }
 
+const UNTRACKED_STAT_MAX_BYTES = 1024 * 1024;
+type NumstatEntry = { additions: number | null; deletions: number | null };
+type LineStats = { additions: number; deletions: number };
+const isUnmerged = (code: string) => code.includes('U') || code === 'AA' || code === 'DD';
+
+async function numstatMap(cwd: string, args: string[]): Promise<Map<string, NumstatEntry>> {
+  const { stdout } = await runGit(args, { cwd });
+  return parseNumstat(stdout);
+}
+
+function combineNumstat(staged: NumstatEntry | undefined, unstaged: NumstatEntry | undefined): LineStats | undefined {
+  if (!staged && !unstaged) return undefined;
+  if (staged?.additions === null || staged?.deletions === null) return undefined;
+  if (unstaged?.additions === null || unstaged?.deletions === null) return undefined;
+  return {
+    additions: (staged?.additions ?? 0) + (unstaged?.additions ?? 0),
+    deletions: (staged?.deletions ?? 0) + (unstaged?.deletions ?? 0),
+  };
+}
+
+async function countUntrackedLines(cwd: string, path: string): Promise<LineStats | undefined> {
+  try {
+    const fullPath = resolve(cwd, path);
+    const info = await lstat(fullPath);
+    if (!info.isFile() || info.size > UNTRACKED_STAT_MAX_BYTES) return undefined;
+    const bytes = await readFile(fullPath);
+    if (bytes.includes(0)) return undefined;
+    if (bytes.length === 0) return { additions: 0, deletions: 0 };
+    let additions = 0;
+    for (const byte of bytes) {
+      if (byte === 0x0a) additions += 1;
+    }
+    if (bytes[bytes.length - 1] !== 0x0a) additions += 1;
+    return { additions, deletions: 0 };
+  } catch {
+    // 未跟踪文件在 status 与 stat 之间可能被移除、改为目录或不可读，跳过统计而不中断变更列表。
+    return undefined;
+  }
+}
+
 const status = (cwd: string) => readStatus(cwd, { readOnly: true, includeUntracked: 'all' });
 async function changes(cwd: string, originalPaths: string[]) {
   const { branch, commit, files } = await status(cwd);
+  if (!files.length) return { branch, commit, files: [] };
   const original = new Set(originalPaths);
-  return {
-    branch,
-    commit,
-    files: files.map((file) => ({
-      ...file,
-      original: original.has(file.path) || (file.oldPath !== undefined && original.has(file.oldPath)),
-    })),
-  };
+  const hasTracked = files.some((file) => file.code !== '??' && !isUnmerged(file.code));
+  const [stagedStats, unstagedStats] = hasTracked
+    ? await Promise.all([
+        numstatMap(cwd, ['--no-optional-locks', 'diff', '--cached', '--numstat', '-z', '-M', '--diff-filter=u']),
+        numstatMap(cwd, ['--no-optional-locks', 'diff', '--numstat', '-z', '-M', '--diff-filter=u']),
+      ])
+    : [new Map<string, NumstatEntry>(), new Map<string, NumstatEntry>()];
+  const items = await Promise.all(
+    files.map(async (file) => {
+      const stats =
+        file.code === '??'
+          ? await countUntrackedLines(cwd, file.path)
+          : isUnmerged(file.code)
+            ? undefined
+            : combineNumstat(stagedStats.get(file.path), unstagedStats.get(file.path));
+      return {
+        ...file,
+        original: original.has(file.path) || (file.oldPath !== undefined && original.has(file.oldPath)),
+        ...(stats ?? {}),
+      };
+    }),
+  );
+  return { branch, commit, files: items };
 }
 async function diff(cwd: string, path: string, side: WorkspaceDiffSide) {
   const file = (await status(cwd)).files.find((f) => f.path === path);
@@ -211,9 +267,11 @@ export function workbenchOperations(
         : browse(input, (cwd) => read(cwd, input.path)),
     ),
     implement(getWorkspaceChangesOp, (input) =>
-      scoped(input, (cwd) => changes(cwd, conversations.workspaceOf(input.id, input.workspaceId).originalPaths)),
+      browse(input, (cwd) =>
+        changes(cwd, input.workspaceId ? conversations.workspaceOf(input.id, input.workspaceId).originalPaths : []),
+      ),
     ),
-    implement(getWorkspaceDiffOp, (input) => scoped(input, (cwd) => diff(cwd, input.path, input.side))),
+    implement(getWorkspaceDiffOp, (input) => browse(input, (cwd) => diff(cwd, input.path, input.side))),
     implement(getAssistantTodosOp, ({ id }) => todos(id)),
     implement(listCompactionsOp, ({ id }) => conversations.listCompactions(id)),
     implement(compactAssistantOp, ({ id }) => conversations.compact(id)),

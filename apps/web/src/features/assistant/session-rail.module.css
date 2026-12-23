@@ -44,6 +44,10 @@
   background: var(--accent-fill);
   color: var(--accent-ink);
 }
+.item[data-ancestor] .select {
+  color: var(--ink-strong);
+  font-weight: 500;
+}
 .item[data-active]::before {
   content: "";
   position: absolute;
@@ -54,6 +58,160 @@
   border-radius: var(--r-pill);
   background: var(--accent);
   pointer-events: none;
+}
+.treeNode {
+  display: flex;
+  flex-direction: column;
+}
+.treeToggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 6px;
+  margin-inline-end: 2px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  color: var(--sub);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.treeToggle:hover,
+.treeToggle:focus-visible {
+  background: var(--fill-2);
+  color: var(--ink);
+  border-color: var(--line-3);
+}
+.treeToggle[data-live] {
+  color: var(--run);
+  border-color: var(--run-line);
+  background: color-mix(in srgb, var(--run) 12%, transparent);
+}
+.treeToggle[data-waiting] {
+  color: var(--wait);
+  border-color: var(--wait-line);
+  background: color-mix(in srgb, var(--wait) 14%, transparent);
+}
+.treeChildren {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-inline-start: 26px;
+  padding-inline-start: var(--s-2);
+  padding-block: 2px 4px;
+  border-inline-start: 1.5px solid var(--line-2);
+}
+.treeItem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  border-radius: var(--r-sm);
+}
+.treeItem::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--s-2) - 1px);
+  top: 50%;
+  width: 9px;
+  height: 1.5px;
+  background: var(--line-2);
+  pointer-events: none;
+}
+.treeItem[data-active] {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+}
+.treeItem[data-ancestor] .treeRow {
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+.treeRow {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 5px var(--s-2);
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  text-align: start;
+}
+.treeRow:hover,
+.treeRow:focus-visible {
+  background: var(--fill-2);
+  color: var(--ink);
+}
+.treeItem[data-active] .treeRow {
+  color: var(--accent-ink);
+  font-weight: 500;
+}
+.treeRow > span.ellipsis {
+  flex: 1;
+  min-width: 0;
+}
+.treeDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--muted);
+}
+.treeDot[data-tone="running"] {
+  background: var(--run);
+  animation: statusPulse 1.8s var(--ease) infinite;
+}
+.treeDot[data-tone="waiting"] {
+  background: var(--wait);
+}
+.treeDot[data-tone="failed"] {
+  background: var(--danger);
+}
+.treeDot[data-tone="done"] {
+  background: var(--muted);
+}
+.treeIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--done);
+}
+.treeIcon[data-tone="running"] {
+  color: var(--run);
+  animation: statusPulse 1.8s var(--ease) infinite;
+}
+.treeIcon[data-tone="waiting"] {
+  color: var(--wait);
+}
+.treeIcon[data-tone="failed"] {
+  color: var(--danger);
+}
+.treeTag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  font-size: 10px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--sub);
+  background: var(--fill-2);
+}
+.treeTag[data-kind="knowledge"] {
+  color: var(--done);
+  background: color-mix(in srgb, var(--done) 12%, transparent);
 }
 .item:hover,
 .more:hover,
@@ -170,10 +328,13 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .statusDot {
+  .statusDot,
+  .treeDot,
+  .treeIcon {
     animation: none;
   }
   .projectCount,
+  .treeToggle,
   .resize {
     transition: none;
   }

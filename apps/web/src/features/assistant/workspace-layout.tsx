@@ -233,7 +233,7 @@ export function WorkspaceRail({ conversation: c }: Props) {
           {tab.kind === 'context' && <WorkspaceContext conversation={c} />}
           {tab.kind === 'tools' && inWorkspace(c) && <WorkspaceToolsPane conversation={c} />}
           {panel === 'files' && <WorkspaceFiles conversation={c} />}
-          {panel === 'changes' && inWorkspace(c) && <WorkspaceChangesPane conversation={c} />}
+          {panel === 'changes' && (inWorkspace(c) || c.projectId !== null) && <WorkspaceChangesPane conversation={c} />}
           {tab.kind === 'terminal' &&
             (inWorkspace(c) ? <Terminal conversation={c} list={list} /> : <TerminalWorkspace conversation={c} />)}
           {tab.kind === 'browser' && (

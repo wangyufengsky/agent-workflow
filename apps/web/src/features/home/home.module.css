@@ -471,7 +471,7 @@
   --header-pad: var(--s-4);
   padding: var(--s-2) var(--header-pad);
   gap: var(--s-2);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 /* 分屏时只有最右侧的工作台标签栏与系统按钮相邻。 */
 .newChat > .header,
@@ -489,27 +489,224 @@
   flex: none;
 }
 .header .name {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
   flex: 1;
-  min-width: min(22%, 8rem);
+  min-width: min(22%, 7rem);
 }
 /* 长标题的切换按钮旁也保留一段可拖动的空白。 */
-.header .name > button {
+.header .name > button:last-of-type {
+  min-width: 0;
   max-width: max(var(--s-10), calc(100% - min(var(--s-12), var(--window-controls-width))));
+}
+.breadcrumbParent {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 11rem;
+  height: 26px;
+  gap: 2px;
+  padding: 0 7px 0 4px;
+  border-radius: var(--r-sm);
+  background: var(--fill-1);
+  border: 1px solid var(--line);
+  color: var(--sub);
+  font-size: var(--fs-sm);
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.breadcrumbParent:hover {
+  background: var(--fill-3);
+  color: var(--ink);
+}
+.breadcrumbSep {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--fs-sm);
+  user-select: none;
+}
+.headerActions {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: var(--s-2);
+}
+.headerContext {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 2px;
+  padding: 1px 2px;
+  border-radius: var(--r-sm);
+  background: var(--fill-1);
+  border: 1px solid var(--line);
+}
+.headerContext :global(.icon-btn) {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-xs);
+}
+.headerContext :global(.btn) {
+  height: 26px;
+  min-height: 26px;
+  padding-inline: var(--s-2);
+  border-radius: var(--r-xs);
+}
+.headerContext > button {
+  min-height: 26px;
+  height: 26px;
+  border-radius: var(--r-xs);
 }
 .project {
   --project-label-display: none;
+  min-width: 0;
   max-width: 100%;
 }
-.header .project {
-  max-width: 22%;
+.headerContext .project {
+  flex: 0 1 auto;
+  max-width: 11rem;
 }
 .project button[aria-haspopup="menu"] {
+  height: 26px;
+  min-height: 26px;
+  padding-inline: var(--s-2);
+  gap: var(--s-1);
+  border-radius: var(--r-xs);
   border-color: transparent;
   background: transparent;
   color: var(--sub);
 }
 .project button[aria-haspopup="menu"]:hover {
+  background: var(--fill-3);
+  color: var(--ink);
+}
+.headerCapsule {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+}
+.capsuleBtn,
+.capsulePill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 26px;
+  min-width: 26px;
+  gap: 4px;
+  border-radius: var(--r-xs);
+  color: var(--sub);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+.capsuleBtn {
+  padding-inline: 5px;
+}
+.capsulePill {
+  padding-inline: 7px;
+}
+.capsuleBtn:hover,
+.capsulePill:hover {
+  background: var(--fill-3);
+  color: var(--ink);
+}
+.capsuleBtn[aria-pressed="true"],
+.capsulePill[aria-pressed="true"] {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.capsuleBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.capsuleBtn[aria-pressed="true"] .capsuleBadge,
+.capsulePill[aria-pressed="true"] .capsuleBadge {
+  background: var(--bg-sunken);
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.headerDivider,
+.headerEdgeDivider {
+  flex: none;
+  width: 1px;
+  background: var(--line);
+}
+.headerDivider {
+  height: 14px;
+  margin-inline: 2px;
+}
+.headerEdgeDivider {
+  height: 18px;
+}
+.headerToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  color: var(--sub);
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.headerToggle:hover {
   background: var(--fill-2);
+  color: var(--ink);
+}
+.headerToggle[aria-pressed="true"] {
+  background: var(--fill-3);
+  color: var(--ink);
+}
+@container (max-width: 900px) {
+  .header {
+    gap: var(--s-1);
+    --header-pad: var(--s-3);
+  }
+  .headerActions {
+    gap: var(--s-1);
+  }
+  .breadcrumbParent {
+    max-width: 7rem;
+  }
+  .headerContext .project {
+    max-width: 8rem;
+  }
+  .capsuleLabel {
+    display: none;
+  }
+  .capsulePill {
+    padding-inline: 5px;
+  }
 }
 @container (max-width: 740px) {
   .composerArea:is([data-docked], [data-welcome]),
@@ -517,18 +714,25 @@
     padding-inline: var(--s-3);
   }
   .header {
-    gap: var(--s-1);
     --header-pad: var(--s-2);
   }
-  .header > :global(.btn) {
-    padding-inline: var(--s-2);
-    white-space: nowrap;
-  }
-  .header .project {
-    max-width: 20%;
+  .headerContext .project {
+    max-width: 6rem;
   }
   .header .project button[aria-haspopup="menu"] {
     padding-inline: var(--s-1);
-    gap: var(--s-1);
+    gap: 2px;
+  }
+}
+@container (max-width: 560px) {
+  .header {
+    flex-wrap: wrap;
+  }
+  .header .name {
+    min-width: calc(100% - var(--s-12));
+  }
+  .headerActions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }

@@ -13,12 +13,23 @@ import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery } from './assistant.queries.ts';
+import { allCollaborationsQuery } from './collaboration.queries.ts';
+import { openCollaboration } from './collaboration-status.ts';
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import { waitingFor } from './reading-position.ts';
 import styles from './session-rail.module.css';
-import { ProjectRow, SessionRow } from './session-rows.tsx';
+import {
+  knowledgeTone,
+  NestedDelegationRow,
+  type NestedKnowledgeItem,
+  NestedKnowledgeRow,
+  ProjectRow,
+  SessionRow,
+  status as sessionStatus,
+} from './session-rows.tsx';
 import { useVisitSession } from './session-search.ts';
 import { WorkspaceOverview } from './workspace-activity.tsx';
+import { tabKey, useWorkbench } from './workspace-state.ts';
 
 export { useSessionSearch } from './session-search.ts';
 
@@ -41,6 +52,7 @@ function useProjectPins() {
 export function useSessionRail(onVisit: () => void) {
   const projects = useQuery(projectsQuery);
   const query = useQuery(conversationsQuery);
+  const collaborations = useQuery(allCollaborationsQuery);
   const navigate = useNavigate();
   const visit = useVisitSession();
   const location = useRouterState({ select: (s) => s.location });
@@ -53,12 +65,87 @@ export function useSessionRail(onVisit: () => void) {
   const [nameOrder, sort] = useState(() => localStorage.getItem('aw.projects.sort') === 'name');
   const { pins, toggle } = useProjectPins();
   const [closed, fold] = useState<Record<string, boolean>>({});
+  const [nestedOverrides, setNestedOverrides] = useState<Record<string, boolean>>({});
   const [full, expand] = useState<string[]>([]);
   const all = query.data ?? [];
   const chats = new Map(all.map((c) => [c.id, c]));
   const selected = search.conversation ? chats.get(search.conversation) : undefined;
   let current = selected;
   while (current?.delegationParentId) current = chats.get(current.delegationParentId);
+  const activeParentWorkbench = useWorkbench(current?.id ?? '');
+  const activeKnowledgeId = (() => {
+    const activeTab = activeParentWorkbench.tabs.find((t) => tabKey(t) === activeParentWorkbench.active);
+    return activeTab?.kind === 'knowledge' ? activeTab.id : undefined;
+  })();
+  const childDelegations = new Map<string, AssistantConversationDTO[]>();
+  for (const c of all) {
+    if (c.archived || !c.delegationParentId) continue;
+    const bucket = childDelegations.get(c.delegationParentId);
+    if (bucket) bucket.push(c);
+    else childDelegations.set(c.delegationParentId, [c]);
+  }
+  const knowledgeByParent = new Map<string, NestedKnowledgeItem[]>();
+  const knowledgeDedup = new Map<string, NestedKnowledgeItem>();
+  for (const item of collaborations.data?.items ?? []) {
+    if (item.kind !== 'knowledge_conversation') continue;
+    const key = `${item.conversationId}:${item.id}`;
+    const prev = knowledgeDedup.get(key);
+    if (!prev || prev.updatedAt < item.updatedAt) knowledgeDedup.set(key, item);
+  }
+  for (const item of knowledgeDedup.values()) {
+    const bucket = knowledgeByParent.get(item.conversationId);
+    if (bucket) bucket.push(item);
+    else knowledgeByParent.set(item.conversationId, [item]);
+  }
+  for (const items of knowledgeByParent.values()) items.sort((a, b) => b.updatedAt - a.updatedAt);
+
+  function subtreeMeta(parentId: string, seen: Set<string>): { live: boolean; waiting: boolean; hasSelected: boolean } {
+    let live = false;
+    let waiting = false;
+    let hasSelected = false;
+    if (seen.has(parentId)) return { live, waiting, hasSelected };
+    const nextSeen = new Set(seen);
+    nextSeen.add(parentId);
+    for (const child of childDelegations.get(parentId) ?? []) {
+      if (child.id === selected?.id) hasSelected = true;
+      const st = sessionStatus(child);
+      if (st?.tone === 'running' || child.delegationActive) live = true;
+      if (st?.tone === 'waiting') waiting = true;
+      const nested = subtreeMeta(child.id, nextSeen);
+      if (nested.live) live = true;
+      if (nested.waiting) waiting = true;
+      if (nested.hasSelected) hasSelected = true;
+    }
+    for (const item of knowledgeByParent.get(parentId) ?? []) {
+      const tone = knowledgeTone(item);
+      if (tone === 'running') live = true;
+      if (tone === 'waiting') waiting = true;
+    }
+    return { live, waiting, hasSelected };
+  }
+
+  function treeStateFor(parentId: string, seen: Set<string>) {
+    const delegations = childDelegations.get(parentId) ?? [];
+    const knowledge = knowledgeByParent.get(parentId) ?? [];
+    const count = delegations.length + knowledge.length;
+    if (!count) return undefined;
+    const meta = subtreeMeta(parentId, seen);
+    const defaultExpanded = parentId === selected?.id || meta.hasSelected || meta.live || meta.waiting;
+    const expanded = nestedOverrides[parentId] ?? defaultExpanded;
+    return {
+      delegations,
+      knowledge,
+      hasSelected: meta.hasSelected,
+      toggle: {
+        count,
+        expanded,
+        live: meta.live,
+        waiting: meta.waiting,
+        toggle: () => setNestedOverrides((prev) => ({ ...prev, [parentId]: !expanded })),
+      },
+    };
+  }
+
   const main = all.filter((c) => !c.delegationParentId && !c.archived);
   const pinned = main.filter((c) => c.pinned);
   const grouped = Map.groupBy(
@@ -103,12 +190,64 @@ export function useSessionRail(onVisit: () => void) {
     });
     useUiStore.getState().focusHomeInput();
   }
-  function row(c: AssistantConversationDTO) {
+  function renderNested(
+    delegations: AssistantConversationDTO[],
+    knowledge: NestedKnowledgeItem[],
+    seen: Set<string>,
+  ): ReactNode {
     return (
+      <div className={styles.treeChildren}>
+        {delegations.map((child) => {
+          if (seen.has(child.id)) return null;
+          const nested = treeStateFor(child.id, seen);
+          const nextSeen = new Set(seen);
+          nextSeen.add(child.id);
+          const node = (
+            <NestedDelegationRow
+              key={child.id}
+              c={child}
+              selected={child.id === selected?.id}
+              ancestor={nested?.hasSelected}
+              treeToggle={nested?.toggle}
+              visit={() => {
+                setArchive(false);
+                onVisit();
+                void navigate({ to: ROUTES.home, search: { conversation: child.id, original: true } });
+              }}
+            />
+          );
+          if (!nested) return node;
+          return (
+            <div key={child.id} className={styles.treeNode}>
+              {node}
+              {nested.toggle.expanded && renderNested(nested.delegations, nested.knowledge, nextSeen)}
+            </div>
+          );
+        })}
+        {knowledge.map((item) => (
+          <NestedKnowledgeRow
+            key={`knowledge:${item.id}`}
+            item={item}
+            active={current?.id === item.conversationId && activeKnowledgeId === item.id}
+            open={() => {
+              setArchive(false);
+              onVisit();
+              void navigate({ to: ROUTES.home, search: { conversation: item.conversationId, original: true } });
+              openCollaboration(item, item.inboxIds[0]);
+            }}
+          />
+        ))}
+      </div>
+    );
+  }
+  function row(c: AssistantConversationDTO) {
+    const nested = c.archived ? undefined : treeStateFor(c.id, new Set());
+    const mainRow = (
       <SessionRow
         key={c.id}
         c={c}
-        selected={c.id === current?.id}
+        selected={c.id === selected?.id}
+        ancestor={nested?.hasSelected}
         owner={
           c.pinned || c.archived
             ? c.projectId
@@ -116,12 +255,20 @@ export function useSessionRail(onVisit: () => void) {
               : S.ordinary
             : undefined
         }
+        treeToggle={nested?.toggle}
         visit={() => {
           setArchive(false);
           onVisit();
           visit(c.id, waitingFor(c));
         }}
       />
+    );
+    if (!nested) return mainRow;
+    return (
+      <div key={c.id} className={styles.treeNode}>
+        {mainRow}
+        {nested.toggle.expanded && renderNested(nested.delegations, nested.knowledge, new Set([c.id]))}
+      </div>
     );
   }
   const collapse = (id: string, expanded = !closed[id]) => fold((ids) => ({ ...ids, [id]: expanded }));

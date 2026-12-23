@@ -145,7 +145,11 @@ export function WorkspaceStart({
       {inWorkspace(c) && !url.success && q && <FileResults c={c} q={q} />}
       <div className={s.grid}>
         {panels
-          .filter((kind) => c.workspace || !['changes', 'terminal', 'tools'].includes(kind))
+          .filter((kind) => {
+            if (kind === 'changes') return c.workspace !== undefined || c.projectId !== null;
+            if (kind === 'terminal' || kind === 'tools') return c.workspace !== undefined;
+            return true;
+          })
           .map((kind) => (
             <button type="button" key={kind} onClick={() => openPanel(c.id, kind)}>
               <Icon name={tabIcon[kind]} />

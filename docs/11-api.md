@@ -882,7 +882,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | DELETE D/workspaces/:id、DELETE D/agents/:id、PUT D/trust | 释放应用创建的目录、删除自定义角色、改变项目配置授权。释放有产物的目录时将预览的 outputsRevision 作为查询参数带回，仍有占用、改动、未知文件或产物路径变化时返回 409 ASSISTANT_WORKSPACE_BUSY。保留分支、提交和对话。高风险 |
 | GET C/workspace/files | 读目录或按 q 搜索。传 workspaceId 限定开发工作区，或传 projectId 限定普通对话当前所选项目。可传 path 逐层列目录，mode=paths 仅列可检索的相对文件路径 |
 | GET C/workspace/file | 只读预览 path。workspaceId、projectId、source=conversation 三者选一。前两者与目录接口范围一致，最后一种只读当前对话文件目录。文本返回内容与版本，二进制或超限返回对应类型 |
-| GET C/workspace/changes、diff | 在指定 workspaceId 下分层查看 Git 状态与差异。读 |
+| GET C/workspace/changes、diff | 在指定 workspaceId 或普通对话当前所选 projectId 下分层查看 Git 状态与差异；changes 对非二进制变更附带 additions / deletions 行数统计（未跟踪文件上限 1 MiB）。读 |
 | GET C/todos | 只读查看会话待办 |
 | POST C/compact | `assistant.compact` 写操作。会话忙碌时报 `ASSISTANT_BUSY`。AW 或原生压缩完成后广播会话更新并返回 204。两者均失败时保留两段脱敏错误 |
 | GET C/compactions | `assistant.listCompactions` 只读，原生压缩成功后清除旧 AW 边界，原生摘要见会话上下文。AW 交接记录按最早到最新返回 `{ items }`，每条包含 `id, boundaryMessageId, summaryText, model, trigger, tokensBefore, tokensAfter, createdAt` |

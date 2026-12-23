@@ -12,9 +12,8 @@ import { type RefObject, useEffect, useRef } from 'react';
 
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { SidebarToggle } from '../../app/shell/sidebar-toggle.tsx';
-import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
-import { IconButton } from '../../components/icon-button.tsx';
+import { Icon } from '../../components/icon.tsx';
 import { DEV_COPY as D } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
@@ -26,7 +25,7 @@ import { conversationsQuery } from '../assistant/assistant.queries.ts';
 import { BrowserActivity } from '../assistant/browser-activity.tsx';
 import { collaborationsQuery } from '../assistant/collaboration.queries.ts';
 import { ConversationContinuation } from '../assistant/conversation-continuation.tsx';
-import { ConversationMenu } from '../assistant/conversation-menu.tsx';
+import { ConversationMenu, titleOf } from '../assistant/conversation-menu.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { DevelopmentControls, type DevelopmentHandle } from '../assistant/development-controls.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
@@ -37,11 +36,13 @@ import { WaitBar } from '../assistant/wait-bar.tsx';
 import rail from '../assistant/workspace.module.css';
 import { WorkspaceRail } from '../assistant/workspace-layout.tsx';
 import {
+  changesQuery,
   currentTab,
   newWorkspaceTab,
   openPanel,
   restoreWorkspace,
   toggleWorkspace,
+  useAutoOpenDiff,
   useWorkbench,
 } from '../assistant/workspace-state.ts';
 import { attachmentQuery } from '../attachments/attachments.api.ts';
@@ -66,8 +67,18 @@ function HomeConversation({
   const navigate = useNavigate();
   const projects = useQuery(projectsQuery).data;
   const view = useWorkbench(conversation.id);
-  const count = useQuery(collaborationsQuery(conversation.id)).data?.items.length;
+  const count = useQuery(collaborationsQuery(conversation.id)).data?.items.length ?? 0;
+  useAutoOpenDiff(conversation);
+  const changes = useQuery(changesQuery(conversation));
+  const diffCount = changes.data?.files.length ?? 0;
+  const parent = conversation.delegationParentId
+    ? conversations.find((item) => item.id === conversation.delegationParentId)
+    : undefined;
   const browser = view.open && currentTab(view)?.kind === 'browser';
+  const activeKind = view.open ? currentTab(view)?.kind : undefined;
+  const collabLabel = count > 0 ? `${T.collaboration} ${count}` : T.collaboration;
+  const browserLabel = browser ? WORKBENCH_COPY.closeBrowser : WORKBENCH_COPY.splitBrowser;
+  const toggleLabel = view.open ? D.close : T.open;
   useEffect(() => {
     if (conversation.workspace) restoreWorkspace(conversation.id);
   }, [conversation.id, conversation.workspace]);
@@ -85,43 +96,111 @@ function HomeConversation({
             <section className={styles.header} data-window-bar aria-label={T.toolbar}>
               <SidebarToggle />
               <div className={styles.name}>
+                {parent && (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.breadcrumbParent}
+                      title={titleOf(parent)}
+                      onClick={() => select(parent.id)}
+                    >
+                      <Icon name="chevLeft" size="sm" />
+                      <span className="ellipsis">{titleOf(parent)}</span>
+                    </button>
+                    <span className={styles.breadcrumbSep} aria-hidden="true">
+                      /
+                    </span>
+                  </>
+                )}
                 <ConversationMenu home conversations={conversations} active={conversation} onSelect={select} />
               </div>
-              <div className={styles.project}>
-                <ConversationProjectSelect
-                  value={conversation.projectId}
-                  projects={projects ?? []}
-                  onChange={onProjectChange}
-                />
+              <div className={styles.headerActions}>
+                <div className={styles.headerContext}>
+                  <div className={styles.project}>
+                    <ConversationProjectSelect
+                      value={conversation.projectId}
+                      projects={projects ?? []}
+                      onChange={onProjectChange}
+                    />
+                  </div>
+                  <DevelopmentControls ref={development} conversation={conversation} placement="header" />
+                </div>
+                <div className={styles.headerCapsule}>
+                  {(conversation.workspace || conversation.projectId) && (
+                    <button
+                      type="button"
+                      className={styles.capsuleBtn}
+                      aria-label={T.changes}
+                      aria-pressed={activeKind === 'changes' || activeKind === 'diff'}
+                      title={T.changes}
+                      onClick={() => openPanel(conversation.id, 'changes')}
+                    >
+                      <Icon name="layers" size="sm" />
+                      {diffCount > 0 && (
+                        <span className={styles.capsuleBadge} aria-hidden="true">
+                          {diffCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={styles.capsuleBtn}
+                    aria-label={D.browse}
+                    aria-pressed={activeKind === 'files'}
+                    title={D.browse}
+                    onClick={() => openPanel(conversation.id, 'files')}
+                  >
+                    <Icon name="folder" size="sm" />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.capsulePill}
+                    aria-label={collabLabel}
+                    aria-pressed={activeKind === 'collaboration'}
+                    title={collabLabel}
+                    onClick={() => openPanel(conversation.id, 'collaboration')}
+                  >
+                    <Icon name="users" size="sm" />
+                    <span className={styles.capsuleLabel}>{T.collaboration}</span>
+                    {count > 0 && <span className={styles.capsuleBadge}>{count}</span>}
+                  </button>
+                  <span className={styles.headerDivider} aria-hidden="true" />
+                  <SessionTimerButton key={conversation.id} id={conversation.id} compact />
+                  <button
+                    type="button"
+                    className={styles.capsuleBtn}
+                    aria-pressed={!!browser}
+                    aria-label={browserLabel}
+                    title={browserLabel}
+                    onClick={() => openPanel(conversation.id, browser ? null : 'browser')}
+                  >
+                    <Icon name="browser" size="sm" />
+                  </button>
+                  {!view.open && (
+                    <button
+                      type="button"
+                      className={styles.capsuleBtn}
+                      aria-label={T.new}
+                      title={T.new}
+                      onClick={() => newWorkspaceTab(conversation.id)}
+                    >
+                      <Icon name="plus" size="sm" />
+                    </button>
+                  )}
+                </div>
+                <span className={styles.headerEdgeDivider} aria-hidden="true" />
+                <button
+                  type="button"
+                  className={styles.headerToggle}
+                  aria-label={toggleLabel}
+                  aria-pressed={!!view.open}
+                  title={toggleLabel}
+                  onClick={() => toggleWorkspace(conversation.id)}
+                >
+                  <Icon name={view.open ? 'chevRight' : 'chevLeft'} size="sm" />
+                </button>
               </div>
-              <DevelopmentControls ref={development} conversation={conversation} placement="header" />
-              <SessionTimerButton key={conversation.id} id={conversation.id} />
-              <Button
-                icon="users"
-                size="sm"
-                variant="ghost"
-                aria-pressed={!!view.open && currentTab(view)?.kind === 'collaboration'}
-                onClick={() => openPanel(conversation.id, 'collaboration')}
-              >
-                {T.collaboration}
-                {count ? ` ${count}` : ''}
-              </Button>
-              <IconButton icon="folder" label={D.browse} onClick={() => openPanel(conversation.id, 'files')} />
-              {conversation.workspace && (
-                <IconButton icon="layers" label={T.changes} onClick={() => openPanel(conversation.id, 'changes')} />
-              )}
-              <IconButton
-                icon="browser"
-                aria-pressed={!!browser}
-                label={browser ? WORKBENCH_COPY.closeBrowser : WORKBENCH_COPY.splitBrowser}
-                onClick={() => openPanel(conversation.id, browser ? null : 'browser')}
-              />
-              {!view.open && <IconButton icon="plus" label={T.new} onClick={() => newWorkspaceTab(conversation.id)} />}
-              <IconButton
-                icon={view.open ? 'chevRight' : 'chevLeft'}
-                label={view.open ? D.close : T.open}
-                onClick={() => toggleWorkspace(conversation.id)}
-              />
             </section>
             <SourceBar conversation={conversation} />
             <BrowserActivity id={conversation.id} />

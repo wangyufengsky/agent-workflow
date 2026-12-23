@@ -57,17 +57,25 @@ function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConv
         <Icon name={tabIcon[kind]} size="lg" />
       </span>
       <span className={s.description}>
-        <strong>{item.title}</strong>
-        {item.kind === 'delegation' && item.targetProjectName && <span>{item.targetProjectName}</span>}
-        <span>
-          {item.kind === 'task' ? `${SESSION_COPY.task} ${item.key}` : tabLabels[kind]} · {progress}
-          {count > 0 && <span className={s.pending}> · {C.requests(count)}</span>}
+        <span className={s.titleRow}>
+          <strong className="ellipsis">{item.title}</strong>
         </span>
-        {question && <span className={s.pending}>{question.title}</span>}
+        {item.kind === 'delegation' && item.targetProjectName && (
+          <span className={s.meta}>{item.targetProjectName}</span>
+        )}
+        <span className={s.meta}>
+          <span className={s.kindPill} data-kind={kind}>
+            {item.kind === 'task' ? `${SESSION_COPY.task} ${item.key}` : tabLabels[kind]}
+          </span>
+          {' · '}
+          {progress}
+          {count > 0 && <span className={s.pendingPill}>{C.requests(count)}</span>}
+        </span>
+        {question && <span className={s.questionPill}>{question.title}</span>}
         {problem && <span className={s.problem}>{problem}</span>}
       </span>
-      <span className={s.mark}>
-        <Icon name={marks[state]} />
+      <span className={s.mark} data-state={state}>
+        {state === 'active' ? <span className={s.liveDot} aria-hidden="true" /> : <Icon name={marks[state]} />}
       </span>
     </button>
   );
@@ -84,56 +92,87 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
   const items = workFor(c.id, query.data?.items ?? []);
   const messages = query.data?.messages;
   const grouped = Map.groupBy(items, (item) => groupOf(item, child(item)));
+  const waitingCount = grouped.get('waiting')?.length ?? 0;
+  const activeCount = grouped.get('active')?.length ?? 0;
   return (
     <div className={s.panel}>
-      <div className={s.header}>
-        <h2>{tabLabels.collaboration}</h2>
-        <Button
-          icon="plus"
-          onClick={() => {
-            setMore(false);
-            setDialog('start');
-          }}
-        >
-          {SESSION_COPY.collaborate}
-        </Button>
-        <IconButton icon="more" label={C.more} aria-expanded={more} onClick={() => setMore(!more)} />
-      </div>
-      {query.data && <p className={s.summary}>{C.total(titleOf(c), items.length)}</p>}
-      <div className={s.actions}>
-        {more && (
-          <Button
-            size="sm"
-            icon="flow"
-            onClick={() => {
-              setMore(false);
-              startTransfer(c);
-            }}
-          >
-            {TRANSFER_COPY.action}
-          </Button>
-        )}
-        <DelegationActions
-          conversation={c}
-          jobs={items.filter((item) => item.kind === 'delegation')}
-          showSummary={more}
-          onSummary={() => setMore(false)}
-        />
-        {more && !c.workspace && (
-          <>
+      <div className={s.rootCard}>
+        <div className={s.header}>
+          <span className={s.rootIcon} aria-hidden="true">
+            <Icon name="message" size="sm" />
+          </span>
+          <div className={s.rootHeading}>
+            <div className={s.rootTitleRow}>
+              <h2 className="ellipsis">{titleOf(c)}</h2>
+              <span className={s.rootTag}>{C.rootSession}</span>
+            </div>
+            {query.data && (
+              <div className={s.rootMeta}>
+                <span>{C.total(titleOf(c), items.length)}</span>
+                {waitingCount > 0 && (
+                  <span className={s.summaryChip} data-tone="waiting">
+                    <span className={s.chipDot} aria-hidden="true" />
+                    {C.waitingCount(waitingCount)}
+                  </span>
+                )}
+                {activeCount > 0 && (
+                  <span className={s.summaryChip} data-tone="active">
+                    <span className={s.chipDot} aria-hidden="true" />
+                    {C.liveCount(activeCount)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <div className={s.headerControls}>
             <Button
               size="sm"
-              icon="folder"
+              icon="plus"
               onClick={() => {
                 setMore(false);
-                setDialog('develop');
+                setDialog('start');
               }}
             >
-              {C.develop}
+              {SESSION_COPY.collaborate}
             </Button>
-            <span className="hint">{C.developHelp}</span>
-          </>
-        )}
+            <IconButton icon="more" label={C.more} aria-expanded={more} onClick={() => setMore(!more)} />
+          </div>
+        </div>
+        <div className={s.actions}>
+          {more && (
+            <Button
+              size="sm"
+              icon="flow"
+              onClick={() => {
+                setMore(false);
+                startTransfer(c);
+              }}
+            >
+              {TRANSFER_COPY.action}
+            </Button>
+          )}
+          <DelegationActions
+            conversation={c}
+            jobs={items.filter((item) => item.kind === 'delegation')}
+            showSummary={more}
+            onSummary={() => setMore(false)}
+          />
+          {more && !c.workspace && (
+            <>
+              <Button
+                size="sm"
+                icon="folder"
+                onClick={() => {
+                  setMore(false);
+                  setDialog('develop');
+                }}
+              >
+                {C.develop}
+              </Button>
+              <span className="hint">{C.developHelp}</span>
+            </>
+          )}
+        </div>
       </div>
       {query.isError && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
       {query.isPending && <p className="hint">{COMMON_COPY.loading}</p>}
@@ -148,23 +187,31 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
         if (!entries) return null;
         return (
           <section key={group} aria-label={C.group[group]} className={s.group}>
-            <h3 className={group === 'waiting' ? s.pending : undefined}>
-              {C.group[group]} · {entries.length}
+            <h3 className={s.groupHeading} data-group={group}>
+              <span className={s.groupDot} data-group={group} aria-hidden="true" />
+              <span>{C.group[group]}</span>
+              {' · '}
+              <span className={s.groupCount}>{entries.length}</span>
             </h3>
-            {entries.map((item) => (
-              <WorkRow key={`${item.kind}:${item.id}`} item={item} child={child(item)} />
-            ))}
+            <div className={s.groupList}>
+              {entries.map((item) => (
+                <WorkRow key={`${item.kind}:${item.id}`} item={item} child={child(item)} />
+              ))}
+            </div>
           </section>
         );
       })}
       {!!messages?.length && (
         <section aria-label={C.exchanges} className={s.group}>
-          <h3>
-            {C.exchanges} · {messages.length}
+          <h3 className={s.groupHeading}>
+            <span>{C.exchanges}</span>
+            <span className={s.groupCount}>{messages.length}</span>
           </h3>
-          {messages.map((message) => (
-            <PeerMessage key={message.id} message={message} />
-          ))}
+          <div className={s.groupList}>
+            {messages.map((message) => (
+              <PeerMessage key={message.id} message={message} />
+            ))}
+          </div>
         </section>
       )}
       {dialog === 'develop' && <WorkspaceDialog initialProjectId={c.projectId} close={close} />}

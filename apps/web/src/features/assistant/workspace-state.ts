@@ -1,13 +1,15 @@
 import {
   type AssistantConversationDTO,
+  DevelopmentWorkspaceStatus,
   getWorkspaceChangesOp,
+  getWorkspaceDiffOp,
   listWorkspaceFilesOp,
   readWorkspaceFileOp,
   type WorkspaceDiffSide,
   type WorkspaceReference,
 } from '@aw/shared';
-import { queryOptions } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef } from 'react';
 import { create } from 'zustand';
 import { callOperation } from '../../api/client.ts';
 
@@ -34,7 +36,7 @@ export type WorkspaceTab = (
   | { kind: 'replay'; taskId: string; id: string; frame?: number | null }
   | { kind: 'test'; taskId: string; id: string }
   | ({ kind: 'file'; path: string; position?: Position | undefined } & FileRoot)
-  | { kind: 'diff'; path: string; workspaceId: string; side: WorkspaceDiffSide; turn?: boolean }
+  | ({ kind: 'diff'; path: string; side: WorkspaceDiffSide; turn?: boolean } & RepositoryRoot)
 ) & { scroll?: Location; recent?: number };
 
 type View = {
@@ -51,6 +53,48 @@ type View = {
   turn?: boolean;
   refs?: WorkspaceReference[];
 };
+const AUTO_OPEN_KEY = 'aw.diff.autoOpen';
+const AUTO_OPEN_MIN_WIDTH = 1180;
+function readInitialAutoOpen(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  return localStorage.getItem(AUTO_OPEN_KEY) !== 'false';
+}
+type DiffPrefsState = {
+  autoOpen: boolean;
+  manuallyClosed: ReadonlySet<string>;
+};
+const useDiffPrefs = create<DiffPrefsState>(() => ({
+  autoOpen: readInitialAutoOpen(),
+  manuallyClosed: new Set(),
+}));
+/** 读取变更侧栏自动弹出偏好（默认开启）。 */
+export function useDiffAutoOpen(): boolean {
+  return useDiffPrefs((s) => s.autoOpen);
+}
+/** 更新并持久化变更侧栏自动弹出偏好。 */
+export function setDiffAutoOpen(enabled: boolean): void {
+  if (typeof localStorage !== 'undefined') localStorage.setItem(AUTO_OPEN_KEY, String(enabled));
+  useDiffPrefs.setState({ autoOpen: enabled });
+}
+/** 记录用户在当前会话手动关闭过变更侧栏，避免本会话重复自动弹出。 */
+export function markDiffManuallyClosed(conversationId: string): void {
+  useDiffPrefs.setState((state) => {
+    if (state.manuallyClosed.has(conversationId)) return state;
+    const next = new Set(state.manuallyClosed);
+    next.add(conversationId);
+    return { manuallyClosed: next };
+  });
+}
+/** 用户显式打开变更侧栏后清除手动关闭抑制。 */
+export function clearDiffManuallyClosed(conversationId: string): void {
+  useDiffPrefs.setState((state) => {
+    if (!state.manuallyClosed.has(conversationId)) return state;
+    const next = new Set(state.manuallyClosed);
+    next.delete(conversationId);
+    return { manuallyClosed: next };
+  });
+}
+
 const useViews = create<Record<string, View>>(() => ({}));
 const empty: View = { tabs: [], active: null };
 export function useWorkbench(id: string) {
@@ -124,12 +168,14 @@ export function openWorkspaceTab(id: string, tab: WorkspaceTab) {
   if (index >= 0) next[index] = item;
   if (start >= 0 && index !== start && tab.kind !== 'start') next.splice(start, 1, ...(index < 0 ? [item] : []));
   else if (index < 0) next.push(item);
+  if (tab.kind === 'changes' || tab.kind === 'diff') clearDiffManuallyClosed(id);
   localStorage.setItem(`aw.workbench.open.${id}`, 'true');
   updateWorkbench(id, { tabs: next, active: key, open: true });
 }
 export function activateTab(id: string, tab: WorkspaceTab) {
   const key = tabKey(tab);
   const tabs = viewOf(id).tabs.map((t) => (tabKey(t) === key ? { ...t, recent: Date.now() } : t));
+  if (tab.kind === 'changes' || tab.kind === 'diff') clearDiffManuallyClosed(id);
   updateWorkbench(id, { tabs, active: key, open: true });
   localStorage.setItem(`aw.workbench.open.${id}`, 'true');
 }
@@ -137,6 +183,8 @@ export function closeTab(id: string, key: string) {
   const view = viewOf(id);
   const index = view.tabs.findIndex((t) => tabKey(t) === key);
   if (index < 0) return;
+  const removed = view.tabs[index];
+  if (removed && (removed.kind === 'changes' || removed.kind === 'diff')) markDiffManuallyClosed(id);
   const tabs = view.tabs.toSpliced(index, 1);
   const next = tabs[index] ?? tabs[index - 1];
   const active = view.active === key ? (next ? tabKey(next) : null) : view.active;
@@ -156,11 +204,16 @@ export function newWorkspaceTab(id: string) {
 }
 export function toggleWorkspace(id: string) {
   const { active, open } = viewOf(id);
-  if (active) setOpen(id, !open);
-  else newWorkspaceTab(id);
+  if (active) {
+    if (open) markDiffManuallyClosed(id);
+    setOpen(id, !open);
+  } else newWorkspaceTab(id);
 }
 export function openPanel(id: string, panel: Panel | null) {
-  if (!panel) return setOpen(id, false);
+  if (!panel) {
+    markDiffManuallyClosed(id);
+    return setOpen(id, false);
+  }
   const recent = viewOf(id)
     .tabs.filter((t) => t.kind === panel)
     .sort((a, b) => (b.recent ?? 0) - (a.recent ?? 0))[0];
@@ -223,8 +276,71 @@ export const previewQuery = (id: string, root: FileRoot, path: string) =>
   });
 export const fileQuery = (c: DevelopmentConversation, path: string) =>
   previewQuery(c.id, { workspaceId: c.workspace.id }, path);
-export const changesQuery = (c: DevelopmentConversation) =>
-  queryOptions({
-    queryKey: [...workspaceKey(c), 'changes'],
-    queryFn: () => callOperation(getWorkspaceChangesOp, scope(c)),
+export type DiffScope = { id: string; workspaceId: string } | { id: string; projectId: string };
+export function diffScope(c: AssistantConversationDTO): DiffScope | undefined {
+  if (c.workspace) return { id: c.id, workspaceId: c.workspace.id };
+  if (c.projectId !== null) return { id: c.id, projectId: c.projectId };
+  return undefined;
+}
+function diffScopeKey(target: DiffScope) {
+  return 'workspaceId' in target
+    ? (['workspace', target.id, target.workspaceId] as const)
+    : (['workspace', target.id, `project:${target.projectId}`] as const);
+}
+export const changesQuery = (c: AssistantConversationDTO) => {
+  const target = diffScope(c);
+  const ready = !c.workspace || c.workspace.status === DevelopmentWorkspaceStatus.Ready;
+  return queryOptions({
+    queryKey: target
+      ? ([...diffScopeKey(target), 'changes'] as const)
+      : (['workspace', c.id, 'none', 'changes'] as const),
+    enabled: target !== undefined && ready,
+    queryFn: () => {
+      if (!target) throw new Error('Conversation has no diff scope');
+      return callOperation(getWorkspaceChangesOp, target);
+    },
   });
+};
+export const workspaceDiffQuery = (c: AssistantConversationDTO, path: string, side: WorkspaceDiffSide) => {
+  const target = diffScope(c);
+  return {
+    queryKey: target
+      ? ([...diffScopeKey(target), 'diff', side, path] as const)
+      : (['workspace', c.id, 'none', 'diff', side, path] as const),
+    queryFn: () => {
+      if (!target) throw new Error('Conversation has no diff scope');
+      return callOperation(getWorkspaceDiffOp, { ...target, path, side });
+    },
+  };
+};
+/** 直接开发会话在执行中或刚结束时新增改动文件，且未手动关闭、视口足够宽时自动打开变更侧栏。 */
+export function useAutoOpenDiff(conversation: AssistantConversationDTO): void {
+  const autoOpen = useDiffAutoOpen();
+  const manuallyClosed = useDiffPrefs((s) => s.manuallyClosed.has(conversation.id));
+  const isDirect = inWorkspace(conversation);
+  const ready = isDirect && conversation.workspace.status === DevelopmentWorkspaceStatus.Ready;
+  const changes = useQuery({
+    ...changesQuery(conversation),
+    enabled: ready && autoOpen,
+  });
+  const count = changes.data?.files.length;
+  const prevCountRef = useRef<Map<string, number>>(new Map());
+  const wasBusyRef = useRef<Map<string, boolean>>(new Map());
+  useEffect(() => {
+    const id = conversation.id;
+    const prevBusy = wasBusyRef.current.get(id) ?? false;
+    wasBusyRef.current.set(id, conversation.busy);
+    if (!isDirect || count === undefined) return;
+    const prevCount = prevCountRef.current.get(id);
+    prevCountRef.current.set(id, count);
+    if (prevCount === undefined) return;
+    if (count <= prevCount) return;
+    if (!conversation.busy && !prevBusy) return;
+    if (!autoOpen || manuallyClosed) return;
+    if (typeof window === 'undefined' || window.innerWidth < AUTO_OPEN_MIN_WIDTH) return;
+    const view = viewOf(id);
+    const active = currentTab(view);
+    if (view.open && (active?.kind === 'changes' || active?.kind === 'diff')) return;
+    openPanel(id, 'changes');
+  }, [conversation.id, conversation.busy, isDirect, count, autoOpen, manuallyClosed]);
+}

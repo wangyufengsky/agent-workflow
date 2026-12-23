@@ -1,9 +1,16 @@
-import { type AssistantConversationDTO, AssistantTurnStatus, type ProjectDTO } from '@aw/shared';
+import {
+  type AssistantConversationDTO,
+  AssistantTurnStatus,
+  type CollaborationDTO,
+  KnowledgeTurnStatus,
+  type ProjectDTO,
+} from '@aw/shared';
 import { Link } from '@tanstack/react-router';
 import { useId, useRef } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
+import { COLLABORATION_COPY as COL } from '../../copy/collaboration.ts';
 import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
@@ -15,8 +22,9 @@ import styles from './session-rail.module.css';
 import { WorkspaceOverview, waitingToWrite } from './workspace-activity.tsx';
 
 type StatusTone = 'running' | 'waiting' | 'queued' | 'failed';
+export type NestedKnowledgeItem = Extract<CollaborationDTO, { kind: 'knowledge_conversation' }>;
 
-function status(c: AssistantConversationDTO): { label: string; tone: StatusTone } | null {
+export function status(c: AssistantConversationDTO): { label: string; tone: StatusTone } | null {
   if (waitingFor(c)) return { label: C.waiting, tone: 'waiting' };
   if (waitingToWrite(c)) return { label: W.waiting, tone: 'waiting' };
   if (c.queuePosition !== null) return { label: C.queued, tone: 'queued' };
@@ -32,28 +40,48 @@ function status(c: AssistantConversationDTO): { label: string; tone: StatusTone 
   return null;
 }
 
+export function knowledgeTone(item: NestedKnowledgeItem): 'running' | 'waiting' | 'failed' | 'done' {
+  if (item.inboxIds.length > 0) return 'waiting';
+  if (item.status === KnowledgeTurnStatus.Researching) return 'running';
+  if (item.status === KnowledgeTurnStatus.Failed) return 'failed';
+  return 'done';
+}
+
 export function SessionRow({
   c,
   selected,
+  ancestor,
   owner,
   visit,
+  treeToggle,
 }: {
   c: AssistantConversationDTO;
   selected: boolean;
+  ancestor?: boolean | undefined;
   owner?: string | undefined;
   visit: () => void;
+  treeToggle?:
+    | {
+        count: number;
+        expanded: boolean;
+        live: boolean;
+        waiting: boolean;
+        toggle: () => void;
+      }
+    | undefined;
 }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const { items, dialogs } = useSessionActions(c);
   const state = status(c);
+  const title = titleOf(c);
   return (
-    <div className={styles.item} data-active={selected || undefined}>
+    <div className={styles.item} data-active={selected || undefined} data-ancestor={ancestor || undefined}>
       <button
         type="button"
         className={styles.select}
         title={[
-          titleOf(c),
+          title,
           owner,
           c.workspace?.branch && D.original(c.workspace.branch),
           c.workspace?.directory,
@@ -64,7 +92,7 @@ export function SessionRow({
         aria-current={selected ? 'page' : undefined}
         onClick={visit}
       >
-        <span className="ellipsis">{titleOf(c)}</span>
+        <span className="ellipsis">{title}</span>
         {owner && <small className="ellipsis">{owner}</small>}
         {state && (
           <small className={styles.status} data-tone={state.tone}>
@@ -73,7 +101,22 @@ export function SessionRow({
           </small>
         )}
       </button>
-      <IconButton icon="more" label={C.more(titleOf(c))} popoverTarget={id} className={styles.options} />
+      {treeToggle && (
+        <button
+          type="button"
+          className={styles.treeToggle}
+          aria-expanded={treeToggle.expanded}
+          aria-label={COL.toggleNested(title, treeToggle.count, treeToggle.expanded)}
+          title={COL.toggleNested(title, treeToggle.count, treeToggle.expanded)}
+          data-live={treeToggle.live || undefined}
+          data-waiting={treeToggle.waiting || undefined}
+          onClick={treeToggle.toggle}
+        >
+          <Icon name={treeToggle.expanded ? 'chevDown' : 'chevRight'} size="sm" />
+          <span>{treeToggle.count}</span>
+        </button>
+      )}
+      <IconButton icon="more" label={C.more(title)} popoverTarget={id} className={styles.options} />
       <div ref={menu} id={id} popover="auto" className={styles.menu}>
         {items.map((item) => (
           <button
@@ -89,6 +132,94 @@ export function SessionRow({
         ))}
       </div>
       {dialogs}
+    </div>
+  );
+}
+
+export function NestedDelegationRow({
+  c,
+  selected,
+  ancestor,
+  visit,
+  treeToggle,
+}: {
+  c: AssistantConversationDTO;
+  selected: boolean;
+  ancestor?: boolean | undefined;
+  visit: () => void;
+  treeToggle?:
+    | {
+        count: number;
+        expanded: boolean;
+        live: boolean;
+        waiting: boolean;
+        toggle: () => void;
+      }
+    | undefined;
+}) {
+  const state = status(c);
+  const dotTone =
+    state?.tone === 'running' || c.delegationActive
+      ? 'running'
+      : state?.tone === 'waiting'
+        ? 'waiting'
+        : state?.tone === 'failed'
+          ? 'failed'
+          : 'done';
+  const title = titleOf(c);
+  return (
+    <div className={styles.treeItem} data-active={selected || undefined} data-ancestor={ancestor || undefined}>
+      <button
+        type="button"
+        className={styles.treeRow}
+        title={title}
+        aria-current={selected ? 'page' : undefined}
+        onClick={visit}
+      >
+        <span className={styles.treeDot} data-tone={dotTone} aria-hidden="true" />
+        <span className="ellipsis">{title}</span>
+        <span className={styles.treeTag}>{COL.nestedChild}</span>
+      </button>
+      {treeToggle && (
+        <button
+          type="button"
+          className={styles.treeToggle}
+          aria-expanded={treeToggle.expanded}
+          aria-label={COL.toggleNested(title, treeToggle.count, treeToggle.expanded)}
+          title={COL.toggleNested(title, treeToggle.count, treeToggle.expanded)}
+          data-live={treeToggle.live || undefined}
+          data-waiting={treeToggle.waiting || undefined}
+          onClick={treeToggle.toggle}
+        >
+          <Icon name={treeToggle.expanded ? 'chevDown' : 'chevRight'} size="sm" />
+          <span>{treeToggle.count}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function NestedKnowledgeRow({
+  item,
+  active,
+  open,
+}: {
+  item: NestedKnowledgeItem;
+  active: boolean;
+  open: () => void;
+}) {
+  const tone = knowledgeTone(item);
+  return (
+    <div className={styles.treeItem} data-active={active || undefined}>
+      <button type="button" className={styles.treeRow} title={item.title} onClick={open}>
+        <span className={styles.treeIcon} data-tone={tone} aria-hidden="true">
+          <Icon name="book" size="sm" />
+        </span>
+        <span className="ellipsis">{item.title}</span>
+        <span className={styles.treeTag} data-kind="knowledge">
+          {COL.nestedKnowledge}
+        </span>
+      </button>
     </div>
   );
 }

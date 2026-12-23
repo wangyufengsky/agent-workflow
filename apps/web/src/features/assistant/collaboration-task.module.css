@@ -6,6 +6,56 @@
   min-width: 0;
 }
 
+/* 顶部视图切换（概览与流程 / 改动 Diff） */
+.viewTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  align-self: flex-start;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-2);
+  background: var(--fill-1);
+}
+
+.viewTabBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-xs);
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+
+.viewTabBtn:hover {
+  color: var(--ink);
+  background: var(--fill-2);
+}
+
+.viewTabBtn[aria-selected="true"] {
+  background: var(--panel);
+  color: var(--ink-strong);
+  box-shadow: var(--shadow-card);
+}
+
+.inlineDiffWrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--bg-sunken);
+}
+
 /* 1. 顶部任务概要卡 */
 .hero {
   display: flex;

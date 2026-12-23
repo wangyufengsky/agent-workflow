@@ -145,10 +145,10 @@ it('真实 Git 脏工作区显示分层差异、重命名与未跟踪文件，�
   expect(changes.files).toHaveLength(4);
   expect(changes.files).toEqual(
     expect.arrayContaining([
-      { code: 'MM', path: '源 码.ts', original: true },
-      { code: '.D', path: 'remove.txt', original: false },
-      { code: 'R.', path: '新文件.txt', oldPath: 'old.txt', original: false },
-      { code: '??', path: '新增/新 名称.ts', original: false },
+      { code: 'MM', path: '源 码.ts', original: true, additions: 2, deletions: 2 },
+      { code: '.D', path: 'remove.txt', original: false, additions: 0, deletions: 1 },
+      { code: 'R.', path: '新文件.txt', oldPath: 'old.txt', original: false, additions: 0, deletions: 0 },
+      { code: '??', path: '新增/新 名称.ts', original: false, additions: 1, deletions: 0 },
     ]),
   );
   for (const [path, side, content] of [
@@ -238,7 +238,47 @@ it('普通对话只读所选项目，不能借项目参数跨项目或绕过开�
   ]) {
     expect((await t.call(listWorkspaceFilesOp, { ...scope, ...invalid })).status).toBeGreaterThanOrEqual(400);
     expect((await t.call(readWorkspaceFileOp, { ...scope, ...invalid, path })).status).toBeGreaterThanOrEqual(400);
+    expect((await t.call(getWorkspaceChangesOp, { ...scope, ...invalid })).status).toBeGreaterThanOrEqual(400);
+    expect(
+      (await t.call(getWorkspaceDiffOp, { ...scope, ...invalid, path, side: 'unstaged' })).status,
+    ).toBeGreaterThanOrEqual(400);
   }
+});
+
+it('普通项目对话可只读查看项目改动、差异与行数统计，二进制文件省略行数，跨项目请求被拒绝', async () => {
+  const { repo, project } = await addProject(t, {
+    files: { 'src/功能.ts': 'a\nb\nc\n', 'src/staged.ts': 'one\n' },
+  });
+  await writeFile(join(repo.path, 'src/staged.ts'), 'one\ntwo\nthree\n');
+  await repo.git('add', 'src/staged.ts');
+  await writeFile(join(repo.path, 'src/功能.ts'), 'a\nchanged\n');
+  await writeFile(join(repo.path, '新增说明.md'), 'line 1\nline 2');
+  await writeFile(join(repo.path, 'image.bin'), Buffer.from([1, 0, 2, 3]));
+  const { id } = (await t.call(createConversationOp, { projectId: project.id })).body;
+  const scope = { id, projectId: project.id };
+  const changes = (await t.call(getWorkspaceChangesOp, scope)).body;
+  expect(changes.files).toEqual(
+    expect.arrayContaining([
+      { code: 'M.', path: 'src/staged.ts', original: false, additions: 2, deletions: 0 },
+      { code: '.M', path: 'src/功能.ts', original: false, additions: 1, deletions: 2 },
+      { code: '??', path: '新增说明.md', original: false, additions: 2, deletions: 0 },
+      { code: '??', path: 'image.bin', original: false },
+    ]),
+  );
+  expect((await t.call(getWorkspaceDiffOp, { ...scope, path: 'src/staged.ts', side: 'staged' })).body).toMatchObject({
+    diff: expect.stringContaining('+two\n+three'),
+  });
+  expect((await t.call(getWorkspaceDiffOp, { ...scope, path: 'src/功能.ts', side: 'unstaged' })).body).toMatchObject({
+    diff: expect.stringContaining('-b\n-c\n+changed'),
+  });
+  expect((await t.call(getWorkspaceDiffOp, { ...scope, path: '新增说明.md', side: 'unstaged' })).body).toMatchObject({
+    diff: expect.stringContaining('+line 1\n+line 2'),
+  });
+  const { project: otherProject } = await addProject(t, { files: { 'other.ts': 'other\n' } });
+  expect((await t.call(getWorkspaceChangesOp, { id, projectId: otherProject.id })).status).toBeGreaterThanOrEqual(400);
+  expect(
+    (await t.call(getWorkspaceDiffOp, { id, projectId: otherProject.id, path: 'other.ts', side: 'unstaged' })).status,
+  ).toBeGreaterThanOrEqual(400);
 });
 
 it('无项目时仅预览本对话目录内的文件，不跨对话跟随链接', async () => {

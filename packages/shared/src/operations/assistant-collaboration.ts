@@ -84,10 +84,8 @@ export const listCollaborationsOp = defineOperationContract({
   ...common,
   id: 'assistant.listCollaborations',
   title: 'op.assistant.listCollaborations',
-  description: 'List work started from one conversation or search its titles across conversations',
-  input: z
-    .object({ id: z.string().min(1).optional(), query: z.string().trim().min(1).optional() })
-    .refine((v) => v.id !== undefined || v.query !== undefined),
+  description: 'List work started from one or all conversations, or search its titles across conversations',
+  input: z.object({ id: z.string().min(1).optional(), query: z.string().trim().min(1).optional() }),
   output: z.object({ items: z.array(collaborationSchema), messages: z.array(sessionMessageSchema).optional() }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/collaborations' },
