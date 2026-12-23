@@ -15,7 +15,7 @@ const conversation = z.object({ id: z.string() });
 const scope = conversation.extend({ workspaceId: z.string() });
 const file = scope.extend({ path: z.string().min(1) });
 
-// 文件浏览允许普通对话读项目；差异、引用仍要求真实开发工作区。
+// 文件浏览与差异查看允许普通对话读项目；行引用仍要求真实开发工作区。
 const repository = conversation.extend({
   workspaceId: z.string().min(1).optional(),
   projectId: z.string().min(1).optional(),
@@ -56,8 +56,8 @@ export const getWorkspaceChangesOp = defineOperationContract({
   ...common,
   id: 'assistant.workspaceChanges',
   title: 'op.assistant.workspaceChanges',
-  description: 'Inspect the actual status of the development working tree',
-  input: scope,
+  description: 'Inspect the actual status of the active workspace or project working tree',
+  input: repository.refine(oneRoot),
   output: workspaceChangesSchema,
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/conversations/:id/workspace/changes' },
@@ -68,7 +68,7 @@ export const getWorkspaceDiffOp = defineOperationContract({
   id: 'assistant.workspaceDiff',
   title: 'op.assistant.workspaceDiff',
   description: 'Inspect the selected change including untracked and conflicted files',
-  input: file.extend({ side: workspaceDiffSideSchema }),
+  input: repository.extend({ path: file.shape.path, side: workspaceDiffSideSchema }).refine(oneRoot),
   output: fileDiffSchema,
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/conversations/:id/workspace/diff' },

@@ -18,7 +18,14 @@ export const workspaceFileSchema = z.discriminatedUnion('kind', [
 export type WorkspaceFile = z.infer<typeof workspaceFileSchema>;
 export const workspaceChangesSchema = gitStatusSchema.pick({ branch: true, commit: true }).extend({
   files: z.array(
-    z.object({ code: z.string(), path: z.string(), oldPath: z.string().optional(), original: z.boolean() }),
+    z.object({
+      code: z.string(),
+      path: z.string(),
+      oldPath: z.string().optional(),
+      original: z.boolean(),
+      additions: z.number().int().nonnegative().optional(),
+      deletions: z.number().int().nonnegative().optional(),
+    }),
   ),
 });
 export type WorkspaceChanges = z.infer<typeof workspaceChangesSchema>;

@@ -4,6 +4,10 @@ import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
 import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 
+export const allCollaborationsQuery = queryOptions({
+  queryKey: ['assistant', 'all-collaborations'],
+  queryFn: () => callOperation(listCollaborationsOp, {}),
+});
 export const collaborationsQuery = (id: string) =>
   queryOptions({
     queryKey: ['assistant', id, 'collaborations'],
@@ -59,5 +63,6 @@ export function refreshCollaborations(
     await Promise.all(related);
   });
   refresh.push(refreshServerQueries(client, ['collaboration-search']));
+  refresh.push(refreshServerQueries(client, ['assistant', 'all-collaborations']));
   return Promise.all(refresh);
 }
