@@ -18,6 +18,7 @@ import { modelInputBudget } from '@aw/shared/context';
 import type { Config, LspStatus } from '@opencode-ai/sdk/v2';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
+import { summaryError } from './opencode.compaction-errors.ts';
 import { designNativeRestrictions } from './opencode.config.ts';
 import {
   describeOpencodeError,
@@ -123,10 +124,12 @@ export type OpencodeClient = {
   ): Promise<void>;
   /** 助手按请求关联完成；接受与结束分开，消息不必等模型整轮结束才清空草稿。 */
   promptAssistant(input: PromptInput & { messageId: string }): AssistantPrompt;
+  summarize(input: SessionRequest & { model: ModelRef }): Promise<{ retainedInput: boolean }>;
   promptDocument(
     input: SessionRequest &
       Pick<PromptInput, 'system' | 'model' | 'text' | 'efforts'> & {
         agent?: string;
+        contextSummary?: boolean;
       },
   ): Promise<string>;
   promptImage(input: ImagePromptInput): Promise<string>;
@@ -536,6 +539,40 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         },
       };
     },
+    async summarize({ sessionId: sessionID, directory, model, signal }) {
+      const sdk = runtime.sdk();
+      const recent = async (limit: number) =>
+        (
+          await request('session.messages', () =>
+            sdk.session.messages({ sessionID, directory, limit }, requestOptions(signal)),
+          )
+        ).data;
+      const before = (await recent(1)).at(-1);
+      // V1 的 true 只代表处理完。摘要生成失败也可能返回 true，必须核对本次写入的消息。
+      await request('session.summarize', () =>
+        sdk.session.summarize(
+          {
+            sessionID,
+            directory,
+            providerID: model.providerId,
+            modelID: model.modelId,
+            auto: false,
+          },
+          requestOptions(signal),
+        ),
+      );
+      const latest = await recent(2);
+      const message = latest.at(-1);
+      if (!message || message.info.id === before?.info.id || message.info.role !== 'assistant' || !message.info.summary)
+        throw new AppError(ErrorCode.OpencodeRequestFailed, 'OpenCode did not create a new summary');
+      if (message.info.error) throw summaryError(message.info.error);
+      if (!message.info.finish || !message.parts.some((p) => p.type === 'text' && p.text.trim()))
+        throw new AppError(ErrorCode.OpencodeRequestFailed, 'OpenCode returned an empty or incomplete summary');
+      const marker = latest.at(-2)?.parts.find((p) => p.type === 'compaction');
+      // V1 按 ID 排列消息。尾段可能只剩下失败的 assistant 消息，要比对它的父输入是否还在。
+      const inputId = before?.info.role === 'assistant' ? before.info.parentID : before?.info.id;
+      return { retainedInput: !!marker?.tail_start_id && !!inputId && marker.tail_start_id <= inputId };
+    },
     async promptDocument({
       sessionId,
       directory,
@@ -544,6 +581,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       system,
       text,
       signal,
+      contextSummary,
       agent = OPENCODE_DOCUMENT_AGENT,
     }) {
       const { data } = await request('session.prompt', async () =>
@@ -559,6 +597,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
           requestOptions(signal),
         ),
       );
+      if (contextSummary && 'error' in data.info && data.info.error) throw summaryError(data.info.error);
       if ('error' in data.info && data.info.error !== undefined)
         throw new AppError(
           ErrorCode.OpencodeRequestFailed,

@@ -807,7 +807,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 交接生效后，`measuredInput` 与 `cacheRead` 只接受最新摘要发布后完成的模型账单。尚无新账单时两者返回 `null`。重建该窗口时，如果有交接前的账单，从中扣除此前请求的历史与基础提示估算，限制工具定义估算，避免把目录中未发给该角色的工具都计入占用。
 
-受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，在返回前完成压缩并返回含发布时间的摘要。`POST /internal/context/budget` 记录实际投影的回执及分类估算。
+受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，全部批次完成后返回含发布时间的摘要。交接失败时，服务端在当前回合登记脱敏原因，并返回 `OPENCODE_REQUEST_FAILED`，由插件退出原请求。待原会话空闲后再发起 `session.summarize(auto: false)`，避免重入。此时 `scope.native` 为真，只应用已有交接。恢复后首次投影带 `scope.resuming`，保留裁剪与计量，跳过重复的预压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算并消费这次标记。
 
 ## 项目设计
 
@@ -884,8 +884,8 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET C/workspace/file | 只读预览 path。workspaceId、projectId、source=conversation 三者选一。前两者与目录接口范围一致，最后一种只读当前对话文件目录。文本返回内容与版本，二进制或超限返回对应类型 |
 | GET C/workspace/changes、diff | 在指定 workspaceId 下分层查看 Git 状态与差异。读 |
 | GET C/todos | 只读查看会话待办 |
-| POST C/compact | `assistant.compact` 写操作。会话忙碌时报 `ASSISTANT_BUSY`。同步完成交接后广播会话更新并返回 204 |
-| GET C/compactions | `assistant.listCompactions` 只读，按最早到最新返回 `{ items }`，每条包含 `id, boundaryMessageId, summaryText, model, trigger, tokensBefore, tokensAfter, createdAt` |
+| POST C/compact | `assistant.compact` 写操作。会话忙碌时报 `ASSISTANT_BUSY`。AW 或原生压缩完成后广播会话更新并返回 204。两者均失败时保留两段脱敏错误 |
+| GET C/compactions | `assistant.listCompactions` 只读，原生压缩成功后清除旧 AW 边界，原生摘要见会话上下文。AW 交接记录按最早到最新返回 `{ items }`，每条包含 `id, boundaryMessageId, summaryText, model, trigger, tokensBefore, tokensAfter, createdAt` |
 | GET /assistant/commands | 按来源列出可用命令、参数和模板。读 |
 | GET、POST C/terminals | 列出当前对话终端或新建一个。后端与 OpenCode 连接失败时等对应 PTY 清理后报告错误，运行中失联也会释放。分别为读与写 |
 | PATCH C/terminals/:terminalId | 改名或调整尺寸。写 |

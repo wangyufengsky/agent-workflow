@@ -655,6 +655,9 @@ export function createFakeOpencode(clock = systemClock) {
         .finally(unsubscribe);
       return { accepted: accepted.promise, started: started.promise, isRunning: async () => running, completed };
     },
+    async summarize() {
+      throw new Error('This test did not configure native compaction');
+    },
     async promptDocument({ sessionId, signal }) {
       signal?.throwIfAborted();
       const session = sessionOf(sessionId);

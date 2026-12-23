@@ -106,6 +106,10 @@ export function watchSessions(
       return;
     }
     if (session.budgetBlocked) return stopForBudget(attempt, session);
+    if (session.nativeReason && session.contextModel && deps.settings.get('ai.contextEngine')) {
+      await recover(attempt, session, session.contextModel);
+      return;
+    }
     if (session.contextOverflow) {
       if (session.contextModel) {
         if (session.recovery || !deps.settings.get('ai.contextEngine'))
@@ -378,37 +382,51 @@ export function watchSessions(
   async function recover(attempt: Attempt, session: LiveSession, model: NonNullable<LiveSession['contextModel']>) {
     const { sessionId, directory } = session;
     const signal = session.delegation.signal;
-    const messageId = createMessageId(deps.clock.now());
-    session.recovery = { phase: 'compacting', messageId };
+    const failure = session.nativeReason;
+    delete session.nativeReason;
+    session.recovery = { phase: 'compacting' };
     session.contextOverflow = null;
     deps.log.info({ attemptId: attempt.id, sessionId }, 'context overflow recovery started');
     try {
       // V1 在失败的 runner 退出前已发布 idle，续跑要等它释放。
       await state.stopSession(session, signal);
       if (signal.aborted) return;
-      await deps.compactions.compact({
-        sessionId,
-        directory,
-        model,
-        parentSignal: signal,
-        owner: { kind: 'attempt', id: attempt.id, taskId: attempt.taskId },
-        trigger: 'auto',
-        recovery: true,
-      });
+      const native = await deps.compactions.whileIdle(
+        {
+          sessionId,
+          directory,
+          model,
+          parentSignal: signal,
+          owner: { kind: 'attempt', id: attempt.id, taskId: attempt.taskId },
+          trigger: 'auto',
+          recovery: true,
+        },
+        failure,
+      );
       if (signal.aborted) return;
       if (!deps.settings.get('ai.contextEngine')) return blockContext(sessionId, attempt.id);
-      session.recovery.phase = 'resuming';
+      // V1 按消息 ID 排序。续跑消息必须在原生摘要写入之后分配。
+      const messageId = createMessageId(deps.clock.now());
+      session.recovery = { phase: 'resuming', messageId };
       session.contextOverflow = null;
+      const unsent = failure && native?.retainedInput === false ? session.pendingPrompt : undefined;
       const continuation = [
-        session.designContinuation?.prompt ?? 'Continue the original task from the compacted context.',
+        unsent?.text ?? session.designContinuation?.prompt ?? 'Continue the original task from the compacted context.',
         ...session.pendingAnswers.splice(0),
       ];
-      await state.send(session, continuation.join('\n\n'), messageId);
+      await state.send(session, continuation.join('\n\n'), messageId, unsent?.images);
       deps.log.info({ attemptId: attempt.id, sessionId }, 'context overflow recovery continued');
     } catch (err) {
       if (signal.aborted) return;
       deps.log.warn({ err, attemptId: attempt.id, sessionId }, 'context overflow recovery failed');
-      blockContext(sessionId, attempt.id);
+      if (err instanceof AppError && err.code === ErrorCode.OpencodeRequestFailed) {
+        failSession(attempt, session, {
+          type: OpencodeEventType.Error,
+          sessionId,
+          error: { name: 'ContextCompactionError', data: { message: err.message } },
+        });
+        state.releaseSession(session);
+      } else blockContext(sessionId, attempt.id);
     }
   }
 
@@ -424,6 +442,8 @@ export function watchSessions(
     const running = attempt.status === AttemptStatus.Running;
     // 命令请求单独处理失败。开始命令的迟到事件按顺序先于首条任务消息，结束命令发生在提交之后。
     if (event.type === OpencodeEventType.Error && (!running || session.firstPrompt !== null)) return;
+    // 原生摘要的正文、错误与空闲都属于 summarize 调用，续作首条消息才恢复业务事件。
+    if (running && session.recovery?.phase === 'compacting') return;
     if (event.type !== OpencodeEventType.Error && event.type !== OpencodeEventType.PermissionAsked)
       record(attempt, session.view.toEntries(event));
     if (running && session.firstPrompt === null) {
@@ -449,19 +469,14 @@ export function watchSessions(
       case OpencodeEventType.Idle:
         if (session.finishingCommand) return;
         if (running) {
-          if (
-            session.firstPrompt !== null ||
-            session.recovery?.phase === 'compacting' ||
-            session.recovery?.phase === 'resuming'
-          )
-            return;
+          if (session.firstPrompt !== null || session.recovery?.phase === 'resuming') return;
           state.inBackground(attempt.id, () => onIdle(attempt, session));
         } else if (session.stopAfterSubmit && session.endCommand !== null) {
           finishSubmitted(attempt, session);
         } else state.releaseSession(session);
         return;
       case OpencodeEventType.Error:
-        if (session.budgetBlocked || session.recovery?.phase === 'compacting') return;
+        if (session.budgetBlocked || session.nativeReason || session.recovery?.phase === 'resuming') return;
         // OpenCode emits this before trying compaction. Keep the attempt active until recovery or idle.
         if (event.error?.name === CONTEXT_OVERFLOW_ERROR) {
           if (session.contextOverflow === null) {

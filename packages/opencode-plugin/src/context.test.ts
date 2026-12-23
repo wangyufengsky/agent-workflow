@@ -269,3 +269,17 @@ it('内联图片按张估算，直接附件和工具截图的预算独立于 bas
   }
   expect(estimate('AAAA', true, 1, 'a'.repeat(10000)) - estimate('AAAA', true)).toBe(10000);
 });
+
+it('原生摘要保留尾段时忽略交接前的大额账单，新的工具账单仍会触发压缩', () => {
+  const summary = step('handoff', 1);
+  if (summary.info.role !== 'assistant') throw new Error('Missing assistant');
+  summary.info.summary = true;
+  summary.info.finish = 'stop';
+  summary.info.time.completed = 3;
+  const active = [user('compact'), summary, user('retained'), step('old', 100, 'bash', '', 9000), user('continue')];
+  expect(projectWindow(active, 8000).overflow).toBe(false);
+  const next = step('new', 100, 'bash', '', 9000);
+  if (next.info.role !== 'assistant') throw new Error('Missing assistant');
+  next.info.time.completed = 4;
+  expect(projectWindow([...active, next], 8000).overflow).toBe(true);
+});

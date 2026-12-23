@@ -60,6 +60,7 @@ export const settingsSchema = z.strictObject({
   /** Default imported PPT template for new decks; null falls back to the app theme. */
   'ppt.defaultTemplateId': z.string().min(1).nullable(),
   'ai.contextEngine': z.boolean(),
+  'ai.compactionTimeoutSeconds': z.number().int().min(0).max(2147483),
   'ai.askOnUncertainty': z.boolean(),
   /** `provider/model`; null uses opencode's default model. */
   'ai.defaultModel': z.string().min(1).nullable(),
@@ -134,6 +135,7 @@ export const SETTING_DEFAULTS: Settings = {
   'ui.introAnimation': true,
   'ppt.defaultTemplateId': null,
   'ai.contextEngine': true,
+  'ai.compactionTimeoutSeconds': 0,
   'ai.askOnUncertainty': false,
   'ai.defaultModel': null,
   'ai.defaultEffort': null,

@@ -224,6 +224,19 @@ export function ExecutionSettings({ settings, set }: { settings: Settings; set: 
           <p className="hint">{C.timeoutHint}</p>
         </div>
         <div className="field">
+          <label className="label" htmlFor="setting-compaction-timeout">
+            {C.compactionTimeout}
+          </label>
+          <NumberSetting
+            key={settings['ai.compactionTimeoutSeconds']}
+            id="setting-compaction-timeout"
+            min={0}
+            value={settings['ai.compactionTimeoutSeconds']}
+            onCommit={(n) => set({ 'ai.compactionTimeoutSeconds': n })}
+          />
+          <p className="hint">{C.compactionTimeoutHint}</p>
+        </div>
+        <div className="field">
           <label className="label" htmlFor="setting-image-analysis-timeout">
             {C.imageAnalysisTimeout}
           </label>

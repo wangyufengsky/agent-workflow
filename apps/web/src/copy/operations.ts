@@ -445,6 +445,7 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   'companion.notifications': COMPANION_COPY.notifications,
   'ui.theme': SETTINGS_COPY.theme,
   'ui.introAnimation': SETTINGS_COPY.intro,
+  'ai.compactionTimeoutSeconds': SETTINGS_COPY.compactionTimeout,
   'ai.contextEngine': '上下文自动压缩',
   'ai.askOnUncertainty': SETTINGS_COPY.uncertainty,
   'ai.defaultModel': SETTINGS_COPY.defaultModel,
