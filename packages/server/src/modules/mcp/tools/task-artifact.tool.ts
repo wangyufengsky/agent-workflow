@@ -1,3 +1,5 @@
+import { constants } from 'node:fs';
+import { copyFile } from 'node:fs/promises';
 import {
   AppError,
   ATTACHMENT_BYTES_MAX,
@@ -8,17 +10,28 @@ import {
   createXlsxInputSchema,
   ErrorCode,
   editXlsxInputSchema,
+  excelScriptDescription,
+  excelScriptInputSchema,
+  excelScriptOutputSchema,
   McpToolName,
   readOfficeFileInputSchema,
   readOfficeFileOutputSchema,
 } from '@aw/shared';
 import { z } from 'zod';
 import type { AttachmentsService } from '../../attachments/index.ts';
+import type { AttemptsService } from '../../attempts/index.ts';
+import type { ExcelScripts } from '../../excel/index.ts';
 import type { Office } from '../../office/index.ts';
 import type { TasksService } from '../../tasks/index.ts';
 import { defineMcpTool } from '../mcp.registry.ts';
 
-export function taskArtifactTools({ artifacts }: TasksService, office: Office, attachments: AttachmentsService) {
+export function taskArtifactTools(
+  { artifacts }: TasksService,
+  office: Office,
+  attachments: AttachmentsService,
+  excel: ExcelScripts,
+  attempts: AttemptsService,
+) {
   return [
     defineMcpTool({
       name: McpToolName.ReadTaskArtifact,
@@ -97,6 +110,45 @@ export function taskArtifactTools({ artifacts }: TasksService, office: Office, a
       handler(input, { attempt }) {
         const source = artifacts.source(attempt, input.source);
         return artifacts.write(attempt, input.file, async (out) => (await office.editXlsx(input, source, out)).lost);
+      },
+    }),
+    defineMcpTool({
+      name: McpToolName.RunExcelScript,
+      description:
+        excelScriptDescription +
+        ' Publish a new version using the current task file name. Only document creation and revision steps can use this tool.',
+      allowedKinds: [AttemptKind.Execute],
+      input: excelScriptInputSchema,
+      output: excelScriptOutputSchema,
+      handler(input, { attempt, signal }) {
+        const skills = attempts.excelSkills(attempt.id, signal);
+        return excel.run(input, {
+          owner: `attempt:${attempt.id}`,
+          skills,
+          checkOutput: (name) => artifacts.assertExcelWriting(attempt, name),
+          locate: (source) => artifacts.excelSource(attempt, source),
+          progress(progress) {
+            if (!progress) return;
+            const { phase, processed, total, rows } = progress;
+            attempts.reportProgress(
+              attempt.id,
+              `Excel · ${phase} · ${rows} rows${total ? ` · ${processed}/${total}` : ''}`,
+            );
+          },
+          async publish(staged, name, receipt, lost) {
+            const version = await artifacts.write(
+              attempt,
+              name,
+              async (path) => {
+                await copyFile(staged, path, constants.COPYFILE_EXCL);
+                skills.signal.throwIfAborted();
+                return lost;
+              },
+              receipt,
+            );
+            return { file: version.name, version_id: version.id };
+          },
+        });
       },
     }),
   ];

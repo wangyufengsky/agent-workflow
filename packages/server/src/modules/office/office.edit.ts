@@ -18,6 +18,7 @@ import { translated } from './office.parse.ts';
 import { columnNumber } from './office.workbook.ts';
 import { cellValue, writeDocx } from './office.write.ts';
 import { workbookParts } from './office.xlsx.ts';
+import { compatibleXlsxBytes } from './office.xlsx-package.ts';
 import { assertUnzipsWithin, readZipEntry, zipEntries } from './office.zip.ts';
 
 /** `word/styles.xml` is a few hundred KiB at most; past this the file is not a document to borrow styles from. */
@@ -233,20 +234,28 @@ const MOVES = new Set<XlsxEdit['op']>(['insert_rows', 'delete_rows', 'insert_col
  * tables and moves no formula when rows or columns move, and a deleted sheet's formulas break: all reported.
  */
 export async function editXlsx(source: Buffer, operations: readonly XlsxEdit[]) {
-  const book = new ExcelJS.Workbook();
-  await translated(AttachmentFormat.Xlsx, () => book.xlsx.load(source as unknown as ExcelJS.Buffer));
+  const book = await loadEditableWorkbook(source);
   const formulas = formulasIn(book);
   let broken = 0;
   for (const [i, op] of operations.entries()) broken += apply(book, op, `operations.${i}`);
   const bytes = Buffer.from(await book.xlsx.writeBuffer());
+  return { bytes, lost: workbookLosses(source, bytes, operations.some((op) => MOVES.has(op.op)) ? formulas : broken) };
+}
+
+export async function loadEditableWorkbook(source: Buffer) {
+  const book = new ExcelJS.Workbook();
+  const compatible = await compatibleXlsxBytes(source, zipEntries(source));
+  await translated(AttachmentFormat.Xlsx, () => book.xlsx.load(compatible as unknown as ExcelJS.Buffer));
+  return book;
+}
+
+export function workbookLosses(source: Buffer, bytes: Buffer, formulaReferences: number) {
   const [before, after] = [workbookParts(zipEntries(source)), workbookParts(zipEntries(bytes))];
-  const moved = operations.some((op) => MOVES.has(op.op));
-  const lost = lossesOf([
+  return lossesOf([
     [OfficeLoss.Charts, before.charts - after.charts],
     [OfficeLoss.Images, before.images - after.images],
     [OfficeLoss.PivotTables, before.pivotTables - after.pivotTables],
     // After moved rows or columns any formula may point at the wrong cells; otherwise only those naming a deleted sheet.
-    [OfficeLoss.FormulaReferences, moved ? formulas : broken],
+    [OfficeLoss.FormulaReferences, formulaReferences],
   ]);
-  return { bytes, lost };
 }

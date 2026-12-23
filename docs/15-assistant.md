@@ -72,6 +72,7 @@ opencode 1.19 的已有会话目录不能通过发送参数或 fork 改变。迁
 | `read_attachment` / `read_sheet` / `query_sheet` | read | 读当前对话里用户附加的资料：文字分页；Excel 的行分页与筛选、分组、汇总（39 §6.2）；别的对话的附件 `ATTACHMENT_NOT_FOUND` |
 | `create_docx` / `create_xlsx` | read | 在本对话目录写一个新的 Word / Excel 文件（39 §7.2）：Word 按块（标题、段落、列表、表格、分页）、Excel 按工作表（表头、行或 `rows_from` 查询本对话的 Excel 附件）；重名加序号、不覆盖；危险公式（联网函数、外部引用、DDE）`VALIDATION_FAILED`；写完记入消息流的 `attachment` 条目 |
 | `edit_xlsx` / `revise_docx` | read | 从本对话的附件或写过的文件写出一个新文件（39 §7.2）：Excel 在副本上按操作修改，Word 按块重写并沿用原件的样式；原件不变；返回并在卡片上显示新文件没有保留的内容（`lost`） |
+| `run_excel_script` | 受限本机计算，外部动作单独走 Skill 权限 | 批量读本对话附件和副本，试算、重绑模板、写入副本并回读。支持普通助手和项目开发 Build。受限模式的输出放在会话原生工作目录外。详见 [39 §18](39-office-files.md#18-excel-批量脚本) |
 | `list_files` / `reveal_file` | read | 列出 / 在 Finder 中显示 `files/<id>/` 下的文件（路径相对该目录，越界或不存在 `VALIDATION_FAILED`；显示经 SSE `assistant.reveal_file` 由 preload 完成） |
 
 第一批开放给助手的操作（v1.1）：项目、任务（含开始、取消、结果、再改改、交付）、需要你处理（列表、回答、审批）、流程与角色（读写仍按操作风险与角色）、数据库（连接列表、测试、用 `databases.catalogs` 列库、按 `database` 查结构和只读查询：新增操作 `databases.query`，与 AI 的 `db_query` 同样的只读四道关，可用于任意连接）、Git（只读）、设置。知识问答（v1.1，18 §4a）的操作已注册并 `expose.assistant`：`knowledge_ask` / `knowledge_followUp` 为 read（不需确认），工具立即返回 `researching`，导航卡片同时出现，回答（带引用链接）在研究结束后作为下一条消息送达；`knowledge_delete` 为 critical，列表、详情、引用原文为 read。PPT 模块上线时注册其操作即自动可用。项目设计的导航卡片可打开工作台，`open_page` 可打开 `designs`、`design_new` 和 `design_workbench`（需 `designId`）。用户在工作台时，页面上下文附带设计 ID。各模块的覆盖盘点见 28 §4（v1.2 起批量、定时、PPT、审查意见回流都已开放；`open_page` 补了批量、定时与环境检测页）。

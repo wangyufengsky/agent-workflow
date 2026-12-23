@@ -1,3 +1,4 @@
+import { EXCEL_TOOL } from '../../constants/excel.ts';
 import { AttemptKind } from '../../enums/task.ts';
 import { NodeKind } from '../../enums/workflow.ts';
 
@@ -24,6 +25,7 @@ export const McpToolName = {
   WriteTaskDocx: 'write_task_docx',
   WriteTaskXlsx: 'write_task_xlsx',
   EditTaskXlsx: 'edit_task_xlsx',
+  RunExcelScript: EXCEL_TOOL,
   SubmitPlan: 'submit_plan',
   SubmitResult: 'submit_result',
   SubmitReview: 'submit_review',

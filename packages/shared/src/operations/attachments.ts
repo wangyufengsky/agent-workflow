@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { attachmentSchema, sheetPreviewSchema, snapshotProjectFileSchema } from '../contracts/api/attachments.ts';
+import {
+  attachmentSchema,
+  ExcelVisibility,
+  sheetPreviewSchema,
+  snapshotProjectFileSchema,
+} from '../contracts/api/attachments.ts';
 import { OperationRisk } from '../enums/system.ts';
 import { defineOperationContract } from './define.ts';
 
@@ -49,4 +54,15 @@ export const previewAttachmentSheetOp = defineOperationContract({
   output: sheetPreviewSchema,
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/attachments/:id/sheet' },
+});
+
+export const setExcelVisibilityOp = defineOperationContract({
+  ...common,
+  id: 'attachments.setExcelVisibility',
+  title: 'op.attachments.setExcelVisibility',
+  description: 'Choose which parts of an unsent Excel attachment the model may read',
+  input: byId.extend({ visibility: z.enum(ExcelVisibility) }),
+  output: attachmentSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/attachments/:id/excel-visibility' },
 });

@@ -1,9 +1,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { AppError, AttachmentFormat, type OfficeLossItem } from '@aw/shared';
+import { systemClock } from '../../core/clock.ts';
+import { evaluateExcelData } from './excel.evaluate.ts';
+import { selectExcelData } from './excel.selection.ts';
 import { documentStyles, editXlsx, readSource, reviseDocx } from './office.edit.ts';
 import type { OfficeJob, OfficeReply, OfficeWritten } from './office.job.ts';
 import { officeFileText, parseOffice, previewOffice, readOfficeFile } from './office.parse.ts';
+import { workbookStructure } from './office.sheet-text.ts';
 import { querySheet, readSheetPage, sheetPreview } from './office.sheets.ts';
 import type { Workbook } from './office.workbook.ts';
 import { sourceRows, writeDocx, writeXlsx } from './office.write.ts';
@@ -20,6 +24,12 @@ const workbookAt = async (path: string): Promise<Workbook> => JSON.parse(await r
 
 async function run(job: OfficeJob): Promise<unknown> {
   switch (job.kind) {
+    case 'excel_structure':
+      return workbookStructure(await workbookAt(job.workbook), job.headers);
+    case 'excel_select':
+      return selectExcelData(job.work, systemClock);
+    case 'excel_evaluate':
+      return evaluateExcelData(job.work, job.selection, job.preview, systemClock);
     case 'parse':
       return parseOffice(job.format, job.source, job.outDir);
     case 'read_sheet':

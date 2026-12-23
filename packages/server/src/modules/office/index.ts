@@ -1,3 +1,9 @@
+import type { ExcelEvaluation, ExcelSelection, ExcelWork } from './excel.types.ts';
+
+export { checkExcelBatch } from './excel.batches.ts';
+export type { ExcelBatch, ExcelEvaluation, ExcelSelection, ExcelWork } from './excel.types.ts';
+export { EXCEL_OUTPUT_FILE, excelInvalid } from './excel.types.ts';
+
 import { Worker } from 'node:worker_threads';
 import {
   AppError,
@@ -45,19 +51,27 @@ export function createOffice({
   timeoutMs = OFFICE_WORKER_TIMEOUT_MS,
   heapMb = OFFICE_WORKER_HEAP_MB,
 }: OfficeDeps) {
-  function run<T>(job: OfficeJob): Promise<T> {
+  function run<T>(job: OfficeJob, signal?: AbortSignal): Promise<T> {
     return new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
       const worker = new Worker(workerFile, { workerData: job, resourceLimits: { maxOldGenerationSizeMb: heapMb } });
       let settled = false;
       const settle = (finish: () => void) => {
         if (settled) return;
         settled = true;
+        signal?.removeEventListener('abort', abort);
         cancel();
         finish();
       };
+      // 等 worker 退出后再让调用方清理其仍可能写入的暂存目录。
+      const terminate = (cause: AppError) =>
+        settle(() => {
+          void worker.terminate().then(() => reject(cause), reject);
+        });
+      const abort = () => terminate(new AppError(ErrorCode.McpToolNotAllowed, 'Excel operation cancelled'));
+      signal?.addEventListener('abort', abort, { once: true });
       const cancel = clock.schedule(timeoutMs, () => {
-        settle(() => reject(parseFailed(AttachmentParseFailure.Timeout, `Office work took over ${timeoutMs} ms`)));
-        void worker.terminate();
+        terminate(parseFailed(AttachmentParseFailure.Timeout, `Office work took over ${timeoutMs} ms`));
       });
       worker.once('message', (reply: OfficeReply) =>
         settle(() =>
@@ -81,6 +95,10 @@ export function createOffice({
   }
 
   return {
+    structure: (workbook: string, headers: boolean) => run<string>({ kind: 'excel_structure', workbook, headers }),
+    selectExcel: (work: ExcelWork, signal: AbortSignal) => run<ExcelSelection>({ kind: 'excel_select', work }, signal),
+    evaluateExcel: (work: ExcelWork, selection: ExcelSelection, preview: boolean, signal: AbortSignal) =>
+      run<ExcelEvaluation>({ kind: 'excel_evaluate', work, selection, preview }, signal),
     /** Writes `text.md` (and an Excel file's `workbook.json` and `overview.md`) into `outDir`. */
     parse: (format: OfficeFormat, source: string, outDir: string) =>
       run<OfficeMeta>({ kind: 'parse', format, source, outDir }),

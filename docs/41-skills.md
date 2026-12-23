@@ -361,3 +361,58 @@ opencode 的权限规则和「我的 Skill」目录共同读取 `packages/builti
 「我的 Skill → 文件 · 版本」切换到需要的用户版本，点击「导出 ZIP」。入口置于压缩包根目录，资源按相对路径保留原始字节。ZIP 不包含项目关联、授权和运行结果。在另一数据目录用「导入 ZIP」检查并保存，按新环境重新选择范围、授权运行。
 
 行为核对见 [生成、取消和独立目录往返](../packages/server/src/modules/skills/skill-generation.int.test.ts)、[真实 OpenCode 与本地脚本模型](../packages/server/src/modules/opencode/opencode.skills.oc.test.ts) 和 [浏览器编辑、导出与取消](../e2e/my-skills.browser.spec.ts)。
+
+## Excel 动作与脚本模板
+
+### 给现有 Skill 增加本机转换
+
+在 Skill 包根目录的 `SKILL.md` 写清输入工作表、转换前后的字段类型、比较规则和错误处理，再增加 `excel-actions.json`。下例来自[可编译的报文示例](../packages/server/test/fixtures/excel-message-skill/README.md)，整个包需要一起导入。
+
+```json
+{
+  "name": "normalize",
+  "entry": "scripts/convert.py",
+  "interpreter": "python3",
+  "requires": ["java"],
+  "resources": ["lib/convert.jar"],
+  "mode": "batch",
+  "io": "files",
+  "input": "records.ndjson",
+  "output": "results.ndjson"
+}
+```
+
+支持单个声明或 `{"actions":[…]}`，一次计划最多 8 个动作。仅按本轮授权的 Skill 名和动作名解析版本。解释器和 `requires` 是 PATH 中的可执行程序名，入口与 `resources` 必须是该版本的包内文件。`args` 是固定的字符串数组，`{input}`、`{output}` 可引用临时文件路径。应用直接启动解释器，工作目录为包副本，不经过 shell。需要 Java 的示例由 Python 调 `java -jar lib/convert.jar`。其他业务可改用自己的转换器。
+
+- `mode` 默认 `batch`，每批至多 1,000 条。只能逐条处理的旧程序可用 `single`，每条启动一次，共用动作的 5 分钟上限。`io` 默认 `files`，也可选 `stdio`。文件模式通过 `AW_INPUT_FILE` 和 `AW_RESULT_FILE` 读写，`AW_WORK_DIR` 和 `AW_OUTPUT_DIR` 指向本次调用的临时目录。标准流模式从 stdin 读取，stdout 只写结果。stderr 不送进对话。
+- 若需要参数，可声明 `"parameters":{"currency":"string","round": "boolean"}`，类型限 `string`、`number` 和 `boolean`。提交计划时用顶层 `params` 传值，并在动作中明确列出 `"parameters":["currency","round"]`。只有该动作声明的键会序列化到 `AW_ACTION_OPTIONS`，参数名称、类型必须匹配。参数用于非敏感选项。
+- 按文件或标准流交接 UTF-8 NDJSON，每行一个 JSON 对象，不能混入其他日志。按单元格时一条输入可为 `{"id":"data:2:A","row":2,"column":"A","value":"000|100|old"}`。按行时一条输入可为 `{"id":"data:2:","row":2,"value":{"A":"x","C":"y"}}`。单格空值及全空的行级请求由应用标记为缺失，不交给 CLI。按行时部分为空的字段仍由动作处理。
+- 每条输入必须恰有一个相同 ID 的结果。成功返回 `{"id":"data:2:A","status":"ok","value":{"code":"000","amount":"100"}}`，失败返回 `{"id":"data:2:A","status":"error","code":"INVALID_RECORD"}`。顺序可不同。编号和超出安全整数范围的数值用字符串。丢失、重复或陌生 ID、非法编码、无效 JSON、异常退出或超时都会中止。应用不把原始输出、暂存文件或进程错误附在对话中。
+
+### 让模型使用动作
+
+用户在对话中勾选 Skill，或在文档任务的工作流中授权给执行角色。`run_excel_script` 的 `actions` 只声明操作、输入列、结果依赖和参数名。以下是一份可用的投影。
+
+```json
+[
+  {
+    "id": "norm",
+    "skill": "message-normalizer",
+    "action": "normalize",
+    "source": "data",
+    "columns": ["A", "B", "C", "D"],
+    "unit": "cell",
+    "targets": { "E": ["A", "C"], "F": ["B", "D"] }
+  }
+]
+```
+
+选择 `unit: "cell"` 时，脚本用 `ctx.result("norm","data",row,"A")` 获取该格结果。按行选择 `unit: "row"` 并省略第四项。只在 `status` 为 `ok` 时比较 `value`。当 `onRowError` 为 `report` 时，受影响的基表目标强制写「缺失」或「转换失败」，即使脚本给出了成功标记也以应用结果为准。同一目标同时失败和缺失时优先标记转换失败。按单元格转换基表且写入多列时，`report` 模式必须提供 `targets`，防止某一格失败连带标记同一行其他无关结论。指定时必须覆盖所有动作输入列。其他场景省略时，基表写入列都依赖该动作的所有输入列。默认 `stop` 中止有异常的任务。
+
+权限沿用 Skill 脚本策略。审批显示版本、入口、依赖、参数、范围、记录数、目标和计划摘要。授权针对该动作和该计划，批次共用一次授权。模型编写的计算脚本在隔离的 JS 环境里执行，不能直接启动外部程序。用户 Skill 有本机进程权限，可能接触本机文件和网络。清单用于解析、校验和审批，不提供操作系统级隔离。应先核对脚本、依赖与数据范围，避免在不可信的包中处理敏感表格。
+
+### 把成功运行存成模板
+
+在文件卡或任务产物的「查看运行记录和脚本」里选「保存为 Skill」。编辑器生成 `SKILL.md` 和 `excel-template.json`。模板保留脚本、输入别名、表名、范围、列名、所选列与回填列表头摘要、校验规则、参数类型与动作版本。检查代码里的常量以及固定行数后再保存。附件 ID、文件路径、结果文件名、样本、参数值、授权及外部依赖包不会被自动复制。
+
+下次同时选中模板及它依赖的 Skill，给出新表和参数。工具使用 `template.skill` 选择模板，`template.bindings` 按别名绑定新的 `attachment_id` 或当前 `file`，`template.file` 指定输出名，`template.params` 提供本次参数。模板中的覆盖选项不会沿用。仅在用户本次明确要求替换已有值时传 `template.overwrite: true`，否则遇到非空目标将拒绝发布。模板不能与临时脚本混用。列头、参数类型或动作版本不匹配时停止并提示检查。表头取自 `fromRow` 的前一行，没有表头时仍需核对业务含义。

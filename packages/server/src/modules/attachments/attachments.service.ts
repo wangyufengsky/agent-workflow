@@ -20,6 +20,7 @@ import {
   AttachmentSource,
   type ConventionEvidenceOrigin,
   ErrorCode,
+  ExcelVisibility,
   imageMimeByFormat,
   type KnowledgeAttachmentOrigin,
   McpToolName,
@@ -228,8 +229,10 @@ export function createAttachmentsService({
       attachment.origin !== null && 'path' in attachment.origin ? ` path="${attr(attachment.origin.path)}"` : '';
     const head = `<attachment attachment_id="${attachment.id}" name="${attr(attachment.name)}" source="${attachment.source}"${path}`;
     if (attachment.meta?.format === AttachmentFormat.Xlsx) {
-      const sheets = ` format="xlsx" sheets="${attachment.meta.sheets.length}"`;
-      const shown = text.length <= budget ? text : `${text.slice(0, text.lastIndexOf('\n', budget))}\n…`;
+      const sheets =
+        ` format="xlsx" sheets="${attachment.meta.sheets.length}"` +
+        (privateExcel(attachment) ? ' structure_only="true"' : '');
+      const shown = text.length <= budget ? text : `${text.slice(0, Math.max(0, text.lastIndexOf('\n', budget)))}\n…`;
       return `${head}${sheets}>\n${shown}\n</attachment>`;
     }
     if (imageMimeByFormat[attachment.format] !== undefined) return `${head} format="${attachment.format}" />`;
@@ -239,8 +242,24 @@ export function createAttachmentsService({
   }
 
   /** The parsed cells of an Excel attachment, for the sheet tools (39 §6.2). */
-  function workbookOf(id: string): string {
+  function privateExcel(attachment: AttachmentDTO) {
+    return (
+      attachment.meta?.format === AttachmentFormat.Xlsx &&
+      attachment.meta.visibility !== undefined &&
+      attachment.meta.visibility !== ExcelVisibility.Standard
+    );
+  }
+  function modelReadable(id: string) {
     const attachment = require(id);
+    if (privateExcel(attachment))
+      throw new AppError(
+        ErrorCode.McpToolNotAllowed,
+        'This workbook is structure-only. Use run_excel_script for local processing.',
+      );
+    return attachment;
+  }
+  function workbookOf(id: string, local = false): string {
+    const attachment = local ? require(id) : modelReadable(id);
     if (attachment.format !== AttachmentFormat.Xlsx) {
       const message = `${attachment.name} is not an Excel workbook; read it with read_attachment`;
       throw new AppError(ErrorCode.ValidationFailed, message, { issues: [{ path: ['attachment_id'], message }] });
@@ -326,6 +345,29 @@ export function createAttachmentsService({
     cleanup,
 
     get: require,
+    async setExcelVisibility(id: string, visibility: ExcelVisibility) {
+      const attachment = require(id);
+      if (attachment.meta?.format !== AttachmentFormat.Xlsx || repo.isReferenced(id))
+        throw new AppError(ErrorCode.ValidationFailed, 'Only unsent Excel attachments can change visibility');
+      const { modelStructure: _old, ...fields } = attachment.meta;
+      const meta =
+        visibility === ExcelVisibility.Standard
+          ? { ...fields, visibility }
+          : {
+              ...fields,
+              visibility,
+              modelStructure: await office.structure(workbookOf(id, true), visibility === ExcelVisibility.Headers),
+            };
+      if (!repo.updateDraftMeta(id, meta))
+        throw new AppError(ErrorCode.ValidationFailed, 'Excel draft is no longer available');
+      return { ...attachment, meta };
+    },
+    excelSource(id: string) {
+      const attachment = require(id);
+      if (attachment.format !== AttachmentFormat.Xlsx)
+        throw new AppError(ErrorCode.ValidationFailed, 'Expected an Excel attachment');
+      return { name: attachment.name, path: originalPath(id), structureOnly: privateExcel(attachment) };
+    },
     /** 附件预览读取文字或图片原件，路径不进入 DTO。 */
     content(id: string) {
       const attachment = require(id);
@@ -605,7 +647,11 @@ export function createAttachmentsService({
         attachment,
         text:
           attachment.format === AttachmentFormat.Xlsx
-            ? readFileSync(join(dirOf(attachment.id), OVERVIEW_FILE), 'utf8')
+            ? privateExcel(attachment)
+              ? attachment.meta?.format === AttachmentFormat.Xlsx
+                ? (attachment.meta.modelStructure ?? '')
+                : ''
+              : readFileSync(join(dirOf(attachment.id), OVERVIEW_FILE), 'utf8')
             : imageMimeByFormat[attachment.format] === undefined
               ? textOf(attachment)
               : '',
@@ -617,13 +663,18 @@ export function createAttachmentsService({
           : Math.floor(ATTACHMENT_PROMPT_MAX_CHARS / attachments.length);
       const items = withText.map(({ attachment, text }) => promptItem(attachment, text, budget)).join('\n\n');
       const tool = (name: string) => `\`${toolPrefix}${name}\``;
-      const sheets = attachments.some((a) => a.format === AttachmentFormat.Xlsx)
-        ? `An Excel workbook (\`format="xlsx"\`) is shown as an overview: each sheet's range and size and its first and last rows, under column letters with row numbers on the left. Read more rows with ${tool(McpToolName.ReadSheet)}, and filter, group, total or sort the rows with ${tool(McpToolName.QuerySheet)} instead of reading them all; name cells like \`C17\`.\n\n`
+      const restricted = attachments.some(privateExcel)
+        ? 'For structure_only Excel attachments only the declared structure is shared. Never ask for raw data via tools. Process locally with ' +
+          tool(McpToolName.RunExcelScript) +
+          ' when available.\n\n'
+        : '';
+      const sheets = attachments.some((a) => a.format === AttachmentFormat.Xlsx && !privateExcel(a))
+        ? `An Excel workbook (\`format="xlsx"\`) is shown as an overview: each sheet's range and size and its first and last rows, under column letters with row numbers on the left. Read more rows with ${tool(McpToolName.ReadSheet)}, and filter, group, total or sort the rows with ${tool(McpToolName.QuerySheet)} instead of reading them all; name cells like \`C17\`. For bulk row logic, cross-file joins and Skill actions use ${tool(McpToolName.RunExcelScript)} when available.\n\n`
         : '';
       const hasImages = attachments.some((a) => imageMimeByFormat[a.format] !== undefined);
       return renderTemplate(prompts[PromptName.Attachments], {
         readTool: `${toolPrefix}${McpToolName.ReadAttachment}`,
-        sheets,
+        sheets: restricted + sheets,
         images: !hasImages
           ? ''
           : directImages
@@ -638,20 +689,20 @@ export function createAttachmentsService({
       office.readSheet(workbookOf(attachment_id), request).then((page) => ({ attachment_id, ...page })),
     /** Where an attachment's original is, for a Word or Excel file written from it (39 §7.2). */
     originalPath(id: string): string {
-      return require(id).format === AttachmentFormat.Jfr ? join(dirOf(id), JFR_ORIGINAL) : originalPath(id);
+      return modelReadable(id).format === AttachmentFormat.Jfr ? join(dirOf(id), JFR_ORIGINAL) : originalPath(id);
     },
     /** Where an Excel attachment's cells are, for work the office worker does on them (39 §7.2 `rows_from`). */
     workbookPath: workbookOf,
     /** The preview of one sheet of an Excel attachment (39 §8.1). */
     previewSheet: (id: string, sheet: string): Promise<SheetPreviewDTO> =>
-      office.previewSheet(workbookOf(id), sheet, OFFICE_PREVIEW_ROWS),
+      office.previewSheet(workbookOf(id, true), sheet, OFFICE_PREVIEW_ROWS),
     /** A query over an Excel attachment's sheet; the caller has checked the attachment is visible to its reader. */
     querySheet: ({ attachment_id, ...query }: QuerySheetInput): Promise<QuerySheetOutput> =>
       office.querySheet(workbookOf(attachment_id), query).then((result) => ({ attachment_id, ...result })),
 
     /** One page of an attachment's text; the caller has checked the attachment is visible to its reader. */
     read(id: string, cursor: number): ReadAttachmentOutput {
-      const attachment = require(id);
+      const attachment = modelReadable(id);
       if (imageMimeByFormat[attachment.format] !== undefined) {
         throw new AppError(ErrorCode.AttachmentInvalidType, 'Use analyze_image to read a PNG or JPEG attachment', {
           id,

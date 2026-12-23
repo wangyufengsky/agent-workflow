@@ -1325,6 +1325,9 @@ button.card:hover,
   box-shadow: var(--shadow-pop);
   animation: dialog-in var(--t-mid) var(--ease) both;
 }
+.dialog[data-wide] {
+  width: min(1056px, calc(100vw - 32px));
+}
 .dialog[data-state="closed"] {
   animation: dialog-out var(--t-fast) var(--ease) both;
 }

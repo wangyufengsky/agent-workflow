@@ -15,8 +15,17 @@ import {
 } from '@aw/shared';
 import { execa } from 'execa';
 import { decidePermission, grantKey } from '../permissions/index.ts';
+import { bindExcelSkills } from './skill-excel.ts';
 import { skillSummary } from './skill-markdown.ts';
 import type { SkillsService } from './skills.service.ts';
+
+type SkillUseContext = {
+  directory: string;
+  outputDirectory: string;
+  signal: AbortSignal;
+  access?: ScriptAccess;
+  onLoad(skill: SkillSnapshot): void;
+};
 
 type ScriptAccess = {
   mode: PermissionMode;
@@ -30,7 +39,64 @@ type ScriptAccess = {
 export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsService) {
   const loaded = new Set(skills.filter((skill) => !skill.automatic).map((skill) => skill.id));
   const pending = new Map<string, (reply: PermissionDecision) => void>();
+  function select(name: string | undefined, context: SkillUseContext) {
+    context.signal.throwIfAborted();
+    const skill = skills.find((item) => item.name === name);
+    if (!skill) throw new AppError(ErrorCode.McpToolNotAllowed, 'Skill is unavailable for this turn');
+    if (!loaded.has(skill.id)) {
+      context.onLoad(skill);
+      loaded.add(skill.id);
+    }
+
+    return skill;
+  }
+
+  async function authorize(
+    skill: SkillSnapshot,
+    context: SkillUseContext,
+    request: Parameters<ScriptAccess['ask']>[0],
+  ) {
+    const { access, signal } = context;
+    if (!access) throw new AppError(ErrorCode.McpToolNotAllowed, 'This role cannot run scripts');
+    const key = grantKey({ permission: SKILL_PERMISSION, patterns: [skill.id, ...request.patterns] });
+    const decision = await decidePermission(access.mode, () =>
+      access.grants.has(key) ? { reply: PermissionDecision.Once } : {},
+    );
+    signal.throwIfAborted();
+    if (!decision.reply) {
+      const { promise, resolve, reject } = Promise.withResolvers<PermissionDecision>();
+      const cancel = () => {
+        if (!pending.delete(request.permissionId)) return;
+        access.expire(request.permissionId);
+        reject(new AppError(ErrorCode.PermissionRequestExpired, 'Skill execution cancelled'));
+      };
+      pending.set(request.permissionId, (reply) => {
+        if (reply === PermissionDecision.Always) access.grants.add(key);
+        resolve(reply);
+      });
+      signal.addEventListener('abort', cancel, { once: true });
+      try {
+        access.ask(request);
+        if ((await promise) === PermissionDecision.Reject)
+          throw new AppError(ErrorCode.McpToolNotAllowed, 'User declined script execution');
+      } finally {
+        signal.removeEventListener('abort', cancel);
+        pending.delete(request.permissionId);
+      }
+    }
+  }
+
   return {
+    excel(context: SkillUseContext) {
+      if (!context.access) throw new AppError(ErrorCode.McpToolNotAllowed, 'This role cannot run Excel scripts');
+      return bindExcelSkills(
+        library,
+        context.signal,
+        (name) => select(name, context),
+        (skill, patterns) =>
+          authorize(skill, context, { permissionId: randomUUID(), permission: SKILL_PERMISSION, patterns }),
+      );
+    },
     prompt: skills.length ? library.prompt.bind(library, skills) : undefined,
     reply(id: string, reply: PermissionDecision) {
       const answer = pending.get(id);
@@ -38,16 +104,7 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
       pending.delete(id);
       answer(reply);
     },
-    async use(
-      input: UserSkillInput,
-      context: {
-        directory: string;
-        outputDirectory: string;
-        signal: AbortSignal;
-        access?: ScriptAccess;
-        onLoad(skill: SkillSnapshot): void;
-      },
-    ) {
+    async use(input: UserSkillInput, context: SkillUseContext) {
       const { directory, outputDirectory, signal, access } = context;
       signal.throwIfAborted();
       if (input.action === 'list') {
@@ -59,13 +116,8 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
           })),
         };
       }
-      const skill = skills.find((item) => item.name === input.name);
-      if (!skill) throw new AppError(ErrorCode.McpToolNotAllowed, 'Skill is unavailable for this turn');
+      const skill = select(input.name, context);
       const { name, version } = skill;
-      if (!loaded.has(skill.id)) {
-        context.onLoad(skill);
-        loaded.add(skill.id);
-      }
       // 旧任务和手选的内置指令只有正文快照，不能按名字读取其他包里的文件。
       const instructionsOnly = skill.description === undefined || skill.id.startsWith('builtin:');
       if (input.action === 'load') {
@@ -101,32 +153,7 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
             : `工作目录：包副本 · 输入：${directory} · 输出：${outputDirectory}`,
         ],
       };
-      const key = grantKey({ permission: SKILL_PERMISSION, patterns: [skill.id, ...request.patterns] });
-      const decision = await decidePermission(access.mode, () =>
-        access.grants.has(key) ? { reply: PermissionDecision.Once } : {},
-      );
-      signal.throwIfAborted();
-      if (!decision.reply) {
-        const { promise, resolve, reject } = Promise.withResolvers<PermissionDecision>();
-        const cancel = () => {
-          if (!pending.delete(request.permissionId)) return;
-          access.expire(request.permissionId);
-          reject(new AppError(ErrorCode.PermissionRequestExpired, 'Skill execution cancelled'));
-        };
-        pending.set(request.permissionId, (reply) => {
-          if (reply === PermissionDecision.Always) access.grants.add(key);
-          resolve(reply);
-        });
-        signal.addEventListener('abort', cancel, { once: true });
-        try {
-          access.ask(request);
-          if ((await promise) === PermissionDecision.Reject)
-            throw new AppError(ErrorCode.McpToolNotAllowed, 'User declined script execution');
-        } finally {
-          signal.removeEventListener('abort', cancel);
-          pending.delete(request.permissionId);
-        }
-      }
+      await authorize(skill, context, request);
       const copy = await mkdtemp(join(tmpdir(), 'aw-skill-'));
       try {
         await cp(library.directory(skill), copy, { recursive: true });

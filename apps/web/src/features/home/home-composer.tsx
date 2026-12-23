@@ -31,6 +31,7 @@ import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { BATCHES_COPY } from '../../copy/batches.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { COMPARISON_REPLAY_COPY } from '../../copy/comparison-replay.ts';
+import { EXCEL_COPY } from '../../copy/excel-script.ts';
 import { FUNCTIONAL_TEST_COPY } from '../../copy/functional-testing.ts';
 import { HOME_COPY as C } from '../../copy/home.ts';
 import { INITIATIVES_COPY } from '../../copy/initiatives.ts';
@@ -643,6 +644,11 @@ export function HomeComposer({
             )}
             {knowledgeDraft.error != null && <ErrorState error={knowledgeDraft.error} onRetry={knowledgeDraft.retry} />}
           </div>
+        )}
+        {conversation?.excelProgress && (
+          <span className="hint" role="status">
+            {EXCEL_COPY.progress(conversation.excelProgress)}
+          </span>
         )}
         <AttachmentList draft={files} />
         {overLimit && <p role="alert">{ATTACHMENTS_COPY.tooMany}</p>}

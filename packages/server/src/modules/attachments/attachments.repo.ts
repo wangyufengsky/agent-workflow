@@ -41,6 +41,16 @@ export function createAttachmentsRepo(db: DbExecutor) {
         .all()
         .map(toAttachment);
     },
+    updateDraftMeta(id: string, meta: AttachmentDTO['meta']) {
+      return (
+        db
+          .update(a)
+          .set({ meta: JSON.stringify(meta) })
+          .where(and(eq(a.id, id), unreferenced))
+          .returning({ id: a.id })
+          .all().length === 1
+      );
+    },
     isReferenced(id: string): boolean {
       return db.select().from(r).where(eq(r.attachmentId, id)).limit(1).get() !== undefined;
     },

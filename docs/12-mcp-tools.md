@@ -672,6 +672,16 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同名文件时，桥接插件将保留名的描述、路径与成功调用的正文固定为应用安装目录内的条目。用户包不会加入原生白名单，未放开 `external_directory`。
 
+## Excel 批量计算（OF-08 至 OF-10）
+
+[run_excel_script](../packages/shared/src/contracts/mcp/excel-script.ts) 同时注册到助手和执行 MCP。普通助手、开发工作区 Build 可以处理本对话附件和副本。执行 MCP 只允许文档任务当前执行节点处理本任务附件或当前产物。检查归属和文件名后才执行。规划、评审、只读角色不能调用。
+
+- 新计划使用 `inputs`、`output` 和同步 `script`，可加 `params`、`actions`、`checks` 和 `onRowError`。复用使用 `template: { skill, bindings, file, params? }`。两种定义互斥。
+- 默认 `mode: "preview"`，返回一次性 `plan_id`，状态为 `preview` 或 `prepared`。继续只发 `{"mode":"run","plan_id":"…"}`。也可在新计划上直接设 `mode: "run"`。纯试算不会产生文件卡或版本，外部动作预检不会运行程序。 如果模型原样复述模板等参数，宿主逐项核对，只有和已保存的输入完全一致的字段才允许重复。
+- 成功返回 `file`、任务的 `version_id`、`inputs`、`actions`、`written`、`addedSheets`、`issues`、`issueSamples`、`elapsedMs`、`structureOnly`、`lost`。普通模式可含 `samples`。受限附件从首轮起禁止读取正文、查询和通过旧写工具转存。 `counts` 返回计划声明的输出标签统计和未列出的值的数量。
+- 越权或拒绝执行使用 `MCP_TOOL_NOT_ALLOWED`，无效输入、变更、ID 对账或过期计划使用 `VALIDATION_FAILED`，动作包或进程失败使用 `SKILL_INVALID`。Office 解析沿用原错误。无效回执不创建版本。调用示例和本机执行边界见 [39 §18](39-office-files.md#18-excel-批量脚本) 与 [41](41-skills.md#excel-动作与脚本模板)。
+
+
 ## 开发助手与编辑事件（50 · 07–14）
 
 普通会话使用 `suggest_development` 准备开发方案。必填 `requirement`、`reason` 和 `recommendation`（`direct` 或 `task`）。按用户要求可传 `projectId`（ID 或准确项目名）、`workspace`（`direct` 当前目录或 `isolated` 独立工作区）、新分支 `branch`、基准 `ref` 和本轮 `delivery`。省略时应用选择目录，默认仅本地修改。返回 `instruction`，可执行的方案另含 `proposal`，记录实际项目、目录、当前分支、基准、改动状态和交付范围。工具只读。用户在对话中明确同意后才创建工作区。Git 交付复用 `git_merge` 和 `git_push`，详见 [52](52-assistant-workspace.md)。

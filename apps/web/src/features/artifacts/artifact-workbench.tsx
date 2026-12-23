@@ -28,6 +28,7 @@ import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { formatDateTime } from '../../copy/common.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
 import { TASK_RESULT_COPY as R } from '../../copy/task-results.ts';
+import { ExcelRunDetails } from '../excel/excel-run-details.tsx';
 import { FrontendActivity } from '../preview/frontend-activity.tsx';
 import layout from '../preview/frontend-workbench.module.css';
 import { RequirementsSection } from '../requirements/requirements-section.tsx';
@@ -122,7 +123,7 @@ export function ArtifactWorkbench({
 
   function pick(value: ArtifactSelection) {
     if (note.trim() !== '' && selection !== undefined) return;
-    setSelection(value);
+    setSelection(version?.excel?.structureOnly ? { ...value, quote: '' } : value);
     setPanel('notes');
   }
 
@@ -319,6 +320,7 @@ export function ArtifactWorkbench({
                 className={styles.reader}
               >
                 {compare && previous !== undefined && <h3>{ARTIFACT_COPY.after(version.number)}</h3>}
+                {version.excel && <ExcelRunDetails excel={version.excel} projectId={task.project.id} />}
                 {version.lost.length > 0 && <p className="hint">{ASSISTANT_COPY.file.lost(version.lost)}</p>}
                 <ArtifactPreview
                   key={version.id}

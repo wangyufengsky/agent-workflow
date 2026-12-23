@@ -6,18 +6,20 @@ type DialogProps = {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  wide?: boolean;
   children?: ReactNode;
   footer?: ReactNode;
 };
 
 /** Modal dialog; Radix traps and restores focus and closes on Escape (06 §8). */
-export function Dialog({ open, onOpenChange, title, description, children, footer }: DialogProps) {
+export function Dialog({ open, onOpenChange, title, description, wide, children, footer }: DialogProps) {
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="scrim" />
         <RadixDialog.Content
           className="dialog"
+          data-wide={wide || undefined}
           aria-describedby={description === undefined ? undefined : 'dialog-desc'}
         >
           <div className="dialog-body">

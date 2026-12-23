@@ -22,6 +22,7 @@ import type { DebugService } from '../debug/index.ts';
 import type { DecksService } from '../decks/index.ts';
 import type { DesignSubmissions, DesignsService } from '../designs/index.ts';
 import type { DocumentProcessor } from '../document-processor/index.ts';
+import type { ExcelScripts } from '../excel/index.ts';
 import type { FunctionalTestsService } from '../functional-tests/index.ts';
 import type { CommitDrafts, GitReviewsService } from '../git-reviews/index.ts';
 import type { ImageAnalysis } from '../image-analysis/index.ts';
@@ -83,6 +84,7 @@ export type McpModuleDeps = {
   documentProcessor: DocumentProcessor;
   databaseInvestigations: DatabaseInvestigations;
   office: Office;
+  excel: ExcelScripts;
   browser: BrowserService;
   /** Where an attempt's transcript and files live (29 §5.7). */
   filesDirOf: (attempt: { taskId: string | null; kind: AttemptKind }) => string;
@@ -110,6 +112,7 @@ export function createMcpModule({
   documentProcessor,
   databaseInvestigations,
   office,
+  excel,
   browser,
   filesDirOf,
   log,
@@ -134,7 +137,7 @@ export function createMcpModule({
     processDocumentTool(documentProcessor, tasks, initiatives, attempts),
     imageAnalysisTool({ imageAnalysis, attachments, attempts, browser, tasks, initiatives }),
     readOfficeFileTool(office, knowledge),
-    ...taskArtifactTools(tasks, office, attachments),
+    ...taskArtifactTools(tasks, office, attachments, excel, attempts),
     submitPlanTool(tasks),
     submitResultTool(tasks, debug, functionalTests.assertSubmission),
     ...functionalTestMcpTools(functionalTests),

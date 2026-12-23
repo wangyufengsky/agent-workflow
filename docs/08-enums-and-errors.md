@@ -681,6 +681,11 @@ class AppError extends Error {
 | AssistantToolName 增量（U-02、U-04） | read_attachment · analyze_image；read_sheet · query_sheet（OF-02 已实现）；create_docx · create_xlsx（OF-04 已实现）；edit_xlsx · revise_docx（OF-05 已实现） |
 | OfficeLoss（OF-05 已实现） | charts · images · pivot_tables · headers_footers · comments · formula_references（从源文件写出的新文件没有保留的内容，39 §7.2） |
 | XlsxColumnType（OF-04 已实现） | text · number · date · percent · currency（`create_xlsx` 的列格式） |
+| ExcelVisibility | standard（概览和按需读表，旧数据的默认行为） · structure（仅表结构） · headers（表结构和首行表头） |
+| AssistantToolName / McpToolName | run_excel_script（OF-08 至 OF-10，助手和文档任务执行节点） |
+| ExcelProgress.phase | reading · action · checking · publishing（一次运行的瞬时进度） |
+| ExcelScriptOutput.status | preview（试算） · prepared（外部动作预检） · completed（已发布） · with_issues（带异常发布） |
+| ExcelPlan | mode 为 copy / new，onRowError 为 stop / report，动作 unit 为 cell / row。Excel 模板使用 version 1 |
 | InputRef 增量（U-03 已实现） | attachment（确认卡把附件 ID 显示为文件名） |
 | McpToolName 增量（U-02、U-04） | read_attachment · analyze_image；read_sheet · query_sheet（OF-02 已实现）；read_office_file（OF-06 已实现） |
 | TaskDisplayGroup 增量 | artifact_review（待查看产物，见 39 §8.4） |
@@ -704,6 +709,9 @@ class AppError extends Error {
 | OFFICE_PREVIEW_ROWS（OF-03 已实现） | 1,000（Excel 附件预览每个工作表显示的行数） |
 | OFFICE_WRITE_BLOCKS_MAX / OFFICE_WRITE_CELLS_MAX（OF-04 已实现） | 2,000 / 200,000（一次 `create_docx` / `revise_docx` 的块数，一次 `create_xlsx` / `edit_xlsx` 的单元格数，`rows_from` 取出的也算） |
 | OFFICE_EDIT_OPERATIONS_MAX（OF-05 已实现） | 1,000（一次 `edit_xlsx` 的操作数） |
+| EXCEL_SCRIPT | 脚本 48,000 字符、15 秒、192 MiB 堆、512 KiB 栈。输入与动作各 48 MiB，脚本输出 32 MiB。20 个输入，每个至多 256 列，8 个动作，每批 1,000 条，单动作共 5 分钟。试算保留 30 分钟、最多 50 份。样本上限 8，异常位置上限 50。详见 [39 §18](39-office-files.md#18-excel-批量脚本) |
+| EXCEL_ACTIONS_FILE / EXCEL_TEMPLATE_FILE | `excel-actions.json` / `excel-template.json`（用户 Skill 包根目录） |
+| LOCAL_EXCEL_PREFIX / LOCAL_EXCEL_DIR | `@local-excel/`（工具和客户端虚拟路径） / `excel-output`（数据目录下的实际目录） |
 | ATTACHMENT_NAME_MAX_CHARS | 255（显示名） |
 | ATTACHMENT_PROMPT_MAX_CHARS / ATTACHMENT_READ_MAX_CHARS | 20,000（一次提示词里全部附件合计）/ 12,000（每次读取）（U-02 已实现） |
 | ATTACHMENT_ORPHAN_TTL_MS / ATTACHMENT_CLEANUP_INTERVAL_MS | 86,400,000（无引用附件的保留时间）/ 3,600,000（清理间隔） |

@@ -5,11 +5,13 @@ import {
   AttachmentLimit,
   attachmentSchema,
   ErrorCode,
+  type ExcelVisibility,
   errorResponseSchema,
   getAttachmentOp,
   previewAttachmentSheetOp,
   removeAttachmentOp,
   type SnapshotProjectFileRequest,
+  setExcelVisibilityOp,
   snapshotProjectFileOp,
 } from '@aw/shared';
 import { queryOptions } from '@tanstack/react-query';
@@ -35,6 +37,9 @@ export async function uploadAttachment(file: File): Promise<AttachmentDTO> {
   if (!res.ok) throw await failure(res);
   return attachmentSchema.parse(await res.json());
 }
+
+export const setExcelVisibility = (id: string, visibility: ExcelVisibility) =>
+  callOperation(setExcelVisibilityOp, { id, visibility });
 
 export const removeAttachment = (id: string) => callOperation(removeAttachmentOp, { id });
 

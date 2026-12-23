@@ -128,6 +128,7 @@ opencode 全局事件 `permission.asked`（含 `id`、`sessionID`、`permission`
 | 生成 Word 文件 | docx（MIT；传递依赖 jszip、xml、xml-js、nanoid、hash.js 为 MIT，sax 为 BlueOak-1.0.0；只在 `office-worker.js` 里，OF-04） | 9.9.0 |
 | Excel 文件读入兼容 | saxes（ISC）按命名空间读 SpreadsheetML，jszip（MIT / GPL-3.0 双许可，按 MIT 使用）在内存中替换 ExcelJS 不识别的标签，保留原件。两者沿用 ExcelJS 已锁定的依赖版本 | saxes 5.0.1 / jszip 3.10.2 |
 | 读写 Excel 附件 | exceljs（MIT；传递依赖有 jszip（MIT / GPL-3.0 双许可，按 MIT 使用）、unzipper、archiver 等，都是纯 JS；只在解析 worker 的包 `office-worker.js` 里，不进 `server.js`，D200） | 4.4.0 |
+| Excel 局部计算 | quickjs-emscripten-core、@jitl/quickjs-singlefile-cjs-release-sync（MIT，内嵌 WASM，在可终止的 Office worker 中执行无宿主绑定的 JavaScript） | 各 0.32.0 |
 
 **明确不引入**：Temporal / BullMQ（单机够用）、XState（见 D21）、tRPC（要可文档化 REST）、Tailwind（已有令牌与样式体系）、Monaco（v1 不在应用内编辑代码）、任何 ORM 之外的数据访问层封装。
 
@@ -318,6 +319,7 @@ export function taskOperations(tasks: TasksService) {
 │     └─ browser/<attemptId>/  尝试的截图（v1.3，29 §5.7；知识问答的在 runs/knowledge/browser/<attemptId>/）
 ├─ worktrees/
 │  └─ <projectSlug>/<taskKey>/ 任务 worktree（默认位置，可在设置中改）
+├─ excel-output/<对话 id>/      仅表结构或表头模式的 Excel 副本，位于模型会话工作目录外，随对话清理
 └─ assistant/                  助手工作目录（v1.1）：会话 directory；files/<对话 id>/ 生成的文件，conversations/<对话 id>.jsonl 消息流
 ```
 

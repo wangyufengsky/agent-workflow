@@ -1,4 +1,10 @@
-import { AttachmentFormat, type OfficeLossItem, type XlsxMeta } from '@aw/shared';
+import {
+  AttachmentFormat,
+  type ExcelReceipt,
+  LOCAL_EXCEL_PREFIX,
+  type OfficeLossItem,
+  type XlsxMeta,
+} from '@aw/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { saveBytes } from '../../app/save-file.ts';
@@ -11,7 +17,9 @@ import { toast } from '../../components/toast.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { formatBytes } from '../../copy/common.ts';
+import { EXCEL_COPY } from '../../copy/excel-script.ts';
 import { SheetView, WordBody } from '../attachments/attachment-preview.tsx';
+import { ExcelRunDetails } from '../excel/excel-run-details.tsx';
 import { assistantFilePreviewQuery, assistantFilesQuery, fetchAssistantFile } from './assistant.queries.ts';
 import cards from './cards.module.css';
 import { FileLink } from './conversation-links.tsx';
@@ -30,7 +38,11 @@ export function FileCard({
   conversationId,
   path,
   lost,
+  excel,
+  projectId,
 }: {
+  excel?: ExcelReceipt | undefined;
+  projectId?: string | null | undefined;
   conversationId: string;
   path: string;
   /** What it lacks of the file it was written from (39 §7.2). */
@@ -65,11 +77,12 @@ export function FileCard({
           </span>
           <span className={`${cards.cardTitle} ellipsis`}>
             <FileLink name={path} attachment>
-              {path}
+              {excel?.structureOnly ? fileName(path) : path}
             </FileLink>
           </span>
         </span>
       </div>
+      {excel && <ExcelRunDetails excel={excel} projectId={projectId} />}
       {lost.length > 0 && <p className="hint">{C.file.lost(lost)}</p>}
       <div className="row wrap">
         {kind !== undefined && (
@@ -107,6 +120,7 @@ function FilePreview({ conversationId, path, onClose }: { conversationId: string
       open
       onOpenChange={(open) => !open && onClose()}
       title={fileName(path)}
+      wide={officeKind(path) === AttachmentFormat.Xlsx}
       {...(data === undefined ? {} : { description: ATTACHMENTS_COPY.summary(data.meta) })}
       footer={<Button onClick={onClose}>{ATTACHMENTS_COPY.close}</Button>}
     >
@@ -125,7 +139,9 @@ export function OfficeContent({ conversationId, path }: { conversationId: string
         first.error === null && <p className="hint">{ATTACHMENTS_COPY.loading}</p>
       ) : (
         <>
-          <p className="hint">{ATTACHMENTS_COPY.officeNote}</p>
+          <p className="hint">
+            {path.startsWith(LOCAL_EXCEL_PREFIX) ? EXCEL_COPY.privatePreview : ATTACHMENTS_COPY.officeNote}
+          </p>
           {data.format === AttachmentFormat.Docx ? (
             <WordBody markdown={data.markdown} />
           ) : (

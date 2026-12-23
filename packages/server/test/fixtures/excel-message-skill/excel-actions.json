@@ -1,0 +1,11 @@
+{
+  "name": "normalize",
+  "entry": "scripts/convert.py",
+  "interpreter": "python3",
+  "mode": "batch",
+  "io": "files",
+  "input": "records.ndjson",
+  "output": "results.ndjson",
+  "requires": ["java"],
+  "resources": ["lib/convert.jar"]
+}

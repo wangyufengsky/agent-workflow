@@ -16,6 +16,7 @@ import {
 import { permissionDecisionSchema } from '../../enums/inbox.ts';
 import { operationRiskSchema, permissionModeSchema } from '../../enums/system.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
+import { excelProgressSchema } from '../mcp/excel-script.ts';
 import { assistantCommandSchema } from './assistant-commands.ts';
 import {
   assistantWorkspaceSchema,
@@ -100,6 +101,7 @@ export const assistantConversationSchema = z.object({
   /** The turn waits for a model slot (D186): 1 = next; null when not queued. */
   queuePosition: z.number().int().positive().nullable(),
   pendingPermissions: z.array(assistantPermissionRequestSchema),
+  excelProgress: excelProgressSchema.optional(),
   pendingConfirmationIds: z.array(z.string()),
   usage: assistantUsageSchema,
   createdAt: z.number(),

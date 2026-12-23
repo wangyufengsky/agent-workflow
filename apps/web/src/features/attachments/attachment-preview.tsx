@@ -2,6 +2,7 @@ import {
   type AttachmentDTO,
   AttachmentFormat,
   columnName,
+  ExcelVisibility,
   imageMimeByFormat,
   SHEET_GRID_MAX_COLUMNS,
   type SheetPreviewDTO,
@@ -47,11 +48,16 @@ export function AttachmentPreview({ id, name, onClose }: { id: string; name: str
       open
       onOpenChange={(open) => !open && onClose()}
       title={name}
+      wide={workbook !== undefined}
       {...(meta.data === undefined ? {} : { description: describe(meta.data) })}
       footer={<Button onClick={onClose}>{C.close}</Button>}
     >
       {error !== null && <ErrorState error={error} />}
-      {meta.data !== undefined && meta.data.meta !== null && <p className="hint">{C.officeNote}</p>}
+      {meta.data !== undefined && meta.data.meta !== null && (
+        <p className="hint">
+          {workbook?.visibility && workbook.visibility !== ExcelVisibility.Standard ? C.privatePreview : C.officeNote}
+        </p>
+      )}
       {workbook !== undefined ? (
         <Tabs
           items={workbook.sheets.map((sheet) => ({

@@ -109,8 +109,9 @@ export const BUILTIN_WORKFLOWS: readonly BuiltinWorkflow[] = [
             instructions: [
               `先读取任务上下文，用 skill 工具加载 ${SkillName.ArtifactRevision} 以了解产物版本流程。`,
               '根据需求与资料生成一份主要产物。按用户指定格式交付；未指定时，表格用 Excel，正文用 Word。',
-              '直接使用 agent-workflow_write_task_docx、agent-workflow_write_task_xlsx 或 agent-workflow_write_task_text 发布首个可审阅版本。文本工具接受 .md 或 .txt。',
-              '用 agent-workflow_read_task_artifact 确认正文、数据及格式符合要求。发布后用 submit_result 总结产物和剩余问题。等待用户在同一任务提出标注。项目工作区仅作资料来源。',
+              'Excel 的逐行逻辑、跨表关联、结构受限文件和批量 Skill 转换使用 agent-workflow_run_excel_script。先检查范围和依赖，再执行并发布，汇报写入和异常数量。',
+              '其余情况使用 agent-workflow_write_task_docx、agent-workflow_write_task_xlsx 或 agent-workflow_write_task_text 发布首个可审阅版本。文本工具接受 .md 或 .txt。',
+              '结构受限的 Excel 依据本机回读报告核验。其余产物用 agent-workflow_read_task_artifact 确认正文、数据及格式符合要求。发布后用 submit_result 总结产物和剩余问题。等待用户在同一任务提出标注。项目工作区仅作资料来源。',
             ].join('\n'),
             dependsOn: [],
             acceptance: unchecked,
