@@ -31,13 +31,12 @@ describe('操作清单的标注（M5-10）', () => {
     expect(declared).toEqual(secrets);
   });
 
-  it('删除、取消、合并、推送类操作与跳过检查、保存记忆、磁盘清理、重置主密码、工作区信任与释放、终端输入与关闭、撤销恢复、委派与 MCP 授权是 critical（D27、D108、D116、D157、D167、D224）', () => {
+  it('删除、取消、合并、推送类操作与跳过检查、保存记忆、磁盘清理、重置主密码、工作区信任与释放、终端输入与关闭、撤销恢复与 MCP 授权是 critical（D27、D108、D116、D157、D167、D224）', () => {
     const critical = OPERATION_CONTRACTS.filter((op) => op.risk === OperationRisk.Critical).map((op) => op.id);
     expect(critical.sort()).toEqual(
       [
         'assistant.actBrowser',
         'assistant.changeWorkspaceMcp',
-        'assistant.delegateConversation',
         'assistant.closeTerminal',
         'assistant.deleteDevelopmentAgent',
         'assistant.redo',

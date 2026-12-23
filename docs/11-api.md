@@ -917,9 +917,11 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET /assistant/collaborations/source | `assistant.collaborationSource` 传 kind、id，返回 `{ source: { conversationId, seq, available } 或 null }`。无来源为 null，来源已删时 available 为 false。支持 task、knowledge_conversation、deck | 读 |
 | POST /assistant/collaborations/knowledge | `assistant.askFromConversation` 传 `{ source: { id, seq? }, question }`。question 复用知识提问输入，201 返回原问答详情 | 写 |
 | POST /assistant/collaborations/decks | `assistant.createDeckFromConversation` 传 `{ source: { id, seq? }, deck }`。deck 复用 PPT 创建输入，201 返回原 PPT 详情 | 写 |
-| GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色与当前结果。`session_spawn` 委派返回 targetProjectId | 读 |
-| POST C/delegations | 保留同项目管理操作，不向模型公开。跨项目创建经 `session_spawn`，写入复用用户确认流程。requestId、目标、预期、所选资料与附件、角色、是否隔离和允许写入。201 返回委派 | 高风险 |
+| GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色、是否隔离（isolated）、workspaceId / workspaceReleased 与当前结果。`session_spawn` 委派返回 targetProjectId | 读 |
+| POST C/delegations | 保留同项目管理操作，不向模型公开。跨项目创建经 `session_spawn`，写入复用用户确认流程。requestId、目标、预期、所选资料与附件、角色、是否隔离（Build 同工作区默认共享，传 isolated: true 可选独立工作树）和允许写入。201 返回委派 | 写（跨项目写为高风险） |
 | POST C/delegations/stop | 指定 delegationId 只停止当前会话的一项直属委派。省略时一次确定范围，沿委派树停止所有准备中、排队和运行的后代，穿过已结束的中间节点。准备中的请求保留已中止的记录，复用 requestId 不会再次派发。只释放本次取消新建的隔离目录，清理受阻时保留用户内容并返回 409 ASSISTANT_WORKSPACE_BUSY。成功返回 204，不影响之后发起的新工作 | 写 |
+| POST C/delegations/:delegationId/apply | 将已完成隔离工作树子会话相对基准提交的全部已提交与未提交改动（含未跟踪文件）应用回父工作区（无父工作区时回目标项目仓库）。先 `git apply --check` 校验，冲突时返回 400/500 明确错误且不污染目标目录。`release: true` 时在应用后清理该隔离工作树。返回 `{ appliedFiles, released, empty }` | 写 |
+| POST C/delegations/:delegationId/discard | 丢弃并强制移除已完成隔离工作树子会话的独立工作树（子会话运行中或有活跃终端时返回 409 ASSISTANT_WORKSPACE_BUSY）。成功返回 204 | 写 |
 | GET C/workspace-tools | 所在目录、共享者、MCP 状态及授权、语言服务。服务的 allowed 是授权快照，blocked? 列出暂停的完整工具名 tool、关联服务 other 和原因 reason（conflict 重名或 list 无法核对清单） | 读 |
 | POST C/workspace-tools/mcp | name 与 connect、disconnect、reconnect、inspect、enable、disable 之一，成功返回更新后的列表。检查或启用时清单读取失败、完整工具名冲突返回 409 ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE，details 见 [08](08-enums-and-errors.md)，均保留原会话授权 | 高风险 |
 | POST C/workspace-tools/diagnostics | paths 为相对路径，逐文件返回服务、问题与从 1 开始的行列 | 读 |

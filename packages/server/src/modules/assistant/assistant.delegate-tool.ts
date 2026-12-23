@@ -44,6 +44,9 @@ export function delegationTools(
   ) {
     const { id, requestId } = callIdentity(ctx, !!target);
     const write = role === DevelopmentRole.Build;
+    const crossProject = Boolean(target && target.targetProjectId !== ctx.conversation.projectId);
+    const sameWorkspace = !crossProject && Boolean(ctx.conversation.workspaceId);
+    const isolated = !write ? false : target ? (args.isolated ?? !sameWorkspace) : (args.isolated ?? false);
     if (write && ctx.conversation.workspaceId && assistant.get(id).agent?.role !== DevelopmentRole.Build)
       throw denied();
     if (args.attachmentIds?.length) {
@@ -51,21 +54,31 @@ export function delegationTools(
       if (target) attachments.assertBindable(args.attachmentIds, target.targetProjectId);
     }
     const sourceSeq = assistant.requestSource(id);
-    const request = { id, requestId, sourceSeq, ...args, ...target, agentId: role, allowWrite: write, isolated: write };
+    const request = {
+      id,
+      requestId,
+      sourceSeq,
+      ...args,
+      ...target,
+      ...(crossProject ? { crossProject: true } : {}),
+      agentId: role,
+      allowWrite: write,
+      isolated,
+    };
     return confirmations.dispatch(id, delegateConversationOp.id, request, undefined, requestId);
   }
   return [
     {
       name: AssistantToolName.DelegateWork,
       description:
-        'In a development conversation, delegate an independent goal to a child agent. Supply goal and expected output. Optional role: readonly (default), plan, or build (only under a Build parent; isolated, subject to approval). Optional material is a relevant excerpt; attachmentIds must be from this conversation. Returns immediately. End your turn to free the model slot. Do not wait or poll; results are delivered to this chat.',
+        'In a development conversation, delegate an independent goal to a child agent. Supply goal and expected output. Optional role: readonly (default), plan, or build (only under a Build parent; follows conversation approval policy). Optional isolated: false (default in Build workspaces: share current workspace directly, concurrent writes are queued safely) or true (create an isolated git worktree for risky experiments or overlapping edits). Readonly/plan never create a worktree. Optional material is a relevant excerpt; attachmentIds must be from this conversation. Returns immediately. End your turn to free the model slot. Do not wait or poll; results are delivered to this chat.',
       input: delegateWorkInputSchema,
       handler: dispatch,
     },
     {
       name: AssistantToolName.SessionSpawn,
       description:
-        'Start a child session in projectId (default: current project) and return immediately. Default readonly, or plan. Build needs user approval and an isolated worktree. Only pass material and attachments from this chat. Replies arrive here automatically.',
+        'Start a child session in projectId (default: current project) and return immediately. Optional role: readonly (default), plan, or build. Optional isolated: false (share current workspace directly) or true (create an isolated git worktree); for build, same-project inside an active workspace defaults to false, while no-workspace or cross-project defaults to true. Cross-project build always requires one-time user approval. Only pass material and attachments from this chat. Replies arrive here automatically.',
       input: spawn,
       handler({ projectId, title, expectedOutput, ...args }: z.output<typeof spawn>, ctx) {
         const targetProjectId = projectId ?? ctx.conversation.projectId;

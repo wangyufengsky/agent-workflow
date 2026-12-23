@@ -121,6 +121,19 @@ export function createDevelopment(
     const path = projects.list().find((p) => p.id === row.projectId)?.repoPath;
     return describe(row, path, repo.trusted(row.projectId, row.repoPath));
   }
+  function workspaceMeta(id: string) {
+    const row = repo.get(id);
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      kind: row.kind,
+      released: row.releasedAt !== null,
+      baseSha: row.baseSha,
+      directory: row.directory,
+      projectId: row.projectId,
+      repoPath: row.repoPath,
+    };
+  }
   function catalog(conversations: Conversation[]) {
     const referenced = new Set(conversations.map((c) => c.workspaceId));
     const paths = new Map(projects.list().map((p) => [p.id, p.repoPath]));
@@ -329,6 +342,32 @@ export function createDevelopment(
       }
     });
   }
+  async function discard(id: string) {
+    const row = get(id);
+    if (row.kind !== Kind.Isolated) throw unavailable(id);
+    await locks.run(row.repoPath, async () => {
+      active(id, row.projectId);
+      if (terminalOwners(id).length || associated(id).some((c) => c.busy)) throw occupied(id);
+      releasing.add(id);
+      try {
+        if (identity(row.directory) !== row.identity) throw unavailable(id);
+        const { junctions } = await workspaceOutputs(row.directory);
+        if (terminalOwners(id).length || associated(id).some((c) => c.busy)) throw occupied(id);
+        // 在最终检查后单独解除 Windows 依赖目录联接。只删除链接本身，不递归清理链接目标。
+        for (const [file, target] of junctions) {
+          if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || readlinkSync(file) !== target)
+            throw occupied(id);
+          unlinkSync(file);
+        }
+        await runGit(['worktree', 'remove', '--force', row.directory], { cwd: row.repoPath });
+        if (existsSync(row.directory)) throw unavailable(id);
+        repo.record(id, { releasedAt: clock.now() });
+        for (const c of associated(id)) publish(c.id);
+      } finally {
+        releasing.delete(id);
+      }
+    });
+  }
   async function activity(projectId: string | undefined) {
     const paths = new Map(projects.list().map((p) => [p.id, p.repoPath]));
     const statuses = new Map<string, ReturnType<typeof check>>();
@@ -363,11 +402,13 @@ export function createDevelopment(
     of,
     runtime,
     info,
+    workspaceMeta,
     catalog,
     active,
     agents,
     list,
     release,
+    discard,
     createWorkspace,
     trusted,
     hasDirectory: repo.hasDirectory,

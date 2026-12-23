@@ -8,11 +8,13 @@ import {
   AssistantPage,
   AssistantToolName,
   abortAssistantOp,
+  applyDelegationOp,
   cancelAssistantCallOp,
   confirmAssistantCallOp,
   createConversationOp,
   delegateConversationOp,
   deleteConversationOp,
+  discardDelegationWorktreeOp,
   ErrorCode,
   forkAssistantMessageOp,
   getConversationOp,
@@ -43,7 +45,7 @@ import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
-import { listWorktrees } from '../git/index.ts';
+import { backendCommitter, listWorktrees, runGit } from '../git/index.ts';
 import { OpencodeEventType as E } from '../opencode/index.ts';
 
 let app: TestApp;
@@ -139,31 +141,45 @@ it('中止排队不占名额，失败不撤销其他子任务，停止整组保�
   await app.call(stopDelegationOp, { id });
   expect((await list()).map((j) => j.outcome)).toEqual([Status.Aborted, Status.Aborted, Status.Failed, Status.Aborted]);
 });
-it('只读无法提权，写入必须独立且显式授权，子任务不能越过父范围', async () => {
+it('只读无法提权，写入必须显式授权，支持共享工作区 Build，子任务不能越过父范围', async () => {
+  const parentDir = app.app.services.assistant.workspaceOf(id).directory;
   const mutation = { ...input('编辑'), agentId: Role.Build };
   expect((await app.call(delegateConversationOp, { ...mutation, isolated: true })).status).toBe(403);
-  expect((await app.call(delegateConversationOp, { ...mutation, allowWrite: true })).status).toBe(403);
+  const shared = await app.call(delegateConversationOp, { ...mutation, allowWrite: true });
+  expect(shared.status).toBe(201);
+  expect(shared.body.directory).toBe(parentDir);
+  expect(shared.body.isolated).toBe(false);
+  expect(shared.body.workspaceReleased).toBe(false);
+  await wait(shared.body.childId);
   const a = (await app.call(delegateConversationOp, input('检查'))).body;
   await wait(a.childId);
   expect((await app.call(updateConversationOp, { id: a.childId, agentId: Role.Build })).status).toBe(403);
   expect(
     (await app.call(setConversationPermissionModeOp, { id: a.childId, permissionMode: PermissionMode.Full })).status,
   ).toBe(403);
-  const b = await app.call(delegateConversationOp, { ...mutation, allowWrite: true, isolated: true });
+  const b = await app.call(delegateConversationOp, {
+    ...mutation,
+    requestId: randomUUID(),
+    allowWrite: true,
+    isolated: true,
+  });
   expect(b.status).toBe(201);
+  expect(b.body.isolated).toBe(true);
   await wait(b.body.childId);
   expect(b.body.directory).not.toBe(a.directory);
-  expect(
-    (
-      await app.call(delegateConversationOp, {
-        ...mutation,
-        requestId: randomUUID(),
-        id: a.childId,
-        allowWrite: true,
-        isolated: true,
-      })
-    ).status,
-  ).toBe(403);
+  for (const isolated of [true, false]) {
+    expect(
+      (
+        await app.call(delegateConversationOp, {
+          ...mutation,
+          requestId: randomUUID(),
+          id: a.childId,
+          allowWrite: true,
+          isolated,
+        })
+      ).status,
+    ).toBe(403);
+  }
 });
 it('重启后中断未收尾的委派，不自动重跑', async () => {
   app.fake.enqueue(script().hang());
@@ -324,6 +340,7 @@ it('模型不得伪造父 ID/授权，只有开发会话和可信调用 ID 可�
       'attachmentIds',
       'expected',
       'goal',
+      'isolated',
       'material',
       'role',
     ]);
@@ -377,6 +394,7 @@ it('Build 先确认再隔离，已拒绝、待确认或已批准的同一调用�
         goal: '修改说明',
         expected: '列出改动',
         role: Role.Build,
+        isolated: true,
         [MCP_SESSION_ARG]: sessionId,
         [MCP_CALL_ARG]: key,
       });
@@ -393,6 +411,9 @@ it('Build 先确认再隔离，已拒绝、待确认或已批准的同一调用�
     const [job] = await list();
     if (!job) throw new Error('Missing job');
     expect(job.role).toBe(Role.Build);
+    expect(job.isolated).toBe(true);
+    expect(job.workspaceId).toBeTruthy();
+    expect(job.workspaceReleased).toBe(false);
     expect(job.directory).not.toBe(app.app.services.assistant.workspaceOf(id).directory);
     expect((await call('accept')).body).toMatchObject({ id: job.id, childId: job.childId, queuePosition: 1 });
     expect((await app.call(listConfirmationsOp, { id })).body.items).toHaveLength(2);
@@ -705,4 +726,184 @@ it('仅下级活跃时，单停其他委派不干扰它，整组停止后晚到�
   });
   await wait(first.childId);
   expect(app.fake.prompts.at(-1)?.text).toBe('下一轮');
+});
+
+it('共享工作区 Build 委派默认不建 worktree，继承父权限模式，Full 与 Assisted 自动放行', async () => {
+  const { projectId, directory } = app.app.services.assistant.workspaceOf(id);
+  for (const mode of [PermissionMode.Full, PermissionMode.Assisted]) {
+    const parentId = (
+      await app.call(openDevelopmentConversationOp, {
+        projectId,
+        kind: Kind.Direct,
+        agentId: Role.Build,
+        permissionMode: mode,
+      })
+    ).body.id;
+    app.fake.enqueue(
+      script()
+        .callAppTool(AssistantToolName.DelegateWork, { goal: '共享改文件', expected: '汇报', role: Role.Build })
+        .text('已派发'),
+    );
+    app.fake.enqueue(script().text('完成修改'));
+    await app.call(sendAssistantMessageOp, {
+      id: parentId,
+      text: '开始',
+      context: { page: AssistantPage.Home, params: {} },
+    });
+    await wait(parentId);
+    await app.fake.settled();
+    expect((await app.call(listConfirmationsOp, { id: parentId })).body.items).toEqual([]);
+    const [job] = (await app.call(listDelegationsOp, { id: parentId })).body.items;
+    if (!job) throw new Error('Missing shared delegation');
+    expect(job).toMatchObject({
+      role: Role.Build,
+      isolated: false,
+      workspaceReleased: false,
+      directory,
+    });
+    expect(app.app.services.assistant.get(job.childId).permissionMode).toBe(mode);
+    await wait(job.childId);
+    app.fake.enqueue(script().text('汇总'));
+    await app.call(sendAssistantMessageOp, {
+      id: parentId,
+      text: '汇总',
+      context: { page: AssistantPage.Home, params: {} },
+    });
+    await wait(parentId);
+    expect(app.fake.prompts.at(-1)?.text).toContain('"isolated":false');
+  }
+  const askParent = (
+    await app.call(openDevelopmentConversationOp, {
+      projectId,
+      kind: Kind.Direct,
+      agentId: Role.Build,
+      permissionMode: PermissionMode.Ask,
+    })
+  ).body.id;
+  app.fake.enqueue(
+    script()
+      .callAppTool(AssistantToolName.DelegateWork, { goal: '询问改文件', expected: '汇报', role: Role.Build })
+      .text('请确认'),
+  );
+  await app.call(sendAssistantMessageOp, {
+    id: askParent,
+    text: '开始',
+    context: { page: AssistantPage.Home, params: {} },
+  });
+  await wait(askParent);
+  expect((await app.call(listConfirmationsOp, { id: askParent })).body.items).toHaveLength(1);
+  const readonlyParent = (
+    await app.call(openDevelopmentConversationOp, {
+      projectId,
+      kind: Kind.Direct,
+      agentId: Role.Readonly,
+      permissionMode: PermissionMode.Assisted,
+    })
+  ).body.id;
+  app.fake.enqueue(
+    script()
+      .callAppTool(AssistantToolName.DelegateWork, { goal: '越权改文件', expected: '汇报', role: Role.Build })
+      .text('结束'),
+  );
+  await app.call(sendAssistantMessageOp, {
+    id: readonlyParent,
+    text: '开始',
+    context: { page: AssistantPage.Home, params: {} },
+  });
+  await wait(readonlyParent);
+  expect(app.fake.toolCalls.at(-1)).toMatchObject({
+    isError: true,
+    result: { code: ErrorCode.AssistantDelegationScope },
+  });
+});
+
+it('隔离工作树 applyDelegationOp 应用已提交、未提交与未跟踪改动，冲突不污染目标目录，支持 release 清理', async () => {
+  const parentDir = app.app.services.assistant.workspaceOf(id).directory;
+  const trackedPath = join(parentDir, 'tracked.txt');
+  await writeFile(trackedPath, 'line1\nline2\n');
+  await runGit(['add', 'tracked.txt'], { cwd: parentDir });
+  await runGit([...backendCommitter(), 'commit', '-m', 'add tracked'], { cwd: parentDir });
+
+  const job = (
+    await app.call(delegateConversationOp, {
+      ...input('隔离改动'),
+      agentId: Role.Build,
+      allowWrite: true,
+      isolated: true,
+    })
+  ).body;
+  await wait(job.childId);
+  expect(job.isolated).toBe(true);
+  expect(job.workspaceReleased).toBe(false);
+
+  // 已提交改动 + 未提交编辑 + 未跟踪文件
+  await writeFile(join(job.directory, 'committed.txt'), 'from commit\n');
+  await runGit(['add', 'committed.txt'], { cwd: job.directory });
+  await runGit([...backendCommitter(), 'commit', '-m', 'child commit'], { cwd: job.directory });
+  await writeFile(join(job.directory, 'tracked.txt'), 'line1\nchild edit\n');
+  await writeFile(join(job.directory, 'untracked.txt'), 'brand new\n');
+
+  // 制造冲突，验证不会污染目标工作区
+  await writeFile(trackedPath, 'line1\nparent conflict\n');
+  const conflict = await app.call(applyDelegationOp, { id, delegationId: job.id });
+  expect(conflict.status).toBeGreaterThanOrEqual(400);
+  expect(conflict.body).toMatchObject({ error: { code: ErrorCode.GitCommandFailed } });
+  expect(await readFile(trackedPath, 'utf8')).toBe('line1\nparent conflict\n');
+  expect(existsSync(join(parentDir, 'committed.txt'))).toBe(false);
+  expect(existsSync(join(parentDir, 'untracked.txt'))).toBe(false);
+
+  // 恢复干净基线后应用成功（暂不释放）
+  await writeFile(trackedPath, 'line1\nline2\n');
+  const applied = await app.call(applyDelegationOp, { id, delegationId: job.id, release: false });
+  expect(applied.status).toBe(200);
+  expect(applied.body.empty).toBe(false);
+  expect(applied.body.released).toBe(false);
+  expect(applied.body.appliedFiles.sort()).toEqual(['committed.txt', 'tracked.txt', 'untracked.txt']);
+  expect(await readFile(join(parentDir, 'committed.txt'), 'utf8')).toBe('from commit\n');
+  expect(await readFile(trackedPath, 'utf8')).toBe('line1\nchild edit\n');
+  expect(await readFile(join(parentDir, 'untracked.txt'), 'utf8')).toBe('brand new\n');
+  expect(existsSync(job.directory)).toBe(true);
+  expect((await list()).find((j) => j.id === job.id)?.workspaceReleased).toBe(false);
+
+  // 无改动工作树配合 release: true 会清理 worktree 并返回 empty: true
+  const emptyJob = (
+    await app.call(delegateConversationOp, {
+      ...input('无改动'),
+      agentId: Role.Build,
+      allowWrite: true,
+      isolated: true,
+    })
+  ).body;
+  await wait(emptyJob.childId);
+  const emptyApplied = await app.call(applyDelegationOp, { id, delegationId: emptyJob.id, release: true });
+  expect(emptyApplied.status).toBe(200);
+  expect(emptyApplied.body).toEqual({ appliedFiles: [], released: true, empty: true });
+  expect(existsSync(emptyJob.directory)).toBe(false);
+  expect((await list()).find((j) => j.id === emptyJob.id)?.workspaceReleased).toBe(true);
+});
+
+it('discardDelegationWorktreeOp 可丢弃含未提交改动的隔离工作树并标记 workspaceReleased', async () => {
+  const job = (
+    await app.call(delegateConversationOp, {
+      ...input('实验性改动'),
+      agentId: Role.Build,
+      allowWrite: true,
+      isolated: true,
+    })
+  ).body;
+  await wait(job.childId);
+  await writeFile(join(job.directory, 'scratch.txt'), 'uncommitted draft\n');
+  expect(existsSync(job.directory)).toBe(true);
+
+  const discarded = await app.call(discardDelegationWorktreeOp, { id, delegationId: job.id });
+  expect(discarded.status).toBe(204);
+  expect(existsSync(job.directory)).toBe(false);
+  expect((await list()).find((j) => j.id === job.id)).toMatchObject({
+    isolated: true,
+    workspaceReleased: true,
+  });
+
+  const retryApply = await app.call(applyDelegationOp, { id, delegationId: job.id });
+  expect(retryApply.status).toBeGreaterThanOrEqual(400);
+  expect(retryApply.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
 });

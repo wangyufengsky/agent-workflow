@@ -4,6 +4,7 @@ export {
   type GitOptions,
   type GitResult,
   gitFailure,
+  gitProcessEnvironment,
   installGitProcessEnvironment,
   runGit,
 } from './git.cli.ts';

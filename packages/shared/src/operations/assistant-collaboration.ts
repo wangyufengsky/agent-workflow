@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  applyDelegationResultSchema,
   collaborationSchema,
   collaborationSourceInput,
   collaborationSourceSchema,
@@ -37,7 +38,7 @@ export const delegateConversationOp = defineOperationContract({
   description: 'Delegate a selected goal to a development conversation',
   input: delegationInputSchema,
   output: delegationSchema,
-  risk: OperationRisk.Critical,
+  risk: OperationRisk.Write,
   http: { method: 'POST', path, status: 201 },
 });
 export const stopDelegationOp = defineOperationContract({
@@ -49,6 +50,26 @@ export const stopDelegationOp = defineOperationContract({
   output: z.void(),
   risk: OperationRisk.Write,
   http: { method: 'POST', path: path + '/stop', status: 204 },
+});
+export const applyDelegationOp = defineOperationContract({
+  ...common,
+  id: 'assistant.applyDelegation',
+  title: 'op.assistant.applyDelegation',
+  description: 'Apply changes from an isolated delegation worktree back to the target workspace',
+  input: ref.extend({ delegationId: z.string().min(1), release: z.boolean().optional() }),
+  output: applyDelegationResultSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: path + '/:delegationId/apply' },
+});
+export const discardDelegationWorktreeOp = defineOperationContract({
+  ...common,
+  id: 'assistant.discardDelegationWorktree',
+  title: 'op.assistant.discardDelegationWorktree',
+  description: 'Discard and remove an isolated delegation worktree',
+  input: ref.extend({ delegationId: z.string().min(1) }),
+  output: z.void(),
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: path + '/:delegationId/discard', status: 204 },
 });
 export const workspaceToolsOp = defineOperationContract({
   ...common,
@@ -128,6 +149,8 @@ export const collaborationOperations = [
   listDelegationsOp,
   delegateConversationOp,
   stopDelegationOp,
+  applyDelegationOp,
+  discardDelegationWorktreeOp,
   workspaceToolsOp,
   changeWorkspaceMcpOp,
   workspaceDiagnosticsOp,
