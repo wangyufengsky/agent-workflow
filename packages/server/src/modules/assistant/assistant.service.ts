@@ -508,7 +508,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     repo.updateConversation(c.id, { retiredSessionId: null });
   }
 
-  async function sessionOf(c: Conversation, turn: Turn): Promise<string> {
+  async function sessionOf(c: Conversation, turn: Turn, assertActive: () => void): Promise<string> {
     let current = c;
     if (!current.isolated) {
       const previousSession = current.opencodeSessionId;
@@ -525,13 +525,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (current.retiredSessionId !== null) await retireSession(current);
     const previousSessionId = current.opencodeSessionId;
     const { agent, directory: root } = turn;
+    // 先读取物理权限，再核对仍然有效的工作区授权，避免读取期间撤销的连接进入本轮。
+    const session = previousSessionId === null ? undefined : { sessionId: previousSessionId, directory: root };
+    const applied = session ? await opencode.sessionRules(session) : [];
+    assertActive();
     const permission = turnPermissions(agent, agent ? await deps.workspaceRules(root, c.id, agent.role) : []);
-    if (previousSessionId !== null)
-      await opencode.setPermissions({
-        sessionId: previousSessionId,
-        directory: root,
-        permission,
-      });
+    assertActive();
+    // OpenCode 1.19 的 session.update 追加规则。只比较尾部，避免旧授权在角色降级后重新生效。
+    if (session && !isDeepStrictEqual(applied.slice(-permission.length), permission))
+      await opencode.setPermissions({ ...session, permission });
     const binding = dispatch.bind({
       purpose: agent ? SessionPurpose.Development : SessionPurpose.Assistant,
       ownerId: c.id,
@@ -694,8 +696,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const workspace = c.workspaceId ? development.of(c) : undefined;
     const status = workspace ? await development.resolveCheckout(workspace.projectId, workspace.id) : undefined;
     assertActive();
-    const sessionId = await sessionOf(c, turn);
+    const sessionId = await sessionOf(c, turn, assertActive);
     assertActive();
+    if (workspace && development.runtime(get(id)) !== turn.directory)
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Workspace changed during session setup');
     const checkout =
       workspace && status
         ? {
@@ -853,8 +857,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       updates.push(input.text);
       if (section) updates.push(section);
     }
-    if (workspace && development.runtime(get(id)) !== turn.directory)
-      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Workspace changed while preparing the request');
+    // 原生会话恢复、附件和交接均可能异步等待。不能把旧分支的上下文交给另一棵树。
+    if (workspace && status) {
+      const latest = await development.resolveCheckout(workspace.projectId, workspace.id);
+      assertActive();
+      if (
+        latest.directory !== turn.directory ||
+        latest.identity !== status.identity ||
+        latest.branch !== status.branch ||
+        latest.head !== status.head
+      )
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Checkout changed while preparing the request');
+    }
     await prompt(c, sessionId, systemText, updates.join('\n\n'), model, turn, images);
     repo.acknowledgeMessages(queued.map((m) => m.id));
     if (continuation?.consumedAt === null) repo.consumeContinuation(id, clock.now());
