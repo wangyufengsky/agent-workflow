@@ -1438,9 +1438,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (turn?.agent && turn.agent.role !== DevelopmentRole.Build && execute)
       throw new AppError(ErrorCode.McpToolNotAllowed, 'This agent cannot execute scripts');
     if (!turn?.skills) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active user turn');
+    const outputDirectory = filesDir(c.id);
+    function identifyOutput() {
+      const dir = lstatSync(outputDirectory, { bigint: true, throwIfNoEntry: false });
+      if (!dir?.isDirectory() || relative(outputDirectory, realpathSync(outputDirectory)) !== '')
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Script output directory unavailable');
+      return `${dir.dev}:${dir.ino}`;
+    }
+    const outputIdentity = execute ? identifyOutput() : undefined;
     const context: Parameters<typeof turn.skills.use>[1] = {
       directory: turn.directory,
-      outputDirectory: filesDir(c.id),
+      outputDirectory,
       signal: signal ? AbortSignal.any([signal, turn.delegation.signal]) : turn.delegation.signal,
       onLoad: ({ id, name, version }) =>
         record(c, [
@@ -1452,6 +1460,27 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       access: {
         mode: c.permissionMode,
         grants: state.grants,
+        ...(outputIdentity && { outputIdentity }),
+        verifyExecution() {
+          const current = get(c.id);
+          const agent = agentOf(current);
+          if (
+            state.turn !== turn ||
+            current.permissionMode !== c.permissionMode ||
+            (current.workspaceId !== null && agent?.role !== DevelopmentRole.Build)
+          )
+            throw new AppError(ErrorCode.McpToolNotAllowed, 'Script execution permission changed');
+          if (agent) assertDelegationScope(db, current.id, agent.role, current.permissionMode);
+          if (
+            current.workspaceId !== c.workspaceId ||
+            current.projectId !== c.projectId ||
+            runDirectory(c.id) !== turn.directory ||
+            outputIdentity !== identifyOutput()
+          )
+            throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Script input or output directory changed');
+          if (current.workspaceId && development.writes.holder(turn.directory) !== c.id)
+            throw new AppError(ErrorCode.AssistantWorkspaceBusy, 'Script no longer owns the development workspace');
+        },
         // 脚本没有原生 write 事件。只检查会话文件，获准执行后再取基准。
         watchOutputs() {
           const before = new Map(files(c.id).map((file) => [file.path, file]));
