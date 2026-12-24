@@ -72,17 +72,17 @@ afterEach(async () => {
 });
 
 /** An attempt of `kind` whose session keeps working; its tools are called with its session id. */
-async function sessionOf(kind: AttemptKind, taskId: string | null = null) {
+async function sessionOf(kind: AttemptKind, tree?: { taskId: string; projectId: string; path: string }) {
   t.fake.enqueue(script().hang());
-  const repo = await createTestRepo();
+  const directory = tree?.path ?? (await createTestRepo()).path;
   const attempt = await t.app.services.attempts.start({
     kind,
     agent: RoleBaseAgent.Executor,
-    taskId,
-    projectId: null,
+    taskId: tree?.taskId ?? null,
+    projectId: tree?.projectId ?? null,
     nodeId: null,
     roleId: null,
-    directory: repo.path,
+    directory,
     title: 'T-1 · browser',
     model: null,
     prompt: 'hello',
@@ -113,20 +113,26 @@ const refIn = (page: unknown, element: string) => {
 
 describe('浏览器工具', () => {
   it('测试步骤可委派本任务保存的截图，其他任务的截图不会发给视觉模型', async () => {
-    const { project } = await addProject(t);
-    const createTask = async () =>
-      (
-        await t.call(createTaskOp, {
-          projectId: project.id,
-          workflowId: await workflowId(t, 'bugfix'),
-          requirement: 'Check the save button',
-          start: false,
-        })
-      ).body;
-    const task = await createTask();
-    const another = await createTask();
-    const first = await sessionOf(AttemptKind.Execute, task.id);
-    const second = await sessionOf(AttemptKind.Execute, another.id);
+    const { project, repo } = await addProject(t);
+    const checkout = async () => {
+      const { body: task } = await t.call(createTaskOp, {
+        projectId: project.id,
+        workflowId: await workflowId(t, 'bugfix'),
+        requirement: 'Check the save button',
+        start: false,
+      });
+      return t.app.services.worktrees.create({
+        taskId: task.id,
+        taskKey: task.key,
+        title: task.title,
+        projectId: project.id,
+        projectSlug: project.slug,
+        repoPath: repo.path,
+        baseBranch: 'main',
+      });
+    };
+    const first = await sessionOf(AttemptKind.Execute, await checkout());
+    const second = await sessionOf(AttemptKind.Execute, await checkout());
     expect((await first(McpToolName.BrowserOpen, { url: origin })).isError).toBe(false);
     const saved = await first(McpToolName.BrowserScreenshot);
     expect(saved.body).toMatchObject({ file: '1.jpg' });
@@ -136,7 +142,11 @@ describe('浏览器工具', () => {
       id: t.app.services.roles.getByKey(IMAGE_PROCESSOR_ROLE_KEY).id,
       model: 'local/vision',
     });
-    const readImage = vi.spyOn(t.fake, 'promptImage').mockResolvedValue('保存按钮在左侧');
+    const requests: Array<Parameters<typeof t.fake.promptImage>[0]> = [];
+    vi.spyOn(t.fake, 'promptImage').mockImplementation(async (input) => {
+      requests.push(input);
+      return '保存按钮在左侧';
+    });
     const question = '保存按钮在哪里？';
     expect(
       await second(McpToolName.AnalyzeImage, {
@@ -149,13 +159,7 @@ describe('浏览器工具', () => {
       body: { source: { screenshot: '1.jpg', attempt_id: first.attemptId }, analysis: '保存按钮在左侧' },
     });
     const screenshot = await t.request({ method: 'GET', url: `/attempts/${first.attemptId}/browser/1.jpg` });
-    expect(readImage).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        model,
-        question,
-        image: { mime: 'image/jpeg', data: screenshot.rawPayload },
-      }),
-    );
+    expect(requests).toMatchObject([{ model, question, image: { mime: 'image/jpeg', data: screenshot.rawPayload } }]);
   });
 
   it('执行尝试用全部工具操作一个网站页面', async () => {
