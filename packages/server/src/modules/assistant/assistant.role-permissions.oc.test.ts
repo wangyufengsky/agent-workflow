@@ -2,13 +2,21 @@ import { existsSync } from 'node:fs';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  AssistantConfirmationStatus,
   AssistantToolName,
   AssistantTurnStatus,
+  assistantToolName,
   changeWorkspaceMcpOp,
+  confirmAssistantCallOp,
   createConversationOp,
   DevelopmentRole,
+  ErrorCode,
+  GitCheckoutKind,
   getAssistantContextOp,
   getRuntimeOp,
+  gitStageOp,
+  TranscriptEntryKind as Kind,
+  listConfirmationsOp,
   MCP_APP_CALL,
   MCP_APP_TOOLS,
   MCP_TOOL_PREFIX,
@@ -26,6 +34,7 @@ import {
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
 import { compactionProvider, type Request, type ToolReply } from '../../../test/helpers/compaction-provider.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
@@ -65,9 +74,8 @@ function checkRequest(request: Request, scope: Scope) {
   expect(tools).toContain(prefix + MCP_APP_CALL);
   expect(tools.some((name) => name.startsWith(MCP_TOOL_PREFIX))).toBe(false);
   for (const name of ['bash', 'edit', 'write']) expect(tools.includes(name), name).toBe(writable);
-  if (!writable) {
-    for (const name of ['tasks_create', 'git_stage']) expect(tools).not.toContain(prefix + name);
-  }
+  // 迁移后可写角色也没有直连入口，授权结果必须通过实际调用核对。
+  for (const name of ['tasks_create', 'git_stage']) expect(tools).not.toContain(prefix + name);
   expect(tools.includes(lookup.name)).toBe(scope.external);
   if (scope.role) expect(JSON.stringify(request.messages).includes(marker)).toBe(true);
 }
@@ -105,6 +113,16 @@ async function prompt(t: TestApp, id: string, text: string, permission?: Permiss
   }
 }
 
+async function start(env: NodeJS.ProcessEnv, dataDir?: string) {
+  const t = await createTestApp({ realOpencode: true, env, ...(dataDir && { dataDir }) });
+  await t.app.start(t.port);
+  expect((await t.call(getRuntimeOp, {})).body).toMatchObject({
+    status: RuntimeStatus.Ready,
+    version: OPENCODE_VERSION,
+  });
+  return t;
+}
+
 it('@opencode 复用主会话时仅补上已变更的角色与外部授权，降级、原生追加及进程重启都核对实际工具', async () => {
   const provider = compactionProvider();
   const env = await provider.start();
@@ -115,16 +133,7 @@ it('@opencode 复用主会话时仅补上已变更的角色与外部授权，降
     [connection]: { type: 'local', command: [process.execPath, '--input-type=module', '-e', external, trace] },
   };
   await writeFile(env.OPENCODE_CONFIG, JSON.stringify(config));
-  const start = async (dataDir?: string) => {
-    const t = await createTestApp({ realOpencode: true, env, ...(dataDir && { dataDir }) });
-    await t.app.start(t.port);
-    expect((await t.call(getRuntimeOp, {})).body).toMatchObject({
-      status: RuntimeStatus.Ready,
-      version: OPENCODE_VERSION,
-    });
-    return t;
-  };
-  let t = await start();
+  let t = await start(env);
   try {
     expect((await t.call(updateSettingsOp, { 'ai.defaultModel': 'fixture/inventory' })).status).toBe(200);
     const { project, repo } = await addProject(t);
@@ -221,11 +230,153 @@ it('@opencode 复用主会话时仅补上已变更的角色与外部授权，降
     expect(await readFile(trace, 'utf8')).toBe('run\n');
     const { dataDir } = t;
     await t.close();
-    t = await start(dataDir);
+    t = await start(env, dataDir);
     const resumed = await turn('重启后再改', local, write, PermissionDecision.Once);
     expect(resumed.source).toEqual(build.source);
     expect(resumed.rules).toEqual(disabled.rules);
     await evidence('resumed');
+  } finally {
+    await t.close();
+    await provider.close();
+  }
+});
+
+const stage = assistantToolName(gitStageOp.id);
+const stageArgs = { paths: ['marker.txt'] };
+const knownStage = { name: prefix + MCP_APP_CALL, args: { name: stage, args: stageArgs } };
+const describeStage = { name: prefix + MCP_APP_TOOLS, args: { action: 'describe', query: stage } };
+
+async function probeStage(
+  t: TestApp,
+  provider: ReturnType<typeof compactionProvider>,
+  id: string,
+  role: DevelopmentRole,
+  call: ToolReply,
+) {
+  const before = t.app.services.assistant.history(id).entries.at(-1)?.seq ?? 0;
+  const offset = provider.requests.length;
+  const result = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantTranscript,
+    (e) => e.conversationId === id && e.entries.some((item) => item.kind === Kind.ToolResult && item.seq > before),
+  );
+  const wrapped = call.name === prefix + MCP_APP_CALL;
+  const question = wrapped ? '暂存 marker.txt。' : '核对暂存操作需要的参数。';
+  const text = t.app.services.assistant.get(id).usage.turns ? question : `${marker}\n${question}`;
+  provider.inventory.push(call);
+  const [state] = await Promise.all([prompt(t, id, text), result]);
+  expect(state.agent?.role).toBe(role);
+  expect(provider.inventory).toEqual([]);
+  const requests = provider.requests.slice(offset).filter((r) => r.tools.length);
+  expect(requests.length).toBeGreaterThan(0);
+  for (const request of requests) checkRequest(request, { role, external: false });
+  const replies = requests.map((r) => r.messages.at(-1)).filter((m) => m?.role === 'tool');
+  expect(replies).toHaveLength(1);
+  const feedback = JSON.stringify(replies[0]?.content);
+
+  // 真实请求保留外层协议，助手历史只有通过授权和校验后才记录业务身份。
+  const source = session(t, id);
+  const events = t.app.services.assistant
+    .history(id)
+    .entries.filter((e) => e.seq > before && (e.kind === Kind.ToolCall || e.kind === Kind.ToolResult));
+  const [entry, receipt] = events;
+  expect(events).toHaveLength(2);
+  if (entry?.kind !== Kind.ToolCall || receipt?.kind !== Kind.ToolResult) throw new Error('Missing tool receipt');
+  const { callId } = entry.data;
+  const native = await t.app.services.opencode.sessionMessages(source);
+  const parts = native.flatMap((m) => m.parts.filter((p) => p.type === 'tool' && p.callID === callId));
+  const allowed = role === DevelopmentRole.Build;
+  const status = allowed ? 'completed' : 'error';
+  expect(parts).toMatchObject([{ messageID: entry.messageId, tool: call.name, state: { status, input: call.args } }]);
+  const tool = allowed && wrapped ? prefix + stage : call.name;
+  expect(entry.data.tool).toBe(tool);
+  if (wrapped) expect(entry.data.input).toEqual(allowed ? stageArgs : {});
+  expect(receipt.messageId).toBe(entry.messageId);
+  expect(receipt.data).toMatchObject({ callId, tool, status });
+  if (!allowed) {
+    for (const error of [receipt.data.error, feedback]) {
+      expect(error).toContain(ErrorCode.McpToolNotAllowed);
+      expect(error).not.toContain('inputSchema');
+    }
+  } else if (!wrapped) {
+    expect(feedback).toContain('inputSchema');
+    expect(JSON.parse(receipt.data.output ?? '')).toMatchObject({
+      tools: [{ name: stage, inputSchema: { properties: { paths: expect.any(Object) } } }],
+    });
+  }
+  return { source, receipt: receipt.data, feedback, turns: state.usage.turns };
+}
+
+it('@opencode 同会话切换 Build、Plan、只读再回到 Build，已知参数与目录都按当前角色授予暂存能力', async () => {
+  const provider = compactionProvider();
+  const t = await start(await provider.start());
+  try {
+    expect((await t.call(updateSettingsOp, { 'ai.defaultModel': 'fixture/inventory' })).status).toBe(200);
+    const { project, main, a, b } = await threeCheckouts(t);
+    const { id, workspace } = b;
+    const cards = async () => (await t.call(listConfirmationsOp, { id })).body.items;
+    let first: ReturnType<typeof session> | undefined;
+    let approved = 0;
+    for (const role of [DevelopmentRole.Build, DevelopmentRole.Plan, DevelopmentRole.Readonly, DevelopmentRole.Build]) {
+      if (first) expect((await t.call(updateConversationOp, { id, agentId: role })).status).toBe(200);
+      // 首次已暂存，后续三个角色对同一文件的同一份新内容和同一组有效参数重试。
+      if (role === DevelopmentRole.Plan) await b.write('marker.txt', 'WB_RESTAGE\n');
+      const before = await b.snapshot();
+      expect(await b.git('show', ':marker.txt')).not.toBe(before.marker.trim());
+      const action = await probeStage(t, provider, id, role, knownStage);
+      first ??= action.source;
+      expect(action.source).toEqual(first);
+      expect(first.directory).toBe(b.directory);
+      expect(await b.snapshot()).toEqual(before);
+      if (role === DevelopmentRole.Build) {
+        const pending = (await cards()).filter((c) => c.status === AssistantConfirmationStatus.Pending);
+        expect(pending).toHaveLength(1);
+        const [card] = pending;
+        if (!card) throw new Error('Missing approval');
+        expect(card.operationId).toBe(gitStageOp.id);
+        expect(card.input).toEqual({
+          id: project.id,
+          ...stageArgs,
+          checkout: { kind: GitCheckoutKind.Workspace, workspaceId: workspace.id },
+        });
+        expect(card.gitTarget).toMatchObject({
+          projectId: project.id,
+          workspaceId: workspace.id,
+          head: b.initial.head,
+          branch: b.initial.branch,
+        });
+        expect(JSON.parse(action.receipt.output ?? '')).toMatchObject({
+          status: 'needs_confirmation',
+          confirmation_id: card.id,
+        });
+        expect(action.feedback).toContain(card.id);
+        const idle = waitForEvent(
+          t.app.events,
+          ServerEventType.AssistantUpdated,
+          (c) => c.id === id && !c.busy && c.usage.turns > action.turns,
+        );
+        expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result).toMatchObject({ ok: true });
+        expect((await idle).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
+        approved++;
+        expect(await b.git('show', ':marker.txt')).toBe(before.marker.trim());
+        expect(await b.git('diff', '--cached', '--name-only')).toBe('index.txt\nmarker.txt');
+        expect(await b.git('show', ':index.txt')).toBe('WB_STAGED');
+        expect(await b.git('ls-files', '--others', '--exclude-standard')).toBe('WB_ONLY.txt');
+        expect(await b.snapshot()).toMatchObject({
+          head: b.initial.head,
+          branch: b.initial.branch,
+          diff: '',
+          marker: before.marker,
+          untracked: before.untracked,
+        });
+      }
+      const staged = await b.snapshot();
+      expect((await probeStage(t, provider, id, role, describeStage)).source).toEqual(first);
+      expect(await b.snapshot()).toEqual(staged);
+      expect((await cards()).map((c) => c.status)).toEqual(Array(approved).fill(AssistantConfirmationStatus.Confirmed));
+      expect(await main.snapshot()).toEqual(main.initial);
+      expect(await a.snapshot()).toEqual(a.initial);
+    }
   } finally {
     await t.close();
     await provider.close();
