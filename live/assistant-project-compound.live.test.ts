@@ -126,6 +126,7 @@ it(
       const discovery = names.indexOf(`${MCP_ASSISTANT_TOOL_PREFIX}projects_modules`);
       expect(discovery).toBeGreaterThanOrEqual(0);
       expect(names.indexOf(`${MCP_ASSISTANT_TOOL_PREFIX}tasks_create`)).toBeGreaterThan(discovery);
+      expect(turn.attempts.filter((call) => call.name === 'tasks_create')).toHaveLength(1);
       expect(turn.results).toContainEqual(
         expect.objectContaining({
           tool: `${MCP_ASSISTANT_TOOL_PREFIX}projects_modules`,
