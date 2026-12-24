@@ -493,7 +493,7 @@ class AppError extends Error {
 | `GIT_PUSH_REJECTED` | 409 | 远端分支有本地没有的提交，推送被拒（不强推）；`details: { branch }` |
 | `GIT_NO_UPSTREAM` | 409 | 当前分支没有上游，不能拉取 |
 | `GIT_BRANCH_EXISTS` | 409 | 同名本地分支已存在 |
-| `GIT_BRANCH_IN_USE` | 409 | 分支是默认分支或检出在某个工作区，不能删除或切换到它；`details: { branch, path }` |
+| `GIT_BRANCH_IN_USE` | 409 | 分支是默认分支或检出在某个工作区，不能删除、切换到它或在恢复 PR 反馈时移动已检出的保留分支。`details: { branch, path }` |
 | `GIT_BRANCH_NOT_MERGED` | 409 | 删除未合并的分支要 `force` |
 | `GIT_BRANCH_OWNED_BY_TASK` | 409 | 分支属于没结束的任务，只能在任务页交付；`details: { branch, task: { id, key } }`（27 §5） |
 | **托管平台** | | |
@@ -811,7 +811,7 @@ class AppError extends Error {
 
 | 错误码 | HTTP | 用户可以做什么 |
 | --- | --- | --- |
-| ASSISTANT_WORKSPACE_UNAVAILABLE | 409 | 核对路径、项目配置与信任，恢复原目录或另选工作区 |
+| ASSISTANT_WORKSPACE_UNAVAILABLE | 409 | 核对路径、项目配置与信任，恢复原目录或另选工作区。正式任务还须恢复登记分支或旧侧固定提交 |
 | ASSISTANT_WORKSPACE_BUSY | 409 | 停止占用，核对锁定与未保存文件后再释放 |
 | ASSISTANT_AGENT_UNAVAILABLE | 409 | 重新选择当前项目可用的 Agent |
 | WORKSPACE_FILE_CHANGED | 409 | 按新内容重新选区 |

@@ -87,7 +87,9 @@ export function createTaskDiffs(deps: TasksServiceDeps, state: TaskState) {
     const worktree = readyWorktree(task);
     const { path } = worktree;
     const base = await taskDiffBase(worktree, task.baseBranch);
-    return { base, files: await diffWorktree(path, base), worktreePath: path };
+    const files = await diffWorktree(path, base);
+    worktrees.assertCurrentCheckout(worktree);
+    return { base, files, worktreePath: path };
   }
 
   return {
@@ -155,7 +157,9 @@ export function createTaskDiffs(deps: TasksServiceDeps, state: TaskState) {
       if (range !== null) return limitDiff(path, await diffCommitsFile(range.repo, range.base, range.head, path));
       const worktree = readyWorktree(task);
       const base = await taskDiffBase(worktree, task.baseBranch);
-      return limitDiff(path, await diffWorktreeFile(worktree.path, base, path));
+      const file = await diffWorktreeFile(worktree.path, base, path);
+      worktrees.assertCurrentCheckout(worktree);
+      return limitDiff(path, file);
     },
 
     async nodeDiff(taskId: string, nodeId: string): Promise<DiffDTO> {

@@ -24,18 +24,17 @@ import { isActiveReview } from './git-parts.tsx';
 import { ReviewResult } from './review-result.tsx';
 
 function StartReview({
-  projectId,
+  start,
   target,
   again,
   onStarted,
 }: {
-  projectId: string;
+  start: ReturnType<typeof useStartReview>;
   target: GitReviewTargetInput;
   again: boolean;
   onStarted: (id: string) => void;
 }) {
   const [focus, setFocus] = useState('');
-  const start = useStartReview(projectId);
   return (
     <div className={`card ${styles.startReview}`}>
       <p className="hint">{C.reviewStartHint}</p>
@@ -93,6 +92,8 @@ export function ReviewPanel({
 }) {
   const [pickedId, setPickedId] = useState<string | undefined>(undefined);
   const selectReview = onSelectReview ?? setPickedId;
+  // 进度事件可能先于创建响应到达。按钮会随报告状态卸载，面板仍须接收新审查的链接。
+  const start = useStartReview(projectId);
   const stop = useStopReview(projectId);
   const review = reviews.find((r) => r.id === (selectedReviewId ?? pickedId)) ?? reviews[0];
   // The assistant is told which review the user is looking at (15 §2), not only which view.
@@ -108,8 +109,7 @@ export function ReviewPanel({
     setShownGitReview(shownId);
     return () => setShownGitReview(null);
   }, [shownId, setShownGitReview]);
-  if (review === undefined)
-    return <StartReview projectId={projectId} target={target} again={false} onStarted={selectReview} />;
+  if (review === undefined) return <StartReview start={start} target={target} again={false} onStarted={selectReview} />;
   const index = reviews.length - reviews.indexOf(review);
   const running = isActiveReview(review);
   const current = worktree.data ?? review;
@@ -179,7 +179,7 @@ export function ReviewPanel({
       {review.status === AttemptStatus.Succeeded && (
         <ReviewResult key={review.id} review={review} projectId={projectId} onLocate={onLocate} />
       )}
-      {!running && !unavailable && <StartReview projectId={projectId} target={target} again onStarted={selectReview} />}
+      {!running && !unavailable && <StartReview start={start} target={target} again onStarted={selectReview} />}
     </div>
   );
 }

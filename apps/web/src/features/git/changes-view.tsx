@@ -312,6 +312,7 @@ export function ChangesMain({
         </div>
         {showReview ? (
           <ReviewPanel
+            key={projectId}
             projectId={projectId}
             target={{ kind: GitReviewTarget.Worktree }}
             reviews={worktreeReviews}

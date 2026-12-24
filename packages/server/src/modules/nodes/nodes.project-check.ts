@@ -56,6 +56,6 @@ export async function runAutomaticCheck(
   const autoSelection = { source: 'fallback' as const, reason: selected.reason, configurations: [] };
   if (command === PROJECT_CHECK_PLACEHOLDER)
     return { ...base, passed: true, skipped: true, output: selected.reason, autoSelection };
-  const result = await deps.acceptance.runCommand(ctx.directory, command, signal);
+  const result = await deps.acceptance.runCommand(ctx.directory, command, signal, ctx.assertCheckout);
   return { ...result, autoSelection };
 }

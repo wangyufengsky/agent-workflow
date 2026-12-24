@@ -132,7 +132,7 @@ import { type TurnOrigin, turnContext } from './assistant.turn-context.ts';
 import { type NativeTurn, sendTurnRequest, type TurnOutcome } from './assistant.turn-request.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
-import { confirmationSource, confirmedSkillSource, readAssistantHistory } from './assistant-history.ts';
+import { confirmationSource, confirmedUserSource, readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
   preloadGuide(c: Conversation, name: string, bytes: number): string;
   workspaceOccupied(id: string | undefined, directory: string): boolean;
@@ -711,6 +711,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (workspace && status) assertDelegatedCheckout(jobFor(db, id), workspace, status);
     const sessionId = await sessionOf(c, turn, assertActive);
     assertActive();
+    if (workspace && development.runtime(get(id)) !== turn.directory)
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Workspace changed during session setup');
     const checkout =
       workspace && status
         ? {
@@ -743,8 +745,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
       if (receipt?.confirmationId && repo.successfulConfirmation(id, receipt.confirmationId)) {
-        const source = confirmedSkillSource(transcriptFile(c), receipt.confirmationId, history.effective(c));
-        if (source) {
+        const source = confirmedUserSource(transcriptFile(c), receipt.confirmationId, history.effective(c));
+        if (source?.refs.length === 0) turn.sourceSeq = source.seq;
+        else if (source) {
           const snapshots = deps.skills.resumeSelected(source.refs, c.projectId);
           const eligible = snapshots.filter((skill) => mayUseSkill(skill, turn.agent));
           if (snapshots.length === source.refs.length && eligible.length) {
@@ -862,8 +865,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       updates.push(input.text);
       if (section) updates.push(section);
     }
-    if (workspace && development.runtime(get(id)) !== turn.directory)
-      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Workspace changed while preparing the request');
+    // 原生会话恢复、附件和交接均可能异步等待。不能把旧分支的上下文交给另一棵树。
+    if (workspace && status) {
+      const latest = await development.resolveCheckout(workspace.projectId, workspace.id);
+      assertActive();
+      if (
+        latest.directory !== turn.directory ||
+        latest.identity !== status.identity ||
+        latest.branch !== status.branch ||
+        latest.head !== status.head
+      )
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Checkout changed while preparing the request');
+    }
     await prompt(c, sessionId, systemText, updates.join('\n\n'), model, turn, images);
     repo.acknowledgeMessages(queued.map((m) => m.id));
     if (continuation?.consumedAt === null) repo.consumeContinuation(id, clock.now());

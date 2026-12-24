@@ -12,6 +12,7 @@ import {
 import { execa } from 'execa';
 import { locateRepoFile } from '../../core/repo-files.ts';
 import { locateShell, runGit } from '../git/index.ts';
+import type { NodeRunContext } from '../nodes/index.ts';
 
 type Entry = ReplayEvidence[number];
 type Json = ReplayScenario['input'];
@@ -62,7 +63,7 @@ export function replayDifferences(old: Json, current: Json, scenario: ReplayScen
   return differences;
 }
 
-async function assertCheckout(directory: string, baseCommit: string): Promise<void> {
+async function assertCleanReplay(directory: string, baseCommit: string): Promise<void> {
   const { stdout: head } = await runGit(['rev-parse', 'HEAD'], { cwd: directory });
   const { stdout: status } = await runGit(['status', '--porcelain', '--untracked-files=all'], { cwd: directory });
   if (head.trim() !== baseCommit || status !== '')
@@ -72,13 +73,14 @@ async function assertCheckout(directory: string, baseCommit: string): Promise<vo
 export async function runComparisonReplay(
   command: string,
   scenarios: Array<ComparisonReplay['scenarios'][number] & { id: string; row: number }>,
-  checkout: { directory: string; baseCommit: string },
+  checkout: Pick<NodeRunContext, 'directory' | 'baseCommit' | 'assertCheckout'>,
   filesDir: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
 ): Promise<ReplayEvidence> {
   const { directory, baseCommit } = checkout;
-  await assertCheckout(directory, baseCommit);
+  checkout.assertCheckout();
+  await assertCleanReplay(directory, baseCommit);
   const shell = await locateShell(env);
   await mkdir(filesDir, { recursive: true });
   const evidence: ReplayEvidence = [];
@@ -90,6 +92,7 @@ export async function runComparisonReplay(
       const output = `${side}-result.json`;
       const target = scenario[side];
       await writeFile(input, JSON.stringify({ input: scenario.input, parameters: target.parameters }));
+      checkout.assertCheckout();
       const result = await execa(
         shell,
         [
@@ -116,7 +119,8 @@ export async function runComparisonReplay(
         },
       );
       signal.throwIfAborted();
-      await assertCheckout(directory, baseCommit);
+      checkout.assertCheckout();
+      await assertCleanReplay(directory, baseCommit);
       if (result.exitCode !== 0)
         return {
           error: result.timedOut ? '回放超时' : `回放未完成（${result.exitCode ?? result.signal ?? '启动失败'}）`,

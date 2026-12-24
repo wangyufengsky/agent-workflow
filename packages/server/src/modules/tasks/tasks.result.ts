@@ -44,6 +44,7 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
     const head = (await runGit(['rev-parse', 'HEAD'], { cwd: worktree.path })).stdout.trim();
     const target = task.performanceOptimization === null ? task.baseBranch : state.performanceTargetBranch(task);
     const files = await diffCommits(worktree.path, await taskDiffBase(worktree, target), head);
+    worktrees.assertCurrentCheckout(worktree);
     const steps = nodes.listByTask(taskId);
     const done = steps.flatMap((node) =>
       node.status === NodeStatus.Done && node.result !== null ? [{ node, result: node.result }] : [],
@@ -120,7 +121,14 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
       try {
         result = await computeResult(taskId);
       } catch (error) {
-        if (!(error instanceof AppError && error.code === ErrorCode.PerformanceDiagnosisFailed)) throw error;
+        if (
+          !(
+            error instanceof AppError &&
+            (error.code === ErrorCode.PerformanceDiagnosisFailed ||
+              error.code === ErrorCode.AssistantWorkspaceUnavailable)
+          )
+        )
+          throw error;
         const task = get(taskId);
         if (task.status === TaskStatus.Running) fail(task, TaskFailedPhase.Running, error.toInfo());
         return;
@@ -150,6 +158,14 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
       const task = get(taskId);
       const failed = nodes.listByTask(taskId).find((n) => n.status === NodeStatus.Failed);
       if (failed === undefined) throw new Error(`Task ${task.key} has no failed node`);
+      const worktree = worktrees.findByTask(taskId);
+      if (worktree && !worktrees.isCurrentCheckout(worktree)) {
+        fail(task, TaskFailedPhase.Running, {
+          code: ErrorCode.AssistantWorkspaceUnavailable,
+          message: 'The task checkout changed. Restore its registered branch before retrying.',
+        });
+        return;
+      }
       const step = { nodeKey: failed.key, nodeTitle: failed.title };
       const unrunnable = nodes.unrunnableCheck(failed);
       const failedCommand = nodes.failedCommand(failed);

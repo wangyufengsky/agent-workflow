@@ -2,6 +2,8 @@ import { createDeliveriesService, type DeliveriesServiceDeps } from './delivery.
 
 export {
   checkDeliverable,
+  checkDeliverySource,
+  type DeliverySource,
   type LocalMergeInput,
   type MergeOutcome,
   mergeAsUser,

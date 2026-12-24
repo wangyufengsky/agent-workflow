@@ -76,8 +76,8 @@ export function confirmationSource(file: string, confirmationId: string) {
       return entry.sourceSeq ?? entry.seq;
 }
 
-/** 只读到最近一次有效发言，流式片段再多也不会挤掉原请求。 */
-export function confirmedSkillSource(file: string, confirmationId: string, effective: (seq: number) => boolean) {
+/** 只读到最近一次有效发言。业务来源不要求用户手选技能。 */
+export function confirmedUserSource(file: string, confirmationId: string, effective: (seq: number) => boolean) {
   let sourceSeq: number | undefined;
   for (const { entry } of newestEntries(file)) {
     if (entry.kind === TranscriptEntryKind.Confirmation && entry.data.confirmationId === confirmationId) {
@@ -85,7 +85,7 @@ export function confirmedSkillSource(file: string, confirmationId: string, effec
       sourceSeq = entry.sourceSeq;
     }
     if (entry.kind === TranscriptEntryKind.UserMessage && effective(entry.seq)) {
-      if (entry.seq === sourceSeq && entry.data.skills?.length) return { seq: entry.seq, refs: entry.data.skills };
+      if (entry.seq === sourceSeq) return { seq: entry.seq, refs: entry.data.skills ?? [] };
       return;
     }
   }

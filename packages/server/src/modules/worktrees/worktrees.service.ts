@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { mkdir, realpath, rmdir } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import {
   AppError,
   BRANCH_PREFIX,
@@ -16,14 +16,25 @@ import {
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { Logger } from '../../core/logger.ts';
-import { branchExists, checkoutIdentity, listWorktrees, type RepoLocks, resolveCommit, runGit } from '../git/index.ts';
+import {
+  branchExists,
+  checkoutIdentity,
+  listWorktrees,
+  matchesLinkedCheckout,
+  type RepoLocks,
+  registeredCheckoutIdentity,
+  resolveCommit,
+  runGit,
+} from '../git/index.ts';
+import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import {
-  assertCurrentCheckout,
   comparisonSnapshotPath,
-  isCurrentCheckout,
+  isCurrentCheckout as matchesCheckout,
   type RecoveryAccess,
   recoverIdentities,
+  assertCurrentCheckout as requireCheckout,
+  type TaskCheckout,
 } from './worktrees.identity.ts';
 import { createWorktreesRepo, type Worktree } from './worktrees.repo.ts';
 
@@ -33,6 +44,8 @@ export type WorktreesServiceDeps = {
   log: Logger;
   locks: RepoLocks;
   settings: SettingsService;
+  projects: Pick<ProjectsService, 'getRepository'>;
+  taskCheckouts: (ids: readonly string[]) => ReadonlyMap<string, TaskCheckout>;
   dataDir: string;
 };
 
@@ -61,7 +74,16 @@ const messageOf = (err: AppError) => {
 };
 
 /** One worktree and branch per task (D08, D20); refs and the worktree list change only under the repository lock. */
-export function createWorktreesService({ db, clock, log, locks, settings, dataDir }: WorktreesServiceDeps) {
+export function createWorktreesService({
+  db,
+  clock,
+  log,
+  locks,
+  settings,
+  projects,
+  taskCheckouts,
+  dataDir,
+}: WorktreesServiceDeps) {
   const repo = createWorktreesRepo(db);
   /** Modules above stop what runs in a worktree before it goes (a page preview): running processes hold its files. */
   const beforeRemove = new Set<(worktree: Worktree) => Promise<void>>();
@@ -70,6 +92,35 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
     const worktree = repo.find(id);
     if (worktree === undefined) throw new Error(`Worktree ${id} disappeared`);
     return worktree;
+  }
+
+  const expected = (row: Worktree) => taskCheckouts([row.taskId]).get(row.taskId);
+
+  function readyByTask(taskId: string, projectId?: string) {
+    const row = repo.findByTask(taskId);
+    if (row?.status !== WorktreeStatus.Ready || (projectId !== undefined && row.projectId !== projectId))
+      return undefined;
+    requireCheckout(row, expected(row));
+    return row;
+  }
+
+  /** 排队、校验、等待仓库锁期间可能发生释放或恢复，不能只看旧行和原路径。 */
+  function assertCurrentCheckout(row: Worktree) {
+    const current = readyByTask(row.taskId, row.projectId);
+    if (
+      !current ||
+      current.id !== row.id ||
+      current.identity !== row.identity ||
+      current.oldIdentity !== row.oldIdentity ||
+      current.path !== row.path ||
+      current.branch !== row.branch
+    )
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task checkout changed', { taskId: row.taskId });
+  }
+
+  function assertTaskDirectory(taskId: string, directory: string) {
+    if (readyByTask(taskId)?.path !== directory)
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task checkout is no longer active', { taskId });
   }
 
   function move(worktree: Worktree, event: WorktreeEvent, changes: { error?: string; removedAt?: number | null } = {}) {
@@ -87,8 +138,19 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
       throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The registered checkout was replaced', { path });
     }
   }
-  async function removeCheckout(cwd: string, path: string): Promise<void> {
-    if (existsSync(path)) await runGit(['worktree', 'remove', '--force', path], { cwd });
+  function assertRemovalTarget(cwd: string, worktree: Worktree, registered: string | null = worktree.branch) {
+    assertIdentity(worktree.path, worktree.identity);
+    if (!existsSync(worktree.path)) return;
+    if (registered !== worktree.branch)
+      throw new AppError(ErrorCode.GitBranchInUse, 'The task is no longer on its registered branch', {
+        path: worktree.path,
+        branch: worktree.branch,
+      });
+    if (!matchesLinkedCheckout(cwd, worktree.path, { branch: worktree.branch }))
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task checkout changed', { path: worktree.path });
+  }
+  async function removeCheckout(cwd: string, path: string, preserveChanges: boolean): Promise<void> {
+    if (existsSync(path)) await runGit(['worktree', 'remove', ...(preserveChanges ? [] : ['--force']), path], { cwd });
     else await runGit(['worktree', 'prune'], { cwd });
   }
 
@@ -104,6 +166,9 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
         assertIdentity(path, stamp);
         if (registered.branch !== null)
           throw new AppError(ErrorCode.GitBranchInUse, 'Comparison tree is no longer detached', { path });
+        const task = expected(worktree);
+        if (existsSync(path) && (!task || !matchesLinkedCheckout(cwd, path, { detached: task.oldCommit })))
+          throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The comparison checkout changed', { path });
         await runGit(['worktree', 'remove', '--force', path], { cwd });
       } else if (existsSync(path)) {
         // 尚未完成 Git 注册的目录只应为空。保留后来写入的任何内容。
@@ -148,24 +213,29 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
 
   async function remove(
     worktree: Worktree,
-    options: { repoPath: string; deleteBranch: boolean; revalidate?: () => Promise<void> },
+    options: {
+      repoPath: string;
+      deleteBranch: boolean;
+      revalidate?: () => Promise<void>;
+      /** 代码交付完成后再检查来源，保留结束命令或用户刚写入的内容。 */
+      protectChanges?: () => Promise<void>;
+    },
   ): Promise<void> {
-    const stamp = worktree.identity;
     const removing = move(worktree, WorktreeEvent.Remove);
     try {
       for (const listener of beforeRemove) await listener(removing);
+      if (removing.oldRepoPath) assertRemovalTarget(options.repoPath, worktree);
       await removeSnapshot(removing, options.revalidate);
       await locks.run(options.repoPath, async () => {
         const cwd = options.repoPath;
         const registered = (await listWorktrees(cwd)).find((entry) => entry.path === removing.path);
         await options.revalidate?.();
-        assertIdentity(removing.path, stamp);
-        if (existsSync(removing.path) && registered?.branch !== removing.branch)
-          throw new AppError(ErrorCode.GitBranchInUse, 'The task is no longer on its registered branch', {
-            path: removing.path,
-            branch: removing.branch,
-          });
-        await removeCheckout(cwd, removing.path);
+        assertRemovalTarget(cwd, worktree, registered?.branch ?? null);
+        if (options.protectChanges) {
+          await options.protectChanges();
+          assertRemovalTarget(cwd, worktree, registered?.branch ?? null);
+        }
+        await removeCheckout(cwd, removing.path, options.protectChanges !== undefined);
         if (options.deleteBranch && (await branchExists(cwd, removing.branch))) {
           await runGit(['branch', '-D', removing.branch], { cwd });
         }
@@ -179,7 +249,7 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
 
   return {
     async recover(access: RecoveryAccess) {
-      await recoverIdentities(repo, access, log);
+      await recoverIdentities(repo, access, log, taskCheckouts);
       for (const worktree of repo.listByStatus(WorktreeStatus.Removing)) {
         move(worktree, WorktreeEvent.RemoveFailed, { error: 'Worktree removal was interrupted' });
       }
@@ -188,21 +258,32 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
       beforeRemove.add(listener);
       return () => beforeRemove.delete(listener);
     },
-    listByTasks: (taskIds: readonly string[]) => repo.listByTasks(taskIds),
+    currentByTasks(taskIds: readonly string[]) {
+      const checkouts = taskCheckouts(taskIds);
+      return repo
+        .listByTasks(taskIds)
+        .filter((row) => row.status === WorktreeStatus.Ready && matchesCheckout(row, checkouts.get(row.taskId)));
+    },
     taskAt: repo.taskAt,
     owns: (path: string) =>
       repo.owns(path) ||
       (path.endsWith('-old') && repo.comparisonSources().some((row) => comparisonSnapshotPath(row) === path)),
     // 详情保留登记记录。只有使用任务文件或运行命令时才检查磁盘上的当前身份。
     findByTask: (taskId: string): Worktree | undefined => repo.findByTask(taskId),
-    isCurrentCheckout,
+    isCurrentCheckout: (row: Worktree) => matchesCheckout(row, expected(row)),
     assertCurrentCheckout,
-    readyByTask(taskId: string, projectId?: string) {
-      const row = repo.findByTask(taskId);
-      if (row?.status !== WorktreeStatus.Ready || (projectId !== undefined && row.projectId !== projectId))
-        return undefined;
-      assertCurrentCheckout(row);
-      return row;
+    readyByTask,
+    assertTaskDirectory,
+    /** 交付取得仓库锁后，由 Git 从仓库和工作树两端核实本次任务的登记。 */
+    async verifyDelivery(worktree: Worktree) {
+      const { taskId, path, branch, identity, projectId } = worktree;
+      const repoPath = projects.getRepository(projectId).repoPath;
+      const registered = await registeredCheckoutIdentity(repoPath, path, branch);
+      assertCurrentCheckout(worktree);
+      if (!registered || registered !== identity)
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task checkout changed during delivery', {
+          taskId,
+        });
     },
     listByProject: (projectId: string): Worktree[] => repo.listByProject(projectId),
 
@@ -276,8 +357,44 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
      * Brings a removed worktree back at its path on its kept branch (21 §4.2): a task delivered as a pull request
      * is revised again. The record stays the task's one worktree.
      */
-    async restore(worktree: Worktree, repoPath: string): Promise<Worktree> {
+    async restore(
+      worktree: Worktree,
+      repoPath: string,
+      synchronize: (beforeUpdate: () => Promise<void>) => Promise<void>,
+    ): Promise<Worktree> {
       return locks.run(repoPath, async () => {
+        const { branch, path, taskId } = worktree;
+        // PR 等待期间保留分支可能已被用户检出，原目录也可能已有他用。update-ref 不会自行保护这些检出。
+        const assertAvailable = async () => {
+          const current = repo.findByTask(taskId);
+          if (
+            current?.id !== worktree.id ||
+            current.path !== path ||
+            current.branch !== branch ||
+            projects.getRepository(current.projectId).repoPath !== repoPath
+          )
+            throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task registration changed', { taskId });
+          transition(worktreeMachine, current.status, WorktreeEvent.Restore);
+          const registered = await listWorktrees(repoPath);
+          const holder = registered.find((row) => row.branch === branch);
+          if (holder)
+            throw new AppError(ErrorCode.GitBranchInUse, 'The retained branch is already checked out', {
+              branch,
+              path: holder.path,
+            });
+          const parent = dirname(path);
+          if (
+            registered.some((row) => row.path === path) ||
+            lstatSync(path, { throwIfNoEntry: false }) ||
+            (existsSync(parent) && realpathSync(parent) !== parent)
+          )
+            throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task directory is no longer available', {
+              taskId,
+            });
+        };
+        await assertAvailable();
+        await synchronize(assertAvailable);
+        await assertAvailable();
         const creating = move(worktree, WorktreeEvent.Restore, { removedAt: null });
         try {
           await runGit(['worktree', 'add', creating.path, creating.branch], { cwd: repoPath });
