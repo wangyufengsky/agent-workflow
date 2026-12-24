@@ -167,7 +167,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅使用合成数据。用本机 JDK 17+ 编译转换器，由 Python 3 调用 Java CLI。测试经 ZIP 预览和导入、真实模型自主生成代码、一次具名动作授权、乱序结果重组、文件下载逐格比对，并在新对话重绑模板。覆盖 A 与 C、B 与 D 分别写 E 和 F，以及真正的 AC 与 BD 两列写 EF 的宽表。宽表用相差 1 的超大整数文本检查精度。另测跨工作簿主键关联与整数汇总。在文档任务中绑定同一 Skill，首版提交后批注修订一格，独立下载前后版本核验，禁止重复调用转换动作。桌面端先 `pnpm build`，再执行 `pnpm exec playwright test excel-script.electron --project electron`。工作簿及回执在 `live/reports/excel-script/`，桌面截图在 `screenshots/electron/excel-script/`。
 
-- `pnpm test:live assistant-delegation.live` 在临时仓库生成随机校验值。主助手只负责发起只读委派，子会话须读到真实值，单一模型槽位下仓库保持干净。与工具接通前的同一模型、同一提示对比，记录实际工具调用、委派数量和终态。一次采样不能外推模型的稳定成功率。
+- `pnpm test:live assistant-delegation.live` 在临时仓库生成随机校验值。主助手只负责发起只读委派，子会话须读到真实值。等父会话处理完首次回传，再追问原子会话中的另一份编号。核对两次回传各到达一次，只有一项委派，单一模型槽位下仓库保持干净。与工具接通前的同一模型、同一提示对比，记录实际工具调用、委派数量和终态。一次采样不能外推模型的稳定成功率。
 
 - `live/assistant-skill-reading.live.test.ts` 将随机校验值放在合成 Skill 的末段，以相同模型在变更前后核对最终回复。用量为整轮累计值。首包大小另由 `skill-context.int.test.ts` 直接测量，避免混入后续工具调用。
 

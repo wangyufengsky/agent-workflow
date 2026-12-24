@@ -4,7 +4,7 @@ The user wants this changed:
 
 {{instruction}}
 
-The pages as they are now (the user may have edited them by hand; keep their edits unless the instruction says otherwise):
+Current pages, including manual edits. Keep unrelated text verbatim. Ground new claims in the request or verified material.
 
 {{pages}}
 

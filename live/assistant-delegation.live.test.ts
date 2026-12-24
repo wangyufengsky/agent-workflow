@@ -9,13 +9,12 @@ import {
   listTasksOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   openDevelopmentConversationOp,
-  ServerEventType,
   updateSettingsOp,
 } from '@aw/shared';
 import { assert, expect, it } from 'vitest';
-import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { createTestRepo } from '../packages/server/test/helpers/git.ts';
 import { startAssistantEvaluation, TURN_TIMEOUT_MS } from './assistant-evaluation.ts';
+import { idle } from './unified-turn.ts';
 
 it(
   '@live 主助手把临时仓库里的核对工作交给一个只读子会话',
@@ -53,19 +52,21 @@ it(
       const [job] = jobs;
       assert.isDefined(job);
       expect(job.role).toBe(DevelopmentRole.Readonly);
-      if (t.app.services.assistant.get(job.childId).busy) {
-        await waitForEvent(
-          t.app.events,
-          ServerEventType.AssistantUpdated,
-          (c) => c.id === job.childId && !c.busy,
-          TURN_TIMEOUT_MS,
-        );
-      }
+      await idle(t, job.childId, 1);
       const completed = await list();
       facts.found = completed[0]?.result?.includes(marker);
       expect(completed).toMatchObject([
         { id: job.id, outcome: AssistantTurnStatus.Completed, result: expect.stringContaining(marker) },
       ]);
+      // session_spawn 的首条回传会唤醒父会话。等它处理完，才能按真实顺序追问同一子会话。
+      const replies = async () =>
+        (await t.call(listCollaborationsOp, { id })).body.messages?.filter(
+          (m) => m.peerId === job.childId && !m.outgoing,
+        );
+      expect(await replies()).toMatchObject([{ content: expect.stringContaining(marker) }]);
+      const received = await idle(t, id, 2);
+      facts.received = received.usage.turns;
+      expect(facts.received).toBe(2);
       const follow = await evaluation.turn(
         id,
         'follow-existing-session',
@@ -75,17 +76,14 @@ it(
       expect(follow.tools.filter((c) => c.tool === `${MCP_ASSISTANT_TOOL_PREFIX}session_send`)).toMatchObject([
         { input: { targetSessionId: job.childId } },
       ]);
-      const child = () => t.app.services.assistant.get(job.childId);
-      if (child().busy)
-        await waitForEvent(
-          t.app.events,
-          ServerEventType.AssistantUpdated,
-          (c) => c.id === job.childId && !c.busy,
-          TURN_TIMEOUT_MS,
-        );
-      const messages = (await t.call(listCollaborationsOp, { id })).body.messages;
-      facts.replied = messages?.some((m) => m.peerId === job.childId && !m.outgoing && m.content.includes(reference));
+      await idle(t, job.childId, 2);
+      const messages = await replies();
+      facts.replied = messages?.some((m) => m.content.includes(reference));
       expect(facts.replied).toBe(true);
+      expect(messages).toHaveLength(2);
+      const finished = await idle(t, id, 4);
+      facts.finished = finished.usage.turns;
+      expect(facts.finished).toBe(4);
       expect(await list()).toEqual(completed);
       expect((await repo.git('status', '--porcelain')).trim()).toBe('');
       expect((await t.call(listTasksOp, {})).body.items).toEqual([]);

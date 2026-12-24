@@ -411,7 +411,7 @@ type SlideDTO = { id: string; seq: number; layout: SlideLayout; title: string; p
 
 ## 9. 与应用助手（D96）
 
-[56](56-session-collaboration.md) 中基于结论的修改优先用 `decks_reviseSlides`，只传目标页的稳定 ID 和要求。助手直接提交整页内容和讲稿时，`decks_updateSlide` 也把原来已保存的版本写入 `previous`。前者按制稿轮次显示实际进度，后者保存后直接更新。用户在完整页失焦保存或在分屏点「保存本页」走同一手工接口，不覆盖上述恢复点。两处共用文稿 ID 和页 ID 对应的内存草稿。
+[56](56-session-collaboration.md) 中基于结论的修改优先用 `decks_reviseSlides`，只传目标页的稳定 ID 和要求。修改提示要求保留未涉及的原文，新增结论以请求或已核实的材料为依据。助手直接提交整页内容和讲稿时，`decks_updateSlide` 也把原来已保存的版本写入 `previous`。前者按制稿轮次显示实际进度，后者保存后直接更新。用户在完整页失焦保存或在分屏点「保存本页」走同一手工接口，不覆盖上述恢复点。两处共用文稿 ID 和页 ID 对应的内存草稿。
 
 - 完全访问时助手操作直接执行，其他档位按操作风险审批（15 §3）：`decks_create`、`decks_generate`、`decks_reviseSlides` 等为 write，**出现确认卡片**，用户可以「确认并总是允许」；`decks_delete` 为 critical，每次确认；列表、详情为 read，直接执行。
 - 助手创建的 PPT 含项目设计或 Git 审查报告（含版本对比）时按高风险操作审批，包含混合资料。完全访问直接执行，其余档位逐次确认。只含其他类型资料的创建沿用原权限。
