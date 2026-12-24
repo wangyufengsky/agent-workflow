@@ -37,11 +37,11 @@ function* reverseLines(fd: number, end: number) {
   yield { offset: 0, line: Buffer.concat(suffix.reverse()).toString('utf8') };
 }
 
-export function readAssistantHistory(file: string, before?: number): AssistantHistoryPage {
+function* newestEntries(file: string, before?: number) {
   const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
   const end = before ?? size;
   if (end > size) throw new AppError(ErrorCode.ValidationFailed, 'Invalid history cursor');
-  if (end === 0) return { entries: [], lastSeq: 0, before: null };
+  if (end === 0) return;
   const fd = openSync(file, 'r');
   try {
     if (before !== undefined) {
@@ -49,18 +49,44 @@ export function readAssistantHistory(file: string, before?: number): AssistantHi
       readSync(fd, boundary, 0, 1, end - 1);
       if (boundary[0] !== LF) throw new AppError(ErrorCode.ValidationFailed, 'Invalid history cursor');
     }
-    const entries: TranscriptEntry[] = [];
-    let turns = 0;
-    let offset = 0;
-    for (const row of reverseLines(fd, end)) {
-      const entry = transcriptEntrySchema.parse(JSON.parse(row.line));
-      entries.push(entry);
-      offset = row.offset;
-      if (entry.kind === TranscriptEntryKind.UserMessage && ++turns === HISTORY_TURNS) break;
-    }
-    const lastSeq = entries[0]?.seq ?? 0;
-    return { entries: mergeTranscriptParts(entries.reverse()), lastSeq, before: offset || null };
+    for (const row of reverseLines(fd, end))
+      yield { offset: row.offset, entry: transcriptEntrySchema.parse(JSON.parse(row.line)) };
   } finally {
     closeSync(fd);
+  }
+}
+
+export function readAssistantHistory(file: string, before?: number): AssistantHistoryPage {
+  const entries: TranscriptEntry[] = [];
+  let turns = 0;
+  let offset = 0;
+  for (const row of newestEntries(file, before)) {
+    entries.push(row.entry);
+    offset = row.offset;
+    if (row.entry.kind === TranscriptEntryKind.UserMessage && ++turns === HISTORY_TURNS) break;
+  }
+  const lastSeq = entries[0]?.seq ?? 0;
+  return { entries: mergeTranscriptParts(entries.reverse()), lastSeq, before: offset || null };
+}
+
+/** 业务来源定位可以回溯到旧卡片。卡片本身的位置只能用于定位，不能作为用户选择。 */
+export function confirmationSource(file: string, confirmationId: string) {
+  for (const { entry } of newestEntries(file))
+    if (entry.kind === TranscriptEntryKind.Confirmation && entry.data.confirmationId === confirmationId)
+      return entry.sourceSeq ?? entry.seq;
+}
+
+/** 只读到最近一次有效发言，流式片段再多也不会挤掉原请求。 */
+export function confirmedSkillSource(file: string, confirmationId: string, effective: (seq: number) => boolean) {
+  let sourceSeq: number | undefined;
+  for (const { entry } of newestEntries(file)) {
+    if (entry.kind === TranscriptEntryKind.Confirmation && entry.data.confirmationId === confirmationId) {
+      if (sourceSeq !== undefined || entry.sourceSeq === undefined || !effective(entry.seq)) return;
+      sourceSeq = entry.sourceSeq;
+    }
+    if (entry.kind === TranscriptEntryKind.UserMessage && effective(entry.seq)) {
+      if (entry.seq === sourceSeq && entry.data.skills?.length) return { seq: entry.seq, refs: entry.data.skills };
+      return;
+    }
   }
 }

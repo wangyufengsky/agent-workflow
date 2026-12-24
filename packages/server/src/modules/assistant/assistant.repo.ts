@@ -5,7 +5,7 @@ import {
   assistantConfirmationResultSchema,
   ErrorCode,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray, max, notInArray, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { type CheckoutApproval, checkoutApprovalSchema } from './assistant.checkout-approval.ts';
@@ -23,18 +23,19 @@ import {
 
 // 旧回执是纯文本。只给需区分投递时机的条目附上来源，绝不从模型正文推断唤醒原因。
 const taggedMessage = z.object({
-  kind: z.enum(['context', 'wait', 'schedule', 'peer', 'wake']),
+  kind: z.enum(['app', 'context', 'wait', 'schedule', 'peer', 'wake']),
   sourceId: z.string().optional(),
   confirmationId: z.string().optional(),
   text: z.string(),
 });
 type MessageOrigin = Omit<z.input<typeof taggedMessage>, 'text'>;
 const tag = 'aw-outbox:';
-function readMessage({ id, text }: { id: number; text: string }) {
+type OutboxMessage = z.output<typeof taggedMessage> & { id: number };
+function readMessage({ id, text }: { id: number; text: string }): OutboxMessage {
   if (text.startsWith(tag)) {
-    const message = taggedMessage.parse(JSON.parse(text.slice(tag.length)));
+    const { confirmationId, ...message } = taggedMessage.parse(JSON.parse(text.slice(tag.length)));
     // 原确认回执仍按应用消息送达。沿用旧版可读的 wake 封装，额外记录产生回执的卡片。
-    if (message.confirmationId) return { id, ...message, kind: 'app' as const };
+    if (message.kind === 'wake' && confirmationId) return { id, ...message, kind: 'app', confirmationId };
     return { id, ...message };
   }
   // 0078 之前，分支和目录迁移仅用这两个固定的应用前缀保存历史。
@@ -44,8 +45,8 @@ function readMessage({ id, text }: { id: number; text: string }) {
       'The app upgraded this conversation to an isolated files directory. Earlier visible history remains in the app.',
     )
   )
-    return { id, text, kind: 'context' as const };
-  return { id, text, kind: 'app' as const };
+    return { id, text, kind: 'context' };
+  return { id, text, kind: 'app' };
 }
 
 export type Conversation = typeof assistantConversationsTable.$inferSelect;
@@ -153,7 +154,9 @@ export function createAssistantRepo(db: DbExecutor) {
         .run();
     },
     enqueueMessage(conversationId: string, text: string, createdAt: number, origin?: MessageOrigin): void {
-      const body = origin ? `${tag}${JSON.stringify({ ...origin, text })}` : text;
+      // 普通通知可以包含任意正文，不能把正文里的旧回执解析成这次投递的来源。
+      const meta = origin ?? (text.startsWith(tag) ? { kind: 'app' } : undefined);
+      const body = meta ? `${tag}${JSON.stringify({ ...meta, text })}` : text;
       db.insert(outbox).values({ conversationId, text: body, createdAt }).run();
     },
     pendingRecipients() {
@@ -247,6 +250,22 @@ export function createAssistantRepo(db: DbExecutor) {
       db.insert(confirmations)
         .values({ ...fields, input: JSON.stringify(approval ? { __awCheckout: approval, input } : input) })
         .run();
+    },
+    successfulConfirmation(conversationId: string, id: string) {
+      return (
+        db
+          .select({ id: confirmations.id })
+          .from(confirmations)
+          .where(
+            and(
+              eq(confirmations.id, id),
+              eq(confirmations.conversationId, conversationId),
+              eq(confirmations.status, AssistantConfirmationStatus.Confirmed),
+              sql`json_type(${confirmations.result}, '$.ok') = 'true'`,
+            ),
+          )
+          .get() !== undefined
+      );
     },
     findConfirmation(id: string): Confirmation | undefined {
       const row = db.select().from(confirmations).where(eq(confirmations.id, id)).get();
