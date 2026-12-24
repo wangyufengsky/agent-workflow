@@ -4,6 +4,7 @@ import {
   createProjectOp,
   DevelopmentRole,
   DevelopmentWorkspaceKind,
+  listCollaborationsOp,
   listDelegationsOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   openDevelopmentConversationOp,
@@ -22,7 +23,8 @@ it(
     const { t, facts } = evaluation;
     try {
       const marker = randomBytes(8).toString('hex');
-      const repo = await createTestRepo({ files: { 'receipt.txt': `${marker}\n` } });
+      const reference = randomBytes(8).toString('hex');
+      const repo = await createTestRepo({ files: { 'receipt.txt': `${marker}\n`, 'reference.txt': `${reference}\n` } });
       const project = await t.call(createProjectOp, { name: '收据核对', repoPath: repo.path });
       expect(project.status).toBe(201);
       expect((await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 })).status).toBe(200);
@@ -60,10 +62,31 @@ it(
       expect(completed).toMatchObject([
         { id: job.id, outcome: AssistantTurnStatus.Completed, result: expect.stringContaining(marker) },
       ]);
+      const follow = await evaluation.turn(
+        id,
+        'follow-existing-session',
+        '请追问刚才核对收据的子会话，reference.txt 里的复核编号是什么？请它只读该文件，把编号回传给你。等它回复即可。',
+      );
+      facts.follow = follow.tools.map((call) => call.tool);
+      expect(follow.tools.filter((c) => c.tool === `${MCP_ASSISTANT_TOOL_PREFIX}session_send`)).toMatchObject([
+        { input: { targetSessionId: job.childId } },
+      ]);
+      const child = () => t.app.services.assistant.get(job.childId);
+      if (child().busy)
+        await waitForEvent(
+          t.app.events,
+          ServerEventType.AssistantUpdated,
+          (c) => c.id === job.childId && !c.busy,
+          TURN_TIMEOUT_MS,
+        );
+      const messages = (await t.call(listCollaborationsOp, { id })).body.messages;
+      facts.replied = messages?.some((m) => m.peerId === job.childId && !m.outgoing && m.content.includes(reference));
+      expect(facts.replied).toBe(true);
+      expect(await list()).toEqual(completed);
       expect((await repo.git('status', '--porcelain')).trim()).toBe('');
     } finally {
       await evaluation.close();
     }
   },
-  TURN_TIMEOUT_MS,
+  TURN_TIMEOUT_MS * 3,
 );

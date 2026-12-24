@@ -709,18 +709,23 @@ OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同�
 
 ### 会话间沟通
 
-四个助手工具使用 `agent-workflow-app_` 前缀，由桥接插件注入来源。通用与开发对话均可使用。
+以下助手工具使用 `agent-workflow-app_` 前缀，由桥接插件注入来源。通用与开发对话均可使用。
 
 | 工具 | 输入和行为 |
 | --- | --- |
 | `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。目标项目决定工作目录、设计文档与知识问答范围。默认 readonly，也可选 plan，两者直接创建。build 要求用户逐次确认，使用独立工作树。已派发立即返回 `{ delegationId, sessionId, projectId, projectName, status: 'running' }` |
 | `session_list` | `{ projectId?, query?, limit? }`，标题或项目名匹配。按最近更新时间列出其他未归档会话，默认 20、最多 50。每项含 sessionId、title、projectId、projectName、busy、updatedAt |
 | `session_send` | `{ targetSessionId, message, expectReply? }`。目标须存在、非自身且未归档。返回 `{ messageId, targetSessionId, delivered: true, targetBusy }`，表示消息已入队。空闲时唤醒，忙碌或待用户确认时延后。有待回复的工作可以先结束本轮，释放模型槽 |
-| `session_read` | `{ targetSessionId, limit? }`，返回会话状态与最近的用户、助手可见文字，默认 5、最多 20。过滤可识别的凭据，排除系统提示、思考和工具原文 |
+| `list_related_work` | `{ includeDescendants?: boolean }`。只读。默认只列本会话发起的工作，传 true 时包括未归档且仍可见的下级。有额外字段（例如指定查询根的会话 ID）时拒绝 |
+| `session_read` | `{ targetSessionId, limit? }`，返回原聊天链接 href、会话状态与最近的用户、助手可见文字，默认 5、最多 20。过滤可识别的凭据，排除系统提示、思考和工具原文 |
+
+[56](56-session-collaboration.md) 的 `list_related_work` 由服务端从本次工具调用的受信会话开始，复用协作摘要查询。返回 `{ items }`，每项含 kind、id、title、conversationId、status、pending、problem 和可打开的 href。任务另有 key、stage、done、total 和问题定位，文稿有页数，委派有 childId、目标项目名、排队位置与清理标记。结果不含完整页面、问答正文、表单和执行日志。全局协作 HTTP 查询留给界面。
+
+缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`，助手直接提交整页的 `decks_updateSlide` 同样保留原来已保存的版本。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
 
 `session_spawn` 与 `delegate_work` 共用委派和重放键。只读和 Plan 父角色不能委派 Build。新工具的写入在完全访问模式下仍返回 `needs_confirmation`，确认卡展示目标项目与目录。附件须来自当前会话并符合项目范围。子会话从询问权限模式开始。
 
-收到的消息带来源标题、ID 和项目名，仅供参考，不能授权操作。子会话向父会话发送 `expectReply: true` 的追问后，委派保持进行中，等待补充。发送 `expectReply: false` 的答复后，本轮结束时结案，避免重复回传。未主动发送时，结案只自动回传一次最终可见答复或失败、中止原因。删除父会话时跳过中止回信。委派结束后的独立对话不会改写结果或自动唤醒原父会话。首次唤醒计 1 轮，同批消息取最大轮数，再发送加 1。超过 10 轮报 `ASSISTANT_PEER_TURN_LIMIT`，由用户介入。
+收到的消息带来源标题、ID、原聊天链接和项目名，仅供参考，不能授权操作。委派和会话消息回传的原聊天链接采用可直接引用的 Markdown 格式。子会话向父会话发送 `expectReply: true` 的追问后，委派保持进行中，等待补充。发送 `expectReply: false` 的答复后，本轮结束时结案，避免重复回传。未主动发送时，结案只自动回传一次最终可见答复或失败、中止原因。删除父会话时跳过中止回信。委派结束后的独立对话不会改写结果或自动唤醒原父会话。首次唤醒计 1 轮，同批消息取最大轮数，再发送加 1。超过 10 轮报 `ASSISTANT_PEER_TURN_LIMIT`，由用户介入。
 
 ### 开发助手发起的委派（52 §6）
 
@@ -729,7 +734,7 @@ OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同�
 桥接插件在 `tool.execute.before` 覆盖 `__aw_session` 和当前委派的 `__aw_call`。服务端由活动会话解析父对话、项目与角色，将父对话、OpenCode 会话和调用 ID 组合生成稳定请求标识。模型不能指定该标识、来源消息、父 ID、目录或写授权。调用时固定来源消息，待批准期间切换或发送其他消息都不改变回跳位置。
 
 - 只读和 Plan 无须新授权。Build 需父角色可写，应用原审批策略，使用独立工作区。授权前核验附件归属，实际创建仍检查父范围。文件工具按子会话原有审批执行。
-- 待批准返回 `needs_confirmation`，批准与取消的回执沿用 `delegate_work`。已派发返回 id、childId、status、queuePosition 和 problem。父助手及时结束当前轮，无须轮询。成功结果以包含委派 ID 和子对话来源的证据随下一条消息回送一次。
+- 待批准返回 `needs_confirmation`，批准与取消的回执沿用 `delegate_work`。已派发返回 id、childId、status、queuePosition 和 problem。父助手及时结束当前轮，无须轮询。成功结果以包含委派 ID、子对话来源和原聊天链接的证据随下一条消息回送一次。
 
 ## 个人网页与外部工具（50 · 15–20）
 

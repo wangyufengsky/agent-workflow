@@ -36,6 +36,7 @@ import {
   searchDesignsInputSchema,
   USER_SKILL_DESCRIPTION,
   type UserSkillInput,
+  updateSlideOp,
   userSkillInputSchema,
 } from '@aw/shared';
 import type { FastifyInstance } from 'fastify';
@@ -73,6 +74,7 @@ import { createMemoryCandidatesService } from './assistant.memory-candidates.ts'
 import { assistantMemoryOperations, proposeMemoryTool, saveConfirmedMemory } from './assistant.memory-operations.ts';
 import { officeTools } from './assistant.office.ts';
 import { assistantOperations, confirmedBrowserOperation } from './assistant.operations.ts';
+import { relatedWorkTool, workPrechecks } from './assistant.related-work.ts';
 import { registerAssistantRoutes } from './assistant.routes.ts';
 import { type AssistantServiceDeps, createAssistantService } from './assistant.service.ts';
 import { SessionPeers } from './assistant.session-messages.ts';
@@ -152,6 +154,10 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         conversationId,
         assistantBrowserConfirmationSchema.parse(input).requestId,
       );
+    if (impl.contract.id === updateSlideOp.id) {
+      const { id, slideId, content, notes } = updateSlideOp.input.parse(input);
+      return deps.decks.updateSlide(id, slideId, content, notes, 'assistant');
+    }
     if (impl.contract.id === createAssistantMemoryOp.id) return saveConfirmedMemory(memory, conversationId, input);
     if (analysisRelay.handles(impl)) return analysisRelay.run(conversationId, input);
     if (breakdownRelay.handles(impl)) return breakdownRelay.run(conversationId, impl, input);
@@ -208,6 +214,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
           ),
         ]),
         prechecks: new Map([
+          ...workPrechecks(deps.operations, conversations, deps.tasks.assertRequirementsEditable),
           [
             askKnowledgeOp.id,
             (id, input) => {
@@ -283,6 +290,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       proposeMemoryTool(confirmations, deps.projects),
       ...delegationTools(conversations, confirmations, deps),
       ...peers.tools,
+      relatedWorkTool(conversations),
       ...sessionTimerTools(conversations.timers),
       {
         name: assistantToolName(actAssistantBrowserOp.id),

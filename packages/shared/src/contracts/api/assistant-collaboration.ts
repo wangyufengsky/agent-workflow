@@ -8,8 +8,25 @@ import { knowledgeTurnStatusSchema } from '../../enums/knowledge.ts';
 import { taskStatusSchema } from '../../enums/task.ts';
 import { errorCodeSchema } from '../../errors/codes.ts';
 import { attachmentIdsSchema } from './attachments.ts';
+import { questionPayloadSchema } from './inbox.ts';
 
 const key = z.string().trim().min(1);
+/** 只保存稳定定位，原始结果由服务端在发送时读取。 */
+export const workReferenceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal(EntityKind.Deck), id: key, slideId: key.optional() }),
+  z
+    .strictObject({
+      kind: z.literal(EntityKind.KnowledgeConversation),
+      id: key,
+      turnId: key.optional(),
+      cite: z.int().positive().optional(),
+    })
+    .refine((ref) => !ref.cite || !!ref.turnId, { path: ['turnId'], message: 'A citation requires its turn' }),
+  z.strictObject({ kind: z.literal(EntityKind.Task), id: key, nodeId: key.optional() }),
+  z.strictObject({ kind: z.literal('delegation'), id: key }),
+]);
+export type WorkReference = z.infer<typeof workReferenceSchema>;
+
 export const delegationInputSchema = z.object({
   id: key,
   requestId: key,
@@ -157,7 +174,9 @@ export const collaborationSchema = z.discriminatedUnion('kind', [
     key,
     done: z.int(),
     total: z.int(),
-    questions: z.array(z.object({ id: key, title: key })),
+    questions: z.array(
+      z.object({ id: key, title: key, nodeId: key.nullable().optional(), payload: questionPayloadSchema.optional() }),
+    ),
     projectId: key,
     stage: z.string().nullable(),
   }),
@@ -169,6 +188,7 @@ export const collaborationSchema = z.discriminatedUnion('kind', [
   }),
   summary.extend({
     kind: z.literal(EntityKind.Deck),
+    projectId: key.nullable(),
     status: deckStatusSchema,
     attemptId: key.nullable(),
     slides: z.int(),

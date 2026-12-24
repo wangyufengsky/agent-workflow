@@ -8,6 +8,7 @@ import { chartSpecSchema } from '../chart.ts';
 import { designReadEvidenceSchema } from '../design/citation.ts';
 import { excelReceiptSchema } from '../mcp/excel-script.ts';
 import { officeLossSchema } from '../mcp/office-write.ts';
+import { workReferenceSchema } from './assistant-collaboration.ts';
 import { skillRefSchema } from './skills.ts';
 
 /** `AttemptSummaryDTO` (11 §6): one AI session working for a node, a plan or a review. */
@@ -64,6 +65,7 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
       text: z.string(),
       attachments: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
       skills: z.array(skillRefSchema).optional(),
+      workRefs: z.array(workReferenceSchema).optional(),
     }),
   }),
   z.object({ ...part, kind: z.literal(TranscriptEntryKind.Text), data: piece }),

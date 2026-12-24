@@ -2,7 +2,7 @@
 
 [主设计](../../57-unified-main-agent.md) · [工作区解析与迁移](workspaces.md) · [运行时](runtime.md) · [验收](verification.md)
 
-基线为 `6f13a979`。在临时应用上调用助手 MCP 的 `tools/list`，得到 254 个不同的短名、185,025 字节。下表逐名列出，按主目标归类，每项只列一次。省略 `agent-workflow-app_` 前缀。链接是核查入口，同组工具可能还会调用其他模块。**表格给出拟定规则**，实测现状、代码走查和待开发能力见 [57C](workspaces.md)。注册核对覆盖全部，真实调用仅覆盖列明样本。专业执行 MCP、原生工具、外部连接和两个拟议入口均不占这 254 项。
+基线为 `6f13a979`。在临时应用上调用助手 MCP 的 `tools/list`，得到 254 个不同的短名、185,025 字节。[56](../../56-session-collaboration.md) 新增一项会话只读查询，当前清单共 255 项。下表逐名列出，按主目标归类，每项只列一次。省略 `agent-workflow-app_` 前缀。链接是核查入口，同组工具可能还会调用其他模块。**表格给出拟定规则**，实测现状、代码走查和待开发能力见 [57C](workspaces.md)。注册核对覆盖全部，真实调用仅覆盖列明样本。专业执行 MCP、原生工具、外部连接和两个拟议入口均不计入应用工具清单。
 
 工具有多个影响范围时全部生效。例如在指定工作树暂存又提交会改变局部索引和共享分支。影响范围与直连或按需两种传输方式彼此独立。实现时在现有注册定义旁声明策略并复用业务服务，不能靠名字前缀、表格顺序或模型推断授权。
 
@@ -63,6 +63,7 @@
 | 注册工具短名 | 目标 | 调用约束 | 核查入口 |
 | --- | --- | --- | --- |
 | `delegate_work`、`session_spawn` | 委派 | 继承当前目录、另建隔离树或跨项目按委派语义决定。旧入口仅为兼容保留。 | [assistant](../../../packages/server/src/modules/assistant/assistant.collaboration.ts) |
+| `list_related_work` | 本次讨论 | 直连只读，根由当前会话确定，可包含可见子会话。仅返回关联对象、状态、待处理和定位。明细走原业务工具，受限角色可从链接查看原件。跨项目结果不转移写权限。 | [assistant](../../../packages/server/src/modules/assistant/assistant.related-work.ts) |
 | `session_list`、`session_read`、`session_send` | 其他会话 | 查找、查看、发消息按可见会话 ID。通信不转移文件或工具授权。 | [assistant](../../../packages/server/src/modules/assistant/assistant.session-messages.ts) |
 | `session_wait`、`session_wait_cancel`、`session_schedule_create`、`session_schedule_manage` | 会话唤醒 | 保存目标会话与来源。唤醒重新解析环境，过期授权不复用。 | [assistant](../../../packages/server/src/modules/assistant/assistant.service.ts) |
 | `suggest_development` | 开发方案 | 核实项目目录、受信状态、基准与所提议的工作区，用户接受后才绑定。 | [assistant](../../../packages/server/src/modules/assistant/assistant.direct.ts) |

@@ -99,6 +99,7 @@ const COMMON_HINTS: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.ValidationFailed]: 'Fix the arguments listed in details.issues and call the tool again.',
   [ErrorCode.McpConversationUnresolved]:
     'This session is not an assistant conversation of agent-workflow; do not call these tools.',
+  [ErrorCode.RequirementsNotEditable]: 'The checklist cannot be saved as requested. Present the draft in chat.',
   [ErrorCode.McpToolNotAllowed]: 'Respect the permission decision and available scope.',
   [ErrorCode.CredentialLocked]:
     'Tokens and database passwords are protected by the master password, not entered since the app started. Tell the user to enter it in the bar at the top of the window, then try again.',

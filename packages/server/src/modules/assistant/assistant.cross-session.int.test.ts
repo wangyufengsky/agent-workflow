@@ -7,8 +7,10 @@ import {
   abortAssistantOp,
   confirmAssistantCallOp,
   createConversationOp,
+  createDeckFromConversationOp,
   deleteConversationOp,
   ErrorCode,
+  getDeckOp,
   DevelopmentWorkspaceKind as Kind,
   listCollaborationsOp,
   listConfirmationsOp,
@@ -22,6 +24,7 @@ import {
   AssistantTurnStatus as Status,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
+  stopDeckOp,
   stopDelegationOp,
   AssistantToolName as Tool,
   updateConversationOp,
@@ -32,7 +35,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-import { addProject } from '../../../test/helpers/tasks.ts';
+import { addProject, createTask } from '../../../test/helpers/tasks.ts';
 import { listWorktrees } from '../git/index.ts';
 import { OpencodeEventType } from '../opencode/index.ts';
 
@@ -347,4 +350,61 @@ it('无效附件在开工作区前拒绝，有效的父会话快照随委派送�
   await idle(id, 2);
   expect(t.app.services.assistant.listAttachments(job.childId).map((a) => a.id)).toEqual([file]);
   expect(t.fake.prompts[1]?.text).toContain('selected material');
+});
+
+it('关联查询根由 MCP 会话决定，只按需展开可见下级，跨项目结果不授权修改原文稿', async () => {
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, spawn()));
+  t.fake.enqueue(script().text('旧版已核实'), { agent: 'aw-development-readonly' });
+  await ask();
+  await idle(id, 2);
+  const job = await delegation();
+  const make = async (conversation: string, brief: string) => {
+    t.fake.enqueue(script().hang(), { agent: 'aw-slides' });
+    const deck = await t.call(createDeckFromConversationOp, {
+      source: { id: conversation },
+      deck: {
+        projectId: old.project.id,
+        brief,
+        materials: [{ kind: 'text', content: '内部资料不进摘要' }],
+      },
+    });
+    expect(deck.status).toBe(201);
+    await t.call(stopDeckOp, { id: deck.body.id });
+    return deck.body.id;
+  };
+  const nested = await make(job.childId, '下级的原文稿');
+  const unrelated = await make(await other(), '无关文稿');
+  const task = await createTask(t, { projectId: old.project.id, workflow: 'bugfix', start: false });
+  const current = t.fake.toolCalls.length;
+  t.fake.enqueue(
+    script()
+      .callAppTool(Tool.ListRelatedWork, {})
+      .callAppTool(Tool.ListRelatedWork, { includeDescendants: true })
+      .callAppTool(Tool.ListRelatedWork, { id: job.childId })
+      .callAppTool('decks_update', { id: nested, title: '未授权改名' })
+      .callAppTool('previews_start', { taskId: task.id }),
+  );
+  await ask(id, '现在到哪了');
+  await idle(id, 3);
+  const [direct, family, forged, write, preview] = t.fake.toolCalls.slice(current);
+  expect(direct?.result).toMatchObject({
+    items: [{ id: job.id, childId: job.childId, href: `/?conversation=${job.childId}&original=true` }],
+  });
+  expect(family?.result).toMatchObject({
+    items: expect.arrayContaining([expect.objectContaining({ id: nested, href: '/ppt/' + nested })]),
+  });
+  expect(JSON.stringify(family?.result)).not.toContain(unrelated);
+  expect(JSON.stringify(family?.result)).not.toContain('内部资料不进摘要');
+  expect(forged).toMatchObject({ isError: true, result: { code: ErrorCode.ValidationFailed } });
+  expect(write).toMatchObject({ isError: true, result: { code: ErrorCode.McpToolNotAllowed } });
+  expect(preview).toMatchObject({ isError: true, result: { code: ErrorCode.McpToolNotAllowed } });
+  expect((await t.call(getDeckOp, { id: nested })).body.title).not.toBe('未授权改名');
+  expect((await t.call(listConfirmationsOp, { id })).body.items).toHaveLength(0);
+  t.fake.enqueue(script().callAppTool('decks_get', { id: unrelated }).callAppTool('decks_get', { id: nested }));
+  await ask(job.childId, '能读哪份？');
+  await idle(job.childId, 2);
+  expect(t.fake.toolCalls.slice(-2)).toMatchObject([
+    { isError: true, result: { code: ErrorCode.McpToolNotAllowed } },
+    { isError: false, result: { id: nested } },
+  ]);
 });

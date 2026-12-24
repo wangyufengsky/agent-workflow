@@ -3,6 +3,8 @@
   "compilerOptions": { "types": ["node"] },
   "include": [
     "assistant-evaluation.ts",
+    "assistant-related-work.live.test.ts",
+    "assistant-delegation.live.test.ts",
     "assistant-turn-evidence.ts",
     "assistant-web-fixture.ts",
     "assistant-context.live.test.ts",

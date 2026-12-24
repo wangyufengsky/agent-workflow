@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   ARTIFACT_WORKFLOW_KEY,
   AssistantPage,
+  confirmAssistantCallOp,
   createConversationOp,
   createDeckOp,
   type DeckDTO,
@@ -366,6 +367,40 @@ describe('PPT', () => {
     expect((await t.call(reviseOutlineOp, { id: deck.id, instruction: '改' })).body).toMatchObject({
       error: { code: ErrorCode.StateTransitionInvalid },
     });
+  });
+
+  it('助手提交整页内容也能恢复修改前已保存的内容和讲稿', async () => {
+    const deck = await made();
+    const page = deck.slides[1];
+    if (!page) throw new Error('Missing slide');
+    const target = { id: deck.id, slideId: page.id };
+    await t.call(updateSlideOp, { ...target, content: bullets(['手工校对']), notes: '现场讲稿' });
+    const {
+      body: { id },
+    } = await t.call(createConversationOp, {});
+    const prompt = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && !c.busy && c.pendingConfirmationIds.length > 0,
+    );
+    t.fake.enqueue(
+      script().callAppTool('decks_updateSlide', { ...target, content: bullets(['助手整页修改']), notes: '新讲稿' }),
+    );
+    await t.call(sendAssistantMessageOp, {
+      id,
+      text: '按刚才的结论改第二页',
+      context: { page: AssistantPage.PptDeck, params: { deckId: deck.id, slideId: page.id } },
+    });
+    const [approval] = (await prompt).pendingConfirmationIds;
+    if (!approval) throw new Error('Missing confirmation');
+    expect((await get(deck.id)).slides[1]?.notes).toBe('现场讲稿');
+    expect((await t.call(confirmAssistantCallOp, { id: approval })).body.result?.ok).toBe(true);
+    const revised = await get(deck.id);
+    expect(revised.slides[1]).toMatchObject({ content: bullets(['助手整页修改']), notes: '新讲稿', hasPrevious: true });
+    expect(revised.slides[0]).toEqual(deck.slides[0]);
+    expect(revised.slides[2]).toEqual(deck.slides[2]);
+    const restored = (await t.call(restoreSlideOp, target)).body;
+    expect(restored.slides[1]).toMatchObject({ content: bullets(['手工校对']), notes: '现场讲稿', hasPrevious: false });
   });
 
   it('让 AI 改一页保留上一版，可以恢复；手动修改不覆盖上一版', async () => {

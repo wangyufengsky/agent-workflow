@@ -22,6 +22,15 @@ const EDITABLE: readonly TaskStatus[] = [TaskStatus.Draft, TaskStatus.PlanReview
 export function createTaskRequirements(deps: TasksServiceDeps, state: TaskState) {
   const { db, deliveries, unit, worktrees, requirements } = deps;
 
+  // 申请确认和实际保存共用业务条件。用户等待确认期间任务仍可能继续流转。
+  function assertRequirementsEditable(taskId: string) {
+    const task = state.get(taskId);
+    if (!EDITABLE.includes(task.status))
+      throw new AppError(ErrorCode.RequirementsNotEditable, `Task ${task.key} is ${task.status}`, {
+        status: task.status,
+      });
+  }
+
   /** The task branch's commit in its worktree; unknown once the worktree is gone. */
   async function currentCommit(task: Task): Promise<string | null> {
     const worktree = worktrees.findByTask(task.id);
@@ -80,21 +89,17 @@ export function createTaskRequirements(deps: TasksServiceDeps, state: TaskState)
       }));
     },
     requirements: view,
+    assertRequirementsEditable,
     requirementHistory: (taskId: string, revisionId: string) => requirements.history(state.get(taskId).id, revisionId),
 
     /** Saves the whole checklist as a new version (31 §2.1); its earlier conclusions become stale. */
     async replaceRequirements(taskId: string, items: readonly RequirementItemInput[]): Promise<TaskRequirementsDTO> {
-      const task = state.get(taskId);
-      if (!EDITABLE.includes(task.status)) {
-        throw new AppError(ErrorCode.RequirementsNotEditable, `Task ${task.key} is ${task.status}`, {
-          status: task.status,
-        });
-      }
+      assertRequirementsEditable(taskId);
       unit.transact(() => {
-        requirements.save(task.id, items);
-        state.publish(task.id);
+        requirements.save(taskId, items);
+        state.publish(taskId);
       });
-      return view(task.id);
+      return view(taskId);
     },
 
     /** The user's own conclusion on one item (31 §2.3): for the result being reviewed, about its current commit. */

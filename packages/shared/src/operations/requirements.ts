@@ -44,7 +44,7 @@ export const replaceRequirementsOp = defineOperationContract({
   refs: { id: InputRef.Task },
   title: 'op.requirements.replace',
   description:
-    "Save a task's whole acceptance checklist as a new version (keep an item's id to keep the item); only while the task is a draft, waits for plan confirmation or is in review",
+    'Save a new version only on a request to write to a task. Draft checklists in chat. Preserve existing item IDs. Saving requires draft, plan_review or review status',
   input: replaceRequirementsSchema,
   output: taskRequirementsSchema,
   risk: OperationRisk.Write,

@@ -20,6 +20,7 @@ import { visibleAssistantMessages } from './assistant.recovery-context.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { assistantConversationsTable as chats } from './assistant.table.ts';
 import type { AssistantTool } from './assistant.tools.ts';
+import { sessionCitation, sessionHref } from './assistant.work-reader.ts';
 
 const key = z.string().trim().min(1);
 const listInput = z.strictObject({
@@ -106,6 +107,7 @@ export class SessionPeers {
     }
     return {
       sessionId: other.id,
+      href: sessionHref(other.id),
       title: visible(other.title),
       projectId: other.projectId,
       projectName: this.projectName(other.projectId),
@@ -138,7 +140,7 @@ export class SessionPeers {
     const messageId = delegation?.requestId ?? randomUUID();
     const content = visible(message);
     const formatted = [
-      `[Message from session ${JSON.stringify(visible(from.title))} (id: ${fromId}, project: ${this.projectName(from.projectId) ?? 'general'})]`,
+      `[Message from session ${JSON.stringify(visible(from.title))} (id: ${fromId}, project: ${this.projectName(from.projectId) ?? 'general'})] ${sessionCitation(fromId)}`,
       content,
       delegation?.context,
       expectReply && 'A reply is requested.',

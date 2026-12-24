@@ -431,7 +431,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | POST | `/assistant/context-snapshots` | `assistant.snapshotContext`，`{ source: { kind: 'task', taskId, nodeId? } \| { kind: 'selection', text, page: AssistantPageRef } }` → 201 `AttachmentDTO`。用户显式附加文字，write，不暴露给助手或命令面板。任务／步骤信息由后端读取；不存在 404 `TASK_NOT_FOUND` / `NODE_NOT_FOUND`，步骤必须属于任务。选中文字 trim 后 1–12000 字符，超长／空白／多余字段 400 `VALIDATION_FAILED`；仅文字，NUL 等仍由附件边界拒绝。结果是固定的文本附件，使用现有查看、移除、绑定与清理接口 |
 | GET | `/assistant/conversations/:id` | 不存在 404 `ASSISTANT_CONVERSATION_NOT_FOUND` |
 | DELETE | `/assistant/conversations/:id` | 204；先中止运行并删除底层会话，失败保留本地对话以便重试；成功后清理确认、待发消息、任务跟进记录、消息流 JSONL 与 `files/<id>/`。正在异步建会话/发送或另一删除中返回 409 `ASSISTANT_BUSY`，防止孤儿会话和删除期间回传 |
-| POST | `/assistant/conversations/:id/messages` | `{ text, context: AssistantPageRef, delegationId? }` → 对话。补充说明只接受当前父会话的委派 ID，不匹配时返回 404 ASSISTANT_DELEGATION_MISSING。引用随模型上下文发送，用户正文保持原样；`AssistantPageRef = { page: AssistantPage, params: { taskId?, nodeId?, projectId?, workflowKey?, knowledgeConversationId?, deckId?, designId?, slideId?, batchId?, scheduleId? } }`（每个页面需要的参数见 `ASSISTANT_PAGE_PARAMS`），后端据此在本轮 `system` 中写明当前页面与选中对象；项目设计工作台上下文使用 `designId`；正在创建会话、发送请求、删除或等待模型回复时 409 `ASSISTANT_BUSY` |
+| POST | `/assistant/conversations/:id/messages` | `{ text, context: AssistantPageRef, delegationId?, workRefs?: WorkReference[] }` → 对话。补充说明只接受当前父会话的委派 ID，不匹配时返回 404 ASSISTANT_DELEGATION_MISSING。引用随模型上下文发送，用户正文保持原样；`AssistantPageRef = { page: AssistantPage, params: { taskId?, nodeId?, projectId?, workflowKey?, knowledgeConversationId?, deckId?, designId?, slideId?, batchId?, scheduleId? } }`（每个页面需要的参数见 `ASSISTANT_PAGE_PARAMS`），后端据此在本轮 `system` 中写明当前页面与选中对象；项目设计工作台上下文使用 `designId`；正在创建会话、发送请求、删除或等待模型回复时 409 `ASSISTANT_BUSY` |
 | POST | `/assistant/conversations/:id/abort` | 停止本轮回复 |
 | PUT | `/assistant/conversations/:id/preview` | `assistant.bindPreview`，界面专用、不对助手开放；`{ preview: { taskId, tabId, hidden?: boolean } \| null }` → 204。只接受属于该任务的真实用户预览，不能绑定 AI 页签。同一对话临时隐藏原标签时传 `hidden: true`，暂停读页和操作，保留原控制方。仅返回同一有效标签后继续。关闭标签、离开对话或任务仍传 `null` 并撤销控制，删除后的清理也幂等。仅保存在内存 |
 | PUT | `/assistant/conversations/:id/browser-control` | `assistant.controlBrowser`，界面专用。 `{ tabId, enabled }` → `{ enabled }`；启用仅接受当前对话关联的项目预览。网页动作通过助手现有确认接口批准一次。 |
@@ -454,6 +454,17 @@ type AttemptDTO = AttemptSummaryDTO & {
 | POST | `/assistant/whisper/stop` | `assistant.stopWhisper`，`{}` → 204；取消在途生成并清理临时会话；无在途请求时仍成功 |
 
 `AssistantMemoryDTO` 包含 `id`、`projectId`、`content`、`sourceConversationId` 和 `updatedAt`，范围和来源的 ID 可为空。正文去除首尾空白后为 1–800 字符。修改、删除不存在的记录返回 404 `ASSISTANT_MEMORY_NOT_FOUND`。这四个操作仅供管理界面使用。
+
+**同一讨论里的工作引用（[56](56-session-collaboration.md)）**。主页与侧栏调用同一发送接口，路径中的 `id` 是实际接收会话。`context` 随当前页面变化。显式选择的 `workRefs` 在用户移除前保留原定位，与翻页、文件、附件和单项委派补充说明互相独立。普通消息可省略。
+
+| `kind` | `id` 和可选定位 |
+| --- | --- |
+| `deck` | 文稿 ID，可带 `slideId` |
+| `knowledge_conversation` | 问答线程 ID，可带 `turnId`。从 1 开始的 `cite` 须同时提供 `turnId` |
+| `task` | 任务 ID，可带当前计划中的 `nodeId` |
+| `delegation` | 委派 ID，读取已记录的委派结果 |
+
+每个引用只接受表中的字段。发送前核对工作属于本会话或可见下级，并核对页、轮次、引用序号和节点归属。字段错误返回 `VALIDATION_FAILED`，原件或位置不再可用时沿用相应业务的未找到错误。验证失败不写入用户消息或调用模型。工作引用不改变角色和项目权限。
 
 确认结果与待发通知持久化在同一事务；会话忙、运行时不可用或发送失败时保留通知，重启后可随下一条用户消息投递，投递成功才移除，不重新执行业务操作。应用回传结果时，若用户上一条消息所在页面的对象已被删除，system 明确说明该页面已失效，仍正常发送结果；用户主动发送消息时仍严格校验所报页面对象。
 
@@ -701,7 +712,7 @@ Excel 的 `meta.visibility`、`meta.modelStructure` 可选。旧附件使用默�
 | --- | --- | --- | --- |
 | requirements.get（Q-01 已实现） | GET `/tasks/:id/requirements` | read；UI / 助手 | `{ revision, items, history, commitSha }`：当前版本、逐项 `status` 与决定它的最新结论 `latest`（含可空的 `nodeId`）、旧版本摘要（新的在前）及任务工作区当前提交；没有清单时都为空。状态按任务工作区当前提交计算，工作区已删除时只比较版本 |
 | requirements.history（UX-01） | GET `/tasks/:id/requirements/history/:revisionId` | read；UI / 助手 | 按需读取任务的指定清单版本，返回当时的验收条件和该版本记录的结论及输出。版本不存在或属于其他任务时返回 404 |
-| requirements.replace（Q-01 已实现） | PUT `/tasks/:id/requirements` | write；UI / 助手确认 | `{ items }` → 新版本，返回同 `get`；带 `id` 的项保留（必须是当前版本的项，否则 `VALIDATION_FAILED`），不带的是新项；只在 `draft`、`plan_review`、`review`，否则 `REQUIREMENTS_NOT_EDITABLE`。确认卡列出每项与命令，突出删除和改为可选的项（Q-03） |
+| requirements.replace（Q-01 已实现） | PUT `/tasks/:id/requirements` | write；UI / 助手确认 | `{ items }` → 新版本，返回同 `get`；带 `id` 的项保留（必须是当前版本的项，否则 `VALIDATION_FAILED`），不带的是新项；只在 `draft`、`plan_review`、`review`，否则 `REQUIREMENTS_NOT_EDITABLE`。助手申请确认前检查可编辑状态，实际保存时再次检查。确认卡列出每项与命令，突出删除和改为可选的项（Q-03） |
 | requirements.decide（Q-03 已实现） | POST `/tasks/:id/requirements/:itemId/decisions` | write；仅 UI（不向助手和命令面板曝光） | `{ conclusion: pass / fail / waive, note }`；waive 必须有 note（否则 `VALIDATION_FAILED`）；只在 `review`，否则 `REQUIREMENTS_NOT_EDITABLE`；结论记为 user，绑定当前提交；返回同 `get` |
 | tasks.reverifyRequirements（Q-03、UX-01） | POST `/tasks/:id/requirements/reverify` | write；UI / 助手确认 | `{ revisionId?, expectedCommitSha?, items? }`。提交 `items` 时同时带编辑所依据的版本和提交；校验后保存新清单并启动核验。待合并时追加核验步骤，核验步骤导致失败且已有执行结果时恢复该步骤。旧请求可按当前清单重新核验。返回任务详情 |
 
@@ -913,7 +924,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | GET /assistant/task-transfers | 任务与来源定位、标题、状态、来源是否可用 | 读 |
 | GET /assistant/task-transfers/target | 项目、流程、可选对话 id 和可选 ref。首次新建可在创建对话前预览项目基准。返回 ref、commit、revision、roles、bound、changes。未指定 ref 时，开发对话读取当前工作区 HEAD，分离时 ref 为完整提交。通用对话与已释放目录使用项目默认分支 | 读 |
 | POST /assistant/task-transfers | source 包含 id、可选 seq、requestId、revision、可选 ref、skills、workspaceFiles，task 使用任务创建输入。从回复发起时，默认带上该回复正文与对应用户消息的附件和 Skill 版本，其他轮资料可手动追加。版本过期仍需改选当前版本或移除。从输入草稿发起时仅默认使用草稿资料。未指定回复且无输入草稿时，按整段讨论交接，沿用已加载的附件与 Skill，提交前可删改。201 返回任务详情，同源同请求键复用已有任务。沿用默认基准时仍省略 ref，手选时传所选引用。重新解析的 ref、commit 或角色等与预览版本不符时返回 409 ASSISTANT_TRANSFER_CHANGED，基准详情含当前 ref、commit | 写 |
-| GET /assistant/collaborations | `assistant.listCollaborations` 传对话 id 或 query。按会话列出工作，或跨对话查标题和任务编号。可同时传两者。返回 `{ items: CollaborationDTO[], messages?: SessionMessageDTO[] }`。委派项含目标项目名 targetProjectName。指定 id 且有往来时，messages 按发送顺序列出 id、peerId、peerTitle、projectName（通用对话为空）、outgoing、content、expectReply、createdAt | 读 |
+| GET /assistant/collaborations | `assistant.listCollaborations` 传对话 id 或 query。按会话列出工作，或跨对话查标题和任务编号。可同时传两者。返回 `{ items: CollaborationDTO[], messages?: SessionMessageDTO[] }`。委派项含目标项目名 targetProjectName，文稿项含可空的 projectId。任务 questions 提供 id、title 及可空的 nodeId，指定对话时还带原问题 payload 以复用回答表单。全局列表省略表单与一次性专员。指定 id 且有往来时，messages 按发送顺序列出 id、peerId、peerTitle、projectName（通用对话为空）、outgoing、content、expectReply、createdAt | 读 |
 | GET /assistant/collaborations/source | `assistant.collaborationSource` 传 kind、id，返回 `{ source: { conversationId, seq, available } 或 null }`。无来源为 null，来源已删时 available 为 false。支持 task、knowledge_conversation、deck | 读 |
 | POST /assistant/collaborations/knowledge | `assistant.askFromConversation` 传 `{ source: { id, seq? }, question }`。question 复用知识提问输入，201 返回原问答详情 | 写 |
 | POST /assistant/collaborations/decks | `assistant.createDeckFromConversation` 传 `{ source: { id, seq? }, deck }`。deck 复用 PPT 创建输入，201 返回原 PPT 详情 | 写 |
