@@ -1,0 +1,149 @@
+import {
+  countInboxOp,
+  createTaskOp,
+  DeliveryStrategy,
+  deliverTaskOp,
+  listInboxOp,
+  listProjectsOp,
+  OperationRisk,
+  requestChangesOp,
+  setProjectDbConnectionsOp,
+  startAgentsMdTaskOp,
+} from '@aw/shared';
+import type { DbExecutor } from '../../core/db/database.ts';
+import { implement, type OperationImpl } from '../../core/operations/operations.ts';
+import type { BatchesService } from '../batches/index.ts';
+import type { DatabasesService } from '../databases/index.ts';
+import type { InboxService } from '../inbox/index.ts';
+import type { InitiativesService } from '../initiatives/index.ts';
+import type { SchedulesService } from '../schedules/index.ts';
+import type { TeamService } from '../team/index.ts';
+import { denied } from './assistant.collaboration-scope.ts';
+import { delegatedTargets } from './assistant.delegated-catalog.ts';
+import { delegatedObjects, delegatedWorkspace } from './assistant.delegated-repo.ts';
+import type { Conversation } from './assistant.repo.ts';
+import type { AssistantService } from './assistant.service.ts';
+
+export type DelegatedOperationDeps = {
+  db: DbExecutor;
+  conversations: Pick<AssistantService, 'assertOwnAttachments'>;
+  databases: Pick<DatabasesService, 'linkedIds'>;
+  batches: Pick<BatchesService, 'detail'>;
+  initiatives: Pick<InitiativesService, 'detail'>;
+  schedules: Pick<SchedulesService, 'detail'>;
+  team: Pick<TeamService, 'analyses'>;
+  inbox: Pick<InboxService, 'page' | 'countBlocking'>;
+  reviewInScope(c: Conversation, reviewId: string): boolean;
+};
+export type DelegatedOperation = {
+  impl: OperationImpl;
+  input: Record<string, unknown>;
+  requiresGrant?: true;
+};
+
+function objectId(value: unknown) {
+  if (typeof value !== 'string' || !value) throw denied();
+  return value;
+}
+
+/** 仅在委派的 MCP 请求和原确认恢复时调用。项目级工具沿用自己的项目、任务、版本，不借用当前检出。 */
+export function delegatedOperation(
+  deps: DelegatedOperationDeps,
+  c: Conversation,
+  impl: OperationImpl,
+  given: Record<string, unknown>,
+): DelegatedOperation {
+  const { contract } = impl;
+  const target = delegatedTargets.get(contract.id);
+  if (!target || target === 'publicTemplate') return { impl, input: given };
+  const workspace = delegatedWorkspace(deps.db, c);
+  if (!workspace || target === 'outside') throw denied();
+  const { projectId } = workspace;
+  const own = (id: unknown) => {
+    if (id !== projectId) throw denied();
+  };
+  const objects = delegatedObjects(deps.db, workspace, (id) => deps.reviewInScope(c, id));
+  // 独立任务及项目设置的改动作用在子会话工作区外。每次只授权这一个业务对象。
+  const checked = (input = given): DelegatedOperation => ({
+    impl,
+    input,
+    ...(contract.risk !== OperationRisk.Read && { requiresGrant: true }),
+  });
+  switch (target) {
+    case 'projectList':
+      return {
+        input: given,
+        impl: {
+          contract,
+          async run(...args) {
+            const result = listProjectsOp.output.parse(await impl.run(...args));
+            return { items: result.items.filter((project) => project.id === projectId) };
+          },
+        },
+      };
+    case 'project':
+      own(given.id);
+      if (contract.id === setProjectDbConnectionsOp.id) {
+        const { connectionIds } = setProjectDbConnectionsOp.input.parse(given);
+        const linked = new Set(deps.databases.linkedIds(projectId));
+        if (connectionIds.some((id) => !linked.has(id))) throw denied();
+      }
+      if (contract.id === startAgentsMdTaskOp.id) {
+        const { evidenceAttachmentId } = startAgentsMdTaskOp.input.parse(given);
+        if (evidenceAttachmentId) deps.conversations.assertOwnAttachments(c.id, [evidenceAttachmentId]);
+      }
+      return checked();
+    case 'collection':
+      if (given.projectId !== undefined) own(given.projectId);
+      return checked({ ...given, projectId });
+    case 'create': {
+      own(given.projectId);
+      if (contract.id === createTaskOp.id) {
+        const task = createTaskOp.input.parse(given);
+        if (task.comparison) own(task.comparison.oldProjectId);
+        if (task.start === false) return { impl, input: given };
+      }
+      return checked();
+    }
+    case 'task':
+    case 'taskId': {
+      const task = objects.task(objectId(target === 'task' ? given.id : given.taskId));
+      if (!task) throw denied();
+      if (contract.id === requestChangesOp.id)
+        deps.conversations.assertOwnAttachments(c.id, requestChangesOp.input.parse(given).attachmentIds ?? []);
+      if (contract.id === deliverTaskOp.id && given.strategy !== DeliveryStrategy.ReportOnly)
+        return checked({ ...given, targetBranch: given.targetBranch ?? task.baseBranch });
+      return checked();
+    }
+    case 'batch':
+      own(deps.batches.detail(objectId(given.id)).project.id);
+      return checked();
+    case 'initiative':
+      own(deps.initiatives.detail(objectId(given.id)).project.id);
+      return checked();
+    case 'schedule':
+      own(deps.schedules.detail(objectId(given.id)).project.id);
+      return checked();
+    case 'analysis':
+      own(deps.team.analyses.get(objectId(given.analysisId)).projectId);
+      return checked();
+    case 'attempt':
+      if (!objects.attempt(objectId(given.id))) throw denied();
+      return checked();
+    case 'item':
+      if (!objects.item(objectId(given.id))) throw denied();
+      return checked();
+    case 'inboxQuery': {
+      if (given.taskId !== undefined && !objects.task(objectId(given.taskId))) throw denied();
+      if (given.attemptId !== undefined && !objects.attempt(objectId(given.attemptId))) throw denied();
+      const within = objects.inboxSelection();
+      return {
+        input: given,
+        impl:
+          contract.id === listInboxOp.id
+            ? implement(listInboxOp, (query) => deps.inbox.page(query, within))
+            : implement(countInboxOp, () => ({ blocking: deps.inbox.countBlocking(within) })),
+      };
+    }
+  }
+}
