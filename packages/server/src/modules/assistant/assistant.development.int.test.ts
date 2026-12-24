@@ -37,6 +37,7 @@ import { execa } from 'execa';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { listWorktrees, readHead, runGit } from '../git/index.ts';
@@ -771,4 +772,50 @@ it('确认前用户切换分支时不再沿用旧的开发方案', async () => {
   expect(response.status).toBeGreaterThanOrEqual(400);
   expect((await readHead(repo.path)).branch).toBe('user-work');
   expect((await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
+});
+
+it.each(['link', 'isolated', 'direct'])('原生权限恢复期间检出发生变化，不能发送旧位置的提示（%s）', async (change) => {
+  const { project, main, a, b } = await threeCheckouts(app);
+  const direct = change === 'direct';
+  const id = direct
+    ? (await app.call(openDevelopmentConversationOp, { projectId: project.id, kind: Kind.Direct })).body.id
+    : b.id;
+  await send(id);
+  const original = await readFile(join(b.directory, '.git'), 'utf8');
+  const tree = direct ? main : b;
+  const current = app.fake.sessionRules;
+  vi.spyOn(app.fake, 'sessionRules').mockImplementationOnce(async (input) => {
+    if (change === 'link') await b.write('.git', await readFile(join(a.directory, '.git'), 'utf8'));
+    else await tree.git('switch', '-c', 'other-during-setup');
+    return current(input);
+  });
+  try {
+    const response = await app.call(sendAssistantMessageOp, message(id));
+    expect(response.status).toBe(409);
+    expect(response.raw.json().error.code).toBe(ErrorCode.AssistantWorkspaceUnavailable);
+    expect(app.fake.prompts).toHaveLength(1);
+    if (change === 'link')
+      expect(() => app.app.services.assistant.workspaceOf(b.id)).toThrow(
+        expect.objectContaining({ code: ErrorCode.AssistantWorkspaceUnavailable }),
+      );
+  } finally {
+    if (change === 'link') await b.write('.git', original);
+    else await tree.git('switch', tree.initial.branch);
+  }
+  for (const place of [main, a, b]) expect(await place.snapshot()).toEqual(place.initial);
+});
+
+it('原生权限恢复期间工作区继续编辑，仍能在原会话和检出发送', async () => {
+  const { main, a, b } = await threeCheckouts(app);
+  await send(b.id);
+  const current = app.fake.sessionRules;
+  vi.spyOn(app.fake, 'sessionRules').mockImplementationOnce(async (input) => {
+    await b.write('WB_ONLY.txt', 'editing\n');
+    return current(input);
+  });
+  await send(b.id);
+  expect(app.fake.prompts).toHaveLength(2);
+  expect(app.fake.prompts.at(-1)).toMatchObject({ sessionId: app.fake.sessions[0]?.id, directory: b.directory });
+  expect(await b.snapshot()).toEqual({ ...b.initial, untracked: 'editing\n' });
+  for (const place of [main, a]) expect(await place.snapshot()).toEqual(place.initial);
 });

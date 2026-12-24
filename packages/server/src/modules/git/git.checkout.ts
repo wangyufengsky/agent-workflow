@@ -2,6 +2,7 @@ import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { AppError, ErrorCode } from '@aw/shared';
 import { runGit } from './git.cli.ts';
+import { matchesLinkedCheckout } from './git.linked-checkout.ts';
 import { branchExists, readHead, resolveCommit } from './git.queries.ts';
 import { listWorktrees } from './git.worktrees.ts';
 
@@ -61,6 +62,7 @@ export async function registeredCheckoutIdentity(repository: string, path: strin
     !local.some((row) => row.path === path && !row.prunable && row.branch === branch) ||
     (head.branch ?? null) !== branch ||
     head.commit !== registered.commit ||
+    !matchesLinkedCheckout(repository, path, branch === null ? { detached: head.commit } : { branch }) ||
     checkoutIdentity(repository) !== source ||
     checkoutIdentity(path) !== identity
   )

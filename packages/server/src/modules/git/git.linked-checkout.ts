@@ -26,7 +26,7 @@ function gitDirectory(root: string) {
 export function matchesLinkedCheckout(
   repository: string,
   path: string,
-  expected: { branch: string } | { detached: string | null },
+  expected?: { branch: string } | { detached: string | null },
 ) {
   try {
     if (!lstatSync(join(path, '.git')).isFile()) return false;
@@ -41,6 +41,8 @@ export function matchesLinkedCheckout(
     if (relative(join(common, 'worktrees'), dirname(linked)) !== '') return false;
     if (relative(common, directory(linked, marker(join(linked, 'commondir')))) !== '') return false;
     if (relative(join(path, '.git'), directory(linked, marker(join(linked, 'gitdir')))) !== '') return false;
+    // 会话查询可查看用户已切换的分支，写操作和固定版本仍须带上预期值。
+    if (!expected) return true;
     const head = marker(join(linked, 'HEAD'));
     if ('branch' in expected) return head === 'ref: refs/heads/' + expected.branch;
     return /^(?:[\da-f]{40}|[\da-f]{64})$/.test(head) && (expected.detached === null || head === expected.detached);
