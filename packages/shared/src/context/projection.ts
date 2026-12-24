@@ -12,6 +12,7 @@ export {
   estimatedTokens,
   historyBytes,
   historySize,
+  IMAGE_TOKEN_ESTIMATE,
   isOverflow,
   modelInputBudget,
   type Sample,

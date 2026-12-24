@@ -819,25 +819,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const currentModel =
       turn.selectedModel ??
       (transfer ? await continuationModel(opencode, turn.directory, model, turn.delegation.signal) : undefined);
-    // 续接和必读资源必须从同一次可见工具计量中扣减，避免在当前回合重复加载模型目录。
-    const toolTokens =
-      transfer && currentModel
-        ? await deps.skills.toolTokens(
-            false,
-            sessionId,
-            turn.directory,
-            `${currentModel.providerId}/${currentModel.modelId}`,
-          )
-        : undefined;
+    const scope = {
+      sessionId,
+      directory: turn.directory,
+      model: currentModel ? `${currentModel.providerId}/${currentModel.modelId}` : model,
+      execution: false,
+      agent: agentName(turn.agent),
+      imageCount: images.length,
+    };
+    const fixed = transfer && currentModel ? await deps.skills.fixedPromptCost(scope) : undefined;
     const systemText = turn.skills?.prompt
       ? await turn.skills.prompt(baseSystem, {
-          sessionId,
-          directory: turn.directory,
-          model,
+          ...scope,
           selected: currentModel,
-          toolTokens,
+          fixed,
           text: requestText,
-          execution: false,
           signal: turn.delegation.signal,
         })
       : baseSystem;
@@ -845,15 +841,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (transfer) {
       handoff = fitContinuation(
         continuation.handoffText,
-        await continuationBudget(
-          opencode,
-          turn.directory,
-          model,
-          systemText,
-          requestText,
-          toolTokens,
-          currentModel ?? null,
-        ),
+        await continuationBudget(opencode, turn.directory, model, systemText, requestText, fixed, currentModel ?? null),
       );
     }
     assertActive();

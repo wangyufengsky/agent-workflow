@@ -4,7 +4,7 @@ import type { Messages } from './messages.ts';
 
 export { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from './limits.ts';
 export const SUMMARY_LABEL = '[AW prior work]\n';
-const IMAGE_TOKEN_ESTIMATE = 2048;
+export const IMAGE_TOKEN_ESTIMATE = 2048;
 const outputReserveFor = (limit?: number | null) => Math.min(limit && limit > 0 ? limit : 8_192, 32_000);
 const encoder = new TextEncoder();
 export const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;

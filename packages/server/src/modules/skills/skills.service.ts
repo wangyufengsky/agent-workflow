@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Prompts } from '@aw/builtin';
 import {
   AppError,
   builtinSkillId,
@@ -19,11 +20,11 @@ import {
   type UserSkillScope,
   type WorkflowSkillScope,
 } from '@aw/shared';
-import { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO, toolCost } from '@aw/shared/context';
+import { DEFAULT_BYTES_PER_TOKEN, IMAGE_TOKEN_ESTIMATE, SOFT_BUDGET_RATIO, toolCost } from '@aw/shared/context';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import { toolEnvironment } from '../../core/tool-environment.ts';
-import type { OpencodeClient, OpencodeModel } from '../opencode/index.ts';
+import { contextBasePrompt, type OpencodeClient, type OpencodeModel } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
@@ -42,7 +43,19 @@ const toScope = ({ projectId, workflowKey, roleIds }: SkillBindingRow): Workflow
   roleIds,
 });
 
+type PromptScope = {
+  sessionId: string;
+  directory: string;
+  model: string | null;
+  execution: boolean;
+  agent: string;
+  imageCount: number;
+};
+
+export type FixedPromptCost = { tools: number; protocol: number; media: number };
+
 export function createSkillsService(deps: {
+  prompts: Prompts;
   db: Db;
   unit: UnitOfWork;
   projects: ProjectsService;
@@ -217,33 +230,41 @@ export function createSkillsService(deps: {
     });
   }
 
-  // 续接新会话与必读包共用本轮总数。调用方若已取过，直接将数值传回 prompt。
-  async function toolTokens(execution: boolean, sessionId: string, directory: string, model: string | null) {
+  // 本轮静态协议由 OpenCode 追加，直传图片在请求正文之外。续接与必读包共用同一次计量。
+  async function fixedPromptCost({
+    sessionId,
+    directory,
+    model,
+    execution,
+    agent,
+    imageCount,
+  }: PromptScope): Promise<FixedPromptCost> {
     const previous = deps.budget(sessionId);
     const known = previous && (model === null || previous.model === model) ? previous : undefined;
+    const rate = known?.bytesPerToken ?? DEFAULT_BYTES_PER_TOKEN;
     const tools = await deps.toolBytes(execution, sessionId, directory, model);
     const residual = known?.toolSizes && known.toolSizes.externalToolBytes === undefined ? known.externalTokens : 0;
-    return tools ? toolCost(tools, known?.bytesPerToken ?? DEFAULT_BYTES_PER_TOKEN, residual).total : 0;
+    return {
+      tools: tools ? toolCost(tools, rate, residual).total : 0,
+      protocol: Math.ceil(Buffer.byteLength(contextBasePrompt(deps.prompts, agent, execution)) / rate),
+      media: imageCount * IMAGE_TOKEN_ESTIMATE,
+    };
   }
 
   return {
-    toolTokens,
+    fixedPromptCost,
     async prompt(
       skills: SkillSnapshot[],
       system: string,
-      input: {
-        sessionId: string;
-        directory: string;
-        model: string | null;
+      input: PromptScope & {
         selected?: OpencodeModel | undefined;
         text: string;
-        execution: boolean;
-        toolTokens?: number | undefined;
+        fixed?: FixedPromptCost | undefined;
         signal: AbortSignal;
       },
       guide?: (name: string, bytes: number) => string,
     ) {
-      const { sessionId, directory, model, text, execution, signal } = input;
+      const { sessionId, directory, model, text, signal } = input;
       const previous = deps.budget(sessionId);
       let selected = input.selected;
       if (!selected) {
@@ -258,7 +279,7 @@ export function createSkillsService(deps: {
         // 插件回执以本次会话为单位，累计用量不能反映当前上下文。切模型后重新取字节换算率。
         const rate = sameModel ? previous.bytesPerToken : DEFAULT_BYTES_PER_TOKEN;
         // 历史里的工具调用和返回值仍占空间。只替换上一轮的常驻定义，不能给新角色沿用旧授权的成本。
-        const current = input.toolTokens ?? (await toolTokens(execution, sessionId, directory, key));
+        const current = input.fixed ?? (await fixedPromptCost({ ...input, model: key }));
         const history = previous
           ? Math.max(
               0,
@@ -271,7 +292,7 @@ export function createSkillsService(deps: {
               previous.bytesPerToken +
             previous.mediaTokens * rate
           : 0;
-        const used = history + current * rate;
+        const used = history + (current.tools + current.protocol + current.media) * rate;
         const available =
           Math.floor(limit * SOFT_BUDGET_RATIO * rate) - used - Buffer.byteLength(system) - Buffer.byteLength(text);
         budget = Math.max(0, Math.floor(available));
