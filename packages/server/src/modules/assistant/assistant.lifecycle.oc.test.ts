@@ -105,7 +105,8 @@ function scriptedModel(): Server {
         );
         return;
       }
-      if (text.includes(CONTINUATION_TEST)) continuationRequests.push(messages);
+      if (text.includes(CONTINUATION_TEST) || (last?.role === 'user' && text.endsWith('继续')))
+        continuationRequests.push(messages);
       const pauseAfterWrite = last?.role === 'tool' && text.includes('RECEIPT_7123');
       if (pauseAfterWrite || text.includes('WAIT_FOR_ABORT')) {
         if (pauseAfterWrite) afterTodoWrite.resolve();
@@ -597,7 +598,7 @@ it('@opencode 开发会话待办从进行中到已完成，手动压缩后保留
   expect(JSON.stringify(system)).toContain('todowrite');
 });
 
-it('@opencode 写入清单后被中断，压缩后继续时模型重新看到原会话的待办状态', async () => {
+it('@opencode 写清单后中断，压缩和应用回传不影响用户继续时恢复待办', async () => {
   const { project } = await addProject(t);
   const {
     body: { id },
@@ -626,13 +627,29 @@ it('@opencode 写入清单后被中断，压缩后继续时模型重新看到原
   const saved = (await t.call(getAssistantTodosOp, { id })).body.items;
   expect(saved).toEqual(todos);
 
+  const appIdle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60_000);
+  await t.app.services.assistant.deliver(id, '后台检查已结束');
+  expect((await appIdle).usage.latest).toMatchObject({ source: 'app', status: AssistantTurnStatus.Completed });
   const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60_000);
-  const text = `${CONTINUATION_TEST} 继续`;
+  const text = '继续';
   expect((await t.call(sendAssistantMessageOp, { id, text, context })).status).toBe(200);
   expect((await idle).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
   const resumed = continuationRequests.at(-1);
   expect(resumed?.at(-1)?.content).toContain(JSON.stringify(saved));
   expect(resumed?.at(-1)?.content).toContain(text);
+  const { sessionId } = t.app.services.assistant.contextSource(id);
+  expect(t.logs).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ msg: 'assistant todo write', sessionId, status: 'completed' }),
+      expect.objectContaining({ msg: 'assistant context compacted', sessionId }),
+      expect.objectContaining({
+        msg: 'assistant resume',
+        sessionId,
+        reusedSession: true,
+        previousStatus: AssistantTurnStatus.Aborted,
+      }),
+    ]),
+  );
   // 纯文字答复不能代替工具写入，也不能自行授权交付。
   expect((await t.call(getAssistantTodosOp, { id })).body.items).toEqual(todos);
 });

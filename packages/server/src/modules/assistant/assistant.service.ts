@@ -108,7 +108,7 @@ import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assist
 import { editPath } from './assistant.edits.ts';
 import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
-import { interruptedTodoContext, recoveryContext } from './assistant.recovery-context.ts';
+import { interruptedTodoContext, recoveryContext, requestsResume } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { createConversationSearch } from './assistant.search.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
@@ -459,8 +459,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       .join('\n\n');
   }
 
-  function confirmedDevelopment(c: Conversation, text: string, latest: ReturnType<typeof usage.latestState>) {
+  function confirmedDevelopment(c: Conversation, text: string) {
     if (c.workspaceId || !acceptsDevelopment(text)) return;
+    const latest = usage.latestState(c.id);
     if (latest?.source !== 'user' || latest.status !== AssistantTurnStatus.Completed || jobFor(db, c.id)) return;
     const entries = history.tail(c);
     const plan = latestProposal(entries);
@@ -1177,6 +1178,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (usage.step(id, event.messageId, event.partId, event.tokens)) publish(id);
         return;
       case OpencodeEventType.Tool:
+        if (event.tool === 'todowrite' && entries.some((e) => e.kind === TranscriptEntryKind.ToolResult)) {
+          const { sessionId, messageId, callId, status } = event;
+          log.info({ conversationId: id, sessionId, messageId, callId, status }, 'assistant todo write');
+        }
         onToolEvent(c, state, event);
         return;
       case OpencodeEventType.PermissionAsked:
@@ -1994,9 +1999,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (!opencode.isConnected()) throw new AppError(ErrorCode.OpencodeNotReady, 'opencode is not ready');
       const reference = delegationId ? repo.delegationReference(id, delegationId) : undefined;
       const original = history.prepare(id);
-      // 开始新轮次会覆盖 latest。中断后的下一条用户消息需要核对上轮保留的原生清单。
-      const previous = usage.latestState(id);
-      const plan = command || delegationId || delivery ? undefined : confirmedDevelopment(original, text, previous);
+      const plan = command || delegationId || delivery ? undefined : confirmedDevelopment(original, text);
+      // 应用回传也会开启一轮。续跑只追溯上次用户发言，确认开发方案仍须紧跟提议。
+      const previous =
+        !command && !delegationId && !plan && requestsResume(text) ? usage.latestState(id, 'user') : undefined;
       if (plan) {
         delivery = plan.proposal.delivery;
         skillIds = [...new Set([...(plan.user.skills ?? []).map((a) => a.id), ...skillIds])];
@@ -2097,10 +2103,24 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           const memory = deps.memory.context(c.projectId, turn.intent);
           const baseSystem = memory === '' ? systemText : `${systemText}\n\n${memory}`;
           const updates = queued.map((m) => m.text);
-          if (previous && previous.status !== AssistantTurnStatus.Completed && c.opencodeSessionId === sessionId) {
-            const saved = await resumeTodos(sessionId, turn);
-            turn.delegation.signal.throwIfAborted();
-            if (saved) updates.push(saved);
+          if (previous) {
+            const reusedSession = c.opencodeSessionId === sessionId;
+            log.info(
+              {
+                conversationId: id,
+                turnId: turn.id,
+                sessionId,
+                reusedSession,
+                previousTurnId: previous.id,
+                previousStatus: previous.status,
+              },
+              'assistant resume',
+            );
+            if (reusedSession && previous.status !== AssistantTurnStatus.Completed) {
+              const saved = await resumeTodos(sessionId, turn);
+              turn.delegation.signal.throwIfAborted();
+              if (saved) updates.push(saved);
+            }
           }
           if (plan) {
             const { directory, branch, baseSha, originalPaths } = workspaceOf(id);

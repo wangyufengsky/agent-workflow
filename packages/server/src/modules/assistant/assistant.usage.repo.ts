@@ -48,11 +48,11 @@ export function createAssistantUsageRepo(db: DbExecutor) {
           .get(),
       );
     },
-    latestState(conversationId: string) {
+    latestState(conversationId: string, source?: AssistantTurn['source']) {
       return db
-        .select({ source: turns.source, status: turns.status })
+        .select({ id: turns.id, source: turns.source, status: turns.status })
         .from(turns)
-        .where(eq(turns.conversationId, conversationId))
+        .where(and(eq(turns.conversationId, conversationId), source && eq(turns.source, source)))
         .orderBy(desc(turns.id))
         .limit(1)
         .get();
