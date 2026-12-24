@@ -18,8 +18,10 @@ export function knowledgeOperations(knowledge: KnowledgeService) {
     implement(listKnowledgeOp, (input) => knowledge.list(input)),
     implement(getKnowledgeOp, ({ id }) => knowledge.get(id)),
     implement(getKnowledgeSourceOptionsOp, ({ projectId }) => knowledge.sourceOptions(projectId)),
-    implement(askKnowledgeOp, (input) => knowledge.ask(input)),
-    implement(followUpKnowledgeOp, ({ id, question, model }) => knowledge.followUp(id, question, model)),
+    implement(askKnowledgeOp, (input, execution) => knowledge.ask(input, undefined, execution)),
+    implement(followUpKnowledgeOp, ({ id, question, model }, execution) =>
+      knowledge.followUp(id, question, model, execution),
+    ),
     implement(setKnowledgePermissionModeOp, ({ id, permissionMode }) =>
       knowledge.setPermissionMode(id, permissionMode),
     ),

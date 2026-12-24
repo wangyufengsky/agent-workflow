@@ -13,6 +13,7 @@ import {
   delegateConversationOp,
   EntityKind,
   ErrorCode,
+  followUpKnowledgeOp,
   hasCodeSource,
   type NeedsConfirmationOutput,
   OperationRisk,
@@ -31,7 +32,7 @@ import type { GitReviewsService } from '../git-reviews/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createCheckoutApprovals } from './assistant.checkout-approval.ts';
-import { delegationFingerprint, jobFor, reusedDelegationId } from './assistant.collaboration-scope.ts';
+import { delegationFingerprint, jobFor, reusedDelegationId, withinMode } from './assistant.collaboration-scope.ts';
 import type { createCollaborationSources } from './assistant.collaboration-sources.ts';
 import { type DelegatedOperationDeps, delegatedOperation, singleGrant } from './assistant.delegated-objects.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
@@ -111,8 +112,20 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     impl: OperationImpl,
     input: Record<string, unknown>,
   ) {
-    if (!jobFor(deps.db, origin.id)) return { impl, input };
-    return delegatedOperation(objects, origin, scopeReview(deps, origin, impl, input), input);
+    if (jobFor(deps.db, origin.id))
+      return delegatedOperation(objects, origin, scopeReview(deps, origin, impl, input), input);
+    // 追问按原线程启动研究员，包含原来的命令审批档位。读取历史无需启动专员。
+    if (impl.contract.id === followUpKnowledgeOp.id) {
+      const thread = deps.knowledge.get(followUpKnowledgeOp.input.parse(input).id);
+      if (origin.projectId && thread.project.id !== origin.projectId)
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'Use the original work in the target project');
+      if (!withinMode(origin.permissionMode, thread.permissionMode))
+        throw new AppError(
+          ErrorCode.McpToolNotAllowed,
+          'This knowledge thread has broader permissions. Continue in the original thread.',
+        );
+    }
+    return { impl, input };
   }
   function policy(id: string, contract: OperationImpl['contract'], input: Record<string, unknown>) {
     if (singleGrant(contract, input) && jobFor(deps.db, id))

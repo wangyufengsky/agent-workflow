@@ -250,6 +250,7 @@ async function transform(
     const next = await post<Compaction>('compact', { sessionId, ownerId, model });
     view = project(next);
   }
+  const before = historySize(messages);
   estimates.set(sessionId, {
     ...sample,
     model,
@@ -260,8 +261,8 @@ async function transform(
     toolSizes,
     unknownExternal,
     receipt: view.receipt,
-    before: historySize(messages),
-    after: historySize(view.projected),
+    before,
+    after: view.projected === messages ? before : historySize(view.projected),
     system: 0,
   });
   replaceWindow(messages, view.projected);

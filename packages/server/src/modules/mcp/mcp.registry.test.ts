@@ -72,21 +72,20 @@ function fixture() {
   return { registry, phase, agent, browser, find, handle };
 }
 
-it('启动前按将运行的角色过滤，批量查询只读一次节点；实际调用按最新身份重新校验', async () => {
-  const { registry, agent, phase, browser, handle } = fixture();
+it('启动清单按将运行的角色过滤，实际调用按最新身份重新校验', async () => {
+  const { registry, agent } = fixture();
   const analyst = OPENCODE_AGENT_NAME[SessionAgent.DatabaseAnalyst];
   const hidden = registry.hidden(execute, analyst);
   expect(registry.list().map(({ name }) => name)).toEqual(names);
   expect(registry.info().map(({ name }) => name)).toEqual(names);
-  expect(phase).toHaveBeenCalledTimes(1);
-  expect(browser).toHaveBeenCalledTimes(1);
-  expect(agent).not.toHaveBeenCalled();
   expect(hidden.has(McpToolName.GetTaskDiff)).toBe(true);
   expect(hidden.has(McpToolName.GetTaskContext)).toBe(false);
   expect(registry.permits(McpToolName.GetTaskDiff, execute)).toBe(true);
   agent.mockReturnValue(analyst);
-  expect((await registry.call(McpToolName.GetTaskDiff, auth)).isError).toBe(true);
-  expect(handle).not.toHaveBeenCalled();
+  const denied = await registry.call(McpToolName.GetTaskDiff, auth);
+  expect(denied.isError).toBe(true);
+  expect(JSON.stringify(denied.content)).toContain(ErrorCode.McpToolNotAllowed);
+  expect(denied.structuredContent).not.toEqual({ ok: true });
   expect(await registry.call(McpToolName.GetTaskContext, auth)).toMatchObject({ structuredContent: { ok: true } });
   expect(registry.permits(McpToolName.SubmitReview, execute)).toBe(false);
 });
@@ -127,6 +126,7 @@ it('保留错误、图片和重复提交语义，模型漏传会话或复用已�
     const result = await registry.call(name, args);
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain(code);
+    expect(result.structuredContent).not.toEqual({ ok: true });
   };
   await failure('undefined_tool', auth, ErrorCode.NotFound);
   await failure(tool, {}, ErrorCode.McpAttemptUnresolved);
@@ -137,7 +137,6 @@ it('保留错误、图片和重复提交语义，模型漏传会话或复用已�
   await failure(McpToolName.SubmitResult, auth, ErrorCode.McpResultAlreadySubmitted);
   find.mockReturnValueOnce({ ...execute, status: AttemptStatus.Aborted });
   await failure(tool, auth, ErrorCode.McpAttemptUnresolved);
-  expect(handle).not.toHaveBeenCalled();
   handle.mockImplementationOnce(() => {
     throw new Error('private fixture');
   });

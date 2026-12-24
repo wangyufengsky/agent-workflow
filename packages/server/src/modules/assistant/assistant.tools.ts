@@ -20,7 +20,7 @@ import type { McpTools } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
 import type { AppCallRef, VerifiedAppCall } from '../opencode/index.ts';
-import { appCallInput, appEntries, discover, invalidArguments, rejectMetadata } from './assistant.app-tools.ts';
+import { appCallInput, appEntries, discover, hasCallMetadata, invalidArguments } from './assistant.app-tools.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import type { Conversation } from './assistant.repo.ts';
@@ -159,6 +159,7 @@ export function createAssistantToolRegistry(
 ): McpTools & {
   permits(name: string): boolean;
   catalog(): readonly Tool[];
+  historyInput(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
   preload(conversation: Conversation, name: string, maxBytes: number): string;
   visible(conversationId?: string): readonly Tool[];
 } {
@@ -213,6 +214,10 @@ export function createAssistantToolRegistry(
   }
   return {
     catalog,
+    historyInput(name, args) {
+      if (!isDeferred(name) || hasCallMetadata(args)) return;
+      return business.get(name)?.input.safeParse(args).data;
+    },
     preload(conversation, name, maxBytes) {
       // 手选内置方法也从当前权限的目录取，不能经 user_skill 取得未裁剪的原文。
       const result = discoverFor(deps.toolScope(conversation, true), { action: 'describe', query: name }, maxBytes);
@@ -258,7 +263,7 @@ export function createAssistantToolRegistry(
             throw new AppError(ErrorCode.McpToolNotAllowed, 'Use the advertised direct tool instead of app_call');
           if (!isDeferred(target)) throw unavailable();
           given = outer.data.args;
-          rejectMetadata(given);
+          if (hasCallMetadata(given)) throw new AppError(ErrorCode.McpToolNotAllowed, 'Unsupported call metadata');
           name = target;
         } else if (isDeferred(entry)) throw unavailable();
         const tool = business.get(name);

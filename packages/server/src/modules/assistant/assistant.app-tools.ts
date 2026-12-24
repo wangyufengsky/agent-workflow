@@ -54,14 +54,15 @@ export function invalidArguments(error: z.ZodError, tool?: Tool) {
 }
 
 /** 工具调用的元信息仅能由桥接层放在外层。合法的目标 conversationId 等仍按原业务契约校验。 */
-export function rejectMetadata(args: Record<string, unknown>) {
+export function hasCallMetadata(args: Record<string, unknown>) {
   const queue: unknown[] = [args];
   while (queue.length) {
     const value = queue.pop();
     if (!value || typeof value !== 'object') continue;
     for (const [key, child] of Object.entries(value)) {
-      if (key.startsWith('__aw')) throw new AppError(ErrorCode.McpToolNotAllowed, 'Unsupported call metadata');
+      if (key.startsWith('__aw')) return true;
       if (child && typeof child === 'object') queue.push(child);
     }
   }
+  return false;
 }
