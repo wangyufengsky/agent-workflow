@@ -79,7 +79,12 @@ import {
 import { createDocumentProcessor } from './modules/document-processor/index.ts';
 import { createExcelScripts } from './modules/excel/index.ts';
 import { createFunctionalTestsModule, type FunctionalTestsService } from './modules/functional-tests/index.ts';
-import { createRepoLocks, locateOpencodeShell, type ResolveCheckout } from './modules/git/index.ts';
+import {
+  createRepoLocks,
+  locateOpencodeShell,
+  type ResolveCheckout,
+  trialCheckoutMatcher,
+} from './modules/git/index.ts';
 import { createGitReviewsModule } from './modules/git-reviews/index.ts';
 import { createHostingModule, type HostingEndpoints, PUBLIC_HOSTING } from './modules/hosting/index.ts';
 import { createImageAnalysis } from './modules/image-analysis/index.ts';
@@ -403,6 +408,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     credentials: credentials.service,
     endpoints: hostingEndpoints,
   });
+  const trialCheckout = trialCheckoutMatcher(config.dataDir);
   const projects = createProjectsModule({
     db: database.db,
     clock,
@@ -412,7 +418,9 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     hosting: hostingEndpoints,
     hostingAccounts: hostingAccounts.service,
     managedCheckout: (directory): boolean =>
-      worktrees.service.owns(directory) || assistant.service.development.hasIsolatedDirectory(directory),
+      trialCheckout(directory) ||
+      worktrees.service.owns(directory) ||
+      assistant.service.development.hasIsolatedDirectory(directory),
   });
   const system = createSystemModule({
     config,

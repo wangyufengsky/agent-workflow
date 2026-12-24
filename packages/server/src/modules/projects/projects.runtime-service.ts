@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { readdir, readFile, rmdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { AppError, ErrorCode, type ProjectRuntimeCheck, projectRuntimeCheckSchema } from '@aw/shared';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -8,7 +8,7 @@ import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { AcceptanceService } from '../acceptance/index.ts';
-import { listWorktrees, type RepoLocks, runGit } from '../git/index.ts';
+import { listTrialRoots, type RepoLocks, removeTrial, trialJournalSchema } from '../git/index.ts';
 import { RuntimeCleanupError, runProjectRuntimeCheck } from './projects.runtime-worker.ts';
 import type { ProjectsService } from './projects.service.ts';
 import { projectRuntimeChecksTable } from './projects.table.ts';
@@ -23,17 +23,7 @@ type Deps = {
   dataDir: string;
   log: Logger;
 };
-const journalSchema = z.object({ repoPath: z.string().min(1).refine(isAbsolute) });
 const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
-async function resolvedPath(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch (error) {
-    if (isMissing(error)) return resolve(path);
-    throw error;
-  }
-}
-
 type Start = { id: string; branch: string; configVersion: number; runCommand: boolean; runPreview: boolean };
 
 export function createProjectRuntimeService({ db, clock, env, locks, projects, acceptance, dataDir, log }: Deps) {
@@ -95,8 +85,6 @@ export function createProjectRuntimeService({ db, clock, env, locks, projects, a
       const workspaceRoot = join(base, randomUUID());
       const done = (async () => {
         try {
-          await mkdir(workspaceRoot, { recursive: true });
-          await writeFile(join(workspaceRoot, 'journal.json'), JSON.stringify({ repoPath: project.repoPath }));
           const result = await runProjectRuntimeCheck({
             repoPath: project.repoPath,
             workspaceRoot,
@@ -166,10 +154,7 @@ export function createProjectRuntimeService({ db, clock, env, locks, projects, a
       await Promise.all([...active.values()].map((entry) => entry.done));
     },
     async recover() {
-      await mkdir(base, { recursive: true });
-      for (const name of await readdir(base)) {
-        if (!/^[a-f0-9-]{36}$/.test(name)) continue;
-        const root = join(base, name);
+      for (const { name, root } of await listTrialRoots(base, 'runtime-checks', log)) {
         let stage = 'read_journal';
         try {
           let contents: string;
@@ -183,22 +168,13 @@ export function createProjectRuntimeService({ db, clock, env, locks, projects, a
               throw cause;
             });
             if (entries.length !== 0) throw error;
-            await rm(root, { recursive: true, force: true });
+            await rmdir(root);
             continue;
           }
           stage = 'validate_journal';
-          const { repoPath } = journalSchema.parse(JSON.parse(contents));
+          const journal = trialJournalSchema.parse(JSON.parse(contents));
           stage = 'remove_worktree';
-          await locks.run(repoPath, async () => {
-            const directory = join(root, 'worktree');
-            const worktrees = await listWorktrees(repoPath);
-            const actual = await resolvedPath(directory);
-            const paths = await Promise.all(worktrees.map((worktree) => resolvedPath(worktree.path)));
-            if (paths.includes(actual))
-              await runGit(['worktree', 'remove', '--force', '--', directory], { cwd: repoPath, env });
-          });
-          stage = 'remove_journal';
-          await rm(root, { recursive: true, force: true });
+          await removeTrial({ root, name: 'worktree', locks, env }, journal);
         } catch (error) {
           // Keep the recovery record without logging the journal or Git output.
           const code =

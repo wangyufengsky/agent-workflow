@@ -1,48 +1,49 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { AppError, ErrorCode } from '@aw/shared';
 import type { Logger } from '../../core/logger.ts';
-import { listWorktrees, type RepoLocks, runGit } from '../git/index.ts';
-
-async function removeTrialWorktree(scratch: string, source: string, locks: RepoLocks): Promise<void> {
-  const path = join(scratch, 'checkout');
-  await locks.run(source, async () => {
-    if ((await listWorktrees(source)).some((entry) => entry.path === path))
-      await runGit(['worktree', 'remove', '--force', path], { cwd: source });
-    await rm(scratch, { recursive: true, force: true });
-  });
-}
+import {
+  listTrialRoots,
+  prepareTrial,
+  type RepoLocks,
+  removeTrial,
+  runGit,
+  trialDirectory,
+  trialJournalSchema,
+} from '../git/index.ts';
 
 /** A detached trial worktree never creates a task branch or writes to the user's checkout. */
 export async function createRuntimeWorktree(root: string, repoPath: string, baseline: string, locks: RepoLocks) {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(baseline))
     throw new AppError(ErrorCode.ValidationFailed, 'A module trial needs a full commit ID');
-  const source = await realpath(repoPath);
-  await mkdir(root, { recursive: true });
-  const scratch = await mkdtemp(join(await realpath(root), 'trial-'));
-  const path = join(scratch, 'checkout');
+  async function createRoot() {
+    return mkdtemp(join(await trialDirectory(root), 'trial-'));
+  }
+  const trial = await prepareTrial({ createRoot, name: 'checkout', locks }, repoPath);
   try {
-    await writeFile(join(scratch, 'repository'), source, { encoding: 'utf8', flag: 'wx' });
-    await locks.run(source, () => runGit(['worktree', 'add', '--detach', path, baseline], { cwd: source }));
+    await locks.run(trial.repoPath, async () => {
+      trial.assertSource();
+      await runGit(['worktree', 'add', '--detach', '--', trial.path, baseline], { cwd: trial.repoPath });
+      await trial.record();
+    });
   } catch (error) {
-    await removeTrialWorktree(scratch, source, locks);
+    await trial.remove();
     throw error;
   }
-  return { path, baseCommit: baseline.toLowerCase(), remove: () => removeTrialWorktree(scratch, source, locks) };
+  return { path: trial.path, baseCommit: baseline.toLowerCase(), beforeSpawn: trial.beforeSpawn, remove: trial.remove };
 }
 
 export async function recoverRuntimeWorktrees(root: string, locks: RepoLocks, log: Logger): Promise<void> {
-  await mkdir(root, { recursive: true });
-  const directory = await realpath(root);
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !/^trial-[a-zA-Z0-9]+$/.test(entry.name)) continue;
-    const scratch = join(directory, entry.name);
+  for (const { root: scratch } of await listTrialRoots(root, 'module-trials', log)) {
     try {
-      const repo = await readFile(join(scratch, 'repository'), 'utf8');
-      if (!isAbsolute(repo)) throw new Error('Invalid module runtime checkout metadata');
-      await removeTrialWorktree(scratch, repo, locks);
+      const files = await readdir(scratch);
+      const journal = files.includes('journal.json')
+        ? JSON.parse(await readFile(join(scratch, 'journal.json'), 'utf8'))
+        : { repoPath: await readFile(join(scratch, 'repository'), 'utf8') };
+      await removeTrial({ root: scratch, name: 'checkout', locks }, trialJournalSchema.parse(journal));
     } catch (error) {
-      log.warn({ err: error, scratch }, 'module runtime checkout recovery failed');
+      const code = error instanceof AppError ? error.code : 'unavailable';
+      log.warn({ code, scratch }, 'module runtime checkout recovery failed');
     }
   }
 }

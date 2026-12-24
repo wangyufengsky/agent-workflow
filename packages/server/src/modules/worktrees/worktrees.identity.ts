@@ -1,8 +1,6 @@
-import { lstatSync } from 'node:fs';
-import { join } from 'node:path';
 import { AppError, ErrorCode } from '@aw/shared';
 import type { Logger } from '../../core/logger.ts';
-import { checkoutIdentity, listWorktrees, readHead } from '../git/index.ts';
+import { checkoutIdentity, registeredCheckoutIdentity } from '../git/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { createWorktreesRepo, Worktree } from './worktrees.repo.ts';
 
@@ -35,24 +33,9 @@ async function legacyIdentity(access: RecoveryAccess, projectId: string, path: s
   const { projects, hasWorkspace } = access;
   const repository = projects.getRepository(projectId).repoPath;
   const available = () => !projects.hasDirectory(path) && !hasWorkspace(path);
-  const identity = checkoutIdentity(path);
-  const source = checkoutIdentity(repository);
-  if (!source || !identity || !available() || !lstatSync(join(path, '.git')).isFile()) return null;
-  const registered = (await listWorktrees(repository)).find((row) => row.path === path && !row.prunable);
-  if (!registered || registered.branch !== branch) return null;
-  const [local, head] = await Promise.all([listWorktrees(path), readHead(path)]);
-  if (
-    !local.some((row) => row.path === repository && !row.prunable) ||
-    !local.some((row) => row.path === path && !row.prunable && row.branch === branch) ||
-    (head.branch ?? null) !== branch ||
-    head.commit !== registered.commit ||
-    projects.getRepository(projectId).repoPath !== repository ||
-    checkoutIdentity(repository) !== source ||
-    checkoutIdentity(path) !== identity ||
-    !available()
-  )
-    return null;
-  return identity;
+  if (!available()) return null;
+  const identity = await registeredCheckoutIdentity(repository, path, branch);
+  return available() && projects.getRepository(projectId).repoPath === repository ? identity : null;
 }
 
 export async function recoverIdentities(
