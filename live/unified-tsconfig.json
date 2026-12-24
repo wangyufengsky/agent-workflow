@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "types": ["node"] },
+  "include": ["unified-*.ts", "../packages/server/src/**/*.d.ts"]
+}

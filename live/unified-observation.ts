@@ -1,0 +1,257 @@
+import { strict as assert } from 'node:assert';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  type AssistantConversationDTO,
+  AssistantTurnStatus,
+  AttemptKind,
+  getRuntimeOp,
+  listConversationsOp,
+  listKnowledgeOp,
+  listTasksOp,
+  OPENCODE_VERSION,
+  PermissionDecision,
+  RuntimeStatus,
+  replyAssistantPermissionOp,
+  ServerEventType,
+  updateSettingsOp,
+} from '@aw/shared';
+import { runGit } from '../packages/server/src/modules/git/index.ts';
+import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
+import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
+import { settled, verifiedReply } from './unified-turn.ts';
+import { calls, totals, unexpectedWrites, usage } from './unified-usage.ts';
+
+const reportDir = new URL(`reports/unified-${new Date().toISOString().replaceAll(':', '-')}/`, import.meta.url);
+
+function observer(t: TestApp) {
+  let started = 0;
+  const excluded: { from: number; to: number }[] = [];
+  const omitted = (at: number) => excluded.reduce((sum, { from, to }) => sum + Math.max(0, Math.min(to, at) - from), 0);
+  let compactions = 0;
+  const stop = t.app.services.opencode.subscribe((event) => {
+    if (event.type === 'compacted') compactions++;
+  });
+  const attempts = new Set<string>();
+  const fixtures = new Set<string>();
+  const decisions = new Set<string>();
+  let seeding = false;
+  const rejected = new Map<string, Promise<number>>();
+
+  const unsubscribe = t.app.events.subscribe((event) => {
+    if (event.type === ServerEventType.AttemptUpdated) {
+      const { id } = event.data.attempt;
+      if (!started || seeding) fixtures.add(id);
+      else if (!fixtures.has(id)) attempts.add(id);
+    }
+    if (event.type === ServerEventType.AssistantConfirmation) decisions.add(event.data.id);
+    if (event.type !== ServerEventType.AssistantUpdated) return;
+    // 仅在核对业务卡片后批准明确目标。额外目录和命令权限一律拒绝，由模型自行恢复。
+    for (const { permissionId } of event.data.pendingPermissions) {
+      if (rejected.has(permissionId)) continue;
+      rejected.set(
+        permissionId,
+        t
+          .call(replyAssistantPermissionOp, {
+            id: event.data.id,
+            permissionId,
+            reply: PermissionDecision.Reject,
+          })
+          .then(({ status }) => status),
+      );
+    }
+  });
+  let parent = '';
+  const facts: Record<string, unknown> = {};
+  const db = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
+  const turns = db.prepare(
+    'SELECT source, status, end_reason AS reason FROM assistant_turns WHERE conversation_id = ? ORDER BY id',
+  );
+  const native = db.prepare('SELECT opencode_session_id AS session FROM assistant_conversations WHERE id = ?');
+  async function assistantUsage(chat: AssistantConversationDTO) {
+    const row = native.get(chat.id);
+    assert.ok(row && typeof row.session === 'string');
+    const directory = chat.workspace?.directory ?? t.app.services.assistant.filesDir(chat.id);
+    const steps = await usage(t, row.session, directory);
+    return {
+      role: chat.id === parent ? 'main' : 'peer',
+      agent: chat.agent?.role ?? 'assistant',
+      workspace: chat.workspace?.kind ?? (chat.projectId ? 'project' : 'none'),
+      turns: turns.all(chat.id),
+      calls: calls(t, chat.id).map(({ at, ...data }) => ({ ...data, ms: at - started - omitted(at) })),
+      status: chat.usage.latest?.status,
+      steps,
+    };
+  }
+  async function report(name: string, succeeded: boolean, action: string) {
+    const end = Date.now();
+    const excludedMs = omitted(end);
+    const elapsedMs = started === 0 ? null : end - started - excludedMs;
+    const chats = (await t.call(listConversationsOp, {})).body.items
+      .filter((chat) => chat.usage.turns > 0)
+      .sort((a, b) => Number(b.id === parent) - Number(a.id === parent));
+    const sessions = await Promise.all(chats.map(assistantUsage));
+    const specialists = await Promise.all(
+      [...attempts].map(async (id) => {
+        const { kind, directory, opencodeSessionId, status } = t.app.services.attempts.get(id);
+        return {
+          role: kind,
+          status,
+          steps: opencodeSessionId ? await usage(t, opencodeSessionId, directory) : [],
+        };
+      }),
+    );
+    const steps = [...sessions, ...specialists].flatMap((s) => s.steps);
+    const git = await runGit(
+      ['rev-parse', 'HEAD', 'HEAD:packages/opencode-plugin', 'HEAD:packages/shared/src/context'],
+      { cwd: process.cwd() },
+    );
+    const [revision, plugin, context] = git.stdout.trim().split(/\s+/);
+    const deniedPermissions = await Promise.all(rejected.values());
+    const tasks = (await t.call(listTasksOp, {})).body.items.length;
+    const firstTargetCallMs =
+      sessions[0]?.calls.find((c) => c.tool === action && c.status === 'completed' && !c.code)?.ms ?? null;
+    const unrelated = unexpectedWrites(action, sessions);
+    const checks = {
+      goal: succeeded,
+      action: firstTargetCallMs !== null,
+      sessions:
+        sessions.length === (name === 'spawn' || name === 'send' ? 2 : 1) &&
+        sessions.every((s) => s.status === AssistantTurnStatus.Completed),
+      measured: [...sessions, ...specialists].every(
+        (s) => s.steps.length > 0 && s.steps.every((step) => step.model === TEST_MODEL),
+      ),
+      specialists:
+        specialists.filter((s) => s.role === AttemptKind.GitReview).length === (name === 'review' ? 1 : 0) &&
+        specialists.every((s) => s.role === AttemptKind.GitReview || s.role === AttemptKind.Research),
+      permissions: deniedPermissions.every((status) => status === 200),
+      confirmations: decisions.size === (['review', 'slide', 'draft'].includes(name) ? 1 : 0),
+      tasks: tasks === (name === 'draft' ? 1 : 0),
+      writes: unrelated.length === 0,
+    };
+    const metrics = {
+      name,
+      succeeded: Object.values(checks).every(Boolean),
+      checks,
+      unrelated,
+      model: TEST_MODEL,
+      platform: process.platform,
+      node: process.version,
+      git: revision,
+      plugin,
+      context,
+      opencode: OPENCODE_VERSION,
+      firstTargetCallMs,
+      firstActionMs: succeeded ? firstTargetCallMs : null,
+      elapsedMs,
+      excludedMs,
+      setupAttempts: fixtures.size,
+      knowledgeConversations: (await t.call(listKnowledgeOp, {})).body.items.length,
+      compactions,
+      confirmations: decisions.size,
+      deniedPermissions,
+      tasks,
+      ...totals(steps),
+      facts,
+      sessions,
+      specialists,
+    };
+    await mkdir(reportDir, { recursive: true });
+    await writeFile(new URL(`${name}.json`, reportDir), JSON.stringify(metrics, null, 2));
+    console.info(`Report: ${reportDir.pathname}${name}.json`);
+    if (succeeded) for (const [check, ok] of Object.entries(checks)) assert.ok(ok, check);
+  }
+  return {
+    t,
+    facts,
+    calls: (id: string) => calls(t, id),
+    settled: () => settled(t, attempts),
+    verifiedReply: (id: string, text: string) => verifiedReply(t, db, id, text),
+    start(id: string) {
+      parent = id;
+      started = Date.now();
+    },
+    async outsideMeasurement<T>(work: () => Promise<T>) {
+      const time = Date.now();
+      seeding = true;
+      try {
+        return await work();
+      } finally {
+        seeding = false;
+        excluded.push({ from: time, to: Date.now() });
+      }
+    },
+    async finish(name: string, succeeded: boolean, action: string) {
+      unsubscribe();
+      stop();
+      try {
+        await report(name, succeeded, action);
+      } finally {
+        db.close();
+      }
+    },
+  };
+}
+export type Observation = ReturnType<typeof observer>;
+
+/** 独立于日常模型套件。每题独立应用、临时用户目录及原生会话数据库，沿用本机提供方登录。 */
+export async function measure(
+  name: string,
+  action: string,
+  run: (probe: Observation) => Promise<void>,
+  seed?: (fixture: TestApp) => Promise<void>,
+) {
+  const temp = redirectTmpdir('aw-unified-');
+  try {
+    const dataDir = join(temp.dir, 'app');
+    if (seed) {
+      const fixture = await createTestApp({ dataDir });
+      try {
+        await seed(fixture);
+      } finally {
+        await fixture.close();
+      }
+    }
+    const t = await createTestApp({
+      dataDir,
+      realOpencode: true,
+      env: {
+        ...process.env,
+        OPENCODE_DB: join(temp.dir, 'opencode.db'),
+        OPENCODE_TEST_HOME: temp.dir,
+        OPENCODE_DISABLE_MODELS_FETCH: '1',
+        OPENCODE_DISABLE_AUTOUPDATE: '1',
+        OPENCODE_DISABLE_CLAUDE_CODE: '1',
+        XDG_CONFIG_HOME: join(temp.dir, 'config'),
+        XDG_STATE_HOME: join(temp.dir, 'state'),
+        XDG_CACHE_HOME: join(temp.dir, 'cache'),
+      },
+    });
+    try {
+      await t.app.start(t.port);
+      const runtime = (await t.call(getRuntimeOp, {})).body;
+      assert.equal(runtime.status, RuntimeStatus.Ready);
+      assert.equal(runtime.version, OPENCODE_VERSION);
+      assert.equal(
+        (await t.call(updateSettingsOp, { 'ai.defaultModel': TEST_MODEL, 'scheduler.maxConcurrentAttempts': 1 }))
+          .status,
+        200,
+      );
+      const probe = observer(t);
+      let succeeded = false;
+      try {
+        await run(probe);
+        await probe.settled();
+        succeeded = true;
+      } finally {
+        await probe.finish(name, succeeded, action);
+      }
+    } finally {
+      await t.close();
+    }
+  } finally {
+    temp.cleanup();
+  }
+}
