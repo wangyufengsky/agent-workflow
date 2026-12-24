@@ -436,6 +436,10 @@ payload / response：
 
 索引：`(opencode_session_id)`、`(updated_at)`。
 
+### assistant_app_calls
+
+迁移 `0084_git_review_checkout`。仅保存已通过真实工具和入口校验、准备执行的三元组。主键 `(conversation_id, session_id, call_id)` 依次是 AW 会话、原生会话与原生调用号。随 AW 会话删除。无参数、回执或授权快照。插入成功才进入原业务服务，重复 ID 在进程重启后仍被拒绝。业务成功与否以原确认及领域对象为准。
+
 ### assistant_continuations
 
 迁移 `0035_assistant_conversations`、`0036_continuation_attachments`。删除子对话时随它级联清理，删除来源时仍保留交接内容。
