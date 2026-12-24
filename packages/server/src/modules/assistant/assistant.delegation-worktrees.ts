@@ -199,8 +199,9 @@ export function createDelegationWorktrees(
         const latest = await readStatus(child.directory, { readOnly: true });
         // 最终工作副本已合回，和它不同的暂存内容只有子树中保留了一份。
         if (latest.files.some(({ code }) => code !== '??' && !code.includes('.'))) throw occupied();
-        const snapshot = await delegationPatch(child.directory, meta.baseSha);
+        const snapshot = await delegationPatch(child.directory, meta.baseSha, { verifyStaged: true });
         if (
+          !snapshot.stagedIncluded ||
           latest.branch !== child.branch ||
           patchRevision(job.id, meta.baseSha, latest.commit, snapshot.patch, target) !== revision
         )

@@ -12,8 +12,23 @@ const DIFF_STATUS_CODE: Record<DiffFileStatus, string> = {
   [DiffFileStatus.Renamed]: 'R ',
 };
 
+// git add -f 的新文件可能被临时索引忽略，但它们已经不是未跟踪文件。
+// 按 Git 转义路径后的整行比较模式、完整对象 ID 和路径。关闭重命名配对，避免额外文件干扰匹配。
+async function includesStagedChanges(directory: string, snapshot: NodeJS.ProcessEnv) {
+  const raw = (env: NodeJS.ProcessEnv) =>
+    runGit(['diff-index', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-color', 'HEAD', '--'], {
+      cwd: directory,
+      env,
+      encoding: 'latin1',
+    });
+  const staged = await raw(gitProcessEnvironment());
+  if (!staged.stdout) return true;
+  const included = new Set((await raw(snapshot)).stdout.split('\n'));
+  return staged.stdout.split('\n').every((entry) => included.has(entry));
+}
+
 // 同一份临时索引给出文件、统计、冲突预检和实际补丁。不触碰子树自己的暂存区。
-export async function delegationPatch(directory: string, baseSha: string) {
+export async function delegationPatch(directory: string, baseSha: string, cleanup?: { verifyStaged: boolean }) {
   const temp = await mkdtemp(join(tmpdir(), 'aw-delegation-index-'));
   try {
     const env = { ...gitProcessEnvironment(), GIT_INDEX_FILE: join(temp, 'index') };
@@ -39,7 +54,8 @@ export async function delegationPatch(directory: string, baseSha: string) {
         ...(stat && stat.deletions !== null && { deletions: stat.deletions }),
       };
     });
-    return { files, patch: changes.stdout };
+    const stagedIncluded = cleanup?.verifyStaged && (await includesStagedChanges(directory, env));
+    return { files, patch: changes.stdout, stagedIncluded };
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
