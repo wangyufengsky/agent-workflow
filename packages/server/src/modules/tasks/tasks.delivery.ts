@@ -109,6 +109,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
     let outcome: MergeOutcome;
     try {
       outcome = await mergeLocally(locks, {
+        acquireWrite: deps.acquireWrite,
         repoPath,
         worktreePath: worktree.path,
         branch: worktree.branch,

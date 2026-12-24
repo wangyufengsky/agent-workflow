@@ -15,6 +15,7 @@ import {
   diffSideSchema,
   findingCategorySchema,
   findingSeveritySchema,
+  GitCheckoutKind,
   GitReviewTarget,
   gitComparisonStatusSchema,
   gitFindingStatusSchema,
@@ -141,7 +142,24 @@ export const diffSchema = z.object({
 export type DiffDTO = z.infer<typeof diffSchema>;
 
 /** `GET /projects/:id/worktrees`: every worktree of the repository, ours (`managed`) or not. */
+export const gitCheckoutSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal(GitCheckoutKind.Main) }),
+  z.strictObject({ kind: z.literal(GitCheckoutKind.Workspace), workspaceId: z.string().min(1) }),
+]);
+export type GitCheckout = z.infer<typeof gitCheckoutSchema>;
+
+export const gitCheckoutTargetSchema = z.strictObject({
+  id: z.string().min(1).describe('AW project ID, not a conversation, directory or workspace ID'),
+  checkout: gitCheckoutSchema
+    .optional()
+    .describe('Defaults to this conversation’s checkout in the same project. Use worktrees_list to choose another.'),
+});
+export type GitCheckoutTarget = z.infer<typeof gitCheckoutTargetSchema>;
+
 export const gitWorktreeSchema = z.object({
+  workspaces: z
+    .array(z.object({ workspaceId: z.string(), kind: z.enum(DevelopmentWorkspaceKind), busy: z.boolean() }))
+    .optional(),
   path: z.string(),
   /** The repository's main worktree. */
   main: z.boolean(),

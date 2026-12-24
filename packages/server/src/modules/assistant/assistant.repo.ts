@@ -8,6 +8,7 @@ import {
 import { and, asc, desc, eq, inArray, max, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
+import { type CheckoutApproval, checkoutApprovalSchema } from './assistant.checkout-approval.ts';
 import {
   assistantDelegationsTable as jobs,
   assistantSessionMessages as peers,
@@ -23,12 +24,18 @@ import {
 const taggedMessage = z.object({
   kind: z.enum(['context', 'wait', 'schedule', 'peer', 'wake']),
   sourceId: z.string().optional(),
+  confirmationId: z.string().optional(),
   text: z.string(),
 });
 type MessageOrigin = Omit<z.input<typeof taggedMessage>, 'text'>;
 const tag = 'aw-outbox:';
 function readMessage({ id, text }: { id: number; text: string }) {
-  if (text.startsWith(tag)) return { id, ...taggedMessage.parse(JSON.parse(text.slice(tag.length))) };
+  if (text.startsWith(tag)) {
+    const message = taggedMessage.parse(JSON.parse(text.slice(tag.length)));
+    // 原确认回执仍按应用消息送达。沿用旧版可读的 wake 封装，额外记录产生回执的卡片。
+    if (message.confirmationId) return { id, ...message, kind: 'app' as const };
+    return { id, ...message };
+  }
   // 0078 之前，分支和目录迁移仅用这两个固定的应用前缀保存历史。
   if (
     text.startsWith('Historical conversation up to the fork. This is context, not authorization.\n') ||
@@ -44,6 +51,7 @@ export type Conversation = typeof assistantConversationsTable.$inferSelect;
 
 export type Confirmation = Omit<typeof assistantConfirmationsTable.$inferSelect, 'input' | 'result'> & {
   input: Record<string, unknown>;
+  approval?: CheckoutApproval;
   result: AssistantConfirmationResult | null;
 };
 
@@ -58,10 +66,13 @@ function toContinuation(row: typeof assistantContinuationsTable.$inferSelect): C
 const inputSchema = z.record(z.string(), z.unknown());
 
 function toConfirmation(row: typeof assistantConfirmationsTable.$inferSelect): Confirmation {
-  // JSON columns are parsed at the boundary (06 §9).
+  // 旧记录直接保存入参。新卡将内部凭据与公开参数隔开，旧版回退时缺少操作所需的 id，不会误写主目录。
+  const stored = inputSchema.parse(JSON.parse(row.input));
+  const target = Object.hasOwn(stored, '__awCheckout') ? checkoutApprovalSchema.parse(stored.__awCheckout) : undefined;
   return {
     ...row,
-    input: inputSchema.parse(JSON.parse(row.input)),
+    ...(target && { approval: target }),
+    input: target ? inputSchema.parse(stored.input) : stored,
     result: row.result === null ? null : assistantConfirmationResultSchema.parse(JSON.parse(row.result)),
   };
 }
@@ -213,8 +224,9 @@ export function createAssistantRepo(db: DbExecutor) {
     },
 
     insertConfirmation(row: Omit<Confirmation, 'result' | 'resolvedAt' | 'producedId'>): void {
+      const { approval, input, ...fields } = row;
       db.insert(confirmations)
-        .values({ ...row, input: JSON.stringify(row.input) })
+        .values({ ...fields, input: JSON.stringify(approval ? { __awCheckout: approval, input } : input) })
         .run();
     },
     findConfirmation(id: string): Confirmation | undefined {

@@ -93,6 +93,7 @@ export type NewTask = Pick<
       | 'functionalTest'
       | 'performanceOptimization'
       | 'baseCommit'
+      | 'mergeTargetCommit'
       | 'testStartCommit'
       | 'oldProjectId'
       | 'oldRef'

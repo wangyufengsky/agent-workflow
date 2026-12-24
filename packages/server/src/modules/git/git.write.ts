@@ -12,7 +12,7 @@ async function hasHead(cwd: string): Promise<boolean> {
 
 /** Stages whole files, deletions included. */
 export async function stage(cwd: string, paths: readonly string[]): Promise<void> {
-  await runGit(['add', '--all', '--', ...paths], { cwd });
+  await runGit(['--literal-pathspecs', 'add', '--all', '--', ...paths], { cwd });
 }
 
 /** Unstages whole files and keeps their changes; before the first commit there is no HEAD to restore from. */
@@ -20,7 +20,7 @@ export async function unstage(cwd: string, paths: readonly string[]): Promise<vo
   const args = (await hasHead(cwd))
     ? ['restore', '--staged', '--', ...paths]
     : ['rm', '--cached', '-r', '--quiet', '--', ...paths];
-  await runGit(args, { cwd });
+  await runGit(['--literal-pathspecs', ...args], { cwd });
 }
 
 /** Whether the index differs from HEAD. */

@@ -127,7 +127,7 @@ function observer(t: TestApp) {
         specialists.filter((s) => s.role === AttemptKind.GitReview).length === (name === 'review' ? 1 : 0) &&
         specialists.every((s) => s.role === AttemptKind.GitReview || s.role === AttemptKind.Research),
       permissions: deniedPermissions.every((status) => status === 200),
-      confirmations: decisions.size === (['review', 'slide', 'draft'].includes(name) ? 1 : 0),
+      confirmations: decisions.size === (['review', 'slide', 'draft', 'checkout'].includes(name) ? 1 : 0),
       tasks: tasks === (name === 'draft' ? 1 : 0),
       writes: unrelated.length === 0,
     };

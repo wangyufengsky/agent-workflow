@@ -1,4 +1,11 @@
 export {
+  assertWritableCheckout,
+  checkoutIdentity,
+  mergeSource,
+  type ResolveCheckout,
+  type ResolvedCheckout,
+} from './git.checkout.ts';
+export {
   backendCommitter,
   commitsExist,
   type GitOptions,

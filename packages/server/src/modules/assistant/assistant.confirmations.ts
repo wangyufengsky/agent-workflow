@@ -24,9 +24,12 @@ import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
+import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
+import { createCheckoutApprovals } from './assistant.checkout-approval.ts';
 import type { createCollaborationSources } from './assistant.collaboration-sources.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
+import { operationTarget } from './assistant.operation-target.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { TaskRelay } from './assistant.tasks.ts';
@@ -46,6 +49,8 @@ export type ConfirmationsDeps = {
   clock: Clock;
   log: Logger;
   settings: SettingsService;
+  pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
+  projects: Pick<ProjectsService, 'getRecord' | 'hostingTarget'>;
   prompts: Prompts;
   conversations: AssistantService;
   run: TaskRelay['run'];
@@ -77,6 +82,7 @@ export async function runOperation(
 export function createConfirmations(deps: ConfirmationsDeps) {
   const { clock, log, settings, prompts, conversations, operations } = deps;
   const repo = createAssistantRepo(deps.db);
+  const checkouts = createCheckoutApprovals(conversations, deps.projects, deps.pruneTargets);
   // 一次确认可以在模型空闲时执行，同一会话也可能有多项确认。只认该次调用本身。
   const executing = new Set<string>();
 
@@ -89,9 +95,10 @@ export function createConfirmations(deps: ConfirmationsDeps) {
 
   function toDto(c: Confirmation): AssistantConfirmationDTO {
     const { contract } = implOf(c.operationId);
-    const { producedId, ...record } = c;
+    const { producedId, approval, ...record } = c;
     return {
       ...record,
+      ...(approval && { gitTarget: approval.target }),
       title: contract.title,
       risk: assistantOperationPolicy(contract, c.input).risk,
       ...(executing.has(c.id) && c.result === null && { executing: true }),
@@ -125,29 +132,47 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     async dispatch(
       conversationId: string,
       operationId: string,
-      input: Record<string, unknown>,
+      given: Record<string, unknown>,
       deferred?: (conversationId: string, output: unknown) => unknown,
       requestId?: string,
+      signal?: AbortSignal,
     ) {
       const impl = implOf(operationId);
+      const origin = conversations.recordOf(conversationId);
+      const turn = origin.opencodeSessionId
+        ? conversations.delegationSignal(conversationId, origin.opencodeSessionId)
+        : undefined;
+      const lifetime = turn && signal ? AbortSignal.any([turn, signal]) : (turn ?? signal);
+      const input = await operationTarget(deps.db, conversations.development, origin, impl.contract, given);
       const { risk, requiresGrant } = assistantOperationPolicy(impl.contract, input);
       // 已分配的子会话直接返回当前状态；切换审批档位不会让同一调用再次申请或重跑。
       if (requestId) {
         const current = deps.delegationProgress(conversationId, requestId);
         if (current) return current;
       }
-      const sourceSeq = isCreation(impl) ? conversations.requestSource(conversationId) : undefined;
-      const delivered = conversations.takeDelivery(conversationId, operationId, input);
+      const sourceSeq = conversations.requestSource(conversationId);
+      const approval = await checkouts.capture(origin, impl.contract, input);
+      const crossesCheckout =
+        approval &&
+        input.checkout !== undefined &&
+        ((approval.target.workspaceId ?? null) !== origin.workspaceId ||
+          (origin.projectId !== null && approval.target.projectId !== origin.projectId));
+      lifetime?.throwIfAborted();
+      const delivered = conversations.takeDelivery(conversationId, operationId, input, approval);
       const approved =
         !requiresGrant &&
+        !crossesCheckout &&
         !(requestId && repo.findConfirmation(requestId)) &&
         (delivered || (await conversations.approveOperation(conversationId, operationId, risk, input)));
+      lifetime?.throwIfAborted();
       const previous = requestId === undefined ? undefined : repo.findConfirmation(requestId);
       if (previous && previous.status !== AssistantConfirmationStatus.Pending)
         return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
       if (!previous && approved) {
         const linked = deps.linkedTool(impl, { id: conversationId, seq: sourceSeq });
-        const output = linked ? await linked.run(input) : await deps.run(conversationId, impl, input);
+        const output = linked
+          ? await linked.run(input)
+          : await deps.run(conversationId, checkouts.guarded(impl, conversationId, approval, true, lifetime), input);
         delivered?.(output);
         if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
         if (requestId) return deps.delegationProgress(conversationId, requestId) ?? output;
@@ -160,6 +185,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
           conversationId,
           operationId,
           input,
+          ...(approval && { approval }),
           status: AssistantConfirmationStatus.Pending,
           createdAt: clock.now(),
         });
@@ -191,20 +217,30 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       executing.add(id);
       let completed: AssistantConfirmationDTO | undefined;
       try {
-        if (alwaysAllow) {
-          const allowed = settings.get('assistant.alwaysAllow');
-          if (!allowed.includes(c.operationId))
-            settings.update({ 'assistant.alwaysAllow': [...allowed, c.operationId] });
-        }
         const confirmed = publish(get(id));
         const seq = isCreation(impl) ? conversations.requestSource(c.conversationId, c.id) : undefined;
         const onCreated = (entityId: string) => repo.linkConfirmation(id, entityId);
         const linked = deps.linkedTool(impl, { id: c.conversationId, seq, onCreated });
         const result = await runOperation(
           impl,
-          () => (linked ? linked.run(c.input) : deps.run(c.conversationId, impl, c.input, onCreated)),
+          () => {
+            conversations.verifyOperation(c.conversationId, impl.contract);
+            return linked
+              ? linked.run(c.input)
+              : deps.run(
+                  c.conversationId,
+                  checkouts.guarded(impl, c.conversationId, c.approval, false),
+                  c.input,
+                  onCreated,
+                );
+          },
           log,
         );
+        if (alwaysAllow && result.ok) {
+          const allowed = settings.get('assistant.alwaysAllow');
+          if (!allowed.includes(c.operationId))
+            settings.update({ 'assistant.alwaysAllow': [...allowed, c.operationId] });
+        }
         // 对话和确认记录已被删除时，仍把这次执行的真实结果交还发起人。
         if (linked && !repo.findConversation(c.conversationId)) return { ...confirmed, result, executing: undefined };
         deps.unit.transact(() => {
@@ -224,6 +260,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
                 2,
               ),
             }),
+            result.ok ? id : undefined,
           );
         });
         if (result.ok && impl.contract.produces && !linked)

@@ -16,6 +16,8 @@ export const worktreesTable = sqliteTable('worktrees', {
   path: text('path').notNull().unique(),
   branch: text('branch').notNull(),
   oldRepoPath: text('old_repo_path'),
+  identity: text('identity'),
+  oldIdentity: text('old_identity'),
   baseCommit: text('base_commit').notNull(),
   status: text('status').$type<WorktreeStatus>().notNull(),
   error: text('error'),

@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+export const GitCheckoutKind = { Main: 'main', Workspace: 'workspace' } as const;
+export type GitCheckoutKind = (typeof GitCheckoutKind)[keyof typeof GitCheckoutKind];
+export const gitCheckoutKindSchema = z.enum(GitCheckoutKind);
+
 export const WorktreeStatus = {
   Creating: 'creating',
   Ready: 'ready',

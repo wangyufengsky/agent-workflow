@@ -213,7 +213,8 @@ type Acceptance = {
 | old_commit | TEXT NULL | 比对任务准备时冻结的老侧提交 |
 | comparison_replay | TEXT(JSON) NULL | 已选场景的命令、功能用例来源及版本，固定场景 JSON。复测附上一份报告节点和静态证据提交 |
 | branch | TEXT NULL | |
-| merge_source | TEXT NULL | 合并任务的来源（27 §3.6，迁移 `0015_git_workbench`）：worktree 从它建出，准备阶段把 `base_branch` 合并进来 |
+| merge_source | TEXT NULL | 合并任务的来源（27 §3.6），新建时解析成源提交，旧任务仍可为引用 |
+| merge_target_commit | TEXT NULL | 迁移 `0083_bind_git_checkout`。建树、排队和恢复时合入固定目标提交，空值兼容旧任务的 `base_branch` |
 | current_plan_id | TEXT NULL | 当前生效（confirmed）版本（无外键：plans 引用 tasks，两张表不能互相引用，D43） |
 | result | TEXT(JSON) NULL | 结果卡数据 `TaskResultDTO`：`{ summary, filesChanged, insertions, deletions, files[], checks[], nodeSummaries[], assumptions[] }`（`checks[]` 每项 `{ nodeKey, nodeTitle, kind, passed, command, skipped }`，`command` 只有命令检查有，`skipped` 为用户跳过的检查，D116）（进入 `review` 时生成） |
 | created_at / updated_at / started_at / finished_at | INTEGER | |
@@ -355,7 +356,8 @@ payload / response：
 | task_id | TEXT UNIQUE → tasks | |
 | path | TEXT UNIQUE | |
 | branch | TEXT | |
-| old_repo_path | TEXT NULL | 老侧专用目录预留成功后记入的仓库路径；只用于恢复或移除本任务的分离 HEAD 快照 |
+| old_repo_path | TEXT NULL | 老侧专用目录预留成功后记入的仓库路径，用于恢复或移除本任务的分离 HEAD 快照 |
+| identity / old_identity | TEXT NULL | 迁移 `0083_bind_git_checkout`。任务检出与对照快照的目录和 Git 控制项身份。新记录按实际创建结果写入。旧记录为空，清理操作开始时取当前身份并在锁内复核 |
 | base_commit | TEXT | |
 | status | TEXT | `WorktreeStatus` |
 | error | TEXT NULL | |
@@ -471,7 +473,7 @@ payload / response：
 | id | TEXT PK | |
 | conversation_id | TEXT → assistant_conversations，CASCADE | |
 | operation_id | TEXT | 操作清单 id |
-| input | TEXT(JSON) | 助手给出的参数（已按助手 schema 校验，不含凭据字段） |
+| input | TEXT(JSON) | 操作参数，按助手 schema 校验。需要目标复核的 Git 卡由服务端封装为 `{input,__awCheckout}`，后者包含来源、目录身份、公开目标以及必要的索引或目的地摘要。URL 和凭据不入库。公开参数只返回 input。无封装的旧卡按原主目录语义读取 |
 | status | TEXT | `AssistantConfirmationStatus`（09 §10） |
 | produced_id | TEXT NULL | 迁移 0075。由确认创建的任务、问答或文稿 ID，随业务对象一起提交。旧记录不按标题或消息顺序回填。委派已用请求 ID 关联 |
 | result | TEXT(JSON) NULL | 确认后：`{ ok: true, output }` 或 `{ ok: false, error }`；无返回值的成功操作用 `output: null`，读取旧版缺失 output 的成功记录时同样转为 null；取消为空 |
@@ -487,7 +489,7 @@ payload / response：
 | --- | --- | --- |
 | id | INTEGER PK AUTOINCREMENT | 入队顺序 |
 | conversation_id | TEXT → assistant_conversations，CASCADE | 删除对话时清理待发消息 |
-| text | TEXT | 普通回执用原始文本。新写入的上下文与内部唤醒用 `aw-outbox:` 加 JSON，包含 kind、text 和可选 sourceId，读取时校验并剥离元数据 |
+| text | TEXT | 普通回执用原始文本。新写入的上下文与内部唤醒用 `aw-outbox:` 加 JSON，包含 kind、text 和可选 sourceId。成功确认回执以 wake 兼容封装携带 confirmationId，读取后仍按普通应用回执投递。旧纯文本无来源时不猜测关联。读取时校验并剥离元数据 |
 | created_at | INTEGER | 入队时间 |
 
 索引：`(conversation_id, id)`。确认结果与入队在同一事务保存；取消状态与入队也在同一事务保存。按 id 顺序发送，只在发送成功后删除本次读取的消息，期间新入队的消息继续保留。断线或发送失败时保留队列。服务启动时扫描未归档会话的非空队列。只含分支历史或目录升级上下文的条目随下次请求带入。空闲且没有待确认项的会话合并发送一轮应用消息，繁忙或等待确认时延后至本轮结束或确认解决。同轮多张确认卡可分别回传已处理的结果。恢复只投递消息，不重新执行业务操作。若外部已接受消息而本地尚未删除队列时进程退出，恢复可能重复通知，不承诺跨进程的恰好一次投递。

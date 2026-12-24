@@ -304,11 +304,15 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 8. Git 工作台（27）
 
+**检出选择（57C）**　状态、分支列表、日志、提交详情、两种版本差异、目录、文件、改动列表和文件差异，以及暂存、撤暂存、提交、拉取、创建和切换分支，接受可选的 `checkout`。GET 使用 JSON 查询参数，写操作放入原请求体。省略或 `{"kind":"main"}` 指项目登记目录。`{"kind":"workspace","workspaceId":"…"}` 指本项目有效的助手工作区，不能传路径或任务工作树 ID。嵌套对象严格校验。受管隔离树上禁止切换、拉取和建分支并切换。工作树列表的 `workspaces[]` 给出可选助手登记的 `workspaceId, kind, busy`，分支、路径及改动状态见所属工作树。仓库远端、任务和清理沿原操作选择目标。
+
+**审批和证据**　确认 DTO 的可选 `gitTarget` 给出项目、工作区、实际分支和 HEAD，按动作补充暂存路径、引用和提交、远端名或清理清单。锁内复核失败返回原工作区失效或忙碌错误。版本比较返回 `resolvedFrom` 与 `resolvedTo`，读取文件时传回这两个端点。显式选择检出时日志游标固定首个提交，下一页原样传回。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/projects/:id/git/status` | 主工作区：当前分支、提交、上游与 ahead/behind、是否干净、改动文件（porcelain 两字母代码）、未完成的操作 `operation`、提交身份 `identity`、上次获取时间 `fetchedAt` |
+| GET | `/projects/:id/git/status` | 所选工作树的当前分支、提交、上游与 ahead/behind、是否干净、改动文件（porcelain 两字母代码）、未完成的操作 `operation`、提交身份 `identity`、上次获取时间 `fetchedAt` |
 | GET | `/projects/:id/git/branches` | 本地与远端分支（不含 `origin/HEAD` 这类符号引用），标注当前分支与所属任务（`task: { id, key, status }`） |
-| GET | `/projects/:id/git/log?ref&limit&cursor&author&search&before` | 提交列表 `{ items, nextCursor }`，`cursor` 为已显示的提交数；`author` 按作者姓名或邮箱、`search` 按提交信息筛选（不区分大小写），`search` 是 `ref` 上某个提交的 SHA 前缀时只返回该提交；`before`（毫秒时间戳）只列 `ref` 自己的第一父提交历史中提交时间早于它的提交（`git log --first-parent --before`），`limit: 1` 即 `ref` 在那一刻所在的提交（按日期比较的起点，27 §4.2，D127）；与 `search` 的 SHA 前缀同用时，该提交也须在这段历史中 |
+| GET | `/projects/:id/git/log?ref&limit&cursor&author&search&before` | 提交列表 `{ items, nextCursor }`，旧请求的 `cursor` 为已显示的提交数；`author` 按作者姓名或邮箱、`search` 按提交信息筛选（不区分大小写），`search` 是 `ref` 上某个提交的 SHA 前缀时只返回该提交；`before`（毫秒时间戳）只列 `ref` 自己的第一父提交历史中提交时间早于它的提交（`git log --first-parent --before`），`limit: 1` 即 `ref` 在那一刻所在的提交（按日期比较的起点，27 §4.2，D127）；与 `search` 的 SHA 前缀同用时，该提交也须在这段历史中 |
 | GET | `/projects/:id/git/commits/:sha?parent` | 提交详情（含提交者、包含它的本地分支）+ 相对第 `parent` 个父提交（默认 1）的文件列表（根提交与空树比较） |
 | GET | `/projects/:id/git/diff?from&to` | 任意两个 ref 的文件列表 `DiffDTO` |
 | GET | `/projects/:id/git/diff/file?from&to&path` | 单文件 unified diff（`FileDiffDTO`，超过 `DIFF_FILE_MAX_BYTES` 只返回大小） |

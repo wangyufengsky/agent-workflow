@@ -3,6 +3,7 @@ import {
   BRANCH_PREFIX,
   ErrorCode,
   GIT_PUSH_COMMITS_SHOWN,
+  type GitCheckoutTarget,
   type GitCommitDTO,
   type GitMergeRequest,
   type GitMergeResultDTO,
@@ -11,6 +12,7 @@ import {
   type TaskDetailDTO,
   taskMachine,
 } from '@aw/shared';
+import type { OperationExecution } from '../../core/operations/operations.ts';
 import { mergeAsUser, targetHolder } from '../delivery/index.ts';
 import {
   branchExists,
@@ -20,47 +22,41 @@ import {
   diffStaged,
   fastForward,
   fetchRemote,
-  type GitNetwork,
   hasStagedChanges,
   isValidBranchName,
   listBranches,
   listWorktrees,
+  mergeSource,
   originEnv,
   pushToOrigin,
-  type RepoLocks,
   readIdentity,
   readLog,
   readOperation,
   readRevisions,
   readStatus,
   readUpstream,
+  resolveCommit,
   runGit,
   stage,
   switchBranch,
   unstage,
 } from '../git/index.ts';
-import type { ProjectsService } from '../projects/index.ts';
-import type { TasksService } from '../tasks/index.ts';
+import { checkoutMutation } from './repository.checkout.ts';
+import type { RepositoryServiceDeps } from './repository.service.ts';
 
-export type RepositoryWriteDeps = {
-  projects: ProjectsService;
-  tasks: TasksService;
-  locks: RepoLocks;
-  gitNetwork: () => Promise<GitNetwork>;
-};
-
-/**
- * The user's own Git operations in the Git workbench (27 §3, D108), run by the backend on the user's click: only in
- * the project's main worktree and on branches no unfinished task owns (27 §5), each under the repository lock.
- */
-export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: RepositoryWriteDeps) {
-  const repoOf = (projectId: string) => projects.getRecord(projectId).repoPath;
+/** 按目标工作树操作索引。推送、合并和删除分支仍按具体的仓库引用及任务归属执行。 */
+export function createRepositoryWrites(deps: RepositoryServiceDeps) {
+  const { projects, tasks, locks, gitNetwork } = deps;
+  const mutate = checkoutMutation(deps);
+  const repoOf = (projectId: string) => projects.getRepository(projectId).repoPath;
 
   /** A task's branch stays the task's until it finishes: its merges and pushes go through delivery (27 §5). */
   function assertNotTaskOwned(projectId: string, branch: string): void {
     const task = tasks
       .listByProject(projectId)
-      .find((t) => t.branch === branch && !isTerminalState(taskMachine, t.status));
+      .find(
+        (t) => (t.branch === branch || 'refs/heads/' + t.branch === branch) && !isTerminalState(taskMachine, t.status),
+      );
     if (task !== undefined) {
       throw new AppError(ErrorCode.GitBranchOwnedByTask, `Branch ${branch} belongs to task ${task.key}`, {
         branch,
@@ -114,18 +110,16 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
   }
 
   return {
-    async stage(projectId: string, paths: readonly string[]): Promise<void> {
-      const repo = repoOf(projectId);
-      await locks.run(repo, async () => {
+    async stage(target: GitCheckoutTarget, paths: readonly string[], execution?: OperationExecution): Promise<void> {
+      await mutate(target, execution, false, async (repo) => {
         await assertNoOperation(repo);
         await stage(repo, paths);
       });
     },
 
     /** A staged rename is unstaged whole: its old path too, or the old file would stay staged as deleted. */
-    async unstage(projectId: string, paths: readonly string[]): Promise<void> {
-      const repo = repoOf(projectId);
-      await locks.run(repo, async () => {
+    async unstage(target: GitCheckoutTarget, paths: readonly string[], execution?: OperationExecution): Promise<void> {
+      await mutate(target, execution, false, async (repo) => {
         await assertNoOperation(repo);
         const renamedFrom = (await diffStaged(repo)).flatMap((f) =>
           f.oldPath !== undefined && paths.includes(f.path) ? [f.oldPath] : [],
@@ -135,9 +129,8 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
     },
 
     /** Commits the staged changes as the user (27 §3.2). */
-    async commit(projectId: string, message: string): Promise<GitCommitDTO> {
-      const repo = repoOf(projectId);
-      const sha = await locks.run(repo, async () => {
+    async commit(target: GitCheckoutTarget, message: string, execution?: OperationExecution): Promise<GitCommitDTO> {
+      return mutate(target, execution, false, async (repo) => {
         await assertNoOperation(repo);
         if ((await readIdentity(repo)) === null) {
           throw new AppError(ErrorCode.GitIdentityMissing, 'git has no user.name / user.email', { path: repo });
@@ -145,11 +138,11 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
         if (!(await hasStagedChanges(repo))) {
           throw new AppError(ErrorCode.GitNothingToCommit, 'Nothing is staged', { path: repo });
         }
-        return commit(repo, message);
+        const sha = await commit(repo, message);
+        const [created] = await readLog(repo, sha, 1, 0);
+        if (created === undefined) throw new Error(`git log has no commit ${sha}`);
+        return created;
       });
-      const [created] = await readLog(repo, sha, 1, 0);
-      if (created === undefined) throw new Error(`git log has no commit ${sha}`);
-      return created;
     },
 
     /** What a push would send (27 §3.3): the commits origin's branch lacks, newest first. */
@@ -166,12 +159,14 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
       return { branch, remoteBranch, isNew: !exists, commits, total: Number(count.stdout.trim()) };
     },
 
-    async push(projectId: string, branch: string): Promise<void> {
+    async push(projectId: string, branch: string, execution?: OperationExecution): Promise<void> {
       assertNotTaskOwned(projectId, branch);
       const repo = repoOf(projectId);
       await assertLocalBranch(repo, branch);
       const env = await remoteEnv(projectId);
       await locks.run(repo, async () => {
+        await execution?.revalidate();
+        assertNotTaskOwned(projectId, branch);
         const upstream = await runGit(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}@{upstream}`], {
           cwd: repo,
           okExitCodes: [0, 1, 128],
@@ -181,10 +176,9 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
     },
 
     /** Fetches the checked-out branch's upstream and fast-forwards to it (27 §3.1); never merges. */
-    async pull(projectId: string): Promise<void> {
-      const repo = repoOf(projectId);
-      const env = await remoteEnv(projectId);
-      await locks.run(repo, async () => {
+    async pull(target: GitCheckoutTarget, execution?: OperationExecution): Promise<void> {
+      const env = await remoteEnv(target.id);
+      await mutate(target, execution, true, async (repo) => {
         await assertNoOperation(repo);
         await assertClean(repo);
         const upstream = await readUpstream(repo);
@@ -196,15 +190,20 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
       });
     },
 
-    async createBranch(projectId: string, name: string, startPoint: string, andSwitch: boolean): Promise<void> {
-      const repo = repoOf(projectId);
-      // Task branches are named by the app (`aw/<key>-<slug>`).
-      if (name.startsWith(BRANCH_PREFIX) || !(await isValidBranchName(repo, name))) {
-        throw new AppError(ErrorCode.ValidationFailed, `Invalid branch name ${name}`, {
-          issues: [{ path: ['name'], message: `not a valid branch name, or starts with ${BRANCH_PREFIX}` }],
-        });
-      }
-      await locks.run(repo, async () => {
+    async createBranch(
+      target: GitCheckoutTarget,
+      name: string,
+      startPoint: string,
+      andSwitch: boolean,
+      execution?: OperationExecution,
+    ): Promise<void> {
+      await mutate(target, execution, andSwitch, async (repo) => {
+        // Task branches are named by the app (`aw/<key>-<slug>`).
+        if (name.startsWith(BRANCH_PREFIX) || !(await isValidBranchName(repo, name))) {
+          throw new AppError(ErrorCode.ValidationFailed, `Invalid branch name ${name}`, {
+            issues: [{ path: ['name'], message: `not a valid branch name, or starts with ${BRANCH_PREFIX}` }],
+          });
+        }
         if (await branchExists(repo, name)) {
           throw new AppError(ErrorCode.GitBranchExists, `Branch ${name} already exists`, { branch: name });
         }
@@ -219,17 +218,16 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
     },
 
     /** Checks out a local branch, or a remote one as a new local tracking branch, in the main worktree. */
-    async switchBranch(projectId: string, branch: string): Promise<void> {
-      const repo = repoOf(projectId);
-      const ref = (await listBranches(repo)).find((b) => b.name === branch);
-      if (ref === undefined)
-        throw new AppError(ErrorCode.NotFound, `Branch ${branch} does not exist`, { object: branch });
-      const local = ref.remote ? branch.slice(branch.indexOf('/') + 1) : branch;
-      if (ref.remote && (await branchExists(repo, local))) {
-        throw new AppError(ErrorCode.GitBranchExists, `Branch ${local} already exists`, { branch: local });
-      }
-      assertNotTaskOwned(projectId, local);
-      await locks.run(repo, async () => {
+    async switchBranch(target: GitCheckoutTarget, branch: string, execution?: OperationExecution): Promise<void> {
+      await mutate(target, execution, true, async (repo) => {
+        const ref = (await listBranches(repo)).find((b) => b.name === branch);
+        if (ref === undefined)
+          throw new AppError(ErrorCode.NotFound, `Branch ${branch} does not exist`, { object: branch });
+        const local = ref.remote ? branch.slice(branch.indexOf('/') + 1) : branch;
+        if (ref.remote && (await branchExists(repo, local))) {
+          throw new AppError(ErrorCode.GitBranchExists, `Branch ${local} already exists`, { branch: local });
+        }
+        assertNotTaskOwned(target.id, local);
         await assertNoOperation(repo);
         await assertClean(repo);
         if (!ref.remote) await assertNotCheckedOutElsewhere(repo, branch);
@@ -237,12 +235,14 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
       });
     },
 
-    async deleteBranch(projectId: string, name: string, force: boolean): Promise<void> {
-      const project = projects.getRecord(projectId);
+    async deleteBranch(projectId: string, name: string, force: boolean, execution?: OperationExecution): Promise<void> {
+      const project = projects.getRepository(projectId);
       const repo = project.repoPath;
       assertNotTaskOwned(projectId, name);
       await assertLocalBranch(repo, name);
       await locks.run(repo, async () => {
+        await execution?.revalidate();
+        assertNotTaskOwned(projectId, name);
         const [main] = await listWorktrees(repo);
         if (name === project.defaultBranch || main?.branch === name) {
           throw new AppError(ErrorCode.GitBranchInUse, `Branch ${name} is the default or checked-out branch`, {
@@ -259,12 +259,18 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
      * Merges as the user where the target is checked out — the main worktree, clean — or in a temporary worktree
      * (27 §3.5); conflicts leave the target unchanged.
      */
-    async merge(projectId: string, input: Omit<GitMergeRequest, 'id'>): Promise<GitMergeResultDTO> {
+    async merge(
+      projectId: string,
+      input: Omit<GitMergeRequest, 'id'>,
+      execution?: OperationExecution,
+    ): Promise<GitMergeResultDTO> {
       const repo = repoOf(projectId);
       assertNotTaskOwned(projectId, input.target);
       assertNotTaskOwned(projectId, input.source);
       await assertLocalBranch(repo, input.target);
       await requireCommit(repo, input.source);
+      const source = await mergeSource(repo, input.source);
+      if (source.branch) assertNotTaskOwned(projectId, source.branch);
       const holder = await targetHolder(repo, input.target);
       if (holder !== undefined && holder !== repo) {
         throw new AppError(ErrorCode.GitBranchInUse, `Branch ${input.target} is checked out in ${holder}`, {
@@ -272,34 +278,70 @@ export function createRepositoryWrites({ projects, tasks, locks, gitNetwork }: R
           path: holder,
         });
       }
-      const outcome = await mergeAsUser(locks, { repoPath: repo, ...input }, async (dir) => {
-        await assertNoOperation(dir);
-        await assertClean(dir);
-      });
-      return outcome.merged
-        ? { merged: true, commit: outcome.commitSha }
-        : { merged: false, conflictFiles: outcome.conflictFiles };
+      let release: (() => void) | undefined;
+      try {
+        const outcome = await mergeAsUser(
+          locks,
+          { repoPath: repo, ...input, source: source.sha },
+          async (dir) => {
+            if (dir !== repo)
+              throw new AppError(ErrorCode.GitBranchInUse, 'The target is now checked out elsewhere', {
+                branch: input.target,
+                path: dir,
+              });
+            release = deps.acquireWrite(dir, execution?.ownerId);
+            await assertNoOperation(dir);
+            await assertClean(dir);
+          },
+          async () => {
+            await execution?.revalidate();
+            assertNotTaskOwned(projectId, input.target);
+            if (source.branch) assertNotTaskOwned(projectId, source.branch);
+          },
+        );
+        return outcome.merged
+          ? { merged: true, commit: outcome.commitSha }
+          : { merged: false, conflictFiles: outcome.conflictFiles };
+      } finally {
+        release?.();
+      }
     },
 
     /** A merge task resolves the conflicts with AI in its own worktree (27 §3.6); the user merges its result. */
-    async mergeWithAi(projectId: string, source: string, target: string): Promise<TaskDetailDTO> {
+    async mergeWithAi(
+      projectId: string,
+      source: string,
+      target: string,
+      execution?: OperationExecution,
+    ): Promise<TaskDetailDTO> {
       const repo = repoOf(projectId);
       assertNotTaskOwned(projectId, target);
       assertNotTaskOwned(projectId, source);
       await assertLocalBranch(repo, target);
       await requireCommit(repo, source);
-      return tasks.createMergeTask({ projectId, source, target });
+      const [pinned, targetCommit] = await Promise.all([
+        mergeSource(repo, source),
+        resolveCommit(repo, 'refs/heads/' + target),
+      ]);
+      await execution?.revalidate();
+      assertNotTaskOwned(projectId, target);
+      assertNotTaskOwned(projectId, source);
+      if (pinned.branch) assertNotTaskOwned(projectId, pinned.branch);
+      return tasks.createMergeTask({ projectId, source, target, sourceCommit: pinned.sha, targetCommit });
     },
 
     /** Opens a pull request from a pushed branch, or returns the branch's open one (27 §3.1). */
     async createPullRequest(
       projectId: string,
       input: { branch: string; base: string; title: string; body: string },
+      execution?: OperationExecution,
     ): Promise<{ url: string; existed: boolean }> {
       assertNotTaskOwned(projectId, input.branch);
       const hosting = await projects.hostingOf(projectId);
+      await execution?.revalidate();
       const open = await hosting.findOpenPullRequest(input.branch, input.base);
       if (open !== undefined) return { url: open.url, existed: true };
+      await execution?.revalidate();
       const { url } = await hosting.createPullRequest({
         head: input.branch,
         base: input.base,
