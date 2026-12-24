@@ -296,7 +296,10 @@ describe('PR 审查意见回流（21）', () => {
       expect.soft(await repo.git('show-ref', '--heads')).toBe(local);
       expect.soft(await repo.git('status', '--porcelain')).toBe('');
       expect.soft(response.raw.json()).toMatchObject({
-        error: { code: holder === 'branch' ? ErrorCode.GitBranchInUse : ErrorCode.AssistantWorkspaceUnavailable },
+        error:
+          holder === 'branch'
+            ? { code: ErrorCode.GitBranchInUse, details: { branch, path: repo.path } }
+            : { code: ErrorCode.AssistantWorkspaceUnavailable, details: { taskId: task.id } },
       });
       expect((await t.call(getTaskOp, { id: task.id })).body).toMatchObject({
         status: 'completed',

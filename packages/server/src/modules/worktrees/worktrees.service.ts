@@ -376,8 +376,12 @@ export function createWorktreesService({
             throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task registration changed', { taskId });
           transition(worktreeMachine, current.status, WorktreeEvent.Restore);
           const registered = await listWorktrees(repoPath);
-          if (registered.some((row) => row.branch === branch))
-            throw new AppError(ErrorCode.GitBranchInUse, 'The retained branch is already checked out', { branch });
+          const holder = registered.find((row) => row.branch === branch);
+          if (holder)
+            throw new AppError(ErrorCode.GitBranchInUse, 'The retained branch is already checked out', {
+              branch,
+              path: holder.path,
+            });
           const parent = dirname(path);
           if (
             registered.some((row) => row.path === path) ||
