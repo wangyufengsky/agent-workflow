@@ -11,8 +11,11 @@ import {
   confirmAssistantCallOp,
   createConversationOp,
   delegationCallSchema,
+  deleteConversationOp,
   ErrorCode,
+  GitCheckoutKind,
   getDelegationChangesOp,
+  getProjectOp,
   DevelopmentWorkspaceKind as Kind,
   listConfirmationsOp,
   listDelegationsOp,
@@ -287,6 +290,81 @@ it('跨项目合回需明确选择原目标，重启保留授权来源，不允�
   expect(await readFile(join(repo.path, 'deliver.txt'), 'utf8')).toBe('change');
   expect(await readFile(join(repo.path, 'dirty.txt'), 'utf8')).toBe('uncommitted');
   expect(existsSync(join(source.repo.path, 'deliver.txt'))).toBe(false);
+});
+
+it('删除跨项目上级并重启，已清空的委派卡不妨碍子会话在原范围继续工作', async () => {
+  const projectId = target.project.id;
+  const card = await propose(projectId);
+  expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result?.ok).toBe(true);
+  await t.fake.settled();
+  const [job] = await jobs();
+  if (!job?.workspaceId) throw new Error('Missing isolated child');
+  const child = job.childId;
+  const branch = await target.repo.git('-C', job.directory, 'branch', '--show-current');
+  expect(branch).not.toBe('main');
+  for (const owner of [child, id]) {
+    if (t.app.services.assistant.get(owner).busy)
+      await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === owner && !c.busy);
+    expect(
+      (await t.call(setConversationPermissionModeOp, { id: owner, permissionMode: PermissionMode.Ask })).status,
+    ).toBe(200);
+  }
+  const message = { id: child, text: '继续核对本项目', context: { page: AssistantPage.Home, params: {} } };
+  const inspect = async () => {
+    const start = t.fake.toolCalls.length;
+    t.fake.enqueue(
+      script()
+        .callAppTool('projects_list')
+        .callDeferredTool('projects_get', { id: projectId })
+        .callDeferredTool('projects_get', { id: source.project.id })
+        .callDeferredTool('projects_update', { id: source.project.id, name: '不得改动' })
+        .callDeferredTool('git_status', { id: projectId })
+        .callDeferredTool('git_status', { id: projectId, checkout: { kind: GitCheckoutKind.Main } }),
+    );
+    expect((await t.call(sendAssistantMessageOp, message)).status).toBe(200);
+    await t.fake.settled();
+    const denied = { isError: true, result: { code: ErrorCode.AssistantDelegationScope } };
+    expect(t.fake.toolCalls.slice(start)).toMatchObject([
+      { isError: false, result: { items: [{ id: projectId }] } },
+      { isError: false, result: { id: projectId } },
+      denied,
+      denied,
+      { isError: false, result: { branch } },
+      denied,
+    ]);
+    expect((await t.call(listConfirmationsOp, { id: child })).body.items).toEqual([]);
+    expect((await t.call(getProjectOp, { id: source.project.id })).body.name).toBe(source.project.name);
+  };
+  await inspect();
+  expect((await t.call(deleteConversationOp, { id })).status).toBe(204);
+  const { dataDir, fake } = t;
+  await t.close();
+  t = await createTestApp({ dataDir, fake });
+  expect(
+    (await t.call(setConversationPermissionModeOp, { id: child, permissionMode: PermissionMode.Full })).status,
+  ).toBe(403);
+  await inspect();
+  const db = new DatabaseSync(join(dataDir, DATABASE_FILE), { readOnly: true });
+  try {
+    expect(db.prepare('SELECT * FROM assistant_delegations WHERE child_id=?').get(child)).toMatchObject({
+      parent_id: id,
+      source_seq: null,
+      target_project_id: null,
+      checkout: null,
+      goal: '',
+      expected: '',
+      directory: '',
+      agent: '',
+      result: null,
+      problem: null,
+    });
+  } finally {
+    db.close();
+  }
+  await t.app.services.assistant.development.release(job.workspaceId);
+  expect((await t.call(sendAssistantMessageOp, message)).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+  });
 });
 
 it('明确批准直接写入的跨项目委派只使用目标主目录，不能再向父目录应用', async () => {
