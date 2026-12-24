@@ -1,7 +1,8 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   changeWorkspaceMcpOp,
+  DevelopmentRole,
   ErrorCode,
   ExternalMcpStatus,
   MCP_ASSISTANT_SERVER_NAME,
@@ -13,6 +14,8 @@ import {
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { DATABASE_FILE, openReadOnlyDatabase } from '../../core/db/database.ts';
+import { createWorkspaceMcpCatalog } from './assistant.workspace-mcp.ts';
 
 let t: TestApp;
 let id: string;
@@ -55,12 +58,14 @@ it('命令不可用时显示明确故障，不把未报告或非匹配语言服�
 // OpenCode 报告连接状态，清单由真实子进程按标准协议提供。
 const fixture = `
 import { createInterface } from 'node:readline';
+import { appendFileSync } from 'node:fs';
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
   if (id === undefined) continue;
+  if (method === 'tools/list' && process.env.COUNT_DISCOVERY === '1') appendFileSync('discovery.log','list\\n');
   const result = method === 'initialize'
     ? {protocolVersion:params.protocolVersion, serverInfo:{name:'fixture',version:'1.0.0'}, capabilities:{tools:{}}}
-    : {tools:process.argv.slice(1).map(name=>({name,inputSchema:{type:'object'}}))};
+    : {tools:process.argv.slice(1).map(name=>({name,description:'Read a local synthetic record',inputSchema:{type:'object',properties:{}}}))};
   const error = method === 'tools/list' && process.argv[1] === 'invalid'
     ? {code:-32603, message:'privateFixture: permission denied'} : undefined;
   console.log(JSON.stringify({jsonrpc:'2.0',id,...(error?{error}:{result})}));
@@ -74,6 +79,82 @@ function service(name: string, ...tools: string[]) {
 }
 const change = (name: string, action: 'enable' | 'inspect' = 'enable') =>
   t.call(changeWorkspaceMcpOp, { id, name, action });
+
+it('预算沿用本轮实际权限和已检查定义，不为读取预算再次启动服务或查询目录', async () => {
+  const log = join(directory, 'discovery.log');
+  const database = openReadOnlyDatabase(join(t.dataDir, DATABASE_FILE));
+  try {
+    const catalog = createWorkspaceMcpCatalog(database.db, t.fake, () => ({ COUNT_DISCOVERY: '1' }));
+    const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
+    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
+    expect(bytes()).toBeUndefined();
+    expect(catalog.externalToolBytes(directory, id, undefined)).toBeUndefined();
+    await refresh();
+    expect(bytes()).toBe(0);
+    service('atlas', 'read', 'wait');
+    expect((await change('atlas')).status).toBe(200);
+    const [rules, names] = await Promise.all([refresh(), catalog.names(directory, 'atlas', t.fake.integrations)]);
+    expect(rules.map((rule) => rule.permission)).toEqual(['atlas_read', 'atlas_wait']);
+    expect(names).toEqual(['read', 'wait']);
+    // 同一组定义在真实 OpenCode 本地模型端点的 UTF-8 JSON 体积，见 57 U6。
+    expect(bytes()).toBe(351);
+    expect(catalog.externalToolBytes(directory, id, DevelopmentRole.Readonly)).toBe(0);
+    expect(catalog.externalToolBytes(directory, id, DevelopmentRole.Plan)).toBe(0);
+    expect(catalog.externalToolBytes(directory, 'other', DevelopmentRole.Build)).toBeUndefined();
+    expect(catalog.externalToolBytes(join(directory, 'other'), id, DevelopmentRole.Build)).toBeUndefined();
+    await refresh();
+    expect(bytes()).toBe(351);
+    expect(await readFile(log, 'utf8')).toBe('list\n');
+    const inFlight = refresh();
+    catalog.grantChanged('other', 'unrelated');
+    await inFlight;
+    expect(bytes()).toBe(351);
+    catalog.grantChanged(id, 'atlas');
+    expect(bytes()).toBeUndefined();
+    const revoked = refresh();
+    catalog.grantChanged(id, 'atlas');
+    await revoked;
+    expect(bytes()).toBeUndefined();
+    await refresh();
+    expect(bytes()).toBe(351);
+    t.fake.crash();
+    t.fake.reconnect();
+    expect(bytes()).toBeUndefined();
+    expect((await t.call(changeWorkspaceMcpOp, { id, name: 'atlas', action: 'disable' })).status).toBe(200);
+    await refresh();
+    expect(bytes()).toBe(0);
+    expect(await readFile(log, 'utf8')).toBe('list\n');
+  } finally {
+    database.close();
+  }
+});
+
+it('归属冲突仅扣除被阻止的定义，断开连接的服务不占当前预算', async () => {
+  service('git', 'status', 'lab.issues');
+  expect((await change('git')).status).toBe(200);
+  const database = openReadOnlyDatabase(join(t.dataDir, DATABASE_FILE));
+  try {
+    const catalog = createWorkspaceMcpCatalog(database.db, t.fake, () => ({}));
+    const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
+    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
+    await refresh();
+    const both = bytes();
+    service('git_lab', 'issues');
+    expect((await refresh()).map((rule) => rule.permission)).toEqual(['git_status']);
+    expect(bytes()).toBeGreaterThan(0);
+    expect(both).toBeGreaterThan(bytes() ?? Infinity);
+    catalog.invalidate(directory, 'git_lab');
+    expect(bytes()).toBeUndefined();
+    t.fake.mcpServers.git_lab = { status: ExternalMcpStatus.Disabled };
+    await refresh();
+    expect(bytes()).toBe(both);
+    t.fake.mcpServers.git = { status: ExternalMcpStatus.Disabled };
+    await refresh();
+    expect(bytes()).toBe(0);
+  } finally {
+    database.close();
+  }
+});
 
 it('共享前缀的服务可分别启用，只在完整工具名相同时拒绝且保留原授权', async () => {
   service('git', 'status');

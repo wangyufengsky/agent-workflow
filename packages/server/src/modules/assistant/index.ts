@@ -352,6 +352,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   );
   return {
     service: conversations,
+    externalToolBytes: workspaceTools.externalToolBytes,
     stopWhisper: whisper.stop,
     async start() {
       await Promise.all([analysisRelay.start(), breakdownRelay.start(), taskRelay.start()]);
