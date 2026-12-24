@@ -29,6 +29,7 @@ import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createDevelopmentAgents } from './assistant.agents.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
+import { hasActiveDescendants } from './assistant.collaboration-scope.ts';
 import { createDevelopmentRepo, type WorkspaceRecord } from './assistant.development.repo.ts';
 import { projectConfigSources } from './assistant.project-config.ts';
 import type { Conversation } from './assistant.repo.ts';
@@ -212,6 +213,7 @@ export function createDevelopment(
 
   async function createWorkspace(
     input: Pick<OpenDevelopmentConversation, 'projectId' | 'kind' | 'ref' | 'branch'> | DevelopmentProposal,
+    beforeCreate?: () => Promise<void>,
   ) {
     const { projectId, kind, ref, branch: requested } = input;
     const expected = 'currentBranch' in input ? input : undefined;
@@ -251,6 +253,8 @@ export function createDevelopment(
         await mkdir(parent, { recursive: true });
         directory = join(await realpath(parent), `dev-${id}`);
       }
+      // 等待仓库锁或准备目录期间，上级工作区与授权都可能变化。
+      if (beforeCreate) await beforeCreate();
       repo.insert({
         id,
         kind,
@@ -400,6 +404,7 @@ export function createDevelopment(
 
   async function release(id: string, outputsRevision?: string) {
     const row = get(id);
+    if (hasActiveDescendants(db, id)) throw occupied(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
     await locks.run(row.repoPath, async () => {
       active(id, row.projectId);
@@ -413,6 +418,7 @@ export function createDevelopment(
         if (!status.clean) throw occupied(id);
         const { preview: outputs, junctions } = await workspaceOutputs(row.directory);
         if (
+          hasActiveDescendants(db, id) ||
           outputs.ignored.length ||
           outputs.outputsRevision !== outputsRevision ||
           occupiedDirectory(row) ||
@@ -435,10 +441,11 @@ export function createDevelopment(
       }
     });
   }
-  async function discard(id: string, allowedConversationId?: string) {
+  async function discard(id: string, allowedConversationId?: string, beforeRemove?: () => Promise<void>) {
     const row = get(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
     const blocked = () =>
+      hasActiveDescendants(db, id) ||
       occupiedDirectory(row) ||
       associated(id).some((c) => c.busy || (allowedConversationId !== undefined && c.id !== allowedConversationId));
     await locks.run(row.repoPath, async () => {
@@ -456,7 +463,12 @@ export function createDevelopment(
           identity(row.directory) !== row.identity
         )
           throw unavailable(id);
-        const { junctions } = await workspaceOutputs(row.directory);
+        const { junctions, preview } = await workspaceOutputs(row.directory);
+        if (beforeRemove) {
+          // 合回只覆盖补丁中的文件。未纳入合回的本地资料留给用户单独处理。
+          if (preview.ignored.length || preview.outputsRevision) throw occupied(id);
+          await beforeRemove();
+        }
         if (blocked()) throw occupied(id);
         if (identity(row.directory) !== row.identity || (await check(row.directory)).branch !== row.branch)
           throw unavailable(id);

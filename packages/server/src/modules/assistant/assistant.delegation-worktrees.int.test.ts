@@ -1,0 +1,291 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  applyDelegationOp,
+  type DelegationChanges,
+  delegateConversationOp,
+  discardDelegationWorktreeOp,
+  ErrorCode,
+  getDelegationChangesOp,
+  DevelopmentWorkspaceKind as Kind,
+  openDevelopmentConversationOp,
+  DevelopmentRole as Role,
+  ServerEventType,
+  stopDelegationOp,
+  updateConversationOp,
+} from '@aw/shared';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
+import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
+import { DATABASE_FILE } from '../../core/db/database.ts';
+import { backendCommitter, runGit } from '../git/index.ts';
+
+let app: TestApp;
+let projectId: string;
+let root: string;
+beforeEach(async () => {
+  app = await createTestApp();
+  const { project, repo } = await addProject(app, { files: { 'shared.txt': 'main\n', '.gitignore': '.env\n' } });
+  projectId = project.id;
+  root = repo.path;
+});
+afterEach(async () => app.close());
+
+const git = async (cwd: string, ...args: string[]) => (await runGit([...backendCommitter(), ...args], { cwd })).stdout;
+const write = (dir: string, name: string, content: string) => writeFile(join(dir, name), content);
+const read = (dir: string, name: string) => readFile(join(dir, name), 'utf8');
+const childInput = (id: string) => ({
+  id,
+  requestId: randomUUID(),
+  goal: '修订说明',
+  expected: '文件明细',
+  agentId: Role.Build,
+  allowWrite: true,
+  isolated: true,
+});
+async function open(kind: Kind = Kind.Isolated) {
+  const { body: c } = await app.call(openDevelopmentConversationOp, { projectId, kind, agentId: Role.Build });
+  return { id: c.id, workspace: app.app.services.assistant.workspaceOf(c.id) };
+}
+async function delegate(id: string) {
+  const { status, body: job } = await app.call(delegateConversationOp, childInput(id));
+  expect(status).toBe(201);
+  if (app.app.services.assistant.get(job.childId).busy)
+    await waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (c) => c.id === job.childId && !c.busy);
+  return { job, ref: { id, delegationId: job.id } };
+}
+function selection({ target, revision }: DelegationChanges) {
+  if (!target || !revision) throw new Error('Missing apply destination');
+  return { target: { projectId: target.projectId, workspaceId: target.workspaceId }, revision };
+}
+async function tip(directory: string, text: string) {
+  await write(directory, 'shared.txt', text);
+  await git(directory, 'add', 'shared.txt');
+  await git(directory, 'commit', '-m', 'Set branch marker');
+  return git(directory, 'rev-parse', 'HEAD');
+}
+async function evidence(directory: string) {
+  return Promise.all([
+    git(directory, 'branch', '--show-current'),
+    git(directory, 'rev-parse', 'HEAD'),
+    git(directory, 'diff', '--cached'),
+    git(directory, 'status', '--porcelain'),
+    read(directory, 'shared.txt'),
+  ]);
+}
+
+it('从父实际提交派生，未提交和未跟踪文件不带入；预检冲突和应用均不碰旁支、主目录或子树暂存区', async () => {
+  const other = (await open()).workspace.directory;
+  const parent = await open();
+  const current = parent.workspace.directory;
+  await tip(other, 'WA\n');
+  await write(other, 'shared.txt', 'WA pending\n');
+  await git(other, 'add', 'shared.txt');
+  await write(root, 'shared.txt', 'main pending\n');
+  const head = await tip(current, 'WB committed\n');
+  await write(current, 'shared.txt', 'WB pending\n');
+  await write(current, 'private.txt', 'not part of HEAD');
+  const { job, ref } = await delegate(parent.id);
+  expect(await read(job.directory, 'shared.txt')).toBe('WB committed\n');
+  expect(existsSync(join(job.directory, 'private.txt'))).toBe(false);
+  expect(await git(job.directory, 'rev-parse', 'HEAD')).toBe(head);
+  await write(job.directory, 'shared.txt', 'child\n');
+  await write(job.directory, 'new.txt', 'staged');
+  await git(job.directory, 'add', 'new.txt');
+  await write(job.directory, 'new.txt', 'unstaged');
+  const before = await Promise.all([root, other, job.directory].map(evidence));
+  const view = await app.call(getDelegationChangesOp, ref);
+  expect(view.body).toMatchObject({
+    baseSha: head,
+    blocked: 'conflict',
+    revision: null,
+    target: { projectId, workspaceId: parent.workspace.id, directory: current, head },
+  });
+  expect((await app.call(applyDelegationOp, { ...ref, release: true })).body).toMatchObject({
+    error: { code: ErrorCode.GitCommandFailed },
+  });
+  expect(await read(current, 'shared.txt')).toBe('WB pending\n');
+  expect(existsSync(join(current, 'new.txt'))).toBe(false);
+  await write(current, 'shared.txt', 'WB committed\n');
+  const confirmed = selection((await app.call(getDelegationChangesOp, ref)).body);
+  await write(job.directory, 'new.txt', 'later');
+  expect((await app.call(applyDelegationOp, { ...ref, ...confirmed })).status).toBe(409);
+  expect(existsSync(join(current, 'new.txt'))).toBe(false);
+  await write(job.directory, 'new.txt', 'unstaged');
+  const result = await app.call(applyDelegationOp, { ...ref, ...confirmed });
+  expect(result.body).toMatchObject({ appliedFiles: ['new.txt', 'shared.txt'], released: false });
+  expect((await app.call(getDelegationChangesOp, ref)).body.blocked).toBe('present');
+  expect(await read(current, 'shared.txt')).toBe('child\n');
+  expect(await read(current, 'new.txt')).toBe('unstaged');
+  expect(await read(current, 'private.txt')).toBe('not part of HEAD');
+  expect(await Promise.all([root, other, job.directory].map(evidence))).toEqual(before);
+});
+
+it('重启后以原来源核对同路径替换、工作区释放，保留子树差异且不回落主目录', async () => {
+  const { id, workspace } = await open();
+  const { job, ref } = await delegate(id);
+  await write(job.directory, 'new.txt', 'local child data');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  const { dataDir } = app;
+  await app.close();
+  app = await createTestApp({ dataDir });
+  expect(selection((await app.call(getDelegationChangesOp, ref)).body)).toEqual(selected);
+  const prior = workspace.directory + '-old';
+  await rename(workspace.directory, prior);
+  await mkdir(workspace.directory);
+  await copyFile(join(prior, '.git'), join(workspace.directory, '.git'));
+  const check = async () => {
+    const preview = await app.call(getDelegationChangesOp, ref);
+    expect(preview.body).toMatchObject({ files: [{ path: 'new.txt' }], blocked: 'unavailable', revision: null });
+    expect((await app.call(applyDelegationOp, { ...ref, ...selected, release: true })).status).toBe(409);
+    expect(existsSync(join(root, 'new.txt'))).toBe(false);
+    expect(existsSync(join(workspace.directory, 'new.txt'))).toBe(false);
+    expect(await read(job.directory, 'new.txt')).toBe('local child data');
+  };
+  await check();
+  await rename(workspace.directory, prior + '-replacement');
+  await rename(prior, workspace.directory);
+  await app.app.services.assistant.development.release(workspace.id);
+  await check();
+});
+
+it('原父目录更换分支或降为只读后，不允许用旧预览或旧的同项目调用直接写回', async () => {
+  const { id } = await open(Kind.Direct);
+  const { job, ref } = await delegate(id);
+  await write(job.directory, 'new.txt', 'child');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  await git(root, 'switch', '-c', 'moved');
+  for (const input of [ref, { ...ref, ...selected }])
+    expect((await app.call(applyDelegationOp, input)).status).toBe(409);
+  await git(root, 'switch', 'main');
+  expect((await app.call(updateConversationOp, { id, agentId: Role.Readonly })).status).toBe(200);
+  expect((await app.call(getDelegationChangesOp, ref)).body.blocked).toBe('scope');
+  expect((await app.call(applyDelegationOp, { ...ref, ...selected })).status).toBe(403);
+  expect(existsSync(join(root, 'new.txt'))).toBe(false);
+});
+
+it('父或子任一目录被其他会话占用时，不覆盖或释放既有租约', async () => {
+  const { id } = await open(Kind.Direct);
+  const { job, ref } = await delegate(id);
+  const { writes } = app.app.services.assistant.development;
+  await write(job.directory, 'new.txt', 'child');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  for (const directory of [root, job.directory]) {
+    const owner = randomUUID();
+    writes.claim(owner, directory);
+    try {
+      expect((await app.call(getDelegationChangesOp, ref)).body.blocked).toBe('busy');
+      const result = await app.call(applyDelegationOp, { ...ref, ...selected });
+      expect(result.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+      expect(writes.holder(directory)).toBe(owner);
+      expect(writes.holder(directory === root ? job.directory : root)).toBeUndefined();
+      expect(existsSync(join(root, 'new.txt'))).toBe(false);
+    } finally {
+      writes.release(owner);
+    }
+  }
+});
+
+it('合回成功但子树还有未纳入补丁的忽略文件时，保留原工作树和本地资料', async () => {
+  const { id } = await open();
+  const { job, ref } = await delegate(id);
+  await write(job.directory, 'new.txt', 'child');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  await write(job.directory, '.env', 'local');
+  const applied = await app.call(applyDelegationOp, { ...ref, ...selected, release: true });
+  expect(applied.body).toEqual({ appliedFiles: ['new.txt'], released: false, empty: false });
+  expect(await read(job.directory, '.env')).toBe('local');
+});
+
+it('子树换到非登记分支后，预览保留差异，应用和清理均拒绝', async () => {
+  const { id, workspace } = await open();
+  const { job, ref } = await delegate(id);
+  await write(job.directory, 'pending.txt', 'child');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  await git(job.directory, 'switch', '-c', 'different-child');
+  const preview = await app.call(getDelegationChangesOp, ref);
+  expect(preview.body).toMatchObject({
+    branch: 'different-child',
+    blocked: 'unavailable',
+    revision: null,
+    files: [{ path: 'pending.txt' }],
+  });
+  expect((await app.call(applyDelegationOp, { ...ref, ...selected, release: true })).status).toBe(409);
+  expect((await app.call(discardDelegationWorktreeOp, ref)).status).toBe(409);
+  expect(await read(job.directory, 'pending.txt')).toBe('child');
+  for (const path of [root, workspace.directory]) expect(existsSync(join(path, 'pending.txt'))).toBe(false);
+});
+
+it('合回最终文件后仍保留子树独有的暂存版本', async () => {
+  const { id, workspace } = await open();
+  const { job, ref } = await delegate(id);
+  await write(job.directory, 'shared.txt', 'staged only');
+  await git(job.directory, 'add', 'shared.txt');
+  await write(job.directory, 'shared.txt', 'final');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  const result = await app.call(applyDelegationOp, { ...ref, ...selected, release: true });
+  expect(result.body).toMatchObject({ appliedFiles: ['shared.txt'], released: false });
+  expect(await read(workspace.directory, 'shared.txt')).toBe('final');
+  expect(await read(root, 'shared.txt')).toBe('main\n');
+  expect(await read(job.directory, 'shared.txt')).toBe('final');
+  expect(await git(job.directory, 'show', ':shared.txt')).toBe('staged only');
+});
+
+it('父目录仍有未解决的合并冲突时，不能绕过预检应用其他文件', async () => {
+  const { id } = await open(Kind.Direct);
+  const { job, ref } = await delegate(id);
+  await write(job.directory, 'pending.txt', 'child');
+  await git(root, 'switch', '-c', 'other');
+  await tip(root, 'other');
+  await git(root, 'switch', 'main');
+  await tip(root, 'ours');
+  const merge = await runGit([...backendCommitter(), 'merge', 'other'], { cwd: root, okExitCodes: [1] });
+  expect(merge.exitCode).toBe(1);
+  const prior = await evidence(root);
+  const preview = await app.call(getDelegationChangesOp, ref);
+  expect(preview.body).toMatchObject({ blocked: 'conflict', revision: null });
+  expect((await app.call(applyDelegationOp, ref)).body).toMatchObject({ error: { code: ErrorCode.GitCommandFailed } });
+  expect(await evidence(root)).toEqual(prior);
+  expect(existsSync(join(root, 'pending.txt'))).toBe(false);
+  expect(await read(job.directory, 'pending.txt')).toBe('child');
+});
+
+it('旧记录保留同项目 API，仍拒绝模型或 REST 伪造的内部定位', async () => {
+  const { id } = await open(Kind.Direct);
+  const { job, ref } = await delegate(id);
+  await write(job.directory, 'old.txt', 'legacy');
+  const db = new DatabaseSync(join(app.dataDir, DATABASE_FILE));
+  try {
+    db.prepare('UPDATE assistant_delegations SET checkout=NULL WHERE id=?').run(job.id);
+  } finally {
+    db.close();
+  }
+  expect((await app.call(applyDelegationOp, ref)).body.appliedFiles).toEqual(['old.txt']);
+  expect(await read(root, 'old.txt')).toBe('legacy');
+  for (const extra of [
+    { delegationSource: { directory: root } },
+    { targetProjectId: 'other' },
+    { checkout: { directory: root } },
+  ]) {
+    expect((await app.call(delegateConversationOp, { ...childInput(id), ...extra })).status).toBe(400);
+  }
+});
+
+it('完成的中间委派还有运行中的后代时，祖先工作树不能被释放', async () => {
+  const { id, workspace } = await open();
+  const { job } = await delegate(id);
+  app.fake.enqueue(script().hang());
+  const nested = await app.call(delegateConversationOp, childInput(job.childId));
+  expect(nested.status).toBe(201);
+  await expect(app.app.services.assistant.development.release(workspace.id)).rejects.toMatchObject({
+    code: ErrorCode.AssistantWorkspaceBusy,
+  });
+  expect((await app.call(stopDelegationOp, { id })).status).toBe(204);
+  await app.app.services.assistant.development.release(workspace.id);
+  expect(existsSync(workspace.directory)).toBe(false);
+});

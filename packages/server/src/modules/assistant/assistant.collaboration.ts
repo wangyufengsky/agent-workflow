@@ -1,22 +1,13 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
   AppError,
   ASSISTANT_TITLE_MAX_CHARS,
   AssistantPage,
-  applyDelegationOp,
   type DelegationDTO,
-  DiffFileStatus,
   delegateConversationOp,
   delegationCallSchema,
-  discardDelegationWorktreeOp,
   ErrorCode,
-  getDelegationChangesOp,
-  DevelopmentWorkspaceKind as Kind,
   listDelegationsOp,
   MAX_AUTO_PEER_TURNS,
-  DevelopmentRole as Role,
   ServerEventType,
   AssistantTurnStatus as Status,
   stopDelegationOp,
@@ -25,9 +16,10 @@ import {
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { implement } from '../../core/operations/operations.ts';
-import { gitProcessEnvironment, parseNameStatus, parseNumstat, readHead, runGit } from '../git/index.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
 import { denied, jobFor } from './assistant.collaboration-scope.ts';
+import { prepareDelegation } from './assistant.delegation-source.ts';
+import { createDelegationWorktrees } from './assistant.delegation-worktrees.ts';
 import { visibleAssistantMessages } from './assistant.recovery-context.ts';
 import type { AssistantService, AssistantServiceDeps, PeerTurn } from './assistant.service.ts';
 import type { SessionPeers } from './assistant.session-messages.ts';
@@ -42,7 +34,7 @@ export function createCollaboration(
   assistant: AssistantService,
   peers: SessionPeers,
 ) {
-  const { db, unit, clock, events, locks, projects } = deps;
+  const { db, unit, clock, events } = deps;
   const starting = new Map<string, { parentId: string; request: Promise<DelegationDTO>; cancel: AbortController }>();
   // 只监听已启动委派的子会话。改名、保存角色等更新不必逐个查询历史委派。
   const onIdle = new Map<string, (status: Status | undefined) => void>();
@@ -68,21 +60,8 @@ export function createCollaboration(
       )
       .all();
   }
-  function workspaceIdOf(conversationId: string) {
-    return (
-      db.select({ workspaceId: chats.workspaceId }).from(chats).where(eq(chats.id, conversationId)).get()
-        ?.workspaceId ?? null
-    );
-  }
-  /** 只有独立于父会话的隔离工作树才算子会话自有的隔离工作区，避免误把共享的父级隔离工作区当成可丢弃/可应用的子工作树。 */
-  function ownedIsolatedMeta(job: Job, childWorkspaceId?: string | null, parentWorkspaceId?: string | null) {
-    const resolvedChild = childWorkspaceId !== undefined ? childWorkspaceId : workspaceIdOf(job.childId);
-    if (!resolvedChild) return undefined;
-    const resolvedParent = parentWorkspaceId !== undefined ? parentWorkspaceId : workspaceIdOf(job.parentId);
-    if (resolvedParent === resolvedChild) return undefined;
-    const meta = assistant.development.workspaceMeta(resolvedChild);
-    return meta?.kind === Kind.Isolated ? meta : undefined;
-  }
+  const worktrees = createDelegationWorktrees(deps, assistant, find);
+  const { workspaceIdOf, ownedIsolatedMeta } = worktrees;
   function dto(
     job: Job,
     removed = false,
@@ -107,6 +86,7 @@ export function createCollaboration(
       isolated: ownedIsolated !== undefined,
       workspaceId: meta?.id ?? null,
       workspaceReleased: ownedIsolated ? ownedIsolated.released : false,
+      ...(job.checkout && !job.checkout.isolated && !job.checkout.source.workspaceId && { direct: true }),
       createdAt,
       finishedAt,
       outcome,
@@ -195,39 +175,30 @@ export function createCollaboration(
   async function openChild(input: Delegation) {
     const { id, agentId, targetProjectId, attachmentIds } = input;
     const parent = assistant.get(id);
-    const workspace =
-      parent.workspace && (!targetProjectId || targetProjectId === parent.projectId)
-        ? assistant.workspaceOf(id)
-        : undefined;
-    const projectId = targetProjectId ?? workspace?.projectId;
+    const projectId = targetProjectId ?? parent.workspace?.projectId;
     if (!projectId) throw denied();
     if (targetProjectId) peers.nextHop(id);
     const mode = assistant.permissionMode(id);
     const agent = assistant.development.agents.find(agentId, projectId);
-    if (agent.role === Role.Build && (!input.allowWrite || (parent.agent && parent.agent.role !== Role.Build)))
-      throw denied();
     if (attachmentIds?.length) {
       const owned = new Set(assistant.listAttachments(id).map((a) => a.id));
       if (attachmentIds.some((a) => !owned.has(a))) throw denied();
     }
-    const target = input.isolated
-      ? { kind: Kind.Isolated, ref: workspace ? (await readHead(workspace.directory)).commit : 'HEAD' }
-      : workspace
-        ? { kind: workspace.kind, workspaceId: workspace.id }
-        : { kind: Kind.Direct };
+    const { source, workspace } = await prepareDelegation(db, assistant, input, agent, mode);
     const child = await assistant.openDevelopment({
-      ...target,
+      kind: workspace.kind,
+      workspaceId: workspace.id,
       projectId,
       agentId,
       modelPreference: agent.modelPreference ?? parent.modelPreference,
       permissionMode: mode,
     });
-    return { child, mode, agent };
+    return { child, mode, agent, source };
   }
 
   async function create(input: Delegation, signal: AbortSignal) {
     const { id, requestId, targetProjectId, goal, expected } = input;
-    const { child, mode, agent } = await openChild(input);
+    const { child, mode, agent, source } = await openChild(input);
     const childWorkspace = assistant.workspaceOf(child.id);
     const row = {
       id: requestId,
@@ -238,6 +209,7 @@ export function createCollaboration(
       goal,
       expected,
       directory: childWorkspace.directory,
+      checkout: { source, workspaceId: childWorkspace.id, isolated: input.isolated },
       role: agent.role,
       agent: agent.name,
       mode,
@@ -336,144 +308,12 @@ export function createCollaboration(
     }
     await Promise.all([...active.map(cancel), ...pending]);
   }
-  async function withWorktreeIndex<T>(directory: string, run: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
-    const temp = await mkdtemp(join(tmpdir(), 'aw-delegation-index-'));
-    try {
-      const env = { ...gitProcessEnvironment(), GIT_INDEX_FILE: join(temp, 'index') };
-      await runGit(['read-tree', 'HEAD'], { cwd: directory, env });
-      await runGit(['add', '-A'], { cwd: directory, env });
-      return await run(env);
-    } finally {
-      await rm(temp, { recursive: true, force: true });
-    }
-  }
-  const DIFF_STATUS_CODE: Record<DiffFileStatus, string> = {
-    [DiffFileStatus.Added]: 'A ',
-    [DiffFileStatus.Modified]: 'M ',
-    [DiffFileStatus.Deleted]: 'D ',
-    [DiffFileStatus.Renamed]: 'R ',
-  };
-  function resolveActiveIsolated(id: string, delegationId: string, requireIdle: boolean) {
-    const job = find(delegationId);
-    if (!job || job.parentId !== id)
-      throw new AppError(ErrorCode.AssistantDelegationMissing, 'Delegation does not belong to this conversation');
-    const child = assistant.get(job.childId);
-    if (requireIdle && child.busy)
-      throw new AppError(ErrorCode.AssistantWorkspaceBusy, 'Child delegation conversation is still busy', {
-        delegationId,
-        childId: job.childId,
-      });
-    const childMeta = ownedIsolatedMeta(job);
-    if (!childMeta || childMeta.released)
-      throw new AppError(
-        ErrorCode.AssistantWorkspaceUnavailable,
-        'Delegation does not own an active isolated worktree',
-        { delegationId, childId: job.childId },
-      );
-    return { job, childMeta, childWorkspace: assistant.development.active(childMeta.id, childMeta.projectId) };
-  }
-  async function delegationChanges({ id, delegationId }: { id: string; delegationId: string }) {
-    const { childMeta, childWorkspace } = resolveActiveIsolated(id, delegationId, false);
-    return locks.run(childMeta.repoPath, async () => {
-      const head = await readHead(childWorkspace.directory);
-      const files = await withWorktreeIndex(childWorkspace.directory, async (env) => {
-        const [names, counts] = await Promise.all([
-          runGit(['diff', '--name-status', '-z', '-M', '--cached', childMeta.baseSha], {
-            cwd: childWorkspace.directory,
-            env,
-            verbatim: true,
-          }),
-          runGit(['diff', '--numstat', '-z', '-M', '--cached', childMeta.baseSha], {
-            cwd: childWorkspace.directory,
-            env,
-            verbatim: true,
-          }),
-        ]);
-        const statMap = parseNumstat(counts.stdout);
-        return parseNameStatus(names.stdout).map((entry) => {
-          const stat = statMap.get(entry.path);
-          return {
-            code: DIFF_STATUS_CODE[entry.status],
-            path: entry.path,
-            ...(entry.oldPath !== undefined && { oldPath: entry.oldPath }),
-            original: false,
-            ...(stat && stat.additions !== null && { additions: stat.additions }),
-            ...(stat && stat.deletions !== null && { deletions: stat.deletions }),
-          };
-        });
-      });
-      return { branch: head.branch ?? null, commit: head.commit, files };
-    });
-  }
-  async function applyDelegation({
-    id,
-    delegationId,
-    release,
-  }: {
-    id: string;
-    delegationId: string;
-    release?: boolean | undefined;
-  }) {
-    const { job, childMeta, childWorkspace } = resolveActiveIsolated(id, delegationId, true);
-    const parent = assistant.get(id);
-    const targetDir =
-      parent.workspace && (!job.targetProjectId || job.targetProjectId === parent.projectId)
-        ? assistant.workspaceOf(id).directory
-        : projects.getRecord(childMeta.projectId).repoPath;
-
-    const { appliedFiles, empty } = await locks.run(childMeta.repoPath, async () => {
-      assistant.development.writes.claim(id, targetDir);
-      try {
-        return await withWorktreeIndex(childWorkspace.directory, async (env) => {
-          const names = await runGit(['diff', '--name-only', '-z', '--cached', childMeta.baseSha], {
-            cwd: childWorkspace.directory,
-            env,
-            verbatim: true,
-          });
-          const appliedFiles = names.stdout.split('\0').filter(Boolean);
-          if (appliedFiles.length === 0) return { appliedFiles, empty: true };
-          const diff = await runGit(['diff', '--binary', '--cached', childMeta.baseSha], {
-            cwd: childWorkspace.directory,
-            env,
-            verbatim: true,
-          });
-          const patch = diff.stdout;
-          try {
-            await runGit(['apply', '--check', '--whitespace=nowarn'], { cwd: targetDir, input: patch });
-          } catch (error) {
-            const stderr =
-              error instanceof AppError && typeof error.details?.stderr === 'string'
-                ? error.details.stderr
-                : error instanceof Error
-                  ? error.message
-                  : String(error);
-            throw new AppError(
-              ErrorCode.GitCommandFailed,
-              '子会话改动与当前工作区存在冲突，未能自动应用，请打开子会话核对改动后手动合并。',
-              { delegationId, stderr },
-            );
-          }
-          await runGit(['apply', '--whitespace=nowarn'], { cwd: targetDir, input: patch });
-          return { appliedFiles, empty: false };
-        });
-      } finally {
-        assistant.development.writes.release(id);
-      }
-    });
-
-    if (release === true) await assistant.development.discard(childMeta.id, job.childId);
-    assistant.publish(id);
-    assistant.publish(job.childId);
-    return { appliedFiles, released: Boolean(release), empty };
-  }
-  async function discardDelegationWorktree({ id, delegationId }: { id: string; delegationId: string }) {
-    const { job, childMeta } = resolveActiveIsolated(id, delegationId, true);
-    await assistant.development.discard(childMeta.id, job.childId);
-    assistant.publish(id);
-    assistant.publish(job.childId);
-  }
   return {
-    delegated: implement(delegated, delegate),
+    delegated: implement(delegated, (input) => {
+      // 旧确认卡未保存获准位置。重放已派发的工作仍由原请求键返回，未落地的写入需重新申请。
+      if (input.allowWrite && !input.delegationSource && !find(input.requestId)) throw denied();
+      return delegate(input);
+    }),
     progress(parentId: string, requestId: string) {
       const row = find(requestId);
       if (!row) return;
@@ -519,9 +359,7 @@ export function createCollaboration(
       }),
       implement(delegateConversationOp, delegate),
       implement(stopDelegationOp, ({ id, delegationId }) => stop(id, delegationId)),
-      implement(getDelegationChangesOp, delegationChanges),
-      implement(applyDelegationOp, applyDelegation),
-      implement(discardDelegationWorktreeOp, discardDelegationWorktree),
+      ...worktrees.operations,
     ],
   };
 }

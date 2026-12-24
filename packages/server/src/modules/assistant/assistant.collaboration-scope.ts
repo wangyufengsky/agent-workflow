@@ -7,7 +7,7 @@ import {
   PermissionMode,
   workspaceToolNamesSchema,
 } from '@aw/shared';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
 import {
   assistantMcpGrantsTable as grants,
@@ -21,6 +21,29 @@ export const withinMode = (current: PermissionMode, requested: PermissionMode) =
 export const denied = () =>
   new AppError(ErrorCode.AssistantDelegationScope, 'Delegation would exceed the selected workspace or role');
 export const jobFor = (db: DbExecutor, id: string) => db.select().from(jobs).where(eq(jobs.childId, id)).get();
+
+/** 清理父工作区前也要保护经过已结束中间节点的活动委派。 */
+export function hasActiveDescendants(db: DbExecutor, workspaceId: string) {
+  return (
+    db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(
+        and(
+          isNull(jobs.finishedAt),
+          sql`${jobs.parentId} IN (
+      WITH RECURSIVE subtree(id) AS (
+        SELECT id FROM ${chats} WHERE workspace_id = ${workspaceId}
+        UNION
+        SELECT child_id FROM ${jobs} JOIN subtree ON parent_id = subtree.id
+      )
+      SELECT id FROM subtree
+    )`,
+        ),
+      )
+      .get() !== undefined
+  );
+}
 
 // 多会话同时修改时，取所有委派路径中最严格的限制；删除父会话时同样保留祖先的限制。
 function ceiling(db: DbExecutor, ids: string[], build: boolean, mode: PermissionMode) {

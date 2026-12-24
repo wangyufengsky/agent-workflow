@@ -1,4 +1,4 @@
-import type { AssistantTurnStatus, DevelopmentRole, PermissionMode } from '@aw/shared';
+import type { AssistantTurnStatus, DelegationSource, DevelopmentRole, PermissionMode } from '@aw/shared';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { assistantConversationsTable } from './assistant.table.ts';
 
@@ -9,6 +9,12 @@ export const assistantDelegationsTable = sqliteTable(
     id: text('id').primaryKey(),
     sourceSeq: integer('source_seq'),
     targetProjectId: text('target_project_id'),
+    // 区分共享父工作区和子会话自有工作树。旧记录没有可靠的物理身份，不从当前主目录补写。
+    checkout: text('checkout', { mode: 'json' }).$type<{
+      source: DelegationSource;
+      workspaceId: string;
+      isolated: boolean;
+    }>(),
     parentId: text('parent_id').notNull(),
     childId: text('child_id').notNull().unique(),
     goal: text('goal').notNull(),

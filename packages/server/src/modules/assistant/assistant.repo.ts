@@ -234,6 +234,7 @@ export function createAssistantRepo(db: DbExecutor) {
         .set({
           sourceSeq: null,
           targetProjectId: null,
+          checkout: null,
           goal: '',
           expected: '',
           directory: '',
