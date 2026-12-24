@@ -21,6 +21,7 @@ import { slideContentSchema, slideNotesSchema } from '../deck/slide.ts';
 import { deckUnderstandingSchema, outlineSlideSchema } from '../mcp/submit-outline.ts';
 import { attemptSummarySchema } from './attempts.ts';
 import { readWebsiteRequestSchema } from './browser.ts';
+import { codeLocationSchema, codeSourceFields, singleCodeSource } from './code-source.ts';
 import { modelChoiceSchema } from './knowledge.ts';
 
 const projectRef = z.object({ id: z.string(), name: z.string() });
@@ -43,6 +44,7 @@ export type DeckSlideDTO = z.infer<typeof deckSlideSchema>;
 
 /** One AI work on the PPT (23 §3 `deck_runs`); its status is its attempt's. */
 export const deckRunSchema = z.object({
+  codeLocation: codeLocationSchema.optional(),
   id: z.string(),
   kind: deckRunKindSchema,
   /** Pages it makes or revises (slide ids); empty for an outline. */
@@ -72,6 +74,7 @@ export type DeckMaterialDTO = z.infer<typeof deckMaterialSchema>;
 
 export const deckSchema = z.object({
   id: z.string(),
+  workspaceId: z.uuid().optional(),
   title: z.string(),
   brief: z.string(),
   theme: themeIdSchema,
@@ -92,6 +95,7 @@ export type DeckDTO = z.infer<typeof deckSchema>;
 
 export const deckSummarySchema = z.object({
   id: z.string(),
+  workspaceId: z.uuid().optional(),
   title: z.string(),
   theme: themeIdSchema,
   templateId: z.string().nullable(),
@@ -134,19 +138,27 @@ export type DeckMaterialInput = z.infer<typeof deckMaterialInputSchema>;
 
 const instruction = z.string().trim().min(1).max(DECK_INSTRUCTION_MAX_CHARS);
 
-export const createDeckRequestSchema = z.object({
-  brief: z.string().trim().min(1).max(DECK_BRIEF_MAX_CHARS),
-  /** The project whose code the AI may read; taken from a task or conversation material when left out. */
-  projectId: z.string().optional(),
-  materials: z.array(deckMaterialInputSchema).max(DECK_MATERIALS_MAX).default([]),
-  /** Left out: the AI decides. */
-  slideCount: z.number().int().min(1).max(DECK_MAX_SLIDES).optional(),
-  /** Left out: the default template when configured, otherwise the app's current theme. */
-  theme: themeIdSchema.optional(),
-  /** Omitted: use default imported template if configured; null: explicitly use a built-in theme. */
-  templateId: z.string().min(1).nullable().optional(),
-  model: modelChoiceSchema,
-});
+export const createDeckRequestSchema = z
+  .strictObject({
+    brief: z.string().trim().min(1).max(DECK_BRIEF_MAX_CHARS),
+    /** The project whose code the AI may read; taken from a task or conversation material when left out. */
+    projectId: z
+      .string()
+      .optional()
+      .describe(
+        'AW project ID for reading code. Linked tasks, artifacts, Q&A, designs and reviews imply their project. Omit project and workspace for text, files or web only.',
+      ),
+    ...codeSourceFields,
+    materials: z.array(deckMaterialInputSchema).max(DECK_MATERIALS_MAX).default([]),
+    /** Left out: the AI decides. */
+    slideCount: z.number().int().min(1).max(DECK_MAX_SLIDES).optional(),
+    /** Left out: the default template when configured, otherwise the app's current theme. */
+    theme: themeIdSchema.optional(),
+    /** Omitted: use default imported template if configured; null: explicitly use a built-in theme. */
+    templateId: z.string().min(1).nullable().optional(),
+    model: modelChoiceSchema,
+  })
+  .superRefine(singleCodeSource);
 export type CreateDeckRequest = z.infer<typeof createDeckRequestSchema>;
 
 export const updateDeckRequestSchema = z.object({

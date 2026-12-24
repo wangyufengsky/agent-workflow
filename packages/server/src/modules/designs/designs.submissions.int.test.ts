@@ -55,6 +55,7 @@ it('设计提交经真实 MCP 落库，拒绝错误章节，保留重写前快�
       id: designId,
       projectId: project.id,
       title: '源码设计',
+      workspaceId: null,
       depth: DesignDepth.Standard,
       templateKey: template.key,
       templateSnapshot: {

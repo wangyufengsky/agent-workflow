@@ -561,6 +561,8 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   afterSlideId: PPT_COPY.insertAfter,
   toSeq: '移到第几页',
   checkout: '目标工作树',
+  workspaceId: '代码工作区',
+  main: '使用项目主目录',
   paths: '文件',
   message: '提交信息',
   branch: '分支',

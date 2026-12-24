@@ -1,5 +1,7 @@
 import {
   AppError,
+  askKnowledgeOp,
+  createDeckOp,
   DevelopmentWorkspaceKind,
   ErrorCode,
   GitCheckoutKind,
@@ -8,28 +10,52 @@ import {
   gitMergeOp,
   gitMergeWithAiOp,
   gitReviewTargetInputSchema,
+  hasCodeSource,
+  knowledgeSourcesSchema,
+  listDesignTemplatesOp,
   listGitReviewsOp,
   type OperationContract,
   OperationRisk,
   startGitReviewOp,
 } from '@aw/shared';
 import type { DbExecutor } from '../../core/db/database.ts';
+import type { DecksService } from '../decks/index.ts';
 import { mergeSource, resolveCommit } from '../git/index.ts';
+import { invalidArguments } from './assistant.app-tools.ts';
 import { denied, jobFor } from './assistant.collaboration-scope.ts';
 import type { Conversation } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
+
+function usesFiles(contract: OperationContract, input: Record<string, unknown>) {
+  if (contract.id !== askKnowledgeOp.id || input.sources === undefined) return true;
+  const { code, docs } = knowledgeSourcesSchema.parse(input.sources);
+  return code || docs;
+}
 
 /** 先区分业务对象和工作树，再从服务端补齐允许缺省的参数。HTTP 按原契约直接走领域服务。 */
 export async function operationTarget(
   db: DbExecutor,
   development: AssistantService['development'],
+  decks: Pick<DecksService, 'materialProject'>,
   c: Conversation,
   contract: OperationContract,
   given: Record<string, unknown>,
 ) {
   const key = contract.projectContext;
   if (!key) return given;
-  const id = given[key] ?? c.projectId;
+  const codeSource = hasCodeSource(contract);
+  // 通用文稿和冻结资料有自己的归属。没有提出项目代码请求时不能因当前在项目对话中就扩大读取权限。
+  const unspecified = given.workspaceId === undefined && given.main === undefined;
+  let id = given[key];
+  if (contract.id === createDeckOp.id && id === undefined) {
+    const draft = createDeckOp.input.safeParse(given);
+    if (!draft.success) throw invalidArguments(draft.error);
+    // 关联任务、问答等对象也可能引入项目。网页与附件只在批准后生成资料快照。
+    id = decks.materialProject(draft.data.materials);
+    if (id === undefined && unspecified) return given;
+  }
+  id ??= c.projectId;
+  if (contract.id === listDesignTemplatesOp.id && id == null && unspecified) return given;
   if (typeof id !== 'string' || !id)
     throw new AppError(ErrorCode.ValidationFailed, 'Specify the AW project ID', {
       issues: [{ path: [key], message: 'AW project ID is required outside a project conversation' }],
@@ -38,11 +64,25 @@ export async function operationTarget(
   const review = contract.id === startGitReviewOp.id ? gitReviewTargetInputSchema.parse(given.target) : undefined;
   if (
     delegated &&
-    (c.projectId !== id || (contract.risk !== OperationRisk.Read && !contract.input.shape.checkout && !review))
+    (c.projectId !== id ||
+      (contract.risk !== OperationRisk.Read && !contract.input.shape.checkout && !review && !codeSource))
   )
     throw denied();
   const input = { ...given, [key]: id };
   const own = c.projectId === id ? c.workspaceId : null;
+  if (codeSource) {
+    const parsed = contract.input.safeParse(input);
+    if (!parsed.success) throw invalidArguments(parsed.error);
+    if (!usesFiles(contract, input) && unspecified) return input;
+    const workspaceId = given.main === true ? null : (given.workspaceId ?? own);
+    if (delegated && workspaceId !== own) throw denied();
+    if (typeof workspaceId === 'string') {
+      await development.resolveCheckout(id, workspaceId);
+      return { ...input, workspaceId };
+    }
+    if (unspecified) await requireSelection(development, id, ['workspaceId'], 'workspaceId or main=true');
+    return input;
+  }
   const source = () => development.resolveCheckout(id, own ?? undefined);
   if (contract.id === listGitReviewsOp.id && typeof given.to === 'string') {
     return { ...input, to: await resolveCommit((await source()).directory, given.to) };
@@ -86,24 +126,31 @@ export async function operationTarget(
     return review
       ? { ...input, target: { ...review, workspaceId: own } }
       : { ...input, checkout: { kind: GitCheckoutKind.Workspace, workspaceId: own } };
+  await requireSelection(
+    development,
+    id,
+    review ? ['target', 'workspaceId'] : ['checkout'],
+    review ? 'target.workspaceId or target.main=true' : 'checkout',
+  );
+  return review
+    ? { ...input, target: { ...review, main: true } }
+    : { ...input, checkout: { kind: GitCheckoutKind.Main } };
+}
+
+async function requireSelection(
+  development: AssistantService['development'],
+  id: string,
+  path: string[],
+  field: string,
+) {
   const options = (await development.choices(id)).filter((w) => w.kind === DevelopmentWorkspaceKind.Isolated);
   if (options.length)
     throw new AppError(
       ErrorCode.ValidationFailed,
-      review
-        ? 'Several working trees are available. Use worktrees_list and specify target.workspaceId or target.main=true.'
-        : 'Several working trees are available. Use worktrees_list and specify checkout.',
+      `Several working trees are available. Use worktrees_list and specify ${field}.`,
       {
-        issues: [
-          {
-            path: review ? ['target', 'workspaceId'] : ['checkout'],
-            message: 'Select the main checkout or an active workspace ID',
-          },
-        ],
+        issues: [{ path, message: 'Select the main checkout or an active workspace ID' }],
         workspaces: options.map(({ workspaceId, branch, busy }) => ({ workspaceId, branch, busy })),
       },
     );
-  return review
-    ? { ...input, target: { ...review, main: true } }
-    : { ...input, checkout: { kind: GitCheckoutKind.Main } };
 }

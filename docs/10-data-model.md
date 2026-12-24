@@ -357,7 +357,7 @@ payload / response：
 | path | TEXT UNIQUE | |
 | branch | TEXT | |
 | old_repo_path | TEXT NULL | 老侧专用目录预留成功后记入的仓库路径，用于恢复或移除本任务的分离 HEAD 快照 |
-| identity / old_identity | TEXT NULL | 迁移 `0083_bind_git_checkout`。任务检出与对照快照的目录和 Git 控制项身份。新记录按实际创建结果写入。旧记录为空，清理操作开始时取当前身份并在锁内复核 |
+| identity / old_identity | TEXT NULL | 迁移 `0083_bind_git_checkout`。任务检出与对照快照的目录和 Git 控制项身份。新记录按实际创建结果写入。启动时只补记归属唯一、主仓库和检出两端登记、分支与 HEAD 均一致的旧就绪记录。已记录身份不可用新目录覆盖。无法验证的旧行保留历史，不用于现场操作 |
 | base_commit | TEXT | |
 | status | TEXT | `WorktreeStatus` |
 | error | TEXT NULL | |
@@ -435,6 +435,10 @@ payload / response：
 | created_at / updated_at | INTEGER | `updated_at` 随每条消息更新，列表按它倒序 |
 
 索引：`(opencode_session_id)`、`(updated_at)`。
+
+### assistant_app_calls
+
+迁移 `0084_git_review_checkout`。仅保存已通过真实工具和入口校验、准备执行的三元组。主键 `(conversation_id, session_id, call_id)` 依次是 AW 会话、原生会话与原生调用号。随 AW 会话删除。无参数、回执或授权快照。插入成功才进入原业务服务，重复 ID 在进程重启后仍被拒绝。业务成功与否以原确认及领域对象为准。
 
 ### assistant_continuations
 
@@ -549,6 +553,7 @@ payload / response：
 | --- | --- | --- |
 | id | TEXT PK | |
 | project_id | TEXT → projects，CASCADE | |
+| workspace_id | TEXT NULL | 代码与文档的来源工作区。旧问答为空，使用项目仓库。释放工作区保留 ID 与原摘录 |
 | title | TEXT | 第一次提问的首行（`KNOWLEDGE_TITLE_MAX_CHARS`） |
 | sources | TEXT(JSON) | `{ code, docs, database, web, design? }`，创建时保存实际选择，对话开始后固定。旧记录缺少 `design` 按关闭处理（D67） |
 | permission_mode | TEXT NOT NULL DEFAULT `ask` | 对话独立保存权限档位，升级后现有记录默认为 `ask`。模型选择仍保存在每轮对应的尝试。 |
@@ -565,6 +570,7 @@ payload / response：
 | seq | INTEGER | 对话内序号，从 1 起 |
 | question | TEXT | |
 | attempt_id | TEXT → attempts | 这一轮的 `research` 尝试；状态与模型（`model` 列，D67 ④）由它推导，不另存 |
+| code_location | TEXT(JSON) NULL | 专员领取名额时的 `branch` 与 `head`。旧轮次、无代码来源或未启动时可空（0085） |
 | answer | TEXT NULL | `submit_answer` 通过校验后写入 |
 | citations | TEXT(JSON) NULL | `CitationDTO[]`；设计引用包含项目、设计、章节、所读版本、标题与原摘录（18 §6） |
 | created_at / answered_at | INTEGER | |
@@ -742,6 +748,7 @@ payload / response：
 | --- | --- | --- |
 | id | TEXT PK | |
 | project_id | TEXT NULL → projects，SET NULL | AI 可读其代码的项目；删除项目后 PPT 保留 |
+| workspace_id | TEXT NULL | 文稿读取项目代码用的工作区。资料仍由 deck_materials 单独冻结，工作区失效保留其 ID |
 | title | TEXT | 要求的首行，大纲返回后为 AI 给的标题（`title_edited` 时不再改） |
 | title_edited | INTEGER(bool) | 用户改过名 |
 | brief | TEXT | 要求原文 |
@@ -792,6 +799,7 @@ payload / response：
 | deck_id | TEXT → decks，CASCADE | |
 | seq | INTEGER | PPT 内序号，从 1 起 |
 | attempt_id | TEXT → attempts | 这次工作的尝试；类型（大纲 / 页面）、状态与模型由它推导 |
+| code_location | TEXT(JSON) NULL | 项目文稿该次实际启动时的 `branch` 与 `head`，不替代材料快照（0085） |
 | targets | TEXT(JSON) | 目标页 id；大纲为空 |
 | done | TEXT(JSON) | 已提交的目标页 id |
 | instruction | TEXT NULL | 用户的意见或修改要求 |
@@ -805,7 +813,7 @@ payload / response：
 
 | 表 | 字段与关系 | 索引 |
 | --- | --- | --- |
-| `project_designs` | 主键 `id`。可空的 `project_id` 引用 `projects`（SET NULL）。保存标题、分析深度、模板键与模板快照 JSON、阅读风格、主题、排除规则 JSON、复审开关、审批模式（`permission_mode`，迁移 `0063_design_permission_mode`，新旧设计均默认 `ask`）、源码扫描快照 JSON、大纲确认时间、最近导出路径和时间、创建及更新时间。 | `(project_id, updated_at, id)`、`(updated_at, id)` |
+| `project_designs` | 主键 `id`。可空的 `project_id` 引用 `projects`（SET NULL）。可空的 `workspace_id` 固定扫描来源，释放工作区不清空。保存标题、分析深度、模板键与模板快照 JSON、阅读风格、主题、排除规则 JSON、复审开关、审批模式（`permission_mode`，迁移 `0063_design_permission_mode`，新旧设计均默认 `ask`）、源码扫描快照 JSON、大纲确认时间、最近导出路径和时间、创建及更新时间。 | `(project_id, updated_at, id)`、`(updated_at, id)` |
 | `design_sections` | 主键 `id`，`design_id` 引用设计（CASCADE）。顺序 `seq`、是否勾选 `is_selected`（默认 true）、种类、标题、路径范围 JSON、摘要、正文块 JSON（NULL 表示待生成，submodule 保存子模块、归属文件与带证据的功能解读）、复审状态、复审意见 JSON、可空的章节源码哈希覆盖 `source_hashes` JSON（删除或尚不存在的路径记为 null）、上一版内容及原哈希 JSON、更新时间。 | `(design_id, seq)` |
 | `design_files` | 主键 `id`，`design_id` 引用设计（CASCADE），可空的 `section_id` 引用所属章节（SET NULL）。保存项目相对路径、扫描时或相关章节最近一次提交时的内容哈希（部分更新删除时用空串保留原记录）、可空的职责说明、符号列表 JSON、更新时间。 | `(design_id, rel_path)` 唯一，另有 `(design_id, section_id)` |
 | `design_diagrams` | 主键 `id`，`design_id`、`section_id` 分别引用设计及章节（CASCADE）。保存图种类、标题、节点 JSON、边 JSON、更新时间。 | `(design_id, section_id)` |

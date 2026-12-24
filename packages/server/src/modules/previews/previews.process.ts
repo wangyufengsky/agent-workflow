@@ -66,6 +66,7 @@ export type RunningPreview = {
 export type LaunchInput = {
   directory: string;
   config: ProjectPreview | { readyPath: string; command: (port: number) => PreviewCommand };
+  beforeSpawn?: () => void;
   onLaunch?: (info: { command: string; readyUrl: string }) => void;
   onProbe?: (status: number) => void;
   reservedPorts?: Set<number>;
@@ -94,6 +95,7 @@ function show(command: string | PreviewCommand): string {
 }
 
 function run(command: string | PreviewCommand, input: LaunchInput, env: NodeJS.ProcessEnv) {
+  input.beforeSpawn?.();
   input.log.append(`$ ${show(command)}\n`);
   // Package-manager shell shims can replace a Windows process in the middle of the tree.
   // For simple package commands, use the native launcher. Shell syntax still goes through Git Bash.

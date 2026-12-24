@@ -1,0 +1,257 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  AssistantPage,
+  askKnowledgeOp,
+  confirmAssistantCallOp,
+  createDbConnectionOp,
+  createDeckFromConversationOp,
+  createDeckOp,
+  createDesignOp,
+  DbTlsMode,
+  DbType,
+  ErrorCode,
+  getKnowledgeOp,
+  listDbConnectionsOp,
+  PermissionMode,
+  sendAssistantMessageOp,
+  setConversationPermissionModeOp,
+  setKnowledgePermissionModeOp,
+  setProjectDbConnectionsOp,
+  startGitReviewOp,
+} from '@aw/shared';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
+import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { type DelegatedFixture, delegatedFixture } from '../../../test/helpers/assistant.delegated-fixture.ts';
+import { testCipher } from '../../../test/helpers/cipher.ts';
+
+let t: TestApp;
+let projectId: string;
+let other: string;
+let parent: string;
+let delegate: DelegatedFixture['delegate'];
+let draft: DelegatedFixture['draft'];
+const denied = { isError: true, result: { code: ErrorCode.AssistantDelegationScope } };
+
+beforeEach(async () => {
+  t = await createTestApp({ cipher: testCipher });
+  ({ projectId, other, parent, delegate, draft } = await delegatedFixture(t));
+});
+afterEach(async () => t.close());
+
+it('委派资料按现有关联限制数据库，批准前撤销关联不再允许执行', async () => {
+  async function link(id: string, name: string) {
+    const db = await t.call(createDbConnectionOp, {
+      name,
+      host: '127.0.0.1',
+      port: 3306,
+      database: 'fixture',
+      username: 'fixture',
+      password: '',
+      type: DbType.Mysql,
+      tlsMode: DbTlsMode.Off,
+    });
+    expect(db.status).toBe(201);
+    expect((await t.call(setProjectDbConnectionsOp, { id, connectionIds: [db.body.id] })).status).toBe(200);
+    return db.body.id;
+  }
+  const mine = await link(projectId, 'my-db');
+  const theirs = await link(other, 'other-db');
+  const shared = await link(projectId, 'shared-db');
+  expect((await t.call(setProjectDbConnectionsOp, { id: projectId, connectionIds: [mine, shared] })).status).toBe(200);
+  expect((await t.call(setProjectDbConnectionsOp, { id: other, connectionIds: [theirs, shared] })).status).toBe(200);
+  const { calls, cards } = await delegate(
+    script()
+      .callDeferredTool('databases_list')
+      .callDeferredTool('databases_update', { id: theirs, name: '外部' })
+      .callDeferredTool('projects_setDbConnections', { id: projectId, connectionIds: [theirs] })
+      .callDeferredTool('databases_delete', { id: shared })
+      .callDeferredTool('databases_update', { id: shared, name: '改名' })
+      .callDeferredTool('databases_update', { id: mine, name: '新名' }),
+  );
+  expect(calls).toMatchObject([
+    {
+      isError: false,
+      result: {
+        items: expect.arrayContaining([expect.objectContaining({ id: mine }), expect.objectContaining({ id: shared })]),
+      },
+    },
+    denied,
+    denied,
+    denied,
+    denied,
+    { isError: false, result: { status: 'needs_confirmation' } },
+  ]);
+  expect(JSON.stringify(calls)).not.toContain(other);
+  expect(JSON.stringify(calls[0])).not.toContain(theirs);
+  expect(calls[3]?.result).toMatchObject({ message: expect.stringContaining('shared') });
+  expect(cards).toHaveLength(1);
+  const [card] = cards;
+  if (!card) throw new Error('Missing database confirmation');
+  expect((await t.call(setProjectDbConnectionsOp, { id: projectId, connectionIds: [] })).status).toBe(200);
+  expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result).toMatchObject({
+    ok: false,
+    error: { code: ErrorCode.AssistantDelegationScope },
+  });
+  expect((await t.call(listDbConnectionsOp, {})).body.items.map((i) => i.name).sort()).toEqual([
+    'my-db',
+    'other-db',
+    'shared-db',
+  ]);
+});
+
+it('委派资料的问答历史按项目，引用现场与继续执行沿原工作树，直接登记可读主目录', async () => {
+  async function research(id: string) {
+    t.fake.enqueue(
+      script().callTool('submit_answer', {
+        answer: '见 [1]',
+        citations: [{ type: 'file', path: 'README.md', start_line: 1, end_line: 1 }],
+      }),
+      { agent: 'aw-researcher' },
+    );
+    const asked = await t.call(askKnowledgeOp, { projectId: id, question: '说明文档在哪里？' });
+    expect(asked.status).toBe(201);
+    await t.fake.settled();
+    const [turn] = (await t.call(getKnowledgeOp, { id: asked.body.id })).body.turns;
+    if (turn?.citations.length !== 1) throw new Error('Missing citation');
+    return { id: asked.body.id, turnId: turn.id };
+  }
+  const mine = await research(projectId);
+  const theirs = await research(other);
+  const { calls, cards } = await delegate(
+    script()
+      .callDeferredTool('knowledge_list', { limit: 1 })
+      .callDeferredTool('knowledge_get', { id: mine.id })
+      .callDeferredTool('knowledge_get', { id: theirs.id })
+      .callDeferredTool('knowledge_citation', { turnId: theirs.turnId, index: 1 })
+      .callDeferredTool('knowledge_citation', { turnId: mine.turnId, index: 1 })
+      .callDeferredTool('knowledge_followUp', { id: theirs.id, question: '再核对' })
+      .callDeferredTool('knowledge_followUp', { id: mine.id, question: '再核对' }),
+  );
+  expect(calls).toMatchObject([
+    { isError: false, result: { items: [{ id: mine.id }], nextCursor: null } },
+    { isError: false, result: { id: mine.id } },
+    denied,
+    denied,
+    denied,
+    denied,
+    denied,
+  ]);
+  expect(cards).toEqual([]);
+  for (const item of [mine, theirs]) expect((await t.call(getKnowledgeOp, { id: item.id })).body.turns).toHaveLength(1);
+  const direct = await delegate(
+    script().callDeferredTool('knowledge_citation', { turnId: mine.turnId, index: 1 }),
+    false,
+  );
+  expect(direct.calls).toMatchObject([{ isError: false, result: { path: 'README.md' } }]);
+  expect(
+    (await t.call(setKnowledgePermissionModeOp, { id: mine.id, permissionMode: PermissionMode.Full })).status,
+  ).toBe(200);
+  expect(
+    (await t.call(setConversationPermissionModeOp, { id: parent, permissionMode: PermissionMode.Ask })).status,
+  ).toBe(200);
+  const limited = await delegate(
+    script()
+      .callDeferredTool('knowledge_get', { id: mine.id })
+      .callDeferredTool('knowledge_followUp', { id: mine.id, question: '核实来源' }),
+    false,
+  );
+  expect(limited.calls).toMatchObject([{ isError: false, result: { id: mine.id } }, denied]);
+  expect(limited.calls[1]?.result).toMatchObject({ message: expect.stringContaining('broader permissions') });
+  expect((await t.call(getKnowledgeOp, { id: mine.id })).body.turns).toHaveLength(1);
+});
+
+it('委派资料不能从执行或文稿入口访问另一工作树的未提交审查，直接登记仍能查看', async () => {
+  const main = t.app.services.assistant.workspaceOf(parent);
+  await writeFile(join(main.directory, 'README.md'), 'fixture change\n');
+  const review = await t.call(startGitReviewOp, { id: projectId, target: { kind: 'worktree' } });
+  expect(review.status).toBe(201);
+  const id = review.body.attemptId;
+  const isolated = await delegate(
+    script()
+      .callDeferredTool('attempts_get', { id })
+      .callDeferredTool('attempts_abort', { id })
+      .callDeferredTool('decks_create', {
+        brief: '取得已存审查',
+        materials: [{ kind: 'git_review', refId: review.body.id }],
+      }),
+  );
+  expect(isolated.calls).toMatchObject([denied, denied, denied]);
+  expect(isolated.cards).toEqual([]);
+  const direct = await delegate(script().callDeferredTool('attempts_get', { id }), false);
+  expect(direct.calls).toMatchObject([{ isError: false, result: { id } }]);
+});
+
+it('委派资料的设计与文稿保留本项目只读历史，拒绝借用外项目材料和他人无项目文稿', async () => {
+  const task = await draft(other);
+  const design = (await t.call(createDesignOp, { projectId })).body;
+  const commitSha = design.sourceSnapshot.commitSha;
+  if (!commitSha) throw new Error('设计测试需要有首条提交的临时仓库');
+  const foreign = (await t.call(createDesignOp, { projectId: other })).body;
+  const deck = (await t.call(createDeckOp, { projectId, brief: '项目稿' })).body;
+  const otherDeck = (await t.call(createDeckOp, { projectId: other, brief: '另一个项目' })).body;
+  const unbound = (await t.call(createDeckOp, { brief: '无项目稿' })).body;
+  const { calls, cards } = await delegate(
+    script()
+      .callDeferredTool('designs_list')
+      .callDeferredTool('designs_get', { id: design.id })
+      .callDeferredTool('decks_list')
+      .callDeferredTool('decks_get', { id: deck.id })
+      .callDeferredTool('designs_staleness', { id: design.id, commitSha })
+      .callDeferredTool('designs_get', { id: foreign.id })
+      .callDeferredTool('designs_staleness', { id: design.id })
+      .callDeferredTool('decks_get', { id: otherDeck.id })
+      .callDeferredTool('decks_get', { id: unbound.id })
+      .callDeferredTool('decks_reviseOutline', { id: deck.id })
+      .callDeferredTool('export_deck', { deckId: unbound.id, format: 'pptx' })
+      .callDeferredTool('decks_create', { brief: '引用', materials: [{ kind: 'task', taskId: task.id }] })
+      .callDeferredTool('decks_create', {
+        projectId,
+        brief: '引用',
+        materials: [{ kind: 'design', refId: foreign.id }],
+      }),
+  );
+  expect(calls.slice(0, 5)).toMatchObject([
+    { isError: false, result: { items: [{ id: design.id }] } },
+    { isError: false, result: { id: design.id } },
+    { isError: false, result: { items: [{ id: deck.id }] } },
+    { isError: false, result: { id: deck.id } },
+    { isError: false, result: { headSha: commitSha } },
+  ]);
+  expect(calls.slice(5)).toHaveLength(8);
+  for (const call of calls.slice(5)) expect(call).toMatchObject(denied);
+  expect(cards).toEqual([]);
+});
+
+it('委派资料允许用户在子会话亲自创建的无项目文稿，分页与显式项目筛选保持原义', async () => {
+  const { id } = await delegate(script());
+  const own = await t.call(createDeckFromConversationOp, {
+    source: { id },
+    deck: { brief: '用户材料', materials: [{ kind: 'text', content: '只用这里的资料' }] },
+  });
+  expect(own.status).toBe(201);
+  const foreign = await t.call(createDeckOp, { brief: '其他来源' });
+  expect(foreign.status).toBe(201);
+  await t.fake.settled();
+  const start = t.fake.toolCalls.length;
+  t.fake.enqueue(
+    script()
+      .callDeferredTool('decks_list', { limit: 1 })
+      .callDeferredTool('decks_list', { projectId })
+      .callDeferredTool('decks_get', { id: own.body.id })
+      .callDeferredTool('decks_get', { id: foreign.body.id })
+      .text('已核实'),
+  );
+  expect(
+    (await t.call(sendAssistantMessageOp, { id, text: '核实资料', context: { page: AssistantPage.Home, params: {} } }))
+      .status,
+  ).toBe(200);
+  await t.fake.settled();
+  expect(t.fake.toolCalls.slice(start)).toMatchObject([
+    { isError: false, result: { items: [{ id: own.body.id }], nextCursor: null } },
+    { isError: false, result: { items: [] } },
+    { isError: false, result: { id: own.body.id, project: null } },
+    denied,
+  ]);
+});

@@ -81,7 +81,12 @@ import {
 import { createDocumentProcessor } from './modules/document-processor/index.ts';
 import { createExcelScripts } from './modules/excel/index.ts';
 import { createFunctionalTestsModule, type FunctionalTestsService } from './modules/functional-tests/index.ts';
-import { createRepoLocks, locateOpencodeShell, type ResolveCheckout } from './modules/git/index.ts';
+import {
+  createRepoLocks,
+  locateOpencodeShell,
+  type ResolveCheckout,
+  trialCheckoutMatcher,
+} from './modules/git/index.ts';
 import { createGitReviewsModule } from './modules/git-reviews/index.ts';
 import { createHostingModule, type HostingEndpoints, PUBLIC_HOSTING } from './modules/hosting/index.ts';
 import { createImageAnalysis } from './modules/image-analysis/index.ts';
@@ -406,6 +411,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     credentials: credentials.service,
     endpoints: hostingEndpoints,
   });
+  const trialCheckout = trialCheckoutMatcher(config.dataDir);
   const projects = createProjectsModule({
     db: database.db,
     clock,
@@ -415,7 +421,9 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     hosting: hostingEndpoints,
     hostingAccounts: hostingAccounts.service,
     managedCheckout: (directory): boolean =>
-      worktrees.service.owns(directory) || assistant.service.development.hasIsolatedDirectory(directory),
+      trialCheckout(directory) ||
+      worktrees.service.owns(directory) ||
+      assistant.service.development.hasIsolatedDirectory(directory),
   });
   const system = createSystemModule({
     config,
@@ -572,6 +580,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     dataDir: config.dataDir,
   });
   const previews = createPreviewsModule({
+    acquireWrite: (directory): (() => void) => assistant.service.development.acquireWrite(directory),
     isFrontend: (taskId): boolean => tasks.service.isFrontend(taskId),
     clock,
     log,
@@ -716,7 +725,15 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     prompts,
     locks,
   });
+  const resolveCheckout: ResolveCheckout = (id, workspaceId) =>
+    assistant.service.development.resolveCheckout(id, workspaceId);
+  const checkoutDeps = {
+    resolveCheckout,
+    workspaceDirectory: (id: string, workspaceId: string) =>
+      assistant.service.development.workspaceDirectory(id, workspaceId),
+  };
   const knowledge = createKnowledgeModule({
+    ...checkoutDeps,
     readDesignSection: (projectId, input) => designs.service.readProjectSection(projectId, input),
     countProjectDesigns: designsRepo.countProjectDesigns,
     projectDesignContext: (projectId) => projectDesignContext(projectId, null),
@@ -733,11 +750,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     prompts,
     browser: browser.service,
   });
-  const resolveCheckout: ResolveCheckout = (id, workspaceId) =>
-    assistant.service.development.resolveCheckout(id, workspaceId);
   const gitReviews = createGitReviewsModule({
-    resolveCheckout,
-    workspaceDirectory: (id, workspaceId) => assistant.service.development.workspaceDirectory(id, workspaceId),
+    ...checkoutDeps,
     designs: designsRepo,
     readKnowledge: createReviewKnowledgeReader(designsRepo),
     db: database.db,
@@ -919,6 +933,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   const debug = createDebugModule({ attempts: attempts.service, settings: settings.service, prompts });
   const designs = createDesignsModule({
+    ...checkoutDeps,
     repo: designsRepo,
     databases: databases.service,
     attempts: attempts.service,
@@ -934,6 +949,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   server.addHook('preClose', async () => designs.service.close());
   const decks = createDecksModule({
+    ...checkoutDeps,
     db: database.db,
     unit,
     clock,
@@ -1094,6 +1110,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...(config.nodeEnv === 'production' ? [] : debug.operations),
   ];
   const assistant = createAssistantModule({
+    insights: insights.service,
+    databases: databases.service,
     pruneTargets: repository.service.pruneTargets,
     workspaceOccupied: (id, directory) =>
       gitReviews.service.occupiesWorkspace(id, directory) ||
@@ -1155,7 +1173,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   attempts.service.recover();
   team.service.analyses.recover();
   nodes.service.recover();
-  worktrees.service.recover();
+  await worktrees.service.recover({
+    projects: projects.service,
+    hasWorkspace: assistant.service.development.hasDirectory,
+  });
   tasks.service.recover();
   initiatives.service.recover();
 

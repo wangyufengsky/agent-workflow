@@ -48,10 +48,12 @@ import type { DecksService } from '../decks/index.ts';
 import type { DocumentProcessor } from '../document-processor/index.ts';
 import type { ImageAnalysis } from '../image-analysis/index.ts';
 import { localTime } from './assistant.context.ts';
+import { assertDelegatedDeck } from './assistant.delegated-sources.ts';
 import type { AssistantService } from './assistant.service.ts';
 import { ASSISTANT_MCP_IMAGES, type AssistantTool } from './assistant.tools.ts';
 
 export type HelperToolDeps = {
+  db: import('../../core/db/database.ts').DbExecutor;
   clock: Clock;
   timeZone: string;
   events: EventBus;
@@ -313,6 +315,7 @@ export function helperTools(deps: HelperToolDeps): AssistantTool[] {
       handler(input, { conversation }) {
         const { deckId, format } = exportDeckInputSchema.parse(input);
         const deck = deps.decks.get(deckId);
+        assertDelegatedDeck(deps.db, conversation, deck);
         if (deck.status !== DeckStatus.Ready) {
           throw new AppError(ErrorCode.DeckNotReady, 'Only a PPT whose pages are all made can be exported', {
             deckId,

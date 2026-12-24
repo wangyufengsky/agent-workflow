@@ -619,3 +619,24 @@ it('同一任务有两个问题仍只计一项，处理单个问题后不再显�
     { id: task.id, inboxIds: [second.id], questions: [{ id: second.id, title: '是否运行测试？' }] },
   ]);
 });
+
+it('旧项目指向其他会话的受管检出，已释放来源不能借其解析转任务版本', async () => {
+  const { projectId, workflowId } = input;
+  const {
+    body: { id, workspace },
+  } = await t.call(openDevelopmentConversationOp, { projectId, kind: DevelopmentWorkspaceKind.Isolated });
+  if (!workspace) throw new Error('No previous workspace');
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: workspace.id })).status).toBe(204);
+  const { project } = await addProject(t);
+  const {
+    body: { workspace: other },
+  } = await t.call(openDevelopmentConversationOp, { projectId: project.id, kind: DevelopmentWorkspaceKind.Isolated });
+  if (!other?.branch) throw new Error('No other workspace');
+  withDatabase((db) => {
+    db.prepare('UPDATE projects SET repo_path=? WHERE id=?').run(other.directory, projectId);
+    db.prepare('UPDATE assistant_workspaces SET repo_path=? WHERE id=?').run(other.directory, workspace.id);
+  });
+  const preview = await t.call(transferTargetOp, { id, projectId, workflowId, ref: other.branch });
+  expect(preview.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
+});

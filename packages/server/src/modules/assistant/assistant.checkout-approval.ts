@@ -18,6 +18,7 @@ import {
   gitPushOp,
   gitReviewTargetInputSchema,
   gitSwitchBranchOp,
+  hasCodeSource,
   type OperationContract,
   OperationRisk,
   pruneWorktreesOp,
@@ -113,6 +114,17 @@ export function createCheckoutApprovals(
     contract: OperationContract,
     input: Record<string, unknown>,
   ): Promise<CheckoutApproval | undefined> {
+    if (hasCodeSource(contract) && contract.risk !== OperationRisk.Read && input.projectId !== undefined) {
+      if (typeof input.projectId !== 'string')
+        throw new AppError(ErrorCode.ValidationFailed, 'A workspace needs an AW project');
+      const workspaceId = typeof input.workspaceId === 'string' ? input.workspaceId : undefined;
+      const { identity, branch, head, isolated } = await development.resolveCheckout(input.projectId, workspaceId);
+      return {
+        target: { projectId: input.projectId, ...(workspaceId && { workspaceId }), branch, head, isolated },
+        origin: c.workspaceId,
+        identity,
+      };
+    }
     if (
       contract.risk === OperationRisk.Read ||
       (!contract.id.startsWith('git.') && contract.id !== pruneWorktreesOp.id && contract.id !== startGitReviewOp.id)
@@ -207,7 +219,9 @@ export function createCheckoutApprovals(
     immediate: boolean,
     lifetime?: AbortSignal,
   ): OperationImpl {
-    if (impl.contract.risk === OperationRisk.Read || (!expected && !impl.contract.projectContext)) return impl;
+    const source = hasCodeSource(impl.contract);
+    if (!source && (impl.contract.risk === OperationRisk.Read || (!expected && !impl.contract.projectContext)))
+      return impl;
     return {
       contract: impl.contract,
       run: async (raw) => {
@@ -243,6 +257,7 @@ export function createCheckoutApprovals(
           if (phase !== 'launch') lifetime?.throwIfAborted();
           conversations.verifyOperation(id, impl.contract);
         };
+        if (source) await revalidate();
         return impl.run(raw, { ...(immediate && { ownerId: id }), revalidate });
       },
     };

@@ -251,7 +251,7 @@ export function workbenchOperations(
         throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Project is not selected in this conversation', {
           id,
         });
-      return deps.projects.getRecord(projectId).repoPath;
+      return deps.projects.getRepository(projectId).repoPath;
     }
     return deps.locks.run(selectedProject(), () => run(selectedProject()));
   }

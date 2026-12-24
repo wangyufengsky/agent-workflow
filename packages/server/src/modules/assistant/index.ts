@@ -61,10 +61,12 @@ import type { WorkflowsService } from '../workflows/index.ts';
 import { createAnalysisRelay } from './assistant.analyses.ts';
 import { createBreakdownRelay } from './assistant.breakdowns.ts';
 import { createCollaboration } from './assistant.collaboration.ts';
+import { denied, jobFor } from './assistant.collaboration-scope.ts';
 import { createCollaborationSources } from './assistant.collaboration-sources.ts';
 import { createConfirmations } from './assistant.confirmations.ts';
 import { createContextRenderer } from './assistant.context.ts';
 import { delegationTools } from './assistant.delegate-tool.ts';
+import { delegatedTargets } from './assistant.delegated-catalog.ts';
 import { helperTools } from './assistant.helpers.ts';
 import { assistantHistoryOperations } from './assistant.history-operations.ts';
 import { createKnowledgeRelay, KNOWLEDGE_QUESTION_OPS } from './assistant.knowledge.ts';
@@ -116,6 +118,8 @@ export type AssistantModuleDeps = Omit<
   browser: BrowserService;
   imageAnalysis: ImageAnalysis;
   documentProcessor: DocumentProcessor;
+  insights: import('../insights/index.ts').InsightsService;
+  databases: import('../databases/index.ts').DatabasesService;
   databaseInvestigations: DatabaseInvestigations;
   /** Word and Excel files: writing them, and the previews of the files cards (39 §7.2, §8.2). */
   office: Office;
@@ -186,6 +190,15 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     [
       ...operationTools(deps.operations, {
         dispatch: confirmations.dispatch,
+        beforeInput(conversation, id, input) {
+          // 预检也可能读取目录或补齐其他项目的基线。先限制委派目的地。
+          if (
+            (delegatedTargets.get(id) === 'outside' ||
+              (projectStarts.includes(id) && input.projectId !== conversation.projectId)) &&
+            jobFor(deps.db, conversation.id)
+          )
+            throw denied();
+        },
         deferred: new Map(KNOWLEDGE_QUESTION_OPS.map((id) => [id, relay.researching])),
         completions: new Map([
           [
@@ -214,10 +227,11 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
             askKnowledgeOp.id,
             (id, input) => {
               const chat = conversations.get(id);
-              if (chat.workspace && chat.projectId !== input.projectId)
+              if (chat.workspace && input.projectId !== undefined && chat.projectId !== input.projectId)
                 throw new AppError(
                   ErrorCode.ValidationFailed,
                   'Use the development conversation’s bound project for knowledge questions',
+                  { issues: [{ path: ['projectId'], message: 'Omit projectId or use the bound project' }] },
                 );
             },
           ],

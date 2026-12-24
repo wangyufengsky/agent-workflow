@@ -1241,8 +1241,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
   const appProjection = createAppToolProjection({
     isDeferred,
-    history: ({ conversationId, sessionId }) =>
-      sessions.get(sessionId) === conversationId ? history.tail(get(conversationId)) : [],
+    history: ({ conversationId, sessionId }) => {
+      if (sessions.get(sessionId) !== conversationId) return [];
+      const events = history
+        .tail(get(conversationId))
+        .filter(
+          (entry) => entry.kind === TranscriptEntryKind.ToolCall || entry.kind === TranscriptEntryKind.ToolResult,
+        );
+      const ids = repo.appCallIds(
+        conversationId,
+        sessionId,
+        events.map((entry) => entry.data.callId),
+      );
+      return events.filter((entry) => ids.has(entry.data.callId));
+    },
     emit(id, event) {
       if (sessions.get(event.sessionId) !== id) return;
       const c = repo.findConversation(id);
@@ -1798,7 +1810,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const calls = turn.appCalls;
       const previous = calls.get(callId);
       if (previous && previous.name === name && isDeepStrictEqual(previous.input, input)) return previous.result;
-      if (previous || appProjection.consumed(call))
+      if (previous || appProjection.consumed(call) || !repo.reserveAppCall(call))
         throw new AppError(ErrorCode.McpToolNotAllowed, 'This application call ID was already used');
       appProjection.verified(call);
       const result = Promise.resolve().then(run);

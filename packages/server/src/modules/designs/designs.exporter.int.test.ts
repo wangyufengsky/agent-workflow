@@ -26,6 +26,7 @@ function contents(projectRoot: string): DesignSiteContents {
       id: designId,
       projectId: 'PRIVATE_PROJECT_ID',
       title: '服务设计',
+      workspaceId: null,
       depth: DesignDepth.Standard,
       templateKey: 'custom',
       templateSnapshot: {

@@ -4,7 +4,7 @@ import type { DbExecutor } from '../../core/db/database.ts';
 import type { TasksService } from '../tasks/index.ts';
 import { aggregateInsights } from './insights.aggregate.ts';
 import { resolvePeriod } from './insights.period.ts';
-import { createInsightsRepo } from './insights.repo.ts';
+import { createInsightsRepo, type InsightsScope } from './insights.repo.ts';
 
 export type InsightsServiceDeps = {
   db: DbExecutor;
@@ -16,19 +16,18 @@ export type InsightsServiceDeps = {
 
 /** Quality and usage (19): read-only figures computed from what the app already stores. */
 export function createInsightsService({ db, clock, timeZone, tasks }: InsightsServiceDeps) {
-  const repo = createInsightsRepo(db);
-
-  function analyse(query: InsightsQuery) {
+  function analyse(query: InsightsQuery, scope?: InsightsScope) {
+    const repo = createInsightsRepo(db, scope);
     const period = resolvePeriod(query, clock.now(), timeZone);
     return aggregateInsights(period, repo.read(period.start, period.end));
   }
 
   return {
-    summary: (query: InsightsQuery): InsightsSummaryDTO => analyse(query).summary,
+    summary: (query: InsightsQuery, scope?: InsightsScope): InsightsSummaryDTO => analyse(query, scope).summary,
 
     /** Ended tasks by end time, then the others by creation, most recent first. */
-    tasks(query: InsightsQuery): { items: InsightsTaskDTO[] } {
-      const facts = analyse(query).tasks;
+    tasks(query: InsightsQuery, scope?: InsightsScope): { items: InsightsTaskDTO[] } {
+      const facts = analyse(query, scope).tasks;
       const summaries = new Map(tasks.summariesOf(facts.map((f) => f.taskId)).map((s) => [s.id, s]));
       const items = facts.map(({ taskId, ...rest }) => {
         const task = summaries.get(taskId);

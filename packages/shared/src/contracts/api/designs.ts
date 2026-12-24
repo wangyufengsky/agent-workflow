@@ -27,6 +27,7 @@ import { designSymbolSchema } from '../design/file.ts';
 import { designReviewNoteSchema, designSourceSnapshotSchema } from '../design/snapshot.ts';
 import { designOutlineSectionSchema, designTemplateSchema, designTemplateSnapshotSchema } from '../design/template.ts';
 import { attemptSummarySchema } from './attempts.ts';
+import { codeSourceFields, singleCodeSource } from './code-source.ts';
 import { inboxQuestionSchema } from './inbox.ts';
 import { modelChoiceSchema } from './knowledge.ts';
 
@@ -78,6 +79,7 @@ export const designImpactLookupSchema = z.strictObject({
 export type DesignImpactLookupDTO = z.infer<typeof designImpactLookupSchema>;
 
 export const designSummarySchema = byId.extend({
+  workspaceId: z.uuid().optional(),
   title: designTitleSchema,
   projectId: id.nullable(),
   project: z.object({ id, name: z.string() }).nullable(),
@@ -175,16 +177,19 @@ export const listDesignsResponseSchema = z.object({
 });
 export type ListDesignsResponse = z.infer<typeof listDesignsResponseSchema>;
 
-export const createDesignRequestSchema = z.object({
-  projectId: id,
-  templateKey: id.optional(),
-  depth: designDepthSchema.optional(),
-  layoutStyle: designLayoutStyleSchema.optional(),
-  excludePatterns: z.array(z.string().trim().min(1)).optional(),
-  aiReviewEnabled: z.boolean().optional(),
-  permissionMode: permissionModeSchema.optional(),
-  theme: themeIdSchema.optional(),
-});
+export const createDesignRequestSchema = z
+  .strictObject({
+    projectId: id,
+    ...codeSourceFields,
+    templateKey: id.optional(),
+    depth: designDepthSchema.optional(),
+    layoutStyle: designLayoutStyleSchema.optional(),
+    excludePatterns: z.array(z.string().trim().min(1)).optional(),
+    aiReviewEnabled: z.boolean().optional(),
+    permissionMode: permissionModeSchema.optional(),
+    theme: themeIdSchema.optional(),
+  })
+  .superRefine(singleCodeSource);
 export type CreateDesignRequest = z.infer<typeof createDesignRequestSchema>;
 export const updateDesignRequestSchema = byId.extend({
   title: designTitleSchema.optional(),
@@ -232,9 +237,15 @@ export const exportDesignRequestSchema = byId.extend({
 });
 export type ExportDesignRequest = z.infer<typeof exportDesignRequestSchema>;
 
-export const listDesignTemplatesQuerySchema = z.object({ projectId: id.optional() });
+export const listDesignTemplatesQuerySchema = z
+  .strictObject({
+    projectId: id.optional(),
+    ...codeSourceFields,
+  })
+  .superRefine(singleCodeSource);
 export type ListDesignTemplatesQuery = z.infer<typeof listDesignTemplatesQuerySchema>;
 export const listDesignTemplatesResponseSchema = z.object({
+  workspaceId: z.uuid().optional(),
   items: z.array(designTemplateSchema),
   suggested: z.object({ recommendedTemplateKey: id, techStack: z.array(z.string()) }).nullable(),
 });

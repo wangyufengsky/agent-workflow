@@ -35,7 +35,7 @@ export function designsOperations(service: DesignsService) {
     implement(getDesignStalenessOp, ({ id, commitSha }) => service.staleness(id, commitSha)),
     implement(lookupDesignImpactOp, (input) => service.lookupImpact(input)),
     implement(getDesignOp, ({ id }) => service.get(id)),
-    implement(createDesignOp, (input) => service.create(input)),
+    implement(createDesignOp, (input, execution) => service.create(input, execution)),
     implement(updateDesignOp, (input) => service.update(input)),
     implement(listDesignTemplatesOp, (input) => service.listTemplates(input)),
     implement(createDesignTemplateOp, (input) => service.createTemplate(input)),

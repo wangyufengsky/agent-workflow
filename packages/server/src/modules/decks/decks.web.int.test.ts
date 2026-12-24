@@ -9,6 +9,7 @@ import {
   ErrorCode,
   listConfirmationsOp,
   listDecksOp,
+  releaseDevelopmentWorkspaceOp,
   ServerEventType,
   SlideLayout,
   sendAssistantMessageOp,
@@ -19,6 +20,8 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createChromiumHost } from '../../../test/helpers/browser.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { isolatedWorkspace } from '../../../test/helpers/specialist-workspace.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
 
 let server: Server;
 let origin: string;
@@ -130,4 +133,23 @@ it.each(['用户表单', '模型确认'])('%s 等待网页材料期间删除来�
   const error = { code: ErrorCode.AssistantConversationNotFound };
   if (entry === '用户表单') expect(response).toMatchObject({ status: 404, body: { error } });
   else expect(response).toMatchObject({ status: 200, body: { result: { ok: false, error } } });
+});
+
+it('等待网页资料期间释放代码工作区，提交文稿前重新检查且不遗留生成会话', async () => {
+  const { project } = await addProject(t);
+  const workspace = await isolatedWorkspace(t, project.id);
+  const creating = t.call(createDeckOp, {
+    brief: '介绍项目',
+    projectId: project.id,
+    workspaceId: workspace.id,
+    materials: [{ kind: 'web', url: `${origin}/delayed` }],
+  });
+  const article = await pendingArticle.promise;
+  const release = await t.call(releaseDevelopmentWorkspaceOp, { id: workspace.id });
+  article.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  article.end('<title>资料</title><h1>资料内容</h1><p>测试文档正文。</p>');
+  expect(release.status).toBe(204);
+  expect((await creating).body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  expect((await t.call(listDecksOp, {})).body.items).toEqual([]);
+  expect(t.fake.sessions).toHaveLength(0);
 });

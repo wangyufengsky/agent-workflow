@@ -4,6 +4,7 @@ import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { AttemptsService } from '../attempts/index.ts';
 import type { DatabasesService } from '../databases/index.ts';
+import type { BoundCheckoutDeps } from '../git/index.ts';
 import type { InboxService } from '../inbox/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
@@ -16,20 +17,22 @@ import { createDesignsService } from './designs.service.ts';
 import { createDesignSubmissions } from './designs.submissions.ts';
 
 export type { DesignsService } from './designs.service.ts';
-export function createDesignsModule(deps: {
-  repo: ReturnType<typeof createDesignsRepo>;
-  clock: Clock;
-  log: Logger;
-  unit: UnitOfWork;
-  attempts: AttemptsService;
-  projects: ProjectsService;
-  databases: Pick<DatabasesService, 'linkedIds' | 'forProject' | 'investigationGrant' | 'describeByLink'>;
-  inbox: InboxService;
-  settings: SettingsService;
-  prompts: Prompts;
-  assetsDir: string;
-  copyFile: string;
-}) {
+export function createDesignsModule(
+  deps: BoundCheckoutDeps & {
+    repo: ReturnType<typeof createDesignsRepo>;
+    clock: Clock;
+    log: Logger;
+    unit: UnitOfWork;
+    attempts: AttemptsService;
+    projects: ProjectsService;
+    databases: Pick<DatabasesService, 'linkedIds' | 'forProject' | 'investigationGrant' | 'describeByLink'>;
+    inbox: InboxService;
+    settings: SettingsService;
+    prompts: Prompts;
+    assetsDir: string;
+    copyFile: string;
+  },
+) {
   const runs = createDesignRuns(deps);
   const queries = createDesignQueries({ ...deps, runs });
   const service = createDesignsService({ ...deps, queries, runs });
