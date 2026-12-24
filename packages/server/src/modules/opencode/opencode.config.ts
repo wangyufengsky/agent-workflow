@@ -22,6 +22,8 @@ import {
   getDeckOp,
   getKnowledgeOp,
   getTaskOp,
+  MCP_APP_CALL,
+  MCP_APP_TOOLS,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_SERVER_NAME,
@@ -223,6 +225,8 @@ const skillPermission = (skills: SkillName[]) =>
     : { '*': 'deny' as const, ...Object.fromEntries(skills.map((skill) => [skill, 'allow' as const])) };
 
 export const developmentReadMcp = [
+  MCP_APP_TOOLS,
+  MCP_APP_CALL,
   AssistantToolName.DelegateWork,
   AssistantToolName.SessionSpawn,
   AssistantToolName.SessionList,

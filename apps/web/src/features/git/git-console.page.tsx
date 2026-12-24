@@ -7,6 +7,7 @@ import { Icon } from '../../components/icon.tsx';
 import { PathText } from '../../components/path-text.tsx';
 import { COMMON_COPY, formatDateTime } from '../../copy/common.ts';
 import { GIT_COPY as C } from '../../copy/git.ts';
+import { GIT_REVIEW_COPY as R } from '../../copy/git-review.ts';
 import { projectQuery, projectsQuery } from '../projects/projects.queries.ts';
 import styles from './git.module.css';
 import { gitLastCommitQuery, gitReviewQuery, gitReviewsQuery, gitStatusQuery } from './git.queries.ts';
@@ -86,7 +87,21 @@ function ProjectCard({ project }: { project: ProjectDTO }) {
         </div>
       )}
       <div className={styles.cardFoot}>
-        {review !== undefined && <ReviewBadge review={review} />}
+        {review?.workspaceId && review.workspaceKind ? (
+          <Link
+            className={styles.reviewLink}
+            to={ROUTES.gitReview}
+            params={{ reviewId: review.id }}
+            title={review.label}
+          >
+            <span>
+              {R.checkout[review.workspaceKind]} · {review.label}
+            </span>
+            <ReviewBadge review={review} />
+          </Link>
+        ) : (
+          review !== undefined && <ReviewBadge review={review} />
+        )}
         {detail !== undefined && <span className="chip">{hostingState(detail).chip}</span>}
         <span className={styles.spacer} />
         <Link className="btn secondary sm" to={ROUTES.gitProject} params={{ projectId: project.id }}>

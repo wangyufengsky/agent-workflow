@@ -107,6 +107,8 @@ export type StartAttemptInput = {
   agent: SessionAgent;
   /** Session working directory: the task worktree. */
   directory: string;
+  /** 专员可能排队。取得模型名额后，由业务对象核实原目录及读取权限。 */
+  beforeLaunch?: () => Promise<void>;
   comparisonSnapshot?: string;
   /** Session title, `<taskKey> · <node title>` (12 §4.1). */
   title: string;
@@ -144,7 +146,8 @@ type ContinueInput = {
   kind?: AttemptKind;
   web?: boolean;
   restrictProjectFiles?: boolean;
-} & ResumeInput;
+} & ResumeInput &
+  Pick<StartAttemptInput, 'beforeLaunch'>;
 
 /** Attempt lifecycle (09 §4) and the session protocol (12 §4); opencode-driven end conditions are in the reactions. */
 export function createAttemptsService(deps: AttemptsServiceDeps) {
@@ -358,9 +361,25 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     }
   }
 
+  async function checkLaunch(id: string, check: () => Promise<void>): Promise<void> {
+    if (mustFind(id).status !== AttemptStatus.Starting) return;
+    try {
+      await check();
+    } catch (err) {
+      const attempt = mustFind(id);
+      if (attempt.status === AttemptStatus.Starting) move(attempt, AttemptEvent.StartFailed, errorOf(err));
+    }
+  }
+
   /** Creates the session of a started (or just granted) attempt and sends the first message. */
   async function launch(id: string, input: StartAttemptInput): Promise<AttemptDTO> {
     record(mustFind(id), [systemEntry(TranscriptSystemEvent.AttemptStarted)]);
+    if (input.beforeLaunch) {
+      await checkLaunch(id, input.beforeLaunch);
+      // 复核期间取消或运行时断开时，不得再向目录派发。
+      const attempt = mustFind(id);
+      if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
+    }
     const agent =
       input.functionalTestNode === undefined ? OPENCODE_AGENT_NAME[input.agent] : OPENCODE_FUNCTIONAL_TEST_AGENT;
     const mutable =
@@ -407,6 +426,8 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       return toDto(move(current, AttemptEvent.StartFailed, errorOf(err)));
     }
     repo.setSession(id, sessionId, mutable ? baseRules : null);
+    // 创建会话需要异步等待，期间授权、分支或目录身份都可能改变。
+    if (input.beforeLaunch) await checkLaunch(id, input.beforeLaunch);
     const attempt = mustFind(id);
     // The runtime may have gone away (or the task been cancelled) while the session was being created.
     if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
@@ -474,6 +495,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       ...(winding === undefined ? {} : { after: winding.released }),
     });
     sessionId = typeof binding === 'string' ? binding : await binding;
+    if (input.beforeLaunch) await checkLaunch(id, input.beforeLaunch);
     const attempt = mustFind(id);
     // Cancelled while waiting.
     if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
@@ -495,6 +517,8 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
         );
       }
     } else await restorePermissionRules(attempt, input);
+    // 恢复原生权限也是一次跨进程等待，派发前仍以当前工作区为准。
+    if (input.beforeLaunch) await checkLaunch(id, input.beforeLaunch);
     if (mustFind(id).status !== AttemptStatus.Starting) return toDto(mustFind(id));
     const session = track(
       attempt,

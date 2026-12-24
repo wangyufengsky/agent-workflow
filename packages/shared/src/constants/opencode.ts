@@ -5,9 +5,12 @@ import { MCP_ASSISTANT_SERVER_NAME, MCP_SERVER_NAME } from './app.ts';
 export const MCP_TOOL_PREFIX = `${MCP_SERVER_NAME}_`;
 /** Prefix of the assistant MCP's tools in opencode (`agent-workflow-app_tasks_list`). */
 export const MCP_ASSISTANT_TOOL_PREFIX = `${MCP_ASSISTANT_SERVER_NAME}_`;
+/** 按需能力的两个入口使用短名。它们本身不是可被转发的业务操作。 */
+export const MCP_APP_CALL = 'app_call';
+export const MCP_APP_TOOLS = 'app_tools';
 /** Argument the bridge plugin injects into our MCP tool calls with the calling session id (12 §3, D33). */
 export const MCP_SESSION_ARG = '__aw_session';
-/** 仅在模型委派时注入，取真实 OpenCode 工具调用 ID。 */
+/** 由桥接插件为委派和按需调用注入真实 OpenCode 工具调用 ID。 */
 export const MCP_CALL_ARG = '__aw_call';
 
 /** How long `opencode serve` may take to print its address and answer `/config`. */

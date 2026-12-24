@@ -13,12 +13,14 @@ import {
   referenceText,
   requestRecallTool,
   SUMMARY_LABEL,
+  toolCost,
 } from '@aw/shared/context';
-import { type OpencodeClient, parseModelRef } from './opencode.client.ts';
+import type { OpencodeClient } from './opencode.client.ts';
 import type { ContextCompactions } from './opencode.compaction.ts';
 import { contextBasePrompt } from './opencode.config.ts';
 import type { createBudgetSnapshots } from './opencode.context.ts';
 import { type ContextOwner, recallToolName } from './opencode.context-owner.ts';
+import type { createContextToolMeter } from './opencode.tool-meter.ts';
 
 const PREVIEW_CHARS = 8192;
 function preview(text: string) {
@@ -44,29 +46,9 @@ export function createContextInspector(
   snapshots: ReturnType<typeof createBudgetSnapshots>,
   compactions: ContextCompactions,
   prompts: Prompts,
-  mcpToolBytes: (execution: boolean) => number,
+  mcpToolBytes: ReturnType<typeof createContextToolMeter>,
   canProject: (directory: string) => boolean,
-  recallTool: (
-    owner: ContextOwner,
-    sessionId: string,
-    directory: string,
-    agent?: string,
-  ) => Promise<string | undefined>,
 ) {
-  const nativeSizes = new Map<string, Promise<number>>();
-  function nativeBytes(directory: string, model: string) {
-    const key = JSON.stringify([directory, model]);
-    const known = nativeSizes.get(key);
-    if (known) return known;
-    const size = opencode.nativeToolBytes(directory, parseModelRef(model)).catch(() => {
-      if (nativeSizes.get(key) === size) nativeSizes.delete(key);
-      return 0; // 原生定义暂不可用，仍计入 AW MCP，刷新可重新读取。
-    });
-    nativeSizes.set(key, size);
-    const oldest = nativeSizes.keys().next().value;
-    if (nativeSizes.size > 64 && oldest !== undefined) nativeSizes.delete(oldest);
-    return size;
-  }
   return async function inspect({
     sessionId,
     directory,
@@ -109,15 +91,25 @@ export function createContextInspector(
       return { history, active, live, reply, user, model };
     });
     const catalogRequest = fallback ? opencode.listModels(directory) : Promise.resolve(null);
-    const lookup = (model: string | null | undefined) => (model ? nativeBytes(directory, model) : 0);
-    const toolRequest = !fallback
-      ? 0
-      : configured
-        ? lookup(configured)
-        : windowRequest.then(async (w) => lookup(w.model ?? (await catalogRequest)?.defaultModel));
-    const [window, catalog, initialBytes] = await Promise.all([windowRequest, catalogRequest, toolRequest]);
+    // 已知模型时并行读取原生清单和历史，真实最后一条消息确定后再按角色、物理会话与显式限制筛选。
+    const initial = fallback && configured ? mcpToolBytes.preload(directory, configured) : undefined;
+    const [window, catalog] = await Promise.all([windowRequest, catalogRequest]);
     const { history, active, live, reply, user } = window;
     const model = budget?.model ?? window.model ?? catalog?.defaultModel ?? null;
+    const disabled = Object.keys(user?.tools ?? {}).filter((name) => user?.tools?.[name] === false);
+    const currentTools = budget
+      ? undefined
+      : await mcpToolBytes(
+          {
+            owner,
+            directory,
+            sessionId: sessionId ?? undefined,
+            model,
+            agent: user?.agent,
+            disabled,
+          },
+          model === configured ? initial : undefined,
+        );
     const lastRequest = active.findLastIndex((m) => m.info === reply);
     const nativeSent = new Set(
       active
@@ -129,18 +121,12 @@ export function createContextInspector(
       ? budget.limit
       : (catalog?.available.find((m) => `${m.providerId}/${m.modelId}` === model)?.inputBudget ?? null);
     const rate = budget?.bytesPerToken ?? DEFAULT_BYTES_PER_TOKEN;
-    const native = fallback && configured && model !== configured ? await lookup(model) : initialBytes;
     const systemBytes = budget
       ? 0
       : Buffer.byteLength(contextBasePrompt(prompts, user?.agent, owner.kind === 'attempt')) +
         Buffer.byteLength(user?.system ?? '');
-    const toolsBytes = budget ? 0 : mcpToolBytes(owner.kind === 'attempt') + native;
-    // 有回执时展示当时实际发送的引用；重建才读取此物理会话当前的权限。
-    const recall = snapshot
-      ? recallToolName(owner.kind)
-      : connected
-        ? await recallTool(owner, sessionId, directory, user?.agent)
-        : undefined;
+    // 有回执时展示当时实际发送的引用及工具计量。重建才读取此物理会话当前的权限。
+    const recall = snapshot ? recallToolName(owner.kind) : currentTools?.recallTool;
     const records = sessionId ? compactions.list(sessionId, owner) : [];
     const enabled = canProject(directory);
     const latest = records.at(-1);
@@ -155,17 +141,24 @@ export function createContextInspector(
     // 进程重启或快照淘汰后只能按当前规则重建，不能把后来发布的摘要冒充历史发送记录。
     let receipt = snapshot?.receipt;
     let countedWindow = active;
-    let toolEstimate = Math.ceil(toolsBytes / rate);
+    let toolEstimate = currentTools ? toolCost(currentTools, rate).total : 0;
     const reconstructed = !receipt && !!sessionId && (!!summary || enabled);
     if (reconstructed) {
       const spec = catalog?.available.find((m) => `${m.providerId}/${m.modelId}` === model);
       const { usableContext } = compactionBudget(spec?.contextLimit, spec?.outputLimit, spec?.inputBudget);
       const usable = enabled ? usableContext : Infinity;
       const tool = requestRecallTool(recall, user?.tools);
-      const window = projectWindow(active, usable, tool, current);
+      const window = projectWindow(
+        active,
+        usable,
+        tool,
+        current,
+        undefined,
+        toolEstimate + Math.ceil(systemBytes / rate),
+      );
       countedWindow = window.projected;
       receipt = window.receipt;
-      // 工具目录包含未向当前角色开放的工具。压缩前的实测输入扣除当时的历史和系统提示，限定工具开销。
+      // 手动交接后旧账单已不表示当前输入。用交接前账单扣除当时的历史与系统提示，给重建时的工具估算设上限。
       const before = billedInput(reply);
       if (current && receipt.anchor && before && billedInput(reply, current.createdAt) === null) {
         const prior = projectWindow(active.slice(0, lastRequest), usable, tool, records.at(-2));
@@ -256,6 +249,7 @@ export function createContextInspector(
     return {
       reconstructed,
       budget,
+      toolSizes: budget ? budget.toolSizes : currentTools,
       historyEstimate: Object.values(historyParts).reduce((a, b) => a + b, 0),
       historyParts,
       model,

@@ -335,7 +335,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | POST | `/projects/:id/git/merge` | `{ source, target, strategy: merge \| squash, message }` → `{ merged: true, commit }` 或 `{ merged: false, conflictFiles }`（冲突时已中止，目标不变）；以用户身份；目标检出在主工作区时要求它干净（`WORKTREE_DIRTY`），检出在别处 `GIT_BRANCH_IN_USE`，任务分支 `GIT_BRANCH_OWNED_BY_TASK`，critical |
 | POST | `/projects/:id/git/merge-task` | `{ source, target }` → 201 任务（`system.merge_branch` 系统流程，27 §3.6），write，`produces: task` |
 | POST | `/projects/:id/git/pull-requests` | `{ branch, base, title, body }` → 201 `{ url, existed }`：该分支已有打开的 PR 时直接返回它；`HOSTING_NOT_CONFIGURED`，critical |
-| POST | `/projects/:id/git/reviews` | `{ target, focus? }` → 201 审查 `GitReviewDTO`（含 `attemptId`，复用尝试详情、会话流 API 与 SSE）（`target`：`{ kind: worktree }`、`{ kind: commit, sha, parent? }`、`{ kind: branch, branch }`、`{ kind: range, from, to }`、`{ kind: compare, from, to }`）；除 compare 外没有改动返回 400，同项目已有进行中的审查 409 `GIT_REVIEW_RUNNING`，`OPENCODE_NOT_READY`；write，`produces: git_review` |
+| POST | `/projects/:id/git/reviews` | `{ target, focus? }` → 201 审查 `GitReviewDTO`（含 `attemptId`，复用尝试详情、会话流 API 与 SSE）。`target` 支持 `{ kind: worktree, workspaceId?, main?: true }`、`{ kind: commit, sha, parent? }`、`{ kind: branch, branch }`、`{ kind: range, from, to }`、`{ kind: compare, from, to }`。除 compare 外没有改动返回 400，同项目已有进行中的审查 409 `GIT_REVIEW_RUNNING`，`OPENCODE_NOT_READY`。write，`produces: git_review` |
 | GET | `/projects/:id/git/reviews?to` | 审查列表，新的在前；`to` 只列该提交的 |
 | GET | `/git/reviews/:reviewId` | 一次审查；`GIT_REVIEW_NOT_FOUND` |
 | PATCH | `/git/reviews/:reviewId/findings/:findingId` | write，传 `{ status }` 更新一条问题的人工处置并返回本次审查。重跑会创建独立审查；找不到问题时返回 404 |
@@ -349,7 +349,11 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 `range` 的起点为两端的 merge-base。`compare` 将两个 ref 各解析一次，使用这一对完整提交 SHA 计算直接 Diff、选择两端快照和读取源码。即使两棵 Git 文件树相同也能发起对比。compare 报告的 `comparison` 包含可选的 `fromDesignId/toDesignId`、`fromMatch/toMatch`、`sections`、`transactions` 和业务 `summary`。双端均为 exact 时计算设计差异，否则按源码核验。证据接口允许读取冻结 Diff 的文件及比较项相应端点引用的路径，重命名按 old/new 侧解析。导出的自包含 HTML 展示相同端点、匹配态与结构化差异。
 
-打开已完成的工作区审查详情时，`worktreeChanged` 表示当前 HEAD、变更清单或可读文本内容是否偏离审查启动时的记录。缺少足够基线或目录不可用时省略该字段。历史列表只读已保存的报告。
+审查操作中的 `id` 是项目 ID。只有 `worktree` 接受 `target.workspaceId` 或 `target.main=true`，二者互斥。省略时 HTTP 工作台沿用项目主目录。不可用或不属于此项目的工作区返回 409 `ASSISTANT_WORKSPACE_UNAVAILABLE`，未知参数或互斥字段返回 400 `VALIDATION_FAILED`。其他类型仍以 Git 提交版本为准。
+
+工作区报告可含启动时的 `workspaceKind` 和登记的 `workspaceId`。历史列表只读已保存的报告。详情额外返回 `worktreeAvailable`。原目录身份、分支或权限不再匹配时为 false，不改读项目下的其他目录。已完成且可复核时，`worktreeChanged` 表示当前 HEAD、变更清单或可读文本内容是否偏离启动时的记录。目录不可用或基线不足以判断时省略此字段。
+
+登记工作区的已完成报告允许在证据接口中选择本次改动清单上的文件。原工作树不可用时新侧返回 `unavailable`，旧侧仍可按冻结提交读取。离线 HTML 保留来源标识、分支与基准，隐藏本地目录。原工作区已失效时可在其他目录导出，选中失效路径下的目录返回 400，防止重建已释放的目录。
 
 不存在的 ref 或路径返回 404 `NOT_FOUND`（`details.object`）。
 
@@ -820,11 +824,23 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 `GET /api/v1/attempts/:id/context` 与 `GET /api/v1/assistant/conversations/:id/context` 为只读操作，返回同一 `ContextDetailDTO`。服务端从所属记录定位物理 Session 与目录。无 Session 时返回空历史。按 V1 已完成的原生摘要、父 compaction 标记与保留尾段定位活跃窗口，归档消息的有效 token 为零。
 
-`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前通道的 AW MCP 与可获取的原生工具定义，historyEstimate 为各分类之和。原生工具不可用时仍统计 AW MCP。
+`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前角色的可见工具及可用的外部定义，historyEstimate 为各分类之和。原生工具暂不可用时仍统计 AW MCP。
+
+`budget.toolSizes` 可选，记录本次发送前的工具定义估算。详情的 `toolSizes` 优先取这份记录，缺少本次预算时才按当前目录与会话权限重建。旧快照只有合计值，读取时不套用今天的工具清单。各项以 UTF-8 字节计量，统计量不含工具参数值、运行时注入的会话标识、URL 或授权凭据。
+
+| 字段 | 含义 |
+| --- | --- |
+| `toolCount`、`toolBytes` | 可见的应用或执行 MCP 工具数及原始定义数组大小。延迟操作在实际返回说明时计入工具输出 |
+| `wrapperBytes` | 估计的工具名前缀、协议包装及参数转换开销 |
+| `restrictedToolCount?`、`restrictedToolBytes?` | OpenCode 发给模型、应用在执行时拒绝的工具项数和包装后额外字节。按完整数组相对可用数组的差额计算 |
+| `nativeToolBytes?` | 已按模型、角色、物理会话和请求限制筛选的 OpenCode 原生工具定义 |
+| `externalToolBytes?` | 开发会话已解析授权的外部 MCP 直连定义大小。与原生工具一样，缺字段表示无法计量，0 表示确认没有可见定义 |
+
+`toolTokens` 包含应用、包装和原生部分，`externalTokens` 单计外部部分。外部定义未知时可按相邻账单估计，没有历史样本时仅计已知项。这些分项是估算，提供方实际输入和缓存仍见 `measuredInput` 与 `cacheRead`。
 
 交接生效后，`measuredInput` 与 `cacheRead` 只接受最新摘要发布后完成的模型账单。尚无新账单时两者返回 `null`。重建该窗口时，如果有交接前的账单，从中扣除此前请求的历史与基础提示估算，限制工具定义估算，避免把目录中未发给该角色的工具都计入占用。
 
-受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，全部批次完成后返回含发布时间的摘要。交接失败时，服务端在当前回合登记脱敏原因，并返回 `OPENCODE_REQUEST_FAILED`，由插件退出原请求。待原会话空闲后再发起 `session.summarize(auto: false)`，避免重入。此时 `scope.native` 为真，只应用已有交接。恢复后首次投影带 `scope.resuming`，保留裁剪与计量，跳过重复的预压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算并消费这次标记。
+受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可见定义计量、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。插件传当前 `model` 和本请求明确禁用的工具名 `disabled`，只用于估算，无法授予工具权限。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，全部批次完成后返回含发布时间的摘要。交接失败时，服务端在当前回合登记脱敏原因，并返回 `OPENCODE_REQUEST_FAILED`，由插件退出原请求。待原会话空闲后再发起 `session.summarize(auto: false)`，避免重入。此时 `scope.native` 为真，只应用已有交接。恢复后首次投影带 `scope.resuming`，保留裁剪与计量，跳过重复的预压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算并消费这次标记。
 
 ## 项目设计
 

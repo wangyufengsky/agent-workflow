@@ -302,10 +302,29 @@ export type GitComparisonDTO = z.infer<typeof gitComparisonSchema>;
 
 /** What `gitReviews.start` reviews (27 §4.2). */
 export const gitReviewTargetInputSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('worktree') }),
-  z.object({ kind: z.literal('commit'), sha: z.string().min(1), parent: z.number().int().min(1).optional() }),
-  z.object({ kind: z.literal('branch'), branch: z.string().min(1) }),
-  z.object({ kind: z.literal('range'), from: z.string().min(1), to: z.string().min(1) }),
+  z
+    .strictObject({
+      kind: z.literal(GitReviewTarget.Worktree),
+      workspaceId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'AW workspace ID. Defaults to the active workspace in the same project. Use main=true to choose main explicitly.',
+        ),
+      main: z.literal(true).optional().describe('Explicitly review the project main checkout. Omit workspaceId.'),
+    })
+    .refine(({ workspaceId, main }) => workspaceId === undefined || !main, {
+      path: ['workspaceId'],
+      message: 'Choose either workspaceId or main',
+    }),
+  z.strictObject({
+    kind: z.literal(GitReviewTarget.Commit),
+    sha: z.string().min(1),
+    parent: z.number().int().min(1).optional(),
+  }),
+  z.strictObject({ kind: z.literal(GitReviewTarget.Branch), branch: z.string().min(1) }),
+  z.strictObject({ kind: z.literal(GitReviewTarget.Range), from: z.string().min(1), to: z.string().min(1) }),
   z.strictObject({ kind: z.literal(GitReviewTarget.Compare), from: z.string().min(1), to: z.string().min(1) }),
 ]);
 export type GitReviewTargetInput = z.infer<typeof gitReviewTargetInputSchema>;
@@ -318,6 +337,9 @@ export const gitReviewSchema = z.object({
   attemptId: z.string(),
   projectId: z.string(),
   target: gitReviewTargetSchema,
+  /** 工作区审查的历史来源。旧报告没有登记 ID，只能归属项目主目录。 */
+  workspaceId: z.string().optional(),
+  workspaceKind: z.enum(DevelopmentWorkspaceKind).optional(),
   /** A branch name or a short SHA, for display. */
   label: z.string(),
   /** The diff reviewed: `from` → `to`; `to` null for the worktree's uncommitted changes. */
@@ -336,6 +358,8 @@ export const gitReviewSchema = z.object({
   designSnapshotSha: z.string().nullable(),
   designMatch: designKnowledgeMatchSchema,
   impactTruncated: z.boolean(),
+  /** 只在查询详情时复核。原目录不可用时不再报告 worktreeChanged。 */
+  worktreeAvailable: z.boolean().optional(),
   worktreeChanged: z.boolean().optional(),
   uncoveredPaths: z.array(z.string()),
   impacts: gitReviewImpactsSchema,

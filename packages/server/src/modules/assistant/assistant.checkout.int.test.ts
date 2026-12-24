@@ -2,6 +2,7 @@ import { mkdir, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  assistantInputSchema,
   cancelTaskOp,
   confirmAssistantCallOp,
   createAssistantTerminalOp,
@@ -26,6 +27,7 @@ import {
   replyAssistantPermissionOp,
   ServerEventType,
   sendAssistantMessageOp,
+  startGitReviewOp,
   updateConversationOp,
   updateSettingsOp,
 } from '@aw/shared';
@@ -521,4 +523,11 @@ it('P2 同一仓库不同入口互斥更新共享引用，其他仓库可以同�
   } finally {
     await t.close();
   }
+});
+
+it('P3 审查目标在助手输入契约中保留，错拼不能降级到主目录', () => {
+  const input = { id: 'project', target: { kind: 'worktree', workspaceId: 'WB' } };
+  const schema = assistantInputSchema(startGitReviewOp);
+  expect.soft(schema.parse(input)).toMatchObject(input);
+  expect(schema.safeParse({ id: 'project', target: { kind: 'worktree', workspace: 'WB' } }).success).toBe(false);
 });

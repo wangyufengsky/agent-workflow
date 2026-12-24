@@ -14,6 +14,7 @@ import {
   AttemptKind,
   DB_QUERY_TIMEOUT_MS,
   type DbType,
+  DEVELOPMENT_AGENT_NAME,
   ErrorCode,
   getAssistantContextOp,
   getAttemptContextOp,
@@ -21,7 +22,7 @@ import {
   MCP_ASSISTANT_PATH,
   MCP_EXEC_PATH,
   MCP_TOOL_TIMEOUT_MS,
-  McpToolName,
+  type McpToolInfo,
   type ModelEffort,
   modelEfforts,
   OPENCODE_ASSISTANT_AGENT,
@@ -103,10 +104,10 @@ import { createNetworkModule, validateNetworkSettings } from './modules/network/
 import { createNodesModule, type NodesService } from './modules/nodes/index.ts';
 import { createOffice } from './modules/office/index.ts';
 import {
-  type ContextOwner,
   createBudgetSnapshots,
   createContextCompactions,
   createContextInspector,
+  createContextToolMeter,
   createOpencodeRuntime,
   createRuntimeClient,
   createSessionDispatcher,
@@ -115,7 +116,6 @@ import {
   type OpencodeRuntime,
   opencodeLaunchEnv,
   registerContextRoutes,
-  visibleRecallTool,
 } from './modules/opencode/index.ts';
 import { createPermissionReviewer, type ReadonlyPermissionPolicy } from './modules/permissions/index.ts';
 import { createPlansModule } from './modules/plans/index.ts';
@@ -213,6 +213,8 @@ export type App = {
   mcpToken: string;
   /** Bearer token of the assistant MCP at `/mcp/assistant` (D25). */
   assistantMcpToken: string;
+  /** 全量业务定义供清单核对。不会通过 MCP 暴露给模型。 */
+  assistantTools(): readonly import('@modelcontextprotocol/sdk/types.js').Tool[];
   /**
    * Called once the API listens: opencode's MCP endpoint needs the port. Starts task scheduling and the hosted
    * opencode unless it is replaced or not hostable.
@@ -472,7 +474,12 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   const skills = createSkillsModule({
     budget: snapshots.get,
-    toolBytes: mcpToolBytes,
+    toolBytes: (execution, sessionId, directory, model) => {
+      const owner = execution
+        ? attempts.service.contextOwner(sessionId, directory)
+        : assistant.service.contextOwner(sessionId, directory);
+      return owner ? mcpToolBytes({ owner, directory, model, sessionId }) : undefined;
+    },
     sessions,
     opencode,
     settings: settings.service,
@@ -733,7 +740,11 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     prompts,
     browser: browser.service,
   });
+  const resolveCheckout: ResolveCheckout = (id, workspaceId) =>
+    assistant.service.development.resolveCheckout(id, workspaceId);
   const gitReviews = createGitReviewsModule({
+    resolveCheckout,
+    workspaceDirectory: (id, workspaceId) => assistant.service.development.workspaceDirectory(id, workspaceId),
     designs: designsRepo,
     readKnowledge: createReviewKnowledgeReader(designsRepo),
     db: database.db,
@@ -902,8 +913,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     settings: settings.service,
     prompts,
   });
-  const resolveCheckout: ResolveCheckout = (id, workspaceId) =>
-    assistant.service.development.resolveCheckout(id, workspaceId);
   const repository = createRepositoryModule({
     resolveCheckout,
     choices: (id, listed) => assistant.service.development.choices(id, listed),
@@ -982,24 +991,29 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     assistant.service.isFilesDirectory(directory) ||
     assistant.service.isWorkspaceDirectory(directory) ||
     attempts.service.hasActiveDirectory(directory);
-  const mcpSizes = new Map<boolean, number>();
-  function mcpToolBytes(execution: boolean): number {
-    const cached = mcpSizes.get(execution);
-    if (cached !== undefined) return cached;
-    const size = Buffer.byteLength(JSON.stringify((execution ? mcp : assistant).registry.list()));
-    mcpSizes.set(execution, size);
-    return size;
-  }
-  async function currentRecallTool(owner: ContextOwner, sessionId: string, directory: string, messageAgent?: string) {
-    const permitted =
-      owner.kind === 'attempt'
-        ? mcp.registry.permits(McpToolName.Recall, attempts.service.get(owner.id))
-        : assistant.registry.permits(McpToolName.Recall);
-    if (!permitted) return undefined;
-    const agent =
-      messageAgent ?? (owner.kind === 'attempt' ? attempts.service.liveAgentOf(owner.id) : OPENCODE_ASSISTANT_AGENT);
-    return visibleRecallTool(opencode, { kind: owner.kind, sessionId, directory, agent });
-  }
+  let executionTools: McpToolInfo[] | undefined;
+  const mcpToolBytes: ReturnType<typeof createContextToolMeter> = createContextToolMeter(
+    opencode,
+    (owner, directory) => {
+      if (owner.kind === 'attempt') {
+        const attempt = attempts.service.get(owner.id);
+        executionTools ??= mcp.registry.info();
+        return {
+          agent: attempts.service.liveAgentOf(owner.id),
+          transmitted: executionTools,
+          tools: executionTools.filter(
+            (tool) => tool.allowedKinds.includes(attempt.kind) && mcp.registry.permits(tool.name, attempt),
+          ),
+        };
+      }
+      const role = assistant.service.developmentRole(owner.id);
+      return {
+        agent: role ? DEVELOPMENT_AGENT_NAME[role] : OPENCODE_ASSISTANT_AGENT,
+        tools: assistant.registry.visible(owner.id),
+        externalToolBytes: assistant.externalToolBytes(directory, owner.id, role),
+      };
+    },
+  );
   const inspectContext = createContextInspector(
     opencode,
     snapshots,
@@ -1007,9 +1021,9 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     prompts,
     mcpToolBytes,
     (directory) => contextEnabled() && directoryManaged(directory),
-    currentRecallTool,
   );
   const stopWatchingContext = opencode.subscribe((event) => {
+    if (event.type === OpencodeEventType.RuntimeLost) mcpToolBytes.clear();
     if (event.type === OpencodeEventType.Compacted || event.type === OpencodeEventType.Deleted) {
       snapshots.delete(event.sessionId);
       if (event.type === OpencodeEventType.Deleted) compactions.clear(event.sessionId);
@@ -1020,7 +1034,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     stopWatchingContext();
   });
   registerContextRoutes(server, {
-    recallTool: currentRecallTool,
     edit: (owner, event) => assistant.service.developmentHistory.edit(owner.id, event),
     manage: (owner, sessionId, model, reason) =>
       owner.kind === 'attempt'
@@ -1090,8 +1103,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   ];
   const assistant = createAssistantModule({
     pruneTargets: repository.service.pruneTargets,
-    workspaceOccupied: (_id, directory) =>
-      attempts.service.hasActiveDirectory(directory) || worktrees.service.owns(directory),
+    workspaceOccupied: (id, directory) =>
+      gitReviews.service.occupiesWorkspace(id, directory) ||
+      attempts.service.hasActiveDirectory(directory) ||
+      worktrees.service.owns(directory),
     excel,
     compactions,
     roles: roles.service,
@@ -1193,6 +1208,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     },
     mcpToken,
     assistantMcpToken,
+    assistantTools: assistant.registry.catalog,
     async start(port) {
       apiPort = port;
       hosting = deps.opencode === undefined;

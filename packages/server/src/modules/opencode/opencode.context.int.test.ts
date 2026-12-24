@@ -7,6 +7,7 @@ import {
   ErrorCode,
   getAssistantContextOp,
   getAttemptContextOp,
+  listMcpToolsOp,
   MCP_SESSION_ARG,
   OPENCODE_APPROVER_AGENT,
   OPENCODE_COMPANION_AGENT,
@@ -119,13 +120,29 @@ it.each(['attempt', 'assistant'] as const)(
       }
       const recallTool = kind === 'attempt' ? 'agent-workflow_recall' : 'agent-workflow-app_recall';
       expect(await scope(t, directory)).toEqual({ enabled: true, managed: true });
-      expect(await scope(t, directory, sessionId)).toMatchObject({
+      const current = await scope(t, directory, sessionId);
+      expect(current).toMatchObject({
         enabled: true,
         ownerId,
         kind,
         recallTool,
         toolBytes: expect.any(Number),
+        toolCount: expect.any(Number),
+        wrapperBytes: expect.any(Number),
       });
+      if (kind === 'attempt') {
+        const {
+          body: { items },
+        } = await t.call(listMcpToolsOp, {});
+        const permitted = items.filter((tool) => tool.allowedKinds.includes(AttemptKind.Research));
+        expect(current.toolCount).toBe(permitted.length);
+        expect(current.toolBytes).toBe(
+          Buffer.byteLength(
+            JSON.stringify(permitted.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))),
+          ),
+        );
+      }
+      expect(current.wrapperBytes).toBeGreaterThan(0);
       expect(await scope(t, t.dataDir, sessionId)).toMatchObject({ enabled: false, ownerId: null });
       t.fake.replay([
         {
@@ -253,6 +270,9 @@ it.each(['attempt', 'assistant'] as const)(
         budget: { after: 800 },
         summary: { summaryText: 'summary evidence' },
       });
+      // 旧回执只有总数，查询历史不能混入今天的定义。
+      expect(detail.body.toolSizes).toBeUndefined();
+      expect(detail.body.historyParts.tools).toBe(budget.toolTokens + budget.externalTokens);
       if (kind === 'assistant') {
         expect((await t.call(deleteConversationOp, { id: ownerId })).status).toBe(204);
         expect(row()).toBeUndefined();

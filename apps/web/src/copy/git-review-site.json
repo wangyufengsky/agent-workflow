@@ -19,6 +19,7 @@
   "finishedAt": "审查完成于",
   "localPath": "[本地路径]",
   "worktreeVersion": "工作区",
+  "checkout": { "direct": "项目主目录", "isolated": "隔离工作区" },
   "theme": { "label": "主题", "auto": "跟随系统", "light": "浅色", "dark": "深色" },
   "filters": {
     "all": "全部",

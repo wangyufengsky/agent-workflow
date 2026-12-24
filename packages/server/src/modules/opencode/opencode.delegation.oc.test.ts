@@ -29,7 +29,7 @@ import { testCipher } from '../../../test/helpers/cipher.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
-const tool = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork;
+const tool = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SessionSpawn;
 const request = '请安排两位助手分别检查入口和测试并回报';
 const goals = ['核对入口清单', '核对测试清单'];
 const results = ['入口证据-A1', '测试证据-B2'];
@@ -74,14 +74,16 @@ beforeEach(async () => {
     const text = JSON.stringify(last?.content ?? '');
     const names = body.tools?.map((t) => t.function.name) ?? [];
     const calls: { name: string; args: Record<string, unknown> }[] = [];
-    if (last?.role === 'user' && text.includes(request) && names.includes(tool)) {
-      for (const goal of goals) calls.push({ name: tool, args: { goal, expected: '列出核查证据' } });
-    } else if (last?.role === 'user' && text.includes(writeRequest) && names.includes(tool)) {
+    // 父标题会复用第一条用户消息。会话来信中的标题只作来源，不能重新触发分工。
+    const direct = last?.role === 'user' && !text.includes('[Message from session ');
+    if (direct && text.includes(request) && names.includes(tool)) {
+      for (const goal of goals) calls.push({ name: tool, args: { goal, expectedOutput: '列出核查证据' } });
+    } else if (direct && text.includes(writeRequest) && names.includes(tool)) {
       calls.push({
         name: tool,
         args: {
           goal: '改动核对标记',
-          expected: '写入 change.txt',
+          expectedOutput: '写入 change.txt',
           role: DevelopmentRole.Build,
           ...(text.includes('需要独立目录') ? { isolated: true } : {}),
         },
@@ -97,6 +99,7 @@ beforeEach(async () => {
       calls.push({ name: 'edit', args: { filePath, oldString: initial, newString: changed } });
     }
     const dispatch = calls.length > 0;
+    const child = last?.role === 'user' && text.includes('预期输出：列出核查证据');
     const delta = dispatch
       ? {
           role: 'assistant',
@@ -107,7 +110,7 @@ beforeEach(async () => {
             function: { name, arguments: JSON.stringify(args) },
           })),
         }
-      : { role: 'assistant', content: results[goals.findIndex((goal) => text.includes(goal))] ?? 'done' };
+      : { role: 'assistant', content: child ? results[goals.findIndex((goal) => text.includes(goal))] : 'done' };
     res.setHeader('content-type', 'text/event-stream');
     const send = (data: unknown) => res.write('data: ' + JSON.stringify(data) + '\n\n');
     const message = { ...base, object: 'chat.completion.chunk' };
@@ -134,7 +137,14 @@ beforeEach(async () => {
   t = await createTestApp({
     realOpencode: true,
     cipher: testCipher,
-    env: { ...process.env, OPENCODE_CONFIG: config },
+    env: {
+      ...process.env,
+      OPENCODE_CONFIG: config,
+      OPENCODE_TEST_HOME: dir,
+      OPENCODE_DB: join(dir, 'opencode.db'),
+      OPENCODE_DISABLE_MODELS_FETCH: '1',
+      ...Object.fromEntries(['DATA', 'CONFIG', 'STATE', 'CACHE'].map((key) => [`XDG_${key}_HOME`, join(dir, key)])),
+    },
   });
   await t.app.start(t.port);
   const added = await addProject(t, { files: { [filePath]: initial + '\n' } });
@@ -165,21 +175,36 @@ const ask = async (text: string) => {
   await wait(id);
 };
 const list = async () => (await t.call(listDelegationsOp, { id })).body.items;
-it('真实 OpenCode 将自然语言请求转成两次独立委派，单槽排队、回送有来源且不重发', async () => {
-  await ask(request);
-  expect(requests[0]?.tools?.map((t) => t.function.name)).toContain(tool);
+it('真实 OpenCode 经本地脚本提供方调用两次 session_spawn，单槽排队、回送有来源且不重发', async () => {
+  // session_spawn 回执提供子会话与委派 ID，队列位置来自实际调度事件。
+  const positions = new Map<string, number>();
+  const unsubscribe = t.app.events.subscribe((event) => {
+    if (event.type !== ServerEventType.AssistantUpdated) return;
+    const c = event.data;
+    if (c.delegationParentId === id && c.queuePosition !== null && !positions.has(c.id))
+      positions.set(c.id, c.queuePosition);
+  });
+  try {
+    await ask(request);
+  } finally {
+    unsubscribe();
+  }
+  const names = requests[0]?.tools?.map((t) => t.function.name);
+  expect(names).toContain(tool);
+  expect(names).not.toContain(MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork);
   const jobs = await list();
   const outputs = requests.flatMap((b) => b.messages.filter((m) => m.role === 'tool').map((m) => m.content));
   expect(jobs, JSON.stringify(outputs)).toHaveLength(2);
   for (const job of jobs) {
     expect(JSON.stringify(outputs)).toContain(job.id);
+    expect(JSON.stringify(outputs)).toContain(job.childId);
     expect(job.role).toBe(DevelopmentRole.Readonly);
     await wait(job.childId);
   }
-  expect(outputs.map((o) => (typeof o === 'string' ? JSON.parse(o).queuePosition : null)).sort()).toEqual([1, 2]);
+  expect(jobs.map((job) => positions.get(job.childId)).sort()).toEqual([1, 2]);
   const childRequests = requests.filter(
     (r) =>
-      goals.some((goal) => JSON.stringify(r.messages.at(-1)?.content).includes(goal)) &&
+      JSON.stringify(r.messages.at(-1)?.content).includes('预期输出：列出核查证据') &&
       r.messages.at(-1)?.role === 'user',
   );
   expect(childRequests).toHaveLength(2);
@@ -187,15 +212,20 @@ it('真实 OpenCode 将自然语言请求转成两次独立委派，单槽排队
   const completed = await list();
   for (const job of completed)
     expect(job).toMatchObject({ outcome: AssistantTurnStatus.Completed, result: results[goals.indexOf(job.goal)] });
-  await ask('请汇总两份证据');
+  for (const job of completed)
+    expect((await t.call(listDelegationsOp, { id: job.childId })).body.items).toHaveLength(0);
+  await wait(id);
   const summary = JSON.stringify(requests.at(-1)?.messages.at(-1));
   for (const job of completed) {
-    expect(summary).toContain(job.id);
+    expect(summary).toContain(job.childId);
     if (!job.result) throw new Error('Missing child result');
     expect(summary.split(job.result)).toHaveLength(2);
   }
+  expect(t.app.services.assistant.get(id).usage.turns).toBe(2);
   await ask('还有其他信息吗');
-  expect(JSON.stringify(requests.at(-1)?.messages.at(-1))).not.toContain('Delegation result');
+  const continuation = JSON.stringify(requests.at(-1)?.messages.at(-1));
+  for (const result of results) expect(continuation).not.toContain(result);
+  expect(continuation).not.toContain('Delegation result');
   expect(await list()).toHaveLength(2);
 });
 

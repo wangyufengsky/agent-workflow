@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { inspectPage } from './walkthrough.ts';
 
 /** 输入时用量浮层保持打开。点击停止会触发关闭，退场动画期间仍可见，应以原生打开状态判断。 */
 async function openUsage(page: Page) {
@@ -32,6 +33,26 @@ test('主页、侧栏与桌宠共享真实用量；未报告与实际零值分�
   await usage.getByRole('button', { name: '查看详细上下文' }).click();
   const context = page.getByRole('dialog', { name: '上下文详情' });
   await expect(context.getByRole('heading', { name: '会话消息' })).toBeVisible();
+  await context.getByText('工具定义估算', { exact: true }).click();
+  const tools = context.locator('details').filter({ hasText: '工具定义估算' });
+  await expect(tools).toContainText(/应用 MCP · [1-9][\d,]* 项/);
+  await expect(tools).toContainText('原生工具0 字节');
+  await expect(tools).toContainText('外部 MCP未计量');
+  const viewport = page.viewportSize();
+  for (const [theme, width, height] of [
+    ['codex', 1440, 900],
+    ['default', 1024, 768],
+  ] as const) {
+    await patchSettings(request, { 'ui.theme': theme });
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const report = await inspectPage(page);
+    expect(report.contrast).toEqual([]);
+    expect(report.overflow).toEqual([]);
+    await context.screenshot({ path: testInfo.outputPath(`tool-budget-${theme}.png`), animations: 'disabled' });
+  }
+  if (viewport) await page.setViewportSize(viewport);
+  await patchSettings(request, { 'ui.theme': 'codex' });
   await context.getByRole('checkbox', { name: '仅看实际发给模型' }).check();
   await context.getByRole('button', { name: '原生已归档' }).click();
   await expect(context.getByText('没有符合条件的消息')).toBeVisible();

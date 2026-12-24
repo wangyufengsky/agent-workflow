@@ -340,7 +340,9 @@ it('模型不得伪造父 ID/授权，只有开发会话和可信调用 ID 可�
   const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
   try {
     const { tools } = await mcp.listTools();
-    const exposed = tools.find((t) => t.name === AssistantToolName.DelegateWork);
+    expect(tools.some((t) => t.name === AssistantToolName.DelegateWork)).toBe(false);
+    expect(tools.some((t) => t.name === AssistantToolName.SessionSpawn)).toBe(true);
+    const exposed = app.app.assistantTools().find((t) => t.name === AssistantToolName.DelegateWork);
     if (!exposed) throw new Error('Missing delegation tool');
     expect(Object.keys(exposed.inputSchema.properties ?? {}).sort()).toEqual([
       'attachmentIds',

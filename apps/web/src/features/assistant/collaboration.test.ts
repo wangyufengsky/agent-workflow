@@ -2,7 +2,12 @@ import { type CollaborationDTO, ErrorCode, TaskStatus } from '@aw/shared';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect, it } from 'vitest';
 import { queryKeys } from '../../api/query-keys.ts';
-import { collaborationsQuery, refreshCollaborations } from './collaboration.queries.ts';
+import {
+  allCollaborationsQuery,
+  collaborationSearchQuery,
+  collaborationsQuery,
+  refreshCollaborations,
+} from './collaboration.queries.ts';
 import { groupOf, problemOf, progressOf, requests, stateOf, workFor } from './collaboration-status.ts';
 import { tabKey } from './workspace-state.ts';
 
@@ -66,6 +71,22 @@ it('按对象和真实尝试定位，更新同一任务的问题不会新开标�
   expect(tabKey({ kind: 'test', taskId: 'a', id: 'attempt' })).not.toBe(
     tabKey({ kind: 'test', taskId: 'a', id: 'later' }),
   );
+});
+
+it('审查事件只更新包含对应专员的会话，其他会话和全局列表不补读', async () => {
+  const client = new QueryClient();
+  const owner = collaborationsQuery('one').queryKey;
+  client.setQueryData(owner, { items: [{ ...task, kind: 'specialist', id: 'review' }] });
+  const untouched = [
+    collaborationsQuery('two').queryKey,
+    allCollaborationsQuery.queryKey,
+    collaborationSearchQuery('Git').queryKey,
+  ];
+  for (const key of untouched) client.setQueryData(key, { items: [{ ...task, id: 'review', conversationId: 'two' }] });
+  await refreshCollaborations(client, 'specialist', 'review');
+  expect(client.getQueryState(owner)?.isInvalidated).toBe(true);
+  for (const key of untouched) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+  client.clear();
 });
 
 it('迟到的旧摘要无法覆写事件结果，其他会话相同 ID 的 PPT 不受任务事件影响', async () => {

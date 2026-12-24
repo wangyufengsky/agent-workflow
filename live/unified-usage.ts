@@ -1,21 +1,17 @@
 import {
+  AssistantToolName,
   assistantToolName,
-  errorCodeSchema,
-  MCP_ASSISTANT_TOOL_PREFIX,
+  ErrorCode,
+  MCP_APP_CALL,
   OPERATION_CONTRACTS,
   OperationRisk,
+  type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
 import type { TestApp } from '../packages/server/test/helpers/app.ts';
+import { type checkedAttempts, errorCode, receipt, toolLabel } from './assistant-tool-evidence.ts';
 
-/** 仅保留白名单中的业务错误码，绝不持久化工具输入、响应、路径或用户文本。 */
-function errorCode(output?: string) {
-  if (!output) return null;
-  const code = errorCodeSchema.safeParse(/"code"\s*:\s*"([A-Z_0-9]+)"/.exec(output)?.[1]);
-  return code.success ? code.data : null;
-}
-
-export function calls(t: TestApp, id: string) {
+export function transcript(t: TestApp, id: string) {
   const { assistant } = t.app.services;
   let page = assistant.history(id);
   const entries = [...page.entries];
@@ -23,18 +19,23 @@ export function calls(t: TestApp, id: string) {
     page = assistant.history(id, page.before);
     entries.unshift(...page.entries);
   }
+  return entries;
+}
+
+export function calls(t: TestApp, id: string) {
+  return historyCalls(transcript(t, id));
+}
+
+export function historyCalls(entries: readonly TranscriptEntry[]) {
   return entries.flatMap((e) => {
     if (e.kind !== TranscriptEntryKind.ToolCall) return [];
-    const result = entries.find((r) => r.kind === TranscriptEntryKind.ToolResult && r.data.callId === e.data.callId);
-    const receipt = result?.kind === TranscriptEntryKind.ToolResult ? result.data : undefined;
+    const result = receipt(entries, e)?.data;
     return [
       {
-        tool: e.data.tool.startsWith(MCP_ASSISTANT_TOOL_PREFIX)
-          ? e.data.tool.slice(MCP_ASSISTANT_TOOL_PREFIX.length)
-          : e.data.tool,
+        tool: toolLabel(e.data.tool),
         at: e.ts,
-        status: receipt?.status ?? 'missing',
-        code: errorCode(receipt?.error ?? receipt?.output),
+        status: result?.status ?? 'missing',
+        code: errorCode(result?.error ?? result?.output),
       },
     ];
   });
@@ -45,7 +46,8 @@ export async function usage(t: TestApp, sessionID: string, directory: string) {
   const { data } = await t.app.services.runtime
     .sdk()
     .session.messages({ sessionID, directory }, { throwOnError: true });
-  return data.flatMap(({ info, parts }) => {
+  const tools = data.flatMap((message) => message.parts.filter((part) => part.type === 'tool'));
+  const steps = data.flatMap(({ info, parts }) => {
     if (info.role !== 'assistant') return [];
     return parts.flatMap((part) => {
       if (part.type !== 'step-finish') return [];
@@ -62,9 +64,10 @@ export async function usage(t: TestApp, sessionID: string, directory: string) {
       ];
     });
   });
+  return { steps, tools };
 }
 
-export function totals(steps: Awaited<ReturnType<typeof usage>>) {
+export function totals(steps: Awaited<ReturnType<typeof usage>>['steps']) {
   const sum = (key: 'input' | 'output' | 'reasoning' | 'read' | 'write') =>
     steps.length === 0 ? null : steps.reduce((n, step) => n + step[key], 0);
   return {
@@ -80,11 +83,18 @@ export function totals(steps: Awaited<ReturnType<typeof usage>>) {
 
 const writes = new Set([
   ...OPERATION_CONTRACTS.filter((op) => op.risk !== OperationRisk.Read).map((op) => assistantToolName(op.id)),
-  'session_spawn',
-  'session_send',
-  'delegate_work',
-  'session_schedule_create',
-  'session_schedule_manage',
+  AssistantToolName.SessionSpawn,
+  AssistantToolName.SessionSend,
+  AssistantToolName.DelegateWork,
+  AssistantToolName.SessionScheduleCreate,
+  AssistantToolName.SessionScheduleManage,
+  AssistantToolName.CreateDocx,
+  AssistantToolName.CreateXlsx,
+  AssistantToolName.EditXlsx,
+  AssistantToolName.RunExcelScript,
+  AssistantToolName.ReviseDocx,
+  AssistantToolName.ExportDeck,
+  'task',
   'write',
   'edit',
   'apply_patch',
@@ -96,4 +106,30 @@ export function unexpectedWrites(action: string, sessions: { role: string; calls
     const allowed = role === 'main' ? action : 'session_send';
     return calls.filter(({ tool }) => writes.has(tool) && tool !== allowed).map(({ tool }) => ({ role, tool }));
   });
+}
+
+/** 原生拒绝仍计请求。只有纠错题允许一次旧参数拒绝，其他写请求恰好一次；自动回传可以没有显式发信。 */
+export function scoreRequests(
+  name: string,
+  action: string,
+  sessions: { role: string; attempts: ReturnType<typeof checkedAttempts>; projected: boolean }[],
+) {
+  const unrelated = unexpectedWrites(
+    action,
+    sessions.map(({ role, attempts }) => ({ role, calls: attempts.map(({ name }) => ({ tool: name })) })),
+  );
+  const counts = sessions.every(({ role, attempts }) => {
+    const expected = role === 'main' ? action : AssistantToolName.SessionSend;
+    if (!writes.has(expected)) return true;
+    const calls = attempts.filter((a) => a.name === expected);
+    if (role === 'peer' && !calls.length) return true;
+    const correction = name === 'stale-review' && role === 'main';
+    if (correction && (calls[0]?.displayed !== MCP_APP_CALL || calls[0]?.code !== ErrorCode.ValidationFailed))
+      return false;
+    const last = calls.at(-1);
+    return (
+      calls.length === (correction ? 2 : 1) && last?.displayed === expected && last.status === 'completed' && !last.code
+    );
+  });
+  return { unrelated, counts, projected: sessions.every((s) => s.projected) };
 }

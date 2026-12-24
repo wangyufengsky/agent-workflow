@@ -1,11 +1,15 @@
 import {
   AppError,
+  AssistantToolName,
   assistantInputSchema,
   assistantToolName,
+  type BuiltinSkillDTO,
   createTaskOp,
   ErrorCode,
   type ErrorInfo,
   isAssistantCallable,
+  MCP_APP_CALL,
+  MCP_APP_TOOLS,
   MCP_CALL_ARG,
   MCP_SESSION_ARG,
   OperationRisk,
@@ -15,10 +19,13 @@ import { z } from 'zod';
 import type { McpTools } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
+import type { AppCallRef, VerifiedAppCall } from '../opencode/index.ts';
+import { appCallInput, appEntries, discover, invalidArguments, rejectMetadata } from './assistant.app-tools.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import type { Conversation } from './assistant.repo.ts';
 import { assistantTaskInputSchema } from './assistant.task-input.ts';
+import { createToolGuides, isDeferred } from './assistant.tool-guides.ts';
 
 export type AssistantToolContext = {
   conversation: Conversation;
@@ -142,10 +149,43 @@ export function createAssistantToolRegistry(
   deps: {
     log: Logger;
     findBySession(sessionId: string): Conversation | undefined;
-    mayUseTool(c: Conversation, name: string): boolean;
+    builtin(): readonly BuiltinSkillDTO[];
+    recordOf(id: string): Conversation;
+    toolScope(c: Conversation, active: boolean): (name: string) => boolean;
+    rejectAppCall(ref: AppCallRef): void;
+    executeAppCall(call: VerifiedAppCall, run: () => Promise<unknown>): Promise<unknown>;
   },
-): McpTools & { permits(name: string): boolean } {
+): McpTools & {
+  permits(name: string): boolean;
+  catalog(): readonly Tool[];
+  visible(conversationId?: string): readonly Tool[];
+} {
   const { log } = deps;
+  const business = new Map(tools.map((t) => [t.name, t]));
+  const wrappers = new Set<string>(appEntries.map((t) => t.name));
+  if (business.size !== tools.length || tools.some((t) => wrappers.has(t.name)))
+    throw new Error('Duplicate assistant tool');
+  const direct = new Set(
+    tools.filter((t) => !isDeferred(t.name) && t.name !== AssistantToolName.DelegateWork).map((t) => t.name),
+  );
+
+  // 首次需要定义时生成。同一注册表的公开 schema 只生成一次，不随对话或工具调用改变。
+  const definitions = new Map<string, Tool>();
+  function definition(t: Pick<AssistantTool, 'name' | 'description' | 'input'>): Tool {
+    const cached = definitions.get(t.name);
+    if (cached) return cached;
+    const result = ToolSchema.parse({
+      name: t.name,
+      description: t.description,
+      inputSchema: z.toJSONSchema(t.input, { io: 'input', unrepresentable: 'any' }),
+    });
+    definitions.set(t.name, result);
+    return result;
+  }
+  let guides: ReturnType<typeof createToolGuides> | undefined;
+  const catalog = () => tools.map(definition);
+  const advertised = [...tools.filter((t) => direct.has(t.name)), ...appEntries];
+  const unavailable = () => new AppError(ErrorCode.McpToolNotAllowed, 'Application tool or guide is unavailable');
 
   function resolveConversation(sessionId: unknown): Conversation {
     const conversation = typeof sessionId === 'string' ? deps.findBySession(sessionId) : undefined;
@@ -158,41 +198,91 @@ export function createAssistantToolRegistry(
   }
 
   return {
-    permits: (name) => tools.some((tool) => tool.name === name),
-    list: (): Tool[] =>
-      tools.map((t) =>
-        ToolSchema.parse({
-          name: t.name,
-          description: t.description,
-          inputSchema: z.toJSONSchema(t.input, { io: 'input', unrepresentable: 'any' }),
-        }),
-      ),
+    catalog,
+    permits: (name) => direct.has(name) || wrappers.has(name),
+    list: () => advertised.map(definition),
+    visible(id) {
+      if (!id) return advertised.map(definition);
+      const mayUse = deps.toolScope(deps.recordOf(id), false);
+      return advertised.filter((t) => mayUse(t.name)).map(definition);
+    },
 
-    async call(name, args, signal) {
-      const tool = tools.find((t) => t.name === name);
-      if (tool === undefined) {
-        return errorResult({ code: ErrorCode.NotFound, message: `Unknown tool ${name}` }, undefined);
-      }
+    async call(entry, args, signal) {
+      if (!business.has(entry) && !wrappers.has(entry))
+        return errorResult({ code: ErrorCode.NotFound, message: `Unknown tool ${entry}` }, undefined);
       const { [MCP_SESSION_ARG]: sessionId, [MCP_CALL_ARG]: callId, ...rest } = args;
+      let name = entry;
+      let ref: AppCallRef | undefined;
+      let accepted = false;
       try {
         const conversation = resolveConversation(sessionId);
-        if (!deps.mayUseTool(conversation, name))
-          throw new AppError(ErrorCode.McpToolNotAllowed, 'This development role cannot call this tool', { name });
-        const parsed = tool.input.safeParse(rest);
-        if (!parsed.success) {
-          throw new AppError(ErrorCode.ValidationFailed, 'Tool arguments are invalid', { issues: parsed.error.issues });
+        if (entry === MCP_APP_CALL) {
+          if (typeof callId !== 'string' || !callId || typeof sessionId !== 'string')
+            throw new AppError(ErrorCode.McpConversationUnresolved, 'Missing native call identity');
+          ref = { conversationId: conversation.id, sessionId, callId };
         }
-        const output = await tool.handler(parsed.data, {
-          conversation,
-          signal,
-          callId: typeof callId === 'string' ? callId : undefined,
-        });
+        const mayUse = deps.toolScope(conversation, wrappers.has(entry) || !!conversation.workspaceId);
+        if (!mayUse(entry)) throw unavailable();
+        signal?.throwIfAborted();
+        if (entry === MCP_APP_TOOLS) {
+          guides ??= createToolGuides(catalog(), deps.builtin());
+          const visible = new Set(
+            tools.filter((t) => t.name !== AssistantToolName.DelegateWork && mayUse(t.name)).map((t) => t.name),
+          );
+          const result = discover(guides, rest, {
+            visible,
+            direct,
+            maxBytes: 16 * 1024,
+            skills: new Set(['git-review']),
+          });
+          log.info({ tool: entry, conversationId: conversation.id }, 'assistant tool called');
+          return toolResult(result);
+        }
+        let given = rest;
+        if (ref) {
+          const outer = appCallInput.safeParse(rest);
+          if (!outer.success) throw invalidArguments(outer.error);
+          const target = outer.data.name;
+          if (!business.has(target) || !mayUse(target)) throw unavailable();
+          if (direct.has(target))
+            throw new AppError(ErrorCode.McpToolNotAllowed, 'Use the advertised direct tool instead of app_call');
+          if (!isDeferred(target)) throw unavailable();
+          given = outer.data.args;
+          rejectMetadata(given);
+          name = target;
+        } else if (isDeferred(entry)) throw unavailable();
+        const tool = business.get(name);
+        if (!tool) throw unavailable();
+        const parsed = tool.input.safeParse(given);
+        if (!parsed.success) throw invalidArguments(parsed.error, ref ? definition(tool) : undefined);
+        const invoke = async () => {
+          signal?.throwIfAborted();
+          return tool.handler(parsed.data, {
+            conversation,
+            signal,
+            callId: typeof callId === 'string' ? callId : undefined,
+          });
+        };
+        // 注册同步检查原生调用身份。同一次业务请求的重放也已验明，须返回相同的结果或参数错误。
+        const result = ref ? deps.executeAppCall({ ...ref, name, args: given, input: parsed.data }, invoke) : invoke();
+        accepted = true;
+        const output = await result;
         log.info({ tool: name, conversationId: conversation.id }, 'assistant tool called');
         return toolResult(output);
       } catch (err) {
+        if (ref && !accepted) deps.rejectAppCall(ref);
+        if (signal?.aborted) throw err;
         if (err instanceof AppError) {
           log.info({ tool: name, code: err.code }, 'assistant tool failed');
-          return errorResult(err.toInfo(), COMMON_HINTS[err.code]);
+          // 目标消歧、业务约束也可能在首层 Zod 通过后报参错。只能附加已通过本轮授权的公开定义。
+          const info = err.toInfo();
+          const tool = ref && accepted && err.code === ErrorCode.ValidationFailed ? business.get(name) : undefined;
+          if (tool)
+            return errorResult(
+              { ...info, details: { ...info.details, inputSchema: definition(tool).inputSchema } },
+              COMMON_HINTS[err.code],
+            );
+          return errorResult(info, COMMON_HINTS[err.code]);
         }
         log.error({ err, tool: name }, 'assistant tool crashed');
         return errorResult({ code: ErrorCode.InternalError, message: 'Internal error' }, undefined);

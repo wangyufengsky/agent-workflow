@@ -10,6 +10,7 @@ import {
   CONTEXT_OVERFLOW_ERROR,
   describeOpencodeError,
   OpencodeEventType as E,
+  nativeToolCall,
   type OpencodeEvent,
   ToolCallStatus,
 } from '../opencode/index.ts';
@@ -89,7 +90,7 @@ export function createSessionView() {
         case E.Tool: {
           const { callId, tool } = event;
           if (event.status === ToolCallStatus.Running) {
-            activeCalls.set(callId, event);
+            activeCalls.set(callId, nativeToolCall(event));
             callEvents.dispatchEvent(new Event(callId));
           } else if (event.status !== ToolCallStatus.Pending) activeCalls.delete(callId);
           if (event.status === ToolCallStatus.Pending) return [];

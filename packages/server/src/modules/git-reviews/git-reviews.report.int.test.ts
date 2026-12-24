@@ -1,9 +1,10 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   AttemptKind,
   AttemptStatus,
   createDesignOp,
+  DevelopmentWorkspaceKind,
   DiffSide,
   deleteDesignOp,
   ErrorCode,
@@ -12,6 +13,7 @@ import {
   getGitReviewOp,
   MCP_SESSION_ARG,
   McpToolName,
+  openDevelopmentConversationOp,
   readGitReviewEvidenceOp,
   startGitReviewOp,
   updateGitFindingStatusOp,
@@ -31,6 +33,96 @@ beforeEach(async () => {
 afterEach(() => t.close());
 
 const reviewer = { agent: 'aw-code-reviewer' };
+
+function finishDesign(designId: string) {
+  const db = openDatabase(join(t.dataDir, DATABASE_FILE), join(import.meta.dirname, '../../../migrations'));
+  try {
+    const designs = createDesignsRepo(db.db);
+    const [section] = designs.listSections(designId);
+    if (!section) throw new Error('Expected design outline');
+    designs.updateSection({ ...section, scopePaths: ['src'], blocks: [{ type: 'markdown', markdown: '退款设计' }] });
+  } finally {
+    db.close();
+  }
+}
+
+it('主目录双登记保留选中的 ID，原路径失效后仍能从存档导出', async () => {
+  const { project, repo } = await addProject(t);
+  const kind = DevelopmentWorkspaceKind.Direct;
+  const registration = async () =>
+    (await t.call(openDevelopmentConversationOp, { projectId: project.id, kind })).body.workspace;
+  const first = await registration();
+  const second = await registration();
+  if (!first || !second) throw new Error('Expected two direct registrations');
+  expect(first.id).not.toBe(second.id);
+  expect(first.directory).toBe(second.directory);
+  await writeFile(join(repo.path, 'README.md'), 'direct\n');
+  t.fake.enqueue(script().callTool(McpToolName.SubmitFindings, { summary: '主目录', findings: [] }), reviewer);
+  const { body: review } = await t.call(startGitReviewOp, {
+    id: project.id,
+    target: { kind: 'worktree', workspaceId: first.id },
+  });
+  expect(review).toMatchObject({ workspaceId: first.id, workspaceKind: kind });
+  await t.fake.settled();
+  await rename(repo.path, `${repo.path}-moved`);
+  await symlink(join(t.dataDir, 'missing'), repo.path, 'junction');
+  const exported = await t.call(exportGitReviewOp, {
+    reviewId: review.id,
+    targetDir: join(t.dataDir, 'direct-report'),
+  });
+  expect(exported.status).toBe(200);
+  const html = await readFile(exported.body.path, 'utf8');
+  expect(html).toContain(first.id);
+  expect(html).not.toContain(second.id);
+});
+
+it('同一 HEAD 上使用原工作树的设计基线，主目录与隔离工作区分别匹配各自内容', async () => {
+  const file = 'src/fee.ts';
+  const excluded = 'src/internal.ts';
+  const { repo, project } = await addProject(t, {
+    files: { [file]: 'export const fee = 0;\n', [excluded]: 'internal\n' },
+  });
+  const projectId = project.id;
+  const { workspace } = (
+    await t.call(openDevelopmentConversationOp, {
+      projectId,
+      kind: DevelopmentWorkspaceKind.Isolated,
+      branch: 'refund',
+    })
+  ).body;
+  if (!workspace) throw new Error('Expected an isolated workspace');
+  const amount = 'export const fee = 1;\n';
+  const snapshot = async (content: string) => {
+    await writeFile(join(repo.path, file), content);
+    const { body: design } = await t.call(createDesignOp, { projectId, excludePatterns: [excluded] });
+    finishDesign(design.id);
+    return design.id;
+  };
+  const first = await snapshot(amount);
+  const second = await snapshot('export const fee = 2;\n');
+  await writeFile(join(workspace.directory, file), amount);
+  await writeFile(join(workspace.directory, excluded), 'changed\n');
+  for (const [workspaceId, designId] of [
+    [workspace.id, first],
+    [undefined, second],
+  ] as const) {
+    t.fake.enqueue(script().callTool(McpToolName.SubmitFindings, { summary: '核对设计', findings: [] }), reviewer);
+    const review = await t.call(startGitReviewOp, { id: projectId, target: { kind: 'worktree', workspaceId } });
+    expect(review.body).toMatchObject({ designId, designMatch: 'reference' });
+    await t.fake.settled();
+    if (workspaceId) {
+      // 删除设计只解除关联，不扩大此次审查文件清单允许展示的源码范围。
+      expect((await t.call(deleteDesignOp, { id: designId })).status).toBe(204);
+      const old = await t.call(readGitReviewEvidenceOp, {
+        reviewId: review.body.id,
+        path: excluded,
+        side: DiffSide.Old,
+      });
+      expect(old.body).toMatchObject({ state: 'unavailable', content: null, patch: null });
+    }
+  }
+});
+
 const impact = {
   id: 'call-fee',
   targetKind: 'file',
@@ -87,15 +179,7 @@ it('按审查提交校验证据，多次无效提交后仍可提交零缺陷的�
   await repo.git('commit', '-m', 'Include a binary fixture');
   const sha = await repo.git('rev-parse', 'HEAD');
   const { body: design } = await t.call(createDesignOp, { projectId: project.id, excludePatterns: ['generated.txt'] });
-  const db = openDatabase(join(t.dataDir, DATABASE_FILE), join(import.meta.dirname, '../../../migrations'));
-  try {
-    const designs = createDesignsRepo(db.db);
-    const [section] = designs.listSections(design.id);
-    if (!section) throw new Error('Expected design outline');
-    designs.updateSection({ ...section, scopePaths: ['src'], blocks: [{ type: 'markdown', markdown: '退款设计' }] });
-  } finally {
-    db.close();
-  }
+  finishDesign(design.id);
   await writeFile(join(repo.path, 'src/payment.ts'), 'now a single line\n');
   await repo.git('commit', '-am', 'Change payment after design snapshot');
   t.fake.enqueue(script().hang(), reviewer);

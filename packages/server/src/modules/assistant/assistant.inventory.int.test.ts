@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import { AssistantToolName, MCP_APP_CALL, MCP_APP_TOOLS } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { connectMcp } from '../../../test/helpers/mcp.ts';
+import { isDeferred } from './assistant.tool-guides.ts';
 
 it('57D 逐项涵盖应用工具，没有重复、缺失或已撤销的入口', async () => {
   const doc = await readFile(
@@ -24,7 +26,15 @@ it('57D 逐项涵盖应用工具，没有重复、缺失或已撤销的入口', 
         cursor = page.nextCursor;
       } while (cursor);
       expect(new Set(registered).size).toBe(registered.length);
-      expect(names.sort()).toEqual(registered.sort());
+      const all = t.app.assistantTools().map((t) => t.name);
+      expect(names.sort()).toEqual(all.sort());
+      expect(registered.sort()).toEqual(
+        [
+          ...all.filter((name) => !isDeferred(name) && name !== AssistantToolName.DelegateWork),
+          MCP_APP_TOOLS,
+          MCP_APP_CALL,
+        ].sort(),
+      );
     } finally {
       await mcp.close();
     }

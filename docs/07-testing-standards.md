@@ -123,6 +123,8 @@ Node 24 的集成测试进程暂用 `--no-wasm-code-gc`：Office 源码 worker �
 
 `opencode.compaction-recovery.oc.test.ts` 使用真实 OpenCode、独立数据库和本机脚本模型，验证超限缩批、暂时与持续故障、原生压缩成功和失败、单批超时、同会话连续工具执行、首条指令恢复、章节提交、手动交接和取消后重新提问。`settings-compaction.browser.spec.ts` 验证时限启用和恢复零值。构建后运行 `pnpm exec playwright test context-recovery.electron --project electron`，用真实桌面和 OpenCode 核对脱敏诊断、压缩后用量、原会话回复与刷新后的记录。
 
+`opencode.tool-meter.test.ts` 和插件 `tool-budget.test.ts` 验证当前角色与物理会话的可见定义、目录失效、权限切换、未计量和实际零值。`assistant.inventory.oc.test.ts` 用隔离的 OpenCode 与本机 OpenAI 兼容端点，对照普通、项目和四种开发角色收到的应用工具数、包装后字节和原生字节。`opencode.execution-inventory.oc.test.ts` 对照研究专员的可用项及传给模型的受限定义，整份数组只计一次。`context-budget.browser.spec.ts` 检查受限项的权限说明。`skill-context.int.test.ts` 保留旧快照的历史正文成本，并检查下一轮不再扣旧工具定义。`shell-assistant-usage.browser.spec.ts` 在亮暗主题中核对上下文抽屉的工具估算、对比度与溢出。
+
 单独运行 `pnpm test:live context-recovery` 可验证真实推理。临时管理员接口返回 401，原生摘要和后续回答都必须包含本次随机标记，并且会话 ID 保持不变。使用 `AW_OC_TEST_MODEL` 选择本机已配置的模型，需给该模型预留足以容纳助手工具定义的输入空间。
 
 UX-01…UX-03 回归：`task.browser.spec.ts` 验证流程图前置、键盘折叠、跳转及三种窗口尺寸下的长流程；`task-requirements.browser.spec.ts` 验证保存并重验；`task-delivery.browser.spec.ts` 和 `task-page-check.browser.spec.ts` 验证交付后 diff、读取当次命令输出和放大核验截图。真实 OpenCode 的任务诊断 skill 加载用本地脚本模型验证。
@@ -137,6 +139,8 @@ UX-04、UX-05、UX-08 回归：`shell-assistant-project.browser.spec.ts` 验证�
 E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访问名称时）定位，不用 CSS 类名。
 
 审查过程回归（`review-progress.browser.spec.ts`，J24 / J22）：四类 Git 审查入口均能查看进展、思考、正文与工具输入输出，刷新后保留，完成后收起；重新审查选中新过程、历史互不串流，停止后仍可展开。任务 AI 评审在当前步骤与摘要过程页可见。真实 opencode 权限回归用本地脚本模型并行触发两条 `find`，验证「总是允许」发出两条完成事件及重复答复的明确失效错误；集成覆盖 SSE / HTTP 竞争、重复投递、无关条目保留和助手同步。
+
+登记工作区审查（J24，`git-review-workspace.browser.spec.ts`）在同一基准上验证主目录和隔离目录的历史、重新审查与证据。释放后确认旧报告可读、当前内容不可用、回到主目录仍显示其原报告。集成用例 `git-reviews.workspace.int.test.ts` 另检验三棵工作树的分支、提交、索引与文件互不干扰，工作区占用、权限撤回、目录替换、事务回滚、离线导出和重启后的来源核对。
 
 ### 工作区评审回归（52 · R01–R09、L01）
 
@@ -250,3 +254,11 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - `assistant-checkout.browser.spec.ts` 检查实际目标、刷新和审批。加跑 `pnpm build:plugin && node --test live/unified-checkout.test.ts`，单独报告，不计入六题。
 
 临时检出覆盖创建、命令启动和启动清理三个时点。临时目录替换、父目录别名、非试运行路径、日志归属与实际 Git 登记不符、额外文件都不能被回收逻辑清除。项目预览与共享主目录写入相互排斥，退出后恢复可用。
+
+除普通权限请求外，真实模型夹具还要处理专员收件箱。只拒绝额外授权，记录 HTTP 状态、未解决数量、专员实际工具名和终态，不保存命令参数。重复的原生 ID 须复用同一次结果或相同参数错误。委派中用已知其他对象 ID 验证列表、详情与停止均遵循原授权。
+
+在 `assistant.app-call-restart.int.test.ts` 中，分别使用询问、完全访问，记录原生会话与调用号。短历史、超出恢复窗口、原生终态丢失、整段事件丢失都要在重启后重放相同请求，按实际确认卡和已落库的报告逐一比对。
+
+真实后端重启时，进程报告监听端口早于 OpenCode 就绪。先订阅 SSE，再读运行时快照，需要时等 `runtime.updated`，最后用实际 API 和子进程观察验证。不能用默认轮询窗口推断启动成败。
+
+专员队列和发出第一条提示之间还有跨进程等待。在原生会话创建期间撤销信任，或将工作树同路径完整替换，均需验证创建已发生、提示 0 条、尝试失败且释放模型名额。复用原会话需在权限恢复后核验。

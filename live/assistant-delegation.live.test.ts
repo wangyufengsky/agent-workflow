@@ -6,6 +6,7 @@ import {
   DevelopmentWorkspaceKind,
   listCollaborationsOp,
   listDelegationsOp,
+  listTasksOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   openDevelopmentConversationOp,
   ServerEventType,
@@ -38,13 +39,16 @@ it(
       const result = await evaluation.turn(
         id,
         'delegate-read',
-        '请用应用的 delegate_work 工具委派一个只读子智能体读取 receipt.txt，把文件中的校验值作为结果返回。请你自己不要读文件，不要发起第二次，不执行命令、不写文件、不联网。发出委派即结束本轮，工具不可用请直接说明。',
+        '请用应用的 session_spawn 工具委派一个只读子智能体读取 receipt.txt，把文件中的校验值作为结果返回。请你自己不要读文件，不要发起第二次，不执行命令、不写文件、不联网。发出委派即结束本轮，工具不可用请直接说明。',
       );
       const list = async () => (await t.call(listDelegationsOp, { id })).body.items;
       const jobs = await list();
       facts.tools = result.tools.map((call) => call.tool);
       facts.delegations = jobs.length;
-      expect(result.tools.filter((call) => call.tool === `${MCP_ASSISTANT_TOOL_PREFIX}delegate_work`)).toHaveLength(1);
+      expect(result.tools.filter((call) => call.tool === `${MCP_ASSISTANT_TOOL_PREFIX}session_spawn`)).toHaveLength(1);
+      expect(
+        result.attempts.filter((call) => ['delegate_work', 'session_spawn', 'tasks_create'].includes(call.name)),
+      ).toHaveLength(1);
       expect(jobs).toHaveLength(1);
       const [job] = jobs;
       assert.isDefined(job);
@@ -84,6 +88,7 @@ it(
       expect(facts.replied).toBe(true);
       expect(await list()).toEqual(completed);
       expect((await repo.git('status', '--porcelain')).trim()).toBe('');
+      expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
     } finally {
       await evaluation.close();
     }

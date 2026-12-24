@@ -2,6 +2,7 @@ import {
   DeckMaterialKind,
   DesignKnowledgeMatch,
   DesignStalenessState,
+  DiffFileStatus,
   DiffSide,
   ErrorCode,
   FindingSeverity,
@@ -29,8 +30,8 @@ import { PPT_COPY } from '../../copy/ppt.ts';
 import { SourceEntry } from '../assistant/source-entry.tsx';
 import { designQuery, designStalenessQuery } from '../designs/designs.queries.ts';
 import styles from './git.module.css';
-import { gitReviewQuery, useUpdateGitFindingStatus } from './git.queries.ts';
-import { severityCounts } from './git-parts.tsx';
+import { useUpdateGitFindingStatus } from './git.queries.ts';
+import { LineCounts, severityCounts } from './git-parts.tsx';
 import { ReviewComparison } from './review-comparison.tsx';
 import { type EvidenceLocation, ReviewEvidenceDialog } from './review-evidence-dialog.tsx';
 import { ReviewExportDialog } from './review-export-dialog.tsx';
@@ -191,7 +192,8 @@ function ReviewDesign({ review, projectId }: { review: GitReviewDTO; projectId: 
   const linked = useQuery({ ...designQuery(review.designId ?? ''), enabled: review.designId !== null });
   const staleness = useQuery({
     ...designStalenessQuery(review.designId ?? ''),
-    enabled: linked.isSuccess && linked.data.projectId !== null,
+    // 设计页的过期检查针对设计自身的工作目录，不能当作登记工作区的现状。
+    enabled: review.workspaceId === undefined && linked.isSuccess && linked.data.projectId !== null,
   });
   const missing = review.designMatch === DesignKnowledgeMatch.Missing;
   const deleted =
@@ -208,7 +210,7 @@ function ReviewDesign({ review, projectId }: { review: GitReviewDTO; projectId: 
           </span>
         )}
         {linked.data && <span>{linked.data.title}</span>}
-        {!deleted && staleness.data?.state === DesignStalenessState.Stale && (
+        {review.workspaceId === undefined && !deleted && staleness.data?.state === DesignStalenessState.Stale && (
           <span className="badge st-warn">{R.designStaleNow}</span>
         )}
       </div>
@@ -267,11 +269,6 @@ export function ReviewResult({
     comparison == null || toSha === null ? null : (
       <ReviewComparison review={review} toSha={toSha} comparison={comparison} />
     );
-  const worktree = useQuery({
-    ...gitReviewQuery(review.id),
-    enabled: cannotFixWorktree,
-    refetchOnWindowFocus: 'always',
-  });
   const impactFocus = useRef<HTMLElement>(null);
   const focusImpact = (id: string) => {
     if (tab === Tab.Impacts && id === impactId) {
@@ -324,11 +321,6 @@ export function ReviewResult({
           {chosen.length > 0 ? ` (${chosen.length})` : ''}
         </Button>
       </div>
-      {worktree.data?.worktreeChanged === true && (
-        <p className="banner warn" role="status">
-          {R.worktreeDrift}
-        </p>
-      )}
       {comparisonReport === null && <ReviewDesign review={review} projectId={projectId} />}
       <Tabs
         value={tab}
@@ -342,11 +334,37 @@ export function ReviewResult({
             label: comparisonReport === null ? R.overview : R.comparison.title,
             content: comparisonReport ?? (
               <div className={report.stack}>
-                <div className={report.target}>
-                  <span className="badge">{C.targetLabel[review.target]}</span>
-                  <strong className="mono">{review.label}</strong>
-                </div>
+                {!review.workspaceId && (
+                  <div className={report.target}>
+                    <span className="badge">{C.targetLabel[review.target]}</span>
+                    <strong className="mono">{review.label}</strong>
+                  </div>
+                )}
                 <Verdict review={review} />
+                {review.workspaceId && (
+                  <details className={report.files}>
+                    <summary>{R.reviewedFiles(review.files.length)}</summary>
+                    {review.files.map((file) => (
+                      <button
+                        key={`${file.status}:${file.path}`}
+                        type="button"
+                        className={styles.location}
+                        onClick={() =>
+                          setEvidence({
+                            path: file.path,
+                            line: undefined,
+                            end: undefined,
+                            side: file.status === DiffFileStatus.Deleted ? DiffSide.Old : DiffSide.New,
+                          })
+                        }
+                      >
+                        <span>{R.comparison.fileStatus[file.status]}</span>
+                        <span>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</span>
+                        <LineCounts file={file} />
+                      </button>
+                    ))}
+                  </details>
+                )}
               </div>
             ),
           },

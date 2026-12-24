@@ -71,7 +71,7 @@ it('用户、应用回传与定时唤醒共用同一工作区，只有用户轮�
   expect(t.fake.prompts.at(-1)?.system).toContain('schedule');
 });
 
-it('隔离会话完全授权时读写当前树，未接通的未提交审查不能在主目录执行', async () => {
+it('隔离会话完全授权时读写当前树，不能通过猜测旧直连名绕过按需审查', async () => {
   const { project, repo } = await addProject(t);
   const {
     body: { id, workspace },

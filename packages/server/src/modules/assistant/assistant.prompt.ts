@@ -32,7 +32,7 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
     }
     if (agent.role === DevelopmentRole.Build)
       sections.push(
-        'Local Git tools use the current workspace by default. Omit the project ID and checkout here. Use worktrees_list for other targets. Uncommitted specialist reviews are still main-only.',
+        'Local Git tools use the current workspace by default. Omit the project ID and checkout here. Use worktrees_list for other targets. For formal Git reviews of these changes use app_tools describe git-review, then request a worktree review.',
       );
     if (agent.prompt) sections.push(agent.prompt);
   } else {

@@ -7,13 +7,15 @@ import {
   AttemptStatus,
   COMMIT_DRAFT_DIFF_MAX_BYTES,
   ErrorCode,
+  type GitCheckout,
+  GitCheckoutKind,
   SessionAgent,
   type SubmitCommitMessageInput,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { AttemptsService } from '../attempts/index.ts';
-import { hasStagedChanges, mergeBase, runGit } from '../git/index.ts';
+import { hasStagedChanges, mergeBase, type ResolveCheckout, resolveCommit, runGit } from '../git/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { SettingsService } from '../settings/index.ts';
@@ -23,6 +25,7 @@ export type CommitDraftsDeps = {
   log: Logger;
   attempts: AttemptsService;
   projects: ProjectsService;
+  resolveCheckout: ResolveCheckout;
   roles: RolesService;
   settings: SettingsService;
   prompts: Prompts;
@@ -44,7 +47,16 @@ function truncate(text: string, max: number): string {
  * AI commit message drafts (27 §7.3, D110): a short read-only attempt the request waits for, stopped after
  * the setting `git.commitDraftTimeoutSeconds`. The draft only fills the user's input; nothing is committed.
  */
-export function createCommitDrafts({ clock, log, attempts, projects, roles, settings, prompts }: CommitDraftsDeps) {
+export function createCommitDrafts({
+  clock,
+  log,
+  attempts,
+  projects,
+  roles,
+  settings,
+  prompts,
+  resolveCheckout,
+}: CommitDraftsDeps) {
   /** Drafts submitted by attempts still running, the requests waiting for them, and their time limits to start. */
   const submitted = new Map<string, CommitDraft>();
   const waiting = new Map<string, (attempt: AttemptDTO) => void>();
@@ -77,12 +89,23 @@ export function createCommitDrafts({ clock, log, attempts, projects, roles, sett
   }
 
   return {
-    async draft(projectId: string, range: { from: string; to: string } | undefined): Promise<CommitDraft> {
-      const project = projects.getRecord(projectId);
+    async draft(
+      projectId: string,
+      range: { from: string; to: string } | undefined,
+      checkout?: GitCheckout,
+    ): Promise<CommitDraft> {
+      const project = projects.getRepository(projectId);
       attempts.requireReady();
-      const { scope, diff } = await describe(project.repoPath, range);
+      const workspaceId = checkout?.kind === GitCheckoutKind.Workspace ? checkout.workspaceId : undefined;
+      const source = await resolveCheckout(projectId, workspaceId);
+      const { directory } = source;
+      const pinned = range && {
+        from: await resolveCommit(directory, range.from),
+        to: await resolveCommit(directory, range.to),
+      };
+      const { scope, diff } = await describe(directory, pinned);
       const recent = await runGit(['log', `--max-count=${RECENT_SUBJECTS}`, '--format=- %s'], {
-        cwd: project.repoPath,
+        cwd: directory,
         okExitCodes: [0, 128],
       });
       const reviewer = roles.getByKey(BuiltinRoleKey.Reviewer);
@@ -106,7 +129,16 @@ export function createCommitDrafts({ clock, log, attempts, projects, roles, sett
           taskId: null,
           nodeId: null,
           roleId: reviewer.id,
-          directory: project.repoPath,
+          directory,
+          beforeLaunch: async () => {
+            const current = await resolveCheckout(projectId, workspaceId);
+            if (
+              current.identity !== source.identity ||
+              current.branch !== source.branch ||
+              current.head !== source.head
+            )
+              throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Commit draft workspace changed');
+          },
           title: `Commit message · ${project.name}`,
           model: reviewer.model ?? settings.get('ai.defaultModel'),
           prompt: renderTemplate(prompts[PromptName.StartCommitMessage], {
