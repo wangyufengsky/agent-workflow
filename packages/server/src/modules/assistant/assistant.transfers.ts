@@ -79,7 +79,7 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
         JSON.stringify([
           c?.workspace?.id ?? null,
           projectId,
-          projects.getRecord(projectId).repoPath,
+          projects.getRepository(projectId).repoPath,
           workflowId,
           ref,
           commit,
@@ -93,7 +93,7 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
   async function baseline({ id, projectId, ref }: TransferTargetInput) {
     const c = id ? conversations.recordOf(id) : undefined;
     if (c && c.projectId !== null && c.projectId !== projectId) throw changed();
-    const project = projects.getRecord(projectId);
+    const project = projects.getRepository(projectId);
     const workspace = c?.workspaceId ? conversations.development.workspaceMeta(c.workspaceId) : undefined;
     if (workspace?.released) {
       // 已释放的检出只保留消息快照和 Git 分支，不能从主目录补取当前改动或解释未限定的 HEAD。

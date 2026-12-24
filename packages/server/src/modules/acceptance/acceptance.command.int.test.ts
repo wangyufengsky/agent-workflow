@@ -67,6 +67,16 @@ describe('检查命令', () => {
     expect(await running).toMatchObject({ passed: false, exitCode: null, timedOut: true });
   });
 
+  it('定位解释器后复核目录，失败时不启动命令', async () => {
+    const command = `node -e "require('node:fs').writeFileSync('started', '')"`;
+    const changed = new Error('changed checkout');
+    const running = service().runCommand(dir, command, new AbortController().signal, () => {
+      throw changed;
+    });
+    await expect(running).rejects.toBe(changed);
+    expect(existsSync(join(dir, 'started'))).toBe(false);
+  });
+
   it('定位 shell 时中止，不会启动检查命令', async () => {
     const schedule = vi.spyOn(clock, 'schedule');
     const controller = new AbortController();

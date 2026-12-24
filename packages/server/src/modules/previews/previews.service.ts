@@ -19,10 +19,10 @@ import {
 import type { Clock } from '../../core/clock.ts';
 import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
-import { locateShell } from '../git/index.ts';
+import { checkoutIdentity, locateShell } from '../git/index.ts';
 import { inferTaskFrontendPreview, type ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
-import type { WorktreesService } from '../worktrees/index.ts';
+import type { Worktree, WorktreesService } from '../worktrees/index.ts';
 import { launchDiagnostics } from './previews.launch-diagnostics.ts';
 import {
   createPreviewLog,
@@ -42,6 +42,7 @@ export type PreviewsServiceDeps = {
   settings: SettingsService;
   projects: ProjectsService;
   isFrontend?: (taskId: string) => boolean;
+  acquireWrite(directory: string): () => void;
   worktrees: WorktreesService;
   dataDir: string;
 };
@@ -75,6 +76,7 @@ type PreviewLaunch = { directory: string; preview: ProjectPreview };
 const ACTIVE: readonly PreviewState[] = [PreviewState.Starting, PreviewState.Running];
 
 export function createPreviewsService({
+  acquireWrite,
   clock,
   log,
   events,
@@ -166,10 +168,11 @@ export function createPreviewsService({
 
   async function launch(
     entry: Entry,
-    worktreePath: string,
+    worktree: Worktree,
     config: PreviewLaunch | ResolvedTestLaunch,
     filterLog?: (text: string) => string,
   ): Promise<Preview> {
+    const worktreePath = worktree.path;
     const taskRuns = join(dataDir, 'runs', entry.taskId);
     mkdirSync(taskRuns, { recursive: true });
     entry.log?.close();
@@ -181,6 +184,12 @@ export function createPreviewsService({
       let diagnostics: FunctionalTestLaunchDiagnostics | undefined;
       const input: LaunchInput = {
         directory: config.directory,
+        // 排队、分配端口和安装依赖都可能跨过一次销毁或替换。每次真正启动命令前核对同一份登记。
+        beforeSpawn() {
+          const current = readyWorktree(entry.taskId);
+          if (current.id !== worktree.id || current.identity !== worktree.identity)
+            throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The preview checkout changed');
+        },
         config: explicit
           ? {
               readyPath: config.evidence.readyPath,
@@ -286,8 +295,8 @@ export function createPreviewsService({
   }
 
   function readyWorktree(taskId: string, baseline?: string) {
-    const worktree = worktrees.findByTask(taskId);
-    if (worktree?.status !== WorktreeStatus.Ready)
+    const worktree = worktrees.readyByTask(taskId);
+    if (!worktree)
       throw new AppError(ErrorCode.StateTransitionInvalid, 'The task has no worktree to preview', { taskId });
     return baseline === undefined ? worktree : { ...worktree, baseCommit: baseline };
   }
@@ -358,12 +367,12 @@ export function createPreviewsService({
         baseline?: string;
       } = {},
     ): Promise<Preview> {
+      const worktree = readyWorktree(taskId, baseline);
       const fresh = baseline !== undefined && proposed === undefined;
       if (proposed === undefined) {
         const prior = activePreview(taskId, undefined, fresh);
         if (prior !== undefined) return prior;
       }
-      const worktree = readyWorktree(taskId, baseline);
       const preview =
         proposed === undefined
           ? await resolveConfiguration(taskId, worktree)
@@ -396,7 +405,7 @@ export function createPreviewsService({
       entries.set(taskId, entry);
       move(entry, PreviewEvent.Start);
       entry.abort = new AbortController();
-      const starting = launch(entry, worktree.path, preview, filterLog);
+      const starting = launch(entry, worktree, preview, filterLog);
       entry.starting = starting;
       try {
         return await starting;
@@ -433,22 +442,37 @@ export function createPreviewsService({
 
     /** Starts the project's preview once in its main workspace, without the setup command, and stops it again. */
     async trial(projectId: string): Promise<PreviewTrial> {
-      const project = projects.getRecord(projectId);
+      const project = projects.getRepository(projectId);
       if (project.preview === null) {
         throw new AppError(ErrorCode.PreviewNotConfigured, 'The project has no page preview', { projectId });
       }
-      const trialLog = createPreviewLog(null);
-      const running = await launchPreview({
-        directory: project.repoPath,
-        config: project.preview,
-        shell: await locateShell(env),
-        env,
-        clock,
-        log: trialLog,
-        signal: new AbortController().signal,
-      });
-      await running.stop();
-      return { url: `http://127.0.0.1:${running.port}`, logTail: trialLog.tail() };
+      const directory = project.repoPath;
+      const identity = checkoutIdentity(directory);
+      const release = acquireWrite(directory);
+      try {
+        const trialLog = createPreviewLog(null);
+        const running = await launchPreview({
+          directory,
+          config: project.preview,
+          shell: await locateShell(env),
+          env,
+          clock,
+          log: trialLog,
+          signal: new AbortController().signal,
+          beforeSpawn() {
+            if (
+              !identity ||
+              projects.getRepository(projectId).repoPath !== directory ||
+              checkoutIdentity(directory) !== identity
+            )
+              throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The project checkout changed');
+          },
+        });
+        await running.stop();
+        return { url: `http://127.0.0.1:${running.port}`, logTail: trialLog.tail() };
+      } finally {
+        release();
+      }
     },
 
     /** Application exit: every dev server ends with the backend. */

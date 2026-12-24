@@ -757,6 +757,10 @@ C01–C05 已实现。主 Agent 已独立走通五项协作、重启和在另一
 
 按 [57](57-unified-main-agent.md) 分批推进。依赖、PR、阻断检查和实测结果统一记录在[实施记录](design/unified-main-agent/implementation.md)。
 
+## 统一主 Agent 与工作区 · U2a 受管目录补充
+
+针对旧项目别名可旁路工作树检查的问题，沿项目文件、团队、模块、Skill、运行环境、任务交付与预览逐一复现并修正。升级兼容只给归属确证的在途检出补记身份，保持历史记录。参考 [实施记录](design/unified-main-agent/implementation.md)。
+
 ## 统一主 Agent 与工作区 · U2a
 
 本地 Git 操作、确认、任务合并与工作树清理接入同一目标解析。未提交审查随 U2b 接通。进度见 [实施记录](design/unified-main-agent/implementation.md)。

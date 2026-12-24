@@ -81,7 +81,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
     const deleteBranch = strategy !== DeliveryStrategy.PullRequest && settings.get('delivery.deleteBranchAfterMerge');
     try {
       await deps.attempts.waitForEndCommands(task.id);
-      await worktrees.remove(worktree, { repoPath: projects.getRecord(task.projectId).repoPath, deleteBranch });
+      await worktrees.remove(worktree, { repoPath: projects.getRepository(task.projectId).repoPath, deleteBranch });
     } catch (err) {
       // The task is delivered either way; the failure stays on the worktree (status error) for the Git console.
       if (!(err instanceof AppError)) throw err;
@@ -156,7 +156,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
     let url: string;
     let diff: { diffBase: string; diffHead: string };
     try {
-      const { repoPath } = projects.getRecord(task.projectId);
+      const { repoPath } = projects.getRepository(task.projectId);
       diff = await pushBranch(locks, {
         repoPath,
         branch: worktree.branch,
@@ -230,7 +230,8 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
         return;
       }
       const worktree = readyWorktree(task);
-      const { repoPath } = projects.getRecord(task.projectId);
+      worktrees.assertCurrentCheckout(worktree);
+      const { repoPath } = projects.getRepository(task.projectId);
       const targetBranch = request.targetBranch ?? task.baseBranch;
       if (targetBranch === worktree.branch) {
         throw new AppError(ErrorCode.ValidationFailed, 'The delivery target must differ from the task branch');

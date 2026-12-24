@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { existsSync, renameSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { ErrorCode, type ProjectJavaModule, type ProjectModuleConfiguration, type ProjectModuleRun } from '@aw/shared';
@@ -189,6 +190,58 @@ it('removes registered detached trial worktrees left by an interrupted server', 
   await runtime.recover();
   expect(await listWorktrees(repo.path)).toHaveLength(1);
   expect(await readdir(root)).toEqual([]);
+});
+
+it('创建试运行目录期间主仓库被同提交的副本替换时不登记新工作树', async () => {
+  const repo = await createTestRepo();
+  const baseline = await repo.git('rev-parse', 'HEAD');
+  const { locks, dataDir } = await fixture(baseline);
+  const copy = join(dataDir, 'copy');
+  await cp(repo.path, copy, { recursive: true });
+  const creating = createRuntimeWorktree(join(dataDir, 'module-trials'), repo.path, baseline, locks);
+  renameSync(repo.path, join(dataDir, 'previous'));
+  renameSync(copy, repo.path);
+  await expect(creating).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
+  expect(await listWorktrees(repo.path)).toHaveLength(1);
+});
+
+it('升级后只清理旧记录中可核实的模块试运行检出，保留已切换分支的工作树', async () => {
+  const repo = await createTestRepo();
+  const baseline = await repo.git('rev-parse', 'HEAD');
+  const { runtime, dataDir } = await fixture(baseline);
+  const root = join(dataDir, 'module-trials');
+  await mkdir(root, { recursive: true });
+  const clean = await mkdtemp(join(root, 'trial-'));
+  const keep = await mkdtemp(join(root, 'trial-'));
+  for (const scratch of [clean, keep]) {
+    await writeFile(join(scratch, 'repository'), repo.path);
+    const args = scratch === clean ? ['--detach'] : ['-b', 'new-owner'];
+    await repo.git('worktree', 'add', ...args, '--', join(scratch, 'checkout'), baseline);
+  }
+  await runtime.recover();
+  expect(existsSync(clean)).toBe(false);
+  expect(existsSync(join(keep, 'checkout'))).toBe(true);
+  expect(await listWorktrees(repo.path)).toHaveLength(2);
+});
+
+it.each(['stop', 'restart'])('模块试运行检出被同路径目录替换时保留新内容与登记（%s）', async (action) => {
+  const repo = await createTestRepo();
+  const baseline = await repo.git('rev-parse', 'HEAD');
+  const { runtime, locks, dataDir } = await fixture(baseline);
+  const checkout = await createRuntimeWorktree(join(dataDir, 'module-trials'), repo.path, baseline, locks);
+  const moved = join(dataDir, 'previous');
+  await rename(checkout.path, moved);
+  await mkdir(checkout.path);
+  await writeFile(join(checkout.path, '.git'), await readFile(join(moved, '.git')));
+  const marker = join(checkout.path, 'user.txt');
+  await writeFile(marker, 'new directory');
+  if (action === 'stop') {
+    await expect.soft(checkout.remove()).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
+  } else {
+    await runtime.recover();
+  }
+  expect.soft(existsSync(marker)).toBe(true);
+  expect.soft(await listWorktrees(repo.path)).toHaveLength(2);
 });
 
 it('automatically interrupts a running check and releases its detached worktree', async () => {

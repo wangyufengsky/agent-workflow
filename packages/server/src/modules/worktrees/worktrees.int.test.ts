@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ErrorCode } from '@aw/shared';
+import { DatabaseSync } from 'node:sqlite';
+import { ErrorCode, getTaskOp, taskDiffOp } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { addProject, createTask } from '../../../test/helpers/tasks.ts';
+import { DATABASE_FILE } from '../../core/db/database.ts';
 import { branchName } from './worktrees.service.ts';
 
 let t: TestApp;
@@ -103,6 +105,58 @@ describe('worktrees', () => {
   });
 });
 
+it('升级仅补记 Git 双向登记且归属唯一的在途检出，不冒认相同路径的新目录', async () => {
+  const { repo, project } = await addProject(t);
+  const old = await addProject(t);
+  const foreign = await addProject(t);
+  const create = async (name: string, snapshot?: { repoPath: string; commit: string }) => {
+    const task = await createTask(t, { projectId: project.id, workflow: 'bugfix', requirement: name, start: false });
+    return t.app.services.worktrees.create({
+      taskId: task.id,
+      taskKey: task.key,
+      title: task.title,
+      projectId: project.id,
+      projectSlug: project.slug,
+      repoPath: repo.path,
+      baseBranch: 'main',
+      ...(snapshot && { snapshot }),
+    });
+  };
+  const detached = await create('wrong branch');
+  const conflict = await create('another owner');
+  const replacement = await create('known identity');
+  const valid = await create('legacy task', {
+    repoPath: old.repo.path,
+    commit: await old.repo.git('rev-parse', 'HEAD'),
+  });
+  await t.close();
+  {
+    using db = new DatabaseSync(join(t.dataDir, DATABASE_FILE));
+    db.prepare('UPDATE worktrees SET identity=NULL, old_identity=NULL WHERE id<>?').run(replacement.id);
+    db.prepare('UPDATE projects SET repo_path=? WHERE id=?').run(conflict.path, foreign.project.id);
+  }
+  await repo.git('-C', detached.path, 'checkout', '--detach');
+  const moved = `${replacement.path}.previous`;
+  await rename(replacement.path, moved);
+  await mkdir(replacement.path);
+  await writeFile(join(replacement.path, '.git'), await readFile(join(moved, '.git')));
+  t = await createTestApp({ dataDir: t.dataDir });
+  const { worktrees } = t.app.services;
+  expect(worktrees.findByTask(valid.taskId)).toMatchObject({
+    identity: valid.identity,
+    oldIdentity: valid.oldIdentity,
+  });
+  expect((await t.call(taskDiffOp, { id: valid.taskId })).status).toBe(200);
+  expect(worktrees.findByTask(replacement.taskId)?.identity).toBe(replacement.identity);
+  for (const w of [detached, conflict]) expect(worktrees.findByTask(w.taskId)?.identity).toBeNull();
+  for (const w of [detached, conflict, replacement]) {
+    expect((await t.call(getTaskOp, { id: w.taskId })).body.id).toBe(w.taskId);
+    expect((await t.call(taskDiffOp, { id: w.taskId })).raw.json()).toMatchObject({
+      error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+    });
+  }
+});
+
 it('等待预览退出期间替换同路径目录，清理必须保留新目录、原分支与错误现场', async () => {
   const { repo, project } = await addProject(t);
   const task = await createTask(t, {
@@ -123,7 +177,7 @@ it('等待预览退出期间替换同路径目录，清理必须保留新目录�
   });
   const marker = join(tree.path, 'owner.txt');
   const unsubscribe = worktrees.onBeforeRemove(async () => {
-    await rename(tree.path, tree.path + '.old');
+    await rename(tree.path, `${tree.path}.old`);
     await mkdir(tree.path);
     await writeFile(marker, 'later registration');
   });
