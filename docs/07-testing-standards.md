@@ -272,3 +272,5 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 ### 主会话业务调用与 Skill
 
 MCP 夹具用 `callDeferredTool` / `runDeferredTool` 发起按需业务，用 `callAppTool` 发送直连工具。浏览器按需入口为 `deferredAppTool`。负例保留原短名与越权请求。目录覆盖需对齐注册表、57D、按角色可见成员和原始参数定义。手选内置方法要覆盖小窗口、与用户包混选、Plan/只读切 Build 及失效选择。真实任务要看完成回执中的方法正文、真实业务名和数据库副作用，搜索结果、标题或模型自述不能证明加载。
+
+同一原生会话交替切换 Build、Plan、只读、Build，先用相同参数直调按需操作，再核对定义可见性。比对确认卡、原生调用号、历史业务名及三棵树的索引。小窗口还需对照两张直传图、空余量与本轮重新选择同名包的版本。
