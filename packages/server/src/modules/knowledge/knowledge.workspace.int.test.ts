@@ -20,7 +20,7 @@ import {
   stopKnowledgeOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
@@ -219,4 +219,35 @@ it('未选择代码和文档时，纯数据库提问不会获得主目录原生�
       ['read', 'glob', 'grep', 'bash'].map((permission) => ({ permission, pattern: '*', action: 'deny' })),
     ),
   );
+});
+
+it('续问在读取原生权限期间切换分支，不再向原专员发送提示', async () => {
+  const { project: p, repo } = await project();
+  const target = await isolatedWorkspace(t, p.id);
+  t.fake.enqueue(answering(), RESEARCHER);
+  const initial = turnEnds();
+  const { id } = (
+    await t.call(askKnowledgeOp, {
+      projectId: p.id,
+      workspaceId: target.id,
+      question: '核对退款依据',
+    })
+  ).body;
+  await initial;
+  await t.fake.settled();
+  const rules = t.fake.sessionRules.bind(t.fake);
+  let switched = false;
+  vi.spyOn(t.fake, 'sessionRules').mockImplementationOnce(async (args) => {
+    const result = await rules(args);
+    await repo.git('-C', target.directory, 'switch', '-c', 'after-binding');
+    switched = true;
+    return result;
+  });
+  const result = await t.call(followUpKnowledgeOp, { id, question: '再查一次' });
+  expect(switched).toBe(true);
+  expect(result.body.turns.at(-1)?.attempt).toMatchObject({
+    status: 'failed',
+    error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+  });
+  expect(t.fake.prompts).toHaveLength(1);
 });
