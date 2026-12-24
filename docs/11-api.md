@@ -473,6 +473,8 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 13a. 知识问答（v1.1）
 
+`knowledge.ask`、`decks.create`、`designs.create` 和 `designs.listTemplates` 可传顶层 `workspaceId`（UUID）选取项目的已登记工作区，或 `main: true` 选取项目主目录。两者互斥。HTTP 省略时保留原有默认值，助手在同项目默认沿用对话工作区。`knowledge` 的 `turns[]` 和 `deck` 的 `runs[]` 可返回 `codeLocation: {branch: string | null, head: string | null}`，标明实际启动位置。列表和详情在对象绑定了工作区时返回该字段，后续操作按对象保存的来源执行。已释放、替换或失去配置授权的来源会阻止新的实时读取与生成，不改变历史回答、文稿资料或已生成章节。
+
 见 [18-knowledge.md §4](18-knowledge.md#4-api操作清单)。全部不进命令面板。资料来源选项、资料快照和权限档位管理由界面调用，其他操作开放给助手（D68）。助手新建知识对话由后端继承发起对话的权限；助手追问现有知识对话时沿用该知识对话已保存的档位。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
@@ -480,7 +482,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | GET | `/knowledge/conversations?projectId&query&limit&cursor` | `knowledge.list` | read | `{ items: KnowledgeConversationSummaryDTO[], nextCursor }`，按 `updated_at` 倒序；`query` 匹配问题与回答 |
 | GET | `/knowledge/conversations/:id` | `knowledge.get` | read | `KnowledgeConversationDTO`（`permissionMode`、项目关联数据库与设计数量、全部轮次、状态、回答、引用、`awaitingInput`） |
 | GET | `/knowledge/projects/:projectId/sources` | `knowledge.sourceOptions` | read | `{ defaults, databaseCount, designCount }`。设计数量是项目内已保存设计的总数，包含未完成设计。 |
-| POST | `/knowledge/conversations` | `knowledge.ask` | read | `{ projectId, question, sources?, model?, permissionMode? }`（界面省略权限时为 `ask`；`model`：`provider/model`；`null` 为 opencode 默认；省略为 `ai.defaultModel`，D67 ④） → 201 详情。省略整个 `sources` 时采用服务端默认值：代码、文档、项目设计开启，数据库仅在项目已关联连接时开启，网络检索关闭。显式选择优先，显式对象或历史记录缺少 `design` 时按关闭处理。启用设计且有就绪设计时，首轮附三类设计目录和基线。追问沿用已有上下文。opencode 未就绪 503；项目无关联数据库却勾选数据库 400 |
+| POST | `/knowledge/conversations` | `knowledge.ask` | read | `{ projectId, workspaceId?, main?, question, sources?, model?, permissionMode? }`（界面省略权限时为 `ask`；`model`：`provider/model`；`null` 为 opencode 默认；省略为 `ai.defaultModel`，D67 ④） → 201 详情。省略整个 `sources` 时采用服务端默认值：代码、文档、项目设计开启，数据库仅在项目已关联连接时开启，网络检索关闭。显式选择优先，显式对象或历史记录缺少 `design` 时按关闭处理。启用设计且有就绪设计时，首轮附三类设计目录和基线。追问沿用已有上下文。opencode 未就绪 503；项目无关联数据库却勾选数据库 400 |
 | POST | `/knowledge/conversations/:id/turns` | `knowledge.followUp` | read | `{ question, model? }`（可换模型）；上一轮研究中 409 `KNOWLEDGE_CONVERSATION_BUSY` |
 | PATCH | `/knowledge/conversations/:id/permission-mode` | `knowledge.setPermissionMode` | critical | `{ permissionMode }` → 更新后的 `KnowledgeConversationDTO`；仅界面调用；可以在研究中修改，之后的新权限请求采用新档位，现有待审批项继续等待处理。研究员的只读限制与资料范围继续生效 |
 | POST | `/knowledge/conversations/:id/stop` | `knowledge.stop` | write | 中止研究中的一轮；已结束 409 `STATE_TRANSITION_INVALID` |
@@ -623,7 +625,7 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 | --- | --- | --- | --- | --- |
 | GET | `/decks?projectId&query&limit&cursor` | `decks.list` | read | `{ items: DeckSummaryDTO[], nextCursor }`，按 `updated_at` 倒序；`query` 匹配标题 |
 | GET | `/decks/:id` | `decks.get` | read | `DeckDTO`（要求、资料、理解、全部页、AI 工作记录、显示状态）；404 `DECK_NOT_FOUND` |
-| POST | `/decks` | `decks.create` | write | `{ brief, projectId?, materials, slideCount?, theme?, templateId?, model? }` → 201 `DeckDTO` 并开始写大纲；省略 `templateId` 时若设置了 `ppt.defaultTemplateId` 则自动套用，传 `null` 显式使用内置风格；`materials` 的 `{ kind: web, url }` 由后端按网站规则只读打开并存正文快照（同 `browser.readUrl`）：不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`、打不开、超时或页面本身返回 HTTP 错误（`details.status`；页面里的图片、脚本失败不算）`BROWSER_READ_FAILED`；`{ kind: design, refId }` 冻结有已完成章节的设计，`{ kind: git_review, refId }` 冻结已成功的审查或对比报告。两者正文各按资料字符上限截断，后续修改来源不影响快照；资料来自多个项目、任务没有结果、对话没有回答、资料超过 `DECK_MATERIALS_MAX_CHARS` 为 400；`produces: deck` |
+| POST | `/decks` | `decks.create` | write | `{ brief, projectId?, workspaceId?, main?, materials, slideCount?, theme?, templateId?, model? }` → 201 `DeckDTO` 并开始写大纲；省略 `templateId` 时若设置了 `ppt.defaultTemplateId` 则自动套用，传 `null` 显式使用内置风格；`materials` 的 `{ kind: web, url }` 由后端按网站规则只读打开并存正文快照（同 `browser.readUrl`）：不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`、打不开、超时或页面本身返回 HTTP 错误（`details.status`；页面里的图片、脚本失败不算）`BROWSER_READ_FAILED`；`{ kind: design, refId }` 冻结有已完成章节的设计，`{ kind: git_review, refId }` 冻结已成功的审查或对比报告。两者正文各按资料字符上限截断，后续修改来源不影响快照；资料来自多个项目、任务没有结果、对话没有回答、资料超过 `DECK_MATERIALS_MAX_CHARS` 为 400；`produces: deck` |
 | PATCH | `/decks/:id` | `decks.update` | write | `{ title?, theme?, templateId? }`，不调用 AI |
 | POST | `/decks/:id/outline/revise` | `decks.reviseOutline` | write | `{ instruction?, model? }`：按意见重写大纲；不带意见为重新写（大纲失败后重试）；已确认大纲 409 `STATE_TRANSITION_INVALID` |
 | PUT | `/decks/:id/outline` | `decks.updateOutline` | write | `{ slides: [{ id?, layout, title, points }] }`：整体替换；已确认 409 |
@@ -842,8 +844,8 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | designs.list / get | GET /designs · GET /designs/:id | 列表按更新时间游标分页，详情含选中章节进度、已扫描文件、图和尝试。`continuationQuestion` 返回当前等待续作的收件箱提问（`payload: { continueDesign: true, blocking: true }`，标题为设计名称）或 `null`，通过现有收件箱回答接口继续原会话。`handoffPending` 表示正在等候衔接下一章或自动复审，其间 `activeRunId` 为空，仍可停止 |
 | designs.search | POST /designs/search | read。请求体为 { projectId, query?, templateKey?, designId?, page? }，返回 { items, nextPage }。排序及字段见 [12](12-mcp-tools.md#项目内搜索与读取)。 |
 | designs.readSection | POST /designs/:designId/sections/:sectionId/read | read。请求体为 { projectId, offset? }，按偏移返回标题、生成状态、内容版本和当前页。设计或章节不属于该项目时返回 404 NOT_FOUND。两条 HTTP 操作供应用 API 使用，助手的 MCP 工具范围由其会话确定。 |
-| designs.create / update | POST /designs · PATCH /designs/:id | 创建执行只读扫描并固定模板快照；更新标题、主题、阅读风格或复审选项。创建、更新均可传 `permissionMode`（`ask`、`assisted` 或 `full`），详情返回当前值，默认 `ask`。运行中可单独切档，此设计随后收到的权限请求使用新值，已打开的审批卡继续等待人工决定。助手工具不暴露此字段 |
-| designs.listTemplates | GET /designs/templates | 可传 projectId，仅探测根目录并返回技术栈和推荐模板 |
+| designs.create / update | POST /designs · PATCH /designs/:id | 创建可传 `workspaceId` 或 `main` 指定扫描目录，执行只读扫描并固定模板快照；更新标题、主题、阅读风格或复审选项。创建、更新均可传 `permissionMode`（`ask`、`assisted` 或 `full`），详情返回当前值，默认 `ask`。运行中可单独切档，此设计随后收到的权限请求使用新值，已打开的审批卡继续等待人工决定。助手工具不暴露此字段 |
+| designs.listTemplates | GET /designs/templates | 可传 `projectId`，并可用 `workspaceId` 或 `main` 选择代码来源，探测所选根目录并返回技术栈和推荐模板。指定工作区时须同时传项目，响应包含所选 `workspaceId` |
 | designs.createTemplate / updateTemplate / deleteTemplate | POST /designs/templates · PATCH 或 DELETE /designs/templates/:key | 复制或新建自定义模板，内置架构探索、交易链路探索及数据模型与 SQL 链路探索模板更新与删除均返回 DESIGN_TEMPLATE_READONLY |
 | designs.updateOutline / reviseOutline | PUT /designs/:id/outline · POST /designs/:id/outline/revise | 保存章节勾选、范围、顺序；AI 规划只在确认前进行。POST 可传 generateAfterPlanning: true，全选草稿规划成功后自动逐章生成。省略时只保存新大纲 |
 | designs.generate | POST /designs/:id/generate | 首次省略 sectionId 确认大纲。未勾选任何章节返回 400 VALIDATION_FAILED。每个章节使用独立会话，依次释放模型槽再续下一章。确认后只补未生成的选中章，带 sectionId 仅重试其中一章。确认前指定章节、重试未选章或已生成章返回 409 STATE_TRANSITION_INVALID |

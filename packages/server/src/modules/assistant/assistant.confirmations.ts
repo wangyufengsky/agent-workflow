@@ -13,6 +13,7 @@ import {
   delegateConversationOp,
   EntityKind,
   ErrorCode,
+  hasCodeSource,
   type NeedsConfirmationOutput,
   OperationRisk,
   ServerEventType,
@@ -25,6 +26,7 @@ import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
+import type { DecksService } from '../decks/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createCheckoutApprovals } from './assistant.checkout-approval.ts';
@@ -51,6 +53,7 @@ export type ConfirmationsDeps = {
   log: Logger;
   settings: SettingsService;
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
+  decks: Pick<DecksService, 'materialProject'>;
   projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>;
   prompts: Prompts;
   conversations: AssistantService;
@@ -144,7 +147,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         ? conversations.delegationSignal(conversationId, origin.opencodeSessionId)
         : undefined;
       const lifetime = turn && signal ? AbortSignal.any([turn, signal]) : (turn ?? signal);
-      const input = await operationTarget(deps.db, conversations.development, origin, impl.contract, given);
+      const input = await operationTarget(deps.db, conversations.development, deps.decks, origin, impl.contract, given);
       const { risk, requiresGrant } = assistantOperationPolicy(impl.contract, input);
       // 已分配的子会话直接返回当前状态；切换审批档位不会让同一调用再次申请或重跑。
       if (requestId) {
@@ -155,7 +158,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       const approval = await checkouts.capture(origin, impl.contract, input);
       const crossesCheckout =
         approval &&
-        (input.checkout !== undefined || operationId === startGitReviewOp.id) &&
+        (input.checkout !== undefined || hasCodeSource(impl.contract) || operationId === startGitReviewOp.id) &&
         ((approval.target.workspaceId ?? null) !== origin.workspaceId ||
           (origin.projectId !== null && approval.target.projectId !== origin.projectId));
       lifetime?.throwIfAborted();
@@ -172,7 +175,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       if (!previous && approved) {
         const linked = deps.linkedTool(impl, { id: conversationId, seq: sourceSeq });
         const output = linked
-          ? await linked.run(input)
+          ? await checkouts.guarded(linked, conversationId, approval, true, lifetime).run(input)
           : await deps.run(conversationId, checkouts.guarded(impl, conversationId, approval, true, lifetime), input);
         delivered?.(output);
         if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
@@ -227,7 +230,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
           () => {
             conversations.verifyOperation(c.conversationId, impl.contract);
             return linked
-              ? linked.run(c.input)
+              ? checkouts.guarded(linked, c.conversationId, c.approval, false).run(c.input)
               : deps.run(
                   c.conversationId,
                   checkouts.guarded(impl, c.conversationId, c.approval, false),

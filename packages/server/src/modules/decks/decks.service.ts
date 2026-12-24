@@ -34,8 +34,10 @@ import {
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
+import type { OperationExecution } from '../../core/operations/operations.ts';
 import type { AttemptsService } from '../attempts/index.ts';
 import type { BrowserService } from '../browser/index.ts';
+import { type BoundCheckout, type BoundCheckoutDeps, boundCheckout, specialistLaunch } from '../git/index.ts';
 import type { InboxService } from '../inbox/index.ts';
 import type { KnowledgeService } from '../knowledge/index.ts';
 import { SessionPurpose } from '../opencode/index.ts';
@@ -43,7 +45,13 @@ import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import type { TasksService } from '../tasks/index.ts';
 import { createDeckTemplatesService, type DeckTemplatesService } from './deck-templates.service.ts';
-import { describeMaterials, type MaterialSources, snapshotMaterials } from './decks.materials.ts';
+import {
+  describeMaterials,
+  type MaterialSources,
+  materialProject,
+  singleProject,
+  snapshotMaterials,
+} from './decks.materials.ts';
 import {
   describeLayouts,
   describeOutline,
@@ -55,20 +63,21 @@ import { createDecksRepo, type Deck, type Material, type Run, type Slide } from 
 
 type LinkSource = (deck: Pick<DeckDTO, 'id' | 'title'>) => void;
 
-export type DecksServiceDeps = Pick<MaterialSources, 'design' | 'gitReview'> & {
-  db: Db;
-  unit: UnitOfWork;
-  clock: Clock;
-  attempts: AttemptsService;
-  projects: ProjectsService;
-  tasks: TasksService;
-  knowledge: KnowledgeService;
-  browser: Pick<BrowserService, 'readUrl'>;
-  inbox: InboxService;
-  settings: SettingsService;
-  prompts: Prompts;
-  dataDir: string;
-};
+export type DecksServiceDeps = BoundCheckoutDeps &
+  Pick<MaterialSources, 'design' | 'gitReview'> & {
+    db: Db;
+    unit: UnitOfWork;
+    clock: Clock;
+    attempts: AttemptsService;
+    projects: ProjectsService;
+    tasks: TasksService;
+    knowledge: KnowledgeService;
+    browser: Pick<BrowserService, 'readUrl'>;
+    inbox: InboxService;
+    settings: SettingsService;
+    prompts: Prompts;
+    dataDir: string;
+  };
 
 /** Prefix of the opencode session titles of PPTs (the titles show only in opencode). */
 const SESSION_TITLE_PREFIX = 'PPT';
@@ -172,6 +181,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
 
   const toRunDto = (run: Run, attempt: AttemptSummaryDTO): DeckRunDTO => ({
     id: run.id,
+    ...(run.codeLocation && { codeLocation: run.codeLocation }),
     kind: deckRunKindOf(attempt.kind),
     targets: run.targets,
     done: run.done,
@@ -203,6 +213,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       status: statusOf(deck, slides, runDtos.at(-1)?.attempt),
       slideCountTarget: deck.slideCountTarget,
       project: projectRef(deck.projectId),
+      ...(deck.workspaceId !== null && { workspaceId: deck.workspaceId }),
       materials: repo.listMaterials(id).map((m) => ({
         id: m.id,
         kind: m.kind,
@@ -237,23 +248,34 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
   async function startRun(
     deck: Deck,
     work: {
+      checkout: BoundCheckout | undefined;
       kind: AttemptKind;
       targets: readonly string[];
       instruction: string | null;
       step: string;
       model: string | null | undefined;
-      creation?: { materials: Material[]; linkSource: LinkSource | undefined };
+      creation?: {
+        materials: Material[];
+        linkSource: LinkSource | undefined;
+        execution: OperationExecution | undefined;
+      };
       also?: () => void;
     },
   ): Promise<void> {
     const model = work.model === undefined ? settings.get('ai.defaultModel') : work.model;
     const runs = repo.listRuns(deck.id);
     const previous = runs.at(-1);
+    const { checkout } = work;
+    checkout?.assertDirectory(previous && attempts.get(previous.attemptId).directory);
     const attemptId = randomUUID();
+    const guard = specialistLaunch(checkout, work.creation?.execution, (location) =>
+      repo.recordLocation(attemptId, location),
+    );
     await attempts.dispatchObjectAttempt({
       purpose: SessionPurpose.Deck,
       previousId: previous?.attemptId,
       followUp: () => ({
+        ...guard,
         id: attemptId,
         kind: work.kind,
         prompt: work.step,
@@ -262,6 +284,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
         system: undefined,
       }),
       first: () => ({
+        ...guard,
         id: attemptId,
         kind: work.kind,
         agent: SessionAgent.SlidesWriter,
@@ -269,7 +292,8 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
         projectId: deck.projectId,
         nodeId: null,
         roleId: null,
-        directory: deck.projectId === null ? blankDir : projects.getRecord(deck.projectId).repoPath,
+        directory:
+          checkout?.directory ?? (deck.projectId === null ? blankDir : projects.getRepository(deck.projectId).repoPath),
         title: `${SESSION_TITLE_PREFIX} · ${deck.title}`,
         model,
         prompt: `${context(deck, work.creation?.materials)}\n\n${work.step}`,
@@ -362,7 +386,16 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
     publish(deck.id);
   });
 
+  const materialSources: MaterialSources = {
+    task: tasks.detail,
+    artifact: tasks.artifacts.textAt,
+    knowledge: knowledge.get,
+    design: deps.design,
+    gitReview: deps.gitReview,
+    web: browser.readUrl,
+  };
   return {
+    materialProject: (materials: CreateDeckRequest['materials']) => materialProject(materials, materialSources),
     blankDir,
     get: detail,
 
@@ -389,6 +422,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
           templateId: deck.templateId,
           status: statusOf(deck, own, latest === undefined ? undefined : summaryOf(summaries, latest)),
           project: project === undefined ? null : { id: project.id, name: project.name },
+          ...(deck.workspaceId !== null && { workspaceId: deck.workspaceId }),
           slideCount: own.length,
           madeCount: own.filter((s) => s.content !== null).length,
           cover: own[0]?.content ?? null,
@@ -400,21 +434,23 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
     },
 
     /** A new PPT from its brief and material; the writer starts on the outline (`decks.create`). */
-    async create(request: CreateDeckRequest, linkSource?: LinkSource): Promise<DeckDTO> {
-      const snapshots = await snapshotMaterials(request.materials, {
-        task: tasks.detail,
-        artifact: tasks.artifacts.textAt,
-        knowledge: knowledge.get,
-        design: deps.design,
-        gitReview: deps.gitReview,
-        web: browser.readUrl,
-      });
-      const projectIds = new Set(
-        [request.projectId, ...snapshots.map((s) => s.projectId)].filter((p) => p !== undefined && p !== null),
-      );
-      if (projectIds.size > 1) throw invalid(['materials'], 'The material comes from more than one project');
-      const [projectId] = projectIds;
-      if (projectId !== undefined) projects.getRecord(projectId);
+    async create(
+      request: CreateDeckRequest,
+      linkSource?: LinkSource,
+      execution?: OperationExecution,
+    ): Promise<DeckDTO> {
+      const requested =
+        request.projectId === undefined
+          ? undefined
+          : await boundCheckout(deps, { projectId: request.projectId, workspaceId: request.workspaceId }, 'project');
+      const snapshots = await snapshotMaterials(request.materials, materialSources);
+      const projectId = singleProject([request.projectId, ...snapshots.map((s) => s.projectId)]);
+      if (projectId === undefined && (request.workspaceId !== undefined || request.main === true))
+        throw invalid(['workspaceId'], 'A code workspace requires a project');
+      const checkout =
+        requested ??
+        (await boundCheckout(deps, { projectId: projectId ?? null, workspaceId: request.workspaceId }, 'project'));
+      if (projectId !== undefined) projects.getRepository(projectId);
       const chars = snapshots.reduce((sum, s) => sum + s.content.length, 0);
       if (chars > DECK_MATERIALS_MAX_CHARS) {
         throw invalid(['materials'], `The material has ${chars} characters, more than ${DECK_MATERIALS_MAX_CHARS}`);
@@ -425,6 +461,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       const deck: Deck = {
         id: randomUUID(),
         projectId: projectId ?? null,
+        workspaceId: request.workspaceId ?? null,
         title: firstLine(request.brief),
         titleEdited: false,
         brief: request.brief,
@@ -446,8 +483,10 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
         title: s.title,
         content: s.content,
       }));
+      await execution?.revalidate();
       await startRun(deck, {
-        creation: { materials, linkSource },
+        checkout,
+        creation: { materials, linkSource, execution },
         kind: AttemptKind.DeckOutline,
         targets: [],
         instruction: null,
@@ -479,11 +518,13 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       instruction: string | undefined,
       model: string | null | undefined,
     ): Promise<DeckDTO> {
+      const checkout = await boundCheckout(deps, mustFind(id), 'project');
       const deck = mustFind(id);
       assertIdle(deck);
       assertOutlineStage(deck, false);
       attempts.requireReady();
       await startRun(deck, {
+        checkout,
         kind: AttemptKind.DeckOutline,
         targets: [],
         instruction: instruction ?? null,
@@ -519,12 +560,14 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
 
     /** Confirms the outline the first time, then lets the writer make every page not made yet. */
     async generate(id: string, model: string | null | undefined): Promise<DeckDTO> {
+      const checkout = await boundCheckout(deps, mustFind(id), 'project');
       const deck = mustFind(id);
       assertIdle(deck);
       const pending = repo.listSlides(id).filter((s) => s.content === null);
       if (pending.length === 0) throw notNow('Every page is made', { id });
       attempts.requireReady();
       await startRun(deck, {
+        checkout,
         kind: AttemptKind.DeckSlides,
         targets: pending.map((s) => s.id),
         instruction: null,
@@ -544,6 +587,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       instruction: string,
       model: string | null | undefined,
     ): Promise<DeckDTO> {
+      const checkout = await boundCheckout(deps, mustFind(id), 'project');
       const deck = mustFind(id);
       assertIdle(deck);
       assertOutlineStage(deck, true);
@@ -554,6 +598,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       }
       attempts.requireReady();
       await startRun(deck, {
+        checkout,
         kind: AttemptKind.DeckSlides,
         targets: targets.map((s) => s.id),
         instruction,
@@ -601,6 +646,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       page: OutlineSlide & { afterSlideId?: string | undefined },
       model: string | null | undefined,
     ): Promise<DeckDTO> {
+      const checkout = await boundCheckout(deps, mustFind(id), 'project');
       const deck = mustFind(id);
       assertIdle(deck);
       assertOutlineStage(deck, true);
@@ -611,6 +657,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       const now = clock.now();
       const slide = newSlide(id, at + 1, page, now);
       await startRun(deck, {
+        checkout,
         kind: AttemptKind.DeckSlides,
         targets: [slide.id],
         instruction: null,

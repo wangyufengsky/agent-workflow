@@ -52,10 +52,10 @@ export const designPagesQuery = (filter: { projectId?: string; query?: string })
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
-export const designTemplatesQuery = (projectId?: string) =>
+export const designTemplatesQuery = (projectId?: string, workspaceId?: string) =>
   queryOptions({
-    queryKey: queryKeys.designTemplates(projectId),
-    queryFn: () => callOperation(listDesignTemplatesOp, { projectId }),
+    queryKey: queryKeys.designTemplates(projectId, workspaceId),
+    queryFn: () => callOperation(listDesignTemplatesOp, { projectId, workspaceId }),
   });
 
 function useDesignMutation<I extends z.ZodObject>(operation: OperationContract<I, typeof getDesignOp.output>) {

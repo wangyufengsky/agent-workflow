@@ -60,6 +60,7 @@ function summaryOf(
     id: design.id,
     title: design.title,
     projectId: design.projectId,
+    ...(design.workspaceId !== null && { workspaceId: design.workspaceId }),
     status: statusOf(design, { totalSections, doneSections }, latest),
     templateKey: design.templateKey,
     templateName: design.templateSnapshot.name,
@@ -203,8 +204,9 @@ export function createDesignQueries({ repo, projects, attempts, inbox, runs: des
       const { projectId } = design;
       const project = projectId === null ? null : projects.getRecord(projectId);
       const selected = sections.filter((section) => section.selected);
+      const { workspaceId: _workspaceId, ...details } = design;
       return {
-        ...design,
+        ...details,
         ...summaryOf(
           design,
           {

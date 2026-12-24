@@ -68,7 +68,7 @@ export async function findFreshDesign(
 export async function readDesignStaleness(
   repo: Repo,
   design: ProjectDesign,
-  repoPath: string | null,
+  repoPath: string | null | undefined,
   commitSha?: string,
 ): Promise<DesignStalenessDTO> {
   const baseSha = design.sourceSnapshot.commitSha;
@@ -76,6 +76,7 @@ export async function readDesignStaleness(
   const empty = { ...baselineSha, changedFilesCount: 0, affectedSectionIds: [], changedPathsSample: [] };
   if (repoPath === null) return { ...empty, state: DesignStalenessState.Unknown, reason: 'project_unbound' };
   const unavailable = { ...empty, state: DesignStalenessState.Unknown, reason: 'directory_unavailable' };
+  if (repoPath === undefined) return unavailable;
   const freshAt = (headSha: string | null): DesignStalenessDTO => ({
     ...empty,
     ...(headSha === null ? {} : { headSha }),

@@ -19,6 +19,7 @@ import { toast } from '../../components/toast.tsx';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import { THEME_LABEL } from '../../copy/themes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
+import { WorkspaceSource } from '../projects/code-source.tsx';
 import { canExportPdf, exportPdf, exportPptx, type Saved } from './export/save.ts';
 import styles from './ppt.module.css';
 import { deckQuery, useDeleteDeck, useUpdateDeck } from './ppt.queries.ts';
@@ -121,6 +122,7 @@ export function DeckHeader({ deck, details }: { deck: DeckDTO; details: boolean 
             ← {C.title}
           </Link>
           <Title deck={deck} />
+          <WorkspaceSource id={deck.workspaceId} location={deck.runs.at(-1)?.codeLocation} />
           <p className="hint">{[deck.project?.name, C.pages(deck.slides.length)].filter(Boolean).join(' · ')}</p>
         </div>
         <ol className={styles.stepper} aria-label={C.steps.join(' → ')}>

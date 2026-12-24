@@ -18,6 +18,7 @@ import { DESIGN_WORKBENCH_COPY } from '../../copy/design-workbench.ts';
 import { DESIGNS_COPY as C, DESIGN_SECTION_LABEL, DESIGN_STATUS_LABEL } from '../../copy/designs.ts';
 import { AttemptView } from '../attempts/attempt-view.tsx';
 import { InboxCard } from '../inbox/inbox-card.tsx';
+import { WorkspaceSource } from '../projects/code-source.tsx';
 import { DesignPermissionPicker } from './design-permission-picker.tsx';
 import { DeleteDesignDialog } from './design-workbench-dialogs.tsx';
 import styles from './designs.module.css';
@@ -100,6 +101,12 @@ function Snapshot({ design }: { design: DesignDTO }) {
       <div className="row wrap">
         <h2 className={styles.sectionTitle}>{C.scanTitle}</h2>
         <span className="hint">{stack === '' ? C.genericStack : C.detected(stack)}</span>
+      </div>
+      <div className="row wrap">
+        <WorkspaceSource id={design.workspaceId} />
+        <span className="mono">
+          {DESIGN_WORKBENCH_COPY.source(design.branch, design.commitSha) || DESIGN_WORKBENCH_COPY.noSource}
+        </span>
       </div>
       <div>{C.scanTotals(snapshot.analyzableCount, snapshot.skippedCount)}</div>
       {snapshot.skippedCount > 0 && (

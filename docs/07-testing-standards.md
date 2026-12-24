@@ -244,3 +244,7 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - `assistant.checkout.int` 和 `assistant.turn-context.int` 核对三树实际读取、索引两侧、提交、翻页、审批和重启。分别验证旧项目重复登记、同目录多会话和引用锁。每次写入后核实其他两棵树。
 - `repository.write.int` 复原合并任务已保存、尚未建树的重启边界。推进双方分支后检查提交的双亲。清理期间替换目录、增加清理候选，脚本等待期间改变目录与授权，检查实际进程和文件。
 - `assistant-checkout.browser.spec.ts` 检查实际目标、刷新和审批。加跑 `pnpm build:plugin && node --test live/unified-checkout.test.ts`，单独报告，不计入六题。
+
+## 57C 专员证据
+
+以同名文件取值相反的主目录和独立工作区检验引用原文。知识、设计、PPT 要覆盖直接 API、对话关联、实际模型启动目录、选定项目与材料推导项目、跨轮与重启、排队期间切分支或失效、历史快照和独立资料。仅数据库来源须拒绝项目文件。浏览器 `specialist-source.browser.spec.ts` 检查真分支与提交、识别到的技术栈、刷新和明暗主题。

@@ -24,6 +24,7 @@ import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { AttemptsService } from '../attempts/index.ts';
 import type { DatabasesService } from '../databases/index.ts';
+import { type BoundCheckout, type BoundCheckoutDeps, boundCheckout } from '../git/index.ts';
 import { SessionPurpose } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
@@ -33,13 +34,13 @@ import { promptSections } from './designs.prompt-section.ts';
 import type { createDesignsRepo, DesignRun, DesignSection, ProjectDesign } from './designs.repo.ts';
 import { isDataExplorerSectionRun } from './designs.templates.ts';
 
-type Dependencies = {
+type Dependencies = BoundCheckoutDeps & {
   repo: ReturnType<typeof createDesignsRepo>;
   attempts: Pick<
     AttemptsService,
     'abort' | 'dispatchObjectAttempt' | 'get' | 'onSignal' | 'requireReady' | 'isReady' | 'waitForSessionRelease'
   >;
-  projects: Pick<ProjectsService, 'getRecord'>;
+  projects: Pick<ProjectsService, 'getRepository'>;
   databases: Pick<DatabasesService, 'linkedIds'>;
   unit: UnitOfWork;
   clock: Clock;
@@ -70,9 +71,9 @@ type IncrementalPlan = {
 };
 type FollowUp =
   | { kind: 'incremental'; plan: IncrementalPlan }
-  | { kind: 'planned' }
-  | { kind: 'generate'; plan: GenerationPlan }
-  | { kind: 'review'; sectionIds: readonly string[] };
+  | { kind: 'planned'; checkout: BoundCheckout | undefined }
+  | { kind: 'generate'; plan: GenerationPlan; checkout: BoundCheckout | undefined }
+  | { kind: 'review'; sectionIds: readonly string[]; checkout: BoundCheckout | undefined };
 type Work = {
   kind: DesignAttemptKind;
   targets: DesignSection[];
@@ -80,23 +81,15 @@ type Work = {
   instruction?: string | undefined;
   model: string | null;
   followUp?: FollowUp;
+  checkout: BoundCheckout | undefined;
 };
 
 function invalidState(message: string): never {
   throw new AppError(ErrorCode.StateTransitionInvalid, message);
 }
 
-export function createDesignRuns({
-  repo,
-  attempts,
-  projects,
-  databases,
-  unit,
-  clock,
-  settings,
-  prompts,
-  log,
-}: Dependencies) {
+export function createDesignRuns(deps: Dependencies) {
+  const { repo, attempts, projects, databases, unit, clock, settings, prompts, log } = deps;
   const handoffs = new Map<string, DesignRun>();
   // 只记录本次请求的章节。重启后从已保存章节续作，不恢复未完成的内存队列。
   const followUps = new Map<string, FollowUp>();
@@ -181,7 +174,9 @@ export function createDesignRuns({
     if (closed) invalidState('Application is shutting down');
     if (design.projectId === null) invalidState('Design is read-only because its project was deleted');
     attempts.requireReady();
-    const project = projects.getRecord(design.projectId);
+    const project = projects.getRepository(design.projectId);
+    const { checkout } = work;
+    checkout?.assertDirectory();
     const previous = latestRun(design.id);
     const id = randomUUID();
     const now = clock.now();
@@ -194,7 +189,11 @@ export function createDesignRuns({
       roleId: null,
       projectId: project.id,
       designDatabaseMetadata: isDataExplorerSectionRun(work.kind, design) && databases.linkedIds(project.id).length > 0,
-      directory: work.followUp?.kind === 'incremental' ? work.followUp.plan.sourceDir : project.repoPath,
+      directory:
+        work.followUp?.kind === 'incremental'
+          ? work.followUp.plan.sourceDir
+          : (checkout?.directory ?? project.repoPath),
+      ...(checkout && { beforeLaunch: checkout.revalidate }),
       title: `Project Design · ${design.title}`,
       model: work.model,
       prompt: work.prompt,
@@ -238,12 +237,19 @@ export function createDesignRuns({
     });
   }
 
-  function generateWork(design: ProjectDesign, target: DesignSection, model: string | null, plan: GenerationPlan) {
+  function generateWork(
+    design: ProjectDesign,
+    target: DesignSection,
+    model: string | null,
+    plan: GenerationPlan,
+    checkout: BoundCheckout | undefined,
+  ) {
     return run(design, {
       kind: AttemptKind.DesignGenerate,
       targets: [target],
       model,
-      followUp: { kind: 'generate', plan },
+      checkout,
+      followUp: { kind: 'generate', plan, checkout },
       prompt: `${promptFor(design, PromptName.DesignSection, [target])}\n本轮目标章节 ID：${target.id}`,
     });
   }
@@ -258,6 +264,7 @@ export function createDesignRuns({
       targets: [target],
       model,
       instruction,
+      checkout: undefined,
       followUp: { kind: 'incremental', plan },
       prompt:
         `${promptFor(design, title, [target], [target], frozen)}\n本轮目标章节 ID：${target.id}` +
@@ -267,12 +274,20 @@ export function createDesignRuns({
     });
   }
 
-  function reviewWork(design: ProjectDesign, sections: DesignSection[], model: string | null) {
+  function reviewWork(
+    design: ProjectDesign,
+    sections: DesignSection[],
+    model: string | null,
+    checkout: BoundCheckout | undefined,
+  ) {
     const targets = sections.slice(0, DESIGN_REVIEW_BATCH_SIZE);
     const remaining = sections.slice(DESIGN_REVIEW_BATCH_SIZE);
     return run(design, {
       kind: AttemptKind.DesignReview,
-      ...(remaining.length ? { followUp: { kind: 'review' as const, sectionIds: remaining.map(({ id }) => id) } } : {}),
+      checkout,
+      ...(remaining.length
+        ? { followUp: { kind: 'review' as const, checkout, sectionIds: remaining.map(({ id }) => id) } }
+        : {}),
       targets,
       model,
       prompt: promptFor(design, PromptName.DesignReview, targets),
@@ -294,12 +309,12 @@ export function createDesignRuns({
       const plan = next.kind === 'planned' ? new Set(remaining.map(({ id }) => id)) : next.plan;
       const target = remaining.find(({ id }) => plan.has(id));
       if (target !== undefined) {
-        await generateWork(design, target, model, plan);
+        await generateWork(design, target, model, plan, next.checkout);
         return;
       }
     } else {
       const batch = selected.filter(({ id }) => next.sectionIds.includes(id));
-      if (batch.length > 0) await reviewWork(design, batch, model);
+      if (batch.length > 0) await reviewWork(design, batch, model, next.checkout);
       return;
     }
     publish(design.id);
@@ -351,7 +366,7 @@ export function createDesignRuns({
       if (!remaining.some(({ id }) => followUp.plan.has(id))) {
         next =
           design.aiReviewEnabled && remaining.length === 0
-            ? { kind: 'review', sectionIds: selected.map(({ id }) => id) }
+            ? { kind: 'review', checkout: followUp.checkout, sectionIds: selected.map(({ id }) => id) }
             : undefined;
       }
     }
@@ -405,14 +420,23 @@ export function createDesignRuns({
       if (design.projectId === null) invalidState('Design is read-only because its project was deleted');
       if (design.outlineConfirmedAt === null) invalidState('Confirm the outline before updating sections');
       attempts.requireReady();
-      const { repoPath } = projects.getRecord(design.projectId);
+      const project = projects.getRepository(design.projectId);
       const controller = new AbortController();
       freezing.set(id, controller);
       publish(id);
       let sourceDir: string | undefined;
       try {
         sourceDir = await mkdtemp(join(tmpdir(), 'aw-design-update-'));
-        const frozen = await freezeDesignUpdate(repo, design, repoPath, clock.now(), sourceDir);
+        const checkout = await boundCheckout(deps, design);
+        const frozen = await freezeDesignUpdate(
+          repo,
+          design,
+          checkout?.directory ?? project.repoPath,
+          clock.now(),
+          sourceDir,
+        );
+        // 首次复制完成即脱离实时目录，后续章节和校验只使用同一份冻结内容。
+        await checkout?.revalidate();
         if (closed || controller.signal.aborted) invalidState('The project design update was stopped');
         if (repo.findDesign(id)?.projectId !== design.projectId)
           invalidState('Design is read-only because its project was deleted');
@@ -440,7 +464,7 @@ export function createDesignRuns({
         if (sourceDir !== undefined) await removeSource(sourceDir);
       }
     },
-    async reviseOutline(id: string, input: ReviseOutlineInput) {
+    async reviseOutline(id: string, input: ReviseOutlineInput, checkout: BoundCheckout | undefined) {
       const design = mustFindDesign(id);
       assertIdle(id);
       if (design.outlineConfirmedAt !== null) invalidState('The design outline is already confirmed');
@@ -452,7 +476,8 @@ export function createDesignRuns({
         invalidState('Automatic planning requires analyzable files and a fully selected draft');
       await run(design, {
         kind: AttemptKind.DesignOutline,
-        ...(input.generateAfterPlanning ? { followUp: { kind: 'planned' as const } } : {}),
+        checkout,
+        ...(input.generateAfterPlanning ? { followUp: { kind: 'planned' as const, checkout } } : {}),
         targets: [],
         prompt:
           promptFor(design, PromptName.DesignOutline, [], sections) +
@@ -462,7 +487,7 @@ export function createDesignRuns({
       });
     },
 
-    async generate(id: string, input: GenerateInput) {
+    async generate(id: string, input: GenerateInput, checkout: BoundCheckout | undefined) {
       const design = mustFindDesign(id);
       assertIdle(id);
       const sections = repo.listSections(id);
@@ -482,10 +507,10 @@ export function createDesignRuns({
       );
       const target = targets[0];
       if (target === undefined) invalidState('Select at least one unfinished section to generate');
-      await generateWork(design, target, modelFor(input), new Set(targets.map(({ id }) => id)));
+      await generateWork(design, target, modelFor(input), new Set(targets.map(({ id }) => id)), checkout);
     },
 
-    async reviseSection(id: string, sectionId: string, input: ReviseSectionInput) {
+    async reviseSection(id: string, sectionId: string, input: ReviseSectionInput, checkout: BoundCheckout | undefined) {
       const design = mustFindDesign(id);
       assertIdle(id);
       const section = repo.listSections(id).find((item) => item.id === sectionId);
@@ -503,6 +528,7 @@ export function createDesignRuns({
       const { model: _model, ...focus } = input;
       await run(design, {
         kind: AttemptKind.DesignRevise,
+        checkout,
         targets: [section],
         prompt: `${promptFor(design, PromptName.DesignRevise, [section])}\n\n${JSON.stringify({ focus })}`,
         instruction: input.instruction,
@@ -510,7 +536,7 @@ export function createDesignRuns({
       });
     },
 
-    async review(id: string, input: ModelInput) {
+    async review(id: string, input: ModelInput, checkout: BoundCheckout | undefined) {
       const design = mustFindDesign(id);
       assertIdle(id);
       const targets = selectedSections(id);
@@ -520,7 +546,7 @@ export function createDesignRuns({
         targets.some((section) => section.blocks === null)
       )
         invalidState('Generate all selected sections before requesting a review');
-      await reviewWork(design, targets, modelFor(input));
+      await reviewWork(design, targets, modelFor(input), checkout);
     },
 
     async stop(id: string) {

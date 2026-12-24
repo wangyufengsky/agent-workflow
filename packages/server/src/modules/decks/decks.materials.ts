@@ -124,30 +124,70 @@ function webSnapshot(page: WebPage): string {
   return [`# Web page · ${page.title}`, `URL: ${page.url}`, page.page.slice(page.page.indexOf('\n') + 1)].join('\n\n');
 }
 
-async function snapshotOf(input: DeckMaterialInput, sources: MaterialSources): Promise<MaterialSnapshot> {
+// 先查资料的原对象和所属项目。审批前不读取网页、产物文件或生成正文，实际创建仍重新核对。
+function reference(input: DeckMaterialInput, sources: MaterialSources) {
+  switch (input.kind) {
+    case DeckMaterialKind.Task:
+    case DeckMaterialKind.Artifact: {
+      const task = sources.task(input.taskId);
+      return { ...input, projectId: task.project.id, task };
+    }
+    case DeckMaterialKind.Knowledge: {
+      const conversation = sources.knowledge(input.conversationId);
+      return { ...input, projectId: conversation.project.id, conversation };
+    }
+    case DeckMaterialKind.Design: {
+      const design = sources.design(input.refId);
+      return { ...input, projectId: design.projectId, design };
+    }
+    case DeckMaterialKind.GitReview: {
+      const review = sources.gitReview(input.refId);
+      return { ...input, projectId: review.projectId, review };
+    }
+    case DeckMaterialKind.Text:
+    case DeckMaterialKind.File:
+    case DeckMaterialKind.Web:
+      return { ...input, projectId: null };
+  }
+}
+
+export function singleProject(ids: readonly (string | null | undefined)[]) {
+  const projects = new Set(ids.filter((id) => id != null));
+  if (projects.size > 1)
+    throw new AppError(ErrorCode.ValidationFailed, 'The material comes from more than one project', {
+      issues: [{ path: ['materials'], message: 'The material comes from more than one project' }],
+    });
+  return projects.values().next().value;
+}
+export function materialProject(materials: readonly DeckMaterialInput[], sources: MaterialSources) {
+  return singleProject(materials.map((input) => reference(input, sources).projectId));
+}
+
+async function snapshotOf(source: DeckMaterialInput, sources: MaterialSources): Promise<MaterialSnapshot> {
+  const input = reference(source, sources);
   switch (input.kind) {
     case DeckMaterialKind.Text:
       return {
         kind: input.kind,
         refId: null,
         title: firstLine(input.content),
-        projectId: null,
+        projectId: input.projectId,
         content: input.content,
       };
     case DeckMaterialKind.File:
-      return { kind: input.kind, refId: null, title: input.title, projectId: null, content: input.content };
+      return { kind: input.kind, refId: null, title: input.title, projectId: input.projectId, content: input.content };
     case DeckMaterialKind.Task: {
-      const task = sources.task(input.taskId);
+      const { task } = input;
       return {
         kind: input.kind,
         refId: task.id,
         title: `${task.key} · ${task.title}`,
-        projectId: task.project.id,
+        projectId: input.projectId,
         content: taskSnapshot(task),
       };
     }
     case DeckMaterialKind.Artifact: {
-      const task = sources.task(input.taskId);
+      const { task } = input;
       const { version, text, chars } = await sources.artifact(
         task.id,
         input.artifactVersionId,
@@ -167,27 +207,27 @@ async function snapshotOf(input: DeckMaterialInput, sources: MaterialSources): P
         refId: task.id,
         artifactVersionId: version.id,
         title,
-        projectId: task.project.id,
+        projectId: input.projectId,
         content: heading + text,
       };
     }
     case DeckMaterialKind.Knowledge: {
-      const conversation = sources.knowledge(input.conversationId);
+      const { conversation } = input;
       return {
         kind: input.kind,
         refId: conversation.id,
         title: conversation.title,
-        projectId: conversation.project.id,
+        projectId: input.projectId,
         content: knowledgeSnapshot(conversation),
       };
     }
     case DeckMaterialKind.Design: {
-      const design = sources.design(input.refId);
-      return { kind: input.kind, refId: design.id, projectId: design.projectId, ...renderDesignMaterial(design) };
+      const { design } = input;
+      return { kind: input.kind, refId: design.id, projectId: input.projectId, ...renderDesignMaterial(design) };
     }
     case DeckMaterialKind.GitReview: {
-      const review = sources.gitReview(input.refId);
-      return { kind: input.kind, refId: review.id, projectId: review.projectId, ...renderGitReviewMaterial(review) };
+      const { review } = input;
+      return { kind: input.kind, refId: review.id, projectId: input.projectId, ...renderGitReviewMaterial(review) };
     }
     case DeckMaterialKind.Web: {
       const page = await sources.web(input.url);
@@ -195,7 +235,7 @@ async function snapshotOf(input: DeckMaterialInput, sources: MaterialSources): P
         kind: input.kind,
         refId: page.url,
         title: page.title === '' ? page.url : page.title,
-        projectId: null,
+        projectId: input.projectId,
         content: webSnapshot(page),
       };
     }

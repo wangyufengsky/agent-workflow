@@ -77,7 +77,7 @@
   - `ai.bashPolicy = ask`：不带检查命令的只读规则（第 1–3、4a、5、6、8 步）。
   - **项目级「总是允许」**（D101）：opencode 的「总是允许」只对当前会话生效，且按它的命令前缀表放得很宽（`unzip -l x.jar` → `unzip *`）。用户在「需要你处理」中对 bash 请求选「总是允许」时，后端在回复 opencode 之外，把请求的每条子命令按「程序 + 开头的选项（到第一个不以 `-` 开头的参数为止）+ ` *`」记到该尝试所属项目（`attempts.project_id`）的 `project_bash_rules`（`projectBashPatterns`：`unzip -l x.jar` → `unzip -l *`、`./scripts/mvn.sh -q test 2>&1` → `./scripts/mvn.sh -q *`、`javap -p -cp "$JAR" Foo` → `javap -p -cp *`、`make` → `make *`），所以批准列表不等于批准解压。Git（模型不写 Git，12 §1）与前置变量赋值（`PATH=… mvn -v`，D64）的子命令不记，只留在 opencode 的会话里。项目之后新建的只读会话（规划、评审、研究员、PPT 写作者，以及 `ask` 策略的执行者）带上这些模式（第 4a、6 步）；研究员与 PPT 写作者在项目主仓库中运行（D69），这正是模式要窄的原因。`auto` 策略的执行者本来就放行 Git 以外的命令，规则不变。已在运行的会话不受撤销影响（D35）。没有项目的调试运行不记。
 - 知识研究员（v1.1，18 §5.1）的会话级规则：不带检查命令的 `readonlyBashRules()`；对话打开网络检索时末尾再加 `webfetch *` 与 `websearch *` allow（离线环境只加 `webfetch *`，D168）（agent 规则在前、会话规则在后，最后匹配生效；被整体 deny 的工具不出现在工具列表中，见 §8）。会话目录为项目主仓库，不建 worktree。
-- PPT 写作者（v1.2，23 §7.1）的会话级规则：不带检查命令的 `readonlyBashRules()`，没有网络；会话目录为项目仓库，没有项目时为 `<数据目录>/ppt/blank/`。
+- PPT 写作者（v1.2，23 §7.1）的会话级规则：不带检查命令的 `readonlyBashRules()`，没有网络；会话目录为文稿绑定的代码工作区或项目仓库，没有项目且未绑定工作区时为 `<数据目录>/ppt/blank/`。
 - 项目设计使用 `aw-designer`（44 §7.1）。原生工具限于读文件、路径查找、搜索和会话只读 Bash 规则，不读取项目已保存的 Bash 授权。执行 MCP 允许对应阶段的提交工具、当前设计范围内的 `list_design_files` 和 `read_design_section`、`report_progress` 和当前物理会话的 `recall`。生成、重写章节时还可用 `get_submission_guide` 查询章节提交示例与本次尝试最近的退回原因。内置 `data-explorer` 模板生成或修订章节时，若项目已关联数据库，还可用 `db_list_connections` 和 `db_describe` 核验表、列和索引，权限按实际尝试和当前项目关联核对。直接调用其他内置执行 MCP 工具返回 `MCP_TOOL_NOT_ALLOWED`。用户配置的外部 MCP 依照 OpenCode 的项目及全局权限提供给设计会话。
 - 角色差异不靠多个 agent：会话使用角色的 `base_agent` 对应的 agent（与尝试类型无关：只读的「代码审查」步骤以 reviewer 身份执行 `execute` 尝试，用 `submit_result` 提交报告），角色提示词通过每次 prompt 的 `system` 字段追加，模型通过 prompt 的 `model` 字段指定。因此修改角色无需重启 opencode。评审检查（`review` 尝试）固定使用内置 `reviewer` 角色。
 - **应用助手**（15 §2）：会话 bash 规则统一 `*: ask`，不继承任务的只读命令自动放行；真实 opencode 1.19 的 `head` / `rg` 等命令可能不检查 `external_directory`。原生 `task` 子代理禁用，因为不完整继承父助手权限；应用 `tasks_create` 仍按操作清单的确认策略执行。
@@ -400,6 +400,7 @@ type HandoffOutput = {
 
 只用于 `research` 尝试（知识问答，18 §5–§6）。输入：`{ answer: string; citations: Array<{ type: 'file'; path; start_line; end_line } | { type: 'design'; designId; sectionId; contentVersion; excerpt } | { type: 'database'; connection; database?; sql } | { type: 'web'; url; title? }> }`（`answer` 为 Markdown，用 `[n]` 标注引用，n 为 citations 中的位置，从 1 起）。
 行为：后端校验每处引用与每个标注（18 §6.2）：通过 → 写入这一轮的回答与引用（文件和设计引用保存原摘录）并使尝试 `succeeded`；不通过 → `KNOWLEDGE_CITATION_INVALID`，`details.problems[]` 每项带子码、编号与 hint，什么都不写。
+文件引用依据研究尝试的工作目录校验。复查原文沿用问答创建时指定的工作区，工作区失效后只保留历史摘录。
 设计引用须启用项目设计来源，且同一问答会话通过 `read_design_section` 读取过所引版本的完整摘录。
 输出：`{ accepted: true }`
 错误：`KNOWLEDGE_CITATION_INVALID`、`VALIDATION_FAILED`、`MCP_RESULT_ALREADY_SUBMITTED`。
@@ -638,7 +639,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 ## 项目设计执行工具
 
-`aw-designer` 通过扫描清单分析现有项目，运行在项目目录中；会话采用只读命令规则，关闭原生编辑、网页抓取、
+`aw-designer` 通过扫描清单分析现有项目。普通生成、修订和复审在该设计选定的工作区或项目仓库运行，增量更新在启动时冻结的目录运行。会话采用只读命令规则，关闭原生编辑、网页抓取、
 子任务和应用助手工具。设置中「自己的 MCP 工具」沿用 OpenCode 的权限，AICoding 可在原会话执行开始与完成命令。进展沿用 `report_progress`。协议和各阶段提示词随内置资源分发。
 
 | 工具 | 允许的尝试 | 成功结果 |
@@ -756,3 +757,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 仅声明 `projectContext` 的操作可以省略对应的 AW 项目 ID。依赖检出的 16 项操作见 [11 §8](11-api.md#8-git-工作台27)。同项目继承当前工作区，另选时传 `checkout`。无绑定且有隔离候选时使用 `worktrees_list`，不可传入路径或任务 ID。子会话不能借显式选择跳出委派范围。
 
 确认保存补齐后的业务参数和仅服务端持有的复核依据。提交核对索引，交付核对相关引用、策略和目的地，清理核对任务树清单。主目录放行记录不扩展到隔离目录，跨检出写入另行确认。旧卡保留原主目录语义。
+
+## 主会话发起专业工作（57C）
+
+`knowledge_ask`、`designs_create`、`designs_listTemplates`、`decks_create` 在需要代码时共用 `workspaceId` 或 `main: true`。同项目默认补当前工作区，没有当前工作区且有多项可选时需要明确选择。任务、产物、问答、设计、审查资料可决定 PPT 的项目归属，审批前解析归属，批准后按原对象读取快照。纯文本、文件、网页文稿不凭对话环境获得项目代码。助手只能在已授权范围内使用资料，不能用原对象的 ID 改换原对象的代码来源。
