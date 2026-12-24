@@ -2,10 +2,10 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ErrorCode, getTaskOp, taskDiffOp } from '@aw/shared';
+import { createProjectOp, ErrorCode, getTaskOp, taskDiffOp } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { addProject, createTask } from '../../../test/helpers/tasks.ts';
+import { addProject, createTask, taskReaches } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
 import { branchName } from './worktrees.service.ts';
 
@@ -50,6 +50,28 @@ describe('worktrees', () => {
     const listed = await repo.git('worktree', 'list', '--porcelain');
     for (const w of created) expect(listed).toContain(`branch refs/heads/${w.branch}`);
     expect(new Set(created.map((w) => w.path)).size).toBe(5);
+  });
+
+  it('项目本身是链接工作树时，只切换项目目录的分支不影响已登记的独立任务', async () => {
+    const { repo } = await addProject(t);
+    const directory = join(t.dataDir, 'linked project');
+    await repo.git('worktree', 'add', '-b', 'linked', directory);
+    const { body: project, status } = await t.call(createProjectOp, { repoPath: directory });
+    expect(status).toBe(201);
+    const ready = taskReaches(t, 'plan_review');
+    const task = await createTask(t, {
+      projectId: project.id,
+      workflow: 'bugfix',
+      checkpoints: { confirm_plan: true },
+    });
+    await ready;
+    const { worktrees } = t.app.services;
+    const tree = worktrees.readyByTask(task.id);
+    if (!tree) throw new Error('Missing task checkout');
+    await repo.git('-C', directory, 'switch', '-c', 'later');
+    expect((await t.call(taskDiffOp, { id: task.id })).status).toBe(200);
+    await worktrees.verifyDelivery(tree);
+    expect(await repo.git('-C', tree.path, 'branch', '--show-current')).toBe(tree.branch);
   });
 
   it('删除 worktree 与分支；保留分支时只删 worktree', async () => {
@@ -155,6 +177,35 @@ it('升级仅补记 Git 双向登记且归属唯一的在途检出，不冒认�
       error: { code: ErrorCode.AssistantWorkspaceUnavailable },
     });
   }
+});
+
+it('原地改写 .git 指向另一仓库同名分支，不读差异也不删除两边工作树', async () => {
+  const { repo, project } = await addProject(t);
+  const foreign = await addProject(t);
+  const task = await createTask(t, { projectId: project.id, workflow: 'bugfix', start: false });
+  const { worktrees } = t.app.services;
+  const tree = await worktrees.create({
+    taskId: task.id,
+    taskKey: task.key,
+    title: task.title,
+    projectId: project.id,
+    projectSlug: project.slug,
+    repoPath: repo.path,
+    baseBranch: 'main',
+  });
+  const other = join(t.dataDir, 'foreign');
+  await foreign.repo.git('worktree', 'add', '-b', tree.branch, other);
+  await writeFile(join(tree.path, '.git'), await readFile(join(other, '.git')));
+  await writeFile(join(tree.path, 'owner.txt'), 'keep');
+  expect((await t.call(taskDiffOp, { id: task.id })).raw.json()).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+  });
+  await expect(worktrees.remove(tree, { repoPath: repo.path, deleteBranch: true })).rejects.toMatchObject({
+    code: ErrorCode.AssistantWorkspaceUnavailable,
+  });
+  expect(await readFile(join(tree.path, 'owner.txt'), 'utf8')).toBe('keep');
+  expect(await repo.git('rev-parse', tree.branch)).toBe(tree.baseCommit);
+  expect(await foreign.repo.git('-C', other, 'branch', '--show-current')).toBe(tree.branch);
 });
 
 it('等待预览退出期间替换同路径目录，清理必须保留新目录、原分支与错误现场', async () => {

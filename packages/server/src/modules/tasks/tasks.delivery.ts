@@ -110,6 +110,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
     try {
       outcome = await mergeLocally(locks, {
         acquireWrite: deps.acquireWrite,
+        revalidate: () => worktrees.verifyDelivery(worktree),
         repoPath,
         worktreePath: worktree.path,
         branch: worktree.branch,
@@ -159,6 +160,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
       const { repoPath } = projects.getRepository(task.projectId);
       diff = await pushBranch(locks, {
         repoPath,
+        revalidate: () => worktrees.verifyDelivery(worktree),
         branch: worktree.branch,
         targetBranch: delivery.targetBranch,
         authorization: hosting.gitAuthorization(),

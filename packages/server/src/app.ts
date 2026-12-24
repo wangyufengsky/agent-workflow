@@ -140,6 +140,7 @@ import {
   createTasksModule,
   createTestFollowups,
   findTestRerunOrigin,
+  readTaskCheckouts,
   readTaskPermissionPolicy,
   readTaskSkills,
   replayScenarios,
@@ -573,6 +574,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   const worktrees = createWorktreesModule({
     db: database.db,
+    projects: projects.service,
+    taskCheckouts: (ids) => readTaskCheckouts(database.db, ids),
     clock,
     log,
     locks,

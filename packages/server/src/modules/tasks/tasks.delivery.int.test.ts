@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,6 +10,7 @@ import {
   getTaskTimelineOp,
   listInboxOp,
   pruneWorktreesOp,
+  ServerEventType,
   type TaskDetailDTO,
   TeamPeriod,
   teamSummaryOp,
@@ -137,6 +138,52 @@ describe('交付：本地合并（09 §7）', () => {
     ]);
     expect(await repo.git('worktree', 'list', '--porcelain')).not.toContain('aw-merge-');
     expect(await repo.git('branch', '--list', 'aw/*', '--format=%(refname:short)')).toBe(task.git.branch);
+  });
+
+  it('任务目录原地换分支后拒绝 rebase，保留三个分支与待交付状态，切回后仍可交付', async () => {
+    const { repo, task } = await inReview();
+    const { worktreePath, branch } = task.git;
+    if (!worktreePath || !branch) throw new Error('Missing task checkout');
+    const git = (...args: string[]) => repo.git('-C', worktreePath, ...args);
+    await git('switch', '-c', 'unrelated');
+    await writeFile(join(worktreePath, 'unrelated.txt'), 'unrelated');
+    await git('add', 'unrelated.txt');
+    await git('commit', '-m', 'unrelated');
+    await writeFile(join(repo.path, 'main.txt'), 'main');
+    await repo.git('add', 'main.txt');
+    await repo.git('commit', '-m', 'advance main');
+    const refs = await repo.git('show-ref', '--heads');
+    const attempt = () => t.call(deliverTaskOp, { id: task.id, strategy: 'rebase' });
+    const result = await attempt();
+    expect.soft(await repo.git('show-ref', '--heads')).toEqual(refs);
+    expect.soft(existsSync(join(worktreePath, 'main.txt'))).toBe(false);
+    expect.soft(result.raw.json()).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+    expect((await t.call(getTaskOp, { id: task.id })).body).toMatchObject({ status: 'review', lastDelivery: null });
+    await git('switch', branch);
+    expect((await attempt()).body.status).toBe('completed');
+    expect(await readFile(join(repo.path, 'greet.ts'), 'utf8')).toBe(FIXED['greet.ts']);
+    expect(existsSync(join(repo.path, 'unrelated.txt'))).toBe(false);
+  });
+
+  it('交付开始后检出切换，锁内复核拦截合并并保留原目录和全部引用', async () => {
+    const { repo, task } = await inReview();
+    const directory = task.git.worktreePath;
+    if (!directory) throw new Error('Missing task checkout');
+    await repo.git('-C', directory, 'branch', 'other');
+    const head = join(await repo.git('-C', directory, 'rev-parse', '--absolute-git-dir'), 'HEAD');
+    const refs = await repo.git('show-ref', '--heads');
+    // 两个分支指向同一提交，模拟在审批与仓库锁之间切到另一分支。
+    const off = t.app.events.subscribe((event) => {
+      if (event.type === ServerEventType.TaskUpdated && event.data.id === task.id && event.data.status === 'merging')
+        writeFileSync(head, 'ref: refs/heads/other\n');
+    });
+    const result = await t.call(deliverTaskOp, { id: task.id, strategy: 'merge' }).finally(off);
+    expect.soft(await repo.git('show-ref', '--heads')).toBe(refs);
+    expect.soft(await repo.git('-C', directory, 'branch', '--show-current')).toBe('other');
+    expect(result.body).toMatchObject({
+      status: 'review',
+      lastDelivery: { status: 'failed', error: { code: ErrorCode.AssistantWorkspaceUnavailable } },
+    });
   });
 
   it('rebase：目标分支前进后，任务提交接在目标分支之后，历史保持线性', async () => {

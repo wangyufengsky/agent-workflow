@@ -38,6 +38,7 @@ export type LocalMergeInput = {
   identity: CommitIdentity | null;
   reviewedDocuments?: NonNullable<ArtifactVersion['repository']>[] | undefined;
   acquireWrite?: (directory: string) => () => void;
+  revalidate?: () => Promise<void>;
 };
 
 export type MergeOutcome =
@@ -157,6 +158,7 @@ async function mergeIn(dir: string, input: LocalMergeInput): Promise<MergeOutcom
   switch (input.strategy) {
     case DeliveryStrategy.Squash:
     case DeliveryStrategy.Merge:
+      await input.revalidate?.();
       return mergeOrSquash(
         dir,
         input.branch,
@@ -167,7 +169,9 @@ async function mergeIn(dir: string, input: LocalMergeInput): Promise<MergeOutcom
     case DeliveryStrategy.Rebase: {
       // A branch that already contains the target (a resolved conflict merged it in) is fast-forwarded as it is:
       // rebasing it would replay the resolved conflict.
-      if (!(await isAncestor(dir, input.targetBranch, input.branch))) {
+      const needsRebase = !(await isAncestor(dir, input.targetBranch, input.branch));
+      await input.revalidate?.();
+      if (needsRebase) {
         const args = [
           ...backendCommitter(input.identity),
           'rebase',
@@ -178,6 +182,7 @@ async function mergeIn(dir: string, input: LocalMergeInput): Promise<MergeOutcom
         ];
         const result = await runGit(args, { cwd: input.worktreePath, ...accept });
         if (result.exitCode === 1) return conflictOrFailure(input.worktreePath, args, result, ['rebase', '--abort']);
+        await input.revalidate?.();
       }
       await runGit(['merge', '--ff-only', '--quiet', '--end-of-options', input.branch], { cwd: dir });
       return { merged: true, commitSha: await head(dir) };

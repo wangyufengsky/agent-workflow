@@ -17,6 +17,7 @@ export async function pushBranch(
   locks: RepoLocks,
   input: OriginBranchInput & {
     targetBranch: string;
+    revalidate?: () => Promise<void>;
     reviewedDocuments?: NonNullable<ArtifactVersion['repository']>[] | undefined;
   },
 ): Promise<{ diffBase: string; diffHead: string }> {
@@ -26,6 +27,7 @@ export async function pushBranch(
     const diffHead = (await runGit(['rev-parse', '--verify', `${ref}^{commit}`], { cwd })).stdout.trim();
     for (const document of input.reviewedDocuments ?? []) await assertReviewedDocument(cwd, diffHead, document);
     const diffBase = await mergeBase(cwd, `refs/heads/${input.targetBranch}`, diffHead);
+    await input.revalidate?.();
     await runGit(['push', '--quiet', 'origin', `${diffHead}:${ref}`], {
       cwd,
       env: originEnv(input.network, input.authorization),
