@@ -757,6 +757,10 @@ C01–C05 已实现。主 Agent 已独立走通五项协作、重启和在另一
 
 按 [57](57-unified-main-agent.md) 分批推进。依赖、PR、阻断检查和实测结果统一记录在[实施记录](design/unified-main-agent/implementation.md)。
 
+## 统一主 Agent 与工作区 · U2a 受管目录补充
+
+针对旧项目别名可旁路工作树检查的问题，沿项目文件、团队、模块、Skill、运行环境、任务交付与预览逐一复现并修正。升级兼容只给归属确证的在途检出补记身份，保持历史记录。参考 [实施记录](design/unified-main-agent/implementation.md)。
+
 ## 统一主 Agent 与工作区 · U2a
 
 本地 Git 操作、确认、任务合并与工作树清理接入同一目标解析。未提交审查随 U2b 接通。进度见 [实施记录](design/unified-main-agent/implementation.md)。
@@ -764,6 +768,10 @@ C01–C05 已实现。主 Agent 已独立走通五项协作、重启和在另一
 ### U2b 审查与按需入口
 
 在四项 Git 审查工具上接通发现、执行、确认、历史、专员和预算。对照真实工作树和模型请求后再迁移其他业务。六题结果与仍需改进的成本见 [57 实施记录](design/unified-main-agent/implementation.md)。
+
+### U3 专业执行工具
+
+完成执行节点和专员的工具裁剪、原会话权限更新与预算校准。此项独立于主会话业务按需切换。知识、设计与文稿的检出来源和委派业务对象范围分别验收。
 
 ## 统一主 Agent 与工作区 · U3 专员来源
 

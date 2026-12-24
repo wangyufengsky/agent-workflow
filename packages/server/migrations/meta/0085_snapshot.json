@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ac4a2b48-cfa0-4be1-a323-b0f1e69f46a1",
-  "prevId": "c9b5874a-1560-46e9-9252-1ef3578885bf",
+  "id": "75381ed9-bf61-419f-af02-244d9d3b6975",
+  "prevId": "8836929d-7f53-4e91-bab0-367c839a97e4",
   "tables": {
     "assistant_browser_activity": {
       "name": "assistant_browser_activity",
@@ -830,6 +830,52 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "assistant_app_calls": {
+      "name": "assistant_app_calls",
+      "columns": {
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "call_id": {
+          "name": "call_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "assistant_app_calls_conversation_id_assistant_conversations_id_fk": {
+          "name": "assistant_app_calls_conversation_id_assistant_conversations_id_fk",
+          "tableFrom": "assistant_app_calls",
+          "tableTo": "assistant_conversations",
+          "columnsFrom": ["conversation_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "assistant_app_calls_conversation_id_session_id_call_id_pk": {
+          "columns": ["conversation_id", "session_id", "call_id"],
+          "name": "assistant_app_calls_conversation_id_session_id_call_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

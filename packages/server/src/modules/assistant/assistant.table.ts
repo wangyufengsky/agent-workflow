@@ -250,3 +250,16 @@ export const assistantSearchTable = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.conversationId, t.seq] })],
 );
+
+/** 只记录已经进入应用执行链的原生身份。回合、历史显示与模型回执的生命周期都短于业务副作用。 */
+export const assistantAppCallsTable = sqliteTable(
+  'assistant_app_calls',
+  {
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').notNull(),
+    callId: text('call_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.conversationId, t.sessionId, t.callId] })],
+);

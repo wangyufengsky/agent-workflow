@@ -5,6 +5,7 @@ export {
   mergeSource,
   type ResolveCheckout,
   type ResolvedCheckout,
+  registeredCheckoutIdentity,
 } from './git.checkout.ts';
 export {
   backendCommitter,
@@ -58,6 +59,14 @@ export {
   type WorkTreeStatus,
 } from './git.status.ts';
 export { readFile, readTree } from './git.tree.ts';
+export {
+  listTrialRoots,
+  prepareTrial,
+  removeTrial,
+  trialCheckoutMatcher,
+  trialDirectory,
+  trialJournalSchema,
+} from './git.trials.ts';
 export { type GitWorktree, listWorktrees } from './git.worktrees.ts';
 export {
   commit,

@@ -357,7 +357,7 @@ payload / response：
 | path | TEXT UNIQUE | |
 | branch | TEXT | |
 | old_repo_path | TEXT NULL | 老侧专用目录预留成功后记入的仓库路径，用于恢复或移除本任务的分离 HEAD 快照 |
-| identity / old_identity | TEXT NULL | 迁移 `0083_bind_git_checkout`。任务检出与对照快照的目录和 Git 控制项身份。新记录按实际创建结果写入。旧记录为空，清理操作开始时取当前身份并在锁内复核 |
+| identity / old_identity | TEXT NULL | 迁移 `0083_bind_git_checkout`。任务检出与对照快照的目录和 Git 控制项身份。新记录按实际创建结果写入。启动时只补记归属唯一、主仓库和检出两端登记、分支与 HEAD 均一致的旧就绪记录。已记录身份不可用新目录覆盖。无法验证的旧行保留历史，不用于现场操作 |
 | base_commit | TEXT | |
 | status | TEXT | `WorktreeStatus` |
 | error | TEXT NULL | |
@@ -435,6 +435,10 @@ payload / response：
 | created_at / updated_at | INTEGER | `updated_at` 随每条消息更新，列表按它倒序 |
 
 索引：`(opencode_session_id)`、`(updated_at)`。
+
+### assistant_app_calls
+
+迁移 `0084_git_review_checkout`。仅保存已通过真实工具和入口校验、准备执行的三元组。主键 `(conversation_id, session_id, call_id)` 依次是 AW 会话、原生会话与原生调用号。随 AW 会话删除。无参数、回执或授权快照。插入成功才进入原业务服务，重复 ID 在进程重启后仍被拒绝。业务成功与否以原确认及领域对象为准。
 
 ### assistant_continuations
 

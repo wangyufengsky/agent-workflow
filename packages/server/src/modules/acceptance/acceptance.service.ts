@@ -116,7 +116,12 @@ export function createAcceptanceService({
      * signal ends the command with everything it started (D73). A command the environment cannot run is told apart
      * (`unrunnable`, D116).
      */
-    async runCommand(directory: string, command: string, signal: AbortSignal): Promise<CommandCheckResult> {
+    async runCommand(
+      directory: string,
+      command: string,
+      signal: AbortSignal,
+      beforeSpawn?: () => void,
+    ): Promise<CommandCheckResult> {
       const shell = await locateShell(env);
       // A stop during shell discovery must not launch a process tree that is still being created when killed.
       if (signal.aborted)
@@ -130,6 +135,7 @@ export function createAcceptanceService({
           unrunnable: null,
           skipped: false,
         };
+      beforeSpawn?.();
       const child = execa(command, {
         cwd: directory,
         // A check command is a POSIX shell command line on every platform (`pnpm test`, `mvn -q test && …`, D73).

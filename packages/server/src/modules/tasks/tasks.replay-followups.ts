@@ -81,7 +81,7 @@ export function createComparisonFollowups(deps: TasksServiceDeps, state: TaskSta
       return { scene, diff };
     });
     const retest = ref !== undefined;
-    const project = projects.getRecord(task.projectId);
+    const project = retest ? projects.getRepository(task.projectId) : projects.getRecord(task.projectId);
     const commit = retest ? await resolveCommit(project.repoPath, ref) : baseCommit;
     if (retest && commit === baseCommit)
       throw new AppError(ErrorCode.ValidationFailed, 'Choose a different new-system commit for retest');

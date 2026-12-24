@@ -1,8 +1,8 @@
-import { realpath, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { AppError, type ProjectPreview } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
-import { listWorktrees, locateShell, type RepoLocks, runGit } from '../git/index.ts';
+import { locateShell, prepareTrial, type RepoLocks, runGit, trialDirectory } from '../git/index.ts';
 import { createPreviewLog, launchPreview, setUpPreview } from '../previews/index.ts';
 
 export type RuntimePart = {
@@ -22,7 +22,7 @@ export type RuntimeWorkerInput = {
   env: NodeJS.ProcessEnv;
   clock: Clock;
   locks: RepoLocks;
-  runCommand(directory: string, command: string, signal: AbortSignal): Promise<CommandResult>;
+  runCommand(directory: string, command: string, signal: AbortSignal, beforeSpawn: () => void): Promise<CommandResult>;
   onProgress?(results: RuntimeResults): void;
 };
 
@@ -48,31 +48,44 @@ export async function runProjectRuntimeCheck(input: RuntimeWorkerInput): Promise
     preview: input.preview === null ? empty() : waiting(),
   };
   const publish = () => input.onProgress?.(structuredClone(results));
-  const root = input.workspaceRoot;
-  const directory = join(root, 'worktree');
-  let attemptedAdd = false;
+  const trial = await prepareTrial(
+    {
+      async createRoot() {
+        await trialDirectory(dirname(input.workspaceRoot));
+        await mkdir(input.workspaceRoot, { recursive: true });
+        return input.workspaceRoot;
+      },
+      name: 'worktree',
+      locks: input.locks,
+      env: input.env,
+    },
+    input.repoPath,
+  );
+  const { path: directory, repoPath } = trial;
   try {
     if (input.signal.aborted) {
       results.repository = { status: 'stopped', output: '' };
       return results;
     }
     try {
-      await input.locks.run(input.repoPath, async () => {
+      await input.locks.run(repoPath, async () => {
+        trial.assertSource();
         // Resolve the commit before passing it to worktree add, so a branch cannot be interpreted as an option.
-        await runGit(['check-ref-format', `refs/heads/${input.branch}`], { cwd: input.repoPath, env: input.env });
+        await runGit(['check-ref-format', `refs/heads/${input.branch}`], { cwd: repoPath, env: input.env });
         const { stdout } = await runGit(
           ['rev-parse', '--verify', '--end-of-options', `refs/heads/${input.branch}^{commit}`],
           {
-            cwd: input.repoPath,
+            cwd: repoPath,
             env: input.env,
           },
         );
         if (input.signal.aborted) return;
-        attemptedAdd = true;
+        trial.assertSource();
         await runGit(['worktree', 'add', '--detach', '--', directory, stdout.trim()], {
-          cwd: input.repoPath,
+          cwd: repoPath,
           env: input.env,
         });
+        await trial.record();
       });
       results.repository = { status: input.signal.aborted ? 'stopped' : 'passed', output: '' };
     } catch (error) {
@@ -84,7 +97,8 @@ export async function runProjectRuntimeCheck(input: RuntimeWorkerInput): Promise
     if (input.signal.aborted) return results;
     if (input.checkCommand !== null) {
       try {
-        const result = await input.runCommand(directory, input.checkCommand, input.signal);
+        trial.beforeSpawn();
+        const result = await input.runCommand(directory, input.checkCommand, input.signal, trial.beforeSpawn);
         results.command = {
           status: input.signal.aborted ? 'stopped' : result.passed ? 'passed' : 'failed',
           output: result.output,
@@ -113,6 +127,7 @@ export async function runProjectRuntimeCheck(input: RuntimeWorkerInput): Promise
       try {
         const launch = {
           directory,
+          beforeSpawn: trial.beforeSpawn,
           config: input.preview,
           shell: await locateShell(input.env),
           env: input.env,
@@ -143,29 +158,10 @@ export async function runProjectRuntimeCheck(input: RuntimeWorkerInput): Promise
     try {
       publish();
     } finally {
-      const cleanup = async () => {
-        try {
-          if (attemptedAdd) {
-            await input.locks.run(input.repoPath, async () => {
-              const worktrees = await listWorktrees(input.repoPath);
-              const actual = await realpath(directory).catch(() => directory);
-              const paths = await Promise.all(
-                worktrees.map((worktree) => realpath(worktree.path).catch(() => worktree.path)),
-              );
-              if (paths.includes(actual))
-                await runGit(['worktree', 'remove', '--force', '--', directory], {
-                  cwd: input.repoPath,
-                  env: input.env,
-                });
-            });
-          }
-          await rm(root, { recursive: true, force: true });
-        } catch (error) {
-          // Retain the journal for a later cleanup attempt.
-          throw new RuntimeCleanupError(error);
-        }
-      };
-      await cleanup();
+      // Retain the journal for a later cleanup attempt.
+      await trial.remove().catch((error: unknown) => {
+        throw new RuntimeCleanupError(error);
+      });
     }
   }
 }

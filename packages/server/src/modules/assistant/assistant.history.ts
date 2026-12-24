@@ -315,7 +315,7 @@ export function createAssistantHistory(deps: Deps) {
     if (!first || !last || first.turnId !== turnId || selected.some((t) => t.status !== AssistantTurnStatus.Completed))
       throw conflict([]);
     const workspace = workspaceOf(id);
-    const root = workspace.directory;
+    const root = runDirectory(id);
     const head = await baseline(root);
     const ids = new Set(selected.map((t) => t.turnId));
     const range = store.range(id, turnId, last.turnId).filter((t) => ids.has(t.turnId));
@@ -378,7 +378,7 @@ export function createAssistantHistory(deps: Deps) {
     const { id, redo } = input;
     const live = idle(id);
     const workspace = workspaceOf(id);
-    const repoPath = deps.projects.getRecord(workspace.projectId).repoPath;
+    const repoPath = deps.projects.getRepository(workspace.projectId).repoPath;
     deps.writes.claim(id, workspace.directory);
     live.sending = true;
     publish(id);
@@ -402,6 +402,12 @@ export function createAssistantHistory(deps: Deps) {
         // 创建上下文分支期间文件仍可改变。所有路径一起复验，冲突时不开始写入。
         const writes: Edit[] = [];
         try {
+          if (!redo && next) {
+            // 等待原生分支时，工作树、分支、索引和文件都可能发生变化。
+            const latest = await selection(input);
+            if (latest.revision !== revision || latest.conflicts.length) throw conflict(latest.conflicts);
+          }
+          if (runDirectory(id) !== root) throw conflict([]);
           for (const change of changes) {
             const actual = versionAt(root, change.path);
             if (continuing && same(actual, change.after)) continue;

@@ -24,7 +24,7 @@ import {
   trustDevelopmentProjectOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -294,6 +294,35 @@ it('单槽排队中撤销信任，出队后不启动专员，不占用下一次�
   expect((await t.call(getModelSlotsOp, {})).body).toMatchObject({ inUse: 0, queued: 0 });
   expect(t.fake.sessions.map((session) => session.agent)).not.toContain(reviewer.agent);
   expect((await t.call(releaseDevelopmentWorkspaceOp, { id: wb.id })).status).toBe(204);
+});
+
+it.each(['撤销项目授权', '同路径替换工作树'])('原生会话创建期间%s，在首条审查提示前终止并释放名额', async (change) => {
+  const { project } = await addProject(t, { files: { 'opencode.json': '{}' } });
+  const id = project.id;
+  const trust = (trusted: boolean) => t.call(trustDevelopmentProjectOp, { projectId: id, trusted });
+  expect((await trust(true)).status).toBe(204);
+  const wb = await isolated(id, 'wb');
+  await writeFile(join(wb.directory, 'README.md'), 'WB\n');
+  const create = t.fake.createSession.bind(t.fake);
+  let invalidated = false;
+  vi.spyOn(t.fake, 'createSession').mockImplementationOnce(async (input) => {
+    const session = await create(input);
+    if (change === '撤销项目授权') invalidated = (await trust(false)).status === 204;
+    else {
+      const moved = `${wb.directory}-moved`;
+      await rename(wb.directory, moved);
+      await cp(moved, wb.directory, { recursive: true });
+      invalidated = true;
+    }
+    return session;
+  });
+  const review = await t.call(startGitReviewOp, { id, target: { kind: 'worktree', workspaceId: wb.id } });
+  expect(review.status).toBe(201);
+  expect(invalidated).toBe(true);
+  expect(t.fake.sessions.at(-1)?.agent).toBe(reviewer.agent);
+  expect(t.fake.prompts).toHaveLength(0);
+  expect(review.body.status).toBe(AttemptStatus.Failed);
+  expect((await t.call(getModelSlotsOp, {})).body).toMatchObject({ inUse: 0, queued: 0 });
 });
 
 it('同路径替换后不读取新目录，即使 Git 元数据、分支及待审文件逐字相同', async () => {
