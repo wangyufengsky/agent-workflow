@@ -239,28 +239,44 @@ describe('节点状态机（09 §3）', () => {
 
   it('running → ready（运行时消失，不消耗预算）；waiting_input → ready（用户中止，按 attempt_failed）', async () => {
     const { project } = await addProject(t);
-    t.fake.enqueue(script().hang(), locate);
+    // 节点派发时就进入 running。等首轮真正输出后再断开，避免未领取的脚本落在重试上。
+    const marker = '正在定位根因';
+    t.fake.enqueue(script().text(marker).hang(), locate);
     const running = nodeReaches(t, 'locate', 'running');
+    const started = waitForEvent(t.app.events, ServerEventType.AttemptTranscript, ({ entries }) =>
+      entries.some((entry) => entry.kind === 'text' && entry.data.text === marker),
+    );
     const task = await createTask(t, { projectId: project.id, workflow: 'bugfix' });
-    await running;
+    const [, first] = await Promise.all([running, started]);
 
     const interrupted = nodeReaches(t, 'locate', 'ready');
     t.fake.crash();
     await interrupted;
-    expect(await nodeOf(task.id, 'locate')).toMatchObject({ attemptCount: 0 });
+    expect(await nodeOf(task.id, 'locate')).toMatchObject({
+      attemptCount: 0,
+      attempts: [{ id: first.attemptId, status: 'interrupted' }],
+    });
 
     t.fake.reconnect();
     t.fake.enqueue(script().requestPermission('bash', ['rm -rf dist']), locate);
     const waiting = nodeReaches(t, 'locate', 'waiting_input');
-    // Any settings change wakes the scheduler, as the runtime's ready event would.
+    // 设置变更和运行时就绪事件都会唤醒调度器。
     await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 4 });
     await waiting;
     const node = await nodeOf(task.id, 'locate');
-    const attempt = node.attempts.at(-1);
+    expect(node.attempts.map((attempt) => attempt.status)).toEqual(['interrupted', 'running']);
+    const attempt = node.attempts[1];
+    if (!attempt) throw new Error('Missing retry attempt');
+    expect((await t.call(getTaskOp, { id: task.id })).body.openInbox).toMatchObject([
+      { kind: 'permission', attemptId: attempt.id },
+    ]);
     const failed = nodeReaches(t, 'locate', 'ready');
-    await t.call(abortAttemptOp, { id: attempt?.id ?? '' });
+    expect((await t.call(abortAttemptOp, { id: attempt.id })).body).toMatchObject({
+      id: attempt.id,
+      status: 'aborted',
+    });
     expect(await failed).toMatchObject({ node: { attemptCount: 1 } });
-    // The permission request died with the attempt.
+    // 中止尝试同时关闭未决的权限申请。
     expect((await t.call(getTaskOp, { id: task.id })).body.openInbox).toEqual([]);
   });
 });
