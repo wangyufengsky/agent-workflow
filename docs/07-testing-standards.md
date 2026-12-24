@@ -246,3 +246,5 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - `assistant-checkout.browser.spec.ts` 检查实际目标、刷新和审批。加跑 `pnpm build:plugin && node --test live/unified-checkout.test.ts`，单独报告，不计入六题。
 
 除普通权限请求外，真实模型夹具还要处理专员收件箱。只拒绝额外授权，记录 HTTP 状态、未解决数量、专员实际工具名和终态，不保存命令参数。重复的原生 ID 须复用同一次结果或相同参数错误。委派中用已知其他对象 ID 验证列表、详情与停止均遵循原授权。
+
+同一主会话的 `assistant.role-permissions.oc.test.ts` 核对建议开发、同目录复用、只读与自定义角色切换、外部 MCP 授权撤销、原生规则尾部变化和重启。逐轮核对实际提供方工具、磁盘写入、提权请求和物理权限数量。
