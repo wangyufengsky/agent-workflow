@@ -10,7 +10,6 @@ import {
   getPreviewOp,
   handoffAssistantBrowserOp,
   listConfirmationsOp,
-  MCP_SESSION_ARG,
   openLoginTabOp,
   openUserTabOp,
   readWebsiteOp,
@@ -25,7 +24,8 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { describeTool, runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
+import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject, createTask, taskReaches } from '../../../test/helpers/tasks.ts';
 import { systemClock } from '../../core/clock.ts';
 import { createChromiumHost } from './host.chromium.ts';
@@ -36,7 +36,6 @@ let host: ReturnType<typeof createChromiumHost>;
 let t: TestApp;
 let mcp: Client;
 let conversationId: string;
-let session: Record<string, string>;
 const writes: string[] = [];
 const readHosts: string[] = [];
 const pendingTimers = new Set<() => void>();
@@ -120,9 +119,6 @@ beforeEach(async () => {
     context: { page: 'home', params: {} },
   });
   await t.fake.settled();
-  const created = t.fake.sessions[0];
-  if (created === undefined) throw new Error('Expected assistant session');
-  session = { [MCP_SESSION_ARG]: created.id };
 });
 afterEach(async () => {
   await mcp.close();
@@ -130,11 +126,17 @@ afterEach(async () => {
   await host.close();
 });
 
-const call = (name: string, args: Record<string, unknown> = {}) => callTool(mcp, name, { ...args, ...session });
+const call = (name: string, args: Record<string, unknown> = {}) => runDeferredTool(t, conversationId, name, args);
 
 describe('助手网页文字与任务预览', () => {
   it('只暴露文字读取与预览管理，读网页直接返回文字与错误日志，不产生确认卡', async () => {
-    const names = (await mcp.listTools()).tools.map((tool) => tool.name);
+    const direct = (await mcp.listTools()).tools.map((tool) => tool.name);
+    const names = t.app.assistantTools().map((tool) => tool.name);
+    for (const name of ['browser_readUrl', 'previews_get', 'previews_start', 'previews_stop']) {
+      expect(direct).not.toContain(name);
+      await describeTool(t, conversationId, name);
+    }
+    expect(direct).not.toContain('previews_trial');
     expect(names).toEqual(
       expect.arrayContaining(['browser_readUrl', 'previews_get', 'previews_start', 'previews_stop']),
     );

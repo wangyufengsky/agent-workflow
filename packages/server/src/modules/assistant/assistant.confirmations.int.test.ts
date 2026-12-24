@@ -33,7 +33,7 @@ afterEach(async () => {
 const cards = async () => (await app.call(listConfirmationsOp, { id })).body.items;
 async function requestDeck() {
   const form = { brief: '退款说明', materials: [{ kind: 'text', content: '按原路退回' }] };
-  app.fake.enqueue(script().callAppTool('decks_create', form).text('请确认'));
+  app.fake.enqueue(script().callDeferredTool('decks_create', form).text('请确认'));
   const idle = waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
   await app.call(sendAssistantMessageOp, {
     id,

@@ -86,9 +86,9 @@ it('隔离会话完全授权时读写当前树，不能通过猜测旧直连名�
   await writeFile(join(workspace.directory, 'README.md'), 'isolated');
   t.fake.enqueue(
     script()
-      .callAppTool('git_status', { id: project.id })
+      .callDeferredTool('git_status', { id: project.id })
       .callAppTool('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Worktree } })
-      .callAppTool('git_stage', { id: project.id, paths: ['README.md'] })
+      .callDeferredTool('git_stage', { id: project.id, paths: ['README.md'] })
       .text('已核验'),
   );
   const done = idle(id);
@@ -112,7 +112,7 @@ it.each([true, false])(
     const {
       body: { id },
     } = await t.call(createConversationOp, { permissionMode: PermissionMode.Ask });
-    t.fake.enqueue(script().callAppTool('settings_update', { 'ui.theme': 'codex' }).text('请确认'));
+    t.fake.enqueue(script().callDeferredTool('settings_update', { 'ui.theme': 'codex' }).text('请确认'));
     const done = idle(id);
     expect((await t.call(sendAssistantMessageOp, { ...message(id), skillIds: [skill.id] })).status).toBe(200);
     await done;

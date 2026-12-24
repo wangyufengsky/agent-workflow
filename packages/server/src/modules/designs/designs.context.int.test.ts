@@ -27,6 +27,7 @@ import {
   getKnowledgeSourceOptionsOp,
   type KnowledgeSources,
   KnowledgeTurnStatus,
+  MCP_APP_CALL,
   MCP_TOOL_PREFIX,
   McpToolName,
   NodeStatus,
@@ -559,7 +560,7 @@ it('问答、项目助手与开发节点经 MCP 查询和读取，未授权设�
   const assistant = await t.call(createConversationOp, { projectId: project.id });
   expect(assistant.status).toBe(201);
   t.fake.enqueue(
-    script().callAppTool(McpToolName.SearchDesigns, search).callAppTool(McpToolName.ReadDesignSection, ref),
+    script().callDeferredTool(McpToolName.SearchDesigns, search).callDeferredTool(McpToolName.ReadDesignSection, ref),
   );
   const sent = await t.call(sendAssistantMessageOp, {
     id: assistant.body.id,
@@ -587,7 +588,10 @@ it('问答、项目助手与开发节点经 MCP 查询和读取，未授权设�
   await t.fake.settled();
 
   for (const name of [McpToolName.SearchDesigns, McpToolName.ReadDesignSection]) {
-    const calls = t.fake.toolCalls.filter((call) => call.name === name);
+    const calls = t.fake.toolCalls.filter(
+      (call) => call.name === name || (call.name === MCP_APP_CALL && call.requestedName === name),
+    );
+    expect(calls.map((c) => c.name)).toEqual([name, name, MCP_APP_CALL, name]);
     const payload =
       name === McpToolName.SearchDesigns
         ? { items: [expect.objectContaining({ designId: design.id })], nextPage: null }

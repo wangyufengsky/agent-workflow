@@ -252,7 +252,7 @@ describe('助手对话（A-02、A-03）', () => {
 
   it('写入对话文件目录的文件作为附件出现，删除对话时连同确认、消息流与文件一起删除', async () => {
     const c = await newConversation();
-    t.fake.enqueue(script().edit('周报.md', '# 周报').callAppTool('projects_update', { id: 'p1', name: 'x' }), {
+    t.fake.enqueue(script().edit('周报.md', '# 周报').callDeferredTool('projects_update', { id: 'p1', name: 'x' }), {
       agent: OPENCODE_ASSISTANT_AGENT,
     });
     await say(c.id, '写一份周报');

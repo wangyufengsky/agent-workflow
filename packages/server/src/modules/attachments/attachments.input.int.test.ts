@@ -15,6 +15,7 @@ import {
   IMAGE_PROCESSOR_ROLE_KEY,
   listCollaborationsOp,
   listTasksOp,
+  MCP_APP_CALL,
   OPENCODE_ASSISTANT_AGENT,
   OPENCODE_IMAGE_AGENT,
   requestChangesOp,
@@ -72,6 +73,8 @@ const byRegion = {
 };
 
 const toolResult = (name: string, index = 0) => t.fake.toolCalls.filter((c) => c.name === name)[index];
+const deferredResult = (name: string, index = 0) =>
+  t.fake.toolCalls.filter((c) => c.name === MCP_APP_CALL && c.requestedName === name)[index];
 
 const reaches = (taskId: string, status: string) =>
   waitForEvent(t.app.events, ServerEventType.TaskUpdated, (d) => d.id === taskId && d.status === status);
@@ -249,17 +252,17 @@ describe('助手消息的附件（30 §5）', () => {
     const api = vi.spyOn(t.fake, 'promptDocument').mockResolvedValue('刷新后，原事项仍应显示已完成。');
     const input = { instruction: '把验收写成一句话', source: { attachment_id: attachment.id } };
     const delegate = () =>
-      t.fake.enqueue(script().callAppTool('process_document', input), { agent: OPENCODE_ASSISTANT_AGENT });
+      t.fake.enqueue(script().callDeferredTool('process_document', input), { agent: OPENCODE_ASSISTANT_AGENT });
     delegate();
     await say(mine.id, '修订这条用例', [attachment.id]);
-    expect(toolResult('process_document')).toMatchObject({
+    expect(deferredResult('process_document')).toMatchObject({
       isError: false,
       result: { text: '刷新后，原事项仍应显示已完成。', next_cursor: null },
     });
     expect(api.mock.calls[0]?.[0].text).toContain('验收：刷新后保持已完成');
     delegate();
     await say(other.id, '处理上一个对话的附件');
-    expect(toolResult('process_document', 1)).toMatchObject({
+    expect(deferredResult('process_document', 1)).toMatchObject({
       isError: true,
       result: { code: ErrorCode.AttachmentNotFound },
     });
@@ -315,7 +318,9 @@ describe('助手消息的附件（30 §5）', () => {
     expect(sent?.images).toEqual([{ mime: 'image/png', filename: '直接读图.png', data: png }]);
     expect(sent?.text).toContain('included directly in this message');
     expect(sent?.text).not.toContain('load the aw-image-analysis skill');
-    expect(t.fake.toolCalls.filter((c) => c.name === 'analyze_image')).toEqual([]);
+    expect(t.fake.toolCalls.filter((c) => c.name === 'analyze_image' || c.requestedName === 'analyze_image')).toEqual(
+      [],
+    );
   });
 
   it('助手从当前对话委派 PNG 给单独配置的模型，其他对话不能读图', async () => {
@@ -333,11 +338,11 @@ describe('助手消息的附件（30 §5）', () => {
     const { body: other } = await t.call(createConversationOp, {});
     const input = { source: { attachment_id: image.id }, question: '图里是什么颜色？' };
     const delegate = () =>
-      t.fake.enqueue(script().callAppTool('analyze_image', input), { agent: OPENCODE_ASSISTANT_AGENT });
+      t.fake.enqueue(script().callDeferredTool('analyze_image', input), { agent: OPENCODE_ASSISTANT_AGENT });
     const readImage = vi.spyOn(t.fake, 'promptImage').mockResolvedValue('白色');
     delegate();
     await say(mine.id, '请读图', [image.id]);
-    expect(toolResult('analyze_image', 0)).toMatchObject({
+    expect(deferredResult('analyze_image', 0)).toMatchObject({
       isError: true,
       result: { code: ErrorCode.ImageAnalysisUnavailable },
     });
@@ -352,13 +357,13 @@ describe('助手消息的附件（30 §5）', () => {
     ).toBe(200);
     delegate();
     await say(other.id, '请读图');
-    expect(toolResult('analyze_image', 1)).toMatchObject({
+    expect(deferredResult('analyze_image', 1)).toMatchObject({
       isError: true,
       result: { code: ErrorCode.AttachmentNotFound },
     });
     delegate();
     await say(mine.id, '再读一下这张图');
-    expect(toolResult('analyze_image', 2)).toMatchObject({
+    expect(deferredResult('analyze_image', 2)).toMatchObject({
       isError: false,
       result: { source: { attachment_id: image.id, name: '错误截图.png' }, analysis: '白色' },
     });
@@ -398,7 +403,7 @@ describe('助手消息的附件（30 §5）', () => {
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
     });
     t.fake.enqueue(
-      script().callAppTool('analyze_image', {
+      script().callDeferredTool('analyze_image', {
         source: { attachment_id: image.id },
         question: 'Describe slowly',
       }),
@@ -411,7 +416,7 @@ describe('助手消息的附件（30 §5）', () => {
     expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(1);
     clock.advance(60_000);
     await result;
-    expect(toolResult('analyze_image')).toMatchObject({
+    expect(deferredResult('analyze_image')).toMatchObject({
       isError: true,
       result: { code: ErrorCode.ImageAnalysisFailed, message: 'Image analysis timed out' },
     });
@@ -452,7 +457,7 @@ describe('助手消息的附件（30 §5）', () => {
       });
     }
     t.fake.enqueue(
-      script().callAppTool('analyze_image', {
+      script().callDeferredTool('analyze_image', {
         source: { attachment_id: image.id },
         question: 'What is visible?',
       }),
@@ -470,7 +475,7 @@ describe('助手消息的附件（30 §5）', () => {
       clock.advance(IMAGE_ANALYSIS_CLEANUP_TIMEOUT_MS);
     }
     await result;
-    expect(toolResult('analyze_image')).toMatchObject({
+    expect(deferredResult('analyze_image')).toMatchObject({
       isError: true,
       result: { code: ErrorCode.ImageAnalysisFailed, message: 'Image analysis timed out' },
     });
@@ -513,21 +518,21 @@ describe('助手消息的附件（30 §5）', () => {
     const sales = await uploaded(await salesXlsx(), '销售.xlsx');
     t.fake.enqueue(
       script()
-        .callAppTool('query_sheet', { attachment_id: sales.id, ...byRegion })
+        .callDeferredTool('query_sheet', { attachment_id: sales.id, ...byRegion })
         .text('华东最多'),
       {
         agent: OPENCODE_ASSISTANT_AGENT,
       },
     );
     await say(mine.id, '哪个区域卖得最多', [sales.id]);
-    t.fake.enqueue(script().callAppTool('read_sheet', { attachment_id: sales.id, sheet: '明细' }).text('看不到'), {
+    t.fake.enqueue(script().callDeferredTool('read_sheet', { attachment_id: sales.id, sheet: '明细' }).text('看不到'), {
       agent: OPENCODE_ASSISTANT_AGENT,
     });
     await say(other.id, '读一下销售表');
     expect(t.fake.prompts.find((p) => p.text.includes('哪个区域卖得最多'))?.text).toContain(
       '`agent-workflow-app_query_sheet`',
     );
-    expect(toolResult('query_sheet')).toMatchObject({
+    expect(deferredResult('query_sheet')).toMatchObject({
       isError: false,
       result: {
         rows: [
@@ -537,7 +542,10 @@ describe('助手消息的附件（30 §5）', () => {
         ],
       },
     });
-    expect(toolResult('read_sheet')).toMatchObject({ isError: true, result: { code: ErrorCode.AttachmentNotFound } });
+    expect(deferredResult('read_sheet')).toMatchObject({
+      isError: true,
+      result: { code: ErrorCode.AttachmentNotFound },
+    });
 
     await t.call(deleteConversationOp, { id: mine.id });
     clock.advance(ATTACHMENT_ORPHAN_TTL_MS + 1);

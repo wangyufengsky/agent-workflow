@@ -22,6 +22,7 @@ import {
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { callDeferredTool, runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
@@ -37,7 +38,11 @@ const send = async (text: string, conversation = id) => {
   const r = await t.call(sendAssistantMessageOp, { id: conversation, text, context: { page: 'home', params: {} } });
   expect(r.status).toBe(200);
 };
-async function call(name: string, args: Record<string, unknown>, conversation = id) {
+async function waitTool(
+  name: typeof Tool.SessionWait | typeof Tool.SessionWaitCancel,
+  args: Record<string, unknown>,
+  conversation = id,
+) {
   const client = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
   try {
     const sessionId = t.app.services.assistant.contextSource(conversation).sessionId;
@@ -45,6 +50,29 @@ async function call(name: string, args: Record<string, unknown>, conversation = 
   } finally {
     await client.close();
   }
+}
+async function callInActiveTurn(name: string, args: Record<string, unknown>) {
+  const sessionId = t.app.services.assistant.contextSource(id).sessionId;
+  if (!sessionId || !t.app.services.assistant.get(id).busy) throw new Error('Expected a running assistant turn');
+  const client = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+  try {
+    return await callDeferredTool(client, sessionId, name, args);
+  } finally {
+    await client.close();
+  }
+}
+async function completeFirstTurn() {
+  await send('开始');
+  await t.fake.settled();
+}
+/** 用一个回合连续操作多张卡片或同一计划，避免额外用户发言取消等待或改变回传次数。 */
+async function holdFirstTurn() {
+  t.fake.enqueue(script().retry('still active'));
+  await send('开始');
+}
+async function releaseTurn() {
+  t.fake.recoverModel();
+  await t.fake.settled();
 }
 const list = async (conversationId?: string) => (await t.call(listSessionTimersOp, { conversationId })).body;
 async function tick(ms: number) {
@@ -70,22 +98,21 @@ beforeEach(async () => {
   clock = createFakeClock();
   t = await createTestApp({ clock });
   id = (await t.call(createConversationOp, {})).body.id;
-  await send('开始');
-  await t.fake.settled();
 });
 afterEach(async () => {
   await t.close();
 });
 
 it('等待替换旧记录，免确认唤醒同一个空闲会话，完成后不再发送', async () => {
-  const first = await call(Tool.SessionWait, { ...watch, delaySeconds: 6 });
-  const second = await call(Tool.SessionWait, watch);
+  await completeFirstTurn();
+  const first = await waitTool(Tool.SessionWait, { ...watch, delaySeconds: 6 });
+  const second = await waitTool(Tool.SessionWait, watch);
   expect(second.body).toMatchObject({
     waitId: expect.any(String),
     wakeAt: clock.now() + 5000,
     instruction: expect.stringContaining('End this turn'),
   });
-  expect((await call(Tool.SessionWaitCancel, { waitId: first.body.waitId })).body).toEqual({ cancelled: false });
+  expect((await waitTool(Tool.SessionWaitCancel, { waitId: first.body.waitId })).body).toEqual({ cancelled: false });
   expect((await list(id)).waits).toMatchObject([{ id: second.body.waitId, reason: watch.reason }]);
   await wake(4999);
   expect(t.fake.prompts).toHaveLength(1);
@@ -101,14 +128,15 @@ it('等待替换旧记录，免确认唤醒同一个空闲会话，完成后不�
 });
 
 it('等待在忙碌期间到点不抢占，原轮结束后和到期的任务一起投递', async () => {
+  await completeFirstTurn();
   const suspended = waitForEvent(t.app.events, ServerEventType.AssistantTranscript, (e) =>
     e.entries.some((v) => v.kind === TranscriptEntryKind.System && v.data.event === TranscriptSystemEvent.Retrying),
   );
   t.fake.enqueue(script().retry('still active').text('first reply'));
   await send('继续');
   await suspended;
-  await call(Tool.SessionWait, watch);
-  await call(Tool.SessionScheduleCreate, { ...schedule, kind: 'once', spec: String(clock.now() + 6000) });
+  await waitTool(Tool.SessionWait, watch);
+  await callInActiveTurn(Tool.SessionScheduleCreate, { ...schedule, kind: 'once', spec: String(clock.now() + 6000) });
   await tick(5000);
   await tick(1000);
   expect(t.fake.prompts).toHaveLength(2);
@@ -121,10 +149,11 @@ it('等待在忙碌期间到点不抢占，原轮结束后和到期的任务一�
 });
 
 it('忙碌时到期的等待和一次性计划在运行时崩溃重连后只投递一次', async () => {
+  await completeFirstTurn();
   t.fake.enqueue(script().retry('still active'));
   await send('继续');
-  await call(Tool.SessionWait, watch);
-  await call(Tool.SessionScheduleCreate, { ...schedule, kind: 'once', spec: String(clock.now() + 5000) });
+  await waitTool(Tool.SessionWait, watch);
+  await callInActiveTurn(Tool.SessionScheduleCreate, { ...schedule, kind: 'once', spec: String(clock.now() + 5000) });
   await tick(5000);
   expect(await list(id)).toMatchObject({ waits: [], schedules: [{ status: 'completed', runCount: 1 }] });
   expect(t.app.services.assistant.get(id).busy).toBe(true);
@@ -151,7 +180,8 @@ it('忙碌时到期的等待和一次性计划在运行时崩溃重连后只投�
 });
 
 it('用户发言取消等待并显示系统说明，使用工具或 REST 取消后不再唤醒', async () => {
-  await call(Tool.SessionWait, watch);
+  await completeFirstTurn();
+  await waitTool(Tool.SessionWait, watch);
   await send('我来接手');
   await t.fake.settled();
   const history = t.app.services.assistant.transcript(id, 0);
@@ -161,20 +191,23 @@ it('用户发言取消等待并显示系统说明，使用工具或 REST 取消�
     ),
   ).toBe(true);
   expect((await list()).waits).toEqual([]);
-  await call(Tool.SessionWait, watch);
-  expect((await call(Tool.SessionWaitCancel, {})).body).toEqual({ cancelled: true });
-  const wait = await call(Tool.SessionWait, watch);
+  await waitTool(Tool.SessionWait, watch);
+  expect((await waitTool(Tool.SessionWaitCancel, {})).body).toEqual({ cancelled: true });
+  const wait = await waitTool(Tool.SessionWait, watch);
   expect((await t.call(cancelSessionWaitOp, { waitId: String(wait.body.waitId) })).status).toBe(204);
   await wake(minute);
   expect(t.fake.prompts).toHaveLength(2);
 });
 
 it('多张确认卡分别回执，等待到期只在最后一张解决后合并唤醒', async () => {
+  await holdFirstTurn();
   const { project } = await addProject(t);
-  const card = await call('projects_update', { id: project.id, name: 'changed' });
+  const card = await callInActiveTurn('projects_update', { id: project.id, name: 'changed' });
   expect(card.body.status).toBe('needs_confirmation');
-  const other = await call('projects_update', { id: project.id, name: 'another' });
-  await call(Tool.SessionWait, watch);
+  const other = await callInActiveTurn('projects_update', { id: project.id, name: 'another' });
+  expect(other.body.status).toBe('needs_confirmation');
+  await releaseTurn();
+  await waitTool(Tool.SessionWait, watch);
   await wake(5000);
   expect(t.fake.prompts).toHaveLength(1);
   await t.call(cancelAssistantCallOp, { id: String(card.body.confirmation_id) });
@@ -189,19 +222,22 @@ it('多张确认卡分别回执，等待到期只在最后一张解决后合并�
 });
 
 it('会话自行创建、列表、暂停、修改、恢复、完成与删除计划，无确认卡片', async () => {
-  const created = await call(Tool.SessionScheduleCreate, schedule);
+  await holdFirstTurn();
+  const created = await callInActiveTurn(Tool.SessionScheduleCreate, schedule);
   expect(created.isError).toBe(false);
   const item = sessionScheduleSchema.parse(created.body);
   expect(item.nextRunAt).toBe(clock.now() + minute);
   const manage = (action: string, updates = {}) =>
-    call(Tool.SessionScheduleManage, { action, scheduleId: item.id, ...updates });
-  expect((await call(Tool.SessionScheduleManage, { action: 'list' })).body).toEqual({ items: [item] });
+    callInActiveTurn(Tool.SessionScheduleManage, { action, scheduleId: item.id, ...updates });
+  expect((await callInActiveTurn(Tool.SessionScheduleManage, { action: 'list' })).body).toEqual({ items: [item] });
   expect((await manage('pause')).body).toMatchObject({ status: 'paused', nextRunAt: null });
-  await wake(2 * minute);
-  expect(t.fake.prompts).toHaveLength(1);
+  await tick(2 * minute);
+  expect((await list(id)).schedules).toMatchObject([{ status: 'paused', runCount: 0, nextRunAt: null }]);
   await manage('update', { title: 'updated', spec: '2', prompt: 'verify' });
   expect((await manage('resume')).body).toMatchObject({ status: 'active', nextRunAt: clock.now() + 2 * minute });
-  t.fake.enqueue(script().callAppTool(Tool.SessionScheduleManage, { action: 'complete', scheduleId: item.id }));
+  await releaseTurn();
+  expect(t.fake.prompts).toHaveLength(1);
+  t.fake.enqueue(script().callDeferredTool(Tool.SessionScheduleManage, { action: 'complete', scheduleId: item.id }));
   await wake(2 * minute);
   expect(t.fake.prompts.at(-1)?.text).toBe(
     `[Scheduled task: updated (id=${item.id})]\nverify\n(If the goal is achieved, call session_schedule_manage with action="complete" to end this schedule.)`,
@@ -211,14 +247,16 @@ it('会话自行创建、列表、暂停、修改、恢复、完成与删除计�
   ]);
   await wake(5 * minute);
   expect(t.fake.prompts).toHaveLength(2);
-  expect((await manage('delete')).body).toEqual({ deleted: true });
+  expect(
+    (await runDeferredTool(t, id, Tool.SessionScheduleManage, { action: 'delete', scheduleId: item.id })).body,
+  ).toEqual({ deleted: true });
   expect((await list()).schedules).toEqual([]);
   expect((await t.call(listConfirmationsOp, { id })).body.items).toEqual([]);
 });
 
 it('停机错过的多个周期只补一次，等待与计划合并，达到上限停止', async () => {
-  await call(Tool.SessionScheduleCreate, { ...schedule, maxRuns: 2 });
-  await call(Tool.SessionWait, watch);
+  await runDeferredTool(t, id, Tool.SessionScheduleCreate, { ...schedule, maxRuns: 2 }, { text: '开始' });
+  await waitTool(Tool.SessionWait, watch);
   await restart(20 * minute + 1000);
   await wake(0);
   expect(t.fake.prompts).toHaveLength(2);
@@ -231,7 +269,8 @@ it('停机错过的多个周期只补一次，等待与计划合并，达到上�
 });
 
 it('运行时离线期间到期的消息已持久化，服务重启仅投递一次', async () => {
-  await call(Tool.SessionWait, watch);
+  await completeFirstTurn();
+  await waitTool(Tool.SessionWait, watch);
   t.fake.crash();
   await tick(5000);
   expect((await list()).waits).toEqual([]);
@@ -246,13 +285,21 @@ it('运行时离线期间到期的消息已持久化，服务重启仅投递一�
 
 it('会话之间隔离，归档取消等待及暂停计划，恢复后手动重启，删除级联', async () => {
   const other = (await t.call(createConversationOp, {})).body.id;
-  await send('second', other);
-  await t.fake.settled();
-  const wait = await call(Tool.SessionWait, watch);
-  const row = sessionScheduleSchema.parse((await call(Tool.SessionScheduleCreate, schedule)).body);
-  const foreign = await call(Tool.SessionScheduleManage, { action: 'delete', scheduleId: row.id }, other);
+  const row = sessionScheduleSchema.parse(
+    (await runDeferredTool(t, id, Tool.SessionScheduleCreate, schedule, { text: '开始' })).body,
+  );
+  const wait = await waitTool(Tool.SessionWait, watch);
+  const foreign = await runDeferredTool(
+    t,
+    other,
+    Tool.SessionScheduleManage,
+    { action: 'delete', scheduleId: row.id },
+    { text: 'second' },
+  );
   expect(foreign.body).toMatchObject({ code: ErrorCode.NotFound });
-  expect((await call(Tool.SessionWaitCancel, { waitId: wait.body.waitId }, other)).body).toEqual({ cancelled: false });
+  expect((await waitTool(Tool.SessionWaitCancel, { waitId: wait.body.waitId }, other)).body).toEqual({
+    cancelled: false,
+  });
   expect(await list(other)).toEqual({ waits: [], schedules: [] });
   await t.call(updateConversationOp, { id, archived: true });
   expect(await list()).toMatchObject({ waits: [], schedules: [{ status: 'paused', nextRunAt: null }] });
@@ -267,8 +314,9 @@ it('会话之间隔离，归档取消等待及暂停计划，恢复后手动重�
   });
   expect(updated.body.nextRunAt).toBeGreaterThan(clock.now());
   expect((await t.call(deleteSessionScheduleOp, { scheduleId: row.id })).status).toBe(204);
-  await call(Tool.SessionWait, watch);
-  await call(Tool.SessionScheduleCreate, schedule);
+  await runDeferredTool(t, id, Tool.SessionScheduleCreate, schedule);
+  await waitTool(Tool.SessionWait, watch);
+  expect(await list(id)).toMatchObject({ waits: [{ reason: watch.reason }], schedules: [{ status: 'active' }] });
   expect((await t.call(deleteConversationOp, { id })).status).toBe(204);
   expect(await list()).toEqual({ waits: [], schedules: [] });
 });

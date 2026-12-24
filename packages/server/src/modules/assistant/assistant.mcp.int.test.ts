@@ -52,6 +52,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { describeTool, runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo } from '../../../test/helpers/git.ts';
@@ -84,7 +85,7 @@ afterEach(async () => {
 const becomesIdle = () =>
   waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === conversationId && !c.busy);
 
-const call = (name: string, args: Record<string, unknown> = {}) => callTool(mcp, name, { ...args, ...session });
+const call = (name: string, args: Record<string, unknown> = {}) => runDeferredTool(t, conversationId, name, args);
 
 async function transcript(): Promise<TranscriptPage> {
   const res = await t.request({ method: 'GET', url: `/assistant/conversations/${conversationId}/transcript` });
@@ -168,6 +169,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
 
       if (permissionMode === PermissionMode.Full)
         t.fake.enqueue(script().hang(), { agent: OPENCODE_AGENT_NAME.code_reviewer });
+      const before = t.fake.toolCalls.length;
       const response = script()
         .callDeferredTool('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Compare, from, to } })
         .callDeferredTool('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Commit, sha: to } });
@@ -179,8 +181,8 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
         context: { page: 'home', params: {} },
       });
       await end;
-      const submitted = t.fake.toolCalls.filter((c) => c.name === MCP_APP_CALL);
-      expect(submitted).toHaveLength(2);
+      const submitted = t.fake.toolCalls.slice(before).filter((c) => c.name === MCP_APP_CALL);
+      expect(submitted.map((c) => c.requestedName)).toEqual(['gitReviews_start', 'gitReviews_start']);
       const calls = [
         ...submitted.map((c) => ({ isError: c.isError, body: z.record(z.string(), z.unknown()).parse(c.result) })),
         await call('designs_incrementalUpdate', { id: design.id, sectionIds: [design.section.id] }),
@@ -232,7 +234,19 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
   });
 
   it('列出所有可用操作，工具清单和参数排除需要凭据的操作与 D65 保护字段', async () => {
-    const { tools } = await mcp.listTools();
+    const { tools: listed } = await mcp.listTools();
+    const direct = listed.map((tool) => tool.name);
+    expect(direct).toEqual(expect.arrayContaining(['projects_list', MCP_APP_TOOLS, MCP_APP_CALL]));
+    for (const name of [
+      AssistantToolName.DelegateWork,
+      'gitReviews_start',
+      'tasks_create',
+      'settings_update',
+      'databases_create',
+      'projects_setHosting',
+    ])
+      expect(direct).not.toContain(name);
+    const tools = t.app.assistantTools();
     const names = tools.map((tool) => tool.name);
     expect(names).toEqual(
       expect.arrayContaining([
@@ -244,25 +258,23 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
         'git_status',
         'databases_update',
         'assistant_actBrowser',
-        MCP_APP_TOOLS,
-        MCP_APP_CALL,
-        ...Object.values(AssistantToolName).filter((name) => name !== AssistantToolName.DelegateWork),
+        ...Object.values(AssistantToolName),
       ]),
     );
     for (const name of names.filter((tool) => tool !== 'assistant_actBrowser'))
       expect(name).not.toMatch(/^assistant_|^debug_/);
-    expect(names).not.toContain(AssistantToolName.DelegateWork);
-    expect(names).not.toContain('gitReviews_start');
     expect(names).not.toContain('databases_create');
     expect(names).not.toContain('projects_setHosting');
-    const schemas = JSON.stringify(tools.map((tool) => tool.inputSchema));
+    const schemas = JSON.stringify([...listed, ...tools].map((tool) => tool.inputSchema));
     expect(schemas).not.toMatch(/"(password|token)"/);
     for (const name of ['designs_create', 'designs_update']) {
-      const designTool = tools.find((tool) => tool.name === name);
+      const designTool = await describeTool(t, conversationId, name);
       expect(designTool?.inputSchema.properties).toBeDefined();
       expect(designTool?.inputSchema.properties).not.toHaveProperty('permissionMode');
     }
-    const settings = Object.keys(tools.find((tool) => tool.name === 'settings_update')?.inputSchema.properties ?? {});
+    const settings = Object.keys(
+      (await describeTool(t, conversationId, 'settings_update')).inputSchema.properties ?? {},
+    );
     expect(settings).toContain('ui.theme');
     for (const omitted of [
       'ui.mode',
@@ -274,7 +286,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     ]) {
       expect(settings).not.toContain(omitted);
     }
-    expect(JSON.stringify(tools)).not.toContain(MCP_SESSION_ARG);
+    expect(JSON.stringify([...listed, ...tools])).not.toContain(MCP_SESSION_ARG);
   });
 
   it('修改条件并重新核验的助手确认卡显示原版本、提交和新条件', async () => {
@@ -383,7 +395,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
 
   it('read：直接执行并返回结果', async () => {
     const { project } = await addProject(t);
-    const { isError, body } = await call('projects_list');
+    const { isError, body } = await callTool(mcp, 'projects_list', session);
     expect(isError).toBe(false);
     expect(body).toMatchObject({ items: [{ id: project.id, name: project.name }] });
   });
@@ -500,7 +512,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
       caseAttachmentIds: [],
       onFailure: 'repair_and_retest',
     };
-    const tool = (await mcp.listTools()).tools.find(({ name }) => name === 'tasks_create');
+    const tool = await describeTool(t, conversationId, 'tasks_create');
     expect(tool?.inputSchema.required).not.toContain('workflowId');
     expect(tool?.description).toContain('Omit workflowId');
     const { body } = await call('tasks_create', { ...base, functionalTest });
@@ -776,7 +788,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
   it('会话还在回复时确认：结果在本轮结束后送达', async () => {
     const { project } = await addProject(t);
     t.fake.enqueue(
-      script().callAppTool('projects_update', { id: project.id, name: 'C' }).requestPermission('bash', ['ls ..']),
+      script().callDeferredTool('projects_update', { id: project.id, name: 'C' }).requestPermission('bash', ['ls ..']),
       { agent: OPENCODE_ASSISTANT_AGENT },
     );
     const asked = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.pendingPermissions.length > 0);

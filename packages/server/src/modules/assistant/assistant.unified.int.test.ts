@@ -9,7 +9,8 @@ import {
   getOpencodeHeadersOp,
   getProjectOp,
   getSettingsOp,
-  MCP_SESSION_ARG,
+  MCP_APP_CALL,
+  MCP_APP_TOOLS,
   openDevelopmentConversationOp,
   PermissionMode,
   sendAssistantMessageOp,
@@ -19,7 +20,8 @@ import {
 import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
-import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { describeTool, runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
+import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
 
@@ -43,7 +45,7 @@ it('空库、旧 simple 和 pro 库用同一组助手工具，设置重启后仍
   expect(saved.status).toBe(200);
   expect(headers.status).toBe(200);
   const expected = { ...saved.body };
-  let names: string[] | undefined;
+  let names: { listed: string[]; catalog: string[] } | undefined;
   for (const mode of [undefined, 'simple', 'pro']) {
     if (mode) {
       const db = new DatabaseSync(join(dataDir, DATABASE_FILE));
@@ -57,16 +59,22 @@ it('空库、旧 simple 和 pro 库用同一组助手工具，设置重启后仍
     const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
     try {
       const listed = (await mcp.listTools()).tools.map(({ name }) => name).sort();
-      names ??= listed;
-      expect(listed).toEqual(names);
-      expect(listed).toContain('git_status');
+      const catalog = t.app
+        .assistantTools()
+        .map(({ name }) => name)
+        .sort();
+      names ??= { listed, catalog };
+      expect({ listed, catalog }).toEqual(names);
+      expect(listed).toEqual(expect.arrayContaining([MCP_APP_CALL, MCP_APP_TOOLS]));
+      expect(listed).not.toContain('git_status');
       const {
         body: { id },
       } = await t.call(createConversationOp, { projectId: project.id });
       const context = { page: AssistantPage.Home, params: {} };
       await t.call(sendAssistantMessageOp, { id, text: '核对仓库', context });
       await t.fake.settled();
-      const result = await callTool(mcp, 'git_status', { [MCP_SESSION_ARG]: t.fake.sessions[0]?.id, id: project.id });
+      await describeTool(t, id, 'git_status');
+      const result = await runDeferredTool(t, id, 'git_status', { id: project.id });
       expect(result).toMatchObject({ isError: false, body: { commit } });
       expect(t.fake.prompts.at(-1)?.system).not.toMatch(/interface mode|pro.mode/i);
       const readonly = await t.call(openDevelopmentConversationOp, {
@@ -75,7 +83,7 @@ it('空库、旧 simple 和 pro 库用同一组助手工具，设置重启后仍
         agentId: DevelopmentRole.Readonly,
         permissionMode: PermissionMode.Full,
       });
-      t.fake.enqueue(script().callAppTool('settings_update', { 'ui.theme': 'dracula' }));
+      t.fake.enqueue(script().callDeferredTool('settings_update', { 'ui.theme': 'dracula' }));
       await t.call(sendAssistantMessageOp, { id: readonly.body.id, text: '修改主题', context });
       await t.fake.settled();
       expect(t.fake.toolCalls.at(-1)?.result).toMatchObject({ code: ErrorCode.McpToolNotAllowed });

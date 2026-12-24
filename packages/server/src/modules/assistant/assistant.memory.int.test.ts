@@ -16,14 +16,14 @@ import {
   getConversationOp,
   listAssistantMemoriesOp,
   listConfirmationsOp,
-  MCP_SESSION_ARG,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   updateAssistantMemoryOp,
 } from '@aw/shared';
 import { afterEach, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
+import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
 import { openDatabase } from '../../core/db/database.ts';
 
@@ -50,24 +50,24 @@ it('项目提议需要逐条确认，保存范围取自会话而非当前页面�
   const prompt = await say(t, source.id, '记住，客户验收文档用中文', projectPage(b.id));
   expect(prompt.system).toContain(`Session project: Project "${a.name}" (project id ${a.id},`);
   expect(prompt.system).toContain(`The user is on: the page of project "${b.name}"`);
-  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+  const inProject = (name: string, input: Record<string, unknown>) =>
+    runDeferredTool(t, source.id, name, input, { context: projectPage(b.id) });
   const execution = await connectMcp(t.mcpUrl, t.app.mcpToken);
-  const args = { [MCP_SESSION_ARG]: prompt.sessionId, scope: 'project', content: '客户验收文档用中文' };
+  const args = { scope: 'project', content: '客户验收文档用中文' };
   try {
     expect((await execution.listTools()).tools.map((tool) => tool.name)).not.toContain('memory_create');
     const workflow = await workflowId(t, 'bugfix');
     const taskArgs = {
-      [MCP_SESSION_ARG]: prompt.sessionId,
       workflowId: workflow,
       requirement: '文档封面更新',
       start: false,
     };
-    const refused = await callTool(mcp, 'tasks_create', { ...taskArgs, projectId: b.id });
+    const refused = await inProject('tasks_create', { ...taskArgs, projectId: b.id });
     expect(refused.body).toMatchObject({ code: ErrorCode.ValidationFailed });
-    expect((await callTool(mcp, 'memory_create', { ...args, projectId: b.id })).body).toMatchObject({
+    expect((await inProject('memory_create', { ...args, projectId: b.id })).body).toMatchObject({
       code: ErrorCode.ValidationFailed,
     });
-    expect((await callTool(mcp, 'memory_create', args)).body).toMatchObject({ status: 'needs_confirmation' });
+    expect((await inProject('memory_create', args)).body).toMatchObject({ status: 'needs_confirmation' });
     const [draft] = (await t.call(listConfirmationsOp, { id: source.id })).body.items;
     if (draft === undefined) throw new Error('Expected proposal');
     expect(draft).toMatchObject({ risk: 'critical', input: { projectId: a.id, content: args.content } });
@@ -77,7 +77,7 @@ it('项目提议需要逐条确认，保存范围取自会话而非当前页面�
     await t.fake.settled();
     expect((await t.call(listAssistantMemoriesOp, {})).body.items).toEqual([]);
 
-    await callTool(mcp, 'memory_create', args);
+    await inProject('memory_create', args);
     const next = (await t.call(listConfirmationsOp, { id: source.id })).body.items.find(
       (card) => card.status === 'pending',
     );
@@ -94,17 +94,13 @@ it('项目提议需要逐条确认，保存范围取自会话而非当前页面�
     ]);
 
     const general = (await t.call(createConversationOp, {})).body;
-    const generalPrompt = await say(t, general.id, '帮我记住这个项目的约定', projectPage(a.id));
-    expect(
-      (await callTool(mcp, 'memory_create', { ...args, [MCP_SESSION_ARG]: generalPrompt.sessionId })).body,
-    ).toMatchObject({ code: ErrorCode.ValidationFailed });
+    const generalTurn = { text: '帮我记住这个项目的约定', context: projectPage(a.id) };
+    expect((await runDeferredTool(t, general.id, 'memory_create', args, generalTurn)).body).toMatchObject({
+      code: ErrorCode.ValidationFailed,
+    });
     expect((await t.call(listConfirmationsOp, { id: general.id })).body.items).toEqual([]);
     await t.call(setConversationPermissionModeOp, { id: general.id, permissionMode: 'full' });
-    const saved = await callTool(mcp, 'memory_create', {
-      ...args,
-      scope: 'personal',
-      [MCP_SESSION_ARG]: generalPrompt.sessionId,
-    });
+    const saved = await runDeferredTool(t, general.id, 'memory_create', { ...args, scope: 'personal' }, generalTurn);
     expect(saved.body).toMatchObject({ projectId: null, content: args.content, sourceConversationId: general.id });
     expect((await t.call(listConfirmationsOp, { id: general.id })).body.items).toEqual([]);
 
@@ -116,7 +112,7 @@ it('项目提议需要逐条确认，保存范围取自会话而非当前页面�
       ]),
     );
   } finally {
-    await Promise.all([mcp.close(), execution.close()]);
+    await execution.close();
   }
 });
 

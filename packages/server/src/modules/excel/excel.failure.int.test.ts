@@ -53,7 +53,7 @@ it('拒绝、取消、依赖缺失和 Skill 换版均不发布文件，旧审批
   await t.fake.settled();
   async function call(input: Record<string, unknown>) {
     const ended = idle();
-    t.fake.enqueue(script().callAppTool(tool, input));
+    t.fake.enqueue(script().callDeferredTool(tool, input));
     await send();
     await ended;
     return t.fake.toolCalls.at(-1)?.result;
@@ -88,7 +88,7 @@ it('缺失、重复、未知 ID、畸形响应和 CLI 失败整批拒绝，不�
   ]) {
     await t.call(updateSkillOp, { id: skill.id, source, files: files(problem) });
     const done = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
-    t.fake.enqueue(script().callAppTool(tool, { ...plan, mode: 'run' }));
+    t.fake.enqueue(script().callDeferredTool(tool, { ...plan, mode: 'run' }));
     await t.call(sendAssistantMessageOp, {
       id,
       skillIds: [skill.id],
@@ -126,7 +126,7 @@ it('停止正在运行的 Skill 会终止其 CLI，清理本轮临时文件且�
       source,
       files: files(`require('node:child_process').execFileSync(process.execPath,['-e',${JSON.stringify(child)}]);`),
     });
-    t.fake.enqueue(script().callAppTool(tool, { ...plan, mode: 'run' }));
+    t.fake.enqueue(script().callDeferredTool(tool, { ...plan, mode: 'run' }));
     const progress = waitForEvent(
       t.app.events,
       ServerEventType.AssistantUpdated,

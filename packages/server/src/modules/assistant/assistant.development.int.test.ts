@@ -673,9 +673,15 @@ it('一次确认允许本轮工作区编辑、合并并推送本地测试目标�
   app.fake.enqueue(
     script()
       .requestPermission('edit', ['README.md'], { filePath: 'README.md' })
-      .callAppTool('git_merge', { id, source: 'fix/label', target: 'main', strategy: 'merge', message: 'merge title' })
-      .callAppTool('git_push', { id, branch: 'main' })
-      .callAppTool('git_push', { id, branch: 'fix/label' }),
+      .callDeferredTool('git_merge', {
+        id,
+        source: 'fix/label',
+        target: 'main',
+        strategy: 'merge',
+        message: 'merge title',
+      })
+      .callDeferredTool('git_push', { id, branch: 'main' })
+      .callDeferredTool('git_push', { id, branch: 'fix/label' }),
   );
   const finished = waitForEvent(
     app.app.events,

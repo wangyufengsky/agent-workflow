@@ -23,6 +23,7 @@ import {
   gitUnstageOp,
   listConfirmationsOp,
   listTasksOp,
+  MCP_APP_CALL,
   releaseDevelopmentWorkspaceOp,
   replyAssistantPermissionOp,
   ServerEventType,
@@ -41,7 +42,7 @@ import { DATABASE_FILE } from '../../core/db/database.ts';
 import { createRepoLocks } from '../git/index.ts';
 
 async function invoke(t: TestApp, id: string, name: string, args: Record<string, unknown>) {
-  t.fake.enqueue(script().callAppTool(name, args).text('ok'));
+  t.fake.enqueue(script().callDeferredTool(name, args).text('ok'));
   const before = t.fake.toolCalls.length;
   expect((await t.call(sendAssistantMessageOp, { id, text: name, context: { page: 'home', params: {} } })).status).toBe(
     200,
@@ -49,7 +50,7 @@ async function invoke(t: TestApp, id: string, name: string, args: Record<string,
   await t.fake.settled();
   expect(t.fake.toolCalls).toHaveLength(before + 1);
   const call = t.fake.toolCalls.at(-1);
-  expect(call?.name).toBe(name);
+  expect(call).toMatchObject({ name: MCP_APP_CALL, requestedName: name });
   return call?.result;
 }
 
@@ -374,7 +375,7 @@ it('P2 一次性推送授权不能跟着 origin 地址变化，也不储存远�
     await main.git('remote', 'set-url', '--push', 'origin', two);
     expect(await accept(t, card.id)).toMatchObject({ ok: false });
     t.fake.enqueue(
-      script().requestPermission('bash', ['inspect'], { command: 'inspect' }).callAppTool('git_push', push),
+      script().requestPermission('bash', ['inspect'], { command: 'inspect' }).callDeferredTool('git_push', push),
     );
     const waiting = waitForEvent(
       t.app.events,
