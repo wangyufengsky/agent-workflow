@@ -95,7 +95,7 @@ export type { AssistantService } from './assistant.service.ts';
 
 export type AssistantModuleDeps = Omit<
   AssistantServiceDeps,
-  'context' | 'memory' | 'workspaceRules' | 'cleanupDatabaseInvestigations' | 'preloadGuide'
+  'context' | 'memory' | 'workspaceRules' | 'cleanupDatabaseInvestigations' | 'preloadGuide' | 'historyInput'
 > & {
   /** Bearer token of `/mcp/assistant`, separate from the execution MCP's (D25). */
   token: string;
@@ -140,6 +140,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const conversations = createAssistantService({
     workspaceRules: workspaceTools.rules,
     preloadGuide: (c, name, bytes): string => registry.preload(c, name, bytes),
+    historyInput: (name, args): Record<string, unknown> | undefined => registry.historyInput(name, args),
     ...deps,
     context,
     memory,

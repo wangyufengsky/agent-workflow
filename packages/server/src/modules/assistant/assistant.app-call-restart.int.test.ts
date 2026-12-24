@@ -1,11 +1,17 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
+  ASSISTANT_CONVERSATIONS_DIR,
+  ASSISTANT_DIR,
   ASSISTANT_RECOVERY_ENTRIES,
   AssistantPage,
   AttemptStatus,
   abortAssistantOp,
   cancelAssistantCallOp,
+  createConversationOp,
   GitReviewTarget,
   listConfirmationsOp,
+  listDecksQuerySchema,
   listGitReviewsOp,
   MCP_APP_CALL,
   MCP_ASSISTANT_TOOL_PREFIX,
@@ -19,11 +25,85 @@ import {
   TranscriptEntryKind,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
-import { createFakeOpencode, script } from '../../../test/fakes/fake-opencode.ts';
+import { createFakeOpencode, type FakeOpencode, script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
-import { OpencodeEventType, ToolCallStatus } from '../opencode/index.ts';
+import { type AppToolEvent, OpencodeEventType, ToolCallStatus } from '../opencode/index.ts';
+
+const wrapper = MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL;
+
+/** 保留原生消息和 MCP 请求。仅模拟 SSE 在抵达 AW 前中断。 */
+function dropEvents(fake: FakeOpencode, skip: (event: AppToolEvent) => boolean) {
+  const subscribe = fake.subscribe.bind(fake);
+  fake.subscribe = (listener) =>
+    subscribe((event) => {
+      if (event.type === OpencodeEventType.Tool && event.tool === wrapper && skip(event)) return;
+      listener(event);
+    });
+  return () => {
+    fake.subscribe = subscribe;
+  };
+}
+
+it('异常退出后补齐有默认参数的 app_call 回执，保留原调用并忽略重复终态', async () => {
+  const fake = createFakeOpencode();
+  let delayed: AppToolEvent | undefined;
+  const restore = dropEvents(fake, (event) => {
+    if (event.status !== ToolCallStatus.Completed) return false;
+    delayed = event;
+    return true;
+  });
+  let t = await createTestApp({ fake });
+  try {
+    const { id } = (await t.call(createConversationOp, {})).body;
+    const send = async (text: string) => {
+      const context = { page: AssistantPage.Home, params: {} };
+      expect((await t.call(sendAssistantMessageOp, { id, text, context })).status).toBe(200);
+      await fake.settled();
+    };
+    const name = 'decks_list';
+    fake.enqueue(script().callDeferredTool(name, {}));
+    await send('列出文稿');
+    if (!delayed) throw new Error('Missing native tool result');
+    expect(delayed.input.name).toBe(name);
+    expect(delayed.input.args).toEqual({});
+    const { callId, messageId, output } = delayed;
+    const tools = () =>
+      t.app.services.assistant
+        .history(id)
+        .entries.filter((e) => e.kind === TranscriptEntryKind.ToolCall || e.kind === TranscriptEntryKind.ToolResult);
+    const tool = MCP_ASSISTANT_TOOL_PREFIX + name;
+    const call = {
+      messageId,
+      kind: TranscriptEntryKind.ToolCall,
+      data: { tool, callId, input: listDecksQuerySchema.parse({}) },
+    };
+    expect(tools()).toMatchObject([call]);
+    // 正常停机会为未完成调用补中断事件。还原关机前的转录，模拟未及清理的进程退出。
+    const { dataDir } = t;
+    const file = join(dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR, `${id}.jsonl`);
+    const beforeStop = await readFile(file);
+    await t.close();
+    await writeFile(file, beforeStop);
+    restore();
+    t = await createTestApp({ dataDir, fake });
+    fake.enqueue(script().text('继续'));
+    await send('继续');
+    fake.replay([delayed, delayed]);
+    expect(tools()).toMatchObject([
+      call,
+      {
+        messageId,
+        kind: TranscriptEntryKind.ToolResult,
+        data: { tool, callId, status: ToolCallStatus.Completed, output },
+      },
+    ]);
+    expect(fake.toolCalls.filter((c) => c.requestedName === name)).toHaveLength(1);
+  } finally {
+    await t.close();
+  }
+});
 
 const delivery = [
   { scenario: '正常记录', extra: 0 },
@@ -36,18 +116,11 @@ for (const permissionMode of [PermissionMode.Ask, PermissionMode.Full])
   it.each(delivery)(
     `P6 ${permissionMode} $scenario，重启前追加 $extra 条历史，同一次已处理的调用不能重新发起审查`,
     async ({ extra, scenario }) => {
-      // 保留原生消息和 MCP 请求。仅模拟 SSE 在抵达 AW 前中断。
       const native = createFakeOpencode();
-      const subscribe = native.subscribe.bind(native);
-      const wrapper = MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL;
-      native.subscribe = (listener) =>
-        subscribe((event) => {
-          if (event.type === OpencodeEventType.Tool && event.tool === wrapper) {
-            if (scenario === '工具 SSE 丢失') return;
-            if (scenario === '缺少终态' && event.status !== ToolCallStatus.Running) return;
-          }
-          listener(event);
-        });
+      const restore = dropEvents(
+        native,
+        (event) => scenario === '工具 SSE 丢失' || (scenario === '缺少终态' && event.status !== ToolCallStatus.Running),
+      );
       let t = await createTestApp({ fake: native });
       try {
         const { project, b } = await threeCheckouts(t);
@@ -75,7 +148,7 @@ for (const permissionMode of [PermissionMode.Ask, PermissionMode.Full])
         t.fake.enqueue(script().callDeferredTool(name, args));
         await send('审查这里的修改');
         await t.fake.settled();
-        native.subscribe = subscribe;
+        restore();
         const sessionId = t.app.services.assistant.recordOf(id).opencodeSessionId;
         if (!sessionId) throw new Error('Missing native session');
         const messages = await native.sessionMessages({ sessionId, directory: b.directory });

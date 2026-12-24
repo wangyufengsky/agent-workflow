@@ -129,6 +129,7 @@ import { createDevelopment } from './assistant.workspaces.ts';
 import { confirmationSource, confirmedUserSource, readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
   preloadGuide(c: Conversation, name: string, bytes: number): string;
+  historyInput(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
   workspaceOccupied(id: string | undefined, directory: string): boolean;
   workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<PermissionRule[]>;
   locks: RepoLocks;
@@ -1282,6 +1283,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
   const appProjection = createAppToolProjection({
     isDeferred,
+    historyInput: deps.historyInput,
     history: ({ conversationId, sessionId }) => {
       if (sessions.get(sessionId) !== conversationId) return [];
       const events = history

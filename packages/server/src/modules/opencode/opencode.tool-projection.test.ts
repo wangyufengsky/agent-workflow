@@ -297,3 +297,43 @@ it('加载过历史后也拒绝跨原生事件顺序的旧调用 ID，不能把�
   expect(projection.consumed(ref)).toBe(true);
   expect(projection.consumed({ ...ref, callId: 'fresh' })).toBe(false);
 });
+
+it('补回执只认同一调用的完整终态，旧参数可原样核对，缺省值必须经注册表还原', () => {
+  const name = 'decks_list';
+  const tool = MCP_ASSISTANT_TOOL_PREFIX + name;
+  const input = { limit: 20 };
+  for (const [raw, valid] of [
+    [{ name, args: input }, true],
+    [{ name, args: {} }, true],
+    [{ name, args: { limit: 10 } }, false],
+    [{ name, args: null }, false],
+    [{ name: 'gitReviews_list', args: {} }, false],
+    [{ name, args: {}, [MCP_SESSION_ARG]: 'other' }, false],
+    [{ name, args: {}, [MCP_CALL_ARG]: 'other' }, false],
+    [{ name, args: { [MCP_CALL_ARG]: 'other' } }, false],
+  ] as const) {
+    const events: AppToolEvent[] = [];
+    const projection = createAppToolProjection({
+      isDeferred: (tool) => tool === name,
+      history: () => [
+        { seq: 1, ts: 1, messageId: 'message', kind: K.ToolCall, data: { tool, callId: ref.callId, input } },
+      ],
+      historyInput: (tool, args) => {
+        expect(tool).toBe(name);
+        // 模拟新版契约已经不接受旧参数，保留已记录调用的精确匹配。
+        expect(args).not.toEqual(input);
+        return { ...input, ...args };
+      },
+      emit: (_id, e) => events.push(e),
+    });
+    projection.project(ref.conversationId, event(S.Running, { input: { name, args: {} } }));
+    expect(projection.consumed(ref)).toBe(true);
+    expect(events).toEqual([]);
+    projection.project(ref.conversationId, event(S.Completed, { input: raw, output: 'receipt' }));
+    projection.close(ref);
+    expect(events, JSON.stringify(raw)).toMatchObject([
+      valid ? { tool, input, status: S.Completed, output: 'receipt' } : { tool, status: S.Error },
+    ]);
+    if (!valid) expect(events[0]).not.toHaveProperty('output');
+  }
+});
