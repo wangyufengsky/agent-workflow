@@ -112,7 +112,7 @@ export type OpencodeClient = {
   sessionTodos(input: SessionRequest): Promise<Array<{ content: string; status: string; priority: string }>>;
   createTerminal: ReturnType<typeof terminalClient>;
   readToolOutput(input: SessionRequest & { messageId: string; partId: string }): Promise<string | undefined>;
-  nativeToolBytes(directory: string, model: ModelRef): Promise<number>;
+  nativeToolSizes(directory: string, model: ModelRef): Promise<{ id: string; bytes: number }[]>;
   sessionMessages(input: SessionRequest): Promise<import('@aw/shared/context').Messages>;
   agentRules(directory: string, agent: string, signal?: AbortSignal): Promise<PermissionRule[] | undefined>;
   sessionRules(input: SessionRequest): Promise<PermissionRule[]>;
@@ -420,11 +420,15 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         return undefined;
       });
     },
-    async nativeToolBytes(directory, { providerId, modelId }) {
+    async nativeToolSizes(directory, { providerId, modelId }) {
       const result = await request('tool.list', () =>
         runtime.sdk().tool.list({ directory, provider: providerId, model: modelId }, THROW),
       );
-      return Buffer.byteLength(JSON.stringify(result.data));
+      // OpenCode 的 tool.list 含全部原生工具及本地插件，按定义留尺寸，调用方逐会话筛掉隐藏项。
+      return result.data.map(({ id, description, parameters }) => ({
+        id,
+        bytes: Buffer.byteLength(JSON.stringify({ type: 'function', function: { name: id, description, parameters } })),
+      }));
     },
     async sessionMessages({ sessionId, directory, signal }) {
       return (

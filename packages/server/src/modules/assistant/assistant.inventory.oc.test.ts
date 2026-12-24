@@ -3,6 +3,7 @@ import {
   createConversationOp,
   DevelopmentRole,
   DevelopmentWorkspaceKind,
+  getAssistantContextOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_TOOL_PREFIX,
   openDevelopmentConversationOp,
@@ -11,6 +12,7 @@ import {
   sendAssistantMessageOp,
   updateSettingsOp,
 } from '@aw/shared';
+import { toolCost } from '@aw/shared/context';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { createTestApp } from '../../../test/helpers/app.ts';
@@ -36,6 +38,7 @@ function inventory({ messages, tools }: Request) {
       bytes: bytes(tools),
       app: app.length,
       appBytes: bytes(app),
+      nativeBytes: bytes(tools.filter((_, i) => !names[i]?.startsWith(MCP_ASSISTANT_TOOL_PREFIX))),
     },
   };
 }
@@ -85,6 +88,17 @@ it('@opencode 普通、项目、开发与自定义角色在提供方看见的首
       if (!request) throw new Error('No tool-bearing model request');
       const { names, metrics } = inventory(request);
       console.info('provider inventory', role, JSON.stringify(metrics));
+      const {
+        body: { budget },
+      } = await t.call(getAssistantContextOp, { id });
+      const sizes = budget?.toolSizes;
+      if (!sizes) throw new Error('Missing tool budget snapshot');
+      console.info('tool budget', role, JSON.stringify(sizes));
+      expect(sizes.toolCount).toBe(metrics.app);
+      expect(sizes.toolBytes + sizes.wrapperBytes).toBe(metrics.appBytes);
+      expect(sizes.nativeToolBytes).toBe(metrics.nativeBytes);
+      expect(toolCost(sizes, 4).knownBytes).toBe(metrics.bytes);
+      if (role !== 'general' && role !== 'project') expect(sizes.externalToolBytes).toBe(0);
       expect(names).toContain(`${MCP_ASSISTANT_TOOL_PREFIX}user_skill`);
       expect(names.some((name) => name.startsWith(MCP_TOOL_PREFIX))).toBe(false);
       if (role === DevelopmentRole.Readonly || role === DevelopmentRole.Plan || role === 'custom') {

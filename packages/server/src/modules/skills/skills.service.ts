@@ -3,6 +3,7 @@ import {
   AppError,
   builtinSkillId,
   type ContextBudgetSnapshot,
+  type ContextToolSizes,
   ErrorCode,
   isWorkflowRole,
   type ProjectSkillBinding,
@@ -18,7 +19,7 @@ import {
   type UserSkillScope,
   type WorkflowSkillScope,
 } from '@aw/shared';
-import { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from '@aw/shared/context';
+import { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO, toolCost } from '@aw/shared/context';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import { toolEnvironment } from '../../core/tool-environment.ts';
@@ -51,7 +52,12 @@ export function createSkillsService(deps: {
   skillsDir: string;
   opencode: OpencodeClient;
   budget(sessionId: string): ContextBudgetSnapshot | undefined;
-  toolBytes(execution: boolean): number;
+  toolBytes(
+    execution: boolean,
+    sessionId: string,
+    directory: string,
+    model: string | null,
+  ): Promise<ContextToolSizes> | undefined;
   dataDir: string;
 }) {
   const { db, unit, projects, workflows, roles, skillsDir } = deps;
@@ -210,7 +216,17 @@ export function createSkillsService(deps: {
     });
   }
 
+  // 续接新会话与必读包共用本轮总数。调用方若已取过，直接将数值传回 prompt。
+  async function toolTokens(execution: boolean, sessionId: string, directory: string, model: string | null) {
+    const previous = deps.budget(sessionId);
+    const known = previous && (model === null || previous.model === model) ? previous : undefined;
+    const tools = await deps.toolBytes(execution, sessionId, directory, model);
+    const residual = known?.toolSizes && known.toolSizes.externalToolBytes === undefined ? known.externalTokens : 0;
+    return tools ? toolCost(tools, known?.bytesPerToken ?? DEFAULT_BYTES_PER_TOKEN, residual).total : 0;
+  }
+
   return {
+    toolTokens,
     async prompt(
       skills: SkillSnapshot[],
       system: string,
@@ -221,6 +237,7 @@ export function createSkillsService(deps: {
         selected?: OpencodeModel | undefined;
         text: string;
         execution: boolean;
+        toolTokens?: number | undefined;
         signal: AbortSignal;
       },
     ) {
@@ -238,9 +255,21 @@ export function createSkillsService(deps: {
       if (limit !== undefined) {
         // 插件回执以本次会话为单位，累计用量不能反映当前上下文。切模型后重新取字节换算率。
         const rate = sameModel ? previous.bytesPerToken : DEFAULT_BYTES_PER_TOKEN;
-        const used = previous
-          ? (previous.after - previous.systemTokens) * previous.bytesPerToken
-          : deps.toolBytes(execution);
+        // 历史里的工具调用和返回值仍占空间。只替换上一轮的常驻定义，不能给新角色沿用旧授权的成本。
+        const current = input.toolTokens ?? (await toolTokens(execution, sessionId, directory, key));
+        const history = previous
+          ? Math.max(
+              0,
+              previous.after -
+                previous.systemTokens -
+                previous.toolTokens -
+                previous.externalTokens -
+                previous.mediaTokens,
+            ) *
+              previous.bytesPerToken +
+            previous.mediaTokens * rate
+          : 0;
+        const used = history + current * rate;
         const available =
           Math.floor(limit * SOFT_BUDGET_RATIO * rate) - used - Buffer.byteLength(system) - Buffer.byteLength(text);
         budget = Math.max(0, Math.min(budget, available));

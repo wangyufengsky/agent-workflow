@@ -811,11 +811,23 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 `GET /api/v1/attempts/:id/context` 与 `GET /api/v1/assistant/conversations/:id/context` 为只读操作，返回同一 `ContextDetailDTO`。服务端从所属记录定位物理 Session 与目录。无 Session 时返回空历史。按 V1 已完成的原生摘要、父 compaction 标记与保留尾段定位活跃窗口，归档消息的有效 token 为零。
 
-`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前通道的 AW MCP 与可获取的原生工具定义，historyEstimate 为各分类之和。原生工具不可用时仍统计 AW MCP。
+`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前角色的可见工具及可用的外部定义，historyEstimate 为各分类之和。原生工具暂不可用时仍统计 AW MCP。
+
+`budget.toolSizes` 可选，记录本次发送前的工具定义估算。详情的 `toolSizes` 优先取这份记录，缺少本次预算时才按当前目录与会话权限重建。旧快照只有合计值，读取时不套用今天的工具清单。各项以 UTF-8 字节计量，统计量不含工具参数值、运行时注入的会话标识、URL 或授权凭据。
+
+| 字段 | 含义 |
+| --- | --- |
+| `toolCount`、`toolBytes` | 可见的应用或执行 MCP 工具数及原始定义数组大小。延迟操作在实际返回说明时计入工具输出 |
+| `wrapperBytes` | 估计的工具名前缀、协议包装及参数转换开销 |
+| `restrictedToolCount?`、`restrictedToolBytes?` | OpenCode 发给模型、应用在执行时拒绝的工具项数和包装后额外字节。按完整数组相对可用数组的差额计算 |
+| `nativeToolBytes?` | 已按模型、角色、物理会话和请求限制筛选的 OpenCode 原生工具定义 |
+| `externalToolBytes?` | 开发会话已解析授权的外部 MCP 直连定义大小。与原生工具一样，缺字段表示无法计量，0 表示确认没有可见定义 |
+
+`toolTokens` 包含应用、包装和原生部分，`externalTokens` 单计外部部分。外部定义未知时可按相邻账单估计，没有历史样本时仅计已知项。这些分项是估算，提供方实际输入和缓存仍见 `measuredInput` 与 `cacheRead`。
 
 交接生效后，`measuredInput` 与 `cacheRead` 只接受最新摘要发布后完成的模型账单。尚无新账单时两者返回 `null`。重建该窗口时，如果有交接前的账单，从中扣除此前请求的历史与基础提示估算，限制工具定义估算，避免把目录中未发给该角色的工具都计入占用。
 
-受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，全部批次完成后返回含发布时间的摘要。交接失败时，服务端在当前回合登记脱敏原因，并返回 `OPENCODE_REQUEST_FAILED`，由插件退出原请求。待原会话空闲后再发起 `session.summarize(auto: false)`，避免重入。此时 `scope.native` 为真，只应用已有交接。恢复后首次投影带 `scope.resuming`，保留裁剪与计量，跳过重复的预压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算并消费这次标记。
+受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可见定义计量、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。插件传当前 `model` 和本请求明确禁用的工具名 `disabled`，只用于估算，无法授予工具权限。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，全部批次完成后返回含发布时间的摘要。交接失败时，服务端在当前回合登记脱敏原因，并返回 `OPENCODE_REQUEST_FAILED`，由插件退出原请求。待原会话空闲后再发起 `session.summarize(auto: false)`，避免重入。此时 `scope.native` 为真，只应用已有交接。恢复后首次投影带 `scope.resuming`，保留裁剪与计量，跳过重复的预压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算并消费这次标记。
 
 ## 项目设计
 

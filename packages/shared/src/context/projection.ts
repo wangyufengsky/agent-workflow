@@ -17,6 +17,7 @@ export {
   type Sample,
   SOFT_BUDGET_RATIO,
   SUMMARY_LABEL,
+  toolCost,
 } from './budget.ts';
 export { type Compaction, prune, referenceText, selectCompactionBoundary } from './compaction.ts';
 export { MAX_SUMMARY_CHARS } from './limits.ts';
@@ -82,6 +83,7 @@ export function projectWindow(
   recallTool?: string,
   compaction?: Compaction,
   previous?: PreviousInput,
+  fixedInput = 0,
 ) {
   const base = filterCompacted(messages, compaction);
   const anchor = base !== messages && compaction ? compaction.boundaryMessageId : null;
@@ -93,14 +95,16 @@ export function projectWindow(
   const since =
     native?.role === 'assistant' ? native.time.completed : anchor === null ? undefined : compaction?.createdAt;
   const sent = previous?.anchor === anchor ? previous : undefined;
-  const beforePrune = isOverflow(base, usable, since, sent);
+  // 固定输入本身已超过预留时，压缩再短的历史也无法达标。保留历史自身的压缩判断，交给提供方核实估算。
+  const reserved = fixedInput < usable ? fixedInput : 0;
+  const beforePrune = isOverflow(base, usable, since, sent, reserved);
   const projected = Number.isFinite(usable) ? prune(base, usable, recallTool, beforePrune) : base;
   const overflow =
     projected === base
       ? beforePrune
       : sent
-        ? isOverflow(projected, usable, since, sent)
-        : estimatedTokens(projected) >= usable;
+        ? isOverflow(projected, usable, since, sent, reserved)
+        : estimatedTokens(projected) + reserved >= usable;
   const boundary = anchor === null ? 0 : messages.findIndex((m) => m.info.id === anchor);
   const latestTool = projected.findLast((m) => m.parts.some((p) => p.type === 'tool'))?.info.id;
   const receipt: ProjectionReceipt = {

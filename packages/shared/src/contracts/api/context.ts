@@ -23,7 +23,19 @@ export const projectionReceiptSchema = z.object({
   protected: z.array(z.string()),
 });
 export type ProjectionReceipt = z.infer<typeof projectionReceiptSchema>;
+// 应用定义与协议包装分开统计。原生、外部缺字段表示没有可用快照，0 表示确认没有可见定义。
+export const contextToolSizesSchema = z.object({
+  toolCount: count,
+  toolBytes: count,
+  wrapperBytes: count,
+  restrictedToolCount: count.optional(),
+  restrictedToolBytes: count.optional(),
+  nativeToolBytes: count.optional(),
+  externalToolBytes: count.optional(),
+});
+export type ContextToolSizes = z.infer<typeof contextToolSizesSchema>;
 export const budgetSnapshotSchema = z.object({
+  toolSizes: contextToolSizesSchema.optional(),
   model: z.string(),
   before: count,
   after: count,
@@ -45,6 +57,7 @@ export const budgetSnapshotSchema = z.object({
 export type ContextBudgetSnapshot = z.infer<typeof budgetSnapshotSchema>;
 export const contextStatus = z.enum(['kept', 'folded', 'summarized', 'protected', 'archived']);
 export const contextDetailSchema = z.object({
+  toolSizes: contextToolSizesSchema.optional(),
   budget: budgetSnapshotSchema.nullable(),
   reconstructed: z.boolean(),
   historyEstimate: count,

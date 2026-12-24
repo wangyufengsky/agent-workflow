@@ -1,3 +1,4 @@
+import type { ContextToolSizes } from '../contracts/api/context.ts';
 import { DEFAULT_BYTES_PER_TOKEN, MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from './limits.ts';
 import type { Messages } from './messages.ts';
 
@@ -7,6 +8,19 @@ const IMAGE_TOKEN_ESTIMATE = 2048;
 const outputReserveFor = (limit?: number | null) => Math.min(limit && limit > 0 ? limit : 8_192, 32_000);
 const encoder = new TextEncoder();
 export const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
+// 两个非空 JSON 数组拼接时用一个逗号替换相邻的 ] 和 [。受限项本身是增量。
+const joinedBytes = (left: number, right: number) => left + right - (left && right ? 1 : 0);
+/** 定义、协议包装和已筛选的原生工具计入同一项，外部直连单计。旧回执只用于补估未知外部成本。 */
+export function toolCost(sizes: ContextToolSizes, rate: number, externalEstimate = 0) {
+  const app = sizes.toolBytes + sizes.wrapperBytes + (sizes.restrictedToolBytes ?? 0);
+  const direct = joinedBytes(app, sizes.nativeToolBytes ?? 0);
+  const knownBytes = joinedBytes(direct, sizes.externalToolBytes ?? 0);
+  const toolTokens = Math.ceil(direct / rate);
+  const externalTokens =
+    sizes.externalToolBytes === undefined ? externalEstimate : Math.ceil(knownBytes / rate) - toolTokens;
+  return { knownBytes, toolTokens, externalTokens, total: toolTokens + externalTokens };
+}
+
 export function modelInputBudget(
   limit: { context: number; output: number; input?: number },
   outputReserve = outputReserveFor(limit.output),
@@ -39,19 +53,37 @@ export function billedInput(info: Messages[number]['info'] | undefined, since?: 
   return info.tokens.input + info.tokens.cache.read + info.tokens.cache.write;
 }
 
-export type PreviousInput = { anchor: string | null; size: ReturnType<typeof historySize>; ratio: number };
+export type PreviousInput = {
+  anchor: string | null;
+  size: ReturnType<typeof historySize>;
+  ratio: number;
+  toolDelta?: number;
+};
 
 /** 已完成的回复只计量了上次发送的输入。新增工具结果、追问和本次释放的旧输出按差量计入。 */
-export function isOverflow(messages: Messages, usableContext: number, since?: number, previous?: PreviousInput) {
+export function isOverflow(
+  messages: Messages,
+  usableContext: number,
+  since?: number,
+  previous?: PreviousInput,
+  fixedInput = 0,
+) {
   const reply = messages.findLast(
     ({ info }) => info.role === 'assistant' && !info.error && !info.summary && info.time.completed !== undefined,
   )?.info;
-  const used = billedInput(reply, since);
-  if (!used) return estimatedTokens(messages) >= usableContext;
+  const user = messages.findLast(({ info }) => info.role === 'user')?.info;
+  // 切模型后输入比例和可见原生工具都可能变化，旧模型的实测不能压过本次重估。
+  const otherModel =
+    user?.role === 'user' &&
+    user.model &&
+    reply?.role === 'assistant' &&
+    (user.model.providerID !== reply.providerID || user.model.modelID !== reply.modelID);
+  const used = otherModel ? null : billedInput(reply, since);
+  if (used === null) return estimatedTokens(messages) + fixedInput >= usableContext;
   if (!previous) return used >= usableContext;
   const size = historySize(messages);
   const delta = Math.ceil((size.text - previous.size.text) / previous.ratio) + size.media - previous.size.media;
-  return used + delta >= usableContext;
+  return used + delta + (previous.toolDelta ?? 0) >= usableContext;
 }
 
 export type Sample = { bytes: number; tokens: number };

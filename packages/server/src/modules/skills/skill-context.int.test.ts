@@ -5,6 +5,7 @@ import { SkillName } from '@aw/builtin';
 import {
   ARTIFACT_WORKFLOW_KEY,
   AssistantPage,
+  abortAssistantOp,
   builtinSkillId,
   createConversationOp,
   createSkillOp,
@@ -175,4 +176,61 @@ it('中等大小的多份包共用预算，小上下文的用户包和内置包�
     { content: expect.stringContaining('指first') },
     { content: expect.stringContaining('# Writing the requirement'), files: [] },
   ]);
+});
+
+it('旧快照的全量工具成本不会挤掉本轮必读包，仍保留旧工具返回正文的占用', async () => {
+  const model = 'opencode/fake-model';
+  const { body: skill } = await t.call(createSkillOp, {
+    source: source('current', `BEGIN_${'文'.repeat(1000)}_REQUIRED_END`),
+  });
+  const {
+    body: { id },
+  } = await t.call(createConversationOp, { modelPreference: { model, variant: null } });
+  const context = { page: AssistantPage.Home, params: {} };
+  const send = () => t.call(sendAssistantMessageOp, { id, text: '读取当前流程', context, skillIds: [skill.id] });
+  t.fake.enqueue(script().hang());
+  t.fake.enqueue(script().hang());
+  t.fake.enqueue(script().text('完成'));
+  const oldSnapshot = async (toolOutputTokens: number) => {
+    const { sessionId, directory } = t.app.services.assistant.contextSource(id);
+    const usage = 119000;
+    const response = await t.app.server.inject({
+      method: 'POST',
+      url: '/internal/context/budget',
+      headers: { authorization: `Bearer ${t.app.mcpToken}` },
+      payload: {
+        ownerId: id,
+        sessionId,
+        directory,
+        model,
+        before: usage,
+        after: usage,
+        limit: 120000,
+        systemTokens: 100,
+        toolTokens: usage - 200 - toolOutputTokens,
+        externalTokens: 0,
+        mediaTokens: 0,
+        summaryTokens: 0,
+        dialogueTokens: 100,
+        toolOutputTokens,
+        outputReserve: 8192,
+        cacheRead: 0,
+        bytesPerToken: 4,
+        calibrated: true,
+        overBudgetWarning: false,
+        receipt: { sent: [], folded: [], protected: [], summarized: [], anchor: null, summaryText: null },
+      },
+    });
+    expect(response.json()).toEqual({ blocked: false });
+    await t.call(abortAssistantOp, { id });
+  };
+  expect((await send()).status).toBe(200);
+  await oldSnapshot(0);
+  expect((await send()).status).toBe(200);
+  expect(t.fake.prompts.at(-1)?.system).toContain('_REQUIRED_END');
+  await oldSnapshot(110000);
+  expect((await send()).status).toBe(200);
+  await t.fake.settled();
+  expect(t.fake.prompts.at(-1)?.system).toContain('Required: current (v1)');
+  expect(t.fake.prompts.at(-1)?.system).not.toContain('_REQUIRED_END');
 });
