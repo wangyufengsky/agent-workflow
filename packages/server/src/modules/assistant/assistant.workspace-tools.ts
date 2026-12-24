@@ -58,7 +58,7 @@ export function createWorkspaceTools(
           .filter(([name]) => isExternal(name))
           .map(([name, state]) => {
             const active = owned.get(name);
-            const cached = catalog.cachedNames(directory, name);
+            const cached = catalog.cachedNames(directory, name, config);
             return {
               name,
               status: state.status,

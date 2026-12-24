@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { AppError, DevelopmentRole, ErrorCode, ExternalMcpStatus as Status } from '@aw/shared';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -16,7 +18,8 @@ import {
 import { effectiveGrants, isExternal, toolName, workspaceToolName } from './assistant.collaboration-scope.ts';
 
 type Definition = { raw: string; bytes: number };
-// 57 U6。只缓存原始名和字节数，不在权限快照中保留外部描述、参数或凭据。
+type Listing = { signature: string; definitions: Definition[] | Promise<Definition[]> };
+// 57 U6。工具定义只保留原始名和字节数，不在权限快照中保留外部描述、参数或凭据。
 function definition(server: string, tool: Tool): Definition {
   const { name, description, inputSchema } = tool;
   const parameters = { ...inputSchema, properties: inputSchema.properties ?? {}, additionalProperties: false };
@@ -77,7 +80,7 @@ const MAX_SNAPSHOTS = 64;
 type Snapshot = { directory: string; servers: string[]; bytes?: number };
 
 export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scriptEnv: () => NodeJS.ProcessEnv) {
-  const cache = new Map<string, Definition[] | Promise<Definition[]>>();
+  const cache = new Map<string, Listing>();
   const snapshots = new Map<string, Snapshot>();
   const key = (directory: string, name: string) => JSON.stringify([directory, name]);
   opencode.subscribe((event) => {
@@ -86,10 +89,11 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
     cache.clear();
   });
 
-  function invalidate(directory: string, name: string) {
+  function invalidate(directory: string, name: string, current?: Snapshot) {
     cache.delete(key(directory, name));
     // 重新检查也可能改变共享前缀的归属。下轮权限解析前不复用该目录旧估值。
-    for (const [id, snapshot] of snapshots) if (snapshot.directory === directory) snapshots.delete(id);
+    for (const [id, snapshot] of snapshots)
+      if (snapshot !== current && snapshot.directory === directory) snapshots.delete(id);
   }
   function grantChanged(id: string, name: string) {
     // 子会话与父级取交集。保守作废同一服务的估值，不影响任何连接或授权。
@@ -102,20 +106,28 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
     const snapshot = snapshots.get(id);
     return snapshot?.directory === directory ? snapshot.bytes : undefined;
   }
-  async function toolList(directory: string, name: string, config: WorkspaceIntegrations) {
+  // 同名连接可以更改 cwd、命令或地址。只保存配置摘要，凭据不进入缓存和工作台。
+  function listing(directory: string, name: string, config: WorkspaceIntegrations, current?: Snapshot) {
     const item = key(directory, name);
-    let request = cache.get(item);
-    if (Array.isArray(request)) return request;
     const server = config.mcp[name];
-    if (!server) throw workspaceToolUnavailable();
+    const signature = server && createHash('sha256').update(JSON.stringify(server)).digest('hex');
+    const found = cache.get(item);
+    if (found && found.signature !== signature) invalidate(directory, name, current);
+    return { item, server, signature, cached: cache.get(item) };
+  }
+  async function toolList(directory: string, name: string, config: WorkspaceIntegrations, current?: Snapshot) {
+    const { item, server, signature, cached } = listing(directory, name, config, current);
+    if (!server || !signature) throw workspaceToolUnavailable();
+    let request = cached;
     try {
       // 同目录的权限解析与清单检查可同时发生。共享在途请求，重连后旧响应不能覆盖新清单。
       if (!request) {
-        request = inspect(name, directory, server, scriptEnv());
+        request = { signature, definitions: inspect(name, directory, server, scriptEnv()) };
         cache.set(item, request);
       }
-      const tools = await request;
-      if (cache.get(item) === request) cache.set(item, tools);
+      const tools = await request.definitions;
+      if (cache.get(item) !== request) throw workspaceToolUnavailable();
+      request.definitions = tools;
       return tools;
     } catch {
       if (cache.get(item) === request) cache.delete(item);
@@ -126,36 +138,57 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
       });
     }
   }
-  // 原生权限只有拼合后的名称。授权仍按原始服务、工具保存，每一轮按目录内的实际连接重新解析。
-  async function resolveTools(
+  async function candidatesFor(
     directory: string,
-    owned: Map<string, string[]>,
+    granted: { tool: string }[],
     config: WorkspaceIntegrations,
     servers: Record<string, McpServerState>,
+    current?: Snapshot,
   ) {
-    const granted = [...owned]
-      .filter(([name]) => isExternal(name) && servers[name]?.status === Status.Connected)
-      .flatMap(([name, tools]) => tools.map((raw) => ({ name, raw, tool: workspaceToolName(name, raw) })));
-    const blocked = new Map<string, { tool: string; other: string; reason: 'list' | 'conflict' }[]>();
     const candidates = new Map<string, { name: string; raw: string; bytes: number }[]>();
     const unavailableLists = new Set<string>();
+    const inspected = new Map<string, Definition[]>();
     for (const [name, state] of Object.entries(servers)) {
       if (state.status !== Status.Connected || !isExternal(name)) continue;
       const prefix = `${toolName(name)}_`;
       if (!granted.some((g) => g.tool.startsWith(prefix))) continue;
       try {
-        for (const { raw, bytes } of await toolList(directory, name, config)) {
-          const tool = workspaceToolName(name, raw);
-          const matches = candidates.get(tool) ?? [];
-          matches.push({ name, raw, bytes });
-          candidates.set(tool, matches);
-        }
+        inspected.set(name, await toolList(directory, name, config, current));
       } catch (error) {
         // 清单失败只暂停该前缀下无法确认归属的工具，其他服务及本轮对话仍可用。
         if (!(error instanceof AppError) || error.code !== ErrorCode.AssistantWorkspaceToolUnavailable) throw error;
         unavailableLists.add(name);
       }
     }
+    // 另一个共享前缀的清单可能耗时较长，期间已更换的清单也要排除。
+    for (const [name, tools] of inspected) {
+      if (cache.get(key(directory, name))?.definitions !== tools) {
+        unavailableLists.add(name);
+        continue;
+      }
+      for (const { raw, bytes } of tools) {
+        const tool = workspaceToolName(name, raw);
+        const matches = candidates.get(tool) ?? [];
+        matches.push({ name, raw, bytes });
+        candidates.set(tool, matches);
+      }
+    }
+    return { candidates, unavailableLists };
+  }
+
+  // 原生权限只有拼合后的名称。授权仍按原始服务、工具保存，每一轮按目录内的实际连接重新解析。
+  async function resolveTools(
+    directory: string,
+    owned: Map<string, string[]>,
+    config: WorkspaceIntegrations,
+    servers: Record<string, McpServerState>,
+    current?: Snapshot,
+  ) {
+    const granted = [...owned]
+      .filter(([name]) => isExternal(name) && servers[name]?.status === Status.Connected)
+      .flatMap(([name, tools]) => tools.map((raw) => ({ name, raw, tool: workspaceToolName(name, raw) })));
+    const blocked = new Map<string, { tool: string; other: string; reason: 'list' | 'conflict' }[]>();
+    const { candidates, unavailableLists } = await candidatesFor(directory, granted, config, servers, current);
     const rules = [];
     const visible = new Map<string, number>();
     for (const { name, raw, tool } of granted) {
@@ -196,7 +229,11 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
       opencode.workspaceIntegrations(directory),
       opencode.mcpStatus(directory),
     ]);
-    const result = await resolveTools(directory, owned, config, servers);
+    // 同服务的其他会话也会使估值失效，只有实际授权变化才中止本轮下发。
+    const changed = () => snapshots.get(id) !== snapshot && !isDeepStrictEqual(owned, effectiveGrants(db, id));
+    if (changed()) return [];
+    const result = await resolveTools(directory, owned, config, servers, snapshot);
+    if (changed()) return [];
     snapshot.bytes = result.bytes;
     return result.rules;
   }
@@ -206,8 +243,8 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
     resolveTools,
     invalidate,
     grantChanged,
-    cachedNames(directory: string, name: string) {
-      const tools = cache.get(key(directory, name));
+    cachedNames(directory: string, name: string, config: WorkspaceIntegrations) {
+      const tools = listing(directory, name, config).cached?.definitions;
       return Array.isArray(tools) ? tools.map((t) => t.raw) : undefined;
     },
     names: async (directory: string, name: string, config: WorkspaceIntegrations) =>
