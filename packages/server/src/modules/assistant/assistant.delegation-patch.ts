@@ -35,12 +35,21 @@ export async function delegationPatch(directory: string, baseSha: string, cleanu
     const options = { cwd: directory, env, verbatim: true };
     await runGit(['read-tree', 'HEAD'], options);
     await runGit(['add', '-A'], options);
-    const diff = (...args: string[]) =>
-      runGit(['diff', '--no-ext-diff', '--no-textconv', '-M', '--cached', ...args, baseSha, '--'], options);
+    const diff = (...args: string[]) => [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '-M',
+      '--cached',
+      ...args,
+      baseSha,
+      '--',
+    ];
     const [names, counts, changes] = await Promise.all([
-      diff('--name-status', '-z'),
-      diff('--numstat', '-z'),
-      diff('--binary', '--full-index'),
+      runGit(diff('--name-status', '-z'), options),
+      runGit(diff('--numstat', '-z'), options),
+      // --binary 也会生成普通文本块，其中的非 UTF-8 内容必须逐字节透传给 git apply。
+      runGit(diff('--binary', '--full-index'), { ...options, encoding: 'latin1' }),
     ]);
     const statMap = parseNumstat(counts.stdout);
     const files = parseNameStatus(names.stdout).map((entry) => {
@@ -55,7 +64,7 @@ export async function delegationPatch(directory: string, baseSha: string, cleanu
       };
     });
     const stagedIncluded = cleanup?.verifyStaged && (await includesStagedChanges(directory, env));
-    return { files, patch: changes.stdout, stagedIncluded };
+    return { files, patch: Buffer.from(changes.stdout, 'latin1'), stagedIncluded };
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
@@ -65,7 +74,7 @@ export function patchRevision(
   jobId: string,
   baseline: string,
   head: string | null,
-  patch: string,
+  patch: Buffer,
   target: DelegationSource,
 ) {
   return createHash('sha256')
@@ -74,8 +83,8 @@ export function patchRevision(
     .digest('hex');
 }
 
-export async function canApply(directory: string, patch: string, reverse = false) {
-  if (!patch) return true;
+export async function canApply(directory: string, patch: Buffer, reverse = false) {
+  if (patch.length === 0) return true;
   const result = await runGit(['apply', '--check', '--whitespace=nowarn', ...(reverse ? ['--reverse'] : [])], {
     cwd: directory,
     input: patch,

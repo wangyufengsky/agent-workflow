@@ -193,7 +193,7 @@ export function createDelegationWorktrees(
       )
         throw sourceChanged();
       mayApply(current.job, current.meta);
-      if (patch) await runGit(['apply', '--whitespace=nowarn'], { cwd: target.directory, input: patch });
+      if (patch.length) await runGit(['apply', '--whitespace=nowarn'], { cwd: target.directory, input: patch });
       // 放开仓库锁到清理之间可能已有新改动。清理在自己的锁内再检查一次。
       async function unchanged() {
         const latest = await readStatus(child.directory, { readOnly: true });
