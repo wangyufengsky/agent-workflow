@@ -17,6 +17,7 @@ import {
 } from '@aw/shared';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
+import type { OperationExecution } from '../../core/operations/operations.ts';
 import type { AttemptsService } from '../attempts/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
@@ -39,6 +40,7 @@ export type GitReviewsServiceDeps = ReviewPreparation & {
   unit: UnitOfWork;
   attempts: AttemptsService;
   projects: ProjectsService;
+  workspaceDirectory(projectId: string, workspaceId: string): string;
   roles: RolesService;
   settings: SettingsService;
 };
@@ -114,7 +116,7 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
    * Projects whose review is being started: between the check and the review's row, resolving the diff awaits git,
    * and a second request in that window would start a second (billable) session.
    */
-  const starting = new Map<string, string | undefined>();
+  const starting = new Map<string, { id: string | undefined; directory: string }>();
 
   function assertIdle(projectId: string): void {
     if (starting.has(projectId)) {
@@ -144,7 +146,8 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
 
   return {
     // 取证期间尚无尝试行。插入后由统一的尝试占用检查接管。
-    occupiesWorkspace: (id: string) => [...starting.values()].includes(id),
+    occupiesWorkspace: (id: string | undefined, directory: string) =>
+      [...starting.values()].some((s) => (id !== undefined && id === s.id) || directory === s.directory),
     get: (id: string): GitReviewDTO => toDto(mustFind(id)),
     async detail(id: string): Promise<GitReviewDTO> {
       const review = mustFind(id);
@@ -163,14 +166,22 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
     },
 
     /** 从解析到持久化按项目占位，报告与尝试同事务写入（27 §4.3）。 */
-    async start(projectId: string, input: GitReviewTargetInput, focus: string | undefined): Promise<GitReviewDTO> {
-      const project = projects.getRecord(projectId);
+    async start(
+      projectId: string,
+      input: GitReviewTargetInput,
+      focus: string | undefined,
+      execution?: OperationExecution,
+    ): Promise<GitReviewDTO> {
+      const project = projects.getRepository(projectId);
       attempts.requireReady();
       assertIdle(projectId);
       const workspaceId = input.kind === GitReviewTarget.Worktree ? input.workspaceId : undefined;
-      starting.set(projectId, workspaceId);
+      const location = workspaceId ? deps.workspaceDirectory(projectId, workspaceId) : project.repoPath;
+      starting.set(projectId, { id: workspaceId, directory: location });
       try {
+        await execution?.revalidate();
         const { review, directory, prompt } = await prepareReview(deps, project, input, focus, workspaceId);
+        await execution?.revalidate();
         const reviewer = roles.getByKey(BuiltinRoleKey.Reviewer);
         await attempts.start(
           {
@@ -183,6 +194,7 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
             roleId: reviewer.id,
             directory,
             beforeLaunch: async () => {
+              await execution?.revalidate('launch');
               await resolveReviewCheckout(deps.resolveCheckout, review, directory, 'dispatch');
             },
             title: `${SESSION_TITLE_PREFIX} · ${project.name} · ${review.label}`,

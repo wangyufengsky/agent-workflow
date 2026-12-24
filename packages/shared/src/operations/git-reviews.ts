@@ -17,6 +17,7 @@ const projectId = z.string().min(1).describe('The owning projectId. Workspace ID
 export const startGitReviewOp = defineOperationContract({
   ...common,
   id: 'gitReviews.start',
+  projectContext: 'id',
   refs: { id: InputRef.Project },
   title: 'op.gitReviews.start',
   description:
@@ -32,9 +33,17 @@ export const startGitReviewOp = defineOperationContract({
 export const listGitReviewsOp = defineOperationContract({
   ...common,
   id: 'gitReviews.list',
+  projectContext: 'id',
   title: 'op.gitReviews.list',
   description: 'AI reviews of the project, newest first; `to` limits them to reviews of that commit',
-  input: z.object({ id: z.string().min(1).describe('The owning projectId'), to: z.string().min(1).optional() }),
+  input: z.strictObject({
+    id: projectId,
+    to: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Only reports whose committed destination is this revision. Omit for recent reviews of every type.'),
+  }),
   output: z.object({ items: z.array(gitReviewSchema) }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/projects/:id/git/reviews' },

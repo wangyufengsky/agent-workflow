@@ -198,7 +198,7 @@ it('8 KiB 包含所有单项原始参数，过大的内置方法按用途缩小�
 });
 
 it('工作区说明只在实际契约允许选择目录时出现', () => {
-  const schemaFor = (name: string, property: string, selector: unknown) => {
+  const schemaFor = (name: string, property: string, selector: object) => {
     const tools = registry.tools.map((t) =>
       t.name !== name
         ? t

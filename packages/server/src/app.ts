@@ -208,6 +208,8 @@ export type App = {
   mcpToken: string;
   /** Bearer token of the assistant MCP at `/mcp/assistant` (D25). */
   assistantMcpToken: string;
+  /** 全量业务定义供清单核对。不会通过 MCP 暴露给模型。 */
+  assistantTools(): readonly import('@modelcontextprotocol/sdk/types.js').Tool[];
   /**
    * Called once the API listens: opencode's MCP endpoint needs the port. Starts task scheduling and the hosted
    * opencode unless it is replaced or not hostable.
@@ -724,7 +726,11 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     prompts,
     browser: browser.service,
   });
+  const resolveCheckout: ResolveCheckout = (id, workspaceId) =>
+    assistant.service.development.resolveCheckout(id, workspaceId);
   const gitReviews = createGitReviewsModule({
+    resolveCheckout,
+    workspaceDirectory: (id, workspaceId) => assistant.service.development.workspaceDirectory(id, workspaceId),
     designs: designsRepo,
     readKnowledge: createReviewKnowledgeReader(designsRepo),
     db: database.db,
@@ -779,7 +785,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   server.addHook('preClose', () => tasks.service.stopPerformancePreparations());
   const functionalTests = createFunctionalTestsModule({
     env,
-    projectDirectory: (id) => projects.service.getRecord(id).repoPath,
+    projectDirectory: (id) => projects.service.getRepository(id).repoPath,
     db: database.db,
     rerunOrigin: (taskId) => findTestRerunOrigin(database.db, taskId),
     unit,
@@ -893,8 +899,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     settings: settings.service,
     prompts,
   });
-  const resolveCheckout: ResolveCheckout = (id, workspaceId) =>
-    assistant.service.development.resolveCheckout(id, workspaceId);
   const repository = createRepositoryModule({
     resolveCheckout,
     choices: (id, listed) => assistant.service.development.choices(id, listed),
@@ -1081,8 +1085,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   ];
   const assistant = createAssistantModule({
     pruneTargets: repository.service.pruneTargets,
-    workspaceOccupied: (_id, directory) =>
-      attempts.service.hasActiveDirectory(directory) || worktrees.service.owns(directory),
+    workspaceOccupied: (id, directory) =>
+      gitReviews.service.occupiesWorkspace(id, directory) ||
+      attempts.service.hasActiveDirectory(directory) ||
+      worktrees.service.owns(directory),
     excel,
     compactions,
     roles: roles.service,
@@ -1181,6 +1187,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     },
     mcpToken,
     assistantMcpToken,
+    assistantTools: assistant.registry.catalog,
     async start(port) {
       apiPort = port;
       hosting = deps.opencode === undefined;

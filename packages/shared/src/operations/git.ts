@@ -238,8 +238,8 @@ export const gitDraftCommitMessageOp = defineOperationContract({
   id: 'git.draftCommitMessage',
   title: 'op.git.draftCommitMessage',
   description: 'Let the AI draft a commit message for the staged changes, or for merging `from` into `to`',
-  input: z
-    .object({ id: z.string(), from: ref.optional(), to: ref.optional() })
+  input: gitCheckoutTargetSchema
+    .extend({ from: ref.optional(), to: ref.optional() })
     .refine((input) => (input.from === undefined) === (input.to === undefined), {
       path: ['to'],
       message: 'from and to go together',

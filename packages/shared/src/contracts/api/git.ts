@@ -309,7 +309,9 @@ export const gitReviewTargetInputSchema = z.discriminatedUnion('kind', [
         .string()
         .min(1)
         .optional()
-        .describe('ID of the selected development workspace. Omit when using main.'),
+        .describe(
+          'AW workspace ID. Defaults to the active workspace in the same project. Use main=true to choose main explicitly.',
+        ),
       main: z.literal(true).optional().describe('Explicitly review the project main checkout. Omit workspaceId.'),
     })
     .refine(({ workspaceId, main }) => workspaceId === undefined || !main, {

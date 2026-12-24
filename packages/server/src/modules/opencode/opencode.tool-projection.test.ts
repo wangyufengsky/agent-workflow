@@ -278,3 +278,22 @@ it('丢失运行时只中断已有调用，不把缺少接收记录的输出认�
   ]);
   expect(JSON.stringify(events())).not.toContain('not verified');
 });
+
+it('加载过历史后也拒绝跨原生事件顺序的旧调用 ID，不能把回执补齐误当成新的写请求', () => {
+  const projection = createAppToolProjection({
+    isDeferred: (name) => name === payload.name,
+    history: () => [
+      {
+        seq: 1,
+        ts: 1,
+        messageId: 'old',
+        kind: K.ToolResult,
+        data: { callId: ref.callId, tool: full, status: S.Completed, output: 'old' },
+      },
+    ],
+    emit: () => {},
+  });
+  projection.project(ref.conversationId, event(S.Running, { callId: 'other' }));
+  expect(projection.consumed(ref)).toBe(true);
+  expect(projection.consumed({ ...ref, callId: 'fresh' })).toBe(false);
+});

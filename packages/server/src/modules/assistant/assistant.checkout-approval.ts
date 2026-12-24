@@ -5,6 +5,7 @@ import {
   assistantGitTargetSchema,
   ErrorCode,
   GitCheckoutKind,
+  GitReviewTarget,
   gitCheckoutTargetSchema,
   gitCreateBranchOp,
   gitCreateCommitOp,
@@ -15,10 +16,12 @@ import {
   gitMergeWithAiOp,
   gitPullOp,
   gitPushOp,
+  gitReviewTargetInputSchema,
   gitSwitchBranchOp,
   type OperationContract,
   OperationRisk,
   pruneWorktreesOp,
+  startGitReviewOp,
 } from '@aw/shared';
 import { z } from 'zod';
 import type { OperationImpl } from '../../core/operations/operations.ts';
@@ -101,7 +104,7 @@ export function createCheckoutApprovals(
     development: { resolveCheckout: ResolveCheckout };
     verifyOperation(id: string, contract: OperationContract): Origin;
   },
-  projects: Pick<ProjectsService, 'getRecord' | 'hostingTarget'>,
+  projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>,
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'],
 ) {
   const { development } = conversations;
@@ -112,13 +115,17 @@ export function createCheckoutApprovals(
   ): Promise<CheckoutApproval | undefined> {
     if (
       contract.risk === OperationRisk.Read ||
-      (!contract.id.startsWith('git.') && contract.id !== pruneWorktreesOp.id)
+      (!contract.id.startsWith('git.') && contract.id !== pruneWorktreesOp.id && contract.id !== startGitReviewOp.id)
     )
       return;
     const { id, checkout } = targetFields.parse(input);
+    const review = contract.id === startGitReviewOp.id ? gitReviewTargetInputSchema.parse(input.target) : undefined;
     // 仓库交付没有 checkout 入参，仍需明确发起来源，不能拿项目主树的 HEAD 代替工作分支。
-    const workspaceId =
-      checkout?.kind === GitCheckoutKind.Workspace
+    const workspaceId = review
+      ? review.kind === GitReviewTarget.Worktree
+        ? review.workspaceId
+        : undefined
+      : checkout?.kind === GitCheckoutKind.Workspace
         ? checkout.workspaceId
         : !contract.input.shape.checkout && id === c.projectId
           ? (c.workspaceId ?? undefined)
@@ -126,14 +133,25 @@ export function createCheckoutApprovals(
     const resolved = await development.resolveCheckout(id, workspaceId);
     const { directory, branch, head, identity, isolated } = resolved;
     const op = contract.id;
-    assertWritableCheckout(
-      resolved,
-      op === gitPullOp.id || op === gitSwitchBranchOp.id || (op === gitCreateBranchOp.id && input.switch === true),
-    );
-    const names = referenceNames(op, input);
+    if (!review)
+      assertWritableCheckout(
+        resolved,
+        op === gitPullOp.id || op === gitSwitchBranchOp.id || (op === gitCreateBranchOp.id && input.switch === true),
+      );
+    const project = projects.getRepository(id);
+    const names =
+      review?.kind === GitReviewTarget.Commit
+        ? [review.sha]
+        : review?.kind === GitReviewTarget.Branch
+          ? [review.branch, 'refs/heads/' + project.defaultBranch]
+          : review?.kind === GitReviewTarget.Range || review?.kind === GitReviewTarget.Compare
+            ? [review.from, review.to]
+            : referenceNames(op, input);
     const refs = await Promise.all(
       names.map(async (value, i) => {
         const name = z.string().parse(value);
+        if (review?.kind === GitReviewTarget.Branch && i === 0)
+          return { name, sha: (await mergeSource(directory, name)).sha };
         if (op === gitSwitchBranchOp.id) {
           const branch = (await listBranches(directory)).find((b) => b.name === name);
           if (!branch) throw new AppError(ErrorCode.NotFound, 'No such branch', { object: name });
@@ -148,7 +166,6 @@ export function createCheckoutApprovals(
         return { name, sha: await resolveCommit(directory, local ? 'refs/heads/' + name : name) };
       }),
     );
-    const project = projects.getRecord(id);
     const { remote, destination } = await destinations(
       op,
       op === gitPullOp.id ? directory : project.repoPath,
@@ -195,11 +212,19 @@ export function createCheckoutApprovals(
       contract: impl.contract,
       run: async (raw) => {
         const parsed = impl.contract.input.parse(raw);
-        const revalidate = async () => {
-          lifetime?.throwIfAborted();
+        const revalidate = async (phase?: 'launch') => {
+          if (phase !== 'launch') lifetime?.throwIfAborted();
           const current = conversations.verifyOperation(id, impl.contract);
           if (!expected) return;
           const actual = await capture(current, impl.contract, parsed);
+          // 未提交审查以启动时的差异为准。允许同分支继续编辑或提交，分离 HEAD 仍需核对其基准。
+          if (
+            actual &&
+            impl.contract.id === startGitReviewOp.id &&
+            expected.target.branch !== null &&
+            gitReviewTargetInputSchema.parse(parsed.target).kind === GitReviewTarget.Worktree
+          )
+            actual.target.head = expected.target.head;
           // 逐棵清理会让已处理项目从清单中消失。新出现的候选不能借用上一次授权。
           if (
             actual?.target.prune &&
@@ -215,7 +240,7 @@ export function createCheckoutApprovals(
               'Git target, staged files or destination changed. Review the current target and request confirmation again.',
               { id: expected.target.projectId },
             );
-          lifetime?.throwIfAborted();
+          if (phase !== 'launch') lifetime?.throwIfAborted();
           conversations.verifyOperation(id, impl.contract);
         };
         return impl.run(raw, { ...(immediate && { ownerId: id }), revalidate });

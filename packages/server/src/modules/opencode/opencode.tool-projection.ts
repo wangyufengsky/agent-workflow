@@ -38,7 +38,7 @@ type Session = {
   owner: Owner;
   calls: Map<string, Call>;
   finished: Set<string>;
-  history?: Map<string, Identity | null>;
+  history?: { events: Map<string, Identity | null>; ids: Set<string> };
 };
 const keyOf = ({ conversationId, sessionId }: Owner) => JSON.stringify([conversationId, sessionId]);
 
@@ -74,10 +74,11 @@ export function createAppToolProjection({
 }) {
   const sessions = new Map<string, Session>();
 
-  function prior(session: Session, event: AppToolEvent) {
+  function prior(session: Session) {
     if (!history) return;
     if (!session.history) {
       const entries = new Map<string, Identity | null>();
+      const ids = new Set<string>();
       for (const entry of history(session.owner)) {
         if (!entry.messageId || (entry.kind !== K.ToolCall && entry.kind !== K.ToolResult)) continue;
         const { tool, callId } = entry.data;
@@ -86,12 +87,13 @@ export function createAppToolProjection({
           (tool !== wrapper && !isDeferred(tool.slice(MCP_ASSISTANT_TOOL_PREFIX.length)))
         )
           continue;
+        ids.add(callId);
         const key = JSON.stringify([entry.messageId, callId]);
         entries.set(key, entry.kind === K.ToolResult ? null : { tool, input: entry.data.input });
       }
-      session.history = entries;
+      session.history = { events: entries, ids };
     }
-    return session.history.get(JSON.stringify([event.messageId, event.callId]));
+    return session.history;
   }
 
   function binding({ conversationId, sessionId, callId, name, args, input }: VerifiedAppCall) {
@@ -161,8 +163,7 @@ export function createAppToolProjection({
     }
   }
 
-  function update(ref: AppCallRef, change: (call: Call) => void, event?: AppToolEvent) {
-    if (!ref.conversationId || !ref.sessionId || !ref.callId) return;
+  function sessionFor(ref: AppCallRef) {
     const key = keyOf(ref);
     let session = sessions.get(key);
     if (!session) {
@@ -173,9 +174,15 @@ export function createAppToolProjection({
       };
       sessions.set(key, session);
     }
+    return session;
+  }
+
+  function update(ref: AppCallRef, change: (call: Call) => void, event?: AppToolEvent) {
+    if (!ref.conversationId || !ref.sessionId || !ref.callId) return;
+    const session = sessionFor(ref);
     if (session.finished.has(ref.callId)) return;
     const call = session.calls.get(ref.callId) ?? {};
-    const recorded = event && prior(session, event);
+    const recorded = event && prior(session)?.events.get(JSON.stringify([event.messageId, event.callId]));
     if (recorded === null) {
       session.calls.delete(ref.callId);
       session.finished.add(ref.callId);
@@ -225,6 +232,13 @@ export function createAppToolProjection({
         },
         event,
       );
+    },
+    /** 原生事件可以迟于 MCP 请求。历史只用于阻止重新执行，不能从回放恢复权限。 */
+    consumed(ref: AppCallRef): boolean {
+      const session = sessionFor(ref);
+      const pending = session.calls.get(ref.callId);
+      if (session.finished.has(ref.callId) || pending?.verified !== undefined || pending?.displayed) return true;
+      return prior(session)?.ids.has(ref.callId) ?? false;
     },
     verified(call: VerifiedAppCall) {
       update(call, (state) => {

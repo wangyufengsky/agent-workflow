@@ -14,7 +14,7 @@ import type { GitReviewsService } from './git-reviews.service.ts';
 
 export function gitReviewOperations(reviews: GitReviewsService, drafts: CommitDrafts) {
   return [
-    implement(startGitReviewOp, ({ id, target, focus }) => reviews.start(id, target, focus)),
+    implement(startGitReviewOp, ({ id, target, focus }, execution) => reviews.start(id, target, focus, execution)),
     implement(listGitReviewsOp, ({ id, to }) => ({ items: reviews.list(id, to) })),
     implement(getGitReviewOp, ({ reviewId }) => reviews.detail(reviewId)),
     implement(readGitReviewEvidenceOp, ({ reviewId, path, side }) => reviews.evidence(reviewId, path, side)),
@@ -25,8 +25,8 @@ export function gitReviewOperations(reviews: GitReviewsService, drafts: CommitDr
       reviews.export(reviewId, targetDir, overwrite),
     ),
     implement(stopGitReviewOp, ({ reviewId }) => reviews.stop(reviewId)),
-    implement(gitDraftCommitMessageOp, ({ id, from, to }) =>
-      drafts.draft(id, from === undefined || to === undefined ? undefined : { from, to }),
+    implement(gitDraftCommitMessageOp, ({ id, from, to, checkout }) =>
+      drafts.draft(id, from === undefined || to === undefined ? undefined : { from, to }, checkout),
     ),
   ];
 }

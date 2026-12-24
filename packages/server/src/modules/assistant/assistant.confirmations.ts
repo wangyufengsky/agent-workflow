@@ -16,6 +16,7 @@ import {
   type NeedsConfirmationOutput,
   OperationRisk,
   ServerEventType,
+  startGitReviewOp,
   transition,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
@@ -50,7 +51,7 @@ export type ConfirmationsDeps = {
   log: Logger;
   settings: SettingsService;
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
-  projects: Pick<ProjectsService, 'getRecord' | 'hostingTarget'>;
+  projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>;
   prompts: Prompts;
   conversations: AssistantService;
   run: TaskRelay['run'];
@@ -154,7 +155,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       const approval = await checkouts.capture(origin, impl.contract, input);
       const crossesCheckout =
         approval &&
-        input.checkout !== undefined &&
+        (input.checkout !== undefined || operationId === startGitReviewOp.id) &&
         ((approval.target.workspaceId ?? null) !== origin.workspaceId ||
           (origin.projectId !== null && approval.target.projectId !== origin.projectId));
       lifetime?.throwIfAborted();

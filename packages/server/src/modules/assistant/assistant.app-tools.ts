@@ -7,9 +7,7 @@ export const appToolsInput = z.strictObject({
   action: z.enum(['search', 'describe']),
   query: z
     .string()
-    .describe(
-      'A goal, a topic such as git-review, or the exact short application tool name. Empty search lists topics.',
-    ),
+    .describe('A goal, a topic name, or the exact short application tool name. Empty search lists topics.'),
 });
 export const appCallInput = z.strictObject({
   name: z.string().min(1).describe('Exact short name from app_tools, without the MCP server prefix.'),
@@ -22,7 +20,7 @@ export const appEntries = [
   {
     name: MCP_APP_TOOLS,
     description:
-      'Find app capabilities by goal (search), or get instructions and complete parameter schemas (describe). For previous Git reviews and new reviews describe git-review.',
+      'Find app capabilities by goal (search), or get instructions and complete parameter schemas (describe).',
     input: appToolsInput,
   },
   {
@@ -46,7 +44,11 @@ export function discover(
 
 export function invalidArguments(error: z.ZodError, tool?: Tool) {
   return new AppError(ErrorCode.ValidationFailed, 'Tool arguments are invalid', {
-    issues: error.issues.map(({ path, message }) => ({ path, message })),
+    issues: error.issues.flatMap((issue) =>
+      issue.code === 'unrecognized_keys'
+        ? issue.keys.map((key) => ({ path: [...issue.path, key], message: 'Unknown field' }))
+        : [{ path: issue.path, message: issue.message }],
+    ),
     ...(tool && { inputSchema: tool.inputSchema }),
   });
 }

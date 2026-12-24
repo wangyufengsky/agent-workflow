@@ -47,7 +47,7 @@ afterEach(() => t.close());
 const reviewer = { agent: OPENCODE_AGENT_NAME.code_reviewer };
 const input = () => ({ id: projectId, target: { kind: GitReviewTarget.Worktree, main: true as const } });
 const list = async () => (await t.call(listCollaborationsOp, { id })).body.items;
-const reviewTool = (name: string, args: Record<string, unknown>) => script().callAppTool(name, args);
+const reviewTool = (name: string, args: Record<string, unknown>) => script().callDeferredTool(name, args);
 
 async function send(text: string) {
   const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);

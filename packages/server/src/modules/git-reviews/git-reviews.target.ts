@@ -11,7 +11,7 @@ import {
   type GitReviewTargetInput,
 } from '@aw/shared';
 import { linesOf, locateRepoFile } from '../../core/repo-files.ts';
-import { diffCommits, diffWorktree, mergeBase, type ResolvedCheckout, runGit } from '../git/index.ts';
+import { diffCommits, diffWorktree, mergeBase, mergeSource, type ResolvedCheckout, runGit } from '../git/index.ts';
 
 /** 启动时冻结比较基准（27 §4.2）。to 为空时相对所选工作树读取未提交改动。 */
 export type ResolvedTarget = {
@@ -80,8 +80,8 @@ export async function resolveTarget(
       };
     }
     case GitReviewTarget.Branch: {
-      const to = await commitOf(repo, input.branch);
-      const from = await mergeBase(repo, await commitOf(repo, defaultBranch), to);
+      const { sha: to } = await mergeSource(repo, input.branch);
+      const from = await mergeBase(repo, await commitOf(repo, 'refs/heads/' + defaultBranch), to);
       return {
         target: input.kind,
         label: input.branch,

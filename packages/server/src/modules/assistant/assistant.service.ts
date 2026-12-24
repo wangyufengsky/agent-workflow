@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   AppError,
   ASSISTANT_CONVERSATIONS_DIR,
@@ -75,6 +76,7 @@ import {
   assistantPermissionRules,
   CONTEXT_OVERFLOW_ERROR,
   type ContextCompactions,
+  createAppToolProjection,
   createMessageId,
   modelSupportsImage,
   type OpencodeClient,
@@ -87,6 +89,7 @@ import {
   type SessionDispatcher,
   SessionPurpose,
   ToolCallStatus,
+  type VerifiedAppCall,
 } from '../opencode/index.ts';
 import { decidePermission, grantKey, type PermissionReviewer } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
@@ -118,6 +121,7 @@ import { createSourceRepo } from './assistant.sources.repo.ts';
 import { specialistHistory } from './assistant.specialists.ts';
 import { createTerminals } from './assistant.terminals.ts';
 import { AssistantTimers, type InternalMessageMeta } from './assistant.timers.ts';
+import { isDeferred } from './assistant.tool-guides.ts';
 import { type TurnOrigin, turnContext } from './assistant.turn-context.ts';
 import { type NativeTurn, sendTurnRequest, type TurnOutcome } from './assistant.turn-request.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
@@ -176,6 +180,7 @@ type Turn = PeerTurn &
     directory: string;
     command?: string | undefined;
     skills?: SkillRuntime;
+    appCalls?: Map<string, { name: string; input: Record<string, unknown>; result: Promise<unknown> }>;
     selectedModel?: OpencodeModel;
     efforts: ModelEffort[];
     intent: string;
@@ -473,7 +478,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       });
       state.view = createSessionView();
       state.grants.clear();
-      if (c.opencodeSessionId) sessions.delete(c.opencodeSessionId);
+      forgetSession(c);
       return get(c.id);
     } finally {
       state.sending = false;
@@ -1028,6 +1033,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
 
   function onRuntimeLost(): void {
+    appProjection.clear();
     development.writes.clear();
     for (const [id, state] of live) {
       state.permissions.clear();
@@ -1203,6 +1209,24 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (state.turn === turn && !state.permissions.size && !deciding.size) usage.resume(c.id);
       });
   }
+  const appProjection = createAppToolProjection({
+    isDeferred,
+    history: ({ conversationId, sessionId }) =>
+      sessions.get(sessionId) === conversationId ? history.tail(get(conversationId)) : [],
+    emit(id, event) {
+      if (sessions.get(event.sessionId) !== id) return;
+      const c = repo.findConversation(id);
+      if (c) recordEvent(c, liveOf(id), event);
+    },
+  });
+
+  function forgetSession(c: Conversation) {
+    const sessionId = c.opencodeSessionId;
+    if (!sessionId) return;
+    appProjection.close({ conversationId: c.id, sessionId });
+    sessions.delete(sessionId);
+  }
+
   function onEvent(event: OpencodeEvent): void {
     if (event.type === OpencodeEventType.RuntimeLost) {
       onRuntimeLost();
@@ -1216,6 +1240,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // 真实错误与结束统一由本轮同步 HTTP 的 completed 处理。
     if (event.type === OpencodeEventType.Error || event.type === OpencodeEventType.Idle) return;
     if (state.turn?.compacting || state.manualCompaction) return;
+    if (event.type === OpencodeEventType.Tool) {
+      appProjection.project(id, event);
+      return;
+    }
+    recordEvent(c, state, event);
+  }
+
+  // 原生协议和权限审核保留外层身份。流式记录、计数、业务卡片和历史只消费这条校验后的通路。
+  function recordEvent(
+    c: Conversation,
+    state: Live,
+    event: Exclude<OpencodeEvent, { type: typeof OpencodeEventType.RuntimeLost }>,
+  ) {
+    const { id } = c;
     const entries = state.view.toEntries(event);
     // 流式正文只在首个片段保存原生消息 ID，翻页和 SSE 合并时沿用。
     if ('messageId' in event) {
@@ -1391,6 +1429,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const turn = state.turn;
     state.stopping = true;
     state.aborting = true;
+    if (c.opencodeSessionId) appProjection.stop({ conversationId: c.id, sessionId: c.opencodeSessionId });
     turn?.delegation.abort();
     usage.pause(id);
     publish(id);
@@ -1665,6 +1704,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     async dispose() {
       timers.timer.stop();
       await timers.timer.settled();
+      appProjection.clear();
       development.writes.clear();
       for (const state of live.values()) {
         state.turn?.delegation.abort();
@@ -1693,13 +1733,41 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return c;
     },
     findBySession: (sessionId: string): Conversation | undefined => repo.findBySession(sessionId),
-    mayUseTool(c: Conversation, name: string) {
-      if (c.workspaceId === null) return mayCall(name, undefined, undefined);
-      const agent = live.get(c.id)?.turn?.agent;
-      if (!agent) return false;
+    developmentRole(id: string) {
+      return (live.get(id)?.turn?.agent ?? agentOf(get(id)))?.role;
+    },
+    /** 列表、发现与实际调用共用权限上限，真正执行时另验当前回合和工作区。 */
+    toolScope(c: Conversation, active: boolean) {
+      const turn = live.get(c.id)?.turn;
+      if (
+        active &&
+        (!turn || turn.delegation.signal.aborted || !c.opencodeSessionId || sessions.get(c.opencodeSessionId) !== c.id)
+      )
+        throw new AppError(ErrorCode.McpConversationUnresolved, 'No active assistant turn for this session');
+      if (!c.workspaceId) return (name: string) => mayCall(name, undefined, undefined);
+      const agent = turn?.agent ?? agentOf(c);
+      if (!agent) return () => false;
       assertDelegationScope(db, c.id, agent.role, c.permissionMode);
-      development.runtime(c);
-      return mayCall(name, development.of(c).kind, agent);
+      if (active) development.runtime(c);
+      const kind = development.info(c.workspaceId).kind;
+      return (name: string) => mayCall(name, kind, agent);
+    },
+    rejectAppCall: appProjection.rejected,
+    executeAppCall(call: VerifiedAppCall, run: () => Promise<unknown>) {
+      const { conversationId: id, sessionId, callId, name, input } = call;
+      const turn = live.get(id)?.turn;
+      if (!turn || turn.delegation.signal.aborted || sessions.get(sessionId) !== id)
+        throw new AppError(ErrorCode.McpConversationUnresolved, 'The calling turn has ended');
+      turn.appCalls ??= new Map();
+      const calls = turn.appCalls;
+      const previous = calls.get(callId);
+      if (previous && previous.name === name && isDeepStrictEqual(previous.input, input)) return previous.result;
+      if (previous || appProjection.consumed(call))
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'This application call ID was already used');
+      appProjection.verified(call);
+      const result = Promise.resolve().then(run);
+      calls.set(callId, { name, input: structuredClone(input), result });
+      return result;
     },
     filesDir,
 
@@ -2059,7 +2127,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         for (const continuation of repo.listContinuations()) {
           if (continuation.sourceConversationId === id) publish(continuation.conversationId);
         }
-        if (c.opencodeSessionId !== null) sessions.delete(c.opencodeSessionId);
+        forgetSession(c);
         development.writes.release(id);
         live.delete(id);
         transcripts.forget(c);
