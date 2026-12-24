@@ -9,13 +9,13 @@ import {
 import type { TestApp } from '../packages/server/test/helpers/app.ts';
 
 /** 仅保留白名单中的业务错误码，绝不持久化工具输入、响应、路径或用户文本。 */
-function errorCode(output?: string) {
+export function errorCode(output?: string) {
   if (!output) return null;
   const code = errorCodeSchema.safeParse(/"code"\s*:\s*"([A-Z_0-9]+)"/.exec(output)?.[1]);
   return code.success ? code.data : null;
 }
 
-export function calls(t: TestApp, id: string) {
+export function transcript(t: TestApp, id: string) {
   const { assistant } = t.app.services;
   let page = assistant.history(id);
   const entries = [...page.entries];
@@ -23,6 +23,11 @@ export function calls(t: TestApp, id: string) {
     page = assistant.history(id, page.before);
     entries.unshift(...page.entries);
   }
+  return entries;
+}
+
+export function calls(t: TestApp, id: string) {
+  const entries = transcript(t, id);
   return entries.flatMap((e) => {
     if (e.kind !== TranscriptEntryKind.ToolCall) return [];
     const result = entries.find((r) => r.kind === TranscriptEntryKind.ToolResult && r.data.callId === e.data.callId);

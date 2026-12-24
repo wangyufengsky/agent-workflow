@@ -118,7 +118,7 @@ function observer(t: TestApp) {
       goal: succeeded,
       action: firstTargetCallMs !== null,
       sessions:
-        sessions.length === (name === 'spawn' || name === 'send' ? 2 : 1) &&
+        sessions.length === (['spawn', 'send', 'spawn-recovery'].includes(name) ? 2 : 1) &&
         sessions.every((s) => s.status === AssistantTurnStatus.Completed),
       measured: [...sessions, ...specialists].every(
         (s) => s.steps.length > 0 && s.steps.every((step) => step.model === TEST_MODEL),
@@ -127,7 +127,8 @@ function observer(t: TestApp) {
         specialists.filter((s) => s.role === AttemptKind.GitReview).length === (name === 'review' ? 1 : 0) &&
         specialists.every((s) => s.role === AttemptKind.GitReview || s.role === AttemptKind.Research),
       permissions: deniedPermissions.every((status) => status === 200),
-      confirmations: decisions.size === (['review', 'slide', 'draft', 'checkout'].includes(name) ? 1 : 0),
+      confirmations:
+        decisions.size === (['review', 'slide', 'draft', 'checkout', 'stale-review'].includes(name) ? 1 : 0),
       tasks: tasks === (name === 'draft' ? 1 : 0),
       writes: unrelated.length === 0,
     };
