@@ -603,6 +603,13 @@
       "when": 1798142971161,
       "tag": "0085_specialist_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "6",
+      "when": 1798144871311,
+      "tag": "0086_delegation_checkout",
+      "breakpoints": true
     }
   ]
 }
