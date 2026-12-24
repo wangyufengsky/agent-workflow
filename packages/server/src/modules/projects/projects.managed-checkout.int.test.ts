@@ -4,20 +4,26 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   cancelTaskOp,
+  createConversationOp,
   createInitiativeOp,
   createTaskOp,
   discoverSkillsOp,
   ErrorCode,
   getAgentsMdOp,
+  getEnvironmentOp,
   getProjectModulesOp,
   getProjectOp,
   getProjectRuntimeCheckOp,
+  listDevelopmentWorkspacesOp,
+  openDevelopmentConversationOp,
   previewSkillOp,
+  readWorkspaceFileOp,
   snapshotProjectFileOp,
   startProjectRuntimeCheckOp,
   TeamPeriod,
   teamSummaryOp,
   trialPreviewOp,
+  trustDevelopmentProjectOp,
   updateProjectOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -68,6 +74,37 @@ it('旧别名不能成为项目文件、Skill、团队统计、模块和项目�
   expect(await main.snapshot()).toEqual(main.initial);
   expect(await a.snapshot()).toEqual(a.initial);
   expect(await b.snapshot()).toEqual(initial);
+});
+
+it('旧别名不能让会话浏览其他工作树、读取开工基线或将目录交给模型发现', async () => {
+  const { b } = await threeCheckouts(t);
+  const {
+    project: { id: projectId },
+  } = await addProject(t);
+  const { body: past } = await t.call(openDevelopmentConversationOp, { projectId, kind: 'direct' });
+  if (!past.workspace) throw new Error('Missing direct workspace');
+  oldAlias(projectId, b.directory);
+  using db = new DatabaseSync(join(t.dataDir, DATABASE_FILE));
+  db.prepare(
+    'UPDATE assistant_workspaces SET directory=?, repo_path=?, identity=(SELECT identity FROM assistant_workspaces WHERE id=?) WHERE id=?',
+  ).run(b.directory, b.directory, b.workspace.id, past.workspace.id);
+  const { id } = (await t.call(createConversationOp, { projectId })).body;
+  const model = { providerId: 'managed-only', modelId: 'project', name: 'Workspace', contextLimit: null };
+  t.fake.projectModels.set(b.directory, [model]);
+  const browse = await t.call(readWorkspaceFileOp, { id, projectId, path: 'marker.txt' });
+  expect.soft(browse.raw.json()).toMatchObject(blocked);
+  const direct = await t.call(readWorkspaceFileOp, { id: past.id, workspaceId: past.workspace.id, path: 'marker.txt' });
+  expect.soft(direct.raw.json()).toMatchObject(blocked);
+  const grant = await t.call(trustDevelopmentProjectOp, { projectId, trusted: true });
+  expect.soft(grant.status).toBe(409);
+  expect((await t.call(trustDevelopmentProjectOp, { projectId, trusted: false })).status).toBe(204);
+  const listing = await t.call(listDevelopmentWorkspacesOp, { projectId });
+  expect.soft(listing.raw.json()).toMatchObject(blocked);
+  const environment = (await t.call(getEnvironmentOp, {})).body;
+  expect.soft(environment.models.available.some((m) => m.providerId === model.providerId)).toBe(false);
+  await expect(
+    t.app.services.assistant.suggestDevelopment(id, { requirement: '验证来源', recommendation: 'direct' }),
+  ).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
 });
 
 it('旧别名的环境检查历史仍可读，不能在其他工作树执行项目预览、试运行或创建任务', async () => {
