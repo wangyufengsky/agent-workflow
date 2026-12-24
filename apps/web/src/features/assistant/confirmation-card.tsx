@@ -6,9 +6,9 @@ import {
   assistantMemoryInputSchema,
   createAssistantMemoryOp,
   delegateConversationOp,
-  gitCreateCommitOp,
   OPERATION_CONTRACTS,
   OperationRisk,
+  startGitReviewOp,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -28,6 +28,7 @@ import styles from './cards.module.css';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { openCollaboration } from './collaboration-status.ts';
 import { DelegationProposal } from './delegation-proposal.tsx';
+import { GitProposal, gitConfirmationNote } from './git-proposal.tsx';
 import { InputSummary } from './input-summary.tsx';
 import { RequirementsImpact } from './requirements-impact.tsx';
 
@@ -85,7 +86,7 @@ function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
     return (
       <p className={styles.outcome} data-tone="ok">
         <Icon name="check" size="sm" />
-        {C.done}
+        {confirmation.operationId === startGitReviewOp.id ? C.reviewStarted : C.done}
       </p>
     );
   }
@@ -135,79 +136,6 @@ function BrowserActionProposal({ input }: { input: Record<string, unknown> }) {
   );
 }
 
-function GitProposal({
-  confirmation,
-  target,
-}: {
-  confirmation: AssistantConfirmationDTO;
-  target: NonNullable<AssistantConfirmationDTO['gitTarget']>;
-}) {
-  const { checkout: _checkout, ...input } = confirmation.input;
-  return (
-    <InputSummary operation={contractOf(confirmation.operationId)} input={input}>
-      <div className={styles.param}>
-        <dt>{C.gitTarget}</dt>
-        <dd>
-          {target.isolated ? C.gitIsolated : C.gitMain}
-          {target.workspaceId && <span className="mono"> · {target.workspaceId.slice(0, 8)}</span>}
-        </dd>
-      </div>
-      <div className={styles.param}>
-        <dt>{C.gitBranch}</dt>
-        <dd>
-          <span className="mono">{target.branch ?? C.gitDetached}</span>
-        </dd>
-      </div>
-      <div className={styles.param}>
-        <dt>{C.gitHead}</dt>
-        <dd>
-          <span className="mono" title={target.head ?? undefined}>
-            {target.head?.slice(0, 12) ?? C.gitUnborn}
-          </span>
-        </dd>
-      </div>
-      {target.prune && (
-        <div className={styles.param}>
-          <dt>{C.gitPrune(target.prune.length)}</dt>
-          <dd>
-            {target.prune.map(({ id, branch }) => (
-              <div className="mono" key={id}>
-                {branch}
-              </div>
-            ))}
-          </dd>
-        </div>
-      )}
-      {target.staged && (
-        <div className={styles.param}>
-          <dt>{C.gitStaged(target.staged.length)}</dt>
-          <dd>
-            <pre className={styles.json}>{target.staged.join('\n')}</pre>
-          </dd>
-        </div>
-      )}
-      {target.refs && (
-        <div className={styles.param}>
-          <dt>{C.gitRefs}</dt>
-          <dd>
-            {target.refs.map(({ name, sha }) => (
-              <div className="mono" key={name} title={sha}>
-                {name} · {sha.slice(0, 12)}
-              </div>
-            ))}
-          </dd>
-        </div>
-      )}
-      {target.remote && (
-        <div className={styles.param}>
-          <dt>{C.gitRemote}</dt>
-          <dd>{target.remote}</dd>
-        </div>
-      )}
-    </InputSummary>
-  );
-}
-
 /** A write or critical call of the assistant waiting for the user (15 §4): what it does, to what, in words. */
 export function ConfirmationCard({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   const confirm = useConfirmCall();
@@ -216,6 +144,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
   const critical = confirmation.risk === OperationRisk.Critical;
   const isBrowser = confirmation.operationId === actAssistantBrowserOp.id;
   const isMemory = confirmation.operationId === createAssistantMemoryOp.id;
+  const isGit = !!confirmation.gitTarget || confirmation.operationId === startGitReviewOp.id;
   const title = operationTitle(confirmation.title);
   const busy = confirm.isPending || cancel.isPending;
   const taskId = confirmation.input.id;
@@ -255,8 +184,8 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
           {C.status[confirmation.status]}
         </span>
       </header>
-      {confirmation.gitTarget ? (
-        <GitProposal confirmation={confirmation} target={confirmation.gitTarget} />
+      {isGit ? (
+        <GitProposal confirmation={confirmation} operation={contractOf(confirmation.operationId)} />
       ) : isBrowser ? (
         <BrowserActionProposal input={confirmation.input} />
       ) : confirmation.operationId === delegateConversationOp.id ? (
@@ -291,10 +220,8 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
               ? ASSISTANT_BROWSER_COPY.confirmation
               : isMemory
                 ? MEMORY_COPY.approval
-                : confirmation.gitTarget && critical
-                  ? confirmation.operationId === gitCreateCommitOp.id
-                    ? C.gitCommitConfirm
-                    : C.gitConfirm
+                : isGit && critical
+                  ? gitConfirmationNote(confirmation)
                   : C.impact[confirmation.risk]}
           </p>
           <div className={styles.actions}>
