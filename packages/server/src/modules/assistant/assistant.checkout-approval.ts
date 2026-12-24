@@ -236,12 +236,14 @@ export function createCheckoutApprovals(
             throw new AppError(ErrorCode.McpToolNotAllowed, 'Specialist permissions exceed the current conversation');
           if (!expected) return;
           const actual = await capture(current, impl.contract, parsed);
-          // 未提交审查以启动时的差异为准。允许同分支继续编辑或提交，分离 HEAD 仍需核对其基准。
+          // 专员读取现场和未提交审查都以启动时的工作树为准。允许同分支继续提交，
+          // 仍比较实际分支、登记目录和权限，游离 HEAD、指定版本及写操作保留精确基准。
           if (
             actual &&
-            impl.contract.id === startGitReviewOp.id &&
             expected.target.branch !== null &&
-            gitReviewTargetInputSchema.parse(parsed.target).kind === GitReviewTarget.Worktree
+            (source ||
+              (impl.contract.id === startGitReviewOp.id &&
+                gitReviewTargetInputSchema.parse(parsed.target).kind === GitReviewTarget.Worktree))
           )
             actual.target.head = expected.target.head;
           // 逐棵清理会让已处理项目从清单中消失。新出现的候选不能借用上一次授权。
