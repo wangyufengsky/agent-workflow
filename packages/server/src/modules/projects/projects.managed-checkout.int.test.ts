@@ -107,7 +107,11 @@ it('旧别名不能让会话浏览其他工作树、读取开工基线或将目�
   const environment = (await t.call(getEnvironmentOp, {})).body;
   expect.soft(environment.models.available.some((m) => m.providerId === model.providerId)).toBe(false);
   await expect(
-    t.app.services.assistant.suggestDevelopment(id, { requirement: '验证来源', recommendation: 'direct' }),
+    t.app.services.assistant.suggestDevelopment(id, {
+      requirement: '验证来源',
+      recommendation: 'direct',
+      reason: '只检查本次操作目录',
+    }),
   ).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
 });
 
