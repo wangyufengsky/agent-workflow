@@ -33,7 +33,7 @@ const conflict = () =>
   );
 
 export function createDelegationWorktrees(
-  { db, locks, projects }: Pick<AssistantServiceDeps, 'db' | 'locks' | 'projects'>,
+  { db, locks, projects, log }: Pick<AssistantServiceDeps, 'db' | 'locks' | 'projects' | 'log'>,
   assistant: AssistantService,
   find: (id: string) => Job | undefined,
 ) {
@@ -221,12 +221,20 @@ export function createDelegationWorktrees(
         await development.discard(meta.id, job.childId, unchanged);
         released = true;
       } catch (error) {
-        // 目标已经写入，不能把清理受阻伪装成应用失败、让用户重复应用。
-        if (
-          !(error instanceof AppError) ||
-          (error.code !== ErrorCode.AssistantWorkspaceBusy && error.code !== ErrorCode.AssistantWorkspaceUnavailable)
-        )
-          throw error;
+        const code = error instanceof AppError ? error.code : ErrorCode.InternalError;
+        if (code !== ErrorCode.AssistantWorkspaceBusy && code !== ErrorCode.AssistantWorkspaceUnavailable) {
+          // 空补丁没有写入目标，保留原清理错误。已合回时只需单独清理，不能让用户重复应用。
+          if (appliedFiles.length === 0) throw error;
+          log.error(
+            {
+              delegationId: job.id,
+              workspaceId: meta.id,
+              code,
+              exitCode: error instanceof AppError ? error.details?.exitCode : undefined,
+            },
+            'delegation worktree cleanup failed after applying changes',
+          );
+        }
       }
     }
     assistant.publish(input.id);

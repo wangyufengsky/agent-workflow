@@ -32,7 +32,7 @@ const delegated = { ...delegateConversationOp, input: delegationCallSchema };
 type Delegation = z.output<typeof delegationCallSchema>;
 type Job = typeof jobs.$inferSelect;
 export function createCollaboration(
-  deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'clock' | 'events' | 'slots' | 'locks' | 'projects'>,
+  deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'clock' | 'events' | 'slots' | 'locks' | 'projects' | 'log'>,
   assistant: AssistantService,
   peers: SessionPeers,
 ) {

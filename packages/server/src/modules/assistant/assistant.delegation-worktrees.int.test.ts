@@ -208,6 +208,43 @@ it('合回成功但子树还有未纳入补丁的忽略文件时，保留原工�
   expect(await read(job.directory, '.env')).toBe('local');
 });
 
+it('目标已写入后 Git 拒绝移除子树，返回已合回的文件，解除锁定后只需单独清理', async () => {
+  const { id } = await open(Kind.Direct);
+  const { job, ref } = await delegate(id);
+  await write(job.directory, 'applied.txt', 'child');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  // 仅在主目录已出现该文件、清理复查子树补丁时加锁。一次 --force 无法移除已锁定的工作树。
+  await mkdir(join(root, '.git', 'info'), { recursive: true });
+  await writeFile(join(root, '.git', 'info', 'attributes'), 'applied.txt filter=hold-tree\n');
+  await git(
+    root,
+    'config',
+    'filter.hold-tree.clean',
+    'if test -f .git && test -f "$(git rev-parse --git-common-dir)/../applied.txt"; then git worktree lock --reason cleanup-test .; fi; cat',
+  );
+  const result = await app.call(applyDelegationOp, { ...ref, ...selected, release: true });
+  expect(await read(root, 'applied.txt')).toBe('child');
+  expect(await git(root, 'worktree', 'list', '--porcelain')).toContain('locked cleanup-test');
+  expect(await read(job.directory, 'applied.txt')).toBe('child');
+  expect(result.status, result.raw.body).toBe(200);
+  expect(result.body).toEqual({ appliedFiles: ['applied.txt'], released: false, empty: false });
+  expect(app.logs).toContainEqual(
+    expect.objectContaining({
+      delegationId: job.id,
+      workspaceId: job.workspaceId,
+      code: ErrorCode.GitCommandFailed,
+      exitCode: expect.any(Number),
+    }),
+  );
+  await git(root, 'config', '--unset', 'filter.hold-tree.clean');
+  expect((await app.call(discardDelegationWorktreeOp, ref)).status).toBe(409);
+  await git(root, 'worktree', 'unlock', job.directory);
+  expect((await app.call(getDelegationChangesOp, ref)).body.blocked).toBe('present');
+  expect((await app.call(discardDelegationWorktreeOp, ref)).status).toBe(204);
+  expect(existsSync(job.directory)).toBe(false);
+  expect(await read(root, 'applied.txt')).toBe('child');
+});
+
 it('同目录的终端、执行尝试和子树正在进行的 Git 审查分别阻止合回，停止后原预览仍可核对', async () => {
   const { id } = await open(Kind.Direct);
   const other = await open(Kind.Direct);
