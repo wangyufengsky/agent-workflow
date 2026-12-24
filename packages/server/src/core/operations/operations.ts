@@ -8,6 +8,7 @@ import {
   OperationExposure,
   type OperationInfo,
   OperationRisk,
+  type PermissionMode,
 } from '@aw/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -17,7 +18,7 @@ import { parseInput } from '../http/errors.ts';
 export type OperationExecution = {
   ownerId?: string;
   /** 业务尝试一旦已排队，授权仍须复核，但有独立的停止与超时。 */
-  revalidate(phase?: 'launch'): Promise<void>;
+  revalidate(phase?: 'launch', requiredMode?: PermissionMode): Promise<void>;
 };
 
 /** An operation contract bound to its handler; created by `implement` in each module's `*.operations.ts`. */

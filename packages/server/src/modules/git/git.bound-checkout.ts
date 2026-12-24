@@ -1,4 +1,4 @@
-import { AppError, type CodeLocation, ErrorCode } from '@aw/shared';
+import { AppError, type CodeLocation, ErrorCode, type PermissionMode } from '@aw/shared';
 import type { OperationExecution } from '../../core/operations/operations.ts';
 import { checkoutIdentity, type ResolveCheckout } from './git.checkout.ts';
 
@@ -58,12 +58,14 @@ export function specialistLaunch(
   checkout: BoundCheckout | undefined,
   execution: OperationExecution | undefined,
   onChecked: (current: CodeLocation) => void,
+  requiredMode?: () => PermissionMode,
 ) {
   if (!checkout && !execution) return {};
   return {
     async beforeLaunch() {
-      await execution?.revalidate('launch');
       await checkout?.revalidate(onChecked);
+      // 权限来自独立业务对象，排队或恢复期间可能与当前发起人不再匹配。
+      await execution?.revalidate('launch', requiredMode?.());
     },
   };
 }

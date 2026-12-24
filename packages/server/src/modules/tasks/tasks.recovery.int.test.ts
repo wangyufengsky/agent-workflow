@@ -120,6 +120,11 @@ describe('重启恢复（03 §2.1、09 §3）', () => {
       if (!physical) throw new Error('Missing executor session');
       const revoked = { permission: MCP_TOOL_PREFIX + McpToolName.GetTaskDiff, pattern: '*', action: 'deny' } as const;
       const external = { ...revoked, permission: 'fixture_external' };
+      const missing = legacy
+        ? physical.permission.filter(
+            (r) => r.permission.startsWith(MCP_TOOL_PREFIX) && r.permission !== revoked.permission,
+          )
+        : [];
       if (legacy) physical.permission = physical.permission.filter((r) => !r.permission.startsWith(MCP_TOOL_PREFIX));
       physical.permission.push(revoked, external);
       const saved = [...physical.permission];
@@ -132,18 +137,17 @@ describe('重启恢复（03 §2.1、09 §3）', () => {
       fake.enqueue(script().callTool('submit_result', { summary: 'Used staging' }), locate);
       const done = nodeReaches(t, 'locate', 'done');
       // OpenCode 1.19.0 追加更新，沿用原授权和中途的独立撤权。
-      const update = vi.spyOn(fake, 'setPermissions').mockImplementationOnce(async ({ sessionId, permission }) => {
+      const update = vi.spyOn(fake, 'setPermissions').mockImplementation(async ({ sessionId, permission }) => {
         expect(sessionId).toBe(session);
         physical.permission.push(...permission);
       });
       try {
         await t.call(resolveInboxOp, { id: question?.id ?? '', response: { answer: 'staging' } });
         await done;
-        expect(update).toHaveBeenCalledTimes(legacy ? 1 : 0);
       } finally {
         update.mockRestore();
       }
-      expect(physical.permission.slice(0, saved.length)).toEqual(saved);
+      expect(physical.permission).toEqual([...saved, ...missing]);
       expect(physical.permission).toContainEqual({
         ...revoked,
         permission: MCP_TOOL_PREFIX + McpToolName.SubmitAnswer,
