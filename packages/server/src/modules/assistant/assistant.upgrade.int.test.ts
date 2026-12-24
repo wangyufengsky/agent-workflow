@@ -22,6 +22,7 @@ import {
   listGitReviewsOp,
   listSessionTimersOp,
   MCP_ASSISTANT_TOOL_PREFIX,
+  MCP_SESSION_ARG,
   McpToolName,
   OPENCODE_AGENT_NAME,
   SessionScheduleStatus,
@@ -150,11 +151,14 @@ async function legacyReview(dir: string) {
     raw.close();
   }
   const link = { callId: 'original', tool: `${MCP_ASSISTANT_TOOL_PREFIX}gitReviews_start` };
+  // 旧桥接的工具事件带会话元信息，独立的确认卡只存业务参数。
+  const request = { ...input, [MCP_SESSION_ARG]: 'old-session' };
   const output = JSON.stringify({ status: 'needs_confirmation', confirmation_id: 'approval' });
   const entries = [
-    { seq: 1, ts: 1, kind: Kind.UserMessage, data: { text: '审查项目修改' } },
-    { seq: 2, ts: 2, messageId: 'm', kind: Kind.ToolCall, data: { ...link, input } },
-    { seq: 3, ts: 3, messageId: 'm', kind: Kind.ToolResult, data: { ...link, status: 'completed', output } },
+    { seq: 1, ts: 1, messageId: 'user', kind: Kind.UserMessage, data: { text: '审查项目修改' } },
+    { seq: 2, ts: 2, messageId: 'm', kind: Kind.ToolCall, data: { ...link, input: request } },
+    { seq: 3, ts: 3, kind: Kind.Confirmation, data: { confirmationId: 'approval' } },
+    { seq: 4, ts: 4, messageId: 'm', kind: Kind.ToolResult, data: { ...link, status: 'completed', output } },
   ];
   const history = join(backup, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR);
   await mkdir(history, { recursive: true });
@@ -201,6 +205,7 @@ it('0082 的直连审查卡保留主目录语义。升级后不随当前隔离�
       operationId: startGitReviewOp.id,
       input,
     });
+    expect(card?.input).toEqual(input);
     expect(card).not.toHaveProperty('gitTarget');
     t.fake.enqueue(script().callTool(McpToolName.SubmitFindings, { summary: '已核对', findings: [] }), {
       agent: OPENCODE_AGENT_NAME.code_reviewer,
