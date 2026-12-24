@@ -263,7 +263,11 @@ test('项目设计从项目页新建，逐章跟随与自由阅读，搜索下�
   await page.getByRole('link', { name: '查看项目设计', exact: true }).click();
   await expect(page.getByRole('main').getByRole('heading', { name: '项目设计', exact: true })).toBeVisible();
   await expect(nav.getByRole('link', { name: '项目设计', exact: true })).toHaveCount(0);
-  await nav.getByRole('button', { name: '项目信息与操作 · 退款服务', exact: true }).click();
+  await nav
+    .getByTitle(project.repoPath, { exact: true })
+    .locator('..')
+    .getByRole('button', { name: '项目信息与操作 · 退款服务', exact: true })
+    .click();
   await expect(nav.getByRole('link', { name: '项目设计', exact: true })).toHaveAttribute(
     'href',
     new RegExp('projectId=' + project.id),
