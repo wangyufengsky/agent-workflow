@@ -106,7 +106,7 @@ import type { CheckoutApproval } from './assistant.checkout-approval.ts';
 import { assertDelegationScope, jobFor, preserveDelegationScope } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
-import { continuationBudget, fitContinuation } from './assistant.continuation-budget.ts';
+import { continuationBudget, continuationModel, fitContinuation } from './assistant.continuation-budget.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
 import { deliveryApproval } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
@@ -806,22 +806,45 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         );
     }
     const requestText = [...updates, ...(input.source === 'user' ? [input.text, section] : [])].join('\n\n');
+    const transfer = continuation?.consumedAt === null && continuation.handoffText !== '';
+    const currentModel =
+      turn.selectedModel ??
+      (transfer ? await continuationModel(opencode, turn.directory, model, turn.delegation.signal) : undefined);
+    // 续接和必读资源必须从同一次可见工具计量中扣减，避免在当前回合重复加载模型目录。
+    const toolTokens =
+      transfer && currentModel
+        ? await deps.skills.toolTokens(
+            false,
+            sessionId,
+            turn.directory,
+            `${currentModel.providerId}/${currentModel.modelId}`,
+          )
+        : undefined;
     const systemText = turn.skills?.prompt
       ? await turn.skills.prompt(baseSystem, {
           sessionId,
           directory: turn.directory,
           model,
-          selected: turn.selectedModel,
+          selected: currentModel,
+          toolTokens,
           text: requestText,
           execution: false,
           signal: turn.delegation.signal,
         })
       : baseSystem;
 
-    if (continuation?.consumedAt === null && continuation.handoffText) {
+    if (transfer) {
       handoff = fitContinuation(
         continuation.handoffText,
-        await continuationBudget(opencode, turn.directory, model, systemText, requestText),
+        await continuationBudget(
+          opencode,
+          turn.directory,
+          model,
+          systemText,
+          requestText,
+          toolTokens,
+          currentModel ?? null,
+        ),
       );
     }
     assertActive();
@@ -1732,7 +1755,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       development.runtime(c);
       return c;
     },
-    findBySession: (sessionId: string): Conversation | undefined => repo.findBySession(sessionId),
+    findBySession(sessionId: string): Conversation | undefined {
+      // 运行时重建后原生 ID 可能与旧记录碰撞。活跃桥接只认正在接收该会话事件的主体。
+      const bound = sessions.get(sessionId);
+      if (!bound) return repo.findBySession(sessionId);
+      const current = repo.findConversation(bound);
+      return current?.opencodeSessionId === sessionId ? current : undefined;
+    },
     developmentRole(id: string) {
       return (live.get(id)?.turn?.agent ?? agentOf(get(id)))?.role;
     },

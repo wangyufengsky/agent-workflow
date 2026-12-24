@@ -10087,6 +10087,8 @@ exports[`opencode 配置生成 > 注入两套 MCP、基础与临时 agent 与 br
         "*": "deny",
         "agent-workflow-app_*": "allow",
         "agent-workflow-app_analyze_image": "allow",
+        "agent-workflow-app_app_call": "allow",
+        "agent-workflow-app_app_tools": "allow",
         "agent-workflow-app_browser_open": "allow",
         "agent-workflow-app_browser_read": "allow",
         "agent-workflow-app_browser_screenshot": "allow",
@@ -10127,6 +10129,8 @@ exports[`opencode 配置生成 > 注入两套 MCP、基础与临时 agent 与 br
       "permission": {
         "*": "deny",
         "agent-workflow-app_analyze_image": "allow",
+        "agent-workflow-app_app_call": "allow",
+        "agent-workflow-app_app_tools": "allow",
         "agent-workflow-app_browser_open": "allow",
         "agent-workflow-app_browser_read": "allow",
         "agent-workflow-app_browser_screenshot": "allow",
@@ -10164,6 +10168,8 @@ exports[`opencode 配置生成 > 注入两套 MCP、基础与临时 agent 与 br
       "permission": {
         "*": "deny",
         "agent-workflow-app_analyze_image": "allow",
+        "agent-workflow-app_app_call": "allow",
+        "agent-workflow-app_app_tools": "allow",
         "agent-workflow-app_browser_open": "allow",
         "agent-workflow-app_browser_read": "allow",
         "agent-workflow-app_browser_screenshot": "allow",
