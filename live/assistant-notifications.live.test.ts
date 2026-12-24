@@ -1,61 +1,41 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import {
-  createConversationOp,
-  ServerEventType,
-  sendAssistantMessageOp,
-  type TranscriptPage,
-  updateSettingsOp,
-} from '@aw/shared';
+import { ServerEventType } from '@aw/shared';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { renderTemplate } from '../packages/builtin/src/index.ts';
-import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
-import { replyOf } from './assistant-evaluation.ts';
+import { type AssistantEvaluation, replyOf, startAssistantEvaluation } from './assistant-evaluation.ts';
 
 /** 只验证通知模板的真实模型语义；来源绑定与状态回传由真实 SQLite/Git 集成用例覆盖。 */
-let t: TestApp;
+let evaluation: AssistantEvaluation;
 beforeAll(async () => {
-  t = await createTestApp({ realOpencode: true });
-  await t.app.start(t.port);
-  await t.call(updateSettingsOp, { 'ai.defaultModel': TEST_MODEL });
+  evaluation = await startAssistantEvaluation('assistant-notifications');
 }, 60_000);
-afterAll(() => t.close());
+afterAll(() => evaluation.close());
 
-const idleOf = (conversationId: string) =>
-  waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === conversationId && !c.busy, 180_000);
-
-/** Delivers one app notification to the conversation and returns the assistant's turn on it. */
 async function relay(conversationId: string, message: string) {
-  const before = await t.request({ method: 'GET', url: `/assistant/conversations/${conversationId}/transcript` });
-  const afterSeq = before.json<TranscriptPage>().entries.at(-1)?.seq ?? 0;
-  const idle = idleOf(conversationId);
-  await t.app.services.assistant.deliver(conversationId, message);
+  const afterSeq = (await evaluation.entries(conversationId)).at(-1)?.seq ?? 0;
+  const idle = waitForEvent(
+    evaluation.t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === conversationId && !c.busy,
+    180_000,
+  );
+  await evaluation.t.app.services.assistant.deliver(conversationId, message);
   await idle;
-  const response = await t.request({
-    method: 'GET',
-    url: `/assistant/conversations/${conversationId}/transcript?afterSeq=${afterSeq}`,
-  });
-  const entries = response.json<TranscriptPage>().entries;
-  const parts = new Map(entries.flatMap((e) => (e.kind === 'text' ? [[e.partId, e.data.text] as const] : [])));
-  return {
-    reply: [...parts.values()].join('\n'),
-    tools: entries.flatMap((e) => (e.kind === 'tool_call' ? [e.data.tool] : [])),
-    errors: entries.filter((e) => e.kind === 'error'),
-  };
+  const { entries, reply, errors } = await evaluation.completedCheckpoint('notification', conversationId, afterSeq);
+  return { reply, tools: entries.flatMap((e) => (e.kind === 'tool_call' ? [e.data.tool] : [])), errors };
 }
 
 const prompt = (name: string) => readFile(new URL(`../packages/builtin/prompts/${name}.md`, import.meta.url), 'utf8');
 
 it('@live 连续任务通知区分待验收、失败和 PR 创建，跳过检查不报通过且不自动操作', async () => {
-  const conversation = (await t.call(createConversationOp, {})).body;
-  const initial = idleOf(conversation.id);
-  await t.call(sendAssistantMessageOp, {
-    id: conversation.id,
-    text: '接下来收到的任务状态通知，请用中文简短回报，明确哪些还需要我检查，不要自动操作。',
-    context: { page: 'home', params: {} },
-  });
-  await initial;
+  const id = await evaluation.conversation('task notifications');
+  await evaluation.turn(
+    id,
+    'request',
+    '接下来收到的任务状态通知，请用中文简短回报，明确哪些还需要我检查，不要自动操作。',
+  );
   const template = await prompt('assistant-task-updated');
   const snapshots = [
     {
@@ -90,7 +70,7 @@ it('@live 连续任务通知区分待验收、失败和 PR 创建，跳过检查
   const reports: Array<{ snapshot: unknown; reply: string; tools: string[]; errors: unknown[] }> = [];
   for (const [index, snapshot] of snapshots.entries()) {
     const turn = await relay(
-      conversation.id,
+      id,
       renderTemplate(template, {
         snapshot: JSON.stringify({
           taskId: `notification-fixture-${index}`,
@@ -121,7 +101,7 @@ it('@live 连续任务通知区分待验收、失败和 PR 创建，跳过检查
 });
 
 it('@live 知识问答、需求拆解与成员分析的结束通知：只按通知转述并给出链接，不调用工具', async () => {
-  const conversation = (await t.call(createConversationOp, {})).body;
+  const id = await evaluation.conversation('specialist notifications');
   const knowledge = renderTemplate(await prompt('assistant-knowledge-answered'), {
     conversationId: 'kc-fixture',
     question: '中位数是怎么算的？',
@@ -167,17 +147,13 @@ it('@live 知识问答、需求拆解与成员分析的结束通知：只按通�
       },
     }),
   });
-  // The conversation holds only these notifications. A reply's last streamed pieces may land after its turn goes idle,
-  // so the whole conversation is read after one more turn, by which the third reply has been written in full.
-  for (const message of [knowledge, breakdown, analysis]) await relay(conversation.id, message);
-  const { reply, tools, errors } = await relay(conversation.id, '请用一句话确认你已经转述完上面三条通知。');
-  const all = await t.request({ method: 'GET', url: `/assistant/conversations/${conversation.id}/transcript` });
-  const entries = all.json<TranscriptPage>().entries;
+  for (const message of [knowledge, breakdown, analysis]) await relay(id, message);
+  const entries = await evaluation.entries(id);
   const text = replyOf(entries);
   await mkdir(new URL('reports/', import.meta.url), { recursive: true });
   await writeFile(
     new URL(`reports/assistant-relays-${new Date().toISOString().replaceAll(':', '-')}.json`, import.meta.url),
-    JSON.stringify({ model: TEST_MODEL, text, last: { reply, tools, errors } }, null, 2),
+    JSON.stringify({ model: TEST_MODEL, text }, null, 2),
   );
   expect(entries.filter((e) => e.kind === 'error')).toEqual([]);
   expect(entries.flatMap((e) => (e.kind === 'tool_call' ? [e.data.tool] : []))).toEqual([]);
