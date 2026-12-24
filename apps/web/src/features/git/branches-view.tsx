@@ -59,7 +59,7 @@ function Compare({
           pending={review.isPending}
           onClick={() =>
             review.mutate(
-              { target: { kind: GitReviewTarget.Range, from, to } },
+              { target: { kind: GitReviewTarget.Range, from: diff.data.resolvedFrom, to: diff.data.resolvedTo } },
               { onSuccess: (started) => onOpenReview(started.id) },
             )
           }
@@ -68,7 +68,10 @@ function Compare({
         </Button>
       </div>
       {review.isError && <ErrorState error={review.error} />}
-      <DiffBrowser files={diff.data.files} fileQuery={gitDiffFileQuery(projectId, from, to)} />
+      <DiffBrowser
+        files={diff.data.files}
+        fileQuery={gitDiffFileQuery(projectId, diff.data.resolvedFrom, diff.data.resolvedTo)}
+      />
     </div>
   );
 }

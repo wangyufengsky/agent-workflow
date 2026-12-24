@@ -9,6 +9,7 @@ import {
   scheduleFrequencySchema,
 } from '@aw/shared';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import { z } from 'zod';
 import { CONFIRMATION_COPY, INPUT_REF_LABEL } from '../../copy/assistant.ts';
 import { FUNCTIONAL_TEST_COPY } from '../../copy/functional-testing.ts';
@@ -221,13 +222,21 @@ function RefValue({ kind, value, taskId }: { kind: InputRef; value: unknown; tas
  * An operation's input in words (15 §4): ids become the objects' names under their kind, fields their labels, enum
  * values their copy. Shared by the confirmation card and the action row of a call that ran without one.
  */
-export function InputSummary({ operation, input }: { operation: OperationContract; input: Input }) {
+export function InputSummary({
+  operation,
+  input,
+  children,
+}: {
+  operation: OperationContract;
+  input: Input;
+  children?: ReactNode;
+}) {
   const fields = Object.entries(input).filter(([field, value]) => {
     if (operation.id === createDeckOp.id && field === 'materials' && Array.isArray(value) && !value.length)
       return false;
     return value !== undefined && field !== MCP_SESSION_ARG && field !== MCP_CALL_ARG;
   });
-  if (fields.length === 0) return null;
+  if (fields.length === 0 && !children) return null;
   const taskField = Object.entries(operation.refs ?? {}).find(([, kind]) => kind === InputRef.Task)?.[0];
   const taskId = taskField === undefined ? undefined : input[taskField];
   return (
@@ -274,6 +283,7 @@ export function InputSummary({ operation, input }: { operation: OperationContrac
           </div>
         );
       })}
+      {children}
     </dl>
   );
 }

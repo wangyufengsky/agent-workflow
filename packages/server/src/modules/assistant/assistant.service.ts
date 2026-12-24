@@ -17,6 +17,7 @@ import {
   type AssistantUsageDTO,
   type AttachmentDTO,
   AttachmentOwnerKind,
+  assistantToolName,
   type BashGrant,
   type ChartSpec,
   DEVELOPMENT_AGENT_NAME,
@@ -72,7 +73,7 @@ import {
   type NewTranscriptEntry,
   type SessionView,
 } from '../attempts/index.ts';
-import { type RepoLocks, readStatus } from '../git/index.ts';
+import type { RepoLocks } from '../git/index.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
 import {
   type AssistantPrompt,
@@ -98,6 +99,7 @@ import {
 import { decidePermission, grantKey, type PermissionReviewer, scopedRules } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
+import type { CheckoutApproval } from './assistant.checkout-approval.ts';
 import { assertDelegationScope, jobFor, preserveDelegationScope } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
@@ -119,6 +121,7 @@ import { createAssistantUsage } from './assistant.usage.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
 import { readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
+  workspaceOccupied(id: string | undefined, directory: string): boolean;
   workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<PermissionRule[]>;
   locks: RepoLocks;
   permissionReviewer: PermissionReviewer;
@@ -162,7 +165,7 @@ type Turn = PeerTurn & {
   compacting?: boolean;
   delegation: AbortController;
   intent: string;
-  delivery?: ReturnType<typeof deliveryApproval>;
+  delivery?: Awaited<ReturnType<typeof deliveryApproval>>;
   source: 'user' | 'app';
   sourceSeq?: number;
   confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
@@ -308,7 +311,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const c = get(id);
     return c.workspaceId === null ? filesDir(id) : development.runtime(c);
   }
-  const terminals = createTerminals(opencode, workspaceOf, runDirectory);
+  const terminals = createTerminals(opencode, workspaceOf, (id) => development.forTerminal(get(id)));
   const history = createAssistantHistory({
     writes: development.writes,
     db,
@@ -879,6 +882,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (!readyMessages(id).some((m) => m.kind !== 'context')) return;
     const c = get(id);
     if (c.archived) return;
+    // 确认结果已经写入卡片。失效或待信任的工作区不能启动新回合，保留回执供合法接续。
+    if (c.workspaceId) {
+      const workspace = development.info(c.workspaceId);
+      if (
+        workspace.status !== DevelopmentWorkspaceStatus.Ready ||
+        (!workspace.trusted && workspace.configSources.length)
+      )
+        return;
+    }
     const state = liveOf(id);
     await runTurn(c, 'app', async (model, turn) => {
       const sessionId = await sessionOf(c);
@@ -1453,9 +1465,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     onBeforeRemove(cleanup: typeof beforeRemove) {
       beforeRemove = cleanup;
     },
-    takeDelivery(id: string, operationId: string, input: Record<string, unknown>) {
+    takeDelivery(id: string, operationId: string, input: Record<string, unknown>, approval?: CheckoutApproval) {
       const turn = live.get(id)?.turn;
-      if (turn && !turn.delegation.signal.aborted) return turn.delivery?.(operationId, input);
+      if (turn && !turn.delegation.signal.aborted) return turn.delivery?.(operationId, input, approval);
     },
     async approveOperation(id: string, operationId: string, risk: OperationRisk, input: Record<string, unknown>) {
       if (risk === OperationRisk.Read) return true;
@@ -1595,6 +1607,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     excelSkills(c: Conversation, signal?: AbortSignal) {
       const { runtime, context } = skillSession(c, signal, true);
       return runtime.excel(context);
+    },
+    recordOf: get,
+    verifyOperation(id: string, contract: OperationContract) {
+      const c = get(id);
+      if (c.workspaceId === null) return c;
+      const agent = agentOf(c);
+      if (
+        !agent ||
+        (agent.role !== DevelopmentRole.Build &&
+          !developmentReadMcp.some((name) => name === assistantToolName(contract.id)))
+      )
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'The selected role no longer allows this operation');
+      assertDelegationScope(db, id, agent.role, c.permissionMode);
+      development.runtime(c);
+      return c;
     },
     findBySession: (sessionId: string): Conversation | undefined => repo.findBySession(sessionId),
     mayUseTool(c: Conversation, name: string) {
@@ -2062,15 +2089,14 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           state.attached.clear();
           if (delivery) {
             const workspace = workspaceOf(id);
-            const branch =
-              delivery.mode === 'local' || delivery.mode === 'commit'
-                ? null
-                : (await readStatus(workspace.directory, { readOnly: true, includeUntracked: false })).branch;
-            turn.delivery = deliveryApproval(
-              delivery,
-              workspace.projectId,
-              branch === workspace.branch ? branch : null,
-            );
+            const source = await development.resolveCheckout(workspace.projectId, workspace.id);
+            if (source.branch === workspace.branch)
+              turn.delivery = await deliveryApproval(
+                delivery,
+                workspace.projectId,
+                deps.projects.getRecord(workspace.projectId).repoPath,
+                source,
+              );
           }
           turn.intent = plan?.proposal.requirement ?? text;
           turn.command = selectedCommand;

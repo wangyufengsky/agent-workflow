@@ -16,7 +16,7 @@ import {
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { Logger } from '../../core/logger.ts';
-import { branchExists, listWorktrees, type RepoLocks, resolveCommit, runGit } from '../git/index.ts';
+import { branchExists, checkoutIdentity, listWorktrees, type RepoLocks, resolveCommit, runGit } from '../git/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createWorktreesRepo, type Worktree } from './worktrees.repo.ts';
 
@@ -70,22 +70,36 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
 
   function move(worktree: Worktree, event: WorktreeEvent, changes: { error?: string; removedAt?: number | null } = {}) {
     const to = transition(worktreeMachine, worktree.status, event);
-    repo.updateStatus(worktree.id, worktree.status, to, changes);
+    const identity = event === WorktreeEvent.Created ? checkoutIdentity(worktree.path) : undefined;
+    if (identity === null)
+      throw new AppError(ErrorCode.WorktreeCreateFailed, 'Missing worktree registration', { path: worktree.path });
+    repo.updateStatus(worktree.id, worktree.status, to, { ...changes, ...(identity && { identity }) });
     log.info({ taskId: worktree.taskId, from: worktree.status, to, event }, 'worktree transition');
     return mustFind(worktree.id);
   }
 
+  function assertIdentity(path: string, expected: string | null) {
+    if (existsSync(path) && (!expected || checkoutIdentity(path) !== expected)) {
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The registered checkout was replaced', { path });
+    }
+  }
   async function removeCheckout(cwd: string, path: string): Promise<void> {
     if (existsSync(path)) await runGit(['worktree', 'remove', '--force', path], { cwd });
     else await runGit(['worktree', 'prune'], { cwd });
   }
 
-  async function removeSnapshot(worktree: Worktree): Promise<void> {
+  async function removeSnapshot(worktree: Worktree, revalidate?: () => Promise<void>): Promise<void> {
     const cwd = worktree.oldRepoPath;
     if (cwd === null) return;
     const path = comparisonSnapshotPath(worktree);
+    const stamp = worktree.oldIdentity ?? checkoutIdentity(path);
     await locks.run(cwd, async () => {
-      if ((await listWorktrees(cwd)).some((entry) => entry.path === path)) {
+      const registered = (await listWorktrees(cwd)).find((entry) => entry.path === path);
+      await revalidate?.();
+      if (registered) {
+        assertIdentity(path, stamp);
+        if (registered.branch !== null)
+          throw new AppError(ErrorCode.GitBranchInUse, 'Comparison tree is no longer detached', { path });
         await runGit(['worktree', 'remove', '--force', path], { cwd });
       } else if (existsSync(path)) {
         // 尚未完成 Git 注册的目录只应为空。保留后来写入的任何内容。
@@ -122,16 +136,31 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
       // 清理由独占建立的目录授权；同一个提交或预先存在的路径都不证明归属。
       repo.recordComparisonDirectory(worktree.id, cwd);
       await runGit(['worktree', 'add', '--detach', path, commit], { cwd });
+      const stamp = checkoutIdentity(path);
+      if (!stamp) throw new AppError(ErrorCode.WorktreeCreateFailed, 'Missing comparison checkout', { path });
+      repo.recordComparisonDirectory(worktree.id, cwd, stamp);
     });
   }
 
-  async function remove(worktree: Worktree, options: { repoPath: string; deleteBranch: boolean }): Promise<void> {
+  async function remove(
+    worktree: Worktree,
+    options: { repoPath: string; deleteBranch: boolean; revalidate?: () => Promise<void> },
+  ): Promise<void> {
+    const stamp = worktree.identity ?? checkoutIdentity(worktree.path);
     const removing = move(worktree, WorktreeEvent.Remove);
     try {
       for (const listener of beforeRemove) await listener(removing);
-      await removeSnapshot(removing);
+      await removeSnapshot(removing, options.revalidate);
       await locks.run(options.repoPath, async () => {
         const cwd = options.repoPath;
+        const registered = (await listWorktrees(cwd)).find((entry) => entry.path === removing.path);
+        await options.revalidate?.();
+        assertIdentity(removing.path, stamp);
+        if (existsSync(removing.path) && registered?.branch !== removing.branch)
+          throw new AppError(ErrorCode.GitBranchInUse, 'The task is no longer on its registered branch', {
+            path: removing.path,
+            branch: removing.branch,
+          });
         await removeCheckout(cwd, removing.path);
         if (options.deleteBranch && (await branchExists(cwd, removing.branch))) {
           await runGit(['branch', '-D', removing.branch], { cwd });
@@ -156,6 +185,9 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
     },
     listByTasks: (taskIds: readonly string[]) => repo.listByTasks(taskIds),
     taskAt: repo.taskAt,
+    owns: (path: string) =>
+      repo.owns(path) ||
+      (path.endsWith('-old') && repo.comparisonSources().some((row) => comparisonSnapshotPath(row) === path)),
     findByTask: (taskId: string): Worktree | undefined => repo.findByTask(taskId),
     listByProject: (projectId: string): Worktree[] => repo.listByProject(projectId),
 
@@ -189,6 +221,8 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
           path,
           branch,
           oldRepoPath: null,
+          identity: null,
+          oldIdentity: null,
           baseCommit: commit,
           status: WorktreeStatus.Creating,
           error: null,
@@ -247,7 +281,10 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
 
     /** 创建失败时记录的只是预定路径和分支。重试保留现场，由 git 自己检查名称占用。 */
     async recoverPreparation(worktree: Worktree, repoPath: string): Promise<Worktree | undefined> {
-      if (worktree.status === WorktreeStatus.Ready) return worktree;
+      if (worktree.status === WorktreeStatus.Ready) {
+        if (worktree.identity) assertIdentity(worktree.path, worktree.identity);
+        return worktree;
+      }
       if (worktree.status === WorktreeStatus.Creating) {
         const ready = await locks.run(repoPath, async () => {
           const registered = (await listWorktrees(repoPath)).find((entry) => entry.path === worktree.path);
