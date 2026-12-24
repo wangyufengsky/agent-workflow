@@ -19,16 +19,36 @@ import {
   TranscriptEntryKind,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
-import { script } from '../../../test/fakes/fake-opencode.ts';
+import { createFakeOpencode, script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { OpencodeEventType, ToolCallStatus } from '../opencode/index.ts';
+
+const delivery = [
+  { scenario: '正常记录', extra: 0 },
+  { scenario: '正常记录', extra: ASSISTANT_RECOVERY_ENTRIES },
+  { scenario: '缺少终态', extra: 0 },
+  { scenario: '工具 SSE 丢失', extra: 0 },
+] as const;
 
 for (const permissionMode of [PermissionMode.Ask, PermissionMode.Full])
-  it.each([0, ASSISTANT_RECOVERY_ENTRIES])(
-    `P6 ${permissionMode} 重启前追加 %i 条历史，同一次已处理的调用不能重新发起审查`,
-    async (extra) => {
-      let t = await createTestApp();
+  it.each(delivery)(
+    `P6 ${permissionMode} $scenario，重启前追加 $extra 条历史，同一次已处理的调用不能重新发起审查`,
+    async ({ extra, scenario }) => {
+      // 保留原生消息和 MCP 请求。仅模拟 SSE 在抵达 AW 前中断。
+      const native = createFakeOpencode();
+      const subscribe = native.subscribe.bind(native);
+      const wrapper = MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL;
+      native.subscribe = (listener) =>
+        subscribe((event) => {
+          if (event.type === OpencodeEventType.Tool && event.tool === wrapper) {
+            if (scenario === '工具 SSE 丢失') return;
+            if (scenario === '缺少终态' && event.status !== ToolCallStatus.Running) return;
+          }
+          listener(event);
+        });
+      let t = await createTestApp({ fake: native });
       try {
         const { project, b } = await threeCheckouts(t);
         const { id } = b;
@@ -55,18 +75,28 @@ for (const permissionMode of [PermissionMode.Ask, PermissionMode.Full])
         t.fake.enqueue(script().callDeferredTool(name, args));
         await send('审查这里的修改');
         await t.fake.settled();
-        const calls = () =>
-          t.app.services.assistant
+        native.subscribe = subscribe;
+        const sessionId = t.app.services.assistant.recordOf(id).opencodeSessionId;
+        if (!sessionId) throw new Error('Missing native session');
+        const messages = await native.sessionMessages({ sessionId, directory: b.directory });
+        const calls = messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === 'tool' && p.tool === wrapper ? [p] : [])),
+        );
+        expect(calls).toHaveLength(1);
+        const [original] = calls;
+        if (!original) throw new Error('Missing original review call');
+        const { callID: callId } = original;
+        expect(original.state).toMatchObject({ status: 'completed', input: { name, args } });
+        if (scenario !== '工具 SSE 丢失') {
+          const projected = t.app.services.assistant
             .history(id)
             .entries.flatMap((e) =>
               e.kind === TranscriptEntryKind.ToolCall && e.data.tool === MCP_ASSISTANT_TOOL_PREFIX + name
                 ? [e.data.callId]
                 : [],
             );
-        const [callId] = calls();
-        expect(calls()).toHaveLength(1);
-        const sessionId = t.app.services.assistant.recordOf(id).opencodeSessionId;
-        if (!sessionId || !callId) throw new Error('Missing native identity');
+          expect(projected).toEqual([callId]);
+        }
         if (permissionMode === PermissionMode.Ask) {
           const [card] = await cards();
           if (!card) throw new Error('Missing review approval');
