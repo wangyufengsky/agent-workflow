@@ -1,78 +1,54 @@
-import { randomUUID } from 'node:crypto';
-import { BuiltinRoleKey, EMPTY_SECTION, PromptName, type Prompts, renderTemplate } from '@aw/builtin';
+import { BuiltinRoleKey } from '@aw/builtin';
 import {
   ACTIVE_ATTEMPT_STATUSES,
   AppError,
   type AttemptDTO,
   AttemptKind,
   AttemptStatus,
-  DESIGN_IMPACT_PROMPT_MAX_BYTES,
-  type DiffFile,
-  type DiffSide,
+  DiffSide,
   ErrorCode,
   type GitFindingStatus,
   type GitReviewDTO,
   GitReviewTarget,
   type GitReviewTargetInput,
-  type ProjectDTO,
   ServerEventType,
   SessionAgent,
   type SubmitFindingsInput,
 } from '@aw/shared';
-import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { AttemptsService } from '../attempts/index.ts';
-import type { createDesignsRepo, createReviewKnowledgeReader } from '../designs/index.ts';
-import { screenDesignImpact } from '../designs/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { SettingsService } from '../settings/index.ts';
-import { buildGitComparison, mergeGitComparison, renderGitComparison } from './git-reviews.comparison.ts';
+import { inspectWorktree, resolveReviewCheckout } from './git-reviews.checkout.ts';
+import { mergeGitComparison } from './git-reviews.comparison.ts';
 import {
   readReviewEvidence,
-  recordWorktreeFiles,
   validateComparisonPaths,
   validateReviewImpacts,
   worktreeChanged,
 } from './git-reviews.evidence.ts';
 import { exportGitReviewReport } from './git-reviews.exporter.ts';
-import { renderDesignImpact } from './git-reviews.impact.ts';
+import { prepareReview, type ReviewPreparation, reviewPatterns } from './git-reviews.prepare.ts';
 import { createGitReviewsRepo, type Review } from './git-reviews.repo.ts';
-import { readCommands, resolveTarget, validateFindings } from './git-reviews.target.ts';
+import { validateFindings } from './git-reviews.target.ts';
 
-export type GitReviewsServiceDeps = {
+export type GitReviewsServiceDeps = ReviewPreparation & {
   db: Db;
-  designs: Pick<ReturnType<typeof createDesignsRepo>, 'findDesign'>;
-  readKnowledge: ReturnType<typeof createReviewKnowledgeReader>;
   unit: UnitOfWork;
-  clock: Clock;
   attempts: AttemptsService;
   projects: ProjectsService;
   roles: RolesService;
   settings: SettingsService;
-  prompts: Prompts;
 };
 
 /** Prefix of the opencode session titles of reviews (the titles show only in opencode). */
 const SESSION_TITLE_PREFIX = 'Review';
 
-/** What the reviewer is told it looks at (27 §4.3). */
-const SCOPE: Record<GitReviewTarget, (label: string) => string> = {
-  [GitReviewTarget.Worktree]: (label) => `The uncommitted changes in the main worktree (branch ${label}).`,
-  [GitReviewTarget.Commit]: (label) => `Commit ${label}.`,
-  [GitReviewTarget.Branch]: (label) => `Branch ${label}, from where it left the project's default branch.`,
-  [GitReviewTarget.Range]: (label) => `The changes ${label}.`,
-  [GitReviewTarget.Compare]: (label) =>
-    `Compare the two frozen endpoints ${label} directly. Trace business changes against both versions.`,
-};
-
-const fileLine = (f: DiffFile) =>
-  `- ${f.oldPath ? `\`${f.oldPath}\` → ` : ''}\`${f.path}\` (${f.status}${f.additions === null ? ', binary' : `, +${f.additions} −${f.deletions ?? 0}`})`;
-
 /** AI reviews in the Git workbench (27 §4, D109): read-only attempts that report structured findings. */
 export function createGitReviewsService(deps: GitReviewsServiceDeps) {
-  const { unit, clock, attempts, projects, roles, settings, prompts } = deps;
+  const { unit, clock, attempts, projects, roles, settings } = deps;
   const repo = createGitReviewsRepo(deps.db);
 
   function mustFind(id: string): Review {
@@ -81,14 +57,13 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
     return review;
   }
 
-  function patterns(designId: string | null) {
-    return designId === null ? [] : (deps.designs.findDesign(designId)?.excludePatterns ?? []);
-  }
-
   function evidencePatterns(review: Review) {
-    const current = patterns(review.designId);
+    // 设计可独立更新或删除，复查不能因此放开启动时已排除的文件。
+    const current = [
+      ...new Set([...(review.checkout?.excludePatterns ?? []), ...reviewPatterns(deps.designs, review.designId)]),
+    ];
     const fromId = review.comparison?.fromDesignId;
-    return { old: fromId && fromId !== review.designId ? patterns(fromId) : current, new: current };
+    return { old: fromId && fromId !== review.designId ? reviewPatterns(deps.designs, fromId) : current, new: current };
   }
 
   function toDto(review: Review): GitReviewDTO {
@@ -98,6 +73,11 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
       attemptId: review.attemptId,
       projectId: review.projectId,
       target: review.target,
+      ...(review.toSha === null &&
+        review.checkout && {
+          workspaceId: review.checkout.workspaceId,
+          workspaceKind: review.checkout.kind,
+        }),
       label: review.label,
       from: review.fromSha,
       to: review.toSha,
@@ -134,7 +114,7 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
    * Projects whose review is being started: between the check and the review's row, resolving the diff awaits git,
    * and a second request in that window would start a second (billable) session.
    */
-  const starting = new Set<string>();
+  const starting = new Map<string, string | undefined>();
 
   function assertIdle(projectId: string): void {
     if (starting.has(projectId)) {
@@ -148,87 +128,6 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
     }
   }
 
-  /** Resolves the diff, starts the review's attempt and records the review; the caller awaits the start. */
-  async function begin(project: ProjectDTO, input: GitReviewTargetInput, focus: string | undefined) {
-    const target = await resolveTarget(project.repoPath, project.defaultBranch, input);
-    if (target.files.length === 0 && target.target !== GitReviewTarget.Compare) {
-      throw new AppError(ErrorCode.ValidationFailed, 'There are no changes to review', {
-        issues: [{ path: ['target'], message: 'no changes' }],
-      });
-    }
-    const selection = await deps.readKnowledge(project.id, target.to, project.repoPath);
-    const comparison =
-      target.target === GitReviewTarget.Compare
-        ? buildGitComparison(
-            await deps.readKnowledge(project.id, target.from, project.repoPath),
-            selection,
-            target.files,
-          )
-        : undefined;
-    const screened = screenDesignImpact(selection, target.files);
-    const alignment = comparison ? `${renderGitComparison(comparison, DESIGN_IMPACT_PROMPT_MAX_BYTES / 2)}\n\n` : '';
-    const { context, truncated } = renderDesignImpact(
-      screened,
-      DESIGN_IMPACT_PROMPT_MAX_BYTES - Buffer.byteLength(alignment),
-    );
-    const snapshotId = selection.knowledge?.designId ?? null;
-    const files =
-      target.to === null
-        ? await recordWorktreeFiles(project.repoPath, target.files, patterns(snapshotId))
-        : target.files;
-    // 工作区取证期间用户可能删除设计，报告仍保留本次实际使用的匹配度和提交。
-    const designId = snapshotId !== null && deps.designs.findDesign(snapshotId) ? snapshotId : null;
-    const reviewer = roles.getByKey(BuiltinRoleKey.Reviewer);
-    const attemptId = randomUUID();
-    const started = attempts.start({
-      id: attemptId,
-      kind: AttemptKind.GitReview,
-      agent: SessionAgent.CodeReviewer,
-      projectId: project.id,
-      taskId: null,
-      nodeId: null,
-      roleId: reviewer.id,
-      directory: project.repoPath,
-      title: `${SESSION_TITLE_PREFIX} · ${project.name} · ${target.label}`,
-      model: reviewer.model ?? settings.get('ai.defaultModel'),
-      prompt: renderTemplate(prompts[PromptName.StartGitReview], {
-        projectName: project.name,
-        designImpact: alignment + context,
-        scope: SCOPE[target.target](target.label),
-        readCommands: readCommands(target),
-        files: target.files.map(fileLine).join('\n'),
-        focus: focus ?? EMPTY_SECTION,
-      }),
-    });
-    const review = {
-      id: randomUUID(),
-      projectId: project.id,
-      target: target.target,
-      label: target.label,
-      fromSha: target.from,
-      parent: target.parent,
-      toSha: target.to,
-      focus: focus ?? null,
-      attemptId,
-      files: files.map((file) => {
-        const paths = file.oldPath ? [file.path, file.oldPath] : [file.path];
-        const uncovered = paths.filter((path) => screened.uncoveredPathSet.has(path));
-        return uncovered.length ? { ...file, designUncovered: uncovered } : file;
-      }),
-      designId,
-      designSnapshotSha: selection.knowledge?.sourceSnapshot.commitSha ?? null,
-      designMatch: selection.match,
-      impactTruncated: truncated,
-      comparison,
-      createdAt: clock.now(),
-    };
-    unit.transact(() => {
-      repo.insert(review);
-      publish(review);
-    });
-    return { review, started };
-  }
-
   attempts.onSignal(({ type, attempt }) => {
     if (attempt.kind !== AttemptKind.GitReview) return;
     const review = repo.findByAttempt(attempt.id);
@@ -240,14 +139,21 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
     });
   });
 
+  const inspect = (review: Review) =>
+    inspectWorktree(deps.resolveCheckout, review, attempts.get(review.attemptId).directory);
+
   return {
+    // 取证期间尚无尝试行。插入后由统一的尝试占用检查接管。
+    occupiesWorkspace: (id: string) => [...starting.values()].includes(id),
     get: (id: string): GitReviewDTO => toDto(mustFind(id)),
     async detail(id: string): Promise<GitReviewDTO> {
       const review = mustFind(id);
       const dto = toDto(review);
-      if (review.toSha === null && dto.status === AttemptStatus.Succeeded) {
-        const { repoPath } = projects.getRecord(review.projectId);
-        dto.worktreeChanged = await worktreeChanged(repoPath, review, patterns(review.designId));
+      if (review.toSha === null) {
+        const source = await inspect(review);
+        dto.worktreeAvailable = source !== undefined;
+        if (source && dto.status === AttemptStatus.Succeeded)
+          dto.worktreeChanged = await worktreeChanged(source, review, evidencePatterns(review).new);
       }
       return dto;
     },
@@ -256,15 +162,38 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
       return repo.list(projectId, toSha).map(toDto);
     },
 
-    /** Starts a review of a diff; one review per project at a time, not counted in the scheduler (27 §4.3). */
+    /** 从解析到持久化按项目占位，报告与尝试同事务写入（27 §4.3）。 */
     async start(projectId: string, input: GitReviewTargetInput, focus: string | undefined): Promise<GitReviewDTO> {
       const project = projects.getRecord(projectId);
       attempts.requireReady();
       assertIdle(projectId);
-      starting.add(projectId);
+      const workspaceId = input.kind === GitReviewTarget.Worktree ? input.workspaceId : undefined;
+      starting.set(projectId, workspaceId);
       try {
-        const { review, started } = await begin(project, input, focus);
-        await started;
+        const { review, directory, prompt } = await prepareReview(deps, project, input, focus, workspaceId);
+        const reviewer = roles.getByKey(BuiltinRoleKey.Reviewer);
+        await attempts.start(
+          {
+            id: review.attemptId,
+            kind: AttemptKind.GitReview,
+            agent: SessionAgent.CodeReviewer,
+            projectId: project.id,
+            taskId: null,
+            nodeId: null,
+            roleId: reviewer.id,
+            directory,
+            beforeLaunch: async () => {
+              await resolveReviewCheckout(deps.resolveCheckout, review, directory, 'dispatch');
+            },
+            title: `${SESSION_TITLE_PREFIX} · ${project.name} · ${review.label}`,
+            model: reviewer.model ?? settings.get('ai.defaultModel'),
+            prompt,
+          },
+          () => {
+            repo.insert(review);
+            publish(review);
+          },
+        );
         return toDto(mustFind(review.id));
       } finally {
         starting.delete(projectId);
@@ -281,7 +210,12 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
     async submitFindings(attempt: AttemptDTO, input: SubmitFindingsInput): Promise<void> {
       const review = repo.findByAttempt(attempt.id);
       if (review === undefined) throw new Error(`Review attempt ${attempt.id} has no review`);
-      const { repoPath } = projects.getRecord(review.projectId);
+      const { directory: repoPath } = await resolveReviewCheckout(
+        deps.resolveCheckout,
+        review,
+        attempt.directory,
+        'dispatch',
+      );
       await validateFindings(repoPath, { from: review.fromSha, to: review.toSha, files: review.files }, input.findings);
       const exclusions = evidencePatterns(review);
       await validateReviewImpacts(repoPath, review, input, exclusions);
@@ -313,22 +247,25 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
       });
     },
 
-    evidence(id: string, path: string, side: DiffSide) {
+    async evidence(id: string, path: string, side: DiffSide) {
       const review = mustFind(id);
-      return readReviewEvidence(
-        projects.getRecord(review.projectId).repoPath,
-        review,
-        path,
-        side,
-        evidencePatterns(review),
-      );
+      // 冻结提交依然可从项目的对象库取证，只有未提交的新侧需要原工作树。
+      const directory =
+        review.toSha === null && side === DiffSide.New
+          ? (await inspect(review))?.directory
+          : projects.getRecord(review.projectId).repoPath;
+      return readReviewEvidence(directory, review, path, side, evidencePatterns(review));
     },
 
-    export(id: string, targetDir: string, overwrite?: boolean) {
-      const review = toDto(mustFind(id));
+    async export(id: string, targetDir: string, overwrite?: boolean) {
+      const record = mustFind(id);
+      const review = toDto(record);
       if (review.status !== AttemptStatus.Succeeded)
         throw new AppError(ErrorCode.StateTransitionInvalid, 'Only a completed review can be exported');
-      return exportGitReviewReport(review, projects.getRecord(review.projectId), targetDir, overwrite);
+      const project = projects.getRecord(review.projectId);
+      const sourceDirectory = attempts.get(review.attemptId).directory;
+      if (review.workspaceId) review.worktreeAvailable = (await inspect(record)) !== undefined;
+      return exportGitReviewReport(review, { ...project, sourceDirectory }, targetDir, overwrite);
     },
 
     /** Deleting a project (by the tasks module): no review may be running. */

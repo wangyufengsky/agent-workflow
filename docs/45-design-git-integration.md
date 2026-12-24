@@ -84,7 +84,7 @@
 - `branch`：固定 `<mergeBase(defaultBranch, branch)>..<branchHead>`；
 - `range`：**保留现有语义不变**，固定 `<mergeBase(from, to)>..<to>`（用于分支/PR 式增量审查）；
 - `compare`（新增）：**双版本端点对比**，直接固定用户选定的两个提交 `<commitOf(from)>..<commitOf(to)>`，不做 `mergeBase` 折算，确保源码 Diff、两端设计快照对齐和报告标题始终使用同一对 `(fromSha, toSha)`；
-- `worktree`：固定 `HEAD` + 当前未提交文件清单（`toSha = null`），并记录启动时的变更摘要；若审查结束后工作区文件继续变动，界面提示“工作区已变化”。
+- `worktree` 以所选工作树的 `HEAD`、分支、启动文件清单与可读文本哈希为基准（`toSha = null`）。下文的 `fresh` 选择、审查专员、证据与复查均使用这个工作树。后续改动提示“工作区已变化”。原工作树不可用时保留报告并提示无法核对，详见 [27 §4](27-git-workbench.md#42-审查对象)。
 
 ### 3.1 第一段：程序初筛（有界图扩散，零 AI）
 

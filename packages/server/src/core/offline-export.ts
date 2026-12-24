@@ -17,7 +17,7 @@ export function invalidExportTarget(message: string): never {
   throw new AppError(ErrorCode.ValidationFailed, message, { issues: [{ path: ['targetDir'], message }] });
 }
 
-function within(path: string, base: string): boolean {
+export function withinExportRoot(path: string, base: string): boolean {
   const rel = relative(base, path);
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`));
 }
@@ -38,7 +38,10 @@ export async function canonicalExportTarget(path: string, projectRoot: string | 
     const project = await canonicalCandidate(projectRoot);
     const localPaths = [join(project, 'docs', 'design'), join(project, '.git')];
     const protectedPaths = [...localPaths, ...(await Promise.all(localPaths.map(canonicalCandidate)))];
-    if (within(project, target) || protectedPaths.some((path) => within(target, path) || within(path, target))) {
+    if (
+      withinExportRoot(project, target) ||
+      protectedPaths.some((path) => withinExportRoot(target, path) || withinExportRoot(path, target))
+    ) {
       invalidExportTarget('The export directory overlaps a protected project location');
     }
   }

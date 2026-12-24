@@ -329,7 +329,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | POST | `/projects/:id/git/merge` | `{ source, target, strategy: merge \| squash, message }` → `{ merged: true, commit }` 或 `{ merged: false, conflictFiles }`（冲突时已中止，目标不变）；以用户身份；目标检出在主工作区时要求它干净（`WORKTREE_DIRTY`），检出在别处 `GIT_BRANCH_IN_USE`，任务分支 `GIT_BRANCH_OWNED_BY_TASK`，critical |
 | POST | `/projects/:id/git/merge-task` | `{ source, target }` → 201 任务（`system.merge_branch` 系统流程，27 §3.6），write，`produces: task` |
 | POST | `/projects/:id/git/pull-requests` | `{ branch, base, title, body }` → 201 `{ url, existed }`：该分支已有打开的 PR 时直接返回它；`HOSTING_NOT_CONFIGURED`，critical |
-| POST | `/projects/:id/git/reviews` | `{ target, focus? }` → 201 审查 `GitReviewDTO`（含 `attemptId`，复用尝试详情、会话流 API 与 SSE）（`target`：`{ kind: worktree }`、`{ kind: commit, sha, parent? }`、`{ kind: branch, branch }`、`{ kind: range, from, to }`、`{ kind: compare, from, to }`）；除 compare 外没有改动返回 400，同项目已有进行中的审查 409 `GIT_REVIEW_RUNNING`，`OPENCODE_NOT_READY`；write，`produces: git_review` |
+| POST | `/projects/:id/git/reviews` | `{ target, focus? }` → 201 审查 `GitReviewDTO`（含 `attemptId`，复用尝试详情、会话流 API 与 SSE）。`target` 支持 `{ kind: worktree, workspaceId?, main?: true }`、`{ kind: commit, sha, parent? }`、`{ kind: branch, branch }`、`{ kind: range, from, to }`、`{ kind: compare, from, to }`。除 compare 外没有改动返回 400，同项目已有进行中的审查 409 `GIT_REVIEW_RUNNING`，`OPENCODE_NOT_READY`。write，`produces: git_review` |
 | GET | `/projects/:id/git/reviews?to` | 审查列表，新的在前；`to` 只列该提交的 |
 | GET | `/git/reviews/:reviewId` | 一次审查；`GIT_REVIEW_NOT_FOUND` |
 | PATCH | `/git/reviews/:reviewId/findings/:findingId` | write，传 `{ status }` 更新一条问题的人工处置并返回本次审查。重跑会创建独立审查；找不到问题时返回 404 |
@@ -343,7 +343,11 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 `range` 的起点为两端的 merge-base。`compare` 将两个 ref 各解析一次，使用这一对完整提交 SHA 计算直接 Diff、选择两端快照和读取源码。即使两棵 Git 文件树相同也能发起对比。compare 报告的 `comparison` 包含可选的 `fromDesignId/toDesignId`、`fromMatch/toMatch`、`sections`、`transactions` 和业务 `summary`。双端均为 exact 时计算设计差异，否则按源码核验。证据接口允许读取冻结 Diff 的文件及比较项相应端点引用的路径，重命名按 old/new 侧解析。导出的自包含 HTML 展示相同端点、匹配态与结构化差异。
 
-打开已完成的工作区审查详情时，`worktreeChanged` 表示当前 HEAD、变更清单或可读文本内容是否偏离审查启动时的记录。缺少足够基线或目录不可用时省略该字段。历史列表只读已保存的报告。
+审查操作中的 `id` 是项目 ID。只有 `worktree` 接受 `target.workspaceId` 或 `target.main=true`，二者互斥。省略时 HTTP 工作台沿用项目主目录。不可用或不属于此项目的工作区返回 409 `ASSISTANT_WORKSPACE_UNAVAILABLE`，未知参数或互斥字段返回 400 `VALIDATION_FAILED`。其他类型仍以 Git 提交版本为准。
+
+工作区报告可含启动时的 `workspaceKind` 和登记的 `workspaceId`。历史列表只读已保存的报告。详情额外返回 `worktreeAvailable`。原目录身份、分支或权限不再匹配时为 false，不改读项目下的其他目录。已完成且可复核时，`worktreeChanged` 表示当前 HEAD、变更清单或可读文本内容是否偏离启动时的记录。目录不可用或基线不足以判断时省略此字段。
+
+登记工作区的已完成报告允许在证据接口中选择本次改动清单上的文件。原工作树不可用时新侧返回 `unavailable`，旧侧仍可按冻结提交读取。离线 HTML 保留来源标识、分支与基准，隐藏本地目录。原工作区已失效时可在其他目录导出，选中失效路径下的目录返回 400，防止重建已释放的目录。
 
 不存在的 ref 或路径返回 404 `NOT_FOUND`（`details.object`）。
 

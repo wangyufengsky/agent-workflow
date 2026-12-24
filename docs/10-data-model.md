@@ -826,7 +826,8 @@ payload / response：
 | label | TEXT | 分支名或短 SHA，显示用 |
 | parent | INTEGER NULL | 提交的审查对比的是第几个父提交（从 1 起），重新审查按同一个父提交；其他对象为空 |
 | from_sha | TEXT | 审查的 diff 的起点（工作区改动为 HEAD，提交为所选的父提交，分支与区间为 merge-base，compare 为指定起点提交） |
-| to_sha | TEXT NULL | 终点；空 = 主工作区的未提交改动 |
+| to_sha | TEXT NULL | 终点。空值表示所选工作树的未提交改动 |
+| checkout | TEXT(JSON) NULL | 与尝试和报告同事务写入。v1 保存 `{ version: 1, identity, branch, kind, workspaceId?, excludePatterns? }`，记录目录物理身份、可空分支及 direct / isolated 类型。登记工作区保存原 ID，目录取自尝试。未提交审查保留生效的排除规则，删除设计不扩大证据范围。旧行保留 NULL，只能按原项目主目录复核，不推断工作区 ID |
 | focus | TEXT NULL | 用户填的关注点 |
 | attempt_id | TEXT → attempts | `git_review` 尝试；审查的状态即它的状态，无状态列 |
 | files | TEXT(JSON) | 开始时的改动文件清单。工作区审查为可读取的变更文本额外保存 `worktreeHash`（SHA-256），读取证据时核对；有设计时保留该文件未覆盖的旧/新路径。API 的 files 返回普通 `DiffFile[]` |

@@ -1,5 +1,6 @@
 import {
   DesignKnowledgeMatch,
+  DevelopmentWorkspaceKind,
   diffFileSchema,
   type GitComparisonDTO,
   type GitFindingDTO,
@@ -22,11 +23,20 @@ const filesSchema = z.array(
   diffFileSchema.extend({ worktreeHash: z.string().optional(), designUncovered: z.array(z.string()).optional() }),
 );
 const findingsSchema = z.array(gitFindingSchema.partial({ id: true, status: true }));
+const checkoutSchema = z.strictObject({
+  version: z.literal(1),
+  identity: z.string().min(1),
+  branch: z.string().nullable(),
+  kind: z.enum(DevelopmentWorkspaceKind),
+  workspaceId: z.string().min(1).optional(),
+  excludePatterns: z.array(z.string()).optional(),
+});
 
 export type Review = Omit<
   ReviewRow,
-  'files' | 'findings' | 'impacts' | 'regressionChecks' | 'designMatch' | 'impactTruncated' | 'comparison'
+  'files' | 'findings' | 'impacts' | 'regressionChecks' | 'designMatch' | 'impactTruncated' | 'comparison' | 'checkout'
 > & {
+  checkout: z.infer<typeof checkoutSchema> | null;
   files: z.infer<typeof filesSchema>;
   findings: GitFindingDTO[];
   impacts: GitImpactItemDTO[];
@@ -43,9 +53,10 @@ type DesignMetadata = 'designId' | 'designSnapshotSha' | 'designMatch' | 'impact
 const findingId = (index: number): string => `finding-${index + 1}`;
 
 // JSON columns are parsed at the boundary (06 §9).
-function toReview({ files, findings, impacts, regressionChecks, comparison, ...row }: ReviewRow): Review {
+function toReview({ files, findings, impacts, regressionChecks, comparison, checkout, ...row }: ReviewRow): Review {
   return {
     ...row,
+    checkout: checkout === null ? null : checkoutSchema.parse(JSON.parse(checkout)),
     files: filesSchema.parse(JSON.parse(files)),
     // 旧报告按存储顺序补全问题 ID，人工更新时会一并写回所有 ID。
     findings:
@@ -68,10 +79,11 @@ function toReview({ files, findings, impacts, regressionChecks, comparison, ...r
 export function createGitReviewsRepo(db: DbExecutor) {
   const r = gitReviewsTable;
   return {
-    insert({ designMatch, comparison, ...review }: NewReview): void {
+    insert({ designMatch, comparison, checkout, ...review }: NewReview): void {
       db.insert(r)
         .values({
           ...review,
+          checkout: checkout === null ? null : JSON.stringify(checkout),
           designMatch: designMatch === undefined || designMatch === DesignKnowledgeMatch.Missing ? null : designMatch,
           files: JSON.stringify(review.files),
           comparison: comparison === undefined ? null : JSON.stringify(comparison),

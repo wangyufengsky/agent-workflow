@@ -418,6 +418,8 @@ type HandoffOutput = {
 
 只用于 `git_review` 尝试（Git 工作台的 AI 审查，27 §4.4）。输入：`{ summary: string; findings: Array<{ severity: 'blocker' | 'major' | 'minor'; category: 'correctness' | 'security' | 'performance' | 'maintainability' | 'tests'; path: string; line?: number; end_line?: number; side?: 'new' | 'old'; title: string; description: string; suggestion?: string }> }`（最多 `GIT_REVIEW_FINDINGS_MAX` 个，可以为空）。
 行为：每个问题的文件须在审查开始时记录的改动清单中，行号须在所指版本（`new` 为审查的终点或工作区，`old` 为起点）的文件里；不通过 → `GIT_REVIEW_FINDINGS_INVALID`，`details.problems[]`（08 §5.6，每项带 `index` 与 hint）与 `details.files`；通过 → 写入审查的结论与问题，尝试 `succeeded`，发 `git_review.updated`。
+未提交审查的 `new` 指启动时选定的工作树。服务端按尝试中的目录和报告的工作区身份、分支与基准复核，行号核验拒绝经符号链接越出该目录。旧侧按冻结的起点读取。专员无需提供项目路径或工作区 ID。
+
 附加字段均可省略。每项 finding 可用 `affectedImpactIds` 引用同一份报告的影响项。问题 ID 与初始处置状态由服务端生成。
 
 | 字段 | 行为 |
