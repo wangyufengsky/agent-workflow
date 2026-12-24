@@ -4,6 +4,7 @@ import {
   AppError,
   assistantGitTargetSchema,
   ErrorCode,
+  followUpKnowledgeOp,
   GitCheckoutKind,
   GitReviewTarget,
   gitCheckoutTargetSchema,
@@ -21,6 +22,7 @@ import {
   hasCodeSource,
   type OperationContract,
   OperationRisk,
+  type PermissionMode,
   pruneWorktreesOp,
   startGitReviewOp,
 } from '@aw/shared';
@@ -37,6 +39,7 @@ import {
   runGit,
 } from '../git/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
+import { withinMode } from './assistant.collaboration-scope.ts';
 
 type Origin = { projectId: string | null; workspaceId: string | null };
 
@@ -103,7 +106,7 @@ async function destinations(
 export function createCheckoutApprovals(
   conversations: {
     development: { resolveCheckout: ResolveCheckout };
-    verifyOperation(id: string, contract: OperationContract): Origin;
+    verifyOperation(id: string, contract: OperationContract): Origin & { permissionMode: PermissionMode };
   },
   projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>,
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'],
@@ -219,16 +222,18 @@ export function createCheckoutApprovals(
     immediate: boolean,
     lifetime?: AbortSignal,
   ): OperationImpl {
-    const source = hasCodeSource(impl.contract);
+    const source = hasCodeSource(impl.contract) || impl.contract.id === followUpKnowledgeOp.id;
     if (!source && (impl.contract.risk === OperationRisk.Read || (!expected && !impl.contract.projectContext)))
       return impl;
     return {
       contract: impl.contract,
       run: async (raw) => {
         const parsed = impl.contract.input.parse(raw);
-        const revalidate = async (phase?: 'launch') => {
+        const revalidate = async (phase?: 'launch', requiredMode?: PermissionMode) => {
           if (phase !== 'launch') lifetime?.throwIfAborted();
           const current = conversations.verifyOperation(id, impl.contract);
+          if (requiredMode && !withinMode(current.permissionMode, requiredMode))
+            throw new AppError(ErrorCode.McpToolNotAllowed, 'Specialist permissions exceed the current conversation');
           if (!expected) return;
           const actual = await capture(current, impl.contract, parsed);
           // 未提交审查以启动时的差异为准。允许同分支继续编辑或提交，分离 HEAD 仍需核对其基准。

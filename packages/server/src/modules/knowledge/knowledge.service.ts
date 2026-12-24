@@ -226,7 +226,8 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     conversation: Conversation,
     question: string,
     requested: string | null | undefined,
-    creation?: { linkSource: LinkSource | undefined; execution: OperationExecution | undefined },
+    execution: OperationExecution | undefined,
+    creation?: { linkSource: LinkSource | undefined },
   ): Promise<void> {
     const checkout = await boundCheckout(
       deps,
@@ -242,8 +243,11 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     const previous = turns.at(-1);
     checkout?.assertDirectory(previous && attempts.get(previous.attemptId).directory);
     const attemptId = randomUUID();
-    const guard = specialistLaunch(checkout, creation?.execution, (location) =>
-      repo.recordLocation(attemptId, location),
+    const guard = specialistLaunch(
+      checkout,
+      execution,
+      (location) => repo.recordLocation(attemptId, location),
+      () => mustFind(conversation.id).permissionMode,
     );
     const restrictProjectFiles = withoutProjectFiles(conversation.sources);
     await attempts.dispatchObjectAttempt({
@@ -460,7 +464,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         createdAt: now,
         updatedAt: now,
       };
-      await startTurn(conversation, question, model, { linkSource, execution });
+      await startTurn(conversation, question, model, execution, { linkSource });
       return detail(conversation.id);
     },
 
@@ -474,11 +478,16 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     },
 
     /** The next question of a conversation whose previous one finished (`knowledge.followUp`). */
-    async followUp(id: string, question: string, model?: string | null): Promise<KnowledgeConversationDTO> {
+    async followUp(
+      id: string,
+      question: string,
+      model?: string | null,
+      execution?: OperationExecution,
+    ): Promise<KnowledgeConversationDTO> {
       const conversation = mustFind(id);
       assertIdle(conversation);
       attempts.requireReady();
-      await startTurn(conversation, question, model);
+      await startTurn(conversation, question, model, execution);
       return detail(id);
     },
 
