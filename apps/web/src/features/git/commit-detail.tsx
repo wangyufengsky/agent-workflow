@@ -208,6 +208,7 @@ export function CommitDetail({
         </div>
       ) : (
         <ReviewPanel
+          key={`${projectId}:${c.sha}:${parentIndex}`}
           projectId={projectId}
           target={{ kind: GitReviewTarget.Commit, sha: c.sha, ...(parent === undefined ? {} : { parent }) }}
           reviews={ofThisDiff}

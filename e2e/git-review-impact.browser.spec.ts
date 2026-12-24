@@ -463,9 +463,25 @@ test('工作区证据变化后提示历史报告差异，仍可阅读旧版基�
       },
     },
   ]);
+  // 让真实进度事件先展示结果，再交付创建响应。按钮卸载不能丢掉审查链接。
+  const created = Promise.withResolvers<APIResponse>();
+  const release = Promise.withResolvers<void>();
+  await page.route(`**/projects/${project.id}/git/reviews`, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    created.resolve(response);
+    await release.promise;
+    await route.fulfill({ response });
+  });
   await page.goto(`/git/${project.id}?view=changes&tab=review`);
   await page.getByRole('button', { name: '开始审查', exact: true }).click();
-  await expect(page.getByTestId('git-review-verdict')).toContainText('请核对工作区改动。');
+  try {
+    await expect(page.getByTestId('git-review-verdict')).toContainText('请核对工作区改动。');
+  } finally {
+    release.resolve();
+  }
+  const started = gitReviewSchema.parse(await responseData(await created.promise));
+  await expect.poll(() => new URL(page.url()).searchParams.get('review')).toBe(started.id);
   await expect(page.getByText('未建立项目设计，仅基于源码审查', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '去新建项目设计' })).toHaveAttribute('href', new RegExp(project.id));
 
@@ -484,7 +500,7 @@ test('工作区证据变化后提示历史报告差异，仍可阅读旧版基�
   await evidence.getByRole('button', { name: '旧版源码' }).click();
   await expect(evidence.getByRole('region', { name: '旧版源码' })).toContainText('rate = 10');
   const historicId = new URL(page.url()).searchParams.get('review');
-  expect(historicId).not.toBeNull();
+  expect(historicId).toBe(started.id);
   git(project.repoPath, 'add', path);
   git(project.repoPath, 'commit', '-m', 'Move the worktree base');
   await page.goto(`/git/${project.id}?view=review&review=${historicId}`);
