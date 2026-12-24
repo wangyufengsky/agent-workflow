@@ -187,10 +187,19 @@ export async function auditRefundPage(
   await expect(page.getByRole('main')).toContainText('正在修改第 2 页', { timeout });
   await shot('revising');
   submit();
-  await expect.poll(async () => (await deck()).runs.at(-1)?.attempt.status, { timeout }).toBe('succeeded');
+  // 即使制稿没有及时结束，走查记录也保留实际模型、目标页、进度和执行状态。
+  await expect
+    .poll(
+      async () => {
+        const run = (await deck()).runs.at(-1);
+        work.revision = run;
+        return run?.attempt.status;
+      },
+      { timeout },
+    )
+    .toBe('succeeded');
   const after = await deck();
   work.after = after.slides;
-  work.revision = after.runs.at(-1);
   expect(after.id).toBe(initial.id);
   expect(after.runs).toHaveLength(initial.runs.length + 1);
   expect(after.runs.at(-1)).toMatchObject({ targets: [second.id], done: [second.id] });

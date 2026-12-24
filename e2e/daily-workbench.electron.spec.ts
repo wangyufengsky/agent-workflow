@@ -15,7 +15,7 @@ const tool = MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill;
 const skill = 'daily-review';
 const review = '请生成审查报告';
 const delegate = '请把刚才的网页证据交给只读子智能体分析订单接口';
-const delegateTool = `${MCP_ASSISTANT_TOOL_PREFIX}delegate_work`;
+const delegateTool = `${MCP_ASSISTANT_TOOL_PREFIX}session_spawn`;
 const childResult = '只读核对完成，订单接口返回 503。';
 const conclusion = '父会话已汇总订单失败请求及对应的总价计算。';
 const work = '验证购物车总价修复';
@@ -101,13 +101,17 @@ function localServices(models: string[]) {
       text.includes('503') &&
       text.includes('计算订单') &&
       !tools.includes('edit');
-    // 子会话可能在用户点汇总前已回送。核对当前父会话实际收到的完整上下文。
+    // session_spawn 通过原会话消息回传。核对父会话收到的来源链接和实际调查结果。
     const collected =
       last?.role === 'user' &&
       text.includes('请汇总这些委派') &&
       input.messages.some((message) => {
         const content = JSON.stringify(message.content);
-        return message.role === 'user' && content.includes('Delegation result') && content.includes(childResult);
+        return (
+          message.role === 'user' &&
+          /\/\?conversation=[\da-f-]+&original=true/.test(content) &&
+          content.includes(childResult)
+        );
       });
     const debug = text.includes('请检查网页证据') && text.includes('/api/orders') && text.includes('计算订单');
     const notified =
@@ -145,7 +149,7 @@ function localServices(models: string[]) {
                   ? { action: 'run', name: skill, path: 'scripts/report.cjs', interpreter: 'node' }
                   : null;
     if (reviewRequest || (last?.role === 'user' && text.includes('第二个对话'))) models.push(input.model);
-    const args = assign ? { goal: '分析所选订单接口', expected: '故障原因', attachmentIds: [assign] } : stepArgs;
+    const args = assign ? { goal: '分析所选订单接口', expectedOutput: '故障原因', attachmentIds: [assign] } : stepArgs;
     const stepTool = reviewStep
       ? reviewTool
       : diagnose || (execution && edited)

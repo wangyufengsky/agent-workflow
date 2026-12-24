@@ -33,6 +33,7 @@ export const question = '是否也启用部分退款？';
 export const decision = '包含部分退款';
 export const inspect = '请在浏览器的地区栏填入上海。';
 export const reply = '已按要求填写地区。';
+export const reviewNotice = '退款任务已验证，等待合并。';
 export const receipt = (commit: string) => `退款任务已合并到 main，提交 ${commit.slice(0, 12)}。`;
 
 type Message = { role: string; content: unknown; tool_calls?: { function: { name: string } }[] };
@@ -56,6 +57,7 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit
   const text = JSON.stringify(messages[user]?.content ?? '');
   // 只有收到这次任务的已交付快照，才向原讨论回送其中的提交号。
   const snapshot = text.replaceAll('\\"', '"').split('Task snapshot:').at(-1);
+  if (snapshot?.includes(requirement) && snapshot.includes('"status": "review"')) return reviewNotice;
   if (snapshot?.includes(requirement) && snapshot.includes('"status": "completed"')) {
     const delivery = snapshot.split('"delivery":')[1];
     if (delivery?.includes('"targetBranch": "main"')) {
@@ -132,9 +134,9 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit
         return { name: submit(McpToolName.SubmitResult), args: { summary: '已修改退款开关。' } };
     }
   }
-  if (text.includes(prompt) && available(assistant('delegate_work'))) {
+  if (text.includes(prompt) && available(assistant('session_spawn'))) {
     const goal = jobs[step]?.goal;
-    if (goal) return { name: assistant('delegate_work'), args: { goal, expected: '检查结论', role: 'readonly' } };
+    if (goal) return { name: assistant('session_spawn'), args: { goal, expectedOutput: '检查结论', role: 'readonly' } };
     if (step === 2)
       return {
         name: assistant('knowledge_ask'),
