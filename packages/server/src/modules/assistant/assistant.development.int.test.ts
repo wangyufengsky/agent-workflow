@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AssistantPage,
+  AssistantTurnStatus,
   abortAssistantOp,
   createConversationOp,
   createSkillOp,
@@ -33,7 +34,7 @@ import {
   updateConversationOp,
 } from '@aw/shared';
 import { execa } from 'execa';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -211,6 +212,42 @@ it('开发 Agent 保留角色上限和本轮模型，相同会话切换，未授
     agent: DEVELOPMENT_AGENT_NAME[Role.Build],
   });
   expect((await app.call(deleteDevelopmentAgentOp, { id: agent.id })).status).toBe(204);
+});
+
+it('读取原生权限时停止，不扩大本轮授权，下一轮仍能在原会话切换角色', async () => {
+  const { project } = await addProject(app);
+  const {
+    body: { id },
+  } = await app.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: Kind.Direct,
+    agentId: Role.Plan,
+  });
+  await send(id);
+  const [session] = app.fake.sessions;
+  if (!session) throw new Error('Expected a plan session');
+  const initial = session.permission;
+  expect((await app.call(updateConversationOp, { id, agentId: Role.Build })).status).toBe(200);
+  const reading = Promise.withResolvers<void>();
+  const current = app.fake.sessionRules;
+  vi.spyOn(app.fake, 'sessionRules').mockImplementationOnce(async (input) => {
+    // 停止入口先标记本轮已取消，再等待尚未发出的请求退出。
+    const stopping = waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && c.busy);
+    reading.resolve();
+    await stopping;
+    return current(input);
+  });
+  const sending = app.call(sendAssistantMessageOp, message(id));
+  await reading.promise;
+  const [rejected, stopped] = await Promise.all([sending, app.call(abortAssistantOp, { id })]);
+  expect(rejected.status).toBe(409);
+  expect(rejected.raw.json().error.code).toBe(ErrorCode.AssistantBusy);
+  expect(stopped.body.usage.latest?.status).toBe(AssistantTurnStatus.Aborted);
+  expect(session.permission).toEqual(initial);
+  expect(app.fake.prompts).toHaveLength(1);
+  await send(id);
+  expect(app.fake.prompts.at(-1)).toMatchObject({ sessionId: session.id, agent: DEVELOPMENT_AGENT_NAME[Role.Build] });
+  expect(session.permission).toContainEqual({ permission: 'edit', pattern: '*', action: 'ask' });
 });
 
 it('引入项目配置后停止把目录交给运行时，信任决定按项目保存并可撤销', async () => {
