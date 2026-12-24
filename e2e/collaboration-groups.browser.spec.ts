@@ -155,6 +155,10 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
   );
   const ppt = items.find((item) => item.kind === 'deck');
   const linkedTask = items.find((item) => item.kind === 'task');
+  const investigation = items.find((item) => item.kind === 'delegation');
+  if (!investigation) throw new Error('Missing delegation');
+  const result = children.get(investigation.childId);
+  if (!result) throw new Error('Missing expected result');
   const branch = rail.getByRole('button', { name: /订单退款流程改造 的 5 项工作/ });
   await branch.click();
   await expect(branch).toContainText('待处理');
@@ -198,7 +202,13 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
   await expect(page.getByRole('button', { name: '移除引用 说明.md:2-2' })).toBeVisible();
   await post('/dev/fake-opencode/scripts', {
     match: { agent: 'aw-development-plan', directory: project.repoPath },
-    steps: [{ type: 'text', text: `已对照原文件和文稿。见 \`/ppt/${ppt?.id}\` 及 /tasks/${linkedTask?.id}` }],
+    // 实机回复中出现过路径和参数互换的站内链接，两个同名子会话只能按原始 ID 定位。
+    steps: [
+      {
+        type: 'text',
+        text: `已对照原文件和文稿。见 \`/ppt/${ppt?.id}\`、[原任务](/?task=${linkedTask?.id})和[原会话](/conversation=${investigation.childId}&original=true)`,
+      },
+    ],
   });
   const reply = await holdReply(page, API_BASE + '/assistant/conversations/' + id + '/messages');
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/' + id + '/messages'));
@@ -216,10 +226,9 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
       `/ppt/${ppt?.id}`,
     );
     await input.fill('这是下一轮要问的。');
-    await tree
-      .getByRole('button', { name: /退款链路分析.*子会话/ })
-      .first()
-      .click();
+    await page.getByTestId('home-messages').getByRole('link', { name: '原会话' }).click();
+    await expect(page.getByTestId('home-messages')).toContainText(result);
+    expect(new URL(page.url()).searchParams.get('conversation')).toBe(investigation.childId);
     await expect(input).toHaveValue('只发给子会话的草稿');
   } finally {
     reply.release();
@@ -259,16 +268,12 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
   }
 
   await page.setViewportSize({ width: 1500, height: 900 });
-  const removed = items.find((item) => item.kind === 'delegation');
-  if (!removed) throw new Error('Missing delegation');
   await expect(
-    await request.delete(API_BASE + '/assistant/conversations/' + removed.childId, { headers: AUTH }),
+    await request.delete(API_BASE + '/assistant/conversations/' + investigation.childId, { headers: AUTH }),
   ).toBeOK();
   await page.reload();
   await expect(tree.getByRole('button', { name: /退款链路分析.*子会话/ })).toHaveCount(1);
   await tree.getByRole('button', { name: /退款链路分析.*委派结果/ }).click();
-  const result = children.get(removed.childId);
-  if (!result) throw new Error('Missing expected result');
   await expect(page.getByRole('complementary', { name: '子智能体' })).toContainText(result);
   await expect(branch).toHaveAttribute('aria-expanded', 'true');
 });

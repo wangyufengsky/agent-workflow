@@ -88,3 +88,25 @@ it('裸工作地址和行内问答引用可打开，保留代码块、原链接�
     line(other),
   ]);
 });
+
+it('回复里的本地会话、任务参数使用原件地址，其他路径和外链不变', () => {
+  const id = '974d20ac-b930-4e32-ba0e-ba6646ae7f3a';
+  const child = `conversation=${id}&original=true`;
+  const task = `/?task=${id}`;
+  const other = [`/?conversation=${id}`, `/inbox?task=${id}`, `https://example.org${task}`, `${task}&q=1`];
+  const markup = messageLinks(index)();
+  const root: Parameters<typeof markup>[0] = {
+    children: [`/${child}`, task, ...other].map((href) => ({
+      type: 'element',
+      tagName: 'a',
+      properties: { href },
+      children: [{ type: 'text', value: '原件' }],
+    })),
+  };
+  markup(root);
+  expect(root.children.map((node) => node.type === 'element' && node.properties.href)).toEqual([
+    `/?${child}`,
+    `/tasks/${id}`,
+    ...other,
+  ]);
+});

@@ -98,13 +98,19 @@ type Node = Element['children'][number];
 
 // 模型有时把原件地址写成纯文本或行内代码。只识别应用已有的定位格式，链接文字仍可原样复制。
 const id = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const child = `conversation=${id}&original=true`;
 const workAddresses = [
   `tasks/${id}(?:/nodes/${id}(?:[?]question=${id})?)?`,
   `knowledge/${id}(?:[?]turn=${id}(?:&cite=[1-9][0-9]*)?)?`,
   `ppt/${id}(?:[?]slide=${id})?`,
-  `[?]conversation=${id}&original=true`,
+  `[?]${child}`,
 ];
 const address = new RegExp(String.raw`(?<![\w/:?=&#.-])/(?:${workAddresses.join('|')})(?![\w/?=&#-]|\.\w)`, 'gi');
+
+// 模型写出的站内链接有时把会话参数放在路径中，或把任务路径写成参数。
+// 只转换类型和完整 ID 明确的本地链接，含其他参数的旧链接仍交给原页面。
+const childPath = new RegExp(`^/(${child})$`);
+const taskParam = new RegExp(`^/[?]task=(${id})$`);
 
 function anchor(value: string, file = false): Node {
   return {
@@ -135,7 +141,10 @@ export function messageLinks(index: FileIndex) {
       if (node.tagName === 'pre') return [node];
       if (node.tagName === 'a') {
         const href = node.properties.href;
-        if (typeof href === 'string' && resolveFile(index, href)) node.properties.dataFile = href;
+        if (typeof href === 'string') {
+          if (resolveFile(index, href)) node.properties.dataFile = href;
+          else node.properties.href = href.replace(childPath, '/?$1').replace(taskParam, '/tasks/$1');
+        }
         // GFM 自动链接把紧跟的中文句号及正文也纳入网址。
         const label = node.children[0];
         if (

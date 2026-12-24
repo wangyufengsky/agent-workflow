@@ -101,9 +101,6 @@
   border-color: var(--wait-line);
   background: color-mix(in srgb, var(--wait) 14%, transparent);
 }
-.treeToggle .statusDot {
-  color: var(--run);
-}
 .treeChildren {
   position: relative;
   display: flex;
@@ -329,6 +326,9 @@
   border-radius: var(--r-pill);
   background: currentColor;
   animation: statusPulse 1.8s var(--ease) infinite;
+}
+.treeToggle .statusDot {
+  color: var(--run);
 }
 @keyframes statusPulse {
   0%,
