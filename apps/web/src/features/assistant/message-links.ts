@@ -96,6 +96,38 @@ export function linkParts(value: string, index: FileIndex): Part[] {
 type Element = NonNullable<ExtraProps['node']>;
 type Node = Element['children'][number];
 
+// 模型有时把原件地址写成纯文本或行内代码。只识别应用已有的定位格式，链接文字仍可原样复制。
+const id = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const workAddresses = [
+  `tasks/${id}(?:/nodes/${id}(?:[?]question=${id})?)?`,
+  `knowledge/${id}(?:[?]turn=${id}(?:&cite=[1-9][0-9]*)?)?`,
+  `ppt/${id}(?:[?]slide=${id})?`,
+  `[?]conversation=${id}&original=true`,
+];
+const address = new RegExp(String.raw`(?<![\w/:?=&#.-])/(?:${workAddresses.join('|')})(?![\w/?=&#-]|\.\w)`, 'gi');
+
+function anchor(value: string, file = false): Node {
+  return {
+    type: 'element',
+    tagName: 'a',
+    properties: file ? { dataFile: value } : { href: value },
+    children: [{ type: 'text', value }],
+  };
+}
+
+function links({ kind, value }: Part): Node[] {
+  if (kind) return [anchor(value, kind === 'file')];
+  const parts: Node[] = [];
+  let end = 0;
+  for (const match of value.matchAll(address)) {
+    if (match.index > end) parts.push({ type: 'text', value: value.slice(end, match.index) });
+    parts.push(anchor(match[0]));
+    end = match.index + match[0].length;
+  }
+  if (end < value.length) parts.push({ type: 'text', value: value.slice(end) });
+  return parts;
+}
+
 /** 在 Markdown 已划分代码块、链接和普通文字后再标记，原始消息和复制内容不变。 */
 export function messageLinks(index: FileIndex) {
   function transform(node: Node): Node[] {
@@ -118,17 +150,7 @@ export function messageLinks(index: FileIndex) {
       node.children = node.children.flatMap(transform);
     }
     if (node.type !== 'text') return [node];
-    return linkParts(node.value, index).map(({ kind, value }): Node => {
-      const text = { type: 'text', value } as const;
-      return kind
-        ? {
-            type: 'element',
-            tagName: 'a',
-            properties: kind === 'web' ? { href: value } : { dataFile: value },
-            children: [text],
-          }
-        : text;
-    });
+    return linkParts(node.value, index).flatMap(links);
   }
   return () => (root: Pick<Element, 'children'>) => {
     root.children = root.children.flatMap(transform);

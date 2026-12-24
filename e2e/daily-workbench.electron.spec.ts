@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
+import { openBeside } from './collaboration-samples.ts';
 import { createRepo, git, openWorkspaceTab } from './helpers.ts';
 
 const file = '计算 规则.cjs';
@@ -529,7 +530,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await toolbar.getByRole('button', { name: '协作 1', exact: true }).click();
     const collaboration = page.getByRole('complementary', { name: '协作', exact: true });
     await expect(collaboration.getByRole('button', { name: '委派给 Agent' })).toHaveCount(0);
-    await collaboration.getByRole('button', { name: /分析所选订单接口/ }).click();
+    await openBeside(collaboration.getByTestId('work-row').filter({ hasText: '分析所选订单接口' }));
     const child = page.getByRole('complementary', { name: '子智能体', exact: true });
     await expect(child).toContainText('只读分析');
     await expect(child).toContainText(childResult, { timeout: 30000 });

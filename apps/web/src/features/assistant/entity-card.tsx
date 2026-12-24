@@ -12,7 +12,6 @@ import { useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useId } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { ENTITY_ROUTES } from '../../app/entity-routes.ts';
-import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
@@ -39,9 +38,11 @@ import { scheduleQuery } from '../schedules/schedules.queries.ts';
 import { rolesQuery, taskQuery, workflowsQuery } from '../tasks/tasks.queries.ts';
 import result from './assistant.module.css';
 import styles from './cards.module.css';
-import { openCollaboration, problemOf, progressOf } from './collaboration-status.ts';
+import { problemOf, progressOf } from './collaboration-status.ts';
 import { followAssistant } from './handoff.ts';
 import { TaskResult } from './task-result.tsx';
+import { WorkMenu } from './work-menu.tsx';
+import { useOpenWork } from './work-navigation.ts';
 
 /** What the card knows about the object now: still loading, gone, or there (with a status for tasks). */
 type Presence =
@@ -82,20 +83,21 @@ function Shell({
 }) {
   const navigate = useNavigate();
   const titleId = useId();
+  const openWork = useOpenWork();
   const route = ENTITY_ROUTES[entity.kind];
   const open = (inboxId?: string) => {
     if (!work) return followAssistant(() => route.open(navigate, entity.id));
-    openCollaboration(work, inboxId);
-    if (window.location.pathname !== ROUTES.home)
-      void navigate({ to: ROUTES.home, search: { conversation: work.conversationId } });
+    openWork(work, inboxId ? { inboxId } : {});
   };
   const problem = work && problemOf(work);
   const deleted = presence.state === 'deleted';
-  if (work?.kind === EntityKind.Task) return <TaskResult task={work} open={open} problem={problem} />;
+  if (work?.kind === EntityKind.Task)
+    return <TaskResult task={work} open={open} problem={problem} menu={<WorkMenu item={work} />} />;
   if (task && presence.state === 'present')
     return (
       <TaskResult
         task={{
+          id: task.id,
           key: task.key,
           title: task.title,
           status: task.status,
@@ -135,6 +137,7 @@ function Shell({
           )}
           <Icon name="chevRight" size="sm" />
         </button>
+        {work && work.kind !== 'specialist' && <WorkMenu item={work} />}
         {work && work.inboxIds.length > 0 && (
           <span className={result.notice}>{COLLABORATION_COPY.requests(work.inboxIds.length)}</span>
         )}

@@ -37,6 +37,7 @@ import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { CollaborationOrigin } from './collaboration-origin.tsx';
 import resultStyles from './result-details.module.css';
+import { knowledgePositions } from './work-position.ts';
 import { currentTab, openWorkspaceTab, useWorkbench } from './workspace-state.ts';
 
 type Material = 'knowledge' | 'deck';
@@ -255,7 +256,7 @@ function KnowledgeDetail({ id, owner }: { id: string; owner: string }) {
           className="btn sm"
           to={ROUTES.knowledgeConversation}
           params={{ conversationId: id }}
-          search={{ turn: cite?.turnId, cite: cite?.index }}
+          search={() => (cite ? { turn: cite.turnId, cite: cite.index } : (knowledgePositions.get(id) ?? {}))}
         >
           {C.fullKnowledge}
         </Link>
@@ -265,9 +266,11 @@ function KnowledgeDetail({ id, owner }: { id: string; owner: string }) {
         owner={owner}
         openTurn={cite?.turnId}
         cite={cite?.index}
-        locate={(turnId, index) =>
-          openWorkspaceTab(owner, { ...tab, citation: turnId && index ? { turnId, index } : undefined })
-        }
+        locate={(turnId, index) => {
+          if (turnId) knowledgePositions.set(id, { turn: turnId, cite: index });
+          else knowledgePositions.delete(id);
+          openWorkspaceTab(owner, { ...tab, citation: turnId && index ? { turnId, index } : undefined });
+        }}
       />
     </>
   );

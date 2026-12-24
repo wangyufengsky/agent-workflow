@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { openBeside } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
   addFromMenu,
@@ -55,7 +56,7 @@ test('问答权限按真实尝试关联，协作与待处理可在同一问答�
   await tools.getByRole('button', { name: '协作 1', exact: true }).click();
   const panel = page.getByRole('complementary', { name: '协作' });
   const pending = panel.getByRole('region', { name: '需要你处理' });
-  await pending.getByRole('button', { name: /待处理 1/ }).click();
+  await openBeside(pending.getByTestId('work-row').filter({ hasText: '待处理 1' }));
   const permission = detail.getByTestId('inbox-permission');
   await expect(permission).toContainText('ls src/inquiry');
   const resolved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/resolve'));
@@ -80,10 +81,9 @@ test('问答权限按真实尝试关联，协作与待处理可在同一问答�
   await expect(page.getByRole('complementary', { name: '任务详情' })).toContainText('补充查询入口说明');
   await page.getByRole('tab', { name: '协作', exact: true }).click();
   await expect(panel).toContainText('模型服务返回了错误');
-  await panel
-    .getByRole('region', { name: '进行中' })
-    .getByRole('button', { name: /补充查询入口说明/ })
-    .click();
+  await openBeside(
+    panel.getByRole('region', { name: '进行中' }).getByTestId('work-row').filter({ hasText: '补充查询入口说明' }),
+  );
   await expect(page.getByRole('complementary', { name: '任务详情' })).toContainText('补充查询入口说明');
 });
 
@@ -305,9 +305,24 @@ test('任务卡直达阻塞问题，另一入口提交一次，待处理和消�
     await collaboration.click();
     const waiting = page.getByRole('complementary', { name: '协作' }).getByRole('region', { name: '需要你处理' });
     await expect(waiting.getByRole('button', { name: /日结汇率错了/ })).toHaveCount(1);
-    await card.getByRole('button', { name: question }).click();
+    await card.getByRole('link', { name: '查看原请求' }).click();
+    await expect(page).toHaveURL(/\/tasks\/[^/]+\/nodes\/[^?]+\?question=.+/);
+    const step = new URL(page.url()).pathname.split('/').at(-1);
+    await expect(page.getByTestId('inbox-question')).toContainText(question);
+    await page.getByRole('button', { name: '问主助手' }).click();
+    const assistant = page.getByRole('complementary', { name: '应用助手' });
+    await expect(assistant.getByRole('group', { name: '讨论引用' })).toContainText('T-');
+    await assistant.getByRole('button', { name: /移除引用/ }).click();
+    await page.getByRole('link', { name: '返回原讨论' }).click();
+    await page
+      .getByTestId('related-work')
+      .getByRole('button', { name: /日结汇率错了/ })
+      .click();
+    await expect(page).toHaveURL((url) => url.searchParams.get('node') === step);
+    await page.getByRole('link', { name: '返回原讨论' }).click();
+    await openBeside(card);
     await expect(detail.getByTestId('inbox-question')).toBeInViewport();
-    await detail.getByLabel('输入你的回答……').fill('采用收盘汇率');
+    await card.getByLabel('输入你的回答……').fill('采用收盘汇率');
     const pending = page.getByRole('button', { name: /^待处理\s*[1-9]/ });
     await pending.click();
     const item = page
@@ -318,10 +333,28 @@ test('任务卡直达阻塞问题，另一入口提交一次，待处理和消�
     await item.getByRole('button', { name: '查看任务' }).click();
     await expect(detail.getByLabel('输入你的回答……')).toHaveValue('采用收盘汇率');
     await pending.click();
-    await item.getByRole('button', { name: '提交', exact: true }).click();
+    const sending = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      /\/inbox\/[^/]+\/resolve$/,
+      async (route) => {
+        sending.resolve();
+        await release.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await item.getByRole('button', { name: '提交', exact: true }).click();
+      await sending.promise;
+      await expect(card.getByRole('button', { name: '提交', exact: true })).toBeDisabled();
+      await card.getByLabel('输入你的回答……').press('Enter');
+    } finally {
+      release.resolve();
+    }
     await expect(item).toHaveCount(0);
     await expect(card).not.toContainText(question);
-    await card.getByRole('button', { name: '打开', exact: true }).click();
+    await openBeside(card);
     await expect(detail.getByTestId('inbox-question')).toHaveCount(0);
     await expect(detail.getByTestId('result-card')).toContainText('已完成 2 个步骤', { timeout: TASK_RUN_TIMEOUT_MS });
     expect(resolved).toHaveLength(1);
@@ -380,8 +413,7 @@ test('从旧页回复发起任务，搜索跨会话命中后打开同一对象�
   await page.getByRole('dialog').getByRole('combobox').fill(title);
   await page.getByRole('option').filter({ hasText: title }).filter({ hasText: '任务详情' }).click();
   if (!path) throw new Error('Missing task link');
-  await expect(full).toHaveAttribute('href', path);
-  await full.click();
+  await expect(page).toHaveURL(new RegExp(path + '$'));
   await page.getByRole('link', { name: '返回原讨论' }).click();
   await expect(
     stream.locator('[data-message-key]').filter({ hasText: entry }).locator('[data-source-seq]'),

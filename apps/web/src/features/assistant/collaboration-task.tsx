@@ -42,6 +42,7 @@ import { CollaborationOrigin } from './collaboration-origin.tsx';
 import styles from './collaboration-task.module.css';
 import { followAssistant } from './handoff.ts';
 import { ResultDetails } from './result-details.tsx';
+import { taskSteps } from './work-position.ts';
 import diffStyles from './workspace-changes.module.css';
 import { DiffMeter, filterChangeRows, splitFilePath, summarizeDiffStats } from './workspace-changes.tsx';
 import type { WorkspaceTab } from './workspace-state.ts';
@@ -444,7 +445,10 @@ function Details({ conversationId, tab, task }: Props & { task: TaskDetailDTO })
   const [node, select] = useState<{ id: string; tab: NodeTab }>();
   const [diffDialog, showDiffDialog] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'diff'>('overview');
-  const open = (id: string, tab: NodeTab = NodeTab.Process) => select({ id, tab });
+  const open = (id: string, tab: NodeTab = NodeTab.Process) => {
+    taskSteps.set(task.id, { node: id, tab });
+    select({ id, tab });
+  };
   const pending = task.openInbox
     .filter((i) => i.kind !== InboxKind.Failure && i.kind !== InboxKind.Plan)
     .sort((a, b) => Number(b.id === tab.inboxId) - Number(a.id === tab.inboxId));
@@ -537,10 +541,13 @@ function Details({ conversationId, tab, task }: Props & { task: TaskDetailDTO })
                 className="btn sm"
                 to={ROUTES.task}
                 params={{ taskId: task.id }}
+                search={taskSteps.get(task.id) ?? {}}
                 onClick={(event) => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();
-                  followAssistant(() => navigate({ to: ROUTES.task, params: { taskId: task.id } }));
+                  followAssistant(() =>
+                    navigate({ to: ROUTES.task, params: { taskId: task.id }, search: taskSteps.get(task.id) ?? {} }),
+                  );
                 }}
               >
                 {C.fullTask}

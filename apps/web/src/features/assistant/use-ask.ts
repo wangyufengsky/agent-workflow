@@ -12,8 +12,8 @@ import { ROUTES } from '../../app/routes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useCreateConversation, useSendMessage } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
-import { originalSession } from './reading-position.ts';
-import { updateWorkbench, workspaceFiles } from './workspace-state.ts';
+import { followReply, originalSession } from './reading-position.ts';
+import { selectedWork, updateWorkbench, workspaceFiles } from './workspace-state.ts';
 
 /** 正文和侧栏共享未发出的会话选项。切到另一个项目时不能沿用原项目的授权。 */
 type DraftOptions = { modelPreference?: ModelEffort | null; permissionMode?: PermissionMode };
@@ -57,41 +57,42 @@ export function useAsk() {
     delivery?: DevelopmentDelivery,
   ) => {
     const refs = workspaceFiles(target.id);
+    const work = selectedWork(target.id);
     const message = {
       id: target.id,
+      onAccepted: sent,
       text,
       context: page,
+      ...(work.length && { workRefs: work.map((w) => w.ref) }),
       ...(refs.length ? { workspaceFiles: refs } : {}),
       ...(command ? { command } : {}),
       ...(delivery && { delivery }),
       ...(skillIds.length === 0 ? {} : { skillIds: [...skillIds] }),
       ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
     };
-    const sent = () => {
+    function sent() {
       if (draftTarget.current) useDraftPreferences.setState({ [target.projectId ?? '']: undefined });
       draftTarget.current = undefined;
+      if (work.length)
+        updateWorkbench(target.id, { workRefs: selectedWork(target.id).filter((w) => !work.includes(w)) });
       if (refs.length)
         updateWorkbench(target.id, { refs: workspaceFiles(target.id).filter((ref) => !refs.includes(ref)) });
       onSent?.();
-    };
-    if (onHome) {
-      // Only once the message is accepted: the input that sent it keeps the text and shows why it was not.
-      send.mutate(message, {
-        onSuccess: () => {
-          sent();
+    }
+    const directed = useUiStore.getState().assistantRecipient?.id === target.id;
+    send.mutate(message, {
+      onSuccess: () => {
+        followReply(target.id);
+        if (directed) return;
+        if (onHome) {
           useUiStore.setState({ activeConversationId: target.id });
           // The assistant's `open_page` / `open_form` SSE event may already have navigated (or opened the panel via
           // `followAssistant` while a lazy route is loading) before this HTTP response settles; stay out of its way.
           if (router.state.location.pathname === ROUTES.home && !useUiStore.getState().assistantOpen) {
             void navigate({ to: ROUTES.home, search: (s) => ({ projectId: s.projectId, ...originalSession(target) }) });
           }
-        },
-      });
-      return;
-    }
-    send.mutate(message, {
-      onSuccess: () => {
-        sent();
+          return;
+        }
         useUiStore.setState({ assistantOpen: !onDesktop, activeConversationId: target.id });
       },
     });

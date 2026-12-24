@@ -119,7 +119,7 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
   await expect(transcript).toBeOK();
   const firstMessage = transcriptPageSchema
     .parse(await transcript.json())
-    .entries.find(({ kind }) => kind === TranscriptEntryKind.UserMessage);
+    .entries.find((entry) => entry.kind === TranscriptEntryKind.UserMessage);
   expect(firstMessage?.data.text).toContain('- Project design: yes');
   expect(firstMessage?.data.text).toContain('<project-design-context>');
   expect(firstMessage?.data.text).toContain(savedDesign.title);
@@ -283,11 +283,15 @@ test('J13 对助手提问 → 正在查资料 → 带引用的回答 → 点引�
   await expect(source.getByTestId('citation-lines').locator('[data-cited="true"]')).toContainText('Math.round');
   await expect(panel).toBeVisible();
 
-  await card.getByRole('button', { name: '打开' }).click();
-  const detailPanel = page.getByRole('complementary', { name: '知识问答', exact: true });
-  await expect(detailPanel.getByTestId('knowledge-turn')).toContainText('退款在 refund() 中四舍五入到分');
-  await detailPanel.getByRole('link', { name: '打开完整问答' }).click();
-  await expect(page).toHaveURL(new RegExp(`/knowledge/${id}$`));
+  await page.getByRole('main').getByRole('link', { name: '返回原讨论' }).click();
+  await page.getByTestId('home-messages').getByTestId('entity-card').getByRole('button', { name: '打开' }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `/knowledge/${id}` &&
+      url.searchParams.get('turn') === turnId &&
+      url.searchParams.get('cite') === '1',
+  );
+  await expect(source).toBeVisible();
   await expect(page.getByTestId('knowledge-turn')).toContainText('退款在 refund() 中四舍五入到分');
 });
 

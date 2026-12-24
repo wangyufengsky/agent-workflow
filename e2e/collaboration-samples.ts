@@ -1,4 +1,4 @@
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 export const file = 'refund.cjs';
 export const initial = 'module.exports = false;';
@@ -31,6 +31,28 @@ export const secondPage = {
   content: { layout: 'bullets', title: '范围', bullets: ['全额退款'] },
   notes: '先确认范围',
 };
+
+// 让服务端正常收件并广播，只把客户端收到响应的时间留给本次用户操作决定。
+export async function holdReply(page: Page, url: string) {
+  const received = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    url,
+    async (route) => {
+      const result = await route.fetch();
+      received.resolve();
+      await release.promise;
+      await route.fulfill({ response: result });
+    },
+    { times: 1 },
+  );
+  return { received: received.promise, release: release.resolve };
+}
+
+export async function openBeside(container: Locator) {
+  await container.getByRole('button', { name: '更多工作操作', exact: true }).click();
+  await container.getByRole('button', { name: '在旁边看', exact: true }).click();
+}
 
 export async function citeAndAsk(panel: Locator, close: 'keyboard' | 'button') {
   const turns = panel.getByTestId('knowledge-turn');

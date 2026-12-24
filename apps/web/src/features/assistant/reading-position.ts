@@ -6,10 +6,16 @@ import type { useAssistantHistory } from './assistant.queries.ts';
 
 type Position = { key: string; offset?: number; expandTool?: boolean };
 const saved = new Map<string, Position>();
-const useTarget = create<{ target: { id: string; position: Position } | null }>(() => ({ target: null }));
+const useTarget = create<{ target: { id: string; position: Position | 'latest' } | null }>(() => ({ target: null }));
 
 export function locateMessage(id: string, key: string, expandTool = false) {
   useTarget.setState({ target: { id, position: { key, expandTool } } });
+}
+
+// 只有当前输入框成功发出消息才跟随新回复。其他窗口的提问和后台回传仍保留阅读位置。
+export function followReply(id: string) {
+  saved.delete(id);
+  useTarget.setState({ target: { id, position: 'latest' } });
 }
 
 // 处理请求、查看工具或返回来源时直接打开原会话，普通会话保留原链接。
@@ -44,6 +50,12 @@ export function useReadingPosition(
   useLayoutEffect(() => {
     const feed = stick.ref.current;
     if (!feed || !position) return;
+    if (position === 'latest') {
+      stick.toLatest();
+      setResume(undefined);
+      useTarget.setState({ target: null });
+      return;
+    }
     // 从业务页回跳时侧栏可能仍在显示同一段对话。定位请求只交给主对话，不能被退场中的侧栏提前消费。
     if (target && !feed.closest('main')) return;
     const key = CSS.escape(position.key);

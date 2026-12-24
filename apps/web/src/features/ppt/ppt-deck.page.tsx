@@ -1,12 +1,14 @@
 import { AttemptStatus, DeckMaterialKind, DeckRunKind } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
+import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
+import { deckPages } from '../assistant/work-position.ts';
 import { ModelPicker } from '../knowledge/model-picker.tsx';
 import { useSettings } from '../settings/settings.queries.ts';
 import { AiRecord } from './ai-record.tsx';
@@ -25,6 +27,10 @@ export function PptDeckPage() {
   const { slide, details } = route.useSearch();
   const settings = useSettings();
   const deck = useQuery(deckQuery(deckId));
+  const page = deck.data?.slides.find((s) => s.id === slide) ?? deck.data?.slides[0];
+  useLayoutEffect(() => {
+    if (page) deckPages.set(deckId, page.id);
+  }, [deckId, page]);
   const latestModel = deck.data?.runs.at(-1)?.model;
   // The next AI work keeps the model of the one before unless the user picks another (like knowledge, D67 ④).
   const [chosenModel, setModel] = useState<string | null | undefined>(undefined);
@@ -49,7 +55,14 @@ export function PptDeckPage() {
   return (
     <div className={`page ${styles.workspace}`}>
       <DeckHeader deck={d} details={details === true} />
-      <CollaborationOrigin kind="deck" id={d.id} />
+      <CollaborationOrigin
+        kind="deck"
+        id={d.id}
+        selection={() => ({
+          ref: { kind: 'deck', id: d.id, slideId: page?.id },
+          label: COLLABORATION_COPY.page(d.title, page?.seq),
+        })}
+      />
       {artifactSources.length > 0 && (
         <section className="row wrap" aria-label={C.artifactSources}>
           <span className="hint">{C.artifactSources}</span>
@@ -75,7 +88,7 @@ export function PptDeckPage() {
         <ModelPicker value={model} projectId={d.project === null ? null : d.project.id} onChange={setModel} />
       </div>
       {d.outlineConfirmed ? (
-        <SlidesStage deck={d} selectedId={slide} model={model} />
+        <SlidesStage deck={d} selectedId={page?.id} model={model} />
       ) : (
         <OutlineEditor key={outlineVersion ?? 'none'} deck={d} model={model} />
       )}

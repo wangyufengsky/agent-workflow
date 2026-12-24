@@ -98,7 +98,7 @@ test('长列表先显示五条，查找会展开折叠的目标并定位，连�
   }
 });
 
-test('按委派关系隐藏真实子会话，旧链接、消息检索都可打开详情并返回主会话', async ({ page, request }) => {
+test('按委派关系嵌套真实子会话，旧链接、消息检索都可打开详情并返回主会话', async ({ page, request }) => {
   const owner = await createProject(request, null);
   const main = await post(request, '/assistant/development/conversations', {
     projectId: owner.id,
@@ -107,6 +107,7 @@ test('按委派关系隐藏真实子会话，旧链接、消息检索都可打�
   });
   const { id }: { id: string } = await main.json();
   const ids = [id];
+  await page.setViewportSize({ width: 1500, height: 820 });
   try {
     await post(request, '/dev/fake-opencode/scripts', {
       match: { agent: 'aw-development-readonly', directory: owner.repoPath },
@@ -135,7 +136,7 @@ test('按委派关系隐藏真实子会话，旧链接、消息检索都可打�
     await expect(page).toHaveURL(new RegExp('conversation=' + id));
     await expect(detail).toContainText('核查委派入账情况');
     await expect(detail).toContainText('委派查询校验已完成');
-    await expect(rail(page).getByText(/核查委派入账情况/)).toHaveCount(0);
+    await expect(rail(page).getByText(/核查委派入账情况/)).toHaveCount(1);
     await original.click();
     const backToParent = page.getByRole('link', { name: '返回主会话' });
     await expect(backToParent).toBeVisible();

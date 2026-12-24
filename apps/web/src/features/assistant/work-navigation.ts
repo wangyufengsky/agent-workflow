@@ -1,0 +1,81 @@
+import type { CollaborationDTO, WorkReference } from '@aw/shared';
+import { useNavigate, useRouter } from '@tanstack/react-router';
+import { ROUTES } from '../../app/routes.ts';
+import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
+import { openCollaboration } from './collaboration-status.ts';
+import { deckPages, knowledgePositions, taskSteps } from './work-position.ts';
+import { revealConversation } from './workspace-state.ts';
+
+export type Work = Exclude<CollaborationDTO, { kind: 'specialist' }>;
+
+export function workSelection(item: Work) {
+  const { kind, id, title } = item;
+  const label =
+    kind === 'task'
+      ? C.step(item.key, title)
+      : kind === 'deck'
+        ? C.page(title)
+        : kind === 'knowledge_conversation'
+          ? C.answer(title)
+          : C.childResult(title);
+  return { ref: { kind, id }, label };
+}
+
+// 主聊天和子聊天共用主页。侧栏里的工作台操作必须定位到实际发起方。
+export function useVisitWorkOwner() {
+  const navigate = useNavigate();
+  const router = useRouter();
+  return (conversation: string) => {
+    const { pathname, search } = router.state.location;
+    if (pathname !== ROUTES.home || search.conversation !== conversation)
+      void navigate({ to: ROUTES.home, search: { conversation, original: true } });
+  };
+}
+
+export function useOpenWork() {
+  const navigate = useNavigate();
+  const visit = useVisitWorkOwner();
+  return (
+    item: CollaborationDTO,
+    {
+      beside,
+      source,
+      position,
+      inboxId,
+    }: { beside?: boolean; source?: HTMLElement; position?: WorkReference; inboxId?: string } = {},
+  ) => {
+    const { id, conversationId } = item;
+    if (beside || inboxId || item.kind === 'specialist' || (item.kind === 'delegation' && item.removed)) {
+      if (item.kind === 'specialist') revealConversation(conversationId, source ?? null);
+      openCollaboration(
+        item,
+        item.kind === 'task' ? (inboxId ?? item.questions[0]?.id ?? item.inboxIds[0]) : undefined,
+      );
+      visit(conversationId);
+      return;
+    }
+    switch (item.kind) {
+      case 'delegation':
+        return void navigate({ to: ROUTES.home, search: { conversation: item.childId, original: true } });
+      case 'deck':
+        return void navigate({
+          to: ROUTES.pptDeck,
+          params: { deckId: id },
+          search: { slide: (position?.kind === 'deck' && position.slideId) || deckPages.get(id) },
+        });
+      case 'knowledge_conversation':
+        return void navigate({
+          to: ROUTES.knowledgeConversation,
+          params: { conversationId: id },
+          search:
+            position?.kind === 'knowledge_conversation' && position.turnId
+              ? { turn: position.turnId, cite: position.cite }
+              : (knowledgePositions.get(id) ?? {}),
+        });
+      case 'task':
+        if (position?.kind === 'task' && position.nodeId)
+          return void navigate({ to: ROUTES.node, params: { taskId: id, nodeId: position.nodeId } });
+        return void navigate({ to: ROUTES.task, params: { taskId: id }, search: taskSteps.get(id) ?? {} });
+    }
+  };
+}

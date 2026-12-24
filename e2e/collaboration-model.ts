@@ -9,17 +9,26 @@ import {
   inquiry,
   outline,
   secondPage,
-  subject,
   updated,
 } from './collaboration-samples.ts';
 
-export const requirement = '启用退款并运行 node test.cjs';
+export const briefing = '退款上线汇报';
+export const comparePage = '这一页跟刚查的结果一致吗？';
+export const correctPage = '按这个结论改';
+export const checkProgress = '现在卡在哪？';
+export const inaccurate = '部分退款默认启用';
+export const corrected = '部分退款默认关闭';
+export const policy = '退款上线规范.md';
+export const policyText = '上线规范 R-204：部分退款须显式开启，默认关闭。';
+export const setting = 'partial-refund.cjs';
+export const implementation = 'module.exports = { partialRefund: false }; // CFG-47';
+export const requirement = '支持部分退款，启用退款并运行 node test.cjs';
 export const jobs = [
-  { goal: '核查退款开关', result: '开关在 refund.cjs 中。' },
+  { goal: '核查退款开关', result: '代码核查 CFG-47：partial-refund.cjs 中 partialRefund 为 false，部分退款默认关闭。' },
   { goal: '确认测试范围', result: '测试范围包括开关的返回值。' },
 ];
 export const prompt =
-  '请安排两个只读子智能体分别核查退款开关和确认测试范围。再查知识库，说明退款默认值，做两页退款流程说明 PPT，并创建任务启用退款。';
+  '请安排两个只读子智能体分别核查退款开关和确认测试范围。再查知识库，说明退款默认值，做两页《退款上线汇报》PPT，并创建任务启用退款。';
 export const question = '是否也启用部分退款？';
 export const decision = '包含部分退款';
 export const inspect = '请在浏览器的地区栏填入上海。';
@@ -28,7 +37,8 @@ export const receipt = (commit: string) => `退款任务已合并到 main，提�
 
 type Message = { role: string; content: unknown; tool_calls?: { function: { name: string } }[] };
 type Input = { model: string; stream: boolean; messages: Message[]; tools?: { function: { name: string } }[] };
-type Context = { projectId: string; workflowId: string };
+export type PageAudit = { deckId: string; slideId: string; childId: string; knowledgeId: string; turnId: string };
+type Context = { projectId: string; workflowId: string; audit?: PageAudit };
 type Completion = string | { name: string; args: Record<string, unknown> };
 const assistant = (name: string) => MCP_ASSISTANT_TOOL_PREFIX + name;
 const submit = (name: string) => MCP_TOOL_PREFIX + name;
@@ -40,7 +50,7 @@ async function readInput(req: IncomingMessage): Promise<Input> {
 }
 
 /** 根据真实 OpenCode 发来的用户消息、可用工具和工具返回继续当前轮。 */
-function respond({ messages, tools = [] }: Input, { projectId, workflowId }: Context): Completion {
+function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit }: Context): Completion {
   const available = (name: string) => tools.some((x) => x.function.name === name);
   const user = messages.findLastIndex((m) => m.role === 'user');
   const text = JSON.stringify(messages[user]?.content ?? '');
@@ -57,11 +67,56 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId }: Con
   const requested = messages.slice(user + 1).flatMap((m) => m.tool_calls?.map((tool) => tool.function.name) ?? []);
   const step = requested.length;
   if (text.includes(submit(McpToolName.SubmitAnswer)) && !step)
-    return { name: submit(McpToolName.SubmitAnswer), args: answer(text.includes(followUp)) };
+    return {
+      name: submit(McpToolName.SubmitAnswer),
+      args: text.includes(followUp)
+        ? answer(true)
+        : {
+            answer: '默认值为 false [1]。上线规范 R-204 要求部分退款默认关闭 [2]。',
+            citations: [...answer(false).citations, { type: 'file', path: policy, start_line: 1, end_line: 1 }],
+          },
+    };
+  if (text.includes('## Now: revise these pages') && text.includes(inaccurate) && text.includes(corrected) && !step)
+    return {
+      name: submit(McpToolName.SubmitSlide),
+      args: { ...secondPage, content: { ...secondPage.content, title: corrected } },
+    };
+  if (audit && text.includes(comparePage) && text.includes(inaccurate) && text.includes(audit.slideId)) {
+    if (!step) return { name: assistant('list_related_work'), args: {} };
+    if (step === 1 && response.includes(audit.childId) && response.includes(audit.knowledgeId))
+      return { name: assistant('session_read'), args: { targetSessionId: audit.childId } };
+    if (step === 2 && response.includes('CFG-47'))
+      return { name: assistant('knowledge_get'), args: { id: audit.knowledgeId } };
+    if (step === 3 && response.includes('R-204'))
+      return `不一致。第 2 页写着“${inaccurate}”。[代码核查 CFG-47](/?conversation=${audit.childId}&original=true) 和[上线规范 R-204](/knowledge/${audit.knowledgeId}?turn=${audit.turnId}&cite=2) 都说明${corrected}。`;
+    return '缺少两份核查依据。';
+  }
+  if (audit && text.includes(correctPage) && available(assistant('decks_reviseSlides'))) {
+    if (!step && JSON.stringify(messages).includes('R-204'))
+      return {
+        name: assistant('decks_reviseSlides'),
+        args: {
+          id: audit.deckId,
+          slideIds: [audit.slideId],
+          instruction: `只将第 2 页标题改成“${corrected}”，保留其他文字。`,
+        },
+      };
+    return '请确认修订第 2 页。';
+  }
+  if (text.includes(checkProgress)) {
+    if (!step) return { name: assistant('list_related_work'), args: {} };
+    if (response.includes(question) && response.includes('T-17')) return `T-17 正等待回答：${question}`;
+  }
   if (text.includes('## Now: write the outline') && !step)
-    return { name: submit(McpToolName.SubmitOutline), args: outline };
+    return { name: submit(McpToolName.SubmitOutline), args: { ...outline, title: briefing } };
   if (text.includes('## Now: make these pages') && step < 2)
-    return { name: submit(McpToolName.SubmitSlide), args: step === 0 ? firstPage : secondPage };
+    return {
+      name: submit(McpToolName.SubmitSlide),
+      args:
+        step === 0
+          ? { ...firstPage, content: { ...firstPage.content, title: briefing } }
+          : { ...secondPage, content: { ...secondPage.content, title: inaccurate } },
+    };
   if (text.includes('## Step under review: 修复') && !step)
     return { name: submit(McpToolName.SubmitReview), args: { verdict: 'pass', summary: '开关已启用，测试通过。' } };
   if (available(submit(McpToolName.SubmitResult))) {
@@ -85,13 +140,14 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId }: Con
         name: assistant('knowledge_ask'),
         args: { projectId, question: inquiry, sources: { code: true, docs: true, database: false, web: false } },
       };
-    if (step === 3) return { name: assistant('decks_create'), args: { projectId, brief: subject, materials: [] } };
+    if (step === 3) return { name: assistant('decks_create'), args: { projectId, brief: briefing, materials: [] } };
     if (step === 4)
       return { name: assistant('tasks_create'), args: { projectId, workflowId, requirement, baseBranch: 'main' } };
     return '已发起两项核查和知识问答，请确认 PPT 和任务。';
   }
   if (!available('edit')) {
     const child = jobs.find(({ goal }) => text.includes(goal));
+    if (child === jobs[0] && !step && available('read')) return { name: 'read', args: { filePath: setting } };
     if (child) return child.result;
   }
   if (text.includes(inspect) && available(assistant('browser_read'))) {
@@ -109,6 +165,7 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId }: Con
 /** 模型在修复步骤读取文件前让用户完成浏览器交接，避免依赖电脑快慢。 */
 export function collaborationModel(context: Context) {
   const task = Promise.withResolvers<void>();
+  const revision = Promise.withResolvers<void>();
   const fixing = Promise.withResolvers<void>();
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
@@ -136,10 +193,16 @@ export function collaborationModel(context: Context) {
       return;
     }
     const result = respond(input, context);
-    if (typeof result !== 'string' && result.name === 'read') {
+    if (typeof result !== 'string' && result.name === 'read' && result.args.filePath === file) {
       fixing.resolve();
       await task.promise;
     }
+    if (
+      typeof result !== 'string' &&
+      result.name === submit(McpToolName.SubmitSlide) &&
+      JSON.stringify(result.args).includes(corrected)
+    )
+      await revision.promise;
     const delta =
       typeof result === 'string'
         ? { role: 'assistant', content: result }
@@ -163,5 +226,5 @@ export function collaborationModel(context: Context) {
     }
     res.end('data: [DONE]\n\n');
   });
-  return { server, calls, fixing: fixing.promise, finish: task.resolve };
+  return { server, calls, fixing: fixing.promise, finish: task.resolve, submitRevision: revision.resolve };
 }

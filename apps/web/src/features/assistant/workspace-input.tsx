@@ -6,24 +6,29 @@ import {
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
+import { COLLABORATION_COPY as COL } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { SESSION_COPY } from '../../copy/sessions.ts';
+import { useUiStore } from '../../state/ui.store.ts';
 import type { AddMenuItem } from './add-menu.tsx';
 import { useUpdateConversation } from './assistant.queries.ts';
+import { allCollaborationsQuery } from './collaboration.queries.ts';
 import { DevelopmentControls, type DevelopmentHandle, workspaceLabel } from './development-controls.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import { HistoryActions } from './history-actions.tsx';
 import { StartCollaboration } from './session-start.tsx';
 import { type CommandAction, useCommands } from './use-commands.tsx';
+import { workSelection } from './work-navigation.ts';
 import s from './workspace.module.css';
 import { useCompact } from './workspace-context.tsx';
 import {
   addReference,
+  addWorkReference,
   fileQuery,
   filesQuery,
   inWorkspace,
@@ -52,12 +57,15 @@ export function useWorkspaceInput(
   const close = () => show(undefined);
   useEffect(() => {
     const attach = () => {
+      const recipient = useUiStore.getState().assistantRecipient;
+      if (recipient && recipient.id !== c?.id && !input.current?.matches(':focus')) return;
+      if (recipient && recipient.id === c?.id && document.activeElement?.closest('main textarea')) return;
       if (input.current && !input.current.closest('[inert],[aria-hidden="true"]') && !input.current.disabled)
         pickFile();
     };
     window.addEventListener('aw:attach', attach);
     return () => window.removeEventListener('aw:attach', attach);
-  }, [input, pickFile]);
+  }, [input, pickFile, c?.id]);
   const items: AddMenuItem[] = [
     { icon: 'sparkle', label: SESSION_COPY.skill, onSelect: () => slash.openSkills() },
     {
@@ -82,25 +90,50 @@ export function useWorkspaceInput(
   const client = useQueryClient();
   const [cursor, at] = useState<number | null>(null);
   const [active, choose] = useState(0);
+  const workRefs = view.workRefs ?? [];
+  const all = useQuery({ ...allCollaborationsQuery, enabled: false }).data?.items;
+  const discussion = useMemo(() => {
+    if (!c?.id || !all) return [];
+    const groups = Map.groupBy(all, (item) => item.conversationId);
+    const family = new Set([c.id]);
+    for (const parent of family)
+      for (const item of groups.get(parent) ?? [])
+        if (item.kind === 'delegation' && !item.removed) family.add(item.childId);
+    return all
+      .filter((item) => family.has(item.conversationId))
+      .flatMap((item) => (item.kind === 'specialist' ? [] : [workSelection(item)]));
+  }, [all, c?.id]);
   const mention =
-    enabled && inWorkspace(c) && cursor !== null ? text.slice(0, cursor).match(/(?:^|\s)(@[^@\n]*)$/u)?.[1] : undefined;
+    enabled && (inWorkspace(c) || discussion.length > 0) && cursor !== null
+      ? text.slice(0, cursor).match(/(?:^|\s)(@[^@\n]*)$/u)?.[1]
+      : undefined;
   const query = mention?.slice(1) ?? '';
   const range = query.match(/:(\d+)(?:-(\d+))?$/);
   const needle = range ? query.slice(0, range.index) : query;
   const search = useQuery({
     queryKey: ['workspace', c?.id, c?.workspace?.id, 'mention', needle],
-    enabled: mention !== undefined,
+    enabled: mention !== undefined && inWorkspace(c),
     queryFn: async () => {
       if (!inWorkspace(c)) return [];
       const data = await client.fetchQuery(filesQuery(c, '', needle || ' '));
       return data.items;
     },
   });
-  const results = search.data ?? [];
+  const related =
+    !mention || range ? [] : discussion.filter((item) => item.label.toLowerCase().includes(needle.toLowerCase()));
+  const results = [...related, ...(search.data ?? [])];
   const position = Math.max(0, Math.min(results.length - 1, active));
   function home() {
     if (c && window.location.pathname !== ROUTES.home)
       void navigate({ to: ROUTES.home, search: { conversation: c.id } });
+  }
+  function finishMention(end: number, token: string) {
+    const current = input.current;
+    if (current?.value.slice(0, end).endsWith(token))
+      setText(current.value.slice(0, end - token.length) + current.value.slice(end));
+    at(null);
+    say('');
+    current?.focus();
   }
   const attach = useMutation({
     mutationFn: async (path: string) => {
@@ -123,18 +156,16 @@ export function useWorkspaceInput(
         return;
       }
       addReference(c.id, { workspaceId: c.workspace.id, path, version: file.version, ...(lines ? { lines } : {}) });
-      const current = input.current;
-      if (current?.value.slice(0, cursor).endsWith(mention))
-        setText(current.value.slice(0, cursor - mention.length) + current.value.slice(cursor));
-      at(null);
-      say('');
-      current?.focus();
+      finishMention(cursor, mention);
     },
   });
   function select(i: number) {
     const item = results[i];
     if (!item || cursor === null || !mention) return;
-    if (item.directory) {
+    if ('ref' in item) {
+      if (c) addWorkReference(c.id, item);
+      finishMention(cursor, mention);
+    } else if (item.directory) {
       const prefix = `${text.slice(0, cursor - mention.length)}@${item.path}/`;
       setText(prefix + text.slice(cursor));
       at(prefix.length);
@@ -266,6 +297,22 @@ export function useWorkspaceInput(
           <StartCollaboration text={text} conversation={c} projectId={projectId} close={close} />
         )}
         {changeAgent.isError && <ErrorState error={changeAgent.error} />}
+        {enabled && c && workRefs.length > 0 && (
+          <fieldset className={s.tools} aria-label={COL.workSelection}>
+            {workRefs.map(({ ref, label }, i) => (
+              <button
+                type="button"
+                key={`${ref.kind}:${ref.id}`}
+                className="chip"
+                aria-label={C.remove(label)}
+                title={label}
+                onClick={() => updateWorkbench(c.id, { workRefs: workRefs.filter((_, index) => index !== i) })}
+              >
+                <span className="ellipsis">{label}</span> ×
+              </button>
+            ))}
+          </fieldset>
+        )}
         {enabled && c && refs.length > 0 && (
           <fieldset className={s.tools} aria-label={C.ref}>
             {refs.map((ref, i) => {
@@ -286,29 +333,31 @@ export function useWorkspaceInput(
         )}
         {mention !== undefined && (
           <div className={s.suggestions}>
-            <small>{C.choose}</small>
-            {search.isPending ? (
+            {inWorkspace(c) && <small>{C.choose}</small>}
+            {inWorkspace(c) && search.isPending ? (
               <span>{COMMON_COPY.loading}</span>
             ) : search.isError ? (
               <ErrorState error={search.error} />
             ) : results.length === 0 ? (
-              <span>{C.suggestNone}</span>
+              <span>{discussion.length ? COL.nothingFound : C.suggestNone}</span>
             ) : null}
-            <div id={id} role="listbox" aria-label={C.suggest}>
+            <div id={id} role="listbox" aria-label={inWorkspace(c) ? C.suggest : COL.chooseWork}>
               {results.map((item, i) => (
-                <button
-                  type="button"
-                  key={item.path}
-                  id={`${id}-${i}`}
-                  role="option"
-                  aria-selected={i === position}
-                  tabIndex={-1}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => select(i)}
-                >
-                  {item.path}
-                  {item.directory ? '/' : ''}
-                </button>
+                <Fragment key={'ref' in item ? `${item.ref.kind}:${item.ref.id}` : item.path}>
+                  {i === 0 && related.length > 0 && <small>{COL.workGroup}</small>}
+                  {i === related.length && related.length > 0 && <small>{C.files}</small>}
+                  <button
+                    type="button"
+                    id={`${id}-${i}`}
+                    role="option"
+                    aria-selected={i === position}
+                    tabIndex={-1}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => select(i)}
+                  >
+                    {'ref' in item ? item.label : item.path + (item.directory ? '/' : '')}
+                  </button>
+                </Fragment>
               ))}
             </div>
           </div>

@@ -149,7 +149,11 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 - 浏览器用 `unified-navigation`、`unified-conversation`、`assistant-tabs` 和 `workspace-acceptance` 逐项验证业务页、项目、消息、快捷键、标签、阅读位置与控件边界。J9 覆盖全部主题。六态路由用契约响应验证，`runtime-status.electron` 单独重启临时应用托管的真实服务，验证状态变化与返回草稿。
 - `daily-workbench.electron` 用真实 OpenCode、本地脚本模型、临时浏览器站点与 Git 串起待授权、跨会话搜索、中文草稿、登录交还、切主题、终端续输、转任务和返回。`browser-evidence`、`personal-browser`、`user-preview` 和登录交接覆盖原生页签。J28 的历史画面和跟随最新只证明回放。
 
-### 会话协作（52 · C01–C05）
+### 会话协作（52 · C01–C05，56 · A、B）
+
+- 用 `collaboration-groups`、`collaboration-materials`、`assistant-collaboration`、`message-results` 和 `task-transfer` 浏览器旅程核对五个唯一 ID、嵌套折叠、完整页和分屏位置、接收会话、草稿、中文输入、文件行号和同一待答请求的同步。
+- 在 `pnpm build` 后运行 `AW_COLLABORATION_LIVE=1 pnpm exec playwright test collaboration-journey.electron --project electron`。依照 J10 使用本机 OpenCode 登录与 `TEST_MODEL`，可通过 `AW_OC_TEST_MODEL` 指定可用模型。桌面使用临时数据。先用受控模型建立两份调查材料、两页文稿与 T-17，再让真实模型在主助手侧栏核对、修订，回到主会话把两项调查整理成验收清单，最后查询进度。核查实际消息、来源链接、审批、修订目标、保存结果、未改页面和待答 ID。将 Playwright 的 `journey.json` 和截图留作本地证据。
+- 用 `pnpm test:live live/assistant-related-work.live.test.ts live/assistant-delegation.live.test.ts` 在独立会话核对按需查询、原子会话追问、原知识问答引用，以及两个草稿同样符合时只问一次并按用户补充的目标申请启动。
 
 - `daily-workbench.electron.spec.ts` 用模型请求里真实的网页附件复验只读子会话、汇总和转任务。检查用户原件、工作目录和任务验证结果。
 - `collaboration-journey.electron.spec.ts` 用空数据目录、真实 OpenCode、脚本模型、临时 Git 项目及本机网站。由用户输入发起两项委派、一次知识问答、一份 PPT 和一个任务。核对完整旅程中的协作数、待处理、来源、任务回跳、网页交还、重启和另一副本删除来源后的业务数据。

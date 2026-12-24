@@ -10,11 +10,12 @@ import {
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
+import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { MATERIALS_COPY } from '../../copy/collaboration-materials.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
@@ -24,6 +25,7 @@ import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
 import { ResultDetails } from '../assistant/result-details.tsx';
 import { SourceEntry } from '../assistant/source-entry.tsx';
 import { useSourceAnchor } from '../assistant/source-location.ts';
+import { knowledgePositions } from '../assistant/work-position.ts';
 import { useTabScroll } from '../assistant/workspace-state.ts';
 import { attemptQuery, attemptTranscript, useTranscript } from '../attempts/attempt.queries.ts';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
@@ -339,6 +341,27 @@ export function KnowledgeThread({
       document.getElementById(`knowledge-answer-${openTurn}`)?.scrollIntoView({ block: 'start' });
   }, [openTurn, cite]);
 
+  const readingTurn = (area = scroll.current) => {
+    if (openTurn && cite !== undefined) return openTurn;
+    if (!area || area.scrollTop + area.clientHeight >= area.scrollHeight - 1) return latest?.id;
+    const top = area.getBoundingClientRect().top;
+    return conversation.turns.find((t) => {
+      const rect = document.getElementById(`knowledge-answer-${t.id}`)?.getBoundingClientRect();
+      return rect && rect.bottom > top + 1;
+    })?.id;
+  };
+  const remember = (area = scroll.current) => {
+    const turn = readingTurn(area);
+    if (turn) knowledgePositions.set(conversation.id, { turn, cite });
+  };
+  const rememberOnLeave = useEffectEvent(remember);
+  useLayoutEffect(
+    () => () => {
+      if (!owner) rememberOnLeave();
+    },
+    [owner],
+  );
+
   const openCitation = (turnId: string, index: number, from?: HTMLElement) => {
     if (from !== undefined) trigger.current = from;
     locate(turnId, index);
@@ -349,7 +372,7 @@ export function KnowledgeThread({
   };
   const pending = followUp.isPending || changeMode.isPending;
   const ask = (question: string, clear?: () => void) =>
-    followUp.mutate({ id: conversation.id, question, model }, { onSuccess: () => clear?.() });
+    followUp.mutate({ id: conversation.id, question, model, onAccepted: clear });
 
   return (
     <div className={owner ? styles.embedded : styles.page}>
@@ -359,31 +382,35 @@ export function KnowledgeThread({
             {latest && (
               <SourceEntry
                 source={{ kind: 'knowledge', id: conversation.id, turnId: latest.id }}
-                locate={() => {
-                  const area = scroll.current;
-                  const top = area?.getBoundingClientRect().top;
-                  const visible =
-                    top === undefined
-                      ? undefined
-                      : conversation.turns.find((t) => {
-                          const rect = document.getElementById(`knowledge-answer-${t.id}`)?.getBoundingClientRect();
-                          return rect && rect.bottom > top + 1;
-                        });
-                  const atEnd = area && area.scrollTop + area.clientHeight >= area.scrollHeight - 1;
-                  const turnId = cite !== undefined && openTurn ? openTurn : (atEnd ? latest : (visible ?? latest)).id;
-                  return {
-                    kind: 'knowledge',
-                    id: conversation.id,
-                    turnId,
-                    ...(cite !== undefined ? { citation: cite } : {}),
-                  };
-                }}
+                locate={() => ({
+                  kind: 'knowledge',
+                  id: conversation.id,
+                  turnId: readingTurn() ?? latest.id,
+                  ...(cite !== undefined ? { citation: cite } : {}),
+                })}
               />
             )}
           </TopBar>
         )}
-        {!owner && <CollaborationOrigin kind="knowledge_conversation" id={conversation.id} />}
-        <div className={styles.scroll} ref={owner ? savePosition : scroll}>
+        {!owner && (
+          <CollaborationOrigin
+            kind="knowledge_conversation"
+            id={conversation.id}
+            selection={() => {
+              const turnId = readingTurn();
+              const seq = conversation.turns.find((t) => t.id === turnId)?.seq;
+              return {
+                ref: { kind: 'knowledge_conversation', id: conversation.id, turnId, cite },
+                label: COLLABORATION_COPY.answer(conversation.title, seq, cite),
+              };
+            }}
+          />
+        )}
+        <div
+          className={styles.scroll}
+          ref={owner ? savePosition : scroll}
+          onScroll={owner ? (e) => remember(e.currentTarget) : undefined}
+        >
           <div className={styles.axis}>
             {!latest && (
               <div className="banner danger" role="alert">

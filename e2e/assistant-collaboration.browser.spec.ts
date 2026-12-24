@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect } from '@playwright/test';
 import { diagnosticServer } from '../packages/server/test/helpers/language-server.ts';
 import { test } from './assistant-fixtures.ts';
+import { openBeside } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { appTool, createProject, type FakeStep, openWorkspaceTab } from './helpers.ts';
 
@@ -77,7 +78,7 @@ test('从自然语言发起委派、补充说明并返回主会话汇总，语�
   await expect(panel.getByRole('button', { name: '委派给 Agent' })).toHaveCount(0);
   const row = panel.getByRole('region').getByRole('button', { name: /查找异常内容/ });
   await expect(row).toContainText('已完成');
-  await row.click();
+  await openBeside(panel.getByTestId('work-row').filter({ hasText: '查找异常内容' }));
   const detail = page.getByRole('complementary', { name: '子智能体' });
   await expect(detail).toContainText('只读分析');
   await detail.getByText('执行过程与工具记录', { exact: true }).click();
@@ -103,6 +104,21 @@ test('从自然语言发起委派、补充说明并返回主会话汇总，语�
   await expect(stream).not.toContainText(/fixture-private-value|fixture-hidden-output/);
   await page.getByRole('link', { name: '返回主会话' }).click();
   await expect(row).toHaveCount(1);
+  // 子聊天也在主页。侧栏里点主会话的委派汇总时，协作面板应回到发起方。
+  await stream.getByRole('button', { name: '查找异常内容', exact: true }).click();
+  await expect(stream).toContainText('已找到 source.ts 第 3 行。');
+  await page.getByRole('button', { name: '问主助手' }).click();
+  const parent = page.getByRole('complementary', { name: '应用助手' });
+  await queue('aw-development-build', [{ type: 'text', text: '收到了第 3 行的核查结果。' }]);
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/' + id + '/messages'));
+  await parent.getByLabel('发给助手的消息').fill('看一下这里的结果');
+  await parent.getByLabel('发给助手的消息').press('Enter');
+  expect((await sent).postDataJSON().workRefs).toEqual([{ kind: 'delegation', id: delegationId }]);
+  await expect(parent).toContainText('收到了第 3 行的核查结果。');
+  await expect(stream).not.toContainText('收到了第 3 行的核查结果。');
+  await parent.getByRole('button', { name: '子智能体 · 1 项' }).click();
+  await expect(page).toHaveURL(new RegExp('conversation=' + id));
+  await expect(row).toBeVisible();
   await queue('aw-development-build', [{ type: 'text', text: '汇总完成，见第 3 行。' }]);
   await button('更多协作操作').click();
   await button('汇总结果').click();
@@ -159,19 +175,19 @@ test('同轮两项委派可分别停止和全部停止，已结束的工作留�
   const panel = page.getByRole('complementary', { name: '协作' });
   const active = panel.getByRole('region', { name: '进行中' });
   const stopped = panel.getByRole('region', { name: '已结束' });
-  await expect(active.getByRole('button')).toHaveCount(2);
+  await expect(active.getByTestId('work-title')).toHaveCount(2);
   await expect(page.getByTestId('home-messages')).toContainText('已安排两项工作');
   await expect(page.getByTestId('home-messages').getByTestId('assistant-action')).toHaveCount(0);
   await expect(page.getByTestId('home-messages')).not.toContainText('委派给子智能体');
-  await active.getByRole('button', { name: /核对收款入口/ }).click();
+  await openBeside(active.getByTestId('work-row').filter({ hasText: '核对收款入口' }));
   const detail = page.getByRole('complementary', { name: '子智能体' });
   await detail.getByRole('button', { name: '停止', exact: true }).click();
   await expect(detail).toContainText('已停止');
   await page.getByRole('tab', { name: '协作', exact: true }).click();
-  await expect(active.getByRole('button')).toHaveCount(1);
+  await expect(active.getByTestId('work-title')).toHaveCount(1);
   await expect(stopped).toContainText('核对收款入口');
   await panel.getByRole('button', { name: '停止全部委派' }).click();
-  await expect(stopped.getByRole('button')).toHaveCount(2);
+  await expect(stopped.getByTestId('work-title')).toHaveCount(2);
   await expect(turn).toHaveCount(1);
   await expect(
     page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '协作 2', exact: true }),
@@ -257,6 +273,7 @@ test('直属委派已结束仍能整组停止，删除父会话后原文与来�
     ownConversation(childId);
     return childId;
   };
+  await page.setViewportSize({ width: 1500, height: 900 });
   const child = await delegate(id, '核对下游通知', { type: 'text', text: '发现三处回调。' });
   await page.goto('/?conversation=' + id);
   await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '协作 1', exact: true }).click();
@@ -264,7 +281,22 @@ test('直属委派已结束仍能整组停止，删除父会话后原文与来�
   await expect(panel.getByRole('button', { name: /核对下游通知/ })).toContainText('已完成');
   const stop = panel.getByRole('button', { name: '停止全部委派' });
   await expect(stop).toHaveCount(0);
+  const rail = page.getByRole('complementary', { name: '项目与会话' });
+  const branch = rail.getByRole('button', { name: /的 1 项工作/ }).first();
+  await branch.click();
+  await expect(branch).toHaveAttribute('aria-expanded', 'false');
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await input.fill('核对本次结果');
   await delegate(child, '检查第二处回调', { type: 'hang' });
+  await expect(branch).toContainText('进行中');
+  await expect(branch).toHaveAttribute('aria-expanded', 'false');
+  await expect(input).toBeFocused();
+  await expect(rail.getByTestId('related-work')).toHaveCount(0);
+  await branch.click();
+  const sub = rail.getByRole('button', { name: /展开 核对下游通知 的 1 项工作/ });
+  await sub.click();
+  await expect(rail.getByTestId('related-work')).toHaveCount(2);
+  await expect(rail.getByRole('button', { name: /检查第二处回调.*子会话/ })).toHaveCount(1);
   await stop.click();
   await expect(stop).toHaveCount(0);
   await expect(await request.delete(API_BASE + '/assistant/conversations/' + id, { headers: AUTH })).toBeOK();

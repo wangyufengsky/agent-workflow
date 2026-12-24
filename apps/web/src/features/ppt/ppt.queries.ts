@@ -71,8 +71,12 @@ export const useGenerateDeck = () =>
   useDeckMutation((input: Input<typeof generateDeckOp>) => callOperation(generateDeckOp, input));
 export const useReviseSlides = () =>
   useDeckMutation((input: Input<typeof reviseSlidesOp>) => callOperation(reviseSlidesOp, input));
-export const useUpdateSlide = () =>
-  useDeckMutation((input: Input<typeof updateSlideOp>) => callOperation(updateSlideOp, input));
+export const useUpdateSlide = (onSaved: () => void) =>
+  useDeckMutation(async (input: Input<typeof updateSlideOp>) => {
+    const deck = await callOperation(updateSlideOp, input);
+    onSaved();
+    return deck;
+  });
 export const useRestoreSlide = () =>
   useDeckMutation((input: Input<typeof restoreSlideOp>) => callOperation(restoreSlideOp, input));
 export const useInsertSlide = () =>

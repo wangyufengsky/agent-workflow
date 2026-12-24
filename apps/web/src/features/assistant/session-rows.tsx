@@ -1,10 +1,4 @@
-import {
-  type AssistantConversationDTO,
-  AssistantTurnStatus,
-  type CollaborationDTO,
-  KnowledgeTurnStatus,
-  type ProjectDTO,
-} from '@aw/shared';
+import { type AssistantConversationDTO, AssistantTurnStatus, type CollaborationDTO, type ProjectDTO } from '@aw/shared';
 import { Link } from '@tanstack/react-router';
 import { useId, useRef } from 'react';
 import { ROUTES } from '../../app/routes.ts';
@@ -15,14 +9,49 @@ import { DEVELOPMENT_COPY as D } from '../../copy/development.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
 import { ACTIVITY_COPY as W } from '../../copy/workspace-activity.ts';
+import { kindOf, progressOf, stateOf } from './collaboration-status.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { waitingFor } from './reading-position.ts';
 import { useSessionActions } from './session-actions.tsx';
 import styles from './session-rail.module.css';
+import { WorkMenu } from './work-menu.tsx';
+import type { Work } from './work-navigation.ts';
 import { WorkspaceOverview, waitingToWrite } from './workspace-activity.tsx';
 
 type StatusTone = 'running' | 'waiting' | 'queued' | 'failed';
-export type NestedKnowledgeItem = Extract<CollaborationDTO, { kind: 'knowledge_conversation' }>;
+export type DelegationItem = Extract<CollaborationDTO, { kind: 'delegation' }>;
+export type TreeToggleState = {
+  count: number;
+  expanded: boolean;
+  live: boolean;
+  waiting: boolean;
+  pending: number;
+  toggle: () => void;
+};
+
+function TreeToggle({ title, tree }: { title: string; tree: TreeToggleState }) {
+  const waiting = tree.pending ? COL.requests(tree.pending) : tree.waiting && COL.waiting;
+  const label = [COL.toggleNested(title, tree.count, tree.expanded), waiting, tree.live && C.running]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <button
+      type="button"
+      className={styles.treeToggle}
+      aria-expanded={tree.expanded}
+      aria-label={label}
+      title={label}
+      data-live={tree.live || undefined}
+      data-waiting={tree.waiting || undefined}
+      onClick={tree.toggle}
+    >
+      <Icon name={tree.expanded ? 'chevDown' : 'chevRight'} size="sm" />
+      <span>{tree.count}</span>
+      {!tree.expanded && waiting && <span>{waiting}</span>}
+      {!tree.expanded && tree.live && (waiting ? <span className={styles.statusDot} /> : <span>{C.running}</span>)}
+    </button>
+  );
+}
 
 export function status(c: AssistantConversationDTO): { label: string; tone: StatusTone } | null {
   if (waitingFor(c)) return { label: C.waiting, tone: 'waiting' };
@@ -40,13 +69,6 @@ export function status(c: AssistantConversationDTO): { label: string; tone: Stat
   return null;
 }
 
-export function knowledgeTone(item: NestedKnowledgeItem): 'running' | 'waiting' | 'failed' | 'done' {
-  if (item.inboxIds.length > 0) return 'waiting';
-  if (item.status === KnowledgeTurnStatus.Researching) return 'running';
-  if (item.status === KnowledgeTurnStatus.Failed) return 'failed';
-  return 'done';
-}
-
 export function SessionRow({
   c,
   selected,
@@ -60,15 +82,7 @@ export function SessionRow({
   ancestor?: boolean | undefined;
   owner?: string | undefined;
   visit: () => void;
-  treeToggle?:
-    | {
-        count: number;
-        expanded: boolean;
-        live: boolean;
-        waiting: boolean;
-        toggle: () => void;
-      }
-    | undefined;
+  treeToggle?: TreeToggleState | undefined;
 }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
@@ -101,21 +115,7 @@ export function SessionRow({
           </small>
         )}
       </button>
-      {treeToggle && (
-        <button
-          type="button"
-          className={styles.treeToggle}
-          aria-expanded={treeToggle.expanded}
-          aria-label={COL.toggleNested(title, treeToggle.count, treeToggle.expanded)}
-          title={COL.toggleNested(title, treeToggle.count, treeToggle.expanded)}
-          data-live={treeToggle.live || undefined}
-          data-waiting={treeToggle.waiting || undefined}
-          onClick={treeToggle.toggle}
-        >
-          <Icon name={treeToggle.expanded ? 'chevDown' : 'chevRight'} size="sm" />
-          <span>{treeToggle.count}</span>
-        </button>
-      )}
+      {treeToggle && <TreeToggle title={title} tree={treeToggle} />}
       <IconButton icon="more" label={C.more(title)} popoverTarget={id} className={styles.options} />
       <div ref={menu} id={id} popover="auto" className={styles.menu}>
         {items.map((item) => (
@@ -138,88 +138,86 @@ export function SessionRow({
 
 export function NestedDelegationRow({
   c,
+  job,
+  onVisit,
   selected,
   ancestor,
   visit,
   treeToggle,
 }: {
   c: AssistantConversationDTO;
+  job: DelegationItem | undefined;
+  onVisit: () => void;
   selected: boolean;
   ancestor?: boolean | undefined;
   visit: () => void;
-  treeToggle?:
-    | {
-        count: number;
-        expanded: boolean;
-        live: boolean;
-        waiting: boolean;
-        toggle: () => void;
-      }
-    | undefined;
+  treeToggle?: TreeToggleState | undefined;
 }) {
   const state = status(c);
   const dotTone =
-    state?.tone === 'running' || c.delegationActive
-      ? 'running'
-      : state?.tone === 'waiting'
-        ? 'waiting'
-        : state?.tone === 'failed'
-          ? 'failed'
-          : 'done';
+    state?.tone === 'waiting'
+      ? 'waiting'
+      : c.delegationActive || state?.tone === 'queued'
+        ? 'running'
+        : (state?.tone ?? 'done');
   const title = titleOf(c);
+  const target = job?.targetProjectName;
   return (
     <div className={styles.treeItem} data-active={selected || undefined} data-ancestor={ancestor || undefined}>
       <button
         type="button"
         className={styles.treeRow}
-        title={title}
+        title={[title, target, state?.label].filter(Boolean).join(' · ')}
         aria-current={selected ? 'page' : undefined}
         onClick={visit}
       >
         <span className={styles.treeDot} data-tone={dotTone} aria-hidden="true" />
-        <span className="ellipsis">{title}</span>
+        <span className={styles.treeTitle}>
+          <span className="ellipsis">{title}</span>
+          {target && <small className="ellipsis">{target}</small>}
+        </span>
         <span className={styles.treeTag}>{COL.nestedChild}</span>
       </button>
-      {treeToggle && (
-        <button
-          type="button"
-          className={styles.treeToggle}
-          aria-expanded={treeToggle.expanded}
-          aria-label={COL.toggleNested(title, treeToggle.count, treeToggle.expanded)}
-          title={COL.toggleNested(title, treeToggle.count, treeToggle.expanded)}
-          data-live={treeToggle.live || undefined}
-          data-waiting={treeToggle.waiting || undefined}
-          onClick={treeToggle.toggle}
-        >
-          <Icon name={treeToggle.expanded ? 'chevDown' : 'chevRight'} size="sm" />
-          <span>{treeToggle.count}</span>
-        </button>
-      )}
+      {treeToggle && <TreeToggle title={title} tree={treeToggle} />}
+      {job && <WorkMenu compact item={job} onVisit={onVisit} />}
     </div>
   );
 }
 
-export function NestedKnowledgeRow({
+export function NestedWorkRow({
   item,
   active,
   open,
+  onVisit,
 }: {
-  item: NestedKnowledgeItem;
+  item: Work;
   active: boolean;
   open: () => void;
+  onVisit: () => void;
 }) {
-  const tone = knowledgeTone(item);
+  const tone = stateOf(item);
+  const kind = kindOf(item);
+  const title = item.kind === 'task' ? `${item.key} ${item.title}` : item.title;
+  const icon = { task: 'list', deck: 'slides', knowledge: 'book', delegation: 'team' } as const;
+  const label = item.kind === 'delegation' ? COL.savedResult : COL.kindLabel[kind];
   return (
     <div className={styles.treeItem} data-active={active || undefined}>
-      <button type="button" className={styles.treeRow} title={item.title} onClick={open}>
+      <button
+        type="button"
+        className={styles.treeRow}
+        title={[title, progressOf(item)].join(' · ')}
+        aria-current={active ? 'page' : undefined}
+        onClick={open}
+      >
         <span className={styles.treeIcon} data-tone={tone} aria-hidden="true">
-          <Icon name="book" size="sm" />
+          <Icon name={icon[kind]} size="sm" />
         </span>
-        <span className="ellipsis">{item.title}</span>
-        <span className={styles.treeTag} data-kind="knowledge">
-          {COL.nestedKnowledge}
+        <span className={`${styles.treeTitle} ellipsis`}>{title}</span>
+        <span className={styles.treeTag} data-kind={kind} data-waiting={tone === 'waiting' || undefined}>
+          {item.inboxIds.length ? COL.requests(item.inboxIds.length) : label}
         </span>
       </button>
+      <WorkMenu compact item={item} onVisit={onVisit} />
     </div>
   );
 }

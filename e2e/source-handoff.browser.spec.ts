@@ -126,6 +126,7 @@ test('阻塞提问从抽屉交接，可编辑助手草案，返回原节点及�
     await panel.getByRole('button', { name: '返回节点 · 定位根因' }).click();
     const openQuestion = page.getByRole('region', { name: '原节点提问' });
     await expect(openQuestion).toContainText('哪种退款受影响？');
+    await expect(openQuestion.getByLabel('输入你的回答……')).toHaveValue('仅部分撤销的批量退款受影响。');
     // 关闭动画中的旧面板仍可见。等它卸载后重开，验证新面板也能恢复已编辑的答复。
     await expect(panel).toHaveCount(0);
     await openQuestion.getByRole('button', { name: '继续和助手聊' }).click();

@@ -23,7 +23,6 @@ import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { SCHEDULES_COPY } from '../../copy/schedules.ts';
 import { INBOX_COPY as C, TASK_COPY } from '../../copy/tasks.ts';
-import { useTextDraft } from '../../state/use-text-draft.ts';
 import { SourceEntry } from '../assistant/source-entry.tsx';
 import { openWorkspaceTab } from '../assistant/workspace-state.ts';
 import { attemptQuery } from '../attempts/attempt.queries.ts';
@@ -33,7 +32,7 @@ import { CheckFailureActions } from '../tasks/check-failure-actions.tsx';
 import { FailureContext } from '../tasks/failure-context.tsx';
 import { checkUnrunnable, failureText } from '../tasks/failure-text.ts';
 import { taskQuery, tasksQuery } from '../tasks/tasks.queries.ts';
-import { type InboxResponse, useDismissInbox, useResolveInbox } from './inbox.queries.ts';
+import { type InboxResponse, useDismissInbox, useQuestionReply, useResolveInbox } from './inbox.queries.ts';
 import styles from './inbox-card.module.css';
 
 type CardProps<K extends InboxItemDTO['kind']> = {
@@ -42,27 +41,36 @@ type CardProps<K extends InboxItemDTO['kind']> = {
   pending: boolean;
 };
 
-function QuestionCard({
+export function QuestionForm({
   item,
-  resolve,
-  pending,
+  inline,
   onHandoff,
-}: CardProps<typeof InboxKind.Question> & { onHandoff?: (() => void) | undefined }) {
-  const [answer, setAnswer] = useTextDraft('question:' + item.id);
+}: {
+  item: Pick<InboxItemOf<typeof InboxKind.Question>, 'id' | 'taskId' | 'nodeId' | 'payload'>;
+  inline?: boolean;
+  onHandoff?: (() => void) | undefined;
+}) {
+  const { answer, setAnswer, pending, reply: resolve, error } = useQuestionReply(item.id);
   const { question, options } = 'question' in item.payload ? item.payload : C.designContinuation;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (answer.trim() !== '') resolve({ answer: answer.trim() });
+    if (!pending && answer.trim() !== '') resolve({ answer: answer.trim() });
   };
   return (
     <>
       <Markdown source={question} />
-      {item.taskId && item.nodeId && (
-        <SourceEntry
-          onOpened={onHandoff}
-          source={{ kind: 'question', id: item.taskId, nodeId: item.nodeId, questionId: item.id }}
-        />
-      )}
+      {item.taskId &&
+        item.nodeId &&
+        (inline ? (
+          <Link to={ROUTES.node} params={{ taskId: item.taskId, nodeId: item.nodeId }} search={{ question: item.id }}>
+            {COLLABORATION_COPY.originalQuestion}
+          </Link>
+        ) : (
+          <SourceEntry
+            onOpened={onHandoff}
+            source={{ kind: 'question', id: item.taskId, nodeId: item.nodeId, questionId: item.id }}
+          />
+        ))}
       {item.payload.blocking && <span className="hint">{C.blocking}</span>}
       {'defaultAssumption' in item.payload && item.payload.defaultAssumption !== undefined && (
         <span className="hint">
@@ -91,6 +99,7 @@ function QuestionCard({
           {C.submit}
         </Button>
       </form>
+      {error && <ErrorState error={error} />}
     </>
   );
 }
@@ -332,7 +341,7 @@ export function InboxCard({
           </Button>
         )}
       </header>
-      {item.kind === InboxKind.Question && <QuestionCard item={item} onHandoff={onHandoff} {...props} />}
+      {item.kind === InboxKind.Question && <QuestionForm item={item} onHandoff={onHandoff} />}
       {item.kind === InboxKind.Permission && <PermissionCard item={item} {...props} />}
       {item.kind === InboxKind.Acceptance && <AcceptanceCard item={item} {...props} />}
       {item.kind === InboxKind.Failure && <FailureCard item={item} {...props} />}

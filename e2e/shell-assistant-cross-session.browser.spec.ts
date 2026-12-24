@@ -61,6 +61,8 @@ test('跨项目只读委派，往来胶囊可在原会话之间往返，协作�
   const { stream, sent, goal, answer } = await completedDelegation(page, request, ownConversation);
   await expect(stream.getByRole('link', { name: '来自 · 旧版清算 / 退款核查' })).toBeVisible();
   await expect(stream).toContainText(answer);
+  const branch = page.getByRole('complementary', { name: '项目与会话' }).getByTestId('related-work');
+  await expect(branch.getByRole('button', { name: /退款核查.*旧版清算.*子会话/ })).toHaveCount(1);
   await capture(page, 'session-contacts');
   await sent.click();
   const parent = stream.getByRole('link', { name: '来自 · 订单服务 / 对照旧版退款规则' });

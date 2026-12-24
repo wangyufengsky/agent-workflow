@@ -1,7 +1,7 @@
 import { type DeckSlideDTO, DeckStatus, isAttemptActive, type ThemeId } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -11,14 +11,15 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { PPT_COPY as P } from '../../copy/ppt.ts';
 import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
 import { ResultDetails } from '../assistant/result-details.tsx';
-import { currentTab, openWorkspaceTab, useTabScroll, useWorkbench } from '../assistant/workspace-state.ts';
+import { deckPages } from '../assistant/work-position.ts';
+import { useTabScroll } from '../assistant/workspace-state.ts';
 import { slideTitle } from './deck-status.ts';
 import styles from './ppt.module.css';
-import { deckQuery, useGenerateDeck, useUpdateSlide } from './ppt.queries.ts';
+import { deckQuery, useGenerateDeck } from './ppt.queries.ts';
 import { RunBanner } from './run-banner.tsx';
 import { SlideView } from './slide/slide-view.tsx';
 import { useWidth } from './slide/use-width.ts';
-import { clearPageDraft, hasPageDraft, SlideFields } from './slide-fields.tsx';
+import { hasPageDraft, pageKey, SlideFields } from './slide-fields.tsx';
 import { type ResolvedDeckTemplate, useResolvedDeckTemplate } from './template-queries.ts';
 
 function revealEditor(editor: HTMLDivElement | null) {
@@ -48,25 +49,27 @@ function PagePreview({
 export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
   const data = useQuery(deckQuery(id));
   const { resolved: resolvedTemplate } = useResolvedDeckTemplate(data.data?.templateId);
-  const current = currentTab(useWorkbench(owner));
+  const [pageId, select] = useState(() => deckPages.get(id));
   const generate = useGenerateDeck();
-  const edit = useUpdateSlide();
   const scroll = useTabScroll(owner);
   const heading = useRef<HTMLHeadingElement>(null);
   if (data.isError) return <ErrorState error={data.error} onRetry={() => void data.refetch()} />;
   if (data.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
-  if (current?.kind !== 'deck') return null;
   const deck = data.data;
-  const selected = current.pageId ? deck.slides.findIndex((s) => s.id === current.pageId) : 0;
+  const selected = Math.max(
+    0,
+    deck.slides.findIndex((s) => s.id === pageId),
+  );
   const slide = deck.slides[selected];
   const latest = deck.runs.at(-1);
   const busy = !!latest && isAttemptActive(latest.attempt.status);
   const choose = (page: DeckSlideDTO | undefined) => {
     if (!page) return;
-    openWorkspaceTab(owner, { ...current, pageId: page.id });
+    deckPages.set(id, page.id);
+    select(page.id);
     heading.current?.scrollIntoView({ block: 'nearest' });
   };
-  const draftKey = slide ? `${owner}:${id}:${slide.id}:${slide.updatedAt}` : '';
+  const draftKey = slide ? pageKey(id, slide.id) : '';
   return (
     <div className={styles.workspaceDeck} ref={scroll}>
       <div className="row wrap">
@@ -138,20 +141,16 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
           )}
           {generate.isError && <ErrorState error={generate.error} />}
           {slide?.content && (
-            <ResultDetails key={draftKey} initiallyOpen={hasPageDraft(draftKey)} label={C.edit}>
+            <ResultDetails key={`${draftKey}:${slide.updatedAt}`} initiallyOpen={hasPageDraft(draftKey)} label={C.edit}>
               <div ref={revealEditor}>
                 <SlideFields
-                  draftKey={draftKey}
+                  compact
+                  id={id}
+                  slideId={slide.id}
                   content={slide.content}
-                  disabled={busy || edit.isPending}
-                  onSave={(content) =>
-                    edit.mutate(
-                      { id, slideId: slide.id, content, notes: slide.notes },
-                      { onSuccess: () => clearPageDraft(draftKey) },
-                    )
-                  }
+                  notes={slide.notes}
+                  disabled={busy}
                 />
-                {edit.isError && <ErrorState error={edit.error} />}
               </div>
             </ResultDetails>
           )}

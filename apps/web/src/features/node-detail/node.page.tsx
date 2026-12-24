@@ -8,7 +8,9 @@ import { Tabs } from '../../components/tabs.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { NODE_PAGE_COPY as C, NODE_COPY, TASK_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
+import { TaskOrigin } from '../assistant/collaboration-origin.tsx';
 import { NodeSourceQuestion } from '../assistant/node-source-question.tsx';
+import { taskSteps } from '../assistant/work-position.ts';
 import { AttemptView } from '../attempts/attempt-view.tsx';
 import { InboxCard } from '../inbox/inbox-card.tsx';
 import { ClampedText } from '../stream/clamped-text.tsx';
@@ -38,6 +40,9 @@ const INSTRUCTION_LINES = 9;
  */
 export function NodePage() {
   const { taskId, nodeId } = route.useParams();
+  useEffect(() => {
+    taskSteps.set(taskId, { node: nodeId });
+  }, [taskId, nodeId]);
   const { attempt: attemptId, question, details } = route.useSearch();
   const navigate = route.useNavigate();
   const expanded = details ?? attemptId !== undefined;
@@ -70,6 +75,7 @@ export function NodePage() {
       <div className="row">
         <h1 className="title grow">{n.title}</h1>
         <NodeBadge status={n.status} />
+        <TaskOrigin task={task.data} />
         <button
           type="button"
           className="btn sm"
