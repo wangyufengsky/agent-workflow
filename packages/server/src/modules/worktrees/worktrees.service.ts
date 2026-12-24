@@ -149,8 +149,8 @@ export function createWorktreesService({
     if (!matchesLinkedCheckout(cwd, worktree.path, { branch: worktree.branch }))
       throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task checkout changed', { path: worktree.path });
   }
-  async function removeCheckout(cwd: string, path: string): Promise<void> {
-    if (existsSync(path)) await runGit(['worktree', 'remove', '--force', path], { cwd });
+  async function removeCheckout(cwd: string, path: string, preserveChanges: boolean): Promise<void> {
+    if (existsSync(path)) await runGit(['worktree', 'remove', ...(preserveChanges ? [] : ['--force']), path], { cwd });
     else await runGit(['worktree', 'prune'], { cwd });
   }
 
@@ -213,7 +213,13 @@ export function createWorktreesService({
 
   async function remove(
     worktree: Worktree,
-    options: { repoPath: string; deleteBranch: boolean; revalidate?: () => Promise<void> },
+    options: {
+      repoPath: string;
+      deleteBranch: boolean;
+      revalidate?: () => Promise<void>;
+      /** 代码交付完成后再检查来源，保留结束命令或用户刚写入的内容。 */
+      protectChanges?: () => Promise<void>;
+    },
   ): Promise<void> {
     const removing = move(worktree, WorktreeEvent.Remove);
     try {
@@ -225,7 +231,11 @@ export function createWorktreesService({
         const registered = (await listWorktrees(cwd)).find((entry) => entry.path === removing.path);
         await options.revalidate?.();
         assertRemovalTarget(cwd, worktree, registered?.branch ?? null);
-        await removeCheckout(cwd, removing.path);
+        if (options.protectChanges) {
+          await options.protectChanges();
+          assertRemovalTarget(cwd, worktree, registered?.branch ?? null);
+        }
+        await removeCheckout(cwd, removing.path, options.protectChanges !== undefined);
         if (options.deleteBranch && (await branchExists(cwd, removing.branch))) {
           await runGit(['branch', '-D', removing.branch], { cwd });
         }

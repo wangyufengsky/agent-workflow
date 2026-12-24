@@ -8,26 +8,26 @@ import {
   type RepoLocks,
   runGit,
 } from '../git/index.ts';
-import { assertReviewedDocument } from './delivery.merge.ts';
+import { assertReviewedDocument, type DeliverySource } from './delivery.merge.ts';
 
 export type OriginBranchInput = { repoPath: string; branch: string; authorization: string; network: GitNetwork };
 
 /** Pushes the task branch to `origin` for a pull request (09 §7), under the repository lock; never forced. */
 export async function pushBranch(
   locks: RepoLocks,
-  input: OriginBranchInput & {
+  input: Omit<OriginBranchInput, 'branch'> & {
     targetBranch: string;
-    revalidate?: () => Promise<void>;
+    source: DeliverySource;
     reviewedDocuments?: NonNullable<ArtifactVersion['repository']>[] | undefined;
   },
 ): Promise<{ diffBase: string; diffHead: string }> {
-  const ref = `refs/heads/${input.branch}`;
+  const ref = `refs/heads/${input.source.branch}`;
   return locks.run(input.repoPath, async () => {
     const cwd = input.repoPath;
-    const diffHead = (await runGit(['rev-parse', '--verify', `${ref}^{commit}`], { cwd })).stdout.trim();
+    const diffHead = input.source.commit;
     for (const document of input.reviewedDocuments ?? []) await assertReviewedDocument(cwd, diffHead, document);
     const diffBase = await mergeBase(cwd, `refs/heads/${input.targetBranch}`, diffHead);
-    await input.revalidate?.();
+    await input.source.revalidate();
     await runGit(['push', '--quiet', 'origin', `${diffHead}:${ref}`], {
       cwd,
       env: originEnv(input.network, input.authorization),

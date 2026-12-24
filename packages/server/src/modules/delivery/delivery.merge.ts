@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -13,6 +13,7 @@ import {
 import {
   backendCommitter,
   branchExists,
+  checkoutIdentity,
   fileChangedBetween,
   type GitResult,
   gitFailure,
@@ -25,11 +26,17 @@ import {
   unmergedFiles,
 } from '../git/index.ts';
 
+/** 一次交付的来源。只有本轮成功的 rebase 可以把后续快进的依据更新为新提交。 */
+export type DeliverySource = {
+  path: string;
+  branch: string;
+  commit: string;
+  revalidate(expectedCommit?: string): Promise<void>;
+};
+
 export type LocalMergeInput = {
   repoPath: string;
-  /** The task worktree, where its branch is checked out. */
-  worktreePath: string;
-  branch: string;
+  source: DeliverySource;
   targetBranch: string;
   strategy: LocalMergeStrategy;
   /** Subject of the squash or merge commit. */
@@ -38,7 +45,6 @@ export type LocalMergeInput = {
   identity: CommitIdentity | null;
   reviewedDocuments?: NonNullable<ArtifactVersion['repository']>[] | undefined;
   acquireWrite?: (directory: string) => () => void;
-  revalidate?: () => Promise<void>;
 };
 
 export type MergeOutcome =
@@ -61,6 +67,24 @@ export async function targetHolder(repoPath: string, targetBranch: string): Prom
   return (await listWorktrees(repoPath)).find((w) => w.branch === targetBranch)?.path;
 }
 
+/** 预检、持锁执行以及交付成功后自动清理都不能接管用户后来写入的内容。 */
+export async function checkDeliverySource(
+  path: string,
+  branch: string,
+  expectedCommit?: string | null,
+): Promise<string> {
+  const own = await readStatus(path, { includeUntracked: true, readOnly: true });
+  if (own.branch !== branch || !own.commit || (expectedCommit != null && own.commit !== expectedCommit))
+    throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task branch or its commit changed', { branch });
+  if (!own.clean) {
+    throw new AppError(ErrorCode.WorktreeDirty, 'The task worktree has uncommitted changes', {
+      path,
+      files: own.files.map((f) => f.path),
+    });
+  }
+  return own.commit;
+}
+
 /**
  * What must hold before a delivery starts (09 §7): the target exists, the task worktree has nothing uncommitted, and
  * a worktree with the target checked out — the user's own, usually — is clean, so the merge never touches the
@@ -69,29 +93,47 @@ export async function targetHolder(repoPath: string, targetBranch: string): Prom
 export async function checkDeliverable(input: {
   repoPath: string;
   worktreePath: string;
+  branch: string;
+  expectedCommit?: string | null;
+  revalidate?: () => Promise<void>;
   targetBranch: string;
   checkTargetWorktree: boolean;
-}): Promise<void> {
+}): Promise<DeliverySource> {
   if (!(await branchExists(input.repoPath, input.targetBranch))) {
     throw new AppError(ErrorCode.DeliveryTargetNotFound, 'Target branch does not exist', {
       branch: input.targetBranch,
     });
   }
-  const own = await readStatus(input.worktreePath);
-  if (!own.clean) {
-    throw new AppError(ErrorCode.WorktreeDirty, 'The task worktree has uncommitted changes', {
-      path: input.worktreePath,
-      files: own.files.map((f) => f.path),
-    });
+  const { worktreePath: path, branch } = input;
+  const commit = await checkDeliverySource(path, branch, input.expectedCommit);
+  if (input.checkTargetWorktree) {
+    const holder = await targetHolder(input.repoPath, input.targetBranch);
+    if (holder !== undefined) await assertTargetClean(holder, input.targetBranch);
   }
-  if (!input.checkTargetWorktree) return;
-  const holder = await targetHolder(input.repoPath, input.targetBranch);
-  if (holder !== undefined) await assertTargetClean(holder, input.targetBranch);
+  return {
+    path,
+    branch,
+    commit,
+    async revalidate(expectedCommit = commit) {
+      await input.revalidate?.();
+      await checkDeliverySource(path, branch, expectedCommit);
+    },
+  };
 }
 
-/** The worktree with the target checked out has nothing uncommitted, staged or not. */
-async function assertTargetClean(holder: string, targetBranch: string): Promise<void> {
-  const status = await readStatus(holder);
+type TargetCheckout = { commit: string; identity: string | null };
+
+/** 来源复核和 rebase 期间，外部 Git 可以切换目标分支、移动提交或留下新的暂存文件。 */
+async function assertTargetClean(holder: string, targetBranch: string, expected?: TargetCheckout): Promise<void> {
+  const status = await readStatus(holder, { includeUntracked: true, readOnly: true });
+  if (
+    status.branch !== targetBranch ||
+    (expected &&
+      (!expected.identity || expected.identity !== checkoutIdentity(holder) || status.commit !== expected.commit))
+  )
+    throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The delivery target checkout changed', {
+      branch: targetBranch,
+    });
   if (!status.clean) {
     throw new AppError(ErrorCode.DeliveryTargetDirty, 'The target branch is checked out with uncommitted changes', {
       path: holder,
@@ -153,15 +195,17 @@ async function mergeOrSquash(
 }
 
 /** Runs the strategy in `dir`, where the target branch is checked out and clean. */
-async function mergeIn(dir: string, input: LocalMergeInput): Promise<MergeOutcome> {
+async function mergeIn(dir: string, input: LocalMergeInput, target: TargetCheckout): Promise<MergeOutcome> {
+  const { source } = input;
   const accept = { okExitCodes: [0, 1] };
   switch (input.strategy) {
     case DeliveryStrategy.Squash:
     case DeliveryStrategy.Merge:
-      await input.revalidate?.();
+      await source.revalidate();
+      await assertTargetClean(dir, input.targetBranch, target);
       return mergeOrSquash(
         dir,
-        input.branch,
+        source.commit,
         input.strategy === DeliveryStrategy.Squash,
         input.message,
         backend(input.identity),
@@ -169,8 +213,10 @@ async function mergeIn(dir: string, input: LocalMergeInput): Promise<MergeOutcom
     case DeliveryStrategy.Rebase: {
       // A branch that already contains the target (a resolved conflict merged it in) is fast-forwarded as it is:
       // rebasing it would replay the resolved conflict.
-      const needsRebase = !(await isAncestor(dir, input.targetBranch, input.branch));
-      await input.revalidate?.();
+      let commit = source.commit;
+      const needsRebase = !(await isAncestor(dir, target.commit, commit));
+      if (needsRebase) await assertTargetClean(dir, input.targetBranch, target);
+      await source.revalidate();
       if (needsRebase) {
         const args = [
           ...backendCommitter(input.identity),
@@ -178,13 +224,15 @@ async function mergeIn(dir: string, input: LocalMergeInput): Promise<MergeOutcom
           '--quiet',
           '--no-verify',
           '--end-of-options',
-          input.targetBranch,
+          target.commit,
         ];
-        const result = await runGit(args, { cwd: input.worktreePath, ...accept });
-        if (result.exitCode === 1) return conflictOrFailure(input.worktreePath, args, result, ['rebase', '--abort']);
-        await input.revalidate?.();
+        const result = await runGit(args, { cwd: source.path, ...accept });
+        if (result.exitCode === 1) return conflictOrFailure(source.path, args, result, ['rebase', '--abort']);
+        commit = await head(source.path);
+        await source.revalidate(commit);
       }
-      await runGit(['merge', '--ff-only', '--quiet', '--end-of-options', input.branch], { cwd: dir });
+      await assertTargetClean(dir, input.targetBranch, target);
+      await runGit(['merge', '--ff-only', '--quiet', '--end-of-options', commit], { cwd: dir });
       return { merged: true, commitSha: await head(dir) };
     }
   }
@@ -217,7 +265,7 @@ function inTargetWorktree(
         release?.();
       }
     }
-    const parent = await mkdtemp(join(tmpdir(), 'aw-merge-'));
+    const parent = await mkdtemp(join(await realpath(tmpdir()), 'aw-merge-'));
     const dir = join(parent, 'target');
     try {
       await runGit(['worktree', 'add', '--quiet', dir, target], { cwd: repoPath });
@@ -253,14 +301,15 @@ export function mergeLocally(locks: RepoLocks, input: LocalMergeInput): Promise<
     input.targetBranch,
     (holder) => assertTargetClean(holder, input.targetBranch),
     async (dir) => {
+      const identity = checkoutIdentity(dir);
       const diffBase = await head(dir);
       const documents = input.reviewedDocuments ?? [];
       if (documents.length) {
-        const branch = `refs/heads/${input.branch}`;
-        const common = await mergeBase(input.repoPath, diffBase, branch);
+        const { commit } = input.source;
+        const common = await mergeBase(input.repoPath, diffBase, commit);
         const conflicts: string[] = [];
         for (const document of documents) {
-          await assertReviewedDocument(input.repoPath, branch, document);
+          await assertReviewedDocument(input.repoPath, commit, document);
           // Even a clean textual merge would add unreviewed edits from the target. Integrate them on the task first.
           if (
             (await fileChangedBetween(input.repoPath, common, diffBase, document.path)) &&
@@ -270,7 +319,7 @@ export function mergeLocally(locks: RepoLocks, input: LocalMergeInput): Promise<
         }
         if (conflicts.length) return { merged: false, conflictFiles: conflicts };
       }
-      const outcome = await mergeIn(dir, input);
+      const outcome = await mergeIn(dir, input, { commit: diffBase, identity });
       return outcome.merged ? { ...outcome, diffBase } : outcome;
     },
     undefined,

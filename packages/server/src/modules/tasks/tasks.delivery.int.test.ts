@@ -186,6 +186,62 @@ describe('交付：本地合并（09 §7）', () => {
     });
   });
 
+  it.each(['commit', 'file'] as const)('交付排队期间同分支新增内容时不继续合并或删除目录 %s', async (change) => {
+    const { repo, task } = await inReview();
+    const { worktreePath, branch } = task.git;
+    if (!worktreePath || !branch) throw new Error('Missing task checkout');
+    const target = await repo.git('rev-parse', 'main');
+    const original = await repo.git('rev-parse', branch);
+    const tree = await repo.git('rev-parse', `${branch}^{tree}`);
+    const later = await repo.git('commit-tree', tree, '-p', original, '-m', 'later local commit');
+    const marker = join(worktreePath, 'user-later.txt');
+    const off = t.app.events.subscribe((event) => {
+      if (event.type !== ServerEventType.TaskUpdated || event.data.id !== task.id || event.data.status !== 'merging')
+        return;
+      // 同一棵文件树的另一次提交，Git 状态依旧干净。
+      if (change === 'commit') writeFileSync(join(repo.path, '.git', 'refs', 'heads', branch), `${later}\n`);
+      else writeFileSync(marker, 'keep');
+    });
+    const { body } = await t.call(deliverTaskOp, { id: task.id, strategy: 'squash' }).finally(off);
+    expect.soft(await repo.git('rev-parse', 'main')).toBe(target);
+    expect.soft(existsSync(worktreePath)).toBe(true);
+    expect(body).toMatchObject({
+      status: 'review',
+      git: { worktreeStatus: 'ready' },
+      lastDelivery: {
+        status: 'failed',
+        error: { code: change === 'commit' ? ErrorCode.AssistantWorkspaceUnavailable : ErrorCode.WorktreeDirty },
+      },
+    });
+    expect(await repo.git('rev-parse', branch)).toBe(change === 'commit' ? later : original);
+    if (change === 'file') expect(await readFile(marker, 'utf8')).toBe('keep');
+  });
+
+  it.each(['commit', 'file'] as const)('交付完成后自动清理前出现用户改动，保留目录和任务分支 %s', async (change) => {
+    const { repo, task } = await inReview();
+    const { worktreePath, branch } = task.git;
+    if (!worktreePath || !branch) throw new Error('Missing task checkout');
+    const marker = join(worktreePath, 'keep.txt');
+    let saved = await repo.git('rev-parse', branch);
+    const off = t.app.services.worktrees.onBeforeRemove(async () => {
+      if (change === 'file') await writeFile(marker, 'keep');
+      else {
+        await repo.git('-C', worktreePath, 'commit', '--allow-empty', '-m', 'late user change');
+        saved = await repo.git('rev-parse', branch);
+      }
+    });
+    const { body } = await t.call(deliverTaskOp, { id: task.id, strategy: 'squash' }).finally(off);
+    expect.soft(existsSync(worktreePath)).toBe(true);
+    expect(body).toMatchObject({
+      status: 'completed',
+      git: { worktreeStatus: 'error' },
+      lastDelivery: { status: 'succeeded' },
+    });
+    expect(await repo.git('rev-parse', branch)).toBe(saved);
+    expect(await readFile(join(repo.path, 'greet.ts'), 'utf8')).toBe(FIXED['greet.ts']);
+    if (change === 'file') expect(await readFile(marker, 'utf8')).toBe('keep');
+  });
+
   it('rebase：目标分支前进后，任务提交接在目标分支之后，历史保持线性', async () => {
     const { repo, task } = await inReview();
     await writeFile(join(repo.path, 'OTHER.md'), 'other\n');
