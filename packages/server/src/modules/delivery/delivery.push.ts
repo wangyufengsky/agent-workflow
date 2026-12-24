@@ -41,23 +41,24 @@ export async function pushBranch(
  * reviewers may have committed suggestions there. Recreated when deleted locally, fast-forwarded when behind, kept
  * when ahead (an earlier push failed); BRANCH_DIVERGED, with nothing changed, when both have commits of their own.
  */
-export async function syncBranchFromOrigin(locks: RepoLocks, input: OriginBranchInput): Promise<void> {
+export async function syncBranchFromOrigin(input: OriginBranchInput, beforeUpdate: () => Promise<void>): Promise<void> {
   const ref = `refs/heads/${input.branch}`;
   const cwd = input.repoPath;
-  await locks.run(cwd, async () => {
-    await runGit(['fetch', '--quiet', 'origin', ref], { cwd, env: originEnv(input.network, input.authorization) });
-    const remote = (await runGit(['rev-parse', '--verify', 'FETCH_HEAD^{commit}'], { cwd })).stdout.trim();
-    if (!(await branchExists(cwd, input.branch))) {
-      await runGit(['update-ref', ref, remote], { cwd });
-      return;
-    }
-    const local = (await runGit(['rev-parse', '--verify', `${ref}^{commit}`], { cwd })).stdout.trim();
-    if (await isAncestor(cwd, remote, local)) return;
-    if (!(await isAncestor(cwd, local, remote))) {
-      throw new AppError(ErrorCode.BranchDiverged, 'The task branch and its pull request branch have diverged', {
-        branch: input.branch,
-      });
-    }
-    await runGit(['update-ref', ref, remote, local], { cwd });
-  });
+  // 调用者持有恢复工作树的仓库锁。网络等待可能跨过用户本地的一次检出。
+  await runGit(['fetch', '--quiet', 'origin', ref], { cwd, env: originEnv(input.network, input.authorization) });
+  const remote = (await runGit(['rev-parse', '--verify', 'FETCH_HEAD^{commit}'], { cwd })).stdout.trim();
+  if (!(await branchExists(cwd, input.branch))) {
+    await beforeUpdate();
+    await runGit(['update-ref', ref, remote, ''], { cwd });
+    return;
+  }
+  const local = (await runGit(['rev-parse', '--verify', `${ref}^{commit}`], { cwd })).stdout.trim();
+  if (await isAncestor(cwd, remote, local)) return;
+  if (!(await isAncestor(cwd, local, remote))) {
+    throw new AppError(ErrorCode.BranchDiverged, 'The task branch and its pull request branch have diverged', {
+      branch: input.branch,
+    });
+  }
+  await beforeUpdate();
+  await runGit(['update-ref', ref, remote, local], { cwd });
 }

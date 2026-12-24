@@ -39,7 +39,7 @@ export function createTaskReview(
   state: TaskState,
   changes: Pick<TaskChangeRequests, 'appendRevision'>,
 ) {
-  const { projects, deliveries, worktrees, locks, prompts, clock } = deps;
+  const { projects, deliveries, worktrees, prompts, clock } = deps;
   const { get } = state;
 
   /** The task's latest pull request delivery (`TaskDetailDTO.pullRequest`). */
@@ -155,13 +155,13 @@ export function createTaskReview(
       const worktree = worktrees.findByTask(task.id);
       if (worktree === undefined) throw new Error(`Task ${task.key} delivered as a pull request has no worktree`);
       const { repoPath } = projects.getRepository(task.projectId);
-      await syncBranchFromOrigin(locks, {
+      const source = {
         repoPath,
         branch: worktree.branch,
         authorization: hosting.gitAuthorization(),
         network: await deps.gitNetwork(),
-      });
-      await worktrees.restore(worktree, repoPath);
+      };
+      await worktrees.restore(worktree, repoPath, (beforeUpdate) => syncBranchFromOrigin(source, beforeUpdate));
       const comments = renderReviewComments(chosen);
       const instructions = renderTemplate(prompts[PromptName.ReviseReview], {
         pullRequestUrl: open.url,

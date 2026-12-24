@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { mkdir, realpath, rmdir } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import {
   AppError,
   BRANCH_PREFIX,
@@ -347,8 +347,40 @@ export function createWorktreesService({
      * Brings a removed worktree back at its path on its kept branch (21 §4.2): a task delivered as a pull request
      * is revised again. The record stays the task's one worktree.
      */
-    async restore(worktree: Worktree, repoPath: string): Promise<Worktree> {
+    async restore(
+      worktree: Worktree,
+      repoPath: string,
+      synchronize: (beforeUpdate: () => Promise<void>) => Promise<void>,
+    ): Promise<Worktree> {
       return locks.run(repoPath, async () => {
+        const { branch, path, taskId } = worktree;
+        // PR 等待期间保留分支可能已被用户检出，原目录也可能已有他用。update-ref 不会自行保护这些检出。
+        const assertAvailable = async () => {
+          const current = repo.findByTask(taskId);
+          if (
+            current?.id !== worktree.id ||
+            current.path !== path ||
+            current.branch !== branch ||
+            projects.getRepository(current.projectId).repoPath !== repoPath
+          )
+            throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task registration changed', { taskId });
+          transition(worktreeMachine, current.status, WorktreeEvent.Restore);
+          const registered = await listWorktrees(repoPath);
+          if (registered.some((row) => row.branch === branch))
+            throw new AppError(ErrorCode.GitBranchInUse, 'The retained branch is already checked out', { branch });
+          const parent = dirname(path);
+          if (
+            registered.some((row) => row.path === path) ||
+            lstatSync(path, { throwIfNoEntry: false }) ||
+            (existsSync(parent) && realpathSync(parent) !== parent)
+          )
+            throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task directory is no longer available', {
+              taskId,
+            });
+        };
+        await assertAvailable();
+        await synchronize(assertAvailable);
+        await assertAvailable();
         const creating = move(worktree, WorktreeEvent.Restore, { removedAt: null });
         try {
           await runGit(['worktree', 'add', creating.path, creating.branch], { cwd: repoPath });
