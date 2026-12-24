@@ -25,7 +25,6 @@ import {
   type TaskSummaryDTO,
   taskMachine,
   transition,
-  WorktreeStatus,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
@@ -229,7 +228,7 @@ export function createTaskState(deps: TasksServiceDeps) {
 
   function acceptanceProject(task: Task) {
     const project = projects.getRecord(task.projectId);
-    const worktree = worktrees.findByTask(task.id);
+    const worktree = worktrees.readyByTask(task.id, task.projectId);
     const roots = worktree ? [worktree.path] : [];
     if (projects.canInspect(project)) roots.push(project.repoPath);
     return {
@@ -245,8 +244,8 @@ export function createTaskState(deps: TasksServiceDeps) {
     deps.deliveries.latest(task.id)?.targetBranch ?? task.baseBranch;
 
   function runContext(task: Task): NodeRunContext {
-    const worktree = worktrees.findByTask(task.id);
-    if (worktree?.status !== WorktreeStatus.Ready) {
+    const worktree = worktrees.readyByTask(task.id, task.projectId);
+    if (!worktree) {
       throw new AppError(ErrorCode.StateTransitionInvalid, `Task ${task.key} has no ready worktree`, {
         taskId: task.id,
       });

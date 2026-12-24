@@ -35,7 +35,6 @@ import {
   type SheetPreviewDTO,
   type SnapshotProjectFileRequest,
   type WorkspaceReference,
-  WorktreeStatus,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
@@ -271,8 +270,8 @@ export function createAttachmentsService({
   function rootOf(projectId: string, taskId: string | undefined): string {
     if (taskId === undefined) return projects.getRepository(projectId).repoPath;
     projects.getRecord(projectId);
-    const worktree = worktrees.findByTask(taskId);
-    if (worktree === undefined || worktree.projectId !== projectId || worktree.status !== WorktreeStatus.Ready) {
+    const worktree = worktrees.readyByTask(taskId, projectId);
+    if (worktree === undefined) {
       throw new AppError(ErrorCode.AttachmentSourceInvalid, 'The task has no worktree in this project', {
         projectId,
         taskId,

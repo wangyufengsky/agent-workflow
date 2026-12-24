@@ -22,7 +22,7 @@ import type { Logger } from '../../core/logger.ts';
 import { locateShell } from '../git/index.ts';
 import { inferTaskFrontendPreview, type ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
-import type { WorktreesService } from '../worktrees/index.ts';
+import type { Worktree, WorktreesService } from '../worktrees/index.ts';
 import { launchDiagnostics } from './previews.launch-diagnostics.ts';
 import {
   createPreviewLog,
@@ -166,10 +166,11 @@ export function createPreviewsService({
 
   async function launch(
     entry: Entry,
-    worktreePath: string,
+    worktree: Worktree,
     config: PreviewLaunch | ResolvedTestLaunch,
     filterLog?: (text: string) => string,
   ): Promise<Preview> {
+    const worktreePath = worktree.path;
     const taskRuns = join(dataDir, 'runs', entry.taskId);
     mkdirSync(taskRuns, { recursive: true });
     entry.log?.close();
@@ -181,6 +182,12 @@ export function createPreviewsService({
       let diagnostics: FunctionalTestLaunchDiagnostics | undefined;
       const input: LaunchInput = {
         directory: config.directory,
+        // 排队、分配端口和安装依赖都可能跨过一次销毁或替换。每次真正启动命令前核对同一份登记。
+        beforeSpawn() {
+          const current = readyWorktree(entry.taskId);
+          if (current.id !== worktree.id || current.identity !== worktree.identity)
+            throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The preview checkout changed');
+        },
         config: explicit
           ? {
               readyPath: config.evidence.readyPath,
@@ -286,8 +293,8 @@ export function createPreviewsService({
   }
 
   function readyWorktree(taskId: string, baseline?: string) {
-    const worktree = worktrees.findByTask(taskId);
-    if (worktree?.status !== WorktreeStatus.Ready)
+    const worktree = worktrees.readyByTask(taskId);
+    if (!worktree)
       throw new AppError(ErrorCode.StateTransitionInvalid, 'The task has no worktree to preview', { taskId });
     return baseline === undefined ? worktree : { ...worktree, baseCommit: baseline };
   }
@@ -358,12 +365,12 @@ export function createPreviewsService({
         baseline?: string;
       } = {},
     ): Promise<Preview> {
+      const worktree = readyWorktree(taskId, baseline);
       const fresh = baseline !== undefined && proposed === undefined;
       if (proposed === undefined) {
         const prior = activePreview(taskId, undefined, fresh);
         if (prior !== undefined) return prior;
       }
-      const worktree = readyWorktree(taskId, baseline);
       const preview =
         proposed === undefined
           ? await resolveConfiguration(taskId, worktree)
@@ -396,7 +403,7 @@ export function createPreviewsService({
       entries.set(taskId, entry);
       move(entry, PreviewEvent.Start);
       entry.abort = new AbortController();
-      const starting = launch(entry, worktree.path, preview, filterLog);
+      const starting = launch(entry, worktree, preview, filterLog);
       entry.starting = starting;
       try {
         return await starting;

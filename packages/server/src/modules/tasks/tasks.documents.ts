@@ -73,6 +73,7 @@ export function createTaskDocuments(
       latest === undefined ||
       previous === undefined ||
       worktree?.status !== WorktreeStatus.Ready ||
+      !worktrees.isCurrentCheckout(worktree) ||
       delivery?.status !== DeliveryStatus.Conflict
     )
       return;
@@ -151,6 +152,7 @@ export function createTaskDocuments(
     const worktree = worktrees.findByTask(taskId);
     if (
       worktree?.status !== WorktreeStatus.Ready ||
+      !worktrees.isCurrentCheckout(worktree) ||
       !isRepositoryDocumentWorkflow(workflows.get(task.workflowId)) ||
       !isWritingRepositoryDocument(nodes.detail(taskId, nodeId))
     )
@@ -271,8 +273,8 @@ export function createTaskDocuments(
   async function assertEditableVersion(input: ArtifactRevision) {
     const document = artifacts.visibleVersions(input.id).find((v) => v.id === input.versionId);
     if (document?.repository === undefined) return;
-    const worktree = worktrees.findByTask(input.id);
-    if (worktree?.status !== WorktreeStatus.Ready) return;
+    const worktree = worktrees.readyByTask(input.id);
+    if (!worktree) return;
     const { commit, path } = document.repository;
     const result = await runGit(['diff', '--quiet', commit, '--', `:(literal)${path}`], {
       cwd: worktree.path,

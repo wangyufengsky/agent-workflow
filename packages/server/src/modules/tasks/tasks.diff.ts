@@ -11,7 +11,6 @@ import {
   GitImpactTargetKind,
   type TaskDesignImpactDTO,
   TaskStatus,
-  WorktreeStatus,
 } from '@aw/shared';
 import { screenDesignImpact } from '../designs/index.ts';
 import {
@@ -46,8 +45,8 @@ export function createTaskDiffs(deps: TasksServiceDeps, state: TaskState) {
   const { worktrees, nodes, projects, deliveries, readyDesignKnowledge } = deps;
 
   function readyWorktree(task: Task): Worktree {
-    const worktree = worktrees.findByTask(task.id);
-    if (worktree?.status !== WorktreeStatus.Ready) {
+    const worktree = worktrees.readyByTask(task.id, task.projectId);
+    if (!worktree) {
       throw new AppError(ErrorCode.NotFound, `Task ${task.key} has no worktree`, { taskId: task.id });
     }
     return worktree;

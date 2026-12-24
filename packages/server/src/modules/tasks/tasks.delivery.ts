@@ -230,6 +230,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
         return;
       }
       const worktree = readyWorktree(task);
+      worktrees.assertCurrentCheckout(worktree);
       const { repoPath } = projects.getRepository(task.projectId);
       const targetBranch = request.targetBranch ?? task.baseBranch;
       if (targetBranch === worktree.branch) {
