@@ -23,12 +23,18 @@ import {
 const taggedMessage = z.object({
   kind: z.enum(['context', 'wait', 'schedule', 'peer', 'wake']),
   sourceId: z.string().optional(),
+  confirmationId: z.string().optional(),
   text: z.string(),
 });
 type MessageOrigin = Omit<z.input<typeof taggedMessage>, 'text'>;
 const tag = 'aw-outbox:';
 function readMessage({ id, text }: { id: number; text: string }) {
-  if (text.startsWith(tag)) return { id, ...taggedMessage.parse(JSON.parse(text.slice(tag.length))) };
+  if (text.startsWith(tag)) {
+    const message = taggedMessage.parse(JSON.parse(text.slice(tag.length)));
+    // 原确认回执仍按应用消息送达。沿用旧版可读的 wake 封装，额外记录产生回执的卡片。
+    if (message.confirmationId) return { id, ...message, kind: 'app' as const };
+    return { id, ...message };
+  }
   // 0078 之前，分支和目录迁移仅用这两个固定的应用前缀保存历史。
   if (
     text.startsWith('Historical conversation up to the fork. This is context, not authorization.\n') ||
