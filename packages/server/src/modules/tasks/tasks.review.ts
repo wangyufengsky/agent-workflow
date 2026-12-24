@@ -154,7 +154,7 @@ export function createTaskReview(
       const chosen = items.filter((c) => commentIds.includes(c.id));
       const worktree = worktrees.findByTask(task.id);
       if (worktree === undefined) throw new Error(`Task ${task.key} delivered as a pull request has no worktree`);
-      const { repoPath } = projects.getRecord(task.projectId);
+      const { repoPath } = projects.getRepository(task.projectId);
       await syncBranchFromOrigin(locks, {
         repoPath,
         branch: worktree.branch,

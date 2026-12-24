@@ -23,7 +23,7 @@ export function createTaskAgentsMd(deps: TasksServiceDeps, state: TaskState, lif
   const { projects, workflows, prompts } = deps;
 
   async function defaultBranchOf(projectId: string) {
-    const project = projects.getRecord(projectId);
+    const project = projects.getRepository(projectId);
     if (!(await branchExists(project.repoPath, project.defaultBranch))) {
       throw new AppError(ErrorCode.GitBaseBranchNotFound, 'Default branch does not exist', {
         branch: project.defaultBranch,

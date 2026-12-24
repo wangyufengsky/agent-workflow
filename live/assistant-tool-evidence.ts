@@ -1,10 +1,14 @@
 import { strict as assert } from 'node:assert';
+import { isDeepStrictEqual } from 'node:util';
 import {
   AssistantToolName,
+  assistantInputSchema,
   assistantToolName,
   ErrorCode,
   errorCodeSchema,
+  getGitReviewOp,
   TranscriptEntryKind as Kind,
+  listGitReviewsOp,
   MCP_APP_CALL,
   MCP_APP_TOOLS,
   MCP_CALL_ARG,
@@ -12,6 +16,8 @@ import {
   McpToolName,
   OPERATION_CONTRACTS,
   MCP_ASSISTANT_TOOL_PREFIX as prefix,
+  startGitReviewOp,
+  stopGitReviewOp,
   type TranscriptEntry,
 } from '@aw/shared';
 import { SkillName } from '../packages/builtin/src/skills.ts';
@@ -41,6 +47,11 @@ const known = new Set<string>([
   'invalid',
 ]);
 const short = (tool: string) => (tool.startsWith(prefix) ? tool.slice(prefix.length) : tool);
+const reviewInputs = new Map(
+  [startGitReviewOp, getGitReviewOp, listGitReviewsOp, stopGitReviewOp].map(
+    (op) => [assistantToolName(op.id), assistantInputSchema(op)] as const,
+  ),
+);
 export function toolLabel(tool: string) {
   const name = short(tool);
   return known.has(name) ? name : 'other';
@@ -115,12 +126,17 @@ export function reconcile(parts: readonly NativeCall[], entries: readonly Transc
     const code = errorCode(payload);
     const displayed = call?.kind === Kind.ToolCall ? short(call.data.tool) : undefined;
     const projected = call?.kind === Kind.ToolCall ? call.data.input : undefined;
+    // 首层拒绝和项目/工作树消歧失败都返回公开定义。后者还必须核对通过校验的原生参数与 AW 业务实参。
+    const validation = wrapped && code === ErrorCode.ValidationFailed;
+    const details = validation ? mcpBody(payload)?.details : undefined;
+    const checked =
+      object(details) && object(details.inputSchema) ? reviewInputs.get(name)?.safeParse(envelope.args) : undefined;
     const rejected =
       wrapped &&
       displayed === MCP_APP_CALL &&
       state.status === 'error' &&
+      !checked?.success &&
       (code === ErrorCode.ValidationFailed || code === ErrorCode.McpToolNotAllowed);
-    const invalidSchema = wrapped && code === ErrorCode.ValidationFailed && /"inputSchema"\s*:/.test(payload ?? '');
     const accepted =
       displayed === name &&
       (!wrapped ||
@@ -131,7 +147,8 @@ export function reconcile(parts: readonly NativeCall[], entries: readonly Transc
           !Object.hasOwn(projected, MCP_SESSION_ARG) &&
           !Object.hasOwn(projected, MCP_CALL_ARG) &&
           !(projected.name === name && Object.hasOwn(projected, 'args')) &&
-          !invalidSchema));
+          (!validation ||
+            (state.status === 'error' && checked?.success === true && isDeepStrictEqual(projected, checked.data)))));
     const linked =
       !tool.startsWith(prefix) ||
       (matched.length === 2 &&

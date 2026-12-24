@@ -204,7 +204,7 @@ export function createTaskDelegation({ attempts, clock, opencode, projects }: Ta
           });
           if (!parents.has(attempt.id))
             throw new AppError(ErrorCode.McpAttemptUnresolved, 'Parent attempt ended before delegation');
-          const repo = projects.getRecord(task.projectId).repoPath;
+          const repo = projects.getRepository(task.projectId).repoPath;
           const settled = await Promise.allSettled(
             questions.map((question) =>
               run(attempt, task, parent, { repo, commit, sessionDirectory, model }, question),

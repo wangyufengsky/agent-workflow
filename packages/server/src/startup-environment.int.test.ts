@@ -7,9 +7,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { rootCertificates } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import {
+  API_PREFIX,
   getRuntimeOp,
   RuntimeStatus,
   restartRuntimeOp,
+  ServerEventType,
   setStartupEnvironmentOp,
   setupMasterPasswordOp,
   toOperationRequest,
@@ -17,10 +19,11 @@ import {
   updateSettingsOp,
 } from '@aw/shared';
 import { execa } from 'execa';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { createTestApp, TEST_TOKEN } from '../test/helpers/app.ts';
 import { testCipher } from '../test/helpers/cipher.ts';
 import { writeFakeExecutable } from '../test/helpers/executables.ts';
+import { openEventStream } from '../test/helpers/sse.ts';
 import { DATABASE_FILE } from './core/db/database.ts';
 import { host } from './core/platform.ts';
 import { unavailableCipher } from './modules/credentials/index.ts';
@@ -184,9 +187,22 @@ it('applies saved values after a real backend restart and supplies unlocked secr
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line));
-    await vi.waitFor(async () => {
-      expect((await call(toOperationRequest(getRuntimeOp, {}))).body).toMatchObject({ status: RuntimeStatus.Ready });
-    });
+    // 主进程在 app.start 之前就会通知监听端口。先订阅再读快照，兼容已启动和仍在探测的运行时。
+    const events = await openEventStream(`${runtimeUrl}${API_PREFIX}/events?token=${TEST_TOKEN}`);
+    try {
+      const runtime = async () => getRuntimeOp.output.parse((await call(toOperationRequest(getRuntimeOp, {}))).body);
+      if ((await runtime()).status !== RuntimeStatus.Ready) {
+        for (let count = 1; ; count++) {
+          const item = (await events.waitForCount(count)).at(-1);
+          if (item?.event !== ServerEventType.RuntimeUpdated) continue;
+          const current = getRuntimeOp.output.parse(item.data);
+          if (current.status === RuntimeStatus.Ready || current.status === RuntimeStatus.Crashed) break;
+        }
+      }
+      expect(await runtime()).toMatchObject({ status: RuntimeStatus.Ready });
+    } finally {
+      await events.close();
+    }
     expect(await observed()).toEqual([
       { value: 'on-restart', secret: null, extraSetting: null, nodeOptions: '--trace-deprecation' },
     ]);

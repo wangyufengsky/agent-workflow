@@ -542,7 +542,7 @@ export function createInitiativesService({
   ): Promise<void> {
     attempts.requireReady();
     assertIdle(initiative.id);
-    const project = projects.getRecord(initiative.projectId);
+    const project = projects.getRepository(initiative.projectId);
     let designContext = '';
     if (mode === InitiativeRunMode.Breakdown && hasReadyDesign(project.id)) {
       const { exitCode, stdout } = await runGit(
@@ -1069,7 +1069,7 @@ export function createInitiativesService({
       const initiative = get(id);
       const item = itemOf(initiative, key);
       return checkMergeReadiness(
-        projects.getRecord(initiative.projectId).repoPath,
+        () => projects.getRepository(initiative.projectId).repoPath,
         initiative.baseBranch,
         item.dto.lastDelivery,
       );
