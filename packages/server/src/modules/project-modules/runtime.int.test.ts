@@ -1,5 +1,5 @@
 import { existsSync, renameSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { ErrorCode, type ProjectJavaModule, type ProjectModuleConfiguration, type ProjectModuleRun } from '@aw/shared';
@@ -10,7 +10,7 @@ import { writeFakeExecutable } from '../../../test/helpers/executables.ts';
 import { createTestRepo } from '../../../test/helpers/git.ts';
 import { systemClock } from '../../core/clock.ts';
 import { host } from '../../core/platform.ts';
-import { createRepoLocks, listWorktrees } from '../git/index.ts';
+import { checkoutIdentity, createRepoLocks, listWorktrees } from '../git/index.ts';
 import { createModuleRuntime } from './runtime.ts';
 import { createRuntimeWorktree } from './runtime-worktree.ts';
 
@@ -180,6 +180,58 @@ it('passes exact JUnit arguments to the discovered build tool and rejects wildca
   }
 });
 
+it('模块检查中途换到旧的游离提交，第二条命令不得启动，退出与重启均保留现场', async () => {
+  const repo = await createTestRepo({
+    files: {
+      'sandbox/pom.xml': '<project />',
+      'sandbox/version.txt': 'previous',
+      'sandbox/src/test/java/example/ProbeTest.java': 'package example; class ProbeTest {}',
+    },
+  });
+  const previous = await repo.git('rev-parse', 'HEAD');
+  await writeFile(join(repo.path, 'sandbox', 'version.txt'), 'reviewed');
+  await repo.git('commit', '-am', 'reviewed');
+  const baseline = await repo.git('rev-parse', 'HEAD');
+  const bin = await mkdtemp(join(tmpdir(), 'module-switch-'));
+  const trace = join(bin, 'executed');
+  await writeFakeExecutable(
+    bin,
+    'mvn',
+    `import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+     import { execFileSync } from 'node:child_process';
+     const version = readFileSync('version.txt', 'utf8');
+     appendFileSync(${JSON.stringify(trace)}, version + '\\n');
+     if (version === 'reviewed') {
+       execFileSync('git', ['switch', '--detach', 'HEAD~1']);
+       writeFileSync('user.txt', 'keep');
+     }`,
+  );
+  const { runtime, run, updates } = await fixture(baseline, toolEnv(bin));
+  const checks: ProjectJavaModule['checks'] = [
+    { id: 'all', name: 'All', kind: 'maven-test', source: 'sandbox/pom.xml' },
+    { id: 'one', name: 'One', kind: 'maven-junit', source: 'sandbox/pom.xml', testClass: 'example.ProbeTest' },
+  ];
+  try {
+    runtime.start({
+      repoPath: repo.path,
+      run: { ...run, kind: 'checks', status: 'running', configurationId: null, checkIds: ['all', 'one'] },
+      module: { ...module, build: 'maven', checks },
+      checks,
+    });
+    await vi.waitFor(() => expect(updates.at(-1)?.finishedAt).toEqual(expect.any(Number)), { timeout: 8000 });
+    expect.soft(await readFile(trace, 'utf8')).toBe('reviewed\n');
+    expect.soft(updates.at(-1)).toMatchObject({ status: 'failed', baseline });
+    await runtime.recover();
+    const tree = (await listWorktrees(repo.path)).find((row) => row.branch === null);
+    if (!tree) throw new Error('Expected the changed trial checkout to be preserved');
+    expect(tree.commit).toBe(previous);
+    expect(await readFile(join(tree.path, 'sandbox', 'user.txt'), 'utf8')).toBe('keep');
+    expect(await repo.git('rev-parse', 'HEAD')).toBe(baseline);
+  } finally {
+    await runtime.stopAll();
+  }
+});
+
 it('removes registered detached trial worktrees left by an interrupted server', async () => {
   const repo = await createTestRepo();
   const baseline = await repo.git('rev-parse', 'HEAD');
@@ -190,6 +242,35 @@ it('removes registered detached trial worktrees left by an interrupted server', 
   await runtime.recover();
   expect(await listWorktrees(repo.path)).toHaveLength(1);
   expect(await readdir(root)).toEqual([]);
+});
+
+it('检出完成时钩子已改变游离提交，不把钩子留下的提交当作原基准登记或清理', async () => {
+  const repo = await createTestRepo();
+  const previous = await repo.git('rev-parse', 'HEAD');
+  await repo.git('commit', '--allow-empty', '-m', 'reviewed');
+  const baseline = await repo.git('rev-parse', 'HEAD');
+  const { runtime, locks, dataDir } = await fixture(baseline);
+  const hooks = join(dataDir, 'hooks');
+  await mkdir(hooks);
+  await writeFile(
+    join(hooks, 'post-checkout'),
+    `#!/bin/sh
+if test -f .git; then
+  git update-ref --no-deref HEAD ${previous}
+  echo keep > user.txt
+fi
+`,
+    { mode: 0o755 },
+  );
+  await repo.git('config', 'core.hooksPath', hooks);
+  const creating = createRuntimeWorktree(join(dataDir, 'module-trials'), repo.path, baseline, locks);
+  await expect(creating).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
+  await runtime.recover();
+  const tree = (await listWorktrees(repo.path)).find((row) => row.branch === null);
+  if (!tree) throw new Error('Expected the changed trial checkout to be preserved');
+  expect(tree.commit).toBe(previous);
+  expect((await readFile(join(tree.path, 'user.txt'), 'utf8')).trim()).toBe('keep');
+  expect(await repo.git('rev-parse', 'HEAD')).toBe(baseline);
 });
 
 it('创建试运行目录期间主仓库被同提交的副本替换时不登记新工作树', async () => {
@@ -223,6 +304,43 @@ it('升级后只清理旧记录中可核实的模块试运行检出，保留已�
   expect(existsSync(join(keep, 'checkout'))).toBe(true);
   expect(await listWorktrees(repo.path)).toHaveLength(2);
 });
+
+it.each(['repository', 'journal-v1'])(
+  '旧登记不凭现有游离 HEAD 回收改过提交、缺失创建证据或含私人文件的检出（%s）',
+  async (format) => {
+    const repo = await createTestRepo({ files: { '.gitignore': '.env\n' } });
+    await repo.git('commit', '--allow-empty', '-m', 'reviewed');
+    const baseline = await repo.git('rev-parse', 'HEAD');
+    const { runtime, dataDir } = await fixture(baseline);
+    const root = join(dataDir, 'module-trials');
+    await mkdir(root, { recursive: true });
+    const paths = new Map<string, string>();
+    for (const kind of ['clean', 'changed', 'private', 'no-log']) {
+      const scratch = await realpath(await mkdtemp(join(root, 'trial-')));
+      const dir = join(scratch, 'checkout');
+      if (kind === 'no-log') await repo.git('config', 'core.logAllRefUpdates', 'false');
+      await repo.git('worktree', 'add', '--detach', '--', dir, baseline);
+      if (format === 'repository') await writeFile(join(scratch, 'repository'), repo.path);
+      else {
+        const identity = checkoutIdentity(dir);
+        if (!identity) throw new Error('Missing checkout identity');
+        await writeFile(
+          join(scratch, 'journal.json'),
+          JSON.stringify({ version: 1, repoPath: repo.path, source: checkoutIdentity(repo.path), identity }),
+        );
+      }
+      if (kind === 'changed') await repo.git('-C', dir, 'switch', '--detach', 'HEAD~1');
+      if (kind === 'private') await writeFile(join(dir, '.env'), 'private');
+      paths.set(kind, dir);
+    }
+    await runtime.recover();
+    for (const [kind, dir] of paths) {
+      expect.soft(existsSync(join(dir, '.git')), kind).toBe(kind !== 'clean');
+      if (kind === 'private') expect.soft(existsSync(join(dir, '.env'))).toBe(true);
+    }
+    expect(await listWorktrees(repo.path)).toHaveLength(4);
+  },
+);
 
 it.each(['stop', 'restart'])('模块试运行检出被同路径目录替换时保留新内容与登记（%s）', async (action) => {
   const repo = await createTestRepo();

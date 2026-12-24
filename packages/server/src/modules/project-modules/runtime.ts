@@ -90,13 +90,13 @@ export function createModuleRuntime({ clock, env, locks, dataDir, log, onUpdate 
       signal.throwIfAborted();
       if ('checks' in input && trial.run.kind === 'checks') {
         const shell = await locateShell(childEnv);
-        worktree.beforeSpawn();
+        worktree.assertCheckout();
         const commands = await runtimeCheckCommands(worktree, input.module, input.checks, childEnv);
         for (const command of commands) {
           await setUpPreview(command, {
             config: { readyPath: '/', command: () => command },
             directory: worktree.path,
-            beforeSpawn: worktree.beforeSpawn,
+            beforeSpawn: worktree.assertCheckout,
             shell,
             clock,
             log: trial.output,
@@ -104,6 +104,7 @@ export function createModuleRuntime({ clock, env, locks, dataDir, log, onUpdate 
             env: { ...childEnv, CI: 'true' },
           });
         }
+        worktree.assertCheckout();
         outcome = ProjectModuleRunEvent.Pass;
       } else {
         let plan: FunctionalTestServicePlan;
@@ -128,7 +129,7 @@ export function createModuleRuntime({ clock, env, locks, dataDir, log, onUpdate 
           };
         }
         const group = await startServiceGroup({
-          worktree,
+          worktree: { ...worktree, beforeSpawn: worktree.assertCheckout },
           plan,
           env: childEnv,
           clock,
@@ -143,7 +144,10 @@ export function createModuleRuntime({ clock, env, locks, dataDir, log, onUpdate 
         });
         trial.readServices = group.snapshot;
         try {
-          if (!group.signal.aborted) move(trial, ProjectModuleRunEvent.Ready);
+          if (!group.signal.aborted) {
+            worktree.assertCheckout();
+            move(trial, ProjectModuleRunEvent.Ready);
+          }
           await group.exited;
           if (!signal.aborted) throw group.failure() ?? new Error('The module service group exited');
         } finally {

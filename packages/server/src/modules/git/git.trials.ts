@@ -1,12 +1,14 @@
 import { lstatSync, realpathSync } from 'node:fs';
-import { mkdir, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { AppError, ErrorCode } from '@aw/shared';
+import { AppError, ErrorCode, fullGitCommitShaSchema } from '@aw/shared';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
 import { checkoutIdentity, registeredCheckoutIdentity } from './git.checkout.ts';
 import { runGit } from './git.cli.ts';
+import { matchesLinkedCheckout } from './git.linked-checkout.ts';
 import type { RepoLocks } from './git.lock.ts';
+import { gitPath } from './git.status.ts';
 
 type TrialKind = 'module-trials' | 'runtime-checks';
 
@@ -28,13 +30,14 @@ export function trialCheckoutMatcher(dataDir: string) {
 }
 
 const pathSchema = z.string().min(1).refine(isAbsolute);
-const current = z.strictObject({
+const legacy = z.strictObject({
   version: z.literal(1),
   repoPath: pathSchema,
   source: z.string().min(1),
   identity: z.string().min(1).nullable(),
 });
-export const trialJournalSchema = z.union([current, z.strictObject({ repoPath: pathSchema })]);
+const current = legacy.extend({ version: z.literal(2), baseline: fullGitCommitShaSchema.nullable() });
+export const trialJournalSchema = z.union([current, legacy, z.strictObject({ repoPath: pathSchema })]);
 type Trial = {
   root: string;
   name: 'checkout' | 'worktree';
@@ -94,35 +97,64 @@ export async function prepareTrial(
     throw changed();
   }
   const path = trialPath(input);
-  const journal: z.infer<typeof current> = { version: 1, repoPath, source, identity: null };
+  const journal: z.infer<typeof current> = { version: 2, repoPath, source, identity: null, baseline: null };
   const file = join(input.root, 'journal.json');
   await writeFile(file, JSON.stringify(journal), { flag: 'wx' });
   function assertSource() {
     if (checkoutIdentity(repoPath) !== source || trialPath(input) !== path) throw changed();
   }
-  function beforeSpawn() {
+  function assertCheckout() {
     assertSource();
-    if (journal.identity === null || checkoutIdentity(path) !== journal.identity) throw changed();
+    if (!journal.identity || checkoutIdentity(path) !== journal.identity) throw changed();
+    requireBaseline(repoPath, path, journal.baseline);
   }
   return {
     path,
     repoPath,
     assertSource,
-    beforeSpawn,
-    async record() {
+    assertCheckout,
+    async record(baseline: string) {
       assertSource();
+      // 以创建命令指定的提交为准。检出钩子或外部操作可能已改写 HEAD。
+      journal.baseline = baseline.toLowerCase();
       journal.identity = await registeredCheckoutIdentity(repoPath, path, null);
-      if (!journal.identity) throw changed();
+      assertCheckout();
       const temporary = join(input.root, 'journal.pending');
       await writeFile(temporary, JSON.stringify(journal), { flag: 'wx' });
       await rename(temporary, file);
-      beforeSpawn();
+      assertCheckout();
     },
     remove: () => removeTrial(input, journal),
   };
 }
 
-// 旧记录没有物理身份，必须核对两端 Git 登记和实际 detached HEAD。新版只允许清理原登记检出。
+function requireBaseline(repoPath: string, path: string, baseline: string | null) {
+  if (!baseline || !matchesLinkedCheckout(repoPath, path, { detached: baseline })) throw changed();
+}
+
+// 两种旧记录都没存原始提交。只信该检出 HEAD 从全零开始的创建记录，日志缺失或已截断时留下现场。
+async function legacyBaseline(path: string) {
+  const file = await gitPath(path, 'logs/HEAD');
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw changed();
+  const log = await open(file, 'r');
+  try {
+    // 只读两个最长 64 位的 Git 对象 ID 和分隔符，不扫描历史或输出身份信息。
+    const { buffer, bytesRead } = await log.read(Buffer.alloc(130));
+    const fields = buffer.toString('utf8', 0, bytesRead).split(' ', 3);
+    const sha = fields[1];
+    if (
+      fields.length < 3 ||
+      !sha ||
+      !fullGitCommitShaSchema.safeParse(sha).success ||
+      fields[0] !== '0'.repeat(sha.length)
+    )
+      throw changed();
+    return sha;
+  } finally {
+    await log.close();
+  }
+}
+
 export async function removeTrial(options: Trial, journal: z.infer<typeof trialJournalSchema>) {
   const input = { ...options, root: trialRoot(options.root) };
   const { root, name, locks, env } = input;
@@ -137,9 +169,25 @@ export async function removeTrial(options: Trial, journal: z.infer<typeof trialJ
     if (!lstatSync(path, { throwIfNoEntry: false })) return;
     if ('version' in journal && (!journal.identity || checkoutIdentity(path) !== journal.identity)) throw changed();
     const identity = await registeredCheckoutIdentity(repoPath, path, null);
-    if (!identity || ('version' in journal && journal.identity !== identity) || checkoutIdentity(repoPath) !== source)
-      throw changed();
-    await runGit(['worktree', 'remove', '--force', '--', path], { cwd: repoPath, ...(env && { env }) });
+    if (!identity || ('version' in journal && journal.identity !== identity)) throw changed();
+    const recorded = 'baseline' in journal;
+    const baseline = recorded ? journal.baseline : await legacyBaseline(path);
+    if (!recorded) {
+      // 即使不用 --force，Git 也会丢弃忽略文件。旧检出只回收可证明干净的一份。
+      const status = await runGit(
+        ['--no-optional-locks', 'status', '--porcelain', '--ignored', '--untracked-files=all'],
+        {
+          cwd: path,
+        },
+      );
+      if (status.stdout) throw changed();
+    }
+    if (checkoutIdentity(repoPath) !== source || checkoutIdentity(path) !== identity) throw changed();
+    requireBaseline(repoPath, path, baseline);
+    await runGit(['worktree', 'remove', ...(recorded ? ['--force'] : []), '--', path], {
+      cwd: repoPath,
+      ...(env && { env }),
+    });
   });
   // 只移除已知的记录文件和空目录，保留清理途中出现的其他内容。
   await unlink(join(root, metadata));

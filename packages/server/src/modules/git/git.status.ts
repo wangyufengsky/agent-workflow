@@ -93,7 +93,7 @@ export async function hasMergeHead(cwd: string): Promise<boolean> {
 }
 
 /** Where git keeps `name` for the worktree at `cwd` (`.git/MERGE_HEAD`, or under `.git/worktrees/<n>/`). */
-async function gitPath(cwd: string, name: string): Promise<string> {
+export async function gitPath(cwd: string, name: string): Promise<string> {
   const { stdout } = await runGit(['rev-parse', '--git-path', name], { cwd });
   return resolve(cwd, host.fromGitPath(stdout.trim()));
 }
