@@ -242,15 +242,26 @@ describe('交付：本地合并（09 §7）', () => {
     if (change === 'file') expect(await readFile(marker, 'utf8')).toBe('keep');
   });
 
-  it('rebase：目标分支前进后，任务提交接在目标分支之后，历史保持线性', async () => {
+  it('rebase：任务提交接在前进的目标分支之后，按重放后的提交正常清理任务目录和分支', async () => {
     const { repo, task } = await inReview();
+    const { branch, worktreePath } = task.git;
+    if (!branch || !worktreePath) throw new Error('Missing task worktree');
+    const original = await repo.git('rev-parse', branch);
+    expect(existsSync(worktreePath)).toBe(true);
     await writeFile(join(repo.path, 'OTHER.md'), 'other\n');
     await repo.git('add', '-A');
     await repo.git('commit', '-q', '-m', 'meanwhile on main');
 
     const { body } = await t.call(deliverTaskOp, { id: task.id, strategy: 'rebase' });
 
-    expect(body).toMatchObject({ status: 'completed', lastDelivery: { status: 'succeeded' } });
+    expect(body).toMatchObject({
+      status: 'completed',
+      git: { worktreeStatus: 'removed' },
+      lastDelivery: { status: 'succeeded' },
+    });
+    expect(await repo.git('rev-parse', 'main')).not.toBe(original);
+    expect(existsSync(worktreePath)).toBe(false);
+    expect(await repo.git('branch', '--list', branch)).toBe('');
     const subjects = (await repo.git('log', '--format=%s', '--first-parent', 'main')).split('\n');
     expect(subjects.slice(1)).toEqual(['meanwhile on main', 'init']);
     expect(subjects[0]).toMatch(new RegExp(`^${task.key} `));
