@@ -1,6 +1,6 @@
 import type { ContextToolSizes } from '../contracts/api/context.ts';
 import { DEFAULT_BYTES_PER_TOKEN, MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from './limits.ts';
-import type { Messages } from './messages.ts';
+import { hasModelContent, type Messages } from './messages.ts';
 
 export { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from './limits.ts';
 export const SUMMARY_LABEL = '[AW prior work]\n';
@@ -68,19 +68,26 @@ export function isOverflow(
   previous?: PreviousInput,
   fixedInput = 0,
 ) {
-  const reply = messages.findLast(
+  const last = messages.findLastIndex(
     ({ info }) => info.role === 'assistant' && !info.error && !info.summary && info.time.completed !== undefined,
-  )?.info;
+  );
+  const reply = messages[last]?.info;
   const user = messages.findLast(({ info }) => info.role === 'user')?.info;
-  // 切模型后输入比例和可见原生工具都可能变化，旧模型的实测不能压过本次重估。
-  const otherModel =
+  // 切模型时输入比例会变。角色变化且丢失上次投影时也无法求工具差额，只能按当前可见定义重估。
+  const changed =
     user?.role === 'user' &&
-    user.model &&
     reply?.role === 'assistant' &&
-    (user.model.providerID !== reply.providerID || user.model.modelID !== reply.modelID);
-  const used = otherModel ? null : billedInput(reply, since);
+    ((user.model && (user.model.providerID !== reply.providerID || user.model.modelID !== reply.modelID)) ||
+      (!previous && user.id !== reply.parentID && 'agent' in reply && reply.agent !== user.agent));
+  const used = changed ? null : billedInput(reply, since);
   if (used === null) return estimatedTokens(messages) + fixedInput >= usableContext;
-  if (!previous) return used >= usableContext;
+  if (!previous) {
+    // 重启后没有上次投影可做差分。账单已含当时的历史和工具，只补最后完成回复之后的可见消息。
+    if (used >= usableContext) return true;
+    if (last === messages.length - 1) return false;
+    const added = messages.slice(last + 1).filter(hasModelContent);
+    return used + estimatedTokens(added) >= usableContext;
+  }
   const size = historySize(messages);
   const delta = Math.ceil((size.text - previous.size.text) / previous.ratio) + size.media - previous.size.media;
   return used + delta + (previous.toolDelta ?? 0) >= usableContext;

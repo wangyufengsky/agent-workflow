@@ -100,12 +100,11 @@ export function projectWindow(
   const reserved = fixedInput < usable ? fixedInput : 0;
   const beforePrune = isOverflow(base, usable, since, sent, reserved);
   const projected = Number.isFinite(usable) ? prune(base, usable, recallTool, beforePrune) : base;
+  // 裁剪只缩短输出。先前仍有余量时不再用全量估算覆盖真实账单。
   const overflow =
-    projected === base
-      ? beforePrune
-      : sent
-        ? isOverflow(projected, usable, since, sent, reserved)
-        : estimatedTokens(projected) + reserved >= usable;
+    beforePrune &&
+    (projected === base ||
+      (sent ? isOverflow(projected, usable, since, sent, reserved) : estimatedTokens(projected) + reserved >= usable));
   const boundary = anchor === null ? 0 : messages.findIndex((m) => m.info.id === anchor);
   const latestTool = projected.findLast((m) => m.parts.some((p) => p.type === 'tool'))?.info.id;
   const receipt: ProjectionReceipt = {
