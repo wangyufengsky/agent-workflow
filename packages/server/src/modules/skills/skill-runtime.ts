@@ -49,7 +49,7 @@ export function createSkillRuntime(
   // 助手只从 app_tools 取得内置指南，工作流原先绑定的正文快照仍按原契约处理。
   const skills = guide ? snapshots.filter((s) => !s.id.startsWith('builtin:')) : snapshots;
   const loaded = new Set(skills.filter((skill) => !skill.automatic).map((skill) => skill.id));
-  const pending = new Map<string, (reply: PermissionDecision) => void>();
+  const pending = new Map<string, (reply: PermissionDecision) => AppError | undefined>();
   function select(name: string | undefined, context: SkillUseContext) {
     context.signal.throwIfAborted();
     const skill = skills.find((item) => item.name === name);
@@ -84,7 +84,19 @@ export function createSkillRuntime(
         access.expire(request.permissionId);
         reject(new AppError(ErrorCode.PermissionRequestExpired, 'Skill execution cancelled'));
       };
-      pending.set(request.permissionId, resolve);
+      pending.set(request.permissionId, (reply) => {
+        // 批准时已失效则向工具和审批方返回同一错误。复制包后仍需在启动前复核。
+        if (reply !== PermissionDecision.Reject) {
+          try {
+            access.verifyExecution?.();
+          } catch (error) {
+            if (!(error instanceof AppError)) throw error;
+            reject(error);
+            return error;
+          }
+        }
+        resolve(reply);
+      });
       signal.addEventListener('abort', cancel, { once: true });
       try {
         access.ask(request);
@@ -131,8 +143,9 @@ export function createSkillRuntime(
     reply(id: string, reply: PermissionDecision) {
       const answer = pending.get(id);
       if (!answer) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
+      const problem = answer(reply);
       pending.delete(id);
-      answer(reply);
+      return problem;
     },
     async use(input: UserSkillInput, context: SkillUseContext) {
       const { directory, outputDirectory, signal, access } = context;

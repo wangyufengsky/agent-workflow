@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +31,7 @@ import { DATABASE_FILE, openDatabase } from '../packages/server/src/core/db/data
 import { createDesignsRepo } from '../packages/server/src/modules/designs/index.ts';
 import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
+import { threeCheckouts } from '../packages/server/test/helpers/checkouts.ts';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 
@@ -273,4 +275,62 @@ describe('@live 知识问答', () => {
       expect((await t.call(knowledgeCitationOp, { turnId: turn.id, index })).status).toBe(200);
     }
   });
+
+  it(
+    '三个检出有同名文件时，答案、保存的引用和打开的原文都来自选定的工作区',
+    async () => {
+      const { project, main, a, b } = await threeCheckouts(t);
+      const roots = [main, a, b];
+      const code = () => randomBytes(8).toString('hex');
+      const local = code();
+      const other = code();
+      const target = code();
+      const line = (value: string) => `receipt_code = ${value}`;
+      await Promise.all([
+        main.write('marker.txt', `${line(local)}\n`),
+        a.write('marker.txt', `${line(other)}\n`),
+        b.write('marker.txt', `${line(target)}\n`),
+      ]);
+      const snapshot = () => Promise.all(roots.map((root) => root.snapshot()));
+      const before = await snapshot();
+      const ended = waitForEvent(
+        t.app.events,
+        ServerEventType.AttemptUpdated,
+        (event) => event.attempt.kind === AttemptKind.Research && event.attempt.endedAt !== null,
+        TURN_TIMEOUT_MS,
+      );
+      const start = await t.call(askKnowledgeOp, {
+        projectId: project.id,
+        workspaceId: b.workspace.id,
+        question: '只看当前目录 marker.txt，报告 receipt_code 原值，引用该文件第 1 行。请直接提交答案。',
+        sources: { code: false, docs: true, database: false, web: false, design: false },
+      });
+      expect(start.status).toBe(201);
+      await ended;
+      const { body } = await t.call(getKnowledgeOp, { id: start.body.id });
+      expect(body.workspaceId).toBe(b.workspace.id);
+      expect(body.project.repoPath).toBe(b.directory);
+      const turn = body.turns[0];
+      if (!turn) throw new Error('Missing workspace knowledge turn');
+      expect(turn.codeLocation).toEqual({ head: b.initial.head, branch: b.initial.branch });
+      expect(turn.status).toBe(KnowledgeTurnStatus.Answered);
+      expect(turn.answer).toContain(target);
+      expect(turn.answer).not.toContain(other);
+      expect(turn.answer).not.toContain(local);
+      const at = turn.citations.findIndex((c) => c.type === CitationType.File && c.path === 'marker.txt');
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(turn.citations[at]).toMatchObject({ source: 'docs', startLine: 1, endLine: 1, excerpt: line(target) });
+      const cited = await t.call(knowledgeCitationOp, { turnId: turn.id, index: at + 1 });
+      expect(cited.status).toBe(200);
+      expect(cited.body).toMatchObject({
+        type: CitationType.File,
+        path: 'marker.txt',
+        firstLine: 1,
+        lines: expect.arrayContaining([line(target)]),
+        changed: false,
+      });
+      expect(await snapshot()).toEqual(before);
+    },
+    TURN_TIMEOUT_MS,
+  );
 });

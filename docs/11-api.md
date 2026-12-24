@@ -799,6 +799,8 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 这两个操作供设置页使用。启动配置和密钥值独立于通用设置及助手工具。
 
+Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖由应用按操作设置。名称以共享契约 `isGitCheckoutEnvironmentName` 为准。新保存的启动配置不可使用这些名称。旧配置仍可读取或删除，启动和解锁时不把这些值注入工具进程。保留用户全局配置、代理、身份和 SSH 设置。
+
 ## OpenCode 模型请求头
 
 模型与执行设置通过 `GET /settings/opencode-headers` 读取、`PUT /settings/opencode-headers` 替换列表，沿用上节的密钥省略和版本冲突约定。头名按 HTTP token 校验且大小写不敏感，值接受可打印 ASCII 字符和制表符，拒绝换行。Host、Content-Length 等传输控制字段由客户端管理。此配置在 OpenCode 下次启动时生效，作用于所有所选模型供应商。

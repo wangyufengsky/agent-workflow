@@ -21,8 +21,11 @@ import {
   listKnowledgeOp,
   McpToolName,
   ServerEventType,
+  SlideLayout,
   sendAssistantMessageOp,
+  stopKnowledgeOp,
   updateConversationOp,
+  updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -119,6 +122,69 @@ it('P2 项目型文稿批准时核对 WB，专员运行在所选目录，纯材�
   });
   for (const tree of [main, a, b]) expect(await tree.snapshot()).toEqual(tree.initial);
 });
+
+it.each(['批准前提交', '排队后提交', '排队后换分支'] as const)(
+  'P3 文稿读取已选工作区的实际版本 · %s',
+  async (change) => {
+    const { main, a, b, project } = await threeCheckouts(t);
+    await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+    await submit(b.id, script().callDeferredTool('decks_create', { ...deck, projectId: project.id }));
+    const pending = await card(b.id, createDeckOp.id);
+    expect(pending.gitTarget?.head).toBe(b.initial.head);
+    t.fake.enqueue(script().hang(), researcher);
+    const hold = await t.call(askKnowledgeOp, { projectId: project.id, main: true, question: '占用模型槽' });
+    expect(hold.status).toBe(201);
+    const commit = () => b.git('commit', '-qm', 'advance');
+    if (change === '批准前提交') await commit();
+    const confirmation = await t.call(confirmAssistantCallOp, { id: pending.id });
+    expect(confirmation.body.result).toMatchObject({ ok: true });
+    const [created] = (await t.call(listDecksOp, {})).body.items;
+    if (!created) throw new Error('Expected the project deck');
+    const run = async () => (await t.call(getDeckOp, { id: created.id })).body.runs[0];
+    const queued = await run();
+    expect(queued?.attempt.status).toBe(AttemptStatus.Queued);
+    if (change === '排队后提交') await commit();
+    if (change === '排队后换分支') await b.git('switch', '-c', 'new-branch');
+    const current = await b.snapshot();
+    t.fake.enqueue(
+      script().callTool('submit_outline', {
+        title: '退款核对',
+        understanding: { audience: '项目组', duration: '五分钟', assumptions: ['熟悉支付'] },
+        slides: [
+          { layout: SlideLayout.Cover, title: '退款', points: ['范围'] },
+          { layout: SlideLayout.Bullets, title: '核对项', points: ['申请', '金额'] },
+          { layout: SlideLayout.Steps, title: '办理', points: ['申请', '复核'] },
+        ],
+      }),
+      writer,
+    );
+    const ended = waitForEvent(
+      t.app.events,
+      ServerEventType.AttemptUpdated,
+      (e) => e.attempt.id === queued?.attempt.id && e.attempt.endedAt !== null,
+    );
+    await t.call(stopKnowledgeOp, { id: hold.body.id });
+    await ended;
+    await t.fake.settled();
+    const saved = await run();
+    const prompt = t.fake.prompts.find((p) => p.agent === writer.agent);
+    if (change === '排队后换分支') {
+      expect(saved?.attempt).toMatchObject({
+        status: AttemptStatus.Failed,
+        error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+      });
+      expect(prompt).toBeUndefined();
+    } else {
+      expect(current.head).not.toBe(b.initial.head);
+      expect(saved?.attempt.status).toBe(AttemptStatus.Succeeded);
+      expect(saved?.codeLocation).toEqual({ branch: b.initial.branch, head: current.head });
+      expect(prompt?.directory).toBe(b.directory);
+    }
+    expect(await main.snapshot()).toEqual(main.initial);
+    expect(await a.snapshot()).toEqual(a.initial);
+    expect(await b.snapshot()).toEqual(current);
+  },
+);
 
 it('P2 省略项目和工作区时，知识专员的引用取自 WB，模板推荐和设计扫描也绑定 WB', async () => {
   const { main, a, b, project } = await threeCheckouts(t);

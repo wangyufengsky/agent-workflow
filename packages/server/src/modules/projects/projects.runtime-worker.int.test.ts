@@ -52,33 +52,46 @@ it('uses a detached worktree and removes it without changing the main checkout',
   expect((await git('worktree', 'list', '--porcelain')).stdout.match(/^worktree /gm)).toHaveLength(1);
 });
 
-it('环境检查完成命令后发现目录被替换，不启动预览也不删除新内容', async () => {
-  const options = input();
-  let launched = false;
-  const path = join(options.workspaceRoot, 'worktree');
-  options.checkCommand = 'temporary check';
-  options.runCommand = async (directory) => {
-    const moved = join(root, 'previous');
-    await rename(directory, moved);
-    await mkdir(directory);
-    await writeFile(join(directory, '.git'), await readFile(join(moved, '.git')));
-    await writeFile(join(directory, 'user.txt'), 'new directory');
-    return { passed: true, output: '', unrunnable: null, timedOut: false };
-  };
-  options.preview = {
-    command: `node -e "require('node:fs').writeFileSync('launched', 'yes');process.exit(1)"`,
-    setupCommand: null,
-    readyPath: '/',
-    pages: ['/'],
-    extraOrigins: [],
-  };
-  options.onProgress = () => {
-    launched ||= existsSync(join(path, 'launched'));
-  };
-  await expect.soft(runProjectRuntimeCheck(options)).rejects.toBeInstanceOf(RuntimeCleanupError);
-  expect.soft(launched).toBe(false);
-  expect.soft(existsSync(join(path, 'user.txt'))).toBe(true);
-});
+it.each(['替换目录', '切换游离提交', '切换到同提交的分支'])(
+  '环境检查命令后%s，不启动预览也不删除新内容',
+  async (change) => {
+    const options = input();
+    let launched = false;
+    const path = join(options.workspaceRoot, 'worktree');
+    await writeFile(join(repo, 'file.txt'), 'reviewed');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-am', 'reviewed');
+    options.checkCommand = 'temporary check';
+    options.runCommand = async (directory) => {
+      if (change === '替换目录') {
+        const moved = join(root, 'previous');
+        await rename(directory, moved);
+        await mkdir(directory);
+        await writeFile(join(directory, '.git'), await readFile(join(moved, '.git')));
+      } else if (change === '切换游离提交') {
+        await git('-C', directory, 'switch', '--detach', 'HEAD~1');
+      } else {
+        await git('-C', directory, 'switch', '-c', 'other');
+      }
+      await writeFile(join(directory, 'user.txt'), 'new directory');
+      return { passed: true, output: '', unrunnable: null, timedOut: false };
+    };
+    options.preview = {
+      command: `node -e "require('node:fs').writeFileSync('launched', 'yes');process.exit(1)"`,
+      setupCommand: null,
+      readyPath: '/',
+      pages: ['/'],
+      extraOrigins: [],
+    };
+    options.onProgress = () => {
+      launched ||= existsSync(join(path, 'launched'));
+    };
+    await expect.soft(runProjectRuntimeCheck(options)).rejects.toBeInstanceOf(RuntimeCleanupError);
+    expect.soft(launched).toBe(false);
+    expect.soft(existsSync(join(path, 'user.txt'))).toBe(true);
+    expect(await readFile(join(repo, 'file.txt'), 'utf8')).toBe('reviewed');
+    expect(existsSync(join(options.workspaceRoot, 'journal.json'))).toBe(true);
+  },
+);
 
 it('reports an invalid branch without running commands or leaving a worktree', async () => {
   const options = input();

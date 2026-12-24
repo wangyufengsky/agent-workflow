@@ -17,6 +17,7 @@ import {
   ServerEventType,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
+  TranscriptEntryKind,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -103,9 +104,37 @@ async function isolated() {
     permissionMode: PermissionMode.Ask,
   });
   if (!workspace) throw new Error('Missing isolated workspace');
-  const approve = await approval(id);
-  return { id, main: repo.path, dir: workspace.directory, files: t.app.services.assistant.filesDir(id), approve };
+  const skill = await createSkill();
+  const approve = await approval(id, skill);
+  const git = (...args: string[]) => repo.git('-C', workspace.directory, ...args);
+  return {
+    id,
+    main: repo.path,
+    dir: workspace.directory,
+    files: t.app.services.assistant.filesDir(id),
+    approve,
+    git,
+    skill,
+  };
 }
+
+it('审批期间切换隔离工作树分支时不执行脚本，切回后也不能复用失效的总是允许', async () => {
+  const { id, main, dir, files, approve, git, skill } = await isolated();
+  await git('switch', '-c', 'unrelated');
+  writeFileSync(join(dir, 'demo.txt'), '用户草稿');
+  const result = await approve(PermissionDecision.Always);
+  expect([dir, main, files].flatMap((root) => [marker, output].filter((file) => existsSync(join(root, file))))).toEqual(
+    [],
+  );
+  expect(readFileSync(join(dir, 'demo.txt'), 'utf8')).toBe('用户草稿');
+  expect(result).toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
+  expect(
+    t.app.services.assistant.history(id).entries.filter((e) => e.kind === TranscriptEntryKind.PermissionReply),
+  ).toMatchObject([{ data: { reply: PermissionDecision.Reject } }]);
+  await git('switch', '-');
+  const again = await approval(id, skill);
+  expect(await again(PermissionDecision.Reject)).toMatchObject({ code: ErrorCode.McpToolNotAllowed });
+});
 
 it('批准前工作树出现未受信配置，脚本不在任何目录启动', async () => {
   const { dir, files, main, approve } = await isolated();
