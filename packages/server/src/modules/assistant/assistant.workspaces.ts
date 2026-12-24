@@ -19,6 +19,7 @@ import {
   checkoutIdentity as identity,
   isValidBranchName,
   listWorktrees,
+  matchesLinkedCheckout,
   type RepoLocks,
   type ResolveCheckout,
   readStatus,
@@ -154,7 +155,12 @@ export function createDevelopment(
   function active(id: string, projectId: string | null) {
     const workspace = info(id);
     if (workspace.projectId !== projectId || workspace.status !== Status.Ready) throw unavailable(id);
-    if (workspace.kind === Kind.Direct && projects.getRepository(workspace.projectId).repoPath !== workspace.directory)
+    const repository = projects.getRepository(workspace.projectId).repoPath;
+    if (
+      workspace.kind === Kind.Direct
+        ? repository !== workspace.directory
+        : !matchesLinkedCheckout(repository, workspace.directory)
+    )
       throw unavailable(workspace.id);
     if (releasing.has(id)) throw occupied(id);
     return workspace;
@@ -398,6 +404,15 @@ export function createDevelopment(
     });
   }
 
+  function assertRemoving(row: WorkspaceRecord) {
+    if (
+      !row.branch ||
+      identity(row.directory) !== row.identity ||
+      !matchesLinkedCheckout(row.repoPath, row.directory, { branch: row.branch })
+    )
+      throw unavailable(row.id);
+  }
+
   async function release(id: string, outputsRevision?: string) {
     const row = get(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
@@ -419,7 +434,7 @@ export function createDevelopment(
           associated(id).some((c) => c.busy)
         )
           throw occupied(id);
-        if (identity(row.directory) !== row.identity) throw unavailable(id);
+        assertRemoving(row);
         // 在最终检查后单独解除 Windows 依赖目录联接。只删除链接本身，不递归清理链接目标。
         for (const [file, target] of junctions) {
           if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || readlinkSync(file) !== target)
@@ -458,8 +473,7 @@ export function createDevelopment(
           throw unavailable(id);
         const { junctions } = await workspaceOutputs(row.directory);
         if (blocked()) throw occupied(id);
-        if (identity(row.directory) !== row.identity || (await check(row.directory)).branch !== row.branch)
-          throw unavailable(id);
+        assertRemoving(row);
         // 在最终检查后单独解除 Windows 依赖目录联接。只删除链接本身，不递归清理链接目标。
         for (const [file, target] of junctions) {
           if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || readlinkSync(file) !== target)

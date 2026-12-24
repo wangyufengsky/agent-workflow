@@ -698,6 +698,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     assertActive();
     const sessionId = await sessionOf(c, turn, assertActive);
     assertActive();
+    if (workspace && development.runtime(get(id)) !== turn.directory)
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Workspace changed during session setup');
     const checkout =
       workspace && status
         ? {
@@ -855,8 +857,18 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       updates.push(input.text);
       if (section) updates.push(section);
     }
-    if (workspace && development.runtime(get(id)) !== turn.directory)
-      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Workspace changed while preparing the request');
+    // 原生会话恢复、附件和交接均可能异步等待。不能把旧分支的上下文交给另一棵树。
+    if (workspace && status) {
+      const latest = await development.resolveCheckout(workspace.projectId, workspace.id);
+      assertActive();
+      if (
+        latest.directory !== turn.directory ||
+        latest.identity !== status.identity ||
+        latest.branch !== status.branch ||
+        latest.head !== status.head
+      )
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Checkout changed while preparing the request');
+    }
     await prompt(c, sessionId, systemText, updates.join('\n\n'), model, turn, images);
     repo.acknowledgeMessages(queued.map((m) => m.id));
     if (continuation?.consumedAt === null) repo.consumeContinuation(id, clock.now());
