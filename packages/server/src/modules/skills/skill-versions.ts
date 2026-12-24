@@ -75,5 +75,12 @@ export function createSkillVersions(dataDir: string, repo: ReturnType<typeof cre
 
   // 升级只物化还没有版本目录的单文件记录，不触碰其版本号和绑定。
   for (const skill of repo.legacy()) publish(skill, [], () => {});
-  return { directory, files: (ref: Version) => manifest(ref).paths, file, read, publish };
+  return {
+    directory,
+    files: (ref: Version) => manifest(ref).paths,
+    file,
+    read,
+    publish,
+    instructions: (ref: Version) => readFileSync(file(ref, SKILL_FILE), 'utf8'),
+  };
 }

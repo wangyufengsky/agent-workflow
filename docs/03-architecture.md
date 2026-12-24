@@ -357,6 +357,10 @@ export function taskOperations(tasks: TasksService) {
 
 - 开发助手的权限上限来自基础角色，切换时刷新会话规则，轮次记下当时的选择。终端由用户控制，输出按对话和终端双重定位。应用控制变量不传给工具进程，托管 OpenCode 运行配置不传给 Bash 和个人终端。
 
+### 统一主会话回合（57 U1）
+
+普通对话、项目对话、开发角色及嵌套会话在助手模块进入同一条执行路径。用户发言和应用消息由 `runTurn` 调度，目录写队列先于模型槽。出队时重新检查连接、项目、当前角色、委派上限和实际目录。会话绑定每轮应用当前原生权限。模型选择、工具准入和授权规则在 `assistant.capabilities.ts`，环境与消息来源在 `assistant.turn-context.ts`，共用提示在 `assistant.prompt.ts`。发送与同会话压缩恢复由 `assistant.turn-request.ts` 共用。应用回传、同伴来信与定时唤醒只携带其业务上下文，不继承上一轮交付、命令或用户授权。
+
 ## 10. 角色助手与桌宠扩展（32）
 
 同一后端服务主窗口和 `/companion` 透明窗口，后者使用相同 sandbox/contextIsolation 配置。固定 preload 方法处理显示、拖动、跨窗选择与主窗导航；输入经 shared schema 校验，导航限制当前应用源。业务对话与任务依旧经 HTTP/SSE；通知前态仅用于判重，不构成第二个业务状态源。桌宠位置保存在 userData 的 `companion-position.json`，v2 存储角色锚点（兼容迁移旧窗口坐标），恢复及屏幕变化时保证至少 64px 可见；面板按可用方向展开且不移动角色；启用桌宠时关闭主窗口隐藏，明确退出仍等待后端停止。

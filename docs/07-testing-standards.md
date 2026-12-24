@@ -228,3 +228,9 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - `browser-evidence.electron.spec.ts` 和 `browser.evidence.int.test.ts` 核对原生点选、遮罩、失效与接管。`image-analysis.oc.test.ts` 核对截图字节。`task-transfer.browser.spec.ts` 与 `assistant.tasks.int.test.ts` 覆盖取消、重复确认、旧快照、版本漂移和删除来源。
 - `assistant.collaboration.int.test.ts` 覆盖额度、停止、结果、权限与恢复。`opencode.collaboration.oc.test.ts` 验证真实外部服务调用和凭据隔离。`assistant-collaboration.browser.spec.ts` 验证结果汇总、诊断跳转和清除。
 - `opencode.skills.oc.test.ts` 验证生成后导出、另库导入与批准执行。`live/skill-generation.live.test.ts` 另用真实模型生成订单核对包，检查多文件及保存前的库状态，不执行模型生成的代码。`assistant.workspace-activity.int.test.ts` 和 `assistant-workspace-activity.browser.spec.ts` 验证同目录、独立目录和跨项目并行。
+
+## 统一主 Agent 的回归检查
+
+[57B](design/unified-main-agent/verification.md) 的 P1–P6 按已接入范围执行，命令和各阶段结果见[实施记录](design/unified-main-agent/implementation.md)。用 `threeCheckouts` 对比三个真实目录的分支、HEAD、索引、文件与差异。用 `assistant.inventory` 对照注册表与 57D，并在真实 OpenCode 提供方边界量取工具定义。真实模型的流式证据沿用 `startAssistantEvaluation`，核实本轮原生终态、应用事件和 JSONL，额外核对业务效果。
+
+`assistant.turn-context.int.test.ts` 要同时验证用户轮与真实出站队列唤醒、计划/委派、模型额度排队、用户 Skill 版本和撤权。检查发送给 OpenCode 的实际目录、会话、角色、回合来源与本轮授权。项目删除后，普通对话保留旧归属并可继续，已绑定工作区的历史仍可读，新的开发请求须返回工作区不可用。`assistant-context.live.test.ts` 另核对跨会话文件、附件、拒绝访问与停止后立即续聊。

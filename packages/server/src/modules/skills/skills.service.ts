@@ -353,6 +353,42 @@ export function createSkillsService(deps: {
         .filter((skill) => skill.projectId === undefined || skill.projectId === projectId)
         .map((skill) => ({ ...snapshotSkill(skill), automatic: true })),
     selected: selectedForAssistant,
+    /** 排队期间可能停用或收回自动发现。只检查选定时的范围，不把新版正文混入原消息。 */
+    authorizedSelection(snapshots: SkillSnapshot[], projectId: string | null) {
+      return snapshots.filter((snapshot) => {
+        if (snapshot.id.startsWith('builtin:')) return true;
+        const current = repo.find(snapshot.id);
+        if (
+          current?.assistantEnabled &&
+          (current.projectId === undefined || current.projectId === projectId) &&
+          (!snapshot.automatic || current.assistantAuto)
+        )
+          return true;
+        if (snapshot.automatic) return false;
+        throw new AppError(ErrorCode.SkillAssistantDisabled, 'Selected skill is no longer authorized', {
+          id: snapshot.id,
+        });
+      });
+    },
+    /** 审批跨轮时复核当前资格，并且只读取原消息引用的版本。 */
+    resumeSelected(refs: SkillRef[], projectId: string | null) {
+      const snapshots: SkillSnapshot[] = [];
+      for (const ref of refs) {
+        if (ref.id.startsWith('builtin:')) {
+          const [builtin] = selectedForAssistant([ref.id], projectId);
+          if (!builtin || builtin.name !== ref.name || builtin.version !== ref.version) return [];
+          snapshots.push(builtin);
+          continue;
+        }
+        const skill = repo.find(ref.id);
+        if (!skill?.assistantEnabled || (skill.projectId !== undefined && skill.projectId !== projectId)) return [];
+        const source = versions.instructions(ref);
+        const header = parseSkillMarkdown(source);
+        if (header.name !== ref.name) return [];
+        snapshots.push(snapshotSkill({ ...skill, ...header, source, version: ref.version }));
+      }
+      return snapshots;
+    },
     forTransfer(refs: SkillRef[], projectId: string) {
       const snapshots = selectedForAssistant(
         refs.map((r) => r.id),

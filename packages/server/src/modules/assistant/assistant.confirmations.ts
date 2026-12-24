@@ -150,7 +150,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         const current = deps.delegationProgress(conversationId, requestId);
         if (current) return current;
       }
-      const sourceSeq = isCreation(impl) ? conversations.requestSource(conversationId) : undefined;
+      const sourceSeq = conversations.requestSource(conversationId);
       const approval = await checkouts.capture(origin, impl.contract, input);
       const crossesCheckout =
         approval &&
@@ -260,6 +260,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
                 2,
               ),
             }),
+            result.ok ? id : undefined,
           );
         });
         if (result.ok && impl.contract.produces && !linked)
