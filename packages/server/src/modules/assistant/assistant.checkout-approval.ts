@@ -27,13 +27,14 @@ import {
   diffStaged,
   listBranches,
   mergeSource,
+  type ResolveCheckout,
   readUpstream,
   resolveCommit,
   runGit,
 } from '../git/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
-import type { Conversation } from './assistant.repo.ts';
-import type { AssistantService } from './assistant.service.ts';
+
+type Origin = { projectId: string | null; workspaceId: string | null };
 
 export const checkoutApprovalSchema = z.strictObject({
   target: assistantGitTargetSchema,
@@ -96,13 +97,16 @@ async function destinations(
 }
 
 export function createCheckoutApprovals(
-  conversations: AssistantService,
+  conversations: {
+    development: { resolveCheckout: ResolveCheckout };
+    verifyOperation(id: string, contract: OperationContract): Origin;
+  },
   projects: Pick<ProjectsService, 'getRecord' | 'hostingTarget'>,
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'],
 ) {
   const { development } = conversations;
   async function capture(
-    c: Conversation,
+    c: Origin,
     contract: OperationContract,
     input: Record<string, unknown>,
   ): Promise<CheckoutApproval | undefined> {
