@@ -7,7 +7,14 @@ import { z } from 'zod';
 
 const wire = z.object({
   model: z.string(),
-  messages: z.array(z.object({ role: z.string(), content: z.unknown() })),
+  messages: z.array(
+    z.object({
+      role: z.string(),
+      content: z.unknown(),
+      tool_calls: z.unknown().optional(),
+      tool_call_id: z.string().optional(),
+    }),
+  ),
   tools: z.array(z.unknown()).default([]),
 });
 export type Request = z.infer<typeof wire>;
@@ -145,7 +152,7 @@ export function compactionProvider() {
   const server = createServer((req, res) => void respond(req, res, state));
   return {
     ...state,
-    async start() {
+    async start({ vision = false } = {}) {
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Missing provider address');
@@ -161,7 +168,10 @@ export function compactionProvider() {
               npm: '@ai-sdk/openai-compatible',
               options: { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: 'unused' },
               models: {
-                inventory: spec(256000),
+                inventory: {
+                  ...spec(256000),
+                  ...(vision && { attachment: true, modalities: { input: ['text', 'image'], output: ['text'] } }),
+                },
                 desktop: spec(11000),
                 retry: spec(11000),
                 pending: spec(11000),
