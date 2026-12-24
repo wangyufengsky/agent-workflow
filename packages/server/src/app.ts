@@ -779,7 +779,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   server.addHook('preClose', () => tasks.service.stopPerformancePreparations());
   const functionalTests = createFunctionalTestsModule({
     env,
-    projectDirectory: (id) => projects.service.getRecord(id).repoPath,
+    projectDirectory: (id) => projects.service.getRepository(id).repoPath,
     db: database.db,
     rerunOrigin: (taskId) => findTestRerunOrigin(database.db, taskId),
     unit,

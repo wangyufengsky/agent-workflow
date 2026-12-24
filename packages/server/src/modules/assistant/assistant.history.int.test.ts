@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -220,4 +220,37 @@ it('工作区交接不携带已撤销轮次的内容', async () => {
     expect.objectContaining({ data: expect.objectContaining({ text: '同时改两处' }) }),
   );
   expect(await repo.git('status', '--porcelain')).toBe('');
+});
+
+it('创建撤销分支期间同路径目录被替换，禁止将上一份工作树的文件写入新目录', async () => {
+  const { project, repo } = await addProject(t, { files: { 'one.txt': '1', 'two.txt': '2' } });
+  const {
+    body: { id },
+  } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    agentId: DevelopmentRole.Build,
+    kind: DevelopmentWorkspaceKind.Direct,
+  });
+  await send(id, '已经保留的首轮');
+  const paths = changeTwoFiles(id);
+  await send(id, '修改两个文件');
+  const turn = (await t.call(getAssistantHistoryOp, { id })).body.turns.at(-1);
+  if (!turn) throw new Error('Missing change');
+  const input = { id, turnId: turn.turnId };
+  const preview = await t.call(previewAssistantHistoryOp, { ...input, redo: false });
+  expect(preview.status).toBe(200);
+  const fork = t.fake.forkSession.bind(t.fake);
+  const prior = repo.path + '.prior';
+  vi.spyOn(t.fake, 'forkSession').mockImplementationOnce(async (request) => {
+    const res = await fork(request);
+    await rename(repo.path, prior);
+    await mkdir(repo.path);
+    for (const file of paths) await writeFile(join(repo.path, file), 'new');
+    return res;
+  });
+  const result = await t.call(undoAssistantTurnOp, { ...input, revision: preview.body.revision });
+  expect.soft(result.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  for (const root of [repo.path, prior])
+    for (const file of paths) expect.soft(await readFile(join(root, file), 'utf8')).toBe('new');
+  expect((await t.call(getAssistantHistoryOp, { id })).body.undone).toEqual([]);
 });
