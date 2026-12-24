@@ -4,8 +4,10 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   ASSISTANT_RECOVERY_ENTRIES,
   ATTACHMENT_NAME_HEADER,
+  confirmAssistantCallOp,
   createAssistantContinuationOp,
   createConversationOp,
+  createSkillOp,
   DevelopmentRole,
   DevelopmentWorkspaceKind,
   deleteConversationOp,
@@ -13,8 +15,11 @@ import {
   forkAssistantMessageOp,
   getAssistantHistoryOp,
   listAssistantAttachmentsOp,
+  listConfirmationsOp,
   listDevelopmentWorkspacesOp,
+  McpToolName,
   openDevelopmentConversationOp,
+  PermissionMode,
   previewAssistantHistoryOp,
   redoAssistantTurnOp,
   ServerEventType,
@@ -253,4 +258,48 @@ it('创建撤销分支期间同路径目录被替换，禁止将上一份工作�
   for (const root of [repo.path, prior])
     for (const file of paths) expect.soft(await readFile(join(root, file), 'utf8')).toBe('new');
   expect((await t.call(getAssistantHistoryOp, { id })).body.undone).toEqual([]);
+});
+
+it.each([true, false])('确认只跟随有效用户消息，撤销来源轮次=%s', async (undoSource) => {
+  const { project } = await addProject(t, { files: { 'one.txt': '1', 'two.txt': '2' } });
+  const { id } = (
+    await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      agentId: DevelopmentRole.Build,
+      kind: DevelopmentWorkspaceKind.Direct,
+      permissionMode: PermissionMode.Ask,
+    })
+  ).body;
+  const name = 'rollback-check';
+  const { body: skill } = await t.call(createSkillOp, {
+    source: `---
+name: ${name}
+description: Verify files
+---
+Verify the files`,
+  });
+  const idle = () => waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  if (undoSource) changeTwoFiles(id);
+  t.fake.enqueue(script().callDeferredTool('settings_update', { 'ui.theme': 'codex' }));
+  const done = idle();
+  expect((await t.call(sendAssistantMessageOp, { ...message(id, '核对'), skillIds: [skill.id] })).status).toBe(200);
+  await done;
+  const [card] = (await t.call(listConfirmationsOp, { id })).body.items;
+  if (!card) throw new Error('Missing confirmation');
+  if (!undoSource) {
+    changeTwoFiles(id);
+    await send(id, '临时改动');
+  }
+  const turn = (await t.call(getAssistantHistoryOp, { id })).body.turns.at(-1);
+  if (!turn) throw new Error('Missing change');
+  const input = { id, turnId: turn.turnId };
+  const { revision } = (await t.call(previewAssistantHistoryOp, { ...input, redo: false })).body;
+  expect((await t.call(undoAssistantTurnOp, { ...input, revision })).status).toBe(200);
+  t.fake.enqueue(script().callAppTool(McpToolName.UserSkill, { action: 'load', name }));
+  const continued = idle();
+  expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result?.ok).toBe(true);
+  await continued;
+  expect(t.fake.toolCalls.at(-1)?.result).toMatchObject(
+    undoSource ? { code: ErrorCode.McpToolNotAllowed } : { content: 'Verify the files' },
+  );
 });

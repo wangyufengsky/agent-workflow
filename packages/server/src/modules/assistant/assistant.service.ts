@@ -96,7 +96,6 @@ import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
 import {
   agentName,
-  confirmedSkillRefs,
   mayCall,
   mayUseSkill,
   selectModel,
@@ -127,7 +126,7 @@ import { type TurnOrigin, turnContext } from './assistant.turn-context.ts';
 import { type NativeTurn, sendTurnRequest, type TurnOutcome } from './assistant.turn-request.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
-import { readAssistantHistory } from './assistant-history.ts';
+import { confirmationSource, confirmedSkillSource, readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
   preloadGuide(c: Conversation, name: string, bytes: number): string;
   workspaceOccupied(id: string | undefined, directory: string): boolean;
@@ -731,13 +730,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (turn.autoHop && workspace) await history.start(id, turn.id, sessionId, turn.firstSeq);
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
-      if (receipt && 'confirmationId' in receipt && receipt.confirmationId) {
-        const refs = confirmedSkillRefs(history.tail(c), receipt.confirmationId);
-        if (refs.length) {
-          const snapshots = deps.skills.resumeSelected(refs, c.projectId);
+      if (receipt?.confirmationId && repo.successfulConfirmation(id, receipt.confirmationId)) {
+        const source = confirmedSkillSource(transcriptFile(c), receipt.confirmationId, history.effective(c));
+        if (source) {
+          const snapshots = deps.skills.resumeSelected(source.refs, c.projectId);
           const eligible = snapshots.filter((skill) => mayUseSkill(skill, turn.agent));
-          if (snapshots.length === refs.length && eligible.length) turn.skills = turnSkills(eligible);
-          if (eligible.length !== refs.length)
+          if (snapshots.length === source.refs.length && eligible.length) {
+            turn.skills = turnSkills(eligible);
+            turn.sourceSeq = source.seq;
+          }
+          if (eligible.length !== source.refs.length)
             updates.push(
               'A previously selected skill is no longer authorized. Ask the user to select it again before continuing that step.',
             );
@@ -2430,20 +2432,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       publish(id);
     },
 
-    // 只认当前用户轮次。应用自动回送不借用上一次提问，旧卡没有提问定位时使用卡片本身。
+    // 只有用户发言或其已核实的接续回合带来源。旧卡可用于定位历史产物。
     requestSource(id: string, confirmationId?: string): number | undefined {
       if (!confirmationId) return live.get(id)?.turn?.sourceSeq;
-      const file = transcriptFile(get(id));
-      let before: number | undefined;
-      do {
-        const page = readAssistantHistory(file, before);
-        for (const entry of page.entries) {
-          if (entry.kind === TranscriptEntryKind.Confirmation && entry.data.confirmationId === confirmationId)
-            return entry.sourceSeq ?? entry.seq;
-        }
-        before = page.before ?? undefined;
-      } while (before !== undefined);
-      return undefined;
+      return confirmationSource(transcriptFile(get(id)), confirmationId);
     },
     /** Records a confirmation card in the conversation's message stream (15 §4). */
     recordConfirmation(id: string, confirmationId: string, sourceSeq?: number): void {
