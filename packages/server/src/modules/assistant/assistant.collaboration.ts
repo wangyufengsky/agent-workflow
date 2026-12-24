@@ -3,6 +3,7 @@ import {
   ASSISTANT_TITLE_MAX_CHARS,
   AssistantPage,
   type DelegationDTO,
+  DevelopmentRole,
   delegateConversationOp,
   delegationCallSchema,
   ErrorCode,
@@ -17,7 +18,7 @@ import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { implement } from '../../core/operations/operations.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
-import { denied, jobFor } from './assistant.collaboration-scope.ts';
+import { delegationFingerprint, denied, jobFor, reusedDelegationId } from './assistant.collaboration-scope.ts';
 import { prepareDelegation } from './assistant.delegation-source.ts';
 import { createDelegationWorktrees } from './assistant.delegation-worktrees.ts';
 import { visibleAssistantMessages } from './assistant.recovery-context.ts';
@@ -36,7 +37,10 @@ export function createCollaboration(
   peers: SessionPeers,
 ) {
   const { db, unit, clock, events } = deps;
-  const starting = new Map<string, { parentId: string; request: Promise<DelegationDTO>; cancel: AbortController }>();
+  const starting = new Map<
+    string,
+    { parentId: string; fingerprint: string; request: Promise<DelegationDTO>; cancel: AbortController }
+  >();
   // 只监听已启动委派的子会话。改名、保存角色等更新不必逐个查询历史委派。
   const onIdle = new Map<string, (status: Status | undefined) => void>();
   // 整组中止仍保留每项终态，但不能因后代的中止回信再次启动组内会话。
@@ -196,7 +200,7 @@ export function createCollaboration(
     return { child, mode, agent, source };
   }
 
-  async function create(input: Delegation, signal: AbortSignal) {
+  async function create(input: Delegation, signal: AbortSignal, requestFingerprint: string) {
     const { id, requestId, targetProjectId, goal, expected } = input;
     const { child, mode, agent, source } = await openChild(input);
     const childWorkspace = assistant.workspaceOf(child.id);
@@ -209,7 +213,7 @@ export function createCollaboration(
       goal,
       expected,
       directory: childWorkspace.directory,
-      checkout: { source, workspaceId: childWorkspace.id, isolated: input.isolated },
+      checkout: { source, workspaceId: childWorkspace.id, isolated: input.isolated, requestFingerprint },
       role: agent.role,
       agent: agent.name,
       mode,
@@ -254,20 +258,37 @@ export function createCollaboration(
     }
     assistant.publish(job.parentId);
   }
+  function lookup(parentId: string, requestId: string, input?: Record<string, unknown>) {
+    const row = find(requestId);
+    const running = starting.get(requestId);
+    const known = row ?? running;
+    if (known && known.parentId !== parentId) throw denied();
+    if (input && known) {
+      const fingerprint = row?.checkout?.requestFingerprint ?? running?.fingerprint;
+      if (fingerprint) {
+        if (fingerprint !== delegationFingerprint(input)) throw reusedDelegationId();
+      } else if (
+        row &&
+        (row.targetProjectId !== (input.targetProjectId ?? null) ||
+          Object.values(DevelopmentRole).some((role) => role === input.agentId && role !== row.role) ||
+          (row.checkout && row.checkout.isolated !== input.isolated) ||
+          row.goal !== input.goal ||
+          row.expected !== input.expected)
+      ) {
+        // 升级前的记录只按已保存的字段核对，不从当前工作区推断原始请求。
+        throw reusedDelegationId();
+      }
+    }
+    return { row, running };
+  }
   async function delegate(input: Delegation) {
-    const previous = find(input.requestId);
-    if (previous) {
-      if (previous.parentId !== input.id) throw denied();
-      return dto(previous);
-    }
-    const running = starting.get(input.requestId);
-    if (running) {
-      if (running.parentId !== input.id) throw denied();
-      return running.request;
-    }
+    const { row: previous, running } = lookup(input.id, input.requestId, input);
+    if (previous) return dto(previous);
+    if (running) return running.request;
     const cancel = new AbortController();
-    const request = create(input, cancel.signal);
-    starting.set(input.requestId, { parentId: input.id, request, cancel });
+    const fingerprint = delegationFingerprint(input);
+    const request = create(input, cancel.signal, fingerprint);
+    starting.set(input.requestId, { parentId: input.id, fingerprint, request, cancel });
     try {
       const row = await request;
       if (row.finishedAt === null) {
@@ -327,10 +348,9 @@ export function createCollaboration(
       if (input.allowWrite && !input.delegationSource && !find(input.requestId)) throw denied();
       return delegate(input);
     }),
-    progress(parentId: string, requestId: string) {
-      const row = find(requestId);
+    progress(parentId: string, requestId: string, input?: Record<string, unknown>) {
+      const { row } = lookup(parentId, requestId, input);
       if (!row) return;
-      if (row.parentId !== parentId) throw denied();
       if (row.targetProjectId)
         return {
           delegationId: row.id,

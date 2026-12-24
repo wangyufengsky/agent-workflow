@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   AssistantPage,
   AssistantToolName,
+  abortAssistantOp,
   applyDelegationOp,
   cancelAssistantCallOp,
   confirmAssistantCallOp,
@@ -15,9 +16,13 @@ import {
   DevelopmentWorkspaceKind as Kind,
   listConfirmationsOp,
   listDelegationsOp,
+  MCP_CALL_ARG,
+  MCP_SESSION_ARG,
   openDevelopmentConversationOp,
   PermissionMode,
   DevelopmentRole as Role,
+  ServerEventType,
+  AssistantTurnStatus as Status,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   updateConversationOp,
@@ -25,6 +30,8 @@ import {
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
+import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
 import { listWorktrees } from '../git/index.ts';
@@ -48,6 +55,137 @@ beforeEach(async () => {
   ).body.id;
 });
 afterEach(async () => t.close());
+
+async function openSender() {
+  t.fake.enqueue(script().hang());
+  const sent = await t.call(sendAssistantMessageOp, {
+    id,
+    text: '核对金额精度',
+    context: { page: AssistantPage.Home, params: {} },
+  });
+  expect(sent.status).toBe(200);
+  const sessionId = t.fake.prompts.at(-1)?.sessionId;
+  if (!sessionId) throw new Error('Expected an active parent');
+  const client = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+  return {
+    call: (tool: string, args: Record<string, unknown>) =>
+      callTool(client, tool, { [MCP_SESSION_ARG]: sessionId, [MCP_CALL_ARG]: 'source-1', ...args }),
+    close: () => client.close(),
+  };
+}
+
+const reused = { isError: true, body: { code: ErrorCode.McpToolNotAllowed } };
+
+it('session_spawn 同一调用只创建一次，重启后也不得换项目、角色、资料或入口', async () => {
+  const args = {
+    projectId: target.project.id,
+    goal: '核对精度',
+    expectedOutput: '字段',
+    title: '旧项目',
+    material: '订单',
+  };
+  const first = await openSender();
+  const invoke = () => first.call(AssistantToolName.SessionSpawn, args);
+  const [one, two] = await Promise.all([invoke(), invoke()]).finally(first.close);
+  expect(one.body).toMatchObject({ status: Status.Running, projectId: target.project.id });
+  expect(two).toEqual(one);
+  expect(await jobs()).toHaveLength(1);
+  const done = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === id && c.usage.turns === 2 && !c.busy,
+  );
+  await t.call(abortAssistantOp, { id });
+  await done;
+  const { dataDir, fake } = t;
+  await t.close();
+  t = await createTestApp({ dataDir, fake });
+  const resumed = await openSender();
+  try {
+    const replay = (change: Record<string, unknown>) =>
+      resumed.call(AssistantToolName.SessionSpawn, { ...args, ...change });
+    expect((await replay({ role: Role.Readonly })).body).toMatchObject({
+      sessionId: one.body.sessionId,
+      status: Status.Completed,
+    });
+    for (const change of [
+      { projectId: source.project.id },
+      { role: Role.Build },
+      { goal: '修改精度' },
+      { expectedOutput: '单元测试' },
+      { title: '新项目' },
+      { material: '合同' },
+    ])
+      expect(await replay(change)).toMatchObject(reused);
+    expect(
+      await resumed.call(AssistantToolName.DelegateWork, { goal: args.goal, expected: args.expectedOutput }),
+    ).toMatchObject(reused);
+    expect(await jobs()).toHaveLength(1);
+    expect((await t.call(listConfirmationsOp, { id })).body.items).toHaveLength(0);
+    const fresh = await replay({ [MCP_CALL_ARG]: 'source-2' });
+    expect(fresh.body.status).toBe(Status.Running);
+    expect(fresh.body.sessionId).not.toBe(one.body.sessionId);
+    expect(await jobs()).toHaveLength(2);
+  } finally {
+    await resumed.close();
+  }
+});
+
+it('升级前没有创建快照的只读委派仍可查原状态，不能改用其他角色', async () => {
+  const sender = await openSender();
+  try {
+    const replay = (role: Role) => sender.call(AssistantToolName.SessionSpawn, { goal: '核对精度', role });
+    const job = await replay(Role.Readonly);
+    expect(job.body.status).toBe(Status.Running);
+    const db = new DatabaseSync(join(t.dataDir, DATABASE_FILE));
+    try {
+      db.prepare('UPDATE assistant_delegations SET checkout=NULL WHERE id=?').run(String(job.body.delegationId));
+    } finally {
+      db.close();
+    }
+    expect(await replay(Role.Readonly)).toEqual(job);
+    expect(await replay(Role.Plan)).toMatchObject(reused);
+    expect(await jobs()).toHaveLength(1);
+  } finally {
+    await sender.close();
+  }
+});
+
+function removeApprovalSource(cardId: string) {
+  const db = new DatabaseSync(join(t.dataDir, DATABASE_FILE));
+  try {
+    db.prepare("UPDATE assistant_confirmations SET input=json_remove(input,'$.delegationSource') WHERE id=?").run(
+      cardId,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+it('delegate_work 旧确认卡只允许原请求查询待批和取消状态，不接受不同载荷', async () => {
+  await t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Ask });
+  const sender = await openSender();
+  try {
+    const args = { goal: '核对精度', expected: '字段', role: Role.Build, isolated: true };
+    const replay = (change: Record<string, unknown>) =>
+      sender.call(AssistantToolName.DelegateWork, { ...args, ...change });
+    const pending = await replay({});
+    expect(pending.body.status).toBe('needs_confirmation');
+    const card = String(pending.body.confirmation_id);
+    removeApprovalSource(card);
+    expect(await replay({})).toEqual(pending);
+    expect(await replay({ isolated: false })).toMatchObject(reused);
+    expect(await replay({ role: Role.Readonly })).toMatchObject(reused);
+    await t.call(cancelAssistantCallOp, { id: card });
+    expect((await replay({})).body.status).toBe('cancelled');
+    expect(await replay({ material: '其他任务' })).toMatchObject(reused);
+    expect((await t.call(listConfirmationsOp, { id })).body.items).toHaveLength(1);
+    expect(await jobs()).toHaveLength(0);
+    expect(await listWorktrees(source.repo.path)).toHaveLength(1);
+  } finally {
+    await sender.close();
+  }
+});
 
 async function propose(projectId: string, isolated?: boolean) {
   t.fake.enqueue(
@@ -93,16 +231,7 @@ it.each(['branch', 'head', 'permissions', 'old'] as const)('跨项目审批不�
   if (change === 'head') await repo.git('commit', '--allow-empty', '-m', 'new target');
   if (change === 'permissions')
     expect((await t.call(updateConversationOp, { id, agentId: Role.Plan })).status).toBe(200);
-  if (change === 'old') {
-    const db = new DatabaseSync(join(t.dataDir, DATABASE_FILE));
-    try {
-      db.prepare("UPDATE assistant_confirmations SET input=json_remove(input,'$.delegationSource') WHERE id=?").run(
-        card.id,
-      );
-    } finally {
-      db.close();
-    }
-  }
+  if (change === 'old') removeApprovalSource(card.id);
   const approved = await t.call(confirmAssistantCallOp, { id: card.id });
   expect(approved.body.result).toMatchObject({
     ok: false,

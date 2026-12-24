@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   AppError,
   DevelopmentRole,
+  delegationCallSchema,
   ErrorCode,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_SERVER_NAME,
@@ -27,6 +28,16 @@ export function sessionCallKey(id: string, sessionId: string, callId: string) {
   return createHash('sha256')
     .update(JSON.stringify([id, sessionId, callId]))
     .digest('hex');
+}
+
+/** 按契约字段顺序核对实际委派参数。重试时所在的消息和检出快照可能已变化，不替换首次授权。 */
+export function delegationFingerprint(input: Record<string, unknown>) {
+  const { sourceSeq, delegationSource, ...payload } = delegationCallSchema.parse(input);
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+export function reusedDelegationId() {
+  return new AppError(ErrorCode.McpToolNotAllowed, 'This delegation call ID was already used with other arguments');
 }
 
 /** 保护仍在等待答复的工作区本身，也保护经过已结束中间节点的活动委派。 */

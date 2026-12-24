@@ -7,6 +7,7 @@ const checkoutSchema = z.strictObject({
   source: delegationCallSchema.shape.delegationSource.unwrap(),
   workspaceId: z.string().min(1),
   isolated: z.boolean(),
+  requestFingerprint: z.string().optional(),
 });
 const checkout = customType<{ data: z.output<typeof checkoutSchema>; driverData: string }>({
   dataType: () => 'text',
