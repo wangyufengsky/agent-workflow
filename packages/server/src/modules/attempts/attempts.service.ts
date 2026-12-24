@@ -107,6 +107,8 @@ export type StartAttemptInput = {
   agent: SessionAgent;
   /** Session working directory: the task worktree. */
   directory: string;
+  /** 专员可能排队。取得模型名额后，由业务对象核实原目录及读取权限。 */
+  beforeLaunch?: () => Promise<void>;
   comparisonSnapshot?: string;
   /** Session title, `<taskKey> · <node title>` (12 §4.1). */
   title: string;
@@ -144,7 +146,8 @@ type ContinueInput = {
   kind?: AttemptKind;
   web?: boolean;
   restrictProjectFiles?: boolean;
-} & ResumeInput;
+} & ResumeInput &
+  Pick<StartAttemptInput, 'beforeLaunch'>;
 
 /** Attempt lifecycle (09 §4) and the session protocol (12 §4); opencode-driven end conditions are in the reactions. */
 export function createAttemptsService(deps: AttemptsServiceDeps) {
@@ -358,9 +361,24 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     }
   }
 
+  async function checkLaunch(id: string, check: () => Promise<void>): Promise<void> {
+    try {
+      await check();
+    } catch (err) {
+      const attempt = mustFind(id);
+      if (attempt.status === AttemptStatus.Starting) move(attempt, AttemptEvent.StartFailed, errorOf(err));
+    }
+  }
+
   /** Creates the session of a started (or just granted) attempt and sends the first message. */
   async function launch(id: string, input: StartAttemptInput): Promise<AttemptDTO> {
     record(mustFind(id), [systemEntry(TranscriptSystemEvent.AttemptStarted)]);
+    if (input.beforeLaunch) {
+      await checkLaunch(id, input.beforeLaunch);
+      // 复核期间取消或运行时断开时，不得再向目录派发。
+      const attempt = mustFind(id);
+      if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
+    }
     const agent =
       input.functionalTestNode === undefined ? OPENCODE_AGENT_NAME[input.agent] : OPENCODE_FUNCTIONAL_TEST_AGENT;
     const mutable =
@@ -474,6 +492,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       ...(winding === undefined ? {} : { after: winding.released }),
     });
     sessionId = typeof binding === 'string' ? binding : await binding;
+    if (input.beforeLaunch && mustFind(id).status === AttemptStatus.Starting) await checkLaunch(id, input.beforeLaunch);
     const attempt = mustFind(id);
     // Cancelled while waiting.
     if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
