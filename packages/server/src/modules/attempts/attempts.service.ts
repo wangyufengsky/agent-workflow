@@ -27,6 +27,7 @@ import {
   OPENCODE_FUNCTIONAL_TEST_AGENT,
   PermissionDecision,
   type PermissionPayload,
+  type PermissionRule,
   type RecallInput,
   type RecallOutput,
   RoleBaseAgent,
@@ -68,6 +69,7 @@ import {
   type LiveSession,
   systemEntry,
 } from './attempts.state.ts';
+import { attemptRestrictions, researchChanges } from './attempts.tools.ts';
 
 const SESSION_COMMAND_CLEANUP_TIMEOUT_MS = 5_000;
 
@@ -80,6 +82,7 @@ import {
 } from '../permissions/index.ts';
 export type AttemptsServiceDeps = AttemptStateDeps & {
   permissionReviewer: PermissionReviewer;
+  hiddenTools(attempt: AttemptDTO, agent: string): ReadonlySet<McpToolName>;
   effortsForRole(id: string | null): ModelEffort[];
   taskPolicy(id: string): TaskPermissionPolicy;
   readonlyPolicy(kind: AttemptKind, id: string): ReadonlyPermissionPolicy | undefined;
@@ -407,6 +410,9 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     }
     let sessionId: string;
     try {
+      const permission = mutable ? scopedRules(baseRules) : baseRules;
+      const hidden = deps.hiddenTools(toDto(mustFind(id)), agent);
+      permission.push(...attemptRestrictions(input.kind, hidden, permission));
       sessionId = await sessions.bind({
         purpose: SessionPurpose.Attempt,
         ownerId: id,
@@ -414,7 +420,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
           directory: input.directory,
           title: input.title,
           agent,
-          permission: mutable ? scopedRules(baseRules) : baseRules,
+          permission,
         },
       });
     } catch (err) {
@@ -451,24 +457,30 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     return toDto(mustFind(id));
   }
 
-  /** 升级前已停在提问处的执行会话保留创建时的命令规则；专用测试会话的原生工具限制继续生效。 */
-  async function restorePermissionRules(attempt: Attempt, resume: ResumeInput) {
-    if (
-      attempt.permissionBaseline !== null ||
-      !attempt.taskId ||
-      !attempt.opencodeSessionId ||
-      resume.agent !== RoleBaseAgent.Executor ||
-      resume.functionalTest
-    )
-      return;
+  /** 升级前已停在提问处的会话保留命令规则，复用物理会话时按当前阶段重新筛选执行 MCP。 */
+  async function restorePermissionRules(attempt: Attempt, resume: ResumeInput, research?: PermissionRule[]) {
+    if (!attempt.opencodeSessionId) return;
     const request = { sessionId: attempt.opencodeSessionId, directory: attempt.directory };
-    const rules = await opencode.sessionRules(request);
-    if (!rules.length || !rules.every((r) => r.permission === 'bash')) return;
-    repo.setSession(attempt.id, request.sessionId, rules);
+    const saved = await opencode.sessionRules(request);
+    if (mustFind(attempt.id).status !== attempt.status) return;
+    const agent = resume.functionalTest ? OPENCODE_FUNCTIONAL_TEST_AGENT : OPENCODE_AGENT_NAME[resume.agent];
+    const hidden = deps.hiddenTools(toDto(attempt), agent);
+    const upgrade =
+      attempt.permissionBaseline === null &&
+      attempt.taskId !== null &&
+      resume.agent === RoleBaseAgent.Executor &&
+      !resume.functionalTest &&
+      saved.length > 0 &&
+      saved.every((r) => r.permission === 'bash');
+    const permission = attemptRestrictions(attempt.kind, hidden, saved);
+    if (upgrade) permission.push(...scopedRules(saved));
+    if (research) permission.push(...researchChanges(saved, research));
+    if (!permission.length) return;
+    if (upgrade) repo.setSession(attempt.id, request.sessionId, saved);
     try {
-      await opencode.setPermissions({ ...request, permission: scopedRules(rules) });
+      await opencode.setPermissions({ ...request, permission });
     } catch (error) {
-      repo.setSession(attempt.id, request.sessionId, null);
+      if (upgrade) repo.setSession(attempt.id, request.sessionId, null);
       throw error;
     }
   }
@@ -496,24 +508,22 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     const attempt = mustFind(id);
     // Cancelled while waiting.
     if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
-    if (input.agent === SessionAgent.Researcher) {
-      try {
-        await opencode.setPermissions({
-          sessionId,
-          directory: attempt.directory,
-          permission: sessionPermissionRules(input.agent, settings.get('ai.bashPolicy'), {
-            web: input.web,
-            restrictProjectFiles: input.restrictProjectFiles,
-            offline: settings.get('network.offline'),
-          }),
-        });
-      } catch (error) {
-        const current = mustFind(id);
-        return toDto(
-          current.status === AttemptStatus.Starting ? move(current, AttemptEvent.StartFailed, errorOf(error)) : current,
-        );
-      }
-    } else await restorePermissionRules(attempt, input);
+    try {
+      const research =
+        input.agent === SessionAgent.Researcher
+          ? sessionPermissionRules(input.agent, settings.get('ai.bashPolicy'), {
+              web: input.web,
+              restrictProjectFiles: input.restrictProjectFiles,
+              offline: settings.get('network.offline'),
+            })
+          : undefined;
+      await restorePermissionRules(attempt, input, research);
+    } catch (error) {
+      const current = mustFind(id);
+      return toDto(
+        current.status === AttemptStatus.Starting ? move(current, AttemptEvent.StartFailed, errorOf(error)) : current,
+      );
+    }
     if (mustFind(id).status !== AttemptStatus.Starting) return toDto(mustFind(id));
     const session = track(
       attempt,

@@ -43,6 +43,7 @@ import {
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { expectAttemptPermissions } from '../../../test/helpers/attempt-permissions.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { addProject, nodeReaches, workflowId } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE, openDatabase } from '../../core/db/database.ts';
@@ -520,7 +521,7 @@ it('问答、项目助手与开发节点经 MCP 查询和读取，未授权设�
       pattern: '*',
     }),
   );
-  expect(researchSession?.permission).toEqual(deniedRules);
+  expectAttemptPermissions(researchSession?.permission, deniedRules, McpToolName.SubmitAnswer);
   expect(t.fake.toolCalls.find(({ name }) => name === McpToolName.ReadOfficeFile)).toMatchObject({
     isError: true,
     result: { code: ErrorCode.McpToolNotAllowed },
@@ -536,7 +537,11 @@ it('问答、项目助手与开发节点经 MCP 查询和读取，未授权设�
   const second = researchPrompt(followUp);
   expect(second.sessionId).toBe(prompt.sessionId);
   expect(second.text).not.toContain('<project-design-context>');
-  expect(t.fake.sessions.find(({ id }) => id === second.sessionId)?.permission).toEqual(deniedRules);
+  expectAttemptPermissions(
+    t.fake.sessions.find(({ id }) => id === second.sessionId)?.permission,
+    deniedRules,
+    McpToolName.SubmitAnswer,
+  );
 
   const { conversation: old, prompt: oldPrompt } = await askWithSources(project.id, '旧问答', codeOnly);
   expect(oldPrompt.text).not.toContain('<project-design-context>');

@@ -15,6 +15,7 @@ import {
   getDeckOp,
   getTaskOp,
   listDecksOp,
+  McpToolName,
   readonlyBashRules,
   restoreSlideOp,
   reviseOutlineOp,
@@ -33,6 +34,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { expectAttemptPermissions } from '../../../test/helpers/attempt-permissions.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject, createTask, taskInReview, taskReaches } from '../../../test/helpers/tasks.ts';
 
@@ -235,7 +237,10 @@ describe('PPT', () => {
     }, 201);
 
     const writer = t.fake.sessions.find((s) => s.agent === 'aw-slides');
-    expect(writer).toMatchObject({ directory: repo.path, permission: readonlyBashRules() });
+    expect(writer?.directory).toBe(repo.path);
+    expectAttemptPermissions(writer?.permission, readonlyBashRules(), McpToolName.SubmitOutline, [
+      McpToolName.SubmitResult,
+    ]);
     const first = t.fake.prompts.find((p) => p.sessionId === writer?.id)?.text ?? '';
     expect(first).toContain('把这次修复做成 3 页汇报');
     expect(first).toContain(`# Task ${task.key}`);
@@ -283,6 +288,7 @@ describe('PPT', () => {
 
     t.fake.enqueue(
       script()
+        .callTool('submit_outline', OUTLINE)
         .callTool('submit_slide', { page: 1, content: cover() })
         // Not the right length, and a page that is not part of the work: both rejected with hints.
         .callTool('submit_slide', { page: 2, content: bullets(['这一条写得太长了'.repeat(10)]) })
@@ -293,6 +299,10 @@ describe('PPT', () => {
     );
     await work(() => t.call(generateDeckOp, { id }));
 
+    expect(toolResults('submit_outline').at(-1)).toMatchObject({
+      isError: true,
+      result: { code: ErrorCode.McpToolNotAllowed },
+    });
     const slides = toolResults('submit_slide');
     expect(slides.map((c) => c.isError)).toEqual([false, true, true, false, false]);
     expect(JSON.stringify(slides[1]?.result)).toContain('bullets');
@@ -305,6 +315,12 @@ describe('PPT', () => {
       [],
     ]);
     // The writer kept its session: the pages were asked for on it, with the edited outline.
+    expectAttemptPermissions(
+      t.fake.sessions.find((s) => s.id === writer?.id)?.permission,
+      readonlyBashRules(),
+      McpToolName.SubmitSlide,
+      [McpToolName.SubmitResult],
+    );
     expect(t.fake.sessions.filter((s) => s.agent === 'aw-slides')).toHaveLength(1);
     expect(t.fake.prompts.at(-1)?.text).toContain('### Page 2 · `bullets` · 改了两处\n- greet 返回 hello');
 

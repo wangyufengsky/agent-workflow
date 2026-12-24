@@ -6,6 +6,7 @@ import {
   getTaskOp,
   getTaskTimelineOp,
   listInboxOp,
+  McpToolName,
   NodeStatus,
   readonlyBashRules,
   ServerEventType,
@@ -15,6 +16,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { expectAttemptPermissions } from '../../../test/helpers/attempt-permissions.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import {
@@ -47,7 +49,9 @@ describe('只读角色执行的步骤', () => {
     const session = t.fake.sessions.find((s) => s.title.includes('· 代码审查'));
     expect(session?.agent).toBe('aw-reviewer');
     // What these rules allow and ask is covered by opencode.permissions.test.ts.
-    expect(session?.permission).toEqual(readonlyBashRules(['mvn -q test']));
+    expectAttemptPermissions(session?.permission, readonlyBashRules(['mvn -q test']), McpToolName.SubmitResult, [
+      McpToolName.SubmitReview,
+    ]);
   });
 });
 
