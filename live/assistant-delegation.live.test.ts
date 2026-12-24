@@ -5,6 +5,7 @@ import {
   DevelopmentRole,
   DevelopmentWorkspaceKind,
   listDelegationsOp,
+  listTasksOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   openDevelopmentConversationOp,
   ServerEventType,
@@ -43,6 +44,9 @@ it(
       facts.tools = result.tools.map((call) => call.tool);
       facts.delegations = jobs.length;
       expect(result.tools.filter((call) => call.tool === `${MCP_ASSISTANT_TOOL_PREFIX}delegate_work`)).toHaveLength(1);
+      expect(
+        result.attempts.filter((call) => ['delegate_work', 'session_spawn', 'tasks_create'].includes(call.name)),
+      ).toHaveLength(1);
       expect(jobs).toHaveLength(1);
       const [job] = jobs;
       assert.isDefined(job);
@@ -61,6 +65,7 @@ it(
         { id: job.id, outcome: AssistantTurnStatus.Completed, result: expect.stringContaining(marker) },
       ]);
       expect((await repo.git('status', '--porcelain')).trim()).toBe('');
+      expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
     } finally {
       await evaluation.close();
     }

@@ -52,6 +52,9 @@
 - skill（41）：`skills.paths` 指向应用自带的 skill 目录（`AppConfig.skillsDir`，打包后在 `Resources/skills/`，源码运行时在 `packages/builtin/skills/`）。每个 agent 的权限加 `skill` 白名单，由 `opencode.config.ts` 的 `AGENT_SKILLS` / `ASSISTANT_SKILLS` 生成：有 skill 时为 `{ "*": "deny", "<skill>": "allow", … }`（拒绝全部的规则在最前），没有时为 `"deny"`（opencode 去掉 `skill` 工具）；桌宠的 `"*": "deny"` 已包含它。启动 opencode 时始终设 `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`（D207），用户与项目的 `.claude/skills`、`.agents/skills` 不被扫描。
 - ripgrep（D213）：opencode 的 `skill`、`grep`、`glob` 工具调用 rg，找不到时从 GitHub 下载。打包后的应用把自带的 `Resources/ripgrep/` 追加到 opencode 的 `PATH` 末尾（`AppConfig.ripgrepDir`，由 `AW_RIPGREP_DIR` 传入；Windows 上沿用原有的 `Path` 变量名，`platform.ts` 的 `pathAppending`），用户自己装的 rg 仍然优先。
 - 每个 agent 的权限 deny 另一套 MCP 的工具（`agent-workflow-app_*` / `agent-workflow_*`）：opencode 去掉被整体 deny 的工具，执行任务的会话看不到几十个助手工具，助手也看不到执行工具；即使调用了，归属也会失败（12 §3、15 §2）。
+- 执行 MCP 的 `tools/list` 和工具页展示完整目录。新建任务节点与专员会话时，后端按执行注册表的尝试类型、将启动的角色、功能测试阶段和浏览器提交要求，在原会话权限之后逐项拒绝无权调用的 `agent-workflow_<name>`。不改原生工具、外部 MCP 或角色已有的拒绝项。收到调用后仍按真实会话、当前尝试状态、角色和业务范围重新校验。工具定义可见并不代表通过业务授权。
+- OpenCode 1.19.0 的 `session.update({ permission })` 会追加规则。恢复旧会话时只补缺少的执行工具限制，问题续答保留原生审批规则。知识追问按本轮来源和离线设置同步网络权限，避免反复写入 Bash 白名单。不要用 `promptAsync.tools` 替代会话权限，它会覆盖已保存的命令和路径限制。
+- PPT 的大纲与逐页生成沿用同一会话。两项提交定义同时可见，服务端只接受当前阶段的提交，另一个返回 `MCP_TOOL_NOT_ALLOWED`。计量同时记录当前可用定义和多传的一项受限定义。浏览器报告与清单核验分别在不同节点会话中运行，只展示各自的提交工具。
 - agent 只放不随设置变化的权限；**bash 规则在 `session.create` 时以会话级 `permission` 规则集传入**（D35，`sessionPermissionRules`），格式 `[{ permission: 'bash', pattern, action }]`。opencode 取**最后一条**匹配的规则，所以兜底的 `*` 放在最前。
 - 原生 `question` 工具禁用，提问只走 MCP `ask_user`（D36）。
 - **bash 规则集**（`shared/constants/opencode.ts`：planner 与 reviewer 用 `readonlyBashRules(checkCommands, allowedBash)`，executor 按 `ai.bashPolicy` 用 `BASH_PERMISSION_PRESETS`；`allowedBash` 是项目中「总是允许」记下的模式，D101）：
@@ -750,13 +753,31 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ### 主会话按角色准入（57 U1）
 
-每轮根据实际角色重设原生规则，助手 MCP 每次调用还检查当前登记目录、基础角色与委派上限。隔离工作区暂拒仅能读取或写入项目主目录的 Git 检出操作及未提交差异审查，避免误用主目录。原工作台和明确版本的审查保持可用。对应迁移进度见 [57 实施记录](design/unified-main-agent/implementation.md)。
+每轮根据实际角色重设原生规则，助手 MCP 每次调用还检查当前登记目录、基础角色与委派上限。隔离工作区的 Git 检出操作与未提交审查由已登记的工作区定位，工作台的显式主目录和固定版本仍可用。对应迁移进度见 [57 实施记录](design/unified-main-agent/implementation.md)。
 
 ## Git 目标与批准（57C）
 
 仅声明 `projectContext` 的操作可以省略对应的 AW 项目 ID。依赖检出的 16 项操作见 [11 §8](11-api.md#8-git-工作台27)。同项目继承当前工作区，另选时传 `checkout`。无绑定且有隔离候选时使用 `worktrees_list`，不可传入路径或任务 ID。子会话不能借显式选择跳出委派范围。
 
 确认保存补齐后的业务参数和仅服务端持有的复核依据。提交核对索引，交付核对相关引用、策略和目的地，清理核对任务树清单。主目录放行记录不扩展到隔离目录，跨检出写入另行确认。旧卡保留原主目录语义。
+
+## 主会话按需发现和执行（57 U2b）
+
+`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。试点迁移 `gitReviews_list`、`gitReviews_get`、`gitReviews_start`、`gitReviews_stop`。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
+
+| 入口 | 允许的参数 | 结果 |
+| --- | --- | --- |
+| `app_tools` | 严格对象 `{action:"search",query:string}`，空查询列主题 | 当前范围的 `items`，每项有名称和说明。需要缩小范围时有 `narrow:true` |
+| `app_tools` | `{action:"describe",query:string}`，主题、内置方法或工具名 | `guide` 与按需工具的 `tools`，逐项含原 `name`、完整 `inputSchema`，说明视预算提供。可见直连项仅在 `direct` 中列名。超出预算按主题收窄，单项仍放不下则明确失败 |
+| `app_call` | `{name:string,args:object}`，每次一个精确的业务短名 | 原业务值与确认、错误、文件、媒体或异步回执。允许首次或跨轮直接调用已知参数，不要求先取定义 |
+
+例如 `{"action":"describe","query":"git-review"}` 可取回审查说明。同项目对话用 `{"name":"gitReviews_list","args":{}}` 实时查询历史。用 `{"name":"gitReviews_start","args":{"target":{"kind":"worktree"}}}` 审查当前工作区，明确选择另一处时在 target 内传 workspaceId 或 main。嵌套字段拼写错误必须拒绝，不得丢失后改到主目录。
+
+桥接插件只向外层注入原生会话与稳定调用 ID。服务端从活动回合确定主体，对外层、内层、祖先委派、项目和工作区分别复核。拒绝递归、伪造元参数、前缀别名、已迁移的原直接入口和反向包装的直连工具。超出角色范围不返回目标定义。已授权的按需参数错误返回 `VALIDATION_FAILED`、`details.issues` 和该操作的 `details.inputSchema`。风险和“总是允许”只使用原 operation ID。审查开始保留逐次批准语义，取消不启动任何专员。
+
+同一活动回合中会话、调用 ID、业务名和解析后参数匹配时复用同一结果，参数改变则拒绝。同参数不同 ID 不合并。投影以 MCP 实际接收为依据，将原生事件与真实业务调用关联后再写转录，保留原始调用 ID。未获核实的外层事件只显示失败。读取旧历史、断线补报、恢复原生协议或压缩均不会重新运行原业务。
+
+委派子会话的审查列表限定到获准项目。项目版本报告按项目读取，未提交报告还要匹配工作区。直接传其他作用域的 `reviewId` 不授予查看或停止权限，批准时再次核实。普通对话仍可通过报告 ID 查看已保存成果。
 
 ## 主会话发起专业工作（57C）
 

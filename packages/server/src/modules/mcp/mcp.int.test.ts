@@ -4,6 +4,7 @@ import {
   ErrorCode,
   listMcpToolsOp,
   MCP_SESSION_ARG,
+  MCP_TOOL_PREFIX,
   McpToolName,
   OPENCODE_AGENT_NAME,
   RoleBaseAgent,
@@ -340,6 +341,18 @@ it('数据库分析节点通过 MCP 直连也只允许其已声明工具', async
   const session = t.fake.sessions.find((entry) => entry.agent === agent);
   if (session === undefined) throw new Error('The database analysis role did not start');
   const context = { [MCP_SESSION_ARG]: session.id };
+  // 创建时还没有 live 会话。数据库分析员的全局 deny 及白名单必须原样生效。
+  expect(session.permission).toContainEqual({ permission: '*', action: 'deny', pattern: '*' });
+  expect(session.permission).toContainEqual({
+    permission: MCP_TOOL_PREFIX + McpToolName.GetTaskContext,
+    action: 'allow',
+    pattern: '*',
+  });
+  expect(session.permission).not.toContainEqual({
+    permission: MCP_TOOL_PREFIX + McpToolName.GetTaskDiff,
+    action: 'allow',
+    pattern: '*',
+  });
   const denied = await callTool(mcp, McpToolName.GetTaskDiff, context);
   expect(denied).toMatchObject({ isError: true, body: { code: ErrorCode.McpToolNotAllowed } });
   const allowed = await callTool(mcp, McpToolName.GetTaskContext, context);

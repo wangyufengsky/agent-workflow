@@ -262,12 +262,10 @@ export function createAssistantToolRegistry(
             callId: typeof callId === 'string' ? callId : undefined,
           });
         };
-        const output = ref
-          ? await deps.executeAppCall({ ...ref, name, args: given, input: parsed.data }, async () => {
-              accepted = true;
-              return invoke();
-            })
-          : await invoke();
+        // 注册同步检查原生调用身份。同一次业务请求的重放也已验明，须返回相同的结果或参数错误。
+        const result = ref ? deps.executeAppCall({ ...ref, name, args: given, input: parsed.data }, invoke) : invoke();
+        accepted = true;
+        const output = await result;
         log.info({ tool: name, conversationId: conversation.id }, 'assistant tool called');
         return toolResult(output);
       } catch (err) {
@@ -275,7 +273,15 @@ export function createAssistantToolRegistry(
         if (signal?.aborted) throw err;
         if (err instanceof AppError) {
           log.info({ tool: name, code: err.code }, 'assistant tool failed');
-          return errorResult(err.toInfo(), COMMON_HINTS[err.code]);
+          // 目标消歧、业务约束也可能在首层 Zod 通过后报参错。只能附加已通过本轮授权的公开定义。
+          const info = err.toInfo();
+          const tool = ref && accepted && err.code === ErrorCode.ValidationFailed ? business.get(name) : undefined;
+          if (tool)
+            return errorResult(
+              { ...info, details: { ...info.details, inputSchema: definition(tool).inputSchema } },
+              COMMON_HINTS[err.code],
+            );
+          return errorResult(info, COMMON_HINTS[err.code]);
         }
         log.error({ err, tool: name }, 'assistant tool crashed');
         return errorResult({ code: ErrorCode.InternalError, message: 'Internal error' }, undefined);

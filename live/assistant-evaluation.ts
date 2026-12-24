@@ -24,6 +24,7 @@ import type { BrowserHost } from '../packages/server/src/modules/browser/index.t
 import type { OpencodeEvent } from '../packages/server/src/modules/opencode/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { checkedAttempts } from './assistant-tool-evidence.ts';
 import {
   identityOf,
   latestTurnId,
@@ -210,7 +211,9 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
     checkpoint,
     async completedCheckpoint(label: string, id: string, afterSeq: number, begun = Date.now()) {
       const snapshot = await completeEvidence(id, latestTurnId(evidenceDb, id), afterSeq);
-      return checkpoint(label, id, afterSeq, begun, snapshot);
+      const saved = await checkpoint(label, id, afterSeq, begun, snapshot);
+      checkedAttempts(snapshot.tools, saved.entries);
+      return saved;
     },
     async conversation(title: string, projectId?: string) {
       const result = await t.call(createConversationOp, { title, projectId });
@@ -259,7 +262,8 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
       expect(
         (await entries(id)).filter((entry) => entry.seq > afterSeq && entry.kind === TranscriptEntryKind.Error),
       ).toEqual([]);
-      return { entries: raw, reply: replyOf(raw), tools: toolCalls(raw), results: toolResults(raw) };
+      const attempts = checkedAttempts(snapshot.tools, raw);
+      return { entries: raw, reply: replyOf(raw), tools: toolCalls(raw), results: toolResults(raw), attempts };
     },
     async close() {
       try {

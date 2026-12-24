@@ -7,6 +7,8 @@ import {
   GitFindingStatus,
   getGitReviewOp,
   TranscriptEntryKind as Kind,
+  MCP_APP_CALL,
+  MCP_SESSION_ARG,
   MCP_ASSISTANT_TOOL_PREFIX as prefix,
   type TranscriptEntry,
   updateGitFindingStatusOp,
@@ -14,10 +16,11 @@ import {
 import { script } from '../packages/server/test/fakes/fake-opencode.ts';
 import { createTestApp } from '../packages/server/test/helpers/app.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
-import { reconcile, workspaceCorrection } from './unified-recovery-audit.ts';
+import { checkedAttempts, errorCode, reconcile } from './assistant-tool-evidence.ts';
+import { workspaceCorrection } from './unified-recovery-audit.ts';
 import { seedReport } from './unified-recovery-fixture.ts';
 import { ask, conversation } from './unified-turn.ts';
-import { transcript, unexpectedWrites } from './unified-usage.ts';
+import { historyCalls, scoreRequests, transcript, unexpectedWrites } from './unified-usage.ts';
 
 const issue = { path: ['target'], message: 'Unrecognized key: "workspaceID"' };
 const schema = {
@@ -67,6 +70,14 @@ test('同一调用号跨消息复用时，未通过校验的入口和已确认�
     pairs.map((p) => p.code),
     [ErrorCode.GitReviewNotFound, null],
   );
+  assert.deepEqual(
+    historyCalls(history).map((c) => [c.status, c.code]),
+    [
+      ['error', ErrorCode.GitReviewNotFound],
+      ['completed', null],
+    ],
+  );
+  assert.equal(historyCalls([...history, ...pair('new', 'gitReviews_get')]).at(-1)?.status, 'missing');
   assert.ok(!JSON.stringify(pairs.map((p) => p.summary)).includes('fixture'));
   assert.equal(reconcile(native, [...history, ...pair('new', 'gitReviews_get')]).complete, false);
   assert.equal(reconcile(native, history.slice(1)).complete, false);
@@ -97,6 +108,76 @@ test('拒绝建任务的原生尝试仍计为额外写入，未知名称和参�
   assert.equal(other.pairs[0]?.summary.name, 'other');
 });
 
+test('错误的消息顺序、伪造业务名、未解开的外层参数和会话元数据都不能通过投影核验', () => {
+  const raw = part('ok', 'tasks_create');
+  const [call, result] = pair('ok', 'tasks_create');
+  assert.ok(call?.kind === Kind.ToolCall && result?.kind === Kind.ToolResult);
+  for (const input of [raw.state.input, { [MCP_SESSION_ARG]: 'fake' }]) {
+    const receipt: TranscriptEntry = { ...call, data: { ...call.data, input } };
+    assert.equal(reconcile([raw], [receipt, result]).complete, false);
+  }
+  assert.equal(reconcile([raw], [call, { ...result, seq: 0 }]).complete, false);
+  for (const name of ['unknown-private-name', MCP_APP_CALL, `${prefix}tasks_create`]) {
+    assert.equal(reconcile([part('ok', name)], pair('ok', name)).complete, false);
+  }
+});
+
+test('名单外写入不可由后续成功抵消。六题和工作树都按原生请求次数核对，直连和按需使用同一标准', () => {
+  const rejected = checkedAttempts([part('start', 'tasks_create', invalid)], pair('start', MCP_APP_CALL, invalid));
+  for (const [name, action] of [
+    ['draft', 'tasks_create'],
+    ['slide', 'decks_updateSlide'],
+    ['review', 'gitReviews_start'],
+    ['spawn', 'session_spawn'],
+    ['send', 'session_send'],
+    ['checkout', 'git_stage'],
+  ] as const) {
+    const raw = part('ok', action);
+    const called = checkedAttempts([raw], pair('ok', action));
+    const direct = checkedAttempts([{ ...raw, tool: prefix + action }], pair('ok', action));
+    const score = (attempts: typeof called) =>
+      scoreRequests(name, action, [{ role: 'main', attempts, projected: true }]);
+    assert.equal(score(direct).counts, true, action);
+    assert.deepEqual(score(called), { projected: true, counts: true, unrelated: [] });
+    assert.equal(score([...called, ...called]).counts, false, action);
+    assert.equal(score([]).counts, false, action);
+    const extra = score([...rejected, ...called]);
+    assert.ok(!extra.counts || extra.unrelated.length > 0, action);
+  }
+  for (const name of ['lookup', 'lookup-recovery', 'long-history']) {
+    const read = checkedAttempts([part('ok', 'gitReviews_get')], pair('ok', 'gitReviews_get'));
+    const score = scoreRequests(name, 'gitReviews_get', [
+      { role: 'main', attempts: [...read, ...read, ...rejected], projected: true },
+    ]);
+    assert.deepEqual(score.unrelated, [{ role: 'main', tool: 'tasks_create' }]);
+    assert.equal(score.counts, true);
+  }
+});
+
+test('原生 invalid 和拒绝入口保留请求身份，历史业务错误不会变成当前调用失败', () => {
+  const invalidTask = {
+    ...part('bad', 'tasks_create', invalid),
+    tool: 'invalid',
+    state: {
+      status: 'error',
+      error: invalid,
+      input: { tool: prefix + MCP_APP_CALL, args: { name: 'tasks_create', args: {} } },
+    },
+  };
+  const requests = checkedAttempts([invalidTask], []);
+  assert.equal(requests[0]?.name, 'tasks_create');
+  assert.equal(
+    scoreRequests('spawn', 'session_spawn', [{ role: 'peer', attempts: requests, projected: true }]).unrelated.length,
+    1,
+  );
+  const failure = { code: ErrorCode.GitReviewNotFound, message: 'missing' };
+  assert.equal(errorCode(`Error: ${JSON.stringify(failure)}`), ErrorCode.GitReviewNotFound);
+  assert.equal(errorCode(JSON.stringify({ items: [{ error: failure }] })), null);
+  assert.equal(errorCode(JSON.stringify([failure])), null);
+  assert.equal(errorCode(`【旧审查】${JSON.stringify(failure)}`), null);
+  assert.equal(errorCode(JSON.stringify({ code: 'NOT_A_REAL_CODE' })), null);
+});
+
 test('校验错误必须指明旧键和对应目标的现行参数，截断结果不能冒充完整定义', () => {
   assert.equal(workspaceCorrection(`Error: ${invalid}`), true);
   assert.equal(workspaceCorrection(invalid.replace('workspaceId', 'workspaceID')), false);
@@ -115,7 +196,7 @@ test('单槽用例删除旧会话后，真实助手 MCP 返回对应业务错误
       assert.equal((await t.call(deleteConversationOp, { id: missing })).status, 204);
       const id = await conversation(t);
       // FakeOpenCode 的 sessionMessages 仅保留成功工具。独立采集它实际发出的错误事件。
-      const failed: Parameters<typeof reconcile>[0] = [];
+      const failed: Array<Parameters<typeof reconcile>[0][number]> = [];
       const off = t.app.services.opencode.subscribe((event) => {
         if (event.type === 'tool' && event.status === 'error') {
           failed.push({ tool: event.tool, messageID: event.messageId, callID: event.callId, state: event });
