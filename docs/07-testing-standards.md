@@ -138,6 +138,8 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 审查过程回归（`review-progress.browser.spec.ts`，J24 / J22）：四类 Git 审查入口均能查看进展、思考、正文与工具输入输出，刷新后保留，完成后收起；重新审查选中新过程、历史互不串流，停止后仍可展开。任务 AI 评审在当前步骤与摘要过程页可见。真实 opencode 权限回归用本地脚本模型并行触发两条 `find`，验证「总是允许」发出两条完成事件及重复答复的明确失效错误；集成覆盖 SSE / HTTP 竞争、重复投递、无关条目保留和助手同步。
 
+登记工作区审查（J24，`git-review-workspace.browser.spec.ts`）在同一基准上验证主目录和隔离目录的历史、重新审查与证据。释放后确认旧报告可读、当前内容不可用、回到主目录仍显示其原报告。集成用例 `git-reviews.workspace.int.test.ts` 另检验三棵工作树的分支、提交、索引与文件互不干扰，工作区占用、权限撤回、目录替换、事务回滚、离线导出和重启后的来源核对。
+
 ### 工作区评审回归（52 · R01–R09、L01）
 
 - `assistant.workspace-journey.int.test.ts` 用临时 Git、SQLite 和真实脚本串联同名报告下载、编辑撤销、转任务、携带上下文、关闭终端和释放。模型、编辑事件和终端由 FakeOpencode 驱动。真实 PTY、角色权限、外部 MCP 和大包分页分别由 `assistant.commands.oc`、`opencode.collaboration.oc`、`opencode.skills.oc` 验证。

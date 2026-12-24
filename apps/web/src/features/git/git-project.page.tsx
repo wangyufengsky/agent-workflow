@@ -1,4 +1,4 @@
-import { DiffSide, GitReviewTarget, type GitStatusDTO, type ProjectDetailDTO } from '@aw/shared';
+import { DiffSide, type GitReviewDTO, GitReviewTarget, type GitStatusDTO, type ProjectDetailDTO } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, Navigate, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -296,22 +296,21 @@ function Rail({
   );
 }
 
-/** A branch or range review opened on its own (27 §4.2): its findings and the diff they point into. */
-function ReviewView({ projectId, reviewId }: { projectId: string; reviewId: string }) {
+/** 分支、区间可与提交差异并排查看。登记工作区和双端点报告各自提供证据查看入口。 */
+function ReviewView({ review: r }: { review: GitReviewDTO }) {
+  const { projectId } = r;
   const navigate = route.useNavigate();
-  const review = useQuery(gitReviewQuery(reviewId));
   const recent = useQuery(gitReviewsQuery(projectId));
   const [focus, setFocus] = useState<{ path: string; line: number | undefined; side: 'new' | 'old' } | undefined>();
-  if (review.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
-  if (review.isError) return <ErrorState error={review.error} />;
-  const r = review.data;
   const place = reviewSearch(r);
   const compare = r.target === GitReviewTarget.Compare;
+  const standalone = compare || r.to === null;
   // A worktree or commit review is shown where its diff is (a link to one may still name this view).
   if (place.view !== 'review') return <Navigate to={ROUTES.gitProject} params={{ projectId }} search={place} replace />;
   const history = (recent.data ?? []).filter(
     (item) =>
       item.target === r.target &&
+      item.workspaceId === r.workspaceId &&
       (r.target === GitReviewTarget.Branch ? item.label === r.label : item.from === r.from && item.to === r.to),
   );
   const reports = history.some(({ id }) => id === r.id)
@@ -319,7 +318,7 @@ function ReviewView({ projectId, reviewId }: { projectId: string; reviewId: stri
     : [...history, r];
   const selectReview = (id: string) => void navigate({ search: { view: 'review', review: id } });
   return (
-    <div className={styles.changes} data-comparison={compare || undefined}>
+    <div className={styles.changes} data-standalone={standalone || undefined}>
       <section className={styles.detail}>
         <div className={styles.detailHead}>
           <div className={styles.titleRow}>
@@ -335,7 +334,9 @@ function ReviewView({ projectId, reviewId }: { projectId: string; reviewId: stri
           reviews={reports}
           selectedReviewId={r.id}
           onSelectReview={selectReview}
-          onLocate={compare ? undefined : (f) => setFocus({ path: f.path, line: f.line, side: f.side ?? DiffSide.New })}
+          onLocate={
+            standalone ? undefined : (f) => setFocus({ path: f.path, line: f.line, side: f.side ?? DiffSide.New })
+          }
         />
       </section>
       {!compare && r.to !== null && (
@@ -358,7 +359,15 @@ function ReviewView({ projectId, reviewId }: { projectId: string; reviewId: stri
   );
 }
 
-function Workbench({ project, status }: { project: ProjectDetailDTO; status: GitStatusDTO }) {
+function Workbench({
+  project,
+  status,
+  selectedReview,
+}: {
+  project: ProjectDetailDTO;
+  status: GitStatusDTO;
+  selectedReview: GitReviewDTO | undefined;
+}) {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const [dialog, setDialog] = useState<GitDialog | null>(null);
@@ -374,14 +383,9 @@ function Workbench({ project, status }: { project: ProjectDetailDTO; status: Git
       },
     });
   const view: GitView = search.view ?? (status.clean ? 'commits' : 'changes');
-  const hasReviewLink = search.review !== undefined && (view === 'changes' || view === 'commits');
-  const linkedReview = useQuery({ ...gitReviewQuery(search.review ?? ''), enabled: hasReviewLink });
-  const selectedReview = linkedReview.data?.projectId === project.id ? linkedReview.data : undefined;
   const selectReview = (id: string) => go({ review: id });
   const refName = search.ref ?? status.branch ?? project.defaultBranch;
   const filter = { author: search.author, search: search.q };
-  if (hasReviewLink && linkedReview.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
-  if (hasReviewLink && linkedReview.isError) return <ErrorState error={linkedReview.error} />;
 
   let body: React.ReactNode;
   if (view === 'changes') {
@@ -478,10 +482,10 @@ function Workbench({ project, status }: { project: ProjectDetailDTO; status: Git
       );
     } else {
       main =
-        search.review === undefined ? (
+        selectedReview === undefined ? (
           <p className="hint">{C.reviewNone}</p>
         ) : (
-          <ReviewView key={search.review} projectId={project.id} reviewId={search.review} />
+          <ReviewView key={selectedReview.id} review={selectedReview} />
         );
     }
     body = (
@@ -507,18 +511,52 @@ function Workbench({ project, status }: { project: ProjectDetailDTO; status: Git
 /** One repository in the Git workbench (27 §6.2); the view and what it shows live in the URL. */
 export function GitProjectPage() {
   const { projectId } = route.useParams();
+  const { review: reviewId, view } = route.useSearch();
   const project = useQuery(projectQuery(projectId));
-  const status = useQuery(gitStatusQuery(projectId));
-  if (project.isPending || status.isPending) return <p className="page hint">{COMMON_COPY.loading}</p>;
+  const linked = useQuery({
+    ...gitReviewQuery(reviewId ?? ''),
+    enabled: reviewId !== undefined,
+    refetchOnWindowFocus: 'always',
+  });
+  const review = reviewId === undefined ? undefined : linked.data;
+  const status = useQuery({
+    ...gitStatusQuery(projectId),
+    enabled: reviewId === undefined || (review?.projectId === projectId && !review.workspaceId),
+  });
+  if (reviewId !== undefined && linked.isPending) return <p className="page hint">{COMMON_COPY.loading}</p>;
+  if (reviewId !== undefined && linked.isError) return <ErrorState error={linked.error} />;
+  if (review && (review.projectId !== projectId || (review.workspaceId && view !== 'review')))
+    return (
+      <Navigate to={ROUTES.gitProject} params={{ projectId: review.projectId }} search={reviewSearch(review)} replace />
+    );
+  // 工作区报告没有主目录的分支、暂存及提交操作，工作区已释放也能读报告。
+  if (review?.workspaceId && project.data) {
+    return (
+      <div className={styles.workbench}>
+        <div className={styles.bar}>
+          <Link to={ROUTES.gitProject} params={{ projectId }} search={{}}>
+            <Icon name="chevLeft" size="sm" />
+            {R.backToMain}
+          </Link>
+          <span>{project.data.name}</span>
+        </div>
+        <ReviewView key={review.id} review={review} />
+      </div>
+    );
+  }
   if (project.isError || status.isError) {
     return (
       <div className="page">
         <div className="crumbs">
           <Link to={ROUTES.git}>{C.back}</Link>
         </div>
-        <ErrorState error={project.error ?? status.error} onRetry={() => void project.refetch()} />
+        <ErrorState
+          error={project.error ?? status.error}
+          onRetry={() => void (project.isError ? project : status).refetch()}
+        />
       </div>
     );
   }
-  return <Workbench project={project.data} status={status.data} />;
+  if (project.isPending || status.isPending) return <p className="page hint">{COMMON_COPY.loading}</p>;
+  return <Workbench project={project.data} status={status.data} selectedReview={review} />;
 }

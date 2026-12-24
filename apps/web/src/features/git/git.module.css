@@ -572,8 +572,19 @@
 
 .reviewTop {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--sub);
+}
+
+.reviewScope {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   font-size: var(--fs-sm);
   color: var(--sub);
 }
@@ -791,7 +802,7 @@
   }
 }
 
-.changes[data-comparison] {
+.changes[data-standalone] {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -1308,6 +1319,19 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.reviewLink {
+  display: inline-flex;
+  gap: var(--s-2);
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+
+.reviewLink > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Files and worktrees (kept from M4-08). */
