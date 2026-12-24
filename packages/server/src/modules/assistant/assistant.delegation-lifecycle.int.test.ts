@@ -21,6 +21,7 @@ import {
   ServerEventType,
   AssistantTurnStatus as Status,
   sendAssistantMessageOp,
+  setConversationPermissionModeOp,
   stopDelegationOp,
   AssistantToolName as Tool,
   updateConversationOp,
@@ -473,4 +474,37 @@ it('停止排队中的追问答复只撤回父级来信，第三方的独立消�
   await idle(childId, 2);
   expect(t.fake.prompts.filter((p) => p.text.includes('独立消息'))).toHaveLength(1);
   expect(t.fake.prompts.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
+});
+
+it.each(['role', 'mode'])('中间委派结束后，仍在运行的孙级写入需要先停止才能收窄上级范围（%s）', async (change) => {
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '首项修改', role: Role.Build }));
+  t.fake.enqueue(script().text('初步完成'));
+  await ask();
+  await idle(id, 2);
+  const middle = await job('首项修改');
+  expect(middle.outcome).toBe(Status.Completed);
+  const writing = observed('下级执行中');
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '后续修改', role: Role.Build }));
+  t.fake.enqueue(script().text('下级执行中').hang());
+  await ask(middle.childId, '继续上一次修改');
+  await writing;
+  const child = await job('后续修改', middle.childId);
+  expect(chat(child.childId)).toMatchObject({
+    busy: true,
+    permissionMode: PermissionMode.Full,
+    agent: { role: Role.Build },
+  });
+  const downgrade = () =>
+    change === 'role'
+      ? t.call(updateConversationOp, { id, agentId: Role.Plan })
+      : t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Ask });
+  const result = await downgrade();
+  expect(result.body).toMatchObject({ error: { code: ErrorCode.AssistantDelegationScope } });
+  expect(chat(id)).toMatchObject({ agent: { role: Role.Build }, permissionMode: PermissionMode.Full });
+  expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
+  expect(await job('后续修改', middle.childId)).toMatchObject({ outcome: Status.Aborted });
+  expect((await downgrade()).status).toBe(200);
+  expect(chat(id)).toMatchObject(
+    change === 'role' ? { agent: { role: Role.Plan } } : { permissionMode: PermissionMode.Ask },
+  );
 });

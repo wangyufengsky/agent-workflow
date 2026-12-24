@@ -103,7 +103,12 @@ import {
   turnPermissions,
 } from './assistant.capabilities.ts';
 import type { CheckoutApproval } from './assistant.checkout-approval.ts';
-import { assertDelegationScope, jobFor, preserveDelegationScope } from './assistant.collaboration-scope.ts';
+import {
+  assertDelegationScope,
+  assertScopeChange,
+  jobFor,
+  preserveDelegationScope,
+} from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, continuationModel, fitContinuation } from './assistant.continuation-budget.ts';
@@ -1831,7 +1836,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (busy(id)) throw new AppError(ErrorCode.AssistantBusy, 'Cannot change agents during a turn');
         if (!c.workspaceId)
           throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'A development workspace is required');
-        assertDelegationScope(db, id, development.agents.find(agentId, c.projectId).role, c.permissionMode);
+        assertScopeChange(db, id, development.agents.find(agentId, c.projectId).role, c.permissionMode);
       }
       unit.transact(() => {
         repo.updateConversation(id, {
@@ -1853,7 +1858,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     setPermissionMode(id: string, permissionMode: PermissionMode) {
       if (get(id).workspaceId && busy(id))
         throw new AppError(ErrorCode.AssistantBusy, 'Cannot change development permissions during a turn');
-      assertDelegationScope(db, id, agentOf(get(id))?.role, permissionMode);
+      assertScopeChange(db, id, agentOf(get(id))?.role, permissionMode);
       repo.updateConversation(id, { permissionMode, updatedAt: clock.now() });
       return publish(id);
     },
