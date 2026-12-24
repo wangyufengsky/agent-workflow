@@ -7,8 +7,9 @@ import { branchExists, resolveCommit } from './git.queries.ts';
 /** 根目录和 .git 控制项都属于本次登记，路径解析到别处时无效。 */
 export function checkoutIdentity(dir: string) {
   const root = statSync(dir, { throwIfNoEntry: false, bigint: true });
+  if (!root?.isDirectory()) return null;
   const git = statSync(join(dir, '.git'), { throwIfNoEntry: false, bigint: true });
-  if (!root || !git || relative(dir, realpathSync(dir)) !== '') return null;
+  if (!git || relative(dir, realpathSync(dir)) !== '') return null;
   return `${root.dev}:${root.ino}:${git.dev}:${git.ino}`;
 }
 

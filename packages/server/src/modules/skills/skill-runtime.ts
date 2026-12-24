@@ -32,6 +32,8 @@ type ScriptAccess = {
   grants: Set<string>;
   /** 用户确认和准备包副本期间，工作区或权限可能已变。启动前同步复核。 */
   verifyExecution?(): void;
+  /** 仅包脚本会拿到真实工作目录。Excel 动作使用临时输入输出。 */
+  acquireWrite?(): () => void;
   outputIdentity?: string;
   watchOutputs?(): () => void;
   expire(permissionId: string): void;
@@ -90,10 +92,12 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
       }
     }
     // 失效审批不能在会话中留下「总是允许」。任务节点沿用自己的创建时快照。
-    return () => {
+    return (acquireWrite?: ScriptAccess['acquireWrite']) => {
       signal.throwIfAborted();
       access.verifyExecution?.();
+      const release = acquireWrite?.();
       if (remember) access.grants.add(key);
+      return release;
     };
   }
 
@@ -172,9 +176,10 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
       };
       const verify = await authorize(skill, context, request);
       const copy = await mkdtemp(join(tmpdir(), 'aw-skill-'));
+      let release: (() => void) | undefined;
       try {
         await cp(library.directory(skill), copy, { recursive: true });
-        verify();
+        release = verify(access.acquireWrite);
         const publishOutputs = access.watchOutputs?.();
         const result = await execa(interpreter, [join(copy, input.path), ...args], {
           cwd: copy,
@@ -194,6 +199,7 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
         publishOutputs?.();
         return { name, version, outputDirectory, stdout: result.stdout, stderr: result.stderr };
       } finally {
+        release?.();
         await rm(copy, { recursive: true, force: true });
       }
     },

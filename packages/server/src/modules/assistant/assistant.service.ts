@@ -1461,6 +1461,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         mode: c.permissionMode,
         grants: state.grants,
         ...(outputIdentity && { outputIdentity }),
+        ...(c.workspaceId && { acquireWrite: () => development.acquireWrite(turn.directory, c.id) }),
         verifyExecution() {
           const current = get(c.id);
           const agent = agentOf(current);
