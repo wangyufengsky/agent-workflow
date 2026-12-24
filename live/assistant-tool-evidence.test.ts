@@ -8,6 +8,7 @@ import {
   ErrorCode,
   GitReviewTarget,
   TranscriptEntryKind as Kind,
+  listConfirmationsOp,
   listGitReviewsOp,
   listTasksOp,
   MCP_APP_CALL,
@@ -19,10 +20,10 @@ import {
 import { SkillName } from '../packages/builtin/src/skills.ts';
 import { createToolGuides } from '../packages/server/src/modules/assistant/assistant.tool-guides.ts';
 import { script } from '../packages/server/test/fakes/fake-opencode.ts';
-import { createTestApp } from '../packages/server/test/helpers/app.ts';
+import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { readAssistantGuideRegistry } from '../packages/server/test/helpers/assistant-guide-registry.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
-import { checkedAttempts, methodIndex, type reconcile } from './assistant-tool-evidence.ts';
+import { checkedAttempts, mcpBody, methodIndex, object, reconcile } from './assistant-tool-evidence.ts';
 import { workspaceCorrection } from './unified-recovery-audit.ts';
 import { ask, confirmation, conversation, project } from './unified-turn.ts';
 import { historyCalls, scoreRequests, transcript } from './unified-usage.ts';
@@ -94,6 +95,90 @@ test('并发写入未等前置方法返回，旧消息或重放回执不可补�
   assert.equal(methodIndex(read, SkillName.TaskDelivery), -1);
 });
 
+// FakeOpencode 不保存错误终态，直接读取它实际发出的原生终态事件。
+function observeReceipts(t: TestApp) {
+  const native: Array<Parameters<typeof reconcile>[0][number]> = [];
+  const off = t.app.services.opencode.subscribe((event) => {
+    if (event.type === 'tool' && (event.status === 'error' || event.status === 'completed'))
+      native.push({ tool: event.tool, callID: event.callId, messageID: event.messageId, state: event });
+  });
+  return { native, off };
+}
+
+test('首层拒绝和项目消歧失败都返回完整定义。只有后者投影为业务名，两次都不能计为成功', async () => {
+  const temp = redirectTmpdir('aw-live-validation-');
+  try {
+    const t = await createTestApp();
+    try {
+      const id = await conversation(t);
+      const name = 'gitReviews_start';
+      const target = { kind: GitReviewTarget.Worktree };
+      const { native, off } = observeReceipts(t);
+      try {
+        t.fake.enqueue(
+          script()
+            .callDeferredTool(name, { target: { ...target, workspaceID: 'old' } })
+            .callDeferredTool(name, { target }),
+        );
+        await ask(t, id, '审查这里的改动');
+        await t.fake.settled();
+      } finally {
+        off();
+      }
+      const history = transcript(t, id);
+      assert.deepEqual(
+        historyCalls(history).map((c) => [c.tool, c.status, c.code]),
+        [
+          [MCP_APP_CALL, 'error', ErrorCode.ValidationFailed],
+          [name, 'error', ErrorCode.ValidationFailed],
+        ],
+      );
+      const schema = t.app.assistantTools().find((tool) => tool.name === name)?.inputSchema;
+      assert.ok(schema);
+      for (const [index, part] of native.entries()) {
+        const details = mcpBody(part.state.error)?.details;
+        assert.ok(object(details));
+        assert.deepEqual(details.inputSchema, schema);
+        assert.ok(Array.isArray(details.issues));
+        assert.deepEqual(details.issues[0]?.path, index === 0 ? ['target', 'workspaceID'] : ['id']);
+      }
+      assert.equal((await t.call(listConfirmationsOp, { id })).body.items.length, 0);
+      const attempts = checkedAttempts(native, history);
+      const { pairs } = reconcile(native, history);
+      assert.deepEqual(
+        pairs.map((p) => [p.rejected, p.succeeded]),
+        [
+          [true, false],
+          [false, false],
+        ],
+      );
+      assert.equal(
+        scoreRequests('review', name, [{ role: 'main', attempts: attempts.slice(1), projected: true }]).counts,
+        false,
+      );
+      assert.equal(scoreRequests('stale-review', name, [{ role: 'main', attempts, projected: true }]).counts, false);
+      for (const [before, after, input] of [
+        [name, name, {}],
+        [name, MCP_APP_CALL, {}],
+        [MCP_APP_CALL, name, { target }],
+      ] as const) {
+        const forged = history.map((e): TranscriptEntry => {
+          if (e.kind === Kind.ToolCall && e.data.tool === prefix + before)
+            return { ...e, data: { ...e.data, input, tool: prefix + after } };
+          if (e.kind === Kind.ToolResult && e.data.tool === prefix + before)
+            return { ...e, data: { ...e.data, tool: prefix + after } };
+          return e;
+        });
+        assert.equal(reconcile(native, forged).complete, false);
+      }
+    } finally {
+      await t.close();
+    }
+  } finally {
+    temp.cleanup();
+  }
+});
+
 test('真实助手路径把拒绝的正式任务计入副作用，报告查询失败、字段纠错、待确认和取消分别核对', async () => {
   const temp = redirectTmpdir('aw-live-receipts-');
   try {
@@ -103,12 +188,7 @@ test('真实助手路径把拒绝的正式任务计入副作用，报告查询�
       await writeFile(join(repo.path, 'refund.ts'), 'export const cents = 2;\n');
       const id = await conversation(t, projectId);
       const request = { id: projectId, target: { kind: GitReviewTarget.Worktree, main: true } };
-      // FakeOpencode 不保存错误终态，直接读取它实际发出的原生终态事件。
-      const native: Array<Parameters<typeof reconcile>[0][number]> = [];
-      const off = t.app.services.opencode.subscribe((event) => {
-        if (event.type === 'tool' && (event.status === 'error' || event.status === 'completed'))
-          native.push({ tool: event.tool, callID: event.callId, messageID: event.messageId, state: event });
-      });
+      const { native, off } = observeReceipts(t);
       try {
         t.fake.enqueue(
           script()

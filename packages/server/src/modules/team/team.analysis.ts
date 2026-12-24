@@ -233,7 +233,8 @@ export function createTeamAnalyses(deps: TeamAnalysesDeps) {
     pump(analysis.projectId);
   });
 
-  async function validate(analysis: Analysis, input: SubmitMemberAnalysisInput, repoPath: string): Promise<void> {
+  async function validate(analysis: Analysis, input: SubmitMemberAnalysisInput): Promise<void> {
+    let repository: string | undefined;
     const inPeriod = new Set(analysis.commits);
     const sampled = new Set(analysis.sample.map((s) => s.sha));
     type Problem = { path: string; code: TeamAnalysisProblemCode; hint: string; lineCount?: number };
@@ -267,7 +268,8 @@ export function createTeamAnalyses(deps: TeamAnalysesDeps) {
       }
       if (f.line === undefined) continue;
       const rev = f.side === DiffSide.Old ? `${f.commit}^` : f.commit;
-      const lines = await lineCountAt(repoPath, rev, f.path);
+      repository ??= deps.repoPathOf(analysis.projectId);
+      const lines = await lineCountAt(repository, rev, f.path);
       const end = f.end_line ?? f.line;
       if (lines === undefined || end < f.line || end > lines) {
         const code = TeamAnalysisProblemCode.LineOutOfRange;
@@ -383,7 +385,7 @@ export function createTeamAnalyses(deps: TeamAnalysesDeps) {
     async submit(attempt: AttemptDTO, input: SubmitMemberAnalysisInput): Promise<void> {
       const analysis = repo.findByAttempt(attempt.id);
       if (analysis === undefined) throw new Error(`Team analysis attempt ${attempt.id} has no analysis`);
-      await validate(analysis, input, deps.repoPathOf(analysis.projectId));
+      await validate(analysis, input);
       unit.transact(() => {
         move(mustFind(analysis.id), TeamAnalysisEvent.Submit, { report: input });
         attempts.markSubmitted(attempt.id);

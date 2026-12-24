@@ -1,13 +1,20 @@
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   cancelTaskOp,
+  closeAssistantTerminalOp,
+  createAssistantTerminalOp,
   ErrorCode,
   getPreviewOp,
+  getTaskOp,
+  openDevelopmentConversationOp,
   type ProjectPreview,
   ServerEventType,
+  snapshotProjectFileOp,
   startPreviewOp,
   stopPreviewOp,
+  taskDiffOp,
   trialPreviewOp,
   updateProjectOp,
   updateSettingsOp,
@@ -50,6 +57,15 @@ async function taskWithWorktree(options: { preview?: ProjectPreview | null } = {
   return { project, task, worktree };
 }
 
+async function replaceCheckout(path: string) {
+  const previous = `${path}.previous`;
+  await rename(path, previous);
+  await mkdir(path);
+  await writeFile(join(path, '.git'), await readFile(join(previous, '.git')));
+  await writeFile(join(path, 'setup.mjs'), SETUP);
+  await writeFile(join(path, 'server.mjs'), 'process.exit(1)');
+}
+
 const answers = async (url: string | null) => {
   if (url === null) throw new Error('No preview address');
   return (await fetch(url)).text();
@@ -70,6 +86,20 @@ describe('页面预览', () => {
     expect(stopped).toMatchObject({ state: 'stopped', url: null });
     await refuses(running.url);
     expect((await t.call(getPreviewOp, { taskId: task.id })).body.state).toBe('stopped');
+  });
+
+  it('任务工作树被同路径新目录替换时，不能启动预览、读取附件或获取当前差异', async () => {
+    t = await createTestApp();
+    const { project, task, worktree } = await taskWithWorktree();
+    const path = worktree.path;
+    await replaceCheckout(path);
+    const copied = await t.call(snapshotProjectFileOp, { projectId: project.id, taskId: task.id, path: 'setup.mjs' });
+    const diff = await t.call(taskDiffOp, { id: task.id });
+    const preview = await t.call(startPreviewOp, { taskId: task.id });
+    for (const response of [copied, diff, preview])
+      expect.soft(response.raw.json()).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+    expect.soft(existsSync(join(path, 'setup-runs.txt'))).toBe(false);
+    expect((await t.call(getTaskOp, { id: task.id })).body.id).toBe(task.id);
   });
 
   it('前端任务从唯一的子目录启动页面，保留项目级预览配置为空', async () => {
@@ -197,6 +227,44 @@ describe('页面预览', () => {
     t.app.services.previews.release(second.task.id);
     expect((await queued).state).toBe('running');
     expect((await t.call(getPreviewOp, { taskId: second.task.id })).body.state).toBe('stopped');
+  });
+
+  it('排队时被替换的工作树不能沿用入队时的预览许可', async () => {
+    t = await createTestApp();
+    await t.call(updateSettingsOp, { 'preview.maxRunning': 1 });
+    const first = await taskWithWorktree();
+    const second = await taskWithWorktree();
+    const { previews } = t.app.services;
+    await previews.start(first.task.id);
+    previews.acquire(first.task.id);
+    const queued = previews.start(second.task.id, { queue: new AbortController().signal });
+    await replaceCheckout(second.worktree.path);
+    previews.release(first.task.id);
+    await expect(queued).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
+    expect(existsSync(join(second.worktree.path, 'setup-runs.txt'))).toBe(false);
+  });
+
+  it('项目试运行执行主目录脚本前检查同目录终端和写占用，允许自己项目的独立任务预览', async () => {
+    t = await createTestApp();
+    const { project, task } = await taskWithWorktree();
+    const projectId = project.id;
+    const { id } = (await t.call(openDevelopmentConversationOp, { projectId, kind: 'direct' })).body;
+    const terminal = await t.call(createAssistantTerminalOp, { id });
+    expect(terminal.status).toBe(201);
+    const busy = { error: { code: ErrorCode.AssistantWorkspaceBusy } };
+    expect.soft((await t.call(trialPreviewOp, { projectId })).raw.json()).toMatchObject(busy);
+    await t.call(closeAssistantTerminalOp, { id, terminalId: terminal.body.id });
+    const release = t.app.services.assistant.development.acquireWrite(project.repoPath);
+    try {
+      expect.soft((await t.call(trialPreviewOp, { projectId })).raw.json()).toMatchObject(busy);
+      expect((await t.call(startPreviewOp, { taskId: task.id })).status).toBe(200);
+    } finally {
+      release();
+    }
+    expect((await t.call(trialPreviewOp, { projectId })).status).toBe(200);
+    await t.call(updateProjectOp, { id: projectId, preview: { ...PREVIEW, command: 'node -e "process.exit(1)"' } });
+    expect((await t.call(trialPreviewOp, { projectId })).status).toBe(502);
+    t.app.services.assistant.development.acquireWrite(project.repoPath)();
   });
 
   it('试运行在主工作区启动一次，就绪后停止', async () => {

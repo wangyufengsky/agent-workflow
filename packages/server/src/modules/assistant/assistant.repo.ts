@@ -18,6 +18,7 @@ import {
   assistantContinuationsTable,
   assistantConversationsTable,
   assistantOutboxTable,
+  assistantAppCallsTable as calls,
 } from './assistant.table.ts';
 
 // 旧回执是纯文本。只给需区分投递时机的条目附上来源，绝不从模型正文推断唤醒原因。
@@ -82,6 +83,24 @@ export function createAssistantRepo(db: DbExecutor) {
   const confirmations = assistantConfirmationsTable;
   const outbox = assistantOutboxTable;
   return {
+    /** 唯一键在产生确认或业务副作用前提交。不保存参数、结果和可重发的授权。 */
+    reserveAppCall({ conversationId, sessionId, callId }: typeof calls.$inferInsert) {
+      return db.insert(calls).values({ conversationId, sessionId, callId }).onConflictDoNothing().run().changes > 0;
+    },
+    /** 展示层只为同一原生会话补齐尾部事件。不同原生会话可使用相同调用号。 */
+    appCallIds(conversationId: string, sessionId: string, ids: string[]) {
+      if (!ids.length) return new Set<string>();
+      return new Set(
+        db
+          .select({ id: calls.callId })
+          .from(calls)
+          .where(
+            and(eq(calls.conversationId, conversationId), eq(calls.sessionId, sessionId), inArray(calls.callId, ids)),
+          )
+          .all()
+          .map((row) => row.id),
+      );
+    },
     pendingConfirmations(id?: string) {
       return db
         .select({ id: confirmations.id, conversationId: confirmations.conversationId })

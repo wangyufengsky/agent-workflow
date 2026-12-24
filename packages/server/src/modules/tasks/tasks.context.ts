@@ -18,7 +18,6 @@ import {
   type TaskDiffOutput,
   UPSTREAM_HANDOFF_MAX_CHARS,
   WorkflowPlanning,
-  WorktreeStatus,
 } from '@aw/shared';
 import { diffWorktree, diffWorktreeFile } from '../git/index.ts';
 import { comparisonSnapshotPath } from '../worktrees/index.ts';
@@ -51,8 +50,8 @@ export function createTaskContext(deps: TasksServiceDeps, state: TaskState) {
   }
 
   function readyWorktree(task: Task) {
-    const worktree = worktrees.findByTask(task.id);
-    if (worktree?.status !== WorktreeStatus.Ready) throw new Error(`Task ${task.key} has no ready worktree`);
+    const worktree = worktrees.readyByTask(task.id, task.projectId);
+    if (!worktree) throw new Error(`Task ${task.key} has no ready worktree`);
     return worktree;
   }
 

@@ -365,6 +365,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
   }
 
   async function checkLaunch(id: string, check: () => Promise<void>): Promise<void> {
+    if (mustFind(id).status !== AttemptStatus.Starting) return;
     try {
       await check();
     } catch (err) {
@@ -431,6 +432,8 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       return toDto(move(current, AttemptEvent.StartFailed, errorOf(err)));
     }
     repo.setSession(id, sessionId, mutable ? baseRules : null);
+    // 创建会话需要异步等待，期间授权、分支或目录身份都可能改变。
+    if (input.beforeLaunch) await checkLaunch(id, input.beforeLaunch);
     const attempt = mustFind(id);
     // The runtime may have gone away (or the task been cancelled) while the session was being created.
     if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
@@ -504,7 +507,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       ...(winding === undefined ? {} : { after: winding.released }),
     });
     sessionId = typeof binding === 'string' ? binding : await binding;
-    if (input.beforeLaunch && mustFind(id).status === AttemptStatus.Starting) await checkLaunch(id, input.beforeLaunch);
+    if (input.beforeLaunch) await checkLaunch(id, input.beforeLaunch);
     const attempt = mustFind(id);
     // Cancelled while waiting.
     if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
@@ -524,6 +527,8 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
         current.status === AttemptStatus.Starting ? move(current, AttemptEvent.StartFailed, errorOf(error)) : current,
       );
     }
+    // 恢复原生权限也是一次跨进程等待，派发前仍以当前工作区为准。
+    if (input.beforeLaunch) await checkLaunch(id, input.beforeLaunch);
     if (mustFind(id).status !== AttemptStatus.Starting) return toDto(mustFind(id));
     const session = track(
       attempt,
