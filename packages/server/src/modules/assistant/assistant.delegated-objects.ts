@@ -1,8 +1,12 @@
 import {
+  AppError,
   countInboxOp,
   createTaskOp,
   DeliveryStrategy,
   deliverTaskOp,
+  ErrorCode,
+  listDbConnectionsOp,
+  listDecksOp,
   listInboxOp,
   listProjectsOp,
   OperationRisk,
@@ -10,7 +14,6 @@ import {
   setProjectDbConnectionsOp,
   startAgentsMdTaskOp,
 } from '@aw/shared';
-import type { DbExecutor } from '../../core/db/database.ts';
 import { implement, type OperationImpl } from '../../core/operations/operations.ts';
 import type { BatchesService } from '../batches/index.ts';
 import type { DatabasesService } from '../databases/index.ts';
@@ -21,19 +24,18 @@ import type { TeamService } from '../team/index.ts';
 import { denied } from './assistant.collaboration-scope.ts';
 import { delegatedTargets } from './assistant.delegated-catalog.ts';
 import { delegatedObjects, delegatedWorkspace } from './assistant.delegated-repo.ts';
+import { type DelegatedSourceDeps, delegatedSources } from './assistant.delegated-sources.ts';
 import type { Conversation } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
 
-export type DelegatedOperationDeps = {
-  db: DbExecutor;
+export type DelegatedOperationDeps = DelegatedSourceDeps & {
   conversations: Pick<AssistantService, 'assertOwnAttachments'>;
-  databases: Pick<DatabasesService, 'linkedIds'>;
+  databases: Pick<DatabasesService, 'linkedIds' | 'forProject'>;
   batches: Pick<BatchesService, 'detail'>;
   initiatives: Pick<InitiativesService, 'detail'>;
   schedules: Pick<SchedulesService, 'detail'>;
   team: Pick<TeamService, 'analyses'>;
   inbox: Pick<InboxService, 'page' | 'countBlocking'>;
-  reviewInScope(c: Conversation, reviewId: string): boolean;
 };
 export type DelegatedOperation = {
   impl: OperationImpl;
@@ -63,6 +65,7 @@ export function delegatedOperation(
     if (id !== projectId) throw denied();
   };
   const objects = delegatedObjects(deps.db, workspace, (id) => deps.reviewInScope(c, id));
+  const sources = delegatedSources(deps, c, objects);
   // 独立任务及项目设置的改动作用在子会话工作区外。每次只授权这一个业务对象。
   const checked = (input = given): DelegatedOperation => ({
     impl,
@@ -128,7 +131,7 @@ export function delegatedOperation(
       own(deps.team.analyses.get(objectId(given.analysisId)).projectId);
       return checked();
     case 'attempt':
-      if (!objects.attempt(objectId(given.id))) throw denied();
+      if (!objects.attempt(objectId(given.id), contract.risk !== OperationRisk.Read)) throw denied();
       return checked();
     case 'item':
       if (!objects.item(objectId(given.id))) throw denied();
@@ -145,5 +148,46 @@ export function delegatedOperation(
             : implement(countInboxOp, () => ({ blocking: deps.inbox.countBlocking(within) })),
       };
     }
+    case 'connectionList':
+      return {
+        input: given,
+        impl: implement(listDbConnectionsOp, () => ({ items: deps.databases.forProject(projectId) })),
+      };
+    case 'connection': {
+      const id = objectId(given.id);
+      if (!deps.databases.linkedIds(projectId).includes(id)) throw denied();
+      if (contract.risk !== OperationRisk.Read && objects.sharedConnection(id))
+        throw new AppError(
+          ErrorCode.AssistantDelegationScope,
+          'This connection is shared. Delegated access is read-only. Manage shared connections from the database page.',
+        );
+      return checked();
+    }
+    case 'template':
+      return checked();
+    case 'knowledge':
+      sources.knowledge(contract.id, objectId(given.id));
+      return checked();
+    case 'citation':
+      sources.citation(given);
+      return checked();
+    case 'design':
+      sources.design(contract.id, objectId(given.id), given.commitSha);
+      return checked();
+    case 'deckList': {
+      if (given.projectId !== undefined) own(given.projectId);
+      return {
+        input: { ...given, projectId },
+        impl: implement(listDecksOp, (query) =>
+          deps.decks.list(query, given.projectId === undefined ? objects.unboundDecks() : undefined),
+        ),
+      };
+    }
+    case 'deckCreate':
+      sources.materials(given);
+      return { impl, input: given };
+    case 'deck':
+      sources.deck(contract.id, objectId(given.id));
+      return checked();
   }
 }

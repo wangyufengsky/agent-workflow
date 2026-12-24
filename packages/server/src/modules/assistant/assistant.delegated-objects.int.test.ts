@@ -8,66 +8,34 @@ import {
   createTeamAnalysesOp,
   DeliveryStrategy,
   DevelopmentRole,
-  DevelopmentWorkspaceKind,
-  delegateConversationOp,
   ErrorCode,
+  getProjectOp,
   getTaskOp,
   InboxKind,
-  listConfirmationsOp,
   listProjectsOp,
   listTasksOp,
-  openDevelopmentConversationOp,
-  PermissionMode,
-  setConversationPermissionModeOp,
   TaskStatus,
   TeamPeriod,
+  updateConversationOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { addProject, createTask, inboxOpens, taskReaches, workflowId } from '../../../test/helpers/tasks.ts';
+import { type DelegatedFixture, delegatedFixture } from '../../../test/helpers/assistant.delegated-fixture.ts';
+import { createTask, inboxOpens, taskReaches, workflowId } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
 let projectId: string;
 let other: string;
-let parent: string;
+let delegate: DelegatedFixture['delegate'];
+let draft: DelegatedFixture['draft'];
 const denied = { isError: true, result: { code: ErrorCode.AssistantDelegationScope } };
 
 beforeEach(async () => {
   t = await createTestApp();
-  projectId = (await addProject(t)).project.id;
-  other = (await addProject(t)).project.id;
-  parent = (
-    await t.call(openDevelopmentConversationOp, {
-      projectId,
-      kind: DevelopmentWorkspaceKind.Direct,
-      agentId: DevelopmentRole.Build,
-    })
-  ).body.id;
-  await t.call(setConversationPermissionModeOp, { id: parent, permissionMode: PermissionMode.Full });
+  ({ projectId, other, delegate, draft } = await delegatedFixture(t));
 });
 afterEach(async () => t.close());
-
-async function delegate(actions: ReturnType<typeof script>) {
-  await t.fake.settled();
-  const start = t.fake.toolCalls.length;
-  t.fake.enqueue(actions.text('已核实'));
-  const job = await t.call(delegateConversationOp, {
-    id: parent,
-    requestId: randomUUID(),
-    goal: '核对项目对象',
-    expected: '给出依据',
-    agentId: DevelopmentRole.Build,
-    allowWrite: true,
-    isolated: true,
-  });
-  expect(job.status).toBe(201);
-  await t.fake.settled();
-  const id = job.body.childId;
-  return { id, calls: t.fake.toolCalls.slice(start), cards: (await t.call(listConfirmationsOp, { id })).body.items };
-}
-
-const draft = (id: string) => createTask(t, { projectId: id, workflow: 'bugfix', start: false });
 
 it('相同项目的草稿沿用原审批，双项目比较、未关联库和待启动任务另验真实目标', async () => {
   const task = { projectId, workflowId: await workflowId(t, 'bugfix'), requirement: '保留独立基准' };
@@ -110,6 +78,19 @@ it('交付保留任务的基准，项目设置和其他工作区的写入不能�
       { id: mine.id, strategy, targetBranch: 'release' },
     ]),
   );
+});
+
+it('委派项目设置的批准不能绕过只读角色，普通项目入口仍可读取原值', async () => {
+  const prior = (await t.call(getProjectOp, { id: projectId })).body;
+  const { id, cards } = await delegate(script().callAppTool('projects_update', { id: projectId, name: '不应应用' }));
+  const [card] = cards;
+  if (!card) throw new Error('Missing project confirmation');
+  expect((await t.call(updateConversationOp, { id, agentId: DevelopmentRole.Readonly })).status).toBe(200);
+  expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result).toMatchObject({
+    ok: false,
+    error: { code: ErrorCode.McpToolNotAllowed },
+  });
+  expect((await t.call(getProjectOp, { id: projectId })).body.name).toBe(prior.name);
 });
 
 it('定时计划按持久化项目归属过滤，允许查看本项目、公共模板与前台显式批准的操作', async () => {
