@@ -179,6 +179,11 @@ it('同一时刻的追问只回传一次，补充后下一轮仍自动回送最�
     expect.stringContaining('第一版'),
     expect.stringContaining('旧版字段为 accountNumber'),
   ]);
+  // 会话追问需要主动回复，初次委派和普通补充无需再发一遍。
+  const reply = 'Reply via session_send(';
+  expect(t.fake.prompts[1]?.text).not.toContain(reply);
+  expect(t.fake.prompts[2]?.text).toContain(`${reply}targetSessionId="${job.childId}"`);
+  expect(t.fake.prompts[3]?.text).not.toContain(reply);
   expect((await links(job.childId)).messages?.map((m) => m.outgoing)).toEqual([false, true, false, true]);
   expect((await jobs())[0]?.result).toBe('旧版字段为 accountNumber');
 });

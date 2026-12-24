@@ -107,6 +107,7 @@ test('从自然语言发起委派、补充说明并返回主会话汇总，语�
   // 子聊天也在主页。侧栏里点主会话的委派汇总时，协作面板应回到发起方。
   await stream.getByRole('button', { name: '查找异常内容', exact: true }).click();
   await expect(stream).toContainText('已找到 source.ts 第 3 行。');
+  const childId = new URL(page.url()).searchParams.get('conversation');
   await page.getByRole('button', { name: '问主助手' }).click();
   const parent = page.getByRole('complementary', { name: '应用助手' });
   await queue('aw-development-build', [{ type: 'text', text: '收到了第 3 行的核查结果。' }]);
@@ -119,9 +120,18 @@ test('从自然语言发起委派、补充说明并返回主会话汇总，语�
   await parent.getByRole('button', { name: '子智能体 · 1 项' }).click();
   await expect(page).toHaveURL(new RegExp('conversation=' + id));
   await expect(row).toBeVisible();
-  await queue('aw-development-build', [{ type: 'text', text: '汇总完成，见第 3 行。' }]);
+  await queue('aw-development-build', [
+    { type: 'text', text: `汇总完成，见第 3 行。[核查原件](/conversation/${childId})` },
+  ]);
   await button('更多协作操作').click();
   await button('汇总结果').click();
+  await expect(stream).toContainText('汇总完成，见第 3 行。');
+  const source = stream.getByRole('link', { name: '核查原件' });
+  await expect(source).toHaveAttribute('href', `/?conversation=${childId}&original=true`);
+  await source.click();
+  await expect(stream).toContainText('已找到 source.ts 第 3 行。');
+  expect(new URL(page.url()).searchParams.get('conversation')).toBe(childId);
+  await page.goBack();
   await expect(stream).toContainText('汇总完成，见第 3 行。');
   await openWorkspaceTab(page, '工具');
   const paths = page.getByLabel('工作区相对路径，每行一个');
