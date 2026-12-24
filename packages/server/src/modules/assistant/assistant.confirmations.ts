@@ -25,6 +25,7 @@ import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
+import type { GitReviewsService } from '../git-reviews/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createCheckoutApprovals } from './assistant.checkout-approval.ts';
@@ -32,6 +33,7 @@ import type { createCollaborationSources } from './assistant.collaboration-sourc
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import { operationTarget } from './assistant.operation-target.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
+import { scopeReview } from './assistant.review-scope.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { TaskRelay } from './assistant.tasks.ts';
 
@@ -51,6 +53,7 @@ export type ConfirmationsDeps = {
   log: Logger;
   settings: SettingsService;
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
+  gitReviews: Pick<GitReviewsService, 'get'>;
   projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>;
   prompts: Prompts;
   conversations: AssistantService;
@@ -138,8 +141,8 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       requestId?: string,
       signal?: AbortSignal,
     ) {
-      const impl = implOf(operationId);
       const origin = conversations.recordOf(conversationId);
+      const impl = scopeReview(deps, origin, implOf(operationId), given);
       const turn = origin.opencodeSessionId
         ? conversations.delegationSignal(conversationId, origin.opencodeSessionId)
         : undefined;
@@ -225,12 +228,13 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         const result = await runOperation(
           impl,
           () => {
-            conversations.verifyOperation(c.conversationId, impl.contract);
+            const origin = conversations.verifyOperation(c.conversationId, impl.contract);
+            const authorized = scopeReview(deps, origin, impl, c.input);
             return linked
               ? linked.run(c.input)
               : deps.run(
                   c.conversationId,
-                  checkouts.guarded(impl, c.conversationId, c.approval, false),
+                  checkouts.guarded(authorized, c.conversationId, c.approval, false),
                   c.input,
                   onCreated,
                 );

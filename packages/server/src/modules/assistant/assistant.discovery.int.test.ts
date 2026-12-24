@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, rename } from 'node:fs/promises';
 import {
   AssistantConfirmationStatus,
@@ -9,6 +10,7 @@ import {
   createConversationOp,
   DevelopmentRole,
   DiffSide,
+  delegateConversationOp,
   ErrorCode,
   GitReviewTarget,
   listConfirmationsOp,
@@ -271,4 +273,105 @@ it('P6 原生会话与调用 ID 去重。不同请求不合并，错名、递归
   } finally {
     await mcp.close();
   }
+});
+
+it('P1 首层校验通过但来源缺失或选择不明时，同时返回当前完整定义和可修正的字段', async () => {
+  const { project, a, b } = await threeCheckouts(t);
+  const { id } = (await t.call(createConversationOp, {})).body;
+  const name = 'gitReviews_start';
+  const inputSchema = t.app.assistantTools().find((x) => x.name === name)?.inputSchema;
+  const results = await ask(
+    id,
+    script().callDeferredTool(name, { target: worktree }).callDeferredTool(name, { id: project.id, target: worktree }),
+  );
+  expect(results).toMatchObject([
+    {
+      isError: true,
+      result: { code: ErrorCode.ValidationFailed, details: { issues: [{ path: ['id'] }], inputSchema } },
+    },
+    {
+      isError: true,
+      result: {
+        code: ErrorCode.ValidationFailed,
+        details: {
+          issues: [{ path: ['target', 'workspaceId'] }],
+          inputSchema,
+          workspaces: expect.arrayContaining([
+            expect.objectContaining({ workspaceId: a.workspace.id }),
+            expect.objectContaining({ workspaceId: b.workspace.id }),
+          ]),
+        },
+      },
+    },
+  ]);
+  t.fake.enqueue(script().hang());
+  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+  try {
+    expect((await t.call(sendAssistantMessageOp, message(id))).status).toBe(200);
+    const session = t.app.services.assistant.recordOf(id).opencodeSessionId;
+    const call = () =>
+      callTool(mcp, MCP_APP_CALL, {
+        name,
+        args: { target: worktree },
+        [MCP_SESSION_ARG]: session,
+        [MCP_CALL_ARG]: 'same-error',
+      });
+    const [first, replay] = await Promise.all([call(), call()]);
+    expect(first).toMatchObject({
+      isError: true,
+      body: { code: ErrorCode.ValidationFailed, details: { inputSchema } },
+    });
+    expect(first).toEqual(replay);
+    await t.call(abortAssistantOp, { id });
+    await t.fake.settled();
+  } finally {
+    await mcp.close();
+  }
+  expect((await t.call(listConfirmationsOp, { id })).body.items).toEqual([]);
+  expect((await t.call(listGitReviewsOp, { id: project.id })).body.items).toEqual([]);
+});
+
+it('P4 共享 WB 的可写子会话只见获准范围内的审查，知道其他项目或 WA 报告 ID 也不能读取或停止', async () => {
+  const { project, a, b } = await threeCheckouts(t);
+  const other = await threeCheckouts(t);
+  async function start(projectId: string, workspaceId: string) {
+    t.fake.enqueue(report(), reviewer);
+    const review = await t.call(startGitReviewOp, { id: projectId, target: { ...worktree, workspaceId } });
+    expect(review.status).toBe(201);
+    await t.fake.settled();
+    return { reviewId: review.body.id };
+  }
+  const foreign = await start(other.project.id, other.b.workspace.id);
+  const wa = await start(project.id, a.workspace.id);
+  const wb = await start(project.id, b.workspace.id);
+  const index = t.fake.toolCalls.length;
+  t.fake.enqueue(
+    script()
+      .callDeferredTool('gitReviews_list', {})
+      .callDeferredTool('gitReviews_get', wb)
+      .callDeferredTool('gitReviews_get', wa)
+      .callDeferredTool('gitReviews_stop', wa)
+      .callDeferredTool('gitReviews_get', foreign)
+      .callDeferredTool('gitReviews_stop', foreign)
+      .text('已核对获准审查'),
+  );
+  const child = await t.call(delegateConversationOp, {
+    id: b.id,
+    requestId: randomUUID(),
+    goal: '核对本工作区审查',
+    expected: '报告',
+    agentId: DevelopmentRole.Build,
+    allowWrite: true,
+    isolated: false,
+  });
+  expect(child.status).toBe(201);
+  await t.fake.settled();
+  const calls = t.fake.toolCalls.slice(index);
+  expect(calls).toHaveLength(6);
+  expect(calls[0]?.result).toMatchObject({ items: [{ id: wb.reviewId }] });
+  expect(calls[1]?.result).toMatchObject({ id: wb.reviewId });
+  for (const call of calls.slice(2))
+    expect(call).toMatchObject({ isError: true, result: { code: ErrorCode.AssistantDelegationScope } });
+  expect((await t.call(listConfirmationsOp, { id: child.body.childId })).body.items).toEqual([]);
+  expect((await t.call(listGitReviewsOp, { id: project.id })).body.items).toHaveLength(2);
 });

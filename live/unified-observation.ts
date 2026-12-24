@@ -6,14 +6,20 @@ import {
   type AssistantConversationDTO,
   AssistantTurnStatus,
   AttemptKind,
+  AttemptStatus,
   getRuntimeOp,
+  InboxKind,
+  InboxStatus,
   listConversationsOp,
   listKnowledgeOp,
   listTasksOp,
+  MCP_TOOL_PREFIX,
+  McpToolName,
   OPENCODE_VERSION,
   PermissionDecision,
   RuntimeStatus,
   replyAssistantPermissionOp,
+  resolveInboxOp,
   ServerEventType,
   updateSettingsOp,
 } from '@aw/shared';
@@ -21,11 +27,17 @@ import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
-import { reconcile } from './assistant-tool-evidence.ts';
+import { reconcile, toolLabel } from './assistant-tool-evidence.ts';
 import { settled, verifiedReply } from './unified-turn.ts';
 import { calls, historyCalls, scoreRequests, totals, transcript, unexpectedWrites, usage } from './unified-usage.ts';
 
 const reportDir = new URL(`reports/unified-${new Date().toISOString().replaceAll(':', '-')}/`, import.meta.url);
+
+const executionTools = new Set<string>(Object.values(McpToolName));
+function executionName(name: string) {
+  const short = name.startsWith(MCP_TOOL_PREFIX) ? name.slice(MCP_TOOL_PREFIX.length) : name;
+  return executionTools.has(short) ? short : toolLabel(name);
+}
 
 function observer(t: TestApp) {
   let started = 0;
@@ -40,6 +52,7 @@ function observer(t: TestApp) {
   const decisions = new Set<string>();
   let seeding = false;
   const rejected = new Map<string, Promise<number>>();
+  const specialistRejections = new Map<string, Promise<number>>();
 
   const unsubscribe = t.app.events.subscribe((event) => {
     if (event.type === ServerEventType.AttemptUpdated) {
@@ -48,6 +61,22 @@ function observer(t: TestApp) {
       else if (!fixtures.has(id)) attempts.add(id);
     }
     if (event.type === ServerEventType.AssistantConfirmation) decisions.add(event.data.id);
+    // 专员走收件箱、主会话走原生授权。仅自动拒绝临时样本的额外权限，绝不自动批准命令。
+    if (event.type === ServerEventType.InboxUpdated) {
+      const { item } = event.data;
+      if (
+        item.kind === InboxKind.Permission &&
+        item.status === InboxStatus.Open &&
+        !specialistRejections.has(item.id)
+      ) {
+        specialistRejections.set(
+          item.id,
+          t
+            .call(resolveInboxOp, { id: item.id, response: { decision: PermissionDecision.Reject } })
+            .then(({ status }) => status),
+        );
+      }
+    }
     if (event.type !== ServerEventType.AssistantUpdated) return;
     // 仅在核对业务卡片后批准明确目标。额外目录和命令权限一律拒绝，由模型自行恢复。
     for (const { permissionId } of event.data.pendingPermissions) {
@@ -102,10 +131,12 @@ function observer(t: TestApp) {
     const specialists = await Promise.all(
       [...attempts].map(async (id) => {
         const { kind, directory, opencodeSessionId, status } = t.app.services.attempts.get(id);
+        const measured = opencodeSessionId ? await usage(t, opencodeSessionId, directory) : undefined;
         return {
           role: kind,
           status,
-          steps: opencodeSessionId ? (await usage(t, opencodeSessionId, directory)).steps : [],
+          steps: measured?.steps ?? [],
+          calls: measured?.tools.map(({ tool, state }) => ({ tool: executionName(tool), status: state.status })) ?? [],
         };
       }),
     );
@@ -116,6 +147,10 @@ function observer(t: TestApp) {
     );
     const [revision, plugin, context] = git.stdout.trim().split(/\s+/);
     const deniedPermissions = await Promise.all(rejected.values());
+    const deniedSpecialistPermissions = await Promise.all(specialistRejections.values());
+    const pendingSpecialistPermissions = t.app.services.inbox
+      .listOpen({})
+      .filter((item) => item.kind === InboxKind.Permission).length;
     const tasks = (await t.call(listTasksOp, {})).body.items.length;
     const firstTargetCallMs =
       sessions[0]?.calls.find((c) => c.tool === action && c.status === 'completed' && !c.code)?.ms ?? null;
@@ -138,8 +173,14 @@ function observer(t: TestApp) {
       ),
       specialists:
         specialists.filter((s) => s.role === AttemptKind.GitReview).length === (name === 'review' ? 1 : 0) &&
-        specialists.every((s) => s.role === AttemptKind.GitReview || s.role === AttemptKind.Research),
-      permissions: deniedPermissions.every((status) => status === 200),
+        specialists.every(
+          (s) =>
+            s.status === AttemptStatus.Succeeded &&
+            (s.role === AttemptKind.GitReview || s.role === AttemptKind.Research),
+        ),
+      permissions:
+        pendingSpecialistPermissions === 0 &&
+        [...deniedPermissions, ...deniedSpecialistPermissions].every((status) => status === 200),
       confirmations:
         decisions.size === (['review', 'slide', 'draft', 'checkout', 'stale-review'].includes(name) ? 1 : 0),
       tasks: tasks === (name === 'draft' ? 1 : 0),
@@ -168,6 +209,8 @@ function observer(t: TestApp) {
       compactions,
       confirmations: decisions.size,
       deniedPermissions,
+      deniedSpecialistPermissions,
+      pendingSpecialistPermissions,
       tasks,
       ...totals(steps),
       facts,

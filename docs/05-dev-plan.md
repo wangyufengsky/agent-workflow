@@ -760,3 +760,7 @@ C01–C05 已实现。主 Agent 已独立走通五项协作、重启和在另一
 ## 统一主 Agent 与工作区 · U2a
 
 本地 Git 操作、确认、任务合并与工作树清理接入同一目标解析。未提交审查随 U2b 接通。进度见 [实施记录](design/unified-main-agent/implementation.md)。
+
+### U2b 审查与按需入口
+
+在四项 Git 审查工具上接通发现、执行、确认、历史、专员和预算。对照真实工作树和模型请求后再迁移其他业务。六题结果与仍需改进的成本见 [57 实施记录](design/unified-main-agent/implementation.md)。
