@@ -3,9 +3,12 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   cancelTaskOp,
+  closeAssistantTerminalOp,
+  createAssistantTerminalOp,
   ErrorCode,
   getPreviewOp,
   getTaskOp,
+  openDevelopmentConversationOp,
   type ProjectPreview,
   ServerEventType,
   snapshotProjectFileOp,
@@ -239,6 +242,29 @@ describe('页面预览', () => {
     previews.release(first.task.id);
     await expect(queued).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
     expect(existsSync(join(second.worktree.path, 'setup-runs.txt'))).toBe(false);
+  });
+
+  it('项目试运行执行主目录脚本前检查同目录终端和写占用，允许自己项目的独立任务预览', async () => {
+    t = await createTestApp();
+    const { project, task } = await taskWithWorktree();
+    const projectId = project.id;
+    const { id } = (await t.call(openDevelopmentConversationOp, { projectId, kind: 'direct' })).body;
+    const terminal = await t.call(createAssistantTerminalOp, { id });
+    expect(terminal.status).toBe(201);
+    const busy = { error: { code: ErrorCode.AssistantWorkspaceBusy } };
+    expect.soft((await t.call(trialPreviewOp, { projectId })).raw.json()).toMatchObject(busy);
+    await t.call(closeAssistantTerminalOp, { id, terminalId: terminal.body.id });
+    const release = t.app.services.assistant.development.acquireWrite(project.repoPath);
+    try {
+      expect.soft((await t.call(trialPreviewOp, { projectId })).raw.json()).toMatchObject(busy);
+      expect((await t.call(startPreviewOp, { taskId: task.id })).status).toBe(200);
+    } finally {
+      release();
+    }
+    expect((await t.call(trialPreviewOp, { projectId })).status).toBe(200);
+    await t.call(updateProjectOp, { id: projectId, preview: { ...PREVIEW, command: 'node -e "process.exit(1)"' } });
+    expect((await t.call(trialPreviewOp, { projectId })).status).toBe(502);
+    t.app.services.assistant.development.acquireWrite(project.repoPath)();
   });
 
   it('试运行在主工作区启动一次，就绪后停止', async () => {

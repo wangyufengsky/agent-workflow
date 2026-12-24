@@ -563,6 +563,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     dataDir: config.dataDir,
   });
   const previews = createPreviewsModule({
+    acquireWrite: (directory): (() => void) => assistant.service.development.acquireWrite(directory),
     isFrontend: (taskId): boolean => tasks.service.isFrontend(taskId),
     clock,
     log,
