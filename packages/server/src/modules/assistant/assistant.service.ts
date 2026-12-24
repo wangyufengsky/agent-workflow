@@ -1445,9 +1445,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (state.queued === 'app') {
         // 委派和其他会话的来信可能排在同一轮。停止委派时保留独立来信。
         const pending = readyMessages(id).flatMap((m) => (m.kind === 'peer' ? [m] : []));
-        const requestId = jobFor(db, id)?.id;
-        const request = requestId && pending.find((m) => m.sourceId === requestId);
-        const peers = request ? [request] : pending;
+        const job = jobFor(db, id);
+        const peers = job?.targetProjectId && job.finishedAt === null ? repo.delegationRequests(job, pending) : pending;
         resumePeers = peers.length < pending.length;
         if (peers.length)
           unit.transact(() => {
@@ -1606,9 +1605,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       unit.afterCommit(() => publish(id));
     },
     deliverInternalMessage,
-    cancelPeerRequest(id: string, requestId: string) {
-      const request = repo.pendingMessages(id).find((m) => m.kind === 'peer' && m.sourceId === requestId);
-      if (request) repo.acknowledgeMessages([request.id]);
+    cancelDelegationRequests(job: { id: string; childId: string; parentId: string }) {
+      const pending = repo.delegationRequests(job, repo.pendingMessages(job.childId));
+      if (pending.length) repo.acknowledgeMessages(pending.map((m) => m.id));
     },
     resumeOutbox() {
       for (const { id } of repo.pendingRecipients()) wakeWhenReady(id);

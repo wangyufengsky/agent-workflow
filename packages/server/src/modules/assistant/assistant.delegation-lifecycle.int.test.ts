@@ -6,6 +6,7 @@ import {
   abortAssistantOp,
   applyDelegationOp,
   cancelAssistantCallOp,
+  createConversationOp,
   ErrorCode,
   getDelegationChangesOp,
   DevelopmentWorkspaceKind as Kind,
@@ -379,4 +380,97 @@ it('子会话声称已获批准，完全访问的上级也须重新申请跨项�
   expect(await listWorktrees(target.repo.path)).toHaveLength(1);
   expect(await target.repo.git('status', '--porcelain')).toBe('');
   expect(await readFile(join(target.repo.path, 'target.txt'), 'utf8')).toBe('原内容');
+});
+
+async function waitingChild() {
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '等待补充' }));
+  t.fake.enqueue(
+    script().callAppTool(Tool.SessionSend, { targetSessionId: id, message: '请补充版本。', expectReply: true }),
+  );
+  await ask();
+  await idle(id, 2);
+  const child = await job('等待补充');
+  expect(chat(child.childId).delegationWaiting).toBe(true);
+  return child.childId;
+}
+
+async function queueClarification(childId: string) {
+  const queued = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (item) => item.id === childId && item.queuePosition !== null,
+  );
+  t.fake.enqueue(
+    script().callAppTool(Tool.SessionSend, { targetSessionId: childId, message: '撤回的补充版本' }).hang(),
+  );
+  await ask(id, '答复追问');
+  await queued;
+}
+
+it('离线停止整组也撤回子会话排队中的追问答复，重启不重投', async () => {
+  const childId = await waitingChild();
+  await queueClarification(childId);
+  t.fake.crash();
+  expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted });
+  // 应用和运行时同时重启，保留已创建的原生会话及其权限。
+  const { dataDir, fake } = t;
+  await t.close();
+  const before = fake.prompts.length;
+  const parentSession = fake.prompts[0]?.sessionId;
+  const childSession = fake.prompts[1]?.sessionId;
+  fake.reconnect();
+  t = await createTestApp({ dataDir, fake });
+  expect(chat(childId).busy).toBe(false);
+  await ask(childId, '新的问题');
+  await idle(childId, 2);
+  expect(chat(childId).usage.latest?.status).toBe(Status.Completed);
+  const resumed = t.fake.prompts.slice(before);
+  expect(resumed).toHaveLength(2);
+  expect(resumed).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ sessionId: parentSession, text: expect.stringContaining('Session aborted.') }),
+      expect.objectContaining({ sessionId: childSession, text: '新的问题' }),
+    ]),
+  );
+  expect(resumed.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
+});
+
+it('停止排队中的追问答复只撤回父级来信，第三方的独立消息仍送达一次', async () => {
+  const childId = await waitingChild();
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 2 });
+  const other = (await t.call(createConversationOp, {})).body;
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const submit = t.fake.prompt.bind(t.fake);
+  vi.spyOn(t.fake, 'prompt').mockImplementation(async (input) => {
+    if (input.text === '第三方准备') {
+      entered.resolve();
+      await release.promise;
+    }
+    return submit(input);
+  });
+  const pending = ask(other.id, '第三方准备');
+  await entered.promise;
+  const delivered = observed('第三方已发');
+  try {
+    await queueClarification(childId);
+    t.fake.enqueue(
+      script()
+        .callAppTool(Tool.SessionSend, { targetSessionId: childId, message: '独立消息' })
+        .text('第三方已发')
+        .hang(),
+    );
+  } finally {
+    release.resolve();
+  }
+  await pending;
+  await delivered;
+  expect(await messages(childId)).toEqual(expect.arrayContaining([expect.objectContaining({ content: '独立消息' })]));
+  expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted });
+  expect((await t.call(abortAssistantOp, { id: other.id })).status).toBe(200);
+  await idle(childId, 2);
+  expect(t.fake.prompts.filter((p) => p.text.includes('独立消息'))).toHaveLength(1);
+  expect(t.fake.prompts.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
 });

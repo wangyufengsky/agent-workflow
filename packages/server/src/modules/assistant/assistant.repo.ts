@@ -180,6 +180,26 @@ export function createAssistantRepo(db: DbExecutor) {
         .all()
         .map(readMessage);
     },
+    /** 委派首封信使用委派号，后续答复各有自己的消息号。只撤回来自本次父会话的待投递消息。 */
+    delegationRequests(job: Pick<typeof jobs.$inferSelect, 'parentId' | 'childId' | 'id'>, pending: OutboxMessage[]) {
+      const ids = pending.flatMap((m) => (m.kind === 'peer' && m.sourceId ? [m.sourceId] : []));
+      if (!ids.length) return [];
+      const owned = new Set(
+        db
+          .select({ id: peers.id })
+          .from(peers)
+          .where(
+            and(
+              eq(peers.toConversationId, job.childId),
+              eq(peers.fromConversationId, job.parentId),
+              inArray(peers.id, ids),
+            ),
+          )
+          .all()
+          .map((message) => message.id),
+      );
+      return pending.filter((m) => m.kind === 'peer' && m.sourceId && (m.sourceId === job.id || owned.has(m.sourceId)));
+    },
     // 多条并到同一轮时，短链不能重置长链已经消耗的自动轮数。
     peerHop(id: string, messages: ReturnType<typeof readMessage>[]): number {
       const ids = messages.flatMap((m) => (m.kind === 'peer' && m.sourceId ? [m.sourceId] : []));

@@ -126,7 +126,7 @@ export function createCollaboration(
         .returning()
         .all();
       if (!saved) return;
-      if (job.targetProjectId && outcome !== Status.Completed) assistant.cancelPeerRequest(job.childId, job.id);
+      if (job.targetProjectId && outcome !== Status.Completed) assistant.cancelDelegationRequests(job);
       if (!parent) return;
       if (job.targetProjectId) {
         const autoReply =
