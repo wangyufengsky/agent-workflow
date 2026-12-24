@@ -560,6 +560,7 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   points: '要点',
   afterSlideId: PPT_COPY.insertAfter,
   toSeq: '移到第几页',
+  checkout: '目标工作树',
   paths: '文件',
   message: '提交信息',
   branch: '分支',
