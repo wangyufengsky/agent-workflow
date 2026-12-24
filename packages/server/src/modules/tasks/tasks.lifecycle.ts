@@ -250,7 +250,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     }
     const output = await collectPerformanceMetrics(
       join(deps.dataDir, 'runs', task.id),
-      worktree.path,
+      { directory: worktree.path, assertCheckout: () => worktrees.assertCurrentCheckout(worktree) },
       worktree.baseCommit,
       command,
       signal,
@@ -297,6 +297,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
           ...(task.testStartCommit === null ? {} : { startPoint: task.testStartCommit }),
           ...comparison,
         }));
+      worktrees.assertCurrentCheckout(worktree);
       if (performanceSignal !== undefined) {
         performanceSignal.throwIfAborted();
         await preparePerformance(task, worktree, project.perfCommand, recovering, performanceSignal);
@@ -305,8 +306,17 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       // A merge task starts at its source with the base branch merged in, conflicts left for its step (27 §3.6). A
       // preparation resumed after a restart may find the merge already under way.
       if (task.mergeSource !== null && !(await hasMergeHead(worktree.path))) {
-        await mergeIntoWorktree(locks, project.repoPath, worktree.path, task.mergeTargetCommit ?? task.baseBranch);
+        await mergeIntoWorktree(
+          locks,
+          {
+            repoPath: project.repoPath,
+            directory: worktree.path,
+            assertCheckout: () => worktrees.assertCurrentCheckout(worktree),
+          },
+          task.mergeTargetCommit ?? task.baseBranch,
+        );
       }
+      worktrees.assertCurrentCheckout(worktree);
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
       const current = get(taskId);
@@ -525,7 +535,9 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         });
       }
       const planner = roles.getByKey(plannerRole);
-      const { directory } = state.runContext(task);
+      const context = state.scheduledContext(task);
+      if (!context) return;
+      const { directory } = context;
       const images = state.imageSources(task);
       const start = attempts.start({
         kind: AttemptKind.Plan,

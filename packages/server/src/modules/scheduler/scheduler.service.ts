@@ -83,7 +83,10 @@ export function createScheduler({ tasks, nodes, attempts, settings, roles, slots
     for (const nodeId of decision.depsMet) nodes.markReady(nodeId);
     for (const taskId of decision.failed) tasks.failRunning(taskId);
     for (const taskId of decision.finished) await tasks.finishRunning(taskId);
-    for (const { taskId, nodeId } of decision.dispatch) nodes.dispatch(nodeId, tasks.runContext(taskId));
+    for (const { taskId, nodeId } of decision.dispatch) {
+      const context = tasks.scheduledContext(taskId);
+      if (context) nodes.dispatch(nodeId, context);
+    }
     for (const taskId of decision.startPlanning) tasks.startPlanning(taskId);
   }
 

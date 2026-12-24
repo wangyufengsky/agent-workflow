@@ -21,6 +21,7 @@ import { runtimeCheckCommands } from './runtime-checks.ts';
 
 type Input = {
   worktreePath: string;
+  beforeSpawn?: () => void;
   repoPath: string;
   changedPaths: readonly string[];
   env: NodeJS.ProcessEnv;
@@ -171,7 +172,8 @@ export async function runIdeaAcceptance(input: Input): Promise<IdeaAcceptanceRes
   const candidate = selected[0];
   if (selected.length !== 1 || candidate === undefined) return fallback('没有找到能明确覆盖本次改动的 IDEA 验收配置。');
 
-  const worktree = { path: worktreePath, baseCommit: catalog.baseline };
+  const guard = input.beforeSpawn && { beforeSpawn: input.beforeSpawn };
+  const worktree = { path: worktreePath, baseCommit: catalog.baseline, ...guard };
   const env = { ...projectLaunchEnvironment(input.env), CI: 'true' };
   if (candidate.kind === 'checks') {
     let commands: PreviewCommand[];
@@ -193,6 +195,7 @@ export async function runIdeaAcceptance(input: Input): Promise<IdeaAcceptanceRes
     try {
       for (const command of commands) {
         await setUpPreview(command, {
+          ...guard,
           config: { readyPath: '/', command: () => command },
           directory: worktreePath,
           env,

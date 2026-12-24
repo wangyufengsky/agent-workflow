@@ -72,6 +72,7 @@ export type NodeRunContext = {
   images: readonly PromptImageSource[];
   /** The task worktree. */
   directory: string;
+  assertCheckout(): void;
   comparisonSnapshot?: string;
   comparisonReplay?: ComparisonReplay;
   /** The project repository, whose lock guards ref changes (D37). */
