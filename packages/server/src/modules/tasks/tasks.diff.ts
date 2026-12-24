@@ -56,8 +56,8 @@ export function createTaskDiffs(deps: TasksServiceDeps, state: TaskState) {
   /** The node's commit and its parent, in the project repository (commits outlive the worktree). */
   async function nodeCommit(taskId: string, nodeId: string) {
     const node = nodes.detail(taskId, nodeId);
-    const repo = projects.getRecord(state.get(taskId).projectId).repoPath;
-    if (node.commitSha === null) return { repo, commit: null, parent: null };
+    if (node.commitSha === null) return null;
+    const repo = projects.getRepository(state.get(taskId).projectId).repoPath;
     const parent = (await runGit(['rev-parse', `${node.commitSha}^`], { cwd: repo })).stdout.trim();
     return { repo, commit: node.commitSha, parent };
   }
@@ -67,7 +67,6 @@ export function createTaskDiffs(deps: TasksServiceDeps, state: TaskState) {
     if (task.status !== TaskStatus.Completed) return null;
     const delivery = deliveries.latest(task.id);
     if (delivery?.status !== DeliveryStatus.Succeeded || delivery.strategy === DeliveryStrategy.ReportOnly) return null;
-    const repo = projects.getRecord(task.projectId).repoPath;
     const base = delivery.diffBase;
     const head = delivery.diffHead;
     // Older deliveries did not persist the pre-delivery tip; a no-op merge can return an existing commit.
@@ -77,6 +76,7 @@ export function createTaskDiffs(deps: TasksServiceDeps, state: TaskState) {
         reason: 'delivery_range_unavailable',
       });
     if (base === null || head === null) throw unavailable();
+    const repo = projects.getRepository(task.projectId).repoPath;
     if (!(await commitsExist(repo, [base, head]))) throw unavailable();
     return { repo, base, head };
   }
@@ -160,16 +160,16 @@ export function createTaskDiffs(deps: TasksServiceDeps, state: TaskState) {
     },
 
     async nodeDiff(taskId: string, nodeId: string): Promise<DiffDTO> {
-      const { repo, commit, parent } = await nodeCommit(taskId, nodeId);
-      if (commit === null || parent === null) return { base: null, files: [] };
+      const range = await nodeCommit(taskId, nodeId);
+      if (!range) return { base: null, files: [] };
+      const { repo, commit, parent } = range;
       return { base: parent, files: await diffCommits(repo, parent, commit) };
     },
 
     async nodeDiffFile(taskId: string, nodeId: string, path: string): Promise<FileDiffDTO> {
-      const { repo, commit, parent } = await nodeCommit(taskId, nodeId);
-      if (commit === null || parent === null) {
-        throw new AppError(ErrorCode.NotFound, `Step ${nodeId} made no commit`, { nodeId });
-      }
+      const range = await nodeCommit(taskId, nodeId);
+      if (!range) throw new AppError(ErrorCode.NotFound, `Step ${nodeId} made no commit`, { nodeId });
+      const { repo, commit, parent } = range;
       return limitDiff(path, await diffCommitsFile(repo, parent, commit, path));
     },
   };

@@ -57,11 +57,14 @@ export function createTestFollowups({ db, unit, tasks, workflows, projects, test
       throw new AppError(ErrorCode.ValidationFailed, 'A repair needs a failed execution');
     if (evidence.some((e) => e.execution.status === FunctionalTestStatus.Running))
       throw new AppError(ErrorCode.ValidationFailed, 'An execution is still running');
-    const { repoPath } = projects.getRecord(source.project.id);
     const commit =
       ref === undefined
         ? baseline
-        : (await runGit(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], { cwd: repoPath })).stdout;
+        : (
+            await runGit(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], {
+              cwd: projects.getRepository(source.project.id).repoPath,
+            })
+          ).stdout;
     const requestKey = createHash('sha256')
       .update(JSON.stringify([source.id, kind, executions, commit]))
       .digest('hex');
@@ -164,7 +167,7 @@ ${log}`;
         (fixed.git.branch
           ? (
               await runGit(['rev-parse', '--verify', '--end-of-options', `refs/heads/${fixed.git.branch}^{commit}`], {
-                cwd: projects.getRecord(fixed.project.id).repoPath,
+                cwd: projects.getRepository(fixed.project.id).repoPath,
               })
             ).stdout
           : null);

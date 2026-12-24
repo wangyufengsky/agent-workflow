@@ -230,7 +230,8 @@ export function createTaskState(deps: TasksServiceDeps) {
   function acceptanceProject(task: Task) {
     const project = projects.getRecord(task.projectId);
     const worktree = worktrees.findByTask(task.id);
-    const roots = worktree ? [worktree.path, project.repoPath] : [project.repoPath];
+    const roots = worktree ? [worktree.path] : [];
+    if (projects.canInspect(project)) roots.push(project.repoPath);
     return {
       checkCommand: project.checkCommand,
       previewPages: project.preview?.pages ?? null,
@@ -250,7 +251,7 @@ export function createTaskState(deps: TasksServiceDeps) {
         taskId: task.id,
       });
     }
-    const project = projects.getRecord(task.projectId);
+    const project = projects.getRepository(task.projectId);
     return {
       taskId: task.id,
       projectId: task.projectId,

@@ -224,7 +224,7 @@ export function createTaskActions(deps: TasksServiceDeps, state: TaskState, life
       }
       if (worktree?.status === WorktreeStatus.Error) {
         await deps.worktrees.remove(worktree, {
-          repoPath: projects.getRecord(task.projectId).repoPath,
+          repoPath: projects.getRepository(task.projectId).repoPath,
           deleteBranch: false,
         });
       }

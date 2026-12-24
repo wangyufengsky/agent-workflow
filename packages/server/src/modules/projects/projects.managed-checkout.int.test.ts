@@ -7,6 +7,7 @@ import {
   createConversationOp,
   createInitiativeOp,
   createTaskOp,
+  deliverTaskOp,
   discoverSkillsOp,
   ErrorCode,
   getAgentsMdOp,
@@ -14,13 +15,16 @@ import {
   getProjectModulesOp,
   getProjectOp,
   getProjectRuntimeCheckOp,
+  getTaskOp,
   listDevelopmentWorkspacesOp,
+  nodeDiffOp,
   openDevelopmentConversationOp,
   previewSkillOp,
   readWorkspaceFileOp,
   snapshotProjectFileOp,
   startProjectRuntimeCheckOp,
   TeamPeriod,
+  taskDiffOp,
   teamSummaryOp,
   trialPreviewOp,
   trustDevelopmentProjectOp,
@@ -105,6 +109,35 @@ it('旧别名不能让会话浏览其他工作树、读取开工基线或将目�
   await expect(
     t.app.services.assistant.suggestDevelopment(id, { requirement: '验证来源', recommendation: 'direct' }),
   ).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
+});
+
+it('旧项目的已保存成果仍可查看，不能经旧别名读取仓库提交或将任务交给另一工作树', async () => {
+  const { project, repo } = await addProject(t);
+  const previous = await taskInReview(t, project.id, { 'first.txt': 'recorded\n' });
+  const done = await t.call(deliverTaskOp, { id: previous.id, strategy: 'squash' });
+  expect(done.body.status).toBe('completed');
+  const task = await taskInReview(t, project.id, { 'fix.txt': 'from-task\n' });
+  const [locate, fix] = task.nodes;
+  if (!locate || !fix) throw new Error('Missing review nodes');
+  const { body: other } = await t.call(openDevelopmentConversationOp, { projectId: project.id, kind: 'isolated' });
+  const target = other.workspace;
+  if (!target?.branch) throw new Error('Missing isolated workspace');
+  const head = await repo.git('rev-parse', target.branch);
+  oldAlias(project.id, target.directory);
+  const stored = (await t.call(getTaskOp, { id: previous.id })).body;
+  expect(stored.result).toEqual(done.body.result);
+  expect(stored.lastDelivery).toEqual(done.body.lastDelivery);
+  const deliveredDiff = await t.call(taskDiffOp, { id: previous.id });
+  expect.soft(deliveredDiff.raw.json()).toMatchObject(blocked);
+  expect((await t.call(getTaskOp, { id: task.id })).body.result).toEqual(task.result);
+  expect((await t.call(taskDiffOp, { id: task.id })).body.files).toMatchObject([{ path: 'fix.txt' }]);
+  expect((await t.call(nodeDiffOp, { id: task.id, nodeId: locate.id })).body).toEqual({ base: null, files: [] });
+  const read = await t.call(nodeDiffOp, { id: task.id, nodeId: fix.id });
+  expect.soft(read.raw.json()).toMatchObject(blocked);
+  const merge = await t.call(deliverTaskOp, { id: task.id, strategy: 'squash', targetBranch: target.branch });
+  expect.soft(merge.raw.json()).toMatchObject(blocked);
+  expect.soft(await repo.git('rev-parse', target.branch)).toBe(head);
+  expect.soft(existsSync(join(target.directory, 'fix.txt'))).toBe(false);
 });
 
 it('旧别名的环境检查历史仍可读，不能在其他工作树执行项目预览、试运行或创建任务', async () => {

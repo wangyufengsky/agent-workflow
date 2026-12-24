@@ -190,7 +190,10 @@ export function createTaskDocuments(
   async function prepare(taskId: string): Promise<void> {
     const task = state.get(taskId);
     if (!isRepositoryDocumentWorkflow(workflows.get(task.workflowId))) return;
-    const { repoPath } = projects.getRecord(task.projectId);
+    const project = projects.getRecord(task.projectId);
+    // 仓库已不可用时仍可查看已保存的版本，不从其他工作树补录。
+    if (!projects.canInspect(project)) return;
+    const { repoPath } = project;
     await locks.run(repoPath, async () => {
       let versions = artifacts.visibleVersions(taskId);
       const documentNodes = nodes
@@ -248,7 +251,7 @@ export function createTaskDocuments(
       .listByTask(taskId)
       .findLast((n) => n.kind === NodeKind.Revise && n.status === NodeStatus.Done && n.commitSha)?.commitSha;
     if (!revision || !documents.length) return documents;
-    const { repoPath } = projects.getRecord(task.projectId);
+    const { repoPath } = projects.getRepository(task.projectId);
     // A reviewed revision can remove a previously published file. Check its absence at delivery,
     // retaining the original snapshot for history and detecting any subsequent unreviewed re-add.
     const { stdout } = await runGit(

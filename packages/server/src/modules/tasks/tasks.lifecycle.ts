@@ -734,9 +734,9 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       }
       const worktree = worktrees.findByTask(taskId);
       if (worktree?.status === WorktreeStatus.Ready) {
-        const { repoPath } = projects.getRecord(task.projectId);
         try {
           await attempts.waitForEndCommands(taskId);
+          const { repoPath } = projects.getRepository(task.projectId);
           await worktrees.remove(worktree, { repoPath, deleteBranch: !keepBranch });
         } catch (err) {
           // The task is cancelled either way; the failure stays on the worktree (status error) for the Git console.
