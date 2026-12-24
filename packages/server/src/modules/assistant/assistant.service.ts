@@ -119,7 +119,7 @@ import { type TurnOrigin, turnContext } from './assistant.turn-context.ts';
 import { type NativeTurn, sendTurnRequest, type TurnOutcome } from './assistant.turn-request.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
-import { confirmationSource, confirmedSkillSource, readAssistantHistory } from './assistant-history.ts';
+import { confirmationSource, confirmedUserSource, readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
   workspaceOccupied(id: string | undefined, directory: string): boolean;
   workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<PermissionRule[]>;
@@ -723,8 +723,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
       if (receipt?.confirmationId && repo.successfulConfirmation(id, receipt.confirmationId)) {
-        const source = confirmedSkillSource(transcriptFile(c), receipt.confirmationId, history.effective(c));
-        if (source) {
+        const source = confirmedUserSource(transcriptFile(c), receipt.confirmationId, history.effective(c));
+        if (source?.refs.length === 0) turn.sourceSeq = source.seq;
+        else if (source) {
           const snapshots = deps.skills.resumeSelected(source.refs, c.projectId);
           if (snapshots.length === source.refs.length) {
             turn.skills = createSkillRuntime(snapshots, deps.skills);
