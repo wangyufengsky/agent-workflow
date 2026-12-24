@@ -51,7 +51,7 @@ export function DelegationActions({
   if (!jobs.length) return null;
   const parents = new Map(chats.data?.map((item) => [item.id, item.delegationParentId]));
   const active = chats.data?.some((item) => {
-    if (!item.delegationActive) return false;
+    if (!item.delegationActive && !item.delegationWaiting) return false;
     let parent = item.delegationParentId;
     while (parent && parent !== c.id) parent = parents.get(parent);
     return parent === c.id;
@@ -125,14 +125,10 @@ export function DelegationDetail({ conversation: c, id }: Props & { id: string }
   const child = chats.data?.find((item) => item.id === job.childId);
   const key = child && waitingFor(child);
   const problem = delegationProblem(job.outcome);
-  const statusLabel = key
-    ? C.waiting
-    : summary
-      ? progressOf(summary)
-      : job.outcome
-        ? C.state[job.outcome]
-        : C.state.running;
-  const statusTone = key
+  const waiting = key ? C.waiting : !job.outcome && child?.delegationWaiting ? C.waitingForReply : undefined;
+  const statusLabel =
+    waiting ?? (summary ? progressOf(summary, child) : job.outcome ? C.state[job.outcome] : C.state.running);
+  const statusTone = waiting
     ? 'waiting'
     : !job.outcome || job.outcome === AssistantTurnStatus.Running
       ? 'running'

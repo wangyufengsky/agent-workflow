@@ -29,7 +29,7 @@ import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createDevelopmentAgents } from './assistant.agents.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
-import { hasActiveDescendants } from './assistant.collaboration-scope.ts';
+import { hasActiveDelegation } from './assistant.collaboration-scope.ts';
 import { createDevelopmentRepo, type WorkspaceRecord } from './assistant.development.repo.ts';
 import { projectConfigSources } from './assistant.project-config.ts';
 import type { Conversation } from './assistant.repo.ts';
@@ -138,7 +138,12 @@ export function createDevelopment(
     return {
       delegations: new Map(
         db
-          .select({ childId: jobs.childId, parentId: jobs.parentId, finishedAt: jobs.finishedAt })
+          .select({
+            childId: jobs.childId,
+            parentId: jobs.parentId,
+            finishedAt: jobs.finishedAt,
+            targetProjectId: jobs.targetProjectId,
+          })
           .from(jobs)
           .all()
           .map((j) => [j.childId, j]),
@@ -404,7 +409,7 @@ export function createDevelopment(
 
   async function release(id: string, outputsRevision?: string) {
     const row = get(id);
-    if (hasActiveDescendants(db, id)) throw occupied(id);
+    if (hasActiveDelegation(db, id)) throw occupied(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
     await locks.run(row.repoPath, async () => {
       active(id, row.projectId);
@@ -418,7 +423,7 @@ export function createDevelopment(
         if (!status.clean) throw occupied(id);
         const { preview: outputs, junctions } = await workspaceOutputs(row.directory);
         if (
-          hasActiveDescendants(db, id) ||
+          hasActiveDelegation(db, id) ||
           outputs.ignored.length ||
           outputs.outputsRevision !== outputsRevision ||
           occupiedDirectory(row) ||
@@ -445,7 +450,7 @@ export function createDevelopment(
     const row = get(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
     const blocked = () =>
-      hasActiveDescendants(db, id) ||
+      hasActiveDelegation(db, id) ||
       occupiedDirectory(row) ||
       associated(id).some((c) => c.busy || (allowedConversationId !== undefined && c.id !== allowedConversationId));
     await locks.run(row.repoPath, async () => {

@@ -723,22 +723,24 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 | 工具 | 输入和行为 |
 | --- | --- |
-| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。目标项目决定工作目录、设计文档与知识问答范围。默认 readonly，也可选 plan，两者直接创建。build 要求用户逐次确认，使用独立工作树。已派发立即返回 `{ delegationId, sessionId, projectId, projectName, status: 'running' }` |
+| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, isolated?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。只读角色 readonly（默认）与 plan 直接使用获准目录。build 在同项目当前开发工作区默认共享，传 `isolated: true` 从已核实提交派生独立工作树。没有目标项目工作区时默认隔离，显式传 false 表示申请直接写入目标主目录。已派发立即返回 `{ delegationId, sessionId, projectId, projectName, status }` |
 | `session_list` | `{ projectId?, query?, limit? }`，标题或项目名匹配。按最近更新时间列出其他未归档会话，默认 20、最多 50。每项含 sessionId、title、projectId、projectName、busy、updatedAt |
 | `session_send` | `{ targetSessionId, message, expectReply? }`。目标须存在、非自身且未归档。返回 `{ messageId, targetSessionId, delivered: true, targetBusy }`，表示消息已入队。空闲时唤醒，忙碌或待用户确认时延后。有待回复的工作可以先结束本轮，释放模型槽 |
 | `session_read` | `{ targetSessionId, limit? }`，返回会话状态与最近的用户、助手可见文字，默认 5、最多 20。过滤可识别的凭据，排除系统提示、思考和工具原文 |
 
-`session_spawn` 与 `delegate_work` 共用委派和重放键。只读和 Plan 父角色不能委派 Build。新工具的写入在完全访问模式下仍返回 `needs_confirmation`，确认卡展示目标项目与目录。附件须来自当前会话并符合项目范围。子会话从询问权限模式开始。
+当前桥接为 `session_send` 注入原生调用 ID。重试或重启后重放同一调用复用原消息，改变收件方、可见正文或追问标记会被拒绝。新调用可发送相同内容。旧版桥接未提供调用 ID 时仍接受投递。
+
+`session_spawn` 与旧版 `delegate_work` 共用委派和重放键。只读和 Plan 父角色不能委派 Build。同项目写入沿用现有审批策略。跨项目写入与无当前工作区时直接写入主目录即使在完全访问模式下也要逐次确认，返回 `needs_confirmation`。确认卡展示获准项目、目录、分支、提交与隔离选择。模型不能指定内部定位 `delegationSource`。子会话沿用获准的角色上限及父会话权限档位，独立核对选中的附件、项目配置与工具授权。
 
 收到的消息带来源标题、ID 和项目名，仅供参考，不能授权操作。子会话向父会话发送 `expectReply: true` 的追问后，委派保持进行中，等待补充。发送 `expectReply: false` 的答复后，本轮结束时结案，避免重复回传。未主动发送时，结案只自动回传一次最终可见答复或失败、中止原因。删除父会话时跳过中止回信。委派结束后的独立对话不会改写结果或自动唤醒原父会话。首次唤醒计 1 轮，同批消息取最大轮数，再发送加 1。超过 10 轮报 `ASSISTANT_PEER_TURN_LIMIT`，由用户介入。
 
-### 开发助手发起的委派（52 §6）
+### 开发助手旧委派兼容（52 §6）
 
-`agent-workflow-app_delegate_work` 只接受目标 `goal`、预期输出 `expected` 和可选的 `role`、`material`、`attachmentIds`。默认 `readonly`，可选 `plan` 或 `build`。模型只能提供必要摘录和当前对话已有附件。通用会话调用会被拒绝，开发角色按现有应用工具清单及当前工作区校验。原生子 Agent 与任务委派协议保持原约束。
+仅旧版在途调用保留 `agent-workflow-app_delegate_work`。接受目标 `goal`、预期输出 `expected` 和可选的 `role`、`isolated`、`material`、`attachmentIds`。默认 `readonly`，可选 `plan` 或 `build`。模型只能提供必要摘录和当前对话已有附件。通用会话调用会被拒绝，开发角色按现有应用工具清单及当前工作区校验。原生子 Agent 与任务委派协议保持原约束。
 
 桥接插件在 `tool.execute.before` 覆盖 `__aw_session` 和当前委派的 `__aw_call`。服务端由活动会话解析父对话、项目与角色，将父对话、OpenCode 会话和调用 ID 组合生成稳定请求标识。模型不能指定该标识、来源消息、父 ID、目录或写授权。调用时固定来源消息，待批准期间切换或发送其他消息都不改变回跳位置。
 
-- 只读和 Plan 无须新授权。Build 需父角色可写，应用原审批策略，使用独立工作区。授权前核验附件归属，实际创建仍检查父范围。文件工具按子会话原有审批执行。
+- 只读和 Plan 无须新授权。Build 需父角色可写，按原审批和明确选择共享或隔离。旧写入确认缺少服务端保存的位置时需重新申请。授权前核验附件归属，实际创建仍检查父范围。文件工具按子会话原有审批执行。
 - 待批准返回 `needs_confirmation`，批准与取消的回执沿用 `delegate_work`。已派发返回 id、childId、status、queuePosition 和 problem。父助手及时结束当前轮，无须轮询。成功结果以包含委派 ID 和子对话来源的证据随下一条消息回送一次。
 
 ## 个人网页与外部工具（50 · 15–20）

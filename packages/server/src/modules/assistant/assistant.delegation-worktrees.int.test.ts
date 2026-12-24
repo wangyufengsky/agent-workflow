@@ -4,7 +4,10 @@ import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  abortAttemptOp,
   applyDelegationOp,
+  closeAssistantTerminalOp,
+  createAssistantTerminalOp,
   type DelegationChanges,
   delegateConversationOp,
   discardDelegationWorktreeOp,
@@ -14,7 +17,10 @@ import {
   openDevelopmentConversationOp,
   DevelopmentRole as Role,
   ServerEventType,
+  startDebugAttemptOp,
+  startGitReviewOp,
   stopDelegationOp,
+  stopGitReviewOp,
   updateConversationOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -200,6 +206,44 @@ it('合回成功但子树还有未纳入补丁的忽略文件时，保留原工�
   const applied = await app.call(applyDelegationOp, { ...ref, ...selected, release: true });
   expect(applied.body).toEqual({ appliedFiles: ['new.txt'], released: false, empty: false });
   expect(await read(job.directory, '.env')).toBe('local');
+});
+
+it('同目录的终端、执行尝试和子树正在进行的 Git 审查分别阻止合回，停止后原预览仍可核对', async () => {
+  const { id } = await open(Kind.Direct);
+  const other = await open(Kind.Direct);
+  const { job, ref } = await delegate(id);
+  if (!job.workspaceId) throw new Error('Missing child worktree');
+  await write(job.directory, 'child.txt', 'child data');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  const apply = () => app.call(applyDelegationOp, { ...ref, ...selected, release: true });
+  const blocked = async () => {
+    expect((await app.call(getDelegationChangesOp, ref)).body).toMatchObject({ blocked: 'busy', revision: null });
+    expect((await apply()).body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+    expect(existsSync(join(root, 'child.txt'))).toBe(false);
+    expect(await read(job.directory, 'child.txt')).toBe('child data');
+  };
+  const terminal = await app.call(createAssistantTerminalOp, { id: other.id });
+  expect(terminal.status).toBe(201);
+  await blocked();
+  await app.call(closeAssistantTerminalOp, { id: other.id, terminalId: terminal.body.id });
+  app.fake.enqueue(script().hang());
+  const attempt = await app.call(startDebugAttemptOp, { directory: root, requirement: '核对目标目录' });
+  expect(attempt.status).toBe(201);
+  await blocked();
+  await app.call(abortAttemptOp, { id: attempt.body.id });
+  app.fake.enqueue(script().hang());
+  const review = await app.call(startGitReviewOp, {
+    id: projectId,
+    target: { kind: 'worktree', workspaceId: job.workspaceId },
+  });
+  expect(review.status).toBe(201);
+  await blocked();
+  const discarded = await app.call(discardDelegationWorktreeOp, ref);
+  expect(discarded.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+  await app.call(stopGitReviewOp, { reviewId: review.body.id });
+  expect((await apply()).body).toMatchObject({ appliedFiles: ['child.txt'], released: true });
+  expect(await read(root, 'child.txt')).toBe('child data');
+  expect(existsSync(job.directory)).toBe(false);
 });
 
 it('子树换到非登记分支后，预览保留差异，应用和清理均拒绝', async () => {

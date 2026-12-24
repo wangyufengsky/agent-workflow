@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   AppError,
   type DelegationSource,
@@ -13,15 +12,9 @@ import type { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { assertWritableCheckout } from '../git/index.ts';
 import { assertDelegationScope, denied } from './assistant.collaboration-scope.ts';
+import { assertSource, delegationLocation, sourceChanged } from './assistant.delegation-checkout.ts';
 import { projectConfigSources } from './assistant.project-config.ts';
 import type { AssistantService } from './assistant.service.ts';
-
-export function sourceChanged() {
-  return new AppError(
-    ErrorCode.AssistantWorkspaceUnavailable,
-    'The delegation source changed or is no longer available.',
-  );
-}
 
 /** 只接收服务端确定的项目、父会话。身份用于检验同路径替换，不能由工具参数声明。 */
 export async function delegationSource(
@@ -36,34 +29,9 @@ export async function delegationSource(
   const workspaceId = parent.projectId === projectId ? parent.workspace?.id : undefined;
   const checkout = await assistant.development.resolveCheckout(projectId, workspaceId);
   if (write) assertWritableCheckout(checkout, false);
-  const { directory, identity, head, branch, isolated } = checkout;
-  if (!workspaceId && !assistant.development.trusted(projectId) && projectConfigSources(directory).length)
+  if (!workspaceId && !assistant.development.trusted(projectId) && projectConfigSources(checkout.directory).length)
     throw sourceChanged();
-  const revision = createHash('sha256')
-    .update(JSON.stringify([projectId, workspaceId, directory, identity, branch]))
-    .digest('hex');
-  return {
-    projectId,
-    workspaceId: workspaceId ?? null,
-    directory,
-    head,
-    branch,
-    kind: isolated ? Kind.Isolated : Kind.Direct,
-    revision,
-  };
-}
-
-export function assertSource(expected: DelegationSource, current: DelegationSource, creating: boolean) {
-  if (
-    expected.revision !== current.revision ||
-    expected.directory !== current.directory ||
-    expected.projectId !== current.projectId ||
-    expected.workspaceId !== current.workspaceId ||
-    expected.kind !== current.kind ||
-    expected.branch !== current.branch ||
-    ((creating || expected.branch === null) && expected.head !== current.head)
-  )
-    throw sourceChanged();
+  return delegationLocation(projectId, workspaceId ?? null, checkout);
 }
 
 // 准备工作树会等待仓库锁，Git 钩子也可能长时间运行。启动会话前重验委派路径。

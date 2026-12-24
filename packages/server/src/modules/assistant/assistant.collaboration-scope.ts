@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   AppError,
   DevelopmentRole,
@@ -22,8 +23,14 @@ export const denied = () =>
   new AppError(ErrorCode.AssistantDelegationScope, 'Delegation would exceed the selected workspace or role');
 export const jobFor = (db: DbExecutor, id: string) => db.select().from(jobs).where(eq(jobs.childId, id)).get();
 
-/** 清理父工作区前也要保护经过已结束中间节点的活动委派。 */
-export function hasActiveDescendants(db: DbExecutor, workspaceId: string) {
+export function sessionCallKey(id: string, sessionId: string, callId: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([id, sessionId, callId]))
+    .digest('hex');
+}
+
+/** 保护仍在等待答复的工作区本身，也保护经过已结束中间节点的活动委派。 */
+export function hasActiveDelegation(db: DbExecutor, workspaceId: string) {
   return (
     db
       .select({ id: jobs.id })
@@ -31,7 +38,7 @@ export function hasActiveDescendants(db: DbExecutor, workspaceId: string) {
       .where(
         and(
           isNull(jobs.finishedAt),
-          sql`${jobs.parentId} IN (
+          sql`${jobs.childId} IN (
       WITH RECURSIVE subtree(id) AS (
         SELECT id FROM ${chats} WHERE workspace_id = ${workspaceId}
         UNION

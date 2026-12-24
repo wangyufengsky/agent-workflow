@@ -1,6 +1,18 @@
-import type { AssistantTurnStatus, DelegationSource, DevelopmentRole, PermissionMode } from '@aw/shared';
-import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { type AssistantTurnStatus, type DevelopmentRole, delegationCallSchema, type PermissionMode } from '@aw/shared';
+import { customType, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
 import { assistantConversationsTable } from './assistant.table.ts';
+
+const checkoutSchema = z.strictObject({
+  source: delegationCallSchema.shape.delegationSource.unwrap(),
+  workspaceId: z.string().min(1),
+  isolated: z.boolean(),
+});
+const checkout = customType<{ data: z.output<typeof checkoutSchema>; driverData: string }>({
+  dataType: () => 'text',
+  fromDriver: (stored) => checkoutSchema.parse(JSON.parse(stored)),
+  toDriver: (value) => JSON.stringify(value),
+});
 
 // 父子任一方仍在就保留关系。删除父对话后，子对话仍有来源标记与委派范围。
 export const assistantDelegationsTable = sqliteTable(
@@ -10,11 +22,7 @@ export const assistantDelegationsTable = sqliteTable(
     sourceSeq: integer('source_seq'),
     targetProjectId: text('target_project_id'),
     // 区分共享父工作区和子会话自有工作树。旧记录没有可靠的物理身份，不从当前主目录补写。
-    checkout: text('checkout', { mode: 'json' }).$type<{
-      source: DelegationSource;
-      workspaceId: string;
-      isolated: boolean;
-    }>(),
+    checkout: checkout('checkout'),
     parentId: text('parent_id').notNull(),
     childId: text('child_id').notNull().unique(),
     goal: text('goal').notNull(),

@@ -362,6 +362,7 @@ export function createFakeOpencode(clock = systemClock) {
             [MCP_SESSION_ARG]: sessionId,
             ...(step.name === AssistantToolName.DelegateWork ||
             step.name === AssistantToolName.SessionSpawn ||
+            step.name === AssistantToolName.SessionSend ||
             step.name === MCP_APP_CALL
               ? { [MCP_CALL_ARG]: partId }
               : {}),

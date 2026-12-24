@@ -61,6 +61,23 @@ it('仅显示本会话的工作，按类型和 ID 去重，最新状态优先', 
   expect(stateOf({ ...deck, status: 'ready', problem: ErrorCode.AttemptSessionError })).toBe('failed');
 });
 
+it('追问中的委派显示等待答复，不能与运行或已完成后的独立消息混淆', () => {
+  const pending = {
+    ...task,
+    kind: 'delegation',
+    childId: 'child',
+    removed: false,
+    queuePosition: null,
+    status: 'running',
+  } satisfies CollaborationDTO;
+  const child = { pendingConfirmationIds: [], pendingPermissions: [], delegationWaiting: true };
+  expect(groupOf(pending, child)).toBe('waiting');
+  expect(progressOf(pending, child)).toBe('等待答复');
+  expect(requests(pending, child)).toBe(0);
+  expect(groupOf(pending, { ...child, delegationWaiting: false })).toBe('active');
+  expect(groupOf({ ...pending, status: 'completed' }, child)).toBe('ended');
+});
+
 it('按对象和真实尝试定位，更新同一任务的问题不会新开标签', () => {
   const first = tabKey({ kind: 'task', id: 'same', inboxId: 'q1' });
   expect(first).toBe(tabKey({ kind: 'task', id: 'same', inboxId: 'q2' }));

@@ -14,9 +14,10 @@ import { eq } from 'drizzle-orm';
 import { implement } from '../../core/operations/operations.ts';
 import { assertWritableCheckout, readStatus, runGit, unmergedFiles } from '../git/index.ts';
 import type { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
-import { assertDelegationScope, denied, hasActiveDescendants } from './assistant.collaboration-scope.ts';
+import { assertDelegationScope, denied, hasActiveDelegation } from './assistant.collaboration-scope.ts';
+import { assertSource, sourceChanged } from './assistant.delegation-checkout.ts';
 import { canApply, delegationPatch, patchRevision } from './assistant.delegation-patch.ts';
-import { assertSource, delegationSource, sourceChanged } from './assistant.delegation-source.ts';
+import { delegationSource } from './assistant.delegation-source.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { assistantConversationsTable as chats } from './assistant.table.ts';
 
@@ -61,7 +62,7 @@ export function createDelegationWorktrees(
     return { job, meta };
   }
   function requireIdle(job: Job, meta: Meta) {
-    if (job.finishedAt === null || assistant.get(job.childId).busy || hasActiveDescendants(db, meta.id))
+    if (job.finishedAt === null || assistant.get(job.childId).busy || hasActiveDelegation(db, meta.id))
       throw occupied();
   }
   function mayApply(job: Job, meta: Meta) {
@@ -151,9 +152,10 @@ export function createDelegationWorktrees(
     });
   }
 
-  function checkTarget(input: ApplyDelegation, target: DelegationSource) {
-    // 旧同项目调用没有预览字段。已登记的父工作区仍然在锁内逐项复核。
-    if (target.workspaceId && !input.target && !input.revision) return;
+  function checkTarget(job: Job, input: ApplyDelegation, target: DelegationSource) {
+    // 只保留旧记录和同项目管理操作的无预览协议。新 session_spawn 结果始终绑定预览。
+    const legacy = !job.checkout || !job.targetProjectId;
+    if (legacy && target.workspaceId && !input.target && !input.revision) return;
     if (
       !input.revision ||
       !input.target ||
@@ -166,7 +168,7 @@ export function createDelegationWorktrees(
     const { job, meta } = active(input);
     mayApply(job, meta);
     const target = await destination(job, meta);
-    checkTarget(input, target);
+    checkTarget(job, input, target);
     const release = claim(meta.directory, target.directory);
     try {
       const child = await development.resolveCheckout(meta.projectId, meta.id);

@@ -108,6 +108,7 @@ import { expandAssistantCommand, resolveAssistantCommand } from './assistant.com
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, continuationModel, fitContinuation } from './assistant.continuation-budget.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
+import { assertDelegatedCheckout } from './assistant.delegation-checkout.ts';
 import { deliveryApproval } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
 import { editPath } from './assistant.edits.ts';
@@ -367,6 +368,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       delegationParentId: job?.parentId,
       // 子对话可在委派完成后继续聊天。这些新轮次不属于整组停止范围。
       delegationActive: job?.finishedAt === null && state.busy,
+      // session_spawn 在子轮正常完成后仅在主动追问时保持未结束。重启后也沿用此状态。
+      ...(job?.finishedAt === null &&
+        job.targetProjectId &&
+        !busy(c.id) &&
+        summary.latest?.status === AssistantTurnStatus.Completed && { delegationWaiting: true }),
       ...(c.workspaceId !== null && {
         workspace: continuationInfo
           ? continuationInfo.catalog.workspaces.get(c.workspaceId)
@@ -697,6 +703,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const workspace = c.workspaceId ? development.of(c) : undefined;
     const status = workspace ? await development.resolveCheckout(workspace.projectId, workspace.id) : undefined;
     assertActive();
+    if (workspace && status) assertDelegatedCheckout(jobFor(db, id), workspace, status);
     const sessionId = await sessionOf(c, turn, assertActive);
     assertActive();
     const checkout =

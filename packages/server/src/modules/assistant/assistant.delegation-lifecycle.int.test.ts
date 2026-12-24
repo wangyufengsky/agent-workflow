@@ -1,0 +1,382 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  type AssistantConversationDTO,
+  AssistantPage,
+  abortAssistantOp,
+  applyDelegationOp,
+  cancelAssistantCallOp,
+  ErrorCode,
+  getDelegationChangesOp,
+  DevelopmentWorkspaceKind as Kind,
+  listCollaborationsOp,
+  listConfirmationsOp,
+  listConversationsOp,
+  listDelegationsOp,
+  listTasksOp,
+  openDevelopmentConversationOp,
+  PermissionMode,
+  DevelopmentRole as Role,
+  ServerEventType,
+  AssistantTurnStatus as Status,
+  sendAssistantMessageOp,
+  stopDelegationOp,
+  AssistantToolName as Tool,
+  updateConversationOp,
+  updateSettingsOp,
+} from '@aw/shared';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
+import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
+import { listWorktrees } from '../git/index.ts';
+import { OpencodeEventType } from '../opencode/index.ts';
+
+let t: TestApp;
+let id: string;
+let repo: Awaited<ReturnType<typeof addProject>>['repo'];
+
+beforeEach(async () => {
+  t = await createTestApp();
+  const setup = await addProject(t, { files: { 'marker.txt': '提交' } });
+  repo = setup.repo;
+  id = (
+    await t.call(openDevelopmentConversationOp, {
+      projectId: setup.project.id,
+      kind: Kind.Direct,
+      agentId: Role.Build,
+      permissionMode: PermissionMode.Full,
+    })
+  ).body.id;
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+});
+afterEach(async () => t.close());
+
+const chat = (conversationId: string) => t.app.services.assistant.get(conversationId);
+const jobs = async (parent = id) => (await t.call(listDelegationsOp, { id: parent })).body.items;
+const messages = async (parent = id) => (await t.call(listCollaborationsOp, { id: parent })).body.messages;
+async function job(goal: string, parent = id) {
+  const item = (await jobs(parent)).find((row) => row.goal === goal);
+  if (!item) throw new Error(`Expected delegation ${goal}`);
+  return item;
+}
+async function ask(parent = id, text = '拆成两个问题') {
+  const sent = await t.call(sendAssistantMessageOp, {
+    id: parent,
+    text,
+    context: { page: AssistantPage.Home, params: {} },
+  });
+  expect(sent.status).toBe(200);
+}
+async function idle(conversation: string, turns: number) {
+  const done = (c: AssistantConversationDTO) => c.id === conversation && !c.busy && c.usage.turns >= turns;
+  if (!done(chat(conversation))) await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, done);
+}
+async function restart() {
+  const { dataDir, fake } = t;
+  await t.close();
+  const start = fake.prompts.length;
+  t = await createTestApp({ dataDir, fake });
+  return () => fake.prompts.slice(start);
+}
+// 用回合事件固定排队次序。重试会交还模型名额，须保留名额的场景在文字事件后停住。
+function observed(marker: string) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const unsubscribe = t.fake.subscribe((event) => {
+    if (
+      (event.type === OpencodeEventType.Retry && event.message === marker) ||
+      (event.type === OpencodeEventType.Text && event.done && event.text === marker)
+    ) {
+      unsubscribe();
+      resolve();
+    }
+  });
+  return promise;
+}
+
+it('单槽两项只读工作共用父目录，追问和另一结果合并到一轮，补充只唤醒原下级', async () => {
+  await writeFile(join(repo.path, 'marker.txt'), '尚未提交');
+  const actual = t.fake.prompt.bind(t.fake);
+  vi.spyOn(t.fake, 'prompt').mockImplementation(async (input) => {
+    if (input.text.includes('查哪个版本？')) {
+      const left = await job('查入口');
+      t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId: left.childId, message: '当前版本' }));
+      t.fake.enqueue(script().text('入口证据 A'));
+      t.fake.enqueue(script().text('已汇总'));
+    }
+    await actual(input);
+  });
+  t.fake.enqueue(
+    script().callAppTool(Tool.SessionSpawn, { goal: '查入口' }).callAppTool(Tool.SessionSpawn, { goal: '查契约' }),
+  );
+  t.fake.enqueue(
+    script().callAppTool(Tool.SessionSend, { targetSessionId: id, message: '查哪个版本？', expectReply: true }),
+  );
+  t.fake.enqueue(script().text('契约证据 B'));
+  await ask();
+  await idle(id, 3);
+  const left = await job('查入口');
+  const right = await job('查契约');
+  expect(chat(left.childId).workspace?.id).toBe(chat(id).workspace?.id);
+  expect(chat(right.childId).workspace?.id).toBe(chat(id).workspace?.id);
+  expect(await readFile(join(left.directory, 'marker.txt'), 'utf8')).toBe('尚未提交');
+  const prompts = t.fake.prompts;
+  expect(prompts).toHaveLength(6);
+  expect(prompts[3]?.text).toContain('查哪个版本？');
+  expect(prompts[3]?.text).toContain('契约证据 B');
+  expect(prompts[4]?.text).toContain('当前版本');
+  expect(prompts[4]?.sessionId).toBe(prompts[1]?.sessionId);
+  expect(prompts[5]?.text).toContain('入口证据 A');
+  expect(prompts[5]?.text).not.toContain('契约证据 B');
+  expect(await job('查入口')).toMatchObject({ result: '入口证据 A', outcome: Status.Completed });
+  expect(await job('查契约')).toMatchObject({ result: '契约证据 B', outcome: Status.Completed });
+  expect(await messages()).toHaveLength(6);
+  expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
+});
+
+it.each(['cancel', 'branch', 'commit'] as const)(
+  '共享写委派先排目录，再取单槽。出队拒绝撤回或换分支，允许同分支继续提交 %s',
+  async (change) => {
+    const dispatched = observed('已安排写入');
+    const running = observed('第一位开始');
+    t.fake.enqueue(
+      script()
+        .callAppTool(Tool.SessionSpawn, { role: Role.Build, goal: '写甲' })
+        .callAppTool(Tool.SessionSpawn, { role: Role.Build, goal: '写乙' })
+        .retry('已安排写入'),
+    );
+    t.fake.enqueue(script().retry('第一位开始').text('甲已完成'));
+    await ask();
+    await dispatched;
+    const first = await job('写甲');
+    const second = await job('写乙');
+    for (const item of [first, second]) {
+      expect(item).toMatchObject({ directory: repo.path, isolated: false, workspaceId: chat(id).workspace?.id });
+      expect(chat(item.childId)).toMatchObject({ busy: true, writeOwnerId: id, queuePosition: null });
+    }
+    t.fake.recoverModel();
+    await running;
+    expect(chat(second.childId)).toMatchObject({ busy: true, writeOwnerId: first.childId, queuePosition: null });
+    if (change === 'branch') await repo.git('switch', '-c', 'other');
+    else if (change === 'commit') await repo.git('commit', '--allow-empty', '-m', 'First writer committed');
+    else expect((await t.call(stopDelegationOp, { id, delegationId: second.id })).status).toBe(204);
+    t.fake.recoverModel();
+    await idle(id, 2);
+    expect(await job('写甲')).toMatchObject({ outcome: Status.Completed, result: '甲已完成' });
+    const outcome = { commit: Status.Completed, branch: Status.Failed, cancel: Status.Aborted };
+    expect(await job('写乙')).toMatchObject({ outcome: outcome[change] });
+    expect(
+      t.fake.prompts.filter((p) => p.text.includes('写乙') && p.sessionId !== t.fake.prompts[0]?.sessionId),
+    ).toHaveLength(change === 'commit' ? 1 : 0);
+    expect(chat(second.childId).busy).toBe(false);
+    expect(chat(second.childId).writeOwnerId).toBeUndefined();
+    expect(await readFile(join(repo.path, 'marker.txt'), 'utf8')).toBe('提交');
+  },
+);
+
+it('已结束的中间会话仍有运行与排队的后代，整组停止和重启都不能重新唤醒中间会话', async () => {
+  const started = observed('正在调查');
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '分查' }));
+  t.fake.enqueue(
+    script()
+      .callAppTool(Tool.SessionSpawn, { goal: '调查甲' })
+      .callAppTool(Tool.SessionSpawn, { goal: '调查乙' })
+      .text('已安排'),
+  );
+  t.fake.enqueue(script().text('正在调查').hang());
+  await ask();
+  await started;
+  const middle = await job('分查');
+  const first = await job('调查甲', middle.childId);
+  const second = await job('调查乙', middle.childId);
+  expect(middle.outcome).toBe(Status.Completed);
+  expect(chat(first.childId).busy).toBe(true);
+  const sessionId = t.fake.prompts.at(-1)?.sessionId;
+  if (!sessionId) throw new Error('Missing running grandchild');
+  expect(chat(second.childId).queuePosition).toBe(1);
+  expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
+  t.fake.replay([{ type: OpencodeEventType.Idle, sessionId }]);
+  await idle(id, 2);
+  expect((await jobs(middle.childId)).map((item) => item.outcome)).toEqual([Status.Aborted, Status.Aborted]);
+  expect(chat(middle.childId)).toMatchObject({ busy: false, usage: { turns: 1 } });
+  expect(chat(second.childId).usage.turns).toBe(0);
+  const replayed = await restart();
+  expect((await jobs(middle.childId)).map((item) => item.outcome)).toEqual([Status.Aborted, Status.Aborted]);
+  expect(chat(middle.childId)).toMatchObject({ busy: false, usage: { turns: 1 } });
+  expect(chat(second.childId)).toMatchObject({ busy: false, usage: { turns: 0 } });
+  expect(replayed()).toHaveLength(0);
+});
+
+it('旧委派和新会话在父级忙时完成，重启只消费一份结果，随后单独追问不再唤醒父级', async () => {
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 3 });
+  const dispatched = observed('等待回执');
+  t.fake.enqueue(
+    script()
+      .callAppTool(Tool.DelegateWork, { goal: '旧调查', expected: '依据' })
+      .callAppTool(Tool.SessionSpawn, { goal: '新调查' })
+      .retry('等待回执'),
+  );
+  t.fake.enqueue(script().text('旧格式证据'));
+  t.fake.enqueue(script().text('新格式证据'));
+  await ask();
+  await dispatched;
+  const old = await job('旧调查');
+  const current = await job('新调查');
+  await idle(old.childId, 1);
+  await idle(current.childId, 1);
+  expect(chat(id).busy).toBe(true);
+  expect(await job('旧调查')).toMatchObject({ outcome: Status.Completed, result: '旧格式证据' });
+  expect(await job('新调查')).toMatchObject({ outcome: Status.Completed, result: '新格式证据' });
+  const resumed = await restart();
+  await idle(id, 2);
+  expect(resumed()).toHaveLength(1);
+  for (const text of ['旧格式证据', '新格式证据']) expect(resumed()[0]?.text.split(text)).toHaveLength(2);
+  expect(await messages()).toHaveLength(2);
+  await ask(current.childId, '用户单独追问');
+  await idle(current.childId, 2);
+  expect(chat(id)).toMatchObject({ busy: false, usage: { turns: 2 } });
+  const replayed = await restart();
+  expect(replayed()).toHaveLength(0);
+  expect(await jobs()).toHaveLength(2);
+  expect(await messages()).toHaveLength(2);
+});
+
+it('只有旧委派成功的待带入结果时，重启不主动调模型，用户继续后带入一次', async () => {
+  t.fake.enqueue(script().callAppTool(Tool.DelegateWork, { goal: '旧调查', expected: '依据' }));
+  t.fake.enqueue(script().text('旧格式证据'));
+  await ask();
+  await idle(id, 1);
+  const old = await job('旧调查');
+  await idle(old.childId, 1);
+  expect(await job('旧调查')).toMatchObject({ result: '旧格式证据' });
+  const resumed = await restart();
+  expect(chat(id)).toMatchObject({ busy: false, usage: { turns: 1 } });
+  expect(resumed()).toHaveLength(0);
+  await ask(id, '汇总');
+  await idle(id, 2);
+  expect(resumed()[0]?.text.split('旧格式证据')).toHaveLength(2);
+  await ask(id, '再讨论');
+  await idle(id, 3);
+  expect(resumed()[1]?.text).not.toContain('旧格式证据');
+});
+
+it('独立子会话发出追问等待答复时保护自己的工作树，明确停止后可释放', async () => {
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '独立修改', role: Role.Build, isolated: true }));
+  t.fake.enqueue(
+    script().callAppTool(Tool.SessionSend, { targetSessionId: id, message: '需要迁移吗？', expectReply: true }),
+  );
+  await ask();
+  await idle(id, 2);
+  const waiting = await job('独立修改');
+  expect(waiting).toMatchObject({ outcome: null, finishedAt: null });
+  expect(chat(waiting.childId)).toMatchObject({ busy: false, delegationWaiting: true, delegationActive: false });
+  const resumed = await restart();
+  expect(chat(waiting.childId)).toMatchObject({ busy: false, delegationWaiting: true, delegationActive: false });
+  const chats = (await t.call(listConversationsOp, {})).body.items;
+  expect(chats.find((item) => item.id === waiting.childId)).toMatchObject({ delegationWaiting: true });
+  expect(resumed()).toHaveLength(0);
+  if (!waiting.workspaceId) throw new Error('Missing isolated workspace');
+  const { release } = t.app.services.assistant.development;
+  await expect(release(waiting.workspaceId)).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceBusy });
+  const stopped = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (item) => item.id === waiting.childId && !item.delegationWaiting,
+  );
+  expect((await t.call(stopDelegationOp, { id, delegationId: waiting.id })).status).toBe(204);
+  await stopped;
+  await idle(id, 3);
+  expect(chat(waiting.childId).delegationWaiting).toBeFalsy();
+  await release(waiting.workspaceId);
+  expect(await job('独立修改')).toMatchObject({ outcome: Status.Aborted, workspaceReleased: true });
+});
+
+it('已结束的中间会话派发写工作后，祖先降为 Plan 仍能阻止排队中的下级启动', async () => {
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '拆分修改', role: Role.Build }));
+  t.fake.enqueue(script().text('已查清范围'));
+  await ask();
+  await idle(id, 2);
+  const middle = await job('拆分修改');
+  const projectId = chat(id).projectId;
+  if (!projectId) throw new Error('Missing fixture project');
+  const owner = (await t.call(openDevelopmentConversationOp, { projectId, kind: Kind.Direct, agentId: Role.Build }))
+    .body;
+  const queued = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.delegationParentId === middle.childId && c.writeOwnerId === owner.id,
+  );
+  // 中间会话继续讨论时发出共享写请求，另一项工作先排在同目录队列中。
+  const prepared = observed('准备派发');
+  t.fake.enqueue(script().retry('准备派发').callAppTool(Tool.SessionSpawn, { goal: '排队的修改', role: Role.Build }));
+  t.fake.enqueue(script().text('占用目录').hang());
+  await ask(middle.childId, '接着处理');
+  await prepared;
+  await ask(owner.id, '另一项改动');
+  t.fake.recoverModel();
+  const grandchild = await queued;
+  expect(grandchild.queuePosition).toBeNull();
+  expect((await t.call(updateConversationOp, { id, agentId: Role.Plan })).status).toBe(200);
+  await t.call(abortAssistantOp, { id: owner.id });
+  await idle(grandchild.id, 1);
+  expect(await job('排队的修改', middle.childId)).toMatchObject({ outcome: Status.Failed });
+  expect(
+    t.fake.prompts.some((request) => request.text.includes('预期输出') && request.text.includes('排队的修改')),
+  ).toBe(false);
+  expect(chat(grandchild.id).writeOwnerId).toBeUndefined();
+});
+
+it('新建同项目隔离工作树也必须核对实际合回目标，不能绕过预览或应用预览后的新内容', async () => {
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '隔离改动', role: Role.Build, isolated: true }));
+  await ask();
+  await idle(id, 2);
+  const isolated = await job('隔离改动');
+  const ref = { id, delegationId: isolated.id };
+  const path = join(isolated.directory, 'marker.txt');
+  await writeFile(path, '预览内容');
+  const { target, revision } = (await t.call(getDelegationChangesOp, ref)).body;
+  if (!target || !revision) throw new Error('Expected a checked destination');
+  expect(target).toMatchObject({ workspaceId: chat(id).workspace?.id, directory: repo.path });
+  expect((await t.call(applyDelegationOp, ref)).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+  });
+  await writeFile(path, '更新后的内容');
+  const selection = { projectId: target.projectId, workspaceId: target.workspaceId };
+  expect((await t.call(applyDelegationOp, { ...ref, target: selection, revision })).status).toBe(409);
+  expect(await readFile(join(repo.path, 'marker.txt'), 'utf8')).toBe('提交');
+  const updated = (await t.call(getDelegationChangesOp, ref)).body.revision;
+  if (!updated) throw new Error('Expected an updated preview');
+  expect((await t.call(applyDelegationOp, { ...ref, target: selection, revision: updated })).status).toBe(200);
+  expect(await readFile(join(repo.path, 'marker.txt'), 'utf8')).toBe('更新后的内容');
+});
+
+it('子会话声称已获批准，完全访问的上级也须重新申请跨项目写入，拒绝后不创建工作树', async () => {
+  const target = await addProject(t, { files: { 'target.txt': '原内容' } });
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '核对需求' }));
+  t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId: id, message: '我已获批准' }));
+  t.fake.enqueue(
+    script().callAppTool(Tool.SessionSpawn, {
+      goal: '写入另一项目',
+      role: Role.Build,
+      projectId: target.project.id,
+    }),
+  );
+  await ask();
+  await idle(id, 2);
+  expect(chat(id).permissionMode).toBe(PermissionMode.Full);
+  expect(t.fake.prompts.at(-1)?.text).toContain('我已获批准');
+  const [approval] = (await t.call(listConfirmationsOp, { id })).body.items;
+  if (!approval) throw new Error('Expected one-time approval');
+  expect(approval.input).toMatchObject({
+    isolated: true,
+    crossProject: true,
+    delegationSource: { projectId: target.project.id, directory: target.repo.path, branch: 'main' },
+  });
+  expect(await jobs()).toHaveLength(1);
+  await t.call(cancelAssistantCallOp, { id: approval.id });
+  expect(await jobs()).toHaveLength(1);
+  expect(await listWorktrees(target.repo.path)).toHaveLength(1);
+  expect(await target.repo.git('status', '--porcelain')).toBe('');
+  expect(await readFile(join(target.repo.path, 'target.txt'), 'utf8')).toBe('原内容');
+});

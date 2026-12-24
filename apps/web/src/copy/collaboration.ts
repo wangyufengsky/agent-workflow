@@ -63,6 +63,7 @@ export const COLLABORATION_COPY = {
   unavailable: '子对话已删除，返回记录仍保留。',
   queued: (position: number) => `排队第 ${position} 位`,
   waiting: '待处理',
+  waitingForReply: '等待答复',
   state: {
     [AssistantTurnStatus.Completed]: '已完成',
     [AssistantTurnStatus.Running]: '运行中',

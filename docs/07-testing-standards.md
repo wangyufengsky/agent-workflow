@@ -246,6 +246,7 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 ## 57C 工作树与写入验收
 
 - `assistant.checkout.int` 和 `assistant.turn-context.int` 核对三树实际读取、索引两侧、提交、翻页、审批和重启。分别验证旧项目重复登记、同目录多会话和引用锁。每次写入后核实其他两棵树。
+- `assistant.delegation-lifecycle.int`、`assistant.delegation-worktrees.int` 与 `assistant.cross-session.int` 使用真实 Git、SQLite 和单模型槽，覆盖共享队列换分支、独立派生、显式合回预览、冲突保留、跨项目确认、追问等待、整组停止以及重启后的消息去重。`opencode.delegation.oc` 经独立 OpenCode 和本地脚本提供方验证 `session_spawn` 的排队顺序、回传次数与审批后的实际写入。
 - `repository.write.int` 复原合并任务已保存、尚未建树的重启边界。推进双方分支后检查提交的双亲。清理期间替换目录、增加清理候选，脚本等待期间改变目录与授权，检查实际进程和文件。
 - `assistant-checkout.browser.spec.ts` 检查实际目标、刷新和审批。加跑 `pnpm build:plugin && node --test live/unified-checkout.test.ts`，单独报告，不计入六题。
 

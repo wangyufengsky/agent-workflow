@@ -1054,7 +1054,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 | 表 | 列、索引与生命周期 |
 | --- | --- |
 | assistant_delegations | id 为委派请求标识，parent_id 指向来源对话，child_id 唯一。按 parent_id、created_at 检索。保存 goal、expected、directory、role、agent、mode。`session_spawn` 的 target_project_id 为目标项目，原委派为空。可空的 source_seq 是模型发起委派时的父消息定位。可空的 `checkout` 为服务端保存的 JSON，记录派生时的项目、源工作区、目录、分支、提交和身份摘要，以及子工作区 ID 与独立标记。旧记录为空，删除父对话时清空。结束后记录 finished_at、outcome、result、problem。子对话删除后仍保留已交付结果 |
-| assistant_session_messages | id 为文本主键。委派的首条消息沿用委派请求 ID，停止时可从待发队列中只撤回该请求。from_conversation_id 与 to_conversation_id 各建索引并以外键关联会话，删除任一端级联删除往来。正文 content、expect_reply（默认 false）、auto_hop（默认 0）、created_at（整数毫秒） |
+| assistant_session_messages | id 为文本主键。委派的首条消息沿用委派请求 ID，停止时可从待发队列中只撤回该请求。`session_send` 使用 `peer-` 加上发送会话、原生会话和调用 ID 的组合摘要作为主键。旧桥接缺少调用 ID 时仍生成随机 ID。from_conversation_id 与 to_conversation_id 各建索引并以外键关联会话，删除任一端级联删除往来。正文 content、expect_reply（默认 false）、auto_hop（默认 0）、created_at（整数毫秒） |
 | assistant_mcp_grants | conversation_id、name 联合主键，tools 为用户启用的工具名清单。随对话删除，不保存连接凭据 |
 | assistant_task_transfers | task_id 主键，随任务删除。conversation_id、request_id 唯一，seq 定位原消息，无原消息时指向本次创建的实体记录。来源删除后仍保留任务一侧的标识与已确认快照 |
 | assistant_collaboration_sources | 主键为 (kind, id)，按 conversation_id 索引。仅保存来源 conversation_id、seq。保留已删对话的定位凭据，查询有效列表时连接实际对话和业务对象 |

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   AppError,
   ASSISTANT_TITLE_MAX_CHARS,
@@ -9,7 +8,7 @@ import {
   ErrorCode,
 } from '@aw/shared';
 import { z } from 'zod';
-import { denied } from './assistant.collaboration-scope.ts';
+import { denied, sessionCallKey } from './assistant.collaboration-scope.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
 import { delegationSource } from './assistant.delegation-source.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
@@ -26,9 +25,7 @@ function callIdentity({ conversation, callId }: AssistantToolContext, spawn: boo
   const { id, opencodeSessionId: sessionId } = conversation;
   if (!callId || !sessionId || (!spawn && !conversation.workspaceId))
     throw new AppError(ErrorCode.McpToolNotAllowed, 'Delegate only from a live tool call in an eligible conversation.');
-  const requestId = createHash('sha256')
-    .update(JSON.stringify([id, sessionId, callId]))
-    .digest('hex');
+  const requestId = sessionCallKey(id, sessionId, callId);
   return { id, requestId };
 }
 
@@ -73,7 +70,7 @@ export function delegationTools(
       allowWrite: write,
       isolated,
     };
-    return confirmations.dispatch(id, delegateConversationOp.id, request, undefined, requestId);
+    return confirmations.dispatch(id, delegateConversationOp.id, request, undefined, requestId, ctx.signal);
   }
   return [
     {

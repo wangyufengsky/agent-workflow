@@ -433,7 +433,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | PUT | `/assistant/session-schedules/:scheduleId` | `assistant.updateSessionSchedule` 接受部分字段 `title, prompt, kind, spec, maxRuns, status`，maxRuns 传 null 取消上限，status 可为 active 或 paused。返回更新后的任务 |
 | DELETE | `/assistant/session-schedules/:scheduleId` | `assistant.deleteSessionSchedule` 删除会话定时任务，成功返回 204 |
 | POST | `/assistant/waits/:waitId/cancel` | `assistant.cancelSessionWait` 取消指定等待，成功返回 204 |
-| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, delegationActive?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和待处理权限请求只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
+| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, delegationActive?, delegationWaiting?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和待处理权限请求只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
 | POST | `/assistant/conversations` | `{ title?, projectId? }` → 201；`projectId` 可空，未知项目返回 404 `PROJECT_NOT_FOUND`。opencode 会话在第一条消息时创建 |
 | POST | `/assistant/conversations/:id/continuations` | `assistant.continue`，`{ requestId, attachmentIds }` → 201 新对话。同 UUID 与来源返回同一结果；来源忙碌返回 409 `ASSISTANT_BUSY`。附件须属于来源会话，仅勾选项绑定到新会话 |
 | GET | `/assistant/conversations/:id/continuation/history?afterSeq=` | `assistant.continuationHistory`，读取来源消息流截至创建时的序号，返回 `TranscriptPage`。来源已删除返回 404 `ASSISTANT_CONVERSATION_NOT_FOUND` |
@@ -893,7 +893,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | `browser.bookmarkPersonalPage` | POST `/browser/personal/bookmarks` | 写。action.kind 为 add 时传 tabId，为 remove 时传 url。 |
 | `browser.clearPersonalHistory` | DELETE `/browser/personal/history` | 关键操作。清空浏览记录，保留登录与收藏。 |
 
-对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。仅真实委派子会话含 `delegationParentId`，分叉或继续会话不设置。搜索或旧链接命中子对话时先打开直属父会话的对应委派详情，从详情查看子对话原文时保留搜索命中位置。父会话删除后保留该 ID，列表中找不到来源时直接查看子会话原文。`delegationActive` 只标记本次委派仍在运行或排队的子会话，委派完成后在该会话继续对话不算在内。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
+对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。仅真实委派子会话含 `delegationParentId`，分叉或继续会话不设置。搜索或旧链接命中子对话时先打开直属父会话的对应委派详情，从详情查看子对话原文时保留搜索命中位置。父会话删除后保留该 ID，列表中找不到来源时直接查看子会话原文。`delegationActive` 只标记本次委派仍在运行或排队的子会话，委派完成后在该会话继续对话不算在内。`delegationWaiting: true` 表示子会话发出追问并结束了本轮，委派仍在等待答复。这时不占用模型名额，也不增加待审批数量。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
 
 ## 项目开发（50 · 07–14）
 
