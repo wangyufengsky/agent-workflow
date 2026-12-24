@@ -98,6 +98,7 @@ import {
   agentName,
   confirmedSkillRefs,
   mayCall,
+  mayUseSkill,
   selectModel,
   selectUserSkills,
   turnPermissions,
@@ -128,6 +129,7 @@ import { createAssistantUsage } from './assistant.usage.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
 import { readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
+  preloadGuide(c: Conversation, name: string, bytes: number): string;
   workspaceOccupied(id: string | undefined, directory: string): boolean;
   workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<PermissionRule[]>;
   locks: RepoLocks;
@@ -716,6 +718,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const page = input.source === 'user' ? input.page : state.page;
     const memory =
       input.source === 'user' ? deps.memory.context(c.projectId, input.plan?.proposal.requirement ?? input.text) : '';
+    const turnSkills = (snapshots: ReturnType<typeof selectUserSkills>['available']) =>
+      createSkillRuntime(snapshots, deps.skills, (name, bytes) => deps.preloadGuide(get(c.id), name, bytes));
     const { text: baseSystem, bytes } = renderTurnPrompt(facts, pageContext(c, page, input.source), memory);
     log.debug({ conversationId: id, source: input.source, systemBytes: bytes }, 'assistant turn prepared');
     let section = '';
@@ -731,8 +735,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         const refs = confirmedSkillRefs(history.tail(c), receipt.confirmationId);
         if (refs.length) {
           const snapshots = deps.skills.resumeSelected(refs, c.projectId);
-          if (snapshots.length === refs.length) turn.skills = createSkillRuntime(snapshots, deps.skills);
-          else
+          const eligible = snapshots.filter((skill) => mayUseSkill(skill, turn.agent));
+          if (snapshots.length === refs.length && eligible.length) turn.skills = turnSkills(eligible);
+          if (eligible.length !== refs.length)
             updates.push(
               'A previously selected skill is no longer authorized. Ask the user to select it again before continuing that step.',
             );
@@ -752,7 +757,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       }
       turn.intent = plan?.proposal.requirement ?? text;
       turn.command = input.command;
-      turn.skills = createSkillRuntime(deps.skills.authorizedSelection(input.available, c.projectId), deps.skills);
+      turn.skills = turnSkills(deps.skills.authorizedSelection(input.available, c.projectId));
       const { sent, seq } = input.show();
       turn.sourceSeq = seq;
       if (workspace) await history.start(id, turn.id, sessionId, seq);
@@ -2207,7 +2212,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         : undefined;
       // Rendered first: a page about a deleted entity fails before anything is recorded.
       const { selected: skills, available } = selectUserSkills(deps.skills, c.projectId, skillIds, plan?.user.skills);
-      if (delivery && agentOf(c)?.role !== DevelopmentRole.Build)
+      const agent = agentOf(c);
+      const blocked = skills.find((skill) => !mayUseSkill(skill, agent));
+      if (blocked)
+        throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill unavailable to the selected agent', {
+          id: blocked.id,
+        });
+      if (delivery && agent?.role !== DevelopmentRole.Build)
         throw new AppError(ErrorCode.ValidationFailed, 'Delivery requires a Build workspace');
       pageContext(c, page, 'user');
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;

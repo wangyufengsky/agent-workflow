@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { AGENT_SKILLS, ASSISTANT_SKILLS, PromptName, type Prompts, SkillName, WORKFLOW_SKILLS } from '@aw/builtin';
+import { AGENT_SKILLS, PromptName, type Prompts, SkillName, WORKFLOW_SKILLS } from '@aw/builtin';
 import {
   AssistantToolName,
   askKnowledgeOp,
@@ -212,7 +212,7 @@ const ASSISTANT_PERMISSION = {
   [EXEC_TOOLS]: 'deny',
 } as const satisfies AgentPermission & { [EXEC_TOOLS]: 'deny' };
 
-export { AGENT_SKILLS, ASSISTANT_SKILLS };
+export { AGENT_SKILLS };
 
 /** The catch-all deny comes first: opencode applies the last rule that matches (12 §2). */
 const skillPermission = (skills: SkillName[]) =>
@@ -264,22 +264,27 @@ export function developmentPermissionRules(role: DevelopmentRole): PermissionRul
   ];
 }
 
-const developmentAgents = Object.fromEntries(
-  Object.values(DevelopmentRole).map((role) => [
-    DEVELOPMENT_AGENT_NAME[role],
-    {
-      mode: 'primary',
-      description: `agent-workflow development ${role}`,
-      prompt:
-        role === DevelopmentRole.Build
-          ? 'Implement requested changes in this workspace. Inspect files first and verify your changes.'
-          : role === DevelopmentRole.Plan
-            ? 'Inspect code without modifying it. Propose an editable implementation plan with paths, steps and verification commands.'
-            : 'Analyze this workspace without changing files or running commands. Explain findings with file references.',
-      permission: Object.fromEntries(developmentPermissionRules(role).map((rule) => [rule.permission, rule.action])),
-    },
-  ]),
-);
+function developmentPrompt(prompts: Prompts, role: DevelopmentRole) {
+  const instruction =
+    role === DevelopmentRole.Build
+      ? 'When changing code, inspect the relevant files first and verify your changes in this workspace.'
+      : role === DevelopmentRole.Plan
+        ? 'Inspect code without modifying it. Propose an editable implementation plan with paths, steps and verification commands.'
+        : 'Analyze this workspace without changing files or running commands. Explain findings with file references.';
+  return [prompts[PromptName.ProtocolAssistant], instruction].join('\n\n');
+}
+const developmentAgents = (prompts: Prompts) =>
+  Object.fromEntries(
+    Object.values(DevelopmentRole).map((role) => [
+      DEVELOPMENT_AGENT_NAME[role],
+      {
+        mode: 'primary',
+        description: `agent-workflow development ${role}`,
+        prompt: developmentPrompt(prompts, role),
+        permission: Object.fromEntries(developmentPermissionRules(role).map((rule) => [rule.permission, rule.action])),
+      },
+    ]),
+  );
 const AGENT_PROMPT: Record<SessionAgent, PromptName> = {
   [SessionAgent.Planner]: PromptName.ProtocolPlan,
   [SessionAgent.Executor]: PromptName.ProtocolExecute,
@@ -293,8 +298,11 @@ const AGENT_PROMPT: Record<SessionAgent, PromptName> = {
 };
 
 export function contextBasePrompt(prompts: Prompts, agent: string | undefined, execution: boolean): string {
-  if (!execution)
+  if (!execution) {
+    const role = Object.values(DevelopmentRole).find((role) => DEVELOPMENT_AGENT_NAME[role] === agent);
+    if (role) return developmentPrompt(prompts, role);
     return prompts[agent === OPENCODE_COMPANION_AGENT ? PromptName.ProtocolCompanion : PromptName.ProtocolAssistant];
+  }
   const base = Object.values(SessionAgent).find((name) => OPENCODE_AGENT_NAME[name] === agent);
   return prompts[base ? AGENT_PROMPT[base] : PromptName.ProtocolExecute];
 }
@@ -376,7 +384,7 @@ export function buildOpencodeConfig(input: OpencodeConfigInput) {
     skills: { paths: [input.skillsDir] },
     agent: {
       ...Object.fromEntries(agents),
-      ...developmentAgents,
+      ...developmentAgents(input.prompts),
       [OPENCODE_FUNCTIONAL_TEST_AGENT]: {
         mode: 'primary',
         description: 'agent-workflow functional testing',
@@ -416,7 +424,7 @@ export function buildOpencodeConfig(input: OpencodeConfigInput) {
         mode: 'primary',
         description: 'agent-workflow assistant',
         prompt: input.prompts[PromptName.ProtocolAssistant],
-        permission: { ...ASSISTANT_PERMISSION, skill: skillPermission(ASSISTANT_SKILLS) },
+        permission: { ...ASSISTANT_PERMISSION, skill: 'deny' },
       },
     },
     ...(input.shell === undefined ? {} : { shell: input.shell }),

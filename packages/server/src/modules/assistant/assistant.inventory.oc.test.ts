@@ -99,7 +99,11 @@ it('@opencode 普通、项目、开发与自定义角色在提供方看见的首
       expect(sizes.nativeToolBytes).toBe(metrics.nativeBytes);
       expect(toolCost(sizes, 4).knownBytes).toBe(metrics.bytes);
       if (role !== 'general' && role !== 'project') expect(sizes.externalToolBytes).toBe(0);
-      expect(names).toContain(`${MCP_ASSISTANT_TOOL_PREFIX}user_skill`);
+      for (const short of ['user_skill', 'app_tools', 'app_call', 'session_spawn'])
+        expect(names).toContain(MCP_ASSISTANT_TOOL_PREFIX + short);
+      expect(names).not.toContain('skill');
+      for (const short of ['tasks_create', 'git_stage', 'knowledge_ask', 'gitReviews_list', 'decks_updateSlide'])
+        expect(names).not.toContain(MCP_ASSISTANT_TOOL_PREFIX + short);
       expect(names.some((name) => name.startsWith(MCP_TOOL_PREFIX))).toBe(false);
       if (role === DevelopmentRole.Readonly || role === DevelopmentRole.Plan || role === 'custom') {
         for (const tool of [

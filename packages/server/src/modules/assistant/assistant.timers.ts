@@ -83,7 +83,7 @@ export class AssistantTimers {
       })
       .where(eq(schedules.id, id))
       .run();
-    const text = `[Scheduled task: ${item.title} (id=${id})]\n${item.prompt}\n(If the goal is achieved, call session_schedule_manage with action="complete" to end this schedule.)`;
+    const text = `[Scheduled task: ${item.title} (id=${id})]\n${item.prompt}\n(If the goal is achieved, use app_call for session_schedule_manage with action="complete" to end this schedule.)`;
     this.deliver(conversationId, text, { kind: 'schedule', sourceId: id });
     this.notify(conversationId);
   }

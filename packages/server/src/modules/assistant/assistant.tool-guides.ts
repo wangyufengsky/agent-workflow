@@ -1,5 +1,13 @@
 import { ASSISTANT_SKILLS } from '@aw/builtin';
-import { AppError, assistantToolName, ErrorCode, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
+import {
+  AppError,
+  AssistantToolName,
+  assistantToolName,
+  ErrorCode,
+  listProjectsOp,
+  MCP_ASSISTANT_TOOL_PREFIX,
+  McpToolName,
+} from '@aw/shared';
 import { APP_GUIDES } from './assistant.tool-guides.app.ts';
 import { CODE_GUIDES } from './assistant.tool-guides.code.ts';
 import { DOCUMENTS_GUIDES } from './assistant.tool-guides.documents.ts';
@@ -18,17 +26,42 @@ import type {
 
 export type { GuideDescription, GuideSearchResult, ToolGuideScope } from './assistant.tool-guides.types.ts';
 
+/** 单次目录回复的上限。整组超出时只给入口，每项定义仍必须能按短名取回。 */
+export const TOOL_GUIDE_MAX_BYTES = 32 * 1024;
+
 const DEFINITIONS = [...CODE_GUIDES, ...TASKS_GUIDES, ...DOCUMENTS_GUIDES, ...APP_GUIDES];
 
 function nameOf(member: GuideMember) {
   return typeof member === 'string' ? member : assistantToolName(member.id);
 }
 
-/** 试点用与目录相同的业务清单。切换直连策略不改变可执行操作或权限。 */
-const pilot = new Set(
-  DEFINITIONS.filter((group) => group.name === 'git-review').flatMap((group) => group.tools.map(nameOf)),
+/** 选择器与发送前检查使用目录中的真实成员，不再维护第二份角色分配表。 */
+export function builtinGuideNames(allowed: (name: string) => boolean) {
+  return ASSISTANT_SKILLS.filter((name) =>
+    DEFINITIONS.some((group) => group.skill?.[0] === name && group.tools.some((tool) => allowed(nameOf(tool)))),
+  );
+}
+
+/** 这些高频、会话生命周期及原生关联工具保留直接入口。旧委派仅兼容已发出的原生请求。 */
+const direct = new Set<string>([
+  AssistantToolName.SessionSpawn,
+  AssistantToolName.SessionList,
+  AssistantToolName.SessionSend,
+  AssistantToolName.SessionRead,
+  AssistantToolName.SessionWait,
+  AssistantToolName.SessionWaitCancel,
+  AssistantToolName.SuggestDevelopment,
+  assistantToolName(listProjectsOp.id),
+  AssistantToolName.ReadAttachment,
+  McpToolName.Recall,
+  McpToolName.UserSkill,
+]);
+const deferred = new Set(
+  DEFINITIONS.flatMap((group) => group.tools.map(nameOf)).filter(
+    (name) => name !== AssistantToolName.DelegateWork && !direct.has(name),
+  ),
 );
-export const isDeferred = (name: string) => pilot.has(name);
+export const isDeferred = (name: string) => deferred.has(name);
 
 function linkTools(tools: readonly GuideTool[]) {
   const byName = new Map<string, GuideTool>();

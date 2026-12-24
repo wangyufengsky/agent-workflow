@@ -977,3 +977,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | `PATCH /mcp-servers/:id` | `mcpServers.update` | 修改配置或启停；省略 `env` / `headers` 保持原凭据不变，传空对象清空 | 写 |
 | `DELETE /mcp-servers/:id` | `mcpServers.delete` | 删除服务器及关联凭据，返回 204 | 高风险 |
 | `POST /mcp-servers/:id/test` | `mcpServers.test` | 实时建立 MCP 客户端连接并列出工具，返回 `{ ok: true, tools, latencyMs }`；失败脱敏返回 502 `MCP_SERVER_CONNECT_FAILED` | 读 |
+
+### 开发角色的内置方法
+
+`DevelopmentAgentDTO.builtinSkillNames?: string[]` 由服务端按角色可见的业务工具推导，适用于内置角色和自定义角色。缺少该字段的旧响应仍可显示目录。与 `skills/catalog` 中的助手可用项取交集，只用于显示。实际发送、目录查询和调用仍各自校验身份与范围。切换角色后不可用的手选条目在写消息前返回 409，原草稿可以修改。

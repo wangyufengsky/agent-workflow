@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { createProject, deferredAppTool, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 // The assistant's charts (35, V-04): drawn from the `chart` entries of the message stream, kept across a reload.
 // The file name sorts after onboarding.browser.spec.ts, which needs the shared backend without any project.
@@ -35,9 +35,9 @@ test('助手画饼图与流程图：读数与读屏数据，刷新后仍在；�
   const project = await createProject(request, null);
   await queueAssistantTurn(request, [
     // A pie with two series is refused; the model corrects it.
-    appTool('show_chart', { ...PIE, series: [...PIE.series, { name: '上周', values: [1, 1, 1] }] }),
-    appTool('show_chart', PIE),
-    appTool('show_flowchart', FLOW),
+    deferredAppTool('show_chart', { ...PIE, series: [...PIE.series, { name: '上周', values: [1, 1, 1] }] }),
+    deferredAppTool('show_chart', PIE),
+    deferredAppTool('show_flowchart', FLOW),
     { type: 'text', text: '本周 10 个任务里 7 个已完成。' },
   ]);
 

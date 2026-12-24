@@ -9,6 +9,8 @@ import {
   builtinSkillId,
   createConversationOp,
   createSkillOp,
+  ErrorCode,
+  MCP_APP_TOOLS,
   McpToolName,
   RECALL_PAGE_MAX_CHARS,
   ServerEventType,
@@ -159,6 +161,10 @@ it('中等大小的多份包共用预算，小上下文的用户包和内置包�
   expect(full).not.toContain('指third');
   expect(Buffer.byteLength(full)).toBeLessThan(USER_SKILL_PROMPT_MAX_BYTES + 2_048);
   const builtin = SkillName.TaskRequirement;
+  const mixed = await send('opencode/fake-model', [...skillIds.slice(0, 2), builtinSkillId(builtin)]);
+  expect(mixed).toContain('指first');
+  expect(mixed).toContain('指second');
+  expect(mixed).toContain('# Writing the requirement');
   const chosen = [...skillIds.slice(0, 1), builtinSkillId(builtin)];
   const model = t.fake.models[1];
   if (!model) throw new Error('Missing second model');
@@ -166,16 +172,24 @@ it('中等大小的多份包共用预算，小上下文的用户包和内置包�
   t.fake.enqueue(
     script()
       .callAppTool(McpToolName.UserSkill, { action: 'load', name: 'first' })
-      .callAppTool(McpToolName.UserSkill, { action: 'load', name: builtin }),
+      .callAppTool(McpToolName.UserSkill, { action: 'load', name: builtin })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: builtin }),
   );
   const narrow = await send('opencode/fake-model-2', chosen);
   expect(narrow).not.toMatch(/指first|# Writing the requirement/);
   expect(narrow).toContain('Required: first (v1)');
-  expect(narrow).toContain(`Required: ${builtin} (v1)`);
+  expect(narrow).toContain(`Required built-in guide: ${builtin} (v1)`);
+  expect(narrow).not.toContain(`Required: ${builtin}`);
+  expect(narrow).toMatch(/Required user packages? via user_skill/);
+  expect(narrow).toContain('app_tools describe');
   expect(t.fake.toolCalls.map((c) => c.result)).toMatchObject([
     { content: expect.stringContaining('指first') },
-    { content: expect.stringContaining('# Writing the requirement'), files: [] },
+    { code: ErrorCode.McpToolNotAllowed },
+    { guide: expect.stringContaining('# Writing the requirement') },
   ]);
+  const builtinOnly = await send('opencode/fake-model', [builtinSkillId(SkillName.DesignGitReview)]);
+  expect(builtinOnly).toContain('gitReviews_get');
+  expect(builtinOnly).not.toContain('agent-workflow-app_');
 });
 
 it('旧快照的全量工具成本不会挤掉本轮必读包，仍保留旧工具返回正文的占用', async () => {

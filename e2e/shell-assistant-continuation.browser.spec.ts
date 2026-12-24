@@ -1,12 +1,12 @@
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { createProject, deferredAppTool, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 test('超限后续接项目对话、选择附件、回看来源并编辑后发送', async ({ page, request }, testInfo) => {
   await patchSettings(request, { 'ui.theme': 'codex', 'assistant.alwaysAllow': [] });
   const project = await createProject(request, null);
   await queueAssistantTurn(request, [
-    appTool('projects_update', { id: project.id, checkCommand: 'pnpm test' }),
+    deferredAppTool('projects_update', { id: project.id, checkCommand: 'pnpm test' }),
     { type: 'text', text: '已确认使用 SQLite。' },
   ]);
   await queueAssistantTurn(request, [{ type: 'error', name: 'ContextOverflowError', message: 'context too long' }]);

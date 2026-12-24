@@ -1,7 +1,7 @@
 import {
   AppError,
   AssistantToolName,
-  assistantInputSchema,
+  assistantOperationInput,
   assistantToolName,
   type BuiltinSkillDTO,
   createTaskOp,
@@ -24,8 +24,7 @@ import { appCallInput, appEntries, discover, invalidArguments, rejectMetadata } 
 import type { Confirmations } from './assistant.confirmations.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import type { Conversation } from './assistant.repo.ts';
-import { assistantTaskInputSchema } from './assistant.task-input.ts';
-import { createToolGuides, isDeferred } from './assistant.tool-guides.ts';
+import { createToolGuides, isDeferred, TOOL_GUIDE_MAX_BYTES } from './assistant.tool-guides.ts';
 
 export type AssistantToolContext = {
   conversation: Conversation;
@@ -84,7 +83,7 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
           (contract.id === createTaskOp.id
             ? ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds. For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId. Omit workflowId to select the built-in functional test directly. Put expected behavior in requirement. The conversation approval mode applies to each test scope.'
             : ''),
-        input: contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract),
+        input: assistantOperationInput(contract),
         async handler(given, { conversation, signal }) {
           const input = deps.completions.get(contract.id)?.(given) ?? given;
           await deps.prechecks.get(contract.id)?.(conversation.id, input);
@@ -157,6 +156,7 @@ export function createAssistantToolRegistry(
 ): McpTools & {
   permits(name: string): boolean;
   catalog(): readonly Tool[];
+  preload(conversation: Conversation, name: string, maxBytes: number): string;
   visible(conversationId?: string): readonly Tool[];
 } {
   const { log } = deps;
@@ -196,8 +196,25 @@ export function createAssistantToolRegistry(
     return conversation;
   }
 
+  function discoverFor(mayUse: (name: string) => boolean, input: Record<string, unknown>, preloadBytes?: number) {
+    guides ??= createToolGuides(catalog(), deps.builtin());
+    const visible = new Set(
+      tools.filter((t) => t.name !== AssistantToolName.DelegateWork && mayUse(t.name)).map((t) => t.name),
+    );
+    return discover(guides, input, {
+      visible,
+      direct,
+      maxBytes: preloadBytes ?? TOOL_GUIDE_MAX_BYTES,
+      preload: preloadBytes !== undefined,
+    });
+  }
   return {
     catalog,
+    preload(conversation, name, maxBytes) {
+      // 手选内置方法也从当前权限的目录取，不能经 user_skill 取得未裁剪的原文。
+      const result = discoverFor(deps.toolScope(conversation, true), { action: 'describe', query: name }, maxBytes);
+      return JSON.stringify(result);
+    },
     permits: (name) => direct.has(name) || wrappers.has(name),
     list: () => advertised.map(definition),
     visible(id) {
@@ -224,16 +241,7 @@ export function createAssistantToolRegistry(
         if (!mayUse(entry)) throw unavailable();
         signal?.throwIfAborted();
         if (entry === MCP_APP_TOOLS) {
-          guides ??= createToolGuides(catalog(), deps.builtin());
-          const visible = new Set(
-            tools.filter((t) => t.name !== AssistantToolName.DelegateWork && mayUse(t.name)).map((t) => t.name),
-          );
-          const result = discover(guides, rest, {
-            visible,
-            direct,
-            maxBytes: 16 * 1024,
-            skills: new Set(['git-review']),
-          });
+          const result = discoverFor(mayUse, rest);
           log.info({ tool: entry, conversationId: conversation.id }, 'assistant tool called');
           return toolResult(result);
         }

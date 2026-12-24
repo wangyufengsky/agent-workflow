@@ -19,15 +19,21 @@ import { scopedRules } from '../permissions/index.ts';
 import type { SkillsService } from '../skills/index.ts';
 import type { Conversation } from './assistant.repo.ts';
 
+export function roleMayCall(name: string, role: DevelopmentRole) {
+  return role === DevelopmentRole.Build || developmentReadMcp.some((tool) => tool === name);
+}
+
+export function mayUseSkill(skill: SkillRef, agent: DevelopmentAgentDTO | undefined) {
+  return !skill.id.startsWith('builtin:') || !agent || agent.builtinSkillNames?.includes(skill.name) === true;
+}
+
 export function mayCall(
   name: string,
   kind: DevelopmentWorkspaceKind | undefined,
   agent: DevelopmentAgentDTO | undefined,
 ) {
   if (kind === undefined) return name !== AssistantToolName.DelegateWork;
-  if (!agent) return false;
-  if (agent.role !== DevelopmentRole.Build) return developmentReadMcp.some((tool) => tool === name);
-  return true;
+  return agent !== undefined && roleMayCall(name, agent.role);
 }
 
 export function agentName(agent: DevelopmentAgentDTO | undefined) {

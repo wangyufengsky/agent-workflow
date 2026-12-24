@@ -13,6 +13,16 @@ import { developmentDeliverySchema, openDevelopmentConversationSchema } from '..
 import { readWebsiteRequestSchema } from '../api/browser.ts';
 import { browserScreenshotInputSchema } from './browser.ts';
 
+/** 主会话可由功能测试范围选择工作流，审批档位来自当前会话。 */
+export const assistantTaskInputSchema = createTaskOp.input
+  .omit({ permissionMode: true })
+  .partial({ workflowId: true })
+  .strict();
+
+export function assistantOperationInput(contract: OperationContract) {
+  return contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract);
+}
+
 /** `get_current_time` (15 §3): the user's local time, so the model can answer「明天几号」without guessing. */
 export const getCurrentTimeInputSchema = z.object({});
 

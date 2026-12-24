@@ -49,7 +49,7 @@
 ```
 
 - 生成函数 `buildOpencodeConfig`（`modules/opencode/opencode.config.ts`）；agent 的 `prompt` 为 `packages/builtin/prompts/protocol-*.md`，插件路径为构建出的 `agent-workflow-bridge.js`（打包后在 `Resources/opencode-plugin/`，源码运行时在 `packages/opencode-plugin/dist/`）。
-- skill（41）：`skills.paths` 指向应用自带的 skill 目录（`AppConfig.skillsDir`，打包后在 `Resources/skills/`，源码运行时在 `packages/builtin/skills/`）。每个 agent 的权限加 `skill` 白名单，由 `opencode.config.ts` 的 `AGENT_SKILLS` / `ASSISTANT_SKILLS` 生成：有 skill 时为 `{ "*": "deny", "<skill>": "allow", … }`（拒绝全部的规则在最前），没有时为 `"deny"`（opencode 去掉 `skill` 工具）；桌宠的 `"*": "deny"` 已包含它。启动 opencode 时始终设 `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`（D207），用户与项目的 `.claude/skills`、`.agents/skills` 不被扫描。
+- skill（41）：`skills.paths` 指向应用自带的 skill 目录（`AppConfig.skillsDir`，打包后在 `Resources/skills/`，源码运行时在 `packages/builtin/skills/`）。执行端原生 `skill` 白名单由 `AGENT_SKILLS` 生成。主会话关闭原生 `skill`，用 `app_tools` 加载按本轮权限筛选的 `ASSISTANT_SKILLS`。执行端有 skill 时为 `{ "*": "deny", "<skill>": "allow", … }`（拒绝全部的规则在最前），没有时为 `"deny"`（opencode 去掉 `skill` 工具）；桌宠的 `"*": "deny"` 已包含它。启动 opencode 时始终设 `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`（D207），用户与项目的 `.claude/skills`、`.agents/skills` 不被扫描。
 - ripgrep（D213）：opencode 的 `skill`、`grep`、`glob` 工具调用 rg，找不到时从 GitHub 下载。打包后的应用把自带的 `Resources/ripgrep/` 追加到 opencode 的 `PATH` 末尾（`AppConfig.ripgrepDir`，由 `AW_RIPGREP_DIR` 传入；Windows 上沿用原有的 `Path` 变量名，`platform.ts` 的 `pathAppending`），用户自己装的 rg 仍然优先。
 - 每个 agent 的权限 deny 另一套 MCP 的工具（`agent-workflow-app_*` / `agent-workflow_*`）：opencode 去掉被整体 deny 的工具，执行任务的会话看不到几十个助手工具，助手也看不到执行工具；即使调用了，归属也会失败（12 §3、15 §2）。
 - 执行 MCP 的 `tools/list` 和工具页展示完整目录。新建任务节点与专员会话时，后端按执行注册表的尝试类型、将启动的角色、功能测试阶段和浏览器提交要求，在原会话权限之后逐项拒绝无权调用的 `agent-workflow_<name>`。不改原生工具、外部 MCP 或角色已有的拒绝项。收到调用后仍按真实会话、当前尝试状态、角色和业务范围重新校验。工具定义可见并不代表通过业务授权。
@@ -671,17 +671,17 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 | action | 行为 |
 | --- | --- |
 | list | 只列本轮可见包的名称、说明、版本。 |
-| load | 按 name 获取固定版本的正文和包内相对路径清单。自动候选在首次实际使用时记入历史。旧任务仅有正文快照时以及本轮手选的内置指令均可分页读正文，返回空文件清单，不能据此读取其他目录或执行脚本。 |
+| load | 按 name 获取固定版本的正文和包内相对路径清单。自动候选在首次实际使用时记入历史。旧任务仅有正文快照时可分页读正文，返回空文件清单，不能据此读取其他目录或执行脚本。 |
 | read | 按 name 和 path 读取清单中的文本原件。二进制资源留给包内脚本。 |
 | run | 按 name、path、interpreter 和可选的参数数组 args 执行。解释器直接接收文件路径和各项参数。脚本在临时版本副本中执行。开发助手的 AW_WORK_DIR 指向当前工作树，AW_OUTPUT_DIR 指向本对话的产物目录。通用助手两者都指向本对话的产物目录，任务节点两者都指向任务目录。返回实际输出目录、标准输出和标准错误。 |
 
 `load` 和 `read` 都接受 `offset`。未读完时返回 `nextOffset`、全文长度 `totalChars` 和可直接传给同一工具的 `nextCall`，包含原 `action`、`name` 和下一页的 `offset`，读文件时还保留 `path`。长度和偏移均按 UTF-16 码元计，偏移从 0 开始。指令正文已去掉 YAML 头，不能把正文偏移用于读取原始文件。
 
-手选和任务绑定共用[首包预算](41-skills.md#122-使用和执行)。新任务的角色授权包标为 Optional，按当前步骤需要调用 `load`。仅查看 `list` 不计入加载记录。标为 Required 的包保留名称、固定版本和续读方法，须在执行相应操作前通过 `load` 读完指令。已选内置指令取应用内的正文快照，未选择的内置包仍按 OpenCode 原生白名单加载。
+手选和任务绑定共用[首包预算](41-skills.md#122-使用和执行)。新任务的角色授权包标为 Optional，按当前步骤需要调用 `load`。仅查看 `list` 不计入加载记录。标为 Required 的包保留名称、固定版本和续读方法，须在执行相应操作前通过 `load` 读完指令。主会话手选的内置指令和主动查询共用 `app_tools describe`。用户包的 `list/load` 不提供内置资料，`read/run` 也不接受内置路径。
 
 只读角色能读绑定资料，无权执行。可执行的助手与任务执行者复用现有授权档位。完全访问可直接执行，其他档位没有匹配授权时显示版本、命令和输出目录。会话授权匹配具体包、版本、解释器、参数与目录。取消时关闭对应申请并向执行进程发送中止信号。执行副本避免脚本原地改写库内资源，本机进程仍拥有用户权限。开发工具继承应用已加载的用户启动环境，应用保留变量与桌面令牌不会传给脚本。
 
-OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同名文件时，桥接插件将保留名的描述、路径与成功调用的正文固定为应用安装目录内的条目。用户包不会加入原生白名单，未放开 `external_directory`。
+执行端 OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同名文件时，桥接插件将保留名的描述、路径与成功调用的正文固定为应用安装目录内的条目。用户包不会加入原生白名单，未放开 `external_directory`。
 
 ## Excel 批量计算（OF-08 至 OF-10）
 
@@ -760,15 +760,17 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 确认保存补齐后的业务参数和仅服务端持有的复核依据。提交核对索引，交付核对相关引用、策略和目的地，清理核对任务树清单。主目录放行记录不扩展到隔离目录，跨检出写入另行确认。旧卡保留原主目录语义。
 
-## 主会话按需发现和执行（57 U2b）
+## 主会话按需发现和执行（57 U2b、U3）
 
-`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。试点迁移 `gitReviews_list`、`gitReviews_get`、`gitReviews_start`、`gitReviews_stop`。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
+`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。角色仍可收窄范围。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
 
 | 入口 | 允许的参数 | 结果 |
 | --- | --- | --- |
 | `app_tools` | 严格对象 `{action:"search",query:string}`，空查询列主题 | 当前范围的 `items`，每项有名称和说明。需要缩小范围时有 `narrow:true` |
 | `app_tools` | `{action:"describe",query:string}`，主题、内置方法或工具名 | `guide` 与按需工具的 `tools`，逐项含原 `name`、完整 `inputSchema`，说明视预算提供。可见直连项仅在 `direct` 中列名。超出预算按主题收窄，单项仍放不下则明确失败 |
 | `app_call` | `{name:string,args:object}`，每次一个精确的业务短名 | 原业务值与确认、错误、文件、媒体或异步回执。允许首次或跨轮直接调用已知参数，不要求先取定义 |
+
+单次目录回复按 UTF-8 JSON 计，最多 32 KiB。主题过大时保留按单项继续查询的入口，单项定义不会截断或分页。指令中的其他操作同样遵守角色投影，查询不运行任何业务。手选内置方法首轮有独立软预算，余量不足时保留其必读名称与 `describe` 指引。
 
 例如 `{"action":"describe","query":"git-review"}` 可取回审查说明。同项目对话用 `{"name":"gitReviews_list","args":{}}` 实时查询历史。用 `{"name":"gitReviews_start","args":{"target":{"kind":"worktree"}}}` 审查当前工作区，明确选择另一处时在 target 内传 workspaceId 或 main。嵌套字段拼写错误必须拒绝，不得丢失后改到主目录。
 

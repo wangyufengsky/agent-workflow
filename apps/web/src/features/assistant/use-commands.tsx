@@ -66,11 +66,21 @@ export function useCommands(
       },
     })),
   ];
-  const slash = useSlashSkills(input, text, setText, skillIds, setSkillIds, enabled, projectId, {
-    items,
-    error: custom.error,
-    pending: custom.isPending,
-  });
+  const slash = useSlashSkills(
+    input,
+    text,
+    setText,
+    skillIds,
+    setSkillIds,
+    enabled,
+    projectId,
+    {
+      items,
+      error: custom.error,
+      pending: custom.isPending,
+    },
+    c?.agent,
+  );
   if (!choice || choice.owner !== c?.id) return slash;
   const { command, args } = choice;
   const rendered = renderCommand(command.template, args);

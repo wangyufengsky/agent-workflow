@@ -240,7 +240,7 @@ it('会话自行创建、列表、暂停、修改、恢复、完成与删除计�
   t.fake.enqueue(script().callDeferredTool(Tool.SessionScheduleManage, { action: 'complete', scheduleId: item.id }));
   await wake(2 * minute);
   expect(t.fake.prompts.at(-1)?.text).toBe(
-    `[Scheduled task: updated (id=${item.id})]\nverify\n(If the goal is achieved, call session_schedule_manage with action="complete" to end this schedule.)`,
+    `[Scheduled task: updated (id=${item.id})]\nverify\n(If the goal is achieved, use app_call for session_schedule_manage with action="complete" to end this schedule.)`,
   );
   expect((await list(id)).schedules).toMatchObject([
     { status: 'completed', lastRunAt: clock.now(), runCount: 1, nextRunAt: null },

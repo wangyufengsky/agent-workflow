@@ -530,7 +530,7 @@ describe('助手消息的附件（30 §5）', () => {
     });
     await say(other.id, '读一下销售表');
     expect(t.fake.prompts.find((p) => p.text.includes('哪个区域卖得最多'))?.text).toContain(
-      '`agent-workflow-app_query_sheet`',
+      'app_call for `query_sheet`',
     );
     expect(deferredResult('query_sheet')).toMatchObject({
       isError: false,

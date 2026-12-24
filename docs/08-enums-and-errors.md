@@ -857,3 +857,5 @@ class AppError extends Error {
 ## 工作树选择（57C）
 
 `GitCheckoutKind` 定义在 `enums/git.ts`。`main` 为登记的项目主目录，`workspace` 必须带所属项目可用的助手工作区 ID。选错项目、换目录、改变待批范围及受保护的分支切换沿用 `ASSISTANT_WORKSPACE_UNAVAILABLE`，争用写权沿用 `ASSISTANT_WORKSPACE_BUSY`。
+
+- 主会话内置方法对当前角色不可见时，手选发送返回 `SKILL_ASSISTANT_DISABLED`（409），不会先写用户消息或启动回合。模型按名称探查无权使用的方法仍返回 `MCP_TOOL_NOT_ALLOWED`。

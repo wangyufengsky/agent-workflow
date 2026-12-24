@@ -14,7 +14,7 @@
   box-shadow: var(--shadow-card);
   border-radius: 10px;
   padding: 6px;
-  max-height: min(45vh, 320px);
+  max-height: min(55vh, 480px);
   overflow: auto;
 }
 .heading {

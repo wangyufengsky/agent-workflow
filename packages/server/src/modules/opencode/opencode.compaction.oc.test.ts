@@ -79,7 +79,10 @@ async function scripted(req: IncomingMessage, res: ServerResponse) {
             index: 0,
             id: 'call_time',
             type: 'function',
-            function: { name: 'agent-workflow-app_get_current_time', arguments: '{}' },
+            function: {
+              name: 'agent-workflow-app_app_call',
+              arguments: JSON.stringify({ name: 'get_current_time', args: {} }),
+            },
           },
         ],
       }

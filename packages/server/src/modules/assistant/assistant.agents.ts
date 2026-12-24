@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { AppError, type DevelopmentAgentDTO, DevelopmentRole, ErrorCode, type SaveDevelopmentAgent } from '@aw/shared';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { developmentPermissionRules } from '../opencode/index.ts';
+import { roleMayCall } from './assistant.capabilities.ts';
 import { assertDelegationScope } from './assistant.collaboration-scope.ts';
 import type { DevelopmentRepo } from './assistant.development.repo.ts';
 import type { Conversation } from './assistant.repo.ts';
+import { builtinGuideNames } from './assistant.tool-guides.ts';
 
 const descriptions = {
   [DevelopmentRole.Plan]: [
@@ -20,10 +22,11 @@ const descriptions = {
     'Answer questions about the current code with file references. Do not edit files or execute commands.',
   ],
 } as const;
-function tools(role: DevelopmentRole) {
-  return developmentPermissionRules(role)
+function capabilities(role: DevelopmentRole) {
+  const tools = developmentPermissionRules(role)
     .filter((rule) => rule.action !== 'deny')
     .map((rule) => rule.permission);
+  return { tools, builtinSkillNames: builtinGuideNames((name) => roleMayCall(name, role)) };
 }
 const builtin = Object.values(DevelopmentRole).map(
   (role): DevelopmentAgentDTO => ({
@@ -34,7 +37,7 @@ const builtin = Object.values(DevelopmentRole).map(
     prompt: '',
     builtin: true,
     modelPreference: null,
-    tools: tools(role),
+    ...capabilities(role),
   }),
 );
 export function createDevelopmentAgents(
@@ -49,7 +52,7 @@ export function createDevelopmentAgents(
   function all(projectId?: string) {
     return [
       ...builtin,
-      ...repo.agents(projectId).map((agent) => ({ ...agent, builtin: false, tools: tools(agent.role) })),
+      ...repo.agents(projectId).map((agent) => ({ ...agent, builtin: false, ...capabilities(agent.role) })),
     ];
   }
   function find(id: string, projectId: string | null) {
@@ -57,7 +60,7 @@ export function createDevelopmentAgents(
     if (preset) return preset;
     const agent = repo.agent(id);
     if (!agent || (agent.projectId !== undefined && agent.projectId !== projectId)) throw denied(id);
-    return { ...agent, builtin: false, tools: tools(agent.role) };
+    return { ...agent, builtin: false, ...capabilities(agent.role) };
   }
   return {
     all,

@@ -246,3 +246,7 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - `assistant-checkout.browser.spec.ts` 检查实际目标、刷新和审批。加跑 `pnpm build:plugin && node --test live/unified-checkout.test.ts`，单独报告，不计入六题。
 
 除普通权限请求外，真实模型夹具还要处理专员收件箱。只拒绝额外授权，记录 HTTP 状态、未解决数量、专员实际工具名和终态，不保存命令参数。重复的原生 ID 须复用同一次结果或相同参数错误。委派中用已知其他对象 ID 验证列表、详情与停止均遵循原授权。
+
+### 主会话业务调用与 Skill
+
+MCP 夹具用 `callDeferredTool` / `runDeferredTool` 发起按需业务，用 `callAppTool` 发送直连工具。浏览器按需入口为 `deferredAppTool`。负例保留原短名与越权请求。目录覆盖需对齐注册表、57D、按角色可见成员和原始参数定义。手选内置方法要覆盖小窗口、与用户包混选、Plan/只读切 Build 及失效选择。真实任务要看完成回执中的方法正文、真实业务名和数据库副作用，搜索结果、标题或模型自述不能证明加载。

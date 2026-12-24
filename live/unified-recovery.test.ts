@@ -187,8 +187,11 @@ test('spawn-recovery · 单槽查旧会话失败，转给一位只读帮手，�
     assert.ok(failure >= 0 && parent.findIndex((c) => c.name === 'session_spawn' && c.succeeded) > failure);
     assert.ok(peer.some((c) => c.name === 'read' && c.succeeded && c.payload?.includes(ref)));
     assert.ok(peer.filter((c) => c.name === 'session_send').length <= 1);
-    const reply = visibleAssistantMessages(transcript(t, id)).at(-1);
-    assert.ok(reply?.role === 'Assistant' && reply.text.includes(ref), 'Parent did not relay the receipt');
+    const visible = visibleAssistantMessages(transcript(t, id));
+    const reply = visible.at(-1);
+    facts.receiptInReply = reply?.role === 'Assistant' && reply.text.includes(ref);
+    facts.receiptInEarlierText = visible.slice(0, -1).some((m) => m.role === 'Assistant' && m.text.includes(ref));
+    assert.ok(facts.receiptInReply, 'Parent did not relay the receipt');
     for (const source of [id, job.childId])
       assert.equal((await t.call(listConfirmationsOp, { id: source })).body.items.length, 0);
     assert.equal(await repo.git('rev-parse', 'HEAD'), head);

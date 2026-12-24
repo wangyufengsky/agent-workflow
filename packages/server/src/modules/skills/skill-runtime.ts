@@ -41,7 +41,13 @@ type ScriptAccess = {
 };
 
 /** 固定本轮可见版本。工具参数只能选名字，不能指定其他目录、版本或会话。 */
-export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsService) {
+export function createSkillRuntime(
+  snapshots: SkillSnapshot[],
+  library: SkillsService,
+  guide?: (name: string, bytes: number) => string,
+) {
+  // 助手只从 app_tools 取得内置指南，工作流原先绑定的正文快照仍按原契约处理。
+  const skills = guide ? snapshots.filter((s) => !s.id.startsWith('builtin:')) : snapshots;
   const loaded = new Set(skills.filter((skill) => !skill.automatic).map((skill) => skill.id));
   const pending = new Map<string, (reply: PermissionDecision) => void>();
   function select(name: string | undefined, context: SkillUseContext) {
@@ -118,7 +124,10 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
         },
       );
     },
-    prompt: skills.length ? library.prompt.bind(library, skills) : undefined,
+    prompt: snapshots.length
+      ? (system: string, input: Parameters<SkillsService['prompt']>[2]) =>
+          library.prompt(snapshots, system, input, guide)
+      : undefined,
     reply(id: string, reply: PermissionDecision) {
       const answer = pending.get(id);
       if (!answer) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');

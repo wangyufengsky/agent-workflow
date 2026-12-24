@@ -29,7 +29,7 @@ import type { RolesService } from '../roles/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
 import { invalidPackage } from './skill-error.ts';
 import { checkSkillLimits } from './skill-limits.ts';
-import { parseSkillMarkdown, snapshotSkill, withUserSkills } from './skill-markdown.ts';
+import { parseSkillMarkdown, snapshotSkill, withSelectedGuides, withUserSkills } from './skill-markdown.ts';
 import { discoverSkills, previewSkill } from './skill-sources.ts';
 import { createSkillVersions } from './skill-versions.ts';
 import { readBuiltinSkills } from './skills.catalog.ts';
@@ -240,6 +240,7 @@ export function createSkillsService(deps: {
         toolTokens?: number | undefined;
         signal: AbortSignal;
       },
+      guide?: (name: string, bytes: number) => string,
     ) {
       const { sessionId, directory, model, text, execution, signal } = input;
       const previous = deps.budget(sessionId);
@@ -272,10 +273,10 @@ export function createSkillsService(deps: {
         const used = history + current * rate;
         const available =
           Math.floor(limit * SOFT_BUDGET_RATIO * rate) - used - Buffer.byteLength(system) - Buffer.byteLength(text);
-        budget = Math.max(0, Math.min(budget, available));
+        budget = Math.max(0, Math.floor(available));
       }
       signal.throwIfAborted();
-      return withUserSkills(system, skills, budget);
+      return guide ? withSelectedGuides(system, skills, budget, guide) : withUserSkills(system, skills, budget);
     },
     list: () => repo.list(),
     directory: versions.directory,

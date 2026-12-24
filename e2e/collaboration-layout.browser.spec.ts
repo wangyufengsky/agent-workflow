@@ -4,9 +4,9 @@ import { expect, type Locator } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
-  appTool,
   box,
   createProject,
+  deferredAppTool,
   patchSettings,
   queueAssistantTurn,
   queueTurn,
@@ -57,7 +57,7 @@ test('已批准的工作从协作打开，窄窗能处理长标题的问题并�
       },
     ]);
     await queueAssistantTurn(request, [
-      appTool('tasks_create', { projectId: project.id, workflowId: workflow.id, requirement }),
+      deferredAppTool('tasks_create', { projectId: project.id, workflowId: workflow.id, requirement }),
       { type: 'text', text: '任务已开始。我会对照两次回调的流水号，检查入账记录。' },
     ]);
     await page.setViewportSize({ width: 1440, height: 700 });

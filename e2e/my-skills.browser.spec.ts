@@ -6,8 +6,8 @@ import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
-  appTool,
   createProject,
+  deferredAppTool,
   passReview,
   patchSettings,
   queueAssistantTurn,
@@ -139,7 +139,10 @@ test('新建和导入 Skill，按项目和角色授权，在助手里选用并�
   await expect(messages).toContainText('已按约定整理。');
 
   await queueAssistantTurn(request, [
-    appTool('open_form', { form: 'skills.create', values: { source: source('draft-report-e2e', '先核对表头。') } }),
+    deferredAppTool('open_form', {
+      form: 'skills.create',
+      values: { source: source('draft-report-e2e', '先核对表头。') },
+    }),
   ]);
   await input.fill('打开整理好的 Skill 草稿');
   await input.press('ControlOrMeta+Enter');

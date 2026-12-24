@@ -69,6 +69,7 @@ export const developmentAgentSchema = saveDevelopmentAgentSchema.extend({
   id: developmentAgentIdSchema,
   builtin: z.boolean(),
   tools: z.array(z.string()),
+  builtinSkillNames: z.array(z.string()).optional(),
 });
 export type DevelopmentAgentDTO = z.infer<typeof developmentAgentSchema>;
 export const openDevelopmentConversationSchema = z.strictObject({

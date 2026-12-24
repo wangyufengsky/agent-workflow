@@ -186,3 +186,20 @@ it('从上一版迁移时，既有助手对话仍能读取并保留为通用对�
   });
   expect((await say(app, 'old-conversation', '继续讨论')).system).toContain('General conversation (no bound project).');
 });
+
+it('本轮记忆只来自当前范围，空结果明确告知模型且不带入其他项目的内容', async () => {
+  app = await createTestApp();
+  const { project: a } = await addProject(app);
+  const { project: b } = await addProject(app);
+  const code = 'insulated-memory-label';
+  await app.call(createAssistantMemoryOp, { content: code, projectId: b.id });
+  const { body: chat } = await app.call(createConversationOp, { projectId: a.id });
+  const empty = await say(app, chat.id, '只用已保存的助手记忆。', projectPage(b.id));
+  expect(empty.system).toContain('No saved assistant memories in this scope');
+  expect(empty.system).not.toContain(code);
+  await app.call(createAssistantMemoryOp, { content: 'current-only', projectId: a.id });
+  const updated = await say(app, chat.id, '当前项目代号？');
+  expect(updated.system).toContain('current-only');
+  expect(updated.system).not.toContain(code);
+  expect(updated.system).not.toContain('No saved assistant memories');
+});

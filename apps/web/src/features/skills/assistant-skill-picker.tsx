@@ -1,4 +1,4 @@
-import { builtinSkillId, SKILL_SELECTION_MAX } from '@aw/shared';
+import { builtinSkillId, type DevelopmentAgentDTO, DevelopmentRole, SKILL_SELECTION_MAX } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -37,6 +37,7 @@ export function useSlashSkills(
   enabled = true,
   projectId?: string | null,
   commands?: Commands,
+  agent?: DevelopmentAgentDTO,
 ) {
   const [manual, showSkills] = useState(false);
   const [cursor, setCursor] = useState<number | null>(null),
@@ -59,13 +60,23 @@ export function useSlashSkills(
     .map((s) => ({ id: s.id, name: s.name, title: s.name, description: s.description }));
   const builtin = (catalog.data?.builtin ?? [])
     .filter((s) => s.assistantEnabled)
-    .map((s) => ({
-      id: builtinSkillId(s.name),
-      name: s.name,
-      title: BUILTIN_SKILL_COPY[s.name]?.title ?? s.name,
-      description: BUILTIN_SKILL_COPY[s.name]?.description ?? s.description,
-    }));
-  const all = [...user, ...builtin];
+    .map((s) => {
+      const details = BUILTIN_SKILL_COPY[s.name];
+      const copy = agent && agent.role !== DevelopmentRole.Build ? (details?.readOnly ?? details) : details;
+      return {
+        id: builtinSkillId(s.name),
+        name: s.name,
+        title: copy?.title ?? s.name,
+        description: copy?.description ?? s.description,
+      };
+    });
+  const available = (name: string) => agent?.builtinSkillNames?.includes(name) ?? true;
+  const all = [...user, ...builtin.filter((s) => available(s.name))];
+  const label = (id: string) => {
+    const original = builtin.find((s) => s.id === id);
+    if (original && !available(original.name)) return C.unavailableForRole(original.title);
+    return all.find((s) => s.id === id)?.title ?? id;
+  };
   const search = fragment?.slice(1).toLowerCase() ?? '';
   const atLimit = selected.length >= SKILL_SELECTION_MAX;
   const leading = !manual && commands && before.trimStart() === fragment ? commands : undefined;
@@ -93,7 +104,7 @@ export function useSlashSkills(
       setPosition({
         left: Math.max(4, rect.left),
         width: Math.min(rect.width, innerWidth - 8),
-        maxHeight: Math.min(320, Math.max(60, up ? above : below)),
+        maxHeight: Math.min(480, Math.max(60, up ? above : below)),
         ...(up ? { bottom: innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
       });
     };
@@ -204,9 +215,9 @@ export function useSlashSkills(
               type="button"
               className="chip"
               onClick={() => select(selected.filter((s) => s !== id))}
-              aria-label={C.remove(all.find((s) => s.id === id)?.title ?? id)}
+              aria-label={C.remove(label(id))}
             >
-              {all.find((s) => s.id === id)?.title ?? id} ×
+              {label(id)} ×
             </button>
           ))}
         </div>

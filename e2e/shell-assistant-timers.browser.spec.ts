@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { AssistantToolName as Tool } from '@aw/shared';
 import { expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { appTool, createProject, deferredAppTool, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 async function editInDrawer(page: Page) {
   await page.getByRole('button', { name: '定时任务 1', exact: true }).click();
@@ -33,7 +33,12 @@ test('取消等待，抽屉修改计划，跨全局分区恢复、跳转与删�
   await page.goto(`/?projectId=${project.id}`);
   const input = page.getByRole('textbox', { name: '告诉助手，或开始任务' });
   await queueAssistantTurn(request, [
-    appTool(Tool.SessionScheduleCreate, { title: '检查构建', prompt: '查看构建日志', kind: 'interval', spec: '30' }),
+    deferredAppTool(Tool.SessionScheduleCreate, {
+      title: '检查构建',
+      prompt: '查看构建日志',
+      kind: 'interval',
+      spec: '30',
+    }),
     appTool(Tool.SessionWait, { delaySeconds: 600, reason: '等待首次构建完成' }),
     { type: 'text', text: '已安排构建检查。' },
   ]);

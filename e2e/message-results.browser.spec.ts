@@ -5,6 +5,7 @@ import { API_BASE, AUTH } from './env.ts';
 import {
   appTool,
   createProject,
+  deferredAppTool,
   type FakeStep,
   passReview,
   patchSettings,
@@ -32,8 +33,8 @@ test('同轮两次确认合并，手动展开不受迟到的结果影响，刷�
   try {
     await patchSettings(request, { 'assistant.alwaysAllow': [], 'ui.theme': ThemeId.Codex });
     await queueAssistantTurn(request, [
-      appTool('tasks_create', draft),
-      appTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
+      deferredAppTool('tasks_create', draft),
+      deferredAppTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
       { type: 'text', text: '另一个任务 T-88 仅供参考。' },
     ]);
     await queueAssistantTurn(request, [{ type: 'text', text: '草稿已保存。' }]);
@@ -141,8 +142,8 @@ test('拒绝和执行失败留在原处，连接恢复后仍有原因和原始�
   try {
     await patchSettings(request, { 'assistant.alwaysAllow': [] });
     await queueAssistantTurn(request, [
-      appTool('projects_update', { id: project.id, checkCommand: 'npm run lint' }),
-      appTool('projects_update', { id: project.id, checkCommand: 'npm run format' }),
+      deferredAppTool('projects_update', { id: project.id, checkCommand: 'npm run lint' }),
+      deferredAppTool('projects_update', { id: project.id, checkCommand: 'npm run format' }),
       { type: 'text', text: '请分别批准检查命令。' },
     ]);
     await queueAssistantTurn(request, [{ type: 'text', text: '已取消第一项。' }]);
@@ -225,7 +226,7 @@ test('模型创建任务后原卡显示真实问题和进度，处理后更新�
     await queueTurn(request, project, { title: '修复' }, [submitResult('已核对退款金额')]);
     await queueTurn(request, project, { agent: 'aw-reviewer' }, [passReview]);
     await queueAssistantTurn(request, [
-      appTool('tasks_create', { projectId: project.id, workflowId: await bugfix(request), requirement }),
+      deferredAppTool('tasks_create', { projectId: project.id, workflowId: await bugfix(request), requirement }),
       { type: 'text', text: '任务已建立。' },
     ]);
     await page.setViewportSize({ width: 1500, height: 900 });
