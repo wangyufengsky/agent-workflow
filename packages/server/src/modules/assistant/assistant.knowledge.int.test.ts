@@ -58,9 +58,13 @@ afterEach(async () => {
   await t.close();
 });
 
-/** The app's message reaching the assistant session: the conversation gets busy again. */
+/** 标忙在重设会话权限和原生发送之前。等本次应用回合终结后才能检查实际收到的内容。 */
 const relayed = () =>
-  waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === conversationId && c.busy);
+  waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === conversationId && !c.busy && c.usage.latest?.source === 'app',
+  );
 const lastAssistantPrompt = () => t.fake.prompts.filter((p) => p.sessionId === session[MCP_SESSION_ARG]).at(-1);
 
 async function entityRefs(): Promise<unknown[]> {
