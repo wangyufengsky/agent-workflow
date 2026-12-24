@@ -471,16 +471,38 @@ it('释放独立目录后仍可把原消息中的文件快照交给任务', asyn
   const message = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage);
   const attachment = message?.data.attachments?.[0];
   if (!message || !attachment) throw new Error('Missing snapshot');
+  await runGit(
+    [
+      '-c',
+      'user.name=aw-test',
+      '-c',
+      'user.email=aw-test@example.com',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'retained version',
+    ],
+    { cwd: workspace.directory },
+  );
+  const retained = (await runGit(['rev-parse', 'HEAD'], { cwd: workspace.directory })).stdout;
   expect((await t.call(releaseDevelopmentWorkspaceOp, { id: workspace.id })).status).toBe(204);
+  await writeFile(join(repo.path, 'main-only.txt'), 'must not appear');
   const {
-    body: { revision },
+    body: { revision, ref, commit, changes },
   } = await t.call(transferTargetOp, { id, projectId, workflowId });
+  expect({ ref, commit, changes }).toEqual({ ref: workspace.branch, commit: retained, changes: [] });
+  for (const name of ['HEAD', '@', '@~1', '@{0}', 'HEAD^', 'ORIG_HEAD']) {
+    const result = await t.call(transferTargetOp, { id, projectId, workflowId, ref: name });
+    expect(result.raw.json().error.code).toBe(ErrorCode.AssistantTransferChanged);
+  }
+  expect((await t.call(transferTargetOp, { id, projectId, workflowId, ref: retained })).body.commit).toBe(retained);
   const transferred = await t.call(transferTaskOp, {
     source: { id, seq: message.seq, revision, requestId: 'history', skills: [], workspaceFiles: [] },
     task: { ...input, attachmentIds: [attachment.id] },
   });
   expect(transferred.status, transferred.raw.body).toBe(201);
   expect(transferred.body.attachments.map((item) => item.id)).toEqual([attachment.id]);
+  expect(transferred.body.git.baseCommit).toBe(retained);
 });
 
 it('从开发对话切换分支后转任务使用当前工作区的提交', async () => {

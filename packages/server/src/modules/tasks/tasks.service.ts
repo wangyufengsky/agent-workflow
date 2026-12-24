@@ -609,6 +609,14 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       // 所有异步检查结束后再核对提交标识与角色。同步事务之间不让出执行权，重复请求不会重新启动草稿。
       const transfer = confirmTransfer?.();
       if (transfer && 'existing' in transfer) return detail(transfer.existing);
+      const baseline = functionalTest?.compoundLaunch?.baseline ?? functionalTest?.moduleLaunch?.baseline;
+      // 模块运行配置按项目基准核实。工作区预览确认的提交不能被另一份基准覆盖，也不能替换它的执行环境。
+      if (transfer && baseline && transfer.baseCommit !== baseline)
+        throw new AppError(
+          ErrorCode.AssistantTransferChanged,
+          'The selected module was verified at another commit. Select its project baseline or validate changes in the workspace.',
+          { baseline, commit: transfer.baseCommit },
+        );
       const id = deps.unit.transact(() => {
         const created = lifecycle.insertDraft({
           ...(transfer && { transfer }),
@@ -632,8 +640,12 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       projectId,
       source,
       target,
+      sourceCommit,
+      targetCommit,
     }: {
       projectId: string;
+      sourceCommit: string;
+      targetCommit: string;
       source: string;
       target: string;
     }): TaskDetailDTO {
@@ -643,7 +655,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
         workflowId: workflow.id,
         ...mergeTaskText(source, target),
         baseBranch: target,
-        mergeSource: source,
+        merge: { sourceCommit, targetCommit },
       });
       lifecycle.start(id);
       return detail(id);

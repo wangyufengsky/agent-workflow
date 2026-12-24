@@ -116,6 +116,7 @@ export type AssistantModuleDeps = Omit<
   schedules: SchedulesService;
   initiatives: InitiativesService;
   gitReviews: GitReviewsService;
+  pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
   team: TeamService;
   browser: BrowserService;
   imageAnalysis: ImageAnalysis;

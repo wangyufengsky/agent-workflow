@@ -63,6 +63,7 @@ export type ProjectsServiceDeps = {
   hosting: HostingEndpoints;
   /** Global tokens used when the project has none of its own (D155). */
   hostingAccounts: HostingAccountsService;
+  managedCheckout(directory: string): boolean;
 };
 
 /** Fallback slug for names with no ASCII letters or digits (e.g. Chinese names). */
@@ -160,6 +161,7 @@ export function createProjectsService({
   databases,
   hosting,
   hostingAccounts,
+  managedCheckout,
 }: ProjectsServiceDeps) {
   const repo = createProjectsRepo(db);
 
@@ -226,7 +228,7 @@ export function createProjectsService({
   }
 
   function assertNotAdded(repoPath: string): void {
-    if (repo.findByRepoPath(repoPath) !== undefined) {
+    if (repo.findByRepoPath(repoPath) !== undefined || managedCheckout(repoPath)) {
       throw new AppError(ErrorCode.ProjectAlreadyExists, 'Repository already added', { repoPath });
     }
   }
@@ -261,6 +263,17 @@ export function createProjectsService({
     list: (): ProjectDTO[] => repo.list(),
     /** The stored project, without the remote inference of `get`. */
     getRecord: require,
+    /** 历史上可能把受管检出另存成独立项目。保留项目记录，但不能据此绕过工作树归属。 */
+    getRepository(id: string) {
+      const project = require(id);
+      if (managedCheckout(project.repoPath))
+        throw new AppError(
+          ErrorCode.AssistantWorkspaceUnavailable,
+          'The repository is managed by another workspace or task',
+          { id },
+        );
+      return project;
+    },
     hasDirectory: (directory: string) => !!repo.findByRepoPath(directory),
 
     get: (id: string): Promise<ProjectDetailDTO> => detail(require(id)),
@@ -371,6 +384,8 @@ export function createProjectsService({
       return detail(require(id));
     },
 
+    // 确认远端操作只需解析实际仓库和凭据来源，无需取出令牌。
+    hostingTarget: (id: string) => resolveHosting(require(id)),
     findHosting,
 
     /** The project's platform signed in (D155); HOSTING_NOT_CONFIGURED when it has no token, own or global. */

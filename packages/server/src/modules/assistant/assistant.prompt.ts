@@ -1,4 +1,4 @@
-import { DevelopmentRole, DevelopmentWorkspaceKind } from '@aw/shared';
+import { DevelopmentRole } from '@aw/shared';
 import { deliveryInstruction } from './assistant.delivery.ts';
 import type { TurnContext } from './assistant.turn-context.ts';
 
@@ -30,8 +30,10 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
     } else {
       sections.push('Use native read tools. Do not edit, run commands or delegate writes.');
     }
-    if (kind === DevelopmentWorkspaceKind.Isolated)
-      sections.push('The Git workbench still targets the main checkout. Use native tools here for local changes.');
+    if (agent.role === DevelopmentRole.Build)
+      sections.push(
+        'Local Git tools use the current workspace by default. Omit the project ID and checkout here. Use worktrees_list for other targets. Uncommitted specialist reviews are still main-only.',
+      );
     if (agent.prompt) sections.push(agent.prompt);
   } else {
     sections.push('No development workspace is active. The files directory is only for conversation outputs.');

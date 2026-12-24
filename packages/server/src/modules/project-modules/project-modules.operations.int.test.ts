@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   AttemptStatus,
   createTaskOp,
+  DevelopmentWorkspaceKind,
   defaultProjectModuleOp,
   ErrorCode,
   FUNCTIONAL_TEST_NODE,
@@ -16,6 +17,7 @@ import {
   getTaskOp,
   MCP_SESSION_ARG,
   McpToolName,
+  openDevelopmentConversationOp,
   type ProjectModuleRun,
   rediscoverProjectModulesOp,
   ServerEventType,
@@ -23,16 +25,52 @@ import {
   startTaskOp,
   stopProjectModuleRunOp,
   TaskStatus,
+  transferTargetOp,
+  transferTaskOp,
 } from '@aw/shared';
 import { execa } from 'execa';
 import { expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
-import { createTestApp } from '../../../test/helpers/app.ts';
+import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
 import { host } from '../../core/platform.ts';
+
+async function expectDifferentBaselineRefused(t: TestApp, task: unknown, projectId: string, workflowId: string) {
+  const chat = (await t.call(openDevelopmentConversationOp, { projectId, kind: DevelopmentWorkspaceKind.Isolated }))
+    .body;
+  if (!chat.workspace) throw new Error('Expected isolated transfer source');
+  await execa(
+    'git',
+    [
+      '-c',
+      'user.name=AW',
+      '-c',
+      'user.email=aw@example.com',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'workspace-only baseline',
+    ],
+    { cwd: chat.workspace.directory },
+  );
+  const preview = await t.call(transferTargetOp, { id: chat.id, projectId, workflowId });
+  expect(preview.status).toBe(200);
+  const transfer = await t.call(transferTaskOp, {
+    source: {
+      id: chat.id,
+      revision: preview.body.revision,
+      requestId: 'transfer-module',
+      skills: [],
+      workspaceFiles: [],
+    },
+    task: createTaskOp.input.parse(task),
+  });
+  expect(transfer.raw.json().error.code).toBe(ErrorCode.AssistantTransferChanged);
+}
 
 const JAVA = `import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -164,6 +202,7 @@ it.skipIf(!(await usableJava()))(
         start: false,
         functionalTest: { target: '/health', writes: [], caseAttachmentIds: [], moduleSelection },
       };
+      await expectDifferentBaselineRefused(t, taskInput, project.id, taskInput.workflowId);
       const created = await t.call(createTaskOp, taskInput);
       expect(created.status).toBe(201);
       const pinned = {
@@ -448,10 +487,9 @@ it('discovers shared and local IDEA Compound members and pins a validated servic
     const selection = { compoundId: stack.id, fingerprint: stack.fingerprint, targetServiceId: upstream.id };
     const draft = { projectId: project.id, workflowId: workflow, requirement: 'Test upstream', start: false };
     const functionalTest = { target: '/', writes: [], caseAttachmentIds: [] };
-    const created = await t.call(createTaskOp, {
-      ...draft,
-      functionalTest: { ...functionalTest, compoundSelection: selection },
-    });
+    const taskInput = { ...draft, functionalTest: { ...functionalTest, compoundSelection: selection } };
+    await expectDifferentBaselineRefused(t, taskInput, project.id, workflow);
+    const created = await t.call(createTaskOp, taskInput);
     expect(created.status).toBe(201);
     expect((await t.call(getTaskOp, { id: created.body.id })).body.functionalTest).toMatchObject({
       compoundSelection: selection,

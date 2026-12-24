@@ -37,6 +37,7 @@ export type LocalMergeInput = {
   /** Setting `git.commitIdentity` (D227). */
   identity: CommitIdentity | null;
   reviewedDocuments?: NonNullable<ArtifactVersion['repository']>[] | undefined;
+  acquireWrite?: (directory: string) => () => void;
 };
 
 export type MergeOutcome =
@@ -195,18 +196,28 @@ function inTargetWorktree(
   target: string,
   ready: (holder: string) => Promise<void>,
   merge: (dir: string) => Promise<MergeOutcome>,
+  revalidate?: () => Promise<void>,
+  acquireWrite?: (directory: string) => () => void,
 ): Promise<MergeOutcome> {
   return locks.run(repoPath, async () => {
+    await revalidate?.();
     const holder = await targetHolder(repoPath, target);
     if (holder !== undefined) {
-      await ready(holder);
-      return merge(holder);
+      const release = acquireWrite?.(holder);
+      try {
+        await ready(holder);
+        await revalidate?.();
+        return await merge(holder);
+      } finally {
+        release?.();
+      }
     }
     const parent = await mkdtemp(join(tmpdir(), 'aw-merge-'));
     const dir = join(parent, 'target');
     try {
       await runGit(['worktree', 'add', '--quiet', dir, target], { cwd: repoPath });
       try {
+        await revalidate?.();
         return await merge(dir);
       } finally {
         await runGit(['worktree', 'remove', '--force', dir], { cwd: repoPath });
@@ -257,6 +268,8 @@ export function mergeLocally(locks: RepoLocks, input: LocalMergeInput): Promise<
       const outcome = await mergeIn(dir, input);
       return outcome.merged ? { ...outcome, diffBase } : outcome;
     },
+    undefined,
+    input.acquireWrite,
   );
 }
 
@@ -268,8 +281,14 @@ export function mergeAsUser(
   locks: RepoLocks,
   input: { repoPath: string; source: string; target: string; strategy: GitMergeStrategy; message: string },
   ready: (holder: string) => Promise<void>,
+  revalidate?: () => Promise<void>,
 ): Promise<MergeOutcome> {
-  return inTargetWorktree(locks, input.repoPath, input.target, ready, (dir) =>
-    mergeOrSquash(dir, input.source, input.strategy === GitMergeStrategy.Squash, input.message, USER),
+  return inTargetWorktree(
+    locks,
+    input.repoPath,
+    input.target,
+    ready,
+    (dir) => mergeOrSquash(dir, input.source, input.strategy === GitMergeStrategy.Squash, input.message, USER),
+    revalidate,
   );
 }

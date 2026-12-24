@@ -1,28 +1,11 @@
 import {
   AppError,
   AssistantToolName,
-  assistantToolName,
   DEVELOPMENT_AGENT_NAME,
   type DevelopmentAgentDTO,
   DevelopmentRole,
-  DevelopmentWorkspaceKind,
+  type DevelopmentWorkspaceKind,
   ErrorCode,
-  gitBranchesOp,
-  gitChangeFileOp,
-  gitChangesOp,
-  gitCommitOp,
-  gitCreateBranchOp,
-  gitCreateCommitOp,
-  gitDiffFileOp,
-  gitDiffOp,
-  gitFileOp,
-  gitLogOp,
-  gitPullOp,
-  gitStageOp,
-  gitStatusOp,
-  gitSwitchBranchOp,
-  gitTreeOp,
-  gitUnstageOp,
   modelEfforts,
   OPENCODE_ASSISTANT_AGENT,
   type PermissionRule,
@@ -36,28 +19,6 @@ import { scopedRules } from '../permissions/index.ts';
 import type { SkillsService } from '../skills/index.ts';
 import type { Conversation } from './assistant.repo.ts';
 
-// 旧工作台的这些操作只认主目录。移交给工作树解析器前不能在隔离会话中代替当前目录执行。
-const mainOnlyOperations = new Set(
-  [
-    gitStatusOp,
-    gitBranchesOp,
-    gitChangesOp,
-    gitChangeFileOp,
-    gitLogOp,
-    gitCommitOp,
-    gitDiffOp,
-    gitDiffFileOp,
-    gitTreeOp,
-    gitFileOp,
-    gitStageOp,
-    gitUnstageOp,
-    gitCreateCommitOp,
-    gitPullOp,
-    gitCreateBranchOp,
-    gitSwitchBranchOp,
-  ].map((op) => assistantToolName(op.id)),
-);
-
 export function mayCall(
   name: string,
   kind: DevelopmentWorkspaceKind | undefined,
@@ -66,7 +27,7 @@ export function mayCall(
   if (kind === undefined) return name !== AssistantToolName.DelegateWork;
   if (!agent) return false;
   if (agent.role !== DevelopmentRole.Build) return developmentReadMcp.some((tool) => tool === name);
-  return kind !== DevelopmentWorkspaceKind.Isolated || !mainOnlyOperations.has(name);
+  return true;
 }
 
 export function agentName(agent: DevelopmentAgentDTO | undefined) {

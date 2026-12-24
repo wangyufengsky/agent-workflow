@@ -79,7 +79,7 @@ import {
 import { createDocumentProcessor } from './modules/document-processor/index.ts';
 import { createExcelScripts } from './modules/excel/index.ts';
 import { createFunctionalTestsModule, type FunctionalTestsService } from './modules/functional-tests/index.ts';
-import { createRepoLocks, locateOpencodeShell } from './modules/git/index.ts';
+import { createRepoLocks, locateOpencodeShell, type ResolveCheckout } from './modules/git/index.ts';
 import { createGitReviewsModule } from './modules/git-reviews/index.ts';
 import { createHostingModule, type HostingEndpoints, PUBLIC_HOSTING } from './modules/hosting/index.ts';
 import { createImageAnalysis } from './modules/image-analysis/index.ts';
@@ -411,6 +411,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     databases: databases.service,
     hosting: hostingEndpoints,
     hostingAccounts: hostingAccounts.service,
+    managedCheckout: (directory): boolean =>
+      worktrees.service.owns(directory) || assistant.service.development.hasIsolatedDirectory(directory),
   });
   const system = createSystemModule({
     config,
@@ -737,6 +739,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   const requirements = createRequirementsModule({ db: database.db, clock });
   const tasks = createTasksModule({
+    acquireWrite: (directory): (() => void) => assistant.service.development.acquireWrite(directory),
     resolveReplayCases: (projectId, cases) => functionalTests.service.resolveReplayCases(projectId, cases),
     resolvePerformanceCases: (projectId, cases) => functionalTests.service.resolveOptimizationCases(projectId, cases),
     env,
@@ -890,7 +893,12 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     settings: settings.service,
     prompts,
   });
+  const resolveCheckout: ResolveCheckout = (id, workspaceId) =>
+    assistant.service.development.resolveCheckout(id, workspaceId);
   const repository = createRepositoryModule({
+    resolveCheckout,
+    choices: (id, listed) => assistant.service.development.choices(id, listed),
+    acquireWrite: (directory, ownerId) => assistant.service.development.acquireWrite(directory, ownerId),
     projects: projects.service,
     tasks: tasks.service,
     worktrees: worktrees.service,
@@ -1072,6 +1080,9 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...(config.nodeEnv === 'production' ? [] : debug.operations),
   ];
   const assistant = createAssistantModule({
+    pruneTargets: repository.service.pruneTargets,
+    workspaceOccupied: (_id, directory) =>
+      attempts.service.hasActiveDirectory(directory) || worktrees.service.owns(directory),
     excel,
     compactions,
     roles: roles.service,

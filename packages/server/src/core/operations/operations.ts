@@ -13,22 +13,29 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { parseInput } from '../http/errors.ts';
 
+/** 服务端持有的调用身份与临执行复核。不能通过模型入参或 HTTP 请求构造。 */
+export type OperationExecution = {
+  ownerId?: string;
+  revalidate(): Promise<void>;
+};
+
 /** An operation contract bound to its handler; created by `implement` in each module's `*.operations.ts`. */
 export type OperationImpl = {
   contract: OperationContract;
   /** Parses the raw input, runs the handler and parses its result with the output schema. */
-  run(rawInput: unknown): Promise<unknown>;
+  run(rawInput: unknown, execution?: OperationExecution): Promise<unknown>;
 };
 
 /** Handlers only translate: parse → call service → return DTO; business rules live in the service (06 §4). */
 export function implement<I extends z.ZodObject, O extends z.ZodType>(
   contract: OperationContract<I, O>,
-  handler: (input: z.output<I>) => z.input<O> | Promise<z.input<O>>,
+  handler: (input: z.output<I>, execution?: OperationExecution) => z.input<O> | Promise<z.input<O>>,
 ): OperationImpl {
   return {
     contract,
     // The output parse drops anything outside the DTO; a mismatch is a bug and surfaces as INTERNAL_ERROR.
-    run: async (rawInput) => contract.output.parse(await handler(parseInput(contract.input, rawInput))),
+    run: async (rawInput, execution) =>
+      contract.output.parse(await handler(parseInput(contract.input, rawInput), execution)),
   };
 }
 
@@ -37,11 +44,26 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** Path params, query and body merged into one input object; params win so a body cannot redirect the target. */
-function mergeInput(params: unknown, query: unknown, body: unknown): Record<string, unknown> {
+function mergeInput(
+  contract: OperationContract,
+  params: unknown,
+  query: unknown,
+  body: unknown,
+): Record<string, unknown> {
   if (body !== undefined && body !== null && !isPlainObject(body)) {
     throw new AppError(ErrorCode.ValidationFailed, 'Request body must be a JSON object');
   }
-  return { ...(isPlainObject(query) ? query : {}), ...body, ...(isPlainObject(params) ? params : {}) };
+  const values = isPlainObject(query) ? { ...query } : {};
+  for (const key of contract.http.jsonQuery ?? []) {
+    const value = values[key];
+    if (typeof value !== 'string') continue;
+    try {
+      values[key] = JSON.parse(value);
+    } catch {
+      throw new AppError(ErrorCode.ValidationFailed, 'Invalid JSON query parameter', { key });
+    }
+  }
+  return { ...values, ...body, ...(isPlainObject(params) ? params : {}) };
 }
 
 function successStatus(contract: OperationContract): number {
@@ -85,7 +107,7 @@ export function mountOperations(server: FastifyInstance, impls: readonly Operati
       ...(contract.http.bodyLimit === undefined ? {} : { bodyLimit: contract.http.bodyLimit }),
       url: `${API_PREFIX}${contract.http.path}`,
       handler: async (req, reply) => {
-        const result = await impl.run(mergeInput(req.params, req.query, req.body));
+        const result = await impl.run(mergeInput(contract, req.params, req.query, req.body));
         return reply.code(status).send(status === 204 ? undefined : result);
       },
     });

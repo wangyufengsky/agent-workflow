@@ -1,7 +1,8 @@
 import {
+  ACTIVE_ATTEMPT_STATUSES,
   AppError,
   AttemptKind,
-  AttemptStatus,
+  type AttemptStatus,
   ErrorCode,
   type ErrorInfo,
   errorInfoSchema,
@@ -63,12 +64,7 @@ export function createAttemptsRepo(db: DbExecutor) {
       return !!db
         .select({ id: attemptsTable.id })
         .from(attemptsTable)
-        .where(
-          and(
-            eq(attemptsTable.directory, directory),
-            inArray(attemptsTable.status, [AttemptStatus.Starting, AttemptStatus.Running]),
-          ),
-        )
+        .where(and(eq(attemptsTable.directory, directory), inArray(attemptsTable.status, ACTIVE_ATTEMPT_STATUSES)))
         .get();
     },
     listByStatus(statuses: readonly AttemptStatus[]): Attempt[] {

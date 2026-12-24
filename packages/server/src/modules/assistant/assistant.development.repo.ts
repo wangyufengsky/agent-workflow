@@ -101,11 +101,13 @@ export function createDevelopmentRepo(db: DbExecutor) {
     record(id: string, changes: Partial<Pick<Row, 'identity' | 'problem' | 'releasedAt'>>) {
       db.update(workspaces).set(changes).where(eq(workspaces.id, id)).run();
     },
-    hasDirectory: (directory: string) =>
+    hasDirectory: (directory: string, kind?: DevelopmentWorkspaceKind) =>
       db
         .select({ id: workspaces.id })
         .from(workspaces)
-        .where(and(eq(workspaces.directory, directory), isNull(workspaces.releasedAt)))
+        .where(
+          and(eq(workspaces.directory, directory), isNull(workspaces.releasedAt), kind && eq(workspaces.kind, kind)),
+        )
         .get() !== undefined,
     ownersByProject: (projectId: string) =>
       db

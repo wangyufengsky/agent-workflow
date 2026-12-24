@@ -97,6 +97,7 @@ export type TasksServiceDeps = {
   gitReviews: GitReviewsService;
   readyDesignKnowledge: ReturnType<typeof createReadyDesignKnowledgeReader>;
   locks: RepoLocks;
+  acquireWrite(directory: string): () => void;
   dataDir: string;
 };
 

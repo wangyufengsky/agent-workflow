@@ -212,7 +212,20 @@ export const assistantConfirmationResultSchema = z.discriminatedUnion('ok', [
 export type AssistantConfirmationResult = z.infer<typeof assistantConfirmationResultSchema>;
 
 /** `assistant_confirmations` row (10 §4) with the operation's title key and risk for the card. */
+/** 仅向用户展示已解析的 Git 目标。物理身份、索引和远端指纹留在服务端。 */
+export const assistantGitTargetSchema = z.object({
+  projectId: z.string(),
+  workspaceId: z.string().optional(),
+  isolated: z.boolean(),
+  branch: z.string().nullable(),
+  head: z.string().nullable(),
+  staged: z.array(z.string()).optional(),
+  prune: z.array(z.object({ id: z.string(), branch: z.string() })).optional(),
+  refs: z.array(z.object({ name: z.string(), sha: z.string() })).optional(),
+  remote: z.string().optional(),
+});
 export const assistantConfirmationSchema = z.object({
+  gitTarget: assistantGitTargetSchema.optional(),
   id: z.string(),
   conversationId: z.string(),
   operationId: z.string(),

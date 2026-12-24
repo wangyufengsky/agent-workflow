@@ -238,3 +238,9 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 [57B](design/unified-main-agent/verification.md) 的 P1–P6 按已接入范围执行，命令和各阶段结果见[实施记录](design/unified-main-agent/implementation.md)。用 `threeCheckouts` 对比三个真实目录的分支、HEAD、索引、文件与差异。用 `assistant.inventory` 对照注册表与 57D，并在真实 OpenCode 提供方边界量取工具定义。真实模型的流式证据沿用 `startAssistantEvaluation`，核实本轮原生终态、应用事件和 JSONL，额外核对业务效果。
 
 `assistant.turn-context.int.test.ts` 要同时验证用户轮与真实出站队列唤醒、计划/委派、模型额度排队、用户 Skill 版本和撤权。检查发送给 OpenCode 的实际目录、会话、角色、回合来源与本轮授权。项目删除后，普通对话保留旧归属并可继续，已绑定工作区的历史仍可读，新的开发请求须返回工作区不可用。`assistant-context.live.test.ts` 另核对跨会话文件、附件、拒绝访问与停止后立即续聊。
+
+## 57C 工作树与写入验收
+
+- `assistant.checkout.int` 和 `assistant.turn-context.int` 核对三树实际读取、索引两侧、提交、翻页、审批和重启。分别验证旧项目重复登记、同目录多会话和引用锁。每次写入后核实其他两棵树。
+- `repository.write.int` 复原合并任务已保存、尚未建树的重启边界。推进双方分支后检查提交的双亲。清理期间替换目录、增加清理候选，脚本等待期间改变目录与授权，检查实际进程和文件。
+- `assistant-checkout.browser.spec.ts` 检查实际目标、刷新和审批。加跑 `pnpm build:plugin && node --test live/unified-checkout.test.ts`，单独报告，不计入六题。
