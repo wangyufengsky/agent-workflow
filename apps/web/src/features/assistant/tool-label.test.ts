@@ -1,10 +1,26 @@
-import { AssistantToolName, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
+import { AssistantToolName, MCP_APP_CALL, MCP_APP_TOOLS, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
 import { describe, expect, it } from 'vitest';
 import { describeTool, shortenPath, summarizeCommand } from './tool-label.ts';
 
 const app = (name: string) => `${MCP_ASSISTANT_TOOL_PREFIX}${name}`;
 
 describe('助手工具调用的显示', () => {
+  it('区分查找和查看工具用法，不把通用入口的未核验参数翻译为业务操作', () => {
+    expect(describeTool(app(MCP_APP_TOOLS), { action: 'search', query: '上次审查' })).toEqual({
+      title: '查找可用工具',
+      subject: '上次审查',
+    });
+    expect(describeTool(app(MCP_APP_TOOLS), { action: 'describe', query: 'git-review' })).toEqual({
+      title: '查看工具用法',
+      subject: 'Git 审查',
+    });
+    expect(describeTool(app(MCP_APP_TOOLS), { action: 'describe', query: 'gitReviews_get' }).subject).toBe(
+      '查看 AI 审查',
+    );
+    expect(describeTool(`external_${MCP_APP_TOOLS}`, {}).title).toBe('使用外部工具');
+    expect(describeTool(app(MCP_APP_CALL), { name: 'gitReviews_start', args: {} }).operation).toBeUndefined();
+  });
+
   it('应用的操作用操作标题，不出现内部工具名', () => {
     const info = describeTool(app('projects_create'), { repoPath: '/repo', name: '库存服务' });
     expect(info.title).toBe('添加项目');

@@ -1,11 +1,13 @@
 import {
   AssistantToolName,
   assistantToolName,
+  EntityKind,
+  MCP_APP_TOOLS,
   MCP_ASSISTANT_TOOL_PREFIX,
   OPERATION_CONTRACTS,
   type OperationContract,
 } from '@aw/shared';
-import { TOOL_COPY } from '../../copy/assistant.ts';
+import { ENTITY_COPY, TOOL_COPY } from '../../copy/assistant.ts';
 import { operationTitle } from '../../copy/operations.ts';
 import { relativeTo } from '../stream/stream-items.ts';
 
@@ -103,6 +105,14 @@ function subjectOf(input: Record<string, unknown>, directory?: string): string |
 
 /** How a tool call of the assistant reads in the panel: an operation's title, the app tool's verb, or opencode's. */
 export function describeTool(tool: string, input: Record<string, unknown>, directory?: string): ToolInfo {
+  if (tool === MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_TOOLS) {
+    const title = input.action === 'describe' ? TOOL_COPY.describe : TOOL_COPY.search;
+    const query = typeof input.query === 'string' ? input.query.trim() : '';
+    if (!query) return { title };
+    if (query === 'git-review') return { title, subject: ENTITY_COPY.kind[EntityKind.GitReview] };
+    const target = OPERATION_BY_TOOL.get(MCP_ASSISTANT_TOOL_PREFIX + query);
+    return { title, subject: target ? operationTitle(target.title) : query };
+  }
   const operation = OPERATION_BY_TOOL.get(tool);
   if (operation !== undefined) {
     const title = operationTitle(operation.title);

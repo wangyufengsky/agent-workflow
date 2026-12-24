@@ -1613,7 +1613,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const c = repo.findConversation(id);
       if (!c) return [];
       const state = liveOf(id);
-      state.specialists ??= specialistHistory(transcriptFile(c), id);
+      state.specialists ??= specialistHistory(transcriptFile(c), id, db);
       return state.specialists.list(state.turn?.firstSeq);
     },
     nextTranscriptSeq: (id: string) => transcripts.nextSeq(get(id)),
