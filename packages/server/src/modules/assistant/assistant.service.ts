@@ -2220,13 +2220,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (plan) {
         delivery = plan.proposal.delivery;
       }
-      const c = plan ? await startDevelopment(original, plan.proposal) : original;
+      // 同意方案将切换到目标项目的 Build。先按目标范围检查，避免输入失效时已建分支并绑定会话。
+      const target = plan
+        ? { ...original, projectId: plan.proposal.projectId, agentId: DevelopmentRole.Build }
+        : original;
+      const agent = agentOf(target);
       const selectedCommand = command
-        ? resolveAssistantCommand(runDirectory(id), command, agentOf(c)?.role, c.permissionMode)
+        ? resolveAssistantCommand(runDirectory(id), command, agent?.role, target.permissionMode)
         : undefined;
-      // Rendered first: a page about a deleted entity fails before anything is recorded.
-      const { selected: skills, available } = selectUserSkills(deps.skills, c.projectId, skillIds, plan?.user.skills);
-      const agent = agentOf(c);
+      const { selected: skills, available } = selectUserSkills(
+        deps.skills,
+        target.projectId,
+        skillIds,
+        plan?.user.skills,
+      );
       const blocked = skills.find((skill) => !mayUseSkill(skill, agent));
       if (blocked)
         throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill unavailable to the selected agent', {
@@ -2234,7 +2241,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         });
       if (delivery && agent?.role !== DevelopmentRole.Build)
         throw new AppError(ErrorCode.ValidationFailed, 'Delivery requires a Build workspace');
-      pageContext(c, page, 'user');
+      pageContext(target, page, 'user');
+      const c = plan ? await startDevelopment(original, plan.proposal) : original;
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
       repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
       let shown: { sent: AttachmentDTO[]; seq: number } | undefined;

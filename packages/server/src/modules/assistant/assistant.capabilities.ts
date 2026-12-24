@@ -57,11 +57,16 @@ export function selectUserSkills(
   ids: string[],
   prior: SkillRef[] = [],
 ) {
-  const carry = prior.filter((ref) => !ids.includes(ref.id));
+  // 工具按名称调用。曾选的版本可能已改名，原名又被另一个包使用。
+  // 本轮明确选择优先，其次才是原方案的版本，自动候选不能替代任何手选包。
+  const selectedNow = library.selected(ids, projectId);
+  const overlaps = (ref: SkillRef, selected: SkillRef[]) =>
+    selected.some((item) => item.id === ref.id || item.name === ref.name);
+  const carry = prior.filter((ref) => !overlaps(ref, selectedNow));
   const pinned = library.resumeSelected(carry, projectId);
   if (pinned.length !== carry.length)
     throw new AppError(ErrorCode.SkillAssistantDisabled, 'A selected skill is no longer available');
-  const selected = [...pinned, ...library.selected(ids, projectId)];
-  const automatic = library.automatic(projectId).filter((item) => !selected.some((skill) => skill.id === item.id));
+  const selected = [...pinned, ...selectedNow];
+  const automatic = library.automatic(projectId).filter((item) => !overlaps(item, selected));
   return { selected, available: [...selected, ...automatic] };
 }
