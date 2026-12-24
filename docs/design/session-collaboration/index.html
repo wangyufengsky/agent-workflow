@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>退款改造 · Agent Workflow 协作交互原型</title>
+<style>
+:root {
+  color-scheme:light;
+  --bg:#fff;--side:#f7f8fa;--line:#e4e7ec;--ink:#20252b;--muted:#626b78;--sub:#515c69;
+  --soft:#edf0f3;--blue:#225bbd;--tint:#e8effc;--ok:#157155;--ok-bg:#e6f5ef;
+  --wait:#915416;--wait-bg:#fff4e2;--shadow:0 5px 22px #18293b0b;
+}
+[data-theme=dark] {
+  color-scheme:dark;
+  --bg:#1e2025;--side:#181a1e;--line:#343943;--ink:#f2f3f7;--muted:#a8b1be;--sub:#c1c9d6;
+  --soft:#2b3039;--blue:#a6c4ff;--tint:#283957;--ok:#84dfc4;--ok-bg:#193d35;
+  --wait:#ffce8d;--wait-bg:#433221;--shadow:none;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+h1,h2,h3,p{margin:0} h1{font-size:16px} h2{font-size:22px;letter-spacing:-.02em} h3{font-size:15px}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;background:none;border-radius:8px;min-height:32px;padding:5px 10px;font-size:13px;line-height:1.45;white-space:nowrap}
+button:hover{background:var(--soft)}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.42;cursor:default}
+svg{width:16px;height:16px;flex:none;vertical-align:middle}
+small,.small{font-size:12px;color:var(--muted)}
+.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.grow{flex:1} .row{display:flex;align-items:center;gap:10px;min-width:0}
+.wrap{flex-wrap:wrap;gap:6px} .muted{color:var(--muted)} .blue{color:var(--blue)}
+.link{color:var(--blue);font-size:13px;padding:2px 4px;min-height:24px}
+.outline{border:1px solid var(--line);background:var(--bg)}
+.solid{background:var(--ink);color:var(--bg)} .solid:hover{background:var(--sub)}
+.badge{display:inline-flex;align-items:center;gap:5px;border-radius:6px;background:var(--soft);color:var(--sub);padding:2px 7px;font-size:12px;white-space:nowrap}
+.wait{background:var(--wait-bg);color:var(--wait)} .ok{background:var(--ok-bg);color:var(--ok)}
+.dot{height:7px;width:7px;background:currentColor;border-radius:50%;display:inline-block}
+#guide{background:var(--tint);color:var(--blue);height:42px;padding:0 18px;display:flex;align-items:center;gap:14px;font-size:12px}
+#guide button{font-size:12px;padding:4px 5px}
+#app{display:flex;height:calc(100dvh - 42px);position:relative;isolation:isolate}
+nav{width:272px;flex:none;background:var(--side);border-right:1px solid var(--line);padding:15px 12px;display:flex;flex-direction:column;overflow:auto}
+.brand{gap:10px;padding:5px 10px 22px;font-size:14px}
+.brand svg{width:21px;height:21px}
+.nav-btn,.branch>button,.work{width:100%;justify-content:flex-start;gap:10px;padding:8px 10px;min-height:38px}
+.project{margin:23px 10px 6px;font-size:12px;color:var(--muted)}
+.root{margin:4px 0 0;gap:0;border-radius:8px}
+.root[data-selected=true],.branch>button[aria-current=page]{color:var(--blue);background:var(--tint);font-weight:550}
+.root .grow{justify-content:flex-start;padding-left:20px;min-height:37px}
+.branch{border-left:1px solid var(--line);margin:2px 0 8px 24px;padding-left:8px}
+.branch>button{position:relative;margin:1px 0;gap:7px}
+.branch>button:before{content:"";width:10px;height:1px;background:var(--line);position:absolute;left:-9px}
+.branch .badge{font-size:11px;padding:1px 5px}
+.kind-child{color:var(--muted)}.kind-deck{color:var(--wait)}.kind-knowledge{color:var(--ok)}.kind-task{color:var(--blue)}
+nav footer{padding:12px 10px 0;border-top:1px solid var(--line);font-size:12px;color:var(--muted);margin-top:20px}
+.column{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+header{min-height:59px;flex:none;display:flex;align-items:center;border-bottom:1px solid var(--line);gap:8px;padding:10px 22px}
+header h1{margin-right:auto} header small{font-weight:400}
+aside{width:clamp(340px,30vw,465px);flex:none;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--bg)}
+aside header{padding:10px 15px}
+.content{flex:1;overflow:auto;min-height:0}
+.flow{width:min(100%,820px);margin:0 auto;padding:32px clamp(20px,4vw,48px);display:flex;flex-direction:column;gap:24px}
+aside .flow{padding:22px;gap:18px}
+.bubble{background:var(--soft);border-radius:15px 15px 4px 15px;align-self:flex-end;padding:12px 16px;max-width:86%;white-space:pre-wrap;overflow-wrap:anywhere}
+.reply{display:grid;gap:10px;overflow-wrap:anywhere}
+.message{line-height:1.85}
+.box{padding:17px 19px;border:1px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:var(--shadow)}
+.box h3{margin:8px 0 12px}
+.box .foot{border-top:1px solid var(--line);padding-top:13px;margin-top:14px}
+.result{justify-content:flex-start;gap:8px;padding:5px 8px;background:var(--side);border:1px solid var(--line);text-align:left;white-space:normal}
+.label{font-size:12px;color:var(--muted);letter-spacing:.04em}
+.work{gap:10px;text-align:left;white-space:normal}
+.composer{width:min(100%,820px);margin:0 auto;padding:10px clamp(20px,4vw,48px) 20px;position:relative}
+aside .composer{padding:8px 14px 16px}
+.inputbox{padding:11px 12px;border:1px solid var(--line);border-radius:17px;box-shadow:0 4px 18px #00000009}
+.inputbox:focus-within{border-color:var(--blue)}
+textarea{background:none;width:100%;resize:none;display:block;border:0;padding:5px 6px;font-size:14px;min-height:58px}
+textarea:focus-visible{outline:0}
+.send{width:32px;height:32px;border-radius:50%;padding:0}
+.chip{background:var(--tint);color:var(--blue);font-size:12px;padding:2px 8px;min-height:26px;white-space:normal}
+.pop{position:absolute;bottom:72px;left:18px;right:18px;max-width:380px;border-radius:14px;background:var(--bg);padding:8px;border:1px solid var(--line);box-shadow:0 6px 32px #141c3026;z-index:2;max-height:45vh;overflow:auto}
+.pop[hidden]{display:none}
+.suggest{margin-bottom:9px;max-width:100%;font-size:12px;white-space:normal;text-align:left}
+.deck{padding:24px clamp(16px,3.5vw,55px);background:var(--side);display:flex;flex-direction:column;gap:18px}
+.pager{display:flex;gap:8px;align-items:center;justify-content:center}
+.pager [aria-current]{background:var(--ink);color:var(--bg)}
+.slide{container-type:inline-size;position:relative;width:min(100%,980px);aspect-ratio:16/9;flex:none;align-self:center;background:#f5f8f4;color:#153d38;box-shadow:0 8px 32px #212d3720;border-radius:5px;overflow:hidden}
+.paper{padding:6cqw 7cqw;position:absolute;inset:0;display:flex;flex-direction:column;border-left:1cqw solid #1d7063;gap:2.3cqw}
+.paper h2{font-size:4.6cqw;line-height:1.26;letter-spacing:-.03em}
+.paper p{font-size:2.05cqw;color:#355d55}
+.folio{display:flex;justify-content:space-between;align-items:center;color:#206455;letter-spacing:.12em;font-size:1.6cqw;font-weight:650}
+.diagram{display:grid;grid-template-columns:repeat(3,1fr);gap:1.5cqw;margin-top:1.5cqw}
+.step{display:grid;gap:.65cqw;padding:2cqw;background:#e4ede7;border-radius:1cqw}
+.step b{font-size:2.3cqw}.step span{font-size:1.8cqw}.step i{font:600 1.7cqw/2 ui-monospace,monospace;opacity:.8}
+.step:first-child{background:#12574e;color:#fff}
+.stage{width:min(100%,980px);align-self:center}
+.field{border:1px solid var(--line);padding:8px 11px;border-radius:8px;width:100%;background:var(--bg);min-width:0}
+.narrow,.shade{display:none}
+@media(max-width:1179px){
+  nav{display:none} nav.open{display:flex;position:absolute;inset:0 auto 0 0;z-index:4}
+  .shade{display:block;position:absolute;inset:0;background:#0a172436;z-index:3;border-radius:0}
+  .shade:hover{background:#0a172436}.narrow{display:inline-flex}
+}
+@media(max-width:850px){
+  aside{position:absolute;inset:0 0 0 auto;width:min(100%,420px);z-index:2;box-shadow:-8px 0 24px #12172215}
+  header{padding:9px 12px;gap:4px}
+  .wide{display:none}
+  .flow{padding:20px 16px}.composer{padding:8px 14px 12px}
+  #guide{padding:0 9px;gap:7px}
+  .deck{padding:16px 12px}.box{padding:14px}
+  .row{gap:7px}.return{font-size:0;gap:0}
+  .suggest{font-size:12px}
+}
+</style>
+<body>
+<div id="guide"></div>
+<div id="app"></div>
+<script>
+const icons={
+  flow:'M4 5h5v5H4zM15 14h5v5h-5zM9 7.5h6a3 3 0 0 1 3 3V14M6 10v4a3 3 0 0 0 3 3h6',
+  chat:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+  child:'M5 5h14v11H9l-4 4zM9 9h6M9 12h3',
+  knowledge:'M12 6C8 4 5 4 2 5v14c3-1 6-1 10 1 4-2 7-2 10-1V5c-3-1-6-1-10 1v14',
+  deck:'M3 4h18v13H3zM12 17v4M8 21h8M7 13l3-4 3 2 4-4',
+  task:'M9 6h12M9 12h12M9 18h12M2 5l2 2 3-4M3 12h2M3 18h2',
+  users:'M15 21v-3a5 5 0 0 0-5-5H8a5 5 0 0 0-5 5v3M9 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8M16 4a4 4 0 0 1 0 7M18 14a5 5 0 0 1 3 5v2',
+  folder:'M2 5h8l2 3h10v12H2z',
+  close:'M6 6l12 12M18 6 6 18',up:'M12 20V4M5 11l7-7 7 7',back:'M20 12H4m7-7-7 7 7 7',
+  left:'M14 6l-6 6 6 6',right:'M9 6l6 6-6 6',down:'M6 9l6 6 6-6',menu:'M3 5h18M3 12h18M3 19h18',
+  check:'M4 13l5 5L20 6',sun:'M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M5 19l1-1M18 6l1-1',
+  reset:'M3 11a9 9 0 1 1 2 7M3 4v7h7',inbox:'M3 13l3-9h12l3 9v7H3zM3 13h5l1 3h6l1-3h5'
+};
+const svg=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
+const works=[
+  {kind:'child',title:'核查退款开关',type:'子会话',body:'退款服务初始配置中，部分退款开关为关闭。只有商户显式开启后，才允许按小于订单总额的金额退款。',source:'配置核查 · 默认值 false'},
+  {kind:'child',title:'确认回归范围',type:'子会话',body:'建议先覆盖默认关闭、显式开启和重复退款三组回归，再验证部分退款累计金额不会超过原订单实付金额。',source:'测试清单 · 4 项建议'},
+  {kind:'knowledge',title:'退款默认开启吗？',type:'知识问答',body:'部分退款默认关闭。商户需要在交易设置中开启“允许部分退款”，全额退款不受该开关影响。',source:'退款业务规范 · 第 4.2 节'},
+  {kind:'deck',title:'退款上线汇报',type:'PPT'},
+  {kind:'task',title:'T-17 支持部分退款',type:'任务'}
+];
+const slides=[
+  {title:'部分退款上线计划',desc:'本期聚焦商户配置与退款金额校验，按商户逐步开放。',steps:[['开关核查','明确初始配置'],['业务确认','对照退款规则'],['回归验证','检查资金边界']]},
+  {title:'部分退款默认启用',desc:'全额退款沿用原流程，部分退款单独校验商户配置。',steps:[['商户配置','读取功能开关'],['金额校验','核对剩余可退金额'],['退款入账','记录累计退款额']]},
+  {title:'回归检查范围',desc:'根据调查结论制定用例，实际结果以任务验证记录为准。',steps:[['默认关闭','拒绝部分退款'],['显式开启','校验可退金额'],['重复退款','防止重复入账']]}
+];
+const initialTitle=slides[1].title;
+const main=-1;
+let page=main, panel='', folded=false, drawer=false, dark=false, slide=1, answer='';
+let drafts={}, messages={}, edits={}, refs=[];
+const app=document.querySelector('#app');
+const guide=document.querySelector('#guide');
+const escapeText=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const action=(id,html,css='',extra='')=>'<button type="button" data-action="'+id+'" class="'+css+'" '+extra+'>'+html+'</button>';
+const status=i=>['已完成','已完成','已回答','3 页',answer?'已回答':'待回答'][i];
+const logo=i=>'<span class="kind-'+works[i].kind+'">'+svg(works[i].kind)+'</span>';
+const refLabel=r=>r.page===3?'退款上线汇报 · 第 '+(r.slide+1)+' 页':works[r.page].title;
+const activeChat=()=>panel==='ask'?main:page;
+const pending=()=>answer?'':'<span class="badge wait">1 待处理</span>';
+const statusLabel=i=>'<span class="badge '+(i===4&&!answer?'wait':'')+'">'+status(i)+'</span>';
+const closeButton=()=>action('close',svg('close'),'','aria-label="关闭侧栏"');
+function sidebar(){
+  const items=works.map((w,i)=>action('go/'+i,logo(i)+'<span class="ellipsis">'+w.title+'</span><span class="grow"></span>'+(i===4&&!answer?statusLabel(i):'<small>'+w.type+'</small>'),'','aria-label="'+w.title+' · '+w.type+' · '+status(i)+'" '+(page===i?'aria-current="page"':''))).join('');
+  return (drawer?action('menu','','shade','aria-label="收起会话列表"'):'')+
+    '<nav aria-label="会话列表" class="'+(drawer?'open':'')+'"><div class="row brand">'+svg('flow')+'<b>Agent Workflow</b></div>'+
+    action('list',svg('users')+'本次协作 <span class="grow"></span><small>5</small>','nav-btn')+
+    action('inbox',svg('inbox')+'待处理 <span class="grow"></span><small>'+(answer?0:1)+'</small>','nav-btn',''+(answer?'disabled':''))+
+    '<div class="project">项目</div><div class="row" style="padding:6px 9px">'+svg('folder')+'<strong>退款服务</strong></div>'+
+    '<div class="root row" data-selected="'+(page===main)+'">'+action('go/-1','退款改造','grow',page===main?'aria-current="page"':'')+
+    action('fold',(folded?pending():'')+svg(folded?'right':'down'),'','aria-label="'+(folded?'展开':'收起')+'退款改造" aria-expanded="'+!folded+'"')+'</div>'+
+    (!folded?'<div class="branch">'+items+'</div>':'')+
+    '<div class="grow"></div><footer>示例项目 · 操作只在本页生效</footer></nav>';
+}
+function heading(){
+  return '<header>'+action('menu',svg('menu'),'narrow','aria-label="会话列表"')+
+    '<h1 class="ellipsis">'+(page===main?'退款改造':works[page].title)+'</h1>'+
+    (page===main? action('list',svg('users')+'协作 5','outline') :
+    action('origin',svg('back')+'返回原讨论','return','aria-label="返回原讨论"')+
+    action('ask',svg('chat')+'问主助手','outline blue'))+'</header>';
+}
+function sourceLink(i){
+  return action('go/'+i,logo(i)+works[i].title,'result');
+}
+function question(){
+  return '<div class="box"><div class="row">'+statusLabel(4)+action('go/4','T-17 · 支持部分退款','link')+'</div>'+
+    '<h3>本期是否支持部分退款？</h3>'+
+    (answer?'<p>'+escapeText(answer)+'</p><small>已同步到任务和原讨论</small>':
+    '<div class="row wrap">'+action('yes','本期支持，默认关闭','solid')+action('no','暂不纳入本期','outline')+'</div>')+'</div>';
+}
+function parentIntro(compact){
+  const start='<div class="bubble" id="origin">核查退款开关和回归范围，查一下知识库，做一份上线汇报，再安排开发任务。</div>';
+  if(compact) return '<div class="reply"><small>退款改造 · 此前的讨论</small><p>已核查开关和回归范围，知识库确认部分退款默认关闭。</p><div class="row wrap">'+sourceLink(0)+sourceLink(2)+'</div></div>';
+  return start+
+    '<div class="reply"><div class="row">'+svg('flow')+'<strong>主助手</strong></div>'+
+    '<p class="message">部分退款默认关闭。已核对服务配置和业务规范，整理了回归范围和汇报。T-17 需要确认本期范围。</p>'+
+    '<div class="row wrap">'+sourceLink(0)+sourceLink(2)+sourceLink(3)+'</div></div>'+
+    question();
+}
+function otherIntro(){
+  const w=works[page];
+  return '<div class="row"><span class="badge">'+w.type+'</span><small>'+w.source+'</small></div><h2>'+w.title+'</h2><p class="message">'+w.body+'</p><div>'+action('ask',svg('chat')+'引用到主会话','outline')+'</div>';
+}
+function taskPage(){
+  return '<div class="content"><div class="flow"><div class="row"><span class="badge">开发任务</span>'+statusLabel(4)+'</div>'+
+    '<h2>支持商户按订单金额部分退款</h2><p>保留已有全额退款，新增部分退款能力，限制累计退款金额不超过实付金额。</p>'+
+    question()+'<section class="box"><h3>执行进度</h3>'+
+    ['核查当前退款链路','确认本期业务范围','实现开关与金额校验','验证并提交结果'].map((v,i)=>'<div class="row foot"><small>0'+(i+1)+'</small>'+v+'<span class="grow"></span><span class="badge '+(i<1+!!answer?'ok':'')+'">'+
+      (i===0?'已完成':i===1?(answer?'已回答':'待回答'):i===2&&answer?'待规划':'未开始')+'</span></div>').join('')+
+    '</section></div></div>';
+}
+function deckPage(){
+  const s=slides[slide];
+  const pager=slides.map((_,i)=>action('slide/'+i,String(i+1),'outline','aria-label="第 '+(i+1)+' 页" '+(slide===i?'aria-current="step"':''))).join('');
+  return '<div class="content deck"><div class="row stage"><span class="badge">PPT</span><span class="muted">第 '+(slide+1)+' / 3 页</span><span class="grow"></span><small>示例文稿</small></div>'+
+    '<article class="slide" aria-label="页面预览"><div class="paper"><div class="folio">退款服务　 /　 产品发布评审 <span>0'+(slide+1)+'　—　03</span></div>'+
+    '<div class="grow"></div><h2>'+escapeText(s.title)+'</h2><p>'+s.desc+'</p><div class="diagram">'+
+    s.steps.map(([k,v],i)=>'<div class="step"><i>0'+(i+1)+'</i><b>'+k+'</b><span>'+v+'</span></div>').join('')+
+    '</div><div class="grow"></div></div></article><div class="pager">'+pager+'</div>'+
+    '<section class="stage box"><label class="row" for="title-edit">本页标题 <small class="grow" id="saved">'+(edits[slide]!==undefined?'有未保存的修改':'已保存')+'</small></label>'+
+    '<div class="row" style="margin-top:9px"><input id="title-edit" class="field" maxlength="23" value="'+escapeText(edits[slide]??s.title)+'">'+
+    action('save','保存','outline','id="save" '+(edits[slide]===undefined?'disabled':''))+'</div></section></div>';
+}
+function suggestion(id){
+  if(id!==main) return '这条结论的依据是什么？';
+  if(refs.some(r=>r.page===0)&&refs.some(r=>r.page===1))return '把两个子会话的结论整理成验收清单。';
+  if(refs.length===0&&messages[main]?.at(-1)?.issue)return '按这个结论改。';
+  if(refs.some(r=>r.page===3))return '这一页跟刚查的结果一致吗？';
+  if(refs.some(r=>r.page===4))return '任务现在卡在哪？';
+  return '把两个子会话的结论整理成验收清单。';
+}
+function addReference(item){
+  if(!refs.some(r=>r.page===item.page&&(item.page!==3||r.slide===item.slide)))refs.push(item);
+}
+function chips(){
+  return refs.map((r,i)=>action('remove/'+i,escapeText(refLabel(r))+svg('close'),'chip','aria-label="移除引用 '+escapeText(refLabel(r))+'"')).join('');
+}
+function composer(id){
+  const parent=id===main;
+  const placeholder=parent?'继续讨论，或输入 @ 引用工作':id===2?'在这条知识问答中追问':'向这个子会话追问';
+  return '<div class="composer">'+action('suggest','试一试　'+suggestion(id),'suggest outline blue')+
+    '<div class="inputbox"><div class="row wrap">'+(parent?chips():'')+'</div>'+
+    '<textarea aria-label="'+placeholder+'" placeholder="'+placeholder+'" rows="2">'+escapeText(drafts[id]??'')+'</textarea>'+
+    '<div class="row">'+(parent?action('refs','@ 引用','muted','aria-label="引用工作"'):'')+'<small class="grow ellipsis">发给'+(parent?'主助手 · 退款改造':id===2?'知识库':works[id].title)+'</small>'+
+    action('send',svg('up'),'solid send','aria-label="发送"')+'</div></div>'+
+    '<div id="candidates" class="pop" hidden></div></div>';
+}
+function chat(id,compact=false){
+  const log=(messages[id]??[]).map(m=>'<div class="bubble">'+(m.tags?'<div class="row wrap">'+m.tags+'</div>':'')+escapeText(m.text)+'</div><div class="reply"><p>'+m.reply+'</p>'+(m.links?.length?'<div class="row wrap">'+m.links.map(sourceLink).join('')+'</div>':'')+'</div>').join('');
+  return '<div class="content" id="'+(compact?'ask-log':'log')+'"><div class="flow">'+(id===main?parentIntro(compact):otherIntro())+log+'</div></div>'+composer(id);
+}
+function sidePanel(){
+  if(!panel)return '';
+  if(panel==='ask')return '<aside aria-label="主助手"><header>'+svg('chat')+'<h1>主助手 · 退款改造</h1>'+closeButton()+'</header>'+chat(main,true)+'</aside>';
+  return '<aside aria-label="协作面板"><header>'+svg('users')+'<h1>协作 · 5 项</h1>'+closeButton()+'</header><div class="content"><div class="flow">'+
+    (answer?'':'<div><h3>需要你处理</h3>'+action('go/4',logo(4)+works[4].title+'<span class="grow"></span>'+statusLabel(4),'work')+'</div>')+
+    '<div><h3>已结束</h3>'+works.map((w,i)=>i===4&&!answer?'':action('go/'+i,logo(i)+w.title+'<span class="grow"></span>'+statusLabel(i),'work')).join('')+'</div>'+
+    '<small>一次性专员记录和会话往来仍可在这里查看。</small></div></div></aside>';
+}
+const lastScroll={};
+function draw({focus=false,end=false,origin=false}={}){
+  let help='切回「退款改造」查看同一段讨论。';
+  if(page===main)help=answer?'答复已同步，可切到 T-17 查看。':'点「退款上线汇报」查看第 2 页，或直接回答任务问题。';
+  if(page===3)help=slides[1].title===initialTitle?'第 2 页的开关结论有误，试试「问主助手」。':'第 2 页已更新，看看任务答复是否保持原样。';
+  if(panel==='ask')help='点输入框上方的示例提问，再发送。';
+  guide.innerHTML='<strong>交互原型</strong><span class="grow ellipsis">'+help+'</span>'+action('theme',svg('sun'),'','aria-label="切换明暗主题"')+action('reset',svg('reset')+'重置');
+  document.documentElement.dataset.theme=dark?'dark':'light';
+  app.innerHTML=sidebar()+'<main class="column">'+heading()+(page===3?deckPage():page===4?taskPage():chat(page))+'</main>'+sidePanel();
+  const content=app.querySelector('main .content');
+  content.scrollTop=origin?0:lastScroll[page]??0;
+  if(panel==='ask'&&page<3){
+    const underlying=app.querySelector('main .composer');
+    underlying.inert=true;underlying.style.visibility='hidden';
+  }
+  if(panel==='ask'){
+    const el=document.querySelector('#ask-log');
+    el.scrollTop=el.scrollHeight;
+  }else if(end)content.scrollTop=content.scrollHeight;
+  if(focus)activeInput()?.focus({preventScroll:true});
+}
+const activeInput=()=>app.querySelector(panel==='ask'?'aside textarea':'main textarea');
+const position=()=>({page,slide});
+function showCandidates(term=''){
+  const pop=app.querySelector(panel==='ask'?'aside .pop':'main .pop');
+  if(!pop)return;
+  const filtered=works.map((w,i)=>(w.type+w.title).toLowerCase().includes(term.toLowerCase())?
+    action('ref/'+i,logo(i)+w.title+'<span class="grow"></span><small>'+w.type+'</small>','work'):'').join('');
+  pop.innerHTML=filtered?'<div class="small" style="padding:4px 10px">本次讨论</div>'+filtered:'';
+  pop.hidden=!filtered;
+}
+function send(){
+  const id=activeChat(), text=(drafts[id]??'').trim();
+  if(!text){activeInput()?.focus();return;}
+  const chosen=id===main?refs:[];
+  const tags=chosen.map(r=>'<span class="badge">'+escapeText(refLabel(r))+'</span>').join('');
+  const target=chosen.find(r=>r.page===3);
+  // 原型用上一条示例回复演示自然追问，正式实现由模型结合对话判断。
+  const followUp=chosen.length===0&&messages[main]?.at(-1)?.issue&&text.includes('按这个结论改');
+  let reply='原型仅演示核对第 2 页、修改这页标题、汇总检查结论和查询任务进度。可以点击输入框上方的示例试用。',links=[],issue=false;
+  if(id!==main){reply=works[id].source+'。'+works[id].body;}
+  else if(/清单|汇总|两[份个]/.test(text)){
+    reply='建议验收以下四项。<br>① 新商户默认关闭部分退款。<br>② 开启后能按指定金额退款。<br>③ 重复提交不重复入账。<br>④ 累计退款额不超过订单实付金额。';links=[0,1];
+  }else if(/卡在|进度|T-17/.test(text)){
+    reply=answer?'T-17 已收到答复“'+answer+'”，等待规划。':'T-17 正在等你决定是否纳入部分退款。可以在任务中或原讨论直接回答。';links=[4];
+  }else if(followUp||(target?.slide===1&&/标题改成[“「]?部分退款默认关闭/.test(text))){
+    if(edits[1]!==undefined)reply='第 2 页有你的未保存编辑，已保留。请先处理本页标题。';
+    else{slides[1].title='部分退款默认关闭';reply='已将《退款上线汇报》第 2 页的标题改为“部分退款默认关闭”。其余两页和任务答复保持原样。';}
+    links=[3];
+  }else if(target&&/一致|核对|对吗/.test(text)){
+    issue=target.slide===1&&slides[1].title===initialTitle;
+    reply=issue?'不一致。第 2 页写着“默认启用”，代码和业务规范都指向默认关闭。建议改成“部分退款默认关闭”。文稿尚未改动。':
+      target.slide===1&&slides[1].title==='部分退款默认关闭'?'第 2 页与业务规范一致，部分退款默认关闭。':'当前引用第 '+(target.slide+1)+' 页。示例只核对第 2 页的默认开关。';
+    links=[0,2];
+  }
+  (messages[id]??=[]).push({text,reply,tags,links,issue}); drafts[id]='';
+  if(id===main)refs=[];
+  draw({focus:true,end:true});
+}
+function navigate(next,origin=false){
+  page=next;panel='';drawer=false;folded=false;
+  draw({origin});
+}
+function goTo(next,origin=false){
+  if(next!==page)history.pushState({page:next},'','#'+(next===main?'discussion':'work-'+next));
+  navigate(next,origin);
+}
+function remember(){
+  const content=app.querySelector('main .content');
+  if(content)lastScroll[page]=content.scrollTop;
+}
+window.addEventListener('popstate',e=>{remember();navigate(e.state?.page??main)});
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-action]');
+  if(!button){if(!e.target.closest('.pop'))for(const p of app.querySelectorAll('.pop'))p.hidden=true;return;}
+  const [key,value]=button.dataset.action.split('/');
+  const n=Number(value);
+  remember();
+  switch(key){
+    case 'inbox':return goTo(4);
+    case 'go':return goTo(n);
+    case 'origin':return goTo(main,true);
+    case 'reset':location.reload();return;
+    case 'fold':folded=!folded;break;
+    case 'menu':drawer=!drawer;break;
+    case 'list':drawer=false;panel=panel==='list'?'':'list';break;
+    case 'theme':dark=!dark;break;
+    case 'ask':
+      panel='ask';
+      addReference(position());
+      return draw({focus:true});
+    case 'close':panel='';draw();app.querySelector('[data-action="ask"], main [data-action="list"]')?.focus();return;
+    case 'slide':slide=n;break;
+    case 'save':if(edits[slide]?.trim()){slides[slide].title=edits[slide].trim();delete edits[slide];}break;
+    case 'yes':answer='本期支持，默认关闭';break;
+    case 'no':answer='暂不纳入本期';break;
+    case 'refs':showCandidates();app.querySelector('.pop:not([hidden]) button')?.focus();return;
+    case 'ref':{
+      addReference({page:n,slide});
+      drafts[main]=(drafts[main]??'').replace(/(^|\s)@[^@\s]*$/u,'$1');
+      return draw({focus:true});
+    }
+    case 'remove':
+      refs.splice(n,1);
+      return draw({focus:true});
+    case 'suggest':
+      if(drafts[activeChat()]?.trim()){activeInput()?.focus();return;}
+      drafts[activeChat()]=suggestion(activeChat());return draw({focus:true});
+    case 'send':return send();
+  }
+  draw();
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='title-edit'){
+    if(e.target.value===slides[slide].title)delete edits[slide];else edits[slide]=e.target.value;
+    document.querySelector('#saved').textContent=edits[slide]===undefined?'已保存':'有未保存的修改';
+    document.querySelector('#save').disabled=edits[slide]===undefined||!edits[slide].trim();
+  }else if(e.target.tagName==='TEXTAREA'){
+    const id=e.target.closest('aside')?main:page;
+    drafts[id]=e.target.value;
+    if(id!==main||e.isComposing)return;
+    const term=e.target.value.match(/(?:^|\s)@([^@\s]*)$/u);
+    if(term)showCandidates(term[1]);else for(const p of app.querySelectorAll('.pop'))p.hidden=true;
+  }
+});
+document.addEventListener('keydown',e=>{
+  if(e.isComposing)return;
+  const pop=app.querySelector('.pop:not([hidden])');
+  if(pop&&['ArrowDown','ArrowUp','Enter','Escape'].includes(e.key)){
+    e.preventDefault();
+    const options=[...pop.querySelectorAll('button')];
+    if(e.key==='Escape'){pop.hidden=true;activeInput()?.focus();}
+    else if(e.key==='Enter')(options.find(o=>o===e.target)??options[0])?.click();
+    else options[(options.indexOf(e.target)+(e.key==='ArrowDown'?1:-1)+options.length)%options.length]?.focus();
+    return;
+  }
+  if(e.key==='Escape'&&(panel||drawer)){
+    if(drawer){drawer=false;draw();}else app.querySelector('aside [data-action="close"]')?.click();
+  }
+  if(e.key==='Enter'&&!e.shiftKey&&e.target.tagName==='TEXTAREA'){e.preventDefault();remember();send();}
+});
+history.replaceState({page:main},'','#discussion');
+draw();
+</script>
+</body>
+</html>
