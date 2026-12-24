@@ -10,7 +10,7 @@ type Readiness =
   | 'local_pending'
   | 'ready';
 export async function checkMergeReadiness(
-  repo: string,
+  repository: string | (() => string),
   baseBranch: string,
   delivery: DeliveryDTO | null,
 ): Promise<{ state: Readiness }> {
@@ -27,6 +27,8 @@ export async function checkMergeReadiness(
   const fallback = remote.mergeCommit === null && delivery.remoteRef?.provider === 'gitlab';
   const evidence = fallback ? remote.head : remote.mergeCommit;
   if (evidence === null || !/^[0-9a-f]{40,64}$/i.test(evidence)) return { state: 'unverified' };
+  // 远端状态和已保存的交付证据可直接展示。只有本地合入判断需要访问当前仓库。
+  const repo = typeof repository === 'string' ? repository : repository();
   await runGit(['rev-parse', '--verify', `refs/heads/${baseBranch}`], { cwd: repo });
   if (!(await commitsExist(repo, [evidence]))) return { state: fallback ? 'unverified' : 'local_pending' };
   const result = await runGit(['merge-base', '--is-ancestor', evidence, `refs/heads/${baseBranch}`], {

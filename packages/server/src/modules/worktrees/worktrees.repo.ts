@@ -1,5 +1,5 @@
 import { AppError, ErrorCode, WorktreeStatus } from '@aw/shared';
-import { and, eq, inArray, isNotNull, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { worktreesTable } from './worktrees.table.ts';
 
@@ -48,6 +48,29 @@ export function createWorktreesRepo(db: DbExecutor) {
           )
           .get() !== undefined
       );
+    },
+    unverified(): Worktree[] {
+      const { status, identity, oldIdentity, oldRepoPath } = worktreesTable;
+      return db
+        .select()
+        .from(worktreesTable)
+        .where(
+          and(eq(status, WorktreeStatus.Ready), or(isNull(identity), and(isNotNull(oldRepoPath), isNull(oldIdentity)))),
+        )
+        .all();
+    },
+    recordIdentities(id: string, changes: { identity?: string; oldIdentity?: string }) {
+      db.update(worktreesTable)
+        .set(changes)
+        .where(
+          and(
+            eq(worktreesTable.id, id),
+            eq(worktreesTable.status, WorktreeStatus.Ready),
+            changes.identity ? isNull(worktreesTable.identity) : undefined,
+            changes.oldIdentity ? isNull(worktreesTable.oldIdentity) : undefined,
+          ),
+        )
+        .run();
     },
     listByStatus(status: WorktreeStatus): Worktree[] {
       return db.select().from(worktreesTable).where(eq(worktreesTable.status, status)).all();

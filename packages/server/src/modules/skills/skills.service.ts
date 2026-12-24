@@ -57,7 +57,8 @@ export function createSkillsService(deps: {
   const { db, unit, projects, workflows, roles, skillsDir } = deps;
   const repo = createSkillsRepo(db);
   const versions = createSkillVersions(deps.dataDir, repo, unit);
-  const root = (projectId?: string) => (projectId === undefined ? undefined : projects.getRecord(projectId).repoPath);
+  const root = (projectId?: string) =>
+    projectId === undefined ? undefined : projects.getRepository(projectId).repoPath;
   function checkProject(skill: UserSkillDTO, projectId?: string | null) {
     if (skill.projectId !== undefined && skill.projectId !== projectId)
       throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill belongs to another project', { id: skill.id });

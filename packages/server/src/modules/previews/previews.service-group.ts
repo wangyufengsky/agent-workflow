@@ -21,7 +21,7 @@ type Item = {
 };
 
 type StartServiceGroup = {
-  worktree: { path: string; baseCommit: string };
+  worktree: { path: string; baseCommit: string; beforeSpawn?: () => void };
   plan: FunctionalTestServicePlan;
   env: NodeJS.ProcessEnv;
   clock: Clock;
@@ -154,6 +154,7 @@ export async function startServiceGroup(input: StartServiceGroup) {
         },
       },
       directory: config.directory,
+      ...(input.worktree.beforeSpawn && { beforeSpawn: input.worktree.beforeSpawn }),
       env: config.env,
       shell,
       log: item.log,
@@ -197,6 +198,7 @@ export async function startServiceGroup(input: StartServiceGroup) {
     signal.throwIfAborted();
     update();
     const shell = await locateShell(groupEnv);
+    worktree.beforeSpawn?.();
     const configs = await Promise.allSettled(
       items.map(async ({ service }) => {
         try {

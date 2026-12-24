@@ -79,7 +79,12 @@ import {
 import { createDocumentProcessor } from './modules/document-processor/index.ts';
 import { createExcelScripts } from './modules/excel/index.ts';
 import { createFunctionalTestsModule, type FunctionalTestsService } from './modules/functional-tests/index.ts';
-import { createRepoLocks, locateOpencodeShell, type ResolveCheckout } from './modules/git/index.ts';
+import {
+  createRepoLocks,
+  locateOpencodeShell,
+  type ResolveCheckout,
+  trialCheckoutMatcher,
+} from './modules/git/index.ts';
 import { createGitReviewsModule } from './modules/git-reviews/index.ts';
 import { createHostingModule, type HostingEndpoints, PUBLIC_HOSTING } from './modules/hosting/index.ts';
 import { createImageAnalysis } from './modules/image-analysis/index.ts';
@@ -403,6 +408,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     credentials: credentials.service,
     endpoints: hostingEndpoints,
   });
+  const trialCheckout = trialCheckoutMatcher(config.dataDir);
   const projects = createProjectsModule({
     db: database.db,
     clock,
@@ -412,7 +418,9 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     hosting: hostingEndpoints,
     hostingAccounts: hostingAccounts.service,
     managedCheckout: (directory): boolean =>
-      worktrees.service.owns(directory) || assistant.service.development.hasIsolatedDirectory(directory),
+      trialCheckout(directory) ||
+      worktrees.service.owns(directory) ||
+      assistant.service.development.hasIsolatedDirectory(directory),
   });
   const system = createSystemModule({
     config,
@@ -563,6 +571,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     dataDir: config.dataDir,
   });
   const previews = createPreviewsModule({
+    acquireWrite: (directory): (() => void) => assistant.service.development.acquireWrite(directory),
     isFrontend: (taskId): boolean => tasks.service.isFrontend(taskId),
     clock,
     log,
@@ -779,7 +788,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   server.addHook('preClose', () => tasks.service.stopPerformancePreparations());
   const functionalTests = createFunctionalTestsModule({
     env,
-    projectDirectory: (id) => projects.service.getRecord(id).repoPath,
+    projectDirectory: (id) => projects.service.getRepository(id).repoPath,
     db: database.db,
     rerunOrigin: (taskId) => findTestRerunOrigin(database.db, taskId),
     unit,
@@ -1139,7 +1148,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   attempts.service.recover();
   team.service.analyses.recover();
   nodes.service.recover();
-  worktrees.service.recover();
+  await worktrees.service.recover({
+    projects: projects.service,
+    hasWorkspace: assistant.service.development.hasDirectory,
+  });
   tasks.service.recover();
   initiatives.service.recover();
 

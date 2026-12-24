@@ -389,7 +389,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       const node = nodes.get(attempt.nodeId);
       let payload: Record<string, unknown>;
       if (review && proposal === undefined && resultSubmissionFields(workflow, node).review) {
-        payload = { review: await resolveTaskCodeReview(deps.projects.getRecord(task.projectId).repoPath, review) };
+        payload = { review: await resolveTaskCodeReview(deps.projects.getRepository(task.projectId).repoPath, review) };
       } else if (
         proposal &&
         !review &&
@@ -873,7 +873,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       }
       // Older confirmed plans still submit a plain-text summary.
       if (code_review === undefined) return nodes.submitResult(attempt, result, state.runContext(task));
-      const report = await resolveTaskCodeReview(deps.projects.getRecord(task.projectId).repoPath, code_review);
+      const report = await resolveTaskCodeReview(deps.projects.getRepository(task.projectId).repoPath, code_review);
       return nodes.submitResult(attempt, { ...result, reviewReport: report }, state.runContext(task));
     },
 

@@ -151,7 +151,7 @@ export function createTeamService(deps: TeamServiceDeps) {
 
   /** Everything 33 §3 counts for the query's branch and period. */
   async function analyse(query: TeamQuery) {
-    const project = projects.getRecord(query.id);
+    const project = projects.getRepository(query.id);
     const ref = query.ref ?? project.defaultBranch;
     const tip = await readTip(project.repoPath, ref);
     const range = resolveTeamRange(query, clock.now(), timeZone);
@@ -208,7 +208,7 @@ export function createTeamService(deps: TeamServiceDeps) {
   const analyses = createTeamAnalyses({
     ...deps,
     filesOf: repo.filesOf,
-    repoPathOf: (projectId) => projects.getRecord(projectId).repoPath,
+    repoPathOf: (projectId) => projects.getRepository(projectId).repoPath,
     async work(query, keys) {
       const { project, scope, range, identities, figures } = await analyse(query);
       const byEmail = new Map(identities.map((i) => [i.email, i]));
