@@ -9,9 +9,10 @@ const priorityLabel = (priority: string) =>
 const priorityTone = (priority: string) =>
   priority === 'high' || priority === 'medium' || priority === 'low' ? priority : 'low';
 
-export function TodoStatusMark({ status }: { status: string }) {
+function TodoStatusMark({ status, running }: { status: string; running: boolean }) {
   if (status === 'completed') return <Icon name="check" size="sm" />;
-  if (status === 'in_progress') return <span className={styles.ring} aria-hidden="true" />;
+  if (status === 'in_progress')
+    return running ? <span className={styles.ring} aria-hidden="true" /> : <Icon name="clock" size="sm" />;
   if (status === 'cancelled') return <Icon name="minus" size="sm" />;
   return null;
 }
@@ -19,10 +20,12 @@ export function TodoStatusMark({ status }: { status: string }) {
 export function TodoItems({
   items,
   previous,
+  running = false,
   showPriority = true,
 }: {
   items: readonly AssistantTodoItem[];
   previous?: readonly AssistantTodoItem[] | undefined;
+  running?: boolean;
   showPriority?: boolean;
 }) {
   const { items: annotated } = annotateTodoChanges(items, previous);
@@ -30,12 +33,13 @@ export function TodoItems({
     <ul className={styles.list}>
       {annotated.map(({ todo, key, change }) => {
         const label =
-          todo.status === 'pending' ||
-          todo.status === 'in_progress' ||
-          todo.status === 'completed' ||
-          todo.status === 'cancelled'
-            ? C[todo.status]
-            : todo.status;
+          todo.status === 'in_progress'
+            ? running
+              ? C.in_progress
+              : C.todoLastActive
+            : todo.status === 'pending' || todo.status === 'completed' || todo.status === 'cancelled'
+              ? C[todo.status]
+              : todo.status;
         return (
           <li
             key={key}
@@ -45,7 +49,7 @@ export function TodoItems({
             aria-label={`${label} · ${todo.content}`}
           >
             <span className={styles.check} aria-hidden="true">
-              <TodoStatusMark status={todo.status} />
+              <TodoStatusMark status={todo.status} running={running} />
             </span>
             <span className={styles.text}>{todo.content}</span>
             {change === 'added' && (

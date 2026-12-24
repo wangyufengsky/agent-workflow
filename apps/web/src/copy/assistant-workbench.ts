@@ -95,6 +95,8 @@ export const DEV_COPY = {
   cancelled: '已取消',
   todoList: '待办清单',
   todoRunning: (text: string) => `进行中：${text}`,
+  todoLastActive: '上次标记为进行中',
+  todoUnfinished: (count: number) => `本轮已结束 · ${count} 项未标记完成`,
   todoPending: (text: string) => `待办：${text}`,
   todoAllDone: (done: number, total: number) => `全部待办已完成（${done}/${total}）`,
   todoProgress: (done: number, total: number) => `${done}/${total}`,

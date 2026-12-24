@@ -134,14 +134,15 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
         void refreshCollaborations(qc, 'conversation', event.data.conversationId);
       if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.ToolResult)) {
         const id = event.data.conversationId;
-        await Promise.all(
-          [
-            ['todos', id],
-            ['workspace', id],
-            ['context', 'assistant', id],
-            ['assistant-edits', id],
-          ].map((queryKey) => qc.invalidateQueries({ queryKey })),
-        );
+        await Promise.all([
+          event.data.entries.some(
+            (e) =>
+              e.kind === TranscriptEntryKind.ToolResult && e.data.tool === 'todowrite' && e.data.status === 'completed',
+          ) && refreshServerQueries(qc, queryKeys.assistantTodos(id)),
+          qc.invalidateQueries({ queryKey: ['workspace', id] }),
+          qc.invalidateQueries({ queryKey: ['context', 'assistant', id] }),
+          qc.invalidateQueries({ queryKey: ['assistant-edits', id] }),
+        ]);
       }
       // A file the assistant wrote shows as an attachment with its path on disk.
       if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.Attachment)) {

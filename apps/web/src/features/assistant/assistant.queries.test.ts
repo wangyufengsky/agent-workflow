@@ -53,3 +53,34 @@ describe('assistant.updated 更新对话列表缓存', () => {
     unsubscribe();
   });
 });
+
+it('回合结束时待办首读尚未返回，晚到的旧清单不能盖过已完成的清单', async () => {
+  const qc = new QueryClient();
+  const key = queryKeys.assistantTodos('v1');
+  const item = { content: '核对收据', priority: 'high' };
+  const first = Promise.withResolvers<void>();
+  let status = 'in_progress';
+  const observer = new QueryObserver(qc, {
+    queryKey: key,
+    queryFn: async () => {
+      const snapshot = { items: [{ ...item, status }] };
+      if (status === 'in_progress') await first.promise;
+      return snapshot;
+    },
+  });
+  const off = observer.subscribe(() => {});
+  // 模拟浏览器在收到失效通知后才拿到旧响应。
+  const stop = qc.getQueryCache().subscribe((event) => {
+    if (event.type === 'updated' && event.action.type === 'invalidate') first.resolve();
+  });
+  try {
+    status = 'completed';
+    await updateConversation(qc, { id: 'v1', busy: false, updatedAt: 2 } as AssistantConversationDTO);
+    expect(observer.getCurrentResult().data).toEqual({ items: [{ ...item, status: 'completed' }] });
+  } finally {
+    first.resolve();
+    stop();
+    off();
+    qc.clear();
+  }
+});

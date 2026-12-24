@@ -230,3 +230,20 @@ it('删除时停止失败不掩盖之后真正的模型错误，聊天仍可清�
   expect(entries.filter((entry) => entry.kind === 'system' && entry.data.event === 'aborted')).toEqual([]);
   expect((await app.call(deleteConversationOp, { id: c.id })).status).toBe(204);
 });
+
+it('上轮失败后原生待办暂时不可读，保留用户的继续请求并向模型说明清单缺失', async () => {
+  t = await createTestApp();
+  const { id } = (await t.call(createConversationOp, {})).body;
+  t.fake.enqueue(script().error('ProviderError', '中断'));
+  await t.call(sendAssistantMessageOp, { id, text: '核对收据', context: HOME });
+  await t.fake.settled();
+  vi.spyOn(t.fake, 'sessionTodos').mockRejectedValueOnce(new AppError(ErrorCode.OpencodeRequestFailed));
+  const result = await t.call(sendAssistantMessageOp, { id, text: '继续', context: HOME });
+  expect(result.status).toBe(200);
+  await t.fake.settled();
+  expect(t.fake.prompts.at(-1)?.text).toContain('todo list is unavailable');
+  expect(t.fake.prompts.at(-1)?.text).toMatch(/继续$/);
+  await t.call(sendAssistantMessageOp, { id, text: '换一个话题', context: HOME });
+  await t.fake.settled();
+  expect(t.fake.prompts.at(-1)?.text).toBe('换一个话题');
+});

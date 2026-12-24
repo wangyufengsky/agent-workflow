@@ -8,6 +8,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type CSSProperties, useCallback, useEffect, useState } from 'react';
 import { queryKeys } from '../../api/query-keys.ts';
+import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 import { InboxPanel } from '../../app/shell/inbox-button.tsx';
 import { TaskPanel } from '../../app/shell/task-panel.tsx';
 import { Button } from '../../components/button.tsx';
@@ -174,11 +175,11 @@ export function WorkspaceRail({ conversation: c }: Props) {
   const panel = tab.kind === 'file' ? 'files' : tab.kind === 'diff' ? 'changes' : tab.kind;
   const width: CSSProperties & { '--rail-width': string } = { '--rail-width': pane.width + 'px' };
   const refresh = () => {
+    void refreshServerQueries(qc, queryKeys.assistantTodos(c.id));
     for (const queryKey of [
       ['workspace', c.id],
       queryKeys.assistantFiles(c.id),
       ['file-index', c.id],
-      ['todos', c.id],
       ['context', 'assistant', c.id],
     ])
       void qc.invalidateQueries({ queryKey });

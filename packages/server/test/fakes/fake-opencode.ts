@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import {
   AppError,
   AssistantToolName,
+  assistantTodoSchema,
   ErrorCode,
   ExternalMcpStatus,
   MCP_ASSISTANT_SERVER_NAME,
@@ -328,6 +329,7 @@ export function createFakeOpencode(clock = systemClock) {
         }
         case 'tool': {
           const { tool, input, output } = step;
+          if (tool === 'todowrite') todos.set(sessionId, assistantTodoSchema.array().parse(input.todos));
           emit({ type: E.Tool, ...ids, callId: partId, tool, status: ToolCallStatus.Running, input });
           emit({ type: E.Tool, ...ids, callId: partId, tool, status: ToolCallStatus.Completed, input, output });
           break;

@@ -23,13 +23,17 @@ import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { skillCatalogQuery, skillsQuery } from '../skills/skills.queries.ts';
-import { useAssistantHistory, useSendMessage, useUpdateConversation } from './assistant.queries.ts';
+import {
+  assistantTodosQuery,
+  useAssistantHistory,
+  useSendMessage,
+  useUpdateConversation,
+} from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { contextUsage } from './context-usage.ts';
 import { useDelivery } from './development-delivery.tsx';
 import { EntityCard } from './entity-card.tsx';
-import { useAssistantTodos } from './pinned-todo-bar.tsx';
 import { locateMessage, locationKey } from './reading-position.ts';
 import todoStyles from './todo-list.module.css';
 import { todoCounts } from './todo-list.ts';
@@ -143,7 +147,7 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
     queryKey: ['context', 'assistant', id],
     queryFn: () => callOperation(getAssistantContextOp, { id }),
   });
-  const todos = useAssistantTodos(id, entries);
+  const todos = useQuery(assistantTodosQuery(id));
   const [selected] = useSkillDraft(id);
   const library = useQuery({ ...skillsQuery, enabled: selected.length > 0 });
   const catalog = useQuery({ ...skillCatalogQuery, enabled: selected.length > 0 });
@@ -248,7 +252,7 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
         ) : !todos.data.items.length ? (
           <p className="hint">{C.emptyTodo}</p>
         ) : (
-          <TodoItems items={todos.data.items} />
+          <TodoItems items={todos.data.items} running={c.busy} />
         )}
         <h3>{C.related}</h3>
         {tasks.map((task) => (

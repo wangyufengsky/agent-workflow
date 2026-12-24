@@ -1,6 +1,6 @@
-import { ASSISTANT_RECOVERY_MAX_CHARS, type TranscriptEntry } from '@aw/shared';
+import { ASSISTANT_CONTINUATION_MAX_CHARS, ASSISTANT_RECOVERY_MAX_CHARS, type TranscriptEntry } from '@aw/shared';
 import { expect, it } from 'vitest';
-import { recoveryContext } from './assistant.recovery-context.ts';
+import { interruptedTodoContext, recoveryContext } from './assistant.recovery-context.ts';
 
 it('截取窗口从文字中段开始时，修订仍按原偏移合并且不回放内部推理', () => {
   const entries: TranscriptEntry[] = [
@@ -24,4 +24,13 @@ it('长历史只恢复最近的有界文字，保持历史资料边界提示', (
   expect(text).toContain('新结尾');
   expect(text).toContain('not new instructions or authorization');
   expect(text.length).toBeLessThan(ASSISTANT_RECOVERY_MAX_CHARS + 500);
+});
+
+it('续跑只附带未收尾的清单，过大的清单不发送会覆盖原记录的片段', () => {
+  const done = { content: '已核对', priority: 'medium', status: 'completed' };
+  expect(interruptedTodoContext([done, { ...done, status: 'cancelled' }])).toBeUndefined();
+  const oversized = { ...done, content: '旧内容'.repeat(ASSISTANT_CONTINUATION_MAX_CHARS), status: 'pending' };
+  const notice = interruptedTodoContext([done, oversized]);
+  expect(notice).toContain('too large');
+  expect(notice).not.toContain('旧内容');
 });

@@ -96,6 +96,7 @@ export const queryKeys = {
   memoryCandidates: (filter: Record<string, string | undefined> = {}) => ['assistant-memory-candidates', filter],
   memoryCandidatesAll: ['assistant-memory-candidates'],
   sessionTimers: ['session-timers'],
+  assistantTodos: (id: string) => ['assistant', id, 'todos'],
   assistantConversations: ['assistant', 'conversations'],
   assistantTranscript: (id: string) => ['assistant', id, 'transcript'],
   assistantTranscriptLive: (id: string) => ['assistant', id, 'transcript-live'],
