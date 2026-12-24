@@ -31,11 +31,13 @@ import type { GitReviewsService } from '../git-reviews/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createCheckoutApprovals } from './assistant.checkout-approval.ts';
+import { jobFor } from './assistant.collaboration-scope.ts';
 import type { createCollaborationSources } from './assistant.collaboration-sources.ts';
+import { type DelegatedOperationDeps, delegatedOperation, singleGrant } from './assistant.delegated-objects.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import { operationTarget } from './assistant.operation-target.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
-import { scopeReview } from './assistant.review-scope.ts';
+import { reviewScope, scopeReview } from './assistant.review-scope.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { TaskRelay } from './assistant.tasks.ts';
 
@@ -46,7 +48,7 @@ function toolOf({ operationId, input }: Confirmation) {
   if (operationId !== delegateConversationOp.id) return assistantToolName(operationId);
   return input.targetProjectId ? AssistantToolName.SessionSpawn : AssistantToolName.DelegateWork;
 }
-export type ConfirmationsDeps = {
+export type ConfirmationsDeps = Omit<DelegatedOperationDeps, 'reviewInScope'> & {
   delegationProgress: (id: string, requestId: string) => unknown;
   db: Db;
   unit: UnitOfWork;
@@ -100,6 +102,24 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     return impl;
   }
 
+  const objects: DelegatedOperationDeps = {
+    ...deps,
+    reviewInScope: (c, id) => reviewScope(deps, c)(deps.gitReviews.get(id)),
+  };
+  function authorize(
+    origin: import('./assistant.repo.ts').Conversation,
+    impl: OperationImpl,
+    input: Record<string, unknown>,
+  ) {
+    if (!jobFor(deps.db, origin.id)) return { impl, input };
+    return delegatedOperation(objects, origin, scopeReview(deps, origin, impl, input), input);
+  }
+  function policy(id: string, contract: OperationImpl['contract'], input: Record<string, unknown>) {
+    if (singleGrant(contract, input) && jobFor(deps.db, id))
+      return { risk: OperationRisk.Critical, requiresGrant: true };
+    return assistantOperationPolicy(contract, input);
+  }
+
   function toDto(c: Confirmation): AssistantConfirmationDTO {
     const { contract } = implOf(c.operationId);
     const { producedId, approval, ...record } = c;
@@ -107,7 +127,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       ...record,
       ...(approval && { gitTarget: approval.target }),
       title: contract.title,
-      risk: assistantOperationPolicy(contract, c.input).risk,
+      risk: policy(c.conversationId, contract, c.input).risk,
       ...(executing.has(c.id) && c.result === null && { executing: true }),
       ...(producedId !== null && { producedId }),
     };
@@ -145,13 +165,20 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       signal?: AbortSignal,
     ) {
       const origin = conversations.recordOf(conversationId);
-      const impl = scopeReview(deps, origin, implOf(operationId), given);
+      const { impl, input: scoped } = authorize(origin, implOf(operationId), given);
       const turn = origin.opencodeSessionId
         ? conversations.delegationSignal(conversationId, origin.opencodeSessionId)
         : undefined;
       const lifetime = turn && signal ? AbortSignal.any([turn, signal]) : (turn ?? signal);
-      const input = await operationTarget(deps.db, conversations.development, deps.decks, origin, impl.contract, given);
-      const { risk, requiresGrant } = assistantOperationPolicy(impl.contract, input);
+      const input = await operationTarget(
+        deps.db,
+        conversations.development,
+        deps.decks,
+        origin,
+        impl.contract,
+        scoped,
+      );
+      const { risk, requiresGrant } = policy(conversationId, impl.contract, input);
       // 已分配的子会话直接返回当前状态；切换审批档位不会让同一调用再次申请或重跑。
       if (requestId) {
         const current = deps.delegationProgress(conversationId, requestId);
@@ -215,7 +242,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     async confirm(id: string, alwaysAllow: boolean): Promise<AssistantConfirmationDTO> {
       const c = get(id);
       const impl = implOf(c.operationId);
-      if (alwaysAllow && assistantOperationPolicy(impl.contract, c.input).risk !== OperationRisk.Write) {
+      if (alwaysAllow && policy(c.conversationId, impl.contract, c.input).risk !== OperationRisk.Write) {
         throw new AppError(ErrorCode.ValidationFailed, `${c.operationId} cannot be always allowed`, {
           issues: [{ path: ['alwaysAllow'], message: `only write operations can be always allowed` }],
         });
@@ -232,13 +259,13 @@ export function createConfirmations(deps: ConfirmationsDeps) {
           impl,
           () => {
             const origin = conversations.verifyOperation(c.conversationId, impl.contract);
-            const authorized = scopeReview(deps, origin, impl, c.input);
+            const { impl: authorized, input } = authorize(origin, impl, c.input);
             return linked
-              ? checkouts.guarded(linked, c.conversationId, c.approval, false).run(c.input)
+              ? checkouts.guarded(linked, c.conversationId, c.approval, false).run(input)
               : deps.run(
                   c.conversationId,
                   checkouts.guarded(authorized, c.conversationId, c.approval, false),
-                  c.input,
+                  input,
                   onCreated,
                 );
           },

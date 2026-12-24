@@ -5,6 +5,8 @@ import {
   DeliveryStrategy,
   deliverTaskOp,
   ErrorCode,
+  insightsSummaryOp,
+  insightsTasksOp,
   listDbConnectionsOp,
   listDecksOp,
   listInboxOp,
@@ -35,13 +37,25 @@ export type DelegatedOperationDeps = DelegatedSourceDeps & {
   initiatives: Pick<InitiativesService, 'detail'>;
   schedules: Pick<SchedulesService, 'detail'>;
   team: Pick<TeamService, 'analyses'>;
+  insights: import('../insights/index.ts').InsightsService;
   inbox: Pick<InboxService, 'page' | 'countBlocking'>;
 };
 export type DelegatedOperation = {
   impl: OperationImpl;
   input: Record<string, unknown>;
-  requiresGrant?: true;
 };
+
+/** 与确认卡、审批续跑共用同一策略。任务草稿和首次文稿创建仍按原规则处理。 */
+export function singleGrant(contract: OperationImpl['contract'], input: Record<string, unknown>) {
+  if (contract.risk === OperationRisk.Read) return false;
+  const target = delegatedTargets.get(contract.id);
+  return (
+    !!target &&
+    target !== 'publicTemplate' &&
+    target !== 'deckCreate' &&
+    !(contract.id === createTaskOp.id && input.start === false)
+  );
+}
 
 function objectId(value: unknown) {
   if (typeof value !== 'string' || !value) throw denied();
@@ -70,9 +84,20 @@ export function delegatedOperation(
   const checked = (input = given): DelegatedOperation => ({
     impl,
     input,
-    ...(contract.risk !== OperationRisk.Read && { requiresGrant: true }),
   });
   switch (target) {
+    case 'application':
+      return checked();
+    case 'statistics': {
+      const scope = { projectId, inbox: objects.inboxSelection() };
+      return {
+        input: given,
+        impl:
+          contract.id === insightsSummaryOp.id
+            ? implement(insightsSummaryOp, (query) => deps.insights.summary(query, scope))
+            : implement(insightsTasksOp, (query) => deps.insights.tasks(query, scope)),
+      };
+    }
     case 'projectList':
       return {
         input: given,
@@ -104,7 +129,6 @@ export function delegatedOperation(
       if (contract.id === createTaskOp.id) {
         const task = createTaskOp.input.parse(given);
         if (task.comparison) own(task.comparison.oldProjectId);
-        if (task.start === false) return { impl, input: given };
       }
       return checked();
     }

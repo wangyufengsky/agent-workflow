@@ -979,3 +979,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | `PATCH /mcp-servers/:id` | `mcpServers.update` | 修改配置或启停；省略 `env` / `headers` 保持原凭据不变，传空对象清空 | 写 |
 | `DELETE /mcp-servers/:id` | `mcpServers.delete` | 删除服务器及关联凭据，返回 204 | 高风险 |
 | `POST /mcp-servers/:id/test` | `mcpServers.test` | 实时建立 MCP 客户端连接并列出工具，返回 `{ ok: true, tools, latencyMs }`；失败脱敏返回 502 `MCP_SERVER_CONNECT_FAILED` | 读 |
+
+### 委派对已有业务操作的访问
+
+HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由服务器从当前会话和委派记录派生，不接受输入中的权限或过滤器。超出范围返回现有 `ASSISTANT_DELEGATION_SCOPE` 错误。对单次授权的确认，`alwaysAllow: true` 返回校验失败且不消费原卡。

@@ -205,3 +205,7 @@ type InsightsTaskDTO = {
 | 集成 `insights.int.test.ts` | 经 API：FakeOpencode（`usage` 步骤报告 tokens）跑完一个首次通过的任务、一个检查失败后重试通过且有一次提问的任务、一个取消的任务、一次知识问答；`insights.summary` 与 `insights.tasks` 的数字；`custom` 缺日期 400 |
 | 集成（助手） | 助手会话调用 `insights_summary`（read）直接返回本周的 tokens |
 | E2E `task-insights.browser.spec.ts`（J16） | 用 FakeOpencode 造两个任务后打开页面：摘要三张卡的数字；详情的用量、完成率、首次通过率；点「失败原因」钻取到任务、点任务进入任务页；四套主题切换无报错（走查 J9 也覆盖该页） |
+
+### 委派会话的统计范围
+
+普通页面与普通助手沿用全局统计。子会话读取 `insights_summary` 或 `insights_tasks` 时，查询任务和问答消耗、结束任务前先限定获准项目，中断数复用同一委派的待办筛选条件。质量、天数与项目分组均基于筛选后的数据。

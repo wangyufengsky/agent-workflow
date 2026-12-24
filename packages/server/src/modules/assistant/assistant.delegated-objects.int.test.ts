@@ -10,8 +10,12 @@ import {
   DevelopmentRole,
   ErrorCode,
   getProjectOp,
+  getSettingsOp,
   getTaskOp,
   InboxKind,
+  InsightsPeriod,
+  insightsSummaryOp,
+  insightsTasksOp,
   listProjectsOp,
   listTasksOp,
   TaskStatus,
@@ -36,6 +40,21 @@ beforeEach(async () => {
   ({ projectId, other, delegate, draft } = await delegatedFixture(t));
 });
 afterEach(async () => t.close());
+
+it('授权项目的完全访问不会自动修改全局设置。单次批准仍可执行', async () => {
+  const setting = 'scheduler.maxConcurrentAttempts';
+  const before = (await t.call(getSettingsOp, {})).body[setting];
+  const next = before + 1;
+  const { calls, cards } = await delegate(script().callAppTool('settings_update', { [setting]: next }));
+  expect((await t.call(getSettingsOp, {})).body[setting]).toBe(before);
+  expect(calls).toMatchObject([{ isError: false, result: { status: 'needs_confirmation' } }]);
+  expect(cards).toMatchObject([{ operationId: 'settings.update', risk: 'critical', input: { [setting]: next } }]);
+  const [card] = cards;
+  if (!card) throw new Error('Missing settings confirmation');
+  expect((await t.call(confirmAssistantCallOp, { id: card.id, alwaysAllow: true })).status).toBe(400);
+  expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result?.ok).toBe(true);
+  expect((await t.call(getSettingsOp, {})).body[setting]).toBe(next);
+});
 
 it('相同项目的草稿沿用原审批，双项目比较、未关联库和待启动任务另验真实目标', async () => {
   const task = { projectId, workflowId: await workflowId(t, 'bugfix'), requirement: '保留独立基准' };
@@ -225,6 +244,22 @@ it('批量归档固化子会话项目后需单次批准，且不改变其他项�
   expect((await t.call(getTaskOp, { id: theirs.id })).body.archivedAt).toBeNull();
 });
 
+it('子会话的工作统计只按获准项目聚合，普通入口仍含全部任务', async () => {
+  const mine = await draft(projectId);
+  const theirs = await draft(other);
+  for (const task of [mine, theirs]) expect((await t.call(cancelTaskOp, { id: task.id })).status).toBe(200);
+  const range = { period: InsightsPeriod.Today };
+  const { calls } = await delegate(
+    script().callAppTool('insights_tasks', range).callAppTool('insights_summary', range),
+  );
+  expect(calls).toMatchObject([
+    { isError: false, result: { items: [{ task: { id: mine.id } }] } },
+    { isError: false, result: { quality: { ended: { cancelled: 1 } } } },
+  ]);
+  expect((await t.call(insightsTasksOp, range)).body.items).toHaveLength(2);
+  expect((await t.call(insightsSummaryOp, range)).body.quality.ended.cancelled).toBe(2);
+});
+
 it('项目筛选早于待办排序分页与计数，外项目的执行和待办不能由直接 ID 操作', async () => {
   async function question(id: string) {
     const waiting = inboxOpens(t, InboxKind.Question);
@@ -238,6 +273,7 @@ it('项目筛选早于待办排序分页与计数，外项目的执行和待办�
     script()
       .callAppTool('inbox_list', { limit: 1 })
       .callAppTool('inbox_count')
+      .callAppTool('insights_summary', { period: InsightsPeriod.Today })
       .callAppTool('attempts_get', { id: mine.attemptId })
       .callAppTool('inbox_list', { taskId: theirs.taskId })
       .callAppTool('inbox_list', { attemptId: theirs.attemptId })
@@ -248,6 +284,10 @@ it('项目筛选早于待办排序分页与计数，外项目的执行和待办�
   expect(calls).toMatchObject([
     { isError: false, result: { items: [{ id: mine.id }], nextCursor: null } },
     { isError: false, result: { blocking: 1 } },
+    {
+      isError: false,
+      result: { attention: { interruptions: 1 }, usage: { groups: { project: [{ key: projectId }] } } },
+    },
     { isError: false, result: { id: mine.attemptId } },
     denied,
     denied,
