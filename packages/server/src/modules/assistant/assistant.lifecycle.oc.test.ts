@@ -53,6 +53,7 @@ const rejectedPermissions: string[] = [];
 const continuationRequests: Array<z.infer<typeof requestSchema>['messages']> = [];
 const CONTINUATION_TEST = 'VERIFY_CONTINUATION_HANDOFF';
 const slotTaken = Promise.withResolvers<void>();
+const afterTodoWrite = Promise.withResolvers<void>();
 const modelRequests: Array<{ model: string; effort: string | undefined }> = [];
 const requestSchema = z.object({
   model: z.string(),
@@ -104,8 +105,11 @@ function scriptedModel(): Server {
         );
         return;
       }
-      if (text.includes(CONTINUATION_TEST)) continuationRequests.push(messages);
-      if (text.includes('WAIT_FOR_ABORT')) {
+      if (text.includes(CONTINUATION_TEST) || (last?.role === 'user' && text.endsWith('继续')))
+        continuationRequests.push(messages);
+      const pauseAfterWrite = last?.role === 'tool' && text.includes('RECEIPT_7123');
+      if (pauseAfterWrite || text.includes('WAIT_FOR_ABORT')) {
+        if (pauseAfterWrite) afterTodoWrite.resolve();
         if (text.includes('MODEL_SLOT')) slotTaken.resolve();
         res.setHeader('content-type', 'text/event-stream');
         res.flushHeaders();
@@ -590,6 +594,64 @@ it('@opencode 开发会话待办从进行中到已完成，手动压缩后保留
   await ask(`${CONTINUATION_TEST} 工作区的事实是什么？`);
   expect(continuationRequests.length).toBeGreaterThan(current);
   expect(JSON.stringify(continuationRequests.at(-1))).toContain('WORKSPACE_FACT_7182');
+  const system = continuationRequests.at(-1)?.filter((message) => message.role === 'system');
+  expect(JSON.stringify(system)).toContain('todowrite');
+});
+
+it('@opencode 写清单后中断，压缩和应用回传不影响用户继续时恢复待办', async () => {
+  const { project } = await addProject(t);
+  const {
+    body: { id },
+  } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: DevelopmentWorkspaceKind.Direct,
+    agentId: DevelopmentRole.Build,
+  });
+  const todos = [
+    { content: '读取索引', priority: 'medium', status: 'completed' },
+    { content: '核对 RECEIPT_7123', priority: 'high', status: 'in_progress' },
+    { content: '等待交付授权', priority: 'low', status: 'pending' },
+  ];
+  const context = { page: 'home', params: {} } as const;
+  const instruction = { name: 'todowrite', arguments: { todos } };
+  const sent = await t.call(sendAssistantMessageOp, {
+    id,
+    text: `${TOOL_PREFIX}${JSON.stringify(instruction)}`,
+    context,
+  });
+  expect(sent.status).toBe(200);
+  await afterTodoWrite.promise;
+  expect((await t.call(abortAssistantOp, { id })).status).toBe(200);
+  expect(t.app.services.assistant.get(id).usage.latest?.status).toBe(AssistantTurnStatus.Aborted);
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  const saved = (await t.call(getAssistantTodosOp, { id })).body.items;
+  expect(saved).toEqual(todos);
+
+  const appIdle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60_000);
+  await t.app.services.assistant.deliver(id, '后台检查已结束');
+  expect((await appIdle).usage.latest).toMatchObject({ source: 'app', status: AssistantTurnStatus.Completed });
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60_000);
+  const text = '继续';
+  expect((await t.call(sendAssistantMessageOp, { id, text, context })).status).toBe(200);
+  expect((await idle).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
+  const resumed = continuationRequests.at(-1);
+  expect(resumed?.at(-1)?.content).toContain(JSON.stringify(saved));
+  expect(resumed?.at(-1)?.content).toContain(text);
+  const { sessionId } = t.app.services.assistant.contextSource(id);
+  expect(t.logs).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ msg: 'assistant todo write', sessionId, status: 'completed' }),
+      expect.objectContaining({ msg: 'assistant context compacted', sessionId }),
+      expect.objectContaining({
+        msg: 'assistant resume',
+        sessionId,
+        reusedSession: true,
+        previousStatus: AssistantTurnStatus.Aborted,
+      }),
+    ]),
+  );
+  // 纯文字答复不能代替工具写入，也不能自行授权交付。
+  expect((await t.call(getAssistantTodosOp, { id })).body.items).toEqual(todos);
 });
 
 it('@opencode 按消息分支只保留当时上下文，连续撤销与恢复保留原索引，冲突不写其他路径', async () => {

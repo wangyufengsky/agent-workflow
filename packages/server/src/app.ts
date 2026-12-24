@@ -454,7 +454,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     },
     published(owner, sessionId) {
       snapshots.delete(sessionId);
-      if (owner.kind === 'assistant') assistant.service.publish(owner.id);
+      if (owner.kind === 'assistant') {
+        log.info({ conversationId: owner.id, sessionId }, 'assistant context compacted');
+        assistant.service.publish(owner.id);
+      }
     },
   });
   const skills = createSkillsModule({

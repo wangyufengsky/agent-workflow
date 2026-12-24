@@ -137,6 +137,7 @@ export function createAssistantUsage(deps: {
         return true;
       });
     },
+    latestState: repo.latestState,
     summaries: (ids: string[]) => repo.summaries(ids, deps.clock.now()),
     get(id: string) {
       const summary = repo.summaries([id], deps.clock.now()).get(id);

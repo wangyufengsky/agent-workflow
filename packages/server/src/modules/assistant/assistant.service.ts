@@ -108,7 +108,7 @@ import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assist
 import { editPath } from './assistant.edits.ts';
 import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
-import { recoveryContext } from './assistant.recovery-context.ts';
+import { interruptedTodoContext, recoveryContext, requestsResume } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { createConversationSearch } from './assistant.search.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
@@ -461,7 +461,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   function confirmedDevelopment(c: Conversation, text: string) {
     if (c.workspaceId || !acceptsDevelopment(text)) return;
-    const latest = usage.get(c.id).latest;
+    const latest = usage.latestState(c.id);
     if (latest?.source !== 'user' || latest.status !== AssistantTurnStatus.Completed || jobFor(db, c.id)) return;
     const entries = history.tail(c);
     const plan = latestProposal(entries);
@@ -489,6 +489,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return get(c.id);
     } finally {
       state.sending = false;
+    }
+  }
+
+  async function resumeTodos(sessionId: string, turn: Turn) {
+    const signal = turn.delegation.signal;
+    try {
+      const items = await opencode.sessionTodos({ sessionId, directory: turn.directory, signal });
+      return interruptedTodoContext(items);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof AppError) || error.code !== ErrorCode.OpencodeRequestFailed) throw error;
+      // 仍可使用原会话历史。让模型知道缺少快照，避免误当作没有待办而重建清单。
+      log.warn({ sessionId, turnId: turn.id }, 'interrupted session todo list unavailable');
+      return 'The previous turn was interrupted and its saved todo list is unavailable. Check the conversation history before updating any todos.';
     }
   }
 
@@ -1164,6 +1178,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (usage.step(id, event.messageId, event.partId, event.tokens)) publish(id);
         return;
       case OpencodeEventType.Tool:
+        if (event.tool === 'todowrite' && entries.some((e) => e.kind === TranscriptEntryKind.ToolResult)) {
+          const { sessionId, messageId, callId, status } = event;
+          log.info({ conversationId: id, sessionId, messageId, callId, status }, 'assistant todo write');
+        }
         onToolEvent(c, state, event);
         return;
       case OpencodeEventType.PermissionAsked:
@@ -1982,6 +2000,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const reference = delegationId ? repo.delegationReference(id, delegationId) : undefined;
       const original = history.prepare(id);
       const plan = command || delegationId || delivery ? undefined : confirmedDevelopment(original, text);
+      // 应用回传也会开启一轮。续跑只追溯上次用户发言，确认开发方案仍须紧跟提议。
+      const previous =
+        !command && !delegationId && !plan && requestsResume(text) ? usage.latestState(id, 'user') : undefined;
       if (plan) {
         delivery = plan.proposal.delivery;
         skillIds = [...new Set([...(plan.user.skills ?? []).map((a) => a.id), ...skillIds])];
@@ -2082,6 +2103,25 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           const memory = deps.memory.context(c.projectId, turn.intent);
           const baseSystem = memory === '' ? systemText : `${systemText}\n\n${memory}`;
           const updates = queued.map((m) => m.text);
+          if (previous) {
+            const reusedSession = c.opencodeSessionId === sessionId;
+            log.info(
+              {
+                conversationId: id,
+                turnId: turn.id,
+                sessionId,
+                reusedSession,
+                previousTurnId: previous.id,
+                previousStatus: previous.status,
+              },
+              'assistant resume',
+            );
+            if (reusedSession && previous.status !== AssistantTurnStatus.Completed) {
+              const saved = await resumeTodos(sessionId, turn);
+              turn.delegation.signal.throwIfAborted();
+              if (saved) updates.push(saved);
+            }
+          }
           if (plan) {
             const { directory, branch, baseSha, originalPaths } = workspaceOf(id);
             updates.push(

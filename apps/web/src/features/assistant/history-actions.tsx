@@ -13,6 +13,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { type ReactNode, type Ref, useImperativeHandle, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
+import { queryKeys } from '../../api/query-keys.ts';
+import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
@@ -133,7 +135,7 @@ export function Preview({ conversation: c, turnId, redo, close }: Props & Close 
         qc.invalidateQueries({ queryKey: key(id) }),
         qc.invalidateQueries({ queryKey: ['workspace', id] }),
         qc.invalidateQueries({ queryKey: ['context', 'assistant', id] }),
-        qc.invalidateQueries({ queryKey: ['todos', id] }),
+        refreshServerQueries(qc, queryKeys.assistantTodos(id)),
       ]),
   });
   const title = redo ? C.redo : C.undo;

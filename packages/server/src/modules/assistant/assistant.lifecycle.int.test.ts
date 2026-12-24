@@ -230,3 +230,44 @@ it('删除时停止失败不掩盖之后真正的模型错误，聊天仍可清�
   expect(entries.filter((entry) => entry.kind === 'system' && entry.data.event === 'aborted')).toEqual([]);
   expect((await app.call(deleteConversationOp, { id: c.id })).status).toBe(204);
 });
+
+it.each([
+  ['请继续，先核对测试结果', true],
+  ['刚才断了，继续吧', true],
+  ['接着做吧', true],
+  ['Resume the previous task', true],
+  ['换个话题，今天星期几？', false],
+  ['不要继续了，帮我解释这个词', false],
+] as const)('用户中断后发送「%s」，只在续跑时补充待办', async (text, resume) => {
+  t = await createTestApp();
+  const { id } = (await t.call(createConversationOp, {})).body;
+  const todos = [{ content: 'PRIVATE_RECEIPT_7123', priority: 'high', status: 'in_progress' }];
+  t.fake.enqueue(script().tool('todowrite', { todos }).error('ProviderError', '中断'));
+  await t.call(sendAssistantMessageOp, { id, text: '核对收据', context: HOME });
+  await t.fake.settled();
+  const read = vi.spyOn(t.fake, 'sessionTodos');
+  expect((await t.call(sendAssistantMessageOp, { id, text, context: HOME })).status).toBe(200);
+  await t.fake.settled();
+  expect(read).toHaveBeenCalledTimes(resume ? 1 : 0);
+  const sent = t.fake.prompts.at(-1)?.text;
+  if (resume) expect(sent).toContain('PRIVATE_RECEIPT_7123');
+  else expect(sent).toBe(text);
+  expect(JSON.stringify(t.logs)).not.toContain('PRIVATE_RECEIPT_7123');
+});
+
+it('上轮失败后原生待办暂时不可读，保留用户的继续请求并向模型说明清单缺失', async () => {
+  t = await createTestApp();
+  const { id } = (await t.call(createConversationOp, {})).body;
+  t.fake.enqueue(script().error('ProviderError', '中断'));
+  await t.call(sendAssistantMessageOp, { id, text: '核对收据', context: HOME });
+  await t.fake.settled();
+  vi.spyOn(t.fake, 'sessionTodos').mockRejectedValueOnce(new AppError(ErrorCode.OpencodeRequestFailed));
+  const result = await t.call(sendAssistantMessageOp, { id, text: '继续', context: HOME });
+  expect(result.status).toBe(200);
+  await t.fake.settled();
+  expect(t.fake.prompts.at(-1)?.text).toContain('todo list is unavailable');
+  expect(t.fake.prompts.at(-1)?.text).toMatch(/继续$/);
+  await t.call(sendAssistantMessageOp, { id, text: '换一个话题', context: HOME });
+  await t.fake.settled();
+  expect(t.fake.prompts.at(-1)?.text).toBe('换一个话题');
+});

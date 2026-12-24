@@ -12,6 +12,7 @@ import {
   deleteConversationOp,
   ErrorCode,
   errorResponseSchema,
+  getAssistantTodosOp,
   listAssistantFilesOp,
   listConfirmationsOp,
   listConversationsOp,
@@ -37,6 +38,7 @@ import { useRouter } from '@tanstack/react-router';
 import { useId, useMemo } from 'react';
 import { ApiError, apiToken, callOperation, getJson } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
+import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import {
@@ -59,6 +61,12 @@ export const conversationsQuery = queryOptions({
   queryKey: queryKeys.assistantConversations,
   queryFn: async () => (await callOperation(listConversationsOp, {})).items,
 });
+
+export const assistantTodosQuery = (id: string) =>
+  queryOptions({
+    queryKey: queryKeys.assistantTodos(id),
+    queryFn: () => callOperation(getAssistantTodosOp, { id }),
+  });
 
 export const confirmationsQuery = (id: string) =>
   queryOptions({
@@ -138,7 +146,8 @@ export async function updateConversation(qc: QueryClient, conversation: Assistan
   await Promise.all([
     qc.invalidateQueries({ queryKey: key, exact: true }),
     qc.invalidateQueries({ queryKey: ['context', 'assistant', conversation.id] }),
-    qc.invalidateQueries({ queryKey: ['todos', conversation.id] }),
+    // 轮次终态可能先于最后一批工具事件到达，不能复用写入前发出的首读。
+    !conversation.busy && refreshServerQueries(qc, queryKeys.assistantTodos(conversation.id)),
     conversation.workspace && qc.invalidateQueries({ queryKey: ['workspace', conversation.id] }),
   ]);
 }

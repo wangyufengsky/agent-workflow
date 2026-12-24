@@ -6,7 +6,7 @@ import {
   developmentAgentSchema,
   ErrorCode,
 } from '@aw/shared';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { assistantTurnsTable as turns } from './assistant.table.ts';
@@ -47,6 +47,15 @@ export function createAssistantUsageRepo(db: DbExecutor) {
           .returning()
           .get(),
       );
+    },
+    latestState(conversationId: string, source?: AssistantTurn['source']) {
+      return db
+        .select({ id: turns.id, source: turns.source, status: turns.status })
+        .from(turns)
+        .where(and(eq(turns.conversationId, conversationId), source && eq(turns.source, source)))
+        .orderBy(desc(turns.id))
+        .limit(1)
+        .get();
     },
     running(): AssistantTurn[] {
       return db.select().from(turns).where(eq(turns.status, AssistantTurnStatus.Running)).all().map(decode);
