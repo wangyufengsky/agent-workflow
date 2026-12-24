@@ -164,6 +164,7 @@ export function compactionProvider() {
               npm: '@ai-sdk/openai-compatible',
               options: { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: 'unused' },
               models: {
+                inventory: spec(256000),
                 desktop: spec(11000),
                 retry: spec(11000),
                 pending: spec(11000),
