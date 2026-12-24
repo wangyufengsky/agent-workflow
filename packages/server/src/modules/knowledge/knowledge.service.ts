@@ -28,6 +28,7 @@ import {
   type KnowledgeTurnDTO,
   KnowledgeTurnStatus,
   knowledgeTurnStatusOf,
+  knowledgeUsesProjectFiles,
   type ListKnowledgeQuery,
   PermissionMode,
   ServerEventType,
@@ -232,7 +233,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     const checkout = await boundCheckout(
       deps,
       conversation,
-      conversation.sources.code || conversation.sources.docs ? 'project' : 'workspace',
+      knowledgeUsesProjectFiles(conversation.sources) ? 'project' : 'workspace',
     );
     if (checkout && !creation) assertIdle(mustFind(conversation.id));
     const role = roles.getByKey(BuiltinRoleKey.KnowledgeManager);
@@ -249,7 +250,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
       (location) => repo.recordLocation(attemptId, location),
       () => mustFind(conversation.id).permissionMode,
     );
-    const restrictProjectFiles = withoutProjectFiles(conversation.sources);
+    const restrictProjectFiles = !knowledgeUsesProjectFiles(conversation.sources);
     await attempts.dispatchObjectAttempt({
       purpose: SessionPurpose.Knowledge,
       previousId: previous?.attemptId,
@@ -314,10 +315,6 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         issues: [{ path: ['sources', 'database'], message: 'the project has no linked database' }],
       });
     }
-  }
-
-  function withoutProjectFiles(sources: KnowledgeSources): boolean {
-    return !sources.code && !sources.docs;
   }
 
   async function designReads(conversationId: string): Promise<DesignReadEvidence[]> {
@@ -655,7 +652,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         deps.workspaceDirectory(conversation.projectId, conversation.workspaceId) !== attempt.directory
       )
         throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The research checkout changed');
-      if (withoutProjectFiles(conversation.sources))
+      if (!knowledgeUsesProjectFiles(conversation.sources))
         throw new AppError(ErrorCode.McpToolNotAllowed, 'Code and documentation are not sources of this question');
     },
     recordDesignRead(attempt: AttemptDTO, evidence: DesignReadEvidence): void {
