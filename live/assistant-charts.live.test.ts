@@ -1,41 +1,23 @@
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  ASSISTANT_CONVERSATIONS_DIR,
-  ASSISTANT_DIR,
-  type ChartSpec,
-  createConversationOp,
-  createProjectOp,
-  getRuntimeOp,
-  MCP_ASSISTANT_TOOL_PREFIX,
-  ServerEventType,
-  sendAssistantMessageOp,
-  type TranscriptEntry,
-  updateSettingsOp,
-} from '@aw/shared';
+import { type ChartSpec, createProjectOp, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runGit } from '../packages/server/src/modules/git/index.ts';
-import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
-import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { type AssistantEvaluation, startAssistantEvaluation } from './assistant-evaluation.ts';
 
 /** V-06: the assistant draws charts from real figures (35 §6) with the free test model. */
-const TURN_TIMEOUT_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 const PROJECT_NAME = '订单服务';
 /** Commits per member in the last 30 days; the initial commit is older. */
 const COMMITS = { 张三: 3, 李四: 2, 王五: 1 } as const;
 
-let t: TestApp;
+let evaluation: AssistantEvaluation;
 const reports: Record<string, unknown> = {};
 
 beforeAll(async () => {
-  t = await createTestApp({ realOpencode: true });
-  await t.app.start(t.port);
-  const { body: runtime } = await t.call(getRuntimeOp, {});
-  if (runtime.status !== 'ready') throw new Error(`opencode is not ready: ${runtime.status}`);
-  await t.call(updateSettingsOp, { 'ai.defaultModel': TEST_MODEL });
+  evaluation = await startAssistantEvaluation('assistant-charts');
   const repo = await realpath(await mkdtemp(join(tmpdir(), 'aw-live-charts-')));
   const git = (...args: string[]) =>
     runGit(['-c', 'user.name=aw-live', '-c', 'user.email=aw-live@example.com', ...args], { cwd: repo });
@@ -51,7 +33,7 @@ beforeAll(async () => {
   for (const [index, [name, count]] of Object.entries(COMMITS).entries()) {
     for (let i = 0; i < count; i++) await commit(`${name} <m${index}@corp.com>`, day++, `work-${index}-${i}`);
   }
-  await t.call(createProjectOp, { repoPath: repo, name: PROJECT_NAME });
+  await evaluation.t.call(createProjectOp, { repoPath: repo, name: PROJECT_NAME });
 }, 60_000);
 afterAll(async () => {
   await mkdir(new URL('reports', import.meta.url), { recursive: true });
@@ -60,33 +42,21 @@ afterAll(async () => {
     import.meta.url,
   );
   await writeFile(file, JSON.stringify({ model: TEST_MODEL, ...reports }, null, 2));
-  await t.close();
+  await evaluation.close();
 });
 
 /** One message in a new conversation; what the assistant called, drew and wrote. */
 async function ask(text: string) {
-  const { body: conversation } = await t.call(createConversationOp, {});
-  const idle = waitForEvent(
-    t.app.events,
-    ServerEventType.AssistantUpdated,
-    (c) => c.id === conversation.id && !c.busy,
-    TURN_TIMEOUT_MS,
-  );
-  await t.call(sendAssistantMessageOp, { id: conversation.id, text, context: { page: 'home', params: {} } });
-  await idle;
-  const file = join(t.dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR, `${conversation.id}.jsonl`);
-  const entries: TranscriptEntry[] = (await readFile(file, 'utf8'))
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line));
+  const id = await evaluation.conversation('chart');
+  const { reply } = await evaluation.turn(id, 'chart', text);
+  const entries = await evaluation.entries(id);
   const tools = entries.flatMap((e) =>
     e.kind === 'tool_call' ? [e.data.tool.replace(MCP_ASSISTANT_TOOL_PREFIX, '')] : [],
   );
   const failed = entries.flatMap((e) => (e.kind === 'tool_result' && e.data.status === 'error' ? [e.data] : []));
   const charts: ChartSpec[] = entries.flatMap((e) => (e.kind === 'chart' ? [e.data.chart] : []));
-  const parts = new Map(entries.flatMap((e) => (e.kind === 'text' ? [[e.partId, e.data.text] as const] : [])));
   const errors = entries.filter((e) => e.kind === 'error');
-  return { tools, failed, charts, reply: [...parts.values()].join('\n'), errors };
+  return { tools, failed, charts, reply, errors };
 }
 
 describe('@live 助手画图', () => {
