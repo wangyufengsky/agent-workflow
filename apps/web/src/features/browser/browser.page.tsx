@@ -15,7 +15,6 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { ExternalLink } from '../../components/external-link.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { PERSONAL_BROWSER_COPY as C, PREVIEW_PANE_COPY as P } from '../../copy/browser.ts';
-import { EVIDENCE_COPY } from '../../copy/browser-evidence.ts';
 import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { closeTab, openWorkspaceTab, tabKey } from '../assistant/workspace-state.ts';
 import { usePlacedTab } from '../preview/use-placed-tab.ts';
@@ -132,6 +131,12 @@ export function BrowserPage({ split, onToggleSplit, onShare, workspace }: Props)
             >
               {tab.loading && <span className="spin" />} {titleOf(tab)}
             </button>
+            {/* 控制方和动作在顶部控制栏。标记放在对应页签，接管时不改变原生网页的坐标。 */}
+            {grant && (!id || id === grant.conversationId) && tab.tabId === grant.tabId && grant.mode !== 'read' && (
+              <span className="badge st-run" role="status">
+                {TABS_COPY.live}
+              </span>
+            )}
             <IconButton
               icon="x"
               label={workspace ? TABS_COPY.closePage + '「' + titleOf(tab) + '」' : C.closeTab(titleOf(tab))}
@@ -243,11 +248,6 @@ export function BrowserPage({ split, onToggleSplit, onShare, workspace }: Props)
         )}
       </div>
       {workspace?.tabId && state.isSuccess && !current && <p role="status">{TABS_COPY.closedPage}</p>}
-      {grant && (!id || id === grant.conversationId) && current?.tabId === grant.tabId && grant.mode !== 'read' && (
-        <strong role="status">
-          {TABS_COPY.live} · {EVIDENCE_COPY.modes[grant.mode]}
-        </strong>
-      )}
       {invalid && <p role="alert">{C.invalid}</p>}
       {current?.error && <p role="alert">{C.failed(current.error)}</p>}
       {error !== null && <ErrorState error={error} />}
