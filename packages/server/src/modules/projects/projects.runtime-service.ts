@@ -63,7 +63,7 @@ export function createProjectRuntimeService({ db, clock, env, locks, projects, a
       return read(id);
     },
     start(input: Start) {
-      const project = projects.getRecord(input.id);
+      const project = projects.getRepository(input.id);
       if (active.has(input.id)) throw new AppError(ErrorCode.ValidationFailed, 'A runtime check is already running');
       if (project.updatedAt !== input.configVersion)
         throw new AppError(ErrorCode.ValidationFailed, 'Project settings changed; review the commands again');

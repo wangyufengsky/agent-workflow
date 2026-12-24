@@ -433,7 +433,7 @@ export function createPreviewsService({
 
     /** Starts the project's preview once in its main workspace, without the setup command, and stops it again. */
     async trial(projectId: string): Promise<PreviewTrial> {
-      const project = projects.getRecord(projectId);
+      const project = projects.getRepository(projectId);
       if (project.preview === null) {
         throw new AppError(ErrorCode.PreviewNotConfigured, 'The project has no page preview', { projectId });
       }
