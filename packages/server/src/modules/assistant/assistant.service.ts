@@ -16,6 +16,7 @@ import {
   type AssistantUsageDTO,
   type AttachmentDTO,
   AttachmentOwnerKind,
+  assistantToolName,
   type BashGrant,
   type ChartSpec,
   type DevelopmentAgentDTO,
@@ -68,7 +69,7 @@ import {
   type NewTranscriptEntry,
   type SessionView,
 } from '../attempts/index.ts';
-import { type RepoLocks, readStatus } from '../git/index.ts';
+import type { RepoLocks } from '../git/index.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
 import {
   assistantPermissionRules,
@@ -98,6 +99,7 @@ import {
   selectUserSkills,
   turnPermissions,
 } from './assistant.capabilities.ts';
+import type { CheckoutApproval } from './assistant.checkout-approval.ts';
 import { assertDelegationScope, jobFor, preserveDelegationScope } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
@@ -122,6 +124,7 @@ import { createAssistantUsage } from './assistant.usage.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
 import { readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
+  workspaceOccupied(id: string | undefined, directory: string): boolean;
   workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<PermissionRule[]>;
   locks: RepoLocks;
   permissionReviewer: PermissionReviewer;
@@ -176,7 +179,7 @@ type Turn = PeerTurn &
     selectedModel?: OpencodeModel;
     efforts: ModelEffort[];
     intent: string;
-    delivery?: ReturnType<typeof deliveryApproval>;
+    delivery?: Awaited<ReturnType<typeof deliveryApproval>>;
     source: 'user' | 'app';
     sourceSeq?: number;
     confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
@@ -316,7 +319,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const c = get(id);
     return c.workspaceId === null ? filesDir(id) : development.runtime(c);
   }
-  const terminals = createTerminals(opencode, workspaceOf, runDirectory);
+  const terminals = createTerminals(opencode, workspaceOf, (id) => development.forTerminal(get(id)));
   const history = createAssistantHistory({
     writes: development.writes,
     db,
@@ -674,7 +677,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   async function submitTurn(c: Conversation, input: AcceptedTurn, model: string | null, turn: Turn) {
     const { id } = c;
     const state = liveOf(id);
-    const sessionId = await sessionOf(c, turn);
     const assertActive = () => {
       if (!usage.isRunning(id) || state.stopping || state.deleting)
         throw new AppError(
@@ -685,9 +687,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     };
     assertActive();
     const workspace = c.workspaceId ? development.of(c) : undefined;
-    const status = workspace
-      ? await readStatus(workspace.directory, { readOnly: true, includeUntracked: false })
-      : undefined;
+    const status = workspace ? await development.resolveCheckout(workspace.projectId, workspace.id) : undefined;
+    assertActive();
+    const sessionId = await sessionOf(c, turn);
     assertActive();
     const checkout =
       workspace && status
@@ -698,7 +700,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             kind: workspace.kind,
             trusted: workspace.trusted,
             branch: status.branch,
-            head: status.commit,
+            head: status.head,
           }
         : undefined;
     const queued = readyMessages(id);
@@ -732,12 +734,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     } else {
       const { text, plan, delivery, previous, reference } = input;
       state.attached.clear();
-      if (delivery && workspace)
-        turn.delivery = deliveryApproval(
+      if (delivery && workspace && status && workspace.branch === status.branch) {
+        turn.delivery = await deliveryApproval(
           delivery,
           workspace.projectId,
-          status?.branch === workspace.branch ? status.branch : null,
+          deps.projects.getRepository(workspace.projectId).repoPath,
+          status,
         );
+        assertActive();
+      }
       turn.intent = plan?.proposal.requirement ?? text;
       turn.command = input.command;
       turn.skills = createSkillRuntime(deps.skills.authorizedSelection(input.available, c.projectId), deps.skills);
@@ -936,6 +941,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (!readyMessages(id).some((m) => m.kind !== 'context')) return;
     const c = get(id);
     if (c.archived) return;
+    // 确认结果已经写入卡片。失效或待信任的工作区不能启动新回合，保留回执供合法接续。
+    if (c.workspaceId) {
+      const workspace = development.info(c.workspaceId);
+      if (
+        workspace.status !== DevelopmentWorkspaceStatus.Ready ||
+        (!workspace.trusted && workspace.configSources.length)
+      )
+        return;
+    }
     await runTurn(c, { source: 'app' });
   }
 
@@ -1424,9 +1438,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (turn?.agent && turn.agent.role !== DevelopmentRole.Build && execute)
       throw new AppError(ErrorCode.McpToolNotAllowed, 'This agent cannot execute scripts');
     if (!turn?.skills) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active user turn');
+    const outputDirectory = filesDir(c.id);
+    function identifyOutput() {
+      const dir = lstatSync(outputDirectory, { bigint: true, throwIfNoEntry: false });
+      if (!dir?.isDirectory() || relative(outputDirectory, realpathSync(outputDirectory)) !== '')
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Script output directory unavailable');
+      return `${dir.dev}:${dir.ino}`;
+    }
+    const outputIdentity = execute ? identifyOutput() : undefined;
     const context: Parameters<typeof turn.skills.use>[1] = {
       directory: turn.directory,
-      outputDirectory: filesDir(c.id),
+      outputDirectory,
       signal: signal ? AbortSignal.any([signal, turn.delegation.signal]) : turn.delegation.signal,
       onLoad: ({ id, name, version }) =>
         record(c, [
@@ -1438,6 +1460,28 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       access: {
         mode: c.permissionMode,
         grants: state.grants,
+        ...(outputIdentity && { outputIdentity }),
+        ...(c.workspaceId && { acquireWrite: () => development.acquireWrite(turn.directory, c.id) }),
+        verifyExecution() {
+          const current = get(c.id);
+          const agent = agentOf(current);
+          if (
+            state.turn !== turn ||
+            current.permissionMode !== c.permissionMode ||
+            (current.workspaceId !== null && agent?.role !== DevelopmentRole.Build)
+          )
+            throw new AppError(ErrorCode.McpToolNotAllowed, 'Script execution permission changed');
+          if (agent) assertDelegationScope(db, current.id, agent.role, current.permissionMode);
+          if (
+            current.workspaceId !== c.workspaceId ||
+            current.projectId !== c.projectId ||
+            runDirectory(c.id) !== turn.directory ||
+            outputIdentity !== identifyOutput()
+          )
+            throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Script input or output directory changed');
+          if (current.workspaceId && development.writes.holder(turn.directory) !== c.id)
+            throw new AppError(ErrorCode.AssistantWorkspaceBusy, 'Script no longer owns the development workspace');
+        },
         // 脚本没有原生 write 事件。只检查会话文件，获准执行后再取基准。
         watchOutputs() {
           const before = new Map(files(c.id).map((file) => [file.path, file]));
@@ -1494,9 +1538,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     onBeforeRemove(cleanup: typeof beforeRemove) {
       beforeRemove = cleanup;
     },
-    takeDelivery(id: string, operationId: string, input: Record<string, unknown>) {
+    takeDelivery(id: string, operationId: string, input: Record<string, unknown>, approval?: CheckoutApproval) {
       const turn = live.get(id)?.turn;
-      if (turn && !turn.delegation.signal.aborted) return turn.delivery?.(operationId, input);
+      if (turn && !turn.delegation.signal.aborted) return turn.delivery?.(operationId, input, approval);
     },
     async approveOperation(id: string, operationId: string, risk: OperationRisk, input: Record<string, unknown>) {
       if (risk === OperationRisk.Read) return true;
@@ -1636,6 +1680,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     excelSkills(c: Conversation, signal?: AbortSignal) {
       const { runtime, context } = skillSession(c, signal, true);
       return runtime.excel(context);
+    },
+    recordOf: get,
+    verifyOperation(id: string, contract: OperationContract) {
+      const c = get(id);
+      if (c.workspaceId === null) return c;
+      const agent = agentOf(c);
+      if (!agent || !mayCall(assistantToolName(contract.id), development.of(c).kind, agent))
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'The selected role no longer allows this operation');
+      assertDelegationScope(db, id, agent.role, c.permissionMode);
+      development.runtime(c);
+      return c;
     },
     findBySession: (sessionId: string): Conversation | undefined => repo.findBySession(sessionId),
     mayUseTool(c: Conversation, name: string) {

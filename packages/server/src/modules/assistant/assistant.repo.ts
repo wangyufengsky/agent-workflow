@@ -8,6 +8,7 @@ import {
 import { and, asc, desc, eq, inArray, max, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
+import { type CheckoutApproval, checkoutApprovalSchema } from './assistant.checkout-approval.ts';
 import {
   assistantDelegationsTable as jobs,
   assistantSessionMessages as peers,
@@ -50,6 +51,7 @@ export type Conversation = typeof assistantConversationsTable.$inferSelect;
 
 export type Confirmation = Omit<typeof assistantConfirmationsTable.$inferSelect, 'input' | 'result'> & {
   input: Record<string, unknown>;
+  approval?: CheckoutApproval;
   result: AssistantConfirmationResult | null;
 };
 
@@ -64,10 +66,13 @@ function toContinuation(row: typeof assistantContinuationsTable.$inferSelect): C
 const inputSchema = z.record(z.string(), z.unknown());
 
 function toConfirmation(row: typeof assistantConfirmationsTable.$inferSelect): Confirmation {
-  // JSON columns are parsed at the boundary (06 §9).
+  // 旧记录直接保存入参。新卡将内部凭据与公开参数隔开，旧版回退时缺少操作所需的 id，不会误写主目录。
+  const stored = inputSchema.parse(JSON.parse(row.input));
+  const target = Object.hasOwn(stored, '__awCheckout') ? checkoutApprovalSchema.parse(stored.__awCheckout) : undefined;
   return {
     ...row,
-    input: inputSchema.parse(JSON.parse(row.input)),
+    ...(target && { approval: target }),
+    input: target ? inputSchema.parse(stored.input) : stored,
     result: row.result === null ? null : assistantConfirmationResultSchema.parse(JSON.parse(row.result)),
   };
 }
@@ -219,8 +224,9 @@ export function createAssistantRepo(db: DbExecutor) {
     },
 
     insertConfirmation(row: Omit<Confirmation, 'result' | 'resolvedAt' | 'producedId'>): void {
+      const { approval, input, ...fields } = row;
       db.insert(confirmations)
-        .values({ ...row, input: JSON.stringify(row.input) })
+        .values({ ...fields, input: JSON.stringify(approval ? { __awCheckout: approval, input } : input) })
         .run();
     },
     findConfirmation(id: string): Confirmation | undefined {

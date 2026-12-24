@@ -303,7 +303,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       // A merge task starts at its source with the base branch merged in, conflicts left for its step (27 §3.6). A
       // preparation resumed after a restart may find the merge already under way.
       if (task.mergeSource !== null && !(await hasMergeHead(worktree.path))) {
-        await mergeIntoWorktree(locks, project.repoPath, worktree.path, task.baseBranch);
+        await mergeIntoWorktree(locks, project.repoPath, worktree.path, task.mergeTargetCommit ?? task.baseBranch);
       }
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
@@ -422,7 +422,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         browserCase?: BrowserCase;
         transfer?: { baseCommit: string; skills: import('@aw/shared').SkillSnapshot[] };
         testStartCommit?: string;
-        mergeSource?: string;
+        merge?: { sourceCommit: string; targetCommit: string };
         initialRequirementIds?: boolean;
       },
     ): string {
@@ -485,7 +485,8 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
             ...(oldProject === null
               ? {}
               : { oldProjectId: oldProject.id, oldRef: input.comparison?.oldRef ?? oldProject.defaultBranch }),
-            mergeSource: input.mergeSource ?? null,
+            mergeSource: input.merge?.sourceCommit ?? null,
+            mergeTargetCommit: input.merge?.targetCommit ?? null,
             checkpoints,
             createdAt: now,
             updatedAt: now,

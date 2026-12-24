@@ -1,10 +1,12 @@
 import {
   AppError,
-  type DiffDTO,
+  type DevelopmentWorkspaceKind,
   ErrorCode,
   type FileDiffDTO,
   type GitBranchDTO,
   type GitChangesDTO,
+  GitCheckoutKind,
+  type GitCheckoutTarget,
   type GitCommitDetailDTO,
   type GitCommitDTO,
   type GitFileDTO,
@@ -16,6 +18,7 @@ import {
   WorktreeStatus,
 } from '@aw/shared';
 import type { Logger } from '../../core/logger.ts';
+import type { OperationExecution } from '../../core/operations/operations.ts';
 import {
   beforeArgs,
   diffChangeFile,
@@ -32,6 +35,7 @@ import {
   listWorktrees,
   originEnv,
   type RepoLocks,
+  type ResolveCheckout,
   readCommit,
   readFetchedAt,
   readFile,
@@ -48,6 +52,14 @@ import type { Task, TasksService } from '../tasks/index.ts';
 import type { WorktreesService } from '../worktrees/index.ts';
 
 export type RepositoryServiceDeps = {
+  resolveCheckout: ResolveCheckout;
+  acquireWrite(directory: string, ownerId?: string): () => void;
+  choices(
+    projectId: string,
+    listed?: Awaited<ReturnType<typeof listWorktrees>>,
+  ): Promise<
+    { workspaceId: string; kind: DevelopmentWorkspaceKind; directory: string; branch: string | null; busy: boolean }[]
+  >;
   projects: ProjectsService;
   tasks: TasksService;
   worktrees: WorktreesService;
@@ -84,23 +96,52 @@ async function commitOnRef(
 }
 
 /** The Git console (11 §8): what the project repository holds, read with machine formats (06 §2.3). */
-export function createRepositoryService({ projects, tasks, worktrees, locks, log, gitNetwork }: RepositoryServiceDeps) {
-  const repoOf = (projectId: string) => projects.getRecord(projectId).repoPath;
+export function createRepositoryService({
+  projects,
+  tasks,
+  worktrees,
+  locks,
+  log,
+  gitNetwork,
+  resolveCheckout,
+  choices,
+}: RepositoryServiceDeps) {
+  const repoOf = (projectId: string) => projects.getRepository(projectId).repoPath;
 
+  async function directory({ id, checkout }: GitCheckoutTarget) {
+    return (await resolveCheckout(id, checkout?.kind === GitCheckoutKind.Workspace ? checkout.workspaceId : undefined))
+      .directory;
+  }
   /** Refs and paths come from the user: one that names nothing is a 404, not a failed git command. */
-  async function requireObject(repo: string, object: string): Promise<void> {
-    const { exitCode } = await runGit(['cat-file', '-e', '--end-of-options', object], {
+  async function resolveObject(repo: string, object: string) {
+    const { exitCode, stdout } = await runGit(['rev-parse', '--verify', '--quiet', '--end-of-options', object], {
       cwd: repo,
       okExitCodes: [0, 1, 128],
     });
     if (exitCode !== 0) throw new AppError(ErrorCode.NotFound, `${object} does not exist`, { object });
+    return stdout.trim();
+  }
+
+  function pruneTargets(projectId: string) {
+    const finished = new Set(
+      tasks
+        .listByProject(projectId)
+        .filter((t) => isTerminalState(taskMachine, t.status))
+        .map((t) => t.id),
+    );
+    return worktrees
+      .listByProject(projectId)
+      .filter(
+        (w) => finished.has(w.taskId) && (w.status === WorktreeStatus.Ready || w.status === WorktreeStatus.Error),
+      );
   }
 
   async function worktreeList(projectId: string): Promise<GitWorktreeDTO[]> {
-    const project = projects.getRecord(projectId);
+    const project = projects.getRepository(projectId);
     const records = worktrees.listByProject(projectId);
     const byTask = new Map(tasks.listByProject(projectId).map((t) => [t.id, t]));
     const listed = await listWorktrees(project.repoPath);
+    const registered = await choices(projectId, listed);
     return Promise.all(
       listed.map(async (wt, index) => {
         const record = records.find((r) => r.path === wt.path && r.status !== WorktreeStatus.Removed);
@@ -108,7 +149,11 @@ export function createRepositoryService({ projects, tasks, worktrees, locks, log
         const away = wt.prunable;
         const ahead =
           away || wt.branch === null ? null : await distance(project.repoPath, project.defaultBranch, wt.branch);
+        const selectable = registered.filter((w) => w.directory === wt.path);
         return {
+          ...(selectable.length && {
+            workspaces: selectable.map(({ workspaceId, kind, busy }) => ({ workspaceId, kind, busy })),
+          }),
           path: wt.path,
           main: index === 0,
           branch: wt.branch,
@@ -126,9 +171,9 @@ export function createRepositoryService({ projects, tasks, worktrees, locks, log
   }
 
   return {
-    /** The main worktree (27 §6.2): branch, changes, an unfinished operation, who commits, when last fetched. */
-    async status(projectId: string): Promise<GitStatusDTO> {
-      const repo = repoOf(projectId);
+    /** The selected worktree (27 §6.2): branch, changes, an unfinished operation, who commits, when last fetched. */
+    async status(target: GitCheckoutTarget): Promise<GitStatusDTO> {
+      const repo = await directory(target);
       const [status, operation, identity, fetchedAt] = await Promise.all([
         readStatus(repo),
         readOperation(repo),
@@ -138,8 +183,8 @@ export function createRepositoryService({ projects, tasks, worktrees, locks, log
       return { ...status, operation, identity, fetchedAt };
     },
 
-    async changes(projectId: string): Promise<GitChangesDTO> {
-      const repo = repoOf(projectId);
+    async changes(target: GitCheckoutTarget): Promise<GitChangesDTO> {
+      const repo = await directory(target);
       const [staged, unstaged, conflicted] = await Promise.all([
         diffStaged(repo),
         diffUnstaged(repo),
@@ -149,15 +194,15 @@ export function createRepositoryService({ projects, tasks, worktrees, locks, log
       return { staged, unstaged: unstaged.filter((f) => !conflicted.includes(f.path)), conflicted };
     },
 
-    async changeFile(projectId: string, path: string, staged: boolean): Promise<FileDiffDTO> {
-      return limitDiff(path, await diffChangeFile(repoOf(projectId), path, staged));
+    async changeFile(target: GitCheckoutTarget, path: string, staged: boolean): Promise<FileDiffDTO> {
+      return limitDiff(path, await diffChangeFile(await directory(target), path, staged));
     },
 
-    async branches(projectId: string): Promise<GitBranchDTO[]> {
+    async branches(target: GitCheckoutTarget): Promise<GitBranchDTO[]> {
       const byBranch = new Map(
-        tasks.listByProject(projectId).flatMap((t) => (t.branch === null ? [] : [[t.branch, taskRef(t)] as const])),
+        tasks.listByProject(target.id).flatMap((t) => (t.branch === null ? [] : [[t.branch, taskRef(t)] as const])),
       );
-      return (await listBranches(repoOf(projectId))).map((b) => ({
+      return (await listBranches(await directory(target))).map((b) => ({
         ...b,
         task: b.remote ? null : (byBranch.get(b.name) ?? null),
       }));
@@ -168,88 +213,100 @@ export function createRepositoryService({ projects, tasks, worktrees, locks, log
      * prefix of a commit on `ref` finds that commit (27 §6.2).
      */
     async log(
-      projectId: string,
+      target: GitCheckoutTarget,
       ref: string,
       limit: number,
       cursor: string | undefined,
       filter: LogFilter = {},
     ): Promise<{ items: GitCommitDTO[]; nextCursor: string | null }> {
-      const repo = repoOf(projectId);
-      await requireObject(repo, `${ref}^{commit}`);
-      const skip = cursor === undefined ? 0 : Number(cursor);
+      const repo = await directory(target);
+      const [offset, pinned] = (cursor ?? '0').split(':').reverse();
+      const start = pinned ?? ref;
+      const sha = await resolveObject(repo, `${start}^{commit}`);
+      const skip = Number(offset);
       if (filter.search !== undefined && skip === 0) {
-        const bySha = await commitOnRef(repo, ref, filter.search, filter.before);
+        const bySha = await commitOnRef(repo, sha, filter.search, filter.before);
         if (bySha !== undefined) return { items: [bySha], nextCursor: null };
       }
-      const commits = await readLog(repo, ref, limit + 1, skip, filter);
+      const commits = await readLog(repo, sha, limit + 1, skip, filter);
       return {
         items: commits.slice(0, limit),
-        nextCursor: commits.length > limit ? String(skip + limit) : null,
+        nextCursor: commits.length > limit ? `${target.checkout || pinned ? `${sha}:` : ''}${skip + limit}` : null,
       };
     },
 
-    async commit(projectId: string, sha: string, parent: number | undefined): Promise<GitCommitDetailDTO> {
-      const repo = repoOf(projectId);
-      await requireObject(repo, `${sha}^{commit}`);
-      return readCommit(repo, sha, parent);
+    async commit(target: GitCheckoutTarget, sha: string, parent: number | undefined): Promise<GitCommitDetailDTO> {
+      const repo = await directory(target);
+      return readCommit(repo, await resolveObject(repo, `${sha}^{commit}`), parent);
     },
 
     // `from` may also be a tree: the empty tree a root commit is compared with.
-    async diff(projectId: string, from: string, to: string): Promise<DiffDTO> {
-      const repo = repoOf(projectId);
-      await Promise.all([requireObject(repo, `${from}^{tree}`), requireObject(repo, `${to}^{tree}`)]);
-      return { base: from, files: await diffCommits(repo, from, to) };
+    async diff(target: GitCheckoutTarget, from: string, to: string) {
+      const repo = await directory(target);
+      const [resolvedFrom, resolvedTo] = await Promise.all([
+        resolveObject(repo, `${from}^{}`),
+        resolveObject(repo, `${to}^{}`),
+      ]);
+      return { base: from, resolvedFrom, resolvedTo, files: await diffCommits(repo, resolvedFrom, resolvedTo) };
     },
 
-    async diffFile(projectId: string, from: string, to: string, path: string): Promise<FileDiffDTO> {
-      const repo = repoOf(projectId);
-      await Promise.all([requireObject(repo, `${from}^{tree}`), requireObject(repo, `${to}^{tree}`)]);
-      return limitDiff(path, await diffCommitsFile(repo, from, to, path));
+    async diffFile(target: GitCheckoutTarget, from: string, to: string, path: string): Promise<FileDiffDTO> {
+      const repo = await directory(target);
+      const [left, right] = await Promise.all([
+        resolveObject(repo, `${from}^{tree}`),
+        resolveObject(repo, `${to}^{tree}`),
+      ]);
+      return limitDiff(path, await diffCommitsFile(repo, left, right, path));
     },
 
-    async tree(projectId: string, ref: string, path: string): Promise<GitTreeEntryDTO[]> {
-      const repo = repoOf(projectId);
+    async tree(target: GitCheckoutTarget, ref: string, path: string): Promise<GitTreeEntryDTO[]> {
+      const repo = await directory(target);
       const dir = path.replace(/^\/+|\/+$/g, '');
-      await requireObject(repo, `${ref}:${dir}`);
-      return readTree(repo, ref, dir);
+      const tree = await resolveObject(repo, `${ref}^{tree}`);
+      await resolveObject(repo, `${tree}:${dir}`);
+      return readTree(repo, tree, dir);
     },
 
-    async file(projectId: string, ref: string, path: string): Promise<GitFileDTO> {
-      const repo = repoOf(projectId);
-      await requireObject(repo, `${ref}:${path}`);
-      return readFile(repo, ref, path);
+    async file(target: GitCheckoutTarget, ref: string, path: string): Promise<GitFileDTO> {
+      const repo = await directory(target);
+      const tree = await resolveObject(repo, `${ref}^{tree}`);
+      await resolveObject(repo, `${tree}:${path}`);
+      return readFile(repo, tree, path);
     },
 
-    async fetch(projectId: string): Promise<void> {
+    async fetch(projectId: string, execution?: OperationExecution): Promise<void> {
       const repo = repoOf(projectId);
       const env = originEnv(await gitNetwork());
-      await locks.run(repo, () => fetchAll(repo, env));
+      await locks.run(repo, async () => {
+        await execution?.revalidate();
+        await fetchAll(repo, env);
+      });
     },
 
     worktrees: worktreeList,
+    pruneTargets,
 
     /**
      * Worktrees of finished tasks whose removal did not happen (or failed) are removed, keeping their branches; then
      * git forgets worktrees whose directories are gone (11 §8).
      */
-    async prune(projectId: string): Promise<GitWorktreeDTO[]> {
-      const { repoPath } = projects.getRecord(projectId);
-      const finished = new Set(
-        tasks
-          .listByProject(projectId)
-          .filter((t) => isTerminalState(taskMachine, t.status))
-          .map((t) => t.id),
-      );
-      const leftovers = worktrees
-        .listByProject(projectId)
-        .filter(
-          (w) => finished.has(w.taskId) && (w.status === WorktreeStatus.Ready || w.status === WorktreeStatus.Error),
-        );
+    async prune(projectId: string, execution?: OperationExecution): Promise<GitWorktreeDTO[]> {
+      const { repoPath } = projects.getRepository(projectId);
+      const leftovers = pruneTargets(projectId);
+      await execution?.revalidate();
       for (const worktree of leftovers) {
-        await worktrees.remove(worktree, { repoPath, deleteBranch: false });
+        await execution?.revalidate();
+        await worktrees.remove(worktree, {
+          repoPath,
+          deleteBranch: false,
+          ...(execution && { revalidate: execution.revalidate }),
+        });
         log.info({ taskId: worktree.taskId, path: worktree.path }, 'leftover worktree removed');
       }
-      await locks.run(repoPath, () => runGit(['worktree', 'prune'], { cwd: repoPath }));
+      await locks.run(repoPath, async () => {
+        await execution?.revalidate();
+        await runGit(['worktree', 'prune'], { cwd: repoPath });
+      });
       return worktreeList(projectId);
     },
   };

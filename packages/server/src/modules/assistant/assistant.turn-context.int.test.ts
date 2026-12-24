@@ -71,7 +71,7 @@ it('用户、应用回传与定时唤醒共用同一工作区，只有用户轮�
   expect(t.fake.prompts.at(-1)?.system).toContain('schedule');
 });
 
-it('旧工作台仍只支持主目录时，隔离会话即便完全授权也不能把本地写入落到主目录', async () => {
+it('隔离会话完全授权时读写当前树，未接通的未提交审查不能在主目录执行', async () => {
   const { project, repo } = await addProject(t);
   const {
     body: { id, workspace },
@@ -95,9 +95,11 @@ it('旧工作台仍只支持主目录时，隔离会话即便完全授权也不�
   expect((await t.call(sendAssistantMessageOp, message(id))).status).toBe(200);
   await done;
   expect(t.fake.toolCalls).toHaveLength(3);
-  for (const call of t.fake.toolCalls) expect(call.result).toMatchObject({ code: ErrorCode.McpToolNotAllowed });
+  expect(t.fake.toolCalls[0]?.result).toMatchObject({ branch: workspace.branch });
+  expect(t.fake.toolCalls[1]?.result).toMatchObject({ code: ErrorCode.McpToolNotAllowed });
+  expect(t.fake.toolCalls[2]?.result).toMatchObject({ done: true });
   expect(await repo.git('diff', '--cached')).toBe('');
-  expect(await repo.git('-C', workspace.directory, 'diff', '--cached')).toBe('');
+  expect(await repo.git('-C', workspace.directory, 'show', ':README.md')).toBe('isolated');
   expect((await t.call(listConfirmationsOp, { id })).body.items).toEqual([]);
 });
 

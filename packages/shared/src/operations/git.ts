@@ -5,6 +5,7 @@ import {
   fileDiffSchema,
   gitBranchSchema,
   gitChangesSchema,
+  gitCheckoutTargetSchema,
   gitCommitDetailSchema,
   gitCommitSchema,
   gitFileSchema,
@@ -23,19 +24,20 @@ import { defineOperationContract } from './define.ts';
 // The Git workbench (11 §8, 27): reading the project repository, the user's own Git operations in its main
 // worktree (D108), and the worktree overview.
 
-const byProject = z.object({ id: z.string() });
-const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
+const byProject = z.strictObject({ id: z.string().min(1) });
+const checkoutQuery = (path: string) => ({ method: 'GET', path, jsonQuery: ['checkout'] }) as const;
+const common = { projectContext: 'id', expose: { palette: false, assistant: true }, credentialFields: [] } as const;
 const ref = z.string().min(1);
 
 export const gitStatusOp = defineOperationContract({
   ...common,
   id: 'git.status',
   title: 'op.git.status',
-  description: 'Branch, upstream distance and uncommitted changes of the project main worktree',
-  input: byProject,
+  description: 'Branch, upstream distance and uncommitted changes of the selected worktree',
+  input: gitCheckoutTargetSchema,
   output: gitStatusSchema,
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/status' },
+  http: checkoutQuery('/projects/:id/git/status'),
 });
 
 export const gitBranchesOp = defineOperationContract({
@@ -43,10 +45,10 @@ export const gitBranchesOp = defineOperationContract({
   id: 'git.branches',
   title: 'op.git.branches',
   description: 'Local and remote-tracking branches of the project, with the tasks they belong to',
-  input: byProject,
+  input: gitCheckoutTargetSchema,
   output: z.object({ items: z.array(gitBranchSchema) }),
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/branches' },
+  http: checkoutQuery('/projects/:id/git/branches'),
 });
 
 export const gitLogOp = defineOperationContract({
@@ -54,11 +56,13 @@ export const gitLogOp = defineOperationContract({
   id: 'git.log',
   title: 'op.git.log',
   description: 'Commits reachable from a ref, newest first; pass nextCursor back as cursor for the next page',
-  input: z.object({
-    id: z.string(),
+  input: gitCheckoutTargetSchema.extend({
     ref,
     limit: z.coerce.number().int().min(1).max(100).default(50),
-    cursor: z.string().regex(/^\d+$/).optional(),
+    cursor: z
+      .string()
+      .regex(/^(?:[\da-f]{40,64}:)?\d+$/)
+      .optional(),
     /** Only commits whose author name or email contains this. */
     author: z.string().min(1).optional(),
     /** Only commits whose message contains this, or whose SHA starts with it. */
@@ -71,7 +75,7 @@ export const gitLogOp = defineOperationContract({
   }),
   output: z.object({ items: z.array(gitCommitSchema), nextCursor: z.string().nullable() }),
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/log' },
+  http: checkoutQuery('/projects/:id/git/log'),
 });
 
 export const gitCommitOp = defineOperationContract({
@@ -79,21 +83,21 @@ export const gitCommitOp = defineOperationContract({
   id: 'git.commit',
   title: 'op.git.commit',
   description: 'One commit with the files it changed against a parent (the first unless `parent` says otherwise)',
-  input: z.object({ id: z.string(), sha: ref, parent: z.coerce.number().int().min(1).optional() }),
+  input: gitCheckoutTargetSchema.extend({ sha: ref, parent: z.coerce.number().int().min(1).optional() }),
   output: gitCommitDetailSchema,
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/commits/:sha' },
+  http: checkoutQuery('/projects/:id/git/commits/:sha'),
 });
 
 export const gitDiffOp = defineOperationContract({
   ...common,
   id: 'git.diff',
   title: 'op.git.diff',
-  description: 'Files changed between two refs',
-  input: z.object({ id: z.string(), from: ref, to: ref }),
-  output: diffSchema,
+  description: 'Files changed between two refs. Reuse resolvedFrom and resolvedTo for file diffs and range reviews.',
+  input: gitCheckoutTargetSchema.extend({ from: ref, to: ref }),
+  output: diffSchema.extend({ resolvedFrom: z.string(), resolvedTo: z.string() }),
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/diff' },
+  http: checkoutQuery('/projects/:id/git/diff'),
 });
 
 export const gitDiffFileOp = defineOperationContract({
@@ -101,10 +105,10 @@ export const gitDiffFileOp = defineOperationContract({
   id: 'git.diffFile',
   title: 'op.git.diffFile',
   description: 'Unified diff of one file between two refs',
-  input: z.object({ id: z.string(), from: ref, to: ref, path: z.string().min(1) }),
+  input: gitCheckoutTargetSchema.extend({ from: ref, to: ref, path: z.string().min(1) }),
   output: fileDiffSchema,
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/diff/file' },
+  http: checkoutQuery('/projects/:id/git/diff/file'),
 });
 
 export const gitTreeOp = defineOperationContract({
@@ -112,10 +116,10 @@ export const gitTreeOp = defineOperationContract({
   id: 'git.tree',
   title: 'op.git.tree',
   description: 'Entries of a directory at a ref (path empty for the repository root)',
-  input: z.object({ id: z.string(), ref, path: z.string().default('') }),
+  input: gitCheckoutTargetSchema.extend({ ref, path: z.string().default('') }),
   output: z.object({ items: z.array(gitTreeEntrySchema) }),
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/tree' },
+  http: checkoutQuery('/projects/:id/git/tree'),
 });
 
 export const gitFileOp = defineOperationContract({
@@ -123,10 +127,10 @@ export const gitFileOp = defineOperationContract({
   id: 'git.file',
   title: 'op.git.file',
   description: 'Content of a text file at a ref',
-  input: z.object({ id: z.string(), ref, path: z.string().min(1) }),
+  input: gitCheckoutTargetSchema.extend({ ref, path: z.string().min(1) }),
   output: gitFileSchema,
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/file' },
+  http: checkoutQuery('/projects/:id/git/file'),
 });
 
 export const gitFetchOp = defineOperationContract({
@@ -145,7 +149,7 @@ export const listWorktreesOp = defineOperationContract({
   ...common,
   id: 'worktrees.list',
   title: 'op.worktrees.list',
-  description: 'Every worktree of the project repository, marking those agent-workflow created for tasks',
+  description: 'Every worktree of the project repository, with task labels and active AW workspace IDs',
   input: byProject,
   output: z.object({ items: z.array(gitWorktreeSchema) }),
   risk: OperationRisk.Read,
@@ -174,11 +178,11 @@ export const gitChangesOp = defineOperationContract({
   ...common,
   id: 'git.changes',
   title: 'op.git.changes',
-  description: 'Staged and unstaged changes of the main worktree; untracked files are unstaged additions',
-  input: byProject,
+  description: 'Staged and unstaged changes of the selected worktree; untracked files are unstaged additions',
+  input: gitCheckoutTargetSchema,
   output: gitChangesSchema,
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/changes' },
+  http: checkoutQuery('/projects/:id/git/changes'),
 });
 
 export const gitChangeFileOp = defineOperationContract({
@@ -186,10 +190,10 @@ export const gitChangeFileOp = defineOperationContract({
   id: 'git.changeFile',
   title: 'op.git.changeFile',
   description: 'Unified diff of one changed file: staged (index against HEAD) or unstaged (worktree against index)',
-  input: z.object({ id: z.string(), path: z.string().min(1), side: z.enum(['staged', 'unstaged']) }),
+  input: gitCheckoutTargetSchema.extend({ path: z.string().min(1), side: z.enum(['staged', 'unstaged']) }),
   output: fileDiffSchema,
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/projects/:id/git/changes/file' },
+  http: checkoutQuery('/projects/:id/git/changes/file'),
 });
 
 export const gitStageOp = defineOperationContract({
@@ -197,8 +201,8 @@ export const gitStageOp = defineOperationContract({
   id: 'git.stage',
   refs: { id: InputRef.Project },
   title: 'op.git.stage',
-  description: 'Stage whole files of the main worktree (git add)',
-  input: z.object({ id: z.string(), paths }),
+  description: 'Stage whole files of the selected worktree (git add)',
+  input: gitCheckoutTargetSchema.extend({ paths }),
   output: z.void(),
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/projects/:id/git/stage' },
@@ -210,7 +214,7 @@ export const gitUnstageOp = defineOperationContract({
   refs: { id: InputRef.Project },
   title: 'op.git.unstage',
   description: 'Unstage whole files, keeping their changes in the worktree',
-  input: z.object({ id: z.string(), paths }),
+  input: gitCheckoutTargetSchema.extend({ paths }),
   output: z.void(),
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/projects/:id/git/unstage' },
@@ -221,8 +225,8 @@ export const gitCreateCommitOp = defineOperationContract({
   id: 'git.createCommit',
   refs: { id: InputRef.Project },
   title: 'op.git.createCommit',
-  description: "Commit the staged changes of the main worktree as the user (the user's git identity and hooks)",
-  input: z.object({ id: z.string(), message: commitMessageSchema }),
+  description: "Commit the staged changes of the selected worktree as the user (the user's git identity and hooks)",
+  input: gitCheckoutTargetSchema.extend({ message: commitMessageSchema }),
   output: gitCommitSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/projects/:id/git/commits', status: 201 },
@@ -274,7 +278,7 @@ export const gitPullOp = defineOperationContract({
   refs: { id: InputRef.Project },
   title: 'op.git.pull',
   description: 'Fetch the upstream of the checked-out branch and fast-forward to it; never merges',
-  input: byProject,
+  input: gitCheckoutTargetSchema,
   output: z.void(),
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/projects/:id/git/pull' },
@@ -286,7 +290,7 @@ export const gitCreateBranchOp = defineOperationContract({
   refs: { id: InputRef.Project },
   title: 'op.git.createBranch',
   description: 'Create a local branch at a ref, optionally switching the main worktree to it',
-  input: z.object({ id: z.string(), name: branch, startPoint: ref, switch: z.boolean().default(false) }),
+  input: gitCheckoutTargetSchema.extend({ name: branch, startPoint: ref, switch: z.boolean().default(false) }),
   output: z.void(),
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/projects/:id/git/branches' },
@@ -299,7 +303,7 @@ export const gitSwitchBranchOp = defineOperationContract({
   title: 'op.git.switchBranch',
   description:
     'Check out a branch in the main worktree (a remote branch becomes a local tracking branch); the worktree must be clean',
-  input: z.object({ id: z.string(), branch }),
+  input: gitCheckoutTargetSchema.extend({ branch }),
   output: z.void(),
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/projects/:id/git/switch' },

@@ -78,10 +78,10 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
             ? ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds. For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId. Omit workflowId to select the built-in functional test directly. Put expected behavior in requirement. The conversation approval mode applies to each test scope.'
             : ''),
         input: contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract),
-        async handler(given, { conversation }) {
+        async handler(given, { conversation, signal }) {
           const input = deps.completions.get(contract.id)?.(given) ?? given;
           await deps.prechecks.get(contract.id)?.(conversation.id, input);
-          return deps.dispatch(conversation.id, contract.id, input, deps.deferred.get(contract.id));
+          return deps.dispatch(conversation.id, contract.id, input, deps.deferred.get(contract.id), undefined, signal);
         },
       } satisfies AssistantTool;
     });

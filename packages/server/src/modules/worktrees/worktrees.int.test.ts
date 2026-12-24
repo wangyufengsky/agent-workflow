@@ -1,4 +1,6 @@
 import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { ErrorCode } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
@@ -99,4 +101,40 @@ describe('worktrees', () => {
     await t.app.services.worktrees.recoverPreparation(failed, repo.path);
     expect(await repo.git('show-ref', '--verify', '--hash', `refs/heads/${failed.branch}`)).toBe(original);
   });
+});
+
+it('等待预览退出期间替换同路径目录，清理必须保留新目录、原分支与错误现场', async () => {
+  const { repo, project } = await addProject(t);
+  const task = await createTask(t, {
+    projectId: project.id,
+    workflow: 'bugfix',
+    requirement: 'keep user files',
+    start: false,
+  });
+  const { worktrees } = t.app.services;
+  const tree = await worktrees.create({
+    taskId: task.id,
+    taskKey: task.key,
+    title: task.title,
+    projectId: project.id,
+    projectSlug: project.slug,
+    repoPath: repo.path,
+    baseBranch: 'main',
+  });
+  const marker = join(tree.path, 'owner.txt');
+  const unsubscribe = worktrees.onBeforeRemove(async () => {
+    await rename(tree.path, tree.path + '.old');
+    await mkdir(tree.path);
+    await writeFile(marker, 'later registration');
+  });
+  try {
+    await expect(worktrees.remove(tree, { repoPath: repo.path, deleteBranch: true })).rejects.toMatchObject({
+      code: ErrorCode.AssistantWorkspaceUnavailable,
+    });
+    expect(await readFile(marker, 'utf8')).toBe('later registration');
+    expect(await repo.git('rev-parse', tree.branch)).toBe(tree.baseCommit);
+    expect(worktrees.findByTask(task.id)?.status).toBe('error');
+  } finally {
+    unsubscribe();
+  }
 });

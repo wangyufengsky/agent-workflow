@@ -368,3 +368,7 @@ OpenCode 的 `lsp.status` 返回服务 ID、根目录和连接状态。1.19.0 �
 从文件树打开文件，或在工具面板填写工作区相对路径，每行一个。点「检查诊断」调用匹配的本机服务，按标准协议初始化并打开磁盘上的文本，接收 `textDocument/publishDiagnostics` 或请求 `textDocument/diagnostic`。检查结束后关闭进程。离线模式沿用禁止自动下载策略，工作台不会代装语言服务。按文件或严重程度筛选，点击行列可在文件预览中定位。修复后重新检查，只有服务明确返回空诊断才显示已清除。服务未报告、超时、启动失败和没有匹配命令分别展示。
 
 验收入口为 `assistant.collaboration.int.test.ts`、`assistant.collaboration-sources.int.test.ts`、`opencode.delegation.oc.test.ts`、`assistant.workspace-tools.int.test.ts`、`opencode.collaboration.oc.test.ts` 和 `assistant-collaboration.browser.spec.ts`。真实环境用环回脚本模型、临时 stdio MCP 和语言服务，检查两个会话互换授权后的模型工具清单、工具调用结果、原生断连重连、离线诊断和修复清除。浏览器检查子对话往返、汇总、严重程度筛选和文件定位。
+
+## 检出和交付（57C）
+
+本地 Git 工具沿用同项目的实际工作树。用户本轮选择的交付范围只适用于匹配动作。先合并再推送时，后者必须匹配前者的实际结果。原有「总是允许」不自动覆盖其他检出或扩大的合并范围。切换为只读、撤销信任或绑定失效后，批准不能产生原写入。保存的结果可在恢复访问后继续读取。

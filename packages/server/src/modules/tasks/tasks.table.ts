@@ -54,6 +54,8 @@ export const tasksTable = sqliteTable(
     branch: text('branch'),
     /** A merge task's source (27 §3.6): its worktree starts there and the base branch is merged in. */
     mergeSource: text('merge_source'),
+    /** 审批时的目标提交。旧任务没有这一列的值，保留原分支语义。 */
+    mergeTargetCommit: text('merge_target_commit'),
     // No foreign key: plans reference their task, and two tables cannot import each other.
     currentPlanId: text('current_plan_id'),
     /** JSON `TaskResultDTO`. */

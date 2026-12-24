@@ -582,6 +582,13 @@
       "when": 1797736464732,
       "tag": "0082_fts5_unified_search",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "6",
+      "when": 1798135698384,
+      "tag": "0083_bind_git_checkout",
+      "breakpoints": true
     }
   ]
 }
