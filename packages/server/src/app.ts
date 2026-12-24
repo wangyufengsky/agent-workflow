@@ -23,6 +23,7 @@ import {
   MCP_EXEC_PATH,
   MCP_TOOL_TIMEOUT_MS,
   type McpToolInfo,
+  type McpToolName,
   type ModelEffort,
   modelEfforts,
   OPENCODE_ASSISTANT_AGENT,
@@ -544,6 +545,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   server.addHook('preClose', async () => modelSlots.service.dispose());
   const attempts = createAttemptsModule({
+    hiddenTools: (attempt, agent): ReadonlySet<McpToolName> => mcp.registry.hidden(attempt, agent),
     compactions,
     permissionReviewer,
     effortsForRole: (id) => modelEfforts(settings.service.getAll(), id ? roles.service.get(id) : undefined),
@@ -998,12 +1000,11 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       if (owner.kind === 'attempt') {
         const attempt = attempts.service.get(owner.id);
         executionTools ??= mcp.registry.info();
+        const hidden = mcp.registry.hidden(attempt);
         return {
           agent: attempts.service.liveAgentOf(owner.id),
           transmitted: executionTools,
-          tools: executionTools.filter(
-            (tool) => tool.allowedKinds.includes(attempt.kind) && mcp.registry.permits(tool.name, attempt),
-          ),
+          tools: executionTools.filter((tool) => !hidden.has(tool.name)),
         };
       }
       const role = assistant.service.developmentRole(owner.id);

@@ -123,7 +123,7 @@ Node 24 的集成测试进程暂用 `--no-wasm-code-gc`：Office 源码 worker �
 
 `opencode.compaction-recovery.oc.test.ts` 使用真实 OpenCode、独立数据库和本机脚本模型，验证超限缩批、暂时与持续故障、原生压缩成功和失败、单批超时、同会话连续工具执行、首条指令恢复、章节提交、手动交接和取消后重新提问。`settings-compaction.browser.spec.ts` 验证时限启用和恢复零值。构建后运行 `pnpm exec playwright test context-recovery.electron --project electron`，用真实桌面和 OpenCode 核对脱敏诊断、压缩后用量、原会话回复与刷新后的记录。
 
-`opencode.tool-meter.test.ts` 和插件 `tool-budget.test.ts` 验证当前角色与物理会话的可见定义、目录失效、权限切换、未计量和实际零值。`assistant.inventory.oc.test.ts` 用隔离的 OpenCode 与本机 OpenAI 兼容端点，对照普通、项目和四种开发角色收到的应用工具数、包装后字节和原生字节。`opencode.execution-inventory.oc.test.ts` 对照研究专员的可用项及传给模型的受限定义，整份数组只计一次。`context-budget.browser.spec.ts` 检查受限项的权限说明。`skill-context.int.test.ts` 保留旧快照的历史正文成本，并检查下一轮不再扣旧工具定义。`shell-assistant-usage.browser.spec.ts` 在亮暗主题中核对上下文抽屉的工具估算、对比度与溢出。
+`opencode.tool-meter.test.ts` 和插件 `tool-budget.test.ts` 验证当前角色与物理会话的可见定义、目录失效、权限切换、未计量和实际零值。`assistant.inventory.oc.test.ts` 用隔离的 OpenCode 与本机 OpenAI 兼容端点，对照普通、项目和四种开发角色收到的应用工具数、包装后字节和原生字节。`opencode.execution-inventory.oc.test.ts` 在本机脚本提供方逐项对照研究及追问、Git 审查、修复与复审、浏览器报告及核验的实际清单和提交。文稿两个阶段须沿用原会话，保留 Bash 限制并计入一个受限提交定义。工具数组只计一次。`context-budget.browser.spec.ts` 检查受限项的权限说明。`skill-context.int.test.ts` 保留旧快照的历史正文成本，并检查下一轮不再扣旧工具定义。`shell-assistant-usage.browser.spec.ts` 在亮暗主题中核对上下文抽屉的工具估算、对比度与溢出。
 
 单独运行 `pnpm test:live context-recovery` 可验证真实推理。临时管理员接口返回 401，原生摘要和后续回答都必须包含本次随机标记，并且会话 ID 保持不变。使用 `AW_OC_TEST_MODEL` 选择本机已配置的模型，需给该模型预留足以容纳助手工具定义的输入空间。
 
@@ -262,3 +262,7 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 真实后端重启时，进程报告监听端口早于 OpenCode 就绪。先订阅 SSE，再读运行时快照，需要时等 `runtime.updated`，最后用实际 API 和子进程观察验证。不能用默认轮询窗口推断启动成败。
 
 专员队列和发出第一条提示之间还有跨进程等待。在原生会话创建期间撤销信任，或将工作树同路径完整替换，均需验证创建已发生、提示 0 条、尝试失败且释放模型名额。复用原会话需在权限恢复后核验。
+
+同一主会话的 `assistant.role-permissions.oc.test.ts` 核对建议开发、同目录复用、只读与自定义角色切换、外部 MCP 授权撤销、原生规则尾部变化和重启。逐轮核对实际提供方工具、磁盘写入、提权请求和物理权限数量。
+
+恢复原生权限时分别切换直接与隔离分支、原地改写链接工作树的 `.git` 指向另一棵树。核对未发出提示、未污染三个索引，另测普通编辑继续发送。覆盖实际工作树反向登记、共同目录和清理复核。

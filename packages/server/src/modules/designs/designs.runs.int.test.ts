@@ -36,6 +36,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { expectAttemptPermissions } from '../../../test/helpers/attempt-permissions.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject, inboxOpens } from '../../../test/helpers/tasks.ts';
 
@@ -115,7 +116,10 @@ it('扫描、优化、确认、增量提交、停止、单章重试、续作、�
   expect(t.fake.sessions[0]).toMatchObject({
     directory: path,
     ...DESIGNER,
-    permission: [
+  });
+  expectAttemptPermissions(
+    t.fake.sessions[0]?.permission,
+    [
       ...readonlyBashRules(),
       ...[
         McpToolName.SubmitDesignOutline,
@@ -129,7 +133,9 @@ it('扫描、优化、确认、增量提交、停止、单章重试、续作、�
         pattern: '*',
       })),
     ],
-  });
+    McpToolName.SubmitDesignOutline,
+    [McpToolName.SubmitDesignSection],
+  );
 
   const editedOutline = (await get(id)).sections.map(({ id, kind, title, scopePaths, selected }) => ({
     id,

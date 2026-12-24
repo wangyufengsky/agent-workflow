@@ -52,6 +52,9 @@
 - skill（41）：`skills.paths` 指向应用自带的 skill 目录（`AppConfig.skillsDir`，打包后在 `Resources/skills/`，源码运行时在 `packages/builtin/skills/`）。每个 agent 的权限加 `skill` 白名单，由 `opencode.config.ts` 的 `AGENT_SKILLS` / `ASSISTANT_SKILLS` 生成：有 skill 时为 `{ "*": "deny", "<skill>": "allow", … }`（拒绝全部的规则在最前），没有时为 `"deny"`（opencode 去掉 `skill` 工具）；桌宠的 `"*": "deny"` 已包含它。启动 opencode 时始终设 `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`（D207），用户与项目的 `.claude/skills`、`.agents/skills` 不被扫描。
 - ripgrep（D213）：opencode 的 `skill`、`grep`、`glob` 工具调用 rg，找不到时从 GitHub 下载。打包后的应用把自带的 `Resources/ripgrep/` 追加到 opencode 的 `PATH` 末尾（`AppConfig.ripgrepDir`，由 `AW_RIPGREP_DIR` 传入；Windows 上沿用原有的 `Path` 变量名，`platform.ts` 的 `pathAppending`），用户自己装的 rg 仍然优先。
 - 每个 agent 的权限 deny 另一套 MCP 的工具（`agent-workflow-app_*` / `agent-workflow_*`）：opencode 去掉被整体 deny 的工具，执行任务的会话看不到几十个助手工具，助手也看不到执行工具；即使调用了，归属也会失败（12 §3、15 §2）。
+- 执行 MCP 的 `tools/list` 和工具页展示完整目录。新建任务节点与专员会话时，后端按执行注册表的尝试类型、将启动的角色、功能测试阶段和浏览器提交要求，在原会话权限之后逐项拒绝无权调用的 `agent-workflow_<name>`。不改原生工具、外部 MCP 或角色已有的拒绝项。收到调用后仍按真实会话、当前尝试状态、角色和业务范围重新校验。工具定义可见并不代表通过业务授权。
+- OpenCode 1.19.0 的 `session.update({ permission })` 会追加规则。恢复旧会话时只补缺少的执行工具限制，问题续答保留原生审批规则。知识追问按本轮来源和离线设置同步网络权限，避免反复写入 Bash 白名单。不要用 `promptAsync.tools` 替代会话权限，它会覆盖已保存的命令和路径限制。
+- PPT 的大纲与逐页生成沿用同一会话。两项提交定义同时可见，服务端只接受当前阶段的提交，另一个返回 `MCP_TOOL_NOT_ALLOWED`。计量同时记录当前可用定义和多传的一项受限定义。浏览器报告与清单核验分别在不同节点会话中运行，只展示各自的提交工具。
 - agent 只放不随设置变化的权限；**bash 规则在 `session.create` 时以会话级 `permission` 规则集传入**（D35，`sessionPermissionRules`），格式 `[{ permission: 'bash', pattern, action }]`。opencode 取**最后一条**匹配的规则，所以兜底的 `*` 放在最前。
 - 原生 `question` 工具禁用，提问只走 MCP `ask_user`（D36）。
 - **bash 规则集**（`shared/constants/opencode.ts`：planner 与 reviewer 用 `readonlyBashRules(checkCommands, allowedBash)`，executor 按 `ai.bashPolicy` 用 `BASH_PERMISSION_PRESETS`；`allowedBash` 是项目中「总是允许」记下的模式，D101）：
