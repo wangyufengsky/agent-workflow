@@ -33,6 +33,7 @@ import {
   getInitiativeOp,
   getNodeOp,
   getPlanOp,
+  getProjectModulesOp,
   getRequirementHistoryOp,
   getRequirementsOp,
   getScheduleOp,
@@ -86,6 +87,13 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     aliases:
       '新建任务 发起任务 创建任务 草稿 先别启动 只保存 怎么提需求 拆需求 功能测试 浏览器测试 性能优化 验收标准 选择工作流 requirement create task save draft functional test',
     tools: [createTaskOp],
+    support: [getProjectModulesOp],
+    tips: [
+      [
+        createTaskOp,
+        'Create a formal task only on request. A draft uses start=false. Confirm its actual draft status before reporting success. A task runs on its own baseline and does not inherit pending edits from this conversation.\nFor a functional test include all supplied files in attachmentIds. Only user-designated cases go in functionalTest.caseAttachmentIds. Use [] for generated cases and writes=[] for read-only. Omit workflowId for the built-in functional workflow. Use the retryInput after correcting a rejected draft and request fresh authorization.',
+      ],
+    ],
     fields: {
       workflowId: 'workflow version ID',
       baseBranch: 'requested starting branch',
@@ -99,6 +107,7 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
       'What goes in',
       'When to ask first',
       'Picking the workflow',
+      'Functional testing',
       'Example',
     ],
   },
@@ -108,6 +117,13 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     aliases:
       '任务列表 找任务 上次任务 之前的任务 做到哪了 任务详情 任务进度 任务状态 进行中 还在跑吗 task list status progress',
     tools: [listTasksOp, getTaskOp],
+    skill: [SkillName.TaskDiagnosis, 'Diagnosing a task', 'Steps', 'Do not'],
+    tips: [
+      [
+        getTaskOp,
+        'Verify the actual task status and evidence after a continuation. Use the recorded artifact.versions when the user requests a specific document version.',
+      ],
+    ],
     fields: { id: 'task ID' },
   },
   {
@@ -116,6 +132,7 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     aliases:
       '为什么失败 任务失败 卡住 卡在哪 一直没动 卡死 卡了 报错 排查 诊断 任务时间线 重试记录 stuck blocked diagnosis failure timeline',
     tools: [getTaskTimelineOp, getNodeOp],
+    support: [getProjectModulesOp, functionalTestReadOp],
     fields: { id: 'task ID', afterId: 'last timeline event ID', nodeId: 'step within this task' },
     skill: [SkillName.TaskDiagnosis, 'Diagnosing a task', 'Steps', 'Do not'],
   },
@@ -179,6 +196,14 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     description: 'Review a checklist, revision or verification result',
     aliases: '验收清单 核对需求 逐项验收 重新验收 验收历史 修改验收条件 补充验收 重新验证 checklist criteria reverify',
     tools: [getRequirementsOp, getRequirementHistoryOp, replaceRequirementsOp, reverifyRequirementsOp],
+    skill: [SkillName.TaskDelivery, 'Checklist needs a new run'],
+    support: [getTaskOp],
+    tips: [
+      [
+        getRequirementsOp,
+        'Base readiness on the current checklist and result commit. Identify missing, stale, skipped and failed evidence separately.',
+      ],
+    ],
     fields: { id: 'task ID', revisionId: 'checklist revision', expectedCommitSha: 'result commit to verify' },
   },
   {
@@ -187,6 +212,7 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     aliases:
       '能交付吗 交付任务 任务验收 验收交付 发布结果 合并任务 完成验收 最终验证 前端验收 交付 delivery readiness acceptance',
     tools: [deliverTaskOp, finishFrontendTaskOp],
+    support: [getTaskOp],
     fields: { id: 'task ID', strategy: 'requested delivery method', targetBranch: 'branch to receive the result' },
     skill: [SkillName.TaskDelivery, 'Task acceptance and delivery'],
   },
@@ -200,8 +226,20 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
   {
     name: 'functional-tests',
     description: 'Read test cases, run evidence and published results',
-    aliases: '功能测试 测试报告 执行证据 失败步骤 失败断言 修改用例 哪一步失败 test report cases assertion',
+    aliases:
+      '功能测试 测试报告 执行证据 失败步骤 步骤失败 失败断言 断言失败 修改用例 哪一步失败 哪步失败 test report cases assertion',
     tools: [functionalTestReadOp, functionalTestReportReadOp, functionalTestApproveRevisionOp],
+    skill: [SkillName.TaskDelivery, 'Functional testing'],
+    tips: [
+      [
+        functionalTestReadOp,
+        'Cite the saved run, case version and failing assertion. Separate an observed failing endpoint from a suspected cause and mask log details.',
+      ],
+      [
+        functionalTestReportReadOp,
+        'Use the published report version the user named. Identify the tested commit or any deployment uncertainty.',
+      ],
+    ],
     fields: { runId: 'test run ID', caseId: 'case in that run', version: 'published report version' },
   },
   {
@@ -209,6 +247,7 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     description: 'Repair selected test failures or rerun them',
     aliases: '测试修复 重测 复测 修复失败用例 重新测试 重跑用例 retest rerun repair',
     tools: [functionalTestRepairOp, functionalTestRerunOp],
+    skill: [SkillName.TaskDelivery, 'Functional testing'],
     fields: { executionIds: 'selected failed executions', ref: 'fixed commit or branch' },
   },
   {
@@ -257,6 +296,12 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
       allowedWorkflows: 'eligible workflows for work packages',
     },
     skill: [SkillName.TaskRequirement, 'One task or an initiative'],
+    tips: [
+      [
+        createInitiativeOp,
+        'Use a phased initiative for a requested breakdown into work packages. Open the initiative draft for the user to confirm before execution. Leave phase and package edits to the user.',
+      ],
+    ],
   },
   {
     name: 'initiative-plan',

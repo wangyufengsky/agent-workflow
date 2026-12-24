@@ -19,7 +19,24 @@ function sectionsOf({ source, name }: GuideSkill) {
     if (parts.has(title)) throw new Error(`Duplicate section in ${name}: ${title}`);
     parts.set(title, section.trim());
   }
+  // 原文有些主题在同一标题下。只取相应的原段落，避免将整份交付指南塞进一次复测。
+  if (name === SkillName.TaskDelivery) {
+    separate(parts, 'Task acceptance and delivery', 'Functional testing', '- **Functional testing:**');
+    separate(parts, 'Task acceptance and delivery', 'Checklist needs a new run', '- **Checklist needs a new run:**');
+  }
+  if (name === SkillName.TaskRequirement)
+    separate(parts, 'Picking the workflow', 'Functional testing', '- Functional testing:');
+  if (name === SkillName.OfficeDocs)
+    separate(parts, 'What a changed file lost', 'Document extraction', 'For focused extraction,');
   return parts;
+}
+
+function separate(parts: Map<string, string>, from: string, title: string, prefix: string) {
+  const original = parts.get(from);
+  const line = original?.split('\n').find((line) => line.trimStart().startsWith(prefix));
+  if (!line || !original) throw new Error(`Missing assistant section ${title} in ${from}`);
+  parts.set(from, original.replace(line, '').trim());
+  parts.set(title, line.trim());
 }
 
 function headings(group: GuideGroup) {
@@ -117,16 +134,28 @@ export function projectGuides(
     methods.set(name, list);
   }
   const allowed = new Set(methods.keys());
+  const references = (text: string) => text.match(/\b(?:aw-[\w-]+|[a-z][\w-]*[_.]\w+)\b/gi) ?? [];
+  const permitted = (line: string) =>
+    !line.includes('_*') && references(line).every((token) => referenceAllowed(token, tools, scope.visible, allowed));
   function safeText(text: string) {
     return text
       .split('\n')
-      .filter((line) => {
-        if (line.includes('_*')) return false;
-        const names = line.match(/\b(?:aw-[\w-]+|[a-z][\w-]*[_.]\w+)\b/gi) ?? [];
-        return names.every((token) => referenceAllowed(token, tools, scope.visible, allowed));
+      .map((line) => {
+        if (permitted(line)) return line;
+        // 同一段落可能混有读证据与修改操作。仅保留独立、完整且指向可见操作的句子。
+        return line
+          .split(/(?<=[.!?])\s+/)
+          .filter(
+            (sentence) =>
+              permitted(sentence) &&
+              references(sentence).some((ref) => scope.visible.has(ref.replace(MCP_ASSISTANT_TOOL_PREFIX, ''))),
+          )
+          .join(' ');
       })
       .join('\n')
       .replaceAll(MCP_ASSISTANT_TOOL_PREFIX, '')
+      .replace(/\bload (`aw-[\w-]+`)/gi, 'use app_tools describe for $1')
+      .replace(/\bthe skill (`aw-[\w-]+`)/gi, 'the app_tools guide $1')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
   }

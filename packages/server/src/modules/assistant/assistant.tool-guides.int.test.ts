@@ -1,37 +1,20 @@
 import { ASSISTANT_SKILLS, SkillName } from '@aw/builtin';
-import { type BuiltinSkillDTO, ErrorCode, getSkillCatalogOp, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
+import { type BuiltinSkillDTO, ErrorCode, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { beforeAll, expect, it } from 'vitest';
-import { createTestApp } from '../../../test/helpers/app.ts';
-import { connectMcp } from '../../../test/helpers/mcp.ts';
+import { readAssistantGuideRegistry } from '../../../test/helpers/assistant-guide-registry.ts';
 import { createToolGuides, type ToolGuideScope } from './assistant.tool-guides.ts';
 
-const tools: Tool[] = [];
+let tools: Tool[];
 let skills: BuiltinSkillDTO[];
 let guides: ReturnType<typeof createToolGuides>;
 let all: ToolGuideScope;
 const REVIEW = ['gitReviews_list', 'gitReviews_get', 'gitReviews_start', 'gitReviews_stop'];
 
 beforeAll(async () => {
-  const app = await createTestApp();
-  try {
-    const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
-    try {
-      let cursor: string | undefined;
-      do {
-        const page = await mcp.listTools(cursor ? { cursor } : {});
-        tools.push(...page.tools.filter(({ name }) => name !== 'app_tools' && name !== 'app_call'));
-        cursor = page.nextCursor;
-      } while (cursor);
-      skills = (await app.call(getSkillCatalogOp, {})).body.builtin;
-      guides = createToolGuides(tools, skills);
-      all = { visible: new Set(tools.map((tool) => tool.name)), direct: new Set(), maxBytes: 1024 * 1024 };
-    } finally {
-      await mcp.close();
-    }
-  } finally {
-    await app.close();
-  }
+  ({ tools, skills } = await readAssistantGuideRegistry());
+  guides = createToolGuides(tools, skills);
+  all = { visible: new Set(tools.map((tool) => tool.name)), direct: new Set(), maxBytes: 1024 * 1024 };
 });
 
 it('逐项对照应用 MCP 的真实清单和参数，完整覆盖且只出现一次', () => {

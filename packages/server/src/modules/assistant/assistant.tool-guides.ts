@@ -9,6 +9,7 @@ import { TASKS_GUIDES } from './assistant.tool-guides.tasks.ts';
 import type {
   GuideDescription,
   GuideGroup,
+  GuideMember,
   GuideSearchResult,
   GuideSkill,
   GuideTool,
@@ -18,6 +19,10 @@ import type {
 export type { GuideDescription, GuideSearchResult, ToolGuideScope } from './assistant.tool-guides.types.ts';
 
 const DEFINITIONS = [...CODE_GUIDES, ...TASKS_GUIDES, ...DOCUMENTS_GUIDES, ...APP_GUIDES];
+
+function nameOf(member: GuideMember) {
+  return typeof member === 'string' ? member : assistantToolName(member.id);
+}
 
 function linkTools(tools: readonly GuideTool[]) {
   const byName = new Map<string, GuideTool>();
@@ -36,13 +41,23 @@ function linkTools(tools: readonly GuideTool[]) {
       throw new Error(`Invalid or duplicate application guide: ${group.name}`);
     keys.add(key);
     const members = group.tools.map((member) => {
-      const name = typeof member === 'string' ? member : assistantToolName(member.id);
+      const name = nameOf(member);
       const tool = byName.get(name);
       if (!tool || covered.has(name)) throw new Error(`Invalid or duplicate reference to ${name} in ${group.name}`);
       covered.add(name);
       return tool;
     });
-    return { ...group, tools: members };
+    const tips = new Map<string, string>();
+    for (const [member, advice] of group.tips ?? []) {
+      const name = nameOf(member);
+      if (!members.some((tool) => tool.name === name) || !advice.trim() || tips.has(name))
+        throw new Error(`Invalid instructions for ${name} in ${group.name}`);
+      tips.set(name, advice);
+    }
+    const support = (group.support ?? []).map(nameOf);
+    if (support.length && (!group.skill || support.some((name) => !byName.has(name))))
+      throw new Error(`Invalid Skill operation in ${group.name}`);
+    return { ...group, tools: members, tips, support };
   });
   for (const name of byName.keys()) if (!covered.has(name)) throw new Error(`Application tool has no guide: ${name}`);
   return { groups, covered };
@@ -122,6 +137,17 @@ function select(query: string, groups: GuideGroup[], projection: ReturnType<type
   return [...ranked.map(groupTopic), ...related.map(([name, linked]) => skillTopic(name, linked))];
 }
 
+// 查询完整方法才补充跨组前置操作。仍使用当前投影中的注册定义，按操作去重。
+function withSupport(primary: GuideGroup[], visible: GuideGroup[]) {
+  const needed = new Set(primary.flatMap((group) => group.support));
+  if (!needed.size) return primary;
+  const extra = visible
+    .filter((group) => !primary.includes(group))
+    .map((group) => ({ ...group, tools: group.tools.filter((tool) => needed.has(tool.name)) }))
+    .filter((group) => group.tools.length);
+  return [...primary, ...extra];
+}
+
 function unavailable(): never {
   throw new AppError(ErrorCode.McpToolNotAllowed, 'Application tool or guide is unavailable');
 }
@@ -132,10 +158,15 @@ export function createToolGuides(tools: readonly GuideTool[], skills: readonly G
   const sources = compileSkills(skills, groups, covered);
   function find(query: string, scope: ToolGuideScope) {
     const visible = groups
-      .map((group) => ({ ...group, tools: group.tools.filter((tool) => scope.visible.has(tool.name)) }))
+      .map((group) => {
+        const tools = group.tools.filter((tool) => scope.visible.has(tool.name));
+        if (tools.length === group.tools.length) return group;
+        // 部分可见时，原组说明也可能提到无权限的操作，例如只有项目列表时仍提示新建。
+        return { ...group, tools, description: tools.map((tool) => tool.name).join(', ') };
+      })
       .filter((group) => group.tools.length);
     const projection = projectGuides(visible, sources, covered, scope);
-    return { topics: select(query, visible, projection), ...projection };
+    return { topics: select(query, visible, projection), visible, ...projection };
   }
   return {
     coverage: () => [...covered].sort(),
@@ -149,12 +180,13 @@ export function createToolGuides(tools: readonly GuideTool[], skills: readonly G
     },
     describe(query: string, scope: ToolGuideScope): GuideDescription {
       if (!query.trim()) return unavailable();
-      const { topics, method, safeText } = find(query, scope);
+      const { topics, method, safeText, visible } = find(query, scope);
       const topic = topics[0];
       if (!topic) return unavailable();
       const skill = topic.skill ?? topic.groups[0]?.skill?.[0];
       const body = skill && !topic.tool ? method(skill, topic.groups) : '';
-      return presentGuide(topic.groups, topic.tool, body, safeText, scope);
+      const groups = topic.skill ? withSupport(topic.groups, visible) : topic.groups;
+      return presentGuide(groups, topic.tool, body, safeText, scope);
     },
   };
 }

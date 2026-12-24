@@ -26,7 +26,7 @@ export type GuideDescription = {
 };
 
 // 主会话只复用这几个执行端短名。两边的处理程序和参数仍来自各自的注册表。
-type Member =
+export type GuideMember =
   | Pick<OperationContract, 'id'>
   | AssistantToolName
   | typeof McpToolName.Recall
@@ -39,10 +39,18 @@ export type GuideDefinition = {
   description: string;
   /** 只参与检索，不写入常驻提示，也不授予执行权限。 */
   aliases: string;
-  tools: readonly Member[];
+  tools: readonly GuideMember[];
+  /** 只在相应操作可见时说明方法，参数仍取运行时契约。 */
+  tips?: readonly (readonly [GuideMember, string])[];
+  /** 完整 Skill 额外用到的前置操作。普通分组维持唯一归属。 */
+  support?: readonly GuideMember[];
   fields?: Readonly<Record<string, string>>;
   /** 原 SKILL.md 中的标题，去掉旧工具名。无标题正文只传 Skill 名。 */
   skill?: readonly [SkillName, ...string[]];
 };
 
-export type GuideGroup = Omit<GuideDefinition, 'tools'> & { tools: GuideTool[] };
+export type GuideGroup = Omit<GuideDefinition, 'tools' | 'tips' | 'support'> & {
+  tools: GuideTool[];
+  tips: ReadonlyMap<string, string>;
+  support: readonly string[];
+};

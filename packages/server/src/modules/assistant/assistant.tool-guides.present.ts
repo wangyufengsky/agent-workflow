@@ -18,9 +18,11 @@ import type {
 const DIRECT =
   'For names under direct, use the corresponding tools exactly as advertised by this runtime. Do not pass them to app_call.';
 const MAX_MATCHES = 10;
+// OpenCode 1.19 默认在 50 KiB 截断工具输出。调用端还可传入更小的窗口或配置限制。
+const MAX_OUTPUT_BYTES = 50 * 1024;
 
 function fits(result: GuideDescription | GuideSearchResult, bytes: number) {
-  return Buffer.byteLength(JSON.stringify(result)) <= bytes;
+  return Buffer.byteLength(JSON.stringify(result)) <= Math.min(bytes, MAX_OUTPUT_BYTES);
 }
 
 function overBudget(): never {
@@ -69,7 +71,7 @@ function reviewHints({ name, inputSchema }: GuideTool) {
     return ['For a previous review, find the existing report in project history, newest first.'];
   if (name === assistantToolName(getGitReviewOp.id) && fields.reviewId)
     return [
-      'Read an existing report by reviewId. Do not initiate another review to answer questions about prior findings.',
+      'Read an existing report by reviewId. Preserve its recorded source and distinguish reported findings from the current checkout. Do not initiate another review to answer questions about prior findings.',
     ];
   if (name === assistantToolName(stopGitReviewOp.id) && fields.reviewId)
     return ['Only running reviews can be stopped. Use the matching reviewId.'];
@@ -79,7 +81,7 @@ function reviewHints({ name, inputSchema }: GuideTool) {
   ];
   if (targetField(fields.target, 'workspaceId'))
     hints.push(
-      'For worktree reviews, let the app resolve the active source. Supply target.workspaceId only for an explicit authorized workspace.',
+      'For worktree reviews, let the app resolve the active source. Supply target.workspaceId only for an explicit authorized workspace. Check the returned workspace, branch and commit. Never substitute the main checkout for an unavailable worktree.',
     );
   if (targetField(fields.target, 'main'))
     hints.push(
@@ -96,13 +98,22 @@ const COMMON_FIELDS: Readonly<Record<string, string>> = {
   workspaceId: 'explicit authorized workspace, when requested',
 };
 
-function hintsFor(group: GuideGroup, tools: GuideTool[]) {
-  const members = group.tools.filter((tool) => tools.includes(tool));
+function hintsFor(group: GuideGroup, availableTools: GuideTool[], safeText: (text: string) => string) {
+  const members = group.tools.filter((tool) => availableTools.includes(tool));
   const available = new Set(members.flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {})));
   const fields = Object.entries({ ...COMMON_FIELDS, ...group.fields })
     .filter(([field]) => available.has(field))
     .map(([key, meaning]) => `${key} = ${meaning}`);
-  return [fields.join(', '), ...members.flatMap(reviewHints)].filter(Boolean);
+  const instructions = members.map(({ name }) => safeText(group.tips.get(name) ?? ''));
+  if (members.some((tool) => targetField(tool.inputSchema.properties?.checkout, 'workspaceId')))
+    instructions.push(
+      'Resolve Git evidence in the authorized checkout. Use an explicit registered workspace ID only for the selected workspace. Never retry against main when a worktree fails. Separate pending edits, staged content and committed history.',
+    );
+  if (available.has('workspaceId'))
+    instructions.push(
+      'Keep the chosen code source distinct from frozen materials and existing object IDs. Reuse the original workspace for later evidence. Never substitute the project main directory if that source is unavailable.',
+    );
+  return [fields.join(', '), ...members.flatMap(reviewHints), ...instructions].filter(Boolean);
 }
 
 export function presentGuide(
@@ -115,10 +126,16 @@ export function presentGuide(
   const members = selected ? [selected] : groups.flatMap((group) => group.tools);
   const direct = members.filter((tool) => scope.direct.has(tool.name)).map((tool) => tool.name);
   const tools = members.filter((tool) => !scope.direct.has(tool.name));
+  const hints = groups.flatMap((group) => hintsFor(group, members, safeText));
+  // 正文可以引用别组的直连工具。使用短名索引指明正确入口，不在这里再给一份定义。
+  if (method) {
+    for (const name of method.match(/\b[a-z]\w*_\w+\b/gi) ?? []) {
+      if (scope.visible.has(name) && scope.direct.has(name) && !direct.includes(name)) direct.push(name);
+    }
+  }
   const routes = direct.length ? { direct } : {};
   const instructions = direct.length ? [DIRECT] : [];
   if (method) instructions.push('Use app_tools describe for other short names or aw- guides in these instructions.');
-  const hints = groups.flatMap((group) => hintsFor(group, tools));
   const guide =
     [...new Set([...instructions, ...hints, method])].filter(Boolean).join('\n') ||
     'Pass one of these short names and its arguments to app_call.';
@@ -145,12 +162,21 @@ function narrowGuide(
   instructions: string[],
   budget: number,
 ): GuideDescription {
-  const index = [...instructions];
   const names = definition.tools.map((tool) => tool.name);
-  if (names.length)
-    index.push(`Use app_tools describe with one short name for its complete schema: ${names.join(', ')}.`);
-  const narrow: GuideDescription = { ...definition, guide: [...index, method].join('\n'), tools: [], narrow: true };
-  if (names.length && fits(narrow, budget)) return narrow;
+  const selection = names.length
+    ? `Use app_tools describe with one short name for its complete schema: ${names.join(', ')}.`
+    : '';
+  const index = [...instructions, selection].filter(Boolean);
+  // 先移除整批参数，尽量保留操作提示、方法和工作区约束。
+  const narrow: GuideDescription = {
+    ...definition,
+    guide: [definition.guide, selection].filter(Boolean).join('\n'),
+    tools: [],
+    narrow: true,
+  };
+  if (fits(narrow, budget)) return narrow;
+  narrow.guide = [...index, method].join('\n');
+  if (fits(narrow, budget)) return narrow;
   if (groups.length > 1) {
     const sections: GuideDescription = {
       guide: `Use app_tools describe for a smaller section: ${groups.map((group) => group.name).join(', ')}.`,

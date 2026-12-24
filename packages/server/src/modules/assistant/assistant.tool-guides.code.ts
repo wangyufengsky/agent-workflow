@@ -82,6 +82,12 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Find a project or add a local Git repository',
     aliases: '找项目 哪个项目 项目列表 添加项目 仓库路径 绑定项目 repository project',
     tools: [listProjectsOp, getProjectOp, createProjectOp],
+    tips: [
+      [
+        getProjectOp,
+        'For an environment check, open the project page. The user can inspect the configured commands under 「检查运行环境」 before running them.',
+      ],
+    ],
     fields: { id: 'project ID', repoPath: 'local repository directory' },
   },
   {
@@ -112,6 +118,12 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Runnable Java modules and IDEA configurations',
     aliases: '启动配置 模块列表 重新发现 复合配置 服务组 默认配置 compound idea java modules',
     tools: [getProjectModulesOp, rediscoverProjectModulesOp, defaultProjectModuleOp],
+    tips: [
+      [
+        getProjectModulesOp,
+        'For a named module or IDEA service group, use the current runnable configuration IDs and fingerprint. For a compound use the selected target service. Report blocked or ambiguous configurations before starting anything.',
+      ],
+    ],
     fields: { id: 'project ID', fingerprint: 'current configuration fingerprint from the catalog' },
   },
   {
@@ -209,6 +221,12 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     aliases:
       '设计过期 是否过时 快照 新鲜度 影响范围 影响分析 改这个文件 改动影响 相关交易 受影响 freshness impact stale',
     tools: [getDesignStalenessOp, lookupDesignImpactOp, incrementalUpdateDesignOp],
+    tips: [
+      [
+        getDesignStalenessOp,
+        'Check the original design source. An unknown baseline or an unavailable workspace requires a qualification. Never switch evidence to the main checkout.',
+      ],
+    ],
     fields: {
       id: 'design ID',
       commitSha: 'revision to check against',
@@ -222,6 +240,20 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Find a design and read its sections or evidence',
     aliases: '查设计 项目设计 设计文档 架构文档 设计章节 设计资料 搜索设计 设计依据 search design architecture',
     tools: [listDesignsOp, getDesignOp, McpToolName.SearchDesigns, McpToolName.ReadDesignSection],
+    tips: [
+      [
+        McpToolName.SearchDesigns,
+        'Search by project keyword and identify the matching design and section. Treat the design as dated evidence.',
+      ],
+      [
+        McpToolName.ReadDesignSection,
+        'Use the matching design and section to verify the claim. Preserve its snapshot and actual source paths.',
+      ],
+      [
+        getDesignOp,
+        'Use the selected design and its recorded source. Distinguish the snapshot commit, pending edits and coverage from the current checkout.',
+      ],
+    ],
     fields: { id: 'design ID' },
     skill: [SkillName.DesignGitReview, 'Project design and Git review'],
   },
