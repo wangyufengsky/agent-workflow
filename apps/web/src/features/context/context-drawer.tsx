@@ -14,6 +14,7 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
   const [filter, setFilter] = useState<Status | null>(null);
   const [onlySent, setOnlySent] = useState(false);
   const { budget: b } = data;
+  const sizes = b?.toolSizes ?? data.toolSizes;
   const used = b
     ? b.blocked
       ? b.before
@@ -63,7 +64,12 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
         {b && b.before > b.after && <p className={styles.badge}>{C.saved(fmt(b.before - b.after))}</p>}
         {b?.overBudgetWarning && !b.blocked && <p className={styles.alert}>{C.warning}</p>}
         {(data.stopped || b?.blocked) && <p className={styles.alert}>{C.stopped}</p>}
-        {data.reconstructed && <small>{C.reconstructed}</small>}
+        {data.reconstructed && (
+          <small>
+            {ratio !== null && ' · '}
+            {C.reconstructed}
+          </small>
+        )}
         {data.compactionRequests > 0 && (
           <p>
             {data.managed
@@ -73,7 +79,7 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
         )}
         {data.messages.length > 0 && (
           <>
-            <h4>{b ? C.breakdown : C.historyEstimate}</h4>
+            <h4>{b || data.reconstructed || data.measuredInput === null ? C.breakdown : C.historyEstimate}</h4>
             <div className={styles.stack}>
               {parts.map((v, i) => (
                 <span key={C.parts[i]} style={{ flexGrow: v ?? 0 }} />
@@ -87,6 +93,45 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
                 </div>
               ))}
             </dl>
+            {sizes && (
+              <details>
+                <summary>{C.toolEstimate}</summary>
+                <dl>
+                  <div>
+                    <dt>{C.toolDefinitions(fmt(sizes.toolCount))}</dt>
+                    <dd>{C.toolBytes(fmt(sizes.toolBytes))}</dd>
+                  </div>
+                  <div>
+                    <dt>{C.toolWrapper}</dt>
+                    <dd>{C.toolBytes(fmt(sizes.wrapperBytes))}</dd>
+                  </div>
+                  <div>
+                    <dt>{C.nativeTools}</dt>
+                    <dd>
+                      {sizes.nativeToolBytes === undefined ? C.unmeasured : C.toolBytes(fmt(sizes.nativeToolBytes))}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{C.externalTools}</dt>
+                    <dd>
+                      {sizes.externalToolBytes === undefined ? C.unmeasured : C.toolBytes(fmt(sizes.externalToolBytes))}
+                    </dd>
+                  </div>
+                  {!!sizes.restrictedToolCount && sizes.restrictedToolBytes !== undefined && (
+                    <div>
+                      <dt>{C.restrictedTools(fmt(sizes.restrictedToolCount))}</dt>
+                      <dd>{C.toolBytes(fmt(sizes.restrictedToolBytes))}</dd>
+                    </div>
+                  )}
+                </dl>
+                <small>
+                  {!!sizes.restrictedToolCount && C.restrictedNote}
+                  {sizes.externalToolBytes === undefined && b?.externalTokens
+                    ? C.residual(fmt(b.externalTokens))
+                    : C.estimateNote}
+                </small>
+              </details>
+            )}
           </>
         )}
         <dl>

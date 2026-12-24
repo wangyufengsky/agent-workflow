@@ -283,3 +283,44 @@ it('原生摘要保留尾段时忽略交接前的大额账单，新的工具账�
   next.info.time.completed = 4;
   expect(projectWindow([...active, next], 8000).overflow).toBe(true);
 });
+
+it('无回执的历史窗口包含本轮固定定义，上次用量只补工具集合变化，区分未报告与零值', () => {
+  const dialog = [user('u')];
+  const size = estimatedTokens(dialog);
+  expect(projectWindow(dialog, size + 100, undefined, undefined, undefined, 100).overflow).toBe(true);
+  expect(projectWindow(dialog, size + 100, undefined, undefined, undefined, 99).overflow).toBe(false);
+  expect(projectWindow(dialog, size + 100, undefined, undefined, undefined, size + 101).overflow).toBe(false);
+  const prior = [...dialog, step('a', 0, 'read', 'a', 2995)];
+  const sent = { anchor: null, size: historySize(prior), ratio: 4 };
+  expect(projectWindow(prior, 3200, undefined, undefined, { ...sent, toolDelta: 200 }, 3000).overflow).toBe(true);
+  expect(projectWindow(prior, 3200, undefined, undefined, { ...sent, toolDelta: 199 }, 3000).overflow).toBe(false);
+  expect(projectWindow(prior, 2100, undefined, undefined, { ...sent, toolDelta: -1000 }, 9000).overflow).toBe(false);
+  const empty = [...dialog, step('zero', 8)];
+  expect(isOverflow(empty, 1)).toBe(false);
+});
+
+it.each([8000, 26176])('固定开销超过 %i 时保留长会话的历史上限和真实增量', (usable) => {
+  const fixed = 54000;
+  const prefix = [user('a'), step('step', 60, 'read', 'x', 500)];
+  const sent = { anchor: null, size: historySize(prefix), ratio: 4 };
+  const text = 'A'.repeat(4 * usable);
+  expect(projectWindow(prefix, usable, undefined, undefined, sent, fixed).overflow).toBe(false);
+  expect(projectWindow([...prefix, user('more', text)], usable, undefined, undefined, sent, fixed).overflow).toBe(true);
+  const handoff = { id: 'h', boundaryMessageId: 'step', summaryText: '保留任务目标', createdAt: 3 };
+  for (const [tail, expected] of [
+    ['继续', false],
+    [text, true],
+  ] as const) {
+    expect(projectWindow([...prefix, user('next', tail)], usable, undefined, handoff, undefined, fixed).overflow).toBe(
+      expected,
+    );
+  }
+});
+
+it('切换模型后旧账单不充当当前模型的首次预算', () => {
+  const prior = step('a', 1, 'read', 'x', 9000);
+  const next = user('b');
+  if (next.info.role !== 'user') throw new Error('Expected user');
+  next.info.model = { providerID: 'p', modelID: 'other' };
+  expect(projectWindow([prior, next], 8000, undefined, undefined, undefined, 2000).overflow).toBe(false);
+});

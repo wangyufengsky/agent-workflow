@@ -9,6 +9,7 @@ import {
 } from '@aw/shared';
 import type { OpencodeEvent } from '../packages/server/src/modules/opencode/index.ts';
 import type { TestApp } from '../packages/server/test/helpers/app.ts';
+import { identity } from './assistant-tool-evidence.ts';
 
 /** 只读真实账本；HTTP 响应 latest 可能已指向下一条自动回传，不能拿它猜用户轮身份。 */
 export function latestTurnId(db: DatabaseSync, conversationId: string): number {
@@ -66,9 +67,11 @@ export type TurnIdentity = ReturnType<typeof identityOf>;
 
 /** 同步 prompt 完成后只读原生已写入的最终 parts，作为独立 SSE/JSONL 的收齐依据。 */
 export async function nativeTurnSnapshot(t: TestApp, conversationId: string, identity: TurnIdentity) {
+  const source = t.app.services.assistant.contextSource(conversationId);
+  assert.ok(source.sessionId === identity.sessionId, 'Native session owner changed during evaluation');
   const { data } = await t.app.services.runtime.sdk().session.messages({
     sessionID: identity.sessionId,
-    directory: t.app.services.assistant.filesDir(conversationId),
+    directory: source.directory,
     limit: 100,
   });
   assert.ok(data, 'Native messages response did not contain data');
@@ -95,12 +98,12 @@ export type NativeTurnSnapshot = Awaited<ReturnType<typeof nativeTurnSnapshot>>;
 /** 只收本轮 partId/callId；旧轮迟到 SSE 的 seq 再大也不能混入本轮回复和工具证据。 */
 export function scopedEntries(snapshot: NativeTurnSnapshot, entries: readonly TranscriptEntry[]): TranscriptEntry[] {
   const parts = new Set(snapshot.texts.map((part) => part.partId));
-  const calls = new Set(snapshot.tools.map((part) => part.callID));
+  const calls = new Set(snapshot.tools.map((part) => identity(part.messageID, part.callID)));
   return entries.filter((entry) => {
     if (entry.kind === TranscriptEntryKind.Text || entry.kind === TranscriptEntryKind.Reasoning)
       return parts.has(entry.partId);
     if (entry.kind === TranscriptEntryKind.ToolCall || entry.kind === TranscriptEntryKind.ToolResult)
-      return calls.has(entry.data.callId);
+      return calls.has(identity(entry.messageId, entry.data.callId));
     return false;
   });
 }
@@ -122,13 +125,17 @@ export function transcriptCaughtUp(
       const { state } = part;
       if (state.status !== 'completed' && state.status !== 'error') return false;
       const called = entries.some(
-        (entry) => entry.kind === TranscriptEntryKind.ToolCall && entry.data.callId === part.callID,
+        (entry) =>
+          entry.kind === TranscriptEntryKind.ToolCall &&
+          entry.messageId === part.messageID &&
+          entry.data.callId === part.callID,
       );
       return (
         called &&
         entries.some(
           (entry) =>
             entry.kind === TranscriptEntryKind.ToolResult &&
+            entry.messageId === part.messageID &&
             entry.data.callId === part.callID &&
             entry.data.status === state.status &&
             (state.status === 'completed' ? entry.data.output === state.output : entry.data.error === state.error),

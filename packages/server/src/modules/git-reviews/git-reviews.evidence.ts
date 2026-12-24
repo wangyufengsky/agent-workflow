@@ -18,7 +18,14 @@ import {
 } from '@aw/shared';
 import { linesOf, locateRepoFile } from '../../core/repo-files.ts';
 import { designExclusion } from '../designs/index.ts';
-import { diffCommitsFile, diffWorktree, diffWorktreeFile, limitDiff, runGit } from '../git/index.ts';
+import {
+  diffCommitsFile,
+  diffWorktree,
+  diffWorktreeFile,
+  limitDiff,
+  type ResolvedCheckout,
+  runGit,
+} from '../git/index.ts';
 import type { Review } from './git-reviews.repo.ts';
 
 type EndpointExclusions = Readonly<Record<DiffSide, readonly string[]>>;
@@ -57,11 +64,12 @@ export async function recordWorktreeFiles(repo: string, files: DiffFile[], exclu
 }
 
 /** 只在打开工作区审查详情时核对。历史报告和跳过的文件可能只有路径与行数摘要。 */
-export async function worktreeChanged(repo: string, target: EvidenceTarget, exclusions: readonly string[]) {
-  if (!(await stat(repo, { throwIfNoEntry: false }))?.isDirectory()) return undefined;
-  const head = await runGit(['rev-parse', '--verify', 'HEAD'], { cwd: repo, okExitCodes: [0, 128] });
-  if (head.exitCode !== 0) return undefined;
-  if (head.stdout.trim() !== target.fromSha) return true;
+export async function worktreeChanged(
+  { directory: repo, head }: ResolvedCheckout,
+  target: EvidenceTarget,
+  exclusions: readonly string[],
+) {
+  if (head !== target.fromSha) return true;
   const files = await diffWorktree(repo, target.fromSha);
   if (files.length !== target.files.length) return true;
   const current = new Map(files.map((file) => [file.path, file]));
@@ -135,7 +143,7 @@ async function sourceAt(
 }
 
 export async function readReviewEvidence(
-  repo: string,
+  repo: string | undefined,
   review: Review,
   path: string,
   side: DiffSide,
@@ -151,9 +159,15 @@ export async function readReviewEvidence(
         [comparison.sections, comparison.transactions].some((items) =>
           items.some((item) => item[endpointPath] === path),
         )));
+  // 登记工作区的报告不能借用主目录的改动页，按启动清单开放已完成报告的单文件证据。
+  const listed = review.checkout?.workspaceId !== undefined && review.summary !== null && file !== undefined;
   const reported =
-    compared || review.findings.some((f) => f.path === path) || review.impacts.some((i) => i.evidencePath === path);
+    listed ||
+    compared ||
+    review.findings.some((f) => f.path === path) ||
+    review.impacts.some((i) => i.evidencePath === path);
   if (!reported) throw new AppError(ErrorCode.NotFound, 'Evidence is not part of this review', { path, side });
+  if (repo === undefined) return { state: GitReviewEvidenceState.Unavailable, path, content: null, patch: null };
   const source = await sourceAt(repo, review, path, side, exclusions[side]);
   if (
     source.content === null ||

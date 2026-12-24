@@ -2,11 +2,16 @@ import { BUILTIN_ROLES, BuiltinRoleKey } from '@aw/builtin';
 import {
   AssistantToolName,
   AssistantTurnStatus,
+  AttemptStatus,
   type CollaborationDTO,
+  EntityKind,
   specialistTool,
+  startGitReviewOp,
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
+import type { DbExecutor } from '../../core/db/database.ts';
+import { reviewProgress } from './assistant.specialists.repo.ts';
 import { readAssistantHistory } from './assistant-history.ts';
 
 const roles = {
@@ -15,25 +20,49 @@ const roles = {
   [AssistantToolName.InvestigateDatabase]: BuiltinRoleKey.DatabaseAnalyst,
 };
 type Specialist = Extract<CollaborationDTO, { kind: 'specialist' }>;
+const reviewStatus: Record<AttemptStatus, AssistantTurnStatus> = {
+  [AttemptStatus.Queued]: AssistantTurnStatus.Running,
+  [AttemptStatus.Starting]: AssistantTurnStatus.Running,
+  [AttemptStatus.Running]: AssistantTurnStatus.Running,
+  [AttemptStatus.Succeeded]: AssistantTurnStatus.Completed,
+  [AttemptStatus.Aborted]: AssistantTurnStatus.Aborted,
+  [AttemptStatus.Failed]: AssistantTurnStatus.Failed,
+  [AttemptStatus.Interrupted]: AssistantTurnStatus.Interrupted,
+};
+
+function roleName(key: BuiltinRoleKey) {
+  const role = BUILTIN_ROLES.find((role) => role.key === key);
+  if (!role) throw new Error('Missing specialist role');
+  return role.name;
+}
 
 // 临时会话在返回后释放。首次查看时从原对话逐页恢复，此后只接收追加事件，不缓存参数和输出。
-export function specialistHistory(file: string, conversationId: string) {
+export function specialistHistory(file: string, conversationId: string, db: DbExecutor) {
   const calls = new Map<string, Specialist>();
+  const reviewRefs = new Map<string, number>();
   function append(entries: TranscriptEntry[]) {
     for (const entry of entries) {
+      // 工具成功可能仅代表已申请确认。以实际创建审查后写入的第一张业务卡为准。
+      if (
+        entry.kind === TranscriptEntryKind.EntityRef &&
+        entry.operationId === startGitReviewOp.id &&
+        entry.data.kind === EntityKind.GitReview
+      ) {
+        const { id } = entry.data;
+        reviewRefs.set(id, Math.min(entry.seq, reviewRefs.get(id) ?? entry.seq));
+        continue;
+      }
       if (entry.kind !== TranscriptEntryKind.ToolCall && entry.kind !== TranscriptEntryKind.ToolResult) continue;
       const tool = specialistTool(entry.data.tool);
       if (!tool) continue;
       const { callId } = entry.data;
       if (entry.kind === TranscriptEntryKind.ToolCall) {
-        const role = BUILTIN_ROLES.find((role) => role.key === roles[tool]);
-        if (!role) throw new Error('Missing specialist role');
         calls.set(callId, {
           kind: 'specialist',
-          id: conversationId + ':' + entry.seq,
+          id: `${conversationId}:${entry.seq}`,
           conversationId,
           seq: entry.seq,
-          title: role.name,
+          title: roleName(roles[tool]),
           updatedAt: entry.ts,
           status: AssistantTurnStatus.Running,
           problem: null,
@@ -61,11 +90,28 @@ export function specialistHistory(file: string, conversationId: string) {
   return {
     append,
     list(firstSeq: number | undefined) {
-      return Array.from(calls.values(), (item) =>
+      const items = Array.from(calls.values(), (item) =>
         item.status === AssistantTurnStatus.Running && (firstSeq === undefined || item.seq < firstSeq)
           ? { ...item, status: AssistantTurnStatus.Aborted }
           : item,
       );
+      // 审查有独立的执行记录，主回合结束后仍可能排队、提交报告或被停止。
+      for (const review of reviewProgress(db, [...reviewRefs.keys()])) {
+        const seq = reviewRefs.get(review.id);
+        if (seq === undefined) throw new Error('Missing review source');
+        items.push({
+          kind: 'specialist',
+          id: review.id,
+          conversationId,
+          seq,
+          title: `Git ${roleName(BuiltinRoleKey.Reviewer)} · ${review.project} · ${review.label}`,
+          updatedAt: review.finishedAt ?? review.createdAt,
+          status: reviewStatus[review.status],
+          problem: review.problem,
+          inboxIds: [],
+        });
+      }
+      return items;
     },
   };
 }

@@ -8,6 +8,8 @@ import {
   GitFindingStatus,
   GitReviewTarget,
   getDesignOp,
+  MCP_APP_CALL,
+  MCP_ASSISTANT_TOOL_PREFIX,
   McpToolName,
   OPENCODE_AGENT_NAME,
 } from '@aw/shared';
@@ -117,14 +119,15 @@ test('助手直接快查项目设计，版本对比和增量更新须确认，�
   });
   await expect(cards).toHaveCount(0);
 
+  const disposition = { reviewId: 'review', findingId: 'finding', status: GitFindingStatus.Accepted };
   await queueAssistantTurn(request, [
-    appTool('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Compare, from, to } }),
-    appTool('designs_incrementalUpdate', { id, sectionIds: [section.id] }),
-    appTool('gitReviews_updateFindingStatus', {
-      reviewId: 'review',
-      findingId: 'finding',
-      status: GitFindingStatus.Accepted,
+    appTool(MCP_APP_CALL, {
+      name: 'gitReviews_start',
+      args: { id: project.id, target: { kind: GitReviewTarget.Compare, from, to } },
     }),
+    appTool('designs_incrementalUpdate', { id, sectionIds: [section.id] }),
+    appTool('gitReviews_updateFindingStatus', disposition),
+    appTool(MCP_APP_CALL, { name: 'gitReviews_updateFindingStatus', args: disposition }),
   ]);
   await ask('比较这两个版本，增量更新受影响的设计章节，并把代码问题标为已接受。');
 
@@ -133,13 +136,24 @@ test('助手直接快查项目设计，版本对比和增量更新须确认，�
     await expect(card).toContainText('等待确认');
     await expect(card.getByRole('button', { name: '确认', exact: true })).toBeEnabled();
   }
-  const denied = actions.filter({ hasText: 'gitReviews_updateFindingStatus' });
+  const comparison = cards.filter({ hasText: 'AI 审查' });
+  for (const text of ['比较两个版本', from.slice(0, 12), to.slice(0, 12)]) await expect(comparison).toContainText(text);
+  await expect(comparison).not.toContainText(/项目主目录|检出分支|共同祖先/);
+  await expect(comparison.locator('pre')).toHaveCount(0);
+  const denied = actions.filter({ hasText: `${MCP_ASSISTANT_TOOL_PREFIX}gitReviews_updateFindingStatus` });
   await expect(denied).toHaveAttribute('data-state', 'failed');
   await denied.locator('summary').click();
   expect(JSON.parse(await denied.locator('pre').last().innerText())).toMatchObject({
     code: ErrorCode.NotFound,
     message: 'Unknown tool gitReviews_updateFindingStatus',
   });
+  const blocked = actions.filter({ hasText: MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL });
+  await expect(blocked).toHaveAttribute('data-state', 'failed');
+  await blocked.locator('summary').click();
+  expect(JSON.parse(await blocked.locator('pre').last().innerText())).toMatchObject({
+    code: ErrorCode.McpToolNotAllowed,
+  });
+  await expect(blocked).not.toContainText(/inputSchema|gitReviews_updateFindingStatus/);
   await expect(cards).toHaveCount(2);
 
   const reviews = await request.get(`${API_BASE}/projects/${project.id}/git/reviews`, { headers: AUTH });

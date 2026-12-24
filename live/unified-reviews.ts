@@ -84,7 +84,7 @@ export async function refreshReview({ t, start, outsideMeasurement, calls, facts
 
 const fileName = 'refund.ts';
 const original = 'export const cents = (amount: number) => Math.round(amount * 100);\n';
-async function prepare(directory: string, name: string) {
+export async function prepare(directory: string, name: string) {
   const git = async (...args: string[]) => (await runGit(args, { cwd: directory })).stdout;
   const file = join(directory, fileName);
   await writeFile(file, `// ${name}\n${original}`);

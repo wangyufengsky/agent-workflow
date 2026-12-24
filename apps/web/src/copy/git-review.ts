@@ -3,6 +3,11 @@ import siteCopy from './git-review-site.json';
 
 export const GIT_REVIEW_COPY = {
   comparison: siteCopy.comparison,
+  checkout: siteCopy.checkout,
+  workspaceId: (id: string) => `工作区 ID ${id}`,
+  reviewedFiles: (count: number) => `审查开始时的改动（${count}）`,
+  worktreeUnavailable: '无法核对原工作区，已保留本次审查报告。请重新选择可用的工作区再发起审查。',
+  backToMain: '返回项目主目录',
   comparisonItems: '对比项',
   comparisonDiff: '查看双端点 Diff',
   comparisonSource: '双版本源码对照',

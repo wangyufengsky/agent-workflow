@@ -1,5 +1,5 @@
 import { createConversationOp, getAssistantContextOp, sendAssistantMessageOp, updateSettingsOp } from '@aw/shared';
-import type { Messages } from '@aw/shared/context';
+import { type Messages, toolCost } from '@aw/shared/context';
 import { expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
@@ -11,9 +11,9 @@ it('助手入口按会话目录查询原窗口，保留尾段，历史预览限�
     expect((await t.call(getAssistantContextOp, { id: conversation.id })).body.messages).toEqual([]);
     await t.call(updateSettingsOp, { 'ai.contextEngine': false, 'ai.defaultModel': 'opencode/fake-model' });
     const native = vi
-      .spyOn(t.fake, 'nativeToolBytes')
+      .spyOn(t.fake, 'nativeToolSizes')
       .mockRejectedValueOnce(new Error('Tool list unavailable'))
-      .mockResolvedValue(400); // 没有实测回执时，400 个定义字节折算为 100 token。
+      .mockResolvedValue([{ id: 'read', bytes: 398 }]); // 没有实测回执时，400 个定义字节折算为 100 token。
     t.fake.enqueue(script().text('done'));
     await t.call(sendAssistantMessageOp, { id: conversation.id, text: 'test', context: { page: 'home', params: {} } });
     await t.fake.settled();
@@ -51,8 +51,11 @@ it('助手入口按会话目录查询原窗口，保留尾段，历史预览限�
     expect(body.historyParts.system).toBeGreaterThan(0);
     expect(body.historyParts.tools).toBeGreaterThan(0);
     const refreshed = () => t.call(getAssistantContextOp, { id: conversation.id });
-    expect((await refreshed()).body.historyParts.tools).toBe(body.historyParts.tools + 100);
-    expect((await refreshed()).body.historyParts.tools).toBe(body.historyParts.tools + 100);
+    if (!body.toolSizes) throw new Error('Missing rebuilt tool estimate');
+    expect(body.toolSizes.nativeToolBytes).toBeUndefined();
+    const expected = toolCost({ ...body.toolSizes, nativeToolBytes: 400 }, 4).total;
+    expect((await refreshed()).body.historyParts.tools).toBe(expected);
+    expect((await refreshed()).body.historyParts.tools).toBe(expected);
     expect(native).toHaveBeenCalledTimes(2);
     expect(native).toHaveBeenCalledWith(session.directory, { providerId: 'opencode', modelId: 'fake-model' });
     expect(body.messages[0]).toMatchObject({

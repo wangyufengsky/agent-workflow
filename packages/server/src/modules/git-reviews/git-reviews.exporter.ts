@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, open, readdir, rename, rm, writeFile } from 'node:fs/pr
 import { basename, isAbsolute, join } from 'node:path';
 import {
   AppError,
+  DevelopmentWorkspaceKind,
   ErrorCode,
   FindingSeverity,
   type GitComparisonDTO,
@@ -17,6 +18,7 @@ import {
   exportPathMetadata,
   invalidExportTarget,
   withExportTargetLock,
+  withinExportRoot,
 } from '../../core/offline-export.ts';
 
 const REPORT_NAME = 'index.html';
@@ -225,6 +227,7 @@ function renderReport(review: GitReviewDTO, name: string, privatePaths: string[]
 <label>${copy.theme.label} <select id="theme"><option value="auto">${copy.theme.auto}</option><option value="light">${copy.theme.light}</option><option value="dark">${copy.theme.dark}</option></select></label>
 <nav aria-label="${copy.navigation}"><a href="#overview">${copy.overview}</a>${comparison === undefined ? '' : `<a href="#comparison">${copy.comparison.title}</a>`}${isCompare ? `<a href="#files">${copy.comparison.files}</a>` : ''}<a href="#findings">${copy.findings}</a><a href="#impacts">${copy.impacts}</a><a href="#regression">${copy.regression}</a></nav>
 <h2>${isCompare ? copy.comparison.mode : copy.target[review.target]} · ${text(review.label)}</h2>
+${review.target === GitReviewTarget.Worktree ? `<p class="meta">${copy.checkout[review.workspaceKind ?? DevelopmentWorkspaceKind.Direct]}${review.workspaceId ? ` · <code>${text(review.workspaceId)}</code>` : ''}</p>` : ''}
 ${
   comparison === undefined
     ? `<p><code>${text(review.from)} → ${review.to === null ? copy.worktreeVersion : text(review.to)}</code></p>`
@@ -282,12 +285,25 @@ async function requireWritableReport(
 /** 先构建临时文件，再以同卷 rename 发布。显式覆盖时也只替换报告文件。 */
 export async function exportGitReviewReport(
   review: GitReviewDTO,
-  project: { name: string; repoPath: string },
+  project: { name: string; repoPath: string; sourceDirectory?: string },
   targetDir: string,
   overwrite = false,
 ): Promise<{ path: string }> {
-  const target = await canonicalExportTarget(targetDir, project.repoPath);
-  const privatePaths = [...new Set([project.repoPath, targetDir, target].filter(isAbsolute))]
+  const source = project.sourceDirectory ?? project.repoPath;
+  const inactive = review.worktreeAvailable === false;
+  // 原工作区释放后仍可在别处导出。不要跟随旧路径上的新链接，也不要因创建报告目录而重建工作树。
+  const checkInactive = (directory: string) => {
+    if (inactive && (withinExportRoot(directory, source) || withinExportRoot(source, directory)))
+      invalidExportTarget('The export directory overlaps an unavailable workspace');
+  };
+  checkInactive(targetDir);
+  const target = await canonicalExportTarget(
+    targetDir,
+    inactive && source === project.repoPath ? null : project.repoPath,
+  );
+  checkInactive(target);
+  if (!inactive && source !== project.repoPath) await canonicalExportTarget(target, source);
+  const privatePaths = [...new Set([project.repoPath, source, targetDir, target].filter(isAbsolute))]
     .flatMap((path) => [path, path.replaceAll('\\', '/')])
     .sort((left, right) => right.length - left.length);
   const html = renderReport(review, project.name, privatePaths);

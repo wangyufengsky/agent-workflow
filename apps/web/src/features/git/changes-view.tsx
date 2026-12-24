@@ -277,10 +277,15 @@ export function ChangesMain({
         : undefined;
   const listed = (p: ChangePick) => (p.side === 'staged' ? staged : unstaged).some((f) => f.path === p.path);
   const shown = picked !== undefined && listed(picked) ? picked : first;
-  const linked = selectedReview?.target === GitReviewTarget.Worktree ? selectedReview : undefined;
+  const linked =
+    selectedReview?.target === GitReviewTarget.Worktree && !selectedReview.workspaceId ? selectedReview : undefined;
   // 链接可指到先前的工作区基线，当前改动仍保留原审查入口。
   const worktreeReviews = (reviews.data ?? []).filter(
-    (r) => r.target === GitReviewTarget.Worktree && (r.from === status.commit || r.from === linked?.from),
+    (r) =>
+      r.target === GitReviewTarget.Worktree &&
+      !r.workspaceId &&
+      ((r.from === status.commit && r.label === (status.branch ?? status.commit?.slice(0, 7))) ||
+        (linked !== undefined && r.from === linked.from && r.label === linked.label)),
   );
   if (linked !== undefined && !worktreeReviews.some(({ id }) => id === linked.id)) worktreeReviews.push(linked);
 
@@ -307,6 +312,7 @@ export function ChangesMain({
         </div>
         {showReview ? (
           <ReviewPanel
+            key={projectId}
             projectId={projectId}
             target={{ kind: GitReviewTarget.Worktree }}
             reviews={worktreeReviews}

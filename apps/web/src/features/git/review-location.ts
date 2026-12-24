@@ -6,13 +6,11 @@ export type ReviewSearch =
   | { view: 'commits'; sha: string; parent?: number; tab: 'review'; review: string }
   | { view: 'review'; review: string };
 
-/**
- * Where a review is shown (27 §4.5): the worktree's in the changes view (it has no commit to diff against), a
- * commit's in its detail against the same parent, the others in the review view.
- */
+/** 只有项目主目录的未登记审查可以和当前改动并排。工作区报告从自己的取证接口打开差异。 */
 export function reviewSearch(review: GitReviewDTO): ReviewSearch {
   switch (review.target) {
     case GitReviewTarget.Worktree:
+      if (review.workspaceId !== undefined) return { view: 'review', review: review.id };
       return { view: 'changes', tab: 'review', review: review.id };
     case GitReviewTarget.Commit:
       return {
@@ -33,7 +31,9 @@ export function reviewSearch(review: GitReviewDTO): ReviewSearch {
 export function reviewTarget(review: GitReviewDTO): GitReviewTargetInput {
   switch (review.target) {
     case GitReviewTarget.Worktree:
-      return { kind: review.target };
+      return review.workspaceId === undefined
+        ? { kind: review.target }
+        : { kind: review.target, workspaceId: review.workspaceId };
     case GitReviewTarget.Commit:
       return {
         kind: review.target,

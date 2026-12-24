@@ -12,15 +12,17 @@ import { defineOperationContract } from './define.ts';
 
 // AI reviews in the Git workbench (27 §4, D109): read-only, structured findings.
 const common = { expose: { palette: false, assistant: true }, credentialFields: [] } as const;
+const projectId = z.string().min(1).describe('The owning projectId. Workspace IDs belong in target.workspaceId.');
 
 export const startGitReviewOp = defineOperationContract({
   ...common,
   id: 'gitReviews.start',
+  projectContext: 'id',
   refs: { id: InputRef.Project },
   title: 'op.gitReviews.start',
   description:
     'Review uncommitted changes, a commit, a branch or a merge-base range read-only, or compare two commit endpoints directly',
-  input: z.object({ id: z.string(), target: gitReviewTargetInputSchema, focus: gitReviewFocusSchema.optional() }),
+  input: z.strictObject({ id: projectId, target: gitReviewTargetInputSchema, focus: gitReviewFocusSchema.optional() }),
   output: gitReviewSchema,
   // Starts a model session that reads the repository and uses model quota.
   risk: OperationRisk.Write,
@@ -31,9 +33,17 @@ export const startGitReviewOp = defineOperationContract({
 export const listGitReviewsOp = defineOperationContract({
   ...common,
   id: 'gitReviews.list',
+  projectContext: 'id',
   title: 'op.gitReviews.list',
   description: 'AI reviews of the project, newest first; `to` limits them to reviews of that commit',
-  input: z.object({ id: z.string(), to: z.string().min(1).optional() }),
+  input: z.strictObject({
+    id: projectId,
+    to: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Only reports whose committed destination is this revision. Omit for recent reviews of every type.'),
+  }),
   output: z.object({ items: z.array(gitReviewSchema) }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/projects/:id/git/reviews' },

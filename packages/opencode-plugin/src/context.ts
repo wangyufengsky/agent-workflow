@@ -1,4 +1,4 @@
-import type { ProjectionReceipt } from '@aw/shared';
+import type { ContextToolSizes, ProjectionReceipt } from '@aw/shared';
 import {
   billedInput,
   bytes,
@@ -13,18 +13,18 @@ import {
   projectWindow,
   requestRecallTool,
   type Sample,
+  toolCost,
 } from '@aw/shared/context';
 import type { Hooks, PluginInput } from '@opencode-ai/plugin';
 
 type Size = ReturnType<typeof historySize>;
-type Scope = {
+type Scope = Partial<ContextToolSizes> & {
   enabled: boolean;
   managed?: boolean;
   native?: boolean;
   resuming?: boolean;
   kind?: 'attempt' | 'assistant';
   ownerId?: string | null;
-  toolBytes?: number;
   recallTool?: string;
   compaction?: Compaction;
 };
@@ -36,7 +36,8 @@ type Estimate = {
   before: Size;
   after: Size;
   system: number;
-  toolBytes: number;
+  toolSizes: ContextToolSizes;
+  unknownExternal: boolean;
   externalTokens: number;
   ratio: number;
   calibrated: boolean;
@@ -48,10 +49,11 @@ type Estimate = {
   cacheRead: number;
 };
 
-function measurement(previous: Estimate | undefined, messages: Messages, external: number, toolBytes: number) {
+function measurement(previous: Estimate | undefined, messages: Messages, external: boolean) {
   let ratio = previous?.ratio ?? DEFAULT_BYTES_PER_TOKEN;
   let calibrated = previous?.calibrated ?? false;
-  let externalTokens = previous?.externalTokens ?? Math.ceil((external * toolBytes) / DEFAULT_BYTES_PER_TOKEN);
+  // 未知服务只能按历史账单差额估计。没有样本时仅计已知定义，不再按外部服务数复制整份应用目录。
+  let externalTokens = external && previous?.unknownExternal ? previous.externalTokens : 0;
   let previousBill = previous?.previousBill;
   let lastReply = previous?.lastReply;
   let cacheRead = previous?.cacheRead ?? 0;
@@ -66,14 +68,14 @@ function measurement(previous: Estimate | undefined, messages: Messages, externa
     previous.model === `${reply.providerID}/${reply.modelID}`
   ) {
     const used = billedInput(reply);
-    if (used) {
+    if (used !== null) {
       const sample = { bytes: previous.sentBytes, tokens: used - previous.after.media };
-      const next = calibrate(sample, previousBill, external > 0);
+      const next = calibrate(sample, previousBill, previous.unknownExternal);
       if (next !== undefined) {
         ratio = next;
         calibrated = true;
       }
-      if (external && (!previousBill || next !== undefined))
+      if (external && previous.unknownExternal && (!previousBill || next !== undefined))
         externalTokens = Math.max(0, Math.round(sample.tokens - sample.bytes / ratio));
       previousBill = sample;
       cacheRead = reply.tokens.cache.read;
@@ -90,11 +92,11 @@ function measurement(previous: Estimate | undefined, messages: Messages, externa
   };
 }
 
-function breakdown(estimate: Estimate, nativeBytes: number, formatBytes: number, outputReserve: number) {
-  const { system, toolBytes, ratio, externalTokens, calibrated, cacheRead, receipt, ownerId, model } = estimate;
+function breakdown(estimate: Estimate, formatBytes: number, outputReserve: number) {
+  const { system, toolSizes, ratio, calibrated, cacheRead, receipt, ownerId, model } = estimate;
   const tokens = (value: number) => Math.ceil(value / ratio);
   const systemTokens = tokens(system + formatBytes);
-  const toolTokens = tokens(toolBytes + nativeBytes);
+  const { toolTokens, externalTokens, knownBytes } = toolCost(toolSizes, ratio, estimate.externalTokens);
   const total = (size: Size) =>
     systemTokens +
     toolTokens +
@@ -103,13 +105,14 @@ function breakdown(estimate: Estimate, nativeBytes: number, formatBytes: number,
     tokens(size.summary) +
     size.media +
     externalTokens;
-  estimate.sentBytes = system + formatBytes + toolBytes + nativeBytes + estimate.after.text;
+  estimate.sentBytes = system + formatBytes + knownBytes + estimate.after.text;
   return {
     ownerId,
     model,
     receipt,
     systemTokens,
     toolTokens,
+    toolSizes,
     dialogueTokens: tokens(estimate.after.dialogue),
     toolOutputTokens: tokens(estimate.after.toolOutput),
     summaryTokens: tokens(estimate.after.summary),
@@ -128,10 +131,12 @@ function contextBridge(ctx: PluginInput, api: string, token: string) {
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   const directory = ctx.directory;
 
-  async function scope(sessionId?: string): Promise<Scope> {
+  async function scope(sessionId?: string, model?: string, disabled?: string[]): Promise<Scope> {
     const url = new URL('scope', api);
     url.searchParams.set('directory', directory);
     if (sessionId) url.searchParams.set('sessionId', sessionId);
+    if (model) url.searchParams.set('model', model);
+    if (disabled?.length) url.searchParams.set('disabled', disabled.join(','));
     const res = await fetch(url, { headers });
     if (!res.ok) throw new Error(`AW context scope unavailable: ${res.status}`);
     return (await res.json()) as Scope;
@@ -179,8 +184,31 @@ async function transform(
   const user = messages.findLast((m) => m.info.role === 'user')?.info;
   if (user?.role !== 'user') return;
   const sessionId = user.sessionID;
-  const state = await scope(sessionId);
-  const { ownerId, kind, toolBytes = 0, recallTool, compaction } = state;
+  const model = `${user.model.providerID}/${user.model.modelID}`;
+  const disabled = Object.keys(user.tools ?? {}).filter((name) => user.tools?.[name] === false);
+  const state = await scope(sessionId, model, disabled);
+  const {
+    ownerId,
+    kind,
+    toolBytes = 0,
+    wrapperBytes = 0,
+    toolCount = 0,
+    restrictedToolCount,
+    restrictedToolBytes,
+    nativeToolBytes,
+    externalToolBytes,
+    recallTool,
+    compaction,
+  } = state;
+  const toolSizes = {
+    toolBytes,
+    wrapperBytes,
+    toolCount,
+    restrictedToolCount,
+    restrictedToolBytes,
+    nativeToolBytes,
+    externalToolBytes,
+  };
   const enabled = automatic && state.enabled;
   if (
     !ownerId ||
@@ -196,17 +224,26 @@ async function transform(
     replaceWindow(messages, filterCompacted(messages, compaction));
     return;
   }
-  const model = `${user.model.providerID}/${user.model.modelID}`;
   const prior = estimates.get(sessionId);
-  const previous = prior?.model === model ? prior : undefined;
+  const previous = prior?.model === model && prior.ownerId === ownerId ? prior : undefined;
   const usable = previous?.userId === user.id ? previous.usable : await windowFor(user.model);
   const tool = requestRecallTool(recallTool, user.tools);
-  const sample = measurement(previous, messages, externalServers, toolBytes);
+  const unknownExternal = externalToolBytes === undefined && externalServers > 0;
+  const sample = measurement(previous, messages, unknownExternal);
+  const cost = toolCost(toolSizes, sample.ratio, sample.externalTokens);
+  // 上一轮的用量已包含当时的定义。账单与投影匹配时仅计差额，无可用账单时再计完整定义和用户系统字段。
   const sent =
     previous && sample.lastReply !== previous.lastReply
-      ? { anchor: previous.receipt.anchor, size: previous.after, ratio: sample.ratio }
+      ? {
+          anchor: previous.receipt.anchor,
+          size: previous.after,
+          ratio: sample.ratio,
+          toolDelta: cost.total - toolCost(previous.toolSizes, sample.ratio, previous.externalTokens).total,
+        }
       : undefined;
-  const project = (boundary?: Compaction) => projectWindow(messages, enabled ? usable : Infinity, tool, boundary, sent);
+  const fixedInput = cost.total + (user.system ? Math.ceil(bytes(user.system) / sample.ratio) : 0);
+  const project = (boundary?: Compaction) =>
+    projectWindow(messages, enabled ? usable : Infinity, tool, boundary, sent, fixedInput);
   let view = project(compaction);
   // 恢复后的首个请求仍做裁剪和计量，避免因估算偏大在发出前反复交接。
   if (enabled && view.overflow && !state.resuming) {
@@ -220,7 +257,8 @@ async function transform(
     userId: user.id,
     agent: user.agent,
     ownerId,
-    toolBytes,
+    toolSizes,
+    unknownExternal,
     receipt: view.receipt,
     before: historySize(messages),
     after: historySize(view.projected),
@@ -265,14 +303,10 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
     'chat.params': async ({ sessionID, model, message, agent }, params) => {
       const estimate = estimates.get(sessionID);
       if (!estimate || estimate.userId !== message.id || estimate.agent !== agent) return;
-      const tools = await ctx.client.tool.list({
-        query: { directory: ctx.directory, provider: model.providerID, model: model.id },
-        throwOnError: true,
-      });
       const formatBytes = 'format' in message && message.format ? bytes(message.format) : 0;
       const reserve = compactionBudget(model.limit.context, params.maxOutputTokens ?? model.limit.output).outputReserve;
       const limit = modelInputBudget(model.limit, reserve);
-      const data = breakdown(estimate, bytes(tools.data), formatBytes, reserve);
+      const data = breakdown(estimate, formatBytes, reserve);
       const result: { blocked: boolean } = await post('budget', {
         ...data,
         sessionId: sessionID,

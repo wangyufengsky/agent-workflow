@@ -19,6 +19,7 @@ import type { OpencodeEvent } from '../packages/server/src/modules/opencode/inde
 import type { TestApp } from '../packages/server/test/helpers/app.ts';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { createTestRepo } from '../packages/server/test/helpers/git.ts';
+import { checkedAttempts } from './assistant-tool-evidence.ts';
 import {
   identityOf,
   latestTurnId,
@@ -151,7 +152,9 @@ export async function verifiedReply(t: TestApp, db: DatabaseSync, id: string, te
       check();
     });
     assert.ok(!entries.some((entry) => entry.kind === TranscriptEntryKind.Error));
-    return { entries: scopedEntries(snapshot, entries), lateEntries: entries.length - atIdle };
+    const current = scopedEntries(snapshot, entries);
+    checkedAttempts(snapshot.tools, current);
+    return { entries: current, lateEntries: entries.length - atIdle };
   } finally {
     offApp();
     offNative();

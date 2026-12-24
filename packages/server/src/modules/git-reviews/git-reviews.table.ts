@@ -18,8 +18,10 @@ export const gitReviewsTable = sqliteTable(
     fromSha: text('from_sha').notNull(),
     /** For a commit: which parent (1-based) it is compared with, so that it can be reviewed against it again. */
     parent: integer('parent'),
-    /** Null for the main worktree's uncommitted changes. */
+    /** 工作树的未提交改动没有目标提交。 */
     toSha: text('to_sha'),
+    /** 版本化的工作树来源。历史报告没有来源记录。 */
+    checkout: text('checkout'),
     focus: text('focus'),
     attemptId: text('attempt_id')
       .notNull()

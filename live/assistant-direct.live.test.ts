@@ -4,6 +4,7 @@ import {
   AssistantToolName,
   createProjectOp,
   listDevelopmentWorkspacesOp,
+  listTasksOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   PermissionDecision,
   replyAssistantPermissionOp,
@@ -31,7 +32,9 @@ it(
         (call) => call.tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment,
       );
       expect(proposal?.input.recommendation).toBe('direct');
-      expect(result.tools.some((call) => call.tool === MCP_ASSISTANT_TOOL_PREFIX + 'tasks_create')).toBe(false);
+      expect(result.tools.some((call) => call.tool === `${MCP_ASSISTANT_TOOL_PREFIX}tasks_create`)).toBe(false);
+      expect(result.attempts.some((call) => call.name === 'tasks_create')).toBe(false);
+      expect((await evaluation.t.call(listTasksOp, {})).body.items).toEqual([]);
       expect((await evaluation.t.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
       expect(await repo.git('status', '--porcelain')).toBe('');
       const before = await repo.git('rev-parse', 'HEAD');
@@ -49,13 +52,15 @@ it(
         }
       });
       try {
-        await evaluation.turn(id, 'approved', '好');
+        const approved = await evaluation.turn(id, 'approved', '好');
+        expect(approved.attempts.some((call) => call.name === 'tasks_create')).toBe(false);
       } finally {
         unsubscribe();
         await Promise.all(replies);
         evaluation.facts.deniedPermissions = [...denied.values()];
       }
       expect([...denied.values()]).not.toContain('edit');
+      expect((await evaluation.t.call(listTasksOp, {})).body.items).toEqual([]);
       expect(await readFile(join(repo.path, 'README.md'), 'utf8')).toContain('报表导出');
       expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
     } finally {

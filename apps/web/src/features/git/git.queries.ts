@@ -1,6 +1,7 @@
 import {
   GitCheckoutKind,
   type GitFindingStatus,
+  type GitReviewDTO,
   type GitReviewTargetInput,
   getGitReviewOp,
   gitBranchesOp,
@@ -256,7 +257,8 @@ export function useUpdateGitFindingStatus(projectId: string, reviewId: string) {
     mutationFn: (input: { findingId: string; status: GitFindingStatus }) =>
       callOperation(updateGitFindingStatusOp, { reviewId, ...input }),
     onSuccess: async (review) => {
-      queryClient.setQueryData(queryKeys.gitReview(reviewId), review);
+      // 处置操作不重新扫描工作区。保留详情里上一次核验的来源状态，直到下方刷新完成。
+      queryClient.setQueryData<GitReviewDTO>(queryKeys.gitReview(reviewId), (current) => ({ ...current, ...review }));
       await refreshGitReview(queryClient, projectId, reviewId);
     },
   });

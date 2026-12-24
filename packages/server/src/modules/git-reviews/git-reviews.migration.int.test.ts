@@ -71,6 +71,7 @@ it('迁移 0059 中的审查后，为重复历史问题补齐各自稳定的 ID�
       const historic = repo.find('old');
       expect(historic).toMatchObject({
         summary: '摘要',
+        checkout: null,
         designId: null,
         designSnapshotSha: null,
         designMatch: DesignKnowledgeMatch.Missing,
@@ -130,6 +131,7 @@ it('升级 0060 数据库后仍可读取历史报告，对比基线与结果可�
         id: 'compare',
         projectId: 'project',
         target: GitReviewTarget.Compare,
+        checkout: null,
         label: 'base → head',
         fromSha: 'base',
         toSha: 'head',
