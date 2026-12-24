@@ -487,7 +487,7 @@ payload / response：
 | --- | --- | --- |
 | id | INTEGER PK AUTOINCREMENT | 入队顺序 |
 | conversation_id | TEXT → assistant_conversations，CASCADE | 删除对话时清理待发消息 |
-| text | TEXT | 普通回执用原始文本。新写入的上下文与内部唤醒用 `aw-outbox:` 加 JSON，包含 kind、text 和可选 sourceId，读取时校验并剥离元数据 |
+| text | TEXT | 普通回执用原始文本。新写入的上下文与内部唤醒用 `aw-outbox:` 加 JSON，包含 kind、text 和可选 sourceId。成功确认回执以 wake 兼容封装携带 confirmationId，读取后仍按普通应用回执投递。旧纯文本无来源时不猜测关联。读取时校验并剥离元数据 |
 | created_at | INTEGER | 入队时间 |
 
 索引：`(conversation_id, id)`。确认结果与入队在同一事务保存；取消状态与入队也在同一事务保存。按 id 顺序发送，只在发送成功后删除本次读取的消息，期间新入队的消息继续保留。断线或发送失败时保留队列。服务启动时扫描未归档会话的非空队列。只含分支历史或目录升级上下文的条目随下次请求带入。空闲且没有待确认项的会话合并发送一轮应用消息，繁忙或等待确认时延后至本轮结束或确认解决。同轮多张确认卡可分别回传已处理的结果。恢复只投递消息，不重新执行业务操作。若外部已接受消息而本地尚未删除队列时进程退出，恢复可能重复通知，不承诺跨进程的恰好一次投递。

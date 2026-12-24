@@ -14,6 +14,7 @@ import {
   createScheduleOp,
   createTaskOp,
   createTaskRequestSchema,
+  DevelopmentWorkspaceKind,
   ErrorCode,
   functionalTestApproveRevisionOp,
   functionalTestReadOp,
@@ -21,6 +22,7 @@ import {
   functionalTestReportReadOp,
   functionalTestRerunOp,
   type GetAppStatusOutput,
+  GitReviewTarget,
   initGitOp,
   listDatabaseInvestigationsOp,
   MCP_ASSISTANT_PATH,
@@ -34,6 +36,7 @@ import {
   recallOutputSchema,
   SEARCH_DESIGNS_DESCRIPTION,
   searchDesignsInputSchema,
+  startGitReviewOp,
   USER_SKILL_DESCRIPTION,
   type UserSkillInput,
   userSkillInputSchema,
@@ -208,6 +211,19 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
           ),
         ]),
         prechecks: new Map([
+          [
+            startGitReviewOp.id,
+            (id, input) => {
+              if (
+                conversations.get(id).workspace?.kind === DevelopmentWorkspaceKind.Isolated &&
+                startGitReviewOp.input.parse(input).target.kind === GitReviewTarget.Worktree
+              )
+                throw new AppError(
+                  ErrorCode.McpToolNotAllowed,
+                  'Uncommitted review only supports the project main checkout at this stage',
+                );
+            },
+          ],
           [
             askKnowledgeOp.id,
             (id, input) => {
