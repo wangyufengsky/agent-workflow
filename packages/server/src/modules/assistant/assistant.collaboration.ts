@@ -32,7 +32,7 @@ import { visibleAssistantMessages } from './assistant.recovery-context.ts';
 import type { AssistantService, AssistantServiceDeps, PeerTurn } from './assistant.service.ts';
 import type { SessionPeers } from './assistant.session-messages.ts';
 import { assistantConversationsTable as chats } from './assistant.table.ts';
-import { sessionCitation } from './assistant.work-reader.ts';
+import { sessionCitation, sessionHref } from './assistant.work-reader.ts';
 
 // REST 仍按原始契约解析，只有工具上下文可以请求跨项目委派。
 const delegated = { ...delegateConversationOp, input: delegationCallSchema };
@@ -484,6 +484,7 @@ export function createCollaboration(
         return {
           delegationId: row.id,
           sessionId: row.childId,
+          href: sessionHref(row.childId),
           projectId: row.targetProjectId,
           projectName: peers.projectName(row.targetProjectId),
           status: row.outcome ?? Status.Running,

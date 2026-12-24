@@ -125,7 +125,7 @@ export const reviseSlidesOp = defineOperationContract({
   refs: deckRef,
   title: 'op.decks.reviseSlides',
   description:
-    'Revise existing PPT pages from an instruction or findings. Pass only the target slide IDs. Omit model to use the configured default. Shows progress and supports undo',
+    'Start an asynchronous revision of existing PPT pages. Pass only target slide IDs. Omit model to use the configured default. The editor shows progress and supports undo. Completion does not wake you.',
   input: reviseSlidesRequestSchema,
   output: deckSchema,
   risk: OperationRisk.Write,

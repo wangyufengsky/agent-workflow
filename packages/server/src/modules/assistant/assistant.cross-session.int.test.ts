@@ -108,6 +108,7 @@ it('单槽跨项目只读委派从目标目录读取真实文件，回传结论�
   const job = await delegation();
   expect(t.fake.toolCalls[0]?.result).toMatchObject({
     sessionId: job.childId,
+    href: `/?conversation=${job.childId}&original=true`,
     delegationId: job.id,
     projectId: old.project.id,
     projectName: old.project.name,

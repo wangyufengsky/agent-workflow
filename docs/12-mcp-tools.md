@@ -713,7 +713,7 @@ OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同�
 
 | 工具 | 输入和行为 |
 | --- | --- |
-| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。目标项目决定工作目录、设计文档与知识问答范围。默认 readonly，也可选 plan，两者直接创建。build 要求用户逐次确认，使用独立工作树。已派发立即返回 `{ delegationId, sessionId, projectId, projectName, status: 'running' }` |
+| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。目标项目决定工作目录、设计文档与知识问答范围。默认 readonly，也可选 plan，两者直接创建。build 要求用户逐次确认，使用独立工作树。已派发立即返回 `{ delegationId, sessionId, href, projectId, projectName, status: 'running' }`，其中 `href` 直达原子会话 |
 | `session_list` | `{ projectId?, query?, limit? }`，标题或项目名匹配。按最近更新时间列出其他未归档会话，默认 20、最多 50。每项含 sessionId、title、projectId、projectName、busy、updatedAt |
 | `session_send` | `{ targetSessionId, message, expectReply? }`。目标须存在、非自身且未归档。返回 `{ messageId, targetSessionId, delivered: true, targetBusy }`，表示消息已入队。空闲时唤醒，忙碌或待用户确认时延后。有待回复的工作可以先结束本轮，释放模型槽 |
 | `list_related_work` | `{ includeDescendants?: boolean }`。只读。默认只列本会话发起的工作，传 true 时包括未归档且仍可见的下级。有额外字段（例如指定查询根的会话 ID）时拒绝 |
@@ -721,7 +721,7 @@ OpenCode 1.19.0 原生 `skill` 继续使用内置白名单。项目中存在同�
 
 [56](56-session-collaboration.md) 的 `list_related_work` 由服务端从本次工具调用的受信会话开始，复用协作摘要查询。返回 `{ items }`，每项含 kind、id、title、conversationId、status、pending、problem 和可打开的 href。任务另有 key、stage、done、total 和问题定位，文稿有页数，委派有 childId、目标项目名、排队位置与清理标记。结果不含完整页面、问答正文、表单和执行日志。全局协作 HTTP 查询留给界面。
 
-缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`，助手直接提交整页的 `decks_updateSlide` 同样保留原来已保存的版本。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
+缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`。修订异步进行，编辑器展示进度。完成时不额外唤醒主助手。助手直接提交整页的 `decks_updateSlide` 同样保留原来已保存的版本。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
 
 `session_spawn` 与 `delegate_work` 共用委派和重放键。只读和 Plan 父角色不能委派 Build。新工具的写入在完全访问模式下仍返回 `needs_confirmation`，确认卡展示目标项目与目录。附件须来自当前会话并符合项目范围。子会话从询问权限模式开始。
 
