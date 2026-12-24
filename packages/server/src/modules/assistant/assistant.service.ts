@@ -179,7 +179,7 @@ type TurnSelection = { model: string | null; efforts: ModelEffort[] };
 export type PeerTurn = {
   firstSeq: number;
   autoHop: number;
-  sentToParent?: 'question' | 'reply';
+  sentToParent?: { expectReply: boolean; content: string };
 };
 type Turn = PeerTurn &
   NativeTurn & {

@@ -187,7 +187,7 @@ export class SessionPeers {
       this.assistant.deliverInternalMessage(targetSessionId, formatted, { kind: 'peer', sourceId: messageId });
     });
     const turn = this.assistant.peerTurn(fromId);
-    if (turn && from.delegationParentId === targetSessionId) turn.sentToParent = expectReply ? 'question' : 'reply';
+    if (turn && from.delegationParentId === targetSessionId) turn.sentToParent = { expectReply, content };
     return { messageId, targetSessionId, delivered: true, targetBusy: other.busy };
   }
 

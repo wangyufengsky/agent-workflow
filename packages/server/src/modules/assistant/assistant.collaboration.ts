@@ -118,7 +118,12 @@ export function createCollaboration(
   }
 
   function finish(job: Job, outcome: Status, reason?: string, turn?: PeerTurn) {
-    const { result, error } = output(job, turn?.firstSeq);
+    // 已经主动交付时，历史与关联查询沿用父级收到的脱敏正文。收尾文字可能只有“已发送”。
+    const sent = turn?.sentToParent;
+    const { result, error } =
+      sent && !sent.expectReply && outcome === Status.Completed
+        ? { result: sent.content, error: undefined }
+        : output(job, turn?.firstSeq);
     const blocked = turn && turn.autoHop >= MAX_AUTO_PEER_TURNS && !turn.sentToParent;
     const problem = blocked ? '已达到会话自动往返上限，请用户介入。' : (reason ?? error ?? null);
     const parent = db.select({ archived: chats.archived }).from(chats).where(eq(chats.id, job.parentId)).get();
@@ -162,7 +167,7 @@ export function createCollaboration(
     });
   }
   assistant.onTurnEnd((id, status, turn, reason) => {
-    if (status === Status.Completed && turn.sentToParent === 'question') return;
+    if (status === Status.Completed && turn.sentToParent?.expectReply) return;
     const job = jobFor(db, id);
     if (job?.targetProjectId && job.finishedAt === null) finish(job, status, reason, turn);
   });

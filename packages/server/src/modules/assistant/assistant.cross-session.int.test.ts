@@ -153,6 +153,22 @@ it.each([false, true])('委派结束后用户单独找子会话，不覆盖结�
   expect(chat(id)).toMatchObject({ busy: false, usage: { turns: 2 } });
 });
 
+it.each([null, '已发送给上级'])('主动回复后，委派留存父级实际收到的结论，忽略收尾文字 %s', async (closing) => {
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, spawn()));
+  const child = script().callAppTool(Tool.SessionSend, {
+    targetSessionId: id,
+    message: '旧版唯一字段是 legacy_id',
+    expectReply: false,
+  });
+  if (closing) child.text(closing);
+  t.fake.enqueue(child);
+  await ask();
+  await idle(id, 2);
+  const { messages } = await links();
+  expect(messages).toMatchObject([{ outgoing: true }, { outgoing: false, content: '旧版唯一字段是 legacy_id' }]);
+  expect(await delegation()).toMatchObject({ outcome: Status.Completed, result: '旧版唯一字段是 legacy_id' });
+});
+
 it('同一时刻的追问只回传一次，补充后下一轮仍自动回送最终答案', async () => {
   const ready = paused();
   t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, spawn()));
