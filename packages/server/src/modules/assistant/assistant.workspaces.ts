@@ -58,7 +58,7 @@ export function createDevelopment(
     workspaceOccupied(id: string | undefined, directory: string): boolean;
     clock: Pick<Clock, 'now'>;
     locks: RepoLocks;
-    projects: Pick<ProjectsService, 'getRecord' | 'getRepository' | 'list'>;
+    projects: Pick<ProjectsService, 'getRecord' | 'getRepository' | 'canInspect' | 'list'>;
     settings: Pick<SettingsService, 'get'>;
     dataDir: string;
   },
@@ -73,7 +73,7 @@ export function createDevelopment(
   const agents = createDevelopmentAgents(repo, db, projects.getRecord, busy, publishOwners);
   const pending = new Set<string>();
   const releasing = new Set<string>();
-  const trusted = (projectId: string) => repo.trusted(projectId, projects.getRecord(projectId).repoPath);
+  const trusted = (projectId: string) => repo.trusted(projectId, projects.getRepository(projectId).repoPath);
   function describe(row: WorkspaceRecord, repoPath: string | undefined, isTrusted: boolean): AssistantWorkspaceDTO {
     const { id, projectId, kind, directory, branch, baseSha, originalPaths } = row;
     const problem =
@@ -154,6 +154,8 @@ export function createDevelopment(
   function active(id: string, projectId: string | null) {
     const workspace = info(id);
     if (workspace.projectId !== projectId || workspace.status !== Status.Ready) throw unavailable(id);
+    if (workspace.kind === Kind.Direct && projects.getRepository(workspace.projectId).repoPath !== workspace.directory)
+      throw unavailable(workspace.id);
     if (releasing.has(id)) throw occupied(id);
     return workspace;
   }
@@ -162,8 +164,6 @@ export function createDevelopment(
     return active(c.workspaceId, c.projectId);
   }
   function verifiedDirectory(workspace: AssistantWorkspaceDTO) {
-    if (workspace.kind === Kind.Direct && projects.getRepository(workspace.projectId).repoPath !== workspace.directory)
-      throw unavailable(workspace.id);
     if (!workspace.trusted && workspace.configSources.length)
       throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Project configuration requires explicit trust', {
         id: workspace.id,
@@ -291,7 +291,7 @@ export function createDevelopment(
   }
   const associated = (id: string) => repo.associated(id).map((c) => ({ ...c, busy: busy(c.id) }));
   async function list(projectId: string) {
-    const { repoPath: directory } = projects.getRecord(projectId);
+    const { repoPath: directory } = projects.getRepository(projectId);
     const current = await check(directory);
     const isTrusted = trusted(projectId);
     const rows = repo.all(projectId).filter((row) => row.releasedAt === null && row.kind === Kind.Isolated);
@@ -531,10 +531,16 @@ export function createDevelopment(
     },
     modelProjects() {
       const grants = new Map(repo.trusts().map((x) => [x.projectId, x.repoPath]));
-      return projects.list().filter((p) => grants.get(p.id) === p.repoPath || !projectConfigSources(p.repoPath).length);
+      return projects
+        .list()
+        .filter(
+          (p) =>
+            projects.canInspect(p) && (grants.get(p.id) === p.repoPath || !projectConfigSources(p.repoPath).length),
+        );
     },
     trust(projectId: string, allow: boolean) {
-      repo.trust(projectId, projects.getRecord(projectId).repoPath, allow);
+      const project = allow ? projects.getRepository(projectId) : projects.getRecord(projectId);
+      repo.trust(projectId, project.repoPath, allow);
       for (const c of repo.ownersByProject(projectId)) if (c.workspaceId) publish(c.id);
     },
   };

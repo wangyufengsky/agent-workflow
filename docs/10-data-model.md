@@ -357,7 +357,7 @@ payload / response：
 | path | TEXT UNIQUE | |
 | branch | TEXT | |
 | old_repo_path | TEXT NULL | 老侧专用目录预留成功后记入的仓库路径，用于恢复或移除本任务的分离 HEAD 快照 |
-| identity / old_identity | TEXT NULL | 迁移 `0083_bind_git_checkout`。任务检出与对照快照的目录和 Git 控制项身份。新记录按实际创建结果写入。旧记录为空，清理操作开始时取当前身份并在锁内复核 |
+| identity / old_identity | TEXT NULL | 迁移 `0083_bind_git_checkout`。任务检出与对照快照的目录和 Git 控制项身份。新记录按实际创建结果写入。启动时只补记归属唯一、主仓库和检出两端登记、分支与 HEAD 均一致的旧就绪记录。已记录身份不可用新目录覆盖。无法验证的旧行保留历史，不用于现场操作 |
 | base_commit | TEXT | |
 | status | TEXT | `WorktreeStatus` |
 | error | TEXT NULL | |

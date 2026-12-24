@@ -90,11 +90,13 @@ export function createModuleRuntime({ clock, env, locks, dataDir, log, onUpdate 
       signal.throwIfAborted();
       if ('checks' in input && trial.run.kind === 'checks') {
         const shell = await locateShell(childEnv);
+        worktree.beforeSpawn();
         const commands = await runtimeCheckCommands(worktree, input.module, input.checks, childEnv);
         for (const command of commands) {
           await setUpPreview(command, {
             config: { readyPath: '/', command: () => command },
             directory: worktree.path,
+            beforeSpawn: worktree.beforeSpawn,
             shell,
             clock,
             log: trial.output,

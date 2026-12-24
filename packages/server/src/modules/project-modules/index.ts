@@ -50,9 +50,9 @@ export function createProjectModules({ db, projects, ...deps }: Deps) {
     },
   });
   const catalog = (id: string, force: boolean) => {
-    const project = projects.getRecord(id);
+    const project = projects.getRepository(id);
     return deps.locks.run(project.repoPath, async () => {
-      const { defaultBranch: branch, repoPath } = projects.getRecord(id);
+      const { defaultBranch: branch, repoPath } = projects.getRepository(id);
       const saved = row(id);
       if (saved && !force) {
         const cached = catalogSchema.parse(JSON.parse(saved.catalog));
@@ -195,7 +195,7 @@ export function createProjectModules({ db, projects, ...deps }: Deps) {
         AND json_extract(result, '$.kind') = ${run.kind}
         AND id != ${run.id} ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET 7
       )`);
-      const repoPath = projects.getRecord(id).repoPath;
+      const repoPath = projects.getRepository(id).repoPath;
       if (compound) runtime.start({ repoPath, run, compoundPlan: compound.plan });
       else if (module) runtime.start({ repoPath, run, module, checks, ...(config ? { configuration: config } : {}) });
     });

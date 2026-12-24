@@ -18,6 +18,13 @@ import type { Db } from '../../core/db/database.ts';
 import type { Logger } from '../../core/logger.ts';
 import { branchExists, checkoutIdentity, listWorktrees, type RepoLocks, resolveCommit, runGit } from '../git/index.ts';
 import type { SettingsService } from '../settings/index.ts';
+import {
+  assertCurrentCheckout,
+  comparisonSnapshotPath,
+  isCurrentCheckout,
+  type RecoveryAccess,
+  recoverIdentities,
+} from './worktrees.identity.ts';
 import { createWorktreesRepo, type Worktree } from './worktrees.repo.ts';
 
 export type WorktreesServiceDeps = {
@@ -47,9 +54,6 @@ export function branchName(taskKey: string, title: string): string {
   const slug = toSlug(title, BRANCH_SLUG_MAX);
   return `${BRANCH_PREFIX}${taskKey}${slug === '' ? '' : `-${slug}`}`;
 }
-
-export const comparisonSnapshotPath = (worktree: Pick<Worktree, 'path' | 'taskId'>) =>
-  `${worktree.path}-${worktree.taskId}-old`;
 
 const messageOf = (err: AppError) => {
   const stderr = err.details?.stderr;
@@ -92,7 +96,7 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
     const cwd = worktree.oldRepoPath;
     if (cwd === null) return;
     const path = comparisonSnapshotPath(worktree);
-    const stamp = worktree.oldIdentity ?? checkoutIdentity(path);
+    const stamp = worktree.oldIdentity;
     await locks.run(cwd, async () => {
       const registered = (await listWorktrees(cwd)).find((entry) => entry.path === path);
       await revalidate?.();
@@ -146,7 +150,7 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
     worktree: Worktree,
     options: { repoPath: string; deleteBranch: boolean; revalidate?: () => Promise<void> },
   ): Promise<void> {
-    const stamp = worktree.identity ?? checkoutIdentity(worktree.path);
+    const stamp = worktree.identity;
     const removing = move(worktree, WorktreeEvent.Remove);
     try {
       for (const listener of beforeRemove) await listener(removing);
@@ -174,7 +178,8 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
   }
 
   return {
-    recover(): void {
+    async recover(access: RecoveryAccess) {
+      await recoverIdentities(repo, access, log);
       for (const worktree of repo.listByStatus(WorktreeStatus.Removing)) {
         move(worktree, WorktreeEvent.RemoveFailed, { error: 'Worktree removal was interrupted' });
       }
@@ -188,7 +193,17 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
     owns: (path: string) =>
       repo.owns(path) ||
       (path.endsWith('-old') && repo.comparisonSources().some((row) => comparisonSnapshotPath(row) === path)),
+    // 详情保留登记记录。只有使用任务文件或运行命令时才检查磁盘上的当前身份。
     findByTask: (taskId: string): Worktree | undefined => repo.findByTask(taskId),
+    isCurrentCheckout,
+    assertCurrentCheckout,
+    readyByTask(taskId: string, projectId?: string) {
+      const row = repo.findByTask(taskId);
+      if (row?.status !== WorktreeStatus.Ready || (projectId !== undefined && row.projectId !== projectId))
+        return undefined;
+      assertCurrentCheckout(row);
+      return row;
+    },
     listByProject: (projectId: string): Worktree[] => repo.listByProject(projectId),
 
     /** `<root>/<projectSlug>/<taskKey>` on a new branch from the base branch's current commit. */
@@ -282,7 +297,7 @@ export function createWorktreesService({ db, clock, log, locks, settings, dataDi
     /** 创建失败时记录的只是预定路径和分支。重试保留现场，由 git 自己检查名称占用。 */
     async recoverPreparation(worktree: Worktree, repoPath: string): Promise<Worktree | undefined> {
       if (worktree.status === WorktreeStatus.Ready) {
-        if (worktree.identity) assertIdentity(worktree.path, worktree.identity);
+        assertCurrentCheckout(worktree);
         return worktree;
       }
       if (worktree.status === WorktreeStatus.Creating) {

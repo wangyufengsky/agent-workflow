@@ -34,7 +34,7 @@ export function createTaskRequirements(deps: TasksServiceDeps, state: TaskState)
   /** The task branch's commit in its worktree; unknown once the worktree is gone. */
   async function currentCommit(task: Task): Promise<string | null> {
     const worktree = worktrees.findByTask(task.id);
-    if (worktree?.status !== WorktreeStatus.Ready) return null;
+    if (worktree?.status !== WorktreeStatus.Ready || !worktrees.isCurrentCheckout(worktree)) return null;
     return (await runGit(['rev-parse', 'HEAD'], { cwd: worktree.path })).stdout.trim();
   }
 
@@ -73,7 +73,9 @@ export function createTaskRequirements(deps: TasksServiceDeps, state: TaskState)
             const tree = trees.get(task.id);
             return [
               task.id,
-              task.status === TaskStatus.Cancelled || tree?.status !== WorktreeStatus.Ready
+              task.status === TaskStatus.Cancelled ||
+              tree?.status !== WorktreeStatus.Ready ||
+              !worktrees.isCurrentCheckout(tree)
                 ? null
                 : (await runGit(['rev-parse', 'HEAD'], { cwd: tree.path })).stdout.trim(),
             ];
