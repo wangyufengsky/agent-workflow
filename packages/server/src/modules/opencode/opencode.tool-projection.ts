@@ -1,0 +1,249 @@
+import { isDeepStrictEqual } from 'node:util';
+import {
+  TranscriptEntryKind as K,
+  MCP_APP_CALL,
+  MCP_APP_TOOLS,
+  MCP_ASSISTANT_TOOL_PREFIX,
+  MCP_CALL_ARG,
+  MCP_SESSION_ARG,
+  type TranscriptEntry,
+} from '@aw/shared';
+import { type OpencodeEvent, type OpencodeEventType, ToolCallStatus as S } from './opencode.events.ts';
+
+export type AppToolEvent = Extract<OpencodeEvent, { type: typeof OpencodeEventType.Tool }>;
+type Owner = { conversationId: string; sessionId: string };
+export type AppCallRef = Owner & { callId: string };
+export type VerifiedAppCall = AppCallRef & {
+  /** 服务端已检查归属、权限、精确注册名和 schema。args 用于关联原生事件，input 是已校验的业务参数。 */
+  name: string;
+  args: Record<string, unknown>;
+  input: Record<string, unknown>;
+};
+
+const wrapper = MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL;
+const native = Symbol('nativeTool');
+type Display = AppToolEvent & { [native]?: AppToolEvent };
+
+/** 原生权限审核必须看到原生工具。符号仅在进程内转交，不接受来自模型的同名字段。 */
+export const nativeToolCall = (event: Display) => event[native] ?? event;
+
+type Call = {
+  verified?: VerifiedAppCall | null;
+  running?: AppToolEvent;
+  terminal?: AppToolEvent;
+  displayed?: Display;
+};
+type Identity = Pick<AppToolEvent, 'tool' | 'input'>;
+type Session = {
+  owner: Owner;
+  calls: Map<string, Call>;
+  finished: Set<string>;
+  history?: Map<string, Identity | null>;
+};
+const keyOf = ({ conversationId, sessionId }: Owner) => JSON.stringify([conversationId, sessionId]);
+
+function start(source: AppToolEvent, identity: Identity): Display {
+  const { output: _output, error: _error, ...event } = source;
+  return { ...event, status: S.Running, ...identity, [native]: source };
+}
+
+function matches(event: AppToolEvent, call: VerifiedAppCall) {
+  const { name, args, [MCP_SESSION_ARG]: sessionId, [MCP_CALL_ARG]: callId, ...rest } = event.input;
+  return (
+    name === call.name &&
+    (sessionId === undefined || sessionId === call.sessionId) &&
+    (callId === undefined || callId === call.callId) &&
+    !Object.keys(rest).length &&
+    isDeepStrictEqual(args, call.args)
+  );
+}
+
+/**
+ * 只负责应用侧展示与去重，不执行工具，不颁发权限，不改变模型协议。
+ * 原生 SSE 与 MCP 接收顺序独立。等待服务端决定后再写入不可变的转录，同一调用只产生一对记录。
+ */
+export function createAppToolProjection({
+  isDeferred,
+  emit,
+  history,
+}: {
+  isDeferred(name: string): boolean;
+  /** 由服务按当前 owner 提供有效历史的尾段。只在首次接收原生 app_call 时读取。 */
+  history?(owner: Owner): readonly TranscriptEntry[];
+  emit(conversationId: string, event: AppToolEvent): void;
+}) {
+  const sessions = new Map<string, Session>();
+
+  function prior(session: Session, event: AppToolEvent) {
+    if (!history) return;
+    if (!session.history) {
+      const entries = new Map<string, Identity | null>();
+      for (const entry of history(session.owner)) {
+        if (!entry.messageId || (entry.kind !== K.ToolCall && entry.kind !== K.ToolResult)) continue;
+        const { tool, callId } = entry.data;
+        if (
+          !tool.startsWith(MCP_ASSISTANT_TOOL_PREFIX) ||
+          (tool !== wrapper && !isDeferred(tool.slice(MCP_ASSISTANT_TOOL_PREFIX.length)))
+        )
+          continue;
+        const key = JSON.stringify([entry.messageId, callId]);
+        entries.set(key, entry.kind === K.ToolResult ? null : { tool, input: entry.data.input });
+      }
+      session.history = entries;
+    }
+    return session.history.get(JSON.stringify([event.messageId, event.callId]));
+  }
+
+  function binding({ conversationId, sessionId, callId, name, args, input }: VerifiedAppCall) {
+    if (
+      typeof name !== 'string' ||
+      !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name) ||
+      name === MCP_APP_CALL ||
+      name === MCP_APP_TOOLS ||
+      !isDeferred(name)
+    )
+      return null;
+    if (
+      [args, input].some(
+        (value) =>
+          !value ||
+          Array.isArray(value) ||
+          typeof value !== 'object' ||
+          Object.hasOwn(value, MCP_CALL_ARG) ||
+          Object.hasOwn(value, MCP_SESSION_ARG),
+      )
+    )
+      return null;
+    // 业务处理器可能修改入参。保存本次关联所需的 JSON 快照，不保留额外的会话信息。
+    try {
+      return JSON.parse(JSON.stringify({ conversationId, sessionId, callId, name, args, input })) as VerifiedAppCall;
+    } catch {
+      return null;
+    }
+  }
+
+  function flush(owner: Owner, session: Session, call: Call) {
+    const { verified, running, terminal } = call;
+    if (verified === undefined) return;
+    // running 的参数可能还不完整。终态也可能先到，或是断线后唯一补回来的事件。
+    const source = running && (!verified || matches(running, verified)) ? running : terminal;
+    if (!source) return;
+    if (!call.displayed) {
+      const accepted = verified && matches(source, verified);
+      call.displayed = start(
+        source,
+        accepted
+          ? { tool: MCP_ASSISTANT_TOOL_PREFIX + verified.name, input: verified.input }
+          : { tool: wrapper, input: {} },
+      );
+      emit(owner.conversationId, call.displayed);
+    }
+    if (!terminal) return;
+    const { tool, input, messageId, partId, callId } = call.displayed;
+    const linked =
+      verified &&
+      tool === MCP_ASSISTANT_TOOL_PREFIX + verified.name &&
+      isDeepStrictEqual(input, verified.input) &&
+      messageId === terminal.messageId &&
+      partId === terminal.partId &&
+      matches(terminal, verified);
+    session.calls.delete(callId);
+    session.finished.add(callId);
+    if (linked) {
+      emit(owner.conversationId, { ...terminal, tool, input });
+    } else {
+      // 拒绝或身份不匹配时不把外层成功回执当成业务成功，也不传播无关结果。
+      emit(owner.conversationId, {
+        ...call.displayed,
+        status: S.Error,
+        error: terminal.error ?? 'Application tool identity could not be verified',
+      });
+    }
+  }
+
+  function update(ref: AppCallRef, change: (call: Call) => void, event?: AppToolEvent) {
+    if (!ref.conversationId || !ref.sessionId || !ref.callId) return;
+    const key = keyOf(ref);
+    let session = sessions.get(key);
+    if (!session) {
+      session = {
+        owner: { conversationId: ref.conversationId, sessionId: ref.sessionId },
+        calls: new Map(),
+        finished: new Set(),
+      };
+      sessions.set(key, session);
+    }
+    if (session.finished.has(ref.callId)) return;
+    const call = session.calls.get(ref.callId) ?? {};
+    const recorded = event && prior(session, event);
+    if (recorded === null) {
+      session.calls.delete(ref.callId);
+      session.finished.add(ref.callId);
+      return;
+    }
+    if (event && recorded) {
+      // 仅补回未落盘的回执，不重发调用或恢复授权。原参数不一致时继续等注册表提供核实结果。
+      call.displayed ??= start(event, recorded);
+      if (call.verified === undefined) {
+        const name = recorded.tool.slice(MCP_ASSISTANT_TOOL_PREFIX.length);
+        const saved = binding({ ...ref, name, args: recorded.input, input: recorded.input });
+        if (!saved || matches(event, saved)) call.verified = saved;
+      }
+    }
+    change(call);
+    session.calls.set(ref.callId, call);
+    flush(ref, session, call);
+  }
+
+  // 仅用于明确停止、撤权或失去运行时。正常 HTTP 返回后仍可能收到末尾 SSE。
+  function stop(owner: Owner) {
+    const session = sessions.get(keyOf(owner));
+    if (!session) return;
+    for (const [callId, call] of session.calls) {
+      const source = call.running ?? call.terminal;
+      if (!source || (!call.displayed && !call.terminal && call.verified === undefined)) {
+        session.calls.delete(callId);
+        session.finished.add(callId);
+        continue;
+      }
+      if (call.verified === undefined) call.verified = null;
+      call.terminal ??= { ...source, status: S.Error, error: 'Application tool call interrupted' };
+      flush(owner, session, call);
+    }
+  }
+
+  return {
+    project(conversationId: string, event: AppToolEvent) {
+      if (event.tool !== wrapper) return emit(conversationId, event);
+      if (event.status === S.Pending) return;
+      update(
+        { conversationId, sessionId: event.sessionId, callId: event.callId },
+        (call) => {
+          if (event.status === S.Running) {
+            if (!call.running || !call.displayed) call.running = event;
+          } else call.terminal ??= event;
+        },
+        event,
+      );
+    },
+    verified(call: VerifiedAppCall) {
+      update(call, (state) => {
+        if (state.verified === undefined) state.verified = binding(call);
+      });
+    },
+    rejected(ref: AppCallRef) {
+      update(ref, (state) => {
+        if (state.verified === undefined) state.verified = null;
+      });
+    },
+    stop,
+    close(owner: Owner) {
+      stop(owner);
+      sessions.delete(keyOf(owner));
+    },
+    clear() {
+      for (const { owner } of sessions.values()) stop(owner);
+      sessions.clear();
+    },
+  };
+}
