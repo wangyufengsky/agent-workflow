@@ -361,6 +361,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       builtin: () => deps.skills.catalog().builtin,
       recordOf: conversations.recordOf,
       toolScope: conversations.toolScope,
+      acceptToolInput: conversations.acceptToolInput,
       rejectAppCall: conversations.rejectAppCall,
       executeAppCall: conversations.executeAppCall,
     },

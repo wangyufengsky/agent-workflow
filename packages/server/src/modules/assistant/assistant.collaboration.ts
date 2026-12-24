@@ -12,15 +12,20 @@ import {
   ServerEventType,
   AssistantTurnStatus as Status,
   stopDelegationOp,
+  type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte, max, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { implement } from '../../core/operations/operations.ts';
-import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
+import {
+  assistantDelegationsTable as jobs,
+  assistantSessionMessages as messages,
+} from './assistant.collaboration.table.ts';
 import { delegationFingerprint, denied, jobFor, reusedDelegationId } from './assistant.collaboration-scope.ts';
 import { prepareDelegation } from './assistant.delegation-source.ts';
 import { createDelegationWorktrees } from './assistant.delegation-worktrees.ts';
+import { assistantChangesTable as changes } from './assistant.history.table.ts';
 import { visibleAssistantMessages } from './assistant.recovery-context.ts';
 import { LEGACY_DELEGATION_RESULT } from './assistant.repo.ts';
 import type { AssistantService, AssistantServiceDeps, PeerTurn } from './assistant.service.ts';
@@ -102,7 +107,7 @@ export function createCollaboration(
       removed,
     };
   }
-  function output(job: Job, firstSeq = 1) {
+  function entriesSince(job: Job, firstSeq = 1) {
     const entries = [];
     let page = assistant.transcript(job.childId, firstSeq - 1);
     entries.push(...page.entries);
@@ -110,20 +115,23 @@ export function createCollaboration(
       page = assistant.transcript(job.childId, page.lastSeq);
       entries.push(...page.entries);
     }
-    const text = visibleAssistantMessages(entries)
+    return entries;
+  }
+  function output(job: Job, current: readonly TranscriptEntry[]) {
+    const text = visibleAssistantMessages(current)
       .filter((m) => m.role === 'Assistant')
       .map((m) => m.text);
-    const error = entries.findLast((e) => e.kind === TranscriptEntryKind.Error);
+    const error = current.findLast((e) => e.kind === TranscriptEntryKind.Error);
     return { result: (job.targetProjectId ? text.at(-1) : text.join('\n\n')) || null, error: error?.data.message };
   }
 
-  function finish(job: Job, outcome: Status, reason?: string, turn?: PeerTurn) {
+  function finish(job: Job, outcome: Status, reason?: string, turn?: PeerTurn, restored?: readonly TranscriptEntry[]) {
     // 已经主动交付时，历史与关联查询沿用父级收到的脱敏正文。收尾文字可能只有“已发送”。
     const sent = turn?.sentToParent;
     const { result, error } =
       sent && !sent.expectReply && outcome === Status.Completed
         ? { result: sent.content, error: undefined }
-        : output(job, turn?.firstSeq);
+        : output(job, restored ?? entriesSince(job, turn?.firstSeq));
     const blocked = turn && turn.autoHop >= MAX_AUTO_PEER_TURNS && !turn.sentToParent;
     const problem = blocked ? '已达到会话自动往返上限，请用户介入。' : (reason ?? error ?? null);
     const parent = db.select({ archived: chats.archived }).from(chats).where(eq(chats.id, job.parentId)).get();
@@ -141,12 +149,18 @@ export function createCollaboration(
         const autoReply =
           !turn?.sentToParent && !blocked && outcome !== Status.Interrupted && !stoppingDescendants.has(job.id);
         if (autoReply && !parent.archived && !assistant.isDeleting(job.parentId))
-          peers.send(job.childId, {
-            targetSessionId: job.parentId,
-            message:
-              outcome === Status.Completed ? (result ?? '调查完成，未返回文字。') : (problem ?? `Session ${outcome}.`),
-            expectReply: false,
-          });
+          peers.send(
+            job.childId,
+            {
+              targetSessionId: job.parentId,
+              message:
+                outcome === Status.Completed
+                  ? (result ?? '调查完成，未返回文字。')
+                  : (problem ?? `Session ${outcome}.`),
+              expectReply: false,
+            },
+            turn && { previousHop: turn.autoHop },
+          );
       } else if (outcome === Status.Completed) {
         // 原有委派的成功结果仍随下一次父消息投递。
         const evidence = {
@@ -173,9 +187,57 @@ export function createCollaboration(
   });
   // 未结束的跨项目委派可能还在排队，也可能已经追问，正在等父会话补充。
   for (const job of db.select().from(jobs).where(isNull(jobs.finishedAt)).all()) {
-    const status = assistant.get(job.childId).usage.latest?.status;
-    if (job.targetProjectId && (!status || status === Status.Completed)) continue;
-    finish(job, status ?? Status.Interrupted);
+    const latest = assistant.get(job.childId).usage.latest;
+    if (!job.targetProjectId || (latest && latest.status !== Status.Completed)) {
+      finish(job, latest?.status ?? Status.Interrupted);
+      continue;
+    }
+    if (!latest) continue;
+    // 旧版本分开提交回合终态与委派终态。只还原该轮已交付的正文或追问，不能用上一轮的回信。
+    const boundary = db.select({ seq: changes.startSeq }).from(changes).where(eq(changes.turnId, latest.id)).get();
+    const entries = entriesSince(job, boundary?.seq);
+    // 两轮的毫秒时间可能重叠。有开发历史时按本轮的序号核对真实会话消息。
+    const messageIds = entries.flatMap((entry) =>
+      entry.kind === TranscriptEntryKind.System && entry.data.sessionMessageId ? [entry.data.sessionMessageId] : [],
+    );
+    const sent = db
+      .select({ expectReply: messages.expectReply, content: messages.content })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.fromConversationId, job.childId),
+          eq(messages.toConversationId, job.parentId),
+          boundary && entries.length
+            ? inArray(messages.id, messageIds)
+            : and(
+                gte(messages.createdAt, latest.startedAt),
+                lte(messages.createdAt, latest.endedAt ?? latest.startedAt),
+              ),
+        ),
+      )
+      .orderBy(desc(messages.createdAt), sql`${messages}.rowid DESC`)
+      .get();
+    if (sent?.expectReply) continue;
+    // 待投递记录可能已消费。为旧的自动回合保留收到过的最大往返数，避免重启后绕过上限。
+    const hop =
+      latest.source === 'app' && !sent
+        ? db
+            .select({ count: max(messages.autoHop) })
+            .from(messages)
+            .where(and(eq(messages.toConversationId, job.childId), lte(messages.createdAt, latest.startedAt)))
+            .get()?.count
+        : 0;
+    finish(
+      job,
+      latest.status,
+      undefined,
+      {
+        firstSeq: boundary?.seq ?? 1,
+        autoHop: hop ?? 0,
+        ...(sent && { sentToParent: sent }),
+      },
+      boundary ? entries : entries.filter((entry) => entry.ts >= latest.startedAt),
+    );
   }
   events.subscribe((event) => {
     if (event.type !== ServerEventType.AssistantUpdated || event.data.busy) return;

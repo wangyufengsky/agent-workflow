@@ -485,6 +485,8 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
           event.sessionId === sessionId &&
           event.parentMessageId === messageId
         ) {
+          // 即使用户消息事件丢失，引用本次消息的回复也证明 Runner 已接收本轮。
+          accepted.resolve();
           running = true;
           started.resolve();
         }
