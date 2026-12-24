@@ -39,7 +39,7 @@ import {
   transition,
 } from '@aw/shared';
 import { backendCommitter, gitFailure, type RepoLocks, runGit, unmergedFiles } from '../git/index.ts';
-import type { Node } from '../nodes/index.ts';
+import type { Node, NodeRunContext } from '../nodes/index.ts';
 import { frontendCheckCommands } from '../projects/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import { ARTIFACT_REVISION_PREFIX, ARTIFACT_ROUND_EVENT, type createTaskArtifacts } from './tasks.artifacts.ts';
@@ -54,8 +54,14 @@ import { leafKeys } from './tasks.verify.ts';
  * Merges `target` into a task worktree and leaves the conflict markers for a step to resolve (13 §4, 27 §3.6); the
  * merge stays in progress and the step's commit concludes it. Returns the conflicted files.
  */
-export function mergeIntoWorktree(locks: RepoLocks, repoPath: string, dir: string, target: string): Promise<string[]> {
-  return locks.run(repoPath, async () => {
+export function mergeIntoWorktree(
+  locks: RepoLocks,
+  checkout: Pick<NodeRunContext, 'directory' | 'repoPath' | 'assertCheckout'>,
+  target: string,
+): Promise<string[]> {
+  return locks.run(checkout.repoPath, async () => {
+    const dir = checkout.directory;
+    checkout.assertCheckout();
     // git needs an identity even for a merge it does not commit yet; the backend's, as for every merge (D52).
     const args = [...backendCommitter(), 'merge', '--no-ff', '--no-commit', '--end-of-options', target];
     const result = await runGit(args, { cwd: dir, okExitCodes: [0, 1] });
@@ -82,7 +88,7 @@ export function createTaskChanges(
   /** Merges the target into the task worktree for a conflict step (13 §4); returns the conflicted files. */
   const mergeTarget = (task: Task, targetBranch: string): Promise<string[]> => {
     const ctx = state.runContext(task);
-    return mergeIntoWorktree(locks, ctx.repoPath, ctx.directory, targetBranch);
+    return mergeIntoWorktree(locks, ctx, targetBranch);
   };
 
   function nextKey(taskId: string, prefix: string): string {

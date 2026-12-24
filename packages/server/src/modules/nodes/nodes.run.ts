@@ -107,13 +107,16 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
       return null;
     return locks.run(ctx.repoPath, async () => {
       const cwd = ctx.directory;
+      ctx.assertCheckout();
       const { stdout } = await runGit(['status', '--porcelain'], { cwd });
       if (stdout.trim() === '' && !(await hasMergeHead(cwd))) return null;
+      ctx.assertCheckout();
       await runGit(['add', '-A'], { cwd });
       // The node's acceptance checks are the gate; the user's hooks may be slow or interactive.
       // The user who runs the task is named in a trailer, so that the team page can count it as theirs (D130).
       const message = withRequestedBy(`${ctx.taskKey} ${node.title}`, await readConfiguredIdentity(ctx.repoPath));
       const committer = backendCommitter(settings.get('git.commitIdentity'));
+      ctx.assertCheckout();
       await runGit([...committer, 'commit', '--quiet', '--no-verify', '-m', message], { cwd });
       return (await runGit(['rev-parse', 'HEAD'], { cwd })).stdout.trim();
     });
@@ -180,6 +183,7 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
           : [{ kind: AcceptanceCheckKind.DiffScope, paths: scope.paths, branch: scope.targetBranch } as const]),
       ].sort((a, b) => CHECK_KIND_ORDER.indexOf(a.kind) - CHECK_KIND_ORDER.indexOf(b.kind));
       for (const check of checks) {
+        ctx.assertCheckout();
         if (check.kind === AcceptanceCheckKind.DiffScope) {
           // Compare against the part of the delivery target already included in this checkout.
           // A conflict resolution writes the target into the index before it creates the merge commit.
@@ -202,7 +206,9 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
             if (result === null) return;
             results.push(result);
           } else {
-            results.push(await acceptance.runCommand(ctx.directory, check.command, controller.signal));
+            results.push(
+              await acceptance.runCommand(ctx.directory, check.command, controller.signal, ctx.assertCheckout),
+            );
           }
         } else if (check.kind === AcceptanceCheckKind.Browser) {
           results.push(
@@ -253,7 +259,16 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
         // A verify step runs every check: each decides its own checklist item (31 §2.2).
         if (controller.signal.aborted || (node.kind !== NodeKind.Verify && results.at(-1)?.passed !== true)) break;
       }
+      if (!controller.signal.aborted) ctx.assertCheckout();
       await finishVerification(nodeId, results, ctx);
+    } catch (error) {
+      if (!(error instanceof AppError && error.code === ErrorCode.AssistantWorkspaceUnavailable)) throw error;
+      const current = get(nodeId);
+      if (current.status === NodeStatus.Verifying)
+        move(current, NodeEvent.ChecksFailed, NodeStatus.Failed, {
+          retryFeedback: error.message,
+          finishedAt: clock.now(),
+        });
     } finally {
       verifications.delete(nodeId);
     }
@@ -326,7 +341,10 @@ export function createNodeRunner(deps: NodesServiceDeps, { repo, get, move }: No
     if (node.status !== NodeStatus.Running && node.status !== NodeStatus.WaitingInput) return;
     const browserTest = deps.isBrowserTestTask?.(node.taskId) === true;
     if (attempt.status === AttemptStatus.Interrupted && !browserTest && !isRepositoryRunNode(node)) interrupt(node);
-    else if (attempt.error?.code === ErrorCode.AttemptContextBudget) {
+    else if (
+      attempt.error?.code === ErrorCode.AttemptContextBudget ||
+      attempt.error?.code === ErrorCode.AssistantWorkspaceUnavailable
+    ) {
       move(node, NodeEvent.AttemptFailed, NodeStatus.Failed, {
         finishedAt: clock.now(),
         retryFeedback: feedbackFromAttempt(attempt.status, attempt.error),

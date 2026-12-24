@@ -364,10 +364,12 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     }
   }
 
-  async function checkLaunch(id: string, check: () => Promise<void>): Promise<void> {
-    if (mustFind(id).status !== AttemptStatus.Starting) return;
+  async function checkLaunch(id: string, check?: () => Promise<void>): Promise<void> {
+    const current = mustFind(id);
+    if (current.status !== AttemptStatus.Starting) return;
     try {
-      await check();
+      if (check) await check();
+      state.assertCheckout(current);
     } catch (err) {
       const attempt = mustFind(id);
       if (attempt.status === AttemptStatus.Starting) move(attempt, AttemptEvent.StartFailed, errorOf(err));
@@ -377,7 +379,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
   /** Creates the session of a started (or just granted) attempt and sends the first message. */
   async function launch(id: string, input: StartAttemptInput): Promise<AttemptDTO> {
     record(mustFind(id), [systemEntry(TranscriptSystemEvent.AttemptStarted)]);
-    if (input.beforeLaunch) {
+    if (input.beforeLaunch || input.taskId !== null) {
       await checkLaunch(id, input.beforeLaunch);
       // 复核期间取消或运行时断开时，不得再向目录派发。
       const attempt = mustFind(id);
@@ -433,7 +435,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     }
     repo.setSession(id, sessionId, mutable ? baseRules : null);
     // 创建会话需要异步等待，期间授权、分支或目录身份都可能改变。
-    if (input.beforeLaunch) await checkLaunch(id, input.beforeLaunch);
+    if (input.beforeLaunch || input.taskId !== null) await checkLaunch(id, input.beforeLaunch);
     const attempt = mustFind(id);
     // The runtime may have gone away (or the task been cancelled) while the session was being created.
     if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
@@ -507,7 +509,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       ...(winding === undefined ? {} : { after: winding.released }),
     });
     sessionId = typeof binding === 'string' ? binding : await binding;
-    if (input.beforeLaunch) await checkLaunch(id, input.beforeLaunch);
+    if (input.beforeLaunch || previous.taskId !== null) await checkLaunch(id, input.beforeLaunch);
     const attempt = mustFind(id);
     // Cancelled while waiting.
     if (attempt.status !== AttemptStatus.Starting) return toDto(attempt);
@@ -528,7 +530,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       );
     }
     // 恢复原生权限也是一次跨进程等待，派发前仍以当前工作区为准。
-    if (input.beforeLaunch) await checkLaunch(id, input.beforeLaunch);
+    if (input.beforeLaunch || previous.taskId !== null) await checkLaunch(id, input.beforeLaunch);
     if (mustFind(id).status !== AttemptStatus.Starting) return toDto(mustFind(id));
     const session = track(
       attempt,
@@ -649,6 +651,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     const attempt = mustFind(id);
     if (!session || !attempt.taskId || attempt.status !== AttemptStatus.Running)
       throw new AppError(ErrorCode.McpAttemptUnresolved, 'No active task session');
+    state.assertCheckout(attempt);
     const policy = deps.taskPolicy(attempt.taskId);
     const context: Parameters<typeof session.skills.use>[1] = {
       directory: session.directory,
@@ -994,6 +997,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       ) {
         throw new AppError(ErrorCode.ValidationFailed, 'Unavailable permission scope');
       }
+      if (reply !== PermissionDecision.Reject) state.assertCheckout(attempt);
       const session = state.sessionOf(attemptId);
       if (payload.permission === SKILL_PERMISSION) {
         if (!session) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');

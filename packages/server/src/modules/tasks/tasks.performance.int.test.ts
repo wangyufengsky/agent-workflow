@@ -82,6 +82,27 @@ async function expectReport(id: string, repoPath: string, diagnosis = performanc
 }
 
 describe('性能诊断', () => {
+  it('压测切换到同一提交的另一分支时，不登记指标或启动诊断', async () => {
+    const { project, repo } = await addProject(app, { files: { 'benchmark.mjs': benchmark } });
+    const counter = join(app.dataDir, 'benchmark-count.txt');
+    await app.call(updateProjectOp, {
+      id: project.id,
+      perfCommand: `git switch -c unrelated && node benchmark.mjs '${counter}'`,
+    });
+    const failed = taskReaches(app, TaskStatus.Failed);
+    const id = await start(project.id);
+    await failed;
+    const { body } = await app.call(getTaskOp, { id });
+    expect(body).toMatchObject({
+      failedPhase: 'preparing',
+      failure: { code: ErrorCode.AssistantWorkspaceUnavailable },
+      attachments: [],
+    });
+    expect(await repo.git('rev-parse', 'unrelated')).toBe(await repo.git('rev-parse', 'HEAD'));
+    expect(await readFile(counter, 'utf8')).toBe('run\n');
+    expect(app.fake.prompts).toHaveLength(0);
+  });
+
   it('分析 GC 日志附件并保存报告，有附件时不执行压测', async () => {
     const { project, repo } = await addProject(app);
     await app.call(updateProjectOp, { id: project.id, perfCommand: 'this-command-must-not-run' });

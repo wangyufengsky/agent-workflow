@@ -2,16 +2,20 @@ import {
   ASSISTANT_RECOVERY_ENTRIES,
   AssistantConfirmationStatus,
   AssistantPage,
+  collaborationSourceOp,
   confirmAssistantCallOp,
   createConversationOp,
   createSkillOp,
+  EntityKind,
   ErrorCode,
+  listCollaborationsOp,
   listConfirmationsOp,
   McpToolName,
   PermissionMode,
   ServerEventType,
   sendAssistantMessageOp,
   setSkillScopeOp,
+  TranscriptEntryKind,
   updateSkillOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -26,7 +30,15 @@ const name = 'receipt-check';
 const source = `---\nname: ${name}\ndescription: Check receipts\n---\nORIGINAL`;
 const context = { page: AssistantPage.Home, params: {} };
 const denied = { code: ErrorCode.McpToolNotAllowed };
-const idle = () => waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+function idle() {
+  // 产物卡会先发布一次空闲状态，等到回传实际完成。
+  const before = t.app.services.assistant.get(id).usage.turns;
+  return waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === id && !c.busy && c.usage.turns > before,
+  );
+}
 const load = () => script().callAppTool(McpToolName.UserSkill, { action: 'load', name });
 
 beforeEach(async () => {
@@ -45,12 +57,10 @@ async function pending() {
 
 const requestChange = (reply = script()) => reply.callDeferredTool('settings_update', { 'ui.theme': 'codex' });
 
-async function start(reply = script()) {
+async function start(reply = script(), skillIds = [skillId]) {
   t.fake.enqueue(requestChange(reply));
   const done = idle();
-  expect((await t.call(sendAssistantMessageOp, { id, text: '分两步核对', skillIds: [skillId], context })).status).toBe(
-    200,
-  );
+  expect((await t.call(sendAssistantMessageOp, { id, text: '分两步核对', skillIds, context })).status).toBe(200);
   await done;
   return pending();
 }
@@ -75,6 +85,38 @@ it('超过恢复摘要窗口的用户选择在重启后仍按原版本回传', a
   ).toBe(2);
   await confirm(card);
   expect(t.fake.toolCalls.at(-1)?.result).toMatchObject({ content: 'ORIGINAL' });
+});
+
+it('未手选技能的连续确认仍定位原始发言，两次回传均不获得技能权限', async () => {
+  const first = await start(script(), []);
+  const user = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage);
+  if (!user) throw new Error('Missing user message');
+  await confirm(
+    first,
+    load().callDeferredTool('decks_create', { brief: '核对汇报', materials: [{ kind: 'text', content: '依据' }] }),
+  );
+  expect(t.fake.toolCalls.at(-2)?.result).toMatchObject(denied);
+  t.fake.enqueue(script().hang(), { agent: 'aw-slides' });
+  await confirm(await pending());
+  expect(t.fake.toolCalls.at(-1)?.result).toMatchObject(denied);
+  const deck = (await t.call(listCollaborationsOp, { id })).body.items.find((item) => item.kind === EntityKind.Deck);
+  if (!deck) throw new Error('Missing deck');
+  expect(deck.seq).toBe(user.seq);
+  expect((await t.call(collaborationSourceOp, { kind: EntityKind.Deck, id: deck.id })).body.source).toEqual({
+    conversationId: id,
+    seq: user.seq,
+    available: true,
+  });
+});
+
+it('撤权时发起的下一张确认卡不会在重新启用后恢复旧选择', async () => {
+  const first = await start();
+  expect((await t.call(setSkillScopeOp, { id: skillId, assistantEnabled: false, bindings: [] })).status).toBe(200);
+  await confirm(first, requestChange(load()));
+  expect(t.fake.toolCalls.at(-2)?.result).toMatchObject(denied);
+  expect((await t.call(setSkillScopeOp, { id: skillId, assistantEnabled: true, bindings: [] })).status).toBe(200);
+  await confirm(await pending());
+  expect(t.fake.toolCalls.at(-1)?.result).toMatchObject(denied);
 });
 
 it.each(['继续', '已撤权', '新消息', '混合委派', '重复回执'])('连续两次确认，第二步%s', async (scenario) => {

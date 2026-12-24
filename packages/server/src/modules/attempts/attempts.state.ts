@@ -2,7 +2,7 @@ import {
   AppError,
   type AttemptDTO,
   type AttemptEvent,
-  type AttemptKind,
+  AttemptKind,
   type AttemptSummaryDTO,
   attemptMachine,
   ErrorCode,
@@ -112,6 +112,7 @@ export type AttemptSignal = {
 };
 
 export type AttemptStateDeps = {
+  assertTaskDirectory(taskId: string, directory: string): void;
   settings: SettingsService;
   db: Db;
   unit: UnitOfWork;
@@ -136,6 +137,7 @@ export const systemEntry = (event: TranscriptSystemEvent, detail?: string): NewT
 
 /** What the attempt service and its session reactions share: records, live sessions and the transition helper. */
 export function createAttemptState({
+  assertTaskDirectory,
   db,
   unit,
   clock,
@@ -157,6 +159,12 @@ export function createAttemptState({
     const attempt = repo.find(id);
     if (attempt === undefined) throw new AppError(ErrorCode.AttemptNotFound, `No attempt ${id}`, { id });
     return attempt;
+  }
+
+  function assertCheckout(attempt: Attempt) {
+    // 只读委派有独立的冻结快照目录，其他正式任务尝试必须仍处于原任务检出。
+    if (attempt.taskId !== null && attempt.kind !== AttemptKind.Delegation)
+      assertTaskDirectory(attempt.taskId, attempt.directory);
   }
 
   function toSummary({
@@ -238,6 +246,7 @@ export function createAttemptState({
     live,
     progress,
     mustFind,
+    assertCheckout,
     publish,
     signal,
     sessionOf,
@@ -317,7 +326,9 @@ export function createAttemptState({
     /** Sends a message to the session and records it as ours. */
     async send(session: LiveSession, text: string, messageId?: string, images?: readonly PromptImage[]): Promise<void> {
       session.idle = false;
-      transcripts.append(mustFind(session.attemptId), [{ kind: TranscriptEntryKind.UserMessage, data: { text } }]);
+      const attempt = mustFind(session.attemptId);
+      assertCheckout(attempt);
+      transcripts.append(attempt, [{ kind: TranscriptEntryKind.UserMessage, data: { text } }]);
       const system = session.skills.prompt
         ? await session.skills.prompt(session.system ?? '', {
             sessionId: session.sessionId,
@@ -331,6 +342,7 @@ export function createAttemptState({
           })
         : session.system;
       if (settings.get('ai.contextEngine')) session.pendingPrompt = { text, images };
+      if (session.skills.prompt) assertCheckout(attempt);
       await opencode.prompt({
         ...(messageId === undefined ? {} : { messageId }),
         sessionId: session.sessionId,
@@ -349,7 +361,9 @@ export function createAttemptState({
       text: string,
       { messageId, signal }: { messageId?: string; signal?: AbortSignal } = {},
     ): Promise<void> {
-      transcripts.append(mustFind(session.attemptId), [{ kind: TranscriptEntryKind.UserMessage, data: { text } }]);
+      const attempt = mustFind(session.attemptId);
+      assertCheckout(attempt);
+      transcripts.append(attempt, [{ kind: TranscriptEntryKind.UserMessage, data: { text } }]);
       const deadline = new AbortController();
       const cancel = clock.schedule(session.timeoutMs, () => deadline.abort(new Error('Session command timed out')));
       try {

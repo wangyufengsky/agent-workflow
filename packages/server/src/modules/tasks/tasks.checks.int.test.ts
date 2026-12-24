@@ -7,14 +7,16 @@ import {
   getTaskOp,
   listInboxOp,
   retryTaskOp,
+  ServerEventType,
   skipCheckOp,
   type TaskDetailDTO,
   updateCheckCommandOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject, createTask, taskReaches } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
@@ -44,6 +46,47 @@ const fixNode = (task: TaskDetailDTO) => {
   return node;
 };
 const fixSessions = () => t.fake.sessions.filter((s) => s.agent === 'aw-executor' && s.title.endsWith('· 修复'));
+
+it('创建执行会话期间切换任务分支，不发提示也不触发重复执行', async () => {
+  const { project, repo } = await addProject(t);
+  const create = t.fake.createSession.bind(t.fake);
+  vi.spyOn(t.fake, 'createSession').mockImplementationOnce(async (input) => {
+    const session = await create(input);
+    await repo.git('-C', input.directory, 'switch', '-c', 'unrelated');
+    return session;
+  });
+  const ended = waitForEvent(
+    t.app.events,
+    ServerEventType.AttemptUpdated,
+    ({ attempt }) => attempt.status === 'running' || attempt.status === 'failed',
+  );
+  await createTask(t, { projectId: project.id, workflow: 'bugfix' });
+  expect((await ended).attempt.status).toBe('failed');
+  expect(t.fake.sessions).toHaveLength(1);
+  expect(t.fake.prompts).toHaveLength(0);
+});
+
+it('验收命令切换任务分支后不启动复核，也不把本轮文件自动提交给其他分支', async () => {
+  const { project, repo } = await addProject(t, { checkCommand: 'git switch -c unrelated' });
+  const head = await repo.git('rev-parse', 'HEAD');
+  t.fake.enqueue(script().callTool('submit_result', { summary: '已定位' }), { title: '定位根因' });
+  t.fake.enqueue(script().edit('fix.txt', 'pending').callTool('submit_result', { summary: '已修复' }), {
+    title: '· 修复',
+  });
+  t.fake.enqueue(passReview(), { agent: 'aw-reviewer' });
+  const ended = waitForEvent(
+    t.app.events,
+    ServerEventType.NodeUpdated,
+    ({ node }) => node.key === 'fix' && (node.status === 'failed' || node.status === 'done'),
+  );
+  const task = await createTask(t, { projectId: project.id, workflow: 'bugfix' });
+  expect.soft((await ended).node.status).toBe('failed');
+  expect.soft(t.fake.sessions.some((session) => session.agent === 'aw-reviewer')).toBe(false);
+  expect.soft(await repo.git('rev-parse', 'unrelated')).toBe(head);
+  const tree = t.app.services.worktrees.findByTask(task.id);
+  if (!tree) throw new Error('Missing task checkout');
+  expect(await repo.git('-C', tree.path, 'status', '--porcelain')).toBe('?? fix.txt');
+});
 
 describe('检查命令因环境无法运行（D116）', () => {
   it('不发回 AI、不消耗次数，任务停下说明原因；环境修好后重试只重新检查，不重跑 AI', async () => {

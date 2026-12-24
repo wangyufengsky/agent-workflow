@@ -13,6 +13,7 @@ import {
   isDesignAttemptKind,
   MCP_TOOL_PREFIX,
   McpToolName,
+  PermissionDecision,
   PermissionMode,
   TranscriptSystemEvent,
 } from '@aw/shared';
@@ -258,6 +259,7 @@ export function watchSessions(
       });
       const result = decision instanceof Promise ? await decision : decision;
       if (signal.aborted) return;
+      if (result.reply && result.reply !== PermissionDecision.Reject) state.assertCheckout(attempt);
       if (result.reason)
         record(attempt, [
           systemEntry(

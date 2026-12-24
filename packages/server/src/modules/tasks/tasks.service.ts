@@ -906,7 +906,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     stopPerformancePreparations: lifecycle.stopPerformancePreparations,
     finishRunning: results.finishRunning,
     failRunning: results.failRunning,
-    runContext: (taskId: string) => state.runContext(state.get(taskId)),
+    scheduledContext: (taskId: string) => state.scheduledContext(state.get(taskId)),
     /** Startup: deliveries cut short go back to review, preparations continue (03 §2.1). */
     recover(): void {
       delivery.recover();

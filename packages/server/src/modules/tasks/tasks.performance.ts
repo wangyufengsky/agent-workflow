@@ -17,6 +17,7 @@ import { locateShell, runGit } from '../git/index.ts';
 import type { NodeRunContext } from '../nodes/index.ts';
 
 const ARCHIVE_PREFIX = 'perf-diagnose-';
+type Checkout = Pick<NodeRunContext, 'directory' | 'assertCheckout'>;
 
 export async function assertCleanDiagnosis(directory: string, commit: string): Promise<void> {
   const { stdout: head } = await runGit(['rev-parse', 'HEAD'], { cwd: directory });
@@ -28,7 +29,7 @@ export async function assertCleanDiagnosis(directory: string, commit: string): P
 
 export async function collectPerformanceMetrics(
   runsPath: string,
-  directory: string,
+  checkout: Checkout,
   commit: string,
   command: string,
   signal: AbortSignal,
@@ -42,7 +43,7 @@ export async function collectPerformanceMetrics(
       'The last performance run was interrupted; retry explicitly',
     );
   }
-  const output = await collectPerformanceRound(runsPath, directory, commit, command, 1, signal, env, ARCHIVE_PREFIX);
+  const output = await collectPerformanceRound(runsPath, checkout, commit, command, 1, signal, env, ARCHIVE_PREFIX);
   return JSON.stringify(
     { commit, round: output.round, reachedThreshold: output.exitCode === 0, metrics: output.metrics },
     null,
@@ -52,7 +53,7 @@ export async function collectPerformanceMetrics(
 
 export async function collectPerformanceRound(
   runsPath: string,
-  directory: string,
+  checkout: Checkout,
   commit: string,
   command: string,
   round: number,
@@ -60,6 +61,8 @@ export async function collectPerformanceRound(
   env: NodeJS.ProcessEnv,
   archivePrefix: string,
 ): Promise<PerformanceRound> {
+  const { directory, assertCheckout } = checkout;
+  assertCheckout();
   await assertCleanDiagnosis(directory, commit);
   await mkdir(runsPath, { recursive: true });
   const shell = await locateShell(env);
@@ -68,6 +71,7 @@ export async function collectPerformanceRound(
   const file = join(archive, 'metrics.json');
   try {
     signal.throwIfAborted();
+    assertCheckout();
     // 参数由 shell 的位置参数传入，路径和提交 ID 不参与解释。
     const result = await execa(
       shell,
@@ -83,6 +87,7 @@ export async function collectPerformanceRound(
       },
     );
     signal.throwIfAborted();
+    assertCheckout();
     await assertCleanDiagnosis(directory, commit);
     const exitCode = result.exitCode;
     if (exitCode !== 0 && exitCode !== 1) {
@@ -135,7 +140,7 @@ export async function runPerformanceOptimization(
     rounds.push(
       await collectPerformanceRound(
         join(args.dataDir, 'runs', ctx.taskId),
-        ctx.directory,
+        ctx,
         commit,
         scope.perfCommand,
         round,
@@ -145,9 +150,14 @@ export async function runPerformanceOptimization(
       ),
     );
   }
-  const command = scope.checkCommand === null ? null : await args.check(ctx.directory, scope.checkCommand, args.signal);
+  const command =
+    scope.checkCommand === null
+      ? null
+      : await args.check(ctx.directory, scope.checkCommand, args.signal, ctx.assertCheckout);
   await assertCleanDiagnosis(ctx.directory, commit);
+  ctx.assertCheckout();
   const cases = await args.cases(commit, scope.behavior);
+  ctx.assertCheckout();
   await assertCleanDiagnosis(ctx.directory, commit);
   return { commit, rounds, command, cases };
 }

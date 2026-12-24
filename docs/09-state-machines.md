@@ -243,6 +243,8 @@ stateDiagram-v2
 
 ## 6. Worktree
 
+PR 反馈恢复前如检出被占用，任务仍为 `completed`，工作树仍为 `removed`。代码交付后自动移除时遇到新改动，任务保持 `completed`，工作树按既有移除失败事件进入 `error`，保留目录供处理。
+
 <!-- fsm:worktree 由 pnpm gen:fsm-docs 生成，勿手改 -->
 ```mermaid
 stateDiagram-v2

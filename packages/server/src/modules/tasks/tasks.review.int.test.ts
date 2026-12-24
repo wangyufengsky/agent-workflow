@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -272,6 +272,55 @@ describe('PR 审查意见回流（21）', () => {
       [ReviewCommentKind.General, null, null, 'Looks fine otherwise', true],
     ]);
   });
+
+  it.each(['branch', 'directory'] as const)(
+    'PR 反馈恢复前检出被占用，不快进用户分支也不接管原路径 %s',
+    async (holder) => {
+      const { origin, repo, task, branch, worktree } = await deliveredAsPullRequest({
+        provider: 'github',
+        repo: 'acme/shop',
+      });
+      hosting.addComment(branch, { author: 'alice', body: 'Please revise.' });
+      const { body: comments } = await t.call(reviewCommentsOp, { id: task.id });
+      const commentIds = comments.items.map((item) => item.id);
+      const updated = await reviewerCommits(origin, branch, 'greet.ts', 'export const greet = "new suggestion";\n');
+      const marker = join(worktree, 'user.txt');
+      if (holder === 'branch') await repo.git('switch', branch);
+      else {
+        await mkdir(worktree);
+        await writeFile(marker, 'keep');
+      }
+      const local = await repo.git('show-ref', '--heads');
+      const count = t.fake.prompts.length;
+      const response = await t.call(reviseFromReviewOp, { id: task.id, commentIds });
+      expect.soft(await repo.git('show-ref', '--heads')).toBe(local);
+      expect.soft(await repo.git('status', '--porcelain')).toBe('');
+      expect.soft(response.raw.json()).toMatchObject({
+        error:
+          holder === 'branch'
+            ? { code: ErrorCode.GitBranchInUse, details: { branch, path: repo.path } }
+            : { code: ErrorCode.AssistantWorkspaceUnavailable, details: { taskId: task.id } },
+      });
+      expect((await t.call(getTaskOp, { id: task.id })).body).toMatchObject({
+        status: 'completed',
+        git: { worktreeStatus: 'removed' },
+      });
+      expect(t.fake.prompts).toHaveLength(count);
+      if (holder === 'directory') {
+        expect(await readFile(marker, 'utf8')).toBe('keep');
+        await rename(worktree, `${worktree}.previous`);
+        await repo.git('branch', '-m', branch, 'previous-task-tip');
+      } else {
+        expect(existsSync(worktree)).toBe(false);
+        await repo.git('switch', 'main');
+      }
+      t.fake.enqueue(script().hang(), { title: '· 按审查意见修改' });
+      const restored = await t.call(reviseFromReviewOp, { id: task.id, commentIds });
+      expect(restored.body).toMatchObject({ status: 'running', git: { worktreeStatus: 'ready' } });
+      expect(await repo.git('-C', worktree, 'rev-parse', 'HEAD')).toBe(updated);
+      expect(await repo.git('-C', worktree, 'branch', '--show-current')).toBe(branch);
+    },
+  );
 
   it('PR 已关闭、意见已不在、分支两边分叉时不做任何改动', async () => {
     const { origin, repo, task, branch } = await deliveredAsPullRequest({ provider: 'github', repo: 'acme/shop' });
