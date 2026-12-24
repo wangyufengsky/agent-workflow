@@ -1,0 +1,160 @@
+import { ASSISTANT_SKILLS } from '@aw/builtin';
+import { AppError, assistantToolName, ErrorCode, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
+import { APP_GUIDES } from './assistant.tool-guides.app.ts';
+import { CODE_GUIDES } from './assistant.tool-guides.code.ts';
+import { DOCUMENTS_GUIDES } from './assistant.tool-guides.documents.ts';
+import { presentGuide, presentMatches } from './assistant.tool-guides.present.ts';
+import { compileSkills, projectGuides } from './assistant.tool-guides.skills.ts';
+import { TASKS_GUIDES } from './assistant.tool-guides.tasks.ts';
+import type {
+  GuideDescription,
+  GuideGroup,
+  GuideSearchResult,
+  GuideSkill,
+  GuideTool,
+  ToolGuideScope,
+} from './assistant.tool-guides.types.ts';
+
+export type { GuideDescription, GuideSearchResult, ToolGuideScope } from './assistant.tool-guides.types.ts';
+
+const DEFINITIONS = [...CODE_GUIDES, ...TASKS_GUIDES, ...DOCUMENTS_GUIDES, ...APP_GUIDES];
+
+function linkTools(tools: readonly GuideTool[]) {
+  const byName = new Map<string, GuideTool>();
+  const keys = new Set<string>(ASSISTANT_SKILLS);
+  for (const tool of tools) {
+    const key = tool.name.toLowerCase();
+    if (!key.trim() || !tool.description?.trim() || keys.has(key))
+      throw new Error(`Invalid or duplicate application tool: ${tool.name}`);
+    keys.add(key);
+    byName.set(tool.name, tool);
+  }
+  const covered = new Set<string>();
+  const groups = DEFINITIONS.map((group): GuideGroup => {
+    const key = group.name.toLowerCase();
+    if (keys.has(key) || !key || !group.description.trim() || !group.tools.length)
+      throw new Error(`Invalid or duplicate application guide: ${group.name}`);
+    keys.add(key);
+    const members = group.tools.map((member) => {
+      const name = typeof member === 'string' ? member : assistantToolName(member.id);
+      const tool = byName.get(name);
+      if (!tool || covered.has(name)) throw new Error(`Invalid or duplicate reference to ${name} in ${group.name}`);
+      covered.add(name);
+      return tool;
+    });
+    return { ...group, tools: members };
+  });
+  for (const name of byName.keys()) if (!covered.has(name)) throw new Error(`Application tool has no guide: ${name}`);
+  return { groups, covered };
+}
+
+type Topic = {
+  name: string;
+  description: string;
+  groups: GuideGroup[];
+  skill?: string;
+  tool?: GuideTool;
+};
+
+function score(group: GuideGroup, query: string) {
+  const words = new Set(query.match(/[a-z0-9]+/g));
+  const keywords = new Set(
+    [group.name.replaceAll('-', ' '), group.aliases, group.description]
+      .join(' ')
+      .toLowerCase()
+      .match(/[a-z0-9\p{Script=Han}]+/gu),
+  );
+  let rank = 0;
+  for (const word of keywords) {
+    if (word.length < 2) continue;
+    if (/^[a-z0-9]+$/.test(word)) {
+      if (
+        words.has(word) &&
+        !['in', 'or', 'for', 'the', 'and', 'to', 'at', 'an', 'its', 'of', 'on', 'with'].includes(word)
+      )
+        rank += 3;
+    } else if (query.includes(word)) rank += word.length;
+    else if (query.length >= 2 && word.includes(query)) rank++;
+  }
+  return rank;
+}
+
+function select(query: string, groups: GuideGroup[], projection: ReturnType<typeof projectGuides>): Topic[] {
+  const key = query.trim().toLowerCase();
+  const groupTopic = (group: GuideGroup): Topic => ({
+    name: group.name,
+    description: group.description,
+    groups: [group],
+  });
+  if (!key) return groups.map(groupTopic);
+  for (const group of groups) {
+    if (group.name === key) return [groupTopic(group)];
+    const tool = group.tools.find((tool) => {
+      const name = tool.name.toLowerCase();
+      return name === key || MCP_ASSISTANT_TOOL_PREFIX + name === key;
+    });
+    if (tool)
+      return [
+        {
+          name: tool.name,
+          description: projection.safeText(tool.description?.split(/(?<=[.!?]) /)[0] ?? '') || group.description,
+          groups: [group],
+          tool,
+        },
+      ];
+  }
+  const skillTopic = (name: string, linked: GuideGroup[]): Topic => ({
+    name,
+    description: linked.map((group) => group.description).join(' / '),
+    groups: linked,
+    skill: name,
+  });
+  const exact = projection.methods.get(key);
+  if (exact) return [skillTopic(key, exact)];
+  // 隐藏、拼错、其他通道的完整标识都不降级到相似能力。
+  if (/^[a-z0-9]+[_.-][\w.*-]+$/i.test(key)) return [];
+  const ranked = groups
+    .map((group) => ({ group, rank: score(group, key) }))
+    .filter(({ rank }) => rank > 0)
+    .sort((a, b) => b.rank - a.rank)
+    .map(({ group }) => group);
+  const related = [...projection.methods].filter(([, linked]) => linked.some((group) => ranked.includes(group)));
+  return [...ranked.map(groupTopic), ...related.map(([name, linked]) => skillTopic(name, linked))];
+}
+
+function unavailable(): never {
+  throw new AppError(ErrorCode.McpToolNotAllowed, 'Application tool or guide is unavailable');
+}
+
+/** 只接收原注册表的公开定义和内置文档。每次查询都用调用现场的可见集合，无执行入口或跨轮权限缓存。 */
+export function createToolGuides(tools: readonly GuideTool[], skills: readonly GuideSkill[]) {
+  const { groups, covered } = linkTools(tools);
+  const sources = compileSkills(skills, groups, covered);
+  function find(query: string, scope: ToolGuideScope) {
+    const visible = groups
+      .map((group) => ({ ...group, tools: group.tools.filter((tool) => scope.visible.has(tool.name)) }))
+      .filter((group) => group.tools.length);
+    const projection = projectGuides(visible, sources, covered, scope);
+    return { topics: select(query, visible, projection), ...projection };
+  }
+  return {
+    coverage: () => [...covered].sort(),
+    search(query: string, scope: ToolGuideScope): GuideSearchResult {
+      const { topics } = find(query, scope);
+      return presentMatches(
+        topics.map(({ name, description }) => ({ name, description })),
+        !query.trim(),
+        scope.maxBytes,
+      );
+    },
+    describe(query: string, scope: ToolGuideScope): GuideDescription {
+      if (!query.trim()) return unavailable();
+      const { topics, method, safeText } = find(query, scope);
+      const topic = topics[0];
+      if (!topic) return unavailable();
+      const skill = topic.skill ?? topic.groups[0]?.skill?.[0];
+      const body = skill && !topic.tool ? method(skill, topic.groups) : '';
+      return presentGuide(topic.groups, topic.tool, body, safeText, scope);
+    },
+  };
+}
