@@ -24,6 +24,7 @@ import { designQuery } from '../designs/designs.queries.ts';
 import { gitReviewQuery } from '../git/git.queries.ts';
 import { knowledgeConversationQuery } from '../knowledge/knowledge.queries.ts';
 import { ModelPicker } from '../knowledge/model-picker.tsx';
+import { type CodeChoice, CodeSourcePicker, codeSource } from '../projects/code-source.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { taskQuery } from '../tasks/tasks.queries.ts';
@@ -126,6 +127,8 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
   const fromMaterial = projectHint ?? prefillTask.data?.project.id ?? prefillConversation.data?.project.id ?? null;
   const projectId =
     chosenProject === undefined ? (source?.data === undefined ? fromMaterial : source.data.projectId) : chosenProject;
+  const [choice, setChoice] = useState<CodeChoice>();
+  const location = codeSource(projectId, choice);
   const comparison = prefillReview.data?.target === GitReviewTarget.Compare;
   const brief =
     briefDraft ?? (isDesign ? C.designBrief : isReview ? (comparison ? C.comparisonBrief : C.reviewBrief) : '');
@@ -148,7 +151,7 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
     create.mutate(
       {
         brief: brief.trim(),
-        ...(projectId === null ? {} : { projectId }),
+        ...(projectId === null ? {} : { projectId, ...location }),
         materials,
         ...(autoCount ? {} : { slideCount: count }),
         theme,
@@ -201,6 +204,9 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
           linkedTitle={prefillDesign.data?.title ?? prefillReview.data?.label}
           comparison={comparison}
         />
+        {projectId && (
+          <CodeSourcePicker projectId={projectId} workspaceId={location.workspaceId} onChange={setChoice} />
+        )}
         {hasLinkedMaterial && source?.isError && (
           <ErrorState error={source.error} onRetry={() => void source.refetch()} />
         )}

@@ -1,4 +1,6 @@
 import {
+  type CodeLocation,
+  codeLocationSchema,
   type DeckMaterialKind,
   type DeckUnderstanding,
   deckMaterialKindSchema,
@@ -32,7 +34,11 @@ export type Slide = Omit<SlideRow, 'layout' | 'points' | 'content' | 'previous'>
   content: SlideContent | null;
   previous: SlideVersion | null;
 };
-export type Run = Omit<RunRow, 'targets' | 'done'> & { targets: string[]; done: string[] };
+export type Run = Omit<RunRow, 'codeLocation' | 'targets' | 'done'> & {
+  targets: string[];
+  done: string[];
+  codeLocation: CodeLocation | null;
+};
 export type Material = Omit<MaterialRow, 'kind'> & { kind: DeckMaterialKind };
 
 const idsSchema = z.array(z.string());
@@ -53,8 +59,9 @@ const toSlide = ({ layout, points, content, previous, ...row }: SlideRow): Slide
   content: content === null ? null : json(slideContentSchema, content),
   previous: previous === null ? null : json(versionSchema, previous),
 });
-const toRun = ({ targets, done, ...row }: RunRow): Run => ({
+const toRun = ({ targets, done, codeLocation, ...row }: RunRow): Run => ({
   ...row,
+  codeLocation: codeLocation === null ? null : json(codeLocationSchema, codeLocation),
   targets: json(idsSchema, targets),
   done: json(idsSchema, done),
 });
@@ -182,7 +189,13 @@ export function createDecksRepo(db: DbExecutor) {
       if (ids.length > 0) db.delete(s).where(inArray(s.id, ids)).run();
     },
 
-    insertRun(run: Run): void {
+    recordLocation(attemptId: string, location: CodeLocation) {
+      db.update(r)
+        .set({ codeLocation: JSON.stringify(location) })
+        .where(eq(r.attemptId, attemptId))
+        .run();
+    },
+    insertRun(run: Omit<Run, 'codeLocation'>): void {
       db.insert(r)
         .values({ ...run, targets: JSON.stringify(run.targets), done: JSON.stringify(run.done) })
         .run();

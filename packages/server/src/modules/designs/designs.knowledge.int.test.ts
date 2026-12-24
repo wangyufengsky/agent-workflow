@@ -33,6 +33,7 @@ function design(id: string, updatedAt: number, dirty = false, commitSha: string 
     id,
     projectId,
     title: id,
+    workspaceId: null,
     depth: DesignDepth.Standard,
     templateKey: 'general',
     templateSnapshot: {

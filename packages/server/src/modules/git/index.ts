@@ -1,3 +1,4 @@
+export { type BoundCheckout, type BoundCheckoutDeps, boundCheckout, specialistLaunch } from './git.bound-checkout.ts';
 export {
   assertWritableCheckout,
   checkoutIdentity,

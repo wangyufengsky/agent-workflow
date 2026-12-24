@@ -24,6 +24,8 @@ export const decksTable = sqliteTable(
   'decks',
   {
     id: text('id').primaryKey(),
+    /** 代码来源不随工作区释放置空，防止历史对象回退到项目主目录。 */
+    workspaceId: text('workspace_id'),
     /** The project whose code the AI may read; the PPT stays when the project is deleted. */
     projectId: text('project_id').references(() => projectsTable.id, { onDelete: 'set null' }),
     title: text('title').notNull(),
@@ -98,6 +100,7 @@ export const deckRunsTable = sqliteTable(
       .references(() => decksTable.id, { onDelete: 'cascade' }),
     /** Order within the PPT, from 1. */
     seq: integer('seq').notNull(),
+    codeLocation: text('code_location'),
     attemptId: text('attempt_id')
       .notNull()
       .references(() => attemptsTable.id),

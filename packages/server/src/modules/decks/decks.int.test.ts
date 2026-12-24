@@ -1,8 +1,10 @@
 import { existsSync, realpathSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   ARTIFACT_WORKFLOW_KEY,
   AssistantPage,
+  askKnowledgeOp,
   createConversationOp,
   createDeckOp,
   type DeckDTO,
@@ -17,6 +19,7 @@ import {
   listDecksOp,
   McpToolName,
   readonlyBashRules,
+  releaseDevelopmentWorkspaceOp,
   restoreSlideOp,
   reviseOutlineOp,
   reviseSlidesOp,
@@ -36,6 +39,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { expectAttemptPermissions } from '../../../test/helpers/attempt-permissions.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { isolatedWorkspace } from '../../../test/helpers/specialist-workspace.ts';
 import { addProject, createTask, taskInReview, taskReaches } from '../../../test/helpers/tasks.ts';
 
 const WRITER = { agent: 'aw-slides' };
@@ -492,4 +496,85 @@ describe('PPT', () => {
     expect((await t.call(getDeckOp, { id: deck.id })).body).toMatchObject({ error: { code: ErrorCode.DeckNotFound } });
     expect(existsSync(transcript)).toBe(false);
   });
+});
+
+it('文稿固定初次指定的代码工作区，续写不跟随其他工作区，释放不清空资料或重定向模型', async () => {
+  const { project } = await addProject(t);
+  const workspace = await isolatedWorkspace(t, project.id);
+  const brief = '向同事介绍项目';
+  const materials = [{ kind: 'text' as const, content: '当时冻结的资料' }];
+  const deck = await outlined({ brief, projectId: project.id, workspaceId: workspace.id, materials });
+  expect(deck).toMatchObject({ workspaceId: workspace.id, project: { id: project.id } });
+  expect(t.fake.sessions.at(-1)?.directory).toBe(workspace.directory);
+  const { dataDir, fake } = t;
+  await t.close();
+  t = await createTestApp({ dataDir, fake });
+  await isolatedWorkspace(t, project.id);
+  t.fake.enqueue(outlineTurn(), WRITER);
+  const revise = () => t.call(reviseOutlineOp, { id: deck.id, instruction: '补充细节' });
+  await work(revise);
+  expect(t.fake.prompts.at(-1)?.directory).toBe(workspace.directory);
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: workspace.id })).status).toBe(204);
+  expect((await revise()).body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  const updated = await t.call(updateDeckOp, { id: deck.id, title: '供团队内部使用' });
+  expect(updated.body).toMatchObject({ title: '供团队内部使用', materials: deck.materials, workspaceId: workspace.id });
+  expect(updated.body.runs).toHaveLength(2);
+  expect(t.fake.prompts).toHaveLength(2);
+});
+
+it('工作区不改变文稿项目归属，跨项目、缺少归属与失去配置授权均在创建前失败', async () => {
+  const { project } = await addProject(t);
+  const other = await addProject(t);
+  const workspace = await isolatedWorkspace(t, project.id);
+  const input = { brief: '整理报告', workspaceId: workspace.id };
+  expect((await t.call(createDeckOp, input)).status).toBe(400);
+  const misplaced = { brief: input.brief, projectId: project.id, target: { workspaceId: workspace.id } };
+  expect((await t.call(createDeckOp, misplaced)).status).toBe(400);
+  expect((await t.call(createDeckOp, { ...input, projectId: other.project.id })).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+  });
+  await writeFile(join(workspace.directory, 'opencode.json'), '{}');
+  expect((await t.call(createDeckOp, { ...input, projectId: project.id })).body).toMatchObject({
+    error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+  });
+  expect((await t.call(listDecksOp, {})).body.items).toEqual([]);
+  expect(t.fake.prompts).toHaveLength(0);
+});
+
+it('文稿从已释放工作区的问答快照推断项目，写作者只在另行指定的工作区读取代码', async () => {
+  const { project } = await addProject(t, { files: { 'src/price.ts': 'original\n' } });
+  const research = await isolatedWorkspace(t, project.id);
+  const code = await isolatedWorkspace(t, project.id);
+  await writeFile(join(research.directory, 'src/price.ts'), 'saved evidence\n');
+  await writeFile(join(code.directory, 'src/price.ts'), 'current code\n');
+  t.fake.enqueue(
+    script().callTool('submit_answer', {
+      answer: '当时的计价实现见 [1]',
+      citations: [{ type: 'file', path: 'src/price.ts', start_line: 1, end_line: 1 }],
+    }),
+    { agent: 'aw-researcher' },
+  );
+  const question = await t.call(askKnowledgeOp, {
+    projectId: project.id,
+    workspaceId: research.id,
+    question: '计价规则',
+  });
+  expect(question.status).toBe(201);
+  await t.fake.settled();
+  await writeFile(join(research.directory, 'src/price.ts'), 'original\n');
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: research.id })).status).toBe(204);
+  const deck = await outlined({
+    brief: '对比历史资料与现有代码',
+    workspaceId: code.id,
+    materials: [{ kind: 'knowledge', conversationId: question.body.id }],
+  });
+  expect(deck).toMatchObject({
+    project: { id: project.id },
+    workspaceId: code.id,
+    materials: [{ kind: 'knowledge', refId: question.body.id }],
+  });
+  const prompt = t.fake.prompts.at(-1);
+  expect(prompt?.directory).toBe(code.directory);
+  expect(prompt?.text).toContain('saved evidence');
+  expect(prompt?.text).not.toContain('current code');
 });

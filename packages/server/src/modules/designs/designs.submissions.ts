@@ -18,7 +18,7 @@ import type { Clock } from '../../core/clock.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { AttemptsService } from '../attempts/index.ts';
 import type { DatabasesService } from '../databases/index.ts';
-import type { ProjectsService } from '../projects/index.ts';
+import type { BoundCheckoutDeps } from '../git/index.ts';
 import { replaceSectionContent, snapshotSection } from './designs.content.ts';
 import {
   commitDesignUpdateSection,
@@ -37,7 +37,7 @@ import { validateDesignOutline, validateDesignReview, validateDesignSection } fr
 type Dependencies = {
   repo: ReturnType<typeof createDesignsRepo>;
   attempts: Pick<AttemptsService, 'get' | 'markSubmitted' | 'projectOf'>;
-  projects: Pick<ProjectsService, 'getRecord'>;
+  workspaceDirectory: BoundCheckoutDeps['workspaceDirectory'];
   databases: Pick<DatabasesService, 'linkedIds' | 'forProject' | 'investigationGrant' | 'describeByLink'>;
   unit: UnitOfWork;
   clock: Clock;
@@ -51,7 +51,7 @@ function invalid(path: (string | number)[], message: string): never {
 export function createDesignSubmissions({
   repo,
   attempts,
-  projects,
+  workspaceDirectory,
   databases,
   unit,
   clock,
@@ -68,6 +68,12 @@ export function createDesignSubmissions({
       throw new AppError(ErrorCode.McpToolNotAllowed, 'This design no longer belongs to the project of this attempt');
     if (repo.listRuns(design.id).at(-1)?.attemptId !== attempt.id)
       throw new AppError(ErrorCode.McpAttemptUnresolved, 'A newer project design run is registered');
+    if (
+      !run.isIncremental &&
+      design.workspaceId !== null &&
+      workspaceDirectory(design.projectId, design.workspaceId) !== attempt.directory
+    )
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The design checkout changed');
     return { run, design, projectId: design.projectId };
   }
 
@@ -101,7 +107,7 @@ export function createDesignSubmissions({
   }
 
   function context(attempt: AttemptDTO, sectionId?: string) {
-    const { design, run, projectId } = activeRun(attempt);
+    const { design, run } = activeRun(attempt);
     const files = repo.listFiles(design.id);
     const section =
       sectionId !== undefined && run.targetSectionIds.includes(sectionId)
@@ -114,7 +120,7 @@ export function createDesignSubmissions({
         ? filesForDesignUpdateSection(section, frozen, files)
         : files.filter(({ relPath }) => inScope === undefined || inScope(relPath));
     return {
-      root: frozen === undefined ? projects.getRecord(projectId).repoPath : attempt.directory,
+      root: attempt.directory,
       files: authorized,
       targetSectionIds: run.targetSectionIds,
     };

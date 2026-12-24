@@ -16,6 +16,7 @@ import {
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
+import { type BoundCheckoutDeps, boundCheckout } from '../git/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import { inspectDesignProject } from './designs.features.ts';
 import type { createDesignsRepo, ProjectDesign } from './designs.repo.ts';
@@ -46,14 +47,15 @@ export function syncBuiltinDesignTemplates(
   });
 }
 
-type DesignTemplateDeps = {
+type DesignTemplateDeps = BoundCheckoutDeps & {
   repo: ReturnType<typeof createDesignsRepo>;
-  projects: Pick<ProjectsService, 'getRecord'>;
+  projects: Pick<ProjectsService, 'getRepository'>;
   clock: Clock;
   unit: UnitOfWork;
 };
 
-export function createDesignTemplates({ repo, projects, clock, unit }: DesignTemplateDeps) {
+export function createDesignTemplates(deps: DesignTemplateDeps) {
+  const { repo, projects, clock, unit } = deps;
   function requireTemplate(key: string): DesignTemplate {
     const template = repo.findTemplate(key);
     if (template === undefined)
@@ -72,10 +74,18 @@ export function createDesignTemplates({ repo, projects, clock, unit }: DesignTem
   }
 
   return {
-    async listTemplates({ projectId }: ListDesignTemplatesQuery): Promise<ListDesignTemplatesResponse> {
-      const suggested =
-        projectId === undefined ? null : await inspectDesignProject(projects.getRecord(projectId).repoPath);
-      return { items: repo.listTemplates(), suggested };
+    async listTemplates({ projectId, workspaceId }: ListDesignTemplatesQuery): Promise<ListDesignTemplatesResponse> {
+      if (projectId === undefined) {
+        if (workspaceId !== undefined)
+          throw new AppError(ErrorCode.ValidationFailed, 'A workspace requires a project', {
+            issues: [{ path: ['projectId'], message: 'Select the project that owns the workspace' }],
+          });
+        return { items: repo.listTemplates(), suggested: null };
+      }
+      const checkout = await boundCheckout(deps, { projectId, workspaceId });
+      const suggested = await inspectDesignProject(checkout?.directory ?? projects.getRepository(projectId).repoPath);
+      await checkout?.revalidate();
+      return { items: repo.listTemplates(), suggested, ...(workspaceId && { workspaceId }) };
     },
 
     createTemplate({ baseKey, ...fields }: CreateDesignTemplateRequest): DesignTemplate {
