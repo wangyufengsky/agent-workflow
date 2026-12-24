@@ -24,6 +24,12 @@ function nameOf(member: GuideMember) {
   return typeof member === 'string' ? member : assistantToolName(member.id);
 }
 
+/** 试点用与目录相同的业务清单。切换直连策略不改变可执行操作或权限。 */
+const pilot = new Set(
+  DEFINITIONS.filter((group) => group.name === 'git-review').flatMap((group) => group.tools.map(nameOf)),
+);
+export const isDeferred = (name: string) => pilot.has(name);
+
 function linkTools(tools: readonly GuideTool[]) {
   const byName = new Map<string, GuideTool>();
   const keys = new Set<string>(ASSISTANT_SKILLS);

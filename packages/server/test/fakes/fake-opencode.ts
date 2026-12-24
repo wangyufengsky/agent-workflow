@@ -7,6 +7,7 @@ import {
   assistantTodoSchema,
   ErrorCode,
   ExternalMcpStatus,
+  MCP_APP_CALL,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_CALL_ARG,
@@ -82,6 +83,9 @@ export function script() {
     /** Calls an assistant MCP tool (15 §3), likewise with the session id injected. */
     callAppTool: (name: string, args: Record<string, unknown> = {}) =>
       add({ type: 'callTool', server: 'assistant', name, args }),
+    /** 明确走按需路径，仍透过 MCP 服务端校验与投影。 */
+    callDeferredTool: (name: string, args: Record<string, unknown> = {}) =>
+      add({ type: 'callTool', server: 'assistant', name: MCP_APP_CALL, args: { name, args } }),
     /** `ask_user` (M3-08) through MCP. */
     ask: (args: { question: string; blocking: boolean; options?: string[]; default_assumption?: string }) =>
       add({ type: 'callTool', server: 'exec', name: 'ask_user', args }),
@@ -350,7 +354,9 @@ export function createFakeOpencode(clock = systemClock) {
           const input = {
             ...step.args,
             [MCP_SESSION_ARG]: sessionId,
-            ...(step.name === AssistantToolName.DelegateWork || step.name === AssistantToolName.SessionSpawn
+            ...(step.name === AssistantToolName.DelegateWork ||
+            step.name === AssistantToolName.SessionSpawn ||
+            step.name === MCP_APP_CALL
               ? { [MCP_CALL_ARG]: partId }
               : {}),
           };

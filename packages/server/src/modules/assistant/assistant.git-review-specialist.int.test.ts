@@ -8,6 +8,7 @@ import {
   cancelAssistantCallOp,
   confirmAssistantCallOp,
   createConversationOp,
+  DevelopmentWorkspaceKind,
   EntityKind,
   GitReviewTarget,
   getGitReviewOp,
@@ -16,6 +17,7 @@ import {
   listGitReviewsOp,
   McpToolName,
   OPENCODE_AGENT_NAME,
+  openDevelopmentConversationOp,
   PermissionMode,
   ServerEventType,
   sendAssistantMessageOp,
@@ -137,4 +139,36 @@ it('页面发起和读取已有报告不计入，助手生成的报告跨页和�
   expect(await list()).toEqual([item]);
   const other = (await t.call(createConversationOp, {})).body.id;
   expect((await t.call(listCollaborationsOp, { id: other })).body.items).toEqual([]);
+});
+
+it('助手指定隔离工作区时专员沿用该分支，主目录没有被补入历史', async () => {
+  const created = await t.call(openDevelopmentConversationOp, {
+    projectId,
+    kind: DevelopmentWorkspaceKind.Isolated,
+    branch: 'isolated-redemption',
+  });
+  const workspace = created.body.workspace;
+  if (!workspace) throw new Error('Missing isolated workspace');
+  await writeFile(join(workspace.directory, 'refund.ts'), 'isolated-refund = 3\n');
+  t.fake.enqueue(
+    reviewTool('gitReviews_start', {
+      id: projectId,
+      target: { kind: GitReviewTarget.Worktree, workspaceId: workspace.id },
+    }),
+  );
+  await send('只审查退款隔离工作区');
+  const [pending] = (await t.call(listConfirmationsOp, { id })).body.items;
+  if (!pending) throw new Error('Missing review approval');
+  expect(await list()).toEqual([]);
+  t.fake.enqueue(script().callTool(McpToolName.SubmitFindings, { summary: '隔离退款审查', findings: [] }), reviewer);
+  expect((await t.call(confirmAssistantCallOp, { id: pending.id })).body.result?.ok).toBe(true);
+  await t.fake.settled();
+  const [item] = await list();
+  if (!item) throw new Error('Missing isolated specialist');
+  const review = (await t.call(getGitReviewOp, { reviewId: item.id })).body;
+  expect(review).toMatchObject({ workspaceId: workspace.id, status: AttemptStatus.Succeeded, summary: '隔离退款审查' });
+  expect(item.title).toContain('isolated-redemption');
+  expect(item.title).not.toContain(workspace.directory);
+  expect(t.fake.sessions.find((s) => s.agent === reviewer.agent)?.directory).toBe(workspace.directory);
+  expect((await t.call(listCollaborationsOp, { id: created.body.id })).body.items).toEqual([]);
 });
