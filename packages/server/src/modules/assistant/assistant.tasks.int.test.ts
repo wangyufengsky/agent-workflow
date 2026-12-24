@@ -654,7 +654,7 @@ it('旧项目指向其他会话的受管检出，已释放来源不能借其解�
   const {
     body: { workspace: other },
   } = await t.call(openDevelopmentConversationOp, { projectId: project.id, kind: DevelopmentWorkspaceKind.Isolated });
-  if (!other || !other.branch) throw new Error('No other workspace');
+  if (!other?.branch) throw new Error('No other workspace');
   withDatabase((db) => {
     db.prepare('UPDATE projects SET repo_path=? WHERE id=?').run(other.directory, projectId);
     db.prepare('UPDATE assistant_workspaces SET repo_path=? WHERE id=?').run(other.directory, workspace.id);

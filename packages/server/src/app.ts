@@ -1139,7 +1139,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   attempts.service.recover();
   team.service.analyses.recover();
   nodes.service.recover();
-  worktrees.service.recover();
+  await worktrees.service.recover({
+    projects: projects.service,
+    hasWorkspace: assistant.service.development.hasDirectory,
+  });
   tasks.service.recover();
   initiatives.service.recover();
 

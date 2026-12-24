@@ -240,7 +240,7 @@ it('创建撤销分支期间同路径目录被替换，禁止将上一份工作�
   const preview = await t.call(previewAssistantHistoryOp, { ...input, redo: false });
   expect(preview.status).toBe(200);
   const fork = t.fake.forkSession.bind(t.fake);
-  const prior = repo.path + '.prior';
+  const prior = `${repo.path}.prior`;
   vi.spyOn(t.fake, 'forkSession').mockImplementationOnce(async (request) => {
     const res = await fork(request);
     await rename(repo.path, prior);
