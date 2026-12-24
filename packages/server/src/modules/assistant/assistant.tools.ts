@@ -152,6 +152,7 @@ export function createAssistantToolRegistry(
     builtin(): readonly BuiltinSkillDTO[];
     recordOf(id: string): Conversation;
     toolScope(c: Conversation, active: boolean): (name: string) => boolean;
+    acceptToolInput(c: Conversation): void;
     rejectAppCall(ref: AppCallRef): void;
     executeAppCall(call: VerifiedAppCall, run: () => Promise<unknown>): Promise<unknown>;
   },
@@ -266,6 +267,7 @@ export function createAssistantToolRegistry(
         if (!parsed.success) throw invalidArguments(parsed.error, ref ? definition(tool) : undefined);
         const invoke = async () => {
           signal?.throwIfAborted();
+          deps.acceptToolInput(conversation);
           return tool.handler(parsed.data, {
             conversation,
             signal,

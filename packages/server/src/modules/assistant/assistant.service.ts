@@ -197,6 +197,7 @@ type Turn = PeerTurn &
     confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
     abortPending: Promise<void> | null;
     submitted: PromiseWithResolvers<void>;
+    consumeInput?: () => void;
     id: number;
     outcome: TurnOutcome | null;
   };
@@ -877,9 +878,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       )
         throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Checkout changed while preparing the request');
     }
+    // 只消费本次确实提交的批次，等待期间的新消息留给下一轮。SSE 可能先于 HTTP 断开，
+    // 已收到本轮业务调用也能证明输入已送达，需在执行副作用之前落库。
+    const messageIds = queued.map((m) => m.id);
+    const consumeHandoff = continuation?.consumedAt === null;
+    if (messageIds.length || consumeHandoff) {
+      turn.consumeInput = () => {
+        unit.transact(() => {
+          repo.acknowledgeMessages(messageIds);
+          if (consumeHandoff) repo.consumeContinuation(id, clock.now());
+        });
+        delete turn.consumeInput;
+      };
+    }
     await prompt(c, sessionId, systemText, updates.join('\n\n'), model, turn, images);
-    repo.acknowledgeMessages(queued.map((m) => m.id));
-    if (continuation?.consumedAt === null) repo.consumeContinuation(id, clock.now());
+    turn.consumeInput?.();
   }
 
   async function prompt(
@@ -917,8 +930,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   let onTurnEnd: (id: string, status: AssistantTurnStatus, turn: PeerTurn, reason?: string) => void;
   function finishTurn(id: string, event: AssistantTurnEvent, reason?: string) {
     const state = liveOf(id);
-    const status = usage.finish(id, event);
-    if (status && state.turn && !state.deleting) onTurnEnd(id, status, state.turn, reason);
+    // 回合终态、委派结果与给父会话的待投递消息一起落库。
+    unit.transact(() => {
+      const status = usage.finish(id, event);
+      if (status && state.turn && !state.deleting) onTurnEnd(id, status, state.turn, reason);
+    });
   }
 
   function completeTurn(c: Conversation, turn: Turn, outcome: TurnOutcome): void {
@@ -1813,6 +1829,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (active) development.runtime(c);
       const kind = development.info(c.workspaceId).kind;
       return (name: string) => mayCall(name, kind, agent);
+    },
+    acceptToolInput(c: Conversation) {
+      const turn = live.get(c.id)?.turn;
+      if (
+        turn?.request &&
+        !turn.delegation.signal.aborted &&
+        c.opencodeSessionId &&
+        sessions.get(c.opencodeSessionId) === c.id
+      )
+        turn.consumeInput?.();
     },
     rejectAppCall: appProjection.rejected,
     executeAppCall(call: VerifiedAppCall, run: () => Promise<unknown>) {

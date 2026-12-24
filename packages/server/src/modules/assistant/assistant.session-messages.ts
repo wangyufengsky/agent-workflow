@@ -116,8 +116,8 @@ export class SessionPeers {
     };
   }
 
-  nextHop(id: string) {
-    const hop = (this.assistant.peerTurn(id)?.autoHop ?? 0) + 1;
+  nextHop(id: string, previous = this.assistant.peerTurn(id)?.autoHop ?? 0) {
+    const hop = previous + 1;
     if (hop > MAX_AUTO_PEER_TURNS)
       throw new AppError(
         ErrorCode.AssistantPeerTurnLimit,
@@ -152,10 +152,10 @@ export class SessionPeers {
   send(
     fromId: string,
     { targetSessionId, message, expectReply }: z.output<typeof sendInput>,
-    source?: { requestId: string; context?: string },
+    source?: { requestId?: string; context?: string; previousHop?: number },
   ) {
     const { unit, db, clock } = this.deps;
-    const autoHop = this.nextHop(fromId);
+    const autoHop = this.nextHop(fromId, source?.previousHop);
     const from = this.assistant.get(fromId);
     const other = this.target(fromId, targetSessionId);
     // 委派首条消息沿用请求 ID，离线停止时只撤回这一条。

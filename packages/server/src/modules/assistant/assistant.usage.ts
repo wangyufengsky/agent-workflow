@@ -103,10 +103,12 @@ export function createAssistantUsage(deps: {
     finish(id: string, event: AssistantTurnEvent) {
       const state = active.get(id);
       if (state === undefined) return;
-      state.cancel();
       const status = finishTurn(state.turn, event);
-      active.delete(id);
-      deps.onChange();
+      deps.unit.afterCommit(() => {
+        state.cancel();
+        active.delete(id);
+        deps.onChange();
+      });
       return status;
     },
     /** Turns using the model now: running, not waiting for the user or the model service. */

@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   type AssistantConversationDTO,
   AssistantPage,
@@ -15,6 +16,7 @@ import {
   listConversationsOp,
   listDelegationsOp,
   listTasksOp,
+  MAX_AUTO_PEER_TURNS,
   openDevelopmentConversationOp,
   PermissionMode,
   DevelopmentRole as Role,
@@ -508,3 +510,130 @@ it.each(['role', 'mode'])('中间委派结束后，仍在运行的孙级写入�
     change === 'role' ? { agent: { role: Role.Plan } } : { permissionMode: PermissionMode.Ask },
   );
 });
+
+it('父级收到委派回执并已调用业务，即使接受事件丢失，重启也不再发起新一轮', async () => {
+  await writeFile(join(repo.path, 'marker.txt'), '已处理回执');
+  const send = t.fake.promptAssistant.bind(t.fake);
+  const working = observed('已暂存回执标记');
+  const pendingAcceptance = new Promise<void>(() => {});
+  const delayed = vi.spyOn(t.fake, 'promptAssistant').mockImplementation((input) => {
+    const request = send(input);
+    return input.text.includes('委派证据-8417')
+      ? { ...request, accepted: pendingAcceptance, started: pendingAcceptance }
+      : request;
+  });
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '查资料' }));
+  t.fake.enqueue(script().text('委派证据-8417'));
+  t.fake.enqueue(
+    script()
+      .callDeferredTool('git_stage', { paths: ['marker.txt'] })
+      .text('已暂存回执标记')
+      .hang(),
+  );
+  await ask();
+  await working;
+  expect(await repo.git('show', ':marker.txt')).toBe('已处理回执');
+  expect((await jobs()).map((item) => item.outcome)).toEqual([Status.Completed]);
+  delayed.mockRestore();
+  const resumed = await restart();
+  if (chat(id).busy) await idle(id, 3);
+  expect(resumed().some((p) => p.text.includes('委派证据-8417'))).toBe(false);
+  expect(chat(id)).toMatchObject({ busy: false, usage: { turns: 2, latest: { status: Status.Interrupted } } });
+  expect(await messages()).toHaveLength(2);
+  expect(await repo.git('show', ':marker.txt')).toBe('已处理回执');
+});
+
+it.each(['自动回复', '主动发送', '仍在追问'])('升级时回合已完成但委派终态尚未写入 · %s', async (mode) => {
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '核实登记值' }));
+  const work = script();
+  const answer = '核实结果为 8071';
+  const question = mode === '仍在追问';
+  if (mode !== '自动回复')
+    work.callAppTool(Tool.SessionSend, {
+      targetSessionId: id,
+      message: question ? '请补充版本' : answer,
+      expectReply: question,
+    });
+  t.fake.enqueue(work.text(mode === '自动回复' ? answer : '已发送'));
+  await ask();
+  await idle(id, 2);
+  const task = await job('核实登记值');
+  const { dataDir, fake } = t;
+  await t.close();
+  // 还原旧版两个事务之间的副本。主动消息在子会话结束前已经独立送达，不应再次发送。
+  const raw = new DatabaseSync(join(dataDir, 'app.db'));
+  try {
+    raw
+      .prepare('UPDATE assistant_delegations SET outcome = NULL, finished_at = NULL, result = NULL WHERE id = ?')
+      .run(task.id);
+    if (mode === '自动回复')
+      raw
+        .prepare('DELETE FROM assistant_session_messages WHERE from_conversation_id = ? AND to_conversation_id = ?')
+        .run(task.childId, id);
+  } finally {
+    raw.close();
+  }
+  const sent = fake.prompts.length;
+  t = await createTestApp({ dataDir, fake });
+  if (chat(id).busy) await idle(id, 3);
+  const recovered = await job('核实登记值');
+  expect(recovered.outcome).toBe(question ? null : Status.Completed);
+  expect(recovered.result).toBe(question ? null : answer);
+  expect(await messages()).toHaveLength(2);
+  expect(fake.prompts.slice(sent).map((p) => p.text)).toEqual(
+    mode === '自动回复' ? [expect.stringContaining(answer)] : [],
+  );
+  const again = await restart();
+  expect(again()).toHaveLength(0);
+  expect(await messages()).toHaveLength(2);
+});
+
+it.each([false, true])(
+  '旧版最后一轮是答复追问，不能把同毫秒的上一条追问当作本轮答复 · 已到上限 %s',
+  async (limited) => {
+    const childId = await waitingChild();
+    t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId: childId, message: '当前版本' }));
+    t.fake.enqueue(script().text('本轮结论 0148'));
+    t.fake.enqueue(script().text('已收到新结论'));
+    await ask(id, '答复追问');
+    await idle(id, 4);
+    const task = await job('等待补充');
+    expect(task.result).toBe('本轮结论 0148');
+    const { dataDir, fake } = t;
+    await t.close();
+    const raw = new DatabaseSync(join(dataDir, 'app.db'));
+    try {
+      raw
+        .prepare('UPDATE assistant_delegations SET outcome = NULL, finished_at = NULL, result = NULL WHERE id = ?')
+        .run(task.id);
+      raw
+        .prepare(
+          'DELETE FROM assistant_session_messages WHERE from_conversation_id = ? AND to_conversation_id = ? AND expect_reply = 0',
+        )
+        .run(childId, id);
+      // 旧库只有毫秒时间。两轮时间重叠时，开发历史中的序号仍然能区分各自的消息。
+      raw
+        .prepare(
+          'UPDATE assistant_session_messages SET created_at = (SELECT max(started_at) FROM assistant_turns WHERE conversation_id = ?) WHERE from_conversation_id = ? AND expect_reply = 1',
+        )
+        .run(childId, childId);
+      if (limited)
+        raw
+          .prepare('UPDATE assistant_session_messages SET auto_hop = ? WHERE to_conversation_id = ?')
+          .run(MAX_AUTO_PEER_TURNS, childId);
+    } finally {
+      raw.close();
+    }
+    const sent = fake.prompts.length;
+    t = await createTestApp({ dataDir, fake });
+    if (chat(id).busy) await idle(id, 5);
+    const recovered = await job('等待补充');
+    expect(recovered.outcome).toBe(Status.Completed);
+    expect(recovered.result).toBe('本轮结论 0148');
+    expect(recovered.problem).toEqual(limited ? expect.stringContaining('上限') : null);
+    expect(await messages()).toHaveLength(limited ? 3 : 4);
+    expect(fake.prompts.slice(sent).map((p) => p.text)).toEqual(
+      limited ? [] : [expect.stringContaining('本轮结论 0148')],
+    );
+  },
+);
