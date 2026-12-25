@@ -114,6 +114,11 @@ it('@opencode 普通、项目、开发与自定义角色在提供方看见的首
       expect(names.includes(MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment)).toBe(
         role === 'general' || role === 'project',
       );
+      // 请求目录之前需要知道渲染证据的来源，直接抓取响应读不到运行时错误。
+      expect(system.match(/app_tools[^.]*rendered[^.]*console/gi)).toHaveLength(1);
+      expect(system.match(/webfetch[^.]*cannot/gi)).toHaveLength(1);
+      for (const short of ['browser_readUrl', 'browser_read'])
+        expect(names).not.toContain(MCP_ASSISTANT_TOOL_PREFIX + short);
       expect(names).not.toContain('skill');
       for (const short of ['tasks_create', 'git_stage', 'knowledge_ask', 'gitReviews_list', 'decks_updateSlide'])
         expect(names).not.toContain(MCP_ASSISTANT_TOOL_PREFIX + short);

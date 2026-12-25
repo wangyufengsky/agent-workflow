@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { THEME_IDS } from '@aw/shared';
 import { type ElectronApplication, _electron as electron, expect, test } from '@playwright/test';
-import { createRepo, git } from './helpers.ts';
+import { createRepo, deferredAppTool, git } from './helpers.ts';
 
 declare global {
   var previewHarness: { token: string; dataDir: string; ready: Promise<string> };
@@ -130,10 +130,7 @@ res.end('<title>我的测试预览</title><h1>只有用户预览的内容</h1>')
     headers,
     data: {
       match: { agent: 'aw-assistant' },
-      steps: [
-        { type: 'callTool', server: 'assistant', name: 'browser_read', args: {} },
-        { type: 'text', text: '已读取当前预览。' },
-      ],
+      steps: [deferredAppTool('browser_read', {}), { type: 'text', text: '已读取当前预览。' }],
     },
   });
   await page.getByRole('textbox', { name: '发给助手的消息' }).fill('读取我的预览');

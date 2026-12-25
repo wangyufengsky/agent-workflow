@@ -94,7 +94,7 @@ opencode 全局事件 `permission.asked`（含 `id`、`sessionID`、`permission`
 | Markdown 渲染 | react-markdown + remark-gfm（不渲染原始 HTML，模型产出的摘要与报告） | 10.1.0 / 4.0.1 |
 | 表单 | react-hook-form + @hookform/resolvers | 引入时锁定（M1 表单字段少，用受控组件） |
 | diff / 代码高亮 | shiki（JavaScript 正则引擎、CSS 变量主题，按扩展名懒加载语法）；unified / split 视图与文件树为自写组件 `components/diff/`（D54） | 4.5.0 |
-| 契约 | zod | 4.6.7 |
+| 契约、根目录 Electron 端到端测试中的操作类型 | zod | 4.6.7 |
 | 会话定时的五段 cron 解析与本地时区计算，计时仍使用统一 Clock | cron-parser | 5.10.7 |
 | 导入用户 Skill 的 YAML 头 | yaml | 2.9.1 |
 | HTTP | fastify（请求校验由操作清单挂载层直接用 zod 解析，见 D39） | 5.12.7 |
