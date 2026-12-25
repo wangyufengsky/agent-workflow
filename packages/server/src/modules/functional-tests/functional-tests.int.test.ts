@@ -162,7 +162,11 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     };
     // 新用例由应用分配 ID。把自拟编号当成旧草稿时拒绝，防止误建或覆盖。
     const invented = await call(author, McpToolName.TestCaseSave, { ...definition, id: 'TODO-01' });
-    expect(invented.body.code).toBe(ErrorCode.NotFound);
+    expect(invented.body).toMatchObject({
+      code: ErrorCode.NotFound,
+      message: expect.stringMatching(/omit id.*new case.*test_run_read/i),
+    });
+    expect((await must(author, McpToolName.TestRunRead)).cases).toEqual([]);
     const first = await must(author, McpToolName.TestCaseSave, { ...definition, title: '待办初稿' });
     const amended = await must(author, McpToolName.TestCaseSave, { ...definition, id: first.id });
     expect(amended).toMatchObject({ id: first.id, number: first.number, version: 1, title: definition.title });
@@ -189,7 +193,7 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
       description: expect.stringMatching(/omit.*empty.*核验验收清单/i),
     });
     const authorGuide = await must(author, McpToolName.GetSubmissionGuide);
-    expect(authorGuide.instructions).toMatch(/test_case_save.*submit_result/i);
+    expect(authorGuide.instructions).toMatch(/test_case_save.*omit id.*new case.*submit_result/i);
     expect(authorGuide.instructions).toMatch(/omit requirement_results.*empty/i);
     const probe = { key: 'GET', path: '/health', expectedStatus: 200 };
     const failedCase = await must(author, McpToolName.TestCaseSave, {

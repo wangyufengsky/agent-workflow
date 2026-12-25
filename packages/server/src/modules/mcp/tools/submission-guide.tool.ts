@@ -9,6 +9,7 @@ import {
   designSourceIssueSchema,
   ErrorCode,
   type ErrorInfo,
+  FUNCTIONAL_CASE_ID_HINT,
   FUNCTIONAL_TEST_NODE,
   MCP_TOOL_PREFIX,
   McpToolName,
@@ -217,8 +218,7 @@ export function createSubmissionGuides(
     }
     const phase = functionalPhase(attempt);
     if (phase === FUNCTIONAL_TEST_NODE.Author || phase === FUNCTIONAL_TEST_NODE.Import)
-      instructions =
-        'Save each case with test_case_save. When all cases are saved, call submit_result with a summary. Environment preparation and execution belong to later steps. For imports give every source, case count and unresolved region in your summary.';
+      instructions = `Save each case with test_case_save. ${FUNCTIONAL_CASE_ID_HINT} When all cases are saved, call submit_result with a summary. Environment preparation and execution belong to later steps. For imports give every source, case count and unresolved region in your summary.`;
     if (phase === FUNCTIONAL_TEST_NODE.Environment) {
       // 已固定的启动目标不再提示另选入口。复测仍沿用已保存的检查。
       const scope = tasks.taskContext(attempt).task.functionalTest;

@@ -5,6 +5,7 @@ import {
   type AttemptDTO,
   type ComparisonReplay,
   ErrorCode,
+  FUNCTIONAL_CASE_ID_HINT,
   FUNCTIONAL_TEST_NODE,
   type FunctionalTestCase,
   type FunctionalTestEvent,
@@ -237,7 +238,7 @@ export function createFunctionalTests({
         input.id !== undefined
           ? find(
               latest.find(({ id }) => id === input.id),
-              'Case draft not found',
+              `Case draft not found. ${FUNCTIONAL_CASE_ID_HINT}`,
             )
           : source === undefined
             ? undefined
