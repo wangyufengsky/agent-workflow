@@ -8,6 +8,7 @@ import {
   applyDelegationOp,
   cancelAssistantCallOp,
   createConversationOp,
+  deleteConversationOp,
   ErrorCode,
   getDelegationChangesOp,
   DevelopmentWorkspaceKind as Kind,
@@ -34,6 +35,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { DATABASE_FILE } from '../../core/db/database.ts';
 import { listWorktrees } from '../git/index.ts';
 import { OpencodeEventType } from '../opencode/index.ts';
 
@@ -478,6 +480,58 @@ it('停止排队中的追问答复只撤回父级来信，第三方的独立消�
   expect(t.fake.prompts.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
 });
 
+it.each(['项目会话', '先删中间会话', '先删上级会话'])('删除上级并重启后不能恢复已收窄的权限，%s', async (path) => {
+  async function spawn(parent: string, goal: string, options: { projectId: string } | { role: Role }) {
+    const initial = chat(parent).usage.turns;
+    t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal, ...options }));
+    t.fake.enqueue(script().text('已完成'));
+    await ask(parent);
+    await idle(parent, initial + 2);
+    const item = await job(goal, parent);
+    expect(item.outcome).toBe(Status.Completed);
+    expect(chat(item.childId).permissionMode).toBe(PermissionMode.Full);
+    return item.childId;
+  }
+  const remove = async (id: string) => expect((await t.call(deleteConversationOp, { id })).status).toBe(204);
+  let middle: string | undefined;
+  let child: string;
+  if (path === '项目会话') {
+    const projectId = chat(id).projectId;
+    if (!projectId) throw new Error('Missing project');
+    id = (await t.call(createConversationOp, { projectId, permissionMode: PermissionMode.Full })).body.id;
+    child = await spawn(id, '调查已选项目', { projectId });
+  } else {
+    middle = await spawn(id, '第一项修改', { role: Role.Build });
+    child = await spawn(middle, '第二项修改', { role: Role.Build });
+    if (path === '先删中间会话') await remove(middle);
+  }
+  const narrow = (id: string) => t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Ask });
+  expect((await narrow(child)).status).toBe(200);
+  expect((await narrow(id)).status).toBe(200);
+  if (middle) {
+    expect((await t.call(updateConversationOp, { id: child, agentId: Role.Readonly })).status).toBe(200);
+    expect((await t.call(updateConversationOp, { id, agentId: Role.Plan })).status).toBe(200);
+  }
+  const escalate = () => t.call(setConversationPermissionModeOp, { id: child, permissionMode: PermissionMode.Full });
+  expect((await escalate()).status).toBe(403);
+  await remove(id);
+  if (middle && path === '先删上级会话') await remove(middle);
+  await restart();
+  expect((await escalate()).status).toBe(403);
+  expect(chat(child).permissionMode).toBe(PermissionMode.Ask);
+  if (middle) expect((await t.call(updateConversationOp, { id: child, agentId: Role.Build })).status).toBe(403);
+  t.fake.enqueue(script().text('沿用收窄后的权限'));
+  await ask(child, '继续核对');
+  await idle(child, 2);
+  await remove(child);
+  const db = new DatabaseSync(join(t.dataDir, DATABASE_FILE), { readOnly: true });
+  try {
+    expect(db.prepare('SELECT child_id FROM assistant_delegations').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
 it.each(['role', 'mode'])('中间委派结束后，仍在运行的孙级写入需要先停止才能收窄上级范围（%s）', async (change) => {
   t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '首项修改', role: Role.Build }));
   t.fake.enqueue(script().text('初步完成'));
@@ -561,7 +615,7 @@ it.each(['自动回复', '主动发送', '仍在追问'])('升级时回合已完
   const { dataDir, fake } = t;
   await t.close();
   // 还原旧版两个事务之间的副本。主动消息在子会话结束前已经独立送达，不应再次发送。
-  const raw = new DatabaseSync(join(dataDir, 'app.db'));
+  const raw = new DatabaseSync(join(dataDir, DATABASE_FILE));
   try {
     raw
       .prepare('UPDATE assistant_delegations SET outcome = NULL, finished_at = NULL, result = NULL WHERE id = ?')
@@ -601,7 +655,7 @@ it.each([false, true])(
     expect(task.result).toBe('本轮结论 0148');
     const { dataDir, fake } = t;
     await t.close();
-    const raw = new DatabaseSync(join(dataDir, 'app.db'));
+    const raw = new DatabaseSync(join(dataDir, DATABASE_FILE));
     try {
       raw
         .prepare('UPDATE assistant_delegations SET outcome = NULL, finished_at = NULL, result = NULL WHERE id = ?')

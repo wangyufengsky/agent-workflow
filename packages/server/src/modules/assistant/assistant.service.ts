@@ -2238,8 +2238,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         unit.transact(() => {
           attachments.release(AttachmentOwnerKind.AssistantMessage, [id]);
           const current = get(id);
-          const agent = agentOf(current);
-          if (agent) preserveDelegationScope(db, id, agent.role, current.permissionMode);
+          preserveDelegationScope(db, id, agentOf(current)?.role, current.permissionMode);
           repo.deleteConversation(id);
           timers.changed(id);
         });

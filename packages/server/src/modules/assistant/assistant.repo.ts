@@ -5,7 +5,7 @@ import {
   assistantConfirmationResultSchema,
   ErrorCode,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray, max, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { type CheckoutApproval, checkoutApprovalSchema } from './assistant.checkout-approval.ts';
@@ -243,15 +243,15 @@ export function createAssistantRepo(db: DbExecutor) {
     /** Its confirmations go with it (cascade). */
     deleteConversation(id: string): void {
       db.delete(conversations).where(eq(conversations.id, id)).run();
-      // 双方都被清理时才移除关联。若只保留子会话，不再保存父会话的卡片正文。
+      // 父级保留委派卡。已删除的中间层仍连接在世后代与上级授权，最后一个后代删除后一起回收。
       const existing = db.select({ id: conversations.id }).from(conversations);
+      const needed = sql`WITH RECURSIVE needed(id) AS (
+        SELECT id FROM ${conversations}
+        UNION
+        SELECT parent_id FROM ${jobs} JOIN needed ON child_id = needed.id
+      ) SELECT id FROM needed`;
       db.delete(jobs)
-        .where(
-          or(
-            and(eq(jobs.parentId, id), notInArray(jobs.childId, existing)),
-            and(eq(jobs.childId, id), notInArray(jobs.parentId, existing)),
-          ),
-        )
+        .where(and(notInArray(jobs.parentId, existing), sql`${jobs.childId} NOT IN (${needed})`))
         .run();
       db.update(jobs)
         .set({
