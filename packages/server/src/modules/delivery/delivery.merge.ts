@@ -1,6 +1,3 @@
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
   AppError,
   type ArtifactVersion,
@@ -13,18 +10,17 @@ import {
 import {
   backendCommitter,
   branchExists,
-  checkoutIdentity,
   fileChangedBetween,
   type GitResult,
   gitFailure,
   isAncestor,
-  listWorktrees,
   mergeBase,
   type RepoLocks,
   readStatus,
   runGit,
   unmergedFiles,
 } from '../git/index.ts';
+import { assertTargetClean, inTargetWorktree, type TargetCheckout, targetHolder } from './delivery.target.ts';
 
 /** 一次交付的来源。只有本轮成功的 rebase 可以把后续快进的依据更新为新提交。 */
 export type DeliverySource = {
@@ -61,11 +57,6 @@ const backend = (identity: CommitIdentity | null): Committer => ({
   hooks: false,
 });
 const USER: Committer = { identity: [], hooks: true };
-
-/** Where the target branch is checked out (normally the user's main worktree), if anywhere. */
-export async function targetHolder(repoPath: string, targetBranch: string): Promise<string | undefined> {
-  return (await listWorktrees(repoPath)).find((w) => w.branch === targetBranch)?.path;
-}
 
 /** 预检、持锁执行以及交付成功后自动清理都不能接管用户后来写入的内容。 */
 export async function checkDeliverySource(
@@ -108,7 +99,7 @@ export async function checkDeliverable(input: {
   const commit = await checkDeliverySource(path, branch, input.expectedCommit);
   if (input.checkTargetWorktree) {
     const holder = await targetHolder(input.repoPath, input.targetBranch);
-    if (holder !== undefined) await assertTargetClean(holder, input.targetBranch);
+    if (holder !== undefined) await assertTargetClean(input.repoPath, holder, input.targetBranch);
   }
   return {
     path,
@@ -119,28 +110,6 @@ export async function checkDeliverable(input: {
       await checkDeliverySource(path, branch, expectedCommit);
     },
   };
-}
-
-type TargetCheckout = { commit: string; identity: string | null };
-
-/** 来源复核和 rebase 期间，外部 Git 可以切换目标分支、移动提交或留下新的暂存文件。 */
-async function assertTargetClean(holder: string, targetBranch: string, expected?: TargetCheckout): Promise<void> {
-  const status = await readStatus(holder, { includeUntracked: true, readOnly: true });
-  if (
-    status.branch !== targetBranch ||
-    (expected &&
-      (!expected.identity || expected.identity !== checkoutIdentity(holder) || status.commit !== expected.commit))
-  )
-    throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The delivery target checkout changed', {
-      branch: targetBranch,
-    });
-  if (!status.clean) {
-    throw new AppError(ErrorCode.DeliveryTargetDirty, 'The target branch is checked out with uncommitted changes', {
-      path: holder,
-      branch: targetBranch,
-      files: status.files.map((f) => f.path),
-    });
-  }
 }
 
 /** A command that stopped with exit 1: conflicts are aborted and reported, anything else is a failure. */
@@ -202,7 +171,7 @@ async function mergeIn(dir: string, input: LocalMergeInput, target: TargetChecko
     case DeliveryStrategy.Squash:
     case DeliveryStrategy.Merge:
       await source.revalidate();
-      await assertTargetClean(dir, input.targetBranch, target);
+      await assertTargetClean(input.repoPath, dir, input.targetBranch, target);
       return mergeOrSquash(
         dir,
         source.commit,
@@ -215,7 +184,7 @@ async function mergeIn(dir: string, input: LocalMergeInput, target: TargetChecko
       // rebasing it would replay the resolved conflict.
       let commit = source.commit;
       const needsRebase = !(await isAncestor(dir, target.commit, commit));
-      if (needsRebase) await assertTargetClean(dir, input.targetBranch, target);
+      if (needsRebase) await assertTargetClean(input.repoPath, dir, input.targetBranch, target);
       await source.revalidate();
       if (needsRebase) {
         const args = [
@@ -231,54 +200,11 @@ async function mergeIn(dir: string, input: LocalMergeInput, target: TargetChecko
         commit = await head(source.path);
         await source.revalidate(commit);
       }
-      await assertTargetClean(dir, input.targetBranch, target);
+      await assertTargetClean(input.repoPath, dir, input.targetBranch, target);
       await runGit(['merge', '--ff-only', '--quiet', '--end-of-options', commit], { cwd: dir });
       return { merged: true, commitSha: await head(dir) };
     }
   }
-}
-
-/**
- * Runs `merge` where `target` is checked out, under the repository lock; when it is checked out nowhere, in a
- * temporary worktree removed afterwards. `ready` checks the worktree holding the target inside the same lock, right
- * before the merge: a check made before the lock could be outdated by then, and a squash commits the whole index.
- */
-function inTargetWorktree(
-  locks: RepoLocks,
-  repoPath: string,
-  target: string,
-  ready: (holder: string) => Promise<void>,
-  merge: (dir: string) => Promise<MergeOutcome>,
-  revalidate?: () => Promise<void>,
-  acquireWrite?: (directory: string) => () => void,
-): Promise<MergeOutcome> {
-  return locks.run(repoPath, async () => {
-    await revalidate?.();
-    const holder = await targetHolder(repoPath, target);
-    if (holder !== undefined) {
-      const release = acquireWrite?.(holder);
-      try {
-        await ready(holder);
-        await revalidate?.();
-        return await merge(holder);
-      } finally {
-        release?.();
-      }
-    }
-    const parent = await mkdtemp(join(await realpath(tmpdir()), 'aw-merge-'));
-    const dir = join(parent, 'target');
-    try {
-      await runGit(['worktree', 'add', '--quiet', dir, target], { cwd: repoPath });
-      try {
-        await revalidate?.();
-        return await merge(dir);
-      } finally {
-        await runGit(['worktree', 'remove', '--force', dir], { cwd: repoPath });
-      }
-    } finally {
-      await rm(parent, { recursive: true, force: true });
-    }
-  });
 }
 
 export async function assertReviewedDocument(
@@ -299,10 +225,8 @@ export function mergeLocally(locks: RepoLocks, input: LocalMergeInput): Promise<
     locks,
     input.repoPath,
     input.targetBranch,
-    (holder) => assertTargetClean(holder, input.targetBranch),
-    async (dir) => {
-      const identity = checkoutIdentity(dir);
-      const diffBase = await head(dir);
+    async (dir, checkout): Promise<MergeOutcome> => {
+      const diffBase = checkout.commit;
       const documents = input.reviewedDocuments ?? [];
       if (documents.length) {
         const { commit } = input.source;
@@ -319,11 +243,10 @@ export function mergeLocally(locks: RepoLocks, input: LocalMergeInput): Promise<
         }
         if (conflicts.length) return { merged: false, conflictFiles: conflicts };
       }
-      const outcome = await mergeIn(dir, input, { commit: diffBase, identity });
+      const outcome = await mergeIn(dir, input, checkout);
       return outcome.merged ? { ...outcome, diffBase } : outcome;
     },
-    undefined,
-    input.acquireWrite,
+    { acquireWrite: input.acquireWrite },
   );
 }
 
@@ -341,8 +264,7 @@ export function mergeAsUser(
     locks,
     input.repoPath,
     input.target,
-    ready,
     (dir) => mergeOrSquash(dir, input.source, input.strategy === GitMergeStrategy.Squash, input.message, USER),
-    revalidate,
+    { ready, revalidate },
   );
 }

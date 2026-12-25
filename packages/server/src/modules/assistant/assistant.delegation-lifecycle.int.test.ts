@@ -8,6 +8,7 @@ import {
   applyDelegationOp,
   cancelAssistantCallOp,
   createConversationOp,
+  deleteConversationOp,
   ErrorCode,
   getDelegationChangesOp,
   DevelopmentWorkspaceKind as Kind,
@@ -34,6 +35,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { DATABASE_FILE } from '../../core/db/database.ts';
 import { listWorktrees } from '../git/index.ts';
 import { OpencodeEventType } from '../opencode/index.ts';
 
@@ -397,18 +399,164 @@ async function waitingChild() {
   return child.childId;
 }
 
-async function queueClarification(childId: string) {
+it.each(['第三方', '定时提醒'])('等待追问答复时，%s 单独唤醒的轮次不结束原委派，重启后继续等待', async (source) => {
+  const childId = await waitingChild();
+  const childSession = t.app.services.assistant.contextSource(childId).sessionId;
+  const text = '独立事项 245';
+  const response = '独立事项已处理';
+  if (source === '第三方') {
+    const other = (await t.call(createConversationOp, {})).body;
+    t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId: childId, message: text }));
+    t.fake.enqueue(script().text(response));
+    await ask(other.id, '单独联系对方');
+  } else {
+    t.fake.enqueue(script().text(response));
+    t.app.services.assistant.deliverInternalMessage(childId, text, { kind: 'schedule', sourceId: 'daily' });
+  }
+  await idle(childId, 2);
+  expect(
+    t.fake.prompts.filter((request) => request.sessionId === childSession && request.text.includes(text)),
+  ).toHaveLength(1);
+  expect.soft((await job('等待补充')).outcome).toBeNull();
+  expect.soft(await messages()).toHaveLength(2);
+  expect.soft(chat(childId).delegationWaiting).toBe(true);
+  const resumed = await restart();
+  expect((await job('等待补充')).outcome).toBeNull();
+  expect(chat(childId).delegationWaiting).toBe(true);
+  expect(await messages()).toHaveLength(2);
+  expect(resumed()).toHaveLength(0);
+  t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId: childId, message: '本轮使用版本 184' }));
+  t.fake.enqueue(script().text('版本 184 已核实'));
+  await ask(id, '答复原先的追问');
+  await idle(id, 4);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Completed, result: '版本 184 已核实' });
+  expect(await messages()).toHaveLength(4);
+  expect(resumed().map((request) => request.text)).toEqual([
+    '答复原先的追问',
+    expect.stringContaining('本轮使用版本 184'),
+    expect.stringContaining('版本 184 已核实'),
+  ]);
+});
+
+it('用户直接给等待中的子会话补充信息，仍可结束委派并自动回传一次', async () => {
+  const childId = await waitingChild();
+  t.fake.enqueue(script().text('用户补充后得到的结果'));
+  await ask(childId, '直接补充 155 版本');
+  await idle(id, 3);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Completed, result: '用户补充后得到的结果' });
+  expect(await messages()).toHaveLength(3);
+  expect(t.fake.prompts.at(-1)?.text).toContain('用户补充后得到的结果');
+});
+
+it('第十轮派发在准备期间失败不能把自动往返计数重置为零', async () => {
+  const other = (await t.call(createConversationOp, {})).body;
+  for (let i = 1; i < MAX_AUTO_PEER_TURNS; i++)
+    t.fake.enqueue(
+      script().callAppTool(Tool.SessionSend, { targetSessionId: i % 2 === 1 ? id : other.id, message: `接力 ${i}` }),
+    );
+  const ready = observed('已在上限派发');
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '核实最后一条' }).text('已在上限派发').hang());
+  await ask(other.id);
+  await ready;
+  const { childId } = await job('核实最后一条');
+  expect(chat(childId).queuePosition).not.toBeNull();
+  await repo.git('switch', '-c', 'other');
+  expect((await t.call(abortAssistantOp, { id })).status).toBe(200);
+  await idle(childId, 1);
+  expect
+    .soft(await job('核实最后一条'))
+    .toMatchObject({ outcome: Status.Failed, problem: expect.stringContaining('上限') });
+  expect(await messages()).toHaveLength(MAX_AUTO_PEER_TURNS);
+  expect(t.fake.prompts.some((request) => request.text.includes('预期输出'))).toBe(false);
+});
+
+it('发出追问的原派发回合尚未结束就发生中断，重启不能误报为等待答复', async () => {
+  const sent = observed('追问后仍在运行');
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '中断的委派' }));
+  t.fake.enqueue(
+    script()
+      .callAppTool(Tool.SessionSend, { targetSessionId: id, message: '请指定版本', expectReply: true })
+      .text('追问后仍在运行')
+      .hang(),
+  );
+  await ask();
+  await sent;
+  const { childId } = await job('中断的委派');
+  await restart();
+  await idle(id, 2);
+  expect(await job('中断的委派')).toMatchObject({ outcome: Status.Interrupted });
+  expect(chat(childId).delegationWaiting).toBeUndefined();
+  expect(await messages()).toHaveLength(2);
+});
+
+it('独立会话处理打断后，重启仍保留等待中的委派', async () => {
+  const childId = await waitingChild();
+  const working = observed('正在处理定时提醒');
+  t.fake.enqueue(script().text('正在处理定时提醒').hang());
+  t.app.services.assistant.deliverInternalMessage(childId, '另一项任务', { kind: 'schedule', sourceId: 'daily' });
+  await working;
+  await restart();
+  expect(chat(childId)).toMatchObject({ delegationWaiting: true, usage: { latest: { status: Status.Interrupted } } });
+  expect(await job('等待补充')).toMatchObject({ outcome: null, result: null });
+  expect(await messages()).toHaveLength(2);
+});
+
+it('独立唤醒时明确发给父级的最终答复可结束原委派，重启不重复回传', async () => {
+  const childId = await waitingChild();
+  t.fake.enqueue(
+    script().callAppTool(Tool.SessionSend, { targetSessionId: id, message: '已有最终结论' }).text('已发送'),
+  );
+  t.app.services.assistant.deliverInternalMessage(childId, '独立提醒', { kind: 'wait', sourceId: 'daily' });
+  await idle(id, 3);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Completed, result: '已有最终结论' });
+  expect(await messages()).toHaveLength(3);
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+  expect(await messages()).toHaveLength(3);
+});
+
+it('停止等待中的委派时，独立消息的答复不能进入委派结果', async () => {
+  const childId = await waitingChild();
+  t.fake.enqueue(script().text('仅本地可见的独立结果'));
+  t.app.services.assistant.deliverInternalMessage(childId, '独立提醒', { kind: 'schedule', sourceId: 'daily' });
+  await idle(childId, 2);
+  expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
+  await idle(id, 3);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted, result: null });
+  expect(t.fake.prompts.at(-1)?.text).not.toContain('仅本地可见的独立结果');
+});
+
+async function queueClarification(childId: string, message = '撤回的补充版本') {
   const queued = waitForEvent(
     t.app.events,
     ServerEventType.AssistantUpdated,
     (item) => item.id === childId && item.queuePosition !== null,
   );
-  t.fake.enqueue(
-    script().callAppTool(Tool.SessionSend, { targetSessionId: childId, message: '撤回的补充版本' }).hang(),
-  );
+  t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId: childId, message }).hang());
   await ask(id, '答复追问');
   await queued;
 }
+
+it('独立回合已结束且追问答复仍在排队，重启仅接续真正的答复', async () => {
+  const childId = await waitingChild();
+  t.fake.enqueue(script().text('独立处理完成'));
+  t.app.services.assistant.deliverInternalMessage(childId, '独立提醒', { kind: 'schedule', sourceId: 'daily' });
+  await idle(childId, 2);
+  await queueClarification(childId, '补充的是版本 522');
+  t.fake.enqueue(script().text('版本 522 验证成功'));
+  const resumed = await restart();
+  await idle(id, 4);
+  expect(await job('等待补充')).toMatchObject({
+    outcome: Status.Completed,
+    result: '版本 522 验证成功',
+    problem: null,
+  });
+  expect(await messages()).toHaveLength(4);
+  expect(resumed().map((request) => request.text)).toEqual([
+    expect.stringContaining('补充的是版本 522'),
+    expect.stringContaining('版本 522 验证成功'),
+  ]);
+});
 
 it('离线停止整组也撤回子会话排队中的追问答复，重启不重投', async () => {
   const childId = await waitingChild();
@@ -439,14 +587,66 @@ it('离线停止整组也撤回子会话排队中的追问答复，重启不重�
   expect(resumed.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
 });
 
-it('停止排队中的追问答复只撤回父级来信，第三方的独立消息仍送达一次', async () => {
+it('排队中的父级答复和独立提醒分别处理，只把受托事项回传给父级', async () => {
   const childId = await waitingChild();
+  const childSession = t.app.services.assistant.contextSource(childId).sessionId;
+  const { id: otherId } = await queueOtherMessage(childId, '父级确认版本 736');
+  t.app.services.assistant.deliverInternalMessage(childId, '还要处理独立提醒 285', {
+    kind: 'schedule',
+    sourceId: 'daily',
+  });
+  const submit = t.fake.prompt.bind(t.fake);
+  vi.spyOn(t.fake, 'prompt').mockImplementation(async (request) => {
+    if (request.sessionId === childSession) {
+      const reply =
+        request.text.includes('独立提醒 285') || request.text.includes('独立消息')
+          ? '独立事项 285 的结果'
+          : '受托版本 736 已确认';
+      t.fake.enqueue(script().text(reply));
+    }
+    return submit(request);
+  });
+  expect((await t.call(abortAssistantOp, { id })).status).toBe(200);
+  await idle(id, 4);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Completed, result: '受托版本 736 已确认' });
+  await idle(childId, 3);
+  const texts = t.fake.prompts.filter((request) => request.sessionId === childSession).map((request) => request.text);
+  expect(texts).toEqual([
+    expect.stringContaining('等待补充'),
+    expect.stringContaining('父级确认版本 736'),
+    expect.stringContaining('独立提醒 285'),
+  ]);
+  expect(texts[2]).toContain('独立消息');
+  expect(await messages()).toMatchObject([
+    { outgoing: true, expectReply: true },
+    { outgoing: false, expectReply: true },
+    { outgoing: true, content: '父级确认版本 736' },
+    { outgoing: false, content: '受托版本 736 已确认' },
+  ]);
+  expect((await t.call(abortAssistantOp, { id: otherId })).status).toBe(200);
+  expect(chat(id)).toMatchObject({ busy: false, usage: { turns: 4 } });
+});
+
+it('停止排队中的追问答复仍应唤醒同批的定时提醒', async () => {
+  const childId = await waitingChild();
+  await queueClarification(childId);
+  t.app.services.assistant.deliverInternalMessage(childId, '独立提醒 960', { kind: 'wait', sourceId: 'elapsed' });
+  expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted });
+  expect(chat(childId).queuePosition).not.toBeNull();
+  await t.call(abortAssistantOp, { id });
+  await idle(childId, 2);
+  expect(t.fake.prompts.filter((p) => p.text.includes('独立提醒 960'))).toHaveLength(1);
+  expect(t.fake.prompts.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
+});
+
+async function queueOtherMessage(childId: string, answer?: string) {
   await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 2 });
   const other = (await t.call(createConversationOp, {})).body;
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const submit = t.fake.prompt.bind(t.fake);
-  vi.spyOn(t.fake, 'prompt').mockImplementation(async (input) => {
+  const paused = vi.spyOn(t.fake, 'prompt').mockImplementation(async (input) => {
     if (input.text === '第三方准备') {
       entered.resolve();
       await release.promise;
@@ -457,7 +657,7 @@ it('停止排队中的追问答复只撤回父级来信，第三方的独立消�
   await entered.promise;
   const delivered = observed('第三方已发');
   try {
-    await queueClarification(childId);
+    await queueClarification(childId, answer);
     t.fake.enqueue(
       script()
         .callAppTool(Tool.SessionSend, { targetSessionId: childId, message: '独立消息' })
@@ -469,6 +669,13 @@ it('停止排队中的追问答复只撤回父级来信，第三方的独立消�
   }
   await pending;
   await delivered;
+  paused.mockRestore();
+  return other;
+}
+
+it('停止排队中的追问答复只撤回父级来信，第三方的独立消息仍送达一次', async () => {
+  const childId = await waitingChild();
+  const other = await queueOtherMessage(childId);
   expect(await messages(childId)).toEqual(expect.arrayContaining([expect.objectContaining({ content: '独立消息' })]));
   expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
   expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted });
@@ -476,6 +683,58 @@ it('停止排队中的追问答复只撤回父级来信，第三方的独立消�
   await idle(childId, 2);
   expect(t.fake.prompts.filter((p) => p.text.includes('独立消息'))).toHaveLength(1);
   expect(t.fake.prompts.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
+});
+
+it.each(['项目会话', '先删中间会话', '先删上级会话'])('删除上级并重启后不能恢复已收窄的权限，%s', async (path) => {
+  async function spawn(parent: string, goal: string, options: { projectId: string } | { role: Role }) {
+    const initial = chat(parent).usage.turns;
+    t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal, ...options }));
+    t.fake.enqueue(script().text('已完成'));
+    await ask(parent);
+    await idle(parent, initial + 2);
+    const item = await job(goal, parent);
+    expect(item.outcome).toBe(Status.Completed);
+    expect(chat(item.childId).permissionMode).toBe(PermissionMode.Full);
+    return item.childId;
+  }
+  const remove = async (id: string) => expect((await t.call(deleteConversationOp, { id })).status).toBe(204);
+  let middle: string | undefined;
+  let child: string;
+  if (path === '项目会话') {
+    const projectId = chat(id).projectId;
+    if (!projectId) throw new Error('Missing project');
+    id = (await t.call(createConversationOp, { projectId, permissionMode: PermissionMode.Full })).body.id;
+    child = await spawn(id, '调查已选项目', { projectId });
+  } else {
+    middle = await spawn(id, '第一项修改', { role: Role.Build });
+    child = await spawn(middle, '第二项修改', { role: Role.Build });
+    if (path === '先删中间会话') await remove(middle);
+  }
+  const narrow = (id: string) => t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Ask });
+  expect((await narrow(child)).status).toBe(200);
+  expect((await narrow(id)).status).toBe(200);
+  if (middle) {
+    expect((await t.call(updateConversationOp, { id: child, agentId: Role.Readonly })).status).toBe(200);
+    expect((await t.call(updateConversationOp, { id, agentId: Role.Plan })).status).toBe(200);
+  }
+  const escalate = () => t.call(setConversationPermissionModeOp, { id: child, permissionMode: PermissionMode.Full });
+  expect((await escalate()).status).toBe(403);
+  await remove(id);
+  if (middle && path === '先删上级会话') await remove(middle);
+  await restart();
+  expect((await escalate()).status).toBe(403);
+  expect(chat(child).permissionMode).toBe(PermissionMode.Ask);
+  if (middle) expect((await t.call(updateConversationOp, { id: child, agentId: Role.Build })).status).toBe(403);
+  t.fake.enqueue(script().text('沿用收窄后的权限'));
+  await ask(child, '继续核对');
+  await idle(child, 2);
+  await remove(child);
+  const db = new DatabaseSync(join(t.dataDir, DATABASE_FILE), { readOnly: true });
+  try {
+    expect(db.prepare('SELECT child_id FROM assistant_delegations').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
 });
 
 it.each(['role', 'mode'])('中间委派结束后，仍在运行的孙级写入需要先停止才能收窄上级范围（%s）', async (change) => {
@@ -561,7 +820,7 @@ it.each(['自动回复', '主动发送', '仍在追问'])('升级时回合已完
   const { dataDir, fake } = t;
   await t.close();
   // 还原旧版两个事务之间的副本。主动消息在子会话结束前已经独立送达，不应再次发送。
-  const raw = new DatabaseSync(join(dataDir, 'app.db'));
+  const raw = new DatabaseSync(join(dataDir, DATABASE_FILE));
   try {
     raw
       .prepare('UPDATE assistant_delegations SET outcome = NULL, finished_at = NULL, result = NULL WHERE id = ?')
@@ -601,7 +860,7 @@ it.each([false, true])(
     expect(task.result).toBe('本轮结论 0148');
     const { dataDir, fake } = t;
     await t.close();
-    const raw = new DatabaseSync(join(dataDir, 'app.db'));
+    const raw = new DatabaseSync(join(dataDir, DATABASE_FILE));
     try {
       raw
         .prepare('UPDATE assistant_delegations SET outcome = NULL, finished_at = NULL, result = NULL WHERE id = ?')
@@ -637,3 +896,42 @@ it.each([false, true])(
     );
   },
 );
+
+it.each([false, true])('共享 Build 开始后再次写入或派发时，核对委派原分支，切换分支 %s', async (switched) => {
+  const ready = observed('待执行写入');
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '共享改动', role: Role.Build }));
+  t.fake.enqueue(
+    script()
+      .retry('待执行写入')
+      .callDeferredTool('git_stage', { paths: ['marker.txt'] })
+      .callAppTool(Tool.SessionSpawn, { goal: '继续修改', role: Role.Build }),
+  );
+  await ask();
+  await ready;
+  const { childId } = await job('共享改动');
+  if (switched) await repo.git('switch', '-c', 'elsewhere');
+  else await repo.git('commit', '--allow-empty', '-m', 'Advance the same branch');
+  await writeFile(join(repo.path, 'marker.txt'), '进行中');
+  const start = t.fake.toolCalls.length;
+  t.fake.recoverModel();
+  await idle(childId, 1);
+  const expected = switched
+    ? { isError: true, result: { code: ErrorCode.AssistantWorkspaceUnavailable } }
+    : { isError: false };
+  expect.soft(await repo.git('diff', '--cached', '--name-only')).toBe(switched ? '' : 'marker.txt');
+  expect.soft(await repo.git('show', ':marker.txt')).toBe(switched ? '提交' : '进行中');
+  expect(await readFile(join(repo.path, 'marker.txt'), 'utf8')).toBe('进行中');
+  expect.soft(await jobs(childId)).toHaveLength(switched ? 0 : 1);
+  expect((await t.call(listConfirmationsOp, { id: childId })).body.items).toEqual([]);
+  expect(t.fake.toolCalls.slice(start, start + 2)).toMatchObject([expected, expected]);
+  await idle(id, 2);
+  if (!switched) {
+    await idle(childId, 2);
+    return;
+  }
+  // 委派结束后用户直接发起的新回合可以明确使用当前分支。
+  t.fake.enqueue(script().callDeferredTool('git_stage', { paths: ['marker.txt'] }));
+  await ask(childId, '在当前分支暂存 marker.txt');
+  await idle(childId, 2);
+  expect(await repo.git('show', ':marker.txt')).toBe('进行中');
+});

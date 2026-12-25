@@ -31,7 +31,7 @@ type ScriptAccess = {
   mode: PermissionMode;
   grants: Set<string>;
   /** 用户确认和准备包副本期间，工作区或权限可能已变。启动前同步复核。 */
-  verifyExecution?(): void;
+  verifyExecution(): void;
   /** 仅包脚本会拿到真实工作目录。Excel 动作使用临时输入输出。 */
   acquireWrite?(): () => void;
   outputIdentity?: string;
@@ -88,7 +88,7 @@ export function createSkillRuntime(
         // 批准时已失效则向工具和审批方返回同一错误。复制包后仍需在启动前复核。
         if (reply !== PermissionDecision.Reject) {
           try {
-            access.verifyExecution?.();
+            access.verifyExecution();
           } catch (error) {
             if (!(error instanceof AppError)) throw error;
             reject(error);
@@ -112,7 +112,7 @@ export function createSkillRuntime(
     // 失效审批不能在会话中留下「总是允许」。任务节点沿用自己的创建时快照。
     return (acquireWrite?: ScriptAccess['acquireWrite']) => {
       signal.throwIfAborted();
-      access.verifyExecution?.();
+      access.verifyExecution();
       const release = acquireWrite?.();
       if (remember) access.grants.add(key);
       return release;

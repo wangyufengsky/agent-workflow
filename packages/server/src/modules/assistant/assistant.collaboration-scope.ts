@@ -92,8 +92,14 @@ function ceiling(db: DbExecutor, ids: string[], build: boolean, mode: Permission
   return { build, mode };
 }
 
-export function preserveDelegationScope(db: DbExecutor, id: string, role: DevelopmentRole, mode: PermissionMode) {
-  const limit = ceiling(db, [id], role === DevelopmentRole.Build, mode);
+export function preserveDelegationScope(
+  db: DbExecutor,
+  id: string,
+  role: DevelopmentRole | undefined,
+  mode: PermissionMode,
+) {
+  // 普通或仅选项目的会话也可以批准可写委派。已有委派自身的角色上限仍由行记录约束。
+  const limit = ceiling(db, [id], role === undefined || role === DevelopmentRole.Build, mode);
   if (!limit.build)
     db.update(jobs)
       .set({ role: DevelopmentRole.Readonly })

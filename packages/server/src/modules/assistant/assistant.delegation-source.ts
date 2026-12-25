@@ -27,7 +27,7 @@ export async function delegationSource(
   const projectId = requestedProjectId ?? parent.workspace?.projectId;
   if (!projectId) throw denied();
   const workspaceId = parent.projectId === projectId ? parent.workspace?.id : undefined;
-  const checkout = await assistant.development.resolveCheckout(projectId, workspaceId);
+  const checkout = await assistant.development.resolveForConversation(parent, projectId, workspaceId);
   if (write) assertWritableCheckout(checkout, false);
   if (!workspaceId && !assistant.development.trusted(projectId) && projectConfigSources(checkout.directory).length)
     throw sourceChanged();

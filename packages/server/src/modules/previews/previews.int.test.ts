@@ -9,6 +9,7 @@ import {
   getPreviewOp,
   getTaskOp,
   openDevelopmentConversationOp,
+  PreviewState,
   type ProjectPreview,
   ServerEventType,
   snapshotProjectFileOp,
@@ -86,6 +87,25 @@ describe('页面预览', () => {
     expect(stopped).toMatchObject({ state: 'stopped', url: null });
     await refuses(running.url);
     expect((await t.call(getPreviewOp, { taskId: task.id })).body.state).toBe('stopped');
+  });
+
+  it('任务预览进程启动后换了分支，就绪时拒绝回传地址并停止该进程', async () => {
+    t = await createTestApp();
+    const { task, repo, worktree } = await taskWithWorktree({
+      preview: { ...PREVIEW, command: 'git switch -c unrelated && node server.mjs' },
+    });
+    const response = await t.call(startPreviewOp, { taskId: task.id });
+    const launch = t.app.services.previews.launchDetails(task.id);
+    if (!launch) throw new Error('Missing preview launch');
+    expect(launch.readyStatus).toBe(200);
+    expect(response.raw.json()).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+    expect((await t.call(getPreviewOp, { taskId: task.id })).body).toMatchObject({
+      state: PreviewState.Failed,
+      url: null,
+    });
+    await refuses(launch.readyUrl);
+    expect(await repo.git('-C', worktree.path, 'branch', '--show-current')).toBe('unrelated');
+    expect(await repo.git('branch', '--show-current')).toBe('main');
   });
 
   it.each(['replace', 'branch', 'backlink'] as const)(

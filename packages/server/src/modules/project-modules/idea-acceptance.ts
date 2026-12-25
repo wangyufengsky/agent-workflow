@@ -172,7 +172,7 @@ export async function runIdeaAcceptance(input: Input): Promise<IdeaAcceptanceRes
   const candidate = selected[0];
   if (selected.length !== 1 || candidate === undefined) return fallback('没有找到能明确覆盖本次改动的 IDEA 验收配置。');
 
-  const guard = input.beforeSpawn && { beforeSpawn: input.beforeSpawn };
+  const guard = input.beforeSpawn && { assertCheckout: input.beforeSpawn };
   const worktree = { path: worktreePath, baseCommit: catalog.baseline, ...guard };
   const env = { ...projectLaunchEnvironment(input.env), CI: 'true' };
   if (candidate.kind === 'checks') {

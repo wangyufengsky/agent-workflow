@@ -72,6 +72,7 @@ function checkRequest(request: Request, scope: Scope) {
   expect(tools).toContain('read');
   expect(tools).toContain(prefix + MCP_APP_TOOLS);
   expect(tools).toContain(prefix + MCP_APP_CALL);
+  expect(tools.includes(prefix + AssistantToolName.SuggestDevelopment)).toBe(scope.role === null);
   expect(tools.some((name) => name.startsWith(MCP_TOOL_PREFIX))).toBe(false);
   for (const name of ['bash', 'edit', 'write']) expect(tools.includes(name), name).toBe(writable);
   // 迁移后可写角色也没有直连入口，授权结果必须通过实际调用核对。
@@ -182,9 +183,7 @@ it('@opencode 复用主会话时仅补上已变更的角色与外部授权，降
     const ordinary = await turn('先看看', general);
     const name = AssistantToolName.SuggestDevelopment;
     const args = { projectId, reason: '只改一项', requirement: marker, recommendation: 'direct' };
-    const suggestion = ordinary.tools.includes(prefix + name)
-      ? { name: prefix + name, args }
-      : { name: prefix + MCP_APP_CALL, args: { name, args } };
+    const suggestion = { name: prefix + name, args };
     const proposed = await turn(marker, general, suggestion);
     expect(proposed.source).toEqual(ordinary.source);
     expect(proposed.rules).toEqual(ordinary.rules);
