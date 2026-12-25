@@ -195,6 +195,7 @@ type Turn = PeerTurn &
     intent: string;
     delivery?: Awaited<ReturnType<typeof deliveryApproval>>;
     source: 'user' | 'app';
+    fromParent?: boolean;
     sourceSeq?: number;
     confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
     abortPending: Promise<void> | null;
@@ -407,11 +408,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       delegationParentId: job?.parentId,
       // 子对话可在委派完成后继续聊天。这些新轮次不属于整组停止范围。
       delegationActive: job?.finishedAt === null && state.busy,
-      // session_spawn 在子轮正常完成后仅在主动追问时保持未结束。重启后也沿用此状态。
+      // 等待答复时也会有独立来信或定时唤醒。最近一轮的成败不代表委派的终态。
       ...(job?.finishedAt === null &&
         job.targetProjectId &&
         !busy(c.id) &&
-        summary.latest?.status === AssistantTurnStatus.Completed && { delegationWaiting: true }),
+        summary.latest !== null && { delegationWaiting: true }),
       ...(c.workspaceId !== null && {
         workspace: continuationInfo
           ? continuationInfo.catalog.workspaces.get(c.workspaceId)
@@ -761,7 +762,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             head: status.head,
           }
         : undefined;
-    const queued = readyMessages(id);
+    const queued = bindTurnMessages(id, turn, workspace && jobFor(db, id));
     const facts = turnContext(c, turn.agent, checkout, input, queued);
     const updates = queued.map((m) => m.text);
     const page = input.source === 'user' ? input.page : state.page;
@@ -776,7 +777,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     let handoff = '';
     const continuation = input.source === 'user' ? repo.findContinuation(id) : undefined;
     if (input.source === 'app') {
-      turn.autoHop = repo.peerHop(id, queued);
       if (turn.autoHop && workspace) await history.start(id, turn.id, sessionId, turn.firstSeq);
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
@@ -963,13 +963,38 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     await sendTurnRequest(deps, usage, c.id, turn, input, (outcome) => completeTurn(c, turn, outcome));
   }
 
+  function delegationBatch(job: ReturnType<typeof jobFor>, pending: ReturnType<typeof readyMessages>) {
+    if (!job?.targetProjectId || job.finishedAt !== null) return;
+    const requests = repo.delegationRequests(job, pending);
+    const owned = new Set(requests);
+    // 父级的补充会自动得到本轮结论。其他来信与定时唤醒留给后续独立回合，保留上下文与应用回执。
+    const batch = pending.filter((m) => m.kind === 'context' || m.kind === 'app' || owned.has(m));
+    return { requests, batch, hasOther: batch.length < pending.length };
+  }
+
+  function bindTurnMessages(id: string, turn: Turn, job: ReturnType<typeof jobFor>) {
+    const pending = readyMessages(id);
+    const delegation = delegationBatch(job, pending);
+    const messages = delegation && (delegation.requests.length || turn.source === 'user') ? delegation.batch : pending;
+    if (turn.source === 'app') {
+      turn.autoHop = repo.peerHop(id, messages);
+      turn.fromParent = !!delegation?.requests.length;
+    }
+    return messages;
+  }
+
   let onTurnEnd: (id: string, status: AssistantTurnStatus, turn: PeerTurn, reason?: string) => void;
   function finishTurn(id: string, event: AssistantTurnEvent, reason?: string) {
     const state = liveOf(id);
     // 回合终态、委派结果与给父会话的待投递消息一起落库。
     unit.transact(() => {
       const status = usage.finish(id, event);
-      if (status && state.turn && !state.deleting) onTurnEnd(id, status, state.turn, reason);
+      const turn = state.turn;
+      if (!status || !turn || state.deleting) return;
+      // 准备阶段失败时尚未固定投递批次，须先按待投递消息核对来源与自动往返上限。
+      if (turn.source === 'app' && turn.fromParent === undefined) bindTurnMessages(id, turn, jobFor(db, id));
+      if (turn.fromParent === false && !turn.sentToParent) return;
+      onTurnEnd(id, status, turn, reason);
     });
   }
 
@@ -1515,13 +1540,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.queued) {
       slots.cancel(id);
-      let resumePeers = false;
+      let resumeIndependent = false;
       if (state.queued === 'app') {
-        // 委派和其他会话的来信可能排在同一轮。停止委派时保留独立来信。
-        const pending = readyMessages(id).flatMap((m) => (m.kind === 'peer' ? [m] : []));
-        const job = jobFor(db, id);
-        const peers = job?.targetProjectId && job.finishedAt === null ? repo.delegationRequests(job, pending) : pending;
-        resumePeers = peers.length < pending.length;
+        const pending = readyMessages(id);
+        const delegation = delegationBatch(jobFor(db, id), pending);
+        const peers = delegation?.requests ?? pending.filter((m) => m.kind === 'peer');
+        resumeIndependent = !!delegation?.hasOther;
         if (peers.length)
           unit.transact(() => {
             repo.acknowledgeMessages(peers.map((m) => m.id));
@@ -1535,7 +1559,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       state.busy = false;
       record(c, [{ kind: TranscriptEntryKind.System, data: { event: TranscriptSystemEvent.Aborted } }]);
       publish(id);
-      if (resumePeers) flushLater(id);
+      if (resumeIndependent) flushLater(id);
       return;
     }
     const turn = state.turn;
@@ -1673,6 +1697,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       unit.afterCommit(() => publish(id));
     },
     deliverInternalMessage,
+    awaitingParent(job: { childId: string; parentId: string }) {
+      const last = repo.lastDelegationMessage(job, repo.pendingMessages(job.childId));
+      return last?.from === job.childId && last.expectReply;
+    },
     cancelDelegationRequests(job: { id: string; childId: string; parentId: string }) {
       const pending = repo.delegationRequests(job, repo.pendingMessages(job.childId));
       if (pending.length) repo.acknowledgeMessages(pending.map((m) => m.id));

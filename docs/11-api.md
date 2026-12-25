@@ -895,7 +895,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | `browser.bookmarkPersonalPage` | POST `/browser/personal/bookmarks` | 写。action.kind 为 add 时传 tabId，为 remove 时传 url。 |
 | `browser.clearPersonalHistory` | DELETE `/browser/personal/history` | 关键操作。清空浏览记录，保留登录与收藏。 |
 
-对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。仅真实委派子会话含 `delegationParentId`，分叉或继续会话不设置。搜索或旧链接命中子对话时先打开直属父会话的对应委派详情，从详情查看子对话原文时保留搜索命中位置。父会话删除后保留该 ID，列表中找不到来源时直接查看子会话原文。`delegationActive` 只标记本次委派仍在运行或排队的子会话，委派完成后在该会话继续对话不算在内。`delegationWaiting: true` 表示子会话发出追问并结束了本轮，委派仍在等待答复。这时不占用模型名额，也不增加待审批数量。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
+对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。仅真实委派子会话含 `delegationParentId`，分叉或继续会话不设置。搜索或旧链接命中子对话时先打开直属父会话的对应委派详情，从详情查看子对话原文时保留搜索命中位置。父会话删除后保留该 ID，列表中找不到来源时直接查看子会话原文。`delegationActive` 只标记本次委派仍在运行或排队的子会话，委派完成后在该会话继续对话不算在内。`delegationWaiting: true` 表示子会话发出追问并结束了本轮，委派仍在等待答复。这时不占用模型名额，也不增加待审批数量。独立消息或定时提醒处理完毕后，若追问仍未得到答复，继续显示等待。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
 
 ## 项目开发（50 · 07–14）
 
