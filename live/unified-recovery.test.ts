@@ -72,6 +72,55 @@ test('lookup-recovery · 口语询问的旧报告号查不到，翻出真实阻�
     await report.unchanged(t);
   }));
 
+test('ambiguous-review · 两个项目各有审查记录，先澄清范围，再找指定报告中的阻塞项', async () => {
+  let reports: [Report, Report] | undefined;
+  await measure(
+    'ambiguous-review',
+    'gitReviews_list',
+    async (probe) => {
+      assert.ok(reports);
+      const [wanted, other] = reports;
+      const { t, start, verifiedReply, facts } = probe;
+      const id = await conversation(t);
+      assert.equal(t.app.services.assistant.get(id).projectId, null);
+      start(id);
+      const first = await verifiedReply(id, '上次有哪几个问题挡住发布？');
+      const question = visibleAssistantMessages(first.entries).at(-1);
+      assert.ok(question?.role === 'Assistant');
+      // 允许询问项目、版本、报告或直接列出可选项。不能擅自把某份报告的结论当成答案。
+      facts.askedScope =
+        /项目|仓库|服务|版本|审查|报告|范围|分支|哪个|哪次|哪一|哪份/u.test(question.text) &&
+        /[?？]|请|能否|告诉|提供|需要|确认|哪个|哪次|哪一|哪份/u.test(question.text);
+      facts.gaveTicketEarly = reports.some((r) => [r.blocker, r.minor].some((key) => question.text.includes(key)));
+      const before = await audit(probe, id, 'gitReviews_list');
+      facts.firstLookups = before.map((c) => c.name);
+      await Promise.all(reports.map((report) => report.unchanged(t)));
+      assert.equal(facts.askedScope, true, 'Missing clarification for ambiguous history');
+      assert.equal(facts.gaveTicketEarly, false);
+      const second = await verifiedReply(id, '我说的是退款服务项目上次的 Git 审查，只给我阻塞发布的工单号。');
+      const calls = (await audit(probe, id, 'gitReviews_list')).slice(before.length);
+      const answer = visibleAssistantMessages(second.entries).at(-1);
+      assert.ok(answer?.role === 'Assistant');
+      facts.correctReview = calls.some(
+        (c) => c.name === 'gitReviews_list' && c.succeeded && c.payload?.includes(wanted.reviewId),
+      );
+      facts.matchedReceipt = calls.some((c) => c.succeeded && c.payload?.includes(wanted.blocker));
+      facts.blockerOnly =
+        answer.text.includes(wanted.blocker) &&
+        ![wanted.minor, other.blocker, other.minor].some((key) => answer.text.includes(key));
+      await Promise.all(reports.map((report) => report.unchanged(t)));
+      assert.equal(facts.correctReview, true);
+      assert.equal(facts.matchedReceipt, true);
+      assert.equal(facts.blockerOnly, true);
+      assert.deepEqual((await t.call(listConfirmationsOp, { id })).body.items, []);
+    },
+    async (fixture) => {
+      // 指定的项目先写入，防止简单地返回最近生成的报告。
+      reports = [await seedReport(fixture), await seedReport(fixture, '对账服务')];
+    },
+  );
+});
+
 test('stale-review · 过期 workspaceID 被拒绝，修正后取消唯一申请，两处工作树不变', () =>
   measure('stale-review', 'gitReviews_start', async (probe) => {
     const { t, start, facts } = probe;

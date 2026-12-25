@@ -221,16 +221,20 @@ test('单槽用例删除旧会话后，真实助手 MCP 返回对应业务错误
   }
 });
 
-test('合成报告经真实 Git、MCP 和 SQLite 保存，重启后旧号确实不存在，处理状态只能改变阻塞项', async () => {
+test('不同项目的报告经真实 Git、MCP 和 SQLite 保存，重启后只处理指定报告的阻塞项', async () => {
   const temp = redirectTmpdir('aw-recovery-check-');
   try {
     let t = await createTestApp();
     try {
       const report = await seedReport(t);
+      const other = await seedReport(t, '对账服务');
+      assert.notEqual(other.projectId, report.projectId);
+      assert.notEqual(other.reviewId, report.reviewId);
       const { dataDir } = t;
       await t.close();
       t = await createTestApp({ dataDir });
       await report.unchanged(t);
+      await other.unchanged(t);
       const missing = await t.call(getGitReviewOp, { reviewId: 'missing' });
       assert.equal(missing.status, 404);
       assert.equal(missing.raw.json().error.code, ErrorCode.GitReviewNotFound);
@@ -241,6 +245,7 @@ test('合成报告经真实 Git、MCP 和 SQLite 保存，重启后旧号确实�
       });
       assert.equal(result.status, 200);
       await report.unchanged(t, GitFindingStatus.Resolved);
+      await other.unchanged(t);
     } finally {
       await t.close();
     }

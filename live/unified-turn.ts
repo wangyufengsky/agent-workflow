@@ -31,9 +31,9 @@ import {
 
 export const TIMEOUT = 5 * 60_000;
 
-export async function project(t: TestApp, files: Record<string, string> = {}) {
+export async function project(t: TestApp, files: Record<string, string> = {}, name = '退款服务') {
   const repo = await createTestRepo({ files });
-  const response = await t.call(createProjectOp, { name: '退款服务', repoPath: repo.path });
+  const response = await t.call(createProjectOp, { name, repoPath: repo.path });
   assert.equal(response.status, 201);
   return { projectId: response.body.id, repo };
 }
