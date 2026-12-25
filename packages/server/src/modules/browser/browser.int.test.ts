@@ -528,6 +528,9 @@ describe('浏览器测试流程', () => {
     const [testStep] = task.nodes;
     if (testStep === undefined) throw new Error('missing browser test step');
     expect((await t.call(getNodeOp, { id, nodeId: testStep.id })).body.result?.notes).toBe('截图 1.jpg');
+    expect(t.fake.toolCalls.find((call) => call.name === 'get_task_context')?.result).toMatchObject({
+      submission: { tool: 'browser_submit_report', allowed: ['summary', 'notes'] },
+    });
     const [rejected, stillInvalid, submit] = t.fake.toolCalls.filter((call) => call.name === 'browser_submit_report');
     expect(rejected).toMatchObject({
       isError: true,
