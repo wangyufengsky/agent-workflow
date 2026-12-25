@@ -29,6 +29,8 @@ export const DELEGATION_PATHS_MAX = 80;
 export const DELEGATION_SOURCES_MAX = 12;
 /** A task title taken from the requirement's first line is cut to this length. */
 export const TASK_TITLE_MAX_CHARS = 80;
+/** 单次功能测试允许声明的 HTTP 写入规则数。 */
+export const FUNCTIONAL_TEST_WRITES_MAX = 20;
 /** The user's notes for an AGENTS.md task (40 §6). */
 export const AGENTS_MD_NOTES_MAX_CHARS = 2000;
 /** The file an AGENTS.md task writes and the project page shows, at the repository root (40, D203). */
