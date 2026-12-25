@@ -486,6 +486,16 @@ it('活动聚合在 LIMIT/切片前按 projectIds 过滤，并按审查完成时
   expect(actA.items.some((i) => i.title === '项目A唯一保留笔记')).toBe(true);
   expect(actA.items.some((i) => i.title.startsWith('项目B高频笔记-'))).toBe(false);
 
+  const actB = (
+    await t.call(getWorkbenchActivityOp, {
+      from: today,
+      to: today,
+      projectIds: projectB.id,
+    })
+  ).body;
+  expect(actB.items).toHaveLength(30);
+  expect(actB.truncated).toBe(true);
+
   // 2. Cross-day Git review created yesterday and finished today belongs to today, not yesterday.
   const db = new DatabaseSync(join(t.dataDir, 'app.db'));
   try {

@@ -43,8 +43,8 @@ async function readProjectCommits(
   ownEmail: string | null,
   timeZone: string,
   log: Logger,
-): Promise<WorkbenchActivityItemDTO[]> {
-  if (!ownEmail || !existsSync(repoPath)) return [];
+): Promise<{ items: WorkbenchActivityItemDTO[]; truncated: boolean }> {
+  if (!ownEmail || !existsSync(repoPath)) return { items: [], truncated: false };
   try {
     const since = new Date(startMs).toISOString();
     const until = new Date(endMs).toISOString();
@@ -60,11 +60,11 @@ async function readProjectCommits(
         '--format=%H%x1f%ae%x1f%at%x1f%s',
         '--shortstat',
         '-n',
-        '100',
+        '101',
       ],
       { cwd: repoPath, okExitCodes: [0, 128] },
     );
-    if (res.exitCode !== 0 || !res.stdout.trim()) return [];
+    if (res.exitCode !== 0 || !res.stdout.trim()) return { items: [], truncated: false };
     const lines = res.stdout.split('\n');
     const items: WorkbenchActivityItemDTO[] = [];
     let pending: { sha: string; email: string; at: number; subject: string } | null = null;
@@ -108,10 +108,10 @@ async function readProjectCommits(
       }
     }
     flush('');
-    return items;
+    return { items: items.slice(0, 100), truncated: items.length > 100 };
   } catch (err) {
     log.warn({ err, projectId }, 'workbench git log skipped');
-    return [];
+    return { items: [], truncated: false };
   }
 }
 
@@ -140,6 +140,15 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       for (const k of j.excludedActivityKeys) excluded.add(k);
     }
 
+    let sourceTruncated = false;
+    const take = <T>(rows: T[], cap: number): T[] => {
+      if (rows.length > cap) {
+        sourceTruncated = true;
+        return rows.slice(0, cap);
+      }
+      return rows;
+    };
+
     const items: WorkbenchActivityItemDTO[] = [];
     const pushItem = (item: Omit<WorkbenchActivityItemDTO, 'excluded'>) => {
       if (projectFilter && item.projectId && !projectFilter.has(item.projectId)) return;
@@ -162,9 +171,9 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       FROM tasks
       WHERE archived_at IS NULL AND updated_at >= ${startMs} AND updated_at <= ${endMs}${projectClause}
       ORDER BY updated_at DESC
-      LIMIT 100
+      LIMIT 101
     `);
-    for (const t of taskRows) {
+    for (const t of take(taskRows, 100)) {
       pushItem({
         key: `task:${t.id}`,
         kind: WorkbenchActivityKind.Task,
@@ -194,9 +203,9 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       FROM git_reviews
       WHERE COALESCE(finished_at, created_at) >= ${startMs} AND COALESCE(finished_at, created_at) <= ${endMs}${projectClause}
       ORDER BY COALESCE(finished_at, created_at) DESC
-      LIMIT 50
+      LIMIT 51
     `);
-    for (const r of reviewRows) {
+    for (const r of take(reviewRows, 50)) {
       const at = r.finishedAt ?? r.createdAt;
       pushItem({
         key: `review:${r.id}`,
@@ -218,9 +227,9 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       FROM knowledge_conversations
       WHERE updated_at >= ${startMs} AND updated_at <= ${endMs}${projectClause}
       ORDER BY updated_at DESC
-      LIMIT 50
+      LIMIT 51
     `);
-    for (const k of knowledgeRows) {
+    for (const k of take(knowledgeRows, 50)) {
       pushItem({
         key: `knowledge:${k.id}`,
         kind: WorkbenchActivityKind.Knowledge,
@@ -241,9 +250,9 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       FROM assistant_conversations
       WHERE archived = 0 AND updated_at >= ${startMs} AND updated_at <= ${endMs}${projectClause}
       ORDER BY updated_at DESC
-      LIMIT 50
+      LIMIT 51
     `);
-    for (const c of chatRows) {
+    for (const c of take(chatRows, 50)) {
       pushItem({
         key: `chat:${c.id}`,
         kind: WorkbenchActivityKind.Chat,
@@ -264,9 +273,9 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       FROM decks
       WHERE updated_at >= ${startMs} AND updated_at <= ${endMs}${projectClause}
       ORDER BY updated_at DESC
-      LIMIT 30
+      LIMIT 31
     `);
-    for (const d of deckRows) {
+    for (const d of take(deckRows, 30)) {
       pushItem({
         key: `deck:${d.id}`,
         kind: WorkbenchActivityKind.Deck,
@@ -289,8 +298,9 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
         return readProjectCommits(p.repoPath, p.id, p.name, startMs, endMs, ownEmail, deps.timeZone, deps.log);
       }),
     );
-    for (const list of commitLists) {
-      for (const c of list) pushItem(c);
+    for (const res of commitLists) {
+      if (res.truncated) sourceTruncated = true;
+      for (const c of res.items) pushItem(c);
     }
 
     // 7. Completed todos in range
@@ -312,15 +322,17 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
     }
 
     // 8. Notes updated in range
-    const noteList = deps.repo
-      .listNotes()
-      .filter(
-        (n) =>
-          n.updatedAt >= startMs &&
-          n.updatedAt <= endMs &&
-          (!projectFilter || (n.projectId !== null && projectFilter.has(n.projectId))),
-      )
-      .slice(0, 30);
+    const noteList = take(
+      deps.repo
+        .listNotes()
+        .filter(
+          (n) =>
+            n.updatedAt >= startMs &&
+            n.updatedAt <= endMs &&
+            (!projectFilter || (n.projectId !== null && projectFilter.has(n.projectId))),
+        ),
+      30,
+    );
     for (const n of noteList) {
       pushItem({
         key: `note:${n.id}`,
@@ -343,7 +355,7 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
     }
 
     const total = items.length;
-    const truncated = total > WORKBENCH_ACTIVITY_MAX_ITEMS;
+    const truncated = sourceTruncated || total > WORKBENCH_ACTIVITY_MAX_ITEMS;
     return {
       from,
       to,

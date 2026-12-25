@@ -254,6 +254,11 @@ export const BUILTIN_SKILL_COPY: Readonly<Record<string, { title: string; descri
     description: '根据任务状态、验收证据和交付记录选择下一步。',
     trigger: '用户询问验收、重新核验、本地合并、PR/MR 或交付结果时。',
   },
+  'aw-workbench': {
+    title: '个人工作台',
+    description: '记录与检索日常工作志、待办和专题笔记，基于真实活动整理日报、周报与自定义模板。',
+    trigger: '用户要检索过往记录、记待办或笔记、汇总跨项目活动、整理日报/周报或定制报告模板时。',
+  },
   'aw-backend-development': {
     title: '后端开发与接口交接',
     description: '核对接口、兼容性和失败路径，并向下游节点交接验证证据。',
