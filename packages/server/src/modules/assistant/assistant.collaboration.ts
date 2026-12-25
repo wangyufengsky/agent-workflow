@@ -378,7 +378,7 @@ export function createCollaboration(
   async function stop(id: string, delegationId?: string) {
     assistant.get(id);
     const cancel = async (job: Job) => {
-      await assistant.abort(job.childId);
+      if (!assistant.independentTurn(job)) await assistant.abort(job.childId);
       if (find(job.id)?.finishedAt === null) {
         finish(job, Status.Aborted);
         assistant.publish(job.childId);

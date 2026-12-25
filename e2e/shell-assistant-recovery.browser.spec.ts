@@ -48,7 +48,7 @@ test('一张历史确认卡片报错，可切换会话并在原处重试', async
   await input.press('ControlOrMeta+Enter');
   await expect(page.getByTestId('home-messages')).toContainText('另一个对话正常。');
   const healthy = new URL(page.url()).searchParams.get('conversation');
-  await page.getByRole('button', { name: '新对话', exact: true }).click();
+  await page.getByLabel('新对话', { exact: true }).click();
 
   await queueAssistantTurn(request, [
     deferredAppTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
