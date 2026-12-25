@@ -28,7 +28,7 @@
 | U5 正式工作 | 统一派发正式任务、计划、批次和定时工作时的项目定位 | [#344](https://github.com/wangyufengsky/agent-workflow/pull/344) 合入 `ee358b3c`，11 项检查通过 |
 | U5 旅程 | 复核歧义、协作、回传、压缩、授权及计量 | [#345](https://github.com/wangyufengsky/agent-workflow/pull/345) 合入 `f2fee5e7`，11 项检查通过 |
 | U5 运行时证据 | 审查目标与正文、下级角色、真实可见工具与压缩阈值 | [#346](https://github.com/wangyufengsky/agent-workflow/pull/346) 合入 `5172c9bf`，11 项检查通过 |
-| U5 工作目录 | 区分项目身份和工作目录，解释自动拒绝并保留用户取消语义 | 待合入 |
+| U5 工作目录 | 区分项目身份和工作目录，解释自动拒绝并保留用户取消语义 | [#347](https://github.com/wangyufengsky/agent-workflow/pull/347) 合入 `4ab2b3e7`，11 项检查通过 |
 | U5 真实模型 | 按真实业务回执核对工作流、资料、数据、报告与图表，修复指引 | 待合入 |
 | U5 联合验收 | 主线复跑六题、产品旅程、升级与回退 | 待完成 |
 
