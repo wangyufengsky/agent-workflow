@@ -270,15 +270,6 @@ export function developmentPermissionRules(role: DevelopmentRole): PermissionRul
   ];
 }
 
-function developmentPrompt(prompts: Prompts, role: DevelopmentRole) {
-  const instruction =
-    role === DevelopmentRole.Build
-      ? 'When changing code, inspect the relevant files first and verify your changes in this workspace.'
-      : role === DevelopmentRole.Plan
-        ? 'Inspect code without modifying it. Propose an editable implementation plan with paths, steps and verification commands.'
-        : 'Analyze this workspace without changing files or running commands. Explain findings with file references.';
-  return [prompts[PromptName.ProtocolAssistant], instruction].join('\n\n');
-}
 const developmentAgents = (prompts: Prompts) =>
   Object.fromEntries(
     Object.values(DevelopmentRole).map((role) => [
@@ -286,7 +277,7 @@ const developmentAgents = (prompts: Prompts) =>
       {
         mode: 'primary',
         description: `agent-workflow development ${role}`,
-        prompt: developmentPrompt(prompts, role),
+        prompt: prompts[PromptName.ProtocolAssistant],
         permission: Object.fromEntries(developmentPermissionRules(role).map((rule) => [rule.permission, rule.action])),
       },
     ]),
@@ -305,8 +296,6 @@ const AGENT_PROMPT: Record<SessionAgent, PromptName> = {
 
 export function contextBasePrompt(prompts: Prompts, agent: string | undefined, execution: boolean): string {
   if (!execution) {
-    const role = Object.values(DevelopmentRole).find((role) => DEVELOPMENT_AGENT_NAME[role] === agent);
-    if (role) return developmentPrompt(prompts, role);
     return prompts[agent === OPENCODE_COMPANION_AGENT ? PromptName.ProtocolCompanion : PromptName.ProtocolAssistant];
   }
   const base = Object.values(SessionAgent).find((name) => OPENCODE_AGENT_NAME[name] === agent);

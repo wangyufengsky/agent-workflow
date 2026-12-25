@@ -32,6 +32,7 @@ function inventory({ messages, tools }: Request) {
   const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
   return {
     names,
+    system,
     metrics: {
       systemChars: system.length,
       systemBytes: Buffer.byteLength(system),
@@ -87,7 +88,15 @@ it('@opencode 普通、项目、开发与自定义角色在提供方看见的首
       expect((await idle).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
       const request = provider.requests.slice(offset).find((r) => r.tools.length > 0);
       if (!request) throw new Error('No tool-bearing model request');
-      const { names, metrics } = inventory(request);
+      const { names, metrics, system } = inventory(request);
+      // 原生协议与逐轮系统信息合起来只含一份身份，角色和自定义正文均不得叠加。
+      expect(system.split('You are the main agent in Agent Workflow.')).toHaveLength(2);
+      for (const value of ['Audit tooling', 'Only read files.'])
+        expect(system.split(value)).toHaveLength(role === 'custom' ? 2 : 1);
+      if (role === 'custom' || role === DevelopmentRole.Readonly) {
+        expect(system).not.toContain('Analyze this workspace');
+        expect(system.split('When asked about this code')).toHaveLength(2);
+      }
       console.info('provider inventory', role, JSON.stringify(metrics));
       const {
         body: { budget },

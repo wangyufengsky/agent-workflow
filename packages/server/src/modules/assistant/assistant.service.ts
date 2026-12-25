@@ -8,6 +8,7 @@ import {
   ASSISTANT_TITLE_MAX_CHARS,
   type AssistantConversationDTO,
   type AssistantPageRef,
+  AssistantToolName,
   AssistantTurnEvent,
   AssistantTurnStatus,
   type AssistantUsageDTO,
@@ -761,10 +762,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (workspace) await history.start(id, turn.id, sessionId, seq);
       assertActive();
       state.page = page;
-      ({ section, images } = await turnAttachments(deps, turn, model, sent, [
-        ...(continuation?.consumedAt === null ? continuation.attachmentIds : []),
-        ...(plan?.user.attachments?.map((file) => file.id) ?? []),
-      ]));
+      ({ section, images } = await turnAttachments(
+        deps,
+        turn,
+        model,
+        sent,
+        [
+          ...(continuation?.consumedAt === null ? continuation.attachmentIds : []),
+          ...(plan?.user.attachments?.map((file) => file.id) ?? []),
+        ],
+        mayCall(AssistantToolName.RunExcelScript, workspace?.kind, turn.agent),
+      ));
 
       if (previous) {
         const reusedSession = c.opencodeSessionId === sessionId;
