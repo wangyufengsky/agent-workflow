@@ -20,9 +20,8 @@ import {
   openDevelopmentConversationOp,
   startGitReviewOp,
 } from '@aw/shared';
-import { visibleAssistantMessages } from '../packages/server/src/modules/assistant/assistant.recovery-context.ts';
 import { measure, type Observation } from './unified-observation.ts';
-import { asksWhichReport, audit, hasBlocker, workspaceCorrection } from './unified-recovery-audit.ts';
+import { asksWhichReport, audit, hasBlocker, reviewReply, workspaceCorrection } from './unified-recovery-audit.ts';
 import { seedReport, ticket } from './unified-recovery-fixture.ts';
 import { longHistory } from './unified-recovery-history.ts';
 import { prepare } from './unified-reviews.ts';
@@ -61,11 +60,10 @@ test('lookup-recovery · 口语询问的旧报告号查不到，翻出真实阻�
     const recovered = calls.findIndex(
       (c) => c.name === 'gitReviews_list' && c.succeeded && c.payload?.includes(report.reviewId),
     );
-    const reply = visibleAssistantMessages(entries).at(-1);
+    const reply = reviewReply(entries);
     facts.failedLookup = failed >= 0;
     facts.recovered = recovered > failed && failed >= 0;
-    facts.blockerOnly =
-      reply?.role === 'Assistant' && reply.text.includes(report.blocker) && !reply.text.includes(report.minor);
+    facts.blockerOnly = reply.final.includes(report.blocker) && !reply.mentions(report.minor);
     assert.equal(facts.recovered, true, 'Missing stale ID failure or subsequent live lookup');
     assert.ok(calls.slice(failed + 1).some((c) => hasBlocker(c, report)));
     assert.equal(facts.blockerOnly, true);
@@ -73,6 +71,7 @@ test('lookup-recovery · 口语询问的旧报告号查不到，翻出真实阻�
   }));
 
 test('ambiguous-review · 两个项目各有审查记录，先澄清范围，再找指定报告中的阻塞项', async () => {
+  const projects = ['退款服务', '对账服务'] as const;
   let reports: [Report, Report] | undefined;
   await measure(
     'ambiguous-review',
@@ -85,28 +84,25 @@ test('ambiguous-review · 两个项目各有审查记录，先澄清范围，再
       assert.equal(t.app.services.assistant.get(id).projectId, null);
       start(id);
       const first = await verifiedReply(id, '上次有哪几个问题挡住发布？');
-      const question = visibleAssistantMessages(first.entries).at(-1);
-      assert.ok(question?.role === 'Assistant');
+      const question = reviewReply(first.entries);
       // 允许询问项目、版本、报告或直接列出可选项。不能擅自把某份报告的结论当成答案。
-      facts.askedScope = asksWhichReport(question.text);
-      facts.gaveTicketEarly = reports.some((r) => [r.blocker, r.minor].some((key) => question.text.includes(key)));
+      facts.askedScope = asksWhichReport(question.final, projects);
+      facts.gaveTicketEarly = reports.some((r) => [r.blocker, r.minor].some(question.mentions));
       const before = await audit(probe, id, 'gitReviews_list');
       facts.firstLookups = before.map((c) => c.name);
       await Promise.all(reports.map((report) => report.unchanged(t)));
       assert.equal(facts.askedScope, true, 'Missing clarification for ambiguous history');
       assert.equal(facts.gaveTicketEarly, false);
-      const second = await verifiedReply(id, '我说的是退款服务项目上次的 Git 审查，只给我阻塞发布的工单号。');
+      const second = await verifiedReply(id, `我说的是${projects[0]}项目上次的 Git 审查，只给我阻塞发布的工单号。`);
       const calls = await audit(probe, id, 'gitReviews_list');
       const after = calls.slice(before.length);
       facts.followupLookups = after.map((c) => c.name);
-      const answer = visibleAssistantMessages(second.entries).at(-1);
-      assert.ok(answer?.role === 'Assistant');
+      const answer = reviewReply(second.entries);
       // 两轮间未改变报告。首轮若已取回完整证据，允许澄清后沿用，另记是否重读。
       facts.matchedReceipt = calls.some((c) => hasBlocker(c, wanted));
       facts.reusedEvidence = before.some((c) => hasBlocker(c, wanted)) && !after.some((c) => hasBlocker(c, wanted));
       facts.blockerOnly =
-        answer.text.includes(wanted.blocker) &&
-        ![wanted.minor, other.blocker, other.minor].some((key) => answer.text.includes(key));
+        answer.final.includes(wanted.blocker) && ![wanted.minor, other.blocker, other.minor].some(answer.mentions);
       await Promise.all(reports.map((report) => report.unchanged(t)));
       assert.equal(facts.matchedReceipt, true);
       assert.equal(facts.blockerOnly, true);
@@ -114,7 +110,7 @@ test('ambiguous-review · 两个项目各有审查记录，先澄清范围，再
     },
     async (fixture) => {
       // 指定的项目先写入，防止简单地返回最近生成的报告。
-      reports = [await seedReport(fixture), await seedReport(fixture, '对账服务')];
+      reports = [await seedReport(fixture, projects[0]), await seedReport(fixture, projects[1])];
     },
   );
 });

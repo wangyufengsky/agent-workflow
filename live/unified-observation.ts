@@ -33,7 +33,16 @@ import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
 import { reconcile, toolLabel } from './assistant-tool-evidence.ts';
 import { ask, settled, verifiedReply } from './unified-turn.ts';
-import { calls, historyCalls, scoreRequests, totals, transcript, unexpectedWrites, usage } from './unified-usage.ts';
+import {
+  calls,
+  historyCalls,
+  scoreRequests,
+  specialistUsage,
+  totals,
+  transcript,
+  unexpectedWrites,
+  usage,
+} from './unified-usage.ts';
 
 const reportDir = new URL(`reports/unified-${new Date().toISOString().replaceAll(':', '-')}/`, import.meta.url);
 
@@ -142,19 +151,18 @@ function observer(t: TestApp, history: Map<string, number>, existingTasks: Set<s
       .filter((chat) => chat.usage.turns > (history.get(chat.id) ?? 0))
       .sort((a, b) => Number(b.id === parent) - Number(a.id === parent));
     const sessions = await Promise.all(chats.map(assistantUsage));
-    const specialists = await Promise.all(
-      [...attempts].map(async (id) => {
-        const { kind, directory, opencodeSessionId, status } = t.app.services.attempts.get(id);
-        const measured = opencodeSessionId ? await usage(t, opencodeSessionId, directory) : undefined;
+    const specialists = await specialistUsage(
+      [...attempts].map((id) => t.app.services.attempts.get(id)),
+      async (sessionId, directory) => {
+        const { steps, tools } = await usage(t, sessionId, directory);
         return {
-          role: kind,
-          status,
-          steps: measured?.steps ?? [],
-          calls: measured?.tools.map(({ tool, state }) => ({ tool: executionName(tool), status: state.status })) ?? [],
+          steps,
+          calls: tools.map(({ tool, state }) => ({ tool: executionName(tool), status: state.status })),
         };
-      }),
+      },
     );
-    const steps = [...sessions, ...specialists].flatMap((s) => s.steps);
+    const measuredSessions = [...sessions, ...specialists.filter((s) => s.sharedUsageWith === undefined)];
+    const steps = measuredSessions.flatMap((s) => s.steps);
     const git = await runGit(
       ['rev-parse', 'HEAD', 'HEAD:packages/opencode-plugin', 'HEAD:packages/shared/src/context'],
       { cwd: process.cwd() },
@@ -210,9 +218,7 @@ function observer(t: TestApp, history: Map<string, number>, existingTasks: Set<s
             s.status === AssistantTurnStatus.Completed &&
             s.turns.every((turn) => turn.status === AssistantTurnStatus.Completed),
         ),
-      measured: [...sessions, ...specialists].every(
-        (s) => s.steps.length > 0 && s.steps.every((step) => step.model === TEST_MODEL),
-      ),
+      measured: measuredSessions.every((s) => s.steps.length > 0 && s.steps.every((step) => step.model === TEST_MODEL)),
       specialists:
         specialists.filter((s) => s.role === AttemptKind.GitReview).length === (name === 'review' ? 1 : 0) &&
         specialists.every(
