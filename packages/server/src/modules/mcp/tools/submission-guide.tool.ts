@@ -224,7 +224,7 @@ export function createSubmissionGuides(
         'Read saved case requires keys and inheritedChecks with test_run_read({}). For a pinned compound omit launch, use its member IDs for additional probes and inspect environment.services. For a local target without suitable startup settings, inspect project and module instructions including AGENTS.md/agents.md, linked runbooks, build configuration and source; for Java/IDEA call test_ide_configurations and verify the service main class, then pass the documented task-scoped launch to test_environment_prepare. Use the exact keys for documented prerequisites. Inherited definitions are rechecked on retest. Submit the resulting run ID and readiness summary from the current environment.checks. Report missing or failed prerequisites as blockers for dependent cases.';
     if (phase === FUNCTIONAL_TEST_NODE.Execute)
       instructions =
-        'Read saved case versions and the run with test_run_read. Record each executable case with test_case_run. Refer to saved service/module, request, assertion and masked log evidence in your summary.';
+        'Read saved case versions and the run with test_run_read. Record each executable case with test_case_run. These results are saved separately. Omit requirement_results entirely, even an empty array. Summarize the service or module, request, assertions and masked logs.';
     if (phase === FUNCTIONAL_TEST_NODE.Report)
       instructions =
         'First publish the evidence-based report with test_report_submit { runId, executionIds, findings?, uncovered? }, then submit the published report version.';

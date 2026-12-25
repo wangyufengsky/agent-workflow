@@ -51,7 +51,7 @@ const TASK_CREATION_NOTE =
   ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds.' +
   ' For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId.' +
   ' Omit workflowId to select the built-in functional test directly.' +
-  ' Put expected behavior in requirement.' +
+  ' If the user specifies verbatim text, copy it exactly into requirement. For this case omit requirements on functional tests because the app appends them to the text. Keep the scope in functionalTest.' +
   ' In full mode a local functional test can start immediately, so ask in chat before calling if the user requires prior approval.' +
   ' In ask and assisted modes, for a requested test with clear scope, call tasks_create to show the confirmation card as the only confirmation step, without a separate chat question.' +
   ' It creates no task before approval.';

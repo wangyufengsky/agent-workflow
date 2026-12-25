@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { REQUIREMENT_NOTE_MAX_CHARS, RESULT_SUMMARY_MAX_CHARS } from '../../constants/limits.ts';
+import {
+  NODE_HANDOFF_ITEMS_MAX,
+  REQUIREMENT_NOTE_MAX_CHARS,
+  RESULT_SUMMARY_MAX_CHARS,
+} from '../../constants/limits.ts';
 import { RequirementConclusion } from '../../enums/requirement.ts';
 import { performanceDiagnosisSchema } from '../api/performance.ts';
 import { comparisonSubmissionSchema } from '../api/system-comparison.ts';
@@ -28,7 +32,11 @@ export const submitResultInputSchema = z.object({
   comparison: comparisonSubmissionSchema
     .optional()
     .describe('Required by structured system_compare steps. Use the stage named in the step instructions.'),
-  handoff: nodeHandoffSchema.optional().describe('Short, evidenced handoff for steps that depend on this result'),
+  handoff: nodeHandoffSchema
+    .optional()
+    .describe(
+      `Short, evidenced handoff for dependent steps. Include at most ${NODE_HANDOFF_ITEMS_MAX} items per list.`,
+    ),
   self_check: z
     .object({ tests_run: z.boolean(), tests_passed: z.boolean().optional(), details: z.string().optional() })
     .optional()

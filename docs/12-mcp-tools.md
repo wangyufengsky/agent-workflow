@@ -228,7 +228,7 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
 
 ### 6.1 `get_task_context`
 
-正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具短名和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。开发版调试没有 `submission`，按首条消息指定的 `agent-workflow_submit_result` 提交。
+正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具短名和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。功能测试的用例执行结果由 `test_case_run` 保存，`submit_result` 须省略 `requirement_results`，空数组也会被拒绝。收到此类字段退回时只修正步骤提交，不能重跑已完成的请求。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。开发版调试没有 `submission`，按首条消息指定的 `agent-workflow_submit_result` 提交。
 
 比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。比对的只读权限也适用于文档处理员编写报告以及服务器重启后的会话。清单确认后，`comparisonInput` 提供总行数、缺口和已选交易的确认内容及行号。报告阶段还提供各行规则对照及已运行的 `replayEvidence`。复测上下文通过 `comparisonStaticCommit` 标明沿用的静态证据。只有本交易至少有一个完整的双侧回放才接受 `replayed`。存在未忽略且超出容差的回放差异，或本交易有任何未完成的场景时，`replayed` 与 `same` 不能同时提交。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
 
@@ -631,6 +631,8 @@ export const submitPlanTool = defineMcpTool({
 阶段数据保存后用 `submit_result` 完成当前步骤。阻塞原因和测试失败作为执行结果保留，可随报告交付。
 
 应用助手可调用 `agent-workflow-app_projects_modules` 读取本地 Java 项目的模块及默认配置；`projects_rediscoverModules` 重新扫描。项目试启动、模块检查、停止及保存默认配置分别使用应用操作 `projects_startModuleRun`、`projects_stopModuleRun`、`projects_defaultModuleConfiguration`。创建功能测试时，用 `functionalTest.moduleSelection` 指定目录中的模块和配置。准备阶段可以省略 launch，后端会使用建单时固定的入口。
+
+用户指定需求原文时，`tasks_create` 的 `requirement` 逐字填写，功能测试范围另放 `functionalTest`。功能测试如传 `requirements`，应用会将它展开为正文中的验收条件，要求保持原文时应省略该清单。
 
 助手的 `tasks_create` 在申请批准前，检查 `functionalTest`、`moduleSelection`、`compoundSelection` 和 `writes` 各项的字段名。拼错服务或配置字段时，返回具体位置和本次可用定义，不生成审批卡或任务。只有真正省略目标时才沿用原来的缺省规则。HTTP 入口仍兼容旧版附带的显示字段。
 

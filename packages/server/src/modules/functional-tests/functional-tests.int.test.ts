@@ -19,6 +19,7 @@ import {
   getTaskOp,
   MCP_SESSION_ARG,
   McpToolName,
+  NODE_HANDOFF_ITEMS_MAX,
   openAssistantSourceOp,
   ServerEventType,
   startTaskOp,
@@ -345,8 +346,25 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     expect(outsideCalls).toBe(0);
     expect(requests).not.toContain('POST /private');
     expect(requests).toContain('GET /items/item-1');
+    // 即使只回传空清单，功能步骤也必须拒绝。修正提交不得重新执行已完成的 HTTP 操作。
+    const requestsBeforeSubmission = [...requests];
+    const summary = '执行完成';
+    const rejected = await call(execute, McpToolName.SubmitResult, { summary, requirement_results: [] });
+    expect(rejected.body).toMatchObject({
+      code: ErrorCode.RequirementResultsInvalid,
+      guide: { remove: ['requirement_results'], example: { summary } },
+    });
+    const correction = await must(execute, McpToolName.GetSubmissionGuide);
+    expect(correction.allowed).not.toContain('requirement_results');
+    expect(correction.example).not.toHaveProperty('requirement_results');
+    expect(correction.example).toEqual({ summary });
+    expect(correction.parameters).toMatchObject({
+      handoff: expect.stringContaining(`at most ${NODE_HANDOFF_ITEMS_MAX}`),
+    });
+    expect(correction.instructions).toMatch(/test_case_run.*omit requirement_results.*empty/i);
     const report = next(FUNCTIONAL_TEST_NODE.Report);
-    await must(execute, McpToolName.SubmitResult, { summary: '执行完成' });
+    await must(execute, McpToolName.SubmitResult, { summary });
+    expect(requests).toEqual(requestsBeforeSubmission);
     const input = {
       runId: run.id,
       executionIds: ['v1', 'v2', 'defect', 'scope', 'redirect', 'reset', 'redirect-write'],
