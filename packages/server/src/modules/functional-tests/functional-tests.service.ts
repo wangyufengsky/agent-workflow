@@ -457,7 +457,7 @@ export function createFunctionalTests({
           const path = activeTaskDirectory(record);
           const worktree = {
             path,
-            beforeSpawn: () => assertTaskDirectory(taskId, path),
+            assertCheckout: () => assertTaskDirectory(taskId, path),
             baseCommit: find(baseline ?? undefined, 'Test baseline is unavailable'),
           };
           let group = serviceGroups.get(taskId);

@@ -185,7 +185,7 @@ export function createPreviewsService({
       const input: LaunchInput = {
         directory: config.directory,
         // 排队、分配端口和安装依赖都可能跨过一次销毁或替换。每次真正启动命令前核对同一份登记。
-        beforeSpawn() {
+        assertCheckout() {
           const current = readyWorktree(entry.taskId);
           if (current.id !== worktree.id || current.identity !== worktree.identity)
             throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The preview checkout changed');
@@ -459,7 +459,7 @@ export function createPreviewsService({
           clock,
           log: trialLog,
           signal: new AbortController().signal,
-          beforeSpawn() {
+          assertCheckout() {
             if (
               !identity ||
               projects.getRepository(projectId).repoPath !== directory ||
