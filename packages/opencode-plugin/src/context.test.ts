@@ -493,3 +493,10 @@ it('切换模型后旧账单不充当当前模型的首次预算', () => {
   next.info.model = { providerID: 'p', modelID: 'other' };
   expect(projectWindow([prior, next], 8000, undefined, undefined, undefined, 2000).overflow).toBe(false);
 });
+
+it('预估超窗时仅交接已送达的历史，提供方实际拒绝后可交接超过窗口的最新输入', () => {
+  const current = user('current', '归档证据'.repeat(3000));
+  const messages = [user('previous'), step('done'), current];
+  expect(selectCompactionBoundary(messages, 8000, 'auto')).toBe(1);
+  expect(selectCompactionBoundary(messages, 8000, 'auto', true)).toBe(2);
+});

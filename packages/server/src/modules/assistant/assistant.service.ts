@@ -196,7 +196,8 @@ type Live = {
   busy: boolean;
   /** 外部请求尚未返回时，空闲事件也不能放行下一次发送。 */
   sending: boolean;
-  preparingDelivery?: boolean;
+  /** 交付目标核对发生在占用模型名额之前。停止也要等发送入口释放。 */
+  preparingDelivery?: Promise<void>;
   manualCompaction?: boolean;
   /** 删除外部会话期间禁止新发送和自动回传。 */
   deleting: boolean;
@@ -463,24 +464,19 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   // 首次绑定只更换底层运行目录。原对话和用户偏好保留，原生会话和目录授权不复用。
   async function startDevelopment(c: Conversation, proposal: DevelopmentProposal) {
     const state = liveOf(c.id);
-    state.sending = true;
-    try {
-      const workspace = await development.createWorkspace(proposal);
-      repo.updateConversation(c.id, {
-        projectId: proposal.projectId,
-        workspaceId: workspace.id,
-        agentId: DevelopmentRole.Build,
-        retiredSessionId: c.opencodeSessionId,
-        opencodeSessionId: null,
-        updatedAt: clock.now(),
-      });
-      state.view = createSessionView();
-      state.permissions.forgetGrants();
-      forgetSession(c);
-      return get(c.id);
-    } finally {
-      state.sending = false;
-    }
+    const workspace = await development.createWorkspace(proposal);
+    repo.updateConversation(c.id, {
+      projectId: proposal.projectId,
+      workspaceId: workspace.id,
+      agentId: DevelopmentRole.Build,
+      retiredSessionId: c.opencodeSessionId,
+      opencodeSessionId: null,
+      updatedAt: clock.now(),
+    });
+    state.view = createSessionView();
+    state.permissions.forgetGrants();
+    forgetSession(c);
+    return get(c.id);
   }
 
   async function resumeTodos(sessionId: string, turn: Turn) {
@@ -1279,11 +1275,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const c = get(id);
     const state = liveOf(id);
     if (state.deleting) throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is being deleted`, { id });
-    if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.preparingDelivery) {
-      state.preparingDelivery = false;
-      return;
+      state.stopping = true;
+      return state.preparingDelivery;
     }
+    if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.queued) {
       slots.cancel(id);
       let resumeIndependent = false;
@@ -1954,26 +1950,36 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (delivery && agent?.role !== DevelopmentRole.Build)
         throw new AppError(ErrorCode.ValidationFailed, 'Delivery requires a Build workspace');
       pageContext(target, page, 'user');
-      const c = plan ? await startDevelopment(original, plan.proposal) : original;
+      let c = original;
       let deliveryAtStart: Awaited<ReturnType<typeof prepareDelivery>> | undefined;
       if (delivery) {
+        const done = Promise.withResolvers<void>();
         state.sending = true;
-        state.preparingDelivery = true;
+        state.preparingDelivery = done.promise;
         try {
+          if (plan) c = await startDevelopment(original, plan.proposal);
           const workspace = development.of(c);
           const source = await development.resolveForConversation(c, workspace.projectId, workspace.id);
-          deliveryAtStart = await prepareDelivery(
+          const prepared = await prepareDelivery(
             delivery,
             workspace,
             source,
             deps.projects.getRepository(workspace.projectId).repoPath,
             deliverySource,
           );
-          if (!state.preparingDelivery || !opencode.isConnected())
+          if (state.stopping || !opencode.isConnected())
             throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission');
+          deliveryAtStart = prepared;
         } finally {
           delete state.preparingDelivery;
           state.sending = false;
+          state.stopping = false;
+          done.resolve();
+          // 成功时由本轮收取准备期间的来信。未开始回合时恢复独立唤醒，不重放交付请求。
+          if (!deliveryAtStart) {
+            publish(id);
+            flushLater(id);
+          }
         }
       }
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;

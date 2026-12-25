@@ -14,7 +14,7 @@ export function useDelivery(
   status: WorkspaceChanges | undefined,
   initial: DevelopmentDelivery['mode'] = 'local',
 ) {
-  const [mode, setMode] = useState(initial);
+  const [mode, setMode] = useState<string>(initial);
   const [target, setTarget] = useState<string>();
   const merge = mode === 'merge' || mode === 'mergePush';
   const branch = status?.branch;
@@ -49,11 +49,7 @@ export function useDelivery(
       <>
         <label className="field">
           {C.delivery}
-          <select
-            className="select"
-            value={mode}
-            onChange={(e) => setMode(e.target.value as DevelopmentDelivery['mode'])}
-          >
+          <select className="select" value={mode} onChange={(e) => setMode(e.target.value)}>
             {Object.entries(C.options).map(([id, label]) => (
               <option key={id} value={id} disabled={initial === 'commit' && id === 'local'}>
                 {label}
@@ -68,12 +64,16 @@ export function useDelivery(
           </label>
         )}
         <div className="col" aria-live="polite">
-          {!reason && branch !== undefined && (
+          {!reason && branch !== undefined && value.success && (
             <strong>
-              {C.route} · {C.deliveryPath(mode, branch ?? DEVELOPMENT_COPY.detached, destination.trim())}
+              {C.route} · {C.deliveryPath(value.data.mode, branch ?? DEVELOPMENT_COPY.detached, destination.trim())}
             </strong>
           )}
-          {status?.commit && <code>{status.commit.slice(0, 10)}</code>}
+          {status?.commit && (
+            <span className="hint">
+              {DEVELOPMENT_COPY.head} <code title={status.commit}>{status.commit.slice(0, 10)}</code>
+            </span>
+          )}
           <span className="hint">{reason ?? C.once}</span>
         </div>
       </>

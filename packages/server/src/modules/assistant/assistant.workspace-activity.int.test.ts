@@ -416,3 +416,51 @@ it('等待期间合并目标推进，本轮不能自动交付到另一提交', a
   expect(await repo.git('branch', '--show-current')).toBe('main');
   expect(await repo.git('status', '--porcelain')).toBe('');
 });
+
+it('交付准备时停止，返回时已可再发，原请求从未进入模型', async () => {
+  const { project } = await addProject(t);
+  const { id } = await open(project.id);
+  const assistant = t.app.services.assistant;
+  const pending = assistant.send({ ...message(id), delivery: { mode: 'commit' } });
+  const [stopped] = await Promise.all([
+    assistant.abort(id),
+    expect(pending).rejects.toMatchObject({ code: ErrorCode.AssistantBusy }),
+  ]);
+  expect(stopped.busy).toBe(false);
+  expect(t.fake.prompts).toHaveLength(0);
+  expect((await slots()).inUse).toBe(0);
+  t.fake.enqueue(script().text('已收到下一条'));
+  const done = idle(id);
+  await send(id);
+  await done;
+  expect(t.fake.prompts).toHaveLength(1);
+});
+
+it('交付来源失效时接到的独立通知只处理一次，不携带交付授权', async () => {
+  const { project, repo } = await addProject(t);
+  const { id, workspace } = await open(project.id);
+  const commit = await repo.git('rev-parse', 'HEAD');
+  t.fake.enqueue(script().text('已处理通知'));
+  const done = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === id && !c.busy && c.usage.latest?.source === 'app',
+  );
+  const assistant = t.app.services.assistant;
+  const pending = assistant.send({
+    ...message(id),
+    delivery: { mode: 'commit' },
+    deliverySource: { workspaceId: workspace.id, branch: 'stale', commit },
+  });
+  await Promise.all([
+    assistant.deliver(id, '来自应用的独立通知'),
+    expect(pending).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable }),
+  ]);
+  await done;
+  await t.fake.settled();
+  expect(t.fake.prompts).toHaveLength(1);
+  expect(t.fake.prompts[0]?.text).toContain('来自应用的独立通知');
+  expect(t.fake.prompts[0]?.system).toContain('Source: app');
+  expect(t.fake.prompts[0]?.system).not.toContain('Commit only');
+  expect((await state(id)).busy).toBe(false);
+});
