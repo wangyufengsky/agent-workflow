@@ -104,6 +104,16 @@ const cases = [
   location: string;
 }>;
 
+// 预览在权限点故意暂停。断言中断时只取消本例仍在执行的产物任务，避免占用后续旅程的空闲时段。
+test.afterEach(async ({ page, request }, info) => {
+  if (info.status === info.expectedStatus) return;
+  const path = new URL(page.url()).pathname;
+  if (!/^\/tasks\/[0-9a-f-]+$/.test(path)) return;
+  const detail = taskDetailSchema.parse(await (await request.get(`${API_BASE}${path}`, { headers: AUTH })).json());
+  if (detail.workflow.key !== ARTIFACT_WORKFLOW_KEY || detail.status !== TaskStatus.Running) return;
+  await expect(await request.post(`${API_BASE}${path}/cancel`, { headers: AUTH, data: {} })).toBeOK();
+});
+
 for (const item of cases) {
   test(`${item.format} 产物可预览、定位标注、比较版本并验收`, async ({ page, request }, testInfo) => {
     const project = await createProject(request, null);
