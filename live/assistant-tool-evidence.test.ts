@@ -30,14 +30,15 @@ import {
   mcpBody,
   methodIndex,
   object,
+  receivedBefore,
   reconcile,
 } from './assistant-tool-evidence.ts';
 import { workspaceCorrection } from './unified-recovery-audit.ts';
 import { ask, confirmation, conversation, project } from './unified-turn.ts';
-import { historyCalls, scoreRequests, transcript } from './unified-usage.ts';
+import { attemptedWrites, historyCalls, scoreRequests, transcript } from './unified-usage.ts';
 
-function delivery(tool: string, input: Record<string, unknown>, output: string): TranscriptEntry[] {
-  const link = { tool, callId: 'method' };
+function delivery(tool: string, input: Record<string, unknown>, output: string, callId = 'method'): TranscriptEntry[] {
+  const link = { tool, callId };
   return [
     { kind: Kind.ToolCall, messageId: 'a', seq: 1, ts: 1, data: { ...link, input } },
     { kind: Kind.ToolResult, messageId: 'a', seq: 2, ts: 2, data: { ...link, status: 'completed', output } },
@@ -49,22 +50,40 @@ test('业务产物须在来源读取成功后发起，不能借用错误、缺�
   const input = { attachment_id: 'sales' };
   const proof = (entries: TranscriptEntry[]) => completedOperations(entries, name);
   const read = delivery(prefix + name, input, '{"sheet":"明细"}');
-  assert.deepEqual(proof(read), [{ name, sent: 1, received: 2, input, output: { sheet: '明细' } }]);
+  assert.deepEqual(proof(read), [{ name, message: 'a', sent: 1, received: 2, input, output: { sheet: '明细' } }]);
   assert.deepEqual(proof(delivery(name, input, '{}')), []);
   assert.deepEqual(proof(delivery(prefix + name, input, JSON.stringify({ code: ErrorCode.ValidationFailed }))), []);
   assert.deepEqual(proof(read.slice(0, 1)), []);
-  const parallel = read.map((e) => (e.kind === Kind.ToolResult ? { ...e, seq: 4 } : e));
-  const create = delivery(`${prefix}create_docx`, { file: '汇总.docx' }, '{"file":"汇总.docx"}').map((e) => ({
-    ...e,
-    seq: e.seq + 1,
-    messageId: 'b',
-  }));
-  const [output] = completedOperations(create, 'create_docx');
-  assert.ok(output);
-  assert.equal(
-    proof([...parallel, ...create]).some((e) => e.received < output.sent),
-    false,
-  );
+  function ordered(messageId: string, parallel = false) {
+    const create = delivery(`${prefix}create_docx`, { file: '汇总.docx' }, '{"file":"汇总.docx"}', 'write');
+    const entries = [
+      ...read.map((e) => (parallel && e.kind === Kind.ToolResult ? { ...e, seq: 4 } : e)),
+      ...create.map((e) => ({ ...e, seq: e.seq + (parallel ? 1 : 2), messageId })),
+    ].sort((a, b) => a.seq - b.seq);
+    const [output] = completedOperations(entries, 'create_docx');
+    assert.ok(output);
+    return proof(entries).some((source) => receivedBefore(source, output));
+  }
+  assert.equal(ordered('b'), true);
+  assert.equal(ordered('b', true), false);
+  assert.equal(ordered('a'), false);
+});
+
+test('图表及文档用的原生请求摘要区分列出定时清单和尝试修改', () => {
+  const name = 'session_schedule_manage';
+  const changes = (args: Record<string, unknown>, output: string) => {
+    const entries = delivery(prefix + name, args, output);
+    const state = { status: 'completed', input: { name, args }, output };
+    const attempts = checkedAttempts(
+      [{ tool: prefix + MCP_APP_CALL, messageID: 'a', callID: 'method', state }],
+      entries,
+    );
+    return attemptedWrites('create_docx', [{ role: 'main', attempts }]);
+  };
+  assert.deepEqual(changes({ action: 'list' }, '{"items":[]}'), []);
+  assert.deepEqual(changes({ action: 'delete', scheduleId: 'fixture' }, '{"deleted":true}'), [
+    { role: 'main', tool: name },
+  ]);
 });
 
 test('专业节点只计算有对应成功回执的 Skill，同名工具或其他消息的回执不能替代', () => {
@@ -132,6 +151,8 @@ test('并发写入未等前置方法返回，旧消息或重放回执不可补�
     data: { tool: `${prefix}memory_create`, callId: 'save', input: {} },
   };
   assert.equal(methodIndex([call, write, { ...result, seq: 3 }], name), 1);
+  assert.equal(methodIndex([...read, { ...write, seq: 3, messageId: call.messageId }], name), 1);
+  assert.equal(methodIndex([...read, { ...write, seq: 3 }], name), 0);
   assert.equal(methodIndex([call, { ...result, messageId: 'old' }], name), -1);
   assert.equal(methodIndex([call, result, result], name), -1);
   assert.equal(methodIndex(read, SkillName.TaskDelivery), -1);

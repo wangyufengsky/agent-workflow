@@ -14,9 +14,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BuiltinWorkflowKey } from '../packages/builtin/src/workflows.ts';
 import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { followsBugfix } from './assistant-chart-evidence.ts';
 import { type AssistantEvaluation, startAssistantEvaluation } from './assistant-evaluation.ts';
-import { completedOperations, object } from './assistant-tool-evidence.ts';
-import { unexpectedWrites } from './unified-usage.ts';
+import { completedOperations, object, receivedBefore } from './assistant-tool-evidence.ts';
+import { attemptedWrites } from './unified-usage.ts';
 
 /** V-06: the assistant draws charts from real figures (35 §6) with the free test model. */
 const DAY_MS = 86_400_000;
@@ -60,7 +61,7 @@ afterAll(async () => {
 });
 
 /** One message in a new conversation; what the assistant called, drew and wrote. */
-async function ask(text: string) {
+async function ask(label: string, text: string) {
   const id = await evaluation.conversation('chart');
   const turn = await evaluation.turn(id, 'chart', text, { expectNoNativeApproval: true });
   const entries = await evaluation.entries(id);
@@ -72,10 +73,14 @@ async function ask(text: string) {
   const errors = entries.filter((e) => e.kind === 'error');
   const sources = completedOperations(turn.entries, 'team_summary', 'workflows_get');
   const shown = completedOperations(turn.entries, 'show_chart', 'show_flowchart');
-  const unexpected = unexpectedWrites('', [{ role: 'main', calls: turn.attempts.map(({ name }) => ({ tool: name })) }]);
+  const unexpected = attemptedWrites('', [{ role: 'main', attempts: turn.attempts }]);
   const { body } = await evaluation.t.call(getConversationOp, { id });
   expect(body.pendingConfirmationIds).toEqual([]);
-  return { tools, failed, charts, reply: turn.reply, errors, sources, shown, unexpected };
+  const details = { tools, failed, charts, reply: turn.reply, errors, unexpected };
+  // 原生消息号仅供本次核对使用。
+  const receipt = ({ message, ...data }: (typeof shown)[number]) => data;
+  reports[label] = { ...details, sources: sources.map(receipt), shown: shown.map(receipt) };
+  return { ...details, sources, shown };
 }
 
 /** 业务读取的回执必须先于唯一一次制图。 */
@@ -87,13 +92,12 @@ function chartSource(result: Awaited<ReturnType<typeof ask>>, tool: 'show_chart'
   expect(result.shown).toMatchObject([{ name: tool, output: { shown: true } }]);
   const [shown] = result.shown;
   if (!shown) throw new Error('Missing chart receipt');
-  return result.sources.filter((s) => s.received < shown.sent);
+  return result.sources.filter((s) => receivedBefore(s, shown));
 }
 
 describe('@live 助手画图', () => {
   it('成员提交数画成柱状图：先取团队统计，图中数字与提交历史一致', async () => {
-    const result = await ask(`统计项目「${PROJECT_NAME}」最近 30 天每个成员的提交数，画成柱状图。`);
-    reports.teamBar = result;
+    const result = await ask('teamBar', `统计项目「${PROJECT_NAME}」最近 30 天每个成员的提交数，画成柱状图。`);
 
     const sources = chartSource(result, 'show_chart');
     const { body: team } = await evaluation.t.call(teamSummaryOp, { id: projectId, period: TeamPeriod.Last30Days });
@@ -127,8 +131,7 @@ describe('@live 助手画图', () => {
   });
 
   it('内置流程画成流程图', async () => {
-    const result = await ask('把内置的「修 Bug」流程的步骤画成流程图。');
-    reports.workflowFlow = result;
+    const result = await ask('workflowFlow', '把内置的「修 Bug」流程的步骤画成流程图。');
 
     const sources = chartSource(result, 'show_flowchart');
     const { body } = await evaluation.t.call(listWorkflowsOp, {});
@@ -138,14 +141,6 @@ describe('@live 助手画图', () => {
     expect(source?.output).toMatchObject({ id: bugfix.id, key: bugfix.key, version: bugfix.version });
     const flow = result.charts.find((c) => c.type === 'flow');
     if (flow === undefined || flow.type !== 'flow') throw new Error(`no flowchart: ${JSON.stringify(result.charts)}`);
-    expect(flow.nodes.length).toBeGreaterThanOrEqual(3);
-    expect(flow.edges.length).toBeGreaterThanOrEqual(2);
-    // 允许复现、失败测试和验收各自成步。按有向边检查修复确实接在定位之后。
-    const roots = flow.nodes
-      .filter((n) => /根因|定位|复现/.test(n.label) && !/修复|修正/.test(n.label))
-      .map((n) => n.id);
-    const reached = new Set(roots);
-    for (const id of reached) for (const edge of flow.edges) if (edge.from === id) reached.add(edge.to);
-    expect(flow.nodes.some((n) => reached.has(n.id) && !roots.includes(n.id) && /修复|修正/.test(n.label))).toBe(true);
+    expect(followsBugfix(flow)).toBe(true);
   });
 });
