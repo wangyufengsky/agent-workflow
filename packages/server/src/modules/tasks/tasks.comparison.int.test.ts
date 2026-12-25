@@ -118,6 +118,7 @@ it('交易清单修正并确认子集后，规则和报告收到用户确认的�
     ] satisfies [TransactionRow, ...TransactionRow[]];
     t.fake.enqueue(
       script()
+        .callTool(McpToolName.GetSubmissionGuide)
         .callTool(McpToolName.SubmitResult, {
           summary: '缺少状态',
           comparison: {
@@ -144,6 +145,7 @@ it('交易清单修正并确认子集后，规则和报告收到用户确认的�
     t.fake.enqueue(
       script()
         .callTool(McpToolName.GetTaskContext)
+        .callTool(McpToolName.GetSubmissionGuide)
         .callTool(McpToolName.SubmitResult, {
           summary: '缺老侧证据',
           comparison: { stage: ComparisonStep.Rules, rows: rules.map((item) => ({ ...item, evidence: [newSource] })) },
@@ -181,6 +183,7 @@ it('交易清单修正并确认子集后，规则和报告收到用户确认的�
     t.fake.enqueue(
       script()
         .callTool(McpToolName.GetTaskContext)
+        .callTool(McpToolName.GetSubmissionGuide)
         .callTool(McpToolName.SubmitResult, {
           summary: '缺协议条款或确认人',
           comparison: {
@@ -279,6 +282,8 @@ it('交易清单修正并确认子集后，规则和报告收到用户确认的�
       script()
         .callTool(McpToolName.GetTaskContext, {})
         .callTool(McpToolName.GetNodeOutput, { node_key: ComparisonStep.Report })
+        .callTool(McpToolName.SubmitResult, { summary: '缺少比对结果' })
+        .callTool(McpToolName.GetSubmissionGuide)
         .callTool(McpToolName.SubmitResult, {
           summary: '更新判定说明',
           comparison: { stage: ComparisonStep.Report, rows: revisedRows },
@@ -300,7 +305,25 @@ it('交易清单修正并确认子集后，规则和报告收到用户确认的�
     });
     expect(t.fake.toolCalls.filter(({ name }) => name === McpToolName.GetTaskContext).at(-1)?.result).toMatchObject({
       comparisonInput: { totalRows: 6, transactions: approved, rules },
+      submission: { tool: McpToolName.SubmitResult, allowed: expect.arrayContaining(['comparison']) },
     });
+    const required = ['summary', 'comparison'];
+    expect(
+      t.fake.toolCalls.findLast(({ name, isError }) => name === McpToolName.SubmitResult && isError)?.result,
+    ).toMatchObject({
+      code: ErrorCode.ValidationFailed,
+      details: { issues: [{ path: ['comparison', 'stage'] }] },
+      guide: { required },
+    });
+    const guides = t.fake.toolCalls
+      .filter(({ name }) => name === McpToolName.GetSubmissionGuide)
+      .map(({ result }) => result);
+    expect(guides).toMatchObject(
+      [ComparisonStep.Inventory, ComparisonStep.Rules, ComparisonStep.Report, ComparisonStep.Report].map((stage) => ({
+        required,
+        example: { comparison: { stage } },
+      })),
+    );
     const reportSession = t.fake.sessions.find(({ title }) => title.includes('比对报告'));
     expect(reportSession).toMatchObject({
       agent: OPENCODE_AGENT_NAME[RoleBaseAgent.Reviewer],
@@ -356,7 +379,10 @@ it('已固定到 B1 单节点定义的比对任务继续接受文本结果', asy
     });
     expect(legacy.status).toBe(201);
     t.app.services.workflows.syncBuiltin(seeds);
-    t.fake.enqueue(script().callTool(McpToolName.SubmitResult, { summary: '原文本结论' }), { title: '交易清单' });
+    t.fake.enqueue(
+      script().callTool(McpToolName.GetSubmissionGuide).callTool(McpToolName.SubmitResult, { summary: '原文本结论' }),
+      { title: '交易清单' },
+    );
     const done = taskReaches(t, TaskStatus.Review);
     await t.call(startTaskOp, { id: legacy.body.id });
     await done;
@@ -366,9 +392,14 @@ it('已固定到 B1 单节点定义的比对任务继续接受文本结果', asy
     expect(detail.comparisonReport).toBeUndefined();
     expect(detail.nodes.map(({ key }) => key)).toEqual([ComparisonStep.Inventory]);
 
-    t.fake.enqueue(script().callTool(McpToolName.SubmitResult, { summary: '修订后的原文本结论' }), {
-      title: '按反馈修改',
-    });
+    t.fake.enqueue(
+      script()
+        .callTool(McpToolName.GetSubmissionGuide)
+        .callTool(McpToolName.SubmitResult, { summary: '修订后的原文本结论' }),
+      {
+        title: '按反馈修改',
+      },
+    );
     const revised = taskReaches(t, TaskStatus.Review);
     expect(
       (await t.call(requestChangesOp, { id: legacy.body.id, reason: 'user', feedback: '请校对原结论' })).status,
@@ -377,6 +408,10 @@ it('已固定到 B1 单节点定义的比对任务继续接受文本结果', asy
     const revisedDetail = (await t.call(getTaskOp, { id: legacy.body.id })).body;
     expect(revisedDetail.result?.summary).toBe('修订后的原文本结论');
     expect(revisedDetail.comparisonReport).toBeUndefined();
+    const textOnly = { required: ['summary'], omit: expect.arrayContaining(['comparison']) };
+    expect(
+      t.fake.toolCalls.filter(({ name }) => name === McpToolName.GetSubmissionGuide).map(({ result }) => result),
+    ).toMatchObject([textOnly, textOnly]);
   } finally {
     await t.close();
   }
