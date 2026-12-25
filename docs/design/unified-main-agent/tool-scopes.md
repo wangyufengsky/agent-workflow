@@ -4,6 +4,8 @@
 
 基线为 `6f13a979`。在临时应用上调用助手 MCP 的 `tools/list`，得到 254 个不同的短名、185,025 字节。[56](../../56-session-collaboration.md) 在基线上增加一项会话只读查询。后续新增项与实际注册表的对应关系由[清单测试](../../../packages/server/src/modules/assistant/assistant.inventory.int.test.ts)核对。下表逐名列出，按主目标归类，每项只列一次。省略 `agent-workflow-app_` 前缀。链接是核查入口，同组工具可能还会调用其他模块。**表格给出拟定规则**，实测现状、代码走查和待开发能力见 [57C](workspaces.md)。注册核对覆盖全部，真实调用仅覆盖列明样本。专业执行 MCP、原生工具、外部连接和两个拟议入口均不计入应用工具清单。
 
+`#334` 的个人工作台增加 17 项。合入会话协作后共 272 项业务短名，含 259 项按需、12 项直连和 1 项旧委派兼容入口。`app_tools` 和 `app_call` 另计。直连清单与按角色裁剪见 [12](../../12-mcp-tools.md#主会话按需发现和执行57-u2bu3)。
+
 工具有多个影响范围时全部生效。例如在指定工作树暂存又提交会改变局部索引和共享分支。影响范围与直连或按需两种传输方式彼此独立。实现时在现有注册定义旁声明策略并复用业务服务，不能靠名字前缀、表格顺序或模型推断授权。
 
 ## D1. 工作树、版本和仓库
@@ -75,7 +77,7 @@
 | `settings_get`、`settings_update`、`system_environment`、`system_recheckEnvironment`、`system_runtime`、`system_restartRuntime`、`system_runtimeLogs`、`system_modelSlots`、`system_storage`、`system_cleanStorage`、`system_mcpTools`、`get_current_time`、`get_app_status` | 应用与环境 | 设置、系统运行时、工具清单、清理和时钟使用应用范围，维持原审批和敏感字段限制。 | [system](../../../packages/server/src/modules/system/index.ts) |
 | `roles_list`、`roles_create`、`roles_update`、`workflows_list`、`workflows_get`、`workflows_versions`、`workflows_create`、`workflows_validate`、`workflows_update`、`workflows_delete`、`roles_delete` | 角色和工作流定义 | 以原有定义和版本为准，编辑不改变已启动任务的快照或提升当前角色。 | [workflows](../../../packages/server/src/modules/workflows/index.ts) |
 | `insights_summary`、`insights_tasks` | 统计 | 按授权统计范围、时间和任务维度读取，不推导开发目录。 | [insights](../../../packages/server/src/modules/insights/index.ts) |
-| `workbench_getDay`、`workbench_activity`、`workbench_listTodos`、`workbench_listNotes`、`workbench_listReports`、`workbench_getReport`、`workbench_listTemplates`、`workbench_search`、`workbench_appendJournal`、`workbench_upsertTodo`、`workbench_saveNote`、`workbench_saveReportDraft`、`workbench_upsertTemplate`、`workbench_finalizeReport`、`workbench_deleteTodo`、`workbench_deleteNote`、`workbench_deleteTemplate` | 个人工作台 | 个人工作台按本地 SQLite 日志、待办、笔记、报告与模板操作；跨项目汇总只读不改任何代码工作区，已定稿报告不可覆写，删除需确认。 | [workbench](../../../packages/server/src/modules/workbench/workbench.service.ts) |
+| `workbench_getDay`、`workbench_activity`、`workbench_listTodos`、`workbench_listNotes`、`workbench_listReports`、`workbench_getReport`、`workbench_listTemplates`、`workbench_search`、`workbench_appendJournal`、`workbench_upsertTodo`、`workbench_saveNote`、`workbench_saveReportDraft`、`workbench_upsertTemplate`、`workbench_finalizeReport`、`workbench_deleteTodo`、`workbench_deleteNote`、`workbench_deleteTemplate` | 个人工作台 | 主会话按个人范围读写 SQLite 工作志、待办、笔记、报告与模板。跨项目汇总不改工作区，定稿报告不可覆写，删除需确认。项目委派不提供这些跨项目操作。 | [workbench](../../../packages/server/src/modules/workbench/workbench.service.ts) |
 
 ## D5. 怎样维护
 

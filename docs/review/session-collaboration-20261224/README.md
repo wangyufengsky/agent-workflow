@@ -1,6 +1,6 @@
 # 会话协作首版 · 独立审查样例
 
-对应 [56 · A、B](../../56-session-collaboration.md)，开发分支 `feat/session-collaboration`，合入的主线基线 `f4d67608`。C 的条件式自动接续暂缓。
+对应 [56 · A、B](../../56-session-collaboration.md)，开发分支 `feat/session-collaboration`，合入的主线基线 `cc80c76f`。C 的条件式自动接续暂缓。
 
 ## 用户需要做什么
 

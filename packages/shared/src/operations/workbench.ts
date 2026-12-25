@@ -154,7 +154,7 @@ export const saveWorkbenchNoteOp = defineOperationContract({
   ...assistantWrite,
   id: 'workbench.saveNote',
   title: 'op.workbench.saveNote',
-  description: 'Create a new personal workbench note, or update/append to an existing note by id',
+  description: 'Create a personal note without id, or add to an existing note by id with append: true',
   input: saveWorkbenchNoteInputSchema,
   output: workbenchNoteSchema,
   http: { method: 'POST', path: '/workbench/notes/save' },

@@ -19,6 +19,7 @@ import {
   OperationRisk,
   replaceRequirementsOp,
   ServerEventType,
+  saveWorkbenchNoteOp,
   startGitReviewOp,
   transition,
 } from '@aw/shared';
@@ -118,6 +119,11 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     if (jobFor(deps.db, origin.id))
       return delegatedOperation(objects, origin, scopeReview(deps, origin, impl, input), input);
     assertWorkProject(conversations, origin.projectId, impl.contract, input);
+    // 页面保留编辑能力。助手只能新建或明确追加，旧确认恢复也要核实追加意图。
+    if (impl.contract.id === saveWorkbenchNoteOp.id && input.id !== undefined && input.append !== true) {
+      const message = 'Use append: true to add to an existing note. Omit id to create a new note.';
+      throw new AppError(ErrorCode.ValidationFailed, message, { issues: [{ path: ['append'], message }] });
+    }
     // 追问按原线程启动研究员，包含原来的命令审批档位。读取历史无需启动专员。
     if (impl.contract.id === followUpKnowledgeOp.id) {
       const thread = deps.knowledge.get(followUpKnowledgeOp.input.parse(input).id);
