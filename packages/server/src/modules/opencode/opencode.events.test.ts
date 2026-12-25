@@ -9,6 +9,27 @@ const recorded: unknown[] = JSON.parse(
 const parsed = recorded.map(parseGlobalEvent).filter((e) => e !== undefined);
 
 describe('opencode 全局事件解析', () => {
+  it.each(['ignored', 'synthetic'])('与同步响应一致，%s 正文不会成为可见答复', (flag) => {
+    const update = (value: boolean) =>
+      parseGlobalEvent({
+        payload: {
+          type: 'message.part.updated',
+          properties: {
+            part: {
+              type: 'text',
+              id: 'p1',
+              sessionID: 's1',
+              messageID: 'm1',
+              text: '正文',
+              time: { end: 1 },
+              [flag]: value,
+            },
+          },
+        },
+      });
+    expect(update(false)).toMatchObject({ type: E.Text, text: '正文', done: true });
+    expect(update(true)).toBeUndefined();
+  });
   it('从实测事件流得到消息、文本、工具、权限、用量与空闲事件', () => {
     expect(new Set(parsed.map((e) => e.type))).toEqual(
       new Set([

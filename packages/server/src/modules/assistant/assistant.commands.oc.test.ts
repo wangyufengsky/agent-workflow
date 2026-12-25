@@ -112,7 +112,9 @@ it('@opencode 分支截止点与原生撤销的文件行为', async () => {
     const messageId = createMessageId(Date.now());
     const run = api.promptAssistant({ sessionId: id, directory, agent, model, text, messageId });
     await run.accepted;
-    expect((await run.completed).error).toBeUndefined();
+    const { error, reply } = await run.completed;
+    expect(error).toBeUndefined();
+    expect(reply).toMatchObject({ parentMessageId: messageId, parts: [{ text: 'done' }] });
     return messageId;
   };
   await ask(sessionId, 'KEEP_CONTEXT');
@@ -154,7 +156,9 @@ it('@opencode 命令展开在实际工作区，保留对话、模型、Agent 与
     messageId,
   });
   await run.accepted;
-  expect((await run.completed).error).toBeUndefined();
+  const { error, reply } = await run.completed;
+  expect(error).toBeUndefined();
+  expect(reply).toMatchObject({ parentMessageId: messageId, parts: [{ text: 'done' }] });
   expect(requests.at(-1)).toContain('Say PROJECT_VALUE');
   expect(requests.at(-1)).toContain('APP_CONTEXT');
   expect(requests.at(-1)).toContain('TEXT_CONTEXT !`echo UNSAFE_EXPAND`');

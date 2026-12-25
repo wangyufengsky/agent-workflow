@@ -1,32 +1,29 @@
 import {
   ASSISTANT_CONTINUATION_MAX_CHARS,
   ASSISTANT_RECOVERY_MAX_CHARS,
-  mergePiece,
-  type TextPiece,
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
+import { mergeTranscriptParts } from '../attempts/index.ts';
 import type { OpencodeClient } from '../opencode/index.ts';
 
 /** 只保留可见对话文字。合并同一段流式回复，保持它在对话中的位置。 */
 export function visibleAssistantMessages(entries: readonly TranscriptEntry[]) {
-  const messages: Array<{ role: 'User' | 'Assistant'; piece: TextPiece }> = [];
-  const parts = new Map<string, number>();
-  for (const entry of entries) {
+  const messages: Array<{ role: 'User' | 'Assistant'; text: string }> = [];
+  let previous: string | undefined;
+  for (const entry of mergeTranscriptParts(entries)) {
     if (entry.kind === TranscriptEntryKind.UserMessage) {
-      messages.push({ role: 'User', piece: { text: entry.data.text, offset: 0 } });
+      messages.push({ role: 'User', text: entry.data.text });
+      previous = undefined;
     } else if (entry.kind === TranscriptEntryKind.Text) {
-      const index = parts.get(entry.partId);
-      const previous = index === undefined ? undefined : messages[index];
-      if (previous === undefined) {
-        parts.set(entry.partId, messages.length);
-        messages.push({ role: 'Assistant', piece: entry.data });
-      } else {
-        previous.piece = mergePiece(previous.piece, entry.data);
-      }
+      // 同一原生消息可以有多段正文。旧片段没有消息 ID 时仍逐段展示。
+      const last = messages.at(-1);
+      if (last && previous && previous === entry.messageId) last.text += `\n\n${entry.data.text}`;
+      else messages.push({ role: 'Assistant', text: entry.data.text });
+      previous = entry.messageId;
     }
   }
-  return messages.map(({ role, piece }) => ({ role, text: piece.text }));
+  return messages;
 }
 
 export function recoveryContext(entries: readonly TranscriptEntry[]): string {

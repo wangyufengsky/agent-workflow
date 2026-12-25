@@ -131,6 +131,8 @@ const partSchema = z.discriminatedUnion('type', [
   z.object({
     ...partBase,
     type: z.enum(['text', 'reasoning']),
+    ignored: z.boolean().optional(),
+    synthetic: z.boolean().optional(),
     text: z.string(),
     time: z.object({ end: z.number().optional() }).optional(),
   }),
@@ -229,12 +231,18 @@ const globalEventSchema = z.object({
   payload: z.looseObject({ type: z.string() }),
 });
 
+/** 同步结果与流式投递使用相同的可见性规则。 */
+export function visiblePart(part: { ignored?: boolean | undefined; synthetic?: boolean | undefined }) {
+  return !part.ignored && !part.synthetic;
+}
+
 function toPartEvent(raw: unknown): OpencodeEvent | undefined {
   const part = partSchema.parse(raw);
   const ids = { sessionId: part.sessionID, messageId: part.messageID, partId: part.id };
   switch (part.type) {
     case 'text':
     case 'reasoning':
+      if (!visiblePart(part)) return undefined;
       return { type: E.Text, ...ids, kind: part.type, text: part.text, done: part.time?.end !== undefined };
     case 'tool':
       return {
