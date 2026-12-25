@@ -23,6 +23,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
@@ -142,34 +143,32 @@ it('确认无返回值的删除操作后，接口、卡片列表与模型都收�
   const app = t;
   const { project } = await addProject(app);
   const c = (await app.call(createConversationOp, {})).body;
-  await app.call(sendAssistantMessageOp, { id: c.id, text: '删除项目', context: HOME });
-  await app.fake.settled();
-  const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
-  try {
-    const { body } = await callTool(mcp, 'projects_delete', {
+  const { body } = await runDeferredTool(
+    app,
+    c.id,
+    'projects_delete',
+    {
       id: project.id,
-      [MCP_SESSION_ARG]: app.fake.sessions[0]?.id,
-    });
-    const confirmed = await app.call(confirmAssistantCallOp, { id: String(body.confirmation_id) });
-    const gone = await app.call(getProjectOp, { id: project.id });
-    const cards = await app.call(listConfirmationsOp, { id: c.id });
-    expect({
-      confirmStatus: confirmed.status,
-      confirmBody: confirmed.body,
-      projectStatus: gone.status,
-      cardsStatus: cards.status,
-      cardsBody: cards.body,
-    }).toMatchObject({
-      confirmStatus: 200,
-      projectStatus: 404,
-      cardsStatus: 200,
-      cardsBody: { items: [{ result: { ok: true, output: null } }] },
-    });
-    expect(app.fake.prompts.at(-1)?.text).toContain('The user confirmed `projects_delete`');
-    expect(app.fake.prompts.at(-1)?.text).toContain('"output": null');
-  } finally {
-    await mcp.close();
-  }
+    },
+    { text: '删除项目', context: HOME },
+  );
+  const confirmed = await app.call(confirmAssistantCallOp, { id: String(body.confirmation_id) });
+  const gone = await app.call(getProjectOp, { id: project.id });
+  const cards = await app.call(listConfirmationsOp, { id: c.id });
+  expect({
+    confirmStatus: confirmed.status,
+    confirmBody: confirmed.body,
+    projectStatus: gone.status,
+    cardsStatus: cards.status,
+    cardsBody: cards.body,
+  }).toMatchObject({
+    confirmStatus: 200,
+    projectStatus: 404,
+    cardsStatus: 200,
+    cardsBody: { items: [{ result: { ok: true, output: null } }] },
+  });
+  expect(app.fake.prompts.at(-1)?.text).toContain('The user confirmed `projects_delete`');
+  expect(app.fake.prompts.at(-1)?.text).toContain('"output": null');
   // 模拟旧版已落盘的 { ok: true }，升级后仍能读取整组确认卡。
   await app.fake.settled();
   await app.close();
@@ -213,19 +212,20 @@ it('后端重启后自动送达积压的确认结果一次，不重新执行已�
   let app = t;
   const { project } = await addProject(app);
   const c = (await app.call(createConversationOp, {})).body;
-  await app.call(sendAssistantMessageOp, { id: c.id, text: '改项目名', context: HOME });
-  await app.fake.settled();
-  const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
-  const { body } = await callTool(mcp, 'projects_update', {
-    id: project.id,
-    name: '已确认的新名称',
-    [MCP_SESSION_ARG]: app.fake.sessions[0]?.id,
-  });
+  const { body } = await runDeferredTool(
+    app,
+    c.id,
+    'projects_update',
+    {
+      id: project.id,
+      name: '已确认的新名称',
+    },
+    { text: '改项目名', context: HOME },
+  );
   app.fake.crash();
   const confirmed = await app.call(confirmAssistantCallOp, { id: String(body.confirmation_id) });
   expect(confirmed.status).toBe(200);
   expect((await app.call(getProjectOp, { id: project.id })).body.name).toBe('已确认的新名称');
-  await mcp.close();
   app.fake.reconnect();
   app.fake.failNextPrompt();
   const failed = await app.call(sendAssistantMessageOp, { id: c.id, text: '确认结果呢', context: HOME });
@@ -297,28 +297,20 @@ it('确认期间原页面对象被删除，不应影响已经成功执行的操�
   const app = t;
   const { project } = await addProject(app);
   const c = (await app.call(createConversationOp, {})).body;
-  await app.call(sendAssistantMessageOp, {
-    id: c.id,
-    text: '切换到浅色主题',
-    context: { page: 'project', params: { projectId: project.id } },
+  const { body } = await runDeferredTool(
+    app,
+    c.id,
+    'settings_update',
+    { 'ui.theme': 'codex' },
+    { text: '切换到浅色主题', context: { page: 'project', params: { projectId: project.id } } },
+  );
+  expect((await app.call(deleteProjectOp, { id: project.id })).status).toBe(204);
+  const confirmed = await app.call(confirmAssistantCallOp, { id: String(body.confirmation_id) });
+  const cards = await app.call(listConfirmationsOp, { id: c.id });
+  expect({ status: confirmed.status, body: confirmed.body, result: cards.body.items[0]?.result }).toMatchObject({
+    status: 200,
+    result: { ok: true },
   });
-  await app.fake.settled();
-  const mcp = await connectMcp(app.assistantMcpUrl, app.app.assistantMcpToken);
-  try {
-    const { body } = await callTool(mcp, 'settings_update', {
-      'ui.theme': 'codex',
-      [MCP_SESSION_ARG]: app.fake.sessions[0]?.id,
-    });
-    expect((await app.call(deleteProjectOp, { id: project.id })).status).toBe(204);
-    const confirmed = await app.call(confirmAssistantCallOp, { id: String(body.confirmation_id) });
-    const cards = await app.call(listConfirmationsOp, { id: c.id });
-    expect({ status: confirmed.status, body: confirmed.body, result: cards.body.items[0]?.result }).toMatchObject({
-      status: 200,
-      result: { ok: true },
-    });
-    expect(app.fake.prompts.at(-1)?.text).toContain('The user confirmed `settings_update`');
-    expect(app.fake.prompts.at(-1)?.system).toContain('no longer exists');
-  } finally {
-    await mcp.close();
-  }
+  expect(app.fake.prompts.at(-1)?.text).toContain('The user confirmed `settings_update`');
+  expect(app.fake.prompts.at(-1)?.system).toContain('no longer exists');
 });

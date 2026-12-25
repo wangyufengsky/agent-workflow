@@ -8,7 +8,7 @@ export function relatedWorkTool(assistant: AssistantService): AssistantTool {
   return {
     name: AssistantToolName.ListRelatedWork,
     description:
-      'List work started here, its status, outstanding questions and source links. Include visible descendants only when needed. Read details with tasks_get, decks_get, knowledge_get, or session_read (childId).',
+      'Find tasks, slides, knowledge answers and child sessions started here. Returns status, pending questions and exact source links. Include visible descendants only when needed.',
     input: z.strictObject({ includeDescendants: z.boolean().optional() }),
     handler({ includeDescendants }, { conversation: { id } }) {
       const scope = includeDescendants ? assistant.work.visibleFamily(id) : [id];

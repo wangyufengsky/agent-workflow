@@ -18,6 +18,7 @@ import {
   FUNCTIONAL_TEST_WORKFLOW_KEY,
   generateSkillOp,
   getOpencodeHeadersOp,
+  MCP_APP_TOOLS,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_TOOL_PREFIX,
   McpToolName,
@@ -42,7 +43,7 @@ import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
-import { AGENT_SKILLS, ASSISTANT_SKILLS, assistantPermissionRules, sessionPermissionRules } from './opencode.config.ts';
+import { AGENT_SKILLS, assistantPermissionRules, sessionPermissionRules } from './opencode.config.ts';
 
 /**
  * Real opencode 1.19.0 (07 §2). Which skills an agent sees is only visible in what opencode sends the model, so a local
@@ -108,12 +109,12 @@ function scriptedModel() {
         last?.role === 'user' &&
         JSON.stringify(last.content).includes('RUN_PACKAGE_PROBE') &&
         body.tools?.some((tool) => tool.function.name === MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill);
-      const native =
+      const guide =
         last?.role === 'user' &&
         JSON.stringify(last.content).includes('LOAD_BUILTIN_PROBE') &&
-        body.tools?.some((tool) => tool.function.name === 'skill');
+        body.tools?.some((tool) => tool.function.name === MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_TOOLS);
       const paged = pagedSkillCall(body);
-      const delta = native
+      const delta = guide
         ? {
             role: 'assistant',
             tool_calls: [
@@ -121,7 +122,10 @@ function scriptedModel() {
                 index: 0,
                 id: 'call_builtin',
                 type: 'function',
-                function: { name: 'skill', arguments: JSON.stringify({ name: SkillName.TaskRequirement }) },
+                function: {
+                  name: MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_TOOLS,
+                  arguments: JSON.stringify({ action: 'describe', query: SkillName.TaskRequirement }),
+                },
               },
             ],
           }
@@ -166,7 +170,7 @@ function scriptedModel() {
       send({ ...chunk, choices: [{ index: 0, delta, finish_reason: null }] });
       send({
         ...chunk,
-        choices: [{ index: 0, delta: {}, finish_reason: run || native || paged ? 'tool_calls' : 'stop' }],
+        choices: [{ index: 0, delta: {}, finish_reason: run || guide || paged ? 'tool_calls' : 'stop' }],
         usage,
       });
       res.end('data: [DONE]\n\n');
@@ -272,7 +276,7 @@ describe('@opencode 内置 skill（41）', () => {
         skills: AGENT_SKILLS[base],
         permission: sessionPermissionRules(base, BashPolicy.Auto),
       })),
-      { agent: OPENCODE_ASSISTANT_AGENT, skills: ASSISTANT_SKILLS, permission: assistantPermissionRules() },
+      { agent: OPENCODE_ASSISTANT_AGENT, skills: [], permission: assistantPermissionRules() },
     ];
     // One after another: a request is attributed to the only agent whose turn is running.
     for (const { agent, skills, permission } of agents) {
@@ -370,14 +374,29 @@ it('同名目录在原生清单中合为一项，未授权包不出现在角色�
     const { data } = await t.app.services.runtime.sdk().app.skills({ directory: project.path }, { throwOnError: true });
     const initial = model.next();
     const next = model.next();
-    const first = await turnOf(
-      OPENCODE_ASSISTANT_AGENT,
-      assistantPermissionRules(),
-      project.path,
-      'LOAD_BUILTIN_PROBE',
-      initial,
+    await t.call(updateSettingsOp, { 'ai.defaultModel': PROVIDER + '/' + MODEL });
+    const { body: added } = await t.call(createProjectOp, { repoPath: project.path });
+    const { body: conversation } = await t.call(createConversationOp, { projectId: added.id });
+    const done = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === conversation.id && !c.busy,
+      60000,
     );
-    expect(offeredSkills(first).toSorted()).toEqual([...ASSISTANT_SKILLS].toSorted());
+    expect(
+      (
+        await t.call(sendAssistantMessageOp, {
+          id: conversation.id,
+          context: { page: AssistantPage.Home, params: {} },
+          text: 'LOAD_BUILTIN_PROBE',
+        })
+      ).status,
+    ).toBe(200);
+    await done;
+    const first = await initial;
+    expect(offeredSkills(first)).toEqual([]);
+    expect(first.tools?.map((t) => t.function.name)).toContain(MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_TOOLS);
+    expect(first.tools?.map((t) => t.function.name)).not.toContain('skill');
     expect(JSON.stringify(first.messages)).not.toContain('Use when testing.');
     const tool = JSON.stringify((await next).messages.filter((m) => m.role === 'tool'));
     expect(tool).toContain('# Writing the requirement');

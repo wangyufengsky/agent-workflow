@@ -139,6 +139,7 @@ it('业务方法聚焦版本、双栏、验证与待授权结果', () => {
   expect(check('knowledge_get')).toContain('据此开始任务');
   expect(check(SkillName.AssistantCharts)).not.toMatch(/three (or more )?figures/);
   expect(check('task-create')).toMatch(/compoundSelection.*targetServiceId/);
+  expect(check('task-create')).toContain('name workflows_list and args {}');
   expect(check('open_form')).toContain('skills.create');
   expect(check('open_form')).toContain('values.source');
   expect(check('open_form')).toContain('browserTest.writes');
@@ -215,4 +216,14 @@ it('工作区说明只在实际契约允许选择目录时出现', () => {
   ).toContain('registered workspace ID');
   expect(schemaFor('git_status', 'checkout', { type: 'string' })).not.toContain('registered workspace ID');
   expect(guides.describe('knowledge_followUp', mixed).guide).not.toContain('workspaceId');
+});
+
+it('查询任务状态时可找到交付判断方法，受限角色不展示越权入口', () => {
+  for (const query of ['task-status', 'tasks_list', 'tasks_get']) {
+    const guided = guides.describe(query, mixed);
+    expect(guided.guide).toContain(SkillName.TaskDelivery);
+    expect(guided.tools.some((t) => t.name === 'tasks_deliver')).toBe(false);
+    const restricted = guides.describe(query, { ...mixed, visible: new Set(['tasks_list', 'tasks_get']) });
+    expect(restricted.guide).not.toContain(SkillName.TaskDelivery);
+  }
 });

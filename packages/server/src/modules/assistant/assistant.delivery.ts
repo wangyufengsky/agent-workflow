@@ -22,11 +22,11 @@ export function deliveryInstruction(delivery: DevelopmentDelivery) {
   steps.push('Commit only the requested changes on the working branch using Git in this workspace.');
   if ('target' in delivery)
     steps.push(
-      `Merge the working branch into local target ${JSON.stringify(delivery.target)}. Use agent-workflow-app_git_merge with the working branch name as source and merge strategy. Stop and report conflicts without overwriting local work.`,
+      `Merge the working branch into local target ${JSON.stringify(delivery.target)}. Use app_call for git_merge with the working branch name as source and merge strategy. Stop and report conflicts without overwriting local work.`,
     );
   if (delivery.mode === 'push' || delivery.mode === 'mergePush')
     steps.push(
-      `Push only the ${delivery.mode === 'push' ? 'working' : 'merged target'} branch to origin under its own name. Use agent-workflow-app_git_push. Never force push.`,
+      `Push only the ${delivery.mode === 'push' ? 'working' : 'merged target'} branch to origin under its own name. Use app_call for git_push. Never force push.`,
     );
   steps.push(
     'Report the commit and actual results. Stop on verification or Git failure. Only perform the selected steps.',

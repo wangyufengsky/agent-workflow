@@ -30,8 +30,10 @@ import {
   saveDevelopmentAgentOp,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
+  setSkillScopeOp,
   trustDevelopmentProjectOp,
   updateConversationOp,
+  updateSkillOp,
 } from '@aw/shared';
 import { execa } from 'execa';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -50,9 +52,9 @@ afterEach(async () => {
   await app.close();
 });
 const message = (id: string) => ({ id, text: '分析工作区', context: { page: AssistantPage.Home, params: {} } });
-const send = async (id: string, text = message(id).text) => {
+const send = async (id: string, text = message(id).text, skillIds: string[] = []) => {
   const done = waitForEvent(app.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
-  expect((await app.call(sendAssistantMessageOp, { ...message(id), text })).status).toBe(200);
+  expect((await app.call(sendAssistantMessageOp, { ...message(id), text, skillIds })).status).toBe(200);
   return done;
 };
 
@@ -673,7 +675,7 @@ it.each(['local', 'commit'] as const)('确认 %s 交付只覆盖本轮工作区�
       ServerEventType.AssistantUpdated,
       (c) => c.id === id && (!c.busy || !!c.pendingPermissions.length),
     );
-  app.fake.enqueue(edit().callAppTool('git_push', { id: project.id, branch: 'fix/local' }));
+  app.fake.enqueue(edit().callDeferredTool('git_push', { id: project.id, branch: 'fix/local' }));
   const confirmed = settled();
   await app.call(sendAssistantMessageOp, { ...message(id), delivery: { mode } });
   const result = await confirmed;
@@ -712,9 +714,15 @@ it('一次确认允许本轮工作区编辑、合并并推送本地测试目标�
   app.fake.enqueue(
     script()
       .requestPermission('edit', ['README.md'], { filePath: 'README.md' })
-      .callAppTool('git_merge', { id, source: 'fix/label', target: 'main', strategy: 'merge', message: 'merge title' })
-      .callAppTool('git_push', { id, branch: 'main' })
-      .callAppTool('git_push', { id, branch: 'fix/label' }),
+      .callDeferredTool('git_merge', {
+        id,
+        source: 'fix/label',
+        target: 'main',
+        strategy: 'merge',
+        message: 'merge title',
+      })
+      .callDeferredTool('git_push', { id, branch: 'main' })
+      .callDeferredTool('git_push', { id, branch: 'fix/label' }),
   );
   const finished = waitForEvent(
     app.app.events,
@@ -742,6 +750,46 @@ function propose(input: Record<string, unknown> = {}) {
       .text('按这个方案开始吗？'),
   );
 }
+
+it.each(['原版', '重选', '撤权'])('同意开发方案时同名包只保留有效选择，%s', async (scenario) => {
+  const { project, repo } = await addProject(app);
+  const projectId = project.id;
+  const { id } = (await app.call(createConversationOp, {})).body;
+  const name = 'project-notes';
+  const source = `---\nname: ${name}\ndescription: Project instructions\n---\nORIGINAL`;
+  const first = (await app.call(createSkillOp, { source })).body;
+  propose({ projectId, workspace: Kind.Isolated });
+  await send(id, requestTitle, [first.id]);
+  const current = app.app.services.assistant.contextSource(id);
+  expect(
+    (await app.call(updateSkillOp, { id: first.id, source: source.replace(name, 'renamed-notes') })).body.version,
+  ).toBe(2);
+  const next = (await app.call(createSkillOp, { source: source.replace('ORIGINAL', 'REPLACEMENT'), projectId })).body;
+  expect(
+    (await app.call(setSkillScopeOp, { id: next.id, assistantEnabled: true, assistantAuto: true, bindings: [] }))
+      .status,
+  ).toBe(200);
+  if (scenario === '撤权') {
+    expect((await app.call(setSkillScopeOp, { id: first.id, assistantEnabled: false, bindings: [] })).status).toBe(200);
+    const blocked = await app.call(sendAssistantMessageOp, { ...message(id), text: '好' });
+    expect(blocked.body).toMatchObject({ error: { code: ErrorCode.SkillAssistantDisabled } });
+    expect((await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
+    expect(await listWorktrees(repo.path)).toHaveLength(1);
+    expect(app.app.services.assistant.contextSource(id)).toEqual(current);
+    expect(app.fake.prompts).toHaveLength(1);
+  }
+  const chooseNew = scenario !== '原版';
+  app.fake.enqueue(
+    script()
+      .callAppTool(McpToolName.UserSkill, { action: 'list' })
+      .callAppTool(McpToolName.UserSkill, { action: 'load', name }),
+  );
+  const sent = await send(id, '好', chooseNew ? [next.id] : []);
+  expect(sent.workspace?.kind).toBe(Kind.Isolated);
+  expect(app.fake.toolCalls.at(-2)?.result).toMatchObject({ skills: [{ name, version: 1 }] });
+  expect(app.fake.toolCalls.at(-1)?.result).toMatchObject({ content: chooseNew ? 'REPLACEMENT' : 'ORIGINAL' });
+  expect(app.fake.prompts.at(-1)?.system).not.toContain(chooseNew ? 'ORIGINAL' : 'REPLACEMENT');
+});
 
 it('主会话在确认后首次绑定，重启后保留上下文和原会话，默认只在本地修改', async () => {
   const { project, repo } = await addProject(app);

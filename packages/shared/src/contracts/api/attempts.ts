@@ -85,6 +85,8 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
       status: z.enum(['completed', 'error']),
       output: z.string().optional(),
       error: z.string().optional(),
+      // 按需参数错误时获准工具的显示名。tool 保持原入口，不记作已执行的操作。
+      validationTool: z.string().optional(),
     }),
   }),
   z.object({

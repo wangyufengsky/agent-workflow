@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   AppError,
   budgetSnapshotSchema,
@@ -119,7 +120,21 @@ export function registerContextRoutes(server: FastifyInstance, deps: ContextRout
         const signal = enabled && deps.signal(owner, sessionId);
         const row = deps.compactions.latest(sessionId, owner);
         const measure = !native && (enabled || owner.kind === 'attempt' || row?.trigger === 'manual');
-        const sizes = measure ? await deps.toolBytes({ owner, directory, sessionId, model, disabled }) : undefined;
+        const { recallTool, ...sizes } = measure
+          ? await deps.toolBytes({ owner, directory, sessionId, model, disabled })
+          : { recallTool: undefined };
+        const previous = deps.snapshots.get(sessionId);
+        // 插件单独重启时，只有同一窗口和同一份工具计量才能复用旧账单。回复是否匹配由持有历史的插件判断。
+        const lastToolInput =
+          previous &&
+          !previous.blocked &&
+          previous.ownerId === owner.id &&
+          previous.model === model &&
+          previous.receipt.anchor === (row?.boundaryMessageId ?? null) &&
+          previous.toolSizes?.nativeToolBytes !== undefined &&
+          isDeepStrictEqual(previous.toolSizes, sizes)
+            ? previous.receipt.sent.at(-1)
+            : undefined;
         return {
           enabled,
           ...(native && { native: true }),
@@ -127,7 +142,8 @@ export function registerContextRoutes(server: FastifyInstance, deps: ContextRout
           kind: owner.kind,
           ownerId: owner.id,
           ...sizes,
-          recallTool: enabled ? sizes?.recallTool : undefined,
+          lastToolInput,
+          recallTool: enabled ? recallTool : undefined,
           ...(row &&
             (enabled || native || row.trigger === 'manual') && {
               compaction: {

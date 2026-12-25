@@ -3,7 +3,7 @@ import { expect, type Page } from '@playwright/test';
 import { newWorkbook } from '../packages/server/test/helpers/excel.ts';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { addFromMenu, appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { addFromMenu, createProject, deferredAppTool, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 test.beforeAll(async ({ request }) => {
   await createProject(request, null);
@@ -67,7 +67,7 @@ test('宽表按 AC 和 BD 比较写 EF，首轮隐私选择生效，下载并用
     checks: { requiredPerRow: ['EF'] },
   };
   await queueAssistantTurn(request, [
-    appTool(EXCEL_TOOL, { ...plan, mode: 'run' }),
+    deferredAppTool(EXCEL_TOOL, { ...plan, mode: 'run' }),
     { type: 'text', text: '已生成核对副本。' },
   ]);
   await send.click();
@@ -114,7 +114,7 @@ test('宽表按 AC 和 BD 比较写 EF，首轮隐私选择生效，下载并用
       params: { ok: '相同' },
     };
     await queueAssistantTurn(request, [
-      appTool(EXCEL_TOOL, { mode: 'run', template }),
+      deferredAppTool(EXCEL_TOOL, { mode: 'run', template }),
       { type: 'text', text: '已按相同规则处理。' },
     ]);
     await input.fill('复用模板，相同的写“相同”');
@@ -144,7 +144,10 @@ test('普通附件试算显示实际原值和变更，尚未发布文件', async
     script:
       'function main(ctx){for(const {row,cells} of ctx.rows("data"))ctx.set("data",row,"EF",cells.AC===cells.BD?"一致":"差异")}',
   };
-  await queueAssistantTurn(request, [appTool(EXCEL_TOOL, definition), { type: 'text', text: '试算完成，请核对。' }]);
+  await queueAssistantTurn(request, [
+    deferredAppTool(EXCEL_TOOL, definition),
+    { type: 'text', text: '试算完成，请核对。' },
+  ]);
   await page.getByLabel('告诉助手，或开始任务', { exact: true }).fill('对比 AC 和 BD，先试算 EF 的结论。');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect(page.getByText('试算完成，请核对。')).toBeVisible({ timeout: 3 * OFFICE_WORKER_TIMEOUT_MS });

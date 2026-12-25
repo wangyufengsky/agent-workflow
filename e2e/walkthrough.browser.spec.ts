@@ -26,6 +26,7 @@ import {
   appTool,
   createProject,
   createRepo,
+  deferredAppTool,
   type E2EProject,
   type FakeStep,
   git,
@@ -230,7 +231,7 @@ async function seedAssistant(
   await patchSettings(request, { 'assistant.alwaysAllow': ['projects.create'] });
   await queueAssistantTurn(request, [
     appTool('projects_list', {}),
-    appTool('projects_create', { repoPath: createRepo(), name: '助手加的项目' }),
+    deferredAppTool('projects_create', { repoPath: createRepo(), name: '助手加的项目' }),
     { type: 'text', text: '项目加好了，检查命令按仓库推断为 `pnpm test`。' },
   ]);
   await say('看看我有哪些项目，再把这个仓库加进来');
@@ -249,7 +250,7 @@ async function seedAssistant(
   await settledConversation(request, conversation.id);
 
   await queueAssistantTurn(request, [
-    appTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
+    deferredAppTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
     { type: 'text', text: '请在卡片上确认。' },
   ]);
   await say('把检查命令改成 npm test');
@@ -272,7 +273,7 @@ async function seedCharts(request: APIRequestContext): Promise<string> {
   const conversation = await api<{ id: string }>(request, 'POST', '/assistant/conversations', { title: '图表' });
   const weeks = ['第 38 周', '第 39 周', '第 40 周', '第 41 周', '第 42 周', '第 43 周'];
   await queueAssistantTurn(request, [
-    appTool('show_chart', {
+    deferredAppTool('show_chart', {
       type: 'bar',
       title: '成员提交数',
       // Six members: grouped bars keep their gaps with more than four categories.
@@ -284,7 +285,7 @@ async function seedCharts(request: APIRequestContext): Promise<string> {
       unit: '个',
       caption: '主分支 · 按姓名排序',
     }),
-    appTool('show_chart', {
+    deferredAppTool('show_chart', {
       type: 'bar',
       title: '各目录改动行数',
       categories: ['packages/server', 'apps/web', 'packages/shared', 'docs'],
@@ -295,7 +296,7 @@ async function seedCharts(request: APIRequestContext): Promise<string> {
       stacked: true,
       caption: '最近 30 天',
     }),
-    appTool('show_chart', {
+    deferredAppTool('show_chart', {
       type: 'line',
       title: '每周净增测试数',
       categories: weeks,
@@ -304,14 +305,14 @@ async function seedCharts(request: APIRequestContext): Promise<string> {
         { name: '集成测试', values: [4, 2, 5, 1, -2, 3] },
       ],
     }),
-    appTool('show_chart', {
+    deferredAppTool('show_chart', {
       type: 'pie',
       title: '本周任务状态',
       categories: ['已完成', '待合并', '执行中', '失败'],
       series: [{ name: '任务数', values: [18, 4, 3, 2] }],
       unit: '个',
     }),
-    appTool('show_flowchart', {
+    deferredAppTool('show_flowchart', {
       title: '修 Bug 流程',
       nodes: [
         { id: 'start', label: '开始', shape: 'terminal' },

@@ -13,7 +13,7 @@
 | 主会话如何使用 Skill、应用工具与嵌套协作 | [57A · 运行时与协议](design/unified-main-agent/runtime.md) |
 | 真实模型效果、试点次序、验收与回退 | [57B · 实施与验收](design/unified-main-agent/verification.md) |
 | 如何选择、授权、占用和释放一份代码 | [57C · 同一套工作区规则](design/unified-main-agent/workspaces.md) |
-| 特定工具应该操作哪个对象 | [57D · 254 项工具逐名清单](design/unified-main-agent/tool-scopes.md) |
+| 特定工具应该操作哪个对象 | [57D · 应用工具逐名清单](design/unified-main-agent/tool-scopes.md) |
 
 实施批次、可复跑命令与实测进度见[实施记录](design/unified-main-agent/implementation.md)。
 

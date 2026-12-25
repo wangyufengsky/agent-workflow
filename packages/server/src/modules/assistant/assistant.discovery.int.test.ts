@@ -3,6 +3,7 @@ import { mkdir, rename } from 'node:fs/promises';
 import {
   AssistantConfirmationStatus,
   AssistantPage,
+  AssistantToolName,
   AttemptStatus,
   abortAssistantOp,
   cancelAssistantCallOp,
@@ -65,6 +66,70 @@ async function pending(id: string) {
   expect(card.operationId).toBe(startGitReviewOp.id);
   return card;
 }
+
+it('P4 未绑定项目时仍可显式查设计，但没有项目专用检索与数据库调查的参数或操作', async () => {
+  const general = (await t.call(createConversationOp, {})).body;
+  const calls = await ask(
+    general.id,
+    script()
+      .callAppTool(MCP_APP_TOOLS, { action: 'search', query: McpToolName.SearchDesigns })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'design-read' })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'data-investigation' })
+      .callDeferredTool(McpToolName.SearchDesigns, { query: '退款' })
+      .callDeferredTool(McpToolName.ReadDesignSection, {})
+      .callDeferredTool('investigate_database', {}),
+  );
+  const denied = { isError: true, result: { code: ErrorCode.McpToolNotAllowed } };
+  expect(calls).toMatchObject([
+    { isError: false, result: { items: [] } },
+    { isError: false, result: { tools: [{ name: 'designs_list' }, { name: 'designs_get' }] } },
+    denied,
+    denied,
+    denied,
+    denied,
+  ]);
+  expect(JSON.stringify(calls.map(({ result }) => result))).not.toMatch(
+    /search_designs|read_design_section|investigate_database/,
+  );
+  expect(JSON.stringify(calls.slice(2).map(({ result }) => result))).not.toContain('inputSchema');
+  for (const entry of t.app.services.assistant.history(general.id).entries) {
+    if (entry.kind === TranscriptEntryKind.ToolResult) expect(entry.data).not.toHaveProperty('validationTool');
+  }
+});
+
+it('P4 普通和绑定项目的会话能提议开发，进入工作区后不可再发现或重复提议', async () => {
+  const { project, b } = await threeCheckouts(t);
+  const general = (await t.call(createConversationOp, {})).body;
+  const bound = (await t.call(createConversationOp, { projectId: project.id })).body;
+  const name = AssistantToolName.SuggestDevelopment;
+  const requirement = '修改项目中 marker.txt 的首行';
+  for (const { id } of [general, bound, b]) {
+    const args = {
+      ...(id === general.id && { projectId: project.id }),
+      requirement,
+      recommendation: 'direct',
+      reason: '只改一行',
+    };
+    const calls = await ask(
+      id,
+      script()
+        .callAppTool(MCP_APP_TOOLS, { action: 'search', query: name })
+        .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: name })
+        .callAppTool(name, args),
+    );
+    if (id === b.id) {
+      const denied = { isError: true, result: { code: ErrorCode.McpToolNotAllowed } };
+      expect(calls).toMatchObject([{ isError: false, result: { items: [] } }, denied, denied]);
+    } else {
+      expect(calls).toMatchObject([
+        { isError: false, result: { items: [{ name }] } },
+        { isError: false, result: { tools: [], direct: [name] } },
+        { isError: false, result: { proposal: { projectId: project.id, requirement } } },
+      ]);
+    }
+  }
+  expect(await b.snapshot()).toEqual(b.initial);
+});
 
 it('P1 普通、项目、Build 从目录定位同一实际报告，下一轮无需重复加载，不创建新审查', async () => {
   const { project, b } = await threeCheckouts(t);
@@ -134,6 +199,13 @@ it('P3、P6 工作区字段错误给出当前完整定义，改正后等待一�
         inputSchema: t.app.assistantTools().find((x) => x.name === 'gitReviews_start')?.inputSchema,
       },
     },
+  });
+  const failed = t.app.services.assistant
+    .history(b.id)
+    .entries.find((e) => e.kind === TranscriptEntryKind.ToolResult && e.data.status === 'error');
+  expect(failed?.data).toMatchObject({
+    tool: MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL,
+    validationTool: MCP_ASSISTANT_TOOL_PREFIX + 'gitReviews_start',
   });
   expect(result[1]).toMatchObject({ isError: false, result: { status: 'needs_confirmation' } });
   const card = await pending(b.id);

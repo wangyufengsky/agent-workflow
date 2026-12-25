@@ -23,6 +23,7 @@ import {
   gitUnstageOp,
   listConfirmationsOp,
   listTasksOp,
+  MCP_APP_CALL,
   releaseDevelopmentWorkspaceOp,
   replyAssistantPermissionOp,
   ServerEventType,
@@ -31,7 +32,7 @@ import {
   updateConversationOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
@@ -41,7 +42,7 @@ import { DATABASE_FILE } from '../../core/db/database.ts';
 import { createRepoLocks } from '../git/index.ts';
 
 async function invoke(t: TestApp, id: string, name: string, args: Record<string, unknown>) {
-  t.fake.enqueue(script().callAppTool(name, args).text('ok'));
+  t.fake.enqueue(script().callDeferredTool(name, args).text('ok'));
   const before = t.fake.toolCalls.length;
   expect((await t.call(sendAssistantMessageOp, { id, text: name, context: { page: 'home', params: {} } })).status).toBe(
     200,
@@ -49,7 +50,7 @@ async function invoke(t: TestApp, id: string, name: string, args: Record<string,
   await t.fake.settled();
   expect(t.fake.toolCalls).toHaveLength(before + 1);
   const call = t.fake.toolCalls.at(-1);
-  expect(call?.name).toBe(name);
+  expect(call).toMatchObject({ name: MCP_APP_CALL, requestedName: name });
   return call?.result;
 }
 
@@ -374,7 +375,7 @@ it('P2 一次性推送授权不能跟着 origin 地址变化，也不储存远�
     await main.git('remote', 'set-url', '--push', 'origin', two);
     expect(await accept(t, card.id)).toMatchObject({ ok: false });
     t.fake.enqueue(
-      script().requestPermission('bash', ['inspect'], { command: 'inspect' }).callAppTool('git_push', push),
+      script().requestPermission('bash', ['inspect'], { command: 'inspect' }).callDeferredTool('git_push', push),
     );
     const waiting = waitForEvent(
       t.app.events,
@@ -530,4 +531,33 @@ it('P3 审查目标在助手输入契约中保留，错拼不能降级到主目�
   const schema = assistantInputSchema(startGitReviewOp);
   expect.soft(schema.parse(input)).toMatchObject(input);
   expect(schema.safeParse({ id: 'project', target: { kind: 'worktree', workspace: 'WB' } }).success).toBe(false);
+});
+
+it.each(['索引', '目录'])('P2 外层进程指向 WA 的 Git %s不能改变 WB 暂存目标', async (setting) => {
+  const t = await createTestApp();
+  try {
+    const { main, a, b, project } = await threeCheckouts(t);
+    const dir = await a.git('rev-parse', '--absolute-git-dir');
+    try {
+      if (setting === '索引') vi.stubEnv('GIT_INDEX_FILE', join(dir, 'index'));
+      else {
+        vi.stubEnv('GIT_DIR', dir);
+        vi.stubEnv('GIT_WORK_TREE', a.directory);
+      }
+      const staged = await t.call(gitStageOp, {
+        id: project.id,
+        checkout: { kind: GitCheckoutKind.Workspace, workspaceId: b.workspace.id },
+        paths: ['marker.txt'],
+      });
+      expect.soft(staged.status).toBe(204);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect.soft(await main.snapshot()).toEqual(main.initial);
+    expect.soft(await a.snapshot()).toEqual(a.initial);
+    expect(await b.git('show', ':marker.txt')).toBe('WB_DIRTY');
+    expect(await b.git('show', ':index.txt')).toBe('WB_STAGED');
+  } finally {
+    await t.close();
+  }
 });

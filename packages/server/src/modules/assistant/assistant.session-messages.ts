@@ -15,6 +15,7 @@ import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { redact } from '../browser/index.ts';
 import { projectsTable as projects } from '../projects/index.ts';
+import { mayCall } from './assistant.capabilities.ts';
 import { assistantSessionMessages as messages } from './assistant.collaboration.table.ts';
 import { visibleAssistantMessages } from './assistant.recovery-context.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
@@ -187,6 +188,7 @@ export class SessionPeers {
       attachments.promptSection(
         ids.map((id) => attachments.get(id)),
         MCP_ASSISTANT_TOOL_PREFIX,
+        { canRunExcelScript: mayCall(Name.RunExcelScript, child.workspace?.kind, child.agent) },
       ),
       '如需求不够明确，可调用 session_send 主动追问对方。本次委派结束时，未主动发送的结论会自动回传一次。',
     ]

@@ -1,4 +1,5 @@
 import {
+  AssistantToolName,
   AssistantTurnStatus,
   createConversationOp,
   DevelopmentRole,
@@ -31,6 +32,7 @@ function inventory({ messages, tools }: Request) {
   const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
   return {
     names,
+    system,
     metrics: {
       systemChars: system.length,
       systemBytes: Buffer.byteLength(system),
@@ -86,7 +88,15 @@ it('@opencode 普通、项目、开发与自定义角色在提供方看见的首
       expect((await idle).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
       const request = provider.requests.slice(offset).find((r) => r.tools.length > 0);
       if (!request) throw new Error('No tool-bearing model request');
-      const { names, metrics } = inventory(request);
+      const { names, metrics, system } = inventory(request);
+      // 原生协议与逐轮系统信息合起来只含一份身份，角色和自定义正文均不得叠加。
+      expect(system.split('You are the main agent in Agent Workflow.')).toHaveLength(2);
+      for (const value of ['Audit tooling', 'Only read files.'])
+        expect(system.split(value)).toHaveLength(role === 'custom' ? 2 : 1);
+      if (role === 'custom' || role === DevelopmentRole.Readonly) {
+        expect(system).not.toContain('Analyze this workspace');
+        expect(system.split('When asked about this code')).toHaveLength(2);
+      }
       console.info('provider inventory', role, JSON.stringify(metrics));
       const {
         body: { budget },
@@ -99,7 +109,14 @@ it('@opencode 普通、项目、开发与自定义角色在提供方看见的首
       expect(sizes.nativeToolBytes).toBe(metrics.nativeBytes);
       expect(toolCost(sizes, 4).knownBytes).toBe(metrics.bytes);
       if (role !== 'general' && role !== 'project') expect(sizes.externalToolBytes).toBe(0);
-      expect(names).toContain(`${MCP_ASSISTANT_TOOL_PREFIX}user_skill`);
+      for (const short of ['user_skill', 'app_tools', 'app_call', 'session_spawn', AssistantToolName.ListRelatedWork])
+        expect(names).toContain(MCP_ASSISTANT_TOOL_PREFIX + short);
+      expect(names.includes(MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment)).toBe(
+        role === 'general' || role === 'project',
+      );
+      expect(names).not.toContain('skill');
+      for (const short of ['tasks_create', 'git_stage', 'knowledge_ask', 'gitReviews_list', 'decks_updateSlide'])
+        expect(names).not.toContain(MCP_ASSISTANT_TOOL_PREFIX + short);
       expect(names.some((name) => name.startsWith(MCP_TOOL_PREFIX))).toBe(false);
       if (role === DevelopmentRole.Readonly || role === DevelopmentRole.Plan || role === 'custom') {
         for (const tool of [

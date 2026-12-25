@@ -4,8 +4,8 @@ import { InboxKind, PermissionDecision, taskDetailSchema } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import {
-  appTool,
   createProject,
+  deferredAppTool,
   git,
   newConversation,
   patchSettings,
@@ -134,7 +134,7 @@ test('助手打开任务的预览页签（29 §2.6）', async ({ page, request }
     .poll(async () => (await (await request.get(`${API_BASE}/tasks/${task.id}`, { headers: AUTH })).json()).status)
     .toBe('plan_review');
   await queueAssistantTurn(request, [
-    appTool('open_page', { page: 'task_preview', params: { taskId: task.id } }),
+    deferredAppTool('open_page', { page: 'task_preview', params: { taskId: task.id } }),
     { type: 'text', text: '已打开预览页签。' },
   ]);
 

@@ -95,7 +95,7 @@ it('跨表关联由宿主核对唯一键、数量和整数金额，试算不发�
     body: { id },
   } = await t.call(createConversationOp, {});
   const input = await uploadExcel(t, orders());
-  const preview = await turn(id, script().callAppTool(tool, plan(input.id)), [input.id]);
+  const preview = await turn(id, script().callDeferredTool(tool, plan(input.id)), [input.id]);
   expect(preview).toMatchObject({
     status: 'preview',
     inputs: [{ source: 'orders', rows: 3, hidden: 1, occupied: 0 }, { rows: 2 }],
@@ -111,8 +111,10 @@ it('跨表关联由宿主核对唯一键、数量和整数金额，试算不发�
   expect(await files(id)).toEqual([]);
   const resume = { mode: 'run', plan_id: excelScriptOutputSchema.parse(preview).plan_id };
   const { body: other } = await t.call(createConversationOp, {});
-  expect(await turn(other.id, script().callAppTool(tool, resume))).toMatchObject({ code: ErrorCode.ValidationFailed });
-  expect(await turn(id, script().callAppTool(tool, resume))).toMatchObject({
+  expect(await turn(other.id, script().callDeferredTool(tool, resume))).toMatchObject({
+    code: ErrorCode.ValidationFailed,
+  });
+  expect(await turn(id, script().callDeferredTool(tool, resume))).toMatchObject({
     status: 'completed',
     written: 9,
     addedSheets: [{ name: '汇总', rows: 2 }],
@@ -129,7 +131,7 @@ it('跨表关联由宿主核对唯一键、数量和整数金额，试算不发�
   expect(out.worksheets[2]?.getCell('B2').formula).toBe('1+2');
   expect(['A2', 'B2', 'A3', 'B3'].map((c) => out.worksheets[3]?.getCell(c).value)).toEqual(['北区', 100, '南区', 80]);
   expect((await readFile(t.app.services.attachments.excelSource(input.id).path)).equals(input.bytes)).toBe(true);
-  expect(await turn(id, script().callAppTool(tool, resume))).toMatchObject({ code: ErrorCode.ValidationFailed });
+  expect(await turn(id, script().callDeferredTool(tool, resume))).toMatchObject({ code: ErrorCode.ValidationFailed });
 });
 
 it.each([ExcelVisibility.Structure, ExcelVisibility.Headers])(
@@ -143,9 +145,9 @@ it.each([ExcelVisibility.Structure, ExcelVisibility.Headers])(
       id,
       script()
         .callAppTool('read_attachment', { attachment_id })
-        .callAppTool('read_sheet', { attachment_id, sheet: '订单' })
-        .callAppTool('query_sheet', { attachment_id, sheet: '订单' })
-        .callAppTool(tool, { ...plan(attachment_id), mode: 'run' }),
+        .callDeferredTool('read_sheet', { attachment_id, sheet: '订单' })
+        .callDeferredTool('query_sheet', { attachment_id, sheet: '订单' })
+        .callDeferredTool(tool, { ...plan(attachment_id), mode: 'run' }),
       [attachment_id],
     );
     expect(t.fake.toolCalls.slice(0, 3).map((c) => c.result)).toMatchObject(
@@ -165,12 +167,12 @@ it.each([ExcelVisibility.Structure, ExcelVisibility.Headers])(
     const repeat = await turn(
       id,
       script()
-        .callAppTool('edit_xlsx', {
+        .callDeferredTool('edit_xlsx', {
           source: { file },
           file: '旧版.xlsx',
           operations: [{ op: 'set_cells', sheet: '订单', start: 'C2', values: [['A']] }],
         })
-        .callAppTool(tool, {
+        .callDeferredTool(tool, {
           mode: 'run',
           inputs: { a: { file, sheet: '订单', columns: ['A'] } },
           output: { mode: 'new', file: '结果.xlsx', addSheets: ['数据'] },
@@ -204,7 +206,7 @@ it('将成功记录作为 Skill 换表复用，校验表头并拒绝过期的输
   expect(
     await turn(
       id,
-      script().callAppTool(tool, { ...first, output: { ...first.output, overwrite: true }, mode: 'run' }),
+      script().callDeferredTool(tool, { ...first, output: { ...first.output, overwrite: true }, mode: 'run' }),
       [original.id],
     ),
   ).toMatchObject({ status: 'completed' });
@@ -236,7 +238,7 @@ it('将成功记录作为 Skill 换表复用，校验表头并拒绝过期的输
     mode: 'run',
   });
   const unconfirmed = template(second.id);
-  expect(await turn(id, script().callAppTool(tool, unconfirmed), [second.id], [skill.id])).toMatchObject({
+  expect(await turn(id, script().callDeferredTool(tool, unconfirmed), [second.id], [skill.id])).toMatchObject({
     code: ErrorCode.ValidationFailed,
     message: expect.stringContaining('Nonempty target C2'),
   });
@@ -244,7 +246,7 @@ it('将成功记录作为 Skill 换表复用，校验表头并拒绝过期的输
   const binding = { ...unconfirmed, template: { ...unconfirmed.template, overwrite: true } };
   const previewed = await turn(
     id,
-    script().callAppTool(tool, { ...binding, mode: 'preview' }),
+    script().callDeferredTool(tool, { ...binding, mode: 'preview' }),
     [second.id],
     [skill.id],
   );
@@ -252,24 +254,26 @@ it('将成功记录作为 Skill 换表复用，校验表头并拒绝过期的输
   expect(
     await turn(
       id,
-      script().callAppTool(tool, { ...resume, template: { ...binding.template, file: '换文件.xlsx' } }),
+      script().callDeferredTool(tool, { ...resume, template: { ...binding.template, file: '换文件.xlsx' } }),
       [],
       [skill.id],
     ),
   ).toMatchObject({ code: ErrorCode.ValidationFailed });
-  expect(await turn(id, script().callAppTool(tool, resume), [], [skill.id])).toMatchObject({
+  expect(await turn(id, script().callDeferredTool(tool, resume), [], [skill.id])).toMatchObject({
     status: 'completed',
   });
   expect((await downloadExcel(t, id, '重算.xlsx')).worksheets[3]?.getCell('B2').value).toBe(130);
   detail.getCell('B1').value = '数量';
   const changed = await uploadExcel(t, next);
-  expect(await turn(id, script().callAppTool(tool, template(changed.id)), [changed.id], [skill.id])).toMatchObject({
-    code: ErrorCode.ValidationFailed,
-    message: expect.stringContaining('headers'),
-  });
+  expect(await turn(id, script().callDeferredTool(tool, template(changed.id)), [changed.id], [skill.id])).toMatchObject(
+    {
+      code: ErrorCode.ValidationFailed,
+      message: expect.stringContaining('headers'),
+    },
+  );
   const preview = await turn(
     id,
-    script().callAppTool(tool, {
+    script().callDeferredTool(tool, {
       inputs: { data: { file: '重算.xlsx', sheet: '汇总', columns: ['A', 'B'] } },
       output: { mode: 'new', addSheets: ['复本'], file: '对照.xlsx' },
       script:
@@ -280,7 +284,7 @@ it('将成功记录作为 Skill 换表复用，校验表头并拒绝过期的输
   expect(
     await turn(
       id,
-      script().callAppTool(tool, { mode: 'run', plan_id: excelScriptOutputSchema.parse(preview).plan_id }),
+      script().callDeferredTool(tool, { mode: 'run', plan_id: excelScriptOutputSchema.parse(preview).plan_id }),
     ),
   ).toMatchObject({ code: ErrorCode.ValidationFailed, message: expect.stringContaining('changed') });
   expect(await files(id)).toHaveLength(2);

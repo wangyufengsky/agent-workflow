@@ -16,7 +16,7 @@ import {
 import { type APIRequestContext, expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { appTool, createProject, git, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { appTool, createProject, deferredAppTool, git, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 const sourcePath = 'fees.ts';
 const sectionTitle = '清分计费';
@@ -93,8 +93,8 @@ test('助手直接快查项目设计，版本对比和增量更新须确认，�
   };
 
   await queueAssistantTurn(request, [
-    appTool('designs_staleness', { id }),
-    appTool('designs_lookupImpact', { id, paths: [sourcePath] }),
+    deferredAppTool('designs_staleness', { id }),
+    deferredAppTool('designs_lookupImpact', { id, paths: [sourcePath] }),
   ]);
   await ask('设计过期了吗？手续费文件的改动会影响什么？');
 
@@ -125,7 +125,7 @@ test('助手直接快查项目设计，版本对比和增量更新须确认，�
       name: 'gitReviews_start',
       args: { id: project.id, target: { kind: GitReviewTarget.Compare, from, to } },
     }),
-    appTool('designs_incrementalUpdate', { id, sectionIds: [section.id] }),
+    deferredAppTool('designs_incrementalUpdate', { id, sectionIds: [section.id] }),
     appTool('gitReviews_updateFindingStatus', disposition),
     appTool(MCP_APP_CALL, { name: 'gitReviews_updateFindingStatus', args: disposition }),
   ]);

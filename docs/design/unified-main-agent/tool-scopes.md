@@ -27,7 +27,7 @@
 | 注册工具短名 | 目标 | 调用约束 | 核查入口 |
 | --- | --- | --- | --- |
 | `projects_list`、`projects_get`、`projects_update`、`projects_setDbConnections`、`projects_removeAllowedBash`、`projects_clearHosting`、`projects_delete` | 项目 | 配置、关联、删除均用项目记录。删除前复查活跃工作区、后台任务及既有阻断条件。 | [projects](../../../packages/server/src/modules/projects/projects.service.ts) |
-| `projects_create`、`projects_previewGitInit`、`projects_initGit` | 用户指定目录 | 保留明确的项目导入和 Git 初始化路径契约、预览与确认。不能把会话产物目录自动用作初始化路径。 | [projects](../../../packages/server/src/modules/projects/projects.service.ts) |
+| `projects_create`、`projects_previewGitInit`、`projects_initGit` | 用户指定目录 | 委派不可发现或执行。其他会话保留明确的项目导入和 Git 初始化路径契约、预览与确认。不能把会话产物目录自动用作初始化路径。 | [projects](../../../packages/server/src/modules/projects/projects.service.ts) |
 | `projects_modules`、`projects_rediscoverModules`、`projects_defaultModuleConfiguration` | 项目默认基线 | 项目模块清单按默认分支的提交发现，配置挂在项目。若新增当前工作树发现，另标来源并分隔缓存。 | [project-modules](../../../packages/server/src/modules/project-modules/index.ts) |
 | `projects_startModuleRun`、`projects_stopModuleRun` | 试运行 | 按模块基准、指纹和 runId 启停。运行在临时检出，不能用其结果证明 WB 未提交代码已验证。 | [project-modules](../../../packages/server/src/modules/project-modules/runtime.ts) |
 | `previews_get`、`previews_start`、`previews_stop`、`tasks_previewSessions` | 任务实例 | 按 taskId 或任务 id 查预览及相关会话。由预览服务决定启动目录、端口和生命周期，不切换为调用方目录。 | [previews](../../../packages/server/src/modules/previews/previews.service.ts) |
@@ -53,10 +53,10 @@
 | `designs_list`、`designs_staleness`、`designs_lookupImpact`、`designs_get`、`designs_create`、`designs_update`、`designs_updateOutline`、`designs_reviseOutline`、`designs_generate`、`designs_reviseSection`、`designs_incrementalUpdate`、`designs_restoreSection`、`designs_review`、`designs_stop`、`designs_delete` | 设计＋来源 | 扫描、过期检测、影响、生成、审查、恢复以该设计的项目与基准为准。增量已有冻结目录时继续使用它。 | [designs](../../../packages/server/src/modules/designs/designs.service.ts) |
 | `designs_listTemplates`、`designs_createTemplate`、`designs_updateTemplate`、`designs_deleteTemplate` | 模板 | 区分项目模板候选、模板自身和编辑权限。项目类型探测标明所读目录。 | [designs](../../../packages/server/src/modules/designs/designs.templates.ts) |
 | `designs_export` | 导出目标 | 设计 ID 与显式 targetDir 分开校验，导出前展示实际位置，保留原覆盖限制。 | [designs](../../../packages/server/src/modules/designs/designs.service.ts) |
-| `search_designs`、`read_design_section` | 已存设计资料 | 受当前项目及设计可见范围约束，不等同于读取当前工作树的实时文件。 | [assistant](../../../packages/server/src/modules/assistant/index.ts) |
+| `search_designs`、`read_design_section` | 已存设计资料 | 按会话绑定的当前项目发现，受设计可见范围约束。只返回已存资料。 | [assistant](../../../packages/server/src/modules/assistant/index.ts) |
 | `team_summary`、`team_member`、`team_commits`、`team_analyses_create` | 项目版本 | 成员、提交和分析按项目与 ref，固定解析出的提交。当前 HEAD 和项目默认分支分开。 | [team](../../../packages/server/src/modules/team/team.service.ts) |
 | `team_identities_update`、`team_settings_get`、`team_settings_update`、`team_analyses_list`、`team_analyses_get`、`team_analyses_cancel` | 团队设置或分析 | 按项目、身份映射与分析 ID 操作，历史分析沿用原来范围。 | [team](../../../packages/server/src/modules/team/team.service.ts) |
-| `databases_list`、`databases_update`、`databases_delete`、`databases_test`、`databases_catalogs`、`databases_schema`、`databases_query`、`investigate_database` | 连接或调查 | 库、连接、凭据和调查会话限定目标。调查专员使用独立目录，查询并不获得项目文件权。 | [database-investigations](../../../packages/server/src/modules/database-investigations/database-investigations.service.ts) |
+| `databases_list`、`databases_update`、`databases_delete`、`databases_test`、`databases_catalogs`、`databases_schema`、`databases_query`、`investigate_database` | 连接或调查 | 库、连接、凭据和调查会话限定目标。仅在已绑定的项目有关联连接时发现多步调查。调查专员使用独立目录，查询并不获得项目文件权。 | [database-investigations](../../../packages/server/src/modules/database-investigations/database-investigations.service.ts) |
 
 ## D4. 会话、文件与应用
 
@@ -66,7 +66,7 @@
 | `list_related_work` | 本次讨论 | 直连只读，根由当前会话确定，可包含可见子会话。仅返回关联对象、状态、待处理和定位。明细走原业务工具，受限角色可从链接查看原件。跨项目结果不转移写权限。 | [assistant](../../../packages/server/src/modules/assistant/assistant.related-work.ts) |
 | `session_list`、`session_read`、`session_send` | 其他会话 | 查找、查看、发消息按可见会话 ID。通信不转移文件或工具授权。 | [assistant](../../../packages/server/src/modules/assistant/assistant.session-messages.ts) |
 | `session_wait`、`session_wait_cancel`、`session_schedule_create`、`session_schedule_manage` | 会话唤醒 | 保存目标会话与来源。唤醒重新解析环境，过期授权不复用。 | [assistant](../../../packages/server/src/modules/assistant/assistant.service.ts) |
-| `suggest_development` | 开发方案 | 核实项目目录、受信状态、基准与所提议的工作区，用户接受后才绑定。 | [assistant](../../../packages/server/src/modules/assistant/assistant.direct.ts) |
+| `suggest_development` | 开发方案 | 仅用于尚未绑定工作区的主会话。核实项目目录、受信状态、基准与所提议的工作区，用户接受后才绑定。 | [assistant](../../../packages/server/src/modules/assistant/assistant.direct.ts) |
 | `user_skill` | 用户包 | 按版本快照执行，包副本、AW_WORK_DIR 和 AW_OUTPUT_DIR 各有归属。 | [skills](../../../packages/server/src/modules/skills/skill-runtime.ts) |
 | `browser_readUrl`、`assistant_actBrowser`、`browser_open`、`browser_read`、`browser_screenshot`、`browser_tabs` | 网页、浏览器 | 读取 URL 按站点权限。动作按所属浏览器、页签、页面引用、接管状态。预览关联须校验具体实例。 | [assistant](../../../packages/server/src/modules/assistant/index.ts) |
 | `process_document`、`analyze_image`、`read_attachment`、`read_sheet`、`query_sheet`、`run_excel_script`、`create_docx`、`create_xlsx`、`edit_xlsx`、`revise_docx` | 附件、办公和脚本 | 核对所属会话、附件、执行方案和输出文件。保留脚本审批、版本、脚本输入及覆盖规则。 | [assistant](../../../packages/server/src/modules/assistant/assistant.office.ts) |
@@ -81,3 +81,7 @@
 - 开发时校验实际注册名称与策略清单双向差集、重复名及缺失处理器。新增工具需给出主目标、可能的第二目标、允许的来源与替代路径、授权、结果对应的业务对象。重命名同步检查原提示、历史卡和测试夹具。
 - 独立登记直连、按需或兼容保留的依据。先定作用范围再决定曝光。应用工具可以暂时保留直连，未经验证的工作树操作不能因为直连就继续在错误目录执行。
 - 验收时按目标类型抽取能观察到真实结果的动作，按操作变体加负例。清单本身只证明没有遗漏名字，无法证明业务执行正确。
+
+### 正式任务统一适用的检查
+
+任务详情、历史交付和已有附件读取原记录。任务、节点的实时差异与快照、预览、脚本、运行、人工批准和交付操作按任务 ID 复核工作树。参见 [正式任务的检出与交付](workspaces.md#正式任务的检出与交付)。

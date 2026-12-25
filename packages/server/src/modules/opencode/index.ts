@@ -16,8 +16,8 @@ export {
 export { type ContextCompactions, createContextCompactions } from './opencode.compaction.ts';
 export {
   assistantPermissionRules,
+  contextBasePrompt,
   developmentPermissionRules,
-  developmentReadMcp,
   type OpencodeConfigInput,
   opencodeLaunchEnv,
   sessionPermissionRules,

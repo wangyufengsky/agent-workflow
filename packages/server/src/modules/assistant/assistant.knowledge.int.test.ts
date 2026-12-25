@@ -10,7 +10,6 @@ import {
   KnowledgeTurnStatus,
   knowledgeLink,
   listCollaborationsOp,
-  MCP_SESSION_ARG,
   McpToolName,
   OPENCODE_ASSISTANT_AGENT,
   openAssistantSourceOp,
@@ -25,8 +24,9 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { callDeferredTool, describeTool, runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 // 18 §4a: the assistant asks the knowledge researcher; the answer comes back later as the next message.
@@ -38,7 +38,7 @@ const REFUND = 'export function refund(amount: number) {\n  return Math.round(am
 let t: TestApp;
 let mcp: Client;
 let conversationId: string;
-let session: Record<string, string>;
+let sessionId: string;
 let projectId: string;
 
 beforeEach(async () => {
@@ -51,7 +51,7 @@ beforeEach(async () => {
   await idle;
   const created = t.fake.sessions.find((s) => s.agent === OPENCODE_ASSISTANT_AGENT);
   if (created === undefined) throw new Error('no assistant session');
-  session = { [MCP_SESSION_ARG]: created.id };
+  sessionId = created.id;
 });
 afterEach(async () => {
   await mcp.close();
@@ -65,7 +65,7 @@ const relayed = () =>
     ServerEventType.AssistantUpdated,
     (c) => c.id === conversationId && !c.busy && c.usage.latest?.source === 'app',
   );
-const lastAssistantPrompt = () => t.fake.prompts.filter((p) => p.sessionId === session[MCP_SESSION_ARG]).at(-1);
+const lastAssistantPrompt = () => t.fake.prompts.filter((p) => p.sessionId === sessionId).at(-1);
 
 async function entityRefs(): Promise<unknown[]> {
   const res = await t.request({ method: 'GET', url: `/assistant/conversations/${conversationId}/transcript` });
@@ -128,7 +128,8 @@ describe('应用助手调用知识问答（18 §4a）', () => {
       RESEARCHER,
     );
     const { tools } = await mcp.listTools();
-    const ask = tools.find(({ name }) => name === 'knowledge_ask');
+    const ask = await describeTool(t, conversationId, 'knowledge_ask');
+    expect(t.app.assistantTools().map((tool) => tool.name)).not.toContain('knowledge_setPermissionMode');
     expect(ask?.inputSchema.properties).toBeDefined();
     expect(ask?.inputSchema.properties).not.toHaveProperty('permissionMode');
     expect(tools.map(({ name }) => name).filter((name) => name.startsWith('knowledge_'))).not.toContain(
@@ -136,10 +137,9 @@ describe('应用助手调用知识问答（18 §4a）', () => {
     );
 
     const delivered = relayed();
-    const result = await callTool(mcp, 'knowledge_ask', {
+    const result = await runDeferredTool(t, conversationId, 'knowledge_ask', {
       projectId,
       question: 'Where is the refund rounded?',
-      ...session,
     });
 
     expect(result.isError).toBe(false);
@@ -169,10 +169,9 @@ describe('应用助手调用知识问答（18 §4a）', () => {
     expect(knowledge.permissionMode).toBe('ask');
     await t.call(setConversationPermissionModeOp, { id: conversationId, permissionMode: 'full' });
     t.fake.enqueue(script().hang(), RESEARCHER);
-    const followUp = await callTool(mcp, 'knowledge_followUp', {
+    const followUp = await runDeferredTool(t, conversationId, 'knowledge_followUp', {
       id: knowledgeId,
       question: 'Read the citation again',
-      ...session,
     });
     expect(followUp.body).toMatchObject({ status: 'researching' });
     const updated = (await t.call(getKnowledgeOp, { id: knowledgeId })).body;
@@ -192,7 +191,11 @@ describe('应用助手调用知识问答（18 §4a）', () => {
   it('提问一建好就在助手对话里放导航卡片，不等研究完成', async () => {
     await t.call(setConversationPermissionModeOp, { id: conversationId, permissionMode: 'full' });
     t.fake.enqueue(script().hang(), RESEARCHER);
-    const result = await callTool(mcp, 'knowledge_ask', { projectId, question: 'q', sources: SOURCES, ...session });
+    const result = await runDeferredTool(t, conversationId, 'knowledge_ask', {
+      projectId,
+      question: 'q',
+      sources: SOURCES,
+    });
 
     const { body: knowledge } = await t.call(getKnowledgeOp, { id: String(result.body.knowledge_conversation_id) });
     expect(knowledge.turns[0]?.status).toBe(KnowledgeTurnStatus.Researching);
@@ -208,7 +211,11 @@ describe('应用助手调用知识问答（18 §4a）', () => {
       context: { page: 'home', params: {} },
     });
     t.fake.enqueue(script().hang(), RESEARCHER);
-    const asked = await callTool(mcp, 'knowledge_ask', { projectId, question: '旧问答', sources: SOURCES, ...session });
+    const asked = await callDeferredTool(mcp, sessionId, 'knowledge_ask', {
+      projectId,
+      question: '旧问答',
+      sources: SOURCES,
+    });
     const { body: c } = await t.call(getKnowledgeOp, { id: String(asked.body.knowledge_conversation_id) });
     const source = { kind: 'knowledge' as const, id: c.id, turnId: c.turns[0]?.id ?? '' };
     const db = new DatabaseSync(join(t.dataDir, 'app.db'));
@@ -246,7 +253,11 @@ describe('应用助手调用知识问答（18 §4a）', () => {
   it('研究失败（停下没提交）时把错误码与原因发回助手会话', async () => {
     t.fake.enqueue(script().text('I could not find it.'), RESEARCHER);
     const delivered = relayed();
-    const result = await callTool(mcp, 'knowledge_ask', { projectId, question: 'q', sources: SOURCES, ...session });
+    const result = await runDeferredTool(t, conversationId, 'knowledge_ask', {
+      projectId,
+      question: 'q',
+      sources: SOURCES,
+    });
     expect(result.body).toMatchObject({ status: 'researching' });
     await delivered;
 

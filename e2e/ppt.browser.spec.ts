@@ -4,9 +4,9 @@ import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
-  appTool,
   box,
   createProject,
+  deferredAppTool,
   type FakeStep,
   MIN_WINDOW,
   newConversation,
@@ -200,7 +200,7 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
 
   // Asked to, the assistant exports it the way the button does (28 §4): the PPT opens and the file is saved.
   await queueAssistantTurn(request, [
-    appTool('export_deck', { deckId, format: 'pptx' }),
+    deferredAppTool('export_deck', { deckId, format: 'pptx' }),
     { type: 'text', text: '正在导出，请选择保存位置。' },
   ]);
   await page.keyboard.press('ControlOrMeta+j');

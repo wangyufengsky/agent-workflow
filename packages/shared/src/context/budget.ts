@@ -1,10 +1,10 @@
 import type { ContextToolSizes } from '../contracts/api/context.ts';
 import { DEFAULT_BYTES_PER_TOKEN, MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from './limits.ts';
-import type { Messages } from './messages.ts';
+import { hasModelContent, hasModelPart, type Messages } from './messages.ts';
 
 export { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from './limits.ts';
 export const SUMMARY_LABEL = '[AW prior work]\n';
-const IMAGE_TOKEN_ESTIMATE = 2048;
+export const IMAGE_TOKEN_ESTIMATE = 2048;
 const outputReserveFor = (limit?: number | null) => Math.min(limit && limit > 0 ? limit : 8_192, 32_000);
 const encoder = new TextEncoder();
 export const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
@@ -53,12 +53,14 @@ export function billedInput(info: Messages[number]['info'] | undefined, since?: 
   return info.tokens.input + info.tokens.cache.read + info.tokens.cache.write;
 }
 
-export type PreviousInput = {
-  anchor: string | null;
-  size: ReturnType<typeof historySize>;
-  ratio: number;
-  toolDelta?: number;
-};
+export type PreviousInput =
+  | { lastToolInput: string | null }
+  | {
+      anchor: string | null;
+      size: ReturnType<typeof historySize>;
+      ratio: number;
+      toolDelta?: number;
+    };
 
 /** 已完成的回复只计量了上次发送的输入。新增工具结果、追问和本次释放的旧输出按差量计入。 */
 export function isOverflow(
@@ -68,21 +70,38 @@ export function isOverflow(
   previous?: PreviousInput,
   fixedInput = 0,
 ) {
-  const reply = messages.findLast(
+  const last = messages.findLastIndex(
     ({ info }) => info.role === 'assistant' && !info.error && !info.summary && info.time.completed !== undefined,
-  )?.info;
+  );
+  const reply = messages[last]?.info;
   const user = messages.findLast(({ info }) => info.role === 'user')?.info;
-  // 切模型后输入比例和可见原生工具都可能变化，旧模型的实测不能压过本次重估。
-  const otherModel =
-    user?.role === 'user' &&
-    user.model &&
-    reply?.role === 'assistant' &&
-    (user.model.providerID !== reply.providerID || user.model.modelID !== reply.modelID);
-  const used = otherModel ? null : billedInput(reply, since);
+  // 旧账单含当时的工具。重启后只有回执对应这条回复的上一份输入，才能沿用同一组定义的实测。
+  const cold = !previous || 'lastToolInput' in previous;
+  const changed =
+    (cold && previous && previous.lastToolInput !== messages[last - 1]?.info.id) ||
+    (user?.role === 'user' &&
+      reply?.role === 'assistant' &&
+      ((user.model && (user.model.providerID !== reply.providerID || user.model.modelID !== reply.modelID)) ||
+        (cold && user.id !== reply.parentID && 'agent' in reply && reply.agent !== user.agent)));
+  const used = changed ? null : billedInput(reply, since);
   if (used === null) return estimatedTokens(messages) + fixedInput >= usableContext;
-  if (!previous) return used >= usableContext;
+  // OpenCode 只拼接当前请求的 user.system，手选的指南等随轮次替换，既不是历史正文也不能整段重复扣除。
+  const prior =
+    reply?.role === 'assistant' && user?.role === 'user' && user.id !== reply.parentID
+      ? messages.findLast(({ info }) => info.id === reply.parentID)?.info
+      : undefined;
+  const systemDelta =
+    prior?.role === 'user' && user?.role === 'user' && prior.system !== user.system
+      ? bytes(user.system ?? '') - bytes(prior.system ?? '')
+      : 0;
+  if (cold) {
+    // 账单只度量上次发送的输入。最后一条回复、同一步的工具结果和截图在下一请求才进入上下文。
+    const added = messages.slice(last);
+    return used + Math.ceil((historyBytes(added) + systemDelta) / DEFAULT_BYTES_PER_TOKEN) >= usableContext;
+  }
   const size = historySize(messages);
-  const delta = Math.ceil((size.text - previous.size.text) / previous.ratio) + size.media - previous.size.media;
+  const delta =
+    Math.ceil((size.text - previous.size.text + systemDelta) / previous.ratio) + size.media - previous.size.media;
   return used + delta + (previous.toolDelta ?? 0) >= usableContext;
 }
 
@@ -104,9 +123,12 @@ export function historySize(messages: Messages) {
     media += IMAGE_TOKEN_ESTIMATE;
     return bytes({ ...file, url: '' });
   }
-  for (const { info, parts } of messages) {
+  for (const message of messages) {
+    if (!hasModelContent(message)) continue;
+    const { info, parts } = message;
     dialogue += bytes(info.role);
     for (const p of parts) {
+      if (!hasModelPart(info.role, p)) continue;
       if (p.type === 'tool' && p.state.status === 'completed') {
         dialogue += bytes([p.tool, p.callID, p.state.input, p.metadata]);
         toolOutput += bytes(p.state.output);

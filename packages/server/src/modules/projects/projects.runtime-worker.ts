@@ -81,11 +81,12 @@ export async function runProjectRuntimeCheck(input: RuntimeWorkerInput): Promise
         );
         if (input.signal.aborted) return;
         trial.assertSource();
-        await runGit(['worktree', 'add', '--detach', '--', directory, stdout.trim()], {
+        const baseline = stdout.trim();
+        await runGit(['worktree', 'add', '--detach', '--', directory, baseline], {
           cwd: repoPath,
           env: input.env,
         });
-        await trial.record();
+        await trial.record(baseline);
       });
       results.repository = { status: input.signal.aborted ? 'stopped' : 'passed', output: '' };
     } catch (error) {
@@ -97,8 +98,9 @@ export async function runProjectRuntimeCheck(input: RuntimeWorkerInput): Promise
     if (input.signal.aborted) return results;
     if (input.checkCommand !== null) {
       try {
-        trial.beforeSpawn();
-        const result = await input.runCommand(directory, input.checkCommand, input.signal, trial.beforeSpawn);
+        trial.assertCheckout();
+        const result = await input.runCommand(directory, input.checkCommand, input.signal, trial.assertCheckout);
+        trial.assertCheckout();
         results.command = {
           status: input.signal.aborted ? 'stopped' : result.passed ? 'passed' : 'failed',
           output: result.output,
@@ -127,7 +129,7 @@ export async function runProjectRuntimeCheck(input: RuntimeWorkerInput): Promise
       try {
         const launch = {
           directory,
-          beforeSpawn: trial.beforeSpawn,
+          assertCheckout: trial.assertCheckout,
           config: input.preview,
           shell: await locateShell(input.env),
           env: input.env,
@@ -139,6 +141,7 @@ export async function runProjectRuntimeCheck(input: RuntimeWorkerInput): Promise
         if (input.preview.setupCommand !== null) await setUpPreview(input.preview.setupCommand, launch);
         const process = await launchPreview(launch);
         await process.stop();
+        trial.assertCheckout();
         results.preview = { status: input.signal.aborted ? 'stopped' : 'passed', output: log.tail() };
       } catch (error) {
         results.preview = {

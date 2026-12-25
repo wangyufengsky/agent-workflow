@@ -1,6 +1,6 @@
 # 57B · 实施与验收
 
-[返回主设计](../../57-unified-main-agent.md) · [运行时与协议](runtime.md) · [工作区规则](workspaces.md) · [254 项清单](tool-scopes.md)
+[返回主设计](../../57-unified-main-agent.md) · [运行时与协议](runtime.md) · [工作区规则](workspaces.md) · [应用工具清单](tool-scopes.md)
 
 评审时先看三个问题。普通和可修改会话能否做同一项专业工作？缩减工具之后还能否主动调度？权限、回传和工作区目标是否与用户看到的一致？以下把已有证据、待验证假设和上线条件分开。
 

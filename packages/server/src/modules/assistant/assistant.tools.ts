@@ -1,7 +1,7 @@
 import {
   AppError,
   AssistantToolName,
-  assistantInputSchema,
+  assistantOperationInput,
   assistantToolName,
   type BuiltinSkillDTO,
   createTaskOp,
@@ -20,12 +20,11 @@ import type { McpTools } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
 import type { AppCallRef, VerifiedAppCall } from '../opencode/index.ts';
-import { appCallInput, appEntries, discover, invalidArguments, rejectMetadata } from './assistant.app-tools.ts';
+import { appCallInput, appEntries, discover, hasCallMetadata, invalidArguments } from './assistant.app-tools.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import type { Conversation } from './assistant.repo.ts';
-import { assistantTaskInputSchema } from './assistant.task-input.ts';
-import { createToolGuides, isDeferred } from './assistant.tool-guides.ts';
+import { createToolGuides, isDeferred, TOOL_GUIDE_MAX_BYTES } from './assistant.tool-guides.ts';
 
 export type AssistantToolContext = {
   conversation: Conversation;
@@ -85,7 +84,7 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
           (contract.id === createTaskOp.id
             ? ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds. For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId. Omit workflowId to select the built-in functional test directly. Put expected behavior in requirement. The conversation approval mode applies to each test scope.'
             : ''),
-        input: contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract),
+        input: assistantOperationInput(contract),
         async handler(given, { conversation, signal }) {
           deps.beforeInput(conversation, contract.id, given);
           const input = deps.completions.get(contract.id)?.(given) ?? given;
@@ -154,12 +153,14 @@ export function createAssistantToolRegistry(
     builtin(): readonly BuiltinSkillDTO[];
     recordOf(id: string): Conversation;
     toolScope(c: Conversation, active: boolean): (name: string) => boolean;
-    rejectAppCall(ref: AppCallRef): void;
+    rejectAppCall(ref: AppCallRef, invalid?: Pick<VerifiedAppCall, 'name' | 'args'>): void;
     executeAppCall(call: VerifiedAppCall, run: () => Promise<unknown>): Promise<unknown>;
   },
 ): McpTools & {
   permits(name: string): boolean;
   catalog(): readonly Tool[];
+  historyInput(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
+  preload(conversation: Conversation, name: string, maxBytes: number): string;
   visible(conversationId?: string): readonly Tool[];
 } {
   const { log } = deps;
@@ -199,8 +200,29 @@ export function createAssistantToolRegistry(
     return conversation;
   }
 
+  function discoverFor(mayUse: (name: string) => boolean, input: Record<string, unknown>, preloadBytes?: number) {
+    guides ??= createToolGuides(catalog(), deps.builtin());
+    const visible = new Set(
+      tools.filter((t) => t.name !== AssistantToolName.DelegateWork && mayUse(t.name)).map((t) => t.name),
+    );
+    return discover(guides, input, {
+      visible,
+      direct,
+      maxBytes: preloadBytes ?? TOOL_GUIDE_MAX_BYTES,
+      preload: preloadBytes !== undefined,
+    });
+  }
   return {
     catalog,
+    historyInput(name, args) {
+      if (!isDeferred(name) || hasCallMetadata(args)) return;
+      return business.get(name)?.input.safeParse(args).data;
+    },
+    preload(conversation, name, maxBytes) {
+      // 手选内置方法也从当前权限的目录取，不能经 user_skill 取得未裁剪的原文。
+      const result = discoverFor(deps.toolScope(conversation, true), { action: 'describe', query: name }, maxBytes);
+      return JSON.stringify(result);
+    },
     permits: (name) => direct.has(name) || wrappers.has(name),
     list: () => advertised.map(definition),
     visible(id) {
@@ -216,6 +238,7 @@ export function createAssistantToolRegistry(
       let name = entry;
       let ref: AppCallRef | undefined;
       let accepted = false;
+      let invalid: Pick<VerifiedAppCall, 'name' | 'args'> | undefined;
       try {
         const conversation = resolveConversation(sessionId);
         if (entry === MCP_APP_CALL) {
@@ -227,16 +250,7 @@ export function createAssistantToolRegistry(
         if (!mayUse(entry)) throw unavailable();
         signal?.throwIfAborted();
         if (entry === MCP_APP_TOOLS) {
-          guides ??= createToolGuides(catalog(), deps.builtin());
-          const visible = new Set(
-            tools.filter((t) => t.name !== AssistantToolName.DelegateWork && mayUse(t.name)).map((t) => t.name),
-          );
-          const result = discover(guides, rest, {
-            visible,
-            direct,
-            maxBytes: 16 * 1024,
-            skills: new Set(['git-review']),
-          });
+          const result = discoverFor(mayUse, rest);
           log.info({ tool: entry, conversationId: conversation.id }, 'assistant tool called');
           return toolResult(result);
         }
@@ -250,13 +264,16 @@ export function createAssistantToolRegistry(
             throw new AppError(ErrorCode.McpToolNotAllowed, 'Use the advertised direct tool instead of app_call');
           if (!isDeferred(target)) throw unavailable();
           given = outer.data.args;
-          rejectMetadata(given);
+          if (hasCallMetadata(given)) throw new AppError(ErrorCode.McpToolNotAllowed, 'Unsupported call metadata');
           name = target;
         } else if (isDeferred(entry)) throw unavailable();
         const tool = business.get(name);
         if (!tool) throw unavailable();
         const parsed = tool.input.safeParse(given);
-        if (!parsed.success) throw invalidArguments(parsed.error, ref ? definition(tool) : undefined);
+        if (!parsed.success) {
+          if (ref) invalid = { name, args: given };
+          throw invalidArguments(parsed.error, ref ? definition(tool) : undefined);
+        }
         const invoke = async () => {
           signal?.throwIfAborted();
           return tool.handler(parsed.data, {
@@ -272,7 +289,7 @@ export function createAssistantToolRegistry(
         log.info({ tool: name, conversationId: conversation.id }, 'assistant tool called');
         return toolResult(output);
       } catch (err) {
-        if (ref && !accepted) deps.rejectAppCall(ref);
+        if (ref && !accepted) deps.rejectAppCall(ref, invalid);
         if (signal?.aborted) throw err;
         if (err instanceof AppError) {
           log.info({ tool: name, code: err.code }, 'assistant tool failed');

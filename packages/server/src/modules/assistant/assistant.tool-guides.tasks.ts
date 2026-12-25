@@ -45,6 +45,7 @@ import {
   listPlansOp,
   listSchedulesOp,
   listTasksOp,
+  listWorkflowsOp,
   nodeDiffFileOp,
   nodeDiffOp,
   openInitiativePhaseOp,
@@ -80,6 +81,8 @@ import {
 } from '@aw/shared';
 import type { GuideDefinition } from './assistant.tool-guides.types.ts';
 
+const DELIVERY_GUIDE = `For acceptance or delivery readiness questions, use app_tools describe with "${SkillName.TaskDelivery}" before answering, including for a draft.`;
+
 export const TASKS_GUIDES: readonly GuideDefinition[] = [
   {
     name: 'task-create',
@@ -87,11 +90,11 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     aliases:
       '新建任务 发起任务 创建任务 草稿 先别启动 只保存 怎么提需求 拆需求 功能测试 浏览器测试 性能优化 验收标准 选择工作流 requirement create task save draft functional test',
     tools: [createTaskOp],
-    support: [getProjectModulesOp],
+    support: [getProjectModulesOp, listWorkflowsOp],
     tips: [
       [
         createTaskOp,
-        'Create a formal task only on request. A draft uses start=false. Confirm its actual draft status before reporting success. A task runs on its own baseline and does not inherit pending edits from this conversation.\nFor a functional test include all supplied files in attachmentIds. Only user-designated cases go in functionalTest.caseAttachmentIds. Use [] for generated cases and writes=[] for read-only. Omit workflowId for the built-in functional workflow. Use the retryInput after correcting a rejected draft and request fresh authorization.',
+        'Create a formal task only on request. A draft uses start=false. Confirm its actual draft status before reporting success. A task runs on its own baseline and does not inherit pending edits from this conversation.\nFor an ordinary development task use app_call with name workflows_list and args {} to choose a workflow. A clear request needs no preliminary shell or file inspection.\nFor a functional test include all supplied files in attachmentIds. Only user-designated cases go in functionalTest.caseAttachmentIds. Use [] for generated cases and writes=[] for read-only. Omit workflowId for the built-in functional workflow. Use the retryInput after correcting a rejected draft and request fresh authorization.',
       ],
     ],
     fields: {
@@ -119,9 +122,10 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     tools: [listTasksOp, getTaskOp],
     skill: [SkillName.TaskDiagnosis, 'Diagnosing a task', 'Steps', 'Do not'],
     tips: [
+      [listTasksOp, DELIVERY_GUIDE],
       [
         getTaskOp,
-        'Verify the actual task status and evidence after a continuation. Use the recorded artifact.versions when the user requests a specific document version.',
+        `Verify the actual task status and evidence after a continuation. Use the recorded artifact.versions when the user requests a specific document version.\n${DELIVERY_GUIDE}`,
       ],
     ],
     fields: { id: 'task ID' },
@@ -208,9 +212,9 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'task-delivery',
-    description: 'Check readiness and deliver an accepted task',
+    description: 'Check task delivery readiness or deliver an accepted task',
     aliases:
-      '能交付吗 交付任务 任务验收 验收交付 发布结果 合并任务 完成验收 最终验证 前端验收 交付 delivery readiness acceptance',
+      '能交付吗 交付任务 任务验收 验收交付 发布结果 合并任务 完成验收 最终验证 前端验收 交付 delivery deliverables readiness acceptance',
     tools: [deliverTaskOp, finishFrontendTaskOp],
     support: [getTaskOp],
     fields: { id: 'task ID', strategy: 'requested delivery method', targetBranch: 'branch to receive the result' },

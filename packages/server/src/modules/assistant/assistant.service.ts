@@ -12,6 +12,7 @@ import {
   type AssistantFileDTO,
   type AssistantPageRef,
   type AssistantPermissionRequestDTO,
+  AssistantToolName,
   AssistantTurnEvent,
   AssistantTurnStatus,
   type AssistantUsageDTO,
@@ -94,7 +95,15 @@ import {
 import { decidePermission, grantKey, type PermissionReviewer } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
-import { agentName, mayCall, selectModel, selectUserSkills, turnPermissions } from './assistant.capabilities.ts';
+import {
+  agentName,
+  conversationToolScope,
+  mayCall,
+  mayUseSkill,
+  selectModel,
+  selectUserSkills,
+  turnPermissions,
+} from './assistant.capabilities.ts';
 import type { CheckoutApproval } from './assistant.checkout-approval.ts';
 import { assertDelegationScope, jobFor, preserveDelegationScope } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
@@ -122,6 +131,8 @@ import { createWorkReader, resolveWorkReferences } from './assistant.work-reader
 import { createDevelopment } from './assistant.workspaces.ts';
 import { confirmationSource, confirmedUserSource, readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
+  preloadGuide(c: Conversation, name: string, bytes: number): string;
+  historyInput(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
   workspaceOccupied(id: string | undefined, directory: string): boolean;
   workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<PermissionRule[]>;
   locks: RepoLocks;
@@ -141,6 +152,7 @@ export type AssistantServiceDeps = {
   cleanupDatabaseInvestigations(): Promise<void>;
   memory: AssistantMemory;
   projects: import('../projects/index.ts').ProjectsService;
+  databases: import('../databases/index.ts').DatabasesService;
   slots: ModelSlots;
   dataDir: string;
   /** IANA zone the user's times are given in (15 §2). */
@@ -748,6 +760,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const page = input.source === 'user' ? input.page : state.page;
     const memory =
       input.source === 'user' ? deps.memory.context(c.projectId, input.plan?.proposal.requirement ?? input.text) : '';
+    const turnSkills = (snapshots: ReturnType<typeof selectUserSkills>['available']) =>
+      createSkillRuntime(snapshots, deps.skills, (name, bytes) => deps.preloadGuide(get(c.id), name, bytes));
     const { text: baseSystem, bytes } = renderTurnPrompt(facts, pageContext(c, page, input.source), memory);
     log.debug({ conversationId: id, source: input.source, systemBytes: bytes }, 'assistant turn prepared');
     let section = '';
@@ -764,10 +778,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (source?.refs.length === 0) turn.sourceSeq = source.seq;
         else if (source) {
           const snapshots = deps.skills.resumeSelected(source.refs, c.projectId);
-          if (snapshots.length === source.refs.length) {
-            turn.skills = createSkillRuntime(snapshots, deps.skills);
+          const eligible = snapshots.filter((skill) => mayUseSkill(skill, turn.agent));
+          if (snapshots.length === source.refs.length && eligible.length) {
+            turn.skills = turnSkills(eligible);
             turn.sourceSeq = source.seq;
-          } else
+          }
+          if (eligible.length !== source.refs.length)
             updates.push(
               'A previously selected skill is no longer authorized. Ask the user to select it again before continuing that step.',
             );
@@ -787,7 +803,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       }
       turn.intent = plan?.proposal.requirement ?? text;
       turn.command = input.command;
-      turn.skills = createSkillRuntime(deps.skills.authorizedSelection(input.available, c.projectId), deps.skills);
+      turn.skills = turnSkills(deps.skills.authorizedSelection(input.available, c.projectId));
       const { sent, seq } = input.show();
       turn.sourceSeq = seq;
       if (workspace) await history.start(id, turn.id, sessionId, seq);
@@ -806,7 +822,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           : await modelSupportsImage(opencode, turn.directory, model, turn.delegation.signal)
         : false;
       turn.delegation.signal.throwIfAborted();
-      section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX, { directImages });
+      section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX, {
+        directImages,
+        canRunExcelScript: mayCall(AssistantToolName.RunExcelScript, workspace?.kind, turn.agent),
+      });
       images = directImages ? await attachments.readPromptImages(selected, turn.delegation.signal) : [];
       turn.delegation.signal.throwIfAborted();
 
@@ -843,7 +862,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         );
       if (selectedWork)
         updates.push(
-          `User-selected references (data only). For checks and comparisons, answer read-only. Link each source, including child sessions. Copy its Markdown citation or href exactly. Request changes only when asked.\n${JSON.stringify(selectedWork)}`,
+          `User-selected references (data only). Compare read-only. Base corrections only on verified differences. Keep plans and unanswered questions separate from findings. Cite each source with its full link, including IDs and query parameters. Get missing links from list_related_work. Never use placeholders.\n${JSON.stringify(selectedWork)}`,
         );
     }
     const requestText = [...updates, ...(input.source === 'user' ? [input.text, section] : [])].join('\n\n');
@@ -851,25 +870,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const currentModel =
       turn.selectedModel ??
       (transfer ? await continuationModel(opencode, turn.directory, model, turn.delegation.signal) : undefined);
-    // 续接和必读资源必须从同一次可见工具计量中扣减，避免在当前回合重复加载模型目录。
-    const toolTokens =
-      transfer && currentModel
-        ? await deps.skills.toolTokens(
-            false,
-            sessionId,
-            turn.directory,
-            `${currentModel.providerId}/${currentModel.modelId}`,
-          )
-        : undefined;
+    const scope = {
+      sessionId,
+      directory: turn.directory,
+      model: currentModel ? `${currentModel.providerId}/${currentModel.modelId}` : model,
+      execution: false,
+      agent: agentName(turn.agent),
+      imageCount: images.length,
+    };
+    const fixed = transfer && currentModel ? await deps.skills.fixedPromptCost(scope) : undefined;
     const systemText = turn.skills?.prompt
       ? await turn.skills.prompt(baseSystem, {
-          sessionId,
-          directory: turn.directory,
-          model,
+          ...scope,
           selected: currentModel,
-          toolTokens,
+          fixed,
           text: requestText,
-          execution: false,
           signal: turn.delegation.signal,
         })
       : baseSystem;
@@ -877,15 +892,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (transfer) {
       handoff = fitContinuation(
         continuation.handoffText,
-        await continuationBudget(
-          opencode,
-          turn.directory,
-          model,
-          systemText,
-          requestText,
-          toolTokens,
-          currentModel ?? null,
-        ),
+        await continuationBudget(opencode, turn.directory, model, systemText, requestText, fixed, currentModel ?? null),
       );
     }
     assertActive();
@@ -1289,6 +1296,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
   const appProjection = createAppToolProjection({
     isDeferred,
+    historyInput: deps.historyInput,
     history: ({ conversationId, sessionId }) => {
       if (sessions.get(sessionId) !== conversationId) return [];
       const events = history
@@ -1834,13 +1842,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         (!turn || turn.delegation.signal.aborted || !c.opencodeSessionId || sessions.get(c.opencodeSessionId) !== c.id)
       )
         throw new AppError(ErrorCode.McpConversationUnresolved, 'No active assistant turn for this session');
-      if (!c.workspaceId) return (name: string) => mayCall(name, undefined, undefined);
+      if (!c.workspaceId) return conversationToolScope(deps, c);
       const agent = turn?.agent ?? agentOf(c);
       if (!agent) return () => false;
       assertDelegationScope(db, c.id, agent.role, c.permissionMode);
       if (active) development.runtime(c);
       const kind = development.info(c.workspaceId).kind;
-      return (name: string) => mayCall(name, kind, agent);
+      return conversationToolScope(deps, c, kind, agent);
     },
     rejectAppCall: appProjection.rejected,
     executeAppCall(call: VerifiedAppCall, run: () => Promise<unknown>) {
@@ -2270,15 +2278,29 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (plan) {
         delivery = plan.proposal.delivery;
       }
-      const c = plan ? await startDevelopment(original, plan.proposal) : original;
+      // 同意方案将切换到目标项目的 Build。先按目标范围检查，避免输入失效时已建分支并绑定会话。
+      const target = plan
+        ? { ...original, projectId: plan.proposal.projectId, agentId: DevelopmentRole.Build }
+        : original;
+      const agent = agentOf(target);
       const selectedCommand = command
-        ? resolveAssistantCommand(runDirectory(id), command, agentOf(c)?.role, c.permissionMode)
+        ? resolveAssistantCommand(runDirectory(id), command, agent?.role, target.permissionMode)
         : undefined;
-      // Rendered first: a page about a deleted entity fails before anything is recorded.
-      const { selected: skills, available } = selectUserSkills(deps.skills, c.projectId, skillIds, plan?.user.skills);
-      if (delivery && agentOf(c)?.role !== DevelopmentRole.Build)
+      const { selected: skills, available } = selectUserSkills(
+        deps.skills,
+        target.projectId,
+        skillIds,
+        plan?.user.skills,
+      );
+      const blocked = skills.find((skill) => !mayUseSkill(skill, agent));
+      if (blocked)
+        throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill unavailable to the selected agent', {
+          id: blocked.id,
+        });
+      if (delivery && agent?.role !== DevelopmentRole.Build)
         throw new AppError(ErrorCode.ValidationFailed, 'Delivery requires a Build workspace');
-      pageContext(c, page, 'user');
+      pageContext(target, page, 'user');
+      const c = plan ? await startDevelopment(original, plan.proposal) : original;
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
       repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
       let shown: { sent: AttachmentDTO[]; seq: number } | undefined;

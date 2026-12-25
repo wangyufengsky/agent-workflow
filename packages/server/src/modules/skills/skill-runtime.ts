@@ -31,7 +31,7 @@ type ScriptAccess = {
   mode: PermissionMode;
   grants: Set<string>;
   /** 用户确认和准备包副本期间，工作区或权限可能已变。启动前同步复核。 */
-  verifyExecution?(): void;
+  verifyExecution(): void;
   /** 仅包脚本会拿到真实工作目录。Excel 动作使用临时输入输出。 */
   acquireWrite?(): () => void;
   outputIdentity?: string;
@@ -41,7 +41,13 @@ type ScriptAccess = {
 };
 
 /** 固定本轮可见版本。工具参数只能选名字，不能指定其他目录、版本或会话。 */
-export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsService) {
+export function createSkillRuntime(
+  snapshots: SkillSnapshot[],
+  library: SkillsService,
+  guide?: (name: string, bytes: number) => string,
+) {
+  // 助手只从 app_tools 取得内置指南，工作流原先绑定的正文快照仍按原契约处理。
+  const skills = guide ? snapshots.filter((s) => !s.id.startsWith('builtin:')) : snapshots;
   const loaded = new Set(skills.filter((skill) => !skill.automatic).map((skill) => skill.id));
   const pending = new Map<string, (reply: PermissionDecision) => AppError | undefined>();
   function select(name: string | undefined, context: SkillUseContext) {
@@ -82,7 +88,7 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
         // 批准时已失效则向工具和审批方返回同一错误。复制包后仍需在启动前复核。
         if (reply !== PermissionDecision.Reject) {
           try {
-            access.verifyExecution?.();
+            access.verifyExecution();
           } catch (error) {
             if (!(error instanceof AppError)) throw error;
             reject(error);
@@ -106,7 +112,7 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
     // 失效审批不能在会话中留下「总是允许」。任务节点沿用自己的创建时快照。
     return (acquireWrite?: ScriptAccess['acquireWrite']) => {
       signal.throwIfAborted();
-      access.verifyExecution?.();
+      access.verifyExecution();
       const release = acquireWrite?.();
       if (remember) access.grants.add(key);
       return release;
@@ -130,7 +136,10 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
         },
       );
     },
-    prompt: skills.length ? library.prompt.bind(library, skills) : undefined,
+    prompt: snapshots.length
+      ? (system: string, input: Parameters<SkillsService['prompt']>[2]) =>
+          library.prompt(snapshots, system, input, guide)
+      : undefined,
     reply(id: string, reply: PermissionDecision) {
       const answer = pending.get(id);
       if (!answer) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');

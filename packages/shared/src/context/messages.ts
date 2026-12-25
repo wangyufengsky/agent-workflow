@@ -44,20 +44,25 @@ export function activeWindow(history: Messages) {
 }
 
 export const MESSAGE_ABORTED_ERROR = 'MessageAbortedError';
+/** 斜杠命令会同时落盘已展开的正文与原始文本附件，模型只看展开后的正文。 */
+export function hasModelPart(role: Message['role'], p: Messages[number]['parts'][number]) {
+  if (role === 'user')
+    return (
+      (p.type === 'text' && !p.ignored && p.text !== '') ||
+      p.type === 'compaction' ||
+      p.type === 'subtask' ||
+      (p.type === 'file' && p.mime !== 'text/plain' && p.mime !== 'application/x-directory')
+    );
+  return p.type === 'tool' || p.type === 'text' || p.type === 'reasoning';
+}
+
 /** V1 在 toModelMessages 中跳过纯结构消息、普通错误回复和被忽略的用户输入。 */
 export function hasModelContent({ info, parts }: Messages[number]) {
-  if (info.role === 'user')
-    return parts.some(
-      (p) =>
-        (p.type === 'text' && !p.ignored && p.text !== '') ||
-        p.type === 'compaction' ||
-        p.type === 'subtask' ||
-        (p.type === 'file' && p.mime !== 'text/plain' && p.mime !== 'application/x-directory'),
-    );
   if (
+    info.role === 'assistant' &&
     info.error &&
     (info.error.name !== MESSAGE_ABORTED_ERROR || !parts.some((p) => p.type !== 'step-start' && p.type !== 'reasoning'))
   )
     return false;
-  return parts.some((p) => p.type === 'tool' || p.type === 'text' || p.type === 'reasoning');
+  return parts.some((p) => hasModelPart(info.role, p));
 }

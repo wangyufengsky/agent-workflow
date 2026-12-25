@@ -6,9 +6,9 @@ import { openBeside } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
   addFromMenu,
-  appTool,
   createProject,
   createRepo,
+  deferredAppTool,
   newConversation,
   patchSettings,
   queueAssistantTurn,
@@ -42,7 +42,7 @@ test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ 
   const bugfix = workflows.items.find((w) => w.key === 'bugfix');
   if (bugfix === undefined) throw new Error('no bugfix workflow');
   await queueAssistantTurn(request, [
-    appTool('tasks_create', {
+    deferredAppTool('tasks_create', {
       projectId: project.id,
       workflowId: bugfix.id,
       requirement: '助手开的任务：退款金额少算了运费',
@@ -99,7 +99,10 @@ test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ 
 test('助手只预填需求也进入可提交的任务表单', async ({ page, request }) => {
   const project = await createProject(request, null);
   await queueAssistantTurn(request, [
-    appTool('open_form', { form: 'tasks.create', values: { projectId: project.id, requirement: '补上分页入口' } }),
+    deferredAppTool('open_form', {
+      form: 'tasks.create',
+      values: { projectId: project.id, requirement: '补上分页入口' },
+    }),
     { type: 'text', text: '请核对需求。' },
   ]);
   await page.goto(`/?projectId=${project.id}`);
@@ -119,7 +122,7 @@ test('助手预填浏览器测试地址和写入范围，由用户确认', async
   if (workflow === undefined) throw new Error('no browser test workflow');
   const target = 'http://127.0.0.1:5173/cards';
   await queueAssistantTurn(request, [
-    appTool('open_form', {
+    deferredAppTool('open_form', {
       form: 'tasks.create',
       values: {
         projectId: project.id,
@@ -155,9 +158,12 @@ test('主页的建议在主页上提问；open_page 带用户离开时面板接�
   request,
 }) => {
   const project = await createProject(request, null);
-  await queueAssistantTurn(request, [appTool('open_page', { page: 'inbox' }), { type: 'text', text: '已为你打开。' }]);
   await queueAssistantTurn(request, [
-    appTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
+    deferredAppTool('open_page', { page: 'inbox' }),
+    { type: 'text', text: '已为你打开。' },
+  ]);
+  await queueAssistantTurn(request, [
+    deferredAppTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
     { type: 'text', text: '请确认。' },
   ]);
   await queueAssistantTurn(request, [{ type: 'text', text: '改好了。' }]);
@@ -203,7 +209,7 @@ test('没有 Git 的目录：确认卡片列出初始化要做的事与将纳入
   const dir = await mkdtemp(join(tmpdir(), 'aw-e2e-plain-'));
   await writeFile(join(dir, 'package.json'), '{}');
   await queueAssistantTurn(request, [
-    appTool('projects_initGit', { repoPath: dir, name: '静态站' }),
+    deferredAppTool('projects_initGit', { repoPath: dir, name: '静态站' }),
     { type: 'text', text: '这个目录还没有 Git，请在卡片上确认初始化。' },
   ]);
   await queueAssistantTurn(request, [{ type: 'text', text: '已初始化并添加。' }]);
@@ -259,7 +265,7 @@ test('总是允许的调用直接执行并出现对象卡片；对象删除后�
   await queueAssistantTurn(request, [
     // A native tool may print anything, malformed JSON included: only the app's tools are read as JSON.
     { type: 'tool', tool: 'bash', input: { command: 'git status' }, output: '{ unfinished' },
-    appTool('projects_create', { repoPath, name: '助手加的项目' }),
+    deferredAppTool('projects_create', { repoPath, name: '助手加的项目' }),
     { type: 'text', text: '项目已添加。' },
   ]);
 
@@ -323,7 +329,7 @@ test('J25 主页：让助手开始任务 → 主页上的确认卡片 → 导航
   const requirement = '主页开的任务：登录页记不住密码';
   hangingProjectId = project.id;
   await queueAssistantTurn(request, [
-    appTool('tasks_create', { projectId: project.id, workflowId: bugfix.id, requirement }),
+    deferredAppTool('tasks_create', { projectId: project.id, workflowId: bugfix.id, requirement }),
     { type: 'text', text: '用修 Bug 流程来做，请在卡片上确认。' },
   ]);
   await queueAssistantTurn(request, [{ type: 'text', text: '任务已经开始了。' }]);

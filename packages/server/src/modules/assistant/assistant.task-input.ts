@@ -1,11 +1,12 @@
-import { AppError, createTaskRequestSchema, ErrorCode, FUNCTIONAL_TEST_WORKFLOW_KEY } from '@aw/shared';
+import {
+  AppError,
+  assistantTaskInputSchema,
+  createTaskRequestSchema,
+  ErrorCode,
+  FUNCTIONAL_TEST_WORKFLOW_KEY,
+} from '@aw/shared';
 import { parseInput } from '../../core/http/errors.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
-
-export const assistantTaskInputSchema = createTaskRequestSchema
-  .omit({ permissionMode: true })
-  .partial({ workflowId: true })
-  .strict();
 
 export function completeAssistantTaskInput(given: Record<string, unknown>, workflows: WorkflowsService) {
   const { functionalTest, workflowId, requirements, ...rest } = parseInput(assistantTaskInputSchema, given);

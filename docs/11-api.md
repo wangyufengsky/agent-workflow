@@ -404,7 +404,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | `settings.updated` | `{ keys: SettingKey[] }` | 重新拉设置（主题、模式即时生效） |
 | `assistant.timers.updated` | `{ conversationId }` | 刷新会话等待条、定时抽屉及全局「会话定时」分区 |
 | `assistant.updated` | `AssistantConversationDTO` | 对话列表与面板（忙碌、待回复的权限请求） |
-| `assistant.transcript` | `{ conversationId, entries: TranscriptEntry[] }` | 追加到面板的消息流；含 `confirmation`（确认卡片）、`attachment`（文件）、`entity_ref`（`{ kind, id, title }`，产出对象的导航卡片，D66）、`chart`（`{ chart: ChartSpec }`，助手画的图，35 §4）条目（10 §3） |
+| `assistant.transcript` | `{ conversationId, entries: TranscriptEntry[] }` | 追加到面板的消息流；含 `confirmation`（确认卡片）、`attachment`（文件）、`entity_ref`（`{ kind, id, title }`，产出对象的导航卡片，D66）、`chart`（`{ chart: ChartSpec }`，助手画的图，35 §4）条目（10 §3）。`tool_result` 的可选 `validationTool` 为后端核实的工具全名，仅供失败标题使用。历史页沿用相同结构 |
 | `assistant.confirmation` | `AssistantConfirmationDTO` | 确认卡片的状态与结果 |
 | `assistant.navigate` | `{ conversationId, target: AssistantPageRef }` | 助手调用 `open_page`：跳转，面板打开并显示该对话（目标为主页时由主页显示对话，D112）；项目设计入口包括 `designs`、`design_new` 和 `design_workbench`（需 `designId`） |
 | `assistant.open_form` | `{ conversationId, form: AssistantForm, values }` | 助手调用 `open_form`：打开表单并预填（不含凭据字段） |
@@ -810,6 +810,8 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 这两个操作供设置页使用。启动配置和密钥值独立于通用设置及助手工具。
 
+Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖由应用按操作设置。名称以共享契约 `isGitCheckoutEnvironmentName` 为准。新保存的启动配置不可使用这些名称。旧配置仍可读取或删除，启动和解锁时不把这些值注入工具进程。保留用户全局配置、代理、身份和 SSH 设置。
+
 ## OpenCode 模型请求头
 
 模型与执行设置通过 `GET /settings/opencode-headers` 读取、`PUT /settings/opencode-headers` 替换列表，沿用上节的密钥省略和版本冲突约定。头名按 HTTP token 校验且大小写不敏感，值接受可打印 ASCII 字符和制表符，拒绝换行。Host、Content-Length 等传输控制字段由客户端管理。此配置在 OpenCode 下次启动时生效，作用于所有所选模型供应商。
@@ -826,7 +828,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 `GET /api/v1/attempts/:id/context` 与 `GET /api/v1/assistant/conversations/:id/context` 为只读操作，返回同一 `ContextDetailDTO`。服务端从所属记录定位物理 Session 与目录。无 Session 时返回空历史。按 V1 已完成的原生摘要、父 compaction 标记与保留尾段定位活跃窗口，归档消息的有效 token 为零。
 
-`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前角色的可见工具及可用的外部定义，historyEstimate 为各分类之和。原生工具暂不可用时仍统计 AW MCP。
+`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。同模型重启后若无上轮投影，补入该回复之后新增的可见输入，直传图片每张按 2,048 token 估算。明确换角色时重新估算可见定义。若仅外部工具在重启期间变化，旧账单无法分离出工具差额，仍采用实测总量。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前角色的可见工具及可用的外部定义，historyEstimate 为各分类之和。原生工具暂不可用时仍统计 AW MCP。
 
 `budget.toolSizes` 可选，记录本次发送前的工具定义估算。详情的 `toolSizes` 优先取这份记录，缺少本次预算时才按当前目录与会话权限重建。旧快照只有合计值，读取时不套用今天的工具清单。各项以 UTF-8 字节计量，统计量不含工具参数值、运行时注入的会话标识、URL 或授权凭据。
 
@@ -996,3 +998,13 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 ### 委派对已有业务操作的访问
 
 HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由服务器从当前会话和委派记录派生，不接受输入中的权限或过滤器。超出范围返回现有 `ASSISTANT_DELEGATION_SCOPE` 错误。对单次授权的确认，`alwaysAllow: true` 返回校验失败且不消费原卡。
+
+### 正式任务检出的复核
+
+现有任务和节点接口沿任务记录定位。工作树身份、登记分支或比对旧侧失效时报 `ASSISTANT_WORKSPACE_UNAVAILABLE`。PR 反馈恢复时保留分支已检出返回 `GIT_BRANCH_IN_USE`。拒绝操作与历史输出不需要恢复对目录的写权限。交付成功与自动移除结果分别读取任务和工作树状态。
+
+在正式任务检出期间取消时，任务先进入取消终态。普通检出完成后清理工作树，仍按本次请求的 `keepBranch` 决定是否删除分支。清理结果可查询工作树状态。
+
+### 开发角色的内置方法
+
+`DevelopmentAgentDTO.builtinSkillNames?: string[]` 由服务端按角色可见的业务工具推导，适用于内置角色和自定义角色。缺少该字段的旧响应仍可显示目录。与 `skills/catalog` 中的助手可用项取交集，只用于显示。实际发送、目录查询和调用仍各自校验身份与范围。切换角色后不可用的手选条目在写消息前返回 409，原草稿可以修改。

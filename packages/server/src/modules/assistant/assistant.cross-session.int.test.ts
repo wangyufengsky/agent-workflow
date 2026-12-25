@@ -387,8 +387,8 @@ it('关联查询根由 MCP 会话决定，只按需展开可见下级，跨项�
       .callAppTool(Tool.ListRelatedWork, {})
       .callAppTool(Tool.ListRelatedWork, { includeDescendants: true })
       .callAppTool(Tool.ListRelatedWork, { id: job.childId })
-      .callAppTool('decks_update', { id: nested, title: '未授权改名' })
-      .callAppTool('previews_start', { taskId: task.id }),
+      .callDeferredTool('decks_update', { id: nested, title: '未授权改名' })
+      .callDeferredTool('previews_start', { taskId: task.id }),
   );
   await ask(id, '现在到哪了');
   await idle(id, 3);
@@ -406,7 +406,9 @@ it('关联查询根由 MCP 会话决定，只按需展开可见下级，跨项�
   expect(preview).toMatchObject({ isError: true, result: { code: ErrorCode.McpToolNotAllowed } });
   expect((await t.call(getDeckOp, { id: nested })).body.title).not.toBe('未授权改名');
   expect((await t.call(listConfirmationsOp, { id })).body.items).toHaveLength(0);
-  t.fake.enqueue(script().callAppTool('decks_get', { id: unrelated }).callAppTool('decks_get', { id: nested }));
+  t.fake.enqueue(
+    script().callDeferredTool('decks_get', { id: unrelated }).callDeferredTool('decks_get', { id: nested }),
+  );
   await ask(job.childId, '能读哪份？');
   await idle(job.childId, 2);
   expect(t.fake.toolCalls.slice(-2)).toMatchObject([

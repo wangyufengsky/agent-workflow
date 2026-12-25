@@ -140,6 +140,7 @@ import {
   createTasksModule,
   createTestFollowups,
   findTestRerunOrigin,
+  readTaskCheckouts,
   readTaskPermissionPolicy,
   readTaskSkills,
   replayScenarios,
@@ -474,6 +475,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     },
   });
   const skills = createSkillsModule({
+    prompts,
     budget: snapshots.get,
     toolBytes: (execution, sessionId, directory, model) => {
       const owner = execution
@@ -545,6 +547,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   server.addHook('preClose', async () => modelSlots.service.dispose());
   const attempts = createAttemptsModule({
+    assertTaskDirectory: (taskId, directory): void => worktrees.service.assertTaskDirectory(taskId, directory),
     hiddenTools: (attempt, agent): ReadonlySet<McpToolName> => mcp.registry.hidden(attempt, agent),
     compactions,
     permissionReviewer,
@@ -573,6 +576,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   const worktrees = createWorktreesModule({
     db: database.db,
+    projects: projects.service,
+    taskCheckouts: (ids) => readTaskCheckouts(database.db, ids),
     clock,
     log,
     locks,
@@ -695,7 +700,15 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       }),
     projectDesignContext,
     runIdeaCheck: (ctx, changedPaths, signal) =>
-      runIdeaAcceptance({ worktreePath: ctx.directory, repoPath: ctx.repoPath, changedPaths, clock, env, signal }),
+      runIdeaAcceptance({
+        worktreePath: ctx.directory,
+        beforeSpawn: ctx.assertCheckout,
+        repoPath: ctx.repoPath,
+        changedPaths,
+        clock,
+        env,
+        signal,
+      }),
     runBrowserCase: (attempt, test, signal) => {
       const owner = {
         id: attempt.id,
@@ -805,6 +818,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   server.addHook('preClose', () => tasks.service.stopPerformancePreparations());
   const functionalTests = createFunctionalTestsModule({
+    assertTaskDirectory: worktrees.service.assertTaskDirectory,
     env,
     projectDirectory: (id) => projects.service.getRepository(id).repoPath,
     db: database.db,

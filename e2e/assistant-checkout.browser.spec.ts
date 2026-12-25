@@ -4,7 +4,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { appTool, createProject, git, patchSettings } from './helpers.ts';
+import { createProject, deferredAppTool, git, patchSettings } from './helpers.ts';
 
 test('独立工作区提交卡展示实际分支与暂存范围，刷新后仅提交此处', async ({ page, request, ownConversation }) => {
   const project = await createProject(request, null);
@@ -32,7 +32,7 @@ test('独立工作区提交卡展示实际分支与暂存范围，刷新后仅�
     data: {
       match: { agent: 'aw-development-build', directory: root },
       steps: [
-        appTool('git_createCommit', { message: 'fix: correct refund rounding' }),
+        deferredAppTool('git_createCommit', { message: 'fix: correct refund rounding' }),
         { type: 'text', text: '请确认这两份文件。' },
       ],
     },

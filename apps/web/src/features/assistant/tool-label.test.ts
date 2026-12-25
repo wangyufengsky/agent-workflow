@@ -18,7 +18,7 @@ describe('助手工具调用的显示', () => {
       '查看 AI 审查',
     );
     expect(describeTool(`external_${MCP_APP_TOOLS}`, {}).title).toBe('使用外部工具');
-    expect(describeTool(app(MCP_APP_CALL), { name: 'gitReviews_start', args: {} }).operation).toBeUndefined();
+    expect(describeTool(app(MCP_APP_CALL), { name: 'gitReviews_start', args: {} })).toEqual({ title: '使用应用工具' });
   });
 
   it('应用的操作用操作标题，不出现内部工具名', () => {

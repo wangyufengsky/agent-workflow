@@ -296,7 +296,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
         ctx.conversation.delegationParentId ||
         entry.data.tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork
       )
-        return <DelegatedTool tool={entry.data.tool} status={result?.data.status} busy={running} />;
+        return <DelegatedTool tool={entry.data.tool} result={result} busy={running} />;
       const todoSnapshot =
         entry.data.tool === 'todowrite' && result?.data.status === 'completed' ? ctx.todos.get(entry.seq) : undefined;
       if (todoSnapshot !== undefined) {

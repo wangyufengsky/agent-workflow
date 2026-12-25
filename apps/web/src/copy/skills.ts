@@ -35,6 +35,7 @@ export const SKILLS_COPY = {
   limit: (n: number) => '每条消息最多选 ' + n + ' 个 Skill',
   loading: '正在读取 Skill…',
   remove: (name: string) => '移除 ' + name,
+  unavailableForRole: (name: string) => `${name}（当前角色不可用）`,
   subtitle: '查看内置和自定义 Skill，以及每条 Skill 的使用范围。',
   all: '全部',
   mine: '自定义',
@@ -163,7 +164,12 @@ export const SKILLS_COPY = {
   summarizeConversation: '请从这段对话已完成并验证的操作中提炼可复用的做法，整理成可编辑的 SKILL.md 草稿。',
 } as const;
 
-export const BUILTIN_SKILL_COPY: Readonly<Record<string, { title: string; description: string; trigger: string }>> = {
+export const BUILTIN_SKILL_COPY: Readonly<
+  Record<
+    string,
+    { title: string; description: string; trigger: string; readOnly?: { title: string; description: string } }
+  >
+> = {
   'aw-design-analysis': {
     title: '项目架构与功能解读',
     description: '梳理模块职责、输入输出和关键分支，将功能说明关联到源码证据。',
@@ -171,6 +177,7 @@ export const BUILTIN_SKILL_COPY: Readonly<Record<string, { title: string; descri
   },
   'aw-design-git-review': {
     title: '项目设计与 Git 审查',
+    readOnly: { title: '查阅项目设计', description: '搜索已有设计，阅读对应章节和代码依据。' },
     description: '检查设计是否过期，初筛改动影响，发起 Git 审查或双版本对比。',
     trigger: '用户询问设计过期、改动影响、Git 审查或双版本对比时。',
   },
@@ -196,8 +203,14 @@ export const BUILTIN_SKILL_COPY: Readonly<Record<string, { title: string; descri
   },
   'aw-office-docs': {
     title: 'Word 与 Excel 处理',
+    readOnly: { title: '读取 Excel 表格', description: '查看工作表并查询指定区域的数据。' },
     description: '创建和修改文档、表格，保留源数据和样式。',
     trigger: '用户要求制作或修改 Word、Excel 文件时。',
+  },
+  'aw-assistant-memory': {
+    title: '助手记忆',
+    description: '记下个人偏好或当前项目的约定，供后续对话使用。',
+    trigger: '用户要求长期记住、更正或移除个人偏好或项目约定时。',
   },
   'aw-assistant-charts': {
     title: '图表与流程图',
@@ -206,6 +219,7 @@ export const BUILTIN_SKILL_COPY: Readonly<Record<string, { title: string; descri
   },
   'aw-assistant-preview': {
     title: '任务预览与网页读取',
+    readOnly: { title: '任务预览与网页读取', description: '读取当前页面或截图，核对显示内容。' },
     description: '查看任务预览、读取页面并提出修改。',
     trigger: '用户要求看页面、排查页面错误或读网页时。',
   },

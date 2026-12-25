@@ -24,7 +24,6 @@ import {
   listConfirmationsOp,
   listTasksOp,
   listTaskTransfersOp,
-  MCP_SESSION_ARG,
   OPENCODE_ASSISTANT_AGENT,
   openDevelopmentConversationOp,
   PermissionMode,
@@ -46,9 +45,9 @@ import {
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import type { TestRepo } from '../../../test/helpers/git.ts';
-import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
 import { runGit } from '../git/index.ts';
 
@@ -87,20 +86,15 @@ function withDatabase<T>(work: (db: DatabaseSync) => T): T {
 
 async function assistantTask(alwaysAllow: boolean): Promise<TaskDetailDTO> {
   if (alwaysAllow) await t.call(updateSettingsOp, { 'assistant.alwaysAllow': [createTaskOp.id] });
-  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
-  try {
-    const result = await callTool(mcp, 'tasks_create', { ...input, [MCP_SESSION_ARG]: sessionId });
-    expect(result.isError).toBe(false);
-    if (alwaysAllow) return createTaskOp.output.parse(result.body);
-    expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
-    const confirmed = await t.call(confirmAssistantCallOp, { id: String(result.body.confirmation_id) });
-    expect(confirmed.status).toBe(200);
-    if (confirmed.body.result?.ok !== true) throw new Error('Task creation was not confirmed');
-    await t.fake.settled();
-    return createTaskOp.output.parse(confirmed.body.result.output);
-  } finally {
-    await mcp.close();
-  }
+  const result = await runDeferredTool(t, conversationId, 'tasks_create', { ...input });
+  expect(result.isError).toBe(false);
+  if (alwaysAllow) return createTaskOp.output.parse(result.body);
+  expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
+  const confirmed = await t.call(confirmAssistantCallOp, { id: String(result.body.confirmation_id) });
+  expect(confirmed.status).toBe(200);
+  if (confirmed.body.result?.ok !== true) throw new Error('Task creation was not confirmed');
+  await t.fake.settled();
+  return createTaskOp.output.parse(confirmed.body.result.output);
 }
 
 function notifications() {
@@ -243,14 +237,9 @@ it('发送失败保留队列，下一条消息带回具体失败阶段和原因�
 });
 
 it('取消确认、界面创建的任务和已删除原对话都不会被跟进', async () => {
-  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
-  try {
-    const pending = await callTool(mcp, 'tasks_create', { ...input, [MCP_SESSION_ARG]: sessionId });
-    await t.call(cancelAssistantCallOp, { id: String(pending.body.confirmation_id) });
-    await t.fake.settled();
-  } finally {
-    await mcp.close();
-  }
+  const pending = await runDeferredTool(t, conversationId, 'tasks_create', { ...input });
+  await t.call(cancelAssistantCallOp, { id: String(pending.body.confirmation_id) });
+  await t.fake.settled();
   expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
   const direct = (await t.call(createTaskOp, input)).body;
   await runToReview(direct);
@@ -283,17 +272,12 @@ it('归属登记失败时创建整体回滚，不发布任务事件或开始工�
 it('确认卡片写明任务基于哪个分支：助手没指定时填上项目的默认分支，确认后照它创建（D215）', async () => {
   await repo.git('branch', 'dev');
   await t.call(updateProjectOp, { id: input.projectId, defaultBranch: 'dev' });
-  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
-  try {
-    const result = await callTool(mcp, 'tasks_create', { ...input, [MCP_SESSION_ARG]: sessionId });
-    const [card] = (await t.call(listConfirmationsOp, { id: conversationId })).body.items;
-    expect(card?.input.baseBranch).toBe('dev');
-    const confirmed = await t.call(confirmAssistantCallOp, { id: String(result.body.confirmation_id) });
-    if (confirmed.body.result?.ok !== true) throw new Error('Task creation was not confirmed');
-    expect(createTaskOp.output.parse(confirmed.body.result.output).git.baseBranch).toBe('dev');
-  } finally {
-    await mcp.close();
-  }
+  const result = await runDeferredTool(t, conversationId, 'tasks_create', { ...input });
+  const [card] = (await t.call(listConfirmationsOp, { id: conversationId })).body.items;
+  expect(card?.input.baseBranch).toBe('dev');
+  const confirmed = await t.call(confirmAssistantCallOp, { id: String(result.body.confirmation_id) });
+  if (confirmed.body.result?.ok !== true) throw new Error('Task creation was not confirmed');
+  expect(createTaskOp.output.parse(confirmed.body.result.output).git.baseBranch).toBe('dev');
 });
 
 it('助手确认创建前端任务、继续修改同一分支并发起最终验收', async () => {
@@ -324,47 +308,40 @@ it('助手确认创建前端任务、继续修改同一分支并发起最终验�
   await first;
   await t.fake.settled();
   expect((await t.call(getTaskOp, { id: task.id })).body.frontend).toEqual({ verified: false, rounds: [] });
-  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
-  try {
-    const feedback = '手机视口的订单按钮移到搜索框下方，左边缘对齐';
-    const revision = await callTool(mcp, 'tasks_requestChanges', {
-      id: task.id,
-      reason: 'user',
-      feedback,
-      [MCP_SESSION_ARG]: sessionId,
-    });
-    expect(revision.body.status).toBe('needs_confirmation');
-    t.fake.enqueue(
-      script()
-        .edit('index.html', '<h1>订单</h1><button>下载</button>')
-        .callTool('submit_result', { summary: '首轮修改完成' }),
-      { title: '· 界面修改 1' },
-    );
-    const second = reviewed();
-    const confirmed = await t.call(confirmAssistantCallOp, { id: String(revision.body.confirmation_id) });
-    if (confirmed.body.result?.ok !== true) throw new Error('Frontend revision was not confirmed');
-    const running = requestChangesOp.output.parse(confirmed.body.result.output);
-    expect(running.frontend?.rounds).toMatchObject([{ feedback, annotations: [], before: null }]);
-    await second;
-    await t.fake.settled();
-    expect((await t.call(getTaskOp, { id: task.id })).body.git.branch).toBe(running.git.branch);
+  const feedback = '手机视口的订单按钮移到搜索框下方，左边缘对齐';
+  const revision = await runDeferredTool(t, conversationId, 'tasks_requestChanges', {
+    id: task.id,
+    reason: 'user',
+    feedback,
+  });
+  expect(revision.body.status).toBe('needs_confirmation');
+  t.fake.enqueue(
+    script()
+      .edit('index.html', '<h1>订单</h1><button>下载</button>')
+      .callTool('submit_result', { summary: '首轮修改完成' }),
+    { title: '· 界面修改 1' },
+  );
+  const second = reviewed();
+  const confirmed = await t.call(confirmAssistantCallOp, { id: String(revision.body.confirmation_id) });
+  if (confirmed.body.result?.ok !== true) throw new Error('Frontend revision was not confirmed');
+  const running = requestChangesOp.output.parse(confirmed.body.result.output);
+  expect(running.frontend?.rounds).toMatchObject([{ feedback, annotations: [], before: null }]);
+  await second;
+  await t.fake.settled();
+  expect((await t.call(getTaskOp, { id: task.id })).body.git.branch).toBe(running.git.branch);
 
-    const requested = await callTool(mcp, 'tasks_finishFrontend', {
-      id: task.id,
-      path: '/orders',
-      [MCP_SESSION_ARG]: sessionId,
-    });
-    expect(requested.body.status).toBe('needs_confirmation');
-    t.fake.enqueue(script().hang(), { title: '· 前端交付验收' });
-    const final = await t.call(confirmAssistantCallOp, { id: String(requested.body.confirmation_id) });
-    if (final.body.result?.ok !== true) throw new Error('Frontend verification was not confirmed');
-    expect(finishFrontendTaskOp.output.parse(final.body.result.output).plan?.graph.nodes.at(-1)).toMatchObject({
-      key: 'frontend_verify_1',
-      acceptance: { checks: expect.arrayContaining([{ kind: 'browser', pages: ['/orders', '/'] }]) },
-    });
-  } finally {
-    await mcp.close();
-  }
+  const requested = await runDeferredTool(t, conversationId, 'tasks_finishFrontend', {
+    id: task.id,
+    path: '/orders',
+  });
+  expect(requested.body.status).toBe('needs_confirmation');
+  t.fake.enqueue(script().hang(), { title: '· 前端交付验收' });
+  const final = await t.call(confirmAssistantCallOp, { id: String(requested.body.confirmation_id) });
+  if (final.body.result?.ok !== true) throw new Error('Frontend verification was not confirmed');
+  expect(finishFrontendTaskOp.output.parse(final.body.result.output).plan?.graph.nodes.at(-1)).toMatchObject({
+    key: 'frontend_verify_1',
+    acceptance: { checks: expect.arrayContaining([{ kind: 'browser', pages: ['/orders', '/'] }]) },
+  });
 });
 
 it('从通用讨论确认交接，两次并发提交沿用同一草稿。删除来源和移动分支后仍从原提交独立完成', async () => {
@@ -614,41 +591,35 @@ it('空白会话先预览项目基准，首次发起只有一张实体卡，旧�
 
 it('整理清单只在任务可以保存时请求审批，执行中给出原因且不增加待处理', async () => {
   const task = await assistantTask(true);
-  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
   const save = () =>
-    callTool(mcp, 'requirements_replace', {
+    runDeferredTool(t, conversationId, 'requirements_replace', {
       id: task.id,
       items: [{ title: '核对问候语', expected: '返回中文问候语' }],
-      [MCP_SESSION_ARG]: sessionId,
     });
-  try {
-    const draft = await save();
-    expect(draft.body.status).toBe('needs_confirmation');
-    await t.call(cancelAssistantCallOp, { id: String(draft.body.confirmation_id) });
-    await t.fake.settled();
-    const approvals = async () => (await t.call(listConfirmationsOp, { id: conversationId })).body.items;
-    const cancelled = await approvals();
+  const draft = await save();
+  expect(draft.body.status).toBe('needs_confirmation');
+  await t.call(cancelAssistantCallOp, { id: String(draft.body.confirmation_id) });
+  await t.fake.settled();
+  const approvals = async () => (await t.call(listConfirmationsOp, { id: conversationId })).body.items;
+  const cancelled = await approvals();
 
-    t.fake.enqueue(script().hang(), { title: '· 定位根因', directory: `/${task.key}` });
-    const started = waitForEvent(
-      t.app.events,
-      ServerEventType.TaskUpdated,
-      (item) => item.id === task.id && item.status === TaskStatus.Running,
-    );
-    await t.call(startTaskOp, { id: task.id });
-    await started;
-    expect(await save()).toMatchObject({
-      isError: true,
-      body: {
-        code: ErrorCode.RequirementsNotEditable,
-        details: { status: TaskStatus.Running },
-        hint: expect.stringContaining('chat'),
-      },
-    });
-    expect(await approvals()).toEqual(cancelled);
-  } finally {
-    await mcp.close();
-  }
+  t.fake.enqueue(script().hang(), { title: '· 定位根因', directory: `/${task.key}` });
+  const started = waitForEvent(
+    t.app.events,
+    ServerEventType.TaskUpdated,
+    (item) => item.id === task.id && item.status === TaskStatus.Running,
+  );
+  await t.call(startTaskOp, { id: task.id });
+  await started;
+  expect(await save()).toMatchObject({
+    isError: true,
+    body: {
+      code: ErrorCode.RequirementsNotEditable,
+      details: { status: TaskStatus.Running },
+      hint: expect.stringContaining('chat'),
+    },
+  });
+  expect(await approvals()).toEqual(cancelled);
 });
 
 it('任务引用从当前计划读取节点，失效位置不误指其他步骤', async () => {

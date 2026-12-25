@@ -23,6 +23,7 @@ import {
   ExcelVisibility,
   imageMimeByFormat,
   type KnowledgeAttachmentOrigin,
+  MCP_ASSISTANT_TOOL_PREFIX,
   McpToolName,
   OFFICE_ATTACHMENT_BYTES_MAX,
   OFFICE_PREVIEW_ROWS,
@@ -267,8 +268,8 @@ export function createAttachmentsService({
   }
 
   /** The worktree of `taskId` when given, else the project's main working tree (30 §2.1). */
-  function rootOf(projectId: string, taskId: string | undefined): string {
-    if (taskId === undefined) return projects.getRepository(projectId).repoPath;
+  function rootOf(projectId: string, taskId: string | undefined) {
+    if (taskId === undefined) return { path: projects.getRepository(projectId).repoPath };
     projects.getRecord(projectId);
     const worktree = worktrees.readyByTask(taskId, projectId);
     if (worktree === undefined) {
@@ -277,7 +278,7 @@ export function createAttachmentsService({
         taskId,
       });
     }
-    return worktree.path;
+    return { path: worktree.path, revalidate: () => worktrees.assertCurrentCheckout(worktree) };
   }
 
   /**
@@ -501,7 +502,8 @@ export function createAttachmentsService({
     },
     /** A snapshot of a project file (30 §2.1): later changes to the file do not change it. */
     async snapshotProjectFile({ projectId, taskId, path, lines }: SnapshotProjectFileRequest): Promise<AttachmentDTO> {
-      const file = await locateRepoFile(rootOf(projectId, taskId), path);
+      const source = rootOf(projectId, taskId);
+      const file = await locateRepoFile(source.path, path);
       if (typeof file === 'string') {
         throw new AppError(ErrorCode.AttachmentSourceInvalid, `${path} cannot be read`, { path, reason: file });
       }
@@ -509,6 +511,7 @@ export function createAttachmentsService({
         throw tooLarge(AttachmentLimit.Bytes, OFFICE_ATTACHMENT_BYTES_MAX);
       }
       const bytes = await readFile(file.real);
+      source.revalidate?.();
       const image = imageFormat(bytes);
       if (image !== undefined) {
         if (bytes.length > ATTACHMENT_BYTES_MAX) throw tooLarge(AttachmentLimit.Bytes, ATTACHMENT_BYTES_MAX);
@@ -639,7 +642,13 @@ export function createAttachmentsService({
     promptSection(
       attachments: readonly AttachmentDTO[],
       toolPrefix: string,
-      { directImages = false }: { directImages?: boolean } = {},
+      {
+        directImages = false,
+        canRunExcelScript = toolPrefix !== MCP_ASSISTANT_TOOL_PREFIX,
+      }: {
+        directImages?: boolean;
+        canRunExcelScript?: boolean;
+      } = {},
     ): string {
       if (attachments.length === 0) return '';
       const withText = attachments.map((attachment) => ({
@@ -661,14 +670,14 @@ export function createAttachmentsService({
           ? Number.POSITIVE_INFINITY
           : Math.floor(ATTACHMENT_PROMPT_MAX_CHARS / attachments.length);
       const items = withText.map(({ attachment, text }) => promptItem(attachment, text, budget)).join('\n\n');
-      const tool = (name: string) => `\`${toolPrefix}${name}\``;
+      const assistant = toolPrefix === MCP_ASSISTANT_TOOL_PREFIX;
+      const tool = (name: string) => (assistant ? `app_call for \`${name}\`` : `\`${toolPrefix}${name}\``);
+      const script = canRunExcelScript ? tool(McpToolName.RunExcelScript) : undefined;
       const restricted = attachments.some(privateExcel)
-        ? 'For structure_only Excel attachments only the declared structure is shared. Never ask for raw data via tools. Process locally with ' +
-          tool(McpToolName.RunExcelScript) +
-          ' when available.\n\n'
+        ? `For structure_only Excel attachments only the declared structure is shared. Never ask for raw data via tools.${script ? ` Process locally with ${script} when available.` : ''}\n\n`
         : '';
       const sheets = attachments.some((a) => a.format === AttachmentFormat.Xlsx && !privateExcel(a))
-        ? `An Excel workbook (\`format="xlsx"\`) is shown as an overview: each sheet's range and size and its first and last rows, under column letters with row numbers on the left. Read more rows with ${tool(McpToolName.ReadSheet)}, and filter, group, total or sort the rows with ${tool(McpToolName.QuerySheet)} instead of reading them all; name cells like \`C17\`. For bulk row logic, cross-file joins and Skill actions use ${tool(McpToolName.RunExcelScript)} when available.\n\n`
+        ? `An Excel workbook (\`format="xlsx"\`) is shown as an overview: each sheet's range and size and its first and last rows, under column letters with row numbers on the left. Read more rows with ${tool(McpToolName.ReadSheet)}, and filter, group, total or sort the rows with ${tool(McpToolName.QuerySheet)} instead of reading them all; name cells like \`C17\`.${script ? ` For bulk row logic, cross-file joins and Skill actions use ${script} when available.` : ''}\n\n`
         : '';
       const hasImages = attachments.some((a) => imageMimeByFormat[a.format] !== undefined);
       return renderTemplate(prompts[PromptName.Attachments], {
@@ -678,7 +687,7 @@ export function createAttachmentsService({
           ? ''
           : directImages
             ? `PNG or JPEG attachments are included directly in this message so you can inspect them yourself without calling ${tool(McpToolName.AnalyzeImage)}.\n\n`
-            : `For PNG or JPEG attachments, load the aw-image-analysis skill and call ${tool(McpToolName.AnalyzeImage)} when you need evidence from the image.\n\n`,
+            : `For PNG or JPEG attachments, ${assistant ? 'describe aw-image-analysis via app_tools and use' : 'load the aw-image-analysis skill and call'} ${tool(McpToolName.AnalyzeImage)} when you need evidence from the image.\n\n`,
         items,
       });
     },

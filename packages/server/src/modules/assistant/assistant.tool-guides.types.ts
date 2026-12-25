@@ -9,6 +9,8 @@ export type ToolGuideScope = {
   visible: ReadonlySet<string>;
   direct: ReadonlySet<string>;
   maxBytes: number;
+  /** 手选方法空间不足时保留加载入口，不能把章节列表当作正文。 */
+  preload?: boolean;
   /** 复合 Skill 可只迁移指定分组的章节。省略时包含全部可见的内置指南。 */
   skills?: ReadonlySet<string>;
 };

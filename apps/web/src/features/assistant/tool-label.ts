@@ -2,6 +2,7 @@ import {
   AssistantToolName,
   assistantToolName,
   EntityKind,
+  MCP_APP_CALL,
   MCP_APP_TOOLS,
   MCP_ASSISTANT_TOOL_PREFIX,
   OPERATION_CONTRACTS,
@@ -105,6 +106,7 @@ function subjectOf(input: Record<string, unknown>, directory?: string): string |
 
 /** How a tool call of the assistant reads in the panel: an operation's title, the app tool's verb, or opencode's. */
 export function describeTool(tool: string, input: Record<string, unknown>, directory?: string): ToolInfo {
+  if (tool === MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL) return { title: TOOL_COPY.application };
   if (tool === MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_TOOLS) {
     const title = input.action === 'describe' ? TOOL_COPY.describe : TOOL_COPY.search;
     const query = typeof input.query === 'string' ? input.query.trim() : '';
