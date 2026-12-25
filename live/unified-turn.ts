@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   type AssistantConversationDTO,
   AssistantPage,
+  type AssistantPageRef,
   AssistantTurnEvent,
   AssistantTurnStatus,
   confirmAssistantCallOp,
@@ -54,13 +55,19 @@ export async function idle(t: TestApp, id: string, turns: number) {
   return state;
 }
 
-export async function ask(t: TestApp, id: string, text: string, attachmentIds: string[] = []) {
+export async function ask(
+  t: TestApp,
+  id: string,
+  text: string,
+  attachmentIds: string[] = [],
+  context: AssistantPageRef = { page: AssistantPage.Home, params: {} },
+) {
   const turn = t.app.services.assistant.get(id).usage.turns + 1;
   const result = await t.call(sendAssistantMessageOp, {
     id,
     text,
     attachmentIds,
-    context: { page: AssistantPage.Home, params: {} },
+    context,
   });
   assert.equal(result.status, 200);
   await idle(t, id, turn);
