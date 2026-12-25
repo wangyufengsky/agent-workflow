@@ -179,7 +179,7 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - 浏览器读取 `live/browser-reading.live.test.ts`（v1.3 B3 的完成标准，29 §13）：默认免费模型。知识问答打开网络开关，研究员用浏览器读一个要执行脚本才显示正文的本地网页并引用它，断言回答通过且 `web` 引用的摘录含页面正文；助手在任务页启动预览（确认卡片）并打开预览页签，测试扮演界面打开用户的预览并关联、把预览导航到报错的 `/broken`（`/` 保持干净，任务的页面体检才能通过），再问「这个页面为什么报错」，断言调用了 `browser_read` 且回复含控制台错误。报告写到 `live/reports/assistant-browser-reading-<时间>/`。
 - 团队 `live/team.live.test.ts`（T-04、T-06）：`ts-stats` 上一位成员的两个提交，真实模型生成成员分析，断言分析完成、报告引用的都是这位成员的提交并通过校验；助手在团队页被问「近 30 天谁提交最多？谁表现最好？」，断言调用了 `team_summary`、回复含成员名，回复写到 `live/reports/team-assistant-<时间>.json` 供人看是否打分排名；再让助手分析一位成员、确认卡片后真实模型分析，结束后断言助手转述了报告并附成员页链接（`team-assistant-analysis-<时间>.json`）。
 - 应用助手 `live/assistant.live.test.ts`（A-09）：让助手查明天的日期并列出项目，断言调用了 `get_current_time` 与 `projects_list`、回复含明天的日期与项目名，报告写到 `live/reports/assistant-<时间>.json`。
-- 助手画图 `live/assistant-charts.live.test.ts`（V-06，35 §10）：三位成员（3 / 2 / 1 个提交）的仓库，让助手统计最近 30 天每个成员的提交数并画柱状图，断言调用了 `team_summary` 与 `show_chart`、柱状图里各成员的数值与提交历史一致；再让它把内置「修 Bug」流程画成流程图，断言调用了 `show_flowchart` 且至少 3 个节点、2 条连线。报告写到 `live/reports/assistant-charts-<时间>.json`。
+- 助手画图 `live/assistant-charts.live.test.ts`（V-06，35 §10）：三位成员（3 / 2 / 1 个提交）的仓库，让助手统计最近 30 天每个成员的提交数并画柱状图，断言调用了 `team_summary` 与 `show_chart`、柱状图里各成员的数值与提交历史一致；再把内置「修 Bug」流程画成流程图。先取得目标版本的 `workflows_get` 回执，随后用 `show_flowchart` 展示定位根因到修复的有向依赖。允许拆分复现和核验步骤，缺步、缺边、反向均不合格。报告写到 `live/reports/assistant-charts-<时间>.json`。
 - 双服务验收 `live/assistant-project-compound.live.test.ts` 检查指定 IDEA 组合的配置指纹与目标服务，批准前仅有一个请求。两项服务均就绪后验证真实 HTTP 状态、返回字段及报告。`assistant.tool-guides.methods.int.test.ts` 同时检查有无创建权限时的引导。
 - 功能测试 `live/functional-testing.live.test.ts`：导入原用例，用已提交的 OpenAPI 契约纠正转写字段后复测，保留另一个真实失败，核对 Skill、各阶段工具、报告计数和版本。
 - 文档处理 `live/document-processing.live.test.ts`：应用助手和任务评审员分别委派对原附件的条款提取，两端都检查工具回执和结果中的随机条款编号。
@@ -245,6 +245,8 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 [57B](design/unified-main-agent/verification.md) 的 P1–P6 按已接入范围执行，命令和各阶段结果见[实施记录](design/unified-main-agent/implementation.md)。用 `threeCheckouts` 对比三个真实目录的分支、HEAD、索引、文件与差异。用 `assistant.inventory` 对照注册表与 57D，并在真实 OpenCode 提供方边界量取工具定义。真实模型的流式证据沿用 `startAssistantEvaluation`，核实本轮原生终态、应用事件和 JSONL，额外核对业务效果。
 
 `assistant.int.test.ts` 对照普通会话、另一项目页面和同仓三份检出，核对实际系统提示。页面和会话应保留项目名和 ID，隔离开发只带当前检出的路径和分支。`assistant.tool-guides.int.test.ts` 覆盖项目名与中文分词混搜及部分可见范围。
+
+用 `assistant.review-guide.oc.test.ts` 检查项目与 Build 第一次按需加载审查方法和下一轮真实请求里的正文份数。T04 的两句口语请求另走 Flash，批准前核实实际目标。T05 在 `assistant.review-approval.int.test.ts` 核对换分支、重试、换目标与释放后的证据。P4 区分按旧名调用失败和使用当前入口、有效参数却被角色规则拒绝。T06 让只读下级在完全访问下实际尝试原生写入、编辑和 Shell，并检查磁盘。T16 的 `opencode.compaction.oc.test.ts` 用回传固定计量的脚本端点，在同一会话增减真实 stdio 工具，对照每次请求与上下文详情，检查只有超过可用窗口才交接。
 
 `assistant.turn-context.int.test.ts` 要同时验证用户轮与真实出站队列唤醒、计划/委派、模型额度排队、用户 Skill 版本和撤权。检查发送给 OpenCode 的实际目录、会话、角色、回合来源与本轮授权。项目删除后，普通对话保留旧归属并可继续，已绑定工作区的历史仍可读，新的开发请求须返回工作区不可用。`assistant-context.live.test.ts` 另核对跨会话文件、附件、拒绝访问与停止后立即续聊。
 
