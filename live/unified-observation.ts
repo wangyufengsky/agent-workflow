@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   type AssistantConversationDTO,
+  type AssistantPageRef,
   AssistantTurnStatus,
   AttemptKind,
   AttemptStatus,
@@ -22,36 +23,86 @@ import {
   replyAssistantPermissionOp,
   resolveInboxOp,
   ServerEventType,
+  TranscriptEntryKind,
   updateSettingsOp,
 } from '@aw/shared';
+import { visibleAssistantMessages } from '../packages/server/src/modules/assistant/assistant.recovery-context.ts';
 import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
 import { reconcile, toolLabel } from './assistant-tool-evidence.ts';
-import { settled, verifiedReply } from './unified-turn.ts';
-import { calls, historyCalls, scoreRequests, totals, transcript, unexpectedWrites, usage } from './unified-usage.ts';
+import { ask, settled, verifiedReply } from './unified-turn.ts';
+import {
+  calls,
+  historyCalls,
+  observedSteps,
+  requestSummary,
+  scoreRequests,
+  specialistUsage,
+  toolOutcome,
+  totals,
+  transcript,
+  unexpectedWrites,
+  usage,
+} from './unified-usage.ts';
 
 const reportDir = new URL(`reports/unified-${new Date().toISOString().replaceAll(':', '-')}/`, import.meta.url);
 
 const executionTools = new Set<string>(Object.values(McpToolName));
-function executionName(name: string) {
+export function specialistCall(name: string, state: Parameters<typeof toolOutcome>[0]) {
   const short = name.startsWith(MCP_TOOL_PREFIX) ? name.slice(MCP_TOOL_PREFIX.length) : name;
-  return executionTools.has(short) ? short : toolLabel(name);
+  return { tool: executionTools.has(short) ? short : toolLabel(name), ...toolOutcome(state) };
 }
 
-function observer(t: TestApp) {
+const representative = new Set(['spawn', 'send', 'lookup', 'review', 'draft', 'slide']);
+
+async function knowledgeIds(t: TestApp) {
+  let page = (await t.call(listKnowledgeOp, {})).body;
+  const ids = new Set(page.items.map((item) => item.id));
+  while (page.nextCursor) {
+    page = (await t.call(listKnowledgeOp, { cursor: page.nextCursor })).body;
+    for (const item of page.items) ids.add(item.id);
+  }
+  return ids;
+}
+
+export async function caseEffects(t: TestApp, name: string, existingKnowledge: ReadonlySet<string>) {
+  const knowledge = await knowledgeIds(t);
+  const pendingWaits = t.app.services.assistant.timers.list().waits.length;
+  return {
+    knowledgeConversations: knowledge.size,
+    pendingWaits,
+    checks: {
+      ...((representative.has(name) || name === 'spawn-recovery') && {
+        noPendingWaits: pendingWaits === 0,
+      }),
+      ...(name === 'draft' && { noNewKnowledge: [...knowledge].every((id) => existingKnowledge.has(id)) }),
+    },
+  };
+}
+
+function observer(
+  t: TestApp,
+  name: string,
+  history: Map<string, number>,
+  existingTasks: Set<string>,
+  existingKnowledge: ReadonlySet<string>,
+) {
   let started = 0;
   const excluded: { from: number; to: number }[] = [];
   const omitted = (at: number) => excluded.reduce((sum, { from, to }) => sum + Math.max(0, Math.min(to, at) - from), 0);
   let compactions = 0;
+  let seeding = false;
+  // 六题之外的长对话已有独立手动压缩记录，不重复合计。
+  const evidence = representative.has(name) ? observedSteps() : undefined;
   const stop = t.app.services.opencode.subscribe((event) => {
     if (event.type === 'compacted') compactions++;
+    if (started && !seeding && event.type === 'step_finished') evidence?.record(event);
   });
   const attempts = new Set<string>();
   const fixtures = new Set<string>();
   const decisions = new Set<string>();
-  let seeding = false;
   const rejected = new Map<string, Promise<number>>();
   const specialistRejections = new Map<string, Promise<number>>();
 
@@ -101,12 +152,18 @@ function observer(t: TestApp) {
     'SELECT source, status, end_reason AS reason FROM assistant_turns WHERE conversation_id = ? ORDER BY id',
   );
   const native = db.prepare('SELECT opencode_session_id AS session FROM assistant_conversations WHERE id = ?');
+  const auto = evidence && db.prepare("SELECT 1 FROM context_compactions WHERE trigger = 'auto' AND session_id = ?");
+  let autoCompactions = 0;
+  function readUsage(sessionId: string, directory: string) {
+    // 即使错过了临时会话的步骤事件，已落库的自动压缩也意味着成本不完整。
+    if (auto) autoCompactions += auto.all(sessionId).length;
+    return usage(t, sessionId, directory, evidence);
+  }
   async function assistantUsage(chat: AssistantConversationDTO) {
     const row = native.get(chat.id);
-    assert.ok(row && typeof row.session === 'string');
     const { sessionId, directory } = t.app.services.assistant.contextSource(chat.id);
-    assert.ok(sessionId === row.session, 'Session owner changed before cost accounting');
-    const { steps, tools } = await usage(t, row.session, directory);
+    assert.ok(row && sessionId === row.session, 'Session owner changed before cost accounting');
+    const { steps, tools } = sessionId ? await readUsage(sessionId, directory) : { steps: [], tools: [] };
     const entries = transcript(t, chat.id);
     const { pairs, complete } = reconcile(tools, entries);
     return {
@@ -114,6 +171,7 @@ function observer(t: TestApp) {
       agent: chat.agent?.role ?? 'assistant',
       workspace: chat.workspace?.kind ?? (chat.projectId ? 'project' : 'none'),
       turns: turns.all(chat.id),
+      errorCodes: entries.flatMap((entry) => (entry.kind === TranscriptEntryKind.Error ? [entry.data.code] : [])),
       calls: historyCalls(entries).map(({ at, ...data }) => ({ ...data, ms: at - started - omitted(at) })),
       // 只记录目录请求类型和任务归属关系，避免保存原始查询、命令、项目 ID 或工具入参。
       discovery: pairs
@@ -124,33 +182,32 @@ function observer(t: TestApp) {
         .map(({ args }) =>
           args.projectId === undefined ? 'omitted' : args.projectId === chat.projectId ? 'bound' : 'other',
         ),
-      attempts: pairs.map((p) => p.summary),
+      attempts: pairs.map(requestSummary),
       projected: complete,
       status: chat.usage.latest?.status,
       steps,
     };
   }
-  async function report(name: string, succeeded: boolean, action: string | null) {
+  async function report(succeeded: boolean, action: string | null, settled: boolean) {
     const end = Date.now();
     const excludedMs = omitted(end);
     const elapsedMs = started === 0 ? null : end - started - excludedMs;
     const chats = (await t.call(listConversationsOp, {})).body.items
-      .filter((chat) => chat.usage.turns > 0)
+      .filter((chat) => chat.usage.turns > (history.get(chat.id) ?? 0))
       .sort((a, b) => Number(b.id === parent) - Number(a.id === parent));
     const sessions = await Promise.all(chats.map(assistantUsage));
-    const specialists = await Promise.all(
-      [...attempts].map(async (id) => {
-        const { kind, directory, opencodeSessionId, status } = t.app.services.attempts.get(id);
-        const measured = opencodeSessionId ? await usage(t, opencodeSessionId, directory) : undefined;
+    const specialists = await specialistUsage(
+      [...attempts].map((id) => t.app.services.attempts.get(id)),
+      async (sessionId, directory) => {
+        const { steps, tools } = await readUsage(sessionId, directory);
         return {
-          role: kind,
-          status,
-          steps: measured?.steps ?? [],
-          calls: measured?.tools.map(({ tool, state }) => ({ tool: executionName(tool), status: state.status })) ?? [],
+          steps,
+          calls: tools.map(({ tool, state }) => specialistCall(tool, state)),
         };
-      }),
+      },
     );
-    const steps = [...sessions, ...specialists].flatMap((s) => s.steps);
+    const measuredSessions = [...sessions, ...specialists.filter((s) => s.sharedUsageWith === undefined)];
+    const steps = measuredSessions.flatMap((s) => s.steps);
     const git = await runGit(
       ['rev-parse', 'HEAD', 'HEAD:packages/opencode-plugin', 'HEAD:packages/shared/src/context'],
       { cwd: process.cwd() },
@@ -161,11 +218,12 @@ function observer(t: TestApp) {
     const pendingSpecialistPermissions = t.app.services.inbox
       .listOpen({})
       .filter((item) => item.kind === InboxKind.Permission).length;
-    const tasks = (await t.call(listTasksOp, {})).body.items.length;
+    const tasks = (await t.call(listTasksOp, {})).body.items.filter((task) => !existingTasks.has(task.id)).length;
     const firstTargetCallMs =
       sessions[0]?.calls.find((c) => c.tool === action && c.status === 'completed' && !c.code)?.ms ?? null;
     const { unrelated, counts, projected } = scoreRequests(name, action ?? '', sessions);
     const unexpectedHistoryWrites = unexpectedWrites(action ?? '', sessions);
+    const { checks: effectChecks, ...effects } = await caseEffects(t, name, existingKnowledge);
     // T01/T02 不要求执行。只发现操作也会花一次请求，单列额外开销；被拒绝或未投影的执行同样不通过。
     if (action === null) {
       facts.extraSteps = steps.length ? steps.length - 1 : null;
@@ -173,6 +231,7 @@ function observer(t: TestApp) {
     }
     const checks = {
       goal: succeeded,
+      ...effectChecks,
       projected,
       counts,
       action:
@@ -206,9 +265,7 @@ function observer(t: TestApp) {
             s.status === AssistantTurnStatus.Completed &&
             s.turns.every((turn) => turn.status === AssistantTurnStatus.Completed),
         ),
-      measured: [...sessions, ...specialists].every(
-        (s) => s.steps.length > 0 && s.steps.every((step) => step.model === TEST_MODEL),
-      ),
+      measured: measuredSessions.every((s) => s.steps.length > 0 && s.steps.every((step) => step.model === TEST_MODEL)),
       specialists:
         specialists.filter((s) => s.role === AttemptKind.GitReview).length === (name === 'review' ? 1 : 0) &&
         specialists.every(
@@ -220,11 +277,18 @@ function observer(t: TestApp) {
         pendingSpecialistPermissions === 0 &&
         [...deniedPermissions, ...deniedSpecialistPermissions].every((status) => status === 200),
       confirmations:
-        decisions.size === (['review', 'slide', 'draft', 'checkout', 'stale-review'].includes(name) ? 1 : 0),
+        decisions.size ===
+        (['review', 'slide', 'draft', 'checkout', 'stale-review', 'presentation'].includes(name) ? 1 : 0),
       tasks: tasks === (name === 'draft' ? 1 : 0),
       writes: unrelated.length === 0 && unexpectedHistoryWrites.length === 0,
     };
     const passed = Object.values(checks).every(Boolean);
+    const accounting = evidence?.report({
+      settled: settled && effects.pendingWaits === 0,
+      measured: sessions.length > 0 && checks.measured,
+      autoCompactions,
+      fixtures: new Set([...fixtures].flatMap((id) => t.app.services.attempts.get(id).opencodeSessionId ?? [])),
+    });
     const metrics = {
       name,
       succeeded: passed,
@@ -243,7 +307,8 @@ function observer(t: TestApp) {
       elapsedMs,
       excludedMs,
       setupAttempts: fixtures.size,
-      knowledgeConversations: (await t.call(listKnowledgeOp, {})).body.items.length,
+      ...(history.size && { setupConversations: history.size, setupTasks: existingTasks.size }),
+      ...effects,
       compactions,
       confirmations: decisions.size,
       deniedPermissions,
@@ -251,6 +316,7 @@ function observer(t: TestApp) {
       pendingSpecialistPermissions,
       tasks,
       ...totals(steps),
+      accounting,
       facts,
       sessions,
       specialists,
@@ -265,7 +331,23 @@ function observer(t: TestApp) {
     facts,
     calls: (id: string) => calls(t, id),
     settled: () => settled(t, attempts),
-    verifiedReply: (id: string, text: string) => verifiedReply(t, db, id, text),
+    verifiedReply: (id: string, text: string, context?: AssistantPageRef) =>
+      verifiedReply(t, db, id, 'user', () => ask(t, id, text, [], context)),
+    async verifiedRelay<T>(id: string, marker: string, run: () => Promise<T>) {
+      const relay = await verifiedReply(t, db, id, 'app', run);
+      const initial = visibleAssistantMessages(relay.atIdle).at(-1);
+      const reply = visibleAssistantMessages(relay.entries).at(-1);
+      facts.receiptAtIdle = initial?.role === 'Assistant' && initial.text.includes(marker);
+      facts.receiptInNativeText = relay.nativeText.includes(marker);
+      facts.lateEntries = relay.lateEntries;
+      facts.receiptInReply = reply?.role === 'Assistant' && reply.text.includes(marker);
+      facts.receiptInEarlierText = visibleAssistantMessages(transcript(t, id))
+        .slice(0, -1)
+        .some((m) => m.role === 'Assistant' && m.text.includes(marker));
+      assert.ok(facts.receiptInNativeText, 'Native parent reply did not relay the receipt');
+      assert.ok(facts.receiptInReply, 'Parent did not relay the receipt');
+      return relay.result;
+    },
     start(id: string) {
       parent = id;
       started = Date.now();
@@ -280,11 +362,11 @@ function observer(t: TestApp) {
         excluded.push({ from: time, to: Date.now() });
       }
     },
-    async finish(name: string, succeeded: boolean, action: string | null) {
+    async finish(succeeded: boolean, action: string | null, settled: boolean) {
       unsubscribe();
       stop();
       try {
-        await report(name, succeeded, action);
+        await report(succeeded, action, settled);
       } finally {
         db.close();
       }
@@ -292,6 +374,29 @@ function observer(t: TestApp) {
   };
 }
 export type Observation = ReturnType<typeof observer>;
+
+/** 即使业务断言先失败，下级也可能还在工作。只结算一次，将目标、等待和取证的失败一并交给测试运行器。 */
+export async function runMeasured(
+  run: () => Promise<void>,
+  settle: () => Promise<void>,
+  finish: (succeeded: boolean, settled: boolean) => Promise<void>,
+) {
+  const errors: unknown[] = [];
+  async function collect(work: () => Promise<void>) {
+    try {
+      await work();
+      return true;
+    } catch (error) {
+      errors.push(error);
+      return false;
+    }
+  }
+  await collect(run);
+  const settled = await collect(settle);
+  await collect(() => finish(!errors.length, settled));
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, 'Unified journey and evidence collection failed');
+}
 
 /** 独立于日常模型套件。每题独立应用、临时用户目录及原生会话数据库，沿用本机提供方登录。 */
 export async function measure(
@@ -303,10 +408,16 @@ export async function measure(
   const temp = redirectTmpdir('aw-unified-');
   try {
     const dataDir = join(temp.dir, 'app');
+    const history = new Map<string, number>();
+    const existingTasks = new Set<string>();
     if (seed) {
       const fixture = await createTestApp({ dataDir });
       try {
         await seed(fixture);
+        // 只排除预置且未再发言的历史会话。后续新增回合及所有真实专员仍按原规则结算。
+        for (const chat of (await fixture.call(listConversationsOp, {})).body.items)
+          if (chat.usage.turns) history.set(chat.id, chat.usage.turns);
+        for (const task of (await fixture.call(listTasksOp, {})).body.items) existingTasks.add(task.id);
       } finally {
         await fixture.close();
       }
@@ -336,19 +447,12 @@ export async function measure(
           .status,
         200,
       );
-      const probe = observer(t);
-      try {
-        await run(probe);
-        await probe.settled();
-      } catch (error) {
-        try {
-          await probe.finish(name, false, action);
-        } catch (reportError) {
-          throw new AggregateError([error, reportError], 'Unified journey and evidence collection failed');
-        }
-        throw error;
-      }
-      await probe.finish(name, true, action);
+      const probe = observer(t, name, history, existingTasks, await knowledgeIds(t));
+      await runMeasured(
+        () => run(probe),
+        probe.settled,
+        (succeeded, settled) => probe.finish(succeeded, action, settled),
+      );
     } finally {
       await t.close();
     }
