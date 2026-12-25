@@ -292,9 +292,18 @@ export async function startOracle(): Promise<TestDatabase> {
     async exec(sql) {
       await new Promise<void>((resolve, reject) => {
         const child = spawn('docker', ['exec', '-i', '--user', 'oracle', id, 'sqlplus', '-S', '/', 'as', 'sysdba']);
+        let output = '';
+        child.stdout.on('data', (chunk: Buffer) => {
+          output += chunk.toString('utf8');
+        });
+        child.stderr.on('data', (chunk: Buffer) => {
+          output += chunk.toString('utf8');
+        });
         child.on('error', reject);
-        child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`sqlplus exited with ${code}`))));
-        child.stdin.end(`CONNECT shop/${password}@FREEPDB1\n${sql}\nEXIT;\n`);
+        child.on('close', (code) =>
+          code === 0 ? resolve() : reject(new Error(`sqlplus exited with ${code}: ${output.trim()}`)),
+        );
+        child.stdin.end(`WHENEVER SQLERROR EXIT SQL.SQLCODE\nCONNECT shop/${password}@FREEPDB1\n${sql}\nEXIT;\n`);
       });
     },
     stop,
