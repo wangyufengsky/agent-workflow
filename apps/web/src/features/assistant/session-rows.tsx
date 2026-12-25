@@ -55,6 +55,7 @@ function TreeToggle({ title, tree }: { title: string; tree: TreeToggleState }) {
 
 export function status(c: AssistantConversationDTO): { label: string; tone: StatusTone } | null {
   if (waitingFor(c)) return { label: C.waiting, tone: 'waiting' };
+  if (c.delegationWaiting) return { label: COL.waitingForReply, tone: 'waiting' };
   if (waitingToWrite(c)) return { label: W.waiting, tone: 'waiting' };
   if (c.queuePosition !== null) return { label: C.queued, tone: 'queued' };
   if (c.writeOwnerId) return { label: W.writing, tone: 'running' };

@@ -183,7 +183,9 @@ it('同一时刻的追问只回传一次，补充后下一轮仍自动回送最�
   const job = await delegation();
   const pending = paused();
   const answer = { targetSessionId: job.childId, message: '第一版' };
-  t.fake.enqueue(script().retry('before answer').callAppTool(Tool.SessionSend, answer));
+  t.fake.enqueue(
+    script().retry('before answer').callAppTool(Tool.ListRelatedWork, {}).callAppTool(Tool.SessionSend, answer),
+  );
   t.fake.enqueue(script().text('旧版字段为 accountNumber'));
   t.fake.enqueue(script().text('已核对'));
   t.fake.recoverModel();
@@ -191,6 +193,9 @@ it('同一时刻的追问只回传一次，补充后下一轮仍自动回送最�
   expect(await delegation()).toMatchObject({ finishedAt: null, outcome: null, result: null });
   t.fake.recoverModel();
   await idle(id, 3);
+  expect(t.fake.toolCalls.find((call) => call.name === Tool.ListRelatedWork)?.result).toMatchObject({
+    items: [{ id: job.id, waitingForReply: true, pending: 0 }],
+  });
   expect(t.fake.prompts.map((p) => p.text)).toEqual([
     '新版迁移',
     expect.stringContaining(goal),

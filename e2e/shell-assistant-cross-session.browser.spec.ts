@@ -3,7 +3,7 @@ import { AssistantToolName as Tool } from '@aw/shared';
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { appTool, createProject, type FakeStep, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 async function project(request: APIRequestContext, name: string) {
   const repo = await createProject(request, null);
@@ -22,11 +22,11 @@ async function capture(page: Page, name: string) {
   if (dir) await page.screenshot({ path: join(dir, `${name}.png`), animations: 'disabled' });
 }
 
-async function queueChildReply(request: APIRequestContext, directory: string, text: string) {
+async function queueChild(request: APIRequestContext, directory: string, steps: FakeStep[]) {
   await expect(
     await request.post(`${API_BASE}/dev/fake-opencode/scripts`, {
       headers: AUTH,
-      data: { match: { agent: 'aw-development-readonly', directory }, steps: [{ type: 'text', text }] },
+      data: { match: { agent: 'aw-development-readonly', directory }, steps },
     }),
   ).toBeOK();
 }
@@ -42,7 +42,7 @@ async function completedDelegation(page: Page, request: APIRequestContext, ownCo
     appTool(Tool.SessionSpawn, { projectId: previous.id, title, goal }),
     { type: 'text', text: '已请旧版清算项目核查。' },
   ]);
-  await queueChildReply(request, previous.repoPath, answer);
+  await queueChild(request, previous.repoPath, [{ type: 'text', text: answer }]);
   await queueAssistantTurn(request, [{ type: 'text', text: '建议新接口沿用这两个字段。' }]);
   await page.goto(`/?assistantProjectId=${current.id}`);
   await expect(page.getByRole('button', { name: '会话项目' })).toHaveAccessibleDescription('订单服务');
@@ -78,13 +78,41 @@ test('跨项目只读委派，往来胶囊可在原会话之间往返，协作�
   await capture(page, 'session-collaboration');
 });
 
+test('子会话等待补充时折叠保留提示，不增加审批数', async ({ page, request, ownConversation }) => {
+  const current = await project(request, '核对服务');
+  const owner = await request.post(`${API_BASE}/assistant/conversations`, {
+    headers: AUTH,
+    data: { projectId: current.id, title: '退款核对' },
+  });
+  await expect(owner).toBeOK();
+  const { id }: { id: string } = await owner.json();
+  ownConversation(id);
+  await queueAssistantTurn(request, [appTool(Tool.SessionSpawn, { title: '明细检查', goal: '核对明细' })]);
+  await queueChild(request, current.repoPath, [
+    appTool(Tool.SessionSend, { targetSessionId: id, message: '核对哪个月份？', expectReply: true }),
+  ]);
+  await queueAssistantTurn(request, [{ type: 'text', text: '请补充要核对的月份。' }]);
+  await page.goto(`/?conversation=${id}`);
+  await send(page, '退款核对');
+  const stream = page.getByTestId('home-messages');
+  const peer = stream.getByRole('link', { name: /发给 · .*明细检查/ });
+  const child = new URL(await peer.evaluate((e: HTMLAnchorElement) => e.href)).searchParams.get('conversation');
+  if (!child) throw new Error('Missing child conversation');
+  ownConversation(child);
+  await expect(stream).toContainText('请补充要核对的月份。');
+  const rail = page.getByRole('complementary', { name: '项目与会话' });
+  const branch = rail.getByRole('button', { name: /退款核对 的 1 项工作/ });
+  await branch.click();
+  await expect(branch).toHaveAccessibleName('展开 退款核对 的 1 项工作 · 待处理');
+});
+
 test('委派结束后在子会话发新消息，收到回复和刷新后仍停留在子会话', async ({ page, request, ownConversation }) => {
   const { stream, sent, childId, directory } = await completedDelegation(page, request, ownConversation);
   await sent.click();
   const parent = stream.getByRole('link', { name: '来自 · 订单服务 / 对照旧版退款规则' });
   await expect(parent).toBeVisible();
   const reply = '新订单的退款已到账。';
-  await queueChildReply(request, directory, reply);
+  await queueChild(request, directory, [{ type: 'text', text: reply }]);
   await send(page, '这笔新订单的退款进度呢？');
   await expect(stream).toContainText(reply);
   await expect(page).toHaveURL((url) => url.searchParams.get('conversation') === childId);

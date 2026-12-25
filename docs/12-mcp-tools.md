@@ -729,7 +729,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 | `list_related_work` | `{ includeDescendants?: boolean }`。只读。默认只列本会话发起的工作，传 true 时包括未归档且仍可见的下级。有额外字段（例如指定查询根的会话 ID）时拒绝 |
 | `session_read` | `{ targetSessionId, limit? }`，返回原聊天链接 href、会话状态与最近的用户、助手可见文字，默认 5、最多 20。过滤可识别的凭据，排除系统提示、思考和工具原文 |
 
-[56](56-session-collaboration.md) 的 `list_related_work` 是 `session-followup` 主题的直连只读工具，模型调用时无需先查目录。服务端从本次工具调用的受信会话开始，复用协作摘要查询。返回 `{ items }`，每项含 kind、id、title、conversationId、status、pending、problem 和可打开的 href。任务另有 key、stage、done、total 和问题定位，文稿有页数，委派有 childId、目标项目名、排队位置与清理标记。结果不含完整页面、问答正文、表单和执行日志。全局协作 HTTP 查询留给界面。
+[56](56-session-collaboration.md) 的 `list_related_work` 是 `session-followup` 主题的直连只读工具，模型调用时无需先查目录。服务端从本次工具调用的受信会话开始，复用协作摘要查询。返回 `{ items }`，每项含 kind、id、title、conversationId、status、pending、problem 和可打开的 href。任务另有 key、stage、done、total 和问题定位，文稿有页数，委派有 childId、目标项目名、排队位置与清理标记。委派停下来等发起会话答复时另标 `waitingForReply: true`，不计入用户审批数。结果不含完整页面、问答正文、表单和执行日志。全局协作 HTTP 查询留给界面。
 
 缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`。修订异步进行，编辑器展示进度。完成时不额外唤醒主助手。助手直接提交整页的 `decks_updateSlide` 同样保留原来已保存的版本。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
 
