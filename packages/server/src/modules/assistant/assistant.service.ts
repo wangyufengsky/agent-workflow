@@ -158,7 +158,8 @@ type AcceptedTurn = TurnOrigin &
         text: string;
         page: AssistantPageRef;
         available: ReturnType<typeof selectUserSkills>['available'];
-        show(): { sent: AttachmentDTO[]; seq: number };
+        attachments: readonly AttachmentDTO[];
+        show(): number;
         plan: (NonNullable<ReturnType<typeof latestProposal>> & { context: string }) | undefined;
         reference: ReturnType<ReturnType<typeof createAssistantRepo>['delegationReference']> | undefined;
         previous: { id: number; status: AssistantTurnStatus } | undefined;
@@ -594,7 +595,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (!ready || !requestModel()) {
         state.queued = source;
         state.busy = true;
-        if (input.source === 'user') input.show();
+        if (input.source === 'user') unit.transact(input.show);
         publish(c.id);
         return;
       }
@@ -715,7 +716,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       : undefined;
     assertActive();
     if (input.source === 'user' && input.deliveryAtStart) turn.delivery = input.deliveryAtStart(c.workspaceId, status);
-    const sessionId = await sessionOf(c, turn, assertActive);
+    // 原生会话在准备阶段需要名称。应用中的自动标题等第一条消息进入对话后再保存。
+    const named = c.title === '' && input.source === 'user' ? { ...c, title: titleOf(input.text) } : c;
+    const sessionId = await sessionOf(named, turn, assertActive);
     assertActive();
     if (workspace && development.runtime(get(id)) !== turn.directory)
       throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Workspace changed during session setup');
@@ -744,7 +747,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     let images: readonly PromptImage[] = [];
     const continuation = input.source === 'user' ? repo.findContinuation(id) : undefined;
     if (input.source === 'app') {
-      if (turn.autoHop && workspace) await history.start(id, turn.id, sessionId, turn.firstSeq);
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
       if (receipt?.confirmationId && repo.successfulConfirmation(id, receipt.confirmationId)) {
@@ -765,19 +767,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       }
     } else {
       const { text, plan, previous, reference } = input;
-      state.attached.clear();
       turn.intent = plan?.proposal.requirement ?? text;
       turn.skills = turnSkills(deps.skills.authorizedSelection(input.available, c.projectId));
-      const { sent, seq } = input.show();
-      turn.sourceSeq = seq;
-      if (workspace) await history.start(id, turn.id, sessionId, seq);
-      assertActive();
-      state.page = page;
       ({ section, images } = await turnAttachments(
         deps,
         turn,
         model,
-        sent,
+        input.attachments,
         [
           ...(continuation?.consumedAt === null ? continuation.attachmentIds : []),
           ...(plan?.user.attachments?.map((file) => file.id) ?? []),
@@ -838,6 +834,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const directory = turn.directory;
     const selected = input.source === 'user' ? input.command : undefined;
     let command: string | undefined;
+    // 准备失败不能添加未发送的消息或截断上一轮的恢复链。排队时已展示的消息沿用原序号。
+    const startExecution = () => {
+      selected?.checkVersion();
+      const startSeq = unit.transact(() => {
+        const seq = input.source === 'user' ? input.show() : turn.firstSeq;
+        if (turn.checkout && (input.source === 'user' || turn.autoHop))
+          history.start(id, turn.id, sessionId, seq, turn.checkout);
+        return seq;
+      });
+      if (input.source === 'user') {
+        turn.sourceSeq = startSeq;
+        state.attached.clear();
+        state.page = page;
+      }
+    };
     const verify = () => {
       if (!selected?.shell) return;
       const latest = get(c.id);
@@ -847,20 +858,25 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (selected?.shell) {
       await verifyCheckout();
       verify();
-      command = await history.command(c.id, () => {
-        selected.checkVersion();
-        return expandAssistantCommand(
+      const finish = await history.watchCommand(id);
+      try {
+        command = await expandAssistantCommand(
           directory,
           selected.text,
           turn.delegation.signal,
           deps.skills.scriptEnv(),
-          verify,
+          () => {
+            verify();
+            if (turn.sourceSeq === undefined) startExecution();
+          },
         );
-      });
+      } finally {
+        // 首段脚本可能已写入文件，即使后续失败也必须保留执行历史和冲突。
+        if (turn.sourceSeq !== undefined && finish) await finish();
+      }
       verify();
       await verifyCheckout(true);
     } else if (selected) {
-      selected.checkVersion();
       command = selected.text;
     }
     const { text: baseSystem, bytes } = renderTurnPrompt(facts, pageInfo, memory);
@@ -879,8 +895,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     });
     assertActive();
     await verifyCheckout();
-    if (selected?.shell) verify();
     assertActive();
+    if (selected?.shell) verify();
+    else startExecution();
     // 只消费本次确实提交的批次，等待期间的新消息留给下一轮。SSE 可能先于 HTTP 断开，
     // 已收到本轮业务调用也能证明输入已送达，需在执行副作用之前落库。
     const messageIds = queued.map((m) => m.id);
@@ -1985,6 +2002,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (delivery && agent?.role !== DevelopmentRole.Build)
         throw new AppError(ErrorCode.ValidationFailed, 'Delivery requires a Build workspace');
       pageContext(target, page, 'user');
+      const preparedAttachments = attachments.assertBindable(attachmentIds, target.projectId);
       let c = original;
       let deliveryAtStart: Awaited<ReturnType<typeof prepareDelivery>> | undefined;
       if (delivery) {
@@ -2014,35 +2032,45 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           if (!deliveryAtStart) finishUnstartedDelivery(id);
         }
       }
-      const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
-      repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
-      let shown: { sent: AttachmentDTO[]; seq: number } | undefined;
+      repo.updateConversation(id, { updatedAt: clock.now() });
+      let shown: number | undefined;
       // The message joins the conversation once sent, or right away when the turn waits for a model slot (D186).
       const show = () => {
         if (shown !== undefined) return shown;
         // The conversation keeps its files even when the model cannot be reached: they were sent (30 §2).
-        attachments.bind({ kind: AttachmentOwnerKind.AssistantMessage, id }, attachmentIds, c.projectId);
-        const sent = attachmentIds.map((attachmentId) => attachments.get(attachmentId));
+        attachments.bind(
+          { kind: AttachmentOwnerKind.AssistantMessage, id },
+          attachmentIds,
+          c.projectId,
+          preparedAttachments,
+        );
+        if (c.title === '' && get(id).title === '') repo.updateConversation(id, { title: titleOf(text) });
         const seq = transcripts.nextSeq(c);
-        record(c, [
-          {
-            kind: TranscriptEntryKind.UserMessage,
-            messageId: state.turn?.messageId,
-            data: {
-              text,
-              ...(sent.length === 0 ? {} : { attachments: sent.map((a) => ({ id: a.id, name: a.name })) }),
-              ...(skills.length === 0
-                ? {}
-                : { skills: skills.map(({ id, name, version }) => ({ id, name, version })) }),
+        transcripts.append(
+          c,
+          [
+            {
+              kind: TranscriptEntryKind.UserMessage,
+              messageId: state.turn?.messageId,
+              data: {
+                text,
+                ...(preparedAttachments.length === 0
+                  ? {}
+                  : { attachments: preparedAttachments.map((a) => ({ id: a.id, name: a.name })) }),
+                ...(skills.length === 0
+                  ? {}
+                  : { skills: skills.map(({ id, name, version }) => ({ id, name, version })) }),
+              },
             },
-          },
-        ]);
-        shown = { sent, seq };
+          ],
+          unit.afterRollback,
+        );
+        shown = seq;
         return shown;
       };
       if (timers.cancel({ conversationId: id }))
         record(c, [{ kind: TranscriptEntryKind.System, data: { event: TranscriptSystemEvent.SessionWaitCancelled } }]);
-      await runTurn(titled, {
+      await runTurn(c, {
         source: 'user',
         command: selectedCommand,
         deliveryAtStart,
@@ -2050,6 +2078,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         text,
         page,
         available,
+        attachments: preparedAttachments,
         show,
         plan,
         reference,

@@ -5,12 +5,15 @@ import {
   type AssistantPageRef,
   ATTACHMENT_NAME_HEADER,
   type AttachmentDTO,
+  createAssistantContinuationOp,
   createConversationOp,
   DevelopmentRole,
   DevelopmentWorkspaceKind,
   deleteConversationOp,
   ErrorCode,
+  ExcelVisibility,
   LOCAL_EXCEL_PREFIX,
+  listAssistantAttachmentsOp,
   listAssistantFilesOp,
   MCP_APP_CALL,
   OPENCODE_ASSISTANT_AGENT,
@@ -18,9 +21,10 @@ import {
   previewAssistantFileOp,
   ServerEventType,
   sendAssistantMessageOp,
+  setExcelVisibilityOp,
   type TranscriptPage,
 } from '@aw/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -59,6 +63,35 @@ async function say(id: string, text: string, attachmentIds?: string[]) {
 const toolResults = (name: string) =>
   t.fake.toolCalls.filter((c) => c.name === MCP_APP_CALL && c.requestedName === name);
 const salesXlsx = () => readFile(new URL('../../../test/fixtures/office/sales.libreoffice.xlsx', import.meta.url));
+it('续接估算期间草稿表格的可见范围变化，保留草稿，重新发送只带当前范围', async () => {
+  const source = (await t.call(createConversationOp, {})).body;
+  await say(source.id, '核对销售数据');
+  const { id } = (
+    await t.call(createAssistantContinuationOp, {
+      id: source.id,
+      requestId: crypto.randomUUID(),
+      attachmentIds: [],
+    })
+  ).body;
+  const sales = await uploaded(await salesXlsx(), '销售.xlsx');
+  const sent = t.fake.prompts.length;
+  const list = t.fake.listModels;
+  vi.spyOn(t.fake, 'listModels').mockImplementationOnce(async (...args) => {
+    const updated = await t.call(setExcelVisibilityOp, { id: sales.id, visibility: ExcelVisibility.Structure });
+    expect(updated.status).toBe(200);
+    return list(...args);
+  });
+  const request = { id, text: '汇总区域', context: HOME, attachmentIds: [sales.id] };
+  const response = await t.call(sendAssistantMessageOp, request);
+  expect(response.body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
+  expect(t.fake.prompts).toHaveLength(sent);
+  expect((await t.call(listAssistantAttachmentsOp, { id })).body.items).toEqual([]);
+  await say(id, request.text, request.attachmentIds);
+  const text = t.fake.prompts.at(-1)?.text;
+  expect(text).toContain('structure_only="true"');
+  expect(text).toContain('核对销售数据');
+});
+
 it.each([DevelopmentRole.Readonly, DevelopmentRole.Plan, DevelopmentRole.Build])(
   '发给 %s 的工作簿只提示该角色能用的处理方式',
   async (role) => {
