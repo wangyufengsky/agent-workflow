@@ -87,7 +87,20 @@ test('临时摘要只计未被原生消息覆盖的步骤，排除夹具、重�
   assert.equal(evidence.report({ ...sample, settled: false }).complete, false);
   assert.equal(evidence.report({ ...sample, measured: false }).complete, false);
   assert.equal(evidence.report({ ...sample, autoCompactions: 1 }).complete, false);
-  const extra = { ...step, sessionId: 'short-lived' };
+  const extra = {
+    ...step,
+    sessionId: 'short-lived',
+    tokens: { ...step.tokens, reasoning: 14, cache: { read: 51, write: 9 } },
+  };
+  evidence.record(extra);
+  assert.deepEqual(evidence.report(sample).additional, {
+    steps: 1,
+    inputWithoutCache: 31,
+    output: 3,
+    cacheRead: 51,
+    cacheWrite: 9,
+    reasoning: 14,
+  });
   evidence.record(extra);
   evidence.record(extra);
   evidence.record({ ...extra, messageId: 'second', tokens: { input: 7, output: 2 } });
