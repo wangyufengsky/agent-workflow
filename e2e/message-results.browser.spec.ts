@@ -293,6 +293,7 @@ test('委派行随子会话的授权请求更新，处理后可以复查当时�
   };
   await queue(
     [
+      // 旧会话已在途的请求继续按原入口关联权限卡。新建委派见 assistant-collaboration。
       appTool('delegate_work', { goal: '完善退款说明', expected: '列出改动', role: 'build', isolated: true }),
       { type: 'text', text: '请批准委派。' },
     ],

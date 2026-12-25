@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { AssistantToolName } from '@aw/shared';
 import { type APIRequestContext, expect } from '@playwright/test';
 import { diagnosticServer } from '../packages/server/test/helpers/language-server.ts';
 import { test } from './assistant-fixtures.ts';
@@ -53,7 +54,7 @@ test('从自然语言发起委派、补充说明并返回主会话汇总，语�
     expect(response.ok()).toBeTruthy();
   }
   await queue('aw-development-build', [
-    appTool('delegate_work', { goal: '查找异常内容', expected: '提供文件和行号' }),
+    appTool(AssistantToolName.SessionSpawn, { goal: '查找异常内容', expectedOutput: '提供文件和行号' }),
     { type: 'text', text: '已安排核对异常内容。' },
   ]);
   await queue('aw-development-readonly', [
@@ -143,8 +144,8 @@ test('同轮两项委派可分别停止和全部停止，已结束的工作留�
     });
   await expect(
     await queue('aw-development-build', [
-      appTool('delegate_work', { goal: '核对收款入口', expected: '给出入口位置' }),
-      appTool('delegate_work', { goal: '检查退款列表', expected: '给出列表条件' }),
+      appTool(AssistantToolName.SessionSpawn, { goal: '核对收款入口', expectedOutput: '给出入口位置' }),
+      appTool(AssistantToolName.SessionSpawn, { goal: '检查退款列表', expectedOutput: '给出列表条件' }),
       { type: 'text', text: '已安排两项工作' },
     ]),
   ).toBeOK();
@@ -193,9 +194,9 @@ test('写入委派按原范围确认，展示工作、资料与隔离目录，�
       data: {
         match: { agent: 'aw-development-build', directory: project.repoPath },
         steps: [
-          appTool('delegate_work', {
+          appTool(AssistantToolName.SessionSpawn, {
             goal: '补充开发说明',
-            expected: '展示说明变更',
+            expectedOutput: '展示说明变更',
             isolated: true,
             role: 'build',
             material: '本地核验命令',
