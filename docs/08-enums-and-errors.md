@@ -114,7 +114,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `StorageCleanTarget` | `logs` · `transcripts`（37 §3） |
 | `Platform` | `darwin` · `win32` · `linux`（运行应用的操作系统，17 §1） |
 | `DbType` | `mysql` · `postgresql` · `opengauss`（openGauss / GaussDB）· `sqlserver` · `goldendb`（MySQL 协议）· `clickhouse` · `oracle`（24） |
-| `DbTlsMode` | `off`（不加密）· `verify`（加密并校验证书链与主机名，信任列表同 D164）· `no_verify`（加密但不校验证书）（D166，24 §2） |
+| `DbTlsMode` | `off`（不加密）· `verify`（加密并校验证书链与主机名；Node 数据库驱动信任列表同 D164，ClickHouse / Oracle JDBC 桥接使用 Java 运行时 truststore）· `no_verify`（加密但不校验证书）（D166，24 §2） |
 | `CredentialKind` | `git_token` · `db_password` · `startup_environment` · `opencode_header` |
 | `CredentialSeal` | `system` · `master_password` · `discarded` | 凭据由什么加密（D167）：系统密钥服务、主密码；`discarded` 为主密码重置后已清除、需要重新填写 |
 | `MasterPasswordState` | `none` · `locked` · `unlocked` | 主密码（D167）：没设置、设置了但本次启动还没输入、已解锁 |
@@ -433,7 +433,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `browser.sites` | `[{ pattern: '*', access: 'read', queryPaths: [] }]`（网站规则，按顺序取第一条匹配，无匹配不允许；只读规则的 `queryPaths` 为放行 POST 的查询路径，缺省为空，D173；助手不能修改，D65 的同一思路，29 §5.4） |
 | `browser.loginUrlPatterns` | `[]`（内置规则之外识别登录页的主机或路径片段） |
 | `browser.integratedAuthServers` | `[]`（网站分区用系统身份做 Windows 集成登录的服务器，主机名通配，不能只写 `*`；助手不能修改，D171，29 §5.4） |
-| `network.extraCaCerts` | `null`（PEM，一张或多张；后端、opencode、git（D175）与内置浏览器（D176）在内置根证书与系统证书库之外再信任它们；边界检查 PEM 结构，后端保存前逐张解析；助手不能修改，D164） |
+| `network.extraCaCerts` | `null`（PEM，一张或多张；后端、opencode、git（D175）与内置浏览器（D176）在内置根证书与系统证书库之外再信任它们，ClickHouse / Oracle 的 JDBC 桥接使用 Java 运行时 truststore；边界检查 PEM 结构，后端保存前逐张解析；助手不能修改，D164） |
 | `network.proxy` | `null`（`http(s)://主机:端口`，不含账号密码；`null` 时用环境变量 `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`，内置浏览器跟随系统代理；有值时后端、opencode、git 与内置浏览器都用它；助手不能修改，D165、D174–D176） |
 | `network.noProxy` | `[]`（`network.proxy` 生效时直连的地址：`*`、主机名（含子域名，可写 `.` 或 `*.` 前缀）、IP、IPv4 / IPv6 网段、加 `:端口`；IP 与网段只匹配网址里直接写的 IP；由后端的转发代理统一判断，内置浏览器换算成 Chromium 的 bypass 规则；本机地址总是直连；助手不能修改，D165、D174） |
 

@@ -80,8 +80,9 @@ async function executeBridge(
   try {
     const lines = result.stdout.split(/\r?\n/);
     const truncated = z.boolean().parse(JSON.parse(lines.pop() ?? ''));
+    const serverVersion = z.string().parse(JSON.parse(lines.shift() ?? ''));
     const columns = columnNames.parse(JSON.parse(lines.shift() ?? ''));
-    return { columns, rows: lines.map((line) => resultRow.parse(JSON.parse(line))), truncated };
+    return { columns, rows: lines.map((line) => resultRow.parse(JSON.parse(line))), serverVersion, truncated };
   } catch {
     throw new AppError(ErrorCode.DbQueryFailed, 'Invalid response from Oracle JDBC');
   }
@@ -130,12 +131,12 @@ export function createOracleDriver(getSettings: () => OracleSettings, env: NodeJ
   const execute = executeBridge.bind(undefined, env, getSettings);
   return {
     async probe(target) {
-      const { rows } = await execute(
+      const { rows, serverVersion } = await execute(
         target,
-        `SELECT oracle_server_version_string() AS "version", SYS_CONTEXT('USERENV', 'SERVICE_NAME') AS "database" FROM DUAL`,
+        `SELECT SYS_CONTEXT('USERENV', 'SERVICE_NAME') AS "database" FROM DUAL`,
         { probe: true, maxRows: 1, timeoutMs: INTROSPECTION_TIMEOUT_MS },
       );
-      const [serverVersion, database] = z.tuple([z.string(), z.string()]).parse(rows[0]);
+      const [database] = z.tuple([z.string()]).parse(rows[0]);
       return { serverVersion, database };
     },
 
@@ -238,8 +239,8 @@ export function createOracleDriver(getSettings: () => OracleSettings, env: NodeJ
     },
 
     readOnlyQuery: (target, sql, { maxRows, timeoutMs }) =>
-      execute(target, sql, { maxRows: maxRows + 1, timeoutMs }).then(({ rows, ...rest }) => ({
-        ...rest,
+      execute(target, sql, { maxRows: maxRows + 1, timeoutMs }).then(({ columns, rows }) => ({
+        columns,
         rows: rows.slice(0, maxRows),
         truncated: rows.length > maxRows,
       })),

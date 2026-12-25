@@ -55,6 +55,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: maven
+          cache-dependency-path: packages/server/jdbc/oracle-artifacts.json
+      - name: 准备 Oracle JDBC 驱动
+        if: runner.os == 'Linux'
+        run: mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get -Dtransitive=false -Dartifact=com.oracle.database.jdbc:ojdbc8:23.26.4.0.0
       - run: node scripts/prepare-oracle-jdbc.mjs
         if: runner.os == 'Linux'
       # The database tests run on both architectures. SQL Server and openGauss publish x64 images only: on arm64 they

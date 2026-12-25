@@ -18,9 +18,9 @@ import java.util.Date;
 import java.util.Properties;
 
 /**
- * One-shot ojdbc8 bridge for Oracle connections (24 §1). The Node side sends base64 lines on stdin and reads one
- * JSON array per line on stdout: the column labels, one row per line, then the truncation flag. Exit codes: 10
- * connect or initialise, 11 timeout, 12 read-only transaction rejection, 13 other query failure.
+ * One-shot ojdbc8 bridge for Oracle connections (24 §1). The Node side sends base64 lines on stdin and reads JSON
+ * lines on stdout: the server version, the column labels, one row per line, then the truncation flag. Exit codes: 10
+ * connect or initialise, 11 timeout, 12 write rejection, 13 other query failure.
  */
 public final class OracleBridge {
     private static String read(BufferedReader input) throws Exception {
@@ -101,8 +101,9 @@ public final class OracleBridge {
         Properties properties = new Properties();
         properties.setProperty("user", read(input));
         properties.setProperty("password", read(input));
-        properties.setProperty("oracle.net.connectTimeout", read(input));
-        properties.setProperty("oracle.net.readTimeout", read(input));
+        properties.setProperty("oracle.net.CONNECT_TIMEOUT", read(input));
+        properties.setProperty("oracle.jdbc.ReadTimeout", read(input));
+        properties.setProperty("oracle.jdbc.mapDateToTimestamp", "false");
         int queryTimeoutMs = Integer.parseInt(read(input));
         if (url.startsWith("jdbc:oracle:thin:@tcps://")) {
             properties.setProperty("oracle.net.ssl_server_dn_match", "true");
@@ -119,6 +120,7 @@ public final class OracleBridge {
             try (Statement guard = connection.createStatement()) {
                 guard.execute("SET TRANSACTION READ ONLY");
             }
+            output.println(json(connection.getMetaData().getDatabaseProductVersion()));
             try (Statement statement = parameterized ? connection.prepareStatement(sql) : connection.createStatement()) {
                 statement.setQueryTimeout((queryTimeoutMs + 999) / 1000);
                 try (ResultSet rows = query(statement, sql, parameterized ? read(input) : null)) {
@@ -152,7 +154,7 @@ public final class OracleBridge {
             System.err.println(error.getMessage());
             if (!connected) System.exit(10);
             if (error instanceof SQLTimeoutException || error.getErrorCode() == 1013) System.exit(11);
-            if (error.getErrorCode() == 1456) System.exit(12);
+            if (error.getErrorCode() == 1456 || error.getErrorCode() == 14551) System.exit(12);
             System.exit(13);
         } catch (Exception error) {
             System.err.println(error.getMessage());

@@ -495,7 +495,7 @@ pnpm dev
 
 如需经代理下载 Electron：`NODE_USE_ENV_PROXY=1 pnpm install`（Node 24 才会读取 `HTTPS_PROXY`）。
 
-数据库集成测试需要 Docker 与 `mysql:8.4` 镜像；`postgres:17.6`、`opengauss/opengauss-server:7.0.0-RC3.B025`、`mcr.microsoft.com/mssql/server:2022-latest` 可选，没有拉取时对应测试跳过。live 测试的 Java 示例仓库需要 JDK 17+ 与 Maven。
+数据库集成测试需要 Docker 与 `mysql:8.4` 镜像；`postgres:17.6`、`opengauss/opengauss-server:7.0.0-RC3.B025`、`mcr.microsoft.com/mssql/server:2022-latest`、`gvenzl/oracle-free:23.26.4-slim-faststart` 可选，没有拉取时对应测试跳过。Oracle 集成测试另需 Java 8+、`node scripts/prepare-oracle-jdbc.mjs` 编译桥接类，以及用 Maven 准备的 `com.oracle.database.jdbc:ojdbc8:23.26.4.0.0`。live 测试的 Java 示例仓库需要 JDK 17+ 与 Maven。
 
 ### 常用命令
 

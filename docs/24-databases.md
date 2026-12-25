@@ -60,9 +60,10 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.oracle.database.jdbc:ojdbc8
 源码运行前用 JDK 运行 `node scripts/prepare-oracle-jdbc.mjs`。脚本编译桥接类。
 
 - 「数据库」字段填写服务名（如 `FREEPDB1`），必填；默认端口 1521。连接使用 Easy Connect：非 TLS 为 `jdbc:oracle:thin:@//主机:端口/服务名`，TLS 为 `jdbc:oracle:thin:@tcps://主机:端口/服务名`。
-- TLS 仅支持 `off` 或 `verify`：`verify` 用 Java 信任库校验证书链与主机名（`oracle.net.ssl_server_dn_match=true`）。不支持 `no_verify`、wallet 与双向 TLS。
+- TLS 仅支持 `off` 或 `verify`：`verify` 用运行桥接的 Java 运行时信任库校验证书链与主机名（`oracle.net.ssl_server_dn_match=true`）。默认使用 JDK 的 `cacerts`（JDK 8 位于 `$JAVA_HOME/jre/lib/security/cacerts`，JDK 9+ 位于 `$JAVA_HOME/lib/security/cacerts`），可用 JVM 属性 `javax.net.ssl.trustStore` 指定（例如经 `JAVA_TOOL_OPTIONS`）。设置 `network.extraCaCerts` 只更新 Node 的默认 CA，不会传给 Java 进程。不支持 `no_verify`、wallet 与双向 TLS。
 - 浏览表结构只显示当前 schema（`SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`）中的表、视图与物化视图；列库只返回当前服务名，不提供跨服务或跨 schema 浏览。
-- 允许单条 `SELECT`，拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE` 与多语句。桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`，写入被 `ORA-01456` 拒绝；`oracle.net.readTimeout` 与语句 `setQueryTimeout` 共同限制时间。
+- 允许单条 `SELECT`，拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE`（包括带双引号的 `seq."NEXTVAL"`）与多语句。桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`，写入被 `ORA-01456` 拒绝；含 DML 的查询函数由 Oracle 以 `ORA-14551` 拒绝。`oracle.jdbc.ReadTimeout` 与语句 `setQueryTimeout` 共同限制时间。
+- 测试连接显示的服务器版本来自 JDBC `DatabaseMetaData.getDatabaseProductVersion()`，兼容 Oracle Database 12.1 及以上版本。
 - 所有 `NUMBER` 按 JDBC 文本返回字符串，避免精度丢失；`DATE` 输出 `YYYY-MM-DD HH:mm:ss`，`TIMESTAMP` 输出 `YYYY-MM-DD HH:mm:ss.SSS`，带时区的 `TIMESTAMP` 输出 UTC ISO；`RAW` / `BLOB` 按 `0x…` 十六进制预览（最多 64 字节）；`CLOB` / `NCLOB` 返回字符串。未加引号的标识符与列名按 Oracle 规则折叠为大写。
 - 行数估计取 `ALL_TABLES.NUM_ROWS`，依赖统计信息（`ANALYZE` / `DBMS_STATS`）；未收集统计时不返回。
 - 已知局限：自治事务（`PRAGMA AUTONOMOUS_TRANSACTION`）或带副作用的函数可绕过只读事务，推荐只读账号。
@@ -111,9 +112,9 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.oracle.database.jdbc:ojdbc8
 | `verify` 加密并校验证书 | `ssl: {}` | `ssl: {}` | `encrypt: true` |
 | `no_verify` 加密但不校验证书 | `ssl: { rejectUnauthorized: false }` | `ssl: { rejectUnauthorized: false }` | `encrypt: true, trustServerCertificate: true` |
 
-ClickHouse 与 Oracle 走 JDBC 桥接：证书由 Java 信任库校验，连接仅支持 `off` 或 `verify`，`no_verify` 在界面禁用、服务层拒绝。
+ClickHouse 与 Oracle 走 JDBC 桥接：证书由 Java 运行时信任库校验（默认 `cacerts`，可经 `JAVA_TOOL_OPTIONS` 设置 `javax.net.ssl.trustStore`），不继承后端的信任列表；连接仅支持 `off` 或 `verify`，`no_verify` 在界面禁用、服务层拒绝。
 
-上表中的驱动使用后端的默认 CA 校验证书链与主机名，包括内置根证书、`NODE_EXTRA_CA_CERTS`、系统证书库与设置 `network.extraCaCerts`（D164）。企业 CA 签发、主机名正确的数据库证书这样就能校验。数据库自己生成的自签名证书（MySQL 默认证书没有主机名，PostgreSQL 镜像的 snakeoil、SQL Server 自动生成的证书）只能用 `no_verify`：传输加密，但不确认对方身份，界面写明可能被中间人冒充。不支持给单个连接附 CA 或只校验证书链、不校验主机名。
+其余 Node 数据库驱动使用后端的默认 CA 校验证书链与主机名，包括内置根证书、`NODE_EXTRA_CA_CERTS`、系统证书库与设置 `network.extraCaCerts`（D164）。企业 CA 签发、主机名正确的数据库证书这样就能校验。数据库自己生成的自签名证书（MySQL 默认证书没有主机名，PostgreSQL 镜像的 snakeoil、SQL Server 自动生成的证书）只能用 `no_verify`：传输加密，但不确认对方身份，界面写明可能被中间人冒充。不支持给单个连接附 CA 或只校验证书链、不校验主机名。
 
 **不支持**：SQL Server 的 Windows / Azure AD 登录与命名实例（需 SQL Browser，请填端口）；PostgreSQL 的 Unix socket；按连接指定 schema（D99）。
 
@@ -167,7 +168,7 @@ Oracle 的表结构来自数据字典：`ALL_OBJECTS`（表、视图、物化视
 | ④ 时间 | `MAX_EXECUTION_TIME`（只管 SELECT）+ 稍长的客户端超时 | `SET LOCAL statement_timeout`（服务器中断任何语句，57014） | tedious 的 `requestTimeout`：到时发送 attention，服务器取消该批 |
 | 行数 | 流式读取，读满即关闭连接 | 游标 `read(limit + 1)`：服务器只发出所需的行 | 流式读取，读满即取消请求（TDS attention，服务器停止发送），取消完成后关闭连接（随之回滚）；只读第一个结果集。不能在请求仍在传输时直接关闭连接：tedious 会在回调之外抛错 |
 
-Oracle：语句检查只允许 `SELECT` 开头，另拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE` 与多语句（尾随单个分号会被安全移除）；桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`（写入被 `ORA-01456` 拒绝），`oracle.net.readTimeout` 与语句 `setQueryTimeout` 限制时间，读满 `limit + 1` 行后退出桥接进程。
+Oracle：语句检查只允许 `SELECT` 开头，另拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE`（包括 `seq."NEXTVAL"`）与多语句（尾随单个分号会被安全移除）；桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`（写入被 `ORA-01456` 拒绝，查询函数中的 DML 被 `ORA-14551` 拒绝），`oracle.jdbc.ReadTimeout` 与语句 `setQueryTimeout` 限制时间，读满 `limit + 1` 行后退出桥接进程。
 
 三种方言都不允许 `WITH` 开头：MySQL 与 PostgreSQL 允许 `WITH … UPDATE / DELETE`，统一拒绝，模型改写为子查询即可。
 
@@ -181,7 +182,7 @@ Oracle：语句检查只允许 `SELECT` 开头，另拒绝 `INTO`、`FOR UPDATE`
 | 行注释 | `#`、`-- `（后面须有空白） | `--`（`#` 是异或运算符） | `--` |
 | 块注释 | 不嵌套；`/*! */` 会被执行，拒绝 | 可嵌套 | 可嵌套 |
 
-Oracle 方言：`'…'`、`"…"`（双写转义，无反斜杠转义）、替代引号 `q'…'` / `nq'…'`（配对定界符 `[]`、`()`、`{}`、`<>` 或任意单字符）、`--` 行注释与不嵌套的 `/* … */` 块注释。
+Oracle 方言：`'…'`、`"…"`（双写转义，无反斜杠转义）、替代引号 `q'…'` / `nq'…'`（配对定界符 `[]`、`()`、`{}`、`<>` 或任意单字符）、`--` 行注释与不嵌套的 `/* … */` 块注释。双引号标识符先解码双写的 `""`；当前面是点号且解码后精确为大写 `NEXTVAL`（如 `seq."NEXTVAL"`）时仍按禁止伪列拒绝，其余引号内容照常屏蔽。
 
 行注释在 `\r` 或 `\n` 处结束：比服务器多看到代码只会多拒绝。PostgreSQL 一族有扩展查询协议兜底单条语句，词法只决定能否尽早给出清楚的错误；SQL Server 只有这一道，词法必须与服务器一致（单测覆盖 `[a;b]`、`N'…'`、`-- …\r` 等）。
 
@@ -251,7 +252,7 @@ openGauss 的口令存储方式由 `password_encryption_type` 决定：0 为 md5
 | --- | --- | --- |
 | 单元 | `databases.sql.test.ts` | 三种方言各自的放行与拒绝（引号、注释、美元引号、方括号、不带分号的第二条语句、拒绝表） |
 | 集成 | `databases.int.test.ts` | MySQL 8.4（原有）；GoldenDB 类型的连接指向同一个 MySQL 容器：测试连接、浏览、只读事务拒绝写入的函数 |
-| 集成 | `databases.engines.int.test.ts` | PostgreSQL 17.6、openGauss 7（只用 sha256 认证）、SQL Server 2022、Oracle Free 23.26.4，表驱动的同一组用例：测试连接与版本、浏览表结构（注释、行数、列、主键）、`db_describe` 的列与索引、值的 JSON 表示、`limit` 截断、写语句被拒绝（PostgreSQL 一族与 Oracle 另测会写入的函数被只读事务拒绝）、超时、SQL 错误 |
+| 集成 | `databases.engines.int.test.ts` | PostgreSQL 17.6、openGauss 7（只用 sha256 认证）、SQL Server 2022、Oracle Free 23.26.4，表驱动的同一组用例：测试连接与版本、浏览表结构（注释、行数、列、主键）、`db_describe` 的列与索引、值的 JSON 表示、`limit` 截断、写语句被拒绝（PostgreSQL 一族另测会写入的函数被只读事务拒绝，Oracle 另测查询中的写函数被服务器拒绝）、超时、SQL 错误 |
 | 集成 | `drivers/oracle.int.test.ts` | 无需 Docker：Oracle 服务名必填、`no_verify` 被拒绝、已有连接切到 Oracle 时同样校验 |
 | E2E | `pro-databases.browser.spec.ts`（J21） | 浏览器：添加 PostgreSQL 连接（切换类型后端口变为 5432）→ 不填库名，测试连接显示版本和实际库 → 切到业务库浏览表结构并切回 → 关联项目 → 知识问答勾选数据库，研究员（FakeOpencode）调用 `db_query` 并引用 → 打开引用看到在 PostgreSQL 上重新执行的行 |
 | E2E | `oracle-form.browser.spec.ts` | 浏览器：切换到 Oracle 后端口变为 1521、服务名必填、TLS 禁用 `no_verify`；不需要真实 Oracle 服务器 |
@@ -266,7 +267,7 @@ docker pull mcr.microsoft.com/mssql/server:2022-latest
 docker pull gvenzl/oracle-free:23.26.4-slim-faststart
 ```
 
-MySQL 为必需（`pnpm verify`，与原来相同）。另外四个镜像没有拉取时，对应的集成测试与 J21 跳过并打印需要执行的 `docker pull`；SQL Server 镜像只有 amd64，Apple 芯片上经 Rosetta 运行（Docker Desktop 默认开启），启动较慢。Oracle 集成测试还需要 Java 8 或更新版本与已编译的桥接类（`node scripts/prepare-oracle-jdbc.mjs`），并从本机 Maven 仓库或设置中提供 `ojdbc8-23.26.4.0.0.jar`。CI 在 Linux 上拉取全部五个镜像并安装 Java；Windows 与 macOS runner 不能运行 Linux 容器，排除两个数据库集成测试文件（17 §4.1）。
+MySQL 为必需（`pnpm verify`，与原来相同）。另外四个镜像没有拉取时，对应的集成测试与 J21 跳过并打印需要执行的 `docker pull`；SQL Server 镜像只有 amd64，Apple 芯片上经 Rosetta 运行（Docker Desktop 默认开启），启动较慢。Oracle 集成测试还需要 Java 8 或更新版本与已编译的桥接类（`node scripts/prepare-oracle-jdbc.mjs`），并从本机 Maven 仓库或设置中提供 `ojdbc8-23.26.4.0.0.jar`。CI 在 Linux 上拉取全部五个镜像并安装 Java，通过 Maven `dependency:get` 下载驱动并缓存 `~/.m2/repository`；Windows 与 macOS runner 不能运行 Linux 容器，排除两个数据库集成测试文件（17 §4.1）。
 
 ## 8. 不做与已知限制
 

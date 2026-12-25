@@ -114,6 +114,12 @@ describe('assertReadOnlySql：Oracle', () => {
     'SELECT "into; update" FROM "delete" -- ; DROP TABLE t',
     'SELECT 1 /*+ FULL(t) ; UPDATE t SET a = 1 */ FROM t',
     "SELECT N'for update' FROM dual; -- trailing comment",
+    'SELECT \'seq."NEXTVAL"\' FROM dual',
+    'SELECT q\'[seq."NEXTVAL"]\' FROM dual',
+    'SELECT 1 /* seq."NEXTVAL" */ FROM dual',
+    'SELECT "NEXTVAL" FROM t',
+    'SELECT seq."nextval" FROM dual',
+    'SELECT "NEXT""VAL" FROM t',
   ])('放行只读语句：%s', (sql) => {
     expect(() => assertReadOnlySql(sql, DbType.Oracle)).not.toThrow();
   });
@@ -135,6 +141,10 @@ describe('assertReadOnlySql：Oracle', () => {
     ['跳过已锁行', 'SELECT * FROM orders FOR UPDATE SKIP LOCKED'],
     ['共享锁', 'SELECT * FROM orders FOR SHARE'],
     ['推进序列', 'SELECT seq.NEXTVAL FROM dual'],
+    ['带引号的序列伪列', 'SELECT seq."NEXTVAL" FROM dual'],
+    ['带引号的模式与序列伪列', 'SELECT "SEQ"."NEXTVAL" FROM dual'],
+    ['注释分隔的点号与带引号伪列', 'SELECT seq /* gap */ . "NEXTVAL" FROM dual'],
+    ['尾分号前的带引号伪列', 'SELECT seq."NEXTVAL" FROM dual;'],
     ['ANSI 序列语法', 'SELECT NEXT VALUE FOR seq FROM dual'],
     ['空语句', '  -- nothing'],
     ['未闭合的字符串', "SELECT 'oops"],

@@ -218,8 +218,14 @@ function codeOf(sql: string, dialect: SqlDialect): SqlCode {
     const oracleEnd = dialect === SqlDialect.Oracle ? oracleQuoteEnd(sql, i) : undefined;
     if (close !== undefined) {
       const escapeString = dialect === SqlDialect.Postgres && /(^|[^\w$])[Ee]$/.test(sql.slice(0, i));
-      i = quotedEnd(sql, i, close, rules.backslashQuotes.includes(c) || (c === "'" && escapeString));
-      code += ' ? ';
+      const start = i;
+      i = quotedEnd(sql, start, close, rules.backslashQuotes.includes(c) || (c === "'" && escapeString));
+      if (dialect === SqlDialect.Oracle && c === '"') {
+        const identifier = sql.slice(start + 1, i - 1).replace(/""/g, '"');
+        code += identifier === 'NEXTVAL' && code.trimEnd().endsWith('.') ? ' NEXTVAL ' : ' ? ';
+      } else {
+        code += ' ? ';
+      }
     } else if (dollarEnd !== undefined) {
       i = dollarEnd;
       code += ' ? ';

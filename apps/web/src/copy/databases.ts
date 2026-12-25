@@ -60,7 +60,7 @@ export const DATABASES_COPY = {
   tls: 'TLS 加密',
   clickhouseTlsVerify: '使用 Java 信任库校验服务器证书和主机名。',
   oracleTlsVerify:
-    '使用 TCPS 校验服务器证书和主机名。证书须由系统证书库信任，或加到设置「网络」的「额外信任的 CA 证书」。',
+    '使用 TCPS 与 Java 运行时信任库（通常为 JDK 的 cacerts）校验服务器证书链和主机名；企业 CA 须导入该信任库，设置「网络」中的「额外信任的 CA 证书」不适用于此连接。',
   tlsLabel: {
     off: '不加密',
     verify: '加密并校验证书',

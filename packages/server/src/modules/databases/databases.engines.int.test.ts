@@ -55,7 +55,7 @@ type Engine = {
   bigNumber?: { sql: string; expected: unknown[] };
   sleep: string;
   unknownColumn: string;
-  /** A statement the check lets through that writes; the server's read-only transaction stops it. */
+  /** A statement the check lets through that tries to write; the server rejects it. */
   serverRejected?: { sql: string; message: string };
   /** A table whose primary key carries a non-key `INCLUDE` column (PostgreSQL 11+, openGauss). */
   includedColumnTable?: string;
@@ -189,18 +189,18 @@ const ENGINES: Engine[] = [
        COMMENT ON TABLE ITEMS IS '商品';
        COMMENT ON COLUMN ITEMS.NAME IS '名称';
        CREATE INDEX IDX_NAME ON ITEMS (NAME);
-       INSERT INTO ITEMS (NAME, PRICE, CREATED, DATA) VALUES
-         ('a', 1.50, DATE '2026-01-02', HEXTORAW('0102')), ('b', 2, NULL, NULL), ('c', 3, NULL, NULL),
-         ('d', 4, NULL, NULL), ('e', 5, NULL, NULL);`,
+       INSERT INTO ITEMS (ID, NAME, PRICE, CREATED, DATA) VALUES
+         (1, 'a', 1.50, DATE '2026-01-02', HEXTORAW('0102')), (2, 'b', 2, NULL, NULL), (3, 'c', 3, NULL, NULL),
+         (4, 'd', 4, NULL, NULL), (5, 'e', 5, NULL, NULL);`,
       'ANALYZE TABLE ITEMS COMPUTE STATISTICS',
       `CREATE OR REPLACE FUNCTION BUMP() RETURN NUMBER AS
-       BEGIN INSERT INTO ITEMS (NAME) VALUES ('bumped'); RETURN 1; END;
+       BEGIN INSERT INTO ITEMS (ID, NAME) VALUES (99, 'bumped'); RETURN 1; END;
        /`,
       `CREATE OR REPLACE FUNCTION SLOW_WAIT() RETURN NUMBER AS
        BEGIN DBMS_SESSION.SLEEP(5); RETURN 1; END;
        /`,
     ],
-    version: /^23\.26\./,
+    version: /23\.26\.4\.0\.0/,
     columns: [
       { name: 'ID', type: 'NUMBER(10)', nullable: false, key: 'PRI' },
       { name: 'NAME', type: 'VARCHAR2(64)', nullable: false, comment: '名称' },
@@ -216,12 +216,12 @@ const ENGINES: Engine[] = [
     tableName: 'ITEMS',
     bigNumber: { sql: 'SELECT 9007199254740993 AS n FROM DUAL', expected: ['9007199254740993'] },
     rows: [
-      ['1', 'a', '1.50', '2026-01-02 00:00:00', '0x0102'],
+      ['1', 'a', '1.5', '2026-01-02 00:00:00', '0x0102'],
       ['2', 'b', '2', null, null],
     ],
     sleep: 'SELECT SLOW_WAIT() FROM DUAL',
     unknownColumn: 'ORA-00904',
-    serverRejected: { sql: 'SELECT BUMP() FROM DUAL', message: 'ORA-01456' },
+    serverRejected: { sql: 'SELECT BUMP() FROM DUAL', message: 'ORA-14551' },
   },
 ];
 

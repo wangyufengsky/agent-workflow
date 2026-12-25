@@ -369,7 +369,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | DELETE | `/db-connections/:id` | 204；删除密码，项目关联随之删除 |
 | POST | `/databases/clickhouse/check-driver` | `databases.checkClickhouseDriver` 仅界面可用。输入 `databases.clickhouseJdbcJar`、`databases.clickhouseMavenRepository`（均允许 null），按 24 检查本机文件，返回 `{ driverPath, java }`，不保存、不启动 Java、不连接数据库。无效输入返回 400，驱动不可用返回 503（08） |
 | POST | `/databases/oracle/check-driver` | `databases.checkOracleDriver` 仅界面可用。输入 `databases.oracleJdbcJar`、`databases.oracleMavenRepository`（均允许 null），按 24 检查本机文件，返回 `{ driverPath, java }`，不保存、不启动 Java、不连接数据库。无效输入返回 400，驱动不可用返回 503（08） |
-| POST | `/db-connections/:id/test` | `{ ok, serverVersion, database, error }` 返回实际库名（未选库或失败为 `null`）及服务器版本（MySQL / GoldenDB / ClickHouse `version()`，PostgreSQL / openGauss `version()` 去掉构建信息，SQL Server `SERVERPROPERTY('ProductVersion')`）；连不上时 `ok: false`、`error` 为连接错误信息（不作为 HTTP 错误） |
+| POST | `/db-connections/:id/test` | `{ ok, serverVersion, database, error }` 返回实际库名（未选库或失败为 `null`）及服务器版本（MySQL / GoldenDB / ClickHouse `version()`，PostgreSQL / openGauss `version()` 去掉构建信息，SQL Server `SERVERPROPERTY('ProductVersion')`，Oracle JDBC `DatabaseMetaData.getDatabaseProductVersion()`）；连不上时 `ok: false`、`error` 为连接错误信息（不作为 HTTP 错误） |
 | GET | `/db-connections/:id/catalogs` | `{ database: string \| null, databases: string[] }` 返回实际初始库和账号可见的库名 |
 | GET | `/db-connections/:id/schema` | 可选查询参数 `database` 指定本次浏览的库，返回 `{ tables: Array<{ name, comment?, rows?, columns: Array<{ name, type, nullable, key?, default?, comment? }> }> }`（只读浏览；范围与各类型的差异见 24 §3） |
 | POST | `/db-connections/:id/query` | `{ sql, limit?, database? }` → `{ columns, rows, truncated, elapsedMs }`：与 AI 的 `db_query` 同样的只读四道关（12 §6.11），但可用于任意连接；供应用助手使用（v1.1，15 §3） |
