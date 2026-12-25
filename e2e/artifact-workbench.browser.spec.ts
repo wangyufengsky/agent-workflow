@@ -1,7 +1,22 @@
-import { ARTIFACT_WORKFLOW_KEY, artifactTaskSchema, deckSchema, TaskStatus, taskDetailSchema } from '@aw/shared';
-import { expect, test } from '@playwright/test';
+import {
+  ARTIFACT_WORKFLOW_KEY,
+  artifactTaskSchema,
+  deckSchema,
+  listTasksOp,
+  TaskStatus,
+  taskDetailSchema,
+} from '@aw/shared';
+import { test as base, expect } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
-import { addFromMenu, createProject, type FakeStep, queueTurn, submitResult, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
+import {
+  addFromMenu,
+  createProject,
+  type E2EProject,
+  type FakeStep,
+  queueTurn,
+  submitResult,
+  TASK_RUN_TIMEOUT_MS,
+} from './helpers.ts';
 
 const docx = (text: string): FakeStep => ({
   type: 'callTool',
@@ -104,19 +119,29 @@ const cases = [
   location: string;
 }>;
 
-// 预览在权限点故意暂停。断言中断时只取消本例仍在执行的产物任务，避免占用后续旅程的空闲时段。
-test.afterEach(async ({ page, request }, info) => {
-  if (info.status === info.expectedStatus) return;
-  const path = new URL(page.url()).pathname;
-  if (!/^\/tasks\/[0-9a-f-]+$/.test(path)) return;
-  const detail = taskDetailSchema.parse(await (await request.get(`${API_BASE}${path}`, { headers: AUTH })).json());
-  if (detail.workflow.key !== ARTIFACT_WORKFLOW_KEY || detail.status !== TaskStatus.Running) return;
-  await expect(await request.post(`${API_BASE}${path}/cancel`, { headers: AUTH, data: {} })).toBeOK();
+const test = base.extend<{ project: E2EProject }>({
+  project: async ({ request }, use, info) => {
+    const project = await createProject(request, null);
+    await use(project);
+    if (info.status === info.expectedStatus) return;
+    // 预览在审批处故意暂停。按本例的新项目找任务，误跳转或关闭页面也不影响其他用例。
+    const response = await request.get(`${API_BASE}/tasks?projectId=${project.id}`, { headers: AUTH });
+    await expect(response).toBeOK();
+    const { items } = listTasksOp.output.parse(await response.json());
+    for (const task of items) {
+      if (
+        task.project.id !== project.id ||
+        task.workflow.key !== ARTIFACT_WORKFLOW_KEY ||
+        task.status !== TaskStatus.Running
+      )
+        continue;
+      await expect(await request.post(`${API_BASE}/tasks/${task.id}/cancel`, { headers: AUTH, data: {} })).toBeOK();
+    }
+  },
 });
 
 for (const item of cases) {
-  test(`${item.format} 产物可预览、定位标注、比较版本并验收`, async ({ page, request }, testInfo) => {
-    const project = await createProject(request, null);
+  test(`${item.format} 产物可预览、定位标注、比较版本并验收`, async ({ page, request, project }, testInfo) => {
     // Hold completion after the first file so the test can see the preview while the task is still running.
     await queueTurn(request, project, { title: '生成首版产物' }, [
       { type: 'think', text: '先生成可查看的初稿。' },

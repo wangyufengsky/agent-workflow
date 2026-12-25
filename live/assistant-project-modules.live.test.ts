@@ -74,6 +74,7 @@ it(
         input: {
           projectId: project.id,
           functionalTest: {
+            writes: [],
             moduleSelection: {
               moduleId: `java:${SOURCE}`,
               configurationId: expect.any(String),
@@ -109,6 +110,8 @@ it(
       evaluation.facts.task = task;
       evaluation.facts.snapshot = snapshot;
       expect(task.status).toBe(TaskStatus.Review);
+      expect(task.functionalTest?.writes).toEqual([]);
+      expect((await t.call(listTasksOp, {})).body.items.map((item) => item.id)).toEqual([taskId]);
       expect(snapshot.runs.at(-1)?.environment).toMatchObject({
         ready: true,
         readyStatus: 204,
