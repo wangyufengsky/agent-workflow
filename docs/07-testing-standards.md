@@ -298,3 +298,5 @@ MCP 夹具用 `callDeferredTool` / `runDeferredTool` 发起按需业务，用 `c
 同一原生会话交替切换 Build、Plan、只读、Build，先用相同参数直调按需操作，再核对定义可见性。比对确认卡、原生调用号、历史业务名及三棵树的索引。小窗口还需对照两张直传图、空余量与本轮重新选择同名包的版本。
 
 真实 OpenCode 视觉协议使用本地脚本端点、临时浏览器与 Chromium 截图。沿原生调用 ID 检查 `app_call` 的业务名、返回的原图、下一请求只带一次图片和转录不含原始二进制。预算同时核对图片与剔除图片后的工具文字。冷启动、切角色和普通裁剪分别断言压缩边界。
+
+T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrency=1 live/unified-conversation.test.ts`。普通、仅选项目、Plan、只读、Build 和自定义角色分别核对实际消息、目录、可见工具回执、确认、专业工作、文件与索引。设计讨论记录额外发现开销，不能替用户执行。真实提供方测试不代理带登录信息的 HTTP 请求，完整定义字节另用 `assistant.inventory.oc` 的本机端点对照。

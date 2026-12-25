@@ -767,7 +767,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ## 主会话按需发现和执行（57 U2b、U3）
 
-`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。发现、执行和参数纠错共用当前可见范围。未绑定项目时不提供项目设计检索。项目未关联数据库时不提供多步数据库调查。委派会话不提供导入项目或初始化仓库。其他按参数、目标或批准决定的操作在调用时核实。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
+`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。发现、执行和参数纠错共用当前可见范围。`suggest_development` 只向普通及仅选项目的对话开放，已有工作区无需再提议绑定。未绑定项目时不提供项目设计检索。项目未关联数据库时不提供多步数据库调查。委派会话不提供导入项目或初始化仓库。其他按参数、目标或批准决定的操作在调用时核实。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
 
 | 入口 | 允许的参数 | 结果 |
 | --- | --- | --- |

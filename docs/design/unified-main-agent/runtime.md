@@ -97,7 +97,7 @@ U2 在业务操作入口复用 [57C 的目标解析](workspaces.md)，使工作�
 
 | 类别 | 首批处理 |
 | --- | --- |
-| 高频直接 | `session_spawn`、`session_list`、`session_read`、`session_send`、`suggest_development`、`projects_list`、`read_attachment`、`recall`、`user_skill`，以及下述两个新入口。按角色和环境过滤。56 的 `list_related_work` 可用后纳入 |
+| 高频直接 | `session_spawn`、`session_list`、`session_read`、`session_send`、`suggest_development`、`projects_list`、`read_attachment`、`recall`、`user_skill`，以及下述两个新入口。按角色和环境过滤。已有工作区不再提供 `suggest_development`。56 的 `list_related_work` 可用后纳入 |
 | 原生直接 | 阅读、搜索、待办、文件修改、终端等沿用当前原生权限。不要同时通过应用调用入口暴露 Shell、原生 task 或工具管理接口 |
 | 按需操作 | 正式任务、知识问答、文稿、数据库、设计、Git、团队、批量、定时、设置等。保留原始输入验证、输出类型、确认、资源和错误语义 |
 | 兼容直连 | 仍依赖原工具名的附件说明、浏览器操作、媒体、多步脚本或旧协议，在完成语义等价测试前保留直连。逐项列入迁移清单并计入预算 |

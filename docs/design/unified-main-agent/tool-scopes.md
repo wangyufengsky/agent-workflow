@@ -65,7 +65,7 @@
 | `delegate_work`、`session_spawn` | 委派 | 继承当前目录、另建隔离树或跨项目按委派语义决定。旧入口仅为兼容保留。 | [assistant](../../../packages/server/src/modules/assistant/assistant.collaboration.ts) |
 | `session_list`、`session_read`、`session_send` | 其他会话 | 查找、查看、发消息按可见会话 ID。通信不转移文件或工具授权。 | [assistant](../../../packages/server/src/modules/assistant/assistant.session-messages.ts) |
 | `session_wait`、`session_wait_cancel`、`session_schedule_create`、`session_schedule_manage` | 会话唤醒 | 保存目标会话与来源。唤醒重新解析环境，过期授权不复用。 | [assistant](../../../packages/server/src/modules/assistant/assistant.service.ts) |
-| `suggest_development` | 开发方案 | 核实项目目录、受信状态、基准与所提议的工作区，用户接受后才绑定。 | [assistant](../../../packages/server/src/modules/assistant/assistant.direct.ts) |
+| `suggest_development` | 开发方案 | 仅用于尚未绑定工作区的主会话。核实项目目录、受信状态、基准与所提议的工作区，用户接受后才绑定。 | [assistant](../../../packages/server/src/modules/assistant/assistant.direct.ts) |
 | `user_skill` | 用户包 | 按版本快照执行，包副本、AW_WORK_DIR 和 AW_OUTPUT_DIR 各有归属。 | [skills](../../../packages/server/src/modules/skills/skill-runtime.ts) |
 | `browser_readUrl`、`assistant_actBrowser`、`browser_open`、`browser_read`、`browser_screenshot`、`browser_tabs` | 网页、浏览器 | 读取 URL 按站点权限。动作按所属浏览器、页签、页面引用、接管状态。预览关联须校验具体实例。 | [assistant](../../../packages/server/src/modules/assistant/index.ts) |
 | `process_document`、`analyze_image`、`read_attachment`、`read_sheet`、`query_sheet`、`run_excel_script`、`create_docx`、`create_xlsx`、`edit_xlsx`、`revise_docx` | 附件、办公和脚本 | 核对所属会话、附件、执行方案和输出文件。保留脚本审批、版本、脚本输入及覆盖规则。 | [assistant](../../../packages/server/src/modules/assistant/assistant.office.ts) |
