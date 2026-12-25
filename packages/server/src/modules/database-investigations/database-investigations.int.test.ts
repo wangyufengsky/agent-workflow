@@ -47,12 +47,15 @@ it('persists evidence and reuses the same restricted native session after restar
     dbDrivers: { ...createDbDrivers(() => SETTING_DEFAULTS, process.env), [DbType.Postgresql]: driver },
   };
   let app = await createTestApp(options);
-  const messages: Array<{ sessionId: string; directory: string; text: string }> = [];
+  const messages: Array<{ sessionId: string; directory: string; text: string; system: string | undefined }> = [];
   const responses = [
     '{"action":"describe","listDatabases":true}',
     '{"action":"describe","database":"main","table":"rates"}',
     '{"action":"query","sql":"DELETE FROM rates"}',
-    '{"action":"query","database":"main","sql":"SELECT COUNT(*) AS total FROM rates"}',
+    '{"action":"query","sql":""}',
+    '{"action":"query",',
+    '{"action":"query","database":"main","sql":"SELECT COUNT(*) AS total FROM rates","limit":100}',
+    '{"action":"query","database":"main","sql":"SELECT COUNT(*) AS total FROM rates","limit":20}',
     '{"action":"finish","answer":"There are 2 rates."}',
     JSON.stringify({ action: 'query', sql: "SELECT MIN(amount) AS minimum, printf('%0401d', 0) AS detail FROM rates" }),
     '{"action":"finish","answer":"The minimum is 23."}',
@@ -60,8 +63,8 @@ it('persists evidence and reuses the same restricted native session after restar
     '{"action":"finish","answer":"The maximum is 42."}',
     '{"action":"finish","answer":"The cached amounts are 23 and 42."}',
   ];
-  fake.promptDocument = async ({ sessionId, agent, directory, text }) => {
-    messages.push({ sessionId, directory, text });
+  fake.promptDocument = async ({ sessionId, agent, directory, text, system }) => {
+    messages.push({ sessionId, directory, text, system });
     expect(agent).toBe(OPENCODE_DATABASE_INVESTIGATOR_AGENT);
     const response = responses.shift();
     if (response === undefined) throw new Error('Unexpected model turn');
@@ -108,7 +111,15 @@ it('persists evidence and reuses the same restricted native session after restar
     expect(statements).toEqual(['SELECT COUNT(*) AS total FROM rates']);
     expect(messages[1]?.text).toContain('"databases":["main"]');
     expect(messages[3]?.text).toContain(ErrorCode.DbQueryRejected);
-    expect(messages[4]?.text).toContain('[[2]]');
+    expect(messages[4]?.text).toContain('sql');
+    expect(messages[5]?.text).toContain('JSON');
+    // 越界的合法 JSON 应得到可直接纠正的字段反馈，且不执行或回显原查询。
+    const limit = /\blimit\b.*\b1\b.*\b20\b/i;
+    expect(messages[0]?.system).toMatch(limit);
+    expect(messages[6]?.text).toMatch(limit);
+    expect(messages[6]?.text).not.toContain('SELECT');
+    expect(messages[7]?.text).toContain('[[2]]');
+    expect(first.turns).toHaveLength(1);
     expect(JSON.stringify(messages)).not.toContain('fixture-password');
     const session = fake.sessions.find(({ id }) => id === messages[0]?.sessionId);
     expect(session).toMatchObject({ permission: [{ permission: '*', pattern: '*', action: 'deny' }] });
