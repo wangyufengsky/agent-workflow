@@ -51,6 +51,8 @@ describe('调试尝试与 M2 的 MCP 工具', () => {
       attempt: { kind: 'execute', seq: 1 },
       askOnUncertainty: false,
     });
+    expect(t.fake.toolCalls[0]?.result).not.toHaveProperty('submission');
+    expect(t.fake.prompts[0]?.text).toContain('agent-workflow_submit_result');
     expect(t.fake.sessions[0]).toMatchObject({
       directory: repo.path,
       title: 'DEBUG · Add a greeting',

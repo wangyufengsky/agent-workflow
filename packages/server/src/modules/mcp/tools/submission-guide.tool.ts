@@ -192,10 +192,12 @@ export function createSubmissionGuides(
     const report = tool === McpToolName.BrowserSubmitReport;
     const fields = tasks.resultSubmissionFields(attempt);
     const omit = omittedResultFields(fields, report);
+    const contract = parameters(report ? McpToolName.BrowserSubmitReport : McpToolName.SubmitResult, omit);
     const example: Record<string, unknown> = { summary: exampleSummary };
     let instructions =
       'Start with summary. Add valid changes, self_check or evidenced handoff when useful. Delete omitted keys entirely, including empty arrays and objects.';
     if (fields.comparison !== undefined) {
+      contract.required.push('comparison');
       example.comparison = {
         stage: fields.comparison,
         rows: [],
@@ -205,6 +207,7 @@ export function createSubmissionGuides(
         'Follow the comparison fields in the step instructions. After the inventory, submit each confirmed row number from get_task_context.comparisonInput exactly once.';
     }
     if (fields.performance) {
+      contract.required.push('performanceDiagnosis');
       example.performanceDiagnosis = {
         candidates: [],
         additionalData: ['<Name the missing measurement and why it matters>'],
@@ -242,7 +245,6 @@ export function createSubmissionGuides(
       instructions =
         'Report verified conclusions for the listed checklist IDs. Use pass, fail or unverified based on actual evidence.';
     }
-    const contract = parameters(report ? McpToolName.BrowserSubmitReport : McpToolName.SubmitResult, omit);
     if (fields.review && !report) {
       const { workspace } = tasks.taskContext(attempt);
       const supplied = reviewRange.safeParse(args.code_review);

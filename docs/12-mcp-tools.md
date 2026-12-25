@@ -228,7 +228,7 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
 
 ### 6.1 `get_task_context`
 
-正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。
+正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具短名和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。开发版调试没有 `submission`，按首条消息指定的 `agent-workflow_submit_result` 提交。
 
 比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。比对的只读权限也适用于文档处理员编写报告以及服务器重启后的会话。清单确认后，`comparisonInput` 提供总行数、缺口和已选交易的确认内容及行号。报告阶段还提供各行规则对照及已运行的 `replayEvidence`。复测上下文通过 `comparisonStaticCommit` 标明沿用的静态证据。只有本交易至少有一个完整的双侧回放才接受 `replayed`。存在未忽略且超出容差的回放差异，或本交易有任何未完成的场景时，`replayed` 与 `same` 不能同时提交。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
 
@@ -590,6 +590,8 @@ export const submitPlanTool = defineMcpTool({
 ### 步骤提交被拒后的指引
 
 `agent-workflow_get_submission_guide({})` 使用调用会话定位步骤。返回的 `tool` 是正式提交工具的短名，`required` 和 `allowed` 列出必填及可用字段，`parameters` 给出类型与用途，`omit` 列出本步骤应省略的结果字段。首次查询即可得到 `example`。参数校验拒绝保留原错误码和字段路径，同时返回 `guide.remove` 与可修改的示例。查询时可读取本次尝试最近一次拒绝；尝试结束时清除这条临时记录。模型可以继续修正提交。
+
+`submit_result` 的 `required` 按任务创建时保存的流程定义和当前节点确定。除 `summary` 外，性能诊断及其修订还要求 `performanceDiagnosis`，结构化交易清单、规则对照、比对报告及其修订还要求 `comparison`，声明 `reviewScope: 'diff'` 的内置版本比对审查及其修订还要求 `code_review`。同任务的核验验收清单不继承这些必填字段。旧版单节点文本比对仍只要求 `summary`。
 
 `submit_design_section` 的首次和纠错示例都使用当前尝试的目标。单章时给出实际 `sectionId`，不采信错误提交指定的章节。内置交易探索模板的流程章或唯一选中章演示 `transaction`、`diagram_ref` 和 `business_flow` 的同章引用。自定章按本章已保存的交易或当前尝试向本章提交的交易提供同类指引。拒绝后只记本次尝试的目标章标识，不缓存整章。无法再确认目标时保留原业务错误。文件和行号是示例，提交仍按本轮源码权限、文件归属及图关系校验。
 
