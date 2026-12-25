@@ -9,6 +9,7 @@
     "assistant-tool-evidence.ts",
     "assistant-tool-evidence.test.ts",
     "skills.live.test.ts",
+    "skill-generation.live.test.ts",
     "assistant-turn-evidence.ts",
     "assistant-web-fixture.ts",
     "assistant-context.live.test.ts",
