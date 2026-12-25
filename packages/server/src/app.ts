@@ -149,6 +149,7 @@ import {
   type TasksService,
 } from './modules/tasks/index.ts';
 import { createTeamModule } from './modules/team/index.ts';
+import { createWorkbenchAiRunner, createWorkbenchModule, type WorkbenchService } from './modules/workbench/index.ts';
 import { createWorkflowsModule, type WorkflowsService } from './modules/workflows/index.ts';
 import { createWorktreesModule, type WorktreesService } from './modules/worktrees/index.ts';
 
@@ -209,6 +210,7 @@ export type App = {
     schedules: SchedulesService & { settled(): Promise<void> };
     initiatives: InitiativesService;
     search: SearchService;
+    workbench: WorkbenchService & { settled(): Promise<void> };
     mcpServers: McpServersService;
   };
   /** Bearer token of the execution MCP at `/mcp/exec`. */
@@ -381,6 +383,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   }
   // Before the API and database close: opencode's last requests and events still reach a working backend.
   server.addHook('preClose', async () => {
+    // 先停止发放名额。随后释放活动轮次时，不能把排队的来信交给正在关闭的运行时。
+    modelSlots.service.dispose();
     await nodes.service.stopRepositoryRuns();
     // 临时碎碎念会话须在运行时关闭前取消并删除。
     await assistant.stopWhisper();
@@ -545,7 +549,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     sessions,
     opencode,
   });
-  server.addHook('preClose', async () => modelSlots.service.dispose());
   const attempts = createAttemptsModule({
     assertTaskDirectory: (taskId, directory): void => worktrees.service.assertTaskDirectory(taskId, directory),
     hiddenTools: (attempt, agent): ReadonlySet<McpToolName> => mcp.registry.hidden(attempt, agent),
@@ -1081,6 +1084,21 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   browser.registerRoutes(server);
   attachments.registerRoutes(server);
   decks.registerRoutes(server);
+  const workbench = createWorkbenchModule({
+    db: database.db,
+    unit,
+    clock,
+    log,
+    timeZone,
+    projects: projects.service,
+    settings: settings.service,
+    events,
+    aiRunner: createWorkbenchAiRunner({ opencode, sessions, settings: settings.service, log }),
+  });
+  server.addHook('preClose', async () => {
+    workbench.scheduler.stop();
+    await workbench.scheduler.settled();
+  });
   const operations: OperationImpl[] = [
     implement(getAssistantContextOp, ({ id }) => inspectContext(assistant.service.contextSource(id))),
     implement(getAttemptContextOp, ({ id }) => inspectContext(attempts.service.contextSource(id))),
@@ -1091,6 +1109,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...credentials.operations,
     ...mcpServers.operations,
     ...search.operations,
+    ...workbench.operations,
     ...storage.operations,
     ...projects.operations,
     ...projectModules.operations,
@@ -1228,6 +1247,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       schedules: { ...schedules.service, settled: schedules.timer.settled },
       initiatives: initiatives.service,
       search: search.service,
+      workbench: { ...workbench.service, settled: workbench.scheduler.settled },
       mcpServers: mcpServers.service,
     },
     mcpToken,
@@ -1240,6 +1260,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       scheduler.start();
       // Schedules missed while the app was closed are due now and run once (22 §4).
       schedules.timer.start();
+      workbench.scheduler.start();
       await attachments.service.startCleanup();
       await startHostedRuntime();
       await databaseInvestigations.cleanup();

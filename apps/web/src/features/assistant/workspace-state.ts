@@ -1,5 +1,7 @@
 import {
   type AssistantConversationDTO,
+  type AssistantWorkspaceDTO,
+  DevelopmentWorkspaceKind,
   DevelopmentWorkspaceStatus,
   getWorkspaceChangesOp,
   getWorkspaceDiffOp,
@@ -297,6 +299,9 @@ function diffScopeKey(target: DiffScope) {
   return 'workspaceId' in target
     ? (['workspace', target.id, target.workspaceId] as const)
     : (['workspace', target.id, `project:${target.projectId}`] as const);
+}
+export function offManagedBranch(workspace: AssistantWorkspaceDTO | undefined, branch: string | null | undefined) {
+  return workspace?.kind === DevelopmentWorkspaceKind.Isolated && branch !== undefined && branch !== workspace.branch;
 }
 export const changesQuery = (c: AssistantConversationDTO) => {
   const target = diffScope(c);

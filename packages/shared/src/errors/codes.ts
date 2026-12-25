@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** ASSISTANT_BUSY 的补充原因。工作区准备已中止，本次消息没有发出。 */
+export const ASSISTANT_DELIVERY_STOPPED = 'delivery_stopped';
+
 export const ErrorCode = {
   // 通用
   ValidationFailed: 'VALIDATION_FAILED',
@@ -216,6 +219,14 @@ export const ErrorCode = {
   TeamAnalysisInvalid: 'TEAM_ANALYSIS_INVALID',
   /** The app stopped while the analysis was queued or running. */
   TeamAnalysisInterrupted: 'TEAM_ANALYSIS_INTERRUPTED',
+  // 个人工作台（58）
+  WorkbenchTodoNotFound: 'WORKBENCH_TODO_NOT_FOUND',
+  WorkbenchNoteNotFound: 'WORKBENCH_NOTE_NOT_FOUND',
+  WorkbenchReportNotFound: 'WORKBENCH_REPORT_NOT_FOUND',
+  WorkbenchTemplateNotFound: 'WORKBENCH_TEMPLATE_NOT_FOUND',
+  WorkbenchTemplateBuiltinReadonly: 'WORKBENCH_TEMPLATE_BUILTIN_READONLY',
+  WorkbenchReportFinalized: 'WORKBENCH_REPORT_FINALIZED',
+  WorkbenchInvalidPeriod: 'WORKBENCH_INVALID_PERIOD',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 export const ERROR_CODES = Object.values(ErrorCode);
@@ -402,6 +413,13 @@ export const ERROR_HTTP_STATUS = {
   [ErrorCode.TeamAnalysisExists]: 409,
   [ErrorCode.TeamAnalysisInvalid]: null,
   [ErrorCode.TeamAnalysisInterrupted]: null,
+  [ErrorCode.WorkbenchTodoNotFound]: 404,
+  [ErrorCode.WorkbenchNoteNotFound]: 404,
+  [ErrorCode.WorkbenchReportNotFound]: 404,
+  [ErrorCode.WorkbenchTemplateNotFound]: 404,
+  [ErrorCode.WorkbenchTemplateBuiltinReadonly]: 400,
+  [ErrorCode.WorkbenchReportFinalized]: 409,
+  [ErrorCode.WorkbenchInvalidPeriod]: 400,
 } as const satisfies Record<ErrorCode, number | null>;
 
 /** `{ code, message, details? }` as stored on tasks / attempts and returned in HTTP error bodies. */

@@ -229,6 +229,7 @@ type Rendered = {
   peers: ReadonlyMap<string, SessionMessageDTO>;
   work: ReturnType<typeof workByMessage>;
   loadingWork: boolean;
+  refreshingWork: boolean;
   permissions: ReturnType<typeof permissionHistory>;
   conversation: AssistantConversationDTO;
   confirmations: ReadonlyMap<string, AssistantConfirmationDTO>;
@@ -353,10 +354,10 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
         ctx.work.cards.get(first)?.some((item) => item.id === entry.data.id && item.kind === entry.data.kind)
       )
         return null;
-      // 摘要与消息并行首读。只在确认没有可靠来源后才走旧卡的单项详情查询。
+      // 新引用可能先于摘要刷新到达。不能用旧的空摘要把新卡导向完整页，已有的旧卡也不必随刷新隐藏。
       if (
         !work &&
-        ctx.loadingWork &&
+        (ctx.loadingWork || (fresh && ctx.refreshingWork)) &&
         (entry.data.kind === EntityKind.Task ||
           entry.data.kind === EntityKind.Deck ||
           entry.data.kind === EntityKind.KnowledgeConversation)
@@ -539,12 +540,14 @@ function Stream({
   const messages = summary.data?.messages;
   const peers = useMemo(() => new Map(messages?.map((m) => [m.id, m])), [messages]);
   const loadingWork = summary.isPending;
+  const refreshingWork = summary.isRefetching;
   const work = useMemo(() => workByMessage(entries, items ?? []), [entries, items]);
   const ctx = useMemo<Rendered>(
     () => ({
       conversation,
       work,
       loadingWork,
+      refreshingWork,
       peers,
       permissions,
       confirmations: new Map((confirmations ?? []).map((c) => [c.id, c])),
@@ -561,6 +564,7 @@ function Stream({
       conversation,
       work,
       loadingWork,
+      refreshingWork,
       peers,
       permissions,
       confirmations,

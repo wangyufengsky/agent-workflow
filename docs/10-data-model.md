@@ -1054,17 +1054,19 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 | 表 | 列、索引与生命周期 |
 | --- | --- |
-| assistant_delegations | id 为委派请求标识，parent_id 指向来源对话，child_id 唯一。按 parent_id、created_at 检索。保存 goal、expected、directory、role、agent、mode。`session_spawn` 的 target_project_id 为目标项目，原委派为空。可空的 source_seq 是模型发起委派时的父消息定位。结束后记录 finished_at、outcome、result、problem。子对话删除后仍保留已交付结果 |
-| assistant_session_messages | id 为文本主键。委派的首条消息沿用委派请求 ID，停止时可从待发队列中只撤回该请求。from_conversation_id 与 to_conversation_id 各建索引并以外键关联会话，删除任一端级联删除往来。正文 content、expect_reply（默认 false）、auto_hop（默认 0）、created_at（整数毫秒） |
-| assistant_mcp_grants | conversation_id、name 联合主键，tools 为用户启用的工具名清单。随对话删除，不保存连接凭据 |
+| assistant_delegations | id 为委派请求标识，parent_id 指向来源对话，child_id 唯一。按 parent_id、created_at 检索。保存 goal、expected、directory、role、agent、mode。`session_spawn` 的 target_project_id 为目标项目，原委派为空。可空的 source_seq 是模型发起委派时的父消息定位。迁移 `0086_delegation_checkout` 新增的可空 `checkout` 为服务端保存的 JSON，记录派生时的项目、源工作区、目录、分支、提交和身份摘要，以及子工作区 ID 与独立标记。旧记录为空，删除父对话时清空。结束后记录 finished_at、outcome、result、problem。子对话删除后仍保留已交付结果 |
+| assistant_session_messages | id 为文本主键。委派的首条消息沿用委派请求 ID，停止时可从待发队列中只撤回该请求。`session_send` 使用 `peer-` 加上发送会话、原生会话和调用 ID 的组合摘要作为主键。旧桥接缺少调用 ID 时仍生成随机 ID。from_conversation_id 与 to_conversation_id 各建索引并以外键关联会话，删除任一端级联删除往来。正文 content、expect_reply（默认 false）、auto_hop（默认 0）、created_at（整数毫秒） |
+| assistant_mcp_grants | conversation_id、name 联合主键，tools 为用户启用的原始工具名数组。迁移 `0087_workspace_mcp_grants` 增加可空的 signature，保存来源和目标配置的 SHA-256 摘要。随对话删除，不保存明文配置或连接凭据 |
 | assistant_task_transfers | task_id 主键，随任务删除。conversation_id、request_id 唯一，seq 定位原消息，无原消息时指向本次创建的实体记录。来源删除后仍保留任务一侧的标识与已确认快照 |
 | assistant_collaboration_sources | 主键为 (kind, id)，按 conversation_id 索引。仅保存来源 conversation_id、seq。保留已删对话的定位凭据，查询有效列表时连接实际对话和业务对象 |
+
+0087 不改动已有的 `tools` 数组，也不在迁移时启动服务。旧授权按原服务名和原始工具名保留。首次核实登记目录、项目配置来源和信任、父级范围、连接与原清单的唯一归属后，才给仍存在且未变的原记录写入目标摘要。旧库没有目标历史，升级前如果服务已被同名替换且仍提供全部原工具，无法追溯这次替换。核实后更换目标需要明确重新启用。
 
 `0073_collaboration_sources` 新增轻量定位表和委派 source_seq，旧委派保留空定位。原 `assistant_search` 只保存可见文字，`assistant_sources` 还含从业务页交给助手的反向关系，都无法证明对象由哪条讨论创建。因此迁移将旧库 search_bytes 置零，首次查询才从 JSONL 按既有历史页增量提取正文和来源。删除对话前先完成该对话的增量索引。不会复制业务状态、提示、答案或演示文稿内容。
 
 `0079_cross_session_collaboration` 增加委派的可空目标项目列和会话消息表。每次发送在同一事务内插入消息、向双方历史追加仅带消息 ID 的系统条目、写入收件会话 outbox（kind 为 peer，sourceId 为消息 ID）。自动唤醒读取本批最高 auto_hop。子会话按轮更新最近的结果，本轮发给父会话的主动消息优先于自动回传。
 
-`0074_retained_delegation_source` 保留原有委派行，解除 parent_id 的删除级联。清理父会话时，在同一事务中清空委派卡的消息定位、目标、预期、目录、执行者、结果与错误。子会话仍可查阅，保留父子标识及角色和权限上限。若父级或祖先已收紧授权，按删除时的实际范围收紧子委派上限，不恢复原先较宽的授权。两侧都已删除时清理关系。迁移前已级联删除的关联无法凭标题恢复。
+`0074_retained_delegation_source` 保留原有委派行，解除 parent_id 的删除级联。清理父会话时，在同一事务中清空委派卡的消息定位、目标、预期、目录、执行者、结果与错误。子会话仍可查阅，保留父子标识及角色和权限上限。若父级或祖先已收紧授权，按删除时的实际范围收紧子委派上限，不恢复原先较宽的授权。仅选项目的上级也按权限档位保留限制。两侧都已删除但仍有后代时保留已清空正文的关系，最后一个依赖它的会话删除后一起清理。迁移前已级联删除的关联无法凭标题恢复。
 
 从讨论创建问答或文稿时，服务端先在事务外预读消息序号，在事务末尾同步追加一条 `entity_ref`。若 SQLite 随后拒绝提交，回滚时只核对这次追加的文件末尾字节。确认完全一致才撤回这段内容，并将序号恢复至追加前。历史中的已提交记录不随业务对象删除而清除。提交成功后才推送卡片和派发模型。
 

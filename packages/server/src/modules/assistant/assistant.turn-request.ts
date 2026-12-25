@@ -7,16 +7,16 @@ import {
   type ContextCompactions,
   createMessageId,
   type OpencodeClient,
-  type OpencodeError,
   type PromptInput,
 } from '../opencode/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import type { createAssistantUsage } from './assistant.usage.ts';
 
-export type TurnOutcome = { error: OpencodeError | undefined } | { requestError: unknown };
+export type TurnOutcome = Awaited<AssistantPrompt['completed']> | { requestError: unknown };
 
 export type NativeTurn = {
   contextModel?: string;
+  external?: { refresh(): Promise<void>; assertCurrent(): void };
   nativeFallback?: { reason: string; unsent: boolean };
   compacting?: boolean;
   delegation: AbortController;
@@ -99,6 +99,10 @@ export async function sendTurnRequest(
         return outcome;
       } finally {
         turn.compacting = false;
+      }
+      if (turn.external) {
+        await turn.external.refresh();
+        turn.external.assertCurrent();
       }
       const messageId = createMessageId(clock.now());
       usage.message(conversationId, messageId, turn.messageId);

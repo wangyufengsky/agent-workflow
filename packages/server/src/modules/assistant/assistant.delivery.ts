@@ -1,13 +1,15 @@
 import {
   AppError,
+  type AssistantWorkspaceDTO,
   type DevelopmentDelivery,
   ErrorCode,
   GitMergeStrategy,
   gitMergeOp,
   gitMergeResultSchema,
   gitPushOp,
+  type SendAssistantMessageRequest,
 } from '@aw/shared';
-import { branchExists, type ResolvedCheckout, resolveCommit } from '../git/index.ts';
+import { assertWritableCheckout, branchExists, type ResolvedCheckout, resolveCommit } from '../git/index.ts';
 import { type CheckoutApproval, gitDestination } from './assistant.checkout-approval.ts';
 
 /** 交付范围只用于本轮，不混入草稿、转任务需求或下一轮的授权。 */
@@ -34,7 +36,41 @@ export function deliveryInstruction(delivery: DevelopmentDelivery) {
   return steps.join(' ');
 }
 
-/** 用户选择时固定目录、目标分支和远端。源分支允许本轮按要求新增提交，实际推送仍核对本轮结果。 */
+/** 排队前核准用户看到的来源，锁定合并目标与远端。执行本轮修改前再查来源。 */
+export async function prepareDelivery(
+  scope: DevelopmentDelivery,
+  workspace: AssistantWorkspaceDTO,
+  source: ResolvedCheckout,
+  repository: string,
+  selected: SendAssistantMessageRequest['deliverySource'],
+) {
+  const changed = () => new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The selected delivery checkout changed');
+  assertWritableCheckout(source, false);
+  if (
+    selected &&
+    (selected.workspaceId !== workspace.id || selected.branch !== source.branch || selected.commit !== source.head)
+  )
+    throw changed();
+  // 旧调用未说明用户看见的实际分支。离开创建分支时沿用原行为，合并或推送另行确认。
+  const grant =
+    selected || source.branch === workspace.branch
+      ? await deliveryApproval(scope, workspace.projectId, repository, source)
+      : undefined;
+  return (workspaceId: string | null, current: ResolvedCheckout | undefined) => {
+    if (
+      workspaceId !== workspace.id ||
+      !current ||
+      current.identity !== source.identity ||
+      current.directory !== source.directory ||
+      current.branch !== source.branch ||
+      current.head !== source.head
+    )
+      throw changed();
+    return grant;
+  };
+}
+
+/** 源分支允许本轮按要求新增提交，实际推送仍核对本轮结果。 */
 export async function deliveryApproval(
   scope: DevelopmentDelivery,
   projectId: string,

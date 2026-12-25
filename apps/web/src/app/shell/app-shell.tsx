@@ -23,6 +23,9 @@ import { openPanel, useWorkspaceOpen } from '../../features/assistant/workspace-
 import { PersonalBrowserGuard } from '../../features/browser/personal-access.tsx';
 import { WebsitePrompts } from '../../features/preview/website-prompt.tsx';
 import { tasksQuery } from '../../features/tasks/tasks.queries.ts';
+import { QuickCaptureDialog } from '../../features/workbench/quick-capture-dialog.tsx';
+import { workbenchDayQuery } from '../../features/workbench/workbench.queries.ts';
+import { localTodayDate } from '../../features/workbench/workbench-date.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { NAV_ITEMS } from '../navigation.ts';
 import { MOD_KEY, UI_PLATFORM } from '../platform.ts';
@@ -74,6 +77,7 @@ export function AppShell() {
   const [drawer, setDrawer] = useState(false);
   const [more, setMore] = useState(false);
   const [panel, setPanel] = useState<'tasks' | 'inbox'>();
+  const [captureOpen, setCaptureOpen] = useState(false);
   const open = wide ? expanded : drawer;
   useEffect(() => {
     if (wide) setDrawer(false);
@@ -88,6 +92,10 @@ export function AppShell() {
   const sessions = useSessionRail(visit);
   const count = useInboxCount();
   const activeTasks = useQuery({ ...tasksQuery(), select: (page) => page.activeCount }).data;
+  const openWorkbenchTodos = useQuery({
+    ...workbenchDayQuery(localTodayDate()),
+    select: (day) => day.todos.filter((t) => t.status !== 'done').length,
+  }).data;
   const items = usePaletteItems();
   useAssistantRequests();
   useAssistantHandoff();
@@ -137,9 +145,15 @@ export function AppShell() {
   ];
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.shiftKey) return;
+      if (e.defaultPrevented || e.isComposing || e.repeat || e.shiftKey) return;
       if (e.target instanceof Element && e.target.closest('.xterm,.monaco-editor,.cm-editor,[contenteditable="true"]'))
         return;
+      if (e.altKey && (UI_PLATFORM === Platform.Darwin ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setCaptureOpen(true);
+        return;
+      }
+      if (e.altKey) return;
       if (e.key === 'Escape' && prefs && !assistantOpen && !isOverlayOpen()) {
         if (
           e.target instanceof HTMLInputElement ||
@@ -222,6 +236,13 @@ export function AppShell() {
         {C.newConversation}
         {home && <kbd className="hint">{MOD_KEY}N</kbd>}
       </button>
+      <Link to={ROUTES.workbench} className="nav-item" onClick={visit}>
+        <Icon name="clock" />
+        {C.workbench}
+        {openWorkbenchTodos !== undefined && openWorkbenchTodos > 0 && (
+          <span className="count">{openWorkbenchTodos}</span>
+        )}
+      </Link>
       <button type="button" className="nav-item" onClick={() => tool('tasks')}>
         <Icon name="list" />
         {C.tasks}
@@ -347,6 +368,7 @@ export function AppShell() {
           )}
         </Drawer>
         <WebsitePrompts />
+        <QuickCaptureDialog open={captureOpen} onOpenChange={setCaptureOpen} />
       </div>
     </SidebarContext.Provider>
   );

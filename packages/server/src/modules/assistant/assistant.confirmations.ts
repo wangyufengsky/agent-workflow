@@ -33,7 +33,7 @@ import type { GitReviewsService } from '../git-reviews/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createCheckoutApprovals } from './assistant.checkout-approval.ts';
-import { jobFor, withinMode } from './assistant.collaboration-scope.ts';
+import { delegationFingerprint, jobFor, reusedDelegationId, withinMode } from './assistant.collaboration-scope.ts';
 import type { createCollaborationSources } from './assistant.collaboration-sources.ts';
 import { type DelegatedOperationDeps, delegatedOperation, singleGrant } from './assistant.delegated-objects.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
@@ -51,7 +51,7 @@ function toolOf({ operationId, input }: Confirmation) {
   return input.targetProjectId ? AssistantToolName.SessionSpawn : AssistantToolName.DelegateWork;
 }
 export type ConfirmationsDeps = Omit<DelegatedOperationDeps, 'reviewInScope'> & {
-  delegationProgress: (id: string, requestId: string) => unknown;
+  delegationProgress: (id: string, requestId: string, input?: Record<string, unknown>) => unknown;
   db: Db;
   unit: UnitOfWork;
   events: EventBus;
@@ -198,11 +198,6 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         scoped,
       );
       const { risk, requiresGrant } = policy(conversationId, impl.contract, input);
-      // 已分配的子会话直接返回当前状态；切换审批档位不会让同一调用再次申请或重跑。
-      if (requestId) {
-        const current = deps.delegationProgress(conversationId, requestId);
-        if (current) return current;
-      }
       const sourceSeq = conversations.requestSource(conversationId);
       const approval = await checkouts.capture(origin, impl.contract, input);
       const crossesCheckout =
@@ -219,6 +214,17 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         (delivered || (await conversations.approveOperation(conversationId, operationId, risk, input)));
       lifetime?.throwIfAborted();
       const previous = requestId === undefined ? undefined : repo.findConfirmation(requestId);
+      // 在最后一次等待后同时核对确认卡和委派，不能让并发重放借用另一项请求的审批或结果。
+      if (requestId) {
+        if (
+          previous &&
+          (previous.operationId !== operationId ||
+            delegationFingerprint(previous.input) !== delegationFingerprint(input))
+        )
+          throw reusedDelegationId();
+        const current = deps.delegationProgress(conversationId, requestId, input);
+        if (current) return current;
+      }
       if (previous && previous.status !== AssistantConfirmationStatus.Pending)
         return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
       if (!previous && approved) {

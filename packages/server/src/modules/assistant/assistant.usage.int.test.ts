@@ -11,6 +11,7 @@ import {
   deleteConversationOp,
   ErrorCode,
   getConversationOp,
+  getModelSlotsOp,
   replyAssistantPermissionOp,
   ServerEventType,
   sendAssistantMessageOp,
@@ -176,6 +177,79 @@ describe('助手真实用量与单轮时限', () => {
     await send(id);
     await t.fake.settled();
     expect((await get(id)).usage.latest?.status).toBe(AssistantTurnStatus.Failed);
+  });
+
+  it('并行权限等最后一张卡关闭才恢复计时，申请和回执重放均不增加待答数量', async () => {
+    await t.call(updateSettingsOp, { 'attempt.timeoutMinutes': 1 });
+    const id = await create();
+    await hang(id);
+    const session = t.fake.sessions.at(-1);
+    if (!session) throw new Error('Expected assistant session');
+    const ask = (permissionId: string): OpencodeEvent => ({
+      type: OpencodeEventType.PermissionAsked,
+      sessionId: session.id,
+      directory: session.directory,
+      permissionId,
+      permission: 'webfetch',
+      patterns: [`https://${permissionId}.invalid/`],
+    });
+    const reply = (permissionId: string): OpencodeEvent => ({
+      type: OpencodeEventType.PermissionReplied,
+      sessionId: session.id,
+      permissionId,
+      reply: 'reject',
+    });
+    const both = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && c.pendingPermissions.length === 2,
+    );
+    t.fake.replay([ask('first'), ask('first'), ask('second')]);
+    expect((await both).pendingPermissions.map((p) => p.permissionId)).toEqual(['first', 'second']);
+    t.fake.replay([reply('first'), reply('first')]);
+    expect((await get(id)).pendingPermissions.map((p) => p.permissionId)).toEqual(['second']);
+    clock.advance(180_000);
+    expect(t.fake.aborts).toEqual([]);
+    t.fake.replay([reply('second')]);
+    expect((await get(id)).pendingPermissions).toEqual([]);
+    clock.advance(59_999);
+    expect(t.fake.aborts).toEqual([]);
+    const stopped = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+    clock.advance(1);
+    expect((await stopped).usage.latest?.status).toBe(AssistantTurnStatus.TimedOut);
+    expect(t.fake.aborts).toHaveLength(1);
+  });
+
+  it('前一轮迟到的消息和文字不恢复当前重试中的时限或占用', async () => {
+    await t.call(updateSettingsOp, { 'attempt.timeoutMinutes': 1 });
+    const id = await create();
+    const delayed: OpencodeEvent[] = [];
+    const off = t.fake.subscribe((event) => {
+      if (
+        (event.type === OpencodeEventType.Message && event.role === 'assistant') ||
+        event.type === OpencodeEventType.TextDelta
+      )
+        delayed.push(event);
+    });
+    t.fake.enqueue(script().text('上一轮'));
+    await send(id);
+    await t.fake.settled();
+    off();
+    expect(delayed.length).toBeGreaterThan(1);
+    const retrying = waitForEvent(t.app.events, ServerEventType.AssistantTranscript, (data) =>
+      data.entries.some((entry) => entry.kind === 'system' && entry.data.detail === '服务繁忙'),
+    );
+    t.fake.enqueue(script().retry('服务繁忙').text('本轮完成'));
+    await send(id);
+    await retrying;
+    expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+    t.fake.replay(delayed);
+    expect.soft((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+    clock.advance(60 * 60_000);
+    expect.soft((await get(id)).busy).toBe(true);
+    t.fake.recoverModel();
+    await t.fake.settled();
+    expect((await get(id)).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
   });
 
   it('模型服务不可用、opencode 重试期间不计入时限，恢复后按剩余时间继续（D163）', async () => {

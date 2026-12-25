@@ -3,6 +3,12 @@ export const PERMISSIONS_COPY = {
   conversation: '对话权限',
   task: '任务权限',
   question: '如何批准操作？',
+  limited: {
+    hint: '此角色只读。更改审批档位不会开放写入、执行命令或可写委派。',
+    [PermissionMode.Ask]: '需要批准的只读操作交给你。',
+    [PermissionMode.Assisted]: '审批员核对允许的只读操作，拿不准时询问你。',
+    [PermissionMode.Full]: '只自动批准此角色范围内的新请求。',
+  },
   design: {
     label: '设计权限',
     hint: '适用于本设计之后的权限请求和章节。已出现的审批卡仍需处理。',

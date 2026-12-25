@@ -1,7 +1,14 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import {
+  assistantConversationSchema,
+  listCollaborationsOp,
+  listWorkflowsOp,
+  transferTargetOp,
+  transferTaskOp,
+} from '@aw/shared';
+import { type APIRequestContext, expect, test } from '@playwright/test';
 import { openBeside } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
@@ -33,14 +40,23 @@ test.afterEach(async ({ request }) => {
 
 test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex', 'assistant.alwaysAllow': [] }));
 
+async function bugfixWorkflow(request: APIRequestContext) {
+  const response = await request.get(`${API_BASE}/workflows`, { headers: AUTH });
+  const bugfix = listWorkflowsOp.output.parse(await response.json()).items.find((w) => w.key === 'bugfix');
+  if (!bugfix) throw new Error('no bugfix workflow');
+  return bugfix;
+}
+
+async function renameConversation(request: APIRequestContext, id: string, title: string) {
+  await expect(
+    await request.patch(`${API_BASE}/assistant/conversations/${id}`, { headers: AUTH, data: { title } }),
+  ).toBeOK();
+}
+
 test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ page, request }) => {
   const project = await createProject(request, null);
   hangingProjectId = project.id;
-  const workflows: { items: { id: string; key: string }[] } = await (
-    await request.get(`${API_BASE}/workflows`, { headers: AUTH })
-  ).json();
-  const bugfix = workflows.items.find((w) => w.key === 'bugfix');
-  if (bugfix === undefined) throw new Error('no bugfix workflow');
+  const bugfix = await bugfixWorkflow(request);
   await queueAssistantTurn(request, [
     deferredAppTool('tasks_create', {
       projectId: project.id,
@@ -70,6 +86,14 @@ test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ 
   await expect(panel.getByRole('button', { name: '会话项目' })).toHaveAccessibleDescription(project.name);
   await expect(panel.getByTestId('assistant-user-message')).toHaveCount(0);
   await panel.getByLabel('发给助手的消息').fill('帮我修一下：助手开的任务：退款金额少算了运费');
+  const created = page
+    .waitForResponse((r) => r.url() === `${API_BASE}/assistant/conversations` && r.request().method() === 'POST')
+    .then(async (r) => assistantConversationSchema.parse(await r.json()));
+  const first = page.waitForResponse(
+    async (r) =>
+      r.url().includes('/assistant/collaborations?id=') &&
+      r.url() === `${API_BASE}/assistant/collaborations?id=${(await created).id}`,
+  );
   await panel.getByLabel('发给助手的消息').press('ControlOrMeta+Enter');
   await expect(panel.getByTestId('assistant-user-message')).toHaveText('帮我修一下：助手开的任务：退款金额少算了运费');
 
@@ -82,9 +106,38 @@ test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ 
   await expect(card).toContainText('流程修 Bug');
   await expect(card).not.toContainText(project.id);
   await expect(card).not.toContainText('workflowId');
-  await card.getByRole('button', { name: '确认', exact: true }).click();
-  await expect(card).toContainText('已执行');
-  await expect(panel).toContainText('任务已经开始了。');
+  // 首读已缓存空摘要。先触发一次空摘要刷新，等任务创建后再放回，让新摘要最后到达。
+  const summary = await first;
+  expect(listCollaborationsOp.output.parse(await summary.json()).items).toEqual([]);
+  const empty = Promise.withResolvers<void>();
+  const task = Promise.withResolvers<void>();
+  const releaseEmpty = Promise.withResolvers<void>();
+  const releaseTask = Promise.withResolvers<void>();
+  await page.route(summary.url(), async (route) => {
+    const response = await route.fetch();
+    const { items } = listCollaborationsOp.output.parse(await response.json());
+    (items.length ? task : empty).resolve();
+    await (items.length ? releaseTask : releaseEmpty).promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await renameConversation(request, (await created).id, '退款金额');
+    await empty.promise;
+    await card.getByRole('button', { name: '确认', exact: true }).click();
+    await expect(card).toContainText('已执行');
+    await expect(panel).toContainText('任务已经开始了。');
+    await task.promise;
+    const late = page.waitForResponse(summary.url());
+    releaseEmpty.resolve();
+    await (await late).finished();
+    await expect(
+      panel.locator('[aria-busy="true"]').filter({ hasText: '助手开的任务：退款金额少算了运费' }),
+    ).toBeVisible();
+    await expect(panel.getByTestId('entity-card').getByRole('button', { name: '打开' })).toHaveCount(0);
+  } finally {
+    releaseEmpty.resolve();
+    releaseTask.resolve();
+  }
 
   // The produced task shows as a navigation card whose status follows the task (D66).
   const taskCard = panel.getByTestId('entity-card');
@@ -94,6 +147,56 @@ test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ 
   await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/);
   await expect(page.getByRole('heading', { name: '助手开的任务：退款金额少算了运费' })).toBeVisible();
   await expect(panel).toBeVisible();
+});
+
+test('刷新协作摘要时已关联的任务卡和无来源旧卡都保持可用', async ({ page, request }) => {
+  const { id: projectId } = await createProject(request, null);
+  const { id: workflowId } = await bugfixWorkflow(request);
+  const chat = await request.post(`${API_BASE}/assistant/conversations`, { headers: AUTH, data: { projectId } });
+  const { id } = assistantConversationSchema.parse(await chat.json());
+  const transfer = `${API_BASE}/assistant/task-transfers`;
+  const preview = await request.get(`${transfer}/target`, { headers: AUTH, params: { id, projectId, workflowId } });
+  const { revision } = transferTargetOp.output.parse(await preview.json());
+  const draft = async (requirement: string) => {
+    const response = await request.post(transfer, {
+      headers: AUTH,
+      data: {
+        source: { id, requestId: requirement, revision, skills: [], workspaceFiles: [] },
+        task: { projectId, workflowId, requirement, start: false },
+      },
+    });
+    return transferTaskOp.output.parse(await response.json());
+  };
+  const linked = await draft('已关联的任务');
+  const legacy = await draft('旧版留下的任务');
+  // 只模拟旧任务没有来源关系，消息、任务详情和另一张卡的摘要均取自真实后端。
+  const received = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let refreshing = false;
+  await page.route(`${API_BASE}/assistant/collaborations?id=${id}`, async (route) => {
+    const response = await route.fetch();
+    const { items } = listCollaborationsOp.output.parse(await response.json());
+    if (refreshing) {
+      received.resolve();
+      await release.promise;
+    }
+    await route.fulfill({ json: { items: items.filter((item) => item.id !== legacy.id) } });
+  });
+  await page.goto(`/?conversation=${id}`);
+  const cards = page.getByTestId('home-messages').getByTestId('entity-card');
+  const open = (title: string) => cards.filter({ hasText: title }).getByRole('button', { name: '打开' });
+  await expect(open(legacy.title)).toBeVisible();
+  await expect(open(linked.title)).toBeVisible();
+  refreshing = true;
+  try {
+    await renameConversation(request, id, '查看历史任务');
+    await received.promise;
+    await expect(open(linked.title)).toBeEnabled();
+    await open(legacy.title).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks/${legacy.id}$`));
+  } finally {
+    release.resolve();
+  }
 });
 
 test('助手只预填需求也进入可提交的任务表单', async ({ page, request }) => {
@@ -321,11 +424,7 @@ test('J25 主页：让助手开始任务 → 主页上的确认卡片 → 导航
   request,
 }) => {
   const project = await createProject(request, null);
-  const workflows: { items: { id: string; key: string }[] } = await (
-    await request.get(`${API_BASE}/workflows`, { headers: AUTH })
-  ).json();
-  const bugfix = workflows.items.find((w) => w.key === 'bugfix');
-  if (bugfix === undefined) throw new Error('no bugfix workflow');
+  const bugfix = await bugfixWorkflow(request);
   const requirement = '主页开的任务：登录页记不住密码';
   hangingProjectId = project.id;
   await queueAssistantTurn(request, [

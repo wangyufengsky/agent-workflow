@@ -4,7 +4,6 @@ import {
   DevelopmentRole,
   DevelopmentWorkspaceStatus,
   deleteDevelopmentAgentOp,
-  listDevelopmentAgentsOp,
   listExternalMcpOp,
   type SaveDevelopmentAgent,
   saveDevelopmentAgentOp,
@@ -15,14 +14,13 @@ import { callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
-import { ModelEffortField } from '../../components/model-effort-field.tsx';
 import { ASSISTANT_SETTINGS_COPY } from '../../copy/assistant.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { DEVELOPMENT_COPY as C } from '../../copy/development.ts';
-import { environmentQuery } from '../onboarding/environment.queries.ts';
-import { usableModels } from '../onboarding/usable-models.ts';
 import { conversationsQuery, useUpdateConversation } from './assistant.queries.ts';
+import { delegationsQuery } from './collaboration.queries.ts';
 import s from './development.module.css';
+import { developmentAgentsQuery, useDevelopmentModel } from './development-options.tsx';
 
 function AgentForm({
   draft,
@@ -36,16 +34,17 @@ function AgentForm({
   saved: () => void;
 }) {
   const [v, set] = useState(draft);
-  const env = useQuery(environmentQuery);
-  const models = usableModels(env.data?.models.available ?? [], v.projectId ?? null);
-  const key = v.modelPreference?.model;
-  const selected = models.find((m) => `${m.providerId}/${m.modelId}` === key);
+  const model = useDevelopmentModel(v.projectId ?? null, v.modelPreference, (modelPreference) =>
+    set({ ...v, modelPreference }),
+  );
   const save = useMutation({ mutationFn: () => callOperation(saveDevelopmentAgentOp, v), onSuccess: saved });
   return (
     <form
       className={s.content}
       onSubmit={(e) => {
         e.preventDefault();
+        // 弹窗通过 Portal 打开，提交事件仍会冒泡到工作环境所在的消息表单。
+        e.stopPropagation();
         save.mutate();
       }}
     >
@@ -96,36 +95,7 @@ function AgentForm({
         {C.prompt}
         <textarea className="input" rows={4} value={v.prompt} onChange={(e) => set({ ...v, prompt: e.target.value })} />
       </label>
-      <label className="field">
-        {C.model}
-        <select
-          className="select"
-          value={key ?? ''}
-          onChange={(e) =>
-            set({ ...v, modelPreference: e.target.value ? { model: e.target.value, variant: null } : null })
-          }
-        >
-          <option value="">{C.defaultModel}</option>
-          {key && !selected && (
-            <option value={key} disabled>
-              {key}
-            </option>
-          )}
-          {models.map((m) => (
-            <option key={`${m.providerId}/${m.modelId}`} value={`${m.providerId}/${m.modelId}`}>
-              {m.name} · {m.providerId}
-            </option>
-          ))}
-        </select>
-      </label>
-      {selected && (
-        <ModelEffortField
-          model={selected}
-          value={v.modelPreference}
-          onChange={(pref) => set({ ...v, modelPreference: pref })}
-        />
-      )}
-      {env.isError && <ErrorState error={env.error} onRetry={() => void env.refetch()} />}
+      {model.fields}
       {save.isError && <ErrorState error={save.error} />}
       <div className={s.row}>
         <Button onClick={cancel}>{COMMON_COPY.cancel}</Button>
@@ -133,7 +103,7 @@ function AgentForm({
           type="submit"
           variant="primary"
           pending={save.isPending}
-          disabled={!v.name.trim() || !v.description.trim() || (!!key && !selected)}
+          disabled={!v.name.trim() || !v.description.trim() || model.unavailable}
         >
           {COMMON_COPY.save}
         </Button>
@@ -178,8 +148,9 @@ export function AgentDialog({
   const client = useQueryClient();
   const [draft, edit] = useState<SaveDevelopmentAgent>();
   const [confirm, ask] = useState<string>();
-  const queryKey = ['development', 'agents', projectId];
-  const list = useQuery({ queryKey, queryFn: () => callOperation(listDevelopmentAgentsOp, { projectId }) });
+  const list = useQuery(developmentAgentsQuery(projectId));
+  const jobs = useQuery(delegationsQuery(c.id));
+  const writer = jobs.data?.items.some((job) => job.role === DevelopmentRole.Build && job.finishedAt === null);
   const update = useUpdateConversation();
   const refresh = async () => {
     await Promise.all([
@@ -224,6 +195,9 @@ export function AgentDialog({
         {list.isPending && COMMON_COPY.loading}
         {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
         {c.busy && <span role="status">{C.pending}</span>}
+        {writer && <span role="status">{C.activeWriter}</span>}
+        {c.delegationParentId && <span className="hint">{C.inheritedMode}</span>}
+        {jobs.isError && <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} />}
         {list.data?.items.map((a) => {
           const active = a.id === c.agent?.id;
           return (
@@ -233,7 +207,7 @@ export function AgentDialog({
                 <small>{a.builtin ? C.builtin : a.projectId ? C.local : C.personal}</small>
                 <Button
                   size="sm"
-                  disabled={active || c.busy || update.isPending}
+                  disabled={active || c.busy || update.isPending || (writer && a.role !== DevelopmentRole.Build)}
                   onClick={() => update.mutate({ id: c.id, agentId: a.id }, { onSuccess: close })}
                 >
                   {active ? C.current : C.chooseAgent}
@@ -241,7 +215,7 @@ export function AgentDialog({
               </div>
               {a.builtin ? C.about[a.role] : a.description}
               <small className="hint">
-                {C.names[a.role]} · {a.modelPreference?.model ?? C.defaultModel} {a.modelPreference?.variant}
+                {C.mode(a.role)} · {a.modelPreference?.model ?? C.defaultModel} {a.modelPreference?.variant}
               </small>
               <details>
                 <summary>{C.tools}</summary>

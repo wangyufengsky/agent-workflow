@@ -136,7 +136,10 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const memory = createAssistantMemory(deps);
   const memoryCandidates = createMemoryCandidatesService({ ...deps, memory });
   const memoryOperations = assistantMemoryOperations(memory, memoryCandidates);
-  const workspaceTools = createWorkspaceTools(deps);
+  const workspaceTools = createWorkspaceTools(deps, (id): string => {
+    conversations.workspaceOf(id);
+    return conversations.runDirectory(id);
+  });
   const conversations = createAssistantService({
     workspaceRules: workspaceTools.rules,
     preloadGuide: (c, name, bytes): string => registry.preload(c, name, bytes),
@@ -367,6 +370,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       builtin: () => deps.skills.catalog().builtin,
       recordOf: conversations.recordOf,
       toolScope: conversations.toolScope,
+      acceptToolInput: conversations.acceptToolInput,
       rejectAppCall: conversations.rejectAppCall,
       executeAppCall: conversations.executeAppCall,
     },

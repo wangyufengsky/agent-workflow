@@ -12,7 +12,7 @@ import {
   updateConversationOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -29,6 +29,18 @@ const send = (id: string, text: string) =>
   t.call(sendAssistantMessageOp, { id, text, context: { page: AssistantPage.Home, params: {} } });
 const get = async (id: string) => (await t.call(getConversationOp, { id })).body;
 
+it('准备首条消息期间改名，自动标题不覆盖手动标题', async () => {
+  const { id } = (await t.call(createConversationOp, {})).body;
+  const create = t.fake.createSession.bind(t.fake);
+  vi.spyOn(t.fake, 'createSession').mockImplementationOnce(async (input) => {
+    expect((await t.call(updateConversationOp, { id, title: '手动标题' })).status).toBe(200);
+    return create(input);
+  });
+  expect((await send(id, '首条消息')).status).toBe(200);
+  await t.fake.settled();
+  expect((await get(id)).title).toBe('手动标题');
+});
+
 it('按入队时的选择派发，切换只改变这个对话的下一轮，模型移除后不改发', async () => {
   await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
   const other = (await t.call(createConversationOp, {})).body.id;
@@ -41,7 +53,7 @@ it('按入队时的选择派发，切换只改变这个对话的下一轮，模�
   );
   await send(other, '开始');
   await active;
-  expect((await send(id, '排队')).body.queuePosition).toBe(1);
+  expect((await send(id, '排队')).body).toMatchObject({ queuePosition: 1, title: '排队' });
   await t.call(updateConversationOp, { id, modelPreference: second });
   const end = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
   await t.call(abortAssistantOp, { id: other });
@@ -105,9 +117,12 @@ it('绑定项目不改变通用助手运行目录。全局模型或档位不再�
   await t.call(updateSettingsOp, { 'ai.defaultModel': 'local/repo' });
   expect((await send(id, '项目独有模型')).body).toMatchObject({ error: { code: ErrorCode.AssistantModelUnavailable } });
   expect(t.fake.prompts).toHaveLength(0);
+  expect.soft((await get(id)).title).toBe('');
+  expect.soft((await t.call(searchConversationsOp, { q: '项目独有模型', offset: 0 })).body.items).toEqual([]);
   await t.call(updateSettingsOp, { 'ai.defaultModel': first.model, 'ai.defaultEffort': first });
   expect((await send(id, '全局模型')).status).toBe(200);
   await t.fake.settled();
+  expect((await get(id)).title).toBe('全局模型');
   expect((await get(id)).usage.latest).toMatchObject(first);
   expect(t.fake.prompts.at(-1)?.directory).toBe(t.app.services.assistant.filesDir(id));
   t.fake.models[0]?.variants?.splice(0);

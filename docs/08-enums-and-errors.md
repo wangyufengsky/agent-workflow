@@ -548,7 +548,7 @@ class AppError extends Error {
 | `ASSISTANT_CONVERSATION_NOT_FOUND` | 404 | |
 | `ASSISTANT_SOURCE_WRITE_FAILED` | 500 | 来源对话记录无法写入，本次问答或文稿未创建。检查空间与写入权限后再提交 |
 | `ASSISTANT_CONFIRMATION_NOT_FOUND` | 404 | |
-| `ASSISTANT_BUSY` | 409 | 助手正在回复时又发来消息（先等它结束或停止它） |
+| `ASSISTANT_BUSY` | 409 | 助手忙碌时再次发送。若 `details.reason` 为 `delivery_stopped`，表示开发或交付准备已经中止，消息未发出 |
 | `MODEL_SLOTS_FULL` | 409 | 模型额度用满或有请求在排队时，可有可无的模型调用（桌宠碎碎念）这次跳过，不排队（D186） |
 | `ASSISTANT_CONTEXT_CHANGED` | 409 | 关联等待期间当前预览或对话已切换；该消息尚未发送，保留草稿供用户确认后重试 |
 | **批量任务（v1.1）** | | |
@@ -859,3 +859,5 @@ class AppError extends Error {
 `GitCheckoutKind` 定义在 `enums/git.ts`。`main` 为登记的项目主目录，`workspace` 必须带所属项目可用的助手工作区 ID。选错项目、换目录、改变待批范围及受保护的分支切换沿用 `ASSISTANT_WORKSPACE_UNAVAILABLE`，争用写权沿用 `ASSISTANT_WORKSPACE_BUSY`。
 
 - 主会话内置方法对当前角色不可见时，手选发送返回 `SKILL_ASSISTANT_DISABLED`（409），不会先写用户消息或启动回合。模型按名称探查无权使用的方法仍返回 `MCP_TOOL_NOT_ALLOWED`。
+
+- 子树合回预检的 `blocked` 是这次检查的原因。占用、越权、目标失效、冲突和已应用分别为 `busy`、`scope`、`unavailable`、`conflict`、`present`。追问等待由现有回合与委派结果推导。业务错误继续使用 `ASSISTANT_WORKSPACE_BUSY`、`ASSISTANT_DELEGATION_SCOPE`、`ASSISTANT_WORKSPACE_UNAVAILABLE` 和 `ASSISTANT_PEER_TURN_LIMIT` 等。

@@ -17,6 +17,8 @@ import {
   listConversationsOp,
   listDelegationsOp,
   MAX_AUTO_PEER_TURNS,
+  MCP_CALL_ARG,
+  MCP_SESSION_ARG,
   openDevelopmentConversationOp,
   PermissionMode,
   DevelopmentRole as Role,
@@ -35,6 +37,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject, createTask } from '../../../test/helpers/tasks.ts';
 import { listWorktrees } from '../git/index.ts';
 import { OpencodeEventType } from '../opencode/index.ts';
@@ -154,6 +157,22 @@ it.each([false, true])('委派结束后用户单独找子会话，不覆盖结�
   expect(chat(id)).toMatchObject({ busy: false, usage: { turns: 2 } });
 });
 
+it.each([null, '已发送给上级'])('主动回复后，委派留存父级实际收到的结论，忽略收尾文字 %s', async (closing) => {
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, spawn()));
+  const child = script().callAppTool(Tool.SessionSend, {
+    targetSessionId: id,
+    message: '旧版唯一字段是 legacy_id',
+    expectReply: false,
+  });
+  if (closing) child.text(closing);
+  t.fake.enqueue(child);
+  await ask();
+  await idle(id, 2);
+  const { messages } = await links();
+  expect(messages).toMatchObject([{ outgoing: true }, { outgoing: false, content: '旧版唯一字段是 legacy_id' }]);
+  expect(await delegation()).toMatchObject({ outcome: Status.Completed, result: '旧版唯一字段是 legacy_id' });
+});
+
 it('同一时刻的追问只回传一次，补充后下一轮仍自动回送最终答案', async () => {
   const ready = paused();
   t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, spawn()));
@@ -229,6 +248,57 @@ it('自动往返到十轮即明确拒绝，用户重新发起后可再次联系'
   await ask();
   await idle(peer, 1 + MAX_AUTO_PEER_TURNS / 2);
   expect(t.fake.toolCalls.at(-1)).toMatchObject({ isError: false, result: { delivered: true } });
+});
+
+it('同一次 session_send 并发重放及重启后重放只投递一次，拒绝改内容、收件方或追问标记', async () => {
+  const peer = await other();
+  const alternate = await other();
+  const input = { targetSessionId: peer, message: '调查结果', expectReply: false };
+  async function openSender() {
+    t.fake.enqueue(script().hang());
+    await ask();
+    const sessionId = t.fake.prompts.at(-1)?.sessionId;
+    if (!sessionId) throw new Error('Expected an active sender');
+    const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+    return {
+      send: (extra: Record<string, unknown> = {}) =>
+        callTool(mcp, Tool.SessionSend, {
+          [MCP_SESSION_ARG]: sessionId,
+          [MCP_CALL_ARG]: 'send-a',
+          ...input,
+          ...extra,
+        }),
+      close: () => mcp.close(),
+    };
+  }
+  const first = await openSender();
+  const [one, two] = await Promise.all([first.send(), first.send()]).finally(first.close);
+  expect(one.body).toMatchObject({ delivered: true, targetSessionId: peer });
+  expect(two.body.messageId).toBe(one.body.messageId);
+  expect((await links()).messages).toHaveLength(1);
+  expect(chat(peer).queuePosition).toBe(1);
+  const { dataDir, fake } = t;
+  await t.close();
+  t = await createTestApp({ dataDir, fake, clock: createFakeClock() });
+  await idle(peer, 1);
+  const resumed = await openSender();
+  try {
+    expect((await resumed.send()).body.messageId).toBe(one.body.messageId);
+    for (const change of [{ message: '另一项工作' }, { targetSessionId: alternate }, { expectReply: true }])
+      expect(await resumed.send(change)).toMatchObject({ isError: true, body: { code: ErrorCode.McpToolNotAllowed } });
+    expect((await links()).messages).toHaveLength(1);
+    expect(chat(peer)).toMatchObject({ busy: false, usage: { turns: 1 } });
+    expect(chat(alternate).usage.turns).toBe(0);
+    // 下一次原生调用可以发送相同正文，去重只以实际调用为界。
+    const fresh = await resumed.send({ [MCP_CALL_ARG]: 'send-b' });
+    expect(fresh.body).toMatchObject({ delivered: true, targetSessionId: peer });
+    expect(fresh.body.messageId).not.toBe(one.body.messageId);
+    const legacy = await resumed.send({ [MCP_CALL_ARG]: undefined });
+    expect(legacy.body).toMatchObject({ delivered: true, targetSessionId: peer });
+    expect((await links()).messages).toHaveLength(3);
+  } finally {
+    await resumed.close();
+  }
 });
 
 it('即使父会话是完全授权，跨项目 Build 也要用户确认后才创建独立工作树', async () => {

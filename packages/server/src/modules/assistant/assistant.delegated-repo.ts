@@ -16,8 +16,9 @@ import {
 } from './assistant.collaboration.table.ts';
 import { assistantWorkspacesTable as workspaces } from './assistant.development.table.ts';
 import type { Conversation } from './assistant.repo.ts';
+import { assistantConversationsTable as parents } from './assistant.table.ts';
 
-/** 旧委派没有 targetProjectId。父会话删除或委派完成后仍按子会话和原登记目录核对。 */
+/** 父会话删除时会清空委派卡。仅此时按子会话自身绑定的工作区核对，不恢复卡片内容。 */
 export function delegatedWorkspace(db: DbExecutor, c: Conversation) {
   if (!c.projectId || !c.workspaceId) return;
   return db
@@ -29,13 +30,17 @@ export function delegatedWorkspace(db: DbExecutor, c: Conversation) {
       conversationId: jobs.childId,
     })
     .from(jobs)
-    .innerJoin(workspaces, eq(jobs.directory, workspaces.directory))
+    .innerJoin(workspaces, eq(workspaces.id, c.workspaceId))
+    .leftJoin(parents, eq(parents.id, jobs.parentId))
     .where(
       and(
         eq(jobs.childId, c.id),
-        eq(workspaces.id, c.workspaceId),
         eq(workspaces.projectId, c.projectId),
         isNull(workspaces.releasedAt),
+        or(
+          eq(jobs.directory, workspaces.directory),
+          and(isNull(parents.id), eq(jobs.directory, ''), isNull(jobs.checkout), isNull(jobs.targetProjectId)),
+        ),
         or(isNull(jobs.targetProjectId), eq(jobs.targetProjectId, c.projectId)),
       ),
     )

@@ -2,11 +2,12 @@ import { z } from 'zod';
 import { MCP_ASSISTANT_TOOL_PREFIX } from '../../constants/opencode.ts';
 import { AssistantToolName, assistantTurnStatusSchema, externalMcpStatusSchema } from '../../enums/assistant.ts';
 import { deckStatusSchema } from '../../enums/deck.ts';
-import { DevelopmentRole } from '../../enums/development.ts';
+import { DevelopmentRole, DevelopmentWorkspaceKind } from '../../enums/development.ts';
 import { EntityKind } from '../../enums/entity.ts';
 import { knowledgeTurnStatusSchema } from '../../enums/knowledge.ts';
 import { taskStatusSchema } from '../../enums/task.ts';
 import { errorCodeSchema } from '../../errors/codes.ts';
+import { workspaceChangesSchema } from './assistant-workbench.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 import { questionPayloadSchema } from './inbox.ts';
 
@@ -27,7 +28,7 @@ export const workReferenceSchema = z.discriminatedUnion('kind', [
 ]);
 export type WorkReference = z.infer<typeof workReferenceSchema>;
 
-export const delegationInputSchema = z.object({
+export const delegationInputSchema = z.strictObject({
   id: key,
   requestId: key,
   goal: key,
@@ -39,11 +40,40 @@ export const delegationInputSchema = z.object({
   attachmentIds: attachmentIdsSchema.optional(),
 });
 export type DelegationInput = z.infer<typeof delegationInputSchema>;
+const delegationDestinationSchema = z.strictObject({
+  projectId: key,
+  workspaceId: key.nullable(),
+});
+const checkout = delegationDestinationSchema.extend({
+  directory: key,
+  kind: z.enum(DevelopmentWorkspaceKind),
+  branch: key.nullable(),
+  head: key.nullable(),
+});
+/** 服务端授权时保存的定位信息。模型工具与管理创建请求都不能指定。 */
+const delegationSource = checkout.extend({ revision: key });
+export type DelegationSource = z.infer<typeof delegationSource>;
+export const delegationChangesSchema = workspaceChangesSchema.extend({
+  baseSha: key,
+  target: checkout.extend({ projectName: key }).nullable(),
+  revision: key.nullable(),
+  blocked: z.enum(['unavailable', 'busy', 'conflict', 'scope', 'present']).nullable(),
+});
+export type DelegationChanges = z.infer<typeof delegationChangesSchema>;
+export const applyDelegationSchema = z.strictObject({
+  id: key,
+  delegationId: key,
+  release: z.boolean().optional(),
+  target: delegationDestinationSchema.optional(),
+  revision: key.optional(),
+});
+export type ApplyDelegation = z.infer<typeof applyDelegationSchema>;
 /** 仅 MCP 委派与确认卡携带目标项目、跨项目标记和原消息定位。 */
 export const delegationCallSchema = delegationInputSchema.extend({
   sourceSeq: z.int().positive().optional(),
   targetProjectId: key.optional(),
   crossProject: z.boolean().optional(),
+  delegationSource: delegationSource.optional(),
   title: key.optional(),
 });
 export const sessionMessageSchema = z.object({
@@ -70,6 +100,7 @@ export const delegationSchema = z.object({
   isolated: z.boolean(),
   workspaceId: key.nullable().optional(),
   workspaceReleased: z.boolean().optional(),
+  direct: z.boolean().optional(),
   createdAt: z.number(),
   finishedAt: z.number().nullable(),
   outcome: assistantTurnStatusSchema.nullable(),
@@ -89,6 +120,7 @@ export const workspaceToolsSchema = z.object({
   directory: key,
   shared: z.array(z.object({ id: key, title: z.string() })),
   canEnable: z.boolean(),
+  unavailableGrants: z.array(key).optional(),
   servers: z.array(
     z.object({
       name: key,
@@ -96,6 +128,8 @@ export const workspaceToolsSchema = z.object({
       status: externalMcpStatusSchema,
       error: z.string().optional(),
       enabled: z.boolean(),
+      hasGrant: z.boolean().optional(),
+      needsReenable: z.boolean().optional(),
       tools: workspaceToolNamesSchema.optional(),
       allowed: workspaceToolNamesSchema.optional(),
       blocked: z.array(z.object({ tool: key, other: key, reason: z.enum(['conflict', 'list']) })).optional(),

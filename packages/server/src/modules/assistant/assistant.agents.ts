@@ -3,7 +3,7 @@ import { AppError, type DevelopmentAgentDTO, DevelopmentRole, ErrorCode, type Sa
 import type { DbExecutor } from '../../core/db/database.ts';
 import { developmentPermissionRules } from '../opencode/index.ts';
 import { roleMayCall } from './assistant.capabilities.ts';
-import { assertDelegationScope } from './assistant.collaboration-scope.ts';
+import { assertScopeChange } from './assistant.collaboration-scope.ts';
 import type { DevelopmentRepo } from './assistant.development.repo.ts';
 import type { Conversation } from './assistant.repo.ts';
 import { builtinGuideNames } from './assistant.tool-guides.ts';
@@ -79,7 +79,7 @@ export function createDevelopmentAgents(
       )
         throw denied(id);
       if (owners.length)
-        assertDelegationScope(
+        assertScopeChange(
           db,
           owners.map((owner) => owner.id),
           input.role,

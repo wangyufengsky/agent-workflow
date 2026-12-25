@@ -35,8 +35,8 @@ test('J24 同一基准下分开查看主目录和隔离工作区，重新审查�
     data: { projectId: project.id, kind: DevelopmentWorkspaceKind.Isolated, branch },
   });
   expect(created.ok(), await created.text()).toBe(true);
-  const { id, workspace } = assistantConversationSchema.parse(await created.json());
-  ownConversation(id);
+  const { workspace, id: conversationId } = assistantConversationSchema.parse(await created.json());
+  ownConversation(conversationId);
   if (!workspace) throw new Error('Missing test workspace');
   writeFileSync(
     join(project.repoPath, file),

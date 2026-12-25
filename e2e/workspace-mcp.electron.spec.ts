@@ -102,6 +102,36 @@ test('已连接的 MCP 在清单失败时提示重新检查，修正后可授权
     await reports.getByRole('button', { name: '在此对话启用' }).click();
     await expect(reports).toContainText('read_report · 本对话已授权');
     await expect(calendar).toContainText('today · 本对话已授权');
+
+    // 保持工具页打开。另一入口切换到 Plan 时可以撤销自己的授权，但不能启用服务。
+    const switchRole = async (agentId: string) => {
+      await expect(
+        await request.patch(`${api}/assistant/conversations/${id}`, { headers, data: { agentId } }),
+      ).toBeOK();
+    };
+    await switchRole('plan');
+    await expect(reports).toContainText('本对话保留了授权，当前不可用');
+    await expect(reports).toContainText('read_report · 当前不可用');
+    await expect(reports).not.toContainText('本对话未授权');
+    await expect(reports.getByRole('button', { name: '在此对话启用' })).toHaveCount(0);
+    const revoke = reports.getByRole('button', { name: '在此对话停用' });
+    await expect(revoke).toBeEnabled();
+    for (const theme of [ThemeId.Default, ThemeId.Codex]) {
+      await expect(await request.patch(`${api}/settings`, { headers, data: { 'ui.theme': theme } })).toBeOK();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await reports.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath(`saved-grant-${theme}.png`),
+        animations: 'disabled',
+        scale: 'css',
+      });
+    }
+    await revoke.click();
+    await expect(revoke).toHaveCount(0);
+    await switchRole('build');
+    await expect(reports.getByRole('button', { name: '在此对话启用' })).toBeEnabled();
+    await expect(reports).toContainText('read_report · 本对话未授权');
+    await expect(calendar).toContainText('today · 本对话已授权');
   } finally {
     await app.close();
   }

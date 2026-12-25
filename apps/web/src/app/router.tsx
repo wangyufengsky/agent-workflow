@@ -97,6 +97,7 @@ const KnowledgeHistoryPage = lazyRouteComponent(
   'KnowledgeHistoryPage',
 );
 const MemoryPage = lazyRouteComponent(() => import('../features/assistant/memory-page.tsx'), 'MemoryPage');
+const WorkbenchPage = lazyRouteComponent(() => import('../features/workbench/workbench-page.tsx'), 'WorkbenchPage');
 const NodePage = lazyRouteComponent(() => import('../features/node-detail/node.page.tsx'), 'NodePage');
 const EnvironmentPage = lazyRouteComponent(
   () => import('../features/onboarding/onboarding.page.tsx'),
@@ -561,6 +562,7 @@ const routeTree = rootRoute.addChildren([
   pptPrintRoute,
   shellRoute.addChildren([
     homeRoute,
+    page(ROUTES.workbench, WorkbenchPage),
     tasksRoute,
     taskRoute,
     nodeRoute,

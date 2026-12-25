@@ -491,3 +491,38 @@ stateDiagram-v2
   interrupted --> [*]
 ```
 <!-- /fsm:projectModuleRun -->
+
+## 17. 委派与单轮的关系
+
+委派复用 §14 的回合结果。子会话发出追问后，单轮可正常结束并释放模型名额，委派继续等待。只有原派发、收到父级答复、用户直接补充或显式向父级发送结果的回合才结算仍未完结的委派。独立来信或定时唤醒不改变追问的等待状态。主动回复保存已送达的正文，自动回复与委派终态一起提交。中断不重做已经接收的输入。停止整组经过已结束的中间节点，子孙清理时不重新唤醒组内会话。旧版委派完成时仍把结果留给下一次父会话输入。
+
+## 18. 个人工作台待办（58 §4.2）
+
+<!-- fsm:workbenchTodo 由 pnpm gen:fsm-docs 生成，勿手改 -->
+```mermaid
+stateDiagram-v2
+  [*] --> todo
+  todo --> doing: start
+  todo --> done: complete
+  todo --> snoozed: snooze
+  doing --> todo: pause
+  doing --> done: complete
+  doing --> snoozed: snooze
+  done --> todo: reopen
+  snoozed --> done: complete
+  snoozed --> todo: reopen
+```
+<!-- /fsm:workbenchTodo -->
+
+## 19. 个人工作台报告（58 §4.2）
+
+只有 `draft` 状态允许 AI 重排或覆写；`finalized` 报告需先 `reopen` 回到草稿或另存新草稿。
+
+<!-- fsm:workbenchReport 由 pnpm gen:fsm-docs 生成，勿手改 -->
+```mermaid
+stateDiagram-v2
+  [*] --> draft
+  draft --> finalized: finalize
+  finalized --> draft: reopen
+```
+<!-- /fsm:workbenchReport -->

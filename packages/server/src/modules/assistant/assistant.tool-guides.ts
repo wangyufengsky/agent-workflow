@@ -23,13 +23,14 @@ import type {
   GuideTool,
   ToolGuideScope,
 } from './assistant.tool-guides.types.ts';
+import { WORKBENCH_GUIDES } from './assistant.tool-guides.workbench.ts';
 
 export type { GuideDescription, GuideSearchResult, ToolGuideScope } from './assistant.tool-guides.types.ts';
 
 /** 单次目录回复的上限。整组超出时只给入口，每项定义仍必须能按短名取回。 */
 export const TOOL_GUIDE_MAX_BYTES = 32 * 1024;
 
-const DEFINITIONS = [...CODE_GUIDES, ...TASKS_GUIDES, ...DOCUMENTS_GUIDES, ...APP_GUIDES];
+const DEFINITIONS = [...CODE_GUIDES, ...TASKS_GUIDES, ...DOCUMENTS_GUIDES, ...APP_GUIDES, ...WORKBENCH_GUIDES];
 
 function nameOf(member: GuideMember) {
   return typeof member === 'string' ? member : assistantToolName(member.id);

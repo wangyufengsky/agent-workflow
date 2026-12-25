@@ -30,6 +30,8 @@ import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createDevelopmentAgents } from './assistant.agents.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
+import { hasActiveDelegation, jobFor } from './assistant.collaboration-scope.ts';
+import { assertDelegatedCheckout } from './assistant.delegation-checkout.ts';
 import { createDevelopmentRepo, type WorkspaceRecord } from './assistant.development.repo.ts';
 import { projectConfigSources } from './assistant.project-config.ts';
 import type { Conversation } from './assistant.repo.ts';
@@ -138,7 +140,12 @@ export function createDevelopment(
     return {
       delegations: new Map(
         db
-          .select({ childId: jobs.childId, parentId: jobs.parentId, finishedAt: jobs.finishedAt })
+          .select({
+            childId: jobs.childId,
+            parentId: jobs.parentId,
+            finishedAt: jobs.finishedAt,
+            targetProjectId: jobs.targetProjectId,
+          })
           .from(jobs)
           .all()
           .map((j) => [j.childId, j]),
@@ -216,8 +223,19 @@ export function createDevelopment(
     };
   };
 
+  // 活动委派在出队后仍可能等模型、等授权或继续派发。再次定位时不能把另一分支当作原授权。
+  async function resolveForConversation(origin: Pick<Conversation, 'id'>, projectId: string, workspaceId?: string) {
+    const current = await resolveCheckout(projectId, workspaceId);
+    if (workspaceId) {
+      const job = jobFor(db, origin.id);
+      if (job) assertDelegatedCheckout(job, active(workspaceId, projectId), current);
+    }
+    return current;
+  }
+
   async function createWorkspace(
     input: Pick<OpenDevelopmentConversation, 'projectId' | 'kind' | 'ref' | 'branch'> | DevelopmentProposal,
+    beforeCreate?: () => Promise<void>,
   ) {
     const { projectId, kind, ref, branch: requested } = input;
     const expected = 'currentBranch' in input ? input : undefined;
@@ -257,6 +275,8 @@ export function createDevelopment(
         await mkdir(parent, { recursive: true });
         directory = join(await realpath(parent), `dev-${id}`);
       }
+      // 等待仓库锁或准备目录期间，上级工作区与授权都可能变化。
+      if (beforeCreate) await beforeCreate();
       repo.insert({
         id,
         kind,
@@ -415,6 +435,7 @@ export function createDevelopment(
 
   async function release(id: string, outputsRevision?: string) {
     const row = get(id);
+    if (hasActiveDelegation(db, id)) throw occupied(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
     await locks.run(row.repoPath, async () => {
       active(id, row.projectId);
@@ -428,6 +449,7 @@ export function createDevelopment(
         if (!status.clean) throw occupied(id);
         const { preview: outputs, junctions } = await workspaceOutputs(row.directory);
         if (
+          hasActiveDelegation(db, id) ||
           outputs.ignored.length ||
           outputs.outputsRevision !== outputsRevision ||
           occupiedDirectory(row) ||
@@ -450,10 +472,11 @@ export function createDevelopment(
       }
     });
   }
-  async function discard(id: string, allowedConversationId?: string) {
+  async function discard(id: string, allowedConversationId?: string, beforeRemove?: () => Promise<void>) {
     const row = get(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
     const blocked = () =>
+      hasActiveDelegation(db, id) ||
       occupiedDirectory(row) ||
       associated(id).some((c) => c.busy || (allowedConversationId !== undefined && c.id !== allowedConversationId));
     await locks.run(row.repoPath, async () => {
@@ -471,7 +494,12 @@ export function createDevelopment(
           identity(row.directory) !== row.identity
         )
           throw unavailable(id);
-        const { junctions } = await workspaceOutputs(row.directory);
+        const { junctions, preview } = await workspaceOutputs(row.directory);
+        if (beforeRemove) {
+          // 合回只覆盖补丁中的文件。未纳入合回的本地资料留给用户单独处理。
+          if (preview.ignored.length || preview.outputsRevision) throw occupied(id);
+          await beforeRemove();
+        }
         if (blocked()) throw occupied(id);
         assertRemoving(row);
         // 在最终检查后单独解除 Windows 依赖目录联接。只删除链接本身，不递归清理链接目标。
@@ -525,6 +553,7 @@ export function createDevelopment(
     info,
     workspaceMeta,
     resolveCheckout,
+    resolveForConversation,
     workspaceDirectory,
     choices,
     acquireWrite,

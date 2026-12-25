@@ -462,6 +462,51 @@
   gap: 6px;
   color: var(--accent-ink);
 }
+.discardPath {
+  overflow-wrap: anywhere;
+}
+.locations {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+  color: var(--sub);
+  font-size: var(--fs-xs);
+}
+.locations dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s-2) var(--s-3);
+  margin: 0;
+  line-height: 1.5;
+}
+.locations dd {
+  margin: 0;
+  display: flex;
+  gap: 2px var(--s-2);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.locations code {
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+}
+.locations strong {
+  font-weight: 550;
+  color: var(--ink);
+}
+.locations summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--accent-ink);
+}
+.locations details[open] summary {
+  margin-bottom: var(--s-2);
+}
+.worktreeNotice[data-tone="conflict"] {
+  margin: 0;
+  background: var(--warn-fill);
+  color: var(--warn);
+}
 .worktreeStats {
   display: flex;
   align-items: center;

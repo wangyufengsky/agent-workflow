@@ -1,5 +1,7 @@
 import { ClickhouseProblem, ErrorCode, SKILL_SELECTION_MAX } from '@aw/shared';
 
+export const DELIVERY_STOPPED_COPY = '准备已停止，消息未发出。';
+
 /** User-facing message per error code (08 §5.2); every code has one, `errors.test.ts` keeps the tables in step. */
 export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.ValidationFailed]: '输入的内容不符合要求，请检查后重试。',
@@ -192,6 +194,13 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.TeamAnalysisExists]: '这位成员这段时间的分析还在排队或进行中。',
   [ErrorCode.TeamAnalysisInvalid]: 'AI 提交的分析与提交记录对不上，AI 会修正后再提交。',
   [ErrorCode.TeamAnalysisInterrupted]: '应用在分析完成前退出了，可以重新生成。',
+  [ErrorCode.WorkbenchTodoNotFound]: '这条待办不存在或已删除。',
+  [ErrorCode.WorkbenchNoteNotFound]: '这篇笔记不存在或已删除。',
+  [ErrorCode.WorkbenchReportNotFound]: '这份报告不存在或已删除。',
+  [ErrorCode.WorkbenchTemplateNotFound]: '这个报告模板不存在。',
+  [ErrorCode.WorkbenchTemplateBuiltinReadonly]: '内置模板不能直接修改或删除，复制一份再改。',
+  [ErrorCode.WorkbenchReportFinalized]: '已定稿的报告不能直接覆盖，先退回草稿或另存新草稿。',
+  [ErrorCode.WorkbenchInvalidPeriod]: '日期范围无效，请检查起止日期。',
 };
 
 export const CLICKHOUSE_ERROR_COPY: Record<ClickhouseProblem, string> = {

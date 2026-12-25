@@ -144,7 +144,7 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
           {generate.isError && <ErrorState error={generate.error} />}
           {slide?.content && (
             <ResultDetails key={`${draftKey}:${slide.updatedAt}`} initiallyOpen={hasPageDraft(draftKey)} label={C.edit}>
-              <div ref={revealEditor}>
+              <div ref={revealEditor} className={styles.pageEditor}>
                 <SlideFields
                   compact
                   id={id}

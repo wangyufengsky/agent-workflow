@@ -24,6 +24,7 @@ import { useConversationModel } from './conversation-model.tsx';
 import { ConversationProjectSelect } from './conversation-project-select.tsx';
 import { UsageButton } from './usage-line.tsx';
 import { useAsk, useDraftPermission } from './use-ask.ts';
+import { WorkingEnvironment } from './working-environment.tsx';
 
 /**
  * The input at the bottom (15 §6): it grows with the text, Enter sends, and while the assistant works it can stop it.
@@ -119,6 +120,7 @@ export function Composer({
           <ConversationProjectSelect value={boundId} projects={projects} onChange={onProjectChange} />
         )}
         {slash.panel}
+        <WorkingEnvironment conversation={conversation} projects={projects} />
         <textarea
           {...slash.props}
           ref={inputRef}
@@ -157,6 +159,7 @@ export function Composer({
             />
             {slash.controls}
             <PermissionPicker
+              agentRole={conversation?.agent?.role}
               value={chatMode}
               disabled={changeMode.isPending}
               onChange={(permissionMode) =>

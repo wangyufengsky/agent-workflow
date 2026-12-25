@@ -68,7 +68,7 @@ test('阅读、长列表和分屏在常用窗口可操作，最小窗口能引�
   try {
     for (const title of [
       '首笔入账',
-      '银行流水',
+      '新对话', // 未重命名的历史与新建按钮同名。
       '对账结果',
       '月结报表',
       '重复通知',
@@ -114,7 +114,8 @@ test('阅读、长列表和分屏在常用窗口可操作，最小窗口能引�
       await group.getByRole('button', { name: '首笔入账', exact: true }).scrollIntoViewIfNeeded();
       await expect(group.getByRole('button', { name: '首笔入账', exact: true })).toBeInViewport();
       await inside(footer, 1440);
-      await inside(button('新对话'), 1440);
+      await expect(group.getByRole('button', { name: '新对话', exact: true })).toBeVisible();
+      await inside(button('新对话').and(page.getByLabel('新对话', { exact: true })), 1440);
       await shot('history-' + theme);
       await group.getByRole('button', { name: '收起', exact: true }).click();
     }

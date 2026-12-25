@@ -29,7 +29,7 @@ function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConv
   const openWork = useOpenWork();
   const kind = kindOf(item);
   const state = stateOf(item, child);
-  let progress = progressOf(item);
+  let progress = progressOf(item, child);
   if (state === 'failed' && item.kind === 'knowledge_conversation') progress = C.state.failed;
   if (item.status === DeckStatus.Ready && item.problem) progress = C.deckUpdateFailed;
   const problem = problemOf(item);

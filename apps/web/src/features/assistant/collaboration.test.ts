@@ -1,4 +1,4 @@
-import { type CollaborationDTO, ErrorCode, TaskStatus } from '@aw/shared';
+import { type CollaborationDTO, type DelegationChanges, ErrorCode, TaskStatus } from '@aw/shared';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect, it } from 'vitest';
 import { queryKeys } from '../../api/query-keys.ts';
@@ -6,7 +6,9 @@ import {
   allCollaborationsQuery,
   collaborationSearchQuery,
   collaborationsQuery,
+  delegationChangesQuery,
   refreshCollaborations,
+  refreshDelegationWorktree,
 } from './collaboration.queries.ts';
 import { groupOf, problemOf, progressOf, requests, stateOf, workFor } from './collaboration-status.ts';
 import { tabKey } from './workspace-state.ts';
@@ -59,6 +61,23 @@ it('仅显示本会话的工作，按类型和 ID 去重，最新状态优先', 
   expect(items).toEqual([newer, deck]);
   expect(items.map((item) => groupOf(item))).toEqual(['ended', 'waiting']);
   expect(stateOf({ ...deck, status: 'ready', problem: ErrorCode.AttemptSessionError })).toBe('failed');
+});
+
+it('追问中的委派显示等待答复，不能与运行或已完成后的独立消息混淆', () => {
+  const pending = {
+    ...task,
+    kind: 'delegation',
+    childId: 'child',
+    removed: false,
+    queuePosition: null,
+    status: 'running',
+  } satisfies CollaborationDTO;
+  const child = { pendingConfirmationIds: [], pendingPermissions: [], delegationWaiting: true };
+  expect(groupOf(pending, child)).toBe('waiting');
+  expect(progressOf(pending, child)).toBe('等待答复');
+  expect(requests(pending, child)).toBe(0);
+  expect(groupOf(pending, { ...child, delegationWaiting: false })).toBe('active');
+  expect(groupOf({ ...pending, status: 'completed' }, child)).toBe('ended');
 });
 
 it('按对象和真实尝试定位，更新同一任务的问题不会新开标签', () => {
@@ -251,4 +270,61 @@ it('没有任务 ID 的待处理事件根据尝试刷新问答或 PPT 及其来�
   expect(client.getQueryState(other)?.isInvalidated).toBe(true);
   expect(client.getQueryState(deck)?.isInvalidated).toBe(true);
   client.clear();
+});
+
+it('合回通知、父子会话事件共用预览，在途旧预览结束后仍补读真实目标', async () => {
+  const client = new QueryClient();
+  const parentId = 'one';
+  const childId = 'child';
+  const delegation = {
+    ...task,
+    kind: 'delegation',
+    childId,
+    removed: false,
+    queuePosition: null,
+    status: 'completed',
+  } satisfies CollaborationDTO;
+  client.setQueryData(collaborationsQuery(parentId).queryKey, { items: [delegation] });
+  const queryKey = delegationChangesQuery(parentId, delegation.id).queryKey;
+  const before = Promise.withResolvers<DelegationChanges>();
+  const started = Promise.withResolvers<void>();
+  let previews = 0;
+  const initial: DelegationChanges = {
+    files: [],
+    branch: 'child',
+    commit: 'head',
+    baseSha: 'base',
+    revision: 'preview',
+    blocked: null,
+    target: null,
+  };
+  const applied: DelegationChanges = { ...initial, revision: null, blocked: 'present' };
+  client.setQueryData(queryKey, initial);
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: async () => {
+      previews++;
+      if (previews === 1) {
+        started.resolve();
+        return before.promise;
+      }
+      return applied;
+    },
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await started.promise;
+    const changed = Promise.all([
+      refreshCollaborations(client, 'conversation', parentId),
+      refreshCollaborations(client, 'conversation', childId),
+      refreshDelegationWorktree(client, parentId, childId, true),
+    ]);
+    before.resolve(initial);
+    await changed;
+    expect(client.getQueryData(queryKey)).toEqual(applied);
+    expect(previews).toBe(2);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
 });

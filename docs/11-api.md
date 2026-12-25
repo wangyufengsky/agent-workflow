@@ -433,7 +433,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | PUT | `/assistant/session-schedules/:scheduleId` | `assistant.updateSessionSchedule` 接受部分字段 `title, prompt, kind, spec, maxRuns, status`，maxRuns 传 null 取消上限，status 可为 active 或 paused。返回更新后的任务 |
 | DELETE | `/assistant/session-schedules/:scheduleId` | `assistant.deleteSessionSchedule` 删除会话定时任务，成功返回 204 |
 | POST | `/assistant/waits/:waitId/cancel` | `assistant.cancelSessionWait` 取消指定等待，成功返回 204 |
-| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, delegationActive?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和待处理权限请求只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
+| GET | `/assistant/conversations` | `{ items: AssistantConversationDTO[] }`，最近更新在前；`AssistantConversationDTO` 包含 `{ id, title, projectId, delegationParentId?, delegationActive?, delegationWaiting?, continuation, busy, queuePosition, pendingPermissions, usage, createdAt, updatedAt }`。`projectId: string \| null`，`continuation` 对普通会话为 `null`，续接时为 `{ sourceConversationId, sourceAvailable, cutoffSeq, createdAt, handoffKind, attachmentIds, draftText, consumedAt }`。`busy`、队列位置和待处理权限请求只在内存中，`usage` 持久化；队列位置 1 为下一个，未排队为 `null`（D186） |
 | POST | `/assistant/conversations` | `{ title?, projectId? }` → 201；`projectId` 可空，未知项目返回 404 `PROJECT_NOT_FOUND`。opencode 会话在第一条消息时创建 |
 | POST | `/assistant/conversations/:id/continuations` | `assistant.continue`，`{ requestId, attachmentIds }` → 201 新对话。同 UUID 与来源返回同一结果；来源忙碌返回 409 `ASSISTANT_BUSY`。附件须属于来源会话，仅勾选项绑定到新会话 |
 | GET | `/assistant/conversations/:id/continuation/history?afterSeq=` | `assistant.continuationHistory`，读取来源消息流截至创建时的序号，返回 `TranscriptPage`。来源已删除返回 404 `ASSISTANT_CONVERSATION_NOT_FOUND` |
@@ -906,7 +906,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | `browser.bookmarkPersonalPage` | POST `/browser/personal/bookmarks` | 写。action.kind 为 add 时传 tabId，为 remove 时传 url。 |
 | `browser.clearPersonalHistory` | DELETE `/browser/personal/history` | 关键操作。清空浏览记录，保留登录与收藏。 |
 
-对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。仅真实委派子会话含 `delegationParentId`，分叉或继续会话不设置。搜索或旧链接命中子对话时先打开直属父会话的对应委派详情，从详情查看子对话原文时保留搜索命中位置。父会话删除后保留该 ID，列表中找不到来源时直接查看子会话原文。`delegationActive` 只标记本次委派仍在运行或排队的子会话，委派完成后在该会话继续对话不算在内。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
+对话 DTO 新增置顶、归档、模型偏好和待确认操作的 pendingConfirmationIds。仅真实委派子会话含 `delegationParentId`，分叉或继续会话不设置。搜索或旧链接命中子对话时先打开直属父会话的对应委派详情，从详情查看子对话原文时保留搜索命中位置。父会话删除后保留该 ID，列表中找不到来源时直接查看子会话原文。`delegationActive` 只标记本次委派仍在运行或排队的子会话，委派完成后在该会话继续对话不算在内。`delegationWaiting: true` 表示子会话发出追问并结束了本轮，委派仍在等待答复。这时不占用模型名额，也不增加待审批数量。独立消息或定时提醒处理完毕后，若追问仍未得到答复，继续显示等待。轮次 DTO 含 variant。历史流与待审批内容仍通过原接口读取。
 
 ## 项目开发（50 · 07–14）
 
@@ -923,7 +923,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | GET C/todos | 只读查看会话待办 |
 | POST C/compact | `assistant.compact` 写操作。会话忙碌时报 `ASSISTANT_BUSY`。AW 或原生压缩完成后广播会话更新并返回 204。两者均失败时保留两段脱敏错误 |
 | GET C/compactions | `assistant.listCompactions` 只读，原生压缩成功后清除旧 AW 边界，原生摘要见会话上下文。AW 交接记录按最早到最新返回 `{ items }`，每条包含 `id, boundaryMessageId, summaryText, model, trigger, tokensBefore, tokensAfter, createdAt` |
-| GET /assistant/commands | 按来源列出可用命令、参数和模板。读 |
+| GET /assistant/commands | 按来源列出可用命令、参数和模板。读。发送消息时提交选中的命令 ID 和参数，定义变化后须重新选择。内嵌脚本仍按执行时角色、`confirmedShell` 和权限档位判断，目录或分支失效会停止执行 |
 | GET、POST C/terminals | 列出当前对话终端或新建一个。后端与 OpenCode 连接失败时等对应 PTY 清理后报告错误，运行中失联也会释放。分别为读与写 |
 | PATCH C/terminals/:terminalId | 改名或调整尺寸。写 |
 | POST C/terminals/:terminalId/input、DELETE C/terminals/:terminalId | 写入交互输入、结束终端。高风险 |
@@ -933,9 +933,13 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | POST C/edits/preview | 指定起始轮和方向，返回范围、提示、Diff、冲突与版本。读 |
 | POST C/edits/undo、POST C/edits/redo | 提交起始轮与预览版本。重新核对后更新文件和上下文。高风险 |
 
-普通会话在收到开发建议后可直接发送肯定答复，服务端按上一轮提议首次绑定开发工作区，响应保留原会话 ID。发送 Build 消息可带本轮确认的 `delivery`。其中 `mode` 取 `local`、`commit`、`push`、`merge` 或 `mergePush`，后两种另传目标分支 `target`。本次工作区文件编辑与指定的 Git 交付授权随轮次结束，普通追问、撤销草稿及转任务均不继承。详见 [52](52-assistant-workspace.md)。
+普通会话在收到开发建议后可直接发送肯定答复，服务端按上一轮提议首次绑定开发工作区，响应保留原会话 ID。发送 Build 消息可带本轮确认的 `delivery`。计划实施和提交对话框同时提交 `deliverySource`，包含选择时的 `workspaceId`、`branch` 和 `commit`。后两者为工作区变更查询返回的可空值。服务端在排队前核对，旧客户端省略时仍在接收时记录检出。不在创建分支且缺少显式来源的请求不能自动合并或推送。出队时若来源变化则返回或记录 `ASSISTANT_WORKSPACE_UNAVAILABLE`。其中 `mode` 取 `local`、`commit`、`push`、`merge` 或 `mergePush`，后两种另传目标分支 `target`。本次工作区文件编辑与指定的 Git 交付授权随轮次结束，普通追问、撤销草稿及转任务均不继承。详见 [52](52-assistant-workspace.md)。
+
+开发或交付准备阶段可停止。停止或断线导致准备中止时，原发送请求返回 409 `ASSISTANT_BUSY`，`details.reason = delivery_stopped`。界面保留原输入，提示本次未发送。已经进入 Git 创建步骤的工作区仍保留。
 
 原消息发送支持工作区选区和明确选择的命令，更新对话支持选择开发 Agent。工作区引用携带路径、版本和行范围，发送时解析为历史附件。外部 MCP 列表支持按对话查询，未授权的项目配置不会因查询而执行。具体字段见 [开发](../packages/shared/src/contracts/api/assistant-development.ts)、[文件](../packages/shared/src/contracts/api/assistant-workbench.ts)、[命令](../packages/shared/src/contracts/api/assistant-commands.ts)、[终端](../packages/shared/src/contracts/api/assistant-terminals.ts) 和 [历史](../packages/shared/src/contracts/api/assistant-history.ts)。
+
+工作区工具列表与操作回执见 [协作契约](../packages/shared/src/contracts/api/assistant-collaboration.ts)。已有授权与当前配置来源或目标不符时，服务返回 `enabled: false`、`allowed: []` 和 `needsReenable: true`。`hasGrant` 表示本对话持有该服务的授权记录，角色或父级限制可能使它暂时不可用。已不在当前服务清单中的旧授权名称单列在 `unavailableGrants`。两类旧授权都可以停用，Build 可以核对当前服务并重新启用。配置摘要与凭据不进入回执。已被后一次停用或启用取代的启用请求返回 409，不写回旧授权。
 
 ## 协作与交付（50 · 15–20）
 
@@ -954,12 +958,12 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | GET /assistant/collaborations/source | `assistant.collaborationSource` 传 kind、id，返回 `{ source: { conversationId, seq, available } 或 null }`。无来源为 null，来源已删时 available 为 false。支持 task、knowledge_conversation、deck | 读 |
 | POST /assistant/collaborations/knowledge | `assistant.askFromConversation` 传 `{ source: { id, seq? }, question }`。question 复用知识提问输入，201 返回原问答详情 | 写 |
 | POST /assistant/collaborations/decks | `assistant.createDeckFromConversation` 传 `{ source: { id, seq? }, deck }`。deck 复用 PPT 创建输入，201 返回原 PPT 详情 | 写 |
-| GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色、是否隔离（isolated）、workspaceId / workspaceReleased 与当前结果。`session_spawn` 委派返回 targetProjectId | 读 |
-| POST C/delegations | 保留同项目管理操作，不向模型公开。跨项目创建经 `session_spawn`，写入复用用户确认流程。requestId、目标、预期、所选资料与附件、角色、是否隔离（Build 同工作区默认共享，传 isolated: true 可选独立工作树）和允许写入。201 返回委派 | 写（跨项目写为高风险） |
-| POST C/delegations/stop | 指定 delegationId 只停止当前会话的一项直属委派。省略时一次确定范围，沿委派树停止所有准备中、排队和运行的后代，穿过已结束的中间节点。准备中的请求保留已中止的记录，复用 requestId 不会再次派发。只释放本次取消新建的隔离目录，清理受阻时保留用户内容并返回 409 ASSISTANT_WORKSPACE_BUSY。成功返回 204，不影响之后发起的新工作 | 写 |
-| GET C/delegations/:delegationId/changes | 列出独立隔离工作树子会话相对基准提交 `baseSha` 的全部已提交与未提交改动（含未跟踪文件与逐文件增删行数），与 apply 保持同一口径；共享工作区委派返回不可用 | 读 |
-| POST C/delegations/:delegationId/apply | 将已完成独立隔离工作树子会话相对基准提交的全部已提交与未提交改动（含未跟踪文件）应用回父工作区（无父工作区时回目标项目仓库）。共享工作区委派不允许应用。先 `git apply --check` 校验，冲突时返回错误且不污染目标目录。`release: true` 时在应用后清理该隔离工作树。返回 `{ appliedFiles, released, empty }` | 写 |
-| POST C/delegations/:delegationId/discard | 丢弃并强制移除已完成独立隔离工作树子会话的专属工作树（共享父工作区或有活跃终端/运行中会话时拒绝）。成功返回 204 | 写 |
+| GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色、是否隔离（isolated）、workspaceId / workspaceReleased 与当前结果。`direct: true` 表示单独绑定目标项目主目录。`session_spawn` 委派返回 targetProjectId | 读 |
+| POST C/delegations | 保留同项目管理操作，不向模型公开。跨项目创建经 `session_spawn`。跨项目写入及未绑定工作区时直接写主目录每次单独确认。定位和审批来源由服务端生成，管理入口不接受覆盖。requestId、目标、预期、所选资料与附件、角色、是否隔离（Build 同工作区默认共享，传 isolated: true 可选独立工作树）和允许写入。201 返回委派 | 写（跨项目写为高风险） |
+| POST C/delegations/stop | 指定 delegationId 只停止当前会话的一项直属委派。两种停止均只撤回对应委派的请求，不中止子会话正在处理的独立来信或定时提醒。省略时一次确定范围，沿委派树停止所有准备中、排队和运行的后代，穿过已结束的中间节点。准备中的请求保留已中止的记录，复用 requestId 不会再次派发。只释放本次取消新建的隔离目录，清理受阻时保留用户内容并返回 409 ASSISTANT_WORKSPACE_BUSY。成功返回 204，不影响之后发起的新工作 | 写 |
+| GET C/delegations/:delegationId/changes | 列出独立子树相对 `baseSha` 的全部改动，包含已提交、未提交及未跟踪文件与逐文件统计。返回来源分支、提交和 `target`（项目、工作区、目录、分支、提交），通过预检后提供 `revision`。`blocked` 可为 busy、scope、unavailable、conflict、present 或空。共享工作区不可合回 | 读 |
+| POST C/delegations/:delegationId/apply | 提交预览的 `target: {projectId, workspaceId}` 与 `revision`。跨项目或原目标为项目主目录且无工作区 ID 时，显式传 `workspaceId: null`。仅旧的同项目原工作区调用可同时省略 target 和 revision。锁内复核权限、归属、分支、占用、改动和 `git apply --check`。原目录失效或冲突时拒绝。返回 `{ appliedFiles, released, empty }`。`release: true` 时尝试清理，若发现未合回的资料或新占用则 `released: false` | 写 |
+| POST C/delegations/:delegationId/discard | 丢弃并强制移除独立子会话的专属工作树。共享工作区、切换分支、活动终端、运行中的会话或后代均会阻止清理。成功返回 204 | 写 |
 | GET C/workspace-tools | 所在目录、共享者、MCP 状态及授权、语言服务。服务的 allowed 是授权快照，blocked? 列出暂停的完整工具名 tool、关联服务 other 和原因 reason（conflict 重名或 list 无法核对清单） | 读 |
 | POST C/workspace-tools/mcp | name 与 connect、disconnect、reconnect、inspect、enable、disable 之一，成功返回更新后的列表。检查或启用时清单读取失败、完整工具名冲突返回 409 ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE，details 见 [08](08-enums-and-errors.md)，均保留原会话授权 | 高风险 |
 | POST C/workspace-tools/diagnostics | paths 为相对路径，逐文件返回服务、问题与从 1 开始的行列 | 读 |
