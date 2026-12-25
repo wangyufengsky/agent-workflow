@@ -17,6 +17,8 @@ function slugify(name: string, fallback: string): string {
   return cleaned || fallback;
 }
 
+const yamlString = (value: string): string => JSON.stringify(value);
+
 function collectAllExportFiles(repo: WorkbenchRepo): WorkbenchExportFileDTO[] {
   const files: WorkbenchExportFileDTO[] = [];
 
@@ -34,16 +36,16 @@ function collectAllExportFiles(repo: WorkbenchRepo): WorkbenchExportFileDTO[] {
       r.kind === 'weekly' ? `${isoWeekLabel(r.periodEnd)}-${r.id.slice(0, 6)}` : `${r.periodStart}-${r.id.slice(0, 6)}`;
     files.push({
       path: `${folder}/${stem}.md`,
-      content: `---\ntype: report\nkind: ${r.kind}\nperiod_start: ${r.periodStart}\nperiod_end: ${r.periodEnd}\nstatus: ${r.status}\ntemplate: ${r.templateName}\nsource: agent-workflow\n---\n\n${r.content.trim()}\n`,
+      content: `---\ntype: report\nkind: ${r.kind}\nperiod_start: ${r.periodStart}\nperiod_end: ${r.periodEnd}\nstatus: ${r.status}\ntemplate: ${yamlString(r.templateName)}\nsource: agent-workflow\n---\n\n${r.content.trim()}\n`,
     });
   }
 
   for (const n of repo.listNotes()) {
     const slug = `${slugify(n.title, 'note')}-${n.id.slice(0, 6)}`;
-    const tagList = n.tags.map((t) => `"${t.replaceAll('"', '\\"')}"`).join(', ');
+    const tagList = n.tags.map(yamlString).join(', ');
     files.push({
       path: `notes/${slug}.md`,
-      content: `---\ntype: note\ntitle: "${n.title.replaceAll('"', '\\"')}"\nproject: ${n.projectId ?? ''}\ntags: [${tagList}]\npinned: ${n.pinned}\nsource_type: ${n.sourceType}\nsource: agent-workflow\n---\n\n${n.content.trim()}\n`,
+      content: `---\ntype: note\ntitle: ${yamlString(n.title)}\nproject: ${yamlString(n.projectId ?? '')}\ntags: [${tagList}]\npinned: ${n.pinned}\nsource_type: ${n.sourceType}\nsource: agent-workflow\n---\n\n${n.content.trim()}\n`,
     });
   }
 

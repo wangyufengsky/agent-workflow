@@ -30,6 +30,7 @@ import {
   WorkbenchTodoStatus,
 } from '@aw/shared';
 import { afterEach, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { runGit } from '../git/index.ts';
@@ -650,4 +651,46 @@ it('确定性日报按任务真实状态分栏，且 >100 条同事提交不会�
   expect(doneSection).not.toContain('失败任务Z');
   expect(progressSection).toContain('运行中任务Y');
   expect(riskSection).toContain('失败任务Z');
+});
+
+it('导出 Markdown 的 YAML frontmatter 正确转义反斜杠、引号与冒号', async () => {
+  app = await createTestApp();
+  const t = app;
+  const today = new Date().toISOString().slice(0, 10);
+
+  const note = (
+    await t.call(saveWorkbenchNoteOp, {
+      title: 'C:\\Users\\dev: "log"',
+      content: '正文',
+      tags: ['a\\tb'],
+    })
+  ).body;
+  const tpl = (
+    await t.call(upsertWorkbenchTemplateOp, {
+      name: '模板: 研发\\周报',
+      kind: 'daily',
+      sections: ['进展'],
+    })
+  ).body;
+  const report = (
+    await t.call(generateWorkbenchReportOp, {
+      kind: 'daily',
+      periodStart: today,
+      periodEnd: today,
+      templateId: tpl.id,
+      useAi: false,
+    })
+  ).body;
+
+  const preview = (await t.call(previewWorkbenchExportOp, {})).body;
+  const noteFile = preview.files.find((f) => f.path.includes(note.id.slice(0, 6)));
+  const reportFile = preview.files.find((f) => f.path.includes(report.id.slice(0, 6)));
+  expect(noteFile).toBeDefined();
+  expect(reportFile).toBeDefined();
+
+  const noteFm = parseYaml(noteFile?.content.split('---')[1] ?? '') as { title: string; tags: string[] };
+  const reportFm = parseYaml(reportFile?.content.split('---')[1] ?? '') as { template: string };
+  expect(noteFm.title).toBe('C:\\Users\\dev: "log"');
+  expect(noteFm.tags).toEqual(['a\\tb']);
+  expect(reportFm.template).toBe('模板: 研发\\周报');
 });

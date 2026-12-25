@@ -109,7 +109,18 @@ export function useUpsertTodo() {
 export function useCarryOverTodos() {
   const invalidate = useInvalidateWorkbench();
   return useMutation({
-    mutationFn: (input: { ids: string[]; targetDate: string }) => callOperation(carryOverWorkbenchTodosOp, input),
+    mutationFn: async (input: { ids: string[]; targetDate: string }) => {
+      const BATCH = 100;
+      const items = [];
+      for (let i = 0; i < input.ids.length; i += BATCH) {
+        const res = await callOperation(carryOverWorkbenchTodosOp, {
+          ids: input.ids.slice(i, i + BATCH),
+          targetDate: input.targetDate,
+        });
+        items.push(...res.items);
+      }
+      return { items };
+    },
     onSuccess: invalidate,
   });
 }
