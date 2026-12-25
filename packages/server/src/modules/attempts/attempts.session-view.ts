@@ -108,6 +108,7 @@ export function createSessionView() {
                 status: event.status,
                 ...(event.output === undefined ? {} : { output: event.output }),
                 ...(event.error === undefined ? {} : { error: event.error }),
+                ...(event.validationTool === undefined ? {} : { validationTool: event.validationTool }),
               },
             },
           ];

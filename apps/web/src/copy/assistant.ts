@@ -160,6 +160,7 @@ const NATIVE_TOOL: Readonly<Record<string, string>> = {
 
 /** What each tool of the assistant does, as a verb phrase; operations use their titles (copy/operations.ts). */
 export const TOOL_COPY = {
+  application: '使用应用工具',
   search: '查找可用工具',
   describe: '查看工具用法',
   app: {

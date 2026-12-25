@@ -404,7 +404,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | `settings.updated` | `{ keys: SettingKey[] }` | 重新拉设置（主题、模式即时生效） |
 | `assistant.timers.updated` | `{ conversationId }` | 刷新会话等待条、定时抽屉及全局「会话定时」分区 |
 | `assistant.updated` | `AssistantConversationDTO` | 对话列表与面板（忙碌、待回复的权限请求） |
-| `assistant.transcript` | `{ conversationId, entries: TranscriptEntry[] }` | 追加到面板的消息流；含 `confirmation`（确认卡片）、`attachment`（文件）、`entity_ref`（`{ kind, id, title }`，产出对象的导航卡片，D66）、`chart`（`{ chart: ChartSpec }`，助手画的图，35 §4）条目（10 §3） |
+| `assistant.transcript` | `{ conversationId, entries: TranscriptEntry[] }` | 追加到面板的消息流；含 `confirmation`（确认卡片）、`attachment`（文件）、`entity_ref`（`{ kind, id, title }`，产出对象的导航卡片，D66）、`chart`（`{ chart: ChartSpec }`，助手画的图，35 §4）条目（10 §3）。`tool_result` 的可选 `validationTool` 为后端核实的工具全名，仅供失败标题使用。历史页沿用相同结构 |
 | `assistant.confirmation` | `AssistantConfirmationDTO` | 确认卡片的状态与结果 |
 | `assistant.navigate` | `{ conversationId, target: AssistantPageRef }` | 助手调用 `open_page`：跳转，面板打开并显示该对话（目标为主页时由主页显示对话，D112）；项目设计入口包括 `designs`、`design_new` 和 `design_workbench`（需 `designId`） |
 | `assistant.open_form` | `{ conversationId, form: AssistantForm, values }` | 助手调用 `open_form`：打开表单并预填（不含凭据字段） |
