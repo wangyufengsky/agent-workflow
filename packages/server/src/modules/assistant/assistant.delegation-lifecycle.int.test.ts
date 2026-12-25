@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  AppError,
   type AssistantConversationDTO,
   AssistantPage,
   abortAssistantOp,
@@ -625,6 +626,122 @@ it('排队中的父级答复和独立提醒分别处理，只把受托事项回�
   ]);
   expect((await t.call(abortAssistantOp, { id: otherId })).status).toBe(200);
   expect(chat(id)).toMatchObject({ busy: false, usage: { turns: 4 } });
+});
+
+it.each(['等待答复的子会话', '普通会话'])('%s准备独立唤醒时立即停止，仅处理停止后新来的消息', async (kind) => {
+  const targetId = kind === '普通会话' ? (await t.call(createConversationOp, {})).body.id : await waitingChild();
+  const { assistant } = t.app.services;
+  const before = t.fake.prompts.length;
+  const previous = chat(targetId).usage.turns;
+  assistant.deliverInternalMessage(targetId, '撤回事项', { kind: 'schedule', sourceId: 'daily' });
+  expect(chat(targetId).busy).toBe(true);
+  const stopping = assistant.abort(targetId);
+  assistant.deliverInternalMessage(targetId, '后续事项', { kind: 'wait', sourceId: 'elapsed' });
+  await stopping;
+  await idle(targetId, previous + 2);
+  const prompts = t.fake.prompts.slice(before);
+  expect(prompts.map((p) => p.text)).toEqual([expect.stringContaining('后续事项')]);
+  expect(prompts[0]?.text).not.toContain('撤回事项');
+  if (kind !== '普通会话') expect(chat(targetId).delegationWaiting).toBe(true);
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+});
+
+it.each(['第三方', '定时提醒'])('子会话自行停止排队的%s回合，不自动重投，不结束等待中的委派', async (source) => {
+  const childId = await waitingChild();
+  const other = (await t.call(createConversationOp, {})).body;
+  const ready = observed('占用名额');
+  const text = '无需再执行的独立事项';
+  const hold = script();
+  if (source === '第三方') hold.callAppTool(Tool.SessionSend, { targetSessionId: childId, message: text });
+  t.fake.enqueue(hold.text('占用名额').hang());
+  await ask(other.id, '独立联系');
+  await ready;
+  if (source === '定时提醒')
+    t.app.services.assistant.deliverInternalMessage(childId, text, { kind: 'schedule', sourceId: 'daily' });
+  expect(chat(childId).queuePosition).not.toBeNull();
+  expect((await t.call(abortAssistantOp, { id: childId })).status).toBe(200);
+  expect(chat(childId)).toMatchObject({ busy: false, queuePosition: null, delegationWaiting: true });
+  expect((await t.call(abortAssistantOp, { id: other.id })).status).toBe(200);
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+  expect(await job('等待补充')).toMatchObject({ outcome: null, result: null });
+  expect(chat(childId).delegationWaiting).toBe(true);
+  expect(await messages()).toHaveLength(2);
+});
+
+it.each(['单项', '整组'])('父级停止%s委派时，已接收的独立来信继续处理，不把它当成委派结果', async (scope) => {
+  const childId = await waitingChild();
+  const working = observed('独立处理进行中');
+  t.fake.enqueue(script().text('独立处理进行中').hang());
+  t.app.services.assistant.deliverInternalMessage(childId, '独立唤醒', { kind: 'schedule', sourceId: 'daily' });
+  await working;
+  const delegationId = (await job('等待补充')).id;
+  expect((await t.call(stopDelegationOp, scope === '单项' ? { id, delegationId } : { id })).status).toBe(204);
+  expect(chat(childId).busy).toBe(true);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted, result: null });
+  expect((await t.call(abortAssistantOp, { id: childId })).status).toBe(200);
+  await idle(id, 3);
+  expect((await messages())?.some((m) => m.content.includes('独立处理进行中'))).toBe(false);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted, result: null });
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+});
+
+it.each(['同步异常', '明确拒绝'])('提交受托答复时%s，撤回父级输入后继续处理其余来信', async (mode) => {
+  const childId = await waitingChild();
+  const childSession = t.app.services.assistant.contextSource(childId).sessionId;
+  const { id: otherId } = await queueOtherMessage(childId, '报错的补充版本');
+  const submit = t.fake.promptAssistant.bind(t.fake);
+  let failed = false;
+  vi.spyOn(t.fake, 'promptAssistant').mockImplementation((input) => {
+    if (input.sessionId === childSession && input.text.includes('报错的补充版本') && !failed) {
+      failed = true;
+      const error = new AppError(ErrorCode.OpencodeRequestFailed, 'Submission failed before acceptance', {
+        responseReceived: true,
+      });
+      if (mode === '同步异常') throw error;
+      const rejected = Promise.reject<never>(error);
+      return { accepted: rejected, completed: rejected, started: Promise.resolve(), isRunning: async () => false };
+    }
+    return submit(input);
+  });
+  expect((await t.call(abortAssistantOp, { id })).status).toBe(200);
+  await idle(id, 4);
+  expect(await job('等待补充')).toMatchObject({
+    outcome: Status.Failed,
+    problem: 'Submission failed before acceptance',
+  });
+  expect((await t.call(abortAssistantOp, { id: otherId })).status).toBe(200);
+  await idle(childId, 3);
+  expect(t.fake.prompts.filter((p) => p.sessionId === childSession).map((p) => p.text)).toEqual([
+    expect.stringContaining('等待补充'),
+    expect.stringContaining('独立消息'),
+  ]);
+  expect((await messages())?.filter((m) => !m.outgoing)).toHaveLength(2);
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+});
+
+it('父级在独立回合中补充后停止委派，只撤回补充且不会另启空轮', async () => {
+  const childId = await waitingChild();
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 2 });
+  const working = observed('独立处理进行中');
+  t.fake.enqueue(script().text('独立处理进行中').hang());
+  t.app.services.assistant.deliverInternalMessage(childId, '独立唤醒', { kind: 'schedule', sourceId: 'daily' });
+  await working;
+  t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId: childId, message: '不应投递的补充' }));
+  await ask(id, '给它补充');
+  await idle(id, 3);
+  expect((await messages())?.at(-1)?.content).toBe('不应投递的补充');
+  expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
+  await idle(id, 4);
+  expect(chat(childId)).toMatchObject({ busy: true, usage: { turns: 2 } });
+  expect((await t.call(abortAssistantOp, { id: childId })).status).toBe(200);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted, result: null });
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+  expect(t.fake.prompts.some((p) => p.text.includes('不应投递的补充'))).toBe(false);
 });
 
 it('停止排队中的追问答复仍应唤醒同批的定时提醒', async () => {
