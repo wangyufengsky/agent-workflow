@@ -171,6 +171,7 @@
 | --- | --- | --- |
 | id | TEXT PK | |
 | project_id | TEXT NULL → projects，SET NULL | 资料里的项目；为空时 AI 会话在空白目录中（§7.1）。删除项目后 PPT 保留（内容已自成一体） |
+| workspace_id | TEXT NULL | 固定项目代码来源，释放工作区或删除项目后保留 ID，已保存的资料和页仍可读 |
 | title | TEXT | 创建时取要求的首行（`DECK_TITLE_MAX_CHARS`），大纲返回后改为 AI 给的标题（用户改过名则不再改） |
 | title_edited | INTEGER(bool) | 用户改过名 |
 | brief | TEXT | 要求原文 |
@@ -221,6 +222,7 @@
 | id | TEXT PK | |
 | deck_id | TEXT → decks，CASCADE | |
 | seq | INTEGER | PPT 内序号，从 1 起 |
+| code_location | TEXT(JSON) NULL | 项目文稿该次启动的 `{branch, head}`。旧工作或无项目时可空 |
 | attempt_id | TEXT → attempts | 这次工作的尝试（`deck_outline` 或 `deck_slides`，由此推导 `DeckRunKind`）；与本行在同一个同步段内写入（同 18 §5.3） |
 | targets | TEXT(JSON) | 目标页 id 列表；大纲为空列表 |
 | done | TEXT(JSON) | 这次工作已提交的目标页 id；全部提交即完成 |
@@ -343,7 +345,8 @@ AI 提交、应用保存与渲染的都是 `SlideContent`（`shared/contracts/de
 ```
 
 - 会话级 bash 规则为 `readonlyBashRules()`（不带检查命令）；白名单外的命令照常询问，进入「需要你处理」。
-- 会话目录：关联了项目时为项目仓库路径（主工作区，只读，同研究员）；没有项目时为 `<数据目录>/ppt/blank/`（空目录，AI 只有资料快照可用）。
+- 项目文稿可在创建时用 `workspaceId` 固定工作区或 `main: true` 选择项目主目录，二者互斥。对话发起时先按任务、产物、问答、设计与审查资料确认项目归属，沿用同项目对话工作区。审批前不读取网页和产物正文。该工作区必须属于用户指定或资料确定的同一项目。出大纲、生成和改页都核对这一来源，复用会话时同时核对上次尝试的实际目录。工作区释放后停止新生成，保留资料快照、页面编辑、恢复及导出。
+- 未指定代码工作区时，项目文稿使用项目仓库。无项目文稿使用 `<数据目录>/ppt/blank/`，AI 只有资料快照可用。
 - `SessionAgent` 增加 `slides_writer`，`OPENCODE_AGENT_NAME.slides_writer = 'aw-slides'`；`AttemptKind` 增加 `deck_outline`（提交工具 `submit_outline`）与 `deck_slides`（`submit_slide`）。一份 PPT 的大纲与页面在同一个会话里，`continueSession` 可以给新尝试换 kind；提醒 `nudge` 按 kind 写明提交工具。PPT 的尝试与研究一样不计入调度器的并发上限。
 
 ### 7.2 资料怎么交给 AI
@@ -374,7 +377,7 @@ AI 提交、应用保存与渲染的都是 `SlideContent`（`shared/contracts/de
 | --- | --- | --- | --- |
 | `decks.list` | `GET /decks?projectId&query&limit&cursor` | read | 列表（`DeckSummaryDTO`），按 `updated_at` 倒序，游标分页 |
 | `decks.get` | `GET /decks/:id` | read | 详情：要求、资料（标题与类型，不含正文）、理解、全部页、显示状态、最近的工作 |
-| `decks.create` | `POST /decks` `{ brief, projectId?, materials, slideCount?, theme?, model? }` | write | 创建并开始出大纲（201）；`produces: deck`。`materials` 为 `{ kind: text, title?, content }` / `{ kind: file, title, content }` / `{ kind: task, taskId }` / `{ kind: knowledge, conversationId }` / `{ kind: artifact, taskId, artifactVersionId }` / `{ kind: web, url }` / `{ kind: design, refId }` / `{ kind: git_review, refId }`。引用类素材由后端生成快照（网页按网站规则只读读取，错误同 `browser.readUrl`）；任务或对话所属项目与 `projectId` 不一致 → `VALIDATION_FAILED` |
+| `decks.create` | `POST /decks` `{ brief, projectId?, workspaceId?, main?, materials, slideCount?, theme?, model? }` | write | 创建并开始出大纲（201）；`produces: deck`。`materials` 为 `{ kind: text, title?, content }` / `{ kind: file, title, content }` / `{ kind: task, taskId }` / `{ kind: knowledge, conversationId }` / `{ kind: artifact, taskId, artifactVersionId }` / `{ kind: web, url }` / `{ kind: design, refId }` / `{ kind: git_review, refId }`。引用类素材由后端生成快照（网页按网站规则只读读取，错误同 `browser.readUrl`）；任务或对话所属项目与 `projectId` 不一致 → `VALIDATION_FAILED` |
 | `decks.update` | `PATCH /decks/:id` `{ title?, theme? }` | write | 改名、换主题（不调用 AI） |
 | `decks.reviseOutline` | `POST /decks/:id/outline/revise` `{ instruction, model? }` | write | 按意见重写大纲；已确认大纲后 → `STATE_TRANSITION_INVALID` |
 | `decks.updateOutline` | `PUT /decks/:id/outline` `{ slides: [{ id?, layout, title, points }] }` | write | 保存手改的大纲（整体替换；有 id 的保留，没有的新建）；已确认后 → `STATE_TRANSITION_INVALID` |

@@ -12,6 +12,7 @@ import {
   GitCheckoutKind,
   gitCheckoutSchema,
   gitMergeWithAiOp,
+  hasCodeSource,
   incrementalUpdateDesignOp,
   type OperationContract,
   OperationRisk,
@@ -57,6 +58,12 @@ export function assistantOperationPolicy(contract: OperationContract, input: Rec
     contract.input.shape.checkout &&
     input.checkout !== undefined &&
     gitCheckoutSchema.parse(input.checkout).kind === GitCheckoutKind.Workspace
+  )
+    return { risk: OperationRisk.Critical, requiresGrant: false };
+  if (
+    contract.risk === OperationRisk.Write &&
+    hasCodeSource(contract) &&
+    (input.workspaceId !== undefined || input.main === true)
   )
     return { risk: OperationRisk.Critical, requiresGrant: false };
   if (requestsNewGrant(contract.id, input)) return { risk: OperationRisk.Critical, requiresGrant: true };

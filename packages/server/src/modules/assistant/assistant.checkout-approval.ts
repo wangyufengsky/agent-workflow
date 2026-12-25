@@ -18,6 +18,7 @@ import {
   gitPushOp,
   gitReviewTargetInputSchema,
   gitSwitchBranchOp,
+  hasCodeSource,
   type OperationContract,
   OperationRisk,
   pruneWorktreesOp,
@@ -113,6 +114,17 @@ export function createCheckoutApprovals(
     contract: OperationContract,
     input: Record<string, unknown>,
   ): Promise<CheckoutApproval | undefined> {
+    if (hasCodeSource(contract) && contract.risk !== OperationRisk.Read && input.projectId !== undefined) {
+      if (typeof input.projectId !== 'string')
+        throw new AppError(ErrorCode.ValidationFailed, 'A workspace needs an AW project');
+      const workspaceId = typeof input.workspaceId === 'string' ? input.workspaceId : undefined;
+      const { identity, branch, head, isolated } = await development.resolveCheckout(input.projectId, workspaceId);
+      return {
+        target: { projectId: input.projectId, ...(workspaceId && { workspaceId }), branch, head, isolated },
+        origin: c.workspaceId,
+        identity,
+      };
+    }
     if (
       contract.risk === OperationRisk.Read ||
       (!contract.id.startsWith('git.') && contract.id !== pruneWorktreesOp.id && contract.id !== startGitReviewOp.id)
@@ -207,7 +219,9 @@ export function createCheckoutApprovals(
     immediate: boolean,
     lifetime?: AbortSignal,
   ): OperationImpl {
-    if (impl.contract.risk === OperationRisk.Read || (!expected && !impl.contract.projectContext)) return impl;
+    const source = hasCodeSource(impl.contract);
+    if (!source && (impl.contract.risk === OperationRisk.Read || (!expected && !impl.contract.projectContext)))
+      return impl;
     return {
       contract: impl.contract,
       run: async (raw) => {
@@ -217,12 +231,14 @@ export function createCheckoutApprovals(
           const current = conversations.verifyOperation(id, impl.contract);
           if (!expected) return;
           const actual = await capture(current, impl.contract, parsed);
-          // 未提交审查以启动时的差异为准。允许同分支继续编辑或提交，分离 HEAD 仍需核对其基准。
+          // 专员读取现场和未提交审查都以启动时的工作树为准。允许同分支继续提交，
+          // 仍比较实际分支、登记目录和权限，游离 HEAD、指定版本及写操作保留精确基准。
           if (
             actual &&
-            impl.contract.id === startGitReviewOp.id &&
             expected.target.branch !== null &&
-            gitReviewTargetInputSchema.parse(parsed.target).kind === GitReviewTarget.Worktree
+            (source ||
+              (impl.contract.id === startGitReviewOp.id &&
+                gitReviewTargetInputSchema.parse(parsed.target).kind === GitReviewTarget.Worktree))
           )
             actual.target.head = expected.target.head;
           // 逐棵清理会让已处理项目从清单中消失。新出现的候选不能借用上一次授权。
@@ -243,6 +259,7 @@ export function createCheckoutApprovals(
           if (phase !== 'launch') lifetime?.throwIfAborted();
           conversations.verifyOperation(id, impl.contract);
         };
+        if (source) await revalidate();
         return impl.run(raw, { ...(immediate && { ownerId: id }), revalidate });
       },
     };

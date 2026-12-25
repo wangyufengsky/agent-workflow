@@ -33,6 +33,7 @@ import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { MaterialsPicker, typedChars } from '../ppt/materials-picker.tsx';
 import { refreshDecks } from '../ppt/ppt.queries.ts';
 import { WorkspaceDeck } from '../ppt/workspace-deck.tsx';
+import { type CodeChoice, CodeSourcePicker, codeSource } from '../projects/code-source.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { CollaborationOrigin } from './collaboration-origin.tsx';
@@ -53,6 +54,7 @@ type Props = {
 };
 type Draft = {
   sourceText: string;
+  codeChoice?: CodeChoice;
   project?: string | null;
   text?: string;
   model?: string | null;
@@ -85,6 +87,8 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
   const excerpt = fromMessage ? text.trim() : rest.join('\n').trim();
   const materials: DeckMaterialInput[] =
     draft.materials ?? (excerpt ? [{ kind: DeckMaterialKind.Text, content: excerpt }] : []);
+  const code = kind === 'deck' || sources?.code || sources?.docs ? selected : null;
+  const location = codeSource(code, draft.codeChoice, conversation?.workspace);
   const chars = typedChars(materials);
   const model = useSettings()['ai.defaultModel'];
   const chosen = draft.model === undefined ? model : draft.model;
@@ -102,6 +106,7 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
           source,
           question: {
             projectId: selected,
+            ...location,
             question: prompt,
             model: chosen,
             permissionMode: mode,
@@ -114,7 +119,7 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
       }
       const item = await callOperation(createDeckFromConversationOp, {
         source,
-        deck: { brief: prompt, model: chosen, materials, ...(selected ? { projectId: selected } : {}) },
+        deck: { brief: prompt, model: chosen, materials, ...location, ...(selected ? { projectId: selected } : {}) },
       });
       qc.setQueryData(queryKeys.deck(item.id), item);
       void refreshDecks(qc);
@@ -221,6 +226,14 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
               comparison={false}
             />
           </>
+        )}
+        {code && (
+          <CodeSourcePicker
+            projectId={code}
+            workspaceId={location.workspaceId}
+            current={conversation?.workspace}
+            onChange={(codeChoice) => change({ codeChoice })}
+          />
         )}
         <div className="row wrap">
           <ModelPicker value={chosen} projectId={selected} onChange={(model) => change({ model })} />

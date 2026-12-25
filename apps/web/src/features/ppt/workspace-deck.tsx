@@ -13,6 +13,7 @@ import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
 import { ResultDetails } from '../assistant/result-details.tsx';
 import { deckPages } from '../assistant/work-position.ts';
 import { useTabScroll } from '../assistant/workspace-state.ts';
+import { WorkspaceSource } from '../projects/code-source.tsx';
 import { slideTitle } from './deck-status.ts';
 import styles from './ppt.module.css';
 import { deckQuery, useGenerateDeck } from './ppt.queries.ts';
@@ -80,6 +81,7 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
         <h2 ref={heading} className={styles.deckTitle}>
           {deck.title}
         </h2>
+        <WorkspaceSource id={deck.workspaceId} location={deck.runs.at(-1)?.codeLocation} />
         <RunBanner deck={deck} />
         {deck.slides.length > 0 &&
           (slide ? (

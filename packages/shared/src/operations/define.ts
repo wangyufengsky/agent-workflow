@@ -68,6 +68,11 @@ export function assistantHiddenFields(contract: OperationContract): readonly str
   return [...contract.credentialFields, ...(contract.assistantOmit ?? [])];
 }
 
+/** 只有在项目上下文中声明代码来源选择的操作才接受初始工作区。后续操作按业务 ID 定位。 */
+export function hasCodeSource(contract: OperationContract) {
+  return contract.projectContext === 'projectId' && !!contract.input.shape.workspaceId && !!contract.input.shape.main;
+}
+
 /**
  * The input the assistant may give: the operation's fields without the hidden ones, strict so that a hidden field
  * passed anyway is rejected rather than dropped. Object-level refinements stay with the operation, which parses
@@ -84,7 +89,8 @@ export function assistantInputSchema(contract: OperationContract): z.ZodObject {
           ? field
               .optional()
               .describe(
-                'AW project ID. Omit for this conversation’s project. Never use a conversation or workspace ID here.',
+                field.description ??
+                  'AW project ID. Omit for this conversation’s project. Never use a conversation or workspace ID here.',
               )
           : field,
       ]),

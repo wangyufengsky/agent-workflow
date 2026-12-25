@@ -136,7 +136,7 @@ export function GitProposal({
   }
 
   if (!target) return null;
-  const { checkout: _checkout, ...fields } = input;
+  const { checkout: _checkout, workspaceId: _workspaceId, main: _main, ...fields } = input;
   return (
     <InputSummary operation={operation} input={fields}>
       <Location target={target} />

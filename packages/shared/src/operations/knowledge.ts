@@ -56,6 +56,7 @@ export const getKnowledgeSourceOptionsOp = defineOperationContract({
 export const askKnowledgeOp = defineOperationContract({
   ...common,
   id: 'knowledge.ask',
+  projectContext: 'projectId',
   title: 'op.knowledge.ask',
   description:
     'Ask a question about a project. Omit sources to use the project defaults. A read-only researcher answers with citations',

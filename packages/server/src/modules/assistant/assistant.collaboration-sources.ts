@@ -15,6 +15,7 @@ import { implement, type OperationImpl } from '../../core/operations/operations.
 import type { DecksService } from '../decks/index.ts';
 import type { KnowledgeService } from '../knowledge/index.ts';
 import { collaborationRepo, type Kind } from './assistant.collaboration-sources.repo.ts';
+import { operationTarget } from './assistant.operation-target.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { selectedMessages } from './assistant.transfers.ts';
 
@@ -75,25 +76,47 @@ export function createCollaborationSources(
     implement(collaborationSourceOp, ({ id, kind }) => ({ source: source(kind, id) })),
     implement(askFromConversationOp, async ({ source, question }) => {
       sourceHistory(source.id, () => selectedMessages(assistant, source));
-      const result = await knowledge.ask(question, linkCreation(source, EntityKind.KnowledgeConversation));
+      const input = await operationTarget(
+        db,
+        assistant.development,
+        presentations,
+        assistant.recordOf(source.id),
+        askKnowledgeOp,
+        question,
+      );
+      const result = await knowledge.ask(
+        askKnowledgeOp.input.parse(input),
+        linkCreation(source, EntityKind.KnowledgeConversation),
+      );
       researching(source.id, result);
       return result;
     }),
-    implement(createDeckFromConversationOp, ({ source, deck }) => {
+    implement(createDeckFromConversationOp, async ({ source, deck }) => {
       sourceHistory(source.id, () => selectedMessages(assistant, source));
-      return presentations.create(deck, linkCreation(source, EntityKind.Deck));
+      const input = await operationTarget(
+        db,
+        assistant.development,
+        presentations,
+        assistant.recordOf(source.id),
+        createDeckOp,
+        deck,
+      );
+      return presentations.create(createDeckOp.input.parse(input), linkCreation(source, EntityKind.Deck));
     }),
   ];
 
   // 模型已通过原工具的风险判定，来源只取自服务端会话与本轮消息。
   function linkedTool(impl: OperationImpl, origin: Origin) {
     if (impl.contract.id === createDeckOp.id)
-      return implement(createDeckOp, (deck) => presentations.create(deck, linkCreation(origin, EntityKind.Deck)));
+      return implement(createDeckOp, (deck, execution) =>
+        presentations.create(deck, linkCreation(origin, EntityKind.Deck), execution),
+      );
     if (impl.contract.id === askKnowledgeOp.id)
-      return implement(askKnowledgeOp, (question) =>
+      return implement(askKnowledgeOp, (question, execution) =>
         knowledge.ask(
           { ...question, permissionMode: assistant.permissionMode(origin.id) },
           linkCreation(origin, EntityKind.KnowledgeConversation),
+          execution,
         ),
       );
   }

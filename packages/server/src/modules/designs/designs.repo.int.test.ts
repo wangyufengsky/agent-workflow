@@ -41,6 +41,7 @@ function design(id: string, projectId: string | null = null): ProjectDesign {
     id,
     projectId,
     title: '服务设计',
+    workspaceId: null,
     depth: DesignDepth.Standard,
     templateKey: BuiltinDesignTemplateKey.General,
     templateSnapshot: {

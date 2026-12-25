@@ -138,6 +138,7 @@ export const getDesignSourceOp = defineOperationContract({
 export const createDesignOp = defineOperationContract({
   ...common,
   id: 'designs.create',
+  projectContext: 'projectId',
   title: 'op.designs.create',
   description: 'Scan the project and create a draft design outline without calling any AI model',
   input: createDesignRequestSchema,
@@ -165,12 +166,13 @@ export const updateDesignOp = defineOperationContract({
 export const listDesignTemplatesOp = defineOperationContract({
   ...common,
   id: 'designs.listTemplates',
+  projectContext: 'projectId',
   title: 'op.designs.listTemplates',
   description: 'List design templates and optionally recommend one from project root features',
   input: listDesignTemplatesQuerySchema,
   output: listDesignTemplatesResponseSchema,
   risk: OperationRisk.Read,
-  http: { method: 'GET', path: '/designs/templates' },
+  http: { method: 'GET', path: '/designs/templates', jsonQuery: ['main'] },
   refs: { projectId: InputRef.Project },
 });
 

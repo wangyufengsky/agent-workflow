@@ -220,10 +220,11 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
             askKnowledgeOp.id,
             (id, input) => {
               const chat = conversations.get(id);
-              if (chat.workspace && chat.projectId !== input.projectId)
+              if (chat.workspace && input.projectId !== undefined && chat.projectId !== input.projectId)
                 throw new AppError(
                   ErrorCode.ValidationFailed,
                   'Use the development conversation’s bound project for knowledge questions',
+                  { issues: [{ path: ['projectId'], message: 'Omit projectId or use the bound project' }] },
                 );
             },
           ],

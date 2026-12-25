@@ -55,6 +55,7 @@ export const getDeckOp = defineOperationContract({
 export const createDeckOp = defineOperationContract({
   ...common,
   id: 'decks.create',
+  projectContext: 'projectId',
   refs: { projectId: InputRef.Project },
   title: 'op.decks.create',
   description:

@@ -725,7 +725,15 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     prompts,
     locks,
   });
+  const resolveCheckout: ResolveCheckout = (id, workspaceId) =>
+    assistant.service.development.resolveCheckout(id, workspaceId);
+  const checkoutDeps = {
+    resolveCheckout,
+    workspaceDirectory: (id: string, workspaceId: string) =>
+      assistant.service.development.workspaceDirectory(id, workspaceId),
+  };
   const knowledge = createKnowledgeModule({
+    ...checkoutDeps,
     readDesignSection: (projectId, input) => designs.service.readProjectSection(projectId, input),
     countProjectDesigns: designsRepo.countProjectDesigns,
     projectDesignContext: (projectId) => projectDesignContext(projectId, null),
@@ -742,11 +750,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     prompts,
     browser: browser.service,
   });
-  const resolveCheckout: ResolveCheckout = (id, workspaceId) =>
-    assistant.service.development.resolveCheckout(id, workspaceId);
   const gitReviews = createGitReviewsModule({
-    resolveCheckout,
-    workspaceDirectory: (id, workspaceId) => assistant.service.development.workspaceDirectory(id, workspaceId),
+    ...checkoutDeps,
     designs: designsRepo,
     readKnowledge: createReviewKnowledgeReader(designsRepo),
     db: database.db,
@@ -928,6 +933,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   const debug = createDebugModule({ attempts: attempts.service, settings: settings.service, prompts });
   const designs = createDesignsModule({
+    ...checkoutDeps,
     repo: designsRepo,
     databases: databases.service,
     attempts: attempts.service,
@@ -943,6 +949,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   });
   server.addHook('preClose', async () => designs.service.close());
   const decks = createDecksModule({
+    ...checkoutDeps,
     db: database.db,
     unit,
     clock,

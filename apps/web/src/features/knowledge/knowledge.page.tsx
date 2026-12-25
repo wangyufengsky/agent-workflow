@@ -29,6 +29,7 @@ import { knowledgePositions } from '../assistant/work-position.ts';
 import { useTabScroll } from '../assistant/workspace-state.ts';
 import { attemptQuery, attemptTranscript, useTranscript } from '../attempts/attempt.queries.ts';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
+import { type CodeChoice, CodeSourcePicker, codeSource, WorkspaceSource } from '../projects/code-source.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { rolesQuery } from '../tasks/tasks.queries.ts';
@@ -123,6 +124,9 @@ export function KnowledgeWelcomePage() {
   const defaultModel = useSettings()['ai.defaultModel'];
   const [pickedModel, setPickedModel] = useState<string | null | undefined>(undefined);
   const model = pickedModel === undefined ? (roleModel ?? defaultModel) : pickedModel;
+  const [choice, setChoice] = useState<CodeChoice>();
+  const codeProject = sources?.code || sources?.docs ? projectId : undefined;
+  const location = codeSource(codeProject, choice);
   const ask = useAskKnowledge();
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(PermissionMode.Ask);
 
@@ -157,6 +161,9 @@ export function KnowledgeWelcomePage() {
               </select>
             </label>
           )}
+          {codeProject && (
+            <CodeSourcePicker projectId={codeProject} workspaceId={location.workspaceId} onChange={setChoice} />
+          )}
           <Composer
             key={example}
             placeholder={C.inputPlaceholder}
@@ -178,7 +185,14 @@ export function KnowledgeWelcomePage() {
             onSend={(question) => {
               if (projectId === undefined || sources === undefined) return;
               ask.mutate(
-                { projectId, question, model, permissionMode, ...(chosen === undefined ? {} : { sources }) },
+                {
+                  projectId,
+                  ...location,
+                  question,
+                  model,
+                  permissionMode,
+                  ...(chosen === undefined ? {} : { sources }),
+                },
                 {
                   onSuccess: (c) =>
                     void navigate({ to: ROUTES.knowledgeConversation, params: { conversationId: c.id } }),
@@ -264,6 +278,7 @@ function Turn({
         <span className="label">{C.researcher}</span>
         <span className={styles.modelTag}>{C.modelOf(turn.model)}</span>
       </div>
+      <WorkspaceSource location={turn.codeLocation} />
       <ResearchCard turn={turn} entries={entries} repoPath={repoPath} detailed={detailed} />
     </>
   );
@@ -412,6 +427,7 @@ export function KnowledgeThread({
           onScroll={owner ? (e) => remember(e.currentTarget) : undefined}
         >
           <div className={styles.axis}>
+            <WorkspaceSource id={conversation.workspaceId} />
             {!latest && (
               <div className="banner danger" role="alert">
                 <strong>{conversation.title}</strong>

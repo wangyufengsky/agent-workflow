@@ -7,6 +7,8 @@ export const projectDesignsTable = sqliteTable(
   'project_designs',
   {
     id: text('id').primaryKey(),
+    /** 代码来源不随工作区释放置空，防止历史对象回退到项目主目录。 */
+    workspaceId: text('workspace_id'),
     projectId: text('project_id').references(() => projectsTable.id, { onDelete: 'set null' }),
     title: text('title').notNull(),
     depth: text('depth').notNull(),
