@@ -691,3 +691,42 @@ it.each([false, true])(
     );
   },
 );
+
+it.each([false, true])('共享 Build 开始后再次写入或派发时，核对委派原分支，切换分支 %s', async (switched) => {
+  const ready = observed('待执行写入');
+  t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal: '共享改动', role: Role.Build }));
+  t.fake.enqueue(
+    script()
+      .retry('待执行写入')
+      .callDeferredTool('git_stage', { paths: ['marker.txt'] })
+      .callAppTool(Tool.SessionSpawn, { goal: '继续修改', role: Role.Build }),
+  );
+  await ask();
+  await ready;
+  const { childId } = await job('共享改动');
+  if (switched) await repo.git('switch', '-c', 'elsewhere');
+  else await repo.git('commit', '--allow-empty', '-m', 'Advance the same branch');
+  await writeFile(join(repo.path, 'marker.txt'), '进行中');
+  const start = t.fake.toolCalls.length;
+  t.fake.recoverModel();
+  await idle(childId, 1);
+  const expected = switched
+    ? { isError: true, result: { code: ErrorCode.AssistantWorkspaceUnavailable } }
+    : { isError: false };
+  expect.soft(await repo.git('diff', '--cached', '--name-only')).toBe(switched ? '' : 'marker.txt');
+  expect.soft(await repo.git('show', ':marker.txt')).toBe(switched ? '提交' : '进行中');
+  expect(await readFile(join(repo.path, 'marker.txt'), 'utf8')).toBe('进行中');
+  expect.soft(await jobs(childId)).toHaveLength(switched ? 0 : 1);
+  expect((await t.call(listConfirmationsOp, { id: childId })).body.items).toEqual([]);
+  expect(t.fake.toolCalls.slice(start, start + 2)).toMatchObject([expected, expected]);
+  await idle(id, 2);
+  if (!switched) {
+    await idle(childId, 2);
+    return;
+  }
+  // 委派结束后用户直接发起的新回合可以明确使用当前分支。
+  t.fake.enqueue(script().callDeferredTool('git_stage', { paths: ['marker.txt'] }));
+  await ask(childId, '在当前分支暂存 marker.txt');
+  await idle(childId, 2);
+  expect(await repo.git('show', ':marker.txt')).toBe('进行中');
+});

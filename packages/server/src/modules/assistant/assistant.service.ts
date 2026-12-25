@@ -113,7 +113,6 @@ import { expandAssistantCommand, resolveAssistantCommand } from './assistant.com
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, continuationModel, fitContinuation } from './assistant.continuation-budget.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
-import { assertDelegatedCheckout } from './assistant.delegation-checkout.ts';
 import { deliveryApproval } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
 import { editPath } from './assistant.edits.ts';
@@ -742,9 +741,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     };
     assertActive();
     const workspace = c.workspaceId ? development.of(c) : undefined;
-    const status = workspace ? await development.resolveCheckout(workspace.projectId, workspace.id) : undefined;
+    const status = workspace
+      ? await development.resolveForConversation(c, workspace.projectId, workspace.id)
+      : undefined;
     assertActive();
-    if (workspace && status) assertDelegatedCheckout(jobFor(db, id), workspace, status);
     const sessionId = await sessionOf(c, turn, assertActive);
     assertActive();
     if (workspace && development.runtime(get(id)) !== turn.directory)
@@ -903,7 +903,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     }
     // 原生会话恢复、附件和交接均可能异步等待。不能把旧分支的上下文交给另一棵树。
     if (workspace && status) {
-      const latest = await development.resolveCheckout(workspace.projectId, workspace.id);
+      const latest = await development.resolveForConversation(c, workspace.projectId, workspace.id);
       assertActive();
       if (
         latest.directory !== turn.directory ||

@@ -77,13 +77,13 @@ export async function operationTarget(
     const workspaceId = given.main === true ? null : (given.workspaceId ?? own);
     if (delegated && workspaceId !== own) throw denied();
     if (typeof workspaceId === 'string') {
-      await development.resolveCheckout(id, workspaceId);
+      await development.resolveForConversation(c, id, workspaceId);
       return { ...input, workspaceId };
     }
     if (unspecified) await requireSelection(development, id, ['workspaceId'], 'workspaceId or main=true');
     return input;
   }
-  const source = () => development.resolveCheckout(id, own ?? undefined);
+  const source = () => development.resolveForConversation(c, id, own ?? undefined);
   if (contract.id === listGitReviewsOp.id && typeof given.to === 'string') {
     return { ...input, to: await resolveCommit((await source()).directory, given.to) };
   }
