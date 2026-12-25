@@ -26,6 +26,7 @@ import {
   TaskStatus,
   TransactionMapping,
   type TransactionRow,
+  taskDiffOp,
   updateProjectOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
@@ -34,6 +35,37 @@ import { createTestApp } from '../../../test/helpers/app.ts';
 import { addProject, nodeReaches, taskReaches, workflowId } from '../../../test/helpers/tasks.ts';
 import { loadConfig } from '../../core/config.ts';
 import { comparisonSnapshotPath } from '../worktrees/index.ts';
+
+it('旧侧检出改到另一游离提交时保留历史，切回固定提交后才可读取任务差异', async () => {
+  const t = await createTestApp();
+  try {
+    const current = await addProject(t);
+    const legacy = await addProject(t);
+    const pinned = await legacy.repo.git('rev-parse', 'HEAD');
+    const plan = taskReaches(t, TaskStatus.PlanReview);
+    const { body: task } = await t.call(createTaskOp, {
+      workflowId: await workflowId(t, SYSTEM_COMPARE_WORKFLOW_KEY),
+      projectId: current.project.id,
+      comparison: { oldProjectId: legacy.project.id },
+      checkpoints: { confirm_plan: true },
+      requirement: '比较交易入口',
+    });
+    await plan;
+    const tree = t.app.services.worktrees.findByTask(task.id);
+    if (!tree) throw new Error('Missing comparison checkout');
+    const old = comparisonSnapshotPath(tree);
+    await legacy.repo.git('commit', '--allow-empty', '-m', 'later');
+    await legacy.repo.git('-C', old, 'switch', '--detach', 'main');
+    expect((await t.call(getTaskOp, { id: task.id })).body.status).toBe(TaskStatus.PlanReview);
+    expect((await t.call(taskDiffOp, { id: task.id })).raw.json()).toMatchObject({
+      error: { code: ErrorCode.AssistantWorkspaceUnavailable },
+    });
+    await legacy.repo.git('-C', old, 'switch', '--detach', pinned);
+    expect((await t.call(taskDiffOp, { id: task.id })).status).toBe(200);
+  } finally {
+    await t.close();
+  }
+});
 
 it('比对失败后取消和删除任务时保留占用老侧路径的同提交用户工作区', async () => {
   const t = await createTestApp();

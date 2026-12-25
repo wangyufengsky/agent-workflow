@@ -1,6 +1,7 @@
 import { AppError, type CommitIdentity, ErrorCode, GIT_COMMIT_IDENTITY } from '@aw/shared';
 import { execa } from 'execa';
 import { host } from '../../core/platform.ts';
+import { scopedStartupEnvironment } from '../../core/startup-environment.ts';
 
 let processEnvironment: NodeJS.ProcessEnv | undefined;
 
@@ -10,7 +11,9 @@ export function installGitProcessEnvironment(env: NodeJS.ProcessEnv): void {
 }
 
 export function gitProcessEnvironment(): NodeJS.ProcessEnv {
-  return processEnvironment ?? process.env;
+  // 嵌入式宿主未安装应用环境时，也不能把调用者所在工作树的定位带入别的检出。
+  // 调用方创建的临时索引及网络参数只在这一步之后显式加入。
+  return scopedStartupEnvironment(processEnvironment ?? process.env);
 }
 
 export type GitOptions = {

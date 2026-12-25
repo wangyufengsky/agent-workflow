@@ -24,13 +24,18 @@ export async function createRuntimeWorktree(root: string, repoPath: string, base
     await locks.run(trial.repoPath, async () => {
       trial.assertSource();
       await runGit(['worktree', 'add', '--detach', '--', trial.path, baseline], { cwd: trial.repoPath });
-      await trial.record();
+      await trial.record(baseline);
     });
   } catch (error) {
     await trial.remove();
     throw error;
   }
-  return { path: trial.path, baseCommit: baseline.toLowerCase(), beforeSpawn: trial.beforeSpawn, remove: trial.remove };
+  return {
+    path: trial.path,
+    baseCommit: baseline.toLowerCase(),
+    assertCheckout: trial.assertCheckout,
+    remove: trial.remove,
+  };
 }
 
 export async function recoverRuntimeWorktrees(root: string, locks: RepoLocks, log: Logger): Promise<void> {

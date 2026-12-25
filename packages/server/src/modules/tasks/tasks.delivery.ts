@@ -19,7 +19,14 @@ import {
   WorktreeStatus,
   withRequestedBy,
 } from '@aw/shared';
-import { checkDeliverable, type MergeOutcome, mergeLocally, pushBranch } from '../delivery/index.ts';
+import {
+  checkDeliverable,
+  checkDeliverySource,
+  type DeliverySource,
+  type MergeOutcome,
+  mergeLocally,
+  pushBranch,
+} from '../delivery/index.ts';
 import { branchExists, pathsOutsideDiffScope, readConfiguredIdentity, runGit } from '../git/index.ts';
 import type { GitHostingProvider } from '../hosting/index.ts';
 import { latestTaskEventId } from '../timeline/index.ts';
@@ -77,11 +84,24 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
   }
 
   /** A completed task's worktree goes (09 §2); a pull request keeps its branch, after a merge the setting decides. */
-  async function cleanUp(task: Task, worktree: Worktree, strategy: DeliveryStrategy): Promise<void> {
+  async function cleanUp(
+    task: Task,
+    worktree: Worktree,
+    strategy: DeliveryStrategy,
+    deliveredCommit?: string,
+  ): Promise<void> {
     const deleteBranch = strategy !== DeliveryStrategy.PullRequest && settings.get('delivery.deleteBranchAfterMerge');
     try {
       await deps.attempts.waitForEndCommands(task.id);
-      await worktrees.remove(worktree, { repoPath: projects.getRepository(task.projectId).repoPath, deleteBranch });
+      await worktrees.remove(worktree, {
+        repoPath: projects.getRepository(task.projectId).repoPath,
+        deleteBranch,
+        ...(deliveredCommit && {
+          async protectChanges() {
+            await checkDeliverySource(worktree.path, worktree.branch, deliveredCommit);
+          },
+        }),
+      });
     } catch (err) {
       // The task is delivered either way; the failure stays on the worktree (status error) for the Git console.
       if (!(err instanceof AppError)) throw err;
@@ -101,6 +121,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
     task: Task,
     delivery: DeliveryDTO,
     worktree: Worktree,
+    source: DeliverySource,
     repoPath: string,
     reviewedDocuments: NonNullable<ArtifactVersion['repository']>[] | undefined,
   ): Promise<void> {
@@ -111,8 +132,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
       outcome = await mergeLocally(locks, {
         acquireWrite: deps.acquireWrite,
         repoPath,
-        worktreePath: worktree.path,
-        branch: worktree.branch,
+        source,
         targetBranch: delivery.targetBranch,
         strategy,
         message: withRequestedBy(`${task.title} (${task.key})`, await readConfiguredIdentity(repoPath)),
@@ -130,7 +150,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
         ...(outcome.diffBase === undefined ? {} : { diffBase: outcome.diffBase }),
         diffHead: outcome.commitSha,
       });
-      await cleanUp(task, worktree, strategy);
+      await cleanUp(task, worktree, strategy, strategy === DeliveryStrategy.Rebase ? outcome.commitSha : source.commit);
       return;
     }
     const { conflictFiles } = outcome;
@@ -149,6 +169,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
     task: Task,
     delivery: DeliveryDTO,
     worktree: Worktree,
+    source: DeliverySource,
     hosting: GitHostingProvider & { ref: HostingRef },
     pr: { title: string; body: string },
     reviewedDocuments: NonNullable<ArtifactVersion['repository']>[] | undefined,
@@ -159,7 +180,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
       const { repoPath } = projects.getRepository(task.projectId);
       diff = await pushBranch(locks, {
         repoPath,
-        branch: worktree.branch,
+        source,
         targetBranch: delivery.targetBranch,
         authorization: hosting.gitAuthorization(),
         network: await deps.gitNetwork(),
@@ -181,7 +202,7 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
       throw err;
     }
     recordSuccess(task.id, delivery, { prUrl: url, remoteRef: hosting.ref, ...diff });
-    await cleanUp(task, worktree, delivery.strategy);
+    await cleanUp(task, worktree, delivery.strategy, source.commit);
   }
 
   return {
@@ -249,9 +270,12 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
             'Verify the current performance candidate before delivering',
           );
       }
-      await checkDeliverable({
+      const source = await checkDeliverable({
         repoPath,
         worktreePath: worktree.path,
+        branch: worktree.branch,
+        expectedCommit: requirements?.commitSha ?? task.result?.performanceOptimization?.candidate.commit ?? null,
+        revalidate: () => worktrees.verifyDelivery(worktree),
         targetBranch,
         checkTargetWorktree: isLocalMerge(request.strategy),
       });
@@ -263,10 +287,10 @@ export function createTaskDelivery(deps: TasksServiceDeps, state: TaskState) {
         move(task, TaskEvent.Deliver, TaskStatus.Merging);
         return started;
       });
-      if (hosting === undefined) await mergeTask(task, delivery, worktree, repoPath, reviewedDocuments);
+      if (hosting === undefined) await mergeTask(task, delivery, worktree, source, repoPath, reviewedDocuments);
       else {
         const pr = request.pr ?? { title: task.title, body: task.result?.summary ?? '' };
-        await openPullRequest(task, delivery, worktree, hosting, pr, reviewedDocuments);
+        await openPullRequest(task, delivery, worktree, source, hosting, pr, reviewedDocuments);
       }
     },
 

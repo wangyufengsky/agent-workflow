@@ -20,8 +20,8 @@ import {
   ServerEventType,
   TaskEvent,
   TaskEventEntity,
-  type TaskFailedPhase,
-  type TaskStatus,
+  TaskFailedPhase,
+  TaskStatus,
   type TaskSummaryDTO,
   taskMachine,
   transition,
@@ -269,12 +269,26 @@ export function createTaskState(deps: TasksServiceDeps) {
       requirement: (directImages = false) => promptRequirement(task, directImages),
       images: imageSources(task),
       directory: worktree.path,
+      assertCheckout: () => worktrees.assertCurrentCheckout(worktree),
       ...(worktree.oldRepoPath === null ? {} : { comparisonSnapshot: comparisonSnapshotPath(worktree) }),
       repoPath: project.repoPath,
       baseCommit: worktree.baseCommit,
       checkCommand: task.workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY ? null : project.checkCommand,
       askOnUncertainty: task.checkpoints.ask_on_uncertainty,
     };
+  }
+
+  /** 只让失效的任务停在可重试的阶段，不能使同一调度批次的其他任务一起卡住。 */
+  function scheduledContext(task: Task) {
+    if (task.status !== TaskStatus.Planning && task.status !== TaskStatus.Running) return;
+    try {
+      return runContext(task);
+    } catch (error) {
+      if (!(error instanceof AppError && error.code === ErrorCode.AssistantWorkspaceUnavailable)) throw error;
+      if (nodes.listByTask(task.id).some((node) => WORKING_NODE.includes(node.status))) return;
+      const phase = task.status === TaskStatus.Planning ? TaskFailedPhase.Planning : TaskFailedPhase.Running;
+      fail(task, phase, error.toInfo());
+    }
   }
 
   return {
@@ -291,6 +305,7 @@ export function createTaskState(deps: TasksServiceDeps) {
     promptRequirement,
     performanceTargetBranch,
     runContext,
+    scheduledContext,
     acceptanceProject,
     verify: createVerifySteps(deps),
   };

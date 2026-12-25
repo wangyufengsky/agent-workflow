@@ -51,6 +51,7 @@ type Deps = {
   db: Db;
   env: NodeJS.ProcessEnv;
   projectDirectory: (projectId: string) => string;
+  assertTaskDirectory: (taskId: string, directory: string) => void;
   rerunOrigin: (taskId: string) => { taskId: string; executionIds: string[] } | undefined;
   unit: UnitOfWork;
   clock: Clock;
@@ -91,6 +92,7 @@ export function createFunctionalTests({
   db,
   env,
   projectDirectory,
+  assertTaskDirectory,
   rerunOrigin,
   unit,
   clock,
@@ -108,6 +110,12 @@ export function createFunctionalTests({
   const previewLeases = new Map<string, PreviewLaunchDetails>();
   const serviceGroups = new Map<string, Awaited<ReturnType<typeof startServiceGroup>>>();
   const compoundServices = (taskId: string) => serviceGroups.get(taskId)?.snapshot() ?? [];
+
+  function activeTaskDirectory(record: TaskDetailDTO) {
+    const path = find(record.git.worktreePath ?? undefined, 'Test worktree is unavailable');
+    assertTaskDirectory(record.id, path);
+    return path;
+  }
 
   function context(id: string) {
     const record = task(id);
@@ -399,7 +407,7 @@ export function createFunctionalTests({
             'Selected runs used different launch configurations; choose one for this retest',
           );
         if (local) {
-          const path = find(record.git.worktreePath ?? undefined, 'Test worktree is unavailable');
+          const path = activeTaskDirectory(record);
           const head = (await runGit(['rev-parse', 'HEAD'], { cwd: path })).stdout.trim();
           if (baseline !== head)
             throw new AppError(
@@ -446,8 +454,10 @@ export function createFunctionalTests({
           },
         });
         if (local && compound !== undefined) {
+          const path = activeTaskDirectory(record);
           const worktree = {
-            path: find(record.git.worktreePath ?? undefined, 'Test worktree is unavailable'),
+            path,
+            assertCheckout: () => assertTaskDirectory(taskId, path),
             baseCommit: find(baseline ?? undefined, 'Test baseline is unavailable'),
           };
           let group = serviceGroups.get(taskId);
@@ -908,10 +918,7 @@ export function createFunctionalTests({
     async ideConfigurations(attempt: AttemptDTO) {
       const { record, scope } = resolve(attempt, [FUNCTIONAL_TEST_NODE.Environment]);
       if (!scope.target.startsWith('/')) throw new AppError(ErrorCode.McpToolNotAllowed, 'Local test target required');
-      return readIdeaConfigurations(
-        find(record.git.worktreePath ?? undefined, 'Test worktree is unavailable'),
-        projectDirectory(record.project.id),
-      );
+      return readIdeaConfigurations(activeTaskDirectory(record), projectDirectory(record.project.id));
     },
     taskContext(attempt: AttemptDTO) {
       const current = phase(attempt);

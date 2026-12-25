@@ -267,8 +267,8 @@ export function createAttachmentsService({
   }
 
   /** The worktree of `taskId` when given, else the project's main working tree (30 §2.1). */
-  function rootOf(projectId: string, taskId: string | undefined): string {
-    if (taskId === undefined) return projects.getRepository(projectId).repoPath;
+  function rootOf(projectId: string, taskId: string | undefined) {
+    if (taskId === undefined) return { path: projects.getRepository(projectId).repoPath };
     projects.getRecord(projectId);
     const worktree = worktrees.readyByTask(taskId, projectId);
     if (worktree === undefined) {
@@ -277,7 +277,7 @@ export function createAttachmentsService({
         taskId,
       });
     }
-    return worktree.path;
+    return { path: worktree.path, revalidate: () => worktrees.assertCurrentCheckout(worktree) };
   }
 
   /**
@@ -501,7 +501,8 @@ export function createAttachmentsService({
     },
     /** A snapshot of a project file (30 §2.1): later changes to the file do not change it. */
     async snapshotProjectFile({ projectId, taskId, path, lines }: SnapshotProjectFileRequest): Promise<AttachmentDTO> {
-      const file = await locateRepoFile(rootOf(projectId, taskId), path);
+      const source = rootOf(projectId, taskId);
+      const file = await locateRepoFile(source.path, path);
       if (typeof file === 'string') {
         throw new AppError(ErrorCode.AttachmentSourceInvalid, `${path} cannot be read`, { path, reason: file });
       }
@@ -509,6 +510,7 @@ export function createAttachmentsService({
         throw tooLarge(AttachmentLimit.Bytes, OFFICE_ATTACHMENT_BYTES_MAX);
       }
       const bytes = await readFile(file.real);
+      source.revalidate?.();
       const image = imageFormat(bytes);
       if (image !== undefined) {
         if (bytes.length > ATTACHMENT_BYTES_MAX) throw tooLarge(AttachmentLimit.Bytes, ATTACHMENT_BYTES_MAX);

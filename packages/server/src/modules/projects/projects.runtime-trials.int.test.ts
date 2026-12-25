@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createProjectOp, ErrorCode } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import type { TestRepo } from '../../../test/helpers/git.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { createRepoLocks, prepareTrial } from '../git/index.ts';
 
@@ -58,18 +59,41 @@ it('两类试运行不沿数据子目录的链接清理其他位置的旧登记'
   }
 });
 
-it('环境检查重启保留新版登记后被替换的目录与旧版未通过登记核实的目录', async () => {
-  const { repo } = await addProject(t);
-  const dataDir = t.dataDir;
-  await t.close();
+async function registeredTrial(dataDir: string, repo: TestRepo) {
   const root = join(dataDir, 'runtime-checks', randomUUID());
   await mkdir(root, { recursive: true });
   const trial = await prepareTrial(
     { createRoot: async () => root, name: 'worktree', locks: createRepoLocks() },
     repo.path,
   );
-  await repo.git('worktree', 'add', '--detach', '--', trial.path, 'main');
-  await trial.record();
+  const baseline = await repo.git('rev-parse', 'main');
+  await repo.git('worktree', 'add', '--detach', '--', trial.path, baseline);
+  await trial.record(baseline);
+  return { root, path: trial.path };
+}
+
+it('环境检查重启按原提交回收临时目录，主分支前进不影响清理，改到其他游离提交则保留', async () => {
+  const { repo } = await addProject(t);
+  const dataDir = t.dataDir;
+  await t.close();
+  const { path: original } = await registeredTrial(dataDir, repo);
+  const { path: changed } = await registeredTrial(dataDir, repo);
+  await repo.git('commit', '--allow-empty', '-m', 'main advanced');
+  const next = await repo.git('rev-parse', 'main');
+  await repo.git('-C', changed, 'switch', '--detach', next);
+  await writeFile(join(changed, 'keep'), 'changed checkout');
+  t = await createTestApp({ dataDir });
+  expect(existsSync(original)).toBe(false);
+  expect(await readFile(join(changed, 'keep'), 'utf8')).toBe('changed checkout');
+  expect(await repo.git('-C', changed, 'rev-parse', 'HEAD')).toBe(next);
+  expect(t.logs.filter((line) => line.msg === 'project runtime workspace recovery failed')).toHaveLength(1);
+});
+
+it('环境检查重启保留新版登记后被替换的目录与旧版未通过登记核实的目录', async () => {
+  const { repo } = await addProject(t);
+  const dataDir = t.dataDir;
+  await t.close();
+  const trial = await registeredTrial(dataDir, repo);
   const previous = join(dataDir, 'previous');
   await rename(trial.path, previous);
   await mkdir(trial.path);
@@ -86,7 +110,7 @@ it('环境检查重启保留新版登记后被替换的目录与旧版未通过�
   await repo.git('worktree', 'add', '--detach', '--', join(unrelated, 'worktree'), 'main');
   await writeFile(join(unrelated, 'worktree', 'keep'), 'unrelated');
   t = await createTestApp({ dataDir });
-  for (const dir of [root, legacy, unrelated]) {
+  for (const dir of [trial.root, legacy, unrelated]) {
     expect(existsSync(join(dir, 'worktree', 'keep'))).toBe(true);
     expect(existsSync(join(dir, 'journal.json'))).toBe(true);
   }

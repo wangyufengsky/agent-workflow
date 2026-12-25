@@ -106,7 +106,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     locks,
   } = deps;
   const { repo, get, move, fail } = state;
-  const performancePreparations = new Map<string, { controller: AbortController; settled: Promise<void> }>();
+  const preparations = new Map<string, { controller: AbortController | undefined; settled: Promise<void> }>();
   let performanceClosing = false;
 
   /** Work started by a call that does not wait for it; an unexpected failure is logged with the task. */
@@ -250,7 +250,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     }
     const output = await collectPerformanceMetrics(
       join(deps.dataDir, 'runs', task.id),
-      worktree.path,
+      { directory: worktree.path, assertCheckout: () => worktrees.assertCurrentCheckout(worktree) },
       worktree.baseCommit,
       command,
       signal,
@@ -297,6 +297,9 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
           ...(task.testStartCommit === null ? {} : { startPoint: task.testStartCommit }),
           ...comparison,
         }));
+      // 检出期间取消的任务由取消请求统一收尾，不能再开始诊断或合并。
+      if (get(taskId).status !== TaskStatus.Preparing) return;
+      worktrees.assertCurrentCheckout(worktree);
       if (performanceSignal !== undefined) {
         performanceSignal.throwIfAborted();
         await preparePerformance(task, worktree, project.perfCommand, recovering, performanceSignal);
@@ -305,8 +308,17 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       // A merge task starts at its source with the base branch merged in, conflicts left for its step (27 §3.6). A
       // preparation resumed after a restart may find the merge already under way.
       if (task.mergeSource !== null && !(await hasMergeHead(worktree.path))) {
-        await mergeIntoWorktree(locks, project.repoPath, worktree.path, task.mergeTargetCommit ?? task.baseBranch);
+        await mergeIntoWorktree(
+          locks,
+          {
+            repoPath: project.repoPath,
+            directory: worktree.path,
+            assertCheckout: () => worktrees.assertCurrentCheckout(worktree),
+          },
+          task.mergeTargetCommit ?? task.baseBranch,
+        );
       }
+      worktrees.assertCurrentCheckout(worktree);
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
       const current = get(taskId);
@@ -314,13 +326,22 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       return;
     }
     const current = get(taskId);
-    if (current.status === TaskStatus.Preparing) {
-      workspaceReady(current, worktree);
-      return;
-    }
-    // Cancelled while the worktree was being created: nothing will use it.
-    if (current.status === TaskStatus.Cancelled) {
-      await worktrees.remove(worktree, { repoPath: project.repoPath, deleteBranch: true });
+    if (current.status === TaskStatus.Preparing) workspaceReady(current, worktree);
+  }
+
+  async function removeCancelledWorktree(task: Task, keepBranch: boolean): Promise<void> {
+    const taskId = task.id;
+    const worktree = worktrees.findByTask(taskId);
+    if (worktree?.status === WorktreeStatus.Ready) {
+      try {
+        await attempts.waitForEndCommands(taskId);
+        const { repoPath } = projects.getRepository(task.projectId);
+        await worktrees.remove(worktree, { repoPath, deleteBranch: !keepBranch });
+      } catch (err) {
+        // The task is cancelled either way; the failure stays on the worktree (status error) for the Git console.
+        if (!(err instanceof AppError)) throw err;
+        log.warn({ err, taskId }, 'worktree removal failed');
+      }
     }
   }
 
@@ -330,20 +351,16 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
 
   function schedulePreparation(taskId: string, recovering = false): void {
     const task = get(taskId);
-    if (task.workflowKey !== PERF_DIAGNOSE_WORKFLOW_KEY) {
-      inBackground(taskId, () => prepare(taskId, recovering));
-      return;
-    }
-    if (performanceClosing) {
+    const performance = task.workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY;
+    if (performance && performanceClosing) {
       fail(task, TaskFailedPhase.Preparing, shutdownReason().toInfo());
       return;
     }
-    const controller = new AbortController();
-    // 关闭时也要等尚在创建工作树的诊断，防止关闭数据库之后启动压测。
-    const settled = prepare(taskId, recovering, controller.signal).finally(() => {
-      performancePreparations.delete(taskId);
+    const controller = performance ? new AbortController() : undefined;
+    const settled = prepare(taskId, recovering, controller?.signal).finally(() => {
+      preparations.delete(taskId);
     });
-    performancePreparations.set(taskId, { controller, settled });
+    preparations.set(taskId, { controller, settled });
     inBackground(taskId, () => settled);
   }
 
@@ -525,7 +542,9 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         });
       }
       const planner = roles.getByKey(plannerRole);
-      const { directory } = state.runContext(task);
+      const context = state.scheduledContext(task);
+      if (!context) return;
+      const { directory } = context;
       const images = state.imageSources(task);
       const start = attempts.start({
         kind: AttemptKind.Plan,
@@ -725,25 +744,21 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         const { status } = attempts.get(attempt.id);
         if (ACTIVE_ATTEMPT_STATUSES.includes(status)) await attempts.abort(attempt.id);
       }
-      const performance = performancePreparations.get(taskId);
-      if (performance !== undefined) {
-        performance.controller.abort(
+      const preparation = preparations.get(taskId);
+      if (preparation?.controller) {
+        preparation.controller.abort(
           new AppError(ErrorCode.PerformanceDiagnosisFailed, 'Performance diagnosis cancelled'),
         );
-        await performance.settled;
+        await preparation.settled;
+      } else if (preparation && task.status === TaskStatus.Preparing) {
+        // Git 钩子可能仍在等待。立即返回取消结果，待本次准备结束后仅按这次取消的选项清理一次。
+        inBackground(taskId, async () => {
+          await preparation.settled;
+          await removeCancelledWorktree(task, keepBranch);
+        });
+        return;
       }
-      const worktree = worktrees.findByTask(taskId);
-      if (worktree?.status === WorktreeStatus.Ready) {
-        try {
-          await attempts.waitForEndCommands(taskId);
-          const { repoPath } = projects.getRepository(task.projectId);
-          await worktrees.remove(worktree, { repoPath, deleteBranch: !keepBranch });
-        } catch (err) {
-          // The task is cancelled either way; the failure stays on the worktree (status error) for the Git console.
-          if (!(err instanceof AppError)) throw err;
-          log.warn({ err, taskId }, 'worktree removal failed');
-        }
-      }
+      await removeCancelledWorktree(task, keepBranch);
     },
 
     /**
@@ -777,8 +792,9 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
 
     async stopPerformancePreparations(): Promise<void> {
       performanceClosing = true;
-      const active = [...performancePreparations.values()];
-      for (const { controller } of active) controller.abort(shutdownReason());
+      // 关闭时也要等尚在创建工作树的诊断，防止关闭数据库之后启动压测。
+      const active = [...preparations.values()].filter(({ controller }) => controller !== undefined);
+      for (const { controller } of active) controller?.abort(shutdownReason());
       for (const result of await Promise.allSettled(active.map(({ settled }) => settled))) {
         if (result.status === 'rejected') throw result.reason;
       }

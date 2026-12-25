@@ -1,6 +1,7 @@
 import {
   createConversationOp,
   createTaskOp,
+  ErrorCode,
   getConversationOp,
   listInboxOp,
   resolveInboxOp,
@@ -42,6 +43,30 @@ it.each([
     const { entries } = t.app.services.attempts.transcript(item.attemptId, 0);
     expect(entries.filter((e) => e.kind === TranscriptEntryKind.Permission)).toHaveLength(0);
     expect(t.fake.permissionReplies.map((entry) => entry.reply)).toEqual(['once', 'once', 'once']);
+  } finally {
+    await t.close();
+  }
+});
+
+it('等待任务审批时切换分支，禁止放行命令，仍可拒绝原请求', async () => {
+  const t = await createTestApp();
+  try {
+    const { project, repo } = await addProject(t);
+    t.fake.enqueue(script().requestPermission('bash', ['echo check']).hang(), { title: '定位根因' });
+    const permission = inboxOpens(t, 'permission');
+    const task = await createTask(t, { projectId: project.id, workflow: 'bugfix' });
+    const { item } = await permission;
+    const tree = t.app.services.worktrees.findByTask(task.id);
+    if (!tree) throw new Error('Missing task checkout');
+    await repo.git('-C', tree.path, 'switch', '-c', 'unrelated');
+    const allowed = await t.call(resolveInboxOp, { id: item.id, response: { decision: 'once' } });
+    expect(allowed.raw.json()).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+    expect(t.fake.permissionReplies).toHaveLength(0);
+    expect((await t.call(listInboxOp, { taskId: task.id, status: 'open' })).body.items.map((i) => i.id)).toContain(
+      item.id,
+    );
+    expect((await t.call(resolveInboxOp, { id: item.id, response: { decision: 'reject' } })).status).toBe(200);
+    expect(t.fake.permissionReplies.map((r) => r.reply)).toEqual(['reject']);
   } finally {
     await t.close();
   }
