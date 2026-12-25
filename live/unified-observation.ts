@@ -31,7 +31,7 @@ import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
-import { reconcile, toolLabel } from './assistant-tool-evidence.ts';
+import { object, reconcile, toolLabel } from './assistant-tool-evidence.ts';
 import { ask, settled, verifiedReply } from './unified-turn.ts';
 import {
   calls,
@@ -51,7 +51,13 @@ const reportDir = new URL(`reports/unified-${new Date().toISOString().replaceAll
 const executionTools = new Set<string>(Object.values(McpToolName));
 export function specialistCall(name: string, state: Parameters<typeof toolOutcome>[0]) {
   const short = name.startsWith(MCP_TOOL_PREFIX) ? name.slice(MCP_TOOL_PREFIX.length) : name;
-  return { tool: executionTools.has(short) ? short : toolLabel(name), ...toolOutcome(state) };
+  return {
+    tool: executionTools.has(short) ? short : toolLabel(name),
+    ...toolOutcome(state),
+    ...(short === McpToolName.SubmitFindings && state && 'input' in state && object(state.input)
+      ? { hasComparison: Object.hasOwn(state.input, 'comparison') }
+      : {}),
+  };
 }
 
 const representative = new Set(['spawn', 'send', 'lookup', 'review', 'draft', 'slide']);
