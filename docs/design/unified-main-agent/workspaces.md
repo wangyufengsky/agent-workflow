@@ -32,7 +32,7 @@
 | [子会话](../../../packages/server/src/modules/assistant/assistant.collaboration.ts) | 同项目共享登记 ID，隔离可从父目录实际提交派生。合回候选按父工作区与项目关系选父目录或目标项目仓库 | 创建和合回是两次决定。父级位置变化后不能悄悄改为主目录 |
 | [Skill](../../../packages/server/src/modules/skills/skill-runtime.ts)、[外部连接](../../../packages/server/src/modules/assistant/assistant.workspace-tools.ts) | 脚本在包副本中执行，另有输入目录和输出目录。连接清单与运行目录相关，使用权按会话裁剪 | 保留三种文件边界和连接所有权，切换时重算授权与能力 |
 
-以上按实际服务查证。代码走查不代表所有路径都复现了误操作。各项对应的目标与例外见 [57D 全部 254 项清单](tool-scopes.md)。
+以上按实际服务查证。代码走查不代表所有路径都复现了误操作。各项对应的目标与例外见 [57D 逐项清单](tool-scopes.md)（基线 254 项，个人工作台合入后共 271 项）。
 
 ## C2. 谁决定操作落在哪里
 
