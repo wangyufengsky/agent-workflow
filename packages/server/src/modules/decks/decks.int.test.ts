@@ -398,20 +398,24 @@ describe('PPT', () => {
     const {
       body: { id },
     } = await t.call(createConversationOp, {});
-    const prompt = waitForEvent(
-      t.app.events,
-      ServerEventType.AssistantUpdated,
-      (c) => c.id === id && !c.busy && c.pendingConfirmationIds.length > 0,
-    );
+    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
     t.fake.enqueue(
-      script().callAppTool('decks_updateSlide', { ...target, content: bullets(['助手整页修改']), notes: '新讲稿' }),
+      script().callDeferredTool('decks_updateSlide', {
+        ...target,
+        content: bullets(['助手整页修改']),
+        notes: '新讲稿',
+      }),
     );
     await t.call(sendAssistantMessageOp, {
       id,
       text: '按刚才的结论改第二页',
       context: { page: AssistantPage.PptDeck, params: { deckId: deck.id, slideId: page.id } },
     });
-    const [approval] = (await prompt).pendingConfirmationIds;
+    const { pendingConfirmationIds } = await idle;
+    const revision = t.fake.toolCalls.at(-1);
+    expect(revision?.isError, JSON.stringify(revision?.result)).toBe(false);
+    expect(pendingConfirmationIds).toHaveLength(1);
+    const [approval] = pendingConfirmationIds;
     if (!approval) throw new Error('Missing confirmation');
     expect((await get(deck.id)).slides[1]?.notes).toBe('现场讲稿');
     expect((await t.call(confirmAssistantCallOp, { id: approval })).body.result?.ok).toBe(true);
