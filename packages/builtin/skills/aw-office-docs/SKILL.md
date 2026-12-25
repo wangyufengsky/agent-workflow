@@ -13,6 +13,8 @@ Settle what the file is for and who reads it when the request does not say: a we
 
 ## Word (`agent-workflow-app_create_docx`)
 
+Check report figures against the source results before writing. A successful Word tool result with `file`, `size` and `lost` confirms the file was saved. Name it in your answer without requesting shell access to reopen it. Only claim a visual check if you actually performed one.
+
 Blocks are `heading` (level 1–4), `paragraph`, `list`, `table` and `page_break`; in text, `**bold**`, `*italic*` and `[text](https://…)` are kept.
 
 - Use at most three heading levels. Start with what the reader needs most: the conclusion or the decision asked for, then the details.

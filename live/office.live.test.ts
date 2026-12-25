@@ -93,7 +93,7 @@ describe('@live Word 与 Excel', () => {
     const idle = waitForEvent(
       t.app.events,
       ServerEventType.AssistantUpdated,
-      (c) => c.id === conversation.id && !c.busy,
+      (c) => c.id === conversation.id && (c.pendingPermissions.length > 0 || (!c.busy && c.usage.turns > 0)),
       TURN_TIMEOUT_MS,
     );
     await t.call(sendAssistantMessageOp, {
@@ -102,7 +102,7 @@ describe('@live Word 与 Excel', () => {
       context: { page: 'home', params: {} },
       attachmentIds: [attachment.id],
     });
-    await idle;
+    const outcome = await idle;
 
     const transcript = join(t.dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR, `${conversation.id}.jsonl`);
     const entries: TranscriptEntry[] = (await readFile(transcript, 'utf8'))
@@ -121,13 +121,26 @@ describe('@live Word 与 Excel', () => {
     await mkdir(new URL('reports', import.meta.url), { recursive: true });
     await writeFile(
       new URL(`reports/office-${new Date().toISOString().replaceAll(':', '-')}.json`, import.meta.url),
-      JSON.stringify({ model: TEST_MODEL, tools, files, totals, report: text, errors }, null, 2),
+      JSON.stringify(
+        {
+          model: TEST_MODEL,
+          tools,
+          files,
+          totals,
+          report: text,
+          errors,
+          permissions: outcome.pendingPermissions.map((item) => item.permission),
+        },
+        null,
+        2,
+      ),
     );
 
+    expect(outcome.pendingPermissions).toHaveLength(0);
     expect(errors).toEqual([]);
     expect(tools.some((tool) => /(query|read)_sheet$/.test(tool))).toBe(true);
-    expect(tools).toContain(`${MCP_ASSISTANT_TOOL_PREFIX}create_docx`);
-    expect(report).toBeDefined();
+    expect(tools.filter((tool) => tool === `${MCP_ASSISTANT_TOOL_PREFIX}create_docx`)).toHaveLength(1);
+    expect(files.filter((path) => path.endsWith('.docx'))).toEqual(['九月销售报告.docx']);
     // Each region with its own total: the first amount after the region's name (digits grouped or not), somewhere.
     for (const [region, total] of Object.entries(totals)) expect(amountsAfter(text, region)).toContain(total);
   });
