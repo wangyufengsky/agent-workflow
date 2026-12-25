@@ -13,6 +13,7 @@ import {
   listWorkbenchNotesOp,
   listWorkbenchReportsOp,
   listWorkbenchTemplatesOp,
+  listWorkbenchTodosOp,
   previewWorkbenchExportOp,
   reopenWorkbenchReportOp,
   saveWorkbenchJournalOp,
@@ -28,6 +29,12 @@ import {
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
+
+export const workbenchTodosQuery = (date: string) =>
+  queryOptions({
+    queryKey: queryKeys.workbenchTodos(date),
+    queryFn: async () => (await callOperation(listWorkbenchTodosOp, { date })).items,
+  });
 
 export const workbenchDayQuery = (date: string) =>
   queryOptions({
