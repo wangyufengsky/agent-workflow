@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  AppError,
   type AssistantConversationDTO,
   AssistantPage,
   abortAssistantOp,
@@ -37,7 +38,8 @@ import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
 import { listWorktrees } from '../git/index.ts';
-import { OpencodeEventType } from '../opencode/index.ts';
+import { type OpencodeEvent, OpencodeEventType } from '../opencode/index.ts';
+import { visibleAssistantMessages } from './assistant.recovery-context.ts';
 
 let t: TestApp;
 let id: string;
@@ -152,7 +154,10 @@ it.each(['cancel', 'branch', 'commit'] as const)(
         .callAppTool(Tool.SessionSpawn, { role: Role.Build, goal: '写乙' })
         .retry('已安排写入'),
     );
-    t.fake.enqueue(script().retry('第一位开始').text('甲已完成'));
+    const writer = script();
+    if (change === 'cancel') writer.edit('one.txt', '只有甲写入');
+    t.fake.enqueue(writer.retry('第一位开始').text('甲已完成'));
+    if (change === 'cancel') t.fake.enqueue(script().edit('two.txt', '乙不应写入'), { title: '写乙' });
     await ask();
     await dispatched;
     const first = await job('写甲');
@@ -177,6 +182,10 @@ it.each(['cancel', 'branch', 'commit'] as const)(
     ).toHaveLength(change === 'commit' ? 1 : 0);
     expect(chat(second.childId).busy).toBe(false);
     expect(chat(second.childId).writeOwnerId).toBeUndefined();
+    if (change === 'cancel') {
+      expect(await readFile(join(repo.path, 'one.txt'), 'utf8')).toBe('只有甲写入');
+      expect((await repo.git('status', '--porcelain')).trim()).toBe('?? one.txt');
+    }
     expect(await readFile(join(repo.path, 'marker.txt'), 'utf8')).toBe('提交');
   },
 );
@@ -627,6 +636,122 @@ it('排队中的父级答复和独立提醒分别处理，只把受托事项回�
   expect(chat(id)).toMatchObject({ busy: false, usage: { turns: 4 } });
 });
 
+it.each(['等待答复的子会话', '普通会话'])('%s准备独立唤醒时立即停止，仅处理停止后新来的消息', async (kind) => {
+  const targetId = kind === '普通会话' ? (await t.call(createConversationOp, {})).body.id : await waitingChild();
+  const { assistant } = t.app.services;
+  const before = t.fake.prompts.length;
+  const previous = chat(targetId).usage.turns;
+  assistant.deliverInternalMessage(targetId, '撤回事项', { kind: 'schedule', sourceId: 'daily' });
+  expect(chat(targetId).busy).toBe(true);
+  const stopping = assistant.abort(targetId);
+  assistant.deliverInternalMessage(targetId, '后续事项', { kind: 'wait', sourceId: 'elapsed' });
+  await stopping;
+  await idle(targetId, previous + 2);
+  const prompts = t.fake.prompts.slice(before);
+  expect(prompts.map((p) => p.text)).toEqual([expect.stringContaining('后续事项')]);
+  expect(prompts[0]?.text).not.toContain('撤回事项');
+  if (kind !== '普通会话') expect(chat(targetId).delegationWaiting).toBe(true);
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+});
+
+it.each(['第三方', '定时提醒'])('子会话自行停止排队的%s回合，不自动重投，不结束等待中的委派', async (source) => {
+  const childId = await waitingChild();
+  const other = (await t.call(createConversationOp, {})).body;
+  const ready = observed('占用名额');
+  const text = '无需再执行的独立事项';
+  const hold = script();
+  if (source === '第三方') hold.callAppTool(Tool.SessionSend, { targetSessionId: childId, message: text });
+  t.fake.enqueue(hold.text('占用名额').hang());
+  await ask(other.id, '独立联系');
+  await ready;
+  if (source === '定时提醒')
+    t.app.services.assistant.deliverInternalMessage(childId, text, { kind: 'schedule', sourceId: 'daily' });
+  expect(chat(childId).queuePosition).not.toBeNull();
+  expect((await t.call(abortAssistantOp, { id: childId })).status).toBe(200);
+  expect(chat(childId)).toMatchObject({ busy: false, queuePosition: null, delegationWaiting: true });
+  expect((await t.call(abortAssistantOp, { id: other.id })).status).toBe(200);
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+  expect(await job('等待补充')).toMatchObject({ outcome: null, result: null });
+  expect(chat(childId).delegationWaiting).toBe(true);
+  expect(await messages()).toHaveLength(2);
+});
+
+it.each(['单项', '整组'])('父级停止%s委派时，已接收的独立来信继续处理，不把它当成委派结果', async (scope) => {
+  const childId = await waitingChild();
+  const working = observed('独立处理进行中');
+  t.fake.enqueue(script().text('独立处理进行中').hang());
+  t.app.services.assistant.deliverInternalMessage(childId, '独立唤醒', { kind: 'schedule', sourceId: 'daily' });
+  await working;
+  const delegationId = (await job('等待补充')).id;
+  expect((await t.call(stopDelegationOp, scope === '单项' ? { id, delegationId } : { id })).status).toBe(204);
+  expect(chat(childId).busy).toBe(true);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted, result: null });
+  expect((await t.call(abortAssistantOp, { id: childId })).status).toBe(200);
+  await idle(id, 3);
+  expect((await messages())?.some((m) => m.content.includes('独立处理进行中'))).toBe(false);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted, result: null });
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+});
+
+it.each(['同步异常', '明确拒绝'])('提交受托答复时%s，撤回父级输入后继续处理其余来信', async (mode) => {
+  const childId = await waitingChild();
+  const childSession = t.app.services.assistant.contextSource(childId).sessionId;
+  const { id: otherId } = await queueOtherMessage(childId, '报错的补充版本');
+  const submit = t.fake.promptAssistant.bind(t.fake);
+  let failed = false;
+  vi.spyOn(t.fake, 'promptAssistant').mockImplementation((input) => {
+    if (input.sessionId === childSession && input.text.includes('报错的补充版本') && !failed) {
+      failed = true;
+      const error = new AppError(ErrorCode.OpencodeRequestFailed, 'Submission failed before acceptance', {
+        responseReceived: true,
+      });
+      if (mode === '同步异常') throw error;
+      const rejected = Promise.reject<never>(error);
+      return { accepted: rejected, completed: rejected, started: Promise.resolve(), isRunning: async () => false };
+    }
+    return submit(input);
+  });
+  expect((await t.call(abortAssistantOp, { id })).status).toBe(200);
+  await idle(id, 4);
+  expect(await job('等待补充')).toMatchObject({
+    outcome: Status.Failed,
+    problem: 'Submission failed before acceptance',
+  });
+  expect((await t.call(abortAssistantOp, { id: otherId })).status).toBe(200);
+  await idle(childId, 3);
+  expect(t.fake.prompts.filter((p) => p.sessionId === childSession).map((p) => p.text)).toEqual([
+    expect.stringContaining('等待补充'),
+    expect.stringContaining('独立消息'),
+  ]);
+  expect((await messages())?.filter((m) => !m.outgoing)).toHaveLength(2);
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+});
+
+it('父级在独立回合中补充后停止委派，只撤回补充且不会另启空轮', async () => {
+  const childId = await waitingChild();
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 2 });
+  const working = observed('独立处理进行中');
+  t.fake.enqueue(script().text('独立处理进行中').hang());
+  t.app.services.assistant.deliverInternalMessage(childId, '独立唤醒', { kind: 'schedule', sourceId: 'daily' });
+  await working;
+  t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId: childId, message: '不应投递的补充' }));
+  await ask(id, '给它补充');
+  await idle(id, 3);
+  expect((await messages())?.at(-1)?.content).toBe('不应投递的补充');
+  expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
+  await idle(id, 4);
+  expect(chat(childId)).toMatchObject({ busy: true, usage: { turns: 2 } });
+  expect((await t.call(abortAssistantOp, { id: childId })).status).toBe(200);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted, result: null });
+  const resumed = await restart();
+  expect(resumed()).toHaveLength(0);
+  expect(t.fake.prompts.some((p) => p.text.includes('不应投递的补充'))).toBe(false);
+});
+
 it('停止排队中的追问答复仍应唤醒同批的定时提醒', async () => {
   const childId = await waitingChild();
   await queueClarification(childId);
@@ -934,4 +1059,89 @@ it.each([false, true])('共享 Build 开始后再次写入或派发时，核对�
   await ask(childId, '在当前分支暂存 marker.txt');
   await idle(childId, 2);
   expect(await repo.git('show', ':marker.txt')).toBe('进行中');
+});
+
+it.each(['未到达', '只到一半', '包含多段', '没有文字'])(
+  '自动回传以本轮完整答复为准，HTTP 结束时正文%s，迟到片段不重复交付',
+  async (when) => {
+    const goal = '核实退款编号';
+    const prefix = '核实了本次退款场景的金额精度、舍入规则和原始订单，触发问题的退款核验号为 ';
+    const text = prefix + 'REF-117';
+    const suffix = '金额一致。';
+    const parts = when === '没有文字' ? [] : [{ partId: 'prt_receipt', text }];
+    if (when === '包含多段') parts.push({ partId: 'prt_conclusion', text: suffix });
+    const answer = parts.map((p) => p.text).join('\n\n') || null;
+    const received = answer ?? '调查完成，未返回文字。';
+    const late: OpencodeEvent[] = [];
+    const prompt = t.fake.promptAssistant.bind(t.fake);
+    vi.spyOn(t.fake, 'promptAssistant').mockImplementation((input) => {
+      if (!input.text.includes(goal) || late.length) return prompt(input);
+      const { sessionId, messageId: parentMessageId } = input;
+      const messageId = 'msg_receipt';
+      const partId = 'prt_receipt';
+      const piece = { sessionId, messageId, partId };
+      const opening: OpencodeEvent[] = [
+        { type: OpencodeEventType.Message, sessionId, messageId, parentMessageId, role: 'assistant' },
+        { type: OpencodeEventType.Text, ...piece, kind: 'text', text: '', done: false },
+        { type: OpencodeEventType.TextDelta, ...piece, delta: prefix },
+      ];
+      const promptResult = prompt(input);
+      if (when === '未到达' || when === '没有文字') late.push(...opening);
+      else t.fake.replay(opening);
+      late.push(
+        { type: OpencodeEventType.TextDelta, ...piece, delta: text.slice(prefix.length) },
+        { type: OpencodeEventType.Text, ...piece, kind: 'text', text, done: true },
+      );
+      return {
+        ...promptResult,
+        completed: promptResult.completed.then((result) => ({
+          ...result,
+          reply: { messageId, parentMessageId, parts },
+        })),
+      };
+    });
+    t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal }));
+    t.fake.enqueue(when === '没有文字' ? script().text('前序步骤的工作记录') : script().think('尚未交付的推理'));
+    t.fake.enqueue(script().text('已接收回报'));
+    await ask();
+    await idle(id, 2);
+    const child = await job(goal);
+    const readTexts = () =>
+      visibleAssistantMessages(t.app.services.assistant.transcript(child.childId, 0).entries)
+        .filter((m) => m.role === 'Assistant')
+        .map((m) => m.text);
+    expect.soft(child).toMatchObject({ outcome: Status.Completed, result: answer });
+    expect.soft((await messages())?.filter((m) => !m.outgoing).map((m) => m.content)).toEqual([received]);
+    if (when === '没有文字') return;
+    expect.soft(readTexts()).toEqual([answer]);
+    const before = t.app.services.assistant.transcript(child.childId, 0);
+    t.fake.replay(late);
+    t.fake.replay(late);
+    expect(t.app.services.assistant.transcript(child.childId, 0)).toEqual(before);
+    expect(readTexts()).toEqual([answer]);
+    expect((await messages())?.filter((m) => !m.outgoing).map((m) => m.content)).toEqual([received]);
+    expect(chat(id).usage.turns).toBe(2);
+  },
+);
+
+it('第十次来信来自独立会话时，停止原委派不继承这次往返次数', async () => {
+  const childId = await waitingChild();
+  const first = (await t.call(createConversationOp, {})).body.id;
+  const second = (await t.call(createConversationOp, {})).body.id;
+  for (let n = 1; n <= MAX_AUTO_PEER_TURNS; n++) {
+    const targetSessionId = n === MAX_AUTO_PEER_TURNS ? childId : n % 2 ? second : first;
+    t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId, message: `独立往返 ${n}` }));
+  }
+  const started = observed('独立往返已到达');
+  t.fake.enqueue(script().text('独立往返已到达').hang());
+  await ask(first);
+  await started;
+  const delegationId = (await job('等待补充')).id;
+  expect((await t.call(stopDelegationOp, { id, delegationId })).status).toBe(204);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted, result: null });
+  expect(chat(childId).busy).toBe(true);
+  expect((await messages())?.filter((m) => !m.outgoing)).toHaveLength(2);
+  await t.call(abortAssistantOp, { id: childId });
+  await idle(id, 3);
+  expect(await messages()).toHaveLength(3);
 });

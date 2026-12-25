@@ -187,7 +187,8 @@ export class SessionPeers {
       this.assistant.recordSessionMessage(targetSessionId, messageId);
       this.assistant.deliverInternalMessage(targetSessionId, formatted, { kind: 'peer', sourceId: messageId });
     });
-    const turn = this.assistant.peerTurn(fromId);
+    // 系统回报和主动调用可发生在同一子会话的不同批次，只有主动发送才能代表当前轮。
+    const turn = source?.previousHop === undefined ? this.assistant.peerTurn(fromId) : undefined;
     if (turn && from.delegationParentId === targetSessionId) turn.sentToParent = { expectReply, content };
     return { messageId, targetSessionId, delivered: true, targetBusy: other.busy };
   }

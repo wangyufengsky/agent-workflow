@@ -130,9 +130,10 @@ export function createCollaboration(
     const sent = turn?.sentToParent;
     // 停止等待中的委派时没有对应的运行回合，不能拿先前的独立答复当作结果。
     const cancelledWhileIdle = !turn && job.targetProjectId && outcome === Status.Aborted;
+    const finalReply = sent && !sent.expectReply ? sent.content : job.targetProjectId ? turn?.finalReply : undefined;
     const { result, error } =
-      sent && !sent.expectReply && outcome === Status.Completed
-        ? { result: sent.content, error: undefined }
+      outcome === Status.Completed && finalReply !== undefined
+        ? { result: finalReply || null, error: undefined }
         : output(job, restored ?? (cancelledWhileIdle ? [] : entriesSince(job, turn?.firstSeq)));
     const blocked = turn && turn.autoHop >= MAX_AUTO_PEER_TURNS && !turn.sentToParent;
     const failure = reason ?? error ?? null;
@@ -162,7 +163,7 @@ export function createCollaboration(
                   : (problem ?? `Session ${outcome}.`),
               expectReply: false,
             },
-            turn && { previousHop: turn.autoHop },
+            { previousHop: turn?.autoHop ?? 0 },
           );
       } else if (outcome === Status.Completed) {
         // 原有委派的成功结果仍随下一次父消息投递。
@@ -378,7 +379,7 @@ export function createCollaboration(
   async function stop(id: string, delegationId?: string) {
     assistant.get(id);
     const cancel = async (job: Job) => {
-      await assistant.abort(job.childId);
+      if (!assistant.independentTurn(job)) await assistant.abort(job.childId);
       if (find(job.id)?.finishedAt === null) {
         finish(job, Status.Aborted);
         assistant.publish(job.childId);

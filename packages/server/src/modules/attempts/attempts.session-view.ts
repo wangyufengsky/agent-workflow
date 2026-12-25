@@ -32,7 +32,8 @@ type TextPart = {
  */
 export function createSessionView() {
   const roles = new Map<string, 'user' | 'assistant'>();
-  const parts = new Map<string, TextPart>();
+  // null 表示同步答复已确认，只保留片段 ID，不再保留整段正文。
+  const parts = new Map<string, TextPart | null>();
   const activeCalls = new Map<string, Extract<OpencodeEvent, { type: typeof E.Tool }>>();
   const callEvents = new EventTarget();
   const calledTools = new Set<string>();
@@ -46,6 +47,16 @@ export function createSessionView() {
   };
 
   return {
+    // HTTP 完成可早于流尾。沿用同一片段的已写偏移，迟到的开头和增量不可重写已确认的正文。
+    finishText(reply: readonly { partId: string; text: string }[]): NewTranscriptEntry[] {
+      return reply.flatMap(({ partId, text }) => {
+        const current = parts.get(partId);
+        if (current === null) return [];
+        const part = { kind: TranscriptEntryKind.Text, text, written: current?.written ?? '' };
+        parts.set(partId, null);
+        return part.written === text ? [] : [textEntry(partId, part)];
+      });
+    },
     async permissionCall(id: string | undefined, clock: Clock, signal: AbortSignal) {
       if (!id || signal.aborted) return;
       const existing = activeCalls.get(id);
@@ -73,7 +84,9 @@ export function createSessionView() {
         case E.Text: {
           if (roles.get(event.messageId) !== 'assistant') return [];
           const kind = event.kind === 'text' ? TranscriptEntryKind.Text : TranscriptEntryKind.Reasoning;
-          const part = parts.get(event.partId) ?? { kind, text: '', written: '' };
+          const current = parts.get(event.partId);
+          if (current === null) return [];
+          const part = current ?? { kind, text: '', written: '' };
           parts.set(event.partId, part);
           part.text = event.text;
           // The opening update is empty; the closing one carries the full text, of which the rest is written.
@@ -81,7 +94,7 @@ export function createSessionView() {
         }
         case E.TextDelta: {
           const part = parts.get(event.partId);
-          if (part === undefined) return [];
+          if (!part) return [];
           part.text += event.delta;
           return part.text.length - part.written.length >= TRANSCRIPT_TEXT_FLUSH_CHARS
             ? [textEntry(event.partId, part)]

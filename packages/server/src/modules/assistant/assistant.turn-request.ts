@@ -7,13 +7,12 @@ import {
   type ContextCompactions,
   createMessageId,
   type OpencodeClient,
-  type OpencodeError,
   type PromptInput,
 } from '../opencode/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import type { createAssistantUsage } from './assistant.usage.ts';
 
-export type TurnOutcome = { error: OpencodeError | undefined } | { requestError: unknown };
+export type TurnOutcome = Awaited<AssistantPrompt['completed']> | { requestError: unknown };
 
 export type NativeTurn = {
   contextModel?: string;

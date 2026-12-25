@@ -164,7 +164,7 @@ export function createTranscriptStore<S extends { id: string }>({
 }
 export type TranscriptStore<S extends { id: string }> = ReturnType<typeof createTranscriptStore<S>>;
 
-export function mergeTranscriptParts(page: TranscriptEntry[]): TranscriptEntry[] {
+export function mergeTranscriptParts(page: readonly TranscriptEntry[]): TranscriptEntry[] {
   const merged: TranscriptEntry[] = [];
   const indexOfPart = new Map<string, number>();
   for (const entry of page) {
