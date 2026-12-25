@@ -211,6 +211,7 @@ export const workbenchActivityItemSchema = z.object({
   ref: z.string(),
   title: z.string(),
   summary: z.string(),
+  status: z.string().optional(),
   excluded: z.boolean(),
 });
 export type WorkbenchActivityItemDTO = z.infer<typeof workbenchActivityItemSchema>;

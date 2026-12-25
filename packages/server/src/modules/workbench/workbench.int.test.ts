@@ -539,3 +539,115 @@ it('无法确定本人 Git 邮箱时跳过提交归属，不把同事提交算�
   const act = (await t.call(getWorkbenchActivityOp, { from: today, to: today, projectIds: project.id })).body;
   expect(act.items.filter((i) => i.kind === 'commit')).toEqual([]);
 });
+
+it('确定性日报按任务真实状态分栏，且 >100 条同事提交不会挤掉本人提交', async () => {
+  app = await createTestApp();
+  const t = app;
+  const { project, repo } = await addProject(t);
+  const today = new Date().toISOString().slice(0, 10);
+  const nowMs = Date.now();
+
+  // 1. Real Git repo: 1 own commit followed by 101 newer colleague commits.
+  await t.call(updateSettingsOp, { 'git.commitIdentity': { name: 'Me', email: 'me@example.com' } });
+  await runGit(
+    ['-c', 'user.name=Me', '-c', 'user.email=me@example.com', 'commit', '--allow-empty', '-m', 'feat: my early commit'],
+    {
+      cwd: repo.path,
+    },
+  );
+  for (let i = 0; i < 101; i++) {
+    await runGit(
+      [
+        '-c',
+        'user.name=Colleague',
+        '-c',
+        'user.email=colleague@example.com',
+        'commit',
+        '--allow-empty',
+        '-m',
+        `chore: colleague commit ${i}`,
+      ],
+      { cwd: repo.path },
+    );
+  }
+  const act = (await t.call(getWorkbenchActivityOp, { from: today, to: today, projectIds: project.id })).body;
+  const commits = act.items.filter((i) => i.kind === 'commit');
+  expect(commits.some((c) => c.title === 'feat: my early commit')).toBe(true);
+  expect(commits.some((c) => c.title.startsWith('chore: colleague commit'))).toBe(false);
+
+  // 2. Tasks with completed / running / failed statuses land in separate report sections.
+  const db = new DatabaseSync(join(t.dataDir, 'app.db'));
+  try {
+    const wf = db.prepare('SELECT id FROM workflows LIMIT 1').get() as { id: string } | undefined;
+    if (!wf) throw new Error('Expected at least one builtin workflow');
+    const insertTask = db.prepare(
+      `INSERT INTO tasks (id, seq, key, project_id, workflow_id, title, requirement, status, checkpoints, base_branch, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insertTask.run(
+      'task-done',
+      9001,
+      'T-9001',
+      project.id,
+      wf.id,
+      '已完成任务X',
+      'req',
+      'completed',
+      '{}',
+      'main',
+      nowMs,
+      nowMs,
+    );
+    insertTask.run(
+      'task-run',
+      9002,
+      'T-9002',
+      project.id,
+      wf.id,
+      '运行中任务Y',
+      'req',
+      'running',
+      '{}',
+      'main',
+      nowMs,
+      nowMs,
+    );
+    insertTask.run(
+      'task-fail',
+      9003,
+      'T-9003',
+      project.id,
+      wf.id,
+      '失败任务Z',
+      'req',
+      'failed',
+      '{}',
+      'main',
+      nowMs,
+      nowMs,
+    );
+  } finally {
+    db.close();
+  }
+
+  const report = (
+    await t.call(generateWorkbenchReportOp, {
+      kind: 'daily',
+      periodStart: today,
+      periodEnd: today,
+      templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+      projectIds: [project.id],
+      useAi: false,
+    })
+  ).body;
+
+  const doneSection = report.content.split('## 今日完成')[1]?.split('## ')[0] ?? '';
+  const progressSection = report.content.split('## 进行中与进展')[1]?.split('## ')[0] ?? '';
+  const riskSection = report.content.split('## 风险与阻塞')[1]?.split('## ')[0] ?? '';
+
+  expect(doneSection).toContain('已完成任务X');
+  expect(doneSection).not.toContain('运行中任务Y');
+  expect(doneSection).not.toContain('失败任务Z');
+  expect(progressSection).toContain('运行中任务Y');
+  expect(riskSection).toContain('失败任务Z');
+});

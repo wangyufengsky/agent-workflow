@@ -54,6 +54,9 @@ async function readProjectCommits(
         `--since=${since}`,
         `--until=${until}`,
         '--no-merges',
+        '--fixed-strings',
+        '--regexp-ignore-case',
+        `--author=<${ownEmail}>`,
         '--format=%H%x1f%ae%x1f%at%x1f%s',
         '--shortstat',
         '-n',
@@ -173,6 +176,7 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
         ref: t.key,
         title: `${t.key} ${t.title}`,
         summary: `状态：${t.status}`,
+        status: t.status,
       });
     }
 
