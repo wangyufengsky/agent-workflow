@@ -57,7 +57,7 @@ export async function processWorkbook(
   const {
     body: { id },
   } = await t.call(createConversationOp, { permissionMode: PermissionMode.Ask });
-  const approvals = new Set<string>();
+  const approvals = new Map<string, boolean>();
   const next = () =>
     waitForEvent(
       t.app.events,
@@ -80,7 +80,7 @@ export async function processWorkbook(
     const scope = request.patterns.join(' ');
     const approve = skillIds.length > 0 && approvals.size === 0 && safeAction(request.permission, scope);
     expect(scope).not.toContain(syntheticMarker);
-    approvals.add(request.permissionId);
+    approvals.set(request.permissionId, approve);
     const done = next();
     await t.call(replyAssistantPermissionOp, {
       id,
@@ -107,6 +107,7 @@ export async function processWorkbook(
     errors,
     failures,
     approvals: approvals.size,
+    accepted: [...approvals.values()].filter(Boolean).length,
     files: files.map((f) => f.path),
     receipt,
   };
@@ -118,7 +119,7 @@ export async function processWorkbook(
   if (!result || !receipt) throw new Error(`No verified Excel output. Tools: ${tools.join(', ')}`);
   expect(receipt.template.script).toContain('main');
   expect(receipt.structureOnly).toBe(true);
-  expect(approvals.size).toBe(skillIds.length > 0 ? 1 : 0);
+  expect([...approvals.values()]).toEqual(skillIds.length > 0 ? [true] : []);
   const book = await downloadExcel(t, id, result.path);
   await writeFile(new URL(`${label}.xlsx`, reports), await readFile(t.app.services.assistant.fileOf(id, result.path)));
   return { book, receipt };
@@ -149,7 +150,7 @@ export async function createExcelTask(t: TestApp, skillId: string) {
 }
 
 function taskReview(t: TestApp, taskId: string, records: number) {
-  const approvals = new Set<string>();
+  const approvals = new Map<string, boolean>();
   const pending: Promise<unknown>[] = [];
   const unsubscribe = t.app.events.subscribe((event) => {
     if (event.type !== ServerEventType.InboxUpdated) return;
@@ -163,7 +164,7 @@ function taskReview(t: TestApp, taskId: string, records: number) {
       return;
     const scope = item.payload.patterns.join(' ');
     const approve = !approvals.size && safeAction(item.payload.permission, scope) && scope.includes(`${records} 条`);
-    approvals.add(item.id);
+    approvals.set(item.id, approve);
     pending.push(
       t.call(resolveInboxOp, {
         id: item.id,

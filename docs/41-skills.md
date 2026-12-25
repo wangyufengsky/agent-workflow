@@ -394,7 +394,7 @@ Find the actual cause before you suggest anything, and quote the line that shows
 
 ### 让模型使用动作
 
-用户在对话中勾选 Skill，或在文档任务的工作流中授权给执行角色。`run_excel_script` 的 `actions` 只声明操作、输入列、结果依赖和参数名。以下是一份可用的投影。
+用户在对话中勾选 Skill，或在文档任务的工作流中授权给执行角色。上传的工作簿使用附件消息里的 `attachment_id`，生成的工作簿使用回执里的 `file`。只公开结构时，附件正文保存在应用侧。模型无需用终端列出输出目录来寻找输入，也不直接调用命令行。应用按审批范围执行动作及其 CLI。`run_excel_script` 的 `actions` 只声明操作、输入列、结果依赖和参数名。以下是一份可用的投影。
 
 ```json
 [

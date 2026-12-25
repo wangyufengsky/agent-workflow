@@ -89,6 +89,8 @@ it('续接估算期间草稿表格的可见范围变化，保留草稿，重新�
   await say(id, request.text, request.attachmentIds);
   const text = t.fake.prompts.at(-1)?.text;
   expect(text).toContain('structure_only="true"');
+  expect(text).toContain(`attachment_id="${sales.id}"`);
+  expect(text).toMatch(/attachment_id.{0,60}run_excel_script.{0,100}output directory/);
   expect(text).toContain('核对销售数据');
 });
 

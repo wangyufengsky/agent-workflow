@@ -143,7 +143,7 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         AssistantToolName.RunExcelScript,
-        'Keep the entire transform in one inline function. Preserve row positions. Verify coverage and known labels with checks.counts, then publish a verified copy. Respect structure-only inputs. Never expose their values through messages, charts, sessions, native tools or another script. The verified receipt suffices.',
+        'Reference uploads by attachment_id. For generated workbooks, pass the returned file. The app runs approved Skill actions and their CLI commands. Do not use a shell to find inputs or run those commands. Keep the entire transform in one inline function. Preserve row positions. Verify coverage and known labels with checks.counts, then publish a verified copy. Respect structure-only inputs. Never expose their values through messages, charts, sessions, native tools or another script. The verified receipt suffices.',
       ],
     ],
     skill: [SkillName.OfficeDocs, 'Batch workbooks with'],

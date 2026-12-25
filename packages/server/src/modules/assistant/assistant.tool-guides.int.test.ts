@@ -142,6 +142,14 @@ it.each([
   expect(guides.search(query, all).items[0]?.name).toBe(name);
 });
 
+it('单查批量操作时区分附件与生成文件，由应用运行获批动作，不用命令行定位输入', () => {
+  const excel = guides.describe(AssistantToolName.RunExcelScript, all);
+  expect(excel.guide).toMatch(/attachment_id.*generated.*file/);
+  expect(excel.guide).toMatch(/app runs approved.*actions/i);
+  expect(excel.guide).toMatch(/not.*shell/i);
+  expect(excel.guide).toContain('checks.counts');
+});
+
 it('查看提交历史时可找到项目成员统计，但不会向无权读取团队数据的角色推荐', () => {
   const full = guides.describe('git-history', all);
   expect(full.guide).toContain('team_summary');
