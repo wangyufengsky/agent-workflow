@@ -27,8 +27,10 @@ import {
 } from '@aw/shared';
 import { z } from 'zod';
 import type { EventBus } from '../../../core/event-bus.ts';
+import type { DesignSubmissions } from '../../designs/index.ts';
 import type { TasksService } from '../../tasks/index.ts';
 import { defineMcpTool } from '../mcp.registry.ts';
+import { designSubmissionGuide } from './design-submission-guide.ts';
 
 const kinds = [
   AttemptKind.Plan,
@@ -75,6 +77,7 @@ export function createSubmissionGuides(
   tasks: TasksService,
   events: EventBus,
   functionalPhase: (attempt: AttemptDTO) => string | undefined,
+  designs: DesignSubmissions,
 ) {
   const last = new Map<
     string,
@@ -93,29 +96,13 @@ export function createSubmissionGuides(
     const tool = tasks.browserTestSubmit(attempt) ?? ATTEMPT_SUBMIT_TOOL[attempt.kind];
     const saved = last.get(attempt.id);
     if (tool === McpToolName.SubmitDesignSection) {
-      const location = { relPath: 'example/main.ts', lineStart: 1, lineEnd: 1 };
       return {
         tool,
         skill: SkillName.DesignAnalysis,
         ...parameters(tool),
         remove: saved?.rejection.remove ?? [],
         ...(saved ? { lastRejection: saved.rejection } : {}),
-        example: {
-          sectionId: '<target section ID from this run>',
-          summary: '<your section summary>',
-          blocks: [
-            {
-              type: 'markdown',
-              markdown: 'The example module exports a flag.',
-              evidence: [{ evidenceClass: 'static', ...location }],
-            },
-            { type: 'code', language: 'typescript', ...location, code: 'export const enabled = true;' },
-          ],
-          files: [],
-          diagrams: [],
-        },
-        instructions:
-          'The example uses a fictional file. Keep the complete chapter and correct the listed fields. For each source issue, read the authorized relPath in the project using read or locate the passage with grep. Use 1-based inclusive lines within fileLineCount. Copy the exact text including indentation, without displayed line numbers. If recall returns NOT_FOUND, read the source again. Never guess a range or downgrade evidence just to pass validation.',
+        ...designSubmissionGuide(designs.sectionTarget(attempt)),
       };
     }
     const summarySchema = submissionSchemas[tool as SubmissionTool].shape.summary;

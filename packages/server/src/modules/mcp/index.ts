@@ -117,7 +117,7 @@ export function createMcpModule({
   filesDirOf,
   log,
 }: McpModuleDeps) {
-  const guides = createSubmissionGuides(tasks, events, functionalTests.phase);
+  const guides = createSubmissionGuides(tasks, events, functionalTests.phase, designSubmissions);
   const tools: McpToolDefinition[] = [
     getTaskContextTool(tasks, debug, functionalTests),
     guides.tool,
