@@ -81,15 +81,23 @@ export function isOverflow(
       (!previous && user.id !== reply.parentID && 'agent' in reply && reply.agent !== user.agent));
   const used = changed ? null : billedInput(reply, since);
   if (used === null) return estimatedTokens(messages) + fixedInput >= usableContext;
+  // OpenCode 只拼接当前请求的 user.system，手选的指南等随轮次替换，既不是历史正文也不能整段重复扣除。
+  const prior =
+    reply?.role === 'assistant' && user?.role === 'user' && user.id !== reply.parentID
+      ? messages.findLast(({ info }) => info.id === reply.parentID)?.info
+      : undefined;
+  const systemDelta =
+    prior?.role === 'user' && user?.role === 'user' && prior.system !== user.system
+      ? bytes(user.system ?? '') - bytes(prior.system ?? '')
+      : 0;
   if (!previous) {
-    // 重启后没有上次投影可做差分。账单已含当时的历史和工具，只补最后完成回复之后的可见消息。
-    if (used >= usableContext) return true;
-    if (last === messages.length - 1) return false;
-    const added = messages.slice(last + 1).filter(hasModelContent);
-    return used + estimatedTokens(added) >= usableContext;
+    // 账单只度量上次发送的输入。最后一条回复、同一步的工具结果和截图在下一请求才进入上下文。
+    const added = messages.slice(last).filter(hasModelContent);
+    return used + Math.ceil((historyBytes(added) + systemDelta) / DEFAULT_BYTES_PER_TOKEN) >= usableContext;
   }
   const size = historySize(messages);
-  const delta = Math.ceil((size.text - previous.size.text) / previous.ratio) + size.media - previous.size.media;
+  const delta =
+    Math.ceil((size.text - previous.size.text + systemDelta) / previous.ratio) + size.media - previous.size.media;
   return used + delta + (previous.toolDelta ?? 0) >= usableContext;
 }
 
