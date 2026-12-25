@@ -7,6 +7,7 @@ import {
   DevelopmentRole,
   type DevelopmentWorkspaceKind,
   ErrorCode,
+  MCP_ASSISTANT_TOOL_PREFIX,
   McpToolName,
   modelEfforts,
   OPENCODE_ASSISTANT_AGENT,
@@ -16,15 +17,17 @@ import {
 } from '@aw/shared';
 import type { DbExecutor } from '../../core/db/database.ts';
 import type { DatabasesService } from '../databases/index.ts';
-import { assistantPermissionRules, developmentPermissionRules, developmentReadMcp } from '../opencode/index.ts';
+import { assistantPermissionRules, developmentPermissionRules, lastToolRule } from '../opencode/index.ts';
 import { scopedRules } from '../permissions/index.ts';
 import type { SkillsService } from '../skills/index.ts';
 import { jobFor } from './assistant.collaboration-scope.ts';
 import { delegatedTargets } from './assistant.delegated-catalog.ts';
 import type { Conversation } from './assistant.repo.ts';
 
+// 目录、指南和调用按原生角色配置的最后一条匹配规则判断，包含通配授权之后的单项例外。
+const roleRules = new Map(Object.values(DevelopmentRole).map((role) => [role, developmentPermissionRules(role)]));
 export function roleMayCall(name: string, role: DevelopmentRole) {
-  return role === DevelopmentRole.Build || developmentReadMcp.some((tool) => tool === name);
+  return lastToolRule(roleRules.get(role) ?? [], MCP_ASSISTANT_TOOL_PREFIX + name)?.action === 'allow';
 }
 
 export function mayUseSkill(skill: SkillRef, agent: DevelopmentAgentDTO | undefined) {
