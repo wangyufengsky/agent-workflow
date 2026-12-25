@@ -122,7 +122,11 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         getProjectModulesOp,
-        `For a named module or IDEA service group, use the current runnable configuration IDs and fingerprint. For a compound use the selected target service. Report blocked or ambiguous configurations before starting anything.\n${FUNCTIONAL_TASK_GUIDE}`,
+        [
+          'For a named module or IDEA service group, use the current runnable configuration IDs and fingerprint. For a compound use the selected target service. Report blocked or ambiguous configurations before starting anything.',
+          'For missing endpoint details use git_file with ref set to the catalog baseline and path from the module evidence list. Shell and local file reads may see a different version.',
+          FUNCTIONAL_TASK_GUIDE,
+        ].join('\n'),
       ],
     ],
     fields: { id: 'project ID', fingerprint: 'current configuration fingerprint from the catalog' },
