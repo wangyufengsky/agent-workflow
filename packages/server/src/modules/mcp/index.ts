@@ -136,7 +136,7 @@ export function createMcpModule({
     ...attachmentTools(tasks, initiatives, attachments),
     processDocumentTool(documentProcessor, tasks, initiatives, attempts),
     imageAnalysisTool({ imageAnalysis, attachments, attempts, browser, tasks, initiatives }),
-    readOfficeFileTool(office, knowledge),
+    readOfficeFileTool(office, knowledge, attempts),
     ...taskArtifactTools(tasks, office, attachments, excel, attempts),
     submitPlanTool(tasks),
     submitResultTool(tasks, debug, functionalTests.assertSubmission),

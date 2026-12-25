@@ -18,7 +18,6 @@ export {
   assistantPermissionRules,
   contextBasePrompt,
   developmentPermissionRules,
-  developmentReadMcp,
   type OpencodeConfigInput,
   opencodeLaunchEnv,
   sessionPermissionRules,

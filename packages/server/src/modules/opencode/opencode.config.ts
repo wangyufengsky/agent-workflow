@@ -220,7 +220,7 @@ const skillPermission = (skills: SkillName[]) =>
     ? ('deny' as const)
     : { '*': 'deny' as const, ...Object.fromEntries(skills.map((skill) => [skill, 'allow' as const])) };
 
-export const developmentReadMcp = [
+const developmentReadMcp = [
   MCP_APP_TOOLS,
   MCP_APP_CALL,
   AssistantToolName.DelegateWork,
@@ -258,6 +258,12 @@ export function developmentPermissionRules(role: DevelopmentRole): PermissionRul
     ...(role === DevelopmentRole.Build
       ? [
           allow(ASSISTANT_TOOLS),
+          // 已进入工作区，不能再提议从普通会话开始开发。
+          {
+            permission: MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment,
+            pattern: '*',
+            action: 'deny' as const,
+          },
           ...['bash', 'edit', 'webfetch'].map((permission) => ({ permission, pattern: '*', action: 'ask' as const })),
         ]
       : []),

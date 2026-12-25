@@ -1,24 +1,33 @@
 import {
   AppError,
   AssistantToolName,
+  assistantToolName,
   DEVELOPMENT_AGENT_NAME,
   type DevelopmentAgentDTO,
   DevelopmentRole,
   type DevelopmentWorkspaceKind,
   ErrorCode,
+  MCP_ASSISTANT_TOOL_PREFIX,
+  McpToolName,
   modelEfforts,
   OPENCODE_ASSISTANT_AGENT,
   type PermissionRule,
   type Settings,
   type SkillRef,
 } from '@aw/shared';
-import { assistantPermissionRules, developmentPermissionRules, developmentReadMcp } from '../opencode/index.ts';
+import type { DbExecutor } from '../../core/db/database.ts';
+import type { DatabasesService } from '../databases/index.ts';
+import { assistantPermissionRules, developmentPermissionRules, lastToolRule } from '../opencode/index.ts';
 import { scopedRules } from '../permissions/index.ts';
 import type { SkillsService } from '../skills/index.ts';
+import { jobFor } from './assistant.collaboration-scope.ts';
+import { delegatedTargets } from './assistant.delegated-catalog.ts';
 import type { Conversation } from './assistant.repo.ts';
 
+// 目录、指南和调用按原生角色配置的最后一条匹配规则判断，包含通配授权之后的单项例外。
+const roleRules = new Map(Object.values(DevelopmentRole).map((role) => [role, developmentPermissionRules(role)]));
 export function roleMayCall(name: string, role: DevelopmentRole) {
-  return role === DevelopmentRole.Build || developmentReadMcp.some((tool) => tool === name);
+  return lastToolRule(roleRules.get(role) ?? [], MCP_ASSISTANT_TOOL_PREFIX + name)?.action === 'allow';
 }
 
 export function mayUseSkill(skill: SkillRef, agent: DevelopmentAgentDTO | undefined) {
@@ -32,6 +41,32 @@ export function mayCall(
 ) {
   if (kind === undefined) return name !== AssistantToolName.DelegateWork;
   return agent !== undefined && roleMayCall(name, agent.role);
+}
+
+const outsideDelegation = new Set(
+  [...delegatedTargets].filter(([, target]) => target === 'outside').map(([id]) => assistantToolName(id)),
+);
+
+/** 这里只裁掉当前会话必然无法使用的操作。可显式指定别的项目、对象或申请确认的操作仍按业务参数授权。 */
+export function conversationToolScope(
+  { db, databases }: { db: DbExecutor; databases: Pick<DatabasesService, 'linkedIds'> },
+  { id, projectId }: Conversation,
+  kind?: DevelopmentWorkspaceKind,
+  agent?: DevelopmentAgentDTO,
+) {
+  // 一次发现会枚举整个目录。仅遇到相关操作时获取本次委派范围，不跨请求保留。
+  let delegated: boolean | undefined;
+  return (name: string) => {
+    if (!mayCall(name, kind, agent)) return false;
+    if (outsideDelegation.has(name)) {
+      delegated ??= !!jobFor(db, id);
+      return !delegated;
+    }
+    if (name === McpToolName.SearchDesigns || name === McpToolName.ReadDesignSection) return projectId !== null;
+    if (name === AssistantToolName.InvestigateDatabase)
+      return projectId !== null && databases.linkedIds(projectId).length > 0;
+    return true;
+  };
 }
 
 export function agentName(agent: DevelopmentAgentDTO | undefined) {

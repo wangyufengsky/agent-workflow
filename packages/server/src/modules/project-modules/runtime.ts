@@ -96,7 +96,7 @@ export function createModuleRuntime({ clock, env, locks, dataDir, log, onUpdate 
           await setUpPreview(command, {
             config: { readyPath: '/', command: () => command },
             directory: worktree.path,
-            beforeSpawn: worktree.assertCheckout,
+            assertCheckout: worktree.assertCheckout,
             shell,
             clock,
             log: trial.output,
@@ -129,7 +129,7 @@ export function createModuleRuntime({ clock, env, locks, dataDir, log, onUpdate 
           };
         }
         const group = await startServiceGroup({
-          worktree: { ...worktree, beforeSpawn: worktree.assertCheckout },
+          worktree,
           plan,
           env: childEnv,
           clock,

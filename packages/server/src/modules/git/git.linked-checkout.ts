@@ -50,7 +50,7 @@ export function matchesCheckoutHead(path: string, expected: ExpectedHead) {
 }
 
 /**
- * 预览的 beforeSpawn、创建上下文与写入前都需要同步核对。切换分支或修改登记回链
+ * 启动预览与报告就绪时、创建上下文与写入前都需要同步核对。切换分支或修改登记回链
  * 不会改变目录和 .git 的 inode。只接受原仓库下、双向关联当前路径的工作树。
  * 项目本身也可能是链接检出，登记路径可为绝对或相对路径。
  */
