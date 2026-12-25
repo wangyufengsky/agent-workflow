@@ -91,7 +91,7 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     name: 'task-create',
     description: 'Create a workflow task or start a functional test for a target service',
     aliases:
-      '新建任务 发起任务 创建任务 草稿 先别启动 只保存 怎么提需求 拆需求 功能测试 浏览器测试 性能优化 验收标准 选择工作流 接口验收 组合验收 requirement create task save draft functional test compound http',
+      '新建任务 发起任务 创建任务 草稿 先别启动 只保存 怎么提需求 拆需求 功能测试 浏览器测试 性能优化 验收标准 选择工作流 接口验收 组合验收 只读验收 requirement create task save draft functional test compound http',
     tools: [createTaskOp],
     support: [getProjectModulesOp, listWorkflowsOp],
     tips: [

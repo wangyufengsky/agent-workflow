@@ -117,7 +117,7 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
   {
     name: 'java-modules',
     description: 'Find runnable Java modules and IDEA configurations with projects_modules using the project ID',
-    aliases: '启动配置 模块 模块列表 重新发现 复合配置 服务组 默认配置 compound idea java modules',
+    aliases: '启动配置 模块 模块列表 重新发现 复合配置 服务组 默认配置 只读验收 compound idea java modules',
     tools: [getProjectModulesOp, rediscoverProjectModulesOp, defaultProjectModuleOp],
     tips: [
       [
