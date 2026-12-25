@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -118,6 +118,64 @@ describe('交付：本地合并（09 §7）', () => {
       'completed',
     ]);
   });
+
+  it.each(['registered', 'before', 'merging'] as const)(
+    '交付到附加检出时不接管同名分支的另一克隆 %s',
+    async (change) => {
+      const { repo, task } = await inReview();
+      const holder = join(t.dataDir, 'integration');
+      const replacement = join(t.dataDir, 'clone');
+      const original = join(t.dataDir, 'before');
+      const targetBranch = 'integration';
+      await repo.git('worktree', 'add', '-q', '-b', targetBranch, holder);
+      const before = await repo.git('rev-parse', targetBranch);
+      // 新克隆有同名分支和任务提交。只看 HEAD、分支或文件内容都无法区分它们。
+      await repo.git('clone', '-q', '--branch', targetBranch, repo.path, replacement);
+      const replace = () => {
+        renameSync(holder, original);
+        renameSync(replacement, holder);
+      };
+      if (change === 'before') replace();
+      const off = t.app.events.subscribe((event) => {
+        if (
+          change === 'merging' &&
+          event.type === ServerEventType.TaskUpdated &&
+          event.data.id === task.id &&
+          event.data.status === 'merging'
+        )
+          replace();
+      });
+      const result = await t.call(deliverTaskOp, { id: task.id, strategy: 'squash', targetBranch }).finally(off);
+      expect(await repo.git('rev-parse', 'main')).toBe(before);
+      expect(await readFile(join(repo.path, 'greet.ts'), 'utf8')).toBe(GREET['greet.ts']);
+      if (change === 'registered') {
+        const tip = await repo.git('rev-parse', targetBranch);
+        expect(tip).not.toBe(before);
+        expect(result.body).toMatchObject({
+          status: 'completed',
+          lastDelivery: { status: 'succeeded', targetBranch, commitSha: tip },
+        });
+        expect(await readFile(join(holder, 'greet.ts'), 'utf8')).toBe(FIXED['greet.ts']);
+        expect(await repo.git('-C', replacement, 'rev-parse', 'HEAD')).toBe(before);
+        return;
+      }
+      expect.soft(await repo.git('-C', holder, 'rev-parse', 'HEAD')).toBe(before);
+      expect.soft(await readFile(join(holder, 'greet.ts'), 'utf8')).toBe(GREET['greet.ts']);
+      expect(await repo.git('-C', holder, 'status', '--porcelain')).toBe('');
+      expect(await repo.git('rev-parse', targetBranch)).toBe(before);
+      expect(await readFile(join(original, 'greet.ts'), 'utf8')).toBe(GREET['greet.ts']);
+      expect((await t.call(getTaskOp, { id: task.id })).body).toMatchObject({
+        status: 'review',
+        git: { worktreeStatus: 'ready' },
+      });
+      if (change === 'before')
+        expect(result.raw.json()).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+      else
+        expect(result.body).toMatchObject({
+          lastDelivery: { status: 'failed', error: { code: ErrorCode.AssistantWorkspaceUnavailable } },
+        });
+    },
+  );
 
   it('merge：目标分支未检出时在临时 worktree 中合并，主工作区的其他分支与未提交改动不受影响；按设置保留分支', async () => {
     const { repo, task } = await inReview();
