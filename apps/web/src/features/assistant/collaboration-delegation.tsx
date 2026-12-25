@@ -97,7 +97,7 @@ function Evidence({ job }: { job: DelegationDTO }) {
   const { pages, entries } = useAssistantHistory(job.childId);
   if (pages.isError) return <ErrorState error={pages.error} onRetry={() => void pages.refetch()} />;
   if (pages.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
-  const results = new Map(entries.filter((e) => e.kind === Kind.ToolResult).map((e) => [e.data.callId, e.data.status]));
+  const results = new Map(entries.filter((e) => e.kind === Kind.ToolResult).map((e) => [e.data.callId, e]));
   return (
     <section aria-label={C.evidence} className="col">
       {pages.hasNextPage && (
@@ -109,7 +109,7 @@ function Evidence({ job }: { job: DelegationDTO }) {
         if (e.kind === Kind.Text && e.data.text !== job.result)
           return <ReplyMarkdown key={e.seq} source={e.data.text} />;
         if (e.kind !== Kind.ToolCall) return null;
-        return <DelegatedTool key={e.seq} tool={e.data.tool} status={results.get(e.data.callId)} busy={!job.outcome} />;
+        return <DelegatedTool key={e.seq} tool={e.data.tool} result={results.get(e.data.callId)} busy={!job.outcome} />;
       })}
     </section>
   );
