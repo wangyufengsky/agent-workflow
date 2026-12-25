@@ -401,7 +401,7 @@ payload / response：
 | `text` | `{ text, offset }`，带 `partId`（模型正文；流式时同一 `partId` 多行，每行是**增量**：从第 `offset` 个字符起的新内容，每增长 `TRANSCRIPT_TEXT_FLUSH_CHARS` 写一次，片段结束时写余下部分（结束时的全文与已写的不同，从共同前缀之后写）；读取时按 seq 依次合并，`全文 = 全文.slice(0, offset) + text`（`mergePiece`，`shared/transcript/parts.ts`）。D104 之前的行没有 `offset`，是到当时为止的全文，读作 `offset` 0） |
 | `reasoning` | 同 `text` |
 | `tool_call` | `{ tool, callId, input }`（工具开始运行时一次） |
-| `tool_result` | `{ tool, callId, status: 'completed' \| 'error', output?, error? }` |
+| `tool_result` | `{ tool, callId, status: 'completed' \| 'error', output?, error?, validationTool? }`。`validationTool` 只给已授权但参数不合格的按需调用标出失败标题，`tool` 仍为原入口 |
 | `file_edit` | `{ path, additions, deletions }`（预留，M2 未产生；编辑以 `tool_call` / `tool_result` 出现） |
 | `permission` | `{ permissionId, permission, patterns }` |
 | `permission_reply` | `{ permissionId, reply: PermissionDecision, automatic: boolean, command?, directory? }`（仅助手对话。按本对话内的 `permissionId` 匹配之前的申请。自动处理与用户答复分开标记。用户核对过的 Bash 命令与目录有据可查时一并保留） |

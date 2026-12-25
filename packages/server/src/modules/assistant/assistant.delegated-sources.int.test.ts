@@ -14,6 +14,9 @@ import {
   getKnowledgeOp,
   listDbConnectionsOp,
   listKnowledgeOp,
+  listProjectsOp,
+  MCP_APP_TOOLS,
+  McpToolName,
   PermissionMode,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
@@ -56,6 +59,59 @@ async function link(id: string, name: string) {
   expect((await t.call(setProjectDbConnectionsOp, { id, connectionIds: [db.body.id] })).status).toBe(200);
   return db.body.id;
 }
+it('P4 委派 Build 仍可看本项目和设计，不再推荐新建项目、初始化其他仓库或给出相应参数', async () => {
+  const projects = (await t.call(listProjectsOp, {})).body;
+  const { calls, cards } = await delegate(
+    script()
+      .callAppTool(MCP_APP_TOOLS, { action: 'search', query: 'git-init' })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'projects' })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'projects_previewGitInit' })
+      .callDeferredTool('projects_create', {})
+      .callDeferredTool('projects_initGit', { repoPath: t.dataDir })
+      .callAppTool('projects_list', {})
+      .callDeferredTool(McpToolName.SearchDesigns, { query: '退款' }),
+  );
+  const unavailable = { isError: true, result: { code: ErrorCode.McpToolNotAllowed } };
+  expect(calls).toMatchObject([
+    { isError: false, result: { items: [] } },
+    { isError: false, result: { tools: [{ name: 'projects_get' }], direct: ['projects_list'] } },
+    unavailable,
+    unavailable,
+    unavailable,
+    { isError: false, result: { items: [{ id: projectId }] } },
+    { isError: false, result: { items: [] } },
+  ]);
+  expect(JSON.stringify(calls.slice(2, 5).map(({ result }) => result))).not.toContain('inputSchema');
+  expect(cards).toEqual([]);
+  expect((await t.call(listProjectsOp, {})).body).toEqual(projects);
+});
+
+it('P4 同一项目的数据库调查只在有关联连接时可发现，解除后不能沿用旧定义', async () => {
+  const discover = () => script().callAppTool(MCP_APP_TOOLS, { action: 'search', query: 'investigate_database' });
+  const ask = async (actions: ReturnType<typeof script>) => {
+    const start = t.fake.toolCalls.length;
+    t.fake.enqueue(actions);
+    expect(
+      (
+        await t.call(sendAssistantMessageOp, {
+          id: parent,
+          text: '查看调查能力',
+          context: { page: AssistantPage.Home, params: {} },
+        })
+      ).status,
+    ).toBe(200);
+    await t.fake.settled();
+    return t.fake.toolCalls.slice(start);
+  };
+  expect(await ask(discover())).toMatchObject([{ result: { items: [] } }]);
+  await link(projectId, 'my-db');
+  expect(await ask(discover())).toMatchObject([{ result: { items: [{ name: 'investigate_database' }] } }]);
+  expect((await t.call(setProjectDbConnectionsOp, { id: projectId, connectionIds: [] })).status).toBe(200);
+  expect(
+    await ask(discover().callDeferredTool('investigate_database', { connection: 'my-db', question: '总数' })),
+  ).toMatchObject([{ result: { items: [] } }, { isError: true, result: { code: ErrorCode.McpToolNotAllowed } }]);
+});
+
 it('委派资料按现有关联限制数据库，批准前撤销关联不再允许执行', async () => {
   const mine = await link(projectId, 'my-db');
   const theirs = await link(other, 'other-db');
@@ -64,12 +120,12 @@ it('委派资料按现有关联限制数据库，批准前撤销关联不再允�
   expect((await t.call(setProjectDbConnectionsOp, { id: other, connectionIds: [theirs, shared] })).status).toBe(200);
   const { calls, cards } = await delegate(
     script()
-      .callAppTool('databases_list')
-      .callAppTool('databases_update', { id: theirs, name: '外部' })
-      .callAppTool('projects_setDbConnections', { id: projectId, connectionIds: [theirs] })
-      .callAppTool('databases_delete', { id: shared })
-      .callAppTool('databases_update', { id: shared, name: '改名' })
-      .callAppTool('databases_update', { id: mine, name: '新名' }),
+      .callDeferredTool('databases_list')
+      .callDeferredTool('databases_update', { id: theirs, name: '外部' })
+      .callDeferredTool('projects_setDbConnections', { id: projectId, connectionIds: [theirs] })
+      .callDeferredTool('databases_delete', { id: shared })
+      .callDeferredTool('databases_update', { id: shared, name: '改名' })
+      .callDeferredTool('databases_update', { id: mine, name: '新名' }),
   );
   expect(calls).toMatchObject([
     {
@@ -129,10 +185,13 @@ it('隔离委派续问未绑定代码的数据库线程，仍受项目、来源�
   );
   const { calls, cards } = await delegate(
     script()
-      .callAppTool('knowledge_followUp', { id: theirs, question: '再核对' })
-      .callAppTool('knowledge_followUp', { id: mine, question: '再核对' }),
+      .callDeferredTool('knowledge_followUp', { id: theirs, question: '再核对' })
+      .callDeferredTool('knowledge_followUp', { id: mine, question: '再核对' }),
   );
-  expect(calls.filter((call) => call.name === 'knowledge_followUp')).toMatchObject([denied, { isError: false }]);
+  expect(calls.filter((call) => call.requestedName === 'knowledge_followUp')).toMatchObject([
+    denied,
+    { isError: false },
+  ]);
   expect(cards).toEqual([]);
   expect(t.fake.toolCalls.find((call) => call.name === 'read_office_file')?.result).toMatchObject({
     code: ErrorCode.McpToolNotAllowed,
@@ -147,7 +206,9 @@ it('隔离委派续问未绑定代码的数据库线程，仍受项目、来源�
   expect((await t.call(setKnowledgePermissionModeOp, { id: mine, permissionMode: PermissionMode.Full })).status).toBe(
     200,
   );
-  const refused = await delegate(script().callAppTool('knowledge_followUp', { id: mine, question: '不能扩大权限' }));
+  const refused = await delegate(
+    script().callDeferredTool('knowledge_followUp', { id: mine, question: '不能扩大权限' }),
+  );
   expect(refused.calls).toMatchObject([denied]);
   expect((await t.call(getKnowledgeOp, { id: mine })).body.turns).toHaveLength(2);
 });
@@ -172,13 +233,13 @@ it('委派资料的问答历史按项目，引用现场与继续执行沿原工�
   const theirs = await research(other);
   const { calls, cards } = await delegate(
     script()
-      .callAppTool('knowledge_list', { limit: 1 })
-      .callAppTool('knowledge_get', { id: mine.id })
-      .callAppTool('knowledge_get', { id: theirs.id })
-      .callAppTool('knowledge_citation', { turnId: theirs.turnId, index: 1 })
-      .callAppTool('knowledge_citation', { turnId: mine.turnId, index: 1 })
-      .callAppTool('knowledge_followUp', { id: theirs.id, question: '再核对' })
-      .callAppTool('knowledge_followUp', { id: mine.id, question: '再核对' }),
+      .callDeferredTool('knowledge_list', { limit: 1 })
+      .callDeferredTool('knowledge_get', { id: mine.id })
+      .callDeferredTool('knowledge_get', { id: theirs.id })
+      .callDeferredTool('knowledge_citation', { turnId: theirs.turnId, index: 1 })
+      .callDeferredTool('knowledge_citation', { turnId: mine.turnId, index: 1 })
+      .callDeferredTool('knowledge_followUp', { id: theirs.id, question: '再核对' })
+      .callDeferredTool('knowledge_followUp', { id: mine.id, question: '再核对' }),
   );
   expect(calls).toMatchObject([
     { isError: false, result: { items: [{ id: mine.id }], nextCursor: null } },
@@ -191,7 +252,10 @@ it('委派资料的问答历史按项目，引用现场与继续执行沿原工�
   ]);
   expect(cards).toEqual([]);
   for (const item of [mine, theirs]) expect((await t.call(getKnowledgeOp, { id: item.id })).body.turns).toHaveLength(1);
-  const direct = await delegate(script().callAppTool('knowledge_citation', { turnId: mine.turnId, index: 1 }), false);
+  const direct = await delegate(
+    script().callDeferredTool('knowledge_citation', { turnId: mine.turnId, index: 1 }),
+    false,
+  );
   expect(direct.calls).toMatchObject([{ isError: false, result: { path: 'README.md' } }]);
   expect(
     (await t.call(setKnowledgePermissionModeOp, { id: mine.id, permissionMode: PermissionMode.Full })).status,
@@ -201,8 +265,8 @@ it('委派资料的问答历史按项目，引用现场与继续执行沿原工�
   ).toBe(200);
   const limited = await delegate(
     script()
-      .callAppTool('knowledge_get', { id: mine.id })
-      .callAppTool('knowledge_followUp', { id: mine.id, question: '核实来源' }),
+      .callDeferredTool('knowledge_get', { id: mine.id })
+      .callDeferredTool('knowledge_followUp', { id: mine.id, question: '核实来源' }),
     false,
   );
   expect(limited.calls).toMatchObject([{ isError: false, result: { id: mine.id } }, denied]);
@@ -218,16 +282,16 @@ it('委派资料不能从执行或文稿入口访问另一工作树的未提交�
   const id = review.body.attemptId;
   const isolated = await delegate(
     script()
-      .callAppTool('attempts_get', { id })
-      .callAppTool('attempts_abort', { id })
-      .callAppTool('decks_create', {
+      .callDeferredTool('attempts_get', { id })
+      .callDeferredTool('attempts_abort', { id })
+      .callDeferredTool('decks_create', {
         brief: '取得已存审查',
         materials: [{ kind: 'git_review', refId: review.body.id }],
       }),
   );
   expect(isolated.calls).toMatchObject([denied, denied, denied]);
   expect(isolated.cards).toEqual([]);
-  const direct = await delegate(script().callAppTool('attempts_get', { id }), false);
+  const direct = await delegate(script().callDeferredTool('attempts_get', { id }), false);
   expect(direct.calls).toMatchObject([{ isError: false, result: { id } }]);
 });
 
@@ -242,19 +306,23 @@ it('委派资料的设计与文稿保留本项目只读历史，拒绝借用外�
   const unbound = (await t.call(createDeckOp, { brief: '无项目稿' })).body;
   const { calls, cards } = await delegate(
     script()
-      .callAppTool('designs_list')
-      .callAppTool('designs_get', { id: design.id })
-      .callAppTool('decks_list')
-      .callAppTool('decks_get', { id: deck.id })
-      .callAppTool('designs_staleness', { id: design.id, commitSha })
-      .callAppTool('designs_get', { id: foreign.id })
-      .callAppTool('designs_staleness', { id: design.id })
-      .callAppTool('decks_get', { id: otherDeck.id })
-      .callAppTool('decks_get', { id: unbound.id })
-      .callAppTool('decks_reviseOutline', { id: deck.id })
-      .callAppTool('export_deck', { deckId: unbound.id, format: 'pptx' })
-      .callAppTool('decks_create', { brief: '引用', materials: [{ kind: 'task', taskId: task.id }] })
-      .callAppTool('decks_create', { projectId, brief: '引用', materials: [{ kind: 'design', refId: foreign.id }] }),
+      .callDeferredTool('designs_list')
+      .callDeferredTool('designs_get', { id: design.id })
+      .callDeferredTool('decks_list')
+      .callDeferredTool('decks_get', { id: deck.id })
+      .callDeferredTool('designs_staleness', { id: design.id, commitSha })
+      .callDeferredTool('designs_get', { id: foreign.id })
+      .callDeferredTool('designs_staleness', { id: design.id })
+      .callDeferredTool('decks_get', { id: otherDeck.id })
+      .callDeferredTool('decks_get', { id: unbound.id })
+      .callDeferredTool('decks_reviseOutline', { id: deck.id })
+      .callDeferredTool('export_deck', { deckId: unbound.id, format: 'pptx' })
+      .callDeferredTool('decks_create', { brief: '引用', materials: [{ kind: 'task', taskId: task.id }] })
+      .callDeferredTool('decks_create', {
+        projectId,
+        brief: '引用',
+        materials: [{ kind: 'design', refId: foreign.id }],
+      }),
   );
   expect(calls.slice(0, 5)).toMatchObject([
     { isError: false, result: { items: [{ id: design.id }] } },
@@ -281,10 +349,10 @@ it('委派资料允许用户在子会话亲自创建的无项目文稿，分页�
   const start = t.fake.toolCalls.length;
   t.fake.enqueue(
     script()
-      .callAppTool('decks_list', { limit: 1 })
-      .callAppTool('decks_list', { projectId })
-      .callAppTool('decks_get', { id: own.body.id })
-      .callAppTool('decks_get', { id: foreign.body.id })
+      .callDeferredTool('decks_list', { limit: 1 })
+      .callDeferredTool('decks_list', { projectId })
+      .callDeferredTool('decks_get', { id: own.body.id })
+      .callDeferredTool('decks_get', { id: foreign.body.id })
       .text('已核实'),
   );
   expect(
@@ -311,15 +379,17 @@ it('委派创建问答和设计时省略项目使用本子会话的隔离检出�
   );
   const { id, calls, cards } = await delegate(
     script()
-      .callAppTool('knowledge_ask', { projectId: other, question })
-      .callAppTool('designs_create', { projectId: other })
-      .callAppTool('designs_create', {})
-      .callAppTool('knowledge_ask', { question }),
+      .callDeferredTool('knowledge_ask', { projectId: other, question })
+      .callDeferredTool('designs_create', { projectId: other })
+      .callDeferredTool('designs_create', {})
+      .callDeferredTool('knowledge_ask', { question }),
   );
   const workspace = t.app.services.assistant.get(id).workspace;
   if (!workspace) throw new Error('Missing delegated checkout');
   expect(workspace.id).not.toBe(t.app.services.assistant.get(parent).workspace?.id);
-  expect(calls.filter((call) => call.name === 'knowledge_ask' || call.name === 'designs_create')).toMatchObject([
+  expect(
+    calls.filter((call) => call.requestedName === 'knowledge_ask' || call.requestedName === 'designs_create'),
+  ).toMatchObject([
     { isError: true, result: { code: ErrorCode.ValidationFailed } },
     denied,
     { isError: false, result: { status: 'needs_confirmation' } },

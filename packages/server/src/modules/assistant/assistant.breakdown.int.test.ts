@@ -2,7 +2,6 @@ import { join } from 'node:path';
 import {
   confirmAssistantCallOp,
   createConversationOp,
-  MCP_SESSION_ARG,
   OPENCODE_ASSISTANT_AGENT,
   ServerEventType,
   sendAssistantMessageOp,
@@ -10,8 +9,9 @@ import {
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { callDeferredTool, runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { connectMcp, type ToolOutcome } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
@@ -38,11 +38,11 @@ afterEach(() => t.close());
 const reports = () =>
   t.fake.prompts.filter((p) => p.sessionId === sessionId && p.text.includes('An AI breakdown you started'));
 
-/** Calls an assistant tool as the conversation's session and confirms its card. */
 async function confirmed(tool: string, args: Record<string, unknown>) {
-  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
-  const asked = await callTool(mcp, tool, { ...args, [MCP_SESSION_ARG]: sessionId });
-  await mcp.close();
+  return confirm(await runDeferredTool(t, conversationId, tool, args));
+}
+
+async function confirm(asked: ToolOutcome) {
   expect(asked.body).toMatchObject({ status: 'needs_confirmation' });
   const res = await t.call(confirmAssistantCallOp, { id: String(asked.body.confirmation_id) });
   expect(res.body.result?.ok).toBe(true);
@@ -94,8 +94,12 @@ it('助手发起的拆解结束后，结果作为下一条消息回到原对话�
 });
 
 it('拆解在启动时就失败（首条提示词发不出去），同样回报原对话', async () => {
+  const asked = await runDeferredTool(t, conversationId, 'initiatives_create', {
+    projectId,
+    requirement: '给订单模块补测试',
+  });
   t.fake.failNextPrompt();
-  await confirmed('initiatives_create', { projectId, requirement: '给订单模块补测试' });
+  await confirm(asked);
   await settled();
   expect(reports()).toHaveLength(1);
   expect(reports()[0]?.text).toContain('"status": "breakdown_failed"');
@@ -111,7 +115,14 @@ it('助手忙时结果排队；进程重启后照样送达（不只在新拆解�
     ServerEventType.AttemptUpdated,
     (d) => d.attempt.kind === 'breakdown' && d.attempt.endedAt !== null,
   );
-  await confirmed('initiatives_create', { projectId, requirement: '给订单模块补测试' });
+  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
+  try {
+    await confirm(
+      await callDeferredTool(mcp, sessionId, 'initiatives_create', { projectId, requirement: '给订单模块补测试' }),
+    );
+  } finally {
+    await mcp.close();
+  }
   await ended;
   await t.app.services.initiatives.settled();
   expect(reports()).toEqual([]);

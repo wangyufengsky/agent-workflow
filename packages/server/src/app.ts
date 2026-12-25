@@ -475,6 +475,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     },
   });
   const skills = createSkillsModule({
+    prompts,
     budget: snapshots.get,
     toolBytes: (execution, sessionId, directory, model) => {
       const owner = execution

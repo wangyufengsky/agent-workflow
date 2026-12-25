@@ -123,7 +123,7 @@ it.each([EntityKind.Deck, EntityKind.KnowledgeConversation])(
 );
 
 it('助手确认后文稿已经提交，等待生成时删除原对话仍收到已创建的文稿 ID', async () => {
-  t.fake.enqueue(script().callAppTool('decks_create', deckForm).text('请确认'));
+  t.fake.enqueue(script().callDeferredTool('decks_create', deckForm).text('请确认'));
   const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
   await t.call(sendAssistantMessageOp, { id, text: '制作版本说明', context: { page: AssistantPage.Home, params: {} } });
   await idle;
@@ -245,9 +245,9 @@ it('主助手同一轮发起问答、PPT 和任务，另发消息再确认仍定
   t.fake.enqueue(script().hang(), { agent: 'aw-slides' });
   t.fake.enqueue(
     script()
-      .callAppTool('knowledge_ask', { projectId, question: '说明新版差异' })
-      .callAppTool('decks_create', deckForm)
-      .callAppTool('tasks_create', {
+      .callDeferredTool('knowledge_ask', { projectId, question: '说明新版差异' })
+      .callDeferredTool('decks_create', deckForm)
+      .callDeferredTool('tasks_create', {
         projectId,
         workflowId: await workflowId(t, 'bugfix'),
         requirement: '核验差异',

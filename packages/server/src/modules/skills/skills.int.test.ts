@@ -449,7 +449,7 @@ describe('我的 Skill', () => {
     expect(app.fake.prompts.at(-1)?.system).toContain('### team-report (v1)\n\n用固定统计口径。');
     const source = skillMarkdown('reusable-report', '先核对统计周期，再按渠道列出实绩。');
     app.fake.enqueue(
-      script().callAppTool(AssistantToolName.OpenForm, { form: AssistantForm.CreateSkill, values: { source } }),
+      script().callDeferredTool(AssistantToolName.OpenForm, { form: AssistantForm.CreateSkill, values: { source } }),
     );
     const opened = waitForEvent(app.app.events, ServerEventType.AssistantOpenForm);
     const ended = idle();

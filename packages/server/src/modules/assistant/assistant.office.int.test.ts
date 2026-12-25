@@ -6,9 +6,13 @@ import {
   ATTACHMENT_NAME_HEADER,
   type AttachmentDTO,
   createConversationOp,
+  DevelopmentRole,
+  DevelopmentWorkspaceKind,
   ErrorCode,
   listAssistantFilesOp,
+  MCP_APP_CALL,
   OPENCODE_ASSISTANT_AGENT,
+  openDevelopmentConversationOp,
   previewAssistantFileOp,
   ServerEventType,
   sendAssistantMessageOp,
@@ -18,6 +22,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+
+import { addProject } from '../../../test/helpers/tasks.ts';
 
 const HOME: AssistantPageRef = { page: 'home', params: {} };
 
@@ -49,8 +55,26 @@ async function say(id: string, text: string, attachmentIds?: string[]) {
   await idle;
 }
 
-const toolResults = (name: string) => t.fake.toolCalls.filter((c) => c.name === name);
+const toolResults = (name: string) =>
+  t.fake.toolCalls.filter((c) => c.name === MCP_APP_CALL && c.requestedName === name);
 const salesXlsx = () => readFile(new URL('../../../test/fixtures/office/sales.libreoffice.xlsx', import.meta.url));
+it.each([DevelopmentRole.Readonly, DevelopmentRole.Plan, DevelopmentRole.Build])(
+  '发给 %s 的工作簿只提示该角色能用的处理方式',
+  async (role) => {
+    const { project } = await addProject(t);
+    const { body } = await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      kind: DevelopmentWorkspaceKind.Direct,
+      agentId: role,
+    });
+    const sales = await uploaded(await salesXlsx(), '销售.xlsx');
+    await say(body.id, '汇总区域', [sales.id]);
+    const sent = t.fake.prompts.at(-1)?.text;
+    expect(sent).toContain('query_sheet');
+    expect(sent?.includes('run_excel_script')).toBe(role === DevelopmentRole.Build);
+  },
+);
+
 const byRegion = {
   sheet: '明细',
   group_by: ['区域'],
@@ -76,15 +100,15 @@ describe('助手生成 Word 与 Excel（39 §7.2）', () => {
     };
     t.fake.enqueue(
       script()
-        .callAppTool('create_docx', report)
-        .callAppTool('create_docx', report)
-        .callAppTool('create_xlsx', totals)
-        .callAppTool('create_docx', { ...report, file: '../逃出去.docx' })
+        .callDeferredTool('create_docx', report)
+        .callDeferredTool('create_docx', report)
+        .callDeferredTool('create_xlsx', totals)
+        .callDeferredTool('create_docx', { ...report, file: '../逃出去.docx' })
         .text('做好了'),
       { agent: OPENCODE_ASSISTANT_AGENT },
     );
     await say(mine.id, '按区域汇总并写一份周报', [sales.id]);
-    t.fake.enqueue(script().callAppTool('create_xlsx', totals).text('不行'), { agent: OPENCODE_ASSISTANT_AGENT });
+    t.fake.enqueue(script().callDeferredTool('create_xlsx', totals).text('不行'), { agent: OPENCODE_ASSISTANT_AGENT });
     await say(other.id, '用那份销售表');
 
     const docx = toolResults('create_docx');
@@ -149,7 +173,7 @@ describe('助手生成 Word 与 Excel（39 §7.2）', () => {
     await mkdir(dir, { recursive: true });
     await symlink(outside, join(dir, 'linked'));
     const report = { file: 'linked/report.docx', blocks: [{ type: 'paragraph', text: '出去' }] };
-    t.fake.enqueue(script().callAppTool('create_docx', report).text('不行'), { agent: OPENCODE_ASSISTANT_AGENT });
+    t.fake.enqueue(script().callDeferredTool('create_docx', report).text('不行'), { agent: OPENCODE_ASSISTANT_AGENT });
     await say(c.id, '写一份');
 
     expect(toolResults('create_docx')[0]).toMatchObject({
@@ -187,15 +211,15 @@ describe('助手生成 Word 与 Excel（39 §7.2）', () => {
     };
     t.fake.enqueue(
       script()
-        .callAppTool('edit_xlsx', edit)
-        .callAppTool('revise_docx', revise)
-        .callAppTool('revise_docx', { ...revise, source: { file: '需求（修订）.docx' }, file: '再改一次.docx' })
-        .callAppTool('edit_xlsx', { ...edit, source: { attachment_id: word.id } })
+        .callDeferredTool('edit_xlsx', edit)
+        .callDeferredTool('revise_docx', revise)
+        .callDeferredTool('revise_docx', { ...revise, source: { file: '需求（修订）.docx' }, file: '再改一次.docx' })
+        .callDeferredTool('edit_xlsx', { ...edit, source: { attachment_id: word.id } })
         .text('改好了'),
       { agent: OPENCODE_ASSISTANT_AGENT },
     );
     await say(mine.id, '在销售表上加备注列，再修订需求文档', [sales.id, word.id]);
-    t.fake.enqueue(script().callAppTool('edit_xlsx', edit).text('不行'), { agent: OPENCODE_ASSISTANT_AGENT });
+    t.fake.enqueue(script().callDeferredTool('edit_xlsx', edit).text('不行'), { agent: OPENCODE_ASSISTANT_AGENT });
     await say(other.id, '改那份销售表');
 
     expect(toolResults('edit_xlsx').map((c) => c.result)).toMatchObject([

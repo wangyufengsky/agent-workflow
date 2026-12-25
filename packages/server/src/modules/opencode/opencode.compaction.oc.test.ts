@@ -79,7 +79,10 @@ async function scripted(req: IncomingMessage, res: ServerResponse) {
             index: 0,
             id: 'call_time',
             type: 'function',
-            function: { name: 'agent-workflow-app_get_current_time', arguments: '{}' },
+            function: {
+              name: 'agent-workflow-app_app_call',
+              arguments: JSON.stringify({ name: 'get_current_time', args: {} }),
+            },
           },
         ],
       }
@@ -151,9 +154,15 @@ async function run(model: string, inputs = turns) {
     body: { id },
   } = await t.call(createConversationOp, { modelPreference: { model: `fixture/${model}`, variant: null } });
   for (const text of inputs) {
-    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 30000);
+    const previous = t.app.services.assistant.list().find((c) => c.id === id)?.usage.latest?.id;
+    const idle = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantUpdated,
+      (c) => c.id === id && !c.busy && c.usage.latest !== null && c.usage.latest.id !== previous,
+      30000,
+    );
     const response = await t.call(sendAssistantMessageOp, { id, text, context: { page: 'home', params: {} } });
-    expect(response.status).toBe(200);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
     const result = (await idle).usage.latest;
     expect(result?.status, JSON.stringify(result)).toBe(AssistantTurnStatus.Completed);
   }

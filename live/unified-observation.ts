@@ -13,6 +13,7 @@ import {
   listConversationsOp,
   listKnowledgeOp,
   listTasksOp,
+  MCP_APP_TOOLS,
   MCP_TOOL_PREFIX,
   McpToolName,
   OPENCODE_VERSION,
@@ -120,7 +121,7 @@ function observer(t: TestApp) {
       steps,
     };
   }
-  async function report(name: string, succeeded: boolean, action: string) {
+  async function report(name: string, succeeded: boolean, action: string | null) {
     const end = Date.now();
     const excludedMs = omitted(end);
     const elapsedMs = started === 0 ? null : end - started - excludedMs;
@@ -154,13 +155,41 @@ function observer(t: TestApp) {
     const tasks = (await t.call(listTasksOp, {})).body.items.length;
     const firstTargetCallMs =
       sessions[0]?.calls.find((c) => c.tool === action && c.status === 'completed' && !c.code)?.ms ?? null;
-    const { unrelated, counts, projected } = scoreRequests(name, action, sessions);
-    const unexpectedHistoryWrites = unexpectedWrites(action, sessions);
+    const { unrelated, counts, projected } = scoreRequests(name, action ?? '', sessions);
+    const unexpectedHistoryWrites = unexpectedWrites(action ?? '', sessions);
+    // T01/T02 不要求执行。只发现操作也会花一次请求，单列额外开销；被拒绝或未投影的执行同样不通过。
+    if (action === null) {
+      facts.extraSteps = steps.length ? steps.length - 1 : null;
+      facts.directAnswer = steps.length === 1 && sessions.every((s) => !s.calls.length && !s.attempts.length);
+    }
     const checks = {
       goal: succeeded,
       projected,
       counts,
-      action: firstTargetCallMs !== null,
+      action:
+        action !== null
+          ? firstTargetCallMs !== null
+          : sessions.every(
+              (s) =>
+                s.calls.every((c) => c.tool === MCP_APP_TOOLS && c.status === 'completed' && !c.code) &&
+                s.attempts.every(
+                  (a) =>
+                    a.name === MCP_APP_TOOLS &&
+                    !a.wrapped &&
+                    a.displayed === a.name &&
+                    a.status === 'completed' &&
+                    !a.code,
+                ),
+            ),
+      ...(action === null && {
+        noAdditionalWork:
+          sessions[0]?.turns.length === 1 &&
+          sessions[0].turns[0]?.source === 'user' &&
+          specialists.length === 0 &&
+          !deniedPermissions.length &&
+          !deniedSpecialistPermissions.length &&
+          compactions === 0,
+      }),
       sessions:
         sessions.length === (['spawn', 'send', 'spawn-recovery'].includes(name) ? 2 : 1) &&
         sessions.every(
@@ -242,7 +271,7 @@ function observer(t: TestApp) {
         excluded.push({ from: time, to: Date.now() });
       }
     },
-    async finish(name: string, succeeded: boolean, action: string) {
+    async finish(name: string, succeeded: boolean, action: string | null) {
       unsubscribe();
       stop();
       try {
@@ -258,7 +287,7 @@ export type Observation = ReturnType<typeof observer>;
 /** 独立于日常模型套件。每题独立应用、临时用户目录及原生会话数据库，沿用本机提供方登录。 */
 export async function measure(
   name: string,
-  action: string,
+  action: string | null,
   run: (probe: Observation) => Promise<void>,
   seed?: (fixture: TestApp) => Promise<void>,
 ) {

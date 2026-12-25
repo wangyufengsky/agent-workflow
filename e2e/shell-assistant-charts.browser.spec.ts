@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { createProject, deferredAppTool, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 // The assistant's charts (35, V-04): drawn from the `chart` entries of the message stream, kept across a reload.
 // The file name sorts after onboarding.browser.spec.ts, which needs the shared backend without any project.
@@ -35,9 +35,9 @@ test('助手画饼图与流程图：读数与读屏数据，刷新后仍在；�
   const project = await createProject(request, null);
   await queueAssistantTurn(request, [
     // A pie with two series is refused; the model corrects it.
-    appTool('show_chart', { ...PIE, series: [...PIE.series, { name: '上周', values: [1, 1, 1] }] }),
-    appTool('show_chart', PIE),
-    appTool('show_flowchart', FLOW),
+    deferredAppTool('show_chart', { ...PIE, series: [...PIE.series, { name: '上周', values: [1, 1, 1] }] }),
+    deferredAppTool('show_chart', PIE),
+    deferredAppTool('show_flowchart', FLOW),
     { type: 'text', text: '本周 10 个任务里 7 个已完成。' },
   ]);
 
@@ -66,11 +66,15 @@ test('助手画饼图与流程图：读数与读屏数据，刷新后仍在；�
   const actions = stream.getByTestId('assistant-action');
   await expect(actions.filter({ hasText: '画图', visible: true })).toHaveCount(1);
   await expect(actions.filter({ hasText: '画流程图', visible: true })).toHaveCount(0);
+  await expect(actions.filter({ visible: true, hasText: '画图' })).toHaveAttribute('data-state', 'failed');
+  await expect(stream).not.toContainText('使用外部工具');
 
   await page.reload();
   await expect(stream.getByTestId('assistant-chart')).toHaveCount(2);
   await expect(stream.getByRole('figure', { name: '本周任务状态' })).toBeVisible();
 
+  await expect(actions.filter({ hasText: '画图', visible: true })).toHaveCount(1);
+  await expect(actions.filter({ visible: true, hasText: '画图' })).toHaveAttribute('data-state', 'failed');
   const drawings = stream.locator('summary').filter({ hasText: '绘图过程' });
   await expect(drawings).toHaveCount(2);
   for (const draw of await drawings.all()) await draw.click();

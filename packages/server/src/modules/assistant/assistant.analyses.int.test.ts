@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import {
   confirmAssistantCallOp,
   createConversationOp,
-  MCP_SESSION_ARG,
   OPENCODE_ASSISTANT_AGENT,
   ServerEventType,
   sendAssistantMessageOp,
@@ -11,8 +10,8 @@ import {
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
@@ -55,14 +54,11 @@ it('助手发起的成员分析经确认后排队；分析结束后报告作为�
     }),
     { agent: 'aw-code-reviewer' },
   );
-  const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
-  const asked = await callTool(mcp, 'team_analyses_create', {
+  const asked = await runDeferredTool(t, conversationId, 'team_analyses_create', {
     id: projectId,
     period: 'last_30_days',
     members: [MEMBER],
-    [MCP_SESSION_ARG]: sessionId,
   });
-  await mcp.close();
   expect(asked.body).toMatchObject({ status: 'needs_confirmation' });
 
   const ended = waitForEvent(

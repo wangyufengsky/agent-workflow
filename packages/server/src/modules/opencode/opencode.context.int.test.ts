@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AttemptKind,
+  contextToolSizesSchema,
   createConversationOp,
   deleteConversationOp,
   ErrorCode,
@@ -55,11 +56,11 @@ const budget = {
     summaryText: null,
   },
 };
-function scope(t: TestApp, directory: string, sessionId?: string) {
+function scope(t: TestApp, directory: string, sessionId?: string, selected?: string) {
   return t.app.server
     .inject({
       url: '/internal/context/scope',
-      query: { directory, ...(sessionId && { sessionId }) },
+      query: { directory, ...(sessionId && { sessionId }), ...(selected && { model: selected }) },
       headers: { authorization: `Bearer ${t.app.mcpToken}` },
     })
     .then((r) => r.json());
@@ -235,6 +236,29 @@ it.each(['attempt', 'assistant'] as const)(
         return 'summary evidence';
       };
       const headers = { authorization: `Bearer ${t.app.mcpToken}` };
+      const inspect = () =>
+        kind === 'attempt'
+          ? t.call(getAttemptContextOp, { id: ownerId })
+          : t.call(getAssistantContextOp, { id: ownerId });
+      expect((await inspect()).body).toMatchObject({ reconstructed: true, measuredInput: 12, budget: null });
+      const previous = await scope(t, directory, sessionId, model);
+      expect(previous).not.toHaveProperty('lastToolInput');
+      const toolSizes = contextToolSizesSchema.parse(previous);
+      const sent = await t.app.server.inject({
+        method: 'POST',
+        url: '/internal/context/budget',
+        headers,
+        payload: { ...budget, ownerId, sessionId, directory, toolSizes },
+      });
+      expect(sent.json()).toEqual({ blocked: false });
+      const matching = () => scope(t, directory, sessionId, model);
+      expect(await matching()).toHaveProperty('lastToolInput', 'latest');
+      expect(await scope(t, directory, sessionId, 'opencode/other')).not.toHaveProperty('lastToolInput');
+      await t.fake.setPermissions({ sessionId, directory, permission: [allDenied] });
+      expect(await matching()).not.toHaveProperty('lastToolInput');
+      expect((await inspect()).body).toMatchObject({ measuredInput: 12, toolSizes, budget: { after: 800 } });
+      await t.fake.setPermissions({ sessionId, directory, permission: storedRules });
+      expect(await matching()).toHaveProperty('lastToolInput', 'latest');
       const compact = await t.app.server.inject({
         method: 'POST',
         url: '/internal/context/compact',
@@ -242,6 +266,7 @@ it.each(['attempt', 'assistant'] as const)(
         payload: { ownerId, sessionId, directory, model },
       });
       expect(compact.json()).toMatchObject({ boundaryMessageId: 'msg_source', summaryText: 'summary evidence' });
+      expect(await matching()).not.toHaveProperty('lastToolInput');
       const report = await t.app.server.inject({
         method: 'POST',
         url: '/internal/context/budget',
@@ -260,10 +285,7 @@ it.each(['attempt', 'assistant'] as const)(
         task_id: null,
         conversation_id: kind === 'assistant' ? ownerId : null,
       });
-      const detail =
-        kind === 'attempt'
-          ? await t.call(getAttemptContextOp, { id: ownerId })
-          : await t.call(getAssistantContextOp, { id: ownerId });
+      const detail = await inspect();
       expect(detail.body).toMatchObject({
         managed: true,
         reconstructed: false,

@@ -12,6 +12,7 @@ export {
   estimatedTokens,
   historyBytes,
   historySize,
+  IMAGE_TOKEN_ESTIMATE,
   isOverflow,
   modelInputBudget,
   type Sample,
@@ -94,17 +95,18 @@ export function projectWindow(
       : undefined;
   const since =
     native?.role === 'assistant' ? native.time.completed : anchor === null ? undefined : compaction?.createdAt;
-  const sent = previous?.anchor === anchor ? previous : undefined;
+  const sent = previous && 'anchor' in previous && previous.anchor !== anchor ? { lastToolInput: null } : previous;
   // 固定输入本身已超过预留时，压缩再短的历史也无法达标。保留历史自身的压缩判断，交给提供方核实估算。
   const reserved = fixedInput < usable ? fixedInput : 0;
   const beforePrune = isOverflow(base, usable, since, sent, reserved);
   const projected = Number.isFinite(usable) ? prune(base, usable, recallTool, beforePrune) : base;
+  // 裁剪只缩短输出。先前仍有余量时不再用全量估算覆盖真实账单。
   const overflow =
-    projected === base
-      ? beforePrune
-      : sent
+    beforePrune &&
+    (projected === base ||
+      (sent && 'size' in sent
         ? isOverflow(projected, usable, since, sent, reserved)
-        : estimatedTokens(projected) + reserved >= usable;
+        : estimatedTokens(projected) + reserved >= usable));
   const boundary = anchor === null ? 0 : messages.findIndex((m) => m.info.id === anchor);
   const latestTool = projected.findLast((m) => m.parts.some((p) => p.type === 'tool'))?.info.id;
   const receipt: ProjectionReceipt = {

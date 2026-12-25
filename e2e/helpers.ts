@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { MCP_APP_CALL } from '@aw/shared';
 import { type APIRequestContext, expect, type Locator, type Page } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 
@@ -176,6 +177,10 @@ export const appTool = (name: string, args: Record<string, unknown>): FakeStep =
   name,
   args,
 });
+
+/** 与真实模型相同的按需入口，后端投影业务名，夹具不改写历史。 */
+export const deferredAppTool = (name: string, args: Record<string, unknown>): FakeStep =>
+  appTool(MCP_APP_CALL, { name, args });
 
 /** Opens an input's「+」menu (36 §4) and picks `item`; `scope` is the page or the panel holding the input. */
 export async function addFromMenu(scope: Page | Locator, item: string): Promise<void> {

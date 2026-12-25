@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { addFromMenu, appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { addFromMenu, createProject, deferredAppTool, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 test('项目会话从主页到侧栏保持归属，新草稿可切换项目', async ({ page, request }) => {
   await patchSettings(request, { 'ui.theme': 'codex', 'assistant.alwaysAllow': [] });
@@ -25,7 +25,7 @@ test('项目会话从主页到侧栏保持归属，新草稿可切换项目', as
   const workflow = workflows.items.find((item) => item.key === 'feature');
   if (workflow === undefined) throw new Error('Missing feature workflow');
   await queueAssistantTurn(request, [
-    appTool('tasks_create', { projectId: a.id, workflowId: workflow.id, requirement: '补充测试与使用说明' }),
+    deferredAppTool('tasks_create', { projectId: a.id, workflowId: workflow.id, requirement: '补充测试与使用说明' }),
   ]);
   const message = panel.getByLabel('发给助手的消息');
   await message.fill('在这个项目建任务，补充测试与使用说明');

@@ -3,7 +3,7 @@ import { MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { appTool, createProject, queueAssistantTurn } from './helpers.ts';
+import { createProject, deferredAppTool, queueAssistantTurn } from './helpers.ts';
 
 test('助手历史里的异常工具参数仍可查看，打开会话后可直接切换和新建对话', async ({ page, request }) => {
   const project = await createProject(request, null);
@@ -51,7 +51,7 @@ test('一张历史确认卡片报错，可切换会话并在原处重试', async
   await page.getByRole('button', { name: '新对话', exact: true }).click();
 
   await queueAssistantTurn(request, [
-    appTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
+    deferredAppTool('projects_update', { id: project.id, checkCommand: 'npm test' }),
     { type: 'text', text: '请核对这个修改。' },
   ]);
   await input.fill('检查修改');

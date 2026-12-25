@@ -280,7 +280,7 @@ Verify the files`,
   });
   const idle = () => waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
   if (undoSource) changeTwoFiles(id);
-  t.fake.enqueue(script().callAppTool('settings_update', { 'ui.theme': 'codex' }));
+  t.fake.enqueue(script().callDeferredTool('settings_update', { 'ui.theme': 'codex' }));
   const done = idle();
   expect((await t.call(sendAssistantMessageOp, { ...message(id, '核对'), skillIds: [skill.id] })).status).toBe(200);
   await done;

@@ -26,7 +26,7 @@ import { waitForEvent } from '../../../test/helpers/events.ts';
 
 const TEXT_MODEL = 'aw-image-test/text';
 const VISION_MODEL = 'aw-image-test/vision';
-const TOOL = 'agent-workflow-app_analyze_image';
+const TOOL = 'agent-workflow-app_app_call';
 const QUESTION = 'What color is the picture?';
 const OBSERVATION = 'The image is white.';
 const bodySchema = z.object({
@@ -80,9 +80,15 @@ it.each(['png', 'jpeg'])(
         const step = turn ? ++toolCalls : 0;
         const tool =
           step === 1
-            ? { name: 'skill', args: { name: 'aw-image-analysis' } }
+            ? { name: 'agent-workflow-app_app_tools', args: { action: 'describe', query: 'aw-image-analysis' } }
             : step === 2
-              ? { name: TOOL, args: { source: { attachment_id: attachmentId }, question: QUESTION } }
+              ? {
+                  name: TOOL,
+                  args: {
+                    name: 'analyze_image',
+                    args: { source: { attachment_id: attachmentId }, question: QUESTION },
+                  },
+                }
               : undefined;
         const reply =
           body.model === 'vision' || raw.includes(OBSERVATION) ? OBSERVATION : 'No visual evidence received';
@@ -223,6 +229,7 @@ it.each(['png', 'jpeg'])(
       expect(parent.some((raw) => raw.includes(OBSERVATION) && raw.includes(TOOL))).toBe(true);
       expect(parent.every((raw) => !raw.includes(pixels))).toBe(true);
       expect(JSON.stringify(transcript.entries)).toContain(OBSERVATION);
+      expect(JSON.stringify(transcript.entries)).toContain('agent-workflow-app_analyze_image');
       const work = (await t.call(listCollaborationsOp, { id: conversation.id })).body.items;
       expect(work).toMatchObject([{ kind: 'specialist', title: '图像处理员', status: 'completed' }]);
       expect(JSON.stringify(work)).not.toContain(OBSERVATION);

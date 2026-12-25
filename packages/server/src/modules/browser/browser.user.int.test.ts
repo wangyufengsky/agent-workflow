@@ -5,7 +5,6 @@ import {
   closeUserTabOp,
   createConversationOp,
   ErrorCode,
-  MCP_SESSION_ARG,
   navigateUserTabOp,
   openUserTabOp,
   sendAssistantMessageOp,
@@ -17,7 +16,8 @@ import {
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
+import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject, createTask, taskReaches } from '../../../test/helpers/tasks.ts';
 import { createChromiumHost } from './host.chromium.ts';
 
@@ -26,7 +26,6 @@ let host: ReturnType<typeof createChromiumHost>;
 let mcp: Client;
 let projectId: string;
 let conversationId: string;
-let session: string;
 beforeEach(async () => {
   host = createChromiumHost();
   t = await createTestApp({ browserHost: host });
@@ -34,9 +33,6 @@ beforeEach(async () => {
   conversationId = (await t.call(createConversationOp, {})).body.id;
   await t.call(sendAssistantMessageOp, { id: conversationId, text: '看看预览', context: { page: 'home', params: {} } });
   await t.fake.settled();
-  const created = t.fake.sessions[0];
-  if (created === undefined) throw new Error('Expected assistant session');
-  session = created.id;
   const { project } = await addProject(t, {
     files: {
       'server.mjs': `import { createServer } from 'node:http';
@@ -69,8 +65,7 @@ async function task() {
   await reviewing;
   return task;
 }
-const read = (args: Record<string, unknown> = {}) =>
-  callTool(mcp, 'browser_read', { ...args, [MCP_SESSION_ARG]: session });
+const read = (args: Record<string, unknown> = {}) => runDeferredTool(t, conversationId, 'browser_read', args);
 const bind = (taskId: string, tabId: string) =>
   t.call(bindAssistantPreviewOp, { id: conversationId, preview: { taskId, tabId } });
 
@@ -97,7 +92,7 @@ describe('用户当前预览与助手归属', () => {
     });
     expect(current.body.page).toContain('heading "/user-a"');
     expect(await read({ tabId: tabB })).toMatchObject({ isError: true, body: { code: ErrorCode.ValidationFailed } });
-    const names = (await mcp.listTools()).tools.map((tool) => tool.name);
+    const names = [...(await mcp.listTools()).tools, ...t.app.assistantTools()].map((tool) => tool.name);
     for (const hidden of [
       'browser_openUserTab',
       'browser_navigateUserTab',

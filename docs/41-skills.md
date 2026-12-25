@@ -66,7 +66,7 @@ skill 是按需加载的知识包：会话里只列出名字和一句描述，�
 
 团队分析段不迁移：它主要是规则（按数字回答、不打分不排名、分析会把代码发给模型），做法部分很短。
 
-助手的当前 Skill 名单以 `ASSISTANT_SKILLS` 为准。之后新增的助手能力优先写成 skill，而不是在提示词里再加一段。
+主会话的内置方法以 `ASSISTANT_SKILLS` 为准，统一经 `app_tools` 查询。下文原生 `skill` 白名单和加载流程仅适用于专业执行角色，较早的助手点名加载示例保留为迁移记录。之后新增的助手能力优先写成 skill，而不是在提示词里再加一段。
 
 ### 5.2 任务会话
 
@@ -188,7 +188,7 @@ Find the actual cause before you suggest anything, and quote the line that shows
 
 ### 7.3 分配表
 
-opencode 的权限规则和「我的 Skill」目录共同读取 `packages/builtin/src/skills.ts` 中的 `AGENT_SKILLS` 和 `ASSISTANT_SKILLS`。
+`packages/builtin/src/skills.ts` 的 `AGENT_SKILLS` 生成执行端原生白名单，`ASSISTANT_SKILLS` 生成主会话的内置目录。助手一栏表示在相关操作可见时能通过 `app_tools` 读取，按角色排除无权使用的工具和相关说明。
 
 | skill | 规划者 | 执行者 | 评审者 | 研究员 | PPT | 代码评审 | 助手 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -245,8 +245,8 @@ opencode 的权限规则和「我的 Skill」目录共同读取 `packages/builti
 | 层 | 内容 |
 | --- | --- |
 | 单元 | `packages/builtin` 的 skill 检查：每个目录只有 `SKILL.md`；YAML 头可解析，`name` 与目录名相同且带 `aw-` 前缀，`description` 非空且不超过 400 字符；文件不超过 `SKILL_MAX_BYTES`；`SkillName` 与目录一一对应。`opencode.config.test.ts` 的快照：`skills.paths`、各 agent 的 `skill` 规则（`"*": "deny"` 在最前）、没有 skill 的 agent 为 `deny`、任务类 agent 不超过 `AGENT_SKILLS_MAX`，助手不超过 `ASSISTANT_SKILLS_MAX`；启动环境里有 `OPENCODE_DISABLE_EXTERNAL_SKILLS` |
-| oc（真实 opencode，不调模型） | 按应用的配置启动托管的 opencode，在临时仓库的 `.agents/skills` 与 `.claude/skills` 下各放一个 skill：`GET /skill?directory=<临时仓库>` 包含全部 `aw-*`，不包含这两个（同一开关也跳过用户主目录下的，实测；改 `HOME` 会影响找 opencode，不在测试里做）。agent 级过滤：本地的 OpenAI 兼容服务代替模型（同 `opencode.permissions.oc.test.ts`），记下每个 agent 一轮对话里 opencode 发给模型的请求：分配了 skill 的 agent 有 `skill` 工具，请求里出现的 skill 名正好是它的白名单；没有分配的没有 `skill` 工具；仓库里的与 opencode 自带的 `customize-opencode` 都不出现 |
-| live（免费模型） | 解决合并冲突（`live/merge-conflicts.live.test.ts`）：真实任务到待验收后 main 改同几行，交付冲突，交给 AI 解决：会话加载了 `aw-merge-conflicts`，文件里没有冲突标记、两边的改动都在，之后能合并。助手建任务（`live/skills.live.test.ts`）：会话记录里在 `tasks_create` 之前有加载 `aw-task-requirement` 的 `skill` 调用（agent 级过滤由上一行的 oc 测试覆盖，不再经模型观察）。助手诊断：一个检查命令必定失败的任务停下后问「为什么失败」，回答引用了检查输出。迁移对比：画图与预览各沿用 35、29 已有的 live 场景，迁移前后各跑一次，模型仍然画出图、仍然先启动预览再打开 |
+| oc（真实 opencode，不调模型） | 按应用的配置启动托管的 opencode，在临时仓库的 `.agents/skills` 与 `.claude/skills` 下各放一个 skill：`GET /skill?directory=<临时仓库>` 包含全部 `aw-*`，不包含这两个（同一开关也跳过用户主目录下的，实测；改 `HOME` 会影响找 opencode，不在测试里做）。agent 级过滤：本地的 OpenAI 兼容服务代替模型（同 `opencode.permissions.oc.test.ts`），记下每个 agent 一轮对话里 opencode 发给模型的请求：主会话没有原生 `skill`，分配了 skill 的执行端 agent 有 `skill` 工具，请求里出现的 skill 名正好是它的白名单；没有分配的没有 `skill` 工具；仓库里的与 opencode 自带的 `customize-opencode` 都不出现 |
+| live（免费模型） | 解决合并冲突（`live/merge-conflicts.live.test.ts`）：真实任务到待验收后 main 改同几行，交付冲突，交给 AI 解决：会话加载了 `aw-merge-conflicts`，文件里没有冲突标记、两边的改动都在，之后能合并。助手建任务（`live/skills.live.test.ts`）：会话记录里在 `tasks_create` 之前取得 `aw-task-requirement` 的真实方法正文，检查 `app_tools describe` 完成回执和正文段落（agent 级过滤由上一行的 oc 测试覆盖，不再经模型观察）。助手诊断：一个检查命令必定失败的任务停下后问「为什么失败」，回答引用了检查输出。迁移对比：画图与预览各沿用 35、29 已有的 live 场景，迁移前后各跑一次，模型仍然画出图、仍然先启动预览再打开 |
 | 打包 | `skills` 与 `prompts` 走同一条 `extraResources`；`pnpm e2e:smoke` 跑的是未打包的应用，覆盖不到，改为实现时手动检查 `electron-builder --dir` 产物的 `Resources/skills` |
 
 ## 10. 之后可能做的
@@ -282,13 +282,13 @@ opencode 的权限规则和「我的 Skill」目录共同读取 `packages/builti
 - 在「我的 Skill」或项目详情的「编辑使用范围」点「添加角色授权」，选「所有项目」或一个项目，再勾选一个或多个任务角色。「所有项目」含以后新增的项目。项目来源的包只列出原项目。授权按角色 ID 匹配，适用于所选范围内的任意流程，审批员不可选。
 - 同一项目范围可勾选多个角色。全局、项目和原流程授权取并集，重复的包只计一次。同一角色在一个任务中最多绑定五个不同的包。原流程绑定保持原范围，可移除或选择「改为跨流程授权」再保存。原流程的全部角色需要重新勾选，避免扩大范围。
 - 新建任务时固定版本和角色范围。所有角色授权（含原流程绑定）均按需加载，无需重新保存。角色先看名称和说明摘要，当前步骤相关时再用 `user_skill` 的 `load` 读取正文。只列出候选不会记录「已加载 Skill」，首次调用该包才记录。已创建任务沿用原快照。
-- 助手接受消息时固定手选包和自动候选，手选仍为必读。对话转任务时，同一版本已有角色授权则沿用授权范围和按需方式，其他显式带入的包仍为必读。应用协议和角色权限仍然有效。内置包保留原生工具，用户包通过 `user_skill` 按当前会话的版本读取目录、正文和资源，不放开全局 `external_directory`。
+- 助手接受消息时固定手选包和自动候选，手选仍为必读。对话转任务时，同一版本已有角色授权则沿用授权范围和按需方式，其他显式带入的包仍为必读。应用协议和角色权限仍然有效。主会话手选内置方法与模型按需查询共用经权限筛选的 `app_tools describe`，任务保留原生内置工具。用户包通过 `user_skill` 按当前会话的版本读取目录、正文和资源，不放开全局 `external_directory`。
 - 可执行角色运行脚本时使用版本副本，按解释器和参数数组调用，脚本按包目录解析相对路径。脚本从 `AW_WORK_DIR` 读输入，把持久产物写入 `AW_OUTPUT_DIR`。在直接和隔离开发对话中，前者是本次开发工作树，后者是该对话独立的产物目录。审批卡分别列出两处路径。通用对话沿用会话文件目录，任务节点沿用任务目录。助手脚本成功后，会话目录中新增或修改的文件直接出现在本轮消息中，可打开或另存。同一轮连续写同名文件只显示一次，卡片指向该路径的最新内容。脚本按用户本机进程权限执行，副本保护原版本，不能隔离对本机的其他访问。仅启用自己信任的脚本，审批仍按当前任务或对话的权限档位处理。
 - 对话菜单和有操作结果的任务提供「提炼为 Skill」。草稿经 `open_form` 进入同一编辑器，保存后才进入库。
 
 **大包的首轮提示（52 · R09）**。每次提示最多为 Skill 分配 12 KiB，先保留必读包，再列出按需候选。计算时优先采用当前会话最近一次上下文回执的输入上限、历史占用及校准后的字节换算率。切换模型后按新模型的输入上限和默认换算率估计。每次请求都按真实角色、模型和所在目录重算可见应用、原生与外部定义的开销。上次回执仅沿用历史正文、工具输出、摘要和媒体占用，旧的全量工具清单不会再次扣减。扣除本轮系统提示、当前输入与附件说明后，按既有软预算比例收缩。模型未报告上限时仅保留 12 KiB 上限。实际总用量以模型与上下文引擎的回执为准。
 
-必读包的短正文整篇放入。其余必读包保留名称、版本和摘要，标为 Required，模型须在相关动作前用 [user_skill](12-mcp-tools.md#用户-skill-包50--0103d229) 的 `load` 分段读取。每次返回 `nextOffset` 时，把随附的 `nextCall` 原样传给同一工具续读。未读范围从 `nextOffset` 到全文长度 `totalChars`，即使连续多页内容重复，也要读到没有 `nextOffset` 为止。指令正文去掉了 YAML 头，续读仍用 `load`。配套资料按包内相对路径用 `read` 打开，无需在工作区查找包。软预算连摘要也放不下时保留必读入口和续读说明。自动候选仍可按需用 `list` 查完整说明。手选的内置包和只有正文快照的旧任务允许按所选版本读正文，不提供包文件或脚本执行。脚本读取、执行和历史版本遵循原有授权范围。
+必读包的短正文整篇放入。其余必读包保留名称、版本和摘要，标为 Required，模型须在相关动作前用 [user_skill](12-mcp-tools.md#用户-skill-包50--0103d229) 的 `load` 分段读取。每次返回 `nextOffset` 时，把随附的 `nextCall` 原样传给同一工具续读。未读范围从 `nextOffset` 到全文长度 `totalChars`，即使连续多页内容重复，也要读到没有 `nextOffset` 为止。指令正文去掉了 YAML 头，续读仍用 `load`。配套资料按包内相对路径用 `read` 打开，无需在工作区查找包。软预算连摘要也放不下时保留必读入口和续读说明。自动候选仍可按需用 `list` 查完整说明。只有正文快照的旧任务允许按所选版本读正文，不提供包文件或脚本执行。主会话手选的内置方法与用户包各有 12 KiB 首包上限，受本轮剩余空间共同约束。余量不足时保留必读入口，内置方法用 `app_tools describe` 读取，不能经用户包接口绕过角色限制。脚本读取、执行和历史版本遵循原有授权范围。
 
 ### 12.3 版本与升级
 

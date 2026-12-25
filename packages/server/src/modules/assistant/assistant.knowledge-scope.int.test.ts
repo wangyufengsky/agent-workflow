@@ -8,12 +8,12 @@ import {
   listConfirmationsOp,
   openDevelopmentConversationOp,
   PermissionMode,
-  sendAssistantMessageOp,
   setConversationPermissionModeOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
@@ -25,22 +25,6 @@ beforeEach(async () => {
   projectId = (await addProject(t)).project.id;
 });
 afterEach(() => t.close());
-
-async function runQuestionTool(chatId: string, name: string, args: Record<string, unknown>) {
-  const { assistant } = t.app.services;
-  t.fake.enqueue(script().callAppTool(name, args), { directory: assistant.runDirectory(chatId) });
-  const request = await t.call(sendAssistantMessageOp, {
-    id: chatId,
-    text: '核对已有知识问答',
-    context: { page: 'home', params: {} },
-  });
-  expect(request.status).toBe(200);
-  await t.fake.settled();
-  const { sessionId } = assistant.contextSource(chatId);
-  const call = t.fake.toolCalls.findLast((entry) => entry.sessionId === sessionId && entry.name === name);
-  if (!call) throw new Error('Missing knowledge tool result');
-  return { isError: call.isError, body: call.result };
-}
 
 async function question(permissionMode: PermissionMode) {
   t.fake.enqueue(
@@ -74,12 +58,12 @@ it.each(['普通会话', 'Build', '其他项目'])('助手追问不能借用原�
           )
         ).body;
   await t.call(setConversationPermissionModeOp, { id: chat.id, permissionMode: PermissionMode.Ask });
-  expect((await runQuestionTool(chat.id, 'knowledge_get', { id })).body).toMatchObject({ id });
+  expect((await runDeferredTool(t, chat.id, 'knowledge_get', { id })).body).toMatchObject({ id });
   const command = 'cksum README.md';
   const follow = script();
   if (origin !== '其他项目') follow.requestPermission('bash', [command], { command });
   t.fake.enqueue(follow.callTool('submit_answer', { answer: '继续核实', citations: [] }), researcher);
-  const call = await runQuestionTool(chat.id, 'knowledge_followUp', { id, question: '继续核实' });
+  const call = await runDeferredTool(t, chat.id, 'knowledge_followUp', { id, question: '继续核实' });
   await t.fake.settled();
   expect(t.fake.permissionReplies.map((p) => p.reply)).toEqual([]);
   expect(call).toMatchObject({ isError: true, body: { code: ErrorCode.McpToolNotAllowed } });
@@ -96,7 +80,7 @@ it('Build 追问同项目原件沿用原问答目录与更窄授权', async () =
   });
   await t.call(setConversationPermissionModeOp, { id: chat.id, permissionMode: PermissionMode.Full });
   t.fake.enqueue(script().callTool('submit_answer', { answer: '已核实', citations: [] }), researcher);
-  expect((await runQuestionTool(chat.id, 'knowledge_followUp', { id, question: '继续核实' })).body).toMatchObject({
+  expect((await runDeferredTool(t, chat.id, 'knowledge_followUp', { id, question: '继续核实' })).body).toMatchObject({
     status: 'researching',
     knowledge_conversation_id: id,
   });
@@ -126,7 +110,7 @@ it('恢复研究会话期间主会话撤销完全访问，不向专员提交追�
     return result;
   });
   t.fake.enqueue(script().callTool('submit_answer', { answer: '补答', citations: [] }), researcher);
-  await runQuestionTool(chat.id, 'knowledge_followUp', { id, question: '请继续核对' });
+  await runDeferredTool(t, chat.id, 'knowledge_followUp', { id, question: '请继续核对' });
   expect(changed).toBe(true);
   const thread = (await t.call(getKnowledgeOp, { id })).body;
   expect(thread.turns.at(-1)?.attempt).toMatchObject({

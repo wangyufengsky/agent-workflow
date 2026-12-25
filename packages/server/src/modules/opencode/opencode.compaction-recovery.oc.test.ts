@@ -80,6 +80,8 @@ async function assistant(model: string, first: string) {
 it('@opencode 管理员真实报超窗后缩批，合并全部分片并直接发出原请求', async () => {
   const { id, status, sent, transcript } = await assistant('tight', `SPLIT_ME ${archive} LAST_BYTE`);
   expect(status).toBe(AssistantTurnStatus.Completed);
+  expect(sent[0]?.model).toBe('tight');
+  expect(JSON.stringify(sent[0]?.messages)).toContain(`SPLIT_ME ${archive} LAST_BYTE`);
   const summaries = sent.filter((r) => r.model === 'manager');
   expect(summaries.length).toBeGreaterThan(3);
   expect(text(summaries.at(-1) as Request)).toContain('LAST_BYTE');

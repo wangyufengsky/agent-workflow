@@ -12,7 +12,7 @@ import {
 import { type APIRequestContext, expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { appTool, createProject, queueAssistantTurn, queueTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
+import { createProject, deferredAppTool, queueAssistantTurn, queueTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
 
 test('发起功能测试时选择已上传的用例附件并确认范围', async ({ page, request }) => {
   const project = await createProject(request, null);
@@ -647,7 +647,7 @@ test('助手确认卡展示测试地址、写入范围与失败后续操作', as
   const workflow = workflows.items.find(({ key }) => key === FUNCTIONAL_TEST_WORKFLOW_KEY);
   if (workflow === undefined) throw new Error('Functional testing workflow unavailable');
   await queueAssistantTurn(request, [
-    appTool('tasks_create', {
+    deferredAppTool('tasks_create', {
       projectId: project.id,
       workflowId: workflow.id,
       requirement: '检查订单保存',

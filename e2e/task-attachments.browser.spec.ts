@@ -5,8 +5,8 @@ import { WHITE_PNG_BASE64 } from '../packages/server/test/fixtures/white-png.ts'
 import { AUTH } from './env.ts';
 import {
   addFromMenu,
-  appTool,
   createProject,
+  deferredAppTool,
   type E2EProject,
   passReview,
   patchSettings,
@@ -166,7 +166,7 @@ test('附上 Word 与 Excel：卡片显示读到的摘要，旧格式说明怎�
 
 test('助手生成 Excel：消息里出现文件卡片，可以预览、下载', async ({ page, request }) => {
   await queueAssistantTurn(request, [
-    appTool('create_xlsx', {
+    deferredAppTool('create_xlsx', {
       file: '区域汇总.xlsx',
       sheets: [
         {
@@ -205,7 +205,7 @@ test('助手修改 Excel：另存为新文件，卡片说明没有保留的内�
   // Each of the two sequential Office jobs has its own worker and deadline.
   info.setTimeout(info.timeout + 2 * OFFICE_WORKER_TIMEOUT_MS);
   await queueAssistantTurn(request, [
-    appTool('create_xlsx', {
+    deferredAppTool('create_xlsx', {
       file: '预算.xlsx',
       sheets: [
         {
@@ -218,7 +218,7 @@ test('助手修改 Excel：另存为新文件，卡片说明没有保留的内�
         },
       ],
     }),
-    appTool('edit_xlsx', {
+    deferredAppTool('edit_xlsx', {
       source: { file: '预算.xlsx' },
       file: '预算（加一行）.xlsx',
       operations: [

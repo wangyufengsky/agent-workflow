@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { expect, type Locator } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { appTool, createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { createProject, deferredAppTool, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 async function checkLayout(stream: Locator, input: Locator) {
   const outer = await stream.evaluate((element) => {
@@ -29,7 +29,7 @@ for (const charts of [0, 6]) {
     await queueAssistantTurn(request, [
       { type: 'text', text: '各组完成情况如下。\n\n'.repeat(70) },
       ...Array.from({ length: charts }, (_, i) =>
-        appTool('show_chart', {
+        deferredAppTool('show_chart', {
           type: 'bar',
           title: `第 ${i + 1} 组进度`,
           categories: ['已完成', '待处理'],

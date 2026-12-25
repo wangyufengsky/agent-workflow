@@ -6,7 +6,6 @@ import {
   createConversationOp,
   listPersonalBrowserOp,
   listPersonalEvidenceOp,
-  MCP_SESSION_ARG,
   navigatePersonalTabOp,
   openPersonalTabOp,
   PermissionMode,
@@ -18,11 +17,14 @@ import {
   snapshotPersonalTabOp,
   updateSettingsOp,
 } from '@aw/shared';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { z } from 'zod';
+import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { callDeferredTool, deferredCall } from '../../../test/helpers/assistant-tools.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { createChromiumHost } from './host.chromium.ts';
 
 let t: TestApp;
@@ -119,6 +121,21 @@ afterEach(async () => {
   await t.close();
   await host.close();
 });
+/** 同一个活跃回合连续操作实际页签，使用 SDK 保留截图等多段 MCP 响应。 */
+async function browserTurn(mcp: Client, text: string, permissionMode?: PermissionMode) {
+  const { id } = (await t.call(createConversationOp, {})).body;
+  if (permissionMode) expect((await t.call(setConversationPermissionModeOp, { id, permissionMode })).status).toBe(200);
+  t.fake.enqueue(script().hang(), { directory: t.app.services.assistant.runDirectory(id) });
+  expect((await t.call(sendAssistantMessageOp, { id, text, context: { page: 'home', params: {} } })).status).toBe(200);
+  const { sessionId } = t.app.services.assistant.contextSource(id);
+  if (!sessionId) throw new Error('Missing browser session');
+  return {
+    id,
+    sessionId,
+    call: (name = 'browser_read', args: Record<string, unknown> = {}) => callDeferredTool(mcp, sessionId, name, args),
+  };
+}
+
 async function navigate(path: string) {
   const loaded = waitForEvent(t.app.events, ServerEventType.PersonalBrowserUpdated);
   expect((await t.call(navigatePersonalTabOp, { tabId, url: origin + path })).status).toBe(204);
@@ -171,19 +188,7 @@ it('按选择导出实际视口、Console、失败请求及请求和响应片段
 it('内置浏览器自带会话读写与操作权限，支持 browser_open、直接点击、写操作审批及人工接管交回', async () => {
   const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
   try {
-    async function conversation() {
-      const { id } = (await t.call(createConversationOp, {})).body;
-      await t.call(sendAssistantMessageOp, { id, text: '读取网页', context: { page: 'home', params: {} } });
-      await t.fake.settled();
-      const session = t.fake.sessions.at(-1);
-      if (!session) throw new Error('Missing session');
-      return {
-        id,
-        call: (name = 'browser_read', args: Record<string, unknown> = {}) =>
-          callTool(mcp, name, { ...args, [MCP_SESSION_ARG]: session.id }),
-      };
-    }
-    const { id, call } = await conversation();
+    const { id, call } = await browserTurn(mcp, '读取网页');
     const clickByLabel = async (label: string) => {
       const result = await call();
       const { page } = z.object({ page: z.string() }).parse(result.body);
@@ -282,13 +287,7 @@ it('网页更新使刚才选择的元素失效，用户重新点选前不能拿�
 it('含密码框的页面仍允许读取和非敏感按钮点击，但禁止直接向密码框输入', async () => {
   const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
   try {
-    const { id } = (await t.call(createConversationOp, {})).body;
-    await t.call(sendAssistantMessageOp, { id, text: '读取含密码框页面', context: { page: 'home', params: {} } });
-    await t.fake.settled();
-    const session = t.fake.sessions.at(-1);
-    if (!session) throw new Error('Missing session');
-    const call = (name: string, args: Record<string, unknown> = {}) =>
-      callTool(mcp, name, { ...args, [MCP_SESSION_ARG]: session.id });
+    const { call } = await browserTurn(mcp, '读取含密码框页面');
 
     await navigate('/account');
     const read = await call('browser_read');
@@ -326,20 +325,8 @@ it('不把网页回显的客户端证书、表单口令、分隔符中的令牌�
 it('人工接管跨会话拦截读写跳页，跨会话 browser_open 返回的 ref 可直接操作', async () => {
   const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
   try {
-    const startSession = async (text: string) => {
-      const { id } = (await t.call(createConversationOp, {})).body;
-      await t.call(sendAssistantMessageOp, { id, text, context: { page: 'home', params: {} } });
-      await t.fake.settled();
-      const session = t.fake.sessions.at(-1);
-      if (!session) throw new Error('Missing session');
-      return {
-        id,
-        call: (name: string, args: Record<string, unknown> = {}) =>
-          callTool(mcp, name, { ...args, [MCP_SESSION_ARG]: session.id }),
-      };
-    };
-    const first = await startSession('会话 A 操作浏览器');
-    const second = await startSession('会话 B 访问浏览器');
+    const first = await browserTurn(mcp, '会话 A 操作浏览器');
+    const second = await browserTurn(mcp, '会话 B 访问浏览器');
 
     // 会话 A 读页并点击进入控制态。
     const firstRead = await first.call('browser_read');
@@ -391,14 +378,7 @@ it('人工接管跨会话拦截读写跳页，跨会话 browser_open 返回的 r
 it('支持截图图像返回、滚动悬停等待与历史导航、多页签切换和报错日志明细', async () => {
   const mcp = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
   try {
-    const { id } = (await t.call(createConversationOp, {})).body;
-    await t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Full });
-    await t.call(sendAssistantMessageOp, { id, text: '全面操作内置浏览器', context: { page: 'home', params: {} } });
-    await t.fake.settled();
-    const session = t.fake.sessions.at(-1);
-    if (!session) throw new Error('Missing session');
-    const call = (name: string, args: Record<string, unknown> = {}) =>
-      callTool(mcp, name, { ...args, [MCP_SESSION_ARG]: session.id });
+    const { call, sessionId } = await browserTurn(mcp, '全面操作内置浏览器', PermissionMode.Full);
 
     // browser_read 直接返回输入框当前值、控制台报错与失败请求明细。
     const firstRead = await call('browser_read');
@@ -414,13 +394,13 @@ it('支持截图图像返回、滚动悬停等待与历史导航、多页签切�
     });
 
     // browser_screenshot 以 MCP 图像内容返回 JPEG 截图。
-    const rawShot = await mcp.callTool({
-      name: 'browser_screenshot',
-      arguments: { fullPage: false, [MCP_SESSION_ARG]: session.id },
-    });
+    const rawShot = await mcp.callTool(deferredCall(sessionId, 'browser_screenshot', { fullPage: false }));
     expect(rawShot.isError).not.toBe(true);
     const content = rawShot.content as Array<{ type: string; text?: string; mimeType?: string; data?: string }>;
-    expect(JSON.parse(content[0]?.text ?? '{}')).toMatchObject({
+    expect(content).toHaveLength(2);
+    const metadata = JSON.parse(content[0]?.text ?? '{}');
+    expect(rawShot.structuredContent).toEqual(metadata);
+    expect(metadata).toMatchObject({
       url: `${origin}/`,
       tab: 'site',
       tabId,
@@ -453,12 +433,10 @@ it('支持截图图像返回、滚动悬停等待与历史导航、多页签切�
       }
       return 0;
     };
-    const vpShot = (
-      await mcp.callTool({ name: 'browser_screenshot', arguments: { fullPage: false, [MCP_SESSION_ARG]: session.id } })
-    ).content as Array<{ type: string; data?: string }>;
-    const fullShot = (
-      await mcp.callTool({ name: 'browser_screenshot', arguments: { fullPage: true, [MCP_SESSION_ARG]: session.id } })
-    ).content as Array<{ type: string; data?: string }>;
+    const vpShot = (await mcp.callTool(deferredCall(sessionId, 'browser_screenshot', { fullPage: false })))
+      .content as Array<{ type: string; data?: string }>;
+    const fullShot = (await mcp.callTool(deferredCall(sessionId, 'browser_screenshot', { fullPage: true })))
+      .content as Array<{ type: string; data?: string }>;
     expect(jpegHeight(fullShot[1]?.data ?? '')).toBeGreaterThan(jpegHeight(vpShot[1]?.data ?? ''));
 
     const tabsResult = await call('browser_tabs');

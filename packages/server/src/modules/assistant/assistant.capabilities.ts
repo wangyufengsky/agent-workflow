@@ -1,21 +1,38 @@
 import {
   AppError,
   AssistantToolName,
+  assistantToolName,
   DEVELOPMENT_AGENT_NAME,
   type DevelopmentAgentDTO,
   DevelopmentRole,
   type DevelopmentWorkspaceKind,
   ErrorCode,
+  MCP_ASSISTANT_TOOL_PREFIX,
+  McpToolName,
   modelEfforts,
   OPENCODE_ASSISTANT_AGENT,
   type PermissionRule,
   type Settings,
   type SkillRef,
 } from '@aw/shared';
-import { assistantPermissionRules, developmentPermissionRules, developmentReadMcp } from '../opencode/index.ts';
+import type { DbExecutor } from '../../core/db/database.ts';
+import type { DatabasesService } from '../databases/index.ts';
+import { assistantPermissionRules, developmentPermissionRules, lastToolRule } from '../opencode/index.ts';
 import { scopedRules } from '../permissions/index.ts';
 import type { SkillsService } from '../skills/index.ts';
+import { jobFor } from './assistant.collaboration-scope.ts';
+import { delegatedTargets } from './assistant.delegated-catalog.ts';
 import type { Conversation } from './assistant.repo.ts';
+
+// 目录、指南和调用按原生角色配置的最后一条匹配规则判断，包含通配授权之后的单项例外。
+const roleRules = new Map(Object.values(DevelopmentRole).map((role) => [role, developmentPermissionRules(role)]));
+export function roleMayCall(name: string, role: DevelopmentRole) {
+  return lastToolRule(roleRules.get(role) ?? [], MCP_ASSISTANT_TOOL_PREFIX + name)?.action === 'allow';
+}
+
+export function mayUseSkill(skill: SkillRef, agent: DevelopmentAgentDTO | undefined) {
+  return !skill.id.startsWith('builtin:') || !agent || agent.builtinSkillNames?.includes(skill.name) === true;
+}
 
 export function mayCall(
   name: string,
@@ -23,9 +40,33 @@ export function mayCall(
   agent: DevelopmentAgentDTO | undefined,
 ) {
   if (kind === undefined) return name !== AssistantToolName.DelegateWork;
-  if (!agent) return false;
-  if (agent.role !== DevelopmentRole.Build) return developmentReadMcp.some((tool) => tool === name);
-  return true;
+  return agent !== undefined && roleMayCall(name, agent.role);
+}
+
+const outsideDelegation = new Set(
+  [...delegatedTargets].filter(([, target]) => target === 'outside').map(([id]) => assistantToolName(id)),
+);
+
+/** 这里只裁掉当前会话必然无法使用的操作。可显式指定别的项目、对象或申请确认的操作仍按业务参数授权。 */
+export function conversationToolScope(
+  { db, databases }: { db: DbExecutor; databases: Pick<DatabasesService, 'linkedIds'> },
+  { id, projectId }: Conversation,
+  kind?: DevelopmentWorkspaceKind,
+  agent?: DevelopmentAgentDTO,
+) {
+  // 一次发现会枚举整个目录。仅遇到相关操作时获取本次委派范围，不跨请求保留。
+  let delegated: boolean | undefined;
+  return (name: string) => {
+    if (!mayCall(name, kind, agent)) return false;
+    if (outsideDelegation.has(name)) {
+      delegated ??= !!jobFor(db, id);
+      return !delegated;
+    }
+    if (name === McpToolName.SearchDesigns || name === McpToolName.ReadDesignSection) return projectId !== null;
+    if (name === AssistantToolName.InvestigateDatabase)
+      return projectId !== null && databases.linkedIds(projectId).length > 0;
+    return true;
+  };
 }
 
 export function agentName(agent: DevelopmentAgentDTO | undefined) {
@@ -51,11 +92,16 @@ export function selectUserSkills(
   ids: string[],
   prior: SkillRef[] = [],
 ) {
-  const carry = prior.filter((ref) => !ids.includes(ref.id));
+  // 工具按名称调用。曾选的版本可能已改名，原名又被另一个包使用。
+  // 本轮明确选择优先，其次才是原方案的版本，自动候选不能替代任何手选包。
+  const selectedNow = library.selected(ids, projectId);
+  const overlaps = (ref: SkillRef, selected: SkillRef[]) =>
+    selected.some((item) => item.id === ref.id || item.name === ref.name);
+  const carry = prior.filter((ref) => !overlaps(ref, selectedNow));
   const pinned = library.resumeSelected(carry, projectId);
   if (pinned.length !== carry.length)
     throw new AppError(ErrorCode.SkillAssistantDisabled, 'A selected skill is no longer available');
-  const selected = [...pinned, ...library.selected(ids, projectId)];
-  const automatic = library.automatic(projectId).filter((item) => !selected.some((skill) => skill.id === item.id));
+  const selected = [...pinned, ...selectedNow];
+  const automatic = library.automatic(projectId).filter((item) => !overlaps(item, selected));
   return { selected, available: [...selected, ...automatic] };
 }

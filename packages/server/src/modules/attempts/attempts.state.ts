@@ -336,6 +336,8 @@ export function createAttemptState({
             model: session.model ? `${session.model.providerId}/${session.model.modelId}` : null,
             text,
             execution: true,
+            agent: session.agent,
+            imageCount: images?.length ?? 0,
             signal: session.permissionStop.signal,
           })
         : session.system;

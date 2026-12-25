@@ -1,9 +1,11 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { SkillName } from '@aw/builtin';
 import {
   AssistantPage,
   AssistantTurnStatus,
   abortAssistantOp,
+  builtinSkillId,
   confirmAssistantCallOp,
   createConversationOp,
   createSkillOp,
@@ -19,6 +21,7 @@ import {
   ServerEventType,
   sendAssistantMessageOp,
   setSkillScopeOp,
+  updateConversationOp,
   updateSettingsOp,
   updateSkillOp,
 } from '@aw/shared';
@@ -86,9 +89,9 @@ it('隔离会话完全授权时读写当前树，不能通过猜测旧直连名�
   await writeFile(join(workspace.directory, 'README.md'), 'isolated');
   t.fake.enqueue(
     script()
-      .callAppTool('git_status', { id: project.id })
+      .callDeferredTool('git_status', { id: project.id })
       .callAppTool('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Worktree } })
-      .callAppTool('git_stage', { id: project.id, paths: ['README.md'] })
+      .callDeferredTool('git_stage', { id: project.id, paths: ['README.md'] })
       .text('已核验'),
   );
   const done = idle(id);
@@ -112,7 +115,7 @@ it.each([true, false])(
     const {
       body: { id },
     } = await t.call(createConversationOp, { permissionMode: PermissionMode.Ask });
-    t.fake.enqueue(script().callAppTool('settings_update', { 'ui.theme': 'codex' }).text('请确认'));
+    t.fake.enqueue(script().callDeferredTool('settings_update', { 'ui.theme': 'codex' }).text('请确认'));
     const done = idle(id);
     expect((await t.call(sendAssistantMessageOp, { ...message(id), skillIds: [skill.id] })).status).toBe(200);
     await done;
@@ -155,3 +158,31 @@ it('用户 Skill 在单槽队列等待期间被撤权时，出队后不发给模
   expect(t.fake.prompts).toHaveLength(1);
   expect((await t.call(getModelSlotsOp, {})).body).toMatchObject({ inUse: 0, queued: 0 });
 });
+
+it.each([DevelopmentRole.Plan, DevelopmentRole.Readonly])(
+  '%s 不可用的内置方法在记录消息前给出明确错误，切换到 Build 可与用户包一起使用',
+  async (role) => {
+    const { project } = await addProject(t);
+    const { body: chat } = await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      kind: DevelopmentWorkspaceKind.Isolated,
+      agentId: role,
+    });
+    const { id } = chat;
+    const source = '---\nname: user-chart-notes\ndescription: overview\n---\nCHART-PACKAGE';
+    const { body: note } = await t.call(createSkillOp, { source });
+    const skillIds = [note.id, builtinSkillId(SkillName.AssistantCharts)];
+    const send = () => t.call(sendAssistantMessageOp, { ...message(id), skillIds });
+    expect((await send()).body).toMatchObject({ error: { code: ErrorCode.SkillAssistantDisabled } });
+    expect(t.fake.prompts).toHaveLength(0);
+    expect(t.fake.sessions).toHaveLength(0);
+    expect(chat.agent?.builtinSkillNames).not.toContain(SkillName.AssistantCharts);
+    const changed = await t.call(updateConversationOp, { id, agentId: DevelopmentRole.Build });
+    expect(changed.body.agent?.builtinSkillNames).toContain(SkillName.AssistantCharts);
+    const done = idle(id);
+    expect((await send()).status).toBe(200);
+    await done;
+    expect(t.fake.prompts.at(-1)?.system).toContain('CHART-PACKAGE');
+    expect(t.fake.prompts.at(-1)?.system).toContain('show_chart');
+  },
+);
