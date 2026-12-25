@@ -10,12 +10,14 @@ import {
   infiniteQueryOptions,
   type QueryClient,
   queryOptions,
+  useIsMutating,
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query';
 import type { z } from 'zod';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
+import { useTextDraft } from '../../state/use-text-draft.ts';
 
 /** `blocking`: only the items holding something up (true) or only the deliveries (false), filtered by the server. */
 export type InboxFilter = Pick<ListInboxQuery, 'status' | 'taskId' | 'attemptId' | 'blocking'>;
@@ -54,10 +56,11 @@ export async function updateInbox(qc: QueryClient, blockingCount: number): Promi
 }
 
 /** Resolving or dismissing changes the item, its task and possibly its node; their SSE events refresh the rest. */
-function useInboxMutation<I>(run: (input: I) => Promise<InboxItemDTO>) {
+function useInboxMutation<I>(run: (input: I) => Promise<InboxItemDTO>, mutationKey?: readonly string[]) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: run,
+    ...(mutationKey && { mutationKey }),
     onSuccess: async (item) => {
       if (item.taskId !== null) await queryClient.invalidateQueries({ queryKey: queryKeys.task(item.taskId) });
     },
@@ -66,6 +69,24 @@ function useInboxMutation<I>(run: (input: I) => Promise<InboxItemDTO>) {
 
 export type InboxResponse = z.input<typeof resolveInboxOp.input>['response'];
 
-export const useResolveInbox = () =>
-  useInboxMutation((input: { id: string; response: InboxResponse }) => callOperation(resolveInboxOp, input));
+const resolve = (input: { id: string; response: InboxResponse }) => callOperation(resolveInboxOp, input);
+export const useResolveInbox = () => useInboxMutation(resolve);
+
+// 同一问题可同时显示在消息、任务和待处理里，提交中的各个入口共同等待这一次请求。
+export function useQuestionReply(id: string, initial = '') {
+  const [answer, setAnswer] = useTextDraft('question:' + id, initial);
+  const mutationKey = ['inbox', 'answer', id];
+  const mutation = useInboxMutation(resolve, mutationKey);
+  const pending = useIsMutating({ mutationKey }) > 0;
+  return {
+    answer,
+    setAnswer,
+    pending,
+    submitted: mutation.isSuccess,
+    error: mutation.error,
+    reply: (response: InboxResponse) => {
+      if (!pending) mutation.mutate({ id, response });
+    },
+  };
+}
 export const useDismissInbox = () => useInboxMutation((id: string) => callOperation(dismissInboxOp, { id }));

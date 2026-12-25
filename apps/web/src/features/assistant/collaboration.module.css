@@ -174,7 +174,14 @@
   padding-inline-start: var(--s-3);
   border-inline-start: 1.5px solid var(--line-2);
 }
+.workRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+}
 .work {
+  min-width: 0;
+  flex: 1;
   position: relative;
   width: 100%;
   display: flex;
@@ -792,4 +799,12 @@
   .detailLink {
     transition: none;
   }
+}
+
+.origin {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-3);
+  font-size: var(--fs-sm);
 }

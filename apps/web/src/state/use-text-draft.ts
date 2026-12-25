@@ -15,7 +15,8 @@ export function useTextDraft(key: string | undefined, initial = '', source?: str
     useDrafts.setState(({ values }) => ({ values: { ...values, [key]: { text, source } } }));
   }
   function clear() {
-    if (key !== undefined) useDrafts.setState(({ values }) => ({ values: { ...values, [key]: undefined } }));
+    if (key !== undefined && useDrafts.getState().values[key] === saved)
+      useDrafts.setState(({ values }) => ({ values: { ...values, [key]: undefined } }));
   }
   // 转交表单只恢复同一份输入产生的编辑。主输入变化后改用最新原文。
   const value = saved && saved.source === source ? saved.text : initial;

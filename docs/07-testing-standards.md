@@ -153,7 +153,11 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 - 浏览器用 `unified-navigation`、`unified-conversation`、`assistant-tabs` 和 `workspace-acceptance` 逐项验证业务页、项目、消息、快捷键、标签、阅读位置与控件边界。J9 覆盖全部主题。六态路由用契约响应验证，`runtime-status.electron` 单独重启临时应用托管的真实服务，验证状态变化与返回草稿。
 - `daily-workbench.electron` 用真实 OpenCode、本地脚本模型、临时浏览器站点与 Git 串起待授权、跨会话搜索、中文草稿、登录交还、切主题、终端续输、转任务和返回。`browser-evidence`、`personal-browser`、`user-preview` 和登录交接覆盖原生页签。J28 的历史画面和跟随最新只证明回放。
 
-### 会话协作（52 · C01–C05）
+### 会话协作（52 · C01–C05，56 · A、B）
+
+- 用 `collaboration-groups`、`collaboration-materials`、`assistant-collaboration`、`message-results` 和 `task-transfer` 浏览器旅程核对五个唯一 ID、嵌套折叠、完整页和分屏位置、接收会话、草稿、中文输入、文件行号和同一待答请求的同步。
+- 在 `pnpm build` 后运行 `AW_COLLABORATION_LIVE=1 pnpm exec playwright test collaboration-journey.electron --project electron`。依照 J10 使用本机 OpenCode 登录与 `TEST_MODEL`，可通过 `AW_OC_TEST_MODEL` 指定可用模型。桌面使用临时数据。先用受控模型建立两份调查材料、两页文稿与 T-17，再让真实模型在主助手侧栏核对、修订，回到主会话把两项调查整理成验收清单，最后查询进度。核查实际消息、来源链接、审批、修订目标、保存结果、未改页面和待答 ID。将 Playwright 的 `journey.json` 和截图留作本地证据。
+- 用 `pnpm test:live live/assistant-related-work.live.test.ts live/assistant-delegation.live.test.ts` 在独立会话核对按需查询、原子会话追问、原知识问答引用，以及两个草稿同样符合时只问一次并按用户补充的目标申请启动。
 
 桌面连续旅程按真实可见工具执行。只读委派用 `session_spawn` 与 `expectedOutput`，知识、文稿、任务及浏览器走 `app_call`。日常工作台核对父会话实际收到的下级消息和原文。C05 在直接开发目录合并前，先核对原讨论收到待合并通知并结束该轮，避免与主目录的写入占用竞争。交付后按提交号核对另一条回执。浏览器新委派沿用同一入口，旧 `delegate_work` 单独验证授权记录兼容。
 
@@ -167,7 +171,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅使用合成数据。用本机 JDK 17+ 编译转换器，由 Python 3 调用 Java CLI。测试经 ZIP 预览和导入、真实模型自主生成代码、一次具名动作授权、乱序结果重组、文件下载逐格比对，并在新对话重绑模板。覆盖 A 与 C、B 与 D 分别写 E 和 F，以及真正的 AC 与 BD 两列写 EF 的宽表。宽表用相差 1 的超大整数文本检查精度。另测跨工作簿主键关联与整数汇总。在文档任务中绑定同一 Skill，首版提交后批注修订一格，独立下载前后版本核验，禁止重复调用转换动作。桌面端先 `pnpm build`，再执行 `pnpm exec playwright test excel-script.electron --project electron`。工作簿及回执在 `live/reports/excel-script/`，桌面截图在 `screenshots/electron/excel-script/`。
 
-- `pnpm test:live assistant-delegation.live` 在临时仓库生成随机校验值。主助手只负责发起只读委派，子会话须读到真实值，单一模型槽位下仓库保持干净。与工具接通前的同一模型、同一提示对比，记录实际工具调用、委派数量和终态。一次采样不能外推模型的稳定成功率。
+- `pnpm test:live assistant-delegation.live` 在临时仓库生成随机校验值。主助手只负责发起只读委派，子会话须读到真实值。等父会话处理完首次回传，再追问原子会话中的另一份编号。核对两次回传各到达一次，只有一项委派，单一模型槽位下仓库保持干净。与工具接通前的同一模型、同一提示对比，记录实际工具调用、委派数量和终态。一次采样不能外推模型的稳定成功率。
 
 - `live/assistant-skill-reading.live.test.ts` 将随机校验值放在合成 Skill 的末段，以相同模型在变更前后核对最终回复。用量为整轮累计值。首包大小另由 `skill-context.int.test.ts` 直接测量，避免混入后续工具调用。
 

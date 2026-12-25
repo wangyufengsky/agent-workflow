@@ -25,6 +25,7 @@ import { usePendingForm, useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery } from '../assistant/assistant.queries.ts';
 import { BrowserActivity } from '../assistant/browser-activity.tsx';
 import { collaborationsQuery } from '../assistant/collaboration.queries.ts';
+import { ChildOrigin } from '../assistant/collaboration-origin.tsx';
 import { ConversationContinuation } from '../assistant/conversation-continuation.tsx';
 import { ConversationMenu, titleOf } from '../assistant/conversation-menu.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
@@ -206,6 +207,7 @@ function HomeConversation({
                 </button>
               </div>
             </section>
+            {parent && <ChildOrigin id={conversation.id} />}
             <SourceBar conversation={conversation} />
             <BrowserActivity id={conversation.id} />
             <div className={styles.stream} data-testid="home-messages">

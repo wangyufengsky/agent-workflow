@@ -7,6 +7,7 @@ import {
   getWorkspaceDiffOp,
   listWorkspaceFilesOp,
   readWorkspaceFileOp,
+  type WorkReference,
   type WorkspaceDiffSide,
   type WorkspaceReference,
 } from '@aw/shared';
@@ -32,7 +33,6 @@ export type WorkspaceTab = (
       kind: 'knowledge' | 'deck';
       id: string;
       title?: string | undefined;
-      pageId?: string | undefined;
       citation?: { turnId: string; index: number } | undefined;
     }
   | { kind: 'replay'; taskId: string; id: string; frame?: number | null }
@@ -54,6 +54,7 @@ type View = {
   locate?: string;
   turn?: boolean;
   refs?: WorkspaceReference[];
+  workRefs?: WorkSelection[];
 };
 const AUTO_OPEN_KEY = 'aw.diff.autoOpen';
 const AUTO_OPEN_MIN_WIDTH = 1180;
@@ -237,6 +238,16 @@ export function revealConversation(id: string, source: HTMLElement | null) {
   const rail = source?.closest('aside');
   if (rail && getComputedStyle(rail).position === 'absolute') openPanel(id, null);
   else updateWorkbench(id, { expanded: false });
+}
+export type WorkSelection = { ref: WorkReference; label: string };
+export function selectedWork(id: string) {
+  return viewOf(id).workRefs ?? [];
+}
+export function addWorkReference(id: string, selection: WorkSelection) {
+  const workRefs = selectedWork(id);
+  // 翻页不覆盖已选位置。移除后可在新位置重新引用。
+  if (workRefs.some(({ ref }) => ref.kind === selection.ref.kind && ref.id === selection.ref.id)) return;
+  updateWorkbench(id, { workRefs: [...workRefs, selection] });
 }
 export function workspaceFiles(id: string) {
   return viewOf(id).refs ?? [];

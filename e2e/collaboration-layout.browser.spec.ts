@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { ThemeId } from '@aw/shared';
 import { expect, type Locator } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { openBeside } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
   box,
@@ -80,8 +81,7 @@ test('已批准的工作从协作打开，窄窗能处理长标题的问题并�
       await inside(row, 1440);
       await shot(`collaboration-${theme}`);
     }
-    await row.focus();
-    await row.press('Enter');
+    await openBeside(work.getByTestId('work-row').filter({ hasText: requirement }));
     const full = task.getByRole('link', { name: '打开完整任务' });
     const source = task.getByRole('link', { name: '返回原讨论' });
     const answer = task.getByRole('button', { name: '分别保留' });

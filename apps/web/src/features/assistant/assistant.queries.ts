@@ -208,7 +208,9 @@ export function useCreateConversation() {
 export function useSendMessage() {
   const bind = useBindPreview();
   return useMutation({
-    mutationFn: async (input: SendAssistantMessageRequest) => {
+    // 发送后立刻收起侧栏，组件级回调会被卸载。已接受消息的草稿清理须跟随请求完成。
+    onSuccess: (_, input) => input.onAccepted?.(),
+    mutationFn: async ({ onAccepted: _, ...input }: SendAssistantMessageRequest & { onAccepted?: () => void }) => {
       const before = useUiStore.getState();
       let changed = false;
       // 连续离开再返回也算切换：旧消息不能借等待中的关联重新获得页面。

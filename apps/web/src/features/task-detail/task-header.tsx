@@ -22,7 +22,7 @@ import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { SKILLS_COPY } from '../../copy/skills.ts';
 import { TASK_CODE_REVIEW_COPY } from '../../copy/task-code-review.ts';
 import { TASK_COPY as C, COMPARISON_COPY } from '../../copy/tasks.ts';
-import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
+import { TaskOrigin } from '../assistant/collaboration-origin.tsx';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { SkillGenerator } from '../skills/skill-generator.tsx';
@@ -131,7 +131,7 @@ export function TaskHeader({ task, details, onDetailsChange }: Props) {
             {C.meta(task.key, task.project.name, task.workflow.name)}
             {task.archivedAt !== null && ` · ${C.archivedOn(formatDateTime(task.archivedAt))}`}
           </span>
-          <CollaborationOrigin kind="task" id={task.id} />
+          <TaskOrigin task={task} />
         </div>
         <div className={styles.metaActions}>
           <SkillGenerator task={task} />

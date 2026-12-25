@@ -42,12 +42,12 @@ export function Composer({
   /** While a new conversation is being created: what is typed now must not go to the one still shown. */
   disabled?: boolean;
   projectId: string | null;
-  onProjectChange: (id: string | null) => void;
+  onProjectChange: ((id: string | null) => void) | undefined;
 }) {
   const model = useConversationModel(conversation, projectId);
   const continuation = conversation?.continuation;
   const draftId = conversation?.id ?? `new:${projectId ?? ''}`;
-  const [text, setText] = useTextDraft(
+  const [text, setText, clearText] = useTextDraft(
     `assistant:${draftId}`,
     continuation?.consumedAt === null ? (continuation.draftText ?? '') : '',
   );
@@ -92,7 +92,7 @@ export function Composer({
       text.trim(),
       conversation,
       () => {
-        setText('');
+        clearText();
         files.clear();
         setSkillIds([]);
       },
@@ -116,7 +116,9 @@ export function Composer({
         </span>
       )}
       <div className={styles.inputBox}>
-        <ConversationProjectSelect value={boundId} projects={projects} onChange={onProjectChange} />
+        {onProjectChange && (
+          <ConversationProjectSelect value={boundId} projects={projects} onChange={onProjectChange} />
+        )}
         {slash.panel}
         <WorkingEnvironment conversation={conversation} projects={projects} />
         <textarea

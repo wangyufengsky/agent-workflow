@@ -16,9 +16,8 @@ import {
   TranscriptEntryKind,
 } from '@aw/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CatchBoundary, type ErrorComponentProps, useNavigate } from '@tanstack/react-router';
+import { CatchBoundary, type ErrorComponentProps } from '@tanstack/react-router';
 import { Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
@@ -74,6 +73,9 @@ import { TodoCard } from './todo-list.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
 import { TurnMinimap } from './turn-minimap.tsx';
 import { TurnResult } from './turn-result.tsx';
+import { WorkLinks } from './work-links.tsx';
+import { WorkMenu } from './work-menu.tsx';
+import { useOpenWork, useVisitWorkOwner } from './work-navigation.ts';
 import { ImplementationPlan } from './workspace-context.tsx';
 import { inWorkspace, openPanel } from './workspace-state.ts';
 
@@ -159,8 +161,9 @@ function PermissionCard({
 }
 
 function DelegatedTurn({ id, jobs }: { id: string; jobs: Extract<CollaborationDTO, { kind: 'delegation' }>[] }) {
-  const navigate = useNavigate();
+  const visit = useVisitWorkOwner();
   const chats = useQuery({ ...conversationsQuery, enabled: false });
+  const open = useOpenWork();
   const summary = COLLABORATION_COPY.turn(jobs.length);
   const states = Map.groupBy(jobs, (item) =>
     requests(
@@ -176,20 +179,30 @@ function DelegatedTurn({ id, jobs }: { id: string; jobs: Extract<CollaborationDT
     .map(([name, items]) => (items.length === jobs.length ? name : ENTITY_COPY.delegationState(name, items.length)))
     .join(' · ');
   return (
-    <button
-      className={styles.delegated}
-      type="button"
-      aria-label={summary}
-      aria-description={status}
-      onClick={() => {
-        openPanel(id, 'collaboration');
-        if (window.location.pathname !== ROUTES.home) void navigate({ to: ROUTES.home, search: { conversation: id } });
-      }}
-    >
-      <Icon name="team" size="sm" />
-      {summary} · {status}
-      <Icon name="chevRight" size="sm" />
-    </button>
+    <div className={styles.material}>
+      <button
+        className={styles.delegated}
+        type="button"
+        aria-label={summary}
+        aria-description={status}
+        onClick={() => {
+          openPanel(id, 'collaboration');
+          visit(id);
+        }}
+      >
+        <Icon name="team" size="sm" />
+        {summary} · {status}
+        <Icon name="chevRight" size="sm" />
+      </button>
+      {jobs.map((job) => (
+        <span key={job.id} className={styles.job}>
+          <button type="button" className="ellipsis" onClick={() => open(job)} title={job.title}>
+            {job.title}
+          </button>
+          <WorkMenu item={job} />
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -245,6 +258,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
           <div className={styles.user} data-testid="assistant-user-message">
             <MessageText text={entry.data.text} />
           </div>
+          {entry.data.workRefs && <WorkLinks refs={entry.data.workRefs} />}
           {entry.data.attachments !== undefined && <SentAttachments attachments={entry.data.attachments} />}
           {entry.data.skills !== undefined && <UsedSkills skills={entry.data.skills} />}
           {(!ctx.conversation.busy || entry.seq < ctx.turnStart) && (
@@ -651,7 +665,7 @@ function Stream({
     );
   return (
     <>
-      <div className={styles.feed} ref={stick.ref} onScroll={scroll}>
+      <div className={styles.feed} ref={stick.ref} onScroll={scroll} data-away={!stick.following || undefined}>
         {pages.hasNextPage && (
           <Button size="sm" variant="ghost" pending={pages.isFetchingNextPage} onClick={loadOlder}>
             {C.earlierMessages}

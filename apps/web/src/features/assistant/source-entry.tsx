@@ -35,7 +35,7 @@ export function SourceEntry({
     onSuccess: async (c) => {
       await updateConversation(qc, c);
       onOpened?.();
-      useUiStore.setState({ activeConversationId: c.id, assistantOpen: !onHome });
+      useUiStore.setState({ activeConversationId: c.id, assistantOpen: !onHome, assistantRecipient: null });
       if (onHome) await navigate({ to: ROUTES.home, search: { conversation: c.id } });
     },
   });

@@ -4,8 +4,9 @@ import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
+import { useTextDraft } from '../../state/use-text-draft.ts';
 import styles from './ppt.module.css';
-import { useRestoreSlide, useReviseSlides, useUpdateSlide } from './ppt.queries.ts';
+import { useRestoreSlide, useReviseSlides } from './ppt.queries.ts';
 import { SlideFields } from './slide-fields.tsx';
 
 type Scope = 'page' | 'all';
@@ -26,7 +27,7 @@ function AskAi({
 }) {
   const revise = useReviseSlides();
   const [scope, setScope] = useState<Scope>('page');
-  const [instruction, setInstruction] = useState('');
+  const [instruction, setInstruction] = useTextDraft(`revise:${deck.id}:${slide.id}`);
   const send = (text: string, target: Scope) =>
     revise.mutate(
       {
@@ -104,7 +105,6 @@ export function SlidePanel({
   model: string | null;
   overflow: boolean;
 }) {
-  const update = useUpdateSlide();
   const restore = useRestoreSlide();
   const run = deck.runs.at(-1);
   const busy = run !== undefined && isAttemptActive(run.attempt.status);
@@ -122,30 +122,7 @@ export function SlidePanel({
         <p className="hint">{making ? C.pageMaking : C.pageNotMade}</p>
       ) : (
         <>
-          <SlideFields
-            // A new version from the server (the AI's, a restore) starts a new draft.
-            key={`${slide.id}-${slide.updatedAt}`}
-            content={content}
-            disabled={busy}
-            onSave={(next) => update.mutate({ id: deck.id, slideId: slide.id, content: next, notes: slide.notes })}
-          />
-          <label className="field">
-            <span className="label">{C.notes}</span>
-            <textarea
-              key={`${slide.id}-${slide.updatedAt}`}
-              className="textarea"
-              rows={3}
-              placeholder={C.notesPlaceholder}
-              defaultValue={slide.notes}
-              disabled={busy}
-              onBlur={(e) => {
-                if (e.target.value !== slide.notes) {
-                  update.mutate({ id: deck.id, slideId: slide.id, content, notes: e.target.value });
-                }
-              }}
-            />
-          </label>
-          {update.isError && <ErrorState error={update.error} />}
+          <SlideFields id={deck.id} slideId={slide.id} content={content} notes={slide.notes} disabled={busy} />
           <AskAi deck={deck} slide={slide} model={model} busy={busy} overflow={overflow} />
           {slide.hasPrevious && (
             <Button

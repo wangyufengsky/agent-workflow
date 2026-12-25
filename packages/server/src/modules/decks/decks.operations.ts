@@ -36,7 +36,9 @@ export function decksOperations(decks: DecksService, templates: DeckTemplatesSer
     implement(reviseSlidesOp, ({ id, slideIds, instruction, model }) =>
       decks.reviseSlides(id, slideIds, instruction, model),
     ),
-    implement(updateSlideOp, ({ id, slideId, content, notes }) => decks.updateSlide(id, slideId, content, notes)),
+    implement(updateSlideOp, ({ id, slideId, content, notes }) =>
+      decks.updateSlide(id, slideId, content, notes, 'user'),
+    ),
     implement(restoreSlideOp, ({ id, slideId }) => decks.restoreSlide(id, slideId)),
     implement(insertSlideOp, ({ id, model, ...page }) => decks.insertSlide(id, page, model)),
     implement(moveSlideOp, ({ id, slideId, toSeq }) => decks.moveSlide(id, slideId, toSeq)),

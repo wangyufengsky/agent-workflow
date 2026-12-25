@@ -68,10 +68,15 @@ export const APP_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'session-followup',
-    description: 'Find, inspect or continue a related conversation',
+    description: 'Find work from this discussion, inspect or continue a related conversation',
     aliases:
-      '会话列表 之前的对话 子会话进度 继续对话 发送消息 发原话 转述原话 原样发 发给他 要求回复 让他回复 给子会话发 接着聊 历史消息 上次对话 session list read send reply followup',
-    tools: [AssistantToolName.SessionList, AssistantToolName.SessionRead, AssistantToolName.SessionSend],
+      '本次讨论 关联工作 会话列表 之前的对话 子会话进度 继续对话 发送消息 发原话 转述原话 原样发 发给他 要求回复 让他回复 给子会话发 接着聊 历史消息 上次对话 session list read send reply followup',
+    tools: [
+      AssistantToolName.ListRelatedWork,
+      AssistantToolName.SessionList,
+      AssistantToolName.SessionRead,
+      AssistantToolName.SessionSend,
+    ],
     tips: [
       [
         AssistantToolName.SessionSend,

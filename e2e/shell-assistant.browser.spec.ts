@@ -9,6 +9,7 @@ import {
   transferTaskOp,
 } from '@aw/shared';
 import { type APIRequestContext, expect, test } from '@playwright/test';
+import { openBeside } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
   addFromMenu,
@@ -143,9 +144,6 @@ test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ 
   await expect(taskCard).toContainText('助手开的任务：退款金额少算了运费');
   await expect(taskCard).toContainText('执行中');
   await taskCard.getByRole('button', { name: '打开' }).click();
-  const detail = page.getByRole('complementary', { name: '任务详情', exact: true });
-  await expect(detail).toContainText('助手开的任务：退款金额少算了运费');
-  await detail.getByRole('link', { name: '打开完整任务' }).click();
   await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/);
   await expect(page.getByRole('heading', { name: '助手开的任务：退款金额少算了运费' })).toBeVisible();
   await expect(panel).toBeVisible();
@@ -465,7 +463,7 @@ test('J25 主页：让助手开始任务 → 主页上的确认卡片 → 导航
   await expect(page.getByRole('complementary', { name: '任务', exact: true })).toContainText(requirement);
   await page.keyboard.press('Escape');
 
-  await taskCard.getByRole('button', { name: '打开' }).click();
+  await openBeside(taskCard);
   const detail = page.getByRole('complementary', { name: '任务详情', exact: true });
   await expect(detail).toContainText(requirement);
   await detail.getByRole('link', { name: '打开完整任务' }).click();

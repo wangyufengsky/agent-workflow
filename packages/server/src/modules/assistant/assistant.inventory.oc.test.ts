@@ -109,7 +109,7 @@ it('@opencode 普通、项目、开发与自定义角色在提供方看见的首
       expect(sizes.nativeToolBytes).toBe(metrics.nativeBytes);
       expect(toolCost(sizes, 4).knownBytes).toBe(metrics.bytes);
       if (role !== 'general' && role !== 'project') expect(sizes.externalToolBytes).toBe(0);
-      for (const short of ['user_skill', 'app_tools', 'app_call', 'session_spawn'])
+      for (const short of ['user_skill', 'app_tools', 'app_call', 'session_spawn', AssistantToolName.ListRelatedWork])
         expect(names).toContain(MCP_ASSISTANT_TOOL_PREFIX + short);
       expect(names.includes(MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment)).toBe(
         role === 'general' || role === 'project',

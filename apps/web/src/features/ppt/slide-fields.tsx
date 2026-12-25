@@ -2,80 +2,93 @@ import { type SlideContent, type SlideContentOf, SlideLayout, slideContentSchema
 import { useId, useState } from 'react';
 import { create } from 'zustand';
 import { Button } from '../../components/button.tsx';
+import { ErrorState } from '../../components/error-state.tsx';
 import { MATERIALS_COPY as M } from '../../copy/collaboration-materials.ts';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import styles from './ppt.module.css';
+import { useUpdateSlide } from './ppt.queries.ts';
 
-const usePageDrafts = create<Record<string, SlideContent | undefined>>(() => ({}));
+type Draft = { content: SlideContent; notes: string };
+const usePageDrafts = create<Record<string, Draft | undefined>>(() => ({}));
+export const pageKey = (deckId: string, slideId: string) => `${deckId}:${slideId}`;
 export const hasPageDraft = (key: string) => !!usePageDrafts.getState()[key];
-export const clearPageDraft = (key: string) => usePageDrafts.setState({ [key]: undefined });
 const F = C.field;
 const CELL_SEPARATOR = '|';
 
-const lines = (text: string) =>
-  text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l !== '');
-const cells = (line: string) => line.split(CELL_SEPARATOR).map((c) => c.trim());
-/** An optional field left empty is left out. */
-const optional = (text: string) => (text.trim() === '' ? undefined : text.trim());
+// 输入过程中保留空行、空格和分隔符，只有提交时才忽略空行、按原 schema 整理文字。
+const lines = (text: string) => text.split('\n');
+const cells = (line: string) => line.split(CELL_SEPARATOR);
+const optional = (text: string) => (text.trim() === '' ? undefined : text);
 
-/**
- * A field shows the text as typed and hands it on at each keystroke. Fields parse it into the draft (lines, cells, an
- * optional value), and showing the parsed draft instead would drop a new line or a space as soon as it is typed. The
- * form is remade for each version from the server, so `initial` is all it needs from outside.
- */
+function withoutBlankLines(draft: SlideContent) {
+  const filled = (text: string) => text.trim() !== '';
+  switch (draft.layout) {
+    case SlideLayout.Bullets:
+      return { ...draft, bullets: draft.bullets.filter(filled) };
+    case SlideLayout.TwoColumn:
+      return {
+        ...draft,
+        left: { ...draft.left, bullets: draft.left.bullets.filter(filled) },
+        right: { ...draft.right, bullets: draft.right.bullets.filter(filled) },
+      };
+    case SlideLayout.Table:
+      return { ...draft, rows: draft.rows.filter((row) => row.length > 1 || row.some(filled)) };
+    default:
+      return draft;
+  }
+}
+
 function Text({
   label,
-  initial,
+  value,
   rows,
   onChange,
 }: {
   label: string;
-  initial: string;
+  value: string;
   rows?: number;
   onChange(text: string): void;
 }) {
   const id = useId();
-  const [text, setText] = useState(initial);
-  const change = (next: string) => {
-    setText(next);
-    onChange(next);
-  };
   return (
     <div className="field">
       <label className="label" htmlFor={id}>
         {label}
       </label>
       {rows === undefined ? (
-        <input id={id} className="input" value={text} onChange={(e) => change(e.target.value)} />
+        <input id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)} />
       ) : (
-        <textarea id={id} className="textarea" rows={rows} value={text} onChange={(e) => change(e.target.value)} />
+        <textarea id={id} className="textarea" rows={rows} value={value} onChange={(e) => onChange(e.target.value)} />
       )}
     </div>
   );
 }
 
-/** A page's text fields in its layout (23 §2.4 ②): edited as a draft, saved when focus leaves the form. */
 export function SlideFields({
+  id,
+  slideId,
   content,
+  notes,
   disabled,
-  onSave,
-  draftKey,
+  compact = false,
 }: {
-  draftKey?: string;
+  id: string;
+  slideId: string;
   content: SlideContent;
+  notes: string;
   disabled: boolean;
-  onSave(content: SlideContent): void;
+  compact?: boolean;
 }) {
-  const [local, setLocal] = useState(content);
-  const saved = usePageDrafts((s) => (draftKey ? s[draftKey] : undefined));
-  const draft = draftKey ? (saved ?? content) : local;
-  const setDraft = (value: SlideContent) => {
-    if (draftKey) usePageDrafts.setState({ [draftKey]: value });
-    else setLocal(value);
-  };
+  const key = pageKey(id, slideId);
+  const saved = usePageDrafts((s) => s[key]);
+  const draft = saved?.content ?? content;
+  const script = saved?.notes ?? notes;
+  const change = (value: Draft | undefined) => usePageDrafts.setState({ [key]: value });
+  const setDraft = (next: SlideContent) => change({ content: next, notes: script });
+  const update = useUpdateSlide(() => {
+    // 保存过程中可能已切走，或已在另一处输入了下一次修改。
+    if (usePageDrafts.getState()[key] === saved) change(undefined);
+  });
   const [invalid, setInvalid] = useState(false);
 
   const setColumn = (
@@ -85,170 +98,193 @@ export function SlideFields({
   ) => setDraft(side === 'left' ? { ...d, left: column } : { ...d, right: column });
 
   const commit = () => {
-    const parsed = slideContentSchema.safeParse(draft);
+    if (!saved) return;
+    const parsed = slideContentSchema.safeParse(withoutBlankLines(draft));
     setInvalid(!parsed.success);
-    if (parsed.success && JSON.stringify(parsed.data) !== JSON.stringify(content)) onSave(parsed.data);
+    if (!parsed.success) return;
+    if (script === notes && JSON.stringify(parsed.data) === JSON.stringify(content)) change(undefined);
+    else update.mutate({ id, slideId, content: parsed.data, notes: script });
   };
 
   const titleField = draft.layout !== SlideLayout.Quote && (
-    <Text label={F.title} initial={draft.title} onChange={(title) => setDraft({ ...draft, title })} />
+    <Text label={F.title} value={draft.title} onChange={(title) => setDraft({ ...draft, title })} />
   );
 
   return (
-    <fieldset
-      className={styles.fields}
-      disabled={disabled}
-      onBlur={(e) => {
-        if (!draftKey && !e.currentTarget.contains(e.relatedTarget)) commit();
-      }}
-      aria-label={C.content}
-    >
-      {titleField}
-      {(draft.layout === SlideLayout.Cover ||
-        draft.layout === SlideLayout.Section ||
-        draft.layout === SlideLayout.Ending) && (
-        <Text
-          label={draftKey ? M.summary : F.subtitle}
-          initial={draft.subtitle ?? ''}
-          onChange={(v) => setDraft({ ...draft, subtitle: optional(v) })}
-        />
-      )}
-      {draft.layout === SlideLayout.Bullets && (
-        <Text
-          label={draftKey ? M.bullets : F.bullets}
-          rows={6}
-          initial={draft.bullets.join('\n')}
-          onChange={(v) => setDraft({ ...draft, bullets: lines(v) })}
-        />
-      )}
-      {draft.layout === SlideLayout.TwoColumn &&
-        (['left', 'right'] as const).map((side) => (
-          <div key={side} className="col">
-            <span className="sub-label">{side === 'left' ? F.left : F.right}</span>
-            <Text
-              label={F.heading}
-              initial={draft[side].heading}
-              onChange={(heading) => setColumn(draft, side, { ...draft[side], heading })}
-            />
-            <Text
-              label={F.bullets}
-              rows={4}
-              initial={draft[side].bullets.join('\n')}
-              onChange={(v) => setColumn(draft, side, { ...draft[side], bullets: lines(v) })}
-            />
-          </div>
-        ))}
-      {draft.layout === SlideLayout.Cards &&
-        draft.cards.map((card, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: cards are positional
-          <div key={i} className="col">
-            <Text
-              label={`${F.heading} ${i + 1}`}
-              initial={card.heading}
-              onChange={(heading) =>
-                setDraft({ ...draft, cards: draft.cards.map((c, j) => (j === i ? { ...c, heading } : c)) })
-              }
-            />
-            <Text
-              label={`${F.body} ${i + 1}`}
-              rows={2}
-              initial={card.body}
-              onChange={(body) =>
-                setDraft({ ...draft, cards: draft.cards.map((c, j) => (j === i ? { ...c, body } : c)) })
-              }
-            />
-          </div>
-        ))}
-      {draft.layout === SlideLayout.Steps &&
-        draft.steps.map((step, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: steps are positional
-          <div key={i} className="col">
-            <Text
-              label={`${F.label} ${i + 1}`}
-              initial={step.label}
-              onChange={(label) =>
-                setDraft({ ...draft, steps: draft.steps.map((s, j) => (j === i ? { ...s, label } : s)) })
-              }
-            />
-            <Text
-              label={`${F.detail} ${i + 1}`}
-              initial={step.detail ?? ''}
-              onChange={(v) =>
-                setDraft({ ...draft, steps: draft.steps.map((s, j) => (j === i ? { ...s, detail: optional(v) } : s)) })
-              }
-            />
-          </div>
-        ))}
-      {draft.layout === SlideLayout.Stats &&
-        draft.stats.map((stat, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: figures are positional
-          <div key={i} className="grid-2">
-            <Text
-              label={`${F.value} ${i + 1}`}
-              initial={stat.value}
-              onChange={(value) =>
-                setDraft({ ...draft, stats: draft.stats.map((s, j) => (j === i ? { ...s, value } : s)) })
-              }
-            />
-            <Text
-              label={`${F.statLabel} ${i + 1}`}
-              initial={stat.label}
-              onChange={(label) =>
-                setDraft({ ...draft, stats: draft.stats.map((s, j) => (j === i ? { ...s, label } : s)) })
-              }
-            />
-          </div>
-        ))}
-      {draft.layout === SlideLayout.Table && (
-        <>
+    <>
+      <fieldset
+        className={styles.fields}
+        disabled={disabled || update.isPending}
+        onBlur={(e) => {
+          if (!compact && !e.currentTarget.contains(e.relatedTarget)) commit();
+        }}
+        aria-label={C.content}
+      >
+        {titleField}
+        {(draft.layout === SlideLayout.Cover ||
+          draft.layout === SlideLayout.Section ||
+          draft.layout === SlideLayout.Ending) && (
           <Text
-            label={F.columns}
-            initial={draft.columns.join(` ${CELL_SEPARATOR} `)}
-            onChange={(v) => setDraft({ ...draft, columns: cells(v) })}
+            label={compact ? M.summary : F.subtitle}
+            value={draft.subtitle ?? ''}
+            onChange={(v) => setDraft({ ...draft, subtitle: optional(v) })}
           />
+        )}
+        {draft.layout === SlideLayout.Bullets && (
           <Text
-            label={F.rows}
+            label={compact ? M.bullets : F.bullets}
             rows={6}
-            initial={draft.rows.map((row) => row.join(` ${CELL_SEPARATOR} `)).join('\n')}
-            onChange={(v) => setDraft({ ...draft, rows: lines(v).map(cells) })}
+            value={draft.bullets.join('\n')}
+            onChange={(v) => setDraft({ ...draft, bullets: lines(v) })}
           />
-        </>
-      )}
-      {draft.layout === SlideLayout.Code && (
-        <>
-          <Text label={F.language} initial={draft.language} onChange={(language) => setDraft({ ...draft, language })} />
-          <label className="field">
-            <span className="label">{F.code}</span>
-            <textarea
-              className={`textarea mono ${styles.codeInput}`}
-              rows={8}
-              value={draft.code}
-              onChange={(e) => setDraft({ ...draft, code: e.target.value })}
+        )}
+        {draft.layout === SlideLayout.TwoColumn &&
+          (['left', 'right'] as const).map((side) => (
+            <div key={side} className="col">
+              <span className="sub-label">{side === 'left' ? F.left : F.right}</span>
+              <Text
+                label={F.heading}
+                value={draft[side].heading}
+                onChange={(heading) => setColumn(draft, side, { ...draft[side], heading })}
+              />
+              <Text
+                label={F.bullets}
+                rows={4}
+                value={draft[side].bullets.join('\n')}
+                onChange={(v) => setColumn(draft, side, { ...draft[side], bullets: lines(v) })}
+              />
+            </div>
+          ))}
+        {draft.layout === SlideLayout.Cards &&
+          draft.cards.map((card, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: 卡片按版式中的位置编辑
+            <div key={i} className="col">
+              <Text
+                label={`${F.heading} ${i + 1}`}
+                value={card.heading}
+                onChange={(heading) =>
+                  setDraft({ ...draft, cards: draft.cards.map((c, j) => (j === i ? { ...c, heading } : c)) })
+                }
+              />
+              <Text
+                label={`${F.body} ${i + 1}`}
+                rows={2}
+                value={card.body}
+                onChange={(body) =>
+                  setDraft({ ...draft, cards: draft.cards.map((c, j) => (j === i ? { ...c, body } : c)) })
+                }
+              />
+            </div>
+          ))}
+        {draft.layout === SlideLayout.Steps &&
+          draft.steps.map((step, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: 步骤按版式中的位置编辑
+            <div key={i} className="col">
+              <Text
+                label={`${F.label} ${i + 1}`}
+                value={step.label}
+                onChange={(label) =>
+                  setDraft({ ...draft, steps: draft.steps.map((s, j) => (j === i ? { ...s, label } : s)) })
+                }
+              />
+              <Text
+                label={`${F.detail} ${i + 1}`}
+                value={step.detail ?? ''}
+                onChange={(v) =>
+                  setDraft({
+                    ...draft,
+                    steps: draft.steps.map((s, j) => (j === i ? { ...s, detail: optional(v) } : s)),
+                  })
+                }
+              />
+            </div>
+          ))}
+        {draft.layout === SlideLayout.Stats &&
+          draft.stats.map((stat, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: 数据按版式中的位置编辑
+            <div key={i} className="grid-2">
+              <Text
+                label={`${F.value} ${i + 1}`}
+                value={stat.value}
+                onChange={(value) =>
+                  setDraft({ ...draft, stats: draft.stats.map((s, j) => (j === i ? { ...s, value } : s)) })
+                }
+              />
+              <Text
+                label={`${F.statLabel} ${i + 1}`}
+                value={stat.label}
+                onChange={(label) =>
+                  setDraft({ ...draft, stats: draft.stats.map((s, j) => (j === i ? { ...s, label } : s)) })
+                }
+              />
+            </div>
+          ))}
+        {draft.layout === SlideLayout.Table && (
+          <>
+            <Text
+              label={F.columns}
+              value={draft.columns.join(CELL_SEPARATOR)}
+              onChange={(v) => setDraft({ ...draft, columns: cells(v) })}
             />
-          </label>
-          <Text
-            label={F.caption}
-            initial={draft.caption ?? ''}
-            onChange={(v) => setDraft({ ...draft, caption: optional(v) })}
+            <Text
+              label={F.rows}
+              rows={6}
+              value={draft.rows.map((row) => row.join(CELL_SEPARATOR)).join('\n')}
+              onChange={(v) => setDraft({ ...draft, rows: lines(v).map(cells) })}
+            />
+          </>
+        )}
+        {draft.layout === SlideLayout.Code && (
+          <>
+            <Text label={F.language} value={draft.language} onChange={(language) => setDraft({ ...draft, language })} />
+            <label className="field">
+              <span className="label">{F.code}</span>
+              <textarea
+                className={`textarea mono ${styles.codeInput}`}
+                rows={8}
+                value={draft.code}
+                onChange={(e) => setDraft({ ...draft, code: e.target.value })}
+              />
+            </label>
+            <Text
+              label={F.caption}
+              value={draft.caption ?? ''}
+              onChange={(v) => setDraft({ ...draft, caption: optional(v) })}
+            />
+          </>
+        )}
+        {draft.layout === SlideLayout.Quote && (
+          <>
+            <Text label={F.quote} rows={3} value={draft.quote} onChange={(quote) => setDraft({ ...draft, quote })} />
+            <Text
+              label={F.attribution}
+              value={draft.attribution ?? ''}
+              onChange={(v) => setDraft({ ...draft, attribution: optional(v) })}
+            />
+          </>
+        )}
+        {invalid && <p className="error-text">{C.invalid}</p>}
+        {compact && (
+          <Button disabled={!saved} size="sm" variant="primary" onClick={commit}>
+            {M.save}
+          </Button>
+        )}
+      </fieldset>
+      {!compact && (
+        <label className="field">
+          <span className="label">{C.notes}</span>
+          <textarea
+            className="textarea"
+            rows={3}
+            placeholder={C.notesPlaceholder}
+            value={script}
+            disabled={disabled}
+            onChange={(e) => change({ content: draft, notes: e.target.value })}
+            onBlur={commit}
           />
-        </>
+        </label>
       )}
-      {draft.layout === SlideLayout.Quote && (
-        <>
-          <Text label={F.quote} rows={3} initial={draft.quote} onChange={(quote) => setDraft({ ...draft, quote })} />
-          <Text
-            label={F.attribution}
-            initial={draft.attribution ?? ''}
-            onChange={(v) => setDraft({ ...draft, attribution: optional(v) })}
-          />
-        </>
-      )}
-      {invalid && <p className="error-text">{C.invalid}</p>}
-      {draftKey && (
-        <Button disabled={!saved} size="sm" variant="primary" onClick={commit}>
-          {M.save}
-        </Button>
-      )}
-    </fieldset>
+      {update.isError && <ErrorState error={update.error} />}
+    </>
   );
 }

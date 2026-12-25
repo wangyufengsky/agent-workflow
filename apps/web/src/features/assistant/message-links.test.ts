@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { generated, generatedEntries } from './file-scope.ts';
-import { indexFiles, linkParts, resolveFile } from './message-links.ts';
+import { indexFiles, linkParts, messageLinks, resolveFile } from './message-links.ts';
 
 const project = { projectId: 'sample' };
 const index = indexFiles([
@@ -53,4 +53,75 @@ it('中文紧邻文件名或网址时取最长已知文件名，保留目录和�
     { kind: 'web', value: 'https://intranet.test/a?x=1#top' },
   ]);
   expect(linkParts('其他/报告.md', index).some((p) => p.kind)).toBe(false);
+});
+
+it('裸工作地址和行内问答引用可打开，保留代码块、原链接及其他路径', () => {
+  const id = '974d20ac-b930-4e32-ba0e-ba6646ae7f3a';
+  const turn = '8dcdcd23-3f7a-4048-b894-c737dbe51847';
+  const cite = `/knowledge/${id}?turn=${turn}&cite=2`;
+  const links = [
+    `/tasks/${id}`,
+    `/tasks/${id}/nodes/${turn}?question=${id}`,
+    `/ppt/${id}?slide=${turn}`,
+    `/?conversation=${id}&original=true`,
+  ];
+  const markup = messageLinks(index)();
+  const line = (value: string) => ({ type: 'text' as const, value });
+  const literal = (tagName: string) => ({ type: 'element' as const, tagName, properties: {}, children: [line(cite)] });
+  const other = `/tmp${cite} /knowledge/history /ppt/${id}/play //tasks/${id} ${cite}&extra=1`;
+  const root: Parameters<typeof markup>[0] = {
+    children: [line(links.join('、')), literal('code'), literal('pre'), literal('a'), line(other)],
+  };
+  markup(root);
+  expect(
+    root.children.flatMap((n) =>
+      n.type === 'element' && n.tagName === 'a' && n.properties.href ? [n.properties.href] : [],
+    ),
+  ).toEqual(links);
+  expect(root.children.slice(-4)).toEqual([
+    {
+      ...literal('code'),
+      children: [{ type: 'element', tagName: 'a', properties: { href: cite }, children: [line(cite)] }],
+    },
+    literal('pre'),
+    literal('a'),
+    line(other),
+  ]);
+});
+
+it('回复里的本地会话、任务和文稿页参数使用原件地址，其他路径和外链不变', () => {
+  const id = '974d20ac-b930-4e32-ba0e-ba6646ae7f3a';
+  const child = `conversation=${id}&original=true`;
+  const task = `/?task=${id}`;
+  const slide = '8dcdcd23-3f7a-4048-b894-c737dbe51847';
+  const page = `/?ppt=${id}&slide=${slide}`;
+  const path = `/conversation/${id}`;
+  const other = [
+    `/?conversation=${id}`,
+    `${path}?find=1`,
+    '/conversation/unknown',
+    `https://example.org${path}`,
+    `/inbox?task=${id}`,
+    `https://example.org${task}`,
+    `${task}&q=1`,
+    `${page}&q=1`,
+    `https://example.org${page}`,
+  ];
+  const markup = messageLinks(index)();
+  const root: Parameters<typeof markup>[0] = {
+    children: [`/${child}`, path, task, page, ...other].map((href) => ({
+      type: 'element',
+      tagName: 'a',
+      properties: { href },
+      children: [{ type: 'text', value: '原件' }],
+    })),
+  };
+  markup(root);
+  expect(root.children.map((node) => node.type === 'element' && node.properties.href)).toEqual([
+    `/?${child}`,
+    `/?${child}`,
+    `/tasks/${id}`,
+    `/ppt/${id}?slide=${slide}`,
+    ...other,
+  ]);
 });

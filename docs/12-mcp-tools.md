@@ -733,20 +733,25 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 ### 会话间沟通
 
-四个助手工具使用 `agent-workflow-app_` 前缀，由桥接插件注入来源。通用与开发对话均可使用。
+以下助手工具使用 `agent-workflow-app_` 前缀，由桥接插件注入来源。通用与开发对话均可使用。
 
 | 工具 | 输入和行为 |
 | --- | --- |
-| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, isolated?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。只读角色 readonly（默认）与 plan 直接使用获准目录。build 在同项目当前开发工作区默认共享，传 `isolated: true` 从已核实提交派生独立工作树。没有目标项目工作区时默认隔离，显式传 false 表示申请直接写入目标主目录。已派发立即返回 `{ delegationId, sessionId, projectId, projectName, status }` |
+| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, isolated?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。只读角色 readonly（默认）与 plan 直接使用获准目录。build 在同项目当前开发工作区默认共享，传 `isolated: true` 从已核实提交派生独立工作树。没有目标项目工作区时默认隔离，显式传 false 表示申请直接写入目标主目录。已派发立即返回 `{ delegationId, sessionId, href, projectId, projectName, status }`，`href` 直达原子会话 |
 | `session_list` | `{ projectId?, query?, limit? }`，标题或项目名匹配。按最近更新时间列出其他未归档会话，默认 20、最多 50。每项含 sessionId、title、projectId、projectName、busy、updatedAt |
 | `session_send` | `{ targetSessionId, message, expectReply? }`。目标须存在、非自身且未归档。返回 `{ messageId, targetSessionId, delivered: true, targetBusy }`，表示消息已入队。空闲时唤醒，忙碌或待用户确认时延后。有待回复的工作可以先结束本轮，释放模型槽 |
-| `session_read` | `{ targetSessionId, limit? }`，返回会话状态与最近的用户、助手可见文字，默认 5、最多 20。过滤可识别的凭据，排除系统提示、思考和工具原文 |
+| `list_related_work` | `{ includeDescendants?: boolean }`。只读。默认只列本会话发起的工作，传 true 时包括未归档且仍可见的下级。有额外字段（例如指定查询根的会话 ID）时拒绝 |
+| `session_read` | `{ targetSessionId, limit? }`，返回原聊天链接 href、会话状态与最近的用户、助手可见文字，默认 5、最多 20。过滤可识别的凭据，排除系统提示、思考和工具原文 |
+
+[56](56-session-collaboration.md) 的 `list_related_work` 是 `session-followup` 主题的直连只读工具，模型调用时无需先查目录。服务端从本次工具调用的受信会话开始，复用协作摘要查询。返回 `{ items }`，每项含 kind、id、title、conversationId、status、pending、problem 和可打开的 href。任务另有 key、stage、done、total 和问题定位，文稿有页数，委派有 childId、目标项目名、排队位置与清理标记。委派停下来等发起会话答复时另标 `waitingForReply: true`，不计入用户审批数。结果不含完整页面、问答正文、表单和执行日志。全局协作 HTTP 查询留给界面。
+
+缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`。修订异步进行，编辑器展示进度。完成时不额外唤醒主助手。需要按原文填写或先确认整页具体措辞时，用 `decks_updateSlide` 提交完整内容和讲稿，同样保留上一次保存的版本。未预授权且采用询问模式时，原审批卡展示本次请求。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
 
 当前桥接为 `session_send` 注入原生调用 ID。重试或重启后重放同一调用复用原消息，改变收件方、可见正文或追问标记会被拒绝。新调用可发送相同内容。旧版桥接未提供调用 ID 时仍接受投递。
 
 `session_spawn` 与旧版 `delegate_work` 共用委派和重放键。只读和 Plan 父角色不能委派 Build。同项目写入沿用现有审批策略。跨项目写入与无当前工作区时直接写入主目录即使在完全访问模式下也要逐次确认，返回 `needs_confirmation`。确认卡展示获准项目、目录、分支、提交与隔离选择。模型不能指定内部定位 `delegationSource`。子会话沿用获准的角色上限及父会话权限档位，独立核对选中的附件、项目配置与工具授权。
 
-收到的消息带来源标题、ID 和项目名，仅供参考，不能授权操作。子会话向父会话发送 `expectReply: true` 的追问后，委派保持进行中，等待补充。等待期间第三方来信和定时唤醒可独立处理，处理结果不会自动送回父级。收到父级答复或用户直接补充后接续原委派。主动向父级发送 `expectReply: false` 的答复后，本轮结束时结案，避免重复回传。未主动发送时，结案只自动回传一次最终可见答复或失败、中止原因。删除父会话时跳过中止回信。委派结束后的独立对话不会改写结果或自动唤醒原父会话。委派的父级来信与其他会话来信、定时提醒同时排队时，先投递父级来信，再独立唤醒处理其他消息。停止委派只撤回该委派的来信。普通父级接收多个下级的回报仍可合批。首次唤醒计 1 轮，实际投递同批消息取最大轮数，再发送加 1。准备失败时回传也受此限制。超过 10 轮报 `ASSISTANT_PEER_TURN_LIMIT`，由用户介入。
+收到的消息带来源标题、ID、原聊天链接和项目名，仅供参考，不能授权操作。向已有会话发消息并指定 `expectReply: true` 时，接收方得到指向发件人的 `session_send` 回信提示。普通文字留在接收会话，不触发额外自动转发。委派和会话消息回传的原聊天链接采用可直接引用的 Markdown 格式。子会话向父会话发送 `expectReply: true` 的追问后，委派保持进行中，等待补充。等待期间第三方来信和定时唤醒可独立处理，处理结果不会自动送回父级。收到父级答复或用户直接补充后接续原委派。主动向父级发送 `expectReply: false` 的答复后，本轮结束时结案，避免重复回传。未主动发送时，结案只自动回传一次最终可见答复或失败、中止原因。删除父会话时跳过中止回信。委派结束后的独立对话不会改写结果或自动唤醒原父会话。委派的父级来信与其他会话来信、定时提醒同时排队时，先投递父级来信，再独立唤醒处理其他消息。停止委派只撤回该委派的来信。普通父级接收多个下级的回报仍可合批。首次唤醒计 1 轮，实际投递同批消息取最大轮数，再发送加 1。准备失败时回传也受此限制。超过 10 轮报 `ASSISTANT_PEER_TURN_LIMIT`，由用户介入。
 
 ### 开发助手旧委派兼容（52 §6）
 
@@ -755,7 +760,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 桥接插件在 `tool.execute.before` 覆盖 `__aw_session` 和当前委派的 `__aw_call`。服务端由活动会话解析父对话、项目与角色，将父对话、OpenCode 会话和调用 ID 组合生成稳定请求标识。模型不能指定该标识、来源消息、父 ID、目录或写授权。调用时固定来源消息，待批准期间切换或发送其他消息都不改变回跳位置。
 
 - 只读和 Plan 无须新授权。Build 需父角色可写，按原审批和明确选择共享或隔离。旧写入确认缺少服务端保存的位置时需重新申请。授权前核验附件归属，实际创建仍检查父范围。文件工具按子会话原有审批执行。
-- 待批准返回 `needs_confirmation`，批准与取消的回执沿用 `delegate_work`。已派发返回 id、childId、status、queuePosition 和 problem。父助手及时结束当前轮，无须轮询。成功结果以包含委派 ID 和子对话来源的证据随下一条消息回送一次。
+- 待批准返回 `needs_confirmation`，批准与取消的回执沿用 `delegate_work`。已派发返回 id、childId、status、queuePosition 和 problem。父助手及时结束当前轮，无须轮询。成功结果以包含委派 ID、子对话来源和原聊天链接的证据随下一条消息回送一次。
 
 ## 个人网页与外部工具（50 · 15–20）
 
@@ -785,7 +790,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ## 主会话按需发现和执行（57 U2b、U3）
 
-`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。发现、执行和参数纠错共用当前可见范围。`suggest_development` 只向普通及仅选项目的对话开放，已有工作区无需再提议绑定。未绑定项目时不提供项目设计检索。项目未关联数据库时不提供多步数据库调查。委派会话不提供导入项目、初始化仓库或跨项目个人工作台操作。其他按参数、目标或批准决定的操作在调用时核实。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
+`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`list_related_work`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。发现、执行和参数纠错共用当前可见范围。`suggest_development` 只向普通及仅选项目的对话开放，已有工作区无需再提议绑定。未绑定项目时不提供项目设计检索。项目未关联数据库时不提供多步数据库调查。委派会话不提供导入项目、初始化仓库或跨项目个人工作台操作。其他按参数、目标或批准决定的操作在调用时核实。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
 
 | 入口 | 允许的参数 | 结果 |
 | --- | --- | --- |

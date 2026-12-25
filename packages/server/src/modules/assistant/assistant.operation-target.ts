@@ -2,15 +2,21 @@ import {
   AppError,
   askKnowledgeOp,
   createDeckOp,
+  DevelopmentRole,
   DevelopmentWorkspaceKind,
   ErrorCode,
+  followUpKnowledgeOp,
   GitCheckoutKind,
   GitReviewTarget,
+  getDeckOp,
+  getKnowledgeOp,
+  getTaskOp,
   gitCheckoutSchema,
   gitMergeOp,
   gitMergeWithAiOp,
   gitReviewTargetInputSchema,
   hasCodeSource,
+  InputRef,
   knowledgeSourcesSchema,
   knowledgeUsesProjectFiles,
   listDesignTemplatesOp,
@@ -19,6 +25,7 @@ import {
   OperationRisk,
   startGitReviewOp,
 } from '@aw/shared';
+import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import type { DecksService } from '../decks/index.ts';
 import { mergeSource, resolveCommit } from '../git/index.ts';
@@ -26,6 +33,44 @@ import { invalidArguments } from './assistant.app-tools.ts';
 import { denied, jobFor } from './assistant.collaboration-scope.ts';
 import type { Conversation } from './assistant.repo.ts';
 import type { AssistantService } from './assistant.service.ts';
+
+const details = new Map<string, InputRef>([
+  [getTaskOp.id, InputRef.Task],
+  [getDeckOp.id, InputRef.Deck],
+  [getKnowledgeOp.id, InputRef.KnowledgeConversation],
+  [followUpKnowledgeOp.id, InputRef.KnowledgeConversation],
+]);
+
+// 只读角色的明细入口仅用于核实本次讨论。已有 Build 角色仍按原业务权限访问。
+export function assertWorkDetail(assistant: AssistantService, origin: Conversation, operation: string, id: unknown) {
+  const kind = details.get(operation);
+  if (!kind || !origin.workspaceId || assistant.developmentRole(origin.id) === DevelopmentRole.Build) return;
+  const items = assistant.work.list(assistant.work.visibleFamily(origin.id));
+  if (!items.some((item) => item.kind === kind && item.id === id))
+    throw new AppError(ErrorCode.McpToolNotAllowed, 'Open the original work in its source conversation');
+}
+
+// 主会话可以查阅跨项目的调查结果。写入仍须使用目标项目，委派另由 delegatedOperation 核对。
+export function assertWorkProject(
+  assistant: AssistantService,
+  projectId: string | null,
+  contract: OperationContract,
+  input: Record<string, unknown>,
+) {
+  if (!projectId || contract.risk === OperationRisk.Read) return;
+  const field = contract.refs?.taskId === InputRef.Task ? 'taskId' : 'id';
+  const kind = contract.refs?.[field];
+  if (
+    kind !== InputRef.Task &&
+    kind !== InputRef.Deck &&
+    kind !== InputRef.KnowledgeConversation &&
+    kind !== InputRef.InboxItem
+  )
+    return;
+  const project = assistant.work.projectOf(kind, z.string().parse(input[field]));
+  if (project && project !== projectId)
+    throw new AppError(ErrorCode.McpToolNotAllowed, 'Use the original work in the target project');
+}
 
 function usesFiles(contract: OperationContract, input: Record<string, unknown>) {
   if (contract.id !== askKnowledgeOp.id || input.sources === undefined) return true;

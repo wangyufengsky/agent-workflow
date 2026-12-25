@@ -1,7 +1,7 @@
-import type { AssistantConversationDTO, ProjectDTO } from '@aw/shared';
+import { type AssistantConversationDTO, type ProjectDTO, TaskStatus } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Drawer } from '../../components/drawer.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -13,23 +13,23 @@ import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery } from './assistant.queries.ts';
+import { useAssistantPage } from './assistant-page.ts';
 import { allCollaborationsQuery } from './collaboration.queries.ts';
-import { openCollaboration } from './collaboration-status.ts';
+import { kindOf, requests, stateOf } from './collaboration-status.ts';
 import { WorkspaceDialog } from './development-workspaces.tsx';
-import { waitingFor } from './reading-position.ts';
 import styles from './session-rail.module.css';
 import {
-  knowledgeTone,
   NestedDelegationRow,
-  type NestedKnowledgeItem,
-  NestedKnowledgeRow,
+  NestedWorkRow,
   ProjectRow,
   SessionRow,
   status as sessionStatus,
+  type TreeToggleState,
 } from './session-rows.tsx';
 import { useVisitSession } from './session-search.ts';
+import { useOpenWork, type Work } from './work-navigation.ts';
 import { WorkspaceOverview } from './workspace-activity.tsx';
-import { tabKey, useWorkbench } from './workspace-state.ts';
+import { currentTab, useWorkbench } from './workspace-state.ts';
 
 export { useSessionSearch } from './session-search.ts';
 
@@ -69,78 +69,83 @@ export function useSessionRail(onVisit: () => void) {
   const [full, expand] = useState<string[]>([]);
   const all = query.data ?? [];
   const chats = new Map(all.map((c) => [c.id, c]));
-  const selected = search.conversation ? chats.get(search.conversation) : undefined;
-  let current = selected;
-  while (current?.delegationParentId) current = chats.get(current.delegationParentId);
-  const activeParentWorkbench = useWorkbench(current?.id ?? '');
-  const activeKnowledgeId = (() => {
-    const activeTab = activeParentWorkbench.tabs.find((t) => tabKey(t) === activeParentWorkbench.active);
-    return activeTab?.kind === 'knowledge' ? activeTab.id : undefined;
-  })();
-  const childDelegations = new Map<string, AssistantConversationDTO[]>();
-  for (const c of all) {
-    if (c.archived || !c.delegationParentId) continue;
-    const bucket = childDelegations.get(c.delegationParentId);
-    if (bucket) bucket.push(c);
-    else childDelegations.set(c.delegationParentId, [c]);
+  const page = useAssistantPage().params;
+  const openWork = useOpenWork();
+  const selected =
+    location.pathname === ROUTES.home && search.conversation ? chats.get(search.conversation) : undefined;
+  const view = useWorkbench(selected?.id ?? '');
+  const tab = view.open ? currentTab(view) : undefined;
+  const work = (collaborations.data?.items ?? []).filter((item): item is Work => item.kind !== 'specialist');
+  const active = work.find((item) => {
+    if (selected)
+      return (
+        item.conversationId === selected.id && tab && 'id' in tab && tab.kind === kindOf(item) && tab.id === item.id
+      );
+    return (
+      (item.kind === 'deck' && page.deckId === item.id) ||
+      (item.kind === 'knowledge_conversation' && page.knowledgeConversationId === item.id) ||
+      (item.kind === 'task' && page.taskId === item.id)
+    );
+  });
+  let current = active ? chats.get(active.conversationId) : selected;
+  const ancestors = new Set<string>();
+  if (active && current) ancestors.add(current.id);
+  while (current?.delegationParentId) {
+    ancestors.add(current.delegationParentId);
+    current = chats.get(current.delegationParentId);
   }
-  const knowledgeByParent = new Map<string, NestedKnowledgeItem[]>();
-  const knowledgeDedup = new Map<string, NestedKnowledgeItem>();
-  for (const item of collaborations.data?.items ?? []) {
-    if (item.kind !== 'knowledge_conversation') continue;
-    const key = `${item.conversationId}:${item.id}`;
-    const prev = knowledgeDedup.get(key);
-    if (!prev || prev.updatedAt < item.updatedAt) knowledgeDedup.set(key, item);
-  }
-  for (const item of knowledgeDedup.values()) {
-    const bucket = knowledgeByParent.get(item.conversationId);
-    if (bucket) bucket.push(item);
-    else knowledgeByParent.set(item.conversationId, [item]);
-  }
-  for (const items of knowledgeByParent.values()) items.sort((a, b) => b.updatedAt - a.updatedAt);
+  // 子会话沿用会话列表的顺序。委派只为它补充状态、项目和入口，清理后才单列结果。
+  const jobs = new Map(work.filter((item) => item.kind === 'delegation').map((item) => [item.childId, item]));
+  const children = Map.groupBy(
+    all.filter((c) => !c.archived && c.delegationParentId),
+    (c) => c.delegationParentId,
+  );
+  const materials = Map.groupBy(
+    work.filter((item) => item.kind !== 'delegation' || (item.removed && !chats.has(item.childId))),
+    (item) => item.conversationId,
+  );
 
-  function subtreeMeta(parentId: string, seen: Set<string>): { live: boolean; waiting: boolean; hasSelected: boolean } {
-    let live = false;
+  type SessionTree = {
+    branches: { child: AssistantConversationDTO; job: ReturnType<typeof jobs.get>; nested: SessionTree | undefined }[];
+    items: Work[];
+    hasSelected: boolean;
+    toggle: TreeToggleState;
+  };
+  function treeStateFor(parentId: string): SessionTree | undefined {
+    const delegations = children.get(parentId) ?? [];
+    const items = materials.get(parentId) ?? [];
+    const count = delegations.length + items.length;
+    if (!count) return;
+    let pending = 0;
     let waiting = false;
-    let hasSelected = false;
-    if (seen.has(parentId)) return { live, waiting, hasSelected };
-    const nextSeen = new Set(seen);
-    nextSeen.add(parentId);
-    for (const child of childDelegations.get(parentId) ?? []) {
-      if (child.id === selected?.id) hasSelected = true;
-      const st = sessionStatus(child);
-      if (st?.tone === 'running' || child.delegationActive) live = true;
-      if (st?.tone === 'waiting') waiting = true;
-      const nested = subtreeMeta(child.id, nextSeen);
-      if (nested.live) live = true;
-      if (nested.waiting) waiting = true;
-      if (nested.hasSelected) hasSelected = true;
+    let live = false;
+    const branches = delegations.map((child) => {
+      const job = jobs.get(child.id);
+      const nested = treeStateFor(child.id);
+      const tone = sessionStatus(child)?.tone;
+      pending += (job ? requests(job, child) : 0) + (nested?.toggle.pending ?? 0);
+      if (tone === 'waiting' || nested?.toggle.waiting) waiting = true;
+      if (tone === 'running' || tone === 'queued' || child.delegationActive || nested?.toggle.live) live = true;
+      return { child, job, nested };
+    });
+    for (const item of items) {
+      pending += requests(item);
+      const state = stateOf(item);
+      if (state === 'waiting') waiting = true;
+      if (state === 'active' && item.status !== TaskStatus.Draft) live = true;
     }
-    for (const item of knowledgeByParent.get(parentId) ?? []) {
-      const tone = knowledgeTone(item);
-      if (tone === 'running') live = true;
-      if (tone === 'waiting') waiting = true;
-    }
-    return { live, waiting, hasSelected };
-  }
-
-  function treeStateFor(parentId: string, seen: Set<string>) {
-    const delegations = childDelegations.get(parentId) ?? [];
-    const knowledge = knowledgeByParent.get(parentId) ?? [];
-    const count = delegations.length + knowledge.length;
-    if (!count) return undefined;
-    const meta = subtreeMeta(parentId, seen);
-    const defaultExpanded = parentId === selected?.id || meta.hasSelected || meta.live || meta.waiting;
-    const expanded = nestedOverrides[parentId] ?? defaultExpanded;
+    const hasSelected = ancestors.has(parentId);
+    const expanded = nestedOverrides[parentId] ?? (parentId === selected?.id || hasSelected);
     return {
-      delegations,
-      knowledge,
-      hasSelected: meta.hasSelected,
+      branches,
+      items,
+      hasSelected,
       toggle: {
         count,
         expanded,
-        live: meta.live,
-        waiting: meta.waiting,
+        live,
+        waiting,
+        pending,
         toggle: () => setNestedOverrides((prev) => ({ ...prev, [parentId]: !expanded })),
       },
     };
@@ -163,14 +168,19 @@ export function useSessionRail(onVisit: () => void) {
   const archive = all.filter((c) => c.archived);
   const projectId = current?.projectId;
   const more = projectId != null && (grouped.get(projectId)?.findIndex((c) => c.id === current?.id) ?? -1) >= LIMIT;
-  // 只在定位的会话或归组变化时揭示目标。用户主动折叠后，后台更新不能把分组重新打开。
-  const target = current && !current.archived ? location : undefined;
+  // 同一会话的再次搜索也是一次定位。工作标签按对象切换，后台刷新和列表重排不撤销手动折叠。
+  const target = current && !current.archived ? (active ? `${active.kind}:${active.id}` : location) : undefined;
   const section = current?.pinned ? C.pinned : projectId ? S.project : S.ordinary;
+  const reveal = useEffectEvent(() => {
+    if (projectId && more) expand((ids) => (ids.includes(projectId) ? ids : [...ids, projectId]));
+    if (ancestors.size)
+      setNestedOverrides((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ancestors.has(id))));
+  });
   useLayoutEffect(() => {
     if (!target) return;
     fold((ids) => ({ ...ids, [section]: false, ...(projectId && { [projectId]: false }) }));
-    if (projectId && more) expand((ids) => (ids.includes(projectId) ? ids : [...ids, projectId]));
-  }, [target, section, projectId, more]);
+    reveal();
+  }, [target, section, projectId]);
   const visible =
     target &&
     projects.isSuccess &&
@@ -190,50 +200,38 @@ export function useSessionRail(onVisit: () => void) {
     });
     useUiStore.getState().focusHomeInput();
   }
-  function renderNested(
-    delegations: AssistantConversationDTO[],
-    knowledge: NestedKnowledgeItem[],
-    seen: Set<string>,
-  ): ReactNode {
+  function renderNested({ branches, items }: SessionTree): ReactNode {
     return (
-      <div className={styles.treeChildren}>
-        {delegations.map((child) => {
-          if (seen.has(child.id)) return null;
-          const nested = treeStateFor(child.id, seen);
-          const nextSeen = new Set(seen);
-          nextSeen.add(child.id);
-          const node = (
+      <div className={styles.treeChildren} data-testid="related-work">
+        {branches.map(({ child, job, nested }) => (
+          <div key={child.id} className={styles.treeNode}>
             <NestedDelegationRow
-              key={child.id}
               c={child}
-              selected={child.id === selected?.id}
+              job={job}
+              onVisit={onVisit}
+              selected={
+                active ? active.kind === 'delegation' && active.childId === child.id : child.id === selected?.id
+              }
               ancestor={nested?.hasSelected}
               treeToggle={nested?.toggle}
               visit={() => {
-                setArchive(false);
                 onVisit();
-                void navigate({ to: ROUTES.home, search: { conversation: child.id, original: true } });
+                if (job) openWork(job);
+                else visit(child.id, undefined, { original: true });
               }}
             />
-          );
-          if (!nested) return node;
-          return (
-            <div key={child.id} className={styles.treeNode}>
-              {node}
-              {nested.toggle.expanded && renderNested(nested.delegations, nested.knowledge, nextSeen)}
-            </div>
-          );
-        })}
-        {knowledge.map((item) => (
-          <NestedKnowledgeRow
-            key={`knowledge:${item.id}`}
+            {nested?.toggle.expanded && renderNested(nested)}
+          </div>
+        ))}
+        {items.map((item) => (
+          <NestedWorkRow
+            key={`${item.kind}:${item.id}`}
             item={item}
-            active={current?.id === item.conversationId && activeKnowledgeId === item.id}
+            active={active === item}
+            onVisit={onVisit}
             open={() => {
-              setArchive(false);
               onVisit();
-              void navigate({ to: ROUTES.home, search: { conversation: item.conversationId, original: true } });
-              openCollaboration(item, item.inboxIds[0]);
+              openWork(item);
             }}
           />
         ))}
@@ -241,12 +239,12 @@ export function useSessionRail(onVisit: () => void) {
     );
   }
   function row(c: AssistantConversationDTO) {
-    const nested = c.archived ? undefined : treeStateFor(c.id, new Set());
+    const nested = c.archived ? undefined : treeStateFor(c.id);
     const mainRow = (
       <SessionRow
         key={c.id}
         c={c}
-        selected={c.id === selected?.id}
+        selected={c.id === selected?.id && !active}
         ancestor={nested?.hasSelected}
         owner={
           c.pinned || c.archived
@@ -259,7 +257,7 @@ export function useSessionRail(onVisit: () => void) {
         visit={() => {
           setArchive(false);
           onVisit();
-          visit(c.id, waitingFor(c));
+          visit(c.id);
         }}
       />
     );
@@ -267,7 +265,7 @@ export function useSessionRail(onVisit: () => void) {
     return (
       <div key={c.id} className={styles.treeNode}>
         {mainRow}
-        {nested.toggle.expanded && renderNested(nested.delegations, nested.knowledge, new Set([c.id]))}
+        {nested.toggle.expanded && renderNested(nested)}
       </div>
     );
   }

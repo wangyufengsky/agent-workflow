@@ -17,6 +17,7 @@ import {
   hasCodeSource,
   type NeedsConfirmationOutput,
   OperationRisk,
+  replaceRequirementsOp,
   ServerEventType,
   saveWorkbenchNoteOp,
   startGitReviewOp,
@@ -37,7 +38,7 @@ import { delegationFingerprint, jobFor, reusedDelegationId, withinMode } from '.
 import type { createCollaborationSources } from './assistant.collaboration-sources.ts';
 import { type DelegatedOperationDeps, delegatedOperation, singleGrant } from './assistant.delegated-objects.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
-import { operationTarget } from './assistant.operation-target.ts';
+import { assertWorkDetail, assertWorkProject, operationTarget } from './assistant.operation-target.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
 import { reviewScope, scopeReview } from './assistant.review-scope.ts';
 import type { AssistantService } from './assistant.service.ts';
@@ -64,6 +65,7 @@ export type ConfirmationsDeps = Omit<DelegatedOperationDeps, 'reviewInScope'> & 
   projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>;
   prompts: Prompts;
   conversations: AssistantService;
+  tasks: Pick<import('../tasks/index.ts').TasksService, 'assertRequirementsEditable'>;
   run: TaskRelay['run'];
   linkedTool: ReturnType<typeof createCollaborationSources>['linkedTool'];
   /** Operations the assistant can call, by id. */
@@ -113,8 +115,10 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     impl: OperationImpl,
     input: Record<string, unknown>,
   ) {
+    assertWorkDetail(conversations, origin, impl.contract.id, input.id);
     if (jobFor(deps.db, origin.id))
       return delegatedOperation(objects, origin, scopeReview(deps, origin, impl, input), input);
+    assertWorkProject(conversations, origin.projectId, impl.contract, input);
     // 页面保留编辑能力。助手只能新建或明确追加，旧确认恢复也要核实追加意图。
     if (impl.contract.id === saveWorkbenchNoteOp.id && input.id !== undefined && input.append !== true) {
       const message = 'Use append: true to add to an existing note. Omit id to create a new note.';
@@ -185,6 +189,8 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     ) {
       const origin = conversations.recordOf(conversationId);
       const { impl, input: scoped } = authorize(origin, implOf(operationId), given);
+      if (operationId === replaceRequirementsOp.id)
+        deps.tasks.assertRequirementsEditable(replaceRequirementsOp.input.parse(scoped).id);
       const turn = origin.opencodeSessionId
         ? conversations.delegationSignal(conversationId, origin.opencodeSessionId)
         : undefined;

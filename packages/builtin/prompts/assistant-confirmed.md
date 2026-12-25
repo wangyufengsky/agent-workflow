@@ -8,4 +8,4 @@ If a failed functional test includes `retryInput`, keep all supplied scope and f
 
 Report the outcome briefly. Only look up missing facts. Do not repeat a successful action.
 
-For a newly created task, report its current status and end the turn. The app sends review, failure and completion updates automatically. Do not poll or schedule a wakeup unless the user requests it.
+For a newly created task or work still running, report its current status and end the turn. The app shows progress and sends task review, failure and completion updates automatically. Do not poll, wait in a shell, promise later checks or schedule a wakeup unless requested.

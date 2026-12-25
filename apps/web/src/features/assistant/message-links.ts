@@ -96,6 +96,45 @@ export function linkParts(value: string, index: FileIndex): Part[] {
 type Element = NonNullable<ExtraProps['node']>;
 type Node = Element['children'][number];
 
+// 模型有时把原件地址写成纯文本或行内代码。只识别应用已有的定位格式，链接文字仍可原样复制。
+const id = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const child = `conversation=${id}&original=true`;
+const workAddresses = [
+  `tasks/${id}(?:/nodes/${id}(?:[?]question=${id})?)?`,
+  `knowledge/${id}(?:[?]turn=${id}(?:&cite=[1-9][0-9]*)?)?`,
+  `ppt/${id}(?:[?]slide=${id})?`,
+  `[?]${child}`,
+];
+const address = new RegExp(String.raw`(?<![\w/:?=&#.-])/(?:${workAddresses.join('|')})(?![\w/?=&#-]|\.\w)`, 'gi');
+
+// 模型有时把会话写成对象路径，也会把任务或文稿页写成主页参数。
+// 只转换类型和完整 ID 明确的本地链接，含其他参数的旧链接仍交给原页面。
+const childPath = new RegExp(`^/conversation[=/](${id})(?:&original=true)?$`);
+const taskParam = new RegExp(`^/[?]task=(${id})$`);
+const slideParam = new RegExp(`^/[?]ppt=(${id})&slide=(${id})$`);
+
+function anchor(value: string, file = false): Node {
+  return {
+    type: 'element',
+    tagName: 'a',
+    properties: file ? { dataFile: value } : { href: value },
+    children: [{ type: 'text', value }],
+  };
+}
+
+function links({ kind, value }: Part): Node[] {
+  if (kind) return [anchor(value, kind === 'file')];
+  const parts: Node[] = [];
+  let end = 0;
+  for (const match of value.matchAll(address)) {
+    if (match.index > end) parts.push({ type: 'text', value: value.slice(end, match.index) });
+    parts.push(anchor(match[0]));
+    end = match.index + match[0].length;
+  }
+  if (end < value.length) parts.push({ type: 'text', value: value.slice(end) });
+  return parts;
+}
+
 /** 在 Markdown 已划分代码块、链接和普通文字后再标记，原始消息和复制内容不变。 */
 export function messageLinks(index: FileIndex) {
   function transform(node: Node): Node[] {
@@ -103,7 +142,14 @@ export function messageLinks(index: FileIndex) {
       if (node.tagName === 'pre') return [node];
       if (node.tagName === 'a') {
         const href = node.properties.href;
-        if (typeof href === 'string' && resolveFile(index, href)) node.properties.dataFile = href;
+        if (typeof href === 'string') {
+          if (resolveFile(index, href)) node.properties.dataFile = href;
+          else
+            node.properties.href = href
+              .replace(childPath, '/?conversation=$1&original=true')
+              .replace(taskParam, '/tasks/$1')
+              .replace(slideParam, '/ppt/$1?slide=$2');
+        }
         // GFM 自动链接把紧跟的中文句号及正文也纳入网址。
         const label = node.children[0];
         if (
@@ -118,17 +164,7 @@ export function messageLinks(index: FileIndex) {
       node.children = node.children.flatMap(transform);
     }
     if (node.type !== 'text') return [node];
-    return linkParts(node.value, index).map(({ kind, value }): Node => {
-      const text = { type: 'text', value } as const;
-      return kind
-        ? {
-            type: 'element',
-            tagName: 'a',
-            properties: kind === 'web' ? { href: value } : { dataFile: value },
-            children: [text],
-          }
-        : text;
-    });
+    return linkParts(node.value, index).flatMap(links);
   }
   return () => (root: Pick<Element, 'children'>) => {
     root.children = root.children.flatMap(transform);

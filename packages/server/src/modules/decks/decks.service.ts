@@ -127,6 +127,10 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
     return deck;
   }
 
+  function savedVersion({ content, notes }: Slide) {
+    return content === null ? {} : { previous: { content, notes } };
+  }
+
   function mustFindSlide(slides: readonly Slide[], slideId: string): Slide {
     const slide = slides.find((s) => s.id === slideId);
     if (slide === undefined) throw new AppError(ErrorCode.DeckSlideNotFound, `No page ${slideId}`, { slideId });
@@ -615,14 +619,26 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       return detail(id);
     },
 
-    /** The user's own edit of a page; it does not replace what「恢复上一版」brings back. */
-    updateSlide(id: string, slideId: string, content: SlideContent, notes: string): DeckDTO {
+    // 手动保存不覆盖 AI 修改前的版本。助手直接提交整页时，与制稿角色共用同一个恢复入口。
+    updateSlide(
+      id: string,
+      slideId: string,
+      content: SlideContent,
+      notes: string,
+      author: 'user' | 'assistant',
+    ): DeckDTO {
       const deck = mustFind(id);
       assertIdle(deck);
       assertOutlineStage(deck, true);
-      mustFindSlide(repo.listSlides(id), slideId);
+      const slide = mustFindSlide(repo.listSlides(id), slideId);
       return change(deck, (now) =>
-        repo.updateSlide(slideId, { layout: content.layout, content, notes, updatedAt: now }),
+        repo.updateSlide(slideId, {
+          layout: content.layout,
+          content,
+          notes,
+          updatedAt: now,
+          ...(author === 'assistant' && savedVersion(slide)),
+        }),
       );
     },
 
@@ -762,9 +778,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
           layout: input.content.layout,
           content: input.content,
           notes: input.notes,
-          ...(slide.content !== null && !run.done.includes(slide.id)
-            ? { previous: { content: slide.content, notes: slide.notes } }
-            : {}),
+          ...(!run.done.includes(slide.id) && savedVersion(slide)),
           updatedAt: now,
         });
         repo.setRunDone(run.id, done);

@@ -39,8 +39,9 @@ import { START_TASK, TaskPanel } from './task-panel.tsx';
 import { usePaletteItems } from './use-palette-items.ts';
 
 function toggleAssistant(onHome: boolean) {
-  if (onHome) useUiStore.getState().focusHomeInput();
-  else useUiStore.setState((s) => ({ assistantOpen: !s.assistantOpen }));
+  const ui = useUiStore.getState();
+  if (onHome && !ui.assistantRecipient) ui.focusHomeInput();
+  else ui.setAssistantOpen(!ui.assistantOpen);
 }
 
 type Tool = 'inbox' | 'tasks' | 'browser' | 'terminal';
@@ -60,13 +61,18 @@ export function AppShell() {
   }, [home, search]);
   const active = useUiStore((s) => s.activeConversationId);
   const id = home ? search.conversation : (active ?? undefined);
+  const directed = useUiStore((s) => s.assistantRecipient !== null);
+  const roomForPanel = useWide(1360);
   const dockAssistant =
-    useUiStore((s) => s.activePreview !== null && !s.activePreview.hidden) || pathname === ROUTES.browser;
-  const assistantOpen = useUiStore((s) => s.assistantOpen) && !home;
+    useUiStore((s) => s.activePreview !== null && !s.activePreview.hidden) ||
+    pathname === ROUTES.browser ||
+    (directed && roomForPanel);
+  const assistantOpen = useUiStore((s) => s.assistantOpen) && (!home || directed);
   const paletteOpen = useUiStore((s) => s.paletteOpen);
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
   const split = useWorkspaceOpen(home ? id : undefined);
-  const wide = useWide(split ? 1360 : 1180);
+  const roomForSidebar = useWide(1180);
+  const wide = split ? roomForPanel : roomForSidebar;
   const [expanded, setExpanded] = usePanelOpen('aw.sessions.open', true);
   const [drawer, setDrawer] = useState(false);
   const [more, setMore] = useState(false);

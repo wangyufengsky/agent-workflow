@@ -1,11 +1,12 @@
 import { cpSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CollaborationDTO } from '@aw/shared';
+import { type CollaborationDTO, ThemeId } from '@aw/shared';
 import { expect, test } from '@playwright/test';
+import { auditRefundPage } from './collaboration-audit.ts';
 import { desktop, handoff, projects, restoreSettings } from './collaboration-desktop.ts';
 import { collaborationModel, decision, jobs, prompt, question, ready, receipt } from './collaboration-model.ts';
-import { amended, citeAndAsk, editSlide, expectDraft, summary } from './collaboration-samples.ts';
+import { amended, citeAndAsk, editSlide, expectDraft, openBeside, summary } from './collaboration-samples.ts';
 
 type Session = Awaited<ReturnType<typeof desktop>>;
 const ids = (items: CollaborationDTO[]) => items.map((i) => i.id).sort();
@@ -26,12 +27,12 @@ const otherDraft = '清算数据明早核对。';
 
 test('C05 同一讨论的五项协作、交接与交付，重启及删除来源后保留成果', async ({ request }, info) => {
   // 三次真实桌面冷启动、OpenCode、任务独立工作区、测试、审查和合并。
-  test.setTimeout(240000);
+  test.setTimeout(process.env.AW_COLLABORATION_LIVE === '1' ? 900000 : 300000);
   const root = mkdtempSync(join(tmpdir(), 'aw-collab-'));
   const data = join(root, 'profile');
   const copy = join(root, 'removed');
   const fixture = projects();
-  const context = { projectId: '', workflowId: '' };
+  const context: Parameters<typeof collaborationModel>[0] = { projectId: '', workflowId: '' };
   const model = collaborationModel(context);
   await new Promise<void>((resolve) => model.server.listen(0, '127.0.0.1', resolve));
   const addr = model.server.address();
@@ -77,14 +78,18 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await expect(messages.getByTestId('entity-card')).toHaveCount(3);
     await expect(messages).toContainText(question, { timeout: 30000 });
     await entry.click();
-    const rows = work.getByRole('region').getByRole('button');
+    const rows = work.getByRole('region').getByTestId('work-row');
     await expect(rows).toHaveCount(5);
     await expect(rows.filter({ hasText: '子智能体' })).toHaveCount(2);
     await expect(messages).toContainText(question, { timeout: 30000 });
     const notice = page.getByRole('region', { name: '有件事需要你处理' }).filter({ hasText: question });
     await notice.getByRole('button', { name: '知道了' }).click();
     await expect(notice).toHaveCount(0);
-    await shot('five');
+    for (const value of [ThemeId.Default, ThemeId.Codex]) {
+      await current.patch('/settings', { 'ui.theme': value });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', value);
+      await shot(value === ThemeId.Default ? 'five-dark' : 'five');
+    }
     const started = await items(a);
     expect(new Set(ids(started)).size).toBe(5);
     const original = messages.locator('[data-message-key="1"]').getByTestId('assistant-user-message');
@@ -111,15 +116,27 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
       });
     }
     for (const { goal, result } of jobs) {
-      await rows.filter({ hasText: goal }).click();
+      await openBeside(rows.filter({ hasText: goal }));
       await expect(panel('子智能体')).toContainText(result, { timeout: 30000 });
       await tab('协作').click();
     }
-    await rows.filter({ hasText: '知识问答' }).click();
+    await openBeside(rows.filter({ hasText: '知识问答' }));
     await citeAndAsk(panel('知识问答'), 'button');
     await tab('协作').click();
-    await rows.filter({ hasText: 'PPT' }).click();
+    await openBeside(rows.filter({ hasText: 'PPT' }));
     await deck.getByRole('button', { name: '确认大纲，开始制作' }).click();
+    const child = started.find((i) => i.kind === 'delegation' && i.title === jobs[0]?.goal);
+    if (child?.kind !== 'delegation') throw new Error('Missing switch investigation');
+    await auditRefundPage(
+      current,
+      a,
+      started,
+      { task, knowledge, presentation, child },
+      context,
+      model.submitRevision,
+      shot,
+      evidence,
+    );
     await editSlide(deck);
     await select('清算讨论');
     await expect(page).toHaveURL(new RegExp(b));
@@ -133,15 +150,32 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await expect(entry).toHaveCount(0);
     expect(await items(b)).toEqual([]);
     await input.fill(otherDraft);
-    await select('退款讨论');
+    await select('退款改造');
     await expectDraft(deck);
     const waiting = pending(await items(a));
     expect(waiting).toBe(1);
     await nav.getByRole('button', { name: /^待处理/ }).click();
     const requestCard = panel('待处理').getByTestId('inbox-question').filter({ hasText: question });
-    await requestCard.getByLabel('输入你的回答……').fill(decision);
-    await requestCard.getByRole('button', { name: '提交' }).click();
+    await expect(requestCard).toBeVisible();
+    const inline = taskCard.getByLabel('输入你的回答……');
+    await current.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 740));
+    await inline.fill(decision);
+    await inline.evaluate((field) => field.scrollIntoView({ block: 'end' }));
+    await expect(messages.getByRole('button', { name: /^回到最新/ })).toBeVisible();
+    // 回看早先的任务卡，鼠标仍可点进输入框，不能被「回到最新」盖住。
+    await expect
+      .poll(() =>
+        inline.evaluate((element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return document.elementFromPoint(x + width / 2, y + height / 2) === element;
+        }),
+      )
+      .toBe(true);
+    await expect(requestCard.getByLabel('输入你的回答……')).toHaveValue(decision);
+    await shot('question');
+    await taskCard.getByRole('button', { name: '提交' }).click();
     await expect(requestCard).toHaveCount(0);
+    await current.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
     await model.fixing;
     const continued = await items(a);
     expect(pending(continued)).toBe(0);
@@ -149,6 +183,8 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     expect(continued.find((item) => item.id === task.id)?.status).toBe('running');
     evidence.continued = record(continued);
     expect(answers).toHaveLength(1);
+    expect(answers[0]).toContain('/inbox/' + task.inboxIds[0] + '/resolve');
+    evidence.answered = answers;
     await expect(taskCard).not.toContainText(question);
     await expect(taskCard).toContainText('已完成 1 / 2 步');
     await tab('协作').click();
@@ -162,11 +198,11 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await expectDraft(deck);
     await select('清算讨论');
     await expect(input).toHaveValue(otherDraft);
-    await select('退款讨论');
+    await select('退款改造');
     await expectDraft(deck);
 
     evidence.browser = await handoff(current, site, a, presentation.title);
-    evidence.reading = await restoreSettings(current, presentation.title, ownerDraft);
+    await restoreSettings(current, presentation.title, ownerDraft, evidence);
     const tabs = page.getByRole('tablist', { name: '工作台标签' }).getByRole('tab');
     const before = await tabs.allTextContents();
     await tab(presentation.title).press('Shift+ArrowLeft');
@@ -183,7 +219,7 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     expect((await items(a)).find((i) => i.id === task.id)?.status).toBe('running');
     model.finish();
     await tab('协作').click();
-    await rows.filter({ hasText: task.key }).click();
+    await openBeside(rows.filter({ hasText: task.key }));
     await expect(panel('任务详情').getByRole('button', { name: '合并到 main' })).toBeVisible({ timeout: 90000 });
     // 直接开发的父会话处理待合并通知时仍持有 main。核实通知到达与回合结束，再向同一目录交付。
     const busy = async () => (await current.read(`/assistant/conversations/${a}`)).busy;
@@ -228,9 +264,9 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await expect(resumed.page.getByTestId('home-messages').getByText(receipt(commit), { exact: true })).toHaveCount(1);
     const history = resumed.page.getByTestId('home-messages');
     await expect(history.getByTestId('entity-card').filter({ hasText: task.key })).toContainText('已完成 2 / 2 步');
-    await expect(history.getByTestId('confirmation-card')).toHaveCount(2);
+    await expect(history.getByTestId('confirmation-card')).toHaveCount(3);
     await expect(history.getByTestId('confirmation-card').first()).toBeHidden();
-    await history.getByText('查看执行过程', { exact: true }).click();
+    await history.getByText('查看执行过程', { exact: true }).first().click();
     for (const title of ['新建 PPT', '开始任务']) {
       const previous = history.getByTestId('confirmation-card').filter({ hasText: title });
       await expect(previous).toBeVisible();
@@ -272,6 +308,7 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     expect(evidence.removed).toMatchObject({ available: false });
     expect(fixture.verify()).toBe(evidence.commit);
   } finally {
+    model.submitRevision();
     model.finish();
     writeFileSync(info.outputPath('journey.json'), JSON.stringify(evidence, null, 2));
     await session?.app.close();

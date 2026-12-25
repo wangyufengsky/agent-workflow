@@ -1,6 +1,7 @@
 import { type AssistantConfirmationDTO, ServerEventType, ThemeId } from '@aw/shared';
 import { type APIRequestContext, expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { openBeside } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
   appTool,
@@ -252,11 +253,10 @@ test('模型创建任务后原卡显示真实问题和进度，处理后更新�
       .getByRole('button', { name: '知道了' })
       .click();
     await page.screenshot({ path: info.outputPath('blocked-task.png'), animations: 'disabled' });
-    await card.getByRole('button', { name: /部分退款时是否同步积分.*去处理/ }).click();
-    const detail = page.getByRole('complementary', { name: '任务详情' });
-    await expect(detail.getByTestId('inbox-question')).toBeInViewport();
-    await detail.getByLabel('输入你的回答……').fill('请按比例返还');
-    await detail.getByRole('button', { name: '提交', exact: true }).click();
+    const requestLink = card.getByRole('link', { name: '查看原请求' });
+    await expect(requestLink).toHaveAttribute('href', /\/tasks\/[^/]+\/nodes\/[^?]+\?question=.+/);
+    await card.getByLabel('输入你的回答……').fill('请按比例返还');
+    await card.getByRole('button', { name: '提交', exact: true }).click();
     await expect(card).not.toContainText(question);
     await expect(progress).toHaveAttribute('aria-valuenow', '2', { timeout: TASK_RUN_TIMEOUT_MS });
     await expect(card).toContainText('已完成 2 / 2 步');
@@ -318,10 +318,9 @@ test('委派行随子会话的授权请求更新，处理后可以复查当时�
   for (const job of items) ownConversation(job.childId);
   await expect(row).toHaveAccessibleDescription('待处理');
   await row.click();
-  await page
-    .getByRole('complementary', { name: '协作' })
-    .getByRole('button', { name: /完善退款说明/ })
-    .click();
+  await openBeside(
+    page.getByRole('complementary', { name: '协作' }).getByTestId('work-row').filter({ hasText: '完善退款说明' }),
+  );
   await page.getByRole('link', { name: '处理子会话请求' }).click();
   await expect(stream.getByLabel('助手请求权限')).toContainText('docs/refunds.md');
   await stream.getByRole('button', { name: '允许一次' }).click();

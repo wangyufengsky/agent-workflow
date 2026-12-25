@@ -118,7 +118,8 @@ test('直达已删除会话时，列表失败可重试，确认删除后只能�
   const { id }: { id: string } = await created.json();
   expect((await request.delete(`${url}/${id}`, { headers: AUTH })).ok()).toBe(true);
 
-  // 先让列表读取失败，再放行真实请求。未确认归属时不能挂载新对话输入框。
+  // 模拟事件流离线，避免首次 resync 在点击前替用户刷新列表。这里验证手动重试。
+  await page.route(`${API_BASE}/events?*`, (route) => route.fulfill({ status: 204 }));
   await page.route(url, (route) => route.abort('failed'));
   await page.goto(`/?conversation=${id}`);
   const main = page.getByRole('main');

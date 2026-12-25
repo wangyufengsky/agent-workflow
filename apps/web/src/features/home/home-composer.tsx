@@ -422,7 +422,8 @@ export function HomeComposer({
         text.trim(),
         conversation,
         () => {
-          setText('');
+          if (draftId) clearDraft();
+          else setText('');
           files.clear();
           setSkillIds([]);
         },

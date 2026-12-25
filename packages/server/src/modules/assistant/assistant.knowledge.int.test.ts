@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  askFromConversationOp,
   askKnowledgeOp,
   createConversationOp,
   EntityKind,
@@ -17,6 +18,7 @@ import {
   setConversationPermissionModeOp,
   stopKnowledgeOp,
   type TranscriptPage,
+  type WorkReference,
 } from '@aw/shared';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -70,6 +72,49 @@ async function entityRefs(): Promise<unknown[]> {
   const page: TranscriptPage = JSON.parse(res.body);
   return page.entries.flatMap((e) => (e.kind === 'entity_ref' ? [e.data] : []));
 }
+
+it('引用问答只接收原轮次的有效引用，失效位置不发给模型', async () => {
+  t.fake.enqueue(
+    script().callTool('submit_answer', {
+      answer: '退款按分取整 [1]。',
+      citations: [{ type: 'file', path: 'src/refund.ts', start_line: 2, end_line: 2 }],
+    }),
+    RESEARCHER,
+  );
+  const done = waitForEvent(
+    t.app.events,
+    ServerEventType.AttemptUpdated,
+    (d) => d.attempt.kind === 'research' && d.attempt.status === 'succeeded',
+  );
+  const { body } = await t.call(askFromConversationOp, {
+    source: { id: conversationId },
+    question: { projectId, question: '哪里取整？' },
+  });
+  await done;
+  await t.fake.settled();
+  const turn = (await t.call(getKnowledgeOp, { id: body.id })).body.turns[0];
+  if (!turn) throw new Error('Missing answer');
+  const ref = { kind: EntityKind.KnowledgeConversation, id: body.id, turnId: turn.id, cite: 1 };
+  const ask = (work: WorkReference) =>
+    t.call(sendAssistantMessageOp, {
+      id: conversationId,
+      context: { page: 'home', params: {} },
+      text: '看看这条依据',
+      workRefs: [work],
+    });
+  const before = t.fake.prompts.length;
+  expect((await ask({ ...ref, turnId: 'other' })).body).toMatchObject({
+    error: { code: ErrorCode.KnowledgeConversationNotFound },
+  });
+  expect((await ask({ ...ref, cite: 2 })).body).toMatchObject({ error: { code: ErrorCode.KnowledgeCitationNotFound } });
+  expect(t.fake.prompts).toHaveLength(before);
+  expect((await ask(ref)).status).toBe(200);
+  await t.fake.settled();
+  const text = lastAssistantPrompt()?.text;
+  expect(text).toContain(knowledgeLink(body.id, { turnId: turn.id, index: 1 }));
+  expect(text).toContain('src/refund.ts');
+  expect(text).toContain('退款按分取整');
+});
 
 describe('应用助手调用知识问答（18 §4a）', () => {
   it('提问不需要确认、立即返回 researching；研究完成后带引用的回答与导航卡片发回助手会话', async () => {

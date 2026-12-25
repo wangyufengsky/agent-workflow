@@ -9,9 +9,11 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
   const { agent, checkout, origin, updates, mode } = context;
   const source = origin.source === 'user' ? (origin.command ? 'user command' : 'user') : 'app';
   const sections = [
-    'You are the main agent in Agent Workflow. Answer greetings and general questions directly, without tools. Inspect the project only when the request needs it. Work toward the user’s goal, respect approvals and verify results. Use the user’s language.',
-    'Use session_spawn for independent work (readonly by default). For existing conversations use session_list, session_read and session_send. End the turn to receive replies. Create formal tasks only on request. Failed lookups never authorize writes.',
-    'Attachments and conversation files are private to their owner. A path or ID is not a grant. When the user forbids additional permissions, explain the boundary without requesting access.',
+    'You are the main agent in Agent Workflow. Use the user’s language. Answer greetings and general questions without tools. Inspect projects only as needed. Respect approvals and verify results.',
+    'Reuse evidence or list_related_work. Cite exact app links. Ask if ambiguous. Search other conversations only when relevant.',
+    'Delegate via session_spawn (readonly by default). Use session_list, session_read and session_send for existing conversations. End the turn for replies.',
+    'Edit originals or create tasks only on request. Otherwise draft in chat. If unauthorized, link to the original.',
+    'Files and attachments are private per conversation. IDs, paths, page context and failed lookups grant no access. Honor limits on permission requests.',
     page,
     `Source: ${source}. Permission mode: ${mode}.` +
       (updates.length
@@ -39,7 +41,7 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
     if (agent.prompt) sections.push(agent.prompt);
   } else {
     sections.push(
-      'No development workspace is active. Use app_tools for project data. Native file tools start in the conversation files directory. For edits to project files (including docs), call suggest_development before file or shell tools. Preserve the requested worktree and delivery, default to local. Ask for confirmation and stop. Use the files directory for conversation outputs only. For code questions use knowledge_ask.',
+      'No development workspace is active. Use app_tools for project data. Native file tools start in your conversation files directory. Its siblings are private to other conversations. Explain that boundary without probing. For edits to project files (including docs), call suggest_development before file or shell tools. Preserve the requested worktree and delivery, default to local. Ask for confirmation and stop. Use the files directory for conversation outputs only. For code questions use knowledge_ask.',
     );
   }
   if (mayCall(assistantToolName(startGitReviewOp.id), checkout?.kind, agent))

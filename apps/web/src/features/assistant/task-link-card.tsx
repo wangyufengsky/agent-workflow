@@ -1,5 +1,5 @@
 import { NodeStatus, STATUS_TONE, TaskStatus } from '@aw/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import type { MouseEvent, ReactNode } from 'react';
 import { ROUTES } from '../../app/routes.ts';
@@ -8,9 +8,11 @@ import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { TASK_COPY } from '../../copy/tasks.ts';
 import { TaskBadge } from '../tasks/task-badge.tsx';
 import { taskQuery } from '../tasks/tasks.queries.ts';
+import { allCollaborationsQuery } from './collaboration.queries.ts';
 import { useMessageLinks } from './conversation-links.tsx';
 import { followAssistant } from './handoff.ts';
 import styles from './task-link-card.module.css';
+import { useOpenWork } from './work-navigation.ts';
 import { openWorkspaceTab } from './workspace-state.ts';
 
 const FINISHED_STEP: readonly NodeStatus[] = [NodeStatus.Done, NodeStatus.Skipped];
@@ -21,6 +23,8 @@ const FINISHED_STEP: readonly NodeStatus[] = [NodeStatus.Done, NodeStatus.Skippe
  */
 export function TaskLinkCard({ href, taskId, children }: { href: string; taskId: string; children: ReactNode }) {
   const navigate = useNavigate();
+  const client = useQueryClient();
+  const open = useOpenWork();
   const { id: conversationId } = useMessageLinks();
   const query = useQuery({ ...taskQuery(taskId), retry: false });
 
@@ -33,6 +37,11 @@ export function TaskLinkCard({ href, taskId, children }: { href: string; taskId:
     // Keep modifier and middle clicks working as normal navigation to the full task page.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
+    // 本讨论的任务卡和树共用标题跳转。指向独立任务的旧链接保留原有行为。
+    const related = client
+      .getQueryData(allCollaborationsQuery.queryKey)
+      ?.items.find((item) => item.kind === 'task' && item.id === taskId && item.conversationId === conversationId);
+    if (related) return open(related);
     if (conversationId && window.location.pathname === ROUTES.home) {
       openWorkspaceTab(conversationId, { kind: 'task', id: taskId, title: task?.title });
       return;

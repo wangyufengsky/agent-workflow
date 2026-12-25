@@ -106,7 +106,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-inline-start: 26px;
+  margin-inline-start: var(--s-3);
   padding-inline-start: var(--s-2);
   padding-block: 2px 4px;
   border-inline-start: 1.5px solid var(--line-2);
@@ -159,7 +159,14 @@
   color: var(--accent-ink);
   font-weight: 500;
 }
-.treeRow > span.ellipsis {
+.treeTitle:has(> span) {
+  display: grid;
+  text-align: start;
+}
+.treeTitle small {
+  color: var(--sub);
+}
+.treeTitle {
   flex: 1;
   min-width: 0;
 }
@@ -189,7 +196,7 @@
   place-items: center;
   color: var(--done);
 }
-.treeIcon[data-tone="running"] {
+.treeIcon[data-tone="active"] {
   color: var(--run);
   animation: statusPulse 1.8s var(--ease) infinite;
 }
@@ -209,7 +216,11 @@
   color: var(--sub);
   background: var(--fill-2);
 }
-.treeTag[data-kind="knowledge"] {
+.treeTag[data-waiting] {
+  color: var(--wait);
+  background: color-mix(in srgb, var(--wait) 12%, transparent);
+}
+.treeTag[data-kind="knowledge"]:not([data-waiting]) {
   color: var(--done);
   background: color-mix(in srgb, var(--done) 12%, transparent);
 }
@@ -316,6 +327,9 @@
   background: currentColor;
   animation: statusPulse 1.8s var(--ease) infinite;
 }
+.treeToggle .statusDot {
+  color: var(--run);
+}
 @keyframes statusPulse {
   0%,
   100% {
@@ -346,7 +360,7 @@
   width: 26px;
   height: 26px;
 }
-.item:where(:hover, :focus-within, :has(:popover-open)) .options {
+:is(.item, .treeItem):where(:hover, :focus-within, :has(:popover-open)) .options {
   opacity: 1;
 }
 .menu {

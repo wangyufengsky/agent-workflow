@@ -213,11 +213,11 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         updateSlideOp,
-        `${SLIDE_REFERENCE} Preserve untouched content and notes. For ${SlideLayout.TwoColumn}, send title and both left and right objects with their own heading and bullets in content. Send notes alongside content. Read back the same slide to verify the edit.`,
+        `${SLIDE_REFERENCE} To request approval of exact wording, submit the complete page via app_call. In ask mode this opens a confirmation card unless already authorized. Preserve untouched content and notes. For ${SlideLayout.TwoColumn}, send title and both left and right objects with their own heading and bullets in content. Send notes alongside content. Read back the same slide to verify the edit.`,
       ],
       [
         reviseSlidesOp,
-        'For a requested AI rewrite, use only the selected slideIds and the user instruction. Check the resulting run before reporting new page content.',
+        'Omit model to use the app default. Only pass null for an explicit request to use the OpenCode default. For a correction, quote only the contradicted phrase and its replacement. Preserve other text and notes verbatim. Verify the saved page before describing it.',
       ],
       [restoreSlideOp, 'Restore only the named slide after confirming a previous version exists.'],
     ],

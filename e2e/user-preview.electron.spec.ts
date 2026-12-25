@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { THEME_IDS } from '@aw/shared';
 import { type ElectronApplication, _electron as electron, expect, test } from '@playwright/test';
+import { openBeside } from './collaboration-samples.ts';
 import { createRepo, deferredAppTool, git } from './helpers.ts';
 
 declare global {
@@ -236,7 +237,7 @@ res.end('<title>我的测试预览</title><h1>只有用户预览的内容</h1>')
       return child && 'webContents' in child ? (child.webContents as Electron.WebContents).id : null;
     });
   await page.goto(`${base}/?conversation=${id}`);
-  await page.getByTestId('entity-card').filter({ hasText: '预览评审' }).getByRole('button', { name: '打开' }).click();
+  await openBeside(page.getByTestId('entity-card').filter({ hasText: '预览评审' }));
   await expect(page.getByRole('complementary', { name: 'PPT' })).toBeVisible();
   await page.getByRole('button', { name: '新标签页', exact: true }).click();
   const bound = binding();
