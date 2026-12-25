@@ -595,7 +595,7 @@ class AppError extends Error {
 | `BRANCH_DIVERGED` | 409 | 本地分支与远端分支各有对方没有的提交（PR 审查意见回流、Git 工作台的拉取），不做任何改动；`details: { branch }` |
 | `GIT_REVIEW_NOT_FOUND` | 404 | Git 工作台的审查不存在（27 §7.1） |
 | `GIT_REVIEW_RUNNING` | 409 | 同一项目已有进行中的审查；删除项目时也会因此拒绝 |
-| `GIT_REVIEW_FINDINGS_INVALID` | — | `submit_findings` 的问题与审查的 diff 不符；`details.problems[]`（§5.6）与 `files` |
+| `GIT_REVIEW_FINDINGS_INVALID` | — | `submit_findings` 的问题与审查的 diff 不符，见 `details.problems[]`（§5.6）与 `files`。任务审查草稿或终稿的范围或定位无效时也返回此码，版本比对缺报告、范围类型错误、终点不符或提交不存在时用 `details.issues[].path` 标明字段 |
 | `COMMIT_DRAFT_FAILED` | 502 | AI 没有草拟出提交信息（会话失败、超时或没有调用 `submit_commit_message`） |
 | **数据库** | | |
 | `DB_CONNECTION_NOT_FOUND` | 404 | 不存在，或（MCP 工具）不是任务项目关联的连接 |

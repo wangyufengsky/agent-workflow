@@ -160,11 +160,12 @@ packages/builtin/
 | --- | --- |
 | planning | `fixed` |
 | deliverable | `report` |
-| template | `review`「版本比对审查」reviewer：对比任务基础分支的当前版本（HEAD）与需求中写的起点（日期、提交、标签或分支），只审查这段时间新增与修改的代码。起点是日期时用 `git log --first-parent --before="<日期> 00:00" -1 --format=%H HEAD`（那天开始前分支上的最后一个提交）；用 `git diff <起点> HEAD` 阅读改动，只用 `git log` / `git diff` / `git show`、一次一条（其他命令会请求许可）；summary 开头写明比对范围（起点、终点、提交数、文件数），然后是问题清单；起点之前就存在的问题不报 |
+| template | `review`「版本比对审查」由 reviewer 按需求核实起点，终点固定为任务启动时的 `workspace.baseCommit`。用 `git diff <起点> <终点>` 阅读改动，summary 开头写明起点、终点、提交数和文件数。只报告本次差异引入的问题，优先定位到改动行 |
+| reviewScope | `diff`。草稿和终稿提交已核实的两个完整 SHA。终稿及按反馈修订都要带 `code_review`。无该声明的旧版任务沿用旧规则 |
 | acceptance | 无 |
 | 交付 | 同 §3.4（「据此修复」） |
 
-用到的 git 子命令（`log` / `diff`）都在只读白名单里（D63），不需要新权限。「同分支」即任务的基础分支（在开始任务的更多选项里选择）。
+日期起点用 `git log --first-parent --before="<日期> 00:00" -1 --format=%H <终点>` 取当天开始前的最后一次提交。指定提交、标签或分支时，用 `git log -1 --format=%H <指定版本>` 核实，不要求该提交在终点的祖先链上。起点无法确定时请用户明确。只读命令 `git log`、`git diff`、`git show` 每次执行一条（D63）。
 
 ### 3.7 `security_review` · 安全审查（只读，D126）
 

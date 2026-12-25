@@ -117,6 +117,8 @@ opencode 检测：设置 `opencode.binaryPath` 非空时只用该路径，否则
 | PUT | `/roles/:id` | `{ name?, description?, prompt?, model? }`；内置 409 `ROLE_READONLY` |
 | DELETE | `/roles/:id` | 内置 409 `ROLE_READONLY`；被列出的流程（最新版本的允许角色、规划者、必经步骤、模板）引用，或被任务的步骤与会话使用过 → 409 `ROLE_IN_USE`；成功 204 |
 
+内置版本比对的流程详情可以返回 `definition.reviewScope: "diff"`。该声明随任务引用的版本固定，创建、复制和编辑自定义流程均不保存它。
+
 删除流程与角色需要知道任务的使用情况，由 tasks 模块实现（同删除项目）。
 
 ## 5. 任务

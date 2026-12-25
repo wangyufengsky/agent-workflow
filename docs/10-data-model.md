@@ -164,6 +164,7 @@ type WorkflowDefinition = {
   plannerGuidance?: string;               // 给规划者的流程说明（Markdown）
   requiredSteps?: Array<PlanNodeSpec & { position?: 'first' | 'last' }>;  // planning=ai 时必须包含的节点（按 key 校验）
   template?: PlanGraph;                   // planning=fixed 时的固定计划
+  reviewScope?: 'diff';                   // 仅内置版本比对使用，随流程版本冻结。无此声明的旧任务沿用原提交方式
   checkpoints: { confirm_plan: boolean; accept_each_node: boolean };
   defaultAcceptance: Acceptance;          // 节点未声明验收时使用
 };
