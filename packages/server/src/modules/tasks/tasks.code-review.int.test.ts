@@ -7,9 +7,14 @@ import {
   ErrorCode,
   getRequirementsOp,
   getTaskOp,
+  NodeKind,
+  NodeStatus,
   replaceRequirementsOp,
   requestChangesOp,
+  resolveInboxOp,
+  skipNodeOp,
   startTaskOp,
+  TASK_CODE_REVIEW_NODE_KEY,
   TaskStatus,
   updateWorkflowOp,
   VERSION_REVIEW_WORKFLOW_KEY,
@@ -17,7 +22,7 @@ import {
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { addProject, createTask, taskReaches } from '../../../test/helpers/tasks.ts';
+import { addProject, createTask, nodeReaches, taskReaches } from '../../../test/helpers/tasks.ts';
 import { loadConfig } from '../../core/config.ts';
 
 let t: TestApp;
@@ -272,6 +277,60 @@ it('版本比对从另一分支审查到任务基准，整仓、错终点及缺�
     summary: '复核完成',
     report: { scope, findings: [] },
   });
+});
+
+it('版本比对跳过首轮清单核验再返工，旧结论只保留在步骤历史', async () => {
+  const { project, repo } = await addProject(t, { files: { 'order.ts': 'const due = Math.max(0, total);\n' } });
+  const from = await repo.git('rev-parse', 'HEAD');
+  await writeFile(join(repo.path, 'order.ts'), 'const due = total;\n');
+  await repo.git('commit', '-am', 'change payment calculation');
+  const to = await repo.git('rev-parse', 'HEAD');
+  const scope = { kind: 'diff', from, to };
+  const { id } = await createTask(t, { projectId: project.id, workflow: VERSION_REVIEW_WORKFLOW_KEY, start: false });
+  await t.call(replaceRequirementsOp, {
+    id,
+    items: [{ title: '复核金额', expected: '核对折扣上限', verification: { kind: 'manual' } }],
+  });
+  t.fake.enqueue(script().ask({ question: '需要核对折扣吗？', blocking: true }));
+  const waiting = nodeReaches(t, TASK_CODE_REVIEW_NODE_KEY, NodeStatus.WaitingInput);
+  await t.call(startTaskOp, { id });
+  await waiting;
+  const task = (await t.call(getTaskOp, { id })).body;
+  const check = task.nodes.find((node) => node.kind === NodeKind.Verify);
+  const [question] = task.openInbox;
+  if (!question || !check) throw new Error('Missing review question or verification step');
+  expect((await t.call(skipNodeOp, { id, nodeId: check.id })).body.status).toBe(NodeStatus.Skipped);
+
+  const original = '金额可能为负。';
+  const finding = {
+    path: 'order.ts',
+    line: 1,
+    severity: 'major',
+    category: 'correctness',
+    title: '缺少下限',
+    description: original,
+  };
+  t.fake.enqueue(
+    script().callTool('submit_result', { summary: original, code_review: { scope, findings: [finding] } }),
+  );
+  const first = taskReaches(t, TaskStatus.Review);
+  await t.call(resolveInboxOp, { id: question.id, response: { answer: '需要。' } });
+  await first;
+  expect((await t.call(getTaskOp, { id })).body.result?.summary).toBe(original);
+
+  const corrected = '上游已限制折扣，撤回误报。';
+  const verified = '请人工复核折扣上限。';
+  t.fake.enqueue(script().callTool('submit_result', { summary: corrected, code_review: { scope, findings: [] } }));
+  t.fake.enqueue(script().callTool('submit_result', { summary: verified }));
+  const revised = taskReaches(t, TaskStatus.Review);
+  await t.call(requestChangesOp, { id, reason: 'user', feedback: '检查上游折扣上限' });
+  await revised;
+  const { result, codeReview } = (await t.call(getTaskOp, { id })).body;
+  expect(codeReview?.summary).toBe(corrected);
+  expect(result?.nodeSummaries.map((entry) => entry.summary)).toEqual([original, corrected, verified]);
+  expect(result?.summary).toContain(corrected);
+  expect(result?.summary).toContain(verified);
+  expect(result?.summary).not.toContain(original);
 });
 
 it('版本比对升级保留已冻结的文件报告和纯文字修订', async () => {
