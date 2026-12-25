@@ -38,7 +38,8 @@ import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
 import { listWorktrees } from '../git/index.ts';
-import { OpencodeEventType } from '../opencode/index.ts';
+import { type OpencodeEvent, OpencodeEventType } from '../opencode/index.ts';
+import { visibleAssistantMessages } from './assistant.recovery-context.ts';
 
 let t: TestApp;
 let id: string;
@@ -153,7 +154,10 @@ it.each(['cancel', 'branch', 'commit'] as const)(
         .callAppTool(Tool.SessionSpawn, { role: Role.Build, goal: '写乙' })
         .retry('已安排写入'),
     );
-    t.fake.enqueue(script().retry('第一位开始').text('甲已完成'));
+    const writer = script();
+    if (change === 'cancel') writer.edit('one.txt', '只有甲写入');
+    t.fake.enqueue(writer.retry('第一位开始').text('甲已完成'));
+    if (change === 'cancel') t.fake.enqueue(script().edit('two.txt', '乙不应写入'), { title: '写乙' });
     await ask();
     await dispatched;
     const first = await job('写甲');
@@ -178,6 +182,10 @@ it.each(['cancel', 'branch', 'commit'] as const)(
     ).toHaveLength(change === 'commit' ? 1 : 0);
     expect(chat(second.childId).busy).toBe(false);
     expect(chat(second.childId).writeOwnerId).toBeUndefined();
+    if (change === 'cancel') {
+      expect(await readFile(join(repo.path, 'one.txt'), 'utf8')).toBe('只有甲写入');
+      expect((await repo.git('status', '--porcelain')).trim()).toBe('?? one.txt');
+    }
     expect(await readFile(join(repo.path, 'marker.txt'), 'utf8')).toBe('提交');
   },
 );
@@ -1051,4 +1059,89 @@ it.each([false, true])('共享 Build 开始后再次写入或派发时，核对�
   await ask(childId, '在当前分支暂存 marker.txt');
   await idle(childId, 2);
   expect(await repo.git('show', ':marker.txt')).toBe('进行中');
+});
+
+it.each(['未到达', '只到一半', '包含多段', '没有文字'])(
+  '自动回传以本轮完整答复为准，HTTP 结束时正文%s，迟到片段不重复交付',
+  async (when) => {
+    const goal = '核实退款编号';
+    const prefix = '核实了本次退款场景的金额精度、舍入规则和原始订单，触发问题的退款核验号为 ';
+    const text = prefix + 'REF-117';
+    const suffix = '金额一致。';
+    const parts = when === '没有文字' ? [] : [{ partId: 'prt_receipt', text }];
+    if (when === '包含多段') parts.push({ partId: 'prt_conclusion', text: suffix });
+    const answer = parts.map((p) => p.text).join('\n\n') || null;
+    const received = answer ?? '调查完成，未返回文字。';
+    const late: OpencodeEvent[] = [];
+    const prompt = t.fake.promptAssistant.bind(t.fake);
+    vi.spyOn(t.fake, 'promptAssistant').mockImplementation((input) => {
+      if (!input.text.includes(goal) || late.length) return prompt(input);
+      const { sessionId, messageId: parentMessageId } = input;
+      const messageId = 'msg_receipt';
+      const partId = 'prt_receipt';
+      const piece = { sessionId, messageId, partId };
+      const opening: OpencodeEvent[] = [
+        { type: OpencodeEventType.Message, sessionId, messageId, parentMessageId, role: 'assistant' },
+        { type: OpencodeEventType.Text, ...piece, kind: 'text', text: '', done: false },
+        { type: OpencodeEventType.TextDelta, ...piece, delta: prefix },
+      ];
+      const promptResult = prompt(input);
+      if (when === '未到达' || when === '没有文字') late.push(...opening);
+      else t.fake.replay(opening);
+      late.push(
+        { type: OpencodeEventType.TextDelta, ...piece, delta: text.slice(prefix.length) },
+        { type: OpencodeEventType.Text, ...piece, kind: 'text', text, done: true },
+      );
+      return {
+        ...promptResult,
+        completed: promptResult.completed.then((result) => ({
+          ...result,
+          reply: { messageId, parentMessageId, parts },
+        })),
+      };
+    });
+    t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal }));
+    t.fake.enqueue(when === '没有文字' ? script().text('前序步骤的工作记录') : script().think('尚未交付的推理'));
+    t.fake.enqueue(script().text('已接收回报'));
+    await ask();
+    await idle(id, 2);
+    const child = await job(goal);
+    const readTexts = () =>
+      visibleAssistantMessages(t.app.services.assistant.transcript(child.childId, 0).entries)
+        .filter((m) => m.role === 'Assistant')
+        .map((m) => m.text);
+    expect.soft(child).toMatchObject({ outcome: Status.Completed, result: answer });
+    expect.soft((await messages())?.filter((m) => !m.outgoing).map((m) => m.content)).toEqual([received]);
+    if (when === '没有文字') return;
+    expect.soft(readTexts()).toEqual([answer]);
+    const before = t.app.services.assistant.transcript(child.childId, 0);
+    t.fake.replay(late);
+    t.fake.replay(late);
+    expect(t.app.services.assistant.transcript(child.childId, 0)).toEqual(before);
+    expect(readTexts()).toEqual([answer]);
+    expect((await messages())?.filter((m) => !m.outgoing).map((m) => m.content)).toEqual([received]);
+    expect(chat(id).usage.turns).toBe(2);
+  },
+);
+
+it('第十次来信来自独立会话时，停止原委派不继承这次往返次数', async () => {
+  const childId = await waitingChild();
+  const first = (await t.call(createConversationOp, {})).body.id;
+  const second = (await t.call(createConversationOp, {})).body.id;
+  for (let n = 1; n <= MAX_AUTO_PEER_TURNS; n++) {
+    const targetSessionId = n === MAX_AUTO_PEER_TURNS ? childId : n % 2 ? second : first;
+    t.fake.enqueue(script().callAppTool(Tool.SessionSend, { targetSessionId, message: `独立往返 ${n}` }));
+  }
+  const started = observed('独立往返已到达');
+  t.fake.enqueue(script().text('独立往返已到达').hang());
+  await ask(first);
+  await started;
+  const delegationId = (await job('等待补充')).id;
+  expect((await t.call(stopDelegationOp, { id, delegationId })).status).toBe(204);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted, result: null });
+  expect(chat(childId).busy).toBe(true);
+  expect((await messages())?.filter((m) => !m.outgoing)).toHaveLength(2);
+  await t.call(abortAssistantOp, { id: childId });
+  await idle(id, 3);
+  expect(await messages()).toHaveLength(3);
 });
