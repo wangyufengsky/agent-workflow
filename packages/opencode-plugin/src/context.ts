@@ -26,6 +26,7 @@ type Scope = Partial<ContextToolSizes> & {
   kind?: 'attempt' | 'assistant';
   ownerId?: string | null;
   recallTool?: string;
+  lastToolInput?: string;
   compaction?: Compaction;
 };
 type Estimate = {
@@ -240,7 +241,7 @@ async function transform(
           ratio: sample.ratio,
           toolDelta: cost.total - toolCost(previous.toolSizes, sample.ratio, previous.externalTokens).total,
         }
-      : undefined;
+      : { lastToolInput: unknownExternal ? null : (state.lastToolInput ?? null) };
   const fixedInput = cost.total + (user.system ? Math.ceil(bytes(user.system) / sample.ratio) : 0);
   const project = (boundary?: Compaction) =>
     projectWindow(messages, enabled ? usable : Infinity, tool, boundary, sent, fixedInput);
