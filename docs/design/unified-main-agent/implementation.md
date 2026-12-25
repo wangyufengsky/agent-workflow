@@ -25,7 +25,7 @@
 | U4 并行适配 | 对接 #334 个人工作台的 17 项操作，按项目限制委派 | [#341](https://github.com/wangyufengsky/agent-workflow/pull/341) 合入 `cc80c76f`，11 项检查通过 |
 | U5 侧栏 | 会话只查当天待办，进入工作台再聚合跨项目活动 | [#343](https://github.com/wangyufengsky/agent-workflow/pull/343) 合入 `69371611`，11 项检查通过 |
 | U5 本地交付 | 恢复确认当轮的工作区内编辑，验证后续审批和远端不变 | [#342](https://github.com/wangyufengsky/agent-workflow/pull/342) 合入 `d829f71c`，11 项检查通过 |
-| U5 正式工作 | 统一派发正式任务、计划、批次和定时工作时的项目定位 | 待合入 |
+| U5 正式工作 | 统一派发正式任务、计划、批次和定时工作时的项目定位 | [#344](https://github.com/wangyufengsky/agent-workflow/pull/344) 合入 `ee358b3c`，11 项检查通过 |
 | U5 旅程 | 复核歧义、协作、回传、压缩、授权及计量 | 待合入 |
 | U5 联合验收 | 主线复跑六题、产品旅程、升级与回退 | 待完成 |
 
