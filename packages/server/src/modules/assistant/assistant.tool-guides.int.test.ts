@@ -153,6 +153,8 @@ it('单查批量操作时区分附件与生成文件，由应用运行获批动�
 it('查看提交历史时可找到项目成员统计，但不会向无权读取团队数据的角色推荐', () => {
   const full = guides.describe('git-history', all);
   expect(full.guide).toContain('team_summary');
+  const counts = guides.search('team commits members contribution last 30 days', all).items[0];
+  expect(counts).toMatchObject({ name: 'team', description: expect.stringMatching(/team_summary.*project ID/i) });
   expect(guides.describe('team_summary', all).guide).toContain('show_chart');
   const stats = { ...all, visible: new Set(['team_summary']) };
   expect(guides.describe('team_summary', stats).guide).not.toContain('show_chart');

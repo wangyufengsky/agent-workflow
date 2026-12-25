@@ -80,7 +80,11 @@ test('批准回执、旧轮迟到片段和思考中的正确链接都不能代�
   const reply = () => reportReplies(entries, ['report']);
   assert.deepEqual(reply(), [link.slice(0, 15)]);
   assert.equal(linksToMember(reply().join(''), target), false);
-  entries.push(piece('report', 5, link.slice(15), 15));
+  // D104 实际只给第一段写入消息 ID，未归属本次回复的其他增量也不能拼进来。
+  entries.push(
+    { kind: TranscriptEntryKind.Text, seq: 5, ts: 5, partId: 'approval', data: { text: link, offset: link.length } },
+    { kind: TranscriptEntryKind.Text, seq: 6, ts: 6, partId: 'report', data: { text: link.slice(15), offset: 15 } },
+  );
   assert.deepEqual(reply(), [link]);
   assert.ok(linksToMember(reply().join(''), target));
 });

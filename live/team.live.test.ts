@@ -16,6 +16,7 @@ import {
   resolveInboxOp,
   ServerEventType,
   TeamPeriod,
+  teamSummaryOp,
   updateSettingsOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -23,6 +24,7 @@ import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { replyOf, toolCalls } from './assistant-evaluation.ts';
+import { completedOperations } from './assistant-tool-evidence.ts';
 import { approveReport, linksToMember, reportReplies } from './team-evidence.ts';
 import { ask, completed, verifiedReply } from './unified-turn.ts';
 
@@ -132,7 +134,23 @@ describe('@live 团队', () => {
       await writeFile(report, JSON.stringify({ model: TEST_MODEL, tools, reply }, null, 2));
 
       expect(tools.some((tool) => tool.endsWith('team_summary'))).toBe(true);
+      const { body: team } = await t.call(teamSummaryOp, { id: projectId, period: TeamPeriod.Last30Days });
+      const counts = completedOperations(entries, 'team_summary').filter((call) => call.input.id === projectId);
+      expect(counts.map((call) => call.output)).toContainEqual(
+        expect.objectContaining({
+          tip: team.tip,
+          ref: team.ref,
+          period: expect.objectContaining({ from: team.period.from, to: team.period.to }),
+          members: expect.arrayContaining([
+            expect.objectContaining({
+              name: 'Zhang San',
+              metrics: expect.objectContaining({ commits: 2 }),
+            }),
+          ]),
+        }),
+      );
       expect(reply).toContain('Zhang San');
+      expect(reply).toMatch(/\b2\b|[两二]次/);
     },
     TURN_TIMEOUT_MS,
   );

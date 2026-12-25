@@ -146,8 +146,12 @@ export async function approveReport(t: TestApp, db: DatabaseSync, id: string, ca
 }
 
 export function reportReplies(entries: readonly TranscriptEntry[], replyIds: string[]) {
-  const text = entries.filter(
-    (e) => e.kind === TranscriptEntryKind.Text && e.messageId && replyIds.includes(e.messageId),
+  // 一个正文片段的后续增量按 partId 归属，只有开头一定带原生消息 ID。
+  const parts = new Set(
+    entries.flatMap((e) =>
+      e.kind === TranscriptEntryKind.Text && e.messageId && replyIds.includes(e.messageId) ? [e.partId] : [],
+    ),
   );
+  const text = entries.filter((e) => e.kind === TranscriptEntryKind.Text && parts.has(e.partId));
   return visibleAssistantMessages(text).map((message) => message.text);
 }

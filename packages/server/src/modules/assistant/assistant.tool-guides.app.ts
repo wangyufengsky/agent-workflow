@@ -219,7 +219,8 @@ export const APP_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'team',
-    description: 'Git commit statistics by team member over a period',
+    description:
+      'Git commit statistics by team member over a period. Use team_summary with the project ID, without opening the repository.',
     aliases:
       '团队统计 团队情况 成员提交 代码贡献 成员趋势 贡献统计 团队活动 代码量 提交数 提交次数 各作者 贡献者 contributions contributors commits authors',
     tools: [teamSummaryOp, teamMemberOp, teamCommitsOp],
