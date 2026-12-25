@@ -76,7 +76,7 @@ export function functionalTestMcpTools(service: FunctionalTestsService) {
       input: functionalTestReadSchema,
       output: functionalTestSnapshotSchema,
       description:
-        'Read saved case versions, prerequisite keys, environments, executions, evidence and reports. On linked retests, inheritedChecks contains original probe definitions without their old verdicts. Filter by runId, caseId, step or event sequence after to inspect exact evidence. Read serviceId, moduleId, failed assertion and serviceLog in step events to locate failures. Use before environment preparation or when resuming an interrupted write.',
+        'Use {} for the current task snapshot, including saved cases and reports. All filters are optional. Omit runId until test_environment_prepare returns a real ID. Filter by runId, caseId, step or event sequence after to inspect exact evidence or resume an interrupted write. Check serviceId, moduleId, failed assertion and serviceLog in step events. On retest inheritedChecks holds prerequisite definitions, not verdicts.',
       handler: (input, { attempt }) => {
         if (attempt.taskId === null) throw new AppError(ErrorCode.McpToolNotAllowed);
         return service.read(attempt.taskId, input);

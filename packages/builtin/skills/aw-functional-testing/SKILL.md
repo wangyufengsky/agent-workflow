@@ -9,7 +9,7 @@ Read `get_task_context` for the phase and scope, then `get_submission_guide` for
 
 ## Author
 
-Tie each case to a user requirement or applicable contract. Include title, requirement, preconditions, data, ordered steps and assertion basis. Cover main, error, boundary and persistence cases. If the current implementation is your only source, mark the behavior as inferred rather than confirmed acceptance. Save each case as soon as it is usable with `test_case_save`. Omit `requires` for ordinary service readiness. Use it only for additional case-specific checks, with bare keys such as `"rates_ping"`. Put the probe path and expected HTTP status in `preconditions`. Preserve a missing business rule as a clarification, and continue with independent cases.
+Tie each case to a user requirement or applicable contract. Include title, requirement, preconditions, data, ordered steps and assertion basis. Cover main, error, boundary and persistence cases. If the current implementation is your only source, mark the behavior as inferred rather than confirmed acceptance. Save each case as soon as it is usable with `test_case_save`. Its receipt confirms the saved ID and version. Finish authoring with `submit_result` once all cases are saved. Omit `requires` for ordinary service readiness. Use it only for additional case-specific checks, with bare keys such as `"rates_ping"`. Put the probe path and expected HTTP status in `preconditions`. Preserve a missing business rule as a clarification, and continue with independent cases.
 
 Read member IDs from `task.functionalTest.compoundLaunch.plan`. HTTP steps, cleanup and probes accept serviceId; omission and browser steps use the primary service. Preserve IDs on import, correction and retest.
 
@@ -26,7 +26,7 @@ Save cases with `test_case_save`, setting `source.attachmentId`, `source.locatio
 
 ## Prepare
 
-1. Read saved `requires` and `inheritedChecks` with `test_run_read`.
+1. Read saved `requires` and `inheritedChecks` with `test_run_read({})`. Omit optional filters you do not have.
 2. For an external URL, moduleLaunch or compoundLaunch, omit launch. For a compound inspect environment.services for member readiness, working directory, JDK and masked logs. The runner assigns ports and injects only declared endpoints. Cite the failed member and observed mismatch.
 3. With no pinned launch, use the applicable preview setting or inspect AGENTS.md/agents.md, module instructions, linked runbooks, manifests, source and runtime configuration. For Java/IDEA call `test_ide_configurations` even if .idea is absent in the worktree. Verify the service main, JDK, module, working directory, PORT support and readiness path. Resolve ambiguous targets and unsupported options; record blockers.
 4. For a discovered local launch pass directory, source, script and readyPath. Paths are worktree-relative (e.g. directory "module/src", source "module/src/Server.java"). Use an existing Node service script, Maven spring-boot:run, Gradle bootRun, or java-main. Spring/Node profile test or qa must match repository evidence. For java-main use mainClass, optional javaVersion and Maven includeProvided; source is the module build file or standalone .java. It uses PORT or server.port. Cite the selected documents and entry.

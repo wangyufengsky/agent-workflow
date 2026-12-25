@@ -160,6 +160,13 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
       ],
     };
     const first = await must(author, McpToolName.TestCaseSave, definition);
+    const saved = await must(author, McpToolName.TestRunRead, {});
+    expect(saved).toMatchObject({ cases: [{ id: first.id, version: 1 }], runs: [], executions: [] });
+    const directory = await mcp.listTools();
+    const reader = directory.tools.find((entry) => entry.name.endsWith(McpToolName.TestRunRead));
+    expect(reader?.description).toContain('{}');
+    expect(reader?.description).toMatch(/omit.*runId/i);
+    expect((await must(author, McpToolName.GetSubmissionGuide)).instructions).toMatch(/test_case_save.*submit_result/i);
     const probe = { key: 'GET', path: '/health', expectedStatus: 200 };
     const failedCase = await must(author, McpToolName.TestCaseSave, {
       ...definition,
@@ -248,6 +255,13 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     const environment = next(FUNCTIONAL_TEST_NODE.Environment);
     await must(author, McpToolName.SubmitResult, { summary: '已保存用例' });
     expect((await call(environment, McpToolName.TestIdeConfigurations)).body.code).toBe(ErrorCode.McpToolNotAllowed);
+    const guide = await must(environment, McpToolName.GetSubmissionGuide);
+    expect(guide.instructions).toMatch(/test_run_read.*\{\}/);
+    const readyToPrepare = await must(environment, McpToolName.TestRunRead, {});
+    expect(readyToPrepare).toMatchObject({
+      cases: expect.arrayContaining([expect.objectContaining({ id: failedCase.id, requires: ['GET'] })]),
+      runs: [],
+    });
     const refused = await call(environment, McpToolName.TestEnvironmentPrepare, {
       launch: { directory: '.', source: 'package.json', script: 'dev', readyPath: '/' },
     });
