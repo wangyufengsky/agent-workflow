@@ -29,6 +29,8 @@ export const nativeToolCall = (event: Display) => event[native] ?? event;
 
 type Call = {
   verified?: VerifiedAppCall | null;
+  /** 仅授权通过、业务参数校验失败。不能用于执行、历史补发或构造成功回执。 */
+  invalid?: Omit<VerifiedAppCall, 'input'>;
   running?: AppToolEvent;
   terminal?: AppToolEvent;
   displayed?: Display;
@@ -47,7 +49,7 @@ function start(source: AppToolEvent, identity: Identity): Display {
   return { ...event, status: S.Running, ...identity, [native]: source };
 }
 
-function matches(event: AppToolEvent, call: VerifiedAppCall) {
+function matches(event: AppToolEvent, call: Omit<VerifiedAppCall, 'input'>) {
   const { name, args, [MCP_SESSION_ARG]: sessionId, [MCP_CALL_ARG]: callId, ...rest } = event.input;
   return (
     name === call.name &&
@@ -152,12 +154,12 @@ export function createAppToolProjection({
     }
     if (!terminal) return;
     const { tool, input, messageId, partId, callId } = call.displayed;
+    const samePart = messageId === terminal.messageId && partId === terminal.partId;
     const linked =
       verified &&
       tool === MCP_ASSISTANT_TOOL_PREFIX + verified.name &&
       isDeepStrictEqual(input, verified.input) &&
-      messageId === terminal.messageId &&
-      partId === terminal.partId &&
+      samePart &&
       matches(terminal, verified);
     session.calls.delete(callId);
     session.finished.add(callId);
@@ -165,9 +167,13 @@ export function createAppToolProjection({
       emit(owner.conversationId, { ...terminal, tool, input });
     } else {
       // 拒绝或身份不匹配时不把外层成功回执当成业务成功，也不传播无关结果。
+      const invalid = call.invalid;
       emit(owner.conversationId, {
         ...call.displayed,
         status: S.Error,
+        ...(samePart && terminal.status === S.Error && invalid && matches(terminal, invalid)
+          ? { validationTool: MCP_ASSISTANT_TOOL_PREFIX + invalid.name }
+          : {}),
         error: terminal.error ?? 'Application tool identity could not be verified',
       });
     }
@@ -262,9 +268,11 @@ export function createAppToolProjection({
         if (state.verified === undefined) state.verified = binding(call);
       });
     },
-    rejected(ref: AppCallRef) {
+    rejected(ref: AppCallRef, invalid?: Pick<VerifiedAppCall, 'name' | 'args'>) {
       update(ref, (state) => {
-        if (state.verified === undefined) state.verified = null;
+        if (state.verified !== undefined) return;
+        state.verified = null;
+        if (invalid && isDeferred(invalid.name)) state.invalid = { ...ref, ...invalid };
       });
     },
     stop,
