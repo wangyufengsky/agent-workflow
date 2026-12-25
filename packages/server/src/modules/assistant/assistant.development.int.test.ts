@@ -894,6 +894,7 @@ it('主会话在确认后首次绑定，重启后保留上下文和原会话，�
   const { id } = (await app.call(createConversationOp, { projectId })).body;
   propose();
   await send(id, requestTitle);
+  expect(app.fake.prompts.at(-1)?.system).toMatch(/project files.*suggest_development before file or shell tools/);
   expect((await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
   await app.close();
   app = await createTestApp({ dataDir: app.dataDir });

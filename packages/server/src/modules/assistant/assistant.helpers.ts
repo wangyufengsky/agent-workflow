@@ -260,7 +260,7 @@ export function helperTools(deps: HelperToolDeps): AssistantTool[] {
     {
       name: AssistantToolName.SuggestDevelopment,
       description:
-        'Prepare a read-only proposal before editing project code. Prefer direct work. Omit unspecified options so the app chooses the workspace. Ask for confirmation in chat using the returned plan, then stop.',
+        'Propose a change to a project file before inspecting the repository. Prefer direct work. Omit unspecified options so the app chooses the workspace. Ask for confirmation in chat using the returned plan, then stop.',
       input: suggestDevelopmentInputSchema,
       handler(input, { conversation }) {
         return conversations.suggestDevelopment(conversation.id, suggestDevelopmentInputSchema.parse(input));
