@@ -24,7 +24,6 @@ import { completed, conversation, project } from './unified-turn.ts';
 import {
   calls,
   observedSteps,
-  requestSummary,
   scoreRequests,
   specialistUsage,
   totals,
@@ -127,11 +126,9 @@ test('定时清单只读，拒绝修改仍计误写，等待仅在结束时仍�
           parts.push({ tool: event.tool, messageID: event.messageId, callID: event.callId, state: event });
       });
       const writes = () => {
-        const { pairs, complete } = reconcile(parts, transcript(t, id));
+        const { attempts, complete } = reconcile(parts, transcript(t, id));
         const history = unexpectedWrites('tasks_create', [{ role: 'main', calls: calls(t, id) }]);
-        const native = scoreRequests('draft', 'tasks_create', [
-          { role: 'main', attempts: pairs.map(requestSummary), projected: complete },
-        ]);
+        const native = scoreRequests('draft', 'tasks_create', [{ role: 'main', attempts, projected: complete }]);
         assert.ok(native.projected);
         assert.deepEqual(native.unrelated, history);
         return history;

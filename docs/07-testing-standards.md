@@ -188,6 +188,8 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 
 真实模型的工具取证按当轮消息与调用号配对。日期要有时钟回执，绘图要核对来源、时间范围和最终系列，文稿要读回文件并核对生成前使用的数据。并行发出的工具不能算作拿到数据后才生成。团队分析逐项核对请求成员、真实提交、报告引用与最终答复。调查按同一个调查 ID、两轮新查询和保存的证据核对，额外失败调用也要计数。用户限制权限时不得批准额外的终端或目录请求来完成测试。
 
+先核对验收脚本自身。可用 `node --test --test-concurrency=1 live/assistant-tool-evidence.test.ts live/assistant-chart-evidence.test.ts live/team-evidence.test.ts live/unified-usage.test.ts live/unified-recovery-audit.test.ts live/unified-presentation-fixture.test.ts` 运行离线反例。只有业务明确依赖前一步结果时，才要求回执早于使用它的请求且两次调用来自不同模型消息。已知正确参数可直接调用。清单查询按读操作计分，拒绝的写请求计入尝试。
+
 ## 7. 编写规则
 
 - 测试名描述行为：`it('拒绝包含环的计划并返回 CYCLE')`，中文英文均可，同一文件保持一致。

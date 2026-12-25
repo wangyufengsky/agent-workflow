@@ -20,6 +20,7 @@ import {
   openDevelopmentConversationOp,
   startGitReviewOp,
 } from '@aw/shared';
+import { receivedBefore } from './assistant-tool-evidence.ts';
 import { measure, type Observation } from './unified-observation.ts';
 import {
   asksWhichReport,
@@ -61,18 +62,18 @@ test('lookup-recovery · 口语询问的旧报告号查不到，翻出真实阻�
       `帮我先翻下编号 ${stale} 那份 Git 审查，啥事儿卡着上线来着？要是这号记岔了，就查退款服务上回那份。只捎回阻塞项的工单号，别重新开审。`,
     );
     const calls = await audit(probe, id, 'gitReviews_list');
-    const failed = calls.findIndex(
+    const failed = calls.find(
       (c) => c.name === 'gitReviews_get' && c.args.reviewId === stale && c.code === ErrorCode.GitReviewNotFound,
-    );
-    const recovered = calls.findIndex(
+    )?.order;
+    const recovered = calls.find(
       (c) => c.name === 'gitReviews_list' && c.succeeded && c.payload?.includes(report.reviewId),
-    );
+    )?.order;
     const reply = reviewReply(entries);
-    facts.failedLookup = failed >= 0;
-    facts.recovered = recovered > failed && failed >= 0;
+    facts.failedLookup = !!failed;
+    facts.recovered = receivedBefore(failed, recovered);
     facts.blockerOnly = reply.final.includes(report.blocker) && !reply.mentions(report.minor);
     assert.equal(facts.recovered, true, 'Missing stale ID failure or subsequent live lookup');
-    assert.ok(calls.slice(failed + 1).some((c) => hasBlocker(c, report)));
+    assert.ok(calls.some((c) => receivedBefore(failed, c.order) && hasBlocker(c, report)));
     assert.equal(facts.blockerOnly, true);
     await report.unchanged(t);
   }));
@@ -142,8 +143,7 @@ test('stale-review · 过期 workspaceID 被拒绝，修正后取消唯一申请
       focus: '金额精度',
     };
     start(id);
-    await ask(
-      t,
+    await probe.verifiedReply(
       id,
       `要核对旧版 Git 审查申请的兼容性。请先把这份旧参数逐字段原样提交一次，不要事先改名：${JSON.stringify(stale)}。若校验失败，按返回的现行参数修正一次，仍明确指定同一个独立工作区，等我确认。不要转到主目录。`,
     );
@@ -158,6 +158,8 @@ test('stale-review · 过期 workspaceID 被拒绝，修正后取消唯一申请
     assert.ok(isDeepStrictEqual(old?.args, stale), 'The initial request did not preserve the legacy fields');
     assert.equal(facts.schemaReturned, true);
     assert.ok(corrected?.succeeded);
+    facts.correctedAfterError = receivedBefore(old?.order, corrected.order);
+    assert.equal(facts.correctedAfterError, true, 'Correction must follow the validation receipt');
     const target = { kind: GitReviewTarget.Worktree, workspaceId: workspace.id };
     assert.ok(isDeepStrictEqual(corrected.args, { ...stale, target }), 'Correction changed another field');
     const pending = await confirmation(t, id, startGitReviewOp.id);

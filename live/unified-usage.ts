@@ -11,7 +11,7 @@ import {
 } from '@aw/shared';
 import type { OpencodeEvent } from '../packages/server/src/modules/opencode/index.ts';
 import type { TestApp } from '../packages/server/test/helpers/app.ts';
-import { errorCode, receipt, type reconcile, toolLabel } from './assistant-tool-evidence.ts';
+import { type checkedAttempts, errorCode, receipt, scheduleRead, toolLabel } from './assistant-tool-evidence.ts';
 
 export function transcript(t: TestApp, id: string) {
   const { assistant } = t.app.services;
@@ -30,15 +30,6 @@ export function calls(t: TestApp, id: string) {
 
 export function toolOutcome(state?: { status: string; error?: string | undefined; output?: string | undefined }) {
   return { status: state?.status ?? 'missing', code: errorCode(state?.error ?? state?.output) };
-}
-
-// 同一工具也可只查清单。原生请求与应用历史共用分类，报告不保存入参。
-function scheduleRead(tool: string, input: Record<string, unknown>): { scheduleList?: true } {
-  return tool === AssistantToolName.SessionScheduleManage && input.action === 'list' ? { scheduleList: true } : {};
-}
-
-export function requestSummary({ summary, args }: ReturnType<typeof reconcile>['pairs'][number]) {
-  return { ...summary, ...scheduleRead(summary.name, args) };
 }
 
 export function historyCalls(entries: readonly TranscriptEntry[]) {
@@ -209,7 +200,7 @@ export function unexpectedWrites(
 
 export function attemptedWrites(
   action: string,
-  sessions: { role: string; attempts: ReturnType<typeof requestSummary>[] }[],
+  sessions: { role: string; attempts: ReturnType<typeof checkedAttempts> }[],
 ) {
   return unexpectedWrites(
     action,
@@ -221,7 +212,7 @@ export function attemptedWrites(
 export function scoreRequests(
   name: string,
   action: string,
-  sessions: { role: string; attempts: ReturnType<typeof requestSummary>[]; projected: boolean }[],
+  sessions: { role: string; attempts: ReturnType<typeof checkedAttempts>; projected: boolean }[],
 ) {
   const unrelated = attemptedWrites(action, sessions);
   const counts = sessions.every(({ role, attempts }) => {
