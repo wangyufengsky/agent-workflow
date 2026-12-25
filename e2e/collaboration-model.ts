@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage } from 'node:http';
-import { MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
+import { AssistantToolName, MCP_APP_CALL, MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
 import {
   answer,
   file,
@@ -24,6 +24,7 @@ export const question = '是否也启用部分退款？';
 export const decision = '包含部分退款';
 export const inspect = '请在浏览器的地区栏填入上海。';
 export const reply = '已按要求填写地区。';
+export const ready = '退款任务已通过验证，可以检查改动并合并。';
 export const receipt = (commit: string) => `退款任务已合并到 main，提交 ${commit.slice(0, 12)}。`;
 
 type Message = { role: string; content: unknown; tool_calls?: { function: { name: string } }[] };
@@ -31,6 +32,9 @@ type Input = { model: string; stream: boolean; messages: Message[]; tools?: { fu
 type Context = { projectId: string; workflowId: string };
 type Completion = string | { name: string; args: Record<string, unknown> };
 const assistant = (name: string) => MCP_ASSISTANT_TOOL_PREFIX + name;
+const spawn = assistant(AssistantToolName.SessionSpawn);
+const call = assistant(MCP_APP_CALL);
+const operation = (name: string, args: Record<string, unknown>): Completion => ({ name: call, args: { name, args } });
 const submit = (name: string) => MCP_TOOL_PREFIX + name;
 
 async function readInput(req: IncomingMessage): Promise<Input> {
@@ -46,6 +50,7 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId }: Con
   const text = JSON.stringify(messages[user]?.content ?? '');
   // 只有收到这次任务的已交付快照，才向原讨论回送其中的提交号。
   const snapshot = text.replaceAll('\\"', '"').split('Task snapshot:').at(-1);
+  if (snapshot?.includes(requirement) && snapshot.includes('"status": "review"')) return ready;
   if (snapshot?.includes(requirement) && snapshot.includes('"status": "completed"')) {
     const delivery = snapshot.split('"delivery":')[1];
     if (delivery?.includes('"targetBranch": "main"')) {
@@ -77,31 +82,28 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId }: Con
         return { name: submit(McpToolName.SubmitResult), args: { summary: '已修改退款开关。' } };
     }
   }
-  if (text.includes(prompt) && available(assistant('delegate_work'))) {
+  if (text.includes(prompt) && available(spawn) && available(call)) {
     const goal = jobs[step]?.goal;
-    if (goal) return { name: assistant('delegate_work'), args: { goal, expected: '检查结论', role: 'readonly' } };
+    if (goal) return { name: spawn, args: { goal, expectedOutput: '检查结论', role: 'readonly' } };
     if (step === 2)
-      return {
-        name: assistant('knowledge_ask'),
-        args: { projectId, question: inquiry, sources: { code: true, docs: true, database: false, web: false } },
-      };
-    if (step === 3) return { name: assistant('decks_create'), args: { projectId, brief: subject, materials: [] } };
-    if (step === 4)
-      return { name: assistant('tasks_create'), args: { projectId, workflowId, requirement, baseBranch: 'main' } };
+      return operation('knowledge_ask', {
+        projectId,
+        question: inquiry,
+        sources: { code: true, docs: true, database: false, web: false },
+      });
+    if (step === 3) return operation('decks_create', { projectId, brief: subject, materials: [] });
+    if (step === 4) return operation('tasks_create', { projectId, workflowId, requirement, baseBranch: 'main' });
     return '已发起两项核查和知识问答，请确认 PPT 和任务。';
   }
   if (!available('edit')) {
     const child = jobs.find(({ goal }) => text.includes(goal));
     if (child) return child.result;
   }
-  if (text.includes(inspect) && available(assistant('browser_read'))) {
-    if (!step) return { name: assistant('browser_read'), args: {} };
+  if (text.includes(inspect) && available(call)) {
+    if (!step) return operation('browser_read', {});
     if (step === 1 && response.includes('地区'))
-      return {
-        name: assistant('assistant_actBrowser'),
-        args: { action: { kind: 'type', ref: 'e1', clear: true, text: '上海' } },
-      };
-    if (requested.includes(assistant('assistant_actBrowser'))) return reply;
+      return operation('assistant_actBrowser', { action: { kind: 'type', ref: 'e1', clear: true, text: '上海' } });
+    if (step === 2 && requested.every((name) => name === call)) return reply;
   }
   return '已收到本项协作的结果。';
 }

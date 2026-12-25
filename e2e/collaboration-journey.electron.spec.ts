@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { CollaborationDTO } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { desktop, handoff, projects, restoreSettings } from './collaboration-desktop.ts';
-import { collaborationModel, decision, jobs, prompt, question, receipt } from './collaboration-model.ts';
+import { collaborationModel, decision, jobs, prompt, question, ready, receipt } from './collaboration-model.ts';
 import { amended, citeAndAsk, editSlide, expectDraft, summary } from './collaboration-samples.ts';
 
 type Session = Awaited<ReturnType<typeof desktop>>;
@@ -185,6 +185,10 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await tab('协作').click();
     await rows.filter({ hasText: task.key }).click();
     await expect(panel('任务详情').getByRole('button', { name: '合并到 main' })).toBeVisible({ timeout: 90000 });
+    // 直接开发的父会话处理待合并通知时仍持有 main。核实通知到达与回合结束，再向同一目录交付。
+    const busy = async () => (await current.read(`/assistant/conversations/${a}`)).busy;
+    await expect(messages.getByText(ready, { exact: true })).toHaveCount(1);
+    await expect.poll(busy).toBe(false);
     const delivery = panel('任务详情').getByTestId('result-card');
     await expect(delivery.getByRole('button', { name: 'refund.cjs' })).toBeHidden();
     await delivery.getByText('查看交付详情', { exact: true }).click();
@@ -208,8 +212,7 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     expect(answers).toHaveLength(1);
     await expect(taskCard).toContainText('已完成 2 / 2 步');
     await shot('delivered');
-    // 任务已交付时，助手可能还在处理待合并通知。等原讨论真正收到交付结果，避免重启时仍在发送。
-    const busy = async () => (await current.read(`/assistant/conversations/${a}`)).busy;
+    // 交付回执也要在原讨论落地后才重启。
     evidence.busyBeforeReceipt = await busy();
     await expect(messages.getByText(receipt(commit), { exact: true })).toHaveCount(1);
     await expect.poll(busy).toBe(false);
