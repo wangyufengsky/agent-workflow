@@ -1,6 +1,6 @@
 import type { ContextToolSizes } from '../contracts/api/context.ts';
 import { DEFAULT_BYTES_PER_TOKEN, MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from './limits.ts';
-import { hasModelContent, type Messages } from './messages.ts';
+import { hasModelContent, hasModelPart, type Messages } from './messages.ts';
 
 export { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from './limits.ts';
 export const SUMMARY_LABEL = '[AW prior work]\n';
@@ -92,7 +92,7 @@ export function isOverflow(
       : 0;
   if (!previous) {
     // 账单只度量上次发送的输入。最后一条回复、同一步的工具结果和截图在下一请求才进入上下文。
-    const added = messages.slice(last).filter(hasModelContent);
+    const added = messages.slice(last);
     return used + Math.ceil((historyBytes(added) + systemDelta) / DEFAULT_BYTES_PER_TOKEN) >= usableContext;
   }
   const size = historySize(messages);
@@ -119,9 +119,12 @@ export function historySize(messages: Messages) {
     media += IMAGE_TOKEN_ESTIMATE;
     return bytes({ ...file, url: '' });
   }
-  for (const { info, parts } of messages) {
+  for (const message of messages) {
+    if (!hasModelContent(message)) continue;
+    const { info, parts } = message;
     dialogue += bytes(info.role);
     for (const p of parts) {
+      if (!hasModelPart(info.role, p)) continue;
       if (p.type === 'tool' && p.state.status === 'completed') {
         dialogue += bytes([p.tool, p.callID, p.state.input, p.metadata]);
         toolOutput += bytes(p.state.output);
