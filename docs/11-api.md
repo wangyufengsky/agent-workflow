@@ -947,7 +947,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | POST /assistant/collaborations/decks | `assistant.createDeckFromConversation` 传 `{ source: { id, seq? }, deck }`。deck 复用 PPT 创建输入，201 返回原 PPT 详情 | 写 |
 | GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色、是否隔离（isolated）、workspaceId / workspaceReleased 与当前结果。`direct: true` 表示单独绑定目标项目主目录。`session_spawn` 委派返回 targetProjectId | 读 |
 | POST C/delegations | 保留同项目管理操作，不向模型公开。跨项目创建经 `session_spawn`。跨项目写入及未绑定工作区时直接写主目录每次单独确认。定位和审批来源由服务端生成，管理入口不接受覆盖。requestId、目标、预期、所选资料与附件、角色、是否隔离（Build 同工作区默认共享，传 isolated: true 可选独立工作树）和允许写入。201 返回委派 | 写（跨项目写为高风险） |
-| POST C/delegations/stop | 指定 delegationId 只停止当前会话的一项直属委派。省略时一次确定范围，沿委派树停止所有准备中、排队和运行的后代，穿过已结束的中间节点。准备中的请求保留已中止的记录，复用 requestId 不会再次派发。只释放本次取消新建的隔离目录，清理受阻时保留用户内容并返回 409 ASSISTANT_WORKSPACE_BUSY。成功返回 204，不影响之后发起的新工作 | 写 |
+| POST C/delegations/stop | 指定 delegationId 只停止当前会话的一项直属委派。两种停止均只撤回对应委派的请求，不中止子会话正在处理的独立来信或定时提醒。省略时一次确定范围，沿委派树停止所有准备中、排队和运行的后代，穿过已结束的中间节点。准备中的请求保留已中止的记录，复用 requestId 不会再次派发。只释放本次取消新建的隔离目录，清理受阻时保留用户内容并返回 409 ASSISTANT_WORKSPACE_BUSY。成功返回 204，不影响之后发起的新工作 | 写 |
 | GET C/delegations/:delegationId/changes | 列出独立子树相对 `baseSha` 的全部改动，包含已提交、未提交及未跟踪文件与逐文件统计。返回来源分支、提交和 `target`（项目、工作区、目录、分支、提交），通过预检后提供 `revision`。`blocked` 可为 busy、scope、unavailable、conflict、present 或空。共享工作区不可合回 | 读 |
 | POST C/delegations/:delegationId/apply | 提交预览的 `target: {projectId, workspaceId}` 与 `revision`。跨项目或原目标为项目主目录且无工作区 ID 时，显式传 `workspaceId: null`。仅旧的同项目原工作区调用可同时省略 target 和 revision。锁内复核权限、归属、分支、占用、改动和 `git apply --check`。原目录失效或冲突时拒绝。返回 `{ appliedFiles, released, empty }`。`release: true` 时尝试清理，若发现未合回的资料或新占用则 `released: false` | 写 |
 | POST C/delegations/:delegationId/discard | 丢弃并强制移除独立子会话的专属工作树。共享工作区、切换分支、活动终端、运行中的会话或后代均会阻止清理。成功返回 204 | 写 |

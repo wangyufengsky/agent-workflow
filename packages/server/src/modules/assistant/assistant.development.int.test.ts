@@ -15,6 +15,7 @@ import {
   ErrorCode,
   getConversationOp,
   getEnvironmentOp,
+  getModelSlotsOp,
   DevelopmentWorkspaceKind as Kind,
   listDevelopmentAgentsOp,
   listDevelopmentWorkspacesOp,
@@ -23,6 +24,7 @@ import {
   openDevelopmentConversationOp,
   PermissionMode,
   DevelopmentRole as Role,
+  RuntimeStatus,
   releaseDevelopmentWorkspaceOp,
   replyAssistantPermissionOp,
   ServerEventType,
@@ -751,6 +753,69 @@ it.each(['原版', '重选', '撤权'])('同意开发方案时同名包只保留
   expect(app.fake.toolCalls.at(-2)?.result).toMatchObject({ skills: [{ name, version: 1 }] });
   expect(app.fake.toolCalls.at(-1)?.result).toMatchObject({ content: chooseNew ? 'REPLACEMENT' : 'ORIGINAL' });
   expect(app.fake.prompts.at(-1)?.system).not.toContain(chooseNew ? 'ORIGINAL' : 'REPLACEMENT');
+});
+
+it.each([Kind.Direct, Kind.Isolated])('确认开发后在创建前停止，保留原会话且不新建分支 %s', async (workspace) => {
+  const { project, repo } = await addProject(app);
+  const { id } = (await app.call(createConversationOp, {})).body;
+  const branch = 'fix/title';
+  const before = await readHead(repo.path);
+  propose({ projectId: project.id, workspace, branch });
+  await send(id, requestTitle);
+  const assistant = app.app.services.assistant;
+  const original = assistant.contextSource(id);
+  // 建工作区需先取得仓库锁并异步核对检出。同一轮事件中停止，此时 Git 还未开始创建。
+  const pending = assistant.send({ ...message(id), text: '好的，开始吧！' });
+  const [stopped] = await Promise.all([
+    assistant.abort(id),
+    expect(pending).rejects.toMatchObject({ code: ErrorCode.AssistantBusy }),
+  ]);
+  expect.soft(await readHead(repo.path)).toEqual(before);
+  expect.soft(await repo.git('branch', '--list', branch)).toBe('');
+  expect.soft(await listWorktrees(repo.path)).toHaveLength(1);
+  expect.soft(stopped).toMatchObject({ projectId: null, busy: false, queuePosition: null });
+  expect.soft(stopped.workspace).toBeUndefined();
+  expect.soft(stopped.agent).toBeUndefined();
+  expect.soft(assistant.contextSource(id)).toEqual(original);
+  expect((await app.call(listDevelopmentWorkspacesOp, { projectId: project.id })).body.items).toEqual([]);
+  expect((await app.call(getModelSlotsOp, {})).body).toMatchObject({ inUse: 0, queued: 0 });
+  expect(app.fake.prompts).toHaveLength(1);
+  await send(id, '先讨论一下标题');
+  expect(app.fake.prompts.at(-1)).toMatchObject({ sessionId: original.sessionId, directory: original.directory });
+});
+
+it.each(['立即', '稍后'])('确认开发后在创建前断线，%s重连只处理独立提醒', async (when) => {
+  const { project, repo } = await addProject(app);
+  const { id } = (await app.call(createConversationOp, { projectId: project.id })).body;
+  propose({ workspace: Kind.Isolated, branch: 'fix/reconnect' });
+  await send(id, requestTitle);
+  const assistant = app.app.services.assistant;
+  const reconnect = () => {
+    app.fake.reconnect();
+    app.app.events.publish({
+      type: ServerEventType.RuntimeUpdated,
+      data: {
+        status: RuntimeStatus.Ready,
+        path: 'opencode',
+        version: '1.19.0',
+        url: 'http://localhost',
+        startedAt: 1,
+        offline: false,
+      },
+    });
+  };
+  const pending = assistant.send({ ...message(id), text: '好' });
+  assistant.deliverInternalMessage(id, '独立提醒', { kind: 'schedule', sourceId: 'daily' });
+  app.fake.crash();
+  if (when === '立即') reconnect();
+  await expect(pending).rejects.toMatchObject({ code: ErrorCode.AssistantBusy });
+  if (when === '稍后') reconnect();
+  await app.fake.settled();
+  expect(await listWorktrees(repo.path)).toHaveLength(1);
+  expect(assistant.get(id).workspace).toBeUndefined();
+  expect(app.fake.prompts).toHaveLength(2);
+  expect(app.fake.prompts.at(-1)?.text).toContain('独立提醒');
+  expect(app.fake.prompts.at(-1)?.system).toContain('Source: app');
 });
 
 it('主会话在确认后首次绑定，重启后保留上下文和原会话，默认只在本地修改', async () => {
