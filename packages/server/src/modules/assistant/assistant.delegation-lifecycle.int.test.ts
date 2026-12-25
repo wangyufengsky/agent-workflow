@@ -13,6 +13,7 @@ import {
   deleteConversationOp,
   ErrorCode,
   getDelegationChangesOp,
+  getModelSlotsOp,
   DevelopmentWorkspaceKind as Kind,
   listCollaborationsOp,
   listConfirmationsOp,
@@ -142,6 +143,7 @@ it('单槽两项只读工作共用父目录，追问和另一结果合并到一�
   expect(await job('查入口')).toMatchObject({ result: '入口证据 A', outcome: Status.Completed });
   expect(await job('查契约')).toMatchObject({ result: '契约证据 B', outcome: Status.Completed });
   expect(await messages()).toHaveLength(6);
+  expect((await t.call(getModelSlotsOp, {})).body).toEqual({ inUse: 0, queued: 0, limit: 1 });
   expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
 });
 

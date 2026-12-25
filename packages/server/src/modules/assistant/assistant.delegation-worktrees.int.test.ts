@@ -86,6 +86,13 @@ async function evidence(directory: string) {
 }
 
 it('从父实际提交派生，未提交和未跟踪文件不带入；预检冲突和应用均不碰旁支、主目录或子树暂存区', async () => {
+  // 即使原仓库有可写远端，解决冲突和应用也只能改变选定的父工作区。
+  const remote = join(app.dataDir, 'origin.git');
+  await git(root, 'clone', '--bare', root, remote);
+  await git(root, 'remote', 'add', 'origin', remote);
+  const refs = () => git(remote, 'for-each-ref', '--format=%(refname) %(objectname)');
+  const initialRefs = await refs();
+  expect(initialRefs).toContain('refs/heads/main ');
   const other = (await open()).workspace.directory;
   const parent = await open();
   const current = parent.workspace.directory;
@@ -116,6 +123,7 @@ it('从父实际提交派生，未提交和未跟踪文件不带入；预检冲�
     error: { code: ErrorCode.GitCommandFailed },
   });
   expect(await read(current, 'shared.txt')).toBe('WB pending\n');
+  expect(await refs()).toBe(initialRefs);
   expect(existsSync(join(current, 'new.txt'))).toBe(false);
   await write(current, 'shared.txt', 'WB committed\n');
   const confirmed = selection((await app.call(getDelegationChangesOp, ref)).body);
@@ -130,6 +138,7 @@ it('从父实际提交派生，未提交和未跟踪文件不带入；预检冲�
   expect(await read(current, 'new.txt')).toBe('unstaged');
   expect(await read(current, 'private.txt')).toBe('not part of HEAD');
   expect(await Promise.all([root, other, job.directory].map(evidence))).toEqual(before);
+  expect(await refs()).toBe(initialRefs);
 });
 
 it('重启后以原来源核对同路径替换、工作区释放，保留子树差异且不回落主目录', async () => {
