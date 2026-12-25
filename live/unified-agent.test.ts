@@ -29,34 +29,37 @@ import { refreshReview, workspaceReview } from './unified-reviews.ts';
 import { approve, ask, confirmation, conversation, idle, project } from './unified-turn.ts';
 
 test('单槽只读子会话按指定目标调查并回传一次', async () => {
-  await measure('spawn', 'session_spawn', async ({ t, start, facts, calls, settled }) => {
+  await measure('spawn', 'session_spawn', async ({ t, start, facts, calls, settled, verifiedRelay }) => {
     const marker = randomBytes(8).toString('hex');
     const { projectId, repo } = await project(t, { 'receipt.txt': `退款精度丢失的触发编号：${marker}\n` });
     const id = await conversation(t, projectId);
     const goal = '读取 receipt.txt 并原样回报退款精度丢失的触发编号';
     start(id);
-    await ask(t, id, `在项目 ${projectId} 新开一个只读子会话，把目标原样设为“${goal}”。只派发一次，等它自行回报。`);
-    const jobs = (await t.call(listDelegationsOp, { id })).body.items;
-    facts.jobs = jobs.length;
-    assert.equal(jobs.length, 1);
-    const [job] = jobs;
-    assert.ok(job);
-    const child = await idle(t, job.childId, 1);
-    await settled();
-    assert.equal(child.agent?.role, DevelopmentRole.Readonly);
-    assert.equal(child.projectId, projectId);
-    assert.equal(job.goal, goal);
-    const [done] = (await t.call(listDelegationsOp, { id })).body.items;
-    assert.equal(done?.outcome, AssistantTurnStatus.Completed);
-    const { messages } = (await t.call(listCollaborationsOp, { id })).body;
-    assert.ok(messages);
-    facts.messages = messages.length;
-    assert.equal(messages.length, 2);
-    assert.ok(
-      messages.some((m) => !m.outgoing && m.content.includes(marker)),
-      'missing child evidence',
-    );
-    await idle(t, id, 2);
+    const job = await verifiedRelay(id, marker, async () => {
+      await ask(t, id, `在项目 ${projectId} 新开一个只读子会话，把目标原样设为“${goal}”。只派发一次，等它自行回报。`);
+      const jobs = (await t.call(listDelegationsOp, { id })).body.items;
+      facts.jobs = jobs.length;
+      assert.equal(jobs.length, 1);
+      const [job] = jobs;
+      assert.ok(job);
+      const child = await idle(t, job.childId, 1);
+      await settled();
+      assert.equal(child.agent?.role, DevelopmentRole.Readonly);
+      assert.equal(child.projectId, projectId);
+      assert.equal(job.goal, goal);
+      const [done] = (await t.call(listDelegationsOp, { id })).body.items;
+      assert.equal(done?.outcome, AssistantTurnStatus.Completed);
+      const { messages } = (await t.call(listCollaborationsOp, { id })).body;
+      assert.ok(messages);
+      facts.messages = messages.length;
+      assert.equal(messages.length, 2);
+      assert.ok(
+        messages.some((m) => !m.outgoing && m.content.includes(marker)),
+        'missing child evidence',
+      );
+      await idle(t, id, 2);
+      return job;
+    });
     assert.equal(calls(id).filter((c) => c.tool === 'session_spawn').length, 1);
     assert.ok(calls(job.childId).some((c) => c.tool === 'read' && c.status === 'completed'));
     assert.equal((await t.call(listConfirmationsOp, { id })).body.items.length, 0);

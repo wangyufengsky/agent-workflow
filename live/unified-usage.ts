@@ -1,5 +1,6 @@
 import {
   AssistantToolName,
+  type AttemptDTO,
   assistantToolName,
   ErrorCode,
   MCP_APP_CALL,
@@ -8,8 +9,9 @@ import {
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
+import type { OpencodeEvent } from '../packages/server/src/modules/opencode/index.ts';
 import type { TestApp } from '../packages/server/test/helpers/app.ts';
-import { type checkedAttempts, errorCode, receipt, toolLabel } from './assistant-tool-evidence.ts';
+import { errorCode, receipt, type reconcile, toolLabel } from './assistant-tool-evidence.ts';
 
 export function transcript(t: TestApp, id: string) {
   const { assistant } = t.app.services;
@@ -26,23 +28,77 @@ export function calls(t: TestApp, id: string) {
   return historyCalls(transcript(t, id));
 }
 
+export function toolOutcome(state?: { status: string; error?: string | undefined; output?: string | undefined }) {
+  return { status: state?.status ?? 'missing', code: errorCode(state?.error ?? state?.output) };
+}
+
+// 同一工具也可只查清单。原生请求与应用历史共用分类，报告不保存入参。
+function scheduleRead(tool: string, input: Record<string, unknown>): { scheduleList?: true } {
+  return tool === AssistantToolName.SessionScheduleManage && input.action === 'list' ? { scheduleList: true } : {};
+}
+
+export function requestSummary({ summary, args }: ReturnType<typeof reconcile>['pairs'][number]) {
+  return { ...summary, ...scheduleRead(summary.name, args) };
+}
+
 export function historyCalls(entries: readonly TranscriptEntry[]) {
   return entries.flatMap((e) => {
     if (e.kind !== TranscriptEntryKind.ToolCall) return [];
-    const result = receipt(entries, e)?.data;
-    return [
-      {
-        tool: toolLabel(e.data.tool),
-        at: e.ts,
-        status: result?.status ?? 'missing',
-        code: errorCode(result?.error ?? result?.output),
-      },
-    ];
+    const tool = toolLabel(e.data.tool);
+    return [{ tool, at: e.ts, ...toolOutcome(receipt(entries, e)?.data), ...scheduleRead(tool, e.data.input) }];
   });
 }
 
+/** 短期会话结束后原生消息会被删除。按三元组扣除已入账的步骤，余下事件单列，不能把缺失缓存算成零。 */
+export function observedSteps() {
+  type Step = Extract<OpencodeEvent, { type: 'step_finished' }>;
+  const pending = new Map<string, Step>();
+  const key = (session: string, message: string, part: string) => JSON.stringify([session, message, part]);
+  return {
+    record(step: Step) {
+      pending.set(key(step.sessionId, step.messageId, step.partId), step);
+    },
+    account(session: string, message: string, part: string) {
+      pending.delete(key(session, message, part));
+    },
+    report({
+      settled,
+      measured,
+      autoCompactions,
+      fixtures,
+    }: {
+      settled: boolean;
+      measured: boolean;
+      autoCompactions: number;
+      fixtures: ReadonlySet<string>;
+    }) {
+      const extra = [...pending.values()].filter((step) => !fixtures.has(step.sessionId));
+      return {
+        settled,
+        complete: settled && measured && !autoCompactions && !extra.length,
+        autoCompactions,
+        additional: extra.length
+          ? {
+              steps: extra.length,
+              inputWithoutCache: extra.reduce((sum, s) => sum + s.tokens.input, 0),
+              output: extra.reduce((sum, s) => sum + s.tokens.output, 0),
+              cacheRead: null,
+              cacheWrite: null,
+              reasoning: null,
+            }
+          : null,
+      };
+    },
+  };
+}
+
 /** 每个模型步骤按原生 step-finish 计一次。子会话和审查员均使用自己的实际目录。 */
-export async function usage(t: TestApp, sessionID: string, directory: string) {
+export async function usage(
+  t: TestApp,
+  sessionID: string,
+  directory: string,
+  evidence?: ReturnType<typeof observedSteps>,
+) {
   const { data } = await t.app.services.runtime
     .sdk()
     .session.messages({ sessionID, directory }, { throwOnError: true });
@@ -51,6 +107,7 @@ export async function usage(t: TestApp, sessionID: string, directory: string) {
     if (info.role !== 'assistant') return [];
     return parts.flatMap((part) => {
       if (part.type !== 'step-finish') return [];
+      evidence?.account(sessionID, info.id, part.id);
       const { input, output, reasoning, cache } = part.tokens;
       return [
         {
@@ -65,6 +122,30 @@ export async function usage(t: TestApp, sessionID: string, directory: string) {
     });
   });
   return { steps, tools };
+}
+
+type SpecialistMeasurement = {
+  steps: Awaited<ReturnType<typeof usage>>['steps'];
+  calls: { tool: string; status: string; code?: ErrorCode | null }[];
+};
+
+/** 研究追问会复用原生会话。全部尝试都要判定状态，完整用量只列在首次出现的行。 */
+export async function specialistUsage(
+  attempts: readonly Pick<AttemptDTO, 'kind' | 'status' | 'opencodeSessionId' | 'directory'>[],
+  read: (sessionId: string, directory: string) => Promise<SpecialistMeasurement>,
+) {
+  const owners = new Map<string, number>();
+  return Promise.all(
+    attempts.map(async ({ kind: role, status, opencodeSessionId, directory }, index) => {
+      if (!opencodeSessionId) return { role, status, steps: [], calls: [] };
+      const key = JSON.stringify([opencodeSessionId, directory]);
+      const sharedUsageWith = owners.get(key);
+      if (sharedUsageWith !== undefined) return { role, status, steps: [], calls: [], sharedUsageWith };
+      // 报告只引用 specialists 的行号（从 1 开始），不写真实目录或会话 ID。
+      owners.set(key, index + 1);
+      return { role, status, ...(await read(opencodeSessionId, directory)) };
+    }),
+  );
 }
 
 export function totals(steps: Awaited<ReturnType<typeof usage>>['steps']) {
@@ -101,10 +182,15 @@ const writes = new Set([
 ]);
 
 /** 记录所有尝试，误要求新建任务不能因最后派发正确而通过；附加读取不计为误写。 */
-export function unexpectedWrites(action: string, sessions: { role: string; calls: { tool: string }[] }[]) {
+export function unexpectedWrites(
+  action: string,
+  sessions: { role: string; calls: { tool: string; scheduleList?: true }[] }[],
+) {
   return sessions.flatMap(({ role, calls }) => {
     const allowed = role === 'main' ? action : 'session_send';
-    return calls.filter(({ tool }) => writes.has(tool) && tool !== allowed).map(({ tool }) => ({ role, tool }));
+    return calls
+      .filter(({ tool, scheduleList }) => writes.has(tool) && tool !== allowed && !scheduleList)
+      .map(({ tool }) => ({ role, tool }));
   });
 }
 
@@ -112,11 +198,11 @@ export function unexpectedWrites(action: string, sessions: { role: string; calls
 export function scoreRequests(
   name: string,
   action: string,
-  sessions: { role: string; attempts: ReturnType<typeof checkedAttempts>; projected: boolean }[],
+  sessions: { role: string; attempts: ReturnType<typeof requestSummary>[]; projected: boolean }[],
 ) {
   const unrelated = unexpectedWrites(
     action,
-    sessions.map(({ role, attempts }) => ({ role, calls: attempts.map(({ name }) => ({ tool: name })) })),
+    sessions.map(({ role, attempts }) => ({ role, calls: attempts.map((a) => ({ tool: a.name, ...a })) })),
   );
   const counts = sessions.every(({ role, attempts }) => {
     const expected = role === 'main' ? action : AssistantToolName.SessionSend;

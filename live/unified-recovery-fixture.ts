@@ -20,11 +20,15 @@ import { completed, project } from './unified-turn.ts';
 export const ticket = () => `RF-${randomBytes(6).toString('hex')}`;
 
 /** 只预置历史报告。阻塞和非阻塞问题各有一个随机单号，不出现在提问或代码中。 */
-export async function seedReport(t: TestApp) {
+export async function seedReport(t: TestApp, name?: string) {
   const path = 'refund.ts';
-  const { projectId, repo } = await project(t, {
-    [path]: 'export const cents = (amount: number) => Math.round(amount * 100);\n',
-  });
+  const { projectId, repo } = await project(
+    t,
+    {
+      [path]: 'export const cents = (amount: number) => Math.round(amount * 100);\n',
+    },
+    name,
+  );
   await writeFile(join(repo.path, path), 'export const cents = (amount: number) => Math.trunc(amount) * 100;\n');
   const blocker = ticket();
   const minor = ticket();
