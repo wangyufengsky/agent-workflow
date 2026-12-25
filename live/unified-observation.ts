@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   type AssistantConversationDTO,
+  type AssistantPageRef,
   AssistantTurnStatus,
   AttemptKind,
   AttemptStatus,
@@ -42,7 +43,7 @@ function executionName(name: string) {
   return executionTools.has(short) ? short : toolLabel(name);
 }
 
-function observer(t: TestApp) {
+function observer(t: TestApp, history: Map<string, number>, existingTasks: Set<string>) {
   let started = 0;
   const excluded: { from: number; to: number }[] = [];
   const omitted = (at: number) => excluded.reduce((sum, { from, to }) => sum + Math.max(0, Math.min(to, at) - from), 0);
@@ -138,7 +139,7 @@ function observer(t: TestApp) {
     const excludedMs = omitted(end);
     const elapsedMs = started === 0 ? null : end - started - excludedMs;
     const chats = (await t.call(listConversationsOp, {})).body.items
-      .filter((chat) => chat.usage.turns > 0)
+      .filter((chat) => chat.usage.turns > (history.get(chat.id) ?? 0))
       .sort((a, b) => Number(b.id === parent) - Number(a.id === parent));
     const sessions = await Promise.all(chats.map(assistantUsage));
     const specialists = await Promise.all(
@@ -164,7 +165,7 @@ function observer(t: TestApp) {
     const pendingSpecialistPermissions = t.app.services.inbox
       .listOpen({})
       .filter((item) => item.kind === InboxKind.Permission).length;
-    const tasks = (await t.call(listTasksOp, {})).body.items.length;
+    const tasks = (await t.call(listTasksOp, {})).body.items.filter((task) => !existingTasks.has(task.id)).length;
     const firstTargetCallMs =
       sessions[0]?.calls.find((c) => c.tool === action && c.status === 'completed' && !c.code)?.ms ?? null;
     const { unrelated, counts, projected } = scoreRequests(name, action ?? '', sessions);
@@ -223,7 +224,8 @@ function observer(t: TestApp) {
         pendingSpecialistPermissions === 0 &&
         [...deniedPermissions, ...deniedSpecialistPermissions].every((status) => status === 200),
       confirmations:
-        decisions.size === (['review', 'slide', 'draft', 'checkout', 'stale-review'].includes(name) ? 1 : 0),
+        decisions.size ===
+        (['review', 'slide', 'draft', 'checkout', 'stale-review', 'presentation'].includes(name) ? 1 : 0),
       tasks: tasks === (name === 'draft' ? 1 : 0),
       writes: unrelated.length === 0 && unexpectedHistoryWrites.length === 0,
     };
@@ -246,6 +248,7 @@ function observer(t: TestApp) {
       elapsedMs,
       excludedMs,
       setupAttempts: fixtures.size,
+      ...(history.size && { setupConversations: history.size, setupTasks: existingTasks.size }),
       knowledgeConversations: (await t.call(listKnowledgeOp, {})).body.items.length,
       compactions,
       confirmations: decisions.size,
@@ -268,7 +271,8 @@ function observer(t: TestApp) {
     facts,
     calls: (id: string) => calls(t, id),
     settled: () => settled(t, attempts),
-    verifiedReply: (id: string, text: string) => verifiedReply(t, db, id, 'user', () => ask(t, id, text)),
+    verifiedReply: (id: string, text: string, context?: AssistantPageRef) =>
+      verifiedReply(t, db, id, 'user', () => ask(t, id, text, [], context)),
     async verifiedRelay<T>(id: string, marker: string, run: () => Promise<T>) {
       const relay = await verifiedReply(t, db, id, 'app', run);
       const initial = visibleAssistantMessages(relay.atIdle).at(-1);
@@ -321,10 +325,16 @@ export async function measure(
   const temp = redirectTmpdir('aw-unified-');
   try {
     const dataDir = join(temp.dir, 'app');
+    const history = new Map<string, number>();
+    const existingTasks = new Set<string>();
     if (seed) {
       const fixture = await createTestApp({ dataDir });
       try {
         await seed(fixture);
+        // 只排除预置且未再发言的历史会话。后续新增回合及所有真实专员仍按原规则结算。
+        for (const chat of (await fixture.call(listConversationsOp, {})).body.items)
+          if (chat.usage.turns) history.set(chat.id, chat.usage.turns);
+        for (const task of (await fixture.call(listTasksOp, {})).body.items) existingTasks.add(task.id);
       } finally {
         await fixture.close();
       }
@@ -354,7 +364,7 @@ export async function measure(
           .status,
         200,
       );
-      const probe = observer(t);
+      const probe = observer(t, history, existingTasks);
       try {
         await run(probe);
         await probe.settled();
