@@ -126,7 +126,7 @@ U2 在业务操作入口复用 [57C 的目标解析](workspaces.md)，使工作�
 
 ### 发现入口 `app_tools`
 
-只保留 `search` 和 `describe`。参数为 `action` 与 `query`，可按领域、Skill 名、工具短名或中文用途发现。示例各为一次独立请求。
+只保留 `search` 和 `describe`。参数为 `action` 与 `query`，可按领域、Skill 名、工具短名或中文用途发现。项目名、服务名和中文用途混合查询时，各中文词可以分别匹配可见主题的别名。完整工具标识仍按精确匹配处理，错名不做近似选择。示例各为一次独立请求。
 
 ```json
 {"action":"search","query":"上次审查里阻塞上线的问题"}
