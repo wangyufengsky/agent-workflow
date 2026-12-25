@@ -268,7 +268,7 @@ aw-workbench-export/
 
 | 分组 | 操作短名 | 风险 | 目标范围 | 确认与授权策略 | 定时唤醒 (`source=schedule`) |
 | --- | --- | --- | --- | --- | --- |
-| 只读检索 (8) | `workbench_search` | `read` | 应用/个人工作台 | 主会话按角色开放，读取免确认 | 允许 |
+| 只读检索 (8) | `workbench_search` | `read` | 应用/个人工作台 | 按现有主会话角色开放，读取免确认 | 允许 |
 | 只读检索 | `workbench_getDay` | `read` | 应用/个人工作台 | 同上 | 允许 |
 | 只读检索 | `workbench_activity` | `read` | 应用/个人工作台（含已登记项目只读 Git 提交元信息） | 同上；不读未提交工作树正文 | 允许 |
 | 只读检索 | `workbench_listTodos` | `read` | 应用/个人工作台 | 同上 | 允许 |
@@ -278,7 +278,7 @@ aw-workbench-export/
 | 只读检索 | `workbench_listTemplates` | `read` | 应用/个人工作台 | 同上 | 允许 |
 | 安全写入 / 草稿 (4) | `workbench_appendJournal` | `write` | 应用/个人工作台 | 走操作确认（可设单项总是允许）；**仅追加不覆盖原文**；只读/Plan 禁止 | 禁止 |
 | 安全写入 / 草稿 | `workbench_upsertTodo` | `write` | 应用/个人工作台 | 同上；只读/Plan 禁止 | 禁止 |
-| 安全写入 / 草稿 | `workbench_saveNote` | `write` | 应用/个人工作台 | 同上；仅新建或显式追加；只读/Plan 禁止 | 禁止 |
+| 安全写入 / 草稿 | `workbench_saveNote` | `write` | 应用/个人工作台 | 未传 `id` 时新建，已有 `id` 必须传 `append: true`。页面可自行编辑。只读和 Plan 不可写 | 禁止 |
 | 安全写入 / 草稿 | `workbench_saveReportDraft` | `write` | 应用/个人工作台 | 同上；**仅允许写 `draft`**，禁止覆写 `finalized` | **允许（限定草稿）** |
 | 配置 / 定稿 / 删除 (5) | `workbench_upsertTemplate` | `write` | 应用/个人工作台 | 默认弹结构化确认卡（展示章节与偏好差异）；禁止改内置模板 | 禁止 |
 | 配置 / 定稿 / 删除 | `workbench_deleteTemplate` | `critical` | 应用/个人工作台 | 默认确认；内置模板拒绝 | 禁止 |
