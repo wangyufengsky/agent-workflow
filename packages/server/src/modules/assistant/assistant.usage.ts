@@ -103,10 +103,12 @@ export function createAssistantUsage(deps: {
     finish(id: string, event: AssistantTurnEvent) {
       const state = active.get(id);
       if (state === undefined) return;
-      state.cancel();
       const status = finishTurn(state.turn, event);
-      active.delete(id);
-      deps.onChange();
+      deps.unit.afterCommit(() => {
+        state.cancel();
+        active.delete(id);
+        deps.onChange();
+      });
       return status;
     },
     /** Turns using the model now: running, not waiting for the user or the model service. */
@@ -116,7 +118,12 @@ export function createAssistantUsage(deps: {
     /** opencode 等待重试失败的模型请求（`session.status` 为 `retry`）：这段时间算模型服务的。 */
     waitForModel: (id: string) => update(id, { waitingForModel: true }),
     /** 会话再次发出请求或有进展：按剩余时间继续。 */
-    modelAnswering: (id: string) => update(id, { waitingForModel: false }),
+    modelAnswering(id: string, messageId: string | undefined) {
+      const state = active.get(id);
+      // 旧轮的迟到事件仍可更新其账单，不能替正在等待重试的新轮恢复计时或占用名额。
+      if (!state?.waitingForModel || (messageId && repo.byMessage(id, messageId)?.id !== state.turn.id)) return;
+      update(id, { waitingForModel: false });
+    },
     message(id: string, messageId: string, parentMessageId: string | undefined) {
       if (parentMessageId === undefined || repo.byMessage(id, messageId) !== undefined) return;
       const turn = repo.byMessage(id, parentMessageId);

@@ -267,8 +267,13 @@ it.each(['branch', 'replace', 'released', 'role', 'cancel'])(
     }
     if (reason === 'role')
       expect((await t.call(updateConversationOp, { id: b.id, agentId: DevelopmentRole.Readonly })).status).toBe(200);
-    if (reason === 'cancel') expect((await t.call(cancelAssistantCallOp, { id: card.id })).status).toBe(200);
-    else expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result).toMatchObject({ ok: false });
+    if (reason === 'cancel') {
+      expect((await t.call(cancelAssistantCallOp, { id: card.id })).status).toBe(200);
+      expect((await t.call(confirmAssistantCallOp, { id: card.id })).status).toBe(409);
+      const cards = (await t.call(listConfirmationsOp, { id: b.id })).body.items;
+      expect(cards).toMatchObject([{ id: card.id, status: AssistantConfirmationStatus.Cancelled }]);
+      expect(await b.snapshot()).toEqual(b.initial);
+    } else expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result).toMatchObject({ ok: false });
     await t.fake.settled();
     expect((await t.call(listGitReviewsOp, { id: project.id })).body.items).toEqual([]);
     expect(t.fake.sessions.some((s) => s.agent === reviewer.agent)).toBe(false);

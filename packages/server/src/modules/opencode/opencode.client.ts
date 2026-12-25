@@ -26,6 +26,7 @@ import {
   type OpencodeEvent,
   OpencodeEventType,
   parseGlobalEvent,
+  visiblePart,
 } from './opencode.events.ts';
 import { terminalClient } from './opencode.pty.ts';
 import type { OpencodeRuntime } from './opencode.runtime.ts';
@@ -51,7 +52,11 @@ export type AssistantPrompt = {
   started: Promise<void>;
   /** SSE 丢失时查原生状态；独占会话的 busy/retry 才能证明已启动。 */
   isRunning(): Promise<boolean>;
-  completed: Promise<{ error: OpencodeError | undefined }>;
+  completed: Promise<{
+    error: OpencodeError | undefined;
+    /** 同步响应中的本轮最终可见正文。SSE 可能尚未送达。 */
+    reply?: { messageId: string; parentMessageId: string; parts: { partId: string; text: string }[] };
+  }>;
 };
 
 export type ModelRef = { providerId: string; modelId: string };
@@ -353,6 +358,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         responseReceived: true,
       });
     }
+    return data;
   }
   return {
     isConnected: runtime.isReady,
@@ -470,7 +476,9 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         ),
       );
     },
-    runCommand,
+    async runCommand(input) {
+      await runCommand(input);
+    },
     promptAssistant({ command, sessionId, directory, agent, model, efforts, system, text, images, messageId }) {
       const accepted = Promise.withResolvers<void>();
       const started = Promise.withResolvers<void>();
@@ -485,6 +493,8 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
           event.sessionId === sessionId &&
           event.parentMessageId === messageId
         ) {
+          // 即使用户消息事件丢失，引用本次消息的回复也证明 Runner 已接收本轮。
+          accepted.resolve();
           running = true;
           started.resolve();
         }
@@ -504,7 +514,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
             },
             [system, command, text].filter(Boolean).join('\n\n'),
             images,
-          ).then(() => ({ error: undefined }))
+          )
         : request('session.prompt', async () =>
             runtime.sdk().session.prompt(
               {
@@ -518,13 +528,21 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
               },
               { ...THROW, signal: abort.signal },
             ),
-          ).then(({ data }) => ({ error: 'error' in data.info ? data.info.error : undefined }));
+          ).then(({ data }) => data);
       const completed = result
         .then(
-          (response) => {
+          ({ info, parts }) => {
             // SSE 暂时断开时，成功的 HTTP 结果本身也证明已接受，不无限等一个丢失的 marker。
             accepted.resolve();
-            return response;
+            const error = info.error;
+            if (error || info.role !== 'assistant' || info.sessionID !== sessionId || info.parentID !== messageId)
+              return { error };
+            const text = parts.flatMap((part) =>
+              part.type === 'text' && visiblePart(part) && part.sessionID === sessionId && part.messageID === info.id
+                ? [{ partId: part.id, text: part.text }]
+                : [],
+            );
+            return { error, reply: { messageId: info.id, parentMessageId: messageId, parts: text } };
           },
           (error: unknown) => {
             accepted.reject(error);

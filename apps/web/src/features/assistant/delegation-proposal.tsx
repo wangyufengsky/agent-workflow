@@ -18,8 +18,8 @@ export function DelegationProposal({ input }: { input: Record<string, unknown> }
   const job = delegationCallSchema.parse(input);
   const parent = useQuery(conversationsQuery).data?.find((item) => item.id === job.id);
   const project = useQuery(projectsQuery).data?.find((p) => p.id === (job.targetProjectId ?? parent?.projectId));
-  const sameProject = project?.id === parent?.projectId;
-  const directory = sameProject ? (parent?.workspace?.directory ?? project?.repoPath) : project?.repoPath;
+  const { delegationSource: checkout } = job;
+  const direct = checkout?.workspaceId === null;
   const role = Object.values(DevelopmentRole).find((role) => role === job.agentId);
   return (
     <dl className={styles.params}>
@@ -38,14 +38,24 @@ export function DelegationProposal({ input }: { input: Record<string, unknown> }
       <div className={styles.param}>
         <dt>{C.location}</dt>
         <dd>
-          {project?.name} {directory}
-          <p>{job.isolated ? C.separate : C.shared}</p>
-          {job.isolated && <p>{C.clean}</p>}
+          {project?.name}
+          {checkout ? (
+            <>
+              <p>{checkout.directory}</p>
+              <p>
+                {checkout.branch ?? C.detached} {checkout.head?.slice(0, 10)}
+              </p>
+              <p>{job.isolated ? C.separate : direct ? C.direct : C.shared}</p>
+              {job.isolated && <p>{C.clean}</p>}
+            </>
+          ) : (
+            <p>{C.sourceUnavailable}</p>
+          )}
         </dd>
       </div>
       <div className={styles.param}>
         <dt>{C.access}</dt>
-        <dd>{job.allowWrite ? C.write : C.onlyRead}</dd>
+        <dd>{job.allowWrite ? (job.isolated ? C.write : direct ? C.directWrite : C.sharedWrite) : C.onlyRead}</dd>
       </div>
       {job.material && (
         <div className={styles.param}>

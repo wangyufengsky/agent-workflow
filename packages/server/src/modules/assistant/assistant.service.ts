@@ -105,7 +105,12 @@ import {
   turnPermissions,
 } from './assistant.capabilities.ts';
 import type { CheckoutApproval } from './assistant.checkout-approval.ts';
-import { assertDelegationScope, jobFor, preserveDelegationScope } from './assistant.collaboration-scope.ts';
+import {
+  assertDelegationScope,
+  assertScopeChange,
+  jobFor,
+  preserveDelegationScope,
+} from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, continuationModel, fitContinuation } from './assistant.continuation-budget.ts';
@@ -124,7 +129,7 @@ import { specialistHistory } from './assistant.specialists.ts';
 import { createTerminals } from './assistant.terminals.ts';
 import { AssistantTimers, type InternalMessageMeta } from './assistant.timers.ts';
 import { isDeferred } from './assistant.tool-guides.ts';
-import { type TurnOrigin, turnContext } from './assistant.turn-context.ts';
+import { isWake, selectTurnMessages, type TurnOrigin, turnContext } from './assistant.turn-context.ts';
 import { type NativeTurn, sendTurnRequest, type TurnOutcome } from './assistant.turn-request.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
@@ -177,7 +182,9 @@ type TurnSelection = { model: string | null; efforts: ModelEffort[] };
 export type PeerTurn = {
   firstSeq: number;
   autoHop: number;
-  sentToParent?: 'question' | 'reply';
+  /** 已收到本轮的同步答复，空串表明没有可回传的正文。 */
+  finalReply?: string;
+  sentToParent?: { expectReply: boolean; content: string };
 };
 type Turn = PeerTurn &
   NativeTurn & {
@@ -193,10 +200,12 @@ type Turn = PeerTurn &
     intent: string;
     delivery?: Awaited<ReturnType<typeof deliveryApproval>>;
     source: 'user' | 'app';
+    inbox?: { fromParent: boolean; wakeIds: number[] };
     sourceSeq?: number;
     confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
     abortPending: Promise<void> | null;
     submitted: PromiseWithResolvers<void>;
+    consumeInput?: () => void;
     id: number;
     outcome: TurnOutcome | null;
   };
@@ -404,6 +413,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       delegationParentId: job?.parentId,
       // 子对话可在委派完成后继续聊天。这些新轮次不属于整组停止范围。
       delegationActive: job?.finishedAt === null && state.busy,
+      // 等待答复时也会有独立来信或定时唤醒。最近一轮的成败不代表委派的终态。
+      ...(job?.finishedAt === null &&
+        job.targetProjectId &&
+        !busy(c.id) &&
+        summary.latest !== null && { delegationWaiting: true }),
       ...(c.workspaceId !== null && {
         workspace: continuationInfo
           ? continuationInfo.catalog.workspaces.get(c.workspaceId)
@@ -476,7 +490,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     return dto;
   }
 
-  function record(c: Conversation, entries: readonly NewTranscriptEntry[]): void {
+  function record(c: Conversation, entries: readonly NewTranscriptEntry[], messageId?: string): void {
+    // 流式正文只在首个片段保存原生消息 ID，翻页和 SSE 合并时沿用。
+    if (messageId !== undefined) {
+      for (const entry of entries) if (!('partId' in entry) || entry.data.offset === 0) entry.messageId = messageId;
+    }
     transcripts.append(c, entries);
   }
 
@@ -677,6 +695,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     };
     state.turn = turn;
     publish(c.id);
+    let accepted = false;
     try {
       if (!opencode.isConnected()) throw new AppError(ErrorCode.OpencodeNotReady, 'opencode is not ready');
       if (agent) assertDelegationScope(db, c.id, agent.role, c.permissionMode);
@@ -699,6 +718,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         turn.selectedModel = model;
       }
       await submitTurn(get(c.id), input, started.model, turn);
+      accepted = true;
     } catch (err) {
       if (state.turn === turn && !state.stopping && !state.deleting && turn.request === null) {
         state.busy = false;
@@ -714,9 +734,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       state.sending = false;
       turn.submitted.resolve();
       publish(c.id);
+      // 原生完成与提交确认的先后次序不固定。由最后释放忙碌状态的一方处理后续消息。
+      resumeOutbox(c.id, turn, accepted);
     }
-    // 空闲事件可能早于请求响应，此时补发请求期间入队的消息。
-    if (!state.busy) flushLater(c.id);
   }
 
   // 两种入口共用会话绑定、目录检查、系统提示、发送和收件箱确认。
@@ -733,7 +753,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     };
     assertActive();
     const workspace = c.workspaceId ? development.of(c) : undefined;
-    const status = workspace ? await development.resolveCheckout(workspace.projectId, workspace.id) : undefined;
+    const status = workspace
+      ? await development.resolveForConversation(c, workspace.projectId, workspace.id)
+      : undefined;
     assertActive();
     const sessionId = await sessionOf(c, turn, assertActive);
     assertActive();
@@ -751,7 +773,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             head: status.head,
           }
         : undefined;
-    const queued = readyMessages(id);
+    const queued = bindTurnMessages(id, turn, workspace && jobFor(db, id));
     const facts = turnContext(c, turn.agent, checkout, input, queued);
     const updates = queued.map((m) => m.text);
     const page = input.source === 'user' ? input.page : state.page;
@@ -766,7 +788,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     let handoff = '';
     const continuation = input.source === 'user' ? repo.findContinuation(id) : undefined;
     if (input.source === 'app') {
-      turn.autoHop = repo.peerHop(id, queued);
       if (turn.autoHop && workspace) await history.start(id, turn.id, sessionId, turn.firstSeq);
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
@@ -896,7 +917,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     }
     // 原生会话恢复、附件和交接均可能异步等待。不能把旧分支的上下文交给另一棵树。
     if (workspace && status) {
-      const latest = await development.resolveCheckout(workspace.projectId, workspace.id);
+      const latest = await development.resolveForConversation(c, workspace.projectId, workspace.id);
       assertActive();
       if (
         latest.directory !== turn.directory ||
@@ -907,9 +928,22 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Checkout changed while preparing the request');
       turn.checkout = latest;
     }
+    // 只消费本次确实提交的批次，等待期间的新消息留给下一轮。SSE 可能先于 HTTP 断开，
+    // 已收到本轮业务调用也能证明输入已送达，需在执行副作用之前落库。
+    const messageIds = queued.map((m) => m.id);
+    const consumeHandoff = continuation?.consumedAt === null;
+    if (messageIds.length || consumeHandoff) {
+      turn.consumeInput = () => {
+        unit.transact(() => {
+          repo.acknowledgeMessages(messageIds);
+          if (consumeHandoff) repo.consumeContinuation(id, clock.now());
+        });
+        if (turn.inbox) turn.inbox.wakeIds = [];
+        delete turn.consumeInput;
+      };
+    }
     await prompt(c, sessionId, systemText, updates.join('\n\n'), model, turn, images);
-    repo.acknowledgeMessages(queued.map((m) => m.id));
-    if (continuation?.consumedAt === null) repo.consumeContinuation(id, clock.now());
+    turn.consumeInput?.();
   }
 
   async function prompt(
@@ -944,11 +978,39 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     await sendTurnRequest(deps, usage, c.id, turn, input, (outcome) => completeTurn(c, turn, outcome));
   }
 
+  function turnMessages(id: string, source: Turn['source'], job: ReturnType<typeof jobFor>) {
+    const pending = readyMessages(id);
+    const requests =
+      job?.targetProjectId && job.finishedAt === null ? repo.delegationRequests(job, pending) : undefined;
+    return selectTurnMessages(source, pending, requests);
+  }
+
+  function bindTurnMessages(id: string, turn: Turn, job: ReturnType<typeof jobFor>) {
+    const { messages, fromParent, wakeIds } = turnMessages(id, turn.source, job);
+    if (turn.source === 'app') {
+      turn.autoHop = repo.peerHop(id, messages);
+      turn.inbox = { fromParent, wakeIds };
+    }
+    return messages;
+  }
+
   let onTurnEnd: (id: string, status: AssistantTurnStatus, turn: PeerTurn, reason?: string) => void;
   function finishTurn(id: string, event: AssistantTurnEvent, reason?: string) {
     const state = liveOf(id);
-    const status = usage.finish(id, event);
-    if (status && state.turn && !state.deleting) onTurnEnd(id, status, state.turn, reason);
+    // 回合终态、委派结果与给父会话的待投递消息一起落库。
+    unit.transact(() => {
+      const status = usage.finish(id, event);
+      const turn = state.turn;
+      if (!status || !turn || state.deleting) return;
+      // 准备阶段失败时尚未固定投递批次，须先按待投递消息核对来源与自动往返上限。
+      if (turn.source === 'app' && !turn.inbox) bindTurnMessages(id, turn, jobFor(db, id));
+      if (turn.inbox && !turn.inbox.fromParent && !turn.sentToParent) {
+        if (event === AssistantTurnEvent.Abort && turn.inbox.wakeIds.length)
+          repo.acknowledgeMessages(turn.inbox.wakeIds);
+        return;
+      }
+      onTurnEnd(id, status, turn, reason);
+    });
   }
 
   function completeTurn(c: Conversation, turn: Turn, outcome: TurnOutcome): void {
@@ -997,14 +1059,32 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       publish(c.id);
       return;
     }
+    // 确认本轮终态后，先让历史和自动回信读到同一份完整正文，再释放名额。
+    if (turn.confirmedStop === null && 'error' in outcome && !outcome.error && outcome.reply) {
+      const { messageId, parentMessageId, parts } = outcome.reply;
+      usage.message(c.id, messageId, parentMessageId);
+      record(c, state.view.finishText(parts), messageId);
+      turn.finalReply = parts.map((p) => p.text).join('\n\n');
+    }
     finishTurn(c.id, turn.confirmedStop ?? (failed ? AssistantTurnEvent.Error : AssistantTurnEvent.Idle));
     state.turn?.delegation.abort();
     state.turn = null;
     state.busy = false;
     state.permissions.clear();
     publish(c.id);
-    // 请求未被接受时，保留本批消息供下次发送，不能在失败回调里重发同一批。
-    if (!('requestError' in outcome)) flushLater(c.id);
+    resumeOutbox(c.id, turn, !('requestError' in outcome));
+  }
+
+  function resumeOutbox(id: string, turn: Turn, accepted: boolean) {
+    if (busy(id)) return;
+    // 未被接受的批次不能原样重发。父级输入失败时已随委派一起撤回，独立来信仍需唤醒。
+    if (
+      accepted ||
+      (turn.inbox?.fromParent &&
+        jobFor(db, id)?.outcome === AssistantTurnStatus.Failed &&
+        readyMessages(id).some(isWake))
+    )
+      flushLater(id);
   }
 
   function readyMessages(id: string) {
@@ -1346,18 +1426,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   ) {
     const { id } = c;
     const entries = state.view.toEntries(event);
-    // 流式正文只在首个片段保存原生消息 ID，翻页和 SSE 合并时沿用。
-    if ('messageId' in event) {
-      for (const entry of entries)
-        if (!('partId' in entry) || entry.data.offset === 0) entry.messageId = event.messageId;
-    }
-    record(c, entries);
+    record(c, entries, 'messageId' in event ? event.messageId : undefined);
+    if (event.type === OpencodeEventType.Message && event.role === 'assistant')
+      usage.message(id, event.messageId, event.parentMessageId);
     if (event.type === OpencodeEventType.Retry) usage.waitForModel(id);
-    else usage.modelAnswering(id);
+    else usage.modelAnswering(id, 'messageId' in event ? event.messageId : undefined);
     switch (event.type) {
-      case OpencodeEventType.Message:
-        if (event.role === 'assistant') usage.message(id, event.messageId, event.parentMessageId);
-        return;
       case OpencodeEventType.StepFinished:
         if (usage.step(id, event.messageId, event.partId, event.tokens)) publish(id);
         return;
@@ -1493,31 +1567,30 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.queued) {
       slots.cancel(id);
-      let resumePeers = false;
+      let resumeIndependent = false;
       if (state.queued === 'app') {
-        // 委派和其他会话的来信可能排在同一轮。停止委派时保留独立来信。
-        const pending = readyMessages(id).flatMap((m) => (m.kind === 'peer' ? [m] : []));
-        const requestId = jobFor(db, id)?.id;
-        const request = requestId && pending.find((m) => m.sourceId === requestId);
-        const peers = request ? [request] : pending;
-        resumePeers = peers.length < pending.length;
-        if (peers.length)
+        const { messages, fromParent, wakeIds, hasMore } = turnMessages(id, 'app', jobFor(db, id));
+        resumeIndependent = hasMore;
+        if (wakeIds.length)
           unit.transact(() => {
-            repo.acknowledgeMessages(peers.map((m) => m.id));
-            onTurnEnd(id, AssistantTurnStatus.Aborted, {
-              firstSeq: transcripts.nextSeq(c),
-              autoHop: repo.peerHop(id, peers),
-            });
+            repo.acknowledgeMessages(wakeIds);
+            if (fromParent)
+              onTurnEnd(id, AssistantTurnStatus.Aborted, {
+                firstSeq: transcripts.nextSeq(c),
+                autoHop: repo.peerHop(id, messages),
+              });
           });
       }
       state.queued = false;
       state.busy = false;
       record(c, [{ kind: TranscriptEntryKind.System, data: { event: TranscriptSystemEvent.Aborted } }]);
       publish(id);
-      if (resumePeers) flushLater(id);
+      if (resumeIndependent) flushLater(id);
       return;
     }
     const turn = state.turn;
+    // 等待原生会话准备退出时仍可收到新信，停止边界固定在用户操作这一刻。
+    if (turn?.source === 'app' && !turn.inbox) bindTurnMessages(id, turn, jobFor(db, id));
     state.stopping = true;
     state.aborting = true;
     if (c.opencodeSessionId) appProjection.stop({ conversationId: c.id, sessionId: c.opencodeSessionId });
@@ -1652,9 +1725,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       unit.afterCommit(() => publish(id));
     },
     deliverInternalMessage,
-    cancelPeerRequest(id: string, requestId: string) {
-      const request = repo.pendingMessages(id).find((m) => m.kind === 'peer' && m.sourceId === requestId);
-      if (request) repo.acknowledgeMessages([request.id]);
+    independentTurn(job: NonNullable<ReturnType<typeof jobFor>>) {
+      if (!job.targetProjectId) return false;
+      const { queued, turn } = liveOf(job.childId);
+      if (queued !== 'app' && turn?.source !== 'app') return false;
+      // 已绑定本轮的来源不能被后来入队的父级补充改写。
+      if (turn?.inbox) return !turn.inbox.fromParent && !turn.sentToParent;
+      return !repo.delegationRequests(job, readyMessages(job.childId)).length;
+    },
+    awaitingParent(job: { childId: string; parentId: string }) {
+      const last = repo.lastDelegationMessage(job, repo.pendingMessages(job.childId));
+      return last?.from === job.childId && last.expectReply;
+    },
+    cancelDelegationRequests(job: { id: string; childId: string; parentId: string }) {
+      const pending = repo.delegationRequests(job, repo.pendingMessages(job.childId));
+      if (pending.length) repo.acknowledgeMessages(pending.map((m) => m.id));
     },
     resumeOutbox() {
       for (const { id } of repo.pendingRecipients()) wakeWhenReady(id);
@@ -1843,6 +1928,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const kind = development.info(c.workspaceId).kind;
       return conversationToolScope(deps, c, kind, agent);
     },
+    acceptToolInput(c: Conversation) {
+      const turn = live.get(c.id)?.turn;
+      if (
+        turn?.request &&
+        !turn.delegation.signal.aborted &&
+        c.opencodeSessionId &&
+        sessions.get(c.opencodeSessionId) === c.id
+      )
+        turn.consumeInput?.();
+    },
     rejectAppCall: appProjection.rejected,
     executeAppCall(call: VerifiedAppCall, run: () => Promise<unknown>) {
       const { conversationId: id, sessionId, callId, name, input } = call;
@@ -1878,7 +1973,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (busy(id)) throw new AppError(ErrorCode.AssistantBusy, 'Cannot change agents during a turn');
         if (!c.workspaceId)
           throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'A development workspace is required');
-        assertDelegationScope(db, id, development.agents.find(agentId, c.projectId).role, c.permissionMode);
+        assertScopeChange(db, id, development.agents.find(agentId, c.projectId).role, c.permissionMode);
       }
       unit.transact(() => {
         repo.updateConversation(id, {
@@ -1900,7 +1995,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     setPermissionMode(id: string, permissionMode: PermissionMode) {
       if (get(id).workspaceId && busy(id))
         throw new AppError(ErrorCode.AssistantBusy, 'Cannot change development permissions during a turn');
-      assertDelegationScope(db, id, agentOf(get(id))?.role, permissionMode);
+      assertScopeChange(db, id, agentOf(get(id))?.role, permissionMode);
       repo.updateConversation(id, { permissionMode, updatedAt: clock.now() });
       return publish(id);
     },
@@ -2207,8 +2302,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         unit.transact(() => {
           attachments.release(AttachmentOwnerKind.AssistantMessage, [id]);
           const current = get(id);
-          const agent = agentOf(current);
-          if (agent) preserveDelegationScope(db, id, agent.role, current.permissionMode);
+          preserveDelegationScope(db, id, agentOf(current)?.role, current.permissionMode);
           repo.deleteConversation(id);
           timers.changed(id);
         });

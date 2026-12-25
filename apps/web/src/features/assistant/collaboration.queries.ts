@@ -31,6 +31,14 @@ export const delegationChangesQuery = (parentId: string, delegationId: string) =
     queryFn: () => callOperation(getDelegationChangesOp, { id: parentId, delegationId }),
   });
 
+/** 父子会话通知与合回结果可能同时到达。预览持有真实 Git 锁，取消界面请求并不会结束后端检查。
+ * 复用在途读取，并在这些事件之后共同补读一次，避免旧预览长期盖住合回结果。 */
+async function refreshDelegations(client: QueryClient, owner: string) {
+  const { queryKey } = delegationsQuery(owner);
+  await client.refetchQueries({ queryKey, type: 'active', fetchStatus: 'fetching' }, { cancelRefetch: false });
+  await client.invalidateQueries({ queryKey }, { cancelRefetch: false });
+}
+
 /** 应用或丢弃隔离工作树后，同步刷新父会话差异侧栏、子会话工作树、委派与会话列表。 */
 export function refreshDelegationWorktree(
   client: QueryClient,
@@ -40,8 +48,6 @@ export function refreshDelegationWorktree(
 ) {
   const tasks = [
     refreshServerQueries(client, ['workspace', childId]),
-    refreshServerQueries(client, ['delegations', parentId]),
-    refreshServerQueries(client, collaborationsQuery(parentId).queryKey),
     refreshServerQueries(client, queryKeys.assistantConversations),
     refreshCollaborations(client, 'conversation', parentId),
   ];
@@ -77,7 +83,8 @@ export function refreshCollaborations(
       if (!affected) return;
       related.push(client.invalidateQueries(filter, { cancelRefetch: false }));
     } else related.push(refreshServerQueries(client, key));
-    if (kind === 'conversation') related.push(refreshServerQueries(client, ['delegations', owner]));
+    if (kind === 'conversation' && owner !== id && typeof owner === 'string')
+      related.push(refreshDelegations(client, owner));
     if (kind === 'attempt' && affected) {
       if (affected.kind === 'deck') related.push(refreshServerQueries(client, queryKeys.deck(affected.id)));
       if (affected.kind === 'knowledge_conversation')
@@ -85,6 +92,7 @@ export function refreshCollaborations(
     }
     await Promise.all(related);
   });
+  if (kind === 'conversation') refresh.push(refreshDelegations(client, id));
   // 专员来自单个会话的历史，不在全局列表和检索中。
   if (kind !== 'specialist') {
     refresh.push(refreshServerQueries(client, ['collaboration-search']));

@@ -26,8 +26,8 @@ export type GitOptions = {
   verbatim?: boolean;
   /** 逐字节读取 blob，供调用方识别二进制内容。 */
   encoding?: 'latin1';
-  /** Input records for commands such as `cat-file --batch-check`. */
-  input?: string;
+  /** Text records for `cat-file --batch-check` or unmodified patch bytes for `apply`. */
+  input?: string | Buffer;
 };
 
 export type GitResult = { stdout: string; stderr: string; exitCode: number };

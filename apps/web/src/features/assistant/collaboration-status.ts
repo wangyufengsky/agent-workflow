@@ -17,6 +17,11 @@ import { locateMessage } from './reading-position.ts';
 import { openWorkspaceTab } from './workspace-state.ts';
 
 export const groups = ['waiting', 'active', 'ended'] as const;
+type Child = Pick<AssistantConversationDTO, 'pendingConfirmationIds' | 'pendingPermissions' | 'delegationWaiting'>;
+
+function awaitingReply(item: CollaborationDTO, child?: Child) {
+  return item.kind === 'delegation' && item.status === AssistantTurnStatus.Running && child?.delegationWaiting;
+}
 
 /** 同一对象有多条来源时，只保留最近更新的状态。不同类型的相同 ID 仍是独立工作。 */
 export function workFor(id: string, items: CollaborationDTO[]) {
@@ -30,13 +35,13 @@ export function workFor(id: string, items: CollaborationDTO[]) {
   return [...unique.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export function requests(item: CollaborationDTO, child?: AssistantConversationDTO) {
+export function requests(item: CollaborationDTO, child?: Child) {
   if (item.kind === 'delegation' && child) return child.pendingConfirmationIds.length + child.pendingPermissions.length;
   return item.inboxIds.length;
 }
 
-export function stateOf(item: CollaborationDTO, child?: AssistantConversationDTO) {
-  if (requests(item, child)) return 'waiting';
+export function stateOf(item: CollaborationDTO, child?: Child) {
+  if (requests(item, child) || awaitingReply(item, child)) return 'waiting';
   switch (item.status) {
     case DeckStatus.OutlineReady:
     case TaskStatus.PlanReview:
@@ -63,7 +68,7 @@ export function stateOf(item: CollaborationDTO, child?: AssistantConversationDTO
   }
 }
 
-export function groupOf(item: CollaborationDTO, child?: AssistantConversationDTO): (typeof groups)[number] {
+export function groupOf(item: CollaborationDTO, child?: Child): (typeof groups)[number] {
   const state = stateOf(item, child);
   return state === 'waiting' || state === 'active' ? state : 'ended';
 }
@@ -89,7 +94,7 @@ export function problemOf(item: CollaborationDTO) {
   return item.problem && ERROR_COPY[item.problem] + C.recover[item.kind];
 }
 
-export function progressOf(item: CollaborationDTO) {
+export function progressOf(item: CollaborationDTO, child?: Child) {
   switch (item.kind) {
     case 'task':
       return [
@@ -106,6 +111,7 @@ export function progressOf(item: CollaborationDTO) {
     case 'specialist':
       return C.state[item.status];
     case 'delegation':
+      if (awaitingReply(item, child)) return C.waitingForReply;
       return item.queuePosition ? C.queued(item.queuePosition) : C.state[item.status];
   }
 }

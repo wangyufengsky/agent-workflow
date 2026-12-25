@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import {
   applyDelegationResultSchema,
+  applyDelegationSchema,
   collaborationSchema,
   collaborationSourceInput,
   collaborationSourceSchema,
   conversationOriginSchema,
+  delegationChangesSchema,
   delegationInputSchema,
   delegationSchema,
   sessionMessageSchema,
@@ -12,7 +14,6 @@ import {
   workspaceMcpInputSchema,
   workspaceToolsSchema,
 } from '../contracts/api/assistant-collaboration.ts';
-import { workspaceChangesSchema } from '../contracts/api/assistant-workbench.ts';
 import { createDeckRequestSchema, deckSchema } from '../contracts/api/decks.ts';
 import { askKnowledgeRequestSchema, knowledgeConversationSchema } from '../contracts/api/knowledge.ts';
 import { OperationRisk } from '../enums/system.ts';
@@ -58,7 +59,7 @@ export const getDelegationChangesOp = defineOperationContract({
   title: 'op.assistant.getDelegationChanges',
   description: 'List committed and uncommitted changes of an isolated delegation worktree relative to its baseline',
   input: ref.extend({ delegationId: z.string().min(1) }),
-  output: workspaceChangesSchema,
+  output: delegationChangesSchema,
   risk: OperationRisk.Read,
   http: { method: 'GET', path: `${path}/:delegationId/changes` },
 });
@@ -67,7 +68,7 @@ export const applyDelegationOp = defineOperationContract({
   id: 'assistant.applyDelegation',
   title: 'op.assistant.applyDelegation',
   description: 'Apply changes from an isolated delegation worktree back to the target workspace',
-  input: ref.extend({ delegationId: z.string().min(1), release: z.boolean().optional() }),
+  input: applyDelegationSchema,
   output: applyDelegationResultSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: `${path}/:delegationId/apply` },

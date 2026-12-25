@@ -859,3 +859,5 @@ class AppError extends Error {
 `GitCheckoutKind` 定义在 `enums/git.ts`。`main` 为登记的项目主目录，`workspace` 必须带所属项目可用的助手工作区 ID。选错项目、换目录、改变待批范围及受保护的分支切换沿用 `ASSISTANT_WORKSPACE_UNAVAILABLE`，争用写权沿用 `ASSISTANT_WORKSPACE_BUSY`。
 
 - 主会话内置方法对当前角色不可见时，手选发送返回 `SKILL_ASSISTANT_DISABLED`（409），不会先写用户消息或启动回合。模型按名称探查无权使用的方法仍返回 `MCP_TOOL_NOT_ALLOWED`。
+
+- 子树合回预检的 `blocked` 是这次检查的原因。占用、越权、目标失效、冲突和已应用分别为 `busy`、`scope`、`unavailable`、`conflict`、`present`。追问等待由现有回合与委派结果推导。业务错误继续使用 `ASSISTANT_WORKSPACE_BUSY`、`ASSISTANT_DELEGATION_SCOPE`、`ASSISTANT_WORKSPACE_UNAVAILABLE` 和 `ASSISTANT_PEER_TURN_LIMIT` 等。

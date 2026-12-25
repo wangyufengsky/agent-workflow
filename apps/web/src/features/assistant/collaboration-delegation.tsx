@@ -1,17 +1,13 @@
 import {
   type AssistantConversationDTO,
   AssistantTurnStatus,
-  applyDelegationOp,
   type CollaborationDTO,
   type DelegationDTO,
-  DevelopmentRole,
-  discardDelegationWorktreeOp,
   TranscriptEntryKind as Kind,
   stopDelegationOp,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
-import { useState } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
@@ -25,19 +21,13 @@ import { useTextDraft } from '../../state/use-text-draft.ts';
 import { conversationsQuery, useAssistantHistory, useSendMessage } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import s from './collaboration.module.css';
-import {
-  collaborationsQuery,
-  delegationChangesQuery,
-  delegationsQuery,
-  refreshCollaborations,
-  refreshDelegationWorktree,
-} from './collaboration.queries.ts';
+import { collaborationsQuery, delegationsQuery, refreshCollaborations } from './collaboration.queries.ts';
 import { delegationProblem, progressOf } from './collaboration-status.ts';
+import { IsolatedWorktreeCard, WorkspaceModeBadge } from './collaboration-worktree.tsx';
 import { locateMessage, originalSession, waitingFor } from './reading-position.ts';
 import { ReplyMarkdown } from './reply-markdown.tsx';
 import { ResultDetails } from './result-details.tsx';
 import { DelegatedTool } from './tool-row.tsx';
-import { fileStatusBadge, summarizeDiffStats } from './workspace-changes.tsx';
 import { revealConversation } from './workspace-state.ts';
 
 type Props = { conversation: AssistantConversationDTO };
@@ -61,7 +51,7 @@ export function DelegationActions({
   if (!jobs.length) return null;
   const parents = new Map(chats.data?.map((item) => [item.id, item.delegationParentId]));
   const active = chats.data?.some((item) => {
-    if (!item.delegationActive) return false;
+    if (!item.delegationActive && !item.delegationWaiting) return false;
     let parent = item.delegationParentId;
     while (parent && parent !== c.id) parent = parents.get(parent);
     return parent === c.id;
@@ -115,188 +105,6 @@ function Evidence({ job }: { job: DelegationDTO }) {
   );
 }
 
-const MAX_VISIBLE_WORKTREE_FILES = 8;
-
-type WorktreeNotice = { kind: 'applied'; count: number; released: boolean; empty: boolean } | { kind: 'discarded' };
-
-function WorkspaceModeBadge({ job }: { job: DelegationDTO }) {
-  if (job.role !== DevelopmentRole.Build) return null;
-  const mode = job.isolated ? (job.workspaceReleased ? 'released' : 'isolated') : 'shared';
-  const label =
-    mode === 'shared'
-      ? C.workspaceMode.shared
-      : mode === 'isolated'
-        ? C.workspaceMode.isolated
-        : C.workspaceMode.released;
-  const title =
-    mode === 'shared'
-      ? C.workspaceMode.sharedTitle
-      : mode === 'isolated'
-        ? C.workspaceMode.isolatedTitle
-        : C.workspaceMode.releasedTitle;
-  return (
-    <span className={s.workspaceBadge} data-mode={mode} title={title}>
-      {label}
-    </span>
-  );
-}
-
-function ActiveWorktreeChanges({
-  conversation: c,
-  job,
-  child,
-  onNotice,
-}: Props & {
-  job: DelegationDTO;
-  child: AssistantConversationDTO | undefined;
-  onNotice(notice: WorktreeNotice): void;
-}) {
-  const client = useQueryClient();
-  const changes = useQuery(delegationChangesQuery(c.id, job.id));
-  const apply = useMutation({
-    mutationFn: (release: boolean) => callOperation(applyDelegationOp, { id: c.id, delegationId: job.id, release }),
-    onSuccess: (result) => {
-      onNotice({ kind: 'applied', count: result.appliedFiles.length, released: result.released, empty: result.empty });
-      return refreshDelegationWorktree(client, c.id, job.childId, !result.empty);
-    },
-  });
-  const discard = useMutation({
-    mutationFn: () => callOperation(discardDelegationWorktreeOp, { id: c.id, delegationId: job.id }),
-    onSuccess: () => {
-      onNotice({ kind: 'discarded' });
-      return refreshDelegationWorktree(client, c.id, job.childId, false);
-    },
-  });
-
-  const files = changes.data?.files;
-  const stats = files ? summarizeDiffStats(files) : undefined;
-  const isLoadedEmpty = files !== undefined && files.length === 0;
-  const isRunning = !job.outcome || Boolean(child?.busy);
-  const visibleFiles = files?.slice(0, MAX_VISIBLE_WORKTREE_FILES) ?? [];
-  const hiddenCount = (files?.length ?? 0) - visibleFiles.length;
-  const busy = apply.isPending || discard.isPending;
-
-  return (
-    <>
-      {stats && (
-        <div className={s.worktreeStats}>
-          <span>{C.worktreeFilesSummary(stats.fileCount)}</span>
-          {stats.hasStats && (
-            <>
-              <span className={s.statAdd}>+{stats.additions}</span>
-              <span className={s.statDel}>−{stats.deletions}</span>
-            </>
-          )}
-        </div>
-      )}
-      {changes.isError ? (
-        <ErrorState error={changes.error} onRetry={() => void changes.refetch()} />
-      ) : changes.isPending ? (
-        <p className="hint">{COMMON_COPY.loading}</p>
-      ) : isLoadedEmpty ? (
-        <p className={s.worktreeHint}>{C.worktreeNoChanges}</p>
-      ) : (
-        <ul className={s.worktreeList}>
-          {visibleFiles.map((file) => {
-            const badge = fileStatusBadge(file.code);
-            const pathLabel = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
-            return (
-              <li key={`${file.code}:${file.path}`} className={s.worktreeRow}>
-                <span className={s.worktreeStatus} data-tone={badge.tone}>
-                  {badge.label}
-                </span>
-                <span className={s.worktreePath} title={pathLabel}>
-                  {pathLabel}
-                </span>
-                {(file.additions !== undefined || file.deletions !== undefined) && (
-                  <span className={s.worktreeRowStats}>
-                    {file.additions !== undefined && <span className={s.statAdd}>+{file.additions}</span>}
-                    {file.deletions !== undefined && <span className={s.statDel}>−{file.deletions}</span>}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-          {hiddenCount > 0 && <li className={s.worktreeMore}>{C.worktreeMoreFiles(hiddenCount)}</li>}
-        </ul>
-      )}
-      {isRunning ? (
-        <p className={s.worktreeHint}>{C.worktreeRunningHint}</p>
-      ) : (
-        <div className={s.worktreeActions}>
-          <Button
-            variant="primary"
-            size="sm"
-            pending={apply.isPending && apply.variables === true}
-            disabled={isLoadedEmpty || (busy && !(apply.isPending && apply.variables === true))}
-            onClick={() => apply.mutate(true)}
-          >
-            {C.worktreeApplyAndRelease}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            pending={apply.isPending && apply.variables === false}
-            disabled={isLoadedEmpty || (busy && !(apply.isPending && apply.variables === false))}
-            onClick={() => apply.mutate(false)}
-          >
-            {C.worktreeApplyKeep}
-          </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            pending={discard.isPending}
-            disabled={apply.isPending}
-            onClick={() => discard.mutate()}
-          >
-            {C.worktreeDiscard}
-          </Button>
-        </div>
-      )}
-      {apply.isError && <ErrorState error={apply.error} />}
-      {discard.isError && <ErrorState error={discard.error} />}
-    </>
-  );
-}
-
-function IsolatedWorktreeCard({
-  conversation: c,
-  job,
-  child,
-}: Props & {
-  job: DelegationDTO;
-  child: AssistantConversationDTO | undefined;
-}) {
-  const [notice, setNotice] = useState<WorktreeNotice | null>(null);
-
-  return (
-    <section className={s.worktreeCard} aria-label={C.worktreeCardTitle}>
-      <div className={s.worktreeHeader}>
-        <Icon name="branch" size="sm" />
-        <h3 className={s.cardLabel}>{C.worktreeCardTitle}</h3>
-      </div>
-      {notice && (
-        <div
-          className={s.worktreeNotice}
-          role="status"
-          data-tone={notice.kind === 'applied' && !notice.empty ? 'ok' : 'muted'}
-        >
-          {notice.kind === 'discarded'
-            ? C.worktreeDiscarded
-            : notice.empty
-              ? C.worktreeApplyEmpty(notice.released)
-              : C.worktreeApplied(notice.count, notice.released)}
-        </div>
-      )}
-      {job.workspaceReleased ? (
-        !notice && <p className={s.worktreeHint}>{C.worktreeReleased}</p>
-      ) : (
-        <ActiveWorktreeChanges conversation={c} job={job} child={child} onNotice={setNotice} />
-      )}
-    </section>
-  );
-}
-
 export function DelegationDetail({ conversation: c, id }: Props & { id: string }) {
   const search = useSearch({ strict: false });
   const jobs = useQuery(delegationsQuery(c.id));
@@ -317,14 +125,10 @@ export function DelegationDetail({ conversation: c, id }: Props & { id: string }
   const child = chats.data?.find((item) => item.id === job.childId);
   const key = child && waitingFor(child);
   const problem = delegationProblem(job.outcome);
-  const statusLabel = key
-    ? C.waiting
-    : summary
-      ? progressOf(summary)
-      : job.outcome
-        ? C.state[job.outcome]
-        : C.state.running;
-  const statusTone = key
+  const waiting = key ? C.waiting : !job.outcome && child?.delegationWaiting ? C.waitingForReply : undefined;
+  const statusLabel =
+    waiting ?? (summary ? progressOf(summary, child) : job.outcome ? C.state[job.outcome] : C.state.running);
+  const statusTone = waiting
     ? 'waiting'
     : !job.outcome || job.outcome === AssistantTurnStatus.Running
       ? 'running'

@@ -33,7 +33,7 @@ import {
   diffStaged,
   listBranches,
   mergeSource,
-  type ResolveCheckout,
+  type ResolvedCheckout,
   readUpstream,
   resolveCommit,
   runGit,
@@ -41,7 +41,7 @@ import {
 import type { ProjectsService } from '../projects/index.ts';
 import { withinMode } from './assistant.collaboration-scope.ts';
 
-type Origin = { projectId: string | null; workspaceId: string | null };
+type Origin = { id: string; projectId: string | null; workspaceId: string | null };
 
 export const checkoutApprovalSchema = z.strictObject({
   target: assistantGitTargetSchema,
@@ -105,7 +105,9 @@ async function destinations(
 
 export function createCheckoutApprovals(
   conversations: {
-    development: { resolveCheckout: ResolveCheckout };
+    development: {
+      resolveForConversation(origin: Origin, projectId: string, workspaceId?: string): Promise<ResolvedCheckout>;
+    };
     verifyOperation(id: string, contract: OperationContract): Origin & { permissionMode: PermissionMode };
   },
   projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>,
@@ -121,7 +123,11 @@ export function createCheckoutApprovals(
       if (typeof input.projectId !== 'string')
         throw new AppError(ErrorCode.ValidationFailed, 'A workspace needs an AW project');
       const workspaceId = typeof input.workspaceId === 'string' ? input.workspaceId : undefined;
-      const { identity, branch, head, isolated } = await development.resolveCheckout(input.projectId, workspaceId);
+      const { identity, branch, head, isolated } = await development.resolveForConversation(
+        c,
+        input.projectId,
+        workspaceId,
+      );
       return {
         target: { projectId: input.projectId, ...(workspaceId && { workspaceId }), branch, head, isolated },
         origin: c.workspaceId,
@@ -145,7 +151,7 @@ export function createCheckoutApprovals(
         : !contract.input.shape.checkout && id === c.projectId
           ? (c.workspaceId ?? undefined)
           : undefined;
-    const resolved = await development.resolveCheckout(id, workspaceId);
+    const resolved = await development.resolveForConversation(c, id, workspaceId);
     const { directory, branch, head, identity, isolated } = resolved;
     const op = contract.id;
     if (!review)

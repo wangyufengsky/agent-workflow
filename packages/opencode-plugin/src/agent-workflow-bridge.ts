@@ -131,6 +131,7 @@ const bridge: PluginModule = {
         if (
           input.tool === 'agent-workflow-app_delegate_work' ||
           input.tool === 'agent-workflow-app_session_spawn' ||
+          input.tool === 'agent-workflow-app_session_send' ||
           input.tool === 'agent-workflow-app_app_call'
         )
           output.args.__aw_call = input.callID;

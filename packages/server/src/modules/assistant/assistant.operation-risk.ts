@@ -5,6 +5,7 @@ import {
   createTaskRequestSchema,
   DeckMaterialKind,
   delegateConversationOp,
+  delegationCallSchema,
   exportDesignOp,
   functionalTestApproveRevisionOp,
   functionalTestRepairOp,
@@ -48,10 +49,13 @@ function requestsNewGrant(operationId: string, input: Record<string, unknown>): 
 }
 
 export function assistantOperationPolicy(contract: OperationContract, input: Record<string, unknown>) {
-  if (contract.id === delegateConversationOp.id && input.allowWrite === false)
-    return { risk: OperationRisk.Read, requiresGrant: false };
-  if (contract.id === delegateConversationOp.id && input.crossProject === true)
-    return { risk: OperationRisk.Critical, requiresGrant: true };
+  if (contract.id === delegateConversationOp.id) {
+    if (input.allowWrite === false) return { risk: OperationRisk.Read, requiresGrant: false };
+    const source = delegationCallSchema.shape.delegationSource.parse(input.delegationSource);
+    if (input.crossProject === true || (input.isolated === false && source?.workspaceId === null))
+      return { risk: OperationRisk.Critical, requiresGrant: true };
+    return { risk: contract.risk, requiresGrant: false };
+  }
   // 旧的“总是允许”只覆盖旧主目录操作，不能拓展到工作区或从其他目录明确选定的目标。
   if (
     contract.risk === OperationRisk.Write &&
