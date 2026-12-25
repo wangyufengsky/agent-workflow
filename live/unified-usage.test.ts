@@ -177,6 +177,25 @@ test('专员拒绝只保留已识别错误码，不记录原始文本或嵌套�
   });
 });
 
+test('审查提交单列 comparison 是否出现，保留退回状态，原始参数和其他工具不进入这个字段', () => {
+  const tool = McpToolName.SubmitFindings;
+  const error = JSON.stringify({ code: ErrorCode.ValidationFailed });
+  const rejected = { status: 'error', error, input: { summary: 'internal', comparison: null } };
+  const accepted = { status: 'completed', input: { summary: 'internal' } };
+  assert.deepEqual(specialistCall(MCP_TOOL_PREFIX + tool, rejected), {
+    tool,
+    status: rejected.status,
+    code: ErrorCode.ValidationFailed,
+    hasComparison: true,
+  });
+  assert.deepEqual(specialistCall(tool, accepted), { tool, status: accepted.status, code: null, hasComparison: false });
+  assert.deepEqual(specialistCall(McpToolName.SubmitAnswer, rejected), {
+    tool: McpToolName.SubmitAnswer,
+    status: rejected.status,
+    code: ErrorCode.ValidationFailed,
+  });
+});
+
 test('同一知识线程的首问和追问保留各自结果，物理会话的用量和工具只算一次', async () => {
   const temp = redirectTmpdir('aw-usage-');
   try {

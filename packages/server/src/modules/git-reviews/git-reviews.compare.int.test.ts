@@ -29,6 +29,7 @@ afterEach(() => t.close());
 const reviewer = { agent: 'aw-code-reviewer' };
 const source = 'src/rate.ts';
 const conclusion = '核对两端费率及其业务影响';
+const omitComparison = 'Omit the entire top-level "comparison" field';
 
 async function fork() {
   const { project, repo } = await addProject(t, { files: { [source]: 'rate = 0\n' } });
@@ -85,6 +86,7 @@ it('分叉分支区间取共同祖先；双端点比较使用原端点，分支�
   expect(range.from).toBe(base);
   expect(range.files.map((f) => f.path)).not.toContain('old-tip.txt');
   expect(range.comparison).toBeUndefined();
+  expect(t.fake.prompts.at(-1)?.text).toContain(omitComparison);
 
   const review = await complete(project.id, { kind: 'compare', ...refs });
   expect(review).toMatchObject({
@@ -95,6 +97,8 @@ it('分叉分支区间取共同祖先；双端点比较使用原端点，分支�
   });
   expect(review.files).toContainEqual(expect.objectContaining({ path: 'old-tip.txt', status: 'deleted' }));
   expect(t.fake.prompts.at(-1)?.text).toContain(`git diff -M ${from} ${to}`);
+  expect(t.fake.prompts.at(-1)?.text).toContain('提交 comparison 时原样复制上方端点元数据');
+  expect(t.fake.prompts.at(-1)?.text).not.toContain(omitComparison);
   await writeFile(join(repo.path, source), 'rate = 99\n');
   await repo.git('commit', '-am', 'Move current endpoint');
   await repo.git('branch', '-f', 'old-tip', 'HEAD');
@@ -195,4 +199,36 @@ it('允许相同文件树的端点报告；普通审查拒绝 comparison 后仍�
   await t.fake.settled();
   expect(t.fake.toolCalls.at(-2)).toMatchObject({ isError: true, result: { code: ErrorCode.ValidationFailed } });
   expect((await t.call(getGitReviewOp, { reviewId: body.id })).body.comparison).toBeUndefined();
+});
+
+it('未提交审查指出应省略整个 comparison，错提不落报告，去掉后同会话可以提交', async () => {
+  const { project, repo } = await addProject(t, { files: { [source]: 'rate = 10\n' } });
+  await writeFile(join(repo.path, source), 'rate = 20\n');
+  t.fake.enqueue(script().hang(), reviewer);
+  const { body: review } = await t.call(startGitReviewOp, { id: project.id, target: { kind: 'worktree' } });
+  const attempt = t.app.services.attempts.get(review.attemptId);
+  const mcp = await connectMcp(t.mcpUrl, t.app.mcpToken);
+  try {
+    const report = { [MCP_SESSION_ARG]: attempt.opencodeSessionId, summary: '费率由 10 调整为 20。', findings: [] };
+    const invalid = await callTool(mcp, McpToolName.SubmitFindings, {
+      ...report,
+      comparison: { fromMatch: 'missing', toMatch: 'missing', sections: [], transactions: [], summary: conclusion },
+    });
+    expect(invalid).toMatchObject({
+      isError: true,
+      body: {
+        code: ErrorCode.ValidationFailed,
+        details: { issues: [{ path: ['comparison'], message: expect.stringContaining(omitComparison) }] },
+      },
+    });
+    expect(t.fake.prompts.at(-1)?.text).toContain(omitComparison);
+    const current = async () => (await t.call(getGitReviewOp, { reviewId: review.id })).body;
+    expect((await current()).summary).toBeNull();
+    expect(await callTool(mcp, McpToolName.SubmitFindings, report)).toMatchObject({ isError: false });
+    const saved = await current();
+    expect(saved).toMatchObject({ status: 'succeeded', summary: report.summary, attemptId: review.attemptId });
+    expect(saved.comparison).toBeUndefined();
+  } finally {
+    await mcp.close();
+  }
 });

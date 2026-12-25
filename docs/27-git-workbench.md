@@ -164,7 +164,9 @@ M4-08 的 Git 管理台只做了只读浏览（分支、提交、文件、worktr
 }
 ```
 
-校验不通过 → `GIT_REVIEW_FINDINGS_INVALID`，`details.problems[]`（`PATH_NOT_IN_DIFF`、`LINE_OUT_OF_RANGE`），每项带给模型的 hint，模型修正后重提（同 `submit_answer` 的引用校验）。通过 → 写入审查记录，尝试 `succeeded`，发 `git_review.updated`。只允许 `git_review` 尝试调用（其他尝试 `MCP_TOOL_NOT_ALLOWED`）。
+工作区、单提交、分支及范围审查在派发时提示专员省略整个 `comparison` 字段。误传时 `VALIDATION_FAILED` 指明字段和改法，原报告不变。只有双端比较可提交与冻结基线一致的对比内容。附加字段与校验见 [12 §6.15](12-mcp-tools.md)。
+
+问题文件或行号校验不通过 → `GIT_REVIEW_FINDINGS_INVALID`，`details.problems[]`（`PATH_NOT_IN_DIFF`、`LINE_OUT_OF_RANGE`），每项带给模型的 hint，模型修正后重提（同 `submit_answer` 的引用校验）。通过 → 写入审查记录，尝试 `succeeded`，发 `git_review.updated`。只允许 `git_review` 尝试调用（其他尝试 `MCP_TOOL_NOT_ALLOWED`）。
 
 ### 4.5 结果
 

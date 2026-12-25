@@ -130,7 +130,7 @@ export async function usage(
 
 type SpecialistMeasurement = {
   steps: Awaited<ReturnType<typeof usage>>['steps'];
-  calls: { tool: string; status: string; code?: ErrorCode | null }[];
+  calls: { tool: string; status: string; code?: ErrorCode | null; hasComparison?: boolean }[];
 };
 
 /** 研究追问会复用原生会话。全部尝试都要判定状态，完整用量只列在首次出现的行。 */
