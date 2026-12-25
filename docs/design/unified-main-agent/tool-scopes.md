@@ -2,9 +2,11 @@
 
 [主设计](../../57-unified-main-agent.md) · [工作区解析与迁移](workspaces.md) · [运行时](runtime.md) · [验收](verification.md)
 
-基线为 `6f13a979`。在临时应用上调用助手 MCP 的 `tools/list`，得到 254 个不同的短名、185,025 字节。下表逐名列出，按主目标归类，每项只列一次。省略 `agent-workflow-app_` 前缀。链接是核查入口，同组工具可能还会调用其他模块。**表格给出拟定规则**，实测现状、代码走查和待开发能力见 [57C](workspaces.md)。注册核对覆盖全部，真实调用仅覆盖列明样本。专业执行 MCP、原生工具、外部连接和两个拟议入口均不占这 254 项。
+基线为 `6f13a979`。在临时应用上调用助手 MCP 的 `tools/list`，得到 254 个不同的短名、185,025 字节。下表逐名列出，按主目标归类，每项只列一次。省略 `agent-workflow-app_` 前缀。链接是核查入口，同组工具可能还会调用其他模块。表格按[工作区语义](workspaces.md)列出业务目标。注册核对覆盖全部，真实模型只抽取了代表任务。专业执行 MCP、原生工具、外部连接和两个通用入口均不占这 254 项。
 
-工具有多个影响范围时全部生效。例如在指定工作树暂存又提交会改变局部索引和共享分支。影响范围与直连或按需两种传输方式彼此独立。实现时在现有注册定义旁声明策略并复用业务服务，不能靠名字前缀、表格顺序或模型推断授权。
+**迁移核对。** 原 254 项中，[工具目录](../../../packages/server/src/modules/assistant/assistant.tool-guides.ts)保留 11 项直连，242 项通过 `app_call` 调用，旧 `delegate_work` 只供在途请求兼容。另有 `app_tools` 和 `app_call` 两个通用入口。物理请求还要按角色和环境裁剪。逐名验证见[注册表对照](../../../packages/server/src/modules/assistant/assistant.inventory.int.test.ts)，授权分类见[委派范围对照](../../../packages/server/src/modules/assistant/assistant.delegated-catalog.int.test.ts)。
+
+工具有多个影响范围时全部生效。例如在指定工作树暂存又提交会改变局部索引和共享分支。影响范围与直连或按需两种传输方式彼此独立。注册定义关联策略和业务服务，不能靠名字前缀、表格顺序或模型推断授权。
 
 ## D1. 工作树、版本和仓库
 
