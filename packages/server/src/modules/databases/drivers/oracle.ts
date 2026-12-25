@@ -46,7 +46,7 @@ async function executeBridge(
     target.username,
     target.password,
     DB_CONNECT_TIMEOUT_MS,
-    timeoutMs,
+    timeoutMs + 2000,
     timeoutMs,
     maxRows,
     sql,

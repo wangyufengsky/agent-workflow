@@ -62,7 +62,7 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.oracle.database.jdbc:ojdbc8
 - 「数据库」字段填写服务名（如 `FREEPDB1`），必填；默认端口 1521。连接使用 Easy Connect：非 TLS 为 `jdbc:oracle:thin:@//主机:端口/服务名`，TLS 为 `jdbc:oracle:thin:@tcps://主机:端口/服务名`。
 - TLS 仅支持 `off` 或 `verify`：`verify` 用运行桥接的 Java 运行时信任库校验证书链与主机名（`oracle.net.ssl_server_dn_match=true`）。默认使用 JDK 的 `cacerts`（JDK 8 位于 `$JAVA_HOME/jre/lib/security/cacerts`，JDK 9+ 位于 `$JAVA_HOME/lib/security/cacerts`），可用 JVM 属性 `javax.net.ssl.trustStore` 指定（例如经 `JAVA_TOOL_OPTIONS`）。设置 `network.extraCaCerts` 只更新 Node 的默认 CA，不会传给 Java 进程。不支持 `no_verify`、wallet 与双向 TLS。
 - 浏览表结构只显示当前 schema（`SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`）中的表、视图与物化视图；列库只返回当前服务名，不提供跨服务或跨 schema 浏览。
-- 允许单条 `SELECT`，拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE`（包括带双引号的 `seq."NEXTVAL"`）与多语句。桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`，写入被 `ORA-01456` 拒绝；含 DML 的查询函数由 Oracle 以 `ORA-14551` 拒绝。`oracle.jdbc.ReadTimeout` 与语句 `setQueryTimeout` 共同限制时间。
+- 允许单条 `SELECT`，拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE`（包括带双引号的 `seq."NEXTVAL"`）与多语句。桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`，写入被 `ORA-01456` 拒绝；含 DML 的查询函数由 Oracle 以 `ORA-14551` 拒绝。语句 `setQueryTimeout` 与晚 2 秒的 `oracle.jdbc.ReadTimeout` 共同限制时间，套接字读超时也按查询超时返回。
 - 测试连接显示的服务器版本来自 JDBC `DatabaseMetaData.getDatabaseProductVersion()`，兼容 Oracle Database 12.1 及以上版本。
 - 所有 `NUMBER` 按 JDBC 文本返回字符串，避免精度丢失；`DATE` 输出 `YYYY-MM-DD HH:mm:ss`，`TIMESTAMP` 输出 `YYYY-MM-DD HH:mm:ss.SSS`，带时区的 `TIMESTAMP` 输出 UTC ISO；`RAW` / `BLOB` 按 `0x…` 十六进制预览（最多 64 字节）；`CLOB` / `NCLOB` 返回字符串。未加引号的标识符与列名按 Oracle 规则折叠为大写。
 - 行数估计取 `ALL_TABLES.NUM_ROWS`，依赖统计信息（`ANALYZE` / `DBMS_STATS`）；未收集统计时不返回。
@@ -168,7 +168,7 @@ Oracle 的表结构来自数据字典：`ALL_OBJECTS`（表、视图、物化视
 | ④ 时间 | `MAX_EXECUTION_TIME`（只管 SELECT）+ 稍长的客户端超时 | `SET LOCAL statement_timeout`（服务器中断任何语句，57014） | tedious 的 `requestTimeout`：到时发送 attention，服务器取消该批 |
 | 行数 | 流式读取，读满即关闭连接 | 游标 `read(limit + 1)`：服务器只发出所需的行 | 流式读取，读满即取消请求（TDS attention，服务器停止发送），取消完成后关闭连接（随之回滚）；只读第一个结果集。不能在请求仍在传输时直接关闭连接：tedious 会在回调之外抛错 |
 
-Oracle：语句检查只允许 `SELECT` 开头，另拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE`（包括 `seq."NEXTVAL"`）与多语句（尾随单个分号会被安全移除）；桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`（写入被 `ORA-01456` 拒绝，查询函数中的 DML 被 `ORA-14551` 拒绝），`oracle.jdbc.ReadTimeout` 与语句 `setQueryTimeout` 限制时间，读满 `limit + 1` 行后退出桥接进程。
+Oracle：语句检查只允许 `SELECT` 开头，另拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE`（包括 `seq."NEXTVAL"`）与多语句（尾随单个分号会被安全移除）；桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`（写入被 `ORA-01456` 拒绝，查询函数中的 DML 被 `ORA-14551` 拒绝），语句 `setQueryTimeout` 与 `oracle.jdbc.ReadTimeout` 限制时间，读满 `limit + 1` 行后退出桥接进程。
 
 三种方言都不允许 `WITH` 开头：MySQL 与 PostgreSQL 允许 `WITH … UPDATE / DELETE`，统一拒绝，模型改写为子查询即可。
 

@@ -62,6 +62,14 @@ public final class OracleBridge {
         return new SimpleDateFormat(milliseconds ? "yyyy-MM-dd HH:mm:ss.SSS" : "yyyy-MM-dd HH:mm:ss").format(value);
     }
 
+    private static boolean timedOut(SQLException error) {
+        if (error instanceof SQLTimeoutException || error.getErrorCode() == 1013) return true;
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause.getMessage() != null && cause.getMessage().contains("Socket read timed out")) return true;
+        }
+        return false;
+    }
+
     private static String value(ResultSet rows, int column, int type) throws SQLException {
         if (rows.getObject(column) == null) return "null";
         switch (type) {
@@ -153,7 +161,7 @@ public final class OracleBridge {
         } catch (SQLException error) {
             System.err.println(error.getMessage());
             if (!connected) System.exit(10);
-            if (error instanceof SQLTimeoutException || error.getErrorCode() == 1013) System.exit(11);
+            if (timedOut(error)) System.exit(11);
             if (error.getErrorCode() == 1456 || error.getErrorCode() == 14551) System.exit(12);
             System.exit(13);
         } catch (Exception error) {
