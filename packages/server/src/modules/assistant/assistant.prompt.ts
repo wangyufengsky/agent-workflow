@@ -44,10 +44,10 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
   }
   if (mayCall(assistantToolName(startGitReviewOp.id), checkout?.kind, agent))
     sections.push(
-      'For a new code review use app_tools describe git-review. The reviewer reads the diff without a shell preflight.' +
+      'For new code reviews use app_tools describe git-review. The reviewer gathers the diff. Do not use shell or read files first.' +
         (checkout
-          ? ''
-          : ' Without a selected workspace, check worktrees_list for pending changes and clarify competing branches.'),
+          ? ' Review pending changes in the active workspace by default.'
+          : ' For unspecified pending changes use worktrees_list. Ask which branch if several are dirty.'),
     );
   if (origin.source === 'user' && origin.delivery)
     sections.push(`User-selected delivery for this turn only: ${deliveryInstruction(origin.delivery)}`);

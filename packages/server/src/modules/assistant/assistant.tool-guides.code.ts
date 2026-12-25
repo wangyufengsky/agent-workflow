@@ -225,6 +225,12 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Inspect linked worktrees and prune stale entries',
     aliases: '工作树列表 工作树清理 残留工作树 清理工作区 worktree prune',
     tools: [listWorktreesOp, pruneWorktreesOp],
+    tips: [
+      [
+        listWorktreesOp,
+        'Use main, branch and dirty to identify pending edits. If several branches fit and none is selected, list them and ask the user which one. No shell check is needed.',
+      ],
+    ],
     fields: { id: 'project ID' },
   },
   {
