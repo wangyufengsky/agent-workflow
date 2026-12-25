@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ATTACHMENT_NAME_HEADER } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
+import { deferredAppTool } from './helpers.ts';
 
 test('从个人页选择元素、截图和失败请求，定位开发源码，授权操作后可接管、交回与撤销', async ({ request }, info) => {
   const showResults = Promise.withResolvers<void>();
@@ -165,13 +166,8 @@ test('从个人页选择元素、截图和失败请求，定位开发源码，�
     const tabs = page.getByRole('group', { name: '浏览器标签页' });
     const target = await run('document.querySelector("#orders").getBoundingClientRect().toJSON()');
     await queue([
-      { type: 'callTool', server: 'assistant', name: 'browser_read', args: {} },
-      {
-        type: 'callTool',
-        server: 'assistant',
-        name: 'assistant_actBrowser',
-        args: { action: { kind: 'click', ref: 'e1' } },
-      },
+      deferredAppTool('browser_read', {}),
+      deferredAppTool('assistant_actBrowser', { action: { kind: 'click', ref: 'e1' } }),
       { type: 'text', text: '已执行筛选' },
     ]);
     await send('筛选订单');

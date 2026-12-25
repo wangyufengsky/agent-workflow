@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { createRepo } from './helpers.ts';
+import { createRepo, deferredAppTool } from './helpers.ts';
 
 test('同一原生网页跟随会话首个动作，接管、交还、收起及撤销各自生效', async ({ request }) => {
   const site = createServer((_, res) => {
@@ -66,13 +66,8 @@ test('同一原生网页跟随会话首个动作，接管、交还、收起及�
         data: {
           match: { agent: 'aw-assistant' },
           steps: [
-            { type: 'callTool', server: 'assistant', name: 'browser_read', args: {} },
-            {
-              type: 'callTool',
-              server: 'assistant',
-              name: 'assistant_actBrowser',
-              args: { action: { kind: 'type', ref: 'e1', clear: true, text } },
-            },
+            deferredAppTool('browser_read', {}),
+            deferredAppTool('assistant_actBrowser', { action: { kind: 'type', ref: 'e1', clear: true, text } }),
             { type: 'text', text: done },
           ],
         },

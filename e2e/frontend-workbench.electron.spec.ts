@@ -15,7 +15,7 @@ import {
 } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
 import type { z } from 'zod';
-import { type FakeStep, passReview, submitResult } from './helpers.ts';
+import { deferredAppTool, type FakeStep, passReview, submitResult } from './helpers.ts';
 
 const nativeVue = process.env.AW_E2E_FRONTEND_VUE === '1';
 const appFolder = nativeVue ? 'web/' : '';
@@ -320,7 +320,7 @@ test('首版执行中显示 AI 活动并提前打开预览，随后完成两轮�
       if (number === 1) {
         await page.screenshot({ path: testInfo.outputPath('frontend-annotation-light.png'), animations: 'disabled' });
         await queue({ agent: 'aw-assistant' }, [
-          { type: 'callTool', server: 'assistant', name: 'browser_read', args: {} },
+          deferredAppTool('browser_read', {}),
           { type: 'text', text: '已检查订单页的手机布局。' },
         ]);
         await workbench.getByRole('button', { name: '让助手看看' }).click();
