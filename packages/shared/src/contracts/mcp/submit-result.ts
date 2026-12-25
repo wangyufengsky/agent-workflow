@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { REQUIREMENT_NOTE_MAX_CHARS, RESULT_SUMMARY_MAX_CHARS } from '../../constants/limits.ts';
+import {
+  NODE_HANDOFF_ITEMS_MAX,
+  REQUIREMENT_NOTE_MAX_CHARS,
+  RESULT_SUMMARY_MAX_CHARS,
+} from '../../constants/limits.ts';
 import { RequirementConclusion } from '../../enums/requirement.ts';
 import { performanceDiagnosisSchema } from '../api/performance.ts';
 import { comparisonSubmissionSchema } from '../api/system-comparison.ts';
@@ -28,7 +32,11 @@ export const submitResultInputSchema = z.object({
   comparison: comparisonSubmissionSchema
     .optional()
     .describe('Required by structured system_compare steps. Use the stage named in the step instructions.'),
-  handoff: nodeHandoffSchema.optional().describe('Short, evidenced handoff for steps that depend on this result'),
+  handoff: nodeHandoffSchema
+    .optional()
+    .describe(
+      `Short, evidenced handoff for dependent steps. Include at most ${NODE_HANDOFF_ITEMS_MAX} items per list.`,
+    ),
   self_check: z
     .object({ tests_run: z.boolean(), tests_passed: z.boolean().optional(), details: z.string().optional() })
     .optional()
@@ -43,7 +51,7 @@ export const submitResultInputSchema = z.object({
     )
     .optional()
     .describe(
-      'Only in the step 核验验收清单: your conclusion on each ai_review item of the checklist, with what you based it on',
+      'Omit entirely, even an empty array, outside 核验验收清单. In that step give a conclusion and basis for each ai_review item.',
     ),
 });
 export const submitBrowserReportInputSchema = submitResultInputSchema.pick({ summary: true, notes: true }).strict();

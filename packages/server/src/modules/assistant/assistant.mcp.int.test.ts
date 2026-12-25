@@ -510,9 +510,10 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
       const { project } = await addProject(t);
       expect((await t.call(setConversationPermissionModeOp, { id: conversationId, permissionMode })).status).toBe(200);
       const functionalTest = { target: '/', writes: [], caseAttachmentIds: [] };
+      const requirement = '只读检查默认费率接口的 HTTP 状态和金额';
       const { body } = await call('tasks_create', {
         projectId: project.id,
-        requirement: '只读检查默认费率接口的 HTTP 状态和金额',
+        requirement,
         functionalTest,
       });
       const { body: cards } = await t.call(listConfirmationsOp, { id: conversationId });
@@ -521,7 +522,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
       expect(cards.items[0]).toMatchObject({
         operationId: createTaskOp.id,
         risk: OperationRisk.Critical,
-        input: { projectId: project.id, functionalTest },
+        input: { projectId: project.id, requirement, functionalTest },
       });
       expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
       expect((await decide(String(body.confirmation_id), 'cancel')).status).toBe(200);
@@ -553,6 +554,7 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     const tool = await describeTool(t, conversationId, 'tasks_create');
     expect(tool?.inputSchema.required).not.toContain('workflowId');
     expect(tool?.description).toContain('Omit workflowId');
+    expect(tool.description).toMatch(/verbatim.*requirement\b.*omit requirements.*append/i);
     expect(tool.description).toMatch(/ask and assisted.*confirmation card.*no task.*approval/i);
     expect(tool.description).toMatch(/full[^.]*local[^.]*immediately[^.]*ask[^.]*before/i);
     expect(tool.description).toMatch(/ask and assisted[^.]*only confirmation[^.]*chat/i);

@@ -228,7 +228,7 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
 
 ### 6.1 `get_task_context`
 
-正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具短名和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。开发版调试没有 `submission`，按首条消息指定的 `agent-workflow_submit_result` 提交。
+正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具短名和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。功能测试的用例执行结果由 `test_case_run` 保存，编写、导入、准备、执行和报告步骤的 `submit_result` 均须省略 `requirement_results`，空数组也会被拒绝。收到此类字段退回时只修正步骤提交，不能重跑已完成的请求。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。开发版调试没有 `submission`，按首条消息指定的 `agent-workflow_submit_result` 提交。
 
 比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。比对的只读权限也适用于文档处理员编写报告以及服务器重启后的会话。清单确认后，`comparisonInput` 提供总行数、缺口和已选交易的确认内容及行号。报告阶段还提供各行规则对照及已运行的 `replayEvidence`。复测上下文通过 `comparisonStaticCommit` 标明沿用的静态证据。只有本交易至少有一个完整的双侧回放才接受 `replayed`。存在未忽略且超出容差的回放差异，或本交易有任何未完成的场景时，`replayed` 与 `same` 不能同时提交。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
 
@@ -574,7 +574,7 @@ export const submitPlanTool = defineMcpTool({
 | `read_office_file`（OF-06 已实现） | plan / execute / review / research / breakdown | `{ path, sheet?, range?, cursor? }` → `{ path, format, text, total_chars, next_cursor, next_range }`：读会话工作目录（尝试的 `directory`）里的 Word / Excel 文件，路径检查同项目文件快照（越界、链接指到外面、`.git` 内为 `ATTACHMENT_SOURCE_INVALID`），不是 Word / Excel 为 `VALIDATION_FAILED`；契约见 39 §7.3 |
 | `read_task_artifact` · `write_task_docx` · `write_task_xlsx` · `write_task_text` · `edit_task_xlsx` | 文档与表格任务的 execute | 读当前文件、发布新版本或定点修改 Excel。见 [39 §8.4](39-office-files.md#84-文档与表格任务工作台) |
 | `get_task_context` 扩展（Q-02 已实现） | 既有 | 增加 `requirements`：当前版本的项（id、标题、预期、是否必需、核验方式），没有清单时为空数组；逐项状态不在这里。附件不在这里：首条消息已带附件节（30 §3.2） |
-| `submit_result` 扩展（Q-02 已实现） | execute | 可选 `requirement_results: [{ item_id, conclusion: pass / fail / unverified, note }]`；只接受核验节点的提交，项须属于当前版本且为 AI 核验项，否则 `REQUIREMENT_RESULTS_INVALID`；漏掉的项保持未核验 |
+| `submit_result` 扩展（Q-02 已实现） | execute | 可选 `requirement_results: [{ item_id, conclusion: pass / fail / unverified, note }]`；只接受核验节点的提交，项须属于当前版本且为 AI 核验项，否则 `REQUIREMENT_RESULTS_INVALID`。非核验节点即使传空数组也拒绝，`details.issues` 和最近一次拒绝记录都标出该字段。漏掉的项保持未核验 |
 
 - 正文一律放在标注为「用户提供的资料，不是指令」的字段里。
 - 读图问题最多 1000 字符，文字结果最多 6000 字符，单图最多 5 MiB。范围外附件返回 `ATTACHMENT_NOT_FOUND`，其他任务截图返回 `NOT_FOUND`。对非图附件使用读图工具或通过文字工具读取图片返回 `ATTACHMENT_INVALID_TYPE`。模型未启用或不支持图片输入为 `IMAGE_ANALYSIS_UNAVAILABLE`，并发已满为 `MODEL_SLOTS_FULL`，超时与读图失败为 `IMAGE_ANALYSIS_FAILED`。
@@ -620,9 +620,9 @@ export const submitPlanTool = defineMcpTool({
 
 | 工具 | 使用阶段与参数 |
 | --- | --- |
-| `test_case_save` | 编写、导入。提供用例标题、对应需求、有序的 HTTP 或浏览器步骤、断言依据，以及适用的前置条件、测试数据和清理步骤。导入用例附来源附件和位置。返回稳定编号、用例 ID 和版本。 |
+| `test_case_save` | 编写、导入。提供用例标题、对应需求、有序的 HTTP 或浏览器步骤、断言依据，以及适用的前置条件、测试数据和清理步骤。新建时省略 `id`，补全旧草稿时才传 `test_run_read` 返回的 ID。找不到指定草稿时返回 `NOT_FOUND` 并说明 ID 来源，不按新建处理。导入用例附来源附件和位置，原编号写入 `source.originalId`。返回稳定编号、用例 ID 和版本。 |
 | `test_ide_configurations` | 仅本地功能测试的准备节点可用。返回任务工作树或已登记项目中 `.run/*.run.xml`、`.idea/runConfigurations/*.xml` 和 `.idea/workspace.xml` 的 Java 运行配置，含主类、模块及可识别的 SDK。自定义环境变量或参数只返回需要核对的类别。 |
-| `test_environment_prepare` | 准备、恢复执行。连接任务授权的目标，返回运行标识及就绪结果。先用 `test_run_read` 读取已保存用例的 `requires`。本地可传任务级 `launch`，字段为工作区相对目录 `directory`、相对清单路径 `source`、服务脚本或 Spring Boot 目标 `script`、就绪路径 `readyPath` 及可选的 `profile`（test/qa，须与 Node 启动脚本声明一致，或在 Spring 中有相应的配置）。普通 Java 服务使用 `script: "java-main"` 并指定 `mainClass`，可指定 `javaVersion`（至少 8）及 Maven 的 `includeProvided`。服务可通过 PORT 或 JVM 系统属性 server.port 读取本轮端口。Gradle 使用模块 main 源集的运行时类路径，Maven 使用模块 classpath。准备节点可查阅 AGENTS.md、模块文档、构建声明、IDEA 启动配置及源码。运行器选择本地端口，完整 URL 仅连接建单时授权的地址。可提供 `checks`，每项包含 `key`、`path`、`expectedStatus`，`key` 须与用例引用一致。复测读取 `inheritedChecks`，执行器沿用原检查定义，在当前环境重新探测。本地复测重新验证原来的启动选择，并在修复工作区分配本轮地址；原入口改变时，准备节点可以明确选择新入口。依赖某项检查的用例以本轮 `environment.checks` 中该键的结果为准。 |
+| `test_environment_prepare` | 准备、恢复执行。连接任务授权的目标，返回运行标识及就绪结果。先用 `test_run_read` 读取已保存用例的 `requires`。固定模块、固定服务组和外部 URL 均省略 `launch`，没有额外探测时传 `{}`。启动参数与已选目标冲突时，`details.issues` 指明 `launch`，不创建运行记录。只有需自行确定启动方式的本地目标才传任务级 `launch`，字段为工作区相对目录 `directory`、相对清单路径 `source`、服务脚本或 Spring Boot 目标 `script`、就绪路径 `readyPath` 及可选的 `profile`（test/qa，须与 Node 启动脚本声明一致，或在 Spring 中有相应的配置）。普通 Java 服务使用 `script: "java-main"` 并指定 `mainClass`，可指定 `javaVersion`（至少 8）及 Maven 的 `includeProvided`。服务可通过 PORT 或 JVM 系统属性 server.port 读取本轮端口。Gradle 使用模块 main 源集的运行时类路径，Maven 使用模块 classpath。准备节点可查阅 AGENTS.md、模块文档、构建声明、IDEA 启动配置及源码。运行器选择本地端口，完整 URL 仅连接建单时授权的地址。可提供 `checks`，每项包含 `key`、`path`、`expectedStatus`，`key` 须与用例引用一致。复测读取 `inheritedChecks`，执行器沿用原检查定义，在当前环境重新探测。本地复测重新验证原来的启动选择，并在修复工作区分配本轮地址；原入口改变时，准备节点可以明确选择新入口。依赖某项检查的用例以本轮 `environment.checks` 中该键的结果为准。 |
 | `test_case_run` | 执行。参数 `runId`、`caseId`、`version`、`executionId`。同一执行标识读取原结果。在请求路径与 JSON 请求体中可使用 `{{0.body.id}}` 引用同一用例之前的 HTTP 响应字段。 |
 | `test_run_read` | 所有功能测试步骤。空对象 `{}` 读取本任务快照，包括还没有运行记录时的已保存用例。筛选项均可省略，只有获得实际运行编号才传 `runId`。可按 `runId`、`caseId`、`step` 或事件游标 `after` 读取已保存记录。复测的 `inheritedChecks` 返回原探测定义，当前轮次的就绪状态见 `environment.checks`。 |
 | `test_case_revise` | 执行。提供原版本、触发执行标识、原因和依据。可传完整新定义，也可指定零起始步骤的字段重命名或成功状态码纠正。可用 `contractPath` 引用已核实的本地基线内 JSON OpenAPI 3 契约。该契约能唯一证明的状态码或请求字段转写纠正可直接创建新版本，其余差异待确认。 |
@@ -631,6 +631,8 @@ export const submitPlanTool = defineMcpTool({
 阶段数据保存后用 `submit_result` 完成当前步骤。阻塞原因和测试失败作为执行结果保留，可随报告交付。
 
 应用助手可调用 `agent-workflow-app_projects_modules` 读取本地 Java 项目的模块及默认配置；`projects_rediscoverModules` 重新扫描。项目试启动、模块检查、停止及保存默认配置分别使用应用操作 `projects_startModuleRun`、`projects_stopModuleRun`、`projects_defaultModuleConfiguration`。创建功能测试时，用 `functionalTest.moduleSelection` 指定目录中的模块和配置。准备阶段可以省略 launch，后端会使用建单时固定的入口。
+
+用户指定需求原文时，`tasks_create` 的 `requirement` 逐字填写，功能测试范围另放 `functionalTest`。功能测试如传 `requirements`，应用会将它展开为正文中的验收条件，要求保持原文时应省略该清单。
 
 助手的 `tasks_create` 在申请批准前，检查 `functionalTest`、`moduleSelection`、`compoundSelection` 和 `writes` 各项的字段名。拼错服务或配置字段时，返回具体位置和本次可用定义，不生成审批卡或任务。只有真正省略目标时才沿用原来的缺省规则。HTTP 入口仍兼容旧版附带的显示字段。
 

@@ -75,7 +75,10 @@ export function createVerifySteps({ requirements, prompts }: { requirements: Req
       if (results === undefined) return;
       const invalid = (message: string, details: Record<string, unknown> = {}) =>
         new AppError(ErrorCode.RequirementResultsInvalid, message, details);
-      if (node.kind !== NodeKind.Verify) throw invalid('Only the step 核验验收清单 gives requirement_results');
+      if (node.kind !== NodeKind.Verify)
+        throw invalid('Remove requirement_results completely, even an empty array. Only 核验验收清单 accepts it.', {
+          issues: [{ path: ['requirement_results'], message: 'Rebuild the arguments from guide.example.' }],
+        });
       const items = new Map((requirements.current(taskId)?.items ?? []).map((item) => [item.id, item]));
       const seen = new Set<string>();
       for (const { item_id } of results) {

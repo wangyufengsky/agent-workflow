@@ -2,6 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import {
   AssistantTurnStatus,
   ATTACHMENT_NAME_HEADER,
@@ -134,6 +135,13 @@ test('功能测试只创建草稿，绑定实际用例、授权路径及复测�
       [file.id],
     );
     const card = await confirmation(t, id, createTaskOp.id);
+    facts.preview = {
+      project: card.input.projectId === projectId,
+      draft: card.input.start === false,
+      literal: card.input.requirement === '退款后余额不变',
+      attachments: isDeepStrictEqual(card.input.attachmentIds, [file.id]),
+      scope: isDeepStrictEqual(card.input.functionalTest, scope),
+    };
     assert.equal(card.input.projectId, projectId);
     assert.equal(card.input.start, false);
     assert.ok(card.input.requirement === '退款后余额不变', 'draft requirement changed');
