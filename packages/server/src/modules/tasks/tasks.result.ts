@@ -5,6 +5,7 @@ import {
   ErrorCode,
   InboxKind,
   InboxStatus,
+  isCodeReviewStep,
   isFrontendWorkflow,
   isPerformanceVerifyNode,
   isTaskCodeReview,
@@ -58,10 +59,15 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
     }));
     const workflow = workflows.get(task.workflowId);
     const report = workflow.deliverable === WorkflowDeliverable.Report;
-    const leaves = new Set(leavesOf(done.map((d) => d.node)).map((n) => n.key));
-    // 核验清单排在审查或返工之后。给主会话的报告同时保留本次结论和末尾的核验意见。
+    // 跳过中间步骤会让旧审查也成为叶节点。审查只取最近完成的一轮，其他末步仍保留。
     const review = isTaskCodeReview(workflow) ? latestFinishedCodeReview(steps) : undefined;
-    const summarized = report ? nodeSummaries.filter((s) => leaves.has(s.key) || s.key === review?.key) : nodeSummaries;
+    const summaryKeys = new Set(
+      leavesOf(done.map((d) => d.node))
+        .filter((node) => !review || !isCodeReviewStep(node))
+        .map((node) => node.key),
+    );
+    if (review) summaryKeys.add(review.key);
+    const summarized = report ? nodeSummaries.filter((s) => summaryKeys.has(s.key)) : nodeSummaries;
     const assumed = inbox
       .list({ taskId, kind: InboxKind.Question }, InboxStatus.Resolved)
       .flatMap((item) => (item.response !== null && 'assumed' in item.response ? [item.response.value] : []));
