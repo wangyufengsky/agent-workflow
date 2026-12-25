@@ -381,6 +381,8 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   }
   // Before the API and database close: opencode's last requests and events still reach a working backend.
   server.addHook('preClose', async () => {
+    // 先停止发放名额。随后释放活动轮次时，不能把排队的来信交给正在关闭的运行时。
+    modelSlots.service.dispose();
     await nodes.service.stopRepositoryRuns();
     // 临时碎碎念会话须在运行时关闭前取消并删除。
     await assistant.stopWhisper();
@@ -545,7 +547,6 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     sessions,
     opencode,
   });
-  server.addHook('preClose', async () => modelSlots.service.dispose());
   const attempts = createAttemptsModule({
     assertTaskDirectory: (taskId, directory): void => worktrees.service.assertTaskDirectory(taskId, directory),
     hiddenTools: (attempt, agent): ReadonlySet<McpToolName> => mcp.registry.hidden(attempt, agent),

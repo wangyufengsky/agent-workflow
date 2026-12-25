@@ -128,12 +128,15 @@ export function createCollaboration(
   function finish(job: Job, outcome: Status, reason?: string, turn?: PeerTurn, restored?: readonly TranscriptEntry[]) {
     // 已经主动交付时，历史与关联查询沿用父级收到的脱敏正文。收尾文字可能只有“已发送”。
     const sent = turn?.sentToParent;
+    // 停止等待中的委派时没有对应的运行回合，不能拿先前的独立答复当作结果。
+    const cancelledWhileIdle = !turn && job.targetProjectId && outcome === Status.Aborted;
     const { result, error } =
       sent && !sent.expectReply && outcome === Status.Completed
         ? { result: sent.content, error: undefined }
-        : output(job, restored ?? entriesSince(job, turn?.firstSeq));
+        : output(job, restored ?? (cancelledWhileIdle ? [] : entriesSince(job, turn?.firstSeq)));
     const blocked = turn && turn.autoHop >= MAX_AUTO_PEER_TURNS && !turn.sentToParent;
-    const problem = blocked ? '已达到会话自动往返上限，请用户介入。' : (reason ?? error ?? null);
+    const failure = reason ?? error ?? null;
+    const problem = blocked ? [failure, '已达到会话自动往返上限，请用户介入。'].filter(Boolean).join('\n') : failure;
     const parent = db.select({ archived: chats.archived }).from(chats).where(eq(chats.id, job.parentId)).get();
     unit.transact(() => {
       const [saved] = db
@@ -188,7 +191,7 @@ export function createCollaboration(
   // 未结束的跨项目委派可能还在排队，也可能已经追问，正在等父会话补充。
   for (const job of db.select().from(jobs).where(isNull(jobs.finishedAt)).all()) {
     const latest = assistant.get(job.childId).usage.latest;
-    if (!job.targetProjectId || (latest && latest.status !== Status.Completed)) {
+    if (!job.targetProjectId) {
       finish(job, latest?.status ?? Status.Interrupted);
       continue;
     }
@@ -217,7 +220,9 @@ export function createCollaboration(
       )
       .orderBy(desc(messages.createdAt), sql`${messages}.rowid DESC`)
       .get();
-    if (sent?.expectReply) continue;
+    // 追问后单独到来的消息不结算原委派。若追问所在轮次本身中断，则保留真实中断状态。
+    if (!sent && latest.source === 'app' && assistant.awaitingParent(job)) continue;
+    if (sent?.expectReply && latest.status === Status.Completed) continue;
     // 待投递记录可能已消费。为旧的自动回合保留收到过的最大往返数，避免重启后绕过上限。
     const hop =
       latest.source === 'app' && !sent

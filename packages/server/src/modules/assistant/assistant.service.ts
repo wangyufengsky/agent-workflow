@@ -196,6 +196,7 @@ type Turn = PeerTurn &
     intent: string;
     delivery?: Awaited<ReturnType<typeof deliveryApproval>>;
     source: 'user' | 'app';
+    fromParent?: boolean;
     sourceSeq?: number;
     confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
     abortPending: Promise<void> | null;
@@ -408,11 +409,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       delegationParentId: job?.parentId,
       // 子对话可在委派完成后继续聊天。这些新轮次不属于整组停止范围。
       delegationActive: job?.finishedAt === null && state.busy,
-      // session_spawn 在子轮正常完成后仅在主动追问时保持未结束。重启后也沿用此状态。
+      // 等待答复时也会有独立来信或定时唤醒。最近一轮的成败不代表委派的终态。
       ...(job?.finishedAt === null &&
         job.targetProjectId &&
         !busy(c.id) &&
-        summary.latest?.status === AssistantTurnStatus.Completed && { delegationWaiting: true }),
+        summary.latest !== null && { delegationWaiting: true }),
       ...(c.workspaceId !== null && {
         workspace: continuationInfo
           ? continuationInfo.catalog.workspaces.get(c.workspaceId)
@@ -744,7 +745,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const workspace = c.workspaceId ? development.of(c) : undefined;
     const status = workspace ? await development.resolveCheckout(workspace.projectId, workspace.id) : undefined;
     assertActive();
-    if (workspace && status) assertDelegatedCheckout(jobFor(db, id), workspace, status);
+    const job = workspace && jobFor(db, id);
+    if (workspace && status) assertDelegatedCheckout(job, workspace, status);
     const sessionId = await sessionOf(c, turn, assertActive);
     assertActive();
     if (workspace && development.runtime(get(id)) !== turn.directory)
@@ -776,7 +778,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     let handoff = '';
     const continuation = input.source === 'user' ? repo.findContinuation(id) : undefined;
     if (input.source === 'app') {
-      turn.autoHop = repo.peerHop(id, queued);
+      identifyBatch(id, turn, queued, job);
       if (turn.autoHop && workspace) await history.start(id, turn.id, sessionId, turn.firstSeq);
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
@@ -963,13 +965,33 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     await sendTurnRequest(deps, usage, c.id, turn, input, (outcome) => completeTurn(c, turn, outcome));
   }
 
+  function identifyBatch(
+    id: string,
+    turn: Turn,
+    messages: ReturnType<typeof readyMessages>,
+    job: ReturnType<typeof jobFor>,
+  ) {
+    turn.autoHop = repo.peerHop(id, messages);
+    turn.fromParent = !!(
+      job?.targetProjectId &&
+      job.finishedAt === null &&
+      repo.delegationRequests(job, messages).length
+    );
+  }
+
   let onTurnEnd: (id: string, status: AssistantTurnStatus, turn: PeerTurn, reason?: string) => void;
   function finishTurn(id: string, event: AssistantTurnEvent, reason?: string) {
     const state = liveOf(id);
     // 回合终态、委派结果与给父会话的待投递消息一起落库。
     unit.transact(() => {
       const status = usage.finish(id, event);
-      if (status && state.turn && !state.deleting) onTurnEnd(id, status, state.turn, reason);
+      const turn = state.turn;
+      if (!status || !turn || state.deleting) return;
+      // 准备阶段失败时尚未固定投递批次，须先按待投递消息核对来源与自动往返上限。
+      if (turn.source === 'app' && turn.fromParent === undefined)
+        identifyBatch(id, turn, readyMessages(id), jobFor(db, id));
+      if (turn.fromParent === false && !turn.sentToParent) return;
+      onTurnEnd(id, status, turn, reason);
     });
   }
 
@@ -1673,6 +1695,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       unit.afterCommit(() => publish(id));
     },
     deliverInternalMessage,
+    awaitingParent(job: { childId: string; parentId: string }) {
+      const last = repo.lastDelegationMessage(job, repo.pendingMessages(job.childId));
+      return last?.from === job.childId && last.expectReply;
+    },
     cancelDelegationRequests(job: { id: string; childId: string; parentId: string }) {
       const pending = repo.delegationRequests(job, repo.pendingMessages(job.childId));
       if (pending.length) repo.acknowledgeMessages(pending.map((m) => m.id));
