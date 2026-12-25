@@ -106,7 +106,12 @@ it('拒绝越出审查范围的定位，并将删除行固定到当时的旧提�
   await revised;
   const revisedSession = t.fake.sessions.find(({ title }) => title.includes('· 按反馈修改'));
   expect(revisedSession?.agent).toBe('aw-reviewer');
-  expect((await t.call(getTaskOp, { id: task.id })).body.codeReview).toEqual({
+  const revision = (await t.call(getTaskOp, { id: task.id })).body;
+  // 主会话回传使用任务结果摘要。保留本次结论和核验意见，不能引用已撤回的初稿。
+  expect(revision.result?.summary).toContain('重新核对后撤回误报。');
+  expect(revision.result?.summary).toContain('请人工核对修订后的报告。');
+  expect(revision.result?.summary).not.toContain('权限规则被改动。');
+  expect(revision.codeReview).toEqual({
     summary: '重新核对后撤回误报。',
     report: { scope: { kind: 'diff', from, to }, findings: [] },
   });
@@ -150,6 +155,9 @@ it('版本比对从另一分支审查到任务基准，整仓、错终点及缺�
   const { project, repo } = await addProject(t, { files: { [path]: 'const due = total;\n' } });
   const to = await repo.git('rev-parse', 'HEAD');
   await repo.git('checkout', '-qb', 'previous');
+  await writeFile(join(repo.path, path), 'const due = total < 0 ? 0 : total;\n');
+  await repo.git('commit', '-am', 'initial bound');
+  const earlier = await repo.git('rev-parse', 'HEAD');
   await writeFile(join(repo.path, path), 'const due = Math.max(0, total);\n');
   await repo.git('commit', '-am', 'enforce lower bound');
   const from = await repo.git('rev-parse', 'HEAD');
@@ -163,6 +171,7 @@ it('版本比对从另一分支审查到任务基准，整仓、错终点及缺�
   const files = { scope: { kind: 'files', commit: to, directory: '' }, findings: [] };
   const reversed = { scope: { kind: 'diff', from: to, to: from }, findings: [] };
   const scope = { kind: 'diff', from, to };
+  const other = { scope: { ...scope, from: earlier }, findings: [] };
   const missing = { scope: { ...scope, from: 'f'.repeat(40) }, findings: [] };
   const finding = {
     path,
@@ -191,6 +200,11 @@ it('版本比对从另一分支审查到任务基准，整仓、错终点及缺�
       .callTool('get_submission_guide', {})
       .callTool('report_progress', { message: '审查中', code_review: report })
       .callTool('get_submission_guide', {})
+      // 改换起点后只有定位出错，独立纠错和即时拒绝一致。再保存原范围时以新草稿为准。
+      .callTool('submit_result', { summary, code_review: { ...other, findings: [{ ...finding, line: 999 }] } })
+      .callTool('get_submission_guide', {})
+      .callTool('report_progress', { message: '重新确认起点', code_review: report })
+      .callTool('get_submission_guide', {})
       .callTool('submit_result', { summary, code_review: files })
       .callTool('get_submission_guide', {})
       .callTool('submit_result', { summary, code_review: reversed })
@@ -209,6 +223,7 @@ it('版本比对从另一分支审查到任务基准，整仓、错终点及缺�
   const rejected = { isError: true, result: { code: ErrorCode.GitReviewFindingsInvalid } };
   const correction = { isError: true, result: { code: ErrorCode.GitReviewFindingsInvalid, guide } };
   const known = { ...guide, example: { code_review: { scope } } };
+  const changed = { ...guide, example: { code_review: { scope: other.scope } } };
   const preserve = { isError: true, result: { code: ErrorCode.GitReviewFindingsInvalid, guide: known } };
   expect(t.fake.toolCalls).toMatchObject([
     { isError: false, result: guide },
@@ -223,6 +238,10 @@ it('版本比对从另一分支审查到任务基准，整仓、错终点及缺�
     preserve,
     { isError: true, result: { code: ErrorCode.ValidationFailed, guide: known } },
     { isError: false, result: known },
+    { isError: false, result: { ok: true } },
+    { isError: false, result: known },
+    { isError: true, result: { code: ErrorCode.GitReviewFindingsInvalid, guide: changed } },
+    { isError: false, result: changed },
     { isError: false, result: { ok: true } },
     { isError: false, result: known },
     preserve,

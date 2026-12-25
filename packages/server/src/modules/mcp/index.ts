@@ -144,7 +144,7 @@ export function createMcpModule({
     submitBrowserReportTool(tasks),
     submitReviewTool(acceptance),
     askUserTool(tasks),
-    reportProgressTool(attempts, tasks),
+    reportProgressTool(attempts, tasks, guides.reviewDraftSaved),
     dbListConnectionsTool(tasks, knowledge, designSubmissions),
     dbDescribeTool(tasks, knowledge, designSubmissions),
     dbQueryTool(tasks, knowledge),
