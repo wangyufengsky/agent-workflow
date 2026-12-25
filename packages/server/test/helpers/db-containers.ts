@@ -291,7 +291,7 @@ export async function startOracle(): Promise<TestDatabase> {
     password,
     async exec(sql) {
       await new Promise<void>((resolve, reject) => {
-        const child = spawn('docker', ['exec', '-i', id, 'su', '-', 'oracle', '-c', 'sqlplus -S / as sysdba']);
+        const child = spawn('docker', ['exec', '-i', '--user', 'oracle', id, 'sqlplus', '-S', '/', 'as', 'sysdba']);
         child.on('error', reject);
         child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`sqlplus exited with ${code}`))));
         child.stdin.end(`CONNECT shop/${password}@FREEPDB1\n${sql}\nEXIT;\n`);
