@@ -180,7 +180,17 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     const reader = directory.tools.find((entry) => entry.name.endsWith(McpToolName.TestRunRead));
     expect(reader?.description).toContain('{}');
     expect(reader?.description).toMatch(/omit.*runId/i);
-    expect((await must(author, McpToolName.GetSubmissionGuide)).instructions).toMatch(/test_case_save.*submit_result/i);
+    const preparation = directory.tools.find((entry) => entry.name.endsWith(McpToolName.TestEnvironmentPrepare));
+    expect(preparation?.inputSchema.properties?.launch).toMatchObject({
+      description: expect.stringMatching(/omit.*module.*compound.*URL/i),
+    });
+    const submit = directory.tools.find((entry) => entry.name.endsWith(McpToolName.SubmitResult));
+    expect(submit?.inputSchema.properties?.requirement_results).toMatchObject({
+      description: expect.stringMatching(/omit.*empty.*核验验收清单/i),
+    });
+    const authorGuide = await must(author, McpToolName.GetSubmissionGuide);
+    expect(authorGuide.instructions).toMatch(/test_case_save.*submit_result/i);
+    expect(authorGuide.instructions).toMatch(/omit requirement_results.*empty/i);
     const probe = { key: 'GET', path: '/health', expectedStatus: 200 };
     const failedCase = await must(author, McpToolName.TestCaseSave, {
       ...definition,
@@ -271,6 +281,8 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     expect((await call(environment, McpToolName.TestIdeConfigurations)).body.code).toBe(ErrorCode.McpToolNotAllowed);
     const guide = await must(environment, McpToolName.GetSubmissionGuide);
     expect(guide.instructions).toMatch(/test_run_read.*\{\}/);
+    expect(guide.instructions).toMatch(/test_environment_prepare\(\{\}\).*omit launch/i);
+    expect(guide.instructions).not.toContain('test_ide_configurations');
     const readyToPrepare = await must(environment, McpToolName.TestRunRead, {});
     expect(readyToPrepare).toMatchObject({
       cases: expect.arrayContaining([expect.objectContaining({ id: failedCase.id, requires: ['GET'] })]),
@@ -621,6 +633,8 @@ createServer((req, res) => {
     const environment = stage(FUNCTIONAL_TEST_NODE.Environment);
     await must(authorId, McpToolName.SubmitResult, { summary: '已保存用例' });
     const prepId = (await environment).attempt.id;
+    const startup = await must(prepId, McpToolName.GetSubmissionGuide);
+    expect(startup.instructions).toMatch(/test_ide_configurations.*launch/i);
     await mkdir(join(repo.path, '.idea'), { recursive: true });
     await writeFile(
       join(repo.path, '.idea/workspace.xml'),

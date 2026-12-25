@@ -348,10 +348,9 @@ export function createFunctionalTests({
         throw new AppError(ErrorCode.ValidationFailed, 'A service group can be prepared only for a local test target');
       const pinned = scope.moduleLaunch?.launch;
       if (compound && requestedLaunch !== undefined)
-        throw new AppError(
-          ErrorCode.ValidationFailed,
-          'This task has a fixed service group; omit the single-service launch',
-        );
+        throw new AppError(ErrorCode.ValidationFailed, 'This task has a fixed service group. Omit launch.', {
+          issues: [{ path: ['launch'], message: 'Send {} for normal startup or only checks for extra probes.' }],
+        });
       if (
         pinned &&
         requestedLaunch &&

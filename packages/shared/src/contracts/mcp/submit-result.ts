@@ -51,7 +51,7 @@ export const submitResultInputSchema = z.object({
     )
     .optional()
     .describe(
-      'Only in the step 核验验收清单: your conclusion on each ai_review item of the checklist, with what you based it on',
+      'Omit entirely, even an empty array, outside 核验验收清单. In that step give a conclusion and basis for each ai_review item.',
     ),
 });
 export const submitBrowserReportInputSchema = submitResultInputSchema.pick({ summary: true, notes: true }).strict();

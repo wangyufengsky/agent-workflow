@@ -203,7 +203,11 @@ export const functionalTestServiceRuntimeSchema = z.object({
 export type FunctionalTestServiceRuntime = z.infer<typeof functionalTestServiceRuntimeSchema>;
 export const functionalTestPrepareSchema = z.object({
   checks: z.array(probeSchema).max(10).optional(),
-  launch: functionalTestLaunchSchema.optional(),
+  launch: functionalTestLaunchSchema
+    .optional()
+    .describe(
+      'Omit for a pinned module, compound or external URL. Supply only for a local service without configured startup.',
+    ),
 });
 export type FunctionalTestPrepare = z.output<typeof functionalTestPrepareSchema>;
 
