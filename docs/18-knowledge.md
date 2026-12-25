@@ -183,7 +183,7 @@ type KnowledgeConversationSummaryDTO = {
 
 用户要求助手能直接提问（D68）。`knowledge.ask` 与 `knowledge.followUp` 为 read：只读项目，不需要确认卡片；契约声明 `produces: knowledge_conversation`（D66）。研究可能要几分钟，助手的工具调用不阻塞，沿用确认流程「结果作为下一条消息」的模式（15 §4）：
 
-1. 助手调用 `knowledge_ask`（或 `knowledge_followUp`）。助手发起的新知识对话由后端继承当前助手对话已保存的权限档位，模型工具参数不接受 `permissionMode`。助手追问现有知识对话时继续使用该知识对话的档位。操作照常执行；工具不返回对话 DTO，而是立即返回 `{ status: 'researching', knowledge_conversation_id, instruction }`，`instruction` 让模型告诉用户正在查资料并结束本轮。助手模块记下「这一轮由哪个助手对话等待」（内存中；应用重启会中断研究本身，结果仍可在知识问答页看到）。
+1. 助手调用 `knowledge_ask`（或 `knowledge_followUp`）。助手发起的新知识对话由后端继承当前助手对话已保存的权限档位，模型工具参数不接受 `permissionMode`。助手追问现有知识对话时继续使用该知识对话的档位。若超出发起会话的当前上限或属于另一绑定项目，拒绝追问，允许在原知识页继续。新提问和追问均在领取模型名额和原生会话恢复后复核权限。操作照常执行；工具不返回对话 DTO，而是立即返回 `{ status: 'researching', knowledge_conversation_id, instruction }`，`instruction` 让模型告诉用户正在查资料并结束本轮。助手模块记下「这一轮由哪个助手对话等待」（内存中；应用重启会中断研究本身，结果仍可在知识问答页看到）。
    从助手表单或工具新建问答时，事务外预读原讨论的消息序号。写入时复查原讨论，知识对话、首轮、研究尝试和来源位置在同一事务保存。最后向原讨论的 JSONL 追加一条导航卡片（`entity_ref`）。追加失败时回滚数据库写入，撤回排队，返回 `ASSISTANT_SOURCE_WRITE_FAILED`。若追加后数据库提交失败，撤回本次卡片并恢复序号，保留此前历史。事务提交后才推送卡片、启动研究。研究启动期间删除原讨论，新建请求仍返回已创建的知识对话 ID，回答可在问答页查看，不再向已删除的讨论回送。
 2. 这一轮结束时（知识模块 `onTurnEnded`），后端把消息发回原助手会话（会话忙时等本轮结束，`deliver`）：
    - 回答（`assistant-knowledge-answered.md`）：问题、带 `[n]` 的回答、引用列表（`[n] 路径 第 a–b 行 — link: /knowledge/<id>?turn=<turnId>&cite=<n>`），以及对话页面链接 `/knowledge/<id>`（即 `open_page` 的 `knowledge_conversation` 页面）；要求模型把提到的引用写成 `[[n]](link)` 形式的 Markdown 链接，并在结尾附上对话页面链接。
@@ -369,3 +369,7 @@ apps/web/src/features/knowledge/       页面、研究过程卡、回答与引�
 | 集成（流式与模型） | `knowledge.int.test.ts`：草稿在提交前写进会话流、提交后回答为提交的正文；校验失败时仍在研究、没有回答、草稿保留；停止后草稿保留；四轮分别用请求的模型、换模型、`ai.defaultModel`、opencode 默认，记录在轮次上并随首条消息发送 |
 | E2E | J14：草稿与「待核对」编号 → 提交通过后可点击；换模型续问后对话与对话记录显示模型。J13：对助手提问 → 「正在查资料」→ 导航卡片与带引用的回答 → 点引用看到原文 → 卡片「打开」在工作台继续，再进入完整问答。J12（FakeOpencode）：首屏 → 提问 → 研究过程（检索、读取）→ 带引用的回答 → 点击引用看原文（高亮、下一处）→ 续问 → 对话记录中出现并可回到对话；J9 走查加入知识问答三个状态 |
 | live | `live/knowledge.live.test.ts`（K-15 起另断言回答先以正文流式写出）：对 `ts-stats` 提一个有确定答案的问题，断言回答带有效引用且引用指向正确的文件，报告写到 `live/reports/knowledge-*.json` |
+
+### 只读资料和检出绑定
+
+未选代码与文档、也未指定工作区的问答使用项目获准的数据源。隔离子会话可以在同项目内追问这种线程，仍要核对研究员权限，不获得原生文件读取或 Office 访问。显式绑定过工作区的线程继续使用原登记。

@@ -79,7 +79,10 @@ export function createInboxService({ db, unit, clock, log }: InboxServiceDeps) {
     list: (scope: InboxScope, status?: InboxStatus): InboxItemDTO[] => repo.list(scope, status),
     listOpen: (scope: InboxScope): InboxItemDTO[] => repo.list(scope, InboxStatus.Open),
     /** A page of the「需要你处理」list (11 §7), newest first. */
-    page({ status, taskId, attemptId, blocking, limit, cursor }: ListInboxQuery): {
+    page(
+      { status, taskId, attemptId, blocking, limit, cursor }: ListInboxQuery,
+      within?: InboxScope['within'],
+    ): {
       items: InboxItemDTO[];
       nextCursor: string | null;
     } {
@@ -87,6 +90,7 @@ export function createInboxService({ db, unit, clock, log }: InboxServiceDeps) {
       const after =
         cursor === undefined ? undefined : { createdAt: Number(cursor.slice(0, at)), id: cursor.slice(at + 1) };
       const scope = {
+        ...(within && { within }),
         ...(taskId === undefined ? {} : { taskId }),
         ...(attemptId === undefined ? {} : { attemptId }),
         ...(blocking === undefined ? {} : { kinds: blocking ? BLOCKING_INBOX_KINDS : NON_BLOCKING_INBOX_KINDS }),
@@ -99,7 +103,7 @@ export function createInboxService({ db, unit, clock, log }: InboxServiceDeps) {
         nextCursor: rows.length > limit && last !== undefined ? `${last.createdAt}.${last.id}` : null,
       };
     },
-    countBlocking: (): number => repo.countBlocking(),
+    countBlocking: (within?: InboxScope['within']): number => repo.countBlocking(within),
 
     create: (input: NewInboxItem): InboxItemDTO => insert(input, InboxStatus.Open, null),
 

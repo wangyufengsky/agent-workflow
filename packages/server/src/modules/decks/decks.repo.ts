@@ -12,7 +12,7 @@ import {
   type ThemeId,
   themeIdSchema,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray, lt, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { deckMaterialsTable, deckRunsTable, deckSlidesTable, decksTable } from './decks.table.ts';
@@ -115,12 +115,23 @@ export function createDecksRepo(db: DbExecutor) {
     },
     /** One page, most recently updated first (11 §1): `after` is where the previous page ended. */
     page(
-      filter: { projectId?: string | undefined; query?: string | undefined },
+      filter: {
+        projectId?: string | undefined;
+        query?: string | undefined;
+        includeUnbound?: readonly string[] | undefined;
+      },
       after: { updatedAt: number; id: string } | undefined,
       limit: number,
     ): Deck[] {
       const conditions: SQL[] = [];
-      if (filter.projectId !== undefined) conditions.push(eq(d.projectId, filter.projectId));
+      if (filter.projectId !== undefined) {
+        const project = eq(d.projectId, filter.projectId);
+        // 服务端附加的是来源确属本会话的独立文稿。必须在分页与游标计算前合并。
+        const unbound = filter.includeUnbound;
+        conditions.push(
+          unbound?.length ? (or(project, and(isNull(d.projectId), inArray(d.id, [...unbound]))) ?? project) : project,
+        );
+      }
       if (filter.query !== undefined) conditions.push(sql`${d.title} like ${likePattern(filter.query)} escape '\\'`);
       if (after !== undefined) {
         const older = or(lt(d.updatedAt, after.updatedAt), and(eq(d.updatedAt, after.updatedAt), lt(d.id, after.id)));

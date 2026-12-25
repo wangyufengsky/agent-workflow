@@ -84,11 +84,21 @@ export function createAssistantHistory(deps: Deps) {
     return live;
   }
 
-  function timeline(id: string) {
-    const rows = store.turns(id);
+  function restoreState(id: string) {
     const restored = store.restores(id);
     const pending = restored.find((row) => row.closedAt === null);
-    const undone = restored.filter((row) => row.direction === 'redo' || row.pendingPath === null);
+    const undone = restored
+      .filter((row) => row.direction === 'redo' || row.pendingPath === null)
+      .map((row) => {
+        if (row.startSeq === null) throw new Error('Missing undo boundary');
+        return { ...row, from: row.startSeq, to: row.endSeq };
+      });
+    return { pending, undone };
+  }
+
+  function timeline(id: string) {
+    const rows = store.turns(id);
+    const { pending, undone } = restoreState(id);
     const active = rows.filter(
       (row) => !undone.some((range) => row.turnId >= range.firstTurn && row.turnId <= range.lastTurn),
     );
@@ -98,7 +108,7 @@ export function createAssistantHistory(deps: Deps) {
   function state(id: string): AssistantHistoryState {
     get(id);
     const branch = store.parent(id);
-    const { rows, active, pending, undone } = timeline(id);
+    const { active, pending, undone } = timeline(id);
     return {
       parent: branch
         ? {
@@ -110,11 +120,7 @@ export function createAssistantHistory(deps: Deps) {
       turns: active
         .filter((row) => row.status === AssistantTurnStatus.Completed)
         .map(({ startSeq, turnId, changed }) => ({ startSeq, turnId, changed })),
-      undone: undone.map((range) => {
-        const first = rows.find((row) => row.turnId === range.firstTurn);
-        if (!first) throw new Error('Missing undo boundary');
-        return { from: first.startSeq, to: range.endSeq };
-      }),
+      undone: undone.map(({ from, to }) => ({ from, to })),
       redoTurn: pending && pending.pendingPath === null ? pending.firstTurn : null,
       interrupted:
         pending?.pendingPath != null
@@ -124,7 +130,8 @@ export function createAssistantHistory(deps: Deps) {
   }
 
   function effective(source: Conversation) {
-    const undone = source.workspaceId ? state(source.id).undone : [];
+    // 按来源接续只需撤销边界，无需查询并重新组织该会话的全部开发轮次。
+    const undone = source.workspaceId ? restoreState(source.id).undone : [];
     return (seq: number) => !undone.some(({ from, to }) => seq >= from && seq <= to);
   }
 

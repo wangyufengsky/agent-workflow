@@ -20,6 +20,8 @@ export type InboxScope = {
   attemptId?: string;
   kind?: InboxKind;
   kinds?: readonly InboxKind[];
+  /** 服务端只读视图的附加筛选，先于分页、计数应用。不是请求参数。 */
+  within?: SQL;
 };
 
 function toItem(row: InboxRow): InboxItemDTO {
@@ -34,6 +36,7 @@ function toItem(row: InboxRow): InboxItemDTO {
 function whereOf(scope: InboxScope, status?: InboxStatus): SQL | undefined {
   const t = inboxItemsTable;
   return and(
+    scope.within,
     ...(status === undefined ? [] : [eq(t.status, status)]),
     ...(scope.taskId === undefined ? [] : [eq(t.taskId, scope.taskId)]),
     ...(scope.nodeId === undefined ? [] : [eq(t.nodeId, scope.nodeId)]),
@@ -94,11 +97,11 @@ export function createInboxRepo(db: DbExecutor) {
         .map(toItem);
     },
     /** The badge count (D119): open items that hold something up. */
-    countBlocking(): number {
+    countBlocking(within?: SQL): number {
       const row = db
         .select({ n: count() })
         .from(inboxItemsTable)
-        .where(whereOf({ kinds: BLOCKING_INBOX_KINDS }, InboxStatus.Open))
+        .where(and(within, whereOf({ kinds: BLOCKING_INBOX_KINDS }, InboxStatus.Open)))
         .get();
       return row?.n ?? 0;
     },

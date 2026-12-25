@@ -65,7 +65,13 @@ export function createHistoryRepo(db: DbExecutor) {
         }));
     },
     restores: (id: string) =>
-      db.select().from(restores).where(eq(restores.conversationId, id)).orderBy(desc(restores.id)).all(),
+      db
+        .select({ ...getTableColumns(restores), startSeq: changes.startSeq })
+        .from(restores)
+        .leftJoin(changes, eq(changes.turnId, restores.firstTurn))
+        .where(eq(restores.conversationId, id))
+        .orderBy(desc(restores.id))
+        .all(),
     begin: (row: typeof restores.$inferInsert) => db.insert(restores).values(row).returning().get(),
     step: (id: number, path: string | null, direction: 'undo' | 'redo') =>
       db.update(restores).set({ pendingPath: path, direction }).where(eq(restores.id, id)).run(),

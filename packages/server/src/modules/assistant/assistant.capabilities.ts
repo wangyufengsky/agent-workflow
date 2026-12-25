@@ -11,8 +11,6 @@ import {
   type PermissionRule,
   type Settings,
   type SkillRef,
-  type TranscriptEntry,
-  TranscriptEntryKind,
 } from '@aw/shared';
 import { assistantPermissionRules, developmentPermissionRules, developmentReadMcp } from '../opencode/index.ts';
 import { scopedRules } from '../permissions/index.ts';
@@ -60,13 +58,4 @@ export function selectUserSkills(
   const selected = [...pinned, ...library.selected(ids, projectId)];
   const automatic = library.automatic(projectId).filter((item) => !selected.some((skill) => skill.id === item.id));
   return { selected, available: [...selected, ...automatic] };
-}
-
-export function confirmedSkillRefs(history: readonly TranscriptEntry[], confirmationId: string) {
-  const latest = history.findLast((entry) => entry.kind === TranscriptEntryKind.UserMessage);
-  if (!latest?.data.skills) return [];
-  const card = history.findLast(
-    (entry) => entry.kind === TranscriptEntryKind.Confirmation && entry.data.confirmationId === confirmationId,
-  );
-  return card?.kind === TranscriptEntryKind.Confirmation && card.sourceSeq === latest.seq ? latest.data.skills : [];
 }

@@ -28,6 +28,7 @@ import {
   type KnowledgeTurnDTO,
   KnowledgeTurnStatus,
   knowledgeTurnStatusOf,
+  knowledgeUsesProjectFiles,
   type ListKnowledgeQuery,
   PermissionMode,
   ServerEventType,
@@ -226,12 +227,13 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     conversation: Conversation,
     question: string,
     requested: string | null | undefined,
-    creation?: { linkSource: LinkSource | undefined; execution: OperationExecution | undefined },
+    execution: OperationExecution | undefined,
+    creation?: { linkSource: LinkSource | undefined },
   ): Promise<void> {
     const checkout = await boundCheckout(
       deps,
       conversation,
-      conversation.sources.code || conversation.sources.docs ? 'project' : 'workspace',
+      knowledgeUsesProjectFiles(conversation.sources) ? 'project' : 'workspace',
     );
     if (checkout && !creation) assertIdle(mustFind(conversation.id));
     const role = roles.getByKey(BuiltinRoleKey.KnowledgeManager);
@@ -242,10 +244,13 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     const previous = turns.at(-1);
     checkout?.assertDirectory(previous && attempts.get(previous.attemptId).directory);
     const attemptId = randomUUID();
-    const guard = specialistLaunch(checkout, creation?.execution, (location) =>
-      repo.recordLocation(attemptId, location),
+    const guard = specialistLaunch(
+      checkout,
+      execution,
+      (location) => repo.recordLocation(attemptId, location),
+      () => mustFind(conversation.id).permissionMode,
     );
-    const restrictProjectFiles = withoutProjectFiles(conversation.sources);
+    const restrictProjectFiles = !knowledgeUsesProjectFiles(conversation.sources);
     await attempts.dispatchObjectAttempt({
       purpose: SessionPurpose.Knowledge,
       previousId: previous?.attemptId,
@@ -310,10 +315,6 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         issues: [{ path: ['sources', 'database'], message: 'the project has no linked database' }],
       });
     }
-  }
-
-  function withoutProjectFiles(sources: KnowledgeSources): boolean {
-    return !sources.code && !sources.docs;
   }
 
   async function designReads(conversationId: string): Promise<DesignReadEvidence[]> {
@@ -460,7 +461,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         createdAt: now,
         updatedAt: now,
       };
-      await startTurn(conversation, question, model, { linkSource, execution });
+      await startTurn(conversation, question, model, execution, { linkSource });
       return detail(conversation.id);
     },
 
@@ -474,11 +475,16 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     },
 
     /** The next question of a conversation whose previous one finished (`knowledge.followUp`). */
-    async followUp(id: string, question: string, model?: string | null): Promise<KnowledgeConversationDTO> {
+    async followUp(
+      id: string,
+      question: string,
+      model?: string | null,
+      execution?: OperationExecution,
+    ): Promise<KnowledgeConversationDTO> {
       const conversation = mustFind(id);
       assertIdle(conversation);
       attempts.requireReady();
-      await startTurn(conversation, question, model);
+      await startTurn(conversation, question, model, execution);
       return detail(id);
     },
 
@@ -646,7 +652,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         deps.workspaceDirectory(conversation.projectId, conversation.workspaceId) !== attempt.directory
       )
         throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The research checkout changed');
-      if (withoutProjectFiles(conversation.sources))
+      if (!knowledgeUsesProjectFiles(conversation.sources))
         throw new AppError(ErrorCode.McpToolNotAllowed, 'Code and documentation are not sources of this question');
     },
     recordDesignRead(attempt: AttemptDTO, evidence: DesignReadEvidence): void {

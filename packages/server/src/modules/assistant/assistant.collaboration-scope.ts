@@ -17,6 +17,7 @@ import { developmentAgentsTable } from './assistant.development.table.ts';
 import { assistantConversationsTable as chats } from './assistant.table.ts';
 
 const level = { [PermissionMode.Ask]: 0, [PermissionMode.Assisted]: 1, [PermissionMode.Full]: 2 };
+export const withinMode = (current: PermissionMode, requested: PermissionMode) => level[requested] <= level[current];
 export const denied = () =>
   new AppError(ErrorCode.AssistantDelegationScope, 'Delegation would exceed the selected workspace or role');
 export const jobFor = (db: DbExecutor, id: string) => db.select().from(jobs).where(eq(jobs.childId, id)).get();
