@@ -162,20 +162,18 @@ it('新选与取消内置指南只调整当轮系统提示差额，同一材料�
   const answer = step('reply', 10, 'read', '', 6995);
   const next = user('more', '继续');
   if (first.info.role !== 'user' || next.info.role !== 'user') throw new Error('Missing user');
-  const guide = 'A'.repeat(6000);
-  first.info.system = 'core';
-  next.info.system = 'core' + guide;
+  const expanded = `core${'A'.repeat(6000)}`;
   const messages = [first, answer, next];
   const sent = { anchor: null, size: historySize([first]), ratio: 4 };
   for (const previous of [undefined, sent]) {
+    first.info.system = 'core';
+    next.info.system = expanded;
     const overflow = (limit: number) => projectWindow(messages, limit, undefined, undefined, previous, 1900).overflow;
     expect(overflow(8000)).toBe(true);
-    first.info.system = next.info.system;
+    first.info.system = expanded;
     expect(overflow(8000)).toBe(false);
     next.info.system = 'core';
     expect(overflow(6500)).toBe(false);
-    first.info.system = 'core';
-    next.info.system = 'core' + guide;
   }
 });
 
@@ -396,12 +394,39 @@ function read(id: string, path = '/repo/large.txt', loaded: string[] = [], state
   };
 }
 
+it('用户命令的上下文只计展开后的正文，原始附件及同一条消息中的忽略片段不触发提前交接', () => {
+  const command = '核实当前项目'.repeat(1000);
+  const shown = user('cmd', command);
+  const raw = structuredClone(shown);
+  raw.parts.push({
+    type: 'file',
+    id: 'command',
+    sessionID: 's',
+    messageID: 'cmd',
+    mime: 'text/plain',
+    filename: 'context.txt',
+    url: `data:text/plain;base64,${Buffer.from(command).toString('base64')}`,
+  });
+  raw.parts.push({
+    type: 'text',
+    id: 'old',
+    sessionID: 's',
+    messageID: 'cmd',
+    ignored: true,
+    text: 'ignored'.repeat(5000),
+  });
+  expect(projectWindow([shown], 8000).overflow).toBe(false);
+  expect(projectWindow([raw], 8000).overflow).toBe(false);
+  expect(historySize([raw])).toEqual(historySize([shown]));
+  expect(historySize([raw]).dialogue).toBeGreaterThanOrEqual(Buffer.byteLength(command));
+});
+
 it('内联图片按张估算，直接附件和工具截图的预算独立于 base64 长度', () => {
   const estimate = (encoded: string, tool: boolean, count = 1, output = '') => {
     const image = { type: 'file', mime: 'image/png', url: `data:image/png;base64,${encoded}` };
     const files = Array.from({ length: count }, () => image);
     const parts = tool ? read('shot', undefined, [], { attachments: files, output }).parts : files;
-    return historyBytes([{ info: { role: 'user' }, parts }] as unknown as Messages);
+    return historyBytes([{ info: { role: tool ? 'assistant' : 'user' }, parts }] as unknown as Messages);
   };
   for (const tool of [true, false]) {
     const one = estimate('AAAA', tool);
