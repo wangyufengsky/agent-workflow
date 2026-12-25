@@ -86,6 +86,8 @@ export const workflowDefinitionSchema = z.object({
   plannerGuidance: z.string().optional(),
   requiredSteps: z.array(requiredStepSchema).optional(),
   template: planGraphSchema.optional(),
+  /** 仅内置版本比对定义声明。旧任务沿用创建时的提交约定。 */
+  reviewScope: z.literal('diff').optional(),
   checkpoints: workflowCheckpointsSchema,
   defaultAcceptance: acceptanceSchema,
 });

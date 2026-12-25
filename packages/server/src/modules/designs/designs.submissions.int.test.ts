@@ -17,6 +17,7 @@ import {
   DesignSectionKind,
   ErrorCode,
   generateDesignOp,
+  getDesignOp,
   listDesignTemplatesOp,
   MCP_SESSION_ARG,
   MCP_TOOL_PREFIX,
@@ -29,6 +30,8 @@ import {
   stopDesignOp,
   submitDesignSectionInputSchema,
   ThemeId,
+  TRANSACTION_EXPLORER_KEY,
+  updateDesignOutlineOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -430,3 +433,80 @@ it('数据探索数据库元数据权限随连接撤销，并且复制模板不�
     await t.close();
   }
 });
+
+it.each(['general', TRANSACTION_EXPLORER_KEY])(
+  '提交和纠错示例匹配本轮模板与章节，不能被无关参数覆盖 %s',
+  async (templateKey) => {
+    const t = await createTestApp();
+    const mcp = await connectMcp(t.mcpUrl, t.app.mcpToken);
+    try {
+      const source =
+        templateKey === TRANSACTION_EXPLORER_KEY
+          ? 'export const lookup = (id: string) => orders.get(id);'
+          : 'export const enabled = true;';
+      const { project } = await addProject(t, { files: { 'example/main.ts': `${source}\n` } });
+      const { body } = await t.call(createDesignOp, { projectId: project.id, templateKey, aiReviewEnabled: false });
+      const id = body.id;
+      const outline = await t.call(updateDesignOutlineOp, {
+        id,
+        sections: [{ title: '调用路径', kind: DesignSectionKind.Flow, scopePaths: ['example'], selected: true }],
+      });
+      expect(outline.status).toBe(200);
+      const sectionId = outline.body.sections[0]?.id;
+      expect(sectionId).toBeTruthy();
+      t.fake.enqueue(script().hang(), { agent: OPENCODE_AGENT_NAME.designer });
+      const started = await t.call(generateDesignOp, { id });
+      expect(started.status).toBe(200);
+      const attempt = started.body.runs.at(-1)?.attempt;
+      if (!attempt) throw new Error('Missing design attempt');
+      const sessionId = t.app.services.attempts.get(attempt.id).opencodeSessionId;
+      const call = (name: McpToolName, args: Record<string, unknown> = {}) =>
+        callTool(mcp, name, { ...args, [MCP_SESSION_ARG]: sessionId });
+      const initial = await call(McpToolName.GetSubmissionGuide);
+      expect(initial.isError).toBe(false);
+      const example = submitDesignSectionInputSchema.parse(initial.body.example);
+      expect(example.sectionId).toBe(sectionId);
+      const transaction = example.blocks.find((b) => b.type === 'transaction');
+      if (templateKey === TRANSACTION_EXPLORER_KEY) {
+        expect(transaction).toBeDefined();
+        expect(transaction?.evidence.length).toBeGreaterThan(0);
+        expect(example.diagrams).toMatchObject([{ kind: DesignDiagramKind.BusinessFlow, id: transaction?.diagramId }]);
+        expect(example.diagrams[0]?.nodes.length).toBeGreaterThan(0);
+        expect(initial.body.instructions).toContain('files');
+      } else {
+        expect(transaction).toBeUndefined();
+      }
+      const invalid = await call(McpToolName.SubmitDesignSection, {
+        ...example,
+        sectionId: randomUUID(),
+        files: [{ relPath: 'unlisted.ts', responsibility: '入口', symbols: [] }],
+      });
+      expect(invalid).toMatchObject({ isError: true, body: { guide: { example } } });
+      expect(await call(McpToolName.GetSubmissionGuide)).toMatchObject({
+        body: { example, lastRejection: { code: ErrorCode.ValidationFailed } },
+      });
+      // 临时仓库与示例对应，走完整提交校验并读回分配的图 ID 和两类引用。
+      expect(await call(McpToolName.SubmitDesignSection, example)).toEqual({
+        isError: false,
+        body: { remainingSectionIds: [] },
+      });
+      const saved = (await t.call(getDesignOp, { id })).body;
+      expect(saved.doneSections).toBe(1);
+      const blocks = saved.sections.find((s) => s.id === sectionId)?.blocks;
+      expect(blocks).toContainEqual(
+        expect.objectContaining({ type: 'code', relPath: 'example/main.ts', code: source }),
+      );
+      if (transaction) {
+        const [diagram] = saved.diagrams;
+        expect(diagram?.sectionId).toBe(sectionId);
+        expect(diagram?.id).not.toBe(transaction.diagramId);
+        expect(blocks).toContainEqual(expect.objectContaining({ type: 'transaction', diagramId: diagram?.id }));
+        expect(blocks).toContainEqual({ type: 'diagram_ref', diagramId: diagram?.id });
+      } else expect(saved.diagrams).toEqual([]);
+      expect(t.app.services.attempts.get(attempt.id).status).toBe(AttemptStatus.Succeeded);
+    } finally {
+      await mcp.close();
+      await t.close();
+    }
+  },
+);

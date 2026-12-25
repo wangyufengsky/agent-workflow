@@ -6,6 +6,7 @@ import {
   AttemptStatus,
   type DbDescribeInput,
   DesignReviewState,
+  DesignSectionKind,
   ErrorCode,
   type ListDesignFilesInput,
   type ReadDesignSectionInput,
@@ -13,6 +14,7 @@ import {
   type SubmitDesignOutlineInput,
   type SubmitDesignReviewInput,
   type SubmitDesignSectionInput,
+  TRANSACTION_EXPLORER_KEY,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
@@ -140,6 +142,19 @@ export function createDesignSubmissions({
       if (databaseGrant(databaseProject(attempt), connection).fingerprint !== grant.fingerprint)
         throw inaccessible(connection);
       return result;
+    },
+    sectionTarget(attempt: AttemptDTO) {
+      const { design, run } = activeRun(attempt);
+      // 多章旧会话不能替模型选章。主责章按本轮模板与实际大纲确定，不猜测标题。
+      const sectionId = run.targetSectionIds.length === 1 ? run.targetSectionIds[0] : undefined;
+      if (design.templateSnapshot.key !== TRANSACTION_EXPLORER_KEY) return { sectionId, transaction: false };
+      const selected = repo.listSections(design.id).filter((section) => section.selected);
+      const transaction =
+        selected.length === 1 ||
+        selected.some(
+          (section) => section.kind === DesignSectionKind.Flow && run.targetSectionIds.includes(section.id),
+        );
+      return { sectionId, transaction };
     },
     readSection(attempt: AttemptDTO, input: ReadDesignSectionInput) {
       const { design, run } = activeRun(attempt);

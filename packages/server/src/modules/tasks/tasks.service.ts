@@ -60,7 +60,13 @@ import { createTaskAgentsMd } from './tasks.agents-md.ts';
 import { createTaskArtifacts, isArtifactWritingStep } from './tasks.artifacts.ts';
 import { createTaskChanges } from './tasks.changes.ts';
 import { createTaskChecks } from './tasks.checks.ts';
-import { isCodeReviewStep, latestFinishedCodeReview, resolveTaskCodeReview } from './tasks.code-review.ts';
+import {
+  assertVersionReviewScope,
+  isCodeReviewStep,
+  latestFinishedCodeReview,
+  requiresVersionReviewDiff,
+  resolveTaskCodeReview,
+} from './tasks.code-review.ts';
 import {
   comparisonDetail,
   comparisonReportStep,
@@ -132,7 +138,10 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       comparison: comparisonStep(workflow, node),
       artifact: isArtifactWorkflow(workflow) && isArtifactWritingStep(node.key),
       verify: node.kind === NodeKind.Verify,
-      review: isTaskCodeReview(workflow) && isCodeReviewStep(node),
+      review:
+        isTaskCodeReview(workflow) && isCodeReviewStep(node)
+          ? { requireDiff: requiresVersionReviewDiff(workflow) }
+          : undefined,
       performance:
         workflow.key === PERF_DIAGNOSE_WORKFLOW_KEY &&
         (node.key === PERF_DIAGNOSE_WORKFLOW_KEY || node.kind === NodeKind.Revise),
@@ -388,7 +397,9 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       const workflow = workflows.get(task.workflowId);
       const node = nodes.get(attempt.nodeId);
       let payload: Record<string, unknown>;
-      if (review && proposal === undefined && resultSubmissionFields(workflow, node).review) {
+      const fields = resultSubmissionFields(workflow, node);
+      if (review && proposal === undefined && fields.review) {
+        if (fields.review.requireDiff) assertVersionReviewScope(review, task.baseCommit);
         payload = { review: await resolveTaskCodeReview(deps.projects.getRepository(task.projectId).repoPath, review) };
       } else if (
         proposal &&
@@ -409,8 +420,21 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     },
     resultSubmissionFields(attempt: AttemptDTO) {
       if (attempt.taskId === null || attempt.nodeId === null)
-        return { verify: false, review: false, artifact: false, performance: false, comparison: undefined };
-      return resultSubmissionFields(workflows.get(state.get(attempt.taskId).workflowId), nodes.get(attempt.nodeId));
+        return { verify: false, review: undefined, artifact: false, performance: false, comparison: undefined };
+      const fields = resultSubmissionFields(
+        workflows.get(state.get(attempt.taskId).workflowId),
+        nodes.get(attempt.nodeId),
+      );
+      const draft = fields.review?.requireDiff
+        ? latestTaskPayload(db, attempt.taskId, attempt.id, 'report_draft')?.review
+        : undefined;
+      return {
+        ...fields,
+        review: fields.review && {
+          ...fields.review,
+          draftScope: draft ? taskCodeReviewReportSchema.parse(draft).scope : undefined,
+        },
+      };
     },
     projectIdOf: (id: string) => state.get(id).projectId,
     isComparisonReplayTask: (id: string) => state.get(id).comparisonReplay !== null,
@@ -871,7 +895,8 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       if (performanceDiagnosis !== undefined) {
         throw new AppError(ErrorCode.McpToolNotAllowed, 'Structured diagnosis is for the performance diagnosis step');
       }
-      // Older confirmed plans still submit a plain-text summary.
+      if (fields.review?.requireDiff) assertVersionReviewScope(code_review, task.baseCommit);
+      // 旧版计划仍可只提交文字总结。
       if (code_review === undefined) return nodes.submitResult(attempt, result, state.runContext(task));
       const report = await resolveTaskCodeReview(deps.projects.getRepository(task.projectId).repoPath, code_review);
       return nodes.submitResult(attempt, { ...result, reviewReport: report }, state.runContext(task));

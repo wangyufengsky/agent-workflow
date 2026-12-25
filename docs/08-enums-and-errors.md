@@ -548,7 +548,7 @@ class AppError extends Error {
 | `ASSISTANT_CONVERSATION_NOT_FOUND` | 404 | |
 | `ASSISTANT_SOURCE_WRITE_FAILED` | 500 | 来源对话记录无法写入，本次问答或文稿未创建。检查空间与写入权限后再提交 |
 | `ASSISTANT_CONFIRMATION_NOT_FOUND` | 404 | |
-| `ASSISTANT_BUSY` | 409 | 助手正在回复时又发来消息（先等它结束或停止它） |
+| `ASSISTANT_BUSY` | 409 | 助手忙碌时再次发送。若 `details.reason` 为 `delivery_stopped`，表示开发或交付准备已经中止，消息未发出 |
 | `MODEL_SLOTS_FULL` | 409 | 模型额度用满或有请求在排队时，可有可无的模型调用（桌宠碎碎念）这次跳过，不排队（D186） |
 | `ASSISTANT_CONTEXT_CHANGED` | 409 | 关联等待期间当前预览或对话已切换；该消息尚未发送，保留草稿供用户确认后重试 |
 | **批量任务（v1.1）** | | |
@@ -595,7 +595,7 @@ class AppError extends Error {
 | `BRANCH_DIVERGED` | 409 | 本地分支与远端分支各有对方没有的提交（PR 审查意见回流、Git 工作台的拉取），不做任何改动；`details: { branch }` |
 | `GIT_REVIEW_NOT_FOUND` | 404 | Git 工作台的审查不存在（27 §7.1） |
 | `GIT_REVIEW_RUNNING` | 409 | 同一项目已有进行中的审查；删除项目时也会因此拒绝 |
-| `GIT_REVIEW_FINDINGS_INVALID` | — | `submit_findings` 的问题与审查的 diff 不符；`details.problems[]`（§5.6）与 `files` |
+| `GIT_REVIEW_FINDINGS_INVALID` | — | `submit_findings` 的问题与审查的 diff 不符，见 `details.problems[]`（§5.6）与 `files`。任务审查草稿或终稿的范围或定位无效时也返回此码，版本比对缺报告、范围类型错误、终点不符或提交不存在时用 `details.issues[].path` 标明字段 |
 | `COMMIT_DRAFT_FAILED` | 502 | AI 没有草拟出提交信息（会话失败、超时或没有调用 `submit_commit_message`） |
 | **数据库** | | |
 | `DB_CONNECTION_NOT_FOUND` | 404 | 不存在，或（MCP 工具）不是任务项目关联的连接 |

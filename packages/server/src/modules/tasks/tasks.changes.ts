@@ -43,7 +43,7 @@ import type { Node, NodeRunContext } from '../nodes/index.ts';
 import { frontendCheckCommands } from '../projects/index.ts';
 import { recordTaskEvent } from '../timeline/index.ts';
 import { ARTIFACT_REVISION_PREFIX, ARTIFACT_ROUND_EVENT, type createTaskArtifacts } from './tasks.artifacts.ts';
-import { latestFinishedCodeReview } from './tasks.code-review.ts';
+import { latestFinishedCodeReview, requiresVersionReviewDiff } from './tasks.code-review.ts';
 import { comparisonReportStep, latestComparisonReport } from './tasks.comparison.ts';
 import { frontendVerified } from './tasks.frontend.ts';
 import type { Task } from './tasks.repo.ts';
@@ -544,6 +544,11 @@ export function createTaskChanges(
               : [
                   `先用 agent-workflow_get_node_output 读取 ${previous.key} 的上一份审查报告，再去核对代码。除非用户要求换范围，沿用原来审查的提交与范围。`,
                 ]),
+            ...(requiresVersionReviewDiff(workflow)
+              ? [
+                  '版本比对的草稿和终稿都用 diff。from 按原需求和反馈核实，to 始终使用 get_task_context 的 workspace.baseCommit。',
+                ]
+              : []),
             '用 read 阅读需要复核的行，确认问题后用 report_progress.code_review 更新当前完整问题清单。',
             '调用 agent-workflow_submit_result 提交修订后的总结和完整 code_review。若没有发现，提交空的 findings。',
             withPage,

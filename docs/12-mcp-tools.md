@@ -320,7 +320,9 @@ type HandoffOutput = {
 输出：`{ accepted: true, next: 'verifying' | 'awaiting_acceptance' | 'done' }`
 错误：`MCP_RESULT_ALREADY_SUBMITTED`、`VALIDATION_FAILED`。
 
-内置代码审查、版本比对审查和安全审查步骤可附带 `code_review: { scope, findings }`。`scope` 可以是 `{ kind: 'diff', from, to }` 或 `{ kind: 'files', commit, directory }`，提交均填写完整 Git SHA，整仓审查的目录用空串。发现沿用 Git 工作台的严重程度、分类、路径和行号协议。服务器验证每条发现归属审查范围及指定的文件版本，返回的任务报告含可跳转的位置。按反馈修订时沿用只读评审员，可通过 `get_node_output.reviewReport` 查看上轮报告，再提交完整的新报告。早期确认的流程仍可提交原有文字总结。
+内置任务审查使用 `code_review: { scope, findings }`。代码审查、安全审查可选 `{ kind: 'diff', from, to }` 或 `{ kind: 'files', commit, directory }`，提交均填写完整 Git SHA，整仓审查的目录用空串。发现沿用 Git 工作台的严重程度、分类、路径和行号协议。服务器验证每条发现归属审查范围及指定的文件版本，返回的任务报告含可跳转的位置。按反馈修订时沿用只读评审员，可通过 `get_node_output.reviewReport` 查看上轮报告，再提交完整的新报告。
+
+若内置版本比对的冻结定义声明 `reviewScope: 'diff'`，首次和修订的 `submit_result` 均须带 `code_review`，无发现时填空的 `findings`。结构化草稿和终稿都用 `diff`，`from` 按需求核实，`to` 固定为 `get_task_context` 的 `workspace.baseCommit`。缺少报告、范围不符、提交不存在或定位越界时返回 `GIT_REVIEW_FINDINGS_INVALID`。进度仍可只报文字。没有该声明的历史任务保留原来的文件范围和纯文字提交方式。
 
 新老系统业务比对的三个步骤要求提交 `comparison`。交易清单提交 `stage: transaction_inventory`、`rows` 和 `gaps`。规则对照和报告逐条提交确认范围内的 `row`，文件依据提供系统侧、仓库相对路径与正整数行号；两侧都有交易标识时，规则必须引用双方位置。报告记录判定、证据类型、说明和文件依据，预期变更须提供 `expectedBy` 的协议条款或业务确认人。
 
@@ -586,6 +588,8 @@ export const submitPlanTool = defineMcpTool({
 
 `agent-workflow_get_submission_guide({})` 使用调用会话定位步骤。返回的 `tool` 是正式提交工具的短名，`required` 和 `allowed` 列出必填及可用字段，`parameters` 给出类型与用途，`omit` 列出本步骤应省略的结果字段。首次查询即可得到 `example`。参数校验拒绝保留原错误码和字段路径，同时返回 `guide.remove` 与可修改的示例。查询时可读取本次尝试最近一次拒绝；尝试结束时清除这条临时记录。模型可以继续修正提交。
 
+`submit_design_section` 的首次和纠错示例都使用当前尝试的目标。单章时给出实际 `sectionId`，不采信错误提交指定的章节。内置交易探索模板的流程章或唯一选中章演示 `transaction`、`diagram_ref` 和 `business_flow` 的同章引用。文件和行号是示例，提交仍按本轮源码权限、文件归属及图关系校验。
+
 章节生成与重写使用 `aw-design-analysis` 的完整参数示例，示例中的路径和代码为虚构数据，提交时须替换为本轮核实的内容。源码范围与逐字引用错误在 `details.issues` 中按校验顺序合并，每次最多返回 8 条。每项给出参数位置 `path`、原因 `message`、授权路径 `relPath`、提交的 `lineStart`、`lineEnd` 及实际 `fileLineCount`。可通过指南的 `lastRejection.sourceIssues` 再次查询。回查旧工具输出失败时，按章节授权范围用 `grep` 定位、用 `read` 重读相关行，核准后重提完整章节。
 
 | 步骤 | 正式工具 | 参数示例 |
@@ -594,6 +598,7 @@ export const submitPlanTool = defineMcpTool({
 | 文档修订 | `submit_result` | 先发布修改后的文档版本，再传 `{"summary":"已修订交付日期，已核对发布版本的第二段。"}` |
 | 清单核验 | `submit_result` | `{"summary":"已核对路线顺序","requirement_results":[{"item_id":"<本步骤返回的 AI 核验项 ID>","conclusion":"pass","note":"页面快照中的站名和顺序与需求一致。"}]}` |
 | 任务代码审查 | `submit_result` | `{"summary":"已检查所选目录","code_review":{"scope":{"kind":"files","commit":"<实际审查的完整提交 SHA>","directory":"src"},"findings":[]}}`。仅在确实未发现问题时用空数组。 |
+| 版本比对审查 | `submit_result` | `{"summary":"已核对指定区间","code_review":{"scope":{"kind":"diff","from":"<按需求核实的起点完整 SHA>","to":"<workspace.baseCommit>"},"findings":[]}}`。指引带回任务终点，可沿用本次尝试有效草稿的起点，未知时须按需求查证。 |
 | 浏览器报告 | `browser_submit_report` | `{"summary":"打开路线页后显示预期的三个停靠点，检查通过。","notes":"快照显示石桥起点、芦苇栈道、日落码头。"}` |
 | 规划 | `submit_plan` | `{"summary":"修改路线页并验证","nodes":[{"key":"route","title":"修改路线","role":"<允许的角色>","instructions":"更新路线摘要并核对页面快照。"}]}`，同时纳入工具返回的必需节点。 |
 | 验收评审 | `submit_review` | `{"verdict":"fail","summary":"路线仍缺一站","issues":[{"severity":"major","path":"index.html","description":"路线摘要漏掉日落码头。"}]}` |

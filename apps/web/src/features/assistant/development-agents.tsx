@@ -43,6 +43,8 @@ function AgentForm({
       className={s.content}
       onSubmit={(e) => {
         e.preventDefault();
+        // 弹窗通过 Portal 打开，提交事件仍会冒泡到工作环境所在的消息表单。
+        e.stopPropagation();
         save.mutate();
       }}
     >

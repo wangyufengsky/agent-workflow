@@ -1,7 +1,8 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { SkillName } from '@aw/builtin';
+import { loadBuiltinWorkflows, SkillName } from '@aw/builtin';
 import {
+  createWorkflowOp,
   decideRequirementOp,
   ErrorCode,
   getRequirementsOp,
@@ -10,11 +11,14 @@ import {
   requestChangesOp,
   startTaskOp,
   TaskStatus,
+  updateWorkflowOp,
+  VERSION_REVIEW_WORKFLOW_KEY,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { addProject, createTask, taskReaches } from '../../../test/helpers/tasks.ts';
+import { loadConfig } from '../../core/config.ts';
 
 let t: TestApp;
 beforeEach(async () => {
@@ -111,7 +115,7 @@ it('拒绝越出审查范围的定位，并将删除行固定到当时的旧提�
   expect(requirements.items[0]?.status).toBe('stale');
 });
 
-it.each(['version_review', 'security_review'])('%s 接受经过 Git 核对的行内发现', async (workflow) => {
+it('安全审查接受经过 Git 核对的整仓行内发现', async () => {
   const path = 'order.ts';
   const { project, repo } = await addProject(t, { files: { [path]: 'const order = 0;\n' } });
   const commit = await repo.git('rev-parse', 'HEAD');
@@ -125,7 +129,7 @@ it.each(['version_review', 'security_review'])('%s 接受经过 Git 核对的行
     description: '订单值写死。',
   };
   const report = { scope, findings: [finding] };
-  const task = await createTask(t, { projectId: project.id, workflow, start: false });
+  const task = await createTask(t, { projectId: project.id, workflow: 'security_review', start: false });
   t.fake.enqueue(
     script()
       .callTool('report_progress', { message: '检查订单', code_review: report })
@@ -139,4 +143,151 @@ it.each(['version_review', 'security_review'])('%s 接受经过 Git 核对的行
     line: 1,
     location: { path, commit },
   });
+});
+
+it('版本比对从另一分支审查到任务基准，整仓、错终点及缺失的报告均不能结案', async () => {
+  const path = 'order.ts';
+  const { project, repo } = await addProject(t, { files: { [path]: 'const due = total;\n' } });
+  const to = await repo.git('rev-parse', 'HEAD');
+  await repo.git('checkout', '-qb', 'previous');
+  await writeFile(join(repo.path, path), 'const due = Math.max(0, total);\n');
+  await repo.git('commit', '-am', 'enforce lower bound');
+  const from = await repo.git('rev-parse', 'HEAD');
+  await repo.git('checkout', 'main');
+  const task = await createTask(t, {
+    projectId: project.id,
+    workflow: VERSION_REVIEW_WORKFLOW_KEY,
+    requirement: '与 previous 分支比较',
+    start: false,
+  });
+  const files = { scope: { kind: 'files', commit: to, directory: '' }, findings: [] };
+  const reversed = { scope: { kind: 'diff', from: to, to: from }, findings: [] };
+  const scope = { kind: 'diff', from, to };
+  const missing = { scope: { ...scope, from: 'f'.repeat(40) }, findings: [] };
+  const finding = {
+    path,
+    line: 1,
+    side: 'old',
+    severity: 'major',
+    category: 'correctness',
+    title: '删除了金额下限',
+    description: '优惠额超出总价时应归零。',
+  };
+  const report = { scope, findings: [finding] };
+  const summary = '金额下限发生变化。';
+  t.fake.enqueue(
+    script()
+      .callTool('get_submission_guide', {})
+      .callTool('report_progress', { message: '核对起点' })
+      .callTool('report_progress', { message: '审查中', code_review: files })
+      .callTool('report_progress', { message: '审查中', code_review: reversed })
+      .callTool('submit_result', { summary, code_review: missing })
+      .callTool('get_submission_guide', {})
+      .callTool('submit_result', { summary })
+      .callTool('report_progress', { message: '审查中', code_review: report })
+      .callTool('get_submission_guide', {})
+      .callTool('submit_result', { summary, code_review: files })
+      .callTool('get_submission_guide', {})
+      .callTool('submit_result', { summary, code_review: reversed })
+      .callTool('submit_result', { summary, code_review: { scope, findings: [{ ...finding, path: 'README.md' }] } })
+      .callTool('submit_result', { summary, code_review: report }),
+  );
+  const ready = taskReaches(t, TaskStatus.Review);
+  await t.call(startTaskOp, { id: task.id });
+  await ready;
+  await t.fake.settled();
+  expect(t.fake.prompts[0]?.text).toContain(SkillName.CodeReview);
+  const guide = {
+    required: expect.arrayContaining(['code_review']),
+    example: { code_review: { scope: { kind: 'diff', from: expect.stringMatching(/^<.+>$/), to } } },
+  };
+  const rejected = { isError: true, result: { code: ErrorCode.GitReviewFindingsInvalid } };
+  const correction = { isError: true, result: { code: ErrorCode.GitReviewFindingsInvalid, guide } };
+  const known = { ...guide, example: { code_review: { scope } } };
+  const preserve = { isError: true, result: { code: ErrorCode.GitReviewFindingsInvalid, guide: known } };
+  expect(t.fake.toolCalls).toMatchObject([
+    { isError: false, result: guide },
+    { isError: false, result: { ok: true } },
+    rejected,
+    rejected,
+    correction,
+    { isError: false, result: { ...guide, lastRejection: { fields: ['code_review.scope'] } } },
+    correction,
+    { isError: false, result: { ok: true } },
+    { isError: false, result: known },
+    preserve,
+    { isError: false, result: known },
+    preserve,
+    preserve,
+    { isError: false, result: { accepted: true } },
+  ]);
+  expect((await t.call(getTaskOp, { id: task.id })).body.codeReview).toMatchObject({
+    summary,
+    report: { scope, findings: [{ ...finding, location: { commit: from, path } }] },
+  });
+
+  // 来源分支推进不改变已启动任务的终点。即使复核后没有发现，也必须交回实际范围。
+  await repo.git('commit', '--allow-empty', '-m', 'advance main');
+  t.fake.enqueue(
+    script()
+      .callTool('submit_result', { summary: '撤回误报' })
+      .callTool('submit_result', { summary: '复核完成', code_review: { scope, findings: [] } }),
+  );
+  const revised = taskReaches(t, TaskStatus.Review);
+  await t.call(requestChangesOp, { id: task.id, reason: 'user', feedback: '核对上游是否已保证优惠额不超限' });
+  await revised;
+  await t.fake.settled();
+  expect(t.fake.toolCalls.at(-2)).toMatchObject(correction);
+  expect((await t.call(getTaskOp, { id: task.id })).body.codeReview).toEqual({
+    summary: '复核完成',
+    report: { scope, findings: [] },
+  });
+});
+
+it('版本比对升级保留已冻结的文件报告和纯文字修订', async () => {
+  const { project, repo } = await addProject(t);
+  const config = loadConfig({ AW_DATA_DIR: t.dataDir, AW_API_TOKEN: 'x'.repeat(32) });
+  const seed = loadBuiltinWorkflows(config.promptsDir).find((item) => item.key === VERSION_REVIEW_WORKFLOW_KEY);
+  if (!seed) throw new Error('Missing version review workflow');
+  const { workflows } = t.app.services;
+  const { reviewScope: _scope, ...definition } = seed.definition;
+  workflows.syncBuiltin([{ ...seed, definition }]);
+  const legacy = await createTask(t, { projectId: project.id, workflow: seed.key, start: false });
+  workflows.syncBuiltin([seed]);
+  expect(workflows.latest(seed.key).id).not.toBe(legacy.workflow.id);
+  const scope = { kind: 'files', commit: await repo.git('rev-parse', 'HEAD'), directory: '' };
+  t.fake.enqueue(script().callTool('submit_result', { summary: '旧版文件报告', code_review: { scope, findings: [] } }));
+  const ready = taskReaches(t, TaskStatus.Review);
+  await t.call(startTaskOp, { id: legacy.id });
+  await ready;
+  expect((await t.call(getTaskOp, { id: legacy.id })).body.codeReview?.report?.scope).toEqual(scope);
+  t.fake.enqueue(script().callTool('submit_result', { summary: '旧版文本修订' }));
+  const revised = taskReaches(t, TaskStatus.Review);
+  await t.call(requestChangesOp, { id: legacy.id, reason: 'user', feedback: '检查是否漏项' });
+  await revised;
+  expect((await t.call(getTaskOp, { id: legacy.id })).body.codeReview).toEqual({
+    summary: '旧版文本修订',
+    report: null,
+  });
+});
+
+it('复制和编辑版本比对模板仍按自定义流程提交', async () => {
+  const { project } = await addProject(t);
+  const latest = t.app.services.workflows.latest(VERSION_REVIEW_WORKFLOW_KEY);
+  const copy = await t.call(createWorkflowOp, { key: 'my_review', name: '我的审查', copyFrom: latest.id });
+  expect(copy.status).toBe(201);
+  expect(copy.body.definition).not.toHaveProperty('reviewScope');
+  const edited = await t.call(updateWorkflowOp, { id: copy.body.id, definition: latest.definition });
+  expect(edited.status).toBe(200);
+  expect(edited.body.definition).not.toHaveProperty('reviewScope');
+  const task = await createTask(t, { projectId: project.id, workflow: edited.body.key, start: false });
+  t.fake.enqueue(script().callTool('get_submission_guide', {}).callTool('submit_result', { summary: '自定义报告' }));
+  const ready = taskReaches(t, TaskStatus.Review);
+  await t.call(startTaskOp, { id: task.id });
+  await ready;
+  await t.fake.settled();
+  expect(t.fake.toolCalls).toMatchObject([
+    { isError: false, result: { required: ['summary'], omit: expect.arrayContaining(['code_review']) } },
+    { isError: false, result: { accepted: true } },
+  ]);
 });

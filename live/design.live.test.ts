@@ -6,6 +6,8 @@ import {
   createDesignOp,
   createProjectOp,
   DesignDepth,
+  DesignDiagramKind,
+  type DesignDTO,
   DesignSectionKind,
   DesignStatus,
   exportDesignOp,
@@ -31,6 +33,24 @@ import { createTestRepo } from '../packages/server/test/helpers/git.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 
 const SENTINEL = 'aw-fixture-only-excluded-refund-value';
+
+function verifyRefundProfiles(design: DesignDTO) {
+  const diagrams = new Set<string>();
+  for (const section of design.sections) {
+    for (const profile of section.blocks ?? []) {
+      if (profile.type !== 'transaction') continue;
+      // 样例只有纯计算和外部网关调用，没有声明或开启资源事务。
+      expect(profile.boundaries ?? []).toHaveLength(0);
+      expect(profile.evidence.length).toBeGreaterThan(0);
+      const graph = design.diagrams.find(({ id }) => id === profile.diagramId);
+      expect(graph).toMatchObject({ kind: DesignDiagramKind.BusinessFlow, sectionId: section.id });
+      expect(graph?.nodes.length).toBeGreaterThan(0);
+      expect(diagrams.has(profile.diagramId)).toBe(false);
+      diagrams.add(profile.diagramId);
+    }
+  }
+  expect(diagrams.size).toBeGreaterThan(0);
+}
 
 it.each([
   { templateKey: 'general', kind: DesignSectionKind.Module, title: '退款模块的关键函数、错误处理与调用关系' },
@@ -88,17 +108,7 @@ it.each([
       expect(terminal.attempt.error).toBeNull();
       const { body: design } = await t.call(getDesignOp, { id: created.id });
       expect(design.status).toBe(DesignStatus.Ready);
-      if (templateKey === TRANSACTION_EXPLORER_KEY) {
-        const profiles = design.sections.flatMap(({ blocks }) =>
-          (blocks ?? []).filter((block) => block.type === 'transaction'),
-        );
-        expect(profiles.length).toBeGreaterThan(0);
-        for (const profile of profiles) {
-          // 样例只有纯计算和外部网关调用，没有声明或开启资源事务。
-          expect(profile.boundaries ?? []).toHaveLength(0);
-          expect(design.diagrams.find(({ id }) => id === profile.diagramId)?.kind).toBe('business_flow');
-        }
-      }
+      if (templateKey === TRANSACTION_EXPLORER_KEY) verifyRefundProfiles(design);
       expect(design.files.flatMap((file) => file.symbols.map((symbol) => symbol.name))).toEqual(
         expect.arrayContaining(['dispatchRefund', 'refundableCents']),
       );
@@ -115,6 +125,7 @@ it.each([
       const links = Array.from(html.matchAll(/(?:src|href)="([^"]+)"/g), ([, path]) => path);
       expect(links).toEqual(expect.arrayContaining(['design-data.js', 'assets/style.css', 'assets/viewer.js']));
       for (const path of links) {
+        if (!path) throw new Error('The exported site has an empty link');
         expect(path).not.toMatch(/^(?:[a-z]+:|\/|\.\.)/i);
         expect((await stat(join(targetDir, path))).isFile()).toBe(true);
       }
@@ -176,7 +187,7 @@ it('@live AI plans the refund project and generates its chosen chapters without 
     expect(result.status, JSON.stringify(result.runs.map(({ attempt }) => attempt.error))).toBe(DesignStatus.Ready);
     expect(result.doneSections).toBeGreaterThan(0);
     expect(result.runs.map(({ kind }) => kind)).toEqual(['outline', ...result.sections.map(() => 'generate')]);
-    expect(result.sections.some(({ blocks }) => blocks?.some(({ type }) => type === 'transaction'))).toBe(true);
+    verifyRefundProfiles(result);
   } finally {
     await t.close();
   }
