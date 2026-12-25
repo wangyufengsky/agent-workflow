@@ -89,8 +89,8 @@ it('P2 项目型文稿批准时核对 WB，专员运行在所选目录，纯材�
   const results = await submit(
     b.id,
     script()
-      .callAppTool('decks_create', { ...deck, projectId: project.id })
-      .callAppTool('decks_create', deck),
+      .callDeferredTool('decks_create', { ...deck, projectId: project.id })
+      .callDeferredTool('decks_create', deck),
   );
   expect(results).toMatchObject([
     { result: { status: 'needs_confirmation' } },
@@ -128,7 +128,7 @@ it.each(['批准前提交', '排队后提交', '排队后换分支'] as const)(
   async (change) => {
     const { main, a, b, project } = await threeCheckouts(t);
     await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
-    await submit(b.id, script().callAppTool('decks_create', { ...deck, projectId: project.id }));
+    await submit(b.id, script().callDeferredTool('decks_create', { ...deck, projectId: project.id }));
     const pending = await card(b.id, createDeckOp.id);
     expect(pending.gitTarget?.head).toBe(b.initial.head);
     t.fake.enqueue(script().hang(), researcher);
@@ -204,9 +204,9 @@ it('P2 省略项目和工作区时，知识专员的引用取自 WB，模板推�
   const actions = await submit(
     b.id,
     script()
-      .callAppTool('designs_listTemplates', {})
-      .callAppTool('designs_create', {})
-      .callAppTool('knowledge_ask', { question }),
+      .callDeferredTool('designs_listTemplates', {})
+      .callDeferredTool('designs_create', {})
+      .callDeferredTool('knowledge_ask', { question }),
   );
   expect(actions[0]?.result).toMatchObject({
     workspaceId: b.workspace.id,
@@ -242,8 +242,8 @@ it.each(['切换分支', '撤销角色'] as const)('P4 %s后不能批准已选�
   await submit(
     b.id,
     script()
-      .callAppTool('decks_create', { ...deck, projectId: project.id })
-      .callAppTool('designs_create', {}),
+      .callDeferredTool('decks_create', { ...deck, projectId: project.id })
+      .callDeferredTool('designs_create', {}),
   );
   if (change === '切换分支') await b.git('switch', '-c', 'new-branch');
   else expect((await t.call(updateConversationOp, { id: b.id, agentId: DevelopmentRole.Readonly })).status).toBe(200);
@@ -264,9 +264,9 @@ it('P1 无默认检出时先区分目录，显式选主目录，不接受冲突�
   const result = await submit(
     id,
     script()
-      .callAppTool('designs_listTemplates', {})
-      .callAppTool('designs_listTemplates', { main: true })
-      .callAppTool('designs_listTemplates', { workspaceId: b.workspace.id }),
+      .callDeferredTool('designs_listTemplates', {})
+      .callDeferredTool('designs_listTemplates', { main: true })
+      .callDeferredTool('designs_listTemplates', { workspaceId: b.workspace.id }),
   );
   expect(result[0]?.result).toMatchObject({
     code: ErrorCode.ValidationFailed,
@@ -301,7 +301,7 @@ it('P2 从问答资料推导文稿项目时，在批准之前解析实际检出�
   await t.fake.settled();
   // 材料归属也会决定写作者读哪份代码。先显示由问答推导的项目，再核对批准后的实际目录。
   const report = { brief: '汇报检出结果', materials: [{ kind: DeckMaterialKind.Knowledge, conversationId: item.id }] };
-  await submit(b.id, script().callAppTool('decks_create', report));
+  await submit(b.id, script().callDeferredTool('decks_create', report));
   const fromMaterial = await card(b.id, createDeckOp.id);
   expect(fromMaterial.gitTarget).toMatchObject({ projectId: project.id, workspaceId: b.workspace.id });
   t.fake.enqueue(script().hang(), writer);

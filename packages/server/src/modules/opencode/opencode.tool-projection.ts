@@ -29,6 +29,8 @@ export const nativeToolCall = (event: Display) => event[native] ?? event;
 
 type Call = {
   verified?: VerifiedAppCall | null;
+  /** 仅授权通过、业务参数校验失败。不能用于执行、历史补发或构造成功回执。 */
+  invalid?: Omit<VerifiedAppCall, 'input'>;
   running?: AppToolEvent;
   terminal?: AppToolEvent;
   displayed?: Display;
@@ -47,7 +49,7 @@ function start(source: AppToolEvent, identity: Identity): Display {
   return { ...event, status: S.Running, ...identity, [native]: source };
 }
 
-function matches(event: AppToolEvent, call: VerifiedAppCall) {
+function matches(event: AppToolEvent, call: Omit<VerifiedAppCall, 'input'>) {
   const { name, args, [MCP_SESSION_ARG]: sessionId, [MCP_CALL_ARG]: callId, ...rest } = event.input;
   return (
     name === call.name &&
@@ -66,10 +68,13 @@ export function createAppToolProjection({
   isDeferred,
   emit,
   history,
+  historyInput,
 }: {
   isDeferred(name: string): boolean;
   /** 由服务按当前 owner 提供有效历史的尾段。只在首次接收原生 app_call 时读取。 */
   history?(owner: Owner): readonly TranscriptEntry[];
+  /** 只对缺失终态的已接收调用复用注册表的参数校验，不执行操作。 */
+  historyInput?(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
   emit(conversationId: string, event: AppToolEvent): void;
 }) {
   const sessions = new Map<string, Session>();
@@ -96,7 +101,14 @@ export function createAppToolProjection({
     return session.history;
   }
 
-  function binding({ conversationId, sessionId, callId, name, args, input }: VerifiedAppCall) {
+  function binding({
+    conversationId,
+    sessionId,
+    callId,
+    name,
+    args,
+    input,
+  }: Omit<VerifiedAppCall, 'args'> & { args: unknown }) {
     if (
       typeof name !== 'string' ||
       !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name) ||
@@ -142,12 +154,12 @@ export function createAppToolProjection({
     }
     if (!terminal) return;
     const { tool, input, messageId, partId, callId } = call.displayed;
+    const samePart = messageId === terminal.messageId && partId === terminal.partId;
     const linked =
       verified &&
       tool === MCP_ASSISTANT_TOOL_PREFIX + verified.name &&
       isDeepStrictEqual(input, verified.input) &&
-      messageId === terminal.messageId &&
-      partId === terminal.partId &&
+      samePart &&
       matches(terminal, verified);
     session.calls.delete(callId);
     session.finished.add(callId);
@@ -155,9 +167,13 @@ export function createAppToolProjection({
       emit(owner.conversationId, { ...terminal, tool, input });
     } else {
       // 拒绝或身份不匹配时不把外层成功回执当成业务成功，也不传播无关结果。
+      const invalid = call.invalid;
       emit(owner.conversationId, {
         ...call.displayed,
         status: S.Error,
+        ...(samePart && terminal.status === S.Error && invalid && matches(terminal, invalid)
+          ? { validationTool: MCP_ASSISTANT_TOOL_PREFIX + invalid.name }
+          : {}),
         error: terminal.error ?? 'Application tool identity could not be verified',
       });
     }
@@ -189,12 +205,19 @@ export function createAppToolProjection({
       return;
     }
     if (event && recorded) {
-      // 仅补回未落盘的回执，不重发调用或恢复授权。原参数不一致时继续等注册表提供核实结果。
+      // 只补缺失的回执，不重发调用或恢复授权。等终态给出完整参数，避免把流式空参数误判成默认值。
       call.displayed ??= start(event, recorded);
-      if (call.verified === undefined) {
+      if (call.verified === undefined && event.status !== S.Running) {
         const name = recorded.tool.slice(MCP_ASSISTANT_TOOL_PREFIX.length);
-        const saved = binding({ ...ref, name, args: recorded.input, input: recorded.input });
-        if (!saved || matches(event, saved)) call.verified = saved;
+        const saved = binding({ ...ref, name, args: event.input.args, input: recorded.input });
+        // 旧记录的原样匹配不依赖新契约。缺省参数等差异只有按同一工具解析后与已存输入完全一致才接受。
+        if (
+          !saved ||
+          (matches(event, saved) &&
+            (isDeepStrictEqual(saved.args, saved.input) ||
+              isDeepStrictEqual(historyInput?.(name, saved.args), saved.input)))
+        )
+          call.verified = saved;
       }
     }
     change(call);
@@ -245,9 +268,11 @@ export function createAppToolProjection({
         if (state.verified === undefined) state.verified = binding(call);
       });
     },
-    rejected(ref: AppCallRef) {
+    rejected(ref: AppCallRef, invalid?: Pick<VerifiedAppCall, 'name' | 'args'>) {
       update(ref, (state) => {
-        if (state.verified === undefined) state.verified = null;
+        if (state.verified !== undefined) return;
+        state.verified = null;
+        if (invalid && isDeferred(invalid.name)) state.invalid = { ...ref, ...invalid };
       });
     },
     stop,

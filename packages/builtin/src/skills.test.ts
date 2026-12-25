@@ -21,9 +21,11 @@ describe('内置 skill（41 §6）', () => {
     expect(dirs.toSorted()).toEqual(Object.values(SkillName).toSorted());
   });
 
-  it('设计与 Git 审查 Skill 由助手协议点名并仅分配给助手', () => {
+  it('主会话内置指南经发现入口提供，专业执行端保留独立分配', () => {
     const prompts = loadPrompts(fileURLToPath(new URL('../prompts', import.meta.url)));
-    expect(prompts[PromptName.ProtocolAssistant]).toContain(`load \`${SkillName.DesignGitReview}\``);
+    expect(prompts[PromptName.ProtocolAssistant]).toContain('app_tools');
+    expect(prompts[PromptName.ProtocolAssistant]).toContain('app_call');
+    expect(prompts[PromptName.ProtocolAssistant]).not.toMatch(/\baw-|agent-workflow-app_|delegate_work/);
     expect(ASSISTANT_SKILLS).toContain(SkillName.DesignGitReview);
     expect(Object.values(AGENT_SKILLS).flat()).not.toContain(SkillName.DesignGitReview);
   });

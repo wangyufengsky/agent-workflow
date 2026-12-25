@@ -2,13 +2,12 @@ import { strict as assert } from 'node:assert';
 import { isDeepStrictEqual } from 'node:util';
 import {
   AssistantToolName,
-  assistantInputSchema,
+  assistantOperationInput,
   assistantToolName,
   ErrorCode,
   errorCodeSchema,
-  getGitReviewOp,
+  isAssistantCallable,
   TranscriptEntryKind as Kind,
-  listGitReviewsOp,
   MCP_APP_CALL,
   MCP_APP_TOOLS,
   MCP_CALL_ARG,
@@ -16,8 +15,6 @@ import {
   McpToolName,
   OPERATION_CONTRACTS,
   MCP_ASSISTANT_TOOL_PREFIX as prefix,
-  startGitReviewOp,
-  stopGitReviewOp,
   type TranscriptEntry,
 } from '@aw/shared';
 import { SkillName } from '../packages/builtin/src/skills.ts';
@@ -47,9 +44,9 @@ const known = new Set<string>([
   'invalid',
 ]);
 const short = (tool: string) => (tool.startsWith(prefix) ? tool.slice(prefix.length) : tool);
-const reviewInputs = new Map(
-  [startGitReviewOp, getGitReviewOp, listGitReviewsOp, stopGitReviewOp].map(
-    (op) => [assistantToolName(op.id), assistantInputSchema(op)] as const,
+const operationInputs = new Map(
+  OPERATION_CONTRACTS.filter(isAssistantCallable).map(
+    (op) => [assistantToolName(op.id), assistantOperationInput(op)] as const,
   ),
 );
 export function toolLabel(tool: string) {
@@ -130,7 +127,7 @@ export function reconcile(parts: readonly NativeCall[], entries: readonly Transc
     const validation = wrapped && code === ErrorCode.ValidationFailed;
     const details = validation ? mcpBody(payload)?.details : undefined;
     const checked =
-      object(details) && object(details.inputSchema) ? reviewInputs.get(name)?.safeParse(envelope.args) : undefined;
+      object(details) && object(details.inputSchema) ? operationInputs.get(name)?.safeParse(envelope.args) : undefined;
     const rejected =
       wrapped &&
       displayed === MCP_APP_CALL &&

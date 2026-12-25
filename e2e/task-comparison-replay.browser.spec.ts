@@ -15,8 +15,8 @@ import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import {
   addFromMenu,
-  appTool,
   createProject,
+  deferredAppTool,
   git,
   newConversation,
   patchSettings,
@@ -196,7 +196,7 @@ test('项目配置一个回放脚本，按用例版本比对、处置差异并�
   expect(comparisonTask.ok()).toBe(true);
   const replayReport = (await comparisonTask.json()).comparisonReplayReport;
   await queueAssistantTurn(request, [
-    appTool('comparison_repair', {
+    deferredAppTool('comparison_repair', {
       taskId,
       nodeId: replayReport.nodeId,
       selection: [{ sceneId: replayReport.evidence[0].id, path: '/downstreamCalls/1' }],

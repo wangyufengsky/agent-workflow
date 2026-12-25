@@ -74,12 +74,15 @@ function buildPayload(input: WorkbenchAiReportInput): string {
       total: input.activity.total,
       truncated: input.activity.truncated,
       items: input.activity.items.map((a) => ({
+        date: a.date,
+        at: a.at,
         time: a.time,
         kind: a.kind,
         projectName: a.projectName,
         title: a.title,
         summary: a.summary,
         ref: a.ref,
+        ...(a.status === undefined ? {} : { status: a.status }),
       })),
     },
   });

@@ -109,7 +109,7 @@ it.each(['用户表单', '模型确认'])('%s 等待网页材料期间删除来�
   } = await t.call(createConversationOp, {});
   const deck = { brief: '发布汇报', materials: [{ kind: 'web' as const, url: `${origin}/delayed` }] };
   async function confirm() {
-    t.fake.enqueue(script().callAppTool('decks_create', deck).text('等待确认'));
+    t.fake.enqueue(script().callDeferredTool('decks_create', deck).text('等待确认'));
     const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
     await t.call(sendAssistantMessageOp, {
       id,

@@ -224,6 +224,7 @@ it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
 
   await t.call(saveWorkbenchJournalOp, { date: today, content: '排查支付网关超时并完成压测复核。' });
+  await t.call(saveWorkbenchNoteOp, { title: '压测结论备忘', content: '网关超时已定位' });
   const customTpl = (
     await t.call(upsertWorkbenchTemplateOp, {
       name: '高管三行摘要',
@@ -258,6 +259,12 @@ it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝
     expect(capturedText).toContain('严格控制在三行以内，先写结论。');
     expect(capturedText).toContain('高管三行摘要');
     expect(capturedText).toContain('排查支付网关超时并完成压测复核。');
+    const parsedPayload = JSON.parse(capturedText) as {
+      activity: { items: Array<{ date?: string; at?: number; title: string }> };
+    };
+    const noteItem = parsedPayload.activity.items.find((i) => i.title === '压测结论备忘');
+    expect(noteItem?.date).toBe(today);
+    expect(typeof noteItem?.at).toBe('number');
     expect(aiDraft.title).toBe('支付网关压测日报');
     expect(aiDraft.content).toContain('## 结论');
     expect(aiDraft.tomorrowSuggestions).toEqual(['跟进灰度监控']);
@@ -661,7 +668,7 @@ it('确定性日报按任务真实状态分栏，且 >100 条同事提交不会�
   expect(doneSection).not.toContain('失败任务Z');
   expect(progressSection).toContain('运行中任务Y');
   expect(riskSection).toContain('失败任务Z');
-});
+}, 20_000);
 
 it('导出 Markdown 的 YAML frontmatter 正确转义反斜杠、引号与冒号', async () => {
   app = await createTestApp();

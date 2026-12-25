@@ -1,9 +1,9 @@
 import { ASSISTANT_SKILLS, SkillName } from '@aw/builtin';
-import { type BuiltinSkillDTO, ErrorCode, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
+import { AssistantToolName, type BuiltinSkillDTO, ErrorCode, MCP_ASSISTANT_TOOL_PREFIX } from '@aw/shared';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { beforeAll, expect, it } from 'vitest';
 import { readAssistantGuideRegistry } from '../../../test/helpers/assistant-guide-registry.ts';
-import { createToolGuides, type ToolGuideScope } from './assistant.tool-guides.ts';
+import { createToolGuides, isDeferred, TOOL_GUIDE_MAX_BYTES, type ToolGuideScope } from './assistant.tool-guides.ts';
 
 let tools: Tool[];
 let skills: BuiltinSkillDTO[];
@@ -31,6 +31,34 @@ it('逐项对照应用 MCP 的真实清单和参数，完整覆盖且只出现�
     expect(direct.tools).toEqual([]);
     expect(direct.direct).toEqual([name]);
     expect(direct.guide).toContain('runtime');
+  }
+});
+
+it('完整清单在实际回复上限内能逐项获取。直连不复制参数，旧委派不被重新推荐', () => {
+  const current = tools.filter((t) => t.name !== AssistantToolName.DelegateWork);
+  const scope = {
+    visible: new Set(current.map((t) => t.name)),
+    direct: new Set(current.filter((t) => !isDeferred(t.name)).map((t) => t.name)),
+    maxBytes: TOOL_GUIDE_MAX_BYTES,
+  };
+  const directory = guides.search('', scope);
+  expect(Buffer.byteLength(JSON.stringify(directory))).toBeLessThanOrEqual(scope.maxBytes);
+  expect(JSON.stringify(directory)).not.toContain(AssistantToolName.DelegateWork);
+  for (const { name, inputSchema } of current) {
+    const entry = guides.describe(name, scope);
+    expect(Buffer.byteLength(JSON.stringify(entry)), name).toBeLessThanOrEqual(scope.maxBytes);
+    if (scope.direct.has(name)) {
+      expect(entry.direct, name).toContain(name);
+      expect(entry.tools, name).toEqual([]);
+    } else {
+      expect(entry.tools, name).toHaveLength(1);
+      expect(entry.tools[0]?.inputSchema, name).toEqual(inputSchema);
+    }
+  }
+  for (const skill of ASSISTANT_SKILLS) {
+    const entry = guides.describe(skill, scope);
+    expect(entry.guide, skill).not.toContain(AssistantToolName.DelegateWork);
+    expect(Buffer.byteLength(JSON.stringify(entry)), skill).toBeLessThanOrEqual(scope.maxBytes);
   }
 });
 
@@ -244,4 +272,17 @@ it('启动时拒绝遗漏、重复、未关联操作、缺失说明或内置章�
   );
   expect(only.search(SkillName.OfficeDocs, all).items).toEqual([]);
   expect(only.describe('git-review', all).guide).toContain('## Git review');
+});
+
+it('手选方法的预算只够列章节时，保留显式加载入口，不能把索引标成已读正文', () => {
+  const scope = { ...all, maxBytes: 800 };
+  const index = guides.describe(SkillName.TaskRequirement, scope);
+  expect(index.narrow).toBe(true);
+  expect(index.guide).not.toContain('# Writing the requirement');
+  expect(() => guides.describe(SkillName.TaskRequirement, { ...scope, preload: true })).toThrow(
+    expect.objectContaining({ code: ErrorCode.AttemptContextBudget }),
+  );
+  expect(guides.describe(SkillName.TaskRequirement, { ...all, preload: true }).guide).toContain(
+    '# Writing the requirement',
+  );
 });

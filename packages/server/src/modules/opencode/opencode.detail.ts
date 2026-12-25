@@ -153,7 +153,7 @@ export function createContextInspector(
         usable,
         tool,
         current,
-        undefined,
+        { lastToolInput: null },
         toolEstimate + Math.ceil(systemBytes / rate),
       );
       countedWindow = window.projected;

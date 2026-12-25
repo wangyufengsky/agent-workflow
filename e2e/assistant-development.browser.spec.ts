@@ -97,3 +97,62 @@ test('从项目建独立工作区，切换和编辑角色，保留本地文件�
     expect(removed.ok()).toBe(true);
   }
 });
+
+test('在同一工作区切换角色后，内置 Skill 选项跟随本轮真实可用的操作', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const opened = await request.post(`${API_BASE}/assistant/development/conversations`, {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'isolated', agentId: 'plan' },
+  });
+  await expect(opened).toBeOK();
+  const { id }: { id: string } = await opened.json();
+  ownConversation(id);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const open = async (theme: string, charts: boolean) => {
+    await patchSettings(request, { 'ui.theme': theme });
+    await page.goto(`/?conversation=${id}`);
+    await expect(button(charts ? 'Build' : 'Plan')).toBeVisible();
+    await button('添加资料与上下文').click();
+    await page.getByRole('menuitem', { name: '添加 Skill' }).click();
+    const menu = page.getByRole('listbox', { name: '选择 Skill' });
+    await expect(menu.getByRole('option', { name: /任务预览与网页读取/ })).toHaveCount(1);
+    const chart = menu.getByRole('option', { name: /图表与流程图/ });
+    await expect(chart).toHaveCount(charts ? 1 : 0);
+    if (charts) {
+      await expect(menu.getByRole('option', { name: /助手记忆/ })).toBeVisible();
+      await expect(menu).toContainText('项目设计与 Git 审查');
+    } else {
+      await expect(menu).toContainText('查阅项目设计');
+      await expect(menu).toContainText('读取 Excel 表格');
+      await expect(menu).not.toContainText('发起 Git 审查');
+      await expect(menu).not.toContainText('创建和修改文档');
+    }
+    await menu
+      .locator('..')
+      .screenshot({ path: test.info().outputPath(`skill-picker-${theme}.png`), animations: 'disabled' });
+    if (charts) await chart.click();
+    else await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+  };
+  await open('codex', false);
+  await button('Plan').click();
+  await page
+    .getByRole('dialog')
+    .locator('section')
+    .filter({ has: page.getByText('Build', { exact: true }) })
+    .getByRole('button', { name: '选择', exact: true })
+    .click();
+  await expect(button('Build')).toBeVisible();
+  await open('dracula', true);
+  await expect(button('移除 图表与流程图')).toBeVisible();
+  await button('Build').click();
+  await page
+    .getByRole('dialog')
+    .locator('section')
+    .filter({ has: page.getByText('Plan', { exact: true }) })
+    .getByRole('button', { name: '选择', exact: true })
+    .click();
+  await button('移除 图表与流程图（当前角色不可用）').click();
+  await patchSettings(request, { 'ui.theme': 'codex' });
+});

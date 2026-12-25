@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { AGENT_SKILLS_MAX, ASSISTANT_SKILLS_MAX, PromptName, SkillName } from '@aw/builtin';
+import { AGENT_SKILLS_MAX, PromptName, SkillName } from '@aw/builtin';
 import {
   AttemptKind,
   BashPolicy,
@@ -109,30 +109,14 @@ describe('opencode 配置生成', () => {
       a.permission.skill === undefined ? [] : [[name, a.permission.skill] as const],
     );
     expect(rules).toHaveLength(Object.values(SessionAgent).length + 2);
-    for (const [name, rule] of rules) {
+    for (const [, rule] of rules) {
       if (rule === 'deny') continue;
       const [first, ...allowed] = Object.entries(rule);
       expect(first).toEqual(['*', 'deny']);
       expect(allowed.every(([, action]) => action === 'allow')).toBe(true);
-      expect(allowed.length).toBeLessThanOrEqual(
-        name === OPENCODE_ASSISTANT_AGENT ? ASSISTANT_SKILLS_MAX : AGENT_SKILLS_MAX,
-      );
+      expect(allowed.length).toBeLessThanOrEqual(AGENT_SKILLS_MAX);
     }
-    expect(Object.fromEntries(rules)[OPENCODE_ASSISTANT_AGENT]).toEqual({
-      '*': 'deny',
-      [SkillName.TaskRequirement]: 'allow',
-      [SkillName.TaskDiagnosis]: 'allow',
-      [SkillName.RecurringWork]: 'allow',
-      [SkillName.OfficeDocs]: 'allow',
-      [SkillName.AssistantCharts]: 'allow',
-      [SkillName.AssistantPreview]: 'allow',
-      [SkillName.ImageAnalysis]: 'allow',
-      [SkillName.AssistantMemory]: 'allow',
-      [SkillName.DbReadonly]: 'allow',
-      [SkillName.TaskDelivery]: 'allow',
-      [SkillName.DesignGitReview]: 'allow',
-      [SkillName.Workbench]: 'allow',
-    });
+    expect(Object.fromEntries(rules)[OPENCODE_ASSISTANT_AGENT]).toBe('deny');
   });
 
   it('启动 opencode 时始终跳过 .claude 与 .agents 下的 skill（D207），与离线开关无关', () => {

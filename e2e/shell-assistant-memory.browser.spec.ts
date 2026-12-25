@@ -1,13 +1,13 @@
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { appTool, createProject, queueAssistantTurn } from './helpers.ts';
+import { createProject, deferredAppTool, queueAssistantTurn } from './helpers.ts';
 
 test('确认项目记忆后，在独立菜单筛选、回到来源并管理记忆', async ({ page, request }) => {
   const project = await createProject(request, null);
   const content = '交付文档使用墨绿色封面';
   const revised = '交付文档使用深蓝色封面';
   await queueAssistantTurn(request, [
-    appTool('memory_create', { scope: 'project', content }),
+    deferredAppTool('memory_create', { scope: 'project', content }),
     { type: 'text', text: '请确认这条项目记忆。' },
   ]);
   await queueAssistantTurn(request, [{ type: 'text', text: '已经保存。' }]);

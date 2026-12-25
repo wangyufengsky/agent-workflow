@@ -121,9 +121,9 @@ Node 24 的集成测试进程暂用 `--no-wasm-code-gc`：Office 源码 worker �
 | J43 | 统一导航与任务创建（52，`unified-workflows.browser.spec.ts`）核对侧栏、常用六个流程、更多流程、浏览器测试授权范围随输入变化而失效、切到安全审查及「更多」里的原业务入口。J16 另查任务页的本周一行 | 浏览器 |
 | J44 | 项目的 AGENTS.md（40，AM-02，`project-agents-md.browser.spec.ts`）：项目详情没有 AGENTS.md → 预览规则 → 写补充说明 →「让 AI 生成」→ 任务页 → FakeOpencode 两步与评审完成 → 合并到 main → 面板显示默认分支上的新内容、按钮变为「让 AI 补充」 | 浏览器 |
 
-`opencode.compaction-recovery.oc.test.ts` 使用真实 OpenCode、独立数据库和本机脚本模型，验证超限缩批、暂时与持续故障、原生压缩成功和失败、单批超时、同会话连续工具执行、首条指令恢复、章节提交、手动交接和取消后重新提问。`settings-compaction.browser.spec.ts` 验证时限启用和恢复零值。构建后运行 `pnpm exec playwright test context-recovery.electron --project electron`，用真实桌面和 OpenCode 核对脱敏诊断、压缩后用量、原会话回复与刷新后的记录。
+`opencode.compaction-recovery.oc.test.ts` 使用真实 OpenCode、独立数据库和本机脚本模型，验证小窗口首问原文、超限缩批、暂时与持续故障、原生压缩成功和失败、单批超时、同会话连续工具执行、首条指令恢复、章节提交、手动交接和取消后重新提问。`settings-compaction.browser.spec.ts` 验证时限启用和恢复零值。构建后运行 `pnpm exec playwright test context-recovery.electron --project electron`，用真实桌面和 OpenCode 核对脱敏诊断、压缩后用量、原会话回复与刷新后的记录。
 
-`opencode.tool-meter.test.ts` 和插件 `tool-budget.test.ts` 验证当前角色与物理会话的可见定义、目录失效、权限切换、未计量和实际零值。`assistant.inventory.oc.test.ts` 用隔离的 OpenCode 与本机 OpenAI 兼容端点，对照普通、项目和四种开发角色收到的应用工具数、包装后字节和原生字节。`opencode.execution-inventory.oc.test.ts` 在本机脚本提供方逐项对照研究及追问、Git 审查、修复与复审、浏览器报告及核验的实际清单和提交。文稿两个阶段须沿用原会话，保留 Bash 限制并计入一个受限提交定义。工具数组只计一次。`context-budget.browser.spec.ts` 检查受限项的权限说明。`skill-context.int.test.ts` 保留旧快照的历史正文成本，并检查下一轮不再扣旧工具定义。`shell-assistant-usage.browser.spec.ts` 在亮暗主题中核对上下文抽屉的工具估算、对比度与溢出。
+`opencode.tool-meter.test.ts` 和插件 `tool-budget.test.ts` 验证当前角色与物理会话的可见定义、目录失效、权限切换、未计量和实际零值。用升级前的全量账单和增减后的定义双向验证重启、过期回执和外部定义未知时的压缩时点，并核对历史实测仍可见。`assistant.inventory.oc.test.ts` 用隔离的 OpenCode 与本机 OpenAI 兼容端点，对照普通、项目和四种开发角色收到的应用工具数、包装后字节和原生字节。`opencode.execution-inventory.oc.test.ts` 在本机脚本提供方逐项对照研究及追问、Git 审查、修复与复审、浏览器报告及核验的实际清单和提交。文稿两个阶段须沿用原会话，保留 Bash 限制并计入一个受限提交定义。工具数组只计一次。`context-budget.browser.spec.ts` 检查受限项的权限说明。`skill-context.int.test.ts` 保留旧快照的历史正文成本，并检查下一轮不再扣旧工具定义。`shell-assistant-usage.browser.spec.ts` 在亮暗主题中核对上下文抽屉的工具估算、对比度与溢出。
 
 单独运行 `pnpm test:live context-recovery` 可验证真实推理。临时管理员接口返回 401，原生摘要和后续回答都必须包含本次随机标记，并且会话 ID 保持不变。使用 `AW_OC_TEST_MODEL` 选择本机已配置的模型，需给该模型预留足以容纳助手工具定义的输入空间。
 
@@ -294,3 +294,13 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 在真实 `post-checkout` 中暂停检出，取消正式任务并检查取消响应立即生效。放行钩子后，验证不会启动节点，目录移除，分支按 `keepBranch` 决定是否保留。
 
 交付使用带空格路径的已初始化子模块，核对干净时回收、存在迟到的修改、未跟踪文件或子模块 stash 时保留。即使项目配置隐藏子模块变化，仍检查保存的文件与分支、主目录、原模块和交付状态。向本地裸仓库交付后再用原分支恢复 PR 反馈。
+
+### 主会话业务调用与 Skill
+
+MCP 夹具用 `callDeferredTool` / `runDeferredTool` 发起按需业务，用 `callAppTool` 发送直连工具。浏览器按需入口为 `deferredAppTool`。负例保留原短名与越权请求。目录覆盖需对齐注册表、57D、按角色可见成员和原始参数定义。手选内置方法要覆盖小窗口、与用户包混选、Plan/只读切 Build 及失效选择。真实任务要看完成回执中的方法正文、真实业务名和数据库副作用，搜索结果、标题或模型自述不能证明加载。
+
+同一原生会话交替切换 Build、Plan、只读、Build，先用相同参数直调按需操作，再核对定义可见性。比对确认卡、原生调用号、历史业务名及三棵树的索引。小窗口还需对照两张直传图、空余量与本轮重新选择同名包的版本。
+
+真实 OpenCode 视觉协议使用本地脚本端点、临时浏览器与 Chromium 截图。沿原生调用 ID 检查 `app_call` 的业务名、返回的原图、下一请求只带一次图片和转录不含原始二进制。预算同时核对图片与剔除图片后的工具文字。冷启动、切角色和普通裁剪分别断言压缩边界。
+
+T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrency=1 live/unified-conversation.test.ts`。普通、仅选项目、Plan、只读、Build 和自定义角色分别核对实际消息、目录、可见工具回执、确认、专业工作、文件与索引。设计讨论记录额外发现开销，不能替用户执行。真实提供方测试不代理带登录信息的 HTTP 请求，完整定义字节另用 `assistant.inventory.oc` 的本机端点对照。

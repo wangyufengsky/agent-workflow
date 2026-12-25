@@ -15,8 +15,8 @@ import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import {
-  appTool,
   createProject,
+  deferredAppTool,
   type FakeStep,
   git,
   newConversation,
@@ -225,7 +225,7 @@ test('J13 对助手提问 → 正在查资料 → 带引用的回答 → 点引�
   mkdirSync(join(project.repoPath, 'src'));
   writeFileSync(join(project.repoPath, 'src/refund.ts'), REFUND);
   await queueAssistantTurn(request, [
-    appTool('knowledge_ask', {
+    deferredAppTool('knowledge_ask', {
       projectId: project.id,
       question: '退款在哪里四舍五入？',
       sources: { code: true, docs: true, database: false, web: false },

@@ -55,7 +55,7 @@ async function pending() {
   return card.id;
 }
 
-const requestChange = (reply = script()) => reply.callAppTool('settings_update', { 'ui.theme': 'codex' });
+const requestChange = (reply = script()) => reply.callDeferredTool('settings_update', { 'ui.theme': 'codex' });
 
 async function start(reply = script(), skillIds = [skillId]) {
   t.fake.enqueue(requestChange(reply));
@@ -93,7 +93,7 @@ it('未手选技能的连续确认仍定位原始发言，两次回传均不获�
   if (!user) throw new Error('Missing user message');
   await confirm(
     first,
-    load().callAppTool('decks_create', { brief: '核对汇报', materials: [{ kind: 'text', content: '依据' }] }),
+    load().callDeferredTool('decks_create', { brief: '核对汇报', materials: [{ kind: 'text', content: '依据' }] }),
   );
   expect(t.fake.toolCalls.at(-2)?.result).toMatchObject(denied);
   t.fake.enqueue(script().hang(), { agent: 'aw-slides' });
@@ -120,7 +120,7 @@ it('撤权时发起的下一张确认卡不会在重新启用后恢复旧选择'
 });
 
 it.each(['继续', '已撤权', '新消息', '混合委派', '重复回执'])('连续两次确认，第二步%s', async (scenario) => {
-  await confirm(await start(), load().callAppTool('settings_update', { 'ui.theme': 'dracula' }));
+  await confirm(await start(), load().callDeferredTool('settings_update', { 'ui.theme': 'dracula' }));
   expect(t.fake.toolCalls.at(-2)?.result).toMatchObject({ content: 'ORIGINAL' });
   const card = await pending();
   if (scenario === '已撤权')

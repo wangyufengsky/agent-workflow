@@ -29,11 +29,9 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
   const [editing, setEditing] = useState(false);
   const [bodyDraft, setBodyDraft] = useState('');
 
-  const { data: reports = [] } = useQuery(
-    workbenchReportsQuery(
-      filter === 'all' ? undefined : filter === 'daily' ? WorkbenchReportKind.Daily : WorkbenchReportKind.Weekly,
-    ),
-  );
+  const filterKind =
+    filter === 'all' ? undefined : filter === 'daily' ? WorkbenchReportKind.Daily : WorkbenchReportKind.Weekly;
+  const { data: reports = [] } = useQuery(workbenchReportsQuery(filterKind));
   const updateReport = useUpdateReport();
   const finalizeReport = useFinalizeReport();
   const reopenReport = useReopenReport();
@@ -50,23 +48,27 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
     enabled: selectedReportId !== null && listMatch === null,
   });
 
-  const current =
-    listMatch ??
-    (selectedReportId !== null && fetchedReport?.id === selectedReportId
+  const fetchedMatch =
+    selectedReportId !== null &&
+    fetchedReport?.id === selectedReportId &&
+    (filterKind === undefined || fetchedReport.kind === filterKind)
       ? fetchedReport
-      : selectedReportId !== null && loadingSelected
-        ? null
-        : (reports[0] ?? null));
+      : null;
 
-  const displayedReports =
-    fetchedReport && !listMatch && fetchedReport.id === selectedReportId ? [fetchedReport, ...reports] : reports;
+  const current =
+    listMatch ?? fetchedMatch ?? (selectedReportId !== null && loadingSelected ? null : (reports[0] ?? null));
+
+  const displayedReports = fetchedMatch && !listMatch ? [fetchedMatch, ...reports] : reports;
 
   useEffect(() => {
-    if (current && (selectedReportId === null || selectedError) && current.id !== selectedReportId) {
+    const filterMismatch = selectedReportId !== null && fetchedReport?.id === selectedReportId && fetchedMatch === null;
+    if (current && (selectedReportId === null || selectedError || filterMismatch) && current.id !== selectedReportId) {
       onSelectReport(current.id);
+    } else if (!current && filterMismatch) {
+      onSelectReport(null);
     }
     if (current) setBodyDraft(current.content);
-  }, [current, selectedReportId, selectedError, onSelectReport]);
+  }, [current, selectedReportId, selectedError, fetchedReport, fetchedMatch, onSelectReport]);
 
   const sameKindTemplates = current
     ? templates.filter((t) => t.kind === (current.kind === WorkbenchReportKind.Weekly ? 'weekly' : 'daily'))
@@ -88,7 +90,15 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
                 key={k}
                 type="button"
                 className={`${styles.textFilter} ${filter === k ? styles.textFilterActive : ''}`}
-                onClick={() => setFilter(k)}
+                onClick={() => {
+                  setFilter(k);
+                  const nextKind =
+                    k === 'all' ? undefined : k === 'daily' ? WorkbenchReportKind.Daily : WorkbenchReportKind.Weekly;
+                  if (nextKind !== undefined && current && current.kind !== nextKind) {
+                    onSelectReport(null);
+                    setEditing(false);
+                  }
+                }}
               >
                 {label}
               </button>

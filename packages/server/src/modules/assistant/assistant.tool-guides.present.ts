@@ -104,7 +104,7 @@ function hintsFor(group: GuideGroup, availableTools: GuideTool[], safeText: (tex
   const fields = Object.entries({ ...COMMON_FIELDS, ...group.fields })
     .filter(([field]) => available.has(field))
     .map(([key, meaning]) => `${key} = ${meaning}`);
-  const instructions = members.map(({ name }) => safeText(group.tips.get(name) ?? ''));
+  const instructions = members.flatMap(({ name }) => safeText(group.tips.get(name) ?? '').split('\n'));
   if (members.some((tool) => targetField(tool.inputSchema.properties?.checkout, 'workspaceId')))
     instructions.push(
       'Resolve Git evidence in the authorized checkout. Use an explicit registered workspace ID only for the selected workspace. Never retry against main when a worktree fails. Separate pending edits, staged content and committed history.',
@@ -152,7 +152,7 @@ export function presentGuide(
     const single = { guide: instructions.join('\n'), tools: schemas, ...routes };
     return fits(single, scope.maxBytes) ? single : overBudget();
   }
-  return narrowGuide(groups, definitions, method, instructions, scope.maxBytes);
+  return narrowGuide(groups, definitions, method, instructions, scope);
 }
 
 function narrowGuide(
@@ -160,8 +160,9 @@ function narrowGuide(
   definition: GuideDescription,
   method: string,
   instructions: string[],
-  budget: number,
+  scope: ToolGuideScope,
 ): GuideDescription {
+  const budget = scope.maxBytes;
   const names = definition.tools.map((tool) => tool.name);
   const selection = names.length
     ? `Use app_tools describe with one short name for its complete schema: ${names.join(', ')}.`
@@ -177,6 +178,7 @@ function narrowGuide(
   if (fits(narrow, budget)) return narrow;
   narrow.guide = [...index, method].join('\n');
   if (fits(narrow, budget)) return narrow;
+  if (scope.preload) return overBudget();
   if (groups.length > 1) {
     const sections: GuideDescription = {
       guide: `Use app_tools describe for a smaller section: ${groups.map((group) => group.name).join(', ')}.`,

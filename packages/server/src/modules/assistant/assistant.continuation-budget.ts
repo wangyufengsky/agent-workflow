@@ -1,5 +1,6 @@
 import { ASSISTANT_CONTINUATION_MAX_CHARS } from '@aw/shared';
 import type { OpencodeClient, OpencodeModel } from '../opencode/index.ts';
+import type { FixedPromptCost } from '../skills/index.ts';
 import { CONTINUATION_RECENT_HEADING } from './assistant.continuation-context.ts';
 
 const REPLY_RESERVE_TOKENS = 4096;
@@ -23,7 +24,7 @@ export async function continuationBudget(
   model: string | null,
   system: string,
   userText: string,
-  toolTokens = 0,
+  fixed: FixedPromptCost = { tools: 0, protocol: 0, media: 0 },
   resolved?: OpencodeModel | null,
 ): Promise<number> {
   const selected = resolved === undefined ? await continuationModel(opencode, directory, model) : resolved;
@@ -31,7 +32,8 @@ export async function continuationBudget(
   // 输入限制与原有回复预留取更小值，避免从输入预算重复扣回复。正文沿用混合语言的保守字符估算。
   const input = Math.min(selected?.inputBudget ?? Infinity, limit - REPLY_RESERVE_TOKENS);
   // 无模型元数据时沿用原来的保守窗口。不能因估算值超过占位上限便丢掉整个历史交接。
-  const cost = selected?.inputBudget !== undefined || selected?.contextLimit != null ? toolTokens : 0;
+  const tools = selected?.inputBudget !== undefined || selected?.contextLimit != null ? fixed.tools : 0;
+  const cost = tools + fixed.protocol + fixed.media;
   return Math.max(0, Math.min(ASSISTANT_CONTINUATION_MAX_CHARS, input - cost - system.length - userText.length));
 }
 

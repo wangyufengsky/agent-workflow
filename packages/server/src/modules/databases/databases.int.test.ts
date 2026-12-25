@@ -22,7 +22,6 @@ import {
   OPENCODE_AGENT_NAME,
   queryDbOp,
   ServerEventType,
-  sendAssistantMessageOp,
   setProjectDbConnectionsOp,
   testDbConnectionOp,
   updateDbConnectionOp,
@@ -32,6 +31,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { startMysql, type TestDatabase } from '../../../test/helpers/db-containers.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -344,44 +344,26 @@ describe('数据库工具（12 §6.9–6.11）', () => {
     expect(new Set(prompt.mock.calls.map(([input]) => input.sessionId)).size).toBe(1);
     expect((await t.call(listDatabaseInvestigationsOp, { kind: 'task', id: taskId })).body.items).toEqual([follow]);
 
-    const assistant = await connectMcp(t.assistantMcpUrl, t.app.assistantMcpToken);
-    try {
-      await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 2 });
-      const { body: conversation } = await t.call(createConversationOp, { projectId });
-      const idle = waitForEvent(
-        t.app.events,
-        ServerEventType.AssistantUpdated,
-        (c) => c.id === conversation.id && !c.busy,
-      );
-      await t.call(sendAssistantMessageOp, {
-        id: conversation.id,
-        text: '查看项目数据',
-        context: { page: 'home', params: {} },
-      });
-      await idle;
-      const assistantSession = t.fake.sessions.at(-1)?.id;
-      if (!assistantSession) throw new Error('No assistant session');
-      const ask = (args: Record<string, unknown>) =>
-        callTool(assistant, 'investigate_database', { ...args, __aw_session: assistantSession });
-      expect(await ask({ ...question, investigation_id: first.investigationId })).toMatchObject({
-        isError: true,
-        body: { code: ErrorCode.NotFound },
-      });
-      expect(await ask({ ...question, connection: 'other-db' })).toMatchObject({
-        isError: true,
-        body: { code: ErrorCode.DbConnectionNotFound },
-      });
-      prompt.mockResolvedValueOnce(JSON.stringify({ action: 'query', sql: 'SELECT COUNT(*) FROM items' }));
-      const own = databaseInvestigationSchema.parse((await ask(question)).body);
-      expect(own.status).toBe('completed');
-      expect(own.investigationId).not.toBe(first.investigationId);
-      expect(prompt.mock.calls.at(-1)?.[0].sessionId).not.toBe(prompt.mock.calls[0]?.[0].sessionId);
-      expect(
-        (await t.call(listDatabaseInvestigationsOp, { kind: 'assistant', id: conversation.id })).body.items,
-      ).toEqual([own]);
-    } finally {
-      await assistant.close();
-    }
+    await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 2 });
+    const { body: conversation } = await t.call(createConversationOp, { projectId });
+    const ask = (args: Record<string, unknown>) =>
+      runDeferredTool(t, conversation.id, 'investigate_database', args, { text: '查看项目数据' });
+    expect(await ask({ ...question, investigation_id: first.investigationId })).toMatchObject({
+      isError: true,
+      body: { code: ErrorCode.NotFound },
+    });
+    expect(await ask({ ...question, connection: 'other-db' })).toMatchObject({
+      isError: true,
+      body: { code: ErrorCode.DbConnectionNotFound },
+    });
+    prompt.mockResolvedValueOnce(JSON.stringify({ action: 'query', sql: 'SELECT COUNT(*) FROM items' }));
+    const own = databaseInvestigationSchema.parse((await ask(question)).body);
+    expect(own.status).toBe('completed');
+    expect(own.investigationId).not.toBe(first.investigationId);
+    expect(prompt.mock.calls.at(-1)?.[0].sessionId).not.toBe(prompt.mock.calls[0]?.[0].sessionId);
+    expect((await t.call(listDatabaseInvestigationsOp, { kind: 'assistant', id: conversation.id })).body.items).toEqual(
+      [own],
+    );
   });
 
   it('查看表与表结构；表不存在时 VALIDATION_FAILED', async () => {

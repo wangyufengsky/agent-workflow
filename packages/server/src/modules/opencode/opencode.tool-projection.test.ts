@@ -134,6 +134,30 @@ describe('已登记的应用工具投影', () => {
     }
   });
 
+  it('参错提示只标注已获准且与终态匹配的工具，仍保留通用入口和空参数', () => {
+    const { projection, observe, events } = capture();
+    observe(event(S.Running));
+    projection.rejected(ref, payload);
+    observe(event(S.Error, { error: 'VALIDATION_FAILED' }));
+    expect(events()).toMatchObject([
+      { tool: wrapper, status: S.Running },
+      { tool: wrapper, status: S.Error, validationTool: full },
+    ]);
+    for (const item of events()) expect(item.input).toEqual({});
+    for (const terminal of [
+      event(S.Error, { input: { ...payload, name: 'gitReviews_list' } }),
+      event(S.Error, { input: { ...payload, args: {} } }),
+      event(S.Error, { input: { ...payload, [MCP_CALL_ARG]: 'other' } }),
+      event(S.Completed, { output: 'not approved' }),
+    ]) {
+      const wrong = capture();
+      wrong.projection.rejected(ref, payload);
+      wrong.observe(terminal);
+      expect(wrong.events()[1]).toMatchObject({ tool: wrapper, status: S.Error });
+      expect(wrong.events()[1]).not.toHaveProperty('validationTool');
+    }
+  });
+
   it('错误的入口、未授权及迟到的登记不能制造业务成功', () => {
     const { projection, observe, events } = capture(() => false);
     observe(event(S.Running));
@@ -145,6 +169,7 @@ describe('已登记的应用工具投影', () => {
       { tool: wrapper, error: 'MCP_TOOL_NOT_ALLOWED' },
     ]);
     expect(events()[0]?.input).toEqual({});
+    expect(events()[1]).not.toHaveProperty('validationTool');
     const invalid = capture(() => false);
     invalid.projection.verified(approval);
     invalid.observe(event(S.Error, { error: 'blocked' }));
@@ -296,4 +321,44 @@ it('加载过历史后也拒绝跨原生事件顺序的旧调用 ID，不能把�
   projection.project(ref.conversationId, event(S.Running, { callId: 'other' }));
   expect(projection.consumed(ref)).toBe(true);
   expect(projection.consumed({ ...ref, callId: 'fresh' })).toBe(false);
+});
+
+it('补回执只认同一调用的完整终态，旧参数可原样核对，缺省值必须经注册表还原', () => {
+  const name = 'decks_list';
+  const tool = MCP_ASSISTANT_TOOL_PREFIX + name;
+  const input = { limit: 20 };
+  for (const [raw, valid] of [
+    [{ name, args: input }, true],
+    [{ name, args: {} }, true],
+    [{ name, args: { limit: 10 } }, false],
+    [{ name, args: null }, false],
+    [{ name: 'gitReviews_list', args: {} }, false],
+    [{ name, args: {}, [MCP_SESSION_ARG]: 'other' }, false],
+    [{ name, args: {}, [MCP_CALL_ARG]: 'other' }, false],
+    [{ name, args: { [MCP_CALL_ARG]: 'other' } }, false],
+  ] as const) {
+    const events: AppToolEvent[] = [];
+    const projection = createAppToolProjection({
+      isDeferred: (tool) => tool === name,
+      history: () => [
+        { seq: 1, ts: 1, messageId: 'message', kind: K.ToolCall, data: { tool, callId: ref.callId, input } },
+      ],
+      historyInput: (tool, args) => {
+        expect(tool).toBe(name);
+        // 模拟新版契约已经不接受旧参数，保留已记录调用的精确匹配。
+        expect(args).not.toEqual(input);
+        return { ...input, ...args };
+      },
+      emit: (_id, e) => events.push(e),
+    });
+    projection.project(ref.conversationId, event(S.Running, { input: { name, args: {} } }));
+    expect(projection.consumed(ref)).toBe(true);
+    expect(events).toEqual([]);
+    projection.project(ref.conversationId, event(S.Completed, { input: raw, output: 'receipt' }));
+    projection.close(ref);
+    expect(events, JSON.stringify(raw)).toMatchObject([
+      valid ? { tool, input, status: S.Completed, output: 'receipt' } : { tool, status: S.Error },
+    ]);
+    if (!valid) expect(events[0]).not.toHaveProperty('output');
+  }
 });

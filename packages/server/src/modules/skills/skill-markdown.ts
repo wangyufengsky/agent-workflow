@@ -1,5 +1,12 @@
 import { SKILL_FILE } from '@aw/builtin';
-import { type SkillSnapshot, USER_SKILL_SUMMARY_MAX_CHARS, type UserSkillDTO } from '@aw/shared';
+import {
+  AppError,
+  ErrorCode,
+  type SkillSnapshot,
+  USER_SKILL_PROMPT_MAX_BYTES,
+  USER_SKILL_SUMMARY_MAX_CHARS,
+  type UserSkillDTO,
+} from '@aw/shared';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import { invalidPackage } from './skill-error.ts';
@@ -54,9 +61,9 @@ export function skillSummary(skill: SkillSnapshot) {
 }
 
 const SKILL_HEADER =
-  'Available skills for this work. Follow the app protocol and existing permissions. Each name is pinned for this turn. Use user_skill (action: load, name) for Optional skills only when relevant to the current step. Packages are outside the workspace. Use user_skill to read resources or run scripts.';
+  'Available user packages for this work. Follow the app protocol and existing permissions. Each name is pinned for this turn. Use user_skill (action: load, name) for Optional skills only when relevant to the current step. Packages are outside the workspace. Use user_skill to read resources or run scripts.';
 const REQUIRED_LOAD =
-  'Before acting, load each Required skill via user_skill (action: load, name) and follow its instructions. While nextOffset is present, repeat user_skill load with nextCall exactly as given, even on repeated pages. Only a page without nextOffset ends the instructions. If blocked, report where you stopped.';
+  'Before acting, load each Required user package via user_skill (action: load, name) and follow its instructions. While nextOffset is present, repeat user_skill load with nextCall exactly as given, even on repeated pages. Only a page without nextOffset ends the instructions. If blocked, report where you stopped.';
 const MORE_SKILLS = 'Use user_skill (action: list) to see more optional skills.';
 
 /** 先为每个必读包留出入口，小正文能完整放入才替换摘要。超限时不截断指令。 */
@@ -70,7 +77,8 @@ export function withUserSkills(system: string, skills: readonly SkillSnapshot[],
     });
   const optional = skills.filter((skill) => skill.automatic);
   const size = (text: string) => Buffer.byteLength(text) + 2;
-  let remaining = budget - size(SKILL_HEADER) - (required.length ? size(REQUIRED_LOAD) : 0);
+  let remaining =
+    Math.min(budget, USER_SKILL_PROMPT_MAX_BYTES) - size(SKILL_HEADER) - (required.length ? size(REQUIRED_LOAD) : 0);
   for (const entry of required) remaining -= size(entry.summary);
   // 历史已超出软预算时，只保留本轮不可省略的名称、版本和续读方式，交给既有上下文引擎处理历史。
   if (remaining < 0) {
@@ -78,7 +86,7 @@ export function withUserSkills(system: string, skills: readonly SkillSnapshot[],
     return [
       system,
       ...required.map((item) => item.label),
-      'Before acting, follow app rules and load Required skills via user_skill (action: load, name). While nextOffset is present, repeat user_skill with nextCall.',
+      'Before acting, follow app rules and load Required user packages via user_skill (action: load, name). While nextOffset is present, repeat user_skill with nextCall.',
     ].join('\n\n');
   }
   const sections = [system, SKILL_HEADER];
@@ -106,4 +114,40 @@ export function withUserSkills(system: string, skills: readonly SkillSnapshot[],
     remaining -= size(item);
   }
   return sections.join('\n\n');
+}
+
+/** 手选内置资料使用与 app_tools 相同的分组及预算。给每个必读包保留路径，空间不够时不截断正文。 */
+export function withSelectedGuides(
+  system: string,
+  skills: readonly SkillSnapshot[],
+  budget: number,
+  describe: (name: string, bytes: number) => string,
+) {
+  const guides = skills.filter((s) => s.id.startsWith('builtin:'));
+  if (!guides.length) return withUserSkills(system, skills, budget);
+  const users = skills.filter((s) => !s.id.startsWith('builtin:'));
+  const items = guides.map(({ name, version }) => {
+    const heading = `Required built-in guide: ${name} (v${version})`;
+    return { heading, name, load: `${heading}. Use app_tools describe with query "${name}" before acting.` };
+  });
+  const reserved = items.reduce((sum, item) => sum + Buffer.byteLength(item.load) + 2, 0);
+  // 用户包与手选内置资料各计一份首包上限，两者合计仍不能挤占当前模型的上下文余量。
+  const userBudget = Math.max(0, budget - reserved);
+  const withPackages = users.length ? withUserSkills(system, users, userBudget) : system;
+  const spent = Buffer.byteLength(withPackages) - Buffer.byteLength(system);
+  let remaining = Math.min(USER_SKILL_PROMPT_MAX_BYTES, budget - spent) - reserved;
+  const selected = items.map(({ heading, name, load }) => {
+    const maxBytes = remaining + Buffer.byteLength(load) - Buffer.byteLength(heading) - 1;
+    if (maxBytes <= 0) return load;
+    try {
+      const body = describe(name, maxBytes);
+      const section = `${heading}\n${body}`;
+      remaining -= Buffer.byteLength(section) - Buffer.byteLength(load);
+      return section;
+    } catch (error) {
+      if (error instanceof AppError && error.code === ErrorCode.AttemptContextBudget) return load;
+      throw error;
+    }
+  });
+  return [withPackages, ...selected].join('\n\n');
 }

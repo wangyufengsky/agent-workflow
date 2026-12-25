@@ -92,7 +92,7 @@ export async function setupExcelAction(t: TestApp) {
     });
   const idle = () => waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
   async function ask(input: Record<string, unknown>) {
-    t.fake.enqueue(script().callAppTool(tool, input));
+    t.fake.enqueue(script().callDeferredTool(tool, input));
     const requested = waitForEvent(
       t.app.events,
       ServerEventType.AssistantUpdated,

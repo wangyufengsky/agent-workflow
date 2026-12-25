@@ -44,9 +44,9 @@ it('只试算依赖和范围，一次审批后按 ID 回填倒序结果，空缺
   const { script: _body, ...withoutScript } = plan;
   t.fake.enqueue(
     script()
-      .callAppTool(tool, { ...withoutScript, mode: 'preview' })
-      .callAppTool(tool, { ...plan, onRowError: 'stop', mode: 'run' })
-      .callAppTool(tool, plan),
+      .callDeferredTool(tool, { ...withoutScript, mode: 'preview' })
+      .callDeferredTool(tool, { ...plan, onRowError: 'stop', mode: 'run' })
+      .callDeferredTool(tool, plan),
   );
   const prepared = idle();
   await send();
@@ -225,7 +225,7 @@ it('单条标准流动作只收声明列和显式参数，模板重绑参数并�
   } = await t.call(createConversationOp, { permissionMode: PermissionMode.Full });
   async function run(input: Record<string, unknown>, extra: string[] = []) {
     const end = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
-    t.fake.enqueue(script().callAppTool(tool, { ...input, mode: 'run' }));
+    t.fake.enqueue(script().callDeferredTool(tool, { ...input, mode: 'run' }));
     await t.call(sendAssistantMessageOp, {
       id,
       skillIds: [skill.id, ...extra],

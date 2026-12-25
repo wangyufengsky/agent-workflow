@@ -127,7 +127,13 @@ const matches = (session: FakeSession, match: ScriptMatch | undefined) =>
   ((match.title === undefined || session.title.includes(match.title)) &&
     (match.agent === undefined || session.agent.includes(match.agent)) &&
     (match.directory === undefined || slashed(session.directory).includes(slashed(match.directory))));
-export type ToolCallRecord = { sessionId: string; name: string; isError: boolean; result: unknown };
+export type ToolCallRecord = {
+  sessionId: string;
+  name: string;
+  requestedName?: string;
+  isError: boolean;
+  result: unknown;
+};
 
 const DELTA_CHARS = 8;
 
@@ -368,7 +374,18 @@ export function createFakeOpencode(clock = systemClock) {
           const content = result.content as Array<{ type: string; text: string }>;
           const text = content.map((c) => c.text).join('');
           const isError = result.isError === true;
-          toolCalls.push({ sessionId, name: step.name, isError, result: JSON.parse(text) });
+          // 只记录按需请求的短名，保留真实协议名和错误。业务是否被接受要看 MCP 回执和应用历史。
+          const requestedName =
+            server === 'assistant' && step.name === MCP_APP_CALL && typeof step.args.name === 'string'
+              ? step.args.name
+              : undefined;
+          toolCalls.push({
+            sessionId,
+            name: step.name,
+            ...(requestedName !== undefined && { requestedName }),
+            isError,
+            result: JSON.parse(text),
+          });
           emit({
             type: E.Tool,
             ...ids,

@@ -73,14 +73,153 @@ it('模型窗口、预留上下限与溢出边界，账单包含缓存且优先�
     usableContext: 148000,
   });
   expect(compactionBudget(9000, 2000).usableContext).toBe(8000);
-  const recent = [step('previous', 60000, 'bash', '', 10000), step('latest', 2, 'bash', '', 7995)];
-  expect(isOverflow(recent, 8000)).toBe(true);
-  expect(isOverflow(recent, 8001)).toBe(false);
+  const latest = step('latest', 2, 'bash', '', 7995);
+  const recent = [step('previous', 60000, 'bash', '', 10000), latest];
+  // 7995 非缓存输入与 5 缓存输入只涵盖上一步发出的内容。最新工具结果要到本步才发送。
+  const resumed = 8000 + estimatedTokens([latest]);
+  expect(isOverflow(recent, resumed)).toBe(true);
+  expect(isOverflow(recent, resumed + 1)).toBe(false);
   const fresh = [user('u', '历史'.repeat(5000))];
   expect(isOverflow(fresh, Math.ceil(historyBytes(fresh) / 4))).toBe(true);
   expect(isOverflow(fresh, estimatedTokens(fresh) + 1)).toBe(false);
-  expect(projectWindow([...recent, ...fresh], 8000).overflow).toBe(true);
-  expect(projectWindow([...recent, ...fresh], 8001).overflow).toBe(false);
+  expect(projectWindow([latest], resumed).overflow).toBe(true);
+  expect(projectWindow([latest], resumed + 1).overflow).toBe(false);
+  const withNewInput = [...recent, ...fresh];
+  const total = 8000 + estimatedTokens([latest, ...fresh]);
+  expect(projectWindow(withNewInput, 8001).overflow).toBe(true);
+  expect(projectWindow(withNewInput, total).overflow).toBe(true);
+  expect(projectWindow(withNewInput, total + 1).overflow).toBe(false);
+});
+
+it('同模型冷启动仅在账单上加未发送的正文与图片，已计量的历史、工具和不可见消息不重算', () => {
+  const last = step('last', 100, 'bash', '', 4995);
+  const billed = [user('u', 'old'.repeat(24000)), last];
+  const failed = step('error', 40000);
+  if (failed.info.role !== 'assistant') throw new Error('Expected assistant');
+  failed.info.error = { name: 'UnknownError', data: { message: 'failed' } };
+  failed.parts = user('error', 'hidden'.repeat(5000)).parts;
+  const ignored = user('hidden', 'hidden'.repeat(5000));
+  const part = ignored.parts[0];
+  if (part?.type !== 'text') throw new Error('Expected text');
+  part.ignored = true;
+  const prefix = [...billed, failed, ignored];
+  const follow = user('follow', '继续');
+  const photos = user('photos', '对照图片');
+  for (const id of ['a', 'b']) {
+    photos.parts.push({
+      type: 'file',
+      id,
+      sessionID: 's',
+      messageID: 'photos',
+      mime: 'image/png',
+      url: `data:image/png;base64,${'AAAA'.repeat(30000)}`,
+    });
+  }
+  const overflow = (newer: Messages, limit: number) =>
+    projectWindow([...prefix, ...newer], limit, undefined, undefined, undefined, 4000).overflow;
+  expect(overflow([follow], 8000)).toBe(false);
+  expect(overflow([follow, photos], 8000)).toBe(true);
+  const total = 5000 + estimatedTokens([last, follow, photos]);
+  expect(overflow([follow, photos], total)).toBe(true);
+  expect(overflow([follow, photos], total + 1)).toBe(false);
+});
+
+it('冷启动与热续跑都只补上次模型返回的可见内容，包含尚未发给模型的工具截图', () => {
+  const first = user('u');
+  const picture = {
+    type: 'file',
+    id: 'shot',
+    sessionID: 's',
+    messageID: 'u',
+    mime: 'image/png',
+    url: 'data:image/png;base64,AAAA',
+  } as const;
+  first.parts.push(picture);
+  const answer = step('reply', 100, 'browser_screenshot', '', 5995);
+  const tool = answer.parts[0];
+  if (tool?.type !== 'tool' || tool.state.status !== 'completed' || answer.info.role !== 'assistant')
+    throw new Error('Missing completed tool');
+  tool.state.attachments = [{ ...picture, messageID: 'reply' }];
+  // 用量中的推理和输出不代表下轮可见的上下文，实际留下的正文和回执各计一次。
+  answer.info.tokens.output = 4200;
+  answer.info.tokens.reasoning = 3000;
+  answer.parts.push({ type: 'text', text: '截图见附件', id: 'text', sessionID: 's', messageID: 'reply' });
+  const sent = { anchor: null, size: historySize([first]), ratio: 4 };
+  for (const previous of [undefined, sent]) {
+    for (const tail of [[], [user('next', '继续')]]) {
+      const added = [answer, ...tail];
+      const limit = 6000 + estimatedTokens(added);
+      const projected = (usable: number) =>
+        projectWindow([first, ...added], usable, undefined, undefined, previous, 1200);
+      expect(projected(limit).overflow).toBe(true);
+      expect(projected(limit + 1).overflow).toBe(false);
+    }
+  }
+});
+
+it('新选与取消内置指南只调整当轮系统提示差额，同一材料跨轮不重复扣减', () => {
+  const first = user('u');
+  const answer = step('reply', 10, 'read', '', 6995);
+  const next = user('more', '继续');
+  if (first.info.role !== 'user' || next.info.role !== 'user') throw new Error('Missing user');
+  const expanded = `core${'A'.repeat(6000)}`;
+  const messages = [first, answer, next];
+  const sent = { anchor: null, size: historySize([first]), ratio: 4 };
+  for (const previous of [undefined, sent]) {
+    first.info.system = 'core';
+    next.info.system = expanded;
+    const overflow = (limit: number) => projectWindow(messages, limit, undefined, undefined, previous, 1900).overflow;
+    expect(overflow(8000)).toBe(true);
+    first.info.system = expanded;
+    expect(overflow(8000)).toBe(false);
+    next.info.system = 'core';
+    expect(overflow(6500)).toBe(false);
+  }
+});
+
+it('重启后常规裁剪不会把仍有余量的账单变成超窗', () => {
+  const old = [user('u', 'x'.repeat(32000)), step('old', 24000), step('keep', 12800)];
+  const prefix = [...old, user('next'), step('last', 100, 'read', '', 4995)];
+  const { overflow, receipt } = projectWindow([...prefix, user('more', '继续')], 8000);
+  expect(receipt.folded).toEqual(['pold']);
+  expect(overflow).toBe(false);
+});
+
+it('交接后的新账单只补后续输入，保留尾段里交接前的账单不参与计算', () => {
+  const handoff = { id: 'h', boundaryMessageId: 'a', summaryText: '继续', createdAt: 3 };
+  const kept = [user('u'), step('a'), user('v'), step('retained', 200, 'read', '', 9000)];
+  const more = user('next', 'x'.repeat(12000));
+  expect(projectWindow([...kept, more], 8000, undefined, handoff).overflow).toBe(false);
+  const after = step('after', 100, 'bash', '', 4995);
+  if (after.info.role !== 'assistant') throw new Error('Expected assistant');
+  after.info.time.completed = 4;
+  const total = 5000 + estimatedTokens([after, more]);
+  expect(projectWindow([...kept, after, more], total, undefined, handoff).overflow).toBe(true);
+  expect(projectWindow([...kept, after, more], total + 1, undefined, handoff).overflow).toBe(false);
+});
+
+it('同模型切角色，冷启动按当前可见工具重算，有上次投影时仍只计工具差额', () => {
+  const first = user('u');
+  const answer = step('reply', 100, 'read', '', 8495);
+  const next = user('next', 'x'.repeat(2400));
+  if (answer.info.role !== 'assistant' || next.info.role !== 'user') throw new Error('Expected two turns');
+  next.info.agent = 'readonly';
+  const messages = [first, answer, next];
+  expect(projectWindow(messages, 8000, undefined, undefined, undefined, 1000).overflow).toBe(false);
+  const sent = { anchor: null, size: historySize([first]), ratio: 4, toolDelta: -2000 };
+  expect(projectWindow(messages, 8000, undefined, undefined, sent, 7600).overflow).toBe(false);
+  expect(projectWindow(messages, 8000, undefined, undefined, { ...sent, toolDelta: -100 }, 1000).overflow).toBe(true);
+  answer.info.tokens.input = 995;
+  next.info.agent = 'writer';
+  expect(projectWindow(messages, 8000, undefined, undefined, undefined, 7600).overflow).toBe(true);
+  // 未记录 agent 的旧回复不能仅根据 mode 推测权限发生变化。
+  const legacy = structuredClone(answer);
+  Reflect.deleteProperty(legacy.info, 'agent');
+  expect(projectWindow([first, legacy, next], 8000, undefined, undefined, undefined, 7600).overflow).toBe(false);
+  // 同一条用户请求已由其他角色完成，尚无新一轮，已有账单仍然有效。
+  if (first.info.role !== 'user') throw new Error('Expected user');
+  first.info.agent = 'another';
+  expect(projectWindow([first, answer], 8000, undefined, undefined, undefined, 7999).overflow).toBe(false);
 });
 
 it('大窗口和另设输入上限的模型都在输入用量达到 90% 前预留交接空间', () => {
@@ -255,12 +394,39 @@ function read(id: string, path = '/repo/large.txt', loaded: string[] = [], state
   };
 }
 
+it('用户命令的上下文只计展开后的正文，原始附件及同一条消息中的忽略片段不触发提前交接', () => {
+  const command = '核实当前项目'.repeat(1000);
+  const shown = user('cmd', command);
+  const raw = structuredClone(shown);
+  raw.parts.push({
+    type: 'file',
+    id: 'command',
+    sessionID: 's',
+    messageID: 'cmd',
+    mime: 'text/plain',
+    filename: 'context.txt',
+    url: `data:text/plain;base64,${Buffer.from(command).toString('base64')}`,
+  });
+  raw.parts.push({
+    type: 'text',
+    id: 'old',
+    sessionID: 's',
+    messageID: 'cmd',
+    ignored: true,
+    text: 'ignored'.repeat(5000),
+  });
+  expect(projectWindow([shown], 8000).overflow).toBe(false);
+  expect(projectWindow([raw], 8000).overflow).toBe(false);
+  expect(historySize([raw])).toEqual(historySize([shown]));
+  expect(historySize([raw]).dialogue).toBeGreaterThanOrEqual(Buffer.byteLength(command));
+});
+
 it('内联图片按张估算，直接附件和工具截图的预算独立于 base64 长度', () => {
   const estimate = (encoded: string, tool: boolean, count = 1, output = '') => {
     const image = { type: 'file', mime: 'image/png', url: `data:image/png;base64,${encoded}` };
     const files = Array.from({ length: count }, () => image);
     const parts = tool ? read('shot', undefined, [], { attachments: files, output }).parts : files;
-    return historyBytes([{ info: { role: 'user' }, parts }] as unknown as Messages);
+    return historyBytes([{ info: { role: tool ? 'assistant' : 'user' }, parts }] as unknown as Messages);
   };
   for (const tool of [true, false]) {
     const one = estimate('AAAA', tool);
@@ -295,8 +461,11 @@ it('无回执的历史窗口包含本轮固定定义，上次用量只补工具�
   expect(projectWindow(prior, 3200, undefined, undefined, { ...sent, toolDelta: 200 }, 3000).overflow).toBe(true);
   expect(projectWindow(prior, 3200, undefined, undefined, { ...sent, toolDelta: 199 }, 3000).overflow).toBe(false);
   expect(projectWindow(prior, 2100, undefined, undefined, { ...sent, toolDelta: -1000 }, 9000).overflow).toBe(false);
-  const empty = [...dialog, step('zero', 8)];
-  expect(isOverflow(empty, 1)).toBe(false);
+  const zero = step('zero', 8);
+  const bound = estimatedTokens([zero]);
+  expect(isOverflow([...dialog, zero], bound)).toBe(true);
+  expect(isOverflow([...dialog, zero], bound + 1)).toBe(false);
+  expect(isOverflow([...dialog, { ...zero, parts: [] }], 1)).toBe(false);
 });
 
 it.each([8000, 26176])('固定开销超过 %i 时保留长会话的历史上限和真实增量', (usable) => {
@@ -323,4 +492,11 @@ it('切换模型后旧账单不充当当前模型的首次预算', () => {
   if (next.info.role !== 'user') throw new Error('Expected user');
   next.info.model = { providerID: 'p', modelID: 'other' };
   expect(projectWindow([prior, next], 8000, undefined, undefined, undefined, 2000).overflow).toBe(false);
+});
+
+it('预估超窗时仅交接已送达的历史，提供方实际拒绝后可交接超过窗口的最新输入', () => {
+  const current = user('current', '归档证据'.repeat(3000));
+  const messages = [user('previous'), step('done'), current];
+  expect(selectCompactionBoundary(messages, 8000, 'auto')).toBe(1);
+  expect(selectCompactionBoundary(messages, 8000, 'auto', true)).toBe(2);
 });
