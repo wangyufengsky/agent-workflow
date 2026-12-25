@@ -202,7 +202,7 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await expectDraft(deck);
 
     evidence.browser = await handoff(current, site, a, presentation.title);
-    evidence.reading = await restoreSettings(current, presentation.title, ownerDraft);
+    await restoreSettings(current, presentation.title, ownerDraft, evidence);
     const tabs = page.getByRole('tablist', { name: '工作台标签' }).getByRole('tab');
     const before = await tabs.allTextContents();
     await tab(presentation.title).press('Shift+ArrowLeft');

@@ -205,7 +205,12 @@ export async function handoff({ page, app, read, post }: Session, site: string, 
   return { webContentsId: id, ...original };
 }
 
-export async function restoreSettings({ page }: Session, title: string, ownerDraft: string) {
+export async function restoreSettings(
+  { page }: Session,
+  title: string,
+  ownerDraft: string,
+  evidence: Record<string, unknown>,
+) {
   const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
   const messages = page.getByTestId('home-messages');
   const first = messages.getByTestId('assistant-user-message').first();
@@ -221,6 +226,7 @@ export async function restoreSettings({ page }: Session, title: string, ownerDra
       const container = feed.getBoundingClientRect().top;
       const body = feed.firstElementChild;
       return {
+        message: e.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey,
         top,
         container,
         offset: top - container,
@@ -230,12 +236,19 @@ export async function restoreSettings({ page }: Session, title: string, ownerDra
       };
     });
   const before = await offset();
+  evidence.reading = { before };
   await page.getByRole('link', { name: '设置', exact: true }).click();
   await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
   await page.getByRole('navigation').getByRole('button', { name: '后退' }).click();
   await expect(input).toHaveValue(ownerDraft);
   await expect(page.getByRole('tab', { name: title, exact: true })).toHaveAttribute('aria-selected', 'true');
   await expectDraft(page.getByRole('complementary', { name: 'PPT' }));
-  await expect.poll(async () => Math.abs((await offset()).offset - before.offset)).toBeLessThan(2);
-  return { before, after: await offset() };
+  await expect
+    .poll(async () => {
+      const after = await offset();
+      evidence.reading = { before, after };
+      return Math.abs(after.offset - before.offset);
+    })
+    .toBeLessThan(2);
+  expect((await offset()).message).toBe(before.message);
 }
