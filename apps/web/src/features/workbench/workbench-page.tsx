@@ -23,7 +23,7 @@ export function WorkbenchPage() {
   const [timelineOpen, setTimelineOpen] = useState(true);
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
-  const [draftReport, setDraftReport] = useState<WorkbenchReportDTO | null>(null);
+  const [draftReportsByDate, setDraftReportsByDate] = useState<Record<string, WorkbenchReportDTO>>({});
   const [captureOpen, setCaptureOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -54,7 +54,7 @@ export function WorkbenchPage() {
         { kind: WorkbenchTemplateKind.Daily, periodStart: date, periodEnd: date },
         {
           onSuccess: (report) => {
-            setDraftReport(report);
+            setDraftReportsByDate((prev) => ({ ...prev, [report.periodStart]: report }));
             showToast(C.toastDraftReady);
           },
         },
@@ -81,6 +81,16 @@ export function WorkbenchPage() {
   }
 
   const dailyTemplates = templates.filter((t) => t.kind === WorkbenchTemplateKind.Daily);
+  const rawDraft = draftReportsByDate[date] ?? null;
+  const activeDraft = rawDraft && rawDraft.periodStart === date && rawDraft.periodEnd === date ? rawDraft : null;
+  const clearDraftForDate = (targetDate: string) => {
+    setDraftReportsByDate((prev) => {
+      if (!(targetDate in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetDate];
+      return next;
+    });
+  };
   const primaryLabel = tab === 'today' ? C.genDaily : tab === 'reports' ? C.genWeekly : C.newNote;
   const primaryIcon = tab === 'notes' ? 'plus' : 'sparkle';
 
@@ -167,28 +177,30 @@ export function WorkbenchPage() {
             date={date}
             onDateChange={setDate}
             timelineOpen={timelineOpen}
-            draftReport={draftReport}
+            draftReport={activeDraft}
             dailyTemplates={dailyTemplates}
-            onRedraft={(templateId) =>
+            onRedraft={(templateId) => {
+              const targetStart = activeDraft?.periodStart ?? date;
+              const targetEnd = activeDraft?.periodEnd ?? date;
               generateReport.mutate(
                 {
                   kind: WorkbenchTemplateKind.Daily,
-                  periodStart: date,
-                  periodEnd: date,
+                  periodStart: targetStart,
+                  periodEnd: targetEnd,
                   templateId,
-                  ...(draftReport ? { reportId: draftReport.id } : {}),
+                  ...(activeDraft ? { reportId: activeDraft.id } : {}),
                 },
                 {
                   onSuccess: (report) => {
-                    setDraftReport(report);
+                    setDraftReportsByDate((prev) => ({ ...prev, [report.periodStart]: report }));
                     showToast(C.toastDraftReady);
                   },
                 },
-              )
-            }
-            onCloseDraft={() => setDraftReport(null)}
+              );
+            }}
+            onCloseDraft={() => clearDraftForDate(date)}
             onOpenReport={(id) => {
-              setDraftReport(null);
+              clearDraftForDate(date);
               setSelectedReportId(id);
               setTab('reports');
             }}

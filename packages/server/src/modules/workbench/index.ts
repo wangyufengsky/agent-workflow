@@ -4,6 +4,7 @@ import { workbenchOperations } from './workbench.operations.ts';
 import { createWorkbenchScheduler } from './workbench.scheduler.ts';
 import { createWorkbenchService, type WorkbenchServiceDeps } from './workbench.service.ts';
 
+export { createWorkbenchAiRunner, type WorkbenchAiRunnerDeps } from './workbench.ai-runner.ts';
 export type { WorkbenchAiReportInput, WorkbenchAiReportRunner, WorkbenchService } from './workbench.service.ts';
 
 export function createWorkbenchModule(deps: WorkbenchServiceDeps & { events: EventBus }) {

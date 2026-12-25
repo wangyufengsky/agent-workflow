@@ -213,3 +213,64 @@ it('覆盖工作志追加保护、待办状态机顺延、FTS5 与短词检索�
   expect((await t.call(deleteWorkbenchNoteOp, { id: note.id })).status).toBe(204);
   expect((await t.call(searchWorkbenchOp, { q: '连接池' })).body.notes).toEqual([]);
 });
+
+it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝用不同周期重排已有报告', async () => {
+  app = await createTestApp();
+  const t = app;
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+
+  await t.call(saveWorkbenchJournalOp, { date: today, content: '排查支付网关超时并完成压测复核。' });
+  const customTpl = (
+    await t.call(upsertWorkbenchTemplateOp, {
+      name: '高管三行摘要',
+      kind: 'daily',
+      sections: ['结论', '进展', '下一步'],
+      prompt: '严格控制在三行以内，先写结论。',
+    })
+  ).body;
+
+  let capturedText = '';
+  const origPrompt = t.fake.promptDocument;
+  t.fake.promptDocument = async (req) => {
+    capturedText = req.text;
+    return JSON.stringify({
+      title: '支付网关压测日报',
+      content: '## 结论\n支付网关超时已定位。\n\n## 进展\n完成压测复核。\n\n## 下一步\n灰度发布。',
+      tomorrowSuggestions: ['跟进灰度监控'],
+    });
+  };
+
+  try {
+    const aiDraft = (
+      await t.call(generateWorkbenchReportOp, {
+        kind: 'daily',
+        periodStart: today,
+        periodEnd: today,
+        templateId: customTpl.id,
+        useAi: true,
+      })
+    ).body;
+
+    expect(capturedText).toContain('严格控制在三行以内，先写结论。');
+    expect(capturedText).toContain('高管三行摘要');
+    expect(capturedText).toContain('排查支付网关超时并完成压测复核。');
+    expect(aiDraft.title).toBe('支付网关压测日报');
+    expect(aiDraft.content).toContain('## 结论');
+    expect(aiDraft.tomorrowSuggestions).toEqual(['跟进灰度监控']);
+
+    // Guard: regenerating an existing report with a different period is rejected.
+    const mismatch = await t.call(generateWorkbenchReportOp, {
+      kind: 'daily',
+      periodStart: tomorrow,
+      periodEnd: tomorrow,
+      templateId: customTpl.id,
+      reportId: aiDraft.id,
+      useAi: false,
+    });
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
+  } finally {
+    t.fake.promptDocument = origPrompt;
+  }
+});

@@ -5,6 +5,7 @@ import { IconButton } from '../../components/icon-button.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ActionMenu } from './action-menu.tsx';
+import { createDebouncedSaver } from './debounced-save.ts';
 import styles from './workbench.module.css';
 import { useDeleteNote, useSaveNote, workbenchNotesQuery, workbenchSearchQuery } from './workbench.queries.ts';
 
@@ -21,7 +22,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   const [titleDraft, setTitleDraft] = useState('');
   const [bodyDraft, setBodyDraft] = useState('');
   const [tagInput, setTagInput] = useState('');
-  const saveTimer = useRef<number | undefined>(undefined);
+  const [hasPendingSave, setHasPendingSave] = useState(false);
   const loadedId = useRef('');
 
   const { data: notes = [] } = useQuery(workbenchNotesQuery());
@@ -29,6 +30,29 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   const { data: searchRes } = useQuery(workbenchSearchQuery(query));
   const saveNote = useSaveNote();
   const deleteNote = useDeleteNote();
+  const mutateNoteRef = useRef(saveNote.mutate);
+  mutateNoteRef.current = saveNote.mutate;
+  const saverRef = useRef(
+    createDebouncedSaver<{ id: string; title: string; content: string }>((payload) => {
+      if (!payload.title.trim()) return;
+      mutateNoteRef.current({ id: payload.id, title: payload.title.trim(), content: payload.content });
+    }, 450),
+  );
+
+  function flushNoteSave() {
+    if (saverRef.current.flush()) setHasPendingSave(false);
+  }
+
+  function selectNote(id: string | null) {
+    flushNoteSave();
+    onSelectNote(id);
+  }
+
+  function saveNoteNow(payload: Parameters<typeof saveNote.mutate>[0]) {
+    saverRef.current.cancel();
+    setHasPendingSave(false);
+    saveNote.mutate(payload);
+  }
 
   const shownNotes =
     query.trim().length > 0 && searchRes ? notes.filter((n) => searchRes.notes.some((hit) => hit.id === n.id)) : notes;
@@ -37,6 +61,8 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
 
   useEffect(() => {
     if (current && current.id !== loadedId.current) {
+      if (loadedId.current) saverRef.current.flush();
+      setHasPendingSave(false);
       loadedId.current = current.id;
       setTitleDraft(current.title);
       setBodyDraft(current.content);
@@ -44,17 +70,19 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
     }
   }, [current, selectedNoteId, onSelectNote]);
 
-  useEffect(() => () => window.clearTimeout(saveTimer.current), []);
+  useEffect(
+    () => () => {
+      saverRef.current.flush();
+    },
+    [],
+  );
 
   function scheduleSave(nextTitle: string, nextBody: string) {
     if (!current) return;
     setTitleDraft(nextTitle);
     setBodyDraft(nextBody);
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      if (!nextTitle.trim()) return;
-      saveNote.mutate({ id: current.id, title: nextTitle.trim(), content: nextBody });
-    }, 450);
+    setHasPendingSave(true);
+    saverRef.current.schedule({ id: current.id, title: nextTitle, content: nextBody });
   }
 
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
@@ -124,7 +152,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                 key={n.id}
                 type="button"
                 className={`${styles.listRow} ${current?.id === n.id ? styles.listRowActive : ''}`}
-                onClick={() => onSelectNote(n.id)}
+                onClick={() => selectNote(n.id)}
               >
                 <div className="row" style={{ justifyContent: 'space-between' }}>
                   <span className={styles.listRowTitle}>{n.title}</span>
@@ -142,7 +170,8 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
           <>
             <div className={styles.detailBar}>
               <span className="hint">
-                {current.projectId ? (projectMap.get(current.projectId) ?? C.noProject) : C.noProject}
+                {current.projectId ? (projectMap.get(current.projectId) ?? C.noProject) : C.noProject} ·{' '}
+                {saveNote.isPending || hasPendingSave ? C.saving : C.autoSaved}
               </span>
               <ActionMenu
                 label={C.moreActions}
@@ -156,7 +185,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                     kind: 'item',
                     label: current.pinned ? C.unpinNote : C.pinNote,
                     onSelect: () =>
-                      saveNote.mutate({
+                      saveNoteNow({
                         id: current.id,
                         title: titleDraft || current.title,
                         content: bodyDraft,
@@ -169,7 +198,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                     label: `${C.projectOwner}：${C.noProject}`,
                     ...(current.projectId === null ? { hint: '✓' } : {}),
                     onSelect: () =>
-                      saveNote.mutate({
+                      saveNoteNow({
                         id: current.id,
                         title: titleDraft || current.title,
                         content: bodyDraft,
@@ -181,7 +210,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                     label: `${C.projectOwner}：${p.name}`,
                     ...(current.projectId === p.id ? { hint: '✓' } : {}),
                     onSelect: () =>
-                      saveNote.mutate({
+                      saveNoteNow({
                         id: current.id,
                         title: titleDraft || current.title,
                         content: bodyDraft,
@@ -194,6 +223,8 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                     label: C.deleteNote,
                     danger: true,
                     onSelect: () => {
+                      saverRef.current.cancel();
+                      setHasPendingSave(false);
                       deleteNote.mutate(current.id);
                       loadedId.current = '';
                       onSelectNote(null);
@@ -207,6 +238,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                 <input
                   className={styles.docTitleInput}
                   value={titleDraft}
+                  onBlur={flushNoteSave}
                   onChange={(e) => scheduleSave(e.target.value, bodyDraft)}
                   placeholder={C.noteTitlePlaceholder}
                 />
@@ -228,7 +260,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                         const next = tagInput.trim();
                         setTagInput('');
                         if (!current.tags.includes(next)) {
-                          saveNote.mutate({
+                          saveNoteNow({
                             id: current.id,
                             title: titleDraft || current.title,
                             content: bodyDraft,
@@ -242,6 +274,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                 <textarea
                   className={styles.docBodyInput}
                   value={bodyDraft}
+                  onBlur={flushNoteSave}
                   onChange={(e) => scheduleSave(titleDraft, e.target.value)}
                   placeholder={C.noteBodyPlaceholder}
                 />

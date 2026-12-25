@@ -1,7 +1,13 @@
-import { ScheduleFrequencyKind, WorkbenchReportStatus, WorkbenchReportTrigger } from '@aw/shared';
+import {
+  type ScheduleFrequency,
+  ScheduleFrequencyKind,
+  WorkbenchReportStatus,
+  WorkbenchReportTrigger,
+  type WorkbenchScheduleSetting,
+} from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Logger } from '../../core/logger.ts';
-import { createScheduleTimer, nextRunAfter, type ScheduleTimer } from '../schedules/index.ts';
+import { createScheduleTimer, foldDueTimes, nextRunAfter, type ScheduleTimer } from '../schedules/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { formatDateInTz, weekRangeOf } from './workbench.date.ts';
 import type { WorkbenchService } from './workbench.service.ts';
@@ -14,25 +20,30 @@ type SchedulerDeps = {
   service: WorkbenchService;
 };
 
+type SlotCursor = { key: string; lastDue: number };
+
+type DueSlot = {
+  key: string;
+  freq: ScheduleFrequency;
+  due: number;
+  templateId: string;
+};
+
+function scheduleKey(cfg: WorkbenchScheduleSetting): string {
+  return `${cfg.time}|${[...cfg.weekdays].sort((a, b) => a - b).join(',')}`;
+}
+
 /** Optional daily/weekly draft scheduler reusing the app's schedule timer (58 §7.2). Disabled by default. */
 export function createWorkbenchScheduler(deps: SchedulerDeps): ScheduleTimer {
-  const nextDailyDue = (now: number): number | undefined => {
-    const cfg = deps.settings.get('workbench.scheduleDaily');
+  let dailyCursor: SlotCursor | undefined;
+  let weeklyCursor: SlotCursor | undefined;
+
+  const dueFor = (cfg: WorkbenchScheduleSetting, cursor: SlotCursor | undefined, now: number): DueSlot | undefined => {
     if (!cfg.enabled) return undefined;
-    return nextRunAfter(
-      { kind: ScheduleFrequencyKind.Weekly, weekdays: cfg.weekdays, time: cfg.time },
-      now - 60_000,
-      deps.timeZone,
-    );
-  };
-  const nextWeeklyDue = (now: number): number | undefined => {
-    const cfg = deps.settings.get('workbench.scheduleWeekly');
-    if (!cfg.enabled) return undefined;
-    return nextRunAfter(
-      { kind: ScheduleFrequencyKind.Weekly, weekdays: cfg.weekdays, time: cfg.time },
-      now - 60_000,
-      deps.timeZone,
-    );
+    const key = scheduleKey(cfg);
+    const freq: ScheduleFrequency = { kind: ScheduleFrequencyKind.Weekly, weekdays: cfg.weekdays, time: cfg.time };
+    const after = cursor && cursor.key === key ? cursor.lastDue : now - 60_000;
+    return { key, freq, due: nextRunAfter(freq, after, deps.timeZone), templateId: cfg.templateId };
   };
 
   return createScheduleTimer({
@@ -40,34 +51,31 @@ export function createWorkbenchScheduler(deps: SchedulerDeps): ScheduleTimer {
     log: deps.log,
     nextDue: () => {
       const now = deps.clock.now();
-      const candidates = [nextDailyDue(now), nextWeeklyDue(now)].filter((t): t is number => t !== undefined);
+      const candidates = [
+        dueFor(deps.settings.get('workbench.scheduleDaily'), dailyCursor, now)?.due,
+        dueFor(deps.settings.get('workbench.scheduleWeekly'), weeklyCursor, now)?.due,
+      ].filter((t): t is number => t !== undefined);
       return candidates.length === 0 ? undefined : Math.min(...candidates);
     },
     runDue: async () => {
       const now = deps.clock.now();
       const today = formatDateInTz(now, deps.timeZone);
 
-      const daily = deps.settings.get('workbench.scheduleDaily');
-      if (daily.enabled) {
-        const due = nextRunAfter(
-          { kind: ScheduleFrequencyKind.Weekly, weekdays: daily.weekdays, time: daily.time },
-          now - 300_000,
-          deps.timeZone,
-        );
-        if (due <= now && formatDateInTz(due, deps.timeZone) === today) {
+      const daily = dueFor(deps.settings.get('workbench.scheduleDaily'), dailyCursor, now);
+      if (daily && daily.due <= now) {
+        const { dueAt } = foldDueTimes(daily.freq, daily.due, now, deps.timeZone);
+        dailyCursor = { key: daily.key, lastDue: dueAt };
+        if (formatDateInTz(dueAt, deps.timeZone) === today) {
           await maybeGenerate(deps, 'daily', today, today, daily.templateId);
         }
       }
 
-      const weekly = deps.settings.get('workbench.scheduleWeekly');
-      if (weekly.enabled) {
-        const due = nextRunAfter(
-          { kind: ScheduleFrequencyKind.Weekly, weekdays: weekly.weekdays, time: weekly.time },
-          now - 300_000,
-          deps.timeZone,
-        );
+      const weekly = dueFor(deps.settings.get('workbench.scheduleWeekly'), weeklyCursor, now);
+      if (weekly && weekly.due <= now) {
+        const { dueAt } = foldDueTimes(weekly.freq, weekly.due, now, deps.timeZone);
+        weeklyCursor = { key: weekly.key, lastDue: dueAt };
         const week = weekRangeOf(today);
-        if (due <= now && formatDateInTz(due, deps.timeZone) >= week.from) {
+        if (formatDateInTz(dueAt, deps.timeZone) >= week.from) {
           await maybeGenerate(deps, 'weekly', week.from, week.to, weekly.templateId);
         }
       }

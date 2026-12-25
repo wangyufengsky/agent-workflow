@@ -148,7 +148,7 @@ import {
   type TasksService,
 } from './modules/tasks/index.ts';
 import { createTeamModule } from './modules/team/index.ts';
-import { createWorkbenchModule, type WorkbenchService } from './modules/workbench/index.ts';
+import { createWorkbenchAiRunner, createWorkbenchModule, type WorkbenchService } from './modules/workbench/index.ts';
 import { createWorkflowsModule, type WorkflowsService } from './modules/workflows/index.ts';
 import { createWorktreesModule, type WorktreesService } from './modules/worktrees/index.ts';
 
@@ -1078,6 +1078,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     projects: projects.service,
     settings: settings.service,
     events,
+    aiRunner: createWorkbenchAiRunner({ opencode, sessions, settings: settings.service, log }),
   });
   server.addHook('preClose', async () => {
     workbench.scheduler.stop();

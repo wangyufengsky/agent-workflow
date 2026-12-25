@@ -72,6 +72,7 @@ export type WorkbenchServiceDeps = {
   timeZone: string;
   projects: ProjectsService;
   settings: SettingsService;
+  aiRunner?: WorkbenchAiReportRunner;
 };
 
 function todoEventForStatus(from: WorkbenchTodoStatus, to: WorkbenchTodoStatus): WorkbenchTodoEvent | null {
@@ -93,7 +94,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
     timeZone: deps.timeZone,
     log: deps.log,
   });
-  let aiRunner: WorkbenchAiReportRunner | null = null;
+  let aiRunner: WorkbenchAiReportRunner | null = deps.aiRunner ?? null;
 
   const publishUpdated = (
     scope: 'journal' | 'todo' | 'note' | 'report' | 'template',
@@ -647,7 +648,16 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       trigger: WorkbenchReportTrigger = WorkbenchReportTrigger.Manual,
     ): Promise<WorkbenchReportDTO> {
       assertValidPeriod(input.periodStart, input.periodEnd);
-      if (input.reportId) assertEditableReport(input.reportId);
+      if (input.reportId) {
+        const existing = assertEditableReport(input.reportId);
+        if (existing.periodStart !== input.periodStart || existing.periodEnd !== input.periodEnd) {
+          throw new AppError(ErrorCode.ValidationFailed, 'Cannot regenerate a report with a different period', {
+            id: input.reportId,
+            expectedPeriodStart: existing.periodStart,
+            expectedPeriodEnd: existing.periodEnd,
+          });
+        }
+      }
 
       const template = input.templateId ? getTemplate(input.templateId) : resolveDefaultTemplate(input.kind);
       const activity = await aggregateActivity({

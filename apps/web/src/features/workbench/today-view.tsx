@@ -13,6 +13,7 @@ import { Markdown } from '../../components/markdown.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ActionMenu } from './action-menu.tsx';
+import { createDebouncedSaver } from './debounced-save.ts';
 import styles from './workbench.module.css';
 import {
   useAppendJournal,
@@ -63,26 +64,47 @@ export function TodayView({
   const [projectFilter, setProjectFilter] = useState('all');
   const [slashOpen, setSlashOpen] = useState(false);
   const [syncTomorrow, setSyncTomorrow] = useState(true);
-  const saveTimer = useRef<number | undefined>(undefined);
+  const [hasPendingSave, setHasPendingSave] = useState(false);
   const lastLoadedDate = useRef('');
+  const mutateJournalRef = useRef(saveJournal.mutate);
+  mutateJournalRef.current = saveJournal.mutate;
+  const saverRef = useRef(
+    createDebouncedSaver<{ date: string; content: string }>((payload) => {
+      mutateJournalRef.current(payload);
+    }, 450),
+  );
+
+  function flushJournalSave() {
+    if (saverRef.current.flush()) setHasPendingSave(false);
+  }
 
   useEffect(() => {
     if (!day) return;
     if (lastLoadedDate.current !== day.date) {
+      if (lastLoadedDate.current) saverRef.current.flush();
+      setHasPendingSave(false);
       setJournalDraft(day.journal.content);
       setCarryDismissed(false);
       lastLoadedDate.current = day.date;
     }
   }, [day]);
 
-  useEffect(() => () => window.clearTimeout(saveTimer.current), []);
+  useEffect(
+    () => () => {
+      saverRef.current.flush();
+    },
+    [],
+  );
 
   function scheduleJournalSave(nextText: string) {
     setJournalDraft(nextText);
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      saveJournal.mutate({ date, content: nextText });
-    }, 450);
+    setHasPendingSave(true);
+    saverRef.current.schedule({ date, content: nextText });
+  }
+
+  function changeDate(nextDate: string) {
+    flushJournalSave();
+    onDateChange(nextDate);
   }
 
   function insertSlash(kind: 'meeting' | 'debug' | 'risk') {
@@ -98,6 +120,8 @@ export function TodayView({
 
   function toggleActivityExcluded(item: WorkbenchActivityItemDTO) {
     if (!day) return;
+    saverRef.current.cancel();
+    setHasPendingSave(false);
     const set = new Set(day.journal.excludedActivityKeys);
     if (set.has(item.key)) set.delete(item.key);
     else set.add(item.key);
@@ -121,11 +145,11 @@ export function TodayView({
             <div className={styles.dayTitleRow}>
               <h1 className={styles.dayTitle}>{formatChineseDateTitle(date)}</h1>
               <div className={styles.dayPager}>
-                <IconButton icon="chevLeft" label={C.prevDay} onClick={() => onDateChange(shiftLocalDate(date, -1))} />
-                <button type="button" className="btn ghost sm" onClick={() => onDateChange(localTodayDate())}>
+                <IconButton icon="chevLeft" label={C.prevDay} onClick={() => changeDate(shiftLocalDate(date, -1))} />
+                <button type="button" className="btn ghost sm" onClick={() => changeDate(localTodayDate())}>
                   {C.todayBtn}
                 </button>
-                <IconButton icon="chevRight" label={C.nextDay} onClick={() => onDateChange(shiftLocalDate(date, 1))} />
+                <IconButton icon="chevRight" label={C.nextDay} onClick={() => changeDate(shiftLocalDate(date, 1))} />
               </div>
             </div>
             <p className={styles.daySub}>
@@ -306,7 +330,7 @@ export function TodayView({
           <section>
             <div className={styles.secLabel}>
               <span>{C.journalTitle}</span>
-              <span>{saveJournal.isPending ? C.saving : C.autoSaved}</span>
+              <span>{saveJournal.isPending || hasPendingSave ? C.saving : C.autoSaved}</span>
             </div>
             {slashOpen && (
               <div className={styles.slashBar} role="menu" aria-label={C.slashHeading}>
@@ -326,6 +350,7 @@ export function TodayView({
             <textarea
               className={styles.journalArea}
               value={journalDraft}
+              onBlur={flushJournalSave}
               onChange={(e) => {
                 const value = e.target.value;
                 scheduleJournalSave(value);
