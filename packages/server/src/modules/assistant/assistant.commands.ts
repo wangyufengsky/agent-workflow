@@ -17,7 +17,7 @@ import { type ParseError, parse } from 'jsonc-parser';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import { toolEnvironment } from '../../core/tool-environment.ts';
-import { locateShell } from '../git/index.ts';
+import { locateShell, matchesCheckoutHead, readCheckoutHead } from '../git/index.ts';
 
 const entry = z.object({ template: z.string(), description: z.string().optional() });
 const config = z.object({ command: z.record(z.string(), entry).optional() });
@@ -89,25 +89,63 @@ export function listAssistantCommands(directory?: string) {
   return Array.from(items.values());
 }
 
+function findCommand(directory: string, role: DevelopmentRole | undefined, id: string) {
+  const definition = listAssistantCommands(role === undefined ? undefined : directory).find((c) => c.id === id);
+  if (!definition) throw new AppError(ErrorCode.AssistantCommandChanged, 'Command definition changed');
+  return definition;
+}
+
+function checkShell(command: AssistantCommand, role: DevelopmentRole | undefined, mode: PermissionMode) {
+  if (
+    role === DevelopmentRole.Plan ||
+    role === DevelopmentRole.Readonly ||
+    (!command.confirmedShell && mode !== PermissionMode.Full)
+  ) {
+    throw new AppError(ErrorCode.AssistantCommandDenied, 'Shell expansion requires a writable role and approval');
+  }
+}
+
 export function resolveAssistantCommand(
   directory: string,
   command: AssistantCommand,
   role: DevelopmentRole | undefined,
   mode: PermissionMode,
 ) {
-  const definition = listAssistantCommands(role === undefined ? undefined : directory).find((c) => c.id === command.id);
-  if (!definition) throw new AppError(ErrorCode.AssistantCommandChanged, 'Command definition changed');
-  const text = renderCommand(definition.template, command.arguments);
-  if (
-    commandShell(text).length &&
-    (role === DevelopmentRole.Plan ||
-      role === DevelopmentRole.Readonly ||
-      (!command.confirmedShell && mode !== PermissionMode.Full))
-  ) {
-    throw new AppError(ErrorCode.AssistantCommandDenied, 'Shell expansion requires a writable role and approval');
-  }
+  const text = renderCommand(findCommand(directory, role, command.id).template, command.arguments);
+  if (commandShell(text).length) checkShell(command, role, mode);
   return text;
 }
+
+/** 只有内嵌脚本需要在排队前固定工作树分支或产物目录。普通文本仍核对选中的定义版本。 */
+export function selectAssistantCommand(
+  directory: string,
+  command: AssistantCommand,
+  role: DevelopmentRole | undefined,
+  mode: PermissionMode,
+  prepareOutputs: () => string,
+) {
+  const text = resolveAssistantCommand(directory, command, role, mode);
+  const shell = commandShell(text).length > 0;
+  const head = shell && role ? readCheckoutHead(directory) : undefined;
+  const outputs = shell && !role ? prepareOutputs() : undefined;
+  return {
+    text,
+    shell,
+    checkVersion: () => findCommand(directory, role, command.id),
+    verify(
+      current: string,
+      currentRole: DevelopmentRole | undefined,
+      permission: PermissionMode,
+      filesIdentity?: string,
+    ) {
+      if (current !== directory || (role ? !head || !matchesCheckoutHead(current, head) : outputs !== filesIdentity))
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The command checkout changed');
+      checkShell(command, currentRole, permission);
+    },
+  };
+}
+
+export type SelectedCommand = ReturnType<typeof selectAssistantCommand>;
 
 /** OpenCode 1.19.0 在服务启动目录展开脚本。已确认的脚本需在实际会话目录执行。 */
 export async function expandAssistantCommand(
@@ -115,6 +153,7 @@ export async function expandAssistantCommand(
   text: string,
   signal: AbortSignal,
   env: NodeJS.ProcessEnv,
+  verify?: () => void,
 ) {
   const snippets = commandShell(text);
   if (!snippets.length) return text;
@@ -124,6 +163,7 @@ export async function expandAssistantCommand(
     expanded = '';
   for (const { script, start, end } of snippets) {
     signal.throwIfAborted();
+    verify?.();
     const result = await execa(shell, ['-c', script], {
       cwd: directory,
       env: userEnv,
