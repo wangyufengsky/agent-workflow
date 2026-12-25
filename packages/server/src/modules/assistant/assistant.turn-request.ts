@@ -16,7 +16,7 @@ export type TurnOutcome = Awaited<AssistantPrompt['completed']> | { requestError
 
 export type NativeTurn = {
   contextModel?: string;
-  refreshExternal?: () => Promise<void>;
+  external?: { refresh(): Promise<void>; assertCurrent(): void };
   nativeFallback?: { reason: string; unsent: boolean };
   compacting?: boolean;
   delegation: AbortController;
@@ -44,7 +44,6 @@ export async function sendTurnRequest(
 ) {
   const { opencode, settings, clock, log } = deps;
   const { sessionId, directory, text } = input;
-  if (turn.refreshExternal) await turn.refreshExternal();
   const request = opencode.promptAssistant({
     ...input,
     ...(images.length === 0 ? {} : { images }),
@@ -101,7 +100,10 @@ export async function sendTurnRequest(
       } finally {
         turn.compacting = false;
       }
-      if (turn.refreshExternal) await turn.refreshExternal();
+      if (turn.external) {
+        await turn.external.refresh();
+        turn.external.assertCurrent();
+      }
       const messageId = createMessageId(clock.now());
       usage.message(conversationId, messageId, turn.messageId);
       log.info({ conversationId, sessionId }, 'assistant context recovery continued');

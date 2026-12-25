@@ -569,18 +569,27 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     }
     sessions.set(sessionId, c.id);
     if (external?.refresh) {
-      turn.refreshExternal = async () => {
-        // 连接和授权在创建、附件准备或压缩期间都可能变化。每次重写都严格减少允许项。
-        while (external?.refresh) {
-          const next = await external.refresh();
-          assertActive();
-          const changed = next.rules.length < external.rules.length;
-          external = next;
-          if (!changed) break;
-          await opencode.setPermissions({ sessionId, directory: root, permission: turnPermissions(agent, next.rules) });
-          assertActive();
-        }
-        verifyWriteDirectory(c.id, turn);
+      turn.external = {
+        async refresh() {
+          // 连接和授权在创建、附件准备或压缩期间都可能变化。每次重写都严格减少允许项。
+          while (external?.refresh) {
+            const next = await external.refresh();
+            assertActive();
+            const changed = next.rules.length < external.rules.length;
+            external = next;
+            if (!changed) break;
+            await opencode.setPermissions({
+              sessionId,
+              directory: root,
+              permission: turnPermissions(agent, next.rules),
+            });
+            assertActive();
+          }
+        },
+        assertCurrent() {
+          verifyWriteDirectory(c.id, turn);
+          external?.assertCurrent?.();
+        },
       };
     }
     return sessionId;
@@ -913,8 +922,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       handoff: continuation?.consumedAt === null ? continuation.handoffText : undefined,
     });
     assertActive();
+    // 第一个副作用前完成所有异步准备。连接可能等很久，之后还要核对当下的分支和提交。
+    if (turn.external) await turn.external.refresh();
     await verifyCheckout();
     assertActive();
+    turn.external?.assertCurrent();
     if (selected?.shell) verify();
     else startExecution();
     // 只消费本次确实提交的批次，等待期间的新消息留给下一轮。SSE 可能先于 HTTP 断开，

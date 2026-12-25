@@ -262,6 +262,8 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 
 同一主会话的 `assistant.role-permissions.oc.test.ts` 核对建议开发、同目录复用、只读与自定义角色切换、外部 MCP 授权撤销、原生规则尾部变化和重启。逐轮核对实际提供方工具、磁盘写入、提权请求和物理权限数量。
 
+`assistant.history.int.test.ts` 用真实 Git 覆盖连接复核中切分支、提交前进、读取检出时撤权，校验未发送的消息和附件可重试且只提交一次。
+
 `assistant.workspace-tools.int.test.ts` 与 `assistant.workspace-grants.int.test.ts` 用真实临时 Git、SQLite、stdio 子进程和本机回环 HTTP 服务核对同名服务换目标、启用与撤权交错、重启、父级目标和权限预算。用 0086 库确认原清单与授权保留，未获信任、等待登录或清单不全时不写入摘要。检查 FakeOpencode 收到的下一轮权限与实际清单请求。真实模型端可见性、登录、取消、进度和媒体仍须另行通过原生连接验收。
 
 恢复原生权限时分别切换直接与隔离分支、原地改写链接工作树的 `.git` 指向另一棵树。核对未发出提示、未污染三个索引，另测普通编辑继续发送。覆盖实际工作树反向登记、共同目录和清理复核。

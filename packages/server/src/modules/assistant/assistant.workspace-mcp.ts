@@ -78,7 +78,11 @@ async function inspect(
 const MAX_SNAPSHOTS = 64;
 type Snapshot = { directory: string; servers: string[]; bytes?: number; connectionsChanged?: boolean };
 type Visibility = Map<string, { signature: string; raw: string }>;
-export type WorkspacePermissions = { rules: PermissionRule[]; refresh?: () => Promise<WorkspacePermissions> };
+export type WorkspacePermissions = {
+  rules: PermissionRule[];
+  refresh?: () => Promise<WorkspacePermissions>;
+  assertCurrent?: () => void;
+};
 
 export function createWorkspaceMcpCatalog(
   db: Db,
@@ -275,7 +279,13 @@ export function createWorkspaceMcpCatalog(
     snapshot.bytes = result.bytes;
     return {
       rules: result.rules,
-      ...(sources.size > 0 && { refresh: () => rules(directory, id, role, sources) }),
+      ...(sources.size > 0 && {
+        refresh: () => rules(directory, id, role, sources),
+        assertCurrent() {
+          // 复核检出仍需异步读取 Git。其间撤权或配置失效，旧规则不能用于发送。
+          if (snapshots.get(id) !== snapshot || !current()) throw workspaceToolUnavailable();
+        },
+      }),
     };
   }
   return {
