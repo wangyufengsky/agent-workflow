@@ -912,7 +912,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | GET C/todos | 只读查看会话待办 |
 | POST C/compact | `assistant.compact` 写操作。会话忙碌时报 `ASSISTANT_BUSY`。AW 或原生压缩完成后广播会话更新并返回 204。两者均失败时保留两段脱敏错误 |
 | GET C/compactions | `assistant.listCompactions` 只读，原生压缩成功后清除旧 AW 边界，原生摘要见会话上下文。AW 交接记录按最早到最新返回 `{ items }`，每条包含 `id, boundaryMessageId, summaryText, model, trigger, tokensBefore, tokensAfter, createdAt` |
-| GET /assistant/commands | 按来源列出可用命令、参数和模板。读 |
+| GET /assistant/commands | 按来源列出可用命令、参数和模板。读。发送消息时提交选中的命令 ID 和参数，定义变化后须重新选择。内嵌脚本仍按执行时角色、`confirmedShell` 和权限档位判断，目录或分支失效会停止执行 |
 | GET、POST C/terminals | 列出当前对话终端或新建一个。后端与 OpenCode 连接失败时等对应 PTY 清理后报告错误，运行中失联也会释放。分别为读与写 |
 | PATCH C/terminals/:terminalId | 改名或调整尺寸。写 |
 | POST C/terminals/:terminalId/input、DELETE C/terminals/:terminalId | 写入交互输入、结束终端。高风险 |

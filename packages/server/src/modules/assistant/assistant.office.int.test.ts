@@ -5,10 +5,15 @@ import {
   type AssistantPageRef,
   ATTACHMENT_NAME_HEADER,
   type AttachmentDTO,
+  createAssistantContinuationOp,
   createConversationOp,
   DevelopmentRole,
   DevelopmentWorkspaceKind,
+  deleteConversationOp,
   ErrorCode,
+  ExcelVisibility,
+  LOCAL_EXCEL_PREFIX,
+  listAssistantAttachmentsOp,
   listAssistantFilesOp,
   MCP_APP_CALL,
   OPENCODE_ASSISTANT_AGENT,
@@ -16,13 +21,13 @@ import {
   previewAssistantFileOp,
   ServerEventType,
   sendAssistantMessageOp,
+  setExcelVisibilityOp,
   type TranscriptPage,
 } from '@aw/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 const HOME: AssistantPageRef = { page: 'home', params: {} };
@@ -58,6 +63,35 @@ async function say(id: string, text: string, attachmentIds?: string[]) {
 const toolResults = (name: string) =>
   t.fake.toolCalls.filter((c) => c.name === MCP_APP_CALL && c.requestedName === name);
 const salesXlsx = () => readFile(new URL('../../../test/fixtures/office/sales.libreoffice.xlsx', import.meta.url));
+it('续接估算期间草稿表格的可见范围变化，保留草稿，重新发送只带当前范围', async () => {
+  const source = (await t.call(createConversationOp, {})).body;
+  await say(source.id, '核对销售数据');
+  const { id } = (
+    await t.call(createAssistantContinuationOp, {
+      id: source.id,
+      requestId: crypto.randomUUID(),
+      attachmentIds: [],
+    })
+  ).body;
+  const sales = await uploaded(await salesXlsx(), '销售.xlsx');
+  const sent = t.fake.prompts.length;
+  const list = t.fake.listModels;
+  vi.spyOn(t.fake, 'listModels').mockImplementationOnce(async (...args) => {
+    const updated = await t.call(setExcelVisibilityOp, { id: sales.id, visibility: ExcelVisibility.Structure });
+    expect(updated.status).toBe(200);
+    return list(...args);
+  });
+  const request = { id, text: '汇总区域', context: HOME, attachmentIds: [sales.id] };
+  const response = await t.call(sendAssistantMessageOp, request);
+  expect(response.body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
+  expect(t.fake.prompts).toHaveLength(sent);
+  expect((await t.call(listAssistantAttachmentsOp, { id })).body.items).toEqual([]);
+  await say(id, request.text, request.attachmentIds);
+  const text = t.fake.prompts.at(-1)?.text;
+  expect(text).toContain('structure_only="true"');
+  expect(text).toContain('核对销售数据');
+});
+
 it.each([DevelopmentRole.Readonly, DevelopmentRole.Plan, DevelopmentRole.Build])(
   '发给 %s 的工作簿只提示该角色能用的处理方式',
   async (role) => {
@@ -83,6 +117,35 @@ const byRegion = {
 };
 
 describe('助手生成 Word 与 Excel（39 §7.2）', () => {
+  it('同名普通表格与受限表格按各自目录读取，不允许挪用虚拟前缀，删除会话时一并清理', async () => {
+    const {
+      body: { id },
+    } = await t.call(createConversationOp, {});
+    t.fake.enqueue(script().text('准备就绪'), { agent: OPENCODE_ASSISTANT_AGENT });
+    await say(id, '准备表格');
+    const assistant = t.app.services.assistant;
+    const name = '销售.xlsx';
+    const ordinary = assistant.newFile(id, name);
+    const restricted = assistant.newFile(id, name, true);
+    expect(ordinary.path).toBe(name);
+    expect(restricted.path).toBe(LOCAL_EXCEL_PREFIX + name);
+    expect(restricted.absolutePath).not.toBe(ordinary.absolutePath);
+    const workbook = await salesXlsx();
+    for (const file of [ordinary, restricted]) {
+      await writeFile(file.absolutePath, workbook);
+      expect(assistant.fileOf(id, file.path)).toBe(file.absolutePath);
+    }
+    expect((await t.call(listAssistantFilesOp, { id })).body.items.map((f) => f.path).sort()).toEqual(
+      [ordinary.path, restricted.path].sort(),
+    );
+    expect(() => assistant.newFile(id, restricted.path)).toThrow(
+      expect.objectContaining({ code: ErrorCode.ValidationFailed }),
+    );
+    expect((await t.call(deleteConversationOp, { id })).status).toBe(204);
+    for (const file of [ordinary, restricted])
+      await expect(readFile(file.absolutePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('写进对话目录并在消息流里出现文件卡片；重名加序号；rows_from 只能用本对话的附件；预览与下载读同一个文件', async () => {
     const { body: mine } = await t.call(createConversationOp, {});
     const { body: other } = await t.call(createConversationOp, {});
