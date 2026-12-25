@@ -107,10 +107,11 @@ const workAddresses = [
 ];
 const address = new RegExp(String.raw`(?<![\w/:?=&#.-])/(?:${workAddresses.join('|')})(?![\w/?=&#-]|\.\w)`, 'gi');
 
-// 模型有时把会话写成对象路径或漏掉查询符号，也可能把任务路径写成参数。
+// 模型有时把会话写成对象路径，也会把任务或文稿页写成主页参数。
 // 只转换类型和完整 ID 明确的本地链接，含其他参数的旧链接仍交给原页面。
 const childPath = new RegExp(`^/conversation[=/](${id})(?:&original=true)?$`);
 const taskParam = new RegExp(`^/[?]task=(${id})$`);
+const slideParam = new RegExp(`^/[?]ppt=(${id})&slide=(${id})$`);
 
 function anchor(value: string, file = false): Node {
   return {
@@ -146,7 +147,8 @@ export function messageLinks(index: FileIndex) {
           else
             node.properties.href = href
               .replace(childPath, '/?conversation=$1&original=true')
-              .replace(taskParam, '/tasks/$1');
+              .replace(taskParam, '/tasks/$1')
+              .replace(slideParam, '/ppt/$1?slide=$2');
         }
         // GFM 自动链接把紧跟的中文句号及正文也纳入网址。
         const label = node.children[0];

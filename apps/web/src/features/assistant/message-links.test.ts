@@ -89,10 +89,12 @@ it('裸工作地址和行内问答引用可打开，保留代码块、原链接�
   ]);
 });
 
-it('回复里的本地会话、任务参数使用原件地址，其他路径和外链不变', () => {
+it('回复里的本地会话、任务和文稿页参数使用原件地址，其他路径和外链不变', () => {
   const id = '974d20ac-b930-4e32-ba0e-ba6646ae7f3a';
   const child = `conversation=${id}&original=true`;
   const task = `/?task=${id}`;
+  const slide = '8dcdcd23-3f7a-4048-b894-c737dbe51847';
+  const page = `/?ppt=${id}&slide=${slide}`;
   const path = `/conversation/${id}`;
   const other = [
     `/?conversation=${id}`,
@@ -102,10 +104,12 @@ it('回复里的本地会话、任务参数使用原件地址，其他路径和�
     `/inbox?task=${id}`,
     `https://example.org${task}`,
     `${task}&q=1`,
+    `${page}&q=1`,
+    `https://example.org${page}`,
   ];
   const markup = messageLinks(index)();
   const root: Parameters<typeof markup>[0] = {
-    children: [`/${child}`, path, task, ...other].map((href) => ({
+    children: [`/${child}`, path, task, page, ...other].map((href) => ({
       type: 'element',
       tagName: 'a',
       properties: { href },
@@ -117,6 +121,7 @@ it('回复里的本地会话、任务参数使用原件地址，其他路径和�
     `/?${child}`,
     `/?${child}`,
     `/tasks/${id}`,
+    `/ppt/${id}?slide=${slide}`,
     ...other,
   ]);
 });
