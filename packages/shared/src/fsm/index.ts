@@ -11,6 +11,8 @@ import { runtimeMachine } from './runtime.machine.ts';
 import { scheduleMachine } from './schedule.machine.ts';
 import { taskMachine } from './task.machine.ts';
 import { teamAnalysisMachine } from './team-analysis.machine.ts';
+import { workbenchReportMachine } from './workbench-report.machine.ts';
+import { workbenchTodoMachine } from './workbench-todo.machine.ts';
 import { worktreeMachine } from './worktree.machine.ts';
 
 export * from './assistant-confirmation.machine.ts';
@@ -28,6 +30,8 @@ export * from './runtime.machine.ts';
 export * from './schedule.machine.ts';
 export * from './task.machine.ts';
 export * from './team-analysis.machine.ts';
+export * from './workbench-report.machine.ts';
+export * from './workbench-todo.machine.ts';
 export * from './worktree.machine.ts';
 
 /** Every machine documented in docs/09, keyed by its doc marker name. */
@@ -46,4 +50,6 @@ export const MACHINES = {
   preview: previewMachine,
   projectModuleRun: projectModuleRunMachine,
   teamAnalysis: teamAnalysisMachine,
+  workbenchTodo: workbenchTodoMachine,
+  workbenchReport: workbenchReportMachine,
 } as const;

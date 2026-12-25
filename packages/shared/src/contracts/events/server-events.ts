@@ -111,5 +111,21 @@ export const serverEventSchema = z.discriminatedUnion('type', [
     type: z.literal(ServerEventType.AssistantExportDeck),
     data: z.object({ conversationId: z.string(), deckId: z.string(), format: deckExportFormatSchema }),
   }),
+  z.object({
+    type: z.literal(ServerEventType.WorkbenchUpdated),
+    data: z.object({
+      scope: z.enum(['journal', 'todo', 'note', 'report', 'template']),
+      date: z.string().optional(),
+      id: z.string().optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal(ServerEventType.WorkbenchReportDrafted),
+    data: z.object({
+      reportId: z.string(),
+      kind: z.enum(['daily', 'weekly', 'custom']),
+      trigger: z.enum(['manual', 'agent', 'schedule']),
+    }),
+  }),
 ]);
 export type ServerEvent = z.infer<typeof serverEventSchema>;

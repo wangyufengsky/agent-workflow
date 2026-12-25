@@ -4,7 +4,7 @@
 
 基线为 `6f13a979`。在临时应用上调用助手 MCP 的 `tools/list`，得到 254 个不同的短名、185,025 字节。下表逐名列出，按主目标归类，每项只列一次。省略 `agent-workflow-app_` 前缀。链接是核查入口，同组工具可能还会调用其他模块。表格按[工作区语义](workspaces.md)列出业务目标。注册核对覆盖全部，真实模型只抽取了代表任务。专业执行 MCP、原生工具、外部连接和两个通用入口均不占这 254 项。
 
-**迁移核对。** 原 254 项中，[工具目录](../../../packages/server/src/modules/assistant/assistant.tool-guides.ts)保留 11 项直连，242 项通过 `app_call` 调用，旧 `delegate_work` 只供在途请求兼容。另有 `app_tools` 和 `app_call` 两个通用入口。物理请求还要按角色和环境裁剪。逐名验证见[注册表对照](../../../packages/server/src/modules/assistant/assistant.inventory.int.test.ts)，授权分类见[委派范围对照](../../../packages/server/src/modules/assistant/assistant.delegated-catalog.int.test.ts)。
+**迁移核对。** 加上 [#334](https://github.com/wangyufengsky/agent-workflow/pull/334) 的个人工作台 17 项，共 271 个业务短名。[工具目录](../../../packages/server/src/modules/assistant/assistant.tool-guides.ts)保留 11 项直连，259 项通过 `app_call` 调用，旧 `delegate_work` 只供在途请求兼容。另有 `app_tools` 和 `app_call` 两个通用入口。物理请求还要按角色和环境裁剪。逐名验证见[注册表对照](../../../packages/server/src/modules/assistant/assistant.inventory.int.test.ts)，授权分类见[委派范围对照](../../../packages/server/src/modules/assistant/assistant.delegated-catalog.int.test.ts)。
 
 工具有多个影响范围时全部生效。例如在指定工作树暂存又提交会改变局部索引和共享分支。影响范围与直连或按需两种传输方式彼此独立。注册定义关联策略和业务服务，不能靠名字前缀、表格顺序或模型推断授权。
 
@@ -76,6 +76,7 @@
 | `settings_get`、`settings_update`、`system_environment`、`system_recheckEnvironment`、`system_runtime`、`system_restartRuntime`、`system_runtimeLogs`、`system_modelSlots`、`system_storage`、`system_cleanStorage`、`system_mcpTools`、`get_current_time`、`get_app_status` | 应用与环境 | 设置、系统运行时、工具清单、清理和时钟使用应用范围，维持原审批和敏感字段限制。 | [system](../../../packages/server/src/modules/system/index.ts) |
 | `roles_list`、`roles_create`、`roles_update`、`workflows_list`、`workflows_get`、`workflows_versions`、`workflows_create`、`workflows_validate`、`workflows_update`、`workflows_delete`、`roles_delete` | 角色和工作流定义 | 以原有定义和版本为准，编辑不改变已启动任务的快照或提升当前角色。 | [workflows](../../../packages/server/src/modules/workflows/index.ts) |
 | `insights_summary`、`insights_tasks` | 统计 | 按授权统计范围、时间和任务维度读取，不推导开发目录。 | [insights](../../../packages/server/src/modules/insights/index.ts) |
+| `workbench_getDay`、`workbench_activity`、`workbench_listTodos`、`workbench_listNotes`、`workbench_listReports`、`workbench_getReport`、`workbench_listTemplates`、`workbench_search`、`workbench_appendJournal`、`workbench_upsertTodo`、`workbench_saveNote`、`workbench_saveReportDraft`、`workbench_upsertTemplate`、`workbench_finalizeReport`、`workbench_deleteTodo`、`workbench_deleteNote`、`workbench_deleteTemplate` | 个人工作台 | 主会话按个人范围读写 SQLite 工作志、待办、笔记、报告与模板。跨项目汇总不改工作区，定稿报告不可覆写，删除需确认。项目委派不提供这些跨项目操作。 | [workbench](../../../packages/server/src/modules/workbench/workbench.service.ts) |
 
 ## D5. 怎样维护
 

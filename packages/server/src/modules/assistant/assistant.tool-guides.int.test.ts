@@ -75,6 +75,7 @@ it('角色、专员和用户包的指令不混入主会话的内置方法', () =
     [SkillName.DbReadonly, 'SELECT COUNT(*)'],
     [SkillName.TaskDelivery, 'Task acceptance and delivery'],
     [SkillName.DesignGitReview, 'Look up potential impact'],
+    [SkillName.Workbench, '先取证再归纳'],
   ]);
   expect([...excerpts.keys()].sort()).toEqual([...ASSISTANT_SKILLS].sort());
   for (const [name, excerpt] of excerpts) {
@@ -135,6 +136,8 @@ it.each([
   ['只读这个网址，看标题和控制台错误', 'website'],
   ['看看当前标签页的控制台', 'browser'],
   ['selected preview tab console errors', 'browser'],
+  ['整理今天的日报', 'workbench-reports'],
+  ['查以前的排查笔记', 'workbench-daily'],
 ])('支持口语用途 %s', (query, name) => {
   expect(guides.search(query, all).items[0]?.name).toBe(name);
 });

@@ -200,6 +200,8 @@ export const ServerEventType = {
   BrowserTabUpdated: 'browser.tab_updated',
   BrowserTestUpdated: 'browser.test_updated',
   FunctionalTestUpdated: 'functional_test.updated',
+  WorkbenchUpdated: 'workbench.updated',
+  WorkbenchReportDrafted: 'workbench.report.drafted',
   Resync: 'resync',
 } as const;
 export type ServerEventType = (typeof ServerEventType)[keyof typeof ServerEventType];
