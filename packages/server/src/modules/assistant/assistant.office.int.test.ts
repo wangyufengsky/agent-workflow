@@ -6,10 +6,13 @@ import {
   ATTACHMENT_NAME_HEADER,
   type AttachmentDTO,
   createConversationOp,
+  DevelopmentRole,
+  DevelopmentWorkspaceKind,
   ErrorCode,
   listAssistantFilesOp,
   MCP_APP_CALL,
   OPENCODE_ASSISTANT_AGENT,
+  openDevelopmentConversationOp,
   previewAssistantFileOp,
   ServerEventType,
   sendAssistantMessageOp,
@@ -19,6 +22,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+
+import { addProject } from '../../../test/helpers/tasks.ts';
 
 const HOME: AssistantPageRef = { page: 'home', params: {} };
 
@@ -53,6 +58,23 @@ async function say(id: string, text: string, attachmentIds?: string[]) {
 const toolResults = (name: string) =>
   t.fake.toolCalls.filter((c) => c.name === MCP_APP_CALL && c.requestedName === name);
 const salesXlsx = () => readFile(new URL('../../../test/fixtures/office/sales.libreoffice.xlsx', import.meta.url));
+it.each([DevelopmentRole.Readonly, DevelopmentRole.Plan, DevelopmentRole.Build])(
+  '发给 %s 的工作簿只提示该角色能用的处理方式',
+  async (role) => {
+    const { project } = await addProject(t);
+    const { body } = await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      kind: DevelopmentWorkspaceKind.Direct,
+      agentId: role,
+    });
+    const sales = await uploaded(await salesXlsx(), '销售.xlsx');
+    await say(body.id, '汇总区域', [sales.id]);
+    const sent = t.fake.prompts.at(-1)?.text;
+    expect(sent).toContain('query_sheet');
+    expect(sent?.includes('run_excel_script')).toBe(role === DevelopmentRole.Build);
+  },
+);
+
 const byRegion = {
   sheet: '明细',
   group_by: ['区域'],
