@@ -322,7 +322,7 @@ type HandoffOutput = {
 
 内置任务审查使用 `code_review: { scope, findings }`。代码审查、安全审查可选 `{ kind: 'diff', from, to }` 或 `{ kind: 'files', commit, directory }`，提交均填写完整 Git SHA，整仓审查的目录用空串。发现沿用 Git 工作台的严重程度、分类、路径和行号协议。服务器验证每条发现归属审查范围及指定的文件版本，返回的任务报告含可跳转的位置。按反馈修订时沿用只读评审员，可通过 `get_node_output.reviewReport` 查看上轮报告，再提交完整的新报告。
 
-若内置版本比对的冻结定义声明 `reviewScope: 'diff'`，首次和修订的 `submit_result` 均须带 `code_review`，无发现时填空的 `findings`。结构化草稿和终稿都用 `diff`，`from` 按需求核实，`to` 固定为 `get_task_context` 的 `workspace.baseCommit`。缺少报告、范围不符、提交不存在或定位越界时返回 `GIT_REVIEW_FINDINGS_INVALID`。进度仍可只报文字。没有该声明的历史任务保留原来的文件范围和纯文字提交方式。
+若内置版本比对的冻结定义声明 `reviewScope: 'diff'`，首次和修订的 `submit_result` 均须带 `code_review`，无发现时填空的 `findings`。结构化草稿和终稿都用 `diff`，`from` 按需求核实，`to` 固定为 `get_task_context` 的 `workspace.baseCommit`。缺少报告、范围不符、提交不存在或定位越界时返回 `GIT_REVIEW_FINDINGS_INVALID`。进度仍可只报文字。没有该声明的历史任务保留原来的文件范围和纯文字提交方式。纠错示例只能沿用本次尝试已由 Git 核实的起点。在摘要等字段的输入校验阶段，格式正确的 SHA 仍待核实。自定义副本按 `get_submission_guide` 返回的当前字段提交。
 
 新老系统业务比对的三个步骤要求提交 `comparison`。交易清单提交 `stage: transaction_inventory`、`rows` 和 `gaps`。规则对照和报告逐条提交确认范围内的 `row`，文件依据提供系统侧、仓库相对路径与正整数行号；两侧都有交易标识时，规则必须引用双方位置。报告记录判定、证据类型、说明和文件依据，预期变更须提供 `expectedBy` 的协议条款或业务确认人。
 

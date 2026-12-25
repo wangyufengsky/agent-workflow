@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
+  addFromMenu,
   createProject,
   type E2EProject,
   passReview,
@@ -138,4 +139,57 @@ test('J23 画布：在连线上插入步骤 → 滑出后适应画布 → 删除
   await editor.getByRole('button', { name: '保存修改' }).click();
   await expect(page.getByText('AI 的计划 · 第 2 版')).toBeVisible();
   await expect(page.getByTestId('plan-steps')).toContainText('写复现测试');
+});
+
+test('版本比对计划可增补工作，不能删除或跳过负责交付的审查', async ({ page, request }, info) => {
+  const project = await createProject(request, null);
+  await queueTurn(request, project, { title: '· 版本比对审查' }, [
+    { type: 'error', name: 'APIError', message: 'Review interrupted' },
+  ]);
+  await page.goto(`/?projectId=${project.id}`);
+  await addFromMenu(page, '直接开始');
+  const choices = page.getByRole('group', { name: '选择流程开始任务' });
+  await choices.getByRole('button', { name: /^更多流程/ }).click();
+  await choices.getByRole('button', { name: /^版本比对审查/ }).click();
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('核对上一版到当前版本的退款改动');
+  const options = page.getByRole('button', { name: '更多选项' });
+  await options.click();
+  await page.getByRole('switch', { name: '运行前让我确认计划' }).check();
+  await options.click();
+  await page.getByRole('button', { name: /^开始/ }).click();
+  await page.getByRole('button', { name: '编辑计划' }).click();
+  const editor = page.getByTestId('plan-editor');
+  await editor.getByRole('button', { name: '在「开始」和「版本比对审查」之间插入步骤' }).click();
+  const form = editor.getByTestId('plan-node-form');
+  await form.getByLabel('标题').fill('核对退款入口');
+  await form.getByLabel('指令').fill('核对本次比较的两次提交和涉及的退款入口。');
+  const save = editor.getByRole('button', { name: '保存修改' });
+  await expect(save).toBeEnabled();
+  await editor.getByRole('button', { name: '删除「版本比对审查」' }).click();
+  await expect(editor.getByTestId('plan-problems')).toContainText('请保留版本比对审查');
+  await expect(save).toBeDisabled();
+  const notice = page.getByRole('button', { name: '知道了', exact: true });
+  if (await notice.isVisible()) await notice.click();
+  await save.scrollIntoViewIfNeeded();
+  await expect(editor.getByTestId('plan-problems')).toBeInViewport();
+  try {
+    for (const theme of ['codex', 'default']) {
+      await patchSettings(request, { 'ui.theme': theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await page.screenshot({ path: info.outputPath(`review-plan-${theme}.png`), animations: 'disabled' });
+    }
+  } finally {
+    await patchSettings(request, { 'ui.theme': 'codex' });
+  }
+  await editor.getByRole('status').getByRole('button', { name: '撤销' }).click();
+  await expect(save).toBeEnabled();
+  await editor.getByRole('button', { name: '放弃修改' }).click();
+  await page.getByRole('button', { name: '确认并开始' }).click();
+  await page.getByRole('tab', { name: '流程画布' }).click();
+  const step = page.getByTestId('step-review');
+  await expect(step).toContainText('失败', { timeout: TASK_RUN_TIMEOUT_MS });
+  await step.click();
+  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
+  await expect(page.getByRole('button', { name: '重跑', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '跳过', exact: true })).toHaveCount(0);
 });

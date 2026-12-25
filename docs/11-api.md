@@ -117,7 +117,7 @@ opencode 检测：设置 `opencode.binaryPath` 非空时只用该路径，否则
 | PUT | `/roles/:id` | `{ name?, description?, prompt?, model? }`；内置 409 `ROLE_READONLY` |
 | DELETE | `/roles/:id` | 内置 409 `ROLE_READONLY`；被列出的流程（最新版本的允许角色、规划者、必经步骤、模板）引用，或被任务的步骤与会话使用过 → 409 `ROLE_IN_USE`；成功 204 |
 
-内置版本比对的流程详情可以返回 `definition.reviewScope: "diff"`。该声明随任务引用的版本固定，创建、复制和编辑自定义流程均不保存它。
+内置版本比对的流程详情可以返回 `definition.reviewScope: "diff"`。该声明随任务引用的版本固定，创建、复制和编辑自定义流程均不保存它。对应任务详情的 `codeReview.requireDiff` 为 `true`，其他任务省略此字段。保存和确认调整后的计划须保留主审查与历次返工的标识、类型及相对顺序。破坏此约束或跳过上述步骤返回 409 `NODE_NOT_EDITABLE`。
 
 删除流程与角色需要知道任务的使用情况，由 tasks 模块实现（同删除项目）。
 
@@ -261,7 +261,7 @@ type ReviewCommentsDTO = {
 | GET | `/tasks/:id/plans/:version` | 某版本完整内容 |
 | POST | `/tasks/:id/plan/confirm` | `{ version }`；`plan_review → running`，或暂停调整中确认草稿（重新物化，见 09 §2；任务保持 `paused`，已开始的节点期间被改动 409 `NODE_NOT_EDITABLE`）。`version` 不是当前草稿 → 409 `PLAN_VERSION_CONFLICT` |
 | POST | `/tasks/:id/plan/replan` | `{ feedback }`；`plan_review → planning`（AI 在原规划会话中按反馈修改） |
-| PUT | `/tasks/:id/plan/draft` | `{ baseVersion, graph }`；用户编辑产生新草稿版本（`source=user`，沿用基础版本的说明与假设，取代原草稿）。`plan_review` 时任意编辑（「需要你处理」中的确认确认的是当前草稿）；`paused` 时只能改动、删除未开始的节点（`details.nodes` 列出被改动的已开始节点），否则 409 `NODE_NOT_EDITABLE`；`baseVersion` 不是最新版本 → 409 `PLAN_VERSION_CONFLICT`；其他状态 409 `STATE_TRANSITION_INVALID`。校验与计划画布相同：`validatePlanGraph(graph, planEditRules(definition, base))`（允许角色另含计划中已有的角色，如系统节点的 developer），失败 400 `PLAN_INVALID`。返回新 `PlanDTO` |
+| PUT | `/tasks/:id/plan/draft` | `{ baseVersion, graph }`；用户编辑产生新草稿版本（`source=user`，沿用基础版本的说明与假设，取代原草稿）。`plan_review` 时可编辑非固定部分（「需要你处理」中的确认确认的是当前草稿）；`paused` 时只能改动、删除未开始的节点（`details.nodes` 列出被改动的已开始节点），否则 409 `NODE_NOT_EDITABLE`；`baseVersion` 不是最新版本 → 409 `PLAN_VERSION_CONFLICT`；其他状态 409 `STATE_TRANSITION_INVALID`。校验与计划画布相同：`validatePlanGraph(graph, planEditRules(definition, base))`（允许角色另含计划中已有的角色，如系统节点的 developer），失败 400 `PLAN_INVALID`。返回新 `PlanDTO` |
 | GET | `/tasks/:id/nodes/:nodeId` | `NodeDetailDTO`：定义、状态、结果、检查结果、尝试列表、提交 sha、本节点 diff 统计 |
 | GET | `/tasks/:id/nodes/:nodeId/diff` | 本节点提交的 diff 文件列表 `DiffDTO`（`commit_sha^..commit_sha`，在项目仓库中读取，worktree 删除后仍可用）；没有提交的节点 `{ base: null, files: [] }` |
 | GET | `/tasks/:id/nodes/:nodeId/diff/file?path=` | 本节点提交中单文件的 unified diff `FileDiffDTO`；没有提交 → 404 `NOT_FOUND` |

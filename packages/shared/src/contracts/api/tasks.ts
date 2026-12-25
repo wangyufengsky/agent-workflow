@@ -416,6 +416,7 @@ export const taskDetailSchema = taskSummarySchema.extend({
   proposal: z.object({ text: z.string().nullable() }).optional(),
   codeReview: z
     .object({
+      requireDiff: z.literal(true).optional(),
       draft: taskCodeReviewReportSchema.optional(),
       report: taskCodeReviewReportSchema.nullable(),
       summary: z.string().nullable(),
