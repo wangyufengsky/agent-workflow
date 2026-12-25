@@ -134,6 +134,30 @@ describe('已登记的应用工具投影', () => {
     }
   });
 
+  it('参错提示只标注已获准且与终态匹配的工具，仍保留通用入口和空参数', () => {
+    const { projection, observe, events } = capture();
+    observe(event(S.Running));
+    projection.rejected(ref, payload);
+    observe(event(S.Error, { error: 'VALIDATION_FAILED' }));
+    expect(events()).toMatchObject([
+      { tool: wrapper, status: S.Running },
+      { tool: wrapper, status: S.Error, validationTool: full },
+    ]);
+    for (const item of events()) expect(item.input).toEqual({});
+    for (const terminal of [
+      event(S.Error, { input: { ...payload, name: 'gitReviews_list' } }),
+      event(S.Error, { input: { ...payload, args: {} } }),
+      event(S.Error, { input: { ...payload, [MCP_CALL_ARG]: 'other' } }),
+      event(S.Completed, { output: 'not approved' }),
+    ]) {
+      const wrong = capture();
+      wrong.projection.rejected(ref, payload);
+      wrong.observe(terminal);
+      expect(wrong.events()[1]).toMatchObject({ tool: wrapper, status: S.Error });
+      expect(wrong.events()[1]).not.toHaveProperty('validationTool');
+    }
+  });
+
   it('错误的入口、未授权及迟到的登记不能制造业务成功', () => {
     const { projection, observe, events } = capture(() => false);
     observe(event(S.Running));
@@ -145,6 +169,7 @@ describe('已登记的应用工具投影', () => {
       { tool: wrapper, error: 'MCP_TOOL_NOT_ALLOWED' },
     ]);
     expect(events()[0]?.input).toEqual({});
+    expect(events()[1]).not.toHaveProperty('validationTool');
     const invalid = capture(() => false);
     invalid.projection.verified(approval);
     invalid.observe(event(S.Error, { error: 'blocked' }));

@@ -66,11 +66,15 @@ test('助手画饼图与流程图：读数与读屏数据，刷新后仍在；�
   const actions = stream.getByTestId('assistant-action');
   await expect(actions.filter({ hasText: '画图', visible: true })).toHaveCount(1);
   await expect(actions.filter({ hasText: '画流程图', visible: true })).toHaveCount(0);
+  await expect(actions.filter({ visible: true, hasText: '画图' })).toHaveAttribute('data-state', 'failed');
+  await expect(stream).not.toContainText('使用外部工具');
 
   await page.reload();
   await expect(stream.getByTestId('assistant-chart')).toHaveCount(2);
   await expect(stream.getByRole('figure', { name: '本周任务状态' })).toBeVisible();
 
+  await expect(actions.filter({ hasText: '画图', visible: true })).toHaveCount(1);
+  await expect(actions.filter({ visible: true, hasText: '画图' })).toHaveAttribute('data-state', 'failed');
   const drawings = stream.locator('summary').filter({ hasText: '绘图过程' });
   await expect(drawings).toHaveCount(2);
   for (const draw of await drawings.all()) await draw.click();

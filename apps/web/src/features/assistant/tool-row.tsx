@@ -21,7 +21,7 @@ import { ElapsedSeconds, formatToolDuration } from './elapsed-seconds.tsx';
 import { InputSummary } from './input-summary.tsx';
 import type { MergedPermission } from './permission-history.tsx';
 import { BashDetails, EditDiffDetails, GenericDetails, ReadDetails } from './tool-details.tsx';
-import { describeTool } from './tool-label.ts';
+import { describeTool, type ToolInfo } from './tool-label.ts';
 
 type ToolCall = Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.ToolCall }>;
 export type ToolResult = Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.ToolResult }>;
@@ -29,20 +29,25 @@ export type ToolResult = Extract<TranscriptEntry, { kind: typeof TranscriptEntry
 type RowState = 'running' | 'done' | 'failed' | 'stopped';
 const STATE_ICON: Record<Exclude<RowState, 'running'>, IconName> = { done: 'check', failed: 'alert', stopped: 'stop' };
 
+/** 参错仅采用服务端给出的标题。没有已验证参数，不构造业务摘要或操作链接。 */
+function rowInfo(
+  tool: string,
+  input: Record<string, unknown>,
+  result: ToolResult | undefined,
+  directory?: string,
+): ToolInfo {
+  if (result?.data.status === 'error' && result.data.validationTool)
+    return { title: describeTool(result.data.validationTool, {}).title };
+  return describeTool(tool, input, directory);
+}
+
 /** 委派详情和子会话仅展示工具用途和真实状态。参数与输出可能包含未公开的资料。 */
-export function DelegatedTool({
-  tool,
-  status,
-  busy,
-}: {
-  tool: string;
-  status: ToolResult['data']['status'] | undefined;
-  busy: boolean;
-}) {
+export function DelegatedTool({ tool, result, busy }: { tool: string; result: ToolResult | undefined; busy: boolean }) {
+  const status = result?.data.status;
   const state = COLLABORATION_COPY.state;
   return (
     <span className="hint">
-      {describeTool(tool, {}).title} ·{' '}
+      {rowInfo(tool, {}, result).title} ·{' '}
       {status === 'error'
         ? state.failed
         : status === 'completed'
@@ -96,7 +101,7 @@ export function ToolRow({
   autoPermissions?: readonly MergedPermission[] | undefined;
 }) {
   const { tool, input } = call.data;
-  const info = describeTool(tool, input, directory);
+  const info = rowInfo(tool, input, result, directory);
   const path = input.filePath ?? input.path;
   const state: RowState =
     result === undefined ? (busy ? 'running' : 'stopped') : result.data.status === 'error' ? 'failed' : 'done';

@@ -92,6 +92,8 @@ export type OpencodeEvent =
       input: Record<string, unknown>;
       output?: string;
       error?: string;
+      /** 仅 AW 生成的参错标签，不是原生工具身份。 */
+      validationTool?: string;
     }
   | {
       type: typeof E.StepFinished;
