@@ -32,6 +32,7 @@ import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { createTestRepo } from '../packages/server/test/helpers/git.ts';
 import { createTask, taskReaches } from '../packages/server/test/helpers/tasks.ts';
 import { type AssistantEvaluation, during, startAssistantEvaluation } from './assistant-evaluation.ts';
+import { completedOperations } from './assistant-tool-evidence.ts';
 import { previewServer } from './assistant-web-fixture.ts';
 import { TASK_TIMEOUT_MS } from './live-app.ts';
 
@@ -171,8 +172,23 @@ it(
 
       const read = await evaluation.turn(id, 'read-preview-errors', '这个页面为什么报错？告诉我控制台里的错误。', {
         context: { page: AssistantPage.TaskPreview, params: { taskId: task.id } },
+        expectNoNativeApproval: true,
       });
       expect(read.tools.map((tool) => tool.tool)).toContain(`${MCP_ASSISTANT_TOOL_PREFIX}browser_read`);
+      expect(completedOperations(read.entries, 'browser_read').map((entry) => entry.output)).toContainEqual(
+        expect.objectContaining({
+          taskId: task.id,
+          url: expect.stringMatching(/\/broken$/),
+          logs: expect.objectContaining({
+            console: expect.arrayContaining([
+              expect.objectContaining({ level: 'error', text: `PREVIEW-CONSOLE-${marker}` }),
+            ]),
+            requests: expect.arrayContaining([
+              expect.objectContaining({ method: 'GET', status: 404, url: expect.stringMatching(/\/missing\.js$/) }),
+            ]),
+          }),
+        }),
+      );
       expect(read.reply).toContain(`PREVIEW-CONSOLE-${marker}`);
     } finally {
       offNavigate();

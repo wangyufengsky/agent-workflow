@@ -220,7 +220,9 @@ Find the actual cause before you suggest anything, and quote the line that shows
 - `revise-conflict.md`：先加载 `aw-merge-conflicts`。
 - `start-review.md`、`protocol-review.md` 和 `start-git-review.md` 按 §13 的对应审查场景点名加载 `aw-code-review`。
 - 助手协议在回答验收、重新核验或交付问题前点名 `aw-task-delivery`。涉及预览和修改时使用 `aw-assistant-preview`。
-- 执行协议按实际步骤匹配 `aw-backend-development` 和 `aw-frontend-development`。前端首版和多轮修改的步骤指令也点名前端 Skill。
+- 用户已明确要求建任务且信息足够时，`aw-task-requirement` 指引沿用选定流程、用户原意和可验证的要求建任务，代码检查留给实际工作步骤。用户明确要求先调查或目标缺失时，仍先解决前置问题。
+- `aw-office-docs` 要求用来源数据核对数字。Word 工具成功返回文件、大小和内容损失说明后，按该回执交付会话文件，避免再请求终端访问。
+- 规划者在实现步骤中写明适用的开发指南。执行者改页面或交互前加载 `aw-frontend-development`，后端实现或测试设计加载 `aw-backend-development`。只运行既有检查可以复用上游交接。页面验收的 `aw-page-check` 单独计入。真实模型测试按尝试内同一消息、调用号和成功回执确认加载。
 - 文档与表格任务每次从批注生成修改步骤时，步骤指令点名 `aw-artifact-revision`。
 - 「数据模型与 SQL 链路探索」的模板提示词在生成或重写章节需要核验元数据时点名 `aw-db-readonly`。
 
@@ -392,7 +394,7 @@ Find the actual cause before you suggest anything, and quote the line that shows
 
 ### 让模型使用动作
 
-用户在对话中勾选 Skill，或在文档任务的工作流中授权给执行角色。`run_excel_script` 的 `actions` 只声明操作、输入列、结果依赖和参数名。以下是一份可用的投影。
+用户在对话中勾选 Skill，或在文档任务的工作流中授权给执行角色。上传的工作簿使用附件消息里的 `attachment_id`，生成的工作簿使用回执里的 `file`。只公开结构时，附件正文保存在应用侧。模型无需用终端列出输出目录来寻找输入，也不直接调用命令行。应用按审批范围执行动作及其 CLI。`run_excel_script` 的 `actions` 只声明操作、输入列、结果依赖和参数名。以下是一份可用的投影。
 
 ```json
 [

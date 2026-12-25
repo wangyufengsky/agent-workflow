@@ -542,7 +542,7 @@ iframe "https://pay.example.com/…"（不在允许范围，不能读取）
 
 每次浏览器测试尝试使用独占的内存浏览器分区。完成、失败、取消或视图异常关闭时，关闭视图和连接，清理该分区的 Cookie、网页存储和缓存，不处理其他浏览器分区。接管沿用用例的单来源边界，跨来源的登录跳转和验证资源会被拦截。由 AI 自主执行的浏览器测试也在当前页签交接。交回后刷新页面快照和元素编号，保留已执行动作，继续后续测试。
 
-2026-10-24 接入明确地址的只读文字、预览进程管理，以及读取用户的预览（#66 先做了一个最小的用户预览切片，合并时改为建在 B2 的用户标签页与预览页签上，§8.1）。下表 `previews.get/start/stop`、`browser.readUrl` 和助手专用 `browser_read` 已实现；截图、PDF、视觉输入本期不做。
+主会话按权限发现 `website`（明确 URL 的临时只读页）、`browser`（已选预览与内置浏览器操作）和 `preview`（管理任务预览进程）。从 `app_tools` 获取所需说明与参数，经 `app_call` 以真实操作执行。切换标签页、截图与交互见 §16.4。
 
 `browser.readUrl` 的整体截止为 `BROWSER_READ_TIMEOUT_MS`（30000），覆盖打开、导航、稳定与提取。到期以 `BROWSER_READ_FAILED` / `details.reason = timeout` 失败，关闭临时页并取消页面等待计时器；冷启动尚未交付的标签页在交付时检查取消信号并释放。页面稳定的 10000 ms 预算仍单独存在，仅返回 `settled: false`；整体截止不能用部分结果代替失败。
 
@@ -551,7 +551,7 @@ iframe "https://pay.example.com/…"（不在允许范围，不能读取）
 | `previews.get` `{ taskId }` | read | 读取任务预览的状态、明确地址与日志末尾 |
 | `previews.start` `{ taskId }` | write | 启动（或复用）任务的预览并返回地址；确认卡片可设「总是允许」。之后助手用 `open_page`（`task_preview`）把用户带到任务的预览页签（B3-01） |
 | `previews.stop` `{ taskId }` | write | 停止预览 |
-| `browser_read` `{}` | read | 调用对话由界面明确关联的「我的预览」地址、视口、文字快照、控制台错误与失败请求；严格空参数，不能提供 taskId/tabId；没有有效关联返回 `BROWSER_NOT_OPEN` |
+| `browser_read` `{}` | read | 读取关联的任务预览。没有绑定任务预览时，读取会话关联的内置浏览器页或当前活动页。返回地址、视口、文字快照、控制台错误与失败请求。无参，不能指定 taskId/tabId。无可用页面返回 `BROWSER_NOT_OPEN` |
 | `browser.readUrl` `{ url }` | read | 用已有网站登录打开明确的 http(s) 地址，强制只读（包括可操作网站）；返回最终地址、标题、文字快照、稳定标记与错误日志，然后关闭临时标签页 |
 
 助手操作项目预览遵循本节的单页签授权和操作审批规则。
@@ -705,11 +705,11 @@ packages/builtin/prompts/         protocol-execute / protocol-review / protocol-
 - 不导出请求头、Cookie 存储、HTTP 登录或客户端证书。正文、日志、地址及片段移除识别出的密码、令牌、签名和授权字段。截图使用独立脚本环境，在本机遮盖表单、嵌入页面和回显敏感字段的区域。自绘图形或没有标签的私密文字可能无法识别，发送前须在预览中检查。选中证据不会给助手任何持续权限。
 - 目标为开发对话时，勾选请求后点「查找相关源码」。服务端从该请求取路径，在对话实际工作区内用 Git 查询完整路由，无结果时再查末段。结果包含未忽略的未跟踪文件，显示文件、行号和片段。点选可在工作台查看源码。也可以勾选「附上源码位置并在加入草稿后打开」，预览时会显示路径和行号。将网页证据加入对话草稿后可以一起引用代码，发出后转为带材料的任务，见 [30 §2](30-attachments.md)。
 
-### 16.4 会话直连操作与接管
+### 16.4 会话中的浏览器操作与接管
 
 AW 内置浏览器自带会话读写与操作权限，不再需要用户预先点击「允许读取 / 允许操作」，也不受「设置 → 网站」默认只读规则或页面隐藏密码框/401 子请求的误拦。
 
-- 主会话可直接调用 `browser_open`（支持打开/跳转网址、`newTab` 新建页签或按 `tabId` 切换页签）、`browser_tabs`（列出已开页签与当前归属）、`browser_read`（读取页面结构、交互引用、子 `iframe` 内容、输入框当前值及控制台报错/失败请求明细）、`browser_screenshot`（以 MCP 图像返回视口/整页/单元素截图供视觉模型直接查看），以及 `assistant_actBrowser`（支持 `click`、`type` 含 `submit`、`select` 兼容原生 `<select>` 与 ARIA 自定义下拉、`press`、`scroll`、`hover`、`wait`、`navigate` 后退/前进/刷新）。首次启用控制时不再强制刷新页面，保留既有页面状态与元素引用。
+- 主会话在 `browser` 组按需调用 `browser_open`（支持打开/跳转网址、`newTab` 新建页签或按 `tabId` 切换页签）、`browser_tabs`（列出已开页签与当前归属）、`browser_read`（读取页面结构、交互引用、子 `iframe` 内容、输入框当前值及控制台报错/失败请求明细）、`browser_screenshot`（以 MCP 图像返回视口/整页/单元素截图供视觉模型直接查看），以及 `assistant_actBrowser`（支持 `click`、`type` 含 `submit`、`select` 兼容原生 `<select>` 与 ARIA 自定义下拉、`press`、`scroll`、`hover`、`wait`、`navigate` 后退/前进/刷新）。首次启用控制时不再强制刷新页面，保留既有页面状态与元素引用。
 - 网页上的写操作（提交、删除、未识别按钮、按键与显式写请求）仍按当前对话的审批档位（询问 / 辅助 / 全自动）处理；敏感输入框（密码、验证码、文件选择）及含可见密码/验证码字段的表单提交继续禁止 AI 直接操作，同一表单内含普通文件上传控件或隐藏密码框不再误拦普通字段与按钮。
 - 会话打开、读取或操作内置浏览器时，对话右侧工作台自动展开对应实时标签页；用户可随时点顶部「我来接管」暂停 AI 访问并在页面中手动操作（如登录、处理验证码），完成后点「交回助手」恢复（即使期间发生跨站跳转也自动同步新来源），或点「停止控制」断开当前绑定。
 - 真实 Chromium 的直连打开、读取、操作、接管交回与脱敏验证见 `browser.evidence.int.test.ts`。Electron 联验见 `e2e/browser-evidence.electron.spec.ts` 与 `e2e/assistant-browser.electron.spec.ts`。视觉模型输入验证见 `image-analysis.oc.test.ts`。

@@ -67,6 +67,24 @@ function parameters(tool: SubmissionTool, omit: string[] = []) {
   };
 }
 
+function omittedResultFields(fields: ReturnType<TasksService['resultSubmissionFields']>, report: boolean) {
+  return Object.keys(submitResultInputSchema.shape).filter((k) =>
+    report
+      ? !(k in submitBrowserReportInputSchema.shape)
+      : (k === 'code_review' && !fields.review) ||
+        (k === 'requirement_results' && !fields.verify) ||
+        (k === 'performanceDiagnosis' && !fields.performance) ||
+        (k === 'comparison' && fields.comparison === undefined),
+  );
+}
+
+/** 首次执行只给当前可用的字段名，和纠错指引共用节点范围。 */
+export function executionSubmission(tasks: TasksService, attempt: AttemptDTO) {
+  const tool = tasks.browserTestSubmit(attempt) ?? ATTEMPT_SUBMIT_TOOL[AttemptKind.Execute];
+  const omit = omittedResultFields(tasks.resultSubmissionFields(attempt), tool === McpToolName.BrowserSubmitReport);
+  return { tool, allowed: Object.keys(submissionSchemas[tool].shape).filter((key) => !omit.includes(key)) };
+}
+
 const correctable: readonly ErrorCode[] = [
   ErrorCode.ValidationFailed,
   ErrorCode.RequirementResultsInvalid,
@@ -173,18 +191,13 @@ export function createSubmissionGuides(
       };
     const report = tool === McpToolName.BrowserSubmitReport;
     const fields = tasks.resultSubmissionFields(attempt);
-    const omit = Object.keys(submitResultInputSchema.shape).filter((k) =>
-      report
-        ? !(k in submitBrowserReportInputSchema.shape)
-        : (k === 'code_review' && !fields.review) ||
-          (k === 'requirement_results' && !fields.verify) ||
-          (k === 'performanceDiagnosis' && !fields.performance) ||
-          (k === 'comparison' && fields.comparison === undefined),
-    );
+    const omit = omittedResultFields(fields, report);
+    const contract = parameters(report ? McpToolName.BrowserSubmitReport : McpToolName.SubmitResult, omit);
     const example: Record<string, unknown> = { summary: exampleSummary };
     let instructions =
       'Start with summary. Add valid changes, self_check or evidenced handoff when useful. Delete omitted keys entirely, including empty arrays and objects.';
     if (fields.comparison !== undefined) {
+      contract.required.push('comparison');
       example.comparison = {
         stage: fields.comparison,
         rows: [],
@@ -194,6 +207,7 @@ export function createSubmissionGuides(
         'Follow the comparison fields in the step instructions. After the inventory, submit each confirmed row number from get_task_context.comparisonInput exactly once.';
     }
     if (fields.performance) {
+      contract.required.push('performanceDiagnosis');
       example.performanceDiagnosis = {
         candidates: [],
         additionalData: ['<Name the missing measurement and why it matters>'],
@@ -204,10 +218,10 @@ export function createSubmissionGuides(
     const phase = functionalPhase(attempt);
     if (phase === FUNCTIONAL_TEST_NODE.Author || phase === FUNCTIONAL_TEST_NODE.Import)
       instructions =
-        'Persist each case with test_case_save, then submit a summary. For imports give every source, case count and unresolved region in your summary.';
+        'Save each case with test_case_save. When all cases are saved, call submit_result with a summary. Environment preparation and execution belong to later steps. For imports give every source, case count and unresolved region in your summary.';
     if (phase === FUNCTIONAL_TEST_NODE.Environment)
       instructions =
-        'Read saved case requires keys and inheritedChecks with test_run_read. For a pinned compound omit launch, use its member IDs for additional probes and inspect environment.services. For a local target without suitable startup settings, inspect project and module instructions including AGENTS.md/agents.md, linked runbooks, build configuration and source; for Java/IDEA call test_ide_configurations and verify the service main class, then pass the documented task-scoped launch to test_environment_prepare. Use the exact keys for documented prerequisites. Inherited definitions are rechecked on retest. Submit the resulting run ID and readiness summary from the current environment.checks. Report missing or failed prerequisites as blockers for dependent cases.';
+        'Read saved case requires keys and inheritedChecks with test_run_read({}). For a pinned compound omit launch, use its member IDs for additional probes and inspect environment.services. For a local target without suitable startup settings, inspect project and module instructions including AGENTS.md/agents.md, linked runbooks, build configuration and source; for Java/IDEA call test_ide_configurations and verify the service main class, then pass the documented task-scoped launch to test_environment_prepare. Use the exact keys for documented prerequisites. Inherited definitions are rechecked on retest. Submit the resulting run ID and readiness summary from the current environment.checks. Report missing or failed prerequisites as blockers for dependent cases.';
     if (phase === FUNCTIONAL_TEST_NODE.Execute)
       instructions =
         'Read saved case versions and the run with test_run_read. Record each executable case with test_case_run. Refer to saved service/module, request, assertion and masked log evidence in your summary.';
@@ -231,7 +245,6 @@ export function createSubmissionGuides(
       instructions =
         'Report verified conclusions for the listed checklist IDs. Use pass, fail or unverified based on actual evidence.';
     }
-    const contract = parameters(report ? McpToolName.BrowserSubmitReport : McpToolName.SubmitResult, omit);
     if (fields.review && !report) {
       const { workspace } = tasks.taskContext(attempt);
       const supplied = reviewRange.safeParse(args.code_review);

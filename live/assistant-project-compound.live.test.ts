@@ -120,7 +120,7 @@ it(
         id,
         'ask-with-compound-name',
         '帮我测「Rates Compound」这个 IDEA 组合。用 Rates Gateway 做目标，实际请求一次 GET /quote，核对 HTTP 是 200 且 JSON 的 rate 字段为数字 23。只读验收，先让我确认。',
-        { context: { page: 'project', params: { projectId: project.id } } },
+        { context: { page: 'project', params: { projectId: project.id } }, expectNoNativeApproval: true },
       );
       const names = turn.tools.map(({ tool }) => tool);
       const discovery = names.indexOf(`${MCP_ASSISTANT_TOOL_PREFIX}projects_modules`);
@@ -143,6 +143,7 @@ it(
         input: {
           projectId: project.id,
           functionalTest: {
+            writes: [],
             compoundSelection: {
               compoundId: `idea-compound:project:${GROUP_PATH}:${GROUP}`,
               fingerprint: expect.any(String),
@@ -175,6 +176,8 @@ it(
       const { body: report } = await t.call(functionalTestReportReadOp, { taskId });
       Object.assign(evaluation.facts, { task, snapshot, report });
       expect(task.status).toBe(TaskStatus.Review);
+      expect(task.functionalTest?.writes).toEqual([]);
+      expect((await t.call(listTasksOp, {})).body.items.map((item) => item.id)).toEqual([taskId]);
       const environment = snapshot.runs.at(-1)?.environment;
       expect(environment).toMatchObject({
         ready: true,
@@ -189,10 +192,11 @@ it(
         ]),
       });
       expect(new Set(environment?.services?.map(({ target }) => target)).size).toBe(2);
-      const action = snapshot.events.find(
+      const requests = snapshot.events.filter(
         ({ kind, detail }) => kind === 'action' && detail.method === 'GET' && detail.path === '/quote',
       );
-      expect(action).toBeDefined();
+      expect(requests).toHaveLength(1);
+      const [action] = requests;
       const evidence = snapshot.events.filter(
         ({ executionId, step }) => executionId === action?.executionId && step === action?.step,
       );

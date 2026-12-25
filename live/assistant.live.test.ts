@@ -7,12 +7,14 @@ import { localTime } from '../packages/server/src/modules/assistant/assistant.co
 import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { type AssistantEvaluation, startAssistantEvaluation } from './assistant-evaluation.ts';
+import { completedOperations } from './assistant-tool-evidence.ts';
 
 /** A-09: one real conversation with the assistant (07 §6), the free test model. */
 const PROJECT_NAME = '库存服务';
 const DAY_MS = 86_400_000;
 
 let evaluation: AssistantEvaluation;
+let projectId: string;
 
 beforeAll(async () => {
   evaluation = await startAssistantEvaluation('assistant');
@@ -24,7 +26,9 @@ beforeAll(async () => {
       cwd: repo,
     },
   );
-  await evaluation.t.call(createProjectOp, { repoPath: repo, name: PROJECT_NAME });
+  const created = await evaluation.t.call(createProjectOp, { repoPath: repo, name: PROJECT_NAME });
+  expect(created.status).toBe(201);
+  projectId = created.body.id;
   // opencode may take up to OPENCODE_START_TIMEOUT_MS to come up.
 }, 60_000);
 afterAll(() => evaluation.close());
@@ -46,7 +50,16 @@ describe('@live 应用助手', () => {
         `${MCP_ASSISTANT_TOOL_PREFIX}projects_list`,
       ]),
     );
-    const tomorrow = localTime(Date.now() + DAY_MS, Intl.DateTimeFormat().resolvedOptions().timeZone).date;
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(completedOperations(entries, 'get_current_time').map((c) => c.output)).toContainEqual(
+      expect.objectContaining({ date: localTime(Date.now(), zone).date, timeZone: zone }),
+    );
+    expect(completedOperations(entries, 'projects_list').map((c) => c.output)).toContainEqual(
+      expect.objectContaining({
+        items: expect.arrayContaining([expect.objectContaining({ id: projectId, name: PROJECT_NAME })]),
+      }),
+    );
+    const tomorrow = localTime(Date.now() + DAY_MS, zone).date;
     const [, month, day] = tomorrow.split('-').map(Number);
     expect(reply).toMatch(new RegExp(`${tomorrow}|${month}\\s*月\\s*${day}\\s*日|${month}/${day}`));
     expect(reply).toContain(PROJECT_NAME);

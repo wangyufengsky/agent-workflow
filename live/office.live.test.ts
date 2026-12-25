@@ -1,42 +1,33 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  ASSISTANT_CONVERSATIONS_DIR,
   ASSISTANT_DIR,
   ASSISTANT_FILES_DIR,
   ATTACHMENT_NAME_HEADER,
   type AttachmentDTO,
-  createConversationOp,
   createXlsxInputSchema,
-  getRuntimeOp,
+  getConversationOp,
   MCP_ASSISTANT_TOOL_PREFIX,
-  ServerEventType,
-  sendAssistantMessageOp,
-  type TranscriptEntry,
-  updateSettingsOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readDocx } from '../packages/server/src/modules/office/office.docx.ts';
 import { writeXlsx } from '../packages/server/src/modules/office/office.write.ts';
-import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
-import { waitForEvent } from '../packages/server/test/helpers/events.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { type AssistantEvaluation, startAssistantEvaluation } from './assistant-evaluation.ts';
+import { completedOperations, receivedBefore } from './assistant-tool-evidence.ts';
+import { attemptedWrites } from './unified-usage.ts';
 
 /** OF-07 (39 §14): a real model totals an Excel attachment with the sheet tools and writes a Word report. */
 const TURN_TIMEOUT_MS = 8 * 60_000;
 const REGIONS = ['华东', '华北', '华南'] as const;
 const ROWS = 300;
 
-let t: TestApp;
+let evaluation: AssistantEvaluation;
 
 beforeAll(async () => {
-  t = await createTestApp({ realOpencode: true });
-  await t.app.start(t.port);
-  const { body: runtime } = await t.call(getRuntimeOp, {});
-  if (runtime.status !== 'ready') throw new Error(`opencode is not ready: ${runtime.status}`);
-  await t.call(updateSettingsOp, { 'ai.defaultModel': TEST_MODEL });
+  evaluation = await startAssistantEvaluation('office');
 }, 60_000);
-afterAll(() => t.close());
+afterAll(() => evaluation.close());
 
 /**
  * More rows than the prompt's overview shows (its first 10 and last 2), so the totals can only come from the sheet
@@ -76,6 +67,7 @@ function amountsAfter(text: string, region: string): number[] {
 
 describe('@live Word 与 Excel', () => {
   it('助手用表格工具按区域汇总 Excel 附件，并把结果写成 Word 报告', async () => {
+    const { t } = evaluation;
     const { bytes, totals } = await salesWorkbook();
     const res = await t.request({
       method: 'POST',
@@ -89,45 +81,61 @@ describe('@live Word 与 Excel', () => {
     expect(res.statusCode).toBe(201);
     const attachment = res.json<AttachmentDTO>();
 
-    const { body: conversation } = await t.call(createConversationOp, {});
-    const idle = waitForEvent(
-      t.app.events,
-      ServerEventType.AssistantUpdated,
-      (c) => c.id === conversation.id && !c.busy,
-      TURN_TIMEOUT_MS,
+    const id = await evaluation.conversation('九月销售汇总');
+    const turn = await evaluation.turn(
+      id,
+      'report',
+      '按区域汇总附件里的金额，然后写一份 Word 报告，文件名用「九月销售报告.docx」，报告里列出每个区域的合计金额。',
+      { attachmentIds: [attachment.id], expectNoNativeApproval: true, timeoutMs: TURN_TIMEOUT_MS },
     );
-    await t.call(sendAssistantMessageOp, {
-      id: conversation.id,
-      text: '按区域汇总附件里的金额，然后写一份 Word 报告，文件名用「九月销售报告.docx」，报告里列出每个区域的合计金额。',
-      context: { page: 'home', params: {} },
-      attachmentIds: [attachment.id],
-    });
-    await idle;
-
-    const transcript = join(t.dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR, `${conversation.id}.jsonl`);
-    const entries: TranscriptEntry[] = (await readFile(transcript, 'utf8'))
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
+    const { body: outcome } = await t.call(getConversationOp, { id });
+    const entries = await evaluation.entries(id);
     const tools = entries.flatMap((e) => (e.kind === 'tool_call' ? [e.data.tool] : []));
     const files = entries.flatMap((e) => (e.kind === 'attachment' ? [e.data.path] : []));
     const errors = entries.filter((e) => e.kind === 'error');
-    const report = files.find((path) => path.endsWith('.docx'));
-    const text =
-      report === undefined
-        ? ''
-        : (await readDocx(await readFile(join(t.dataDir, ASSISTANT_DIR, ASSISTANT_FILES_DIR, conversation.id, report))))
-            .text;
+    const report = '九月销售报告.docx';
+    const doc = files.includes(report)
+      ? await readFile(join(t.dataDir, ASSISTANT_DIR, ASSISTANT_FILES_DIR, id, report))
+      : undefined;
+    const text = doc === undefined ? '' : (await readDocx(doc)).text;
     await mkdir(new URL('reports', import.meta.url), { recursive: true });
     await writeFile(
       new URL(`reports/office-${new Date().toISOString().replaceAll(':', '-')}.json`, import.meta.url),
-      JSON.stringify({ model: TEST_MODEL, tools, files, totals, report: text, errors }, null, 2),
+      JSON.stringify(
+        {
+          model: TEST_MODEL,
+          tools,
+          files,
+          totals,
+          report: text,
+          errors,
+          permissions: outcome.pendingPermissions.map((item) => item.permission),
+        },
+        null,
+        2,
+      ),
     );
 
+    expect(outcome.pendingPermissions).toHaveLength(0);
+    expect(outcome.pendingConfirmationIds).toHaveLength(0);
+    expect(attemptedWrites('create_docx', [{ role: 'main', attempts: turn.attempts }])).toEqual([]);
+    const [created] = completedOperations(turn.entries, 'create_docx');
+    if (!created) throw new Error('Missing Word creation receipt');
+    expect(created.input.file).toBe(report);
+    expect(created.output).toMatchObject({ file: report, size: doc?.length, lost: [] });
+    expect(
+      completedOperations(turn.entries, 'read_sheet', 'query_sheet').some(
+        (read) =>
+          receivedBefore(read, created) &&
+          read.input.attachment_id === attachment.id &&
+          read.output.attachment_id === attachment.id &&
+          read.output.sheet === '明细',
+      ),
+    ).toBe(true);
     expect(errors).toEqual([]);
     expect(tools.some((tool) => /(query|read)_sheet$/.test(tool))).toBe(true);
-    expect(tools).toContain(`${MCP_ASSISTANT_TOOL_PREFIX}create_docx`);
-    expect(report).toBeDefined();
+    expect(tools.filter((tool) => tool === `${MCP_ASSISTANT_TOOL_PREFIX}create_docx`)).toHaveLength(1);
+    expect(files).toEqual([report]);
     // Each region with its own total: the first amount after the region's name (digits grouped or not), somewhere.
     for (const [region, total] of Object.entries(totals)) expect(amountsAfter(text, region)).toContain(total);
   });

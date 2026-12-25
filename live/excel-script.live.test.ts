@@ -159,7 +159,7 @@ describe('@live 模型编写 Excel 脚本', () => {
             { id: first.id },
             { name: first.name, number: 2, excel: { structureOnly: true, written: 1, actions: [] } },
           ]);
-          expect(approvals.size).toBe(1);
+          expect([...approvals.values()]).toEqual([true]);
           for (const version of both) {
             const download = await t.request({ method: 'GET', url: `/tasks/${task.id}/artifacts/${version.id}/raw` });
             expect(download.statusCode).toBe(200);

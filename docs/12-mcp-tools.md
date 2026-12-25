@@ -2,7 +2,7 @@
 
 > 本文描述**执行 MCP**（`/mcp/exec`），供执行开发任务的 AI 会话使用。应用助手使用的**助手 MCP**（v1.1）见 [15-assistant.md](15-assistant.md)，两者令牌与权限隔离。助手记忆的提议工具仅在助手 MCP 提供，执行任务时不注入助手记忆。
 
-助手独立提供 `browser_readUrl`（明确地址、强制只读、文字与日志；整体读取最长 30 秒，超时为 `BROWSER_READ_FAILED`）、无参 `browser_read`（界面明确关联的用户预览）与 `previews_get/start/stop`（写操作仍须确认），不开放本页执行 MCP 的点击、输入和截图工具；契约见 [11 §13f](11-api.md#13f-页面预览v1329-4) 与 [29 §9](29-browser.md#9-应用助手)。用户页签的创建、导航、视口与绑定操作不对助手暴露，模型不能提供 tabId 来选择页面。
+助手通过 `app_tools` 按权限发现三类浏览器操作。明确网址用 `website` 的 `browser_readUrl`，强制只读并关闭临时页。已选任务预览或内置浏览器用 `browser`，`browser_read` 无参读取，打开、列出、切换、截图和交互各用独立操作。任务预览进程归 `preview`，启动、停止按写操作授权。执行 MCP 与助手的同名工具分别使用各自的目标和权限。详见 [11 §13f](11-api.md#13f-页面预览v1329-4)、[29 §9](29-browser.md#9-应用助手) 与第 16.4 节。
 
 应用助手可通过 `projects_update` 修改项目的 `acceptanceMode` 或 `checkCommand`。沿用项目更新的写操作确认规则。出现确认卡时会展示本次改动，省略的设置保留当前值。
 
@@ -228,6 +228,8 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
 
 ### 6.1 `get_task_context`
 
+正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具短名和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。开发版调试没有 `submission`，按首条消息指定的 `agent-workflow_submit_result` 提交。
+
 比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。比对的只读权限也适用于文档处理员编写报告以及服务器重启后的会话。清单确认后，`comparisonInput` 提供总行数、缺口和已选交易的确认内容及行号。报告阶段还提供各行规则对照及已运行的 `replayEvidence`。复测上下文通过 `comparisonStaticCommit` 标明沿用的静态证据。只有本交易至少有一个完整的双侧回放才接受 `replayed`。存在未忽略且超出容差的回放差异，或本交易有任何未完成的场景时，`replayed` 与 `same` 不能同时提交。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
 
 输入：`{}`
@@ -241,6 +243,7 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
   workspace: { path: string; branch: string; baseCommit: string };
   oldWorkspace?: { path: string; baseCommit: string }; // 仅比对任务，分离 HEAD 的老侧快照
   attempt: { kind: AttemptKind; seq: number; retryFeedback?: string };
+  submission?: { tool: string; allowed: string[] }; // 正式执行节点的提交工具短名及可用顶层字段
   askOnUncertainty: boolean;
   plan?: { version: number; summary?: string; nodes: Array<{ key; title; role; status; dependsOn; resultSummary? }> };
   node?: { key; title; role; instructions; acceptance: Acceptance; dependsOn: string[] };
@@ -588,6 +591,8 @@ export const submitPlanTool = defineMcpTool({
 
 `agent-workflow_get_submission_guide({})` 使用调用会话定位步骤。返回的 `tool` 是正式提交工具的短名，`required` 和 `allowed` 列出必填及可用字段，`parameters` 给出类型与用途，`omit` 列出本步骤应省略的结果字段。首次查询即可得到 `example`。参数校验拒绝保留原错误码和字段路径，同时返回 `guide.remove` 与可修改的示例。查询时可读取本次尝试最近一次拒绝；尝试结束时清除这条临时记录。模型可以继续修正提交。
 
+`submit_result` 的 `required` 按任务创建时保存的流程定义和当前节点确定。除 `summary` 外，性能诊断及其修订还要求 `performanceDiagnosis`，结构化交易清单、规则对照、比对报告及其修订还要求 `comparison`，声明 `reviewScope: 'diff'` 的内置版本比对审查及其修订还要求 `code_review`。同任务的核验验收清单不继承这些必填字段。旧版单节点文本比对仍只要求 `summary`。
+
 `submit_design_section` 的首次和纠错示例都使用当前尝试的目标。单章时给出实际 `sectionId`，不采信错误提交指定的章节。内置交易探索模板的流程章或唯一选中章演示 `transaction`、`diagram_ref` 和 `business_flow` 的同章引用。自定章按本章已保存的交易或当前尝试向本章提交的交易提供同类指引。拒绝后只记本次尝试的目标章标识，不缓存整章。无法再确认目标时保留原业务错误。文件和行号是示例，提交仍按本轮源码权限、文件归属及图关系校验。
 
 章节生成与重写使用 `aw-design-analysis` 的完整参数示例，示例中的路径和代码为虚构数据，提交时须替换为本轮核实的内容。源码范围与逐字引用错误在 `details.issues` 中按校验顺序合并，每次最多返回 8 条。每项给出参数位置 `path`、原因 `message`、授权路径 `relPath`、提交的 `lineStart`、`lineEnd` 及实际 `fileLineCount`。可通过指南的 `lastRejection.sourceIssues` 再次查询。回查旧工具输出失败时，按章节授权范围用 `grep` 定位、用 `read` 重读相关行，核准后重提完整章节。
@@ -619,7 +624,7 @@ export const submitPlanTool = defineMcpTool({
 | `test_ide_configurations` | 仅本地功能测试的准备节点可用。返回任务工作树或已登记项目中 `.run/*.run.xml`、`.idea/runConfigurations/*.xml` 和 `.idea/workspace.xml` 的 Java 运行配置，含主类、模块及可识别的 SDK。自定义环境变量或参数只返回需要核对的类别。 |
 | `test_environment_prepare` | 准备、恢复执行。连接任务授权的目标，返回运行标识及就绪结果。先用 `test_run_read` 读取已保存用例的 `requires`。本地可传任务级 `launch`，字段为工作区相对目录 `directory`、相对清单路径 `source`、服务脚本或 Spring Boot 目标 `script`、就绪路径 `readyPath` 及可选的 `profile`（test/qa，须与 Node 启动脚本声明一致，或在 Spring 中有相应的配置）。普通 Java 服务使用 `script: "java-main"` 并指定 `mainClass`，可指定 `javaVersion`（至少 8）及 Maven 的 `includeProvided`。服务可通过 PORT 或 JVM 系统属性 server.port 读取本轮端口。Gradle 使用模块 main 源集的运行时类路径，Maven 使用模块 classpath。准备节点可查阅 AGENTS.md、模块文档、构建声明、IDEA 启动配置及源码。运行器选择本地端口，完整 URL 仅连接建单时授权的地址。可提供 `checks`，每项包含 `key`、`path`、`expectedStatus`，`key` 须与用例引用一致。复测读取 `inheritedChecks`，执行器沿用原检查定义，在当前环境重新探测。本地复测重新验证原来的启动选择，并在修复工作区分配本轮地址；原入口改变时，准备节点可以明确选择新入口。依赖某项检查的用例以本轮 `environment.checks` 中该键的结果为准。 |
 | `test_case_run` | 执行。参数 `runId`、`caseId`、`version`、`executionId`。同一执行标识读取原结果。在请求路径与 JSON 请求体中可使用 `{{0.body.id}}` 引用同一用例之前的 HTTP 响应字段。 |
-| `test_run_read` | 所有功能测试步骤。可按 `runId`、`caseId`、`step` 或事件游标 `after` 读取已保存记录。复测的 `inheritedChecks` 返回原探测定义，当前轮次的就绪状态见 `environment.checks`。 |
+| `test_run_read` | 所有功能测试步骤。空对象 `{}` 读取本任务快照，包括还没有运行记录时的已保存用例。筛选项均可省略，只有获得实际运行编号才传 `runId`。可按 `runId`、`caseId`、`step` 或事件游标 `after` 读取已保存记录。复测的 `inheritedChecks` 返回原探测定义，当前轮次的就绪状态见 `environment.checks`。 |
 | `test_case_revise` | 执行。提供原版本、触发执行标识、原因和依据。可传完整新定义，也可指定零起始步骤的字段重命名或成功状态码纠正。可用 `contractPath` 引用已核实的本地基线内 JSON OpenAPI 3 契约。该契约能唯一证明的状态码或请求字段转写纠正可直接创建新版本，其余差异待确认。 |
 | `test_report_submit` | 报告。提供该轮全部已完成执行标识，另可附带逐项缺陷说明和未覆盖范围。证据、结论与计数由后端从已保存记录生成。 |
 

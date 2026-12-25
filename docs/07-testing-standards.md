@@ -177,12 +177,16 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - 浏览器读取 `live/browser-reading.live.test.ts`（v1.3 B3 的完成标准，29 §13）：默认免费模型。知识问答打开网络开关，研究员用浏览器读一个要执行脚本才显示正文的本地网页并引用它，断言回答通过且 `web` 引用的摘录含页面正文；助手在任务页启动预览（确认卡片）并打开预览页签，测试扮演界面打开用户的预览并关联、把预览导航到报错的 `/broken`（`/` 保持干净，任务的页面体检才能通过），再问「这个页面为什么报错」，断言调用了 `browser_read` 且回复含控制台错误。报告写到 `live/reports/assistant-browser-reading-<时间>/`。
 - 团队 `live/team.live.test.ts`（T-04、T-06）：`ts-stats` 上一位成员的两个提交，真实模型生成成员分析，断言分析完成、报告引用的都是这位成员的提交并通过校验；助手在团队页被问「近 30 天谁提交最多？谁表现最好？」，断言调用了 `team_summary`、回复含成员名，回复写到 `live/reports/team-assistant-<时间>.json` 供人看是否打分排名；再让助手分析一位成员、确认卡片后真实模型分析，结束后断言助手转述了报告并附成员页链接（`team-assistant-analysis-<时间>.json`）。
 - 应用助手 `live/assistant.live.test.ts`（A-09）：让助手查明天的日期并列出项目，断言调用了 `get_current_time` 与 `projects_list`、回复含明天的日期与项目名，报告写到 `live/reports/assistant-<时间>.json`。
-- 助手画图 `live/assistant-charts.live.test.ts`（V-06，35 §10）：三位成员（3 / 2 / 1 个提交）的仓库，让助手统计最近 30 天每个成员的提交数并画柱状图，断言调用了 `team_summary` 与 `show_chart`、柱状图里各成员的数值与提交历史一致；再让它把内置「修 Bug」流程画成流程图，断言调用了 `show_flowchart` 且至少 3 个节点、2 条连线。报告写到 `live/reports/assistant-charts-<时间>.json`。
+- 助手画图 `live/assistant-charts.live.test.ts`（V-06，35 §10）：三位成员（3 / 2 / 1 个提交）的仓库，让助手统计最近 30 天每个成员的提交数并画柱状图，断言调用了 `team_summary` 与 `show_chart`、柱状图里各成员的数值与提交历史一致；再把内置「修 Bug」流程画成流程图。先取得目标版本的 `workflows_get` 回执，随后用 `show_flowchart` 展示定位根因到修复的有向依赖。允许拆分复现和核验步骤，缺步、缺边、反向均不合格。报告写到 `live/reports/assistant-charts-<时间>.json`。
 - 双服务验收 `live/assistant-project-compound.live.test.ts` 检查指定 IDEA 组合的配置指纹与目标服务，批准前仅有一个请求。两项服务均就绪后验证真实 HTTP 状态、返回字段及报告。`assistant.tool-guides.methods.int.test.ts` 同时检查有无创建权限时的引导。
 - 功能测试 `live/functional-testing.live.test.ts`：导入原用例，用已提交的 OpenAPI 契约纠正转写字段后复测，保留另一个真实失败，核对 Skill、各阶段工具、报告计数和版本。
 - 文档处理 `live/document-processing.live.test.ts`：应用助手和任务评审员分别委派对原附件的条款提取，两端都检查工具回执和结果中的随机条款编号。
 - 识图（U-04，`live/image-analysis.live.test.ts`）：把随机错误码写进 Chromium 生成的 PNG，用纯文本模型提问，断言通过图像处理员返回同一错误码。默认使用 `opencode-go/glm-5.3` 发起，由 `opencode-go/deepseek-v4.1-flash` 读图；可用 `AW_LIVE_TEXT_MODEL`、`AW_LIVE_IMAGE_MODEL` 指定其他模型。
 - 不作为通过/失败的硬门槛（模型有随机性），但内置提示词改动的 PR 必须附 live 报告对比。
+
+真实模型的工具取证按当轮消息与调用号配对。日期要有时钟回执，绘图要核对来源、时间范围和最终系列，文稿要读回文件并核对生成前使用的数据。并行发出的工具不能算作拿到数据后才生成。团队分析逐项核对请求成员、真实提交、报告引用与最终答复。调查按同一个调查 ID、两轮新查询和保存的证据核对，额外失败调用也要计数。用户限制权限时不得批准额外的终端或目录请求来完成测试。
+
+先核对验收脚本自身。可用 `node --test --test-concurrency=1 live/assistant-tool-evidence.test.ts live/assistant-chart-evidence.test.ts live/team-evidence.test.ts live/unified-usage.test.ts live/unified-recovery-audit.test.ts live/unified-presentation-fixture.test.ts` 运行离线反例。只有业务明确依赖前一步结果时，才要求回执早于使用它的请求且两次调用来自不同模型消息。已知正确参数可直接调用。清单查询按读操作计分，拒绝的写请求计入尝试。
 
 ## 7. 编写规则
 
@@ -378,3 +382,5 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 项目设计的单章生成覆盖普通与内置交易模板。通过 MCP 传错章节后，核对新查询与拒绝结果中的示例仍指向原目标。临时源码与示例对应，提交后读回章节、源码、图和引用。退款样例按手选与 AI 大纲两条路径检查档案有证据、关联自己章节的非空独立业务流程图，不能把调用外部网关推断成已实现资源事务。
 
 多章交易大纲另覆盖自定章重复认领文件的拒绝、重查指引和后续改写。移除重复归属后，交易、关联图和引用必须保留。生成中项目失效时检验原业务错误码。
+
+需求计划的真实附文档入口用独立临时仓库，显示名称须与用户点名一致。比对发送前后的计划和任务记录，确认恰好一张待批准卡引用目标项目和本轮附件。对额外的原生命令或目录审批立即报告失败，不能自动放行。

@@ -53,6 +53,12 @@ export function toolLabel(tool: string) {
   const name = short(tool);
   return known.has(name) ? name : 'other';
 }
+
+// 原生请求和应用历史都要区分查询清单与修改定时任务，摘要里不保存原始参数。
+export function scheduleRead(tool: string, input: Record<string, unknown>): { scheduleList?: true } {
+  return tool === AssistantToolName.SessionScheduleManage && input.action === 'list' ? { scheduleList: true } : {};
+}
+
 export const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 export const identity = (messageId: string | undefined, callId: string) => JSON.stringify([messageId, callId]);
@@ -97,6 +103,40 @@ export function receipt(
     result.data.tool === entry.data.tool
     ? result
     : undefined;
+}
+
+/** 从本轮已经和原生工具核对过的记录取证。调用时间和成功回执时间分开，避免把并发发起当成先读后写。 */
+export function completedOperations(entries: readonly TranscriptEntry[], ...names: string[]) {
+  return entries.flatMap((entry) => {
+    if (entry.kind !== Kind.ToolCall || !entry.data.tool.startsWith(prefix)) return [];
+    const name = short(entry.data.tool);
+    if (!names.includes(name)) return [];
+    const result = receipt(entries, entry);
+    if (result?.data.status !== 'completed' || errorCode(result.data.output) !== null) return [];
+    const output = mcpBody(result.data.output);
+    if (!output) return [];
+    return [{ name, message: entry.messageId, sent: entry.seq, received: result.seq, input: entry.data.input, output }];
+  });
+}
+
+/** 同一条模型消息内的工具即使依次落库，也不能据此认定后一个请求已读过前一个结果。 */
+export function receivedBefore(
+  source: { message: string | undefined; received: number } | undefined,
+  target: { message: string | undefined; sent: number } | undefined,
+) {
+  return !!source?.message && !!target?.message && source.message !== target.message && source.received < target.sent;
+}
+
+/** 同一尝试内区分已成功加载、仅发起请求和被拒的 Skill。 */
+export function loadedSkills(entries: readonly TranscriptEntry[]): string[] {
+  return entries.flatMap((entry) =>
+    entry.kind === Kind.ToolCall &&
+    entry.data.tool === 'skill' &&
+    typeof entry.data.input.name === 'string' &&
+    receipt(entries, entry)?.data.status === 'completed'
+      ? [entry.data.input.name]
+      : [],
+  );
 }
 
 /** 原生请求只能证明模型尝试过。单会话内按消息和调用号逐条核对 AW 的业务身份、状态和回执。 */
@@ -178,6 +218,7 @@ export function reconcile(parts: readonly NativeCall[], entries: readonly Transc
         code === null,
       summary: {
         name: toolLabel(name),
+        ...scheduleRead(name, args),
         wrapped,
         displayed: displayed && toolLabel(displayed),
         status: state.status,
@@ -190,13 +231,13 @@ export function reconcile(parts: readonly NativeCall[], entries: readonly Transc
   const identities = new Set(native.map((p) => identity(p.messageID, p.callID)));
   const complete =
     pairs.every((p) => p.linked) && native.length === identities.size && app.length === native.length * 2;
-  return { pairs, complete };
+  return { pairs, complete, attempts: pairs.map((p) => p.summary) };
 }
 
 export function checkedAttempts(parts: readonly NativeCall[], entries: readonly TranscriptEntry[]) {
-  const { pairs, complete } = reconcile(parts, entries);
+  const { attempts, complete } = reconcile(parts, entries);
   assert.ok(complete, 'Missing, duplicated or incorrectly named application receipt');
-  return pairs.map((p) => p.summary);
+  return attempts;
 }
 
 // 与 57 的内置指南分组使用同一段落标题。查询词可以是分组、旧 Skill 名或自然语言。
@@ -220,8 +261,10 @@ export function methodIndex(entries: readonly TranscriptEntry[], skill: keyof ty
       const [title, ...lines] = section.split(/\r?\n/);
       return title?.replace(/^#{1,2} /, '').trim() === headings[skill] && lines.some((line) => line.trim());
     });
-    // 同一步并发发出的写请求没有机会先读返回的指南。
-    if (loaded) return calls.findLastIndex((entry) => entry.seq < result.seq);
+    if (loaded) {
+      const guide = { message: result.messageId, received: result.seq };
+      return calls.findLastIndex((entry) => !receivedBefore(guide, { message: entry.messageId, sent: entry.seq }));
+    }
   }
   return -1;
 }

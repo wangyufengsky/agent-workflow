@@ -108,6 +108,8 @@ it('去掉写权限后仍可读已有证据，不残留写操作、专员协议�
   expect(diagnosis.guide).not.toMatch(/tasks_(retry|timeline|list)|nodes_get|open_page/);
   const browser = guides.describe(SkillName.AssistantPreview, scope);
   expect(browser.guide).toContain('browser_read');
+  expect(browser.guide).toContain('logs.console');
+  expect(browser.guide).toMatch(/do not.*fetch/i);
   expect(JSON.stringify(browser)).not.toMatch(/assistant_actBrowser|browser_screenshot|previews_start|browser_open/);
   const sheet = guides.describe(SkillName.OfficeDocs, scope);
   expect(sheet.direct).toEqual([Tool.ReadAttachment]);
@@ -152,6 +154,7 @@ it('业务方法聚焦版本、双栏、验证与待授权结果', () => {
   expect(check(SkillName.AssistantCharts)).not.toMatch(/three (or more )?figures/);
   expect(check('task-create')).toMatch(/compoundSelection.*targetServiceId/);
   expect(check('task-create')).toContain('name workflows_list and args {}');
+  expect(check('task-create')).toMatch(/tasks_create.*selected workflow ID.*planner inspects/);
   expect(check('open_form')).toContain('skills.create');
   expect(check('open_form')).toContain('values.source');
   expect(check('open_form')).toContain('browserTest.writes');

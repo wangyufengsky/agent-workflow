@@ -129,10 +129,64 @@ it.each([
   ['给 S17 发原话并要求回复', 'session-followup'],
   ['每周跑一次', 'schedules'],
   ['按任务画个流程图', 'flowchart'],
+  ['git commit statistics log contributors', 'team'],
+  ['统计每个成员的提交数', 'team'],
+  ['git log', 'git-history'],
+  ['git commit history', 'git-history'],
+  ['只读这个网址，看标题和控制台错误', 'website'],
+  ['看看当前标签页的控制台', 'browser'],
+  ['selected preview tab console errors', 'browser'],
   ['整理今天的日报', 'workbench-reports'],
   ['查以前的排查笔记', 'workbench-daily'],
 ])('支持口语用途 %s', (query, name) => {
   expect(guides.search(query, all).items[0]?.name).toBe(name);
+});
+
+it('单查批量操作时区分附件与生成文件，由应用运行获批动作，不用命令行定位输入', () => {
+  const excel = guides.describe(AssistantToolName.RunExcelScript, all);
+  expect(excel.guide).toMatch(/attachment_id.*generated.*file/);
+  expect(excel.guide).toMatch(/app runs approved.*actions/i);
+  expect(excel.guide).toMatch(/not.*shell/i);
+  expect(excel.guide).toContain('checks.counts');
+});
+
+it('查看提交历史时可找到项目成员统计，但不会向无权读取团队数据的角色推荐', () => {
+  const full = guides.describe('git-history', all);
+  expect(full.guide).toContain('team_summary');
+  const counts = guides.search('team commits members contribution last 30 days', all).items[0];
+  expect(counts).toMatchObject({ name: 'team', description: expect.stringMatching(/team_summary.*project ID/i) });
+  expect(guides.describe('team_summary', all).guide).toContain('show_chart');
+  const stats = { ...all, visible: new Set(['team_summary']) };
+  expect(guides.describe('team_summary', stats).guide).not.toContain('show_chart');
+  const partial = { ...all, visible: new Set(['git_log']) };
+  expect(guides.describe('git-history', partial).guide).not.toContain('team_summary');
+  expect(guides.search('contributors', partial).items.map((item) => item.name)).not.toContain('team');
+});
+
+it('查工作流版本后可以直接发现画流程图的方法，获取步骤不主动绘图', () => {
+  expect(guides.describe('workflows', all).guide).toContain('show_flowchart');
+  const limited = { ...all, visible: new Set(['workflows_get']) };
+  expect(guides.describe('workflows', limited).guide).not.toContain('show_flowchart');
+});
+
+it('按网址取证与操作选中标签页可从搜索摘要区分，受限角色看不到未授权的入口', () => {
+  const search = 'browser open page read console errors';
+  const top = guides.search(search, all).items[0];
+  expect(top?.name).toBe('website');
+  expect(top?.description).toMatch(/read-only/i);
+  expect(top?.description).toMatch(/title/i);
+  expect(top?.description).toMatch(/console errors/i);
+  const website = guides.describe('website', all);
+  expect(website.tools.map((tool) => tool.name)).toEqual(['browser_readUrl']);
+  expect(website.guide).toContain('read-only');
+  expect(website.guide).not.toContain('browser_open');
+  const tab = { ...all, visible: new Set(['browser_read']) };
+  expect(guides.search(search, tab).items.map((item) => item.name)).not.toContain('website');
+  const selected = guides.describe('browser', tab);
+  expect(selected.tools.map((tool) => tool.name)).toEqual(['browser_read']);
+  expect(selected.guide).toContain('logs.console');
+  expect(selected.guide).toContain('logs.requests');
+  expect(selected.guide).toMatch(/do not.*fetch/i);
 });
 
 it('项目名、服务名和中文用途混搜可找到模块清单与验收入口，受限范围只返回可用能力', () => {

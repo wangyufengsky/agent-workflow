@@ -685,7 +685,7 @@ export function createAttachmentsService({
       const tool = (name: string) => (assistant ? `app_call for \`${name}\`` : `\`${toolPrefix}${name}\``);
       const script = canRunExcelScript ? tool(McpToolName.RunExcelScript) : undefined;
       const restricted = attachments.some(privateExcel)
-        ? `For structure_only Excel attachments only the declared structure is shared. Never ask for raw data via tools.${script ? ` Process locally with ${script} when available.` : ''}\n\n`
+        ? `For structure_only Excel attachments only the declared structure is shared. Never ask for raw data via tools.${script ? ` Use the supplied attachment_id with ${script}. Uploads are outside the conversation output directory.` : ''}\n\n`
         : '';
       const sheets = attachments.some((a) => a.format === AttachmentFormat.Xlsx && !privateExcel(a))
         ? `An Excel workbook (\`format="xlsx"\`) is shown as an overview: each sheet's range and size and its first and last rows, under column letters with row numbers on the left. Read more rows with ${tool(McpToolName.ReadSheet)}, and filter, group, total or sort the rows with ${tool(McpToolName.QuerySheet)} instead of reading them all; name cells like \`C17\`.${script ? ` For bulk row logic, cross-file joins and Skill actions use ${script} when available.` : ''}\n\n`

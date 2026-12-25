@@ -225,7 +225,13 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
       id: string,
       label: string,
       text: string,
-      options: { attachmentIds?: string[]; skillIds?: string[]; context?: AssistantPageRef } = {},
+      options: {
+        attachmentIds?: string[];
+        skillIds?: string[];
+        context?: AssistantPageRef;
+        expectNoNativeApproval?: boolean;
+        timeoutMs?: number;
+      } = {},
     ) {
       const afterSeq = (await entries(id)).at(-1)?.seq ?? 0;
       const previousTurnId = latestTurnId(evidenceDb, id);
@@ -234,7 +240,16 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
       try {
         await during(
           t,
-          () => {
+          (event) => {
+            if (
+              options.expectNoNativeApproval &&
+              event.type === ServerEventType.AssistantUpdated &&
+              event.data.id === id
+            ) {
+              const [request] = event.data.pendingPermissions;
+              if (request)
+                throw new Error(`Unexpected native permission before business approval: ${request.permission}`);
+            }
             const turnId = newUserTurnId(evidenceDb, id, previousTurnId);
             return turnId !== undefined && statusOf(evidenceDb, id, turnId) !== AssistantTurnStatus.Running;
           },
@@ -248,6 +263,7 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
             });
             expect(response.status, response.raw.body).toBe(200);
           },
+          options.timeoutMs,
         );
         const turnId = newUserTurnId(evidenceDb, id, previousTurnId);
         if (turnId === undefined) throw new Error('Expected the persisted user turn');

@@ -1,16 +1,21 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import {
+  AssistantTurnStatus,
   ATTACHMENT_NAME_HEADER,
   type AttachmentDTO,
+  abortAssistantOp,
   createConversationOp,
   createInitiativeOp,
   deliverInitiativePhaseOp,
   type InitiativeDetailDTO,
   InitiativeStatus,
   listConfirmationsOp,
+  listInitiativesOp,
+  listTasksOp,
   ServerEventType,
   sendAssistantMessageOp,
   TaskStatus,
+  updateProjectOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
@@ -90,6 +95,14 @@ describe('@live 需求计划的 AI 拆解', () => {
     '助手：附上需求文档说「拆成需求计划」，助手调用 initiatives_create 并带上附件，等用户确认',
     async () => {
       const projectId = await live.addProject('todo-web');
+      // 临时仓库用随机目录。相同夹具会登记成不同项目，必须让请求中的项目名能在列表里唯一定位。
+      const named = await live.t.call(updateProjectOp, { id: projectId, name: 'todo-web' });
+      expect(named.body).toMatchObject({ id: projectId, name: 'todo-web' });
+      const records = async () => ({
+        plans: (await live.t.call(listInitiativesOp, {})).body.items.map(({ id }) => id),
+        tasks: (await live.t.call(listTasksOp, {})).body.items.map(({ id }) => id),
+      });
+      const before = await records();
       const upload = await live.t.request({
         method: 'POST',
         url: '/attachments',
@@ -98,10 +111,10 @@ describe('@live 需求计划的 AI 拆解', () => {
       });
       const doc = upload.json<AttachmentDTO>();
       const { body: conversation } = await live.t.call(createConversationOp, {});
-      const idle = waitForEvent(
+      const outcome = waitForEvent(
         live.t.app.events,
         ServerEventType.AssistantUpdated,
-        (c) => c.id === conversation.id && !c.busy,
+        (c) => c.id === conversation.id && (c.pendingPermissions.length > 0 || (!c.busy && c.usage.turns > 0)),
         TASK_TIMEOUT_MS,
       );
       await live.t.call(sendAssistantMessageOp, {
@@ -110,10 +123,19 @@ describe('@live 需求计划的 AI 拆解', () => {
         context: { page: 'project', params: { projectId } },
         attachmentIds: [doc.id],
       });
-      await idle;
+      const state = await outcome;
+      if (state.pendingPermissions.length > 0) {
+        await live.t.call(abortAssistantOp, { id: conversation.id });
+        throw new Error(
+          `Unexpected native approval for an attached requirement: ${state.pendingPermissions[0]?.permission}`,
+        );
+      }
+      expect(state.usage.latest?.status).toBe(AssistantTurnStatus.Completed);
+      expect(await records()).toEqual(before);
 
       const { items } = (await live.t.call(listConfirmationsOp, { id: conversation.id })).body;
       expect(items.map((c) => c.operationId)).toEqual(['initiatives.create']);
+      expect(items[0]?.status).toBe('pending');
       expect(items[0]?.input).toMatchObject({ projectId, attachmentIds: [doc.id] });
     },
     TASK_TIMEOUT_MS,

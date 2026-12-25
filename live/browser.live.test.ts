@@ -4,6 +4,8 @@ import {
   AcceptanceCheckKind,
   getNodeOp,
   listPreviewSessionsOp,
+  MCP_TOOL_PREFIX,
+  McpToolName,
   TaskStatus,
   type TranscriptEntry,
   updateSettingsOp,
@@ -12,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SkillName } from '../packages/builtin/src/skills.ts';
 import { createChromiumHost } from '../packages/server/src/modules/browser/host.chromium.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { errorCode, loadedSkills } from './assistant-tool-evidence.ts';
 import { type LiveApp, outcome, startLiveApp, TASK_TIMEOUT_MS } from './live-app.ts';
 
 /**
@@ -38,21 +41,27 @@ afterAll(async () => {
 /** The browser tool calls in the task's transcripts, with whether each succeeded, and the skills loaded. */
 async function browserCalls(
   taskId: string,
-): Promise<{ calls: Array<{ tool: string; ok: boolean }>; skills: unknown[] }> {
+): Promise<{ calls: Array<{ tool: string; ok: boolean }>; skills: string[] }> {
   const dir = join(live.t.dataDir, 'runs', taskId);
   const calls: Array<{ tool: string; ok: boolean }> = [];
-  const skills: unknown[] = [];
+  const skills: string[] = [];
+  const submissions: string[] = [];
   for (const file of (await readdir(dir)).filter((f) => f.endsWith('.jsonl'))) {
     const entries: TranscriptEntry[] = (await readFile(join(dir, file), 'utf8'))
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line));
+    skills.push(...loadedSkills(entries));
     for (const e of entries) {
-      if (e.kind === 'tool_call' && e.data.tool === 'skill') skills.push(e.data.input.name);
-      if (e.kind !== 'tool_result' || !/^agent-workflow_browser_/.test(e.data.tool)) continue;
+      if (e.kind !== 'tool_result') continue;
+      if (e.data.tool === MCP_TOOL_PREFIX + McpToolName.SubmitResult)
+        submissions.push(errorCode(e.data.error ?? e.data.output) ?? e.data.status);
+      if (!/^agent-workflow_browser_/.test(e.data.tool)) continue;
       calls.push({ tool: e.data.tool.replace('agent-workflow_', ''), ok: e.data.status === 'completed' });
     }
   }
+  // 工作流可以在重试后成功，汇总所有尝试的拒绝码，保留首次未通过的成本。
+  console.log('Browser workflow submit_result receipts:', submissions);
   return { calls, skills };
 }
 
@@ -66,7 +75,6 @@ describe('@live 浏览器：改页面并在页面预览里验证', () => {
       await live.t.call(updateSettingsOp, { 'ai.defaultModel': model });
       const task = await live.runTask('feature', 'todo-web', REQUIREMENT);
       expect(outcome(task)).toEqual({ status: TaskStatus.Review, failure: null });
-
       const { calls, skills } = await browserCalls(task.id);
       // Frontend implementation and browser checks use separate skills within a general feature task.
       expect(skills).toContain(SkillName.FrontendDevelopment);

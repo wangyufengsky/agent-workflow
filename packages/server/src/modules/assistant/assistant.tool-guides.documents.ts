@@ -143,7 +143,7 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         AssistantToolName.RunExcelScript,
-        'Keep the entire transform in one inline function. Preserve row positions. Verify coverage and known labels with checks.counts, then publish a verified copy. Respect structure-only inputs. Never expose their values through messages, charts, sessions, native tools or another script. The verified receipt suffices.',
+        'Reference uploads by attachment_id. For generated workbooks, pass the returned file. The app runs approved Skill actions and their CLI commands. Do not use a shell to find inputs or run those commands. Keep the entire transform in one inline function. Preserve row positions. Verify coverage and known labels with checks.counts, then publish a verified copy. Respect structure-only inputs. Never expose their values through messages, charts, sessions, native tools or another script. The verified receipt suffices.',
       ],
     ],
     skill: [SkillName.OfficeDocs, 'Batch workbooks with'],
@@ -251,9 +251,9 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'browser',
-    description: 'Inspect and operate the selected browser or preview tab',
+    description: 'Read the selected browser or preview tab, inspect its console errors or interact with it',
     aliases:
-      '操作网页 点击 输入框 浏览器标签 切换标签 查看页面 页面内容 控制台 截屏 网页截图 选中元素 browser tabs screenshot click',
+      '操作网页 点击 输入框 浏览器标签 切换标签 当前页面 当前标签页 选中标签页 查看页面 页面内容 控制台 截屏 网页截图 选中元素 browser tabs screenshot click',
     tools: [
       AssistantToolName.OpenBrowser,
       AssistantToolName.BrowserTabs,
@@ -273,8 +273,8 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'website',
-    description: 'Read a web page by URL',
-    aliases: '网页阅读 打开链接 读网站 访问网址 网页内容 查看链接 website url webpage',
+    description: 'Read a rendered web page by URL in a read-only browser, including title, text and console errors',
+    aliases: '网页阅读 打开链接 读网站 访问网址 网址 网页内容 网页标题 标题 控制台错误 查看链接 website url webpage',
     tools: [readWebsiteOp],
     skill: [SkillName.AssistantPreview, 'Reading a website'],
   },

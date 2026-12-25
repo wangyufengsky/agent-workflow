@@ -10,6 +10,7 @@ import { comparisonInputSchema } from '../api/system-comparison.ts';
 import { functionalTestScopeSchema } from '../api/tasks.ts';
 import { McpToolName } from './names.ts';
 import { nodeHandoffOutputSchema } from './node-handoff.ts';
+import { submissionGuideOutputSchema } from './submission-guide.ts';
 
 export const getTaskContextInputSchema = z.object({});
 
@@ -46,6 +47,7 @@ export const getTaskContextOutputSchema = z.object({
   comparisonStaticCommit: z.string().optional(),
   oldWorkspace: z.object({ path: z.string(), baseCommit: z.string() }).optional(),
   attempt: z.object({ kind: attemptKindSchema, seq: z.number(), retryFeedback: z.string().optional() }),
+  submission: submissionGuideOutputSchema.pick({ tool: true, allowed: true }).optional(),
   askOnUncertainty: z.boolean(),
   plan: z
     .object({

@@ -147,13 +147,18 @@ describe('核验验收清单步骤（31 §2.2，Q-02）', () => {
     expect(refused?.result).toMatchObject({ code: ErrorCode.RequirementResultsInvalid });
 
     // Every step reads the checklist the work is accepted against.
-    const context = t.fake.toolCalls.find((c) => c.name === 'get_task_context')?.result as { requirements: unknown };
-    expect(context.requirements).toMatchObject([
-      { title: '按订单号搜索', verification: 'ai_review' },
-      { title: '单元测试通过', verification: 'command' },
-      { title: '能构建', verification: 'command' },
-      { title: '窄窗口可用', verification: 'manual' },
-    ]);
+    const context = t.fake.toolCalls.find((c) => c.name === 'get_task_context')?.result;
+    expect(context).toMatchObject({
+      submission: { tool: 'submit_result', allowed: expect.arrayContaining(['requirement_results']) },
+    });
+    expect(context).toMatchObject({
+      requirements: [
+        { title: '按订单号搜索', verification: 'ai_review' },
+        { title: '单元测试通过', verification: 'command' },
+        { title: '能构建', verification: 'command' },
+        { title: '窄窗口可用', verification: 'manual' },
+      ],
+    });
 
     const { body: view } = await t.call(getRequirementsOp, { id: task.id });
     expect(statuses(view)).toEqual([

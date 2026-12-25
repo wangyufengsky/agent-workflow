@@ -37,7 +37,6 @@ import {
   calls,
   historyCalls,
   observedSteps,
-  requestSummary,
   scoreRequests,
   specialistUsage,
   toolOutcome,
@@ -165,7 +164,7 @@ function observer(
     assert.ok(row && sessionId === row.session, 'Session owner changed before cost accounting');
     const { steps, tools } = sessionId ? await readUsage(sessionId, directory) : { steps: [], tools: [] };
     const entries = transcript(t, chat.id);
-    const { pairs, complete } = reconcile(tools, entries);
+    const { pairs, complete, attempts } = reconcile(tools, entries);
     return {
       role: chat.id === parent ? 'main' : 'peer',
       agent: chat.agent?.role ?? 'assistant',
@@ -182,7 +181,7 @@ function observer(
         .map(({ args }) =>
           args.projectId === undefined ? 'omitted' : args.projectId === chat.projectId ? 'bound' : 'other',
         ),
-      attempts: pairs.map(requestSummary),
+      attempts,
       projected: complete,
       status: chat.usage.latest?.status,
       steps,

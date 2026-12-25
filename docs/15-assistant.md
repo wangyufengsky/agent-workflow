@@ -60,6 +60,10 @@ opencode 1.19 的已有会话目录不能通过发送参数或 fork 改变。迁
 - 清单不读取界面偏好。助手会话实际可用的工具仍受角色、工作区、项目和已有授权限制。读到工具名不代表可以执行，调用时仍检查会话范围与风险。
 - `settings.update` 的 `assistant.alwaysAllow`、`opencode.binaryPath`、`ai.bashPolicy`、`worktree.rootDir`、`browser.sites`（网站规则，29 §5.4）不进入 schema（D65）。
 
+消息附带的日期说明发送时点。回答当地日期和时间时，按需调用 `get_current_time` 读取应用时钟。需要查找业务数据或绘图时，先在目录核对可用操作。进入审批或等待调查结果后停止当前调用，按原会话接收后续结果。
+
+浏览器相关操作在 `app_tools` 分开检索。按网址只读渲染后的标题、正文和控制台错误用 `website`。读取或操作当前页用 `browser`。查看或管理任务预览进程用 `preview`。网址临时页不会成为会话的当前页，查看网址不授予交互权限。
+
 另有少量助手专用工具（`assistant.helpers.ts`，输入输出 schema 在 `shared/contracts/mcp/assistant-tools.ts`）：
 
 | 工具 | 风险 | 说明 |
@@ -67,7 +71,7 @@ opencode 1.19 的已有会话目录不能通过发送参数或 fork 改变。迁
 | `memory_create` | critical | `{ scope: personal \| project, content }`。后端从会话解析项目；通用会话提议项目记忆返回 `VALIDATION_FAILED`，会话项目已删除返回 `PROJECT_NOT_FOUND`。完全访问直接返回保存结果，其余档位逐条确认后保存。 |
 | `get_current_time` | read | `{ now, date, weekday, timeZone, utcOffset }`：用户所在时区（后端进程的系统时区）的当地时间 |
 | `get_app_status` | read | `{ runtime, uiMode, projects, activeTasks, blockingInbox }`（`blockingInbox` 同徽标，不含待合并，D119） |
-| `browser_read` | read | 严格空参数；只读当前对话由界面绑定的「我的预览」文字、地址、视口和错误日志；无关联或预览失效为 `BROWSER_NOT_OPEN`，不能用任务或 tab 参数猜测当前页。整体最多 30 秒，超时为 `BROWSER_READ_FAILED`，保留用户页与关联（29 §9） |
+| `browser_read` | read | 严格空参数。优先读取当前对话绑定的任务预览，未绑定时读取关联的内置浏览器页或当前活动页。返回地址、视口、文字和错误日志。没有可用页面时返回 `BROWSER_NOT_OPEN`。不能传任务或 tab 参数猜测当前页。整体最多 30 秒，超时为 `BROWSER_READ_FAILED`，保留用户页与关联（29 §9） |
 | `open_page` | read | `{ page: AssistantPage, params }`（各页面需要的参数为 `ASSISTANT_PAGE_PARAMS`）→ SSE `assistant.navigate`，界面在面板旁跳转；`task_preview` 是任务页的预览页签（`?view=preview`，v1.3 B3，29 §2.6），用户在那里时消息带的当前页面也是它，助手启动预览后用它把用户带过去 |
 | `open_form` | read | `{ form: AssistantForm, values }` → SSE `assistant.open_form`；`values` 按该表单所提交操作的助手输入（不含凭据字段）的 partial 校验，带凭据字段 `VALIDATION_FAILED`；`workflows.fromPlan` 要求任务 ID 与计划版本，`initiativeTemplates.fromInitiative` 要求需求计划 ID |
 | `show_chart` / `show_flowchart` | read | 在对话里画图（35，D138）：统计图（`bar` / `line` / `pie`，类别 + 系列）或流程图（节点与连线，允许回环）；输入为 strict 对象，跨字段规则与上限见 35 §3，不合规为 `VALIDATION_FAILED`（issues 带 `path` 与改法）；通过后写消息流 `chart` 条目（10 §3）并返回 `{ shown: true }`；界面在消息流中渲染为图（§6.1） |
@@ -254,6 +258,8 @@ server/src/modules/assistant/
 ## 10. 待实施：统一附件与清单
 
 按 [30](30-attachments.md) / [31](31-requirements-checklist.md) 接入。U-02 已实现：发送消息可带 `attachmentIds`，附件内容放进这条消息、消息流记下附件名；`read_attachment` 只能读当前对话的附件；删除对话释放引用。用户消息的附件与现有「助手生成的文件」是不同记录。创建任务时可以带上对话里的附件（U-03）：只接受本对话的附件，确认卡列出文件名。
+
+跨会话提供路径或附件 ID 不会授予读取权。环境说明提示模型，在用户明确不追加授权时应解释边界，避免发起需要额外权限的动作。实际读取仍由会话目录、原生权限检查和附件归属约束。
 
 助手可以帮用户拆验收要求，经确认卡创建带清单的任务或替换清单（write 确认），也可以请求重新核验；逐项人工结论不向助手曝光。交付确认卡列出未满足的必需项。
 

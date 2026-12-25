@@ -281,6 +281,8 @@ it('T-11 前端修改的首次拒绝列出所有无关字段，读取指引后�
     summary: '已添加今日路线',
     changes: [{ path: 'index.html', description: '显示三个停靠点' }],
     requirement_results: [],
+    comparison: { stage: 'compare_report', rows: [] },
+    performanceDiagnosis: { candidates: [], additionalData: [], experiments: [] },
     code_review: { scope: { kind: 'diff', from: 'a'.repeat(40), to: 'b'.repeat(40) }, findings: [] },
   };
   const first = await callTool(mcp, 'submit_result', { ...bad, ...auth });
@@ -288,7 +290,7 @@ it('T-11 前端修改的首次拒绝列出所有无关字段，读取指引后�
     code: ErrorCode.RequirementResultsInvalid,
     guide: {
       tool: 'submit_result',
-      remove: expect.arrayContaining(['code_review', 'requirement_results']),
+      remove: expect.arrayContaining(['code_review', 'requirement_results', 'comparison', 'performanceDiagnosis']),
       example: { summary: bad.summary },
     },
   });
@@ -307,7 +309,7 @@ it('T-11 前端修改的首次拒绝列出所有无关字段，读取指引后�
     required: ['summary'],
     example: { summary: bad.summary },
     lastRejection: { code: ErrorCode.ValidationFailed, fields: ['handoff'] },
-    omit: expect.arrayContaining(['code_review', 'requirement_results']),
+    omit: expect.arrayContaining(['code_review', 'requirement_results', 'comparison', 'performanceDiagnosis']),
   });
   const fixed = (first.body.guide as { example: Record<string, unknown> }).example;
   const revised = taskReaches(t, 'review');
