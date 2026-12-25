@@ -67,6 +67,12 @@ it('模块取证只引导有权限的会话按清单的 Git 版本读取文件',
   }
 });
 
+it('核对固定版本的文件和目录时，分组与单项说明都标明按基准提交取证', () => {
+  for (const query of ['git-files', 'git_tree', 'git_file']) {
+    expect(guides.describe(query, mixed).guide, query).toMatch(/ref.*revision.*baseline.*commit SHA/i);
+  }
+});
+
 it('所有主会话内置方法使用当前注册定义，组外直连也有唯一入口', () => {
   for (const name of ASSISTANT_SKILLS) {
     const result = guides.describe(name, mixed);

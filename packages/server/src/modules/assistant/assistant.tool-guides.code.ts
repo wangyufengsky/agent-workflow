@@ -124,7 +124,7 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
         getProjectModulesOp,
         [
           'For a named module or IDEA service group, use the current runnable configuration IDs and fingerprint. For a compound use the selected target service. Report blocked or ambiguous configurations before starting anything.',
-          'For missing endpoint details use git_file with ref set to the catalog baseline and path from the module evidence list. Shell and local file reads may see a different version.',
+          'For missing endpoint details use git_file with ref set to the catalog baseline commit SHA and path from the module evidence list. Shell and local file reads may see a different version.',
           FUNCTIONAL_TASK_GUIDE,
         ].join('\n'),
       ],
@@ -176,7 +176,11 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Browse files at a Git revision',
     aliases: '目录树 历史文件 查看源码 老版本文件 指定提交文件 tree file revision',
     tools: [gitTreeOp, gitFileOp],
-    fields: { id: 'project ID', ref: 'Git revision', path: 'repository-relative path' },
+    fields: {
+      id: 'project ID',
+      ref: 'Git revision. For a pinned baseline use its exact commit SHA even if the branch is known',
+      path: 'repository-relative path',
+    },
   },
   {
     name: 'git-commit',
