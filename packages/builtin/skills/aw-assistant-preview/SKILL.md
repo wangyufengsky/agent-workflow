@@ -24,9 +24,9 @@ When it fails:
 
 `agent-workflow-app_browser_read` (no arguments) reads the preview tab the user has open in this conversation's context: its address, the page text, console errors and failed requests. It fails with `BROWSER_NOT_OPEN` when no preview tab is open (or it was closed or the preview stopped); then ask the user to open it, or open it yourself as above, and read again.
 
-To explain an error:
+To explain an error in the selected tab, use the returned logs. Do not fetch its URL again. A separate request cannot show the user's console.
 
-- Quote the console error or the failed request (method, address, status) the result shows; do not paraphrase it away.
+- Quote the exact error from `logs.console` or `logs.exceptions` and the failed method, URL and status from `logs.requests`. Distinguish observed failures from suspected causes.
 - Name what it points to: an exception's file and line, a request to an address that does not exist (404), a server error (500, look at the preview's log with `previews_get`), a request blocked by the browser.
 - Connect it to the task: the page runs the task's code. When the task waits for review, offer to send it back with the quoted error (`agent-workflow-app_tasks_requestChanges`); for a failed or stuck task, look at the task as the skill `aw-task-diagnosis` says.
 

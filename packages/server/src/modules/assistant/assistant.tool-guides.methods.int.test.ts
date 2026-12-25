@@ -108,6 +108,8 @@ it('去掉写权限后仍可读已有证据，不残留写操作、专员协议�
   expect(diagnosis.guide).not.toMatch(/tasks_(retry|timeline|list)|nodes_get|open_page/);
   const browser = guides.describe(SkillName.AssistantPreview, scope);
   expect(browser.guide).toContain('browser_read');
+  expect(browser.guide).toContain('logs.console');
+  expect(browser.guide).toMatch(/do not.*fetch/i);
   expect(JSON.stringify(browser)).not.toMatch(/assistant_actBrowser|browser_screenshot|previews_start|browser_open/);
   const sheet = guides.describe(SkillName.OfficeDocs, scope);
   expect(sheet.direct).toEqual([Tool.ReadAttachment]);

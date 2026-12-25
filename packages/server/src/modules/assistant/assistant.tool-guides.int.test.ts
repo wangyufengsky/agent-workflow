@@ -182,7 +182,11 @@ it('按网址取证与操作选中标签页可从搜索摘要区分，受限角�
   expect(website.guide).not.toContain('browser_open');
   const tab = { ...all, visible: new Set(['browser_read']) };
   expect(guides.search(search, tab).items.map((item) => item.name)).not.toContain('website');
-  expect(guides.describe('browser', tab).tools.map((tool) => tool.name)).toEqual(['browser_read']);
+  const selected = guides.describe('browser', tab);
+  expect(selected.tools.map((tool) => tool.name)).toEqual(['browser_read']);
+  expect(selected.guide).toContain('logs.console');
+  expect(selected.guide).toContain('logs.requests');
+  expect(selected.guide).toMatch(/do not.*fetch/i);
 });
 
 it('精确查原直连名只返回可达短名，不接受执行端、控制入口和其他服务命名', () => {
