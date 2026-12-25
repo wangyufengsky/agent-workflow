@@ -461,10 +461,16 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     return { ...plan, context: continuationContext(entries, repo.findContinuation(c.id)?.handoffText).text };
   }
 
+  function assertDeliveryActive(state: Live) {
+    if (state.stopping || !opencode.isConnected())
+      throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission');
+  }
+
   // 首次绑定只更换底层运行目录。原对话和用户偏好保留，原生会话和目录授权不复用。
   async function startDevelopment(c: Conversation, proposal: DevelopmentProposal) {
     const state = liveOf(c.id);
-    const workspace = await development.createWorkspace(proposal);
+    // 等待仓库锁期间可能已停止。创建前检查，已开始的 Git 操作仍正常完成并绑定。
+    const workspace = await development.createWorkspace(proposal, async () => assertDeliveryActive(state));
     repo.updateConversation(c.id, {
       projectId: proposal.projectId,
       workspaceId: workspace.id,
@@ -1064,9 +1070,14 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     development.writes.clear();
     for (const [id, state] of live) {
       state.permissions.clearPending();
-      if (!state.busy) continue;
+      if (!state.busy && !state.preparingDelivery) continue;
       // 忙碌时已入队的唤醒不能再等原轮结束，重连后从待发队列恢复。
       if (repo.pendingMessages(id).some((m) => m.kind !== 'app' && m.kind !== 'context')) offlineWakes.add(id);
+      // 准备交付时还未占用模型名额，重连也不能继续执行断线前的确认。
+      if (state.preparingDelivery) {
+        state.stopping = true;
+        continue;
+      }
       slots.cancel(id);
       state.queued = false;
       state.busy = false;
@@ -1951,8 +1962,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             deps.projects.getRepository(workspace.projectId).repoPath,
             deliverySource,
           );
-          if (state.stopping || !opencode.isConnected())
-            throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission');
+          assertDeliveryActive(state);
           deliveryAtStart = prepared;
         } finally {
           delete state.preparingDelivery;
