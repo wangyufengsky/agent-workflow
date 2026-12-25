@@ -713,6 +713,7 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
 
   return {
     get: (id: string): AttemptDTO => toDto(mustFind(id)),
+    assertTaskCheckout: state.assertCheckout,
     /** The project the attempt's session works in (none for debug attempts and PPTs without a project). */
     projectOf: (id: string): string | null => mustFind(id).projectId,
     /** Summaries of several attempts at once (a list page), by id. */

@@ -7,6 +7,7 @@ import {
   readOfficeFileOutputSchema,
 } from '@aw/shared';
 import { locateRepoFile } from '../../../core/repo-files.ts';
+import type { AttemptsService } from '../../attempts/index.ts';
 import type { KnowledgeService } from '../../knowledge/index.ts';
 import type { Office } from '../../office/index.ts';
 import { defineMcpTool } from '../mcp.registry.ts';
@@ -16,7 +17,7 @@ import { defineMcpTool } from '../mcp.registry.ts';
  * is relative to the session's working directory (the task's worktree, the project), checked as a project file
  * snapshot is: inside it, not through a link out of it, not in `.git`.
  */
-export const readOfficeFileTool = (office: Office, knowledge: KnowledgeService) =>
+export const readOfficeFileTool = (office: Office, knowledge: KnowledgeService, attempts: AttemptsService) =>
   defineMcpTool({
     name: McpToolName.ReadOfficeFile,
     description:
@@ -31,7 +32,11 @@ export const readOfficeFileTool = (office: Office, knowledge: KnowledgeService) 
     input: readOfficeFileInputSchema,
     output: readOfficeFileOutputSchema,
     async handler(input, { attempt }) {
-      if (attempt.kind === AttemptKind.Research) knowledge.assertProjectFilesAllowed(attempt);
+      const check = () => {
+        if (attempt.kind === AttemptKind.Research) knowledge.assertProjectFilesAllowed(attempt);
+        else attempts.assertTaskCheckout(attempt);
+      };
+      check();
       const file = await locateRepoFile(attempt.directory, input.path);
       if (typeof file === 'string') {
         throw new AppError(ErrorCode.AttachmentSourceInvalid, `${input.path} cannot be read`, {
@@ -39,6 +44,9 @@ export const readOfficeFileTool = (office: Office, knowledge: KnowledgeService) 
           reason: file,
         });
       }
-      return office.readFile(file.real, { ...input, path: file.relativePath });
+      const content = await office.readFile(file.real, { ...input, path: file.relativePath });
+      // 定位和读取都要跨过异步等待，不能把替代检出的内容返回给会话。
+      check();
+      return content;
     },
   });

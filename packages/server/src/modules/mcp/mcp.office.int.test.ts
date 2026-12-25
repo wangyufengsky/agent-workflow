@@ -10,13 +10,18 @@ import {
   McpToolName,
   OPENCODE_AGENT_NAME,
   RoleBaseAgent,
+  ServerEventType,
+  TranscriptEntryKind,
 } from '@aw/shared';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo } from '../../../test/helpers/git.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
+
+import { createTask } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
 let mcp: Client;
@@ -100,6 +105,30 @@ describe('read_office_file（39 §7.3）', () => {
       text: '## 工作表「汇总」（A5:B7）\n\n| 行 | A | B |\n| --- | --- | --- |\n| 5 | 华南 | 700 |\n| 6 | 合计 | 2791.5 |\n| 7 | 备注：金额含税 \\| 单位元 |  |',
       next_range: null,
     });
+  });
+
+  it('正式任务只读当前登记的检出，不能在同一会话里读取后来切换的分支', async () => {
+    const path = '需求.docx';
+    const repo = await createTestRepo({ files: { [path]: await fixture('report.libreoffice.docx') } });
+    const { body: project } = await t.call(createProjectOp, { repoPath: repo.path });
+    const marker = '读取资料';
+    t.fake.enqueue(script().text(marker).hang());
+    const started = waitForEvent(t.app.events, ServerEventType.AttemptTranscript, ({ entries }) =>
+      entries.some((entry) => entry.kind === TranscriptEntryKind.Text && entry.data.text === marker),
+    );
+    const task = await createTask(t, { projectId: project.id, workflow: 'feature' });
+    const { attemptId } = await started;
+    const attempt = t.app.services.attempts.get(attemptId);
+    const read = () =>
+      callTool(mcp, McpToolName.ReadOfficeFile, { [MCP_SESSION_ARG]: attempt.opencodeSessionId, path });
+    expect((await read()).body.text).toContain('| order_id | string | 订单号 |');
+
+    await repo.git('-C', attempt.directory, 'switch', '-c', 'another');
+    expect(await read()).toMatchObject({ isError: true, body: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+    const tree = t.app.services.worktrees.findByTask(task.id);
+    if (!tree) throw new Error('Missing task checkout');
+    await repo.git('-C', attempt.directory, 'switch', tree.branch);
+    expect((await read()).body.text).toContain('| order_id | string | 订单号 |');
   });
 
   it('不是 Word / Excel、在工作目录外、经链接指到外面时拒绝；只给读项目的会话', async () => {

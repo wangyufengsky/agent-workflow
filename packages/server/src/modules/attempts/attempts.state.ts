@@ -161,7 +161,7 @@ export function createAttemptState({
     return attempt;
   }
 
-  function assertCheckout(attempt: Attempt) {
+  function assertCheckout(attempt: Pick<AttemptDTO, 'taskId' | 'kind' | 'directory'>) {
     // 只读委派有独立的冻结快照目录，其他正式任务尝试必须仍处于原任务检出。
     if (attempt.taskId !== null && attempt.kind !== AttemptKind.Delegation)
       assertTaskDirectory(attempt.taskId, attempt.directory);
