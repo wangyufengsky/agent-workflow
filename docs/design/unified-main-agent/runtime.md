@@ -118,7 +118,7 @@ U2 在业务操作入口复用 [57C 的目标解析](workspaces.md)，使工作�
 | 文稿 | 文稿操作说明，专员另有制作协议 | `decks_list / get / updateSlide / reviseSlides` |
 | 表格 | [aw-office-docs](../../../packages/builtin/skills/aw-office-docs/SKILL.md) 中相关部分 | `read_sheet / query_sheet / run_excel_script` |
 
-**切换边界。** U2 仅在试验会话将 Git 审查方法转到 `app_tools`，同一意图只展示一处。复合包中的设计能力仍可达。U3 在普通、绑定项目、Build 与授权子会话一次切换原主会话的 11 个内置 Skill，移除其原生重复目录。内置指南可以指向仍然直连的工具，业务操作按证据分批迁移，不能为切目录强行迁移 254 项执行路径。正式工作流与专业审查员继续用各自的原生 Skill。用户包沿用 `user_skill` 的固定版本、分页、文件和动作。内置旧指南里写死的原生工具名随入口同步改写。
+**切换边界。** U2 在试验会话将 Git 审查方法转到 `app_tools`。U3 一次切换原有 11 个主会话内置 Skill 的发现入口，保留复合包中的设计能力，移除原生重复目录。个人工作台后续增加 1 个方法和 17 项操作。普通、项目、Build 和有权的下级会话从同一目录取获准的方法与业务工具，内置指南也可以引用直连工具。[57D](tool-scopes.md) 对照现有 271 项业务短名。正式工作流与专业审查员继续用各自的原生 Skill。用户包沿用 `user_skill` 的固定版本、分页、文件和动作。内置旧指南里写死的原生工具名随入口同步改写。
 
 个人工作台另用 `aw-workbench` 关联日常记录、笔记和报告三组按需操作。它们聚合个人资料，不属于项目授权。项目委派的搜索、方法、手选和调用均按委派范围裁剪。主会话选择项目后仍可使用，写入沿用角色和操作审批。详见 [58 §6](../../58-personal-workbench.md)。
 
@@ -184,7 +184,7 @@ U2 在业务操作入口复用 [57C 的目标解析](workspaces.md)，使工作�
 
 ### 工具名只在后端还原一次
 
-提议把应用工具注册与 OpenCode 消息投影共用的名称解析放到 `assistant.tool-identity.ts`。保留原生 transcript 和 `callId`，在 AW 事件、确认、历史、搜索与用量投影前关联同一个已验证的调用。真实操作以服务端注册匹配和实际接收记录为准，不能仅凭模型传入的 `args.name` 认定业务成功。
+[助手工具入口](../../../packages/server/src/modules/assistant/assistant.tools.ts) 校验业务短名与输入，[会话服务](../../../packages/server/src/modules/assistant/assistant.service.ts) 登记本次调用，[原生消息投影](../../../packages/server/src/modules/opencode/opencode.tool-projection.ts) 按对话、原生会话和调用号关联已验证的业务身份。保留原生 transcript 和 `callId`，在 AW 事件、确认、历史、搜索与用量投影前关联同一个已验证的调用。真实操作以服务端注册匹配和实际接收记录为准，不能仅凭模型传入的 `args.name` 认定业务成功。
 
 | 环节 | 处理 |
 | --- | --- |
@@ -193,7 +193,7 @@ U2 在业务操作入口复用 [57C 的目标解析](workspaces.md)，使工作�
 | 提示与专用消费者 | [交付说明](../../../packages/server/src/modules/assistant/assistant.delivery.ts)根据本轮曝光生成准确调用指引，[知识检索](../../../packages/server/src/modules/assistant/assistant.search.ts)消费投影后的真实名。[编辑插件](../../../packages/opencode-plugin/src/edits.ts)仍按原生编辑事件采集。依赖原生钩子的 user_skill 等保留直连直至等价验证 |
 | 界面与插件 | Web、桌面、桥接插件均不自行解析通用入口。需要真实业务名的能力从已验证事件读取。插件前置钩子必须提前知道工具身份且无法复用投影时先留直连。原始名仅用于协议关联和诊断 |
 
-**接入位置。** 在 [assistant.service.ts 的 onEvent](../../../packages/server/src/modules/assistant/assistant.service.ts) 中，应用工具事件进入 `state.view.toEntries`、`record` 和 `onToolEvent` 前做一次规范化。业务执行入口提供校验后的映射，原生事件本身不改写。投影采用现有完整工具名和原工具参数形状。对已持久化的条目直接读取，断线补齐缺失事件沿用相同映射。压缩时检查 [opencode.compaction-batches.ts](../../../packages/server/src/modules/opencode/opencode.compaction-batches.ts) 对原始工具与结果的配对，保留模型协议要求的调用名和 ID。
+**接入位置。** 会话服务的 `onEvent` 交给 `appProjection.project` 处理工具事件。原生运行事件早到或晚到都沿用已核实的登记，由 `recordEvent` 统一送往 `state.view.toEntries`、`record` 和 `onToolEvent`。直接工具照常投影。确认与授权按实际操作判断，原生协议仍保留外层调用。历史记录可阻止重放，不能恢复旧权限。压缩时检查 [opencode.compaction-batches.ts](../../../packages/server/src/modules/opencode/opencode.compaction-batches.ts) 对原始工具与结果的配对，保留模型协议要求的调用名和 ID。
 
 一条审查操作应在 [工具标签](../../../apps/web/src/features/assistant/tool-label.ts)、[消息卡识别](../../../apps/web/src/features/assistant/message-list.tsx)、[工具行](../../../apps/web/src/features/assistant/tool-row.tsx) 和[专员历史](../../../packages/server/src/modules/assistant/assistant.specialists.ts)中显示为同一个业务动作。验证流式、历史分页、重启恢复和搜索结果。附件、图表、Excel、开发方案和委派等按名渲染的工具必须另验专属卡片。
 

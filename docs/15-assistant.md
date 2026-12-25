@@ -60,6 +60,8 @@ opencode 1.19 的已有会话目录不能通过发送参数或 fork 改变。迁
 - 清单不读取界面偏好。助手会话实际可用的工具仍受角色、工作区、项目和已有授权限制。读到工具名不代表可以执行，调用时仍检查会话范围与风险。
 - `settings.update` 的 `assistant.alwaysAllow`、`opencode.binaryPath`、`ai.bashPolicy`、`worktree.rootDir`、`browser.sites`（网站规则，29 §5.4）不进入 schema（D65）。
 
+消息附带的日期说明发送时点。回答当地日期和时间时，按需调用 `get_current_time` 读取应用时钟。需要查找业务数据或绘图时，先在目录核对可用操作。进入审批或等待调查结果后停止当前调用，按原会话接收后续结果。
+
 浏览器相关操作在 `app_tools` 分开检索。按网址只读渲染后的标题、正文和控制台错误用 `website`。读取或操作当前页用 `browser`。查看或管理任务预览进程用 `preview`。网址临时页不会成为会话的当前页，查看网址不授予交互权限。
 
 另有少量助手专用工具（`assistant.helpers.ts`，输入输出 schema 在 `shared/contracts/mcp/assistant-tools.ts`）：
