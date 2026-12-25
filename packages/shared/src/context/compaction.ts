@@ -112,6 +112,8 @@ export function selectCompactionBoundary(
   if (retained > usable * 0.6 || start === 0) {
     const step = projected[last];
     const previous = before(last);
+    // 长追问尚未到达模型。先压缩它之前的历史，只有实际超窗的恢复才可交接当前输入。
+    if (!recovery && last === latest && previous >= 0) return previous;
     // 单步已超过保留空间或恢复时只剩一轮，交接完整步骤，不能留下孤立的调用或回执。
     if (previous < 0 || (step && estimatedTokens([step]) > usable * 0.6) || (recovery && start === 0)) return last;
     return previous;
