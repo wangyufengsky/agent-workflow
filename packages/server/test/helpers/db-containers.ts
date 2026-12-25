@@ -17,6 +17,7 @@ export const DB_IMAGE = {
   postgres: 'postgres:17.6',
   opengauss: 'opengauss/opengauss-server:7.0.0-RC3.B025',
   sqlserver: 'mcr.microsoft.com/mssql/server:2022-latest',
+  oracle: 'gvenzl/oracle-free:23.26.4-slim-faststart',
 } as const;
 
 /** First start initialises the data directory; SQL Server runs emulated on Apple silicon. */
@@ -266,6 +267,36 @@ export async function startSqlServer(): Promise<TestDatabase> {
     username: 'sa',
     password,
     exec: tsqlExec(port, password, DATABASE),
+    stop,
+  };
+}
+
+/**
+ * Oracle Database Free 23ai with the `shop` user in the `FREEPDB1` service. Seeding runs through the image's
+ * `sqlplus` as `SYSDBA`, connecting as `shop`; PL/SQL blocks in `exec` need their own trailing `/`.
+ */
+export async function startOracle(): Promise<TestDatabase> {
+  const password = 'Aw-test#2026';
+  const { id, port, stop } = await startContainer({
+    image: DB_IMAGE.oracle,
+    env: { ORACLE_PASSWORD: password, APP_USER: 'shop', APP_USER_PASSWORD: password },
+    port: 1521,
+    ready: { log: /DATABASE IS READY TO USE!/ },
+  });
+  return {
+    host: '127.0.0.1',
+    port,
+    database: 'FREEPDB1',
+    username: 'shop',
+    password,
+    async exec(sql) {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn('docker', ['exec', '-i', id, 'su', '-', 'oracle', '-c', 'sqlplus -S / as sysdba']);
+        child.on('error', reject);
+        child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`sqlplus exited with ${code}`))));
+        child.stdin.end(`CONNECT shop/${password}@FREEPDB1\n${sql}\nEXIT;\n`);
+      });
+    },
     stop,
   };
 }

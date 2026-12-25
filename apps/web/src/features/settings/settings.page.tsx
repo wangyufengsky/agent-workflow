@@ -9,6 +9,7 @@ import { CompanionSettings } from './companion-settings.tsx';
 import { ExecutionSettings } from './execution-settings.tsx';
 import { HostingAccountsSettings } from './hosting-accounts.tsx';
 import { NetworkSettings } from './network-settings.tsx';
+import { OracleSettings } from './oracle-settings.tsx';
 import { Segmented } from './setting-inputs.tsx';
 import { useSettings, useUpdateSettings } from './settings.queries.ts';
 import { ThemePicker } from './theme-picker.tsx';
@@ -68,6 +69,7 @@ export function SettingsPage() {
         <WebsiteSettings settings={settings} set={set} />
         <NetworkSettings settings={settings} set={set} />
         <ClickhouseSettings settings={settings} set={set} />
+        <OracleSettings settings={settings} set={set} />
         <HostingAccountsSettings />
         {update.isError && <ErrorState error={update.error} />}
         <AboutPanel />

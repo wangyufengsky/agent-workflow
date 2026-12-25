@@ -101,3 +101,47 @@ describe('assertReadOnlySql：SQL Server', () => {
     expect(() => assertReadOnlySql(sql, DbType.Sqlserver)).toThrow(expect.objectContaining(rejected));
   });
 });
+
+describe('assertReadOnlySql：Oracle', () => {
+  it.each([
+    'SELECT * FROM orders',
+    '  select 1;  ',
+    '(SELECT 1) UNION (SELECT 2)',
+    "SELECT 'a''b; DELETE FROM t' AS s",
+    "SELECT q'[a; DELETE FROM t]' AS s",
+    "SELECT q'!a'b; DELETE!' AS s",
+    "SELECT nq'(名称; FOR UPDATE)' AS s",
+    'SELECT "into; update" FROM "delete" -- ; DROP TABLE t',
+    'SELECT 1 /*+ FULL(t) ; UPDATE t SET a = 1 */ FROM t',
+    "SELECT N'for update' FROM dual; -- trailing comment",
+  ])('放行只读语句：%s', (sql) => {
+    expect(() => assertReadOnlySql(sql, DbType.Oracle)).not.toThrow();
+  });
+
+  it('移除会令 Oracle 驱动报错的尾分号，保留字符串与注释', () => {
+    expect(assertReadOnlySql("SELECT q'[a;]' FROM dual; -- tail", DbType.Oracle)).toBe(
+      "SELECT q'[a;]' FROM dual -- tail",
+    );
+  });
+
+  it.each([
+    ['写语句', 'DELETE FROM orders'],
+    ['WITH 开头', 'WITH x AS (SELECT 1) SELECT * FROM x'],
+    ['多条语句', 'SELECT 1; DROP TABLE orders'],
+    ['连续分号', 'SELECT 1;;'],
+    ['SELECT INTO', 'SELECT * INTO copy FROM orders'],
+    ['行锁', 'SELECT * FROM orders FOR UPDATE'],
+    ['带 NOWAIT 的行锁', 'SELECT * FROM orders FOR UPDATE OF id NOWAIT'],
+    ['跳过已锁行', 'SELECT * FROM orders FOR UPDATE SKIP LOCKED'],
+    ['共享锁', 'SELECT * FROM orders FOR SHARE'],
+    ['推进序列', 'SELECT seq.NEXTVAL FROM dual'],
+    ['ANSI 序列语法', 'SELECT NEXT VALUE FOR seq FROM dual'],
+    ['空语句', '  -- nothing'],
+    ['未闭合的字符串', "SELECT 'oops"],
+    ['未闭合的替代引号', "SELECT q'[oops' FROM dual"],
+    ['未闭合的双引号标识符', 'SELECT "oops FROM dual'],
+    ['未闭合的块注释', 'SELECT 1 /* oops'],
+  ])('拒绝%s', (_name, sql) => {
+    expect(() => assertReadOnlySql(sql, DbType.Oracle)).toThrow(expect.objectContaining(rejected));
+  });
+});

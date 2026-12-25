@@ -240,7 +240,7 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 | **流程编排器** | 自定义流程：固定步骤，或 AI 规划 + 约束（规划指引、必经步骤）；可以把别的固定流程的步骤插进来。 |
 | **角色** | 规划师、开发工程师、测试工程师、评审员、文档处理员和图像处理员。助手与流程角色可委托文档处理员读取、起草或修订文字，也可调用图像处理员分析图片。 |
 | **Git 工作台** | 在主工作区里暂存、提交、推送、拉取，建 / 切 / 删分支，查看提交与 diff、浏览文件、worktree 总览，合并（冲突可交给 AI），以及 AI 只读审查改动。 |
-| **数据库** | 连接 MySQL、PostgreSQL、openGauss / GaussDB、SQL Server、GoldenDB 和 ClickHouse。可切换数据库浏览表结构，关联到项目后 AI 可以按次选库并只读查询。 |
+| **数据库** | 连接 MySQL、PostgreSQL、openGauss / GaussDB、SQL Server、GoldenDB、ClickHouse 和 Oracle。可切换数据库浏览表结构，关联到项目后 AI 可以按次选库并只读查询。 |
 | **系统** | 运行环境（opencode 状态、日志、重启）、MCP 工具清单、存储空间统计与清理旧日志。 |
 
 ### 外观

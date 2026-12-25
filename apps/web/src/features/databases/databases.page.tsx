@@ -40,6 +40,10 @@ import { ProjectDatabases } from './project-databases.tsx';
 const prefillSchema = createDbConnectionRequestSchema.omit({ password: true }).partial();
 type Prefill = ReturnType<typeof prefillSchema.parse>;
 
+function requiresVerifiedTls(type: DbType): boolean {
+  return type === DbType.Clickhouse || type === DbType.Oracle;
+}
+
 /**
  * Add or change a connection; the password goes to the credentials store and never comes back (06 §11). The
  * assistant may prefill the other fields; the user types the password.
@@ -65,11 +69,15 @@ function ConnectionDialog({
   const update = useUpdateDbConnection();
   const mutation = connection === undefined ? create : update;
   const portNumber = Number(port);
-  const valid = [name, host, username].every((v) => v.trim() !== '') && Number.isInteger(portNumber) && portNumber > 0;
+  const valid =
+    [name, host, username].every((v) => v.trim() !== '') &&
+    (type !== DbType.Oracle || database.trim() !== '') &&
+    Number.isInteger(portNumber) &&
+    portNumber > 0;
   /** A port still at the old type's default follows the new type; one the user typed stays. */
   const changeType = (next: DbType) => {
     if (port === String(DB_DEFAULT_PORT[type])) setPort(String(DB_DEFAULT_PORT[next]));
-    if (next === DbType.Clickhouse && tlsMode === DbTlsMode.NoVerify) setTlsMode(DbTlsMode.Verify);
+    if (requiresVerifiedTls(next) && tlsMode === DbTlsMode.NoVerify) setTlsMode(DbTlsMode.Verify);
     setType(next);
   };
   const submit = (e: FormEvent) => {
@@ -151,7 +159,7 @@ function ConnectionDialog({
         </div>
         {field(
           'db-database',
-          C.database,
+          type === DbType.Oracle ? C.oracleServiceName : C.database,
           <input
             id="db-database"
             className="input mono"
@@ -159,7 +167,7 @@ function ConnectionDialog({
             placeholder={C.initialHint[type]}
             onChange={(e) => setDatabase(e.target.value)}
           />,
-          C.initialScope,
+          type === DbType.Oracle ? C.oracleInitialScope : C.initialScope,
         )}
         {field(
           'db-username',
@@ -195,12 +203,16 @@ function ConnectionDialog({
             onChange={(e) => setTlsMode(dbTlsModeSchema.parse(e.target.value))}
           >
             {dbTlsModeSchema.options.map((m) => (
-              <option key={m} value={m} disabled={type === DbType.Clickhouse && m === DbTlsMode.NoVerify}>
+              <option key={m} value={m} disabled={requiresVerifiedTls(type) && m === DbTlsMode.NoVerify}>
                 {C.tlsLabel[m]}
               </option>
             ))}
           </select>,
-          type === DbType.Clickhouse && tlsMode === DbTlsMode.Verify ? C.clickhouseTlsVerify : C.tlsHint[tlsMode],
+          tlsMode === DbTlsMode.Verify && type === DbType.Clickhouse
+            ? C.clickhouseTlsVerify
+            : tlsMode === DbTlsMode.Verify && type === DbType.Oracle
+              ? C.oracleTlsVerify
+              : C.tlsHint[tlsMode],
         )}
         {mutation.isError && <ErrorState error={mutation.error} />}
         <div className="row">
@@ -214,7 +226,10 @@ function ConnectionDialog({
 }
 
 function initialFailureHint(connection: DbConnectionDTO) {
-  return !connection.database && connection.type !== DbType.Mysql && connection.type !== DbType.Goldendb
+  return !connection.database &&
+    connection.type !== DbType.Mysql &&
+    connection.type !== DbType.Goldendb &&
+    connection.type !== DbType.Oracle
     ? C.initialFailure
     : '';
 }

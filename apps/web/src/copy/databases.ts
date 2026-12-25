@@ -16,6 +16,7 @@ export const DATABASES_COPY = {
     sqlserver: 'SQL Server',
     goldendb: 'GoldenDB',
     clickhouse: 'ClickHouse',
+    oracle: 'Oracle',
   } satisfies Record<DbType, string>,
   /** Below the type select: what differs for that database (24 §2). */
   typeHint: {
@@ -27,12 +28,15 @@ export const DATABASES_COPY = {
     goldendb: '按 MySQL 协议连接，端口填计算节点（DBProxy）的端口。',
     clickhouse:
       '请在「设置 → 数据库」检查 Java 和 ClickHouse JDBC 0.9.8，可指定 JAR 或本地 Maven 仓库。请使用 HTTP(S) 端口（常见为 8123 / 8443）和只读账号。',
+    oracle:
+      '使用 ojdbc8 JDBC 驱动连接 Oracle Database 12.1 及以上版本，需要 Java 8 或更新版本；请在「设置 → 数据库」检查驱动。「数据库」填写服务名（如 FREEPDB1）；浏览表结构时显示当前 schema 中的表，不列出其他服务。',
   } satisfies Record<DbType, string>,
   name: '名称',
   nameHint: 'AI 按这个名称使用连接',
   host: '主机',
   port: '端口',
   database: '数据库',
+  oracleServiceName: '服务名',
   initialHint: {
     mysql: '选填，留空后可在浏览时选库',
     goldendb: '选填，留空后可在浏览时选库',
@@ -40,8 +44,10 @@ export const DATABASES_COPY = {
     postgresql: '选填，留空先连接 postgres',
     opengauss: '选填，留空先连接 postgres',
     clickhouse: '选填，留空使用 JDBC 默认库',
+    oracle: '必填，填写 Oracle 服务名，如 FREEPDB1',
   } satisfies Record<DbType, string>,
   initialScope: '这里设置初始库。切换浏览或查询的库不会修改此设置。',
+  oracleInitialScope: '服务名必填。只有修改这里的服务名才会连接其他服务。',
   defaultDatabase: '未指定初始库',
   initialFailure: '如果账号无法访问默认库，请在连接设置中填写有权限的数据库名。',
   browseDatabase: '浏览数据库',
@@ -53,6 +59,8 @@ export const DATABASES_COPY = {
   passwordKeep: '留空表示不修改',
   tls: 'TLS 加密',
   clickhouseTlsVerify: '使用 Java 信任库校验服务器证书和主机名。',
+  oracleTlsVerify:
+    '使用 TCPS 校验服务器证书和主机名。证书须由系统证书库信任，或加到设置「网络」的「额外信任的 CA 证书」。',
   tlsLabel: {
     off: '不加密',
     verify: '加密并校验证书',

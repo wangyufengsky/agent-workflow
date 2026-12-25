@@ -32,6 +32,7 @@ export const DbType = {
   Sqlserver: 'sqlserver',
   Goldendb: 'goldendb',
   Clickhouse: 'clickhouse',
+  Oracle: 'oracle',
 } as const;
 export type DbType = (typeof DbType)[keyof typeof DbType];
 export const dbTypeSchema = z.enum(DbType);

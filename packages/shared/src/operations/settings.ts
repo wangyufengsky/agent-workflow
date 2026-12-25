@@ -34,6 +34,8 @@ export const updateSettingsOp = defineOperationContract({
     'opencode.binaryPath',
     'databases.clickhouseJdbcJar',
     'databases.clickhouseMavenRepository',
+    'databases.oracleJdbcJar',
+    'databases.oracleMavenRepository',
     'ai.bashPolicy',
     'ai.defaultModel',
     'ai.defaultEffort',
