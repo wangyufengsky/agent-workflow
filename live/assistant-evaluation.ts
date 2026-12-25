@@ -225,7 +225,12 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
       id: string,
       label: string,
       text: string,
-      options: { attachmentIds?: string[]; skillIds?: string[]; context?: AssistantPageRef } = {},
+      options: {
+        attachmentIds?: string[];
+        skillIds?: string[];
+        context?: AssistantPageRef;
+        expectNoNativeApproval?: boolean;
+      } = {},
     ) {
       const afterSeq = (await entries(id)).at(-1)?.seq ?? 0;
       const previousTurnId = latestTurnId(evidenceDb, id);
@@ -234,7 +239,16 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
       try {
         await during(
           t,
-          () => {
+          (event) => {
+            if (
+              options.expectNoNativeApproval &&
+              event.type === ServerEventType.AssistantUpdated &&
+              event.data.id === id
+            ) {
+              const [request] = event.data.pendingPermissions;
+              if (request)
+                throw new Error(`Unexpected native permission before business approval: ${request.permission}`);
+            }
             const turnId = newUserTurnId(evidenceDb, id, previousTurnId);
             return turnId !== undefined && statusOf(evidenceDb, id, turnId) !== AssistantTurnStatus.Running;
           },

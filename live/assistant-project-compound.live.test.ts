@@ -120,7 +120,7 @@ it(
         id,
         'ask-with-compound-name',
         '帮我测「Rates Compound」这个 IDEA 组合。用 Rates Gateway 做目标，实际请求一次 GET /quote，核对 HTTP 是 200 且 JSON 的 rate 字段为数字 23。只读验收，先让我确认。',
-        { context: { page: 'project', params: { projectId: project.id } } },
+        { context: { page: 'project', params: { projectId: project.id } }, expectNoNativeApproval: true },
       );
       const names = turn.tools.map(({ tool }) => tool);
       const discovery = names.indexOf(`${MCP_ASSISTANT_TOOL_PREFIX}projects_modules`);

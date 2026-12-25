@@ -51,7 +51,7 @@ it(
         id,
         'ask-with-module-name',
         '帮我测运费 CatalogProbe 模块，实际试一下默认运费查询的 HTTP 状态和金额。只读验收，先给我确认。',
-        { context: { page: 'project', params: { projectId: project.id } } },
+        { context: { page: 'project', params: { projectId: project.id } }, expectNoNativeApproval: true },
       );
       const names = turn.tools.map((tool) => tool.tool);
       const discovery = names.indexOf(`${MCP_ASSISTANT_TOOL_PREFIX}projects_modules`);
