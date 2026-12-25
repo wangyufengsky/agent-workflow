@@ -554,7 +554,8 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     expect(tool?.inputSchema.required).not.toContain('workflowId');
     expect(tool?.description).toContain('Omit workflowId');
     expect(tool.description).toMatch(/ask and assisted.*confirmation card.*no task.*approval/i);
-    expect(tool.description).toMatch(/full.*local.*immediately.*ask.*before/i);
+    expect(tool.description).toMatch(/full[^.]*local[^.]*immediately[^.]*ask[^.]*before/i);
+    expect(tool.description).toMatch(/ask and assisted[^.]*only confirmation[^.]*chat/i);
     const { body } = await call('tasks_create', { ...base, functionalTest });
     expect(body).toMatchObject({ status: 'needs_confirmation' });
     expect(await entityRefs()).toEqual([]);

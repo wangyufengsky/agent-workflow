@@ -52,10 +52,9 @@ const TASK_CREATION_NOTE =
   ' For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId.' +
   ' Omit workflowId to select the built-in functional test directly.' +
   ' Put expected behavior in requirement.' +
-  ' For a requested functional test with a clear scope, in ask and assisted modes call tasks_create to show the confirmation card, even when the user asks to confirm first.' +
-  ' It creates no task before approval.' +
-  ' In full mode a local test can start immediately.' +
-  ' If the user wants prior confirmation, ask in chat before that call.';
+  ' In full mode a local functional test can start immediately, so ask in chat before calling if the user requires prior approval.' +
+  ' In ask and assisted modes, for a requested test with clear scope, call tasks_create to show the confirmation card as the only confirmation step, without a separate chat question.' +
+  ' It creates no task before approval.';
 
 export type OperationToolDeps = {
   scopeInput(conversation: Conversation, operationId: string, input: Record<string, unknown>): Record<string, unknown>;
