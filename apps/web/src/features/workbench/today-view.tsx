@@ -68,6 +68,7 @@ export function TodayView({
   const [loadedDate, setLoadedDate] = useState('');
   const lastLoadedDate = useRef('');
   const lastSyncedRef = useRef<{ date: string; updatedAt: number; content: string } | null>(null);
+  const submittedContentsRef = useRef<Set<string>>(new Set());
   const journalDraftRef = useRef(journalDraft);
   journalDraftRef.current = journalDraft;
   const mutateJournalRef = useRef(saveJournal.mutate);
@@ -75,6 +76,7 @@ export function TodayView({
   const saverRef = useRef(
     createDebouncedSaver<{ date: string; content: string }>((payload) => {
       setHasPendingSave(false);
+      submittedContentsRef.current.add(payload.content);
       mutateJournalRef.current(payload);
     }, 450),
   );
@@ -89,6 +91,7 @@ export function TodayView({
     if (!day || day.date !== date) return;
     if (lastLoadedDate.current !== day.date) {
       if (lastLoadedDate.current) saverRef.current.flush();
+      submittedContentsRef.current.clear();
       setHasPendingSave(false);
       setJournalDraft(day.journal.content);
       setCarryDismissed(false);
@@ -104,7 +107,14 @@ export function TodayView({
     const prev = lastSyncedRef.current;
     if (prev && (day.journal.updatedAt !== prev.updatedAt || day.journal.content !== prev.content)) {
       const hasLocalEdit = saverRef.current.isPending() || saveJournal.isPending;
-      const res = reconcileRemoteText(journalDraftRef.current, prev.content, day.journal.content, hasLocalEdit);
+      const isSelfEcho = submittedContentsRef.current.delete(day.journal.content);
+      const res = reconcileRemoteText(
+        journalDraftRef.current,
+        prev.content,
+        day.journal.content,
+        hasLocalEdit,
+        isSelfEcho,
+      );
       lastSyncedRef.current = {
         date: day.date,
         updatedAt: day.journal.updatedAt,
@@ -158,6 +168,7 @@ export function TodayView({
     const set = new Set(day.journal.excludedActivityKeys);
     if (set.has(item.key)) set.delete(item.key);
     else set.add(item.key);
+    submittedContentsRef.current.add(journalDraft);
     saveJournal.mutate({ date: day.date, content: journalDraft, excludedActivityKeys: [...set] });
   }
 

@@ -71,4 +71,10 @@ it('syncs external append when idle and merges it when local edits are pending',
     nextDraft: '上午记录\n\n外部追加',
     needsResave: false,
   });
+
+  // In-flight self-save echo must never be merged back over subsequent local edits.
+  expect(reconcileRemoteText('base\nabd', 'base', 'base\nabc', true, true)).toEqual({
+    nextDraft: 'base\nabd',
+    needsResave: false,
+  });
 });

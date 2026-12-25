@@ -47,8 +47,10 @@ export function reconcileRemoteText(
   lastSynced: string,
   remoteText: string,
   hasLocalEdit: boolean,
+  isSelfEcho = false,
 ): { nextDraft: string; needsResave: boolean } {
   if (!hasLocalEdit) return { nextDraft: remoteText, needsResave: false };
+  if (isSelfEcho) return { nextDraft: localDraft, needsResave: false };
   if (remoteText === localDraft) return { nextDraft: localDraft, needsResave: false };
   if (lastSynced === '' || remoteText.startsWith(lastSynced)) {
     const appended = remoteText.slice(lastSynced.length).trim();

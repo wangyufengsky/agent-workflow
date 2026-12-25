@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   appendWorkbenchJournalOp,
   BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
@@ -450,4 +451,72 @@ it('指定 projectIds 生成报告时，待办输入同步按项目过滤（确�
   } finally {
     t.fake.promptDocument = origPrompt;
   }
+});
+
+it('活动聚合在 LIMIT/切片前按 projectIds 过滤，并按审查完成时间归属跨日 Git 审查', async () => {
+  app = await createTestApp();
+  const t = app;
+  const { project: projectA } = await addProject(t);
+  const { project: projectB } = await addProject(t);
+  const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+
+  // 1. Project A has 1 older note, Project B has 31 newer notes -> filtering by A must still keep A's note.
+  await t.call(saveWorkbenchNoteOp, {
+    title: '项目A唯一保留笔记',
+    content: '应该被 projectIds 过滤保留',
+    projectId: projectA.id,
+  });
+  for (let i = 0; i < 31; i++) {
+    await t.call(saveWorkbenchNoteOp, {
+      title: `项目B高频笔记-${i}`,
+      content: '噪声笔记',
+      projectId: projectB.id,
+    });
+  }
+
+  const actA = (
+    await t.call(getWorkbenchActivityOp, {
+      from: today,
+      to: today,
+      projectIds: projectA.id,
+    })
+  ).body;
+  expect(actA.items.some((i) => i.title === '项目A唯一保留笔记')).toBe(true);
+  expect(actA.items.some((i) => i.title.startsWith('项目B高频笔记-'))).toBe(false);
+
+  // 2. Cross-day Git review created yesterday and finished today belongs to today, not yesterday.
+  const db = new DatabaseSync(join(t.dataDir, 'app.db'));
+  try {
+    const yesterdayMs = Date.parse(`${yesterday}T23:50:00.000Z`);
+    const todayMs = Date.parse(`${today}T00:10:00.000Z`);
+    db.prepare(
+      `INSERT INTO attempts (id, kind, seq, status, directory, nudges, started_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run('att-cross-day', 'git_review', 1, 'succeeded', t.dataDir, 0, yesterdayMs);
+    db.prepare(
+      `INSERT INTO git_reviews (id, project_id, target, label, from_sha, attempt_id, files, summary, created_at, finished_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      'rev-cross-day',
+      projectA.id,
+      'worktree',
+      'cross-day-review',
+      'a'.repeat(40),
+      'att-cross-day',
+      '[]',
+      '跨日完成审查',
+      yesterdayMs,
+      todayMs,
+    );
+  } finally {
+    db.close();
+  }
+
+  const actYesterday = (
+    await t.call(getWorkbenchActivityOp, { from: yesterday, to: yesterday, projectIds: projectA.id })
+  ).body;
+  const actToday = (await t.call(getWorkbenchActivityOp, { from: today, to: today, projectIds: projectA.id })).body;
+  expect(actYesterday.items.some((i) => i.key === 'review:rev-cross-day')).toBe(false);
+  expect(actToday.items.some((i) => i.key === 'review:rev-cross-day')).toBe(true);
 });

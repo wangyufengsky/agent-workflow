@@ -26,6 +26,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   const [loadedNoteId, setLoadedNoteId] = useState('');
   const loadedId = useRef('');
   const lastSyncedNoteRef = useRef<{ id: string; updatedAt: number; title: string; content: string } | null>(null);
+  const submittedContentsRef = useRef<Set<string>>(new Set());
   const titleDraftRef = useRef(titleDraft);
   titleDraftRef.current = titleDraft;
   const bodyDraftRef = useRef(bodyDraft);
@@ -42,6 +43,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
     createDebouncedSaver<{ id: string; title: string; content: string }>((payload) => {
       setHasPendingSave(false);
       if (!payload.title.trim()) return;
+      submittedContentsRef.current.add(payload.content);
       mutateNoteRef.current({ id: payload.id, title: payload.title.trim(), content: payload.content });
     }, 450),
   );
@@ -58,6 +60,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   function saveNoteNow(payload: Parameters<typeof saveNote.mutate>[0]) {
     saverRef.current.cancel();
     setHasPendingSave(false);
+    if (typeof payload.content === 'string') submittedContentsRef.current.add(payload.content);
     saveNote.mutate(payload);
   }
 
@@ -71,6 +74,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
     if (!current) return;
     if (current.id !== loadedId.current) {
       if (loadedId.current) saverRef.current.flush();
+      submittedContentsRef.current.clear();
       setHasPendingSave(false);
       loadedId.current = current.id;
       setLoadedNoteId(current.id);
@@ -88,7 +92,14 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
     const prev = lastSyncedNoteRef.current;
     if (prev && current.updatedAt !== prev.updatedAt) {
       const hasLocalEdit = saverRef.current.isPending() || saveNote.isPending;
-      const bodyRes = reconcileRemoteText(bodyDraftRef.current, prev.content, current.content, hasLocalEdit);
+      const isSelfEcho = submittedContentsRef.current.delete(current.content);
+      const bodyRes = reconcileRemoteText(
+        bodyDraftRef.current,
+        prev.content,
+        current.content,
+        hasLocalEdit,
+        isSelfEcho,
+      );
       const nextTitle = !hasLocalEdit ? current.title : titleDraftRef.current;
       lastSyncedNoteRef.current = {
         id: current.id,

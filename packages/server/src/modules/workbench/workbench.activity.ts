@@ -121,7 +121,14 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
   }): Promise<WorkbenchActivityResponse> {
     const { from, to, includeExcluded = true } = input;
     const { startMs, endMs } = periodBoundsMs(from, to, deps.timeZone);
-    const projectFilter = input.projectIds?.length ? new Set(input.projectIds) : null;
+    const projectIds = input.projectIds?.length ? [...new Set(input.projectIds)] : null;
+    const projectFilter = projectIds ? new Set(projectIds) : null;
+    const projectClause = projectIds
+      ? sql` AND project_id IN (${sql.join(
+          projectIds.map((id) => sql`${id}`),
+          sql`, `,
+        )})`
+      : sql``;
     const projectList = deps.projects.list().filter((p) => !projectFilter || projectFilter.has(p.id));
     const projectNames = new Map(projectList.map((p) => [p.id, p.name]));
 
@@ -150,7 +157,7 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
     }>(sql`
       SELECT id, key, project_id AS projectId, title, status, updated_at AS updatedAt
       FROM tasks
-      WHERE archived_at IS NULL AND updated_at >= ${startMs} AND updated_at <= ${endMs}
+      WHERE archived_at IS NULL AND updated_at >= ${startMs} AND updated_at <= ${endMs}${projectClause}
       ORDER BY updated_at DESC
       LIMIT 100
     `);
@@ -181,8 +188,8 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
     }>(sql`
       SELECT id, project_id AS projectId, label, target, summary, created_at AS createdAt, finished_at AS finishedAt
       FROM git_reviews
-      WHERE created_at >= ${startMs} AND created_at <= ${endMs}
-      ORDER BY created_at DESC
+      WHERE COALESCE(finished_at, created_at) >= ${startMs} AND COALESCE(finished_at, created_at) <= ${endMs}${projectClause}
+      ORDER BY COALESCE(finished_at, created_at) DESC
       LIMIT 50
     `);
     for (const r of reviewRows) {
@@ -205,7 +212,7 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
     const knowledgeRows = deps.db.all<{ id: string; projectId: string; title: string; updatedAt: number }>(sql`
       SELECT id, project_id AS projectId, title, updated_at AS updatedAt
       FROM knowledge_conversations
-      WHERE updated_at >= ${startMs} AND updated_at <= ${endMs}
+      WHERE updated_at >= ${startMs} AND updated_at <= ${endMs}${projectClause}
       ORDER BY updated_at DESC
       LIMIT 50
     `);
@@ -228,7 +235,7 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
     const chatRows = deps.db.all<{ id: string; projectId: string | null; title: string; updatedAt: number }>(sql`
       SELECT id, project_id AS projectId, title, updated_at AS updatedAt
       FROM assistant_conversations
-      WHERE archived = 0 AND updated_at >= ${startMs} AND updated_at <= ${endMs}
+      WHERE archived = 0 AND updated_at >= ${startMs} AND updated_at <= ${endMs}${projectClause}
       ORDER BY updated_at DESC
       LIMIT 50
     `);
@@ -251,7 +258,7 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
     const deckRows = deps.db.all<{ id: string; projectId: string | null; title: string; updatedAt: number }>(sql`
       SELECT id, project_id AS projectId, title, updated_at AS updatedAt
       FROM decks
-      WHERE updated_at >= ${startMs} AND updated_at <= ${endMs}
+      WHERE updated_at >= ${startMs} AND updated_at <= ${endMs}${projectClause}
       ORDER BY updated_at DESC
       LIMIT 30
     `);
@@ -303,7 +310,12 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
     // 8. Notes updated in range
     const noteList = deps.repo
       .listNotes()
-      .filter((n) => n.updatedAt >= startMs && n.updatedAt <= endMs)
+      .filter(
+        (n) =>
+          n.updatedAt >= startMs &&
+          n.updatedAt <= endMs &&
+          (!projectFilter || (n.projectId !== null && projectFilter.has(n.projectId))),
+      )
       .slice(0, 30);
     for (const n of noteList) {
       pushItem({
