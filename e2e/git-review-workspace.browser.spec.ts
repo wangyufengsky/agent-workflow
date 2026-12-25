@@ -8,12 +8,17 @@ import {
   McpToolName,
   ThemeId,
 } from '@aw/shared';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, git, patchSettings, queueCodeReviewerTurn, TASK_RUN_TIMEOUT_MS } from './helpers.ts';
 import { inspectPage } from './walkthrough.ts';
 
-test('J24 同一基准下分开查看主目录和隔离工作区，重新审查原工作区，释放后保留报告', async ({ page, request }) => {
+test('J24 同一基准下分开查看主目录和隔离工作区，重新审查原工作区，释放后保留报告', async ({
+  page,
+  request,
+  ownConversation,
+}) => {
   const project = await createProject(request, null);
   const named = await request.patch(`${API_BASE}/projects/${project.id}`, {
     headers: AUTH,
@@ -30,7 +35,8 @@ test('J24 同一基准下分开查看主目录和隔离工作区，重新审查�
     data: { projectId: project.id, kind: DevelopmentWorkspaceKind.Isolated, branch },
   });
   expect(created.ok(), await created.text()).toBe(true);
-  const { workspace } = assistantConversationSchema.parse(await created.json());
+  const { id, workspace } = assistantConversationSchema.parse(await created.json());
+  ownConversation(id);
   if (!workspace) throw new Error('Missing test workspace');
   writeFileSync(
     join(project.repoPath, file),
