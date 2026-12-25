@@ -1,5 +1,6 @@
 import {
   AssistantToolName,
+  type AttemptDTO,
   assistantToolName,
   ErrorCode,
   MCP_APP_CALL,
@@ -65,6 +66,30 @@ export async function usage(t: TestApp, sessionID: string, directory: string) {
     });
   });
   return { steps, tools };
+}
+
+type SpecialistMeasurement = {
+  steps: Awaited<ReturnType<typeof usage>>['steps'];
+  calls: { tool: string; status: string }[];
+};
+
+/** 研究追问会复用原生会话。全部尝试都要判定状态，完整用量只列在首次出现的行。 */
+export async function specialistUsage(
+  attempts: readonly Pick<AttemptDTO, 'kind' | 'status' | 'opencodeSessionId' | 'directory'>[],
+  read: (sessionId: string, directory: string) => Promise<SpecialistMeasurement>,
+) {
+  const owners = new Map<string, number>();
+  return Promise.all(
+    attempts.map(async ({ kind: role, status, opencodeSessionId, directory }, index) => {
+      if (!opencodeSessionId) return { role, status, steps: [], calls: [] };
+      const key = JSON.stringify([opencodeSessionId, directory]);
+      const sharedUsageWith = owners.get(key);
+      if (sharedUsageWith !== undefined) return { role, status, steps: [], calls: [], sharedUsageWith };
+      // 报告只引用 specialists 的行号（从 1 开始），不写真实目录或会话 ID。
+      owners.set(key, index + 1);
+      return { role, status, ...(await read(opencodeSessionId, directory)) };
+    }),
+  );
 }
 
 export function totals(steps: Awaited<ReturnType<typeof usage>>['steps']) {

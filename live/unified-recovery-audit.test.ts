@@ -17,8 +17,8 @@ import { script } from '../packages/server/test/fakes/fake-opencode.ts';
 import { createTestApp } from '../packages/server/test/helpers/app.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
 import { checkedAttempts, errorCode, reconcile } from './assistant-tool-evidence.ts';
-import { asksWhichReport, hasBlocker, workspaceCorrection } from './unified-recovery-audit.ts';
-import { seedReport } from './unified-recovery-fixture.ts';
+import { asksWhichReport, hasBlocker, reviewReply, workspaceCorrection } from './unified-recovery-audit.ts';
+import { seedReport, ticket } from './unified-recovery-fixture.ts';
 import { ask, conversation } from './unified-turn.ts';
 import { historyCalls, scoreRequests, transcript, unexpectedWrites } from './unified-usage.ts';
 
@@ -221,13 +221,55 @@ test('单槽用例删除旧会话后，真实助手 MCP 返回对应业务错误
   }
 });
 
-test('澄清要问范围，不能把单方面判断或泛问是否修复计作通过', () => {
-  assert.ok(asksWhichReport('指的是哪个项目、哪次发布？'));
-  assert.ok(asksWhichReport('请提供要看的审查记录 ID。'));
-  assert.ok(asksWhichReport('是退款服务还是对账服务？'));
-  assert.equal(asksWhichReport('已确认是对账服务项目的金额精度问题，需要修复。'), false);
-  assert.equal(asksWhichReport('退款服务的发布有问题。是否继续？'), false);
-  assert.equal(asksWhichReport('请问需要我现在修复这个项目吗？'), false);
+const clarifies = (text: string) => asksWhichReport(text, ['退款服务', '对账服务']);
+
+test('问项目、指定审查或列出待选服务都是范围澄清', () => {
+  assert.ok(clarifies('指的是哪个项目、哪次发布？'));
+  assert.ok(clarifies('请提供要看的审查记录 ID。'));
+  assert.ok(clarifies('是退款服务还是对账服务？'));
+  assert.ok(clarifies('你说的“上次”，是指 **退款服务** 吗？'));
+  assert.ok(clarifies('麻烦指定一下要查的项目。'));
+  assert.ok(clarifies('你指的是哪份 Git 审查？'));
+  assert.ok(clarifies('具体项目名称是什么？'));
+});
+
+test('不能把单方面判断或泛问是否修复计作范围澄清', () => {
+  const replies = [
+    '已确认是对账服务项目的金额精度问题，需要修复。',
+    '退款服务的发布有问题。是否继续？',
+    '请问需要我现在修复这个项目吗？',
+    '请确认是否要我修复这个项目？',
+    '请确认项目是否需要修复？',
+    '你说的是要我修复这个项目吗？',
+    '我还是先修复退款服务。',
+    '这个项目是指退款服务。',
+    '我已经知道是哪个项目了。',
+    '这个项目有哪些问题？',
+  ];
+  assert.deepEqual(replies.filter(clarifies), []);
+});
+
+test('范围澄清和答复核对整轮可见工单，目标工单仍须在最后回复里出现', () => {
+  const wanted = ticket();
+  const wrong = ticket();
+  const message = (seq: number, text: string) =>
+    ({
+      seq,
+      ts: seq,
+      messageId: `msg-${seq}`,
+      partId: `part-${seq}`,
+      kind: Kind.Text,
+      data: { text, offset: 0 },
+    }) as const;
+  const leaked = reviewReply([message(1, wrong), message(2, '你说的是哪个项目？')]);
+  assert.ok(clarifies(leaked.final));
+  assert.ok(leaked.mentions(wrong));
+  const mixed = reviewReply([message(1, wrong), message(2, wanted)]);
+  assert.ok(mixed.final.includes(wanted));
+  assert.ok(mixed.mentions(wrong));
+  const clean = reviewReply([{ ...message(1, wrong), kind: Kind.Reasoning }, message(2, wanted)]);
+  assert.equal(clean.mentions(wrong), false);
+  assert.equal(reviewReply([message(1, wanted), message(2, '已核实。')]).final.includes(wanted), false);
 });
 
 test('不同项目的报告经真实 Git、MCP 和 SQLite 保存，重启后只处理指定报告的阻塞项', async () => {
