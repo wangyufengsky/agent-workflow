@@ -585,14 +585,66 @@ it('离线停止整组也撤回子会话排队中的追问答复，重启不重�
   expect(resumed.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
 });
 
-it('停止排队中的追问答复只撤回父级来信，第三方的独立消息仍送达一次', async () => {
+it('排队中的父级答复和独立提醒分别处理，只把受托事项回传给父级', async () => {
   const childId = await waitingChild();
+  const childSession = t.app.services.assistant.contextSource(childId).sessionId;
+  const { id: otherId } = await queueOtherMessage(childId, '父级确认版本 736');
+  t.app.services.assistant.deliverInternalMessage(childId, '还要处理独立提醒 285', {
+    kind: 'schedule',
+    sourceId: 'daily',
+  });
+  const submit = t.fake.prompt.bind(t.fake);
+  vi.spyOn(t.fake, 'prompt').mockImplementation(async (request) => {
+    if (request.sessionId === childSession) {
+      const reply =
+        request.text.includes('独立提醒 285') || request.text.includes('独立消息')
+          ? '独立事项 285 的结果'
+          : '受托版本 736 已确认';
+      t.fake.enqueue(script().text(reply));
+    }
+    return submit(request);
+  });
+  expect((await t.call(abortAssistantOp, { id })).status).toBe(200);
+  await idle(id, 4);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Completed, result: '受托版本 736 已确认' });
+  await idle(childId, 3);
+  const texts = t.fake.prompts.filter((request) => request.sessionId === childSession).map((request) => request.text);
+  expect(texts).toEqual([
+    expect.stringContaining('等待补充'),
+    expect.stringContaining('父级确认版本 736'),
+    expect.stringContaining('独立提醒 285'),
+  ]);
+  expect(texts[2]).toContain('独立消息');
+  expect(await messages()).toMatchObject([
+    { outgoing: true, expectReply: true },
+    { outgoing: false, expectReply: true },
+    { outgoing: true, content: '父级确认版本 736' },
+    { outgoing: false, content: '受托版本 736 已确认' },
+  ]);
+  expect((await t.call(abortAssistantOp, { id: otherId })).status).toBe(200);
+  expect(chat(id)).toMatchObject({ busy: false, usage: { turns: 4 } });
+});
+
+it('停止排队中的追问答复仍应唤醒同批的定时提醒', async () => {
+  const childId = await waitingChild();
+  await queueClarification(childId);
+  t.app.services.assistant.deliverInternalMessage(childId, '独立提醒 960', { kind: 'wait', sourceId: 'elapsed' });
+  expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
+  expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted });
+  expect(chat(childId).queuePosition).not.toBeNull();
+  await t.call(abortAssistantOp, { id });
+  await idle(childId, 2);
+  expect(t.fake.prompts.filter((p) => p.text.includes('独立提醒 960'))).toHaveLength(1);
+  expect(t.fake.prompts.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
+});
+
+async function queueOtherMessage(childId: string, answer?: string) {
   await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 2 });
   const other = (await t.call(createConversationOp, {})).body;
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const submit = t.fake.prompt.bind(t.fake);
-  vi.spyOn(t.fake, 'prompt').mockImplementation(async (input) => {
+  const paused = vi.spyOn(t.fake, 'prompt').mockImplementation(async (input) => {
     if (input.text === '第三方准备') {
       entered.resolve();
       await release.promise;
@@ -603,7 +655,7 @@ it('停止排队中的追问答复只撤回父级来信，第三方的独立消�
   await entered.promise;
   const delivered = observed('第三方已发');
   try {
-    await queueClarification(childId);
+    await queueClarification(childId, answer);
     t.fake.enqueue(
       script()
         .callAppTool(Tool.SessionSend, { targetSessionId: childId, message: '独立消息' })
@@ -615,6 +667,13 @@ it('停止排队中的追问答复只撤回父级来信，第三方的独立消�
   }
   await pending;
   await delivered;
+  paused.mockRestore();
+  return other;
+}
+
+it('停止排队中的追问答复只撤回父级来信，第三方的独立消息仍送达一次', async () => {
+  const childId = await waitingChild();
+  const other = await queueOtherMessage(childId);
   expect(await messages(childId)).toEqual(expect.arrayContaining([expect.objectContaining({ content: '独立消息' })]));
   expect((await t.call(stopDelegationOp, { id })).status).toBe(204);
   expect(await job('等待补充')).toMatchObject({ outcome: Status.Aborted });
