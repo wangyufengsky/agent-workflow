@@ -484,9 +484,16 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
         return existing.kind;
       });
       const key = defaultTemplateSettingKey(deletedKind);
-      if (deps.settings.get(key) === id) {
-        const fallback = BUILTIN_WORKBENCH_TEMPLATES.find((t) => t.kind === deletedKind);
-        if (fallback) deps.settings.update({ [key]: fallback.id });
+      const scheduleKey = deletedKind === 'weekly' ? 'workbench.scheduleWeekly' : 'workbench.scheduleDaily';
+      const fallback = BUILTIN_WORKBENCH_TEMPLATES.find((t) => t.kind === deletedKind);
+      if (fallback) {
+        const patch: Record<string, unknown> = {};
+        if (deps.settings.get(key) === id) patch[key] = fallback.id;
+        const scheduleCfg = deps.settings.get(scheduleKey);
+        if (scheduleCfg.templateId === id) {
+          patch[scheduleKey] = { ...scheduleCfg, templateId: fallback.id };
+        }
+        if (Object.keys(patch).length > 0) deps.settings.update(patch);
       }
     },
 
@@ -671,8 +678,11 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
         ...(input.projectIds ? { projectIds: input.projectIds } : {}),
         includeExcluded: false,
       });
-      const todos = repo.listTodos({ from: input.periodStart, to: input.periodEnd });
       const journals = repo.listJournalsInRange(input.periodStart, input.periodEnd);
+      const excludedKeys = new Set(journals.flatMap((j) => j.excludedActivityKeys));
+      const todos = repo
+        .listTodos({ from: input.periodStart, to: input.periodEnd })
+        .filter((t) => !(t.status === WorkbenchTodoStatus.Done && excludedKeys.has(`todo:${t.id}`)));
       const baseline = buildReportDraft({
         kind: input.kind,
         periodStart: input.periodStart,

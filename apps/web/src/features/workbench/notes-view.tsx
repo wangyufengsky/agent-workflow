@@ -5,7 +5,7 @@ import { IconButton } from '../../components/icon-button.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ActionMenu } from './action-menu.tsx';
-import { createDebouncedSaver } from './debounced-save.ts';
+import { createDebouncedSaver, reconcileRemoteText } from './debounced-save.ts';
 import styles from './workbench.module.css';
 import { useDeleteNote, useSaveNote, workbenchNotesQuery, workbenchSearchQuery } from './workbench.queries.ts';
 
@@ -24,6 +24,11 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   const [tagInput, setTagInput] = useState('');
   const [hasPendingSave, setHasPendingSave] = useState(false);
   const loadedId = useRef('');
+  const lastSyncedNoteRef = useRef<{ id: string; updatedAt: number; title: string; content: string } | null>(null);
+  const titleDraftRef = useRef(titleDraft);
+  titleDraftRef.current = titleDraft;
+  const bodyDraftRef = useRef(bodyDraft);
+  bodyDraftRef.current = bodyDraft;
 
   const { data: notes = [] } = useQuery(workbenchNotesQuery());
   const { data: projects = [] } = useQuery(projectsQuery);
@@ -34,6 +39,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   mutateNoteRef.current = saveNote.mutate;
   const saverRef = useRef(
     createDebouncedSaver<{ id: string; title: string; content: string }>((payload) => {
+      setHasPendingSave(false);
       if (!payload.title.trim()) return;
       mutateNoteRef.current({ id: payload.id, title: payload.title.trim(), content: payload.content });
     }, 450),
@@ -60,15 +66,43 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   const current = notes.find((n) => n.id === selectedNoteId) ?? shownNotes[0] ?? null;
 
   useEffect(() => {
-    if (current && current.id !== loadedId.current) {
+    if (!current) return;
+    if (current.id !== loadedId.current) {
       if (loadedId.current) saverRef.current.flush();
       setHasPendingSave(false);
       loadedId.current = current.id;
       setTitleDraft(current.title);
       setBodyDraft(current.content);
+      lastSyncedNoteRef.current = {
+        id: current.id,
+        updatedAt: current.updatedAt,
+        title: current.title,
+        content: current.content,
+      };
       if (current.id !== selectedNoteId) onSelectNote(current.id);
+      return;
     }
-  }, [current, selectedNoteId, onSelectNote]);
+    const prev = lastSyncedNoteRef.current;
+    if (prev && current.updatedAt !== prev.updatedAt) {
+      const hasLocalEdit = saverRef.current.isPending() || saveNote.isPending;
+      const bodyRes = reconcileRemoteText(bodyDraftRef.current, prev.content, current.content, hasLocalEdit);
+      const nextTitle = !hasLocalEdit ? current.title : titleDraftRef.current;
+      lastSyncedNoteRef.current = {
+        id: current.id,
+        updatedAt: current.updatedAt,
+        title: current.title,
+        content: current.content,
+      };
+      if (!hasLocalEdit && nextTitle !== titleDraftRef.current) setTitleDraft(nextTitle);
+      if (bodyRes.nextDraft !== bodyDraftRef.current) {
+        setBodyDraft(bodyRes.nextDraft);
+        if (bodyRes.needsResave) {
+          setHasPendingSave(true);
+          saverRef.current.schedule({ id: current.id, title: nextTitle, content: bodyRes.nextDraft });
+        }
+      }
+    }
+  }, [current, selectedNoteId, onSelectNote, saveNote.isPending]);
 
   useEffect(
     () => () => {

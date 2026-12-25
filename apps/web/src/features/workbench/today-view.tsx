@@ -13,7 +13,7 @@ import { Markdown } from '../../components/markdown.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ActionMenu } from './action-menu.tsx';
-import { createDebouncedSaver } from './debounced-save.ts';
+import { createDebouncedSaver, reconcileRemoteText } from './debounced-save.ts';
 import styles from './workbench.module.css';
 import {
   useAppendJournal,
@@ -66,10 +66,14 @@ export function TodayView({
   const [syncTomorrow, setSyncTomorrow] = useState(true);
   const [hasPendingSave, setHasPendingSave] = useState(false);
   const lastLoadedDate = useRef('');
+  const lastSyncedRef = useRef<{ date: string; updatedAt: number; content: string } | null>(null);
+  const journalDraftRef = useRef(journalDraft);
+  journalDraftRef.current = journalDraft;
   const mutateJournalRef = useRef(saveJournal.mutate);
   mutateJournalRef.current = saveJournal.mutate;
   const saverRef = useRef(
     createDebouncedSaver<{ date: string; content: string }>((payload) => {
+      setHasPendingSave(false);
       mutateJournalRef.current(payload);
     }, 450),
   );
@@ -86,8 +90,31 @@ export function TodayView({
       setJournalDraft(day.journal.content);
       setCarryDismissed(false);
       lastLoadedDate.current = day.date;
+      lastSyncedRef.current = {
+        date: day.date,
+        updatedAt: day.journal.updatedAt,
+        content: day.journal.content,
+      };
+      return;
     }
-  }, [day]);
+    const prev = lastSyncedRef.current;
+    if (prev && (day.journal.updatedAt !== prev.updatedAt || day.journal.content !== prev.content)) {
+      const hasLocalEdit = saverRef.current.isPending() || saveJournal.isPending;
+      const res = reconcileRemoteText(journalDraftRef.current, prev.content, day.journal.content, hasLocalEdit);
+      lastSyncedRef.current = {
+        date: day.date,
+        updatedAt: day.journal.updatedAt,
+        content: day.journal.content,
+      };
+      if (res.nextDraft !== journalDraftRef.current) {
+        setJournalDraft(res.nextDraft);
+        if (res.needsResave) {
+          setHasPendingSave(true);
+          saverRef.current.schedule({ date: day.date, content: res.nextDraft });
+        }
+      }
+    }
+  }, [day, saveJournal.isPending]);
 
   useEffect(
     () => () => {

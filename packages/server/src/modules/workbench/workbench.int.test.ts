@@ -11,6 +11,7 @@ import {
   exportWorkbenchMarkdownOp,
   finalizeWorkbenchReportOp,
   generateWorkbenchReportOp,
+  getSettingsOp,
   getWorkbenchActivityOp,
   getWorkbenchDayOp,
   listWorkbenchTemplatesOp,
@@ -302,4 +303,83 @@ it('整库预览与导出包含全部历史报告，不会在 200 份处静默�
   tempDirs.push(exportDir);
   const exported = (await t.call(exportWorkbenchMarkdownOp, { targetDir: exportDir })).body;
   expect(exported.written.filter((p) => p.startsWith('reports/daily/'))).toHaveLength(totalReports);
+});
+
+it('删除模板时回退定时配置引用，且报告生成同步排除已隐藏的完成待办', async () => {
+  app = await createTestApp();
+  const t = app;
+  const today = new Date().toISOString().slice(0, 10);
+
+  // 1. Deleting a template referenced by both default and schedule resets both settings.
+  const tpl = (
+    await t.call(upsertWorkbenchTemplateOp, {
+      name: '临时定时模板',
+      kind: 'daily',
+      sections: ['进展'],
+      isDefault: true,
+    })
+  ).body;
+  await t.call(updateSettingsOp, {
+    'workbench.scheduleDaily': {
+      enabled: true,
+      weekdays: [1, 2, 3, 4, 5],
+      time: '18:30',
+      templateId: tpl.id,
+    },
+  });
+  expect((await t.call(deleteWorkbenchTemplateOp, { id: tpl.id })).status).toBe(204);
+  const settings = (await t.call(getSettingsOp, {})).body;
+  expect(settings['workbench.defaultDailyTemplateId']).toBe(BUILTIN_DAILY_STANDARD_TEMPLATE_ID);
+  expect(settings['workbench.scheduleDaily'].templateId).toBe(BUILTIN_DAILY_STANDARD_TEMPLATE_ID);
+
+  // 2. Excluded completed todo is removed from both deterministic report and AI runner input.
+  const excludedTodo = (
+    await t.call(upsertWorkbenchTodoOp, {
+      date: today,
+      title: '隐藏的已完成测试待办',
+      status: WorkbenchTodoStatus.Done,
+    })
+  ).body;
+  const keptTodo = (
+    await t.call(upsertWorkbenchTodoOp, {
+      date: today,
+      title: '保留的已完成正式待办',
+      status: WorkbenchTodoStatus.Done,
+    })
+  ).body;
+  await t.call(saveWorkbenchJournalOp, {
+    date: today,
+    content: '今日工作记录',
+    excludedActivityKeys: [`todo:${excludedTodo.id}`],
+  });
+
+  const detReport = (
+    await t.call(generateWorkbenchReportOp, {
+      kind: 'daily',
+      periodStart: today,
+      periodEnd: today,
+      useAi: false,
+    })
+  ).body;
+  expect(detReport.content).not.toContain(excludedTodo.title);
+  expect(detReport.content).toContain(keptTodo.title);
+
+  let capturedPayload = '';
+  const origPrompt = t.fake.promptDocument;
+  t.fake.promptDocument = async (req) => {
+    capturedPayload = req.text;
+    return JSON.stringify({ content: '## 今日完成\n- 保留的已完成正式待办' });
+  };
+  try {
+    await t.call(generateWorkbenchReportOp, {
+      kind: 'daily',
+      periodStart: today,
+      periodEnd: today,
+      useAi: true,
+    });
+    expect(capturedPayload).not.toContain(excludedTodo.title);
+    expect(capturedPayload).toContain(keptTodo.title);
+  } finally {
+    t.fake.promptDocument = origPrompt;
+  }
 });

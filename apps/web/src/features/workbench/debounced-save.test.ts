@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createDebouncedSaver } from './debounced-save.ts';
+import { createDebouncedSaver, reconcileRemoteText } from './debounced-save.ts';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -53,4 +53,22 @@ it('cancels pending edits when superseded by an immediate save', () => {
 
   vi.advanceTimersByTime(1000);
   expect(save).not.toHaveBeenCalled();
+});
+
+it('syncs external append when idle and merges it when local edits are pending', () => {
+  expect(reconcileRemoteText('上午记录', '上午记录', '上午记录\n\n随手记补充', false)).toEqual({
+    nextDraft: '上午记录\n\n随手记补充',
+    needsResave: false,
+  });
+
+  expect(reconcileRemoteText('上午记录\n正在输入', '上午记录', '上午记录\n\n外部追加', true)).toEqual({
+    nextDraft: '上午记录\n正在输入\n\n外部追加',
+    needsResave: true,
+  });
+
+  // Already contains the appended text -> do not duplicate.
+  expect(reconcileRemoteText('上午记录\n\n外部追加', '上午记录', '上午记录\n\n外部追加', true)).toEqual({
+    nextDraft: '上午记录\n\n外部追加',
+    needsResave: false,
+  });
 });
