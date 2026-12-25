@@ -12,6 +12,7 @@ import {
   incrementalUpdateDesignOp,
   insertSlideOp,
   knowledgeCitationOp,
+  knowledgeUsesProjectFiles,
   type PermissionMode,
   reviewDesignOp,
   reviseDesignOutlineOp,
@@ -68,13 +69,15 @@ export function delegatedSources(
   c: Conversation,
   objects: ReturnType<typeof delegatedObjects>,
 ) {
-  function live(source: { id: string; workspaceId?: string | undefined }, mode?: PermissionMode) {
+  function live(source: { id: string; workspaceId?: string | undefined }) {
     if (!objects.sameCheckout(source))
       throw new AppError(
         ErrorCode.AssistantDelegationScope,
         'This action uses a different code workspace. Open the original item to continue there.',
       );
-    if (mode && !withinMode(c.permissionMode, mode))
+  }
+  function checkMode(mode: PermissionMode) {
+    if (!withinMode(c.permissionMode, mode))
       throw new AppError(
         ErrorCode.AssistantDelegationScope,
         'This specialist has broader permissions than this delegated session. Continue from the original item.',
@@ -93,8 +96,11 @@ export function delegatedSources(
   return {
     knowledge(op: string, id: string) {
       const source = knowledge(id);
-      if (op === followUpKnowledgeOp.id) live(source, source.permissionMode);
-      if (op === stopKnowledgeOp.id) live(source);
+      if (op === followUpKnowledgeOp.id) checkMode(source.permissionMode);
+      if (op === followUpKnowledgeOp.id || op === stopKnowledgeOp.id) {
+        // 无文件来源的线程不占用主检出。已显式绑定的旧线程仍核对原登记。
+        if (source.workspaceId || knowledgeUsesProjectFiles(source.sources)) live(source);
+      }
     },
     citation(input: Record<string, unknown>) {
       const { turnId, index } = knowledgeCitationOp.input.parse(input);
@@ -106,7 +112,10 @@ export function delegatedSources(
     },
     design(op: string, id: string, commitSha?: unknown) {
       const source = design(id);
-      if (designRuns.has(op)) live(source, source.permissionMode);
+      if (designRuns.has(op)) {
+        live(source);
+        checkMode(source.permissionMode);
+      }
       // 完整提交由原契约校验并在临时检出中比较，只有未指定版本时读取原工作树。
       if (op === stopDesignOp.id || (op === getDesignStalenessOp.id && commitSha === undefined)) live(source);
     },
