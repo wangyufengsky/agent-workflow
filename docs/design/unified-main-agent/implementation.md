@@ -20,8 +20,8 @@
 | U3 按需 | 切换主会话工具与内置方法发现、投影及实际可见预算 | [#336](https://github.com/wangyufengsky/agent-workflow/pull/336) 合入 `d1e9be7d`，11 项检查通过 |
 | U4 | 统一子会话与在途委派，核对 56、单槽、跨项目、恢复和合回 | [#337](https://github.com/wangyufengsky/agent-workflow/pull/337) 合入 `c3985551`，11 项检查通过 |
 | U5 原生 | 合并原生会话、重试、工作区命令、实际可见定义及压缩续跑 | [#338](https://github.com/wangyufengsky/agent-workflow/pull/338) 合入 `b4f9f546`，11 项检查通过 |
-| U5 界面 | 自然转入开发、角色偏好、交付目标和入口一致性 | 待合入 |
-| U6 | 独立验证外部 MCP 的可见范围、成本与协议等价性 | 评估中 |
+| U5 界面 | 自然转入开发、角色偏好、交付目标和入口一致性 | [#339](https://github.com/wangyufengsky/agent-workflow/pull/339) 合入 `0aaa704f`，11 项检查通过 |
+| U6 | 保留外部 MCP 原生直连，复核启用目标和预算，迁移 0087 | 待合入 |
 | U5 正式工作 | 统一派发正式任务、计划、批次和定时工作时的项目定位 | 待合入 |
 | U5 联合验收 | 主线复跑六题、产品旅程、升级与回退 | 待完成 |
 
