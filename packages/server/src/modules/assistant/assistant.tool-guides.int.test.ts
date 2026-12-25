@@ -128,8 +128,27 @@ it.each([
   ['给 S17 发原话并要求回复', 'session-followup'],
   ['每周跑一次', 'schedules'],
   ['按任务画个流程图', 'flowchart'],
+  ['只读这个网址，看标题和控制台错误', 'website'],
+  ['看看当前标签页的控制台', 'browser'],
+  ['selected preview tab console errors', 'browser'],
 ])('支持口语用途 %s', (query, name) => {
   expect(guides.search(query, all).items[0]?.name).toBe(name);
+});
+
+it('按网址取证与操作选中标签页可从搜索摘要区分，受限角色看不到未授权的入口', () => {
+  const search = 'browser open page read console errors';
+  const top = guides.search(search, all).items[0];
+  expect(top?.name).toBe('website');
+  expect(top?.description).toMatch(/read-only/i);
+  expect(top?.description).toMatch(/title/i);
+  expect(top?.description).toMatch(/console errors/i);
+  const website = guides.describe('website', all);
+  expect(website.tools.map((tool) => tool.name)).toEqual(['browser_readUrl']);
+  expect(website.guide).toContain('read-only');
+  expect(website.guide).not.toContain('browser_open');
+  const tab = { ...all, visible: new Set(['browser_read']) };
+  expect(guides.search(search, tab).items.map((item) => item.name)).not.toContain('website');
+  expect(guides.describe('browser', tab).tools.map((tool) => tool.name)).toEqual(['browser_read']);
 });
 
 it('精确查原直连名只返回可达短名，不接受执行端、控制入口和其他服务命名', () => {

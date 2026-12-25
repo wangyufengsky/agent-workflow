@@ -2,7 +2,7 @@
 
 > 本文描述**执行 MCP**（`/mcp/exec`），供执行开发任务的 AI 会话使用。应用助手使用的**助手 MCP**（v1.1）见 [15-assistant.md](15-assistant.md)，两者令牌与权限隔离。助手记忆的提议工具仅在助手 MCP 提供，执行任务时不注入助手记忆。
 
-助手独立提供 `browser_readUrl`（明确地址、强制只读、文字与日志；整体读取最长 30 秒，超时为 `BROWSER_READ_FAILED`）、无参 `browser_read`（界面明确关联的用户预览）与 `previews_get/start/stop`（写操作仍须确认），不开放本页执行 MCP 的点击、输入和截图工具；契约见 [11 §13f](11-api.md#13f-页面预览v1329-4) 与 [29 §9](29-browser.md#9-应用助手)。用户页签的创建、导航、视口与绑定操作不对助手暴露，模型不能提供 tabId 来选择页面。
+助手通过 `app_tools` 按权限发现三类浏览器操作。明确网址用 `website` 的 `browser_readUrl`，强制只读并关闭临时页。已选任务预览或内置浏览器用 `browser`，`browser_read` 无参读取，打开、列出、切换、截图和交互各用独立操作。任务预览进程归 `preview`，启动、停止按写操作授权。执行 MCP 与助手的同名工具分别使用各自的目标和权限。详见 [11 §13f](11-api.md#13f-页面预览v1329-4)、[29 §9](29-browser.md#9-应用助手) 与第 16.4 节。
 
 应用助手可通过 `projects_update` 修改项目的 `acceptanceMode` 或 `checkCommand`。沿用项目更新的写操作确认规则。出现确认卡时会展示本次改动，省略的设置保留当前值。
 
