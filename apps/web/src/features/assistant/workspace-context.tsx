@@ -32,6 +32,7 @@ import {
 import { useAssistantPage } from './assistant-page.ts';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { contextUsage } from './context-usage.ts';
+import development from './development.module.css';
 import { useDelivery } from './development-delivery.tsx';
 import { EntityCard } from './entity-card.tsx';
 import { locateMessage, locationKey } from './reading-position.ts';
@@ -61,9 +62,15 @@ export function ImplementationPlan({
   source: string;
   seq: number;
 }) {
-  const delivery = useDelivery(c.workspace?.branch ?? null, null);
   const [text, set] = useTextDraft(`plan:${c.id}:${seq}`, source);
   const [open, setOpen] = useState(false);
+  const changes = changesQuery(c);
+  const status = useQuery({ ...changes, enabled: open && !!changes.enabled });
+  const delivery = useDelivery(status.isError || status.isFetching ? undefined : status.data?.branch, null);
+  const close = () => {
+    delivery.reset();
+    setOpen(false);
+  };
   const update = useUpdateConversation(),
     send = useSendMessage();
   const context = useAssistantPage();
@@ -77,10 +84,10 @@ export function ImplementationPlan({
         open={open}
         title={C.plan}
         description={C.review}
-        onOpenChange={setOpen}
+        onOpenChange={close}
         footer={
           <>
-            <Button disabled={busy} onClick={() => setOpen(false)}>
+            <Button disabled={busy} onClick={close}>
               {C.closePlan}
             </Button>
             <Button
@@ -94,7 +101,7 @@ export function ImplementationPlan({
                     onSuccess: () =>
                       send.mutate(
                         { id: c.id, text: C.instructions(text.trim()), context, delivery: delivery.value },
-                        { onSuccess: () => setOpen(false) },
+                        { onSuccess: close },
                       ),
                   },
                 );
@@ -105,11 +112,20 @@ export function ImplementationPlan({
           </>
         }
       >
-        <p>{c.workspace?.directory}</p>
-        <textarea className="input" rows={12} aria-label={C.plan} value={text} onChange={(e) => set(e.target.value)} />
-        {delivery.fields}
-        {update.isError && <ErrorState error={update.error} />}
-        {send.isError && <ErrorState error={send.error} />}
+        <div className={development.content}>
+          <code>{c.workspace?.directory}</code>
+          {status.isError && <ErrorState error={status.error} onRetry={() => void status.refetch()} />}
+          <textarea
+            className={`input ${development.plan}`}
+            rows={12}
+            aria-label={C.plan}
+            value={text}
+            onChange={(e) => set(e.target.value)}
+          />
+          {delivery.fields}
+          {update.isError && <ErrorState error={update.error} />}
+          {send.isError && <ErrorState error={send.error} />}
+        </div>
       </Dialog>
     </>
   );

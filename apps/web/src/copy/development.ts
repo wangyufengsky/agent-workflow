@@ -5,7 +5,49 @@ const names = {
   [DevelopmentRole.Build]: 'Build',
   [DevelopmentRole.Readonly]: '只读分析',
 };
+const modes = {
+  [DevelopmentRole.Plan]: '先规划',
+  [DevelopmentRole.Build]: '可修改',
+  [DevelopmentRole.Readonly]: '只读分析',
+};
+const describe = (role: DevelopmentRole, name: string) => (name === modes[role] ? name : `${modes[role]} · ${name}`);
 export const DEVELOPMENT_COPY = {
+  modes,
+  workMode: '工作方式',
+  mode: (role: DevelopmentRole) => describe(role, names[role]),
+  agentMode: (a: DevelopmentAgentDTO) => describe(a.role, a.builtin ? names[a.role] : a.name),
+  activeWriter: '下级会话还在修改代码。等它结束或停止委派后，即可切换到先规划或只读分析。',
+  inheritedMode: '下级会话同时受上级授权范围限制。',
+  approval: '审批档位',
+  newApproval: '新对话从“始终询问”开始。提交、合回和推送需单独授权。',
+  keepDraft: '保留当前角色和模型。更改后可在原对话中切换工作方式。',
+  missingAgent: '此角色已不可用，请重新选择。',
+  unavailableProject: '原项目不可用，请选择项目。',
+  resetEffort: '改用模型默认推理档位',
+  missingEffort: (variant: string) => `原推理档位 ${variant} 已不可用，请重新选择。`,
+  setup: '角色与模型',
+  currentDirectory: '主目录',
+  currentWorkspace: '当前工作环境',
+  environment: (location: string, mode: string) => `当前工作环境 · ${location} · ${mode}`,
+  selectedWorkspace: '工作区',
+  currentBranch: '当前分支',
+  startPoint: '创建基准',
+  occupancy: '目录占用',
+  trustState: '项目配置',
+  noConfig: '未检测到需要信任的项目配置。',
+  pendingTrust: '待信任项目配置',
+  unavailable: '工作区不可用',
+  statusError: '工作区状态待核实',
+  adjustScope: '调整工作区',
+  missingRole: '角色不可用',
+  noWriteOwner: '没有会话正在写入',
+  occupiedHere: '当前会话正在写入',
+  writingElsewhere: (title: string) => `${title} 正在写入`,
+  conversations: (count: number) => `另有 ${count} 个对话使用此目录`,
+  inspectOnly: '可以阅读和分析当前目录。即使选择完全访问，也不能写入仓库或执行命令。',
+  oneTurn: '交付操作只对本轮有效，不随下次发送沿用。',
+  checkout: (n: number) => `新工作区只包含基准提交，主目录的 ${n} 个未提交路径仍保留在原处。`,
+
   roles: names,
   developIn: (name: string) => `在 ${name} 新建开发对话`,
   start: '新建开发对话',
@@ -49,7 +91,7 @@ export const DEVELOPMENT_COPY = {
   interrupted: '创建未完成。请核对上面的路径和 Git 分支，保留所需文件后重新创建工作区。',
   releaseLocked: '该工作区已被 Git 锁定，请先核对工作区归属和锁定原因。',
   carry: '带入以下对话摘录',
-  previous: '原对话保留在原目录。新对话不继承附件和授权，默认使用 Plan。',
+  previous: '保留原对话和未发送的草稿。新对话不继承原来的附件和授权。',
   trust: '信任项目配置',
   revoke: '撤销信任',
   trusted: '已信任此项目的 OpenCode 配置',
@@ -96,6 +138,24 @@ export const DIRECT_COPY = {
   current: '当前目录',
   isolated: '独立工作区',
   delivery: '验证通过后',
+  route: '本轮交付',
+  unknownBranch: '尚未核实工作分支，请先检查当前工作区。',
+  needBranch: '合并或推送前，请先在当前工作区切换到分支。',
+  validTarget: '请填写有效的目标分支名。',
+  deliveryPath: (mode: 'local' | 'commit' | 'push' | 'merge' | 'mergePush', branch: string, target: string) => {
+    switch (mode) {
+      case 'local':
+        return `${branch} · 仅在本地修改`;
+      case 'commit':
+        return `${branch} · 仅提交到本地`;
+      case 'push':
+        return `${branch} → origin/${branch}`;
+      case 'merge':
+        return `${branch} → 本地 ${target}`;
+      case 'mergePush':
+        return `${branch} → 本地 ${target} → origin/${target}`;
+    }
+  },
   options: {
     local: '仅本地修改',
     commit: '提交到工作分支',
@@ -110,5 +170,5 @@ export const DIRECT_COPY = {
   undo: '撤销本轮',
   commit: '提交代码',
   transfer: '转为任务',
-  commitRequest: (paths: string[]) => '请检查并提交上轮修改，保留其他改动。涉及文件为\n' + paths.join('\n'),
+  commitRequest: (paths: string[]) => `请检查并提交上轮修改，保留其他改动。涉及文件为\n${paths.join('\n')}`,
 };

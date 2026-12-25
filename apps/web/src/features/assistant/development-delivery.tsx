@@ -1,9 +1,9 @@
 import { type DevelopmentDelivery, developmentDeliverySchema } from '@aw/shared';
 import { useState } from 'react';
-import { DIRECT_COPY as C } from '../../copy/development.ts';
+import { DIRECT_COPY as C, DEVELOPMENT_COPY } from '../../copy/development.ts';
 
 export function useDelivery(
-  branch: string | null,
+  branch: string | null | undefined,
   base: string | null,
   initial: DevelopmentDelivery['mode'] = 'local',
 ) {
@@ -13,8 +13,22 @@ export function useDelivery(
   const destination = target ?? (branch === base ? '' : (base ?? ''));
   const same = merge && !!branch && destination.trim() === branch;
   const value = developmentDeliverySchema.safeParse(merge ? { mode, target: destination } : { mode });
+  const reason =
+    mode !== 'local' && branch === undefined
+      ? C.unknownBranch
+      : !branch && (merge || mode === 'push')
+        ? C.needBranch
+        : same
+          ? C.sameBranch
+          : !value.success
+            ? C.validTarget
+            : undefined;
   return {
-    value: same ? undefined : value.data,
+    reset() {
+      setMode(initial);
+      setTarget(undefined);
+    },
+    value: reason ? undefined : value.data,
     fields: (
       <>
         <label className="field">
@@ -37,7 +51,14 @@ export function useDelivery(
             <input className="input" value={destination} onChange={(e) => setTarget(e.target.value)} />
           </label>
         )}
-        <span className="hint">{same ? C.sameBranch : C.once}</span>
+        <div className="col" aria-live="polite">
+          {!reason && branch !== undefined && (
+            <strong>
+              {C.route} · {C.deliveryPath(mode, branch ?? DEVELOPMENT_COPY.detached, destination.trim())}
+            </strong>
+          )}
+          <span className="hint">{reason ?? C.once}</span>
+        </div>
       </>
     ),
   };
