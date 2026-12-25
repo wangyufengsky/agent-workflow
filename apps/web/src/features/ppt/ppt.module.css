@@ -452,6 +452,10 @@
   justify-content: flex-end;
   margin-bottom: var(--s-2);
 }
+/* 滚动停止在整数像素时，仍给编辑区首尾和焦点环留出空间。 */
+.pageEditor {
+  scroll-margin-block: var(--s-3);
+}
 .deckOutline {
   list-style: none;
   max-height: min(32vh, 15rem);

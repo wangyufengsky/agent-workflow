@@ -16,7 +16,7 @@ Node 24 的集成测试进程暂用 `--no-wasm-code-gc`：Office 源码 worker �
 | --- | --- | --- | --- | --- | --- |
 | 单元 | Vitest | 纯逻辑：状态机表、计划校验、调度决策函数、git 输出解析器、配置生成、检查点解析、错误映射、主题对比度 | 无 IO | 被测文件旁 `*.test.ts` | `pnpm test` |
 | 集成 | Vitest | 模块 service 与 HTTP/MCP 接口：从 API 或 MCP 调用到数据库与 Git 结果 | 真实 SQLite（临时文件）、真实 git（临时仓库）、Docker 中的真实 MySQL（项目数据库，需本机 Docker；PostgreSQL、openGauss、SQL Server 可选，24 §7）、FakeOpencode、假 Hosting 服务 | `*.int.test.ts` | `pnpm test:int` |
-| opencode 集成 | Vitest，标记 `@opencode` | runtime 托管、配置注入、插件、事件解析 | 本机真实 opencode 1.19.0，**不调用模型**（只启动、读配置、建会话、发 `noReply` 消息）；唯一例外是 bridge 插件测试（只有模型能让 opencode 调用工具），用免费模型 `TEST_MODEL`（默认 `opencode-go/deepseek-v4.1-flash`，D62）。需要 opencode 运行工具但不必调用模型的测试（如 `opencode.permissions.oc.test.ts` 检查 bash 规则在真实 opencode 上的判定），用测试内的本地 OpenAI 兼容服务按脚本返回工具调用（opencode 内置 `@ai-sdk/openai-compatible`，经 `OPENCODE_CONFIG` 指向的临时配置注册）。测试文件串行运行（`fileParallelism: false`）：每个文件托管自己的 opencode，共用用户的 opencode 数据库，同时启动时会因「database is locked」退出 | `*.oc.test.ts` | `pnpm test:oc`（先构建插件） |
+| opencode 集成 | Vitest，标记 `@opencode` | runtime 托管、配置注入、插件、事件解析 | 本机真实 opencode 1.19.0，**不调用模型**（只启动、读配置、建会话、发 `noReply` 消息）；唯一例外是 bridge 插件测试（只有模型能让 opencode 调用工具），用免费模型 `TEST_MODEL`（默认 `opencode-go/deepseek-v4.1-flash`，D62）。需要 opencode 运行工具但不必调用模型的测试（如 `opencode.permissions.oc.test.ts` 检查 bash 规则在真实 opencode 上的判定，`opencode.ripgrep.oc.test.ts` 在离线环境分别检查执行者的原生 skill 与主会话的目录、指南和业务操作定义），用测试内的本地 OpenAI 兼容服务按脚本返回工具调用（opencode 内置 `@ai-sdk/openai-compatible`，经 `OPENCODE_CONFIG` 指向的临时配置注册）。测试文件串行运行（`fileParallelism: false`）：每个文件托管自己的 opencode，共用用户的 opencode 数据库，同时启动时会因「database is locked」退出 | `*.oc.test.ts` | `pnpm test:oc`（先构建插件） |
 | E2E | Playwright | 关键用户旅程（§5） | 浏览器模式：后端 + FakeOpencode，后端托管构建出的前端（不经 Vite 开发服务器，17 §4.1）；后端由 global setup（`e2e/global-setup.ts`）启动，监听系统分配的端口并回报，多个 worktree 可同时运行（`AW_DEV_API_PORT` 可指定端口，D78）；Electron 模式：打包产物 | `e2e/` | `pnpm e2e` / `pnpm e2e:electron` |
 | live | Vitest，标记 `@live` | 真实模型跑内置流程 | 真实 opencode + 模型 + 示例仓库 | `live/` | `pnpm test:live`（手动，不进 CI） |
 | 性能 | Playwright（`playwright.perf.config.ts`） | M6-02 的三项实测：20 节点计划画布的帧率、5 MB 会话流的首屏时间、10 个并发任务时的帧率与长任务；只输出数字到 `perf-results/`（不提交），不作通过/失败门槛 | 生产构建的前端 + 开发模式后端（FakeOpencode） | `e2e/*.perf.spec.ts` | `pnpm perf`（手动） |
@@ -338,6 +338,10 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 从确认开发到取得仓库锁期间停止或断线，再立即或稍后重连。核对原生会话、分支、工作树数、模型名额与独立提醒。浏览器先缓存空摘要，在新任务出现后延迟返回最新摘要，验证新引用打开工作区，已关联卡和没有来源的历史卡在刷新时均可用。
 
+工作区阅读与分屏回归使用 `workspace-acceptance.browser.spec.ts` 和 `workspace-results.browser.spec.ts`。保留与新建入口同名的历史，展开长列表后分别确认两者。最小窗口以键盘打开 PPT 封面编辑器，标题与保存按钮完整可见。切页、保存与全屏切换按原页分别核对草稿。
+
 外部 MCP 用隔离 SQLite、临时目录、真实 stdio 与本机 HTTP 清单检查旧库绑定、父级撤权、同名服务换目录或目标、清单竞争与分支间的独立授权。原生会话创建时暂停，改变授权，核对请求送达时的真实权限。用 OpenCode 本机端点逐轮比较工具定义字节与插件预算，同时检查连接身份、取消、媒体的会话归属和退出后的模型槽。真实 Electron 在工具页切换角色，验证停用与保留其他授权。
+
+正式任务的审查流程用 `tasks.code-review.int.test.ts` 核对实际交给评审员的步骤含有方法名称、错误位置被拒和有效发现落库。真实版本审查另在 `live/workflows.live.test.ts` 核对成功的原生 Skill 回执，与任务检出上的 Git 起点和终点逐一比对，只报告修改过的文件。
 
 单槽委派的真实模型验收由子会话读取临时仓库随机编号。发起用户轮前订阅，按父会话最后一个应用回合的原生消息、文字片段、操作和步骤核对用户所见答复。空闲事件和内容可能先后到达，分别记录空闲时是否收到编号、后续条数和最终结果。错误仅记代码，不在报告中复制正文或随机编号。

@@ -293,6 +293,18 @@ test('upgrade old rows, repeat migration, and keep old callers', () => {
       expect(outcome(task)).toEqual({ status: TaskStatus.Review, failure: null });
       expect(task.result?.filesChanged).toBe(0);
       expect(task.result?.summary).toContain('percentile');
+      const cwd = task.git.worktreePath;
+      if (!cwd) throw new Error('Missing version review worktree');
+      const revision = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+      const from = revision('log', '--first-parent', '--before=2026-10-01T00:00:00', '-1', '--format=%H', 'HEAD');
+      const to = revision('rev-parse', 'HEAD');
+      expect(from).not.toBe(to);
+      const report = task.codeReview?.report;
+      expect(report?.scope).toEqual({ kind: 'diff', from, to });
+      expect(report?.findings).toEqual(
+        expect.arrayContaining([expect.objectContaining({ location: { commit: to, path: 'src/percentile.ts' } })]),
+      );
+      expect(report?.findings.every((finding) => finding.location.path === 'src/percentile.ts')).toBe(true);
       const attempts = live.t.app.services.attempts.listByTask(task.id);
       expect(attempts.some(({ id }) => loadedSkill(live, id, SkillName.CodeReview))).toBe(true);
     },

@@ -183,7 +183,7 @@ Find the actual cause before you suggest anything, and quote the line that shows
 
 - `"*": "deny"` 写在最前：opencode 取最后一条匹配的规则（与 bash 规则相同，12 §2）。
 - `opencodeLaunchEnv` 始终加 `OPENCODE_DISABLE_EXTERNAL_SKILLS: '1'`（D207），不只在离线时。
-- skill 工具加载时用 ripgrep 列出 skill 目录里的文件，没有 rg 就失败（「ripgrep execution failed」）。安装包自带 rg 并追加到 opencode 的 `PATH`（D213，12 §2），内网机器也能加载。
+- skill 工具加载时用 ripgrep 列出 skill 目录里的文件，没有 rg 就失败（「ripgrep execution failed」）。安装包自带 rg 并追加到 opencode 的 `PATH`（D213，12 §2），内网机器也能加载。离线验证在空缓存、无法下载且系统路径没有 rg 的条件下进行。执行者以原生 `skill` 读取 `aw-offline-network`，主会话以 `app_tools describe` 请求 `aw-task-requirement`，分别核对实际正文。后者还需返回有权使用的 `tasks_create` 参数定义，不向主会话开放原生 `skill`。
 - 经 `OPENCODE_CONFIG_CONTENT` 注入的 `skills.paths` 会替换用户自己配置里的同名数组（与 D168 记下的 `disabled_providers` 相同）。白名单下用户的 skill 本来就不可见，没有额外影响。
 
 ### 7.3 分配表
@@ -301,7 +301,7 @@ Find the actual cause before you suggest anything, and quote the line that shows
 ### 13.1 触发条件
 
 - **任务步骤验收**。验收的首条消息要求评审员先读任务上下文。当前验收范围涉及代码变更时，下一步加载 `aw-code-review`，结合任务要求、改动和检查证据再给出结论。
-- **独立审查任务**。「代码审查」「版本比对审查」「安全审查」的评审员按步骤指定的目录、提交范围或安全关注点加载。同角色自定义步骤在目标为代码审查时同样适用。
+- **独立审查任务**。三种独立代码审查流程共用一条步骤说明。评审员读完任务上下文先加载 `aw-code-review`，再按步骤指定的目录或提交范围核对。版本比对先确定起止提交，未修改的文件仅用于核实影响。同角色自定义步骤在目标为代码审查时同样适用。
 - **Git 工作台**。用户对工作区、分支或指定提交发起 AI 审查后，由审查首条消息点名加载。该会话按应用给出的基准、目标和文件读取命令审查。草拟提交信息、团队成员分析和需求拆解沿用各自的首条消息和提交工具。
 - 代码审查的方法由 Skill 提供。任务步骤验收用 `submit_review`，独立报告用 `submit_result`，Git 工作台用 `submit_findings`。可运行的检查由原会话权限决定，纯静态审查须如实说明证据来源。应用助手不分配此 Skill。
 

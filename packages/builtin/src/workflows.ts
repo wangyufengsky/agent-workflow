@@ -78,8 +78,7 @@ const finalVerify = (instructions: string, focus: string) => ({
   position: RequiredStepPosition.Last,
 });
 
-const reviewReading =
-  '用 read（filePath、offset、limit）读取正在核对的具体代码段。每确认一处问题，就用 agent-workflow_report_progress 附带 code_review，给出完整 scope 和截至当前的 findings（含具体行号）；任务页会按行展示。最后用 agent-workflow_submit_result 提交完整 code_review 和 summary。';
+const reviewReading = `读取任务上下文后，用 skill 工具加载 ${SkillName.CodeReview}，按本步范围审查。用 read（filePath、offset、limit）核对具体代码段。每确认一处问题，用 agent-workflow_report_progress 提交 code_review，包含完整 scope 和截至当前的 findings（含行号）。最后用 agent-workflow_submit_result 提交完整 code_review 和 summary。`;
 
 /** A read-only workflow of one reviewer step whose report is the task's result. */
 const reportOnly = (key: string, title: string, instructions: string) => ({
@@ -383,7 +382,7 @@ export const BUILTIN_WORKFLOWS: readonly BuiltinWorkflow[] = [
         '2. 用 `git diff --stat <起点> HEAD` 与 `git diff <起点> HEAD` 阅读改动，用 `git log --first-parent --format="%h %ad %s" --date=short <起点>..HEAD` 了解每次改动的目的（提交数也从这里数），需要时读改动周围的代码。',
         '只用 `git log`、`git diff`、`git show` 与读文件，一次运行一条命令，不用管道串联；其他 git 命令会打断用户请求许可。',
         '3. 在 summary 开头写明比对范围：起点（提交、日期、标题）、终点（HEAD）、提交数与改动文件数；然后产出问题清单，每条写明严重程度（blocker / major / minor）、位置（文件与行）、说明与修改建议。',
-        '只报这段时间引入的真实问题，起点之前就存在的问题不报，不提风格偏好。',
+        'code_review.scope 用 diff，from 和 to 填起点与终点的完整 SHA。只报告这段差异引入的问题，定位到改动行。未修改的文件只能作佐证，不报既有问题或风格偏好。',
       ].join('\n'),
     ),
   },
