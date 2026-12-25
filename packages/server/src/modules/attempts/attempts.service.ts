@@ -26,6 +26,7 @@ import {
   OPENCODE_AGENT_NAME,
   OPENCODE_FUNCTIONAL_TEST_AGENT,
   PermissionDecision,
+  PermissionMode,
   type PermissionPayload,
   type PermissionRule,
   type RecallInput,
@@ -646,13 +647,19 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     return queued ? toDto(mustFind(id)) : relaunch(id, previous, sessionId, model, input);
   }
 
-  function skillSession(id: string, signal?: AbortSignal) {
+  function activeSkillAttempt(id: string) {
     const session = state.sessionOf(id);
     const attempt = mustFind(id);
-    if (!session || !attempt.taskId || attempt.status !== AttemptStatus.Running)
+    const { taskId } = attempt;
+    if (!session || !taskId || attempt.status !== AttemptStatus.Running)
       throw new AppError(ErrorCode.McpAttemptUnresolved, 'No active task session');
     state.assertCheckout(attempt);
-    const policy = deps.taskPolicy(attempt.taskId);
+    return { session, attempt, taskId };
+  }
+
+  function skillSession(id: string, signal?: AbortSignal) {
+    const { session, attempt, taskId } = activeSkillAttempt(id);
+    const policy = deps.taskPolicy(taskId);
     const context: Parameters<typeof session.skills.use>[1] = {
       directory: session.directory,
       outputDirectory: session.directory,
@@ -666,6 +673,12 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
             access: {
               mode: policy.mode,
               grants: session.grants,
+              verifyExecution() {
+                // 已有人工答复继续生效，复制包期间撤销的完全访问不能再代替人工批准。
+                activeSkillAttempt(id);
+                if (policy.mode === PermissionMode.Full && deps.taskPolicy(taskId).mode !== PermissionMode.Full)
+                  throw new AppError(ErrorCode.McpToolNotAllowed, 'Task script execution permission changed');
+              },
               expire: (permissionId) => {
                 state.inbox.completePermission(id, permissionId, undefined);
                 if (state.sessionOf(id) === session && mustFind(id).status === AttemptStatus.Running)
@@ -1001,8 +1014,16 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
       const session = state.sessionOf(attemptId);
       if (payload.permission === SKILL_PERMISSION) {
         if (!session) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
-        session.skills.reply(payload.opencodePermissionId, reply);
-        state.inbox.completePermission(attemptId, payload.opencodePermissionId, reply);
+        const problem = session.skills.reply(payload.opencodePermissionId, reply);
+        state.inbox.completePermission(
+          attemptId,
+          payload.opencodePermissionId,
+          problem ? PermissionDecision.Reject : reply,
+        );
+        if (problem) {
+          reactions.resume(session);
+          throw problem;
+        }
         return;
       }
       if (session?.replyingPermissions.has(payload.opencodePermissionId))
