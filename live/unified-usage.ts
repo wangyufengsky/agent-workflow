@@ -9,6 +9,7 @@ import {
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
+import type { OpencodeEvent } from '../packages/server/src/modules/opencode/index.ts';
 import type { TestApp } from '../packages/server/test/helpers/app.ts';
 import { errorCode, receipt, type reconcile, toolLabel } from './assistant-tool-evidence.ts';
 
@@ -48,8 +49,56 @@ export function historyCalls(entries: readonly TranscriptEntry[]) {
   });
 }
 
+/** 短期会话结束后原生消息会被删除。按三元组扣除已入账的步骤，余下事件单列，不能把缺失缓存算成零。 */
+export function observedSteps() {
+  type Step = Extract<OpencodeEvent, { type: 'step_finished' }>;
+  const pending = new Map<string, Step>();
+  const key = (session: string, message: string, part: string) => JSON.stringify([session, message, part]);
+  return {
+    record(step: Step) {
+      pending.set(key(step.sessionId, step.messageId, step.partId), step);
+    },
+    account(session: string, message: string, part: string) {
+      pending.delete(key(session, message, part));
+    },
+    report({
+      settled,
+      measured,
+      autoCompactions,
+      fixtures,
+    }: {
+      settled: boolean;
+      measured: boolean;
+      autoCompactions: number;
+      fixtures: ReadonlySet<string>;
+    }) {
+      const extra = [...pending.values()].filter((step) => !fixtures.has(step.sessionId));
+      return {
+        settled,
+        complete: settled && measured && !autoCompactions && !extra.length,
+        autoCompactions,
+        additional: extra.length
+          ? {
+              steps: extra.length,
+              inputWithoutCache: extra.reduce((sum, s) => sum + s.tokens.input, 0),
+              output: extra.reduce((sum, s) => sum + s.tokens.output, 0),
+              cacheRead: null,
+              cacheWrite: null,
+              reasoning: null,
+            }
+          : null,
+      };
+    },
+  };
+}
+
 /** 每个模型步骤按原生 step-finish 计一次。子会话和审查员均使用自己的实际目录。 */
-export async function usage(t: TestApp, sessionID: string, directory: string) {
+export async function usage(
+  t: TestApp,
+  sessionID: string,
+  directory: string,
+  evidence?: ReturnType<typeof observedSteps>,
+) {
   const { data } = await t.app.services.runtime
     .sdk()
     .session.messages({ sessionID, directory }, { throwOnError: true });
@@ -58,6 +107,7 @@ export async function usage(t: TestApp, sessionID: string, directory: string) {
     if (info.role !== 'assistant') return [];
     return parts.flatMap((part) => {
       if (part.type !== 'step-finish') return [];
+      evidence?.account(sessionID, info.id, part.id);
       const { input, output, reasoning, cache } = part.tokens;
       return [
         {

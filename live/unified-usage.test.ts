@@ -18,10 +18,11 @@ import { createTestApp } from '../packages/server/test/helpers/app.ts';
 import { runAssistantTurn, runDeferredTool } from '../packages/server/test/helpers/assistant-tools.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
 import { reconcile } from './assistant-tool-evidence.ts';
-import { caseEffects, specialistCall } from './unified-observation.ts';
+import { caseEffects, runMeasured, specialistCall } from './unified-observation.ts';
 import { completed, conversation, project } from './unified-turn.ts';
 import {
   calls,
+  observedSteps,
   requestSummary,
   scoreRequests,
   specialistUsage,
@@ -29,6 +30,74 @@ import {
   transcript,
   unexpectedWrites,
 } from './unified-usage.ts';
+
+test('主会话先断言失败也要等待下级完成，只结算一次并保留原错误', async () => {
+  const error = new Error('unexpected recipient');
+  const steps: string[] = [];
+  await assert.rejects(
+    runMeasured(
+      () => Promise.reject(error),
+      async () => {
+        steps.push('peer');
+      },
+      async (succeeded, settled) => {
+        steps.push(`report:${succeeded}:${settled}`);
+      },
+    ),
+    (actual) => actual === error,
+  );
+  assert.deepEqual(steps, ['peer', 'report:false:true']);
+});
+
+test('等待与目标同时失败也只写一次不完整报告，两个错误均可追溯', async () => {
+  const errors = [new Error('wrong reply'), new Error('pending peer')];
+  const reports: boolean[][] = [];
+  await assert.rejects(
+    runMeasured(
+      () => Promise.reject(errors[0]),
+      () => Promise.reject(errors[1]),
+      async (succeeded, settled) => {
+        reports.push([succeeded, settled]);
+      },
+    ),
+    (actual) => {
+      assert.ok(actual instanceof AggregateError);
+      assert.deepEqual(actual.errors, errors);
+      return true;
+    },
+  );
+  assert.deepEqual(reports, [[false, false]]);
+});
+
+test('临时摘要只计未被原生消息覆盖的步骤，排除夹具、重放和已入账的步骤', () => {
+  const evidence = observedSteps();
+  const step = {
+    type: 'step_finished' as const,
+    sessionId: 'main',
+    messageId: 'first',
+    partId: 'one',
+    tokens: { input: 31, output: 3 },
+    cost: 0,
+  };
+  evidence.record(step);
+  evidence.record({ ...step, sessionId: 'fixture' });
+  evidence.account(step.sessionId, step.messageId, step.partId);
+  const sample = { settled: true, measured: true, autoCompactions: 0, fixtures: new Set(['fixture']) };
+  assert.equal(evidence.report(sample).complete, true);
+  assert.equal(evidence.report({ ...sample, settled: false }).complete, false);
+  assert.equal(evidence.report({ ...sample, measured: false }).complete, false);
+  assert.equal(evidence.report({ ...sample, autoCompactions: 1 }).complete, false);
+  const extra = { ...step, sessionId: 'short-lived' };
+  evidence.record(extra);
+  evidence.record(extra);
+  evidence.record({ ...extra, messageId: 'second', tokens: { input: 7, output: 2 } });
+  assert.deepEqual(evidence.report({ ...sample, autoCompactions: 1 }), {
+    settled: true,
+    complete: false,
+    autoCompactions: 1,
+    additional: { steps: 2, inputWithoutCache: 38, output: 5, cacheRead: null, cacheWrite: null, reasoning: null },
+  });
+});
 
 test('定时清单只读，拒绝修改仍计误写，等待仅在结束时仍未撤销才扣分', async () => {
   const temp = redirectTmpdir('aw-usage-');

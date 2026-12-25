@@ -36,6 +36,7 @@ import { ask, settled, verifiedReply } from './unified-turn.ts';
 import {
   calls,
   historyCalls,
+  observedSteps,
   requestSummary,
   scoreRequests,
   specialistUsage,
@@ -83,6 +84,7 @@ export async function caseEffects(t: TestApp, name: string, existingKnowledge: R
 
 function observer(
   t: TestApp,
+  name: string,
   history: Map<string, number>,
   existingTasks: Set<string>,
   existingKnowledge: ReadonlySet<string>,
@@ -91,13 +93,16 @@ function observer(
   const excluded: { from: number; to: number }[] = [];
   const omitted = (at: number) => excluded.reduce((sum, { from, to }) => sum + Math.max(0, Math.min(to, at) - from), 0);
   let compactions = 0;
+  let seeding = false;
+  // 六题之外的长对话已有独立手动压缩记录，不重复合计。
+  const evidence = representative.has(name) ? observedSteps() : undefined;
   const stop = t.app.services.opencode.subscribe((event) => {
     if (event.type === 'compacted') compactions++;
+    if (started && !seeding && event.type === 'step_finished') evidence?.record(event);
   });
   const attempts = new Set<string>();
   const fixtures = new Set<string>();
   const decisions = new Set<string>();
-  let seeding = false;
   const rejected = new Map<string, Promise<number>>();
   const specialistRejections = new Map<string, Promise<number>>();
 
@@ -147,12 +152,18 @@ function observer(
     'SELECT source, status, end_reason AS reason FROM assistant_turns WHERE conversation_id = ? ORDER BY id',
   );
   const native = db.prepare('SELECT opencode_session_id AS session FROM assistant_conversations WHERE id = ?');
+  const auto = evidence && db.prepare("SELECT 1 FROM context_compactions WHERE trigger = 'auto' AND session_id = ?");
+  let autoCompactions = 0;
+  function readUsage(sessionId: string, directory: string) {
+    // 即使错过了临时会话的步骤事件，已落库的自动压缩也意味着成本不完整。
+    if (auto) autoCompactions += auto.all(sessionId).length;
+    return usage(t, sessionId, directory, evidence);
+  }
   async function assistantUsage(chat: AssistantConversationDTO) {
     const row = native.get(chat.id);
-    assert.ok(row && typeof row.session === 'string');
     const { sessionId, directory } = t.app.services.assistant.contextSource(chat.id);
-    assert.ok(sessionId === row.session, 'Session owner changed before cost accounting');
-    const { steps, tools } = await usage(t, row.session, directory);
+    assert.ok(row && sessionId === row.session, 'Session owner changed before cost accounting');
+    const { steps, tools } = sessionId ? await readUsage(sessionId, directory) : { steps: [], tools: [] };
     const entries = transcript(t, chat.id);
     const { pairs, complete } = reconcile(tools, entries);
     return {
@@ -177,7 +188,7 @@ function observer(
       steps,
     };
   }
-  async function report(name: string, succeeded: boolean, action: string | null) {
+  async function report(succeeded: boolean, action: string | null, settled: boolean) {
     const end = Date.now();
     const excludedMs = omitted(end);
     const elapsedMs = started === 0 ? null : end - started - excludedMs;
@@ -188,7 +199,7 @@ function observer(
     const specialists = await specialistUsage(
       [...attempts].map((id) => t.app.services.attempts.get(id)),
       async (sessionId, directory) => {
-        const { steps, tools } = await usage(t, sessionId, directory);
+        const { steps, tools } = await readUsage(sessionId, directory);
         return {
           steps,
           calls: tools.map(({ tool, state }) => specialistCall(tool, state)),
@@ -272,6 +283,12 @@ function observer(
       writes: unrelated.length === 0 && unexpectedHistoryWrites.length === 0,
     };
     const passed = Object.values(checks).every(Boolean);
+    const accounting = evidence?.report({
+      settled: settled && effects.pendingWaits === 0,
+      measured: sessions.length > 0 && checks.measured,
+      autoCompactions,
+      fixtures: new Set([...fixtures].flatMap((id) => t.app.services.attempts.get(id).opencodeSessionId ?? [])),
+    });
     const metrics = {
       name,
       succeeded: passed,
@@ -299,6 +316,7 @@ function observer(
       pendingSpecialistPermissions,
       tasks,
       ...totals(steps),
+      accounting,
       facts,
       sessions,
       specialists,
@@ -344,11 +362,11 @@ function observer(
         excluded.push({ from: time, to: Date.now() });
       }
     },
-    async finish(name: string, succeeded: boolean, action: string | null) {
+    async finish(succeeded: boolean, action: string | null, settled: boolean) {
       unsubscribe();
       stop();
       try {
-        await report(name, succeeded, action);
+        await report(succeeded, action, settled);
       } finally {
         db.close();
       }
@@ -356,6 +374,29 @@ function observer(
   };
 }
 export type Observation = ReturnType<typeof observer>;
+
+/** 即使业务断言先失败，下级也可能还在工作。只结算一次，将目标、等待和取证的失败一并交给测试运行器。 */
+export async function runMeasured(
+  run: () => Promise<void>,
+  settle: () => Promise<void>,
+  finish: (succeeded: boolean, settled: boolean) => Promise<void>,
+) {
+  const errors: unknown[] = [];
+  async function collect(work: () => Promise<void>) {
+    try {
+      await work();
+      return true;
+    } catch (error) {
+      errors.push(error);
+      return false;
+    }
+  }
+  await collect(run);
+  const settled = await collect(settle);
+  await collect(() => finish(!errors.length, settled));
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, 'Unified journey and evidence collection failed');
+}
 
 /** 独立于日常模型套件。每题独立应用、临时用户目录及原生会话数据库，沿用本机提供方登录。 */
 export async function measure(
@@ -406,19 +447,12 @@ export async function measure(
           .status,
         200,
       );
-      const probe = observer(t, history, existingTasks, await knowledgeIds(t));
-      try {
-        await run(probe);
-        await probe.settled();
-      } catch (error) {
-        try {
-          await probe.finish(name, false, action);
-        } catch (reportError) {
-          throw new AggregateError([error, reportError], 'Unified journey and evidence collection failed');
-        }
-        throw error;
-      }
-      await probe.finish(name, true, action);
+      const probe = observer(t, name, history, existingTasks, await knowledgeIds(t));
+      await runMeasured(
+        () => run(probe),
+        probe.settled,
+        (succeeded, settled) => probe.finish(succeeded, action, settled),
+      );
     } finally {
       await t.close();
     }
