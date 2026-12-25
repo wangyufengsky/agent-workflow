@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
+import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
   cancelTaskOp,
@@ -13,7 +13,9 @@ import {
   listProjectsOp,
   retryTaskOp,
   startTaskOp,
+  TaskStatus,
   updateSettingsOp,
+  WorktreeStatus,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -38,8 +40,6 @@ function scriptBugfix(): void {
   });
   t.fake.enqueue(passReview(), { agent: 'aw-reviewer' });
 }
-
-const statusOf = async (id: string) => (await t.call(getTaskOp, { id })).body.status;
 
 describe('任务状态机（09 §2）', () => {
   it('draft → preparing → running（固定流程、无检查点）→ review；检查点按 请求 > 流程 > 设置 解析', async () => {
@@ -208,20 +208,48 @@ describe('任务状态机（09 §2）', () => {
     }
   });
 
-  it('preparing → cancelled：建工作区期间取消', async () => {
+  it.each([true, false])('preparing → cancelled：检出期间取消立即生效，收尾尊重保留分支选项 %s', async (keepBranch) => {
     const { repo, project } = await addProject(t);
-    // A post-checkout hook holds `git worktree add` until the test releases it through a FIFO.
-    const fifo = join(await mkdtemp(join(tmpdir(), 'aw-fifo-')), 'release');
-    execFileSync('mkfifo', [fifo]);
-    const hook = join(repo.path, '.git', 'hooks', 'post-checkout');
-    await writeFile(hook, `#!/bin/sh\ncat "${fifo}" > /dev/null\n`);
-    await chmod(hook, 0o755);
+    // Git 已建好分支，后置钩子返回前工作区仍在创建。用本机连接控制放行。
+    const checkout = Promise.withResolvers<ServerResponse>();
+    const gate = createServer((_, response) => checkout.resolve(response));
+    gate.listen(0, '127.0.0.1');
+    try {
+      await once(gate, 'listening');
+      const address = gate.address();
+      if (!address || typeof address === 'string') throw new Error('Missing checkout listener');
+      await writeFile(
+        join(repo.path, '.git', 'hooks', 'post-checkout'),
+        `#!/usr/bin/env node\nrequire('node:http').get('http://127.0.0.1:${address.port}', response => response.resume());\n`,
+        { mode: 0o755 },
+      );
 
-    const task = await createTask(t, { projectId: project.id, workflow: 'bugfix' });
-    expect(task.status).toBe('preparing');
-    expect((await t.call(cancelTaskOp, { id: task.id })).body.status).toBe('cancelled');
-    await writeFile(fifo, 'go\n');
-    expect(await statusOf(task.id)).toBe('cancelled');
+      const task = await createTask(t, { projectId: project.id, workflow: 'bugfix' });
+      expect(task.status).toBe(TaskStatus.Preparing);
+      const hook = await checkout.promise;
+      const tree = t.app.services.worktrees.findByTask(task.id);
+      if (!tree) throw new Error('Missing task checkout');
+      expect(tree.status).toBe(WorktreeStatus.Creating);
+      expect(await repo.git('-C', tree.path, 'branch', '--show-current')).toBe(tree.branch);
+      const cancelled = await t.call(cancelTaskOp, { id: task.id, ...(keepBranch && { keepBranch }) });
+      expect(cancelled.body.status).toBe(TaskStatus.Cancelled);
+      hook.end();
+
+      await expect
+        .poll(() => t.app.services.worktrees.findByTask(task.id)?.status, { timeout: 20_000 })
+        .toBe(WorktreeStatus.Removed);
+      expect(existsSync(tree.path)).toBe(false);
+      expect(await repo.git('branch', '--list', tree.branch, '--format=%(refname:short)')).toBe(
+        keepBranch ? tree.branch : '',
+      );
+      expect((await t.call(getTaskOp, { id: task.id })).body).toMatchObject({
+        status: TaskStatus.Cancelled,
+        nodes: [],
+      });
+    } finally {
+      gate.closeAllConnections();
+      gate.close();
+    }
   });
 });
 
