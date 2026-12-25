@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+export const GitCheckoutKind = { Main: 'main', Workspace: 'workspace' } as const;
+export type GitCheckoutKind = (typeof GitCheckoutKind)[keyof typeof GitCheckoutKind];
+export const gitCheckoutKindSchema = z.enum(GitCheckoutKind);
+
 export const WorktreeStatus = {
   Creating: 'creating',
   Ready: 'ready',
@@ -98,7 +102,7 @@ export const gitMergeStrategySchema = z.enum(GitMergeStrategy);
 
 /** What an AI review in the Git workbench looks at (27 §4.2). */
 export const GitReviewTarget = {
-  /** Uncommitted changes of the main worktree against HEAD. */
+  /** 选定工作树中相对其 HEAD 的未提交改动。 */
   Worktree: 'worktree',
   Commit: 'commit',
   /** A branch against its merge base with the project's default branch. */

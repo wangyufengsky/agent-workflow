@@ -166,6 +166,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       ]);
       return;
     case ServerEventType.GitReviewUpdated:
+      void refreshCollaborations(qc, 'specialist', event.data.reviewId);
       return refreshGitReview(qc, event.data.projectId, event.data.reviewId);
     case ServerEventType.TeamAnalysisUpdated:
       return qc.invalidateQueries({ queryKey: queryKeys.team(event.data.projectId) });

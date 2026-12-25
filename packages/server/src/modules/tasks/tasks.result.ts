@@ -38,7 +38,7 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
   /** The result card: diff against the base commit, check outcomes, node summaries and assumptions (10 §tasks). */
   async function computeResult(taskId: string): Promise<TaskResultDTO> {
     const task = get(taskId);
-    const worktree = worktrees.findByTask(taskId);
+    const worktree = worktrees.readyByTask(taskId, task.projectId);
     if (worktree === undefined) throw new AppError(ErrorCode.NotFound, `Task ${task.key} has no worktree`);
     if (task.workflowKey === PERF_DIAGNOSE_WORKFLOW_KEY) await assertCleanDiagnosis(worktree.path, worktree.baseCommit);
     const head = (await runGit(['rev-parse', 'HEAD'], { cwd: worktree.path })).stdout.trim();

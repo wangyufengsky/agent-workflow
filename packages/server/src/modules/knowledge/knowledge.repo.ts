@@ -1,9 +1,12 @@
 import {
   type CitationDTO,
+  type CodeLocation,
   citationSchema,
   classifySource,
+  codeLocationSchema,
   type KnowledgeSources,
   knowledgeSourcesSchema,
+  knowledgeUsesProjectFiles,
   type PermissionMode,
 } from '@aw/shared';
 import { and, asc, desc, eq, exists, inArray, lt, or, type SQL, sql } from 'drizzle-orm';
@@ -16,7 +19,10 @@ type ConversationRow = typeof knowledgeConversationsTable.$inferSelect;
 type TurnRow = typeof knowledgeTurnsTable.$inferSelect;
 
 export type Conversation = Omit<ConversationRow, 'sources'> & { sources: KnowledgeSources };
-export type Turn = Omit<TurnRow, 'citations'> & { citations: CitationDTO[] };
+export type Turn = Omit<TurnRow, 'codeLocation' | 'citations'> & {
+  citations: CitationDTO[];
+  codeLocation: CodeLocation | null;
+};
 
 const citationsSchema = z.array(citationSchema);
 
@@ -25,8 +31,9 @@ const toConversation = ({ sources, ...row }: ConversationRow): Conversation => (
   ...row,
   sources: knowledgeSourcesSchema.parse(JSON.parse(sources)),
 });
-const toTurn = ({ citations, ...row }: TurnRow): Turn => ({
+const toTurn = ({ citations, codeLocation, ...row }: TurnRow): Turn => ({
   ...row,
+  codeLocation: codeLocation === null ? null : codeLocationSchema.parse(JSON.parse(codeLocation)),
   citations: citations === null ? [] : citationsSchema.parse(JSON.parse(citations)),
 });
 
@@ -49,7 +56,7 @@ export function readKnowledgePermissionPolicy(db: DbExecutor, attemptId: string)
   return {
     mode: row.mode,
     intent: row.intent,
-    canReadFile: sources.code || sources.docs ? (path) => sources[classifySource(path)] : null,
+    canReadFile: knowledgeUsesProjectFiles(sources) ? (path) => sources[classifySource(path)] : null,
   };
 }
 
@@ -125,7 +132,13 @@ export function createKnowledgeRepo(db: DbExecutor) {
         .map(toConversation);
     },
 
-    insertTurn(turn: Omit<Turn, 'answer' | 'citations' | 'answeredAt'>): void {
+    recordLocation(attemptId: string, location: CodeLocation) {
+      db.update(t)
+        .set({ codeLocation: JSON.stringify(location) })
+        .where(eq(t.attemptId, attemptId))
+        .run();
+    },
+    insertTurn(turn: Omit<Turn, 'codeLocation' | 'answer' | 'citations' | 'answeredAt'>): void {
       db.insert(t).values(turn).run();
     },
     findTurn(id: string): Turn | undefined {

@@ -109,7 +109,7 @@ export function createTaskRelay(deps: {
       if (impl.contract.id !== createTaskOp.id) return impl.run(input);
       return implement(createTaskOp, (request) =>
         deps.tasks.create(request, (taskId) => {
-          conversations.get(conversationId);
+          conversations.verifyOperation(conversationId, impl.contract);
           repo.insert(taskId, conversationId, clock.now());
           onCreated?.(taskId);
         }),

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  AppError,
   answerDraft,
   askKnowledgeOp,
   CitationProblemCode,
@@ -14,12 +15,14 @@ import {
   followUpKnowledgeOp,
   getAttemptOp,
   getKnowledgeOp,
+  getModelSlotsOp,
   KNOWLEDGE_MANAGER_ROLE_KEY,
   type KnowledgeConversationDTO,
   type KnowledgeSources,
   KnowledgeTurnStatus,
   knowledgeCitationOp,
   listKnowledgeOp,
+  McpToolName,
   PermissionDecision,
   PermissionMode,
   readonlyBashRules,
@@ -32,9 +35,10 @@ import {
   updateRoleOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { expectAttemptPermissions } from '../../../test/helpers/attempt-permissions.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject, inboxOpens, workflowId } from '../../../test/helpers/tasks.ts';
 
@@ -170,8 +174,8 @@ describe('知识问答', () => {
       directory: repo.path,
       agent: 'aw-researcher',
       title: 'Q&A · Where is the refund rounded?',
-      permission: readonlyBashRules(),
     });
+    expectAttemptPermissions(t.fake.sessions[0]?.permission, readonlyBashRules(), McpToolName.SubmitAnswer);
     expect(t.fake.prompts[0]?.text).toContain('Where is the refund rounded?');
     expect(conversation).toMatchObject({
       title: 'Where is the refund rounded?',
@@ -279,16 +283,24 @@ describe('知识问答', () => {
       ['ask_user', ErrorCode.McpToolNotAllowed],
     ]);
     const rules = t.fake.sessions[0]?.permission ?? [];
-    expect(rules.filter((r) => r.permission !== 'bash')).toEqual([]);
+    expectAttemptPermissions(rules, readonlyBashRules(), McpToolName.SubmitAnswer, [
+      McpToolName.AskUser,
+      McpToolName.SubmitResult,
+    ]);
     expect(rules[0]).toEqual({ permission: 'bash', pattern: '*', action: 'ask' });
 
     // The first turn keeps waiting for the permission; the session is created before the call returns.
     t.fake.enqueue(answering(), RESEARCHER);
     await t.call(askKnowledgeOp, { projectId: p.id, question: 'q', sources: { ...CODE_AND_DOCS, web: true } });
-    expect(t.fake.sessions[1]?.permission.slice(-2)).toEqual([
-      { permission: 'webfetch', pattern: '*', action: 'allow' },
-      { permission: 'websearch', pattern: '*', action: 'allow' },
-    ]);
+    expectAttemptPermissions(
+      t.fake.sessions[1]?.permission,
+      [
+        ...readonlyBashRules(),
+        { permission: 'webfetch', pattern: '*', action: 'allow' },
+        { permission: 'websearch', pattern: '*', action: 'allow' },
+      ],
+      McpToolName.SubmitAnswer,
+    );
   });
 
   it('研究中切档保留现有审批，完全访问自动批准后续命令，追问沿用档位', async () => {
@@ -380,6 +392,48 @@ describe('知识问答', () => {
     expect(t.fake.sessions).toHaveLength(1);
     expect(t.fake.prompts.map((prompt) => prompt.sessionId)).toEqual([t.fake.sessions[0]?.id, t.fake.sessions[0]?.id]);
     expect(t.fake.prompts[1]?.text).toContain('## Follow-up question\n\ntwo');
+  });
+
+  it('旧会话权限读取失败或等待读取时停止，均不发送追问，下一次仍可复用', async () => {
+    const { project: p } = await project();
+    t.fake.enqueue(answering(), RESEARCHER);
+    const { id } = await ask(p.id, 'one');
+    const first = t.fake.sessions[0];
+    if (!first) throw new Error('Missing research session');
+    const read = vi.spyOn(t.fake, 'sessionRules');
+    try {
+      read.mockRejectedValueOnce(new AppError(ErrorCode.OpencodeRequestFailed));
+      const failed = turnEnds();
+      await t.call(followUpKnowledgeOp, { id, question: 'aborted before prompt' });
+      expect((await failed).attempt).toMatchObject({
+        status: 'failed',
+        error: { code: ErrorCode.OpencodeRequestFailed },
+      });
+      const pending = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      read.mockImplementationOnce(async () => {
+        started.resolve();
+        await pending.promise;
+        return first.permission;
+      });
+      const queued = t.call(followUpKnowledgeOp, { id, question: 'cancel while checking' });
+      await started.promise;
+      try {
+        expect((await t.call(stopKnowledgeOp, { id })).status).toBe(200);
+      } finally {
+        pending.resolve();
+        await queued;
+      }
+      expect(t.fake.prompts).toHaveLength(1);
+      expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+    } finally {
+      read.mockRestore();
+    }
+    t.fake.enqueue(answering(), RESEARCHER);
+    const answered = turnEnds();
+    await t.call(followUpKnowledgeOp, { id, question: 'continue' });
+    expect((await answered).attempt.status).toBe('succeeded');
+    expect(t.fake.prompts.at(-1)?.sessionId).toBe(first.id);
   });
 
   it('研究员停下却没提交回答：提醒一次后这一轮失败', async () => {

@@ -11,7 +11,8 @@ const wire = z.object({
   tools: z.array(z.unknown()).default([]),
 });
 export type Request = z.infer<typeof wire>;
-type Scenario = { requests: Request[]; pendingNative: PromiseWithResolvers<void> };
+export type ToolReply = { name: string; args: Record<string, unknown> };
+type Scenario = { requests: Request[]; pendingNative: PromiseWithResolvers<void>; inventory: ToolReply[] };
 export const handoff = 'CHECKPOINT-781';
 export const chapter = 'VERIFY_NATIVE_CONTINUATION';
 export const credential = 'sk-test-only-secret-123456';
@@ -28,7 +29,7 @@ function reject(res: ServerResponse, status: number, message: string) {
     }),
   );
 }
-async function respond(req: IncomingMessage, res: ServerResponse, { requests, pendingNative }: Scenario) {
+async function respond(req: IncomingMessage, res: ServerResponse, { requests, pendingNative, inventory }: Scenario) {
   const body: Buffer[] = [];
   for await (const part of req) body.push(Buffer.from(part));
   const request = wire.parse(JSON.parse(Buffer.concat(body).toString('utf8')));
@@ -39,7 +40,7 @@ async function respond(req: IncomingMessage, res: ServerResponse, { requests, pe
   const manager = model === 'manager';
   const native = !manager && tools.length === 0;
   let content = 'ok';
-  let tool: { name: string; args: Record<string, unknown> } | undefined;
+  let tool: ToolReply | undefined;
   if (manager) {
     if (prompt.includes('STALL_MANAGER')) return;
     if (prompt.includes('OUTAGE')) {
@@ -67,6 +68,8 @@ async function respond(req: IncomingMessage, res: ServerResponse, { requests, pe
       return reject(res, 503, 'Native gateway temporarily unavailable');
     if (model === 'broken') return reject(res, 401, `Native access denied. token=${credential}`);
     content = model === 'large' ? handoff + 'X'.repeat(34000) : handoff;
+  } else if (model === 'inventory' && last?.role === 'user') {
+    tool = inventory.shift();
   } else if (model === 'desktop') {
     content =
       text(request).includes(handoff) && prompt.includes('继续核对')
@@ -103,13 +106,7 @@ async function respond(req: IncomingMessage, res: ServerResponse, { requests, pe
   reply(res, request, requests.length, content, tool);
 }
 
-function reply(
-  res: ServerResponse,
-  request: Request,
-  index: number,
-  content: string,
-  tool?: { name: string; args: Record<string, unknown> },
-) {
+function reply(res: ServerResponse, request: Request, index: number, content: string, tool?: ToolReply) {
   const { model } = request;
   const delta = !tool
     ? { role: 'assistant', content }
@@ -144,7 +141,7 @@ function reply(
 
 /** 仅替代供应商 HTTP 接口。工具、压缩和回合均由真实 OpenCode 调度。 */
 export function compactionProvider() {
-  const state: Scenario = { requests: [], pendingNative: Promise.withResolvers<void>() };
+  const state: Scenario = { requests: [], pendingNative: Promise.withResolvers<void>(), inventory: [] };
   const server = createServer((req, res) => void respond(req, res, state));
   return {
     ...state,
@@ -164,6 +161,7 @@ export function compactionProvider() {
               npm: '@ai-sdk/openai-compatible',
               options: { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: 'unused' },
               models: {
+                inventory: spec(256000),
                 desktop: spec(11000),
                 retry: spec(11000),
                 pending: spec(11000),

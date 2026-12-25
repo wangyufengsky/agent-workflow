@@ -49,6 +49,7 @@ type ExportOptions = DesignSiteContents & {
   targetDir: string;
   overwrite?: boolean | undefined;
   projectRoot: string | null;
+  sourceRoot?: string | null;
   assetsDir?: string | undefined;
   copyFile?: string | undefined;
 };
@@ -121,6 +122,7 @@ export async function exportDesignSite(options: ExportOptions): Promise<{ target
     throw new AppError(ErrorCode.StateTransitionInvalid, 'The design has no completed sections to export');
   }
   const targetDir = await canonicalExportTarget(options.targetDir, options.projectRoot);
+  if (options.sourceRoot) await canonicalExportTarget(targetDir, options.sourceRoot);
   return withExportTargetLock(targetDir, async () => {
     await writeSite(targetDir, options, model);
     return { targetDir };
@@ -197,7 +199,7 @@ async function writeSite(targetDir: string, options: ExportOptions, model: Desig
   let stagedOldSite = false;
   try {
     await mkdir(join(stage, 'assets'), { recursive: true });
-    const privatePaths = [options.projectRoot, targetDir, options.design.lastExportedPath];
+    const privatePaths = [options.projectRoot, options.sourceRoot ?? null, targetDir, options.design.lastExportedPath];
     const json = serializeSite(model, privatePaths, copy.localPath);
     const { schemaVersion, designId, exportedAt, sourceSnapshot } = model;
     await writeFile(

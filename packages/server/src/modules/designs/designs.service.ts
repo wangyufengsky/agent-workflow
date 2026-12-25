@@ -26,7 +26,9 @@ import {
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
+import type { OperationExecution } from '../../core/operations/operations.ts';
 import type { AttemptsService } from '../attempts/index.ts';
+import { type BoundCheckoutDeps, boundCheckout } from '../git/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { replaceSectionContent } from './designs.content.ts';
@@ -44,7 +46,7 @@ import { readDesignStaleness } from './designs.staleness.ts';
 import { createDesignTemplates } from './designs.templates.ts';
 import { validateDesignOutline } from './designs.validator.ts';
 
-type Deps = {
+type Deps = BoundCheckoutDeps & {
   repo: ReturnType<typeof createDesignsRepo>;
   queries: ReturnType<typeof createDesignQueries>;
   runs: DesignRuns;
@@ -71,29 +73,27 @@ function draft(section: DesignOutlineSection, designId: string, seq: number, now
   };
 }
 
-export function createDesignsService({
-  repo,
-  queries,
-  runs,
-  attempts,
-  projects,
-  settings,
-  clock,
-  unit,
-  assetsDir,
-  copyFile,
-}: Deps) {
+export function createDesignsService(deps: Deps) {
+  const { repo, queries, runs, attempts, projects, settings, clock, unit, assetsDir, copyFile } = deps;
   const exporting = new Set<string>();
   function designById(id: string) {
     const design = repo.findDesign(id);
     if (design === undefined) throw new AppError(ErrorCode.DesignNotFound, 'Design not found', { id });
     return design;
   }
-  function exportProjectRoot(design: ProjectDesign): string | null {
-    if (design.projectId !== null) return projects.getRecord(design.projectId).repoPath;
-    // 删除项目只解除关联，设计尝试仍记录生成内容使用的项目目录。
+  function exportRoots(design: ProjectDesign) {
+    const projectRoot = design.projectId === null ? null : projects.getRecord(design.projectId).repoPath;
+    if (projectRoot && design.workspaceId === null) return { projectRoot };
+    // 已释放工作区和已删除项目仍须遮蔽原始路径，禁止覆盖其源码或 Git 元数据。
     const run = repo.listRuns(design.id).findLast(({ isIncremental }) => !isIncremental);
-    return run === undefined ? null : attempts.get(run.attemptId).directory;
+    return { projectRoot, sourceRoot: run === undefined ? null : attempts.get(run.attemptId).directory };
+  }
+
+  function unavailable(error: unknown) {
+    return (
+      error instanceof AppError &&
+      (error.code === ErrorCode.AssistantWorkspaceUnavailable || error.code === ErrorCode.AssistantWorkspaceBusy)
+    );
   }
 
   function assertNotExporting(id: string) {
@@ -120,10 +120,21 @@ export function createDesignsService({
   }
   return {
     ...queries,
-    staleness(id: string, commitSha?: string) {
+    async staleness(id: string, commitSha?: string) {
       const design = designById(id);
-      const repoPath = design.projectId === null ? null : projects.getRecord(design.projectId).repoPath;
-      return readDesignStaleness(repo, design, repoPath, commitSha);
+      const repoPath = design.projectId === null ? null : projects.getRepository(design.projectId).repoPath;
+      // 显式提交继续由项目对象库解出独立目录，不要求原工作区仍可用。
+      if (repoPath === null || commitSha !== undefined || design.workspaceId === null)
+        return readDesignStaleness(repo, design, repoPath, commitSha);
+      try {
+        const checkout = await boundCheckout(deps, design);
+        const state = await readDesignStaleness(repo, design, checkout?.directory);
+        await checkout?.revalidate();
+        return state;
+      } catch (error) {
+        if (!unavailable(error)) throw error;
+        return readDesignStaleness(repo, design, undefined);
+      }
     },
     lookupImpact({ id, paths }: LookupDesignImpactRequest): DesignImpactLookupDTO {
       const design = designById(id);
@@ -146,15 +157,30 @@ export function createDesignsService({
       const design = designById(id);
       const file = repo.findFile(id, fileId);
       if (file === undefined || design.projectId === null) return { status: 'unavailable' } as const;
-      return readDesignSource(projects.getRecord(design.projectId).repoPath, file, design.excludePatterns);
+      try {
+        const checkout = await boundCheckout(deps, design);
+        const source = await readDesignSource(
+          checkout?.directory ?? projects.getRepository(design.projectId).repoPath,
+          file,
+          design.excludePatterns,
+        );
+        checkout?.assertDirectory();
+        return source;
+      } catch (error) {
+        if (!unavailable(error)) throw error;
+        return { status: 'unavailable' } as const;
+      }
     },
-    ...createDesignTemplates({ repo, projects, clock, unit }),
-    async create(input: CreateDesignRequest) {
-      const project = projects.getRecord(input.projectId);
+    ...createDesignTemplates(deps),
+    async create(input: CreateDesignRequest, execution?: OperationExecution) {
+      const project = projects.getRepository(input.projectId);
       const excludePatterns = input.excludePatterns ?? [];
-      const scan = await scanDesignProject(project.repoPath, excludePatterns, clock.now());
+      const checkout = await boundCheckout(deps, input);
+      const scan = await scanDesignProject(checkout?.directory ?? project.repoPath, excludePatterns, clock.now());
+      await checkout?.revalidate();
       // 扫描是异步 IO；写入外键前重新取得项目，期间删除项目应返回项目错误。
-      projects.getRecord(input.projectId);
+      await execution?.revalidate();
+      projects.getRepository(input.projectId);
       const templateKey = input.templateKey ?? scan.recommendedTemplateKey;
       const template = repo.findTemplate(templateKey);
       if (template === undefined)
@@ -167,6 +193,7 @@ export function createDesignsService({
       const design: ProjectDesign = {
         id,
         projectId: project.id,
+        workspaceId: input.workspaceId ?? null,
         title: `${project.name} 项目设计`.slice(0, DESIGN_TITLE_MAX_CHARS),
         depth,
         templateKey,
@@ -235,18 +262,21 @@ export function createDesignsService({
       });
     },
     async generate({ id, ...options }: GenerateDesignRequest) {
+      const checkout = await boundCheckout(deps, designById(id));
       assertNotExporting(id);
-      await runs.generate(id, options);
+      await runs.generate(id, options, checkout);
       return queries.get(id);
     },
     async reviseOutline({ id, ...options }: ReviseDesignOutlineRequest) {
+      const checkout = await boundCheckout(deps, designById(id));
       assertNotExporting(id);
-      await runs.reviseOutline(id, options);
+      await runs.reviseOutline(id, options, checkout);
       return queries.get(id);
     },
     async reviseSection({ id, sectionId, ...options }: ReviseDesignSectionRequest) {
+      const checkout = await boundCheckout(deps, designById(id));
       assertNotExporting(id);
-      await runs.reviseSection(id, sectionId, options);
+      await runs.reviseSection(id, sectionId, options, checkout);
       return queries.get(id);
     },
     async incrementalUpdate({ id, ...options }: IncrementalUpdateDesignRequest) {
@@ -255,8 +285,9 @@ export function createDesignsService({
       return queries.get(id);
     },
     async review({ id, ...options }: ReviewDesignRequest) {
+      const checkout = await boundCheckout(deps, designById(id));
       assertNotExporting(id);
-      await runs.review(id, options);
+      await runs.review(id, options, checkout);
       return queries.get(id);
     },
     async stop(id: string) {
@@ -293,7 +324,7 @@ export function createDesignsService({
           diagrams: repo.listDiagrams(id),
           targetDir,
           overwrite: overwrite === true,
-          projectRoot: exportProjectRoot(design),
+          ...exportRoots(design),
           exportedAt,
           assetsDir,
           copyFile,

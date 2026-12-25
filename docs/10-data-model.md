@@ -213,7 +213,8 @@ type Acceptance = {
 | old_commit | TEXT NULL | 比对任务准备时冻结的老侧提交 |
 | comparison_replay | TEXT(JSON) NULL | 已选场景的命令、功能用例来源及版本，固定场景 JSON。复测附上一份报告节点和静态证据提交 |
 | branch | TEXT NULL | |
-| merge_source | TEXT NULL | 合并任务的来源（27 §3.6，迁移 `0015_git_workbench`）：worktree 从它建出，准备阶段把 `base_branch` 合并进来 |
+| merge_source | TEXT NULL | 合并任务的来源（27 §3.6），新建时解析成源提交，旧任务仍可为引用 |
+| merge_target_commit | TEXT NULL | 迁移 `0083_bind_git_checkout`。建树、排队和恢复时合入固定目标提交，空值兼容旧任务的 `base_branch` |
 | current_plan_id | TEXT NULL | 当前生效（confirmed）版本（无外键：plans 引用 tasks，两张表不能互相引用，D43） |
 | result | TEXT(JSON) NULL | 结果卡数据 `TaskResultDTO`：`{ summary, filesChanged, insertions, deletions, files[], checks[], nodeSummaries[], assumptions[] }`（`checks[]` 每项 `{ nodeKey, nodeTitle, kind, passed, command, skipped }`，`command` 只有命令检查有，`skipped` 为用户跳过的检查，D116）（进入 `review` 时生成） |
 | created_at / updated_at / started_at / finished_at | INTEGER | |
@@ -355,7 +356,8 @@ payload / response：
 | task_id | TEXT UNIQUE → tasks | |
 | path | TEXT UNIQUE | |
 | branch | TEXT | |
-| old_repo_path | TEXT NULL | 老侧专用目录预留成功后记入的仓库路径；只用于恢复或移除本任务的分离 HEAD 快照 |
+| old_repo_path | TEXT NULL | 老侧专用目录预留成功后记入的仓库路径，用于恢复或移除本任务的分离 HEAD 快照 |
+| identity / old_identity | TEXT NULL | 迁移 `0083_bind_git_checkout`。任务检出与对照快照的目录和 Git 控制项身份。新记录按实际创建结果写入。启动时只补记归属唯一、主仓库和检出两端登记、分支与 HEAD 均一致的旧就绪记录。已记录身份不可用新目录覆盖。无法验证的旧行保留历史，不用于现场操作 |
 | base_commit | TEXT | |
 | status | TEXT | `WorktreeStatus` |
 | error | TEXT NULL | |
@@ -434,6 +436,10 @@ payload / response：
 
 索引：`(opencode_session_id)`、`(updated_at)`。
 
+### assistant_app_calls
+
+迁移 `0084_git_review_checkout`。仅保存已通过真实工具和入口校验、准备执行的三元组。主键 `(conversation_id, session_id, call_id)` 依次是 AW 会话、原生会话与原生调用号。随 AW 会话删除。无参数、回执或授权快照。插入成功才进入原业务服务，重复 ID 在进程重启后仍被拒绝。业务成功与否以原确认及领域对象为准。
+
 ### assistant_continuations
 
 迁移 `0035_assistant_conversations`、`0036_continuation_attachments`。删除子对话时随它级联清理，删除来源时仍保留交接内容。
@@ -471,7 +477,7 @@ payload / response：
 | id | TEXT PK | |
 | conversation_id | TEXT → assistant_conversations，CASCADE | |
 | operation_id | TEXT | 操作清单 id |
-| input | TEXT(JSON) | 助手给出的参数（已按助手 schema 校验，不含凭据字段） |
+| input | TEXT(JSON) | 操作参数，按助手 schema 校验。需要目标复核的 Git 卡由服务端封装为 `{input,__awCheckout}`，后者包含来源、目录身份、公开目标以及必要的索引或目的地摘要。URL 和凭据不入库。公开参数只返回 input。无封装的旧卡按原主目录语义读取 |
 | status | TEXT | `AssistantConfirmationStatus`（09 §10） |
 | produced_id | TEXT NULL | 迁移 0075。由确认创建的任务、问答或文稿 ID，随业务对象一起提交。旧记录不按标题或消息顺序回填。委派已用请求 ID 关联 |
 | result | TEXT(JSON) NULL | 确认后：`{ ok: true, output }` 或 `{ ok: false, error }`；无返回值的成功操作用 `output: null`，读取旧版缺失 output 的成功记录时同样转为 null；取消为空 |
@@ -487,7 +493,7 @@ payload / response：
 | --- | --- | --- |
 | id | INTEGER PK AUTOINCREMENT | 入队顺序 |
 | conversation_id | TEXT → assistant_conversations，CASCADE | 删除对话时清理待发消息 |
-| text | TEXT | 普通回执用原始文本。新写入的上下文与内部唤醒用 `aw-outbox:` 加 JSON，包含 kind、text 和可选 sourceId，读取时校验并剥离元数据 |
+| text | TEXT | 普通回执用原始文本。新写入的上下文与内部唤醒用 `aw-outbox:` 加 JSON，包含 kind、text 和可选 sourceId。成功确认回执以 wake 兼容封装携带 confirmationId，读取后仍按普通应用回执投递。旧纯文本无来源时不猜测关联。读取时校验并剥离元数据 |
 | created_at | INTEGER | 入队时间 |
 
 索引：`(conversation_id, id)`。确认结果与入队在同一事务保存；取消状态与入队也在同一事务保存。按 id 顺序发送，只在发送成功后删除本次读取的消息，期间新入队的消息继续保留。断线或发送失败时保留队列。服务启动时扫描未归档会话的非空队列。只含分支历史或目录升级上下文的条目随下次请求带入。空闲且没有待确认项的会话合并发送一轮应用消息，繁忙或等待确认时延后至本轮结束或确认解决。同轮多张确认卡可分别回传已处理的结果。恢复只投递消息，不重新执行业务操作。若外部已接受消息而本地尚未删除队列时进程退出，恢复可能重复通知，不承诺跨进程的恰好一次投递。
@@ -547,6 +553,7 @@ payload / response：
 | --- | --- | --- |
 | id | TEXT PK | |
 | project_id | TEXT → projects，CASCADE | |
+| workspace_id | TEXT NULL | 代码与文档的来源工作区。旧问答为空，使用项目仓库。释放工作区保留 ID 与原摘录 |
 | title | TEXT | 第一次提问的首行（`KNOWLEDGE_TITLE_MAX_CHARS`） |
 | sources | TEXT(JSON) | `{ code, docs, database, web, design? }`，创建时保存实际选择，对话开始后固定。旧记录缺少 `design` 按关闭处理（D67） |
 | permission_mode | TEXT NOT NULL DEFAULT `ask` | 对话独立保存权限档位，升级后现有记录默认为 `ask`。模型选择仍保存在每轮对应的尝试。 |
@@ -563,6 +570,7 @@ payload / response：
 | seq | INTEGER | 对话内序号，从 1 起 |
 | question | TEXT | |
 | attempt_id | TEXT → attempts | 这一轮的 `research` 尝试；状态与模型（`model` 列，D67 ④）由它推导，不另存 |
+| code_location | TEXT(JSON) NULL | 专员领取名额时的 `branch` 与 `head`。旧轮次、无代码来源或未启动时可空（0085） |
 | answer | TEXT NULL | `submit_answer` 通过校验后写入 |
 | citations | TEXT(JSON) NULL | `CitationDTO[]`；设计引用包含项目、设计、章节、所读版本、标题与原摘录（18 §6） |
 | created_at / answered_at | INTEGER | |
@@ -740,6 +748,7 @@ payload / response：
 | --- | --- | --- |
 | id | TEXT PK | |
 | project_id | TEXT NULL → projects，SET NULL | AI 可读其代码的项目；删除项目后 PPT 保留 |
+| workspace_id | TEXT NULL | 文稿读取项目代码用的工作区。资料仍由 deck_materials 单独冻结，工作区失效保留其 ID |
 | title | TEXT | 要求的首行，大纲返回后为 AI 给的标题（`title_edited` 时不再改） |
 | title_edited | INTEGER(bool) | 用户改过名 |
 | brief | TEXT | 要求原文 |
@@ -790,6 +799,7 @@ payload / response：
 | deck_id | TEXT → decks，CASCADE | |
 | seq | INTEGER | PPT 内序号，从 1 起 |
 | attempt_id | TEXT → attempts | 这次工作的尝试；类型（大纲 / 页面）、状态与模型由它推导 |
+| code_location | TEXT(JSON) NULL | 项目文稿该次实际启动时的 `branch` 与 `head`，不替代材料快照（0085） |
 | targets | TEXT(JSON) | 目标页 id；大纲为空 |
 | done | TEXT(JSON) | 已提交的目标页 id |
 | instruction | TEXT NULL | 用户的意见或修改要求 |
@@ -803,7 +813,7 @@ payload / response：
 
 | 表 | 字段与关系 | 索引 |
 | --- | --- | --- |
-| `project_designs` | 主键 `id`。可空的 `project_id` 引用 `projects`（SET NULL）。保存标题、分析深度、模板键与模板快照 JSON、阅读风格、主题、排除规则 JSON、复审开关、审批模式（`permission_mode`，迁移 `0063_design_permission_mode`，新旧设计均默认 `ask`）、源码扫描快照 JSON、大纲确认时间、最近导出路径和时间、创建及更新时间。 | `(project_id, updated_at, id)`、`(updated_at, id)` |
+| `project_designs` | 主键 `id`。可空的 `project_id` 引用 `projects`（SET NULL）。可空的 `workspace_id` 固定扫描来源，释放工作区不清空。保存标题、分析深度、模板键与模板快照 JSON、阅读风格、主题、排除规则 JSON、复审开关、审批模式（`permission_mode`，迁移 `0063_design_permission_mode`，新旧设计均默认 `ask`）、源码扫描快照 JSON、大纲确认时间、最近导出路径和时间、创建及更新时间。 | `(project_id, updated_at, id)`、`(updated_at, id)` |
 | `design_sections` | 主键 `id`，`design_id` 引用设计（CASCADE）。顺序 `seq`、是否勾选 `is_selected`（默认 true）、种类、标题、路径范围 JSON、摘要、正文块 JSON（NULL 表示待生成，submodule 保存子模块、归属文件与带证据的功能解读）、复审状态、复审意见 JSON、可空的章节源码哈希覆盖 `source_hashes` JSON（删除或尚不存在的路径记为 null）、上一版内容及原哈希 JSON、更新时间。 | `(design_id, seq)` |
 | `design_files` | 主键 `id`，`design_id` 引用设计（CASCADE），可空的 `section_id` 引用所属章节（SET NULL）。保存项目相对路径、扫描时或相关章节最近一次提交时的内容哈希（部分更新删除时用空串保留原记录）、可空的职责说明、符号列表 JSON、更新时间。 | `(design_id, rel_path)` 唯一，另有 `(design_id, section_id)` |
 | `design_diagrams` | 主键 `id`，`design_id`、`section_id` 分别引用设计及章节（CASCADE）。保存图种类、标题、节点 JSON、边 JSON、更新时间。 | `(design_id, section_id)` |
@@ -826,7 +836,8 @@ payload / response：
 | label | TEXT | 分支名或短 SHA，显示用 |
 | parent | INTEGER NULL | 提交的审查对比的是第几个父提交（从 1 起），重新审查按同一个父提交；其他对象为空 |
 | from_sha | TEXT | 审查的 diff 的起点（工作区改动为 HEAD，提交为所选的父提交，分支与区间为 merge-base，compare 为指定起点提交） |
-| to_sha | TEXT NULL | 终点；空 = 主工作区的未提交改动 |
+| to_sha | TEXT NULL | 终点。空值表示所选工作树的未提交改动 |
+| checkout | TEXT(JSON) NULL | 与尝试和报告同事务写入。v1 保存 `{ version: 1, identity, branch, kind, workspaceId?, excludePatterns? }`，记录目录物理身份、可空分支及 direct / isolated 类型。登记工作区保存原 ID，目录取自尝试。未提交审查保留生效的排除规则，删除设计不扩大证据范围。旧行保留 NULL，只能按原项目主目录复核，不推断工作区 ID |
 | focus | TEXT NULL | 用户填的关注点 |
 | attempt_id | TEXT → attempts | `git_review` 尝试；审查的状态即它的状态，无状态列 |
 | files | TEXT(JSON) | 开始时的改动文件清单。工作区审查为可读取的变更文本额外保存 `worktreeHash`（SHA-256），读取证据时核对；有设计时保留该文件未覆盖的旧/新路径。API 的 files 返回普通 `DiffFile[]` |

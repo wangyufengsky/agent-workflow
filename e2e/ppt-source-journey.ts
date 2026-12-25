@@ -49,11 +49,18 @@ export async function createPptFromSource(
       },
     },
   ]);
+  // 建稿需要冻结审查或设计材料。先核对创建回执，再独立验证页面确实切到了同一个文稿。
+  const pending = page.waitForResponse(
+    (response) => response.request().method() === 'POST' && response.url() === `${API_BASE}/decks`,
+  );
   await page.getByRole('button', { name: /^生成大纲/ }).click();
+  const created = await pending;
+  expect(created.status()).toBe(201);
+  const { id: deckId } = deckSchema.parse(await created.json());
   await expect(page).toHaveURL(/\/ppt\/[0-9a-f-]+$/);
   await expect(page.getByRole('main').getByRole('heading', { name: title })).toBeVisible();
   await expect(page.getByTestId('outline-page')).toHaveCount(2);
-  const deckId = new URL(page.url()).pathname.split('/').at(-1);
+  expect(new URL(page.url()).pathname).toBe(`/ppt/${deckId}`);
   const stored = await request.get(`${API_BASE}/decks/${deckId}`, { headers: AUTH });
   await expect(stored).toBeOK();
   const deck = deckSchema.parse(await stored.json());

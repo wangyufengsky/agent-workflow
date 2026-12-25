@@ -42,5 +42,13 @@ export {
   ToolCallStatus,
 } from './opencode.events.ts';
 export { createMessageId } from './opencode.message-id.ts';
-export { recallPage, visibleRecallTool } from './opencode.recall.ts';
+export { lastToolRule, recallPage, visibleRecallTool } from './opencode.recall.ts';
 export { createOpencodeRuntime, type OpencodeRuntime, type OpencodeRuntimeDeps } from './opencode.runtime.ts';
+export { createContextToolMeter } from './opencode.tool-meter.ts';
+export {
+  type AppCallRef,
+  type AppToolEvent,
+  createAppToolProjection,
+  nativeToolCall,
+  type VerifiedAppCall,
+} from './opencode.tool-projection.ts';

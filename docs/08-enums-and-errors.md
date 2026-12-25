@@ -89,7 +89,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `ReviewCommentKind` | `thread`（未解决的审查讨论，通常在某个文件的某一行）· `general`（对话中的评论或审查总结）（21 §2.2） |
 | `GitOperation` | `merge` · `rebase` · `cherry_pick` · `revert`：主工作区里用户没做完的操作（27 §5） |
 | `GitMergeStrategy` | `merge`（合并提交）· `squash`（压缩为一个提交）：Git 工作台的合并方式（27 §3.5） |
-| `GitReviewTarget` | `worktree` · `commit` · `branch` · `range` · `compare`。range 从共同祖先审查，compare 直连指定提交（45 §5） |
+| `GitReviewTarget` | `worktree` · `commit` · `branch` · `range` · `compare`。worktree 审查所选工作树中相对其 HEAD 的未提交改动（27 §4.2），range 从共同祖先审查，compare 直连指定提交（45 §5） |
 | `GitComparisonStatus` | `added`（＋ 新增）、`removed`（－ 删除）、`modified`（～ 修改）、`unchanged`（＝ 未变）、`uncertain`（？ 待确认），适用于对比报告的章节与交易条目 |
 | `FindingSeverity` | `blocker` · `major` · `minor` |
 | `FindingCategory` | `correctness` · `security` · `performance` · `maintainability` · `tests` |
@@ -853,3 +853,7 @@ class AppError extends Error {
 | `MCP_SERVER_ALREADY_EXISTS` | 409 | 已有同名 MCP 服务器，更换名称后重试 |
 | `MCP_SERVER_NAME_RESERVED` | 400 | 名称为内置 MCP 保留（`agent-workflow` / `agent-workflow-app`），更换名称 |
 | `MCP_SERVER_CONNECT_FAILED` | 502 | 无法连接目标 MCP 服务器，核对命令、地址或凭据后重试（错误消息已脱敏） |
+
+## 工作树选择（57C）
+
+`GitCheckoutKind` 定义在 `enums/git.ts`。`main` 为登记的项目主目录，`workspace` 必须带所属项目可用的助手工作区 ID。选错项目、换目录、改变待批范围及受保护的分支切换沿用 `ASSISTANT_WORKSPACE_UNAVAILABLE`，争用写权沿用 `ASSISTANT_WORKSPACE_BUSY`。

@@ -1,5 +1,7 @@
 import {
+  GitCheckoutKind,
   type GitFindingStatus,
+  type GitReviewDTO,
   type GitReviewTargetInput,
   getGitReviewOp,
   gitBranchesOp,
@@ -68,8 +70,16 @@ export type LogFilter = { author?: string | undefined; search?: string | undefin
 export const gitLogQuery = (id: string, ref: string, filter: LogFilter = {}) =>
   infiniteQueryOptions({
     queryKey: key(id, 'log', { ref, author: filter.author, search: filter.search }),
-    queryFn: ({ pageParam }) => callOperation(gitLogOp, { id, ref, limit: LOG_PAGE, cursor: pageParam, ...filter }),
-    // The cursor counts the commits already shown.
+    queryFn: ({ pageParam }) =>
+      callOperation(gitLogOp, {
+        id,
+        ref,
+        checkout: { kind: GitCheckoutKind.Main },
+        limit: LOG_PAGE,
+        cursor: pageParam,
+        ...filter,
+      }),
+    // 分页时沿用服务端游标中的提交，避免刷新前分支前移造成重复。
     initialPageParam: '0',
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
@@ -247,7 +257,8 @@ export function useUpdateGitFindingStatus(projectId: string, reviewId: string) {
     mutationFn: (input: { findingId: string; status: GitFindingStatus }) =>
       callOperation(updateGitFindingStatusOp, { reviewId, ...input }),
     onSuccess: async (review) => {
-      queryClient.setQueryData(queryKeys.gitReview(reviewId), review);
+      // 处置操作不重新扫描工作区。保留详情里上一次核验的来源状态，直到下方刷新完成。
+      queryClient.setQueryData<GitReviewDTO>(queryKeys.gitReview(reviewId), (current) => ({ ...current, ...review }));
       await refreshGitReview(queryClient, projectId, reviewId);
     },
   });

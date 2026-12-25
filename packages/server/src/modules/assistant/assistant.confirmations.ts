@@ -13,9 +13,12 @@ import {
   delegateConversationOp,
   EntityKind,
   ErrorCode,
+  followUpKnowledgeOp,
+  hasCodeSource,
   type NeedsConfirmationOutput,
   OperationRisk,
   ServerEventType,
+  startGitReviewOp,
   transition,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
@@ -24,10 +27,18 @@ import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
+import type { DecksService } from '../decks/index.ts';
+import type { GitReviewsService } from '../git-reviews/index.ts';
+import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
+import { createCheckoutApprovals } from './assistant.checkout-approval.ts';
+import { jobFor, withinMode } from './assistant.collaboration-scope.ts';
 import type { createCollaborationSources } from './assistant.collaboration-sources.ts';
+import { type DelegatedOperationDeps, delegatedOperation, singleGrant } from './assistant.delegated-objects.ts';
 import { assistantOperationPolicy } from './assistant.operation-risk.ts';
+import { operationTarget } from './assistant.operation-target.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
+import { reviewScope, scopeReview } from './assistant.review-scope.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { TaskRelay } from './assistant.tasks.ts';
 
@@ -38,7 +49,7 @@ function toolOf({ operationId, input }: Confirmation) {
   if (operationId !== delegateConversationOp.id) return assistantToolName(operationId);
   return input.targetProjectId ? AssistantToolName.SessionSpawn : AssistantToolName.DelegateWork;
 }
-export type ConfirmationsDeps = {
+export type ConfirmationsDeps = Omit<DelegatedOperationDeps, 'reviewInScope'> & {
   delegationProgress: (id: string, requestId: string) => unknown;
   db: Db;
   unit: UnitOfWork;
@@ -46,6 +57,10 @@ export type ConfirmationsDeps = {
   clock: Clock;
   log: Logger;
   settings: SettingsService;
+  pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
+  decks: Pick<DecksService, 'materialProject'>;
+  gitReviews: Pick<GitReviewsService, 'get'>;
+  projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>;
   prompts: Prompts;
   conversations: AssistantService;
   run: TaskRelay['run'];
@@ -77,6 +92,7 @@ export async function runOperation(
 export function createConfirmations(deps: ConfirmationsDeps) {
   const { clock, log, settings, prompts, conversations, operations } = deps;
   const repo = createAssistantRepo(deps.db);
+  const checkouts = createCheckoutApprovals(conversations, deps.projects, deps.pruneTargets);
   // 一次确认可以在模型空闲时执行，同一会话也可能有多项确认。只认该次调用本身。
   const executing = new Set<string>();
 
@@ -87,13 +103,44 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     return impl;
   }
 
+  const objects: DelegatedOperationDeps = {
+    ...deps,
+    reviewInScope: (c, id) => reviewScope(deps, c)(deps.gitReviews.get(id)),
+  };
+  function authorize(
+    origin: import('./assistant.repo.ts').Conversation,
+    impl: OperationImpl,
+    input: Record<string, unknown>,
+  ) {
+    if (jobFor(deps.db, origin.id))
+      return delegatedOperation(objects, origin, scopeReview(deps, origin, impl, input), input);
+    // 追问按原线程启动研究员，包含原来的命令审批档位。读取历史无需启动专员。
+    if (impl.contract.id === followUpKnowledgeOp.id) {
+      const thread = deps.knowledge.get(followUpKnowledgeOp.input.parse(input).id);
+      if (origin.projectId && thread.project.id !== origin.projectId)
+        throw new AppError(ErrorCode.McpToolNotAllowed, 'Use the original work in the target project');
+      if (!withinMode(origin.permissionMode, thread.permissionMode))
+        throw new AppError(
+          ErrorCode.McpToolNotAllowed,
+          'This knowledge thread has broader permissions. Continue in the original thread.',
+        );
+    }
+    return { impl, input };
+  }
+  function policy(id: string, contract: OperationImpl['contract'], input: Record<string, unknown>) {
+    if (singleGrant(contract, input) && jobFor(deps.db, id))
+      return { risk: OperationRisk.Critical, requiresGrant: true };
+    return assistantOperationPolicy(contract, input);
+  }
+
   function toDto(c: Confirmation): AssistantConfirmationDTO {
     const { contract } = implOf(c.operationId);
-    const { producedId, ...record } = c;
+    const { producedId, approval, ...record } = c;
     return {
       ...record,
+      ...(approval && { gitTarget: approval.target }),
       title: contract.title,
-      risk: assistantOperationPolicy(contract, c.input).risk,
+      risk: policy(c.conversationId, contract, c.input).risk,
       ...(executing.has(c.id) && c.result === null && { executing: true }),
       ...(producedId !== null && { producedId }),
     };
@@ -125,29 +172,54 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     async dispatch(
       conversationId: string,
       operationId: string,
-      input: Record<string, unknown>,
+      given: Record<string, unknown>,
       deferred?: (conversationId: string, output: unknown) => unknown,
       requestId?: string,
+      signal?: AbortSignal,
     ) {
-      const impl = implOf(operationId);
-      const { risk, requiresGrant } = assistantOperationPolicy(impl.contract, input);
+      const origin = conversations.recordOf(conversationId);
+      const { impl, input: scoped } = authorize(origin, implOf(operationId), given);
+      const turn = origin.opencodeSessionId
+        ? conversations.delegationSignal(conversationId, origin.opencodeSessionId)
+        : undefined;
+      const lifetime = turn && signal ? AbortSignal.any([turn, signal]) : (turn ?? signal);
+      const input = await operationTarget(
+        deps.db,
+        conversations.development,
+        deps.decks,
+        origin,
+        impl.contract,
+        scoped,
+      );
+      const { risk, requiresGrant } = policy(conversationId, impl.contract, input);
       // 已分配的子会话直接返回当前状态；切换审批档位不会让同一调用再次申请或重跑。
       if (requestId) {
         const current = deps.delegationProgress(conversationId, requestId);
         if (current) return current;
       }
-      const sourceSeq = isCreation(impl) ? conversations.requestSource(conversationId) : undefined;
-      const delivered = conversations.takeDelivery(conversationId, operationId, input);
+      const sourceSeq = conversations.requestSource(conversationId);
+      const approval = await checkouts.capture(origin, impl.contract, input);
+      const crossesCheckout =
+        approval &&
+        (input.checkout !== undefined || hasCodeSource(impl.contract) || operationId === startGitReviewOp.id) &&
+        ((approval.target.workspaceId ?? null) !== origin.workspaceId ||
+          (origin.projectId !== null && approval.target.projectId !== origin.projectId));
+      lifetime?.throwIfAborted();
+      const delivered = conversations.takeDelivery(conversationId, operationId, input, approval);
       const approved =
         !requiresGrant &&
+        !crossesCheckout &&
         !(requestId && repo.findConfirmation(requestId)) &&
         (delivered || (await conversations.approveOperation(conversationId, operationId, risk, input)));
+      lifetime?.throwIfAborted();
       const previous = requestId === undefined ? undefined : repo.findConfirmation(requestId);
       if (previous && previous.status !== AssistantConfirmationStatus.Pending)
         return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
       if (!previous && approved) {
         const linked = deps.linkedTool(impl, { id: conversationId, seq: sourceSeq });
-        const output = linked ? await linked.run(input) : await deps.run(conversationId, impl, input);
+        const output = linked
+          ? await checkouts.guarded(linked, conversationId, approval, true, lifetime).run(input)
+          : await deps.run(conversationId, checkouts.guarded(impl, conversationId, approval, true, lifetime), input);
         delivered?.(output);
         if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
         if (requestId) return deps.delegationProgress(conversationId, requestId) ?? output;
@@ -160,6 +232,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
           conversationId,
           operationId,
           input,
+          ...(approval && { approval }),
           status: AssistantConfirmationStatus.Pending,
           createdAt: clock.now(),
         });
@@ -182,7 +255,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     async confirm(id: string, alwaysAllow: boolean): Promise<AssistantConfirmationDTO> {
       const c = get(id);
       const impl = implOf(c.operationId);
-      if (alwaysAllow && assistantOperationPolicy(impl.contract, c.input).risk !== OperationRisk.Write) {
+      if (alwaysAllow && policy(c.conversationId, impl.contract, c.input).risk !== OperationRisk.Write) {
         throw new AppError(ErrorCode.ValidationFailed, `${c.operationId} cannot be always allowed`, {
           issues: [{ path: ['alwaysAllow'], message: `only write operations can be always allowed` }],
         });
@@ -191,20 +264,31 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       executing.add(id);
       let completed: AssistantConfirmationDTO | undefined;
       try {
-        if (alwaysAllow) {
-          const allowed = settings.get('assistant.alwaysAllow');
-          if (!allowed.includes(c.operationId))
-            settings.update({ 'assistant.alwaysAllow': [...allowed, c.operationId] });
-        }
         const confirmed = publish(get(id));
         const seq = isCreation(impl) ? conversations.requestSource(c.conversationId, c.id) : undefined;
         const onCreated = (entityId: string) => repo.linkConfirmation(id, entityId);
         const linked = deps.linkedTool(impl, { id: c.conversationId, seq, onCreated });
         const result = await runOperation(
           impl,
-          () => (linked ? linked.run(c.input) : deps.run(c.conversationId, impl, c.input, onCreated)),
+          () => {
+            const origin = conversations.verifyOperation(c.conversationId, impl.contract);
+            const { impl: authorized, input } = authorize(origin, impl, c.input);
+            return linked
+              ? checkouts.guarded(linked, c.conversationId, c.approval, false).run(input)
+              : deps.run(
+                  c.conversationId,
+                  checkouts.guarded(authorized, c.conversationId, c.approval, false),
+                  input,
+                  onCreated,
+                );
+          },
           log,
         );
+        if (alwaysAllow && result.ok) {
+          const allowed = settings.get('assistant.alwaysAllow');
+          if (!allowed.includes(c.operationId))
+            settings.update({ 'assistant.alwaysAllow': [...allowed, c.operationId] });
+        }
         // 对话和确认记录已被删除时，仍把这次执行的真实结果交还发起人。
         if (linked && !repo.findConversation(c.conversationId)) return { ...confirmed, result, executing: undefined };
         deps.unit.transact(() => {
@@ -224,6 +308,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
                 2,
               ),
             }),
+            result.ok ? id : undefined,
           );
         });
         if (result.ok && impl.contract.produces && !linked)

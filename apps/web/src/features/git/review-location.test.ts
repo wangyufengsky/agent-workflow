@@ -31,6 +31,14 @@ const review = (overrides: Partial<GitReviewDTO>): GitReviewDTO => ({
 });
 
 describe('审查在工作台中的位置与重新审查的对象（27 §4.2）', () => {
+  it('登记工作区的历史报告单独打开，重审始终保留原登记，即使有另一棵树使用相同基准', () => {
+    for (const workspaceKind of ['direct', 'isolated'] as const) {
+      const saved = review({ target: 'worktree', to: null, workspaceId: 'wb', workspaceKind });
+      expect(reviewSearch(saved)).toEqual({ view: 'review', review: saved.id });
+      expect(reviewTarget(saved)).toEqual({ kind: 'worktree', workspaceId: 'wb' });
+    }
+  });
+
   it('工作区改动的审查在改动视图打开（它没有终点提交，只有那里能显示它的 diff）', () => {
     expect(reviewSearch(review({ target: 'worktree', to: null }))).toEqual({
       view: 'changes',

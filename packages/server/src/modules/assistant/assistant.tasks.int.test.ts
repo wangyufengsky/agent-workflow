@@ -471,16 +471,38 @@ it('释放独立目录后仍可把原消息中的文件快照交给任务', asyn
   const message = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage);
   const attachment = message?.data.attachments?.[0];
   if (!message || !attachment) throw new Error('Missing snapshot');
+  await runGit(
+    [
+      '-c',
+      'user.name=aw-test',
+      '-c',
+      'user.email=aw-test@example.com',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'retained version',
+    ],
+    { cwd: workspace.directory },
+  );
+  const retained = (await runGit(['rev-parse', 'HEAD'], { cwd: workspace.directory })).stdout;
   expect((await t.call(releaseDevelopmentWorkspaceOp, { id: workspace.id })).status).toBe(204);
+  await writeFile(join(repo.path, 'main-only.txt'), 'must not appear');
   const {
-    body: { revision },
+    body: { revision, ref, commit, changes },
   } = await t.call(transferTargetOp, { id, projectId, workflowId });
+  expect({ ref, commit, changes }).toEqual({ ref: workspace.branch, commit: retained, changes: [] });
+  for (const name of ['HEAD', '@', '@~1', '@{0}', 'HEAD^', 'ORIG_HEAD']) {
+    const result = await t.call(transferTargetOp, { id, projectId, workflowId, ref: name });
+    expect(result.raw.json().error.code).toBe(ErrorCode.AssistantTransferChanged);
+  }
+  expect((await t.call(transferTargetOp, { id, projectId, workflowId, ref: retained })).body.commit).toBe(retained);
   const transferred = await t.call(transferTaskOp, {
     source: { id, seq: message.seq, revision, requestId: 'history', skills: [], workspaceFiles: [] },
     task: { ...input, attachmentIds: [attachment.id] },
   });
   expect(transferred.status, transferred.raw.body).toBe(201);
   expect(transferred.body.attachments.map((item) => item.id)).toEqual([attachment.id]);
+  expect(transferred.body.git.baseCommit).toBe(retained);
 });
 
 it('从开发对话切换分支后转任务使用当前工作区的提交', async () => {
@@ -619,4 +641,25 @@ it('同一任务有两个问题仍只计一项，处理单个问题后不再显�
   expect(await items()).toMatchObject([
     { id: task.id, inboxIds: [second.id], questions: [{ id: second.id, title: '是否运行测试？' }] },
   ]);
+});
+
+it('旧项目指向其他会话的受管检出，已释放来源不能借其解析转任务版本', async () => {
+  const { projectId, workflowId } = input;
+  const {
+    body: { id, workspace },
+  } = await t.call(openDevelopmentConversationOp, { projectId, kind: DevelopmentWorkspaceKind.Isolated });
+  if (!workspace) throw new Error('No previous workspace');
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: workspace.id })).status).toBe(204);
+  const { project } = await addProject(t);
+  const {
+    body: { workspace: other },
+  } = await t.call(openDevelopmentConversationOp, { projectId: project.id, kind: DevelopmentWorkspaceKind.Isolated });
+  if (!other?.branch) throw new Error('No other workspace');
+  withDatabase((db) => {
+    db.prepare('UPDATE projects SET repo_path=? WHERE id=?').run(other.directory, projectId);
+    db.prepare('UPDATE assistant_workspaces SET repo_path=? WHERE id=?').run(other.directory, workspace.id);
+  });
+  const preview = await t.call(transferTargetOp, { id, projectId, workflowId, ref: other.branch });
+  expect(preview.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
 });

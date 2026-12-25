@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  AppError,
   AttemptKind,
   type AttemptStatus,
   abortAttemptOp,
@@ -24,7 +25,7 @@ import { createFakeClock, type FakeClock } from '../../../test/helpers/clock.ts'
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
 import { inboxOpens } from '../../../test/helpers/tasks.ts';
-import { OpencodeEventType } from '../opencode/index.ts';
+import { OpencodeEventType, SessionPurpose } from '../opencode/index.ts';
 
 let t: TestApp;
 let clock: FakeClock;
@@ -47,6 +48,53 @@ async function startAttempt() {
 }
 
 const submit = { summary: 'Added hello.txt', changes: [{ path: 'hello.txt', description: 'greeting' }] };
+
+it('复核工作区期间取消，不创建原生会话，归还模型名额', async () => {
+  const check = Promise.withResolvers<void>();
+  const starting = reaches('starting');
+  const result = t.app.services.attempts.start({
+    kind: AttemptKind.Execute,
+    taskId: null,
+    nodeId: null,
+    projectId: null,
+    roleId: null,
+    agent: RoleBaseAgent.Executor,
+    directory: repo.path,
+    title: 'Checkout validation',
+    model: null,
+    prompt: 'Check the files',
+    beforeLaunch: () => check.promise,
+  });
+  const { attempt } = await starting;
+  await t.app.services.attempts.abort(attempt.id);
+  check.resolve();
+  expect((await result).status).toBe('aborted');
+  expect(t.fake.sessions).toEqual([]);
+  expect((await t.call(getModelSlotsOp, {})).body).toMatchObject({ inUse: 0, queued: 0 });
+});
+
+it('继续原生会话时工作区已失效，尝试结束且没有新提示', async () => {
+  t.fake.enqueue(script().callTool('submit_result', submit));
+  const completed = reaches('succeeded');
+  const first = await startAttempt();
+  await completed;
+  await t.fake.settled();
+  const result = await t.app.services.attempts.dispatchObjectAttempt({
+    purpose: SessionPurpose.PlanningRevision,
+    previousId: first.id,
+    followUp: () => ({
+      prompt: 'Check again',
+      agent: RoleBaseAgent.Executor,
+      system: undefined,
+      beforeLaunch: async () => {
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Checkout unavailable');
+      },
+    }),
+  });
+  expect(result).toMatchObject({ status: 'failed', error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  expect(t.fake.prompts).toHaveLength(1);
+  expect((await t.call(getModelSlotsOp, {})).body).toMatchObject({ inUse: 0, queued: 0 });
+});
 
 describe('尝试的结束条件（12 §4.2）', () => {
   it('执行角色的模型、独立强度和跟随全局分别进入任务请求', async () => {

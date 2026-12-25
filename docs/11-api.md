@@ -304,11 +304,17 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 8. Git 工作台（27）
 
+**旧项目和检出别名（57C）**　一个项目 ID 不授予对其他对象工作树的访问。已保存信息按原资源读取。对旧别名取现场数据或启动操作时返回 `ASSISTANT_WORKSPACE_UNAVAILABLE`，不能读取同名替代目录。任务、模块和环境检查使用自己的检查对象。项目试跑使用登记目录并参与写入占用。
+
+**检出选择（57C）**　状态、分支列表、日志、提交详情、两种版本差异、目录、文件、改动列表和文件差异，以及暂存、撤暂存、提交、拉取、创建和切换分支，接受可选的 `checkout`。GET 使用 JSON 查询参数，写操作放入原请求体。省略或 `{"kind":"main"}` 指项目登记目录。`{"kind":"workspace","workspaceId":"…"}` 指本项目有效的助手工作区，不能传路径或任务工作树 ID。嵌套对象严格校验。受管隔离树上禁止切换、拉取和建分支并切换。工作树列表的 `workspaces[]` 给出可选助手登记的 `workspaceId, kind, busy`，分支、路径及改动状态见所属工作树。仓库远端、任务和清理沿原操作选择目标。
+
+**审批和证据**　确认 DTO 的可选 `gitTarget` 给出项目、工作区、实际分支和 HEAD，按动作补充暂存路径、引用和提交、远端名或清理清单。锁内复核失败返回原工作区失效或忙碌错误。版本比较返回 `resolvedFrom` 与 `resolvedTo`，读取文件时传回这两个端点。显式选择检出时日志游标固定首个提交，下一页原样传回。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/projects/:id/git/status` | 主工作区：当前分支、提交、上游与 ahead/behind、是否干净、改动文件（porcelain 两字母代码）、未完成的操作 `operation`、提交身份 `identity`、上次获取时间 `fetchedAt` |
+| GET | `/projects/:id/git/status` | 所选工作树的当前分支、提交、上游与 ahead/behind、是否干净、改动文件（porcelain 两字母代码）、未完成的操作 `operation`、提交身份 `identity`、上次获取时间 `fetchedAt` |
 | GET | `/projects/:id/git/branches` | 本地与远端分支（不含 `origin/HEAD` 这类符号引用），标注当前分支与所属任务（`task: { id, key, status }`） |
-| GET | `/projects/:id/git/log?ref&limit&cursor&author&search&before` | 提交列表 `{ items, nextCursor }`，`cursor` 为已显示的提交数；`author` 按作者姓名或邮箱、`search` 按提交信息筛选（不区分大小写），`search` 是 `ref` 上某个提交的 SHA 前缀时只返回该提交；`before`（毫秒时间戳）只列 `ref` 自己的第一父提交历史中提交时间早于它的提交（`git log --first-parent --before`），`limit: 1` 即 `ref` 在那一刻所在的提交（按日期比较的起点，27 §4.2，D127）；与 `search` 的 SHA 前缀同用时，该提交也须在这段历史中 |
+| GET | `/projects/:id/git/log?ref&limit&cursor&author&search&before` | 提交列表 `{ items, nextCursor }`，旧请求的 `cursor` 为已显示的提交数；`author` 按作者姓名或邮箱、`search` 按提交信息筛选（不区分大小写），`search` 是 `ref` 上某个提交的 SHA 前缀时只返回该提交；`before`（毫秒时间戳）只列 `ref` 自己的第一父提交历史中提交时间早于它的提交（`git log --first-parent --before`），`limit: 1` 即 `ref` 在那一刻所在的提交（按日期比较的起点，27 §4.2，D127）；与 `search` 的 SHA 前缀同用时，该提交也须在这段历史中 |
 | GET | `/projects/:id/git/commits/:sha?parent` | 提交详情（含提交者、包含它的本地分支）+ 相对第 `parent` 个父提交（默认 1）的文件列表（根提交与空树比较） |
 | GET | `/projects/:id/git/diff?from&to` | 任意两个 ref 的文件列表 `DiffDTO` |
 | GET | `/projects/:id/git/diff/file?from&to&path` | 单文件 unified diff（`FileDiffDTO`，超过 `DIFF_FILE_MAX_BYTES` 只返回大小） |
@@ -329,7 +335,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | POST | `/projects/:id/git/merge` | `{ source, target, strategy: merge \| squash, message }` → `{ merged: true, commit }` 或 `{ merged: false, conflictFiles }`（冲突时已中止，目标不变）；以用户身份；目标检出在主工作区时要求它干净（`WORKTREE_DIRTY`），检出在别处 `GIT_BRANCH_IN_USE`，任务分支 `GIT_BRANCH_OWNED_BY_TASK`，critical |
 | POST | `/projects/:id/git/merge-task` | `{ source, target }` → 201 任务（`system.merge_branch` 系统流程，27 §3.6），write，`produces: task` |
 | POST | `/projects/:id/git/pull-requests` | `{ branch, base, title, body }` → 201 `{ url, existed }`：该分支已有打开的 PR 时直接返回它；`HOSTING_NOT_CONFIGURED`，critical |
-| POST | `/projects/:id/git/reviews` | `{ target, focus? }` → 201 审查 `GitReviewDTO`（含 `attemptId`，复用尝试详情、会话流 API 与 SSE）（`target`：`{ kind: worktree }`、`{ kind: commit, sha, parent? }`、`{ kind: branch, branch }`、`{ kind: range, from, to }`、`{ kind: compare, from, to }`）；除 compare 外没有改动返回 400，同项目已有进行中的审查 409 `GIT_REVIEW_RUNNING`，`OPENCODE_NOT_READY`；write，`produces: git_review` |
+| POST | `/projects/:id/git/reviews` | `{ target, focus? }` → 201 审查 `GitReviewDTO`（含 `attemptId`，复用尝试详情、会话流 API 与 SSE）。`target` 支持 `{ kind: worktree, workspaceId?, main?: true }`、`{ kind: commit, sha, parent? }`、`{ kind: branch, branch }`、`{ kind: range, from, to }`、`{ kind: compare, from, to }`。除 compare 外没有改动返回 400，同项目已有进行中的审查 409 `GIT_REVIEW_RUNNING`，`OPENCODE_NOT_READY`。write，`produces: git_review` |
 | GET | `/projects/:id/git/reviews?to` | 审查列表，新的在前；`to` 只列该提交的 |
 | GET | `/git/reviews/:reviewId` | 一次审查；`GIT_REVIEW_NOT_FOUND` |
 | PATCH | `/git/reviews/:reviewId/findings/:findingId` | write，传 `{ status }` 更新一条问题的人工处置并返回本次审查。重跑会创建独立审查；找不到问题时返回 404 |
@@ -343,7 +349,11 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 `range` 的起点为两端的 merge-base。`compare` 将两个 ref 各解析一次，使用这一对完整提交 SHA 计算直接 Diff、选择两端快照和读取源码。即使两棵 Git 文件树相同也能发起对比。compare 报告的 `comparison` 包含可选的 `fromDesignId/toDesignId`、`fromMatch/toMatch`、`sections`、`transactions` 和业务 `summary`。双端均为 exact 时计算设计差异，否则按源码核验。证据接口允许读取冻结 Diff 的文件及比较项相应端点引用的路径，重命名按 old/new 侧解析。导出的自包含 HTML 展示相同端点、匹配态与结构化差异。
 
-打开已完成的工作区审查详情时，`worktreeChanged` 表示当前 HEAD、变更清单或可读文本内容是否偏离审查启动时的记录。缺少足够基线或目录不可用时省略该字段。历史列表只读已保存的报告。
+审查操作中的 `id` 是项目 ID。只有 `worktree` 接受 `target.workspaceId` 或 `target.main=true`，二者互斥。省略时 HTTP 工作台沿用项目主目录。不可用或不属于此项目的工作区返回 409 `ASSISTANT_WORKSPACE_UNAVAILABLE`，未知参数或互斥字段返回 400 `VALIDATION_FAILED`。其他类型仍以 Git 提交版本为准。
+
+工作区报告可含启动时的 `workspaceKind` 和登记的 `workspaceId`。历史列表只读已保存的报告。详情额外返回 `worktreeAvailable`。原目录身份、分支或权限不再匹配时为 false，不改读项目下的其他目录。已完成且可复核时，`worktreeChanged` 表示当前 HEAD、变更清单或可读文本内容是否偏离启动时的记录。目录不可用或基线不足以判断时省略此字段。
+
+登记工作区的已完成报告允许在证据接口中选择本次改动清单上的文件。原工作树不可用时新侧返回 `unavailable`，旧侧仍可按冻结提交读取。离线 HTML 保留来源标识、分支与基准，隐藏本地目录。原工作区已失效时可在其他目录导出，选中失效路径下的目录返回 400，防止重建已释放的目录。
 
 不存在的 ref 或路径返回 404 `NOT_FOUND`（`details.object`）。
 
@@ -465,6 +475,8 @@ type AttemptDTO = AttemptSummaryDTO & {
 
 ## 13a. 知识问答（v1.1）
 
+`knowledge.ask`、`decks.create`、`designs.create` 和 `designs.listTemplates` 可传顶层 `workspaceId`（UUID）选取项目的已登记工作区，或 `main: true` 选取项目主目录。两者互斥。HTTP 省略时保留原有默认值，助手在同项目默认沿用对话工作区。`knowledge` 的 `turns[]` 和 `deck` 的 `runs[]` 可返回 `codeLocation: {branch: string | null, head: string | null}`，标明实际启动位置。列表和详情在对象绑定了工作区时返回该字段，后续操作按对象保存的来源执行。已释放、替换或失去配置授权的来源会阻止新的实时读取与生成，不改变历史回答、文稿资料或已生成章节。
+
 见 [18-knowledge.md §4](18-knowledge.md#4-api操作清单)。全部不进命令面板。资料来源选项、资料快照和权限档位管理由界面调用，其他操作开放给助手（D68）。助手新建知识对话由后端继承发起对话的权限；助手追问现有知识对话时沿用该知识对话已保存的档位。
 
 | 方法 | 路径 | 操作 | 风险 | 说明 |
@@ -472,7 +484,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | GET | `/knowledge/conversations?projectId&query&limit&cursor` | `knowledge.list` | read | `{ items: KnowledgeConversationSummaryDTO[], nextCursor }`，按 `updated_at` 倒序；`query` 匹配问题与回答 |
 | GET | `/knowledge/conversations/:id` | `knowledge.get` | read | `KnowledgeConversationDTO`（`permissionMode`、项目关联数据库与设计数量、全部轮次、状态、回答、引用、`awaitingInput`） |
 | GET | `/knowledge/projects/:projectId/sources` | `knowledge.sourceOptions` | read | `{ defaults, databaseCount, designCount }`。设计数量是项目内已保存设计的总数，包含未完成设计。 |
-| POST | `/knowledge/conversations` | `knowledge.ask` | read | `{ projectId, question, sources?, model?, permissionMode? }`（界面省略权限时为 `ask`；`model`：`provider/model`；`null` 为 opencode 默认；省略为 `ai.defaultModel`，D67 ④） → 201 详情。省略整个 `sources` 时采用服务端默认值：代码、文档、项目设计开启，数据库仅在项目已关联连接时开启，网络检索关闭。显式选择优先，显式对象或历史记录缺少 `design` 时按关闭处理。启用设计且有就绪设计时，首轮附三类设计目录和基线。追问沿用已有上下文。opencode 未就绪 503；项目无关联数据库却勾选数据库 400 |
+| POST | `/knowledge/conversations` | `knowledge.ask` | read | `{ projectId, workspaceId?, main?, question, sources?, model?, permissionMode? }`（界面省略权限时为 `ask`；`model`：`provider/model`；`null` 为 opencode 默认；省略为 `ai.defaultModel`，D67 ④） → 201 详情。省略整个 `sources` 时采用服务端默认值：代码、文档、项目设计开启，数据库仅在项目已关联连接时开启，网络检索关闭。显式选择优先，显式对象或历史记录缺少 `design` 时按关闭处理。启用设计且有就绪设计时，首轮附三类设计目录和基线。追问沿用已有上下文。opencode 未就绪 503；项目无关联数据库却勾选数据库 400 |
 | POST | `/knowledge/conversations/:id/turns` | `knowledge.followUp` | read | `{ question, model? }`（可换模型）；上一轮研究中 409 `KNOWLEDGE_CONVERSATION_BUSY` |
 | PATCH | `/knowledge/conversations/:id/permission-mode` | `knowledge.setPermissionMode` | critical | `{ permissionMode }` → 更新后的 `KnowledgeConversationDTO`；仅界面调用；可以在研究中修改，之后的新权限请求采用新档位，现有待审批项继续等待处理。研究员的只读限制与资料范围继续生效 |
 | POST | `/knowledge/conversations/:id/stop` | `knowledge.stop` | write | 中止研究中的一轮；已结束 409 `STATE_TRANSITION_INVALID` |
@@ -615,7 +627,7 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 | --- | --- | --- | --- | --- |
 | GET | `/decks?projectId&query&limit&cursor` | `decks.list` | read | `{ items: DeckSummaryDTO[], nextCursor }`，按 `updated_at` 倒序；`query` 匹配标题 |
 | GET | `/decks/:id` | `decks.get` | read | `DeckDTO`（要求、资料、理解、全部页、AI 工作记录、显示状态）；404 `DECK_NOT_FOUND` |
-| POST | `/decks` | `decks.create` | write | `{ brief, projectId?, materials, slideCount?, theme?, templateId?, model? }` → 201 `DeckDTO` 并开始写大纲；省略 `templateId` 时若设置了 `ppt.defaultTemplateId` 则自动套用，传 `null` 显式使用内置风格；`materials` 的 `{ kind: web, url }` 由后端按网站规则只读打开并存正文快照（同 `browser.readUrl`）：不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`、打不开、超时或页面本身返回 HTTP 错误（`details.status`；页面里的图片、脚本失败不算）`BROWSER_READ_FAILED`；`{ kind: design, refId }` 冻结有已完成章节的设计，`{ kind: git_review, refId }` 冻结已成功的审查或对比报告。两者正文各按资料字符上限截断，后续修改来源不影响快照；资料来自多个项目、任务没有结果、对话没有回答、资料超过 `DECK_MATERIALS_MAX_CHARS` 为 400；`produces: deck` |
+| POST | `/decks` | `decks.create` | write | `{ brief, projectId?, workspaceId?, main?, materials, slideCount?, theme?, templateId?, model? }` → 201 `DeckDTO` 并开始写大纲；省略 `templateId` 时若设置了 `ppt.defaultTemplateId` 则自动套用，传 `null` 显式使用内置风格；`materials` 的 `{ kind: web, url }` 由后端按网站规则只读打开并存正文快照（同 `browser.readUrl`）：不允许的地址 `BROWSER_SITE_NOT_ALLOWED`、要登录 `BROWSER_LOGIN_REQUIRED`、打不开、超时或页面本身返回 HTTP 错误（`details.status`；页面里的图片、脚本失败不算）`BROWSER_READ_FAILED`；`{ kind: design, refId }` 冻结有已完成章节的设计，`{ kind: git_review, refId }` 冻结已成功的审查或对比报告。两者正文各按资料字符上限截断，后续修改来源不影响快照；资料来自多个项目、任务没有结果、对话没有回答、资料超过 `DECK_MATERIALS_MAX_CHARS` 为 400；`produces: deck` |
 | PATCH | `/decks/:id` | `decks.update` | write | `{ title?, theme?, templateId? }`，不调用 AI |
 | POST | `/decks/:id/outline/revise` | `decks.reviseOutline` | write | `{ instruction?, model? }`：按意见重写大纲；不带意见为重新写（大纲失败后重试）；已确认大纲 409 `STATE_TRANSITION_INVALID` |
 | PUT | `/decks/:id/outline` | `decks.updateOutline` | write | `{ slides: [{ id?, layout, title, points }] }`：整体替换；已确认 409 |
@@ -803,11 +815,23 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 
 `GET /api/v1/attempts/:id/context` 与 `GET /api/v1/assistant/conversations/:id/context` 为只读操作，返回同一 `ContextDetailDTO`。服务端从所属记录定位物理 Session 与目录。无 Session 时返回空历史。按 V1 已完成的原生摘要、父 compaction 标记与保留尾段定位活跃窗口，归档消息的有效 token 为零。
 
-`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前通道的 AW MCP 与可获取的原生工具定义，historyEstimate 为各分类之和。原生工具不可用时仍统计 AW MCP。
+`budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前角色的可见工具及可用的外部定义，historyEstimate 为各分类之和。原生工具暂不可用时仍统计 AW MCP。
+
+`budget.toolSizes` 可选，记录本次发送前的工具定义估算。详情的 `toolSizes` 优先取这份记录，缺少本次预算时才按当前目录与会话权限重建。旧快照只有合计值，读取时不套用今天的工具清单。各项以 UTF-8 字节计量，统计量不含工具参数值、运行时注入的会话标识、URL 或授权凭据。
+
+| 字段 | 含义 |
+| --- | --- |
+| `toolCount`、`toolBytes` | 可见的应用或执行 MCP 工具数及原始定义数组大小。延迟操作在实际返回说明时计入工具输出 |
+| `wrapperBytes` | 估计的工具名前缀、协议包装及参数转换开销 |
+| `restrictedToolCount?`、`restrictedToolBytes?` | OpenCode 发给模型、应用在执行时拒绝的工具项数和包装后额外字节。按完整数组相对可用数组的差额计算 |
+| `nativeToolBytes?` | 已按模型、角色、物理会话和请求限制筛选的 OpenCode 原生工具定义 |
+| `externalToolBytes?` | 开发会话已解析授权的外部 MCP 直连定义大小。与原生工具一样，缺字段表示无法计量，0 表示确认没有可见定义 |
+
+`toolTokens` 包含应用、包装和原生部分，`externalTokens` 单计外部部分。外部定义未知时可按相邻账单估计，没有历史样本时仅计已知项。这些分项是估算，提供方实际输入和缓存仍见 `measuredInput` 与 `cacheRead`。
 
 交接生效后，`measuredInput` 与 `cacheRead` 只接受最新摘要发布后完成的模型账单。尚无新账单时两者返回 `null`。重建该窗口时，如果有交接前的账单，从中扣除此前请求的历史与基础提示估算，限制工具定义估算，避免把目录中未发给该角色的工具都计入占用。
 
-受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，全部批次完成后返回含发布时间的摘要。交接失败时，服务端在当前回合登记脱敏原因，并返回 `OPENCODE_REQUEST_FAILED`，由插件退出原请求。待原会话空闲后再发起 `session.summarize(auto: false)`，避免重入。此时 `scope.native` 为真，只应用已有交接。恢复后首次投影带 `scope.resuming`，保留裁剪与计量，跳过重复的预压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算并消费这次标记。
+受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可见定义计量、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。插件传当前 `model` 和本请求明确禁用的工具名 `disabled`，只用于估算，无法授予工具权限。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，全部批次完成后返回含发布时间的摘要。交接失败时，服务端在当前回合登记脱敏原因，并返回 `OPENCODE_REQUEST_FAILED`，由插件退出原请求。待原会话空闲后再发起 `session.summarize(auto: false)`，避免重入。此时 `scope.native` 为真，只应用已有交接。恢复后首次投影带 `scope.resuming`，保留裁剪与计量，跳过重复的预压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算并消费这次标记。
 
 ## 项目设计
 
@@ -822,8 +846,8 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | designs.list / get | GET /designs · GET /designs/:id | 列表按更新时间游标分页，详情含选中章节进度、已扫描文件、图和尝试。`continuationQuestion` 返回当前等待续作的收件箱提问（`payload: { continueDesign: true, blocking: true }`，标题为设计名称）或 `null`，通过现有收件箱回答接口继续原会话。`handoffPending` 表示正在等候衔接下一章或自动复审，其间 `activeRunId` 为空，仍可停止 |
 | designs.search | POST /designs/search | read。请求体为 { projectId, query?, templateKey?, designId?, page? }，返回 { items, nextPage }。排序及字段见 [12](12-mcp-tools.md#项目内搜索与读取)。 |
 | designs.readSection | POST /designs/:designId/sections/:sectionId/read | read。请求体为 { projectId, offset? }，按偏移返回标题、生成状态、内容版本和当前页。设计或章节不属于该项目时返回 404 NOT_FOUND。两条 HTTP 操作供应用 API 使用，助手的 MCP 工具范围由其会话确定。 |
-| designs.create / update | POST /designs · PATCH /designs/:id | 创建执行只读扫描并固定模板快照；更新标题、主题、阅读风格或复审选项。创建、更新均可传 `permissionMode`（`ask`、`assisted` 或 `full`），详情返回当前值，默认 `ask`。运行中可单独切档，此设计随后收到的权限请求使用新值，已打开的审批卡继续等待人工决定。助手工具不暴露此字段 |
-| designs.listTemplates | GET /designs/templates | 可传 projectId，仅探测根目录并返回技术栈和推荐模板 |
+| designs.create / update | POST /designs · PATCH /designs/:id | 创建可传 `workspaceId` 或 `main` 指定扫描目录，执行只读扫描并固定模板快照；更新标题、主题、阅读风格或复审选项。创建、更新均可传 `permissionMode`（`ask`、`assisted` 或 `full`），详情返回当前值，默认 `ask`。运行中可单独切档，此设计随后收到的权限请求使用新值，已打开的审批卡继续等待人工决定。助手工具不暴露此字段 |
+| designs.listTemplates | GET /designs/templates | 可传 `projectId`，并可用 `workspaceId` 或 `main` 选择代码来源，探测所选根目录并返回技术栈和推荐模板。指定工作区时须同时传项目，响应包含所选 `workspaceId` |
 | designs.createTemplate / updateTemplate / deleteTemplate | POST /designs/templates · PATCH 或 DELETE /designs/templates/:key | 复制或新建自定义模板，内置架构探索、交易链路探索及数据模型与 SQL 链路探索模板更新与删除均返回 DESIGN_TEMPLATE_READONLY |
 | designs.updateOutline / reviseOutline | PUT /designs/:id/outline · POST /designs/:id/outline/revise | 保存章节勾选、范围、顺序；AI 规划只在确认前进行。POST 可传 generateAfterPlanning: true，全选草稿规划成功后自动逐章生成。省略时只保存新大纲 |
 | designs.generate | POST /designs/:id/generate | 首次省略 sectionId 确认大纲。未勾选任何章节返回 400 VALIDATION_FAILED。每个章节使用独立会话，依次释放模型槽再续下一章。确认后只补未生成的选中章，带 sectionId 仅重试其中一章。确认前指定章节、重试未选章或已生成章返回 409 STATE_TRANSITION_INVALID |
@@ -957,3 +981,7 @@ IDEA Compound 的成员列表声明有哪些服务。需要指定服务依赖与
 | `PATCH /mcp-servers/:id` | `mcpServers.update` | 修改配置或启停；省略 `env` / `headers` 保持原凭据不变，传空对象清空 | 写 |
 | `DELETE /mcp-servers/:id` | `mcpServers.delete` | 删除服务器及关联凭据，返回 204 | 高风险 |
 | `POST /mcp-servers/:id/test` | `mcpServers.test` | 实时建立 MCP 客户端连接并列出工具，返回 `{ ok: true, tools, latencyMs }`；失败脱敏返回 502 `MCP_SERVER_CONNECT_FAILED` | 读 |
+
+### 委派对已有业务操作的访问
+
+HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由服务器从当前会话和委派记录派生，不接受输入中的权限或过滤器。超出范围返回现有 `ASSISTANT_DELEGATION_SCOPE` 错误。对单次授权的确认，`alwaysAllow: true` 返回校验失败且不消费原卡。

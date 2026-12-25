@@ -1,4 +1,6 @@
 import {
+  type CodeLocation,
+  codeLocationSchema,
   type DeckMaterialKind,
   type DeckUnderstanding,
   deckMaterialKindSchema,
@@ -10,7 +12,7 @@ import {
   type ThemeId,
   themeIdSchema,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray, lt, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { deckMaterialsTable, deckRunsTable, deckSlidesTable, decksTable } from './decks.table.ts';
@@ -32,7 +34,11 @@ export type Slide = Omit<SlideRow, 'layout' | 'points' | 'content' | 'previous'>
   content: SlideContent | null;
   previous: SlideVersion | null;
 };
-export type Run = Omit<RunRow, 'targets' | 'done'> & { targets: string[]; done: string[] };
+export type Run = Omit<RunRow, 'codeLocation' | 'targets' | 'done'> & {
+  targets: string[];
+  done: string[];
+  codeLocation: CodeLocation | null;
+};
 export type Material = Omit<MaterialRow, 'kind'> & { kind: DeckMaterialKind };
 
 const idsSchema = z.array(z.string());
@@ -53,8 +59,9 @@ const toSlide = ({ layout, points, content, previous, ...row }: SlideRow): Slide
   content: content === null ? null : json(slideContentSchema, content),
   previous: previous === null ? null : json(versionSchema, previous),
 });
-const toRun = ({ targets, done, ...row }: RunRow): Run => ({
+const toRun = ({ targets, done, codeLocation, ...row }: RunRow): Run => ({
   ...row,
+  codeLocation: codeLocation === null ? null : json(codeLocationSchema, codeLocation),
   targets: json(idsSchema, targets),
   done: json(idsSchema, done),
 });
@@ -108,12 +115,23 @@ export function createDecksRepo(db: DbExecutor) {
     },
     /** One page, most recently updated first (11 §1): `after` is where the previous page ended. */
     page(
-      filter: { projectId?: string | undefined; query?: string | undefined },
+      filter: {
+        projectId?: string | undefined;
+        query?: string | undefined;
+        includeUnbound?: readonly string[] | undefined;
+      },
       after: { updatedAt: number; id: string } | undefined,
       limit: number,
     ): Deck[] {
       const conditions: SQL[] = [];
-      if (filter.projectId !== undefined) conditions.push(eq(d.projectId, filter.projectId));
+      if (filter.projectId !== undefined) {
+        const project = eq(d.projectId, filter.projectId);
+        // 服务端附加的是来源确属本会话的独立文稿。必须在分页与游标计算前合并。
+        const unbound = filter.includeUnbound;
+        conditions.push(
+          unbound?.length ? (or(project, and(isNull(d.projectId), inArray(d.id, [...unbound]))) ?? project) : project,
+        );
+      }
       if (filter.query !== undefined) conditions.push(sql`${d.title} like ${likePattern(filter.query)} escape '\\'`);
       if (after !== undefined) {
         const older = or(lt(d.updatedAt, after.updatedAt), and(eq(d.updatedAt, after.updatedAt), lt(d.id, after.id)));
@@ -182,7 +200,13 @@ export function createDecksRepo(db: DbExecutor) {
       if (ids.length > 0) db.delete(s).where(inArray(s.id, ids)).run();
     },
 
-    insertRun(run: Run): void {
+    recordLocation(attemptId: string, location: CodeLocation) {
+      db.update(r)
+        .set({ codeLocation: JSON.stringify(location) })
+        .where(eq(r.attemptId, attemptId))
+        .run();
+    },
+    insertRun(run: Omit<Run, 'codeLocation'>): void {
       db.insert(r)
         .values({ ...run, targets: JSON.stringify(run.targets), done: JSON.stringify(run.done) })
         .run();

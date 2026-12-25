@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
   AppError,
-  DevelopmentWorkspaceStatus,
   ErrorCode,
   listTaskTransfersOp,
   type SkillSnapshot,
@@ -12,6 +11,7 @@ import {
   transferTaskOp,
 } from '@aw/shared';
 import { implement } from '../../core/operations/operations.ts';
+import { resolveCommit, runGit } from '../git/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { TasksService } from '../tasks/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
@@ -79,7 +79,7 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
         JSON.stringify([
           c?.workspace?.id ?? null,
           projectId,
-          projects.getRecord(projectId).repoPath,
+          projects.getRepository(projectId).repoPath,
           workflowId,
           ref,
           commit,
@@ -90,13 +90,32 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
       .digest('hex');
     return { revision, bound, roles: members.map((r) => r.name) };
   }
-  function baseline({ id, projectId, ref }: TransferTargetInput) {
-    const c = id ? conversations.get(id) : undefined;
+  async function baseline({ id, projectId, ref }: TransferTargetInput) {
+    const c = id ? conversations.recordOf(id) : undefined;
     if (c && c.projectId !== null && c.projectId !== projectId) throw changed();
-    if (id && c?.workspace?.status === DevelopmentWorkspaceStatus.Ready)
-      return readTransferBaseline(conversations.workspaceOf(id).directory, null, ref);
-    const project = projects.getRecord(projectId);
-    return readTransferBaseline(project.repoPath, project.defaultBranch, ref);
+    const project = projects.getRepository(projectId);
+    const workspace = c?.workspaceId ? conversations.development.workspaceMeta(c.workspaceId) : undefined;
+    if (workspace?.released) {
+      // 已释放的检出只保留消息快照和 Git 分支，不能从主目录补取当前改动或解释未限定的 HEAD。
+      const branch = conversations.development.info(workspace.id).branch;
+      if (workspace.repoPath !== project.repoPath || workspace.projectId !== projectId || !branch) throw changed();
+      const chosen = ref ?? branch;
+      let selected = chosen;
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(chosen)) {
+        // 仅允许仓库共享的完整引用或唯一短名称。@、HEAD、reflog 等工作树局部表达式已没有现场。
+        const refs = await runGit(['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'], {
+          cwd: project.repoPath,
+        });
+        const matches = refs.stdout
+          .split('\n')
+          .filter((item) => item === chosen || item.replace(/^refs\/(heads|remotes|tags)\//, '') === chosen);
+        if (matches.length !== 1 || !matches[0]) throw changed();
+        selected = matches[0];
+      }
+      return { ref: ref ?? branch, commit: await resolveCommit(project.repoPath, selected), changes: [] };
+    }
+    const { directory } = await conversations.development.resolveCheckout(projectId, c?.workspaceId ?? undefined);
+    return readTransferBaseline(directory, c?.workspaceId ? null : project.defaultBranch, ref);
   }
   async function preview(input: TransferTargetInput) {
     const current = await baseline(input);

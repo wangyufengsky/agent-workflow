@@ -9,6 +9,10 @@ import {
   functionalTestApproveRevisionOp,
   functionalTestRepairOp,
   functionalTestRerunOp,
+  GitCheckoutKind,
+  gitCheckoutSchema,
+  gitMergeWithAiOp,
+  hasCodeSource,
   incrementalUpdateDesignOp,
   type OperationContract,
   OperationRisk,
@@ -22,6 +26,7 @@ const CONFIRM_EACH_CALL = new Set([
   functionalTestRepairOp.id,
   functionalTestRerunOp.id,
   startGitReviewOp.id,
+  gitMergeWithAiOp.id,
   incrementalUpdateDesignOp.id,
 ]);
 
@@ -47,6 +52,20 @@ export function assistantOperationPolicy(contract: OperationContract, input: Rec
     return { risk: OperationRisk.Read, requiresGrant: false };
   if (contract.id === delegateConversationOp.id && input.crossProject === true)
     return { risk: OperationRisk.Critical, requiresGrant: true };
+  // 旧的“总是允许”只覆盖旧主目录操作，不能拓展到工作区或从其他目录明确选定的目标。
+  if (
+    contract.risk === OperationRisk.Write &&
+    contract.input.shape.checkout &&
+    input.checkout !== undefined &&
+    gitCheckoutSchema.parse(input.checkout).kind === GitCheckoutKind.Workspace
+  )
+    return { risk: OperationRisk.Critical, requiresGrant: false };
+  if (
+    contract.risk === OperationRisk.Write &&
+    hasCodeSource(contract) &&
+    (input.workspaceId !== undefined || input.main === true)
+  )
+    return { risk: OperationRisk.Critical, requiresGrant: false };
   if (requestsNewGrant(contract.id, input)) return { risk: OperationRisk.Critical, requiresGrant: true };
   // 任务创建的常规放行记录不能授权新的测试目标、写入接口或后续动作。
   if (

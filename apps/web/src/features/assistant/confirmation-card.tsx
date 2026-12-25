@@ -8,6 +8,7 @@ import {
   delegateConversationOp,
   OPERATION_CONTRACTS,
   OperationRisk,
+  startGitReviewOp,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -27,6 +28,7 @@ import styles from './cards.module.css';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { openCollaboration } from './collaboration-status.ts';
 import { DelegationProposal } from './delegation-proposal.tsx';
+import { GitProposal, gitConfirmationNote } from './git-proposal.tsx';
 import { InputSummary } from './input-summary.tsx';
 import { RequirementsImpact } from './requirements-impact.tsx';
 
@@ -84,7 +86,7 @@ function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
     return (
       <p className={styles.outcome} data-tone="ok">
         <Icon name="check" size="sm" />
-        {C.done}
+        {confirmation.operationId === startGitReviewOp.id ? C.reviewStarted : C.done}
       </p>
     );
   }
@@ -142,6 +144,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
   const critical = confirmation.risk === OperationRisk.Critical;
   const isBrowser = confirmation.operationId === actAssistantBrowserOp.id;
   const isMemory = confirmation.operationId === createAssistantMemoryOp.id;
+  const isGit = !!confirmation.gitTarget || confirmation.operationId === startGitReviewOp.id;
   const title = operationTitle(confirmation.title);
   const busy = confirm.isPending || cancel.isPending;
   const taskId = confirmation.input.id;
@@ -181,7 +184,9 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
           {C.status[confirmation.status]}
         </span>
       </header>
-      {isBrowser ? (
+      {isGit ? (
+        <GitProposal confirmation={confirmation} operation={contractOf(confirmation.operationId)} />
+      ) : isBrowser ? (
         <BrowserActionProposal input={confirmation.input} />
       ) : confirmation.operationId === delegateConversationOp.id ? (
         <DelegationProposal input={confirmation.input} />
@@ -215,7 +220,9 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
               ? ASSISTANT_BROWSER_COPY.confirmation
               : isMemory
                 ? MEMORY_COPY.approval
-                : C.impact[confirmation.risk]}
+                : isGit && critical
+                  ? gitConfirmationNote(confirmation)
+                  : C.impact[confirmation.risk]}
           </p>
           <div className={styles.actions}>
             <Button

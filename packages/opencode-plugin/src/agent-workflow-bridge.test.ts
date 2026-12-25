@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import {
   AssistantToolName,
+  MCP_APP_CALL,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_CALL_ARG,
   MCP_SESSION_ARG,
@@ -60,6 +61,21 @@ describe('agent-workflow-bridge 插件', () => {
       delegate,
     );
     expect(delegate.args).toEqual({ [MCP_SESSION_ARG]: 'ses_2', [MCP_CALL_ARG]: 'call_3' });
+    const application = {
+      args: {
+        name: 'gitReviews_get',
+        args: { reviewId: 'report' },
+        [MCP_CALL_ARG]: 'forged',
+        [MCP_SESSION_ARG]: 'forged',
+      },
+    };
+    await before({ tool: MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL, sessionID: 'ses_3', callID: 'call_4' }, application);
+    expect(application.args).toEqual({
+      name: 'gitReviews_get',
+      args: { reviewId: 'report' },
+      [MCP_CALL_ARG]: 'call_4',
+      [MCP_SESSION_ARG]: 'ses_3',
+    });
     const native = { args: { command: 'ls' } };
     await before({ tool: `${MCP_TOOL_PREFIX}submit_result`, sessionID: 'ses_1', callID: 'c1' }, ours);
     await before({ tool: `${MCP_ASSISTANT_TOOL_PREFIX}projects_list`, sessionID: 'ses_2', callID: 'c2' }, assistant);

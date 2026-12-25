@@ -1,8 +1,13 @@
 import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { SystemWorkflowKey } from '@aw/builtin';
 import {
+  closeAssistantTerminalOp,
+  createAssistantTerminalOp,
   createProjectOp,
+  DevelopmentWorkspaceKind,
   deliverTaskOp,
   ErrorCode,
   getTaskOp,
@@ -22,6 +27,7 @@ import {
   gitSwitchBranchOp,
   gitUnstageOp,
   listWorkflowsOp,
+  openDevelopmentConversationOp,
   ServerEventType,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -29,7 +35,8 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
-import { taskInReview } from '../../../test/helpers/tasks.ts';
+import { createTask, taskInReview } from '../../../test/helpers/tasks.ts';
+import { DATABASE_FILE } from '../../core/db/database.ts';
 import { runGit } from '../git/index.ts';
 
 let t: TestApp;
@@ -311,6 +318,40 @@ describe('Git 工作台：合并（27 §3.5）', () => {
     expect(errorOf(dirty)).toEqual([409, ErrorCode.WorktreeDirty]);
   });
 
+  it('合并任务重启准备期间两端分支都前进，仍从获批的两份提交建树和处理冲突', async () => {
+    const { repo, project } = await setUp({ 'greet.ts': 'hi\n' });
+    await repo.git('checkout', '-q', '-b', 'clash');
+    await commitFile(repo, 'greet.ts', 'hey\n', 'Hey');
+    const source = (await repo.git('rev-parse', 'HEAD')).trim();
+    await repo.git('checkout', '-q', 'main');
+    await commitFile(repo, 'greet.ts', 'hello\n', 'Hello');
+    const target = (await repo.git('rev-parse', 'HEAD')).trim();
+    const task = await createTask(t, { projectId: project.id, workflow: 'bugfix', start: false });
+    const workflow = t.app.services.workflows.system(SystemWorkflowKey.MergeBranch);
+    await t.close();
+    // 复原进程退出的边界，已写入两端 SHA、尚未开始建树。
+    {
+      using db = new DatabaseSync(join(t.dataDir, DATABASE_FILE));
+      db.prepare(
+        `UPDATE tasks SET workflow_id=?,status='preparing',base_branch='main',merge_source=?,merge_target_commit=? WHERE id=?`,
+      ).run(workflow.id, source, target, task.id);
+    }
+    await repo.git('checkout', '-q', 'clash');
+    await commitFile(repo, 'later-source', 'new source', 'Later source');
+    await repo.git('checkout', '-q', 'main');
+    await commitFile(repo, 'later-target', 'new target', 'Later target');
+    t.fake.enqueue(script().edit('greet.ts', 'resolved\n').callTool('submit_result', { summary: 'Resolved' }), {
+      title: '· 解决合并冲突',
+    });
+    t = await createTestApp({ dataDir: t.dataDir, fake: t.fake });
+    await waitForEvent(t.app.events, ServerEventType.TaskUpdated, (d) => d.status === 'review');
+    await t.fake.settled();
+    const cwd = (await t.call(getTaskOp, { id: task.id })).body.git.worktreePath ?? '';
+    expect((await runGit(['log', '-1', '--format=%P'], { cwd })).stdout.split(' ')).toEqual([source, target]);
+    expect((await runGit(['ls-files'], { cwd })).stdout).not.toContain('later-');
+    expect(await readFile(join(repo.path, 'later-target'), 'utf8')).toBe('new target');
+  });
+
   it('冲突交给 AI：合并任务从来源分支开始、留下冲突标记，AI 解决后用户合并，目标分支得到两边的改动', async () => {
     const { repo, project } = await setUp({ 'greet.ts': 'hi\n' });
     await repo.git('checkout', '-q', '-b', 'clash');
@@ -327,6 +368,13 @@ describe('Git 工作台：合并（27 §3.5）', () => {
     expect(status).toBe(201);
     expect(task).toMatchObject({ title: '合并 clash → main', workflow: { key: 'system.merge_branch' } });
     expect(task.git.baseBranch).toBe('main');
+    {
+      using db = new DatabaseSync(join(t.dataDir, DATABASE_FILE), { readOnly: true });
+      expect(db.prepare('SELECT merge_source,merge_target_commit FROM tasks WHERE id=?').get(task.id)).toEqual({
+        merge_source: (await repo.git('rev-parse', 'clash')).trim(),
+        merge_target_commit: (await repo.git('rev-parse', 'main')).trim(),
+      });
+    }
     await review;
     await t.fake.settled();
 
@@ -351,12 +399,49 @@ describe('Git 工作台与任务的边界（27 §5）', () => {
     const { project } = await setUp({ 'greet.ts': 'hi\n' });
     const task = await taskInReview(t, project.id, { 'greet.ts': 'hello\n' });
     const branch = task.git.branch ?? '';
+    if (!task.git.worktreePath) throw new Error('Expected a task checkout');
+    expect(errorOf(await t.call(createProjectOp, { repoPath: task.git.worktreePath }))).toEqual([
+      409,
+      ErrorCode.ProjectAlreadyExists,
+    ]);
     for (const res of [
       await t.call(gitPushOp, { id: project.id, branch }),
+      await t.call(gitMergeOp, {
+        id: project.id,
+        source: 'heads/' + branch,
+        target: 'main',
+        strategy: 'merge',
+        message: 'M',
+      }),
       await t.call(gitDeleteBranchOp, { id: project.id, name: branch, force: true }),
+      await t.call(gitMergeOp, {
+        id: project.id,
+        source: 'refs/heads/' + branch,
+        target: 'main',
+        strategy: 'merge',
+        message: 'M',
+      }),
+      await t.call(gitMergeWithAiOp, { id: project.id, source: 'refs/heads/' + branch, target: 'main' }),
       await t.call(gitMergeOp, { id: project.id, source: branch, target: 'main', strategy: 'merge', message: 'M' }),
     ]) {
       expect(errorOf(res)).toEqual([409, ErrorCode.GitBranchOwnedByTask]);
     }
   });
+});
+
+it('正式任务合回也服从目录占用。占用消失后重试只能交付到确认的目标', async () => {
+  const { repo, project } = await setUp({ 'task.txt': 'old\n' });
+  const old = await repo.git('rev-parse', 'main');
+  const task = await taskInReview(t, project.id, { 'task.txt': 'new\n' });
+  const chat = (
+    await t.call(openDevelopmentConversationOp, { projectId: project.id, kind: DevelopmentWorkspaceKind.Direct })
+  ).body;
+  const terminal = (await t.call(createAssistantTerminalOp, { id: chat.id })).body;
+  const deliver = () => t.call(deliverTaskOp, { id: task.id, strategy: 'merge' });
+  expect((await deliver()).body).toMatchObject({ status: 'review', lastDelivery: { status: 'failed' } });
+  expect(await repo.git('rev-parse', 'main')).toBe(old);
+  expect(await readFile(join(repo.path, 'task.txt'), 'utf8')).toBe('old\n');
+  await t.call(closeAssistantTerminalOp, { id: chat.id, terminalId: terminal.id });
+  expect((await deliver()).body).toMatchObject({ status: 'completed', lastDelivery: { status: 'succeeded' } });
+  expect(await readFile(join(repo.path, 'task.txt'), 'utf8')).toBe('new\n');
 });

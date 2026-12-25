@@ -3,6 +3,7 @@ import {
   AppError,
   builtinSkillId,
   type ContextBudgetSnapshot,
+  type ContextToolSizes,
   ErrorCode,
   isWorkflowRole,
   type ProjectSkillBinding,
@@ -18,7 +19,7 @@ import {
   type UserSkillScope,
   type WorkflowSkillScope,
 } from '@aw/shared';
-import { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO } from '@aw/shared/context';
+import { DEFAULT_BYTES_PER_TOKEN, SOFT_BUDGET_RATIO, toolCost } from '@aw/shared/context';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import { toolEnvironment } from '../../core/tool-environment.ts';
@@ -51,13 +52,19 @@ export function createSkillsService(deps: {
   skillsDir: string;
   opencode: OpencodeClient;
   budget(sessionId: string): ContextBudgetSnapshot | undefined;
-  toolBytes(execution: boolean): number;
+  toolBytes(
+    execution: boolean,
+    sessionId: string,
+    directory: string,
+    model: string | null,
+  ): Promise<ContextToolSizes> | undefined;
   dataDir: string;
 }) {
   const { db, unit, projects, workflows, roles, skillsDir } = deps;
   const repo = createSkillsRepo(db);
   const versions = createSkillVersions(deps.dataDir, repo, unit);
-  const root = (projectId?: string) => (projectId === undefined ? undefined : projects.getRecord(projectId).repoPath);
+  const root = (projectId?: string) =>
+    projectId === undefined ? undefined : projects.getRepository(projectId).repoPath;
   function checkProject(skill: UserSkillDTO, projectId?: string | null) {
     if (skill.projectId !== undefined && skill.projectId !== projectId)
       throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill belongs to another project', { id: skill.id });
@@ -210,7 +217,17 @@ export function createSkillsService(deps: {
     });
   }
 
+  // 续接新会话与必读包共用本轮总数。调用方若已取过，直接将数值传回 prompt。
+  async function toolTokens(execution: boolean, sessionId: string, directory: string, model: string | null) {
+    const previous = deps.budget(sessionId);
+    const known = previous && (model === null || previous.model === model) ? previous : undefined;
+    const tools = await deps.toolBytes(execution, sessionId, directory, model);
+    const residual = known?.toolSizes && known.toolSizes.externalToolBytes === undefined ? known.externalTokens : 0;
+    return tools ? toolCost(tools, known?.bytesPerToken ?? DEFAULT_BYTES_PER_TOKEN, residual).total : 0;
+  }
+
   return {
+    toolTokens,
     async prompt(
       skills: SkillSnapshot[],
       system: string,
@@ -221,6 +238,7 @@ export function createSkillsService(deps: {
         selected?: OpencodeModel | undefined;
         text: string;
         execution: boolean;
+        toolTokens?: number | undefined;
         signal: AbortSignal;
       },
     ) {
@@ -238,9 +256,21 @@ export function createSkillsService(deps: {
       if (limit !== undefined) {
         // 插件回执以本次会话为单位，累计用量不能反映当前上下文。切模型后重新取字节换算率。
         const rate = sameModel ? previous.bytesPerToken : DEFAULT_BYTES_PER_TOKEN;
-        const used = previous
-          ? (previous.after - previous.systemTokens) * previous.bytesPerToken
-          : deps.toolBytes(execution);
+        // 历史里的工具调用和返回值仍占空间。只替换上一轮的常驻定义，不能给新角色沿用旧授权的成本。
+        const current = input.toolTokens ?? (await toolTokens(execution, sessionId, directory, key));
+        const history = previous
+          ? Math.max(
+              0,
+              previous.after -
+                previous.systemTokens -
+                previous.toolTokens -
+                previous.externalTokens -
+                previous.mediaTokens,
+            ) *
+              previous.bytesPerToken +
+            previous.mediaTokens * rate
+          : 0;
+        const used = history + current * rate;
         const available =
           Math.floor(limit * SOFT_BUDGET_RATIO * rate) - used - Buffer.byteLength(system) - Buffer.byteLength(text);
         budget = Math.max(0, Math.min(budget, available));
@@ -353,6 +383,42 @@ export function createSkillsService(deps: {
         .filter((skill) => skill.projectId === undefined || skill.projectId === projectId)
         .map((skill) => ({ ...snapshotSkill(skill), automatic: true })),
     selected: selectedForAssistant,
+    /** 排队期间可能停用或收回自动发现。只检查选定时的范围，不把新版正文混入原消息。 */
+    authorizedSelection(snapshots: SkillSnapshot[], projectId: string | null) {
+      return snapshots.filter((snapshot) => {
+        if (snapshot.id.startsWith('builtin:')) return true;
+        const current = repo.find(snapshot.id);
+        if (
+          current?.assistantEnabled &&
+          (current.projectId === undefined || current.projectId === projectId) &&
+          (!snapshot.automatic || current.assistantAuto)
+        )
+          return true;
+        if (snapshot.automatic) return false;
+        throw new AppError(ErrorCode.SkillAssistantDisabled, 'Selected skill is no longer authorized', {
+          id: snapshot.id,
+        });
+      });
+    },
+    /** 审批跨轮时复核当前资格，并且只读取原消息引用的版本。 */
+    resumeSelected(refs: SkillRef[], projectId: string | null) {
+      const snapshots: SkillSnapshot[] = [];
+      for (const ref of refs) {
+        if (ref.id.startsWith('builtin:')) {
+          const [builtin] = selectedForAssistant([ref.id], projectId);
+          if (!builtin || builtin.name !== ref.name || builtin.version !== ref.version) return [];
+          snapshots.push(builtin);
+          continue;
+        }
+        const skill = repo.find(ref.id);
+        if (!skill?.assistantEnabled || (skill.projectId !== undefined && skill.projectId !== projectId)) return [];
+        const source = versions.instructions(ref);
+        const header = parseSkillMarkdown(source);
+        if (header.name !== ref.name) return [];
+        snapshots.push(snapshotSkill({ ...skill, ...header, source, version: ref.version }));
+      }
+      return snapshots;
+    },
     forTransfer(refs: SkillRef[], projectId: string) {
       const snapshots = selectedForAssistant(
         refs.map((r) => r.id),

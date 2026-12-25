@@ -1,4 +1,12 @@
-import { AttemptStatus, type GitFindingDTO, type GitReviewDTO, type GitReviewTargetInput } from '@aw/shared';
+import {
+  AttemptStatus,
+  DevelopmentWorkspaceKind,
+  type GitFindingDTO,
+  type GitReviewDTO,
+  GitReviewTarget,
+  type GitReviewTargetInput,
+} from '@aw/shared';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { Elapsed } from '../../components/elapsed.tsx';
@@ -7,26 +15,26 @@ import { Icon } from '../../components/icon.tsx';
 import { STREAM_COPY } from '../../copy/attempts.ts';
 import { formatDateTime } from '../../copy/common.ts';
 import { GIT_COPY as C } from '../../copy/git.ts';
+import { GIT_REVIEW_COPY as R } from '../../copy/git-review.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { AttemptView } from '../attempts/attempt-view.tsx';
 import styles from './git.module.css';
-import { useStartReview, useStopReview } from './git.queries.ts';
+import { gitReviewQuery, useStartReview, useStopReview } from './git.queries.ts';
 import { isActiveReview } from './git-parts.tsx';
 import { ReviewResult } from './review-result.tsx';
 
 function StartReview({
-  projectId,
+  start,
   target,
   again,
   onStarted,
 }: {
-  projectId: string;
+  start: ReturnType<typeof useStartReview>;
   target: GitReviewTargetInput;
   again: boolean;
   onStarted: (id: string) => void;
 }) {
   const [focus, setFocus] = useState('');
-  const start = useStartReview(projectId);
   return (
     <div className={`card ${styles.startReview}`}>
       <p className="hint">{C.reviewStartHint}</p>
@@ -84,20 +92,28 @@ export function ReviewPanel({
 }) {
   const [pickedId, setPickedId] = useState<string | undefined>(undefined);
   const selectReview = onSelectReview ?? setPickedId;
+  // 进度事件可能先于创建响应到达。按钮会随报告状态卸载，面板仍须接收新审查的链接。
+  const start = useStartReview(projectId);
   const stop = useStopReview(projectId);
   const review = reviews.find((r) => r.id === (selectedReviewId ?? pickedId)) ?? reviews[0];
   // The assistant is told which review the user is looking at (15 §2), not only which view.
   const setShownGitReview = useUiStore((s) => s.setShownGitReview);
   const shownId = review?.id;
+  const worktree = useQuery({
+    ...gitReviewQuery(shownId ?? ''),
+    enabled: review?.target === GitReviewTarget.Worktree && review.workspaceId === undefined,
+    refetchOnWindowFocus: 'always',
+  });
   useEffect(() => {
     if (shownId === undefined) return;
     setShownGitReview(shownId);
     return () => setShownGitReview(null);
   }, [shownId, setShownGitReview]);
-  if (review === undefined)
-    return <StartReview projectId={projectId} target={target} again={false} onStarted={selectReview} />;
+  if (review === undefined) return <StartReview start={start} target={target} again={false} onStarted={selectReview} />;
   const index = reviews.length - reviews.indexOf(review);
   const running = isActiveReview(review);
+  const current = worktree.data ?? review;
+  const unavailable = current.worktreeAvailable === false;
   return (
     <div className={styles.review} data-testid="git-review">
       <div className={styles.reviewTop}>
@@ -117,6 +133,17 @@ export function ReviewPanel({
         ) : (
           <span>{C.reviewOf(index, formatDateTime(review.createdAt))}</span>
         )}
+        {review.target === GitReviewTarget.Worktree && (
+          <div className={styles.reviewScope}>
+            <span className="badge">{R.checkout[review.workspaceKind ?? DevelopmentWorkspaceKind.Direct]}</span>
+            <code>{review.workspaceId ? R.workspaceId(review.workspaceId) : review.label}</code>
+            {review.status !== AttemptStatus.Succeeded && (
+              <span className="mono" title={review.from}>
+                {C.scope(review.from, review.to)}
+              </span>
+            )}
+          </div>
+        )}
         <span className={styles.spacer} />
         {running && <Elapsed since={review.createdAt} />}
         {running && (
@@ -125,6 +152,16 @@ export function ReviewPanel({
           </Button>
         )}
       </div>
+      {unavailable && (
+        <p className="banner warn" role="status">
+          {R.worktreeUnavailable}
+        </p>
+      )}
+      {current.worktreeChanged === true && (
+        <p className="banner warn" role="status">
+          {R.worktreeDrift}
+        </p>
+      )}
       <AttemptView
         key={review.attemptId}
         attemptId={review.attemptId}
@@ -142,7 +179,7 @@ export function ReviewPanel({
       {review.status === AttemptStatus.Succeeded && (
         <ReviewResult key={review.id} review={review} projectId={projectId} onLocate={onLocate} />
       )}
-      {!running && <StartReview projectId={projectId} target={target} again onStarted={selectReview} />}
+      {!running && !unavailable && <StartReview start={start} target={target} again onStarted={selectReview} />}
     </div>
   );
 }

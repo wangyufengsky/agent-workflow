@@ -28,6 +28,7 @@ import {
   type KnowledgeTurnDTO,
   KnowledgeTurnStatus,
   knowledgeTurnStatusOf,
+  knowledgeUsesProjectFiles,
   type ListKnowledgeQuery,
   PermissionMode,
   ServerEventType,
@@ -37,11 +38,13 @@ import {
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
+import type { OperationExecution } from '../../core/operations/operations.ts';
 import type { AttachmentsService } from '../attachments/index.ts';
 import type { AttemptsService } from '../attempts/index.ts';
 import type { BrowserService } from '../browser/index.ts';
 import type { DatabasesService } from '../databases/index.ts';
 import type { DesignsService } from '../designs/index.ts';
+import { type BoundCheckoutDeps, boundCheckout, specialistLaunch } from '../git/index.ts';
 import type { InboxService } from '../inbox/index.ts';
 import { SessionPurpose } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
@@ -53,7 +56,7 @@ import { knowledgeTaskMaterialText, selectedAnswer } from './knowledge.task-mate
 
 type LinkSource = (conversation: Pick<KnowledgeConversationDTO, 'id' | 'title'>) => void;
 
-export type KnowledgeServiceDeps = {
+export type KnowledgeServiceDeps = BoundCheckoutDeps & {
   db: Db;
   unit: UnitOfWork;
   clock: Clock;
@@ -137,6 +140,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     const status = knowledgeTurnStatusOf(attempt.status);
     return {
       id: turn.id,
+      ...(turn.codeLocation && { codeLocation: turn.codeLocation }),
       seq: turn.seq,
       question: turn.question,
       status,
@@ -154,16 +158,25 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     const conversation = mustFind(id);
     const project = projects.getRecord(conversation.projectId);
     const turns = repo.listTurns(id);
+    // 旧记录没有工作区。已绑定的历史即使离线也从实际尝试还原其文件根目录。
+    const first = turns[0];
+    const repoPath =
+      conversation.workspaceId === null
+        ? project.repoPath
+        : first
+          ? attempts.get(first.attemptId).directory
+          : deps.workspaceDirectory(project.id, conversation.workspaceId);
     const summaries = attempts.summaries(turns.map((t) => t.attemptId));
     return {
       id: conversation.id,
       title: conversation.title,
+      ...(conversation.workspaceId !== null && { workspaceId: conversation.workspaceId }),
       sources: conversation.sources,
       permissionMode: conversation.permissionMode,
       project: {
         id: project.id,
         name: project.name,
-        repoPath: project.repoPath,
+        repoPath,
         databaseCount: databases.forProject(project.id).length,
         designCount: deps.countProjectDesigns(project.id),
       },
@@ -214,20 +227,35 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     conversation: Conversation,
     question: string,
     requested: string | null | undefined,
+    execution: OperationExecution | undefined,
     creation?: { linkSource: LinkSource | undefined },
   ): Promise<void> {
+    const checkout = await boundCheckout(
+      deps,
+      conversation,
+      knowledgeUsesProjectFiles(conversation.sources) ? 'project' : 'workspace',
+    );
+    if (checkout && !creation) assertIdle(mustFind(conversation.id));
     const role = roles.getByKey(BuiltinRoleKey.KnowledgeManager);
     // 显式传入单轮模型优先；省略时走角色模型→全局默认；前端「默认模型」传 null，未配角色模型时保持 opencode 默认。
     const model = requested === undefined ? (role.model ?? settings.get('ai.defaultModel')) : (requested ?? role.model);
-    const project = projects.getRecord(conversation.projectId);
+    const project = projects.getRepository(conversation.projectId);
     const turns = repo.listTurns(conversation.id);
     const previous = turns.at(-1);
+    checkout?.assertDirectory(previous && attempts.get(previous.attemptId).directory);
     const attemptId = randomUUID();
-    const restrictProjectFiles = isDesignWithoutFiles(conversation.sources);
+    const guard = specialistLaunch(
+      checkout,
+      execution,
+      (location) => repo.recordLocation(attemptId, location),
+      () => mustFind(conversation.id).permissionMode,
+    );
+    const restrictProjectFiles = !knowledgeUsesProjectFiles(conversation.sources);
     await attempts.dispatchObjectAttempt({
       purpose: SessionPurpose.Knowledge,
       previousId: previous?.attemptId,
       followUp: () => ({
+        ...guard,
         id: attemptId,
         prompt: renderTemplate(prompts[PromptName.ResearchFollowUp], { question }),
         model,
@@ -237,6 +265,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         restrictProjectFiles,
       }),
       first: () => ({
+        ...guard,
         id: attemptId,
         kind: AttemptKind.Research,
         agent: SessionAgent.Researcher,
@@ -244,7 +273,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         projectId: project.id,
         nodeId: null,
         roleId: role.id,
-        directory: project.repoPath,
+        directory: checkout?.directory ?? project.repoPath,
         title: `${SESSION_TITLE_PREFIX} · ${conversation.title}`,
         model,
         system: role.prompt,
@@ -286,10 +315,6 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         issues: [{ path: ['sources', 'database'], message: 'the project has no linked database' }],
       });
     }
-  }
-
-  function isDesignWithoutFiles(sources: KnowledgeSources): boolean {
-    return sources.design === true && !sources.code && !sources.docs;
   }
 
   async function designReads(conversationId: string): Promise<DesignReadEvidence[]> {
@@ -359,6 +384,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
         const summary = {
           id: conversation.id,
           title: conversation.title,
+          ...(conversation.workspaceId !== null && { workspaceId: conversation.workspaceId }),
           permissionMode: conversation.permissionMode,
           project: { id: conversation.projectId, name: projectNameOf(projectList, conversation.projectId) },
           turnCount: turns.filter((t) => t.conversationId === conversation.id).length,
@@ -407,12 +433,14 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     async ask(
       {
         projectId,
+        workspaceId,
         question,
         sources: requestedSources,
         model,
         permissionMode = PermissionMode.Ask,
       }: AskKnowledgeRequest,
       linkSource?: LinkSource,
+      execution?: OperationExecution,
     ): Promise<KnowledgeConversationDTO> {
       projects.getRecord(projectId);
       const databaseCount = databases.forProject(projectId).length;
@@ -426,13 +454,14 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
       const conversation: Conversation = {
         id: randomUUID(),
         projectId,
+        workspaceId: workspaceId ?? null,
         title: firstLine(question),
         sources,
         permissionMode,
         createdAt: now,
         updatedAt: now,
       };
-      await startTurn(conversation, question, model, { linkSource });
+      await startTurn(conversation, question, model, execution, { linkSource });
       return detail(conversation.id);
     },
 
@@ -446,11 +475,16 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     },
 
     /** The next question of a conversation whose previous one finished (`knowledge.followUp`). */
-    async followUp(id: string, question: string, model?: string | null): Promise<KnowledgeConversationDTO> {
+    async followUp(
+      id: string,
+      question: string,
+      model?: string | null,
+      execution?: OperationExecution,
+    ): Promise<KnowledgeConversationDTO> {
       const conversation = mustFind(id);
       assertIdle(conversation);
       attempts.requireReady();
-      await startTurn(conversation, question, model);
+      await startTurn(conversation, question, model, execution);
       return detail(id);
     },
 
@@ -542,7 +576,8 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
           index,
         });
       }
-      const { projectId } = mustFind(turn.conversationId);
+      const conversation = mustFind(turn.conversationId);
+      const { projectId } = conversation;
       switch (citation.type) {
         case CitationType.Design: {
           const { designId, sectionId, contentVersion } = citation;
@@ -558,8 +593,16 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
             return { ...citation, state: DesignCitationState.Deleted };
           }
         }
-        case CitationType.File:
-          return readCitedFile(projects.getRecord(projectId).repoPath, citation);
+        case CitationType.File: {
+          const checkout = await boundCheckout(deps, conversation);
+          checkout?.assertDirectory(attempts.get(turn.attemptId).directory);
+          const source = await readCitedFile(
+            checkout?.directory ?? projects.getRepository(projectId).repoPath,
+            citation,
+          );
+          checkout?.assertDirectory();
+          return source;
+        }
         case CitationType.Database:
           return {
             ...citation,
@@ -579,17 +622,23 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     /** `submit_answer` (18 §5.3): the citations are checked, then the answer is stored and the attempt finishes. */
     async submitAnswer(attempt: AttemptDTO, input: SubmitAnswerInput): Promise<void> {
       const { turn, conversation } = turnOf(attempt);
-      const project = projects.getRecord(conversation.projectId);
+      const project = projects.getRepository(conversation.projectId);
       const hasDesignCitations =
         conversation.sources.design === true && input.citations.some(({ type }) => type === CitationType.Design);
+      const evidence = hasDesignCitations ? await designReads(conversation.id) : [];
+      const checkout = input.citations.some(({ type }) => type === CitationType.File)
+        ? await boundCheckout(deps, conversation)
+        : undefined;
+      checkout?.assertDirectory(attempt.directory);
       const citations = await validateCitations(input, {
         projectId: project.id,
-        designReads: hasDesignCitations ? await designReads(conversation.id) : [],
-        repoPath: project.repoPath,
+        designReads: evidence,
+        repoPath: checkout?.directory ?? project.repoPath,
         sources: conversation.sources,
         connections: new Map(databases.forProject(project.id).map((c) => [c.name, c.type])),
         pageText: (url) => deps.browser.pageText(attempt.id, url),
       });
+      checkout?.assertDirectory();
       unit.transact(() => {
         repo.setAnswer(turn.id, { answer: input.answer, citations, answeredAt: clock.now() });
         attempts.markSubmitted(attempt.id);
@@ -597,7 +646,13 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     },
 
     assertProjectFilesAllowed(attempt: AttemptDTO): void {
-      if (isDesignWithoutFiles(turnOf(attempt).conversation.sources))
+      const { conversation } = turnOf(attempt);
+      if (
+        conversation.workspaceId !== null &&
+        deps.workspaceDirectory(conversation.projectId, conversation.workspaceId) !== attempt.directory
+      )
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The research checkout changed');
+      if (!knowledgeUsesProjectFiles(conversation.sources))
         throw new AppError(ErrorCode.McpToolNotAllowed, 'Code and documentation are not sources of this question');
     },
     recordDesignRead(attempt: AttemptDTO, evidence: DesignReadEvidence): void {

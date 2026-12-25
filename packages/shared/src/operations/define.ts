@@ -21,7 +21,15 @@ export type OperationContract<I extends z.ZodObject = z.ZodObject, O extends z.Z
   /** Decides assistant confirmation; mislabelling is a security defect (06 §4). */
   risk: OperationRisk;
   /** `status` defaults to 200 (204 when the output is `z.void()`). */
-  http: { method: HttpMethod; path: string; status?: 200 | 201 | 204; bodyLimit?: number };
+  http: {
+    method: HttpMethod;
+    path: string;
+    status?: 200 | 201 | 204;
+    bodyLimit?: number;
+    jsonQuery?: ReadonlyArray<keyof z.input<I> & string>;
+  };
+  /** 缺省时允许由助手补齐此项目字段。HTTP 仍按原始契约校验。 */
+  projectContext?: keyof z.input<I> & string;
   expose: { palette: boolean; assistant: boolean };
   /** Input fields holding secrets: never part of the assistant tool schema (D28). */
   credentialFields: ReadonlyArray<keyof z.input<I> & string>;
@@ -60,6 +68,11 @@ export function assistantHiddenFields(contract: OperationContract): readonly str
   return [...contract.credentialFields, ...(contract.assistantOmit ?? [])];
 }
 
+/** 只有在项目上下文中声明代码来源选择的操作才接受初始工作区。后续操作按业务 ID 定位。 */
+export function hasCodeSource(contract: OperationContract) {
+  return contract.projectContext === 'projectId' && !!contract.input.shape.workspaceId && !!contract.input.shape.main;
+}
+
 /**
  * The input the assistant may give: the operation's fields without the hidden ones, strict so that a hidden field
  * passed anyway is rejected rather than dropped. Object-level refinements stay with the operation, which parses
@@ -67,7 +80,22 @@ export function assistantHiddenFields(contract: OperationContract): readonly str
  */
 export function assistantInputSchema(contract: OperationContract): z.ZodObject {
   const hidden = new Set(assistantHiddenFields(contract));
-  return z.strictObject(Object.fromEntries(Object.entries(contract.input.shape).filter(([key]) => !hidden.has(key))));
+  const fields = Object.entries(contract.input.shape).filter(([key]) => !hidden.has(key));
+  return z.strictObject(
+    Object.fromEntries(
+      fields.map(([key, field]) => [
+        key,
+        key === contract.projectContext
+          ? field
+              .optional()
+              .describe(
+                field.description ??
+                  'AW project ID. Omit for this conversation’s project. Never use a conversation or workspace ID here.',
+              )
+          : field,
+      ]),
+    ),
+  );
 }
 
 /**
@@ -126,7 +154,10 @@ export function toOperationRequest(contract: OperationContract, input: Record<st
   const { method } = contract.http;
   if (method === 'GET' || method === 'DELETE') {
     const query = Object.entries(rest)
-      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+      .map(
+        ([k, v]) =>
+          `${encodeURIComponent(k)}=${encodeURIComponent(contract.http.jsonQuery?.includes(k) ? JSON.stringify(v) : String(v))}`,
+      )
       .join('&');
     return { method, url: query === '' ? url : `${url}?${query}` };
   }

@@ -1223,9 +1223,15 @@ it('@opencode 设计的规划、生成、复审和重写分别通过用户的 MC
             : [],
         ),
       ).toEqual(['story_start', 'story_complete']);
+      expect(accountingToolMenus.slice(8)).toHaveLength(2);
       for (const names of accountingToolMenus.slice(8)) {
         expect(names).toContain('aicoding_lookup');
         expect(names).not.toContain('aicoding_blocked');
+        expect(names).toContain('edit');
+        expect(names).toContain('write');
+        expect(names).toContain(MCP_TOOL_PREFIX + McpToolName.SubmitResult);
+        expect(names).not.toContain(MCP_TOOL_PREFIX + McpToolName.SubmitAnswer);
+        expect(names).not.toContain(MCP_TOOL_PREFIX + McpToolName.SubmitReview);
       }
     } finally {
       await t.call(cancelTaskOp, { id: task.id });

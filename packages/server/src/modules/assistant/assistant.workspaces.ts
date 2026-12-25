@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readlinkSync, realpathSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, unlinkSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import {
@@ -16,9 +16,12 @@ import type { Clock } from '../../core/clock.ts';
 import type { DbExecutor } from '../../core/db/database.ts';
 import {
   branchExists,
+  checkoutIdentity as identity,
   isValidBranchName,
   listWorktrees,
+  matchesLinkedCheckout,
   type RepoLocks,
+  type ResolveCheckout,
   readStatus,
   resolveCommit,
   runGit,
@@ -32,13 +35,6 @@ import { projectConfigSources } from './assistant.project-config.ts';
 import type { Conversation } from './assistant.repo.ts';
 import { workspaceOutputs } from './assistant.workspace-outputs.ts';
 import { createWorkspaceWrites } from './assistant.writes.ts';
-
-function identity(dir: string) {
-  const root = statSync(dir, { throwIfNoEntry: false, bigint: true });
-  const git = statSync(join(dir, '.git'), { throwIfNoEntry: false, bigint: true });
-  if (!root || !git || relative(dir, realpathSync(dir)) !== '') return null;
-  return `${root.dev}:${root.ino}:${git.dev}:${git.ino}`;
-}
 
 const unavailable = (id: string) =>
   new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Workspace is no longer available', { id });
@@ -60,9 +56,10 @@ export async function readTransferBaseline(directory: string, defaultBranch: str
 export function createDevelopment(
   deps: {
     db: DbExecutor;
+    workspaceOccupied(id: string | undefined, directory: string): boolean;
     clock: Pick<Clock, 'now'>;
     locks: RepoLocks;
-    projects: Pick<ProjectsService, 'getRecord' | 'list'>;
+    projects: Pick<ProjectsService, 'getRecord' | 'getRepository' | 'canInspect' | 'list'>;
     settings: Pick<SettingsService, 'get'>;
     dataDir: string;
   },
@@ -77,7 +74,7 @@ export function createDevelopment(
   const agents = createDevelopmentAgents(repo, db, projects.getRecord, busy, publishOwners);
   const pending = new Set<string>();
   const releasing = new Set<string>();
-  const trusted = (projectId: string) => repo.trusted(projectId, projects.getRecord(projectId).repoPath);
+  const trusted = (projectId: string) => repo.trusted(projectId, projects.getRepository(projectId).repoPath);
   function describe(row: WorkspaceRecord, repoPath: string | undefined, isTrusted: boolean): AssistantWorkspaceDTO {
     const { id, projectId, kind, directory, branch, baseSha, originalPaths } = row;
     const problem =
@@ -158,6 +155,13 @@ export function createDevelopment(
   function active(id: string, projectId: string | null) {
     const workspace = info(id);
     if (workspace.projectId !== projectId || workspace.status !== Status.Ready) throw unavailable(id);
+    const repository = projects.getRepository(workspace.projectId).repoPath;
+    if (
+      workspace.kind === Kind.Direct
+        ? repository !== workspace.directory
+        : !matchesLinkedCheckout(repository, workspace.directory)
+    )
+      throw unavailable(workspace.id);
     if (releasing.has(id)) throw occupied(id);
     return workspace;
   }
@@ -165,8 +169,7 @@ export function createDevelopment(
     if (!c.workspaceId || (workspaceId !== undefined && workspaceId !== c.workspaceId)) throw unavailable(c.id);
     return active(c.workspaceId, c.projectId);
   }
-  function runtime(c: Conversation) {
-    const workspace = of(c);
+  function verifiedDirectory(workspace: AssistantWorkspaceDTO) {
     if (!workspace.trusted && workspace.configSources.length)
       throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Project configuration requires explicit trust', {
         id: workspace.id,
@@ -174,12 +177,51 @@ export function createDevelopment(
       });
     return workspace.directory;
   }
+  function runtime(c: Conversation) {
+    return verifiedDirectory(of(c));
+  }
+
+  function workspaceDirectory(projectId: string, workspaceId: string) {
+    return verifiedDirectory(active(workspaceId, projectId));
+  }
+
+  const resolveCheckout: ResolveCheckout = async (projectId, workspaceId) => {
+    const workspace = workspaceId === undefined ? undefined : active(workspaceId, projectId);
+    const repository = projects.getRepository(projectId).repoPath;
+    const directory = workspace ? verifiedDirectory(workspace) : repository;
+    const stamp = identity(directory);
+    if (!stamp) throw unavailable(workspaceId ?? projectId);
+    const [listed, status] = await Promise.all([
+      listWorktrees(directory),
+      readStatus(directory, { readOnly: true, includeUntracked: false }),
+    ]);
+    const belongs = (path: string) => listed.find((tree) => !tree.prunable && relative(path, tree.path) === '');
+    const tree = belongs(directory);
+    if (
+      !tree ||
+      !belongs(repository) ||
+      tree.branch !== status.branch ||
+      projects.getRecord(projectId).repoPath !== repository ||
+      identity(directory) !== stamp ||
+      (workspace && workspaceDirectory(projectId, workspace.id) !== directory)
+    )
+      throw unavailable(workspaceId ?? projectId);
+    return {
+      directory,
+      isolated: workspace?.kind === Kind.Isolated,
+      ...(workspace?.kind === Kind.Isolated && { managedBranch: workspace.branch }),
+      identity: stamp,
+      branch: status.branch,
+      head: status.commit,
+    };
+  };
+
   async function createWorkspace(
     input: Pick<OpenDevelopmentConversation, 'projectId' | 'kind' | 'ref' | 'branch'> | DevelopmentProposal,
   ) {
     const { projectId, kind, ref, branch: requested } = input;
     const expected = 'currentBranch' in input ? input : undefined;
-    const { repoPath, slug } = projects.getRecord(projectId);
+    const { repoPath, slug } = projects.getRepository(projectId);
     return locks.run(repoPath, async () => {
       const status = await check(repoPath);
       if (
@@ -255,7 +297,7 @@ export function createDevelopment(
   }
   const associated = (id: string) => repo.associated(id).map((c) => ({ ...c, busy: busy(c.id) }));
   async function list(projectId: string) {
-    const { repoPath: directory } = projects.getRecord(projectId);
+    const { repoPath: directory } = projects.getRepository(projectId);
     const current = await check(directory);
     const isTrusted = trusted(projectId);
     const rows = repo.all(projectId).filter((row) => row.releasedAt === null && row.kind === Kind.Isolated);
@@ -306,27 +348,93 @@ export function createDevelopment(
       items,
     };
   }
+  function occupiedDirectory(row: WorkspaceRecord) {
+    return (
+      !!writes.holder(row.directory) ||
+      terminalOwners(row.id).length > 0 ||
+      deps.workspaceOccupied(row.id, row.directory)
+    );
+  }
+
+  function acquireWrite(directory: string, ownerId?: string) {
+    if (
+      deps.workspaceOccupied(undefined, directory) ||
+      repo
+        .all()
+        .some(
+          (row) =>
+            row.releasedAt === null &&
+            row.directory === directory &&
+            (terminalOwners(row.id).length || deps.workspaceOccupied(row.id, directory)),
+        )
+    )
+      throw occupied(directory);
+    if (ownerId && writes.holder(directory) === ownerId) return writes.pin(ownerId, directory);
+    const lease = randomUUID();
+    writes.claim(lease, directory);
+    const unpin = writes.pin(lease, directory);
+    return () => {
+      unpin();
+      writes.release(lease);
+    };
+  }
+
+  /** 仅返回仍受管且可使用的候选。分支与占用从实际状态查询，不接受调用者传入路径。 */
+  async function choices(projectId: string, listed?: Awaited<ReturnType<typeof listWorktrees>>) {
+    const repoPath = projects.getRepository(projectId).repoPath;
+    const rows = repo.all(projectId);
+    if (!rows.length) return [];
+    const current = listed ?? (await listWorktrees(repoPath));
+    const isTrusted = trusted(projectId);
+    return rows.flatMap((row) => {
+      const item = describe(row, repoPath, isTrusted);
+      if (item.status !== Status.Ready || releasing.has(item.id) || (!item.trusted && item.configSources.length))
+        return [];
+      const actual = current.find((tree) => !tree.prunable && tree.path === item.directory);
+      if (!actual) return [];
+      return [
+        {
+          workspaceId: item.id,
+          directory: item.directory,
+          kind: item.kind,
+          branch: actual.branch,
+          busy: occupiedDirectory(row) || associated(row.id).some((c) => c.busy),
+        },
+      ];
+    });
+  }
+
+  function assertRemoving(row: WorkspaceRecord) {
+    if (
+      !row.branch ||
+      identity(row.directory) !== row.identity ||
+      !matchesLinkedCheckout(row.repoPath, row.directory, { branch: row.branch })
+    )
+      throw unavailable(row.id);
+  }
+
   async function release(id: string, outputsRevision?: string) {
     const row = get(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
     await locks.run(row.repoPath, async () => {
       active(id, row.projectId);
-      if (terminalOwners(id).length || associated(id).some((c) => c.busy)) throw occupied(id);
+      if (occupiedDirectory(row) || associated(id).some((c) => c.busy)) throw occupied(id);
       releasing.add(id);
       try {
         const tree = (await listWorktrees(row.repoPath)).find((t) => relative(t.path, row.directory) === '');
-        if (!tree || tree.prunable || tree.locked || !tree.branch) throw unavailable(id);
+        if (!tree || tree.prunable || tree.locked || !tree.branch || tree.branch !== row.branch) throw unavailable(id);
         const status = await check(row.directory);
+        if (status.branch !== row.branch) throw unavailable(id);
         if (!status.clean) throw occupied(id);
         const { preview: outputs, junctions } = await workspaceOutputs(row.directory);
         if (
           outputs.ignored.length ||
           outputs.outputsRevision !== outputsRevision ||
-          terminalOwners(id).length ||
+          occupiedDirectory(row) ||
           associated(id).some((c) => c.busy)
         )
           throw occupied(id);
-        if (identity(row.directory) !== row.identity) throw unavailable(id);
+        assertRemoving(row);
         // 在最终检查后单独解除 Windows 依赖目录联接。只删除链接本身，不递归清理链接目标。
         for (const [file, target] of junctions) {
           if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || readlinkSync(file) !== target)
@@ -346,16 +454,26 @@ export function createDevelopment(
     const row = get(id);
     if (row.kind !== Kind.Isolated) throw unavailable(id);
     const blocked = () =>
-      terminalOwners(id).length > 0 ||
+      occupiedDirectory(row) ||
       associated(id).some((c) => c.busy || (allowedConversationId !== undefined && c.id !== allowedConversationId));
     await locks.run(row.repoPath, async () => {
       active(id, row.projectId);
       if (blocked()) throw occupied(id);
       releasing.add(id);
       try {
-        if (identity(row.directory) !== row.identity) throw unavailable(id);
+        const tree = (await listWorktrees(row.repoPath)).find((t) => relative(t.path, row.directory) === '');
+        if (
+          !tree ||
+          tree.prunable ||
+          tree.locked ||
+          !tree.branch ||
+          tree.branch !== row.branch ||
+          identity(row.directory) !== row.identity
+        )
+          throw unavailable(id);
         const { junctions } = await workspaceOutputs(row.directory);
         if (blocked()) throw occupied(id);
+        assertRemoving(row);
         // 在最终检查后单独解除 Windows 依赖目录联接。只删除链接本身，不递归清理链接目标。
         for (const [file, target] of junctions) {
           if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || readlinkSync(file) !== target)
@@ -406,6 +524,10 @@ export function createDevelopment(
     runtime,
     info,
     workspaceMeta,
+    resolveCheckout,
+    workspaceDirectory,
+    choices,
+    acquireWrite,
     catalog,
     active,
     agents,
@@ -415,12 +537,24 @@ export function createDevelopment(
     createWorkspace,
     trusted,
     hasDirectory: repo.hasDirectory,
+    hasIsolatedDirectory: (directory: string) => repo.hasDirectory(directory, Kind.Isolated),
+    forTerminal(c: Conversation) {
+      const directory = runtime(c);
+      if (writes.executing(directory)) throw occupied(directory);
+      return directory;
+    },
     modelProjects() {
       const grants = new Map(repo.trusts().map((x) => [x.projectId, x.repoPath]));
-      return projects.list().filter((p) => grants.get(p.id) === p.repoPath || !projectConfigSources(p.repoPath).length);
+      return projects
+        .list()
+        .filter(
+          (p) =>
+            projects.canInspect(p) && (grants.get(p.id) === p.repoPath || !projectConfigSources(p.repoPath).length),
+        );
     },
     trust(projectId: string, allow: boolean) {
-      repo.trust(projectId, projects.getRecord(projectId).repoPath, allow);
+      const project = allow ? projects.getRepository(projectId) : projects.getRecord(projectId);
+      repo.trust(projectId, project.repoPath, allow);
       for (const c of repo.ownersByProject(projectId)) if (c.workspaceId) publish(c.id);
     },
   };

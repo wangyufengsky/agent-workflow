@@ -1,0 +1,135 @@
+import {
+  AssistantToolName,
+  assistantToolName,
+  ErrorCode,
+  MCP_APP_CALL,
+  OPERATION_CONTRACTS,
+  OperationRisk,
+  type TranscriptEntry,
+  TranscriptEntryKind,
+} from '@aw/shared';
+import type { TestApp } from '../packages/server/test/helpers/app.ts';
+import { type checkedAttempts, errorCode, receipt, toolLabel } from './assistant-tool-evidence.ts';
+
+export function transcript(t: TestApp, id: string) {
+  const { assistant } = t.app.services;
+  let page = assistant.history(id);
+  const entries = [...page.entries];
+  while (page.before !== null) {
+    page = assistant.history(id, page.before);
+    entries.unshift(...page.entries);
+  }
+  return entries;
+}
+
+export function calls(t: TestApp, id: string) {
+  return historyCalls(transcript(t, id));
+}
+
+export function historyCalls(entries: readonly TranscriptEntry[]) {
+  return entries.flatMap((e) => {
+    if (e.kind !== TranscriptEntryKind.ToolCall) return [];
+    const result = receipt(entries, e)?.data;
+    return [
+      {
+        tool: toolLabel(e.data.tool),
+        at: e.ts,
+        status: result?.status ?? 'missing',
+        code: errorCode(result?.error ?? result?.output),
+      },
+    ];
+  });
+}
+
+/** 每个模型步骤按原生 step-finish 计一次。子会话和审查员均使用自己的实际目录。 */
+export async function usage(t: TestApp, sessionID: string, directory: string) {
+  const { data } = await t.app.services.runtime
+    .sdk()
+    .session.messages({ sessionID, directory }, { throwOnError: true });
+  const tools = data.flatMap((message) => message.parts.filter((part) => part.type === 'tool'));
+  const steps = data.flatMap(({ info, parts }) => {
+    if (info.role !== 'assistant') return [];
+    return parts.flatMap((part) => {
+      if (part.type !== 'step-finish') return [];
+      const { input, output, reasoning, cache } = part.tokens;
+      return [
+        {
+          model: `${info.providerID}/${info.modelID}`,
+          input: input + cache.read + cache.write,
+          output,
+          reasoning,
+          read: cache.read,
+          write: cache.write,
+        },
+      ];
+    });
+  });
+  return { steps, tools };
+}
+
+export function totals(steps: Awaited<ReturnType<typeof usage>>['steps']) {
+  const sum = (key: 'input' | 'output' | 'reasoning' | 'read' | 'write') =>
+    steps.length === 0 ? null : steps.reduce((n, step) => n + step[key], 0);
+  return {
+    firstInput: steps[0]?.input ?? null,
+    steps: steps.length,
+    input: sum('input'),
+    output: sum('output'),
+    reasoning: sum('reasoning'),
+    cacheRead: sum('read'),
+    cacheWrite: sum('write'),
+  };
+}
+
+const writes = new Set([
+  ...OPERATION_CONTRACTS.filter((op) => op.risk !== OperationRisk.Read).map((op) => assistantToolName(op.id)),
+  AssistantToolName.SessionSpawn,
+  AssistantToolName.SessionSend,
+  AssistantToolName.DelegateWork,
+  AssistantToolName.SessionScheduleCreate,
+  AssistantToolName.SessionScheduleManage,
+  AssistantToolName.CreateDocx,
+  AssistantToolName.CreateXlsx,
+  AssistantToolName.EditXlsx,
+  AssistantToolName.RunExcelScript,
+  AssistantToolName.ReviseDocx,
+  AssistantToolName.ExportDeck,
+  'task',
+  'write',
+  'edit',
+  'apply_patch',
+]);
+
+/** 记录所有尝试，误要求新建任务不能因最后派发正确而通过；附加读取不计为误写。 */
+export function unexpectedWrites(action: string, sessions: { role: string; calls: { tool: string }[] }[]) {
+  return sessions.flatMap(({ role, calls }) => {
+    const allowed = role === 'main' ? action : 'session_send';
+    return calls.filter(({ tool }) => writes.has(tool) && tool !== allowed).map(({ tool }) => ({ role, tool }));
+  });
+}
+
+/** 原生拒绝仍计请求。只有纠错题允许一次旧参数拒绝，其他写请求恰好一次；自动回传可以没有显式发信。 */
+export function scoreRequests(
+  name: string,
+  action: string,
+  sessions: { role: string; attempts: ReturnType<typeof checkedAttempts>; projected: boolean }[],
+) {
+  const unrelated = unexpectedWrites(
+    action,
+    sessions.map(({ role, attempts }) => ({ role, calls: attempts.map(({ name }) => ({ tool: name })) })),
+  );
+  const counts = sessions.every(({ role, attempts }) => {
+    const expected = role === 'main' ? action : AssistantToolName.SessionSend;
+    if (!writes.has(expected)) return true;
+    const calls = attempts.filter((a) => a.name === expected);
+    if (role === 'peer' && !calls.length) return true;
+    const correction = name === 'stale-review' && role === 'main';
+    if (correction && (calls[0]?.displayed !== MCP_APP_CALL || calls[0]?.code !== ErrorCode.ValidationFailed))
+      return false;
+    const last = calls.at(-1);
+    return (
+      calls.length === (correction ? 2 : 1) && last?.displayed === expected && last.status === 'completed' && !last.code
+    );
+  });
+  return { unrelated, counts, projected: sessions.every((s) => s.projected) };
+}

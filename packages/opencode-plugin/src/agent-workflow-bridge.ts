@@ -128,7 +128,11 @@ const bridge: PluginModule = {
       'tool.execute.before': async (input, output) => {
         await edits?.record(input, 'before', output.args);
         if (TOOL_PREFIXES.some((prefix) => input.tool.startsWith(prefix))) output.args[SESSION_ARG] = input.sessionID;
-        if (input.tool === 'agent-workflow-app_delegate_work' || input.tool === 'agent-workflow-app_session_spawn')
+        if (
+          input.tool === 'agent-workflow-app_delegate_work' ||
+          input.tool === 'agent-workflow-app_session_spawn' ||
+          input.tool === 'agent-workflow-app_app_call'
+        )
           output.args.__aw_call = input.callID;
       },
     };

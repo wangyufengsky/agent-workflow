@@ -15,8 +15,16 @@ import type { ContextCompactions } from './opencode.compaction.ts';
 import { canUseNative, failureReason } from './opencode.compaction-errors.ts';
 import { OPENCODE_CONTEXT_PATH } from './opencode.config.ts';
 import { type ContextOwner, ownerLog } from './opencode.context-owner.ts';
+import type { ToolMeter } from './opencode.tool-meter.ts';
 
 const directoryQuery = z.object({ directory: z.string().min(1), sessionId: z.string().optional() });
+const scopeQuery = directoryQuery.extend({
+  model: z.string().optional(),
+  disabled: z
+    .string()
+    .transform((value) => value.split(','))
+    .optional(),
+});
 const editEvent = z.object({
   sessionId: z.string(),
   directory: z.string(),
@@ -51,7 +59,6 @@ export function createBudgetSnapshots() {
 }
 
 type ContextRoutes = {
-  recallTool(owner: ContextOwner, sessionId: string, directory: string): Promise<string | undefined>;
   edit(owner: ContextOwner, event: z.infer<typeof editEvent>): Promise<void>;
   snapshots: ReturnType<typeof createBudgetSnapshots>;
   manage(owner: ContextOwner, sessionId: string, model: string, nativeReason?: string): void;
@@ -62,7 +69,7 @@ type ContextRoutes = {
   block(owner: ContextOwner, sessionId: string): void;
   compactions: ContextCompactions;
   signal(owner: ContextOwner, sessionId: string): AbortSignal | undefined;
-  toolBytes(execution: boolean): number;
+  toolBytes: ToolMeter;
   log: Logger;
 };
 
@@ -100,7 +107,7 @@ export function registerContextRoutes(server: FastifyInstance, deps: ContextRout
         return reply.code(204).send();
       });
       routes.get('/scope', async (req) => {
-        const { directory, sessionId } = parseInput(directoryQuery, req.query);
+        const { directory, sessionId, model, disabled } = parseInput(scopeQuery, req.query);
         if (!sessionId) {
           const managed = deps.directoryManaged(directory);
           return { enabled: managed && deps.enabled(), managed };
@@ -110,16 +117,17 @@ export function registerContextRoutes(server: FastifyInstance, deps: ContextRout
         if (!owner) return { enabled: false, ownerId: null };
         const enabled = !native && deps.enabled();
         const signal = enabled && deps.signal(owner, sessionId);
-        const recallTool = enabled ? await deps.recallTool(owner, sessionId, directory) : undefined;
         const row = deps.compactions.latest(sessionId, owner);
+        const measure = !native && (enabled || owner.kind === 'attempt' || row?.trigger === 'manual');
+        const sizes = measure ? await deps.toolBytes({ owner, directory, sessionId, model, disabled }) : undefined;
         return {
           enabled,
           ...(native && { native: true }),
           ...(signal && deps.compactions.resuming.has(signal) && { resuming: true }),
           kind: owner.kind,
           ownerId: owner.id,
-          toolBytes: deps.toolBytes(owner.kind === 'attempt'),
-          recallTool,
+          ...sizes,
+          recallTool: enabled ? sizes?.recallTool : undefined,
           ...(row &&
             (enabled || native || row.trigger === 'manual') && {
               compaction: {

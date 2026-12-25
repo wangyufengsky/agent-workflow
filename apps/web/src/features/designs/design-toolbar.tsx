@@ -17,6 +17,7 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { DESIGN_WORKBENCH_COPY as C } from '../../copy/design-workbench.ts';
 import { DESIGN_LAYOUT_LABEL, DESIGN_STATUS_LABEL } from '../../copy/designs.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
+import { WorkspaceSource } from '../projects/code-source.tsx';
 import { DesignPermissionPicker } from './design-permission-picker.tsx';
 import styles from './design-workbench.module.css';
 import { useUpdateDesign } from './designs.queries.ts';
@@ -160,6 +161,7 @@ export function DesignToolbar({
             </>
           )}
         </div>
+        <WorkspaceSource id={design.workspaceId} />
         <div className={styles.headline}>
           <DesignTitle design={design} disabled={busy} />
           <StatusBadge

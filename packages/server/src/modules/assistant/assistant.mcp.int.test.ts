@@ -28,6 +28,8 @@ import {
   getSettingsOp,
   incrementalUpdateDesignOp,
   listConfirmationsOp,
+  MCP_APP_CALL,
+  MCP_APP_TOOLS,
   MCP_SESSION_ARG,
   McpToolName,
   OPENCODE_AGENT_NAME,
@@ -47,6 +49,7 @@ import {
 } from '@aw/shared';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
@@ -165,9 +168,21 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
 
       if (permissionMode === PermissionMode.Full)
         t.fake.enqueue(script().hang(), { agent: OPENCODE_AGENT_NAME.code_reviewer });
+      const response = script()
+        .callDeferredTool('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Compare, from, to } })
+        .callDeferredTool('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Commit, sha: to } });
+      t.fake.enqueue(response);
+      const end = becomesIdle();
+      await t.call(sendAssistantMessageOp, {
+        id: conversationId,
+        text: '审查指定范围',
+        context: { page: 'home', params: {} },
+      });
+      await end;
+      const submitted = t.fake.toolCalls.filter((c) => c.name === MCP_APP_CALL);
+      expect(submitted).toHaveLength(2);
       const calls = [
-        await call('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Compare, from, to } }),
-        await call('gitReviews_start', { id: project.id, target: { kind: GitReviewTarget.Commit, sha: to } }),
+        ...submitted.map((c) => ({ isError: c.isError, body: z.record(z.string(), z.unknown()).parse(c.result) })),
         await call('designs_incrementalUpdate', { id: design.id, sectionIds: [design.section.id] }),
       ];
       if (permissionMode === PermissionMode.Full) {
@@ -229,11 +244,15 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
         'git_status',
         'databases_update',
         'assistant_actBrowser',
-        ...Object.values(AssistantToolName),
+        MCP_APP_TOOLS,
+        MCP_APP_CALL,
+        ...Object.values(AssistantToolName).filter((name) => name !== AssistantToolName.DelegateWork),
       ]),
     );
     for (const name of names.filter((tool) => tool !== 'assistant_actBrowser'))
       expect(name).not.toMatch(/^assistant_|^debug_/);
+    expect(names).not.toContain(AssistantToolName.DelegateWork);
+    expect(names).not.toContain('gitReviews_start');
     expect(names).not.toContain('databases_create');
     expect(names).not.toContain('projects_setHosting');
     const schemas = JSON.stringify(tools.map((tool) => tool.inputSchema));
@@ -293,12 +312,30 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     expect((await t.call(getRequirementsOp, { id: task.id })).body.revision?.id).toBe(revision.id);
   });
 
+  async function designAndReview() {
+    const path = 'src/orders.ts';
+    const { project, repo } = await addProject(t, { files: { [path]: 'export const orders = 1;' } });
+    const design = await readyDesign(project.id, path);
+    writeFileSync(join(repo.path, path), 'export const orders = 2;');
+    await repo.git('commit', '-am', 'Change orders');
+    const sha = await repo.git('rev-parse', 'HEAD');
+    t.fake.enqueue(script().callTool(McpToolName.SubmitFindings, { summary: '发布审查', findings: [] }), {
+      agent: OPENCODE_AGENT_NAME.code_reviewer,
+    });
+    const review = await t.call(startGitReviewOp, { id: project.id, target: { kind: GitReviewTarget.Commit, sha } });
+    expect(review.status).toBe(201);
+    await t.fake.settled();
+    expect((await t.call(getGitReviewOp, { reviewId: review.body.id })).body.status).toBe('succeeded');
+
+    return { project, design, review };
+  }
   it('助手将设计与对比报告一起作为 PPT 资料提交确认', async () => {
+    const { project, design, review } = await designAndReview();
     const input = {
       brief: '发版评审',
       materials: [
-        { kind: 'design', refId: 'design-id' },
-        { kind: 'git_review', refId: 'comparison-id' },
+        { kind: 'design', refId: design.id },
+        { kind: 'git_review', refId: review.body.id },
       ],
     };
     expect(await call('decks_create', input)).toMatchObject({
@@ -306,26 +343,20 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
       body: { status: 'needs_confirmation' },
     });
     const cards = (await t.call(listConfirmationsOp, { id: conversationId })).body.items;
-    expect(cards).toMatchObject([{ operationId: 'decks.create', status: 'pending', input }]);
+    expect(cards).toMatchObject([
+      {
+        operationId: 'decks.create',
+        status: 'pending',
+        input: { ...input, projectId: project.id },
+        gitTarget: { projectId: project.id },
+      },
+    ]);
   });
 
   it.each([PermissionMode.Full, PermissionMode.Ask])(
     '%s：含设计或审查资料的 PPT 按对话权限处理，普通资料可直接创建',
     async (permissionMode) => {
-      const path = 'src/orders.ts';
-      const { project, repo } = await addProject(t, { files: { [path]: 'export const orders = 1;' } });
-      const design = await readyDesign(project.id, path);
-      writeFileSync(join(repo.path, path), 'export const orders = 2;');
-      await repo.git('commit', '-am', 'Change orders');
-      const sha = await repo.git('rev-parse', 'HEAD');
-      t.fake.enqueue(script().callTool(McpToolName.SubmitFindings, { summary: '发布审查', findings: [] }), {
-        agent: OPENCODE_AGENT_NAME.code_reviewer,
-      });
-      const review = await t.call(startGitReviewOp, { id: project.id, target: { kind: GitReviewTarget.Commit, sha } });
-      expect(review.status).toBe(201);
-      await t.fake.settled();
-      expect((await t.call(getGitReviewOp, { reviewId: review.body.id })).body.status).toBe('succeeded');
-
+      const { project, design, review } = await designAndReview();
       expect((await t.call(updateSettingsOp, { 'assistant.alwaysAllow': [createDeckOp.id] })).status).toBe(200);
       expect((await t.call(setConversationPermissionModeOp, { id: conversationId, permissionMode })).status).toBe(200);
       const before = t.fake.sessions.length;

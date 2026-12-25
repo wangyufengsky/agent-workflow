@@ -9,7 +9,11 @@ export const queryKeys = {
   design: (id: string) => ['designs', 'detail', id],
   designPages: (filter: Record<string, string | undefined>) => ['designs', 'list', filter],
   designTemplateLists: ['design-templates'],
-  designTemplates: (projectId: string | undefined) => ['design-templates', projectId],
+  designTemplates: (projectId: string | undefined, workspaceId?: string) => [
+    'design-templates',
+    projectId,
+    workspaceId,
+  ],
   project: (id: string) => ['projects', id],
   agentsMd: (projectId: string) => ['projects', projectId, 'agents-md'],
   gitInitPreview: (repoPath: string) => ['projects', 'git-init-preview', repoPath],

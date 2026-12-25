@@ -85,7 +85,10 @@ export function refreshCollaborations(
     }
     await Promise.all(related);
   });
-  refresh.push(refreshServerQueries(client, ['collaboration-search']));
-  refresh.push(refreshServerQueries(client, ['assistant', 'all-collaborations']));
+  // 专员来自单个会话的历史，不在全局列表和检索中。
+  if (kind !== 'specialist') {
+    refresh.push(refreshServerQueries(client, ['collaboration-search']));
+    refresh.push(refreshServerQueries(client, ['assistant', 'all-collaborations']));
+  }
   return Promise.all(refresh);
 }

@@ -1,5 +1,5 @@
 import { AppError, ErrorCode, WorktreeStatus } from '@aw/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { worktreesTable } from './worktrees.table.ts';
 
@@ -10,10 +10,10 @@ export function createWorktreesRepo(db: DbExecutor) {
     insert(worktree: Worktree): void {
       db.insert(worktreesTable).values(worktree).run();
     },
-    recordComparisonDirectory(id: string, oldRepoPath: string): void {
+    recordComparisonDirectory(id: string, oldRepoPath: string, oldIdentity?: string): void {
       const { changes } = db
         .update(worktreesTable)
-        .set({ oldRepoPath })
+        .set({ oldRepoPath, ...(oldIdentity && { oldIdentity }) })
         .where(and(eq(worktreesTable.id, id), eq(worktreesTable.status, WorktreeStatus.Creating)))
         .run();
       if (changes === 0) {
@@ -22,6 +22,55 @@ export function createWorktreesRepo(db: DbExecutor) {
     },
     find(id: string): Worktree | undefined {
       return db.select().from(worktreesTable).where(eq(worktreesTable.id, id)).get();
+    },
+    comparisonSources() {
+      return db
+        .select({ path: worktreesTable.path, taskId: worktreesTable.taskId })
+        .from(worktreesTable)
+        .where(and(isNotNull(worktreesTable.oldRepoPath), ne(worktreesTable.status, WorktreeStatus.Removed)))
+        .all();
+    },
+    owns(path: string) {
+      return (
+        db
+          .select({ id: worktreesTable.id })
+          .from(worktreesTable)
+          .where(
+            and(
+              eq(worktreesTable.path, path),
+              inArray(worktreesTable.status, [
+                WorktreeStatus.Creating,
+                WorktreeStatus.Ready,
+                WorktreeStatus.Removing,
+                WorktreeStatus.Error,
+              ]),
+            ),
+          )
+          .get() !== undefined
+      );
+    },
+    unverified(): Worktree[] {
+      const { status, identity, oldIdentity, oldRepoPath } = worktreesTable;
+      return db
+        .select()
+        .from(worktreesTable)
+        .where(
+          and(eq(status, WorktreeStatus.Ready), or(isNull(identity), and(isNotNull(oldRepoPath), isNull(oldIdentity)))),
+        )
+        .all();
+    },
+    recordIdentities(id: string, changes: { identity?: string; oldIdentity?: string }) {
+      db.update(worktreesTable)
+        .set(changes)
+        .where(
+          and(
+            eq(worktreesTable.id, id),
+            eq(worktreesTable.status, WorktreeStatus.Ready),
+            changes.identity ? isNull(worktreesTable.identity) : undefined,
+            changes.oldIdentity ? isNull(worktreesTable.oldIdentity) : undefined,
+          ),
+        )
+        .run();
     },
     listByStatus(status: WorktreeStatus): Worktree[] {
       return db.select().from(worktreesTable).where(eq(worktreesTable.status, status)).all();
@@ -53,7 +102,7 @@ export function createWorktreesRepo(db: DbExecutor) {
       id: string,
       from: WorktreeStatus,
       to: WorktreeStatus,
-      changes: { error?: string; removedAt?: number | null } = {},
+      changes: { error?: string; removedAt?: number | null; identity?: string } = {},
     ): void {
       const result = db
         .update(worktreesTable)

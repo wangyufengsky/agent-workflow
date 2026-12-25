@@ -84,7 +84,7 @@
 - `branch`：固定 `<mergeBase(defaultBranch, branch)>..<branchHead>`；
 - `range`：**保留现有语义不变**，固定 `<mergeBase(from, to)>..<to>`（用于分支/PR 式增量审查）；
 - `compare`（新增）：**双版本端点对比**，直接固定用户选定的两个提交 `<commitOf(from)>..<commitOf(to)>`，不做 `mergeBase` 折算，确保源码 Diff、两端设计快照对齐和报告标题始终使用同一对 `(fromSha, toSha)`；
-- `worktree`：固定 `HEAD` + 当前未提交文件清单（`toSha = null`），并记录启动时的变更摘要；若审查结束后工作区文件继续变动，界面提示“工作区已变化”。
+- `worktree` 以所选工作树的 `HEAD`、分支、启动文件清单与可读文本哈希为基准（`toSha = null`）。下文的 `fresh` 选择、审查专员、证据与复查均使用这个工作树。后续改动提示“工作区已变化”。原工作树不可用时保留报告并提示无法核对，详见 [27 §4](27-git-workbench.md#42-审查对象)。
 
 ### 3.1 第一段：程序初筛（有界图扩散，零 AI）
 
@@ -168,7 +168,7 @@ flowchart LR
 1. 检测到 `staleness.state === 'stale'` 时，显示轻量提示条：「工作区相对当前设计有 N 个文件变动，可能影响 M 个章节」，提供**「按变更增量更新」**按钮。
 2. 点击后弹出确认抽屉，列出全部受影响章节（默认全选，用户可取消勾选仅先更新部分章节）以及新增/删除/修改的文件摘要。
 3. 确认后执行 `designs.incrementalUpdate`：
-   - **启动时冻结目标基线**：在任务启动瞬间完成一次扫描，冻结本次目标 `targetSnapshot`（`commitSha` / `dirty` / `scannedAt`）与变更文件清单，不受更新期间 `HEAD` 或工作区后续变动影响；
+   - **启动时冻结目标基线**：按该设计保存的代码工作区扫描，未指定时沿用项目仓库。核对来源后，后续章节、证据校验及恢复都使用本轮已保存的数据。冻结本次目标 `targetSnapshot`（`commitSha` / `dirty` / `scannedAt`）与变更文件清单，不受更新期间 `HEAD` 或工作区后续变动影响；
    - **逐章重写与回滚保护**：复用现有 `design_revise` 分片流程，逐章重跑勾选章节；每章提交前自动保存上一版到 `design_sections.previous`（支持一键「恢复上一版」），并在该章成功提交时同步更新该章关联的 `design_files.content_hash`；
    - **保守推进全局基线**：**只有当本轮全部受影响章节均被勾选且全部成功提交时**，才将全局 `project_designs.source_snapshot` 推进到启动时冻结的 `targetSnapshot` 并清理已删除文件记录；若用户仅勾选了部分章节、或中途存在失败/停止，则不推进全局 `source_snapshot`，已成功章节内容照常保留，下次过期检测基于 `content_hash` 仍会准确列出尚未更新的章节与更新期间新变动的文件，不会漏检。
 4. **历史审查报告不可变**：更新项目设计只影响后续新发起的审查与对比，不修改或重写历史上已落库的 `git_reviews` 记录。

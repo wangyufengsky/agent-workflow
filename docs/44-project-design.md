@@ -157,6 +157,7 @@
 | --- | --- | --- |
 | id | TEXT PK | 设计 ID |
 | project_id | TEXT NULL → projects, SET NULL | 所属项目；删除项目后保留设计只读查看 |
+| workspace_id | TEXT NULL | 创建时选择的源码工作区，未选及旧设计为空。释放后仍保留 ID |
 | title | TEXT | 默认 `<项目名> 项目设计`，用户可就地改名 |
 | depth | TEXT | `DesignDepth`：`quick` / `standard` / `deep` |
 | template_key | TEXT | 使用的分析模板 key（内置 `general` / `java_backend` / `react_frontend` / `fullstack` / `ai_agent` 或自定义模板 key） |
@@ -270,7 +271,9 @@
 
 `designs.create` 调用时同步（或短耗时异步）完成扫描，不消耗任何模型额度：
 
-1. **路径与符号链接边界**：规范化项目根目录，遍历目录时**不跟随指向项目根目录之外的符号链接**（[06 §11](06-coding-standards.md#11-安全)）。
+模板建议与扫描可共同指定项目的 `workspaceId`，或用 `main: true` 明确指定主目录。扫描、文件原文、普通生成、复审和当前过期检测使用该登记目录，省略时使用项目仓库。工作区失效后可查看已保存章节及影响索引，原文返回 `unavailable`，当前状态为 `unknown`。显式提交仍按指定版本复查。导出需要同时避开项目和实际生成工作区的受保护位置。
+
+1. **路径与符号链接边界**：规范化选定根目录，遍历目录时**不跟随指向项目根目录之外的符号链接**（[06 §11](06-coding-standards.md#11-安全)）。
 2. **默认排除规则（先排除再读取）**：
    - 依赖与产物：`.git/`、`node_modules/`、`dist/`、`build/`、`target/`、`out/`、`.next/`、`vendor/`、`__pycache__/`；
    - 敏感与凭据文件：`.env`、`.env.*`（不含 `.env.example`）、`*.pem`、`*.key`、`*.p12`、`*.pfx`、`id_rsa*`、`credentials.*`、`*secret*`；
@@ -433,7 +436,7 @@
 - 设置中「自己的 MCP 工具」列出的外部服务和普通开发节点一样，按当前项目合并后的 OpenCode 配置与权限使用。设计会话创建时从原生工具注册表收紧本地操作，保留源码读取、受控 bash、指定 Skill，也兼容插件原生注册的 `aicoding_story_start` 与 `aicoding_story_complete`。配置 `/aicoding start …` 和 `/aicoding complete` 后，每个成功提交的设计会话在原会话内分别调用开始和完成命令。
 - 设计会话沿用 `readonlyBashRules()`。需要额外审批的 Bash 请求按设计当前档位处理。默认「始终询问」出人工卡；「帮我批准」由审批员核对受支持的只读命令；「完全访问」直接批准新请求，包括解释器命令。「帮我批准」核验仓库元数据查询和扫描清单内的只读文件操作，未核实的请求交给「需要你处理」。新建表单、大纲页和工作台均显示「设计权限」。修改影响本设计之后的请求，覆盖大纲、生成、复审、重写、重试及增量更新。现有卡片保留，使用者处理后继续。
 - 搜索命令触发 Bash 审批时，后端检查完整命令与管道里的每个输入文件。例如，对清单内的具体文件使用 `grep` 搜索并经 `sort -u` 去重，或用 `comm -23 - 名单文件` 比对，可按只读档位处理。管道中包含输出重定向、项目外临时文件、未列入清单的文件或无法识别的参数时，整次请求交给人工。
-- 会话工作目录为项目根目录（只读）；`opencode.dispatch.ts` 的 `SessionPurpose` 新增 `Design`。
+- 普通模型会话使用该设计的源码目录。增量更新仅使用冻结目录，证据校验也读取本次尝试的实际目录。调度用途为 `SessionPurpose.Design`。
 - `SessionAgent` 新增 `designer`（`OPENCODE_AGENT_NAME.designer = 'aw-designer'`）；`AttemptKind` 新增 `design_outline`、`design_generate`、`design_revise`、`design_review`。
 
 创建会话时按 §7.2 放行本阶段的执行 MCP 工具。设计角色单独分配内置 `aw-design-analysis` Skill，详见 [41](41-skills.md)。只读权限及工具提交的边界仍由协议和服务端校验。
@@ -467,9 +470,9 @@
 | `designs.list` | `GET /designs?projectId&query&limit&cursor` | read | 设计列表（`DesignSummaryDTO`），按 `updated_at` 倒序 |
 | `designs.get` | `GET /designs/:id` | read | 设计完整详情（含 `sourceSnapshot`、全部章节、文件详情、图、推导状态、活跃与历史 runs） |
 | `designs.source` | `GET /designs/:id/files/:fileId/source` | read | 仅本机阅读器，返回 available + content、changed 或 unavailable，按本设计的文件 ID、授权路径和扫描哈希读取，助手不可调用 |
-| `designs.create` | `POST /designs` `{ projectId, templateKey?, depth?, layoutStyle?, excludePatterns?, aiReviewEnabled?, permissionMode?, theme? }` | write | 执行程序扫描并按所选模板生成默认章节大纲（201，零 AI 调用） |
+| `designs.create` | `POST /designs` `{ projectId, workspaceId?, main?, templateKey?, depth?, layoutStyle?, excludePatterns?, aiReviewEnabled?, permissionMode?, theme? }` | write | 执行程序扫描并按所选模板生成默认章节大纲（201，零 AI 调用） |
 | `designs.update` | `PATCH /designs/:id` `{ title?, theme?, layoutStyle?, aiReviewEnabled?, permissionMode? }` | write | 改名、换主题、切换阅读风格、复审开关或审批模式。运行中可改主题、阅读风格和审批模式。保存设置不调用 AI。 |
-| `designs.listTemplates` | `GET /designs/templates?projectId` | read | 列出内置与自定义分析模板；传 `projectId` 时轻扫根目录特征文件返回识别到的技术栈与推荐模板（不递归全仓算哈希） |
+| `designs.listTemplates` | `GET /designs/templates?projectId&workspaceId&main` | read | 列出内置与自定义分析模板；传 `projectId` 时轻扫根目录特征文件返回识别到的技术栈与推荐模板（不递归全仓算哈希） |
 | `designs.createTemplate` | `POST /designs/templates` `{ baseKey?, name, description, defaultSections, focusPrompt }` | write | 新建或从内置模板复制自定义分析模板 |
 | `designs.updateTemplate` | `PATCH /designs/templates/:key` `{ name?, description?, defaultSections?, focusPrompt? }` | write | 修改自定义模板（内置模板返回 `DESIGN_TEMPLATE_READONLY`） |
 | `designs.deleteTemplate` | `DELETE /designs/templates/:key` | write | 删除自定义模板（内置模板禁止删除；已有设计保留 `template_snapshot` 不受影响） |

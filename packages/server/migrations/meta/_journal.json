@@ -586,8 +586,29 @@
     {
       "idx": 83,
       "version": "6",
-      "when": 1798164000000,
-      "tag": "0083_personal_workbench",
+      "when": 1798135698384,
+      "tag": "0083_bind_git_checkout",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "6",
+      "when": 1798140346700,
+      "tag": "0084_git_review_checkout",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "6",
+      "when": 1798142971161,
+      "tag": "0085_specialist_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "6",
+      "when": 1798200000000,
+      "tag": "0086_personal_workbench",
       "breakpoints": true
     }
   ]

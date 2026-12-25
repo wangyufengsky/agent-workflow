@@ -4,16 +4,20 @@ import {
   createDesignOp,
   DesignSectionKind,
   ErrorCode,
+  exportDesignOp,
   generateDesignOp,
   getDesignOp,
+  getDesignSourceOp,
   getDesignStalenessOp,
   getGitReviewOp,
   InboxKind,
   incrementalUpdateDesignOp,
+  listDesignTemplatesOp,
   McpToolName,
   OPENCODE_AGENT_NAME,
   PermissionDecision,
   PermissionMode,
+  releaseDevelopmentWorkspaceOp,
   resolveInboxOp,
   restoreDesignSectionOp,
   ServerEventType,
@@ -26,6 +30,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { isolatedWorkspace } from '../../../test/helpers/specialist-workspace.ts';
 import { addProject, inboxOpens } from '../../../test/helpers/tasks.ts';
 
 const designer = { agent: OPENCODE_AGENT_NAME.designer };
@@ -243,4 +248,95 @@ it('运行期间 HEAD 前进和同文件再次编辑，全局只推进到启动�
     headSha: await repo.git('rev-parse', 'HEAD'),
     affectedSectionIds: [orders.id, payments.id],
   });
+});
+
+it('模板建议、扫描、章节证据、过期检测与增量冻结均取指定工作区，释放后保留历史', async () => {
+  const relPath = 'orders/main.ts';
+  const main = 'export const amount = 1;\n';
+  const { project, repo } = await addProject(t, { files: { [relPath]: main } });
+  const commitSha = await repo.git('rev-parse', 'HEAD');
+  const workspace = await isolatedWorkspace(t, project.id);
+  const source = { projectId: project.id, workspaceId: workspace.id };
+  const path = join(workspace.directory, relPath);
+  const content = 'export const amount = 2;\n';
+  await writeFile(path, content);
+  await writeFile(join(workspace.directory, 'go.mod'), 'module example.com/test\n');
+  const typo = { projectId: project.id, workspaceID: workspace.id };
+  expect((await t.call(listDesignTemplatesOp, typo)).status).toBe(400);
+  expect((await t.call(createDesignOp, typo)).status).toBe(400);
+  expect((await t.call(listDesignTemplatesOp, { workspaceId: workspace.id })).status).toBe(400);
+  const suggested = (await t.call(listDesignTemplatesOp, source)).body;
+  expect(suggested.workspaceId).toBe(workspace.id);
+  expect(suggested.suggested?.techStack).toContain('Go');
+  const draft = (await t.call(createDesignOp, { ...source, aiReviewEnabled: false })).body;
+  expect(draft).toMatchObject({ ...source, sourceSnapshot: { branch: workspace.branch, dirty: true } });
+  expect(draft.sourceSnapshot.techStack).toContain('Go');
+  const { id } = draft;
+  const file = draft.files.find((f) => f.relPath === relPath);
+  if (!file) throw new Error('Expected the scanned source');
+  const read = (fileId: string) => t.call(getDesignSourceOp, { id, fileId });
+  expect((await read(file.id)).body).toEqual({ status: 'available', content });
+  const outline = await t.call(updateDesignOutlineOp, {
+    id,
+    sections: [{ kind: DesignSectionKind.Module, title: '订单', scopePaths: ['orders'] }],
+  });
+  const section = outline.body.sections[0];
+  if (!section) throw new Error('Expected an order section');
+  t.fake.enqueue(
+    script().callTool(McpToolName.SubmitDesignSection, {
+      ...submission(section.id, '工作区初版', relPath),
+      blocks: [{ type: 'code', language: 'typescript', code: content.trim(), relPath, lineStart: 1, lineEnd: 1 }],
+    }),
+    designer,
+  );
+  const ready = finished(id, '工作区初版');
+  expect((await t.call(generateDesignOp, { id })).status).toBe(200);
+  await ready;
+  expect(t.fake.sessions.at(-1)?.directory).toBe(workspace.directory);
+  for (const root of [repo.path, workspace.directory]) {
+    const forbidden = await t.call(exportDesignOp, { id, targetDir: join(root, 'docs', 'design'), overwrite: true });
+    expect(forbidden.body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
+  }
+  const state = async () => (await t.call(getDesignStalenessOp, { id })).body;
+  expect((await state()).state).toBe('fresh');
+  await writeFile(path, 'export const amount = 3;\n');
+  expect(await state()).toMatchObject({ state: 'stale', affectedSectionIds: [section.id] });
+  const waiting = inboxOpens(t, InboxKind.Permission);
+  t.fake.enqueue(
+    script()
+      .requestPermission('bash', ['rg amount'])
+      .callTool(McpToolName.SubmitDesignSection, {
+        ...submission(section.id, '工作区新版', relPath),
+        blocks: [
+          { type: 'code', language: 'typescript', code: 'export const amount = 3;', relPath, lineStart: 1, lineEnd: 1 },
+        ],
+      }),
+    designer,
+  );
+  const update = () => t.call(incrementalUpdateDesignOp, { id, sectionIds: [section.id] });
+  expect((await update()).status).toBe(200);
+  const { item } = await waiting;
+  expect(t.fake.sessions.at(-1)?.directory).not.toBe(workspace.directory);
+  // 已冻结的章节不能回到现场取证，即使原工作区在等待审批时已经释放。
+  await writeFile(path, main);
+  await rm(join(workspace.directory, 'go.mod'));
+  expect((await t.call(releaseDevelopmentWorkspaceOp, { id: workspace.id })).status).toBe(204);
+  const done = finished(id, '工作区新版');
+  expect((await t.call(resolveInboxOp, { id: item.id, response: { decision: PermissionDecision.Once } })).status).toBe(
+    200,
+  );
+  await done;
+  await t.fake.settled();
+  const history = (await t.call(getDesignOp, { id })).body;
+  expect(history.sections[0]?.summary).toBe('工作区新版');
+  const updated = history.files.find((f) => f.relPath === relPath);
+  if (!updated) throw new Error('Expected the updated source');
+  expect((await read(updated.id)).body).toEqual({ status: 'unavailable' });
+  expect(await state()).toMatchObject({ state: 'unknown', reason: 'directory_unavailable' });
+  expect((await t.call(getDesignStalenessOp, { id, commitSha })).body).toMatchObject({
+    state: 'stale',
+    headSha: commitSha,
+  });
+  expect((await t.call(exportDesignOp, { id, targetDir: join(t.dataDir, 'saved-design') })).status).toBe(200);
+  expect((await update()).body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
 });

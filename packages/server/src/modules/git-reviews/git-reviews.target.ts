@@ -1,6 +1,4 @@
-import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import {
   AppError,
   type DiffFile,
@@ -12,9 +10,10 @@ import {
   GitReviewTarget,
   type GitReviewTargetInput,
 } from '@aw/shared';
-import { diffCommits, diffWorktree, mergeBase, readHead, runGit } from '../git/index.ts';
+import { linesOf, locateRepoFile } from '../../core/repo-files.ts';
+import { diffCommits, diffWorktree, mergeBase, mergeSource, type ResolvedCheckout, runGit } from '../git/index.ts';
 
-/** A review's diff, resolved to commits when it starts (27 §4.2): `to` null is the main worktree. */
+/** 启动时冻结比较基准（27 §4.2）。to 为空时相对所选工作树读取未提交改动。 */
 export type ResolvedTarget = {
   target: GitReviewTarget;
   label: string;
@@ -52,20 +51,20 @@ async function parentOf(repo: string, sha: string, parent: number): Promise<stri
 }
 
 export async function resolveTarget(
-  repo: string,
+  { directory: repo, head, branch }: ResolvedCheckout,
   defaultBranch: string,
   input: GitReviewTargetInput,
 ): Promise<ResolvedTarget> {
   switch (input.kind) {
     case GitReviewTarget.Worktree: {
-      const head = await readHead(repo);
+      if (head === null) throw new AppError(ErrorCode.GitBaseBranchNotFound, 'Workspace has no commit', { branch });
       return {
         target: input.kind,
-        label: head.branch ?? short(head.commit),
-        from: head.commit,
+        label: branch ?? short(head),
+        from: head,
         to: null,
         parent: null,
-        files: await diffWorktree(repo, head.commit),
+        files: await diffWorktree(repo, head),
       };
     }
     case GitReviewTarget.Commit: {
@@ -81,8 +80,8 @@ export async function resolveTarget(
       };
     }
     case GitReviewTarget.Branch: {
-      const to = await commitOf(repo, input.branch);
-      const from = await mergeBase(repo, await commitOf(repo, defaultBranch), to);
+      const { sha: to } = await mergeSource(repo, input.branch);
+      const from = await mergeBase(repo, await commitOf(repo, 'refs/heads/' + defaultBranch), to);
       return {
         target: input.kind,
         label: input.branch,
@@ -134,15 +133,15 @@ export function readCommands(target: ResolvedTarget): string {
 async function lineCount(repo: string, rev: string | null, path: string): Promise<number | undefined> {
   let text: string;
   if (rev === null) {
-    const file = join(repo, path);
-    if (!existsSync(file)) return undefined;
-    text = await readFile(file, 'utf8');
+    const file = await locateRepoFile(repo, path);
+    if (typeof file === 'string') return undefined;
+    text = await readFile(file.real, 'utf8');
   } else {
     const result = await runGit(['show', `${rev}:${path}`], { cwd: repo, okExitCodes: [0, 128], verbatim: true });
     if (result.exitCode !== 0) return undefined;
     text = result.stdout;
   }
-  return text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+  return linesOf(text).length;
 }
 
 /** `submit_findings` validation (27 §4.4): files of the reviewed diff, lines inside the side they name. */

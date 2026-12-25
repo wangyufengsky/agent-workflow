@@ -96,6 +96,7 @@
 | --- | --- | --- |
 | id | TEXT PK | |
 | project_id | TEXT → projects，CASCADE | 对话开始后不可更换 |
+| workspace_id | TEXT NULL | 首问选定的项目工作区。释放后保留 ID，未选及旧问答为空 |
 | title | TEXT | 第一次提问的首行（`KNOWLEDGE_TITLE_MAX_CHARS`） |
 | sources | TEXT(JSON) | `KnowledgeSources`：`{ code, docs, database, web, design? }`，均为布尔；对话开始后固定（D67） |
 | permission_mode | TEXT NOT NULL DEFAULT `ask` | `PermissionMode`。新建和升级旧记录均默认 `ask`，助手发起的新对话在创建时写入继承的档位。 |
@@ -111,6 +112,7 @@
 | conversation_id | TEXT → knowledge_conversations，CASCADE | |
 | seq | INTEGER | 对话内序号，从 1 起 |
 | question | TEXT | `KNOWLEDGE_QUESTION_MAX_CHARS` |
+| code_location | TEXT(JSON) NULL | 检出复核后记录实际启动位置 `{branch, head}`。没有启动或旧轮次可空 |
 | attempt_id | TEXT → attempts | 这一轮的 `research` 尝试；后端预先生成尝试 id，尝试行与本行在同一事务内写入（§5.3） |
 | answer | TEXT NULL | `submit_answer` 通过后写入（Markdown，含 `[n]`） |
 | citations | TEXT(JSON) NULL | `Citation[]`（§6），与 answer 同时写入 |
@@ -120,7 +122,7 @@
 
 - **这一轮的状态不单独存**，由尝试状态推导（`knowledgeTurnStatusOf(attemptStatus)`，`shared/enums/knowledge.ts`）：`starting` / `running` → `researching`；`succeeded` → `answered`；`aborted` → `stopped`；`failed` / `interrupted` → `failed`（原因为尝试的 `error`）。尝试状态只经尝试状态机改变，这里只是投影，不另设状态机。
 - 会话流就是尝试的会话流：`<数据目录>/runs/knowledge/<attemptId>.jsonl`（10 §3；`task_id` 为空的尝试中 `research` 类放 `runs/knowledge/`，调试尝试仍在 `runs/debug/`）。
-- 研究尝试的 `task_id`、`node_id`、`role_id` 为空，`directory` 为项目仓库路径；`model` 记录这一轮实际选用的模型。
+- 研究尝试的 `task_id`、`node_id`、`role_id` 为空，`directory` 为该问答选定的工作区或项目仓库路径；`model` 记录这一轮实际选用的模型。
 
 旧库可能只保存了问答标题与资料范围。列表保留这条记录和原有排序，显示 0 轮及未启动原因（`latest.status = failed`，`latest.error.code = KNOWLEDGE_NOT_STARTED`），没有模型、答案或引用。详情的 `turns` 为空。用户可以在原问答中输入完整问题，发送后才有第 1 轮。启动应用、翻页和查看详情都不会重发问题。
 
@@ -135,7 +137,7 @@
 | `knowledge.list` | `GET /knowledge/conversations?projectId&query&limit&cursor` | read | 对话列表（`KnowledgeConversationSummaryDTO`），按 `updated_at` 倒序，游标分页；`query` 匹配问题与回答 |
 | `knowledge.get` | `GET /knowledge/conversations/:id` | read | 对话详情：项目、范围、权限档位、全部轮次（`KnowledgeTurnDTO`） |
 | `knowledge.sourceOptions` | `GET /knowledge/projects/:projectId/sources` | read | 按项目返回 `{ defaults, databaseCount, designCount }`，用于首屏选择器 |
-| `knowledge.ask` | `POST /knowledge/conversations` `{ projectId, question, sources?, model?, permissionMode? }` | read | 新建对话并开始第一轮，返回详情（201）。省略整个 `sources` 时按项目计算默认值。界面省略权限时使用 `ask` |
+| `knowledge.ask` | `POST /knowledge/conversations` `{ projectId, workspaceId?, main?, question, sources?, model?, permissionMode? }` | read | 新建对话并开始第一轮，返回详情（201）。省略整个 `sources` 时按项目计算默认值。界面省略权限时使用 `ask` |
 | `knowledge.followUp` | `POST /knowledge/conversations/:id/turns` `{ question, model? }` | read | 续问：同一会话的新一轮；上一轮还在研究 → `KNOWLEDGE_CONVERSATION_BUSY` |
 | `knowledge.setPermissionMode` | `PATCH /knowledge/conversations/:id/permission-mode` `{ permissionMode }` | critical | 修改该知识对话的权限档位并返回详情；仅界面调用，之后的新权限请求采用新设置，已挂起的权限卡继续等待用户 |
 | `knowledge.stop` | `POST /knowledge/conversations/:id/stop` | write | 中止研究中的一轮（尝试 `aborted`）；没有研究中的一轮 → `STATE_TRANSITION_INVALID` |
@@ -181,7 +183,7 @@ type KnowledgeConversationSummaryDTO = {
 
 用户要求助手能直接提问（D68）。`knowledge.ask` 与 `knowledge.followUp` 为 read：只读项目，不需要确认卡片；契约声明 `produces: knowledge_conversation`（D66）。研究可能要几分钟，助手的工具调用不阻塞，沿用确认流程「结果作为下一条消息」的模式（15 §4）：
 
-1. 助手调用 `knowledge_ask`（或 `knowledge_followUp`）。助手发起的新知识对话由后端继承当前助手对话已保存的权限档位，模型工具参数不接受 `permissionMode`。助手追问现有知识对话时继续使用该知识对话的档位。操作照常执行；工具不返回对话 DTO，而是立即返回 `{ status: 'researching', knowledge_conversation_id, instruction }`，`instruction` 让模型告诉用户正在查资料并结束本轮。助手模块记下「这一轮由哪个助手对话等待」（内存中；应用重启会中断研究本身，结果仍可在知识问答页看到）。
+1. 助手调用 `knowledge_ask`（或 `knowledge_followUp`）。助手发起的新知识对话由后端继承当前助手对话已保存的权限档位，模型工具参数不接受 `permissionMode`。助手追问现有知识对话时继续使用该知识对话的档位。若超出发起会话的当前上限或属于另一绑定项目，拒绝追问，允许在原知识页继续。新提问和追问均在领取模型名额和原生会话恢复后复核权限。操作照常执行；工具不返回对话 DTO，而是立即返回 `{ status: 'researching', knowledge_conversation_id, instruction }`，`instruction` 让模型告诉用户正在查资料并结束本轮。助手模块记下「这一轮由哪个助手对话等待」（内存中；应用重启会中断研究本身，结果仍可在知识问答页看到）。
    从助手表单或工具新建问答时，事务外预读原讨论的消息序号。写入时复查原讨论，知识对话、首轮、研究尝试和来源位置在同一事务保存。最后向原讨论的 JSONL 追加一条导航卡片（`entity_ref`）。追加失败时回滚数据库写入，撤回排队，返回 `ASSISTANT_SOURCE_WRITE_FAILED`。若追加后数据库提交失败，撤回本次卡片并恢复序号，保留此前历史。事务提交后才推送卡片、启动研究。研究启动期间删除原讨论，新建请求仍返回已创建的知识对话 ID，回答可在问答页查看，不再向已删除的讨论回送。
 2. 这一轮结束时（知识模块 `onTurnEnded`），后端把消息发回原助手会话（会话忙时等本轮结束，`deliver`）：
    - 回答（`assistant-knowledge-answered.md`）：问题、带 `[n]` 的回答、引用列表（`[n] 路径 第 a–b 行 — link: /knowledge/<id>?turn=<turnId>&cite=<n>`），以及对话页面链接 `/knowledge/<id>`（即 `open_page` 的 `knowledge_conversation` 页面）；要求模型把提到的引用写成 `[[n]](link)` 形式的 Markdown 链接，并在结尾附上对话页面链接。
@@ -203,14 +205,15 @@ type KnowledgeConversationSummaryDTO = {
 
 - `edit: deny`（opencode 的 write / patch 也归 edit 管）；原生 `question` deny（研究员不提问，见 §5.4）；`task` deny：子 agent 用自己的权限，可能可以写文件（「全程只读」）；助手 MCP 的工具 deny（D25）。
 - 会话级规则（`session.create`）：bash 用 `readonlyBashRules()`（研究员不跑检查命令，也不继承项目额外的 Bash 放行）；网络开关打开时追加 `webfetch *` 与 `websearch *` 的 allow（离线环境只追加 `webfetch *`，首条消息的资料说明写明只能读内网网页、没有网络搜索，D168）。opencode 把 agent 规则与会话规则合并后取最后匹配（被整体 deny 的工具从工具列表中去掉，1.19 实测见 12 §8），所以开关关闭时模型看不到这两个工具。
-- 会话 `directory` = 项目仓库路径（主工作区，只读）；`external_directory: deny` 挡住仓库外的读取。
+- 会话 `directory` 为首问选定的代码工作区，未选择时使用项目仓库。`external_directory: deny` 挡住仓库外的读取。追问会重新核对同一登记和先前尝试的目录，模型出队时还会复核本次请求的分支。
+- 文件摘录、引用窗口和 `project.repoPath` 使用这份问答的来源。工作区失效时仍可查看答案与摘录，重读文件或继续提问会报告来源不可用。数据库、网页和已保存的设计章节仍按原来的项目与资料授权读取。
 - 网络开关打开时，研究员还能用执行 MCP 的浏览器工具读需要登录或需要浏览器渲染的网页（v1.3，29 §2.8、12 §6.17）：只能打开网站（按设置的网站规则，默认只读），不能打开预览；开关关闭时这些工具返回 `MCP_TOOL_NOT_ALLOWED`。
 - 尝试模块的 `agent` 参数从 `RoleBaseAgent` 扩为 `SessionAgent`（`planner | executor | reviewer | researcher`，`OPENCODE_AGENT_NAME` 随之扩展）；角色的基础类型仍只有前三个。
 - 知识问答使用内置角色 `knowledge_manager`（「知识管理员」，仅配置模型、思考强度与提示词，不可分配工作流步骤或绑定执行技能）。单轮未显式指定模型时优先使用该角色的模型与思考强度，角色未配置模型时回退到 `ai.defaultModel`；单轮显式指定其他模型时覆盖角色模型。
 
 ### 研究员权限范围
 
-权限档位只决定允许范围内的原生请求怎样进入审批。研究员的只读角色规则、资料来源和对话归属决定可用工具和引用范围。角色直接禁用的原生工具维持禁用；完全访问可以通过已启用的 Bash 运行任意本机命令。数据库须在本对话资料范围内并绑定到当前项目，数据库工具按只读方式使用；网页访问继续受网络开关、离线设置及网站规则约束。代码与文档的资料选择用于研究提示、「帮我批准」的 Bash 范围核验和引用校验。原生仓库读取继续使用 OpenCode 的项目目录限制。
+权限档位只决定允许范围内的原生请求怎样进入审批。研究员的只读角色规则、资料来源和对话归属决定可用工具和引用范围。角色直接禁用的原生工具维持禁用；完全访问可以通过已启用的 Bash 运行任意本机命令。数据库须在本对话资料范围内并绑定到当前项目，数据库工具按只读方式使用；网页访问继续受网络开关、离线设置及网站规则约束。代码与文档的资料选择用于研究提示、「帮我批准」的 Bash 范围核验和引用校验。两者都未选时，原生读取、检索、命令和 Office 文件工具关闭，设计与数据库继续按选择的范围访问。若选择项目代码，原生读取使用 OpenCode 的实际工作目录限制。
 
 原有只读白名单仍直接放行。收到新的 Bash 权限请求时按该对话当前档位处理。
 
@@ -366,3 +369,7 @@ apps/web/src/features/knowledge/       页面、研究过程卡、回答与引�
 | 集成（流式与模型） | `knowledge.int.test.ts`：草稿在提交前写进会话流、提交后回答为提交的正文；校验失败时仍在研究、没有回答、草稿保留；停止后草稿保留；四轮分别用请求的模型、换模型、`ai.defaultModel`、opencode 默认，记录在轮次上并随首条消息发送 |
 | E2E | J14：草稿与「待核对」编号 → 提交通过后可点击；换模型续问后对话与对话记录显示模型。J13：对助手提问 → 「正在查资料」→ 导航卡片与带引用的回答 → 点引用看到原文 → 卡片「打开」在工作台继续，再进入完整问答。J12（FakeOpencode）：首屏 → 提问 → 研究过程（检索、读取）→ 带引用的回答 → 点击引用看原文（高亮、下一处）→ 续问 → 对话记录中出现并可回到对话；J9 走查加入知识问答三个状态 |
 | live | `live/knowledge.live.test.ts`（K-15 起另断言回答先以正文流式写出）：对 `ts-stats` 提一个有确定答案的问题，断言回答带有效引用且引用指向正确的文件，报告写到 `live/reports/knowledge-*.json` |
+
+### 只读资料和检出绑定
+
+未选代码与文档、也未指定工作区的问答使用项目获准的数据源。隔离子会话可以在同项目内追问这种线程，仍要核对研究员权限，不获得原生文件读取或 Office 访问。显式绑定过工作区的线程继续使用原登记。

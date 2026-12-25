@@ -15,13 +15,14 @@ import { type ContextOwner, recallToolName } from './opencode.context-owner.ts';
 type RecallSession = { sessionId: string; directory: string; kind: ContextOwner['kind']; agent: string | undefined };
 
 /** OpenCode V1 Permission.disabled 与 Wildcard.match 对工具名称的规则。最后一条匹配的全参数 deny 隐藏工具。 */
-function lastToolRule(rules: PermissionRule[], name: string) {
+export function lastToolRule(rules: PermissionRule[], name: string) {
   return rules.findLast(({ permission }) => {
-    // 两个召回工具名只有 ASCII 单词字符和连字符。OpenCode 的通配符只有 * 和 ?。
+    // OpenCode 只把 * 和 ? 视为通配符。
     const key = host.os === Platform.Win32 ? permission.toLowerCase() : permission;
+    const target = host.os === Platform.Win32 ? name.toLowerCase() : name;
     const pattern = key.replace(/ \*$/, '');
-    if (pattern === name || pattern === '*') return true;
-    return /^[\w?*-]+$/.test(pattern) && /[?*]/.test(pattern) && posix.matchesGlob(name, pattern);
+    if (pattern === target || pattern === '*') return true;
+    return /^[\w?*-]+$/.test(pattern) && /[?*]/.test(pattern) && posix.matchesGlob(target, pattern);
   });
 }
 

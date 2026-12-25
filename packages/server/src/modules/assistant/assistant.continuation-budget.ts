@@ -1,27 +1,38 @@
 import { ASSISTANT_CONTINUATION_MAX_CHARS } from '@aw/shared';
-import type { OpencodeClient } from '../opencode/index.ts';
+import type { OpencodeClient, OpencodeModel } from '../opencode/index.ts';
 import { CONTINUATION_RECENT_HEADING } from './assistant.continuation-context.ts';
 
 const REPLY_RESERVE_TOKENS = 4096;
 const UNKNOWN_CONTEXT_LIMIT = 16_384;
 
+export async function continuationModel(
+  opencode: Pick<OpencodeClient, 'listModels'>,
+  directory: string,
+  model: string | null,
+  signal?: AbortSignal,
+) {
+  const models = await opencode.listModels(directory, signal);
+  const key = model ?? models.defaultModel;
+  return models.available.find((m) => `${m.providerId}/${m.modelId}` === key);
+}
+
 /** Metadata can be unavailable for a provider; use the fixed conservative limit in that case. */
 export async function continuationBudget(
-  opencode: OpencodeClient,
+  opencode: Pick<OpencodeClient, 'listModels'>,
   directory: string,
   model: string | null,
   system: string,
   userText: string,
+  toolTokens = 0,
+  resolved?: OpencodeModel | null,
 ): Promise<number> {
-  const models = await opencode.listModels(directory);
-  const key = model ?? models.defaultModel;
-  const selected = models.available.find((m) => `${m.providerId}/${m.modelId}` === key);
+  const selected = resolved === undefined ? await continuationModel(opencode, directory, model) : resolved;
   const limit = selected?.contextLimit ?? UNKNOWN_CONTEXT_LIMIT;
-  // 按字符估算混合语言输入，为系统上下文、当前输入及回复保留空间。
-  return Math.max(
-    0,
-    Math.min(ASSISTANT_CONTINUATION_MAX_CHARS, limit - REPLY_RESERVE_TOKENS - system.length - userText.length),
-  );
+  // 输入限制与原有回复预留取更小值，避免从输入预算重复扣回复。正文沿用混合语言的保守字符估算。
+  const input = Math.min(selected?.inputBudget ?? Infinity, limit - REPLY_RESERVE_TOKENS);
+  // 无模型元数据时沿用原来的保守窗口。不能因估算值超过占位上限便丢掉整个历史交接。
+  const cost = selected?.inputBudget !== undefined || selected?.contextLimit != null ? toolTokens : 0;
+  return Math.max(0, Math.min(ASSISTANT_CONTINUATION_MAX_CHARS, input - cost - system.length - userText.length));
 }
 
 /** Keep whole quoted lines, prioritising recent history and preserving the historical-data warning. */

@@ -13,6 +13,7 @@ import { errorInfoSchema } from '../../errors/codes.ts';
 import { designCitationExcerptSchema, designCitationInputFields } from '../design/citation.ts';
 import { dbQueryOutputSchema } from '../mcp/db-tools.ts';
 import { attemptSummarySchema } from './attempts.ts';
+import { codeLocationSchema, codeSourceFields, singleCodeSource } from './code-source.ts';
 import { dbSelectionSchema } from './databases.ts';
 
 /** What a conversation's questions may draw on (18 §2.1); fixed once the conversation starts (D67). */
@@ -29,6 +30,11 @@ export const knowledgeSourcesSchema = z
     path: ['code'],
   });
 export type KnowledgeSources = z.infer<typeof knowledgeSourcesSchema>;
+
+/** 数据库、网页与已保存的设计不授予检出文件访问权限。 */
+export function knowledgeUsesProjectFiles(sources: KnowledgeSources) {
+  return sources.code || sources.docs;
+}
 
 const question = z.string().trim().min(1).max(KNOWLEDGE_QUESTION_MAX_CHARS);
 /**
@@ -82,6 +88,7 @@ export const citationSchema = z.discriminatedUnion('type', [
 export type CitationDTO = z.infer<typeof citationSchema>;
 
 export const knowledgeTurnSchema = z.object({
+  codeLocation: codeLocationSchema.optional(),
   id: z.string(),
   seq: z.number(),
   question: z.string(),
@@ -103,6 +110,7 @@ const projectRef = z.object({ id: z.string(), name: z.string() });
 
 export const knowledgeConversationSchema = z.object({
   id: z.string(),
+  workspaceId: z.uuid().optional(),
   title: z.string(),
   sources: knowledgeSourcesSchema,
   permissionMode: permissionModeSchema.default(PermissionMode.Ask),
@@ -116,6 +124,7 @@ export type KnowledgeConversationDTO = z.infer<typeof knowledgeConversationSchem
 
 export const knowledgeConversationSummarySchema = z.object({
   id: z.string(),
+  workspaceId: z.uuid().optional(),
   title: z.string(),
   project: projectRef,
   permissionMode: permissionModeSchema.default(PermissionMode.Ask),
@@ -151,13 +160,16 @@ export const knowledgeSourceOptionsSchema = z.object({
 });
 export type KnowledgeSourceOptions = z.infer<typeof knowledgeSourceOptionsSchema>;
 
-export const askKnowledgeRequestSchema = z.object({
-  projectId: z.string(),
-  question,
-  sources: knowledgeSourcesSchema.optional(),
-  permissionMode: permissionModeSchema.optional(),
-  model,
-});
+export const askKnowledgeRequestSchema = z
+  .strictObject({
+    projectId: z.string(),
+    ...codeSourceFields,
+    question,
+    sources: knowledgeSourcesSchema.optional(),
+    permissionMode: permissionModeSchema.optional(),
+    model,
+  })
+  .superRefine(singleCodeSource);
 export type AskKnowledgeRequest = z.infer<typeof askKnowledgeRequestSchema>;
 
 export const followUpKnowledgeRequestSchema = z.object({ id: z.string(), question, model });

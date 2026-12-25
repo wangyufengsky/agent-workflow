@@ -1,3 +1,7 @@
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { listWorktrees } from './git.worktrees.ts';
+
 /**
  * Serialises the git operations of one repository that change refs or its worktree list (D37: without it, concurrent
  * `git worktree add` corrupts worktree metadata). Operations on different repositories run in parallel.
@@ -7,7 +11,11 @@ export function createRepoLocks() {
   const tails = new Map<string, Promise<void>>();
 
   return {
-    run<T>(repoPath: string, operation: () => Promise<T>): Promise<T> {
+    async run<T>(directory: string, operation: () => Promise<T>): Promise<T> {
+      // 按项目登记的 linked worktree 也共享 refs，用 Git 列出的第一棵树归并它的锁。
+      const repoPath = lstatSync(join(directory, '.git'), { throwIfNoEntry: false })?.isFile()
+        ? ((await listWorktrees(directory))[0]?.path ?? directory)
+        : directory;
       const result = (tails.get(repoPath) ?? Promise.resolve()).then(operation);
       const tail = result.then(
         () => undefined,

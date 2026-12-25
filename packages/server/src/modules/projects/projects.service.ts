@@ -63,6 +63,7 @@ export type ProjectsServiceDeps = {
   hosting: HostingEndpoints;
   /** Global tokens used when the project has none of its own (D155). */
   hostingAccounts: HostingAccountsService;
+  managedCheckout(directory: string): boolean;
 };
 
 /** Fallback slug for names with no ASCII letters or digits (e.g. Chinese names). */
@@ -160,6 +161,7 @@ export function createProjectsService({
   databases,
   hosting,
   hostingAccounts,
+  managedCheckout,
 }: ProjectsServiceDeps) {
   const repo = createProjectsRepo(db);
 
@@ -168,6 +170,22 @@ export function createProjectsService({
     if (project === undefined) throw new AppError(ErrorCode.ProjectNotFound, `Project ${id} not found`, { id });
     return project;
   }
+
+  /** 历史上可能把受管检出另存成独立项目。保留项目记录，但不能据此绕过工作树归属。 */
+  function getRepository(id: string) {
+    const project = require(id);
+    if (managedCheckout(project.repoPath))
+      throw new AppError(
+        ErrorCode.AssistantWorkspaceUnavailable,
+        'The repository is managed by another workspace or task',
+        { id },
+      );
+    return project;
+  }
+
+  // 历史别名仍保留项目元数据。对应工作树也可能已经释放。
+  const canInspect = (project: ProjectDTO) =>
+    !managedCheckout(project.repoPath) && existsSync(join(project.repoPath, '.git'));
 
   /** origin's repository; an SSH origin's GitLab address is matched against the saved global ones (D169). */
   function inferHosting(origin: string | undefined): HostingRef | null {
@@ -182,13 +200,17 @@ export function createProjectsService({
    * The repository and whose token signs in to it (D155): the project's binding with its token, else that binding's
    * (or origin's) repository with the global token of its platform address.
    */
-  async function resolveHosting(project: ProjectDTO): Promise<{ ref: HostingRef; source: HostingSource } | undefined> {
+  async function resolveHosting(
+    project: ProjectDTO,
+    inferred?: HostingRef | null,
+  ): Promise<{ ref: HostingRef; source: HostingSource } | undefined> {
     if (project.hosting?.hasToken === true) {
       const { provider, baseUrl, repo: path } = project.hosting;
       return { ref: { provider, baseUrl, repo: path }, source: HostingSource.Project };
     }
     let ref: HostingRef | null = project.hosting;
-    if (ref === null) ref = inferHosting(await readOriginUrl(project.repoPath));
+    if (ref === null && inferred !== undefined) ref = inferred;
+    else if (ref === null && canInspect(project)) ref = inferHosting(await readOriginUrl(project.repoPath));
     if (ref === null || !hostingAccounts.has(ref.provider, ref.baseUrl)) return undefined;
     const { provider, baseUrl, repo: path } = ref;
     return { ref: { provider, baseUrl, repo: path }, source: HostingSource.Global };
@@ -209,14 +231,15 @@ export function createProjectsService({
   }
 
   async function detail(project: ProjectDTO): Promise<ProjectDetailDTO> {
-    const [origin, effective, currentBranch] = await Promise.all([
-      readOriginUrl(project.repoPath),
-      resolveHosting(project),
-      readCheckedOutBranch(project.repoPath),
-    ]);
+    // 打开历史项目仍可查看保存的设置。分支和推断的远端只能取自项目自己的仓库。
+    const [origin, currentBranch] = canInspect(project)
+      ? await Promise.all([readOriginUrl(project.repoPath), readCheckedOutBranch(project.repoPath)])
+      : [undefined, undefined];
+    const inferredHosting = inferHosting(origin);
+    const effective = await resolveHosting(project, inferredHosting);
     return {
       ...project,
-      inferredHosting: inferHosting(origin),
+      inferredHosting,
       effectiveHosting: effective === undefined ? null : { ...effective.ref, source: effective.source },
       dbConnectionIds: databases.linkedIds(project.id),
       allowedBash: repo.allowedBash(project.id),
@@ -226,7 +249,7 @@ export function createProjectsService({
   }
 
   function assertNotAdded(repoPath: string): void {
-    if (repo.findByRepoPath(repoPath) !== undefined) {
+    if (repo.findByRepoPath(repoPath) !== undefined || managedCheckout(repoPath)) {
       throw new AppError(ErrorCode.ProjectAlreadyExists, 'Repository already added', { repoPath });
     }
   }
@@ -261,6 +284,8 @@ export function createProjectsService({
     list: (): ProjectDTO[] => repo.list(),
     /** The stored project, without the remote inference of `get`. */
     getRecord: require,
+    getRepository,
+    canInspect,
     hasDirectory: (directory: string) => !!repo.findByRepoPath(directory),
 
     get: (id: string): Promise<ProjectDetailDTO> => detail(require(id)),
@@ -304,7 +329,7 @@ export function createProjectsService({
     },
 
     async update({ id, ...changes }: UpdateProjectRequest): Promise<ProjectDetailDTO> {
-      const project = require(id);
+      const project = changes.defaultBranch === undefined ? require(id) : getRepository(id);
       if (changes.defaultBranch !== undefined) {
         if (!(await branchExists(project.repoPath, changes.defaultBranch))) {
           throw new AppError(ErrorCode.GitBaseBranchNotFound, 'Branch does not exist', {
@@ -371,6 +396,8 @@ export function createProjectsService({
       return detail(require(id));
     },
 
+    // 确认远端操作只需解析实际仓库和凭据来源，无需取出令牌。
+    hostingTarget: (id: string) => resolveHosting(require(id)),
     findHosting,
 
     /** The project's platform signed in (D155); HOSTING_NOT_CONFIGURED when it has no token, own or global. */

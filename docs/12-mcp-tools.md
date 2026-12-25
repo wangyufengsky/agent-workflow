@@ -52,6 +52,9 @@
 - skill（41）：`skills.paths` 指向应用自带的 skill 目录（`AppConfig.skillsDir`，打包后在 `Resources/skills/`，源码运行时在 `packages/builtin/skills/`）。每个 agent 的权限加 `skill` 白名单，由 `opencode.config.ts` 的 `AGENT_SKILLS` / `ASSISTANT_SKILLS` 生成：有 skill 时为 `{ "*": "deny", "<skill>": "allow", … }`（拒绝全部的规则在最前），没有时为 `"deny"`（opencode 去掉 `skill` 工具）；桌宠的 `"*": "deny"` 已包含它。启动 opencode 时始终设 `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`（D207），用户与项目的 `.claude/skills`、`.agents/skills` 不被扫描。
 - ripgrep（D213）：opencode 的 `skill`、`grep`、`glob` 工具调用 rg，找不到时从 GitHub 下载。打包后的应用把自带的 `Resources/ripgrep/` 追加到 opencode 的 `PATH` 末尾（`AppConfig.ripgrepDir`，由 `AW_RIPGREP_DIR` 传入；Windows 上沿用原有的 `Path` 变量名，`platform.ts` 的 `pathAppending`），用户自己装的 rg 仍然优先。
 - 每个 agent 的权限 deny 另一套 MCP 的工具（`agent-workflow-app_*` / `agent-workflow_*`）：opencode 去掉被整体 deny 的工具，执行任务的会话看不到几十个助手工具，助手也看不到执行工具；即使调用了，归属也会失败（12 §3、15 §2）。
+- 执行 MCP 的 `tools/list` 和工具页展示完整目录。新建任务节点与专员会话时，后端按执行注册表的尝试类型、将启动的角色、功能测试阶段和浏览器提交要求，在原会话权限之后逐项拒绝无权调用的 `agent-workflow_<name>`。不改原生工具、外部 MCP 或角色已有的拒绝项。收到调用后仍按真实会话、当前尝试状态、角色和业务范围重新校验。工具定义可见并不代表通过业务授权。
+- OpenCode 1.19.0 的 `session.update({ permission })` 会追加规则。恢复旧会话时只补缺少的执行工具限制，问题续答保留原生审批规则。知识追问按本轮来源和离线设置同步网络权限，避免反复写入 Bash 白名单。不要用 `promptAsync.tools` 替代会话权限，它会覆盖已保存的命令和路径限制。
+- PPT 的大纲与逐页生成沿用同一会话。两项提交定义同时可见，服务端只接受当前阶段的提交，另一个返回 `MCP_TOOL_NOT_ALLOWED`。计量同时记录当前可用定义和多传的一项受限定义。浏览器报告与清单核验分别在不同节点会话中运行，只展示各自的提交工具。
 - agent 只放不随设置变化的权限；**bash 规则在 `session.create` 时以会话级 `permission` 规则集传入**（D35，`sessionPermissionRules`），格式 `[{ permission: 'bash', pattern, action }]`。opencode 取**最后一条**匹配的规则，所以兜底的 `*` 放在最前。
 - 原生 `question` 工具禁用，提问只走 MCP `ask_user`（D36）。
 - **bash 规则集**（`shared/constants/opencode.ts`：planner 与 reviewer 用 `readonlyBashRules(checkCommands, allowedBash)`，executor 按 `ai.bashPolicy` 用 `BASH_PERMISSION_PRESETS`；`allowedBash` 是项目中「总是允许」记下的模式，D101）：
@@ -77,7 +80,7 @@
   - `ai.bashPolicy = ask`：不带检查命令的只读规则（第 1–3、4a、5、6、8 步）。
   - **项目级「总是允许」**（D101）：opencode 的「总是允许」只对当前会话生效，且按它的命令前缀表放得很宽（`unzip -l x.jar` → `unzip *`）。用户在「需要你处理」中对 bash 请求选「总是允许」时，后端在回复 opencode 之外，把请求的每条子命令按「程序 + 开头的选项（到第一个不以 `-` 开头的参数为止）+ ` *`」记到该尝试所属项目（`attempts.project_id`）的 `project_bash_rules`（`projectBashPatterns`：`unzip -l x.jar` → `unzip -l *`、`./scripts/mvn.sh -q test 2>&1` → `./scripts/mvn.sh -q *`、`javap -p -cp "$JAR" Foo` → `javap -p -cp *`、`make` → `make *`），所以批准列表不等于批准解压。Git（模型不写 Git，12 §1）与前置变量赋值（`PATH=… mvn -v`，D64）的子命令不记，只留在 opencode 的会话里。项目之后新建的只读会话（规划、评审、研究员、PPT 写作者，以及 `ask` 策略的执行者）带上这些模式（第 4a、6 步）；研究员与 PPT 写作者在项目主仓库中运行（D69），这正是模式要窄的原因。`auto` 策略的执行者本来就放行 Git 以外的命令，规则不变。已在运行的会话不受撤销影响（D35）。没有项目的调试运行不记。
 - 知识研究员（v1.1，18 §5.1）的会话级规则：不带检查命令的 `readonlyBashRules()`；对话打开网络检索时末尾再加 `webfetch *` 与 `websearch *` allow（离线环境只加 `webfetch *`，D168）（agent 规则在前、会话规则在后，最后匹配生效；被整体 deny 的工具不出现在工具列表中，见 §8）。会话目录为项目主仓库，不建 worktree。
-- PPT 写作者（v1.2，23 §7.1）的会话级规则：不带检查命令的 `readonlyBashRules()`，没有网络；会话目录为项目仓库，没有项目时为 `<数据目录>/ppt/blank/`。
+- PPT 写作者（v1.2，23 §7.1）的会话级规则：不带检查命令的 `readonlyBashRules()`，没有网络；会话目录为文稿绑定的代码工作区或项目仓库，没有项目且未绑定工作区时为 `<数据目录>/ppt/blank/`。
 - 项目设计使用 `aw-designer`（44 §7.1）。原生工具限于读文件、路径查找、搜索和会话只读 Bash 规则，不读取项目已保存的 Bash 授权。执行 MCP 允许对应阶段的提交工具、当前设计范围内的 `list_design_files` 和 `read_design_section`、`report_progress` 和当前物理会话的 `recall`。生成、重写章节时还可用 `get_submission_guide` 查询章节提交示例与本次尝试最近的退回原因。内置 `data-explorer` 模板生成或修订章节时，若项目已关联数据库，还可用 `db_list_connections` 和 `db_describe` 核验表、列和索引，权限按实际尝试和当前项目关联核对。直接调用其他内置执行 MCP 工具返回 `MCP_TOOL_NOT_ALLOWED`。用户配置的外部 MCP 依照 OpenCode 的项目及全局权限提供给设计会话。
 - 角色差异不靠多个 agent：会话使用角色的 `base_agent` 对应的 agent（与尝试类型无关：只读的「代码审查」步骤以 reviewer 身份执行 `execute` 尝试，用 `submit_result` 提交报告），角色提示词通过每次 prompt 的 `system` 字段追加，模型通过 prompt 的 `model` 字段指定。因此修改角色无需重启 opencode。评审检查（`review` 尝试）固定使用内置 `reviewer` 角色。
 - **应用助手**（15 §2）：会话 bash 规则统一 `*: ask`，不继承任务的只读命令自动放行；真实 opencode 1.19 的 `head` / `rg` 等命令可能不检查 `external_directory`。原生 `task` 子代理禁用，因为不完整继承父助手权限；应用 `tasks_create` 仍按操作清单的确认策略执行。
@@ -155,7 +158,11 @@ MCP 连接在 opencode 内是全局的，请求头无法区分会话，因此：
 
 OpenCode 1.19.0 的消息转换钩子只修改本次发给模型的副本。先从当前模型窗口减去输出预留（最多 32,000）和压缩预留（窗口的 15%，最多 20,000），再与输入上限的 90% 取较小值，保留 8,000 tokens 的下限。输入上限取模型声明的正数 `limit.input` 与窗口扣除输出预留后的较小值。缺少限制时采用窗口 128,000、输出 8,192。
 
-每次请求前，包括工具返回后的续跑，都检查当前投影。已交接时仅使用摘要发布后完成的普通回复账单，含缓存读写。能匹配上次发送的模型、消息与摘要边界时，按校准后的字节比例将新增内容和本次裁剪的差量加到账单上，图片单独计数。缺少有效账单或裁剪后无法匹配上次投影时，按当前投影每 4 字节约一个 token 估算。裁剪后仍达到可用上限时，请求等待同步压缩。
+预算、压缩、Skill 和详情共用同一份可见工具计量。应用 MCP 从当前会话的直连定义计算，执行 MCP 按本次尝试的可用工具筛选。与物理会话和角色规则取交集后，按定义版本与排序后的名称缓存。部分专员的执行权限由应用在调用时检查，模型仍可能收到受限定义。单列这些项的传输增量，以完整定义数组减去可用数组计算，不改变执行权限。原生、应用和外部定义合计时按一个 JSON 数组统计括号与分隔符。系统注入的会话参数不属于输入定义。工具结果、历史说明和已加载的正文按实际所在的消息计入一次。
+
+原生目录取自 OpenCode 的 `tool.list`，按目录与模型缓存各工具大小并逐次筛选，排除只接收错误调用的 `invalid`。原生和协议包装以受控 OpenAI 兼容请求估算。外部 MCP 保持原生直连，开发会话只读取本轮授权已解析的定义大小。预算不会再次连接服务或请求外部清单。撤权、断连和角色变化后不沿用旧授权的字节数。外部定义不明时，已有匹配账单可按相邻差分估计，无样本时标记缺失。真实账单与估算分开保留。
+
+每次请求前，包括工具返回后的续跑，都检查当前投影。已交接时仅使用摘要发布后完成的普通回复账单，含缓存读写。能匹配上次发送的模型、消息与摘要边界时，按校准后的字节比例将新增内容、本次裁剪和工具集合变化的差量加到账单上，图片单独计数。缺少有效账单或裁剪后无法匹配上次投影时，按当前投影、系统字段和可见定义估算，默认每 4 字节约一个 token。固定定义与系统字段本身已达到预留上限时，仅用可压缩历史判断是否提前交接，避免因固定成本反复压缩同一摘要。模型实际拒绝输入时沿用超窗恢复。已有可交接历史且裁剪后仍达到可用上限时，请求等待同步压缩。
 
 1. 倒序处理已完成的工具结果，跳过最近两轮、技能、规则读取和不支持回查的带附件结果。保护较新的 40% 窗口（最多 40,000 tokens），可释放量达到 20%（最多 20,000）或已溢出时裁剪旧输出。具有 `recall` 权限时保留工具名和 messageId、partId 指针，仍按当前会话权限回查。
 2. 近期原文目标为可用窗口的 25%，最多 15,000 tokens。一次调用及其结果随完整消息移动。超长单轮先清理最后一步之前的普通工具输出，仍超过 60% 时可推进到最后一步之前。手动压缩保留最近一轮，只有一轮时交接到最新已完成消息。
@@ -396,6 +403,7 @@ type HandoffOutput = {
 
 只用于 `research` 尝试（知识问答，18 §5–§6）。输入：`{ answer: string; citations: Array<{ type: 'file'; path; start_line; end_line } | { type: 'design'; designId; sectionId; contentVersion; excerpt } | { type: 'database'; connection; database?; sql } | { type: 'web'; url; title? }> }`（`answer` 为 Markdown，用 `[n]` 标注引用，n 为 citations 中的位置，从 1 起）。
 行为：后端校验每处引用与每个标注（18 §6.2）：通过 → 写入这一轮的回答与引用（文件和设计引用保存原摘录）并使尝试 `succeeded`；不通过 → `KNOWLEDGE_CITATION_INVALID`，`details.problems[]` 每项带子码、编号与 hint，什么都不写。
+文件引用依据研究尝试的工作目录校验。复查原文沿用问答创建时指定的工作区，工作区失效后只保留历史摘录。
 设计引用须启用项目设计来源，且同一问答会话通过 `read_design_section` 读取过所引版本的完整摘录。
 输出：`{ accepted: true }`
 错误：`KNOWLEDGE_CITATION_INVALID`、`VALIDATION_FAILED`、`MCP_RESULT_ALREADY_SUBMITTED`。
@@ -418,6 +426,8 @@ type HandoffOutput = {
 
 只用于 `git_review` 尝试（Git 工作台的 AI 审查，27 §4.4）。输入：`{ summary: string; findings: Array<{ severity: 'blocker' | 'major' | 'minor'; category: 'correctness' | 'security' | 'performance' | 'maintainability' | 'tests'; path: string; line?: number; end_line?: number; side?: 'new' | 'old'; title: string; description: string; suggestion?: string }> }`（最多 `GIT_REVIEW_FINDINGS_MAX` 个，可以为空）。
 行为：每个问题的文件须在审查开始时记录的改动清单中，行号须在所指版本（`new` 为审查的终点或工作区，`old` 为起点）的文件里；不通过 → `GIT_REVIEW_FINDINGS_INVALID`，`details.problems[]`（08 §5.6，每项带 `index` 与 hint）与 `details.files`；通过 → 写入审查的结论与问题，尝试 `succeeded`，发 `git_review.updated`。
+未提交审查的 `new` 指启动时选定的工作树。服务端按尝试中的目录和报告的工作区身份、分支与基准复核，行号核验拒绝经符号链接越出该目录。旧侧按冻结的起点读取。专员无需提供项目路径或工作区 ID。
+
 附加字段均可省略。每项 finding 可用 `affectedImpactIds` 引用同一份报告的影响项。问题 ID 与初始处置状态由服务端生成。
 
 | 字段 | 行为 |
@@ -632,7 +642,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 ## 项目设计执行工具
 
-`aw-designer` 通过扫描清单分析现有项目，运行在项目目录中；会话采用只读命令规则，关闭原生编辑、网页抓取、
+`aw-designer` 通过扫描清单分析现有项目。普通生成、修订和复审在该设计选定的工作区或项目仓库运行，增量更新在启动时冻结的目录运行。会话采用只读命令规则，关闭原生编辑、网页抓取、
 子任务和应用助手工具。设置中「自己的 MCP 工具」沿用 OpenCode 的权限，AICoding 可在原会话执行开始与完成命令。进展沿用 `report_progress`。协议和各阶段提示词随内置资源分发。
 
 | 工具 | 允许的尝试 | 成功结果 |
@@ -740,3 +750,49 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 ### 工作区服务重连后的工具归属（54 S4）
 
 原有授权保留原始服务名与工具名。Build 每轮组装权限时只解析仍连接的授权，按实际完整名称检查可能冲突的已连接服务。连接变化后重新读取对应清单，正常清单按目录复用。只有工具仍属于原服务且名称唯一时才发送允许规则。冲突或清单失败时仅暂停归属不明的名称，工作台显示双方或无法检查的服务。排除冲突后下一轮沿用原授权，不新增授权步骤。原生会话已经发出的本轮请求不重放。
+
+### 主会话按角色准入（57 U1）
+
+每轮根据实际角色重设原生规则，助手 MCP 每次调用还检查当前登记目录、基础角色与委派上限。隔离工作区的 Git 检出操作与未提交审查由已登记的工作区定位，工作台的显式主目录和固定版本仍可用。对应迁移进度见 [57 实施记录](design/unified-main-agent/implementation.md)。
+
+## 项目与对象的目录（57C）
+
+项目 ID 可查询保留的信息，但不能作为任务树、助手隔离树或临时检出的别名。读取实际代码、发现模块、试跑、查看任务差异或交付时须经原领域服务核对目录。发现来源失效后停止，沿原对象查询历史，不更换项目重试。
+
+## Git 目标与批准（57C）
+
+仅声明 `projectContext` 的操作可以省略对应的 AW 项目 ID。依赖检出的 16 项操作见 [11 §8](11-api.md#8-git-工作台27)。同项目继承当前工作区，另选时传 `checkout`。无绑定且有隔离候选时使用 `worktrees_list`，不可传入路径或任务 ID。子会话不能借显式选择跳出委派范围。
+
+确认保存补齐后的业务参数和仅服务端持有的复核依据。提交核对索引，交付核对相关引用、策略和目的地，清理核对任务树清单。主目录放行记录不扩展到隔离目录，跨检出写入另行确认。旧卡保留原主目录语义。
+
+## 主会话按需发现和执行（57 U2b）
+
+`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。试点迁移 `gitReviews_list`、`gitReviews_get`、`gitReviews_start`、`gitReviews_stop`。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
+
+| 入口 | 允许的参数 | 结果 |
+| --- | --- | --- |
+| `app_tools` | 严格对象 `{action:"search",query:string}`，空查询列主题 | 当前范围的 `items`，每项有名称和说明。需要缩小范围时有 `narrow:true` |
+| `app_tools` | `{action:"describe",query:string}`，主题、内置方法或工具名 | `guide` 与按需工具的 `tools`，逐项含原 `name`、完整 `inputSchema`，说明视预算提供。可见直连项仅在 `direct` 中列名。超出预算按主题收窄，单项仍放不下则明确失败 |
+| `app_call` | `{name:string,args:object}`，每次一个精确的业务短名 | 原业务值与确认、错误、文件、媒体或异步回执。允许首次或跨轮直接调用已知参数，不要求先取定义 |
+
+例如 `{"action":"describe","query":"git-review"}` 可取回审查说明。同项目对话用 `{"name":"gitReviews_list","args":{}}` 实时查询历史。用 `{"name":"gitReviews_start","args":{"target":{"kind":"worktree"}}}` 审查当前工作区，明确选择另一处时在 target 内传 workspaceId 或 main。嵌套字段拼写错误必须拒绝，不得丢失后改到主目录。
+
+桥接插件只向外层注入原生会话与稳定调用 ID。服务端从活动回合确定主体，对外层、内层、祖先委派、项目和工作区分别复核。拒绝递归、伪造元参数、前缀别名、已迁移的原直接入口和反向包装的直连工具。超出角色范围不返回目标定义。已授权的按需参数错误返回 `VALIDATION_FAILED`、`details.issues` 和该操作的 `details.inputSchema`。风险和“总是允许”只使用原 operation ID。审查开始保留逐次批准语义，取消不启动任何专员。
+
+同一活动回合中会话、调用 ID、业务名和解析后参数匹配时复用同一结果，参数改变则拒绝。同参数不同 ID 不合并。投影以 MCP 实际接收为依据，将原生事件与真实业务调用关联后再写转录，保留原始调用 ID。未获核实的外层事件只显示失败。读取旧历史、断线补报、恢复原生协议或压缩均不会重新运行原业务。
+
+委派子会话的审查列表限定到获准项目。项目版本报告按项目读取，未提交报告还要匹配工作区。直接传其他作用域的 `reviewId` 不授予查看或停止权限，批准时再次核实。普通对话仍可通过报告 ID 查看已保存成果。
+
+同一原生调用进入执行链前，以应用会话、原生会话和调用号占用唯一键。同一活跃回合内同名同参共享原结果，异名或异参拒绝。跨回合或重启的旧调用号不执行，业务状态仍由原确认和对象提供。事件丢失不意味着可以重做。
+
+## 主会话发起专业工作（57C）
+
+`knowledge_ask`、`designs_create`、`designs_listTemplates`、`decks_create` 在需要代码时共用 `workspaceId` 或 `main: true`。同项目默认补当前工作区，没有当前工作区且有多项可选时需要明确选择。任务、产物、问答、设计、审查资料可决定 PPT 的项目归属，审批前解析归属，批准后按原对象读取快照。纯文本、文件、网页文稿不凭对话环境获得项目代码。助手只能在已授权范围内使用资料，不能用原对象的 ID 改换原对象的代码来源。
+
+### 委派业务对象
+
+子会话只能按获准项目列举、读取或操作业务对象。项目集合、批量动作、待办、统计与专业资料遵守同一归属判断，分页和聚合先筛选。单纯引用冻结材料校验来源对象，继续运行和现场文件证据还要复核工作区和权限上限。无项目文稿只认本会话创建关联。共享数据库连接可按项目授权读取，管理共享连接需回到数据库页。
+
+新增项目目录、初始化 Git 及其预检不能借用委派的目录权限。委派中的任务启动、项目变更、角色与工作流定义修改、系统设置修改和已有专业对象写操作逐次确认，不接受永久放行。创建草稿和首次文稿创建仍按原风险与权限规则处理。
+
+`knowledge_followUp` 沿用原线程的资料、模型配置和审批模式。不能借原件获得当前会话没有的授权。绑定项目后只在同一项目发起追问。委派还要核对原工作区。知识页仍按自己的权限设置处理。

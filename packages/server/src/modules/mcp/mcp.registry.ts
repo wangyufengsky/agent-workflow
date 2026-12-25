@@ -64,6 +64,7 @@ const COMMON_HINTS: Partial<Record<ErrorCode, string>> = {
 export type ToolRegistry = {
   list(): Tool[];
   permits(name: McpToolName, attempt: AttemptDTO): boolean;
+  hidden(attempt: AttemptDTO, agent?: string): ReadonlySet<McpToolName>;
   /** What the MCP tools page shows (11 §10). */
   info(): McpToolInfo[];
   call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult>;
@@ -110,23 +111,27 @@ export function createToolRegistry(
     return attempt;
   }
 
-  function restriction(tool: McpToolDefinition, attempt: AttemptDTO): AppError | undefined {
+  // 首次绑定时尚未建立 live 会话。使用即将启动的实际 Agent，工具调用仍按当前 live 归属校验。
+  function scope(attempt: AttemptDTO, agent = attempts.liveAgentOf(attempt.id)) {
+    return { agent, phase: functionalPhase(attempt), testSubmit: browserTestSubmit(attempt) };
+  }
+
+  function restriction(
+    tool: McpToolDefinition,
+    attempt: AttemptDTO,
+    { agent, phase, testSubmit } = scope(attempt),
+  ): AppError | undefined {
     // 这里只按尝试类型过滤；设计元数据工具的处理器再验证实际设计运行、模板和连接范围。
     if (isDesignAttemptKind(attempt.kind) && !designAttemptTools(attempt.kind, true).includes(tool.name))
       return new AppError(ErrorCode.McpToolNotAllowed, 'This project design attempt can only use its declared tools');
-    if (
-      attempts.liveAgentOf(attempt.id) === OPENCODE_AGENT_NAME[SessionAgent.DatabaseAnalyst] &&
-      !DATABASE_ANALYST_TOOLS.includes(tool.name)
-    )
+    if (agent === OPENCODE_AGENT_NAME[SessionAgent.DatabaseAnalyst] && !DATABASE_ANALYST_TOOLS.includes(tool.name))
       return new AppError(ErrorCode.McpToolNotAllowed, 'This database analysis step can only use its declared tools');
-    const phase = functionalPhase(attempt);
     if (phase !== undefined && isFunctionalTestNode(phase) && !functionalTestTools(phase).includes(tool.name)) {
       return new AppError(ErrorCode.McpToolNotAllowed, 'This functional test step can only use its declared tools');
     }
     if (tool.name.startsWith('test_') && (phase === undefined || !isFunctionalTestNode(phase))) {
       return new AppError(ErrorCode.McpToolNotAllowed, 'Only functional test steps can use this tool');
     }
-    const testSubmit = browserTestSubmit(attempt);
     if (tool.name === McpToolName.BrowserSubmitReport && testSubmit !== tool.name) {
       return new AppError(ErrorCode.McpToolNotAllowed, 'This tool is only for the browser test report step');
     }
@@ -148,6 +153,10 @@ export function createToolRegistry(
     return undefined;
   }
 
+  function permits(tool: McpToolDefinition, attempt: AttemptDTO, current = scope(attempt)) {
+    return tool.allowedKinds.includes(attempt.kind) && restriction(tool, attempt, current) === undefined;
+  }
+
   function errorResult(info: ErrorInfo, hint: string | undefined, guide?: unknown): CallToolResult {
     return {
       isError: true,
@@ -161,9 +170,14 @@ export function createToolRegistry(
   }
 
   return {
+    hidden(attempt, agent) {
+      const current = scope(attempt, agent);
+      // 节点与浏览器提交口径每次投影仅查一次，后续调用仍逐次授权。
+      return new Set(tools.filter((t) => !permits(t, attempt, current)).map((t) => t.name));
+    },
     permits(name, attempt) {
       const tool = tools.find((t) => t.name === name);
-      return tool !== undefined && restriction(tool, attempt) === undefined;
+      return tool !== undefined && permits(tool, attempt);
     },
     list: () =>
       tools.map((t) =>

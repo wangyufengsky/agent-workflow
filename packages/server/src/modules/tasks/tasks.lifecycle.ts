@@ -30,6 +30,7 @@ import {
   type PlanDTO,
   type PlanGraph,
   PlanSource,
+  type ProjectDTO,
   planEditRules,
   type SubmitPlanInput,
   SYSTEM_COMPARE_WORKFLOW_KEY,
@@ -215,7 +216,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
 
   async function resolveComparison(task: Task, repoPath: string) {
     if (task.oldProjectId === null) return {};
-    const oldProject = projects.getRecord(task.oldProjectId);
+    const oldProject = projects.getRepository(task.oldProjectId);
     const { oldRef, baseCommit, oldCommit } = task;
     if (baseCommit !== null && oldCommit !== null) {
       return { startPoint: baseCommit, snapshot: { repoPath: oldProject.repoPath, commit: oldCommit } };
@@ -266,9 +267,10 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
   /** `preparing`: branch and worktree (09 §6), then the next phase. Also resumes a preparation cut short. */
   async function prepare(taskId: string, recovering: boolean, performanceSignal?: AbortSignal): Promise<void> {
     const task = get(taskId);
-    const project = projects.getRecord(task.projectId);
+    let project: ProjectDTO;
     let worktree: Worktree;
     try {
+      project = projects.getRepository(task.projectId);
       const comparison = await resolveComparison(task, project.repoPath);
       performanceSignal?.throwIfAborted();
       if (get(taskId).status !== TaskStatus.Preparing) return;
@@ -303,7 +305,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       // A merge task starts at its source with the base branch merged in, conflicts left for its step (27 §3.6). A
       // preparation resumed after a restart may find the merge already under way.
       if (task.mergeSource !== null && !(await hasMergeHead(worktree.path))) {
-        await mergeIntoWorktree(locks, project.repoPath, worktree.path, task.baseBranch);
+        await mergeIntoWorktree(locks, project.repoPath, worktree.path, task.mergeTargetCommit ?? task.baseBranch);
       }
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
@@ -388,7 +390,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       >,
     ): Promise<string> {
       assertTestTarget(input);
-      const project = projects.getRecord(input.projectId);
+      const project = projects.getRepository(input.projectId);
       // System workflows are started by the app only (27 §3.6).
       const workflow = workflows.get(input.workflowId);
       if (workflow.kind === WorkflowKind.System) {
@@ -401,7 +403,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         throw new AppError(ErrorCode.ValidationFailed, 'A comparison task needs an old project');
       }
       if (input.comparison !== undefined) {
-        const oldProject = projects.getRecord(input.comparison.oldProjectId);
+        const oldProject = projects.getRepository(input.comparison.oldProjectId);
         if (oldProject.id === project.id) {
           throw new AppError(ErrorCode.ValidationFailed, 'A comparison task needs two different projects');
         }
@@ -422,7 +424,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         browserCase?: BrowserCase;
         transfer?: { baseCommit: string; skills: import('@aw/shared').SkillSnapshot[] };
         testStartCommit?: string;
-        mergeSource?: string;
+        merge?: { sourceCommit: string; targetCommit: string };
         initialRequirementIds?: boolean;
       },
     ): string {
@@ -485,7 +487,8 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
             ...(oldProject === null
               ? {}
               : { oldProjectId: oldProject.id, oldRef: input.comparison?.oldRef ?? oldProject.defaultBranch }),
-            mergeSource: input.mergeSource ?? null,
+            mergeSource: input.merge?.sourceCommit ?? null,
+            mergeTargetCommit: input.merge?.targetCommit ?? null,
             checkpoints,
             createdAt: now,
             updatedAt: now,
@@ -731,9 +734,9 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       }
       const worktree = worktrees.findByTask(taskId);
       if (worktree?.status === WorktreeStatus.Ready) {
-        const { repoPath } = projects.getRecord(task.projectId);
         try {
           await attempts.waitForEndCommands(taskId);
+          const { repoPath } = projects.getRepository(task.projectId);
           await worktrees.remove(worktree, { repoPath, deleteBranch: !keepBranch });
         } catch (err) {
           // The task is cancelled either way; the failure stays on the worktree (status error) for the Git console.

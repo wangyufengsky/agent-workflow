@@ -8,6 +8,8 @@ export const knowledgeConversationsTable = sqliteTable(
   'knowledge_conversations',
   {
     id: text('id').primaryKey(),
+    /** 代码来源不随工作区释放置空，防止历史对象回退到项目主目录。 */
+    workspaceId: text('workspace_id'),
     projectId: text('project_id')
       .notNull()
       .references(() => projectsTable.id, { onDelete: 'cascade' }),
@@ -34,6 +36,7 @@ export const knowledgeTurnsTable = sqliteTable(
       .references(() => knowledgeConversationsTable.id, { onDelete: 'cascade' }),
     seq: integer('seq').notNull(),
     question: text('question').notNull(),
+    codeLocation: text('code_location'),
     attemptId: text('attempt_id')
       .notNull()
       .references(() => attemptsTable.id),

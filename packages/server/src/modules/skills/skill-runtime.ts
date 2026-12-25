@@ -30,6 +30,11 @@ type SkillUseContext = {
 type ScriptAccess = {
   mode: PermissionMode;
   grants: Set<string>;
+  /** 用户确认和准备包副本期间，工作区或权限可能已变。启动前同步复核。 */
+  verifyExecution?(): void;
+  /** 仅包脚本会拿到真实工作目录。Excel 动作使用临时输入输出。 */
+  acquireWrite?(): () => void;
+  outputIdentity?: string;
   watchOutputs?(): () => void;
   expire(permissionId: string): void;
   ask(request: { permissionId: string; permission: string; patterns: string[] }): void;
@@ -38,7 +43,7 @@ type ScriptAccess = {
 /** 固定本轮可见版本。工具参数只能选名字，不能指定其他目录、版本或会话。 */
 export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsService) {
   const loaded = new Set(skills.filter((skill) => !skill.automatic).map((skill) => skill.id));
-  const pending = new Map<string, (reply: PermissionDecision) => void>();
+  const pending = new Map<string, (reply: PermissionDecision) => AppError | undefined>();
   function select(name: string | undefined, context: SkillUseContext) {
     context.signal.throwIfAborted();
     const skill = skills.find((item) => item.name === name);
@@ -58,11 +63,14 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
   ) {
     const { access, signal } = context;
     if (!access) throw new AppError(ErrorCode.McpToolNotAllowed, 'This role cannot run scripts');
-    const key = grantKey({ permission: SKILL_PERMISSION, patterns: [skill.id, ...request.patterns] });
+    // 相同路径可以指向重建后的另一目录，原授权仍只属于原会话产物目录。
+    const scope = access.outputIdentity ? [access.outputIdentity] : [];
+    const key = grantKey({ permission: SKILL_PERMISSION, patterns: [skill.id, ...scope, ...request.patterns] });
     const decision = await decidePermission(access.mode, () =>
       access.grants.has(key) ? { reply: PermissionDecision.Once } : {},
     );
     signal.throwIfAborted();
+    let remember = false;
     if (!decision.reply) {
       const { promise, resolve, reject } = Promise.withResolvers<PermissionDecision>();
       const cancel = () => {
@@ -71,19 +79,38 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
         reject(new AppError(ErrorCode.PermissionRequestExpired, 'Skill execution cancelled'));
       };
       pending.set(request.permissionId, (reply) => {
-        if (reply === PermissionDecision.Always) access.grants.add(key);
+        // 批准时已失效则向工具和审批方返回同一错误。复制包后仍需在启动前复核。
+        if (reply !== PermissionDecision.Reject) {
+          try {
+            access.verifyExecution?.();
+          } catch (error) {
+            if (!(error instanceof AppError)) throw error;
+            reject(error);
+            return error;
+          }
+        }
         resolve(reply);
       });
       signal.addEventListener('abort', cancel, { once: true });
       try {
         access.ask(request);
-        if ((await promise) === PermissionDecision.Reject)
+        const reply = await promise;
+        if (reply === PermissionDecision.Reject)
           throw new AppError(ErrorCode.McpToolNotAllowed, 'User declined script execution');
+        remember = reply === PermissionDecision.Always;
       } finally {
         signal.removeEventListener('abort', cancel);
         pending.delete(request.permissionId);
       }
     }
+    // 失效审批不能在会话中留下「总是允许」。任务节点沿用自己的创建时快照。
+    return (acquireWrite?: ScriptAccess['acquireWrite']) => {
+      signal.throwIfAborted();
+      access.verifyExecution?.();
+      const release = acquireWrite?.();
+      if (remember) access.grants.add(key);
+      return release;
+    };
   }
 
   return {
@@ -93,16 +120,23 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
         library,
         context.signal,
         (name) => select(name, context),
-        (skill, patterns) =>
-          authorize(skill, context, { permissionId: randomUUID(), permission: SKILL_PERMISSION, patterns }),
+        async (skill, patterns) => {
+          const verify = await authorize(skill, context, {
+            permissionId: randomUUID(),
+            permission: SKILL_PERMISSION,
+            patterns,
+          });
+          verify();
+        },
       );
     },
     prompt: skills.length ? library.prompt.bind(library, skills) : undefined,
     reply(id: string, reply: PermissionDecision) {
       const answer = pending.get(id);
       if (!answer) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
+      const problem = answer(reply);
       pending.delete(id);
-      answer(reply);
+      return problem;
     },
     async use(input: UserSkillInput, context: SkillUseContext) {
       const { directory, outputDirectory, signal, access } = context;
@@ -153,10 +187,12 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
             : `工作目录：包副本 · 输入：${directory} · 输出：${outputDirectory}`,
         ],
       };
-      await authorize(skill, context, request);
+      const verify = await authorize(skill, context, request);
       const copy = await mkdtemp(join(tmpdir(), 'aw-skill-'));
+      let release: (() => void) | undefined;
       try {
         await cp(library.directory(skill), copy, { recursive: true });
+        release = verify(access.acquireWrite);
         const publishOutputs = access.watchOutputs?.();
         const result = await execa(interpreter, [join(copy, input.path), ...args], {
           cwd: copy,
@@ -176,6 +212,7 @@ export function createSkillRuntime(skills: SkillSnapshot[], library: SkillsServi
         publishOutputs?.();
         return { name, version, outputDirectory, stdout: result.stdout, stderr: result.stderr };
       } finally {
+        release?.();
         await rm(copy, { recursive: true, force: true });
       }
     },
