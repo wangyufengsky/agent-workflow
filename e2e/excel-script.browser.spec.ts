@@ -27,6 +27,18 @@ async function wideSheet(page: Page, name: string, code: string) {
   return id;
 }
 
+// 对话文件分两次读取工作簿信息和选中工作表。逐次等待对应内容，再核对结果单元格。
+async function wideSheetPreview(page: Page, name: string) {
+  const dialog = page.getByRole('dialog', { name });
+  const worker = { timeout: OFFICE_WORKER_TIMEOUT_MS };
+  await expect(dialog.getByRole('tab', { name: '明细', selected: true })).toBeVisible(worker);
+  const rows = dialog.getByRole('tabpanel', { name: '明细' });
+  await expect(rows).toContainText('AC1 = 来源', worker);
+  await expect(rows).toContainText('BD1 = 目标');
+  await expect(rows).toContainText('EF1 = 结果');
+  return dialog;
+}
+
 test('宽表按 AC 和 BD 比较写 EF，首轮隐私选择生效，下载并用保存的 Skill 处理另一份表', async ({
   page,
   request,
@@ -75,7 +87,7 @@ test('宽表按 AC 和 BD 比较写 EF，首轮隐私选择生效，下载并用
   await expect(details).toContainText('写入 2 个单元格', { timeout: 2 * OFFICE_WORKER_TIMEOUT_MS });
   const card = page.getByRole('region', { name: '助手生成的文件' });
   await card.getByRole('button', { name: '预览', exact: true }).click();
-  const preview = page.getByRole('dialog', { name: '核对.xlsx' });
+  const preview = await wideSheetPreview(page, '核对.xlsx');
   for (const cell of ['EF2 = 差异', 'EF3 = 保留', 'EF4 = 匹配']) await expect(preview).toContainText(cell);
   await preview.getByRole('button', { name: '关闭' }).click();
   const download = page.waitForEvent('download');
@@ -122,7 +134,7 @@ test('宽表按 AC 和 BD 比较写 EF，首轮隐私选择生效，下载并用
     const latest = card.filter({ hasText: '复用.xlsx' });
     await expect(latest).toContainText('写入 2 个单元格', { timeout: 2 * OFFICE_WORKER_TIMEOUT_MS });
     await latest.getByRole('button', { name: '预览', exact: true }).click();
-    const secondPreview = page.getByRole('dialog', { name: '复用.xlsx' });
+    const secondPreview = await wideSheetPreview(page, '复用.xlsx');
     await expect(secondPreview).toContainText('EF2 = 相同');
     await expect(secondPreview).toContainText('EF4 = 相同');
     await page.screenshot({ path: info.outputPath('wide-sheet.png') });
