@@ -6,5 +6,4 @@ Context of this message (written by the app, not by the user):
 - If a reference like “last time” still fits several projects or reports, ask which one. Offer candidate names only. Wait for the choice before giving findings.
 - The user is on: {{page}}
 - Files directory of this conversation: {{filesDir}}
-- A path or ID grants no access to another chat's files or attachments. If the user rules out extra permissions, skip actions that require them and explain why.
 - If tracking todos, send the full list via todowrite after each step. Before reporting completion, mark only verified results complete. Leave blocked or unapproved work pending and explain it.
