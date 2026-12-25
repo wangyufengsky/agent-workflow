@@ -29,6 +29,7 @@ import {
   McpToolName,
   type NodeDetailDTO,
   NodeKind,
+  NodeStatus,
   PERF_DIAGNOSE_WORKFLOW_KEY,
   type PermissionMode,
   type PlanDTO,
@@ -42,7 +43,6 @@ import {
   type StartAgentsMdTaskRequest,
   type SubmitResultInput,
   SYSTEM_COMPARE_WORKFLOW_KEY,
-  TASK_CODE_REVIEW_NODE_KEY,
   TASK_STATUSES,
   type TaskCodeReviewInput,
   type TaskDetailDTO,
@@ -177,21 +177,28 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
         (artifacts.visibleVersions(id).length > 0 ||
           task.status === TaskStatus.Preparing ||
           task.status === TaskStatus.Running));
-    const reviewResult = isTaskCodeReview(workflow)
-      ? latestFinishedCodeReview(nodes.listByTask(id))?.result
-      : undefined;
+    const activeAttempts = attempts.listActive(id);
+    const reviewSteps = isTaskCodeReview(workflow) ? nodes.listByTask(id) : undefined;
+    const reviewResult = reviewSteps && latestFinishedCodeReview(reviewSteps)?.result;
+    const currentReview = reviewSteps?.findLast(isCodeReviewStep);
     const proposal = isDesignProposalWorkflow(workflow);
-    const reportNode =
-      proposal || isTaskCodeReview(workflow)
-        ? summaries.findLast(
-            (n) => n.key === (proposal ? 'design' : TASK_CODE_REVIEW_NODE_KEY) || n.kind === NodeKind.Revise,
-          )
-        : undefined;
-    const author =
-      reportNode && !reportNode.resultSummary
-        ? attempts.listByNode(reportNode.id).findLast((a) => a.kind === AttemptKind.Execute)
+    const proposalNode = proposal
+      ? summaries.findLast((n) => n.key === 'design' || n.kind === NodeKind.Revise)
+      : undefined;
+    // 驳回后节点仍保留上次提交，编写中的报告只能从当前执行尝试读取。
+    const author = currentReview
+      ? activeAttempts.find((a) => a.nodeId === currentReview.id && a.kind === AttemptKind.Execute)
+      : proposalNode && !proposalNode.resultSummary
+        ? attempts.listByNode(proposalNode.id).findLast((a) => a.kind === AttemptKind.Execute)
         : undefined;
     const draft = author && latestTaskPayload(db, id, author.id, 'report_draft');
+    // 验收的是提交时的完整报告，不能用较早的进度草稿，也不能提前替换已验收的结论。
+    const reviewDraft =
+      currentReview?.status === NodeStatus.AwaitingAcceptance || currentReview?.status === NodeStatus.Verifying
+        ? currentReview.result?.reviewReport
+        : draft?.review
+          ? taskCodeReviewReportSchema.parse(draft.review)
+          : undefined;
     const links = db
       .select({
         sourceId: testFollowupsTable.sourceId,
@@ -223,16 +230,16 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       ...(proposal
         ? {
             proposal: {
-              text: reportNode?.resultSummary ?? (typeof draft?.proposal === 'string' ? draft.proposal : null),
+              text: proposalNode?.resultSummary ?? (typeof draft?.proposal === 'string' ? draft.proposal : null),
             },
           }
         : {}),
       ...(showArtifact ? { artifact: artifacts.details(id) } : {}),
-      ...(isTaskCodeReview(workflow)
+      ...(reviewSteps
         ? {
             codeReview: {
               ...(requiresVersionReviewDiff(workflow) ? { requireDiff: true } : {}),
-              ...(draft?.review ? { draft: taskCodeReviewReportSchema.parse(draft.review) } : {}),
+              ...(reviewDraft ? { draft: reviewDraft } : {}),
               report: reviewResult?.reviewReport ?? null,
               summary: reviewResult?.summary ?? null,
             },
@@ -284,7 +291,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       draftPlan: task.status === TaskStatus.Paused ? (plans.draft(id) ?? null) : null,
       nodes: summaries,
       ...(frontend === undefined ? {} : { frontend }),
-      activeAttempts: attempts.listActive(id),
+      activeAttempts,
       openInbox: inbox.listOpen({ taskId: id }),
       result:
         task.result === null
