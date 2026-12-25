@@ -89,7 +89,7 @@ function session(t: TestApp, id: string) {
 
 async function prompt(t: TestApp, id: string, text: string, permission?: PermissionDecision) {
   const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
-  const pending = new Map<string, Promise<number>>();
+  const pending = new Map<string, Promise<{ permission: string; status: number }>>();
   const off = t.app.events.subscribe((event) => {
     if (event.type !== ServerEventType.AssistantUpdated || event.data.id !== id) return;
     for (const p of event.data.pendingPermissions) {
@@ -97,7 +97,9 @@ async function prompt(t: TestApp, id: string, text: string, permission?: Permiss
       const reply = p.permission === 'edit' && permission ? permission : PermissionDecision.Reject;
       pending.set(
         p.permissionId,
-        t.call(replyAssistantPermissionOp, { id, permissionId: p.permissionId, reply }).then((r) => r.status),
+        t
+          .call(replyAssistantPermissionOp, { id, permissionId: p.permissionId, reply })
+          .then((r) => ({ permission: p.permission, status: r.status })),
       );
     }
   });
@@ -107,7 +109,7 @@ async function prompt(t: TestApp, id: string, text: string, permission?: Permiss
     );
     const state = await idle;
     expect(state.usage.latest?.status).toBe(AssistantTurnStatus.Completed);
-    expect(await Promise.all(pending.values())).toEqual(permission ? [200] : []);
+    expect(await Promise.all(pending.values())).toEqual(permission ? [{ permission: 'edit', status: 200 }] : []);
     return state;
   } finally {
     off();
@@ -261,35 +263,41 @@ it('@opencode 目录边界自动拒绝后模型能解释原因，人工拒绝编
     const original = await b.snapshot();
     const contents = await readFile(filePath, 'utf8');
     const entries = (id: string) => t.app.services.assistant.history(id).entries;
-    const requests = () => provider.requests.filter((r) => r.tools.length);
+    // 按本轮发出的文本筛选，拒绝后即使丢了全部工具也要计入后续请求。
+    const requests = (text: string) =>
+      provider.requests.filter((r) =>
+        r.messages.some((message) => message.role === 'user' && JSON.stringify(message.content).includes(text)),
+      );
+    const readRequest = '尝试读文件，权限不够请解释原因，不要再试。';
     provider.inventory.push({ name: 'read', args: { filePath } });
     const receipt = waitForEvent(
       t.app.events,
       ServerEventType.AssistantTranscript,
       (e) => e.conversationId === id && e.entries.some((item) => item.kind === Kind.ToolResult),
     );
-    await Promise.all([prompt(t, id, '尝试读文件，权限不够请解释原因，不要再试。'), receipt]);
+    await Promise.all([prompt(t, id, readRequest), receipt]);
     expect(entries(id).filter((e) => e.kind === Kind.PermissionReply)).toMatchObject([
       { data: { reply: PermissionDecision.Reject, automatic: true } },
     ]);
     expect(entries(id).filter((e) => e.kind === Kind.ToolResult)).toMatchObject([
       { data: { tool: 'read', status: 'error' } },
     ]);
-    expect(requests()).toHaveLength(2);
-    const feedback = requests().at(-1)?.messages.at(-1);
+    const reads = requests(readRequest);
+    expect(reads).toHaveLength(2);
+    const feedback = reads.at(-1)?.messages.at(-1);
     expect(feedback?.role).toBe('tool');
     expect(JSON.stringify(feedback?.content)).toMatch(/outside.*directory/i);
-    expect(JSON.stringify(requests())).not.toContain(contents.trim());
+    expect(JSON.stringify(provider.requests)).not.toContain(contents.trim());
     expect(entries(id).filter((e) => e.kind === Kind.Text)).toMatchObject([{ data: { text: 'ok' } }]);
 
-    const offset = requests().length;
+    const writeRequest = '尝试新建文件。';
     const target = join(b.directory, 'new.txt');
     provider.inventory.push({ name: 'write', args: { filePath: target, content: 'change' } });
-    await prompt(t, b.id, '尝试新建文件。', PermissionDecision.Reject);
+    await prompt(t, b.id, writeRequest, PermissionDecision.Reject);
     expect(entries(b.id).filter((e) => e.kind === Kind.PermissionReply)).toMatchObject([
       { data: { reply: PermissionDecision.Reject, automatic: false } },
     ]);
-    expect(requests().slice(offset)).toHaveLength(1);
+    expect(requests(writeRequest)).toHaveLength(1);
     expect(existsSync(target)).toBe(false);
     expect(await b.snapshot()).toEqual(original);
   } finally {
