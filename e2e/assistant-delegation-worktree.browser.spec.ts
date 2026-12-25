@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { openBeside } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, patchSettings } from './helpers.ts';
 
@@ -38,8 +39,11 @@ test('合回卡明确展示源、目标与冲突，核对后只写入父工作�
   ownConversation(job.childId);
   await page.goto('/?conversation=' + id);
   await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: '协作 1', exact: true }).click();
-  const row = page.getByRole('complementary', { name: '协作' }).getByRole('button', { name: /调整测试命令/ });
-  await expect(row).toContainText('已完成');
+  const row = page
+    .getByRole('complementary', { name: '协作' })
+    .getByTestId('work-row')
+    .filter({ hasText: '调整测试命令' });
+  await expect(row.getByTestId('work-title')).toContainText('已完成');
   const file = (directory: string) => join(directory, 'package.json');
   const parent = file(workspace.directory);
   const child = file(job.directory);
@@ -48,7 +52,7 @@ test('合回卡明确展示源、目标与冲突，核对后只写入父工作�
   const concurrent = JSON.stringify({ scripts: { test: 'vitest run --reporter verbose' } });
   await writeFile(child, proposed);
   await writeFile(parent, concurrent);
-  await row.click();
+  await openBeside(row);
   const card = page.getByRole('region', { name: '隔离工作树改动' });
   const apply = card.getByRole('button', { name: '应用并保留' });
   await expect(card).toContainText('订单服务 · 独立工作区 · ' + workspace.branch);
