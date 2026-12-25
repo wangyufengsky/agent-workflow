@@ -472,6 +472,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission');
   }
 
+  // 交付核对和进入队列都可能失败。此时没有回合替输入框恢复空闲或处理准备期间的来信。
+  function finishUnstartedDelivery(id: string) {
+    publish(id);
+    flushLater(id);
+  }
+
   // 首次绑定只更换底层运行目录。原对话和用户偏好保留，原生会话和目录授权不复用。
   async function startDevelopment(c: Conversation, proposal: DevelopmentProposal) {
     const state = liveOf(c.id);
@@ -578,28 +584,29 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     };
     const requestModel = () => slots.request({ id: c.id, grant, moved: () => publish(c.id) });
     // 写入按实际目录先排队。等待目录时不占模型额度，也不启动模型或展开命令。
-    const ready =
-      agent?.role !== DevelopmentRole.Build ||
-      development.writes.claim(c.id, runDirectory(c.id), () => {
-        if (requestModel()) grant();
-        else publish(c.id);
-      });
-    if (ready && requestModel()) {
-      await beginTurn(c, input, false, selection);
-      return;
-    }
-    state.queued = source;
-    state.busy = true;
     try {
-      if (input.source === 'user') input.show();
+      const ready =
+        agent?.role !== DevelopmentRole.Build ||
+        development.writes.claim(c.id, runDirectory(c.id), () => {
+          if (requestModel()) grant();
+          else publish(c.id);
+        });
+      if (!ready || !requestModel()) {
+        state.queued = source;
+        state.busy = true;
+        if (input.source === 'user') input.show();
+        publish(c.id);
+        return;
+      }
     } catch (error) {
       slots.cancel(c.id);
       state.busy = false;
       state.queued = false;
-      development.writes.release(c.id);
+      if (input.source === 'user' && input.deliveryAtStart) finishUnstartedDelivery(c.id);
+      else development.writes.release(c.id);
       throw error;
     }
-    publish(c.id);
+    await beginTurn(c, input, false, selection);
   }
 
   /** 建会话之前占住发送入口；请求返回前的空闲事件只结束模型回合，不释放发送权。 */
@@ -1002,9 +1009,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   function resumeOutbox(id: string, turn: Turn, accepted: boolean) {
     if (busy(id)) return;
-    // 未被接受的批次不能原样重发。父级输入失败时已随委派一起撤回，独立来信仍需唤醒。
+    // 用户输入不在待发队列里。提交前失败仍要处理独立来信，已送出的请求不能据此重投。
+    // 父级输入失败时已随委派一起撤回，其他来信仍需唤醒。
     if (
       accepted ||
+      (turn.source === 'user' && turn.request === null) ||
       (turn.inbox?.fromParent &&
         jobFor(db, id)?.outcome === AssistantTurnStatus.Failed &&
         readyMessages(id).some(isWake))
@@ -1298,7 +1307,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.queued) {
       slots.cancel(id);
-      let resumeIndependent = false;
+      // 取消排队的用户请求时，没有待发的应用消息属于这次取消。
+      let resumeIndependent = state.queued === 'user';
       if (state.queued === 'app') {
         const { messages, fromParent, wakeIds, hasMore } = turnMessages(id, 'app', jobFor(db, id));
         resumeIndependent = hasMore;
@@ -1982,6 +1992,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         state.sending = true;
         state.preparingDelivery = done.promise;
         try {
+          // 等待仓库锁时还没有轮次或模型队列事件，先让输入框提供停止操作。
+          publish(id);
           if (plan) c = await startDevelopment(original, plan.proposal);
           const workspace = development.of(c);
           const source = await development.resolveForConversation(c, workspace.projectId, workspace.id);
@@ -1999,11 +2011,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           state.sending = false;
           state.stopping = false;
           done.resolve();
-          // 成功时由本轮收取准备期间的来信。未开始回合时恢复独立唤醒，不重放交付请求。
-          if (!deliveryAtStart) {
-            publish(id);
-            flushLater(id);
-          }
+          if (!deliveryAtStart) finishUnstartedDelivery(id);
         }
       }
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;

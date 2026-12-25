@@ -764,12 +764,20 @@ it.each([Kind.Direct, Kind.Isolated])('确认开发后在创建前停止，保�
   await send(id, requestTitle);
   const assistant = app.app.services.assistant;
   const original = assistant.contextSource(id);
+  const busy: boolean[] = [];
+  const unsubscribe = app.app.events.subscribe((event) => {
+    if (event.type === ServerEventType.AssistantUpdated && event.data.id === id) busy.push(event.data.busy);
+  });
   // 建工作区需先取得仓库锁并异步核对检出。同一轮事件中停止，此时 Git 还未开始创建。
   const pending = assistant.send({ ...message(id), text: '好的，开始吧！' });
+  const canStop = busy.at(-1);
   const [stopped] = await Promise.all([
     assistant.abort(id),
     expect(pending).rejects.toMatchObject({ code: ErrorCode.AssistantBusy }),
   ]);
+  unsubscribe();
+  expect(canStop).toBe(true);
+  expect(busy.at(-1)).toBe(false);
   expect.soft(await readHead(repo.path)).toEqual(before);
   expect.soft(await repo.git('branch', '--list', branch)).toBe('');
   expect.soft(await listWorktrees(repo.path)).toHaveLength(1);
