@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   AppError,
   ASSISTANT_CONVERSATIONS_DIR,
+  ASSISTANT_DELIVERY_STOPPED,
   ASSISTANT_TITLE_MAX_CHARS,
   type AssistantConversationDTO,
   type AssistantPageRef,
@@ -158,7 +159,8 @@ type AcceptedTurn = TurnOrigin &
         text: string;
         page: AssistantPageRef;
         available: ReturnType<typeof selectUserSkills>['available'];
-        show(): { sent: AttachmentDTO[]; seq: number };
+        attachments: readonly AttachmentDTO[];
+        show(): number;
         plan: (NonNullable<ReturnType<typeof latestProposal>> & { context: string }) | undefined;
         reference: ReturnType<ReturnType<typeof createAssistantRepo>['delegationReference']> | undefined;
         previous: { id: number; status: AssistantTurnStatus } | undefined;
@@ -469,7 +471,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   function assertDeliveryActive(state: Live) {
     if (state.stopping || !opencode.isConnected())
-      throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission');
+      throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission', {
+        reason: ASSISTANT_DELIVERY_STOPPED,
+      });
+  }
+
+  // 交付核对和进入队列都可能失败。此时没有回合替输入框恢复空闲或处理准备期间的来信。
+  function finishUnstartedDelivery(id: string) {
+    publish(id);
+    flushLater(id);
   }
 
   // 首次绑定只更换底层运行目录。原对话和用户偏好保留，原生会话和目录授权不复用。
@@ -559,18 +569,27 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     }
     sessions.set(sessionId, c.id);
     if (external?.refresh) {
-      turn.refreshExternal = async () => {
-        // 连接和授权在创建、附件准备或压缩期间都可能变化。每次重写都严格减少允许项。
-        while (external?.refresh) {
-          const next = await external.refresh();
-          assertActive();
-          const changed = next.rules.length < external.rules.length;
-          external = next;
-          if (!changed) break;
-          await opencode.setPermissions({ sessionId, directory: root, permission: turnPermissions(agent, next.rules) });
-          assertActive();
-        }
-        verifyWriteDirectory(c.id, turn);
+      turn.external = {
+        async refresh() {
+          // 连接和授权在创建、附件准备或压缩期间都可能变化。每次重写都严格减少允许项。
+          while (external?.refresh) {
+            const next = await external.refresh();
+            assertActive();
+            const changed = next.rules.length < external.rules.length;
+            external = next;
+            if (!changed) break;
+            await opencode.setPermissions({
+              sessionId,
+              directory: root,
+              permission: turnPermissions(agent, next.rules),
+            });
+            assertActive();
+          }
+        },
+        assertCurrent() {
+          verifyWriteDirectory(c.id, turn);
+          external?.assertCurrent?.();
+        },
       };
     }
     return sessionId;
@@ -594,28 +613,29 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     };
     const requestModel = () => slots.request({ id: c.id, grant, moved: () => publish(c.id) });
     // 写入按实际目录先排队。等待目录时不占模型额度，也不启动模型或展开命令。
-    const ready =
-      agent?.role !== DevelopmentRole.Build ||
-      development.writes.claim(c.id, runDirectory(c.id), () => {
-        if (requestModel()) grant();
-        else publish(c.id);
-      });
-    if (ready && requestModel()) {
-      await beginTurn(c, input, false, selection);
-      return;
-    }
-    state.queued = source;
-    state.busy = true;
     try {
-      if (input.source === 'user') input.show();
+      const ready =
+        agent?.role !== DevelopmentRole.Build ||
+        development.writes.claim(c.id, runDirectory(c.id), () => {
+          if (requestModel()) grant();
+          else publish(c.id);
+        });
+      if (!ready || !requestModel()) {
+        state.queued = source;
+        state.busy = true;
+        if (input.source === 'user') unit.transact(input.show);
+        publish(c.id);
+        return;
+      }
     } catch (error) {
       slots.cancel(c.id);
       state.busy = false;
       state.queued = false;
-      development.writes.release(c.id);
+      if (input.source === 'user' && input.deliveryAtStart) finishUnstartedDelivery(c.id);
+      else development.writes.release(c.id);
       throw error;
     }
-    publish(c.id);
+    await beginTurn(c, input, false, selection);
   }
 
   /** 建会话之前占住发送入口；请求返回前的空闲事件只结束模型回合，不释放发送权。 */
@@ -724,7 +744,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       : undefined;
     assertActive();
     if (input.source === 'user' && input.deliveryAtStart) turn.delivery = input.deliveryAtStart(c.workspaceId, status);
-    const sessionId = await sessionOf(c, turn, assertActive);
+    // 原生会话在准备阶段需要名称。应用中的自动标题等第一条消息进入对话后再保存。
+    const named = c.title === '' && input.source === 'user' ? { ...c, title: titleOf(input.text) } : c;
+    const sessionId = await sessionOf(named, turn, assertActive);
     assertActive();
     if (workspace && development.runtime(get(id)) !== turn.directory)
       throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Workspace changed during session setup');
@@ -753,7 +775,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     let images: readonly PromptImage[] = [];
     const continuation = input.source === 'user' ? repo.findContinuation(id) : undefined;
     if (input.source === 'app') {
-      if (turn.autoHop && workspace) await history.start(id, turn.id, sessionId, turn.firstSeq);
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
       if (receipt?.confirmationId && repo.successfulConfirmation(id, receipt.confirmationId)) {
@@ -774,19 +795,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       }
     } else {
       const { text, plan, previous, reference } = input;
-      state.attached.clear();
       turn.intent = plan?.proposal.requirement ?? text;
       turn.skills = turnSkills(deps.skills.authorizedSelection(input.available, c.projectId));
-      const { sent, seq } = input.show();
-      turn.sourceSeq = seq;
-      if (workspace) await history.start(id, turn.id, sessionId, seq);
-      assertActive();
-      state.page = page;
       ({ section, images } = await turnAttachments(
         deps,
         turn,
         model,
-        sent,
+        input.attachments,
         [
           ...(continuation?.consumedAt === null ? continuation.attachmentIds : []),
           ...(plan?.user.attachments?.map((file) => file.id) ?? []),
@@ -847,6 +862,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const directory = turn.directory;
     const selected = input.source === 'user' ? input.command : undefined;
     let command: string | undefined;
+    // 准备失败不能添加未发送的消息或截断上一轮的恢复链。排队时已展示的消息沿用原序号。
+    const startExecution = () => {
+      selected?.checkVersion();
+      const startSeq = unit.transact(() => {
+        const seq = input.source === 'user' ? input.show() : turn.firstSeq;
+        if (turn.checkout && (input.source === 'user' || turn.autoHop))
+          history.start(id, turn.id, sessionId, seq, turn.checkout);
+        return seq;
+      });
+      if (input.source === 'user') {
+        turn.sourceSeq = startSeq;
+        state.attached.clear();
+        state.page = page;
+      }
+    };
     const verify = () => {
       if (!selected?.shell) return;
       const latest = get(c.id);
@@ -856,20 +886,25 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (selected?.shell) {
       await verifyCheckout();
       verify();
-      command = await history.command(c.id, () => {
-        selected.checkVersion();
-        return expandAssistantCommand(
+      const finish = await history.watchCommand(id);
+      try {
+        command = await expandAssistantCommand(
           directory,
           selected.text,
           turn.delegation.signal,
           deps.skills.scriptEnv(),
-          verify,
+          () => {
+            verify();
+            if (turn.sourceSeq === undefined) startExecution();
+          },
         );
-      });
+      } finally {
+        // 首段脚本可能已写入文件，即使后续失败也必须保留执行历史和冲突。
+        if (turn.sourceSeq !== undefined && finish) await finish();
+      }
       verify();
       await verifyCheckout(true);
     } else if (selected) {
-      selected.checkVersion();
       command = selected.text;
     }
     const { text: baseSystem, bytes } = renderTurnPrompt(facts, pageInfo, memory);
@@ -887,9 +922,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       handoff: continuation?.consumedAt === null ? continuation.handoffText : undefined,
     });
     assertActive();
+    // 第一个副作用前完成所有异步准备。连接可能等很久，之后还要核对当下的分支和提交。
+    if (turn.external) await turn.external.refresh();
     await verifyCheckout();
-    if (selected?.shell) verify();
     assertActive();
+    turn.external?.assertCurrent();
+    if (selected?.shell) verify();
+    else startExecution();
     // 只消费本次确实提交的批次，等待期间的新消息留给下一轮。SSE 可能先于 HTTP 断开，
     // 已收到本轮业务调用也能证明输入已送达，需在执行副作用之前落库。
     const messageIds = queued.map((m) => m.id);
@@ -1018,9 +1057,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   function resumeOutbox(id: string, turn: Turn, accepted: boolean) {
     if (busy(id)) return;
-    // 未被接受的批次不能原样重发。父级输入失败时已随委派一起撤回，独立来信仍需唤醒。
+    // 用户输入不在待发队列里。提交前失败仍要处理独立来信，已送出的请求不能据此重投。
+    // 父级输入失败时已随委派一起撤回，其他来信仍需唤醒。
     if (
       accepted ||
+      (turn.source === 'user' && turn.request === null) ||
       (turn.inbox?.fromParent &&
         jobFor(db, id)?.outcome === AssistantTurnStatus.Failed &&
         readyMessages(id).some(isWake))
@@ -1314,7 +1355,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.queued) {
       slots.cancel(id);
-      let resumeIndependent = false;
+      // 取消排队的用户请求时，没有待发的应用消息属于这次取消。
+      let resumeIndependent = state.queued === 'user';
       if (state.queued === 'app') {
         const { messages, fromParent, wakeIds, hasMore } = turnMessages(id, 'app', jobFor(db, id));
         resumeIndependent = hasMore;
@@ -1991,6 +2033,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (delivery && agent?.role !== DevelopmentRole.Build)
         throw new AppError(ErrorCode.ValidationFailed, 'Delivery requires a Build workspace');
       pageContext(target, page, 'user');
+      const preparedAttachments = attachments.assertBindable(attachmentIds, target.projectId);
       let c = original;
       let deliveryAtStart: Awaited<ReturnType<typeof prepareDelivery>> | undefined;
       if (delivery) {
@@ -1998,6 +2041,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         state.sending = true;
         state.preparingDelivery = done.promise;
         try {
+          // 等待仓库锁时还没有轮次或模型队列事件，先让输入框提供停止操作。
+          publish(id);
           if (plan) c = await startDevelopment(original, plan.proposal);
           const workspace = development.of(c);
           const source = await development.resolveForConversation(c, workspace.projectId, workspace.id);
@@ -2015,42 +2060,48 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           state.sending = false;
           state.stopping = false;
           done.resolve();
-          // 成功时由本轮收取准备期间的来信。未开始回合时恢复独立唤醒，不重放交付请求。
-          if (!deliveryAtStart) {
-            publish(id);
-            flushLater(id);
-          }
+          if (!deliveryAtStart) finishUnstartedDelivery(id);
         }
       }
-      const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
-      repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
-      let shown: { sent: AttachmentDTO[]; seq: number } | undefined;
+      repo.updateConversation(id, { updatedAt: clock.now() });
+      let shown: number | undefined;
       // The message joins the conversation once sent, or right away when the turn waits for a model slot (D186).
       const show = () => {
         if (shown !== undefined) return shown;
         // The conversation keeps its files even when the model cannot be reached: they were sent (30 §2).
-        attachments.bind({ kind: AttachmentOwnerKind.AssistantMessage, id }, attachmentIds, c.projectId);
-        const sent = attachmentIds.map((attachmentId) => attachments.get(attachmentId));
+        attachments.bind(
+          { kind: AttachmentOwnerKind.AssistantMessage, id },
+          attachmentIds,
+          c.projectId,
+          preparedAttachments,
+        );
+        if (c.title === '' && get(id).title === '') repo.updateConversation(id, { title: titleOf(text) });
         const seq = transcripts.nextSeq(c);
-        record(c, [
-          {
-            kind: TranscriptEntryKind.UserMessage,
-            messageId: state.turn?.messageId,
-            data: {
-              text,
-              ...(sent.length === 0 ? {} : { attachments: sent.map((a) => ({ id: a.id, name: a.name })) }),
-              ...(skills.length === 0
-                ? {}
-                : { skills: skills.map(({ id, name, version }) => ({ id, name, version })) }),
+        transcripts.append(
+          c,
+          [
+            {
+              kind: TranscriptEntryKind.UserMessage,
+              messageId: state.turn?.messageId,
+              data: {
+                text,
+                ...(preparedAttachments.length === 0
+                  ? {}
+                  : { attachments: preparedAttachments.map((a) => ({ id: a.id, name: a.name })) }),
+                ...(skills.length === 0
+                  ? {}
+                  : { skills: skills.map(({ id, name, version }) => ({ id, name, version })) }),
+              },
             },
-          },
-        ]);
-        shown = { sent, seq };
+          ],
+          unit.afterRollback,
+        );
+        shown = seq;
         return shown;
       };
       if (timers.cancel({ conversationId: id }))
         record(c, [{ kind: TranscriptEntryKind.System, data: { event: TranscriptSystemEvent.SessionWaitCancelled } }]);
-      await runTurn(titled, {
+      await runTurn(c, {
         source: 'user',
         command: selectedCommand,
         deliveryAtStart,
@@ -2058,6 +2109,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         text,
         page,
         available,
+        attachments: preparedAttachments,
         show,
         plan,
         reference,

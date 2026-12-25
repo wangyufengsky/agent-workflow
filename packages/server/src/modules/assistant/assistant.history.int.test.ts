@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   ASSISTANT_RECOVERY_ENTRIES,
   ATTACHMENT_NAME_HEADER,
+  abortAssistantOp,
+  changeWorkspaceMcpOp,
   confirmAssistantCallOp,
   createAssistantContinuationOp,
   createConversationOp,
@@ -24,14 +26,19 @@ import {
   redoAssistantTurnOp,
   ServerEventType,
   sendAssistantMessageOp,
+  TranscriptEntryKind,
+  trustDevelopmentProjectOp,
   undoAssistantTurnOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
+import { workspaceService } from '../../../test/fakes/workspace-mcp.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
+import * as git from '../git/index.ts';
+import { listAssistantCommands } from './assistant.commands.ts';
 
 let t: TestApp;
 beforeEach(async () => {
@@ -95,6 +102,64 @@ it('从通用助手的指定回复分支，删除来源与重启后仍只保留�
   expect(text).not.toMatch(/later.txt|隐藏的问句/);
 });
 
+it.each(['切换分支', '同分支前进', '检查 Git 时撤权'])(
+  '外部 MCP 发送复核期间%s，保留未发消息与附件供重试',
+  async (change) => {
+    const { project, repo } = await addProject(t);
+    const { id } = (
+      await t.call(openDevelopmentConversationOp, {
+        projectId: project.id,
+        agentId: DevelopmentRole.Build,
+        kind: DevelopmentWorkspaceKind.Direct,
+      })
+    ).body;
+    workspaceService(t.fake, 'atlas', 'read');
+    expect((await t.call(changeWorkspaceMcpOp, { id, name: 'atlas', action: 'enable' })).status).toBe(200);
+    const attachment = await upload('draft.txt');
+    const text = '在当前版本核对这份资料';
+    const create = t.fake.createSession.bind(t.fake);
+    const status = t.fake.mcpStatus.bind(t.fake);
+    vi.spyOn(t.fake, 'createSession').mockImplementationOnce(async (input) => {
+      const session = await create(input);
+      vi.spyOn(t.fake, 'mcpStatus').mockImplementationOnce(async (directory) => {
+        if (change === '切换分支') await repo.git('switch', '-c', 'another');
+        else if (change === '同分支前进') await repo.git('commit', '--allow-empty', '-m', 'updated base');
+        else {
+          // 读取真实 Git 状态期间通过正常接口撤销许可，不能让刚从原生端取回的旧许可通过。
+          const read = git.readStatus;
+          const pending = vi.spyOn(git, 'readStatus').mockImplementationOnce(async (...args) => {
+            pending.mockRestore();
+            const [result, disabled] = await Promise.all([
+              read(...args),
+              t.call(changeWorkspaceMcpOp, { id, name: 'atlas', action: 'disable' }),
+            ]);
+            expect(disabled.status).toBe(200);
+            return result;
+          });
+        }
+        return status(directory);
+      });
+      return session;
+    });
+    const response = await t.call(sendAssistantMessageOp, message(id, text, [attachment]));
+    const code =
+      change === '检查 Git 时撤权'
+        ? ErrorCode.AssistantWorkspaceToolUnavailable
+        : ErrorCode.AssistantWorkspaceUnavailable;
+    expect.soft(response.body).toMatchObject({ error: { code } });
+    expect.soft(t.fake.prompts).toHaveLength(0);
+    const entries = () =>
+      t.app.services.assistant.transcript(id, 0).entries.filter((e) => e.kind === TranscriptEntryKind.UserMessage);
+    expect.soft(entries()).toEqual([]);
+    expect.soft((await t.call(listAssistantAttachmentsOp, { id })).body.items).toEqual([]);
+    if (change === '切换分支') await repo.git('switch', 'main');
+    await send(id, text, [attachment]);
+    expect(entries()).toHaveLength(1);
+    expect(t.fake.prompts).toHaveLength(1);
+    expect(t.fake.prompts[0]?.text).toContain('draft.txt');
+  },
+);
+
 function changeTwoFiles(id: string) {
   const paths = ['one.txt', 'two.txt'];
   const prompt = t.fake.prompt.bind(t.fake);
@@ -109,6 +174,130 @@ function changeTwoFiles(id: string) {
   });
   return paths;
 }
+
+async function editedWorkspace() {
+  const file = '.opencode/commands/review.md';
+  const { project, repo } = await addProject(t, {
+    files: { 'one.txt': '1', 'two.txt': '2', [file]: 'check $ARGUMENTS' },
+  });
+  await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true });
+  const open = async () =>
+    (
+      await t.call(openDevelopmentConversationOp, {
+        projectId: project.id,
+        agentId: DevelopmentRole.Build,
+        kind: DevelopmentWorkspaceKind.Direct,
+      })
+    ).body;
+  const { id } = await open();
+  await send(id, '保留的首轮');
+  changeTwoFiles(id);
+  await send(id, '改两处');
+  const state = async () => (await t.call(getAssistantHistoryOp, { id })).body;
+  const turn = (await state()).turns.at(-1);
+  const path = join(repo.path, file);
+  const definition = listAssistantCommands(repo.path).find((item) => item.path === path);
+  if (!turn?.changed || !definition) throw new Error('Missing edit or command');
+  const input = { id, turnId: turn.turnId };
+  const preview = (redo: boolean) => t.call(previewAssistantHistoryOp, { ...input, redo });
+  const command = { id: definition.id, arguments: '', confirmedShell: true };
+  const entries = () => t.app.services.assistant.transcript(id, 0).entries;
+  return { id, repo, open, path, input, command, entries, state, preview };
+}
+
+it('恢复原生会话期间命令失效，未发送的输入和附件不进入历史，仍能恢复上一轮', async () => {
+  const { id, repo, path, input, command, entries, state, preview } = await editedWorkspace();
+  const revision = (await preview(false)).body.revision;
+  expect((await t.call(undoAssistantTurnOp, { ...input, revision })).status).toBe(200);
+  expect((await state()).redoTurn).toBe(input.turnId);
+  const previous = entries();
+  const sent = t.fake.prompts.length;
+  const current = t.fake.sessionRules;
+  vi.spyOn(t.fake, 'sessionRules').mockImplementationOnce(async (session) => {
+    await writeFile(path, 'updated');
+    return current(session);
+  });
+  const request = { ...message(id, '/review', [await upload('draft.txt')]), command };
+  const response = await t.call(sendAssistantMessageOp, request);
+  expect(response.body).toMatchObject({ error: { code: ErrorCode.AssistantCommandChanged } });
+  expect(t.fake.prompts).toHaveLength(sent);
+  expect.soft(entries()).toEqual(previous);
+  expect.soft((await t.call(listAssistantAttachmentsOp, { id })).body.items).toEqual([]);
+  expect((await state()).redoTurn).toBe(input.turnId);
+  const redo = await preview(true);
+  expect((await t.call(redoAssistantTurnOp, { ...input, revision: redo.body.revision })).status).toBe(200);
+  expect(await readFile(join(repo.path, 'one.txt'), 'utf8')).toBe('new');
+});
+
+it('排队时命令失效，保留已入队消息和错误，仍可撤销上次编辑', async () => {
+  const { id, repo, open, path, input, command, entries, preview } = await editedWorkspace();
+  const other = await open();
+  t.fake.enqueue(script().hang());
+  expect((await t.call(sendAssistantMessageOp, message(other.id, '占用工作区'))).status).toBe(200);
+  const sent = t.fake.prompts.length;
+  const response = await t.call(sendAssistantMessageOp, {
+    ...message(id, '/review'),
+    command: { ...command, arguments: '!\x60echo written > receipt.txt\x60' },
+  });
+  expect(response.body.writeOwnerId).toBe(other.id);
+  await writeFile(path, 'updated');
+  const done = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  await t.call(abortAssistantOp, { id: other.id });
+  await done;
+  expect(t.fake.prompts).toHaveLength(sent);
+  await expect(readFile(join(repo.path, 'receipt.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(entries().slice(-2)).toMatchObject([
+    { kind: 'user_message', data: { text: '/review' } },
+    { kind: 'error', data: { code: ErrorCode.AssistantCommandChanged } },
+  ]);
+  const undo = await preview(false);
+  expect(undo.status, JSON.stringify(undo.body)).toBe(200);
+  expect((await t.call(undoAssistantTurnOp, { ...input, revision: undo.body.revision })).status).toBe(200);
+  expect(await readFile(join(repo.path, 'one.txt'), 'utf8')).toBe('1');
+});
+
+it('内嵌脚本写入后才失败，即使未发送模型请求也保留这次执行的记录和撤销边界', async () => {
+  const { id, repo, command, entries, preview } = await editedWorkspace();
+  const sent = t.fake.prompts.length;
+  const response = await t.call(sendAssistantMessageOp, {
+    ...message(id, '/review'),
+    command: { ...command, arguments: '!\x60echo written > receipt.txt && exit 1\x60' },
+  });
+  expect(response.body).toMatchObject({ error: { code: ErrorCode.OpencodeRequestFailed } });
+  expect(t.fake.prompts).toHaveLength(sent);
+  expect((await readFile(join(repo.path, 'receipt.txt'), 'utf8')).trim()).toBe('written');
+  expect(entries()).toContainEqual(expect.objectContaining({ kind: 'user_message', data: { text: '/review' } }));
+  expect((await preview(false)).body).toMatchObject({ error: { code: ErrorCode.AssistantHistoryConflict } });
+});
+
+it('开发记录无法写入时，脚本不启动，消息与附件引用一起回滚', async () => {
+  const { id, repo, command, entries, preview } = await editedWorkspace();
+  const previous = entries();
+  const sent = t.fake.prompts.length;
+  const request = {
+    ...message(id, '/review', [await upload('draft.txt')]),
+    command: { ...command, arguments: '!\x60echo written > receipt.txt\x60' },
+  };
+  const db = new DatabaseSync(join(t.dataDir, DATABASE_FILE));
+  try {
+    db.exec(
+      "CREATE TRIGGER stop_start BEFORE INSERT ON assistant_changes BEGIN SELECT RAISE(ABORT,'interrupted'); END",
+    );
+    expect((await t.call(sendAssistantMessageOp, request)).status).toBe(500);
+    db.exec('DROP TRIGGER stop_start');
+  } finally {
+    db.close();
+  }
+  expect(t.fake.prompts).toHaveLength(sent);
+  await expect(readFile(join(repo.path, 'receipt.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect.soft(entries()).toEqual(previous);
+  expect.soft((await t.call(listAssistantAttachmentsOp, { id })).body.items).toEqual([]);
+  expect((await preview(false)).status).toBe(200);
+  expect((await t.call(sendAssistantMessageOp, request)).status).toBe(200);
+  await t.fake.settled();
+  expect(entries().slice(previous.length)).toMatchObject([{ seq: previous.length + 1, kind: 'user_message' }]);
+  expect((await readFile(join(repo.path, 'receipt.txt'), 'utf8')).trim()).toBe('written');
+});
 
 it('多文件撤销在最终记账前中断，重启后提示断点，保留人工编辑，核对后能继续并恢复', async () => {
   const { project, repo } = await addProject(t, { files: { 'one.txt': '1', 'two.txt': '2' } });

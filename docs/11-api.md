@@ -926,6 +926,8 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 
 普通会话在收到开发建议后可直接发送肯定答复，服务端按上一轮提议首次绑定开发工作区，响应保留原会话 ID。发送 Build 消息可带本轮确认的 `delivery`。计划实施和提交对话框同时提交 `deliverySource`，包含选择时的 `workspaceId`、`branch` 和 `commit`。后两者为工作区变更查询返回的可空值。服务端在排队前核对，旧客户端省略时仍在接收时记录检出。不在创建分支且缺少显式来源的请求不能自动合并或推送。出队时若来源变化则返回或记录 `ASSISTANT_WORKSPACE_UNAVAILABLE`。其中 `mode` 取 `local`、`commit`、`push`、`merge` 或 `mergePush`，后两种另传目标分支 `target`。本次工作区文件编辑与指定的 Git 交付授权随轮次结束，普通追问、撤销草稿及转任务均不继承。详见 [52](52-assistant-workspace.md)。
 
+开发或交付准备阶段可停止。停止或断线导致准备中止时，原发送请求返回 409 `ASSISTANT_BUSY`，`details.reason = delivery_stopped`。界面保留原输入，提示本次未发送。已经进入 Git 创建步骤的工作区仍保留。
+
 原消息发送支持工作区选区和明确选择的命令，更新对话支持选择开发 Agent。工作区引用携带路径、版本和行范围，发送时解析为历史附件。外部 MCP 列表支持按对话查询，未授权的项目配置不会因查询而执行。具体字段见 [开发](../packages/shared/src/contracts/api/assistant-development.ts)、[文件](../packages/shared/src/contracts/api/assistant-workbench.ts)、[命令](../packages/shared/src/contracts/api/assistant-commands.ts)、[终端](../packages/shared/src/contracts/api/assistant-terminals.ts) 和 [历史](../packages/shared/src/contracts/api/assistant-history.ts)。
 
 工作区工具列表与操作回执见 [协作契约](../packages/shared/src/contracts/api/assistant-collaboration.ts)。已有授权与当前配置来源或目标不符时，服务返回 `enabled: false`、`allowed: []` 和 `needsReenable: true`。`hasGrant` 表示本对话持有该服务的授权记录，角色或父级限制可能使它暂时不可用。已不在当前服务清单中的旧授权名称单列在 `unavailableGrants`。两类旧授权都可以停用，Build 可以核对当前服务并重新启用。配置摘要与凭据不进入回执。已被后一次停用或启用取代的启用请求返回 409，不写回旧授权。
