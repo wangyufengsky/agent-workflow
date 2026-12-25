@@ -41,6 +41,9 @@ export const WORKBENCH_GUIDES: readonly GuideDefinition[] = [
     description: 'List, save, append, or delete personal workbench topic notes',
     aliases: '主题笔记 随手记 记笔记 会议纪要 记一条笔记 备忘 personal notes meeting minutes',
     tools: [listWorkbenchNotesOp, saveWorkbenchNoteOp, deleteWorkbenchNoteOp],
+    tips: [
+      [saveWorkbenchNoteOp, 'Omit id to create a note. For existing notes use append: true with only the new text.'],
+    ],
     skill: [SkillName.Workbench, '个人工作台（aw-workbench）'],
   },
   {
