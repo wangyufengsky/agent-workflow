@@ -117,9 +117,13 @@ test('J35 团队：成员表默认按姓名、点列头排序，成员页纵向�
   await expect(page.getByTestId('team-settings')).toContainText('不计行数的文件');
   await page.keyboard.press('Escape');
 
+  // 直达 90 天口径后，通过应用的设置通知切换主题。逐个核对已应用的主题和同一份团队数据。
+  await page.goto(`/team/${project.id}?period=last_90_days`);
+  await expect(table.locator('tbody tr')).toHaveCount(4);
   for (const theme of THEME_IDS) {
     await patchSettings(request, { 'ui.theme': theme });
-    await page.goto(`/team/${project.id}?period=last_90_days`);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(table.locator('tbody tr')).toHaveCount(4);
     await expect(page.getByTestId('team-members')).toBeVisible();
     await expect(page.getByTestId('team-compare')).toBeVisible();
   }

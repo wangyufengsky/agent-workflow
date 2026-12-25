@@ -23,29 +23,40 @@ test('将待确认的 AI 计划保存为固定流程', async ({ page, request })
   await page.getByRole('button', { name: '更多选项' }).click();
   await page.getByRole('switch', { name: '运行前让我确认计划' }).check();
   await page.getByRole('button', { name: /^开始/ }).click();
-  await expect(page.getByRole('link', { name: '存为流程模板' })).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
+  const saveTemplate = page.getByRole('link', { name: '存为流程模板' });
+  await expect(saveTemplate).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
   const sourceUrl = page.url();
+  const original = await saveTemplate.getAttribute('href');
+  if (!original) throw new Error('Missing link to plan version 1');
   await page.getByRole('button', { name: '编辑计划' }).click();
   await page.getByTestId('step-impl').click();
   await page.getByTestId('plan-node-form').getByLabel('标题').fill('实现功能第二版');
   await page.getByRole('button', { name: '保存修改' }).click();
   await expect(page.getByText('AI 的计划 · 第 2 版')).toBeVisible();
-  const taskId = new URL(sourceUrl).pathname.split('/').at(-1);
-  await page.goto(`/workflows/new?task=${taskId}&version=1`);
-  await expect(page.getByText(/来源任务.*计划第 1 版/)).toBeVisible();
-  await expect(page.getByTestId('step-impl')).toContainText('实现功能');
-  await expect(page.getByTestId('step-impl')).not.toContainText('第二版');
-  await page.goto(sourceUrl);
-  await page.getByRole('link', { name: '存为流程模板' }).click();
+  // 旧链接应仍指向第一版，不影响当前正在确认的计划。
+  const previous = await page.context().newPage();
+  try {
+    await previous.goto(original);
+    await expect(previous.getByText(/来源任务.*计划第 1 版/)).toBeVisible();
+    await expect(previous.getByTestId('step-impl')).toContainText('实现功能');
+    await expect(previous.getByTestId('step-impl')).not.toContainText('第二版');
+  } finally {
+    await previous.close();
+  }
+  await saveTemplate.click();
   await expect(page.getByText(/来源任务.*计划第 2 版/)).toBeVisible();
+  const editorUrl = page.url();
   await expect(page.getByTestId('step-impl')).toContainText('实现功能第二版');
   await expect(page.getByTestId('step-impl')).toBeVisible();
-  await page.getByLabel('流程标识').fill('from_plan_test');
-  await page.getByLabel('名称').fill('计划复用测试');
+  const suffix = project.id.slice(0, 8);
+  const workflowKey = `from_plan_${suffix}`;
+  const workflowName = `计划复用测试 ${suffix}`;
+  await page.getByLabel('流程标识').fill(workflowKey);
+  await page.getByLabel('名称').fill(workflowName);
   await page.getByRole('button', { name: '保存为新版本' }).click();
-  await expect(page).toHaveURL(/\/workflows\/from_plan_test$/);
+  await expect(page).toHaveURL(`/workflows/${workflowKey}`);
   const versions = await (
-    await request.get(`${API_BASE}/workflows/by-key/from_plan_test/versions`, { headers: AUTH })
+    await request.get(`${API_BASE}/workflows/by-key/${workflowKey}/versions`, { headers: AUTH })
   ).json();
   const saved = await (await request.get(`${API_BASE}/workflows/${versions.items[0].id}`, { headers: AUTH })).json();
   expect(saved.planning).toBe('fixed');
@@ -65,7 +76,11 @@ test('将待确认的 AI 计划保存为固定流程', async ({ page, request })
   ]);
   await queueTurn(request, project, { title: '整体验证' }, [submitResult('完成验证')]);
   await queueTurn(request, project, { agent: 'aw-reviewer' }, [passReview]);
-  await page.goto(sourceUrl);
+  // 从已保存的流程经编辑页回到原任务，验证历史导航也保留任务和计划版本。
+  await page.goBack();
+  await expect(page).toHaveURL(editorUrl);
+  await page.goBack();
+  await expect(page).toHaveURL(sourceUrl);
   await page.getByRole('button', { name: '确认并开始' }).click();
   const result = page.getByTestId('result-card');
   await expect(result).toContainText('已完成 2 个步骤', { timeout: TASK_RUN_TIMEOUT_MS });
@@ -86,7 +101,7 @@ test('将待确认的 AI 计划保存为固定流程', async ({ page, request })
   await queueTurn(request, project, { title: '整体验证' }, [submitResult('完成验证')]);
   await queueTurn(request, project, { agent: 'aw-reviewer' }, [passReview]);
   await page.goto(`/?projectId=${project.id}`);
-  await pickWorkflow(page, '计划复用测试');
+  await pickWorkflow(page, workflowName);
   await page.getByRole('textbox', { name: '需求', exact: true }).fill('完成另一项需求');
   await page.getByRole('button', { name: /^开始/ }).click();
   await expect(page.getByTestId('result-card')).toContainText('已完成 2 个步骤', { timeout: TASK_RUN_TIMEOUT_MS });
